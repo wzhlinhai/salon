@@ -621,7 +621,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
-派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
+派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。不在班（营业日里没有处于上班状态的打卡，口径同转交）的收件人收到「立即」通知时，派发器先按 `ai_off_duty_now_redirect` 另插一条同对象的 `tier=now` 抄送：默认「当班同岗位，没有就交店长」，`manager` 只交当班店长，`off` 不改送；不兜底老板。原条不撤回、不改正文，和副本在同一事务里置为 `sent`；副本正文「替{原收件人姓名}收：{原正文}」按 rune 截到 200 字，话题父条按目标的既有话题接；目标已有同对象 `queued` `tier=now` 行、或同一轮已给同一目标同一对象插过副本时不再重复；目标只有 `queued` 的当日/每周同类提醒时照样插「立即」抄送（立即的事不因对方有一条不急的同类提醒而跳过）。原收件人已停用时按不在班处理。插副本前先拿该对象的发件箱咨询锁并重读原条，和撤回、写入串行，原条已撤回或改成别的档就不抄送。没有待送的「立即」行时不读设置和打卡。`daily`/`weekly` 和 `subject_kind=digest` 不抄送。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
 
 「我的提醒」有两个操作，都是 `ops.LoggedIn` + `AINone`（不向 AI 开放）：
 
@@ -662,6 +662,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | `ai_coupon_link_wait_minutes` | 30 | 5–240 | 核销后多久还没关联就提醒核销的人 |
 | `ai_handover_remind_minutes` | 30 | 5–240 | 交办后多久再提醒、再过同样时间改交 |
 | `ai_handover_manager_margin_minutes` | 15 | 0–120 | 离时限不到这么多分钟直接交店长 |
+| `ai_off_duty_now_redirect` | `same_position_then_manager` | `same_position_then_manager`/`manager`/`off` | 不在班的人收到「立即」通知时另抄送给谁；原收件人照样收到 |
 
 ### 分类器
 

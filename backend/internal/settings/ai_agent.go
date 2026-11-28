@@ -19,6 +19,8 @@ const (
 	KeyAIWeeklyDigestWeekday = "ai_weekly_digest_weekday"
 	// KeyAIWeeklyDigestAt 是每周汇总发出的时刻。
 	KeyAIWeeklyDigestAt = "ai_weekly_digest_at"
+	// KeyAIOffDutyNowRedirect 是不在班的收件人的「立即」通知另抄送给谁。
+	KeyAIOffDutyNowRedirect = "ai_off_duty_now_redirect"
 )
 
 var aiAgentCatalogue = []Def{
@@ -71,6 +73,16 @@ var aiAgentCatalogue = []Def{
 			return nil
 		},
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIOffDutyNowRedirect, Label: "不在班的人收到立即通知", Kind: KindChoice, Default: "same_position_then_manager",
+		Options: []ChoiceOption{
+			{Value: "same_position_then_manager", Label: "当班同岗位，没有就交店长"},
+			{Value: "manager", Label: "只交当班店长"},
+			{Value: "off", Label: "不改送"},
+		},
+		Hint: "收件人当时没在上班时，「立即」通知另抄送一份给谁；原收件人照样收到",
+	},
 }
 
 func init() {
@@ -105,4 +117,10 @@ func (r Rules) AIWeeklyDigestWeekday() string {
 // AIWeeklyDigestAt 返回每周汇总发出的时刻 "HH:MM"。
 func (r Rules) AIWeeklyDigestAt() string {
 	return r.text(KeyAIWeeklyDigestAt)
+}
+
+// AIOffDutyNowRedirect 返回不在班的收件人收到「立即」通知时另抄送给谁：
+// same_position_then_manager、manager 或 off。
+func (r Rules) AIOffDutyNowRedirect() string {
+	return r.text(KeyAIOffDutyNowRedirect)
 }

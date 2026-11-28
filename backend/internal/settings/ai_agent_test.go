@@ -1,8 +1,11 @@
 package settings_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -49,5 +52,51 @@ func TestAIDigestSettings(t *testing.T) {
 	weekly := setting(t, r, settings.KeyAIWeeklyDigestAt)
 	if weekly["group"] != "ai" || weekly["kind"] != "time" || weekly["label"] != "每周汇总几点发" || weekly["value"] != "09:30" || weekly["default"] != "09:30" || weekly["is_default"] != true {
 		t.Fatalf("weekly digest = %v", weekly)
+	}
+}
+
+func TestAIOffDutyNowRedirectSetting(t *testing.T) {
+	s := open(t)
+	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
+	got := setting(t, r, settings.KeyAIOffDutyNowRedirect)
+	if got["group"] != "ai" || got["kind"] != "choice" || got["label"] != "不在班的人收到立即通知" {
+		t.Fatalf("off-duty redirect = %v", got)
+	}
+	if got["value"] != "same_position_then_manager" || got["default"] != "same_position_then_manager" || got["is_default"] != true {
+		t.Fatalf("off-duty redirect default = %v, want same_position_then_manager", got)
+	}
+	want := []struct {
+		value string
+		label string
+	}{
+		{"same_position_then_manager", "当班同岗位，没有就交店长"},
+		{"manager", "只交当班店长"},
+		{"off", "不改送"},
+	}
+	options := got["options"].([]any)
+	if len(options) != len(want) {
+		t.Fatalf("off-duty redirect options = %v, want %d", options, len(want))
+	}
+	for i, tc := range want {
+		option := options[i].(map[string]any)
+		if option["value"] != tc.value || option["label"] != tc.label {
+			t.Fatalf("option %d = %v, want %s/%s", i, option, tc.value, tc.label)
+		}
+	}
+	if bad := s.change(s.owner, settings.KeyAIOffDutyNowRedirect, "invalid", day(0), 409); bad.Detail() != "不在班的人收到立即通知的做法无效" {
+		t.Fatal(bad)
+	}
+	for _, tc := range want {
+		s.change(s.owner, settings.KeyAIOffDutyNowRedirect, tc.value, day(0), 200)
+		s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
+			rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
+			if err != nil {
+				return err
+			}
+			if mode := rules.AIOffDutyNowRedirect(); mode != tc.value {
+				t.Errorf("AIOffDutyNowRedirect() = %s, want %s", mode, tc.value)
+			}
+			return nil
+		})
 	}
 }
