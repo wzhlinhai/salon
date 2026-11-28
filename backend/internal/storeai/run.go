@@ -68,6 +68,9 @@ type runContext struct {
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
 func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
+	if len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation {
+		return r.runConversation(ctx, in)
+	}
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}

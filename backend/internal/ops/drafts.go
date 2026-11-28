@@ -22,6 +22,20 @@ func (r *Registry) SetDraftEditor(check func(context.Context, Env, uuid.UUID) er
 	r.draftEditor = check
 }
 
+// SetDraftResolved 接入草稿被确认或拒绝后的通知，避免草稿层依赖业务包。
+// 它在确认或拒绝的同一个事务里被调用，参数是草稿编号、结果（confirmed 或 rejected）和拒绝原因（确认时为空）。
+func (r *Registry) SetDraftResolved(notify func(ctx context.Context, env Env, id uuid.UUID, outcome, reason string) error) {
+	r.draftResolved = notify
+}
+
+// DraftResolved 在草稿被确认或拒绝的同一个事务里通知已接入的处理者；没有接入时什么都不做。
+func (r *Registry) DraftResolved(ctx context.Context, env Env, id uuid.UUID, outcome, reason string) error {
+	if r.draftResolved == nil {
+		return nil
+	}
+	return r.draftResolved(ctx, env, id, outcome, reason)
+}
+
 // CheckDraftEdit 在调用者租户的写事务里按修改草稿的锁、可见性和状态规则检查草稿；错误与修改接口一致。
 func (r *Registry) CheckDraftEdit(ctx context.Context, caller Caller, now time.Time, id uuid.UUID) error {
 	if r.draftEditor == nil {

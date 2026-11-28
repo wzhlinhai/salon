@@ -30,7 +30,30 @@ const (
 	historyMessages = 19
 	// maxTitleRunes 是自动生成的会话标题最多的字符数。
 	maxTitleRunes = 30
+	// RoleEvent 是对话表里系统转来的草稿处理结果（员工和 AI 之外的第三方说明）；历史里按 EventPrefix 交给模型。
+	RoleEvent = "event"
+	// EventPrefix 是草稿处理结果放进模型历史时的固定开头，系统提示里引用同一个文字。
+	EventPrefix = "【草稿结果】"
 )
+
+var (
+	// ErrEmptyContent 表示发话内容去空白后为空。
+	ErrEmptyContent = errors.New("消息内容不能为空")
+	// ErrContentTooLong 表示发话内容或实际发给模型的话超过 MaxContentRunes。
+	ErrContentTooLong = errors.New("单条消息最多 4000 字")
+)
+
+// ValidateContent 检查一句话的内容和实际发给模型的话：内容不能为空，两者都不能超过 MaxContentRunes。
+func ValidateContent(content, sent string) error {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return ErrEmptyContent
+	}
+	if utf8.RuneCountInString(content) > MaxContentRunes || utf8.RuneCountInString(strings.TrimSpace(sent)) > MaxContentRunes {
+		return ErrContentTooLong
+	}
+	return nil
+}
 
 // ChatInput 是一次 AI 对话的输入。
 type ChatInput struct {
@@ -88,8 +111,9 @@ type RewindConversationResult struct {
 // ConversationMessage 是历史会话里的一条消息，含它创建或修改的草稿当前状态。
 type ConversationMessage struct {
 	ID        uuid.UUID          `json:"id"`
-	Role      string             `json:"role" enum:"user,assistant"`
+	Role      string             `json:"role" enum:"user,assistant,event" doc:"event 是系统转来的草稿处理结果，前端显示成一行灰字"`
 	Content   string             `json:"content"`
+	Failed    bool               `json:"failed" doc:"这条 assistant 消息是失败说明：AI 没能回答，前端据此停止等待"`
 	Editing   *string            `json:"editing"`
 	CreatedAt time.Time          `json:"created_at"`
 	Drafts    []drafts.DraftView `json:"drafts"`
@@ -97,9 +121,11 @@ type ConversationMessage struct {
 
 // ConversationDetail 是一个历史会话和它的全部消息。
 type ConversationDetail struct {
-	ID       uuid.UUID             `json:"id"`
-	Title    string                `json:"title"`
-	Archived bool                  `json:"archived"`
+	ID       uuid.UUID `json:"id"`
+	Title    string    `json:"title"`
+	Archived bool      `json:"archived"`
+	// Pending 为 true 表示还有员工发的话或草稿处理结果在收件箱里排队或正在跑，前端据此继续轮询。
+	Pending  bool                  `json:"pending"`
 	Messages []ConversationMessage `json:"messages"`
 }
 
@@ -118,15 +144,14 @@ func NewChatService(pool *pgxpool.Pool, chat *ai.Chat, now func() time.Time) *Ch
 // Ask 用调用者本人的权限回答一句话，并把本次对话保存成本人的历史会话。
 func (s *ChatService) Ask(ctx context.Context, caller ops.Caller, in ChatInput) (ChatAnswer, error) {
 	content := strings.TrimSpace(in.Content)
-	sent := trimmedOrNil(in.Sent)
-	editing := trimmedOrNil(in.Editing)
+	sent := TrimmedOrNil(in.Sent)
+	editing := TrimmedOrNil(in.Editing)
 	asked := content
 	if sent != nil {
 		asked = truncateRunes(strings.TrimSpace(*sent), MaxContentRunes)
 	}
 	now := s.now()
 
-	var existing *dbgen.AiConversation
 	var history []ai.Message
 	err := db.InTenant(ctx, s.pool, caller.TenantID, func(q *dbgen.Queries) error {
 		if in.ConversationID == nil {
@@ -140,7 +165,6 @@ func (s *ChatService) Ask(ctx context.Context, caller ops.Caller, in ChatInput) 
 		if err != nil {
 			return err
 		}
-		existing = &c
 		rows, err := q.ListRecentAIConversationMessages(ctx, dbgen.ListRecentAIConversationMessagesParams{StoreID: caller.StoreID, ConversationID: c.ID, Limit: historyMessages})
 		if err != nil {
 			return err
@@ -160,44 +184,68 @@ func (s *ChatService) Ask(ctx context.Context, caller ops.Caller, in ChatInput) 
 	var conversation dbgen.AiConversation
 	var messageID uuid.UUID
 	err = db.InTenant(ctx, s.pool, caller.TenantID, func(q *dbgen.Queries) error {
-		if existing != nil {
-			c, err := q.TouchAIConversation(ctx, dbgen.TouchAIConversationParams{StoreID: caller.StoreID, StaffID: caller.StaffID, ID: existing.ID, UpdatedAt: stamp(now)})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ops.ErrNotFound
-			}
-			if err != nil {
-				return err
-			}
-			conversation = c
-		} else {
-			c, err := q.CreateAIConversation(ctx, dbgen.CreateAIConversationParams{TenantID: caller.TenantID, StoreID: caller.StoreID, StaffID: caller.StaffID, Title: conversationTitle(content), CreatedAt: stamp(now)})
-			if err != nil {
-				return err
-			}
-			conversation = c
+		c, err := OpenConversation(ctx, q, caller, now, in.ConversationID, content)
+		if err != nil {
+			return err
 		}
-		userMessage, err := q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
-			TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversation.ID,
-			Role: ai.RoleUser, Content: content, Sent: sent, Editing: editing, DraftIds: []uuid.UUID{}, CreatedAt: stamp(now),
-		})
+		conversation = c
+		userMessage, err := AddUserMessage(ctx, q, caller, c.ID, now, content, sent, editing)
 		if err != nil {
 			return err
 		}
 		messageID = userMessage.ID
-		ids := make([]uuid.UUID, len(answer.Drafts))
-		for i, view := range answer.Drafts {
-			ids[i] = view.ID
-		}
-		_, err = q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
-			TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversation.ID,
-			Role: ai.RoleAssistant, Content: answer.Reply, DraftIds: ids, CreatedAt: stamp(now),
-		})
+		_, err = AddAssistantMessage(ctx, q, caller, c.ID, now, answer)
 		return err
 	})
 	if err != nil {
 		return ChatAnswer{}, err
 	}
 	return ChatAnswer{Answer: answer, ConversationID: conversation.ID, Title: conversation.Title, MessageID: messageID}, nil
+}
+
+// OpenConversation 在调用者本人名下接回一个会话（取消归档、刷新更新时刻），id 为空时新建，标题取 content。
+// 会话不是本人的或不存在返回 ops.ErrNotFound。
+func OpenConversation(ctx context.Context, q *dbgen.Queries, caller ops.Caller, now time.Time, id *uuid.UUID, content string) (dbgen.AiConversation, error) {
+	if id != nil {
+		c, err := q.TouchAIConversation(ctx, dbgen.TouchAIConversationParams{StoreID: caller.StoreID, StaffID: caller.StaffID, ID: *id, UpdatedAt: stamp(now)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return dbgen.AiConversation{}, ops.ErrNotFound
+		}
+		return c, err
+	}
+	return q.CreateAIConversation(ctx, dbgen.CreateAIConversationParams{TenantID: caller.TenantID, StoreID: caller.StoreID, StaffID: caller.StaffID, Title: conversationTitle(content), CreatedAt: stamp(now)})
+}
+
+// AddUserMessage 把员工说的一句话存进会话。sent 是实际发给模型的话，editing 是正在修改的草稿摘要，没有时传 nil。
+func AddUserMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID uuid.UUID, now time.Time, content string, sent, editing *string) (dbgen.AiConversationMessage, error) {
+	return q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
+		Role: ai.RoleUser, Content: content, Sent: sent, Editing: editing, DraftIds: []uuid.UUID{}, CreatedAt: stamp(now),
+	})
+}
+
+// AddAssistantMessage 把 AI 的回答存进会话，并记下本次回答创建或修改的草稿。
+func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID uuid.UUID, now time.Time, answer ai.Answer) (dbgen.AiConversationMessage, error) {
+	ids := make([]uuid.UUID, len(answer.Drafts))
+	for i, view := range answer.Drafts {
+		ids[i] = view.ID
+	}
+	return q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
+		Role: ai.RoleAssistant, Content: answer.Reply, DraftIds: ids, CreatedAt: stamp(now),
+	})
+}
+
+// LoadHistory 读会话里最近 historyMessages 条消息（序号大于 upTo 的 user 消息除外，那是之后才发的话，留给它们自己的运行），转成发给模型的历史：
+// 失败说明不带，草稿处理结果按 EventPrefix 当一条 user 消息带上；开头不是 user 的去掉。
+func LoadHistory(ctx context.Context, q *dbgen.Queries, storeID, conversationID uuid.UUID, upTo int64) ([]ai.Message, error) {
+	rows, err := q.ListRecentAIConversationMessagesUpTo(ctx, dbgen.ListRecentAIConversationMessagesUpToParams{
+		StoreID: storeID, ConversationID: conversationID, Ordinal: &upTo, Limit: historyMessages,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return trimLeading(historyMessagesFromRows(rows)), nil
 }
 
 // Register 声明历史会话的五个业务操作：查看列表、打开会话、归档、解开归档和撤回。
@@ -269,9 +317,13 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
-	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Messages: []ConversationMessage{}}
+	pending, err := env.Q.ConversationHasOpenEvents(ctx, dbgen.ConversationHasOpenEventsParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
+	if err != nil {
+		return nil, err
+	}
+	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
 	for _, m := range rows {
-		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}}
+		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}}
 		for _, id := range m.DraftIds {
 			if view, ok := views[id]; ok {
 				item.Drafts = append(item.Drafts, view)
@@ -361,7 +413,8 @@ func stamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
 }
 
-func trimmedOrNil(s string) *string {
+// TrimmedOrNil 去首尾空白，空串返回 nil。
+func TrimmedOrNil(s string) *string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil
@@ -379,8 +432,19 @@ func conversationTitle(content string) string {
 }
 
 func buildHistory(rows []dbgen.AiConversationMessage, content string) []ai.Message {
+	messages := historyMessagesFromRows(rows)
+	messages = append(messages, ai.Message{Role: ai.RoleUser, Content: content})
+	return trimLeading(messages)
+}
+
+// historyMessagesFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；
+// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix。
+func historyMessagesFromRows(rows []dbgen.AiConversationMessage) []ai.Message {
 	messages := make([]ai.Message, 0, len(rows)+1)
 	for _, row := range rows {
+		if row.Failed {
+			continue
+		}
 		text := row.Content
 		if row.Sent != nil {
 			text = *row.Sent
@@ -389,9 +453,16 @@ func buildHistory(rows []dbgen.AiConversationMessage, content string) []ai.Messa
 		if text == "" {
 			continue
 		}
-		messages = append(messages, ai.Message{Role: row.Role, Content: text})
+		role := row.Role
+		if role == RoleEvent {
+			role, text = ai.RoleUser, EventPrefix+text
+		}
+		messages = append(messages, ai.Message{Role: role, Content: text})
 	}
-	messages = append(messages, ai.Message{Role: ai.RoleUser, Content: content})
+	return messages
+}
+
+func trimLeading(messages []ai.Message) []ai.Message {
 	for len(messages) > 0 && messages[0].Role != ai.RoleUser {
 		messages = messages[1:]
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,5 +168,127 @@ func TestAlignDigestTimersWritesOnlyOnChange(t *testing.T) {
 	}
 	if first != 2 || second != 0 {
 		t.Fatalf("align writes = %d then %d, want 2 then 0", first, second)
+	}
+}
+
+// emitRequest 往收件箱写一条没有对象的 request 事件。
+func (s *internalShop) emitRequest(t *testing.T, inbox dbgen.AiInbox, now time.Time, key string) {
+	t.Helper()
+	err := db.InTenant(context.Background(), s.pool, s.res.TenantID, func(q *dbgen.Queries) error {
+		_, err := Emit(context.Background(), q, now, EmitInput{
+			TenantID: s.res.TenantID, StoreID: s.res.StoreID, InboxID: inbox.ID, Kind: EventRequest, SourceKey: key, Payload: []byte(`{}`),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *internalShop) inboxes(t *testing.T) []dbgen.AiInbox {
+	t.Helper()
+	var out []dbgen.AiInbox
+	err := db.InTenant(context.Background(), s.pool, s.res.TenantID, func(q *dbgen.Queries) error {
+		for _, staffID := range []*uuid.UUID{nil, &s.res.OwnerID} {
+			inbox, err := EnsureInbox(context.Background(), q, s.res.StoreID, staffID)
+			if err != nil {
+				return err
+			}
+			out = append(out, inbox)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// 收件箱出错或没取到事件时不叫醒 worker，只有真的处理完事件才叫醒；持续出错时不会空转。
+func TestInboxWakesOnlyAfterProcessingEvents(t *testing.T) {
+	for _, processed := range []bool{false, true} {
+		select {
+		case <-wake:
+		default:
+		}
+		tracker := newInboxTracker(true)
+		id := uuid.New()
+		if !tracker.begin(id) {
+			t.Fatal("begin refused a free inbox")
+		}
+		tracker.end(id, processed)
+		if woke := len(wake) == 1; woke != processed {
+			t.Fatalf("processed=%v: woke=%v", processed, woke)
+		}
+	}
+}
+
+func TestProcessInboxSafelyReportsWhetherEventsWereProcessed(t *testing.T) {
+	shop := openInternalShop(t)
+	ctx := context.Background()
+	now := internalTime("2026-11-27", 10, 0)
+	clock := func() time.Time { return now }
+	logger := slog.New(slog.DiscardHandler)
+	inbox := shop.inboxes(t)[0]
+	ran := func(context.Context, RunInput) (RunResult, error) { return RunResult{}, nil }
+
+	if processInboxSafely(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox, clock, ran, logger) {
+		t.Fatal("an empty inbox must not count as processed")
+	}
+	shop.emitRequest(t, inbox, now, "wake-1")
+	if !processInboxSafely(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox, clock, ran, logger) {
+		t.Fatal("a processed event must count")
+	}
+	shop.emitRequest(t, inbox, now, "wake-2")
+	failing := func(context.Context, RunInput) (RunResult, error) { return RunResult{}, errors.New("boom") }
+	if !processInboxSafely(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox, clock, failing, logger) {
+		t.Fatal("a failed run that was recorded still handled the event")
+	}
+	// 数据库不可用时 processInbox 出错：不算处理过，不会触发立即重跑。
+	shop.emitRequest(t, inbox, now, "wake-3")
+	shop.pool.Close()
+	if processInboxSafely(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox, clock, ran, logger) {
+		t.Fatal("an erroring inbox must not count as processed")
+	}
+}
+
+// 后台模式的收件箱数受 inboxParallelism 限制：名额满了的收件箱本轮跳过，下一轮再取。
+func TestBackgroundRoundSkipsInboxesWhenSlotsAreFull(t *testing.T) {
+	shop := openInternalShop(t)
+	ctx := context.Background()
+	now := internalTime("2026-11-27", 10, 0)
+	clock := func() time.Time { return now }
+	logger := slog.New(slog.DiscardHandler)
+	inboxes := shop.inboxes(t)
+	for i, inbox := range inboxes {
+		shop.emitRequest(t, inbox, now, "cap-"+string(rune('a'+i)))
+	}
+	var mu sync.Mutex
+	var ran []uuid.UUID
+	run := func(_ context.Context, in RunInput) (RunResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran = append(ran, in.Inbox.ID)
+		return RunResult{}, nil
+	}
+	tracker := newInboxTracker(true)
+	for range inboxParallelism - 1 {
+		if !tracker.acquire() {
+			t.Fatal("slots exhausted early")
+		}
+	}
+	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inboxes, clock, run, logger, tracker)
+	tracker.wg.Wait()
+	if len(ran) != 1 || ran[0] != inboxes[0].ID {
+		t.Fatalf("first round ran %v, want only the first inbox", ran)
+	}
+	// 占着名额的运行结束了，下一轮才轮到被跳过的收件箱。
+	for range inboxParallelism - 1 {
+		tracker.release()
+	}
+	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inboxes, clock, run, logger, tracker)
+	tracker.wg.Wait()
+	if len(ran) != 2 || ran[1] != inboxes[1].ID {
+		t.Fatalf("second round ran %v, want the skipped inbox next", ran)
 	}
 }

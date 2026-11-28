@@ -195,6 +195,18 @@ type Env struct {
 
 	// DraftID 是本次确认执行关联的草稿。
 	DraftID *uuid.UUID
+
+	// afterCommit 收集事务提交后要调用的回调，见 AfterCommit。
+	afterCommit *[]func()
+}
+
+// AfterCommit 登记一个回调，在本次操作的事务提交成功后按登记顺序调用一次；事务回滚时不调用。
+// 用于只有数据已可见才有意义的动作，例如叫醒后台 worker。回调在提交之后执行，不能再改本次事务的数据，也不应出错。
+// 只有普通操作的事务带它；分阶段操作（Phased）和不经操作层的 Env 没有事务可等，登记会被忽略。
+func (e Env) AfterCommit(f func()) {
+	if e.afterCommit != nil {
+		*e.afterCommit = append(*e.afterCommit, f)
+	}
 }
 
 // Operation 声明一个业务操作。I 是参数，O 是返回值，二者都是普通的 JSON 结构体，

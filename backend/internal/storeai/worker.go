@@ -54,11 +54,19 @@ type RunResult struct {
 	Messages   json.RawMessage
 	Status     string
 	WaitingFor *string
+	// Commit 在保存结果、完成事件的同一个事务里执行；员工对话用它把回答存进对话表。出错时整个保存回滚。
+	Commit func(ctx context.Context, q *dbgen.Queries) error
 }
 
 // RunOnce 对全部门店执行一轮：调度器、派发器，然后处理有待处理事件的收件箱。
 // 一家门店、一个收件箱出错只记日志，不影响其他门店和收件箱。
 func RunOnce(ctx context.Context, pool *pgxpool.Pool, clock func() time.Time, run RunFunc, logger *slog.Logger) {
+	runRound(ctx, pool, clock, run, logger, newInboxTracker(false))
+}
+
+// runRound 执行一轮。tracker 记着哪些收件箱正在跑：RunOnce 的一轮等所有收件箱跑完才返回；
+// RunLoop 的轮不等，跑得慢的收件箱不会拖住别的收件箱（员工对话）下一轮的处理，同一个收件箱仍只有一个在跑。
+func runRound(ctx context.Context, pool *pgxpool.Pool, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -88,13 +96,16 @@ func RunOnce(ctx context.Context, pool *pgxpool.Pool, clock func() time.Time, ru
 		if !process {
 			continue
 		}
-		processInboxes(ctx, pool, store.TenantID, store.ID, inboxes, clock, run, logger)
+		processInboxes(ctx, pool, store.TenantID, store.ID, inboxes, clock, run, logger, tracker)
 	}
 }
 
 // RunLoop 立即执行一轮，之后每 RunInterval 一轮；Wake 会提前触发一轮，直到 ctx 结束。
 func RunLoop(ctx context.Context, pool *pgxpool.Pool, now func() time.Time, run RunFunc, logger *slog.Logger) {
-	RunOnce(ctx, pool, now, run, logger)
+	tracker := newInboxTracker(true)
+	// 退出前等还在跑的收件箱收尾。
+	defer tracker.wg.Wait()
+	runRound(ctx, pool, now, run, logger, tracker)
 	ticker := time.NewTicker(RunInterval)
 	defer ticker.Stop()
 	for {
@@ -102,9 +113,9 @@ func RunLoop(ctx context.Context, pool *pgxpool.Pool, now func() time.Time, run 
 		case <-ctx.Done():
 			return
 		case <-wake:
-			RunOnce(ctx, pool, now, run, logger)
+			runRound(ctx, pool, now, run, logger, tracker)
 		case <-ticker.C:
-			RunOnce(ctx, pool, now, run, logger)
+			runRound(ctx, pool, now, run, logger, tracker)
 		}
 	}
 }
@@ -140,83 +151,174 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	return inboxes, err
 }
 
-func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) {
+// inboxTracker 记着哪些收件箱正在被处理，让同一个收件箱同时只有一个在跑。
+// background 为真时（RunLoop）一轮不等收件箱跑完：跑完且处理了事件的收件箱叫醒 worker，这期间到的事件马上接着处理；
+// 同时在跑的收件箱不超过 inboxParallelism（门店收件箱和每个有对话的员工收件箱各占一个名额），
+// 名额满了就跳过这个收件箱、下一轮再取，不阻塞本轮。互斥只是少跑重复的活，真正的互斥靠数据库里的租约。
+type inboxTracker struct {
+	mu         sync.Mutex
+	busy       map[uuid.UUID]bool
+	wg         sync.WaitGroup
+	background bool
+	slots      chan struct{}
+}
+
+func newInboxTracker(background bool) *inboxTracker {
+	return &inboxTracker{busy: map[uuid.UUID]bool{}, background: background, slots: make(chan struct{}, inboxParallelism)}
+}
+
+// acquire 占一个跨轮共享的名额；满了返回 false，不等待。
+func (t *inboxTracker) acquire() bool {
+	select {
+	case t.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *inboxTracker) release() { <-t.slots }
+
+func (t *inboxTracker) begin(id uuid.UUID) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.busy[id] {
+		return false
+	}
+	t.busy[id] = true
+	t.wg.Add(1)
+	return true
+}
+
+// end 标记收件箱处理结束。processed 为真（处理完了至少一组事件且没出错）才在后台模式叫醒 worker；
+// 出错或没取到事件时不叫醒，等下一次轮询，避免持续出错时连轴空转。
+func (t *inboxTracker) end(id uuid.UUID, processed bool) {
+	t.mu.Lock()
+	delete(t.busy, id)
+	t.mu.Unlock()
+	t.wg.Done()
+	if t.background && processed {
+		Wake()
+	}
+}
+
+func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
 	sem := make(chan struct{}, inboxParallelism)
-	var wg sync.WaitGroup
+	var round sync.WaitGroup
 	for _, inbox := range inboxes {
 		if ctx.Err() != nil {
 			break
 		}
-		wg.Add(1)
-		sem <- struct{}{}
+		if tracker.background {
+			if !tracker.acquire() {
+				continue
+			}
+		} else {
+			sem <- struct{}{}
+		}
+		if !tracker.begin(inbox.ID) {
+			if tracker.background {
+				tracker.release()
+			} else {
+				<-sem
+			}
+			continue
+		}
+		round.Add(1)
 		go func(inbox dbgen.AiInbox) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			processInboxSafely(ctx, pool, tenantID, storeID, inbox, clock, run, logger)
+			defer round.Done()
+			processed := false
+			defer func() {
+				if tracker.background {
+					tracker.release()
+				} else {
+					<-sem
+				}
+				tracker.end(inbox.ID, processed)
+			}()
+			processed = processInboxSafely(ctx, pool, tenantID, storeID, inbox, clock, run, logger)
 		}(inbox)
 	}
-	wg.Wait()
+	if !tracker.background {
+		round.Wait()
+	}
 }
 
-func processInboxSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) {
+// processInboxSafely 处理一个收件箱，返回是否真的处理完了至少一组事件且没出错（据此决定要不要叫醒 worker）。
+func processInboxSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) (processed bool) {
 	ctx, cancel := context.WithTimeout(ctx, inboxTimeout)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error("store ai: inbox panic", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "panic", r)
+			processed = false
 		}
 	}()
-	if err := processInbox(ctx, pool, tenantID, storeID, inbox, clock, run, logger); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("store ai: inbox", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
+	handled, err := processInbox(ctx, pool, tenantID, storeID, inbox, clock, run, logger)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			logger.Error("store ai: inbox", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
+		}
+		return false
 	}
+	return handled
 }
 
-func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) error {
+// processInbox 处理一个收件箱里到期的事件，返回是否处理完了至少一组（出错时恒为 false）。
+func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) (bool, error) {
 	token := uuid.New()
 	claimNow := clock()
 	claimed, events, ok, err := claimInbox(ctx, pool, tenantID, storeID, inbox.ID, token, claimNow)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return nil
+		return false, nil
 	}
 	defer releaseLease(ctx, pool, tenantID, storeID, inbox.ID, token, logger)
 	if len(events) == 0 {
-		return nil
+		return false, nil
 	}
+	handled := false
 	for _, group := range groupEvents(events) {
 		groupNow := clock()
 		renewed, err := renewLease(ctx, pool, tenantID, storeID, inbox.ID, token, groupNow)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !renewed {
-			return ErrLeaseLost
+			return false, ErrLeaseLost
 		}
-		session, err := sessionFor(ctx, pool, tenantID, storeID, inbox.ID, group.subject, groupNow)
-		if err != nil {
-			return err
+		// 员工对话的事件不用会话：消息在对话表里，回答由 RunResult.Commit 存。
+		var session dbgen.AiSession
+		if !conversationGroup(group.subject) {
+			session, err = sessionFor(ctx, pool, tenantID, storeID, inbox.ID, group.subject, groupNow)
+			if err != nil {
+				return false, err
+			}
 		}
 		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run)
 		if runErr != nil {
+			runErr = noRetryForConversation(group.subject, runErr)
 			if err := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result); err != nil {
-				return err
+				return false, err
 			}
 			logger.Warn("store ai: run failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", runErr)
+			handled = true
 			continue
 		}
 		if err := saveGroup(ctx, pool, tenantID, storeID, inbox.ID, token, session, group.events, result, clock()); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
-				return err
+				return false, err
 			}
-			if failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), err, RunResult{}); failErr != nil {
-				return failErr
+			if failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), noRetryForConversation(group.subject, err), RunResult{}); failErr != nil {
+				return false, failErr
 			}
 			logger.Warn("store ai: save failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
 		}
+		handled = true
 	}
-	return nil
+	return handled, nil
 }
 
 func claimInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, now time.Time) (dbgen.AiInbox, []dbgen.AiInboxEvent, bool, error) {
@@ -241,7 +343,7 @@ func claimInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 			return err
 		}
 		// 被置为 failed 的在同一事务里通知老板；通知写失败时整个认领回滚，事件仍是 running，下一轮再来。
-		if err := notifyFailed(ctx, q, now, failedEvents(reset), failureReasonInterrupted); err != nil {
+		if err := recordFailures(ctx, q, now, failedEvents(reset), failureReasonInterrupted, nil); err != nil {
 			return err
 		}
 		rows, err := q.TakePendingEvents(ctx, dbgen.TakePendingEventsParams{
@@ -376,11 +478,12 @@ func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UU
 }
 
 func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, result RunResult, now time.Time) error {
+	conversation := session.ID == uuid.Nil
 	status := result.Status
 	if status == "" {
 		status = "active"
 	}
-	if !validSessionStatus(status) {
+	if !conversation && !validSessionStatus(status) {
 		return ErrInvalidRunResult
 	}
 	messages := result.Messages
@@ -388,7 +491,7 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 		messages = session.Messages
 	}
 	trimmed := bytes.TrimSpace(messages)
-	if len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
+	if !conversation && (len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed)) {
 		return ErrInvalidRunResult
 	}
 	return db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
@@ -399,14 +502,23 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 		} else if err != nil {
 			return err
 		}
-		if _, err := q.SaveSession(ctx, dbgen.SaveSessionParams{
-			Status: status, WaitingFor: result.WaitingFor, Messages: trimmed, UpdatedAt: timestamp(now),
-			ID: session.ID, StoreID: storeID,
-		}); err != nil {
-			return err
+		var sessionID *uuid.UUID
+		if !conversation {
+			if _, err := q.SaveSession(ctx, dbgen.SaveSessionParams{
+				Status: status, WaitingFor: result.WaitingFor, Messages: trimmed, UpdatedAt: timestamp(now),
+				ID: session.ID, StoreID: storeID,
+			}); err != nil {
+				return err
+			}
+			sessionID = &session.ID
+		}
+		if result.Commit != nil {
+			if err := result.Commit(ctx, q); err != nil {
+				return err
+			}
 		}
 		return q.FinishEvents(ctx, dbgen.FinishEventsParams{
-			DoneAt: timestamp(now), SessionID: &session.ID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+			DoneAt: timestamp(now), SessionID: sessionID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
 		})
 	})
 }
@@ -417,7 +529,8 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 // 事件不会悄悄变成 failed，下一轮再重试，所以不会出现失败标记留下而没人知道的情况。
 func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, runErr error, result RunResult) error {
 	message := truncateRunes(runErr.Error(), 200)
-	limit := errors.Is(runErr, ErrRunLimit)
+	var fatal *noRetryError
+	limit := errors.Is(runErr, ErrRunLimit) || errors.As(runErr, &fatal)
 	return db.InTenant(ctx, pool, events[0].TenantID, func(q *dbgen.Queries) error {
 		var rows []dbgen.AiInboxEvent
 		var err error
@@ -445,14 +558,14 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 		if err != nil {
 			return err
 		}
-		return notifyFailed(ctx, q, now, failedEvents(rows), failureReason(runErr))
+		return recordFailures(ctx, q, now, failedEvents(rows), failureReason(runErr), runErr)
 	})
 }
 
 // saveLimitSession 把撞上限的运行已经产生的消息存回会话；会话状态和等待对象保持原样。
 func saveLimitSession(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, session dbgen.AiSession, result RunResult, now time.Time) error {
 	trimmed := bytes.TrimSpace(result.Messages)
-	if len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
+	if session.ID == uuid.Nil || len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
 		return nil
 	}
 	_, err := q.SaveSession(ctx, dbgen.SaveSessionParams{

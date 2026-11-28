@@ -40,6 +40,7 @@ func TestSystemPromptGolden(t *testing.T) {
 		"开单前先用 search_customers、list_items、quote_item_price、list_customer_cards 查清顾客、项目、价格和可用的卡；查不到或有歧义时先问员工。\n" +
 		"团购开单只针对已核销、未关联单据的核销记录（list_redemptions unlinked_only），AI 不能核销。\n" +
 		"用户要做的事如果没有对应的工具，直接说明你不能做这件事，请有权限的同事在系统里操作，不要追问细节。\n" +
+		"历史里出现“【草稿结果】”开头的说明，是草稿被确认或被拒绝的结果：确认了就接着做下一步（如果有），拒绝了就按原因调整或问清楚，不要重复起草同一张。\n" +
 		"用中文简洁回答。\n" +
 		"今天是 2026-11-10。本次提问的员工：王老板；角色：老板。"
 	if got := systemPrompt(caller, day); got != want {
