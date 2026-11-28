@@ -688,6 +688,16 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 还没接：前端、交办的页面回答操作、员工对话进收件箱、员工记忆、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
 
+## AI 用量（#405）
+
+每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器 `classifier`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 五种，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
+
+用量来自 Chat Completions 响应的 `usage`：`prompt_tokens`、`completion_tokens`，缓存命中优先读 `prompt_tokens_details.cached_tokens`，其次 DeepSeek 的 `prompt_cache_hit_tokens`；`ai.Message.Usage` 不进会话持久化 JSON，也不发回模型。三个调用点经 `ai.ChatRecorded` 调模型，再用 `aiusage` 在一个短租户事务里写行；写失败只记日志，不影响对话或运行。
+
+只读操作 `ai_usage_summary`（权限 `settings.manage`，即 AI 设置页的权限，不给 AI 当工具）返回本店近 7 个营业日（含今天，营业日口径同报表，从今天往前排）每天和 7 天合计的：`calls`、`failures`、`input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入；输入为 0 或未知时为 `null`）、`estimated_cost`（元，4 位小数字符串），每天和合计各带按 `run_kind` 的分项。token 未知的行计入次数、不计入 token 合计；缓存命中只统计输入已知的行。
+
+单价由环境变量 `AI_MODEL_PRICES` 配：`模型名=输入,缓存命中输入,输出`，每百万 token 的元数，最多 4 位小数，多个模型用分号分隔，例如 `deepseek-v4.1-flash=1,0.02,2;other=3,0.3,6`。输入价只算没命中缓存的部分。服务商不返回缓存字段时缓存命中按 0 计（命中率 0%、花费按全价输入）；评测报告在缓存未知时命中率显示「—」。单价上限每百万 token 一万元，超出视为格式不合法。没配某个模型的单价，用到它的那一天、那一项和合计的 `estimated_cost` 都是 `null`（不是 0），前端据此不显示花费。格式不合法时服务启动失败。花费用整数算，不用浮点。
+
 ## AI 评测
 
 `internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：40 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。

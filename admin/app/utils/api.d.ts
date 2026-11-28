@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/ai_usage_summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按营业日汇总本店近 7 个营业日的 AI 模型调用次数、token、缓存命中率和估算花费 */
+        post: operations["ai_usage_summary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/approve_aftersale": {
         parameters: {
             query?: never;
@@ -3830,6 +3847,7 @@ export interface components {
             id: string;
             method: string;
         };
+        Ai_usage_summaryRequest: Record<string, never>;
         Appointment: {
             /** Format: date-time */
             created_at: string;
@@ -7659,6 +7677,118 @@ export interface components {
             sales_staff_ids?: string[];
             to_type_id: string;
         };
+        UsageDayFigures: {
+            by_run_kind: components["schemas"]["UsageKindFigures"][];
+            /**
+             * Format: double
+             * @description 缓存命中率，0 到 1；没有已知输入时为空
+             */
+            cache_hit_rate: number | null;
+            /**
+             * Format: int64
+             * @description 缓存命中的输入 token 合计
+             */
+            cached_input_tokens: number;
+            /**
+             * Format: int64
+             * @description 调用次数，含失败和没返回用量的调用
+             */
+            calls: number;
+            /** Format: date */
+            day: string;
+            /** @description 估算花费，单位元；用到的模型没配单价或没有已知 token 时为空 */
+            estimated_cost: string | null;
+            /**
+             * Format: int64
+             * @description 失败的调用次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 输入 token 合计，含缓存命中的部分；没返回用量的调用不计入
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 合计
+             */
+            output_tokens: number;
+        };
+        UsageFigures: {
+            /**
+             * Format: double
+             * @description 缓存命中率，0 到 1；没有已知输入时为空
+             */
+            cache_hit_rate: number | null;
+            /**
+             * Format: int64
+             * @description 缓存命中的输入 token 合计
+             */
+            cached_input_tokens: number;
+            /**
+             * Format: int64
+             * @description 调用次数，含失败和没返回用量的调用
+             */
+            calls: number;
+            /** @description 估算花费，单位元；用到的模型没配单价或没有已知 token 时为空 */
+            estimated_cost: string | null;
+            /**
+             * Format: int64
+             * @description 失败的调用次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 输入 token 合计，含缓存命中的部分；没返回用量的调用不计入
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 合计
+             */
+            output_tokens: number;
+        };
+        UsageKindFigures: {
+            /**
+             * Format: double
+             * @description 缓存命中率，0 到 1；没有已知输入时为空
+             */
+            cache_hit_rate: number | null;
+            /**
+             * Format: int64
+             * @description 缓存命中的输入 token 合计
+             */
+            cached_input_tokens: number;
+            /**
+             * Format: int64
+             * @description 调用次数，含失败和没返回用量的调用
+             */
+            calls: number;
+            /** @description 估算花费，单位元；用到的模型没配单价或没有已知 token 时为空 */
+            estimated_cost: string | null;
+            /**
+             * Format: int64
+             * @description 失败的调用次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 输入 token 合计，含缓存命中的部分；没返回用量的调用不计入
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 合计
+             */
+            output_tokens: number;
+            /** @enum {string} */
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier";
+        };
+        UsageSummary: {
+            by_run_kind: components["schemas"]["UsageKindFigures"][];
+            days: components["schemas"]["UsageDayFigures"][];
+            total: components["schemas"]["UsageFigures"];
+        };
         VoidOrderInput: {
             order_id: string;
             reason: string;
@@ -7976,6 +8106,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Card"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    ai_usage_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Ai_usage_summaryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
                 };
             };
             /** @description Error */

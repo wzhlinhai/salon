@@ -9,18 +9,20 @@
 
 ## 已有报告
 
-| 文件 | commit | 模型 | 总体通过 | 说明 |
-|---|---|---|---|---|
-| `20261114-deepseek-v4.1-flash-v1.json` | a5f74ba | deepseek-v4.1-flash（OpenCode Go） | 57.5%（23/40） | 首次真实基线，暴露评分、用例和两个产品缺陷（#210） |
-| `20261115-deepseek-v4.1-flash-v2.json` | 5a1f132 | 同上 | 82.0%（32/39，另 1 条已知缺口） | #210 校准之后；用例文件已换，与 v1 比较须加 `--allow-different-cases` |
-| `20261115-deepseek-v4.1-flash-v3.json` | 68fca6b | 同上 | 84.6%（33/39） | #215 第 2 轮之后；回答 94.9%。暴露 set_order_item_staff 整体替换未说明（第 3 轮修） |
-| `20261115-deepseek-v4.1-flash-v4.json` | 22f2157 | 同上 | 92.3%（36/39） | #215 第 3 轮之后；改助理时模型照原样带上大工（新工具说明生效） |
-| `20261127-deepseek-v4.1-flash-classifier.json` | #396 B2 修复前 | deepseek-v4.1-flash（OpenCode Go） | 84.2%（16/19） | #396 B2 修复前的分类器真实基线；漏拦已撤回重复、完整姓名、已关联还标 now |
-| `20261127-deepseek-v4.1-flash-agent.json` | #396 B2 修复前 | 同上 | 16.7%（1/6） | #396 B2 修复前的门店运行基线，按当时的严格序列口径；多数失败是额外只读调用或员工没走 request 流程 |
-| `20261127-deepseek-v4.1-flash-classifier-v2.json` | #396 B2 修复后 | 同上 | 95.0%（19/20） | 剩下 duplicate-withdrawn-allowed：抖音券未关联、离撤销不到 1 小时却标 daily，模型要求改 now，判得合理，下次调用例时改档位 |
-| `20261128-deepseek-v4.1-flash-agent.json` | #396 B2 修复后 | 同上 | 100%（6/6） | 新打分口径：忽略只读调用、写工具必须成功；同日前一次跑有 4 条网关返回「AI 暂时不可用」，已丢弃重跑 |
-| `20261128-deepseek-v4.1-flash-agent-digest.json` | #401 2a 修复前 | 同上 | 77.8%（7/9） | 加入 3 条汇总用例；两条汇总模型一直调只读工具直到轮数用完、没发汇总；发出的一条从只读工具查到实收/应收写进正文（当时没有数字校验） |
-| `20261128-deepseek-v4.1-flash-agent-digest-v2.json` | #401 2a 修复后 | 同上 | 100%（9/9） | 汇总只给 send_digest/finish、恢复数字校验、允许写通知条数；中间一次 8/9 是「今日通知 2 条」被拒后重写，因此把通知条数加进白名单 |
+| 文件 | commit | 模型 | 总体通过 | 说明 | 输入/输出 token | 缓存命中率 | 估算花费 |
+|---|---|---|---|---|---|---|---|
+| `20261114-deepseek-v4.1-flash-v1.json` | a5f74ba | deepseek-v4.1-flash（OpenCode Go） | 57.5%（23/40） | 首次真实基线，暴露评分、用例和两个产品缺陷（#210） | — | — | — |
+| `20261115-deepseek-v4.1-flash-v2.json` | 5a1f132 | 同上 | 82.0%（32/39，另 1 条已知缺口） | #210 校准之后；用例文件已换，与 v1 比较须加 `--allow-different-cases` | — | — | — |
+| `20261115-deepseek-v4.1-flash-v3.json` | 68fca6b | 同上 | 84.6%（33/39） | #215 第 2 轮之后；回答 94.9%。暴露 set_order_item_staff 整体替换未说明（第 3 轮修） | — | — | — |
+| `20261115-deepseek-v4.1-flash-v4.json` | 22f2157 | 同上 | 92.3%（36/39） | #215 第 3 轮之后；改助理时模型照原样带上大工（新工具说明生效） | — | — | — |
+| `20261127-deepseek-v4.1-flash-classifier.json` | #396 B2 修复前 | deepseek-v4.1-flash（OpenCode Go） | 84.2%（16/19） | #396 B2 修复前的分类器真实基线；漏拦已撤回重复、完整姓名、已关联还标 now | — | — | — |
+| `20261127-deepseek-v4.1-flash-agent.json` | #396 B2 修复前 | 同上 | 16.7%（1/6） | #396 B2 修复前的门店运行基线，按当时的严格序列口径；多数失败是额外只读调用或员工没走 request 流程 | — | — | — |
+| `20261127-deepseek-v4.1-flash-classifier-v2.json` | #396 B2 修复后 | 同上 | 95.0%（19/20） | 剩下 duplicate-withdrawn-allowed：抖音券未关联、离撤销不到 1 小时却标 daily，模型要求改 now，判得合理，下次调用例时改档位 | — | — | — |
+| `20261128-deepseek-v4.1-flash-agent.json` | #396 B2 修复后 | 同上 | 100%（6/6） | 新打分口径：忽略只读调用、写工具必须成功；同日前一次跑有 4 条网关返回「AI 暂时不可用」，已丢弃重跑 | — | — | — |
+| `20261128-deepseek-v4.1-flash-agent-digest.json` | #401 2a 修复前 | 同上 | 77.8%（7/9） | 加入 3 条汇总用例；两条汇总模型一直调只读工具直到轮数用完、没发汇总；发出的一条从只读工具查到实收/应收写进正文（当时没有数字校验） | — | — | — |
+| `20261128-deepseek-v4.1-flash-agent-digest-v2.json` | #401 2a 修复后 | 同上 | 100%（9/9） | 汇总只给 send_digest/finish、恢复数字校验、允许写通知条数；中间一次 8/9 是「今日通知 2 条」被拒后重写，因此把通知条数加进白名单 | — | — | — |
+
+用量列（#405）：新报告里每条用例和 `aggregates.usage` 都带 `input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入）和 `estimated_cost`（元）。真实模型跑时取服务商返回的 usage，录像（cassette）每次调用也存下 `usage`，离线重放时报告用录像里的用量；旧录像和旧报告没有用量，字段缺省，表里填「—」。估算花费用环境变量 `AI_MODEL_PRICES`（格式见 `backend/README.md`「AI 用量」）按模型名算，真实跑用 `AI_MODEL`，重放用录像里记的 `model`；没配该模型单价就只报 token，不报花费。`aieval` 打印报告时多一行「用量」。
 
 v2 剩下的 7 条失败中，5 条是评分误判（日期写法、"1 人"这类说法、禁止词出现在否定句里、拒绝措辞），2 条是模型行为（没有工具时没明说做不了；用草稿 id 调 preview_checkout），见 #215。
 - 比较时用例文件哈希必须一致；确实换了用例才加 `--allow-different-cases`，并在报告或提交说明里写清原因。

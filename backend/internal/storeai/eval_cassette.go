@@ -16,9 +16,11 @@ import (
 
 // EvalCassette 是门店 AI 评测按用例和调用顺序保存的模型响应。
 type EvalCassette struct {
-	Version      int                          `json:"version"`
-	CaseFileHash string                       `json:"case_file_hash"`
-	Cases        map[string]EvalCaseRecording `json:"cases"`
+	Version      int    `json:"version"`
+	CaseFileHash string `json:"case_file_hash"`
+	// Model 是录制时的模型名，回放时用它查单价；旧录像没有这一项。
+	Model string                       `json:"model,omitempty"`
+	Cases map[string]EvalCaseRecording `json:"cases"`
 }
 
 // EvalCaseRecording 是一条用例的全部模型响应和录制时的符号引用。
@@ -34,12 +36,15 @@ type EvalRecordedCall struct {
 	System   string      `json:"system,omitempty"`
 	Users    []string    `json:"users,omitempty"`
 	Response *ai.Message `json:"response,omitempty"`
-	Error    string      `json:"error,omitempty"`
+	// Usage 是这次响应的模型用量；旧录像没有这一项，回放时用量为空。
+	Usage *ai.Usage `json:"usage,omitempty"`
+	Error string    `json:"error,omitempty"`
 }
 
 // EvalRecorder 记录每个用例的模型调用。
 type EvalRecorder struct {
 	mu    sync.Mutex
+	model string
 	cases map[string]*EvalCaseRecording
 }
 
@@ -57,7 +62,7 @@ func (r *EvalRecorder) Model(caseID string, refs map[string]string, inner ai.Mod
 func (r *EvalRecorder) Cassette(caseFileHash string) *EvalCassette {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := &EvalCassette{Version: 1, CaseFileHash: caseFileHash, Cases: map[string]EvalCaseRecording{}}
+	out := &EvalCassette{Version: 1, CaseFileHash: caseFileHash, Model: r.model, Cases: map[string]EvalCaseRecording{}}
 	for id, recording := range r.cases {
 		out.Cases[id] = *recording
 	}
@@ -80,8 +85,12 @@ func (m *evalRecordingModel) Chat(ctx context.Context, messages []ai.Message, to
 	} else {
 		copied := message
 		record.Response = &copied
+		record.Usage = message.Usage
 	}
 	m.recorder.mu.Lock()
+	if name := ai.ModelName(m.inner); name != ai.UnknownModelName {
+		m.recorder.model = name
+	}
 	recording := m.recorder.cases[m.caseID]
 	if recording == nil {
 		recording = &EvalCaseRecording{Refs: cloneEvalRefs(m.refs)}
@@ -163,6 +172,7 @@ func (m *evalReplayModel) Chat(_ context.Context, messages []ai.Message, tools [
 		m.err = fmt.Errorf("replay cassette %s 第 %d 次调用：%w", m.caseID, m.call, err)
 		return ai.Message{}, m.err
 	}
+	message.Usage = record.Usage
 	return message, nil
 }
 

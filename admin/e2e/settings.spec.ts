@@ -309,3 +309,38 @@ test('保存设置时连点只改一次', async ({ page }) => {
   await expect(page.getByText(`${tomorrow} 起改为 02:30`)).toBeVisible()
   expect(calls).toBe(1)
 })
+
+// #405：老板看到近 7 个营业日的 AI 用量和合计；没配单价时不出花费列；店长看不到。
+test('老板看 AI 用量：7 个营业日加合计，没配单价不显示花费', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings')
+  const usage = page.locator('[data-setting=ai_usage]')
+  await expect(usage.getByRole('heading', { name: 'AI 用量' })).toBeVisible()
+  await expect(usage.locator('tbody tr')).toHaveCount(8)
+  await expect(usage.locator('[data-usage-total]')).toContainText('合计')
+  await expect(usage.locator('thead')).not.toContainText('估算花费')
+})
+
+test('AI 用量配了单价时显示花费和缓存命中率', async ({ page }) => {
+  const zero = { calls: 0, failures: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, cache_hit_rate: null, estimated_cost: null }
+  const used = { calls: 3, failures: 1, input_tokens: 12000, cached_input_tokens: 9000, output_tokens: 800, cache_hit_rate: 0.75, estimated_cost: '0.0123' }
+  const days = Array.from({ length: 7 }, (_, i) => ({ ...(i === 0 ? used : zero), day: `2026-01-0${7 - i}`, by_run_kind: [] }))
+  await page.route('**/api/ops/ai_usage_summary', route => route.fulfill({ json: { days, total: used, by_run_kind: [] } }))
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings')
+  const usage = page.locator('[data-setting=ai_usage]')
+  await expect(usage.locator('thead')).toContainText('估算花费')
+  const first = usage.locator('tbody tr').first()
+  await expect(first).toContainText('12,000')
+  await expect(first).toContainText('75%')
+  await expect(first).toContainText('¥0.0123')
+  await expect(usage.locator('tbody tr').nth(1)).toContainText('—')
+})
+
+test('店长看不到 AI 用量', async ({ page }) => {
+  const manager = await hire('店长')
+  await login(page, manager.account, manager.password)
+  await page.goto('/settings')
+  await expect(page.locator('[data-setting=business_hours]')).toBeVisible()
+  await expect(page.locator('[data-setting=ai_usage]')).toHaveCount(0)
+})

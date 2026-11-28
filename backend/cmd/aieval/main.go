@@ -26,6 +26,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
 const usage = "usage: aieval run [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases]"
@@ -89,6 +90,11 @@ func runSuite(outPath, recordPath, replayPath string) error {
 		return err
 	}
 	modelName := envOr("AI_MODEL", ai.DefaultModel)
+	priceModel := modelName
+	prices, err := aiusage.PricesFromEnv()
+	if err != nil {
+		return err
+	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
 	host := hostOnly(baseURL)
 	var factory eval.ModelFactory
@@ -104,7 +110,7 @@ func runSuite(outPath, recordPath, replayPath string) error {
 			return fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suite.Hash)
 		}
 		replay = eval.NewReplay(cassette)
-		modelName = "replay"
+		modelName, priceModel = "replay", cassette.Model
 		host = "offline"
 		factory = func(c eval.Case, f *eval.Fixture) ai.Model { return replay.Model(c, f) }
 	default:
@@ -127,6 +133,7 @@ func runSuite(outPath, recordPath, replayPath string) error {
 	tb := eval.NewCLITB()
 	report, err := eval.Run(context.Background(), tb, suite, eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now,
+		Prices: prices, PriceModel: priceModel,
 	}, factory)
 	if err != nil {
 		tb.RunCleanups()
@@ -200,9 +207,42 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ToolSelectionAccuracy*100, report.Aggregates.Overall.ArgumentCallAccuracy*100,
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
+	printUsage(report.Aggregates.Usage)
 	if report.KnownGaps.Overall.Cases > 0 {
 		fmt.Printf("\n已知缺口（单独统计）：%d 条，通过率 %.1f%%\n", report.KnownGaps.Overall.Cases, report.KnownGaps.Overall.OverallAccuracy*100)
 	}
+}
+
+// printUsage 打印一份用量；没有用量（旧录像）时打印「—」，没配单价时没有花费一项。
+func printUsage(usage eval.UsageReport) {
+	if usage.InputTokens == nil && usage.OutputTokens == nil {
+		fmt.Println("用量：—")
+		return
+	}
+	fmt.Printf("用量：输入 %s（缓存命中 %s，命中率 %s）  输出 %s  估算花费 %s\n",
+		tokenText(usage.InputTokens), tokenText(usage.CachedInputTokens), rateText(usage.CacheHitRate),
+		tokenText(usage.OutputTokens), costText(usage.EstimatedCost))
+}
+
+func tokenText(value *int64) string {
+	if value == nil {
+		return "—"
+	}
+	return fmt.Sprint(*value)
+}
+
+func rateText(value *float64) string {
+	if value == nil {
+		return "—"
+	}
+	return percent(*value)
+}
+
+func costText(value *string) string {
+	if value == nil {
+		return "—"
+	}
+	return "¥" + *value
 }
 
 func printAggregates(aggregates eval.Aggregates) {

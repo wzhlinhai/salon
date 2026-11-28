@@ -16,6 +16,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -41,6 +42,7 @@ type AgentCaseResult struct {
 	Actual      []AgentCall `json:"actual"`
 	Hit         bool        `json:"hit"`
 	Error       string      `json:"error,omitempty"`
+	eval.UsageReport
 }
 
 // AgentReport 是一整套门店运行评测的结果。
@@ -52,6 +54,18 @@ type AgentReport struct {
 	Pass         int               `json:"pass"`
 	Accuracy     float64           `json:"accuracy"`
 	Cases        []AgentCaseResult `json:"cases"`
+	// Usage 是整套用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
+	Usage eval.UsageReport `json:"usage"`
+}
+
+// ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
+func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
+	reports := make([]eval.UsageReport, len(r.Cases))
+	for i := range r.Cases {
+		r.Cases[i].UsageReport = r.Cases[i].Priced(prices, priceModel)
+		reports[i] = r.Cases[i].UsageReport
+	}
+	r.Usage = eval.AddReports(reports, prices, priceModel)
 }
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
@@ -70,6 +84,7 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 	if report.Total > 0 {
 		report.Accuracy = float64(report.Pass) / float64(report.Total)
 	}
+	report.ApplyPrices(nil, "")
 	return report, nil
 }
 
@@ -163,8 +178,9 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		return result
 	}
 
+	meter := &ai.UsageMeter{}
 	runner := &storeai.Runner{
-		Registry: f.Shop.Registry, Model: func() ai.Model { return factory(testCase, f) },
+		Registry: f.Shop.Registry, Model: func() ai.Model { meter.Inner = factory(testCase, f); return meter },
 		Classifier: func() ai.Model { return agentAllowClassifier{} }, Logger: evalDiscardLogger(),
 	}
 	runResult, err := runner.Run(ctx, storeai.RunInput{
@@ -174,6 +190,7 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 			return db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, fn)
 		},
 	})
+	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
 	if err != nil {
 		result.Error = err.Error()
 		return result

@@ -273,6 +273,8 @@ onMounted(loadSources)
       </div>
     </section>
 
+    <AiUsage v-if="can('settings.manage')" />
+
     <UModal v-model:open="renameOpen" title="修改门店名">
       <template #body>
         <UFormField label="门店名" required><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>

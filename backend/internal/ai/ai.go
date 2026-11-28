@@ -70,6 +70,8 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Usage 是模型这次响应带回的用量，只在内存里传给记账和评测：不进会话的持久化 JSON，也不发回模型。
+	Usage *Usage `json:"-"`
 }
 
 // Model 是一次聊天补全的模型适配接口。
@@ -117,6 +119,7 @@ type Chat struct {
 	now          func() time.Time
 	businessDate BusinessDateFunc
 	timeout      time.Duration
+	record       CallRecorder
 }
 
 // BusinessDateFunc 把一个时刻换算成调用者门店的营业日。
@@ -125,6 +128,12 @@ type BusinessDateFunc func(ctx context.Context, caller ops.Caller, now time.Time
 // NewChat 返回对话服务。model 在每次请求时读取，便于测试替换且不把密钥放进注册表。
 func NewChat(registry *ops.Registry, model func() Model, now func() time.Time, businessDate BusinessDateFunc) *Chat {
 	return &Chat{registry: registry, model: model, now: now, businessDate: businessDate, timeout: AskTimeout}
+}
+
+// WithCallRecorder 设置模型调用记录器；不设置时不记录。返回自身，便于链式构造。
+func (c *Chat) WithCallRecorder(record CallRecorder) *Chat {
+	c.record = record
+	return c
 }
 
 // Ask 用调用者本人的权限回答一组 user/assistant 消息；draftID 是人在草稿卡上点「修改」的那张草稿。
@@ -161,7 +170,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	draftCalls := 0
 	for range MaxModelCalls {
-		message, err := model.Chat(ctx, messages, tools)
+		message, err := ChatRecorded(ctx, model, messages, tools, ModelCall{
+			TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now,
+		}, c.record)
 		if err != nil {
 			return Answer{}, askError(ctx, err)
 		}

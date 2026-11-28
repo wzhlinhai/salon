@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -156,8 +157,13 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		logger = slog.Default()
 	}
 	wrote := false
+	meta := ai.ModelCall{
+		TenantID: in.TenantID, StoreID: in.StoreID, RunKind: rc.runKind(),
+		InboxID: &in.Inbox.ID, SessionID: &in.Session.ID, CalledAt: in.Now,
+	}
+	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), logger)
 	for range ai.MaxModelCalls {
-		message, err := model.Chat(ctx, messages, tools)
+		message, err := ai.ChatRecorded(ctx, model, messages, tools, meta, record)
 		if err != nil {
 			if wrote {
 				logger.Warn("store ai: model failed after a successful write; saving and finishing events", "inbox_id", in.Inbox.ID, "err", err)
@@ -204,6 +210,18 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		}
 	}
 	return RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor}, nil
+}
+
+// runKind 是这次运行在模型调用记录里的种类。
+func (rc *runContext) runKind() string {
+	switch {
+	case rc.storeRun:
+		return ai.RunKindStore
+	case rc.digest != nil:
+		return ai.RunKindDigest
+	default:
+		return ai.RunKindStaff
+	}
 }
 
 func (rc *runContext) tools() []ops.Tool {

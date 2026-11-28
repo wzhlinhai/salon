@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -28,6 +29,10 @@ type RunConfig struct {
 	BaseURLHost string
 	GitCommit   string
 	Timestamp   time.Time
+	// Prices 是按模型配的单价，PriceModel 是查单价用的模型名（回放时是录像里的模型名）；
+	// 没配单价时报告只有 token。PriceModel 为空时用 ModelName。
+	Prices     aiusage.Prices
+	PriceModel string
 	// Now 是报告时间和耗时用的时钟；不填时使用固定评测时刻，耗时记为零。
 	Now func() time.Time
 }
@@ -44,6 +49,10 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		Model: cfg.ModelName, BaseURLHost: cfg.BaseURLHost, GitCommit: cfg.GitCommit,
 		Timestamp: cfg.Timestamp, CaseFileHash: suite.Hash, CaseCount: len(suite.Cases),
 	}}
+	priceModel := cfg.PriceModel
+	if priceModel == "" {
+		priceModel = cfg.ModelName
+	}
 	promptTools := map[string]bool{}
 	for _, c := range suite.Cases {
 		child := &caseTB{TB: t}
@@ -76,6 +85,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		result := ScoreCase(resolved, Observed{Reply: answer.Reply, Sources: answer.Sources, Drafts: answer.Drafts, DraftTools: draftTools}, askErr)
 		result.LatencyMS = latency.Milliseconds()
 		result.ModelCalls = counted.Count()
+		result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
 		tools := fixture.Shop.Registry.ChatTools(caller)
 		if resolved.Refusal || resolved.Category == "refusal" {
 			result.OfferedTools = toolNames(tools)
@@ -99,6 +109,8 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	report.Run.PromptHash = ai.PromptFingerprint(tools)
 	report.Aggregates = Aggregate(report.Cases, false)
 	report.KnownGaps = Aggregate(report.Cases, true)
+	report.Aggregates.Usage = casesUsage(report.Cases, false, cfg.Prices, priceModel)
+	report.KnownGaps.Usage = casesUsage(report.Cases, true, cfg.Prices, priceModel)
 	return report, nil
 }
 
@@ -114,11 +126,16 @@ func GitCommit() string {
 type countingModel struct {
 	inner ai.Model
 	calls int
+	sum   ai.UsageSum
 }
 
 func (m *countingModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
 	m.calls++
-	return m.inner.Chat(ctx, messages, tools)
+	message, err := m.inner.Chat(ctx, messages, tools)
+	if err == nil {
+		m.sum.Add(message.Usage)
+	}
+	return message, err
 }
 
 func (m *countingModel) Count() int { return m.calls }

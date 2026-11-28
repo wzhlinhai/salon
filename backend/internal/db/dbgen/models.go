@@ -168,6 +168,23 @@ type AiMemoryFile struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type AiModelCall struct {
+	TenantID          uuid.UUID
+	StoreID           uuid.UUID
+	ID                uuid.UUID
+	CalledAt          pgtype.Timestamptz
+	Model             string
+	RunKind           string
+	InboxID           *uuid.UUID
+	SessionID         *uuid.UUID
+	InputTokens       *int64
+	CachedInputTokens *int64
+	OutputTokens      *int64
+	LatencyMs         int32
+	Ok                bool
+	Error             *string
+}
+
 type AiOutbox struct {
 	TenantID    uuid.UUID
 	StoreID     uuid.UUID
