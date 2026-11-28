@@ -696,7 +696,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 只读操作 `ai_usage_summary`（权限 `settings.manage`，即 AI 设置页的权限，不给 AI 当工具）返回本店近 7 个营业日（含今天，营业日口径同报表，从今天往前排）每天和 7 天合计的：`calls`、`failures`、`input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入；输入为 0 或未知时为 `null`）、`estimated_cost`（元，4 位小数字符串），每天和合计各带按 `run_kind` 的分项。token 未知的行计入次数、不计入 token 合计；缓存命中只统计输入已知的行。
 
-单价由环境变量 `AI_MODEL_PRICES` 配：`模型名=输入,缓存命中输入,输出`，每百万 token 的元数，最多 4 位小数，多个模型用分号分隔，例如 `deepseek-v4.1-flash=1,0.02,2;other=3,0.3,6`。输入价只算没命中缓存的部分。没配某个模型的单价，用到它的那一天、那一项和合计的 `estimated_cost` 都是 `null`（不是 0），前端据此不显示花费。格式不合法时服务启动失败。花费用整数算，不用浮点。
+单价由环境变量 `AI_MODEL_PRICES` 配：`模型名=输入,缓存命中输入,输出`，每百万 token 的元数，最多 4 位小数，多个模型用分号分隔，例如 `deepseek-v4.1-flash=1,0.02,2;other=3,0.3,6`。输入价只算没命中缓存的部分。服务商不返回缓存字段时缓存命中按 0 计（命中率 0%、花费按全价输入）；评测报告在缓存未知时命中率显示「—」。单价上限每百万 token 一万元，超出视为格式不合法。没配某个模型的单价，用到它的那一天、那一项和合计的 `estimated_cost` 都是 `null`（不是 0），前端据此不显示花费。格式不合法时服务启动失败。花费用整数算，不用浮点。
 
 ## AI 评测
 

@@ -29,12 +29,22 @@ func TestParsePricesAndCost(t *testing.T) {
 }
 
 func TestParsePricesRejectsMalformed(t *testing.T) {
-	for _, spec := range []string{"x", "x=1,2", "=1,2,3", "x=1,2,a", "x=1,2,-3", "x=1,2,0.12345", "x=1,2,3;x=1,2,3"} {
+	for _, spec := range []string{"x", "x=1,2", "=1,2,3", "x=1,2,a", "x=1,2,-3", "x=1,2,0.12345", "x=1,2,3;x=1,2,3", "x=10000.0001,1,1", "x=10001,1,1", "x=1,2,99999999999"} {
 		if _, err := aiusage.ParsePrices(spec); err == nil || !strings.Contains(err.Error(), aiusage.PricesEnv) {
 			t.Fatalf("spec %q: err = %v", spec, err)
 		}
 	}
 	if prices, err := aiusage.ParsePrices(""); err != nil || len(prices) != 0 {
 		t.Fatalf("empty spec: %v %v", prices, err)
+	}
+}
+
+func TestParsePricesCapsUnitPrice(t *testing.T) {
+	prices, err := aiusage.ParsePrices("x=10000,0,10000.0000")
+	if err != nil || prices["x"].Input != 100_000_000 {
+		t.Fatalf("the cap itself must be accepted: %v %v", prices, err)
+	}
+	if _, err := aiusage.ParsePrices("x=10000.0001,0,0"); err == nil {
+		t.Fatal("a price above the cap must be rejected")
 	}
 }

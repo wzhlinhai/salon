@@ -63,6 +63,10 @@ func ParsePrices(spec string) (Prices, error) {
 // PricesFromEnv 读取环境变量里的单价。
 func PricesFromEnv() (Prices, error) { return ParsePrices(os.Getenv(PricesEnv)) }
 
+// maxYuanPerMillion 是单价上限：每百万 token 一万元。远超任何真实模型的价格，
+// 只用来挡配置笔误，并保证 Cost 里 token 数乘单价整数不会溢出 int64。
+const maxYuanPerMillion = 10_000
+
 // parseYuan 把「元」的十进制文本（最多 4 位小数）转成万分之一元。
 func parseYuan(text string) (int64, error) {
 	whole, frac, _ := strings.Cut(text, ".")
@@ -70,7 +74,7 @@ func parseYuan(text string) (int64, error) {
 		return 0, fmt.Errorf("invalid")
 	}
 	units, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || units > 1_000_000 {
+	if err != nil || units > maxYuanPerMillion {
 		return 0, fmt.Errorf("invalid")
 	}
 	fracUnits := int64(0)
@@ -80,7 +84,10 @@ func parseYuan(text string) (int64, error) {
 			return 0, fmt.Errorf("invalid")
 		}
 	}
-	return units*priceScale + fracUnits, nil
+	if value := units*priceScale + fracUnits; value <= maxYuanPerMillion*priceScale {
+		return value, nil
+	}
+	return 0, fmt.Errorf("invalid")
 }
 
 // Tokens 是一组调用里已知的 token 合计：Input 含缓存命中的部分。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,10 @@ const (
 	RunKindDigest     = "digest"
 	RunKindClassifier = "classifier"
 )
+
+// recordTimeout 是记一次模型调用最多等多久。记账脱离了调用方的取消和期限，
+// 没有它库卡住时每次模型调用都会无限阻塞在记账上；超时只记日志，业务结果照常返回。
+var recordTimeout = 5 * time.Second
 
 // maxCallErrorRunes 是模型调用失败原因最多保留的字数。
 const maxCallErrorRunes = 200
@@ -138,8 +143,13 @@ func ChatRecorded(ctx context.Context, model Model, messages []Message, tools []
 	} else {
 		meta.Usage = message.Usage
 	}
-	// 调用已经结束；调用方的上下文超时或取消时，记账仍要完成。
-	record(context.WithoutCancel(ctx), meta)
+	// 调用已经结束；调用方的上下文超时或取消时，记账仍要完成，但要有自己的期限，库卡住时不能拖住业务。
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	record(recordCtx, meta)
+	if recordCtx.Err() != nil {
+		slog.Error("ai usage: record model call timed out", "run_kind", meta.RunKind, "store_id", meta.StoreID)
+	}
 	return message, err
 }
 

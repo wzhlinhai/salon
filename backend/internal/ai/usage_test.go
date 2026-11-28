@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -115,6 +116,32 @@ func TestChatRecordedRecordsSuccessAndFailure(t *testing.T) {
 	}
 	if got := ai.CallErrorText(errors.New("顾客 13800000000 的消息")); got != "error" {
 		t.Fatalf("error text must not carry the message, got %q", got)
+	}
+}
+
+func TestChatRecordedBoundsStuckRecording(t *testing.T) {
+	defer ai.SetRecordTimeout(50 * time.Millisecond)()
+	stuck := func(ctx context.Context, _ ai.ModelCall) { <-ctx.Done() }
+	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{Role: ai.RoleAssistant, Content: "好"}, nil
+	}}
+	// 调用方的上下文已取消，记账仍只受自己的期限约束。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	var message ai.Message
+	var err error
+	go func() {
+		message, err = ai.ChatRecorded(ctx, model, nil, nil, ai.ModelCall{}, stuck)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ChatRecorded must return once the recording deadline passes")
+	}
+	if err != nil || message.Content != "好" {
+		t.Fatalf("business result must be unchanged: %+v %v", message, err)
 	}
 }
 
