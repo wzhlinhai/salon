@@ -310,27 +310,6 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	}
 }
 
-func TestRunToolLimitSavesMessages(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
-	turns := []ai.Message{}
-	for range ai.MaxModelCalls {
-		turns = append(turns, toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "minutes": 30}))
-	}
-	model := &scriptedModel{turns: turns}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	inbox := storeInbox(t, shop)
-	sessions := allSessions(t, shop, inbox.ID)
-	if len(sessions) != 1 || sessions[0].Status != "active" || string(sessions[0].Messages) == "[]" {
-		t.Fatalf("sessions = %+v", sessions)
-	}
-	if statuses := eventStatus(t, shop, inbox.ID); len(statuses) != 1 || statuses[0] != "done" {
-		t.Fatalf("events = %v", statuses)
-	}
-}
-
 func TestRunWithoutModelRetries(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)

@@ -425,7 +425,65 @@ func (q *Queries) ExistsReminderBody(ctx context.Context, arg ExistsReminderBody
 	return exists, err
 }
 
-const failOrRetryEvents = `-- name: FailOrRetryEvents :exec
+const failEventsNow = `-- name: FailEventsNow :many
+UPDATE ai_inbox_events
+SET status = 'failed', last_error = $1, lease_token = NULL
+WHERE id = ANY($2::uuid[]) AND store_id = $3 AND lease_token = $4
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+`
+
+type FailEventsNowParams struct {
+	LastError  *string
+	Ids        []uuid.UUID
+	StoreID    uuid.UUID
+	LeaseToken *uuid.UUID
+}
+
+// FailEventsNow 不看重试次数，直接把一组事件置 failed：撞上运行上限或重复调用时用，重试也不会有别的结果。
+func (q *Queries) FailEventsNow(ctx context.Context, arg FailEventsNowParams) ([]AiInboxEvent, error) {
+	rows, err := q.db.Query(ctx, failEventsNow,
+		arg.LastError,
+		arg.Ids,
+		arg.StoreID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiInboxEvent
+	for rows.Next() {
+		var i AiInboxEvent
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.InboxID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NotBefore,
+			&i.LastError,
+			&i.LeaseToken,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.DoneAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const failOrRetryEvents = `-- name: FailOrRetryEvents :many
 UPDATE ai_inbox_events
 SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
     not_before = CASE WHEN attempts >= $2::int THEN not_before
@@ -433,6 +491,7 @@ SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
     last_error = $4,
     lease_token = NULL
 WHERE id = ANY($5::uuid[]) AND store_id = $6 AND lease_token = $7
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
 `
 
 type FailOrRetryEventsParams struct {
@@ -445,8 +504,8 @@ type FailOrRetryEventsParams struct {
 	LeaseToken        *uuid.UUID
 }
 
-func (q *Queries) FailOrRetryEvents(ctx context.Context, arg FailOrRetryEventsParams) error {
-	_, err := q.db.Exec(ctx, failOrRetryEvents,
+func (q *Queries) FailOrRetryEvents(ctx context.Context, arg FailOrRetryEventsParams) ([]AiInboxEvent, error) {
+	rows, err := q.db.Query(ctx, failOrRetryEvents,
 		arg.MaxAttemptsStatus,
 		arg.MaxAttemptsDue,
 		arg.Now,
@@ -455,7 +514,40 @@ func (q *Queries) FailOrRetryEvents(ctx context.Context, arg FailOrRetryEventsPa
 		arg.StoreID,
 		arg.LeaseToken,
 	)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiInboxEvent
+	for rows.Next() {
+		var i AiInboxEvent
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.InboxID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NotBefore,
+			&i.LastError,
+			&i.LeaseToken,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.DoneAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishEvents = `-- name: FinishEvents :exec
@@ -920,6 +1012,35 @@ func (q *Queries) GetSuccessor(ctx context.Context, previousID *uuid.UUID) (AiRe
 		&i.Attempt,
 	)
 	return i, err
+}
+
+const hasOutboxForSubject = `-- name: HasOutboxForSubject :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = $1 AND recipient_id = $2
+    AND subject_kind = $3 AND subject_id = $4
+    AND status IN ('queued','sent')
+) AS exists
+`
+
+type HasOutboxForSubjectParams struct {
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// HasOutboxForSubject 报告收件人在这个对象上是否已有未撤回的提醒（待发或已发，不论哪天）。
+func (q *Queries) HasOutboxForSubject(ctx context.Context, arg HasOutboxForSubjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOutboxForSubject,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.SubjectKind,
+		arg.SubjectID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const hasSentDigestBetween = `-- name: HasSentDigestBetween :one
@@ -1728,6 +1849,34 @@ func (q *Queries) ListOutboxForRecipient(ctx context.Context, arg ListOutboxForR
 	return items, nil
 }
 
+const listOwnerIDs = `-- name: ListOwnerIDs :many
+SELECT DISTINCT s.id FROM staff s
+JOIN staff_roles sr ON sr.staff_id = s.id AND sr.store_id = s.store_id
+JOIN roles r ON r.id = sr.role_id
+WHERE s.store_id = $1 AND r.is_owner
+ORDER BY s.id
+`
+
+func (q *Queries) ListOwnerIDs(ctx context.Context, storeID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOwnerIDs, storeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQueuedDigestReminders = `-- name: ListQueuedDigestReminders :many
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
@@ -2135,11 +2284,12 @@ func (q *Queries) RescheduleTimer(ctx context.Context, arg RescheduleTimerParams
 	return err
 }
 
-const resetRunningEvents = `-- name: ResetRunningEvents :exec
+const resetRunningEvents = `-- name: ResetRunningEvents :many
 UPDATE ai_inbox_events
 SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
     last_error = CASE WHEN attempts >= $1::int THEN $2 ELSE last_error END
 WHERE store_id = $3 AND inbox_id = $4 AND status = 'running'
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
 `
 
 type ResetRunningEventsParams struct {
@@ -2149,14 +2299,47 @@ type ResetRunningEventsParams struct {
 	InboxID        uuid.UUID
 }
 
-func (q *Queries) ResetRunningEvents(ctx context.Context, arg ResetRunningEventsParams) error {
-	_, err := q.db.Exec(ctx, resetRunningEvents,
+func (q *Queries) ResetRunningEvents(ctx context.Context, arg ResetRunningEventsParams) ([]AiInboxEvent, error) {
+	rows, err := q.db.Query(ctx, resetRunningEvents,
 		arg.MaxAttempts,
 		arg.FailureMessage,
 		arg.StoreID,
 		arg.InboxID,
 	)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiInboxEvent
+	for rows.Next() {
+		var i AiInboxEvent
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.InboxID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NotBefore,
+			&i.LastError,
+			&i.LeaseToken,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.DoneAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveSession = `-- name: SaveSession :one

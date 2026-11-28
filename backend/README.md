@@ -619,7 +619,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
 
-流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
+流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字；置 failed 时同一事务里通知在职老板。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
 派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。不在班（营业日里没有处于上班状态的打卡，口径同转交）的收件人收到「立即」通知时，派发器先按 `ai_off_duty_now_redirect` 另插一条同对象的 `tier=now` 抄送：默认「当班同岗位，没有就交店长」，`manager` 只交当班店长，`off` 不改送；不兜底老板。原条不撤回、不改正文，和副本在同一事务里置为 `sent`；副本正文「替{原收件人姓名}收：{原正文}」按 rune 截到 200 字，话题父条按目标的既有话题接；目标已有同对象 `queued` `tier=now` 行、或同一轮已给同一目标同一对象插过副本时不再重复；目标只有 `queued` 的当日/每周同类提醒时照样插「立即」抄送（立即的事不因对方有一条不急的同类提醒而跳过）。原收件人已停用时按不在班处理。插副本前先拿该对象的发件箱咨询锁并重读原条，和撤回、写入串行，原条已撤回或改成别的档就不抄送。没有待送的「立即」行时不读设置和打卡。`daily`/`weekly` 和 `subject_kind=digest` 不抄送。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
 
@@ -679,7 +679,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 ### 运行
 
-`storeai.Runner{Registry, Model, Classifier, Logger}` 的 `Run` 满足 `RunFunc`。模型未配置返回错误，事件按 A 步规则重试。会话消息接着上次保存的往下加；每次运行都把系统提示、三个常驻记忆文件和本批事件（只有 `kind`、`subject`、`payload`）交给模型。工具循环最多 `ai.MaxModelCalls` 次，超过就保存已有消息、会话保持 active，事件照常置 done、不重试。模型调用 `finish` 时用它给的 `closed`/`waiting`，否则 active。
+`storeai.Runner{Registry, Model, Classifier, Logger}` 的 `Run` 满足 `RunFunc`。模型未配置返回错误，事件按 A 步规则重试。会话消息接着上次保存的往下加；每次运行都把系统提示、三个常驻记忆文件和本批事件（只有 `kind`、`subject`、`payload`）交给模型。工具循环最多 `storeai.MaxRunModelCalls` 次；撞上次数、token 或重复调用上限算失败，保存已有消息、事件置 failed、不重试并通知老板（见下「提示开头稳定、失败通知和运行上限」）。模型调用 `finish` 时用它给的 `closed`/`waiting`，否则 active。
 
 - **门店运行**（`inbox.staff_id` 为空）：Caller 是老板角色，`StaffID` 为空、`Owner=true`、`Permissions=perm.All()`、`Channel=AI`。工具 = `Registry.ReadTools(这个 caller)` 加 `schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`finish`。因为 `StaffID` 为空，`ops.LoggedIn` 的读操作（例如「我的提醒」）不会出现在工具里；标了 `Self` 的本人读操作（例如「本人月度考勤」「我的档案」）也会跳过，`CallReadTool` 同样拒绝。门店运行没有 `PutReminder` 工具，落点是「门店运行不直接给员工发 AI 提醒」。
 - **员工运行**（`inbox.staff_id` 有值）：Caller 用 `auth.LoadCaller` 按这位员工当前角色组装本人权限，`Channel=AI`。普通事件的工具 = `Registry.ReadTools(本人)` 加 `remind_me`、`finish`；`remind_me` 的收件人固定本人，正文 1–200 字。汇总事件改走汇总专用系统提示和 JSON，工具只有 `send_digest`、`finish`（没有 `Registry.ReadTools`，也没有 `remind_me`）。员工运行不能交办、不能转交。收件人已停用时汇总事件直接结束、不报错不重试。
@@ -697,6 +697,16 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 只读操作 `ai_usage_summary`（权限 `settings.manage`，即 AI 设置页的权限，不给 AI 当工具）返回本店近 7 个营业日（含今天，营业日口径同报表，从今天往前排）每天和 7 天合计的：`calls`、`failures`、`input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入；输入为 0 或未知时为 `null`）、`estimated_cost`（元，4 位小数字符串），每天和合计各带按 `run_kind` 的分项。token 未知的行计入次数、不计入 token 合计；缓存命中只统计输入已知的行。
 
 单价由环境变量 `AI_MODEL_PRICES` 配：`模型名=输入,缓存命中输入,输出`，每百万 token 的元数，最多 4 位小数，多个模型用分号分隔，例如 `deepseek-v4.1-flash=1,0.02,2;other=3,0.3,6`。输入价只算没命中缓存的部分。服务商不返回缓存字段时缓存命中按 0 计（命中率 0%、花费按全价输入）；评测报告在缓存未知时命中率显示「—」。单价上限每百万 token 一万元，超出视为格式不合法。没配某个模型的单价，用到它的那一天、那一项和合计的 `estimated_cost` 都是 `null`（不是 0），前端据此不显示花费。格式不合法时服务启动失败。花费用整数算，不用浮点。
+
+### 提示开头稳定、失败通知和运行上限（#405 第二段）
+
+**提示开头稳定。** 前缀缓存要求同一类运行的提示开头逐字相同。员工对话（`ai/prompt.go`）、门店运行、员工运行（`storeai/run.go`）、汇总运行（`storeai/digest.go`）的系统提示都按「固定说明 → 每天变的（营业日、门店设置数值）→ 记忆 → 每人不同的（员工姓名、角色）」排；固定说明是代码常量，测试断言两条不同员工、不同营业日的提示公共前缀覆盖全部固定说明。工具列表顺序固定：`Registry.ReadTools`、`ChatTools` 按名字排序，后接运行专用工具的固定顺序。改了提示文字，对话评测的 oracle 提示指纹会变，要按「AI 评测」一节重录。
+
+**失败要有人知道。** 一组事件被置为 `failed` 时（`FailOrRetryEvents` 达到 `MaxAttempts`、认领收件箱时 `ResetRunningEvents` 把「多次运行中断」的置 failed、撞上运行上限直接失败），在**同一个事务**里给本店每位在职老板（`roles.is_owner` 且 `active`，不要求当班；先按 `ListOwnerIDs` 取所有老板角色的员工，再对每人 `FOR SHARE` 锁行判断在职，停用的不发）各写一条 `tier=now` 的发件箱行；同一事务意味着提醒写不进去时失败标记一起回滚，下一轮再来，不会有「标了失败却没人知道」。正文由代码拼，不调模型、不过分类器：`AI 没办成：{事件类型中文名}，对象：{对象类型中文名}（{对象编号前 8 位}）。原因：{简短中文}`（不超过 200 字；没有对象时写「对象：无」）；原因只有固定几种说法（多次重试仍失败、多次运行中断、撞上运行上限的具体说明），不带运行错误原文，不写 payload 里的顾客姓名、手机号和券码。事件和对象类型的中文名在 `failure.go` 的小映射表里，没有的用原值。提醒写入出错时失败标记一起回滚、整组下一轮再来，这是有意的取舍（当前约束下没有确定会失败的写入路径）。「立即」档的失败提醒在老板不在班时，会被现有的离岗转交抄送给当班店长。
+
+区分办法：失败提醒的 `subject_kind` 固定为 `ai_failure`（`SubjectAIFailure`），`subject_id` 用失败事件的对象编号，事件没有对象时用事件自己的编号。这样它不会被同一对象上的写提醒替换、也不会被「撤回对象的提醒」撤掉，不用加列、不用迁移。同一对象只发一条：老板在这个 `ai_failure` 对象上已有 queued 或 sent 的提醒（不管哪天）就不再写，判断前先拿对象的 `LockOutboxSubject` 咨询锁，并发的两组同对象失败只有一条。
+
+**调用上限按运行分开定。** `ai.MaxModelCalls = 6` 只管员工对话（总时限为主）。后台运行（门店、员工、汇总）用 `storeai.MaxRunModelCalls = 12` 次和每次运行 `storeai.MaxRunTokens = 200000`（输入加输出累计；用量未知的调用不计入，次数照算）。这两个数值是宽松值，等 `ai_model_calls` 攒够后按实际分布再定（#247）。撞上限算失败：`Run` 返回 `*RunLimitError`（`errors.Is(err, ErrRunLimit)`），worker 收到它不重试，直接把这组事件置 failed（`last_error` 写明撞了哪个上限：「撞上运行上限：调模型次数用完（12 次）」「…token 累计 N 超过上限 200000」「…重复调用 {工具名}」，工具名不属于本次工具列表时写「未知工具」，不把模型写的名字原样放进提醒），撞上限路径同样先确认收件箱租约还在手上，已被别人拿走则返回 `ErrLeaseLost`，不写会话、不改事件、不发通知；按上面的规则通知老板，会话消息照样保存（已做的工具调用留痕，会话状态不变）。撞上限的记录就是事件的 `last_error`，`ai_model_calls` 里每次调用本身是成功的，不另记。次数用完指第 12 次调用后模型还要调工具；token 超限在模型还要调工具时检查，超限那条响应的工具调用不执行、也不存进会话。卡住早停：同一次运行里同一工具带相同参数（JSON 规范化后比较，键序和空白不影响）连续第二次调用，不执行第二次，按同样方式失败；中间隔了别的调用的不算。「写过之后模型出错就保存并完成」的逻辑不变。
 
 ## AI 评测
 
