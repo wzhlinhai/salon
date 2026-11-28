@@ -200,7 +200,7 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		}
 		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run)
 		if runErr != nil {
-			if err := failGroup(ctx, pool, storeID, token, group.events, clock(), runErr); err != nil {
+			if err := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result); err != nil {
 				return err
 			}
 			logger.Warn("store ai: run failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", runErr)
@@ -210,7 +210,7 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 			if errors.Is(err, ErrLeaseLost) {
 				return err
 			}
-			if failErr := failGroup(ctx, pool, storeID, token, group.events, clock(), err); failErr != nil {
+			if failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), err, RunResult{}); failErr != nil {
 				return failErr
 			}
 			logger.Warn("store ai: save failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
@@ -233,10 +233,15 @@ func claimInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 			return err
 		}
 		claimed = row
-		failure := "多次运行中断"
-		if err := q.ResetRunningEvents(ctx, dbgen.ResetRunningEventsParams{
+		failure := failureReasonInterrupted
+		reset, err := q.ResetRunningEvents(ctx, dbgen.ResetRunningEventsParams{
 			MaxAttempts: MaxAttempts, FailureMessage: &failure, StoreID: storeID, InboxID: inboxID,
-		}); err != nil {
+		})
+		if err != nil {
+			return err
+		}
+		// 被置为 failed 的在同一事务里通知老板；通知写失败时整个认领回滚，事件仍是 running，下一轮再来。
+		if err := notifyFailed(ctx, q, now, failedEvents(reset), failureReasonInterrupted); err != nil {
 			return err
 		}
 		rows, err := q.TakePendingEvents(ctx, dbgen.TakePendingEventsParams{
@@ -406,14 +411,55 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 	})
 }
 
-func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID, events []dbgen.AiInboxEvent, now time.Time, runErr error) error {
+// failGroup 记下一组事件的失败：没到次数上限的排队重试，到了上限的置 failed；撞上运行上限（ErrRunLimit）的
+// 不重试，直接置 failed，并把运行已经产生的会话消息照样存下（已做的工具调用要留痕）。
+// 置为 failed 的事件在同一个事务里给本店在职老板写「AI 没办成」提醒：提醒写不进去时整个事务回滚，
+// 事件不会悄悄变成 failed，下一轮再重试，所以不会出现失败标记留下而没人知道的情况。
+func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, runErr error, result RunResult) error {
 	message := truncateRunes(runErr.Error(), 200)
+	limit := errors.Is(runErr, ErrRunLimit)
 	return db.InTenant(ctx, pool, events[0].TenantID, func(q *dbgen.Queries) error {
-		return q.FailOrRetryEvents(ctx, dbgen.FailOrRetryEventsParams{
-			MaxAttemptsStatus: MaxAttempts, MaxAttemptsDue: MaxAttempts, Now: timestamp(now),
-			LastError: &message, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
-		})
+		var rows []dbgen.AiInboxEvent
+		var err error
+		if limit {
+			// 和 saveGroup 一样先确认租约还在手上：已被别人拿走就不写会话、不改事件、不发通知。
+			if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
+				LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: events[0].InboxID, StoreID: storeID, LeaseToken: &token,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				return ErrLeaseLost
+			} else if err != nil {
+				return err
+			}
+			if err := saveLimitSession(ctx, q, storeID, session, result, now); err != nil {
+				return err
+			}
+			rows, err = q.FailEventsNow(ctx, dbgen.FailEventsNowParams{
+				LastError: &message, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+			})
+		} else {
+			rows, err = q.FailOrRetryEvents(ctx, dbgen.FailOrRetryEventsParams{
+				MaxAttemptsStatus: MaxAttempts, MaxAttemptsDue: MaxAttempts, Now: timestamp(now),
+				LastError: &message, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+			})
+		}
+		if err != nil {
+			return err
+		}
+		return notifyFailed(ctx, q, now, failedEvents(rows), failureReason(runErr))
 	})
+}
+
+// saveLimitSession 把撞上限的运行已经产生的消息存回会话；会话状态和等待对象保持原样。
+func saveLimitSession(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, session dbgen.AiSession, result RunResult, now time.Time) error {
+	trimmed := bytes.TrimSpace(result.Messages)
+	if len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
+		return nil
+	}
+	_, err := q.SaveSession(ctx, dbgen.SaveSessionParams{
+		Status: session.Status, WaitingFor: session.WaitingFor, Messages: trimmed, UpdatedAt: timestamp(now),
+		ID: session.ID, StoreID: storeID,
+	})
+	return err
 }
 
 func eventIDs(events []dbgen.AiInboxEvent) []uuid.UUID {

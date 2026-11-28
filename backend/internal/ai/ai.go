@@ -28,7 +28,7 @@ const (
 )
 
 const (
-	// MaxModelCalls 是一次对话最多调用模型的次数，超过后返回错误，避免工具循环失控。
+	// MaxModelCalls 是一次员工对话最多调用模型的次数，超过后返回错误，避免工具循环失控；后台运行的上限见 storeai.MaxRunModelCalls。
 	MaxModelCalls = 6
 	// MaxToolCallsPerTurn 是模型一次响应最多携带的工具调用数。
 	MaxToolCallsPerTurn = 8

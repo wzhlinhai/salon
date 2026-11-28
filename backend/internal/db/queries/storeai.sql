@@ -70,11 +70,12 @@ SELECT EXISTS (
   WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
 ) AS held;
 
--- name: ResetRunningEvents :exec
+-- name: ResetRunningEvents :many
 UPDATE ai_inbox_events
 SET status = CASE WHEN attempts >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
     last_error = CASE WHEN attempts >= sqlc.arg(max_attempts)::int THEN sqlc.arg(failure_message) ELSE last_error END
-WHERE store_id = sqlc.arg(store_id) AND inbox_id = sqlc.arg(inbox_id) AND status = 'running';
+WHERE store_id = sqlc.arg(store_id) AND inbox_id = sqlc.arg(inbox_id) AND status = 'running'
+RETURNING *;
 
 -- name: TakePendingEvents :many
 WITH picked AS (
@@ -100,14 +101,38 @@ SET status = 'done', done_at = sqlc.arg(done_at), session_id = sqlc.arg(session_
     last_error = NULL, lease_token = NULL
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token);
 
--- name: FailOrRetryEvents :exec
+-- name: FailOrRetryEvents :many
 UPDATE ai_inbox_events
 SET status = CASE WHEN attempts >= sqlc.arg(max_attempts_status)::int THEN 'failed' ELSE 'pending' END,
     not_before = CASE WHEN attempts >= sqlc.arg(max_attempts_due)::int THEN not_before
                       ELSE sqlc.arg(now)::timestamptz + make_interval(mins => attempts) END,
     last_error = sqlc.arg(last_error),
     lease_token = NULL
-WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token);
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
+RETURNING *;
+
+-- FailEventsNow 不看重试次数，直接把一组事件置 failed：撞上运行上限或重复调用时用，重试也不会有别的结果。
+-- name: FailEventsNow :many
+UPDATE ai_inbox_events
+SET status = 'failed', last_error = sqlc.arg(last_error), lease_token = NULL
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
+RETURNING *;
+
+-- name: ListOwnerIDs :many
+SELECT DISTINCT s.id FROM staff s
+JOIN staff_roles sr ON sr.staff_id = s.id AND sr.store_id = s.store_id
+JOIN roles r ON r.id = sr.role_id
+WHERE s.store_id = sqlc.arg(store_id) AND r.is_owner
+ORDER BY s.id;
+
+-- HasOutboxForSubject 报告收件人在这个对象上是否已有未撤回的提醒（待发或已发，不论哪天）。
+-- name: HasOutboxForSubject :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+    AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)
+    AND status IN ('queued','sent')
+) AS exists;
 
 -- name: GetOpenSession :one
 SELECT * FROM ai_sessions
