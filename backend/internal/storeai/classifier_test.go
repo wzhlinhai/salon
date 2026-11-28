@@ -410,33 +410,6 @@ func TestClassifierPrecheckSkipsClassifier(t *testing.T) {
 			t.Fatalf("tool result = %+v", final)
 		}
 	})
-	t.Run("remind_me without open request", func(t *testing.T) {
-		shop := open(t)
-		now := at("2026-11-27", 10, 0)
-		subject := insertCouponRedemption(t, shop, now)
-		staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-		emitEvent(t, shop, staffInbox(t, shop, staff), now, storeai.EventPeriodicDue, "periodic:test", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "{}")
-		main := &scriptedModel{turns: []ai.Message{
-			toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
-			finalTurn("结束"),
-		}}
-		classifier := &countingClassifier{}
-		runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return classifier }, Logger: discardLogger()}
-		runOnce(t, shop, now, runner.Run)
-		if classifier.Count() != 0 {
-			t.Fatalf("classifier calls = %d", classifier.Count())
-		}
-		if checks := classifierChecks(t, shop); len(checks) != 0 {
-			t.Fatalf("checks = %+v", checks)
-		}
-		if rows := outboxRows(t, shop, staff); len(rows) != 0 {
-			t.Fatalf("outbox = %+v", rows)
-		}
-		final := main.messages[len(main.messages)-1]
-		if !strings.Contains(final[len(final)-1].Content, "这个对象没有交给本人的待办") {
-			t.Fatalf("tool result = %+v", final)
-		}
-	})
 }
 
 func TestClassifiedToolsNeedClassifier(t *testing.T) {

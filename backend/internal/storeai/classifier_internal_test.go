@@ -148,3 +148,58 @@ func TestClassifierArgsRuleMessage(t *testing.T) {
 		t.Fatalf("classifierArgs = %v", err)
 	}
 }
+
+func TestRemindMePrecheckWithoutOpenRequest(t *testing.T) {
+	shop := openInternalShop(t)
+	ctx := context.Background()
+	now := internalTime("2026-11-27", 10, 0)
+	var subject Subject
+	if err := db.InTenant(ctx, shop.pool, shop.res.TenantID, func(q *dbgen.Queries) error {
+		key := uuid.NewString()
+		if _, err := q.CreateRedemption(ctx, dbgen.CreateRedemptionParams{
+			TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, Platform: "douyin",
+			CouponCode: key, IdempotencyKey: key, RedeemedBy: shop.res.OwnerID,
+			CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		}); err != nil {
+			return err
+		}
+		row, err := q.GetRedemption(ctx, dbgen.GetRedemptionParams{StoreID: shop.res.StoreID, IdempotencyKey: key})
+		if err != nil {
+			return err
+		}
+		if _, err := q.UpdateRedemption(ctx, dbgen.UpdateRedemptionParams{
+			StoreID: shop.res.StoreID, IdempotencyKey: key, Status: "redeemed",
+			RedeemedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		}); err != nil {
+			return err
+		}
+		subject = Subject{Kind: SubjectCouponRedemption, ID: row.ID}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rc := &runContext{
+		runner: &Runner{},
+		caller: ops.Caller{StoreID: shop.res.StoreID, StaffID: shop.res.OwnerID},
+		in: RunInput{StoreID: shop.res.StoreID, Now: now, Tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, shop.pool, shop.res.TenantID, fn)
+		}},
+	}
+	args, err := json.Marshal(map[string]any{"tier": "now", "subject_kind": SubjectCouponRedemption, "subject_id": subject.ID, "body": "提醒"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.executeEmployee(ctx, "remind_me", string(args)); err == nil || err.Error() != "这个对象没有交给本人的待办" {
+		t.Fatalf("remind_me = %v", err)
+	}
+	tx := dbtest.AppTx(t, shop.pool, shop.res.TenantID)
+	var checks int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM ai_classifier_checks WHERE store_id = $1`, shop.res.StoreID).Scan(&checks); err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	dbtest.Rollback(t, tx)
+	if checks != 0 {
+		t.Fatalf("classifier checks = %d", checks)
+	}
+}

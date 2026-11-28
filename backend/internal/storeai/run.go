@@ -41,6 +41,9 @@ type runContext struct {
 	events      []dbgen.AiInboxEvent
 	status      string
 	waitingFor  *string
+	digest      *DigestContent
+	digestSent  bool
+	digestIdle  bool
 }
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
@@ -70,6 +73,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			}
 			return nil
 		}
+		if mixedDigestEvents(in.Events) {
+			return fmt.Errorf("store ai: digest and other events must run separately")
+		}
 		events, err := filterEmployeeRequestEvents(ctx, q, in.StoreID, *in.Inbox.StaffID, in.Events)
 		if err != nil {
 			return err
@@ -80,33 +86,70 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			return err
 		}
 		if !ok || caller.StoreID != in.StoreID {
+			if allDigestEvents(events) {
+				rc.digestIdle = true
+				return nil
+			}
 			return fmt.Errorf("store ai: recipient staff is not active in this store")
 		}
 		caller.Channel = ops.ChannelAI
 		rc.caller = caller
+		for _, event := range events {
+			if digestPeriodicKey(event) == "" {
+				continue
+			}
+			content, err := loadDigestContent(ctx, q, in.StoreID, *in.Inbox.StaffID, rc.businessDay, event, caller)
+			if err != nil {
+				return err
+			}
+			rc.digest = content
+			break
+		}
 		return nil
 	}); err != nil {
 		return RunResult{}, err
 	}
+	if rc.digestIdle || (rc.digest != nil && rc.digest.Empty()) {
+		// 停用员工的汇总事件、没有内容的汇总：直接结束，不调模型。
+		return RunResult{Messages: in.Session.Messages, Status: "closed"}, nil
+	}
 
-	history, err := sessionMessages(in.Session.Messages)
-	if err != nil {
-		return RunResult{}, err
+	var history []ai.Message
+	var messages []ai.Message
+	if rc.digest != nil {
+		payload, err := digestUserPayload(rc.digest)
+		if err != nil {
+			return RunResult{}, err
+		}
+		user := ai.Message{Role: ai.RoleUser, Content: string(payload)}
+		history = []ai.Message{user}
+		messages = []ai.Message{
+			{Role: ai.RoleSystem, Content: digestSystemPrompt(rc.digest, rc.caller.Name)},
+			user,
+		}
+	} else {
+		var err error
+		history, err = sessionMessages(in.Session.Messages)
+		if err != nil {
+			return RunResult{}, err
+		}
 	}
 	if rc.storeRun {
 		rc.events = in.Events
 	}
-	if len(rc.events) == 0 {
+	if len(rc.events) == 0 && rc.digest == nil {
 		return RunResult{Messages: in.Session.Messages, Status: in.Session.Status}, nil
 	}
-	eventInput, err := eventBatch(rc.events)
-	if err != nil {
-		return RunResult{}, err
+	if rc.digest == nil {
+		eventInput, err := eventBatch(rc.events)
+		if err != nil {
+			return RunResult{}, err
+		}
+		history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
+		messages = make([]ai.Message, 0, len(history)+1)
+		messages = append(messages, ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()})
+		messages = append(messages, history...)
 	}
-	history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
-	messages := make([]ai.Message, 0, len(history)+1)
-	messages = append(messages, ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()})
-	messages = append(messages, history...)
 	tools := rc.tools()
 	logger := r.Logger
 	if logger == nil {
@@ -154,7 +197,11 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	}
 	status := rc.status
 	if status == "" {
-		status = "active"
+		if rc.digest != nil {
+			status = "closed"
+		} else {
+			status = "active"
+		}
 	}
 	return RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor}, nil
 }
@@ -163,6 +210,9 @@ func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
 		return append(tools, storeRunTools...)
+	}
+	if rc.digest != nil {
+		return digestRunTools
 	}
 	return append(tools, employeeRunTools...)
 }
@@ -176,8 +226,12 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 			return rc.executeStore(ctx, name, args)
 		}
 	case "remind_me":
-		if !rc.storeRun {
+		if !rc.storeRun && rc.digest == nil {
 			return rc.executeEmployee(ctx, name, args)
+		}
+	case "send_digest":
+		if !rc.storeRun && rc.digest != nil {
+			return rc.sendDigest(ctx, args)
 		}
 	}
 	raw, err := rc.runner.Registry.CallReadTool(ctx, rc.caller, name, json.RawMessage(args))
@@ -220,6 +274,12 @@ func (rc *runContext) finish(args string) (json.RawMessage, error) {
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return nil, err
+	}
+	if rc.digest != nil {
+		// 汇总运行只有一种结局：无论模型传什么，都按 closed 处理，不留下 waiting 的无主会话。
+		rc.status = "closed"
+		rc.waitingFor = nil
+		return json.Marshal(map[string]any{"status": rc.status, "waiting_for": rc.waitingFor})
 	}
 	if in.Status != "closed" && in.Status != "waiting" {
 		return nil, ops.Rule("finish 的 status 只能是 closed 或 waiting")
@@ -602,8 +662,13 @@ func eventBatch(events []dbgen.AiInboxEvent) (json.RawMessage, error) {
 func filterEmployeeRequestEvents(ctx context.Context, q *dbgen.Queries, storeID, staffID uuid.UUID, events []dbgen.AiInboxEvent) ([]dbgen.AiInboxEvent, error) {
 	out := make([]dbgen.AiInboxEvent, 0, len(events))
 	for _, event := range events {
+		if event.Kind == EventPeriodicDue {
+			if digestPeriodicKey(event) != "" {
+				out = append(out, event)
+			}
+			continue
+		}
 		if event.Kind != EventRequest {
-			out = append(out, event)
 			continue
 		}
 		var payload struct {
@@ -627,9 +692,35 @@ func filterEmployeeRequestEvents(ctx context.Context, q *dbgen.Queries, storeID,
 	return out, nil
 }
 
+func allDigestEvents(events []dbgen.AiInboxEvent) bool {
+	if len(events) == 0 {
+		return false
+	}
+	for _, event := range events {
+		if digestPeriodicKey(event) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// mixedDigestEvents 报告一批事件里是否同时有汇总事件和其他事件。
+// 生产里 groupEvents 会把汇总单独分组；Run 直接收到混合批次时返回错误，避免把别的事件静默标成 done。
+func mixedDigestEvents(events []dbgen.AiInboxEvent) bool {
+	digest, other := false, false
+	for _, event := range events {
+		if digestPeriodicKey(event) != "" {
+			digest = true
+		} else {
+			other = true
+		}
+	}
+	return digest && other
+}
+
 func isWriteTool(name string) bool {
 	switch name {
-	case "schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me":
+	case "schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest":
 		return true
 	default:
 		return false
@@ -737,6 +828,29 @@ var employeeRunTools = []ops.Tool{
 			"properties": map[string]any{
 				"status":      map[string]any{"type": "string", "enum": []string{"closed", "waiting"}},
 				"waiting_for": map[string]any{"type": "string", "maxLength": 100},
+			},
+			"required": []string{"status"},
+		},
+	},
+}
+
+var digestRunTools = []ops.Tool{
+	{
+		Name: "send_digest", Description: "把这次汇总写成一条给本人的消息；正文 1 到 200 字，不写顾客姓名和手机号。",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"body": map[string]any{"type": "string", "minLength": 1, "maxLength": 200},
+			},
+			"required": []string{"body"},
+		},
+	},
+	{
+		Name: "finish", Description: "结束这次运行；汇总不发时也结束。",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"status": map[string]any{"type": "string", "enum": []string{"closed"}},
 			},
 			"required": []string{"status"},
 		},

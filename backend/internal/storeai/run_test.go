@@ -463,12 +463,28 @@ func TestEmployeeRemindMeRequiresOpenRequest(t *testing.T) {
 	id := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	inbox := staffInbox(t, shop, staff)
-	emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, "periodic:test", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}, "{}")
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
+		Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id},
+	})
+	payload, err := json.Marshal(map[string]any{"request_id": request.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitEvent(t, shop, inbox, now, storeai.EventRequest, "request:test", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}, string(payload))
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
 		finalTurn("结束"),
 	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
+	runnerModel := &callbackModel{inner: model, before: func() {
+		if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+			_, err := q.SetRequestCancelled(context.Background(), dbgen.SetRequestCancelledParams{ID: request.ID, StoreID: shop.Res.StoreID})
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}}
+	runOnce(t, shop, now, newRunner(shop, runnerModel).Run)
 	final := model.messages[len(model.messages)-1]
 	found := false
 	for _, message := range final {

@@ -3,3 +3,7 @@
 graphify-out/
 __pycache__/
 .codegraph/
+
+# 草稿区和待删暂存（全局硬盘空间规范）
+_draft/
+_to_delete/

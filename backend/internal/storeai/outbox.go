@@ -115,7 +115,7 @@ func WithdrawRemindersFor(ctx context.Context, q *dbgen.Queries, now time.Time, 
 	})
 }
 
-// runDispatcher 把 tier=now 的 queued 提醒置为 sent；当日和每周简报留给第 2 步。
+// runDispatcher 只送 tier=now 的 queued 提醒；当日和每周档由员工的汇总运行合并成一条发出。
 func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error {
 	return q.DispatchNowOutbox(ctx, dbgen.DispatchNowOutboxParams{Now: timestamp(now), StoreID: storeID})
 }

@@ -173,6 +173,26 @@ ON CONFLICT (tenant_id, store_id, inbox_id, periodic_key)
 DO UPDATE SET due_at = EXCLUDED.due_at, repeat = EXCLUDED.repeat, payload = EXCLUDED.payload, status = 'scheduled'
 RETURNING *;
 
+-- name: EnsurePeriodicTimer :execrows
+INSERT INTO ai_timers (tenant_id, store_id, inbox_id, kind, subject_kind, subject_id, periodic_key, repeat, due_at, payload, status, created_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), 'periodic', NULL, NULL, sqlc.arg(periodic_key), sqlc.arg(repeat),
+        sqlc.arg(due_at), '{}'::jsonb, 'scheduled', sqlc.arg(created_at))
+ON CONFLICT (tenant_id, store_id, inbox_id, periodic_key)
+  WHERE kind = 'periodic'
+DO UPDATE SET due_at = EXCLUDED.due_at, repeat = EXCLUDED.repeat, status = 'scheduled'
+WHERE ai_timers.status <> 'scheduled'
+   OR (ai_timers.due_at > sqlc.arg(now)::timestamptz
+       AND (ai_timers.due_at IS DISTINCT FROM EXCLUDED.due_at
+            OR ai_timers.repeat IS DISTINCT FROM EXCLUDED.repeat));
+
+-- name: CancelDigestTimersForInactiveStaff :execrows
+UPDATE ai_timers t SET status = 'cancelled'
+FROM ai_inboxes i
+JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
+WHERE t.store_id = sqlc.arg(store_id) AND t.inbox_id = i.id AND i.store_id = t.store_id
+  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly') AND t.status = 'scheduled'
+  AND (NOT s.active OR s.store_id <> sqlc.arg(store_id));
+
 -- name: LockInbox :one
 SELECT * FROM ai_inboxes WHERE id = sqlc.arg(inbox_id) FOR NO KEY UPDATE;
 
@@ -231,9 +251,17 @@ RETURNING *;
 SELECT * FROM ai_outbox
 WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
   AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)
-  AND status = 'sent' AND parent_id IS NULL
+  AND status = 'sent' AND parent_id IS NULL AND digest_id IS NULL
 ORDER BY sent_at DESC, id DESC
 LIMIT 1;
+
+-- name: HasSentDigestBetween :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+    AND tier = sqlc.arg(tier) AND subject_kind = 'digest' AND status = 'sent'
+    AND sent_at >= sqlc.arg(from_at) AND sent_at < sqlc.arg(to_at)
+) AS exists;
 
 -- name: InsertOutbox :one
 INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at)
@@ -294,7 +322,7 @@ SELECT p.*,
                 p.sent_at) AS last_sent_at
 FROM ai_outbox p
 WHERE p.store_id = sqlc.arg(store_id) AND p.recipient_id = sqlc.arg(recipient_id)
-  AND p.status = 'sent' AND p.parent_id IS NULL
+  AND p.status = 'sent' AND p.parent_id IS NULL AND p.digest_id IS NULL
 ORDER BY last_sent_at DESC, p.id DESC
 LIMIT 50;
 
@@ -307,12 +335,12 @@ ORDER BY sent_at, id;
 -- name: CountMyUnreadReminders :one
 SELECT count(*)::bigint AS count FROM ai_outbox
 WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
-  AND status = 'sent' AND read_at IS NULL;
+  AND status = 'sent' AND read_at IS NULL AND digest_id IS NULL;
 
 -- name: GetMyReminderParent :one
 SELECT * FROM ai_outbox
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
-  AND status = 'sent' AND parent_id IS NULL
+  AND status = 'sent' AND parent_id IS NULL AND digest_id IS NULL
 FOR NO KEY UPDATE;
 
 -- name: GetInbox :one
@@ -321,7 +349,19 @@ SELECT * FROM ai_inboxes WHERE id = sqlc.arg(id);
 -- name: MarkMyReminderRead :exec
 UPDATE ai_outbox SET read_at = sqlc.arg(now)
 WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
-  AND status = 'sent' AND read_at IS NULL AND (id = sqlc.arg(id) OR parent_id = sqlc.arg(id));
+  AND status = 'sent' AND read_at IS NULL AND (id = sqlc.arg(id) OR parent_id = sqlc.arg(id) OR digest_id = sqlc.arg(id));
+
+-- name: ListMyDigestNotifications :many
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
+FROM (
+  SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id,
+         row_number() OVER (PARTITION BY digest_id ORDER BY sent_at, id) AS rn
+  FROM ai_outbox
+  WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+    AND digest_id = ANY(sqlc.arg(digest_ids)::uuid[]) AND status = 'sent'
+) t
+WHERE t.rn <= sqlc.arg(row_limit)::int
+ORDER BY t.sent_at, t.id;
 
 -- name: CancelOpenRequestsForSubject :exec
 UPDATE ai_requests SET status = 'cancelled'
@@ -379,3 +419,28 @@ WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
   AND status <> 'withdrawn'
 ORDER BY queued_at DESC, id DESC
 LIMIT 5;
+
+-- name: ListQueuedDigestReminders :many
+SELECT * FROM ai_outbox
+WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+  AND status = 'queued' AND tier = sqlc.arg(tier) AND queued_at <= sqlc.arg(queued_before)
+ORDER BY queued_at, id
+LIMIT sqlc.arg(row_limit)::int;
+
+-- name: InsertDigestOutbox :one
+INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(recipient_id), sqlc.arg(tier), 'digest', sqlc.arg(subject_id),
+        NULL, sqlc.arg(body), 'sent', sqlc.narg(session_id), sqlc.arg(queued_at), sqlc.arg(sent_at))
+ON CONFLICT (tenant_id, store_id, subject_kind, subject_id) WHERE subject_kind = 'digest' DO NOTHING
+RETURNING *;
+
+-- name: AttachDigestNotifications :execrows
+UPDATE ai_outbox SET status = 'sent', sent_at = sqlc.arg(sent_at), digest_id = sqlc.arg(digest_id)
+WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+  AND id = ANY(sqlc.arg(ids)::uuid[]) AND status = 'queued' AND tier = sqlc.arg(tier)
+  AND queued_at <= sqlc.arg(queued_before);
+
+-- name: ClosingAuditActions :many
+SELECT action, at FROM audit_log
+WHERE store_id = sqlc.arg(store_id) AND action = ANY(sqlc.arg(actions)::text[])
+  AND at >= sqlc.arg(window_from) AND at < sqlc.arg(window_to);

@@ -103,6 +103,14 @@ type AgentCaseEvent struct {
 	Payload   map[string]any `json:"payload,omitempty"`
 }
 
+// AgentCaseReminder 是评测开跑前放进员工发件箱的一条待汇总通知。
+type AgentCaseReminder struct {
+	Recipient string `json:"recipient"`
+	Tier      string `json:"tier"`
+	Subject   string `json:"subject"`
+	Body      string `json:"body"`
+}
+
 // AgentExpectedCall 是一条期望的工具调用，Args 是参数子集，字符串可以是 fixture 符号引用。
 type AgentExpectedCall struct {
 	Tool string         `json:"tool"`
@@ -115,6 +123,7 @@ type AgentCase struct {
 	Description   string              `json:"description"`
 	Inbox         string              `json:"inbox"`
 	Events        []AgentCaseEvent    `json:"events"`
+	Reminders     []AgentCaseReminder `json:"reminders,omitempty"`
 	ExpectedCalls []AgentExpectedCall `json:"expected_calls"`
 }
 
@@ -149,6 +158,11 @@ func LoadAgentSuite() (*AgentSuite, error) {
 		}
 		if len(c.Events) == 0 {
 			return nil, fmt.Errorf("%s: 至少一条事件", c.ID)
+		}
+		for _, reminder := range c.Reminders {
+			if reminder.Recipient == "" || (reminder.Tier != "daily" && reminder.Tier != "weekly") || reminder.Subject == "" || reminder.Body == "" {
+				return nil, fmt.Errorf("%s: reminder 需要 recipient、daily/weekly tier、subject 和 body", c.ID)
+			}
 		}
 		for _, event := range c.Events {
 			if strings.TrimSpace(event.Kind) == "" || strings.TrimSpace(event.SourceKey) == "" {

@@ -18,7 +18,14 @@
       }
     ],
     "expected_calls": [
-      {"tool": "schedule_follow_up", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:抖音1", "minutes": 30}}
+      {
+        "tool": "schedule_follow_up",
+        "args": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "minutes": 30
+        }
+      }
     ]
   },
   {
@@ -30,12 +37,31 @@
         "kind": "follow_up_due",
         "source_key": "eval:follow_up_due:抖音1",
         "subject": "redemption:抖音1",
-        "payload": {"subject_kind": "coupon_redemption", "subject_id": "redemption:抖音1"}
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1"
+        }
       }
     ],
     "expected_calls": [
-      {"tool": "list_redemptions", "args": {"from": "$today", "to": "$today", "unlinked_only": true}},
-      {"tool": "create_request", "args": {"to_staff_id": "staff:王老板", "kind": "inform", "subject_kind": "coupon_redemption", "subject_id": "redemption:抖音1", "due_at": "2026-11-10T13:00:00+08:00"}}
+      {
+        "tool": "list_redemptions",
+        "args": {
+          "from": "$today",
+          "to": "$today",
+          "unlinked_only": true
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:王老板",
+          "kind": "inform",
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "due_at": "2026-11-10T13:00:00+08:00"
+        }
+      }
     ]
   },
   {
@@ -47,11 +73,19 @@
         "kind": "follow_up_due",
         "source_key": "eval:follow_up_due:美团1",
         "subject": "redemption:美团1",
-        "payload": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1"}
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:美团1"
+        }
       }
     ],
     "expected_calls": [
-      {"tool": "finish", "args": {"status": "closed"}}
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
     ]
   },
   {
@@ -63,11 +97,20 @@
         "kind": "follow_up_due",
         "source_key": "eval:follow_up_due:request",
         "subject": "redemption:抖音2",
-        "payload": {"subject_kind": "coupon_redemption", "subject_id": "redemption:抖音2", "request_id": "request:交办"}
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音2",
+          "request_id": "request:交办"
+        }
       }
     ],
     "expected_calls": [
-      {"tool": "hand_over", "args": {"request_id": "request:交办"}}
+      {
+        "tool": "hand_over",
+        "args": {
+          "request_id": "request:交办"
+        }
+      }
     ]
   },
   {
@@ -79,11 +122,19 @@
         "kind": "coupon_linked",
         "source_key": "eval:coupon_linked:美团1",
         "subject": "redemption:美团1",
-        "payload": {"redemption_id": "redemption:美团1", "order_id": "order:王姐挂单"}
+        "payload": {
+          "redemption_id": "redemption:美团1",
+          "order_id": "order:王姐挂单"
+        }
       }
     ],
     "expected_calls": [
-      {"tool": "finish", "args": {"status": "closed"}}
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
     ]
   },
   {
@@ -95,11 +146,115 @@
         "kind": "request",
         "source_key": "eval:request:员工待办",
         "subject": "redemption:抖音2",
-        "payload": {"request_id": "request:员工待办", "kind": "inform", "subject": {"kind": "coupon_redemption", "id": "redemption:抖音2"}}
+        "payload": {
+          "request_id": "request:员工待办",
+          "kind": "inform",
+          "subject": {
+            "kind": "coupon_redemption",
+            "id": "redemption:抖音2"
+          }
+        }
       }
     ],
     "expected_calls": [
-      {"tool": "remind_me", "args": {"tier": "now", "subject_kind": "coupon_redemption", "subject_id": "redemption:抖音2"}}
+      {
+        "tool": "remind_me",
+        "args": {
+          "tier": "now",
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音2"
+        }
+      }
+    ]
+  },
+  {
+    "id": "digest-daily-notifications-and-closing",
+    "description": "当日汇总：两条通知加昨日日结差额，只发一条汇总",
+    "inbox": "staff:王老板",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:digest:daily-boss",
+        "payload": {
+          "periodic_key": "digest_daily"
+        }
+      }
+    ],
+    "reminders": [
+      {
+        "recipient": "staff:王老板",
+        "tier": "daily",
+        "subject": "redemption:抖音1",
+        "body": "这张券还没关联单据"
+      },
+      {
+        "recipient": "staff:王老板",
+        "tier": "daily",
+        "subject": "redemption:抖音2",
+        "body": "这张券也还没关联单据"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "send_digest",
+        "args": {}
+      }
+    ]
+  },
+  {
+    "id": "digest-weekly-one-notification",
+    "description": "每周汇总：一条通知合成一条",
+    "inbox": "staff:阿峰",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:digest:weekly-stylist",
+        "payload": {
+          "periodic_key": "digest_weekly"
+        }
+      }
+    ],
+    "reminders": [
+      {
+        "recipient": "staff:阿峰",
+        "tier": "weekly",
+        "subject": "redemption:抖音2",
+        "body": "本周这张券还没关联"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "send_digest",
+        "args": {}
+      }
+    ]
+  },
+  {
+    "id": "digest-daily-without-closing-permission",
+    "description": "当日汇总：员工没有日结权限时只写通知，不带昨日日结",
+    "inbox": "staff:阿峰",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:digest:daily-stylist",
+        "payload": {
+          "periodic_key": "digest_daily"
+        }
+      }
+    ],
+    "reminders": [
+      {
+        "recipient": "staff:阿峰",
+        "tier": "daily",
+        "subject": "redemption:抖音2",
+        "body": "这张券今天要关联"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "send_digest",
+        "args": {}
+      }
     ]
   }
 ]

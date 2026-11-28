@@ -59,6 +59,13 @@ func seedAgent(t testing.TB) *eval.Fixture {
 		"order_id":      f.Refs["order:王姐挂单"],
 	}, 200)
 
+	// 昨日日结留一个现金差额，供当日汇总的日结事实使用。
+	shop.SetNow(f.Now)
+	shop.Call(t, shop.Owner, "close_day", map[string]any{
+		"date": f.Now.AddDate(0, 0, -1).Format("2006-01-02"), "cash_counted": "110.00",
+		"unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0", "note": nil,
+	}, 200)
+
 	staffRef := func(name string) uuid.UUID { return uuid.MustParse(f.Refs["staff:"+name]) }
 	douyin2 := uuid.MustParse(f.Refs["redemption:抖音2"])
 	employeeRequest, err := createRequest(f, staffRef("阿峰"), douyin2, "inform")

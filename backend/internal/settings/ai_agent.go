@@ -1,5 +1,10 @@
 package settings
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 // 门店 AI 运行的三项设置（ADR-0015）。放在单独文件里，原有设置项的顺序不变。
 const (
 	// KeyAICouponLinkWaitMinutes 是团购券核销后多久检查是否已关联单据。
@@ -8,6 +13,12 @@ const (
 	KeyAIHandoverRemindMinutes = "ai_handover_remind_minutes"
 	// KeyAIHandoverManagerMarginMinutes 是交办离时限不到多少分钟时直接交店长。
 	KeyAIHandoverManagerMarginMinutes = "ai_handover_manager_margin_minutes"
+	// KeyAIDailyDigestAt 是当日汇总每天发出的时刻。
+	KeyAIDailyDigestAt = "ai_daily_digest_at"
+	// KeyAIWeeklyDigestWeekday 是每周汇总在星期几发出。
+	KeyAIWeeklyDigestWeekday = "ai_weekly_digest_weekday"
+	// KeyAIWeeklyDigestAt 是每周汇总发出的时刻。
+	KeyAIWeeklyDigestAt = "ai_weekly_digest_at"
 )
 
 var aiAgentCatalogue = []Def{
@@ -25,6 +36,40 @@ var aiAgentCatalogue = []Def{
 		Group: GroupAI,
 		Key:   KeyAIHandoverManagerMarginMinutes, Label: "交办离时限多久交店长", Kind: KindInteger, Min: 0, Max: 120, Default: 15,
 		Hint: "交办的时限还剩不到多少分钟时，直接改交当班店长；单位分钟，0 为不提前交店长",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIDailyDigestAt, Label: "当日汇总几点发", Kind: KindTime, Default: "09:30",
+		Hint: "每天这个时刻把攒下的当日通知和昨日日结合成一条发给员工",
+		check: func(raw json.RawMessage) error {
+			var s string
+			if err := strict(raw, &s); err != nil || !isClock(s) {
+				return fmt.Errorf("当日汇总几点的格式是 \"HH:MM\"")
+			}
+			return nil
+		},
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIWeeklyDigestWeekday, Label: "每周汇总星期几发", Kind: KindChoice, Default: "mon",
+		Options: []ChoiceOption{
+			{Value: "mon", Label: "周一"}, {Value: "tue", Label: "周二"}, {Value: "wed", Label: "周三"},
+			{Value: "thu", Label: "周四"}, {Value: "fri", Label: "周五"}, {Value: "sat", Label: "周六"},
+			{Value: "sun", Label: "周日"},
+		},
+		Hint: "每周汇总在这一天发出",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIWeeklyDigestAt, Label: "每周汇总几点发", Kind: KindTime, Default: "09:30",
+		Hint: "每周汇总在这一天的这个时刻发出",
+		check: func(raw json.RawMessage) error {
+			var s string
+			if err := strict(raw, &s); err != nil || !isClock(s) {
+				return fmt.Errorf("每周汇总几点的格式是 \"HH:MM\"")
+			}
+			return nil
+		},
 	},
 }
 
@@ -45,4 +90,19 @@ func (r Rules) AIHandoverRemindMinutes() int {
 // AIHandoverManagerMarginMinutes 返回交办离时限不到多少分钟时直接交店长。
 func (r Rules) AIHandoverManagerMarginMinutes() int {
 	return r.integer(KeyAIHandoverManagerMarginMinutes)
+}
+
+// AIDailyDigestAt 返回当日汇总每天发出的时刻 "HH:MM"。
+func (r Rules) AIDailyDigestAt() string {
+	return r.text(KeyAIDailyDigestAt)
+}
+
+// AIWeeklyDigestWeekday 返回每周汇总在星期几发出：mon 到 sun。
+func (r Rules) AIWeeklyDigestWeekday() string {
+	return r.text(KeyAIWeeklyDigestWeekday)
+}
+
+// AIWeeklyDigestAt 返回每周汇总发出的时刻 "HH:MM"。
+func (r Rules) AIWeeklyDigestAt() string {
+	return r.text(KeyAIWeeklyDigestAt)
 }

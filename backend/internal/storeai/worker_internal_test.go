@@ -147,3 +147,25 @@ func TestMarkReadWithdrawRace(t *testing.T) {
 		t.Fatalf("mark read during withdraw = %v", err)
 	}
 }
+
+func TestAlignDigestTimersWritesOnlyOnChange(t *testing.T) {
+	shop := openInternalShop(t)
+	ctx := context.Background()
+	now := internalTime("2026-11-27", 8, 0)
+	var first, second int64
+	err := db.InTenant(ctx, shop.pool, shop.res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		first, err = alignDigestTimers(ctx, q, shop.res.StoreID, now)
+		if err != nil {
+			return err
+		}
+		second, err = alignDigestTimers(ctx, q, shop.res.StoreID, now)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != 2 || second != 0 {
+		t.Fatalf("align writes = %d then %d, want 2 then 0", first, second)
+	}
+}
