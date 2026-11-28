@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MyReminder } from '~/composables/useMyReminders'
+import { digestLabel, type MyReminder } from '~/composables/useMyReminders'
 
 // 首页的「我的提醒」：只列没看过的，最多 3 条，点一条去「我的提醒」页；都看过了整块不出。
 const { unreadItems } = useMyReminders()
@@ -24,7 +24,8 @@ function latest(item: MyReminder) {
           <span class="min-w-0">
             <span class="block text-sm text-pretty">{{ latest(item).body }}</span>
             <span class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
-              <span v-if="item.tier === 'now'" class="tag bg-tag-yellow">要马上处理</span>
+              <span v-if="item.subject_kind === 'digest'" class="tag bg-tag-gray">{{ digestLabel(item) }}</span>
+              <span v-else-if="item.tier === 'now'" class="tag bg-tag-yellow">要马上处理</span>
               <span>门店 AI · {{ formatStamp(latest(item).sent_at) }}</span>
             </span>
           </span>

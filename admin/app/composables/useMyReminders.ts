@@ -14,6 +14,11 @@ export function reminderUnread(item: MyReminder) {
   return !item.read_at || item.replies.some(reply => !reply.read_at)
 }
 
+// 汇总条目的标签：门店 AI 每天、每周把通知合成一条发来。
+export function digestLabel(item: MyReminder) {
+  return item.tier === 'weekly' ? '本周汇总' : '当日汇总'
+}
+
 export function useMyReminders() {
   const api = useApi()
   const toast = useToast()
@@ -47,7 +52,7 @@ export function useMyReminders() {
     state.value = { staffId, items: data.items }
   }
 
-  // 标为已读：先在本地改掉，没存上就退回原样并提示。后端把父条和它的后续一起标掉。
+  // 标为已读：先在本地改掉，没存上就退回原样并提示。后端把父条和它的后续、汇总带的通知一起标掉。
   // 在途的读取会把本地改动盖回去，先作废它；存上后再读一次，以后端为准（打开页面之后才来的后续也一并显示成已读）。
   async function markRead(id: string) {
     const staffId = me.value?.staff.id
@@ -55,10 +60,11 @@ export function useMyReminders() {
     if (!staffId || !item || marking.value[id] || !reminderUnread(item)) return
     generation.value++
     marking.value[id] = true
-    const before = { read_at: item.read_at, replies: item.replies.map(reply => reply.read_at) }
+    const children = [...item.replies, ...item.notifications]
+    const before = { read_at: item.read_at, children: children.map(child => child.read_at) }
     const now = new Date().toISOString()
     item.read_at ??= now
-    for (const reply of item.replies) reply.read_at ??= now
+    for (const child of children) child.read_at ??= now
     let ok = false
     try {
       const { data, error } = await api.POST('/api/ops/mark_my_reminder_read', { body: { id } })
@@ -70,8 +76,8 @@ export function useMyReminders() {
       marking.value[id] = false
       if (!ok && state.value?.staffId === staffId) {
         item.read_at = before.read_at
-        item.replies.forEach((reply, i) => {
-          reply.read_at = before.replies[i] ?? null
+        children.forEach((child, i) => {
+          child.read_at = before.children[i] ?? null
         })
       }
     }
