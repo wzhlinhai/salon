@@ -1787,6 +1787,50 @@ func (q *Queries) ListQueuedDigestReminders(ctx context.Context, arg ListQueuedD
 	return items, nil
 }
 
+const listQueuedNowOutbox = `-- name: ListQueuedNowOutbox :many
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
+WHERE store_id = $1 AND status = 'queued' AND tier = 'now'
+  AND subject_kind <> 'digest'
+ORDER BY queued_at, id
+`
+
+func (q *Queries) ListQueuedNowOutbox(ctx context.Context, storeID uuid.UUID) ([]AiOutbox, error) {
+	rows, err := q.db.Query(ctx, listQueuedNowOutbox, storeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiOutbox
+	for rows.Next() {
+		var i AiOutbox
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.RecipientID,
+			&i.Tier,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.ParentID,
+			&i.Body,
+			&i.Status,
+			&i.SessionID,
+			&i.QueuedAt,
+			&i.SentAt,
+			&i.ReadAt,
+			&i.WithdrawnAt,
+			&i.DigestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at FROM ai_sessions WHERE inbox_id = $1 ORDER BY created_at, id
 `
