@@ -17,7 +17,6 @@
 // 顾客小程序登录用 WECHAT_APPID 和 WECHAT_SECRET 启用微信官方接口；WECHAT_FAKE=1 只在
 // 开发环境启用假登录，二者不能同时设置。
 // PAYROLL_AUTO_LOCK=off 关闭后台自动锁月循环（开发环境和端到端测试使用）。
-// AI_REMINDERS=off 关闭后台 AI 提醒循环（开发环境和端到端测试使用）。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
 package main
 
@@ -47,7 +46,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payroll"
-	"github.com/wzhlinhai/salon/backend/internal/reminders"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
@@ -154,9 +152,6 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
-	}
-	if os.Getenv("AI_REMINDERS") != "off" {
-		go reminders.RunLoop(ctx, pool, time.Now, model, slog.Default())
 	}
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	if agentOn {

@@ -28,16 +28,29 @@ func Register(r *ops.Registry) {
 type MyReminder struct {
 	ID          uuid.UUID         `json:"id"`
 	Tier        string            `json:"tier" enum:"now,daily,weekly"`
-	SubjectKind string            `json:"subject_kind"`
-	SubjectID   uuid.UUID         `json:"subject_id"`
+	SubjectKind string            `json:"subject_kind" doc:"digest 表示这是一条当日或每周汇总"`
+	SubjectID   uuid.UUID         `json:"subject_id" doc:"汇总时是触发汇总的收件箱事件编号"`
 	Body        string            `json:"body"`
 	SentAt      time.Time         `json:"sent_at"`
 	ReadAt      *time.Time        `json:"read_at" nullable:"true"`
 	Replies     []MyReminderReply `json:"replies"`
+	// Notifications 是汇总带上来的通知；非汇总为空数组。被带上的通知不再单独作为顶层条目。
+	Notifications []MyReminderNotification `json:"notifications" doc:"汇总带上来的通知，每条含正文、档位、对象和已读状态"`
 }
 
 // MyReminderReply 是同一话题下已发出的一条后续，不再嵌套 replies。
 type MyReminderReply struct {
+	ID          uuid.UUID  `json:"id"`
+	Tier        string     `json:"tier" enum:"now,daily,weekly"`
+	SubjectKind string     `json:"subject_kind"`
+	SubjectID   uuid.UUID  `json:"subject_id"`
+	Body        string     `json:"body"`
+	SentAt      time.Time  `json:"sent_at"`
+	ReadAt      *time.Time `json:"read_at" nullable:"true"`
+}
+
+// MyReminderNotification 是一条被汇总带上的通知。
+type MyReminderNotification struct {
 	ID          uuid.UUID  `json:"id"`
 	Tier        string     `json:"tier" enum:"now,daily,weekly"`
 	SubjectKind string     `json:"subject_kind"`
@@ -93,15 +106,45 @@ func listMyReminders(ctx context.Context, env ops.Env, _ *struct{}) (*MyReminder
 			Body: reply.Body, SentAt: reply.SentAt.Time, ReadAt: timePointer(reply.ReadAt),
 		})
 	}
+	digestIDs := []uuid.UUID{}
+	for _, parent := range parents {
+		if parent.SubjectKind == SubjectDigest {
+			digestIDs = append(digestIDs, parent.ID)
+		}
+	}
+	digestItems := map[uuid.UUID][]MyReminderNotification{}
+	if len(digestIDs) > 0 {
+		rows, err := env.Q.ListMyDigestNotifications(ctx, dbgen.ListMyDigestNotificationsParams{
+			StoreID: storeID, RecipientID: staffID, DigestIds: digestIDs,
+			RowLimit: int32(digestNotificationLimit),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.DigestID == nil {
+				continue
+			}
+			digestItems[*row.DigestID] = append(digestItems[*row.DigestID], MyReminderNotification{
+				ID: row.ID, Tier: row.Tier, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID,
+				Body: row.Body, SentAt: row.SentAt.Time, ReadAt: timePointer(row.ReadAt),
+			})
+		}
+	}
 	items := make([]MyReminder, 0, len(parents))
 	for _, parent := range parents {
 		replies := byParent[parent.ID]
 		if replies == nil {
 			replies = []MyReminderReply{}
 		}
+		notifications := digestItems[parent.ID]
+		if notifications == nil {
+			notifications = []MyReminderNotification{}
+		}
 		items = append(items, MyReminder{
 			ID: parent.ID, Tier: parent.Tier, SubjectKind: parent.SubjectKind, SubjectID: parent.SubjectID,
 			Body: parent.Body, SentAt: parent.SentAt.Time, ReadAt: timePointer(parent.ReadAt), Replies: replies,
+			Notifications: notifications,
 		})
 	}
 	return &MyReminderList{Items: items, UnreadCount: unread}, nil

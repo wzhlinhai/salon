@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,6 +12,170 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
+
+// alignDigestTimers 每轮把本店每位在职员工的当日、每周汇总定时器对齐到当前设置。
+// due_at 已经是应有值时 EnsurePeriodicTimer 不写；停用或离开本店的员工，定时器置 cancelled。
+func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
+	var writes int64
+	tenantID, err := q.StoreTenant(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+	if err != nil {
+		return 0, err
+	}
+	staff, err := q.ListStaff(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	for _, member := range staff {
+		if member.StoreID != storeID || !member.Active {
+			continue
+		}
+		inbox, err := EnsureInbox(ctx, q, storeID, &member.ID)
+		if err != nil {
+			return writes, err
+		}
+		dayStart, dayEnd := digestDayRange(now)
+		dailySent, err := q.HasSentDigestBetween(ctx, dbgen.HasSentDigestBetweenParams{
+			StoreID: storeID, RecipientID: member.ID, Tier: "daily",
+			FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
+		})
+		if err != nil {
+			return writes, err
+		}
+		dailyDue, err := nextDailyDigestDue(now, rules.AIDailyDigestAt(), dailySent)
+		if err != nil {
+			return writes, err
+		}
+		dailyKey, dailyRepeat := DigestDaily, "daily"
+		n, err := q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+			TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
+			PeriodicKey: &dailyKey, Repeat: &dailyRepeat, DueAt: timestamp(dailyDue), CreatedAt: timestamp(now), Now: timestamp(now),
+		})
+		if err != nil {
+			return writes, err
+		}
+		writes += n
+		weekStart, weekEnd, err := digestWeekRange(now, rules.AIWeeklyDigestWeekday())
+		if err != nil {
+			return writes, err
+		}
+		weeklySent, err := q.HasSentDigestBetween(ctx, dbgen.HasSentDigestBetweenParams{
+			StoreID: storeID, RecipientID: member.ID, Tier: "weekly",
+			FromAt: timestamp(weekStart), ToAt: timestamp(weekEnd),
+		})
+		if err != nil {
+			return writes, err
+		}
+		weeklyDue, err := nextWeeklyDigestDue(now, rules.AIWeeklyDigestWeekday(), rules.AIWeeklyDigestAt(), weeklySent)
+		if err != nil {
+			return writes, err
+		}
+		weeklyKey, weeklyRepeat := DigestWeekly, "weekly"
+		n, err = q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+			TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
+			PeriodicKey: &weeklyKey, Repeat: &weeklyRepeat, DueAt: timestamp(weeklyDue), CreatedAt: timestamp(now), Now: timestamp(now),
+		})
+		if err != nil {
+			return writes, err
+		}
+		writes += n
+	}
+	n, err := q.CancelDigestTimersForInactiveStaff(ctx, storeID)
+	if err != nil {
+		return writes, err
+	}
+	return writes + n, nil
+}
+
+// nextDailyDigestDue 返回严格晚于 now 的下一个 HH:MM。
+// 如果今天已经发过当日汇总，就把落在今天的下一次推到明天，避免同一天发两条。
+func nextDailyDigestDue(now time.Time, clock string, alreadySent bool) (time.Time, error) {
+	local := now.In(settings.Location)
+	at, err := time.ParseInLocation("15:04", clock, settings.Location)
+	if err != nil {
+		return time.Time{}, ErrInvalidPeriodic
+	}
+	due := time.Date(local.Year(), local.Month(), local.Day(), at.Hour(), at.Minute(), 0, 0, settings.Location)
+	if !due.After(now) {
+		due = due.AddDate(0, 0, 1)
+	}
+	_, dayEnd := digestDayRange(now)
+	if alreadySent && due.Before(dayEnd) {
+		due = due.AddDate(0, 0, 1)
+	}
+	return due, nil
+}
+
+// nextWeeklyDigestDue 返回严格晚于 now 的下一个「星期几 + HH:MM」。
+// 如果这一周已经发过每周汇总，就把落在这一周的下一次推到下一周。
+func nextWeeklyDigestDue(now time.Time, weekday, clock string, alreadySent bool) (time.Time, error) {
+	target, ok := digestWeekday(weekday)
+	if !ok {
+		return time.Time{}, ErrInvalidPeriodic
+	}
+	local := now.In(settings.Location)
+	at, err := time.ParseInLocation("15:04", clock, settings.Location)
+	if err != nil {
+		return time.Time{}, ErrInvalidPeriodic
+	}
+	days := (int(target) - int(local.Weekday()) + 7) % 7
+	due := time.Date(local.Year(), local.Month(), local.Day(), at.Hour(), at.Minute(), 0, 0, settings.Location)
+	due = due.AddDate(0, 0, days)
+	if !due.After(now) {
+		due = due.AddDate(0, 0, 7)
+	}
+	_, weekEnd, err := digestWeekRange(now, weekday)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if alreadySent && due.Before(weekEnd) {
+		due = due.AddDate(0, 0, 7)
+	}
+	return due, nil
+}
+
+// digestDayRange 返回 now 所在本地自然日的 [开始, 结束)。
+func digestDayRange(now time.Time) (time.Time, time.Time) {
+	local := now.In(settings.Location)
+	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, settings.Location)
+	return start, start.AddDate(0, 0, 1)
+}
+
+// digestWeekRange 返回按设置的星期几起算、now 所在这一周的 [开始, 结束)。
+func digestWeekRange(now time.Time, weekday string) (time.Time, time.Time, error) {
+	target, ok := digestWeekday(weekday)
+	if !ok {
+		return time.Time{}, time.Time{}, ErrInvalidPeriodic
+	}
+	local := now.In(settings.Location)
+	days := (int(local.Weekday()) - int(target) + 7) % 7
+	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, settings.Location).AddDate(0, 0, -days)
+	return start, start.AddDate(0, 0, 7), nil
+}
+
+func digestWeekday(value string) (time.Weekday, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sun", "sunday", "0", "7":
+		return time.Sunday, true
+	case "mon", "monday", "1":
+		return time.Monday, true
+	case "tue", "tuesday", "2":
+		return time.Tuesday, true
+	case "wed", "wednesday", "3":
+		return time.Wednesday, true
+	case "thu", "thursday", "4":
+		return time.Thursday, true
+	case "fri", "friday", "5":
+		return time.Friday, true
+	case "sat", "saturday", "6":
+		return time.Saturday, true
+	default:
+		return 0, false
+	}
+}
 
 // ScheduleFollowUp 给一个对象定一个跟进；同一收件箱同一对象已有 scheduled 的跟进时替换它。
 func ScheduleFollowUp(ctx context.Context, q *dbgen.Queries, now time.Time, inbox dbgen.AiInbox, subject Subject, dueAt time.Time, payload json.RawMessage) (dbgen.AiTimer, error) {

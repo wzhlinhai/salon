@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -226,4 +227,35 @@ func TestClassifierChecksNotUpdatable(t *testing.T) {
 		}
 		dbtest.Rollback(t, tx)
 	}
+}
+
+func TestDigestOutboxChecks(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	var first uuid.UUID
+	if err := tx.QueryRow(context.Background(), `
+		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at,sent_at)
+		VALUES ($1,$2,$3,'daily','digest',$4,'汇总','sent',$5,$5) RETURNING id`,
+		shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID, uuid.New(), now).Scan(&first); err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	expectSQLError(t, tx, "23514", `
+		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,digest_id,body,status,queued_at,sent_at)
+		VALUES ($1,$2,$3,'daily','digest',$4,$5,'汇总','sent',$6,$6)`,
+		shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID, uuid.New(), first, now)
+	dbtest.Rollback(t, tx)
+
+	tx = dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	event := uuid.New()
+	dbtest.Exec(t, tx, `
+		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at,sent_at)
+		VALUES ($1,$2,$3,'daily','digest',$4,'汇总','sent',$5,$5)`,
+		shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID, event, now)
+	expectSQLError(t, tx, "23505", `
+		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at,sent_at)
+		VALUES ($1,$2,$3,'daily','digest',$4,'第二条','sent',$5,$5)`,
+		shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID, event, now)
+	dbtest.Rollback(t, tx)
 }

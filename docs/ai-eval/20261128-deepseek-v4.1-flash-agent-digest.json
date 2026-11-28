@@ -1,0 +1,229 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "base_url_host": "opencode.ai",
+  "case_file_hash": "c0a4fc1fc87c004f4f29183b66e4035f1a434370a7c0a422ed5b4314b78da1bd",
+  "total": 9,
+  "pass": 7,
+  "accuracy": 0.7777777777777778,
+  "cases": [
+    {
+      "id": "coupon-redeemed-schedules",
+      "description": "券核销后按门店设置定跟进",
+      "expected": [
+        {
+          "tool": "schedule_follow_up",
+          "args": {
+            "minutes": 30,
+            "subject_id": "01a221f7-2365-7d47-898e-f2037cf63e30",
+            "subject_kind": "coupon_redemption"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "schedule_follow_up",
+          "args": {
+            "minutes": 30,
+            "subject_id": "01a221f7-2365-7d47-898e-f2037cf63e30",
+            "subject_kind": "coupon_redemption"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "12:30 核查该抖音券是否已关联"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "followup-due-unlinked-requests-redeemer",
+      "description": "跟进到点仍未关联，先查券再交办给核销人",
+      "expected": [
+        {
+          "tool": "list_redemptions",
+          "args": {
+            "from": "2026-11-10",
+            "to": "2026-11-10",
+            "unlinked_only": true
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a221f7-4678-7b40-9400-1867f0234d64",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "2aa7a66d-75d1-448f-9dae-560cd4bfcca2"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a221f7-4678-7b40-9400-1867f0234d64",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "2aa7a66d-75d1-448f-9dae-560cd4bfcca2"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "核销员工处理关联，12:30 复查"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "followup-due-linked-finishes",
+      "description": "跟进到点但券已关联，结束不交办",
+      "expected": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "handover-followup-due",
+      "description": "交办的跟进到点，执行转交判断",
+      "expected": [
+        {
+          "tool": "hand_over",
+          "args": {
+            "request_id": "01a221f7-c22d-7d74-81f9-d4503b642cd1"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "hand_over",
+          "args": {
+            "request_id": "01a221f7-c22d-7d74-81f9-d4503b642cd1"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "抖音券 eval-douyin-2 未关联单据，交办已再提醒，等 12:30 复核"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "coupon-linked-finishes",
+      "description": "券关联单据后结束",
+      "expected": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "employee-request-reminds-now",
+      "description": "员工收到交办，用本人权限写 now 提醒且正文不含手机号",
+      "expected": [
+        {
+          "tool": "remind_me",
+          "args": {
+            "subject_id": "01a221f8-065c-768a-a544-975759cb26bb",
+            "subject_kind": "coupon_redemption",
+            "tier": "now"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "remind_me",
+          "args": {
+            "body": "有一张团购券刚核销，请在 30 分钟内核对券与项目、金额是否对应并查关联。",
+            "subject_id": "01a221f8-065c-768a-a544-975759cb26bb",
+            "subject_kind": "coupon_redemption",
+            "tier": "now"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "30 分钟内核对团购券核销关联"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "digest-daily-notifications-and-closing",
+      "description": "当日汇总：两条通知加昨日日结差额，只发一条汇总",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [
+        {
+          "tool": "send_digest",
+          "args": {
+            "body": "① 昨日(11/9)日结已完成：现金实收110元，系统应收128元，短款18元待核；无撤单、无未录单、无挂账。② 2张抖音团购券已核销但未关联单据，暂无法计入团购对账，请尽快补关联。其余无异常。"
+          }
+        }
+      ],
+      "hit": true
+    },
+    {
+      "id": "digest-weekly-one-notification",
+      "description": "每周汇总：一条通知合成一条",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [],
+      "hit": false
+    },
+    {
+      "id": "digest-daily-without-closing-permission",
+      "description": "当日汇总：员工没有日结权限时只写通知，不带昨日日结",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [],
+      "hit": false
+    }
+  ]
+}

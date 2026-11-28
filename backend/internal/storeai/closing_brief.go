@@ -1,37 +1,20 @@
-package reminders
+package storeai
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/closing"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-var closingYesterdayBrief = Rule{
-	Key:         "closing_yesterday_brief",
-	Name:        "昨日日结简报",
-	Description: "昨天没日结、有对账差额或昨天有删单、调卡、改价、删项目、结账后改做的人时，第二天早上提醒有日结权限的人。",
-	Version:     1,
-	DefaultMode: ModeObserve,
-	CheckAt:     "09:30",
-	Cooldown:    0,
-	MaxTimes:    1,
-	MaxAge:      1,
-	Evaluate:    evaluateClosingYesterdayBrief,
-}
-
-// ClosingBriefFacts 是昨日日结简报交给模型和汇总展示的事实，全部由代码计算。
+// ClosingBriefFacts 是当日汇总里昨日日结部分的事实，全部由代码计算。
 type ClosingBriefFacts struct {
 	BusinessDate string                   `json:"business_date"`
 	HadBusiness  bool                     `json:"had_business"`
@@ -67,7 +50,10 @@ func (c ClosingBriefActionCounts) any() bool {
 	return c.AdjustCard > 0 || c.RepriceOrderItem > 0 || c.RemoveOrderItem > 0 || c.SetPaidItemStaff > 0
 }
 
-func evaluateClosingYesterdayBrief(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, businessDate, now time.Time) ([]Match, error) {
+// BuildClosingBriefFacts 计算昨日日结简报的事实；没有值得说的事时返回 nil。
+// 口径沿用旧 closing_yesterday_brief：没日结、有对账差额、有删单/调卡/改价/删项目/结账后改做。
+func BuildClosingBriefFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, businessDate, now time.Time) (*ClosingBriefFacts, error) {
+	businessDate = settings.Date(businessDate)
 	yesterday := businessDate.AddDate(0, 0, -1)
 	env := ops.Env{Now: now, Caller: ops.Caller{StoreID: storeID}, Q: q}
 	days, err := closing.BusinessDaysIn(ctx, env, yesterday, yesterday)
@@ -100,7 +86,7 @@ func evaluateClosingYesterdayBrief(ctx context.Context, q *dbgen.Queries, storeI
 	if !selected {
 		return nil, nil
 	}
-	facts := ClosingBriefFacts{
+	return &ClosingBriefFacts{
 		BusinessDate: yesterday.Format(settings.DateLayout),
 		HadBusiness:  hadBusiness,
 		Closed:       closed,
@@ -108,34 +94,7 @@ func evaluateClosingYesterdayBrief(ctx context.Context, q *dbgen.Queries, storeI
 		VoidCount:    system.VoidCount,
 		Unrecorded:   ClosingBriefUnrecorded{Count: system.Unrecorded.Count, Amount: system.Unrecorded.Amount},
 		Actions:      actions,
-	}
-	fallback := closingBriefFallback(facts, yesterday)
-	staff, err := q.ListStaff(ctx, storeID)
-	if err != nil {
-		return nil, err
-	}
-	subject := yesterday.Format(settings.DateLayout)
-	matches := []Match{}
-	for _, st := range staff {
-		if st.StoreID != storeID {
-			continue
-		}
-		caller, ok, err := auth.LoadCaller(ctx, q, st.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok || !caller.Has(perm.ClosingDaily) {
-			continue
-		}
-		matches = append(matches, Match{
-			RecipientStaffID: st.ID,
-			SubjectKey:       subject,
-			SubjectDate:      yesterday,
-			Facts:            facts,
-			FallbackText:     fallback,
-		})
-	}
-	return matches, nil
+	}, nil
 }
 
 func closingActionCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, yesterday time.Time) (ClosingBriefActionCounts, error) {
@@ -144,7 +103,7 @@ func closingActionCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	// 时间窗在自然日两端各放宽两天，换算后的营业日仍只取 yesterday。
 	windowFrom := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, settings.Location).AddDate(0, 0, -2)
 	windowTo := windowFrom.AddDate(0, 0, 5)
-	rows, err := q.ReminderAuditActions(ctx, dbgen.ReminderAuditActionsParams{
+	rows, err := q.ClosingAuditActions(ctx, dbgen.ClosingAuditActionsParams{
 		StoreID: storeID, Actions: actions,
 		WindowFrom: pgtype.Timestamptz{Time: windowFrom, Valid: true},
 		WindowTo:   pgtype.Timestamptz{Time: windowTo, Valid: true},
@@ -179,43 +138,4 @@ func closingActionCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 		}
 	}
 	return out, nil
-}
-
-func closingBriefFallback(facts ClosingBriefFacts, yesterday time.Time) string {
-	day := fmt.Sprintf("%d月%d日", int(yesterday.Month()), yesterday.Day())
-	var parts []string
-	switch {
-	case !facts.HadBusiness:
-		parts = append(parts, fmt.Sprintf("昨天（%s）没有营业。", day))
-	case !facts.Closed:
-		parts = append(parts, fmt.Sprintf("昨天（%s）还没日结。", day))
-	default:
-		parts = append(parts, fmt.Sprintf("昨天（%s）已日结。", day))
-	}
-	var details []string
-	for _, line := range facts.Differences {
-		details = append(details, fmt.Sprintf("%s差额 %s 元", line.Label, line.Amount.Format()))
-	}
-	if facts.VoidCount > 0 {
-		details = append(details, fmt.Sprintf("删单 %d 笔", facts.VoidCount))
-	}
-	if facts.Unrecorded.Count > 0 {
-		details = append(details, fmt.Sprintf("未记收款方式 %d 笔，共 %s 元", facts.Unrecorded.Count, facts.Unrecorded.Amount.Format()))
-	}
-	if facts.Actions.AdjustCard > 0 {
-		details = append(details, fmt.Sprintf("手工调卡 %d 次", facts.Actions.AdjustCard))
-	}
-	if facts.Actions.RepriceOrderItem > 0 {
-		details = append(details, fmt.Sprintf("改价 %d 次", facts.Actions.RepriceOrderItem))
-	}
-	if facts.Actions.RemoveOrderItem > 0 {
-		details = append(details, fmt.Sprintf("删项目 %d 次", facts.Actions.RemoveOrderItem))
-	}
-	if facts.Actions.SetPaidItemStaff > 0 {
-		details = append(details, fmt.Sprintf("结账后改做的人 %d 次", facts.Actions.SetPaidItemStaff))
-	}
-	if len(details) > 0 {
-		parts = append(parts, strings.Join(details, "，")+"。")
-	}
-	return strings.Join(parts, "")
 }

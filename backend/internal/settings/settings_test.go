@@ -652,8 +652,8 @@ func TestGetSettingsReturnsGroupsInDisplayOrder(t *testing.T) {
 					t.Errorf("group %d = %v, want %v", i, g, w)
 				}
 			}
-			if group := setting(t, r, settings.KeyAIReminderDailyCap)["group"]; group != "ai" {
-				t.Fatalf("ai_reminder_daily_cap group = %v, want ai", group)
+			if group := setting(t, r, settings.KeyAIDailyDigestAt)["group"]; group != "ai" {
+				t.Fatalf("ai_daily_digest_at group = %v, want ai", group)
 			}
 			if group := setting(t, r, "collection_channel_cash")["group"]; group != "cashier" {
 				t.Fatalf("collection_channel_cash group = %v, want cashier", group)

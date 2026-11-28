@@ -119,6 +119,9 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		}
 	}()
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+		if _, err := alignDigestTimers(ctx, q, storeID, now); err != nil {
+			return err
+		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
 		}
@@ -307,6 +310,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		if event.SubjectKind != nil && event.SubjectID != nil {
 			subject = Subject{Kind: *event.SubjectKind, ID: *event.SubjectID}
 			key = *event.SubjectKind + "/" + event.SubjectID.String()
+		} else if digestPeriodicKey(event) != "" {
+			// 汇总事件没有对象；当日和每周可能同一时刻到点，各开一次运行和一条汇总。
+			key = "digest/" + event.ID.String()
 		}
 		at, ok := index[key]
 		if !ok {

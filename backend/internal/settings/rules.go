@@ -316,11 +316,6 @@ func (r Rules) PayrollAutoLockDay() int {
 	return r.integer(KeyPayrollAutoLockDay)
 }
 
-// AIReminderDailyCap 返回每位员工每天最多收到几条不紧急的 AI 提醒。
-func (r Rules) AIReminderDailyCap() int {
-	return r.integer(KeyAIReminderDailyCap)
-}
-
 // AttendanceGraceMinutes 返回判断迟到、早退的宽限分钟数。
 func (r Rules) AttendanceGraceMinutes() int {
 	return r.integer(KeyAttendanceGraceMinutes)

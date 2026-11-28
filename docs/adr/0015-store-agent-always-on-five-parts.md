@@ -6,7 +6,7 @@ status: accepted
 
 店主 2026-11-27 认可了这套架构，要求照 Anthropic《[Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)》做，尽量不改原文，只在两种情况下改：不改就会在我们这里出问题，或者原文没说到。依据见[五篇资料调研](../research/2026-11-27-agent-architecture-readings.md)和[企业 agent 架构调研](../research/2026-11-27-enterprise-agent-architecture.md)。
 
-本 ADR 取代 [ADR-0012](0012-ai-reminders-rule-triggered-observe-first.md) 的"要不要提醒由规则决定，不由 AI 决定"：以后由门店 AI 在运行里判断要不要说、说给谁。ADR-0012 的去重、冷却、观察档并入通知这一块。
+本 ADR 取代 [ADR-0012](0012-ai-reminders-rule-triggered-observe-first.md) 的"要不要提醒由规则决定，不由 AI 决定"：以后由门店 AI 在运行里判断要不要说、说给谁。ADR-0012 的规则引擎、冷却、每日上限和观察档随旧代码删除（#401）：去重由通知的替换、接话题和撤回承担，条数由每次汇总合成一条承担。
 
 ## 照原文的部分
 
@@ -49,7 +49,7 @@ status: accepted
   5. 更多事件；
   6. 微信推送、dreaming、跨店。
 
-  店主定：全部做完再进双轨营业日。
+  店主定：第 1 至 5 步做完再进双轨营业日；第 6 步不在其内，以后店主提了再做（2026-11-28）。
 - 员工对话从"等一个请求返回"改成"发出去、等推送"（第 3 步）。
 - 草稿的发起人要允许为空，表示"门店 AI"；系统里已有自动锁工资月的先例。
 - 分类器的每次判断都要记下来，作为调档位和条数的评测数据。

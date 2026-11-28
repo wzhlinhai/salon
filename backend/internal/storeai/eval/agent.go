@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -82,6 +84,10 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	result.Expected = expected
 	inbox, err := agentInbox(ctx, f, testCase.Inbox)
 	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	if err := seedAgentReminders(tb, ctx, f, testCase); err != nil {
 		result.Error = err.Error()
 		return result
 	}
@@ -243,6 +249,7 @@ var agentWriteTools = map[string]bool{
 	"hand_over":          true,
 	"cancel_request":     true,
 	"remind_me":          true,
+	"send_digest":        true,
 	"finish":             true,
 }
 
@@ -377,6 +384,11 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 			args["body"] = "这张券还没关联单据"
 		}
 	}
+	if expected.Tool == "send_digest" {
+		if _, ok := args["body"]; !ok {
+			args["body"] = "汇总：有通知和昨日日结要看一下。"
+		}
+	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return ai.Message{}, err
@@ -394,6 +406,37 @@ func (agentAllowClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.
 }
 
 func evalDiscardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeai.AgentCase) error {
+	for i, reminder := range testCase.Reminders {
+		staffID, err := f.ResolveString(reminder.Recipient)
+		if err != nil {
+			return fmt.Errorf("%s reminder 收件人：%w", testCase.ID, err)
+		}
+		recipient, err := uuid.Parse(staffID)
+		if err != nil {
+			return fmt.Errorf("%s reminder 收件人不是员工编号：%w", testCase.ID, err)
+		}
+		subject, err := resolveSubject(f, reminder.Subject)
+		if err != nil {
+			return err
+		}
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("agent-reminder/"+testCase.ID+"/"+strconv.Itoa(i)))
+		f.Refs[fmt.Sprintf("notification:%s:%d", testCase.ID, i)] = id.String()
+		tx := dbtest.AppTx(tb, f.Shop.Pool, f.Shop.Res.TenantID)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO ai_outbox (tenant_id,store_id,id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9)`,
+			f.Shop.Res.TenantID, f.Shop.Res.StoreID, id, recipient, reminder.Tier, subject.Kind, subject.ID,
+			reminder.Body, f.Now.Add(-time.Hour))
+		if err != nil {
+			dbtest.Rollback(tb, tx)
+			return err
+		}
+		dbtest.Commit(tb, tx)
+	}
+	return nil
+}
 
 func timestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}

@@ -19,6 +19,8 @@
 | `20261127-deepseek-v4.1-flash-agent.json` | #396 B2 修复前 | 同上 | 16.7%（1/6） | #396 B2 修复前的门店运行基线，按当时的严格序列口径；多数失败是额外只读调用或员工没走 request 流程 |
 | `20261127-deepseek-v4.1-flash-classifier-v2.json` | #396 B2 修复后 | 同上 | 95.0%（19/20） | 剩下 duplicate-withdrawn-allowed：抖音券未关联、离撤销不到 1 小时却标 daily，模型要求改 now，判得合理，下次调用例时改档位 |
 | `20261128-deepseek-v4.1-flash-agent.json` | #396 B2 修复后 | 同上 | 100%（6/6） | 新打分口径：忽略只读调用、写工具必须成功；同日前一次跑有 4 条网关返回「AI 暂时不可用」，已丢弃重跑 |
+| `20261128-deepseek-v4.1-flash-agent-digest.json` | #401 2a 修复前 | 同上 | 77.8%（7/9） | 加入 3 条汇总用例；两条汇总模型一直调只读工具直到轮数用完、没发汇总；发出的一条从只读工具查到实收/应收写进正文（当时没有数字校验） |
+| `20261128-deepseek-v4.1-flash-agent-digest-v2.json` | #401 2a 修复后 | 同上 | 100%（9/9） | 汇总只给 send_digest/finish、恢复数字校验、允许写通知条数；中间一次 8/9 是「今日通知 2 条」被拒后重写，因此把通知条数加进白名单 |
 
 v2 剩下的 7 条失败中，5 条是评分误判（日期写法、"1 人"这类说法、禁止词出现在否定句里、拒绝措辞），2 条是模型行为（没有工具时没明说做不了；用草稿 id 调 preview_checkout），见 #215。
 - 比较时用例文件哈希必须一致；确实换了用例才加 `--allow-different-cases`，并在报告或提交说明里写清原因。
@@ -53,4 +55,8 @@ go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette
 
 手机号取舍：分类器支持可选 `+86`/`0086`/`86` 前缀（前缀与号码之间可有一个空格或横线）和 3-4-4 分隔写法；11 位、以 `1[3-9]` 开头且前后不是数字的独立数字串一律当手机号。宁可误杀（金额、单号、券码也可能被拦），避免把真实手机号发给外部模型；发给分类器模型的 `existing_reminders[].body` 会先把手机号脱敏成 `[手机号]`。
 
-门店运行打分口径：只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。因此报告里的 `actual` 只列写工具。`classifier_cases.json` 里的完整姓名用例使用虚构姓名，跟进时刻正好等于撤销时限的用例按「晚于才拦」放行。
+门店运行打分口径：只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。因此报告里的 `actual` 只列写工具。`classifier_cases.json` 里的完整姓名用例使用虚构姓名，跟进时刻正好等于撤销时限的用例按「晚于才拦」放行。
+
+第 2 步的汇总用例：`agent_cases.json` 里的 `digest-daily-notifications-and-closing`（当日汇总两条通知 + 昨日日结差额，只调一次 `send_digest`）、`digest-weekly-one-notification`（每周汇总一条通知）和 `digest-daily-without-closing-permission`（没有日结权限时只写通知）。用例里的 `reminders` 会在开跑前把待汇总通知放进员工发件箱；通知 ID 由用例 id 确定，cassette 回放时仍是同一批 ID。改完用例或提示词后用上面 `TestAgentOracleScoresPerfect -update-cassette` 重录；真实模型重录用 `go run ./cmd/aieval agent --record ...`。
+
+汇总运行的约定（第 2 步修复轮）：汇总工具只有 `send_digest` 和 `finish`，不再给本人权限的只读工具，内容和日结事实由代码预取；`send_digest` 正文里的阿拉伯数字（含金额）必须出现在本次通知正文、本次通知条数或日结事实里，日期可从 `business_date` 和事件时刻派生，中文数量词直接拒绝并提示改用阿拉伯数字；每次最多取最早的 50 条待汇总通知，每条汇总最多带 50 条；同一位员工同一档当天（daily）或当周（weekly）已经发过汇总时，下一次从明天/下一周起算，不会同日重发。改这些提示、工具或校验后，同样用上面的 `-update-cassette` 重录 oracle cassette。

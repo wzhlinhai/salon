@@ -12,6 +12,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const attachDigestNotifications = `-- name: AttachDigestNotifications :execrows
+UPDATE ai_outbox SET status = 'sent', sent_at = $1, digest_id = $2
+WHERE store_id = $3 AND recipient_id = $4
+  AND id = ANY($5::uuid[]) AND status = 'queued' AND tier = $6
+  AND queued_at <= $7
+`
+
+type AttachDigestNotificationsParams struct {
+	SentAt       pgtype.Timestamptz
+	DigestID     *uuid.UUID
+	StoreID      uuid.UUID
+	RecipientID  uuid.UUID
+	Ids          []uuid.UUID
+	Tier         string
+	QueuedBefore pgtype.Timestamptz
+}
+
+func (q *Queries) AttachDigestNotifications(ctx context.Context, arg AttachDigestNotificationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, attachDigestNotifications,
+		arg.SentAt,
+		arg.DigestID,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.Ids,
+		arg.Tier,
+		arg.QueuedBefore,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const cancelDigestTimersForInactiveStaff = `-- name: CancelDigestTimersForInactiveStaff :execrows
+UPDATE ai_timers t SET status = 'cancelled'
+FROM ai_inboxes i
+JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
+WHERE t.store_id = $1 AND t.inbox_id = i.id AND i.store_id = t.store_id
+  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly') AND t.status = 'scheduled'
+  AND (NOT s.active OR s.store_id <> $1)
+`
+
+func (q *Queries) CancelDigestTimersForInactiveStaff(ctx context.Context, storeID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelDigestTimersForInactiveStaff, storeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelFollowUpForRequest = `-- name: CancelFollowUpForRequest :exec
 UPDATE ai_timers SET status = 'cancelled'
 WHERE store_id = $1 AND inbox_id = $2 AND kind = 'follow_up' AND status = 'scheduled'
@@ -115,6 +165,49 @@ func (q *Queries) ClaimInboxLease(ctx context.Context, arg ClaimInboxLeaseParams
 	return i, err
 }
 
+const closingAuditActions = `-- name: ClosingAuditActions :many
+SELECT action, at FROM audit_log
+WHERE store_id = $1 AND action = ANY($2::text[])
+  AND at >= $3 AND at < $4
+`
+
+type ClosingAuditActionsParams struct {
+	StoreID    uuid.UUID
+	Actions    []string
+	WindowFrom pgtype.Timestamptz
+	WindowTo   pgtype.Timestamptz
+}
+
+type ClosingAuditActionsRow struct {
+	Action string
+	At     pgtype.Timestamptz
+}
+
+func (q *Queries) ClosingAuditActions(ctx context.Context, arg ClosingAuditActionsParams) ([]ClosingAuditActionsRow, error) {
+	rows, err := q.db.Query(ctx, closingAuditActions,
+		arg.StoreID,
+		arg.Actions,
+		arg.WindowFrom,
+		arg.WindowTo,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClosingAuditActionsRow
+	for rows.Next() {
+		var i ClosingAuditActionsRow
+		if err := rows.Scan(&i.Action, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countMemoryFiles = `-- name: CountMemoryFiles :one
 SELECT count(*)::bigint AS count FROM ai_memory_files WHERE inbox_id = $1
 `
@@ -129,7 +222,7 @@ func (q *Queries) CountMemoryFiles(ctx context.Context, inboxID uuid.UUID) (int6
 const countMyUnreadReminders = `-- name: CountMyUnreadReminders :one
 SELECT count(*)::bigint AS count FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
-  AND status = 'sent' AND read_at IS NULL
+  AND status = 'sent' AND read_at IS NULL AND digest_id IS NULL
 `
 
 type CountMyUnreadRemindersParams struct {
@@ -259,6 +352,47 @@ func (q *Queries) DueTimers(ctx context.Context, arg DueTimersParams) ([]AiTimer
 		return nil, err
 	}
 	return items, nil
+}
+
+const ensurePeriodicTimer = `-- name: EnsurePeriodicTimer :execrows
+INSERT INTO ai_timers (tenant_id, store_id, inbox_id, kind, subject_kind, subject_id, periodic_key, repeat, due_at, payload, status, created_at)
+VALUES ($1, $2, $3, 'periodic', NULL, NULL, $4, $5,
+        $6, '{}'::jsonb, 'scheduled', $7)
+ON CONFLICT (tenant_id, store_id, inbox_id, periodic_key)
+  WHERE kind = 'periodic'
+DO UPDATE SET due_at = EXCLUDED.due_at, repeat = EXCLUDED.repeat, status = 'scheduled'
+WHERE ai_timers.status <> 'scheduled'
+   OR (ai_timers.due_at > $8::timestamptz
+       AND (ai_timers.due_at IS DISTINCT FROM EXCLUDED.due_at
+            OR ai_timers.repeat IS DISTINCT FROM EXCLUDED.repeat))
+`
+
+type EnsurePeriodicTimerParams struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	InboxID     uuid.UUID
+	PeriodicKey *string
+	Repeat      *string
+	DueAt       pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	Now         pgtype.Timestamptz
+}
+
+func (q *Queries) EnsurePeriodicTimer(ctx context.Context, arg EnsurePeriodicTimerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ensurePeriodicTimer,
+		arg.TenantID,
+		arg.StoreID,
+		arg.InboxID,
+		arg.PeriodicKey,
+		arg.Repeat,
+		arg.DueAt,
+		arg.CreatedAt,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const existsReminderBody = `-- name: ExistsReminderBody :one
@@ -427,9 +561,9 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (A
 }
 
 const getMyReminderParent = `-- name: GetMyReminderParent :one
-SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at FROM ai_outbox
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE id = $1 AND store_id = $2 AND recipient_id = $3
-  AND status = 'sent' AND parent_id IS NULL
+  AND status = 'sent' AND parent_id IS NULL AND digest_id IS NULL
 FOR NO KEY UPDATE
 `
 
@@ -458,6 +592,7 @@ func (q *Queries) GetMyReminderParent(ctx context.Context, arg GetMyReminderPare
 		&i.SentAt,
 		&i.ReadAt,
 		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }
@@ -546,7 +681,7 @@ func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) 
 }
 
 const getQueuedOutbox = `-- name: GetQueuedOutbox :one
-SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at FROM ai_outbox
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
   AND subject_kind = $3 AND subject_id = $4 AND status = 'queued'
 ORDER BY queued_at DESC, id DESC
@@ -584,6 +719,7 @@ func (q *Queries) GetQueuedOutbox(ctx context.Context, arg GetQueuedOutboxParams
 		&i.SentAt,
 		&i.ReadAt,
 		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }
@@ -616,10 +752,10 @@ func (q *Queries) GetRequest(ctx context.Context, id uuid.UUID) (AiRequest, erro
 }
 
 const getSentOutboxParent = `-- name: GetSentOutboxParent :one
-SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at FROM ai_outbox
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
   AND subject_kind = $3 AND subject_id = $4
-  AND status = 'sent' AND parent_id IS NULL
+  AND status = 'sent' AND parent_id IS NULL AND digest_id IS NULL
 ORDER BY sent_at DESC, id DESC
 LIMIT 1
 `
@@ -655,6 +791,7 @@ func (q *Queries) GetSentOutboxParent(ctx context.Context, arg GetSentOutboxPare
 		&i.SentAt,
 		&i.ReadAt,
 		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }
@@ -785,6 +922,36 @@ func (q *Queries) GetSuccessor(ctx context.Context, previousID *uuid.UUID) (AiRe
 	return i, err
 }
 
+const hasSentDigestBetween = `-- name: HasSentDigestBetween :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = $1 AND recipient_id = $2
+    AND tier = $3 AND subject_kind = 'digest' AND status = 'sent'
+    AND sent_at >= $4 AND sent_at < $5
+) AS exists
+`
+
+type HasSentDigestBetweenParams struct {
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	Tier        string
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+}
+
+func (q *Queries) HasSentDigestBetween(ctx context.Context, arg HasSentDigestBetweenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasSentDigestBetween,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.Tier,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const inboxLeaseHeld = `-- name: InboxLeaseHeld :one
 SELECT EXISTS (
   SELECT 1 FROM ai_inboxes
@@ -877,6 +1044,60 @@ func (q *Queries) InsertClassifierCheck(ctx context.Context, arg InsertClassifie
 	return err
 }
 
+const insertDigestOutbox = `-- name: InsertDigestOutbox :one
+INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at)
+VALUES ($1, $2, $3, $4, 'digest', $5,
+        NULL, $6, 'sent', $7, $8, $9)
+ON CONFLICT (tenant_id, store_id, subject_kind, subject_id) WHERE subject_kind = 'digest' DO NOTHING
+RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
+`
+
+type InsertDigestOutboxParams struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	Tier        string
+	SubjectID   uuid.UUID
+	Body        string
+	SessionID   *uuid.UUID
+	QueuedAt    pgtype.Timestamptz
+	SentAt      pgtype.Timestamptz
+}
+
+func (q *Queries) InsertDigestOutbox(ctx context.Context, arg InsertDigestOutboxParams) (AiOutbox, error) {
+	row := q.db.QueryRow(ctx, insertDigestOutbox,
+		arg.TenantID,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.Tier,
+		arg.SubjectID,
+		arg.Body,
+		arg.SessionID,
+		arg.QueuedAt,
+		arg.SentAt,
+	)
+	var i AiOutbox
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.RecipientID,
+		&i.Tier,
+		&i.SubjectKind,
+		&i.SubjectID,
+		&i.ParentID,
+		&i.Body,
+		&i.Status,
+		&i.SessionID,
+		&i.QueuedAt,
+		&i.SentAt,
+		&i.ReadAt,
+		&i.WithdrawnAt,
+		&i.DigestID,
+	)
+	return i, err
+}
+
 const insertInboxEvent = `-- name: InsertInboxEvent :execrows
 INSERT INTO ai_inbox_events (tenant_id, store_id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, created_at)
 VALUES ($1, $2, $3, $4, $5,
@@ -920,7 +1141,7 @@ const insertOutbox = `-- name: InsertOutbox :one
 INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at)
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, 'queued', $9, $10)
-RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at
+RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
 `
 
 type InsertOutboxParams struct {
@@ -966,6 +1187,7 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) (AiO
 		&i.SentAt,
 		&i.ReadAt,
 		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }
@@ -1271,14 +1493,76 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]Lis
 	return items, nil
 }
 
+const listMyDigestNotifications = `-- name: ListMyDigestNotifications :many
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
+FROM (
+  SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id,
+         row_number() OVER (PARTITION BY digest_id ORDER BY sent_at, id) AS rn
+  FROM ai_outbox
+  WHERE store_id = $1 AND recipient_id = $2
+    AND digest_id = ANY($3::uuid[]) AND status = 'sent'
+) t
+WHERE t.rn <= $4::int
+ORDER BY t.sent_at, t.id
+`
+
+type ListMyDigestNotificationsParams struct {
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	DigestIds   []uuid.UUID
+	RowLimit    int32
+}
+
+func (q *Queries) ListMyDigestNotifications(ctx context.Context, arg ListMyDigestNotificationsParams) ([]AiOutbox, error) {
+	rows, err := q.db.Query(ctx, listMyDigestNotifications,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.DigestIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiOutbox
+	for rows.Next() {
+		var i AiOutbox
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.RecipientID,
+			&i.Tier,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.ParentID,
+			&i.Body,
+			&i.Status,
+			&i.SessionID,
+			&i.QueuedAt,
+			&i.SentAt,
+			&i.ReadAt,
+			&i.WithdrawnAt,
+			&i.DigestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMyReminderParents = `-- name: ListMyReminderParents :many
-SELECT p.tenant_id, p.store_id, p.id, p.recipient_id, p.tier, p.subject_kind, p.subject_id, p.parent_id, p.body, p.status, p.session_id, p.queued_at, p.sent_at, p.read_at, p.withdrawn_at,
+SELECT p.tenant_id, p.store_id, p.id, p.recipient_id, p.tier, p.subject_kind, p.subject_id, p.parent_id, p.body, p.status, p.session_id, p.queued_at, p.sent_at, p.read_at, p.withdrawn_at, p.digest_id,
        COALESCE((SELECT max(r.sent_at) FROM ai_outbox r
                  WHERE r.tenant_id = p.tenant_id AND r.parent_id = p.id AND r.status = 'sent'),
                 p.sent_at) AS last_sent_at
 FROM ai_outbox p
 WHERE p.store_id = $1 AND p.recipient_id = $2
-  AND p.status = 'sent' AND p.parent_id IS NULL
+  AND p.status = 'sent' AND p.parent_id IS NULL AND p.digest_id IS NULL
 ORDER BY last_sent_at DESC, p.id DESC
 LIMIT 50
 `
@@ -1304,6 +1588,7 @@ type ListMyReminderParentsRow struct {
 	SentAt      pgtype.Timestamptz
 	ReadAt      pgtype.Timestamptz
 	WithdrawnAt pgtype.Timestamptz
+	DigestID    *uuid.UUID
 	LastSentAt  pgtype.Timestamptz
 }
 
@@ -1332,6 +1617,7 @@ func (q *Queries) ListMyReminderParents(ctx context.Context, arg ListMyReminderP
 			&i.SentAt,
 			&i.ReadAt,
 			&i.WithdrawnAt,
+			&i.DigestID,
 			&i.LastSentAt,
 		); err != nil {
 			return nil, err
@@ -1345,7 +1631,7 @@ func (q *Queries) ListMyReminderParents(ctx context.Context, arg ListMyReminderP
 }
 
 const listMyReminderReplies = `-- name: ListMyReminderReplies :many
-SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at FROM ai_outbox
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
   AND parent_id = ANY($3::uuid[]) AND status = 'sent'
 ORDER BY sent_at, id
@@ -1382,6 +1668,7 @@ func (q *Queries) ListMyReminderReplies(ctx context.Context, arg ListMyReminderR
 			&i.SentAt,
 			&i.ReadAt,
 			&i.WithdrawnAt,
+			&i.DigestID,
 		); err != nil {
 			return nil, err
 		}
@@ -1394,7 +1681,7 @@ func (q *Queries) ListMyReminderReplies(ctx context.Context, arg ListMyReminderR
 }
 
 const listOutboxForRecipient = `-- name: ListOutboxForRecipient :many
-SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at FROM ai_outbox
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
 ORDER BY queued_at, id
 `
@@ -1429,6 +1716,66 @@ func (q *Queries) ListOutboxForRecipient(ctx context.Context, arg ListOutboxForR
 			&i.SentAt,
 			&i.ReadAt,
 			&i.WithdrawnAt,
+			&i.DigestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedDigestReminders = `-- name: ListQueuedDigestReminders :many
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
+WHERE store_id = $1 AND recipient_id = $2
+  AND status = 'queued' AND tier = $3 AND queued_at <= $4
+ORDER BY queued_at, id
+LIMIT $5::int
+`
+
+type ListQueuedDigestRemindersParams struct {
+	StoreID      uuid.UUID
+	RecipientID  uuid.UUID
+	Tier         string
+	QueuedBefore pgtype.Timestamptz
+	RowLimit     int32
+}
+
+func (q *Queries) ListQueuedDigestReminders(ctx context.Context, arg ListQueuedDigestRemindersParams) ([]AiOutbox, error) {
+	rows, err := q.db.Query(ctx, listQueuedDigestReminders,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.Tier,
+		arg.QueuedBefore,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiOutbox
+	for rows.Next() {
+		var i AiOutbox
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.RecipientID,
+			&i.Tier,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.ParentID,
+			&i.Body,
+			&i.Status,
+			&i.SessionID,
+			&i.QueuedAt,
+			&i.SentAt,
+			&i.ReadAt,
+			&i.WithdrawnAt,
+			&i.DigestID,
 		); err != nil {
 			return nil, err
 		}
@@ -1616,7 +1963,7 @@ func (q *Queries) LockRequest(ctx context.Context, id uuid.UUID) (AiRequest, err
 const markMyReminderRead = `-- name: MarkMyReminderRead :exec
 UPDATE ai_outbox SET read_at = $1
 WHERE store_id = $2 AND recipient_id = $3
-  AND status = 'sent' AND read_at IS NULL AND (id = $4 OR parent_id = $4)
+  AND status = 'sent' AND read_at IS NULL AND (id = $4 OR parent_id = $4 OR digest_id = $4)
 `
 
 type MarkMyReminderReadParams struct {
@@ -1688,7 +2035,7 @@ func (q *Queries) RenewInboxLease(ctx context.Context, arg RenewInboxLeaseParams
 const replaceQueuedOutbox = `-- name: ReplaceQueuedOutbox :one
 UPDATE ai_outbox SET body = $1, tier = $2, queued_at = $3
 WHERE id = $4 AND store_id = $5 AND status = 'queued'
-RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at
+RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
 `
 
 type ReplaceQueuedOutboxParams struct {
@@ -1724,6 +2071,7 @@ func (q *Queries) ReplaceQueuedOutbox(ctx context.Context, arg ReplaceQueuedOutb
 		&i.SentAt,
 		&i.ReadAt,
 		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }

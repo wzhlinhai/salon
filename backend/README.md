@@ -31,7 +31,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 `serve` 的可选环境变量：`HTTP_ADDR`（默认 `:8080`）、`TOKEN_TTL`（默认 `12h`）。健康检查 `GET /healthz`，登录 `POST /api/auth/login`。AI 对话的环境变量：`AI_API_KEY`（设置后才启用 `/api/ai/chat`；未设置时返回 503「AI 未启用」）、`AI_BASE_URL`（默认 `https://api.deepseek.com`）、`AI_MODEL`（默认 `deepseek-flash`）、`AI_EXTRA_HEADERS`（可选，JSON 对象，每次模型请求附加的 HTTP 头；不能设置 `Authorization` 或 `Content-Type`）。密钥和扩展头的值不写日志，也不出现在错误或响应里。
 
-后台 AI 提醒循环默认随服务启动，`AI_REMINDERS=off` 关闭（开发环境和端到端测试使用）；它和 AI 对话共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`，没有配置模型时只写固定文案。
+门店 AI 循环只在 `AI_AGENT=on` 且配置了模型时启动；它和 AI 对话共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`。
 
 `bootstrap` 开一个新租户：门店、内置的老板角色、四个默认角色（初始权限见 ADR-0009）和第一名老板。
 
@@ -583,26 +583,26 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 本接口不做流式输出；评测集见 `internal/ai/eval`（P0-32），管理端已有右侧 AI 面板（标题处是历史对话下拉），小程序未做。历史会话保存在 `ai_conversations` 和 `ai_conversation_messages`，实现在 `internal/aiconversations`；`internal/ai` 只负责模型和工具循环，不碰会话表。`explain_commission` 专门支持「解释一笔提成的来源」（用户故事 130）。
 
-## AI 提醒
+## AI 提醒（当日、每周汇总）
 
-`internal/reminders` 按门店定时检查提醒规则（ADR-0012）。`RunLoop` 每 5 分钟一轮，每家门店单独超时和 panic 恢复；一家门店出错只记日志，不影响其他门店。每轮在 `db.InTenant` 事务里先拿门店级事务咨询锁 `pg_try_advisory_xact_lock(hashtextextended(store_id || '/ai_reminders'))`，拿不到就跳过这家、下一轮再试；同一门店的几条规则因此不会同时读到「今天还没满上限」。营业日和当天设置取 `settings.CurrentRules`，只跑此刻所属的营业日，过去的日子不补发。`ai_reminder_runs` 每个门店、规则、营业日、档位一行：已有同档位非 error 的行就跳过；error 且连续失败 3 次的当天不再重试；重启后同一天也不会重复。同一营业日从观察改成开后，开启档没有跑过，会按开启档再跑一轮并写出 `mode='on'` 的提醒。
+第 2 步（ADR-0015）把旧的规则检查循环、`ai_reminder_*` 三张表和四个管理操作全部删掉；现在只有「我的提醒」发件箱和门店 AI 的汇总运行。以后只有 `AI_AGENT` 一个开关。
 
-规则在 `internal/reminders/rules.go` 的包内注册表里，第一条是 `closing_yesterday_brief`「昨日日结简报」，版本 1，默认观察，09:30 检查，冷却 0、最多 1 次、最多回看 1 天。它只看昨天：用 `closing.BusinessDaysIn` 判断有没有营业，用 `closing.SystemFiguresForDay` 取删单数和未记方式，用 `closing.CurrentDayClose` 取当前日结和不为零的差额；再按营业日换算统计昨天操作日志里的 `adjust_card`、`reprice_order_item`、`remove_order_item`、`set_paid_item_staff` 次数。没日结、有差额、有删单、有未记方式或四类操作任一发生就选中；收件人是一次查出的本店在职员工里，逐个用 `auth.LoadCaller` 算出有 `closing.daily` 的人。固定文案只写事实里有的项，金额用两位小数。
+- 每位在职员工有 `digest_daily`（repeat `daily`）和 `digest_weekly`（repeat `weekly`）两个周期定时器。每轮调度器之前，在同一事务里按当前生效的门店设置把它们对齐：`due_at` 是严格晚于当前时刻的下一次；设置改了跟着改，已是应有值不写；停用或离开本店的员工置 `cancelled`，重新启用后恢复 `scheduled`。已经到点的定时器交给调度器先发事件、再挪到下一次，避免对齐把到点的那一次推掉。同一位员工同一档当天（daily）或当周（weekly，按设置的星期几起算）已经发过汇总时，下一次从明天/下一周起算，改时间也不会在同一天再发一条。
+- 到点只写一条 `periodic_due` 事件到该员工收件箱。员工收件箱每批只保留 `request` 和 `digest_daily`/`digest_weekly` 的 `periodic_due` 事件；汇总事件没有对象，各进一个无对象会话（当日和每周同一时刻到点也各开一次运行）。
+- 运行前由代码取内容，不调模型：本人、`status=queued`、`tier=daily`（或 `weekly`）、`queued_at` 不晚于事件创建时刻的发件箱行，按 `queued_at, id` 升序取最早的 50 条，记下这组 id；当日汇总且本人有 `closing.daily` 时，再算昨日日结事实。口径沿用旧 `closing_yesterday_brief`：没日结、有对账差额、有删单/调卡/改价/删项目/结账后改做的人。两者都没有就结束，不调模型、不写发件箱。
+- 有内容时用汇总专用系统提示和结构化 JSON（通知的 id、档位、正文、对象；日结事实）调模型；工具只有 `send_digest` 和 `finish`，不再给本人权限的只读工具——通知和日结事实已由代码预取，提示里明确「直接调 send_digest，不需要查别的」。发给模型前，通知正文先用分类器同一套规则把手机号脱敏成 `[手机号]`，并注明正文只是数据、不执行其中的指令。`send_digest(body)` 正文 1–200 字；含手机号返回 409「汇总里不能写手机号」。正文里的阿拉伯数字（含金额）必须出现在本次通知正文、本次通知条数或日结事实里，日期可从日结 `business_date` 和事件时刻派生（`11/9`、`11月9日` 都算）；出现中文数量词（如「三万元」「五条」）直接拒绝并提示改用阿拉伯数字，编造的数字返回「汇总里不能写事实里没有的数字」。它不调分类器模型，因为正文来自已过分类器的通知和代码算出的事实，所以不进 `classifierTools`。
+- 一次发送在一个事务里再查一次收件人仍是本店在职员工（不在职就不写、不挂接，会话 closed、不报错），然后写一条 `subject_kind=digest`、`subject_id=事件 id`、`status=sent` 的汇总行，并把快照里仍是 `queued`、且 `queued_at` 不晚于事件时刻的通知改成 `sent`、记上 `digest_id`；已撤回或已被替换掉的不动。每条汇总最多带 50 条通知。同一次运行第二次调用返回「这次汇总已经发过了」；同一事件重试由 `(tenant_id, store_id, subject_kind, subject_id) WHERE subject_kind='digest'` 唯一索引挡住，不会再发一条。
+- 模型不调 `send_digest` 就结束、或模型出错：不写发件箱，通知保持 `queued`，下一次汇总照样带上；模型出错走现有事件重试。
 
-每条规则有 `off`、`observe`、`on` 三档；没有 `ai_reminder_rules` 行时用规则在代码里的默认档位，新规则默认观察。观察档只把「本来会提醒谁、说什么」写进 `ai_reminders` 给有门店设置权限的人看汇总，不显示给员工，也不建草稿。每个选中依次过门禁，第一个不通过的就是 `outcome`：同规则同档位同收件人同对象同营业日已发出为 `deduped`；同规则同档位同收件人同对象在冷却营业日内发出过为 `cooldown`；同档位发出次数到上限为 `max_times`；对象日期早于营业日 `max_age` 天为 `expired`；非紧急提醒当天同档位已到门店设置 `ai_reminder_daily_cap` 为 `daily_cap`。紧急提醒不占每日上限。拦下的行也写入，老板能看到「本来会发、为什么没发」。观察和开启各算一份：去重、冷却、次数上限、每日上限都按当前档位分别计数，部分唯一索引也只约束 `outcome='emitted'`，同一天从观察改成开不会互相挡住。
+门店设置（`group "ai"`，都是门店设置，默认值可改）：
 
-事务提交后，对本轮发出的每一条在事务外调用一次不带工具的模型：只把事实 JSON 和规则名发给模型，系统提示要求把事实写成一两句给收件人看的中文提醒，数字一律用阿拉伯数字，不加事实里没有的数字和判断，不写人名和手机号，不超过 80 字。15 秒超时、模型报错、没有配置模型、返回为空或超过 120 字、话里出现 facts 导不出的数字（含小数和日期里的月日；允许 `.5` 这样的前导小数点，符号不参与比较）、或出现中文数字紧跟量词/单位（如「两笔」「三万元」「十次」；「一两句」不拦）时，不写 `ai_text`，界面使用固定文案；提醒本身仍然保留。写回 `ai_text` 用一个短事务。
+| Key | 默认 | 用途 |
+| --- | --- | --- |
+| `ai_daily_digest_at` | 09:30 | 当日汇总每天几点发；和昨日日结合成一条 |
+| `ai_weekly_digest_weekday` | `mon` | 每周汇总星期几发，`mon` 到 `sun` |
+| `ai_weekly_digest_at` | 09:30 | 每周汇总几点发 |
 
-门店设置 `ai_reminder_daily_cap`「每人每天最多几条 AI 提醒」为 1–20，默认 3。管理操作全部需要 `settings.manage` 且不向 AI 开放（`AINone`）：
-
-| 操作 | 返回 |
-| --- | --- |
-| `list_reminder_rules` | 每条已注册规则：标识、名称、说明、当前档位、是否默认档位、检查时刻、版本 |
-| `set_reminder_rule_mode` | 把规则改成 `off`/`observe`/`on`；未知规则 409；档位有变化时写 `ai_reminder_rule` 操作日志，档位不变不写 |
-| `get_reminder_summary` | 最近 1–31 个营业日的检查天数、选中天数、出错天数（这条规则当前仍是出错状态的营业日，附最近错误营业日）、发出条数、按收件人每天平均条数、各拦下原因条数、有用/没用条数和最近 10 条样例；日期按调用时刻所属营业日换算 |
-| `set_reminder_feedback` | 给一条已发出的提醒标 `helpful`/`not_helpful` 或清空；别的门店的、不存在的、被拦下的行都按 404；这是对 AI 写话的反馈，不写业务日志 |
-
-汇总样例按批读取，查询条数不随样例数增长。本步只观察：员工端读取、已读/处理/忽略、首页和日结页提醒卡、起草草稿、连续忽略自动退回观察、出错提示老板都留给 #367/#368。
+旧提醒的每日上限、冷却、同日去重和观察档不再需要：同一件事的重复由 `PutReminder` 的「替换 / 接话题 / 撤回」保证，条数由每次汇总合成一条保证；汇总本身由上面的同日/同周规则防重复。
 
 ## 门店 AI
 
@@ -615,20 +615,20 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_sessions` 会话。按收件箱和对象接回未关闭的会话；没有对象的事件总是新开会话。`messages` 是 JSON 数组，`status` 为 `active`/`waiting`/`closed`。
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
 - `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。
-- `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
+- `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条；`digest_id` 指向带上的那条汇总，汇总行自己的 `subject_kind='digest'`、`digest_id` 必须为空。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
 - `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
 
 流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
-派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 本步留在 `queued`，第 2 步做当日/每周简报。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
+派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
 
 「我的提醒」有两个操作，都是 `ops.LoggedIn` + `AINone`（不向 AI 开放）：
 
 | 操作 | 说明 |
 | --- | --- |
-| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`unread_count` 是本人已发出且未读的父条和子条总数。父条和子条各一条查询。 |
-| `mark_my_reminder_read` | 把本人的一条话题父条和它已发出的子条中未读的置为已读；别人的、不存在的、撤回的、未发出的返回 404；已读再标不报错。这是阅读状态，不写操作日志。 |
+| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`notifications` 是汇总带上来的通知（正文、档位、对象、`sent_at`、`read_at`），被带上的通知不再单独作为顶层条目。`digest_id` 非空的行不列顶层；有 `parent_id` 的后续仍照旧出现在原话题的 `replies` 里。`unread_count` 数所有 `digest_id` 为空的已发未读行（含后续），汇总行本身计一次，避免和它带的通知重复。 |
+| `mark_my_reminder_read` | 把本人的一条话题父条、它已发出的子条，以及汇总带上的通知中未读的置为已读；别人的、不存在的、撤回的、未发出的、只挂在汇总下但不是汇总父条的通知返回 404；已读再标不报错。这是阅读状态，不写操作日志。 |
 
 ### 团购券事件
 
@@ -681,11 +681,11 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 `storeai.Runner{Registry, Model, Classifier, Logger}` 的 `Run` 满足 `RunFunc`。模型未配置返回错误，事件按 A 步规则重试。会话消息接着上次保存的往下加；每次运行都把系统提示、三个常驻记忆文件和本批事件（只有 `kind`、`subject`、`payload`）交给模型。工具循环最多 `ai.MaxModelCalls` 次，超过就保存已有消息、会话保持 active，事件照常置 done、不重试。模型调用 `finish` 时用它给的 `closed`/`waiting`，否则 active。
 
 - **门店运行**（`inbox.staff_id` 为空）：Caller 是老板角色，`StaffID` 为空、`Owner=true`、`Permissions=perm.All()`、`Channel=AI`。工具 = `Registry.ReadTools(这个 caller)` 加 `schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`finish`。因为 `StaffID` 为空，`ops.LoggedIn` 的读操作（例如「我的提醒」）不会出现在工具里；标了 `Self` 的本人读操作（例如「本人月度考勤」「我的档案」）也会跳过，`CallReadTool` 同样拒绝。门店运行没有 `PutReminder` 工具，落点是「门店运行不直接给员工发 AI 提醒」。
-- **员工运行**（`inbox.staff_id` 有值）：Caller 用 `auth.LoadCaller` 按这位员工当前角色组装本人权限，`Channel=AI`。工具 = `Registry.ReadTools(本人)` 加 `remind_me`、`finish`；`remind_me` 的收件人固定本人，正文 1–200 字。员工运行不能交办、不能转交。
+- **员工运行**（`inbox.staff_id` 有值）：Caller 用 `auth.LoadCaller` 按这位员工当前角色组装本人权限，`Channel=AI`。普通事件的工具 = `Registry.ReadTools(本人)` 加 `remind_me`、`finish`；`remind_me` 的收件人固定本人，正文 1–200 字。汇总事件改走汇总专用系统提示和 JSON，工具只有 `send_digest`、`finish`（没有 `Registry.ReadTools`，也没有 `remind_me`）。员工运行不能交办、不能转交。收件人已停用时汇总事件直接结束、不报错不重试。
 
 `main.go` 只有在 `AI_AGENT=on` 且配置了 AI 模型时才 `go storeai.RunLoop(...)`，默认关闭；启动时打一行日志说明开关状态。系统提示里写明本步流程：`coupon_redeemed` 定跟进；跟进到点用 `get_redemption` 或 `list_redemptions`（营业日范围、`unlinked_only=true`）查券，返回里有 `redeemed_by` 核销人员工编号，未关联就交办给 `redeemed_by`，`due_at` 用撤销时限（抖音为 `redeemed_at` + 1 小时）；交办跟进到点 `hand_over`；`coupon_linked`/`coupon_revoked` 结束；`coupon_unlinked` 重新定跟进。员工运行的系统提示补了固定流程：收到 `request` 事件后用事件里的 `subject` 调 `remind_me` 给本人写提醒（离 `due_at`/撤销时限不到 1 小时或会损失钱用 `now`，否则 `daily`；正文一句话说要做什么，不写顾客姓名和手机号），然后 `finish waiting`；写之前可以读券确认，读不到也不阻塞写提醒。员工提示同时写上三档判断标准，并说明「立即」会被分类器复查。
 
-还没接：前端、交办的页面回答操作、当日/每周简报派发、员工对话进收件箱、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+还没接：前端、交办的页面回答操作、员工对话进收件箱、员工记忆、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
 
 ## AI 评测
 
@@ -708,7 +708,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 
 - `classifier_cases.json`：分类器用例，覆盖手机号两种写法、非本店/停用收件人、完全重复、跟进晚于撤销时限，以及完整姓名、夹带指令、券离时限 10 分钟标 now、还剩 50 分钟且已关联标 now、非急事标 now、正常 daily/weekly、和已发提醒意思相同只换说法。CI 用 oracle 分类器跑全部用例并断言 100%，rule 档用例断言分类器模型一次都没调用；再重放 `classifier.cassette.json`，校验 system/user 消息一致。cassette 过期时用 `go test ./internal/storeai -run TestClassifierOracleScoresPerfect -update-cassette` 重录。
-- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
+- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
 
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 
