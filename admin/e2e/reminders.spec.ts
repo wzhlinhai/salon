@@ -5,8 +5,13 @@ const NOW_ID = '0195b000-0000-7000-8000-000000000001'
 const READ_ID = '0195b000-0000-7000-8000-000000000002'
 const REPLY_ID = '0195b000-0000-7000-8000-000000000003'
 const COUPON_ID = '0195b000-0000-7000-8000-0000000000aa'
+const DIGEST_ID = '0195b000-0000-7000-8000-000000000004'
+const EVENT_ID = '0195b000-0000-7000-8000-0000000000ee'
+const WEEKLY_ID = '0195b000-0000-7000-8000-000000000006'
 
-function reminders(): { unread_count: number, items: { id: string, tier: string, subject_kind: string, subject_id: string, body: string, sent_at: string, read_at: string | null, replies: { id: string, tier: string, subject_kind: string, subject_id: string, body: string, sent_at: string, read_at: string | null }[] }[] } {
+interface Row { id: string, tier: string, subject_kind: string, subject_id: string, body: string, sent_at: string, read_at: string | null }
+
+function reminders(): { unread_count: number, items: (Row & { replies: Row[], notifications: Row[] })[] } {
   const sentAt = new Date(Date.now() - 10 * 60_000).toISOString()
   return {
     unread_count: 2,
@@ -14,11 +19,12 @@ function reminders(): { unread_count: number, items: { id: string, tier: string,
       {
         id: NOW_ID, tier: 'now', subject_kind: 'coupon_redemption', subject_id: COUPON_ID,
         body: '美团券核销 30 分钟了还没关联单据，离撤销时限还有 15 分钟。', sent_at: sentAt, read_at: null,
-        replies: [{ id: REPLY_ID, tier: 'now', subject_kind: 'coupon_redemption', subject_id: COUPON_ID, body: '还差 5 分钟到撤销时限。', sent_at: sentAt, read_at: null }]
+        replies: [{ id: REPLY_ID, tier: 'now', subject_kind: 'coupon_redemption', subject_id: COUPON_ID, body: '还差 5 分钟到撤销时限。', sent_at: sentAt, read_at: null }],
+        notifications: []
       },
       {
         id: READ_ID, tier: 'daily', subject_kind: 'coupon_redemption', subject_id: COUPON_ID,
-        body: '昨天有一张券关联晚了。', sent_at: sentAt, read_at: sentAt, replies: []
+        body: '昨天有一张券关联晚了。', sent_at: sentAt, read_at: sentAt, replies: [], notifications: []
       }
     ]
   }
@@ -36,7 +42,7 @@ async function withReminders(page: Page, mark: (route: Route) => Promise<boolean
     if (read) {
       body.unread_count = 0
       body.items[0]!.read_at = body.items[0]!.sent_at
-      body.items[0]!.replies[0]!.read_at = body.items[0]!.sent_at
+      for (const row of [...body.items[0]!.replies, ...body.items[0]!.notifications]) row.read_at = body.items[0]!.sent_at
     }
     await route.fulfill({ json: body })
   })
@@ -144,3 +150,50 @@ for (const missing of ['order.create', 'groupbuy.redeem']) {
     await expect(item.getByRole('link', { name: '去收银关联' })).toHaveCount(0)
   })
 }
+
+test('我的提醒：当日汇总是一条，带上的原通知折叠在下面，「知道了」一起标掉', async ({ page }) => {
+  const sent = await withReminders(page, async (route) => {
+    await route.fulfill({ json: { id: route.request().postDataJSON().id } })
+    return true
+  }, (body) => {
+    const sentAt = body.items[0]!.sent_at
+    body.unread_count = 1
+    body.items = [{
+      id: DIGEST_ID, tier: 'daily', subject_kind: 'digest', subject_id: EVENT_ID,
+      body: '昨日日结现金差 -18.00；另有 2 张券未关联单据。', sent_at: sentAt, read_at: null, replies: [],
+      notifications: [
+        { id: NOW_ID, tier: 'daily', subject_kind: 'coupon_redemption', subject_id: COUPON_ID, body: '这张券还没关联单据', sent_at: sentAt, read_at: null },
+        { id: READ_ID, tier: 'daily', subject_kind: 'coupon_redemption', subject_id: COUPON_ID, body: '这张券也还没关联单据', sent_at: sentAt, read_at: null }
+      ]
+    }, {
+      id: WEEKLY_ID, tier: 'weekly', subject_kind: 'digest', subject_id: EVENT_ID,
+      body: '本周有 1 张券还没关联。', sent_at: sentAt, read_at: sentAt, replies: [], notifications: []
+    }]
+  })
+  const manager = await hire('店长')
+  await login(page, manager.account, manager.password)
+
+  const home = page.getByTestId('home-reminders')
+  await expect(home).toContainText('当日汇总')
+  await expect(home).toContainText('昨日日结现金差 -18.00')
+  await expect(home).not.toContainText('要马上处理')
+
+  await page.goto('/reminders')
+  const item = page.locator(`[data-reminder="${DIGEST_ID}"]`)
+  await expect(item).toContainText('当日汇总')
+  await expect(page.locator(`[data-reminder="${WEEKLY_ID}"]`)).toContainText('本周汇总')
+  // 没带通知的汇总不出折叠。
+  await expect(page.locator(`[data-reminder="${WEEKLY_ID}"]`).getByTestId('digest-notifications')).toHaveCount(0)
+  const notes = item.getByTestId('digest-notifications')
+  await expect(notes.locator('summary')).toHaveText('看原通知（2 条）')
+  await expect(notes.getByText('这张券也还没关联单据')).toBeHidden()
+  await notes.locator('summary').click()
+  await expect(notes.getByText('这张券也还没关联单据')).toBeVisible()
+  // 带上的通知里有团购券，能收银的人看得到入口。
+  await expect(item.getByRole('link', { name: '去收银关联' })).toHaveAttribute('href', '/cashier')
+
+  await item.getByRole('button', { name: '知道了' }).click()
+  await expect(item).not.toContainText('没看过')
+  await expect(page.getByTestId('reminders-nav').getByTestId('reminders-unread')).toHaveCount(0)
+  expect(sent).toEqual([DIGEST_ID])
+})
