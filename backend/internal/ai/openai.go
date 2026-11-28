@@ -60,6 +60,9 @@ func NewOpenAIModel(cfg OpenAIConfig) *OpenAI {
 	return &OpenAI{client: openai.NewClient(opts...), model: cfg.Model}
 }
 
+// ModelName 返回请求使用的模型名，用量记录用它。
+func (o *OpenAI) ModelName() string { return o.model }
+
 // Chat 发送一次 Chat Completions 请求并解析文本与工具调用。
 func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool) (Message, error) {
 	params := openai.ChatCompletionNewParams{
@@ -89,6 +92,9 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 	}
 	choice := completion.Choices[0].Message
 	out := Message{Role: RoleAssistant, Content: choice.Content}
+	if completion.JSON.Usage.Valid() {
+		out.Usage = parseUsage(completion.Usage.RawJSON())
+	}
 	for _, call := range choice.ToolCalls {
 		if call.Type != "function" {
 			return Message{}, &ModelError{Err: ErrMalformedResponse}

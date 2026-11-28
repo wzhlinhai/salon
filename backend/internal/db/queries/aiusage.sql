@@ -1,0 +1,23 @@
+-- name: InsertAIModelCall :exec
+INSERT INTO ai_model_calls (tenant_id, store_id, called_at, model, run_kind, inbox_id, session_id,
+                            input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(called_at), sqlc.arg(model), sqlc.arg(run_kind),
+        sqlc.narg(inbox_id), sqlc.narg(session_id), sqlc.narg(input_tokens), sqlc.narg(cached_input_tokens),
+        sqlc.narg(output_tokens), sqlc.arg(latency_ms), sqlc.arg(ok), sqlc.narg(error));
+
+-- name: AIUsageByDay :many
+-- 每个营业日（起止时刻由调用方按营业日结束时间算好）按种类和模型分组的用量。
+-- 未知 token 的行不进合计但进次数；缓存命中只统计输入已知的行，免得命中数大于输入数。
+SELECT (sqlc.arg(days)::date[])[d.i]::date AS day, c.run_kind, c.model,
+       count(*)::bigint AS calls,
+       (count(*) FILTER (WHERE NOT c.ok))::bigint AS failures,
+       count(c.input_tokens)::bigint AS input_known_calls,
+       count(c.output_tokens)::bigint AS output_known_calls,
+       COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+       COALESCE(sum(c.cached_input_tokens) FILTER (WHERE c.input_tokens IS NOT NULL), 0)::bigint AS cached_input_tokens,
+       COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+FROM generate_series(1, cardinality(sqlc.arg(days)::date[])) AS d(i)
+JOIN ai_model_calls c ON c.store_id = sqlc.arg(store_id)
+ AND c.called_at >= (sqlc.arg(starts)::timestamptz[])[d.i] AND c.called_at < (sqlc.arg(ends)::timestamptz[])[d.i]
+GROUP BY d.i, c.run_kind, c.model
+ORDER BY d.i, c.run_kind, c.model;

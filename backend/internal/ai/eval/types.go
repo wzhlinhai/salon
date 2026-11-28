@@ -63,23 +63,24 @@ type DraftRef struct {
 
 // CaseResult 是一条用例的记录：判定、来源、草稿、失败原因和差异。
 type CaseResult struct {
-	ID                string         `json:"id"`
-	Story             string         `json:"story"`
-	Category          string         `json:"category"`
-	Question          string         `json:"question"`
-	Role              string         `json:"role"`
-	KnownGap          bool           `json:"known_gap"`
-	KnownGapReason    string         `json:"known_gap_reason,omitempty"`
-	ToolSelection     bool           `json:"tool_selection"`
-	Arguments         bool           `json:"arguments"`
-	ArgumentCallPass  int            `json:"argument_call_pass"`
-	ArgumentCallTotal int            `json:"argument_call_total"`
-	Answer            bool           `json:"answer"`
-	ToolsOK           bool           `json:"tools_ok"`
-	Overall           bool           `json:"overall"`
-	Status            string         `json:"status"`
-	LatencyMS         int64          `json:"latency_ms"`
-	ModelCalls        int            `json:"model_calls"`
+	ID                string `json:"id"`
+	Story             string `json:"story"`
+	Category          string `json:"category"`
+	Question          string `json:"question"`
+	Role              string `json:"role"`
+	KnownGap          bool   `json:"known_gap"`
+	KnownGapReason    string `json:"known_gap_reason,omitempty"`
+	ToolSelection     bool   `json:"tool_selection"`
+	Arguments         bool   `json:"arguments"`
+	ArgumentCallPass  int    `json:"argument_call_pass"`
+	ArgumentCallTotal int    `json:"argument_call_total"`
+	Answer            bool   `json:"answer"`
+	ToolsOK           bool   `json:"tools_ok"`
+	Overall           bool   `json:"overall"`
+	Status            string `json:"status"`
+	LatencyMS         int64  `json:"latency_ms"`
+	ModelCalls        int    `json:"model_calls"`
+	UsageReport
 	PromptHash        string         `json:"prompt_hash,omitempty"`
 	Expected          []ExpectedCall `json:"expected"`
 	Forbidden         []string       `json:"forbidden_tools,omitempty"`
@@ -116,6 +117,8 @@ type Aggregates struct {
 	Overall    Metrics            `json:"overall"`
 	ByStory    map[string]Metrics `json:"by_story"`
 	ByCategory map[string]Metrics `json:"by_category"`
+	// Usage 是这组用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
+	Usage UsageReport `json:"usage"`
 }
 
 // RunMeta 是一次评测的元数据，绝不包含 API 密钥或上游完整路径。

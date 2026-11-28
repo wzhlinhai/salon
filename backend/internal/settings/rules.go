@@ -390,16 +390,30 @@ func (r Rules) DraftDualConfirm() bool {
 
 // BusinessDayDeadline 返回营业日 day 在次日的结束时刻，使用该营业日执行的设置。
 func BusinessDayDeadline(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day time.Time) (time.Time, error) {
-	rules, err := Effective(ctx, q, storeID, day)
+	deadlines, err := BusinessDayDeadlines(ctx, q, storeID, []time.Time{day})
 	if err != nil {
 		return time.Time{}, err
 	}
-	clock, err := time.Parse("15:04", rules.BusinessDayEnd())
+	return deadlines[0], nil
+}
+
+// BusinessDayDeadlines 批量按 BusinessDayDeadline 的相同规则换算，设置历史只查询一次。
+// 营业日 D 覆盖从 D-1 的结束时刻起、到 D 的结束时刻止（不含）的时间。
+func BusinessDayDeadlines(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, days []time.Time) ([]time.Time, error) {
+	rules, err := EffectiveDays(ctx, q, storeID, days)
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
-	next := day.AddDate(0, 0, 1)
-	return time.Date(next.Year(), next.Month(), next.Day(), clock.Hour(), clock.Minute(), 0, 0, Location), nil
+	out := make([]time.Time, len(days))
+	for i, day := range days {
+		clock, err := time.Parse("15:04", rules[i].BusinessDayEnd())
+		if err != nil {
+			return nil, err
+		}
+		next := day.AddDate(0, 0, 1)
+		out[i] = time.Date(next.Year(), next.Month(), next.Day(), clock.Hour(), clock.Minute(), 0, 0, Location)
+	}
+	return out, nil
 }
 
 // BackfillMaxDays 返回可补录的营业日天数，0 表示只能补录当天。

@@ -16,9 +16,11 @@ import (
 
 // Cassette 是按用例和调用顺序保存的模型响应，用于离线重放。
 type Cassette struct {
-	Version      int                      `json:"version"`
-	CaseFileHash string                   `json:"case_file_hash"`
-	Cases        map[string]CaseRecording `json:"cases"`
+	Version      int    `json:"version"`
+	CaseFileHash string `json:"case_file_hash"`
+	// Model 是录制时的模型名，回放时用它查单价；旧录像没有这一项。
+	Model string                   `json:"model,omitempty"`
+	Cases map[string]CaseRecording `json:"cases"`
 }
 
 // CaseRecording 是一条用例的全部模型响应、当时的符号引用和指纹。
@@ -36,12 +38,15 @@ type RecordedCall struct {
 	System   string      `json:"system,omitempty"`
 	Users    []string    `json:"users,omitempty"`
 	Response *ai.Message `json:"response,omitempty"`
-	Error    string      `json:"error,omitempty"`
+	// Usage 是这次响应的模型用量；旧录像没有这一项，回放时用量为空。
+	Usage *ai.Usage `json:"usage,omitempty"`
+	Error string    `json:"error,omitempty"`
 }
 
 // Recorder 把每个用例的模型响应记录下来。
 type Recorder struct {
 	mu    sync.Mutex
+	model string
 	cases map[string]*CaseRecording
 }
 
@@ -58,7 +63,7 @@ func (r *Recorder) Model(c Case, f *Fixture, inner ai.Model) ai.Model {
 func (r *Recorder) Cassette(caseFileHash string) *Cassette {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := &Cassette{Version: 1, CaseFileHash: caseFileHash, Cases: map[string]CaseRecording{}}
+	out := &Cassette{Version: 1, CaseFileHash: caseFileHash, Model: r.model, Cases: map[string]CaseRecording{}}
 	for id, recording := range r.cases {
 		out.Cases[id] = *recording
 	}
@@ -83,8 +88,12 @@ func (m *recordingModel) Chat(ctx context.Context, messages []ai.Message, tools 
 	} else {
 		copied := message
 		record.Response = &copied
+		record.Usage = message.Usage
 	}
 	m.recorder.mu.Lock()
+	if name := ai.ModelName(m.inner); name != ai.UnknownModelName {
+		m.recorder.model = name
+	}
 	recording := m.recorder.cases[m.caseID]
 	if recording == nil {
 		recording = &CaseRecording{PromptHash: m.promptHash, Fingerprint: m.fingerprint, Refs: cloneRefs(m.refs)}
@@ -189,6 +198,7 @@ func (m *replayModel) Chat(_ context.Context, messages []ai.Message, tools []ops
 		m.err = fmt.Errorf("replay cassette %s 第 %d 次调用：%w", m.caseID, m.call, err)
 		return ai.Message{}, m.err
 	}
+	message.Usage = record.Usage
 	return message, nil
 }
 

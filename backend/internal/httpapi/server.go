@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aftersales"
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/attendance"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
@@ -71,6 +72,8 @@ type Config struct {
 	CustomerLogin        CustomerLoginFunc
 	// AIModel 返回 AI 对话使用的模型；返回 nil 时 /api/ai/chat 返回 503。
 	AIModel func() ai.Model
+	// AIPrices 是按模型配的单价，用来估算 AI 用量汇总里的花费；没配的模型不估算。
+	AIPrices aiusage.Prices
 }
 
 func init() {
@@ -123,7 +126,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 			return err
 		})
 		return day, err
-	})
+	}).WithCallRecorder(aiusage.PoolRecorder(pool, nil))
 	registerChat(api, aiconversations.NewChatService(pool, chat, cfg.Now))
 	aiconversations.Register(reg)
 	groupbuy.Register(reg, cfg.Groupbuy)
@@ -144,6 +147,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	debts.Register(reg)
 	redpackets.Register(reg)
 	storeai.Register(reg)
+	aiusage.Register(reg, cfg.AIPrices)
 	cards.Register(reg)
 	customers.Register(reg)
 	servicerecords.Register(reg)

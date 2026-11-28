@@ -11,6 +11,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -33,6 +34,7 @@ type ClassifierCaseResult struct {
 	ModelCalls       int    `json:"model_calls"`
 	Hit              bool   `json:"hit"`
 	Error            string `json:"error,omitempty"`
+	eval.UsageReport
 }
 
 // ClassifierReport 是一整套分类器评测的结果。
@@ -44,6 +46,18 @@ type ClassifierReport struct {
 	Pass         int                    `json:"pass"`
 	Accuracy     float64                `json:"accuracy"`
 	Cases        []ClassifierCaseResult `json:"cases"`
+	// Usage 是整套用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
+	Usage eval.UsageReport `json:"usage"`
+}
+
+// ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
+func (r *ClassifierReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
+	reports := make([]eval.UsageReport, len(r.Cases))
+	for i := range r.Cases {
+		r.Cases[i].UsageReport = r.Cases[i].Priced(prices, priceModel)
+		reports[i] = r.Cases[i].UsageReport
+	}
+	r.Usage = eval.AddReports(reports, prices, priceModel)
 }
 
 // RunClassifierSuite 为每条用例新建隔离门店并跑一次分类。
@@ -62,6 +76,7 @@ func RunClassifierSuite(ctx context.Context, tb testing.TB, suite *storeai.Class
 	if report.Total > 0 {
 		report.Accuracy = float64(report.Pass) / float64(report.Total)
 	}
+	report.ApplyPrices(nil, "")
 	return report, nil
 }
 
@@ -126,13 +141,15 @@ func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, test
 		return result
 	}
 
-	model := factory(testCase, refs)
+	meter := &ai.UsageMeter{Inner: factory(testCase, refs)}
+	model := ai.Model(meter)
 	verdict, err := storeai.Classify(ctx, func(ctx context.Context, fn func(*dbgen.Queries) error) error {
 		return db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, fn)
 	}, model, storeai.ClassifyInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, InboxID: inbox.ID,
 		Tool: testCase.Tool, Args: args, Now: f.Now, RecipientID: recipient, Subject: subject, DueAt: dueAt, Facts: facts,
 	})
+	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
 	if err != nil {
 		result.Error = err.Error()
 		return result

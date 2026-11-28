@@ -10,6 +10,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
 )
@@ -48,6 +49,11 @@ func runClassifierSuite(args []string) error {
 		return err
 	}
 	modelName := envOr("AI_MODEL", ai.DefaultModel)
+	priceModel := modelName
+	prices, err := aiusage.PricesFromEnv()
+	if err != nil {
+		return err
+	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
 	host := hostOnly(baseURL)
 	var factory storeaieval.ClassifierModelFactory
@@ -62,7 +68,7 @@ func runClassifierSuite(args []string) error {
 			return fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suite.Hash)
 		}
 		replay := storeai.NewEvalReplay(cassette)
-		modelName, host = "replay", "offline"
+		modelName, host, priceModel = "replay", "offline", cassette.Model
 		factory = func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
 			return replay.Model(c.ID, refs)
 		}
@@ -88,6 +94,7 @@ func runClassifierSuite(args []string) error {
 	if err := checkCleanup(tb); err != nil {
 		return err
 	}
+	report.ApplyPrices(prices, priceModel)
 	if opts.out != "" {
 		if err := writeJSON(opts.out, report); err != nil {
 			return err
@@ -112,6 +119,11 @@ func runAgentSuite(args []string) error {
 		return err
 	}
 	modelName := envOr("AI_MODEL", ai.DefaultModel)
+	priceModel := modelName
+	prices, err := aiusage.PricesFromEnv()
+	if err != nil {
+		return err
+	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
 	host := hostOnly(baseURL)
 	var factory storeaieval.AgentModelFactory
@@ -126,7 +138,7 @@ func runAgentSuite(args []string) error {
 			return fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suite.Hash)
 		}
 		replay := storeai.NewEvalReplay(cassette)
-		modelName, host = "replay", "offline"
+		modelName, host, priceModel = "replay", "offline", cassette.Model
 		factory = func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
 			return replay.Model(c.ID, f.Refs)
 		}
@@ -152,6 +164,7 @@ func runAgentSuite(args []string) error {
 	if err := checkCleanup(tb); err != nil {
 		return err
 	}
+	report.ApplyPrices(prices, priceModel)
 	if opts.out != "" {
 		if err := writeJSON(opts.out, report); err != nil {
 			return err
@@ -194,6 +207,7 @@ func printClassifierReport(report storeaieval.ClassifierReport) {
 			result.ExpectedDecision, result.ActualDecision, source, passMark(result.Hit), reason)
 	}
 	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", report.Accuracy*100, report.Pass, report.Total)
+	printUsage(report.Usage)
 }
 
 func printAgentReport(report storeaieval.AgentReport) {
@@ -209,6 +223,7 @@ func printAgentReport(report storeaieval.AgentReport) {
 		fmt.Printf("%-34s %-6s %s → %s\n", result.ID, passMark(result.Hit), expected, actual)
 	}
 	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", report.Accuracy*100, report.Pass, report.Total)
+	printUsage(report.Usage)
 }
 
 func formatAgentCalls(calls []storeaieval.AgentCall) string {

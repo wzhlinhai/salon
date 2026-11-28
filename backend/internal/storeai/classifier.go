@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -185,7 +186,14 @@ func Classify(ctx context.Context, tx ClassifyTx, model ai.Model, in ClassifyInp
 	if model == nil {
 		return ClassifyResult{}, ai.ErrNotConfigured
 	}
-	raw, err := model.Chat(ctx, classifierMessages(in, args, facts, reminders), nil)
+	var inboxID *uuid.UUID
+	if in.InboxID != uuid.Nil {
+		inboxID = &in.InboxID
+	}
+	raw, err := ai.ChatRecorded(ctx, model, classifierMessages(in, args, facts, reminders), nil, ai.ModelCall{
+		TenantID: in.TenantID, StoreID: in.StoreID, RunKind: ai.RunKindClassifier,
+		InboxID: inboxID, SessionID: in.SessionID, CalledAt: in.Now,
+	}, aiusage.TxRecorder(aiusage.Tx(tx), nil))
 	if err != nil {
 		return ClassifyResult{}, err
 	}

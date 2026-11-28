@@ -11,7 +11,8 @@
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
 // 可选 HTTP_ADDR（默认 :8080）、TOKEN_TTL（默认 12h）。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
-// AI_MODEL（默认 deepseek-flash）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）。
+// AI_MODEL（默认 deepseek-flash）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）、
+// AI_MODEL_PRICES（按模型的每百万 token 单价，用于用量汇总的花费估算；格式见 backend/README.md）。
 // GROUPBUY_FAKE_PLATFORMS=meituan,douyin 只在开发环境
 // 注册内存假团购平台，生产必须不设置。
 // 顾客小程序登录用 WECHAT_APPID 和 WECHAT_SECRET 启用微信官方接口；WECHAT_FAKE=1 只在
@@ -38,6 +39,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
@@ -137,6 +139,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		m := ai.NewOpenAIModel(cfg)
 		model = func() ai.Model { return m }
 	}
+	prices, err := aiusage.PricesFromEnv()
+	if err != nil {
+		return err
+	}
 	providers, fakes := fakeGroupbuy(os.Getenv("GROUPBUY_FAKE_PLATFORMS"))
 	if len(fakes) > 0 {
 		slog.Warn("dev-only fake groupbuy platforms enabled; never set GROUPBUY_FAKE_PLATFORMS in production", "platforms", fakes)
@@ -148,7 +154,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	customerLogin := miniprogram.NewLoginService(pool, authn, wechatProvider)
 	e, registry := httpapi.New(pool, httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
-		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, Groupbuy: providers,
+		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers,
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
