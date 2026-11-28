@@ -3,6 +3,7 @@ package storeai
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 // PutReminderInput 是写一条 AI 提醒所需的字段。
@@ -115,7 +117,112 @@ func WithdrawRemindersFor(ctx context.Context, q *dbgen.Queries, now time.Time, 
 	})
 }
 
-// runDispatcher 只送 tier=now 的 queued 提醒；当日和每周档由员工的汇总运行合并成一条发出。
+// runDispatcher 送 tier=now 的 queued 提醒；当日和每周档由员工的汇总运行合并成一条发出。
+// 派发前按门店设置给不在班收件人的「立即」通知另抄送一条给当班同岗位或店长，原条保留。
+// 没有待送的「立即」行时不读设置和打卡。
 func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error {
+	rows, err := q.ListQueuedNowOutbox(ctx, storeID)
+	if err != nil {
+		return err
+	}
+	if len(rows) > 0 {
+		day, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+		if err != nil {
+			return err
+		}
+		if mode := rules.AIOffDutyNowRedirect(); mode != "off" {
+			if err := redirectOffDutyNow(ctx, q, now, storeID, day, mode, rows); err != nil {
+				return err
+			}
+		}
+	}
 	return q.DispatchNowOutbox(ctx, dbgen.DispatchNowOutboxParams{Now: timestamp(now), StoreID: storeID})
+}
+
+type queuedNowTarget struct {
+	recipientID uuid.UUID
+	subjectKind string
+	subjectID   uuid.UUID
+}
+
+// redirectOffDutyNow 给不在班收件人的 queued tier=now 行另插一条抄送：
+// 原条不撤回、不改正文；目标按门店设置选当班同岗位或当班店长，不兜底老板。
+// 目标在同一对象上已经有 queued tier=now 行时不插重复副本。
+// rows 是调用方刚取到的 queued tier=now 行，这里不再查第二遍。
+func redirectOffDutyNow(ctx context.Context, q *dbgen.Queries, now time.Time, storeID uuid.UUID, day time.Time, mode string, rows []dbgen.AiOutbox) error {
+	store, err := loadHandoverStore(ctx, q, storeID, day)
+	if err != nil {
+		return err
+	}
+	queued := make(map[queuedNowTarget]bool, len(rows))
+	for _, row := range rows {
+		queued[queuedNowTarget{recipientID: row.RecipientID, subjectKind: row.SubjectKind, subjectID: row.SubjectID}] = true
+	}
+	for _, row := range rows {
+		original, ok := store.staff[row.RecipientID]
+		if !ok {
+			continue
+		}
+		if duty, ok := store.duty[row.RecipientID]; ok && duty.onDuty {
+			continue
+		}
+		target, ok := store.offDutyRedirectTarget(row.RecipientID, mode)
+		if !ok {
+			continue
+		}
+		key := queuedNowTarget{recipientID: target, subjectKind: row.SubjectKind, subjectID: row.SubjectID}
+		// 先拿这个对象的咨询锁，再判断已有 queued、查话题父条和插副本：撤回和写入也先拿这把锁，
+		// 不拿的话，撤回提交在列表读取之后、副本插入之前，副本就会漏撤。
+		// 列表读取在锁之前，所以拿到锁后要重读原条：已撤回、已被替换成别的档就不抄送。
+		if err := q.LockOutboxSubject(ctx, dbgen.LockOutboxSubjectParams{
+			StoreID: storeID, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID,
+		}); err != nil {
+			return err
+		}
+		fresh, err := q.GetQueuedOutbox(ctx, dbgen.GetQueuedOutboxParams{
+			StoreID: storeID, RecipientID: row.RecipientID, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if fresh.Tier != "now" {
+			continue
+		}
+		row = fresh
+		if queued[key] {
+			continue
+		}
+		var parentID *uuid.UUID
+		parent, err := q.GetSentOutboxParent(ctx, dbgen.GetSentOutboxParentParams{
+			StoreID: storeID, RecipientID: target, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID,
+		})
+		if err == nil {
+			parentID = &parent.ID
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err := q.InsertOutbox(ctx, dbgen.InsertOutboxParams{
+			TenantID: row.TenantID, StoreID: storeID, RecipientID: target, Tier: "now",
+			SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, ParentID: parentID,
+			Body: redirectBody(original.Name, row.Body), SessionID: row.SessionID, QueuedAt: timestamp(now),
+		}); err != nil {
+			return err
+		}
+		queued[key] = true
+	}
+	return nil
+}
+
+// redirectBody 拼抄送正文「替{原收件人姓名}收：{原正文}」，总长按 rune 截到 200 字。
+func redirectBody(name, text string) string {
+	prefix := fmt.Sprintf("替%s收：", name)
+	// 员工姓名上限 50 字（staff_ops.go maxLength:"50"），前缀最长 53 字，所以 limit 不会为负。
+	limit := 200 - utf8.RuneCountInString(prefix)
+	runes := []rune(text)
+	if len(runes) > limit {
+		runes = runes[:limit]
+	}
+	return prefix + string(runes)
 }

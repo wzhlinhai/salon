@@ -102,7 +102,7 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 				next, err = remindRequest(ctx, q, now, request)
 			} else if excluded, historyErr := requestHistory(ctx, q, request); historyErr != nil {
 				return HandoverResult{}, historyErr
-			} else if target, ok := store.samePositionTarget(request, excluded); ok {
+			} else if target, ok := store.samePositionTarget(request.ToStaffID, excluded); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else if target, ok := store.managerTarget(original); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
@@ -203,10 +203,10 @@ func (s *handoverStore) managerTarget(original uuid.UUID) (uuid.UUID, bool) {
 	})
 }
 
-// samePositionTarget 选当班、同岗位的另一位在职员工，排除当前收件人和 previous_id 链上的人，
+// samePositionTarget 选当班、同岗位的另一位在职员工，排除当前收件人和 excluded 里的人，
 // 按当天最早打卡，再按 id。
-func (s *handoverStore) samePositionTarget(request dbgen.AiRequest, excluded map[uuid.UUID]bool) (uuid.UUID, bool) {
-	original, ok := s.staff[request.ToStaffID]
+func (s *handoverStore) samePositionTarget(originalID uuid.UUID, excluded map[uuid.UUID]bool) (uuid.UUID, bool) {
+	original, ok := s.staff[originalID]
 	if !ok || original.PositionID == nil {
 		return uuid.Nil, false
 	}
@@ -214,6 +214,18 @@ func (s *handoverStore) samePositionTarget(request dbgen.AiRequest, excluded map
 		row, ok := s.staff[staffID]
 		return ok && row.Active && row.PositionID != nil && *row.PositionID == *original.PositionID
 	})
+}
+
+// offDutyRedirectTarget 选不在班收件人的「立即」通知抄送给谁：按门店设置先当班同岗位，
+// 再当班店长；不兜底老板。original 自己总被排除。
+func (s *handoverStore) offDutyRedirectTarget(original uuid.UUID, mode string) (uuid.UUID, bool) {
+	excluded := map[uuid.UUID]bool{original: true}
+	if mode == "same_position_then_manager" {
+		if target, ok := s.samePositionTarget(original, excluded); ok {
+			return target, true
+		}
+	}
+	return s.managerTarget(original)
 }
 
 func (s *handoverStore) earliestOnDuty(excluded map[uuid.UUID]bool, match func(uuid.UUID) bool) (uuid.UUID, bool) {

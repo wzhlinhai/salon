@@ -242,6 +242,12 @@ WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
 ORDER BY queued_at DESC, id DESC
 LIMIT 1;
 
+-- name: ListQueuedNowOutbox :many
+SELECT * FROM ai_outbox
+WHERE store_id = sqlc.arg(store_id) AND status = 'queued' AND tier = 'now'
+  AND subject_kind <> 'digest'
+ORDER BY queued_at, id;
+
 -- name: ReplaceQueuedOutbox :one
 UPDATE ai_outbox SET body = sqlc.arg(body), tier = sqlc.arg(tier), queued_at = sqlc.arg(queued_at)
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND status = 'queued'
