@@ -252,8 +252,8 @@ func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
 	mustSend(t, shop, token, "查一下", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	want := shop.Registry.ChatTools(shop.MustCaller(token))
-	if len(tools) != len(want) {
-		t.Fatalf("tools offered = %d, want the employee's %d chat tools", len(tools), len(want))
+	if len(tools) != len(want)+4 {
+		t.Fatalf("tools offered = %d, want the employee's %d chat tools plus 4 memory tools", len(tools), len(want))
 	}
 	owner := shop.Registry.ChatTools(shop.MustCaller(shop.Owner))
 	if len(owner) == len(want) {

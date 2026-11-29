@@ -120,6 +120,25 @@ type Chat struct {
 	businessDate BusinessDateFunc
 	timeout      time.Duration
 	record       CallRecorder
+	extension    Extension
+}
+
+// Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
+// Guide 是跟在固定说明后面的固定文字，Memory 放在每天变的内容之后、每人不同的内容之前（前缀缓存的顺序）。
+type Extension struct {
+	Tools  []ops.Tool
+	Call   func(ctx context.Context, name, args string) (json.RawMessage, error)
+	Guide  string
+	Memory string
+}
+
+func (e Extension) handles(name string) bool {
+	for _, tool := range e.Tools {
+		if tool.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // BusinessDateFunc 把一个时刻换算成调用者门店的营业日。
@@ -133,6 +152,12 @@ func NewChat(registry *ops.Registry, model func() Model, now func() time.Time, b
 // WithCallRecorder 设置模型调用记录器；不设置时不记录。返回自身，便于链式构造。
 func (c *Chat) WithCallRecorder(record CallRecorder) *Chat {
 	c.record = record
+	return c
+}
+
+// WithExtension 给对话附加工具和提示；不设置时和以前完全一样。返回自身，便于链式构造。
+func (c *Chat) WithExtension(e Extension) *Chat {
+	c.extension = e
 	return c
 }
 
@@ -154,9 +179,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		day = d
 	}
-	tools := c.registry.ChatTools(caller)
+	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
 	messages := make([]Message, 0, len(history)+1)
-	messages = append(messages, Message{Role: RoleSystem, Content: systemPrompt(caller, day)})
+	messages = append(messages, Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)})
 	messages = append(messages, history...)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
@@ -205,6 +230,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				} else {
 					raw, err = c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
 				}
+			case c.extension.handles(call.Name):
+				raw, err = c.extension.Call(ctx, call.Name, call.Arguments)
 			default:
 				raw, err = c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
 			}

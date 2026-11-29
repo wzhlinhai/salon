@@ -12,7 +12,7 @@ func TestSystemPromptSanitizesCallerIdentity(t *testing.T) {
 	name := "王\n老\t板" + strings.Repeat("名", 40)
 	role := "店\n长" + strings.Repeat("角", 30)
 	caller := ops.Caller{Name: name, Roles: []string{role, "\x00", "老板"}}
-	prompt := systemPrompt(caller, time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC))
+	prompt := systemPrompt(caller, time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC), Extension{})
 
 	wantName := "王老板" + strings.Repeat("名", 27)
 	wantRole := "店长" + strings.Repeat("角", 18)
@@ -43,15 +43,15 @@ func TestSystemPromptGolden(t *testing.T) {
 		"历史里出现“【草稿结果】”开头的说明，是草稿被确认或被拒绝的结果：确认了就接着做下一步（如果有），拒绝了就按原因调整或问清楚，不要重复起草同一张。\n" +
 		"用中文简洁回答。\n" +
 		"今天是 2026-11-10。本次提问的员工：王老板；角色：老板。"
-	if got := systemPrompt(caller, day); got != want {
+	if got := systemPrompt(caller, day, Extension{}); got != want {
 		t.Fatalf("prompt = %q\nwant  = %q", got, want)
 	}
 }
 
 // 不同员工、不同营业日的提示，公共前缀要覆盖全部固定说明：变化的内容都在固定说明之后（前缀缓存靠它命中）。
 func TestSystemPromptSharesFixedPrefix(t *testing.T) {
-	first := systemPrompt(ops.Caller{Name: "王老板", Roles: []string{"老板"}}, time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC))
-	second := systemPrompt(ops.Caller{Name: "李助理", Roles: []string{"助理", "收银"}}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	first := systemPrompt(ops.Caller{Name: "王老板", Roles: []string{"老板"}}, time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC), Extension{})
+	second := systemPrompt(ops.Caller{Name: "李助理", Roles: []string{"助理", "收银"}}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Extension{})
 	common := 0
 	for common < len(first) && common < len(second) && first[common] == second[common] {
 		common++
@@ -61,5 +61,16 @@ func TestSystemPromptSharesFixedPrefix(t *testing.T) {
 	}
 	if !strings.HasPrefix(first, promptFixed) || !strings.HasPrefix(second, promptFixed) {
 		t.Fatal("prompt does not start with the fixed instructions")
+	}
+}
+
+// 附加说明接在固定说明后面，记忆放在每天变的内容之后、每人不同的内容之前；没有附加内容时提示不变。
+func TestSystemPromptExtensionOrder(t *testing.T) {
+	caller := ops.Caller{Name: "王老板", Roles: []string{"老板"}}
+	day := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	prompt := systemPrompt(caller, day, Extension{Guide: "【附加说明】\n", Memory: "【记忆】"})
+	want := promptFixed + "【附加说明】\n" + "今天是 2026-11-10。\n【记忆】\n\n本次提问的员工：王老板；角色：老板。"
+	if prompt != want {
+		t.Fatalf("prompt = %q\nwant   = %q", prompt, want)
 	}
 }

@@ -299,7 +299,7 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	}
 	got := []string{}
 	for _, name := range names {
-		if name != "remind_me" && name != "finish" {
+		if name != "remind_me" && name != "finish" && !strings.HasPrefix(name, "memory_") {
 			got = append(got, name)
 		}
 	}
