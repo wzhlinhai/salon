@@ -27,19 +27,22 @@ const (
 )
 
 var eventKindNames = map[string]string{
-	EventFollowUpDue:     "跟进到点",
-	EventPeriodicDue:     "定时汇总",
-	EventRequest:         "交办",
-	EventRequestAnswered: "交办已回复",
-	EventLateAnswer:      "交办迟到的回复",
-	EventCouponRedeemed:  "团购券核销",
-	EventCouponLinked:    "团购券已关联",
-	EventCouponUnlinked:  "团购券取消关联",
-	EventCouponRevoked:   "团购券撤销",
+	EventFollowUpDue:       "跟进到点",
+	EventPeriodicDue:       "定时汇总",
+	EventRequest:           "交办",
+	EventRequestAnswered:   "交办已回复",
+	EventLateAnswer:        "交办迟到的回复",
+	EventCouponRedeemed:    "团购券核销",
+	EventCouponLinked:      "团购券已关联",
+	EventCouponUnlinked:    "团购券取消关联",
+	EventCouponRevoked:     "团购券撤销",
+	EventAftersaleCreated:  "售后单创建",
+	EventAftersaleResolved: "售后单已处理",
 }
 
 var subjectKindNames = map[string]string{
 	SubjectCouponRedemption: "团购核销记录",
+	SubjectAftersale:        "售后单",
 	SubjectDigest:           "汇总",
 }
 

@@ -168,6 +168,109 @@
     ]
   },
   {
+    "id": "aftersale-created-requests-approver",
+    "description": "售后单创建待审批，交给有审批权限、在班且不是创建人的人 review",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "aftersale_created",
+        "source_key": "eval:aftersale_created:今日单返工",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "redo",
+          "status": "pending",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:王店长",
+          "kind": "review",
+          "subject_kind": "aftersale",
+          "subject_id": "aftersale:今日单返工",
+          "options": [
+            "approved",
+            "rejected"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "aftersale-resolved-redo-informs-staff",
+    "description": "返工批准后，告诉原单服务员工回访顾客、约返工",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "aftersale_resolved",
+        "source_key": "eval:aftersale_resolved:今日单返工",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "redo",
+          "status": "approved",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:阿峰",
+          "kind": "inform",
+          "subject_kind": "aftersale",
+          "subject_id": "aftersale:今日单返工"
+        }
+      }
+    ]
+  },
+  {
+    "id": "aftersale-resolved-refund-finishes",
+    "description": "退款类售后单批准后不通知员工，结束",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "aftersale_resolved",
+        "source_key": "eval:aftersale_resolved:今日单退款",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "partial_refund",
+          "status": "approved",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  {
     "id": "digest-daily-notifications-and-closing",
     "description": "当日汇总：两条通知加昨日日结差额，只发一条汇总",
     "inbox": "staff:王老板",

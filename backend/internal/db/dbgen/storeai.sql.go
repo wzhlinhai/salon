@@ -12,6 +12,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const aftersaleRequestFacts = `-- name: AftersaleRequestFacts :one
+SELECT a.id, a.order_id, a.type, a.status, o.business_date AS order_business_date
+FROM aftersales a
+JOIN orders o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
+WHERE a.store_id = $1 AND a.id = $2
+`
+
+type AftersaleRequestFactsParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+type AftersaleRequestFactsRow struct {
+	ID                uuid.UUID
+	OrderID           uuid.UUID
+	Type              string
+	Status            string
+	OrderBusinessDate pgtype.Date
+}
+
+func (q *Queries) AftersaleRequestFacts(ctx context.Context, arg AftersaleRequestFactsParams) (AftersaleRequestFactsRow, error) {
+	row := q.db.QueryRow(ctx, aftersaleRequestFacts, arg.StoreID, arg.ID)
+	var i AftersaleRequestFactsRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.Type,
+		&i.Status,
+		&i.OrderBusinessDate,
+	)
+	return i, err
+}
+
 const attachDigestNotifications = `-- name: AttachDigestNotifications :execrows
 UPDATE ai_outbox SET status = 'sent', sent_at = $1, digest_id = $2
 WHERE store_id = $3 AND recipient_id = $4
@@ -2084,6 +2117,43 @@ func (q *Queries) ListTimers(ctx context.Context, inboxID uuid.UUID) ([]AiTimer,
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAftersaleSubject = `-- name: LockAftersaleSubject :one
+SELECT tenant_id, store_id, id, order_id, type, reason, refund_lines, status, business_date, created_by, created_at, approved_by, approved_at, rejected_by, rejected_at, reject_note, deduct_performance, deduct_commission FROM aftersales
+WHERE store_id = $1 AND id = $2
+FOR SHARE
+`
+
+type LockAftersaleSubjectParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) LockAftersaleSubject(ctx context.Context, arg LockAftersaleSubjectParams) (Aftersale, error) {
+	row := q.db.QueryRow(ctx, lockAftersaleSubject, arg.StoreID, arg.ID)
+	var i Aftersale
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.OrderID,
+		&i.Type,
+		&i.Reason,
+		&i.RefundLines,
+		&i.Status,
+		&i.BusinessDate,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RejectedBy,
+		&i.RejectedAt,
+		&i.RejectNote,
+		&i.DeductPerformance,
+		&i.DeductCommission,
+	)
+	return i, err
 }
 
 const lockCouponRedemptionSubject = `-- name: LockCouponRedemptionSubject :one

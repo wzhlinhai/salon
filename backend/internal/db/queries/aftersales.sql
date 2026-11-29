@@ -115,3 +115,11 @@ SELECT o.id,o.business_date,o.customer_id,
 FROM orders o LEFT JOIN order_items oi ON oi.store_id=o.store_id AND oi.order_id=o.id
 WHERE o.store_id=sqlc.arg(store_id) AND o.id=ANY(sqlc.arg(order_ids)::uuid[])
 GROUP BY o.id,o.business_date,o.customer_id;
+
+-- name: AftersaleOrderServiceStaff :many
+SELECT DISTINCT p.staff_id::uuid AS staff_id
+FROM order_items oi
+JOIN order_item_positions p ON p.tenant_id = oi.tenant_id AND p.order_item_id = oi.id
+WHERE oi.store_id = sqlc.arg(store_id) AND oi.order_id = sqlc.arg(order_id)
+  AND oi.item_kind = 'service' AND oi.removed_at IS NULL AND p.staff_id IS NOT NULL
+ORDER BY p.staff_id;

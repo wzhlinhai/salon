@@ -125,6 +125,9 @@ func createAftersale(ctx context.Context, env ops.Env, in *CreateAftersaleInput)
 	if err := audit.Record(ctx, env, "create_aftersale", audit.AftersaleTarget(row.ID), nil, out); err != nil {
 		return nil, err
 	}
+	if err := emitAftersaleCreated(ctx, env, row); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -283,6 +286,9 @@ func approveAftersale(ctx context.Context, env ops.Env, in *ApproveAftersaleInpu
 	if err := audit.Record(ctx, env, "approve_aftersale", audit.AftersaleTarget(row.ID), before, out); err != nil {
 		return nil, err
 	}
+	if err := emitAftersaleResolved(ctx, env, updated); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -341,6 +347,9 @@ func rejectAftersale(ctx context.Context, env ops.Env, in *RejectAftersaleInput)
 		return nil, err
 	}
 	if err := audit.Record(ctx, env, "reject_aftersale", audit.AftersaleTarget(row.ID), before, out); err != nil {
+		return nil, err
+	}
+	if err := emitAftersaleResolved(ctx, env, updated); err != nil {
 		return nil, err
 	}
 	return out, nil

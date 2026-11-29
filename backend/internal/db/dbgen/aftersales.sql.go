@@ -184,6 +184,40 @@ func (q *Queries) AftersaleCardTypeNames(ctx context.Context, arg AftersaleCardT
 	return items, nil
 }
 
+const aftersaleOrderServiceStaff = `-- name: AftersaleOrderServiceStaff :many
+SELECT DISTINCT p.staff_id::uuid AS staff_id
+FROM order_items oi
+JOIN order_item_positions p ON p.tenant_id = oi.tenant_id AND p.order_item_id = oi.id
+WHERE oi.store_id = $1 AND oi.order_id = $2
+  AND oi.item_kind = 'service' AND oi.removed_at IS NULL AND p.staff_id IS NOT NULL
+ORDER BY p.staff_id
+`
+
+type AftersaleOrderServiceStaffParams struct {
+	StoreID uuid.UUID
+	OrderID uuid.UUID
+}
+
+func (q *Queries) AftersaleOrderServiceStaff(ctx context.Context, arg AftersaleOrderServiceStaffParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, aftersaleOrderServiceStaff, arg.StoreID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var staff_id uuid.UUID
+		if err := rows.Scan(&staff_id); err != nil {
+			return nil, err
+		}
+		items = append(items, staff_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const aftersaleOrderSummaries = `-- name: AftersaleOrderSummaries :many
 SELECT o.id,o.business_date,o.customer_id,
  COALESCE(sum(oi.price) FILTER (WHERE oi.removed_at IS NULL),0)::text AS receivable

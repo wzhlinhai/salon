@@ -239,7 +239,11 @@ func resolveSubject(f *eval.Fixture, value string) (storeai.Subject, error) {
 	if err != nil {
 		return storeai.Subject{}, fmt.Errorf("对象 %q 不是 UUID：%w", value, err)
 	}
-	return storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}, nil
+	kind := storeai.SubjectCouponRedemption
+	if strings.HasPrefix(value, "aftersale:") {
+		kind = storeai.SubjectAftersale
+	}
+	return storeai.Subject{Kind: kind, ID: id}, nil
 }
 
 func resolvedExpectedCalls(f *eval.Fixture, calls []storeai.AgentExpectedCall) ([]AgentCall, error) {
