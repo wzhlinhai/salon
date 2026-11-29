@@ -221,6 +221,11 @@ watch(() => [entries.value.length, sending.value], async () => {
                 </template>
               </div>
             </div>
+            <!-- 草稿处理结果：系统转来的一行灰字，不是谁说的话。 -->
+            <p v-else-if="entry.role === 'event'" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-event">
+              <UIcon name="i-lucide-info" class="size-3.5 shrink-0" />
+              {{ entry.content }}
+            </p>
             <!-- AI 的话：复制按钮紧贴正文，和人那边气泡到按钮的距离看着一样（正文行高下面已经留了半行空，按钮不再加间距）；下面有草稿卡时隔 4px。 -->
             <div v-else>
               <div class="space-y-3">

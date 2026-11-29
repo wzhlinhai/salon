@@ -37,6 +37,7 @@ type App struct {
 	callers map[string]ops.Caller
 	instant *time.Time
 	aiModel ai.Model
+	build   func(aiAgent bool)
 }
 
 // New 用 pool 组装后端。
@@ -57,12 +58,19 @@ func newApp(t testing.TB, pool *pgxpool.Pool, provider wechat.Provider) *App {
 	}
 	a := &App{Groupbuy: &groupbuy.Providers{}, Auth: svc, callers: map[string]ops.Caller{}}
 	customerLogin := miniprogram.NewLoginService(pool, svc, provider)
-	a.Handler, a.Registry = httpapi.New(pool, httpapi.Config{
-		Groupbuy: a.Groupbuy, Authenticate: a.authenticate, AuthenticateCustomer: svc.AuthenticateCustomer,
-		Login: svc.Login, CustomerLogin: customerLogin.Login, Now: a.Now, AIModel: a.currentAIModel,
-	})
+	a.build = func(aiAgent bool) {
+		a.Handler, a.Registry = httpapi.New(pool, httpapi.Config{
+			Groupbuy: a.Groupbuy, Authenticate: a.authenticate, AuthenticateCustomer: svc.AuthenticateCustomer,
+			Login: svc.Login, CustomerLogin: customerLogin.Login, Now: a.Now, AIModel: a.currentAIModel,
+			AIAgent: aiAgent,
+		})
+	}
+	a.build(true)
 	return a
 }
+
+// DisableAIAgent 按「门店 AI 循环没开」重建后端（默认是开的），用来验证员工发话被拒绝。
+func (a *App) DisableAIAgent() { a.build(false) }
 
 // SetAIModel 替换 /api/ai/chat 使用的模型；测试用脚本化假模型，不访问网络。
 func (a *App) SetAIModel(model ai.Model) {

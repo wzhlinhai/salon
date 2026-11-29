@@ -1,11 +1,13 @@
 import type { DraftView } from '~/composables/useDrafts'
+import type { components } from '~/utils/api'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
-// failed 的记录只在本页显示，服务端没有保存（AI 没回成什么都不存）。
+// role 为 event 的是系统转来的草稿处理结果（「草稿「…」已确认」），显示成一行灰字。
+// failed：AI 的话是失败说明（服务端存的，或只在本页显示的发送失败）；人的话标 failed 是没发出去，服务端没存。
 // id 是服务端保存的消息编号，人说的话靠它撤回；没发成的话没有。
 export interface ChatEntry {
   id?: string
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'event'
   content: string
   editing?: string
   drafts?: DraftView[]
@@ -18,8 +20,34 @@ export interface DraftEditing {
   summary: string
 }
 
+type ConversationDetail = components['schemas']['ConversationDetail']
+
 export const MAX_MESSAGE = 4000
 const EXPANDED_KEY = 'salon-ai-expanded'
+// 说出去的话进了收件箱，由后台的 AI 去办；面板每秒取一次对话，等它办完。
+const POLL_MS = 1000
+// 最多等 5 分钟；连着 3 次取不到才算出错（偶尔断网不打断等待）。
+const POLL_LIMIT = 300
+const POLL_ERRORS = 3
+
+function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
+  return messages.map(m => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    editing: m.editing ?? undefined,
+    drafts: m.drafts,
+    failed: m.failed || undefined
+  }))
+}
+
+function draftIds(list: ChatEntry[]): Set<string> {
+  return new Set(list.flatMap(e => e.drafts ?? []).map(d => d.id))
+}
+
+function sleep(ms: number) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
 
 // AI 对话面板：侧栏搜索、首页指令框和草稿卡片的"修改"都往同一个右侧面板里说话，不另开页面。
 // 对话由服务端按人保存：每次只发这一句，前文由服务端从这个对话里取；历史对话可以打开接着聊。
@@ -43,19 +71,55 @@ export function useAiChat() {
   const input = useState<string>('ai-input', () => '')
   // 发出或打开时记下号码；换人登录、开新对话、换到别的对话都会换号，旧结果到达时丢弃。
   const generation = useState<number>('ai-generation', () => 0)
+  // 草稿确认或拒绝后正在取一次对话：这时不发新话、不撤回，免得取回的旧记录盖住刚说的话或把撤回的话换回来。
+  const syncing = useState<boolean>('ai-syncing', () => false)
+
+  // 等后台的 AI 把这个对话在收件箱里的事办完：照服务端的记录显示，还在排队或正在跑（pending）就隔一秒再取。
+  // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
+  async function follow(current: number, target?: DraftEditing | null) {
+    const known = draftIds(entries.value)
+    let errors = 0
+    for (let round = 0; round < POLL_LIMIT; round++) {
+      const id = conversationId.value
+      if (!id) return
+      const { data, error } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
+      if (current !== generation.value) return
+      if (!data) {
+        if (++errors >= POLL_ERRORS) {
+          entries.value.push({ role: 'assistant', content: errorText(error), failed: true })
+          return
+        }
+      } else {
+        errors = 0
+        title.value = data.title
+        // 服务端记录没变时不替换，本页显示的发送失败（服务端没存）留着，还能复制重发。
+        const fresh = toEntries(data.messages)
+        if (fresh.map(e => e.id).join() !== entries.value.filter(e => e.id).map(e => e.id).join()) entries.value = fresh
+        if (!data.pending) {
+          if ([...draftIds(entries.value)].some(d => !known.has(d)) || target) void loadDrafts()
+          if (target && entries.value.at(-1)?.failed && !editing.value) editing.value = target
+          return
+        }
+        sending.value = true
+      }
+      await sleep(POLL_MS)
+      if (current !== generation.value) return
+    }
+    entries.value.push({ role: 'assistant', content: 'AI 还在处理，稍后从历史对话里打开这个对话查看。', failed: true })
+  }
 
   async function send(text: string) {
     const content = text.trim().slice(0, MAX_MESSAGE)
-    if (!content || sending.value || loadingConversation.value || rewinding.value || !me.value) return
+    if (!content || sending.value || syncing.value || loadingConversation.value || rewinding.value || !me.value) return
     const target = editing.value
     editing.value = null
-    // 记下这句的位置：回话回来时给它补上消息编号（发出期间不能撤回，位置不会变）。
+    // 记下这句的位置：发出后给它补上消息编号（发出期间不能撤回，位置不会变）。
     const at = entries.value.push({ role: 'user', content, editing: target?.summary }) - 1
     const current = generation.value
     sending.value = true
     try {
       // draft_id 让后端允许这次对话改这张（之前起草的）草稿；不带时 AI 只能改本次对话起草的。
-      const { data, error } = await api.POST('/api/ai/chat', {
+      const { data, error } = await api.POST('/api/ops/send_ai_message', {
         body: {
           conversation_id: conversationId.value ?? undefined,
           content,
@@ -67,21 +131,35 @@ export function useAiChat() {
       if (current !== generation.value) return
       if (!data) {
         entries.value.push({ role: 'assistant', content: errorText(error), failed: true })
-        // 没回成的那句服务端没存，标成失败，重说一遍即可。
+        // 没发出去的那句服务端没存，标成失败，重说一遍即可。
         const asked = entries.value[at]
         if (asked) asked.failed = true
         // 修改草稿那句没发成，重说时仍然是在改这张草稿。
         if (target && !editing.value) editing.value = target
         return
       }
-      conversationId.value = data.conversation_id ?? null
-      title.value = data.title ?? ''
+      conversationId.value = data.conversation_id
+      title.value = data.title
       const saved = entries.value[at]
       if (saved) saved.id = data.message_id
-      entries.value.push({ role: 'assistant', content: data.reply, drafts: data.drafts })
-      if (data.drafts.length || target) void loadDrafts()
+      await follow(current, target)
     } finally {
       if (current === generation.value) sending.value = false
+    }
+  }
+
+  // 草稿确认或拒绝后，结果会转进起草它的对话，AI 可能接着说话：面板里有对话时取一次（面板关着也取，下次打开就是最新的），还在办就等它办完。
+  async function refresh() {
+    if (!conversationId.value || sending.value || syncing.value || loadingConversation.value || rewinding.value) return
+    const current = generation.value
+    syncing.value = true
+    try {
+      await follow(current)
+    } finally {
+      if (current === generation.value) {
+        sending.value = false
+        syncing.value = false
+      }
     }
   }
 
@@ -89,7 +167,7 @@ export function useAiChat() {
   function ask(text = '') {
     open.value = true
     if (!text.trim()) return
-    if (sending.value || loadingConversation.value) {
+    if (sending.value || syncing.value || loadingConversation.value) {
       input.value = text
       return
     }
@@ -110,6 +188,7 @@ export function useAiChat() {
     conversationId.value = null
     title.value = ''
     sending.value = false
+    syncing.value = false
     loadingConversation.value = false
     rewinding.value = false
   }
@@ -134,15 +213,18 @@ export function useAiChat() {
         return
       }
       title.value = data.title
-      entries.value = data.messages.map(m => ({
-        id: m.id,
-        role: m.role === 'user' ? 'user' : 'assistant',
-        content: m.content,
-        editing: m.editing ?? undefined,
-        drafts: m.drafts
-      }))
+      entries.value = toEntries(data.messages)
+      if (!data.pending) return
     } finally {
       if (current === generation.value) loadingConversation.value = false
+    }
+    // 上一句还在办：像刚发出一样等它办完。
+    if (current !== generation.value) return
+    sending.value = true
+    try {
+      await follow(current)
+    } finally {
+      if (current === generation.value) sending.value = false
     }
   }
 
@@ -151,7 +233,7 @@ export function useAiChat() {
   async function rewind(index: number): Promise<boolean> {
     const entry = entries.value[index]
     const id = conversationId.value
-    if (!entry?.id || entry.role !== 'user' || !id || sending.value || loadingConversation.value || rewinding.value) return false
+    if (!entry?.id || entry.role !== 'user' || !id || sending.value || syncing.value || loadingConversation.value || rewinding.value) return false
     const current = generation.value
     rewinding.value = true
     let result
@@ -205,5 +287,5 @@ export function useAiChat() {
     open.value = false
   }
 
-  return { open, entries, sending, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, sending, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, rewind, revise, setExpanded, restoreExpanded, reset }
 }
