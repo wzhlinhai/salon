@@ -152,14 +152,14 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	customerLogin := miniprogram.NewLoginService(pool, authn, wechatProvider)
+	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	e, registry := httpapi.New(pool, httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
-		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers,
+		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
 	}
-	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	if agentOn {
 		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default()}
 		go storeai.RunLoop(ctx, pool, time.Now, runner.Run, slog.Default())

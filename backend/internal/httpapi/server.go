@@ -74,6 +74,8 @@ type Config struct {
 	AIModel func() ai.Model
 	// AIPrices 是按模型配的单价，用来估算 AI 用量汇总里的花费；没配的模型不估算。
 	AIPrices aiusage.Prices
+	// AIAgent 表示门店 AI 循环在跑；不在跑时员工发话（send_ai_message）返回 503 AI 未启用。
+	AIAgent bool
 }
 
 func init() {
@@ -147,7 +149,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	debts.Register(reg)
 	redpackets.Register(reg)
 	storeai.Register(reg)
-	storeai.RegisterChat(reg, func() bool { return model() != nil })
+	storeai.RegisterChat(reg, func() bool { return cfg.AIAgent && model() != nil })
 	aiusage.Register(reg, cfg.AIPrices)
 	cards.Register(reg)
 	customers.Register(reg)

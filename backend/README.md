@@ -691,7 +691,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 ### 员工对话进收件箱（骨架第 3 步 a）
 
-员工对话多了一条异步路径，旧的同步 `POST /api/ai/chat` 保留到前端切过去（3b）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）输入同 `chat`（`conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`，校验也一样，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
+员工对话多了一条异步路径，旧的同步 `POST /api/ai/chat` 保留到前端切过去（3b）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）输入同 `chat`（`conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`，校验也一样，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型、或门店 AI 循环没开（`AI_AGENT` 不是 `on`）时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
 
 worker 按 subject 把同一会话的事件分成一组，一组一次运行，不建 `ai_sessions`：`Runner.runConversation` 用员工本人的权限（`auth.LoadCaller`，停用的员工不跑），历史从对话表读（最近 19 条，按写入时刻排序；只排除序号晚于这批话里最大一条的 user 消息，它们有自己的事件、下一次运行回答，所以运行中追发的话不会让上一轮的回答丢出历史；失败说明不进历史），调同一个 `ai.Chat.Ask`（6 次模型调用、起草 5 张上限不变，`draft_id` 取这批里最后一个带的），回答由 `RunResult.Commit` 在保存结果、完成事件的同一个事务里存。存之前先锁会话行（和撤回互斥），这批话里有一条已被撤回或会话已删除就丢弃回答（同批的草稿结果说明照样先存），事件照样完成；会话已归档、已删除、这批话全被撤回时不调模型，事件直接完成。连发的几条合成一次运行、一条回答。
 

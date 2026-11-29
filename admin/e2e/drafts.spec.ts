@@ -28,6 +28,53 @@ function card(page: Page, id: string) {
 interface ChatBody { conversation_id?: string, content: string, sent?: string, editing?: string, draft_id?: string }
 const CONVERSATION = '00000000-0000-4000-8000-000000000001'
 
+interface MockMessage { id: string, role: 'user' | 'assistant' | 'event', content: string, editing: string | null, created_at: string, drafts: unknown[], failed: boolean }
+interface MockConversation { title: string, messages: MockMessage[], pendingPolls: number }
+// AI 的回答：reply 是回话（failed 为 true 时是后台没办成的失败说明）；status 是发话接口本身出错。
+type ChatAnswer = { reply: string, drafts?: unknown[], failed?: boolean, conversation_id?: string, title?: string, pendingPolls?: number } | { status: number, detail: string }
+
+function mockMessage(role: MockMessage['role'], content: string, extra: Partial<MockMessage> = {}): MockMessage {
+  return { id: crypto.randomUUID(), role, content, editing: null, created_at: new Date().toISOString(), drafts: [], failed: false, ...extra }
+}
+
+// 模拟员工对话：send_ai_message 存下这句话就返回，AI 的回答放进模拟的对话里；
+// get_ai_conversation 取模拟的对话，pendingPolls 次之内还说在办（pending），之后才有回答。没模拟的对话照常请求后端。
+async function mockChat(page: Page, answer: (body: ChatBody, n: number) => ChatAnswer | Promise<ChatAnswer>, seed: Record<string, MockConversation> = {}) {
+  const conversations = new Map<string, MockConversation>(Object.entries(seed))
+  const later = new Map<string, MockMessage[]>()
+  let calls = 0
+  await page.route('**/api/ops/send_ai_message', async (route) => {
+    const body: ChatBody = route.request().postDataJSON()
+    const result = await answer(body, ++calls)
+    if ('status' in result) {
+      await route.fulfill({ status: result.status, json: { detail: result.detail } })
+      return
+    }
+    const id = result.conversation_id ?? body.conversation_id ?? crypto.randomUUID()
+    const conversation = conversations.get(id) ?? { title: result.title ?? body.content.slice(0, 30), messages: [], pendingPolls: 0 }
+    conversations.set(id, conversation)
+    const asked = mockMessage('user', body.content, { editing: body.editing ?? null })
+    conversation.messages.push(asked)
+    conversation.pendingPolls = result.pendingPolls ?? 0
+    later.set(id, [mockMessage('assistant', result.reply, { drafts: result.drafts ?? [], failed: result.failed ?? false })])
+    await route.fulfill({ json: { conversation_id: id, message_id: asked.id, title: conversation.title } })
+  })
+  await page.route('**/api/ops/get_ai_conversation', async (route) => {
+    const id: string = route.request().postDataJSON().id
+    const conversation = conversations.get(id)
+    if (!conversation) return route.fallback()
+    const pending = conversation.pendingPolls > 0
+    if (pending) {
+      conversation.pendingPolls--
+    } else {
+      conversation.messages.push(...later.get(id) ?? [])
+      later.delete(id)
+    }
+    await route.fulfill({ json: { id, title: conversation.title, archived: false, pending, messages: conversation.messages } })
+  })
+  return { conversations, later }
+}
+
 function aiPanel(page: Page) {
   return page.getByRole('dialog', { name: '问 AI' })
 }
@@ -86,15 +133,11 @@ test('拒绝草稿必须写原因，拒绝后不执行并显示原因', async ({
 test('首页指令框把话交给 AI，回复里的草稿可在面板里直接确认，后续追问带上前文', async ({ page }) => {
   const { draft } = await draftCategory('加个造型分类')
   const bodies: ChatBody[] = []
-  await page.route('**/api/ai/chat', async (route) => {
-    bodies.push(route.request().postDataJSON())
-    if (bodies.length === 1) {
-      await route.fulfill({ json: { reply: '好的，已起草，请确认。', sources: [], drafts: [{ ...draft, preview_error: '' }], conversation_id: CONVERSATION, title: '加个造型分类' } })
-    } else if (bodies.length === 2) {
-      await route.fulfill({ status: 502, json: { detail: 'AI 响应超时，请重试' } })
-    } else {
-      await route.fulfill({ json: { reply: '今天实收 ¥0。', sources: [], drafts: [], conversation_id: CONVERSATION, title: '加个造型分类' } })
-    }
+  await mockChat(page, (body, n) => {
+    bodies.push(body)
+    if (n === 1) return { reply: '好的，已起草，请确认。', drafts: [{ ...draft, preview_error: '' }], conversation_id: CONVERSATION, title: '加个造型分类', pendingPolls: 1 }
+    if (n === 2) return { reply: 'AI 响应超时，请重试', failed: true }
+    return { reply: '今天实收 ¥0。' }
   })
   await login(page, owner.account, owner.password)
 
@@ -107,10 +150,11 @@ test('首页指令框把话交给 AI，回复里的草稿可在面板里直接�
   await expect(row.getByText('已确认')).toBeVisible()
   await expect(row.getByTestId('draft-confirm')).toHaveCount(0)
 
-  // 失败的一问一答不进历史。
+  // 后台没办成：服务端存下失败说明，红字显示，可以接着说。
   await panel.getByTestId('ai-input').fill('再查一下')
   await panel.getByTestId('ai-input').press('Enter')
   await expect(panel.getByText('AI 响应超时，请重试')).toBeVisible()
+  await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
   await panel.getByTestId('ai-input').fill('今天实收多少')
   await panel.getByTestId('ai-input').press('Enter')
   await expect(panel.getByText('今天实收 ¥0。')).toBeVisible()
@@ -121,20 +165,33 @@ test('首页指令框把话交给 AI，回复里的草稿可在面板里直接�
   await expect(panel.getByTestId('ai-history-trigger')).toHaveText('加个造型分类')
 })
 
+test('在对话里确认草稿：结果转进对话显示成一行灰字，AI 接着说的话等它办完再出', async ({ page }) => {
+  const { draft } = await draftCategory('加个造型分类')
+  const chat = await mockChat(page, () => ({ reply: '已起草，请确认。', drafts: [{ ...draft, preview_error: '' }], conversation_id: CONVERSATION, title: '加个造型分类' }))
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '加个造型分类')
+  const panel = aiPanel(page)
+  await expect(panel.getByText('已起草，请确认。')).toBeVisible()
+  // 确认后后端把结果放进这个对话的收件箱，AI 接着办：先说还在办，办完才有结果说明和回话。
+  chat.conversations.get(CONVERSATION)!.pendingPolls = 1
+  chat.later.set(CONVERSATION, [mockMessage('event', `${draft.summary}已确认`), mockMessage('assistant', '分类建好了。')])
+  await panel.locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`).getByTestId('draft-confirm').click()
+  await expect(panel.getByTestId('ai-event')).toHaveText(`${draft.summary}已确认`)
+  await expect(panel.getByText('分类建好了。')).toBeVisible()
+  await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
+})
+
 test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；没发成时重说仍带编号', async ({ page }) => {
   const { draft } = await draftCategory()
   let sent = ''
   let draftID = ''
   let calls = 0
-  await page.route('**/api/ai/chat', async (route) => {
-    const body = route.request().postDataJSON()
-    sent = body.sent
-    draftID = body.draft_id
-    if (++calls === 1) {
-      await route.fulfill({ status: 502, json: { detail: 'AI 响应超时，请重试' } })
-      return
-    }
-    await route.fulfill({ json: { reply: '已改好。', sources: [], drafts: [] } })
+  await mockChat(page, (body) => {
+    sent = body.sent ?? ''
+    draftID = body.draft_id ?? ''
+    if (++calls === 1) return { status: 503, detail: 'AI 未启用' }
+    if (calls === 2) return { reply: 'AI 响应超时，请重试', failed: true }
+    return { reply: '已改好。' }
   })
   await login(page, owner.account, owner.password)
   await page.goto('/drafts')
@@ -145,12 +202,17 @@ test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；�
   await expect(panel.getByTestId('ai-quick')).toHaveCount(0)
   await panel.getByTestId('ai-input').fill('业绩算八成')
   await panel.getByTestId('ai-input').press('Enter')
+  await expect(panel.getByText('AI 未启用')).toBeVisible()
+  await expect(panel.getByTestId('ai-editing')).toContainText(draft.summary)
+  // 发出去了但后台没办成：同样还在改这张草稿。
+  await panel.getByTestId('ai-input').fill('业绩算八成')
+  await panel.getByTestId('ai-input').press('Enter')
   await expect(panel.getByText('AI 响应超时，请重试')).toBeVisible()
   await expect(panel.getByTestId('ai-editing')).toContainText(draft.summary)
   await panel.getByTestId('ai-input').fill('业绩算八成')
   await panel.getByTestId('ai-input').press('Enter')
   await expect(panel.getByText('已改好。')).toBeVisible()
-  expect(calls).toBe(2)
+  expect(calls).toBe(3)
   expect(sent).toContain(draft.id)
   expect(sent).toContain('业绩算八成')
   // 草稿是之前起草的，后端凭 draft_id 才允许这次对话改它。
@@ -230,7 +292,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
 })
 
 test('Ctrl K：输入页面名回车仍打开页面，说一句话回车交给 AI', async ({ page }) => {
-  await page.route('**/api/ai/chat', route => route.fulfill({ json: { reply: '收到。', sources: [], drafts: [] } }))
+  await mockChat(page, () => ({ reply: '收到。' }))
   await login(page, owner.account, owner.password)
   const input = page.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
 
@@ -253,7 +315,7 @@ test('Ctrl K：输入页面名回车仍打开页面，说一句话回车交给 A
 })
 
 test('换人登录后看不到上一个人的 AI 对话', async ({ page }) => {
-  await page.route('**/api/ai/chat', route => route.fulfill({ json: { reply: '上一个人的回复', sources: [], drafts: [] } }))
+  await mockChat(page, () => ({ reply: '上一个人的回复' }))
   const stylist = await hire('发型师')
   await login(page, owner.account, owner.password)
   await sayToAi(page, '老板的问题')
@@ -277,7 +339,7 @@ test('对话里的草稿卡片是旧版本时不能确认，要去看最新内�
   const { token, draft } = await draftCategory()
   // 回复之后草稿又被改过：对话里的卡片还是旧内容。
   await api(token, 'update_draft_params', { id: draft.id, params: { name: `分类${uniqueSuffix()}` }, summary: '改了分类名' })
-  await page.route('**/api/ai/chat', route => route.fulfill({ json: { reply: '已起草。', sources: [], drafts: [{ ...draft, preview_error: '' }] } }))
+  await mockChat(page, () => ({ reply: '已起草。', drafts: [{ ...draft, preview_error: '' }] }))
   await login(page, owner.account, owner.password)
   await sayToAi(page, '加一个分类')
   const row = aiPanel(page).locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
@@ -287,9 +349,9 @@ test('对话里的草稿卡片是旧版本时不能确认，要去看最新内�
 
 test('AI 回了空话，后面的对话照常发，仍在同一个对话里', async ({ page }) => {
   const bodies: ChatBody[] = []
-  await page.route('**/api/ai/chat', async (route) => {
-    bodies.push(route.request().postDataJSON())
-    await route.fulfill({ json: { reply: bodies.length === 1 ? '' : '好的。', sources: [], drafts: [], conversation_id: CONVERSATION, title: '第一句' } })
+  await mockChat(page, (body) => {
+    bodies.push(body)
+    return { reply: bodies.length === 1 ? '' : '好的。', conversation_id: CONVERSATION, title: '第一句' }
   })
   await login(page, owner.account, owner.password)
   await sayToAi(page, '第一句')
@@ -308,14 +370,13 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
   })
   let calls = 0
   let lastBody: ChatBody | undefined
-  await page.route('**/api/ai/chat', async (route) => {
-    lastBody = route.request().postDataJSON()
+  await mockChat(page, async (body) => {
+    lastBody = body
     if (++calls === 1) {
       await held
-      await route.fulfill({ json: { reply: '迟到的回复', sources: [], drafts: [], conversation_id: CONVERSATION, title: '第一句' } })
-      return
+      return { reply: '迟到的回复', conversation_id: CONVERSATION, title: '第一句' }
     }
-    await route.fulfill({ json: { reply: '新回复', sources: [], drafts: [] } })
+    return { reply: '新回复' }
   })
   await login(page, owner.account, owner.password)
   await sayToAi(page, '第一句')
@@ -336,7 +397,7 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
   // 开新对话，再放出上一句的回复：不能出现在新对话里，也不能把新对话接到旧对话上。
   await panel.getByRole('button', { name: '新对话' }).click()
   await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
-  const late = page.waitForResponse('**/api/ai/chat')
+  const late = page.waitForResponse('**/api/ops/send_ai_message')
   release()
   await late
   await panel.getByTestId('ai-input').fill('第三句')
@@ -349,9 +410,9 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
 
 test('面板空着时列常用的事：开单先填开头和提示，补完再发；问数的直接发；按权限出', async ({ page }) => {
   const bodies: ChatBody[] = []
-  await page.route('**/api/ai/chat', async (route) => {
-    bodies.push(route.request().postDataJSON())
-    await route.fulfill({ json: { reply: '收到。', sources: [], drafts: [] } })
+  await mockChat(page, (body) => {
+    bodies.push(body)
+    return { reply: '收到。' }
   })
   await login(page, owner.account, owner.password)
   await page.getByTestId('ai-fab').click()
@@ -409,15 +470,6 @@ test('历史对话：分组列出，打开接着聊带上对话编号；归档�
     const rows = body.archived ? list.archived : list.active
     await route.fulfill({ json: { conversations: rows.filter(c => !body.q || c.title.includes(body.q)) } })
   })
-  await page.route('**/api/ops/get_ai_conversation', route => route.fulfill({ json: {
-    id: OLD,
-    title: '上个月的对话',
-    archived: false,
-    messages: [
-      { id: 'm1', role: 'user', content: '加个分类', editing: null, created_at: older.toISOString(), drafts: [] },
-      { id: 'm2', role: 'assistant', content: '已起草。', editing: null, created_at: older.toISOString(), drafts: [{ ...draft, preview_error: '' }] }
-    ]
-  } }))
   await page.route('**/api/ops/archive_ai_conversation', async (route) => {
     const moved = list.active.splice(list.active.findIndex(c => c.id === route.request().postDataJSON().id), 1)[0]!
     list.archived.push({ ...moved, archived: true })
@@ -429,10 +481,21 @@ test('历史对话：分组列出，打开接着聊带上对话编号；归档�
     await route.fulfill({ json: { ...moved, archived: false } })
   })
   const bodies: ChatBody[] = []
-  await page.route('**/api/ai/chat', async (route) => {
-    bodies.push(route.request().postDataJSON())
-    await route.fulfill({ json: { reply: '接着说。', sources: [], drafts: [], conversation_id: OLD, title: '上个月的对话' } })
+  const chat = await mockChat(page, (body) => {
+    bodies.push(body)
+    return { reply: '接着说。' }
+  }, {
+    [OLD]: {
+      title: '上个月的对话',
+      // 上次说的话还在办：打开时先等，办完才出回话。
+      pendingPolls: 1,
+      messages: [
+        mockMessage('user', '加个分类', { created_at: older.toISOString() }),
+        mockMessage('assistant', '已起草。', { created_at: older.toISOString(), drafts: [{ ...draft, preview_error: '' }] })
+      ]
+    }
   })
+  chat.later.set(OLD, [mockMessage('assistant', '后来办完的回话')])
   await login(page, owner.account, owner.password)
   await page.getByTestId('ai-fab').click()
   const panel = aiPanel(page)
@@ -453,7 +516,8 @@ test('历史对话：分组列出，打开接着聊带上对话编号；归档�
   await history.getByRole('button', { name: '上个月的对话' }).click()
   await expect(history).toHaveCount(0)
   await expect(panel.getByTestId('ai-history-trigger')).toHaveText('上个月的对话')
-  await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
+  await expect(panel.getByText('后来办完的回话')).toBeVisible()
+  await expect(panel.getByTestId('ai-entry')).toHaveCount(3)
   await expect(panel.locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`).getByTestId('draft-confirm')).toBeVisible()
   await panel.getByTestId('ai-input').fill('再加一个')
   await panel.getByTestId('ai-input').press('Enter')
@@ -513,8 +577,8 @@ test('先点的历史对话迟到时不盖住后点的；换人登录后历史�
     const id = route.request().postDataJSON().id
     if (id === A) await held
     const name = id === A ? '甲' : '乙'
-    await route.fulfill({ json: { id, title: `对话${name}`, archived: false, messages: [
-      { id: `${name}1`, role: 'user', content: `${name}的问题`, editing: null, created_at: now, drafts: [] }
+    await route.fulfill({ json: { id, title: `对话${name}`, archived: false, pending: false, messages: [
+      { id: `${name}1`, role: 'user', content: `${name}的问题`, editing: null, created_at: now, drafts: [], failed: false }
     ] } })
   })
   const stylist = await hire('发型师')
@@ -555,17 +619,23 @@ test('先点的历史对话迟到时不盖住后点的；换人登录后历史�
 test('撤回和修改自己说的话：撤回删掉这句和之后的；删空回到新对话，修改把原话放回输入框', async ({ page }) => {
   const bodies: ChatBody[] = []
   let said = 0
-  await page.route('**/api/ai/chat', async (route) => {
-    const body = route.request().postDataJSON() as ChatBody
+  const chat = await mockChat(page, (body) => {
     bodies.push(body)
     said++
-    await route.fulfill({ json: { reply: `回${said}`, sources: [], drafts: [], conversation_id: CONVERSATION, message_id: `00000000-0000-4000-8000-00000000010${said}`, title: '第一句' } })
+    return { reply: `回${said}`, conversation_id: CONVERSATION, title: '第一句' }
   })
+  const userIds = () => chat.conversations.get(CONVERSATION)!.messages.filter(m => m.role === 'user').map(m => m.id)
   const rewinds: { id: string, message_id: string }[] = []
+  const rewound: string[][] = []
   await page.route('**/api/ops/rewind_ai_conversation', async (route) => {
     const body = route.request().postDataJSON()
     rewinds.push(body)
-    await route.fulfill({ json: { conversation_id: body.id, emptied: rewinds.length === 2 } })
+    rewound.push(userIds())
+    const conversation = chat.conversations.get(body.id)!
+    conversation.messages = conversation.messages.slice(0, conversation.messages.findIndex(m => m.id === body.message_id))
+    const emptied = conversation.messages.length === 0
+    if (emptied) chat.conversations.delete(body.id)
+    await route.fulfill({ json: { conversation_id: body.id, emptied } })
   })
   await login(page, owner.account, owner.password)
   const panel = aiPanel(page)
@@ -580,14 +650,14 @@ test('撤回和修改自己说的话：撤回删掉这句和之后的；删空�
   await second.hover()
   await second.getByTestId('ai-rewind').click()
   await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
-  expect(rewinds[0]).toEqual({ id: CONVERSATION, message_id: '00000000-0000-4000-8000-000000000102' })
+  expect(rewinds[0]).toEqual({ id: CONVERSATION, message_id: rewound[0]![1] })
 
   // 修改第一句：对话删空，回到新对话，原话放回输入框；再发出去时不带旧对话编号。
   const first = panel.locator('[data-role="user"]').first()
   await first.hover()
   await first.getByTestId('ai-revise').click()
   await expect(panel.getByTestId('ai-entry')).toHaveCount(0)
-  expect(rewinds[1]).toEqual({ id: CONVERSATION, message_id: '00000000-0000-4000-8000-000000000101' })
+  expect(rewinds[1]).toEqual({ id: CONVERSATION, message_id: rewound[1]![0] })
   await expect(panel.getByTestId('ai-input')).toHaveValue('第一句')
   await expect(panel.getByTestId('ai-history-trigger')).toHaveText('新的 AI 对话')
   await panel.getByTestId('ai-input').fill('第一句改了')
@@ -597,7 +667,7 @@ test('撤回和修改自己说的话：撤回删掉这句和之后的；删空�
 })
 
 test('没发成的话只能复制，不能撤回和修改', async ({ page }) => {
-  await page.route('**/api/ai/chat', route => route.fulfill({ status: 502, json: { detail: 'AI 响应超时，请重试' } }))
+  await mockChat(page, () => ({ status: 503, detail: 'AI 未启用' }))
   await login(page, owner.account, owner.password)
   const panel = aiPanel(page)
   await sayToAi(page, '没发成')

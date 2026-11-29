@@ -12,7 +12,8 @@ const emit = defineEmits<{ open: [id: string] }>()
 const api = useApi()
 const toast = useToast()
 const { drafts, load, staffName } = useDrafts()
-const { editDraft } = useAiChat()
+// 确认、拒绝的结果会转进起草它的 AI 对话，面板开着时取一次，好看到结果和 AI 接着说的话。
+const { editDraft, refresh: refreshChat } = useAiChat()
 // 开单、新建顾客直接弹表单改；其余草稿在 AI 面板里说怎么改。
 const formEditable = computed(() => ['open_order', 'create_customer'].includes(props.draft.operation))
 const editModal = useTemplateRef('editModal')
@@ -60,6 +61,7 @@ async function confirm() {
       return
     }
     toast.add({ title: '已确认', color: 'success' })
+    void refreshChat()
   } finally {
     confirming.value = false
     // 失败也刷新：草稿可能已被别人处理或改过版本。
@@ -92,6 +94,7 @@ async function saveReject() {
     rejectOpen.value = false
     toast.add({ title: '已拒绝', color: 'success' })
     void load()
+    void refreshChat()
   })
 }
 </script>

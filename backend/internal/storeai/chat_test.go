@@ -148,6 +148,20 @@ func TestSendAIMessageRejectsWithoutAIAndWritesNothing(t *testing.T) {
 	}
 }
 
+func TestSendAIMessageRejectsWhenAgentLoopOff(t *testing.T) {
+	shop, _, _, token := chatShop(t, &scriptedModel{})
+	shop.DisableAIAgent()
+	r := sendChat(t, shop, token, "你好", nil)
+	if r.Status != 503 || !strings.Contains(r.Detail(), "AI 未启用") {
+		t.Fatalf("got %d %s", r.Status, r.Detail())
+	}
+	for _, table := range []string{"ai_conversations", "ai_conversation_messages", "ai_inbox_events"} {
+		if n := countRows(t, shop, "SELECT count(*) FROM "+table); n != 0 {
+			t.Fatalf("%s has %d rows after a rejected send", table, n)
+		}
+	}
+}
+
 func TestSendAIMessageValidatesContent(t *testing.T) {
 	shop, _, _, token := chatShop(t, &scriptedModel{})
 	for _, tc := range []struct {
