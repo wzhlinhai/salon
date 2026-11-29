@@ -687,7 +687,15 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `main.go` 只有在 `AI_AGENT=on` 且配置了 AI 模型时才 `go storeai.RunLoop(...)`，默认关闭；启动时打一行日志说明开关状态。系统提示里写明本步流程：`coupon_redeemed` 定跟进；跟进到点用 `get_redemption` 或 `list_redemptions`（营业日范围、`unlinked_only=true`）查券，返回里有 `redeemed_by` 核销人员工编号，未关联就交办给 `redeemed_by`，`due_at` 用撤销时限（抖音为 `redeemed_at` + 1 小时）；交办跟进到点 `hand_over`；`coupon_linked`/`coupon_revoked` 结束；`coupon_unlinked` 重新定跟进。员工运行的系统提示补了固定流程：收到 `request` 事件后用事件里的 `subject` 调 `remind_me` 给本人写提醒（离 `due_at`/撤销时限不到 1 小时或会损失钱用 `now`，否则 `daily`；正文一句话说要做什么，不写顾客姓名和手机号），然后 `finish waiting`；写之前可以读券确认，读不到也不阻塞写提醒。员工提示同时写上三档判断标准，并说明「立即」会被分类器复查。
 
-还没接：前端、交办的页面回答操作、员工记忆、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+还没接：前端、交办的页面回答操作、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+
+### 记忆（骨架第 4 步 a）
+
+**AI 读写。** 门店运行、员工运行和员工对话各有四个运行专用工具（不进操作注册表，顺序固定排在读工具之后、运行专用工具之前）：`memory_list`、`memory_read`、`memory_write`、`memory_delete`，作用于本次运行所属的收件箱（门店运行是门店收件箱，员工运行是本人收件箱，对话是会话主人的收件箱，`storeai/memory_tools.go`）。汇总运行没有记忆工具。`memory_write` 只许 `notes/`、`progress/`、`reported.md`；`instructions.md` 是人写的，AI 只读，`index.md` 由代码维护，写这两个会被拒绝并返回中文说明；`memory_delete` 只许 `notes/`、`progress/`。每次写或删 `notes/`、`progress/` 后在同一事务里重写 `index.md`（每个文件一行「路径 — 首行」，首行按 60 字截，按路径排序，总长不超过单文件上限，超出的用一行「另有 N 个文件未列出」交代）。内容含 11 位手机号一律拒绝（「记忆里不写手机号，存顾客编号」），单文件上限仍是 16384 字节。系统提示固定部分说明了记什么：业务数据只存编号、进行中的事每件一个 `progress/`、告诉过谁什么记进 `reported.md`、员工纠正记进 `notes/`。
+
+**对话也读员工记忆。** `ai.Chat` 有一个最小的扩展点 `Extension`（附加工具、执行函数、固定说明、记忆文本），`runConversation` 用它把会话主人收件箱的三个常驻文件放进提示的可变部分，顺序仍是固定说明 → 每天变的 → 记忆 → 每人不同的。旧的同步 `/api/ai/chat` 不设扩展，行为不变。
+
+**人读写。** 四个操作（`LoggedIn`，`AI: AINone`，顾客 403）：`list_ai_memory`、`get_ai_memory_file`、`set_ai_instructions`（只写 `instructions.md`，空内容即删除；拒绝手机号、超长）、`delete_ai_memory_file`（只许 `notes/`、`progress/`，删后重写 `index.md`）。`scope=store` 要老板（`env.Caller.Owner`），`scope=me` 是调用者本人的员工收件箱（写时没有就建）；没有任何范围能读写别人的员工记忆，老板也不行。这四个操作不写审计日志。
 
 ### 员工对话进收件箱（骨架第 3 步 a）
 

@@ -31,12 +31,16 @@ const promptFixed = "你是美发门店的助手。\n" +
 	"历史里出现“【草稿结果】”开头的说明，是草稿被确认或被拒绝的结果：确认了就接着做下一步（如果有），拒绝了就按原因调整或问清楚，不要重复起草同一张。\n" +
 	"用中文简洁回答。\n"
 
-// promptVariable 是系统提示最后一段：每天或每个提问者不同的内容。
-const promptVariable = "今天是 %s。本次提问的员工：%s；角色：%s。"
+// promptDaily 是每天不同的内容；promptPerson 是每个提问者不同的内容，放在最后。
+const (
+	promptDaily  = "今天是 %s。"
+	promptPerson = "本次提问的员工：%s；角色：%s。"
+)
 
-const promptTemplate = promptFixed + promptVariable
+const promptTemplate = promptFixed + promptDaily + promptPerson
 
-func systemPrompt(caller ops.Caller, day time.Time) string {
+// systemPrompt 按「固定说明 → 附加的固定说明 → 每天变的 → 记忆 → 每人不同的」排；没有附加内容时只有固定说明、每天变的和每人不同的。
+func systemPrompt(caller ops.Caller, day time.Time, ext Extension) string {
 	name := cleanPromptText(caller.Name, maxPromptNameRunes)
 	if name == "" {
 		name = "未知员工"
@@ -51,7 +55,11 @@ func systemPrompt(caller ops.Caller, day time.Time) string {
 	if joined == "" {
 		joined = "未设置"
 	}
-	return fmt.Sprintf(promptTemplate, day.Format(settings.DateLayout), name, joined)
+	memory := ""
+	if ext.Memory != "" {
+		memory = "\n" + ext.Memory + "\n\n"
+	}
+	return promptFixed + ext.Guide + fmt.Sprintf(promptDaily, day.Format(settings.DateLayout)) + memory + fmt.Sprintf(promptPerson, name, joined)
 }
 
 // PromptTemplate 返回系统提示模板，供评测计算提示词指纹。

@@ -1614,6 +1614,38 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]Lis
 	return items, nil
 }
 
+const listMemoryIndexSources = `-- name: ListMemoryIndexSources :many
+SELECT path, split_part(content, E'\n', 1)::text AS first_line
+FROM ai_memory_files
+WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+ORDER BY path
+`
+
+type ListMemoryIndexSourcesRow struct {
+	Path      string
+	FirstLine string
+}
+
+func (q *Queries) ListMemoryIndexSources(ctx context.Context, inboxID uuid.UUID) ([]ListMemoryIndexSourcesRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryIndexSources, inboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryIndexSourcesRow
+	for rows.Next() {
+		var i ListMemoryIndexSourcesRow
+		if err := rows.Scan(&i.Path, &i.FirstLine); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMyDigestNotifications = `-- name: ListMyDigestNotifications :many
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
 FROM (

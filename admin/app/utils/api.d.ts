@@ -871,6 +871,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/delete_ai_memory_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删除一套 AI 记忆里 notes/ 或 progress/ 下的一个文件（AI 记错的可以删） */
+        post: operations["delete_ai_memory_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/delete_payroll_adjustment": {
         parameters: {
             query?: never;
@@ -984,6 +1001,23 @@ export interface paths {
         put?: never;
         /** 打开本人的 AI 历史会话 */
         post: operations["get_ai_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_ai_memory_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 读一套 AI 记忆里的一个文件 */
+        post: operations["get_ai_memory_file"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1579,6 +1613,23 @@ export interface paths {
         put?: never;
         /** 列出本人的 AI 历史会话 */
         post: operations["list_ai_conversations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_ai_memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出一套 AI 记忆的文件：路径、字节数、更新时间 */
+        post: operations["list_ai_memory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3217,6 +3268,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/set_ai_instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 写一套 AI 记忆的 instructions.md（人定的规矩）；内容为空即删除 */
+        post: operations["set_ai_instructions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/set_base_salary": {
         parameters: {
             query?: never;
@@ -3765,6 +3833,9 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AIMemoryFileList: {
+            files: components["schemas"]["MemoryFile"][];
+        };
         Actor: {
             id: string;
             /** @enum {string} */
@@ -5255,6 +5326,18 @@ export interface components {
             scoped: boolean;
             windowed: boolean;
         };
+        DeleteAIMemoryFileInput: {
+            /** @description notes/<名>.md 或 progress/<名>.md */
+            path: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
+        DeleteAIMemoryFileResult: {
+            path: string;
+        };
         DeletePayrollAdjustmentInput: {
             id: string;
         };
@@ -5403,6 +5486,15 @@ export interface components {
         };
         ExplainCommissionInput: {
             id: string;
+        };
+        GetAIMemoryFileInput: {
+            /** @description instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md */
+            path: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
         };
         GetAftersaleInput: {
             id: string;
@@ -5762,6 +5854,13 @@ export interface components {
         List: {
             drafts: components["schemas"]["Draft"][];
         };
+        ListAIMemoryInput: {
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
         ListAftersalesInput: {
             before_id?: string;
             /** Format: date */
@@ -6026,6 +6125,18 @@ export interface components {
         MemberPrice: {
             card_type_id: string;
             price: string;
+        };
+        MemoryFile: {
+            /** Format: int64 */
+            bytes: number;
+            path: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MemoryFileContent: {
+            content: string;
+            exists: boolean;
+            path: string;
         };
         MergeCustomersInput: {
             keep_id: string;
@@ -7181,6 +7292,15 @@ export interface components {
             name: string;
             /** @description 岗位名 */
             position: string;
+        };
+        SetAIInstructionsInput: {
+            /** @description 最多 16384 字节，不能含手机号；空内容表示删除这个文件 */
+            content: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
         };
         SetBaseSalaryInput: {
             amount: string;
@@ -9548,6 +9668,39 @@ export interface operations {
             };
         };
     };
+    delete_ai_memory_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAIMemoryFileInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAIMemoryFileResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     delete_payroll_adjustment: {
         parameters: {
             query?: never;
@@ -9766,6 +9919,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_ai_memory_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetAIMemoryFileInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryFileContent"];
                 };
             };
             /** @description Error */
@@ -10921,6 +11107,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_ai_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAIMemoryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIMemoryFileList"];
                 };
             };
             /** @description Error */
@@ -14089,6 +14308,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendAIMessageResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    set_ai_instructions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAIInstructionsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryFileContent"];
                 };
             };
             /** @description Error */

@@ -1,0 +1,271 @@
+package storeai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+)
+
+const (
+	// maxIndexLineRunes 是 index.md 每行里文件首行最多保留的字数。
+	maxIndexLineRunes = 60
+	// indexTailReserveBytes 给 index.md 末尾的「另有 N 个未列出」留的字节数。
+	indexTailReserveBytes = 120
+)
+
+// memoryGuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
+const memoryGuidePrompt = "记忆：你有 memory_list、memory_read、memory_write、memory_delete 四个工具管自己的记忆文件。" +
+	"instructions.md 是人写的，你只能读、照着办；index.md 由系统维护，不用写。" +
+	"业务数据（顾客喜好、发质等）只存编号，不复制进记忆；不写顾客姓名和手机号。" +
+	"进行中的事每件一个 progress/ 文件，写清做了什么、还剩什么、在等谁或等的请求编号，做完就删掉。" +
+	"告诉过谁什么，记进 reported.md，下次不重复说。员工纠正你的做法，记进 notes/。\n"
+
+// memoryTools 是后台运行和员工对话给模型的四个记忆工具，作用于本次运行所属的收件箱；顺序固定（405b）。
+var memoryTools = []ops.Tool{
+	{
+		Name: "memory_list", Description: "列出本收件箱的记忆文件：路径、字节数、更新时间。",
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		Name: "memory_read", Description: "读一个记忆文件；文件不存在时 exists 为 false。",
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"path": map[string]any{"type": "string"}},
+			"required":   []string{"path"},
+		},
+	},
+	{
+		Name: "memory_write", Description: "写入或覆盖一个记忆文件，只能写 notes/<名>.md、progress/<名>.md 和 reported.md；instructions.md 只读，index.md 由系统维护。",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":    map[string]any{"type": "string"},
+				"content": map[string]any{"type": "string"},
+			},
+			"required": []string{"path", "content"},
+		},
+	},
+	{
+		Name: "memory_delete", Description: "删除 notes/ 或 progress/ 下的一个记忆文件，例如事做完了删掉对应的 progress 文件。",
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"path": map[string]any{"type": "string"}},
+			"required":   []string{"path"},
+		},
+	},
+}
+
+// memoryTool 是一次运行里记忆工具的执行环境：每个工具各自一个短事务，作用于 inboxID 这一个收件箱。
+type memoryTool struct {
+	tx      func(context.Context, func(*dbgen.Queries) error) error
+	inboxID uuid.UUID
+	now     time.Time
+}
+
+func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessage, error) {
+	var in struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return nil, err
+	}
+	switch name {
+	case "memory_list":
+		var files []MemoryFile
+		if err := m.tx(ctx, func(q *dbgen.Queries) error {
+			var err error
+			files, err = ListMemory(ctx, q, m.inboxID)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"files": files})
+	case "memory_read":
+		file, err := m.read(ctx, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(file)
+	case "memory_write":
+		if err := checkAIWritable(in.Path); err != nil {
+			return nil, err
+		}
+		if err := m.tx(ctx, func(q *dbgen.Queries) error {
+			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content)
+		}); err != nil {
+			return nil, memoryRuleError(err)
+		}
+		return json.Marshal(map[string]any{"path": in.Path, "bytes": byteLen(in.Content)})
+	case "memory_delete":
+		if err := checkDeletablePath(in.Path); err != nil {
+			return nil, err
+		}
+		if err := m.tx(ctx, func(q *dbgen.Queries) error {
+			return deleteIndexed(ctx, q, m.now, m.inboxID, in.Path)
+		}); err != nil {
+			return nil, memoryRuleError(err)
+		}
+		return json.Marshal(map[string]any{"path": in.Path})
+	}
+	return nil, ops.Rule("工具不存在或不可用：" + name)
+}
+
+// MemoryFileContent 是一个记忆文件的内容；文件不存在时 Exists 为 false、Content 为空。
+type MemoryFileContent struct {
+	Path    string `json:"path"`
+	Exists  bool   `json:"exists"`
+	Content string `json:"content"`
+}
+
+func (m memoryTool) read(ctx context.Context, path string) (MemoryFileContent, error) {
+	var out MemoryFileContent
+	err := m.tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		out, err = readMemoryFile(ctx, q, m.inboxID, path)
+		return err
+	})
+	return out, memoryRuleError(err)
+}
+
+func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, path string) (MemoryFileContent, error) {
+	if !validMemoryPath(path) {
+		return MemoryFileContent{}, ErrInvalidMemoryPath
+	}
+	file, err := q.GetMemoryFile(ctx, dbgen.GetMemoryFileParams{InboxID: inboxID, Path: path})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MemoryFileContent{Path: path}, nil
+	}
+	if err != nil {
+		return MemoryFileContent{}, err
+	}
+	return MemoryFileContent{Path: path, Exists: true, Content: file.Content}, nil
+}
+
+// checkAIWritable 拒绝 AI 写 instructions.md 和 index.md：前者是人写的，后者由代码维护。
+func checkAIWritable(path string) error {
+	switch path {
+	case "instructions.md":
+		return ops.Rule("instructions.md 是人写的，你只能读；要记的做法或纠正写进 notes/ 下的文件")
+	case "index.md":
+		return ops.Rule("index.md 由系统自动维护，不能直接写；写 notes/ 或 progress/ 下的文件，索引会自动更新")
+	}
+	if !validMemoryPath(path) {
+		return memoryRuleError(ErrInvalidMemoryPath)
+	}
+	return nil
+}
+
+// checkDeletablePath 只放行 notes/ 和 progress/ 下的路径：AI 的删除和人的删除都只许删这两处。
+func checkDeletablePath(path string) error {
+	if !validMemoryPath(path) {
+		return memoryRuleError(ErrInvalidMemoryPath)
+	}
+	if !strings.HasPrefix(path, "notes/") && !strings.HasPrefix(path, "progress/") {
+		return ops.Rule("只能删除 notes/ 或 progress/ 下的文件；" + path + " 不能删除")
+	}
+	return nil
+}
+
+// ErrMemoryPhone：记忆内容里有手机号。
+var ErrMemoryPhone = errors.New("memory content has a phone number")
+
+// uuidText 匹配标准 UUID 文本（8-4-4-4-12 十六进制，大小写都算）。顾客编号末段 12 位可能含 11 位连续数字，
+// 查手机号前先去掉，否则按提示存顾客编号反而被拒。
+var uuidText = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// checkMemoryContent 拒绝含手机号的记忆内容（先去掉标准 UUID 文本）；字节数上限由 WriteMemory 检查。
+func checkMemoryContent(content string) error {
+	if containsMobilePhone(uuidText.ReplaceAllString(content, "")) {
+		return ErrMemoryPhone
+	}
+	return nil
+}
+
+// memoryRuleError 把记忆存储的哨兵错误换成面向模型和人的中文规则错误；其他错误原样返回。
+func memoryRuleError(err error) error {
+	switch {
+	case errors.Is(err, ErrMemoryPhone):
+		return ops.Rule("记忆里不写手机号，存顾客编号")
+	case errors.Is(err, ErrInvalidMemoryPath):
+		return ops.Rule("路径只能是 instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
+	case errors.Is(err, ErrMemoryTooLarge):
+		return ops.Rule(fmt.Sprintf("内容超过 %d 字节，请精简", MaxMemoryFileBytes))
+	case errors.Is(err, ErrMemoryLimit):
+		return ops.Rule(fmt.Sprintf("记忆文件已有 %d 个，先删掉不再需要的", MaxMemoryFiles))
+	}
+	return err
+}
+
+// writeIndexed 写一个文件并重写 index.md：必须在一个租户事务里调用。reported.md 不进索引，只写文件。
+func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string) error {
+	if err := checkMemoryContent(content); err != nil {
+		return err
+	}
+	if err := WriteMemory(ctx, q, now, inboxID, path, content); err != nil {
+		return err
+	}
+	if path == "reported.md" {
+		return nil
+	}
+	return reindexMemory(ctx, q, now, inboxID)
+}
+
+// deleteIndexed 删掉 notes/ 或 progress/ 下的一个文件并重写 index.md：先锁住收件箱行，再删，再重写。
+func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path string) error {
+	if _, err := q.LockInbox(ctx, inboxID); err != nil {
+		return err
+	}
+	if err := DeleteMemory(ctx, q, inboxID, path); err != nil {
+		return err
+	}
+	return reindexMemory(ctx, q, now, inboxID)
+}
+
+// reindexMemory 按 notes/、progress/ 下现有的文件重写 index.md：每个文件一行「路径 — 首行」，按路径排序；
+// 一个文件都没有时删掉 index.md。调用方已锁住收件箱行。
+func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID) error {
+	rows, err := q.ListMemoryIndexSources(ctx, inboxID)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return DeleteMemory(ctx, q, inboxID, "index.md")
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+	var index strings.Builder
+	for i, row := range rows {
+		line := row.Path + " — " + indexTitle(row.FirstLine) + "\n"
+		if index.Len()+byteLen(line) > MaxMemoryFileBytes-indexTailReserveBytes {
+			fmt.Fprintf(&index, "（另有 %d 个文件未列出，用 memory_list 查看）\n", len(rows)-i)
+			break
+		}
+		index.WriteString(line)
+	}
+	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String())
+}
+
+// indexTitle 是文件首行在索引里的样子：去掉 Markdown 标题符号和首尾空白，截到 60 字。
+func indexTitle(firstLine string) string {
+	title := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(firstLine), "# "))
+	if title == "" {
+		return "（空）"
+	}
+	return truncateRunes(title, maxIndexLineRunes)
+}
+
+// formatMemory 是放进系统提示的三个常驻文件；后台运行和员工对话共用这一种格式。
+func formatMemory(m AlwaysMemory) string {
+	return fmt.Sprintf("instructions.md:\n%s\n\nindex.md:\n%s\n\nreported.md:\n%s", m.Instructions, m.Index, m.Reported)
+}

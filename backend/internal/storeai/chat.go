@@ -273,6 +273,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		draftID  *uuid.UUID
 		notes    []string
 		history  []ai.Message
+		memory   AlwaysMemory
 		skip     bool
 		latestAt time.Time
 		hasChat  bool
@@ -295,6 +296,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return nil
 		}
 		caller = c
+		if memory, err = LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
+			return err
+		}
 		for _, event := range in.Events {
 			if event.CreatedAt.Time.After(latestAt) {
 				latestAt = event.CreatedAt.Time
@@ -368,7 +372,10 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))
+		}).WithCallRecorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())).WithExtension(ai.Extension{
+		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory),
+		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
+	})
 	answer, err := chat.Ask(ctx, caller, draftID, history)
 	if err != nil {
 		return RunResult{}, noRetry(err)
