@@ -238,12 +238,15 @@ func TestPayrollPrecheckFactsCouponsAndAftersales(t *testing.T) {
 	insertCouponRedemption(t, s.Shop, at("2026-10-20", 15, 0))
 	// 十一月最后一天的 23:30 属于十一月营业日。
 	inMonthLate := insertCouponRedemption(t, s.Shop, at("2026-11-30", 23, 30))
+	// 查询窗口前后放宽了几天，相邻月的这两张必须靠营业日筛掉。
+	insertCouponRedemption(t, s.Shop, at("2026-10-31", 15, 0))
+	insertCouponRedemption(t, s.Shop, at("2026-12-01", 15, 0))
 	facts := s.facts("2026-11")
 	coupons := facts["unlinked_coupons"].(map[string]any)
 	if coupons["count"] != float64(2) || len(coupons["ids"].([]any)) != 2 || coupons["ids"].([]any)[0] != inMonth.String() || coupons["ids"].([]any)[1] != inMonthLate.String() {
 		t.Fatalf("coupons = %v", coupons)
 	}
-	if got := s.facts("2026-10")["unlinked_coupons"].(map[string]any)["count"]; got != float64(1) {
+	if got := s.facts("2026-10")["unlinked_coupons"].(map[string]any)["count"]; got != float64(2) {
 		t.Fatalf("october coupons = %v", got)
 	}
 	if got := facts["pending_aftersales"].(map[string]any)["count"]; got != float64(0) {
