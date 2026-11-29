@@ -83,6 +83,7 @@ onMounted(retrySettings)
 
       <aside class="flex min-w-0 flex-col gap-8 empty:hidden">
         <HomeReminders />
+        <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
         <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="serving" />
         <HomeDrafts v-if="can('report.view')" title="待你确认" :drafts="pendingDrafts" />
         <HomeDrafts v-else title="我起草的" :drafts="myDrafts" waiting-for="等店长确认" />
