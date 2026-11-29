@@ -12,9 +12,87 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addAIConversationEvent = `-- name: AddAIConversationEvent :one
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, draft_ids, created_at)
+VALUES ($1, $2, $3, 'event', $4, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
+`
+
+type AddAIConversationEventParams struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	Content        string
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) AddAIConversationEvent(ctx context.Context, arg AddAIConversationEventParams) (AiConversationMessage, error) {
+	row := q.db.QueryRow(ctx, addAIConversationEvent,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.Content,
+		arg.CreatedAt,
+	)
+	var i AiConversationMessage
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.ConversationID,
+		&i.Ordinal,
+		&i.Role,
+		&i.Content,
+		&i.Sent,
+		&i.Editing,
+		&i.DraftIds,
+		&i.CreatedAt,
+		&i.Failed,
+	)
+	return i, err
+}
+
+const addAIConversationFailure = `-- name: AddAIConversationFailure :one
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, failed, draft_ids, created_at)
+VALUES ($1, $2, $3, 'assistant', $4, true, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
+`
+
+type AddAIConversationFailureParams struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	Content        string
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) AddAIConversationFailure(ctx context.Context, arg AddAIConversationFailureParams) (AiConversationMessage, error) {
+	row := q.db.QueryRow(ctx, addAIConversationFailure,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.Content,
+		arg.CreatedAt,
+	)
+	var i AiConversationMessage
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.ConversationID,
+		&i.Ordinal,
+		&i.Role,
+		&i.Content,
+		&i.Sent,
+		&i.Editing,
+		&i.DraftIds,
+		&i.CreatedAt,
+		&i.Failed,
+	)
+	return i, err
+}
+
 const addAIConversationMessage = `-- name: AddAIConversationMessage :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
 `
 
 type AddAIConversationMessageParams struct {
@@ -54,8 +132,60 @@ func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConvers
 		&i.Editing,
 		&i.DraftIds,
 		&i.CreatedAt,
+		&i.Failed,
 	)
 	return i, err
+}
+
+const conversationForDraft = `-- name: ConversationForDraft :one
+SELECT c.tenant_id, c.store_id, c.id, c.staff_id, c.title, c.archived_at, c.created_at, c.updated_at FROM ai_conversation_messages m
+JOIN ai_conversations c ON c.tenant_id = m.tenant_id AND c.id = m.conversation_id
+WHERE m.store_id = $1 AND m.draft_ids @> ARRAY[$2::uuid]
+ORDER BY m.ordinal DESC
+LIMIT 1
+`
+
+type ConversationForDraftParams struct {
+	StoreID uuid.UUID
+	DraftID uuid.UUID
+}
+
+// 起草这张草稿的对话：assistant 消息的 draft_ids 含它；一张草稿在几个对话里出现时取最近写入的那条。
+func (q *Queries) ConversationForDraft(ctx context.Context, arg ConversationForDraftParams) (AiConversation, error) {
+	row := q.db.QueryRow(ctx, conversationForDraft, arg.StoreID, arg.DraftID)
+	var i AiConversation
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.StaffID,
+		&i.Title,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const conversationHasOpenEvents = `-- name: ConversationHasOpenEvents :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_inbox_events
+  WHERE store_id = $1 AND subject_kind = 'ai_conversation' AND subject_id = $2
+    AND kind IN ('chat_message', 'draft_resolved') AND status IN ('pending', 'running')
+) AS open
+`
+
+type ConversationHasOpenEventsParams struct {
+	StoreID        uuid.UUID
+	ConversationID *uuid.UUID
+}
+
+// 这个对话是否还有没处理完的收件箱事件（员工发话、草稿结果）。
+func (q *Queries) ConversationHasOpenEvents(ctx context.Context, arg ConversationHasOpenEventsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, conversationHasOpenEvents, arg.StoreID, arg.ConversationID)
+	var open bool
+	err := row.Scan(&open)
+	return open, err
 }
 
 const countAIConversationMessages = `-- name: CountAIConversationMessages :one
@@ -169,8 +299,34 @@ func (q *Queries) GetAIConversation(ctx context.Context, arg GetAIConversationPa
 	return i, err
 }
 
+const getAIConversationByID = `-- name: GetAIConversationByID :one
+SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at FROM ai_conversations WHERE store_id = $1 AND id = $2
+`
+
+type GetAIConversationByIDParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+// 按编号读会话，不限本人：收件箱 worker 在会话主人的收件箱里工作，只用它确认会话还在。
+func (q *Queries) GetAIConversationByID(ctx context.Context, arg GetAIConversationByIDParams) (AiConversation, error) {
+	row := q.db.QueryRow(ctx, getAIConversationByID, arg.StoreID, arg.ID)
+	var i AiConversation
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.StaffID,
+		&i.Title,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getAIConversationMessage = `-- name: GetAIConversationMessage :one
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
 `
 
 type GetAIConversationMessageParams struct {
@@ -194,12 +350,32 @@ func (q *Queries) GetAIConversationMessage(ctx context.Context, arg GetAIConvers
 		&i.Editing,
 		&i.DraftIds,
 		&i.CreatedAt,
+		&i.Failed,
 	)
 	return i, err
 }
 
+const latestAIConversationOrdinalAt = `-- name: LatestAIConversationOrdinalAt :one
+SELECT COALESCE(max(ordinal), 0)::bigint FROM ai_conversation_messages
+WHERE store_id = $1 AND conversation_id = $2 AND created_at <= $3
+`
+
+type LatestAIConversationOrdinalAtParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
+// 不晚于某个时刻写入的最大序号：只有草稿结果的运行用它定历史的截止，之后才发的话留给它们自己的运行。
+func (q *Queries) LatestAIConversationOrdinalAt(ctx context.Context, arg LatestAIConversationOrdinalAtParams) (int64, error) {
+	row := q.db.QueryRow(ctx, latestAIConversationOrdinalAt, arg.StoreID, arg.ConversationID, arg.CreatedAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listAIConversationMessages = `-- name: ListAIConversationMessages :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2
 ORDER BY ordinal
 `
@@ -230,6 +406,52 @@ func (q *Queries) ListAIConversationMessages(ctx context.Context, arg ListAIConv
 			&i.Editing,
 			&i.DraftIds,
 			&i.CreatedAt,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAIConversationMessagesByIDs = `-- name: ListAIConversationMessagesByIDs :many
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
+WHERE store_id = $1 AND conversation_id = $2 AND id = ANY($3::uuid[])
+ORDER BY ordinal
+`
+
+type ListAIConversationMessagesByIDsParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+func (q *Queries) ListAIConversationMessagesByIDs(ctx context.Context, arg ListAIConversationMessagesByIDsParams) ([]AiConversationMessage, error) {
+	rows, err := q.db.Query(ctx, listAIConversationMessagesByIDs, arg.StoreID, arg.ConversationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiConversationMessage
+	for rows.Next() {
+		var i AiConversationMessage
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.ConversationID,
+			&i.Ordinal,
+			&i.Role,
+			&i.Content,
+			&i.Sent,
+			&i.Editing,
+			&i.DraftIds,
+			&i.CreatedAt,
+			&i.Failed,
 		); err != nil {
 			return nil, err
 		}
@@ -297,8 +519,8 @@ func (q *Queries) ListAIConversations(ctx context.Context, arg ListAIConversatio
 }
 
 const listRecentAIConversationMessages = `-- name: ListRecentAIConversationMessages :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at FROM (
-  SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM (
+  SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
   WHERE store_id = $1 AND conversation_id = $2
   ORDER BY ordinal DESC
   LIMIT $3
@@ -333,6 +555,64 @@ func (q *Queries) ListRecentAIConversationMessages(ctx context.Context, arg List
 			&i.Editing,
 			&i.DraftIds,
 			&i.CreatedAt,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentAIConversationMessagesUpTo = `-- name: ListRecentAIConversationMessagesUpTo :many
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM (
+  SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
+  WHERE store_id = $1 AND conversation_id = $2 AND NOT (role = 'user' AND ordinal > $3)
+  ORDER BY created_at DESC, ordinal DESC
+  LIMIT $4
+) recent
+ORDER BY created_at, ordinal
+`
+
+type ListRecentAIConversationMessagesUpToParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	Ordinal        *int64
+	Limit          int32
+}
+
+// 历史只排除序号晚于截止的 user 消息（它们有自己的事件，下一次运行回答）；回答和草稿说明不按序号截止，
+// 运行中追发的话先于上一轮回答入库，按写入时刻排序才能让回答排在它回应的话后面。
+func (q *Queries) ListRecentAIConversationMessagesUpTo(ctx context.Context, arg ListRecentAIConversationMessagesUpToParams) ([]AiConversationMessage, error) {
+	rows, err := q.db.Query(ctx, listRecentAIConversationMessagesUpTo,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.Ordinal,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiConversationMessage
+	for rows.Next() {
+		var i AiConversationMessage
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.ConversationID,
+			&i.Ordinal,
+			&i.Role,
+			&i.Content,
+			&i.Sent,
+			&i.Editing,
+			&i.DraftIds,
+			&i.CreatedAt,
+			&i.Failed,
 		); err != nil {
 			return nil, err
 		}

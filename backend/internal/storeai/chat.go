@@ -1,0 +1,459 @@
+package storeai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/auth"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
+)
+
+// 员工对话进收件箱用到的事件种类和对象类别。
+const (
+	// EventChatMessage 是员工在 AI 对话里发的一句话，事件里只有消息编号，正文在对话表里。
+	EventChatMessage = "chat_message"
+	// EventDraftResolved 是员工对话里起草的草稿被确认或拒绝。
+	EventDraftResolved = "draft_resolved"
+	// SubjectAIConversation 是员工 AI 对话的对象类别，对象编号是会话编号。
+	SubjectAIConversation = "ai_conversation"
+
+	maxResolvedReasonRunes = 100
+	maxNoteSummaryRunes    = 60
+)
+
+// 对话失败时存给员工看的说明，说法和同步接口 POST /api/ai/chat 的错误一致。
+const (
+	failureTextNotConfigured = "AI 未启用"
+	failureTextToolLimit     = "AI 调用工具次数超过上限，请换个问法"
+	failureTextTimeout       = "AI 对话超时，请稍后再试"
+	failureTextUnavailable   = "AI 暂时不可用，请稍后再试"
+)
+
+// SendAIMessageInput 是员工发给 AI 的一句话，字段和校验同 POST /api/ai/chat。
+type SendAIMessageInput struct {
+	ConversationID *uuid.UUID `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
+	Content        string     `json:"content" doc:"用户说的这句话，最多 4000 字"`
+	Sent           string     `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
+	Editing        string     `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
+	DraftID        *uuid.UUID `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+}
+
+// SendAIMessageResult 是已存下的消息；AI 的回答稍后由 get_ai_conversation 取。
+type SendAIMessageResult struct {
+	ConversationID uuid.UUID `json:"conversation_id"`
+	Title          string    `json:"title"`
+	MessageID      uuid.UUID `json:"message_id"`
+}
+
+// RegisterChat 声明员工对话的异步发话操作，并接入草稿确认、拒绝后送回对话的通知。
+// aiConfigured 报告当前有没有可用的 AI 模型；没有时发话直接被拒绝，什么都不写。
+func RegisterChat(r *ops.Registry, aiConfigured func() bool) {
+	ops.Register(r, ops.Operation[SendAIMessageInput, SendAIMessageResult]{
+		Name: "send_ai_message", Summary: "向 AI 发一句话：存下消息并交给本人的 AI 收件箱，回答稍后在对话里出现",
+		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *SendAIMessageInput) (*SendAIMessageResult, error) {
+			return sendAIMessage(ctx, env, in, aiConfigured)
+		},
+	})
+	r.SetDraftResolved(func(ctx context.Context, env ops.Env, id uuid.UUID, outcome, reason string) error {
+		if err := DraftResolved(ctx, env.Q, env.Now, env.Caller.StoreID, id, outcome, reason); err != nil {
+			return err
+		}
+		// 事件在提交后才对 worker 可见，所以叫醒放在提交之后。
+		env.AfterCommit(Wake)
+		return nil
+	})
+}
+
+func sendAIMessage(ctx context.Context, env ops.Env, in *SendAIMessageInput, aiConfigured func() bool) (*SendAIMessageResult, error) {
+	if err := aiconversations.ValidateContent(in.Content, in.Sent); err != nil {
+		return nil, &ops.ToolError{Messages: []string{err.Error()}}
+	}
+	if aiConfigured == nil || !aiConfigured() {
+		return nil, huma.NewError(http.StatusServiceUnavailable, failureTextNotConfigured)
+	}
+	caller := env.Caller
+	content := strings.TrimSpace(in.Content)
+	sent := aiconversations.TrimmedOrNil(in.Sent)
+	editing := aiconversations.TrimmedOrNil(in.Editing)
+	conversation, err := aiconversations.OpenConversation(ctx, env.Q, caller, env.Now, in.ConversationID, content)
+	if err != nil {
+		return nil, err
+	}
+	message, err := aiconversations.AddUserMessage(ctx, env.Q, caller, conversation.ID, env.Now, content, sent, editing)
+	if err != nil {
+		return nil, err
+	}
+	inbox, err := EnsureInbox(ctx, env.Q, caller.StoreID, &caller.StaffID)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{"message_id": message.ID}
+	if in.DraftID != nil {
+		payload["draft_id"] = *in.DraftID
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := Emit(ctx, env.Q, env.Now, EmitInput{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, InboxID: inbox.ID, Kind: EventChatMessage,
+		SourceKey: message.ID.String(), Subject: Subject{Kind: SubjectAIConversation, ID: conversation.ID}, Payload: raw,
+	}); err != nil {
+		return nil, err
+	}
+	// 事件在提交后才对 worker 可见，所以叫醒放在提交之后；员工发话不必等下一次轮询。
+	env.AfterCommit(Wake)
+	return &SendAIMessageResult{ConversationID: conversation.ID, Title: conversation.Title, MessageID: message.ID}, nil
+}
+
+// DraftResolved 在草稿被确认或拒绝的同一个事务里，把结果送回起草这张草稿的员工对话：
+// 往对话主人的员工收件箱写一条 draft_resolved 事件，确认人是谁都一样；草稿不是对话里起的就什么都不写。
+// source_key 按草稿和结果去重，同一结果送两次只有一条。
+func DraftResolved(ctx context.Context, q *dbgen.Queries, now time.Time, storeID, draftID uuid.UUID, outcome, reason string) error {
+	conversation, err := q.ConversationForDraft(ctx, dbgen.ConversationForDraftParams{StoreID: storeID, DraftID: draftID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	inbox, err := EnsureInbox(ctx, q, storeID, &conversation.StaffID)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"draft_id": draftID, "outcome": outcome, "reason": truncateRunes(strings.TrimSpace(reason), maxResolvedReasonRunes),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = Emit(ctx, q, now, EmitInput{
+		TenantID: conversation.TenantID, StoreID: storeID, InboxID: inbox.ID, Kind: EventDraftResolved,
+		SourceKey: fmt.Sprintf("draft:%s:%s", draftID, outcome),
+		Subject:   Subject{Kind: SubjectAIConversation, ID: conversation.ID}, Payload: payload,
+	})
+	return err
+}
+
+// isConversationEvent 报告事件是不是员工对话的事件：它们失败时只在对话里告诉员工，不通知老板。
+func isConversationEvent(event dbgen.AiInboxEvent) bool {
+	return event.Kind == EventChatMessage || event.Kind == EventDraftResolved
+}
+
+// conversationGroup 报告一组事件是不是同一个员工对话的事件。
+func conversationGroup(subject Subject) bool { return subject.Kind == SubjectAIConversation }
+
+// noRetryError 标记不用重试的失败：同样的输入再跑结果不会变，直接让员工看到失败说明。
+type noRetryError struct{ err error }
+
+func (e *noRetryError) Error() string { return e.err.Error() }
+func (e *noRetryError) Unwrap() error { return e.err }
+
+func noRetry(err error) error {
+	if errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrToolLimit) {
+		return &noRetryError{err: err}
+	}
+	if status := ops.StatusOf(err); status >= 400 && status < 500 {
+		return &noRetryError{err: err}
+	}
+	return err
+}
+
+// noRetryForConversation 让员工对话组的任何失败都不重试：前几轮已提交的草稿不会回滚，重跑会重复起草；
+// 员工看得到失败说明，可以重发。门店和员工后台运行的重试口径不变。
+func noRetryForConversation(subject Subject, err error) error {
+	var fatal *noRetryError
+	if !conversationGroup(subject) || errors.As(err, &fatal) {
+		return err
+	}
+	return &noRetryError{err: err}
+}
+
+// conversationFailureText 是存进对话的失败说明：员工看得懂的中文，不带内部错误原文。
+func conversationFailureText(runErr error) string {
+	switch {
+	case errors.Is(runErr, ai.ErrNotConfigured):
+		return failureTextNotConfigured
+	case errors.Is(runErr, ai.ErrToolLimit), errors.Is(runErr, ErrRunLimit):
+		return failureTextToolLimit
+	case errors.Is(runErr, ai.ErrTimeout), errors.Is(runErr, context.DeadlineExceeded):
+		return failureTextTimeout
+	}
+	if runErr != nil {
+		if status := ops.StatusOf(runErr); status >= 400 && status < 500 {
+			return runErr.Error()
+		}
+	}
+	return failureTextUnavailable
+}
+
+func addConversationNote(ctx context.Context, q *dbgen.Queries, tenantID, storeID, conversationID uuid.UUID, note string, now time.Time) error {
+	_, err := q.AddAIConversationEvent(ctx, dbgen.AddAIConversationEventParams{
+		TenantID: tenantID, StoreID: storeID, ConversationID: conversationID, Content: note, CreatedAt: timestamp(now),
+	})
+	return err
+}
+
+// recordFailures 处理刚置为 failed 的事件：员工对话的事件往对话里存一条失败说明（每个对话一条），
+// 同批的草稿结果说明先存（会话未归档时），不通知老板；其余事件照 405b 通知老板。必须和置 failed 的更新在同一个事务里调用。
+func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed []dbgen.AiInboxEvent, reason string, runErr error) error {
+	var others []dbgen.AiInboxEvent
+	seen := map[uuid.UUID]bool{}
+	for _, event := range failed {
+		if !isConversationEvent(event) {
+			others = append(others, event)
+			continue
+		}
+		if event.SubjectID == nil || seen[*event.SubjectID] {
+			continue
+		}
+		seen[*event.SubjectID] = true
+		conversation, err := q.GetAIConversationByID(ctx, dbgen.GetAIConversationByIDParams{StoreID: event.StoreID, ID: *event.SubjectID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !conversation.ArchivedAt.Valid {
+			for _, other := range failed {
+				if other.Kind != EventDraftResolved || other.SubjectID == nil || *other.SubjectID != conversation.ID {
+					continue
+				}
+				note, err := resolvedNote(ctx, q, other.StoreID, other)
+				if err != nil {
+					return err
+				}
+				if err := addConversationNote(ctx, q, conversation.TenantID, conversation.StoreID, conversation.ID, note, now); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := q.AddAIConversationFailure(ctx, dbgen.AddAIConversationFailureParams{
+			TenantID: conversation.TenantID, StoreID: conversation.StoreID, ConversationID: conversation.ID,
+			Content: conversationFailureText(runErr), CreatedAt: timestamp(now),
+		}); err != nil {
+			return err
+		}
+	}
+	return notifyFailed(ctx, q, now, others, reason)
+}
+
+// runConversation 处理员工对话的一批事件（同一会话的 chat_message 和 draft_resolved）：
+// 用员工本人的权限，历史从对话表读，调 ai.Chat.Ask，回答在保存结果的事务里存回对话。
+// 运行期间员工撤回了这批话里的任何一条、或会话已被删除，回答丢弃不存；会话已归档、员工已停用就不跑。
+func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, error) {
+	if in.Inbox.StaffID == nil {
+		return RunResult{}, errors.New("store ai: conversation events need a staff inbox")
+	}
+	model := r.conversationModel()
+	if model == nil {
+		return RunResult{}, noRetry(ai.ErrNotConfigured)
+	}
+	conversationID := *in.Events[0].SubjectID
+	var (
+		caller   ops.Caller
+		messages []uuid.UUID
+		draftID  *uuid.UUID
+		notes    []string
+		history  []ai.Message
+		skip     bool
+		latestAt time.Time
+		hasChat  bool
+	)
+	err := in.Tx(ctx, func(q *dbgen.Queries) error {
+		conversation, err := q.GetAIConversationByID(ctx, dbgen.GetAIConversationByIDParams{StoreID: in.StoreID, ID: conversationID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (conversation.ArchivedAt.Valid || conversation.StaffID != *in.Inbox.StaffID)) {
+			skip = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		c, ok, err := auth.LoadCaller(ctx, q, *in.Inbox.StaffID)
+		if err != nil {
+			return err
+		}
+		if !ok || c.StoreID != in.StoreID {
+			skip = true
+			return nil
+		}
+		caller = c
+		for _, event := range in.Events {
+			if event.CreatedAt.Time.After(latestAt) {
+				latestAt = event.CreatedAt.Time
+			}
+			switch event.Kind {
+			case EventChatMessage:
+				var payload conversationPayload
+				if err := json.Unmarshal(event.Payload, &payload); err != nil {
+					return err
+				}
+				hasChat = true
+				messages = append(messages, payload.MessageID)
+				if payload.DraftID != nil {
+					draftID = payload.DraftID
+				}
+			case EventDraftResolved:
+				note, err := resolvedNote(ctx, q, in.StoreID, event)
+				if err != nil {
+					return err
+				}
+				notes = append(notes, note)
+			}
+		}
+		upTo := int64(0)
+		if hasChat {
+			rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
+				StoreID: in.StoreID, ConversationID: conversationID, Ids: messages,
+			})
+			if err != nil {
+				return err
+			}
+			if len(rows) == 0 && len(notes) == 0 {
+				skip = true
+				return nil
+			}
+			for _, row := range rows {
+				if row.Ordinal != nil && *row.Ordinal > upTo {
+					upTo = *row.Ordinal
+				}
+			}
+		}
+		if upTo == 0 {
+			upTo, err = q.LatestAIConversationOrdinalAt(ctx, dbgen.LatestAIConversationOrdinalAtParams{
+				StoreID: in.StoreID, ConversationID: conversationID, CreatedAt: timestamp(latestAt),
+			})
+			if err != nil {
+				return err
+			}
+		}
+		history, err = aiconversations.LoadHistory(ctx, q, in.StoreID, conversationID, upTo)
+		return err
+	})
+	if err != nil {
+		return RunResult{}, err
+	}
+	if skip {
+		return RunResult{}, nil
+	}
+	for _, note := range notes {
+		history = append(history, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
+	}
+	if len(history) == 0 {
+		return RunResult{}, nil
+	}
+	chat := ai.NewChat(r.Registry, func() ai.Model { return model }, func() time.Time { return in.Now },
+		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
+			var day time.Time
+			err := in.Tx(ctx, func(q *dbgen.Queries) error {
+				var err error
+				day, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
+				return err
+			})
+			return day, err
+		}).WithCallRecorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))
+	answer, err := chat.Ask(ctx, caller, draftID, history)
+	if err != nil {
+		return RunResult{}, noRetry(err)
+	}
+	staffID := *in.Inbox.StaffID
+	return RunResult{Commit: func(ctx context.Context, q *dbgen.Queries) error {
+		// 和撤回、删除互斥：先锁会话，再确认这批话还在。
+		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: staffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		// 草稿结果说明先存：员工撤回自己的话只丢回答，不能让模型以后不知道这张草稿已经处理。
+		for _, note := range notes {
+			if err := addConversationNote(ctx, q, in.TenantID, in.StoreID, conversationID, note, in.Now); err != nil {
+				return err
+			}
+		}
+		if len(messages) > 0 {
+			rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
+				StoreID: in.StoreID, ConversationID: conversationID, Ids: messages,
+			})
+			if err != nil {
+				return err
+			}
+			if len(rows) < len(messages) {
+				return nil
+			}
+		}
+		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 {
+			return nil
+		}
+		_, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
+		return err
+	}}, nil
+}
+
+func (r *Runner) conversationModel() ai.Model {
+	if r.Model == nil {
+		return nil
+	}
+	return r.Model()
+}
+
+func (r *Runner) logger() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.Default()
+}
+
+// conversationPayload 是员工对话事件载荷里用到的字段。
+type conversationPayload struct {
+	MessageID uuid.UUID  `json:"message_id"`
+	DraftID   *uuid.UUID `json:"draft_id"`
+	Outcome   string     `json:"outcome"`
+	Reason    string     `json:"reason"`
+}
+
+// resolvedNote 是一条 draft_resolved 事件对应的草稿处理结果说明。
+func resolvedNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, event dbgen.AiInboxEvent) (string, error) {
+	var payload conversationPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return "", err
+	}
+	return draftNote(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)
+}
+
+// draftNote 是放进对话历史的一句草稿处理结果说明；草稿读不到时只说「草稿」。
+func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID *uuid.UUID, outcome, reason string) (string, error) {
+	summary := "草稿"
+	if draftID != nil {
+		draft, err := q.GetDraft(ctx, dbgen.GetDraftParams{StoreID: storeID, ID: *draftID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		if err == nil && strings.TrimSpace(draft.Summary) != "" {
+			summary = "草稿「" + truncateRunes(strings.TrimSpace(draft.Summary), maxNoteSummaryRunes) + "」"
+		}
+	}
+	if outcome == "confirmed" {
+		return summary + "已确认", nil
+	}
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return summary + "被拒绝，原因：" + reason, nil
+	}
+	return summary + "被拒绝", nil
+}

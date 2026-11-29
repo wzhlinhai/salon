@@ -49,6 +49,7 @@ type Registry struct {
 	ops           map[string]*entry
 	draftCreator  func(context.Context, Env, string, json.RawMessage, string, string) (any, error)
 	draftEditor   func(context.Context, Env, uuid.UUID) error
+	draftResolved func(context.Context, Env, uuid.UUID, string, string) error
 	draftPreviews map[string]func(context.Context, Env, json.RawMessage) (any, error)
 }
 
@@ -245,9 +246,11 @@ func (r *Registry) invoke(ctx context.Context, caller Caller, e *entry, run func
 	if e.kind == Read && !e.locking {
 		inTenant = db.InTenantReadOnly
 	}
+	var after []func()
 	err := inTenant(ctx, r.pool, caller.TenantID, func(q *dbgen.Queries) error {
 		var err error
-		out, err = run(ctx, Env{Now: now, Caller: caller, Grant: caller.Grant(e.permission), Q: q})
+		after = after[:0]
+		out, err = run(ctx, Env{Now: now, Caller: caller, Grant: caller.Grant(e.permission), Q: q, afterCommit: &after})
 		var rule *RuleError
 		if errors.As(err, &rule) && rule.commit {
 			committedRule = err
@@ -257,6 +260,9 @@ func (r *Registry) invoke(ctx context.Context, caller Caller, e *entry, run func
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, f := range after {
+		f()
 	}
 	return out, committedRule
 }

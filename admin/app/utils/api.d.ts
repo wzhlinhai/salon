@@ -3200,6 +3200,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/send_ai_message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向 AI 发一句话：存下消息并交给本人的 AI 收件箱，回答稍后在对话里出现 */
+        post: operations["send_ai_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/set_base_salary": {
         parameters: {
             query?: never;
@@ -4732,6 +4749,7 @@ export interface components {
             archived: boolean;
             id: string;
             messages: components["schemas"]["ConversationMessage"][];
+            pending: boolean;
             title: string;
         };
         ConversationIDInput: {
@@ -4746,9 +4764,14 @@ export interface components {
             created_at: string;
             drafts: components["schemas"]["DraftView"][];
             editing: string | null;
+            /** @description 这条 assistant 消息是失败说明：AI 没能回答，前端据此停止等待 */
+            failed: boolean;
             id: string;
-            /** @enum {string} */
-            role: "user" | "assistant";
+            /**
+             * @description event 是系统转来的草稿处理结果，前端显示成一行灰字
+             * @enum {string}
+             */
+            role: "user" | "assistant" | "event";
         };
         ConversationSummary: {
             archived: boolean;
@@ -7095,6 +7118,26 @@ export interface components {
             id: string;
             level_name: string | null;
             name: string;
+        };
+        SendAIMessageInput: {
+            /** @description 用户说的这句话，最多 4000 字 */
+            content: string;
+            /**
+             * Format: uuid
+             * @description 要接着聊的本人历史会话；不填时新建对话
+             */
+            conversation_id?: string;
+            /** @description 人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的 */
+            draft_id?: string;
+            /** @description 正在修改的草稿摘要，用于显示「正在改：…」 */
+            editing?: string;
+            /** @description 实际发给模型的话，修改草稿时带草稿编号；最多 4000 字 */
+            sent?: string;
+        };
+        SendAIMessageResult: {
+            conversation_id: string;
+            message_id: string;
+            title: string;
         };
         ServiceHistory: {
             items: components["schemas"]["ServiceHistoryItem"][];
@@ -14013,6 +14056,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    send_ai_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendAIMessageInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendAIMessageResult"];
                 };
             };
             /** @description Error */

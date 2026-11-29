@@ -55,6 +55,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
   - HTTP：`POST /api/ops/<操作名>`，请求体就是参数类型。OpenAPI 文档在 `/openapi.json`，`x-permission` 和 `x-ai` 标明所需权限和 AI 调用方式。
   - AI：`Registry.Tools(caller)` 给出该员工能用的工具，参数 schema 取自同一份 OpenAPI 请求体；`Registry.CallTool` 用同一份 schema 校验参数。
 - `Env.Now` 是本次调用的时刻，由 Registry 的时钟在每次调用时读取一次，整个操作只用这一个时刻。
+- `Env.AfterCommit(f)` 登记一个在本次操作事务提交成功后调用的回调（按登记顺序，回滚不调用），用于数据可见后才有意义的动作，例如叫醒后台 worker；只有普通操作的事务带它，分阶段操作登记会被忽略。
 - 权限检查只在 `ops` 里做：HTTP 和 AI 调用都经过同一条路径，先检查权限，再在调用者租户的事务里执行。操作处理函数里不再检查权限。需要多项权限的操作在 `Operation.AlsoRequires` 里声明附加权限，主权限和每一项附加权限都必须同时满足；HTTP、AI 工具列表、工具调用、起草校验、确认和草稿可见性都按这一份声明检查。参数带着执行本身不要求查看的顾客资料的可起草操作，用 DraftViewRequires 声明非发起人看草稿还需要的权限（如新建预约要求 customer.view），只影响草稿可见性。
 - 写操作只能声明为 `AIDraft`（AI 调用只产生草稿）或 `AINone`（不向 AI 开放），声明为 AI 可直接执行时启动即失败。AI 调用 `AIDraft` 时校验参数与本人权限，只创建待确认草稿，不执行业务写入。
 - `Read` 操作不写任何表：`ops.invoke` 对 `Read` 操作使用可重复读的只读事务，写入会被 PostgreSQL 拒绝，多次查询看到同一快照。报价查询 `quote_item_price` 为保持价格一致会取 `FOR SHARE` 行锁，只读事务不允许加锁，因此用 `Locking` 标记单独放行；它仍不写表。分阶段的 `verify_coupon`（`Read` + `AINone`）按团购协议验券并追加审计，不向 AI 开放。`Read` + `AIDirect` 的操作都是纯读，可以出现在 AI 对话工具集中。
@@ -575,7 +576,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 ### AI 历史会话
 
-`list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页），消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
+`list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
 
 `rewind_ai_conversation` 的输入是 `{id, message_id}`，从本人的一句 user 消息撤回：删除该会话里 `ordinal` 不小于这条消息的全部消息（含 AI 的回话），返回 `{conversation_id, emptied}`。从 assistant 消息撤回返回 409「只能从自己说的话撤回」；消息不属于这个会话、会话不属于本人或不存在都返回 404。撤回不动草稿，被删回话里起草的草稿照旧留在「待确认」；一条消息都不剩时连同会话删除并返回 `emptied=true`，否则标题、`updated_at` 和归档状态都不改并返回 `emptied=false`。撤回和归档一样是本人的界面整理，不改业务数据，不写操作日志。
 
@@ -611,7 +612,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 表：
 
 - `ai_inboxes` 收件箱。门店收件箱 `staff_id` 为空，员工收件箱 `staff_id` 有值；部分唯一索引各保证一个。`lease_token`/`lease_until` 是单 worker 租约。
-- `ai_inbox_events` 持久事件。`(inbox_id, source_key)` 唯一，重复写入不报错也不新增；`subject_kind`/`subject_id` 同时为空或同时有值；`payload` 是 JSON 对象。事件种类有 `follow_up_due`、`periodic_due`、`request`、`request_answered`、`late_answer`、`coupon_redeemed`、`coupon_linked`、`coupon_unlinked`、`coupon_revoked`。
+- `ai_inbox_events` 持久事件。`(inbox_id, source_key)` 唯一，重复写入不报错也不新增；`subject_kind`/`subject_id` 同时为空或同时有值；`payload` 是 JSON 对象。事件种类有 `follow_up_due`、`periodic_due`、`request`、`request_answered`、`late_answer`、`coupon_redeemed`、`coupon_linked`、`coupon_unlinked`、`coupon_revoked`、`chat_message`（员工对话）、`draft_resolved`（对话里起草的草稿被确认或拒绝）。
 - `ai_sessions` 会话。按收件箱和对象接回未关闭的会话；没有对象的事件总是新开会话。`messages` 是 JSON 数组，`status` 为 `active`/`waiting`/`closed`。
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
 - `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。
@@ -686,7 +687,19 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `main.go` 只有在 `AI_AGENT=on` 且配置了 AI 模型时才 `go storeai.RunLoop(...)`，默认关闭；启动时打一行日志说明开关状态。系统提示里写明本步流程：`coupon_redeemed` 定跟进；跟进到点用 `get_redemption` 或 `list_redemptions`（营业日范围、`unlinked_only=true`）查券，返回里有 `redeemed_by` 核销人员工编号，未关联就交办给 `redeemed_by`，`due_at` 用撤销时限（抖音为 `redeemed_at` + 1 小时）；交办跟进到点 `hand_over`；`coupon_linked`/`coupon_revoked` 结束；`coupon_unlinked` 重新定跟进。员工运行的系统提示补了固定流程：收到 `request` 事件后用事件里的 `subject` 调 `remind_me` 给本人写提醒（离 `due_at`/撤销时限不到 1 小时或会损失钱用 `now`，否则 `daily`；正文一句话说要做什么，不写顾客姓名和手机号），然后 `finish waiting`；写之前可以读券确认，读不到也不阻塞写提醒。员工提示同时写上三档判断标准，并说明「立即」会被分类器复查。
 
-还没接：前端、交办的页面回答操作、员工对话进收件箱、员工记忆、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+还没接：前端、交办的页面回答操作、员工记忆、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+
+### 员工对话进收件箱（骨架第 3 步 a）
+
+员工对话多了一条异步路径，旧的同步 `POST /api/ai/chat` 保留到前端切过去（3b）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）输入同 `chat`（`conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`，校验也一样，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
+
+worker 按 subject 把同一会话的事件分成一组，一组一次运行，不建 `ai_sessions`：`Runner.runConversation` 用员工本人的权限（`auth.LoadCaller`，停用的员工不跑），历史从对话表读（最近 19 条，按写入时刻排序；只排除序号晚于这批话里最大一条的 user 消息，它们有自己的事件、下一次运行回答，所以运行中追发的话不会让上一轮的回答丢出历史；失败说明不进历史），调同一个 `ai.Chat.Ask`（6 次模型调用、起草 5 张上限不变，`draft_id` 取这批里最后一个带的），回答由 `RunResult.Commit` 在保存结果、完成事件的同一个事务里存。存之前先锁会话行（和撤回互斥），这批话里有一条已被撤回或会话已删除就丢弃回答（同批的草稿结果说明照样先存），事件照样完成；会话已归档、已删除、这批话全被撤回时不调模型，事件直接完成。连发的几条合成一次运行、一条回答。
+
+`draft_resolved` 事件在草稿确认或拒绝的同一个事务里送出（`ops.Registry.SetDraftResolved` 钩子，drafts 包不依赖 storeai）：草稿的 id 在某个 assistant 消息的 `draft_ids` 里时，往会话主人的员工收件箱写事件，确认人是谁都一样，`source_key=draft:{草稿 id}:{confirmed|rejected}`（重放只有一条），payload 是草稿 id、结果和截到 100 字的拒绝原因；不是对话里起的草稿什么都不写。worker 以起草人本人权限运行：把「草稿「摘要」已确认」「…被拒绝，原因：…」存成对话里 `role=event` 的一条（前端 3b 显示成灰字），模型历史里它是以「【草稿结果】」开头的 user 消息（系统提示里有一句说明怎么处理），回答为空就只存这条说明；和 `chat_message` 同批到达时合成一次运行。
+
+失败：员工对话事件（`chat_message`、`draft_resolved`）运行出错一律不重试，直接置 `failed`（超时、网络错误也是）：前几轮已提交的草稿不会回滚，重跑会重复起草，员工看得到失败说明，可以重发。门店和员工后台运行的重试口径不变（1、2 分钟退避，到 3 次置 `failed`；`ErrNotConfigured`、工具次数超限和 4xx 规则错误也直接失败）。同批的 `draft_resolved` 说明在失败说明之前先存进对话（会话已归档或删除时都不存）。对话路径用 `ai.MaxModelCalls`，不受后台运行的 405b 上限约束。失败时在同一事务里往会话存一条 `role=assistant`、`failed=true` 的消息，说法和同步接口一致（「AI 未启用」「AI 调用工具次数超过上限，请换个问法」「AI 对话超时，请稍后再试」，其余「AI 暂时不可用，请稍后再试」），每个会话一条。`chat_message` 和 `draft_resolved` 失败不发 405b 的老板失败通知（员工自己看得到），由 `recordFailures` 分流。`get_ai_conversation` 返回 `pending`：会话还有 `pending`/`running` 的这两种事件时为 `true`（等待重试的也算），消息带 `failed`，前端据此轮询、失败时停下。
+
+响应速度：`RunLoop` 的一轮不再等所有收件箱跑完（`inboxTracker` 记着哪些收件箱正在跑，同一收件箱仍只有一个），门店收件箱的慢运行不会拖住员工对话；`RunOnce` 仍同步等完，测试靠它。后台模式同时在跑的收件箱不超过 `inboxParallelism`（4，跨轮共享，门店收件箱和每个有对话的员工收件箱各占一个），名额满了的收件箱本轮跳过、下一轮再取。收件箱跑完且真的处理了至少一组事件才 `Wake`；出错或没取到事件不 `Wake`，等 5 秒轮询，避免持续出错时空转。`send_ai_message` 和草稿确认、拒绝发出事件后，用 `ops.Env.AfterCommit` 在事务提交之后 `Wake`，员工发话不必等下一次轮询。
 
 ## AI 用量（#405）
 
@@ -700,7 +713,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 ### 提示开头稳定、失败通知和运行上限（#405 第二段）
 
-**提示开头稳定。** 前缀缓存要求同一类运行的提示开头逐字相同。员工对话（`ai/prompt.go`）、门店运行、员工运行（`storeai/run.go`）、汇总运行（`storeai/digest.go`）的系统提示都按「固定说明 → 每天变的（营业日、门店设置数值）→ 记忆 → 每人不同的（员工姓名、角色）」排；固定说明是代码常量，测试断言两条不同员工、不同营业日的提示公共前缀覆盖全部固定说明。工具列表顺序固定：`Registry.ReadTools`、`ChatTools` 按名字排序，后接运行专用工具的固定顺序。改了提示文字，对话评测的 oracle 提示指纹会变，要按「AI 评测」一节重录。
+**提示开头稳定。** 前缀缓存要求同一类运行的提示开头逐字相同。员工对话（`ai/prompt.go`）、门店运行、员工运行（`storeai/run.go`）、汇总运行（`storeai/digest.go`）的系统提示都按「固定说明 → 每天变的（营业日、门店设置数值）→ 记忆 → 每人不同的（员工姓名、角色）」排；固定说明是代码常量，测试断言两条不同员工、不同营业日的提示公共前缀覆盖全部固定说明。工具列表顺序固定：`Registry.ReadTools`、`ChatTools` 按名字排序，后接运行专用工具的固定顺序。改了提示文字，对话评测的 oracle 提示指纹会变，要按「AI 评测」一节重录。员工对话系统提示的固定部分有一句说明「【草稿结果】」开头的历史消息怎么处理（草稿被确认或拒绝后的接续），评测录像已按它重录。
 
 **失败要有人知道。** 一组事件被置为 `failed` 时（`FailOrRetryEvents` 达到 `MaxAttempts`、认领收件箱时 `ResetRunningEvents` 把「多次运行中断」的置 failed、撞上运行上限直接失败），在**同一个事务**里给本店每位在职老板（`roles.is_owner` 且 `active`，不要求当班；先按 `ListOwnerIDs` 取所有老板角色的员工，再对每人 `FOR SHARE` 锁行判断在职，停用的不发）各写一条 `tier=now` 的发件箱行；同一事务意味着提醒写不进去时失败标记一起回滚，下一轮再来，不会有「标了失败却没人知道」。正文由代码拼，不调模型、不过分类器：`AI 没办成：{事件类型中文名}，对象：{对象类型中文名}（{对象编号前 8 位}）。原因：{简短中文}`（不超过 200 字；没有对象时写「对象：无」）；原因只有固定几种说法（多次重试仍失败、多次运行中断、撞上运行上限的具体说明），不带运行错误原文，不写 payload 里的顾客姓名、手机号和券码。事件和对象类型的中文名在 `failure.go` 的小映射表里，没有的用原值。提醒写入出错时失败标记一起回滚、整组下一轮再来，这是有意的取舍（当前约束下没有确定会失败的写入路径）。「立即」档的失败提醒在老板不在班时，会被现有的离岗转交抄送给当班店长。
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -67,19 +66,12 @@ func chatHandler(chat *aiconversations.ChatService) func(context.Context, *chatI
 }
 
 func chatRequest(in *chatInput) (aiconversations.ChatInput, error) {
-	content := strings.TrimSpace(in.Body.Content)
-	if content == "" {
-		return aiconversations.ChatInput{}, huma.Error422UnprocessableEntity("消息内容不能为空")
-	}
-	if utf8.RuneCountInString(content) > aiconversations.MaxContentRunes {
-		return aiconversations.ChatInput{}, huma.Error422UnprocessableEntity("单条消息最多 4000 字")
-	}
-	if utf8.RuneCountInString(strings.TrimSpace(in.Body.Sent)) > aiconversations.MaxContentRunes {
-		return aiconversations.ChatInput{}, huma.Error422UnprocessableEntity("单条消息最多 4000 字")
+	if err := aiconversations.ValidateContent(in.Body.Content, in.Body.Sent); err != nil {
+		return aiconversations.ChatInput{}, huma.Error422UnprocessableEntity(err.Error())
 	}
 	return aiconversations.ChatInput{
 		ConversationID: in.Body.ConversationID,
-		Content:        content,
+		Content:        strings.TrimSpace(in.Body.Content),
 		Sent:           in.Body.Sent,
 		Editing:        in.Body.Editing,
 		DraftID:        in.Body.DraftID,

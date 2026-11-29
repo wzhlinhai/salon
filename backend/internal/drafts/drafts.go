@@ -521,6 +521,9 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if err := event(ctx, env, d, "confirmed", d.Params, &d.Summary); err != nil {
 		return nil, err
 	}
+	if err := s.registry.DraftResolved(ctx, env, d.ID, "confirmed", ""); err != nil {
+		return nil, err
+	}
 	return view(env, d)
 }
 
@@ -541,6 +544,9 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 		return nil, err
 	}
 	if err := event(ctx, env, d, "rejected", d.Params, &d.Summary); err != nil {
+		return nil, err
+	}
+	if err := s.registry.DraftResolved(ctx, env, d.ID, "rejected", in.Reason); err != nil {
 		return nil, err
 	}
 	return view(env, d)

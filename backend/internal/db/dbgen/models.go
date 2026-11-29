@@ -92,6 +92,7 @@ type AiConversationMessage struct {
 	Editing        *string
 	DraftIds       []uuid.UUID
 	CreatedAt      pgtype.Timestamptz
+	Failed         bool
 }
 
 type AiDraft struct {
