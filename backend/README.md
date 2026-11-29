@@ -670,6 +670,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 4. 之后：改交给当班、同岗位（`staff.position_id` 相同）的另一位在职员工，按当天最早打卡选；没有就走第 2 条的店长/老板。
 5. 每次改交用 `ReassignRequest`，只撤回原收件人在这个对象上的提醒（`WithdrawRemindersFor`）。
 6. 下一次跟进 = `min(now + ai_handover_remind_minutes, due_at - ai_handover_manager_margin_minutes)`；后一项早于 now 时取 `now+1 分钟`；到了 `due_at` 之后不再定跟进。
+7. 没有 `due_at` 的交办，`attempt >= ai_handover_max_reminders` 后本该再提醒的那一步不提醒（`Action=none`、没有下一次跟进，交办仍是 `open`，收件人在自己的提醒里照样能处理）；改交照旧（同岗位、店长、原收件人离职）；改交产生的新交办 `attempt` 从 0 起算，改交链靠已去过的人排除而有限。有 `due_at` 的交办不受此限。
 
 「当班」采用 `attendance.calculate` 的现有口径：当天第一条有效打卡是上班，出现第二条时最后一条视为下班；因此当班 = 当天恰好只有一条有效打卡。
 
@@ -680,6 +681,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 | `ai_coupon_link_wait_minutes` | 30 | 5–240 | 核销后多久还没关联就提醒核销的人 |
 | `ai_handover_remind_minutes` | 30 | 5–240 | 交办后多久再提醒、再过同样时间改交 |
 | `ai_handover_manager_margin_minutes` | 15 | 0–120 | 离时限不到这么多分钟直接交店长 |
+| `ai_handover_max_reminders` | 3 | 1–20 | 没有时限的交办最多提醒几次，到了不再提醒，该改交的照样改交 |
 | `ai_off_duty_now_redirect` | `same_position_then_manager` | `same_position_then_manager`/`manager`/`off` | 不在班的人收到「立即」通知时另抄送给谁；原收件人照样收到 |
 
 ### 分类器

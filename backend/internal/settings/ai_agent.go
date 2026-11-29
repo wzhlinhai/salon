@@ -13,6 +13,8 @@ const (
 	KeyAIHandoverRemindMinutes = "ai_handover_remind_minutes"
 	// KeyAIHandoverManagerMarginMinutes 是交办离时限不到多少分钟时直接交店长。
 	KeyAIHandoverManagerMarginMinutes = "ai_handover_manager_margin_minutes"
+	// KeyAIHandoverMaxReminders 是没有时限的交办最多提醒几次。
+	KeyAIHandoverMaxReminders = "ai_handover_max_reminders"
 	// KeyAIDailyDigestAt 是当日汇总每天发出的时刻。
 	KeyAIDailyDigestAt = "ai_daily_digest_at"
 	// KeyAIWeeklyDigestWeekday 是每周汇总在星期几发出。
@@ -48,6 +50,11 @@ var aiAgentCatalogue = []Def{
 		Group: GroupAI,
 		Key:   KeyAIHandoverManagerMarginMinutes, Label: "交办离时限多久交店长", Kind: KindInteger, Min: 0, Max: 120, Default: 15,
 		Hint: "交办的时限还剩不到多少分钟时，直接改交当班店长；单位分钟，0 为不提前交店长",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIHandoverMaxReminders, Label: "交办没处理最多提醒几次", Kind: KindInteger, Min: 1, Max: 20, Default: 3,
+		Hint: "没有时限的交办，同一位收件人提醒到这个次数还没处理就不再提醒；交办仍留在对方的提醒里；有时限的交办不受此限",
 	},
 	{
 		Group: GroupAI,
@@ -144,6 +151,11 @@ func (r Rules) AIHandoverRemindMinutes() int {
 // AIHandoverManagerMarginMinutes 返回交办离时限不到多少分钟时直接交店长。
 func (r Rules) AIHandoverManagerMarginMinutes() int {
 	return r.integer(KeyAIHandoverManagerMarginMinutes)
+}
+
+// AIHandoverMaxReminders 返回没有时限的交办最多提醒几次。
+func (r Rules) AIHandoverMaxReminders() int {
+	return r.integer(KeyAIHandoverMaxReminders)
 }
 
 // AIDailyDigestAt 返回当日汇总每天发出的时刻 "HH:MM"。
