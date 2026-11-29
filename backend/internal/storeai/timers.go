@@ -123,6 +123,32 @@ func alignRevisitTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 	})
 }
 
+// alignPayrollPrecheckTimer 每轮把门店收件箱的工资锁定前检查定时器对齐到 ai_payroll_precheck_at。
+// 要不要真的发事件由 runScheduler 到点时用代码判断。
+func alignPayrollPrecheckTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
+	tenantID, err := q.StoreTenant(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+	if err != nil {
+		return 0, err
+	}
+	inbox, err := EnsureInbox(ctx, q, storeID, nil)
+	if err != nil {
+		return 0, err
+	}
+	due, err := nextDailyDigestDue(now, rules.AIPayrollPrecheckAt(), false)
+	if err != nil {
+		return 0, err
+	}
+	key, repeat := PayrollPrecheck, "daily"
+	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
+		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	})
+}
+
 // nextDailyDigestDue 返回严格晚于 now 的下一个 HH:MM。
 // 如果今天已经发过当日汇总，就把落在今天的下一次推到明天，避免同一天发两条。
 func nextDailyDigestDue(now time.Time, clock string, alreadySent bool) (time.Time, error) {
@@ -265,6 +291,7 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 	for _, timer := range timers {
 		dueAt := timer.DueAt.Time
 		kind := EventFollowUpDue
+		sourceKey := fmt.Sprintf("timer:%s:%d", timer.ID, dueAt.Unix())
 		switch timer.Kind {
 		case "follow_up":
 			if err := q.FireTimer(ctx, dbgen.FireTimerParams{ID: timer.ID, StoreID: storeID}); err != nil {
@@ -282,6 +309,18 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 			if err := q.RescheduleTimer(ctx, dbgen.RescheduleTimerParams{ID: timer.ID, StoreID: storeID, DueAt: timestamp(next)}); err != nil {
 				return err
 			}
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == PayrollPrecheck {
+				// 工资锁定前检查由代码判断：不在提醒期不发事件；同一结算月的 source_key 相同，只发一次。
+				month, due, err := payrollPrecheckMonth(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				if !due {
+					continue
+				}
+				sourceKey = PayrollPrecheck + ":" + month
+				timer.Payload = json.RawMessage(fmt.Sprintf(`{"month":%q}`, month))
+			}
 		default:
 			return ErrInvalidPeriodic
 		}
@@ -292,7 +331,7 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 		payload := timerPayload(timer)
 		if _, err := Emit(ctx, q, now, EmitInput{
 			TenantID: timer.TenantID, StoreID: timer.StoreID, InboxID: timer.InboxID,
-			Kind: kind, SourceKey: fmt.Sprintf("timer:%s:%d", timer.ID, dueAt.Unix()),
+			Kind: kind, SourceKey: sourceKey,
 			Subject: subject, Payload: payload,
 		}); err != nil {
 			return err

@@ -81,6 +81,11 @@ func autoLockDate(m payrollmonth.Month, day int) time.Time {
 	return time.Date(m.First().Year(), m.First().Month()+1, day, 0, 0, 0, 0, time.UTC)
 }
 
+// AutoLockDate 返回结算月 m 的自动锁定日，供要在锁定前提醒的调用方用；day 是门店设置的锁定日。
+func AutoLockDate(m payrollmonth.Month, day int) time.Time {
+	return autoLockDate(m, day)
+}
+
 // AutoLockStore 对一家门店执行一轮自动锁月：按从早到晚的顺序锁定到期月份，遇到第一个失败就停止本轮。
 func AutoLockStore(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time) error {
 	var months []payrollmonth.Month

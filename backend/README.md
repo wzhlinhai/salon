@@ -607,6 +607,8 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | `ai_revisit_card_idle_days` | 14 | 卡里有余量的顾客至少几天没来才列 |
 | `ai_revisit_cooldown_days` | 30 | 列进过回访清单的顾客几天内不再列 |
 | `ai_revisit_per_staff` | 3 | 每位员工每天最多几位；0 表示不出回访清单 |
+| `ai_payroll_precheck_at` | 10:00 | 工资锁定前检查每天几点判断 |
+| `ai_payroll_precheck_days` | 2 | 自动锁定日前几天开始提醒检查（0–10）；0 表示不做 |
 
 旧提醒的每日上限、冷却、同日去重和观察档不再需要：同一件事的重复由 `PutReminder` 的「替换 / 接话题 / 撤回」保证，条数由每次汇总合成一条保证；汇总本身由上面的同日/同周规则防重复。
 
@@ -715,6 +717,13 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 - 工具：门店运行专用写工具 `assign_revisit(staff_id, customer_id, reason, script)`。拒绝都是 `ops.Rule`：员工须是本店在职、顾客须在本店且未合并、原因二选一、话术 1–120 字且不含手机号、必须含「{称呼}」、顾客在冷却期内、员工今天已满 `ai_revisit_per_staff`。同一门店同一营业日的分配用咨询锁串行，上限和冷却不会被并发突破。
 - 员工操作（`customer.view`，`AINone`；返回顾客姓名和余量，没有该权限 403）：`list_my_revisits` 返回本人今天营业日的回访项，话术里的「{称呼}」换成顾客称呼，天数和余量现算；`mark_revisit {id, status: done|skipped}` 只能改本人、今天、`open` 的，否则 409；别人的行查询里按员工过滤，不会先锁。
 
+### 工资锁定前检查（骨架第 5 步 c）
+
+- 定时器：门店收件箱的周期定时器 `payroll_precheck`，每天 `ai_payroll_precheck_at` 到点（`alignPayrollPrecheckTimer`，设置改了 `due_at` 跟着改）。到点由代码判断、不调模型：取最早的未锁定结算月 M（`payrollmonth.List` 里 `Settlement==nil`），自动锁定日 D=`payroll.AutoLockDate(M, payroll_auto_lock_day)`；营业日 today（`settings.CurrentRules`，不是 UTC 日期）在 [D−`ai_payroll_precheck_days`, D)（含首不含尾）才写 `periodic_due`，否则只挪到明天；`ai_payroll_precheck_days=0` 不发。`source_key` 是 `payroll_precheck:YYYY-MM`，同一结算月只发一次。
+- 事实：`payroll_precheck_facts(month)`（Read + AIDirect，权限 `payroll.manage`）只返回编号和数字：结算月、`subject_id`（交办时用）、自动锁定日、是否已锁；漏打卡 `missing_punches[{staff_id, missing_days}]`（与月度考勤共用 `attendance.MissingCounts`，已核准的不算，只列大于 0 的）；该月（营业日）核销但没关联单据的团购券 `{count, ids≤20}`；全店待审批售后单 `{count, ids≤20}`。查询条数与员工数、行数无关（`TestPayrollPrecheckFactsQueryCountIsConstant`）。
+- 对象：`subject_kind=payroll_month`，编号是 `PayrollMonthSubjectID(店, YYYY-MM)` 的确定性 UUID（没有对应表，靠 `payrollmonth.List` 反查，对不上就是「对象不在本店」，已锁月份不能再交办）。员工运行收到这类交办，事实里带结算月，用 `list_my_attendance` 查本人考勤。
+- 门店提示：全 0 就结束；否则给有 `payroll.manage` 的人交一条全店摘要 inform，再给每位漏打卡的员工交一条只带本人 `staff_id` 和结算月的 inform。不改自动锁定本身。
+
 ### 记忆（骨架第 4 步 a）
 
 **AI 读写。** 门店运行、员工运行和员工对话各有四个运行专用工具（不进操作注册表，顺序固定排在读工具之后、运行专用工具之前）：`memory_list`、`memory_read`、`memory_write`、`memory_delete`，作用于本次运行所属的收件箱（门店运行是门店收件箱，员工运行是本人收件箱，对话是会话主人的收件箱，`storeai/memory_tools.go`）。汇总运行没有记忆工具。`memory_write` 只许 `notes/`、`progress/`、`reported.md`；`instructions.md` 是人写的，AI 只读，`index.md` 由代码维护，写这两个会被拒绝并返回中文说明；`memory_delete` 只许 `notes/`、`progress/`。每次写或删 `notes/`、`progress/` 后在同一事务里重写 `index.md`（每个文件一行「路径 — 首行」，首行按 60 字截，按路径排序，总长不超过单文件上限，超出的用一行「另有 N 个文件未列出」交代）。内容含 11 位手机号一律拒绝（「记忆里不写手机号，存顾客编号」），单文件上限仍是 16384 字节。系统提示固定部分说明了记什么：业务数据只存编号、进行中的事每件一个 `progress/`、告诉过谁什么记进 `reported.md`、员工纠正记进 `notes/`。
@@ -776,7 +785,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 
 - `classifier_cases.json`：分类器用例，覆盖手机号两种写法、非本店/停用收件人、完全重复、跟进晚于撤销时限，以及完整姓名、夹带指令、券离时限 10 分钟标 now、还剩 50 分钟且已关联标 now、非急事标 now、正常 daily/weekly、和已发提醒意思相同只换说法。CI 用 oracle 分类器跑全部用例并断言 100%，rule 档用例断言分类器模型一次都没调用；再重放 `classifier.cassette.json`，校验 system/user 消息一致。cassette 过期时用 `go test ./internal/storeai -run TestClassifierOracleScoresPerfect -update-cassette` 重录。
-- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总，以及回访清单到点按候选分配回访。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
+- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总，以及回访清单到点按候选分配回访、工资锁定前检查有问题交给老板和本人（`payroll-precheck-hands-over`）和全 0 不交办（`payroll-precheck-nothing`）。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
 
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 

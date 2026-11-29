@@ -492,3 +492,20 @@ WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
 SELECT action, at FROM audit_log
 WHERE store_id = sqlc.arg(store_id) AND action = ANY(sqlc.arg(actions)::text[])
   AND at >= sqlc.arg(window_from) AND at < sqlc.arg(window_to);
+
+-- name: ListUnlinkedRedemptionTimes :many
+-- 工资锁定前检查：窗口内已核销、没关联单据的团购券；调用方再按营业日筛出该月。
+SELECT id, COALESCE(redeemed_at, created_at)::timestamptz AS at
+FROM coupon_redemptions
+WHERE store_id = sqlc.arg(store_id) AND status = 'redeemed' AND order_id IS NULL
+  AND COALESCE(redeemed_at, created_at) >= sqlc.arg(from_time)
+  AND COALESCE(redeemed_at, created_at) < sqlc.arg(to_time)
+ORDER BY COALESCE(redeemed_at, created_at), id;
+
+-- name: ListPendingAftersaleIDs :many
+-- 工资锁定前检查：待审批售后单，最早的在前；total 是全部待审批数，limit 只截返回行数。
+SELECT id, count(*) OVER ()::bigint AS total
+FROM aftersales
+WHERE store_id = sqlc.arg(store_id) AND status = 'pending'
+ORDER BY created_at, id
+LIMIT sqlc.arg(row_limit);

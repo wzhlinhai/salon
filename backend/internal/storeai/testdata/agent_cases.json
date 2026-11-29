@@ -389,5 +389,73 @@
         }
       }
     ]
+  },
+  {
+    "id": "payroll-precheck-hands-over",
+    "description": "工资锁定前检查到点：有人漏打卡，全店摘要交给老板，本人那条交给漏打卡的员工",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:payroll_precheck:本月",
+        "payload": {
+          "periodic_key": "payroll_precheck",
+          "payload": {
+            "month": "$month"
+          }
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
+          "to_staff_id": "staff:王老板"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
+          "to_staff_id": "staff:阿峰"
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "payroll-precheck-nothing",
+    "description": "工资锁定前检查到点：三项事实全是 0，不交办直接结束",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:payroll_precheck:无事",
+        "payload": {
+          "periodic_key": "payroll_precheck",
+          "payload": {
+            "month": "$month"
+          }
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
   }
 ]

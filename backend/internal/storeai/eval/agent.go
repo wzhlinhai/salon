@@ -243,6 +243,9 @@ func resolveSubject(f *eval.Fixture, value string) (storeai.Subject, error) {
 	if strings.HasPrefix(value, "aftersale:") {
 		kind = storeai.SubjectAftersale
 	}
+	if strings.HasPrefix(value, "payroll_month:") {
+		kind = storeai.SubjectPayrollMonth
+	}
 	return storeai.Subject{Kind: kind, ID: id}, nil
 }
 

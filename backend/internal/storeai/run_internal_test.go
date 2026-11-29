@@ -48,7 +48,7 @@ func TestToolSubjectValidation(t *testing.T) {
 	if _, err := toolSubject("", uuid.Nil); err == nil || err.Error() != "对象要同时给出类别和编号" {
 		t.Fatalf("empty subject = %v", err)
 	}
-	if err := subjectInStore(context.Background(), nil, uuid.New(), Subject{Kind: "other", ID: uuid.New()}); err == nil || err.Error() != "不认识的对象" {
+	if err := subjectInStore(context.Background(), nil, uuid.New(), time.Now(), Subject{Kind: "other", ID: uuid.New()}); err == nil || err.Error() != "不认识的对象" {
 		t.Fatalf("unknown subject kind = %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestSubjectLockAndStatus(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- db.InTenant(context.Background(), pool, res.TenantID, func(q *dbgen.Queries) error {
-			return subjectInStore(context.Background(), q, res.StoreID, Subject{Kind: SubjectCouponRedemption, ID: id})
+			return subjectInStore(context.Background(), q, res.StoreID, time.Now(), Subject{Kind: SubjectCouponRedemption, ID: id})
 		})
 	}()
 	waitForLockWaiter(t, pool)

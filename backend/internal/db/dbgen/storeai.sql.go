@@ -1942,6 +1942,45 @@ func (q *Queries) ListOwnerIDs(ctx context.Context, storeID uuid.UUID) ([]uuid.U
 	return items, nil
 }
 
+const listPendingAftersaleIDs = `-- name: ListPendingAftersaleIDs :many
+SELECT id, count(*) OVER ()::bigint AS total
+FROM aftersales
+WHERE store_id = $1 AND status = 'pending'
+ORDER BY created_at, id
+LIMIT $2
+`
+
+type ListPendingAftersaleIDsParams struct {
+	StoreID  uuid.UUID
+	RowLimit int32
+}
+
+type ListPendingAftersaleIDsRow struct {
+	ID    uuid.UUID
+	Total int64
+}
+
+// 工资锁定前检查：待审批售后单，最早的在前；total 是全部待审批数，limit 只截返回行数。
+func (q *Queries) ListPendingAftersaleIDs(ctx context.Context, arg ListPendingAftersaleIDsParams) ([]ListPendingAftersaleIDsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingAftersaleIDs, arg.StoreID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingAftersaleIDsRow
+	for rows.Next() {
+		var i ListPendingAftersaleIDsRow
+		if err := rows.Scan(&i.ID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQueuedDigestReminders = `-- name: ListQueuedDigestReminders :many
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
@@ -2109,6 +2148,47 @@ func (q *Queries) ListTimers(ctx context.Context, inboxID uuid.UUID) ([]AiTimer,
 			&i.Status,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnlinkedRedemptionTimes = `-- name: ListUnlinkedRedemptionTimes :many
+SELECT id, COALESCE(redeemed_at, created_at)::timestamptz AS at
+FROM coupon_redemptions
+WHERE store_id = $1 AND status = 'redeemed' AND order_id IS NULL
+  AND COALESCE(redeemed_at, created_at) >= $2
+  AND COALESCE(redeemed_at, created_at) < $3
+ORDER BY COALESCE(redeemed_at, created_at), id
+`
+
+type ListUnlinkedRedemptionTimesParams struct {
+	StoreID  uuid.UUID
+	FromTime pgtype.Timestamptz
+	ToTime   pgtype.Timestamptz
+}
+
+type ListUnlinkedRedemptionTimesRow struct {
+	ID uuid.UUID
+	At pgtype.Timestamptz
+}
+
+// 工资锁定前检查：窗口内已核销、没关联单据的团购券；调用方再按营业日筛出该月。
+func (q *Queries) ListUnlinkedRedemptionTimes(ctx context.Context, arg ListUnlinkedRedemptionTimesParams) ([]ListUnlinkedRedemptionTimesRow, error) {
+	rows, err := q.db.Query(ctx, listUnlinkedRedemptionTimes, arg.StoreID, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnlinkedRedemptionTimesRow
+	for rows.Next() {
+		var i ListUnlinkedRedemptionTimesRow
+		if err := rows.Scan(&i.ID, &i.At); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

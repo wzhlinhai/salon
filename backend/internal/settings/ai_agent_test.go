@@ -152,3 +152,40 @@ func TestAIRevisitSettings(t *testing.T) {
 		return nil
 	})
 }
+
+func TestAIPayrollPrecheckSettings(t *testing.T) {
+	s := open(t)
+	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
+	at := setting(t, r, settings.KeyAIPayrollPrecheckAt)
+	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "工资锁定前检查几点做" || at["value"] != "10:00" || at["is_default"] != true {
+		t.Fatalf("precheck at = %v", at)
+	}
+	days := setting(t, r, settings.KeyAIPayrollPrecheckDays)
+	if days["group"] != "ai" || days["kind"] != "integer" || days["label"] != "工资自动锁定前几天提醒检查" || days["hint"] == "" {
+		t.Fatalf("precheck days = %v", days)
+	}
+	if days["value"] != float64(2) || days["default"] != float64(2) || days["min"] != float64(0) || days["max"] != float64(10) || days["is_default"] != true {
+		t.Fatalf("precheck days = %v", days)
+	}
+	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckDays, 11, day(0), 409); bad.Detail() == "" {
+		t.Fatal(bad)
+	}
+	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckDays, -1, day(0), 409); bad.Detail() == "" {
+		t.Fatal(bad)
+	}
+	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "10点", day(0), 409); bad.Detail() != "工资锁定前检查几点做的格式是 \"HH:MM\"" {
+		t.Fatal(bad)
+	}
+	s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "08:45", day(0), 200)
+	s.change(s.owner, settings.KeyAIPayrollPrecheckDays, 0, day(0), 200)
+	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
+		rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
+		if err != nil {
+			return err
+		}
+		if rules.AIPayrollPrecheckAt() != "08:45" || rules.AIPayrollPrecheckDays() != 0 {
+			t.Errorf("precheck rules = %s %d", rules.AIPayrollPrecheckAt(), rules.AIPayrollPrecheckDays())
+		}
+		return nil
+	})
+}

@@ -72,6 +72,15 @@ func seedAgent(t testing.TB) *eval.Fixture {
 	}, 200)
 	f.Refs["aftersale:今日单返工"] = aftersale.Body["id"].(string)
 
+	// 开店早于评测日，评测日所在的结算月才在本店结算月里；阿峰有一天只打了一次卡，是漏打卡。
+	if _, err := shop.Pool.Exec(context.Background(), "UPDATE stores SET created_at=$1 WHERE id=$2", f.Now.AddDate(0, -2, 0), shop.Res.StoreID); err != nil {
+		t.Fatal(err)
+	}
+	shop.Call(t, shop.Owner, "add_punch", map[string]any{
+		"staff_id": f.Refs["staff:阿峰"], "at": f.Now.AddDate(0, 0, -3).Format(time.RFC3339), "reason": "评测用漏打卡",
+	}, 200)
+	f.Refs["payroll_month:本月"] = storeai.PayrollMonthSubjectID(shop.Res.StoreID, f.Now.Format("2006-01")).String()
+
 	staffRef := func(name string) uuid.UUID { return uuid.MustParse(f.Refs["staff:"+name]) }
 	douyin2 := uuid.MustParse(f.Refs["redemption:抖音2"])
 	employeeRequest, err := createRequest(f, staffRef("阿峰"), douyin2, "inform")

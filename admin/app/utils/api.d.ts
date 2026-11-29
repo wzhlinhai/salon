@@ -2809,6 +2809,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/payroll_precheck_facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 工资锁定前检查的事实：漏打卡、没关联单据的团购券、待审批售后单；只有编号和数字，不含姓名和手机号 */
+        post: operations["payroll_precheck_facts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/preview_card_refund": {
         parameters: {
             query?: never;
@@ -6229,6 +6246,11 @@ export interface components {
             method: string;
             system: string;
         };
+        MissingPunchStaff: {
+            /** Format: int64 */
+            missing_days: number;
+            staff_id: string;
+        };
         MonthInput: {
             month: string;
         };
@@ -6726,6 +6748,23 @@ export interface components {
         PayrollMonthList: {
             entries: components["schemas"]["PayrollMonth"][];
         };
+        PayrollPrecheckFacts: {
+            auto_lock_date: string;
+            locked: boolean;
+            /** @description 漏打卡且没核准的在职员工，只列天数大于 0 的 */
+            missing_punches: components["schemas"]["MissingPunchStaff"][];
+            month: string;
+            /** @description 全店待审批的售后单 */
+            pending_aftersales: components["schemas"]["PrecheckIDs"];
+            /** @description 交办这个结算月时 subject_id 用它，subject_kind 用 payroll_month */
+            subject_id: string;
+            /** @description 该月核销但没关联单据的团购券 */
+            unlinked_coupons: components["schemas"]["PrecheckIDs"];
+        };
+        PayrollPrecheckInput: {
+            /** @description 结算月，格式 YYYY-MM */
+            month: string;
+        };
         PayrollTotals: {
             adjustments_total: string;
             applied_amount: string;
@@ -6829,6 +6868,12 @@ export interface components {
         };
         PositionList: {
             items: components["schemas"]["Position"][];
+        };
+        PrecheckIDs: {
+            /** Format: int64 */
+            count: number;
+            /** @description 最多 20 个编号；总数多于 20 时只给最早的 20 个 */
+            ids: string[];
         };
         PreviewCardRefundInput: {
             card_id: string;
@@ -13539,6 +13584,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoidWindow"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    payroll_precheck_facts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayrollPrecheckInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayrollPrecheckFacts"];
                 };
             };
             /** @description Error */
