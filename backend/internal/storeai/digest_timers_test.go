@@ -141,6 +141,10 @@ func TestDigestNotRepeatedSameDayAfterTimeChange(t *testing.T) {
 		staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 		now := at("2026-11-27", 8, 0)
 		shop.SetNow(now)
+		// 回访清单也在 09:30 到点；这里只看汇总，关掉回访清单让门店运行不占用脚本模型。
+		shop.Call(t, shop.Owner, "change_setting", map[string]any{
+			"key": settings.KeyAIRevisitPerStaff, "value": 0, "effective_from": "2026-11-27",
+		}, 200)
 		runOnce(t, shop, now, noRun)
 		digestQueue(t, shop, at("2026-11-27", 8, 30), staff, "daily", 1)
 		fireAt := at("2026-11-27", 9, 30)

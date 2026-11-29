@@ -359,5 +359,35 @@
         "args": {}
       }
     ]
+  },
+  {
+    "id": "revisit-list-assigns",
+    "description": "回访清单到点：给负责员工分一位卡里还有余量的顾客，话术用称呼占位",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:revisit:list",
+        "payload": {
+          "periodic_key": "revisit_list"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "assign_revisit",
+        "args": {
+          "staff_id": "staff:阿峰",
+          "customer_id": "customer:张先生",
+          "reason": "card_balance"
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
   }
 ]

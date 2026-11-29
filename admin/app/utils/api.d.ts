@@ -2146,6 +2146,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_my_revisits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看本人今天营业日的回访清单 */
+        post: operations["list_my_revisits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_open_orders": {
         parameters: {
             query?: never;
@@ -2310,6 +2327,23 @@ export interface paths {
         put?: never;
         /** 按营业日范围列出本店团购核销记录 */
         post: operations["list_redemptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_revisit_candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按门店设置算出今天可以回访的顾客候选，按负责员工分组；不含姓名和手机号 */
+        post: operations["list_revisit_candidates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2531,6 +2565,23 @@ export interface paths {
         put?: never;
         /** 开始时间之后把已确认预约记为爽约 */
         post: operations["mark_no_show"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/mark_revisit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把本人今天的一条回访标为已回访或跳过 */
+        post: operations["mark_revisit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6078,6 +6129,8 @@ export interface components {
         };
         List_draftsRequest: Record<string, never>;
         List_my_remindersRequest: Record<string, never>;
+        List_my_revisitsRequest: Record<string, never>;
+        List_revisit_candidatesRequest: Record<string, never>;
         LogList: {
             entries: components["schemas"]["Entry"][];
         };
@@ -6110,6 +6163,20 @@ export interface components {
         };
         MarkMyReminderReadResult: {
             id: string;
+        };
+        MarkRevisitInput: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description done 已回访，skipped 跳过
+             * @enum {string}
+             */
+            status: "done" | "skipped";
+        };
+        MarkRevisitResult: {
+            id: string;
+            /** @enum {string} */
+            status: "done" | "skipped";
         };
         Me: {
             is_owner: boolean;
@@ -6323,6 +6390,32 @@ export interface components {
             subject_kind: string;
             /** @enum {string} */
             tier: "now" | "daily" | "weekly";
+        };
+        MyRevisit: {
+            customer_id: string;
+            /** @description 顾客称呼；没留姓名时是「未留姓名的顾客」 */
+            customer_name: string;
+            /**
+             * Format: int64
+             * @description 按今天营业日现算
+             */
+            days_since_last_visit: number;
+            id: string;
+            /** @enum {string} */
+            reason: "card_balance" | "lapsed";
+            /** @description 有效储值卡剩余的金额，现算，没有为空 */
+            remaining_amount: string | null;
+            /**
+             * Format: int64
+             * @description 有效次卡或套餐剩余的次数，现算，没有为空
+             */
+            remaining_count: number | null;
+            script: string;
+            /** @enum {string} */
+            status: "open" | "done" | "skipped";
+        };
+        MyRevisitList: {
+            items: components["schemas"]["MyRevisit"][];
         };
         My_appointmentsRequest: Record<string, never>;
         My_booking_optionsRequest: Record<string, never>;
@@ -7072,6 +7165,35 @@ export interface components {
             minutes: number;
             queue_id: string;
             staff_id: string;
+        };
+        RevisitCandidate: {
+            customer_id: string;
+            /** Format: int64 */
+            days_since_last_visit: number;
+            /**
+             * @description card_balance 是卡里还有余量，lapsed 是好久没来
+             * @enum {string}
+             */
+            reason: "card_balance" | "lapsed";
+            /** @description 有效储值卡剩余的金额，没有为空 */
+            remaining_amount: string | null;
+            /**
+             * Format: int64
+             * @description 有效次卡或套餐剩余的次数，没有为空
+             */
+            remaining_count: number | null;
+            /** @description 负责员工：这位顾客最近一次已结账单里第一位在职的服务员工 */
+            staff_id: string;
+        };
+        RevisitCandidateList: {
+            items: components["schemas"]["RevisitCandidate"][];
+            /** @description 还有没列出来的候选；写完这一批再调一次，直到为 false */
+            more: boolean;
+            /**
+             * Format: int64
+             * @description 门店设置每位员工每天回访几位；0 表示今天不出回访清单
+             */
+            per_staff: number;
         };
         RevokeAttendanceApprovalInput: {
             id: string;
@@ -12143,6 +12265,39 @@ export interface operations {
             };
         };
     };
+    list_my_revisits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["List_my_revisitsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRevisitList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_open_orders: {
         parameters: {
             query?: never;
@@ -12460,6 +12615,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RedemptionList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_revisit_candidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["List_revisit_candidatesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisitCandidateList"];
                 };
             };
             /** @description Error */
@@ -12889,6 +13077,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Appointment"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    mark_revisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkRevisitInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkRevisitResult"];
                 };
             };
             /** @description Error */

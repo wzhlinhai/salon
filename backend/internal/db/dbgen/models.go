@@ -223,6 +223,20 @@ type AiRequest struct {
 	Attempt     int16
 }
 
+type AiRevisit struct {
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
+	ID           uuid.UUID
+	BusinessDate pgtype.Date
+	StaffID      uuid.UUID
+	CustomerID   uuid.UUID
+	Reason       string
+	Script       string
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	HandledAt    pgtype.Timestamptz
+}
+
 type AiSession struct {
 	TenantID    uuid.UUID
 	StoreID     uuid.UUID

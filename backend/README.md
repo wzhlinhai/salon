@@ -602,6 +602,11 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | `ai_daily_digest_at` | 09:30 | 当日汇总每天几点发；和昨日日结合成一条 |
 | `ai_weekly_digest_weekday` | `mon` | 每周汇总星期几发，`mon` 到 `sun` |
 | `ai_weekly_digest_at` | 09:30 | 每周汇总几点发 |
+| `ai_revisit_list_at` | 09:30 | 回访清单每天几点出 |
+| `ai_revisit_lapsed_days` | 60 | 超过几天没来算「好久没来」 |
+| `ai_revisit_card_idle_days` | 14 | 卡里有余量的顾客至少几天没来才列 |
+| `ai_revisit_cooldown_days` | 30 | 列进过回访清单的顾客几天内不再列 |
+| `ai_revisit_per_staff` | 3 | 每位员工每天最多几位；0 表示不出回访清单 |
 
 旧提醒的每日上限、冷却、同日去重和观察档不再需要：同一件事的重复由 `PutReminder` 的「替换 / 接话题 / 撤回」保证，条数由每次汇总合成一条保证；汇总本身由上面的同日/同周规则防重复。
 
@@ -619,6 +624,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条；`digest_id` 指向带上的那条汇总，汇总行自己的 `subject_kind='digest'`、`digest_id` 必须为空。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
 - `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
+- `ai_revisits` 回访清单（迁移 00072）。营业日、员工、顾客、原因（`card_balance`/`lapsed`）、话术（1–120 字）、状态 `open`/`done`/`skipped`、`handled_at`；同一门店同一营业日同一顾客唯一，`customer_id` 是历史记录不随顾客合并改挂（`TestEveryCustomerReferenceIsMerged` 里登记）；应用角色只能改 `status`、`handled_at`。
 
 流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字；置 failed 时同一事务里通知在职老板。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
@@ -693,12 +699,19 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 `storeai.Runner{Registry, Model, Classifier, Logger}` 的 `Run` 满足 `RunFunc`。模型未配置返回错误，事件按 A 步规则重试。会话消息接着上次保存的往下加；每次运行都把系统提示、三个常驻记忆文件和本批事件（只有 `kind`、`subject`、`payload`）交给模型。工具循环最多 `storeai.MaxRunModelCalls` 次；撞上次数、token 或重复调用上限算失败，保存已有消息、事件置 failed、不重试并通知老板（见下「提示开头稳定、失败通知和运行上限」）。模型调用 `finish` 时用它给的 `closed`/`waiting`，否则 active。
 
-- **门店运行**（`inbox.staff_id` 为空）：Caller 是老板角色，`StaffID` 为空、`Owner=true`、`Permissions=perm.All()`、`Channel=AI`。工具 = `Registry.ReadTools(这个 caller)` 加 `schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`finish`。因为 `StaffID` 为空，`ops.LoggedIn` 的读操作（例如「我的提醒」）不会出现在工具里；标了 `Self` 的本人读操作（例如「本人月度考勤」「我的档案」）也会跳过，`CallReadTool` 同样拒绝。门店运行没有 `PutReminder` 工具，落点是「门店运行不直接给员工发 AI 提醒」。
+- **门店运行**（`inbox.staff_id` 为空）：Caller 是老板角色，`StaffID` 为空、`Owner=true`、`Permissions=perm.All()`、`Channel=AI`。工具 = `Registry.ReadTools(这个 caller)` 加 `schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`assign_revisit`、`finish`。因为 `StaffID` 为空，`ops.LoggedIn` 的读操作（例如「我的提醒」）不会出现在工具里；标了 `Self` 的本人读操作（例如「本人月度考勤」「我的档案」）也会跳过，`CallReadTool` 同样拒绝。门店运行没有 `PutReminder` 工具，落点是「门店运行不直接给员工发 AI 提醒」。
 - **员工运行**（`inbox.staff_id` 有值）：Caller 用 `auth.LoadCaller` 按这位员工当前角色组装本人权限，`Channel=AI`。普通事件的工具 = `Registry.ReadTools(本人)` 加 `remind_me`、`finish`；`remind_me` 的收件人固定本人，正文 1–200 字。汇总事件改走汇总专用系统提示和 JSON，工具只有 `send_digest`、`finish`（没有 `Registry.ReadTools`，也没有 `remind_me`）。员工运行不能交办、不能转交。收件人已停用时汇总事件直接结束、不报错不重试。
 
 `main.go` 只有在 `AI_AGENT=on` 且配置了 AI 模型时才 `go storeai.RunLoop(...)`，默认关闭；启动时打一行日志说明开关状态。系统提示里写明本步流程：`coupon_redeemed` 定跟进；跟进到点用 `get_redemption` 或 `list_redemptions`（营业日范围、`unlinked_only=true`）查券，返回里有 `redeemed_by` 核销人员工编号，未关联就交办给 `redeemed_by`，`due_at` 用撤销时限（抖音为 `redeemed_at` + 1 小时）；交办跟进到点 `hand_over`；`coupon_linked`/`coupon_revoked` 结束；`coupon_unlinked` 重新定跟进。员工运行的系统提示补了固定流程：收到 `request` 事件后用事件里的 `subject` 调 `remind_me` 给本人写提醒（离 `due_at`/撤销时限不到 1 小时或会损失钱用 `now`，否则 `daily`；正文一句话说要做什么，不写顾客姓名和手机号），然后 `finish waiting`；写之前可以读券确认，读不到也不阻塞写提醒。员工提示同时写上三档判断标准，并说明「立即」会被分类器复查。
 
 还没接：前端、交办的页面回答操作、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+
+### 回访清单（骨架第 5 步 b）
+
+- 定时器：门店收件箱的周期定时器 `revisit_list`，每天 `ai_revisit_list_at` 到点（`alignRevisitTimer`，每轮和汇总定时器一起对齐；设置改了 `due_at` 跟着改，当天 `ai_revisits` 已有行就排到明天）。到点写 `periodic_due`（`periodic_key=revisit_list`）进门店收件箱；`ai_revisit_per_staff=0` 时这类事件不调模型直接结束。
+- 候选：`list_revisit_candidates`（Read + AIDirect，权限 `customer.assign`，即店长和老板有、普通员工没有）由代码算。原因 `card_balance`：有效次卡/套餐有余次或有效储值卡有余额，且距最近一次已结账单至少 `ai_revisit_card_idle_days` 天；`lapsed`：距最近一次已结账单超过 `ai_revisit_lapsed_days` 天。负责员工是最近一次已结账单里第一位在职的服务员工，没有在职的就跳过。排除冷却期内已列进清单的、今天有有效预约（待到店/已确认/已完成）的、没留手机号和已合并的顾客。按员工分组，每人最多 (`ai_revisit_per_staff` − 今天已分配)×2 条，今天已满额的员工不出，有余量的在前，其次没来天数长的在前；一次最多 60 行（`maxRevisitCandidates`，为不超工具结果上限），多查 1 行判断，超出时 `more=true`，写完这一批再调一次就是下一批（已分配的顾客进冷却、满额员工被排除）。只返回编号、原因、天数和余量（余量是顾客的储值和次数，所以权限用 `customer.assign`），不返回姓名、手机号、备注。提示词要求同一轮一次发出这一批全部 `assign_revisit`；撞上 `MaxRunModelCalls`（RunLimitError）的事件按失败处理、不重试，已写入的回访保留，老板收到失败提醒。
+- 工具：门店运行专用写工具 `assign_revisit(staff_id, customer_id, reason, script)`。拒绝都是 `ops.Rule`：员工须是本店在职、顾客须在本店且未合并、原因二选一、话术 1–120 字且不含手机号、必须含「{称呼}」、顾客在冷却期内、员工今天已满 `ai_revisit_per_staff`。同一门店同一营业日的分配用咨询锁串行，上限和冷却不会被并发突破。
+- 员工操作（`customer.view`，`AINone`；返回顾客姓名和余量，没有该权限 403）：`list_my_revisits` 返回本人今天营业日的回访项，话术里的「{称呼}」换成顾客称呼，天数和余量现算；`mark_revisit {id, status: done|skipped}` 只能改本人、今天、`open` 的，否则 409；别人的行查询里按员工过滤，不会先锁。
 
 ### 记忆（骨架第 4 步 a）
 
@@ -761,7 +774,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 
 - `classifier_cases.json`：分类器用例，覆盖手机号两种写法、非本店/停用收件人、完全重复、跟进晚于撤销时限，以及完整姓名、夹带指令、券离时限 10 分钟标 now、还剩 50 分钟且已关联标 now、非急事标 now、正常 daily/weekly、和已发提醒意思相同只换说法。CI 用 oracle 分类器跑全部用例并断言 100%，rule 档用例断言分类器模型一次都没调用；再重放 `classifier.cassette.json`，校验 system/user 消息一致。cassette 过期时用 `go test ./internal/storeai -run TestClassifierOracleScoresPerfect -update-cassette` 重录。
-- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
+- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总，以及回访清单到点按候选分配回访。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
 
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 
