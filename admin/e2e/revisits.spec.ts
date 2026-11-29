@@ -1,0 +1,91 @@
+import { expect, test, type Page } from '@playwright/test'
+import { login, owner } from './helpers'
+
+// 骨架第 5 步 5b：首页「今日回访」，复制话术，标已回访或跳过，处理完的收起来。
+
+const ids = {
+  card: '00000000-0000-4000-8000-000000000001',
+  lapsed: '00000000-0000-4000-8000-000000000002',
+  stored: '00000000-0000-4000-8000-000000000003'
+}
+
+function revisits() {
+  return [
+    { id: ids.card, customer_id: '00000000-0000-4000-8000-0000000000c1', customer_name: '王女士', reason: 'card_balance', script: '王女士，您卡里还有 3 次护理，这周来做一次吧？', status: 'open', days_since_last_visit: 20, remaining_count: 3, remaining_amount: null },
+    { id: ids.lapsed, customer_id: '00000000-0000-4000-8000-0000000000c2', customer_name: '李先生', reason: 'lapsed', script: '李先生，好久没见，最近想修一下头发吗？', status: 'open', days_since_last_visit: 75, remaining_count: null, remaining_amount: null },
+    { id: ids.stored, customer_id: '00000000-0000-4000-8000-0000000000c3', customer_name: '赵女士', reason: 'card_balance', script: '赵女士，您储值卡里还有余额，欢迎来做护理。', status: 'open', days_since_last_visit: 30, remaining_count: null, remaining_amount: '120.00' }
+  ]
+}
+
+// 服务端的回访清单：标过的照标的状态返回。
+async function serve(page: Page, items: ReturnType<typeof revisits>) {
+  await page.route('**/api/ops/list_my_revisits', route => route.fulfill({ json: { items } }))
+}
+
+test('今日回访：复制话术，标已回访、跳过，都处理完写一句', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const items = revisits()
+  const marked: Array<{ id: string, status: string }> = []
+  await serve(page, items)
+  await page.route('**/api/ops/mark_revisit', async (route) => {
+    const body = route.request().postDataJSON() as { id: string, status: string }
+    marked.push(body)
+    items.find(item => item.id === body.id)!.status = body.status
+    return route.fulfill({ json: body })
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/')
+  const card = page.getByTestId('home-revisits')
+  await expect(card.locator('[data-revisit]')).toHaveCount(3)
+  const first = card.locator(`[data-revisit="${ids.card}"]`)
+  await expect(first).toContainText('卡里还有 3 次')
+  await expect(card.locator(`[data-revisit="${ids.lapsed}"]`)).toContainText('75 天没来')
+  await expect(card.locator(`[data-revisit="${ids.stored}"]`)).toContainText('储值还剩 ¥120')
+
+  await first.getByRole('button', { name: '复制话术' }).click()
+  await expect(first.getByRole('button', { name: '已复制' })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(items[0]!.script)
+
+  await first.getByRole('button', { name: '已回访' }).click()
+  await expect(card.locator('[data-revisit]')).toHaveCount(2)
+  await expect(card).toContainText('已处理 1')
+
+  await card.locator(`[data-revisit="${ids.lapsed}"]`).getByRole('button', { name: '跳过' }).click()
+  await card.locator(`[data-revisit="${ids.stored}"]`).getByRole('button', { name: '已回访' }).click()
+  await expect(card.getByText('今天的回访都处理完了。')).toBeVisible()
+  await expect(card).toContainText('已处理 3')
+  expect(marked).toEqual([
+    { id: ids.card, status: 'done' },
+    { id: ids.lapsed, status: 'skipped' },
+    { id: ids.stored, status: 'done' }
+  ])
+})
+
+test('别处已经处理过的回访：提示原因，照服务端收起来', async ({ page }) => {
+  const items = revisits()
+  await serve(page, items)
+  await page.route('**/api/ops/mark_revisit', async (route) => {
+    // 同一个人在另一台设备上已经标过。
+    items[0]!.status = 'done'
+    return route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '这条回访已经处理过' } })
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/')
+  const card = page.getByTestId('home-revisits')
+  await card.locator(`[data-revisit="${ids.card}"]`).getByRole('button', { name: '跳过' }).click()
+  await expect(page.getByText('这条回访已经处理过', { exact: true })).toBeVisible()
+  await expect(card.locator(`[data-revisit="${ids.card}"]`)).toHaveCount(0)
+  await expect(card).toContainText('已处理 1')
+})
+
+test('今天没有分到回访时，首页不出这一块', async ({ page }) => {
+  await serve(page, [])
+  await login(page, owner.account, owner.password)
+  const listed = page.waitForResponse('**/api/ops/list_my_revisits')
+  await page.goto('/')
+  await listed
+  await expect(page.getByTestId('home-greeting')).toBeVisible()
+  await expect(page.getByTestId('home-revisits')).toHaveCount(0)
+})
