@@ -22,6 +22,7 @@ func TestAIAgentSettingDefaultsAndRanges(t *testing.T) {
 		{settings.KeyAICouponLinkWaitMinutes, 30, 5, 240, "团购券核销后多久查关联"},
 		{settings.KeyAIHandoverRemindMinutes, 30, 5, 240, "交办多久没处理再提醒"},
 		{settings.KeyAIHandoverManagerMarginMinutes, 15, 0, 120, "交办离时限多久交店长"},
+		{settings.KeyAIHandoverMaxReminders, 3, 1, 20, "交办没处理最多提醒几次"},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)

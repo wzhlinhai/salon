@@ -346,3 +346,93 @@ func TestNextHandoverExcludesPreviousSamePositionRecipients(t *testing.T) {
 		t.Fatalf("to owner = %+v", result)
 	}
 }
+
+func TestNextHandoverStopsAtMaxRemindersWithoutDue(t *testing.T) {
+	shop := open(t)
+	manager, _ := hireStaff(t, shop, "张店长", "002", "manager", shop.Role("店长"), nil)
+	now := at("2026-11-27", 10, 0)
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: manager, Kind: "inform", Subject: handoverSubject()})
+	for attempt := 1; attempt <= 3; attempt++ {
+		result := nextHandover(t, shop, now, request.ID)
+		if result.Action != storeai.HandoverRemind || result.Request.Attempt != int16(attempt) || result.NextFollowUp == nil {
+			t.Fatalf("attempt %d: result = %+v", attempt, result)
+		}
+	}
+	inbox := staffInbox(t, shop, manager)
+	before := len(allEvents(t, shop, inbox.ID))
+	result := nextHandover(t, shop, now, request.ID)
+	if result.Action != storeai.HandoverNone || result.NextFollowUp != nil || result.Request.Attempt != 3 || result.Request.Status != "open" {
+		t.Fatalf("at cap: result = %+v", result)
+	}
+	if after := len(allEvents(t, shop, inbox.ID)); after != before {
+		t.Fatalf("events changed at cap: %d -> %d", before, after)
+	}
+}
+
+func TestNextHandoverMaxRemindersSettingTakesEffect(t *testing.T) {
+	shop := open(t)
+	owner := shop.Res.OwnerID
+	now := at("2026-11-27", 10, 0)
+	setAIHandoverSetting(t, shop, now, settings.KeyAIHandoverMaxReminders, 1)
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: owner, Kind: "inform", Subject: handoverSubject()})
+	first := nextHandover(t, shop, now, request.ID)
+	if first.Action != storeai.HandoverRemind || first.Request.Attempt != 1 {
+		t.Fatalf("first = %+v", first)
+	}
+	second := nextHandover(t, shop, now, request.ID)
+	if second.Action != storeai.HandoverNone || second.NextFollowUp != nil || second.Request.Attempt != 1 {
+		t.Fatalf("second = %+v", second)
+	}
+}
+
+func TestNextHandoverMaxRemindersIgnoresRequestWithDue(t *testing.T) {
+	shop := open(t)
+	manager, _ := hireStaff(t, shop, "张店长", "002", "manager", shop.Role("店长"), nil)
+	now := at("2026-11-27", 10, 0)
+	setAIHandoverSetting(t, shop, now, settings.KeyAIHandoverMaxReminders, 1)
+	due := now.Add(5 * time.Hour)
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: manager, Kind: "inform", Subject: handoverSubject(), DueAt: &due})
+	for attempt := 1; attempt <= 3; attempt++ {
+		result := nextHandover(t, shop, now, request.ID)
+		if result.Action != storeai.HandoverRemind || result.Request.Attempt != int16(attempt) || result.NextFollowUp == nil {
+			t.Fatalf("attempt %d: result = %+v", attempt, result)
+		}
+	}
+}
+
+func TestNextHandoverMaxRemindersStillReassignsSamePosition(t *testing.T) {
+	shop := open(t)
+	position := createPosition(t, shop, "大工")
+	a, aToken := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
+	b, _ := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
+	now := at("2026-11-27", 10, 0)
+	setAIHandoverSetting(t, shop, now, settings.KeyAIHandoverMaxReminders, 1)
+	clockAt(t, shop, aToken, now.Add(-time.Hour))
+	clockAt(t, shop, shop.MustLogin("wang01", "password-wang01"), now.Add(-2*time.Hour))
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: a, Kind: "inform", Subject: handoverSubject()})
+	if result := nextHandover(t, shop, now, request.ID); result.Action != storeai.HandoverRemind {
+		t.Fatalf("first = %+v", result)
+	}
+	result := nextHandover(t, shop, now, request.ID)
+	if result.Action != storeai.HandoverReassign || result.Request.ToStaffID != b || result.NextFollowUp == nil {
+		t.Fatalf("second = %+v", result)
+	}
+}
+
+func TestNextHandoverMaxRemindersStillReassignsInactiveRecipient(t *testing.T) {
+	shop := open(t)
+	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), nil)
+	manager, managerToken := hireStaff(t, shop, "张店长", "003", "manager", shop.Role("店长"), nil)
+	now := at("2026-11-27", 10, 0)
+	setAIHandoverSetting(t, shop, now, settings.KeyAIHandoverMaxReminders, 1)
+	clockAt(t, shop, managerToken, now.Add(-time.Hour))
+	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: a, Kind: "inform", Subject: handoverSubject()})
+	if result := nextHandover(t, shop, now, request.ID); result.Action != storeai.HandoverRemind || result.Request.Attempt != 1 {
+		t.Fatalf("first = %+v", result)
+	}
+	shop.Call(t, shop.Owner, "deactivate_staff", map[string]any{"staff_id": a}, 200)
+	result := nextHandover(t, shop, now, request.ID)
+	if result.Action != storeai.HandoverReassign || result.Request.ToStaffID != manager {
+		t.Fatalf("second = %+v", result)
+	}
+}

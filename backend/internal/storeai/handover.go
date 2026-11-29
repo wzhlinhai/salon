@@ -74,6 +74,17 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 	nearDue := request.DueAt.Valid && !request.DueAt.Time.After(now.Add(time.Duration(rules.AIHandoverManagerMarginMinutes())*time.Minute))
 	originalActive := store.staff[original].Active
 
+	// 没有时限的交办提醒到上限就不再提醒（改交照旧）：交办保持 open，人仍能在自己的提醒里处理。
+	capped := !request.DueAt.Valid && int(request.Attempt) >= rules.AIHandoverMaxReminders()
+	stopped := false
+	remind := func() (dbgen.AiRequest, error) {
+		if capped {
+			stopped = true
+			return request, nil
+		}
+		return remindRequest(ctx, q, now, request)
+	}
+
 	var next dbgen.AiRequest
 	if !originalActive {
 		if target, ok := store.managerTarget(original); ok {
@@ -87,19 +98,19 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 		switch {
 		case nearDue:
 			if managerOrOwner {
-				next, err = remindRequest(ctx, q, now, request)
+				next, err = remind()
 			} else if target, ok := store.managerTarget(original); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else if target, ok := store.ownerTarget(original); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else {
-				next, err = remindRequest(ctx, q, now, request)
+				next, err = remind()
 			}
 		case request.Attempt == 0:
-			next, err = remindRequest(ctx, q, now, request)
+			next, err = remind()
 		default:
 			if managerOrOwner {
-				next, err = remindRequest(ctx, q, now, request)
+				next, err = remind()
 			} else if excluded, historyErr := requestHistory(ctx, q, request); historyErr != nil {
 				return HandoverResult{}, historyErr
 			} else if target, ok := store.samePositionTarget(request.ToStaffID, excluded); ok {
@@ -109,12 +120,15 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 			} else if target, ok := store.ownerTarget(original); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else {
-				next, err = remindRequest(ctx, q, now, request)
+				next, err = remind()
 			}
 		}
 	}
 	if err != nil {
 		return HandoverResult{}, err
+	}
+	if stopped {
+		return result, nil
 	}
 	if next.ID == request.ID {
 		result.Action = HandoverRemind
