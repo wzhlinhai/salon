@@ -500,7 +500,10 @@ func TestAIMemoryWriteAcceptsCustomerIDsButRejectsPhones(t *testing.T) {
 func TestSetInstructionsAcceptsCustomerIDs(t *testing.T) {
 	shop := open(t)
 	memoryAdmin(t, shop, shop.Owner, "set_ai_instructions", map[string]any{"scope": "store", "content": "顾客 " + uuidWithPhoneLikeTail + " 要先问"}, 200)
-	memoryAdmin(t, shop, shop.Owner, "set_ai_instructions", map[string]any{"scope": "store", "content": uuidWithPhoneLikeTail + " " + testPhone}, 409)
+	r := memoryAdmin(t, shop, shop.Owner, "set_ai_instructions", map[string]any{"scope": "store", "content": uuidWithPhoneLikeTail + " " + testPhone}, 409)
+	if !strings.Contains(r.Detail(), "记忆里不写手机号，存顾客编号") {
+		t.Fatalf("detail = %s", r.Detail())
+	}
 }
 
 func TestAIMemoryWriteToReportedDoesNotTouchIndex(t *testing.T) {
