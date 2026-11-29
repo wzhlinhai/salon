@@ -421,6 +421,17 @@ SELECT * FROM coupon_redemptions
 WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id)
 FOR SHARE;
 
+-- name: LockAftersaleSubject :one
+SELECT * FROM aftersales
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id)
+FOR SHARE;
+
+-- name: AftersaleRequestFacts :one
+SELECT a.id, a.order_id, a.type, a.status, o.business_date AS order_business_date
+FROM aftersales a
+JOIN orders o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
+WHERE a.store_id = sqlc.arg(store_id) AND a.id = sqlc.arg(id);
+
 -- name: GetOpenRequestForSubjectAndStaff :one
 SELECT * FROM ai_requests
 WHERE store_id = sqlc.arg(store_id) AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)

@@ -544,8 +544,28 @@ func TestCreateRequestDeduplicatesOpenRequest(t *testing.T) {
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
 	args := map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id}
-	model := &scriptedModel{turns: []ai.Message{toolTurn("create_request", args), toolTurn("create_request", args), finalTurn("结束")}}
+	twice := toolTurn("create_request", args)
+	// 参数不同才不会被「重复调用」拦下，走到按对象和收件人去重的分支。
+	again := toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "due_at": now.Add(time.Hour)})
+	twice.ToolCalls = append(twice.ToolCalls, ai.ToolCall{ID: "second", Name: "create_request", Arguments: again.ToolCalls[0].Arguments})
+	model := &scriptedModel{turns: []ai.Message{twice, finalTurn("结束")}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
+	// 第二次调用要成功并返回同一个交办，而不是撞唯一索引报错。
+	texts := []string{}
+	for _, messages := range model.messages {
+		var found []string
+		for _, message := range messages {
+			if message.Role == ai.RoleTool {
+				found = append(found, message.Content)
+			}
+		}
+		if len(found) > len(texts) {
+			texts = found
+		}
+	}
+	if len(texts) != 2 || !strings.Contains(texts[0], `"request_id"`) || !strings.Contains(texts[1], `"next_follow_up":null`) {
+		t.Fatalf("tool messages = %v", texts)
+	}
 	if events := allEvents(t, shop, staffInbox(t, shop, staff).ID); len(events) != 1 || events[0].Kind != storeai.EventRequest {
 		t.Fatalf("employee events = %+v", events)
 	}

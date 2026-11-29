@@ -612,7 +612,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 表：
 
 - `ai_inboxes` 收件箱。门店收件箱 `staff_id` 为空，员工收件箱 `staff_id` 有值；部分唯一索引各保证一个。`lease_token`/`lease_until` 是单 worker 租约。
-- `ai_inbox_events` 持久事件。`(inbox_id, source_key)` 唯一，重复写入不报错也不新增；`subject_kind`/`subject_id` 同时为空或同时有值；`payload` 是 JSON 对象。事件种类有 `follow_up_due`、`periodic_due`、`request`、`request_answered`、`late_answer`、`coupon_redeemed`、`coupon_linked`、`coupon_unlinked`、`coupon_revoked`、`chat_message`（员工对话）、`draft_resolved`（对话里起草的草稿被确认或拒绝）。
+- `ai_inbox_events` 持久事件。`(inbox_id, source_key)` 唯一，重复写入不报错也不新增；`subject_kind`/`subject_id` 同时为空或同时有值；`payload` 是 JSON 对象。事件种类有 `follow_up_due`、`periodic_due`、`request`、`request_answered`、`late_answer`、`coupon_redeemed`、`coupon_linked`、`coupon_unlinked`、`coupon_revoked`、`aftersale_created`、`aftersale_resolved`、`chat_message`（员工对话）、`draft_resolved`（对话里起草的草稿被确认或拒绝）。
 - `ai_sessions` 会话。按收件箱和对象接回未关闭的会话；没有对象的事件总是新开会话。`messages` 是 JSON 数组，`status` 为 `active`/`waiting`/`closed`。
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
 - `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。
@@ -642,6 +642,17 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | `unlink_coupon_order` | `coupon_unlinked`，`source_key=coupon_unlinked:<id>:<now unix 纳秒>` | 只写事件，不撤回任何东西。 |
 | `revoke_coupon` 落 `revoked` 的两条路径 | `coupon_revoked`，`source_key=coupon_revoked:<id>` | 同样 `ResolveSubject`。 |
 | `void_order` 释放已关联的团购券 | `coupon_unlinked`，`source_key=coupon_unlinked:<id>:<now unix 纳秒>` | 只写事件；券清空关联后可再次关联或撤销。 |
+
+### 售后单事件
+
+`internal/aftersales` 在 `create_aftersale`、`approve_aftersale`、`reject_aftersale` 的同一事务里写事件（`aftersales/events.go`），对象是 `Subject{kind:"aftersale", id:售后单号}`；事件失败整个操作回滚。
+
+| 操作 | 写的事件 | 同时做什么 |
+| --- | --- | --- |
+| `create_aftersale` | `aftersale_created`，`source_key=aftersale_created:<id>` | 只写事件。 |
+| `approve_aftersale`、`reject_aftersale` | `aftersale_resolved`，`source_key=aftersale_resolved:<id>` | 先 `ResolveSubject`（取消这张售后单未处理的交办、跟进和 AI 提醒），再写事件。 |
+
+payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business_date`、`service_staff_ids`（原单服务行员工）、`created_by`，没有顾客、手机号和原因原文。员工运行读不了售后单，事件批里的 `facts` 由代码按同样字段取给交办事件。
 
 ### 转交
 
@@ -750,7 +761,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 
 - `classifier_cases.json`：分类器用例，覆盖手机号两种写法、非本店/停用收件人、完全重复、跟进晚于撤销时限，以及完整姓名、夹带指令、券离时限 10 分钟标 now、还剩 50 分钟且已关联标 now、非急事标 now、正常 daily/weekly、和已发提醒意思相同只换说法。CI 用 oracle 分类器跑全部用例并断言 100%，rule 档用例断言分类器模型一次都没调用；再重放 `classifier.cassette.json`，校验 system/user 消息一致。cassette 过期时用 `go test ./internal/storeai -run TestClassifierOracleScoresPerfect -update-cassette` 重录。
-- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
+- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总。CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
 
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 

@@ -37,10 +37,17 @@ const (
 	EventCouponUnlinked = "coupon_unlinked"
 	// EventCouponRevoked 是团购核销被撤销。
 	EventCouponRevoked = "coupon_revoked"
+	// EventAftersaleCreated 是售后单创建，待审批。
+	EventAftersaleCreated = "aftersale_created"
+	// EventAftersaleResolved 是售后单审批通过或被拒绝。
+	EventAftersaleResolved = "aftersale_resolved"
 )
 
 // SubjectCouponRedemption 是团购核销记录的对象类别。
 const SubjectCouponRedemption = "coupon_redemption"
+
+// SubjectAftersale 是售后单的对象类别。
+const SubjectAftersale = "aftersale"
 
 // DouyinRevokeWindow 是抖音核销后允许撤销的时间；核销事件和分类器共用这一份。
 const DouyinRevokeWindow = time.Hour

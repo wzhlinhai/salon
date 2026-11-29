@@ -66,6 +66,12 @@ func seedAgent(t testing.TB) *eval.Fixture {
 		"unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0", "note": nil,
 	}, 200)
 
+	// 今日已结单（阿峰做的）上的一张待审批返工售后单，供售后事件用例当对象。
+	aftersale := shop.Call(t, shop.Owner, "create_aftersale", map[string]any{
+		"order_id": f.Refs["order:今日已结"], "type": "redo", "reason": "评测用返工",
+	}, 200)
+	f.Refs["aftersale:今日单返工"] = aftersale.Body["id"].(string)
+
 	staffRef := func(name string) uuid.UUID { return uuid.MustParse(f.Refs["staff:"+name]) }
 	douyin2 := uuid.MustParse(f.Refs["redemption:抖音2"])
 	employeeRequest, err := createRequest(f, staffRef("阿峰"), douyin2, "inform")
