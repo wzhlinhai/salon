@@ -31,6 +31,10 @@ const (
 	KeyAIRevisitCooldownDays = "ai_revisit_cooldown_days"
 	// KeyAIRevisitPerStaff 是每位员工每天最多回访几位顾客。
 	KeyAIRevisitPerStaff = "ai_revisit_per_staff"
+	// KeyAIPayrollPrecheckAt 是每天判断要不要做工资锁定前检查的时刻。
+	KeyAIPayrollPrecheckAt = "ai_payroll_precheck_at"
+	// KeyAIPayrollPrecheckDays 是工资自动锁定前几天开始提醒检查。
+	KeyAIPayrollPrecheckDays = "ai_payroll_precheck_days"
 )
 
 var aiAgentCatalogue = []Def{
@@ -125,6 +129,23 @@ var aiAgentCatalogue = []Def{
 		Key:   KeyAIRevisitPerStaff, Label: "每位员工每天回访几位", Kind: KindInteger, Min: 0, Max: 20, Default: 3,
 		Hint: "每天每位员工的回访清单最多几位顾客；0 为不出回访清单",
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIPayrollPrecheckAt, Label: "工资锁定前检查几点做", Kind: KindTime, Default: "10:00",
+		Hint: "每天这个时刻判断要不要做工资锁定前检查；到了提醒期的第一天才真正检查",
+		check: func(raw json.RawMessage) error {
+			var s string
+			if err := strict(raw, &s); err != nil || !isClock(s) {
+				return fmt.Errorf("工资锁定前检查几点做的格式是 \"HH:MM\"")
+			}
+			return nil
+		},
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIPayrollPrecheckDays, Label: "工资自动锁定前几天提醒检查", Kind: KindInteger, Min: 0, Max: 10, Default: 2,
+		Hint: "距工资自动锁定日这么多天内，AI 检查漏打卡、没关联单据的团购券和待审批售后单并提醒；0 为不做",
+	},
 }
 
 func init() {
@@ -190,4 +211,14 @@ func (r Rules) AIRevisitCooldownDays() int {
 // AIRevisitPerStaff 返回每位员工每天最多回访几位顾客；0 为不出回访清单。
 func (r Rules) AIRevisitPerStaff() int {
 	return r.integer(KeyAIRevisitPerStaff)
+}
+
+// AIPayrollPrecheckAt 返回每天判断要不要做工资锁定前检查的时刻 "HH:MM"。
+func (r Rules) AIPayrollPrecheckAt() string {
+	return r.text(KeyAIPayrollPrecheckAt)
+}
+
+// AIPayrollPrecheckDays 返回工资自动锁定前几天开始提醒检查；0 为不做。
+func (r Rules) AIPayrollPrecheckDays() int {
+	return r.integer(KeyAIPayrollPrecheckDays)
 }

@@ -43,6 +43,7 @@ var eventKindNames = map[string]string{
 var subjectKindNames = map[string]string{
 	SubjectCouponRedemption: "团购核销记录",
 	SubjectAftersale:        "售后单",
+	SubjectPayrollMonth:     "工资结算月",
 	SubjectDigest:           "汇总",
 }
 

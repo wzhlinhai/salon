@@ -96,6 +96,21 @@ func loadAttendance(ctx context.Context, env ops.Env, month payrollmonth.Month) 
 	return out, nil
 }
 
+// MissingCounts 返回结算月内每位在职员工还没核准的漏打卡天数，只含大于 0 的；判定与月度考勤共用同一份计算。
+func MissingCounts(ctx context.Context, env ops.Env, month payrollmonth.Month) (map[uuid.UUID]int, error) {
+	rows, err := loadAttendance(ctx, env, month)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]int{}
+	for _, row := range rows {
+		if row.Summary.Active && row.Summary.MissingCount > 0 {
+			out[row.Summary.Staff.ID] = row.Summary.MissingCount
+		}
+	}
+	return out, nil
+}
+
 func staffAttendance(ctx context.Context, env ops.Env, month string, id uuid.UUID) (*StaffAttendance, error) {
 	m, err := payrollmonth.Parse(month)
 	if err != nil {

@@ -23,6 +23,7 @@ func Register(r *ops.Registry) {
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: markMyReminderRead,
 	})
 	registerRevisitOps(r)
+	registerPayrollPrecheckOps(r)
 }
 
 // MyReminder 是「我的提醒」里的一条话题，replies 是同一话题已发出的后续。

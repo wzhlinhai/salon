@@ -82,7 +82,7 @@ func TestRunToolsOfferAftersaleSubjectKind(t *testing.T) {
 	store := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, newRunner(shop, store).Run)
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id}})
-	want := strings.Join([]string{storeai.SubjectCouponRedemption, storeai.SubjectAftersale}, ",")
+	want := strings.Join([]string{storeai.SubjectCouponRedemption, storeai.SubjectAftersale, storeai.SubjectPayrollMonth}, ",")
 	for _, name := range []string{"schedule_follow_up", "create_request"} {
 		if got := strings.Join(subjectKindEnum(t, store.tools[0], name), ","); got != want {
 			t.Fatalf("%s subject_kind = %s", name, got)
