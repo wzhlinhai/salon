@@ -1,0 +1,229 @@
+<script setup lang="ts">
+import type { components } from '~/utils/api'
+import { memoryFileLabel, MEMORY_MAX_BYTES, utf8Bytes } from '~/utils/aiMemory'
+
+// AI 记忆：门店 AI 和本人的 AI 每次做事前都会读「给 AI 的规矩」（instructions.md），照着办；
+// 下面是 AI 自己记下的笔记、进行中的事和已经告诉过的，人只能看和删（记错的删掉）。
+// 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
+definePageMeta({ title: 'AI 记忆', width: 'narrow', description: 'AI 每次做事前都会先读这里写的规矩，照着办。', art: 'roller' })
+
+type MemoryFile = components['schemas']['MemoryFile']
+type Scope = 'store' | 'me'
+
+const api = useApi()
+const toast = useToast()
+const { me } = useMe()
+
+const owner = computed(() => !!me.value?.is_owner)
+const scope = ref<Scope>('me')
+const tabs = computed(() => [
+  { key: 'store' as const, label: '门店的' },
+  { key: 'me' as const, label: '我的' }
+])
+
+const loaded = ref(false)
+const loadError = ref('')
+const files = ref<MemoryFile[]>([])
+// 规矩：saved 是服务端现在的内容，draft 是输入框里的字。
+const saved = ref('')
+const draft = ref('')
+const saving = ref(false)
+const guard = useRequestGuard()
+const filesGuard = useRequestGuard()
+
+// 展开看的文件内容，按路径缓存；切换范围时清掉，删了文件时去掉那一条。
+const contents = ref<Record<string, string>>({})
+const reading = ref<Record<string, boolean>>({})
+// 切到另一套时，没保存的字按范围留着，切回来接着改。
+const unsaved = new Map<Scope, string>()
+
+const noted = computed(() => files.value.filter(f => f.path !== 'instructions.md' && f.path !== 'index.md'))
+const dirty = computed(() => draft.value !== saved.value)
+const bytes = computed(() => utf8Bytes(draft.value))
+const tooLong = computed(() => bytes.value > MEMORY_MAX_BYTES)
+
+async function load() {
+  const current = guard.next()
+  const body = { scope: scope.value }
+  const [list, instructions] = await Promise.all([
+    api.POST('/api/ops/list_ai_memory', { body }),
+    api.POST('/api/ops/get_ai_memory_file', { body: { ...body, path: 'instructions.md' } })
+  ])
+  if (!current()) return
+  if (!list.data || !instructions.data) {
+    const error = errorText(list.error ?? instructions.error)
+    if (loaded.value) toast.add({ title: error, color: 'error' })
+    else loadError.value = error
+    return
+  }
+  files.value = list.data.files
+  saved.value = instructions.data.content
+  draft.value = unsaved.get(scope.value) ?? instructions.data.content
+  unsaved.delete(scope.value)
+  loadError.value = ''
+  loaded.value = true
+}
+
+// 删了一条后只重读列表：输入框里没保存的字和别的已展开内容都不动。
+// 换了范围（guard）或又删了一条（filesGuard）时，这次的结果作废；不打断正在保存或展开的请求。
+async function loadFiles() {
+  const scoped = guard.hold()
+  const latest = filesGuard.next()
+  const { data, error } = await api.POST('/api/ops/list_ai_memory', { body: { scope: scope.value } })
+  if (!scoped() || !latest()) return
+  if (!data) {
+    toast.add({ title: errorText(error), color: 'error' })
+    return
+  }
+  files.value = data.files
+}
+
+// 换一套：先清空，免得一瞬间把门店的规矩显示在「我的」下面；没保存的字留给那一套。
+watch(scope, (_, previous) => {
+  if (loaded.value && dirty.value) unsaved.set(previous, draft.value)
+  loaded.value = false
+  loadError.value = ''
+  files.value = []
+  saved.value = ''
+  draft.value = ''
+  contents.value = {}
+  reading.value = {}
+  void load()
+})
+
+// 老板先看门店的：改范围会由上面的 watch 去读，不再另读一次。
+onMounted(() => {
+  if (owner.value) scope.value = 'store'
+  else void load()
+})
+
+async function save() {
+  if (saving.value || !dirty.value || tooLong.value) return
+  saving.value = true
+  const current = guard.hold()
+  try {
+    const { data, error } = await api.POST('/api/ops/set_ai_instructions', { body: { scope: scope.value, content: draft.value } })
+    if (!current()) return
+    if (!data) {
+      toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    saved.value = data.content
+    draft.value = data.content
+    toast.add({ title: data.exists ? '已保存，AI 下次做事就按这个来' : '已清空规矩' })
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggle(file: MemoryFile, event: Event) {
+  if (!(event.target as HTMLDetailsElement).open || file.path in contents.value || reading.value[file.path]) return
+  const current = guard.hold()
+  reading.value[file.path] = true
+  try {
+    const { data, error } = await api.POST('/api/ops/get_ai_memory_file', { body: { scope: scope.value, path: file.path } })
+    if (!current()) return
+    if (!data) {
+      toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    contents.value[file.path] = data.content
+  } finally {
+    reading.value[file.path] = false
+  }
+}
+
+function deletable(file: MemoryFile) {
+  return file.path.startsWith('notes/') || file.path.startsWith('progress/')
+}
+
+const deletion = useModalForm()
+const { open: deleteOpen, saving: deleting } = deletion
+const target = ref<MemoryFile>()
+
+function askDelete(file: MemoryFile) {
+  deletion.begin(() => {
+    target.value = file
+  })
+}
+
+async function remove() {
+  const path = target.value!.path
+  await deletion.save(async (current) => {
+    const { error } = await api.POST('/api/ops/delete_ai_memory_file', { body: { scope: scope.value, path } })
+    if (error) {
+      if (current()) toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    const { [path]: _, ...rest } = contents.value
+    contents.value = rest
+    void loadFiles()
+    if (!current()) return
+    deleteOpen.value = false
+    toast.add({ title: '已删掉，AI 以后不会再按它来' })
+  })
+}
+</script>
+
+<template>
+  <div class="space-y-8">
+    <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="哪一套记忆" testid="memory-scope" />
+
+    <ListSkeleton v-if="!loaded && !loadError" />
+    <LoadError v-else-if="!loaded" title="AI 记忆没有读出来" :hint="loadError" @retry="load()" />
+
+    <template v-else>
+      <section data-testid="memory-instructions">
+        <h2 class="sec">给 AI 的规矩</h2>
+        <p class="mb-2 text-meta text-muted">
+          {{ scope === 'store' ? '门店 AI 盯店里的事时照着办，比如「团购券先找核销的人，找不到再找店长」。' : '你的 AI 回答你、给你写提醒时照着办，比如「提醒合成一条，早上别发」。' }}
+          不写手机号。
+        </p>
+        <UTextarea
+          v-model="draft"
+          :rows="8"
+          autoresize
+          class="w-full"
+          aria-label="给 AI 的规矩"
+          placeholder="一条一行，写你希望 AI 怎么做。"
+          data-testid="memory-instructions-input"
+        />
+        <div class="mt-2 flex items-center justify-end gap-2">
+          <span v-if="tooLong" class="me-auto text-meta text-error">太长了，删掉一些再保存</span>
+          <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">不改了</UButton>
+          <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
+        </div>
+      </section>
+
+      <section data-testid="memory-files">
+        <h2 class="sec">AI 自己记下的</h2>
+        <EmptyState v-if="!noted.length" title="还没记下什么" hint="AI 做事时会把进行中的事、你纠正过的做法记在这里。" />
+        <ul v-else class="divide-y divide-default border-y border-default">
+          <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
+            <details @toggle="toggle(file, $event)">
+              <summary class="flex cursor-pointer items-center gap-2 text-sm">
+                <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate">{{ memoryFileLabel(file.path) }}</span>
+                <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.updated_at) }}</span>
+              </summary>
+              <div class="mt-2 ps-6">
+                <p v-if="reading[file.path]" class="text-meta text-muted">正在读…</p>
+                <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
+                <p v-else class="text-meta text-muted">没读出来，收起再展开试一次。</p>
+                <UButton v-if="deletable(file)" class="mt-2" size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+              </div>
+            </details>
+          </li>
+        </ul>
+      </section>
+    </template>
+
+    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? memoryFileLabel(target.path) : ''}」？`" description="AI 以后不会再按这条来，删了不能恢复。">
+      <template #footer>
+        <ModalActions cancel-label="不删了" @cancel="deleteOpen = false">
+          <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删掉</UButton>
+        </ModalActions>
+      </template>
+    </UModal>
+  </div>
+</template>
