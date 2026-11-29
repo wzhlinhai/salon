@@ -90,7 +90,19 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 	return events
 }
 
+// allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单定时器；那一个用 revisitTimer 取。
 func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTimer {
+	t.Helper()
+	timers := []dbgen.AiTimer{}
+	for _, timer := range rawTimers(t, shop, inboxID) {
+		if timer.PeriodicKey == nil || *timer.PeriodicKey != storeai.RevisitList {
+			timers = append(timers, timer)
+		}
+	}
+	return timers
+}
+
+func rawTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTimer {
 	t.Helper()
 	var timers []dbgen.AiTimer
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {

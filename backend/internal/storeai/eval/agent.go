@@ -271,6 +271,7 @@ var agentWriteTools = map[string]bool{
 	"cancel_request":     true,
 	"remind_me":          true,
 	"send_digest":        true,
+	"assign_revisit":     true,
 	"finish":             true,
 }
 
@@ -408,6 +409,11 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 	if expected.Tool == "send_digest" {
 		if _, ok := args["body"]; !ok {
 			args["body"] = "汇总：有通知和昨日日结要看一下。"
+		}
+	}
+	if expected.Tool == "assign_revisit" {
+		if _, ok := args["script"]; !ok {
+			args["script"] = "{称呼}，您卡里还有次数没用，这周有空来店里坐坐吗？可以先约个时间。"
 		}
 	}
 	raw, err := json.Marshal(args)

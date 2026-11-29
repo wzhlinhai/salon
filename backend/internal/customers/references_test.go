@@ -33,8 +33,9 @@ func TestEveryCustomerReferenceIsMerged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 日志只追加，关联写入时的顾客和操作者，不随合并改挂；创建人也是历史记录。
+	// 回访清单行是当天的历史记录，不随合并改挂（候选已排除被合并的顾客）。
 	// 其余外键仍须全部登记。
-	expected := []string{"audit_log.customer_id", "audit_log.actor_customer_id", "customers.created_by_customer", "appointments.created_by_customer", "appointment_events.actor_customer_id"}
+	expected := []string{"audit_log.customer_id", "audit_log.actor_customer_id", "customers.created_by_customer", "appointments.created_by_customer", "appointment_events.actor_customer_id", "ai_revisits.customer_id"}
 	for _, ref := range customerReferences {
 		expected = append(expected, ref.table+"."+ref.column)
 	}

@@ -21,6 +21,16 @@ const (
 	KeyAIWeeklyDigestAt = "ai_weekly_digest_at"
 	// KeyAIOffDutyNowRedirect 是不在班的收件人的「立即」通知另抄送给谁。
 	KeyAIOffDutyNowRedirect = "ai_off_duty_now_redirect"
+	// KeyAIRevisitListAt 是每天出回访清单的时刻。
+	KeyAIRevisitListAt = "ai_revisit_list_at"
+	// KeyAIRevisitLapsedDays 是多少天没来算「好久没来」。
+	KeyAIRevisitLapsedDays = "ai_revisit_lapsed_days"
+	// KeyAIRevisitCardIdleDays 是卡里有余量的顾客多少天没来才进回访清单。
+	KeyAIRevisitCardIdleDays = "ai_revisit_card_idle_days"
+	// KeyAIRevisitCooldownDays 是同一位顾客列进回访清单后多少天内不再列。
+	KeyAIRevisitCooldownDays = "ai_revisit_cooldown_days"
+	// KeyAIRevisitPerStaff 是每位员工每天最多回访几位顾客。
+	KeyAIRevisitPerStaff = "ai_revisit_per_staff"
 )
 
 var aiAgentCatalogue = []Def{
@@ -83,6 +93,38 @@ var aiAgentCatalogue = []Def{
 		},
 		Hint: "收件人当时没在上班时，「立即」通知另抄送一份给谁；原收件人照样收到",
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIRevisitListAt, Label: "回访清单几点出", Kind: KindTime, Default: "09:30",
+		Hint: "每天这个时刻 AI 给每位员工挑出今天要回访的顾客，并写好话术",
+		check: func(raw json.RawMessage) error {
+			var s string
+			if err := strict(raw, &s); err != nil || !isClock(s) {
+				return fmt.Errorf("回访清单几点出的格式是 \"HH:MM\"")
+			}
+			return nil
+		},
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIRevisitLapsedDays, Label: "多少天没来算好久没来", Kind: KindInteger, Min: 1, Max: 3650, Default: 60,
+		Hint: "顾客超过这么多天没到店，就可能进回访清单；单位天",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIRevisitCardIdleDays, Label: "卡里有余量的顾客多少天没来才列", Kind: KindInteger, Min: 0, Max: 365, Default: 14,
+		Hint: "有储值或次卡余量的顾客，距上次到店至少这么多天才进回访清单；单位天",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIRevisitCooldownDays, Label: "回访过的顾客多久不再列", Kind: KindInteger, Min: 0, Max: 365, Default: 30,
+		Hint: "顾客进过回访清单后，这么多天内不再列进；单位天",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIRevisitPerStaff, Label: "每位员工每天回访几位", Kind: KindInteger, Min: 0, Max: 20, Default: 3,
+		Hint: "每天每位员工的回访清单最多几位顾客；0 为不出回访清单",
+	},
 }
 
 func init() {
@@ -123,4 +165,29 @@ func (r Rules) AIWeeklyDigestAt() string {
 // same_position_then_manager、manager 或 off。
 func (r Rules) AIOffDutyNowRedirect() string {
 	return r.text(KeyAIOffDutyNowRedirect)
+}
+
+// AIRevisitListAt 返回每天出回访清单的时刻 "HH:MM"。
+func (r Rules) AIRevisitListAt() string {
+	return r.text(KeyAIRevisitListAt)
+}
+
+// AIRevisitLapsedDays 返回超过多少天没到店算「好久没来」。
+func (r Rules) AIRevisitLapsedDays() int {
+	return r.integer(KeyAIRevisitLapsedDays)
+}
+
+// AIRevisitCardIdleDays 返回卡里有余量的顾客至少多少天没到店才列进回访清单。
+func (r Rules) AIRevisitCardIdleDays() int {
+	return r.integer(KeyAIRevisitCardIdleDays)
+}
+
+// AIRevisitCooldownDays 返回顾客进过回访清单后多少天内不再列进。
+func (r Rules) AIRevisitCooldownDays() int {
+	return r.integer(KeyAIRevisitCooldownDays)
+}
+
+// AIRevisitPerStaff 返回每位员工每天最多回访几位顾客；0 为不出回访清单。
+func (r Rules) AIRevisitPerStaff() int {
+	return r.integer(KeyAIRevisitPerStaff)
 }

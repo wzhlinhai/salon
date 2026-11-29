@@ -90,6 +90,39 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 	return writes + n, nil
 }
 
+// alignRevisitTimer 每轮把门店收件箱的回访清单定时器对齐到 ai_revisit_list_at。
+// 今天回访表里已经有行（清单已出过）时，落在今天的下一次推到明天，避免同一天出两次。
+func alignRevisitTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
+	tenantID, err := q.StoreTenant(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+	if err != nil {
+		return 0, err
+	}
+	inbox, err := EnsureInbox(ctx, q, storeID, nil)
+	if err != nil {
+		return 0, err
+	}
+	dayStart, dayEnd := digestDayRange(now)
+	listed, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
+		StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
+	})
+	if err != nil {
+		return 0, err
+	}
+	due, err := nextDailyDigestDue(now, rules.AIRevisitListAt(), listed)
+	if err != nil {
+		return 0, err
+	}
+	key, repeat := RevisitList, "daily"
+	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
+		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	})
+}
+
 // nextDailyDigestDue 返回严格晚于 now 的下一个 HH:MM。
 // 如果今天已经发过当日汇总，就把落在今天的下一次推到明天，避免同一天发两条。
 func nextDailyDigestDue(now time.Time, clock string, alreadySent bool) (time.Time, error) {

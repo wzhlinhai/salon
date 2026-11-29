@@ -100,3 +100,54 @@ func TestAIOffDutyNowRedirectSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestAIRevisitSettings(t *testing.T) {
+	s := open(t)
+	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
+	at := setting(t, r, settings.KeyAIRevisitListAt)
+	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "回访清单几点出" || at["value"] != "09:30" || at["is_default"] != true {
+		t.Fatalf("revisit list at = %v", at)
+	}
+	cases := []struct {
+		key      string
+		def      float64
+		min, max float64
+		label    string
+		badAbove int
+	}{
+		{settings.KeyAIRevisitLapsedDays, 60, 1, 3650, "多少天没来算好久没来", 3651},
+		{settings.KeyAIRevisitCardIdleDays, 14, 0, 365, "卡里有余量的顾客多少天没来才列", 366},
+		{settings.KeyAIRevisitCooldownDays, 30, 0, 365, "回访过的顾客多久不再列", 366},
+		{settings.KeyAIRevisitPerStaff, 3, 0, 20, "每位员工每天回访几位", 21},
+	}
+	for _, tc := range cases {
+		got := setting(t, r, tc.key)
+		if got["group"] != "ai" || got["kind"] != "integer" || got["label"] != tc.label || got["hint"] == "" {
+			t.Fatalf("%s = %v", tc.key, got)
+		}
+		if got["value"] != tc.def || got["default"] != tc.def || got["min"] != tc.min || got["max"] != tc.max || got["is_default"] != true {
+			t.Fatalf("%s = %v", tc.key, got)
+		}
+		if bad := s.change(s.owner, tc.key, tc.badAbove, day(0), 409); bad.Detail() == "" {
+			t.Fatal(bad)
+		}
+	}
+	if bad := s.change(s.owner, settings.KeyAIRevisitListAt, "9点半", day(0), 409); bad.Detail() != "回访清单几点出的格式是 \"HH:MM\"" {
+		t.Fatal(bad)
+	}
+	s.change(s.owner, settings.KeyAIRevisitListAt, "10:15", day(0), 200)
+	s.change(s.owner, settings.KeyAIRevisitLapsedDays, 90, day(0), 200)
+	s.change(s.owner, settings.KeyAIRevisitCooldownDays, 0, day(0), 200)
+	s.change(s.owner, settings.KeyAIRevisitPerStaff, 0, day(0), 200)
+	s.change(s.owner, settings.KeyAIRevisitCardIdleDays, 7, day(0), 200)
+	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
+		rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
+		if err != nil {
+			return err
+		}
+		if rules.AIRevisitListAt() != "10:15" || rules.AIRevisitLapsedDays() != 90 || rules.AIRevisitCooldownDays() != 0 || rules.AIRevisitPerStaff() != 0 || rules.AIRevisitCardIdleDays() != 7 {
+			t.Errorf("revisit rules = %s %d %d %d", rules.AIRevisitListAt(), rules.AIRevisitLapsedDays(), rules.AIRevisitCooldownDays(), rules.AIRevisitPerStaff())
+		}
+		return nil
+	})
+}
