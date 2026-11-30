@@ -42,7 +42,7 @@ func answerRequest(t *testing.T, shop *optest.Shop, now time.Time, requestID, st
 	var request dbgen.AiRequest
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		var err error
-		request, err = storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice)
+		request, err = storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice, "")
 		return err
 	})
 	if err != nil {
@@ -53,7 +53,7 @@ func answerRequest(t *testing.T, shop *optest.Shop, now time.Time, requestID, st
 
 func answerRequestErr(shop *optest.Shop, now time.Time, requestID, staffID uuid.UUID, choice string) error {
 	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice)
+		_, err := storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice, "")
 		return err
 	})
 }

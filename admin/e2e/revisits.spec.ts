@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { login, owner } from './helpers'
 
-// 骨架第 5 步 5b：首页「今日回访」，复制话术，标已回访或跳过，处理完的收起来。
+// 骨架第 5 步 5b：首页「今日回访」，复制话术，标已回访（选顾客的反应，工单 #421）或跳过，处理完的收起来。
 
 const ids = {
   card: '00000000-0000-4000-8000-000000000001',
@@ -25,10 +25,10 @@ async function serve(page: Page, items: ReturnType<typeof revisits>) {
 test('今日回访：复制话术，标已回访、跳过，都处理完写一句', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const items = revisits()
-  const marked: Array<{ id: string, status: string }> = []
+  const marked: Array<{ id: string, status: string, reaction?: string }> = []
   await serve(page, items)
   await page.route('**/api/ops/mark_revisit', async (route) => {
-    const body = route.request().postDataJSON() as { id: string, status: string }
+    const body = route.request().postDataJSON() as { id: string, status: string, reaction?: string }
     marked.push(body)
     items.find(item => item.id === body.id)!.status = body.status
     return route.fulfill({ json: body })
@@ -47,18 +47,26 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   await expect(first.getByRole('button', { name: '已复制' })).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(items[0]!.script)
 
+  // 已回访先选顾客的反应；取消回到原来的按钮，什么都不发。
   await first.getByRole('button', { name: '已回访' }).click()
+  await first.getByTestId('revisit-reactions').getByRole('button', { name: '取消' }).click()
+  await expect(first.getByTestId('revisit-reactions')).toHaveCount(0)
+  expect(marked).toEqual([])
+  await first.getByRole('button', { name: '已回访' }).click()
+  await first.getByRole('button', { name: '约了' }).click()
   await expect(card.locator('[data-revisit]')).toHaveCount(2)
   await expect(card).toContainText('已处理 1')
 
   await card.locator(`[data-revisit="${ids.lapsed}"]`).getByRole('button', { name: '跳过' }).click()
-  await card.locator(`[data-revisit="${ids.stored}"]`).getByRole('button', { name: '已回访' }).click()
+  const stored = card.locator(`[data-revisit="${ids.stored}"]`)
+  await stored.getByRole('button', { name: '已回访' }).click()
+  await stored.getByRole('button', { name: '没接' }).click()
   await expect(card.getByText('今天的回访都处理完了。')).toBeVisible()
   await expect(card).toContainText('已处理 3')
   expect(marked).toEqual([
-    { id: ids.card, status: 'done' },
+    { id: ids.card, status: 'done', reaction: 'booked' },
     { id: ids.lapsed, status: 'skipped' },
-    { id: ids.stored, status: 'done' }
+    { id: ids.stored, status: 'done', reaction: 'no_answer' }
   ])
 })
 

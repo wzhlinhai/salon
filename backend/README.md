@@ -651,9 +651,9 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
 - `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。
 - `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条；`digest_id` 指向带上的那条汇总，汇总行自己的 `subject_kind='digest'`、`digest_id` 必须为空。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
-- `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
+- `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；处理时可留一句说明 `note`（迁移 00075，选填，去首尾空白后 1–200 字，空白当没写、存 NULL；`CHECK` 兜底），**只存在这张表里，绝不进 `request_answered`/`late_answer` 事件 payload**（收件箱之间不传自由文字，`TestAnswerMyRequestNoteNeverInEventPayload` 守着）；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
-- `ai_revisits` 回访清单（迁移 00072）。营业日、员工、顾客、原因（`card_balance`/`lapsed`）、话术（1–120 字）、状态 `open`/`done`/`skipped`、`handled_at`；同一门店同一营业日同一顾客唯一，`customer_id` 是历史记录不随顾客合并改挂（`TestEveryCustomerReferenceIsMerged` 里登记）；应用角色只能改 `status`、`handled_at`。
+- `ai_revisits` 回访清单（迁移 00072）。营业日、员工、顾客、原因（`card_balance`/`lapsed`）、话术（1–120 字）、状态 `open`/`done`/`skipped`、`handled_at`；同一门店同一营业日同一顾客唯一，`customer_id` 是历史记录不随顾客合并改挂（`TestEveryCustomerReferenceIsMerged` 里登记）；应用角色只能改 `status`、`handled_at`、`reaction`。`reaction`（迁移 00075）是标已回访时顾客的反应：`booked` 约了、`no_answer` 没接、`not_needed` 不需要、`already_booked` 已经约过；`CHECK` 限定取值，且只有 `status='done'` 才能有；此前标的已回访行为空，不回填、不加 `NOT NULL`。是否回店不另存，靠订单查。
 
 流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字；置 failed 时同一事务里通知在职老板。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
@@ -663,7 +663,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 | 操作 | 说明 |
 | --- | --- |
-| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`notifications` 是汇总带上来的通知（正文、档位、对象、`sent_at`、`read_at`），被带上的通知不再单独作为顶层条目。`digest_id` 非空的行不列顶层；有 `parent_id` 的后续仍照旧出现在原话题的 `replies` 里。`unread_count` 数所有 `digest_id` 为空的已发未读行（含后续），汇总行本身计一次，避免和它带的通知重复。 每条还带 `drafts`（数组，非 null）：`ai_drafts.reminder_id` 指向这条话题父条、本人可见（沿用 `drafts` 包的 `visible`）、仍为 pending 且未过期的草稿，每项 `id`、`summary`、`status`（恒为 `pending`）、`can_confirm`；一次 `reminder_id = ANY(...)` 批量查询取全部，查询条数不随提醒数增长。汇总条目（`subject_kind=digest`）和 `replies` 不带草稿。 |
+| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`notifications` 是汇总带上来的通知（正文、档位、对象、`sent_at`、`read_at`），被带上的通知不再单独作为顶层条目。`digest_id` 非空的行不列顶层；有 `parent_id` 的后续仍照旧出现在原话题的 `replies` 里。`unread_count` 数所有 `digest_id` 为空的已发未读行（含后续），汇总行本身计一次，避免和它带的通知重复。 每条还带 `drafts`（数组，非 null）：`ai_drafts.reminder_id` 指向这条话题父条、本人可见（沿用 `drafts` 包的 `visible`）、仍为 pending 且未过期的草稿，每项 `id`、`summary`、`status`（恒为 `pending`）、`can_confirm`；一次 `reminder_id = ANY(...)` 批量查询取全部，查询条数不随提醒数增长。汇总条目（`subject_kind=digest`）和 `replies` 不带草稿。每条非汇总条目可带 `request`（对象；huma 不支持对象指针的 `nullable`，所以用 `omitempty`：没有交办、或是汇总条目时**省略该字段**，OpenAPI 里是可选的 `request?`）：本人（`to_staff_id`）在同一对象上 `status='open'` 的最新一条交办，含 `id`、`kind`、`options`（字符串数组，`inform` 为空数组）；别人的、已处理或已改交的、别的对象的都不出，汇总条目和 `replies` 不带；按对象编号一次 `subject_id = ANY(...)` 批量查询取全部，查询条数不随提醒数增长（`TestMyReminderRequestQueryCount`）。 |
 | `mark_my_reminder_read` | 把本人的一条话题父条、它已发出的子条，以及汇总带上的通知中未读的置为已读；别人的、不存在的、撤回的、未发出的、只挂在汇总下但不是汇总父条的通知返回 404；已读再标不报错。这是阅读状态，不写操作日志。 |
 
 ### 团购券事件
@@ -735,14 +735,16 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 `main.go` 只有在 `AI_AGENT=on` 且配置了 AI 模型时才 `go storeai.RunLoop(...)`，默认关闭；启动时打一行日志说明开关状态。系统提示里写明本步流程：`coupon_redeemed` 定跟进；跟进到点用 `get_redemption` 或 `list_redemptions`（营业日范围、`unlinked_only=true`）查券，返回里有 `redeemed_by` 核销人员工编号，未关联就交办给 `redeemed_by`，`due_at` 用撤销时限（抖音为 `redeemed_at` + 1 小时）；交办跟进到点 `hand_over`；`coupon_linked`/`coupon_revoked` 结束；`coupon_unlinked` 重新定跟进。员工运行的系统提示补了固定流程：收到 `request` 事件后用事件里的 `subject` 调 `remind_me` 给本人写提醒（离 `due_at`/撤销时限不到 1 小时或会损失钱用 `now`，否则 `daily`；正文一句话说要做什么，不写顾客姓名和手机号），然后 `finish waiting`；写之前可以读券确认，读不到也不阻塞写提醒。员工提示同时写上三档判断标准，并说明「立即」会被分类器复查。
 
-还没接：前端、交办的页面回答操作、草稿发起人为空。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
+还没接：前端、草稿发起人为空。
+
+**员工处理交办（工单 #421）。** `answer_my_request {id, choice?, note?}`（`ops.LoggedIn`，Write，`AINone`，不向 AI 开放）调 `AnswerRequest`，只能处理发给本人的交办：别人的、不存在的、已不在店的都报「没有这条交办」，`answered`/`cancelled` 报「这条交办已经处理过了」。`ask`/`review` 的 `choice` 必须是 `options` 之一，否则报「请选择交办给出的选项」；`inform` 不能带 `choice`（报「这条交办只是通知，不用选答案」），处理后同样置 `answered`、`answer` 留空，事件 payload 里没有 `choice`；`note` 最多 200 字，超出报「说明最多 200 字」。含控制字符（含 NUL、换行）报「说明里不能有特殊控制字符」。`open` 的处理置 `answered` 并给门店收件箱发 `request_answered`；`reassigned` 的晚到回答不改状态、发 `late_answer`，`note` 照样写进原交办行；payload 保持原有字段，不含 `note`。同一事务里把本人在这个对象上未读、未撤回的提醒（话题父条和后续）标为已读，别人的不动。业务办完自动关（`ResolveSubject`）和门店 AI 的 `cancel_request` 不留说明。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
 
 ### 回访清单（骨架第 5 步 b）
 
 - 定时器：门店收件箱的周期定时器 `revisit_list`，每天 `ai_revisit_list_at` 到点（`alignRevisitTimer`，每轮和汇总定时器一起对齐；设置改了 `due_at` 跟着改，当天 `ai_revisits` 已有行就排到明天）。到点写 `periodic_due`（`periodic_key=revisit_list`）进门店收件箱；`ai_revisit_per_staff=0` 时这类事件不调模型直接结束。
 - 候选：`list_revisit_candidates`（Read + AIDirect，权限 `customer.assign`，即店长和老板有、普通员工没有）由代码算。原因 `card_balance`：有效次卡/套餐有余次或有效储值卡有余额，且距最近一次已结账单至少 `ai_revisit_card_idle_days` 天；`lapsed`：距最近一次已结账单超过 `ai_revisit_lapsed_days` 天。负责员工是最近一次已结账单里第一位在职的服务员工，没有在职的就跳过。排除冷却期内已列进清单的、今天有有效预约（待到店/已确认/已完成）的、没留手机号和已合并的顾客。按员工分组，每人最多 (`ai_revisit_per_staff` − 今天已分配)×2 条，今天已满额的员工不出，有余量的在前，其次没来天数长的在前；一次最多 60 行（`maxRevisitCandidates`，为不超工具结果上限），多查 1 行判断，超出时 `more=true`，写完这一批再调一次就是下一批（已分配的顾客进冷却、满额员工被排除）。只返回编号、原因、天数和余量（余量是顾客的储值和次数，所以权限用 `customer.assign`），不返回姓名、手机号、备注。提示词要求同一轮一次发出这一批全部 `assign_revisit`；被中止（RunLimitError，如重复调用）的事件按失败处理、不重试，已写入的回访保留，老板收到失败提醒。
 - 工具：门店运行专用写工具 `assign_revisit(staff_id, customer_id, reason, script)`。拒绝都是 `ops.Rule`：员工须是本店在职、顾客须在本店且未合并、原因二选一、话术 1–120 字且不含手机号、必须含「{称呼}」、顾客在冷却期内、员工今天已满 `ai_revisit_per_staff`。同一门店同一营业日的分配用咨询锁串行，上限和冷却不会被并发突破。
-- 员工操作（`customer.view`，`AINone`；返回顾客姓名和余量，没有该权限 403）：`list_my_revisits` 返回本人今天营业日的回访项，话术里的「{称呼}」换成顾客称呼，天数和余量现算；`mark_revisit {id, status: done|skipped}` 只能改本人、今天、`open` 的，否则 409；别人的行查询里按员工过滤，不会先锁。
+- 员工操作（`customer.view`，`AINone`；返回顾客姓名和余量，没有该权限 403）：`list_my_revisits` 返回本人今天营业日的回访项，话术里的「{称呼}」换成顾客称呼，天数和余量现算；`mark_revisit {id, status: done|skipped, reaction?}` 只能改本人、今天、`open` 的，否则 409；`status=done` 必须带 `reaction`（四选一），不带报「标已回访要选顾客的反应」；`status=skipped` 带了报「跳过不用选反应」；结果和 `list_my_revisits` 的每项都带 `reaction`（可空）；别人的行查询里按员工过滤，不会先锁。
 
 ### 工资锁定前检查（骨架第 5 步 c）
 

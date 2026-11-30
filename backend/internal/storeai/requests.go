@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -70,9 +73,14 @@ func CreateRequest(ctx context.Context, q *dbgen.Queries, now time.Time, in Crea
 	return request, nil
 }
 
+// maxRequestNoteRunes 是交办说明的字数上限，和 ai_requests.note 的 CHECK 一致。
+const maxRequestNoteRunes = 200
+
 // AnswerRequest 是收件人对一条交办的本人回答。open 的回答置 answered 并通知门店；
 // reassigned 的晚到回答不改状态，作为 late_answer 交门店核对。
-func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, requestID, staffID uuid.UUID, choice string) (dbgen.AiRequest, error) {
+// ask 和 review 必须选 options 里的一项；inform 没有可选答案，不能带 choice，answer 留空。
+// note 是选填的一句「最后怎么处理的」：去首尾空白后为空就不写，只存进交办行，绝不进事件 payload（收件箱之间不传自由文字）。
+func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, requestID, staffID uuid.UUID, choice, note string) (dbgen.AiRequest, error) {
 	request, err := q.LockRequest(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbgen.AiRequest{}, ErrRequestNotFound
@@ -93,14 +101,31 @@ func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 	if request.Status == "answered" || request.Status == "cancelled" {
 		return dbgen.AiRequest{}, ErrRequestClosed
 	}
-	options := requestOptions(request.Options)
-	if !containsOption(options, choice) {
-		return dbgen.AiRequest{}, ErrInvalidAnswer
+	var answer *string
+	if request.Kind == "inform" {
+		if choice != "" {
+			return dbgen.AiRequest{}, ErrInformChoice
+		}
+	} else {
+		if !containsOption(requestOptions(request.Options), choice) {
+			return dbgen.AiRequest{}, ErrInvalidAnswer
+		}
+		answer = &choice
+	}
+	var noteText *string
+	if trimmed := strings.TrimSpace(note); trimmed != "" {
+		if strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return dbgen.AiRequest{}, ErrNoteControlChar
+		}
+		if utf8.RuneCountInString(trimmed) > maxRequestNoteRunes {
+			return dbgen.AiRequest{}, ErrInvalidNote
+		}
+		noteText = &trimmed
 	}
 	switch request.Status {
 	case "open":
 		answered, err := q.SetRequestAnswered(ctx, dbgen.SetRequestAnsweredParams{
-			Answer: &choice, AnsweredAt: timestamp(now), ID: request.ID, StoreID: request.StoreID,
+			Answer: answer, AnsweredAt: timestamp(now), Note: noteText, ID: request.ID, StoreID: request.StoreID,
 		})
 		if err != nil {
 			return dbgen.AiRequest{}, err
@@ -109,9 +134,7 @@ func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 		if err != nil {
 			return dbgen.AiRequest{}, err
 		}
-		payload, err := json.Marshal(map[string]any{
-			"request_id": request.ID, "choice": choice, "answered_at": now,
-		})
+		payload, err := json.Marshal(answerPayload(request.ID, answer, now, nil))
 		if err != nil {
 			return dbgen.AiRequest{}, err
 		}
@@ -128,16 +151,14 @@ func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 		if err != nil {
 			return dbgen.AiRequest{}, err
 		}
-		body := map[string]any{
-			"request_id": request.ID, "choice": choice, "answered_at": now,
-		}
+		var successorID *uuid.UUID
 		successor, err := q.GetSuccessor(ctx, &request.ID)
 		if err == nil {
-			body["reassigned_request_id"] = successor.ID
+			successorID = &successor.ID
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return dbgen.AiRequest{}, err
 		}
-		payload, err := json.Marshal(body)
+		payload, err := json.Marshal(answerPayload(request.ID, answer, now, successorID))
 		if err != nil {
 			return dbgen.AiRequest{}, err
 		}
@@ -148,10 +169,26 @@ func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 		}); err != nil {
 			return dbgen.AiRequest{}, err
 		}
-		return request, nil
+		if noteText == nil {
+			return request, nil
+		}
+		return q.SetRequestNote(ctx, dbgen.SetRequestNoteParams{Note: noteText, ID: request.ID, StoreID: request.StoreID})
 	default:
 		return dbgen.AiRequest{}, ErrRequestClosed
 	}
+}
+
+// answerPayload 是 request_answered 和 late_answer 事件的内容：只有编号、选项和时间，没有说明。
+// inform 没有选项，choice 省略。
+func answerPayload(requestID uuid.UUID, choice *string, now time.Time, reassignedRequestID *uuid.UUID) map[string]any {
+	body := map[string]any{"request_id": requestID, "answered_at": now}
+	if choice != nil {
+		body["choice"] = *choice
+	}
+	if reassignedRequestID != nil {
+		body["reassigned_request_id"] = *reassignedRequestID
+	}
+	return body
 }
 
 // ReassignRequest 把一条 open 的交办改交给另一位本店在职员工，原条置 reassigned，

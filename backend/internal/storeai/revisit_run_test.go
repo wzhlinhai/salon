@@ -279,7 +279,7 @@ func TestMarkRevisit(t *testing.T) {
 		{"not open", handledID, "这条回访已经处理过"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": tc.id, "status": "done"}, 409)
+			r := s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": tc.id, "status": "done", "reaction": "booked"}, 409)
 			if r.Detail() != tc.want {
 				t.Fatalf("detail = %q, want %q", r.Detail(), tc.want)
 			}
@@ -437,7 +437,7 @@ func TestRevisitStaffOperationsNeedCustomerView(t *testing.T) {
 	// rejection-detail: 权限不足的 403 没有业务说明，只看状态码。
 	s.Call(t, token, "list_my_revisits", map[string]any{}, 403)
 	// rejection-detail: 权限不足的 403 没有业务说明，只看状态码。
-	s.Call(t, token, "mark_revisit", map[string]any{"id": id, "status": "done"}, 403)
+	s.Call(t, token, "mark_revisit", map[string]any{"id": id, "status": "done", "reaction": "booked"}, 403)
 	s.Call(t, s.aToken, "list_my_revisits", map[string]any{}, 200)
 }
 
@@ -452,7 +452,7 @@ func TestMarkRevisitOtherStaffRowIsNotLocked(t *testing.T) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("query must not return another staff's row: %v %v", row, err)
 	}
-	r := s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": othersID, "status": "done"}, 409)
+	r := s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": othersID, "status": "done", "reaction": "booked"}, 409)
 	if r.Detail() != "没有这条回访" {
 		t.Fatalf("detail = %q", r.Detail())
 	}

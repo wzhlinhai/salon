@@ -723,7 +723,7 @@ func (q *Queries) GetMyReminderParent(ctx context.Context, arg GetMyReminderPare
 }
 
 const getOpenRequestForSubjectAndStaff = `-- name: GetOpenRequestForSubjectAndStaff :one
-SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt FROM ai_requests
+SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note FROM ai_requests
 WHERE store_id = $1 AND subject_kind = $2 AND subject_id = $3
   AND to_staff_id = $4 AND status = 'open'
 ORDER BY created_at, id
@@ -761,6 +761,7 @@ func (q *Queries) GetOpenRequestForSubjectAndStaff(ctx context.Context, arg GetO
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -879,7 +880,7 @@ func (q *Queries) GetReminderTopicParent(ctx context.Context, arg GetReminderTop
 }
 
 const getRequest = `-- name: GetRequest :one
-SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt FROM ai_requests WHERE id = $1
+SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note FROM ai_requests WHERE id = $1
 `
 
 func (q *Queries) GetRequest(ctx context.Context, id uuid.UUID) (AiRequest, error) {
@@ -901,6 +902,7 @@ func (q *Queries) GetRequest(ctx context.Context, id uuid.UUID) (AiRequest, erro
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -1049,7 +1051,7 @@ func (q *Queries) GetStoreInbox(ctx context.Context, arg GetStoreInboxParams) (A
 }
 
 const getSuccessor = `-- name: GetSuccessor :one
-SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt FROM ai_requests WHERE previous_id = $1
+SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note FROM ai_requests WHERE previous_id = $1
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
@@ -1072,6 +1074,7 @@ func (q *Queries) GetSuccessor(ctx context.Context, previousID *uuid.UUID) (AiRe
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -1158,7 +1161,7 @@ func (q *Queries) InboxLeaseHeld(ctx context.Context, arg InboxLeaseHeldParams) 
 const incrementRequestAttempt = `-- name: IncrementRequestAttempt :one
 UPDATE ai_requests SET attempt = attempt + 1
 WHERE id = $1 AND store_id = $2 AND status = 'open'
-RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
 `
 
 type IncrementRequestAttemptParams struct {
@@ -1185,6 +1188,7 @@ func (q *Queries) IncrementRequestAttempt(ctx context.Context, arg IncrementRequ
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -1380,7 +1384,7 @@ INSERT INTO ai_requests (tenant_id, store_id, to_staff_id, kind, subject_kind, s
                          status, answer, answered_at, previous_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6,
         $7::jsonb, $8, 'open', NULL, NULL, $9, $10)
-RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
 `
 
 type InsertRequestParams struct {
@@ -1426,6 +1430,7 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) (A
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -1759,6 +1764,55 @@ func (q *Queries) ListMyDigestNotifications(ctx context.Context, arg ListMyDiges
 			&i.ReadAt,
 			&i.WithdrawnAt,
 			&i.DigestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMyOpenRequestsForSubjects = `-- name: ListMyOpenRequestsForSubjects :many
+SELECT DISTINCT ON (r.subject_kind, r.subject_id) r.id, r.kind, r.options, r.subject_kind, r.subject_id
+FROM ai_requests r
+WHERE r.store_id = $1 AND r.to_staff_id = $2 AND r.status = 'open'
+  AND r.subject_id = ANY($3::uuid[])
+ORDER BY r.subject_kind, r.subject_id, r.created_at DESC, r.id DESC
+`
+
+type ListMyOpenRequestsForSubjectsParams struct {
+	StoreID    uuid.UUID
+	StaffID    uuid.UUID
+	SubjectIds []uuid.UUID
+}
+
+type ListMyOpenRequestsForSubjectsRow struct {
+	ID          uuid.UUID
+	Kind        string
+	Options     []byte
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// 本人在这些对象上 open 的交办，每个对象只取最新一条；只按对象编号过滤，对象种类由调用方核对。
+func (q *Queries) ListMyOpenRequestsForSubjects(ctx context.Context, arg ListMyOpenRequestsForSubjectsParams) ([]ListMyOpenRequestsForSubjectsRow, error) {
+	rows, err := q.db.Query(ctx, listMyOpenRequestsForSubjects, arg.StoreID, arg.StaffID, arg.SubjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMyOpenRequestsForSubjectsRow
+	for rows.Next() {
+		var i ListMyOpenRequestsForSubjectsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Options,
+			&i.SubjectKind,
+			&i.SubjectID,
 		); err != nil {
 			return nil, err
 		}
@@ -2338,7 +2392,7 @@ func (q *Queries) LockOutboxSubject(ctx context.Context, arg LockOutboxSubjectPa
 }
 
 const lockRequest = `-- name: LockRequest :one
-SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt FROM ai_requests WHERE id = $1 FOR NO KEY UPDATE
+SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note FROM ai_requests WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockRequest(ctx context.Context, id uuid.UUID) (AiRequest, error) {
@@ -2360,6 +2414,7 @@ func (q *Queries) LockRequest(ctx context.Context, id uuid.UUID) (AiRequest, err
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -2383,6 +2438,33 @@ func (q *Queries) MarkMyReminderRead(ctx context.Context, arg MarkMyReminderRead
 		arg.StoreID,
 		arg.RecipientID,
 		arg.ID,
+	)
+	return err
+}
+
+const markMyRemindersReadForSubject = `-- name: MarkMyRemindersReadForSubject :exec
+UPDATE ai_outbox SET read_at = $1
+WHERE store_id = $2 AND recipient_id = $3
+  AND subject_kind = $4 AND subject_id = $5
+  AND status = 'sent' AND read_at IS NULL AND digest_id IS NULL
+`
+
+type MarkMyRemindersReadForSubjectParams struct {
+	Now         pgtype.Timestamptz
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// 本人处理完一件事的交办后，把这件事上本人未读、未撤回的提醒（话题父条和后续）标为已读；汇总带上来的通知不动。
+func (q *Queries) MarkMyRemindersReadForSubject(ctx context.Context, arg MarkMyRemindersReadForSubjectParams) error {
+	_, err := q.db.Exec(ctx, markMyRemindersReadForSubject,
+		arg.Now,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.SubjectKind,
+		arg.SubjectID,
 	)
 	return err
 }
@@ -2596,14 +2678,15 @@ func (q *Queries) SaveSession(ctx context.Context, arg SaveSessionParams) (AiSes
 }
 
 const setRequestAnswered = `-- name: SetRequestAnswered :one
-UPDATE ai_requests SET status = 'answered', answer = $1, answered_at = $2
-WHERE id = $3 AND store_id = $4
-RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt
+UPDATE ai_requests SET status = 'answered', answer = $1, answered_at = $2, note = $3
+WHERE id = $4 AND store_id = $5
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
 `
 
 type SetRequestAnsweredParams struct {
 	Answer     *string
 	AnsweredAt pgtype.Timestamptz
+	Note       *string
 	ID         uuid.UUID
 	StoreID    uuid.UUID
 }
@@ -2612,6 +2695,7 @@ func (q *Queries) SetRequestAnswered(ctx context.Context, arg SetRequestAnswered
 	row := q.db.QueryRow(ctx, setRequestAnswered,
 		arg.Answer,
 		arg.AnsweredAt,
+		arg.Note,
 		arg.ID,
 		arg.StoreID,
 	)
@@ -2632,6 +2716,7 @@ func (q *Queries) SetRequestAnswered(ctx context.Context, arg SetRequestAnswered
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -2639,7 +2724,7 @@ func (q *Queries) SetRequestAnswered(ctx context.Context, arg SetRequestAnswered
 const setRequestCancelled = `-- name: SetRequestCancelled :one
 UPDATE ai_requests SET status = 'cancelled'
 WHERE id = $1 AND store_id = $2
-RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
 `
 
 type SetRequestCancelledParams struct {
@@ -2666,6 +2751,44 @@ func (q *Queries) SetRequestCancelled(ctx context.Context, arg SetRequestCancell
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
+	)
+	return i, err
+}
+
+const setRequestNote = `-- name: SetRequestNote :one
+UPDATE ai_requests SET note = $1
+WHERE id = $2 AND store_id = $3
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
+`
+
+type SetRequestNoteParams struct {
+	Note    *string
+	ID      uuid.UUID
+	StoreID uuid.UUID
+}
+
+// 改交后原收件人的晚到回答：状态不变，只把本人最后怎么处理的说明记进原交办行。
+func (q *Queries) SetRequestNote(ctx context.Context, arg SetRequestNoteParams) (AiRequest, error) {
+	row := q.db.QueryRow(ctx, setRequestNote, arg.Note, arg.ID, arg.StoreID)
+	var i AiRequest
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.ToStaffID,
+		&i.Kind,
+		&i.SubjectKind,
+		&i.SubjectID,
+		&i.Options,
+		&i.DueAt,
+		&i.Status,
+		&i.Answer,
+		&i.AnsweredAt,
+		&i.PreviousID,
+		&i.CreatedAt,
+		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }
@@ -2673,7 +2796,7 @@ func (q *Queries) SetRequestCancelled(ctx context.Context, arg SetRequestCancell
 const setRequestReassigned = `-- name: SetRequestReassigned :one
 UPDATE ai_requests SET status = 'reassigned'
 WHERE id = $1 AND store_id = $2
-RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt
+RETURNING tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt, note
 `
 
 type SetRequestReassignedParams struct {
@@ -2700,6 +2823,7 @@ func (q *Queries) SetRequestReassigned(ctx context.Context, arg SetRequestReassi
 		&i.PreviousID,
 		&i.CreatedAt,
 		&i.Attempt,
+		&i.Note,
 	)
 	return i, err
 }

@@ -26,6 +26,7 @@ func Register(r *ops.Registry) {
 		Name: "mark_my_reminder_read", Summary: "把一条 AI 提醒和它的回复标为已读", Kind: ops.Write,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: markMyReminderRead,
 	})
+	registerRequestOps(r)
 	registerRevisitOps(r)
 	registerPayrollPrecheckOps(r)
 }
@@ -44,6 +45,15 @@ type MyReminder struct {
 	Notifications []MyReminderNotification `json:"notifications" doc:"汇总带上来的通知，每条含正文、档位、对象和已读状态"`
 	// Drafts 是员工收件箱运行因为这条提醒起草、本人现在能在待确认里处理的草稿；汇总条目恒为空数组。
 	Drafts []MyReminderDraft `json:"drafts" doc:"这条提醒带出的、本人可见且仍待确认（未过期）的草稿"`
+	// Request 是本人在同一对象上仍 open 的交办（取最新一条），没有或汇总条目为空。
+	Request *MyReminderRequest `json:"request,omitempty" doc:"本人在同一对象上仍待处理的交办；没有、或这是汇总条目时省略此字段"`
+}
+
+// MyReminderRequest 是一条提醒对应的、本人还没处理的交办：前端据此在提醒里提供处理入口。
+type MyReminderRequest struct {
+	ID      uuid.UUID `json:"id"`
+	Kind    string    `json:"kind" enum:"inform,ask,review"`
+	Options []string  `json:"options" doc:"可选答案的短代码；inform 为空数组"`
 }
 
 // MyReminderDraft 是一条提醒带出的待确认草稿的摘要。
@@ -159,6 +169,29 @@ func listMyReminders(ctx context.Context, registry *ops.Registry, env ops.Env, _
 	if err != nil {
 		return nil, err
 	}
+	// 交办同样只给非汇总的话题父条，按对象编号一次查询取回本人 open 的交办。
+	subjectIDs := make([]uuid.UUID, 0, len(reminderIDs))
+	for _, parent := range parents {
+		if parent.SubjectKind != SubjectDigest {
+			subjectIDs = append(subjectIDs, parent.SubjectID)
+		}
+	}
+	myRequests := map[Subject]MyReminderRequest{}
+	if len(subjectIDs) > 0 {
+		rows, err := env.Q.ListMyOpenRequestsForSubjects(ctx, dbgen.ListMyOpenRequestsForSubjectsParams{
+			StoreID: storeID, StaffID: staffID, SubjectIds: subjectIDs,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			options := requestOptions(row.Options)
+			if options == nil {
+				options = []string{}
+			}
+			myRequests[Subject{Kind: row.SubjectKind, ID: row.SubjectID}] = MyReminderRequest{ID: row.ID, Kind: row.Kind, Options: options}
+		}
+	}
 	items := make([]MyReminder, 0, len(parents))
 	for _, parent := range parents {
 		replies := byParent[parent.ID]
@@ -173,10 +206,14 @@ func listMyReminders(ctx context.Context, registry *ops.Registry, env ops.Env, _
 		for _, draft := range pendingDrafts[parent.ID] {
 			reminderDrafts = append(reminderDrafts, MyReminderDraft{ID: draft.ID, Summary: draft.Summary, Status: draft.Status, CanConfirm: draft.CanConfirm})
 		}
+		var request *MyReminderRequest
+		if found, ok := myRequests[Subject{Kind: parent.SubjectKind, ID: parent.SubjectID}]; ok {
+			request = &found
+		}
 		items = append(items, MyReminder{
 			ID: parent.ID, Tier: parent.Tier, SubjectKind: parent.SubjectKind, SubjectID: parent.SubjectID,
 			Body: parent.Body, SentAt: parent.SentAt.Time, ReadAt: timePointer(parent.ReadAt), Replies: replies,
-			Notifications: notifications, Drafts: reminderDrafts,
+			Notifications: notifications, Drafts: reminderDrafts, Request: request,
 		})
 	}
 	return &MyReminderList{Items: items, UnreadCount: unread}, nil

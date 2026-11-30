@@ -366,9 +366,23 @@ VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(to_staff_id), sqlc.arg
 RETURNING *;
 
 -- name: SetRequestAnswered :one
-UPDATE ai_requests SET status = 'answered', answer = sqlc.arg(answer), answered_at = sqlc.arg(answered_at)
+UPDATE ai_requests SET status = 'answered', answer = sqlc.narg(answer), answered_at = sqlc.arg(answered_at), note = sqlc.narg(note)
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id)
 RETURNING *;
+
+-- name: SetRequestNote :one
+-- 改交后原收件人的晚到回答：状态不变，只把本人最后怎么处理的说明记进原交办行。
+UPDATE ai_requests SET note = sqlc.narg(note)
+WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id)
+RETURNING *;
+
+-- name: ListMyOpenRequestsForSubjects :many
+-- 本人在这些对象上 open 的交办，每个对象只取最新一条；只按对象编号过滤，对象种类由调用方核对。
+SELECT DISTINCT ON (r.subject_kind, r.subject_id) r.id, r.kind, r.options, r.subject_kind, r.subject_id
+FROM ai_requests r
+WHERE r.store_id = sqlc.arg(store_id) AND r.to_staff_id = sqlc.arg(staff_id) AND r.status = 'open'
+  AND r.subject_id = ANY(sqlc.arg(subject_ids)::uuid[])
+ORDER BY r.subject_kind, r.subject_id, r.created_at DESC, r.id DESC;
 
 -- name: SetRequestReassigned :one
 UPDATE ai_requests SET status = 'reassigned'
@@ -419,6 +433,13 @@ SELECT * FROM ai_inboxes WHERE id = sqlc.arg(id);
 UPDATE ai_outbox SET read_at = sqlc.arg(now)
 WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
   AND status = 'sent' AND read_at IS NULL AND (id = sqlc.arg(id) OR parent_id = sqlc.arg(id) OR digest_id = sqlc.arg(id));
+
+-- name: MarkMyRemindersReadForSubject :exec
+-- 本人处理完一件事的交办后，把这件事上本人未读、未撤回的提醒（话题父条和后续）标为已读；汇总带上来的通知不动。
+UPDATE ai_outbox SET read_at = sqlc.arg(now)
+WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+  AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)
+  AND status = 'sent' AND read_at IS NULL AND digest_id IS NULL;
 
 -- name: ListMyDigestNotifications :many
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id

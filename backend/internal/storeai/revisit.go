@@ -232,6 +232,7 @@ type MyRevisit struct {
 	RemainingAmount    *string   `json:"remaining_amount" nullable:"true" doc:"有效储值卡剩余的金额，现算，没有为空"`
 	Script             string    `json:"script"`
 	Status             string    `json:"status" enum:"open,done,skipped"`
+	Reaction           *string   `json:"reaction" nullable:"true" enum:"booked,no_answer,not_needed,already_booked" doc:"已回访时顾客的反应：booked 约了、no_answer 没接、not_needed 不需要、already_booked 已经约过；没处理、跳过和早先标的已回访为空"`
 }
 
 // MyRevisitList 是本人今天营业日的回访清单。
@@ -275,7 +276,7 @@ func listMyRevisits(ctx context.Context, env ops.Env, _ *struct{}) (*MyRevisitLi
 		item := MyRevisit{
 			ID: row.ID, CustomerID: row.CustomerID, CustomerName: name, Reason: row.Reason,
 			DaysSinceLastVisit: int(fact.DaysSinceLastVisit),
-			Script:             strings.ReplaceAll(row.Script, RevisitNamePlaceholder, name), Status: row.Status,
+			Script:             strings.ReplaceAll(row.Script, RevisitNamePlaceholder, name), Status: row.Status, Reaction: row.Reaction,
 		}
 		item.RemainingCount, item.RemainingAmount = remainingFacts(fact.RemainingCount, fact.RemainingAmount)
 		out.Items = append(out.Items, item)
@@ -285,17 +286,28 @@ func listMyRevisits(ctx context.Context, env ops.Env, _ *struct{}) (*MyRevisitLi
 
 // MarkRevisitInput 是要处理的回访和结果。
 type MarkRevisitInput struct {
-	ID     uuid.UUID `json:"id" format:"uuid"`
-	Status string    `json:"status" enum:"done,skipped" doc:"done 已回访，skipped 跳过"`
+	ID       uuid.UUID `json:"id" format:"uuid"`
+	Status   string    `json:"status" enum:"done,skipped" doc:"done 已回访，skipped 跳过"`
+	Reaction string    `json:"reaction,omitempty" enum:"booked,no_answer,not_needed,already_booked" doc:"顾客的反应：booked 约了、no_answer 没接、not_needed 不需要、already_booked 已经约过；标已回访时必填，跳过时不能带"`
 }
 
 // MarkRevisitResult 是处理后的回访。
 type MarkRevisitResult struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status" enum:"done,skipped"`
+	ID       uuid.UUID `json:"id"`
+	Status   string    `json:"status" enum:"done,skipped"`
+	Reaction *string   `json:"reaction" nullable:"true" enum:"booked,no_answer,not_needed,already_booked"`
 }
 
 func markRevisit(ctx context.Context, env ops.Env, in *MarkRevisitInput) (*MarkRevisitResult, error) {
+	var reaction *string
+	switch {
+	case in.Status == "done" && in.Reaction == "":
+		return nil, ops.Rule("标已回访要选顾客的反应")
+	case in.Status == "skipped" && in.Reaction != "":
+		return nil, ops.Rule("跳过不用选反应")
+	case in.Reaction != "":
+		reaction = &in.Reaction
+	}
 	storeID := env.Caller.StoreID
 	row, err := env.Q.GetRevisitForUpdate(ctx, dbgen.GetRevisitForUpdateParams{StoreID: storeID, ID: in.ID, StaffID: env.Caller.StaffID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -315,9 +327,9 @@ func markRevisit(ctx context.Context, env ops.Env, in *MarkRevisitInput) (*MarkR
 		return nil, ops.Rule("这条回访已经处理过")
 	}
 	if err := env.Q.HandleRevisit(ctx, dbgen.HandleRevisitParams{
-		Status: in.Status, HandledAt: timestamp(env.Now), StoreID: storeID, ID: in.ID,
+		Status: in.Status, HandledAt: timestamp(env.Now), Reaction: reaction, StoreID: storeID, ID: in.ID,
 	}); err != nil {
 		return nil, err
 	}
-	return &MarkRevisitResult{ID: in.ID, Status: in.Status}, nil
+	return &MarkRevisitResult{ID: in.ID, Status: in.Status, Reaction: reaction}, nil
 }

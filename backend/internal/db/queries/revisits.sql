@@ -125,7 +125,7 @@ VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(business_date), sqlc.a
 RETURNING id;
 
 -- name: ListMyRevisits :many
-SELECT r.id, r.customer_id, cu.name AS customer_name, r.reason, r.script, r.status
+SELECT r.id, r.customer_id, cu.name AS customer_name, r.reason, r.script, r.status, r.reaction
 FROM ai_revisits r
 JOIN customers cu ON cu.tenant_id = r.tenant_id AND cu.id = r.customer_id
 WHERE r.store_id = sqlc.arg(store_id) AND r.staff_id = sqlc.arg(staff_id)
@@ -175,5 +175,5 @@ WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id) AND staff_id = sqlc.ar
 FOR NO KEY UPDATE;
 
 -- name: HandleRevisit :exec
-UPDATE ai_revisits SET status = sqlc.arg(status), handled_at = sqlc.arg(handled_at)
+UPDATE ai_revisits SET status = sqlc.arg(status), handled_at = sqlc.arg(handled_at), reaction = sqlc.narg(reaction)
 WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
