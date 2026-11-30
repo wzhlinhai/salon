@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -269,7 +270,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		messages []uuid.UUID
 		draftID  *uuid.UUID
 		notes    []string
-		history  []ai.Message
+		history  aiconversations.History
 		memory   AlwaysMemory
 		skip     bool
 		latestAt time.Time
@@ -354,10 +355,13 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
+	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())
+	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
+	asked := r.compactConversation(ctx, in, conversationID, caller, model, record, history)
 	for _, note := range notes {
-		history = append(history, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
+		asked = append(asked, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
 	}
-	if len(history) == 0 {
+	if len(asked) == 0 {
 		return RunResult{}, nil
 	}
 	chat := ai.NewChat(r.Registry, func() ai.Model { return model }, func() time.Time { return in.Now },
@@ -369,11 +373,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())).WithExtension(ai.Extension{
+		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithExtension(ai.Extension{
 		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory),
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})
-	answer, err := chat.Ask(ctx, caller, draftID, history)
+	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	if err != nil {
 		return RunResult{}, noRetry(err)
 	}
@@ -408,6 +412,50 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		_, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
 		return err
 	}}, nil
+}
+
+// compactConversation 照共用的压缩函数判断这个会话的历史要不要压缩；要压缩就在会话消息表写一条压缩记录，
+// 返回发给模型的历史（压缩后的，或原样）。摘要调用失败时 Compact 已经记了日志并原样返回；写记录失败只记日志：
+// 这次照用压缩后的历史，下一次提问会再压缩一次。
+func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversationID uuid.UUID, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) []ai.Message {
+	compactor := ai.Compactor{
+		Config: r.Compaction, Model: model, Record: record,
+		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
+	}
+	tools := append(r.Registry.ChatTools(caller), memoryTools...)
+	compacted, compaction := compactor.Compact(ctx, history.Messages, tools)
+	if compaction == nil {
+		return history.Messages
+	}
+	err := in.Tx(ctx, func(q *dbgen.Queries) error {
+		// 和撤回、删除互斥：先锁会话，再确认被摘要的原文还在，摘要才不会留下已撤回的话。
+		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: caller.StaffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		firstKept := history.Ordinals[compaction.FirstKept]
+		// 撤回删掉序号不小于某条的全部消息：被摘要的原文里序号最大的那条和第一条保留的消息都还在，就说明没有哪条被撤回。
+		newestSummarized := slices.Max(history.Ordinals[:compaction.FirstKept])
+		count, err := q.CountAIConversationOrdinals(ctx, dbgen.CountAIConversationOrdinalsParams{
+			StoreID: in.StoreID, ConversationID: conversationID, Ordinals: []int64{firstKept, newestSummarized},
+		})
+		if err != nil {
+			return err
+		}
+		if count < 2 {
+			return nil
+		}
+		_, err = q.AddAIConversationCompaction(ctx, dbgen.AddAIConversationCompactionParams{
+			TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID,
+			Content: compaction.Summary, FirstKeptOrdinal: &firstKept, CreatedAt: timestamp(in.Now),
+		})
+		return err
+	})
+	if err != nil {
+		r.logger().Warn("store ai: save conversation compaction failed", "err", err, "conversation_id", conversationID)
+	}
+	return compacted
 }
 
 func (r *Runner) conversationModel() ai.Model {

@@ -124,6 +124,10 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
+	compaction, err := ai.CompactConfigFromEnv()
+	if err != nil {
+		return err
+	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
 	host := hostOnly(baseURL)
 	var factory storeaieval.AgentModelFactory
@@ -156,7 +160,7 @@ func runAgentSuite(args []string) error {
 		}
 	}
 	tb := eval.NewCLITB()
-	report, err := storeaieval.RunAgentSuite(context.Background(), tb, suite, modelName, host, factory)
+	report, err := storeaieval.RunAgentSuite(context.Background(), tb, suite, modelName, host, compaction, factory)
 	if err != nil {
 		tb.RunCleanups()
 		return err

@@ -1,10 +1,32 @@
 package ai
 
 import (
+	"fmt"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// ContextWindowEnv 是上下文窗口（token）的环境变量名。
+const ContextWindowEnv = "AI_CONTEXT_WINDOW"
+
+// CompactConfigFromEnv 读 AI_CONTEXT_WINDOW 构造压缩配置，未设置时用默认窗口（DefaultContextWindow）。
+// 解析失败或小于「预留量 + 保留的最近原文量」时返回错误：窗口再小，压缩就没有空间可摘要。
+func CompactConfigFromEnv() (CompactConfig, error) {
+	cfg := DefaultCompactConfig()
+	raw := strings.TrimSpace(os.Getenv(ContextWindowEnv))
+	if raw == "" {
+		return cfg, nil
+	}
+	window, err := strconv.Atoi(raw)
+	if min := ReserveTokens + KeepRecentTokens; err != nil || window < min {
+		return CompactConfig{}, fmt.Errorf("%s 必须是不小于 %d 的整数", ContextWindowEnv, min)
+	}
+	cfg.Window = window
+	return cfg, nil
+}
 
 // OpenAIConfigFromEnv 从 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_EXTRA_HEADERS 构造 OpenAI 配置。
 func OpenAIConfigFromEnv() (OpenAIConfig, error) {
