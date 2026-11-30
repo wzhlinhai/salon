@@ -81,7 +81,7 @@ test('页面骨架：正文顶上统一插画加标题，设置类页面居中�
     '/payroll': /^(工资表|\d{1,2} 月工资)$/
   }
   const arts = new Set<string>()
-  const pages = [{ label: '待确认', to: '/drafts' }, ...navItems.filter(n => n.to !== '/')]
+  const pages = [{ label: '待处理', to: '/inbox' }, ...navItems.filter(n => n.to !== '/')]
   for (const item of pages) {
     await page.goto(item.to)
     await expect(header.getByRole('heading', { level: 1, name: dataTitles[item.to] ?? item.label, exact: true })).toBeVisible()

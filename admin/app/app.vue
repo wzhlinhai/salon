@@ -12,10 +12,10 @@ watch(() => route.path, () => {
 })
 const pageTitle = computed(() => pageCrumbTitle.value || String(route.meta.title || '首页'))
 
-const { pending: pendingDrafts, load: loadDrafts, reset: resetDrafts } = useDrafts()
-// 侧栏的数按件算（一件事连同后续算一件），和首页、「我的提醒」页的「没看过」同一口径。
-const { unreadItems: unreadReminderItems, load: loadReminders, reset: resetReminders } = useMyReminders()
-const unreadReminders = computed(() => unreadReminderItems.value.length)
+const { load: loadDrafts, reset: resetDrafts } = useDrafts()
+const { load: loadReminders, reset: resetReminders } = useMyReminders()
+// 待处理的数：能确认的草稿加没看过的提醒，和首页「待处理」卡同一口径（utils/inbox.ts）。
+const { groups: inboxGroups } = useInbox()
 const { reset: resetAi, open: aiOpen } = useAiChat()
 
 const visibleNav = computed(() => navItems.filter(item => !item.permission || can(item.permission)))
@@ -74,8 +74,7 @@ const panelBody = computed(() => `px-4 pt-5 pb-16 sm:px-12 sm:pb-24 xl:ps-24 ${r
 const pageDescription = computed(() => String(route.meta.description || ''))
 
 const pageIcon = computed(() => {
-  if (route.path === '/drafts') return DRAFTS_ICON
-  if (route.path === '/reminders') return REMINDERS_ICON
+  if (route.path === '/inbox') return INBOX_ICON
   return navItems.find(item => isActive(item.to))?.icon ?? ''
 })
 // 二级页（各张报表、顾客档案、员工详情）在顶栏前面放上一级的链接，点了回入口。
@@ -109,7 +108,7 @@ watch(() => me.value?.staff.id, (staffId) => {
   }
 }, { immediate: true })
 
-// 别人起草的、门店 AI 新写的提醒也要让我看到：页面开着时每分钟刷新一次待确认和我的提醒的计数。
+// 别人起草的、门店 AI 新写的提醒也要让我看到：页面开着时每分钟刷新一次待处理的计数。
 let draftTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   draftTimer = setInterval(() => {
@@ -125,7 +124,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
 <template>
   <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000 }">
     <NuxtPage v-if="isLogin" />
-    <!-- 外壳照原型 J：暖灰侧栏（门店名、搜索、待确认、分组导航、本人），一行顶栏（面包屑、首页切换）。 -->
+    <!-- 外壳照原型 J：暖灰侧栏（门店名、搜索、待处理、分组导航、本人），一行顶栏（面包屑、首页切换）。 -->
     <UDashboardGroup v-else unit="rem" storage-key="salon-dashboard">
       <!-- 键盘用户第一下 Tab 落在这里：跳过侧栏十几个链接直接到正文；平时看不见，聚焦时左上角出一个墨色小条。 -->
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
@@ -162,29 +161,16 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             </template>
           </button>
           <NuxtLink
-            to="/drafts"
-            data-testid="drafts-nav"
+            to="/inbox"
+            data-testid="inbox-nav"
             class="side-item"
-            :class="[isActive('/drafts') ? 'side-on' : '', collapsed ? 'justify-center' : '']"
-            :aria-label="collapsed ? '待确认' : undefined"
+            :class="[isActive('/inbox') ? 'side-on' : '', collapsed ? 'justify-center' : '']"
+            :aria-label="collapsed ? '待处理' : undefined"
           >
-            <UIcon :name="DRAFTS_ICON" class="side-icon" aria-hidden="true" />
+            <UIcon :name="INBOX_ICON" class="side-icon" aria-hidden="true" />
             <template v-if="!collapsed">
-              <span>待确认</span>
-              <span v-if="pendingDrafts.length" class="ms-auto text-xs text-muted tabular-nums">{{ pendingDrafts.length }}</span>
-            </template>
-          </NuxtLink>
-          <NuxtLink
-            to="/reminders"
-            data-testid="reminders-nav"
-            class="side-item"
-            :class="[isActive('/reminders') ? 'side-on' : '', collapsed ? 'justify-center' : '']"
-            :aria-label="collapsed ? '我的提醒' : undefined"
-          >
-            <UIcon :name="REMINDERS_ICON" class="side-icon" aria-hidden="true" />
-            <template v-if="!collapsed">
-              <span>我的提醒</span>
-              <span v-if="unreadReminders" data-testid="reminders-unread" class="ms-auto text-xs text-muted tabular-nums">{{ unreadReminders }}<span class="sr-only"> 件没看过</span></span>
+              <span>待处理</span>
+              <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto text-xs text-muted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
             </template>
           </NuxtLink>
 

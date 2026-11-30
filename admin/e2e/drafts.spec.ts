@@ -21,8 +21,9 @@ async function pendingCount(token: string) {
   return drafts.filter(d => d.status === 'pending').length
 }
 
+// 只认看得见的卡：已处理的草稿收在折叠的「已处理的草稿」里，没展开时不算。
 function card(page: Page, id: string) {
-  return page.locator(`[data-testid="draft-card"][data-draft-id="${id}"]`)
+  return page.locator(`[data-testid="draft-card"][data-draft-id="${id}"]:visible`)
 }
 
 interface ChatBody { conversation_id?: string, content: string, sent?: string, editing?: string, draft_id?: string }
@@ -87,35 +88,49 @@ async function sayToAi(page: Page, text: string) {
   await panel.getByTestId('ai-input').press('Enter')
 }
 
-test('待确认：卡片写清发起人、原话和 AI 理解的结果，确认后计数减一并真正执行', async ({ page }) => {
+test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确认后计数减一并真正执行', async ({ page }) => {
+  // 提醒另有测试；这里不让门店 AI 的提醒混进计数。
+  await page.route('**/api/ops/list_my_reminders', route => route.fulfill({ json: { unread_count: 0, items: [] } }))
   const { token, name, draft } = await draftCategory('加一个烫染护理的分类')
   await login(page, owner.account, owner.password)
   const before = await pendingCount(token)
-  const badge = page.getByTestId('drafts-nav')
-  await expect(badge).toHaveText(new RegExp(`^\\s*待确认\\s*${before}\\s*$`))
+  const nav = page.getByTestId('inbox-nav')
+  await expect(nav.getByTestId('inbox-count')).toHaveText(`${before} 件要处理`)
 
-  await badge.getByText('待确认').click()
-  const row = card(page, draft.id)
+  await nav.getByText('待处理').click()
+  await expect(page).toHaveURL(/\/inbox$/)
+  const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
   await expect(row.getByTestId('draft-initiator')).toHaveText('王老板')
   await expect(row.getByTestId('draft-utterance')).toHaveText('“加一个烫染护理的分类”')
   await expect(row.getByTestId('draft-summary')).toHaveText(`新建项目分类「${name}」`)
 
   await row.getByTestId('draft-confirm').click()
-  await expect(page.getByText('已确认').first()).toBeVisible()
+  await expect(page.getByText('已确认').filter({ visible: true }).first()).toBeVisible()
   await expect(row).toHaveCount(0)
-  await expect(badge).toHaveText(new RegExp(`^\\s*待确认\\s*${before - 1 || ''}\\s*$`))
+  if (before > 1) await expect(nav.getByTestId('inbox-count')).toHaveText(`${before - 1} 件要处理`)
+  else await expect(nav.getByTestId('inbox-count')).toHaveCount(0)
 
   const { items: categories } = await api<{ items: { name: string }[] }>(token, 'list_item_categories', {})
   expect(categories.map(c => c.name)).toContain(name)
 
-  await page.getByTestId('drafts-tabs').getByText('已处理').click()
-  await expect(card(page, draft.id).getByText('已确认')).toBeVisible()
+  const done = page.getByTestId('inbox-done')
+  await done.locator('summary').click()
+  await expect(done.locator(`[data-draft-id="${draft.id}"]`).getByText('已确认')).toBeVisible()
+})
+
+test('旧地址 /drafts、/reminders 跳到待处理', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  for (const old of ['/drafts', '/reminders']) {
+    await page.goto(old)
+    await expect(page).toHaveURL(/\/inbox$/)
+    await expect(page.getByRole('heading', { level: 1, name: '待处理' })).toBeVisible()
+  }
 })
 
 test('拒绝草稿必须写原因，拒绝后不执行并显示原因', async ({ page }) => {
   const { token, name, draft } = await draftCategory()
   await login(page, owner.account, owner.password)
-  await page.goto('/drafts')
+  await page.goto('/inbox')
   const row = card(page, draft.id)
   await row.getByTestId('draft-reject').click()
   await expect(page.getByTestId('reject-submit')).toBeDisabled()
@@ -123,7 +138,7 @@ test('拒绝草稿必须写原因，拒绝后不执行并显示原因', async ({
   await page.getByTestId('reject-submit').click()
   await expect(row).toHaveCount(0)
 
-  await page.getByTestId('drafts-tabs').getByText('已处理').click()
+  await page.getByTestId('inbox-done').locator('summary').click()
   await expect(card(page, draft.id)).toContainText('已拒绝')
   await expect(card(page, draft.id)).toContainText('拒绝原因：分类重复了')
   const { items: categories } = await api<{ items: { name: string }[] }>(token, 'list_item_categories', {})
@@ -194,7 +209,7 @@ test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；�
     return { reply: '已改好。' }
   })
   await login(page, owner.account, owner.password)
-  await page.goto('/drafts')
+  await page.goto('/inbox')
   await card(page, draft.id).getByTestId('draft-modify').click()
   const panel = aiPanel(page)
   await expect(panel.getByTestId('ai-editing')).toContainText(draft.summary)
@@ -232,7 +247,7 @@ test('修改新建顾客草稿：直接弹表单改，卡片标题跟着改，�
     summary: `新建顾客：${before}，女`
   })
   await login(page, owner.account, owner.password)
-  await page.goto('/drafts')
+  await page.goto('/inbox')
   await card(page, draft.id).getByTestId('draft-modify').click()
   await expect(aiPanel(page)).toHaveCount(0)
   const modal = page.getByRole('dialog', { name: '修改新建顾客草稿' })
@@ -277,7 +292,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
     summary: `开单：${customerName}，${itemName}`
   })
   await login(page, owner.account, owner.password)
-  await page.goto('/drafts')
+  await page.goto('/inbox')
   await card(page, draft.id).getByTestId('draft-modify').click()
   const modal = page.getByRole('dialog', { name: '修改开单草稿' })
   await expect(modal.getByTestId('draft-edit-customer')).toHaveText(customerName)

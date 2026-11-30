@@ -2,7 +2,7 @@
 import { MAX_MESSAGE } from '~/composables/useAiChat'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
-// 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待确认"里由人确认。
+// 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待处理"里由人确认。
 const { open, entries, sending, editing, input: text, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const scroller = ref<HTMLElement | null>(null)
