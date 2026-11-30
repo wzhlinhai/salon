@@ -1,0 +1,95 @@
+import type { components } from '~/utils/api'
+
+type Draft = components['schemas']['Draft']
+type MyReminder = components['schemas']['MyReminder']
+
+// 待处理（工单 #424）：人要处理的事的统一入口，把待确认的草稿和 AI 提醒排成四组。
+// 一条提醒带出的草稿（草稿的 reminder_id 指向它）和提醒合成一条，草稿不再在别处单独出现；
+// 指向的提醒不在列表里（被折进汇总、还没发出）的草稿当独立草稿。
+
+export type InboxEntry
+  = | { kind: 'reminder', reminder: MyReminder, drafts: Draft[] }
+    | { kind: 'draft', draft: Draft }
+
+export interface InboxGroups {
+  // 要你确认：本人能确认的草稿；带这种草稿的提醒合成一条放在这里。
+  confirm: InboxEntry[]
+  // 提醒：没看过的，「要马上处理」→ 当日 → 每周，同档新的在前。
+  reminders: InboxEntry[]
+  // 已看过：点过「知道了」、AI 还没撤回的提醒。
+  seen: InboxEntry[]
+  // 我起草的：本人起草、本人不能确认（等店长确认）的草稿。这是在等别人，不计数。
+  mine: Draft[]
+  // 侧栏和首页的数：能确认的草稿一张算一件，没看过、又不在「要你确认」里的提醒一件事算一件。
+  count: number
+}
+
+// 一条话题的父条或任一条后续没读，这条话题就算没读。
+export function reminderUnread(item: MyReminder) {
+  return !item.read_at || item.replies.some(reply => !reply.read_at)
+}
+
+// 一件事有后续时，以最新那句的时间排。
+export function reminderLatest(item: MyReminder) {
+  return item.replies.at(-1)?.sent_at ?? item.sent_at
+}
+
+const TIER_ORDER: Record<MyReminder['tier'], number> = { now: 0, daily: 1, weekly: 2 }
+
+function newestFirst(a: string, b: string) {
+  return a < b ? 1 : a > b ? -1 : 0
+}
+
+function entryTime(entry: InboxEntry) {
+  if (entry.kind === 'draft') return entry.draft.created_at
+  const times = [reminderLatest(entry.reminder), ...entry.drafts.map(draft => draft.created_at)]
+  return times.reduce((max, t) => (t > max ? t : max))
+}
+
+export function groupInbox(drafts: Draft[], reminders: MyReminder[], staffId: string | undefined): InboxGroups {
+  const pending = drafts.filter(draft => draft.status === 'pending')
+  const listed = new Set(reminders.map(item => item.id))
+  const attached = new Map<string, Draft[]>()
+  for (const draft of pending) {
+    if (draft.reminder_id && listed.has(draft.reminder_id)) {
+      attached.set(draft.reminder_id, [...(attached.get(draft.reminder_id) ?? []), draft])
+    }
+  }
+
+  const confirm: InboxEntry[] = []
+  const reminderRows: InboxEntry[] = []
+  const seen: InboxEntry[] = []
+  let count = 0
+  for (const reminder of reminders) {
+    const own = attached.get(reminder.id) ?? []
+    const entry: InboxEntry = { kind: 'reminder', reminder, drafts: own }
+    const confirmable = own.filter(draft => draft.can_confirm).length
+    if (confirmable) {
+      confirm.push(entry)
+      count += confirmable
+    } else if (reminderUnread(reminder)) {
+      reminderRows.push(entry)
+      count++
+    } else {
+      seen.push(entry)
+    }
+  }
+  const loose = pending.filter(draft => !draft.reminder_id || !listed.has(draft.reminder_id))
+  for (const draft of loose) {
+    if (draft.can_confirm) {
+      confirm.push({ kind: 'draft', draft })
+      count++
+    }
+  }
+
+  confirm.sort((a, b) => newestFirst(entryTime(a), entryTime(b)))
+  reminderRows.sort((a, b) => {
+    if (a.kind !== 'reminder' || b.kind !== 'reminder') return 0
+    return TIER_ORDER[a.reminder.tier] - TIER_ORDER[b.reminder.tier] || newestFirst(entryTime(a), entryTime(b))
+  })
+  seen.sort((a, b) => newestFirst(entryTime(a), entryTime(b)))
+  const mine = loose
+    .filter(draft => !draft.can_confirm && draft.initiator === staffId)
+    .sort((a, b) => newestFirst(a.created_at, b.created_at))
+  return { confirm, reminders: reminderRows, seen, mine, count }
+}

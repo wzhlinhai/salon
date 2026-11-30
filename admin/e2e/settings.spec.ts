@@ -22,10 +22,9 @@ test('老板安排明天起的营业日结束时间，并在修改记录里看�
   await page.getByRole('button', { name: '保存', exact: true }).click()
 
   await expect(page.getByText(`${tomorrow} 起改为 02:00`)).toBeVisible()
-  const latest = page.locator('table tbody tr').first()
-  await expect(latest).toContainText('营业日结束时间')
-  await expect(latest).toContainText('02:00')
-  await expect(latest).toContainText(tomorrow)
+  // 别的用例同时在改别的设置，修改记录的第一行不一定是这一条：找写着这次改动的那一行。
+  const row = page.locator('table tbody tr').filter({ hasText: '营业日结束时间' }).filter({ hasText: tomorrow! })
+  await expect(row.first()).toContainText('02:00')
 })
 
 test('店长能看到设置和系统默认做法，但不能修改', async ({ page }) => {

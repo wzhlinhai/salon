@@ -25,8 +25,5 @@ export const navItems: { label: string, icon: string, to: string, permission: st
   { label: 'AI 记忆', icon: 'i-lucide-brain', to: '/ai-memory', permission: '', group: '设置' }
 ]
 
-// 待确认（AI 起草等人确认）在侧栏、顶栏和区块标题里用同一个图标。
-export const DRAFTS_ICON = 'i-lucide-inbox'
-
-// 我的提醒（门店 AI 写给本人的话）在侧栏、顶栏和首页用同一个图标。
-export const REMINDERS_ICON = 'i-lucide-bell'
+// 待处理（待确认的草稿和 AI 提醒）在侧栏、顶栏和搜索里用同一个图标。
+export const INBOX_ICON = 'i-lucide-inbox'

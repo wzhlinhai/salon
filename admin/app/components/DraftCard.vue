@@ -143,7 +143,7 @@ async function saveReject() {
     </p>
 
     <p v-if="stale" class="mt-auto text-meta text-ink-yellow" data-testid="draft-stale">
-      这张草稿已经改过，<ULink to="/drafts" class="underline">到待确认里看最新内容</ULink>再确认。
+      这张草稿已经改过，<ULink to="/inbox" class="underline">到待处理里看最新内容</ULink>再确认。
     </p>
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
       <UButton color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>

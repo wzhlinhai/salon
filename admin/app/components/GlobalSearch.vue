@@ -141,7 +141,7 @@ const customerName = (row: Overview) => row.customer.name || '未填写姓名'
 const createOpen = ref(false)
 const createPhone = ref('')
 
-const visiblePages = computed(() => [{ label: '待确认', icon: DRAFTS_ICON, to: '/drafts' }, ...navItems.filter(item => !item.permission || can(item.permission))])
+const visiblePages = computed(() => [{ label: '待处理', icon: INBOX_ICON, to: '/inbox' }, ...navItems.filter(item => !item.permission || can(item.permission))])
 
 const groups = computed(() => {
   const list: { id: string, label: string, ignoreFilter?: boolean, items: SearchItem[] }[] = []

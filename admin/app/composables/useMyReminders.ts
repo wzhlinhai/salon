@@ -1,17 +1,13 @@
 import type { components } from '~/utils/api'
+import { reminderUnread } from '~/utils/inbox'
 
 export type MyReminder = components['schemas']['MyReminder']
 
-// 我的提醒（门店 AI 写给本人的话）：侧栏计数、首页和「我的提醒」页共用一份列表，任一处标了已读各处同时更新。
+// 我的提醒（门店 AI 写给本人的话）：侧栏计数、首页和「待处理」页共用一份列表，任一处标了已读各处同时更新。
 // 列表按员工记，换人登录后不会显示上一个人的提醒。
 interface ReminderState {
   staffId: string
   items: MyReminder[]
-}
-
-// 一条话题的父条或任一条后续没读，这条话题就算没读。
-export function reminderUnread(item: MyReminder) {
-  return !item.read_at || item.replies.some(reply => !reply.read_at)
 }
 
 // 汇总条目的标签：门店 AI 每天、每周把通知合成一条发来。

@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 export type Draft = components['schemas']['Draft']
 export type DraftView = components['schemas']['DraftView']
 
-// AI 草稿收件箱：侧栏计数、待确认页和 AI 对话面板共用一份列表，任一处确认或拒绝后各处同时更新。
+// AI 草稿收件箱：侧栏计数、待处理页和 AI 对话面板共用一份列表，任一处确认或拒绝后各处同时更新。
 // 列表按员工记，换人登录后不会显示上一个人的草稿；员工名用于显示草稿的发起人。
 interface DraftState {
   staffId: string
@@ -24,7 +24,7 @@ export function useDrafts() {
     return staffId && state.value?.staffId === staffId ? state.value.drafts : []
   })
   const pending = computed(() => drafts.value.filter(draft => draft.status === 'pending'))
-  // 本人的列表一次都没读到过时读失败：待确认页原地给「重试」，别写成「没有未处理的草稿」让人以为收件箱空了。
+  // 本人的列表一次都没读到过时读失败：待处理页原地给「重试」，别写成「没有未处理的草稿」让人以为收件箱空了。
   const loaded = computed(() => !!me.value && state.value?.staffId === me.value.staff.id)
   const loadError = useState<string>('drafts-error', () => '')
 

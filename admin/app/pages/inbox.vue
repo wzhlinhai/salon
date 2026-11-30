@@ -1,0 +1,156 @@
+<script setup lang="ts">
+import type { components } from '~/utils/api'
+
+// 待处理（工单 #424）：AI 起草等你确认的草稿和门店 AI 写给你的提醒放在一处，分组规则见 utils/inbox.ts。
+definePageMeta({ title: '待处理', width: 'narrow', description: 'AI 起草等你确认的单子，和门店 AI 发现要你处理的事。', art: 'curl' })
+
+type DraftDetail = components['schemas']['Detail']
+
+const api = useApi()
+const toast = useToast()
+const { drafts, staffName } = useDrafts()
+const { groups, loaded, loadError, load } = useInbox()
+
+// 已处理的草稿（确认、拒绝、过期）收在最底下，最新的在前，方便回头查。
+const done = computed(() => drafts.value.filter(draft => draft.status !== 'pending').reverse())
+
+const empty = computed(() => {
+  const g = groups.value
+  return !g.confirm.length && !g.reminders.length && !g.seen.length && !g.mine.length && !done.value.length
+})
+
+// 详情：右侧滑出，显示预览和每次修改。
+const detailOpen = ref(false)
+const detail = ref<DraftDetail | null>(null)
+const detailGuard = useRequestGuard()
+
+async function openDetail(id: string) {
+  detail.value = null
+  detailOpen.value = true
+  await loadDetail(id)
+}
+
+async function loadDetail(id: string) {
+  const current = detailGuard.next()
+  const { data, error } = await api.POST('/api/ops/get_draft', { body: { id } })
+  if (!current()) return
+  if (!data) {
+    toast.add({ title: errorText(error), color: 'error' })
+    detailOpen.value = false
+    return
+  }
+  detail.value = data
+}
+
+watch(detailOpen, (value) => {
+  if (!value) detailGuard.invalidate()
+})
+
+// 列表刷新后，打开着的草稿若被改过或已处理，重取详情：预览和记录跟上，也不会按旧版本确认。
+watch(drafts, (rows) => {
+  const shownDetail = detail.value
+  if (!detailOpen.value || !shownDetail) return
+  const latest = rows.find(row => row.id === shownDetail.id)
+  if (latest && (latest.version !== shownDetail.version || latest.status !== shownDetail.status)) void loadDetail(shownDetail.id)
+})
+
+const eventLabels: Record<string, string> = {
+  created: '起草',
+  modified: '修改',
+  confirmed: '确认',
+  rejected: '拒绝',
+  expired: '过期'
+}
+
+onMounted(() => load())
+</script>
+
+<template>
+  <div class="space-y-10">
+    <ListSkeleton v-if="!loaded && !loadError" />
+    <LoadError v-else-if="!loaded" title="待处理没有读出来" :hint="loadError" @retry="load()" />
+    <EmptyState
+      v-else-if="empty"
+      title="没有要处理的事"
+      hint="AI 起草等你确认的单子、门店 AI 发现要你处理的事，都会出现在这里。"
+      data-testid="inbox-empty"
+    />
+    <template v-else>
+      <section v-if="groups.confirm.length" data-testid="inbox-confirm">
+        <header class="mb-3 flex items-baseline gap-2">
+          <h2 class="text-base font-semibold">要你确认</h2>
+          <span class="text-meta text-dimmed tabular-nums">{{ groups.confirm.length }}</span>
+        </header>
+        <ul class="space-y-6">
+          <li v-for="entry in groups.confirm" :key="entry.kind === 'draft' ? entry.draft.id : entry.reminder.id">
+            <DraftCard v-if="entry.kind === 'draft'" :draft="entry.draft" @open="openDetail" />
+            <InboxReminder v-else :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="groups.reminders.length" data-testid="inbox-reminders">
+        <header class="mb-1 flex items-baseline gap-2">
+          <h2 class="text-base font-semibold">提醒</h2>
+          <span class="text-meta text-dimmed tabular-nums">{{ groups.reminders.length }}</span>
+        </header>
+        <ul class="divide-y divide-default border-y border-default">
+          <li v-for="entry in groups.reminders" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
+            <InboxReminder v-if="entry.kind === 'reminder'" :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="groups.mine.length" data-testid="inbox-mine">
+        <header class="mb-1 flex items-baseline gap-2">
+          <h2 class="text-base font-semibold">我起草的</h2>
+          <span class="text-meta text-dimmed">等店长确认</span>
+        </header>
+        <div class="grid gap-3 md:grid-cols-2">
+          <DraftCard v-for="draft in groups.mine" :key="draft.id" :draft="draft" @open="openDetail" />
+        </div>
+      </section>
+
+      <details v-if="groups.seen.length" data-testid="inbox-seen">
+        <summary class="cursor-pointer text-sm font-semibold">
+          已看过 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span>
+        </summary>
+        <ul class="mt-1 divide-y divide-default border-y border-default">
+          <li v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
+            <InboxReminder v-if="entry.kind === 'reminder'" :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
+          </li>
+        </ul>
+      </details>
+
+      <details v-if="done.length" data-testid="inbox-done">
+        <summary class="cursor-pointer text-sm font-semibold">
+          已处理的草稿 <span class="text-meta font-normal text-dimmed tabular-nums">{{ done.length }}</span>
+        </summary>
+        <div class="mt-3 grid gap-3 md:grid-cols-2">
+          <DraftCard v-for="draft in done" :key="draft.id" :draft="draft" @open="openDetail" />
+        </div>
+      </details>
+    </template>
+
+    <USlideover v-model:open="detailOpen" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
+      <template #body>
+        <div v-if="detail" class="space-y-6" data-testid="draft-detail">
+          <DraftCard :draft="detail" />
+          <section class="space-y-2">
+            <h3 class="text-sm font-medium text-muted">记录</h3>
+            <ul class="divide-y divide-default border-y border-default text-sm">
+              <li v-for="event in detail.events" :key="event.id" class="flex gap-3 py-2">
+                <span class="w-10 shrink-0">{{ eventLabels[event.kind] ?? event.kind }}</span>
+                <span class="truncate text-muted">{{ staffName(event.actor_id) }}</span>
+                <span class="ms-auto shrink-0 text-muted tabular-nums">{{ formatStamp(event.at) }}</span>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <div v-else class="flex justify-center py-8">
+          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" />
+        </div>
+      </template>
+    </USlideover>
+  </div>
+</template>
