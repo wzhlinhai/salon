@@ -78,6 +78,12 @@ var (
 	ErrRequestNotFound = errors.New("request not found")
 	// ErrInvalidAnswer：回答不在交办给出的可选答案里。
 	ErrInvalidAnswer = errors.New("invalid answer")
+	// ErrInformChoice：通知类交办没有可选答案，不能带 choice。
+	ErrInformChoice = errors.New("inform request takes no choice")
+	// ErrInvalidNote：交办说明超过 200 字。
+	ErrInvalidNote = errors.New("request note too long")
+	// ErrNoteControlChar：交办说明含控制字符（含 NUL，数据库存不下）。
+	ErrNoteControlChar = errors.New("request note has control characters")
 	// ErrRequestClosed：交办已经回答、改交或取消。
 	ErrRequestClosed = errors.New("request is closed")
 	// ErrNoHandoverTarget：原收件人不在职，且没有可改交的在职店长或老板。

@@ -223,6 +223,7 @@ type AiRequest struct {
 	PreviousID  *uuid.UUID
 	CreatedAt   pgtype.Timestamptz
 	Attempt     int16
+	Note        *string
 }
 
 type AiRevisit struct {
@@ -237,6 +238,7 @@ type AiRevisit struct {
 	Status       string
 	CreatedAt    pgtype.Timestamptz
 	HandledAt    pgtype.Timestamptz
+	Reaction     *string
 }
 
 type AiSession struct {

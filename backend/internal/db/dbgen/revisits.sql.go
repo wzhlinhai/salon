@@ -51,7 +51,7 @@ func (q *Queries) GetCustomerForRevisitShare(ctx context.Context, arg GetCustome
 }
 
 const getRevisitForUpdate = `-- name: GetRevisitForUpdate :one
-SELECT tenant_id, store_id, id, business_date, staff_id, customer_id, reason, script, status, created_at, handled_at FROM ai_revisits
+SELECT tenant_id, store_id, id, business_date, staff_id, customer_id, reason, script, status, created_at, handled_at, reaction FROM ai_revisits
 WHERE store_id = $1 AND id = $2 AND staff_id = $3
 FOR NO KEY UPDATE
 `
@@ -77,18 +77,20 @@ func (q *Queries) GetRevisitForUpdate(ctx context.Context, arg GetRevisitForUpda
 		&i.Status,
 		&i.CreatedAt,
 		&i.HandledAt,
+		&i.Reaction,
 	)
 	return i, err
 }
 
 const handleRevisit = `-- name: HandleRevisit :exec
-UPDATE ai_revisits SET status = $1, handled_at = $2
-WHERE store_id = $3 AND id = $4
+UPDATE ai_revisits SET status = $1, handled_at = $2, reaction = $3
+WHERE store_id = $4 AND id = $5
 `
 
 type HandleRevisitParams struct {
 	Status    string
 	HandledAt pgtype.Timestamptz
+	Reaction  *string
 	StoreID   uuid.UUID
 	ID        uuid.UUID
 }
@@ -97,6 +99,7 @@ func (q *Queries) HandleRevisit(ctx context.Context, arg HandleRevisitParams) er
 	_, err := q.db.Exec(ctx, handleRevisit,
 		arg.Status,
 		arg.HandledAt,
+		arg.Reaction,
 		arg.StoreID,
 		arg.ID,
 	)
@@ -186,7 +189,7 @@ func (q *Queries) InsertRevisit(ctx context.Context, arg InsertRevisitParams) (u
 }
 
 const listMyRevisits = `-- name: ListMyRevisits :many
-SELECT r.id, r.customer_id, cu.name AS customer_name, r.reason, r.script, r.status
+SELECT r.id, r.customer_id, cu.name AS customer_name, r.reason, r.script, r.status, r.reaction
 FROM ai_revisits r
 JOIN customers cu ON cu.tenant_id = r.tenant_id AND cu.id = r.customer_id
 WHERE r.store_id = $1 AND r.staff_id = $2
@@ -207,6 +210,7 @@ type ListMyRevisitsRow struct {
 	Reason       string
 	Script       string
 	Status       string
+	Reaction     *string
 }
 
 func (q *Queries) ListMyRevisits(ctx context.Context, arg ListMyRevisitsParams) ([]ListMyRevisitsRow, error) {
@@ -225,6 +229,7 @@ func (q *Queries) ListMyRevisits(ctx context.Context, arg ListMyRevisitsParams) 
 			&i.Reason,
 			&i.Script,
 			&i.Status,
+			&i.Reaction,
 		); err != nil {
 			return nil, err
 		}

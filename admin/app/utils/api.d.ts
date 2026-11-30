@@ -174,6 +174,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/answer_my_request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 处理发给本人的一条交办：选答案、留一句说明 */
+        post: operations["answer_my_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/approve_aftersale": {
         parameters: {
             query?: never;
@@ -4004,6 +4021,22 @@ export interface components {
             method: string;
         };
         Ai_usage_summaryRequest: Record<string, never>;
+        AnswerMyRequestInput: {
+            /** @description ask 和 review 必选，是交办 options 里的一项；inform 不能带 */
+            choice?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 选填的一句「最后怎么处理的」，最多 200 字，只存在交办记录里 */
+            note?: string;
+        };
+        AnswerMyRequestResult: {
+            id: string;
+            /**
+             * @description 改交后晚到的回答不改状态，仍是 reassigned
+             * @enum {string}
+             */
+            status: "answered" | "reassigned";
+        };
         Appointment: {
             /** Format: date-time */
             created_at: string;
@@ -6197,6 +6230,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * @description 顾客的反应：booked 约了、no_answer 没接、not_needed 不需要、already_booked 已经约过；标已回访时必填，跳过时不能带
+             * @enum {string}
+             */
+            reaction?: "booked" | "no_answer" | "not_needed" | "already_booked";
+            /**
              * @description done 已回访，skipped 跳过
              * @enum {string}
              */
@@ -6204,6 +6242,8 @@ export interface components {
         };
         MarkRevisitResult: {
             id: string;
+            /** @enum {string|null} */
+            reaction: "booked" | "no_answer" | "not_needed" | "already_booked" | null;
             /** @enum {string} */
             status: "done" | "skipped";
         };
@@ -6389,6 +6429,8 @@ export interface components {
             /** Format: date-time */
             read_at: string | null;
             replies: components["schemas"]["MyReminderReply"][];
+            /** @description 本人在同一对象上仍待处理的交办；没有、或这是汇总条目时省略此字段 */
+            request?: components["schemas"]["MyReminderRequest"];
             /** Format: date-time */
             sent_at: string;
             /** @description 汇总时是触发汇总的收件箱事件编号 */
@@ -6434,6 +6476,13 @@ export interface components {
             /** @enum {string} */
             tier: "now" | "daily" | "weekly";
         };
+        MyReminderRequest: {
+            id: string;
+            /** @enum {string} */
+            kind: "inform" | "ask" | "review";
+            /** @description 可选答案的短代码；inform 为空数组 */
+            options: string[];
+        };
         MyRevisit: {
             customer_id: string;
             /** @description 顾客称呼；没留姓名时是「未留姓名的顾客」 */
@@ -6444,6 +6493,11 @@ export interface components {
              */
             days_since_last_visit: number;
             id: string;
+            /**
+             * @description 已回访时顾客的反应：booked 约了、no_answer 没接、not_needed 不需要、already_booked 已经约过；没处理、跳过和早先标的已回访为空
+             * @enum {string|null}
+             */
+            reaction: "booked" | "no_answer" | "not_needed" | "already_booked" | null;
             /** @enum {string} */
             reason: "card_balance" | "lapsed";
             /** @description 有效储值卡剩余的金额，现算，没有为空 */
@@ -8490,6 +8544,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    answer_my_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerMyRequestInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerMyRequestResult"];
                 };
             };
             /** @description Error */
