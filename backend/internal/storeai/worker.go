@@ -24,8 +24,6 @@ const (
 	RunInterval = 5 * time.Second
 	// LeaseDuration 是一个 worker 认领收件箱后的租约时长。
 	LeaseDuration = 5 * time.Minute
-	// RunTimeout 是每一组事件的一次运行时限。
-	RunTimeout = 4 * time.Minute
 	// MaxAttempts 是一组事件最多尝试几次，之后置 failed。
 	MaxAttempts = 3
 
@@ -33,6 +31,10 @@ const (
 	inboxTimeout      = 15 * time.Minute
 	inboxParallelism  = 4
 )
+
+// RunTimeout 是每一组事件的一次运行期限，也是运行的中止信号：租约 LeaseDuration 减去 1 分钟余量，
+// 余量留给期限到后保存会话、置事件失败和通知老板，这些写入要在租约到期前完成。做成变量只是为了测试能缩短它。
+var RunTimeout = LeaseDuration - time.Minute
 
 // RunFunc 是收件箱 worker 一次可注入的运行；生产实现是 Runner.Run。
 type RunFunc func(ctx context.Context, in RunInput) (RunResult, error)
@@ -468,7 +470,7 @@ func sessionFor(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 }
 
 func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc) (result RunResult, err error) {
-	runCtx, cancel := context.WithTimeout(ctx, RunTimeout)
+	runCtx, cancel := context.WithTimeoutCause(ctx, RunTimeout, errRunDeadline)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {

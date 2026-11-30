@@ -62,10 +62,13 @@ func TestChatHidesInternalToolErrors(t *testing.T) {
 	}
 }
 
-func TestChatToolCallLimitPerResponse(t *testing.T) {
+func TestChatManyToolCallsPerResponseAllRun(t *testing.T) {
 	s := optest.OpenShop(t)
-	fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		calls := make([]ai.ToolCall, ai.MaxToolCallsPerTurn+1)
+	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if call > 1 {
+			return assistant("都看过了。"), nil
+		}
+		calls := make([]ai.ToolCall, 20)
 		for i := range calls {
 			calls[i] = ai.ToolCall{ID: fmt.Sprintf("call_%d", i+1), Name: "get_me", Arguments: "{}"}
 		}
@@ -73,11 +76,11 @@ func TestChatToolCallLimitPerResponse(t *testing.T) {
 	}}
 	s.SetAIModel(fake)
 	r := chatCall(t, s, s.Owner, []map[string]any{user("一次调用很多工具")})
-	if r.Status != http.StatusBadGateway || r.Body["detail"] != "AI 调用工具次数超过上限，请换个问法" {
-		t.Fatalf("limit = %d %v", r.Status, r.Body)
+	if r.Status != http.StatusOK || len(r.Body["sources"].([]any)) != 20 {
+		t.Fatalf("many calls = %d %v", r.Status, r.Body)
 	}
-	if got := len(fake.requests()); got != 1 {
-		t.Fatalf("model calls = %d, want 1", got)
+	if got := len(fake.requests()); got != 2 {
+		t.Fatalf("model calls = %d, want 2", got)
 	}
 }
 

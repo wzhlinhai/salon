@@ -175,7 +175,7 @@ func TestChatToolErrorIsFedBackAndModelRetries(t *testing.T) {
 	}
 }
 
-func TestChatSequentialToolsAndCallLimit(t *testing.T) {
+func TestChatSequentialToolsAndNoCallLimit(t *testing.T) {
 	s := optest.OpenShop(t)
 	today := settings.Date(s.Now()).Format(settings.DateLayout)
 	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
@@ -198,16 +198,20 @@ func TestChatSequentialToolsAndCallLimit(t *testing.T) {
 		t.Fatalf("sources = %v", r.Body["sources"])
 	}
 
+	// 没有次数上限：连续 20 轮都在调工具，第 21 次不调工具才结束。
 	loop := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		return toolCall(fmt.Sprintf("call_%d", call), "get_me", "{}"), nil
+		if call <= 20 {
+			return toolCall(fmt.Sprintf("call_%d", call), "get_me", "{}"), nil
+		}
+		return assistant("终于办完。"), nil
 	}}
 	s.SetAIModel(loop)
 	r = chatCall(t, s, s.Owner, []map[string]any{user("一直调用")})
-	if r.Status != http.StatusBadGateway || r.Body["detail"] != "AI 调用工具次数超过上限，请换个问法" {
-		t.Fatalf("limit = %d %v", r.Status, r.Body)
+	if r.Status != http.StatusOK || r.Body["reply"] != "终于办完。" || len(r.Body["sources"].([]any)) != 20 {
+		t.Fatalf("long loop = %d %v", r.Status, r.Body)
 	}
-	if got := len(loop.requests()); got != ai.MaxModelCalls {
-		t.Fatalf("model calls = %d, want %d", got, ai.MaxModelCalls)
+	if got := len(loop.requests()); got != 21 {
+		t.Fatalf("model calls = %d, want 21", got)
 	}
 }
 

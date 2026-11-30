@@ -51,8 +51,6 @@ func chatHandler(chat *aiconversations.ChatService) func(context.Context, *chatI
 		switch {
 		case errors.Is(err, ai.ErrNotConfigured):
 			return nil, huma.Error503ServiceUnavailable("AI 未启用")
-		case errors.Is(err, ai.ErrToolLimit):
-			return nil, huma.Error502BadGateway("AI 调用工具次数超过上限，请换个问法")
 		case errors.Is(err, ai.ErrTimeout):
 			return nil, huma.Error502BadGateway("AI 对话超时，请稍后再试")
 		case err != nil:

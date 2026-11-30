@@ -39,7 +39,6 @@ const (
 // 对话失败时存给员工看的说明，说法和同步接口 POST /api/ai/chat 的错误一致。
 const (
 	failureTextNotConfigured = "AI 未启用"
-	failureTextToolLimit     = "AI 调用工具次数超过上限，请换个问法"
 	failureTextTimeout       = "AI 对话超时，请稍后再试"
 	failureTextUnavailable   = "AI 暂时不可用，请稍后再试"
 )
@@ -166,7 +165,7 @@ func (e *noRetryError) Error() string { return e.err.Error() }
 func (e *noRetryError) Unwrap() error { return e.err }
 
 func noRetry(err error) error {
-	if errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrToolLimit) {
+	if errors.Is(err, ai.ErrNotConfigured) {
 		return &noRetryError{err: err}
 	}
 	if status := ops.StatusOf(err); status >= 400 && status < 500 {
@@ -190,8 +189,6 @@ func conversationFailureText(runErr error) string {
 	switch {
 	case errors.Is(runErr, ai.ErrNotConfigured):
 		return failureTextNotConfigured
-	case errors.Is(runErr, ai.ErrToolLimit), errors.Is(runErr, ErrRunLimit):
-		return failureTextToolLimit
 	case errors.Is(runErr, ai.ErrTimeout), errors.Is(runErr, context.DeadlineExceeded):
 		return failureTextTimeout
 	}

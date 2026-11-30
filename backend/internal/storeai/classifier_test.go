@@ -528,7 +528,7 @@ func TestClassifierBlockDoesNotWrite(t *testing.T) {
 	})
 }
 
-func TestClassifierModelErrorRetriesEvent(t *testing.T) {
+func TestClassifierModelErrorGoesToMainModel(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	subject := insertCouponRedemption(t, shop, now)
@@ -536,14 +536,19 @@ func TestClassifierModelErrorRetriesEvent(t *testing.T) {
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 	main := &scriptedModel{turns: []ai.Message{
 		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
-		finalTurn("不应到这里"),
+		finalTurn("先不发了"),
 	}}
 	classifier := &countingClassifier{err: ai.ErrNotConfigured}
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return classifier }, Logger: discardLogger()}
 	runOnce(t, shop, now, runner.Run)
 	events := allEvents(t, shop, staffInbox(t, shop, staff).ID)
-	if len(events) != 1 || events[0].Status != "pending" || events[0].Attempts != 1 {
-		t.Fatalf("events = %+v", events)
+	if len(events) != 1 || events[0].Status != "done" || main.calls != 2 {
+		t.Fatalf("events = %+v, main calls = %d", events, main.calls)
+	}
+	// 分类器自己出错（5xx）不结束运行：主模型只看到固定文字，原错误不外露。
+	second := main.messages[1]
+	if got := second[len(second)-1]; got.Role != ai.RoleTool || got.Content != ai.InternalToolError {
+		t.Fatalf("main model saw %+v, want %q", got, ai.InternalToolError)
 	}
 	if rows := outboxRows(t, shop, staff); len(rows) != 0 {
 		t.Fatalf("outbox = %+v", rows)

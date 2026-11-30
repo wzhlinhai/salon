@@ -207,8 +207,6 @@ func modelFailureReason(err error) string {
 			return fmt.Sprintf("模型错误：HTTP %d", modelErr.Status)
 		}
 		return "模型不可用"
-	case errors.Is(err, ai.ErrToolLimit):
-		return "工具调用次数超过上限"
 	case errors.Is(err, ai.ErrNotConfigured):
 		return "模型未配置"
 	default:
