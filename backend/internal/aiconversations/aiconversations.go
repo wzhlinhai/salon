@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,8 +27,6 @@ const (
 	MaxContentRunes = 4000
 	// MaxQueryRunes 是列表搜索内容最多的字符数。
 	MaxQueryRunes = 50
-	// historyMessages 是发给模型的历史消息条数，不含本次新话。
-	historyMessages = 19
 	// maxTitleRunes 是自动生成的会话标题最多的字符数。
 	maxTitleRunes = 30
 	// RoleEvent 是对话表里系统转来的草稿处理结果（员工和 AI 之外的第三方说明）；历史里按 EventPrefix 交给模型。
@@ -165,11 +164,12 @@ func (s *ChatService) Ask(ctx context.Context, caller ops.Caller, in ChatInput) 
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListRecentAIConversationMessages(ctx, dbgen.ListRecentAIConversationMessagesParams{StoreID: caller.StoreID, ConversationID: c.ID, Limit: historyMessages})
+		// 同步接口没有「之后才发的话」，截止取最大序号；它不写压缩记录，只在 Ask 里按需压缩（#411 会删掉这个入口）。
+		loaded, err := LoadHistory(ctx, q, caller.StoreID, c.ID, math.MaxInt64)
 		if err != nil {
 			return err
 		}
-		history = buildHistory(rows, asked)
+		history = append(loaded.Messages, ai.Message{Role: ai.RoleUser, Content: asked})
 		return nil
 	})
 	if err != nil {
@@ -236,16 +236,43 @@ func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Calle
 	})
 }
 
-// LoadHistory 读会话里最近 historyMessages 条消息（序号大于 upTo 的 user 消息除外，那是之后才发的话，留给它们自己的运行），转成发给模型的历史：
-// 失败说明不带，草稿处理结果按 EventPrefix 当一条 user 消息带上；开头不是 user 的去掉。
-func LoadHistory(ctx context.Context, q *dbgen.Queries, storeID, conversationID uuid.UUID, upTo int64) ([]ai.Message, error) {
-	rows, err := q.ListRecentAIConversationMessagesUpTo(ctx, dbgen.ListRecentAIConversationMessagesUpToParams{
-		StoreID: storeID, ConversationID: conversationID, Ordinal: &upTo, Limit: historyMessages,
+// History 是发给模型的会话历史：Ordinals 和 Messages 一一对应，是每条消息在会话消息表里的序号；
+// 开头的摘要消息不对应任何一条原文，序号为 0。
+type History struct {
+	Messages []ai.Message
+	Ordinals []int64
+}
+
+// LoadHistory 读会话发给模型的历史：最新一条压缩记录（第一条保留消息不晚于 upTo 的）的摘要，加上从那条保留消息起的全部原文；
+// 没有压缩记录时是全部原文，不再限条数。序号大于 upTo 的 user 消息除外，那是之后才发的话，留给它们自己的运行。
+// 失败说明不带，草稿处理结果按 EventPrefix 当一条 user 消息带上；没有摘要时开头不是 user 的去掉。
+func LoadHistory(ctx context.Context, q *dbgen.Queries, storeID, conversationID uuid.UUID, upTo int64) (History, error) {
+	var history History
+	var firstKept int64
+	compaction, err := q.LatestAIConversationCompaction(ctx, dbgen.LatestAIConversationCompactionParams{
+		StoreID: storeID, ConversationID: conversationID, UpTo: upTo,
+	})
+	switch {
+	case err == nil && compaction.FirstKeptOrdinal != nil:
+		firstKept = *compaction.FirstKeptOrdinal
+		history.Messages = append(history.Messages, ai.Message{Role: ai.RoleUser, Content: ai.SummaryPrefix + compaction.Content})
+		history.Ordinals = append(history.Ordinals, 0)
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return History{}, err
+	}
+	rows, err := q.ListAIConversationHistory(ctx, dbgen.ListAIConversationHistoryParams{
+		StoreID: storeID, ConversationID: conversationID, UpTo: upTo, FirstKept: firstKept,
 	})
 	if err != nil {
-		return nil, err
+		return History{}, err
 	}
-	return trimLeading(historyMessagesFromRows(rows)), nil
+	messages, ordinals := historyFromRows(rows)
+	history.Messages = append(history.Messages, messages...)
+	history.Ordinals = append(history.Ordinals, ordinals...)
+	if firstKept == 0 {
+		history = trimLeadingHistory(history)
+	}
+	return history, nil
 }
 
 // Register 声明历史会话的五个业务操作：查看列表、打开会话、归档、解开归档和撤回。
@@ -431,16 +458,9 @@ func conversationTitle(content string) string {
 	return title
 }
 
-func buildHistory(rows []dbgen.AiConversationMessage, content string) []ai.Message {
-	messages := historyMessagesFromRows(rows)
-	messages = append(messages, ai.Message{Role: ai.RoleUser, Content: content})
-	return trimLeading(messages)
-}
-
-// historyMessagesFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；
-// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix。
-func historyMessagesFromRows(rows []dbgen.AiConversationMessage) []ai.Message {
-	messages := make([]ai.Message, 0, len(rows)+1)
+// historyFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；
+// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix。ordinals 和 messages 一一对应。
+func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message, ordinals []int64) {
 	for _, row := range rows {
 		if row.Failed {
 			continue
@@ -458,15 +478,20 @@ func historyMessagesFromRows(rows []dbgen.AiConversationMessage) []ai.Message {
 			role, text = ai.RoleUser, EventPrefix+text
 		}
 		messages = append(messages, ai.Message{Role: role, Content: text})
+		var ordinal int64
+		if row.Ordinal != nil {
+			ordinal = *row.Ordinal
+		}
+		ordinals = append(ordinals, ordinal)
 	}
-	return messages
+	return messages, ordinals
 }
 
-func trimLeading(messages []ai.Message) []ai.Message {
-	for len(messages) > 0 && messages[0].Role != ai.RoleUser {
-		messages = messages[1:]
+func trimLeadingHistory(h History) History {
+	for len(h.Messages) > 0 && h.Messages[0].Role != ai.RoleUser {
+		h.Messages, h.Ordinals = h.Messages[1:], h.Ordinals[1:]
 	}
-	return messages
+	return h
 }
 
 func truncateRunes(s string, n int) string {

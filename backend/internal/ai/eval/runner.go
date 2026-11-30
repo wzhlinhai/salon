@@ -33,6 +33,8 @@ type RunConfig struct {
 	// 没配单价时报告只有 token。PriceModel 为空时用 ModelName。
 	Prices     aiusage.Prices
 	PriceModel string
+	// Compaction 是对话上下文压缩的窗口和阈值；全零值用默认配置。aieval 按 AI_CONTEXT_WINDOW 填，和 salon serve 一致。
+	Compaction ai.CompactConfig
 	// Now 是报告时间和耗时用的时钟；不填时使用固定评测时刻，耗时记为零。
 	Now func() time.Time
 }
@@ -69,7 +71,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		model := factory(resolved, fixture)
 		counted := &countingModel{inner: model}
-		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool))
+		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool)).WithCompaction(cfg.Compaction)
 		started := cfg.Now()
 		answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
 		latency := cfg.Now().Sub(started)

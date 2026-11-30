@@ -23,23 +23,14 @@ WHERE c.store_id = @store_id AND c.staff_id = @staff_id
   AND ((@archived::bool AND c.archived_at IS NOT NULL) OR (NOT @archived::bool AND c.archived_at IS NULL))
   AND (@query::text = '' OR c.title ILIKE @pattern OR EXISTS (
     SELECT 1 FROM ai_conversation_messages m
-    WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.content ILIKE @pattern
+    WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.role <> 'compaction' AND m.content ILIKE @pattern
   ))
 ORDER BY c.updated_at DESC, c.id
 LIMIT 100;
 
--- name: ListRecentAIConversationMessages :many
-SELECT * FROM (
-  SELECT * FROM ai_conversation_messages
-  WHERE store_id = $1 AND conversation_id = $2
-  ORDER BY ordinal DESC
-  LIMIT $3
-) recent
-ORDER BY ordinal;
-
 -- name: ListAIConversationMessages :many
 SELECT * FROM ai_conversation_messages
-WHERE store_id = $1 AND conversation_id = $2
+WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction'
 ORDER BY ordinal;
 
 -- name: AddAIConversationMessage :one
@@ -62,16 +53,38 @@ SELECT count(*) FROM ai_conversation_messages WHERE store_id = $1 AND conversati
 -- name: DeleteAIConversation :execrows
 DELETE FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3;
 
--- 历史只排除序号晚于截止的 user 消息（它们有自己的事件，下一次运行回答）；回答和草稿说明不按序号截止，
+-- 压缩记录不是对话内容：历史会话页面和模型历史里都不带，只用它的摘要和 first_kept_ordinal。
+-- 模型历史排除序号晚于截止的 user 消息（它们有自己的事件，下一次运行回答）；回答和草稿说明不按序号截止，
 -- 运行中追发的话先于上一轮回答入库，按写入时刻排序才能让回答排在它回应的话后面。
--- name: ListRecentAIConversationMessagesUpTo :many
-SELECT * FROM (
-  SELECT * FROM ai_conversation_messages
-  WHERE store_id = $1 AND conversation_id = $2 AND NOT (role = 'user' AND ordinal > $3)
-  ORDER BY created_at DESC, ordinal DESC
-  LIMIT $4
-) recent
-ORDER BY created_at, ordinal;
+-- first_kept 为 0 表示没有压缩记录，读全部；否则从第一条保留消息起（同样按写入时刻、序号的顺序）。
+-- 前提：第一条保留消息不会单独被删。撤回按序号 >= n 删，压缩记录一定晚于它摘要的原文和第一条保留消息写入，
+-- 所以撤回删掉第一条保留消息时，压缩记录一起被删；子查询取不到行（比较为 NULL、历史变空）因此不会发生。
+-- name: ListAIConversationHistory :many
+SELECT m.* FROM ai_conversation_messages m
+WHERE m.store_id = @store_id AND m.conversation_id = @conversation_id
+  AND m.role <> 'compaction' AND NOT (m.role = 'user' AND m.ordinal > @up_to::bigint)
+  AND (@first_kept::bigint = 0 OR (m.created_at, m.ordinal) >= (
+    SELECT k.created_at, k.ordinal FROM ai_conversation_messages k
+    WHERE k.store_id = @store_id AND k.conversation_id = @conversation_id AND k.ordinal = @first_kept::bigint
+  ))
+ORDER BY m.created_at, m.ordinal;
+
+-- 最新一条压缩记录：只认第一条保留消息不晚于截止的，更晚的是之后的运行写的，摘要里可能含截止之后的话。
+-- name: LatestAIConversationCompaction :one
+SELECT * FROM ai_conversation_messages
+WHERE store_id = @store_id AND conversation_id = @conversation_id AND role = 'compaction'
+  AND first_kept_ordinal <= @up_to::bigint
+ORDER BY ordinal DESC
+LIMIT 1;
+
+-- name: AddAIConversationCompaction :one
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, first_kept_ordinal, draft_ids, created_at)
+VALUES ($1, $2, $3, 'compaction', $4, $5, '{}', $6) RETURNING *;
+
+-- 这些序号的消息还剩几条：写压缩记录前确认被摘要的原文没被撤回删掉。
+-- name: CountAIConversationOrdinals :one
+SELECT count(*) FROM ai_conversation_messages
+WHERE store_id = @store_id AND conversation_id = @conversation_id AND ordinal = ANY(@ordinals::bigint[]);
 
 -- name: ListAIConversationMessagesByIDs :many
 SELECT * FROM ai_conversation_messages
@@ -109,4 +122,4 @@ SELECT * FROM ai_conversations WHERE store_id = $1 AND id = $2;
 -- 不晚于某个时刻写入的最大序号：只有草稿结果的运行用它定历史的截止，之后才发的话留给它们自己的运行。
 -- name: LatestAIConversationOrdinalAt :one
 SELECT COALESCE(max(ordinal), 0)::bigint FROM ai_conversation_messages
-WHERE store_id = $1 AND conversation_id = $2 AND created_at <= $3;
+WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction' AND created_at <= $3;

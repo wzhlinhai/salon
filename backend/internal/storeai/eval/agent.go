@@ -69,12 +69,12 @@ func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
 }
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
-func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite, modelName, baseURLHost string, factory AgentModelFactory) (AgentReport, error) {
+func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
 	report := AgentReport{Model: modelName, BaseURLHost: baseURLHost, CaseFileHash: suite.Hash, Total: len(suite.Cases)}
 	for _, testCase := range suite.Cases {
 		child := &caseTB{TB: tb}
 		fixture := seedAgent(child)
-		result := runAgentCase(ctx, child, fixture, testCase, factory)
+		result := runAgentCase(ctx, child, fixture, testCase, compaction, factory)
 		child.runCleanups()
 		report.Cases = append(report.Cases, result)
 		if result.Hit {
@@ -88,7 +88,7 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 	return report, nil
 }
 
-func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.AgentCase, factory AgentModelFactory) AgentCaseResult {
+func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
 	tb.Helper()
 	result := AgentCaseResult{ID: testCase.ID, Description: testCase.Description}
 	expected, err := resolvedExpectedCalls(f, testCase.ExpectedCalls)
@@ -181,7 +181,7 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	meter := &ai.UsageMeter{}
 	runner := &storeai.Runner{
 		Registry: f.Shop.Registry, Model: func() ai.Model { meter.Inner = factory(testCase, f); return meter },
-		Classifier: func() ai.Model { return agentAllowClassifier{} }, Logger: evalDiscardLogger(),
+		Classifier: func() ai.Model { return agentAllowClassifier{} }, Logger: evalDiscardLogger(), Compaction: compaction,
 	}
 	runResult, err := runner.Run(ctx, storeai.RunInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, Inbox: inbox, Session: session,

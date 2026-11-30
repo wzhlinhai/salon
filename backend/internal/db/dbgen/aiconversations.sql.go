@@ -12,9 +12,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addAIConversationCompaction = `-- name: AddAIConversationCompaction :one
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, first_kept_ordinal, draft_ids, created_at)
+VALUES ($1, $2, $3, 'compaction', $4, $5, '{}', $6) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal
+`
+
+type AddAIConversationCompactionParams struct {
+	TenantID         uuid.UUID
+	StoreID          uuid.UUID
+	ConversationID   uuid.UUID
+	Content          string
+	FirstKeptOrdinal *int64
+	CreatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) AddAIConversationCompaction(ctx context.Context, arg AddAIConversationCompactionParams) (AiConversationMessage, error) {
+	row := q.db.QueryRow(ctx, addAIConversationCompaction,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.Content,
+		arg.FirstKeptOrdinal,
+		arg.CreatedAt,
+	)
+	var i AiConversationMessage
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.ConversationID,
+		&i.Ordinal,
+		&i.Role,
+		&i.Content,
+		&i.Sent,
+		&i.Editing,
+		&i.DraftIds,
+		&i.CreatedAt,
+		&i.Failed,
+		&i.FirstKeptOrdinal,
+	)
+	return i, err
+}
+
 const addAIConversationEvent = `-- name: AddAIConversationEvent :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, draft_ids, created_at)
-VALUES ($1, $2, $3, 'event', $4, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
+VALUES ($1, $2, $3, 'event', $4, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal
 `
 
 type AddAIConversationEventParams struct {
@@ -47,13 +89,14 @@ func (q *Queries) AddAIConversationEvent(ctx context.Context, arg AddAIConversat
 		&i.DraftIds,
 		&i.CreatedAt,
 		&i.Failed,
+		&i.FirstKeptOrdinal,
 	)
 	return i, err
 }
 
 const addAIConversationFailure = `-- name: AddAIConversationFailure :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, failed, draft_ids, created_at)
-VALUES ($1, $2, $3, 'assistant', $4, true, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
+VALUES ($1, $2, $3, 'assistant', $4, true, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal
 `
 
 type AddAIConversationFailureParams struct {
@@ -86,13 +129,14 @@ func (q *Queries) AddAIConversationFailure(ctx context.Context, arg AddAIConvers
 		&i.DraftIds,
 		&i.CreatedAt,
 		&i.Failed,
+		&i.FirstKeptOrdinal,
 	)
 	return i, err
 }
 
 const addAIConversationMessage = `-- name: AddAIConversationMessage :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal
 `
 
 type AddAIConversationMessageParams struct {
@@ -133,6 +177,7 @@ func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConvers
 		&i.DraftIds,
 		&i.CreatedAt,
 		&i.Failed,
+		&i.FirstKeptOrdinal,
 	)
 	return i, err
 }
@@ -199,6 +244,25 @@ type CountAIConversationMessagesParams struct {
 
 func (q *Queries) CountAIConversationMessages(ctx context.Context, arg CountAIConversationMessagesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countAIConversationMessages, arg.StoreID, arg.ConversationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countAIConversationOrdinals = `-- name: CountAIConversationOrdinals :one
+SELECT count(*) FROM ai_conversation_messages
+WHERE store_id = $1 AND conversation_id = $2 AND ordinal = ANY($3::bigint[])
+`
+
+type CountAIConversationOrdinalsParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	Ordinals       []int64
+}
+
+// 这些序号的消息还剩几条：写压缩记录前确认被摘要的原文没被撤回删掉。
+func (q *Queries) CountAIConversationOrdinals(ctx context.Context, arg CountAIConversationOrdinalsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAIConversationOrdinals, arg.StoreID, arg.ConversationID, arg.Ordinals)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -326,7 +390,7 @@ func (q *Queries) GetAIConversationByID(ctx context.Context, arg GetAIConversati
 }
 
 const getAIConversationMessage = `-- name: GetAIConversationMessage :one
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
 `
 
 type GetAIConversationMessageParams struct {
@@ -351,13 +415,50 @@ func (q *Queries) GetAIConversationMessage(ctx context.Context, arg GetAIConvers
 		&i.DraftIds,
 		&i.CreatedAt,
 		&i.Failed,
+		&i.FirstKeptOrdinal,
+	)
+	return i, err
+}
+
+const latestAIConversationCompaction = `-- name: LatestAIConversationCompaction :one
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal FROM ai_conversation_messages
+WHERE store_id = $1 AND conversation_id = $2 AND role = 'compaction'
+  AND first_kept_ordinal <= $3::bigint
+ORDER BY ordinal DESC
+LIMIT 1
+`
+
+type LatestAIConversationCompactionParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	UpTo           int64
+}
+
+// 最新一条压缩记录：只认第一条保留消息不晚于截止的，更晚的是之后的运行写的，摘要里可能含截止之后的话。
+func (q *Queries) LatestAIConversationCompaction(ctx context.Context, arg LatestAIConversationCompactionParams) (AiConversationMessage, error) {
+	row := q.db.QueryRow(ctx, latestAIConversationCompaction, arg.StoreID, arg.ConversationID, arg.UpTo)
+	var i AiConversationMessage
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.ConversationID,
+		&i.Ordinal,
+		&i.Role,
+		&i.Content,
+		&i.Sent,
+		&i.Editing,
+		&i.DraftIds,
+		&i.CreatedAt,
+		&i.Failed,
+		&i.FirstKeptOrdinal,
 	)
 	return i, err
 }
 
 const latestAIConversationOrdinalAt = `-- name: LatestAIConversationOrdinalAt :one
 SELECT COALESCE(max(ordinal), 0)::bigint FROM ai_conversation_messages
-WHERE store_id = $1 AND conversation_id = $2 AND created_at <= $3
+WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction' AND created_at <= $3
 `
 
 type LatestAIConversationOrdinalAtParams struct {
@@ -374,9 +475,72 @@ func (q *Queries) LatestAIConversationOrdinalAt(ctx context.Context, arg LatestA
 	return column_1, err
 }
 
+const listAIConversationHistory = `-- name: ListAIConversationHistory :many
+SELECT m.tenant_id, m.store_id, m.id, m.conversation_id, m.ordinal, m.role, m.content, m.sent, m.editing, m.draft_ids, m.created_at, m.failed, m.first_kept_ordinal FROM ai_conversation_messages m
+WHERE m.store_id = $1 AND m.conversation_id = $2
+  AND m.role <> 'compaction' AND NOT (m.role = 'user' AND m.ordinal > $3::bigint)
+  AND ($4::bigint = 0 OR (m.created_at, m.ordinal) >= (
+    SELECT k.created_at, k.ordinal FROM ai_conversation_messages k
+    WHERE k.store_id = $1 AND k.conversation_id = $2 AND k.ordinal = $4::bigint
+  ))
+ORDER BY m.created_at, m.ordinal
+`
+
+type ListAIConversationHistoryParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	UpTo           int64
+	FirstKept      int64
+}
+
+// 压缩记录不是对话内容：历史会话页面和模型历史里都不带，只用它的摘要和 first_kept_ordinal。
+// 模型历史排除序号晚于截止的 user 消息（它们有自己的事件，下一次运行回答）；回答和草稿说明不按序号截止，
+// 运行中追发的话先于上一轮回答入库，按写入时刻排序才能让回答排在它回应的话后面。
+// first_kept 为 0 表示没有压缩记录，读全部；否则从第一条保留消息起（同样按写入时刻、序号的顺序）。
+// 前提：第一条保留消息不会单独被删。撤回按序号 >= n 删，压缩记录一定晚于它摘要的原文和第一条保留消息写入，
+// 所以撤回删掉第一条保留消息时，压缩记录一起被删；子查询取不到行（比较为 NULL、历史变空）因此不会发生。
+func (q *Queries) ListAIConversationHistory(ctx context.Context, arg ListAIConversationHistoryParams) ([]AiConversationMessage, error) {
+	rows, err := q.db.Query(ctx, listAIConversationHistory,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.UpTo,
+		arg.FirstKept,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiConversationMessage
+	for rows.Next() {
+		var i AiConversationMessage
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.ConversationID,
+			&i.Ordinal,
+			&i.Role,
+			&i.Content,
+			&i.Sent,
+			&i.Editing,
+			&i.DraftIds,
+			&i.CreatedAt,
+			&i.Failed,
+			&i.FirstKeptOrdinal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAIConversationMessages = `-- name: ListAIConversationMessages :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
-WHERE store_id = $1 AND conversation_id = $2
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal FROM ai_conversation_messages
+WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction'
 ORDER BY ordinal
 `
 
@@ -407,6 +571,7 @@ func (q *Queries) ListAIConversationMessages(ctx context.Context, arg ListAIConv
 			&i.DraftIds,
 			&i.CreatedAt,
 			&i.Failed,
+			&i.FirstKeptOrdinal,
 		); err != nil {
 			return nil, err
 		}
@@ -419,7 +584,7 @@ func (q *Queries) ListAIConversationMessages(ctx context.Context, arg ListAIConv
 }
 
 const listAIConversationMessagesByIDs = `-- name: ListAIConversationMessagesByIDs :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2 AND id = ANY($3::uuid[])
 ORDER BY ordinal
 `
@@ -452,6 +617,7 @@ func (q *Queries) ListAIConversationMessagesByIDs(ctx context.Context, arg ListA
 			&i.DraftIds,
 			&i.CreatedAt,
 			&i.Failed,
+			&i.FirstKeptOrdinal,
 		); err != nil {
 			return nil, err
 		}
@@ -469,7 +635,7 @@ WHERE c.store_id = $1 AND c.staff_id = $2
   AND (($3::bool AND c.archived_at IS NOT NULL) OR (NOT $3::bool AND c.archived_at IS NULL))
   AND ($4::text = '' OR c.title ILIKE $5 OR EXISTS (
     SELECT 1 FROM ai_conversation_messages m
-    WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.content ILIKE $5
+    WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.role <> 'compaction' AND m.content ILIKE $5
   ))
 ORDER BY c.updated_at DESC, c.id
 LIMIT 100
@@ -507,112 +673,6 @@ func (q *Queries) ListAIConversations(ctx context.Context, arg ListAIConversatio
 			&i.ArchivedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRecentAIConversationMessages = `-- name: ListRecentAIConversationMessages :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM (
-  SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
-  WHERE store_id = $1 AND conversation_id = $2
-  ORDER BY ordinal DESC
-  LIMIT $3
-) recent
-ORDER BY ordinal
-`
-
-type ListRecentAIConversationMessagesParams struct {
-	StoreID        uuid.UUID
-	ConversationID uuid.UUID
-	Limit          int32
-}
-
-func (q *Queries) ListRecentAIConversationMessages(ctx context.Context, arg ListRecentAIConversationMessagesParams) ([]AiConversationMessage, error) {
-	rows, err := q.db.Query(ctx, listRecentAIConversationMessages, arg.StoreID, arg.ConversationID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AiConversationMessage
-	for rows.Next() {
-		var i AiConversationMessage
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.ConversationID,
-			&i.Ordinal,
-			&i.Role,
-			&i.Content,
-			&i.Sent,
-			&i.Editing,
-			&i.DraftIds,
-			&i.CreatedAt,
-			&i.Failed,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRecentAIConversationMessagesUpTo = `-- name: ListRecentAIConversationMessagesUpTo :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM (
-  SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed FROM ai_conversation_messages
-  WHERE store_id = $1 AND conversation_id = $2 AND NOT (role = 'user' AND ordinal > $3)
-  ORDER BY created_at DESC, ordinal DESC
-  LIMIT $4
-) recent
-ORDER BY created_at, ordinal
-`
-
-type ListRecentAIConversationMessagesUpToParams struct {
-	StoreID        uuid.UUID
-	ConversationID uuid.UUID
-	Ordinal        *int64
-	Limit          int32
-}
-
-// 历史只排除序号晚于截止的 user 消息（它们有自己的事件，下一次运行回答）；回答和草稿说明不按序号截止，
-// 运行中追发的话先于上一轮回答入库，按写入时刻排序才能让回答排在它回应的话后面。
-func (q *Queries) ListRecentAIConversationMessagesUpTo(ctx context.Context, arg ListRecentAIConversationMessagesUpToParams) ([]AiConversationMessage, error) {
-	rows, err := q.db.Query(ctx, listRecentAIConversationMessagesUpTo,
-		arg.StoreID,
-		arg.ConversationID,
-		arg.Ordinal,
-		arg.Limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AiConversationMessage
-	for rows.Next() {
-		var i AiConversationMessage
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.ConversationID,
-			&i.Ordinal,
-			&i.Role,
-			&i.Content,
-			&i.Sent,
-			&i.Editing,
-			&i.DraftIds,
-			&i.CreatedAt,
-			&i.Failed,
 		); err != nil {
 			return nil, err
 		}

@@ -81,18 +81,19 @@ type AiConversation struct {
 }
 
 type AiConversationMessage struct {
-	TenantID       uuid.UUID
-	StoreID        uuid.UUID
-	ID             uuid.UUID
-	ConversationID uuid.UUID
-	Ordinal        *int64
-	Role           string
-	Content        string
-	Sent           *string
-	Editing        *string
-	DraftIds       []uuid.UUID
-	CreatedAt      pgtype.Timestamptz
-	Failed         bool
+	TenantID         uuid.UUID
+	StoreID          uuid.UUID
+	ID               uuid.UUID
+	ConversationID   uuid.UUID
+	Ordinal          *int64
+	Role             string
+	Content          string
+	Sent             *string
+	Editing          *string
+	DraftIds         []uuid.UUID
+	CreatedAt        pgtype.Timestamptz
+	Failed           bool
+	FirstKeptOrdinal *int64
 }
 
 type AiDraft struct {

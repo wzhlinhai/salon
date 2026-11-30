@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -290,7 +292,7 @@ func TestChatHistoryWindow(t *testing.T) {
 		}
 	})
 
-	t.Run("truncates and starts with user", func(t *testing.T) {
+	t.Run("long history loads in full and starts with user", func(t *testing.T) {
 		s := optest.OpenShop(t)
 		caller := s.MustCaller(s.Owner)
 		base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
@@ -309,7 +311,8 @@ func TestChatHistoryWindow(t *testing.T) {
 		s.SetAIModel(model)
 		send(t, s, s.Owner, "继续", map[string]any{"conversation_id": conversationID.String()})
 		history := model.captured()[0][1:]
-		if len(history) != 19 || history[0].Role != ai.RoleUser || history[0].Content != "第7条" || history[18].Content != "继续" {
+		// 没有压缩记录时不再按条数截断：只去掉开头不是 user 的消息（第0条），其余 24 条加新话全部加载。
+		if len(history) != 25 || history[0].Role != ai.RoleUser || history[0].Content != "第1条" || history[24].Content != "继续" {
 			t.Fatalf("history = %+v", history)
 		}
 	})
@@ -1381,5 +1384,101 @@ func TestConversationPrivileges(t *testing.T) {
 	}
 	if !messages {
 		t.Fatal("ai_conversation_messages privileges are wrong")
+	}
+}
+
+// seedCompaction 在会话末尾写一条压缩记录，返回它的序号。
+func seedCompaction(t *testing.T, s *optest.Shop, caller ops.Caller, conversationID uuid.UUID, summary string, firstKept int64, at time.Time) int64 {
+	t.Helper()
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	row, err := dbgen.New(tx).AddAIConversationCompaction(context.Background(), dbgen.AddAIConversationCompactionParams{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
+		Content: summary, FirstKeptOrdinal: &firstKept, CreatedAt: pgtypeStamp(at),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbtest.Commit(t, tx)
+	return *row.Ordinal
+}
+
+func loadHistory(t *testing.T, s *optest.Shop, caller ops.Caller, conversationID uuid.UUID, upTo int64) aiconversations.History {
+	t.Helper()
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	history, err := aiconversations.LoadHistory(context.Background(), dbgen.New(tx), caller.StoreID, conversationID, upTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return history
+}
+
+func seedAlternating(n int, base time.Time) []seedMessage {
+	messages := make([]seedMessage, n)
+	for i := range messages {
+		role := ai.RoleUser
+		if i%2 == 1 {
+			role = ai.RoleAssistant
+		}
+		messages[i] = seedMessage{role: role, content: fmt.Sprintf("原文%d", i+1), at: base.Add(time.Duration(i) * time.Second)}
+	}
+	return messages
+}
+
+func TestLoadHistoryStartsAtLatestCompaction(t *testing.T) {
+	s := optest.OpenShop(t)
+	caller := s.MustCaller(s.Owner)
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	conversationID := seedConversation(t, s, caller, "压缩", base, seedAlternating(6, base))
+	seedCompaction(t, s, caller, conversationID, "旧摘要", 3, base.Add(time.Minute))
+	seedCompaction(t, s, caller, conversationID, "新摘要", 5, base.Add(2*time.Minute))
+	history := loadHistory(t, s, caller, conversationID, math.MaxInt64)
+	got := make([]string, len(history.Messages))
+	for i, m := range history.Messages {
+		got[i] = m.Content
+	}
+	want := []string{ai.SummaryPrefix + "新摘要", "原文5", "原文6"}
+	if !slices.Equal(got, want) || history.Messages[0].Role != ai.RoleUser {
+		t.Fatalf("history = %v, want %v", got, want)
+	}
+	if !slices.Equal(history.Ordinals, []int64{0, 5, 6}) {
+		t.Fatalf("ordinals = %v", history.Ordinals)
+	}
+	// 截止序号在第一条保留消息之前时，不认这条压缩记录：它的摘要里含截止之后的话。
+	early := loadHistory(t, s, caller, conversationID, 4)
+	if len(early.Messages) == 0 || early.Messages[0].Content != ai.SummaryPrefix+"旧摘要" {
+		t.Fatalf("early history = %+v", early.Messages)
+	}
+}
+
+func TestHistoryPagesHideCompactionRows(t *testing.T) {
+	s := optest.OpenShop(t)
+	caller := s.MustCaller(s.Owner)
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	conversationID := seedConversation(t, s, caller, "页面", base, seedAlternating(4, base))
+	seedCompaction(t, s, caller, conversationID, "只有摘要里才有的暗号", 3, base.Add(time.Minute))
+	detail := call(t, s, s.Owner, "get_ai_conversation", map[string]any{"id": conversationID.String()}).Body
+	messages := detail["messages"].([]any)
+	if len(messages) != 4 {
+		t.Fatalf("messages = %d, want the 4 raw ones: %v", len(messages), messages)
+	}
+	for _, m := range messages {
+		if m.(map[string]any)["role"] == "compaction" || strings.Contains(m.(map[string]any)["content"].(string), "暗号") {
+			t.Fatalf("compaction row shown: %v", m)
+		}
+	}
+	found := call(t, s, s.Owner, "list_ai_conversations", map[string]any{"q": "暗号"}).Body["conversations"].([]any)
+	if len(found) != 0 {
+		t.Fatalf("search matched the summary: %v", found)
+	}
+}
+
+func TestLongHistoryLoadsInFullWithoutCompaction(t *testing.T) {
+	s := optest.OpenShop(t)
+	caller := s.MustCaller(s.Owner)
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	conversationID := seedConversation(t, s, caller, "很长", base, seedAlternating(40, base))
+	history := loadHistory(t, s, caller, conversationID, math.MaxInt64)
+	if len(history.Messages) != 40 || history.Messages[0].Content != "原文1" || history.Messages[39].Content != "原文40" {
+		t.Fatalf("history = %d messages", len(history.Messages))
 	}
 }

@@ -21,6 +21,8 @@ const (
 	RunKindStaff      = "staff"
 	RunKindDigest     = "digest"
 	RunKindClassifier = "classifier"
+	// RunKindCompaction 是上下文压缩的摘要调用（所属运行的模型调用之外的另一次调用）。
+	RunKindCompaction = "compaction"
 )
 
 // recordTimeout 是记一次模型调用最多等多久。记账脱离了调用方的取消和期限，

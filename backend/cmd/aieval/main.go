@@ -6,7 +6,7 @@
 //	aieval replay cassette.json [--out 报告.json]
 //	aieval compare 旧报告.json 新报告.json [--allow-different-cases]
 //
-// run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_EXTRA_HEADERS，与 salon serve 相同；
+// run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
 // 数据库使用 dbtest（SALON_TEST_PG_DSN 或 testcontainers），不连接开发库。
 // OpenCode Go 网关（https://opencode.ai/inference/go/openai/v1）需要 AI_EXTRA_HEADERS 提供
 // {"x-opencode-session":"salon"}；未设置时不会根据 base URL 自动猜测，报告也不记录头的名称或值。
@@ -95,6 +95,10 @@ func runSuite(outPath, recordPath, replayPath string) error {
 	if err != nil {
 		return err
 	}
+	compaction, err := ai.CompactConfigFromEnv()
+	if err != nil {
+		return err
+	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
 	host := hostOnly(baseURL)
 	var factory eval.ModelFactory
@@ -133,7 +137,7 @@ func runSuite(outPath, recordPath, replayPath string) error {
 	tb := eval.NewCLITB()
 	report, err := eval.Run(context.Background(), tb, suite, eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now,
-		Prices: prices, PriceModel: priceModel,
+		Prices: prices, PriceModel: priceModel, Compaction: compaction,
 	}, factory)
 	if err != nil {
 		tb.RunCleanups()

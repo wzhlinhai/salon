@@ -34,7 +34,7 @@ v4 剩下 3 条失败都不是产品缺陷，暂不处理，下次调整评测�
 
 ## 门店 AI 评测
 
-分类器和门店运行两套评测共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`，报告只记录模型名、base URL host、用例文件哈希和逐条结果，不记录密钥、完整地址或扩展头。
+分类器和门店运行两套评测共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`（对话和门店运行评测还读 `AI_CONTEXT_WINDOW`，上下文压缩的窗口，默认 1M，评测用例远小于它，不会触发压缩，录像不受影响），报告只记录模型名、base URL host、用例文件哈希和逐条结果，不记录密钥、完整地址或扩展头。
 
 ```bash
 cd backend

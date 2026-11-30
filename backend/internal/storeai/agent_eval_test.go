@@ -21,7 +21,7 @@ func TestAgentOracleScoresPerfect(t *testing.T) {
 	factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
 		return recorder.Model(c.ID, f.Refs, &storeaieval.OracleAgent{Case: c, Fixture: f})
 	}
-	report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "oracle", "offline", factory)
+	report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "oracle", "offline", ai.CompactConfig{}, factory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAgentCassetteReplays(t *testing.T) {
 		models[c.ID] = model
 		return model
 	}
-	report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "replay", "offline", factory)
+	report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "replay", "offline", ai.CompactConfig{}, factory)
 	if err != nil {
 		t.Fatal(err)
 	}

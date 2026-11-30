@@ -33,7 +33,7 @@ func TestAgentReplayReportsCassetteUsage(t *testing.T) {
 	run := func(cassette *storeai.EvalCassette) storeaieval.AgentReport {
 		replay := storeai.NewEvalReplay(cassette)
 		factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model { return replay.Model(c.ID, f.Refs) }
-		report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "replay", "offline", factory)
+		report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "replay", "offline", ai.CompactConfig{}, factory)
 		if err != nil {
 			t.Fatal(err)
 		}

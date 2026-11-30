@@ -65,6 +65,9 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Summary 和 FirstKept 只在 Role 为 RoleCompaction 的压缩记录上有值：摘要正文，和第一条保留消息在会话数组里的下标。
+	Summary   string `json:"summary,omitempty"`
+	FirstKept int    `json:"first_kept,omitempty"`
 	// Usage 是模型这次响应带回的用量，只在内存里传给记账和评测：不进会话的持久化 JSON，也不发回模型。
 	Usage *Usage `json:"-"`
 }
@@ -116,6 +119,7 @@ type Chat struct {
 	timeout      time.Duration
 	record       CallRecorder
 	extension    Extension
+	compaction   CompactConfig
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -147,6 +151,12 @@ func NewChat(registry *ops.Registry, model func() Model, now func() time.Time, b
 // WithCallRecorder 设置模型调用记录器；不设置时不记录。返回自身，便于链式构造。
 func (c *Chat) WithCallRecorder(record CallRecorder) *Chat {
 	c.record = record
+	return c
+}
+
+// WithCompaction 设置上下文压缩的窗口和阈值；不设置时用默认值（DefaultCompactConfig）。返回自身，便于链式构造。
+func (c *Chat) WithCompaction(cfg CompactConfig) *Chat {
+	c.compaction = cfg
 	return c
 }
 
@@ -189,7 +199,13 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		allowedDrafts[*draftID] = true
 	}
 	draftCalls := 0
+	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表。
+	compactor := Compactor{
+		Config: c.compaction, Model: model, Record: c.record,
+		Meta: ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, CalledAt: now},
+	}
 	for {
+		messages, _ = compactor.Compact(ctx, messages, tools)
 		message, err := ChatRecorded(ctx, model, messages, tools, ModelCall{
 			TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now,
 		}, c.record)

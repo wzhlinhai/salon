@@ -51,6 +51,8 @@ type Runner struct {
 	// Classifier 是分类器单独使用的模型；为空时沿用 Model。
 	Classifier func() ai.Model
 	Logger     *slog.Logger
+	// Compaction 是上下文压缩的窗口和阈值；全零值用默认配置（见 ai.CompactConfig）。
+	Compaction ai.CompactConfig
 }
 
 type runContext struct {
@@ -149,19 +151,16 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		return RunResult{Messages: in.Session.Messages, Status: "closed"}, nil
 	}
 
+	// history 是整段会话（含压缩记录），原文一条不删；每次调模型前由 modelContext 组成发给模型的上下文。
 	var history []ai.Message
-	var messages []ai.Message
+	var system ai.Message
 	if rc.digest != nil {
 		payload, err := digestUserPayload(rc.digest)
 		if err != nil {
 			return RunResult{}, err
 		}
-		user := ai.Message{Role: ai.RoleUser, Content: string(payload)}
-		history = []ai.Message{user}
-		messages = []ai.Message{
-			{Role: ai.RoleSystem, Content: digestSystemPrompt(rc.digest, rc.caller.Name)},
-			user,
-		}
+		history = []ai.Message{{Role: ai.RoleUser, Content: string(payload)}}
+		system = ai.Message{Role: ai.RoleSystem, Content: digestSystemPrompt(rc.digest, rc.caller.Name)}
 	} else {
 		var err error
 		history, err = sessionMessages(in.Session.Messages)
@@ -181,9 +180,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			return RunResult{}, err
 		}
 		history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
-		messages = make([]ai.Message, 0, len(history)+1)
-		messages = append(messages, ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()})
-		messages = append(messages, history...)
+		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
 	tools := rc.tools()
 	toolNames := make(map[string]bool, len(tools))
@@ -203,8 +200,19 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	var limit *RunLimitError
 	var lastCall string
 	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、结束钩子（见循环末尾）说结束、中止信号（运行期限到，见 runDeadlineHit）。
+	compactor := ai.Compactor{Config: r.Compaction, Model: model, Record: record, Meta: meta}
 	for {
-		message, err := ai.ChatRecorded(ctx, model, messages, tools, meta, record)
+		modelMessages, origin := modelContext(history)
+		sent, compaction := compactor.Compact(ctx, append([]ai.Message{system}, modelMessages...), tools)
+		if compaction != nil {
+			// sent 开头有一条 system，所以第一条保留消息在 modelMessages 里的下标比它小 1；
+			// 压缩前的用量记的是旧上下文，清掉，免得下一次估算还按旧值触发压缩。
+			history = append(history, ai.Message{Role: ai.RoleCompaction, Summary: compaction.Summary, FirstKept: origin[compaction.FirstKept-1]})
+			for i := range history {
+				history[i].Usage = nil
+			}
+		}
+		message, err := ai.ChatRecorded(ctx, model, sent, tools, meta, record)
 		if err != nil {
 			if runDeadlineHit(ctx) {
 				// 每条 assistant 工具调用后面都已补齐工具结果，history 是完整的，照常保存。
@@ -222,14 +230,11 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			history = append(history, message)
 			break
 		}
-		messages = append(messages, message)
 		history = append(history, message)
 		// stopRest 让没执行的调用补一条工具结果，会话才保持完整。
 		stopRest := func(calls []ai.ToolCall, notice string) {
 			for _, rest := range calls {
-				toolMessage := ai.Message{Role: ai.RoleTool, Content: notice, ToolCallID: rest.ID}
-				messages = append(messages, toolMessage)
-				history = append(history, toolMessage)
+				history = append(history, ai.Message{Role: ai.RoleTool, Content: notice, ToolCallID: rest.ID})
 			}
 		}
 		for i, call := range message.ToolCalls {
@@ -264,9 +269,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 				wrote = true
 			}
 			result = truncateToolResult(result)
-			toolMessage := ai.Message{Role: ai.RoleTool, Content: result, ToolCallID: call.ID}
-			messages = append(messages, toolMessage)
-			history = append(history, toolMessage)
+			history = append(history, ai.Message{Role: ai.RoleTool, Content: result, ToolCallID: call.ID})
 		}
 		// 结束钩子（相当于 pi 的 finishTurn）：每轮工具执行完后判断，重复调用已在上面设了 limit，
 		// finish、wait、hand_over 等工具会设 rc.status。
@@ -794,6 +797,30 @@ func sessionMessages(raw []byte) ([]ai.Message, error) {
 		return nil, ErrInvalidRunResult
 	}
 	return messages, nil
+}
+
+// modelContext 把会话数组组成发给模型的上下文：最后一条压缩记录的摘要（一条以 ai.SummaryPrefix 开头的 user 消息），
+// 加上从它的 first_kept 起的原文，压缩记录自己不发。没有压缩记录时就是全部原文。
+// origin[i] 是 context[i] 在 history 里的下标，摘要消息为 -1。
+func modelContext(history []ai.Message) (context []ai.Message, origin []int) {
+	from := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role != ai.RoleCompaction {
+			continue
+		}
+		context = append(context, ai.Message{Role: ai.RoleUser, Content: ai.SummaryPrefix + history[i].Summary})
+		origin = append(origin, -1)
+		from = min(max(history[i].FirstKept, 0), len(history))
+		break
+	}
+	for i := from; i < len(history); i++ {
+		if history[i].Role == ai.RoleCompaction {
+			continue
+		}
+		context = append(context, history[i])
+		origin = append(origin, i)
+	}
+	return context, origin
 }
 
 func eventBatch(events []dbgen.AiInboxEvent, facts map[uuid.UUID]json.RawMessage) (json.RawMessage, error) {

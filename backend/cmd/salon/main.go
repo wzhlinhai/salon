@@ -11,7 +11,7 @@
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
 // 可选 HTTP_ADDR（默认 :8080）、TOKEN_TTL（默认 12h）。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
-// AI_MODEL（默认 deepseek-flash）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）、
+// AI_MODEL（默认 deepseek-flash）、AI_CONTEXT_WINDOW（上下文窗口 token 数，默认 1000000）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）、
 // AI_MODEL_PRICES（按模型的每百万 token 单价，用于用量汇总的花费估算；格式见 backend/README.md）。
 // GROUPBUY_FAKE_PLATFORMS=meituan,douyin 只在开发环境
 // 注册内存假团购平台，生产必须不设置。
@@ -139,6 +139,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		m := ai.NewOpenAIModel(cfg)
 		model = func() ai.Model { return m }
 	}
+	compaction, err := ai.CompactConfigFromEnv()
+	if err != nil {
+		return err
+	}
 	prices, err := aiusage.PricesFromEnv()
 	if err != nil {
 		return err
@@ -155,13 +159,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	e, registry := httpapi.New(pool, httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
-		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
+		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, AICompaction: compaction, Groupbuy: providers, AIAgent: agentOn,
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
 	}
 	if agentOn {
-		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default()}
+		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction}
 		go storeai.RunLoop(ctx, pool, time.Now, runner.Run, slog.Default())
 	}
 	slog.Info("store ai agent", "enabled", agentOn)
