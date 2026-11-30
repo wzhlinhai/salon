@@ -65,11 +65,17 @@ func (m *scriptedModel) toolNames(call int) []string {
 }
 
 func (m *scriptedModel) systemPrompt() string {
+	return m.systemPromptWith("")
+}
+
+// systemPromptWith 返回第一份以 prefix 开头的系统提示词。一轮里门店和员工收件箱并发跑、共用这个模型时，
+// 谁先调模型不固定，按开头挑出要看的那一份。
+func (m *scriptedModel) systemPromptWith(prefix string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, messages := range m.messages {
 		for _, message := range messages {
-			if message.Role == ai.RoleSystem {
+			if message.Role == ai.RoleSystem && strings.HasPrefix(message.Content, prefix) {
 				return message.Content
 			}
 		}
