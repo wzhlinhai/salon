@@ -2686,6 +2686,115 @@ func (q *Queries) StoreTenant(ctx context.Context, storeID uuid.UUID) (uuid.UUID
 	return tenant_id, err
 }
 
+const takeFollowUpEvents = `-- name: TakeFollowUpEvents :many
+WITH picked AS (
+  SELECT e.id FROM ai_inbox_events e
+  WHERE e.store_id = $1 AND e.inbox_id = $2
+    AND e.status = 'pending' AND e.not_before <= $3
+    AND e.attempts < $4::int
+    AND EXISTS (
+      SELECT 1 FROM ai_inboxes i
+      WHERE i.id = e.inbox_id AND i.store_id = e.store_id
+        AND i.lease_token = $5 AND i.lease_until > $3
+    )
+    AND (
+      (e.subject_kind = $6::text AND e.subject_id = $7::uuid)
+      OR (
+        $6::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly'))
+      )
+    )
+  ORDER BY e.created_at, e.id
+  LIMIT 50
+  FOR NO KEY UPDATE OF e SKIP LOCKED
+),
+updated AS (
+  UPDATE ai_inbox_events
+  SET status = 'running', attempts = attempts + 1, lease_token = $5, last_error = NULL
+  WHERE id IN (SELECT id FROM picked)
+  RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+)
+SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM updated ORDER BY created_at, id
+`
+
+type TakeFollowUpEventsParams struct {
+	StoreID     uuid.UUID
+	InboxID     uuid.UUID
+	Now         pgtype.Timestamptz
+	MaxAttempts int32
+	LeaseToken  *uuid.UUID
+	SubjectKind *string
+	SubjectID   *uuid.UUID
+}
+
+type TakeFollowUpEventsRow struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	ID          uuid.UUID
+	InboxID     uuid.UUID
+	Kind        string
+	SourceKey   string
+	SubjectKind *string
+	SubjectID   *uuid.UUID
+	Payload     []byte
+	Status      string
+	Attempts    int32
+	NotBefore   pgtype.Timestamptz
+	LastError   *string
+	LeaseToken  *uuid.UUID
+	SessionID   *uuid.UUID
+	CreatedAt   pgtype.Timestamptz
+	DoneAt      pgtype.Timestamptz
+}
+
+// 排队输入：运行快结束时取同一分组键的新事件，接到当前会话继续跑。条件同 TakePendingEvents，再加分组键，
+// 并要求收件箱租约仍是本 token 且没过期，租约丢了一条都不取。分组键为空（无对象）时只取无对象且非汇总的事件。
+func (q *Queries) TakeFollowUpEvents(ctx context.Context, arg TakeFollowUpEventsParams) ([]TakeFollowUpEventsRow, error) {
+	rows, err := q.db.Query(ctx, takeFollowUpEvents,
+		arg.StoreID,
+		arg.InboxID,
+		arg.Now,
+		arg.MaxAttempts,
+		arg.LeaseToken,
+		arg.SubjectKind,
+		arg.SubjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TakeFollowUpEventsRow
+	for rows.Next() {
+		var i TakeFollowUpEventsRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.InboxID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NotBefore,
+			&i.LastError,
+			&i.LeaseToken,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.DoneAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const takePendingEvents = `-- name: TakePendingEvents :many
 WITH picked AS (
   SELECT e.id FROM ai_inbox_events e

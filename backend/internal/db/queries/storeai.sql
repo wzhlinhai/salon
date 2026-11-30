@@ -95,6 +95,38 @@ updated AS (
 )
 SELECT * FROM updated ORDER BY created_at, id;
 
+-- name: TakeFollowUpEvents :many
+-- 排队输入：运行快结束时取同一分组键的新事件，接到当前会话继续跑。条件同 TakePendingEvents，再加分组键，
+-- 并要求收件箱租约仍是本 token 且没过期，租约丢了一条都不取。分组键为空（无对象）时只取无对象且非汇总的事件。
+WITH picked AS (
+  SELECT e.id FROM ai_inbox_events e
+  WHERE e.store_id = sqlc.arg(store_id) AND e.inbox_id = sqlc.arg(inbox_id)
+    AND e.status = 'pending' AND e.not_before <= sqlc.arg(now)
+    AND e.attempts < sqlc.arg(max_attempts)::int
+    AND EXISTS (
+      SELECT 1 FROM ai_inboxes i
+      WHERE i.id = e.inbox_id AND i.store_id = e.store_id
+        AND i.lease_token = sqlc.arg(lease_token) AND i.lease_until > sqlc.arg(now)
+    )
+    AND (
+      (e.subject_kind = sqlc.narg(subject_kind)::text AND e.subject_id = sqlc.narg(subject_id)::uuid)
+      OR (
+        sqlc.narg(subject_kind)::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly'))
+      )
+    )
+  ORDER BY e.created_at, e.id
+  LIMIT 50
+  FOR NO KEY UPDATE OF e SKIP LOCKED
+),
+updated AS (
+  UPDATE ai_inbox_events
+  SET status = 'running', attempts = attempts + 1, lease_token = sqlc.arg(lease_token), last_error = NULL
+  WHERE id IN (SELECT id FROM picked)
+  RETURNING *
+)
+SELECT * FROM updated ORDER BY created_at, id;
+
 -- name: FinishEvents :exec
 UPDATE ai_inbox_events
 SET status = 'done', done_at = sqlc.arg(done_at), session_id = sqlc.arg(session_id),
