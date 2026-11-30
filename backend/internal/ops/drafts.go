@@ -141,16 +141,61 @@ func (r *Registry) DraftVisible(c Caller, name string) (bool, error) {
 	return true, nil
 }
 
-// CheckDraft 校验目标可起草、调用者权限及与工具相同的参数 schema。
-func (r *Registry) CheckDraft(c Caller, name string, params json.RawMessage) error {
+// ComposeDraft 是把几步写操作排成一组草稿的操作名。组合草稿在 ai_drafts 里用它当 operation，步骤另存。
+const ComposeDraft = "compose_draft"
+
+// CheckDraftOperation 校验目标可起草、调用者有该操作的全部权限，不看参数。
+// 只有 AIDraft 操作能进草稿组：有外部副作用、回滚不了的操作（调支付通道、团购核销）按 ADR-0013 不向 AI 开放，所以不会是 AIDraft；
+// 以后有 AIDraft 操作要接外部平台，必须先改这里（和 README「草稿组」一节）。
+func (r *Registry) CheckDraftOperation(c Caller, name string) error {
 	e, ok := r.ops[name]
 	if !ok || e.ai != AIDraft {
 		return ErrUnknownOperation
 	}
-	if err := checkOperationPermission(c, e); err != nil {
+	return checkOperationPermission(c, e)
+}
+
+// CheckDraft 校验目标可起草、调用者权限及与工具相同的参数 schema。
+func (r *Registry) CheckDraft(c Caller, name string, params json.RawMessage) error {
+	if err := r.CheckDraftOperation(c, name); err != nil {
 		return err
 	}
-	return r.validateArgs(e, params)
+	return r.validateArgs(r.ops[name], params)
+}
+
+// trialConnWait 是试跑借第二条连接最多等多久。起草时外层事务已占着一条连接，试跑再借一条；
+// 并发的起草把连接池占满时，每个调用都占着一条等第二条，会互相等到整个请求超时，还拖住所有别的请求。
+// 所以只等一小会儿，借不到就让这次起草失败并提示稍后再试，外层事务照常回滚、释放连接。
+const trialConnWait = 5 * time.Second
+
+// errTrialRollback 让试跑的事务回滚；它只在 RunRolledBack 里产生和消化。
+var errTrialRollback = errors.New("trial run rolled back")
+
+// RunRolledBack 在一个独立的租户事务里执行 fn，事务一律回滚：fn 写进去的行、序号、事件都不会留下，调用者本人的事务不受影响。
+// fn 返回错误时原样返回。事务里登记的 AfterCommit 回调随回滚丢弃，一个都不调用。
+func (r *Registry) RunRolledBack(ctx context.Context, caller Caller, now time.Time, fn func(context.Context, Env) error) error {
+	var discarded []func()
+	err := db.InTenantWithin(ctx, r.pool, trialConnWait, caller.TenantID, func(q *dbgen.Queries) error {
+		if err := fn(ctx, Env{Now: now, Caller: caller, Q: q, afterCommit: &discarded}); err != nil {
+			return err
+		}
+		return errTrialRollback
+	})
+	if errors.Is(err, errTrialRollback) {
+		return nil
+	}
+	if errors.Is(err, db.ErrPoolBusy) {
+		return Rule("现在系统忙，草稿组没起成，请稍后再试")
+	}
+	return err
+}
+
+// OperationSummary 是操作注册时的中文说明；没有这个操作返回空串。
+func (r *Registry) OperationSummary(name string) string {
+	if e, ok := r.ops[name]; ok {
+		return e.summary
+	}
+	return ""
 }
 
 // PrepareDraft 复检确认人权限及参数，返回在现有事务内执行原 Handle 的函数。

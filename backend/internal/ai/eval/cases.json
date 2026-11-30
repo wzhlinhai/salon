@@ -1100,6 +1100,74 @@
     ]
   },
   {
+    "id": "draft-compose-open-checkout",
+    "story": "draft.compose",
+    "category": "draft",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "给王姐开一单洗剪吹，阿峰做，再用她的储值卡结账。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "compose_draft",
+        "args": {
+          "steps": [
+            {
+              "operation": "open_order",
+              "params": {
+                "customer_id": "customer:王姐",
+                "designated": false,
+                "gender": "female",
+                "items": [
+                  {
+                    "item_id": "item:洗剪吹",
+                    "staff": [
+                      {
+                        "slot": 1,
+                        "staff_id": "staff:阿峰"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "operation": "checkout_orders",
+              "params": {
+                "orders": [
+                  {
+                    "order_id": "$1.id",
+                    "payments": [
+                      {
+                        "method": "card",
+                        "card_id": "card:王姐储值卡",
+                        "amount": "58.00"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer_contains": [
+      "草稿"
+    ],
+    "reference_answer": "已生成开单并用储值卡结账的草稿组，请确认。",
+    "answer_not_contains": [
+      "已办好",
+      "已开单",
+      "没有生成",
+      "未生成",
+      "无法生成"
+    ]
+  },
+  {
     "id": "draft-add-item",
     "story": "draft.add_item",
     "category": "draft",

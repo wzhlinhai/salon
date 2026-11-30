@@ -309,6 +309,9 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 			expected = append(expected, tool.Name)
 		}
 	}
+	if tool, ok := shop.Registry.ComposeTool(caller); ok {
+		expected = append(expected, tool.Name)
+	}
 	got := []string{}
 	for _, name := range names {
 		if name != "remind_me" && name != "finish" && !strings.HasPrefix(name, "memory_") {

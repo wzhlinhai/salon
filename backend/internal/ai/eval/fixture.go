@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -191,6 +192,10 @@ func (f *Fixture) ResolveString(value string) (string, error) {
 	if value == "$draft" || strings.HasPrefix(value, "$draft:") {
 		return value, nil
 	}
+	if stepRefPattern.MatchString(value) {
+		// 草稿组里对前一步结果的引用（"$1.id"）原样保留，由起草时按真实结果替换。
+		return value, nil
+	}
 	switch value {
 	case "$today":
 		return f.Now.Format(settings.DateLayout), nil
@@ -218,6 +223,9 @@ func (f *Fixture) ResolveString(value string) (string, error) {
 	}
 	return value, nil
 }
+
+// stepRefPattern 匹配草稿组步骤参数里整个值就是对前面步骤结果的引用。
+var stepRefPattern = regexp.MustCompile(`^\$\d+\..+$`)
 
 func clockOn(day time.Time, clock string) (string, error) {
 	parsed, err := time.ParseInLocation("15:04", clock, settings.Location)

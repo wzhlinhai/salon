@@ -497,6 +497,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/compose_draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 起草一组多步写操作，整组一次确认 */
+        post: operations["compose_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/confirm_appointment": {
         parameters: {
             query?: never;
@@ -4912,6 +4929,22 @@ export interface components {
             id: string;
             order_id?: string;
         };
+        ComposeInput: {
+            /** @description 按执行顺序列出 2 到 5 步写操作；整组一次确认、同一个事务执行，任一步失败整组回滚 */
+            steps: components["schemas"]["ComposeStepInput"][];
+            /** @description 面向人的草稿摘要；不填就按各步操作名生成 */
+            summary?: string;
+            /** @description 员工原始口述；没有可以不填 */
+            utterance?: string;
+        };
+        ComposeStepInput: {
+            /** @description 可起草的写操作名 */
+            operation: string;
+            /** @description 该操作自己的参数；整个值写成 "$N.字段" 表示取第 N 步执行结果里的字段 */
+            params: {
+                [key: string]: unknown;
+            };
+        };
         ConfirmInput: {
             id: string;
             /** Format: int32 */
@@ -5466,6 +5499,8 @@ export interface components {
             /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
             reminder_id: string | null;
             status: string;
+            /** @description 草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它 */
+            steps?: components["schemas"]["DraftStep"][];
             summary: string;
             utterance: string;
             /** Format: int32 */
@@ -5491,10 +5526,28 @@ export interface components {
             /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
             reminder_id: string | null;
             status: string;
+            /** @description 草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它 */
+            steps?: components["schemas"]["DraftStep"][];
             summary: string;
             utterance: string;
             /** Format: int32 */
             version: number;
+        };
+        DraftStep: {
+            operation: string;
+            /** @description 这一步的参数；值为 "$N.字段" 的是对第 N 步执行结果的引用，执行时才换成真实的值 */
+            params: unknown;
+            /** @description 起草时在事务里真跑这一步、再整组回滚得到的执行结果 */
+            preview: unknown;
+            /** @description 确认后这一步的执行结果；未确认时为空 */
+            result: Record<string, never> | null;
+            /**
+             * Format: int32
+             * @description 从 1 起的步号
+             */
+            seq: number;
+            /** @description 这个操作的中文名（注册时的说明），查不到时为空 */
+            title: string;
         };
         DraftView: {
             business_date: string;
@@ -5518,6 +5571,8 @@ export interface components {
             /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
             reminder_id: string | null;
             status: string;
+            /** @description 草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它 */
+            steps?: components["schemas"]["DraftStep"][];
             summary: string;
             utterance: string;
             /** Format: int32 */
@@ -9171,6 +9226,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Appointment"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    compose_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposeInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
                 };
             };
             /** @description Error */

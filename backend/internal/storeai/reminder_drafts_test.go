@@ -317,6 +317,30 @@ func TestEmployeeRunWithoutTopicParentLeavesReminderIDEmpty(t *testing.T) {
 	}
 }
 
+func TestEmployeeRunCanComposeDraftGroup(t *testing.T) {
+	model := &scriptedModel{}
+	shop, staff, _, runner, now := draftRunSetup(t, model)
+	model.turns = []ai.Message{toolTurn("compose_draft", map[string]any{
+		"steps": []any{
+			map[string]any{"operation": "create_customer", "params": map[string]any{"name": "甲"}},
+			map[string]any{"operation": "create_customer", "params": map[string]any{"name": "乙"}},
+		},
+		"summary": "建两位顾客",
+	}), finalTurn("好")}
+	runOnce(t, shop, now, runner.Run)
+	requireStaffEventsDone(t, shop, staff)
+	drafts := staffDrafts(t, shop, staff)
+	if len(drafts) != 1 {
+		t.Fatalf("drafts = %v", drafts)
+	}
+	if n := countRows(t, shop, "SELECT count(*) FROM ai_draft_steps WHERE draft_id = $1", drafts[0]); n != 2 {
+		t.Fatalf("steps = %d", n)
+	}
+	if n := countRows(t, shop, "SELECT count(*) FROM customers WHERE name IN ('甲','乙')"); n != 0 {
+		t.Fatalf("a draft group must not write business rows before confirmation, got %d customers", n)
+	}
+}
+
 func TestEmployeeRunIgnoresOthersAndWithdrawnReminders(t *testing.T) {
 	model := &scriptedModel{}
 	shop, staff, subject, runner, now := draftRunSetup(t, model)
@@ -374,7 +398,7 @@ func TestStoreRunHasNoDraftToolsEmployeeRunHasThem(t *testing.T) {
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
 	runner := newRunner(shop, model)
 	runOnce(t, shop, now, runner.Run)
-	if names := model.toolNames(0); contains(names, "create_customer") {
+	if names := model.toolNames(0); contains(names, "create_customer") || contains(names, "compose_draft") {
 		t.Fatalf("store run tools = %v", names)
 	}
 	if n := draftCount(t, shop); n != 0 {
@@ -393,7 +417,7 @@ func TestStoreRunHasNoDraftToolsEmployeeRunHasThem(t *testing.T) {
 	employeeModel := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	employeeShop, _, _, employeeRunner, employeeNow := draftRunSetup(t, employeeModel)
 	runOnce(t, employeeShop, employeeNow, employeeRunner.Run)
-	if names := employeeModel.toolNames(0); !contains(names, "create_customer") {
+	if names := employeeModel.toolNames(0); !contains(names, "create_customer") || !contains(names, "compose_draft") {
 		t.Fatalf("employee run tools = %v", names)
 	}
 }

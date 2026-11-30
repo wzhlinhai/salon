@@ -93,11 +93,30 @@ func (r *Registry) ChatTools(caller Caller) []Tool {
 	if e, ok := r.ops["update_draft_params"]; ok && caller.Has(e.permission) {
 		tools = append(tools, Tool{Name: e.name, Description: e.summary + "（必须同时给出改写后的 summary）", Parameters: r.toolSchema(e)})
 	}
+	if tool, ok := r.ComposeTool(caller); ok {
+		tools = append(tools, tool)
+	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools
 }
 
-// CallChatTool 执行 AI 对话中的一次工具调用：只读、起草或修改草稿参数；其他操作按未知工具拒绝。
+// composeToolHelp 是 compose_draft 工具描述里讲怎么用的部分。
+const composeToolHelp = "。一句话要连着改几笔数据、后一步要用前一步的结果时用它，不要起多张单独草稿等人逐张确认。" +
+	"steps 按顺序列出 2 到 5 步，每步给 operation（可起草的写操作名）和 params（该操作自己的参数）；整组只确认一次，在同一个事务里按顺序执行，任何一步不行就整组都不做。" +
+	"后一步的参数里，整个值写成字符串 \"$N.字段\" 就取第 N 步（N 从 1 起，必须是前面的步）执行结果里的那个字段，例如 \"$1.id\" 是第 1 步结果的 id，\"$1.items.0.id\" 取 items 数组第 1 项的 id；夹在别的文字里的不会替换。" +
+	"起草时会把整组真跑一遍再撤回，哪一步不行会直接报「第 N 步」的错，改了再起。只创建草稿，须由人确认后执行；组合草稿起草后不能改，要改就拒绝后重新起草"
+
+// ComposeTool 返回员工侧 AI 起草一组写操作的工具；操作没注册或调用者不是登录员工时没有。
+// 门店 AI 的门店运行和汇总运行不用它，所以它不在 Tools 里，由对话和员工收件箱运行自己加上。
+func (r *Registry) ComposeTool(caller Caller) (Tool, bool) {
+	e, ok := r.ops[ComposeDraft]
+	if !ok || !caller.Has(e.permission) {
+		return Tool{}, false
+	}
+	return Tool{Name: e.name, Description: e.summary + composeToolHelp, Parameters: r.toolSchema(e), Draft: true}, true
+}
+
+// CallChatTool 执行 AI 对话中的一次工具调用：只读、起草、起草一组或修改草稿参数；其他操作按未知工具拒绝。
 func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
 	e, ok := r.ops[name]
 	if !ok {
@@ -117,17 +136,17 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 			return nil, ErrUnknownOperation
 		}
 		return r.CallTool(ctx, caller, name, args)
-	case name == "update_draft_params":
+	case name == "update_draft_params", name == ComposeDraft:
 		return r.CallTool(ctx, caller, name, args)
 	default:
 		return nil, ErrUnknownOperation
 	}
 }
 
-// DraftTool 报告 name 是否是 AIDraft 操作，供对话统计起草次数。
+// DraftTool 报告 name 是否是 AIDraft 操作或起草一组的 compose_draft，供对话统计起草次数（一组算一次）。
 func (r *Registry) DraftTool(name string) bool {
 	e, ok := r.ops[name]
-	return ok && e.ai == AIDraft
+	return ok && (e.ai == AIDraft || name == ComposeDraft)
 }
 
 // CallTool 以 caller 本人的权限执行 AI 的一次工具调用。args 是模型给出的 JSON 参数。
