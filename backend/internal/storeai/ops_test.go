@@ -127,7 +127,10 @@ func TestMyReminderListQueryCount(t *testing.T) {
 	}
 }
 
-type queryCounter struct{ all atomic.Int64 }
+type queryCounter struct {
+	all       atomic.Int64
+	reminders int
+}
 
 func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
 	c.all.Add(1)

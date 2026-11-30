@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -16,7 +17,10 @@ import (
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[struct{}, MyReminderList]{
 		Name: "list_my_reminders", Summary: "查看本人的 AI 提醒和未读数", Kind: ops.Read, Self: true,
-		Permission: ops.LoggedIn, AI: ops.AINone, Handle: listMyReminders,
+		Permission: ops.LoggedIn, AI: ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *struct{}) (*MyReminderList, error) {
+			return listMyReminders(ctx, r, env, in)
+		},
 	})
 	ops.Register(r, ops.Operation[MarkMyReminderReadInput, MarkMyReminderReadResult]{
 		Name: "mark_my_reminder_read", Summary: "把一条 AI 提醒和它的回复标为已读", Kind: ops.Write,
@@ -38,6 +42,17 @@ type MyReminder struct {
 	Replies     []MyReminderReply `json:"replies"`
 	// Notifications 是汇总带上来的通知；非汇总为空数组。被带上的通知不再单独作为顶层条目。
 	Notifications []MyReminderNotification `json:"notifications" doc:"汇总带上来的通知，每条含正文、档位、对象和已读状态"`
+	// Drafts 是员工收件箱运行因为这条提醒起草、本人现在能在待确认里处理的草稿；汇总条目恒为空数组。
+	Drafts []MyReminderDraft `json:"drafts" doc:"这条提醒带出的、本人可见且仍待确认（未过期）的草稿"`
+}
+
+// MyReminderDraft 是一条提醒带出的待确认草稿的摘要。
+type MyReminderDraft struct {
+	ID      uuid.UUID `json:"id"`
+	Summary string    `json:"summary"`
+	Status  string    `json:"status" enum:"pending"`
+	// CanConfirm 是本人现在能不能确认这张草稿，口径同 list_drafts。
+	CanConfirm bool `json:"can_confirm"`
 }
 
 // MyReminderReply 是同一话题下已发出的一条后续，不再嵌套 replies。
@@ -78,7 +93,7 @@ type MarkMyReminderReadResult struct {
 	ID uuid.UUID `json:"id"`
 }
 
-func listMyReminders(ctx context.Context, env ops.Env, _ *struct{}) (*MyReminderList, error) {
+func listMyReminders(ctx context.Context, registry *ops.Registry, env ops.Env, _ *struct{}) (*MyReminderList, error) {
 	storeID, staffID := env.Caller.StoreID, env.Caller.StaffID
 	parents, err := env.Q.ListMyReminderParents(ctx, dbgen.ListMyReminderParentsParams{StoreID: storeID, RecipientID: staffID})
 	if err != nil {
@@ -133,6 +148,17 @@ func listMyReminders(ctx context.Context, env ops.Env, _ *struct{}) (*MyReminder
 			})
 		}
 	}
+	// 汇总条目不带草稿：提醒编号里只放非汇总的话题父条，草稿一次查询取回。
+	reminderIDs := make([]uuid.UUID, 0, len(parents))
+	for _, parent := range parents {
+		if parent.SubjectKind != SubjectDigest {
+			reminderIDs = append(reminderIDs, parent.ID)
+		}
+	}
+	pendingDrafts, err := drafts.PendingByReminders(ctx, registry, env, reminderIDs)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]MyReminder, 0, len(parents))
 	for _, parent := range parents {
 		replies := byParent[parent.ID]
@@ -143,10 +169,14 @@ func listMyReminders(ctx context.Context, env ops.Env, _ *struct{}) (*MyReminder
 		if notifications == nil {
 			notifications = []MyReminderNotification{}
 		}
+		reminderDrafts := make([]MyReminderDraft, 0, len(pendingDrafts[parent.ID]))
+		for _, draft := range pendingDrafts[parent.ID] {
+			reminderDrafts = append(reminderDrafts, MyReminderDraft{ID: draft.ID, Summary: draft.Summary, Status: draft.Status, CanConfirm: draft.CanConfirm})
+		}
 		items = append(items, MyReminder{
 			ID: parent.ID, Tier: parent.Tier, SubjectKind: parent.SubjectKind, SubjectID: parent.SubjectID,
 			Body: parent.Body, SentAt: parent.SentAt.Time, ReadAt: timePointer(parent.ReadAt), Replies: replies,
-			Notifications: notifications,
+			Notifications: notifications, Drafts: reminderDrafts,
 		})
 	}
 	return &MyReminderList{Items: items, UnreadCount: unread}, nil

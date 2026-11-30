@@ -5412,6 +5412,8 @@ export interface components {
         Detail: {
             audit_log_ids: string[];
             business_date: string;
+            /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
+            can_confirm: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5428,6 +5430,8 @@ export interface components {
             preview?: unknown;
             preview_error?: string;
             reject_reason: string | null;
+            /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
+            reminder_id: string | null;
             status: string;
             summary: string;
             utterance: string;
@@ -5436,6 +5440,8 @@ export interface components {
         };
         Draft: {
             business_date: string;
+            /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
+            can_confirm: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5449,6 +5455,8 @@ export interface components {
             original_params: unknown;
             params: unknown;
             reject_reason: string | null;
+            /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
+            reminder_id: string | null;
             status: string;
             summary: string;
             utterance: string;
@@ -5457,6 +5465,8 @@ export interface components {
         };
         DraftView: {
             business_date: string;
+            /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
+            can_confirm: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5472,6 +5482,8 @@ export interface components {
             preview?: unknown;
             preview_error?: string;
             reject_reason: string | null;
+            /** @description 员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空 */
+            reminder_id: string | null;
             status: string;
             summary: string;
             utterance: string;
@@ -6369,6 +6381,8 @@ export interface components {
         };
         MyReminder: {
             body: string;
+            /** @description 这条提醒带出的、本人可见且仍待确认（未过期）的草稿 */
+            drafts: components["schemas"]["MyReminderDraft"][];
             id: string;
             /** @description 汇总带上来的通知，每条含正文、档位、对象和已读状态 */
             notifications: components["schemas"]["MyReminderNotification"][];
@@ -6383,6 +6397,13 @@ export interface components {
             subject_kind: string;
             /** @enum {string} */
             tier: "now" | "daily" | "weekly";
+        };
+        MyReminderDraft: {
+            can_confirm: boolean;
+            id: string;
+            /** @enum {string} */
+            status: "pending";
+            summary: string;
         };
         MyReminderList: {
             items: components["schemas"]["MyReminder"][];

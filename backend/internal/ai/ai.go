@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 	"unicode/utf8"
@@ -230,7 +231,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			}
 			switch {
 			case draftCall && draftCalls > MaxDraftCallsPerAsk:
-				err = ops.Rule("一次对话最多起草 5 张草稿")
+				err = DraftLimitError()
 			case call.Name == "update_draft_params":
 				draftID, ok := draftIDFromArguments(call.Arguments)
 				if !ok || !allowedDrafts[draftID] {
@@ -333,4 +334,9 @@ func objectArguments(raw string) map[string]any {
 		out = map[string]any{}
 	}
 	return out
+}
+
+// DraftLimitError 是起草次数超过 MaxDraftCallsPerAsk 时返回给模型的工具错误；员工对话和员工收件箱运行共用。
+func DraftLimitError() error {
+	return ops.Rule(fmt.Sprintf("一次对话最多起草 %d 张草稿", MaxDraftCallsPerAsk))
 }

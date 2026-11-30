@@ -1070,3 +1070,57 @@ func TestDraftVersionBoundConfirm(t *testing.T) {
 	}
 	rejected(t, s.HTTPWithToken(t, approver, "confirm_draft", confirmArgs(amountUpdated.Body)), 404, "not found")
 }
+
+// can_confirm 只在待确认、未过期、且调用者按确认时的同一套检查有权限时为真。
+func TestDraftCanConfirm(t *testing.T) {
+	s := optest.OpenShop(t)
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	s.SetNow(now)
+	role := call(t, s, s.Owner, "create_role", map[string]any{"name": "无权", "permissions": []any{}}).Body["id"].(string)
+	powerless, powerlessToken := s.Hire("无权员工", "002", "powerless", uuid.MustParse(role))
+	own := create(t, s, s.Owner)
+	// 起草人已经没有这个操作的权限（例如后来被收回）：还看得到自己的草稿，但确认不了。
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	var draftID uuid.UUID
+	if err := tx.QueryRow(context.Background(), `
+		INSERT INTO ai_drafts (tenant_id,store_id,initiator,operation,utterance,params,original_params,summary,status,business_date,expires_at,created_at)
+		VALUES ($1,$2,$3,'create_customer','口述','{"name":"原名"}','{"name":"原名"}','无权起草','pending','2026-11-27',$4,$4) RETURNING id`,
+		s.Res.TenantID, s.Res.StoreID, powerless, now.Add(time.Hour)).Scan(&draftID); err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	dbtest.Commit(t, tx)
+
+	canConfirm := func(token string, id any) any {
+		t.Helper()
+		for _, entry := range call(t, s, token, "list_drafts", map[string]any{}).Body["drafts"].([]any) {
+			if draft := entry.(map[string]any); draft["id"] == id {
+				if detail := call(t, s, token, "get_draft", map[string]any{"id": id}).Body; detail["can_confirm"] != draft["can_confirm"] {
+					t.Fatalf("get_draft can_confirm = %v, list = %v", detail["can_confirm"], draft["can_confirm"])
+				}
+				return draft["can_confirm"]
+			}
+		}
+		t.Fatalf("draft %v not listed", id)
+		return nil
+	}
+	if own["can_confirm"] != true || canConfirm(s.Owner, own["id"]) != true {
+		t.Fatalf("owner own draft: %v", own)
+	}
+	if got := canConfirm(powerlessToken, draftID.String()); got != false {
+		t.Fatalf("initiator without permission can_confirm = %v", got)
+	}
+	if got := canConfirm(s.Owner, draftID.String()); got != true {
+		t.Fatalf("owner on powerless draft can_confirm = %v", got)
+	}
+
+	rejected(t, s.HTTPWithToken(t, powerlessToken, "confirm_draft", confirmArgs(map[string]any{"id": draftID.String(), "version": float64(1)})), 403, "permission denied")
+	confirmed := call(t, s, s.Owner, "confirm_draft", confirmArgs(own)).Body
+	if confirmed["status"] != "confirmed" || confirmed["can_confirm"] != false || canConfirm(s.Owner, own["id"]) != false {
+		t.Fatalf("confirmed draft: %v", confirmed)
+	}
+	s.SetNow(now.Add(2 * time.Hour))
+	if got := canConfirm(s.Owner, draftID.String()); got != false {
+		t.Fatalf("expired draft can_confirm = %v", got)
+	}
+}

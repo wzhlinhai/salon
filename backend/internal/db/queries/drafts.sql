@@ -36,3 +36,13 @@ WITH locked AS MATERIALIZED (
 )
 INSERT INTO ai_draft_events (tenant_id,store_id,draft_id,kind,before_params,after_params,actor_id,at)
 SELECT tenant_id,store_id,id,'expired',params,params,@actor_id,@now FROM expired;
+
+-- name: SetDraftsReminder :exec
+UPDATE ai_drafts SET reminder_id = sqlc.arg(reminder_id)
+WHERE store_id = sqlc.arg(store_id) AND initiator = sqlc.arg(initiator)
+  AND id = ANY(sqlc.arg(ids)::uuid[]) AND reminder_id IS NULL;
+
+-- name: ListDraftsByReminders :many
+SELECT * FROM ai_drafts
+WHERE store_id = sqlc.arg(store_id) AND reminder_id = ANY(sqlc.arg(reminder_ids)::uuid[]) AND status = 'pending'
+ORDER BY created_at, id;

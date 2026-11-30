@@ -297,6 +297,12 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	for _, tool := range shop.Registry.ReadTools(caller) {
 		expected = append(expected, tool.Name)
 	}
+	// 员工收件箱运行还带本人有权限的起草工具。
+	for _, tool := range shop.Registry.Tools(caller) {
+		if tool.Draft {
+			expected = append(expected, tool.Name)
+		}
+	}
 	got := []string{}
 	for _, name := range names {
 		if name != "remind_me" && name != "finish" && !strings.HasPrefix(name, "memory_") {

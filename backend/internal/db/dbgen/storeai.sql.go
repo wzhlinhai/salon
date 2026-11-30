@@ -849,6 +849,35 @@ func (q *Queries) GetQueuedOutbox(ctx context.Context, arg GetQueuedOutboxParams
 	return i, err
 }
 
+const getReminderTopicParent = `-- name: GetReminderTopicParent :one
+SELECT id FROM ai_outbox
+WHERE store_id = $1 AND recipient_id = $2
+  AND subject_kind = $3 AND subject_id = $4
+  AND status <> 'withdrawn' AND parent_id IS NULL AND digest_id IS NULL
+ORDER BY queued_at DESC, id DESC
+LIMIT 1
+`
+
+type GetReminderTopicParentParams struct {
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// GetReminderTopicParent 取收件人在一个对象上的话题父条：没撤回、没有父条、没被汇总带走；按现有话题规则至多一条。
+func (q *Queries) GetReminderTopicParent(ctx context.Context, arg GetReminderTopicParentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getReminderTopicParent,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.SubjectKind,
+		arg.SubjectID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getRequest = `-- name: GetRequest :one
 SELECT tenant_id, store_id, id, to_staff_id, kind, subject_kind, subject_id, options, due_at, status, answer, answered_at, previous_id, created_at, attempt FROM ai_requests WHERE id = $1
 `

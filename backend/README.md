@@ -599,6 +599,18 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 本接口不做流式输出；评测集见 `internal/ai/eval`（P0-32），管理端已有右侧 AI 面板（标题处是历史对话下拉），小程序未做。历史会话保存在 `ai_conversations` 和 `ai_conversation_messages`，实现在 `internal/aiconversations`；`internal/ai` 只负责模型和工具循环，不碰会话表。`explain_commission` 专门支持「解释一笔提成的来源」（用户故事 130）。
 
+### 草稿与提醒的关联（`reminder_id`）
+
+`ai_drafts.reminder_id`（可空，迁移 00074）指向 `ai_outbox` 的话题父条，外键 `(tenant_id, store_id, reminder_id)`，跨店写入被拒绝；没有 `ON DELETE`，因为提醒行不删除（应用角色没有 DELETE 权限）。`drafts.Draft` 带 `reminder_id`，前端用它把草稿并到它所属的提醒下。
+
+写入规则：只有员工收件箱的运行会写。员工收件箱运行（非门店、非汇总）始终带本人有权限的起草工具（只创建草稿，须由人确认；系统提示让 AI 需要员工动手时顺带起草并在提醒里说一句），运行上下文记下本次创建的草稿 id（取自起草工具的返回，不按时间猜）；运行保存时在 `RunResult.Commit`（与续租、会话保存、事件完结同一事务）里持对象的 `LockOutboxSubject` 锁，找运行所属员工在这个对象上的话题父条（`recipient_id` = 本人、`subject` 相同、`parent_id IS NULL`、`digest_id IS NULL`、未撤回，取最新一条），把这些草稿补上 `reminder_id`。因此先起草后发提醒、先发提醒后起草效果相同；运行结束时没有话题父条就留空。门店收件箱运行、员工对话、手工起草、汇总运行都不写，且这些运行拿不到起草工具。
+
+边界：运行失败（含触达上限）不走 Commit，这时已起的草稿不关联提醒，单独出现在待处理里；提醒后来被折进汇总（`digest_id` 非空）的草稿，其 `reminder_id` 指向的行不再作为顶层条目列出，前端当作独立草稿处理。
+
+每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。
+
+`Draft.can_confirm`：草稿为 pending、未过期，且调用者现在通过确认时同一道权限检查（`Registry.CheckDraft`，不执行）。所有返回 Draft 的地方都带。「金额草稿须另一人确认」的设置不计入（要查设置）：起草人看到 true，确认时才拦。
+
 ## AI 提醒（当日、每周汇总）
 
 第 2 步（ADR-0015）把旧的规则检查循环、`ai_reminder_*` 三张表和四个管理操作全部删掉；现在只有「我的提醒」发件箱和门店 AI 的汇总运行。以后只有 `AI_AGENT` 一个开关。
@@ -651,7 +663,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 | 操作 | 说明 |
 | --- | --- |
-| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`notifications` 是汇总带上来的通知（正文、档位、对象、`sent_at`、`read_at`），被带上的通知不再单独作为顶层条目。`digest_id` 非空的行不列顶层；有 `parent_id` 的后续仍照旧出现在原话题的 `replies` 里。`unread_count` 数所有 `digest_id` 为空的已发未读行（含后续），汇总行本身计一次，避免和它带的通知重复。 |
+| `list_my_reminders` | 只看本人已发出、未撤回的话题父条，按话题最近一次发出时间倒序，最多 50 条；`replies` 是同一话题已发出的子条；`notifications` 是汇总带上来的通知（正文、档位、对象、`sent_at`、`read_at`），被带上的通知不再单独作为顶层条目。`digest_id` 非空的行不列顶层；有 `parent_id` 的后续仍照旧出现在原话题的 `replies` 里。`unread_count` 数所有 `digest_id` 为空的已发未读行（含后续），汇总行本身计一次，避免和它带的通知重复。 每条还带 `drafts`（数组，非 null）：`ai_drafts.reminder_id` 指向这条话题父条、本人可见（沿用 `drafts` 包的 `visible`）、仍为 pending 且未过期的草稿，每项 `id`、`summary`、`status`（恒为 `pending`）、`can_confirm`；一次 `reminder_id = ANY(...)` 批量查询取全部，查询条数不随提醒数增长。汇总条目（`subject_kind=digest`）和 `replies` 不带草稿。 |
 | `mark_my_reminder_read` | 把本人的一条话题父条、它已发出的子条，以及汇总带上的通知中未读的置为已读；别人的、不存在的、撤回的、未发出的、只挂在汇总下但不是汇总父条的通知返回 404；已读再标不报错。这是阅读状态，不写操作日志。 |
 
 ### 团购券事件
