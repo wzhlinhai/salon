@@ -118,6 +118,49 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   await expect(done.locator(`[data-draft-id="${draft.id}"]`).getByText('已确认')).toBeVisible()
 })
 
+test('草稿组：按步列出要办的事，不能改；整组确认后每步都办成并打勾', async ({ page }) => {
+  await page.route('**/api/ops/list_my_reminders', route => route.fulfill({ json: { unread_count: 0, items: [] } }))
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const category = `组类别${suffix}`
+  const item = `组项目${suffix}`
+  const draft = await api<Draft>(token, 'compose_draft', {
+    steps: [
+      { operation: 'create_item_category', params: { name: category, performance_ratio: 90 } },
+      { operation: 'create_item', params: { name: item, price: '100.00', positions: [], level_prices: [], discountable: true, labor_fee_amount: null, labor_fee_percent: null, category_id: '$1.id' } }
+    ],
+    summary: `新建类别「${category}」并在里面建项目「${item}」`,
+    utterance: '加个类别，再在里面建个项目'
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/inbox')
+  const row = card(page, draft.id)
+  const steps = row.getByTestId('draft-step')
+  await expect(steps).toHaveCount(2)
+  // 操作说明只取第一句，后面带上要建的名字；确认前没有打勾。
+  await expect(row.getByTestId('draft-step-title')).toHaveText(['新建项目类别并设置业绩比例', '新建项目'])
+  await expect(steps.nth(0)).toContainText(category)
+  await expect(steps.nth(1)).toContainText(item)
+  await expect(row.getByLabel('已办成')).toHaveCount(0)
+  await expect(row.getByTestId('draft-modify')).toHaveCount(0)
+  await expect(row.getByTestId('draft-confirm')).toHaveText('整组确认')
+
+  // 在详情里确认：详情是打开时取的那一份，确认后照样每步打勾。
+  await row.getByTestId('draft-summary').click()
+  const detail = page.getByTestId('draft-detail')
+  await detail.getByTestId('draft-confirm').click()
+  await expect(detail.getByLabel('已办成')).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('inbox-done').locator('summary').click()
+  await expect(card(page, draft.id).getByLabel('已办成')).toHaveCount(2)
+
+  const { items: categories } = await api<{ items: { id: string, name: string }[] }>(token, 'list_item_categories', {})
+  const made = categories.find(c => c.name === category)
+  expect(made).toBeTruthy()
+  const { items } = await api<{ items: { name: string, category: { id: string } | null }[] }>(token, 'list_items', {})
+  expect(items.find(i => i.name === item)?.category?.id).toBe(made?.id)
+})
+
 test('旧地址 /drafts、/reminders 跳到待处理', async ({ page }) => {
   await login(page, owner.account, owner.password)
   for (const old of ['/drafts', '/reminders']) {
