@@ -35,6 +35,33 @@ const previewLines = computed<PreviewLine[]>(() => {
 })
 const previewError = computed(() => 'preview_error' in props.draft ? props.draft.preview_error : '')
 
+// 草稿组（工单 #422）：一张草稿里连着办的几步，整组一次确认、要么全办成要么一步不办。
+// 每步一行：步号、操作说明，能认出名字或开单明细的带上；确认后办成的步打勾。组合草稿不能改，只能拒绝后让 AI 重新起草。
+interface StepLine { seq: number, title: string, detail: string, lines: PreviewLine[], done: boolean }
+
+function stepDetail(step: { params: unknown, preview: unknown }) {
+  for (const source of [step.preview, step.params]) {
+    const name = source && typeof source === 'object' ? (source as { name?: unknown }).name : undefined
+    if (typeof name === 'string' && name) return name
+  }
+  return ''
+}
+
+// 内容取传进来的这一份（人看到的就是要确认的）；办没办成取收件箱里的最新一份，在详情里确认后也能打上勾。
+const steps = computed<StepLine[]>(() => (props.draft.steps ?? []).map((step) => {
+  const preview = step.preview as { lines?: PreviewLine[] } | null
+  const latest = current.value.steps?.find(row => row.seq === step.seq) ?? step
+  return {
+    seq: step.seq,
+    // 操作说明只取第一句（「新建项目，设置种类、标准价……」只留「新建项目」），细节看后面的名字和明细。
+    title: step.title.split(/[，,]/)[0] || step.operation,
+    detail: stepDetail(step),
+    lines: Array.isArray(preview?.lines) ? preview.lines : [],
+    done: !!latest.result
+  }
+}))
+const isGroup = computed(() => steps.value.length > 0)
+
 const statusBadge = computed(() => {
   switch (current.value.status) {
     case 'confirmed': return { label: '已确认', tone: 'bg-tag-gray' }
@@ -47,7 +74,10 @@ const statusBadge = computed(() => {
 
 // 主按钮写这一步要做的事，认不出的操作写「确认」。
 const confirmLabels: Record<string, string> = { open_order: '确认开单', create_customer: '确认建档', create_appointment: '确认预约' }
-const confirmLabel = computed(() => props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认')
+const confirmLabel = computed(() => {
+  if (isGroup.value) return '整组确认'
+  return props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认'
+})
 
 const confirming = ref(false)
 
@@ -130,6 +160,27 @@ async function saveReject() {
 
     <p v-if="!compact && props.draft.utterance" data-testid="draft-utterance" class="text-xs text-muted text-pretty">“{{ props.draft.utterance }}”</p>
 
+    <ol v-if="isGroup" data-testid="draft-steps" class="space-y-2 text-meta" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
+      <li v-for="step in steps" :key="step.seq" data-testid="draft-step" class="flex gap-2">
+        <span class="w-4 shrink-0 text-dimmed tabular-nums">{{ step.seq }}</span>
+        <div class="min-w-0 flex-1 space-y-1">
+          <p class="flex items-baseline gap-2">
+            <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
+            <span v-if="step.detail" class="min-w-0 truncate text-muted">{{ step.detail }}</span>
+            <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已办成" />
+          </p>
+          <ul v-if="step.lines.length" class="space-y-1 text-muted">
+            <li v-for="(line, index) in step.lines" :key="index" class="flex gap-2">
+              <span class="truncate text-default">{{ line.item_name }}</span>
+              <span class="truncate">{{ line.staff.map(s => s.staff_name).join('、') }}</span>
+              <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
+            </li>
+          </ul>
+        </div>
+      </li>
+    </ol>
+    <p v-if="isGroup && isPending" class="text-meta text-muted">整组一次确认，要么全部办成，要么一步都不办。</p>
+
     <ul v-if="previewLines.length" class="space-y-1 text-meta text-muted" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
       <li v-for="(line, index) in previewLines" :key="index" class="flex gap-2">
         <span class="truncate text-default" :class="compact ? 'text-sm' : 'font-medium'">{{ line.item_name }}</span>
@@ -147,7 +198,7 @@ async function saveReject() {
     </p>
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
       <UButton color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
-      <UButton color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">{{ compact ? '改' : '修改' }}</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">{{ compact ? '改' : '修改' }}</UButton>
       <UButton color="neutral" variant="outline" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">{{ compact ? '不要' : '拒绝' }}</UButton>
     </footer>
 
