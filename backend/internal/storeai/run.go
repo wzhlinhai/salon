@@ -22,18 +22,21 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-const (
-	// MaxRunModelCalls 是一次后台运行（门店、员工、汇总）最多调用模型的次数；员工对话另有 ai.MaxModelCalls。
-	// 宽松值，等 ai_model_calls 攒够后按实际分布再定（#247）。
-	MaxRunModelCalls = 12
-	// MaxRunTokens 是一次后台运行累计的输入加输出 token 上限；用量未知的调用不计入。同样是宽松值（#247）。
-	MaxRunTokens = 200000
-)
+// runTimeoutDetail 是运行期限到了而中止时写进失败原因和老板提醒的说明。
+const runTimeoutDetail = "运行超时，已中止"
 
-// ErrRunLimit 表示一次后台运行撞上了次数、token 或重复调用的上限；这样的运行算失败，不重试。
+// errRunDeadline 是运行期限到期的 cause：runGroup 用它建运行 ctx，Run 据此区分「期限到了」和「父 ctx 被取消」（进程退出等，照旧可重试）。
+var errRunDeadline = errors.New("store ai: run deadline exceeded")
+
+// runDeadlineHit 报告运行期限是否已经到了；父 ctx 被取消不算。
+func runDeadlineHit(ctx context.Context) bool {
+	return ctx.Err() != nil && errors.Is(context.Cause(ctx), errRunDeadline)
+}
+
+// ErrRunLimit 表示一次后台运行被中止：同一调用连续重复，或运行期限到了（RunTimeout）；这样的运行算失败，不重试。
 var ErrRunLimit = errors.New("store ai: run limit")
 
-// RunLimitError 是撞上运行上限的具体说明，Detail 是简短中文，会写进事件的失败原因和老板的提醒。
+// RunLimitError 是运行被中止的具体说明，Detail 是简短中文，会写进事件的失败原因和老板的提醒。
 type RunLimitError struct{ Detail string }
 
 func (e *RunLimitError) Error() string { return "撞上运行上限：" + e.Detail }
@@ -197,35 +200,38 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		InboxID: &in.Inbox.ID, SessionID: &in.Session.ID, CalledAt: in.Now,
 	}
 	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), logger)
-	var tokens ai.UsageSum
 	var limit *RunLimitError
 	var lastCall string
-	finished := false
-	for range MaxRunModelCalls {
+	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、结束钩子（见循环末尾）说结束、中止信号（运行期限到，见 runDeadlineHit）。
+	for {
 		message, err := ai.ChatRecorded(ctx, model, messages, tools, meta, record)
 		if err != nil {
+			if runDeadlineHit(ctx) {
+				// 每条 assistant 工具调用后面都已补齐工具结果，history 是完整的，照常保存。
+				limit = &RunLimitError{Detail: runTimeoutDetail}
+				break
+			}
 			if wrote {
 				logger.Warn("store ai: model failed after a successful write; saving and finishing events", "inbox_id", in.Inbox.ID, "err", err)
-				finished = true
 				break
 			}
 			return RunResult{}, err
 		}
 		message.Role = ai.RoleAssistant
-		tokens.Add(message.Usage)
 		if len(message.ToolCalls) == 0 {
 			history = append(history, message)
-			finished = true
-			break
-		}
-		if used := totalTokens(tokens); used > MaxRunTokens {
-			// 这条响应的工具调用不执行，也不存进会话：没有对应的工具结果，存了会让之后接回会话的运行出错。
-			limit = &RunLimitError{Detail: fmt.Sprintf("token 累计 %d 超过上限 %d", used, MaxRunTokens)}
-			finished = true
 			break
 		}
 		messages = append(messages, message)
 		history = append(history, message)
+		// stopRest 让没执行的调用补一条工具结果，会话才保持完整。
+		stopRest := func(calls []ai.ToolCall, notice string) {
+			for _, rest := range calls {
+				toolMessage := ai.Message{Role: ai.RoleTool, Content: notice, ToolCallID: rest.ID}
+				messages = append(messages, toolMessage)
+				history = append(history, toolMessage)
+			}
+		}
 		for i, call := range message.ToolCalls {
 			key := callKey(call)
 			if key == lastCall {
@@ -235,21 +241,24 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 					name = "未知工具"
 				}
 				limit = &RunLimitError{Detail: "重复调用 " + name}
-				// 重复的和之后的调用都不执行，但每个调用都补一条工具结果，会话才保持完整。
-				for _, rest := range message.ToolCalls[i:] {
-					toolMessage := ai.Message{Role: ai.RoleTool, Content: "已停止：重复调用 " + name, ToolCallID: rest.ID}
-					messages = append(messages, toolMessage)
-					history = append(history, toolMessage)
-				}
+				// 重复的和之后的调用都不执行。
+				stopRest(message.ToolCalls[i:], "已停止：重复调用 "+name)
 				break
 			}
 			lastCall = key
 			raw, err := rc.execute(ctx, call.Name, call.Arguments)
-			if err != nil && ops.StatusOf(err) >= 500 {
-				return RunResult{}, err
+			if err != nil && runDeadlineHit(ctx) {
+				// 期限到时被打断的调用，结果不可信，不当作模型能看到的工具错误。
+				limit = &RunLimitError{Detail: runTimeoutDetail}
+				stopRest(message.ToolCalls[i:], "已中止："+runTimeoutDetail)
+				break
 			}
 			result := string(raw)
 			if err != nil {
+				if ops.StatusOf(err) >= 500 {
+					// 5xx 原文只进日志，模型和老板的提醒只看到固定文字。
+					logger.Error("store ai: tool failed", "inbox_id", in.Inbox.ID, "tool", call.Name, "err", err)
+				}
 				result = toolErrorText(err)
 			} else if isWriteTool(call.Name) {
 				wrote = true
@@ -259,17 +268,11 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			messages = append(messages, toolMessage)
 			history = append(history, toolMessage)
 		}
-		if limit != nil {
-			finished = true
+		// 结束钩子（相当于 pi 的 finishTurn）：每轮工具执行完后判断，重复调用已在上面设了 limit，
+		// finish、wait、hand_over 等工具会设 rc.status。
+		if limit != nil || rc.status != "" {
 			break
 		}
-		if rc.status != "" {
-			finished = true
-			break
-		}
-	}
-	if !finished {
-		limit = &RunLimitError{Detail: fmt.Sprintf("调模型次数用完（%d 次）", MaxRunModelCalls)}
 	}
 	saved, err := json.Marshal(history)
 	if err != nil {
@@ -289,18 +292,6 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		return result, limit
 	}
 	return result, nil
-}
-
-// totalTokens 是一次运行已知的输入加输出 token 合计；未知的项不计。
-func totalTokens(sum ai.UsageSum) int64 {
-	var total int64
-	if sum.InputTokens != nil {
-		total += *sum.InputTokens
-	}
-	if sum.OutputTokens != nil {
-		total += *sum.OutputTokens
-	}
-	return total
 }
 
 // callKey 是一次工具调用的比较键：工具名加规范化后的参数（对象键排序、去掉空白），参数不是合法 JSON 时用去空白的原文。
@@ -782,7 +773,7 @@ func decodeArgs(raw string, dst any) error {
 
 func toolErrorText(err error) string {
 	if ops.StatusOf(err) >= 500 {
-		return "工具执行失败"
+		return ai.InternalToolError
 	}
 	return err.Error()
 }

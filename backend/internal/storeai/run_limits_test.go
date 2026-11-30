@@ -1,11 +1,15 @@
 package storeai_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -164,62 +168,6 @@ func (f *limitFixture) requireRunFailed(t *testing.T, model *scriptedModel, want
 	}
 }
 
-func TestRunModelCallLimitFailsAndNotifies(t *testing.T) {
-	f := newLimitFixture(t)
-	turns := []ai.Message{}
-	for i := range storeai.MaxRunModelCalls {
-		turns = append(turns, countTurn(fmt.Sprintf(`{"key":"k%d"}`, i)))
-	}
-	turns = append(turns, finalTurn("多余的一次"))
-	model := &scriptedModel{turns: turns}
-	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	f.requireRunFailed(t, model, storeai.MaxRunModelCalls, "调模型次数用完")
-}
-
-func TestRunTokenLimitFailsAndNotifies(t *testing.T) {
-	f := newLimitFixture(t)
-	in, out := int64(storeai.MaxRunTokens), int64(1)
-	heavy := countTurn(`{"key":"a"}`)
-	heavy.Usage = &ai.Usage{InputTokens: &in, OutputTokens: &out}
-	model := &scriptedModel{turns: []ai.Message{heavy, finalTurn("不应到这里")}}
-	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	f.requireRunFailed(t, model, 1, "token 累计")
-	if f.counter.Load() != 0 {
-		t.Fatalf("tool ran %d times after the token limit", f.counter.Load())
-	}
-}
-
-func TestRunTokenLimitSumsAcrossCalls(t *testing.T) {
-	f := newLimitFixture(t)
-	third, one := int64(storeai.MaxRunTokens/3), int64(1)
-	turns := []ai.Message{}
-	for _, key := range []string{"a", "b", "c"} {
-		turn := countTurn(`{"key":"` + key + `"}`)
-		turn.Usage = &ai.Usage{InputTokens: &third, OutputTokens: &one}
-		turns = append(turns, turn)
-	}
-	model := &scriptedModel{turns: turns}
-	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	f.requireRunFailed(t, model, 3, "token 累计")
-}
-
-func TestRunUnknownUsageDoesNotCountTokens(t *testing.T) {
-	f := newLimitFixture(t)
-	cached := int64(storeai.MaxRunTokens) * 10
-	first := countTurn(`{"key":"a"}`)
-	first.Usage = &ai.Usage{CachedInputTokens: &cached}
-	second := countTurn(`{"key":"b"}`)
-	model := &scriptedModel{turns: []ai.Message{first, second, finalTurn("办完")}}
-	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
-	if len(events) != 1 || events[0].Status != "done" || model.calls != 3 {
-		t.Fatalf("events = %+v, calls = %d", events, model.calls)
-	}
-	if bodies := failureRows(t, f.shop, f.shop.Res.OwnerID); len(bodies) != 0 {
-		t.Fatalf("unexpected failure reminders: %v", bodies)
-	}
-}
-
 func TestRunConsecutiveSameCallStops(t *testing.T) {
 	f := newLimitFixture(t)
 	// 参数键的顺序和空白不同，规范化后相同。
@@ -305,19 +253,6 @@ func TestRunRepeatInsideOneResponseAnswersEveryCall(t *testing.T) {
 	requireEveryToolCallAnswered(t, saved)
 }
 
-func TestRunTokenLimitIsInclusive(t *testing.T) {
-	f := newLimitFixture(t)
-	in, out := int64(storeai.MaxRunTokens-1), int64(1)
-	exact := countTurn(`{"key":"a"}`)
-	exact.Usage = &ai.Usage{InputTokens: &in, OutputTokens: &out}
-	model := &scriptedModel{turns: []ai.Message{exact, finalTurn("办完")}}
-	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
-	if len(events) != 1 || events[0].Status != "done" || f.counter.Load() != 1 {
-		t.Fatalf("events = %+v, tool runs = %d", events, f.counter.Load())
-	}
-}
-
 func TestRunUnknownToolNameIsNotEchoedInFailure(t *testing.T) {
 	f := newLimitFixture(t)
 	evil := ai.ToolCall{ID: "c1", Name: "evil_张三丰13800001111", Arguments: `{}`}
@@ -346,18 +281,11 @@ func TestRunUnknownToolNameIsNotEchoedInFailure(t *testing.T) {
 	}
 }
 
-// 撞上限后同一会话再来一个事件：模型收到的历史里每个 tool_call 都有 tool 消息。
+// 被中止后同一会话再来一个事件：模型收到的历史里每个 tool_call 都有 tool 消息。
 func TestRunResumesSessionAfterLimitWithCompleteHistory(t *testing.T) {
 	cases := map[string]func() []ai.Message{
 		"repeat": func() []ai.Message {
 			return []ai.Message{multiTurn(counterCall("c1", "a"), counterCall("c2", "a"), counterCall("c3", "b"))}
-		},
-		"calls": func() []ai.Message {
-			turns := []ai.Message{}
-			for i := range storeai.MaxRunModelCalls {
-				turns = append(turns, countTurn(fmt.Sprintf(`{"key":"k%d"}`, i)))
-			}
-			return turns
 		},
 	}
 	for name, turns := range cases {
@@ -374,5 +302,228 @@ func TestRunResumesSessionAfterLimitWithCompleteHistory(t *testing.T) {
 			}
 			requireEveryToolCallAnswered(t, second.messages[0])
 		})
+	}
+}
+
+// logBuffer 是并发安全的日志缓冲，用来断言原错误只进日志。
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func TestRunHasNoModelCallLimit(t *testing.T) {
+	f := newLimitFixture(t)
+	turns := []ai.Message{}
+	for i := range 20 {
+		turns = append(turns, countTurn(fmt.Sprintf(`{"key":"k%d"}`, i)))
+	}
+	turns = append(turns, finalTurn("办完"))
+	model := &scriptedModel{turns: turns}
+	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
+	if len(events) != 1 || events[0].Status != "done" || model.calls != 21 || f.counter.Load() != 20 {
+		t.Fatalf("events = %+v, calls = %d, tool runs = %d", events, model.calls, f.counter.Load())
+	}
+}
+
+func TestRunFinishHookStopsLoop(t *testing.T) {
+	f := newLimitFixture(t)
+	// finish 之后不再调模型：第二个回合不会被取用。
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn("finish", map[string]any{"status": "closed"}), finalTurn("多余的一次"),
+	}}
+	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
+	if len(events) != 1 || events[0].Status != "done" || model.calls != 1 {
+		t.Fatalf("events = %+v, calls = %d", events, model.calls)
+	}
+}
+
+func TestRunToolServerErrorGoesToModelAndLogOnly(t *testing.T) {
+	f := newLimitFixture(t)
+	ops.Register(f.shop.Registry, ops.Operation[counterArgs, struct{}]{
+		Name: "test_broken", Summary: "测试内部错误", Kind: ops.Read,
+		Permission: perm.GroupBuyRedeem, AI: ops.AIDirect,
+		Handle: func(context.Context, ops.Env, *counterArgs) (*struct{}, error) {
+			return nil, errors.New("database connection failed: password=secret")
+		},
+	})
+	model := &scriptedModel{turns: []ai.Message{
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "b1", Name: "test_broken", Arguments: `{"key":"a"}`}}},
+		finalTurn("知道了"),
+	}}
+	logs := &logBuffer{}
+	runner := newRunner(f.shop, model)
+	runner.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	runOnce(t, f.shop, f.now, runner.Run)
+	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
+	if len(events) != 1 || events[0].Status != "done" || model.calls != 2 {
+		t.Fatalf("events = %+v, calls = %d", events, model.calls)
+	}
+	second := model.messages[1]
+	if got := second[len(second)-1]; got.Role != ai.RoleTool || got.Content != ai.InternalToolError {
+		t.Fatalf("model saw %+v, want %q", got, ai.InternalToolError)
+	}
+	if !strings.Contains(logs.String(), "password=secret") || !strings.Contains(logs.String(), "test_broken") {
+		t.Fatalf("log lacks the original error: %s", logs.String())
+	}
+	for _, message := range second {
+		if strings.Contains(message.Content, "password=secret") {
+			t.Fatalf("original error reached the model: %+v", message)
+		}
+	}
+}
+
+// blockingModel 第一次调用返回 first，之后每次调用都阻塞到 ctx 结束；onBlock 在阻塞前调用。
+type blockingModel struct {
+	mu      sync.Mutex
+	calls   int
+	first   ai.Message
+	onBlock func()
+}
+
+func (m *blockingModel) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	m.mu.Lock()
+	m.calls++
+	call := m.calls
+	m.mu.Unlock()
+	if call == 1 {
+		return m.first, nil
+	}
+	if m.onBlock != nil {
+		m.onBlock()
+	}
+	<-ctx.Done()
+	return ai.Message{}, ctx.Err()
+}
+
+func (m *blockingModel) callCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
+}
+
+func shortenRunTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := storeai.RunTimeout
+	storeai.RunTimeout = d
+	t.Cleanup(func() { storeai.RunTimeout = old })
+}
+
+// requireTimeoutAborted 断言事件一次就置 failed、不重试，老板收到含「运行超时，已中止」的提醒，会话消息已存且每个工具调用都有结果。
+func requireTimeoutAborted(t *testing.T, f *limitFixture) {
+	t.Helper()
+	inbox := storeInbox(t, f.shop)
+	events := allEvents(t, f.shop, inbox.ID)
+	if len(events) != 1 || events[0].Status != "failed" || events[0].Attempts != 1 {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[0].LastError == nil || !strings.Contains(*events[0].LastError, "运行超时，已中止") {
+		t.Fatalf("last_error = %v", events[0].LastError)
+	}
+	bodies := failureRows(t, f.shop, f.shop.Res.OwnerID)
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "运行超时，已中止") {
+		t.Fatalf("owner reminders = %v", bodies)
+	}
+	var saved []ai.Message
+	sessions := allSessions(t, f.shop, inbox.ID)
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	if err := json.Unmarshal(sessions[0].Messages, &saved); err != nil {
+		t.Fatal(err)
+	}
+	requireEveryToolCallAnswered(t, saved)
+}
+
+func TestRunDeadlineAbortsAndSavesMessages(t *testing.T) {
+	f := newLimitFixture(t)
+	shortenRunTimeout(t, time.Second)
+	model := &blockingModel{first: countTurn(`{"key":"a"}`)}
+	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+	requireTimeoutAborted(t, f)
+	if f.counter.Load() != 1 {
+		t.Fatalf("tool ran %d times, want 1 (finished before the deadline)", f.counter.Load())
+	}
+	// 失败的事件不再重试。
+	storeai.RunOnce(t.Context(), f.shop.Pool, func() time.Time { return f.now.Add(time.Hour) }, newRunner(f.shop, model).Run, discardLogger())
+	if model.callCount() != 2 {
+		t.Fatalf("model calls = %d, want 2 (event was retried)", model.callCount())
+	}
+}
+
+func TestRunDeadlineDuringToolCompletesEveryCall(t *testing.T) {
+	// 阻塞的工具在期限到时返回错误，或者返回成功：两种情况之后的调用都不执行。
+	for _, slowFails := range []bool{true, false} {
+		t.Run(fmt.Sprintf("slow_fails_%v", slowFails), func(t *testing.T) {
+			f := newLimitFixture(t)
+			shortenRunTimeout(t, time.Second)
+			ops.Register(f.shop.Registry, ops.Operation[counterArgs, struct{}]{
+				Name: "test_slow", Summary: "测试阻塞到期限", Kind: ops.Read,
+				Permission: perm.GroupBuyRedeem, AI: ops.AIDirect,
+				Handle: func(ctx context.Context, _ ops.Env, _ *counterArgs) (*struct{}, error) {
+					<-ctx.Done()
+					if slowFails {
+						return nil, ctx.Err()
+					}
+					return &struct{}{}, nil
+				},
+			})
+			model := &scriptedModel{turns: []ai.Message{multiTurn(
+				ai.ToolCall{ID: "s1", Name: "test_slow", Arguments: `{"key":"a"}`}, counterCall("s2", "b"),
+			), finalTurn("不应到这里")}}
+			runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+			requireTimeoutAborted(t, f)
+			if f.counter.Load() != 0 || model.calls != 1 {
+				t.Fatalf("tool runs = %d, model calls = %d; calls after the deadline must not run", f.counter.Load(), model.calls)
+			}
+			if slowFails {
+				// 被期限打断的调用不当作工具错误：模型和会话里看到的是中止说明，不是 context 错误原文。
+				var saved []ai.Message
+				if err := json.Unmarshal(allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages, &saved); err != nil {
+					t.Fatal(err)
+				}
+				for _, message := range saved {
+					if message.ToolCallID == "s1" && !strings.Contains(message.Content, "已中止") {
+						t.Fatalf("interrupted call result = %q", message.Content)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRunParentCancelIsNotAnAbort(t *testing.T) {
+	f := newLimitFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	model := &blockingModel{first: countTurn(`{"key":"a"}`), onBlock: cancel}
+	runner := newRunner(f.shop, model)
+	var runErr error
+	run := func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		result, err := runner.Run(ctx, in)
+		runErr = err
+		return result, err
+	}
+	storeai.RunOnce(ctx, f.shop.Pool, func() time.Time { return f.now }, run, discardLogger())
+	if runErr == nil || errors.Is(runErr, storeai.ErrRunLimit) {
+		t.Fatalf("run error = %v, want a plain retryable error", runErr)
+	}
+	for _, event := range allEvents(t, f.shop, storeInbox(t, f.shop).ID) {
+		if event.Status == "failed" {
+			t.Fatalf("event failed after the parent was cancelled: %+v", event)
+		}
 	}
 }

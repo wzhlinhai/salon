@@ -50,14 +50,3 @@ func TestCallKeyIgnoresKeyOrderAndSpacing(t *testing.T) {
 		t.Fatal("different calls share a key")
 	}
 }
-
-func TestTotalTokensSkipsUnknownAndCached(t *testing.T) {
-	in, out, cached := int64(100), int64(30), int64(5000000)
-	var sum ai.UsageSum
-	sum.Add(&ai.Usage{InputTokens: &in, OutputTokens: &out})
-	sum.Add(&ai.Usage{CachedInputTokens: &cached})
-	sum.Add(nil)
-	if got := totalTokens(sum); got != 130 {
-		t.Fatalf("total = %d, want 130", got)
-	}
-}

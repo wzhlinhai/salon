@@ -479,24 +479,6 @@ func TestEmployeeRemindMeRequiresOpenRequest(t *testing.T) {
 	}
 }
 
-func TestTool5xxRetriesEvent(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	ops.Register(shop.Registry, ops.Operation[struct{}, struct{}]{
-		Name: "test_internal_error", Summary: "测试内部错误", Kind: ops.Read,
-		Permission: perm.GroupBuyRedeem, AI: ops.AIDirect,
-		Handle: func(context.Context, ops.Env, *struct{}) (*struct{}, error) { return nil, errors.New("boom") },
-	})
-	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
-	model := &scriptedModel{turns: []ai.Message{toolTurn("test_internal_error", map[string]any{}), finalTurn("不应到这里")}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	events := allEvents(t, shop, storeInbox(t, shop).ID)
-	if len(events) != 1 || events[0].Status != "pending" || events[0].Attempts != 1 {
-		t.Fatalf("events = %+v", events)
-	}
-}
-
 func TestChatErrorAfterWriteFinishesEvents(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)

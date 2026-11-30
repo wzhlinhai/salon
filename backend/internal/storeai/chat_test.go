@@ -416,9 +416,9 @@ func TestChatFailureWithoutModelFailsAtOnce(t *testing.T) {
 	}
 }
 
-func TestChatToolLimitStoresLimitText(t *testing.T) {
+func TestChatFailureStoresOneNotePerConversation(t *testing.T) {
 	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return toolTurn("no_such_tool", map[string]any{}), nil
+		return ai.Message{}, errors.New("boom")
 	})
 	shop, t0, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", map[string]any{})
@@ -426,7 +426,7 @@ func TestChatToolLimitStoresLimitText(t *testing.T) {
 	runOnce(t, shop, t0, newRunner(shop, model).Run)
 	// 同一会话的两条话一起失败，只存一条失败说明。
 	conversation := getConversation(t, shop, token, conversationID)
-	if !sameStrings(messageSummary(conversation), []string{"user:查一下", "user:再查一下", "assistant!:AI 调用工具次数超过上限，请换个问法"}) || conversation["pending"] != false {
+	if !sameStrings(messageSummary(conversation), []string{"user:查一下", "user:再查一下", "assistant!:AI 暂时不可用，请稍后再试"}) || conversation["pending"] != false {
 		t.Fatalf("conversation = %v", conversation)
 	}
 }

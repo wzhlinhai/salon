@@ -28,20 +28,17 @@ const (
 )
 
 const (
-	// MaxModelCalls 是一次员工对话最多调用模型的次数，超过后返回错误，避免工具循环失控；后台运行的上限见 storeai.MaxRunModelCalls。
-	MaxModelCalls = 6
-	// MaxToolCallsPerTurn 是模型一次响应最多携带的工具调用数。
-	MaxToolCallsPerTurn = 8
 	// MaxToolResultRunes 是一次工具结果放入模型上下文前最多保留的字符数。
 	MaxToolResultRunes = 16000
 	// MaxDraftCallsPerAsk 是一次对话最多起草或修改草稿的次数，包括失败的调用。
 	MaxDraftCallsPerAsk = 5
-	// AskTimeout 是一次对话的总期限，覆盖提示构造、模型调用和全部工具执行。
+	// AskTimeout 是一次对话的总期限，覆盖提示构造、模型调用和全部工具执行；
+	// 循环不设次数和 token 上限，结束靠模型不再调工具或这个期限（中止信号）。
 	AskTimeout = 120 * time.Second
 	// toolResultTruncated 是工具结果被截断时追加的说明。
 	toolResultTruncated = "（结果过长，已截断）"
-	// internalToolError 是不向模型和 sources 暴露内部错误原文时的固定文字。
-	internalToolError = "工具执行失败"
+	// InternalToolError 是不向模型和 sources 暴露内部错误原文时的固定文字；后台运行的工具 5xx 用同一段。
+	InternalToolError = "工具执行失败"
 )
 
 var (
@@ -49,8 +46,6 @@ var (
 	ErrNotConfigured = errors.New("AI 未启用")
 	// ErrUnavailable 表示模型不可达或返回了无法使用的结果。
 	ErrUnavailable = errors.New("AI 暂时不可用")
-	// ErrToolLimit 表示模型在允许的次数内没有给出最终回答。
-	ErrToolLimit = errors.New("AI 调用工具次数超过上限")
 	// ErrTimeout 表示一次对话超过了总期限。
 	ErrTimeout = errors.New("AI 对话超时")
 	// ErrMalformedResponse 表示模型响应缺少选项或工具参数不是合法 JSON。
@@ -194,7 +189,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		allowedDrafts[*draftID] = true
 	}
 	draftCalls := 0
-	for range MaxModelCalls {
+	for {
 		message, err := ChatRecorded(ctx, model, messages, tools, ModelCall{
 			TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now,
 		}, c.record)
@@ -208,9 +203,6 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		messages = append(messages, message)
 		if len(message.ToolCalls) == 0 {
 			return Answer{Reply: message.Content, Sources: sources, Drafts: answerDrafts}, nil
-		}
-		if len(message.ToolCalls) > MaxToolCallsPerTurn {
-			return Answer{}, ErrToolLimit
 		}
 		for _, call := range message.ToolCalls {
 			source := Source{Tool: call.Name, Arguments: objectArguments(call.Arguments)}
@@ -264,7 +256,6 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			messages = append(messages, Message{Role: RoleTool, Content: truncateToolResult(result), ToolCallID: call.ID})
 		}
 	}
-	return Answer{}, ErrToolLimit
 }
 
 func draftIDFromArguments(raw string) (uuid.UUID, bool) {
@@ -306,7 +297,7 @@ func askError(ctx context.Context, err error) error {
 
 func toolErrorText(err error) string {
 	if ops.StatusOf(err) >= 500 {
-		return internalToolError
+		return InternalToolError
 	}
 	return err.Error()
 }
