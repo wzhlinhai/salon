@@ -281,3 +281,63 @@ test('待处理：等店长确认的草稿不计数；挂在提醒下的写成�
   await expect(mine.locator(`[data-draft-id="${loose.draft.id}"]`)).toBeVisible()
   await expect(mine.locator(`[data-draft-id="${attached.draft.id}"]`)).toHaveCount(0)
 })
+
+test('待处理：门店 AI 交办给本人的事在提醒里处理，选项和「办好了」带说明提交，处理完收起入口', async ({ page }) => {
+  const REVIEW_ID = '0195b000-0000-7000-8000-0000000000f1'
+  const INFORM_ID = '0195b000-0000-7000-8000-0000000000f2'
+  const answered = new Set<string>()
+  const sent: Array<{ id: string, choice?: string, note?: string }> = []
+  await withReminders(page, async () => false, (body) => {
+    const [now, read] = body.items as Array<Row & { request?: { id: string, kind: string, options: string[] } }>
+    if (!answered.has(INFORM_ID)) now!.request = { id: INFORM_ID, kind: 'inform', options: [] }
+    if (!answered.has(REVIEW_ID)) read!.request = { id: REVIEW_ID, kind: 'review', options: ['approved', 'rejected'] }
+  })
+  await page.route('**/api/ops/answer_my_request', async (route) => {
+    const body = route.request().postDataJSON() as { id: string, choice?: string, note?: string }
+    sent.push(body)
+    answered.add(body.id)
+    await route.fulfill({ json: { id: body.id, status: 'answered' } })
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/inbox')
+  // 父条看过了、交办还没处理：仍在「提醒」里，和没看过的一起计数。
+  const reminderGroup = page.getByTestId('inbox-reminders')
+  await expect(reminderGroup.getByTestId('reminder-request')).toHaveCount(2)
+  await expect(page.getByTestId('inbox-count')).toContainText('2')
+
+  const review = reminderGroup.locator(`[data-reminder="${READ_ID}"]`).getByTestId('reminder-request')
+  await expect(review).toContainText('要你审批')
+  await review.getByLabel('说明').fill('  顾客同意改约周六  ')
+  await review.getByRole('button', { name: '同意', exact: true }).click()
+  await expect(page.locator(`[data-reminder="${READ_ID}"]`).getByTestId('reminder-request')).toHaveCount(0)
+  // 处理完、又看过了，收进「已看过」，计数只剩没看过的那件。
+  await expect(page.getByTestId('inbox-seen')).toContainText('昨天有一张券关联晚了。')
+  await expect(page.getByTestId('inbox-count')).toContainText('1')
+
+  const inform = reminderGroup.locator(`[data-reminder="${NOW_ID}"]`).getByTestId('reminder-request')
+  await inform.getByRole('button', { name: '办好了' }).click()
+  await expect(page.getByTestId('reminder-request')).toHaveCount(0)
+  expect(sent).toEqual([
+    { id: REVIEW_ID, choice: 'approved', note: '顾客同意改约周六' },
+    { id: INFORM_ID }
+  ])
+})
+
+test('待处理：交办在别处已经处理过，提示原因并收起入口', async ({ page }) => {
+  const REVIEW_ID = '0195b000-0000-7000-8000-0000000000f3'
+  let closed = false
+  await withReminders(page, async () => false, (body) => {
+    if (!closed) (body.items[1] as Row & { request?: unknown }).request = { id: REVIEW_ID, kind: 'review', options: ['approved', 'rejected'] }
+  })
+  await page.route('**/api/ops/answer_my_request', async (route) => {
+    closed = true
+    await route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '这条交办已经处理过了' } })
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/inbox')
+  await page.getByTestId('reminder-request').getByRole('button', { name: '不同意' }).click()
+  await expect(page.getByText('这条交办已经处理过了', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('reminder-request')).toHaveCount(0)
+})
