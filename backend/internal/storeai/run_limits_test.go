@@ -49,9 +49,10 @@ func TestEmployeeRunPromptStartsWithFixedInstructions(t *testing.T) {
 		id := insertCouponRedemption(t, shop, now)
 		staff, _ := shop.Hire(p.name, p.number, p.account, shop.Role(p.role))
 		createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
-		model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
+		// 第二天到了门店的定时检查，门店收件箱会和员工收件箱同一轮并发跑，所以给两轮回答、按开头取员工那份。
+		model := &scriptedModel{turns: []ai.Message{finalTurn("安静"), finalTurn("安静")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
-		prompts = append(prompts, model.systemPrompt())
+		prompts = append(prompts, model.systemPromptWith(storeai.EmployeeRunFixedPrompt))
 		if !strings.Contains(prompts[len(prompts)-1], "员工："+p.name+"；角色："+p.role) {
 			t.Fatalf("prompt lacks employee identity: %s", prompts[len(prompts)-1])
 		}

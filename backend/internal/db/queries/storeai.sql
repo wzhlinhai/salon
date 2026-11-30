@@ -541,3 +541,12 @@ FROM aftersales
 WHERE store_id = sqlc.arg(store_id) AND status = 'pending'
 ORDER BY created_at, id
 LIMIT sqlc.arg(row_limit);
+
+-- GetReminderTopicParent 取收件人在一个对象上的话题父条：没撤回、没有父条、没被汇总带走；按现有话题规则至多一条。
+-- name: GetReminderTopicParent :one
+SELECT id FROM ai_outbox
+WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+  AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)
+  AND status <> 'withdrawn' AND parent_id IS NULL AND digest_id IS NULL
+ORDER BY queued_at DESC, id DESC
+LIMIT 1;

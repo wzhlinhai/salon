@@ -38,6 +38,8 @@ type Draft struct {
 	DecidedAt      *time.Time      `json:"decided_at"`
 	DecidedBy      *uuid.UUID      `json:"decided_by"`
 	RejectReason   *string         `json:"reject_reason"`
+	CanConfirm     bool            `json:"can_confirm" doc:"调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过"`
+	ReminderID     *uuid.UUID      `json:"reminder_id" nullable:"true" doc:"员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空"`
 }
 
 // Event 是一次只追加的草稿变更。
@@ -131,11 +133,15 @@ func Register(r *ops.Registry) {
 
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
-func view(env ops.Env, d dbgen.AiDraft) (*Draft, error) {
-	out := &Draft{ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason}
+// view 是草稿给调用者看的样子：参数按权限打码，pending 且到期的算 expired，
+// can_confirm 按确认时同一套检查算出调用者现在能不能确认。
+func (s service) view(env ops.Env, d dbgen.AiDraft) (*Draft, error) {
+	out := &Draft{ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
+	// 确认（confirm）要求可见，再用 PrepareDraft 同一个检查（权限、附加权限、参数）复检；这里只检查、不执行。
+	out.CanConfirm = out.Status == "pending" && s.visible(env, d) && s.registry.CheckDraft(env.Caller, d.Operation, d.Params) == nil
 	if d.DecidedAt.Valid {
 		out.DecidedAt = &d.DecidedAt.Time
 	}
@@ -175,7 +181,7 @@ func ViewsByIDs(ctx context.Context, registry *ops.Registry, env ops.Env, ids []
 		if !visible {
 			continue
 		}
-		item, err := view(env, d)
+		item, err := s.view(env, d)
 		if err != nil {
 			return nil, err
 		}
@@ -190,6 +196,34 @@ func ViewsByIDs(ctx context.Context, registry *ops.Registry, env ops.Env, ids []
 			}
 		}
 		out[item.ID] = v
+	}
+	return out, nil
+}
+
+// PendingByReminders 一次查询取调用者现在能在待确认里看到并处理的草稿，按提醒（话题父条）编号分组：
+// 只含 pending 且未过期、按草稿可见规则本人看得到的；过期、已决定和别人看不到的都不在里面。
+func PendingByReminders(ctx context.Context, registry *ops.Registry, env ops.Env, reminderIDs []uuid.UUID) (map[uuid.UUID][]Draft, error) {
+	out := map[uuid.UUID][]Draft{}
+	if len(reminderIDs) == 0 {
+		return out, nil
+	}
+	rows, err := env.Q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{StoreID: env.Caller.StoreID, ReminderIds: reminderIDs})
+	if err != nil {
+		return nil, err
+	}
+	s := service{registry: registry}
+	for _, d := range rows {
+		if d.ReminderID == nil || !s.visible(env, d) {
+			continue
+		}
+		item, err := s.view(env, d)
+		if err != nil {
+			return nil, err
+		}
+		if item.Status != "pending" {
+			continue
+		}
+		out[*d.ReminderID] = append(out[*d.ReminderID], *item)
 	}
 	return out, nil
 }
@@ -228,7 +262,7 @@ func (s service) create(ctx context.Context, env ops.Env, name string, params js
 	if err := event(ctx, env, d, "created", nil, nil); err != nil {
 		return nil, err
 	}
-	return view(env, d)
+	return s.view(env, d)
 }
 
 // maxSummaryRunes 是草稿摘要最多的字符数，创建和修改共用。
@@ -317,7 +351,7 @@ func (s service) list(ctx context.Context, env ops.Env, _ *struct{}) (*List, err
 		if !s.visible(env, d) {
 			continue
 		}
-		item, err := view(env, d)
+		item, err := s.view(env, d)
 		if err != nil {
 			return nil, err
 		}
@@ -345,7 +379,7 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 	if err != nil {
 		return nil, err
 	}
-	item, err := view(env, d)
+	item, err := s.view(env, d)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +454,7 @@ func (s service) update(ctx context.Context, env ops.Env, in *UpdateInput) (*Dra
 	if err := event(ctx, env, d, "modified", before, &beforeSummary); err != nil {
 		return nil, err
 	}
-	return view(env, d)
+	return s.view(env, d)
 }
 
 // restoreMaskedPhones 把新参数里原样回传的打码手机号换回已存储的完整号码，
@@ -524,7 +558,7 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if err := s.registry.DraftResolved(ctx, env, d.ID, "confirmed", ""); err != nil {
 		return nil, err
 	}
-	return view(env, d)
+	return s.view(env, d)
 }
 
 func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Draft, error) {
@@ -549,5 +583,5 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 	if err := s.registry.DraftResolved(ctx, env, d.ID, "rejected", in.Reason); err != nil {
 		return nil, err
 	}
-	return view(env, d)
+	return s.view(env, d)
 }

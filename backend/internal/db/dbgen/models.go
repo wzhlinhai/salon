@@ -114,6 +114,7 @@ type AiDraft struct {
 	DecidedBy      *uuid.UUID
 	RejectReason   *string
 	Version        int32
+	ReminderID     *uuid.UUID
 }
 
 type AiDraftEvent struct {
