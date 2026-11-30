@@ -109,15 +109,11 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		if mixedDigestEvents(in.Events) {
 			return fmt.Errorf("store ai: digest and other events must run separately")
 		}
-		events, err := filterEmployeeRequestEvents(ctx, q, in.StoreID, *in.Inbox.StaffID, in.Events)
+		events, facts, err := rc.prepareEvents(ctx, q, in.Events)
 		if err != nil {
 			return err
 		}
-		rc.events = events
-		rc.facts, err = loadRequestFacts(ctx, q, in.StoreID, in.Now, events)
-		if err != nil {
-			return err
-		}
+		rc.events, rc.facts = events, facts
 		caller, ok, err := auth.LoadCaller(ctx, q, *in.Inbox.StaffID)
 		if err != nil {
 			return err
@@ -228,6 +224,14 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		message.Role = ai.RoleAssistant
 		if len(message.ToolCalls) == 0 {
 			history = append(history, message)
+			queued, err := rc.followUp(ctx, &history, logger)
+			if err != nil {
+				return RunResult{}, err
+			}
+			if queued {
+				lastCall = ""
+				continue
+			}
 			break
 		}
 		history = append(history, message)
@@ -274,6 +278,17 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		// 结束钩子（相当于 pi 的 finishTurn）：每轮工具执行完后判断，重复调用已在上面设了 limit，
 		// finish、wait、hand_over 等工具会设 rc.status。
 		if limit != nil || rc.status != "" {
+			// 结束钩子说结束：撞上限（重复调用、运行期限）直接结束，否则先看有没有排队输入。
+			if limit == nil {
+				queued, err := rc.followUp(ctx, &history, logger)
+				if err != nil {
+					return RunResult{}, err
+				}
+				if queued {
+					lastCall = ""
+					continue
+				}
+			}
 			break
 		}
 	}
@@ -295,6 +310,62 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		return result, limit
 	}
 	return result, nil
+}
+
+// prepareEvents 把一批事件准备成可以交给模型的样子：员工运行先滤掉不是交给本人的交办事件并取结构化事实，
+// 门店运行原样。首批事件和排队输入的事件都走它。
+func (rc *runContext) prepareEvents(ctx context.Context, q *dbgen.Queries, events []dbgen.AiInboxEvent) ([]dbgen.AiInboxEvent, map[uuid.UUID]json.RawMessage, error) {
+	if rc.storeRun {
+		return events, nil, nil
+	}
+	kept, err := filterEmployeeRequestEvents(ctx, q, rc.in.StoreID, *rc.in.Inbox.StaffID, events)
+	if err != nil {
+		return nil, nil, err
+	}
+	facts, err := loadRequestFacts(ctx, q, rc.in.StoreID, rc.in.Now, kept)
+	if err != nil {
+		return nil, nil, err
+	}
+	return kept, facts, nil
+}
+
+// followUp 在运行要自然结束时查一次排队输入（照 pi 的 followUp）：有新事件就准备成一条 user 消息接到 history 末尾，
+// 并把运行状态清空（会话重新打开，模型稍后会再 finish），返回 true 让循环继续；没有就返回 false 照常结束。
+// 查事件出错只记日志、按没有新事件结束，不让运行失败；运行期限到了不再查。
+func (rc *runContext) followUp(ctx context.Context, history *[]ai.Message, logger *slog.Logger) (bool, error) {
+	if rc.in.FollowUp == nil || runDeadlineHit(ctx) {
+		return false, nil
+	}
+	events, err := rc.in.FollowUp(ctx)
+	if err != nil {
+		// 父 ctx 被取消即进程退出，不是故障，不记日志；照旧按没有新事件结束。
+		if ctx.Err() == nil {
+			logger.Error("store ai: take follow-up events", "inbox_id", rc.in.Inbox.ID, "err", err)
+		}
+		return false, nil
+	}
+	if len(events) == 0 {
+		return false, nil
+	}
+	var kept []dbgen.AiInboxEvent
+	var facts map[uuid.UUID]json.RawMessage
+	if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		kept, facts, err = rc.prepareEvents(ctx, q, events)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if len(kept) == 0 {
+		return false, nil
+	}
+	input, err := eventBatch(kept, facts)
+	if err != nil {
+		return false, err
+	}
+	*history = append(*history, ai.Message{Role: ai.RoleUser, Content: string(input)})
+	rc.status, rc.waitingFor = "", nil
+	return true, nil
 }
 
 // callKey 是一次工具调用的比较键：工具名加规范化后的参数（对象键排序、去掉空白），参数不是合法 JSON 时用去空白的原文。

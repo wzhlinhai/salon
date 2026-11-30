@@ -49,6 +49,9 @@ type RunInput struct {
 	Now      time.Time
 	// Tx 在本租户的 db.InTenant 事务里执行，运行里的工具用它读写业务数据。
 	Tx func(ctx context.Context, fn func(q *dbgen.Queries) error) error
+	// FollowUp 取排队输入（照 pi 的 followUp）：运行自然结束前，取本组运行期间到达的同分组键新事件，
+	// 接到当前会话继续跑；返回空就照常结束。nil 表示不做排队输入（汇总、员工对话、测试和评测）。
+	FollowUp func(ctx context.Context) ([]dbgen.AiInboxEvent, error)
 }
 
 // RunResult 是一次运行要保存的结果。Messages 为空时沿用会话原来的消息。
@@ -305,7 +308,18 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 				return false, err
 			}
 		}
-		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run)
+		// 排队输入取到的事件和首批事件一起 done 或一起失败/重试，所以运行结束后（成功或失败）都并进 group.events。
+		var queued []dbgen.AiInboxEvent
+		var followUp func(context.Context) ([]dbgen.AiInboxEvent, error)
+		if followUpGroup(group) {
+			followUp = func(ctx context.Context) ([]dbgen.AiInboxEvent, error) {
+				events, err := takeFollowUp(ctx, pool, tenantID, storeID, inbox.ID, token, group.subject, clock())
+				queued = append(queued, events...)
+				return events, err
+			}
+		}
+		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run, followUp)
+		group.events = append(group.events[:len(group.events):len(group.events)], queued...)
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
 			if err := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result); err != nil {
@@ -440,6 +454,38 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 	return groups
 }
 
+// followUpGroup 报告这一组运行能不能接排队输入：员工对话是一问一答（照 pi，员工对话不做 steer），
+// 汇总事件不和其他事件混跑，所以这两种组都不做。
+func followUpGroup(group eventGroup) bool {
+	if conversationGroup(group.subject) {
+		return false
+	}
+	return !group.subject.Empty() || len(group.events) == 0 || digestPeriodicKey(group.events[0]) == ""
+}
+
+// takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。
+// 租约条件在查询里：收件箱租约不再是本 token 时一条不取。
+func takeFollowUp(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, subject Subject, now time.Time) ([]dbgen.AiInboxEvent, error) {
+	var events []dbgen.AiInboxEvent
+	kind, id := subjectColumns(subject)
+	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+		rows, err := q.TakeFollowUpEvents(ctx, dbgen.TakeFollowUpEventsParams{
+			LeaseToken: &token, StoreID: storeID, InboxID: inboxID, Now: timestamp(now), MaxAttempts: MaxAttempts,
+			SubjectKind: kind, SubjectID: id,
+		})
+		if err != nil {
+			return err
+		}
+		events = make([]dbgen.AiInboxEvent, len(rows))
+		for i, row := range rows {
+			events[i] = dbgen.AiInboxEvent(row)
+		}
+		sortEvents(events)
+		return nil
+	})
+	return events, err
+}
+
 func sessionFor(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID uuid.UUID, subject Subject, now time.Time) (dbgen.AiSession, error) {
 	var session dbgen.AiSession
 	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
@@ -469,7 +515,7 @@ func sessionFor(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 	return session, err
 }
 
-func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc) (result RunResult, err error) {
+func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc, followUp func(context.Context) ([]dbgen.AiInboxEvent, error)) (result RunResult, err error) {
 	runCtx, cancel := context.WithTimeoutCause(ctx, RunTimeout, errRunDeadline)
 	defer cancel()
 	defer func() {
@@ -478,7 +524,7 @@ func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UU
 		}
 	}()
 	return run(runCtx, RunInput{
-		TenantID: tenantID, StoreID: storeID, Inbox: inbox, Session: session, Events: events, Now: now,
+		TenantID: tenantID, StoreID: storeID, Inbox: inbox, Session: session, Events: events, Now: now, FollowUp: followUp,
 		Tx: func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 			return db.InTenant(ctx, pool, tenantID, fn)
 		},
