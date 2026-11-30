@@ -40,6 +40,7 @@ type Draft struct {
 	RejectReason   *string         `json:"reject_reason"`
 	CanConfirm     bool            `json:"can_confirm" doc:"调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过"`
 	ReminderID     *uuid.UUID      `json:"reminder_id" nullable:"true" doc:"员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空"`
+	Steps          []DraftStep     `json:"steps,omitempty" doc:"草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它"`
 }
 
 // Event 是一次只追加的草稿变更。
@@ -113,6 +114,7 @@ func Register(r *ops.Registry) {
 	s := service{registry: r}
 	r.SetDraftCreator(s.create)
 	r.SetDraftEditor(s.editable)
+	ops.Register(r, ops.Operation[ComposeInput, Draft]{Name: ops.ComposeDraft, Summary: "起草一组多步写操作，整组一次确认", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.compose})
 	ops.Register(r, ops.Operation[CreateInput, Draft]{Name: "create_draft", Summary: "创建待确认草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: func(ctx context.Context, env ops.Env, in *CreateInput) (*Draft, error) {
 		params, err := json.Marshal(in.Params)
 		if err != nil {
@@ -135,13 +137,18 @@ func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, 
 
 // view 是草稿给调用者看的样子：参数按权限打码，pending 且到期的算 expired，
 // can_confirm 按确认时同一套检查算出调用者现在能不能确认。
-func (s service) view(env ops.Env, d dbgen.AiDraft) (*Draft, error) {
+func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) (*Draft, error) {
 	out := &Draft{ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
 	// 确认（confirm）要求可见，再用 PrepareDraft 同一个检查（权限、附加权限、参数）复检；这里只检查、不执行。
-	out.CanConfirm = out.Status == "pending" && s.visible(env, d) && s.registry.CheckDraft(env.Caller, d.Operation, d.Params) == nil
+	// 草稿组的参数带着引用、做不了 schema 校验，这里只查每一步的权限；参数在确认时换完引用再校验。
+	if d.Operation == ops.ComposeDraft {
+		out.CanConfirm = out.Status == "pending" && s.visible(env, d, steps) && s.groupCanConfirm(env.Caller, steps)
+	} else {
+		out.CanConfirm = out.Status == "pending" && s.visible(env, d, steps) && s.registry.CheckDraft(env.Caller, d.Operation, d.Params) == nil
+	}
 	if d.DecidedAt.Valid {
 		out.DecidedAt = &d.DecidedAt.Time
 	}
@@ -151,6 +158,10 @@ func (s service) view(env ops.Env, d dbgen.AiDraft) (*Draft, error) {
 		return nil, err
 	}
 	out.OriginalParams, err = redact(env, out.OriginalParams)
+	if err != nil {
+		return nil, err
+	}
+	out.Steps, err = s.stepViews(env, steps)
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +186,22 @@ func ViewsByIDs(ctx context.Context, registry *ops.Registry, env ops.Env, ids []
 	if err != nil {
 		return nil, err
 	}
+	steps, err := loadSteps(ctx, env, rows)
+	if err != nil {
+		return nil, err
+	}
 	s := service{registry: registry}
 	for _, d := range rows {
-		visible := s.visible(env, d)
-		if !visible {
+		if !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d)
+		item, err := s.view(env, d, steps[d.ID])
 		if err != nil {
 			return nil, err
 		}
 		v := DraftView{Draft: *item}
-		if item.Status == "pending" {
+		// 草稿组不另算预览，用各步自己的 preview。
+		if item.Status == "pending" && d.Operation != ops.ComposeDraft {
 			v.Preview, err = PreviewDraft(ctx, registry, env, d.Operation, d.Params)
 			if err != nil {
 				if ops.StatusOf(err) >= 500 {
@@ -211,12 +226,16 @@ func PendingByReminders(ctx context.Context, registry *ops.Registry, env ops.Env
 	if err != nil {
 		return nil, err
 	}
+	steps, err := loadSteps(ctx, env, rows)
+	if err != nil {
+		return nil, err
+	}
 	s := service{registry: registry}
 	for _, d := range rows {
-		if d.ReminderID == nil || !s.visible(env, d) {
+		if d.ReminderID == nil || !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d)
+		item, err := s.view(env, d, steps[d.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -244,25 +263,21 @@ func (s service) create(ctx context.Context, env ops.Env, name string, params js
 	if err := checkSummaryLen(summary); err != nil {
 		return nil, err
 	}
-	if err := env.Q.ExpireStoreDrafts(ctx, dbgen.ExpireStoreDraftsParams{StoreID: env.Caller.StoreID, Now: stamp(env.Now), ActorID: env.Caller.StaffID}); err != nil {
+	d, err := s.createRow(ctx, env, name, params, utterance, summary)
+	if err != nil {
 		return nil, err
 	}
+	return s.view(env, d, nil)
+}
+
+// businessDay 取当前营业日和它的草稿过期时刻。
+func businessDay(ctx context.Context, env ops.Env) (time.Time, time.Time, error) {
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
-		return nil, err
+		return time.Time{}, time.Time{}, err
 	}
 	deadline, err := settings.BusinessDayDeadline(ctx, env.Q, env.Caller.StoreID, day)
-	if err != nil {
-		return nil, err
-	}
-	d, err := env.Q.CreateDraft(ctx, dbgen.CreateDraftParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Initiator: env.Caller.StaffID, Operation: name, Utterance: utterance, Params: params, Summary: summary, BusinessDate: pgtype.Date{Time: day, Valid: true}, ExpiresAt: stamp(deadline), CreatedAt: stamp(env.Now)})
-	if err != nil {
-		return nil, err
-	}
-	if err := event(ctx, env, d, "created", nil, nil); err != nil {
-		return nil, err
-	}
-	return s.view(env, d)
+	return day, deadline, err
 }
 
 // maxSummaryRunes 是草稿摘要最多的字符数，创建和修改共用。
@@ -294,27 +309,35 @@ func save(ctx context.Context, env ops.Env, d dbgen.AiDraft) (dbgen.AiDraft, err
 	return env.Q.SaveDraft(ctx, dbgen.SaveDraftParams{StoreID: env.Caller.StoreID, ID: d.ID, Params: d.Params, Summary: d.Summary, Status: d.Status, DecidedAt: d.DecidedAt, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason})
 }
 
-func (s service) visible(env ops.Env, d dbgen.AiDraft) bool {
+func (s service) visible(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) bool {
 	if d.Initiator == env.Caller.StaffID {
 		return true
+	}
+	if d.Operation == ops.ComposeDraft {
+		return s.groupVisible(env.Caller, steps)
 	}
 	ok, err := s.registry.DraftVisible(env.Caller, d.Operation)
 	return err == nil && ok
 }
 
 // lock 在锁内重读并持久化过期；不可见目标不泄露内容。
-func (s service) lock(ctx context.Context, env ops.Env, id uuid.UUID, requireVisible bool) (dbgen.AiDraft, error) {
+func (s service) lock(ctx context.Context, env ops.Env, id uuid.UUID, requireVisible bool) (dbgen.AiDraft, []dbgen.AiDraftStep, error) {
 	d, err := env.Q.LockDraft(ctx, dbgen.LockDraftParams{StoreID: env.Caller.StoreID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return d, ops.ErrNotFound
+		return d, nil, ops.ErrNotFound
 	}
 	if err != nil {
-		return d, err
+		return d, nil, err
 	}
-	if requireVisible && !s.visible(env, d) {
-		return d, ops.ErrNotFound
+	steps, err := stepsOf(ctx, env, d)
+	if err != nil {
+		return d, nil, err
 	}
-	return s.persistExpiry(ctx, env, d)
+	if requireVisible && !s.visible(env, d, steps) {
+		return d, nil, ops.ErrNotFound
+	}
+	d, err = s.persistExpiry(ctx, env, d)
+	return d, steps, err
 }
 
 func (s service) persistExpiry(ctx context.Context, env ops.Env, d dbgen.AiDraft) (dbgen.AiDraft, error) {
@@ -346,12 +369,16 @@ func (s service) list(ctx context.Context, env ops.Env, _ *struct{}) (*List, err
 	if err != nil {
 		return nil, err
 	}
+	steps, err := loadSteps(ctx, env, rows)
+	if err != nil {
+		return nil, err
+	}
 	out := &List{Drafts: []Draft{}}
 	for _, d := range rows {
-		if !s.visible(env, d) {
+		if !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d)
+		item, err := s.view(env, d, steps[d.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -368,7 +395,11 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 	if err != nil {
 		return nil, err
 	}
-	if !s.visible(env, d) {
+	steps, err := stepsOf(ctx, env, d)
+	if err != nil {
+		return nil, err
+	}
+	if !s.visible(env, d, steps) {
 		return nil, ops.ErrNotFound
 	}
 	rows, err := env.Q.DraftEvents(ctx, dbgen.DraftEventsParams{StoreID: env.Caller.StoreID, DraftID: d.ID})
@@ -379,17 +410,19 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 	if err != nil {
 		return nil, err
 	}
-	item, err := s.view(env, d)
+	item, err := s.view(env, d, steps)
 	if err != nil {
 		return nil, err
 	}
 	out := &Detail{Draft: *item, Events: []Event{}, AuditLogIDs: append([]uuid.UUID{}, ids...)}
-	out.Preview, err = PreviewDraft(ctx, s.registry, env, d.Operation, d.Params)
-	if err != nil {
-		if ops.StatusOf(err) >= 500 {
-			return nil, err
+	if d.Operation != ops.ComposeDraft {
+		out.Preview, err = PreviewDraft(ctx, s.registry, env, d.Operation, d.Params)
+		if err != nil {
+			if ops.StatusOf(err) >= 500 {
+				return nil, err
+			}
+			out.PreviewError = err.Error()
 		}
-		out.PreviewError = err.Error()
 	}
 	for _, e := range rows {
 		e.BeforeParams, err = redact(env, e.BeforeParams)
@@ -407,20 +440,32 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 
 // editable 在锁内按修改的可见性和状态规则加载草稿；错误与 update_draft_params 相同。
 func (s service) editable(ctx context.Context, env ops.Env, id uuid.UUID) error {
-	d, err := s.lock(ctx, env, id, true)
+	d, _, err := s.lock(ctx, env, id, true)
 	if err != nil {
 		return err
 	}
-	return pending(d)
+	if err := pending(d); err != nil {
+		return err
+	}
+	if d.Operation == ops.ComposeDraft {
+		return ops.Rule(composeNotEditable)
+	}
+	return nil
 }
 
+// composeNotEditable 是草稿组被要求修改时的提示：步骤带着引用，不能只改某一步。
+const composeNotEditable = "组合草稿不能改，请拒绝后重新起草"
+
 func (s service) update(ctx context.Context, env ops.Env, in *UpdateInput) (*Draft, error) {
-	d, err := s.lock(ctx, env, in.ID, true)
+	d, _, err := s.lock(ctx, env, in.ID, true)
 	if err != nil {
 		return nil, err
 	}
 	if err := pending(d); err != nil {
 		return nil, err
+	}
+	if d.Operation == ops.ComposeDraft {
+		return nil, ops.Rule(composeNotEditable)
 	}
 	summary, err := checkUpdatedSummary(in.Summary)
 	if err != nil {
@@ -454,7 +499,7 @@ func (s service) update(ctx context.Context, env ops.Env, in *UpdateInput) (*Dra
 	if err := event(ctx, env, d, "modified", before, &beforeSummary); err != nil {
 		return nil, err
 	}
-	return s.view(env, d)
+	return s.view(env, d, nil)
 }
 
 // restoreMaskedPhones 把新参数里原样回传的打码手机号换回已存储的完整号码，
@@ -505,8 +550,18 @@ func restoreMaskedPhones(stored json.RawMessage, current any) (bool, error) {
 // 金额类白名单统一在这里声明。
 var monetary = map[string]bool{"adjust_card": true, "void_order": true, "refund_card": true, "reprice_order_item": true}
 
+// groupMonetary 报告草稿组里有没有金额类的步：任一步是，整组按金额草稿处理。
+func groupMonetary(steps []dbgen.AiDraftStep) bool {
+	for _, step := range steps {
+		if monetary[step.Operation] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*Draft, error) {
-	d, err := s.lock(ctx, env, in.ID, true)
+	d, steps, err := s.lock(ctx, env, in.ID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -516,9 +571,13 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if d.Version != in.Version {
 		return nil, ops.Rule("草稿已被修改，请重新查看后确认")
 	}
-	execute, err := s.registry.PrepareDraft(env.Caller, d.Operation, d.Params)
-	if err != nil {
-		return nil, err
+	compose := d.Operation == ops.ComposeDraft
+	var execute func(context.Context, ops.Env) (any, error)
+	if !compose {
+		execute, err = s.registry.PrepareDraft(env.Caller, d.Operation, d.Params)
+		if err != nil {
+			return nil, err
+		}
 	}
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
@@ -531,9 +590,27 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if monetary[d.Operation] && rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID {
 		return nil, ops.Rule("金额草稿必须由另一人确认")
 	}
+	if rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID && groupMonetary(steps) {
+		return nil, ops.Rule("金额草稿必须由另一人确认")
+	}
 	env.DraftID = &d.ID
-	if _, err := execute(ctx, env); err != nil {
-		return nil, err
+	if compose {
+		// 逐步执行：每步确认人身份复检权限，引用换成本次前步的结果；任一步失败整个确认事务回滚。
+		if err := s.confirmSteps(ctx, env, d, steps); err != nil {
+			return nil, err
+		}
+	} else {
+		result, err := execute(ctx, env)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
+		if err := env.Q.SetDraftResult(ctx, dbgen.SetDraftResultParams{StoreID: env.Caller.StoreID, ID: d.ID, Result: raw}); err != nil {
+			return nil, err
+		}
 	}
 	events, err := env.Q.DraftEvents(ctx, dbgen.DraftEventsParams{StoreID: env.Caller.StoreID, DraftID: d.ID})
 	if err != nil {
@@ -558,11 +635,17 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if err := s.registry.DraftResolved(ctx, env, d.ID, "confirmed", ""); err != nil {
 		return nil, err
 	}
-	return s.view(env, d)
+	if compose {
+		steps, err = stepsOf(ctx, env, d)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.view(env, d, steps)
 }
 
 func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Draft, error) {
-	d, err := s.lock(ctx, env, in.ID, true)
+	d, steps, err := s.lock(ctx, env, in.ID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -583,5 +666,5 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 	if err := s.registry.DraftResolved(ctx, env, d.ID, "rejected", in.Reason); err != nil {
 		return nil, err
 	}
-	return s.view(env, d)
+	return s.view(env, d, steps)
 }

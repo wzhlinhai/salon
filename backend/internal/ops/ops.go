@@ -176,6 +176,9 @@ type RuleError struct {
 
 func (e *RuleError) Error() string { return e.Message }
 
+// Commits 报告这个错误是否要求保留事务里已写入的内容（CommitRule 产生的）。
+func (e *RuleError) Commits() bool { return e.commit }
+
 // Rule 返回一个 RuleError。
 func Rule(msg string) error { return &RuleError{Message: msg} }
 

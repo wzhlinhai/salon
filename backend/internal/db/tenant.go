@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,10 +34,33 @@ func InTenantSnapshot(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUI
 }
 
 func inTenant(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, options pgx.TxOptions, fn func(q *dbgen.Queries) error) error {
+	return inTenantOn(ctx, pool, tenantID, options, fn)
+}
+
+// ErrPoolBusy 表示等了 wait 还借不到连接。
+var ErrPoolBusy = errors.New("db: connection pool busy")
+
+// InTenantWithin 同 InTenant，但借连接最多等 wait：已经占着一条连接的调用者再借第二条时用它，
+// 连接池被并发的同类调用占满时就不会互相等到整个请求超时。借不到返回 ErrPoolBusy。
+func InTenantWithin(ctx context.Context, pool *pgxpool.Pool, wait time.Duration, tenantID uuid.UUID, fn func(q *dbgen.Queries) error) error {
+	acquire, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	conn, err := pool.Acquire(acquire)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return ErrPoolBusy
+		}
+		return err
+	}
+	defer conn.Release()
+	return inTenantOn(ctx, conn, tenantID, pgx.TxOptions{}, fn)
+}
+
+func inTenantOn(ctx context.Context, db txBeginner, tenantID uuid.UUID, options pgx.TxOptions, fn func(q *dbgen.Queries) error) error {
 	if tenantID == uuid.Nil {
 		return ErrNoTenant
 	}
-	return pgx.BeginTxFunc(ctx, pool, options, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, db, options, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL ROLE salon_app"); err != nil {
 			return fmt.Errorf("set role: %w", err)
 		}
@@ -45,4 +69,9 @@ func inTenant(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, optio
 		}
 		return fn(dbgen.New(tx))
 	})
+}
+
+// txBeginner 是连接池和单条连接共有的开事务方法。
+type txBeginner interface {
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 }

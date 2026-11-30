@@ -414,6 +414,10 @@ func (rc *runContext) tools() []ops.Tool {
 			tools = append(tools, tool)
 		}
 	}
+	// 员工运行也能起草一组多步写操作（门店运行和汇总运行不能）。
+	if tool, ok := rc.runner.Registry.ComposeTool(rc.caller); ok {
+		tools = append(tools, tool)
+	}
 	return tools
 }
 

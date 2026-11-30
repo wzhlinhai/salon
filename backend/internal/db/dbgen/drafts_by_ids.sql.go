@@ -12,7 +12,7 @@ import (
 )
 
 const draftsByIDs = `-- name: DraftsByIDs :many
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id FROM ai_drafts WHERE store_id = $1 AND id = ANY($2::uuid[]) ORDER BY created_at, id
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id = $1 AND id = ANY($2::uuid[]) ORDER BY created_at, id
 `
 
 type DraftsByIDsParams struct {
@@ -48,6 +48,7 @@ func (q *Queries) DraftsByIDs(ctx context.Context, arg DraftsByIDsParams) ([]AiD
 			&i.RejectReason,
 			&i.Version,
 			&i.ReminderID,
+			&i.Result,
 		); err != nil {
 			return nil, err
 		}

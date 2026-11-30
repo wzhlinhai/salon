@@ -46,3 +46,19 @@ WHERE store_id = sqlc.arg(store_id) AND initiator = sqlc.arg(initiator)
 SELECT * FROM ai_drafts
 WHERE store_id = sqlc.arg(store_id) AND reminder_id = ANY(sqlc.arg(reminder_ids)::uuid[]) AND status = 'pending'
 ORDER BY created_at, id;
+
+-- name: CreateDraftStep :exec
+INSERT INTO ai_draft_steps (tenant_id,store_id,draft_id,seq,operation,params,preview)
+VALUES ($1,$2,$3,$4,$5,$6,$7);
+
+-- name: ListDraftSteps :many
+SELECT * FROM ai_draft_steps
+WHERE store_id = sqlc.arg(store_id) AND draft_id = ANY(sqlc.arg(draft_ids)::uuid[])
+ORDER BY draft_id, seq;
+
+-- name: SetDraftStepResult :exec
+UPDATE ai_draft_steps SET result = sqlc.arg(result)
+WHERE store_id = sqlc.arg(store_id) AND draft_id = sqlc.arg(draft_id) AND seq = sqlc.arg(seq);
+
+-- name: SetDraftResult :exec
+UPDATE ai_drafts SET result = sqlc.arg(result) WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);

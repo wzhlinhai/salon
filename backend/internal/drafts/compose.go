@@ -1,0 +1,487 @@
+package drafts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+)
+
+// 一组草稿的步数范围；只有 1 步就用单张草稿。
+const (
+	minComposeSteps = 2
+	maxComposeSteps = 5
+)
+
+// DraftStep 是草稿组里的一步：操作、参数（含对前面步骤结果的引用）、起草时试跑出的预览，确认后再有执行结果。
+type DraftStep struct {
+	Seq       int32           `json:"seq" doc:"从 1 起的步号"`
+	Operation string          `json:"operation"`
+	Title     string          `json:"title" doc:"这个操作的中文名（注册时的说明），查不到时为空"`
+	Params    json.RawMessage `json:"params" doc:"这一步的参数；值为 \"$N.字段\" 的是对第 N 步执行结果的引用，执行时才换成真实的值"`
+	Preview   json.RawMessage `json:"preview" doc:"起草时在事务里真跑这一步、再整组回滚得到的执行结果"`
+	Result    json.RawMessage `json:"result" nullable:"true" doc:"确认后这一步的执行结果；未确认时为空"`
+}
+
+// ComposeStepInput 是模型或人给出的一步。
+type ComposeStepInput struct {
+	Operation string         `json:"operation" minLength:"1" doc:"可起草的写操作名"`
+	Params    map[string]any `json:"params" doc:"该操作自己的参数；整个值写成 \"$N.字段\" 表示取第 N 步执行结果里的字段"`
+}
+
+// ComposeInput 是一组草稿的原始起草内容。
+type ComposeInput struct {
+	Steps     []ComposeStepInput `json:"steps" doc:"按执行顺序列出 2 到 5 步写操作；整组一次确认、同一个事务执行，任一步失败整组回滚"`
+	Summary   string             `json:"summary,omitempty" maxLength:"200" doc:"面向人的草稿摘要；不填就按各步操作名生成"`
+	Utterance string             `json:"utterance,omitempty" doc:"员工原始口述；没有可以不填"`
+}
+
+// StepError 说明草稿组里哪一步出了错：「第 N 步（操作名）原因」；状态码和错误类型保持原错误的。
+type StepError struct {
+	Seq       int
+	Operation string
+	// Verb 接在操作名之后：起草试跑为空，确认执行为「没办成」。
+	Verb string
+	Err  error
+}
+
+func (e *StepError) Error() string {
+	return fmt.Sprintf("第 %d 步（%s）%s：%s", e.Seq, e.Operation, e.Verb, e.Err.Error())
+}
+
+// Unwrap 让状态码按原错误算；原错误若是「保留事务写入」的业务规则，换成不保留的：失败的组一步都不能留下。
+func (e *StepError) Unwrap() error {
+	var rule *ops.RuleError
+	if errors.As(e.Err, &rule) {
+		return ops.Rule(rule.Message)
+	}
+	return e.Err
+}
+
+// stepInput 是一步的操作和未替换引用的参数。
+type stepInput struct {
+	Operation string
+	Params    json.RawMessage
+}
+
+func inputsOf(rows []dbgen.AiDraftStep) []stepInput {
+	out := make([]stepInput, len(rows))
+	for i, row := range rows {
+		out[i] = stepInput{Operation: row.Operation, Params: row.Params}
+	}
+	return out
+}
+
+// refPattern 匹配整个值就是引用的字符串：$N.路径。
+var refPattern = regexp.MustCompile(`^\$(\d+)\.(.+)$`)
+
+// substitute 把 v 里每个整值是引用的字符串换成 resolve 的结果；夹在别的文字里的不动。
+func substitute(v any, resolve func(ref string, n int, path string) (any, error)) (any, error) {
+	switch t := v.(type) {
+	case string:
+		m := refPattern.FindStringSubmatch(t)
+		if m == nil {
+			return t, nil
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 的步号不对", t)}}
+		}
+		return resolve(t, n, m[2])
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			r, err := substitute(item, resolve)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = r
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for key, item := range t {
+			r, err := substitute(item, resolve)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = r
+		}
+		return out, nil
+	}
+	return v, nil
+}
+
+func decodeJSON(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// checkRefs 检查第 seq 步（从 1 起）参数里的引用都指向前面的步：步号至少 1 且小于 seq。
+func checkRefs(seq int, params json.RawMessage) error {
+	v, err := decodeJSON(params)
+	if err != nil {
+		return &ops.ToolError{Messages: []string{"params must be an object"}}
+	}
+	_, err = substitute(v, func(ref string, n int, _ string) (any, error) {
+		if n < 1 || n >= seq {
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 不对：第 %d 步只能引用前面的步（第 1 到 %d 步）", ref, seq, seq-1)}}
+		}
+		return nil, nil
+	})
+	return err
+}
+
+// lookup 按点分隔的路径取 result 里的值：对象按字段名，数组按从 0 起的序号。取不到或为 null 都算取不到。
+func lookup(result any, path string) (any, bool) {
+	cur := result
+	for _, part := range strings.Split(path, ".") {
+		switch t := cur.(type) {
+		case map[string]any:
+			next, ok := t[part]
+			if !ok {
+				return nil, false
+			}
+			cur = next
+		case []any:
+			i, err := strconv.Atoi(part)
+			if err != nil || i < 0 || i >= len(t) {
+				return nil, false
+			}
+			cur = t[i]
+		default:
+			return nil, false
+		}
+	}
+	return cur, cur != nil
+}
+
+// resolveParams 在执行第 seq 步（从 1 起）前，把参数里的引用换成前面各步执行结果里的值；换完的参数才做 schema 校验。
+func resolveParams(seq int, params json.RawMessage, results []any) (json.RawMessage, error) {
+	v, err := decodeJSON(params)
+	if err != nil {
+		return nil, &ops.ToolError{Messages: []string{"params must be an object"}}
+	}
+	out, err := substitute(v, func(ref string, n int, path string) (any, error) {
+		if n < 1 || n > len(results) || n >= seq {
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 不对：第 %d 步只能引用前面的步", ref, seq)}}
+		}
+		value, ok := lookup(results[n-1], path)
+		if !ok {
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 在第 %d 步的结果里取不到值", ref, n)}}
+		}
+		return value, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(out)
+}
+
+// runSteps 在 env 的事务里以 env.Caller 的身份按顺序执行每一步：先把参数里的引用换成前面各步的真实结果，
+// 再走 PrepareDraft 同一套复检（权限、附加权限、参数 schema）和原 Handle。返回每一步的执行结果；
+// 任一步失败返回 StepError，由调用者的事务回滚整组。起草试跑（verb 为空）和确认执行（verb 为「没办成」）共用它。
+func (s service) runSteps(ctx context.Context, env ops.Env, steps []stepInput, verb string) ([]json.RawMessage, error) {
+	raws := make([]json.RawMessage, 0, len(steps))
+	decoded := make([]any, 0, len(steps))
+	for i, step := range steps {
+		seq := i + 1
+		fail := func(err error) error { return &StepError{Seq: seq, Operation: step.Operation, Verb: verb, Err: err} }
+		params, err := resolveParams(seq, step.Params, decoded)
+		if err != nil {
+			return nil, fail(err)
+		}
+		execute, err := s.registry.PrepareDraft(env.Caller, step.Operation, params)
+		if err != nil {
+			return nil, fail(err)
+		}
+		out, err := execute(ctx, env)
+		if err != nil {
+			return nil, fail(err)
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		value, err := decodeJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		raws = append(raws, raw)
+		decoded = append(decoded, value)
+	}
+	return raws, nil
+}
+
+// checkCompose 在起草前检查一组草稿的输入：步数、每步是可起草的操作且调用者有它的全部权限、引用只指向前面的步、摘要。
+// 参数的 schema 在引用换成真实结果之后才能校验，放在试跑里。
+func (s service) checkCompose(c ops.Caller, in *ComposeInput) ([]stepInput, string, error) {
+	if len(in.Steps) < minComposeSteps || len(in.Steps) > maxComposeSteps {
+		return nil, "", &ops.ToolError{Messages: []string{fmt.Sprintf("草稿组最少 %d 步、最多 %d 步；只有 1 步就直接起草那一个操作", minComposeSteps, maxComposeSteps)}}
+	}
+	steps := make([]stepInput, len(in.Steps))
+	for i, step := range in.Steps {
+		seq := i + 1
+		if err := s.registry.CheckDraftOperation(c, step.Operation); err != nil {
+			if errors.Is(err, ops.ErrUnknownOperation) {
+				return nil, "", &ops.ToolError{Messages: []string{fmt.Sprintf("第 %d 步（%s）不是可起草的写操作，不能放进草稿组", seq, step.Operation)}}
+			}
+			return nil, "", &StepError{Seq: seq, Operation: step.Operation, Err: err}
+		}
+		params := step.Params
+		if params == nil {
+			params = map[string]any{}
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := checkRefs(seq, raw); err != nil {
+			return nil, "", &StepError{Seq: seq, Operation: step.Operation, Err: err}
+		}
+		steps[i] = stepInput{Operation: step.Operation, Params: raw}
+	}
+	if strings.TrimSpace(in.Summary) == "" {
+		names := make([]string, len(steps))
+		for i, step := range steps {
+			names[i] = step.Operation
+		}
+		return steps, "草稿组：" + strings.Join(names, " → "), nil
+	}
+	summary, err := checkUpdatedSummary(in.Summary)
+	if err != nil {
+		return nil, "", err
+	}
+	return steps, summary, nil
+}
+
+// compose 起草一组草稿：先在单独的事务里按顺序真跑每一步（试跑），事务一律回滚，每一步的执行结果存为该步的预览；
+// 任一步失败就报「第 N 步（操作名）：原错误」、不建草稿。试跑成功才在本次事务里落库。
+func (s service) compose(ctx context.Context, env ops.Env, in *ComposeInput) (*Draft, error) {
+	steps, summary, err := s.checkCompose(env.Caller, in)
+	if err != nil {
+		return nil, err
+	}
+	var previews []json.RawMessage
+	err = s.registry.RunRolledBack(ctx, env.Caller, env.Now, func(ctx context.Context, trial ops.Env) error {
+		var err error
+		previews, err = s.runSteps(ctx, trial, steps, "")
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.createRow(ctx, env, ops.ComposeDraft, json.RawMessage(`{}`), in.Utterance, summary)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]dbgen.AiDraftStep, len(steps))
+	for i, step := range steps {
+		arg := dbgen.CreateDraftStepParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, DraftID: d.ID, Seq: int32(i + 1), Operation: step.Operation, Params: step.Params, Preview: previews[i]}
+		if err := env.Q.CreateDraftStep(ctx, arg); err != nil {
+			return nil, err
+		}
+		rows[i] = dbgen.AiDraftStep{TenantID: arg.TenantID, StoreID: arg.StoreID, DraftID: arg.DraftID, Seq: arg.Seq, Operation: arg.Operation, Params: arg.Params, Preview: arg.Preview}
+	}
+	return s.view(env, d, rows)
+}
+
+// groupVisible 报告非发起人能否看到一组草稿：每一步的操作都要满足草稿可见条件；没有步骤的组谁也看不到。
+func (s service) groupVisible(c ops.Caller, steps []dbgen.AiDraftStep) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	for _, step := range steps {
+		if ok, err := s.registry.DraftVisible(c, step.Operation); err != nil || !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// groupCanConfirm 报告调用者对每一步的操作都有权限。存的参数带着引用，做不了 schema 校验，所以这里只查权限；参数在确认时换完引用再校验。
+func (s service) groupCanConfirm(c ops.Caller, steps []dbgen.AiDraftStep) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	for _, step := range steps {
+		if s.registry.CheckDraftOperation(c, step.Operation) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// loadSteps 一次查询取这批草稿里组合草稿的全部步骤，按草稿分组；没有组合草稿时不查。
+func loadSteps(ctx context.Context, env ops.Env, rows []dbgen.AiDraft) (map[uuid.UUID][]dbgen.AiDraftStep, error) {
+	var ids []uuid.UUID
+	for _, d := range rows {
+		if d.Operation == ops.ComposeDraft {
+			ids = append(ids, d.ID)
+		}
+	}
+	out := map[uuid.UUID][]dbgen.AiDraftStep{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	steps, err := env.Q.ListDraftSteps(ctx, dbgen.ListDraftStepsParams{StoreID: env.Caller.StoreID, DraftIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, step := range steps {
+		out[step.DraftID] = append(out[step.DraftID], step)
+	}
+	return out, nil
+}
+
+// stepsOf 取一张草稿的步骤；单张草稿没有。
+func stepsOf(ctx context.Context, env ops.Env, d dbgen.AiDraft) ([]dbgen.AiDraftStep, error) {
+	if d.Operation != ops.ComposeDraft {
+		return nil, nil
+	}
+	m, err := loadSteps(ctx, env, []dbgen.AiDraft{d})
+	return m[d.ID], err
+}
+
+// stepViews 是步骤给调用者看的样子：参数、预览、结果都按权限打码。
+func (s service) stepViews(env ops.Env, steps []dbgen.AiDraftStep) ([]DraftStep, error) {
+	if len(steps) == 0 {
+		return nil, nil
+	}
+	out := make([]DraftStep, len(steps))
+	for i, step := range steps {
+		v := DraftStep{Seq: step.Seq, Operation: step.Operation, Title: s.registry.OperationSummary(step.Operation)}
+		var err error
+		if v.Params, err = redact(env, step.Params); err != nil {
+			return nil, err
+		}
+		if v.Preview, err = redact(env, step.Preview); err != nil {
+			return nil, err
+		}
+		if v.Result, err = redact(env, step.Result); err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// confirmSteps 在确认事务里按顺序执行每一步，并把每步的执行结果写回该步。
+func (s service) confirmSteps(ctx context.Context, env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) error {
+	results, err := s.runSteps(ctx, env, inputsOf(steps), "没办成")
+	if err != nil {
+		return err
+	}
+	for i, step := range steps {
+		if err := env.Q.SetDraftStepResult(ctx, dbgen.SetDraftStepResultParams{StoreID: env.Caller.StoreID, DraftID: d.ID, Seq: step.Seq, Result: results[i]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// createRow 写草稿主行和「created」事件；单张和组合共用。
+func (s service) createRow(ctx context.Context, env ops.Env, operation string, params json.RawMessage, utterance, summary string) (dbgen.AiDraft, error) {
+	if err := env.Q.ExpireStoreDrafts(ctx, dbgen.ExpireStoreDraftsParams{StoreID: env.Caller.StoreID, Now: stamp(env.Now), ActorID: env.Caller.StaffID}); err != nil {
+		return dbgen.AiDraft{}, err
+	}
+	day, deadline, err := businessDay(ctx, env)
+	if err != nil {
+		return dbgen.AiDraft{}, err
+	}
+	d, err := env.Q.CreateDraft(ctx, dbgen.CreateDraftParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Initiator: env.Caller.StaffID, Operation: operation, Utterance: utterance, Params: params, Summary: summary, BusinessDate: pgtype.Date{Time: day, Valid: true}, ExpiresAt: stamp(deadline), CreatedAt: stamp(env.Now)})
+	if err != nil {
+		return d, err
+	}
+	return d, event(ctx, env, d, "created", nil, nil)
+}
+
+// ResultFacts 是一步执行结果里给对话回传的事实：结果编号和状态。
+type ResultFacts struct {
+	IDs      []string
+	Statuses []string
+}
+
+// FactsOf 从执行结果 JSON 里取编号和状态：顶层的 id、status，列表结果 items 里每项的，以及顶层每个子对象（如 customer）里的。
+func FactsOf(raw []byte) ResultFacts {
+	var facts ResultFacts
+	var top map[string]any
+	if json.Unmarshal(raw, &top) != nil {
+		return facts
+	}
+	add := func(m map[string]any) {
+		if id, ok := m["id"].(string); ok && id != "" && !containsString(facts.IDs, id) {
+			facts.IDs = append(facts.IDs, id)
+		}
+		if st, ok := m["status"].(string); ok && st != "" && !containsString(facts.Statuses, st) {
+			facts.Statuses = append(facts.Statuses, st)
+		}
+	}
+	add(top)
+	if items, ok := top["items"].([]any); ok {
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				add(m)
+			}
+		}
+	}
+	keys := make([]string, 0, len(top))
+	for key := range top {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if m, ok := top[key].(map[string]any); ok {
+			add(m)
+		}
+	}
+	return facts
+}
+
+func containsString(list []string, s string) bool {
+	for _, item := range list {
+		if item == s {
+			return true
+		}
+	}
+	return false
+}
+
+// StepFacts 是草稿确认后某一步（单张草稿算第 1 步）的操作名和结果事实。
+type StepFacts struct {
+	Seq       int
+	Operation string
+	Facts     ResultFacts
+}
+
+// ResultSteps 读一张已确认草稿每一步的操作名和结果事实：组合草稿按步，单张草稿按本行的结果；没有存结果的步事实为空。
+func ResultSteps(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, d dbgen.AiDraft) ([]StepFacts, error) {
+	if d.Operation != ops.ComposeDraft {
+		return []StepFacts{{Seq: 1, Operation: d.Operation, Facts: FactsOf(d.Result)}}, nil
+	}
+	rows, err := q.ListDraftSteps(ctx, dbgen.ListDraftStepsParams{StoreID: storeID, DraftIds: []uuid.UUID{d.ID}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StepFacts, len(rows))
+	for i, row := range rows {
+		out[i] = StepFacts{Seq: int(row.Seq), Operation: row.Operation, Facts: FactsOf(row.Result)}
+	}
+	return out, nil
+}

@@ -91,7 +91,15 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		call: func(ctx context.Context, env Env, args []byte) (any, error) {
 			in := new(I)
 			if err := json.Unmarshal(args, in); err != nil {
-				return nil, err
+				// 参数的类型对不上（例如草稿组里引用换进来的值不是 uuid）：是调用方的错，不是服务器的。
+				// 原文是 Go 内部字样，只进日志，不给模型和用户看。
+				slog.Warn("operation arguments do not fit", "operation", op.Name, "err", err)
+				msg := "参数格式不对"
+				var typeErr *json.UnmarshalTypeError
+				if errors.As(err, &typeErr) && typeErr.Field != "" {
+					msg += "：字段 " + typeErr.Field + " 的类型不对"
+				}
+				return nil, &ToolError{Messages: []string{msg}}
 			}
 			return op.Handle(ctx, env, in)
 		},
@@ -135,7 +143,7 @@ func validate(name string, kind Kind, perm Permission, ai AIMode, draftView []Pe
 		return errors.New("AI mode is required")
 	case kind == Write && ai == AIDirect:
 		return errors.New("write operations cannot be executed by AI directly; use AIDraft or AINone (ADR-0004)")
-	case ai == AIManageDraft && (kind != Write || (name != "create_draft" && name != "update_draft_params" && name != "reject_draft")):
+	case ai == AIManageDraft && (kind != Write || (name != "create_draft" && name != "update_draft_params" && name != "reject_draft" && name != ComposeDraft)):
 		return errors.New("draft control mode is reserved for draft metadata operations")
 	case len(draftView) > 0 && ai != AIDraft:
 		return errors.New("draft view requirements are only allowed on AIDraft operations")

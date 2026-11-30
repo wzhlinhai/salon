@@ -530,6 +530,13 @@ func draftedConversation(t *testing.T, shop *optest.Shop, drafter uuid.UUID, tok
 	draft = shop.Call(t, token, "create_draft", map[string]any{
 		"operation": "create_customer", "params": map[string]any{"name": "王姐"}, "summary": "新建顾客王姐", "utterance": "建个顾客",
 	}, 200).Body
+	conversationID, draftID = conversationForDraft(t, shop, drafter, at, draft)
+	return conversationID, draftID, draft
+}
+
+// conversationForDraft 放进一个 owner 名下、里面有这张草稿的会话。
+func conversationForDraft(t *testing.T, shop *optest.Shop, drafter uuid.UUID, at time.Time, draft map[string]any) (conversationID, draftID uuid.UUID) {
+	t.Helper()
 	draftID = uuid.MustParse(draft["id"].(string))
 	caller := ops.Caller{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: drafter}
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
@@ -548,7 +555,16 @@ func draftedConversation(t *testing.T, shop *optest.Shop, drafter uuid.UUID, tok
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conversationID, draftID, draft
+	return conversationID, draftID
+}
+
+// withoutResults 去掉草稿确认说明末尾的「。执行结果：…」：结果编号每次不同，这些断言只看前面的固定部分。
+func withoutResults(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i], _, _ = strings.Cut(line, "。执行结果：")
+	}
+	return out
 }
 
 func resolvedEvents(t *testing.T, shop *optest.Shop, staffID uuid.UUID) []dbgen.AiInboxEvent {
@@ -660,11 +676,11 @@ func TestDraftResolvedRunStoresNoteAndAnswer(t *testing.T) {
 
 	conversation := getConversation(t, shop, drafterToken, conversationID.String())
 	want := []string{"user:建个顾客", "assistant:已起草，请确认", "event:草稿「新建顾客王姐」已确认", "assistant:顾客建好了，要给她开单吗？"}
-	if !sameStrings(messageSummary(conversation), want) || conversation["pending"] != false {
+	if !sameStrings(withoutResults(messageSummary(conversation)), want) || conversation["pending"] != false {
 		t.Fatalf("conversation = %v", conversation)
 	}
 	last := asked[len(asked)-1]
-	if last.Role != ai.RoleUser || last.Content != aiconversations.EventPrefix+"草稿「新建顾客王姐」已确认" {
+	if last.Role != ai.RoleUser || !strings.HasPrefix(last.Content, aiconversations.EventPrefix+"草稿「新建顾客王姐」已确认。执行结果：create_customer 结果编号 ") {
 		t.Fatalf("last history message = %+v", last)
 	}
 	if !strings.Contains(asked[0].Content, aiconversations.EventPrefix) {
@@ -689,6 +705,60 @@ func TestDraftResolvedEmptyAnswerStoresOnlyNote(t *testing.T) {
 	}
 }
 
+func TestComposeDraftResolvedNoteCarriesEveryStepResult(t *testing.T) {
+	var asked []ai.Message
+	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		asked = messages
+		return finalTurn("两位顾客都建好了"), nil
+	})
+	shop, now, _, _ := chatShop(t, model)
+	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
+	draft := shop.Call(t, drafterToken, "compose_draft", map[string]any{
+		"steps": []any{
+			map[string]any{"operation": "create_customer", "params": map[string]any{"name": "王姐"}},
+			map[string]any{"operation": "create_customer", "params": map[string]any{"name": "李姐"}},
+		},
+		"summary": "建两位顾客", "utterance": "建两位顾客",
+	}, 200).Body
+	conversationID, _ := conversationForDraft(t, shop, drafter, now, draft)
+	confirmed := shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 200).Body
+	var ids []string
+	for _, step := range confirmed["steps"].([]any) {
+		ids = append(ids, step.(map[string]any)["result"].(map[string]any)["customer"].(map[string]any)["id"].(string))
+	}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	want := aiconversations.EventPrefix + "草稿「建两位顾客」已确认。执行结果：第 1 步 create_customer 结果编号 " + ids[0] + "；第 2 步 create_customer 结果编号 " + ids[1]
+	if got := asked[len(asked)-1].Content; got != want {
+		t.Fatalf("note = %q, want %q", got, want)
+	}
+	if conversation := getConversation(t, shop, drafterToken, conversationID.String()); conversation["pending"] != false {
+		t.Fatalf("conversation = %v", conversation)
+	}
+}
+
+func TestSingleDraftResolvedNoteCarriesResultID(t *testing.T) {
+	var asked []ai.Message
+	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		asked = messages
+		return finalTurn("好"), nil
+	})
+	shop, now, _, _ := chatShop(t, model)
+	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
+	_, draftID, draft := draftedConversation(t, shop, drafter, drafterToken, now)
+	shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 200)
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	var customerID string
+	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	if err := tx.QueryRow(context.Background(), `SELECT id::text FROM customers WHERE name='王姐'`).Scan(&customerID); err != nil {
+		t.Fatal(err)
+	}
+	dbtest.Rollback(t, tx)
+	want := aiconversations.EventPrefix + "草稿「新建顾客王姐」已确认。执行结果：create_customer 结果编号 " + customerID
+	if got := asked[len(asked)-1].Content; got != want {
+		t.Fatalf("note for %s = %q, want %q", draftID, got, want)
+	}
+}
+
 func TestDraftResolvedAndChatMessageShareOneRun(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("合并后的回答")}}
 	shop, now, _, _ := chatShop(t, model)
@@ -702,7 +772,7 @@ func TestDraftResolvedAndChatMessageShareOneRun(t *testing.T) {
 	}
 	conversation := getConversation(t, shop, drafterToken, conversationID.String())
 	want := []string{"user:建个顾客", "assistant:已起草，请确认", "user:顺便查下余额", "event:草稿「新建顾客王姐」已确认", "assistant:合并后的回答"}
-	if !sameStrings(messageSummary(conversation), want) || conversation["pending"] != false {
+	if !sameStrings(withoutResults(messageSummary(conversation)), want) || conversation["pending"] != false {
 		t.Fatalf("conversation = %v", conversation)
 	}
 }
@@ -823,7 +893,7 @@ func TestDraftOnlyRunLeavesLaterMessagesToTheirOwnRun(t *testing.T) {
 	runner := newRunner(shop, model)
 	runOnce(t, shop, now, runner.Run)
 	want := []string{"user:建个顾客", "assistant:已起草，请确认", "user:" + aiconversations.EventPrefix + "草稿「新建顾客王姐」已确认"}
-	if !sameStrings(asked, want) {
+	if !sameStrings(withoutResults(asked), want) {
 		t.Fatalf("history of the draft-only run = %v", asked)
 	}
 	runOnce(t, shop, now.Add(time.Minute), runner.Run)
@@ -852,7 +922,7 @@ func TestRewoundMessageKeepsTheDraftNote(t *testing.T) {
 	// 撤回只丢回答，草稿已确认的说明照样存下。
 	conversation := getConversation(t, shop, drafterToken, conversationID)
 	want := []string{"user:建个顾客", "assistant:已起草，请确认", "event:草稿「新建顾客王姐」已确认"}
-	if !sameStrings(messageSummary(conversation), want) || conversation["pending"] != false {
+	if !sameStrings(withoutResults(messageSummary(conversation)), want) || conversation["pending"] != false {
 		t.Fatalf("conversation = %v", conversation)
 	}
 }

@@ -115,6 +115,7 @@ type AiDraft struct {
 	RejectReason   *string
 	Version        int32
 	ReminderID     *uuid.UUID
+	Result         []byte
 }
 
 type AiDraftEvent struct {
@@ -129,6 +130,17 @@ type AiDraftEvent struct {
 	ActorID       uuid.UUID
 	At            pgtype.Timestamptz
 	BeforeSummary *string
+}
+
+type AiDraftStep struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	DraftID   uuid.UUID
+	Seq       int32
+	Operation string
+	Params    []byte
+	Preview   []byte
+	Result    []byte
 }
 
 type AiInbox struct {

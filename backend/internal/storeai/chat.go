@@ -20,6 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -490,8 +491,10 @@ func resolvedNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, even
 }
 
 // draftNote 是放进对话历史的一句草稿处理结果说明；草稿读不到时只说「草稿」。
+// 确认了的草稿带上每一步的操作名、结果编号和状态（组合草稿按步编号，单张草稿只有一步），模型靠它接着做下一步。
 func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID *uuid.UUID, outcome, reason string) (string, error) {
 	summary := "草稿"
+	results := ""
 	if draftID != nil {
 		draft, err := q.GetDraft(ctx, dbgen.GetDraftParams{StoreID: storeID, ID: *draftID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -500,12 +503,43 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 		if err == nil && strings.TrimSpace(draft.Summary) != "" {
 			summary = "草稿「" + truncateRunes(strings.TrimSpace(draft.Summary), maxNoteSummaryRunes) + "」"
 		}
+		if err == nil && outcome == "confirmed" {
+			if results, err = resultFacts(ctx, q, storeID, draft); err != nil {
+				return "", err
+			}
+		}
 	}
 	if outcome == "confirmed" {
-		return summary + "已确认", nil
+		return summary + "已确认" + results, nil
 	}
 	if reason = strings.TrimSpace(reason); reason != "" {
 		return summary + "被拒绝，原因：" + reason, nil
 	}
 	return summary + "被拒绝", nil
+}
+
+// resultFacts 是确认后各步的执行结果说明：「。执行结果：第 1 步 open_order 结果编号 … 状态 …；…」；单张草稿不写步号。
+func resultFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draft dbgen.AiDraft) (string, error) {
+	steps, err := drafts.ResultSteps(ctx, q, storeID, draft)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, 0, len(steps))
+	for _, step := range steps {
+		part := step.Operation
+		if draft.Operation == ops.ComposeDraft {
+			part = fmt.Sprintf("第 %d 步 %s", step.Seq, step.Operation)
+		}
+		if len(step.Facts.IDs) > 0 {
+			part += " 结果编号 " + strings.Join(step.Facts.IDs, "、")
+		}
+		if len(step.Facts.Statuses) > 0 {
+			part += " 状态 " + strings.Join(step.Facts.Statuses, "、")
+		}
+		parts = append(parts, part)
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	return "。执行结果：" + strings.Join(parts, "；"), nil
 }

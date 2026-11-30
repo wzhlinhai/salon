@@ -556,7 +556,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `Registry.SetDraftPreview(operation, fn)` 为可起草操作接入只读预览；预览不写表，`get_draft` 在原有的可重复读只读事务里执行它。`open_order`、`add_order_item`、`open_groupbuy_order` 有预览：逐行返回项目名、岗位上员工名，以及按第一个岗位员工计算的一个适用价格（标准价或级别价及来源，第一个岗位为空时取标准价），与 `open_order`/`add_order_item` 的计价一致；顾客的可用卡按类型返回余额和本项目剩余次数，储值类卡的会员价按行（含行号和项目）返回，并按该行第一个岗位员工的级别价与会员价规则计算。没有 `customer.view` 或顾客不在查看范围时，预览仍返回项目和员工，但不返回卡。补录预览与补录开单共用日期校验，未来的、超过补录天数的、已封账或工资月已锁定的日期返回同一条规则提示。预览查询全部按批读取，条数不随行数增长；`get_draft` 返回 `preview`，规则拒绝时返回 `preview_error` 文字，内部错误则整次读取失败。`list_drafts` 不生成预览，避免列表的 N× 成本。草稿参数、事件和预览里的手机号都按同一规则打码，没有 `customer.full_phone` 的调用者看不到完整号码。手机号字段按 Go 字段名包含 "phone" 识别，所以新增手机号输入必须这样命名，并使用 `phone` 或 `*_phone` 键。`summary` 和 `utterance` 是自由文本，不打码。
 
-草稿控制的 create/update/reject 声明为专用 `AIManageDraft`，仅这三个操作允许使用；它们只写草稿。`confirm_draft` 为 AINone，只允许人通过 HTTP 确认，AI 无法自行确认业务写入。
+草稿控制的 create/compose/update/reject 声明为专用 `AIManageDraft`，仅这四个操作允许使用（`compose_draft` 见「草稿组」）；它们只写草稿。`confirm_draft` 为 AINone，只允许人通过 HTTP 确认，AI 无法自行确认业务写入。
 
 ## AI 对话
 
@@ -570,7 +570,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 对话循环照 pi 的 agent 循环：不限模型调用次数和每次响应的 `tool_calls` 数，结束只有两种——模型不再调工具、中止信号（下面的 120 秒总期限）；每个工具结果放入模型上下文前按 rune 截断到 16000 字并附「（结果过长，已截断）」，`sources` 不受截断影响。整个请求（提示构造、模型调用和工具执行）有 120 秒总期限，超时返回 502「AI 对话超时」。工具参数错误、权限拒绝或业务规则拒绝会作为 tool 消息返回给模型，让它自行修正；`ops.StatusOf` 为 5xx 的工具内部错误只返回固定文字「工具执行失败」，不把数据库等底层错误原文放进 `sources.error` 或 tool 消息，4xx 仍保留原文。
 
-对话提供 `Registry.ChatTools`：所有 Read + AIDirect 且调用者有权限的读操作、所有调用者有权限的 AIDraft 操作，以及 `update_draft_params`。AINone 操作（verify_coupon、redeem_coupon、revoke_coupon、confirm_draft 等）、`create_draft` 和 `reject_draft` 既不提供，`CallChatTool` 也按未知工具拒绝；起草工具只在调用者本人有目标操作权限时出现。`CallChatTool` 把 AIDraft 调用仍交给 `Registry.CallTool`，只创建待确认草稿，不执行业务写入；读操作仍走同一调用路径。`update_draft_params` 只能修改本次 Ask 创建的草稿，其他草稿返回工具错误「只能修改本次对话起草的草稿」。一次 Ask 最多起草或修改 5 张草稿（包括失败或参数错误的起草/修改调用，用来限制模型反复试错），第 6 次返回工具错误「一次对话最多起草 5 张草稿」，不返回 5xx。所有 Read + AIDirect 操作都是纯读，包括 `list_drafts`、`get_draft`、`get_redemption` 和 `get_rotation`。数据范围仍由各操作自己的 `env.Grant` 执行：例如发型师只能查询本人的业绩与提成，店长/老板可查全店；两人的租户和门店不会互相看到数据。模型未配置返回 503「AI 未启用」，模型不可达或响应不可用时返回 502，错误正文不含密钥或上游地址。
+对话提供 `Registry.ChatTools`：所有 Read + AIDirect 且调用者有权限的读操作、所有调用者有权限的 AIDraft 操作，以及 `update_draft_params` 和 `compose_draft`（草稿组）。AINone 操作（verify_coupon、redeem_coupon、revoke_coupon、confirm_draft 等）、`create_draft` 和 `reject_draft` 既不提供，`CallChatTool` 也按未知工具拒绝；起草工具只在调用者本人有目标操作权限时出现。`CallChatTool` 把 AIDraft 调用仍交给 `Registry.CallTool`，只创建待确认草稿，不执行业务写入；读操作仍走同一调用路径。`update_draft_params` 只能修改本次 Ask 创建的草稿，其他草稿返回工具错误「只能修改本次对话起草的草稿」。一次 Ask 最多起草或修改 5 张草稿（包括失败或参数错误的起草/修改调用，用来限制模型反复试错），第 6 次返回工具错误「一次对话最多起草 5 张草稿」，不返回 5xx。所有 Read + AIDirect 操作都是纯读，包括 `list_drafts`、`get_draft`、`get_redemption` 和 `get_rotation`。数据范围仍由各操作自己的 `env.Grant` 执行：例如发型师只能查询本人的业绩与提成，店长/老板可查全店；两人的租户和门店不会互相看到数据。模型未配置返回 503「AI 未启用」，模型不可达或响应不可用时返回 502，错误正文不含密钥或上游地址。
 
 系统提示要求模型：写操作只会生成草稿，必须由有权限的人确认后才生效，不得说「已办好/已开单」；开单前先用 search_customers、list_items、quote_item_price、list_customer_cards 查清顾客、项目和价格，查不到或有歧义时先问员工；团购开单只针对已核销且未关联单据的核销记录（list_redemptions 的 unlinked_only），AI 不能核销。一次对话最多 6 次模型调用、每次响应最多 8 个 `tool_calls`，超过都返回 502；工具结果仍按 16000 字截断，整个请求仍有 120 秒期限。
 
@@ -610,6 +610,22 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。
 
 `Draft.can_confirm`：草稿为 pending、未过期，且调用者现在通过确认时同一道权限检查（`Registry.CheckDraft`，不执行）。所有返回 Draft 的地方都带。「金额草稿须另一人确认」的设置不计入（要查设置）：起草人看到 true，确认时才拦。
+
+### 草稿组（`compose_draft`，#422，ADR-0013 第二档）
+
+一句话要连着改几笔数据、后一步要用前一步的结果时（例如开单再用储值卡结账），员工侧 AI 用 `compose_draft` 起**一张**草稿组，整组一次确认，不再起多张单独草稿等人逐张确认。规则：
+
+1. 谁能起：员工对话和员工收件箱运行（凡是带 `ChatTools` 或员工运行起草工具的地方）。门店 AI 的门店运行和汇总运行没有这个工具（它不在 `Registry.Tools` 里，员工运行在 `storeai/run.go` 里经 `Registry.ComposeTool` 单独加上）。操作层把它声明为 `AIManageDraft`，`CallChatTool` 放行，`DraftTool` 把它算作一次起草（一组算一次，计入每次最多 5 次的上限）。
+2. 输入 `{steps: [{operation, params}], summary?, utterance?}`（`summary` 不填就生成「草稿组：op1 → op2」，`utterance` 可不填），2 到 5 步（1 步就用原来的单张草稿）。步数检查在代码里，不用 schema 的 `minItems/maxItems`，错误是「草稿组最少 2 步、最多 5 步；只有 1 步就直接起草那一个操作」。
+3. 每一步的 `operation` 必须是 `AIDraft` 操作，且起草人有它的全部权限（主权限和附加权限，`Registry.CheckDraftOperation`）。AINone、AIDirect、AIManageDraft 和 `compose_draft` 自己都不能进组合（「第 N 步（x）不是可起草的写操作，不能放进草稿组」）。**外部副作用推理**：调用支付通道、团购核销这类回滚不了的操作，ADR-0013 规定不向 AI 开放，所以不是 `AIDraft`，「只有 AIDraft 能进组合」就够了；以后有 `AIDraft` 操作要接外部平台，必须先改 `CheckDraftOperation` 和这一节。
+4. 引用前一步结果：参数里某个值**整个**是字符串 `"$N.path"`（N 从 1 起且必须小于当前步，path 是第 N 步执行结果 JSON 里用点分隔的路径，对象按字段名、数组按从 0 起的序号，例如 `"$1.id"`、`"$1.customer.id"`、`"$1.items.0.id"`）时，执行那一步前换成第 N 步结果里的值（任意 JSON 类型）；夹在别的文字里的不换。引用指向自己、后面的步、不存在的步，起草时直接报错；路径取不到值（或为 null）在试跑时报错。参数的 schema 校验在换完之后做（`PrepareDraft` 同一套复检），换进来的值类型不对返回 422，不是 500。
+5. 起草时整组试跑：在单独的租户事务里（`Registry.RunRolledBack`，函数返回后一律返回哨兵错误让 `db.InTenant` 回滚，不可能提交）以起草人身份按顺序真跑每一步（权限、schema、原 Handle 全走），任一步失败报「第 N 步（操作名）：原错误」（状态码保持原错误的），不建草稿。试跑成功才在起草事务里落库：`ai_drafts` 一行（`operation='compose_draft'`、`params='{}'`、summary/utterance 照常）加 `ai_draft_steps` 每步一行（迁移 00076；`seq` 1..5、`operation`、带引用的 `params`、试跑的执行结果 `preview`、确认后回填的 `result`）。步骤只追加：应用角色只能插入和更新 `result`。起草一组要同时占两条数据库连接（外层起草事务一条，试跑事务一条）；试跑借第二条最多等 5 秒（`trialConnWait`），连接池被并发起草占满时借不到，就返回 409「现在系统忙，草稿组没起成，请稍后再试」、外层照常回滚，不会互相等到请求超时。试跑里序号、审计、事件、门店收件箱事件都在同一事务里随回滚消失；`AfterCommit` 回调（叫醒收件箱 worker 等）在试跑事务里登记后被丢弃，一个都不调用，所以试跑没有不走数据库的副作用。
+6. 确认：`confirm_draft` 对组合草稿在确认事务里按顺序执行每一步，以确认人身份、用 `PrepareDraft` 同一套复检（权限、附加权限、换完引用的参数 schema），引用用本次执行的前步结果；`env.DraftID` 照常设置，每步的业务记录和审计都能反查到草稿；每步执行结果写进该步 `result`。任一步失败整个确认事务回滚，草稿仍 pending，错误是「第 N 步（操作名）没办成：原错误」，状态码和错误类型保持原错误的（`StepError.Unwrap` 还会去掉原错误的「保留事务写入」标记，失败的组一步都不能留下）。`DraftResolved` 整组调一次。
+7. 金额类：任一步在 `monetary` 名单里，整组按金额草稿处理（`draft_dual_confirm` 开着时发起人不能自己确认）。`can_confirm` 按每一步的操作权限算（存的参数带着引用，做不了 schema 校验，所以只查权限；参数在确认时换完引用再校验）。
+8. 可见性和打码：发起人看得到自己的；非发起人必须对**每一步**的操作都满足 `DraftVisible`。每步的 `params`、`preview`、`result` 都按 `redact` 规则打码手机号（步骤另有 `title`：操作注册时的中文说明，查不到为空串，供前端显示步骤名）（预览是起草人权限下跑出来的，本来就可能已经被操作自己打码）。
+9. 修改：`update_draft_params` 对组合草稿一律拒绝（409「组合草稿不能改，请拒绝后重新起草」，先检查状态，过期和已决定的照单张规则）；拒绝、过期照单张草稿。
+10. 视图：`Draft`（`list_drafts`、`get_draft`、待处理里带出的草稿、`ViewsByIDs`、对话的 `drafts`）对组合草稿多一个 `steps` 数组，每项 `{seq, operation, params, preview, result}`（`result` 确认前为 null）；单张草稿**省略** `steps`（`omitempty`），前端按它是否存在、或 `operation === 'compose_draft'` 区分。组合草稿不另算整体预览（`preview` 为空），用各步自己的 `preview`。
+11. 结果回传：员工对话收到的「【草稿结果】」说明里，确认了的草稿带上每步的操作名、结果编号和状态：「草稿「摘要」已确认。执行结果：第 1 步 open_order 结果编号 … 状态 open；第 2 步 checkout_orders …」。单张草稿统一成「…已确认。执行结果：操作名 结果编号 …」（原来单张草稿确认后不回传结果；迁移 00076 为此给 `ai_drafts` 加了 `result` 列，只存给对话用，不进草稿视图）。编号和状态取执行结果顶层、`items` 各项和一层子对象里的 `id`、`status`（`drafts.FactsOf`）。
 
 ## AI 提醒（当日、每周汇总）
 
@@ -797,7 +813,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：40 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：41 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
 
 评测门店只通过业务操作（optest/ops）建立：老板、店长、发型师、助理，项目级别价和会员价，储值卡和次卡，王姐/张先生等顾客，挂单、已结账单、预约，以及 fake provider 核销后未关联的美团券。时钟固定在 `2026-11-10 12:00`（`settings.Location`）。每条用例用 `dbtest` 新建一个隔离数据库（`SALON_TEST_PG_DSN` 或 testcontainers），不连接开发库；用例之间不共享草稿或业务数据。
 
