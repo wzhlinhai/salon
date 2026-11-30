@@ -46,6 +46,17 @@ describe('groupInbox', () => {
     expect(g.count).toBe(1)
   })
 
+  it('带着本人没处理的交办，看过了也留在「提醒」并计数', () => {
+    const read = '2026-11-30T02:00:00Z'
+    const g = groupInbox([], [
+      reminder('asked', { read_at: read, request: { id: 'q1', kind: 'ask', options: ['yes', 'no'] } }),
+      reminder('plain', { read_at: read })
+    ], ME)
+    expect(g.reminders.map(e => e.kind === 'reminder' && e.reminder.id)).toEqual(['asked'])
+    expect(g.seen.map(e => e.kind === 'reminder' && e.reminder.id)).toEqual(['plain'])
+    expect(g.count).toBe(1)
+  })
+
   it('指向不在列表里的提醒（折进汇总、还没发）的草稿当独立草稿', () => {
     const g = groupInbox([draft('d1', { reminder_id: 'gone' })], [], ME)
     expect(g.confirm.map(e => e.kind)).toEqual(['draft'])

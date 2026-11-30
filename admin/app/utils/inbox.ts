@@ -14,19 +14,24 @@ export type InboxEntry
 export interface InboxGroups {
   // 要你确认：本人能确认的草稿；带这种草稿的提醒合成一条放在这里。
   confirm: InboxEntry[]
-  // 提醒：没看过的，「要马上处理」→ 当日 → 每周，同档新的在前。
+  // 提醒：没看过的、或带着本人还没处理的交办的，「要马上处理」→ 当日 → 每周，同档新的在前。
   reminders: InboxEntry[]
-  // 已看过：点过「知道了」、AI 还没撤回的提醒。
+  // 已看过：点过「知道了」、没有待处理交办、AI 还没撤回的提醒。
   seen: InboxEntry[]
   // 我起草的：本人起草、本人不能确认（等店长确认）的草稿。这是在等别人，不计数。
   mine: Draft[]
-  // 侧栏和首页的数：能确认的草稿一张算一件，没看过、又不在「要你确认」里的提醒一件事算一件。
+  // 侧栏和首页的数：能确认的草稿一张算一件，「提醒」组一件事算一件。
   count: number
 }
 
 // 一条话题的父条或任一条后续没读，这条话题就算没读。
 export function reminderUnread(item: MyReminder) {
   return !item.read_at || item.replies.some(reply => !reply.read_at)
+}
+
+// 交办没处理完，看过了也还是要办的事（工单 #421）。
+export function reminderPending(item: MyReminder) {
+  return reminderUnread(item) || !!item.request
 }
 
 // 一件事有后续时，以最新那句的时间排。
@@ -67,7 +72,7 @@ export function groupInbox(drafts: Draft[], reminders: MyReminder[], staffId: st
     if (confirmable) {
       confirm.push(entry)
       count += confirmable
-    } else if (reminderUnread(reminder)) {
+    } else if (reminderPending(reminder)) {
       reminderRows.push(entry)
       count++
     } else {
