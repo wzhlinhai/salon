@@ -159,7 +159,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	e, registry := httpapi.New(pool, httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
-		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, AICompaction: compaction, Groupbuy: providers, AIAgent: agentOn,
+		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())

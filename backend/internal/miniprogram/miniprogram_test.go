@@ -416,7 +416,6 @@ func TestCustomerTokenOnlyForOpsRoutes(t *testing.T) {
 		{http.MethodGet, "/openapi.json", ""},
 		{http.MethodGet, "/docs", ""},
 		{http.MethodPost, "/api/auth/login", "{}"},
-		{http.MethodPost, "/api/ai/chat", `{"content":"你好"}`},
 		{http.MethodPost, "/api/import/preview", "{}"},
 		{http.MethodGet, "/api/export/all.xlsx", ""},
 	}
@@ -439,8 +438,6 @@ func TestCustomerTokenRejectedByRawRoutes(t *testing.T) {
 		status, body := doCustomerRequest(s, token, tc.method, tc.path, tc.body)
 		assertUnauthenticated(t, tc.method+" "+tc.path, status, body)
 	}
-	status, body := doCustomerRequest(s, token, http.MethodPost, "/api/ai/chat", `{"content":"你好"}`)
-	assertUnauthenticated(t, "ai chat", status, body)
 }
 
 func TestCustomerTokenDoesNotReachChatModel(t *testing.T) {
@@ -448,8 +445,20 @@ func TestCustomerTokenDoesNotReachChatModel(t *testing.T) {
 	model := &failingModel{t: t}
 	s.SetAIModel(model)
 	token, _ := mustLogin(t, s, "fake-openid:chat-model", "fake-phone:13800130034")
-	status, body := doCustomerRequest(s, token, http.MethodPost, "/api/ai/chat", `{"content":"你好"}`)
-	assertUnauthenticated(t, "ai chat", status, body)
+	// 员工对话只有 send_ai_message 一个入口：顾客凭证被拒绝，不写消息、不叫醒员工收件箱，模型自然碰不到。
+	status, body := doCustomerRequest(s, token, http.MethodPost, ops.PathPrefix+"send_ai_message", `{"content":"你好"}`)
+	if status != http.StatusForbidden {
+		t.Fatalf("send_ai_message with a customer token = %d %q", status, body)
+	}
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	var events, messages int
+	if err := tx.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM ai_inbox_events), (SELECT count(*) FROM ai_conversation_messages)`).Scan(&events, &messages); err != nil {
+		t.Fatal(err)
+	}
+	dbtest.Rollback(t, tx)
+	if events != 0 || messages != 0 {
+		t.Fatalf("customer token wrote %d events and %d messages", events, messages)
+	}
 	if model.called.Load() {
 		t.Fatal("customer token reached the chat model")
 	}

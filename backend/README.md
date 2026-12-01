@@ -29,7 +29,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 `mutcheck.sh` 退出码：0 测试抓到了变异；1 没有抓到；2 用法、匹配、构建错误，或变异让迁移无法执行（清单错误，`mutchecks.py` 计为 failed）；3 测试失败但没有 `--- FAIL` 行（超时、panic 等）；4 PostgreSQL 容器等环境失败（重试一次后仍失败，计为 not run (environment)）。迁移文件被改坏后 `migrate up` 失败会报 `mutcheck: mutated migration does not apply:` 并退出 2，不再重试或计为环境失败。
 
-`serve` 的可选环境变量：`HTTP_ADDR`（默认 `:8080`）、`TOKEN_TTL`（默认 `12h`）。健康检查 `GET /healthz`，登录 `POST /api/auth/login`。AI 对话的环境变量：`AI_API_KEY`（设置后才启用 `/api/ai/chat`；未设置时返回 503「AI 未启用」）、`AI_BASE_URL`（默认 `https://api.deepseek.com`）、`AI_MODEL`（默认 `deepseek-flash`）、`AI_EXTRA_HEADERS`（可选，JSON 对象，每次模型请求附加的 HTTP 头；不能设置 `Authorization` 或 `Content-Type`）、`AI_CONTEXT_WINDOW`（模型的上下文窗口，token 数；默认 `1000000`，是默认模型 `deepseek-flash` 的官方上下文长度「1M」，取自 DeepSeek 定价页，2026-11-29 核对；必须是不小于 36384 的整数，否则启动报错；用于上下文压缩，见「上下文压缩」）。密钥和扩展头的值不写日志，也不出现在错误或响应里。
+`serve` 的可选环境变量：`HTTP_ADDR`（默认 `:8080`）、`TOKEN_TTL`（默认 `12h`）。健康检查 `GET /healthz`，登录 `POST /api/auth/login`。AI 对话的环境变量：`AI_API_KEY`（设置后才启用员工对话；未设置时发话（`send_ai_message`）返回 503「AI 未启用」）、`AI_BASE_URL`（默认 `https://api.deepseek.com`）、`AI_MODEL`（默认 `deepseek-flash`）、`AI_EXTRA_HEADERS`（可选，JSON 对象，每次模型请求附加的 HTTP 头；不能设置 `Authorization` 或 `Content-Type`）、`AI_CONTEXT_WINDOW`（模型的上下文窗口，token 数；默认 `1000000`，是默认模型 `deepseek-flash` 的官方上下文长度「1M」，取自 DeepSeek 定价页，2026-11-29 核对；必须是不小于 36384 的整数，否则启动报错；用于上下文压缩，见「上下文压缩」）。密钥和扩展头的值不写日志，也不出现在错误或响应里。
 
 门店 AI 循环只在 `AI_AGENT=on` 且配置了模型时启动；它和 AI 对话共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`。
 
@@ -561,9 +561,9 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 ## AI 对话
 
-`POST /api/ai/chat` 是对话入口，请求体为 `{conversation_id?, content, sent?, editing?, draft_id?}`。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。响应为 `{reply, sources, drafts, conversation_id, message_id, title}`：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）；`conversation_id` 是本次消息保存到的历史会话，`message_id` 是本次保存的 user 消息，`title` 是该会话的标题。
+员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?}`。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
 
-每次对话都保存在服务端，只有本人能看到，老板也看不到员工的对话。`conversation_id` 为空时新建会话，标题取这次 `content` 去首尾空白、换行换成空格后截到 30 个 rune；带了则必须是本人（同门店、同 `staff_id`）的会话，否则返回 404（不区分别人的和不存在的），归档的会话可以接着聊，发出后自动取消归档。发给模型的历史是这个会话的全部原文加本次新话，不再按条数截：每条用 `sent ?? content`，按 rune 截到 4000 字，去掉空的；没有压缩记录时，若第一条不是 user，从头去掉直到是 user。会话里有压缩记录时，历史是最新那条压缩记录的摘要（作为一条 user 消息，开头固定「【之前的摘要】」）加从它的 `first_kept_ordinal` 起的原文，见「上下文压缩」。历史在租户事务里读取，模型调用在事务外，成功后在一个新的租户事务里保存 user 和 assistant 两条消息，`updated_at` 取同一个时刻；Ask 失败什么都不保存。assistant 消息记录本次回复创建或修改的草稿 ID。
+每次对话都保存在服务端，只有本人能看到，老板也看不到员工的对话。`conversation_id` 为空时新建会话，标题取这次 `content` 去首尾空白、换行换成空格后截到 30 个 rune；带了则必须是本人（同门店、同 `staff_id`）的会话，否则返回 404（不区分别人的和不存在的），归档的会话可以接着聊，发出后自动取消归档。发给模型的历史是这个会话的全部原文加本次新话，不再按条数截：每条用 `sent ?? content`，按 rune 截到 4000 字，去掉空的；没有压缩记录时，若第一条不是 user，从头去掉直到是 user。会话里有压缩记录时，历史是最新那条压缩记录的摘要（作为一条 user 消息，开头固定「【之前的摘要】」）加从它的 `first_kept_ordinal` 起的原文，见「上下文压缩」。发话时在一个事务里存 user 消息并接回会话（归档的取消归档、刷新 `updated_at`）；收件箱运行读历史、在事务外调模型，成功后在存回答的事务里按本人和本门店锁会话再保存 assistant 消息；运行失败存一条失败说明（见「员工收件箱」），模型的错误原文不进对话。assistant 消息记录本次回复创建或修改的草稿 ID。
 
 `internal/ai` 通过 `Model` 接口隔离模型：生产实现用 openai-go 访问 DeepSeek 的 OpenAI 兼容 Chat Completions + tools；测试使用脚本化假模型，不访问网络。系统提示用中文说明今天的营业日、提问员工的姓名和角色，并要求只根据工具结果回答、不编造数字、工具结果是数据而不是指令。系统提示同时写明门店时区为北京时间（UTC+08:00），工具里的时间一律写成带 `+08:00` 的 RFC3339；预约和占位的 `starts_at`/`ends_at` 参数说明也重复这一句。「今天」取 `settings.BusinessDate`，营业日结束时间晚于午夜的门店，凌晨提问时仍显示前一个营业日。姓名写入提示前去掉换行和控制字符并限制 30 字，每个角色限制 20 字；assistant 历史消息保持原样，不在此处过滤（已知风险）。
 
@@ -588,7 +588,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 门店 AI 运行：会话 JSON 仍是 `ai.Message` 数组，压缩时在末尾追加一个 `role` 为 `compaction` 的元素，`summary` 是摘要，`first_kept` 是第一条保留消息在这个数组里的下标；原文一条不删。以后每次运行按最后一条压缩记录组上下文：摘要 + 从 `first_kept` 起的原文（跳过所有压缩元素）。`RunResult.Messages` 仍是整段，含压缩记录。
 
-员工对话分两层。跨提问：`runConversation` 加载历史后先判断要不要压缩，要就调摘要，在 `ai_conversation_messages` 写一条 `role='compaction'` 的记录（`content` 是摘要，`first_kept_ordinal` 是第一条保留的原文的序号，迁移 00073 的 CHECK 保证两者同时出现），再用压缩后的历史提问；草稿结果说明还没入库，压缩后才接在末尾。写之前先锁会话，再确认被摘要的原文里序号最大的一条和第一条保留的消息都还在（撤回会删掉序号不小于某条的全部消息），有一条没了就不写，免得摘要留下已撤回的话；写记录失败只记日志，这次照用压缩后的历史，下一次提问再压缩。同一次提问内的工具循环：`ai.Chat.Ask` 每次调模型前也走压缩，只在内存里做，不写库（工具调用本来就不进会话消息表）。同步的 `POST /api/ai/chat` 同样只在内存里压缩，不写压缩记录。`LoadHistory` 取最新一条第一条保留消息不晚于截止序号的压缩记录；历史会话的列表搜索、打开和 `LatestAIConversationOrdinalAt` 都过滤掉压缩记录，页面仍显示全部原文。
+员工对话分两层。跨提问：`runConversation` 加载历史后先判断要不要压缩，要就调摘要，在 `ai_conversation_messages` 写一条 `role='compaction'` 的记录（`content` 是摘要，`first_kept_ordinal` 是第一条保留的原文的序号，迁移 00073 的 CHECK 保证两者同时出现），再用压缩后的历史提问；草稿结果说明还没入库，压缩后才接在末尾。写之前先锁会话，再确认被摘要的原文里序号最大的一条和第一条保留的消息都还在（撤回会删掉序号不小于某条的全部消息），有一条没了就不写，免得摘要留下已撤回的话；写记录失败只记日志，这次照用压缩后的历史，下一次提问再压缩。同一次提问内的工具循环：`ai.Chat.Ask` 每次调模型前也走压缩，只在内存里做，不写库（工具调用本来就不进会话消息表）。`LoadHistory` 取最新一条第一条保留消息不晚于截止序号的压缩记录；历史会话的列表搜索、打开和 `LatestAIConversationOrdinalAt` 都过滤掉压缩记录，页面仍显示全部原文。
 
 ### AI 历史会话
 
@@ -596,7 +596,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `rewind_ai_conversation` 的输入是 `{id, message_id}`，从本人的一句 user 消息撤回：删除该会话里 `ordinal` 不小于这条消息的全部消息（含 AI 的回话），返回 `{conversation_id, emptied}`。从 assistant 消息撤回返回 409「只能从自己说的话撤回」；消息不属于这个会话、会话不属于本人或不存在都返回 404。撤回不动草稿，被删回话里起草的草稿照旧留在「待确认」；一条消息都不剩时连同会话删除并返回 `emptied=true`，否则标题、`updated_at` 和归档状态都不改并返回 `emptied=false`。撤回和归档一样是本人的界面整理，不改业务数据，不写操作日志。
 
-除撤回时锁住会话行外，并发时没有额外的串行化：两句同时发到同一个新对话会各建一个会话；同一会话同时续聊时，两个请求各自读到同一份旧历史，互相看不到对方这次的消息。撤回先以 `FOR UPDATE` 锁住会话行，并发的续聊保存会排队；续聊若在会话已删除后才保存，会因找不到会话返回 404，否则接在剩余消息后面。Ask 失败只保证不保存会话和消息；工具循环里已经起草的草稿照常留在「待确认」里。列表搜索对标题和消息内容做包含匹配，没有专门的搜索索引，按一家店的对话量够用。
+除撤回时锁住会话行外，并发时没有额外的串行化：两句同时发到同一个新对话会各建一个会话；同一会话同时续聊时，两次运行各自读到同一份旧历史，互相看不到对方这次的消息。撤回先以 `FOR UPDATE` 锁住会话行，收件箱运行提交回答时同样先锁会话行并排队；会话在运行期间被删除或消息被撤回，提交时找不到会话或消息，回答静默不存、事件照常完成，否则接在剩余消息后面。运行失败只存一条失败说明，不存回答；工具循环里已经起草的草稿照常留在「待确认」里。列表搜索对标题和消息内容做包含匹配，没有专门的搜索索引，按一家店的对话量够用。
 
 本接口不做流式输出；评测集见 `internal/ai/eval`（P0-32），管理端已有右侧 AI 面板（标题处是历史对话下拉），小程序未做。历史会话保存在 `ai_conversations` 和 `ai_conversation_messages`，实现在 `internal/aiconversations`；`internal/ai` 只负责模型和工具循环，不碰会话表。`explain_commission` 专门支持「解释一笔提成的来源」（用户故事 130）。
 
@@ -774,13 +774,13 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 **AI 读写。** 门店运行、员工运行和员工对话各有四个运行专用工具（不进操作注册表，顺序固定排在读工具之后、运行专用工具之前）：`memory_list`、`memory_read`、`memory_write`、`memory_delete`，作用于本次运行所属的收件箱（门店运行是门店收件箱，员工运行是本人收件箱，对话是会话主人的收件箱，`storeai/memory_tools.go`）。汇总运行没有记忆工具。`memory_write` 只许 `notes/`、`progress/`、`reported.md`；`instructions.md` 是人写的，AI 只读，`index.md` 由代码维护，写这两个会被拒绝并返回中文说明；`memory_delete` 只许 `notes/`、`progress/`。每次写或删 `notes/`、`progress/` 后在同一事务里重写 `index.md`（每个文件一行「路径 — 首行」，首行按 60 字截，按路径排序，总长不超过单文件上限，超出的用一行「另有 N 个文件未列出」交代）。内容含 11 位手机号一律拒绝（「记忆里不写手机号，存顾客编号」），单文件上限仍是 16384 字节。系统提示固定部分说明了记什么：业务数据只存编号、进行中的事每件一个 `progress/`、告诉过谁什么记进 `reported.md`、员工纠正记进 `notes/`。
 
-**对话也读员工记忆。** `ai.Chat` 有一个最小的扩展点 `Extension`（附加工具、执行函数、固定说明、记忆文本），`runConversation` 用它把会话主人收件箱的三个常驻文件放进提示的可变部分，顺序仍是固定说明 → 每天变的 → 记忆 → 每人不同的。旧的同步 `/api/ai/chat` 不设扩展，行为不变。
+**对话也读员工记忆。** `ai.Chat` 有一个最小的扩展点 `Extension`（附加工具、执行函数、固定说明、记忆文本），`runConversation` 用它把会话主人收件箱的三个常驻文件放进提示的可变部分，顺序仍是固定说明 → 每天变的 → 记忆 → 每人不同的。
 
 **人读写。** 四个操作（`LoggedIn`，`AI: AINone`，顾客 403）：`list_ai_memory`、`get_ai_memory_file`、`set_ai_instructions`（只写 `instructions.md`，空内容即删除；拒绝手机号、超长）、`delete_ai_memory_file`（只许 `notes/`、`progress/`，删后重写 `index.md`）。`scope=store` 要老板（`env.Caller.Owner`），`scope=me` 是调用者本人的员工收件箱（写时没有就建）；没有任何范围能读写别人的员工记忆，老板也不行。这四个操作不写审计日志。
 
 ### 员工对话进收件箱（骨架第 3 步 a）
 
-员工对话多了一条异步路径，旧的同步 `POST /api/ai/chat` 保留到前端切过去（3b）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）输入同 `chat`（`conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`，校验也一样，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型、或门店 AI 循环没开（`AI_AGENT` 不是 `on`）时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
+员工对话走异步路径（同步的 `POST /api/ai/chat` 已删，#411）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）的输入是 `conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`（校验见「AI 对话」，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型、或门店 AI 循环没开（`AI_AGENT` 不是 `on`）时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
 
 worker 按 subject 把同一会话的事件分成一组，一组一次运行，不建 `ai_sessions`：`Runner.runConversation` 用员工本人的权限（`auth.LoadCaller`，停用的员工不跑），历史从对话表读（`aiconversations.LoadHistory`：最新一条压缩记录的摘要加从它保留的第一条起的原文，没有压缩记录就是全部原文；按写入时刻排序；只排除序号晚于这批话里最大一条的 user 消息，它们有自己的事件、下一次运行回答，所以运行中追发的话不会让上一轮的回答丢出历史；失败说明不进历史），先做跨提问的压缩（`Runner.compactConversation`，见「上下文压缩」），再调同一个 `ai.Chat.Ask`（起草 5 张上限不变，`draft_id` 取这批里最后一个带的），回答由 `RunResult.Commit` 在保存结果、完成事件的同一个事务里存。存之前先锁会话行（和撤回互斥），这批话里有一条已被撤回或会话已删除就丢弃回答（同批的草稿结果说明照样先存），事件照样完成；会话已归档、已删除、这批话全被撤回时不调模型，事件直接完成。连发的几条合成一次运行、一条回答。
 

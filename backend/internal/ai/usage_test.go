@@ -191,8 +191,8 @@ func TestChatWritesModelCallRows(t *testing.T) {
 	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, errors.New("boom 13800000000")
 	}})
-	if r := chatCall(t, s, s.Owner, []map[string]any{user("你好")}); r.Status != http.StatusBadGateway {
-		t.Fatalf("failing chat = %d", r.Status)
+	if _, err := askChat(t, s, s.Owner, nil, "你好"); err == nil {
+		t.Fatal("failing model must fail the chat")
 	}
 	rows = modelCallRows(t, s)
 	if len(rows) != 2 || rows[1].OK || rows[1].Error == nil || *rows[1].Error != "error" || rows[1].Input != nil || rows[1].RunKind != "chat" {
