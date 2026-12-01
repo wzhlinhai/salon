@@ -265,6 +265,7 @@ type AiSession struct {
 	Messages    []byte
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	RunEventIds []uuid.UUID
 }
 
 type AiTimer struct {

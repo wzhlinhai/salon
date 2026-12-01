@@ -25,13 +25,15 @@ import (
 )
 
 type scriptedModel struct {
-	mu       sync.Mutex
-	turns    []ai.Message
-	errAt    int
-	err      error
-	calls    int
-	messages [][]ai.Message
-	tools    [][]ops.Tool
+	mu    sync.Mutex
+	turns []ai.Message
+	errAt int
+	// errAlways 为真时每次调用都返回 err，模拟上游一直报错。
+	errAlways bool
+	err       error
+	calls     int
+	messages  [][]ai.Message
+	tools     [][]ops.Tool
 }
 
 func (m *scriptedModel) Chat(_ context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
@@ -39,7 +41,7 @@ func (m *scriptedModel) Chat(_ context.Context, messages []ai.Message, tools []o
 	defer m.mu.Unlock()
 	m.messages = append(m.messages, append([]ai.Message(nil), messages...))
 	m.tools = append(m.tools, append([]ops.Tool(nil), tools...))
-	if m.errAt > 0 && m.calls+1 == m.errAt {
+	if m.errAlways || m.errAt > 0 && m.calls+1 == m.errAt {
 		m.calls++
 		return ai.Message{}, m.err
 	}

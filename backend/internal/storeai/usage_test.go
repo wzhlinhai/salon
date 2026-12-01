@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -82,11 +83,19 @@ func TestStoreRunModelErrorWritesFailedRow(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
-	model := &scriptedModel{errAt: 1, err: &ai.ModelError{Status: 503}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
+	model := &scriptedModel{errAlways: true, err: &ai.ModelError{Status: 503}}
+	runner := newRunner(shop, model)
+	runner.Sleep = func(context.Context, time.Duration) error { return nil }
+	runOnce(t, shop, now, runner.Run)
 	rows := usageRows(t, shop)
-	if len(rows) != 1 || rows[0].OK || rows[0].Error == nil || *rows[0].Error != "model_http_503" || rows[0].Input != nil || rows[0].RunKind != "store" {
+	// 503 重试 3 次，一共 4 次调用，每次都记一行失败。
+	if len(rows) != 1+ai.MaxModelRetries {
 		t.Fatalf("rows = %+v", rows)
+	}
+	for _, row := range rows {
+		if row.OK || row.Error == nil || *row.Error != "model_http_503" || row.Input != nil || row.RunKind != "store" {
+			t.Fatalf("row = %+v", row)
+		}
 	}
 }
 

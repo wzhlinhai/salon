@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	openai "github.com/openai/openai-go/v2"
 	"github.com/openai/openai-go/v2/option"
@@ -91,7 +94,8 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 		return Message{}, &ModelError{Err: ErrMalformedResponse}
 	}
 	choice := completion.Choices[0].Message
-	out := Message{Role: RoleAssistant, Content: choice.Content}
+	truncated := completion.Choices[0].FinishReason == "length"
+	out := Message{Role: RoleAssistant, Content: choice.Content, Truncated: truncated}
 	if completion.JSON.Usage.Valid() {
 		out.Usage = parseUsage(completion.Usage.RawJSON())
 	}
@@ -104,7 +108,8 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 		if arguments == "" {
 			arguments = "{}"
 		}
-		if !json.Valid([]byte(arguments)) {
+		// 被长度截断的调用参数多半是半截 JSON：不当作格式错误，由工具循环整批丢弃。
+		if !truncated && !json.Valid([]byte(arguments)) {
 			return Message{}, &ModelError{Err: ErrMalformedResponse}
 		}
 		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: call.ID, Name: function.Name, Arguments: arguments})
@@ -147,7 +152,19 @@ func toOpenAIMessages(messages []Message) []openai.ChatCompletionMessageParamUni
 func modelError(err error) error {
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) && apiErr.StatusCode != 0 {
-		return &ModelError{Status: apiErr.StatusCode, Err: fmt.Errorf("HTTP %d", apiErr.StatusCode)}
+		return &ModelError{Status: apiErr.StatusCode, Err: fmt.Errorf("HTTP %d", apiErr.StatusCode), RetryAfter: retryAfter(apiErr.Response)}
 	}
 	return &ModelError{Err: err}
+}
+
+// retryAfter 读响应的 Retry-After 头（只认秒数）；没有、不是正整数秒时为 0。
+func retryAfter(response *http.Response) time.Duration {
+	if response == nil {
+		return 0
+	}
+	seconds, err := strconv.ParseInt(strings.TrimSpace(response.Header.Get("Retry-After")), 10, 32)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }

@@ -1042,7 +1042,9 @@ func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shop, now, _, token := chatShop(t, tc.model)
 			conversationID, _ := mustSend(t, shop, token, "查业绩", nil)
-			runOnce(t, shop, now, newRunner(shop, tc.model).Run)
+			runner := newRunner(shop, tc.model)
+			runner.Sleep = func(context.Context, time.Duration) error { return nil }
+			runOnce(t, shop, now, runner.Run)
 			conversation := getConversation(t, shop, token, conversationID)
 			if !sameStrings(messageSummary(conversation), []string{"user:查业绩", "assistant!:AI 暂时不可用，请稍后再试"}) {
 				t.Fatalf("conversation = %v", conversation)
