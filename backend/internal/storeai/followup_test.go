@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -465,5 +466,32 @@ func TestFollowUpLeavesNotYetDueEventsPending(t *testing.T) {
 	later := eventBySource(t, allEvents(t, f.shop, f.inbox.ID), "later")
 	if later.Status != "pending" || later.Attempts != 0 || later.SessionID != nil {
 		t.Fatalf("later event = status %s, attempts %d, session %v, want untouched pending", later.Status, later.Attempts, later.SessionID)
+	}
+}
+
+func TestFollowUpEndlessInputStopsTheRunAsALimitHit(t *testing.T) {
+	f := newFollowUpFixture(t)
+	turns := make([]ai.Message, 0, ai.MaxStopContinues+5)
+	for range ai.MaxStopContinues + 5 {
+		turns = append(turns, finalTurn("看到了"))
+	}
+	scripted := &scriptedModel{turns: turns}
+	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+		// 每次调模型前都来一条新的同对象事件：BeforeStop 每次都能接上，一直排队下去。
+		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventCouponRedeemed, source(fmt.Sprintf("late-%d", call)), f.subject, `{}`)
+	}}
+	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+	if want := ai.MaxStopContinues + 1; scripted.calls != want {
+		t.Fatalf("model calls = %d, want %d (first call plus %d continues)", scripted.calls, want, ai.MaxStopContinues)
+	}
+	first := eventBySource(t, allEvents(t, f.shop, f.inbox.ID), "first")
+	if first.Status != "failed" || first.LastError == nil || !strings.Contains(*first.LastError, "排队输入连续不断，已中止") {
+		t.Fatalf("first event = status %s, last_error %v, want failed with the stop-limit reason", first.Status, first.LastError)
+	}
+	if sessions := allSessions(t, f.shop, f.inbox.ID); len(sessions) != 1 || string(sessions[0].Messages) == "[]" {
+		t.Fatalf("sessions = %+v, want the history saved", sessions)
+	}
+	if rows := failureRows(t, f.shop, f.shop.Res.OwnerID); len(rows) != 1 || !strings.Contains(rows[0], "撞上运行上限：排队输入连续不断，已中止") {
+		t.Fatalf("owner reminders = %v", rows)
 	}
 }

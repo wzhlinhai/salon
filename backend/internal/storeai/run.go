@@ -77,6 +77,14 @@ type runContext struct {
 	draftCalls int
 	// draftIDs 是员工运行里创建的草稿编号，按工具返回的结果记下，运行保存时补上 reminder_id。
 	draftIDs []uuid.UUID
+
+	// 以下是工具循环钩子（loop_hooks.go）在一次运行里的状态。
+	logger    *slog.Logger
+	toolNames map[string]bool
+	// lastCall 是上一次调用的比较键；wrote 表示本次运行已有写操作成功；limit 是撞上限的说明（重复调用、运行期限）。
+	lastCall string
+	wrote    bool
+	limit    *RunLimitError
 }
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
@@ -191,110 +199,33 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	wrote := false
 	meta := ai.ModelCall{
 		TenantID: in.TenantID, StoreID: in.StoreID, RunKind: rc.runKind(),
 		InboxID: &in.Inbox.ID, SessionID: &in.Session.ID, CalledAt: in.Now,
 	}
-	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), logger)
+	rc.logger, rc.toolNames = logger, toolNames
+	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、钩子（AfterRound、BeforeStop）说结束、中止信号（运行期限到，见 runDeadlineHit）。
+	loop := ai.Loop{
+		Model: model, Tools: tools, System: system, Meta: meta,
+		Record: aiusage.TxRecorder(aiusage.Tx(in.Tx), logger), Compaction: r.Compaction,
+		Context: modelContext, OnCompact: rc.recordCompaction,
+		Execute: func(ctx context.Context, call ai.ToolCall) (json.RawMessage, error) {
+			return rc.execute(ctx, call.Name, call.Arguments)
+		},
+		ModelDone: rc.modelDone,
+		Hooks: ai.Hooks{
+			BeforeTool: rc.beforeTool, AfterTool: rc.afterTool, AfterRound: rc.afterRound, BeforeStop: rc.beforeStop,
+		},
+	}
+	history, loopErr := loop.Run(ctx, history)
 	var limit *RunLimitError
-	var lastCall string
-	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、结束钩子（见循环末尾）说结束、中止信号（运行期限到，见 runDeadlineHit）。
-	compactor := ai.Compactor{Config: r.Compaction, Model: model, Record: record, Meta: meta}
-	for {
-		modelMessages, origin := modelContext(history)
-		sent, compaction := compactor.Compact(ctx, append([]ai.Message{system}, modelMessages...), tools)
-		if compaction != nil {
-			// sent 开头有一条 system，所以第一条保留消息在 modelMessages 里的下标比它小 1；
-			// 压缩前的用量记的是旧上下文，清掉，免得下一次估算还按旧值触发压缩。
-			history = append(history, ai.Message{Role: ai.RoleCompaction, Summary: compaction.Summary, FirstKept: origin[compaction.FirstKept-1]})
-			for i := range history {
-				history[i].Usage = nil
-			}
-		}
-		message, err := ai.ChatRecorded(ctx, model, sent, tools, meta, record)
-		if err != nil {
-			if runDeadlineHit(ctx) {
-				// 每条 assistant 工具调用后面都已补齐工具结果，history 是完整的，照常保存。
-				limit = &RunLimitError{Detail: runTimeoutDetail}
-				break
-			}
-			if wrote {
-				logger.Warn("store ai: model failed after a successful write; saving and finishing events", "inbox_id", in.Inbox.ID, "err", err)
-				break
-			}
-			return RunResult{}, err
-		}
-		message.Role = ai.RoleAssistant
-		if len(message.ToolCalls) == 0 {
-			history = append(history, message)
-			queued, err := rc.followUp(ctx, &history, logger)
-			if err != nil {
-				return RunResult{}, err
-			}
-			if queued {
-				lastCall = ""
-				continue
-			}
-			break
-		}
-		history = append(history, message)
-		// stopRest 让没执行的调用补一条工具结果，会话才保持完整。
-		stopRest := func(calls []ai.ToolCall, notice string) {
-			for _, rest := range calls {
-				history = append(history, ai.Message{Role: ai.RoleTool, Content: notice, ToolCallID: rest.ID})
-			}
-		}
-		for i, call := range message.ToolCalls {
-			key := callKey(call)
-			if key == lastCall {
-				// 工具名是模型写的：不属于本次工具列表的不原样写进失败说明和老板的提醒。
-				name := call.Name
-				if !toolNames[name] {
-					name = "未知工具"
-				}
-				limit = &RunLimitError{Detail: "重复调用 " + name}
-				// 重复的和之后的调用都不执行。
-				stopRest(message.ToolCalls[i:], "已停止：重复调用 "+name)
-				break
-			}
-			lastCall = key
-			raw, err := rc.execute(ctx, call.Name, call.Arguments)
-			if err != nil && runDeadlineHit(ctx) {
-				// 期限到时被打断的调用，结果不可信，不当作模型能看到的工具错误。
-				limit = &RunLimitError{Detail: runTimeoutDetail}
-				stopRest(message.ToolCalls[i:], "已中止："+runTimeoutDetail)
-				break
-			}
-			result := string(raw)
-			if err != nil {
-				if ops.StatusOf(err) >= 500 {
-					// 5xx 原文只进日志，模型和老板的提醒只看到固定文字。
-					logger.Error("store ai: tool failed", "inbox_id", in.Inbox.ID, "tool", call.Name, "err", err)
-				}
-				result = toolErrorText(err)
-			} else if isWriteTool(call.Name) || (rc.employeeDrafting() && rc.runner.Registry.DraftTool(call.Name)) {
-				wrote = true
-			}
-			result = truncateToolResult(result)
-			history = append(history, ai.Message{Role: ai.RoleTool, Content: result, ToolCallID: call.ID})
-		}
-		// 结束钩子（相当于 pi 的 finishTurn）：每轮工具执行完后判断，重复调用已在上面设了 limit，
-		// finish、wait、hand_over 等工具会设 rc.status。
-		if limit != nil || rc.status != "" {
-			// 结束钩子说结束：撞上限（重复调用、运行期限）直接结束，否则先看有没有排队输入。
-			if limit == nil {
-				queued, err := rc.followUp(ctx, &history, logger)
-				if err != nil {
-					return RunResult{}, err
-				}
-				if queued {
-					lastCall = ""
-					continue
-				}
-			}
-			break
-		}
+	switch {
+	case loopErr == nil:
+	case errors.Is(loopErr, ai.ErrStopLimit):
+		limit = &RunLimitError{Detail: stopLimitDetail}
+	case errors.As(loopErr, &limit):
+	default:
+		return RunResult{}, loopErr
 	}
 	saved, err := json.Marshal(history)
 	if err != nil {
@@ -336,23 +267,23 @@ func (rc *runContext) prepareEvents(ctx context.Context, q *dbgen.Queries, event
 	return kept, facts, nil
 }
 
-// followUp 在运行要自然结束时查一次排队输入（照 pi 的 followUp）：有新事件就准备成一条 user 消息接到 history 末尾，
-// 并把运行状态清空（会话重新打开，模型稍后会再 finish），返回 true 让循环继续；没有就返回 false 照常结束。
+// followUp 在运行要自然结束时查一次排队输入（照 pi 的 followUp）：有新事件就准备成一条 user 消息，
+// 并把运行状态清空（会话重新打开，模型稍后会再 finish），返回这条消息让循环继续；没有就返回空照常结束。
 // 查事件出错只记日志、按没有新事件结束，不让运行失败；运行期限到了不再查。
-func (rc *runContext) followUp(ctx context.Context, history *[]ai.Message, logger *slog.Logger) (bool, error) {
+func (rc *runContext) followUp(ctx context.Context) ([]ai.Message, error) {
 	if rc.in.FollowUp == nil || runDeadlineHit(ctx) {
-		return false, nil
+		return nil, nil
 	}
 	events, err := rc.in.FollowUp(ctx)
 	if err != nil {
 		// 父 ctx 被取消即进程退出，不是故障，不记日志；照旧按没有新事件结束。
 		if ctx.Err() == nil {
-			logger.Error("store ai: take follow-up events", "inbox_id", rc.in.Inbox.ID, "err", err)
+			rc.logger.Error("store ai: take follow-up events", "inbox_id", rc.in.Inbox.ID, "err", err)
 		}
-		return false, nil
+		return nil, nil
 	}
 	if len(events) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	var kept []dbgen.AiInboxEvent
 	var facts map[uuid.UUID]json.RawMessage
@@ -361,18 +292,17 @@ func (rc *runContext) followUp(ctx context.Context, history *[]ai.Message, logge
 		kept, facts, err = rc.prepareEvents(ctx, q, events)
 		return err
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
 	if len(kept) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	input, err := eventBatch(kept, facts)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	*history = append(*history, ai.Message{Role: ai.RoleUser, Content: string(input)})
 	rc.status, rc.waitingFor = "", nil
-	return true, nil
+	return []ai.Message{{Role: ai.RoleUser, Content: string(input)}}, nil
 }
 
 // callKey 是一次工具调用的比较键：工具名加规范化后的参数（对象键排序、去掉空白），参数不是合法 JSON 时用去空白的原文。
@@ -426,24 +356,9 @@ func (rc *runContext) employeeDrafting() bool {
 	return !rc.storeRun && rc.digest == nil
 }
 
-// executeDraft 以本人权限调一个起草工具，并把创建出的草稿编号记在运行上下文里。
+// executeDraft 以本人权限调一个起草工具。起草次数上限和草稿编号的记录在循环钩子里（beforeTool、afterTool）。
 func (rc *runContext) executeDraft(ctx context.Context, name, args string) (json.RawMessage, error) {
-	rc.draftCalls++
-	if rc.draftCalls > ai.MaxDraftCallsPerAsk {
-		return nil, ai.DraftLimitError()
-	}
-	raw, err := rc.runner.Registry.CallTool(ctx, rc.caller, name, json.RawMessage(args))
-	if err != nil {
-		return nil, err
-	}
-	var created struct {
-		ID uuid.UUID `json:"id"`
-	}
-	if err := json.Unmarshal(raw, &created); err != nil || created.ID == uuid.Nil {
-		return nil, fmt.Errorf("store ai: draft tool %s returned no draft id", name)
-	}
-	rc.draftIDs = append(rc.draftIDs, created.ID)
-	return raw, nil
+	return rc.runner.Registry.CallTool(ctx, rc.caller, name, json.RawMessage(args))
 }
 
 // attachDrafts 在保存运行结果的同一个事务里，把这次运行创建的草稿关联到本人在这个对象上的话题父条提醒。
@@ -915,20 +830,6 @@ func decodeArgs(raw string, dst any) error {
 		return &ops.ToolError{Messages: []string{err.Error()}}
 	}
 	return nil
-}
-
-func toolErrorText(err error) string {
-	if ops.StatusOf(err) >= 500 {
-		return ai.InternalToolError
-	}
-	return err.Error()
-}
-
-func truncateToolResult(result string) string {
-	if utf8.RuneCountInString(result) <= ai.MaxToolResultRunes {
-		return result
-	}
-	return string([]rune(result)[:ai.MaxToolResultRunes]) + "（结果过长，已截断）"
 }
 
 func sessionMessages(raw []byte) ([]ai.Message, error) {

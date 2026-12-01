@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -36,8 +35,8 @@ const (
 	// AskTimeout 是一次对话的总期限，覆盖提示构造、模型调用和全部工具执行；
 	// 循环不设次数和 token 上限，结束靠模型不再调工具或这个期限（中止信号）。
 	AskTimeout = 120 * time.Second
-	// toolResultTruncated 是工具结果被截断时追加的说明。
-	toolResultTruncated = "（结果过长，已截断）"
+	// ToolResultTruncated 是工具结果被截断时追加的说明；员工对话和后台运行共用（TruncateToolResult）。
+	ToolResultTruncated = "（结果过长，只给了前一部分；请换更窄的条件或分页重查，不要用这一部分计算总数）"
 	// InternalToolError 是不向模型和 sources 暴露内部错误原文时的固定文字；后台运行的工具 5xx 用同一段。
 	InternalToolError = "工具执行失败"
 )
@@ -186,9 +185,6 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		day = d
 	}
 	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
-	messages := make([]Message, 0, len(history)+1)
-	messages = append(messages, Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)})
-	messages = append(messages, history...)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	draftIndex := map[uuid.UUID]int{}
@@ -200,79 +196,89 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		allowedDrafts[*draftID] = true
 	}
 	draftCalls := 0
-	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表。
-	compactor := Compactor{
-		Config: c.compaction, Model: model, Record: c.record,
-		Meta: ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, CalledAt: now},
-	}
-	for {
-		messages, _ = compactor.Compact(ctx, messages, tools)
-		message, err := ChatRecorded(ctx, model, messages, tools, ModelCall{
-			TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now,
-		}, c.record)
-		if err != nil {
-			return Answer{}, askError(ctx, err)
-		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Answer{}, ErrTimeout
-		}
-		message.Role = RoleAssistant
-		messages = append(messages, message)
-		if len(message.ToolCalls) == 0 {
-			return Answer{Reply: message.Content, Sources: sources, Drafts: answerDrafts}, nil
-		}
-		for _, call := range message.ToolCalls {
-			source := Source{Tool: call.Name, Arguments: objectArguments(call.Arguments)}
-			draftCall := call.Name == "update_draft_params" || c.registry.DraftTool(call.Name)
-			var raw json.RawMessage
-			var err error
-			if draftCall {
-				draftCalls++
+	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
+	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
+	loop := Loop{
+		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)},
+		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
+		Record: c.record, Compaction: c.compaction,
+		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
+			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
+				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
-			switch {
-			case draftCall && draftCalls > MaxDraftCallsPerAsk:
-				err = DraftLimitError()
-			case call.Name == "update_draft_params":
-				draftID, ok := draftIDFromArguments(call.Arguments)
-				if !ok || !allowedDrafts[draftID] {
-					err = ops.Rule("只能修改本次对话起草的草稿")
-				} else {
-					raw, err = c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
-				}
-			case c.extension.handles(call.Name):
-				raw, err = c.extension.Call(ctx, call.Name, call.Arguments)
-			default:
-				raw, err = c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+			return c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+		},
+		ModelDone: func(ctx context.Context, err error) *Stop {
+			if err != nil {
+				return &Stop{Err: askError(ctx, err)}
 			}
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return Answer{}, ErrTimeout
+				return &Stop{Err: ErrTimeout}
 			}
-			result := string(raw)
-			if errors.Is(err, ops.ErrUnknownOperation) {
-				source.Error = "工具不存在或不可用：" + call.Name
-			} else if err != nil {
-				source.Error = toolErrorText(err)
-			} else {
-				source.OK = true
+			return nil
+		},
+	}
+	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "已中止：" + ErrTimeout.Error(), true
+		}
+		draftCall := isDraftCall(call.Name)
+		if draftCall {
+			draftCalls++
+		}
+		switch {
+		case draftCall && draftCalls > MaxDraftCallsPerAsk:
+			return DraftLimitError().Error(), false
+		case call.Name == "update_draft_params":
+			if id, ok := draftIDFromArguments(call.Arguments); !ok || !allowedDrafts[id] {
+				return ops.Rule("只能修改本次对话起草的草稿").Error(), false
 			}
-			if source.Error != "" {
-				result = source.Error
-			}
-			if draftCall && err == nil {
-				if view, ok := c.draftView(ctx, caller, now, raw); ok {
-					allowedDrafts[view.ID] = true
-					if i, exists := draftIndex[view.ID]; exists {
-						answerDrafts[i] = view
-					} else {
-						draftIndex[view.ID] = len(answerDrafts)
-						answerDrafts = append(answerDrafts, view)
-					}
+		}
+		return "", false
+	}
+	loop.AfterTool = func(ctx context.Context, call ToolCall, result *ToolResult) {
+		source := Source{Tool: call.Name, Arguments: objectArguments(call.Arguments)}
+		switch {
+		case result.Blocked:
+			source.Error = result.Text
+		case errors.Is(result.Err, ops.ErrUnknownOperation):
+			source.Error = "工具不存在或不可用：" + call.Name
+		case result.Err != nil:
+			source.Error = ToolErrorText(result.Err)
+		default:
+			source.OK = true
+		}
+		if source.Error != "" {
+			result.Text = source.Error
+		}
+		if source.OK && isDraftCall(call.Name) {
+			if view, ok := c.draftView(ctx, caller, now, result.Raw); ok {
+				allowedDrafts[view.ID] = true
+				if i, exists := draftIndex[view.ID]; exists {
+					answerDrafts[i] = view
+				} else {
+					draftIndex[view.ID] = len(answerDrafts)
+					answerDrafts = append(answerDrafts, view)
 				}
 			}
-			sources = append(sources, source)
-			messages = append(messages, Message{Role: RoleTool, Content: truncateToolResult(result), ToolCallID: call.ID})
 		}
+		sources = append(sources, source)
+		// sources 记的是未截断的文字；进模型上下文的结果在这里截断。
+		result.Text = TruncateToolResult(result.Text)
 	}
+	loop.AfterRound = func(ctx context.Context, _ []ToolCall) *Stop {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return &Stop{Err: ErrTimeout}
+		}
+		return nil
+	}
+	messages := make([]Message, len(history))
+	copy(messages, history)
+	messages, err := loop.Run(ctx, messages)
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{Reply: messages[len(messages)-1].Content, Sources: sources, Drafts: answerDrafts}, nil
 }
 
 func draftIDFromArguments(raw string) (uuid.UUID, bool) {
@@ -310,21 +316,6 @@ func askError(ctx context.Context, err error) error {
 		return ErrTimeout
 	}
 	return err
-}
-
-func toolErrorText(err error) string {
-	if ops.StatusOf(err) >= 500 {
-		return InternalToolError
-	}
-	return err.Error()
-}
-
-func truncateToolResult(result string) string {
-	if utf8.RuneCountInString(result) <= MaxToolResultRunes {
-		return result
-	}
-	runes := []rune(result)
-	return string(runes[:MaxToolResultRunes]) + toolResultTruncated
 }
 
 func objectArguments(raw string) map[string]any {

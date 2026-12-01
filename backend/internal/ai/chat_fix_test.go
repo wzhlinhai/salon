@@ -115,7 +115,7 @@ func TestChatTruncatesToolResult(t *testing.T) {
 	if r.Status != http.StatusOK {
 		t.Fatalf("chat = %d %v", r.Status, r.Body)
 	}
-	marker := "（结果过长，已截断）"
+	marker := ai.ToolResultTruncated
 	if !strings.HasSuffix(toolText, marker) || utf8.RuneCountInString(toolText) != ai.MaxToolResultRunes+utf8.RuneCountInString(marker) {
 		t.Fatalf("tool result runes = %d, suffix marker = %v", utf8.RuneCountInString(toolText), strings.HasSuffix(toolText, marker))
 	}
