@@ -198,6 +198,22 @@ func (q *Queries) ClaimInboxLease(ctx context.Context, arg ClaimInboxLeaseParams
 	return i, err
 }
 
+const clearSessionCheckpoint = `-- name: ClearSessionCheckpoint :exec
+UPDATE ai_sessions SET run_event_ids = NULL
+WHERE id = $1 AND store_id = $2
+`
+
+type ClearSessionCheckpointParams struct {
+	ID      uuid.UUID
+	StoreID uuid.UUID
+}
+
+// ClearSessionCheckpoint 在事件最终失败而会话消息不另存时清掉检查点标记。
+func (q *Queries) ClearSessionCheckpoint(ctx context.Context, arg ClearSessionCheckpointParams) error {
+	_, err := q.db.Exec(ctx, clearSessionCheckpoint, arg.ID, arg.StoreID)
+	return err
+}
+
 const closingAuditActions = `-- name: ClosingAuditActions :many
 SELECT action, at FROM audit_log
 WHERE store_id = $1 AND action = ANY($2::text[])
@@ -274,7 +290,7 @@ const createSession = `-- name: CreateSession :one
 INSERT INTO ai_sessions (tenant_id, store_id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
         'active', NULL, '[]'::jsonb, $6, $6)
-RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at
+RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids
 `
 
 type CreateSessionParams struct {
@@ -308,6 +324,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (A
 		&i.Messages,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RunEventIds,
 	)
 	return i, err
 }
@@ -767,7 +784,7 @@ func (q *Queries) GetOpenRequestForSubjectAndStaff(ctx context.Context, arg GetO
 }
 
 const getOpenSession = `-- name: GetOpenSession :one
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at FROM ai_sessions
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions
 WHERE store_id = $1 AND inbox_id = $2
   AND subject_kind = $3 AND subject_id = $4
   AND status <> 'closed'
@@ -802,6 +819,7 @@ func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) 
 		&i.Messages,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RunEventIds,
 	)
 	return i, err
 }
@@ -953,7 +971,7 @@ func (q *Queries) GetSentOutboxParent(ctx context.Context, arg GetSentOutboxPare
 }
 
 const getSession = `-- name: GetSession :one
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at FROM ai_sessions WHERE store_id = $1 AND id = $2
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions WHERE store_id = $1 AND id = $2
 `
 
 type GetSessionParams struct {
@@ -976,6 +994,7 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (AiSessi
 		&i.Messages,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RunEventIds,
 	)
 	return i, err
 }
@@ -2168,7 +2187,7 @@ func (q *Queries) ListQueuedNowOutbox(ctx context.Context, storeID uuid.UUID) ([
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at FROM ai_sessions WHERE inbox_id = $1 ORDER BY created_at, id
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions WHERE inbox_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListSessions(ctx context.Context, inboxID uuid.UUID) ([]AiSession, error) {
@@ -2192,6 +2211,7 @@ func (q *Queries) ListSessions(ctx context.Context, inboxID uuid.UUID) ([]AiSess
 			&i.Messages,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RunEventIds,
 		); err != nil {
 			return nil, err
 		}
@@ -2637,9 +2657,10 @@ func (q *Queries) ResetRunningEvents(ctx context.Context, arg ResetRunningEvents
 
 const saveSession = `-- name: SaveSession :one
 UPDATE ai_sessions
-SET status = $1, waiting_for = $2, messages = $3::jsonb, updated_at = $4
+SET status = $1, waiting_for = $2, messages = $3::jsonb, updated_at = $4,
+    run_event_ids = NULL
 WHERE id = $5 AND store_id = $6
-RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at
+RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids
 `
 
 type SaveSessionParams struct {
@@ -2651,6 +2672,7 @@ type SaveSessionParams struct {
 	StoreID    uuid.UUID
 }
 
+// SaveSession 存运行的最终结果：运行到头了（成功，或最终失败），检查点标记一并清掉。
 func (q *Queries) SaveSession(ctx context.Context, arg SaveSessionParams) (AiSession, error) {
 	row := q.db.QueryRow(ctx, saveSession,
 		arg.Status,
@@ -2673,8 +2695,35 @@ func (q *Queries) SaveSession(ctx context.Context, arg SaveSessionParams) (AiSes
 		&i.Messages,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RunEventIds,
 	)
 	return i, err
+}
+
+const saveSessionCheckpoint = `-- name: SaveSessionCheckpoint :exec
+UPDATE ai_sessions
+SET messages = $1::jsonb, run_event_ids = $2::uuid[], updated_at = $3
+WHERE id = $4 AND store_id = $5
+`
+
+type SaveSessionCheckpointParams struct {
+	Messages    []byte
+	RunEventIds []uuid.UUID
+	UpdatedAt   pgtype.Timestamptz
+	ID          uuid.UUID
+	StoreID     uuid.UUID
+}
+
+// SaveSessionCheckpoint 在运行中途存检查点：只改消息和已接进消息的事件编号，状态和等待对象不动。
+func (q *Queries) SaveSessionCheckpoint(ctx context.Context, arg SaveSessionCheckpointParams) error {
+	_, err := q.db.Exec(ctx, saveSessionCheckpoint,
+		arg.Messages,
+		arg.RunEventIds,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.StoreID,
+	)
+	return err
 }
 
 const setRequestAnswered = `-- name: SetRequestAnswered :one

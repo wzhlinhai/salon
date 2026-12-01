@@ -70,6 +70,8 @@ type Message struct {
 	FirstKept int    `json:"first_kept,omitempty"`
 	// Usage 是模型这次响应带回的用量，只在内存里传给记账和评测：不进会话的持久化 JSON，也不发回模型。
 	Usage *Usage `json:"-"`
+	// Truncated 表示模型因为输出长度上限（finish_reason 为 length）而被截断，只在内存里传给工具循环：不进会话的持久化 JSON，也不发回模型。
+	Truncated bool `json:"-"`
 }
 
 // Model 是一次聊天补全的模型适配接口。
@@ -81,6 +83,8 @@ type Model interface {
 type ModelError struct {
 	Status int
 	Err    error
+	// RetryAfter 是上游用 Retry-After 头要求等待的时间，没给或不是秒数时为 0。
+	RetryAfter time.Duration
 }
 
 func (e *ModelError) Error() string { return ErrUnavailable.Error() }
@@ -120,6 +124,7 @@ type Chat struct {
 	record       CallRecorder
 	extension    Extension
 	compaction   CompactConfig
+	sleep        func(ctx context.Context, d time.Duration) error
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -157,6 +162,12 @@ func (c *Chat) WithCallRecorder(record CallRecorder) *Chat {
 // WithCompaction 设置上下文压缩的窗口和阈值；不设置时用默认值（DefaultCompactConfig）。返回自身，便于链式构造。
 func (c *Chat) WithCompaction(cfg CompactConfig) *Chat {
 	c.compaction = cfg
+	return c
+}
+
+// WithSleep 设置模型调用重试的等待函数；不设置时真实等待，测试注入立即返回的函数。返回自身，便于链式构造。
+func (c *Chat) WithSleep(sleep func(ctx context.Context, d time.Duration) error) *Chat {
+	c.sleep = sleep
 	return c
 }
 
@@ -201,7 +212,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	loop := Loop{
 		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)},
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: c.record, Compaction: c.compaction,
+		Record: c.record, Compaction: c.compaction, Sleep: c.sleep,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)

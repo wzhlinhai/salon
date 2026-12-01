@@ -52,6 +52,10 @@ type RunInput struct {
 	// FollowUp 取排队输入（照 pi 的 followUp）：运行自然结束前，取本组运行期间到达的同分组键新事件，
 	// 接到当前会话继续跑；返回空就照常结束。nil 表示不做排队输入（汇总、员工对话、测试和评测）。
 	FollowUp func(ctx context.Context) ([]dbgen.AiInboxEvent, error)
+	// Checkpoint 在运行中途把会话消息存下来，并记下已经接进消息的事件编号（工单 #449）：运行崩溃、重启或租约丢失后，
+	// 同一组事件被重新认领时接着这份消息跑。它在同一事务里先确认收件箱租约还是本次的 token（不是就返回 ErrLeaseLost、不改会话），再写会话。
+	// nil 表示不存检查点（员工对话、汇总、测试和评测）。
+	Checkpoint func(ctx context.Context, messages json.RawMessage, eventIDs []uuid.UUID) error
 }
 
 // RunResult 是一次运行要保存的结果。Messages 为空时沿用会话原来的消息。
@@ -318,7 +322,11 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 				return events, err
 			}
 		}
-		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run, followUp)
+		var checkpoint func(context.Context, json.RawMessage, []uuid.UUID) error
+		if !conversationGroup(group.subject) {
+			checkpoint = checkpointer(pool, tenantID, storeID, inbox.ID, token, session.ID, clock)
+		}
+		result, runErr := runGroup(ctx, pool, tenantID, storeID, claimed, session, group.events, groupNow, run, followUp, checkpoint)
 		group.events = append(group.events[:len(group.events):len(group.events)], queued...)
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
@@ -357,6 +365,7 @@ func claimInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 			return err
 		}
 		claimed = row
+		// 崩溃的事件到次数上限变成最终 failed 时，会话的 run_event_ids 不清：它只用来给事件编号去重，留着无害，查询不为此改。
 		failure := failureReasonInterrupted
 		reset, err := q.ResetRunningEvents(ctx, dbgen.ResetRunningEventsParams{
 			MaxAttempts: MaxAttempts, FailureMessage: &failure, StoreID: storeID, InboxID: inboxID,
@@ -515,7 +524,7 @@ func sessionFor(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 	return session, err
 }
 
-func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc, followUp func(context.Context) ([]dbgen.AiInboxEvent, error)) (result RunResult, err error) {
+func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc, followUp func(context.Context) ([]dbgen.AiInboxEvent, error), checkpoint func(context.Context, json.RawMessage, []uuid.UUID) error) (result RunResult, err error) {
 	runCtx, cancel := context.WithTimeoutCause(ctx, RunTimeout, errRunDeadline)
 	defer cancel()
 	defer func() {
@@ -524,11 +533,30 @@ func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UU
 		}
 	}()
 	return run(runCtx, RunInput{
-		TenantID: tenantID, StoreID: storeID, Inbox: inbox, Session: session, Events: events, Now: now, FollowUp: followUp,
+		TenantID: tenantID, StoreID: storeID, Inbox: inbox, Session: session, Events: events, Now: now, FollowUp: followUp, Checkpoint: checkpoint,
 		Tx: func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 			return db.InTenant(ctx, pool, tenantID, fn)
 		},
 	})
+}
+
+// checkpointer 返回 RunInput.Checkpoint 的实现：同一事务里先续租（租约已不是本 token 就返回 ErrLeaseLost，不写会话），再把消息和事件编号写进会话。
+func checkpointer(pool *pgxpool.Pool, tenantID, storeID, inboxID, token, sessionID uuid.UUID, clock func() time.Time) func(context.Context, json.RawMessage, []uuid.UUID) error {
+	return func(ctx context.Context, messages json.RawMessage, eventIDs []uuid.UUID) error {
+		now := clock()
+		return db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+			if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
+				LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: inboxID, StoreID: storeID, LeaseToken: &token,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				return ErrLeaseLost
+			} else if err != nil {
+				return err
+			}
+			return q.SaveSessionCheckpoint(ctx, dbgen.SaveSessionCheckpointParams{
+				Messages: messages, RunEventIds: eventIDs, UpdatedAt: timestamp(now), ID: sessionID, StoreID: storeID,
+			})
+		})
+	}
 }
 
 func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, result RunResult, now time.Time) error {
@@ -611,6 +639,12 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 		}
 		if err != nil {
 			return err
+		}
+		if session.ID != uuid.Nil && len(rows) > 0 && len(failedEvents(rows)) == len(rows) {
+			// 这组事件都最终失败了，不会再接着跑：检查点标记清掉（可重试的失败要留着，下次认领时接着跑）。
+			if err := q.ClearSessionCheckpoint(ctx, dbgen.ClearSessionCheckpointParams{ID: session.ID, StoreID: storeID}); err != nil {
+				return err
+			}
 		}
 		return recordFailures(ctx, q, now, failedEvents(rows), failureReason(runErr), runErr)
 	})

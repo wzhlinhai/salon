@@ -577,6 +577,15 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 系统提示要求模型：写操作只会生成草稿，必须由有权限的人确认后才生效，不得说「已办好/已开单」；开单前先用 search_customers、list_items、quote_item_price、list_customer_cards 查清顾客、项目和价格，查不到或有歧义时先问员工；团购开单只针对已核销且未关联单据的核销记录（list_redemptions 的 unlinked_only），AI 不能核销。一次对话最多 6 次模型调用、每次响应最多 8 个 `tool_calls`，超过都返回 502；工具结果仍按 16000 字截断，整个请求仍有 120 秒期限。
 
+### 模型调用错误恢复（#449）
+
+`ai.Loop` 的每次模型调用走 `callModel`（`internal/ai/retry.go`），员工对话和后台运行共用。分类器和压缩摘要的调用不重试，它们各有兜底。
+
+- 重试：`ModelError` 的状态码为 429 或 500–599，或状态码为 0 的连接错误（ctx 取消或超时、`ErrMalformedResponse`、`ErrNotConfigured` 除外）。其余 4xx 不重试。最多重试 3 次（共 4 次），退避 1s、2s、4s 加不超过 20% 的抖动；上游带了 `Retry-After`（秒数，`openai.go` 的 `modelError` 读进 `ModelError.RetryAfter`）就按它等，最多 30 秒。等待会越过 ctx 截止时间时不等，直接返回最后一次的错误。每次尝试都经 `ChatRecorded` 记一条 `ai_model_calls`；每次重试 `slog.Warn` 一行；`ModelDone` 只看最后一次结果。`Loop.Sleep` 可注入，测试不真等。
+- 截断：`finish_reason` 为 `length` 时 `Message.Truncated`（只在内存里，`json:"-"`）为真。没有工具调用的截断回答会续写：半截作为 assistant 消息，加一条 user 提示（`ContinueNotice`）再请求，结果与半截合成一条 assistant 消息，提示不进 history；最多续写 2 次，仍截断就照用并 `slog.Warn`。带工具调用的截断回答一个调用都不执行，每个补一条结果（`TruncatedCallNotice`），进入下一轮。Model 接口没有单次请求的输出上限，所以不做「先提高上限」。
+
+门店运行和员工收件箱运行（不含员工对话、汇总）在每个工具调用前后存检查点，中断后接着跑：`ai_sessions.run_event_ids`（迁移 00077）记着已经接进 history 的事件编号。`RunInput.Checkpoint` 由 worker 实现：同一事务里先续租约（不是本 token 返回 `ErrLeaseLost`），再写 `messages`、`run_event_ids`、`updated_at`。存的时机是带工具调用的回答追加进 history 之后（第一个工具执行之前）和每个工具结果追加之后；检查点出错，循环以这个错误结束，照原有规则重试。`run_event_ids` 只在事件终结时清空：`saveGroup` 置 done，或 `failGroup` 把事件置为最终 failed；可重试的失败和崩溃后 `ResetRunningEvents` 放回 pending 都保留。重新认领后，已在 `run_event_ids` 里的事件不再接进 history（全在里面就不加 user 消息），没有工具结果的调用补一条中断说明、不重跑任何工具；排队输入的事件编号并进下一次检查点。重启次数上限就是 `TakePendingEvents` 的 `MaxAttempts`（3），相当于 pi 的 restartLimit。写检查点时运行期限到了，写库失败不当作可重试的失败，运行按撞上限结束，会话仍由 `saveLimitSession` 存。
+
 ### 上下文压缩
 
 员工对话和后台运行（门店、员工、汇总）共用一个压缩函数 `ai.Compactor.Compact`（照 pi 的 compaction，相当于它的 transformContext），每次调模型前检查，也是工单 #423 第 3 条的实现。

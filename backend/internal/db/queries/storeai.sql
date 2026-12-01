@@ -186,11 +186,24 @@ VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.narg(s
         'active', NULL, '[]'::jsonb, sqlc.arg(now), sqlc.arg(now))
 RETURNING *;
 
+-- SaveSession 存运行的最终结果：运行到头了（成功，或最终失败），检查点标记一并清掉。
 -- name: SaveSession :one
 UPDATE ai_sessions
-SET status = sqlc.arg(status), waiting_for = sqlc.narg(waiting_for), messages = sqlc.arg(messages)::jsonb, updated_at = sqlc.arg(updated_at)
+SET status = sqlc.arg(status), waiting_for = sqlc.narg(waiting_for), messages = sqlc.arg(messages)::jsonb, updated_at = sqlc.arg(updated_at),
+    run_event_ids = NULL
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id)
 RETURNING *;
+
+-- SaveSessionCheckpoint 在运行中途存检查点：只改消息和已接进消息的事件编号，状态和等待对象不动。
+-- name: SaveSessionCheckpoint :exec
+UPDATE ai_sessions
+SET messages = sqlc.arg(messages)::jsonb, run_event_ids = sqlc.arg(run_event_ids)::uuid[], updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id);
+
+-- ClearSessionCheckpoint 在事件最终失败而会话消息不另存时清掉检查点标记。
+-- name: ClearSessionCheckpoint :exec
+UPDATE ai_sessions SET run_event_ids = NULL
+WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id);
 
 -- name: DueTimers :many
 SELECT * FROM ai_timers

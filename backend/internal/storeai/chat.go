@@ -374,7 +374,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithExtension(ai.Extension{
+		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithExtension(ai.Extension{
 		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory),
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})

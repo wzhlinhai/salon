@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -18,6 +20,15 @@ const StopNotice = "已停止"
 
 // ErrStopLimit 表示 BeforeStop 连续要求继续超过 MaxStopContinues 次，循环被中止。
 var ErrStopLimit = errors.New("ai loop: before-stop asked to continue too many times")
+
+// MaxContinuations 是一条回答因长度被截断（Message.Truncated）时最多续写几次；续写后仍被截断就按现有的用。
+const MaxContinuations = 2
+
+// ContinueNotice 是续写被截断的回答时追加的 user 消息；它只出现在那次续写请求里，不进 history。
+const ContinueNotice = "你的上一条回答因为长度被截断了，请从断处接着写，不要重复已经写过的内容。"
+
+// TruncatedCallNotice 是带工具调用的回答被长度截断时，每个调用的工具结果：参数可能不完整，一个都不执行。
+const TruncatedCallNotice = "输出被截断，这次调用没有执行，请重新发起"
 
 // ToolResult 是一次工具调用将写进 history 的结果，BeforeTool 拦下的、被中止的调用也一样走 AfterTool。
 type ToolResult struct {
@@ -74,11 +85,16 @@ type Loop struct {
 	// ModelDone 在每次模型调用返回后调用（err 是模型错误，成功时为 nil）：返回非空就按 Stop 结束（Err 为空时正常结束，
 	// 这次的响应不进 history）；返回 nil 时模型出错就把 err 原样交回调用方，成功就继续。
 	ModelDone func(ctx context.Context, err error) *Stop
+	// Sleep 是模型调用重试前的等待，测试注入它免得真等；nil 表示真实等待（ctx 先结束就提前返回）。
+	Sleep func(ctx context.Context, d time.Duration) error
+	// Checkpoint 在模型返回带工具调用的回答、追加进 history 之后（执行第一个工具之前），和每个工具结果追加进 history 之后调用，
+	// 用来把 history 存下以便运行中途断了能接上；返回错误就以这个错误结束循环。nil 表示不存检查点。
+	Checkpoint func(ctx context.Context, history []Message) error
 	Hooks
 }
 
 // Run 跑循环直到结束，返回最终的 history（调用方交来的 history 加上本次新增的消息）。出错时 history 同样返回，
-// 每条 assistant 工具调用后面都已补齐工具结果，调用方可以照常保存。
+// 每条 assistant 工具调用后面都已补齐工具结果，调用方可以照常保存（检查点出错时除外：这一批可能只补了一部分）。
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta}
 	continues := 0
@@ -102,16 +118,34 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 				history = sent[1:]
 			}
 		}
-		message, err := ChatRecorded(ctx, l.Model, sent, l.Tools, l.Meta, l.Record)
-		if l.ModelDone != nil {
-			if stop := l.ModelDone(ctx, err); stop != nil {
-				return history, stop.Err
-			}
-		}
-		if err != nil {
+		message, finished, err := l.modelTurn(ctx, sent)
+		if finished || err != nil {
 			return history, err
 		}
+		for n := 0; n < MaxContinuations && message.Truncated && len(message.ToolCalls) == 0; n++ {
+			partial := message
+			partial.Role, partial.Usage = RoleAssistant, nil
+			ask := append(append([]Message(nil), sent...), partial, Message{Role: RoleUser, Content: ContinueNotice})
+			next, finished, err := l.modelTurn(ctx, ask)
+			if finished || err != nil {
+				return history, err
+			}
+			next.Content = message.Content + next.Content
+			message = next
+		}
+		if message.Truncated && len(message.ToolCalls) == 0 {
+			slog.Warn("ai model reply still truncated after continuing", "continuations", MaxContinuations)
+		}
 		message.Role = RoleAssistant
+		truncatedCalls := message.Truncated && len(message.ToolCalls) > 0
+		if truncatedCalls {
+			// 半截的参数不一定是合法 JSON，换成空对象：history 要能原样发回模型和存进会话。
+			for i, call := range message.ToolCalls {
+				if !json.Valid([]byte(call.Arguments)) {
+					message.ToolCalls[i].Arguments = "{}"
+				}
+			}
+		}
 		history = append(history, message)
 		if len(message.ToolCalls) == 0 {
 			extra, err := l.settle(ctx, history, &continues)
@@ -122,10 +156,16 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 			continue
 		}
 		continues = 0
+		if err := l.checkpoint(ctx, history); err != nil {
+			return history, err
+		}
 		stopBatch, notice := false, ""
+		if truncatedCalls {
+			notice = TruncatedCallNotice
+		}
 		for _, call := range message.ToolCalls {
 			result := ToolResult{Blocked: true, Text: notice}
-			if !stopBatch {
+			if !stopBatch && !truncatedCalls {
 				reason := ""
 				if l.BeforeTool != nil {
 					reason, stopBatch = l.BeforeTool(ctx, call)
@@ -144,6 +184,9 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 				l.AfterTool(ctx, call, &result)
 			}
 			history = append(history, Message{Role: RoleTool, Content: result.Text, ToolCallID: call.ID})
+			if err := l.checkpoint(ctx, history); err != nil {
+				return history, err
+			}
 		}
 		var stop *Stop
 		if l.AfterRound != nil {
@@ -164,6 +207,25 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 		}
 		history = append(history, extra...)
 	}
+}
+
+// modelTurn 调一次模型（含重试），再交给 ModelDone：finished 为 true 表示它要求结束，err 是结束的错误（可为 nil）。
+func (l *Loop) modelTurn(ctx context.Context, sent []Message) (message Message, finished bool, err error) {
+	message, err = l.callModel(ctx, sent)
+	if l.ModelDone != nil {
+		if stop := l.ModelDone(ctx, err); stop != nil {
+			return message, true, stop.Err
+		}
+	}
+	return message, false, err
+}
+
+// checkpoint 调检查点函数；没有就什么都不做。
+func (l *Loop) checkpoint(ctx context.Context, history []Message) error {
+	if l.Checkpoint == nil {
+		return nil
+	}
+	return l.Checkpoint(ctx, history)
 }
 
 // execute 执行一次调用并给出初始的结果文字。

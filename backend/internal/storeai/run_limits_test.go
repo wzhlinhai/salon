@@ -496,10 +496,17 @@ func TestRunDeadlineDuringToolCompletesEveryCall(t *testing.T) {
 				if err := json.Unmarshal(allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages, &saved); err != nil {
 					t.Fatal(err)
 				}
+				found := false
 				for _, message := range saved {
-					if message.ToolCallID == "s1" && !strings.Contains(message.Content, "已中止") {
-						t.Fatalf("interrupted call result = %q", message.Content)
+					if message.ToolCallID == "s1" {
+						found = true
+						if !strings.Contains(message.Content, "已中止") {
+							t.Fatalf("interrupted call result = %q", message.Content)
+						}
 					}
+				}
+				if !found {
+					t.Fatalf("saved history %+v has no tool message for s1", saved)
 				}
 			}
 		})

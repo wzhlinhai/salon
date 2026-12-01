@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -53,6 +54,8 @@ type Runner struct {
 	Logger     *slog.Logger
 	// Compaction 是上下文压缩的窗口和阈值；全零值用默认配置（见 ai.CompactConfig）。
 	Compaction ai.CompactConfig
+	// Sleep 是模型调用重试的等待函数，原样交给 ai.Loop；为空时真实等待，测试注入立即返回的函数。
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 type runContext struct {
@@ -77,6 +80,9 @@ type runContext struct {
 	draftCalls int
 	// draftIDs 是员工运行里创建的草稿编号，按工具返回的结果记下，运行保存时补上 reminder_id。
 	draftIDs []uuid.UUID
+
+	// fed 是已经接进会话消息的事件编号：接着跑时从会话里带回来的，加上本次新接的（含排队输入）；每次存检查点都带上它。
+	fed []uuid.UUID
 
 	// 以下是工具循环钩子（loop_hooks.go）在一次运行里的状态。
 	logger    *slog.Logger
@@ -175,6 +181,8 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		if err != nil {
 			return RunResult{}, err
 		}
+		// 上次运行在工具执行到一半时中断：没有结果的调用补一条中断说明，一个工具都不重跑。
+		history = completeInterruptedCalls(history)
 	}
 	if rc.storeRun {
 		rc.events = in.Events
@@ -183,11 +191,22 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		return RunResult{Messages: in.Session.Messages, Status: in.Session.Status}, nil
 	}
 	if rc.digest == nil {
-		eventInput, err := eventBatch(rc.events, rc.facts)
-		if err != nil {
-			return RunResult{}, err
+		// 接着跑：会话里记着已经接进消息的事件，它们不再重复接入；其余的照常作为一批新输入，全都已经在里面就直接从会话继续。
+		fresh := rc.events
+		if len(in.Session.RunEventIds) > 0 {
+			rc.fed = slices.Clone(in.Session.RunEventIds)
+			fresh = slices.DeleteFunc(slices.Clone(rc.events), func(event dbgen.AiInboxEvent) bool {
+				return slices.Contains(in.Session.RunEventIds, event.ID)
+			})
 		}
-		history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
+		if len(fresh) > 0 {
+			eventInput, err := eventBatch(fresh, rc.facts)
+			if err != nil {
+				return RunResult{}, err
+			}
+			history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
+			rc.fed = append(rc.fed, eventIDs(fresh)...)
+		}
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
 	tools := rc.tools()
@@ -207,7 +226,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、钩子（AfterRound、BeforeStop）说结束、中止信号（运行期限到，见 runDeadlineHit）。
 	loop := ai.Loop{
 		Model: model, Tools: tools, System: system, Meta: meta,
-		Record: aiusage.TxRecorder(aiusage.Tx(in.Tx), logger), Compaction: r.Compaction,
+		Record: aiusage.TxRecorder(aiusage.Tx(in.Tx), logger), Compaction: r.Compaction, Sleep: r.Sleep,
 		Context: modelContext, OnCompact: rc.recordCompaction,
 		Execute: func(ctx context.Context, call ai.ToolCall) (json.RawMessage, error) {
 			return rc.execute(ctx, call.Name, call.Arguments)
@@ -216,6 +235,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		Hooks: ai.Hooks{
 			BeforeTool: rc.beforeTool, AfterTool: rc.afterTool, AfterRound: rc.afterRound, BeforeStop: rc.beforeStop,
 		},
+	}
+	if in.Checkpoint != nil && rc.digest == nil {
+		loop.Checkpoint = rc.checkpoint
 	}
 	history, loopErr := loop.Run(ctx, history)
 	var limit *RunLimitError
@@ -302,7 +324,54 @@ func (rc *runContext) followUp(ctx context.Context) ([]ai.Message, error) {
 		return nil, err
 	}
 	rc.status, rc.waitingFor = "", nil
+	rc.fed = append(rc.fed, eventIDs(kept)...)
 	return []ai.Message{{Role: ai.RoleUser, Content: string(input)}}, nil
+}
+
+// checkpoint 是 Loop.Checkpoint：把整段会话和已接进会话的事件编号存下来（RunInput.Checkpoint）。
+// 写检查点时运行期限到了：写库失败不当作可重试的失败，运行按撞上限结束，会话由 failGroup 照常保存。
+func (rc *runContext) checkpoint(ctx context.Context, history []ai.Message) error {
+	saved, err := json.Marshal(history)
+	if err != nil {
+		return err
+	}
+	err = rc.in.Checkpoint(ctx, saved, rc.fed)
+	if err != nil && runDeadlineHit(ctx) {
+		// 写检查点时期限刚好到了：不当作可重试的失败，交给后面的钩子按期限中止，会话由 failGroup 照常保存。
+		return nil
+	}
+	return err
+}
+
+// interruptedCallNotice 是上次运行在调用执行时中断、没有留下结果的工具调用补上的工具结果。
+const interruptedCallNotice = "上次运行在这次调用执行时中断了，不确定是否已经生效；如果是写操作，先查询确认再决定要不要重做"
+
+// completeInterruptedCalls 给会话末尾那条带工具调用的 assistant 消息里还没有结果的调用各补一条工具结果。
+// 末尾不是「assistant 工具调用加若干工具结果」的形状（正常结束的会话）时原样返回。
+func completeInterruptedCalls(history []ai.Message) []ai.Message {
+	last := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == ai.RoleAssistant && len(history[i].ToolCalls) > 0 {
+			last = i
+			break
+		}
+	}
+	if last < 0 {
+		return history
+	}
+	answered := map[string]bool{}
+	for _, message := range history[last+1:] {
+		if message.Role != ai.RoleTool {
+			return history
+		}
+		answered[message.ToolCallID] = true
+	}
+	for _, call := range history[last].ToolCalls {
+		if !answered[call.ID] {
+			history = append(history, ai.Message{Role: ai.RoleTool, Content: interruptedCallNotice, ToolCallID: call.ID})
+		}
+	}
+	return history
 }
 
 // callKey 是一次工具调用的比较键：工具名加规范化后的参数（对象键排序、去掉空白），参数不是合法 JSON 时用去空白的原文。
