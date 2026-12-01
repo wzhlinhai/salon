@@ -37,6 +37,11 @@ func OpenShop(t testing.TB) *Shop {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 开店时间定在一年前：开店月是结算月的下限，测试往前补录几天（月初会跨到上个月）不应被它拦住。
+	// 要测下限的测试自己 UPDATE stores.created_at。
+	if _, err := pool.Exec(context.Background(), "UPDATE stores SET created_at = now() - interval '1 year' WHERE id = $1", res.StoreID); err != nil {
+		t.Fatal(err)
+	}
 	s := &Shop{App: New(t, pool), t: t, Pool: pool, Res: res}
 	s.Owner = s.MustLogin("boss", OwnerPassword)
 	return s

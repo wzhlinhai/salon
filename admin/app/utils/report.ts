@@ -135,6 +135,16 @@ export function rangePresets(granularity: Granularity, today: string): { label: 
   ]
 }
 
+// 当前范围是哪一个快捷范围；自己填的起止不对应任何一个时为空串。
+// 几个快捷范围落在同一段时（每月 1 日「今天」就是「本月」，周一「本周」也是），认作本月：
+// 打开报表默认就是本月，「‹ ›」也按整月翻，标签跟着写本月才对得上。
+export function presetOf(range: ReportRange, today: string): string {
+  const matches = rangePresets(range.granularity, today)
+    .filter(p => p.range.from === range.from && p.range.to === range.to)
+    .map(p => p.label)
+  return matches.includes('本月') ? '本月' : matches[0] ?? ''
+}
+
 // 打开报表时的默认范围：按日是本月，按月是近 6 个月。
 export function defaultRange(granularity: Granularity, today: string): ReportRange {
   return rangePresets(granularity, today).find(p => p.label === (granularity === 'day' ? '本月' : '近 6 个月'))!.range

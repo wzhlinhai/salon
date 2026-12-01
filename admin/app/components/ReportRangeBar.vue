@@ -13,8 +13,7 @@ const granularity = computed({
   set: value => (range.value = switchGranularity(range.value, value, props.today))
 })
 const presets = computed(() => rangePresets(range.value.granularity, props.today))
-// 当前范围是哪一个快捷范围；自己填的起止不对应任何一个时为空。
-const preset = computed(() => presets.value.find(p => same(p.range, range.value))?.label ?? '')
+const preset = computed(() => presetOf(range.value, props.today))
 const problem = computed(() => rangeProblem(range.value, props.dayOnly))
 const month = computed(() => range.value.granularity === 'month')
 
@@ -25,10 +24,6 @@ const span = computed(() => {
   if (!from || !to) return '自己填起止'
   return from === to ? short(from) : `${short(from)} 至 ${short(to)}`
 })
-
-function same(a: ReportRange, b: ReportRange) {
-  return a.granularity === b.granularity && a.from === b.from && a.to === b.to
-}
 
 const earlier = computed(() => stepRange(range.value, -1, props.today))
 const later = computed(() => stepRange(range.value, 1, props.today))
