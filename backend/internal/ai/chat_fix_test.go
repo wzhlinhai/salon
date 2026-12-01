@@ -84,14 +84,13 @@ func TestChatManyToolCallsPerResponseAllRun(t *testing.T) {
 	}
 }
 
-func TestChatTimeoutReturnsBadGateway(t *testing.T) {
+func TestChatTimeoutReturnsErrTimeout(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, ai.ErrTimeout
 	}})
-	r := chatCall(t, s, s.Owner, []map[string]any{user("慢一点")})
-	if r.Status != http.StatusBadGateway || r.Body["detail"] != "AI 对话超时，请稍后再试" {
-		t.Fatalf("timeout = %d %v", r.Status, r.Body)
+	if _, err := askChat(t, s, s.Owner, nil, "慢一点"); !errors.Is(err, ai.ErrTimeout) {
+		t.Fatalf("timeout err = %v", err)
 	}
 }
 

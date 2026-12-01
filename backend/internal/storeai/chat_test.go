@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +192,13 @@ func TestSendAIMessageRejectsCustomerAndForeignConversation(t *testing.T) {
 	r := shop.HTTP(t, &ops.Caller{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, CustomerID: &customer}, "send_ai_message", map[string]any{"content": "你好"})
 	if r.Status != 403 || !strings.Contains(r.Detail(), ops.ErrForbidden.Error()) {
 		t.Fatalf("customer: got %d %s", r.Status, r.Detail())
+	}
+	if n := countRows(t, shop, "SELECT count(*) FROM ai_inbox_events"); n != 0 {
+		t.Fatalf("events = %d", n)
+	}
+	// 没登录：401，什么都不写。
+	if r := shop.HTTPWithToken(t, "", "send_ai_message", map[string]any{"content": "你好"}); r.Status != 401 {
+		t.Fatalf("unauthenticated: got %d %s", r.Status, r.Detail())
 	}
 	if n := countRows(t, shop, "SELECT count(*) FROM ai_inbox_events"); n != 0 {
 		t.Fatalf("events = %d", n)
@@ -1011,5 +1020,42 @@ func TestChatSaveFailureIsNotRetried(t *testing.T) {
 	}
 	if events := staffEvents(t, shop, staffID); len(events) != 1 || events[0].Status != "failed" {
 		t.Fatalf("events = %+v", events)
+	}
+}
+
+// 模型接口返回 500 或出错文字里带密钥、内部地址时，存进对话的失败说明只能是固定的中文说明。
+func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"message":"boom","type":"server_error","param":null,"code":null}}`))
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name  string
+		model ai.Model
+	}{
+		{"http 500", ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "super-secret-key"})},
+		{"error text", modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+			return ai.Message{}, errors.New("super-secret-key /internal-url")
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shop, now, _, token := chatShop(t, tc.model)
+			conversationID, _ := mustSend(t, shop, token, "查业绩", nil)
+			runOnce(t, shop, now, newRunner(shop, tc.model).Run)
+			conversation := getConversation(t, shop, token, conversationID)
+			if !sameStrings(messageSummary(conversation), []string{"user:查业绩", "assistant!:AI 暂时不可用，请稍后再试"}) {
+				t.Fatalf("conversation = %v", conversation)
+			}
+			raw, err := json.Marshal(conversation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range []string{"super-secret-key", server.URL, "/internal-url"} {
+				if strings.Contains(string(raw), secret) {
+					t.Fatalf("conversation leaked %q: %s", secret, raw)
+				}
+			}
+		})
 	}
 }

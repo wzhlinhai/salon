@@ -1,7 +1,6 @@
 package ai_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -70,6 +71,27 @@ func lastToolResult(messages []ai.Message) string {
 	return ""
 }
 
+// newChat 照员工对话运行（storeai）的组装方式给 ai.Chat 接上营业日和用量记录；模型取自 s.AIModel。
+func newChat(s *optest.Shop) *ai.Chat {
+	return ai.NewChat(s.Registry, s.AIModel, s.Now, func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
+		var day time.Time
+		err := db.InTenant(ctx, s.Pool, caller.TenantID, func(q *dbgen.Queries) error {
+			var err error
+			day, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
+			return err
+		})
+		return day, err
+	}).WithCallRecorder(aiusage.PoolRecorder(s.Pool, nil))
+}
+
+// askChat 以 token 对应的员工本人身份直接调 ai.Chat.Ask 问一句话。
+func askChat(t *testing.T, s *optest.Shop, token string, draftID *uuid.UUID, text string) (ai.Answer, error) {
+	t.Helper()
+	return newChat(s).Ask(context.Background(), s.MustCaller(token), draftID, []ai.Message{{Role: ai.RoleUser, Content: text}})
+}
+
+// chatCall 直接调 ai.Chat.Ask，把结果整理成 optest.Result：成功是 200 加 reply、sources、drafts；
+// 出错时状态取 ops.StatusOf，detail 是错误文字，调用方要断言具体错误时改用 askChat。
 func chatCall(t *testing.T, s *optest.Shop, token string, messages []map[string]any) optest.Result {
 	t.Helper()
 	return chatCallWithDraft(t, s, token, "", messages)
@@ -84,28 +106,24 @@ func chatCallWithDraft(t *testing.T, s *optest.Shop, token, draftID string, mess
 			break
 		}
 	}
-	payload := map[string]any{"content": content}
+	var draft *uuid.UUID
 	if draftID != "" {
-		payload["draft_id"] = draftID
+		parsed := uuid.MustParse(draftID)
+		draft = &parsed
 	}
-	body, err := json.Marshal(payload)
+	answer, err := askChat(t, s, token, draft, content)
+	if err != nil {
+		return optest.Result{Status: ops.StatusOf(err), Body: map[string]any{"detail": err.Error()}}
+	}
+	raw, err := json.Marshal(answer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	rec := httptest.NewRecorder()
-	s.Handler.ServeHTTP(rec, req)
 	var out map[string]any
-	if rec.Body.Len() > 0 {
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode chat response %q: %v", rec.Body.String(), err)
-		}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
 	}
-	return optest.Result{Status: rec.Code, Body: out}
+	return optest.Result{Status: http.StatusOK, Body: out}
 }
 
 func user(text string) map[string]any { return map[string]any{"role": "user", "content": text} }
@@ -475,59 +493,31 @@ func TestExplainCommissionTenantAndStoreIsolation(t *testing.T) {
 	}
 }
 
-func TestChatUnconfiguredValidationAndOpenAPI(t *testing.T) {
+func TestChatUnconfiguredReturnsErrNotConfigured(t *testing.T) {
 	s := optest.OpenShop(t)
-	if r := chatCall(t, s, s.Owner, []map[string]any{user("你好")}); r.Status != http.StatusServiceUnavailable || r.Body["detail"] != "AI 未启用" {
-		t.Fatalf("unconfigured = %d %v", r.Status, r.Body)
-	}
-	if r := chatCall(t, s, "", []map[string]any{user("你好")}); r.Status != http.StatusUnauthorized || r.Body["detail"] != "unauthenticated" {
-		t.Fatalf("unauthenticated = %d %v", r.Status, r.Body)
-	}
-	if r := chatCall(t, s, s.Owner, []map[string]any{user("   ")}); r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "消息内容不能为空" {
-		t.Fatalf("empty = %d %v", r.Status, r.Body)
-	}
-	if r := chatCall(t, s, s.Owner, []map[string]any{user(strings.Repeat("字", 4001))}); r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "单条消息最多 4000 字" {
-		t.Fatalf("too long = %d %v", r.Status, r.Body)
-	}
-
-	rec := httptest.NewRecorder()
-	s.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"/api/ai/chat"`) {
-		t.Fatalf("openapi = %d %s", rec.Code, rec.Body.String())
+	if _, err := askChat(t, s, s.Owner, nil, "你好"); !errors.Is(err, ai.ErrNotConfigured) {
+		t.Fatalf("unconfigured err = %v", err)
 	}
 }
 
-func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":{"message":"boom","type":"server_error","param":null,"code":null}}`))
-	}))
-	defer server.Close()
+// 同步对话接口已删：员工对话只走 send_ai_message 和员工收件箱，不能再绕过收件箱直接写对话。
+func TestSyncChatEndpointIsGone(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "super-secret-key"}))
-	r := chatCall(t, s, s.Owner, []map[string]any{user("查业绩")})
-	raw, err := json.Marshal(r.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Status != http.StatusBadGateway || r.Body["detail"] != "AI 暂时不可用，请稍后再试" {
-		t.Fatalf("model error = %d %v", r.Status, r.Body)
-	}
-	for _, secret := range []string{"super-secret-key", server.URL} {
-		if strings.Contains(string(raw), secret) {
-			t.Fatalf("response leaked %q: %s", secret, raw)
-		}
-	}
-
 	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{}, errors.New("super-secret-key /internal-url")
+		t.Fatal("the removed endpoint must not reach the model")
+		return ai.Message{}, nil
 	}})
-	r = chatCall(t, s, s.Owner, []map[string]any{user("查业绩")})
-	raw, err = json.Marshal(r.Body)
-	if err != nil {
-		t.Fatal(err)
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat", strings.NewReader(`{"content":"你好"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+s.Owner)
+	rec := httptest.NewRecorder()
+	s.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/ai/chat = %d %s", rec.Code, rec.Body.String())
 	}
-	if r.Status != http.StatusBadGateway || r.Body["detail"] != "AI 暂时不可用，请稍后再试" || strings.Contains(string(raw), "super-secret-key") || strings.Contains(string(raw), "/internal-url") {
-		t.Fatalf("fake error leaked: %d %s", r.Status, raw)
+	rec = httptest.NewRecorder()
+	s.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"/api/ai/chat"`) || !strings.Contains(rec.Body.String(), "send_ai_message") {
+		t.Fatalf("openapi = %d, want send_ai_message listed and /api/ai/chat gone", rec.Code)
 	}
 }

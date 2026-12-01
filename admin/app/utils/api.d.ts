@@ -4,23 +4,6 @@
  */
 
 export interface paths {
-    "/api/ai/chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** AI 对话：按本人权限查询营业数据、会员余额和提成 */
-        post: operations["ai_chat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -4679,29 +4662,6 @@ export interface components {
                 [key: string]: number;
             };
         };
-        ChatAnswer: {
-            conversation_id: string;
-            drafts: components["schemas"]["DraftView"][];
-            message_id: string;
-            reply: string;
-            sources: components["schemas"]["Source"][];
-            title: string;
-        };
-        ChatInputBody: {
-            /** @description 用户说的这句话，最多 4000 字 */
-            content: string;
-            /**
-             * Format: uuid
-             * @description 要接着聊的本人历史会话；不填时新建对话
-             */
-            conversation_id?: string;
-            /** @description 人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的 */
-            draft_id?: string;
-            /** @description 正在修改的草稿摘要，用于显示「正在改：…」 */
-            editing?: string;
-            /** @description 实际发给模型的话，修改草稿时带草稿编号；最多 4000 字 */
-            sent?: string;
-        };
         CheckoutOrderInput: {
             order_id: string;
             /** @description 现场补差等支付；团购支付由系统按关联的团购券生成，不在此填写 */
@@ -7748,14 +7708,6 @@ export interface components {
             reason: "服务中" | "休息" | "迟到" | "顾客指定他人" | "其他";
             staff_id: string;
         };
-        Source: {
-            arguments: {
-                [key: string]: unknown;
-            };
-            error?: string;
-            ok: boolean;
-            tool: string;
-        };
         Staff: {
             /** @description 是否在职 */
             active: boolean;
@@ -8282,39 +8234,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    ai_chat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatInputBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatAnswer"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
     login: {
         parameters: {
             query?: never;

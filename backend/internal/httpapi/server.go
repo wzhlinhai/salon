@@ -30,8 +30,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/commission"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/dataio"
-	"github.com/wzhlinhai/salon/backend/internal/db"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/debts"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
@@ -70,12 +68,10 @@ type Config struct {
 	AuthenticateCustomer Authenticator
 	Login                LoginFunc
 	CustomerLogin        CustomerLoginFunc
-	// AIModel 返回 AI 对话使用的模型；返回 nil 时 /api/ai/chat 返回 503。
+	// AIModel 返回 AI 对话使用的模型；返回 nil 时发话（send_ai_message）返回 503。
 	AIModel func() ai.Model
 	// AIPrices 是按模型配的单价，用来估算 AI 用量汇总里的花费；没配的模型不估算。
 	AIPrices aiusage.Prices
-	// AICompaction 是 AI 对话上下文压缩的窗口和阈值；全零值用默认配置。
-	AICompaction ai.CompactConfig
 	// AIAgent 表示门店 AI 循环在跑；不在跑时员工发话（send_ai_message）返回 503 AI 未启用。
 	AIAgent bool
 }
@@ -122,16 +118,6 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	if model == nil {
 		model = func() ai.Model { return nil }
 	}
-	chat := ai.NewChat(reg, model, cfg.Now, func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
-		var day time.Time
-		err := db.InTenant(ctx, pool, caller.TenantID, func(q *dbgen.Queries) error {
-			var err error
-			day, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
-			return err
-		})
-		return day, err
-	}).WithCallRecorder(aiusage.PoolRecorder(pool, nil)).WithCompaction(cfg.AICompaction)
-	registerChat(api, aiconversations.NewChatService(pool, chat, cfg.Now))
 	aiconversations.Register(reg)
 	groupbuy.Register(reg, cfg.Groupbuy)
 	stores.Register(reg)

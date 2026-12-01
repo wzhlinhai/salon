@@ -38,14 +38,14 @@ const (
 	maxNoteSummaryRunes    = 60
 )
 
-// 对话失败时存给员工看的说明，说法和同步接口 POST /api/ai/chat 的错误一致。
+// 对话失败时存给员工看的说明，不带模型或内部错误的原文。
 const (
 	failureTextNotConfigured = "AI 未启用"
 	failureTextTimeout       = "AI 对话超时，请稍后再试"
 	failureTextUnavailable   = "AI 暂时不可用，请稍后再试"
 )
 
-// SendAIMessageInput 是员工发给 AI 的一句话，字段和校验同 POST /api/ai/chat。
+// SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
 type SendAIMessageInput struct {
 	ConversationID *uuid.UUID `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
 	Content        string     `json:"content" doc:"用户说的这句话，最多 4000 字"`

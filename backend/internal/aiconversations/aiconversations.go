@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,10 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -52,23 +49,6 @@ func ValidateContent(content, sent string) error {
 		return ErrContentTooLong
 	}
 	return nil
-}
-
-// ChatInput 是一次 AI 对话的输入。
-type ChatInput struct {
-	ConversationID *uuid.UUID
-	Content        string
-	Sent           string
-	Editing        string
-	DraftID        *uuid.UUID
-}
-
-// ChatAnswer 是一次对话的最终回答、保存到的历史会话和本次保存的 user 消息。
-type ChatAnswer struct {
-	ai.Answer
-	ConversationID uuid.UUID `json:"conversation_id"`
-	Title          string    `json:"title"`
-	MessageID      uuid.UUID `json:"message_id"`
 }
 
 // ConversationSummary 是本人历史会话列表里的一项。
@@ -126,81 +106,6 @@ type ConversationDetail struct {
 	// Pending 为 true 表示还有员工发的话或草稿处理结果在收件箱里排队或正在跑，前端据此继续轮询。
 	Pending  bool                  `json:"pending"`
 	Messages []ConversationMessage `json:"messages"`
-}
-
-// ChatService 执行一次 AI 对话：读取会话历史、调用模型，并在成功后保存消息。
-type ChatService struct {
-	pool *pgxpool.Pool
-	chat *ai.Chat
-	now  func() time.Time
-}
-
-// NewChatService 返回 AI 对话服务；now 是本次对话使用的时钟。
-func NewChatService(pool *pgxpool.Pool, chat *ai.Chat, now func() time.Time) *ChatService {
-	return &ChatService{pool: pool, chat: chat, now: now}
-}
-
-// Ask 用调用者本人的权限回答一句话，并把本次对话保存成本人的历史会话。
-func (s *ChatService) Ask(ctx context.Context, caller ops.Caller, in ChatInput) (ChatAnswer, error) {
-	content := strings.TrimSpace(in.Content)
-	sent := TrimmedOrNil(in.Sent)
-	editing := TrimmedOrNil(in.Editing)
-	asked := content
-	if sent != nil {
-		asked = truncateRunes(strings.TrimSpace(*sent), MaxContentRunes)
-	}
-	now := s.now()
-
-	var history []ai.Message
-	err := db.InTenant(ctx, s.pool, caller.TenantID, func(q *dbgen.Queries) error {
-		if in.ConversationID == nil {
-			history = []ai.Message{{Role: ai.RoleUser, Content: asked}}
-			return nil
-		}
-		c, err := q.GetAIConversation(ctx, dbgen.GetAIConversationParams{StoreID: caller.StoreID, StaffID: caller.StaffID, ID: *in.ConversationID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ops.ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		// 同步接口没有「之后才发的话」，截止取最大序号；它不写压缩记录，只在 Ask 里按需压缩（#411 会删掉这个入口）。
-		loaded, err := LoadHistory(ctx, q, caller.StoreID, c.ID, math.MaxInt64)
-		if err != nil {
-			return err
-		}
-		history = append(loaded.Messages, ai.Message{Role: ai.RoleUser, Content: asked})
-		return nil
-	})
-	if err != nil {
-		return ChatAnswer{}, err
-	}
-
-	answer, err := s.chat.Ask(ctx, caller, in.DraftID, history)
-	if err != nil {
-		return ChatAnswer{}, err
-	}
-
-	var conversation dbgen.AiConversation
-	var messageID uuid.UUID
-	err = db.InTenant(ctx, s.pool, caller.TenantID, func(q *dbgen.Queries) error {
-		c, err := OpenConversation(ctx, q, caller, now, in.ConversationID, content)
-		if err != nil {
-			return err
-		}
-		conversation = c
-		userMessage, err := AddUserMessage(ctx, q, caller, c.ID, now, content, sent, editing)
-		if err != nil {
-			return err
-		}
-		messageID = userMessage.ID
-		_, err = AddAssistantMessage(ctx, q, caller, c.ID, now, answer)
-		return err
-	})
-	if err != nil {
-		return ChatAnswer{}, err
-	}
-	return ChatAnswer{Answer: answer, ConversationID: conversation.ID, Title: conversation.Title, MessageID: messageID}, nil
 }
 
 // OpenConversation 在调用者本人名下接回一个会话（取消归档、刷新更新时刻），id 为空时新建，标题取 content。
