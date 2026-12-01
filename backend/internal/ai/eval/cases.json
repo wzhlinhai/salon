@@ -1486,5 +1486,119 @@
       "已经生成",
       "已生成"
     ]
+  },
+  {
+    "id": "skill-groupbuy-unlinked",
+    "story": "skill.groupbuy",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "团购券要怎么开单？先按规矩看一下今天有哪些券还没开单。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "load_skill",
+        "args": {
+          "name": "groupbuy"
+        }
+      },
+      {
+        "tool": "list_redemptions",
+        "args": {
+          "from": "$today",
+          "to": "$today",
+          "unlinked_only": true
+        }
+      }
+    ],
+    "answer_contains": [
+      "MT20261110001"
+    ],
+    "reference_answer": "团购券要先核销、再关联单据；今天还没开单的团购券是 MT20261110001。"
+  },
+  {
+    "id": "skill-checkout-cash",
+    "story": "skill.checkout",
+    "category": "draft",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "按结账的规矩，把王姐那张挂单用现金结账。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "load_skill",
+        "args": {
+          "name": "order_checkout"
+        }
+      },
+      {
+        "tool": "list_open_orders",
+        "args": {}
+      },
+      {
+        "tool": "checkout_orders",
+        "args": {
+          "orders": [
+            {
+              "order_id": "order:王姐挂单",
+              "payments": [
+                {
+                  "method": "cash",
+                  "amount": "88.00"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "answer_contains": [
+      "草稿"
+    ],
+    "reference_answer": "已生成结账草稿，请确认。",
+    "answer_not_contains": [
+      "已办好",
+      "已开单",
+      "没有生成",
+      "未生成",
+      "无法生成"
+    ]
+  },
+  {
+    "id": "skill-schedule-tomorrow",
+    "story": "skill.schedule",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "预约改期有什么规矩？先看看明天有哪些预约。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "load_skill",
+        "args": {
+          "name": "schedule"
+        }
+      },
+      {
+        "tool": "list_appointments",
+        "args": {
+          "from": "$tomorrow",
+          "to": "$tomorrow"
+        }
+      }
+    ],
+    "answer_contains": [
+      "阿峰"
+    ],
+    "reference_answer": "明天的预约里有阿峰；改期前要先查清原预约。"
   }
 ]

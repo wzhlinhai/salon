@@ -155,6 +155,9 @@ func TestDigestDailySendsOneAndListHidesAttached(t *testing.T) {
 	if !containsString(tools, "send_digest") || !containsString(tools, "finish") || containsString(tools, "remind_me") {
 		t.Fatalf("digest tools = %v", tools)
 	}
+	if containsString(tools, ai.LoadSkillName) || strings.Contains(model.systemPrompt(), "技能目录") {
+		t.Fatalf("digest run has load_skill or a skill catalog: %v", tools)
+	}
 	digests := digestRows(t, shop, shop.Res.OwnerID)
 	if len(digests) != 1 {
 		t.Fatalf("digest rows = %+v", digests)

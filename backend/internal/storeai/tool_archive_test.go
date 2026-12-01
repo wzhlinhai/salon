@@ -82,7 +82,7 @@ func TestStoreRunToolListsEndWithLoopTools(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	_, model := runStoreWith(t, shop, now, finishTurn())
 	names := model.toolNames(0)
-	if !sameStrings(names[len(names)-2:], []string{"read_tool_result", "compact"}) {
+	if !sameStrings(names[len(names)-3:], []string{"load_skill", "read_tool_result", "compact"}) {
 		t.Fatalf("tool list tail = %v", names)
 	}
 }

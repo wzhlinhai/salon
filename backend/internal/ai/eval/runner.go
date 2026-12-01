@@ -2,8 +2,10 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -84,7 +86,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		for _, source := range answer.Sources {
 			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool)
 		}
-		result := ScoreCase(resolved, Observed{Reply: answer.Reply, Sources: answer.Sources, Drafts: answer.Drafts, DraftTools: draftTools}, askErr)
+		result := ScoreCase(resolved, Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}, askErr)
 		result.LatencyMS = latency.Milliseconds()
 		result.ModelCalls = counted.Count()
 		result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
@@ -126,9 +128,10 @@ func GitCommit() string {
 }
 
 type countingModel struct {
-	inner ai.Model
-	calls int
-	sum   ai.UsageSum
+	inner     ai.Model
+	calls     int
+	sum       ai.UsageSum
+	toolCalls []ai.ToolCall
 }
 
 func (m *countingModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
@@ -136,8 +139,33 @@ func (m *countingModel) Chat(ctx context.Context, messages []ai.Message, tools [
 	message, err := m.inner.Chat(ctx, messages, tools)
 	if err == nil {
 		m.sum.Add(message.Usage)
+		m.toolCalls = append(m.toolCalls, message.ToolCalls...)
 	}
 	return message, err
+}
+
+// withSkillCalls 把模型发出的 load_skill 调用按顺序放回 sources：员工对话的 Answer.Sources 不含 load_skill（员工页面上不显示），
+// 评测要核对「先读技能再调业务工具」的顺序，所以按模型实际发出调用的顺序合并。
+func withSkillCalls(sources []ai.Source, calls []ai.ToolCall) []ai.Source {
+	out := make([]ai.Source, 0, len(sources)+len(calls))
+	next := 0
+	for _, call := range calls {
+		if call.Name == ai.ReadToolResultName || call.Name == ai.CompactToolName {
+			continue
+		}
+		if call.Name != ai.LoadSkillName {
+			if next < len(sources) {
+				out = append(out, sources[next])
+				next++
+			}
+			continue
+		}
+		args := map[string]any{}
+		_ = json.Unmarshal([]byte(call.Arguments), &args)
+		name, _ := args["name"].(string)
+		out = append(out, ai.Source{Tool: call.Name, Arguments: args, OK: slices.ContainsFunc(ai.SkillsFor(ai.RunKindChat), func(s ai.Skill) bool { return s.Name == name })})
+	}
+	return append(out, sources[next:]...)
 }
 
 func (m *countingModel) Count() int { return m.calls }

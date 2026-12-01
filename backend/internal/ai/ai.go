@@ -215,7 +215,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		day = d
 	}
-	tools := append(append(c.registry.ChatTools(caller), c.extension.Tools...), LoopTools...)
+	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), LoadSkillTool), LoopTools...)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	draftIndex := map[uuid.UUID]int{}
@@ -293,8 +293,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				}
 			}
 		}
-		// read_tool_result 和 compact 是循环自己的工具，员工页面上不该看到。
-		if call.Name == ReadToolResultName || call.Name == CompactToolName {
+		// read_tool_result、compact 和 load_skill 是循环自己的工具，员工页面上不该看到。
+		if call.Name == ReadToolResultName || call.Name == CompactToolName || call.Name == LoadSkillName {
 			return
 		}
 		// sources 记的是未截断的文字；进模型上下文的结果由循环限长（超长的存档）。
