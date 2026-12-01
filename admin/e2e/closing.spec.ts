@@ -4,7 +4,7 @@ import { addDays, weekdayOf } from '../app/utils/datetime'
 import { yuan } from '../app/utils/money'
 
 // 日结页（一页一天）：日结昨天、重新日结出第 2 版；封账到一个月前那天，只有下一天能接着封，店长看不到撤销，老板写原因撤销。
-// 封账会挡住之后对那天以前的改动，所以排在其他项目都跑完之后（playwright.config 的 closing 项目），用完就撤销。
+// 封账会挡住之后对那天以前的改动，所以排在改单的项目都跑完之后（playwright.config 的 closing 项目），用完就撤销；工资表锁上个月排在它之后。
 // 要求库里还没封过账：单独跑也要先 scripts/dev.sh reset。
 test.describe.configure({ mode: 'serial' })
 
