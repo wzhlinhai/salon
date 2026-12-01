@@ -549,6 +549,9 @@ func TestDigestToolsAreExactlySendAndFinish(t *testing.T) {
 	if strings.Join(tools, ",") != "finish,send_digest" {
 		t.Fatalf("digest tools = %v", tools)
 	}
+	if containsString(tools, ai.ReadToolResultName) || containsString(tools, ai.CompactToolName) {
+		t.Fatalf("digest run offers loop tools: %v", tools)
+	}
 }
 
 func TestDigestFinishForcesClosed(t *testing.T) {

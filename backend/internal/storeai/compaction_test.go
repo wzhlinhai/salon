@@ -84,9 +84,9 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 	if summaryCalls != 1 || len(regular) != 5 {
 		t.Fatalf("summary calls = %d, regular calls = %d", summaryCalls, len(regular))
 	}
-	// 压缩发生在第 4 次调模型前：发出去的是 system + 摘要 + 保留的原文（乙、丙两轮），甲轮和事件消息只在摘要里。
+	// 压缩发生在第 4 次调模型前：发出去的是 system + 摘要 + 当前请求原文 + 保留的原文（乙、丙两轮），甲轮和事件消息只在摘要里。
 	last := regular[3]
-	if len(last) != 6 || last[1].Role != ai.RoleUser || last[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || !strings.HasPrefix(last[2].Content, "乙") || last[2].ToolCalls == nil {
+	if len(last) != 7 || last[1].Role != ai.RoleUser || last[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || last[2].Role != ai.RoleUser || !strings.HasPrefix(last[3].Content, "乙") || last[3].ToolCalls == nil {
 		t.Fatalf("request after compaction = %d messages, second = %q", len(last), last[1].Content)
 	}
 	for _, m := range last {
@@ -146,8 +146,8 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 		t.Fatalf("next run model calls = %d", next.calls)
 	}
 	request := next.messages[0]
-	if request[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || !strings.HasPrefix(request[2].Content, "乙") {
-		t.Fatalf("next request starts with %q / %q", request[1].Content, request[2].Content)
+	if request[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || request[2].Role != ai.RoleUser || !strings.Contains(request[2].Content, "coupon_redeemed") || !strings.HasPrefix(request[3].Content, "乙") {
+		t.Fatalf("next request starts with %q / %q / %q", request[1].Content, request[2].Content, request[3].Content)
 	}
 	for _, m := range request {
 		if strings.HasPrefix(m.Content, "甲") {
@@ -320,5 +320,32 @@ func TestChatCompactionSkippedWhenSummarizedMessageIsRewound(t *testing.T) {
 	}
 	if n := countRows(t, shop, `SELECT count(*) FROM ai_conversation_messages WHERE conversation_id = $1 AND role = 'compaction'`, uuid.MustParse(conversationID)); n != 0 {
 		t.Fatalf("a summary of rewound messages was saved: %d compaction rows", n)
+	}
+}
+
+// 员工对话压缩失败（摘要调用失败、历史又超过阈值）：这次提问不发给模型，对话里存压缩失败的中文说明。
+func TestChatCompactionFailureStoresFailureText(t *testing.T) {
+	var mu sync.Mutex
+	asked := 0
+	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if isSummaryRequest(messages) {
+			return ai.Message{}, &ai.ModelError{Status: 400}
+		}
+		asked++
+		return finalTurn("好的"), nil
+	})
+	shop, now, staffID, token := chatShop(t, model)
+	c := seedLongConversation(t, shop, staffID, now, 100)
+	runner := newRunner(shop, model)
+	runner.Compaction = ai.CompactConfig{Window: 300000, Reserve: 1000, KeepRecent: 100000}
+	mustSend(t, shop, token, "继续", map[string]any{"conversation_id": c.String()})
+	runOnce(t, shop, now, runner.Run)
+
+	summary := messageSummary(getConversation(t, shop, token, c.String()))
+	tail := summary[len(summary)-1]
+	if asked != 0 || !strings.HasPrefix(tail, "assistant!:这个对话太长，整理上下文时失败了") {
+		t.Fatalf("main model calls = %d, last message = %q", asked, tail)
 	}
 }

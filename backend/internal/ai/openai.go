@@ -152,9 +152,22 @@ func toOpenAIMessages(messages []Message) []openai.ChatCompletionMessageParamUni
 func modelError(err error) error {
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) && apiErr.StatusCode != 0 {
-		return &ModelError{Status: apiErr.StatusCode, Err: fmt.Errorf("HTTP %d", apiErr.StatusCode), RetryAfter: retryAfter(apiErr.Response)}
+		return &ModelError{
+			Status: apiErr.StatusCode, Err: fmt.Errorf("HTTP %d", apiErr.StatusCode), RetryAfter: retryAfter(apiErr.Response),
+			ContextTooLong: contextTooLongAPIError(apiErr),
+		}
 	}
 	return &ModelError{Err: err}
+}
+
+// contextTooLongAPIError 报告上游错误是不是上下文超长：OpenAI 兼容服务的 code 为 context_length_exceeded，
+// 或者 HTTP 400 且信息里提到 context length / maximum context（DeepSeek 的写法）。只看错误类型和信息，不保存正文。
+func contextTooLongAPIError(apiErr *openai.Error) bool {
+	if apiErr.Code == "context_length_exceeded" {
+		return true
+	}
+	message := strings.ToLower(apiErr.Message)
+	return apiErr.StatusCode == http.StatusBadRequest && (strings.Contains(message, "context length") || strings.Contains(message, "maximum context"))
 }
 
 // retryAfter 读响应的 Retry-After 头（只认秒数）；没有、不是正整数秒时为 0。

@@ -21,7 +21,8 @@ const (
 // 调用方的取消和期限、响应格式错误、没配置模型都不算。
 func retryableModelError(ctx context.Context, err error) bool {
 	var modelErr *ModelError
-	if ctx.Err() != nil || !errors.As(err, &modelErr) {
+	if ctx.Err() != nil || !errors.As(err, &modelErr) || modelErr.ContextTooLong {
+		// 上下文超长重发同样的请求还是超长：交给循环压缩后再试，不走退避重试。
 		return false
 	}
 	if modelErr.Status != 0 {

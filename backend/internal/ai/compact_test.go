@@ -78,12 +78,12 @@ func TestCompactThreshold(t *testing.T) {
 		t.Fatalf("fixture estimate = %d, want 900", got)
 	}
 	model := &summaryModel{}
-	out, compaction := newCompactor(model).Compact(context.Background(), atLimit, nil)
+	out, compaction := compact(newCompactor(model), atLimit, nil)
 	if compaction != nil || len(model.requests) != 0 || len(out) != len(atLimit) {
 		t.Fatalf("at the limit: compaction=%v summary calls=%d messages=%d", compaction, len(model.requests), len(out))
 	}
 	over := []ai.Message{system, userN(300), answerN(300), userN(300)}
-	out, compaction = newCompactor(model).Compact(context.Background(), over, nil)
+	out, compaction = compact(newCompactor(model), over, nil)
 	if compaction == nil || len(model.requests) != 1 {
 		t.Fatalf("over the limit: compaction=%v summary calls=%d", compaction, len(model.requests))
 	}
@@ -96,7 +96,7 @@ func TestCompactReservesTokensBelowWindow(t *testing.T) {
 	// 900 个字没超过 1000 的窗口，但进了最后 100 的预留区：照 pi，超过「窗口 − 预留」就要压缩。
 	messages := []ai.Message{userN(300), answerN(300), userN(301)}
 	model := &summaryModel{}
-	_, compaction := newCompactor(model).Compact(context.Background(), messages, nil)
+	_, compaction := compact(newCompactor(model), messages, nil)
 	if compaction == nil {
 		t.Fatal("901 tokens in a 1000 window with 100 reserved was not compacted")
 	}
@@ -105,11 +105,11 @@ func TestCompactReservesTokensBelowWindow(t *testing.T) {
 func TestCompactCountsToolDefinitions(t *testing.T) {
 	messages := []ai.Message{userN(300), answerN(300), userN(100)}
 	model := &summaryModel{}
-	if _, compaction := newCompactor(model).Compact(context.Background(), messages, nil); compaction != nil {
+	if _, compaction := compact(newCompactor(model), messages, nil); compaction != nil {
 		t.Fatal("compacted without the tool definitions")
 	}
 	tools := []ops.Tool{{Name: "big_tool", Description: textN(300)}}
-	if _, compaction := newCompactor(model).Compact(context.Background(), messages, tools); compaction == nil {
+	if _, compaction := compact(newCompactor(model), messages, tools); compaction == nil {
 		t.Fatal("tool definitions are not counted in the estimate")
 	}
 	if len(model.tools) != 1 || model.tools[0] != nil {
@@ -121,7 +121,7 @@ func TestCompactUsesLastInputTokens(t *testing.T) {
 	input := int64(750)
 	messages := []ai.Message{userN(200), answerN(200), userN(100), {Role: ai.RoleAssistant, Content: textN(100), Usage: &ai.Usage{InputTokens: &input}}, userN(100)}
 	model := &summaryModel{}
-	out, compaction := newCompactor(model).Compact(context.Background(), messages, nil)
+	out, compaction := compact(newCompactor(model), messages, nil)
 	if compaction == nil {
 		t.Fatal("last input_tokens plus the new messages did not trigger compaction")
 	}
@@ -131,7 +131,7 @@ func TestCompactUsesLastInputTokens(t *testing.T) {
 			t.Fatalf("retained message still carries usage: %+v", message)
 		}
 	}
-	if _, again := newCompactor(model).Compact(context.Background(), out, nil); again != nil {
+	if _, again := compact(newCompactor(model), out, nil); again != nil {
 		t.Fatal("compacted again right after compacting")
 	}
 }
@@ -144,7 +144,7 @@ func TestCompactKeepsRecentAndToolPairs(t *testing.T) {
 		userN(100), callsN("c1", "c2"), toolResultN("c1", 150), toolResultN("c2", 100), answerN(80),
 	}
 	model := &summaryModel{}
-	out, compaction := newCompactor(model).Compact(context.Background(), messages, nil)
+	out, compaction := compact(newCompactor(model), messages, nil)
 	if compaction == nil {
 		t.Fatal("not compacted")
 	}
@@ -173,7 +173,7 @@ func TestCompactNeverOrphansToolResults(t *testing.T) {
 	for keep := 1; keep <= estimateN(base); keep += 7 {
 		model := &summaryModel{}
 		c := ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: keep}, Model: model}
-		out, compaction := c.Compact(context.Background(), base, nil)
+		out, compaction := compact(&c, base, nil)
 		if compaction == nil {
 			continue
 		}
@@ -218,7 +218,7 @@ func TestCompactSecondSummaryBuildsOnThePrevious(t *testing.T) {
 	model := &summaryModel{}
 	c := newCompactor(model)
 	messages := []ai.Message{{Role: ai.RoleSystem, Content: "系"}, userN(300), answerN(300), userN(300)}
-	out, first := c.Compact(context.Background(), messages, nil)
+	out, first := compact(c, messages, nil)
 	if first == nil {
 		t.Fatal("first compaction did not happen")
 	}
@@ -226,7 +226,7 @@ func TestCompactSecondSummaryBuildsOnThePrevious(t *testing.T) {
 		t.Fatal("first summary request already has a previous summary block")
 	}
 	grown := append(append([]ai.Message(nil), out...), answerN(300), userN(300), answerN(300))
-	out, second := c.Compact(context.Background(), grown, nil)
+	out, second := compact(c, grown, nil)
 	if second == nil || len(model.requests) != 2 {
 		t.Fatalf("second compaction: %v, summary calls %d", second, len(model.requests))
 	}
@@ -263,12 +263,12 @@ func TestCompactSummaryRequestAddsNoPhoneNumbers(t *testing.T) {
 	}
 	model := &summaryModel{}
 	c := newCompactor(model)
-	out, compaction := c.Compact(context.Background(), messages, nil)
+	out, compaction := compact(c, messages, nil)
 	if compaction == nil {
 		t.Fatal("not compacted")
 	}
 	grown := append(append([]ai.Message(nil), out...), userN(300), answerN(300), userN(300))
-	if _, second := c.Compact(context.Background(), grown, nil); second == nil {
+	if _, second := compact(c, grown, nil); second == nil {
 		t.Fatal("second compaction did not happen")
 	}
 	if len(model.requests) != 2 {
@@ -292,7 +292,7 @@ func TestCompactSummaryRequestAddsNoPhoneNumbers(t *testing.T) {
 func TestCompactSummaryHasSixSections(t *testing.T) {
 	model := &summaryModel{}
 	messages := []ai.Message{userN(300), answerN(300), userN(301)}
-	if _, compaction := newCompactor(model).Compact(context.Background(), messages, nil); compaction == nil {
+	if _, compaction := compact(newCompactor(model), messages, nil); compaction == nil {
 		t.Fatal("not compacted")
 	}
 	prompt := model.requests[0][0].Content
@@ -310,7 +310,7 @@ func TestCompactSummaryFailureSendsTheOriginal(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	model := &summaryModel{fail: errors.New("boom")}
 	messages := []ai.Message{{Role: ai.RoleSystem, Content: "系"}, userN(300), answerN(300), userN(300)}
-	out, compaction := newCompactor(model).Compact(context.Background(), messages, nil)
+	out, compaction := compact(newCompactor(model), messages, nil)
 	if compaction != nil || len(out) != len(messages) || out[1].Content != messages[1].Content {
 		t.Fatalf("failed summary changed the context: compaction=%v messages=%d", compaction, len(out))
 	}
@@ -326,7 +326,7 @@ func TestCompactRecordsTheCallAsCompaction(t *testing.T) {
 	c.Meta.RunKind = ai.RunKindStaff
 	c.Meta.InboxID = &inbox
 	c.Record = func(_ context.Context, call ai.ModelCall) { recorded = append(recorded, call) }
-	if _, compaction := c.Compact(context.Background(), []ai.Message{userN(300), answerN(300), userN(301)}, nil); compaction == nil {
+	if _, compaction := compact(c, []ai.Message{userN(300), answerN(300), userN(301)}, nil); compaction == nil {
 		t.Fatal("not compacted")
 	}
 	if len(recorded) != 1 || recorded[0].RunKind != ai.RunKindCompaction || !recorded[0].OK || recorded[0].InboxID == nil || *recorded[0].InboxID != inbox {
@@ -338,7 +338,7 @@ func TestCompactNothingToSummarize(t *testing.T) {
 	// 总量超过阈值，但最近 300 就占了全部（窗口很小）：没有更早的部分可摘要，不调模型。
 	model := &summaryModel{}
 	c := ai.Compactor{Config: ai.CompactConfig{Window: 200, Reserve: 20, KeepRecent: 300}, Model: model}
-	if _, compaction := c.Compact(context.Background(), []ai.Message{userN(150), answerN(100)}, nil); compaction != nil || len(model.requests) != 0 {
+	if _, compaction := compact(&c, []ai.Message{userN(150), answerN(100)}, nil); compaction != nil || len(model.requests) != 0 {
 		t.Fatalf("compaction=%v summary calls=%d", compaction, len(model.requests))
 	}
 }
@@ -346,8 +346,8 @@ func TestCompactNothingToSummarize(t *testing.T) {
 func TestCompactConfigFromEnv(t *testing.T) {
 	t.Setenv("AI_CONTEXT_WINDOW", "")
 	cfg, err := ai.CompactConfigFromEnv()
-	if err != nil || cfg.Window != 1_000_000 || cfg.Reserve != 16384 || cfg.KeepRecent != 20000 {
-		t.Fatalf("default = %+v, %v", cfg, err)
+	if err != nil || cfg != (ai.CompactConfig{}) {
+		t.Fatalf("unset = %+v, %v, want the zero config (resolved per model)", cfg, err)
 	}
 	t.Setenv("AI_CONTEXT_WINDOW", "128000")
 	if cfg, err = ai.CompactConfigFromEnv(); err != nil || cfg.Window != 128000 {
@@ -368,7 +368,7 @@ func TestCompactConfigFromEnv(t *testing.T) {
 // 保留量是下限：累计到 KeepRecent 的那条消息就是切点，它之前的消息才进摘要。
 func TestCompactRetainsAtLeastKeepRecent(t *testing.T) {
 	messages := []ai.Message{userN(300), answerN(300), userN(200), answerN(200)}
-	out, compaction := newCompactor(&summaryModel{}).Compact(context.Background(), messages, nil)
+	out, compaction := compact(newCompactor(&summaryModel{}), messages, nil)
 	if compaction == nil {
 		t.Fatal("not compacted")
 	}
@@ -385,25 +385,24 @@ func (longSummaryModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Mess
 
 // 模型不理会「不超过 4000 字」时，摘要截到 6000 字，免得它自己撑大上下文。
 func TestCompactSummaryIsCapped(t *testing.T) {
-	_, compaction := newCompactor(longSummaryModel{}).Compact(context.Background(), []ai.Message{userN(300), answerN(300), userN(301)}, nil)
+	_, compaction := compact(newCompactor(longSummaryModel{}), []ai.Message{userN(300), answerN(300), userN(301)}, nil)
 	if compaction == nil || len([]rune(compaction.Summary)) != 6000 {
 		t.Fatalf("compaction = %+v", compaction)
 	}
 }
 
-func TestCompactDoesNotRetryAfterSummaryFailure(t *testing.T) {
+// 超过阈值、摘要又失败：不把超窗的上下文硬发，返回 ErrCompactionFailed 和原消息。
+func TestCompactFailsWhenSummaryFailsOverThreshold(t *testing.T) {
 	model := &summaryModel{fail: errors.New("boom")}
-	c := newCompactor(model)
 	messages := []ai.Message{{Role: ai.RoleSystem, Content: "系"}, userN(300), answerN(300), userN(300)}
-	// 工具循环每轮都会调一次 Compact：摘要失败后，后面各轮不再请求摘要，原上下文照常发出。
-	for round := 0; round < 4; round++ {
-		out, compaction := c.Compact(context.Background(), messages, nil)
-		if compaction != nil || len(out) != len(messages) {
-			t.Fatalf("round %d changed the context: compaction=%v messages=%d", round, compaction, len(out))
-		}
-		messages = append(messages, answerN(10))
+	out, compaction, err := newCompactor(model).Compact(context.Background(), messages, nil)
+	if !errors.Is(err, ai.ErrCompactionFailed) || compaction != nil || len(out) != len(messages) {
+		t.Fatalf("out=%d compaction=%v err=%v", len(out), compaction, err)
 	}
-	if len(model.requests) != 1 {
-		t.Fatalf("summary requests = %d, want 1", len(model.requests))
-	}
+}
+
+// compact 调 Compact 并丢掉错误：这些测试只看压缩结果；错误路径有自己的测试。
+func compact(c *ai.Compactor, messages []ai.Message, tools []ops.Tool) ([]ai.Message, *ai.Compaction) {
+	out, compaction, _ := c.Compact(context.Background(), messages, tools)
+	return out, compaction
 }

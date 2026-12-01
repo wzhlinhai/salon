@@ -19,7 +19,7 @@ const stopLimitDetail = "排队输入连续不断，已中止"
 // recordCompaction 是 Loop.OnCompact：把压缩记录写进 history。modelContext 里的下标比 sent 少一条开头的 system，所以第一条保留消息要减 1；
 // 压缩前的用量记的是旧上下文，清掉，免得下一次估算还按旧值触发压缩。
 func (rc *runContext) recordCompaction(history []ai.Message, compaction *ai.Compaction, origin []int) []ai.Message {
-	history = append(history, ai.Message{Role: ai.RoleCompaction, Summary: compaction.Summary, FirstKept: origin[compaction.FirstKept-1]})
+	history = append(history, ai.Message{Role: ai.RoleCompaction, Summary: compaction.Summary, FirstKept: origin[compaction.FirstKept-1], Request: compaction.Request})
 	for i := range history {
 		history[i].Usage = nil
 	}
@@ -71,7 +71,7 @@ func (rc *runContext) beforeTool(_ context.Context, call ai.ToolCall) (string, b
 }
 
 // afterTool 是 AfterTool：每个调用的结果（含被拦下的）都经过这里。被运行期限打断的调用换成中止说明；
-// 员工运行记下起草工具创建的草稿编号；5xx 原文只进日志、换固定文字；记下写过数据；最后统一截断。
+// 员工运行记下起草工具创建的草稿编号；5xx 原文只进日志、换固定文字；记下写过数据。结果限长（超长的存档）由循环统一做。
 func (rc *runContext) afterTool(ctx context.Context, call ai.ToolCall, result *ai.ToolResult) {
 	if result.Err != nil && runDeadlineHit(ctx) {
 		// 期限到时被打断的调用，结果不可信，不当作模型能看到的工具错误。
@@ -101,7 +101,6 @@ func (rc *runContext) afterTool(ctx context.Context, call ai.ToolCall, result *a
 			rc.wrote = true
 		}
 	}
-	result.Text = ai.TruncateToolResult(result.Text)
 }
 
 // afterRound 是 AfterRound：一批工具调用都有结果后，撞上限（重复调用、运行期限）就结束；

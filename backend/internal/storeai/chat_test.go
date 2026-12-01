@@ -261,8 +261,8 @@ func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
 	mustSend(t, shop, token, "查一下", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	want := shop.Registry.ChatTools(shop.MustCaller(token))
-	if len(tools) != len(want)+4 {
-		t.Fatalf("tools offered = %d, want the employee's %d chat tools plus 4 memory tools", len(tools), len(want))
+	if len(tools) != len(want)+4+len(ai.LoopTools) {
+		t.Fatalf("tools offered = %d, want the employee's %d chat tools plus 4 memory tools and the loop tools", len(tools), len(want))
 	}
 	owner := shop.Registry.ChatTools(shop.MustCaller(shop.Owner))
 	if len(owner) == len(want) {
@@ -1059,5 +1059,27 @@ func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestChatContextTooLongFailsAtOnceWithOneMessage(t *testing.T) {
+	calls := 0
+	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+		calls++
+		return ai.Message{}, &ai.ModelError{Status: 400, ContextTooLong: true}
+	})
+	shop, t0, staffID, token := chatShop(t, model)
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	runner := newRunner(shop, model)
+	for _, offset := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute} {
+		runOnce(t, shop, t0.Add(offset), runner.Run)
+	}
+	conversation := getConversation(t, shop, token, conversationID)
+	summary := messageSummary(conversation)
+	if len(summary) != 2 || summary[0] != "user:查一下" || !strings.HasPrefix(summary[1], "assistant!:这个对话") || conversation["pending"] != false {
+		t.Fatalf("calls = %d, conversation = %v", calls, conversation)
+	}
+	if events := staffEvents(t, shop, staffID); len(events) != 1 || events[0].Status != "failed" {
+		t.Fatalf("events = %+v", events)
 	}
 }

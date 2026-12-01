@@ -66,7 +66,8 @@ type Hooks struct {
 }
 
 // Loop 是员工对话和后台运行共用的工具循环：组上下文 → 压缩 → 调模型 → 没有工具调用就准备结束，
-// 有就逐个执行、每个调用都补一条工具结果 → 下一轮。不设轮数和 token 上限，结束靠模型不再调工具、钩子要求结束、ctx 中止。
+// 有就逐个执行、每个调用都补一条工具结果 → 下一轮。工具列表里有 LoopTools 时，read_tool_result 和 compact 由循环自己执行。
+// 工具结果进 history 前统一限长（超长的存档，见 Archive）。不设轮数和 token 上限，结束靠模型不再调工具、钩子要求结束、ctx 中止。
 // 两边的差异写成下面的配置字段和 Hooks。
 type Loop struct {
 	Model  Model
@@ -74,8 +75,12 @@ type Loop struct {
 	System Message
 	Meta   ModelCall
 	Record CallRecorder
-	// Compaction 是压缩的窗口和阈值，全零值用默认配置。
+	// Compaction 是压缩的窗口和阈值，全零值按模型名取配置（CompactConfigFor）。
 	Compaction CompactConfig
+	// Archive 存放超长工具结果的完整原文；nil 表示不存档，超长结果退回 TruncateToolResult 截断（评测、测试）。
+	Archive Archive
+	// Request 判断一条 user 消息算不算压缩后要原样留着的「当前请求」的候选；nil 表示所有非摘要的 user 消息都算。
+	Request func(Message) bool
 	// Context 把 history 组成发给模型的消息（不含 System）和每条消息在 history 里的下标；nil 表示 history 原样发。
 	Context func(history []Message) (messages []Message, origin []int)
 	// OnCompact 在压缩发生后把压缩记录并进 history 并返回新的 history；nil 表示压缩只在内存里，history 直接换成压缩后的消息。
@@ -96,8 +101,10 @@ type Loop struct {
 // Run 跑循环直到结束，返回最终的 history（调用方交来的 history 加上本次新增的消息）。出错时 history 同样返回，
 // 每条 assistant 工具调用后面都已补齐工具结果，调用方可以照常保存（检查点出错时除外：这一批可能只补了一部分）。
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
-	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta}
+	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
 	continues := 0
+	// compactRequested 表示模型调了 compact 工具：这一批工具全部有了结果、写进 history 后，下一次调模型前强制压缩一次。
+	compactRequested := false
 	for {
 		if l.BeforeModel != nil {
 			extra, err := l.BeforeModel(ctx, history)
@@ -106,19 +113,23 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 			}
 			history = append(history, extra...)
 		}
-		modelMessages, origin := history, []int(nil)
-		if l.Context != nil {
-			modelMessages, origin = l.Context(history)
-		}
-		sent, compaction := compactor.Compact(ctx, append([]Message{l.System}, modelMessages...), l.Tools)
-		if compaction != nil {
-			if l.OnCompact != nil {
-				history = l.OnCompact(history, compaction, origin)
-			} else {
-				history = sent[1:]
+		var sent []Message
+		forced := false
+		if compactRequested {
+			compactRequested = false
+			var err error
+			if sent, history, forced, err = l.compactNow(ctx, &compactor, history, true); err != nil {
+				// 模型主动要求的压缩失败了：不是被迫压缩，只记日志，原样发。
+				slog.Warn("ai loop: requested compaction failed, sending the original context", "err", err)
 			}
 		}
-		message, finished, err := l.modelTurn(ctx, sent)
+		if !forced {
+			var err error
+			if sent, history, _, err = l.compactNow(ctx, &compactor, history, false); err != nil {
+				return history, err
+			}
+		}
+		message, finished, err := l.firstTurn(ctx, &compactor, &history, &sent)
 		if finished || err != nil {
 			return history, err
 		}
@@ -177,13 +188,14 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 					notice = reason
 					result.Text = reason
 				} else {
-					result = l.execute(ctx, call)
+					result = l.execute(ctx, history, call, &compactRequested)
 				}
 			}
 			if l.AfterTool != nil {
 				l.AfterTool(ctx, call, &result)
 			}
-			history = append(history, Message{Role: RoleTool, Content: result.Text, ToolCallID: call.ID})
+			text, archiveID := l.shrinkResult(ctx, call, result.Text)
+			history = append(history, Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID})
 			if err := l.checkpoint(ctx, history); err != nil {
 				return history, err
 			}
@@ -209,9 +221,75 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	}
 }
 
+// compactNow 组出发给模型的消息并压缩：force 为 false 时按阈值（Compact），为 true 时强制（Force）。
+// 压缩发生了就更新 history（OnCompact，没有就换成压缩后的消息），compacted 为 true；
+// 失败（ErrCompactionFailed）时 history 原样返回。sent 的第一条是 System。
+func (l *Loop) compactNow(ctx context.Context, c *Compactor, history []Message, force bool) (sent, newHistory []Message, compacted bool, err error) {
+	modelMessages, origin := history, []int(nil)
+	if l.Context != nil {
+		modelMessages, origin = l.Context(history)
+	}
+	input := append([]Message{l.System}, modelMessages...)
+	var compaction *Compaction
+	if force {
+		sent, compaction, err = c.Force(ctx, input)
+	} else {
+		sent, compaction, err = c.Compact(ctx, input, l.Tools)
+	}
+	if err != nil {
+		return input, history, false, err
+	}
+	if compaction == nil {
+		// 没压缩：history 不变，但发给模型的是 Compact 给的消息（可能已把旧工具结果换成占位）。
+		return sent, history, false, nil
+	}
+	if l.OnCompact != nil {
+		history = l.OnCompact(history, compaction, origin)
+	} else {
+		history = sent[1:]
+	}
+	return sent, history, true, nil
+}
+
+// contextTooLong 报告这次模型错误是服务商说上下文超长（调用方自己的取消和期限不算）。
+func contextTooLong(ctx context.Context, err error) bool {
+	var modelErr *ModelError
+	return ctx.Err() == nil && errors.As(err, &modelErr) && modelErr.ContextTooLong
+}
+
+// firstTurn 是一轮里的第一次模型调用：服务商报上下文超长时强制压缩成「摘要 + 当前请求 + 最近几条」后重试一次，
+// 压缩不成或仍然超长就以 ErrContextTooLong 结束。history 和 sent 被压缩后的内容替换。
+func (l *Loop) firstTurn(ctx context.Context, c *Compactor, history, sent *[]Message) (message Message, finished bool, err error) {
+	message, err = l.callModel(ctx, *sent)
+	if contextTooLong(ctx, err) {
+		slog.Warn("ai loop: context too long, compacting and retrying once")
+		message, err = l.retryCompacted(ctx, c, history, sent)
+	}
+	return l.finishTurn(ctx, message, err)
+}
+
+func (l *Loop) retryCompacted(ctx context.Context, c *Compactor, history, sent *[]Message) (Message, error) {
+	forced, compactedHistory, compacted, err := l.compactNow(ctx, c, *history, true)
+	if err != nil || !compacted {
+		slog.Warn("ai loop: forced compaction after context overflow did not help", "err", err, "compacted", compacted)
+		return Message{}, ErrContextTooLong
+	}
+	*history, *sent = compactedHistory, forced
+	message, err := l.callModel(ctx, forced)
+	if contextTooLong(ctx, err) {
+		return Message{}, ErrContextTooLong
+	}
+	return message, err
+}
+
 // modelTurn 调一次模型（含重试），再交给 ModelDone：finished 为 true 表示它要求结束，err 是结束的错误（可为 nil）。
 func (l *Loop) modelTurn(ctx context.Context, sent []Message) (message Message, finished bool, err error) {
 	message, err = l.callModel(ctx, sent)
+	return l.finishTurn(ctx, message, err)
+}
+
+// finishTurn 把一次模型调用的结果交给 ModelDone。
+func (l *Loop) finishTurn(ctx context.Context, message Message, err error) (Message, bool, error) {
 	if l.ModelDone != nil {
 		if stop := l.ModelDone(ctx, err); stop != nil {
 			return message, true, stop.Err
@@ -228,9 +306,12 @@ func (l *Loop) checkpoint(ctx context.Context, history []Message) error {
 	return l.Checkpoint(ctx, history)
 }
 
-// execute 执行一次调用并给出初始的结果文字。
-func (l *Loop) execute(ctx context.Context, call ToolCall) ToolResult {
-	raw, err := l.Execute(ctx, call)
+// execute 执行一次调用并给出初始的结果文字；read_tool_result 和 compact 由循环自己执行（compact 把 compactRequested 置位）。
+func (l *Loop) execute(ctx context.Context, history []Message, call ToolCall, compactRequested *bool) ToolResult {
+	raw, handled, err := l.builtinTool(ctx, history, call, compactRequested)
+	if !handled {
+		raw, err = l.Execute(ctx, call)
+	}
 	result := ToolResult{Raw: raw, Err: err, Text: string(raw)}
 	if err != nil {
 		result.Text = err.Error()

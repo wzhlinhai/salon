@@ -68,6 +68,10 @@ type Message struct {
 	// Summary 和 FirstKept 只在 Role 为 RoleCompaction 的压缩记录上有值：摘要正文，和第一条保留消息在会话数组里的下标。
 	Summary   string `json:"summary,omitempty"`
 	FirstKept int    `json:"first_kept,omitempty"`
+	// Request 也只在压缩记录上有值：压缩时落在摘要范围里的当前请求原文，组上下文时放在摘要后面。
+	Request string `json:"request,omitempty"`
+	// ArchiveID 只在工具结果上有值：这条结果超长，history 里只有预览，完整原文存在存档里（Archive）这个编号下。
+	ArchiveID *uuid.UUID `json:"archive_id,omitempty"`
 	// Usage 是模型这次响应带回的用量，只在内存里传给记账和评测：不进会话的持久化 JSON，也不发回模型。
 	Usage *Usage `json:"-"`
 	// Truncated 表示模型因为输出长度上限（finish_reason 为 length）而被截断，只在内存里传给工具循环：不进会话的持久化 JSON，也不发回模型。
@@ -85,6 +89,8 @@ type ModelError struct {
 	Err    error
 	// RetryAfter 是上游用 Retry-After 头要求等待的时间，没给或不是秒数时为 0。
 	RetryAfter time.Duration
+	// ContextTooLong 表示上游报了上下文超长（context_length_exceeded，或 400 且信息提到 context length）；不带正文。
+	ContextTooLong bool
 }
 
 func (e *ModelError) Error() string { return ErrUnavailable.Error() }
@@ -124,6 +130,8 @@ type Chat struct {
 	record       CallRecorder
 	extension    Extension
 	compaction   CompactConfig
+	archive      Archive
+	request      func(Message) bool
 	sleep        func(ctx context.Context, d time.Duration) error
 }
 
@@ -165,6 +173,18 @@ func (c *Chat) WithCompaction(cfg CompactConfig) *Chat {
 	return c
 }
 
+// WithArchive 设置超长工具结果的存档；不设置时超长结果直接截断。返回自身，便于链式构造。
+func (c *Chat) WithArchive(archive Archive) *Chat {
+	c.archive = archive
+	return c
+}
+
+// WithRequestFilter 设置哪些 user 消息可以算压缩后要原样留着的「当前请求」（例如排除系统转来的说明）；不设置时都算。返回自身，便于链式构造。
+func (c *Chat) WithRequestFilter(request func(Message) bool) *Chat {
+	c.request = request
+	return c
+}
+
 // WithSleep 设置模型调用重试的等待函数；不设置时真实等待，测试注入立即返回的函数。返回自身，便于链式构造。
 func (c *Chat) WithSleep(sleep func(ctx context.Context, d time.Duration) error) *Chat {
 	c.sleep = sleep
@@ -195,7 +215,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		day = d
 	}
-	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
+	tools := append(append(c.registry.ChatTools(caller), c.extension.Tools...), LoopTools...)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	draftIndex := map[uuid.UUID]int{}
@@ -212,7 +232,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	loop := Loop{
 		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)},
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: c.record, Compaction: c.compaction, Sleep: c.sleep,
+		Record: c.record, Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
@@ -273,9 +293,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				}
 			}
 		}
+		// read_tool_result 和 compact 是循环自己的工具，员工页面上不该看到。
+		if call.Name == ReadToolResultName || call.Name == CompactToolName {
+			return
+		}
+		// sources 记的是未截断的文字；进模型上下文的结果由循环限长（超长的存档）。
 		sources = append(sources, source)
-		// sources 记的是未截断的文字；进模型上下文的结果在这里截断。
-		result.Text = TruncateToolResult(result.Text)
 	}
 	loop.AfterRound = func(ctx context.Context, _ []ToolCall) *Stop {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

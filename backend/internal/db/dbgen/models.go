@@ -284,6 +284,17 @@ type AiTimer struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AiToolResult struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	SessionID      *uuid.UUID
+	ConversationID *uuid.UUID
+	ToolCallID     string
+	Content        string
+	CreatedAt      pgtype.Timestamptz
+}
+
 type Appointment struct {
 	TenantID          uuid.UUID
 	StoreID           uuid.UUID

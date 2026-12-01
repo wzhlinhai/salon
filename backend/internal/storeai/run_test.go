@@ -300,6 +300,9 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	if !contains(names, "remind_me") || !contains(names, "finish") {
 		t.Fatalf("tools = %v", names)
 	}
+	if !sameStrings(names[len(names)-2:], []string{"read_tool_result", "compact"}) {
+		t.Fatalf("employee run tool list tail = %v", names)
+	}
 	caller := shop.MustCaller(token)
 	expected := []string{}
 	for _, tool := range shop.Registry.ReadTools(caller) {
@@ -316,7 +319,7 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	}
 	got := []string{}
 	for _, name := range names {
-		if name != "remind_me" && name != "finish" && !strings.HasPrefix(name, "memory_") {
+		if name != "remind_me" && name != "finish" && name != "read_tool_result" && name != "compact" && !strings.HasPrefix(name, "memory_") {
 			got = append(got, name)
 		}
 	}
