@@ -239,6 +239,10 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if in.Checkpoint != nil && rc.digest == nil {
 		loop.Checkpoint = rc.checkpoint
 	}
+	if rc.digest == nil {
+		// 汇总运行没有 read_tool_result，超长结果照旧截断；其余运行存档，随会话一起删。
+		loop.Archive = toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, sessionID: &in.Session.ID, now: in.Now}
+	}
 	history, loopErr := loop.Run(ctx, history)
 	var limit *RunLimitError
 	switch {
@@ -402,7 +406,7 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		return append(append(tools, memoryTools...), storeRunTools...)
+		return append(append(append(tools, memoryTools...), storeRunTools...), ai.LoopTools...)
 	}
 	if rc.digest != nil {
 		return digestRunTools
@@ -417,7 +421,8 @@ func (rc *runContext) tools() []ops.Tool {
 	if tool, ok := rc.runner.Registry.ComposeTool(rc.caller); ok {
 		tools = append(tools, tool)
 	}
-	return tools
+	// read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
+	return append(tools, ai.LoopTools...)
 }
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。
@@ -913,8 +918,8 @@ func sessionMessages(raw []byte) ([]ai.Message, error) {
 }
 
 // modelContext 把会话数组组成发给模型的上下文：最后一条压缩记录的摘要（一条以 ai.SummaryPrefix 开头的 user 消息），
-// 加上从它的 first_kept 起的原文，压缩记录自己不发。没有压缩记录时就是全部原文。
-// origin[i] 是 context[i] 在 history 里的下标，摘要消息为 -1。
+// 和当时落在摘要范围里的当前请求原文（压缩记录的 request，有就放在摘要后面），加上从它的 first_kept 起的原文，压缩记录自己不发。
+// 没有压缩记录时就是全部原文。origin[i] 是 context[i] 在 history 里的下标，摘要消息为 -1。
 func modelContext(history []ai.Message) (context []ai.Message, origin []int) {
 	from := 0
 	for i := len(history) - 1; i >= 0; i-- {
@@ -923,6 +928,11 @@ func modelContext(history []ai.Message) (context []ai.Message, origin []int) {
 		}
 		context = append(context, ai.Message{Role: ai.RoleUser, Content: ai.SummaryPrefix + history[i].Summary})
 		origin = append(origin, -1)
+		if history[i].Request != "" {
+			// 压缩时落在摘要范围里的当前请求，原文放在摘要后面。
+			context = append(context, ai.Message{Role: ai.RoleUser, Content: history[i].Request})
+			origin = append(origin, -1)
+		}
 		from = min(max(history[i].FirstKept, 0), len(history))
 		break
 	}

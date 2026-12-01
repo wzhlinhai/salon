@@ -72,8 +72,9 @@ func TestAIMemoryToolsOfferedInFixedOrder(t *testing.T) {
 	if !sameStrings(memory, []string{"memory_list", "memory_read", "memory_write", "memory_delete"}) {
 		t.Fatalf("memory tools = %v in %v", memory, names)
 	}
-	if names[len(names)-1] != "finish" {
-		t.Fatalf("finish must stay last: %v", names)
+	loop := len(ai.LoopTools)
+	if names[len(names)-loop-1] != "finish" || names[len(names)-loop] != "read_tool_result" || names[len(names)-1] != "compact" {
+		t.Fatalf("finish must stay last before the loop tools: %v", names)
 	}
 }
 
@@ -287,6 +288,7 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 		t.Fatalf("the memory guide must be in the fixed part: %s", prompt)
 	}
 	names := model.toolNames(0)
+	names = names[:len(names)-len(ai.LoopTools)]
 	if len(names) < 4 || !sameStrings(names[len(names)-4:], []string{"memory_list", "memory_read", "memory_write", "memory_delete"}) {
 		t.Fatalf("tools = %v", names)
 	}

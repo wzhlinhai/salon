@@ -41,7 +41,7 @@ func (m *loopModel) Chat(_ context.Context, messages []Message, _ []ops.Tool) (M
 
 func TestAskCompactsInsideTheToolLoop(t *testing.T) {
 	model := &loopModel{bigCalls: 8}
-	chunk := strings.Repeat("字", 1500)
+	chunk := strings.Repeat("字", 3000)
 	raw, _ := json.Marshal(chunk)
 	chat := &Chat{
 		registry:   ops.NewRegistry(nil, nil, time.Now),
@@ -82,9 +82,10 @@ func TestAskCompactsInsideTheToolLoop(t *testing.T) {
 	}
 }
 
-func TestAskSummaryFailureIsNotRetriedInTheSameAsk(t *testing.T) {
+// 上下文超过阈值、摘要又失败：这次提问不带超窗的上下文硬发，以 ErrCompactionFailed 结束。
+func TestAskFailsWhenCompactionFails(t *testing.T) {
 	model := &loopModel{bigCalls: 8, failSumm: true}
-	raw, _ := json.Marshal(strings.Repeat("字", 1500))
+	raw, _ := json.Marshal(strings.Repeat("字", 3000))
 	chat := &Chat{
 		registry:   ops.NewRegistry(nil, nil, time.Now),
 		model:      func() Model { return model },
@@ -96,11 +97,17 @@ func TestAskSummaryFailureIsNotRetriedInTheSameAsk(t *testing.T) {
 			Call:  func(context.Context, string, string) (json.RawMessage, error) { return raw, nil },
 		},
 	}
-	answer, err := chat.Ask(context.Background(), ops.Caller{}, nil, []Message{{Role: RoleUser, Content: "查一下"}})
-	if err != nil || answer.Reply != "做完了" {
-		t.Fatalf("Ask = %+v, %v", answer, err)
+	_, err := chat.Ask(context.Background(), ops.Caller{}, nil, []Message{{Role: RoleUser, Content: "查一下"}})
+	if !errors.Is(err, ErrCompactionFailed) {
+		t.Fatalf("Ask error = %v, want ErrCompactionFailed", err)
 	}
 	if len(model.summaries) != 1 {
-		t.Fatalf("summary requests = %d, want 1 (no retry after the first failure)", len(model.summaries))
+		t.Fatalf("summary requests = %d, want 1", len(model.summaries))
+	}
+	// 失败那一轮的主请求没有发出：已经发出的主请求都带着不超窗的上下文。
+	for i, request := range model.mainCalls {
+		if size := estimateContext(request, nil); size > 9000-500 {
+			t.Fatalf("main request %d has %d tokens, over the threshold", i, size)
+		}
 	}
 }

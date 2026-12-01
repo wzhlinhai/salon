@@ -1,5 +1,37 @@
 package storeai
 
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+)
+
+// LoadSessionToolResultForTest 按后台会话的归属读一条存档的工具结果，让外部测试包断言归属条件。
+func LoadSessionToolResultForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, sessionID, id uuid.UUID) (string, error) {
+	archive := toolArchive{
+		tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, pool, tenantID, fn)
+		},
+		tenantID: tenantID, storeID: storeID, sessionID: &sessionID,
+	}
+	return archive.Load(ctx, id)
+}
+
+// LoadConversationToolResultForTest 按员工对话的归属读一条存档的工具结果。
+func LoadConversationToolResultForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, conversationID, id uuid.UUID) (string, error) {
+	archive := toolArchive{
+		tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, pool, tenantID, fn)
+		},
+		tenantID: tenantID, storeID: storeID, conversationID: &conversationID,
+	}
+	return archive.Load(ctx, id)
+}
+
 // 外部测试包用它们断言系统提示的固定开头。
 const (
 	StoreRunFixedPrompt    = storeRunFixedPrompt

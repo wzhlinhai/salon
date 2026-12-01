@@ -278,7 +278,7 @@ func TestChatToolListFollowsRole(t *testing.T) {
 				t.Fatal(r)
 			}
 			got := toolNames(fake.requests()[0].Tools)
-			want := toolNames(s.Registry.ChatTools(tc.caller))
+			want := append(toolNames(s.Registry.ChatTools(tc.caller)), ai.ReadToolResultName, ai.CompactToolName)
 			if !slices.Equal(got, want) {
 				t.Fatalf("tools = %v, want ChatTools %v", got, want)
 			}

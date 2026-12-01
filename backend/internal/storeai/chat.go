@@ -43,6 +43,9 @@ const (
 	failureTextNotConfigured = "AI 未启用"
 	failureTextTimeout       = "AI 对话超时，请稍后再试"
 	failureTextUnavailable   = "AI 暂时不可用，请稍后再试"
+	// 对话太长的两种失败：说清原因，员工可以新开一个对话再问。
+	failureTextContextTooLong = "这个对话的上下文太长，压缩后仍然超长，请新开一个对话再问"
+	failureTextCompaction     = "这个对话太长，整理上下文时失败了，这次提问没有发出，请稍后再试或新开一个对话"
 )
 
 // SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
@@ -193,6 +196,10 @@ func conversationFailureText(runErr error) string {
 		return failureTextNotConfigured
 	case errors.Is(runErr, ai.ErrTimeout), errors.Is(runErr, context.DeadlineExceeded):
 		return failureTextTimeout
+	case errors.Is(runErr, ai.ErrContextTooLong):
+		return failureTextContextTooLong
+	case errors.Is(runErr, ai.ErrCompactionFailed):
+		return failureTextCompaction
 	}
 	if runErr != nil {
 		if status := ops.StatusOf(runErr); status >= 400 && status < 500 {
@@ -358,7 +365,10 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}
 	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())
 	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
-	asked := r.compactConversation(ctx, in, conversationID, caller, model, record, history)
+	asked, err := r.compactConversation(ctx, in, conversationID, caller, model, record, history)
+	if err != nil {
+		return RunResult{}, noRetry(err)
+	}
 	for _, note := range notes {
 		asked = append(asked, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
 	}
@@ -374,7 +384,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithExtension(ai.Extension{
+		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
+		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithExtension(ai.Extension{
 		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory),
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})
@@ -416,19 +427,22 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 }
 
 // compactConversation 照共用的压缩函数判断这个会话的历史要不要压缩；要压缩就在会话消息表写一条压缩记录，
-// 返回发给模型的历史（压缩后的，或原样）。摘要调用失败时 Compact 已经记了日志并原样返回；写记录失败只记日志：
-// 这次照用压缩后的历史，下一次提问会再压缩一次。
-func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversationID uuid.UUID, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) []ai.Message {
+// 返回发给模型的历史（压缩后的，或原样）。摘要调用失败、历史又超过阈值时返回 ai.ErrCompactionFailed，这次提问不发；
+// 写记录失败只记日志：这次照用压缩后的历史，下一次提问会再压缩一次。
+func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversationID uuid.UUID, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) ([]ai.Message, error) {
 	compactor := ai.Compactor{
-		Config: r.Compaction, Model: model, Record: record,
+		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
 		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
 	tools := append(r.Registry.ChatTools(caller), memoryTools...)
-	compacted, compaction := compactor.Compact(ctx, history.Messages, tools)
-	if compaction == nil {
-		return history.Messages
+	compacted, compaction, err := compactor.Compact(ctx, history.Messages, tools)
+	if err != nil {
+		return nil, err
 	}
-	err := in.Tx(ctx, func(q *dbgen.Queries) error {
+	if compaction == nil {
+		return compacted, nil
+	}
+	err = in.Tx(ctx, func(q *dbgen.Queries) error {
 		// 和撤回、删除互斥：先锁会话，再确认被摘要的原文还在，摘要才不会留下已撤回的话。
 		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: caller.StaffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -456,7 +470,12 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 	if err != nil {
 		r.logger().Warn("store ai: save conversation compaction failed", "err", err, "conversation_id", conversationID)
 	}
-	return compacted
+	return compacted, nil
+}
+
+// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话算，系统转来的草稿结果说明不算。
+func conversationRequest(m ai.Message) bool {
+	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix)
 }
 
 func (r *Runner) conversationModel() ai.Model {
