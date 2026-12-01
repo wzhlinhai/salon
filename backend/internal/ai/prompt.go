@@ -38,9 +38,23 @@ const (
 	promptPerson = "本次提问的员工：%s；角色：%s。"
 )
 
-const promptTemplate = promptFixed + promptDaily + promptPerson
+// promptBlocks 是员工对话系统提示的区块，按「固定说明 → 附加的固定说明 → 每天变的 → 记忆 → 每人不同的」排。
+// daily、person 是已填好的文字；模板文字不依赖它们，附加说明和记忆没有模板（不进指纹）。
+func promptBlocks(daily, person string, ext Extension) []PromptBlock {
+	memory := ""
+	if ext.Memory != "" {
+		memory = "\n" + ext.Memory + "\n\n"
+	}
+	return []PromptBlock{
+		FixedBlock("fixed", promptFixed),
+		{Name: "guide", Layer: LayerFixed, Text: ext.Guide},
+		{Name: "daily", Layer: LayerDaily, Text: daily, Template: promptDaily},
+		{Name: "memory", Layer: LayerMemory, Text: memory},
+		{Name: "person", Layer: LayerPerson, Text: person, Template: promptPerson},
+	}
+}
 
-// systemPrompt 按「固定说明 → 附加的固定说明 → 每天变的 → 记忆 → 每人不同的」排；没有附加内容时只有固定说明、每天变的和每人不同的。
+// systemPrompt 按区块拼出员工对话的系统提示；没有附加内容时只有固定说明、每天变的和每人不同的。
 func systemPrompt(caller ops.Caller, day time.Time, ext Extension) string {
 	name := cleanPromptText(caller.Name, maxPromptNameRunes)
 	if name == "" {
@@ -56,15 +70,13 @@ func systemPrompt(caller ops.Caller, day time.Time, ext Extension) string {
 	if joined == "" {
 		joined = "未设置"
 	}
-	memory := ""
-	if ext.Memory != "" {
-		memory = "\n" + ext.Memory + "\n\n"
-	}
-	return promptFixed + ext.Guide + fmt.Sprintf(promptDaily, day.Format(settings.DateLayout)) + memory + fmt.Sprintf(promptPerson, name, joined)
+	return AssemblePrompt(promptBlocks(fmt.Sprintf(promptDaily, day.Format(settings.DateLayout)), fmt.Sprintf(promptPerson, name, joined), ext))
 }
 
 // PromptTemplate 返回系统提示模板，供评测计算提示词指纹。
-func PromptTemplate() string { return promptTemplate }
+func PromptTemplate() string {
+	return AssemblePromptTemplate(promptBlocks("", "", Extension{}))
+}
 
 // PromptFingerprint 返回系统提示模板与工具名列表的 sha256 指纹，用于比较评测前后的提示词和工具集。
 func PromptFingerprint(tools []ops.Tool) string {
@@ -74,7 +86,7 @@ func PromptFingerprint(tools []ops.Tool) string {
 	}
 	sort.Strings(names)
 	h := sha256.New()
-	_, _ = h.Write([]byte(promptTemplate))
+	_, _ = h.Write([]byte(PromptTemplate()))
 	for _, name := range names {
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(name))

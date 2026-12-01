@@ -1090,17 +1090,21 @@ const (
 	runOutcomesPrompt = "一次运行三种结局：做事、不做、挂起；先安静，不确定就不说。\n"
 )
 
-// systemPrompt 按「固定说明 → 每天变的（营业日、门店设置）→ 记忆 → 每人不同的（员工姓名、角色）」排。
+// systemPrompt 按区块拼出后台运行的系统提示：固定说明 → 每天变的（营业日、门店设置）→ 记忆 → 每人不同的（员工姓名、角色，仅员工运行）。
 func (rc *runContext) systemPrompt() string {
 	daily := fmt.Sprintf("今天营业日：%s\n门店设置：团购券核销后 %d 分钟查关联；交办后 %d 分钟再提醒、再过同样时间改交；离时限不到 %d 分钟直接交店长；回访清单每位员工每天最多 %d 位。\n",
 		rc.businessDay.Format(settings.DateLayout), rc.rules.AICouponLinkWaitMinutes(), rc.rules.AIHandoverRemindMinutes(), rc.rules.AIHandoverManagerMarginMinutes(), rc.rules.AIRevisitPerStaff())
-	memory := formatMemory(rc.memory)
+	blocks := []ai.PromptBlock{
+		{Name: "daily", Layer: ai.LayerDaily, Text: daily},
+		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory)},
+	}
 	if rc.storeRun {
-		return storeRunFixedPrompt + daily + memory
+		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt)}, blocks...))
 	}
 	name := strings.TrimSpace(rc.caller.Name)
 	roles := strings.Join(rc.caller.Roles, "、")
-	return employeeRunFixedPrompt + daily + memory + fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)
+	person := ai.PromptBlock{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)}
+	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt)}, blocks...), person))
 }
 
 // classifierTools 是必须经过分类器才能放行的工具；以后加工具只改这一处。
