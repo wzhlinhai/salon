@@ -80,8 +80,8 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 		fixed    string
 		variable []string
 	}{
-		{"store run", true, storeRunFixedPrompt, []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙"}},
-		{"employee run", false, employeeRunFixedPrompt, []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "王小明", "李助理", "发型师"}},
+		{"store run", true, storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙"}},
+		{"employee run", false, employeeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStaff), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "王小明", "李助理", "发型师"}},
 	}
 	rules := defaultRules(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC))
 	for _, c := range cases {
@@ -93,7 +93,7 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 	}
 }
 
-// 搬家前的拼法：固定说明 + 每天变的 + 记忆 + 每人不同的。三类后台运行的提示都要和它逐字节相同。
+// 拼法：固定说明 + 技能目录 + 每天变的 + 记忆 + 每人不同的。三类后台运行的提示都要和它逐字节相同。
 func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 	day := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
 	memory := AlwaysMemory{Instructions: "说明", Index: "目录", Reported: "已报"}
@@ -103,11 +103,11 @@ func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 	caller := ops.Caller{Name: " 王小明 ", Roles: []string{"发型师", "助理"}}
 
 	store := (&runContext{storeRun: true, rules: rules, businessDay: day, memory: memory, caller: caller}).systemPrompt()
-	if want := storeRunFixedPrompt + daily + mem; store != want {
+	if want := storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore) + daily + mem; store != want {
 		t.Fatalf("store run prompt = %q\nwant = %q", store, want)
 	}
 	employee := (&runContext{rules: rules, businessDay: day, memory: memory, caller: caller}).systemPrompt()
-	if want := employeeRunFixedPrompt + daily + mem + "\n\n本次员工：王小明；角色：发型师、助理。"; employee != want {
+	if want := employeeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStaff) + daily + mem + "\n\n本次员工：王小明；角色：发型师、助理。"; employee != want {
 		t.Fatalf("employee run prompt = %q\nwant = %q", employee, want)
 	}
 	for _, c := range []struct {

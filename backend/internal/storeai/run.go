@@ -406,7 +406,7 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		return append(append(append(tools, memoryTools...), storeRunTools...), ai.LoopTools...)
+		return append(append(append(append(tools, memoryTools...), storeRunTools...), ai.LoadSkillTool), ai.LoopTools...)
 	}
 	if rc.digest != nil {
 		return digestRunTools
@@ -421,8 +421,8 @@ func (rc *runContext) tools() []ops.Tool {
 	if tool, ok := rc.runner.Registry.ComposeTool(rc.caller); ok {
 		tools = append(tools, tool)
 	}
-	// read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
-	return append(tools, ai.LoopTools...)
+	// load_skill、read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
+	return append(append(tools, ai.LoadSkillTool), ai.LoopTools...)
 }
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。
@@ -1109,12 +1109,12 @@ func (rc *runContext) systemPrompt() string {
 		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory)},
 	}
 	if rc.storeRun {
-		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt)}, blocks...))
+		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStore)}, blocks...))
 	}
 	name := strings.TrimSpace(rc.caller.Name)
 	roles := strings.Join(rc.caller.Roles, "、")
 	person := ai.PromptBlock{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)}
-	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt)}, blocks...), person))
+	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStaff)}, blocks...), person))
 }
 
 // classifierTools 是必须经过分类器才能放行的工具；以后加工具只改这一处。

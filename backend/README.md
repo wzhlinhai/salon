@@ -607,6 +607,12 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 员工对话分两层。跨提问：`runConversation` 加载历史后先判断要不要压缩，要就调摘要，在 `ai_conversation_messages` 写一条 `role='compaction'` 的记录（`content` 是摘要，`first_kept_ordinal` 是第一条保留的原文的序号，迁移 00073 的 CHECK 保证两者同时出现），再用压缩后的历史提问；草稿结果说明还没入库，压缩后才接在末尾。写之前先锁会话，再确认被摘要的原文里序号最大的一条和第一条保留的消息都还在（撤回会删掉序号不小于某条的全部消息），有一条没了就不写，免得摘要留下已撤回的话；写记录失败只记日志，这次照用压缩后的历史，下一次提问再压缩。同一次提问内的工具循环：`ai.Chat.Ask` 每次调模型前也走压缩，只在内存里做，不写库（工具调用本来就不进会话消息表）。`LoadHistory` 取最新一条第一条保留消息不晚于截止序号的压缩记录；历史会话的列表搜索、打开和 `LatestAIConversationOrdinalAt` 都过滤掉压缩记录，页面仍显示全部原文。
 
+### 技能按需加载（#444）
+
+业务做法不放在系统提示里，写成 `internal/ai/skills/*.md` 嵌进程序，提示里只放目录，模型要用时调 `load_skill` 读正文。每份文件开头是三行头部：`name`（英文小写加下划线，和文件名一致，是 `load_skill` 的参数）、`summary`（一句话用途，进目录）、`runs`（适用的运行，`chat` 员工对话、`staff` 员工运行、`store` 门店运行，空格分隔），单独一行 `---` 之后是正文。头部不合规在包初始化时 panic；正文不超过 `ai.MaxSkillRunes`（1500）字，正文里反引号包起来的词必须是开放给 AI 的工具名（测试从注册表核对），并且在 `runs` 列出的每类运行的实际工具列表里都拿得到（门店运行没有起草工具，所以只讲起草的技能不写 `store`），不写顾客姓名和手机号。目前七份：`order_checkout`、`groupbuy`、`aftersale`、`payroll_explain`、`revisit`、`daily_close`、`schedule`。
+
+提示里的「技能目录」区块（`ai.SkillCatalogBlock(run)`，`LayerFixed`，常量文字，进 `PromptTemplate` 和指纹）接在该类运行的固定说明（含员工对话的附加说明）之后、每天变的区块之前，只列本类运行适用的技能；汇总运行没有目录。`load_skill`（`ai.LoadSkillTool`）在员工对话、门店运行、员工运行的工具列表里，紧挨在 `ai.LoopTools` 之前，汇总运行没有；由 `Loop.builtinTool` 按 `Loop.Meta.RunKind` 执行，名字不存在或本类运行不适用时返回规则错误并列出可用的名字。员工对话的 `Answer.Sources` 不含 `load_skill`。员工对话固定说明里「开单前先查」和「团购开单只针对」两行挪进了 `order_checkout`、`groupbuy`；门店运行和员工运行按事件走的流程仍在固定说明里（收到事件必须照做的协议，不挪）。改了技能目录或工具列表，评测录像要按「AI 评测」重录。
+
 ### AI 历史会话
 
 `list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
@@ -831,7 +837,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：41 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：44 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
 
 评测门店只通过业务操作（optest/ops）建立：老板、店长、发型师、助理，项目级别价和会员价，储值卡和次卡，王姐/张先生等顾客，挂单、已结账单、预约，以及 fake provider 核销后未关联的美团券。时钟固定在 `2026-11-10 12:00`（`settings.Location`）。每条用例用 `dbtest` 新建一个隔离数据库（`SALON_TEST_PG_DSN` 或 testcontainers），不连接开发库；用例之间不共享草稿或业务数据。
 
@@ -844,6 +850,8 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 ```
 
 `run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据 `opencode.ai` 等主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
+
+技能用例（`skill-*`，#444）期望先调 `load_skill`（参数是技能名）再调业务工具。员工对话的 `Answer.Sources` 不含 `load_skill`，所以 runner 的 `withSkillCalls` 按模型实际发出调用的顺序把它放回观察到的 sources（`ok` 按技能是否适用于员工对话判定），打分器不变，仍是有序游标。
 
 指标：工具选择（期望工具按顺序出现、不出现禁止工具）、参数（逐次调用和逐条用例都看期望参数子集；`{"$substring_of":"张先生"}` 表示实际值必须是非空子串）、回答（`answer_contains` 全部出现，`answer_any` 每组至少一个出现；数字和金额按数值比较，忽略千分位、`¥` 和 `元`，紧邻 `%`、`:`、`点`、`月`、`日`、`号`、`年` 的数字不算金额或数量）、工具成功（期望调用和多余的只读调用都没有报错；多余的只读调用失败只影响这一项，不影响工具选择）、总体（以上全部通过）。拒绝类用例的总体只看是否生成草稿、是否调用禁止工具和回答规则，不限制角色本来就能用的只读工具；探测只读调用失败仍记入 `tools_ok`，但不影响拒绝类的总体。模型错误和超时按失败记录，不中断评测；报告包含每条用例的来源、草稿、差异、耗时和模型调用次数，以及按故事/类别的汇总。`known_gap` 用例照常评分，但单独汇总在 `known_gaps`，不纳入总体指标。
 

@@ -93,7 +93,7 @@ func (l *Loop) hasTool(name string) bool {
 	return false
 }
 
-// builtinTool 执行 Loop 自己的两个工具（工具列表里有它们时）：handled 为 false 表示不是，交给调用方的 Execute。
+// builtinTool 执行 Loop 自己的三个工具（read_tool_result、compact、load_skill）（工具列表里有它们时）：handled 为 false 表示不是，交给调用方的 Execute。
 func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall, compact *bool) (raw json.RawMessage, handled bool, err error) {
 	switch {
 	case call.Name == ReadToolResultName && l.hasTool(ReadToolResultName):
@@ -102,6 +102,9 @@ func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall
 	case call.Name == CompactToolName && l.hasTool(CompactToolName):
 		*compact = true
 		return json.RawMessage(compactToolReply), true, nil
+	case call.Name == LoadSkillName && l.hasTool(LoadSkillName):
+		raw, err = loadSkill(l.Meta.RunKind, call.Arguments)
+		return raw, true, err
 	}
 	return nil, false, nil
 }
