@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -138,7 +139,11 @@ func digestSystemPrompt(content *DigestContent, name string) string {
 	if content.Closing != nil {
 		scope = fmt.Sprintf("本次汇总：%s收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。", period)
 	}
-	return digestFixedPrompt + scope + fmt.Sprintf("\n本次员工：%s。", name)
+	return ai.AssemblePrompt([]ai.PromptBlock{
+		ai.FixedBlock("digest", digestFixedPrompt),
+		{Name: "scope", Layer: ai.LayerDaily, Text: scope},
+		{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n本次员工：%s。", name)},
+	})
 }
 
 func trimName(name string) string {
