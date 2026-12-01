@@ -186,7 +186,7 @@ func TestPayrollReferencesAndStoreIsolation(t *testing.T) {
 	}
 	otherStore := uuid.New()
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO stores(id,tenant_id,name) VALUES($1,$2,'分店')", otherStore, s.Res.TenantID)
+	dbtest.Exec(t, tx, "INSERT INTO stores(id,tenant_id,name,created_at) VALUES($1,$2,'分店',now() - interval '1 year')", otherStore, s.Res.TenantID)
 	dbtest.Commit(t, tx)
 	other := s.MustCaller(s.Owner)
 	other.StoreID = otherStore

@@ -176,10 +176,14 @@ jobs:
       - run: npx playwright test --project=default --shard=${{ matrix.shard }}/3
         working-directory: admin
       - if: matrix.shard == 3
-        run: npx playwright test --no-deps --project=payroll-store --project=store-customer-dataset --project=groupbuy-month
+        run: npx playwright test --no-deps --project=store-customer-dataset --project=groupbuy-month
         working-directory: admin
+      # closing 日结昨天；每月 1 日昨天在上个月，所以要排在 payroll-store 锁上个月之前。
       - if: matrix.shard == 3
         run: npx playwright test --no-deps --project=closing
+        working-directory: admin
+      - if: matrix.shard == 3
+        run: npx playwright test --no-deps --project=payroll-store
         working-directory: admin
       - if: failure()
         uses: actions/upload-artifact@v7

@@ -15,12 +15,13 @@ export default defineConfig({
   projects: [
     { name: 'default', grepInvert: /@store-customer-dataset|@payroll-store|@groupbuy-month|@closing/ },
     // 工资表用例保存全店提成方案和锁月，必须等默认项目读取提成数据结束。
-    { name: 'payroll-store', grep: /@payroll-store/, dependencies: ['default'] },
+    // 也排在日结之后：锁月锁的是上个月，每月 1 日日结页要补录的「昨天」就在上个月。
+    { name: 'payroll-store', grep: /@payroll-store/, dependencies: ['default', 'closing'] },
     { name: 'store-customer-dataset', grep: /@store-customer-dataset/, dependencies: ['default'] },
     // 团购对账是门店级汇总，必须等默认项目里的核销都结束再断言。
     { name: 'groupbuy-month', grep: /@groupbuy-month/, dependencies: ['default'] },
-    // 日结页会封账，封了的日子不能再改单；等其他项目都跑完再跑，用完撤销。
-    { name: 'closing', grep: /@closing/, dependencies: ['default', 'payroll-store', 'store-customer-dataset', 'groupbuy-month'] }
+    // 日结页会封账，封了的日子不能再改单；等改单的项目都跑完再跑，用完撤销，所以工资表锁月可以排在它后面。
+    { name: 'closing', grep: /@closing/, dependencies: ['default', 'store-customer-dataset', 'groupbuy-month'] }
   ],
   use: {
     baseURL: env.baseURL,
