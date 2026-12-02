@@ -74,7 +74,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		model := factory(resolved, fixture)
 		counted := &countingModel{inner: model}
-		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool)).WithCompaction(cfg.Compaction)
+		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool)).WithCompaction(cfg.Compaction).WithDelegate(delegateStub{}, nil)
 		if len(resolved.Memory) > 0 {
 			files := make([]storeai.MemoryFileContent, len(resolved.Memory))
 			for i, m := range resolved.Memory {
@@ -133,6 +133,14 @@ func GitCommit() string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// delegateStub 是评测里子运行用的固定假模型：评测看的是模型要不要派子运行，子运行本身不进录像，
+// 也不调真实模型；它一轮就交回固定结论。
+type delegateStub struct{}
+
+func (delegateStub) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	return ai.Message{Role: ai.RoleAssistant, Content: "评测用的子运行结论：已按任务查完，没有可用的数据。"}, nil
 }
 
 type countingModel struct {

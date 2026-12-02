@@ -45,7 +45,7 @@ func Insert(ctx context.Context, q *dbgen.Queries, call ai.ModelCall) error {
 	return q.InsertAIModelCall(ctx, dbgen.InsertAIModelCallParams{
 		TenantID: call.TenantID, StoreID: call.StoreID,
 		CalledAt: pgtype.Timestamptz{Time: call.CalledAt, Valid: true},
-		Model:    model, RunKind: call.RunKind, InboxID: call.InboxID, SessionID: call.SessionID,
+		Model:    model, RunKind: call.RunKind, InboxID: call.InboxID, SessionID: call.SessionID, SubrunID: call.SubRunID,
 		InputTokens: input, CachedInputTokens: cached, OutputTokens: output,
 		LatencyMs: int32(min(call.Latency.Milliseconds(), 1<<31-1)), Ok: call.OK, Error: failure,
 	})

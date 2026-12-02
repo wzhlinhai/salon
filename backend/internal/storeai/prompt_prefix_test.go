@@ -46,17 +46,6 @@ func TestDigestPromptSharesFixedPrefix(t *testing.T) {
 	assertSharedPrefix(t, digestFixedPrompt, a, b, "王小明", "李助理", "今天", "本周", "日结")
 }
 
-func TestCallKeyIgnoresKeyOrderAndSpacing(t *testing.T) {
-	a := callKey(ai.ToolCall{Name: "get", Arguments: `{"b":1,"a":"x"}`})
-	b := callKey(ai.ToolCall{Name: "get", Arguments: ` { "a" : "x", "b": 1 } `})
-	if a != b {
-		t.Fatalf("keys differ: %q vs %q", a, b)
-	}
-	if a == callKey(ai.ToolCall{Name: "get", Arguments: `{"a":"x","b":2}`}) || a == callKey(ai.ToolCall{Name: "other", Arguments: `{"b":1,"a":"x"}`}) {
-		t.Fatal("different calls share a key")
-	}
-}
-
 // defaultRules 返回新开门店在 day 生效的设置（全是系统默认值）。
 func defaultRules(t *testing.T, day time.Time) settings.Rules {
 	t.Helper()

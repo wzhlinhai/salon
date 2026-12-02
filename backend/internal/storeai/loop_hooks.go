@@ -49,7 +49,7 @@ func (rc *runContext) beforeTool(_ context.Context, call ai.ToolCall) (string, b
 		// 前面有调用被运行期限打断，这一批其余调用不再执行。
 		return "已中止：" + runTimeoutDetail, true
 	}
-	key := callKey(call)
+	key := ai.CallKey(call)
 	if key == rc.lastCall {
 		// 工具名是模型写的：不属于本次工具列表的不原样写进失败说明和老板的提醒。
 		name := call.Name

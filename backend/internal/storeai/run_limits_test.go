@@ -63,7 +63,7 @@ func TestEmployeeRunPromptStartsWithFixedInstructions(t *testing.T) {
 
 func TestRunToolOrderIsStable(t *testing.T) {
 	shop := open(t)
-	runTools := map[string]bool{"schedule_follow_up": true, "create_request": true, "hand_over": true, "cancel_request": true, "assign_revisit": true, "finish": true, "load_skill": true, "read_tool_result": true, "compact": true,
+	runTools := map[string]bool{"schedule_follow_up": true, "create_request": true, "hand_over": true, "cancel_request": true, "assign_revisit": true, "finish": true, "load_skill": true, "delegate": true, "read_tool_result": true, "compact": true,
 		"memory_list": true, "memory_read": true, "memory_write": true, "memory_delete": true}
 	var first []string
 	for i, day := range []string{"2026-11-27", "2026-11-28"} {

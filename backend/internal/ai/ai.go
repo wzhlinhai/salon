@@ -134,6 +134,8 @@ type Chat struct {
 	archive      Archive
 	request      func(Message) bool
 	sleep        func(ctx context.Context, d time.Duration) error
+	subModel     Model
+	subRuns      SubRunStore
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -195,6 +197,12 @@ func (c *Chat) WithSleep(sleep func(ctx context.Context, d time.Duration) error)
 	return c
 }
 
+// WithDelegate 设置 delegate 子运行用的模型（nil 表示用对话本身的模型）和存档（nil 表示不存）。返回自身，便于链式构造。
+func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
+	c.subModel, c.subRuns = model, store
+	return c
+}
+
 // WithExtension 给对话附加工具和提示；不设置时和以前完全一样。返回自身，便于链式构造。
 func (c *Chat) WithExtension(e Extension) *Chat {
 	c.extension = e
@@ -219,7 +227,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		day = d
 	}
-	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), LoadSkillTool), LoopTools...)
+	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), LoopTools...)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	draftIndex := map[uuid.UUID]int{}
@@ -253,6 +261,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			return nil
 		},
 	}
+	subModel := c.subModel
+	if subModel == nil {
+		subModel = model
+	}
+	loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "已中止：" + ErrTimeout.Error(), true

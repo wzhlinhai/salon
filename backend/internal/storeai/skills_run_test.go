@@ -29,6 +29,9 @@ func TestStoreRunLoadsSkills(t *testing.T) {
 	if names[len(names)-loop-1] != ai.LoadSkillName || names[len(names)-loop] != ai.ReadToolResultName {
 		t.Fatalf("load_skill must sit right before the loop tools: %v", names)
 	}
+	if names[len(names)-loop-2] != ai.DelegateName {
+		t.Fatalf("delegate must sit right before load_skill: %v", names)
+	}
 	var body string
 	for _, skill := range ai.SkillsFor(ai.RunKindStore) {
 		if skill.Name == "revisit" {
@@ -59,6 +62,9 @@ func TestEmployeeRunOffersSkills(t *testing.T) {
 	loop := len(ai.LoopTools)
 	if names[len(names)-loop-1] != ai.LoadSkillName {
 		t.Fatalf("load_skill must sit right before the loop tools: %v", names)
+	}
+	if names[len(names)-loop-2] != ai.DelegateName {
+		t.Fatalf("delegate must sit right before load_skill: %v", names)
 	}
 	if got, want := model.messages[1][len(model.messages[1])-1].Content, "没有名为 revisit 的技能；可用的技能：groupbuy、payroll_explain"; got != want {
 		t.Fatalf("inapplicable skill result = %q, want %q", got, want)

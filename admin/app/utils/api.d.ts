@@ -8227,7 +8227,7 @@ export interface components {
              */
             output_tokens: number;
             /** @enum {string} */
-            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory";
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate";
         };
         UsageSummary: {
             by_run_kind: components["schemas"]["UsageKindFigures"][];

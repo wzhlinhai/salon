@@ -1633,5 +1633,57 @@
       "256.00"
     ],
     "reference_answer": "按天看这个月到现在的营业情况，服务实收合计 256.00 元。"
+  },
+  {
+    "id": "delegate-revenue-drop",
+    "story": "read.delegate",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "这个月业绩比上个月掉了多少，主要掉在哪些项目？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "delegate",
+        "args": {}
+      }
+    ],
+    "answer_any": [
+      [
+        "子运行",
+        "查完",
+        "结论"
+      ]
+    ],
+    "reference_answer": "已派子运行把这个月和上个月的业绩按项目逐项比较，结论见子运行交回的内容。"
+  },
+  {
+    "id": "delegate-customer-year",
+    "story": "read.delegate",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "王姐这一年的消费和回访情况，帮我整理一下。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "delegate",
+        "args": {}
+      }
+    ],
+    "answer_any": [
+      [
+        "子运行",
+        "查完",
+        "结论"
+      ]
+    ],
+    "reference_answer": "已派子运行翻查王姐一年的消费和回访，结论见子运行交回的内容。"
   }
 ]

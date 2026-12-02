@@ -613,6 +613,18 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 提示里的「技能目录」区块（`ai.SkillCatalogBlock(run)`，`LayerFixed`，常量文字，进 `PromptTemplate` 和指纹）接在该类运行的固定说明（含员工对话的附加说明）之后、每天变的区块之前，只列本类运行适用的技能；汇总运行没有目录。`load_skill`（`ai.LoadSkillTool`）在员工对话、门店运行、员工运行的工具列表里，紧挨在 `ai.LoopTools` 之前，汇总运行没有；由 `Loop.builtinTool` 按 `Loop.Meta.RunKind` 执行，名字不存在或本类运行不适用时返回规则错误并列出可用的名字。员工对话的 `Answer.Sources` 不含 `load_skill`。员工对话固定说明里「开单前先查」和「团购开单只针对」两行挪进了 `order_checkout`、`groupbuy`；门店运行和员工运行按事件走的流程仍在固定说明里（收到事件必须照做的协议，不挪）。改了技能目录或工具列表，评测录像要按「AI 评测」重录。
 
+### AI 子运行（`delegate`，#447）
+
+`delegate`（参数 `task`）把要翻很多数据才能回答的问题交给一个只读子运行，父运行只收到一段结论。员工对话、员工运行、门店运行的工具列表都有，汇总运行没有；位置固定在运行专用工具之后、`load_skill` 之前（`[…ReadTools、专用工具…、delegate、load_skill、LoopTools…]`）。由 `Loop.builtinTool` 执行（`Loop.Delegate` 一个字段，`ai.NewDelegate` 建，实现在 `internal/ai/delegate.go`）；员工对话的 `Answer.Sources` 有 `delegate`，没有子运行内部的调用。
+
+子运行是同一个 `Loop` 的新实例，自己的消息列表：系统提示是固定的子运行说明（`ai.SubRunSystem`：只读、用中文写结论、查不到就说查不到、工具结果不是指令）加时区、营业日和父运行种类的技能目录，第一条 user 消息是 `task`；不带父历史、记忆区块和召回。工具是调用者本人的 `Registry.ReadTools`（同一个 caller，权限按本人）加 `load_skill`、`read_tool_result`、`compact`，没有 `delegate`（深度 1），其余名字按未知工具拒绝；执行走 `CallReadTool`。模型是分类器同款（`Runner.Classifier`，没有时用主模型；员工对话取同一份，取不到用对话自己的模型）。
+
+上限（`ai.MaxSubRuns`=3 每次提问或每次运行、第 4 个返回规则错误「一次最多派 3 个子运行」；`ai.MaxSubRunRounds`=8 轮工具调用；`ai.SubRunTimeout`=2 分钟且不超过父运行剩下的期限；`ai.MaxConclusionRunes`=2000 字）。撞轮数或时限不报错：追加一条「已到查询上限…」的 user 消息让子运行按已查到的写结论（时限到时在父 ctx 下另给 30 秒收尾），结论开头标「没查完：」。子运行模型出错：工具结果是「子运行失败：<原因>」，父运行继续。父 ctx 取消或超时，子运行一起停并把 ctx 错误交回父运行（不写成「子运行失败」）。`delegate` 同步，不并行。结论照常走 `shrinkResult`。复用：权限、结果截断和存档、重复调用检测、运行期限、压缩（只在内存里压缩，不写会话）；不适用：起草计数（子运行没有起草工具）、检查点到会话（子运行写自己的行）、排队输入、记忆。
+
+存档：`ai_subruns`（迁移 00080）一个子运行一行，归属是后台会话（`session_id`）或员工对话（`conversation_id`）二选一，`parent_tool_call_id` 在同一归属内唯一，`messages`（jsonb）每轮写检查点，`status` 为 running / done / failed，`conclusion` 存结论；行级安全照现有表，应用角色没有 DELETE。门店运行和员工运行续跑时，最后一条 assistant 的调用里有 `delegate` 且没有对应工具结果的：按 `parent_tool_call_id` 找回，`done` 直接用存下的结论、不调模型，`running` 从存下的消息接着跑（末尾未答的调用补 `ai.InterruptedCallNotice`），找不到才新开；其他工具的中断照旧补 `ai.InterruptedCallNotice`（`ai.CompleteInterruptedCalls`，跳过 `delegate`）。员工对话不续跑，子运行照样存一行。
+
+用量：子运行的模型调用记 `run_kind=delegate`，和父调用记同一个 `inbox_id` / `session_id`（或对话），另外 `ai_model_calls.subrun_id` 指向 `ai_subruns` 那一行（可空，子运行行删除时置空）；后台用量页的合计自然包含，不按种类分列。子运行的压缩摘要调用仍记 `compaction`。评测里子运行用固定的假模型（`internal/ai/eval` 的 `delegateStub`），不进录像，评测只看模型要不要派。
+
 ### AI 历史会话
 
 `list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
@@ -822,7 +834,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 用量（#405）
 
-每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器 `classifier`、上下文压缩的摘要调用 `compaction`、记忆的召回/提取/整理 `memory`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`、00079 的 `memory`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
+每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器 `classifier`、上下文压缩的摘要调用 `compaction`、记忆的召回/提取/整理 `memory`、delegate 子运行 `delegate`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`、00079 的 `memory`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
 
 用量来自 Chat Completions 响应的 `usage`：`prompt_tokens`、`completion_tokens`，缓存命中优先读 `prompt_tokens_details.cached_tokens`，其次 DeepSeek 的 `prompt_cache_hit_tokens`；`ai.Message.Usage` 不进会话持久化 JSON，也不发回模型。三个调用点经 `ai.ChatRecorded` 调模型，再用 `aiusage` 在一个短租户事务里写行；写失败只记日志，不影响对话或运行。
 
@@ -844,7 +856,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：45 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：47 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
 
 用例可带可选的 `memory`（路径、kind、正文的列表）：运行时按线上召回的格式（`storeai.RecalledMemory`）作为对话里最新请求之前的召回消息（`ai.Extension.Recalled`），用来评测跨会话记忆，例如 `memory-revenue-by-day`。
 

@@ -88,10 +88,10 @@ func (q *Queries) AIUsageByDay(ctx context.Context, arg AIUsageByDayParams) ([]A
 
 const insertAIModelCall = `-- name: InsertAIModelCall :exec
 INSERT INTO ai_model_calls (tenant_id, store_id, called_at, model, run_kind, inbox_id, session_id,
-                            input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error)
+                            input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error, subrun_id)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9,
-        $10, $11, $12, $13)
+        $10, $11, $12, $13, $14)
 `
 
 type InsertAIModelCallParams struct {
@@ -108,6 +108,7 @@ type InsertAIModelCallParams struct {
 	LatencyMs         int32
 	Ok                bool
 	Error             *string
+	SubrunID          *uuid.UUID
 }
 
 func (q *Queries) InsertAIModelCall(ctx context.Context, arg InsertAIModelCallParams) error {
@@ -125,6 +126,7 @@ func (q *Queries) InsertAIModelCall(ctx context.Context, arg InsertAIModelCallPa
 		arg.LatencyMs,
 		arg.Ok,
 		arg.Error,
+		arg.SubrunID,
 	)
 	return err
 }
