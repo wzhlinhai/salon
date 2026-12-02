@@ -83,7 +83,7 @@ type subModel struct{ scriptedModel }
 
 func (m *subModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
 	if len(tools) == 0 {
-		return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
+		return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
 	}
 	return m.scriptedModel.Chat(ctx, messages, tools)
 }
@@ -118,7 +118,7 @@ func TestStoreRunDelegateKeepsOnlyTheConclusionAndRecordsTheSubRun(t *testing.T)
 
 	// 子运行的工具只有只读工具、load_skill 和 LoopTools：门店运行的专用工具、记忆工具、delegate 都没有。
 	childTools := child.toolNames(0)
-	for _, name := range []string{"finish", "schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "memory_write", "memory_read", ai.DelegateName, "compose_draft", "update_draft_params"} {
+	for _, name := range []string{"finish", "schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "memory_write", "memory_read", "plan_update", ai.DelegateName, "compose_draft", "update_draft_params"} {
 		if slices.Contains(childTools, name) {
 			t.Fatalf("sub run tools = %v, must not contain %s", childTools, name)
 		}

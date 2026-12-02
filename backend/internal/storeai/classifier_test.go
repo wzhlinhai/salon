@@ -471,7 +471,7 @@ func TestUnclassifiedToolsSkipClassifier(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	subject := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+subject.String(), subject, "{}")
-	main := &scriptedModel{turns: []ai.Message{toolTurn("finish", map[string]any{"status": "closed"}), finalTurn("结束")}}
+	main := &scriptedModel{turns: []ai.Message{toolTurn("finish", map[string]any{"status": "waiting", "waiting_for": "等员工"}), finalTurn("结束")}}
 	classifier := &countingClassifier{}
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return classifier }, Logger: discardLogger()}
 	runOnce(t, shop, now, runner.Run)

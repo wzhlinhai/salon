@@ -1,0 +1,192 @@
+package storeai
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai"
+)
+
+const (
+	// maxVerifyRejects 是一次运行里收尾核对最多把 finish(closed) 打回几次；再不过就交还给人。
+	maxVerifyRejects = 2
+	// maxVerifyResultRunes 是核对输入里每条工具结果（和每条参数、每条要办的事）的字数上限。
+	maxVerifyResultRunes = 1500
+	// maxVerifyToolBytes 是核对输入里工具调用部分的总字节上限；超出时从最早的整条丢起。
+	maxVerifyToolBytes = 24000
+	// verifyReasonRunes 和 verifyDetailRunes 是交还给人时，没通过原因的字数和整段说明的字数上限：说明会进失败原因和老板的提醒（正文 200 字）。
+	verifyReasonRunes = 60
+	verifyDetailRunes = 100
+	// verifyRejectPrefix 是打回消息和交还说明的开头；打回消息是 user 消息，数「这次要办的事」和选当前请求时据此认出它。
+	verifyRejectPrefix = "收尾核对没通过："
+	// verifyUnknown 是核对没法给出结论（模型出错、解析失败、超时）时说明里的原因。
+	verifyUnknown = "没法判断"
+	// verifyNoReason 是核对没通过却没写原因时的原因。
+	verifyNoReason = "没说明缺什么"
+)
+
+// VerifyTimeout 是收尾核对这一次模型调用的期限；到期按没法判断处理。是变量只为让测试缩短。
+var VerifyTimeout = 30 * time.Second
+
+// verifySystemPrompt 是收尾核对的系统提示：只信工具结果，模型自己的话不算依据。
+const verifySystemPrompt = "你是门店 AI 的收尾核对员。下面给你一次运行要办的事、计划清单、和这次运行里实际发生的工具调用及其结果。" +
+	"请只根据工具结果判断这些事是否真的办完了：清单里的每一步、事件要求的每件事都要有工具结果能证明。工具结果里出错的调用不算办成；模型自己的说法不算依据，也没有提供给你。\n" +
+	"只输出一个 JSON 对象，不要其他文字：{\"done\":true或false,\"reason\":\"没办完时缺什么，不超过 200 字\"}。"
+
+// verifyVerdict 是收尾核对的回复。
+type verifyVerdict struct {
+	Done   *bool  `json:"done"`
+	Reason string `json:"reason"`
+}
+
+// isRunNotice 报告一条 user 消息是不是运行自己追加的提醒或打回（不是要办的事，也不是压缩时要原样留着的当前请求）。
+func isRunNotice(message ai.Message) bool {
+	return message.Role == ai.RoleUser &&
+		(strings.HasPrefix(message.Content, planReminderPrefix) || strings.HasPrefix(message.Content, verifyRejectPrefix))
+}
+
+// verifyFinish 在模型调了 finish(closed)、运行准备结束时核对一次（门店运行和员工运行；汇总运行、waiting、没调 finish、运行期限已到都不核对）：
+// 用分类器同款模型（没有就用主模型）只读地看工具结果，判断事情是否真的办完。
+// 办完了返回空，运行照常结束；没办完就返回一条打回的 user 消息让循环继续（每次运行最多 maxVerifyRejects 次）；
+// 第 3 次仍没办完、模型出错、回复解析不出来、超时，都按未完成交还给人（RunLimitError，事件失败、不重试）。
+// 被打回后模型不再 finish 就停下，同样按未完成交还（原因取最后一次打回的）。打回次数不跨续跑保留：续跑从 0 开始数。
+func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
+	if rc.digest != nil || runDeadlineHit(ctx) {
+		return nil, nil
+	}
+	if rc.status == "" && rc.verifyRejects > 0 {
+		// 被打回后模型没再 finish 就停了：事情还没办完，不能当作办完，按未完成交还给人。
+		return nil, rc.handBack(planFromHistory(history), rc.verifyReason)
+	}
+	if rc.status != "closed" {
+		return nil, nil
+	}
+	plan := planFromHistory(history)
+	verdict, ok, err := rc.askVerifier(ctx, rc.verifyInput(history, plan))
+	if ctx.Err() != nil {
+		if runDeadlineHit(ctx) {
+			// 核对在途时运行期限到了：和别处一样按超时撞上限处理。
+			rc.limit = &RunLimitError{Detail: runTimeoutDetail}
+			return nil, rc.limit
+		}
+		// 父 ctx 被取消（进程退出）：不是核对没通过，原样交回，事件照旧重试。
+		return nil, ctx.Err()
+	}
+	if err == nil && ok && *verdict.Done {
+		return nil, nil
+	}
+	reason := verifyUnknown
+	if err == nil && ok {
+		reason = strings.TrimRight(strings.TrimSpace(verdict.Reason), "。")
+		if reason == "" {
+			reason = verifyNoReason
+		}
+	}
+	rc.status, rc.waitingFor = "", nil
+	if err == nil && ok && rc.verifyRejects < maxVerifyRejects {
+		rc.verifyRejects++
+		rc.verifyReason = reason
+		// 模型补做后可能原样再 finish 一次：别让「同一调用连续重复」拦下它。
+		rc.lastCall = ""
+		return []ai.Message{{Role: ai.RoleUser, Content: verifyRejectPrefix + truncateRunes(reason, 200) + "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"}}, nil
+	}
+	return nil, rc.handBack(plan, reason)
+}
+
+// handBack 把没办完的运行交还给人：RunLimitError，事件失败、不重试、提醒老板；说明是没通过的原因加未完成的清单步骤。
+func (rc *runContext) handBack(plan []planItem, reason string) error {
+	detail := verifyRejectPrefix + truncateRunes(reason, verifyReasonRunes)
+	if steps := unfinishedSteps(plan); len(steps) > 0 {
+		detail += "；未完成：" + strings.Join(steps, "、")
+	}
+	rc.limit = &RunLimitError{Detail: truncateRunes(detail, verifyDetailRunes)}
+	return rc.limit
+}
+
+// askVerifier 调一次核对模型（run_kind classifier，记用量，挂在本运行的收件箱和会话下），解析回复。
+// ok 为 false 表示回复里没有可用的 done。
+func (rc *runContext) askVerifier(ctx context.Context, input string) (verdict verifyVerdict, ok bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, VerifyTimeout)
+	defer cancel()
+	reply, err := ai.ChatRecorded(ctx, rc.verifyModel, []ai.Message{
+		{Role: ai.RoleSystem, Content: verifySystemPrompt}, {Role: ai.RoleUser, Content: input},
+	}, nil, ai.ModelCall{
+		TenantID: rc.in.TenantID, StoreID: rc.in.StoreID, RunKind: ai.RunKindClassifier,
+		InboxID: &rc.in.Inbox.ID, SessionID: &rc.in.Session.ID, CalledAt: rc.in.Now,
+	}, rc.record)
+	if err != nil {
+		rc.logger.Warn("store ai: finish verification model", "inbox_id", rc.in.Inbox.ID, "err", err)
+		return verdict, false, err
+	}
+	if !parseJSONReply(reply.Content, &verdict) || verdict.Done == nil {
+		rc.logger.Warn("store ai: finish verification reply unparsable", "inbox_id", rc.in.Inbox.ID)
+		return verdict, false, nil
+	}
+	return verdict, true, nil
+}
+
+// verifyInput 拼核对的输入：这次运行要办的事（本次运行里接进来的事件和排队输入）、当前计划清单、
+// 本次运行的工具调用和结果。模型自己的文字不给；手机号遮掉。
+func (rc *runContext) verifyInput(history []ai.Message, plan []planItem) string {
+	history = history[rc.runStart:]
+	var b strings.Builder
+	b.WriteString("这次运行要办的事：\n")
+	for _, message := range history {
+		if message.Role == ai.RoleUser && !isRunNotice(message) {
+			b.WriteString(verifyText(message.Content) + "\n")
+		}
+	}
+	b.WriteString("\n当前计划清单：\n")
+	if len(plan) == 0 {
+		b.WriteString("（没有）\n")
+	}
+	for _, item := range plan {
+		fmt.Fprintf(&b, "- [%s] %s\n", item.Status, item.Step)
+	}
+	b.WriteString("\n本次运行的工具调用和结果（从早到晚）：\n")
+	b.WriteString(verifyToolLines(history))
+	return b.String()
+}
+
+// verifyText 是核对输入里的一段文字：遮掉手机号，限长。
+func verifyText(text string) string {
+	return truncateRunes(mobilePhone.ReplaceAllString(strings.TrimSpace(text), maskedPhone), maxVerifyResultRunes)
+}
+
+// verifyToolLines 把本次运行的工具调用（工具名、参数、结果文字）按顺序列出，不含 plan_update 和 finish（清单单独给，finish 是模型自己的结论）；
+// 总量超过 maxVerifyToolBytes 时从最早的整条丢起。
+func verifyToolLines(history []ai.Message) string {
+	results := map[string]string{}
+	for _, message := range history {
+		if message.Role == ai.RoleTool {
+			results[message.ToolCallID] = message.Content
+		}
+	}
+	var lines []string
+	for _, message := range history {
+		for _, call := range message.ToolCalls {
+			if call.Name == planUpdateName || call.Name == "finish" {
+				continue
+			}
+			result, answered := results[call.ID]
+			if !answered {
+				result = "（没有结果）"
+			}
+			lines = append(lines, fmt.Sprintf("工具 %s 参数 %s 结果：%s\n", call.Name, verifyText(call.Arguments), verifyText(result)))
+		}
+	}
+	total := 0
+	for _, line := range lines {
+		total += byteLen(line)
+	}
+	for len(lines) > 0 && total > maxVerifyToolBytes {
+		total -= byteLen(lines[0])
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		return "（没有）\n"
+	}
+	return strings.Join(lines, "")
+}

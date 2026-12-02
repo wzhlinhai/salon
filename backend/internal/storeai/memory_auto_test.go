@@ -54,7 +54,7 @@ func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []op
 	reply, err, hook, extractHook := "", error(nil), c.onConsolidate, c.onExtract
 	switch kind {
 	case "classifier":
-		reply = `{"decision":"allow"}`
+		reply = `{"decision":"allow","done":true}`
 	case "recall":
 		reply, err = c.recall, c.recallErr
 		if reply == "" {

@@ -115,8 +115,12 @@ func (rc *runContext) afterRound(context.Context, []ai.ToolCall) *ai.Stop {
 	return nil
 }
 
-// beforeStop 是 BeforeStop：查一次排队输入（followUp），有就接进会话继续；「同一调用连续重复」的比较也从头算。
-func (rc *runContext) beforeStop(ctx context.Context, _ []ai.Message) ([]ai.Message, error) {
+// beforeStop 是 BeforeStop：先做收尾核对（verifyFinish，只在 finish(closed) 时），没通过就把打回的话接进会话继续；
+// 通过了再查一次排队输入（followUp），有就接进会话继续；「同一调用连续重复」的比较也从头算。
+func (rc *runContext) beforeStop(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
+	if messages, err := rc.verifyFinish(ctx, history); err != nil || len(messages) > 0 {
+		return messages, err
+	}
 	messages, err := rc.followUp(ctx)
 	if len(messages) > 0 {
 		rc.lastCall = ""

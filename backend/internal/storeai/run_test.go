@@ -97,7 +97,7 @@ func finalTurn(text string) ai.Message {
 type allowingClassifier struct{}
 
 func (allowingClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
+	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
 }
 
 func newRunner(shop *optest.Shop, model ai.Model) *storeai.Runner {
@@ -319,7 +319,7 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	}
 	got := []string{}
 	for _, name := range names {
-		if name != "remind_me" && name != "finish" && name != "load_skill" && name != "delegate" && name != "read_tool_result" && name != "compact" && !strings.HasPrefix(name, "memory_") {
+		if name != "remind_me" && name != "finish" && name != "load_skill" && name != "delegate" && name != "plan_update" && name != "read_tool_result" && name != "compact" && !strings.HasPrefix(name, "memory_") {
 			got = append(got, name)
 		}
 	}
