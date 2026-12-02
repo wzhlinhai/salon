@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -142,6 +143,9 @@ type Extension struct {
 	Call   func(ctx context.Context, name, args string) (json.RawMessage, error)
 	Guide  string
 	Memory string
+	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
+	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
+	Recalled string
 }
 
 func (e Extension) handles(name string) bool {
@@ -308,11 +312,40 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	messages := make([]Message, len(history))
 	copy(messages, history)
+	messages = c.insertRecalled(messages)
 	messages, err := loop.Run(ctx, messages)
 	if err != nil {
 		return Answer{}, err
 	}
 	return Answer{Reply: messages[len(messages)-1].Content, Sources: sources, Drafts: answerDrafts}, nil
+}
+
+// insertRecalled 把召回的记忆作为用户消息插在最新的员工请求之前；找不到请求时插在最后一条用户消息之前。
+func (c *Chat) insertRecalled(messages []Message) []Message {
+	text := strings.TrimSpace(c.extension.Recalled)
+	if text == "" {
+		return messages
+	}
+	at := -1
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != RoleUser {
+			continue
+		}
+		if c.request == nil || c.request(messages[i]) {
+			at = i
+			break
+		}
+		if at < 0 {
+			at = i
+		}
+	}
+	if at < 0 {
+		return messages
+	}
+	out := make([]Message, 0, len(messages)+1)
+	out = append(out, messages[:at]...)
+	out = append(out, Message{Role: RoleUser, Content: text})
+	return append(out, messages[at:]...)
 }
 
 func draftIDFromArguments(raw string) (uuid.UUID, bool) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,7 +67,9 @@ type runContext struct {
 	rules       settings.Rules
 	businessDay time.Time
 	memory      AlwaysMemory
-	events      []dbgen.AiInboxEvent
+	// recalled 是按这次的事件召回的记忆正文，接在记忆区块后面；没有召回时为空。
+	recalled string
+	events   []dbgen.AiInboxEvent
 	// facts 是员工运行里交办对象的结构化事实，按事件编号放进事件批；员工多半没有读这个对象的权限。
 	facts      map[uuid.UUID]json.RawMessage
 	status     string
@@ -207,6 +210,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			history = append(history, ai.Message{Role: ai.RoleUser, Content: string(eventInput)})
 			rc.fed = append(rc.fed, eventIDs(fresh)...)
 		}
+		if mem, ok := r.memoryRunFor(in); ok {
+			rc.recalled = mem.recall(ctx, eventQuery(rc.events))
+		}
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
 	tools := rc.tools()
@@ -266,6 +272,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		}
 	}
 	result := RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor}
+	if mem, ok := r.memoryRunFor(in); ok && rc.digest == nil && limit == nil {
+		result.AfterSave = mem.afterSave(roundText(history))
+	}
 	if len(rc.draftIDs) > 0 {
 		result.Commit = rc.attachDrafts
 	}
@@ -497,15 +506,7 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 	return raw, err
 }
 
-func (rc *runContext) classifierModel() ai.Model {
-	if rc.runner.Classifier != nil {
-		return rc.runner.Classifier()
-	}
-	if rc.runner.Model == nil {
-		return nil
-	}
-	return rc.runner.Model()
-}
+func (rc *runContext) classifierModel() ai.Model { return rc.runner.classifierModel() }
 
 func (rc *runContext) classifyTool(ctx context.Context, in ClassifyInput) error {
 	if !classifierTools[in.Tool] {
@@ -968,6 +969,43 @@ func eventBatch(events []dbgen.AiInboxEvent, facts map[uuid.UUID]json.RawMessage
 	return json.Marshal(out)
 }
 
+// eventQuery 是召回记忆用的查询文字：每个事件的对象编号和载荷里的字符串值（不要键名，否则 type、payload
+// 之类的结构词会让关键词兜底命中无关笔记）。
+func eventQuery(events []dbgen.AiInboxEvent) string {
+	var parts []string
+	for _, event := range events {
+		if event.SubjectID != nil {
+			parts = append(parts, event.SubjectID.String())
+		}
+		var payload any
+		if json.Unmarshal(event.Payload, &payload) == nil {
+			parts = collectStrings(parts, payload)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func collectStrings(out []string, v any) []string {
+	switch x := v.(type) {
+	case string:
+		return append(out, x)
+	case []any:
+		for _, item := range x {
+			out = collectStrings(out, item)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = collectStrings(out, x[k])
+		}
+	}
+	return out
+}
+
 // loadRequestFacts 为交办事件里的售后单取结构化事实：售后单号、原单号、类型、状态和原单营业日。
 // 员工多半没有售后单读权限，所以由代码取，不含顾客、原因原文和金额；只用于已经确认是交给本人的事件。
 func loadRequestFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, events []dbgen.AiInboxEvent) (map[uuid.UUID]json.RawMessage, error) {
@@ -1106,7 +1144,7 @@ func (rc *runContext) systemPrompt() string {
 		rc.businessDay.Format(settings.DateLayout), rc.rules.AICouponLinkWaitMinutes(), rc.rules.AIHandoverRemindMinutes(), rc.rules.AIHandoverManagerMarginMinutes(), rc.rules.AIRevisitPerStaff())
 	blocks := []ai.PromptBlock{
 		{Name: "daily", Layer: ai.LayerDaily, Text: daily},
-		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory)},
+		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory) + rc.recalled},
 	}
 	if rc.storeRun {
 		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStore)}, blocks...))

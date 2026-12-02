@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import { memoryFileLabel, MEMORY_MAX_BYTES, utf8Bytes } from '~/utils/aiMemory'
+import { memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMORY_SOURCE_LABELS, MEMORY_WRITABLE_KINDS, newNotePath, utf8Bytes } from '~/utils/aiMemory'
 
 // AI 记忆：门店 AI 和本人的 AI 每次做事前都会读「给 AI 的规矩」（instructions.md），照着办；
-// 下面是 AI 自己记下的笔记、进行中的事和已经告诉过的，人只能看和删（记错的删掉）。
+// 下面是记下的笔记、进行中的事和已经告诉过的。笔记人能写能改（AI 做事时按相关性挑着看），
+// 进行中的事和已经告诉过的由 AI 维护，人只能看和删（记错的删掉）。
 // 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
 definePageMeta({ title: 'AI 记忆', width: 'narrow', description: 'AI 每次做事前都会先读这里写的规矩，照着办。', art: 'roller' })
 
@@ -133,6 +134,64 @@ async function toggle(file: MemoryFile, event: Event) {
   }
 }
 
+// 列表上显示正文第一行；读不到时退回按文件名叫。
+function fileTitle(file: MemoryFile) {
+  return file.title || memoryFileLabel(file.path)
+}
+
+function editable(file: MemoryFile) {
+  return file.path.startsWith('notes/')
+}
+
+const kindItems = MEMORY_WRITABLE_KINDS.map(value => ({ label: MEMORY_KIND_LABELS[value]!, value }))
+
+// 写一条或改一条笔记：notePath 为空表示新写，保存时起一个文件名。
+const writing = useModalForm()
+const { open: writeOpen, saving: writeSaving } = writing
+const notePath = ref('')
+const noteKind = ref<(typeof MEMORY_WRITABLE_KINDS)[number]>('practice')
+const noteDurable = ref(true)
+const noteContent = ref('')
+const noteBytes = computed(() => utf8Bytes(noteContent.value))
+const noteTooLong = computed(() => noteBytes.value > MEMORY_MAX_BYTES)
+
+function openNew() {
+  writing.begin(() => {
+    notePath.value = ''
+    noteKind.value = 'practice'
+    noteDurable.value = true
+    noteContent.value = ''
+  })
+}
+
+function openEdit(file: MemoryFile) {
+  writing.begin(() => {
+    notePath.value = file.path
+    noteKind.value = (MEMORY_WRITABLE_KINDS as readonly string[]).includes(file.kind) ? file.kind as typeof noteKind.value : 'practice'
+    noteDurable.value = file.durable
+    noteContent.value = contents.value[file.path] ?? ''
+  })
+}
+
+async function saveNote() {
+  if (!noteContent.value.trim() || noteTooLong.value) return
+  const path = notePath.value || newNotePath()
+  await writing.save(async (current) => {
+    const { data, error } = await api.POST('/api/ops/write_ai_memory_note', {
+      body: { scope: scope.value, path, kind: noteKind.value, durable: noteDurable.value, content: noteContent.value }
+    })
+    if (!current()) return
+    if (!data) {
+      toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    contents.value[path] = data.content
+    void loadFiles()
+    writeOpen.value = false
+    toast.add({ title: notePath.value ? '已改好，AI 以后按改过的来' : '已记下，AI 用得上时会看' })
+  })
+}
+
 function deletable(file: MemoryFile) {
   return file.path.startsWith('notes/') || file.path.startsWith('progress/')
 }
@@ -196,21 +255,31 @@ async function remove() {
       </section>
 
       <section data-testid="memory-files">
-        <h2 class="sec">AI 自己记下的</h2>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="sec">记下的事</h2>
+          <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">写一条</UButton>
+        </div>
+        <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
         <EmptyState v-if="!noted.length" title="还没记下什么" hint="AI 做事时会把进行中的事、你纠正过的做法记在这里。" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
             <details @toggle="toggle(file, $event)">
               <summary class="flex cursor-pointer items-center gap-2 text-sm">
                 <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
-                <span class="min-w-0 flex-1 truncate">{{ memoryFileLabel(file.path) }}</span>
+                <span class="min-w-0 flex-1 truncate">{{ fileTitle(file) }}</span>
+                <span v-if="file.kind" class="shrink-0 text-meta text-muted" data-testid="memory-file-kind">{{ MEMORY_KIND_LABELS[file.kind] ?? file.kind }}</span>
+                <span v-if="file.kind && !file.durable" class="shrink-0 text-meta text-muted">· 临时</span>
+                <span v-if="file.kind" class="shrink-0 text-meta text-muted">· {{ MEMORY_SOURCE_LABELS[file.source] ?? file.source }}</span>
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.updated_at) }}</span>
               </summary>
               <div class="mt-2 ps-6">
                 <p v-if="reading[file.path]" class="text-meta text-muted">正在读…</p>
                 <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
                 <p v-else class="text-meta text-muted">没读出来，收起再展开试一次。</p>
-                <UButton v-if="deletable(file)" class="mt-2" size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+                <div v-if="deletable(file)" class="mt-2 flex gap-1">
+                  <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">改这条</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+                </div>
               </div>
             </details>
           </li>
@@ -218,7 +287,25 @@ async function remove() {
       </section>
     </template>
 
-    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? memoryFileLabel(target.path) : ''}」？`" description="AI 以后不会再按这条来，删了不能恢复。">
+    <UModal v-model:open="writeOpen" :title="notePath ? '改这条记忆' : '写一条记忆'" :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'">
+      <template #body>
+        <div class="space-y-4">
+          <UFormField label="哪一种"><USelect v-model="noteKind" aria-label="哪一种" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
+          <UFormField label="内容" help="第一行写一句话标题，列表上显示它。不写手机号，顾客写编号。">
+            <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
+          </UFormField>
+          <USwitch v-model="noteDurable" label="一直记着" description="关掉就是临时的，记多了整理时可以清掉。" data-testid="memory-note-durable" />
+        </div>
+      </template>
+      <template #footer>
+        <ModalActions cancel-label="不写了" @cancel="writeOpen = false">
+          <template v-if="noteTooLong" #leading><span class="text-meta text-error">太长了，删掉一些再保存</span></template>
+          <UButton :disabled="!noteContent.trim() || noteTooLong" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
+        </ModalActions>
+      </template>
+    </UModal>
+
+    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? fileTitle(target) : ''}」？`" description="AI 以后不会再按这条来，删了不能恢复。">
       <template #footer>
         <ModalActions cancel-label="不删了" @cancel="deleteOpen = false">
           <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删掉</UButton>

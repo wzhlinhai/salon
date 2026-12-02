@@ -270,20 +270,28 @@ SELECT * FROM ai_inboxes WHERE id = sqlc.arg(inbox_id) FOR NO KEY UPDATE;
 SELECT * FROM ai_memory_files WHERE inbox_id = sqlc.arg(inbox_id) AND path = sqlc.arg(path);
 
 -- name: UpsertMemoryFile :one
-INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at)
-VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(path), sqlc.arg(content), sqlc.arg(updated_at))
-ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at
+INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(path), sqlc.arg(content), sqlc.arg(updated_at), sqlc.arg(kind), sqlc.arg(source), sqlc.arg(durable))
+ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at,
+  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable
 RETURNING *;
 
 -- name: DeleteMemoryFile :exec
 DELETE FROM ai_memory_files WHERE inbox_id = sqlc.arg(inbox_id) AND path = sqlc.arg(path);
 
 -- name: ListMemoryFiles :many
-SELECT path, octet_length(content)::int AS bytes, updated_at
+SELECT path, octet_length(content)::int AS bytes, updated_at, kind, source, durable,
+  split_part(content, E'\n', 1)::text AS first_line
 FROM ai_memory_files WHERE inbox_id = sqlc.arg(inbox_id) ORDER BY path;
 
 -- name: ListMemoryIndexSources :many
-SELECT path, split_part(content, E'\n', 1)::text AS first_line
+SELECT path, split_part(content, E'\n', 1)::text AS first_line, kind
+FROM ai_memory_files
+WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+ORDER BY path;
+
+-- name: ListMemoryNotes :many
+SELECT path, content, kind, source, durable, updated_at
 FROM ai_memory_files
 WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
 ORDER BY path;

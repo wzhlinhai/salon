@@ -48,7 +48,7 @@ func TestDatabaseChecks(t *testing.T) {
 		},
 		{
 			name: "memory size",
-			sql:  `INSERT INTO ai_memory_files (tenant_id,store_id,inbox_id,path,content,updated_at) VALUES ($1,$2,$3,'notes/big.md',repeat('a',16385),$4)`,
+			sql:  `INSERT INTO ai_memory_files (tenant_id,store_id,inbox_id,path,kind,content,updated_at) VALUES ($1,$2,$3,'notes/big.md','practice',repeat('a',16385),$4)`,
 			args: []any{shop.Res.TenantID, shop.Res.StoreID, inbox.ID, now},
 		},
 		{

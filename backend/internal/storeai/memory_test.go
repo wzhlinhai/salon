@@ -18,6 +18,17 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
+// testMeta 是测试里按路径写记忆用的元数据：notes/ 记门店做法，progress/ 记进行中的事，其余没有种类。
+func testMeta(path string) storeai.MemoryMeta {
+	switch {
+	case strings.HasPrefix(path, "notes/"):
+		return storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: true}
+	case strings.HasPrefix(path, "progress/"):
+		return storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}
+	}
+	return storeai.MemoryMeta{Source: storeai.SourceChat, Durable: true}
+}
+
 func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, content string) {
 	t.Helper()
 	if err := writeMemoryErr(shop, inboxID, path, content, time.Now()); err != nil {
@@ -27,7 +38,13 @@ func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, conte
 
 func writeMemoryErr(shop *optest.Shop, inboxID uuid.UUID, path, content string, now time.Time) error {
 	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content)
+		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, testMeta(path))
+	})
+}
+
+func writeMemoryMeta(shop *optest.Shop, inboxID uuid.UUID, path, content string, meta storeai.MemoryMeta, now time.Time) error {
+	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, meta)
 	})
 }
 
@@ -58,7 +75,7 @@ func TestMemoryAllowedPaths(t *testing.T) {
 	invalid := []string{"../x.md", "notes/a/b.md", "foo.md", "Notes/x.md"}
 	for _, path := range invalid {
 		err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-			return storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, path, "x")
+			return storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, path, "x", testMeta(path))
 		})
 		if !errors.Is(err, storeai.ErrInvalidMemoryPath) {
 			t.Fatalf("%s = %v, want ErrInvalidMemoryPath", path, err)
@@ -75,7 +92,7 @@ func TestMemorySizeAndFileLimit(t *testing.T) {
 	}
 	err = db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for i := range storeai.MaxMemoryFiles {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x"); err != nil {
+			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md")); err != nil {
 				return err
 			}
 		}
@@ -95,7 +112,7 @@ func TestMemoryFileLimitLock(t *testing.T) {
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for i := range storeai.MaxMemoryFiles - 1 {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x"); err != nil {
+			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md")); err != nil {
 				return err
 			}
 		}

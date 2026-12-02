@@ -679,7 +679,7 @@ func (q *Queries) GetInbox(ctx context.Context, id uuid.UUID) (AiInbox, error) {
 }
 
 const getMemoryFile = `-- name: GetMemoryFile :one
-SELECT tenant_id, store_id, id, inbox_id, path, content, updated_at FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
+SELECT tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
 `
 
 type GetMemoryFileParams struct {
@@ -698,6 +698,9 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (A
 		&i.Path,
 		&i.Content,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.Source,
+		&i.Durable,
 	)
 	return i, err
 }
@@ -1670,7 +1673,8 @@ func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWit
 }
 
 const listMemoryFiles = `-- name: ListMemoryFiles :many
-SELECT path, octet_length(content)::int AS bytes, updated_at
+SELECT path, octet_length(content)::int AS bytes, updated_at, kind, source, durable,
+  split_part(content, E'\n', 1)::text AS first_line
 FROM ai_memory_files WHERE inbox_id = $1 ORDER BY path
 `
 
@@ -1678,6 +1682,10 @@ type ListMemoryFilesRow struct {
 	Path      string
 	Bytes     int32
 	UpdatedAt pgtype.Timestamptz
+	Kind      *string
+	Source    string
+	Durable   bool
+	FirstLine string
 }
 
 func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]ListMemoryFilesRow, error) {
@@ -1689,7 +1697,15 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]Lis
 	var items []ListMemoryFilesRow
 	for rows.Next() {
 		var i ListMemoryFilesRow
-		if err := rows.Scan(&i.Path, &i.Bytes, &i.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&i.Path,
+			&i.Bytes,
+			&i.UpdatedAt,
+			&i.Kind,
+			&i.Source,
+			&i.Durable,
+			&i.FirstLine,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1701,7 +1717,7 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]Lis
 }
 
 const listMemoryIndexSources = `-- name: ListMemoryIndexSources :many
-SELECT path, split_part(content, E'\n', 1)::text AS first_line
+SELECT path, split_part(content, E'\n', 1)::text AS first_line, kind
 FROM ai_memory_files
 WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
 ORDER BY path
@@ -1710,6 +1726,7 @@ ORDER BY path
 type ListMemoryIndexSourcesRow struct {
 	Path      string
 	FirstLine string
+	Kind      *string
 }
 
 func (q *Queries) ListMemoryIndexSources(ctx context.Context, inboxID uuid.UUID) ([]ListMemoryIndexSourcesRow, error) {
@@ -1721,7 +1738,50 @@ func (q *Queries) ListMemoryIndexSources(ctx context.Context, inboxID uuid.UUID)
 	var items []ListMemoryIndexSourcesRow
 	for rows.Next() {
 		var i ListMemoryIndexSourcesRow
-		if err := rows.Scan(&i.Path, &i.FirstLine); err != nil {
+		if err := rows.Scan(&i.Path, &i.FirstLine, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryNotes = `-- name: ListMemoryNotes :many
+SELECT path, content, kind, source, durable, updated_at
+FROM ai_memory_files
+WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+ORDER BY path
+`
+
+type ListMemoryNotesRow struct {
+	Path      string
+	Content   string
+	Kind      *string
+	Source    string
+	Durable   bool
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListMemoryNotes(ctx context.Context, inboxID uuid.UUID) ([]ListMemoryNotesRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryNotes, inboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryNotesRow
+	for rows.Next() {
+		var i ListMemoryNotesRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Content,
+			&i.Kind,
+			&i.Source,
+			&i.Durable,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3140,10 +3200,11 @@ func (q *Queries) UpsertFollowUpTimer(ctx context.Context, arg UpsertFollowUpTim
 }
 
 const upsertMemoryFile = `-- name: UpsertMemoryFile :one
-INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at
-RETURNING tenant_id, store_id, id, inbox_id, path, content, updated_at
+INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at,
+  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable
+RETURNING tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable
 `
 
 type UpsertMemoryFileParams struct {
@@ -3153,6 +3214,9 @@ type UpsertMemoryFileParams struct {
 	Path      string
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Kind      *string
+	Source    string
+	Durable   bool
 }
 
 func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFileParams) (AiMemoryFile, error) {
@@ -3163,6 +3227,9 @@ func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFilePara
 		arg.Path,
 		arg.Content,
 		arg.UpdatedAt,
+		arg.Kind,
+		arg.Source,
+		arg.Durable,
 	)
 	var i AiMemoryFile
 	err := row.Scan(
@@ -3173,6 +3240,9 @@ func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFilePara
 		&i.Path,
 		&i.Content,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.Source,
+		&i.Durable,
 	)
 	return i, err
 }

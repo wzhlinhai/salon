@@ -375,6 +375,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if len(asked) == 0 {
 		return RunResult{}, nil
 	}
+	recalled := ""
+	mem, memOK := r.memoryRunFor(in)
+	if memOK {
+		recalled = mem.recall(ctx, requestText(asked))
+	}
 	chat := ai.NewChat(r.Registry, func() ai.Model { return model }, func() time.Time { return in.Now },
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -386,7 +391,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return day, err
 		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithExtension(ai.Extension{
-		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory),
+		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
@@ -394,7 +399,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return RunResult{}, noRetry(err)
 	}
 	staffID := *in.Inbox.StaffID
-	return RunResult{Commit: func(ctx context.Context, q *dbgen.Queries) error {
+	// stored 记下回答是否真的存进了对话：员工撤回了话或会话没了，回答丢弃，也就不从里面提取记忆。
+	stored := false
+	result := RunResult{Commit: func(ctx context.Context, q *dbgen.Queries) error {
 		// 和撤回、删除互斥：先锁会话，再确认这批话还在。
 		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: staffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -422,8 +429,38 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return nil
 		}
 		_, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
+		stored = err == nil
 		return err
-	}}, nil
+	}}
+	if memOK {
+		extract := mem.afterSave(roundText(append(slices.Clone(asked), ai.Message{Role: ai.RoleAssistant, Content: answer.Reply})))
+		result.AfterSave = func(ctx context.Context) {
+			if stored {
+				extract(ctx)
+			}
+		}
+	}
+	return result, nil
+}
+
+// requestText 是员工这一次说的话（最后一条员工的 user 消息）加上随后转来的草稿结果说明，用来召回记忆。
+func requestText(asked []ai.Message) string {
+	start := len(asked)
+	for i := len(asked) - 1; i >= 0; i-- {
+		if asked[i].Role == ai.RoleUser {
+			start = i
+			if conversationRequest(asked[i]) {
+				break
+			}
+		}
+	}
+	var parts []string
+	for _, m := range asked[min(start, len(asked)):] {
+		if m.Role == ai.RoleUser {
+			parts = append(parts, m.Content)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // compactConversation 照共用的压缩函数判断这个会话的历史要不要压缩；要压缩就在会话消息表写一条压缩记录，

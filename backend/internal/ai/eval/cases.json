@@ -1600,5 +1600,38 @@
       "阿峰"
     ],
     "reference_answer": "明天的预约里有阿峰；改期前要先查清原预约。"
+  },
+  {
+    "id": "memory-revenue-by-day",
+    "story": "read.revenue",
+    "category": "read",
+    "role": "owner",
+    "memory": [
+      {
+        "path": "notes/revenue-by-day.md",
+        "kind": "correction",
+        "content": "老板纠正过：看营业情况一律按天看（get_business_report 的 granularity 用 day），不要看月报。"
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "这个月到现在营业情况怎么样？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "get_business_report",
+        "args": {
+          "from": "$month_start",
+          "to": "$today",
+          "granularity": "day"
+        }
+      }
+    ],
+    "answer_contains": [
+      "256.00"
+    ],
+    "reference_answer": "按天看这个月到现在的营业情况，服务实收合计 256.00 元。"
   }
 ]

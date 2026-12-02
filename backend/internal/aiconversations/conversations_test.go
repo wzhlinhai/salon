@@ -65,7 +65,11 @@ func sendOnly(t *testing.T, s *optest.Shop, token, content string, extra map[str
 
 // runInboxes 跑一轮员工收件箱（只装配员工对话用到的字段）：门店 AI 循环取出收件箱里的对话事件，调模型回答并存回对话。
 func runInboxes(s *optest.Shop) {
-	runner := &storeai.Runner{Registry: s.Registry, Model: s.AIModel, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	// 记忆的召回和提取走分类器模型；这里给它一个什么都不挑、什么都不记的，免得占用对话模型的脚本。
+	memory := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{Role: ai.RoleAssistant, Content: `{"paths":[],"candidates":[]}`}, nil
+	}}
+	runner := &storeai.Runner{Registry: s.Registry, Model: s.AIModel, Classifier: func() ai.Model { return memory }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	storeai.RunOnce(context.Background(), s.Pool, s.Now, runner.Run, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 

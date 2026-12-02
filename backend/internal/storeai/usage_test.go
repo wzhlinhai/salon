@@ -26,12 +26,13 @@ type usageRow struct {
 	SessionID *uuid.UUID
 }
 
+// usageRows 返回除记忆调用以外的模型调用；记忆调用的记账由 memory_auto_test.go 守着。
 func usageRows(t *testing.T, shop *optest.Shop) []usageRow {
 	t.Helper()
 	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	rows, err := tx.Query(context.Background(), `
 		SELECT run_kind, ok, error, input_tokens, cached_input_tokens, output_tokens, inbox_id, session_id
-		FROM ai_model_calls ORDER BY called_at, id`)
+		FROM ai_model_calls WHERE run_kind <> 'memory' ORDER BY called_at, id`)
 	if err != nil {
 		t.Fatal(err)
 	}

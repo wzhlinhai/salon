@@ -181,6 +181,9 @@ type AiMemoryFile struct {
 	Path      string
 	Content   string
 	UpdatedAt pgtype.Timestamptz
+	Kind      *string
+	Source    string
+	Durable   bool
 }
 
 type AiModelCall struct {

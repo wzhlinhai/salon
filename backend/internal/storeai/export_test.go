@@ -40,3 +40,10 @@ const (
 
 // AssertSharedPrefixForTest 让外部测试包复用同一个前缀断言。
 var AssertSharedPrefixForTest = assertSharedPrefix
+
+// 记忆模型的三条系统提示：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
+const (
+	MemoryExtractPromptForTest     = memoryExtractPrompt
+	MemoryRecallPromptForTest      = memoryRecallPrompt
+	MemoryConsolidatePromptForTest = memoryConsolidatePrompt
+)

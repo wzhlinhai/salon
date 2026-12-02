@@ -689,7 +689,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_inbox_events` 持久事件。`(inbox_id, source_key)` 唯一，重复写入不报错也不新增；`subject_kind`/`subject_id` 同时为空或同时有值；`payload` 是 JSON 对象。事件种类有 `follow_up_due`、`periodic_due`、`request`、`request_answered`、`late_answer`、`coupon_redeemed`、`coupon_linked`、`coupon_unlinked`、`coupon_revoked`、`aftersale_created`、`aftersale_resolved`、`chat_message`（员工对话）、`draft_resolved`（对话里起草的草稿被确认或拒绝）。
 - `ai_sessions` 会话。按收件箱和对象接回未关闭的会话；没有对象的事件总是新开会话。`messages` 是 JSON 数组（`ai.Message`，里面可以有压缩记录，见「上下文压缩」），`status` 为 `active`/`waiting`/`closed`。
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
-- `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。
+- `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。迁移 00079 加三列元数据：`kind`（`preference` 员工偏好、`correction` 员工纠正、`practice` 门店做法、`progress` 进行中的事；`instructions.md`、`index.md`、`reported.md` 为空）、`source`（`chat` 运行里模型写、`manual` 人在后台写、`auto` 自动提取或整理写）、`durable`（false 是临时记忆，整理时可以清掉），CHECK 约束取值：`notes/` 必须有 kind 且不是 `progress`，`progress/` 的 kind 必须是 `progress`；已有行按路径回填。`ai_model_calls.run_kind` 的 CHECK 加了 `memory`。
 - `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条；`digest_id` 指向带上的那条汇总，汇总行自己的 `subject_kind='digest'`、`digest_id` 必须为空。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
 - `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；处理时可留一句说明 `note`（迁移 00075，选填，去首尾空白后 1–200 字，空白当没写、存 NULL；`CHECK` 兜底），**只存在这张表里，绝不进 `request_answered`/`late_answer` 事件 payload**（收件箱之间不传自由文字，`TestAnswerMyRequestNoteNeverInEventPayload` 守着）；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
@@ -797,6 +797,13 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 **AI 读写。** 门店运行、员工运行和员工对话各有四个运行专用工具（不进操作注册表，顺序固定排在读工具之后、运行专用工具之前）：`memory_list`、`memory_read`、`memory_write`、`memory_delete`，作用于本次运行所属的收件箱（门店运行是门店收件箱，员工运行是本人收件箱，对话是会话主人的收件箱，`storeai/memory_tools.go`）。汇总运行没有记忆工具。`memory_write` 只许 `notes/`、`progress/`、`reported.md`；`instructions.md` 是人写的，AI 只读，`index.md` 由代码维护，写这两个会被拒绝并返回中文说明；`memory_delete` 只许 `notes/`、`progress/`。每次写或删 `notes/`、`progress/` 后在同一事务里重写 `index.md`（每个文件一行「路径 — 首行」，首行按 60 字截，按路径排序，总长不超过单文件上限，超出的用一行「另有 N 个文件未列出」交代）。内容含 11 位手机号一律拒绝（「记忆里不写手机号，存顾客编号」），单文件上限仍是 16384 字节。系统提示固定部分说明了记什么：业务数据只存编号、进行中的事每件一个 `progress/`、告诉过谁什么记进 `reported.md`、员工纠正记进 `notes/`。
 
+**元数据与人写笔记。** `memory_write` 加参数 `kind`（`notes/` 必填：`preference`、`correction`、`practice`）和 `durable`（默认 true；`progress/` 固定 `progress`、非永久）；`index.md` 每行是「路径 [kind] — 首行」。`list_ai_memory`、`get_ai_memory_file` 返回 `kind`、`source`、`durable`；`list_ai_memory` 的每项另有 `title`（`notes/`、`progress/` 文件正文首行去掉开头的 `#` 和空白、最多 60 字，常驻三个文件为空）。新增操作 `write_ai_memory_note`（Write/AINone，`LoggedIn`，不新增权限）：参数 `scope`、`path`（只许 `notes/`）、`kind`、`durable`、`content`，`source` 记 `manual`，走和 AI 写入同一套路径、手机号、大小、数量检查并重写 `index.md`；`progress/` 和 `reported.md` 不开放人写，`scope=store` 要老板（`storeai/memory_ops.go`）。
+
+**自动提取、召回和整理（#446，`storeai/memory_auto.go`）。** 都用分类器同款模型（`Runner.Classifier`，没有时用主模型），每次调用按 `run_kind=memory` 记账，失败只记日志、不影响回答和运行结果，汇总运行三者都不做。
+- 召回：员工对话提问、员工运行、门店运行组装系统提示前，用一次模型从本收件箱 `notes/`、`progress/` 目录（路径、kind、首行）按这次的话或事件挑最多 5 份；模型错误或解析失败退回关键词匹配（词、对象编号对文件路径和正文，按命中数取前 5）；没有笔记时不调模型。总量不超过 6000 字节，放不下的从那份起整份舍掉，开头写明是背景不是新指令。放哪里：员工对话里召回的正文**不进系统提示**（每轮不同，放进去会让后面所有块和整段历史的前缀缓存每轮失效），而是作为一条用户消息插在最新员工请求之前（`ai.Extension.Recalled`，只给这一次模型调用看，不存库，下一轮历史里没有）；门店运行和员工运行本来每次重建系统提示，仍接在记忆区块后（在每天变的区块之后）。运行里召回的查询只取事件的对象编号和载荷里的字符串值，不含 JSON 键名，免得关键词兜底被 `type`、`payload` 这类结构词带偏。
+- 提取：员工对话回答保存后、员工运行和门店运行保存结果后，仍在收件箱租约内同步执行（`RunResult.AfterSave`，回答被撤回时不做）。一次调用返回 JSON 候选，只存范围 `long`、非重复、路径在 `notes/` 下、内容和已有文件不同、目标不是人手写（`source=manual`）的（这两项在锁住收件箱行之后读当前内容判断，不用调模型前的快照，所以提取期间人新写的不会被覆盖；覆盖已有的 durable 笔记时 `durable` 保持 true）；手机号、路径、大小不合规的那条丢掉，其余照写，每轮最多 3 条，`source=auto`。喂给模型的对话只取最近 12 条、工具结果截到 200 字、手机号打码。
+- 整理：全部 `notes/` 加 `progress/` 的文件数超过 40、且这一轮提取至少写入了一条时才做（没写入就不整理，避免每轮空烧）。人手写的（`source=manual`）不送给模型，也不会被整理删改，新列表不能占用它们的路径；送给模型的正文总量超过 64000 字节就跳过。模型输出新的完整列表；校验：路径不重复且在 `notes/`、`progress/` 下、kind 合法（`progress/` 必须是 `progress` 且非永久）、内容非空不超限无手机号、新列表比被整理的旧文件严格少，且被整理的旧文件里每个 `durable` 文件的正文必须原样出现在某个新 `durable` 文件里。全部通过才在一个事务里替换：先锁收件箱行并重读，笔记和整理时的快照不一样（内容、kind、durable、source 任何一项变了，或增删了文件，即人在中途写过）就放弃。校验失败保持原样只记日志。
+
 **对话也读员工记忆。** `ai.Chat` 有一个最小的扩展点 `Extension`（附加工具、执行函数、固定说明、记忆文本），`runConversation` 用它把会话主人收件箱的三个常驻文件放进提示的可变部分，顺序仍是固定说明 → 每天变的 → 记忆 → 每人不同的。
 
 **人读写。** 四个操作（`LoggedIn`，`AI: AINone`，顾客 403）：`list_ai_memory`、`get_ai_memory_file`、`set_ai_instructions`（只写 `instructions.md`，空内容即删除；拒绝手机号、超长）、`delete_ai_memory_file`（只许 `notes/`、`progress/`，删后重写 `index.md`）。`scope=store` 要老板（`env.Caller.Owner`），`scope=me` 是调用者本人的员工收件箱（写时没有就建）；没有任何范围能读写别人的员工记忆，老板也不行。这四个操作不写审计日志。
@@ -815,7 +822,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 用量（#405）
 
-每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器 `classifier`、上下文压缩的摘要调用 `compaction`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
+每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器 `classifier`、上下文压缩的摘要调用 `compaction`、记忆的召回/提取/整理 `memory`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`、00079 的 `memory`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
 
 用量来自 Chat Completions 响应的 `usage`：`prompt_tokens`、`completion_tokens`，缓存命中优先读 `prompt_tokens_details.cached_tokens`，其次 DeepSeek 的 `prompt_cache_hit_tokens`；`ai.Message.Usage` 不进会话持久化 JSON，也不发回模型。三个调用点经 `ai.ChatRecorded` 调模型，再用 `aiusage` 在一个短租户事务里写行；写失败只记日志，不影响对话或运行。
 
@@ -837,7 +844,9 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：44 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：45 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+
+用例可带可选的 `memory`（路径、kind、正文的列表）：运行时按线上召回的格式（`storeai.RecalledMemory`）作为对话里最新请求之前的召回消息（`ai.Extension.Recalled`），用来评测跨会话记忆，例如 `memory-revenue-by-day`。
 
 评测门店只通过业务操作（optest/ops）建立：老板、店长、发型师、助理，项目级别价和会员价，储值卡和次卡，王姐/张先生等顾客，挂单、已结账单、预约，以及 fake provider 核销后未关联的美团券。时钟固定在 `2026-11-10 12:00`（`settings.Location`）。每条用例用 `dbtest` 新建一个隔离数据库（`SALON_TEST_PG_DSN` 或 testcontainers），不连接开发库；用例之间不共享草稿或业务数据。
 

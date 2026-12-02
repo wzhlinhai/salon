@@ -46,10 +46,10 @@ test('发型师只看到自己的一套；写了手机号保存不了', async ({
 
 test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
   const files = [
-    { path: 'index.md', bytes: 40, updated_at: new Date().toISOString() },
-    { path: 'notes/coupon_rules.md', bytes: 30, updated_at: new Date().toISOString() },
-    { path: 'progress/coupon-12ab.md', bytes: 30, updated_at: new Date().toISOString() },
-    { path: 'reported.md', bytes: 20, updated_at: new Date().toISOString() }
+    { path: 'index.md', bytes: 40, updated_at: new Date().toISOString(), kind: '', source: 'chat', durable: true, title: '' },
+    { path: 'notes/coupon_rules.md', bytes: 30, updated_at: new Date().toISOString(), kind: 'practice', source: 'auto', durable: true, title: '' },
+    { path: 'progress/coupon-12ab.md', bytes: 30, updated_at: new Date().toISOString(), kind: 'progress', source: 'chat', durable: false, title: '团购券 12ab 等核销' },
+    { path: 'reported.md', bytes: 20, updated_at: new Date().toISOString(), kind: '', source: 'chat', durable: true, title: '' }
   ]
   const deleted: string[] = []
   await page.route('**/api/ops/list_ai_memory', route => route.fulfill({ json: { files: files.filter(f => !deleted.includes(f.path)) } }))
@@ -71,7 +71,19 @@ test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
   await expect(list.locator('[data-memory-file]')).toHaveCount(3)
   await expect(list.locator('[data-memory-file="index.md"]')).toHaveCount(0)
 
+  // 有标题的显示正文第一行，并写出种类、临时和谁记的。
+  const progress = list.locator('[data-memory-file="progress/coupon-12ab.md"]')
+  await expect(progress).toContainText('团购券 12ab 等核销')
+  await expect(progress).toContainText('进行中的事')
+  await expect(progress).toContainText('临时')
+  await expect(progress).toContainText('AI 记的')
+  // 进行中的事由 AI 维护：能删，不能改。
+  await progress.getByText('团购券 12ab 等核销').click()
+  await expect(progress.getByRole('button', { name: '删掉这条' })).toBeVisible()
+  await expect(progress.getByRole('button', { name: '改这条' })).toHaveCount(0)
+
   const note = list.locator('[data-memory-file="notes/coupon_rules.md"]')
+  await expect(note).toContainText('AI 自动记的')
   await note.getByText('笔记 · coupon rules').click()
   await expect(note.getByTestId('memory-file-content')).toContainText('店长说券先找核销的人')
 
@@ -96,4 +108,39 @@ test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
   await expect(input).toHaveValue('')
   await page.getByTestId('memory-scope-store').click()
   await expect(input).toHaveValue('还没保存的规矩')
+})
+
+test('自己写一条笔记，展开能改，写了手机号存不了', async ({ page }) => {
+  const stylist = await hire('发型师')
+  await login(page, stylist.account, stylist.password)
+  await page.goto('/ai-memory')
+  const list = page.getByTestId('memory-files')
+
+  await page.getByTestId('memory-note-new').click()
+  await page.getByTestId('memory-note-content').fill('烫发前先问上次烫的时间\n间隔不到三个月的先提醒')
+  await page.getByTestId('memory-note-save').click()
+  await expect(page.getByText('已记下，AI 用得上时会看', { exact: true })).toBeVisible()
+
+  const row = list.locator('[data-memory-file^="notes/manual-"]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('烫发前先问上次烫的时间')
+  await expect(row).toContainText('门店做法')
+  await expect(row).toContainText('人写的')
+
+  // 写了手机号保存不了，弹窗留着。
+  await row.locator('summary').click()
+  await row.getByRole('button', { name: '改这条' }).click()
+  await page.getByTestId('memory-note-content').fill('烫发前先打 13812345678 问')
+  await page.getByTestId('memory-note-save').click()
+  await expect(page.getByText('记忆里不写手机号，存顾客编号', { exact: true })).toBeVisible()
+
+  await page.getByTestId('memory-note-content').fill('烫发前先问上次烫的时间\n间隔不到两个月的先提醒')
+  await page.getByTestId('memory-note-durable').click()
+  await page.getByTestId('memory-note-save').click()
+  await expect(page.getByText('已改好，AI 以后按改过的来', { exact: true })).toBeVisible()
+  await expect(row.getByTestId('memory-file-content')).toContainText('间隔不到两个月')
+  await expect(row).toContainText('临时')
+
+  await page.reload()
+  await expect(list.locator('[data-memory-file^="notes/manual-"]')).toHaveCount(1)
 })
