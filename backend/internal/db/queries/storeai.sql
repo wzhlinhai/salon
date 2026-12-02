@@ -139,6 +139,7 @@ SET status = CASE WHEN attempts >= sqlc.arg(max_attempts_status)::int THEN 'fail
     not_before = CASE WHEN attempts >= sqlc.arg(max_attempts_due)::int THEN not_before
                       ELSE sqlc.arg(now)::timestamptz + make_interval(mins => attempts) END,
     last_error = sqlc.arg(last_error),
+    session_id = COALESCE(sqlc.narg(session_id), session_id),
     lease_token = NULL
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
 RETURNING *;
@@ -146,7 +147,7 @@ RETURNING *;
 -- FailEventsNow 不看重试次数，直接把一组事件置 failed：撞上运行上限或重复调用时用，重试也不会有别的结果。
 -- name: FailEventsNow :many
 UPDATE ai_inbox_events
-SET status = 'failed', last_error = sqlc.arg(last_error), lease_token = NULL
+SET status = 'failed', last_error = sqlc.arg(last_error), session_id = COALESCE(sqlc.narg(session_id), session_id), lease_token = NULL
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
 RETURNING *;
 

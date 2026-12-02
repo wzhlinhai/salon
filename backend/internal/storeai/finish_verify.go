@@ -21,6 +21,8 @@ const (
 	verifyDetailRunes = 100
 	// verifyRejectPrefix 是打回消息和交还说明的开头；打回消息是 user 消息，数「这次要办的事」和选当前请求时据此认出它。
 	verifyRejectPrefix = "收尾核对没通过："
+	// verifyRejectTail 是打回消息里原因后面的话；后台运行记录据此从打回消息里取出原因。
+	verifyRejectTail = "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"
 	// verifyUnknown 是核对没法给出结论（模型出错、解析失败、超时）时说明里的原因。
 	verifyUnknown = "没法判断"
 	// verifyNoReason 是核对没通过却没写原因时的原因。
@@ -90,7 +92,7 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 		rc.verifyReason = reason
 		// 模型补做后可能原样再 finish 一次：别让「同一调用连续重复」拦下它。
 		rc.lastCall = ""
-		return []ai.Message{{Role: ai.RoleUser, Content: verifyRejectPrefix + truncateRunes(reason, 200) + "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"}}, nil
+		return []ai.Message{{Role: ai.RoleUser, Content: verifyRejectPrefix + truncateRunes(reason, 200) + verifyRejectTail}}, nil
 	}
 	return nil, rc.handBack(plan, reason)
 }

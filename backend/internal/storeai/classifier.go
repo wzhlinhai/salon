@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // 分类器的判断结果和来源，写进 ai_classifier_checks。
@@ -85,10 +85,8 @@ type remindMeArgs struct {
 	Body        string    `json:"body"`
 }
 
-// mobilePhone 匹配手机号，支持可选 +86/0086/86 前缀（前缀与号码之间可有一个空格或横线）
-// 和 3-4-4 分隔写法。取舍：11 位、以 1[3-9] 开头且前后不是数字的独立数字串一律当手机号，
-// 金额、单号、券码也可能被误拦；宁可误杀，避免把真实手机号发给外部模型。
-var mobilePhone = regexp.MustCompile(`(?:\+86|0086|86)?[ -]?(?:1[3-9][0-9][ -][0-9]{4}[ -][0-9]{4}|1[3-9][0-9]{9})`)
+// mobilePhone 匹配手机号，规则见 privacy.MobilePhone：宁可误杀，避免把真实手机号发给外部模型。
+var mobilePhone = privacy.MobilePhone
 
 // Classify 先跑代码规则，提醒再让模型复查；每次判断都单独提交一条记录。
 // 模型不可用时返回错误，不写记录，让这批事件按 A 步规则重试。

@@ -102,3 +102,23 @@ func TestPhoneField(t *testing.T) {
 		})
 	}
 }
+
+func TestMaskPhonesInText(t *testing.T) {
+	for _, tt := range []struct {
+		name, text, want string
+	}{
+		{"inside a sentence", "客人电话13812345678，约明天", "客人电话138****5678，约明天"},
+		{"two numbers", "13812345678 和 13912345678", "138****5678 和 139****5678"},
+		{"spaced", "138 1234 5678", "138****5678"},
+		{"country prefix hides every digit", "+8613812345678", "+*************"},
+		{"inside JSON text", `{"phone":"13812345678","n":2}`, `{"phone":"138****5678","n":2}`},
+		{"no phone", "单号 12345，金额 99.5", "单号 12345，金额 99.5"},
+		{"empty", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MaskPhonesInText(tt.text); got != tt.want {
+				t.Fatalf("MaskPhonesInText(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}

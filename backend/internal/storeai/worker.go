@@ -617,6 +617,11 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 	message := truncateRunes(runErr.Error(), 200)
 	var fatal *noRetryError
 	limit := errors.Is(runErr, ErrRunLimit) || errors.As(runErr, &fatal)
+	// 失败的事件也记下它属于哪个会话，后台「AI 运行记录」才能把失败原因挂到那次运行上。
+	var sessionID *uuid.UUID
+	if session.ID != uuid.Nil {
+		sessionID = &session.ID
+	}
 	return db.InTenant(ctx, pool, events[0].TenantID, func(q *dbgen.Queries) error {
 		var rows []dbgen.AiInboxEvent
 		var err error
@@ -633,12 +638,12 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 				return err
 			}
 			rows, err = q.FailEventsNow(ctx, dbgen.FailEventsNowParams{
-				LastError: &message, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+				LastError: &message, SessionID: sessionID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
 			})
 		} else {
 			rows, err = q.FailOrRetryEvents(ctx, dbgen.FailOrRetryEventsParams{
 				MaxAttemptsStatus: MaxAttempts, MaxAttemptsDue: MaxAttempts, Now: timestamp(now),
-				LastError: &message, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+				LastError: &message, SessionID: sessionID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
 			})
 		}
 		if err != nil {
