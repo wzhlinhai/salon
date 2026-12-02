@@ -1087,10 +1087,20 @@ def replay_bill(client, bill, context):
         "source_payments": bill["payments"],
         "our_payments": [],
         "our_groupbuy": [],
+        "lines": [],
     }
     try:
         items, mixed = match_staff(parse_items(bill["items"]), parse_staff(bill["staff"]))
         record["mixed_designation"] = mixed
+        record["lines"] = [
+            {
+                "item": line["name"],
+                "amount": money.money(line["amount"]),
+                "staff": list(line["staff"]),
+                "list_price": None,
+            }
+            for line in items
+        ]
         for line in items:
             if line["name"] not in context["items_by_name"]:
                 raise ReplayError("unknown_item", line["name"])
@@ -1135,7 +1145,7 @@ def replay_bill(client, bill, context):
         order = client.op("open_order", payload)
         record["order_id"] = order["id"]
         known = set()
-        for line in items:
+        for line_index, line in enumerate(items):
             item = context["items_by_name"].get(line["name"])
             staff = []
             for slot, name in enumerate(line["staff"], start=1):
@@ -1150,6 +1160,7 @@ def replay_bill(client, bill, context):
             )
             fresh = _new_order_item(order, known)
             known.add(fresh["id"])
+            record["lines"][line_index]["list_price"] = money.money(fresh["price"])
             if money.money(fresh["price"]) != money.money(line["amount"]):
                 order = client.op(
                     "reprice_order_item",
@@ -2041,8 +2052,14 @@ def _blocker_result(month, today, bills, blockers, employee_skips):
     return result
 
 
-def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None):
-    """执行安装、期初导入、逐单回放并写出报告。"""
+def run(
+    db_path, month, api, account, password, scheme_path, out_dir, limit=None, records_out=None
+):
+    """执行安装、期初导入、逐单回放并写出报告。
+
+    records_out 给一个列表时，把逐单记录追加进去（含每行项目的员工和标价），
+    供工资对账归类差额来源；不给则行为不变。
+    """
     if not MONTH_PATTERN.match(month):
         raise RuntimeError("月份格式是 YYYY-MM")
     if limit is not None and limit < 0:
@@ -2174,6 +2191,8 @@ def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None
                         "our_groupbuy": [],
                     }
                 )
+        if records_out is not None:
+            records_out.extend(records)
         replayed_bills = {
             record["bill_no"] for record in records if record["status"] == "replayed"
         }

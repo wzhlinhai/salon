@@ -214,6 +214,43 @@ go test ./internal/dataio/...
 - `card_discount_mismatch` 是规则差异：美管加按行实收，本系统结账会对非手工改价的可打折行
   套用卡折扣；不是工具 bug。
 
+## 工资对账（payroll-recon）
+
+把 `replay` 扩成多个月：每月先重置开发库，再 `seed`、回放（同一个 `replay.run`，不复制回放逻辑）、
+试着锁定工资月、取本系统工资表，最后和美管加 `business_employee_commission_monthly.item_commission`
+按员工对比。
+
+```bash
+python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
+  --api http://localhost:8080 --account boss --password owner-password \
+  --scheme <scheme.json> --catalog <catalog.json> --reset-cmd "scripts/dev.sh reset" \
+  --out <dir> [--threshold 50] [--rule-change-months 2026-03,2026-04]
+```
+
+- `--months`：`YYYY-MM..YYYY-MM`（闭区间）或单个月；起大于止报错。
+- `--reset-cmd`：每个月开始前执行（不经 shell，按空格拆词）；输出写 `<out>/logs/reset-<月>.log`，非零退出码中止整个对账。
+- `--threshold`：差额阈值，单位元，默认 50；差额绝对值**大于**阈值才算对不上。
+- `--rule-change-months`：美管加中途改过提成规则的月份，逗号分隔。存档里没有能直接看出规则变化的字段，所以只能由参数给出。
+- `--reset-timeout`：重置命令超时秒数，默认 1800；超时按失败处理，后面的月份记为未执行，已跑完的月份照常写报告。
+- **只有 `payroll-recon.md/json` 可外发**；每月单月回放报告在 `<out>/replay/<月>/`，含真实员工姓名，只留本机，不能把整个 `--out` 目录外发（命令输出也会提醒）。
+- 任何一个月出异常只记该月失败并继续；失败说明只留原因类别和打码后的短文本（已知员工姓名、11 位手机号都被抹掉）。工资表里出现重名员工时该月失败。
+
+工资月取回放建单那天（本系统营业日）所在的月，不是存档月。回放的单都在今天，当月还没结束，
+后端不允许锁定（`lock_payroll_month` 会被拒绝）；工具照常调用并把结果记在报告的“未能锁定”里，
+再用 `get_payroll`（未锁定月现算，数据和锁定后相同）取工资表。
+
+### 怎么读报告
+
+- `payroll-recon.md`：总览、逐月“员工 × 美管加提成 / 本系统提成 / 差额”表、规则变化月份、说明。差额 = 美管加 − 本系统；
+  本系统取工资表 item + consume + labor 提成（卡销售没有回放，不计入）。
+- 员工打码成“员工01、员工02…”，先按存档标签里的员工编号、再按姓名排序；真实姓名到编号的对照不写入报告。
+- 超过阈值的单元格列出来源类别（每类写单数和涉及业绩，即该员工在涉及行里的份额，不是提成差额的拆分，类别可重叠不相加）：
+  `支付方式比例`（已回放单的卡本金/赠送金拆分与美管加不同）、`卡折扣`（因 `card_discount_mismatch` 没回放的单）、
+  `多人分业绩`（一行有两人及以上）、`手工改价`（回放时改价的行，另给改价差）、`未能归类`（其他原因没回放的单，
+  或该员工当月没有可归属的单据行）。解析阶段就失败的单拿不到员工，只在月份说明里计数。
+- 规则变化月份单独一节，不计入总览的“对不上”。回放中止的月份列在“回放未完成”，命令以退出码 1 结束。
+- `payroll-recon.json` 含同样的数据（`months[].rows[]` 带 `sources`）。
+
 ## real（dev.sh reset --real）
 
 `scripts/dev.sh reset --real`：先做和 `reset` 完全一样的事，再用 `python3 -m mgj real` 把本店真实基础资料导入开发库。普通 `reset` 不变；`--real` 不用于 e2e（e2e 要干净库）。
