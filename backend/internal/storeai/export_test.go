@@ -47,3 +47,10 @@ const (
 	MemoryRecallPromptForTest      = memoryRecallPrompt
 	MemoryConsolidatePromptForTest = memoryConsolidatePrompt
 )
+
+// MCPArgsCheckForTest 返回外部工具参数检查（防护 3），让外部测试包直接断言它拒绝什么。
+func MCPArgsCheckForTest(pool *pgxpool.Pool, tenantID, storeID uuid.UUID) func(ctx context.Context, texts []string) error {
+	return mcpArgsCheck(func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+		return db.InTenant(ctx, pool, tenantID, fn)
+	}, storeID)
+}

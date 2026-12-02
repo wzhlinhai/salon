@@ -391,7 +391,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return day, err
 		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
-		WithDelegate(r.classifierModel(), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithExtension(ai.Extension{
+		WithDelegate(r.classifierModel(), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
 		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})

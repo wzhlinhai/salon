@@ -21,3 +21,12 @@ func SetModelCompactConfig(model string, cfg CompactConfig) (restore func()) {
 		}
 	}
 }
+
+// SetMCPClock 让测试给 MCP 的列表缓存换时钟。
+func SetMCPClock(m *MCP, now func() time.Time) { m.now = now }
+
+// SetMCPTimeouts 让测试给 MCP 换列工具和调工具的期限。
+func SetMCPTimeouts(m *MCP, list, call time.Duration) {
+	m.listTimeout = list
+	m.callTimeout = call
+}

@@ -45,6 +45,27 @@ func (q *Queries) AftersaleRequestFacts(ctx context.Context, arg AftersaleReques
 	return i, err
 }
 
+const anyCustomerNameInTexts = `-- name: AnyCustomerNameInTexts :one
+SELECT EXISTS (
+    SELECT 1 FROM customers cu
+    WHERE cu.store_id = $1 AND char_length(cu.name) >= 2
+      AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS t(text) WHERE strpos(t.text, cu.name) > 0)
+)::boolean AS found
+`
+
+type AnyCustomerNameInTextsParams struct {
+	StoreID uuid.UUID
+	Texts   []string
+}
+
+// 本店顾客里有没有人的姓名（至少 2 个字）出现在给定的文字里：外部工具的参数不能带顾客姓名。
+func (q *Queries) AnyCustomerNameInTexts(ctx context.Context, arg AnyCustomerNameInTextsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, anyCustomerNameInTexts, arg.StoreID, arg.Texts)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
 const attachDigestNotifications = `-- name: AttachDigestNotifications :execrows
 UPDATE ai_outbox SET status = 'sent', sent_at = $1, digest_id = $2
 WHERE store_id = $3 AND recipient_id = $4
