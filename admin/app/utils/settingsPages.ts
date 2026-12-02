@@ -1,0 +1,70 @@
+// 门店设置页的分组目录、改过几项、业绩比例并表和搜索（工单 #425）。分组和顺序由后端目录给，这里只在前后加上页面自己的几组。
+
+export interface SettingLike {
+  key: string
+  label: string
+  hint: string
+  group: string
+  is_default: boolean
+}
+
+export interface SettingSection {
+  key: string
+  label: string
+}
+
+// 门店名排第一，顾客来源和修改记录排在后端分组之后；修改记录只给能看修改记录的人。
+export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean): SettingSection[] {
+  return [
+    { key: 'store', label: '门店' },
+    ...groups.map(g => ({ key: g.key, label: g.label })),
+    { key: 'sources', label: '顾客来源' },
+    ...(canViewChanges ? [{ key: 'changes', label: '修改记录' }] : [])
+  ]
+}
+
+// 地址里的组不存在时回第一组。
+export function currentSection(sections: SettingSection[], wanted: string | undefined): SettingSection | undefined {
+  return sections.find(s => s.key === wanted) ?? sections[0]
+}
+
+// 改过几项：这一天执行的不是系统默认做法的项数。
+export function changedCount(items: SettingLike[]): number {
+  return items.filter(s => !s.is_default).length
+}
+
+// 各支付方式业绩比例：「业绩与提成」组里这些项合成一行小表，一次改完。
+export const RATIO_PREFIX = 'performance_ratio_'
+
+export function isRatio(key: string): boolean {
+  return key.startsWith(RATIO_PREFIX)
+}
+
+// 小表里的「支付方式」列：去掉名字末尾的「业绩比例」。
+export function ratioName(label: string): string {
+  return label.replace(/业绩比例$/, '')
+}
+
+// 按名字和说明找，不分组；空白不算输入。
+export function matchSettings<T extends SettingLike>(items: T[], term: string): T[] {
+  const words = term.trim()
+  if (!words) return []
+  return items.filter(s => s.label.includes(words) || s.hint.includes(words))
+}
+
+interface ValueShape {
+  kind: string
+  options?: { value: string, label: string }[]
+}
+
+// 设置值在页面上的写法：时段写「开–关」，选项写选项名，其余原样。
+export function settingValueText(setting: ValueShape | undefined, value: unknown): string {
+  if (setting?.kind === 'time_range') {
+    const r = value as { open: string, close: string }
+    return `${r.open}–${r.close}`
+  }
+  if (setting?.kind === 'choice') {
+    return setting.options?.find(o => o.value === value)?.label ?? String(value)
+  }
+  return String(value)
+}
