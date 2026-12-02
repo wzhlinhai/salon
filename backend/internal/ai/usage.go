@@ -25,6 +25,8 @@ const (
 	RunKindCompaction = "compaction"
 	// RunKindMemory 是 AI 记忆的提取、召回和整理调用。
 	RunKindMemory = "memory"
+	// RunKindDelegate 是 delegate 子运行里的模型调用，挂在父运行的收件箱或会话下，并记子运行的编号（ModelCall.SubRunID）。
+	RunKindDelegate = "delegate"
 )
 
 // recordTimeout 是记一次模型调用最多等多久。记账脱离了调用方的取消和期限，
@@ -119,6 +121,8 @@ type ModelCall struct {
 	RunKind   string
 	InboxID   *uuid.UUID
 	SessionID *uuid.UUID
+	// SubRunID 是子运行那一行的编号，只有 RunKindDelegate 的调用（和子运行里的压缩摘要调用）有值。
+	SubRunID *uuid.UUID
 	// CalledAt 是调用方传入的时刻，不是调用结束的时刻。
 	CalledAt time.Time
 	Usage    *Usage

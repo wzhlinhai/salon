@@ -1,9 +1,9 @@
 -- name: InsertAIModelCall :exec
 INSERT INTO ai_model_calls (tenant_id, store_id, called_at, model, run_kind, inbox_id, session_id,
-                            input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error)
+                            input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error, subrun_id)
 VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(called_at), sqlc.arg(model), sqlc.arg(run_kind),
         sqlc.narg(inbox_id), sqlc.narg(session_id), sqlc.narg(input_tokens), sqlc.narg(cached_input_tokens),
-        sqlc.narg(output_tokens), sqlc.arg(latency_ms), sqlc.arg(ok), sqlc.narg(error));
+        sqlc.narg(output_tokens), sqlc.arg(latency_ms), sqlc.arg(ok), sqlc.narg(error), sqlc.narg(subrun_id));
 
 -- name: AIUsageByDay :many
 -- 每个营业日（起止时刻由调用方按营业日结束时间算好）按种类和模型分组的用量。

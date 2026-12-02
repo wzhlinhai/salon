@@ -201,6 +201,7 @@ type AiModelCall struct {
 	LatencyMs         int32
 	Ok                bool
 	Error             *string
+	SubrunID          *uuid.UUID
 }
 
 type AiOutbox struct {
@@ -269,6 +270,21 @@ type AiSession struct {
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	RunEventIds []uuid.UUID
+}
+
+type AiSubrun struct {
+	TenantID         uuid.UUID
+	StoreID          uuid.UUID
+	ID               uuid.UUID
+	SessionID        *uuid.UUID
+	ConversationID   *uuid.UUID
+	ParentToolCallID string
+	Task             string
+	Messages         []byte
+	Status           string
+	Conclusion       string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type AiTimer struct {

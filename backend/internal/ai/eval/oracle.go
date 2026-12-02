@@ -72,6 +72,10 @@ func oracleArgs(tool string, expected map[string]any, messages []ai.Message, f *
 	}
 	ownerID := f.Callers["owner"].StaffID.String()
 	switch tool {
+	case ai.DelegateName:
+		if _, ok := args["task"]; !ok {
+			args["task"] = "评测用例：把要查的数据查清楚，交回结论"
+		}
 	case "open_order", "open_groupbuy_order":
 		if _, ok := args["designated"]; !ok {
 			args["designated"] = false

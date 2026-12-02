@@ -185,7 +185,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			return RunResult{}, err
 		}
 		// 上次运行在工具执行到一半时中断：没有结果的调用补一条中断说明，一个工具都不重跑。
-		history = completeInterruptedCalls(history)
+		history = ai.CompleteInterruptedCalls(history)
 	}
 	if rc.storeRun {
 		rc.events = in.Events
@@ -248,6 +248,17 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if rc.digest == nil {
 		// 汇总运行没有 read_tool_result，超长结果照旧截断；其余运行存档，随会话一起删。
 		loop.Archive = toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, sessionID: &in.Session.ID, now: in.Now}
+		// delegate 的子运行用分类器同款模型（没有就用本运行的模型），存进本会话，续跑时按调用编号找回。
+		subModel := r.classifierModel()
+		if subModel == nil {
+			subModel = model
+		}
+		run := ai.RunKindStaff
+		if rc.storeRun {
+			run = ai.RunKindStore
+		}
+		loop.Delegate = ai.NewDelegate(r.Registry, rc.caller, run, rc.businessDay, subModel,
+			subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, sessionID: &in.Session.ID, now: in.Now})
 	}
 	history, loopErr := loop.Run(ctx, history)
 	var limit *RunLimitError
@@ -356,50 +367,6 @@ func (rc *runContext) checkpoint(ctx context.Context, history []ai.Message) erro
 	return err
 }
 
-// interruptedCallNotice 是上次运行在调用执行时中断、没有留下结果的工具调用补上的工具结果。
-const interruptedCallNotice = "上次运行在这次调用执行时中断了，不确定是否已经生效；如果是写操作，先查询确认再决定要不要重做"
-
-// completeInterruptedCalls 给会话末尾那条带工具调用的 assistant 消息里还没有结果的调用各补一条工具结果。
-// 末尾不是「assistant 工具调用加若干工具结果」的形状（正常结束的会话）时原样返回。
-func completeInterruptedCalls(history []ai.Message) []ai.Message {
-	last := -1
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Role == ai.RoleAssistant && len(history[i].ToolCalls) > 0 {
-			last = i
-			break
-		}
-	}
-	if last < 0 {
-		return history
-	}
-	answered := map[string]bool{}
-	for _, message := range history[last+1:] {
-		if message.Role != ai.RoleTool {
-			return history
-		}
-		answered[message.ToolCallID] = true
-	}
-	for _, call := range history[last].ToolCalls {
-		if !answered[call.ID] {
-			history = append(history, ai.Message{Role: ai.RoleTool, Content: interruptedCallNotice, ToolCallID: call.ID})
-		}
-	}
-	return history
-}
-
-// callKey 是一次工具调用的比较键：工具名加规范化后的参数（对象键排序、去掉空白），参数不是合法 JSON 时用去空白的原文。
-func callKey(call ai.ToolCall) string {
-	var value any
-	decoder := json.NewDecoder(strings.NewReader(call.Arguments))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err == nil {
-		if canonical, err := json.Marshal(value); err == nil {
-			return call.Name + "\x00" + string(canonical)
-		}
-	}
-	return call.Name + "\x00" + strings.TrimSpace(call.Arguments)
-}
-
 // runKind 是这次运行在模型调用记录里的种类。
 func (rc *runContext) runKind() string {
 	switch {
@@ -415,7 +382,7 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		return append(append(append(append(tools, memoryTools...), storeRunTools...), ai.LoadSkillTool), ai.LoopTools...)
+		return append(append(append(append(append(tools, memoryTools...), storeRunTools...), ai.DelegateTool), ai.LoadSkillTool), ai.LoopTools...)
 	}
 	if rc.digest != nil {
 		return digestRunTools
@@ -431,7 +398,7 @@ func (rc *runContext) tools() []ops.Tool {
 		tools = append(tools, tool)
 	}
 	// load_skill、read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
-	return append(append(tools, ai.LoadSkillTool), ai.LoopTools...)
+	return append(append(append(tools, ai.DelegateTool), ai.LoadSkillTool), ai.LoopTools...)
 }
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。

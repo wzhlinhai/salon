@@ -67,6 +67,7 @@ type Hooks struct {
 
 // Loop 是员工对话和后台运行共用的工具循环：组上下文 → 压缩 → 调模型 → 没有工具调用就准备结束，
 // 有就逐个执行、每个调用都补一条工具结果 → 下一轮。工具列表里有 LoopTools 时，read_tool_result 和 compact 由循环自己执行。
+// 工具列表里有 delegate 时，由循环自己开只读子运行（Delegate）。
 // 工具结果进 history 前统一限长（超长的存档，见 Archive）。不设轮数和 token 上限，结束靠模型不再调工具、钩子要求结束、ctx 中止。
 // 两边的差异写成下面的配置字段和 Hooks。
 type Loop struct {
@@ -95,6 +96,8 @@ type Loop struct {
 	// Checkpoint 在模型返回带工具调用的回答、追加进 history 之后（执行第一个工具之前），和每个工具结果追加进 history 之后调用，
 	// 用来把 history 存下以便运行中途断了能接上；返回错误就以这个错误结束循环。nil 表示不存检查点。
 	Checkpoint func(ctx context.Context, history []Message) error
+	// Delegate 是 delegate 工具开子运行用的配置；nil 表示不派子运行（工具列表里也不放 delegate）。
+	Delegate *Delegate
 	Hooks
 }
 
@@ -103,6 +106,11 @@ type Loop struct {
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
 	continues := 0
+	// 上次运行中断在一次 delegate 调用上：先按调用编号找回子运行，补上这次调用的结果。
+	history, err := l.resumeDelegates(ctx, history)
+	if err != nil {
+		return history, err
+	}
 	// compactRequested 表示模型调了 compact 工具：这一批工具全部有了结果、写进 history 后，下一次调模型前强制压缩一次。
 	compactRequested := false
 	for {
