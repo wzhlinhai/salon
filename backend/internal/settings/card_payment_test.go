@@ -44,3 +44,17 @@ func TestCardPaymentSettings(t *testing.T) {
 	}
 	dbtest.Rollback(t, tx)
 }
+
+func TestCardDeductionProportional(t *testing.T) {
+	s := open(t)
+	if r := s.change(s.owner, settings.KeyCardDeductionOrder, "by_ratio", day(0), 409); r.Detail() != "扣款顺序的做法无效" {
+		t.Fatal(r)
+	}
+	s.change(s.owner, settings.KeyCardDeductionOrder, "proportional", day(0), 200)
+	for _, ch := range s.Channels() {
+		got := setting(t, ch.Call(t, s.owner, "get_settings", map[string]any{}), settings.KeyCardDeductionOrder)
+		if got["value"] != "proportional" || got["is_default"] != false {
+			t.Fatal(got)
+		}
+	}
+}
