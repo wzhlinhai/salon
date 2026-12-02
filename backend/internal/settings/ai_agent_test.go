@@ -23,6 +23,7 @@ func TestAIAgentSettingDefaultsAndRanges(t *testing.T) {
 		{settings.KeyAIHandoverRemindMinutes, 30, 5, 240, "交办多久没处理再提醒"},
 		{settings.KeyAIHandoverManagerMarginMinutes, 15, 0, 120, "交办离时限多久交店长"},
 		{settings.KeyAIHandoverMaxReminders, 3, 1, 20, "交办没处理最多提醒几次"},
+		{settings.KeyAIDailyCostLimitYuan, 100, 0, 1000000, "AI 每天最多花多少钱"},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)
@@ -188,4 +189,15 @@ func TestAIPayrollPrecheckSettings(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestAIDailyCostLimitRejectsOutOfRange(t *testing.T) {
+	s := open(t)
+	for _, value := range []int{-1, 1000001} {
+		r := s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": value, "effective_from": "2026-12-31"}, 409)
+		if want := "AI 每天最多花多少钱须为 0 到 1000000 的整数"; r.Detail() != want {
+			t.Fatalf("value %d: detail = %q, want %q", value, r.Detail(), want)
+		}
+	}
+	s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": 0, "effective_from": "2026-12-31"}, 200)
 }
