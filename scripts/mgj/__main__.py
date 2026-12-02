@@ -2,10 +2,11 @@
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
-from . import extract, fixture, load, replay, seed
+from . import extract, fixture, load, real, replay, seed
 from .client import ApiError
 
 
@@ -41,11 +42,21 @@ def _parser():
     replay_parser.add_argument("--out", required=True, type=Path)
     replay_parser.add_argument("--limit", type=int, help="只回放前 N 张单，便于调试")
 
+    real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
+    real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
+    real_parser.add_argument("--check-archive", action="store_true", help="只检查存档是否存在，不导入")
+    real_parser.add_argument("--api")
+    real_parser.add_argument("--account")
+    real_parser.add_argument("--password")
+    real_parser.add_argument("--out", type=Path)
+    real_parser.add_argument("--accounts-out", type=Path, help="员工开发账号写到这个 JSON（含密码，只放 .dev/）")
+
     fixture_parser = commands.add_parser("make-fixture", help="写出合成 SQLite 测试存档")
     fixture_parser.add_argument("path", type=Path)
     fixture_parser.add_argument("--force", action="store_true", help="覆盖已存在的文件")
     fixture_parser.add_argument("--orphan", action="store_true")
     fixture_parser.add_argument("--no-independent", action="store_true")
+    fixture_parser.add_argument("--real", action="store_true", help="再加门店名、员工、岗位、级别、分类、来源等 real 用的表")
     return parser
 
 
@@ -96,15 +107,29 @@ def main(argv=None):
                     ensure_ascii=False,
                 )
             )
+        elif args.command == "real":
+            db = args.db if args.db is not None else real.default_archive()
+            real.check_archive(db)
+            if args.check_archive:
+                print(f"存档：{db}")
+            else:
+                for name in ("api", "account", "password", "out", "accounts_out"):
+                    if getattr(args, name) is None:
+                        raise RuntimeError("real 缺少参数 --" + name.replace("_", "-"))
+                summary = real.run(
+                    db, args.api, args.account, args.password, args.out, args.accounts_out
+                )
+                print(real.format_summary(summary))
         else:
             fixture.build_fixture(
                 args.path,
                 force=args.force,
                 orphan=args.orphan,
                 independent=not args.no_independent,
+                real=args.real,
             )
             print(json.dumps({"fixture": str(args.path)}, ensure_ascii=False))
-    except (ApiError, RuntimeError, OSError, ValueError) as error:
+    except (ApiError, RuntimeError, OSError, ValueError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 1
     return 0
