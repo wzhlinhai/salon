@@ -3914,6 +3914,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/write_ai_memory_note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人写或改一套 AI 记忆里 notes/ 下的一份记忆（来源记为手动） */
+        post: operations["write_ai_memory_note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6280,14 +6297,30 @@ export interface components {
         MemoryFile: {
             /** Format: int64 */
             bytes: number;
+            /** @description true 永久；false 临时，整理时可以清掉 */
+            durable: boolean;
+            /** @description preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、index.md、reported.md 为空 */
+            kind: string;
             path: string;
+            /**
+             * @description chat 运行里模型写的、manual 人在后台写的、auto 自动提取写的
+             * @enum {string}
+             */
+            source: "chat" | "manual" | "auto";
+            /** @description notes/ 和 progress/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空 */
+            title: string;
             /** Format: date-time */
             updated_at: string;
         };
         MemoryFileContent: {
             content: string;
+            durable: boolean;
             exists: boolean;
+            /** @description 文件不存在或没有种类时为空 */
+            kind: string;
             path: string;
+            /** @description chat、manual 或 auto；文件不存在时为空 */
+            source: string;
         };
         MergeCustomersInput: {
             keep_id: string;
@@ -8194,7 +8227,7 @@ export interface components {
              */
             output_tokens: number;
             /** @enum {string} */
-            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction";
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory";
         };
         UsageSummary: {
             by_run_kind: components["schemas"]["UsageKindFigures"][];
@@ -8224,6 +8257,24 @@ export interface components {
             staff: components["schemas"]["Ref"];
             /** Format: date-time */
             starts_at: string;
+        };
+        WriteAIMemoryNoteInput: {
+            /** @description 最多 16384 字节，不能含手机号 */
+            content: string;
+            /** @description true 永久；false 临时，整理时可以清掉 */
+            durable: boolean;
+            /**
+             * @description preference 员工偏好、correction 员工纠正、practice 门店做法
+             * @enum {string}
+             */
+            kind: "preference" | "correction" | "practice";
+            /** @description notes/<名>.md */
+            path: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
         };
     };
     responses: never;
@@ -15811,6 +15862,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Punch"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    write_ai_memory_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteAIMemoryNoteInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryFileContent"];
                 };
             };
             /** @description Error */

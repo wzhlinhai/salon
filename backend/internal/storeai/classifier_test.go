@@ -29,6 +29,10 @@ type countingClassifier struct {
 }
 
 func (m *countingClassifier) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	switch messages[0].Content {
+	case storeai.MemoryExtractPromptForTest, storeai.MemoryRecallPromptForTest, storeai.MemoryConsolidatePromptForTest:
+		return ai.Message{Role: ai.RoleAssistant, Content: `{"paths":[],"candidates":[]}`}, nil // 记忆的召回和提取共用这个模型，不算分类调用
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++

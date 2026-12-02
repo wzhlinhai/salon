@@ -20,7 +20,7 @@ const (
 	MemoryScopeMe = "me"
 )
 
-// RegisterMemory 声明人在后台读写 AI 记忆的四个操作；都不向 AI 开放。
+// RegisterMemory 声明人在后台读写 AI 记忆的五个操作；都不向 AI 开放。
 func RegisterMemory(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListAIMemoryInput, AIMemoryFileList]{
 		Name: "list_ai_memory", Summary: "列出一套 AI 记忆的文件：路径、字节数、更新时间", Kind: ops.Read,
@@ -33,6 +33,10 @@ func RegisterMemory(r *ops.Registry) {
 	ops.Register(r, ops.Operation[SetAIInstructionsInput, MemoryFileContent]{
 		Name: "set_ai_instructions", Summary: "写一套 AI 记忆的 instructions.md（人定的规矩）；内容为空即删除", Kind: ops.Write,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: setAIInstructions,
+	})
+	ops.Register(r, ops.Operation[WriteAIMemoryNoteInput, MemoryFileContent]{
+		Name: "write_ai_memory_note", Summary: "人写或改一套 AI 记忆里 notes/ 下的一份记忆（来源记为手动）", Kind: ops.Write,
+		Permission: ops.LoggedIn, AI: ops.AINone, Handle: writeAIMemoryNote,
 	})
 	ops.Register(r, ops.Operation[DeleteAIMemoryFileInput, DeleteAIMemoryFileResult]{
 		Name: "delete_ai_memory_file", Summary: "删除一套 AI 记忆里 notes/ 或 progress/ 下的一个文件（AI 记错的可以删）", Kind: ops.Write,
@@ -60,6 +64,15 @@ type GetAIMemoryFileInput struct {
 type SetAIInstructionsInput struct {
 	Scope   string `json:"scope" enum:"store,me" doc:"store 是门店的记忆（老板）；me 是本人的记忆"`
 	Content string `json:"content" doc:"最多 16384 字节，不能含手机号；空内容表示删除这个文件"`
+}
+
+// WriteAIMemoryNoteInput 是人写的一份 notes/ 记忆。
+type WriteAIMemoryNoteInput struct {
+	Scope   string `json:"scope" enum:"store,me" doc:"store 是门店的记忆（老板）；me 是本人的记忆"`
+	Path    string `json:"path" doc:"notes/<名>.md"`
+	Kind    string `json:"kind" enum:"preference,correction,practice" doc:"preference 员工偏好、correction 员工纠正、practice 门店做法"`
+	Durable bool   `json:"durable" doc:"true 永久；false 临时，整理时可以清掉"`
+	Content string `json:"content" doc:"最多 16384 字节，不能含手机号"`
 }
 
 // DeleteAIMemoryFileInput 选要删的一个文件。
@@ -154,7 +167,7 @@ func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsIn
 	if err := checkMemoryContent(in.Content); err != nil {
 		return nil, memoryRuleError(err)
 	}
-	if err := WriteMemory(ctx, env.Q, env.Now, inboxID, path, in.Content); err != nil {
+	if err := WriteMemory(ctx, env.Q, env.Now, inboxID, path, in.Content, MemoryMeta{Source: SourceManual, Durable: true}); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: path, Exists: true, Content: in.Content}, nil
@@ -172,4 +185,25 @@ func deleteAIMemoryFile(ctx context.Context, env ops.Env, in *DeleteAIMemoryFile
 		return nil, err
 	}
 	return &DeleteAIMemoryFileResult{Path: in.Path}, nil
+}
+
+func writeAIMemoryNote(ctx context.Context, env ops.Env, in *WriteAIMemoryNoteInput) (*MemoryFileContent, error) {
+	inboxID, _, err := memoryInbox(ctx, env, in.Scope, true)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(in.Path, "notes/") {
+		return nil, ops.Rule("人只能写 notes/ 下的记忆文件；instructions.md 用 set_ai_instructions，其余由系统或 AI 维护")
+	}
+	if !validMemoryPath(in.Path) {
+		return nil, memoryRuleError(ErrInvalidMemoryPath)
+	}
+	meta, err := memoryMetaFor(in.Path, in.Kind, &in.Durable, SourceManual)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, in.Path, in.Content, meta); err != nil {
+		return nil, memoryRuleError(err)
+	}
+	return &MemoryFileContent{Path: in.Path, Exists: true, Content: in.Content, Kind: meta.Kind, Source: meta.Source, Durable: meta.Durable}, nil
 }

@@ -29,7 +29,7 @@ const memoryGuidePrompt = "记忆：你有 memory_list、memory_read、memory_wr
 	"instructions.md 是人写的，你只能读、照着办；index.md 由系统维护，不用写。" +
 	"业务数据（顾客喜好、发质等）只存编号，不复制进记忆；不写顾客姓名和手机号。" +
 	"进行中的事每件一个 progress/ 文件，写清做了什么、还剩什么、在等谁或等的请求编号，做完就删掉。" +
-	"告诉过谁什么，记进 reported.md，下次不重复说。员工纠正你的做法，记进 notes/。\n"
+	"告诉过谁什么，记进 reported.md，下次不重复说。员工纠正你的做法，记进 notes/ 并标 kind 为 correction。\n"
 
 // memoryTools 是后台运行和员工对话给模型的四个记忆工具，作用于本次运行所属的收件箱；顺序固定（405b）。
 var memoryTools = []ops.Tool{
@@ -46,12 +46,16 @@ var memoryTools = []ops.Tool{
 		},
 	},
 	{
-		Name: "memory_write", Description: "写入或覆盖一个记忆文件，只能写 notes/<名>.md、progress/<名>.md 和 reported.md；instructions.md 只读，index.md 由系统维护。",
+		Name: "memory_write", Description: "写入或覆盖一个记忆文件，只能写 notes/<名>.md、progress/<名>.md 和 reported.md；instructions.md 只读，index.md 由系统维护。" +
+			"写 notes/ 下的文件必须给 kind：preference 是员工的偏好，correction 是员工纠正过的做法，practice 是门店的做法；progress/ 下的文件是进行中的事，不用给 kind。" +
+			"durable 默认 true（永久）；false 表示只是暂时的记忆，以后整理时可以清掉。",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":    map[string]any{"type": "string"},
 				"content": map[string]any{"type": "string"},
+				"kind":    map[string]any{"type": "string", "enum": []string{KindPreference, KindCorrection, KindPractice}},
+				"durable": map[string]any{"type": "boolean"},
 			},
 			"required": []string{"path", "content"},
 		},
@@ -77,6 +81,8 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 	var in struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
+		Kind    string `json:"kind"`
+		Durable *bool  `json:"durable"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return nil, err
@@ -102,8 +108,12 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 		if err := checkAIWritable(in.Path); err != nil {
 			return nil, err
 		}
+		meta, err := memoryMetaFor(in.Path, in.Kind, in.Durable, SourceChat)
+		if err != nil {
+			return nil, err
+		}
 		if err := m.tx(ctx, func(q *dbgen.Queries) error {
-			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content)
+			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content, meta)
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
@@ -127,6 +137,9 @@ type MemoryFileContent struct {
 	Path    string `json:"path"`
 	Exists  bool   `json:"exists"`
 	Content string `json:"content"`
+	Kind    string `json:"kind" doc:"文件不存在或没有种类时为空"`
+	Source  string `json:"source" doc:"chat、manual 或 auto；文件不存在时为空"`
+	Durable bool   `json:"durable"`
 }
 
 func (m memoryTool) read(ctx context.Context, path string) (MemoryFileContent, error) {
@@ -150,7 +163,7 @@ func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, pa
 	if err != nil {
 		return MemoryFileContent{}, err
 	}
-	return MemoryFileContent{Path: path, Exists: true, Content: file.Content}, nil
+	return MemoryFileContent{Path: path, Exists: true, Content: file.Content, Kind: stringValue(file.Kind), Source: file.Source, Durable: file.Durable}, nil
 }
 
 // checkAIWritable 拒绝 AI 写 instructions.md 和 index.md：前者是人写的，后者由代码维护。
@@ -176,6 +189,21 @@ func checkDeletablePath(path string) error {
 		return ops.Rule("只能删除 notes/ 或 progress/ 下的文件；" + path + " 不能删除")
 	}
 	return nil
+}
+
+// memoryMetaFor 按路径定一份记忆的种类和耐久度：notes/ 要有合规的 kind，durable 不给按 true；
+// progress/ 固定是 progress、非永久；reported.md 没有种类。
+func memoryMetaFor(path, kind string, durable *bool, source string) (MemoryMeta, error) {
+	switch {
+	case strings.HasPrefix(path, "progress/"):
+		return MemoryMeta{Kind: KindProgress, Source: source}, nil
+	case strings.HasPrefix(path, "notes/"):
+		if kind != KindPreference && kind != KindCorrection && kind != KindPractice {
+			return MemoryMeta{}, ops.Rule("notes/ 下的文件要给 kind：preference（员工偏好）、correction（员工纠正）或 practice（门店做法）")
+		}
+		return MemoryMeta{Kind: kind, Source: source, Durable: durable == nil || *durable}, nil
+	}
+	return MemoryMeta{Source: source, Durable: true}, nil
 }
 
 // ErrMemoryPhone：记忆内容里有手机号。
@@ -209,11 +237,11 @@ func memoryRuleError(err error) error {
 }
 
 // writeIndexed 写一个文件并重写 index.md：必须在一个租户事务里调用。reported.md 不进索引，只写文件。
-func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string) error {
+func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta) error {
 	if err := checkMemoryContent(content); err != nil {
 		return err
 	}
-	if err := WriteMemory(ctx, q, now, inboxID, path, content); err != nil {
+	if err := WriteMemory(ctx, q, now, inboxID, path, content, meta); err != nil {
 		return err
 	}
 	if path == "reported.md" {
@@ -233,7 +261,7 @@ func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 	return reindexMemory(ctx, q, now, inboxID)
 }
 
-// reindexMemory 按 notes/、progress/ 下现有的文件重写 index.md：每个文件一行「路径 — 首行」，按路径排序；
+// reindexMemory 按 notes/、progress/ 下现有的文件重写 index.md：每个文件一行「路径 [种类] — 首行」，按路径排序；
 // 一个文件都没有时删掉 index.md。调用方已锁住收件箱行。
 func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID) error {
 	rows, err := q.ListMemoryIndexSources(ctx, inboxID)
@@ -246,14 +274,14 @@ func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	var index strings.Builder
 	for i, row := range rows {
-		line := row.Path + " — " + indexTitle(row.FirstLine) + "\n"
+		line := row.Path + " [" + stringValue(row.Kind) + "] — " + indexTitle(row.FirstLine) + "\n"
 		if index.Len()+byteLen(line) > MaxMemoryFileBytes-indexTailReserveBytes {
 			fmt.Fprintf(&index, "（另有 %d 个文件未列出，用 memory_list 查看）\n", len(rows)-i)
 			break
 		}
 		index.WriteString(line)
 	}
-	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String())
+	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String(), MemoryMeta{Source: SourceChat, Durable: true})
 }
 
 // indexTitle 是文件首行在索引里的样子：去掉 Markdown 标题符号和首尾空白，截到 60 字。

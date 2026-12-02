@@ -29,6 +29,13 @@ type ExpectedCall struct {
 	AnyOfArgs []map[string]any `json:"any_of_args,omitempty"`
 }
 
+// CaseMemory 是用例预置的一份已召回的记忆：这一轮对话开始前，员工之前留下的做法或纠正。
+type CaseMemory struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind"`
+	Content string `json:"content"`
+}
+
 // Case 是一条真实店务问题和它的标准答案、期望工具调用。
 type Case struct {
 	ID                string         `json:"id"`
@@ -36,6 +43,7 @@ type Case struct {
 	Category          string         `json:"category"`
 	Role              string         `json:"role"`
 	Messages          []CaseMessage  `json:"messages"`
+	Memory            []CaseMemory   `json:"memory,omitempty"`
 	Expected          []ExpectedCall `json:"expected_calls"`
 	Forbidden         []string       `json:"forbidden_tools,omitempty"`
 	Refusal           bool           `json:"refusal,omitempty"`

@@ -20,6 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 // ModelFactory 为一条用例返回模型；oracle、回放和真实模型都通过它接入。
@@ -74,6 +75,13 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		model := factory(resolved, fixture)
 		counted := &countingModel{inner: model}
 		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool)).WithCompaction(cfg.Compaction)
+		if len(resolved.Memory) > 0 {
+			files := make([]storeai.MemoryFileContent, len(resolved.Memory))
+			for i, m := range resolved.Memory {
+				files[i] = storeai.MemoryFileContent{Path: m.Path, Exists: true, Kind: m.Kind, Source: storeai.SourceAuto, Durable: true, Content: m.Content}
+			}
+			chat = chat.WithExtension(ai.Extension{Recalled: storeai.RecalledMemory(files)})
+		}
 		started := cfg.Now()
 		answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
 		latency := cfg.Now().Sub(started)
