@@ -143,6 +143,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	mcp, err := ai.MCPFromEnv()
+	if err != nil {
+		return err
+	}
 	prices, err := aiusage.PricesFromEnv()
 	if err != nil {
 		return err
@@ -165,7 +169,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
 	}
 	if agentOn {
-		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction}
+		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp}
 		go storeai.RunLoop(ctx, pool, time.Now, runner.Run, slog.Default())
 	}
 	slog.Info("store ai agent", "enabled", agentOn)

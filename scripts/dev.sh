@@ -5,8 +5,15 @@
 #   scripts/dev.sh down    按 pid 停止后端和管理后台，停止数据库容器
 #   scripts/dev.sh reset   删除数据库后重新 up（全新数据）
 #   scripts/dev.sh status  显示各部分是否在运行
+#   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
 #
-# 环境变量：DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
+# 假 MCP 服务（验收 AI 接 MCP 用，只读、固定内容）：MCP_FAKE=on scripts/dev.sh up 时，up 先 mcp-up，再给后端设 AI_MCP_SERVERS 指向它；
+# 默认不开，免得开发库里的真模型看到假工具。down 只在本 worktree 起过时才 mcp-down（mcp-up 写 .dev/mcp-<端口>/.up 作标记）；mcp-down 子命令照旧无条件清。mcp-up 和 mcp-down 只动 salon-mcp- 开头的容器、网络和镜像。
+# 隔离：假服务只挂在 --internal 网络 salon-mcp-net-$MCP_PORT 上（没有出网，连不到 DB 容器和宿主端口）；转发容器同时挂在这个网络和普通网络
+# salon-mcp-edge-$MCP_PORT 上，只把 127.0.0.1:$MCP_PORT 转给假服务。两个容器都只读根文件系统、非 root、丢掉全部能力、限 CPU 和内存、不带任何环境变量。
+# 假服务不出网。以后要出网的 MCP 服务：在 internal 网络里加一个只放行白名单地址的出网代理容器，让该服务只经它出去（现在没有，也不预留开关）。
+#
+# 环境变量：DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
 # 数据库容器名为 salon-dev-db-$DB_PORT，随 DEV_DB_PORT 变化。
 #
@@ -20,6 +27,13 @@ DB_PORT="${DEV_DB_PORT:-55432}"
 DB_CONTAINER="salon-dev-db-$DB_PORT"
 BACKEND_ADDR="${DEV_BACKEND_ADDR:-127.0.0.1:8080}"
 ADMIN_PORT="${DEV_ADMIN_PORT:-3000}"
+MCP_PORT="${DEV_MCP_PORT:-55780}"
+MCP_NET="salon-mcp-net-$MCP_PORT"
+MCP_EDGE="salon-mcp-edge-$MCP_PORT"
+MCP_APP="salon-mcp-app-$MCP_PORT"
+MCP_FWD="salon-mcp-fwd-$MCP_PORT"
+MCP_IMAGE="salon-mcp-fakemcp:$MCP_PORT"
+MCP_DIR="$ROOT/.dev/mcp-$MCP_PORT"
 OWNER_ACCOUNT=boss
 OWNER_PASSWORD=owner-password
 
@@ -174,12 +188,46 @@ stop_proc() {
   rm -f "$pidfile"
 }
 
+# 假 MCP 服务的两个容器共用的隔离参数：只读根文件系统、非 root、丢掉全部能力、不能提权、限 CPU、内存和进程数；不传任何环境变量。
+MCP_SANDBOX=(--read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --cpus 0.5 --memory 64m --pids-limit 64)
+
+# 起假 MCP 服务：先编译静态二进制再做镜像（不拉外部镜像），再起 internal 网络里的假服务和只发布 127.0.0.1 端口的转发容器。
+mcp_up() {
+  mcp_down
+  mkdir -p "$MCP_DIR"
+  touch "$MCP_DIR/.up" # 标记这个 worktree 起过假 MCP；down 只在有标记时才清，免得动到别的 worktree 的同名容器
+  (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux go build -o "$MCP_DIR/fakemcp" ./cmd/fakemcp)
+  cp "$ROOT/backend/cmd/fakemcp/Dockerfile" "$MCP_DIR/Dockerfile"
+  docker build -q -t "$MCP_IMAGE" "$MCP_DIR" >/dev/null
+  docker network create --internal "$MCP_NET" >/dev/null
+  docker network create "$MCP_EDGE" >/dev/null
+  docker run -d --name "$MCP_APP" --network "$MCP_NET" --network-alias fakemcp "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -listen :8080 >/dev/null
+  docker create --name "$MCP_FWD" --network "$MCP_EDGE" -p "127.0.0.1:$MCP_PORT:8080" "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -forward :8080 -to fakemcp:8080 >/dev/null
+  docker network connect "$MCP_NET" "$MCP_FWD"
+  docker start "$MCP_FWD" >/dev/null
+  wait_for "fake mcp" curl --max-time 2 -sf "http://127.0.0.1:$MCP_PORT/healthz"
+  log "mcp:     http://127.0.0.1:$MCP_PORT/mcp  (fake, read-only)"
+}
+
+# 停掉并删除假 MCP 服务的容器、网络和镜像；没起就什么都不做。
+mcp_down() {
+  docker rm -f "$MCP_FWD" "$MCP_APP" >/dev/null 2>&1 || true
+  docker network rm "$MCP_EDGE" "$MCP_NET" >/dev/null 2>&1 || true
+  docker rmi "$MCP_IMAGE" >/dev/null 2>&1 || true
+  rm -rf "$MCP_DIR"
+}
+
 up() {
   local port_status=0
   check_port backend "${BACKEND_ADDR##*:}" || port_status=1
   check_port admin "$ADMIN_PORT" || port_status=1
   [ "$port_status" = "0" ] || return 1
   start_db
+  local mcp_servers=""
+  if [ "${MCP_FAKE:-}" = on ]; then
+    mcp_up
+    mcp_servers=$("$MCP_DIR/fakemcp" -print-config "http://127.0.0.1:$MCP_PORT/mcp")
+  fi
   (cd "$ROOT/backend" && go build -o "$STATE/salon" ./cmd/salon)
   "$STATE/salon" migrate up
   local tenants
@@ -192,6 +240,7 @@ up() {
   fi
   JWT_SECRET=dev-secret-dev-secret-dev-secret-0123 HTTP_ADDR=$BACKEND_ADDR \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
+    AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" \
     start_proc backend "$ROOT/backend" "${BACKEND_ADDR##*:}" "$STATE/salon" serve
   wait_for backend curl --max-time 2 -sf "http://$BACKEND_ADDR/healthz"
   if [ ! -d "$ROOT/admin/node_modules" ]; then (cd "$ROOT/admin" && npm install); fi
@@ -219,6 +268,7 @@ down() {
   stop_proc admin
   stop_proc backend
   if db_running; then docker stop "$DB_CONTAINER" >/dev/null; fi
+  if [ -e "$MCP_DIR/.up" ]; then mcp_down; fi
   log "stopped"
 }
 
@@ -240,5 +290,7 @@ case "${1:-}" in
   down) down ;;
   reset) reset ;;
   status) status ;;
-  *) log "usage: scripts/dev.sh up|down|reset|status"; exit 2 ;;
+  mcp-up) mcp_up ;;
+  mcp-down) mcp_down ;;
+  *) log "usage: scripts/dev.sh up|down|reset|status|mcp-up|mcp-down"; exit 2 ;;
 esac
