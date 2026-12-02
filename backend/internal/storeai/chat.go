@@ -155,6 +155,14 @@ func DraftResolved(ctx context.Context, q *dbgen.Queries, now time.Time, storeID
 	return err
 }
 
+// announceConversationDone 在一组员工对话事件处理完（回答已存库，或失败说明已存、回答被丢弃）之后，
+// 通知这个会话流式接口的订阅者：这次回答已有结果，重新取会话即可。必须在存库的事务提交之后调用；不是员工对话的组什么都不做。
+func announceConversationDone(group eventGroup) {
+	if conversationGroup(group.subject) {
+		aiconversations.PublishStreamDone(group.subject.ID)
+	}
+}
+
 // isConversationEvent 报告事件是不是员工对话的事件：它们失败时只在对话里告诉员工，不通知老板。
 func isConversationEvent(event dbgen.AiInboxEvent) bool {
 	return event.Kind == EventChatMessage || event.Kind == EventDraftResolved
@@ -389,11 +397,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
+		}).WithCallRecorder(record).WithStream(conversationStream(conversationID)).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
 		WithDelegate(r.classifierModel(), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
-		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
-		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
+		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
+		Call: conversationToolCall(conversationID, memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call),
 	})
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	if err != nil {
@@ -444,6 +452,31 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	return result, nil
 }
 
+// conversationStream 把这次运行的增量事件发给这个会话的流式订阅者；没人订阅就丢掉。
+func conversationStream(conversationID uuid.UUID) ai.StreamFunc {
+	return func(event ai.StreamEvent) {
+		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: string(event.Kind), Text: event.Text})
+	}
+}
+
+// conversationExtraTools 是员工对话在记忆工具之后多给模型的工具：计划清单。
+var conversationExtraTools = append(slices.Clone(memoryTools), planUpdateTool)
+
+// conversationToolCall 执行员工对话的扩展工具：plan_update 成功后把整份清单发到流里（出错的那次不发），其余交给记忆工具。
+func conversationToolCall(conversationID uuid.UUID, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {
+	return func(ctx context.Context, name, args string) (json.RawMessage, error) {
+		if name != planUpdateName {
+			return memory(ctx, name, args)
+		}
+		result, err := planUpdate(args)
+		if err != nil {
+			return nil, err
+		}
+		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamPlan, Text: string(result)})
+		return result, nil
+	}
+}
+
 // requestText 是员工这一次说的话（最后一条员工的 user 消息）加上随后转来的草稿结果说明，用来召回记忆。
 func requestText(asked []ai.Message) string {
 	start := len(asked)
@@ -472,7 +505,7 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
 		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
-	tools := append(r.Registry.ChatTools(caller), memoryTools...)
+	tools := append(r.Registry.ChatTools(caller), conversationExtraTools...)
 	compacted, compaction, err := compactor.Compact(ctx, history.Messages, tools)
 	if err != nil {
 		return nil, err

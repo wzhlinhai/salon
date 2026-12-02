@@ -735,3 +735,66 @@ test('没发成的话只能复制，不能撤回和修改', async ({ page }) => 
   await expect(asked.getByTestId('ai-rewind')).toHaveCount(0)
   await expect(asked.getByTestId('ai-revise')).toHaveCount(0)
 })
+
+// #464：AI 边想边说。流里的事件一次给完、不发 done，流结束后面板退回轮询，轮询放行前能看到流式显示的样子。
+function sse(events: [string, object][]) {
+  return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')
+}
+
+test('流里的字先显示，重试清掉重来，计划清单和转圈旁写正在做什么；存库后换成记录里的回答', async ({ page }) => {
+  const { conversations } = await mockChat(page, () => ({ reply: '张三今天下午三点有预约。', conversation_id: CONVERSATION, pendingPolls: 1000 }))
+  let auth: string | undefined
+  await page.route(`**/api/ai/conversations/${CONVERSATION}/stream`, async (route) => {
+    auth = route.request().headers().authorization
+    await route.fulfill({
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: ': keep-alive\n\n' + sse([['delta', { text: '先说错的' }], ['reset', {}], ['delta', { text: '我先查一下' }], ['plan', { items: [{ step: '查张三的预约', status: 'done' }, { step: '告诉店长几点', status: 'in_progress' }] }], ['tool', { label: '查预约' }], ['delta', { text: '张三今天' }], ['delta', { text: '下午' }]])
+    })
+  })
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '张三今天几点来')
+  const panel = aiPanel(page)
+  // 调工具前的过渡话（我先查一下）在工具开始时清掉，只留工具之后的回答。
+  await expect(panel.getByTestId('ai-streaming')).toHaveText('张三今天下午')
+  await expect(panel.getByTestId('ai-thinking')).toHaveText('正在想…')
+  const plan = panel.getByTestId('ai-plan').getByRole('listitem')
+  await expect(plan).toHaveText(['查张三的预约', '告诉店长几点'])
+  await expect(plan.nth(0)).toHaveAttribute('data-status', 'done')
+  await expect(plan.nth(1)).toHaveAttribute('data-status', 'in_progress')
+  expect(auth).toMatch(/^Bearer /)
+
+  conversations.get(CONVERSATION)!.pendingPolls = 0
+  await expect(panel.getByText('张三今天下午三点有预约。')).toBeVisible()
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-plan')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
+})
+
+test('正在调工具时转圈旁写工具名，之前的过渡话不再显示', async ({ page }) => {
+  await mockChat(page, () => ({ reply: '查好了。', conversation_id: CONVERSATION, pendingPolls: 1000 }))
+  await page.route(`**/api/ai/conversations/${CONVERSATION}/stream`, route => route.fulfill({
+    headers: { 'Content-Type': 'text/event-stream' },
+    body: sse([['delta', { text: '我先查一下' }], ['tool', { label: '查预约' }]])
+  }))
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '张三今天几点来')
+  const panel = aiPanel(page)
+  await expect(panel.getByTestId('ai-thinking')).toHaveText('正在查预约…')
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+})
+
+test('流连不上时照旧每秒取一次对话，回答照样出来', async ({ page }) => {
+  await mockChat(page, () => ({ reply: '好的，记下了。', conversation_id: CONVERSATION, pendingPolls: 2 }))
+  let streams = 0
+  await page.route('**/api/ai/conversations/*/stream', async (route) => {
+    streams++
+    await route.fulfill({ status: 503, json: { detail: 'unavailable' } })
+  })
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '记一下')
+  const panel = aiPanel(page)
+  await expect(panel.getByText('好的，记下了。')).toBeVisible()
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+  expect(streams).toBe(1)
+})

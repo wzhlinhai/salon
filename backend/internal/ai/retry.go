@@ -67,7 +67,7 @@ func (l *Loop) callModel(ctx context.Context, sent []Message) (Message, error) {
 		sleep = sleepContext
 	}
 	for attempt := 0; ; attempt++ {
-		message, err := ChatRecorded(ctx, l.Model, sent, l.Tools, l.Meta, l.Record)
+		message, err := ChatRecorded(l.streamContext(ctx), l.Model, sent, l.Tools, l.Meta, l.Record)
 		if err == nil || attempt >= MaxModelRetries || !retryableModelError(ctx, err) {
 			return message, err
 		}
@@ -76,8 +76,32 @@ func (l *Loop) callModel(ctx context.Context, sent []Message) (Message, error) {
 			return message, err
 		}
 		slog.Warn("ai model call failed, retrying", "error", CallErrorText(err), "attempt", attempt+1, "wait", wait)
+		// 退避前就作废已交出的半截文字：等待期间前端不再显示它。
+		l.streamReset()
 		if sleep(ctx, wait) != nil {
 			return message, err
 		}
+	}
+}
+
+// streamContext 给一次模型调用的 ctx 挂上文字增量回调；没有 Stream 时原样返回。只用于模型调用，工具和子运行拿到的仍是原 ctx。
+func (l *Loop) streamContext(ctx context.Context) context.Context {
+	if l.Stream == nil {
+		return ctx
+	}
+	return WithDelta(ctx, func(text string) { l.Stream(StreamEvent{Kind: StreamDelta, Text: text}) })
+}
+
+// streamReset 告诉外面这一轮模型调用要重发：前面交出的文字作废。
+func (l *Loop) streamReset() {
+	if l.Stream != nil {
+		l.Stream(StreamEvent{Kind: StreamReset})
+	}
+}
+
+// streamTool 告诉外面开始调某个工具：只给中文名，不给参数和结果；循环自己的内部工具不报。
+func (l *Loop) streamTool(call ToolCall) {
+	if l.Stream != nil && !streamHidden(call.Name) {
+		l.Stream(StreamEvent{Kind: StreamTool, Text: ToolLabel(l.Tools, call.Name)})
 	}
 }
