@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -276,6 +277,7 @@ var agentWriteTools = map[string]bool{
 	"send_digest":        true,
 	"assign_revisit":     true,
 	"finish":             true,
+	"plan_update":        true,
 }
 
 func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
@@ -319,6 +321,7 @@ func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
 
 func matchAgentCalls(expected, actual []AgentCall) bool {
 	expected = agentWriteCalls(expected)
+	actual = foldPlanCalls(expected, actual)
 	if len(expected) == 0 {
 		return len(actual) == 0
 	}
@@ -336,6 +339,21 @@ func matchAgentCalls(expected, actual []AgentCall) bool {
 		}
 	}
 	return true
+}
+
+// foldPlanCalls 让计划清单不拖累其余比对：期望里没有 plan_update 时，实际的 plan_update 全部忽略；
+// 期望里有时只比第一次（先列清单再办），后面边做边更新的忽略，更新几次不限。
+func foldPlanCalls(expected, actual []AgentCall) []AgentCall {
+	wantPlan := slices.ContainsFunc(expected, func(call AgentCall) bool { return call.Tool == "plan_update" })
+	seen := false
+	return slices.DeleteFunc(slices.Clone(actual), func(call AgentCall) bool {
+		if call.Tool != "plan_update" {
+			return false
+		}
+		drop := !wantPlan || seen
+		seen = true
+		return drop
+	})
 }
 
 func agentWriteCalls(calls []AgentCall) []AgentCall {
@@ -409,6 +427,14 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 			args["body"] = "这张券还没关联单据"
 		}
 	}
+	if expected.Tool == "plan_update" {
+		if _, ok := args["items"]; !ok {
+			args["items"] = []map[string]string{
+				{"step": "逐件办理收到的事", "status": "in_progress"},
+				{"step": "确认都办完再结束", "status": "pending"},
+			}
+		}
+	}
 	if expected.Tool == "send_digest" {
 		if _, ok := args["body"]; !ok {
 			args["body"] = "汇总：有通知和昨日日结要看一下。"
@@ -432,7 +458,8 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 type agentAllowClassifier struct{}
 
 func (agentAllowClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
+	// 分类器放行，收尾核对（也用这个模型）判定办完了：同一段 JSON 两边各取自己要的字段。
+	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
 }
 
 func evalDiscardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

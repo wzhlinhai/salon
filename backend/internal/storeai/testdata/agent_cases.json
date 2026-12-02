@@ -457,5 +457,68 @@
         }
       }
     ]
+  },
+  {
+    "id": "multi-events-plan-first",
+    "description": "一次来了两件要办的事（券核销定跟进、返工批准通知员工）：先用 plan_update 列步骤，再逐件办，最后 finish closed",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "coupon_redeemed",
+        "source_key": "eval:coupon_redeemed:抖音1",
+        "subject": "redemption:抖音1",
+        "payload": {
+          "redemption_id": "redemption:抖音1",
+          "platform": "douyin",
+          "redeemed_by": "staff:王老板",
+          "redeemed_at": "2026-11-10T12:00:00+08:00",
+          "revocable_until": "2026-11-10T13:00:00+08:00"
+        }
+      },
+      {
+        "kind": "aftersale_resolved",
+        "source_key": "eval:aftersale_resolved:今日单返工",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "redo",
+          "status": "approved",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "plan_update"
+      },
+      {
+        "tool": "schedule_follow_up",
+        "args": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "minutes": 30
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:阿峰",
+          "kind": "inform",
+          "subject_kind": "aftersale",
+          "subject_id": "aftersale:今日单返工"
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
   }
 ]
