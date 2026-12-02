@@ -30,10 +30,13 @@ go 项只在改动行落在保护原文所在的顶层声明（含直接位于�
 只改 package/import 或其他声明不选中。未跟踪、新增、删除、重命名/复制（任一侧）或无法解析的 diff
 仍按整文件选中。改动的 _test.go 落在 guard 测试函数内时只选中 guards 含该测试的项；落在 helper、
 其他函数、TestMain 或 var/type/const 内时选中该包目录的全部项；只改 import/package 不选中。
+改动的 _test.go 若只新增顶层 func/type/const/var（已有声明文本不变、没有删除或改签名的非测试声明），
+新增的 Test 函数算新守护，其余不选中；新增的 init、TestMain、带括号（函数调用）的 var 仍选中整包。
 新增/未跟踪/重命名/复制的测试文件只按该文件内定义的 guard 选中，删除的测试文件按 ref 里的 guard
 选中、读不到时选中该包全部项。e2e 的 spec 改动按文件选中；
-迁移项只在其自身文件改动、或改动的迁移涉及它保护的表时选中；查询项只在其自身 .sql 文件改动、
-或改动的迁移涉及它查询的表时选中。只有 migrations 下文件改动时才应用表规则；没有迁移改动时，
+迁移项只在其自身文件改动、或改动的迁移涉及它保护的表时选中；查询项只在其自身 .sql 文件里
+保护原文所在的 `-- name:` 查询块有改动、或文件头（第一个 `-- name:` 之前）有改动、
+或改动的迁移涉及它查询的表时选中；只新增查询块不选中旧项，新增/删除/重命名的 .sql 文件或解析不出块时按整文件。只有 migrations 下文件改动时才应用表规则；没有迁移改动时，
 迁移/查询项只按自身文件（以及 guard 测试）选中。表从迁移中的 CREATE/ALTER/DROP TABLE、CREATE [UNIQUE] INDEX … ON、
 REFERENCES、INSERT INTO、UPDATE、DELETE FROM、DELETE … USING、逗号 FROM、UPDATE … FROM、
 CREATE/DROP TRIGGER … ON、CREATE POLICY … ON（含 USING/WITH CHECK 里的 FROM/JOIN）、GRANT … ON、
@@ -955,6 +958,25 @@ def go_declarations(source):
     return declarations
 
 
+def go_declaration_items(source):
+    """Return (first, last, name, header, text) for each top-level declaration."""
+    lines = source.splitlines()
+    items = []
+    for first, last, name in go_declarations(source):
+        body = lines[first - 1:last]
+        header = next((line for line in body if not line.startswith('//')), '')
+        items.append((first, last, name, header, '\n'.join(body)))
+    return items
+
+
+def added_declaration_runs(name, text):
+    """Return whether a declaration (added or removed) runs at load time and so affects existing tests."""
+    if name in ('init', 'TestMain'):
+        return True
+    code = [line for line in text.splitlines() if not line.startswith('//')]
+    return bool(code) and code[0].startswith('var ') and any('(' in line for line in code)
+
+
 def go_test_names(source):
     """Return top-level test functions in a Go test file, excluding TestMain."""
     return {name for _, _, name in go_declarations(source)
@@ -1626,6 +1648,24 @@ def declaration_selected(entry, ranges, source):
                for first, last in declarations for changed_first, changed_last in ranges)
 
 
+def query_block_selected(entry, ranges, source):
+    """Return whether a changed line touches the sqlc query block (or file header) holding the original."""
+    if ranges is None or source is None or source.count(entry['original']) != 1:
+        return True
+    starts = name_positions(source)
+    if not starts:
+        return True
+    offsets = [source.count('\n', 0, start) + 1 for start in starts]
+    position = source.find(entry['original'])
+    index = max((i for i, start in enumerate(starts) if start <= position), default=None)
+    if index is None:
+        return True
+    block_first = offsets[index]
+    block_last = (offsets[index + 1] - 1) if index + 1 < len(offsets) else source.count('\n') + 1
+    return any(changed_first < offsets[0] or (changed_first <= block_last and changed_last >= block_first)
+               for changed_first, changed_last in ranges)
+
+
 def changed_test_states(ref, changed, ranges_by_path, modified):
     """Return package-directory guard-test selection states for changed _test.go files."""
     states = {}
@@ -1656,10 +1696,33 @@ def changed_test_states(ref, changed, ranges_by_path, modified):
             state['select_all'] = True
             continue
         declarations = go_declarations(source)
+        old_status, old_source = ref_file(ref, path)
+        old_items = go_declaration_items(old_source) if old_status == 'present' else None
+        new_items = {(first, last): (key, text) for first, last, _, key, text in go_declaration_items(source)}
+        if old_items is not None:
+            old_texts = {text for _, _, _, _, text in old_items}
+            old_keys = {key for _, _, _, key, _ in old_items}
+            new_texts = {text for _, text in new_items.values()}
+            new_keys = {key for key, _ in new_items.values()}
+            for _, _, name, key, text in old_items:
+                # 删除（或改签名）已有的非测试声明：无法知道谁在用它。
+                # 加载时运行的声明（init、TestMain、带调用的 var）同样看全文：同首行的另一个声明还在也不算数。
+                if text not in new_texts and (added_declaration_runs(name, text) or (
+                        key not in new_keys and not (name or '').startswith('Test'))):
+                    state['select_all'] = True
         for first, last in ranges:
             for declaration_first, declaration_last, name in declarations:
                 if declaration_first > last or declaration_last < first:
                     continue
+                if old_items is not None:
+                    key, text = new_items[(declaration_first, declaration_last)]
+                    if text in old_texts:
+                        continue
+                    if key not in old_keys and not added_declaration_runs(name, text):
+                        # 只新增声明：已有守护测试用不到它，只有新增的 Test 函数算新守护。
+                        if name is not None and name.startswith('Test'):
+                            state['guards'].add(name)
+                        continue
                 if name is not None and name.startswith('Test') and name != 'TestMain':
                     state['guards'].add(name)
                 else:
@@ -1683,6 +1746,9 @@ def affected_entries(entries, ref, summary=None, whole_file=False):
     ranges_by_path = {} if whole_file else changed_lines(
         ref, {path for path in changed if path.endswith('.go')}, whole, modified)
     test_states = {} if whole_file else changed_test_states(ref, changed, ranges_by_path, modified)
+    query_ranges = {} if whole_file else changed_lines(
+        ref, {path for path in changed if path.startswith('backend/internal/db/queries/') and path.endswith('.sql')},
+        whole, modified)
     package_dirs = {}
     migration_sources, query_sources = {}, {}
     selected = []
@@ -1722,6 +1788,8 @@ def affected_entries(entries, ref, summary=None, whole_file=False):
     for entry in entries:
         path = entry['file']
         affected = path in changed
+        if affected and path in query_ranges:
+            affected = query_block_selected(entry, query_ranges[path], working_source(path))
         if path.startswith(('backend/internal/db/queries/', 'backend/internal/db/migrations/')):
             if not affected and migrations_changed:
                 if all_tables:

@@ -540,6 +540,30 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('m-alpha', selected)
         self.assertIn('m-beta', selected)
 
+    def test_adding_a_query_block_selects_no_existing_query(self):
+        write(self.queries / 'alpha.sql',
+              (self.queries / 'alpha.sql').read_text() + '-- name: ListAlpha :many\nSELECT id FROM alpha;\n')
+        selected, _ = self.affected()
+        self.assertEqual(selected, set())
+
+    def test_editing_a_query_block_selects_only_that_block(self):
+        path = self.queries / 'alpha.sql'
+        write(path, path.read_text().replace('RETURNING *;', 'RETURNING id;'))
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'q-alpha-insert'})
+
+    def test_editing_the_query_file_header_selects_the_whole_file(self):
+        path = self.queries / 'alpha.sql'
+        write(path, '-- header comment\n' + path.read_text())
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'q-alpha', 'q-alpha-insert'})
+
+    def test_untracked_query_file_is_selected_as_a_whole(self):
+        write(self.queries / 'gamma.sql', '-- name: GetGamma :one\nSELECT * FROM gamma;\n')
+        gamma = query_entry('q-gamma', 'backend/internal/db/queries/gamma.sql', 'SELECT * FROM gamma;')
+        selected, _ = self.affected([gamma])
+        self.assertEqual(selected, {'q-gamma'})
+
     def test_another_query_file_does_not_select_a_query(self):
         write(self.queries / 'beta.sql', (self.queries / 'beta.sql').read_text() + '-- changed\n')
         selected, _ = self.affected()
@@ -802,6 +826,64 @@ func New() string {
 
     def test_edit_inside_a_test_helper_selects_every_package_entry(self):
         self.edit('demo_test.go', '\treturn "test helper"', '\treturn "changed helper"')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def append_to_test_file(self, text):
+        path = self.demo / 'demo_test.go'
+        path.write_text(path.read_text() + text)
+
+    def test_added_test_helper_selects_nothing(self):
+        self.append_to_test_file('\nfunc addedHelper() string {\n\treturn "added"\n}\n')
+        selected, _ = self.affected()
+        self.assertEqual(selected, set())
+
+    def test_added_type_and_const_select_nothing(self):
+        self.append_to_test_file('\ntype addedType struct{}\n\nconst addedConst = 1\n\nvar addedVar = "x"\n')
+        selected, _ = self.affected()
+        self.assertEqual(selected, set())
+
+    def test_added_test_function_is_a_guard_only_for_entries_naming_it(self):
+        self.append_to_test_file('\nfunc TestAdded(t *testing.T) {\n}\n')
+        added = self.entry('added', 'backend/internal/demo/demo.go',
+                           'return "other"', ['TestAdded'], './internal/demo')
+        selected, _ = self.affected(self.entries + [added])
+        self.assertEqual(selected, {'added'})
+
+    def test_added_helper_next_to_an_edited_helper_selects_every_package_entry(self):
+        self.append_to_test_file('\nfunc addedHelper() string {\n\treturn "added"\n}\n')
+        self.edit('demo_test.go', '\treturn "test helper"', '\treturn "changed helper"')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def test_added_init_selects_every_package_entry(self):
+        self.append_to_test_file('\nfunc init() {\n}\n')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def test_added_var_with_a_call_selects_every_package_entry(self):
+        self.append_to_test_file('\nvar addedValue = helper()\n')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def test_removed_test_helper_selects_every_package_entry(self):
+        self.edit('demo_test.go', '\nfunc helper() string {\n\treturn "test helper"\n}\n', '')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def commit_extra(self, name, content):
+        write(self.demo / name, content)
+        commit_fixture(self.root)
+
+    def test_removed_second_init_selects_every_package_entry(self):
+        self.commit_extra('twin_test.go', 'package demo\n\nfunc init() {\n\tprintln("a")\n}\n\nfunc init() {\n\tprintln("b")\n}\n')
+        self.edit('twin_test.go', '\nfunc init() {\n\tprintln("b")\n}\n', '')
+        selected, _ = self.affected()
+        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+
+    def test_removed_second_var_block_with_call_selects_every_package_entry(self):
+        self.commit_extra('twin_test.go', 'package demo\n\nvar (\n\tfirst = 1\n)\n\nvar (\n\tsecond = len("b")\n)\n')
+        self.edit('twin_test.go', '\nvar (\n\tsecond = len("b")\n)\n', '')
         selected, _ = self.affected()
         self.assertEqual(selected, {'guarded', 'other', 'cross'})
 
