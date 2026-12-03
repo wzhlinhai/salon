@@ -361,6 +361,7 @@ func recordEvent(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.T
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day),
 		StaffID: staffID, Kind: kind, Reason: reason, Note: note, FromPosition: from, ToPosition: to,
 		Minutes: minutes, OrderID: orderID, Designated: designated, ActorStaffID: env.Caller.StaffID,
+		CreatedAt: timeValue(&env.Now),
 	})
 	return err
 }
