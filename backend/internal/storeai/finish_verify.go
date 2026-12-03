@@ -24,14 +24,36 @@ const (
 	verifyRejectPrefix = "收尾核对没通过："
 	// verifyRejectTail 是打回消息里原因后面的话；后台运行记录据此从打回消息里取出原因。
 	verifyRejectTail = "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"
-	// verifyUnknown 是核对没法给出结论（模型出错、解析失败、超时）时说明里的原因。
-	verifyUnknown = "没法判断"
 	// verifyNoReason 是核对没通过却没写原因时的原因。
 	verifyNoReason = "没说明缺什么"
 )
 
-// VerifyTimeout 是收尾核对这一次模型调用的期限；到期按没法判断处理。是变量只为让测试缩短。
-var VerifyTimeout = 30 * time.Second
+// VerifyTimeout 是收尾核对每一次模型调用的期限；到期按没法判断处理。实际期限不超过运行剩余期限：核对的 ctx 是运行 ctx 的子 ctx。
+// 是变量只为让测试缩短。核对输入最大约 24KB，30 秒不够（#477），所以放到 90 秒。
+var VerifyTimeout = 90 * time.Second
+
+// verifyUnknownError 是核对调了两次都没法给出结论：不是运行撞上限，普通可重试错误，事件排队重试，到次数上限才置 failed 并提醒老板。
+type verifyUnknownError struct{ cause string }
+
+func (e *verifyUnknownError) Error() string { return "收尾核对暂时没法判断：" + e.cause }
+
+// 没法判断的三种原因，写进 verifyUnknownError。
+const (
+	verifyCauseTimeout = "超时"
+	verifyCauseModel   = "模型出错"
+	verifyCauseParse   = "回复解析不出来"
+)
+
+// verifyCause 说明一次核对为什么没给出结论：err 为空时是回复解析不出来。
+func verifyCause(err error) string {
+	switch {
+	case err == nil:
+		return verifyCauseParse
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ai.ErrTimeout):
+		return verifyCauseTimeout
+	}
+	return verifyCauseModel
+}
 
 // verifySystemPrompt 是收尾核对的系统提示：只信工具结果，模型自己的话不算依据。
 const verifySystemPrompt = "你是门店 AI 的收尾核对员。下面给你一次运行要办的事、计划清单、和这次运行里实际发生的工具调用及其结果。" +
@@ -53,7 +75,9 @@ func isRunNotice(message ai.Message) bool {
 // verifyFinish 在模型调了 finish(closed)、运行准备结束时核对一次（门店运行和员工运行；汇总运行、waiting、没调 finish、运行期限已到都不核对）：
 // 用分类器同款模型（没有就用主模型）只读地看工具结果，判断事情是否真的办完。
 // 办完了返回空，运行照常结束；没办完就返回一条打回的 user 消息让循环继续（每次运行最多 maxVerifyRejects 次）；
-// 第 3 次仍没办完、模型出错、回复解析不出来、超时，都按未完成交还给人（RunLimitError，事件失败、不重试）。
+// 第 3 次仍没办完按未完成交还给人（RunLimitError，事件失败、不重试）。
+// 模型出错、回复解析不出来、超时（没法判断）先在同一次运行里再核对一次；第二次给出结论就照结论走，
+// 两次都没法判断返回 verifyUnknownError（普通可重试错误：事件排队重试，会话检查点保留，不提醒老板）。
 // 被打回后模型不再 finish 就停下，同样按未完成交还（原因取最后一次打回的）。打回次数不跨续跑保留：续跑从 0 开始数。
 func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
 	if rc.digest != nil || runDeadlineHit(ctx) {
@@ -67,7 +91,12 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 		return nil, nil
 	}
 	plan := planFromHistory(history)
-	verdict, ok, err := rc.askVerifier(ctx, rc.verifyInput(history, plan))
+	input := rc.verifyInput(history, plan)
+	verdict, ok, err := rc.askVerifier(ctx, input)
+	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && (err != nil || !ok) {
+		// 没法判断：同一次运行里再核对一次。
+		verdict, ok, err = rc.askVerifier(ctx, input)
+	}
 	if ctx.Err() != nil {
 		if runDeadlineHit(ctx) {
 			// 核对在途时运行期限到了：和别处一样按超时撞上限处理。
@@ -85,15 +114,16 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 		rc.limit = &RunLimitError{Detail: err.Error(), Cause: err}
 		return nil, rc.limit
 	}
-	reason := verifyUnknown
-	if err == nil && ok {
-		reason = strings.TrimRight(strings.TrimSpace(verdict.Reason), "。")
-		if reason == "" {
-			reason = verifyNoReason
-		}
+	if err != nil || !ok {
+		// 两次都没法判断：不交还、不算撞上限，交回普通错误让事件重试（原因取第二次的）。
+		return nil, &verifyUnknownError{cause: verifyCause(err)}
+	}
+	reason := strings.TrimRight(strings.TrimSpace(verdict.Reason), "。")
+	if reason == "" {
+		reason = verifyNoReason
 	}
 	rc.status, rc.waitingFor = "", nil
-	if err == nil && ok && rc.verifyRejects < maxVerifyRejects {
+	if rc.verifyRejects < maxVerifyRejects {
 		rc.verifyRejects++
 		rc.verifyReason = reason
 		// 模型补做后可能原样再 finish 一次：别让「同一调用连续重复」拦下它。
