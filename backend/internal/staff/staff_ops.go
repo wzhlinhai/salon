@@ -163,6 +163,12 @@ func registerStaff(r *ops.Registry) {
 		Name: "deactivate_staff", Summary: "员工离职：停用，不删除；停用后不能登录，历史单据仍显示姓名", Kind: ops.Write,
 		Permission: perm.StaffManage, AI: ops.AIDraft,
 		Handle: func(ctx context.Context, env ops.Env, in *StaffIDInput) (*Staff, error) {
+			// 钩子先于 change 执行：它要先锁轮牌队列，再由 change 锁员工行，与 set_queue_members 的加锁顺序一致。
+			if h := deactivateHook.Load(); h != nil {
+				if err := (*h)(ctx, env, in.StaffID); err != nil {
+					return nil, err
+				}
+			}
 			return change(ctx, env, "deactivate_staff", in.StaffID, plainColumns, func(_ dbgen.Staff) error {
 				n, err := env.Q.DeactivateStaff(ctx, in.StaffID)
 				if err != nil {

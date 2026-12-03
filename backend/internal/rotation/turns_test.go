@@ -39,7 +39,7 @@ func TestJoinLeaveRelease(t *testing.T) {
 	left, _ := s.Hire("离职", "198", "left2")
 	s.call("set_queue_members", map[string]any{"queue_id": s.queue, "staff_ids": []uuid.UUID{s.members[0], s.members[1], s.members[2], left}}, 200)
 	s.call("deactivate_staff", map[string]any{"staff_id": left}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
+	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工不属于这个轮牌队列")
 }
 
 func TestSkipPolicyAndReasons(t *testing.T) {
@@ -255,7 +255,7 @@ func TestAssignSkipsRemovedAndInactive(t *testing.T) {
 		t.Fatal(view)
 	}
 	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工不属于这个轮牌队列")
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工必须是本店在职员工")
+	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工不属于这个轮牌队列")
 }
 
 func TestWaitingStateGuards(t *testing.T) {

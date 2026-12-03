@@ -73,6 +73,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 - 权限目录在 `internal/perm`。新的业务操作用这里的常量声明所需权限；只要登录即可的操作用 `ops.LoggedIn`。
 - 登录凭证（JWT）包含员工、租户和凭证版本。每次请求由 `auth.Service.Authenticate` 从数据库读取员工当前的角色，算出有效权限：各角色取并集，同一项权限的限制取最宽；老板拥有目录中的全部权限。停用员工或收回权限，下一次请求即生效。
 - 修改密码、重设账号密码、停用员工后，该员工已签发的登录凭证立即失效。
+- 停用员工时，`deactivate_staff` 在同一事务里先锁本店轮牌队列、再锁员工行（与 `set_queue_members` 同序），把他移出所有队列成员（含已停用的队列）；当天已有、非未到岗的轮牌行按离岗处理，正在服务的拒绝停用。staff 不能依赖 rotation，所以靠 `staff.OnDeactivate` 钩子，由 `rotation.Register` 登记。迁移 00084 清掉此前已停用员工遗留的成员行。
 - 连续 15 次密码错误锁定登录 15 分钟，管理员重设账号密码可立即解锁。`change_my_password` 的原密码和 `open_void_window` 的本人登录密码检查共用这一个失败计数与锁定。
 - 有数据范围或时间窗口的操作，处理函数从 `env.Grant` 读取限制并据此过滤。
 - 新权限加进 `perm.DefaultRoles` 只影响以后开的店，已有租户的角色不会补上。本地跑端到端测试前先 `scripts/dev.sh reset`。
@@ -462,7 +463,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `get_rotation` 是纯读：首次读取某个营业日时按顺序规则在内存中算出初始名单，休息到点的员工显示为 waiting，但不写 `rotation_turns` 或 `rotation_events`。初始名单和 rest_end 改由该营业日的第一次写操作（任一轮牌操作或结账推进）在同一个事务里、应用自己的修改前持久化；rest_end 事件的 `created_at` 记实际休息结束时刻 `rest_until`，不是后来写入的时刻。`rotation_events.created_at` 是事件发生时刻，读取按 `(business_date, created_at, id)` 排序；仓库内没有 since 游标，外部轮询请记录 `id` 或自行按事件时刻处理。`assign_turn` 不带员工时取位置最靠前的 waiting；serving、resting、covered、off 都不接客。队首正在服务点客且 `rotation_skip_when_serving_designated` 为 yes 时，记录一条原因为“点客服务中”的 auto_skip，并按 `rotation_skip_policy` 排到队尾或保留原位。带员工时员工必须是 waiting，标记 serving 和是否指定，并记开始时刻、穿插数清零。服务中的员工还能再接点客：带员工且 `designated=true`、员工是 serving 时记为穿插点客，`serving_extra` 加一，状态、位置、关联单、第一次接客是否点客和开始时刻都不变，事件记 `assign_parallel`（designated 为 true，order_id 照传；带 order_id 时单仍须开着且非补录单）；带员工但不是点客、或员工不是 waiting/serving，仍报「员工当前不能接客」，不带员工的自动轮牌只取 waiting。从 waiting 变成 serving 到手上所有接下的客人都结完账为止是一段服务。`release_turn` 撤销接客、不消耗轮牌，连同开始时刻和穿插数一起清掉。`skip_staff` 必须从固定原因中选择，选“其他”还要写说明；`cover_turn` 盖牌后保留位置但不能接客，`uncover_turn` 恢复等待；`rest_staff` 休息 1–240 分钟，到点后读取显示 waiting，下一次写操作记 rest_end；`drag_turn` 把等待员工拖到指定位置并必须写原因。
 
-停用的队列仍可查看和释放正在服务的员工；`update_rotation_queue` 可以改名并重新启用，`join_rotation`、`assign_turn` 等新的接客操作仍拒绝停用队列。自动选人和点名都只接受当前队列成员且仍在职的员工，成员被移除或员工停用后，当天仍是 waiting 的行不会再被分配。
+停用的队列仍可查看和释放正在服务的员工；`update_rotation_queue` 可以改名并重新启用，`join_rotation`、`assign_turn` 等新的接客操作仍拒绝停用队列。自动选人和点名都只接受当前队列成员且仍在职的员工，成员被移除或员工停用后，当天仍是 waiting 的行不会再被分配。停用员工会同事务把他移出所有队列成员，并把他当天的轮牌行按离岗处理（状态 off、位置不变、记 leave 事件，不重排其他人）；他正在服务时 `deactivate_staff` 返回「员工正在服务中，请先结账或撤销接客再停用」。`list_rotation_queues` 不再列出停用员工，`set_queue_members` 可把现有成员原样再存。
 
 每次改位置都在同一事务里先锁队列行，再按位置和员工 ID 稳定顺序 `FOR UPDATE` 锁住当天全部轮牌行；写回时先把位置整体加一个偏移量，再写成 1..n 的连续位置，避免唯一约束瞬时冲突。并发 `assign_turn` 因此不会把同一名员工分给两位顾客。
 
