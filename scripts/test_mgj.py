@@ -3895,6 +3895,23 @@ class LoadtestTests(unittest.TestCase):
         self.assertEqual(printed["counts"]["checkout"], 6)
         self.assertNotIn("合成顾客", out.getvalue())
 
+    def test_unparseable_times_are_counted_and_too_many_abort(self):
+        peak = loadtest.peak_from_archive(self.db)
+        self.assertEqual(peak["bills_unparsed_time"], 0)
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE archive_visits SET occurred_at = substr(occurred_at, 1, 16) WHERE bill_no = 'LT099'")
+        conn.commit()
+        conn.close()
+        peak = loadtest.peak_from_archive(self.db)
+        self.assertEqual(peak["bills_unparsed_time"], 1)
+        self.assertEqual(peak["counts"]["checkout"], 6)
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE archive_visits SET occurred_at = substr(occurred_at, 1, 16)")
+        conn.commit()
+        conn.close()
+        with self.assertRaisesRegex(RuntimeError, "时间解析不了.*HH:MM:SS"):
+            loadtest.peak_from_archive(self.db)
+
     def test_percentiles_use_nearest_rank(self):
         values = list(range(1, 101))
         self.assertEqual([loadtest.percentile(values, q) for q in (0.5, 0.95, 0.99)], [50, 95, 99])

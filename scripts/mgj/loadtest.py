@@ -36,6 +36,7 @@ DEFAULT_ROTATION_PER_BILL = 10
 DEFAULT_ITEM_POOL = 40
 DEFAULT_CARD_SAMPLE = 60
 SEARCH_POOL = 600
+MAX_UNPARSED = 0.05
 MIN_CARD_BALANCE = Decimal("300")
 SLOW_MS = 1000
 ERROR_LIMIT = 120
@@ -94,13 +95,20 @@ def peak_window(conn):
     存档每张单只有一个时刻，开单数和结账数都按它算（同一个数）。
     """
     stamped = []
-    for bill in replay.load_month_bills(conn, ""):
+    all_bills = replay.load_month_bills(conn, "")
+    unparsed = 0
+    for bill in all_bills:
         try:
             stamped.append((rehearse.parse_clock(bill["occurred_at"]), bill))
         except ValueError:
-            continue
-    if not stamped:
+            unparsed += 1
+    if not all_bills:
         raise RuntimeError("存档里没有单据")
+    if unparsed > MAX_UNPARSED * len(all_bills) or not stamped:
+        raise RuntimeError(
+            "存档里 %d / %d 张单的时间解析不了（超过 %d%%）；occurred_at 要是 'YYYY-MM-DD HH:MM:SS'，无秒的格式要先修时间解析再统计"
+            % (unparsed, len(all_bills), round(MAX_UNPARSED * 100))
+        )
     stamped.sort(key=lambda pair: pair[0])
     last = stamped[-1][0]
     first = last - timedelta(days=ARCHIVE_DAYS)
@@ -123,6 +131,8 @@ def peak_window(conn):
     mix = Counter(_classify(bill) for bill in chosen)
     platforms = Counter(row["method"] for bill in chosen for row in bill["payments"] if row["method"] in replay.GROUPBUY_METHODS)
     return {
+        "bills_total": len(all_bills),
+        "bills_unparsed_time": unparsed,
         "archive_from": first.date().isoformat(),
         "archive_to": last.date().isoformat(),
         "window_minutes": WINDOW_MINUTES,
@@ -604,6 +614,7 @@ def render(result):
         % (peak["window_start"], peak["archive_from"], peak["archive_to"], peak["counts"]["open_order"], peak["counts"]["checkout"],
            peak["counts"]["add_order_item"], peak["counts"]["groupbuy_redeem"])
     )
+    lines.append("存档共 %d 张单，其中 %d 张时间解析不了、没有计入窗口统计。" % (peak["bills_total"], peak["bills_unparsed_time"]))
     target = result["plan"]["target_per_minute"]
     lines.append(
         "放大 %s 倍、持续 %s 分钟、%d 个 worker：计划 %d 张单（%s），目标每分钟开单 %s、结账 %s、核销 %s；实际用时 %s 秒。"
