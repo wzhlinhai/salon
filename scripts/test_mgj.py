@@ -3531,6 +3531,7 @@ class RehearsalState(ReplayStubState):
         self.sales = []
         self.closed = None
         self.fail_assign = None
+        self.fail_checkout = None
         self.imported_c002_card = False
         self.import_committed = True
         self.import_detail = {
@@ -3582,6 +3583,9 @@ class RehearsalState(ReplayStubState):
             if self.fail_assign and payload.get("order_id") == self.fail_assign:
                 raise ApiError(409, "张岩 不在轮牌里；顾客 合成顾客 手机 13800138000；原员工 离职丁")
             return {}
+        if operation == "checkout_orders" and self.fail_checkout:
+            if payload["orders"][0]["order_id"] == self.fail_checkout:
+                raise ApiError(422, "卡余额不足")
         if operation == "list_import_batches":
             return {"items": [{"id": "batch-replay", "status": "committed", "file_name": "import.xlsx", "committed_at": "x"}]}
         if operation == "list_card_types":
@@ -3664,12 +3668,13 @@ class RehearsalTests(unittest.TestCase):
         env = dict(line.split("=", 1) for line in text.splitlines())
         return day, rehearse.datetime.fromisoformat(env["DEV_CLOCK_START"])
 
-    def rehearse(self, speed=12, fail_assign=None, imported_card=False):
+    def rehearse(self, speed=12, fail_assign=None, imported_card=False, fail_checkout=None):
         day, start = self.start()
         real = FakeReal()
         clock = rehearse.SimClock(start, speed, real.now, real.sleep)
         state = RehearsalState(clock, real)
         state.fail_assign = fail_assign
+        state.fail_checkout = fail_checkout
         state.imported_c002_card = imported_card
         result = rehearse.run(
             self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, speed, self.accounts,
@@ -3727,12 +3732,17 @@ class RehearsalTests(unittest.TestCase):
         )
         times = [c["sim"] for c in business]
         self.assertEqual(times, sorted(times))
-        # 点客单指定员工，非点客单让轮牌取人。
-        turns = {c["payload"]["order_id"]: c["payload"] for c in state.calls if c["op"] == "assign_turn"}
-        designated = [t for t in turns.values() if t["designated"]]
-        self.assertEqual(len(designated), 1)
-        self.assertEqual(designated[0]["staff_id"], "staff-8")
-        self.assertTrue(all("staff_id" not in t for t in turns.values() if not t["designated"]))
+        # 轮牌占用的人一律是单上第一位服务员工（点客与否只决定 designated）。
+        turns = [c["payload"] for c in state.calls if c["op"] == "assign_turn"]
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        first_staff = {"staff-" + n: n for n in ("8", "9", "10")}
+        names = {row["name"]: row["id"] for row in state.staff_rows}
+        expected = [names[rehearse.bill_staff(b)[0][0]] for b in replay.load_month_bills(conn, "2026-10-10")]
+        self.assertEqual([t["staff_id"] for t in turns], expected)
+        self.assertTrue(set(expected) <= set(first_staff))
+        self.assertEqual(len([t for t in turns if t["designated"]]), 1)
+        self.assertEqual([t for t in turns if t["designated"]][0]["staff_id"], "staff-8")
         joined = [c["payload"]["staff_id"] for c in state.calls if c["op"] == "join_rotation"]
         self.assertEqual(joined, ["staff-8", "staff-9", "staff-10"])
 
@@ -3778,9 +3788,12 @@ class RehearsalTests(unittest.TestCase):
     def test_report_is_masked_and_keeps_failures_going(self):
         # 第二张开的单（R002，非点客）是 order-9：ReplayStubState 的编号会被项目、级别等先占用。
         result, _state, _real = self.rehearse(fail_assign="order-9")
-        failing = [f for f in result["failures"] if f["kind"] == "open_bill"]
+        failing = [f for f in result["failures"] if f["kind"] == "assign_turn"]
         self.assertEqual(len(failing), 1)
         self.assertEqual(failing[0]["status"], 409)
+        # 接轮牌失败只记 assign_turn：开单本身成功，结账照常发。
+        self.assertEqual([f for f in result["failures"] if f["kind"] in ("open_bill", "checkout")], [])
+        self.assertEqual(len([c for c in _state.calls if c["op"] == "checkout_orders"]), 3)
         # 轮牌失败不影响成交，当天合计照样对得上。
         self.assertTrue(result["totals_match"])
         text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
@@ -3826,7 +3839,80 @@ class RehearsalTests(unittest.TestCase):
         result, _state, _real = self.rehearse(fail_assign="order-9")
         raw = json.dumps(result, ensure_ascii=False)
         self.assertNotIn("离职丁", raw)
-        self.assertRegex([f for f in result["failures"] if f["kind"] == "open_bill"][0]["detail"], "员工0[4-9]")
+        self.assertRegex([f for f in result["failures"] if f["kind"] == "assign_turn"][0]["detail"], "员工0[4-9]")
+
+    def test_zero_principal_card_sale_sends_no_payment_row(self):
+        day, start = self.start()
+        real = FakeReal()
+        clock = rehearse.SimClock(start, 12, real.now, real.sleep)
+        state = RehearsalState(clock, real)
+        client = RehearsalClient(state)
+        client.login("boss", "pw")
+        context = {"customer_map": {"C001": "customer-C001"}, "owner_id": "staff-boss"}
+        run = rehearse.Rehearsal(client, clock, rehearse.Masker(), context, "queue-1", {"储值卡A": "type-A"})
+        value = {"customer_id": "C001", "card_type": "储值卡A", "amount": Decimal("200"), "actual_income": Decimal("0"), "payment_methods": "微信支付"}
+        run.card_sale({"kind": "recharge_card", "value": value})
+        value = dict(value, actual_income=Decimal("50"), amount=Decimal("50"))
+        run.card_sale({"kind": "recharge_card", "value": value})
+        sent = [sale for sale in state.sales if sale["op"] == "recharge_card"]
+        self.assertEqual(sent[0]["principal"], "0.00")
+        self.assertEqual(sent[0]["bonus"], "200.00")
+        self.assertEqual(sent[0]["payments"], [])
+        self.assertEqual(sent[1]["payments"], [{"method": "wechat", "amount": "50.00"}])
+
+    def test_staff_missing_from_system_roster_is_not_leaked(self):
+        day, start = self.start()
+        real = FakeReal()
+        clock = rehearse.SimClock(start, 12, real.now, real.sleep)
+        state = RehearsalState(clock, real)
+        state.staff_rows = [row for row in state.staff_rows if row["name"] != "李锦"]
+        rehearse.run(
+            self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, 12, self.accounts,
+            clock=clock, client_factory=lambda api: RehearsalClient(state), sleep=real.sleep, settle_seconds=0,
+        )
+        text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
+        raw = (self.root / "out" / "rehearsal.json").read_text(encoding="utf-8")
+        self.assertIn(rehearse.UNKNOWN_STAFF_DETAIL, raw)
+        for report in (text, raw):
+            self.assertNotIn("李锦", report)
+
+    def test_failure_summary_counts_and_orders_by_count(self):
+        failures = [
+            {"kind": "checkout", "status": 422, "detail": "卡余额不足"},
+            {"kind": "assign_turn", "status": 409, "detail": "员工当前不能接客"},
+            {"kind": "checkout", "status": 422, "detail": "卡余额不足"},
+            {"kind": "checkout", "status": 422, "detail": "另一种"},
+            {"kind": "assign_turn", "status": 409, "detail": "员工当前不能接客"},
+            {"kind": "checkout", "status": 422, "detail": "卡余额不足"},
+        ]
+        self.assertEqual(
+            rehearse.failure_summary(failures),
+            [
+                {"kind": "checkout", "status": "422", "detail": "卡余额不足", "count": 3},
+                {"kind": "assign_turn", "status": "409", "detail": "员工当前不能接客", "count": 2},
+                {"kind": "checkout", "status": "422", "detail": "另一种", "count": 1},
+            ],
+        )
+        self.assertEqual(rehearse.failure_summary([]), [])
+
+    def test_settled_comparison_matches_even_when_a_checkout_fails(self):
+        result, _state, _real = self.rehearse()
+        self.assertEqual(result["settled_count"], 3)
+        self.assertTrue(result["settled_totals_match"])
+        self.assertEqual(result["failure_summary"], [])
+        # R002（order-9）结账失败：全天对比有差额，只算结账成功的单仍然一致。
+        result, _state, _real = self.rehearse(fail_checkout="order-9")
+        self.assertEqual(result["settled_count"], 2)
+        self.assertEqual(result["failure_summary"], [{"kind": "checkout", "status": "422", "detail": "卡余额不足", "count": 1}])
+        self.assertFalse(result["totals_match"])
+        self.assertTrue(result["settled_totals_match"])
+        self.assertTrue(all(row["difference"] == "0.00" for row in result["settled_comparison"]))
+        archive = {row["method"]: row["archive"] for row in result["settled_comparison"]}
+        self.assertNotEqual(archive, {row["method"]: row["archive"] for row in result["comparison"]})
+        text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
+        self.assertIn("## 失败汇总", text)
+        self.assertIn("## 只算结账成功的单（2 张）", text)
+        self.assertTrue(any("卡余额不足" in n and "存档截止日" in n for n in result["notes"]))
 
     def test_late_events_are_reported(self):
         log = [
