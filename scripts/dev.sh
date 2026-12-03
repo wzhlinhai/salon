@@ -6,7 +6,9 @@
 #   scripts/dev.sh reset   删除数据库后重新 up（全新数据）
 #   scripts/dev.sh reset --real   同 reset，再把本店在美管加存档里的基础资料（门店名、员工和账号、岗位、级别、项目和分类、卡种、
 #                          顾客来源、顾客、储值卡、次卡）导入；存档用 MGJ_ARCHIVE 指定，默认主仓库旁 nice-salon/mgj-cli/data/readable.sqlite，
-#                          不存在就在重建前报错退出。员工开发账号写到 .dev/real-accounts.json。e2e 全量要先跑普通 reset，不要用 --real。
+#                          不存在就在重建前报错退出。员工开发账号写到 .dev/real-accounts.json。
+#   scripts/dev.sh reset --real --visits   再跑 python3 -m mgj visits：把存档近 6 个月的到店记录直接补进开发库（日期整体平移，见 scripts/mgj/README.md），失败则 reset 失败；
+#                          只有和 --real 一起才认。彩排（带 DEV_CLOCK_START）和压测库不要加：平移后的历史会和彩排当天重叠。e2e 全量要先跑普通 reset，不要用 --real。
 #   scripts/dev.sh status  显示各部分是否在运行
 #   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
 #
@@ -288,19 +290,29 @@ real_import() {
     --out "$STATE/real" --accounts-out "$STATE/real-accounts.json")
 }
 
+# 把存档近 6 个月的到店记录直接补进开发库（#431，reset --real --visits 才调）；失败要让 reset 失败。
+real_visits() {
+  (cd "$ROOT/scripts" && python3 -m mgj visits --api "http://$BACKEND_ADDR" \
+    --account "$OWNER_ACCOUNT" --password "$OWNER_PASSWORD" --container "$DB_CONTAINER")
+}
+
 reset() {
-  local real=0
-  case "${1:-}" in
-    "") ;;
-    --real) real=1 ;;
-    *) log "usage: scripts/dev.sh reset [--real]"; exit 2 ;;
-  esac
+  local real=0 visits=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --real) real=1 ;;
+      --visits) visits=1 ;;
+      *) log "usage: scripts/dev.sh reset [--real [--visits]]"; exit 2 ;;
+    esac
+  done
+  if [ "$visits" = 1 ] && [ "$real" != 1 ]; then log "--visits 只能和 --real 一起用：scripts/dev.sh reset --real --visits"; exit 2; fi
   # 存档找不到就在删库前报错，不退回假数据。
   if [ "$real" = 1 ]; then (cd "$ROOT/scripts" && python3 -m mgj real --check-archive); fi
   down
   docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
   up
   if [ "$real" = 1 ]; then real_import; fi
+  if [ "$visits" = 1 ]; then real_visits; fi
 }
 
 status() {
@@ -313,9 +325,9 @@ status() {
 case "${1:-}" in
   up) up ;;
   down) down ;;
-  reset) reset "${2:-}" ;;
+  reset) shift; reset "$@" ;;
   status) status ;;
   mcp-up) mcp_up ;;
   mcp-down) mcp_down ;;
-  *) log "usage: scripts/dev.sh up|down|reset [--real]|status|mcp-up|mcp-down"; exit 2 ;;
+  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down"; exit 2 ;;
 esac

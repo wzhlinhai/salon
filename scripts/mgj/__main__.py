@@ -2,11 +2,12 @@
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
 
-from . import extract, fixture, load, payroll_recon, real, rehearse, replay, seed
+from . import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
 
@@ -71,6 +72,22 @@ def _parser():
     rehearse_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON，读各人的 AI 提醒；默认 .dev/real-accounts.json，没有就只读老板的")
     rehearse_parser.add_argument("--service-minutes", type=int, default=rehearse.SERVICE_MINUTES, help="单据时刻前多少分钟开单，默认 45")
 
+    load_test = commands.add_parser("loadtest", help="按存档最忙 15 分钟的密度×放大系数压本机后端，或 --peak-only 只统计高峰窗口")
+    load_test.add_argument("--db", required=True, type=Path)
+    load_test.add_argument("--peak-only", action="store_true", help="只统计近 12 个月最忙的 15 分钟，不压测")
+    load_test.add_argument("--api")
+    load_test.add_argument("--account")
+    load_test.add_argument("--password")
+    load_test.add_argument("--scheme", type=Path, help="提成方案，同 replay（准备轮牌队列和项目岗位用）")
+    load_test.add_argument("--out", type=Path)
+    load_test.add_argument("--factor", type=float, default=loadtest.DEFAULT_FACTOR, help="放大系数，默认 3")
+    load_test.add_argument("--duration", type=float, default=loadtest.DEFAULT_DURATION, help="压测分钟数，默认 15")
+    load_test.add_argument("--workers", type=int, default=loadtest.DEFAULT_WORKERS, help="并发线程数，默认 16")
+    load_test.add_argument("--search-per-bill", type=int, default=loadtest.DEFAULT_SEARCH_PER_BILL, help="每张单查顾客次数，默认 3")
+    load_test.add_argument("--rotation-per-bill", type=int, default=loadtest.DEFAULT_ROTATION_PER_BILL, help="每张单查轮牌次数，默认 10")
+    load_test.add_argument("--seed", type=int, default=1)
+    load_test.add_argument("--db-container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT")
+
     real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
     real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
     real_parser.add_argument("--check-archive", action="store_true", help="只检查存档是否存在，不导入")
@@ -79,6 +96,23 @@ def _parser():
     real_parser.add_argument("--password")
     real_parser.add_argument("--out", type=Path)
     real_parser.add_argument("--accounts-out", type=Path, help="员工开发账号写到这个 JSON（含密码，只放 .dev/）")
+
+    visits_parser = commands.add_parser("visits", help="把存档近 6 个月的到店记录补进开发库（直接写库，开发专用；dev.sh reset --real 调用）")
+    visits_parser.add_argument("--db", type=Path, help="存档路径；默认同 real")
+    visits_parser.add_argument("--api", required=True)
+    visits_parser.add_argument("--account", required=True)
+    visits_parser.add_argument("--password", required=True)
+    visits_parser.add_argument("--container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT（55432）")
+
+    lists_parser = commands.add_parser("ai-lists", help="触发门店 AI 回访清单并导出四类名单（含顾客真名，只放 .dev/ 下）")
+    lists_parser.add_argument("--api", required=True)
+    lists_parser.add_argument("--account", required=True)
+    lists_parser.add_argument("--password", required=True)
+    lists_parser.add_argument("--out", required=True, type=Path)
+    lists_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON；默认 .dev/real-accounts.json，没有就跳过员工提醒")
+    lists_parser.add_argument("--max-per-list", type=int, default=ai_lists.MAX_PER_LIST, help="每类名单最多导出多少条，默认 150")
+    lists_parser.add_argument("--wait-minutes", type=float, default=ai_lists.WAIT_MINUTES, help="等 AI 回访清单跑完的分钟数，默认 10")
+    lists_parser.add_argument("--no-trigger", action="store_true", help="不触发回访清单，只读现有数据")
 
     fixture_parser = commands.add_parser("make-fixture", help="写出合成 SQLite 测试存档")
     fixture_parser.add_argument("path", type=Path)
@@ -163,6 +197,30 @@ def main(argv=None):
                         ensure_ascii=False,
                     )
                 )
+        elif args.command == "loadtest":
+            if args.peak_only:
+                print(json.dumps(loadtest.peak_only(args.db, args.out), ensure_ascii=False, indent=2))
+            else:
+                for name in ("api", "account", "password", "scheme", "out"):
+                    if getattr(args, name) is None:
+                        raise ValueError("压测需要 --" + name)
+                result = loadtest.run(
+                    args.db, args.api, args.account, args.password, args.scheme, args.out,
+                    args.factor, args.duration, args.workers, args.search_per_bill, args.rotation_per_bill,
+                    args.seed, args.db_container,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "report": str(Path(args.out) / "loadtest.md"),
+                            "result": str(Path(args.out) / "loadtest.json"),
+                            "bills": result["bills"],
+                            "slow_endpoints": result["slow_endpoints"],
+                            "warning": loadtest.RESET_HINT,
+                        },
+                        ensure_ascii=False,
+                    )
+                )
         elif args.command == "payroll-recon":
             result = payroll_recon.run(
                 args.db,
@@ -209,6 +267,20 @@ def main(argv=None):
                     db, args.api, args.account, args.password, args.out, args.accounts_out
                 )
                 print(real.format_summary(summary))
+        elif args.command == "visits":
+            db = args.db if args.db is not None else real.default_archive()
+            container = args.container or history.default_container(os.environ)
+            summary = history.run(db, args.api, args.account, args.password, container)
+            print(history.format_summary(summary))
+        elif args.command == "ai-lists":
+            accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+            summary = ai_lists.run(
+                args.api, args.account, args.password, args.out, accounts,
+                max_per_list=args.max_per_list, wait_minutes=args.wait_minutes, trigger_run=not args.no_trigger,
+            )
+            print(json.dumps(summary, ensure_ascii=False))
+            if summary["restore_failed"] is not None:
+                return 1
         else:
             fixture.build_fixture(
                 args.path,
