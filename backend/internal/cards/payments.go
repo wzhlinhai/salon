@@ -104,6 +104,31 @@ func readPaymentCards(ctx context.Context, env ops.Env, ids []uuid.UUID, day tim
 
 // Consume 按扣款顺序追加一条消费流水，接续本次结账中同卡的前一笔余额。
 func (c *PaymentCard) Consume(ctx context.Context, env ops.Env, amount money.Amount, order string, day time.Time) (uuid.UUID, error) {
+	principal, bonus, err := c.split(amount, order)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	ledger, err := writeBalance(ctx, env, c.row.ID, "consume", c.principal, c.bonus, money.Amount{}.Sub(principal), money.Amount{}.Sub(bonus), day, nil, nil, nil)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	c.principal, c.bonus = ledger.PrincipalAfter, ledger.BonusAfter
+	c.charged = true
+	return ledger.ID, nil
+}
+
+// split 按扣款顺序把实扣金额拆成本金和赠送金。按比例时赠送金按扣前余额比例向下截到分，
+// 尾差落在本金一边；两边都不会超过各自余额（本金部分是向上截断），所以无需再调整。
+func (c *PaymentCard) split(amount money.Amount, order string) (principal, bonus money.Amount, err error) {
+	if order == "proportional" {
+		total := c.Balance()
+		if total.Cmp(amount) < 0 {
+			return principal, bonus, ops.Rule("卡余额不足")
+		}
+		bonus = amount.ProrateDown(c.bonus, total)
+		principal, err = amount.Apply(money.Amount{}.Sub(bonus))
+		return principal, bonus, err
+	}
 	first, second := c.principal, c.bonus
 	if order == "bonus_first" {
 		first, second = second, first
@@ -114,22 +139,16 @@ func (c *PaymentCard) Consume(ctx context.Context, env ops.Env, amount money.Amo
 	}
 	rest, err := amount.Apply(money.Amount{}.Sub(take))
 	if err != nil {
-		return uuid.Nil, err
+		return principal, bonus, err
 	}
 	if rest.Cmp(second) > 0 {
-		return uuid.Nil, ops.Rule("卡余额不足")
+		return principal, bonus, ops.Rule("卡余额不足")
 	}
-	principal, bonus := take, rest
+	principal, bonus = take, rest
 	if order == "bonus_first" {
 		principal, bonus = bonus, principal
 	}
-	ledger, err := writeBalance(ctx, env, c.row.ID, "consume", c.principal, c.bonus, money.Amount{}.Sub(principal), money.Amount{}.Sub(bonus), day, nil, nil, nil)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	c.principal, c.bonus = ledger.PrincipalAfter, ledger.BonusAfter
-	c.charged = true
-	return ledger.ID, nil
+	return principal, bonus, nil
 }
 
 // Audit 为本次支付或冲回用过的每张卡记录一次改前改后。
