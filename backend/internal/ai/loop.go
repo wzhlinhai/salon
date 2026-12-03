@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -98,6 +99,9 @@ type Loop struct {
 	Checkpoint func(ctx context.Context, history []Message) error
 	// Delegate 是 delegate 工具开子运行用的配置；nil 表示不派子运行（工具列表里也不放 delegate）。
 	Delegate *Delegate
+	// MCP 是这次运行可用的外部工具；nil 表示没有（工具列表里也不放 tool_search）。tool_search 和 mcp__ 开头的调用由循环交给它执行，
+	// 不经调用方的 Execute；取过定义的工具从下一轮起加进 Tools 末尾。
+	MCP *MCPRun
 	Hooks
 }
 
@@ -106,6 +110,10 @@ type Loop struct {
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
 	continues := 0
+	// 续跑：取过定义的外部工具从 history 里的 tool_search 调用恢复。
+	if added := l.MCP.restore(history); len(added) > 0 {
+		l.Tools = append(slices.Clip(l.Tools), added...)
+	}
 	// 上次运行中断在一次 delegate 调用上：先按调用编号找回子运行，补上这次调用的结果。
 	history, err := l.resumeDelegates(ctx, history)
 	if err != nil {

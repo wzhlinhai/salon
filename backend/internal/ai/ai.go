@@ -136,6 +136,8 @@ type Chat struct {
 	sleep        func(ctx context.Context, d time.Duration) error
 	subModel     Model
 	subRuns      SubRunStore
+	mcp          *MCP
+	mcpCheck     func(ctx context.Context, texts []string) error
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -148,6 +150,8 @@ type Extension struct {
 	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
 	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
 	Recalled string
+	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填。
+	external string
 }
 
 func (e Extension) handles(name string) bool {
@@ -203,6 +207,12 @@ func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
 	return c
 }
 
+// WithMCP 设置外部工具（MCP）：m 为 nil 表示没有；check 在每次外部调用发出前检查参数里的全部字符串，返回错误就拒绝这次调用。返回自身，便于链式构造。
+func (c *Chat) WithMCP(m *MCP, check func(ctx context.Context, texts []string) error) *Chat {
+	c.mcp, c.mcpCheck = m, check
+	return c
+}
+
 // WithExtension 给对话附加工具和提示；不设置时和以前完全一样。返回自身，便于链式构造。
 func (c *Chat) WithExtension(e Extension) *Chat {
 	c.extension = e
@@ -227,7 +237,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		day = d
 	}
-	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), LoopTools...)
+	// 这次提问可用的外部工具：没有时 mcp 为 nil，工具列表和提示都和没配置时一样。
+	mcp := c.mcp.Open(ctx, RunKindChat, c.mcpCheck)
+	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), mcp.SearchTools()...)
+	tools = append(tools, LoopTools...)
+	extension := c.extension
+	extension.external = mcp.PromptBlock().Text
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	draftIndex := map[uuid.UUID]int{}
@@ -242,7 +257,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
 	loop := Loop{
-		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, c.extension)},
+		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)},
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
 		Record: c.record, Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
@@ -266,6 +281,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		subModel = model
 	}
 	loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
+	loop.MCP = mcp
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "已中止：" + ErrTimeout.Error(), true
@@ -310,8 +326,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				}
 			}
 		}
-		// read_tool_result、compact 和 load_skill 是循环自己的工具，员工页面上不该看到。
-		if call.Name == ReadToolResultName || call.Name == CompactToolName || call.Name == LoadSkillName {
+		// read_tool_result、compact、load_skill 和 tool_search 是循环自己的工具，员工页面上不该看到。
+		if call.Name == ReadToolResultName || call.Name == CompactToolName || call.Name == LoadSkillName || call.Name == ToolSearchName {
 			return
 		}
 		// sources 记的是未截断的文字；进模型上下文的结果由循环限长（超长的存档）。

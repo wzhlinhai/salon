@@ -57,6 +57,8 @@ type Runner struct {
 	Compaction ai.CompactConfig
 	// Sleep 是模型调用重试的等待函数，原样交给 ai.Loop；为空时真实等待，测试注入立即返回的函数。
 	Sleep func(ctx context.Context, d time.Duration) error
+	// MCP 是外部工具（MCP 服务）的部署配置；nil 表示没有，工具列表和提示都和没有这项功能时一样。门店运行和员工运行、员工对话可用，汇总运行和子运行没有。
+	MCP *ai.MCP
 }
 
 type runContext struct {
@@ -86,6 +88,9 @@ type runContext struct {
 
 	// fed 是已经接进会话消息的事件编号：接着跑时从会话里带回来的，加上本次新接的（含排队输入）；每次存检查点都带上它。
 	fed []uuid.UUID
+
+	// mcp 是本次运行可用的外部工具；没有时为 nil。
+	mcp *ai.MCPRun
 
 	// 以下是工具循环钩子（loop_hooks.go）在一次运行里的状态。
 	logger    *slog.Logger
@@ -227,12 +232,16 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		if mem, ok := r.memoryRunFor(in); ok {
 			rc.recalled = mem.recall(ctx, eventQuery(rc.events))
 		}
+		rc.mcp = r.MCP.Open(ctx, rc.runKind(), mcpArgsCheck(in.Tx, in.StoreID))
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
 	tools := rc.tools()
 	toolNames := make(map[string]bool, len(tools))
 	for _, tool := range tools {
 		toolNames[tool.Name] = true
+	}
+	for _, name := range rc.mcp.Names() {
+		toolNames[name] = true
 	}
 	logger := r.Logger
 	if logger == nil {
@@ -246,6 +255,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	// 循环不设次数和 token 上限：结束只有三种，模型不再调工具、钩子（AfterRound、BeforeStop）说结束、中止信号（运行期限到，见 runDeadlineHit）。
 	rc.record = aiusage.TxRecorder(aiusage.Tx(in.Tx), logger)
 	loop := ai.Loop{
+		MCP:   rc.mcp,
 		Model: model, Tools: tools, System: system, Meta: meta,
 		Record: rc.record, Compaction: r.Compaction, Sleep: r.Sleep,
 		Context: modelContext, OnCompact: rc.recordCompaction,
@@ -400,7 +410,8 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		return append(append(append(append(append(tools, memoryTools...), storeRunTools...), ai.DelegateTool), ai.LoadSkillTool), ai.LoopTools...)
+		tools = append(append(append(append(tools, memoryTools...), storeRunTools...), ai.DelegateTool), ai.LoadSkillTool)
+		return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
 	}
 	if rc.digest != nil {
 		return digestRunTools
@@ -416,7 +427,8 @@ func (rc *runContext) tools() []ops.Tool {
 		tools = append(tools, tool)
 	}
 	// load_skill、read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
-	return append(append(append(tools, ai.DelegateTool), ai.LoadSkillTool), ai.LoopTools...)
+	tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
+	return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
 }
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。
@@ -1136,12 +1148,12 @@ func (rc *runContext) systemPrompt() string {
 		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory) + rc.recalled},
 	}
 	if rc.storeRun {
-		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStore)}, blocks...))
+		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStore), rc.mcp.PromptBlock()}, blocks...))
 	}
 	name := strings.TrimSpace(rc.caller.Name)
 	roles := strings.Join(rc.caller.Roles, "、")
 	person := ai.PromptBlock{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)}
-	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStaff)}, blocks...), person))
+	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStaff), rc.mcp.PromptBlock()}, blocks...), person))
 }
 
 // classifierTools 是必须经过分类器才能放行的工具；以后加工具只改这一处。
