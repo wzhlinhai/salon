@@ -255,12 +255,13 @@ def _month_entry(month, rule_change):
         "failure_counts": {},
         "unattributed_bills": 0,
         "rows": [],
+        "no_mgj_rows": [],
     }
 
 
 def _build_rows(source_commission, ours, categories, threshold):
     rows = []
-    for name in sorted(set(source_commission) | set(ours)):
+    for name in sorted(source_commission):
         mgj = source_commission.get(name, {}).get("item_commission", Decimal("0.00"))
         ours_total = ours.get(name, {}).get("total", Decimal("0.00"))
         difference = mgj - ours_total
@@ -275,6 +276,14 @@ def _build_rows(source_commission, ours, categories, threshold):
         row["sources"] = _sources_for(categories.get(name)) if over else []
         rows.append(row)
     return rows
+
+
+def _no_mgj_rows(source_commission, ours):
+    """本系统工资表有、美管加当月提成表没有的员工；不计入差额统计。"""
+    return [
+        {"_name": name, "ours": money.money(ours[name]["total"])}
+        for name in sorted(set(ours) - set(source_commission))
+    ]
 
 
 def _total_row(rows):
@@ -367,6 +376,7 @@ def run(
                 all_names |= set(ours)
                 categories, unattributed = classify_sources(records)
                 rows = _build_rows(employees["commission"], ours, categories, threshold)
+                no_mgj_rows = _no_mgj_rows(employees["commission"], ours)
                 failure_counts = {
                     reason: value["count"]
                     for reason, value in sorted(result["failure_counts"].items())
@@ -381,6 +391,7 @@ def run(
                         "failure_counts": failure_counts,
                         "unattributed_bills": unattributed,
                         "rows": rows,
+                        "no_mgj_rows": no_mgj_rows,
                     }
                 )
             except Exception as error:  # noqa: BLE001 - 任何异常只算这个月失败
@@ -390,7 +401,11 @@ def run(
     finally:
         conn.close()
 
-    row_names = {row["_name"] for entry in entries for row in entry["rows"]}
+    row_names = {
+        row["_name"]
+        for entry in entries
+        for row in entry["rows"] + entry["no_mgj_rows"]
+    }
     keys = _staff_order(names_by_month)
     ordered = sorted(row_names, key=lambda name: (keys.get(name, (2, 0, name)), name))
     mask = {name: "员工" + format(index, "02d") for index, name in enumerate(ordered, start=1)}
@@ -405,6 +420,9 @@ def run(
         for row in entry["rows"]:
             row["employee"] = mask[row.pop("_name")]
         entry["rows"].sort(key=lambda row: row["employee"])
+        for row in entry["no_mgj_rows"]:
+            row["employee"] = mask[row.pop("_name")]
+        entry["no_mgj_rows"].sort(key=lambda row: row["employee"])
         entry["totals"] = _total_row(entry["rows"])
 
     result = _summarize(months, entries, threshold, rule_change_months, len(mask))
@@ -557,6 +575,22 @@ def render_report(result):
             lines += _month_section(entry)
     else:
         lines += ["没有指定规则变化的月份。", ""]
+    no_mgj = [e for e in result["months"] if e["no_mgj_rows"]]
+    lines += ["## 美管加没有提成记录", ""]
+    if no_mgj:
+        lines += [
+            "这些员工在本系统工资表里有，但美管加当月提成表里没有（多为已离职、按单据补建的员工）；"
+            "不计入差额统计和总览。",
+            "",
+            "| 月份 | 员工 | 本系统提成 |",
+            "|---|---|---:|",
+        ]
+        for entry in no_mgj:
+            for row in entry["no_mgj_rows"]:
+                lines.append(f"| {entry['month']} | {row['employee']} | {row['ours']} |")
+        lines.append("")
+    else:
+        lines += ["没有。", ""]
     if summary["failed_months"]:
         lines += ["## 回放未完成的月份", "", "、".join(summary["failed_months"]), ""]
     lines += ["## 说明", ""] + ["- " + note for note in result["notes"]] + [""]

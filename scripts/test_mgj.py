@@ -1589,6 +1589,104 @@ class ReplayTests(unittest.TestCase):
         )
         self.assertEqual(one[0]["staff"], ["张岩"])
 
+    def test_staff_notes_stripped_only_when_known(self):
+        segments = replay.parse_staff(
+            "剪发：小周（已离职·推断）、小吴(已离职)、小郑（推断）(指定)、小钱（实习）、小孙（已离职·实习）"
+        )
+        staff = segments[0]["staff"]
+        self.assertEqual(
+            [(row["name"], row["departed"], row["designated"]) for row in staff],
+            [
+                ("小周", True, False),
+                ("小吴", True, False),
+                ("小郑", False, True),
+                ("小钱（实习）", False, False),
+                ("小孙（已离职·实习）", False, False),
+            ],
+        )
+        matched, _ = replay.match_staff(
+            replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、小周（已离职）")
+        )
+        self.assertEqual(matched[0]["staff"], ["张岩", "小周"])
+
+    def test_backfill_staff_is_deterministic_and_avoids_label_numbers(self):
+        employees = [{"number": "8", "level": "首席", "name": "张岩"}]
+        digest = replay.hashlib.sha1("小周".encode("utf-8")).hexdigest()[:8]
+        employees.append(
+            {"number": "LZ" + digest, "level": "首席", "name": "占位"}
+        )
+        bills = [
+            {"staff": "剪发：张岩、小周（已离职·推断）"},
+            {"staff": "护理：小周、坏数据"},
+            {"staff": "没有冒号"},
+        ]
+        rows = replay.backfill_staff(bills, employees)
+        self.assertEqual([row["name"] for row in rows], ["坏数据", "小周"])
+        numbers = [row["number"] for row in rows]
+        self.assertEqual(len(set(numbers)), 2)
+        self.assertNotIn("LZ" + digest, numbers)
+        self.assertTrue(all(row["level"] == replay.BACKFILL_LEVEL for row in rows))
+        self.assertEqual(rows, replay.backfill_staff(bills, employees))
+
+    def test_departed_staff_not_in_labels_is_backfilled_and_bill_replays(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = ReplayStubState()
+            api = self.start_stub(state)
+            db = self.fixture(root, state)
+            before = replay.run(
+                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "before"
+            )
+            self.assertNotIn("backfilled_staff", before)
+            label_numbers = {row["number"] for row in state.staff}
+            self.assertFalse(
+                any(row["number"].startswith(replay.BACKFILL_NUMBER_PREFIX) for row in state.staff)
+            )
+            state2 = ReplayStubState()
+            api2 = self.start_stub(state2)
+            root2 = Path(temp) / "second"
+            root2.mkdir()
+            db2 = self.fixture(root2, state2)
+            self.insert_bill(
+                db2,
+                "B090",
+                "2026-09-20 10:00:00",
+                "散客",
+                "G090",
+                "女",
+                "",
+                "护理 ¥50",
+                "护理：李锦、小周（已离职·推断）",
+                0,
+                [("现金", "50.00")],
+            )
+            result = replay.run(
+                db2, "2026-09", api2, "boss", "pw", self.scheme_path(), root2 / "out"
+            )
+            by_bill = {row["bill_no"]: row for row in result["bills"]}
+            self.assertEqual(by_bill["B090"]["status"], "replayed")
+            self.assertEqual([row["name"] for row in result["backfilled_staff"]], ["小周"])
+            added = [row for row in state2.staff if row["name"] == "小周"]
+            self.assertEqual(len(added), 1)
+            self.assertTrue(added[0]["number"].startswith(replay.BACKFILL_NUMBER_PREFIX))
+            self.assertNotIn(added[0]["number"], label_numbers)
+            self.assertEqual(added[0]["level"], replay.BACKFILL_LEVEL)
+            self.assertEqual(added[0]["position"], replay.MAIN_POSITION)
+            report = (root2 / "out" / "replay-report.md").read_text(encoding="utf-8")
+            self.assertIn("补建员工", report)
+            self.assertIn("小周", report)
+            # 没有离职员工时，其余员工和单据结果与补建无关：标签员工集合不变。
+            other = [row["name"] for row in state2.staff if row["name"] != "小周"]
+            self.assertEqual(sorted(other), sorted(row["name"] for row in state.staff))
+            self.assertEqual(
+                {k: v for k, v in by_bill.items() if k != "B090"}.keys(),
+                {row["bill_no"] for row in before["bills"]},
+            )
+            for bill_no, row in by_bill.items():
+                if bill_no != "B090":
+                    old = {r["bill_no"]: r for r in before["bills"]}[bill_no]
+                    self.assertEqual((row["status"], row["reason"]), (old["status"], old["reason"]))
+
     def test_three_staff_and_four_rejected(self):
         three, _ = replay.match_staff(
             replay.parse_items("剪发 ¥70"),
@@ -3190,6 +3288,30 @@ class PayrollReconTests(unittest.TestCase):
         self.assertIn("员工01", text)
         self.assertEqual(result["months"][1]["status"], "failed")
         self.assertEqual(result["summary"]["failed_months"], ["2026-10"])
+
+    def test_staff_without_mgj_commission_listed_apart_and_masked(self):
+        FakeReconClient.lines["2026-11"] = [
+            payroll_line("张岩", "60.00"),
+            payroll_line("李锦", "50.00"),
+            payroll_line("浩宇", "20.00"),
+            payroll_line("小周", "33.00"),
+        ]
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-10",))
+            text = (out / "payroll-recon.json").read_text(encoding="utf-8")
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        entry = result["months"][0]
+        self.assertEqual(len(entry["rows"]), 3)
+        self.assertEqual(len(entry["no_mgj_rows"]), 1)
+        self.assertEqual(entry["no_mgj_rows"][0]["ours"], "33.00")
+        self.assertEqual(entry["totals"]["ours"], "130.00")
+        self.assertEqual(result["summary"]["compared"]["cells"], 3)
+        self.assertEqual(result["staff_count"], 4)
+        self.assertIn("## 美管加没有提成记录", report)
+        self.assertNotIn("小周", text + report)
+        listed = entry["no_mgj_rows"][0]["employee"]
+        self.assertNotIn(listed, [row["employee"] for row in entry["rows"]])
+        self.assertIn(listed, report)
 
     def test_rule_change_month_is_listed_apart_and_not_counted(self):
         with TemporaryDirectory() as temp:
