@@ -356,7 +356,9 @@ func TestComposeConfirmRunsEveryStepInOneTransaction(t *testing.T) {
 	if got["status"] != "confirmed" || stepsOf(t, got)[0]["result"] == nil || len(got["audit_log_ids"].([]any)) < 2 {
 		t.Fatal(got)
 	}
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿不是待确认状态")
+	if call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body["status"] != "confirmed" || count(t, s.Shop, "orders") != orders+1 {
+		t.Fatal("重放没有返回已确认的草稿或重复执行了")
+	}
 }
 
 func TestComposeConfirmFailureRollsBackTheWholeGroup(t *testing.T) {

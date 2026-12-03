@@ -557,7 +557,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `internal/drafts` 保存草稿和只追加的事件。工具的可选 `summary`、`utterance` 为草稿元数据，从业务参数中分离后仍按原 schema 校验；也可用 `create_draft` 显式提供 operation、params、utterance、summary。原始参数不可改，修改记录保留前后参数。
 
-`list_drafts`、`get_draft` 仅返回本人发起或当前有目标操作权限的草稿；修改、拒绝采用相同范围。非发起人还要求目标操作的主权限、附加权限和 `DraftViewRequires` 里的权限（如新建预约的 `customer.view`）都不是「本人」范围。读路径是纯读：`pending` 且 `now >= expires_at` 的草稿在返回时计算为 `expired`（`decided_at` 仍为空），不写状态或事件；期限用 `settings.BusinessDayDeadline` 按创建营业日的结束设置计算。确认、修改、拒绝这张草稿时才持久化过期和 `expired` 事件并返回原来的“草稿已过期，请重新起草”；`create_draft` 也会批量过期本店到期的 pending 草稿。确认锁草稿后重读状态、检查期限、通过 ops 统一路径重新检查确认人的权限及参数，再以确认人身份执行原 Handle；成功后与状态、事件一并提交。业务失败保留 pending。
+`list_drafts`、`get_draft` 仅返回本人发起或当前有目标操作权限的草稿；修改、拒绝采用相同范围。非发起人还要求目标操作的主权限、附加权限和 `DraftViewRequires` 里的权限（如新建预约的 `customer.view`）都不是「本人」范围。读路径是纯读：`pending` 且 `now >= expires_at` 的草稿在返回时计算为 `expired`（`decided_at` 仍为空），不写状态或事件；期限用 `settings.BusinessDayDeadline` 按创建营业日的结束设置计算。确认、修改、拒绝这张草稿时才持久化过期和 `expired` 事件并返回原来的“草稿已过期，请重新起草”；`create_draft` 也会批量过期本店到期的 pending 草稿。确认锁草稿后重读状态、检查期限、通过 ops 统一路径重新检查确认人的权限及参数，再以确认人身份执行原 Handle；成功后与状态、事件一并提交。业务失败保留 pending。确认和拒绝是幂等的（同一个回复重放安全，判定在锁内）：同一人用确认时看到的那一版再次确认已由他确认（`confirmed` / `confirmed_modified`）的草稿，或再次拒绝已由他拒绝的草稿，返回当前草稿、HTTP 200，不再执行、不写事件和审计、不再调用 `DraftResolved`；重复拒绝保留第一次的原因，草稿组同样。别人已确认或已拒绝返回「这张草稿已由某某确认/拒绝」（只带姓名，不带手机号），已过期返回同样的「草稿已过期，请重新起草」，同一人确认后再拒绝（或反过来）也按已确认/已拒绝报错，确认时版本对不上沿用「草稿已被修改，请重新查看后确认」。
 
 `draft_dual_confirm` 为 off/on，默认 off，可当天生效；on 时 adjust_card、void_order、refund_card、reprice_order_item 须另一人确认。`audit.Record` 自动把 `Env.DraftID` 写入 audit_log，日志输出 draft_id，get_draft 返回 audit_log_ids。
 
