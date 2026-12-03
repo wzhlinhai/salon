@@ -640,8 +640,8 @@ func TestDraftResolvedReplayWritesOneEvent(t *testing.T) {
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	_, draftID, draft := draftedConversation(t, shop, drafter, drafterToken, now)
 	shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 200)
-	// 重复确认被草稿状态挡住；同一结果直接再送一次也只有一条。
-	shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 409) // rejection-detail: 草稿状态机的 409 已在 drafts 测试里断言文字，这里只借它造「重复确认」
+	// 同一人重放确认返回当前草稿，不再执行；同一结果直接再送一次也只有一条。
+	shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 200)
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		return storeai.DraftResolved(context.Background(), q, now.Add(time.Minute), shop.Res.StoreID, draftID, "confirmed", "")
 	})
