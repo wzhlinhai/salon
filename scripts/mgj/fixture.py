@@ -364,7 +364,74 @@ REPLAY_PERFORMANCE = [
 ]
 
 
-def build_fixture(path, force=False, orphan=False, independent=True, proposal=True):
+REAL_SCHEMA = """
+CREATE TABLE snapshot (capture_id INTEGER PRIMARY KEY, read_key TEXT, captured_at TEXT);
+CREATE TABLE business_customers (customer_id TEXT, name TEXT, shop_name TEXT);
+CREATE TABLE ep_api_shair_customer_source (
+    id INTEGER, status INTEGER, sourceName TEXT, is_latest_copy INTEGER
+);
+CREATE TABLE ep_employee_employee_info (
+    "编号" TEXT, "姓名" TEXT, "级别" TEXT, "入职日期" TEXT, "状态" TEXT, is_latest_copy INTEGER
+);
+CREATE TABLE archive_employees (
+    employee_id TEXT PRIMARY KEY, name TEXT, employee_number TEXT, duty TEXT, joined_at TEXT
+);
+CREATE TABLE archive_departed_employees (
+    employee_id TEXT PRIMARY KEY, name TEXT, deletion_level TEXT, deletion_number TEXT
+);
+CREATE TABLE ep_service_item_set_get_service_item_class_list (
+    id INTEGER, name TEXT, classid INTEGER, shopId INTEGER, classType INTEGER,
+    serviceItems TEXT, is_latest_copy INTEGER
+);
+"""
+
+REAL_STORE_NAMES = [("C001", "合成美发店"), ("C002", "合成美发店"), ("C003", "别的店")]
+REAL_SOURCES = [(1, 1, "抖音", 1), (2, 1, "朋友介绍", 1), (3, 0, "旧来源", 1), (4, 1, "抖音", 0)]
+# 来源名对不上任何启用来源的顾客也要算进 unmatched。
+REAL_MEMBER_SOURCES = {"C001": "抖音", "C002": "朋友介绍", "C004": "旧来源", "C005": "不存在的来源"}
+REAL_MEMBER_BIRTHDAYS = {"C001": "1990-01-02", "C002": "1991-03-04"}
+REAL_EMPLOYEE_INFO = [
+    ("8", "测试甲", "首席", "2020-01-01", "在职", 1),
+    ("21", "测试乙", "助理", "2022-02-02", "在职", 1),
+    ("9", "测试丙", "总监", "2021-03-03", "在职", 1),
+    ("8", "测试甲", "旧级别", "2020-01-01", "在职", 0),
+]
+# 老板丁的编号 1 与开发库里老板的 001 同号，不另建。
+REAL_ACTIVE = [
+    ("e8", "测试甲", "8", "设计师", "2020-01-01"),
+    ("e21", "测试乙", "21", "洗护师", "2022-02-02"),
+    ("e9", "测试丙", "9", "设计师", "2021-03-03"),
+    ("e1", "老板丁", "1", "设计师", "2019-01-01"),
+]
+REAL_DEPARTED = [("d1", "离职戊", "首席", "5"), ("d2", None, None, None)]
+REAL_CATEGORIES = [
+    (11, "烫发", 11, 1, 1, '[{"itemId": 1002, "name": "洗吹-造型"}]', 1),
+    (12, "洗护", 12, 1, 1, '[{"itemId": 1003, "name": "护理"}]', 1),
+    (13, "空类", 13, 1, 1, "[]", 1),
+    (14, "商品类", 14, 1, 2, '[{"itemId": 1004, "name": "剪发"}]', 1),
+    (15, "旧烫发", 11, 1, 1, "[]", 0),
+]
+
+
+def add_real_tables(conn):
+    """门店名、员工、岗位、级别、项目分类、顾客来源和抓取时间的合成数据。"""
+    conn.executescript(REAL_SCHEMA)
+    conn.executemany("INSERT INTO snapshot VALUES (?,?,?)", [(1, "k1", "2026-10-15 14:07:00"), (2, "k2", "2026-10-16 09:30:00")])
+    conn.executemany("INSERT INTO business_customers VALUES (?,?,?)", [(c, "合成姓名", shop) for c, shop in REAL_STORE_NAMES])
+    conn.executemany("INSERT INTO ep_api_shair_customer_source VALUES (?,?,?,?)", REAL_SOURCES)
+    conn.executemany("INSERT INTO ep_employee_employee_info VALUES (?,?,?,?,?,?)", REAL_EMPLOYEE_INFO)
+    conn.executemany("INSERT INTO archive_employees VALUES (?,?,?,?,?)", REAL_ACTIVE)
+    conn.executemany("INSERT INTO archive_departed_employees VALUES (?,?,?,?)", REAL_DEPARTED)
+    conn.executemany("INSERT INTO ep_service_item_set_get_service_item_class_list VALUES (?,?,?,?,?,?,?)", REAL_CATEGORIES)
+    conn.execute("ALTER TABLE archive_members ADD COLUMN source_name TEXT")
+    conn.execute("ALTER TABLE archive_members ADD COLUMN birthday TEXT")
+    for customer_id, name in REAL_MEMBER_SOURCES.items():
+        conn.execute("UPDATE archive_members SET source_name = ? WHERE customer_id = ?", (name, customer_id))
+    for customer_id, birthday in REAL_MEMBER_BIRTHDAYS.items():
+        conn.execute("UPDATE archive_members SET birthday = ? WHERE customer_id = ?", (birthday, customer_id))
+
+
+def build_fixture(path, force=False, orphan=False, independent=True, proposal=True, real=False):
     """写出合成 SQLite；已存在路径只有 force 时才覆盖。"""
     path = Path(path)
     if path.exists():
@@ -496,6 +563,8 @@ def build_fixture(path, force=False, orphan=False, independent=True, proposal=Tr
                 for bill_no, consumed_at, staff, total, cash, card in REPLAY_PERFORMANCE
             ],
         )
+        if real:
+            add_real_tables(conn)
         conn.commit()
     finally:
         conn.close()

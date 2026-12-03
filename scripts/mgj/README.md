@@ -191,3 +191,36 @@ go test ./internal/dataio/...
 - “员工姓名为空”的计数包含未回放单的逐行流水行。
 - `card_discount_mismatch` 是规则差异：美管加按行实收，本系统结账会对非手工改价的可打折行
   套用卡折扣；不是工具 bug。
+
+## real（dev.sh reset --real）
+
+`scripts/dev.sh reset --real`：先做和 `reset` 完全一样的事，再用 `python3 -m mgj real` 把本店真实基础资料导入开发库。普通 `reset` 不变；`--real` 不用于 e2e（e2e 要干净库）。
+
+参数：`--db 存档路径`（默认见下）、`--api`、`--account`、`--password`（老板账号）、`--out`（中间文件和报告目录）、`--accounts-out`（员工账号文件）、`--check-archive`（只检查存档在不在，dev.sh 在清库前先调它）。
+
+存档位置：先看环境变量 `MGJ_ARCHIVE`；没有就用 `<git common dir 的上一级>/../nice-salon/mgj-cli/data/readable.sqlite`（worktree 里也指向主仓库旁边）。不存在就以非零退出并打印路径，不退回假数据。存档以 `mode=ro` 只读打开。
+
+导入顺序与映射（只经后端业务操作写）：
+
+| 资料 | 存档来源 | 系统操作 |
+|---|---|---|
+| 门店名 | `business_customers.shop_name` 出现最多的非空值 | `rename_store` |
+| 项目、卡类型 | 原有 extract + seed | `create_item`、`create_card_type` |
+| 项目分类 | `ep_service_item_set_get_service_item_class_list`（只取项目类，旧副本不取） | `create_item_category`，再给还没分类的项目 `update_item` |
+| 顾客来源 | `ep_api_shair_customer_source`（停用的跳过） | `create_customer_source` |
+| 级别、岗位 | `ep_employee_employee_info` 级别、在职员工的职务 | `create_level`、`create_position` |
+| 在职员工 | `archive_employees` | `create_staff`，再 `set_staff_login`（账号 `emp<工号>`，随机密码） |
+| 离职员工 | `archive_departed_employees`（工号 `D<员工id>`） | `create_staff`（无角色）后 `deactivate_staff` |
+| 顾客、储值卡、次卡 | 原有 extract + load | 导入预览与 `commit_import`；再按存档来源名 `update_customer_profile` 填来源 |
+
+角色规则：助理或洗护岗位/级别 → 助理 + 前台，其余 → 发型师。老板沿用 bootstrap 的 `boss` 账号，已有登录账号的员工不动。账号和随机密码写 `.dev/real-accounts.json`（权限 0600，`.dev/` 已被 .gitignore 覆盖）。
+
+对不上、保持默认并只计数的：员工入职日期、顾客生日（系统没有这两个字段）、门店营业时间（存档没有来源）；对不上的项目分类/来源记为 unmatched。
+
+幂等：门店名相同不改；分类、来源、级别、岗位按名称认已有；员工按工号（含去前导零）认已有；账号按文件记录认已有，账号在而密码文件丢了只计数 `account_no_password`，不重置；顾客有手机号的由导入按手机号认已有，卡行预览全部为「已导入」就不再提交（没有手机号的顾客每次提交都会新建，所以必须跳过提交）；只有部分卡已导入时停下报错。
+
+输出只有存档抓取时间（取最近一次）和各类条数，不含顾客或员工姓名、手机号。测试见 `scripts/test_mgj_real.py`。
+
+注意：`.dev/real/` 里的 `import.xlsx` 含真实姓名和手机号，只在本机，被 .gitignore 忽略，用完可以删。
+
+重复导入顾客的判据在后端：库里已有提交过的 `import.xlsx` 批次（`list_import_batches`）就不再提交；`reset` 清库后批次消失，会重新导入。没有这个批次时才看预览里的卡行（只看无错误或「已导入」的卡行）。
