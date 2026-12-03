@@ -102,6 +102,8 @@ type Loop struct {
 	// MCP 是这次运行可用的外部工具；nil 表示没有（工具列表里也不放 tool_search）。tool_search 和 mcp__ 开头的调用由循环交给它执行，
 	// 不经调用方的 Execute；取过定义的工具从下一轮起加进 Tools 末尾。
 	MCP *MCPRun
+	// Stream 接收这次运行的增量事件：模型文字、开始调工具（只有中文名）、模型调用重试；nil 表示不流式（模型客户端照旧一次返回完整回复）。
+	Stream StreamFunc
 	Hooks
 }
 
@@ -204,6 +206,7 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 					notice = reason
 					result.Text = reason
 				} else {
+					l.streamTool(call)
 					result = l.execute(ctx, history, call, &compactRequested)
 				}
 			}
@@ -291,6 +294,7 @@ func (l *Loop) retryCompacted(ctx context.Context, c *Compactor, history, sent *
 		return Message{}, ErrContextTooLong
 	}
 	*history, *sent = compactedHistory, forced
+	l.streamReset()
 	message, err := l.callModel(ctx, forced)
 	if contextTooLong(ctx, err) {
 		return Message{}, ErrContextTooLong

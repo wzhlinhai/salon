@@ -3,7 +3,7 @@ import { api, apiLogin, hire, login, owner } from './helpers'
 
 test('各设置使用自己的选项标签', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/rotation')
   await page.locator('[data-setting=rotation_skip_when_serving_designated]').getByRole('button', { name: '修改', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '修改点牌跳牌' })).toContainText('系统默认：自动跳过')
 })
@@ -11,7 +11,7 @@ test('各设置使用自己的选项标签', async ({ page }) => {
 // #27：老板修改设置并指定生效日期，页面显示已安排的修改和修改记录。
 test('老板安排明天起的营业日结束时间，并在修改记录里看到', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/business')
   const card = page.locator('[data-setting=business_day_end]')
   await card.getByRole('button', { name: '修改' }).click()
 
@@ -22,6 +22,8 @@ test('老板安排明天起的营业日结束时间，并在修改记录里看�
   await page.getByRole('button', { name: '保存', exact: true }).click()
 
   await expect(page.getByText(`${tomorrow} 起改为 02:00`)).toBeVisible()
+  await page.getByTestId('settings-section-changes').click()
+  await expect(page).toHaveURL('/settings/changes')
   // 别的用例同时在改别的设置，修改记录的第一行不一定是这一条：找写着这次改动的那一行。
   const row = page.locator('table tbody tr').filter({ hasText: '营业日结束时间' }).filter({ hasText: tomorrow! })
   await expect(row.first()).toContainText('02:00')
@@ -30,15 +32,28 @@ test('老板安排明天起的营业日结束时间，并在修改记录里看�
 test('店长能看到设置和系统默认做法，但不能修改', async ({ page }) => {
   const manager = await hire('店长')
   await login(page, manager.account, manager.password)
-  await page.goto('/settings')
+  await page.goto('/settings/business')
   const card = page.locator('[data-setting=business_hours]')
   await expect(card).toContainText('营业时段')
   await expect(card.getByRole('button', { name: '修改' })).toHaveCount(0)
+  await expect(page.getByTestId('settings-section-changes')).toBeVisible()
+})
+
+test('看不了修改记录的人目录里没有这一组，直接打地址回到第一组', async ({ page }) => {
+  const stylist = await hire('发型师')
+  await login(page, stylist.account, stylist.password)
+  await page.goto('/settings')
+  await expect(page.getByTestId('settings-section-business')).toBeVisible()
+  await expect(page.getByTestId('settings-section-changes')).toHaveCount(0)
+  await page.goto('/settings/changes')
+  await expect(page).toHaveURL('/settings')
+  await expect(page.locator('[data-setting=store_name]')).toBeVisible()
+  await expect(page.getByTestId('settings-changes')).toHaveCount(0)
 })
 
 test('设置页迟到的旧 get_settings 不覆盖新结果', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/business')
   const card = page.locator('[data-setting=business_day_end]')
   await expect(card).toBeVisible()
   let releaseOld!: () => void
@@ -86,7 +101,7 @@ test('设置页顾客来源迟到的旧列表不覆盖第二次保存', async ({
   const token = await apiLogin(owner.account, owner.password)
   const seed = await api(token, 'create_customer_source', { name: `来源种子${Date.now()}` })
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/sources')
   const card = page.locator('[data-setting=customer_sources]')
   await expect(card.getByRole('textbox', { name: `顾客来源 ${seed.name}`, exact: true })).toHaveValue(seed.name)
   let releaseOld!: () => void
@@ -131,7 +146,7 @@ test('设置页顾客来源迟到的旧列表不覆盖第二次保存', async ({
 
 test('设置旧保存只刷新列表，不关闭另一个设置窗口', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/business')
   const card = page.locator('[data-setting=business_day_end]')
   await card.getByRole('button', { name: '修改', exact: true }).click()
   const tomorrow = await page.getByLabel('生效日期').getAttribute('min')
@@ -169,7 +184,7 @@ test('设置旧保存只刷新列表，不关闭另一个设置窗口', async ({
 
 test('修改会员价取价和充值积分', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/cashier')
   const choice = page.locator('[data-setting=member_price_rule]')
   await choice.getByRole('button', { name: '修改', exact: true }).click()
   await page.getByRole('combobox', { name: '做法', exact: true }).click()
@@ -198,35 +213,80 @@ test('修改会员价取价和充值积分', async ({ page }) => {
 
 test('退卡手续费编辑使用自己的标签', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/cashier')
   await page.locator('[data-setting=card_refund_fee_percent]').getByRole('button', { name: '修改', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '修改退卡手续费', exact: true }).getByLabel('退卡手续费', { exact: true })).toBeVisible()
 })
 
-test('业绩九项设置由目录显示', async ({ page }) => {
+// #425：多人分业绩照常一行；各支付方式业绩比例合成一行小表，表里每项一行、整张表一个「修改」。
+test('业绩比例合成一张小表', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
-  for (const [key, label] of [
-    ['performance_split', '多人分业绩'],
-    ['performance_ratio_cash', '现金业绩比例'],
-    ['performance_ratio_unionpay', '银联业绩比例'],
-    ['performance_ratio_wechat', '微信业绩比例'],
-    ['performance_ratio_alipay', '支付宝业绩比例'],
-    ['performance_ratio_debt', '挂账业绩比例'],
-    ['performance_ratio_card_principal', '卡余额本金业绩比例'],
-    ['performance_ratio_card_bonus', '卡余额赠送金业绩比例'],
-    ['performance_ratio_red_packet', '红包业绩比例']
+  await page.goto('/settings/performance')
+  const split = page.locator('[data-setting=performance_split]')
+  await expect(split).toContainText('多人分业绩')
+  await expect(split.getByRole('button', { name: '修改', exact: true })).toBeVisible()
+  const table = page.getByTestId('ratio-table')
+  for (const [key, name] of [
+    ['performance_ratio_cash', '现金'],
+    ['performance_ratio_unionpay', '银联'],
+    ['performance_ratio_wechat', '微信'],
+    ['performance_ratio_alipay', '支付宝'],
+    ['performance_ratio_debt', '挂账'],
+    ['performance_ratio_card_principal', '卡余额本金'],
+    ['performance_ratio_card_bonus', '卡余额赠送金'],
+    ['performance_ratio_red_packet', '红包']
   ]) {
-    const card = page.locator(`[data-setting="${key}"]`)
-    await expect(card).toContainText(label!)
-    await expect(card.getByRole('button', { name: '修改', exact: true })).toBeVisible()
+    const row = table.locator(`tr[data-setting="${key}"]`)
+    await expect(row.locator('td').first()).toHaveText(name!)
+    await expect(row.getByRole('button')).toHaveCount(0)
+  }
+  await expect(page.locator('[data-setting=performance_ratios]').getByRole('button', { name: '修改各支付方式业绩比例', exact: true })).toHaveCount(1)
+})
+
+test('业绩比例一次改几项：只交改了的，同一天起执行', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings/performance')
+  await page.getByRole('button', { name: '修改各支付方式业绩比例', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '修改各支付方式业绩比例', exact: true })
+  await expect(dialog.getByTestId('ratio-dirty')).toHaveText('还没有改动')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  const tomorrow = await dialog.getByLabel('生效日期').getAttribute('min')
+    .then(d => new Date(Date.parse(d! + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10))
+  // 清空一格不能当成 0 交上去：不让保存，直到填上。
+  await dialog.getByLabel('现金比例', { exact: true }).fill('')
+  await expect(dialog.getByTestId('ratio-dirty')).toHaveText('有比例没填')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await dialog.getByLabel('现金比例', { exact: true }).fill('90')
+  await dialog.getByLabel('银联比例', { exact: true }).fill('80')
+  await dialog.getByLabel('生效日期', { exact: true }).fill(tomorrow)
+  await expect(dialog.getByTestId('ratio-dirty')).toHaveText('改了 2 项')
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/ops/change_settings'))
+  try {
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    expect((await sent).postDataJSON()).toEqual({
+      effective_from: tomorrow,
+      changes: [{ key: 'performance_ratio_cash', value: 90 }, { key: 'performance_ratio_unionpay', value: 80 }]
+    })
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByText(`已保存 2 项，${tomorrow} 起执行`, { exact: true })).toBeVisible()
+    const table = page.getByTestId('ratio-table')
+    await expect(table.locator('tr[data-setting=performance_ratio_cash]')).toContainText(`已安排 ${tomorrow} 起改为 90%`)
+    await expect(table.locator('tr[data-setting=performance_ratio_unionpay]')).toContainText(`已安排 ${tomorrow} 起改为 80%`)
+    await expect(table.locator('tr[data-setting=performance_ratio_wechat]')).not.toContainText('已安排')
+  } finally {
+    // 明天起的比例会影响别的用例按明天算的业绩，改回系统默认。
+    await api(token, 'change_settings', {
+      effective_from: tomorrow,
+      changes: [{ key: 'performance_ratio_cash', value: null }, { key: 'performance_ratio_unionpay', value: null }]
+    })
   }
 })
 
 // #23：小票抬头是单行文字，用带 maxlength 的输入框编辑并读回。
 test('小票抬头用文字编辑并显示', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/receipt')
   const card = page.locator('[data-setting=receipt_header]')
   await expect(card).toContainText('小票抬头')
   await card.getByRole('button', { name: '修改', exact: true }).click()
@@ -244,7 +304,7 @@ test('小票抬头用文字编辑并显示', async ({ page }) => {
 
 test('多人分业绩可以选择每人各记全额', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/performance')
   const card = page.locator('[data-setting=performance_split]')
   await card.getByRole('button', { name: '修改', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '修改多人分业绩', exact: true })
@@ -284,7 +344,7 @@ test('老板改门店名，侧栏跟着变；店长看不到修改', async ({ pa
 
 test('保存设置时连点只改一次', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/business')
   await page.locator('[data-setting=business_day_end]').getByRole('button', { name: '修改' }).click()
   const tomorrow = await page.getByLabel('生效日期').getAttribute('min')
     .then(d => new Date(Date.parse(d! + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10))
@@ -312,7 +372,7 @@ test('保存设置时连点只改一次', async ({ page }) => {
 // #405：老板看到近 7 个营业日的 AI 用量和合计；没配单价时不出花费列；店长看不到。
 test('老板看 AI 用量：7 个营业日加合计，没配单价不显示花费', async ({ page }) => {
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/ai')
   const usage = page.locator('[data-setting=ai_usage]')
   await expect(usage.getByRole('heading', { name: 'AI 用量' })).toBeVisible()
   await expect(usage.locator('tbody tr')).toHaveCount(8)
@@ -326,7 +386,7 @@ test('AI 用量配了单价时显示花费和缓存命中率', async ({ page }) 
   const days = Array.from({ length: 7 }, (_, i) => ({ ...(i === 0 ? used : zero), day: `2026-01-0${7 - i}`, by_run_kind: [] }))
   await page.route('**/api/ops/ai_usage_summary', route => route.fulfill({ json: { days, total: used, by_run_kind: [] } }))
   await login(page, owner.account, owner.password)
-  await page.goto('/settings')
+  await page.goto('/settings/ai')
   const usage = page.locator('[data-setting=ai_usage]')
   await expect(usage.locator('thead')).toContainText('估算花费')
   const first = usage.locator('tbody tr').first()
@@ -339,7 +399,95 @@ test('AI 用量配了单价时显示花费和缓存命中率', async ({ page }) 
 test('店长看不到 AI 用量', async ({ page }) => {
   const manager = await hire('店长')
   await login(page, manager.account, manager.password)
-  await page.goto('/settings')
-  await expect(page.locator('[data-setting=business_hours]')).toBeVisible()
+  await page.goto('/settings/ai')
+  await expect(page.getByTestId('settings-changed')).toBeVisible()
   await expect(page.locator('[data-setting=ai_usage]')).toHaveCount(0)
+})
+
+// #425：左边分组目录，右边一次一组，地址带组。
+test('点目录换组，地址跟着变；地址里的组不存在回第一组', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings')
+  await expect(page.getByTestId('settings-section-store')).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('[data-setting=store_name]')).toBeVisible()
+  await page.getByTestId('settings-section-performance').click()
+  await expect(page).toHaveURL('/settings/performance')
+  await expect(page.getByTestId('settings-section-performance')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-section-store')).not.toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('[data-setting=performance_split]')).toBeVisible()
+  await expect(page.locator('[data-setting=business_day_end]')).toHaveCount(0)
+  await expect(page.locator('[data-setting=store_name]')).toHaveCount(0)
+  await page.goto('/settings/nope')
+  await expect(page).toHaveURL('/settings')
+  await expect(page.locator('[data-setting=store_name]')).toBeVisible()
+})
+
+test('搜索设置跨组找，清空回到原来那组', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings/receipt')
+  const search = page.getByRole('textbox', { name: '搜索设置', exact: true })
+  await search.fill('营业日结束')
+  const results = page.getByTestId('settings-results')
+  await expect(results.getByRole('heading')).toContainText('1 项')
+  const row = results.locator('[data-setting=business_day_end]')
+  await expect(row.getByTestId('setting-group-label')).toHaveText('营业')
+  await expect(page.getByTestId('settings-sections').locator('[aria-current=page]')).toHaveCount(0)
+  await search.fill('没有这种设置')
+  await expect(results).toContainText('没有找到和「没有这种设置」有关的设置')
+  await search.fill('')
+  await expect(results).toHaveCount(0)
+  await expect(page.locator('[data-setting=receipt_header]')).toBeVisible()
+  await expect(page.getByTestId('settings-section-receipt')).toHaveAttribute('aria-current', 'page')
+})
+
+test('每组写改过几项，目录上也标数', async ({ page }) => {
+  // 别的用例同时在改设置，真实数会变：把读回来的小票组改成两项不是默认、其余是默认再看。
+  await page.route('**/api/ops/get_settings', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    let marked = 0
+    for (const s of body.settings) {
+      if (s.group === 'receipt') s.is_default = marked++ >= 2
+      if (s.group === 'aftersale') s.is_default = true
+    }
+    await route.fulfill({ response, json: body })
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings/receipt')
+  await expect(page.getByTestId('settings-changed')).toHaveText('改过 2 项')
+  await expect(page.getByTestId('settings-section-count-receipt')).toHaveText('2')
+  await expect(page.getByTestId('settings-section-count-aftersale')).toHaveCount(0)
+  await page.getByTestId('settings-section-aftersale').click()
+  await expect(page.getByTestId('settings-changed')).toHaveText('都是系统默认')
+})
+
+test('窄屏上分组目录变成顶上一行标签', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, owner.account, owner.password)
+  await page.goto('/settings')
+  const store = await page.getByTestId('settings-section-store').boundingBox()
+  const business = await page.getByTestId('settings-section-business').boundingBox()
+  expect(business!.y).toBe(store!.y)
+  expect(business!.x).toBeGreaterThan(store!.x)
+  const nav = await page.getByTestId('settings-sections').boundingBox()
+  const first = await page.locator('[data-setting=store_name]').boundingBox()
+  expect(first!.y).toBeGreaterThan(nav!.y + nav!.height - 1)
+  await page.getByTestId('settings-section-ai').click()
+  await expect(page).toHaveURL('/settings/ai')
+  // 直接打开靠后的一组，当前标签自己滚进来。
+  await page.goto('/settings/changes')
+  await expect(page.getByTestId('settings-section-changes')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-section-changes')).toBeInViewport({ ratio: 1 })
+})
+
+test('Ctrl K 搜到设置项，跳到那一组并亮一下那一行', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: '搜索' })
+  await dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI').fill('小票抬头')
+  await dialog.getByRole('option').filter({ hasText: '小票抬头' }).first().click()
+  await expect(page).toHaveURL('/settings/receipt?item=receipt_header')
+  const row = page.locator('[data-setting=receipt_header]')
+  await expect(row).toHaveClass(/bg-hover/)
+  await expect(row).not.toHaveClass(/bg-hover/, { timeout: 5000 })
 })

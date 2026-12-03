@@ -2,6 +2,7 @@ package storeai
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -78,6 +79,11 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	}
 	if err == nil && ok && *verdict.Done {
 		return nil, nil
+	}
+	if errors.Is(err, ai.ErrDailyLimit) {
+		// 核对模型撞上今天的额度：和主循环撞上限同一条路，说明写额度用完，老板收到额度提醒。
+		rc.limit = &RunLimitError{Detail: err.Error(), Cause: err}
+		return nil, rc.limit
 	}
 	reason := verifyUnknown
 	if err == nil && ok {

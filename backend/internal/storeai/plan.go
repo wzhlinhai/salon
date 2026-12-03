@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// planUpdateName 是计划清单工具的名字；门店运行和员工运行有，汇总运行、员工对话和子运行没有。
+	// planUpdateName 是计划清单工具的名字；门店运行、员工运行和员工对话有，汇总运行和子运行没有。
 	planUpdateName = "plan_update"
 	// maxPlanItems 是计划清单最多几项；maxPlanStepRunes 是每一步最多几个字。
 	maxPlanItems     = 12
