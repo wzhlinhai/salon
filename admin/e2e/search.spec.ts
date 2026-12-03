@@ -14,7 +14,7 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await expect(dialog).toBeVisible()
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill('团购对账')
   await dialog.getByRole('option', { name: '团购对账', exact: true }).click()
   await expect(page).toHaveURL('/groupbuy-month')
@@ -52,7 +52,7 @@ test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await expect(dialog).toBeVisible()
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill('首页')
   await expect(dialog.getByText('页面', { exact: true })).toBeVisible()
   await page.clock.runFor(1000)
@@ -76,7 +76,7 @@ test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) =>
   await login(page, owner.account, owner.password)
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill(created.customer.name)
   const option = dialog.getByRole('option').filter({ hasText: phoneNumber })
   await expect(option).toBeVisible()
@@ -95,7 +95,7 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   // 粘贴来的号码带空格也按手机号找到这位，不提示新建。
   await input.fill(`${number.slice(0, 3)} ${number.slice(3, 7)} ${number.slice(7)}`)
   await expect(dialog.getByRole('option').filter({ hasText: number })).toBeVisible()
@@ -131,7 +131,7 @@ test('Ctrl K 搜到不止一位顾客时，按 Tab 换「直接做」对着的�
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill(suffix)
   const order = dialog.getByRole('option', { name: /^给换人.+开单/ })
   await expect(order).toContainText('Tab 换人')
@@ -152,7 +152,7 @@ test('Ctrl K 搜到不止一位顾客时，按 Tab 换「直接做」对着的�
 test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的名单照样能找', async ({ page }) => {
   await login(page, owner.account, owner.password)
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await page.keyboard.press('Control+k')
   await input.fill('王老板')
   await expect(dialog.getByRole('option', { name: /王老板/ }).first()).toBeVisible()
