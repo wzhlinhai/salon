@@ -3,13 +3,14 @@ package rotation_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-// 服务中点客（#479）和结账时单上没有这名员工（#476）的测试。认领比较 orders.opened_at 与轮牌行 serving_since，两者都是数据库时钟。
+// 服务中点客（#479）和结账时单上没有这名员工（#476）的测试。认领比较 orders.opened_at 与轮牌行 serving_since，两者都取注入的 Now；开单辅助函数先把假时钟拨快 1 秒。
 
 func (s *fixture) joinThree() {
 	s.t.Helper()
@@ -21,6 +22,7 @@ func (s *fixture) joinThree() {
 // parallelAssign 让正在服务的员工再接一位点客，orderID 为 nil 时不关联单。
 func (s *fixture) parallelAssign(staffID uuid.UUID, orderID *uuid.UUID) map[string]any {
 	s.t.Helper()
+	s.SetNow(s.Now().Add(time.Second)) // 假时钟冻结，往后拨才能区分先后
 	in := map[string]any{"queue_id": s.queue, "staff_id": staffID, "designated": true}
 	if orderID != nil {
 		in["order_id"] = *orderID
@@ -264,5 +266,19 @@ func TestReleaseClearsParallel(t *testing.T) {
 	}
 	// 再次接客重新开始一段服务。
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a}, 200)
+	s.assertTurn(a, "serving", 1, 0)
+}
+
+func TestParallelRejectsOrderAlreadyServing(t *testing.T) {
+	s := openRotation(t)
+	s.joinThree()
+	a := s.members[0]
+	order := s.openFor(a, false, s.item)
+	s.assign(a, false, order)
+	before := s.snapshot()
+	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": order}), 409, "这张单已经在他手上")
+	if s.snapshot() != before {
+		t.Fatal("rejected assignment changed data")
+	}
 	s.assertTurn(a, "serving", 1, 0)
 }

@@ -193,6 +193,9 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if turns[index].turn.Status != StatusWaiting && !parallel {
 			return nil, ops.Rule("员工当前不能接客")
 		}
+		if parallel && in.OrderID != nil && turns[index].turn.ServingOrderID != nil && *turns[index].turn.ServingOrderID == *in.OrderID {
+			return nil, ops.Rule("这张单已经在他手上，不用再点客")
+		}
 		chosen = &turns[index]
 	} else {
 		activeMembers, err := queueActiveMembers(ctx, env, queue.ID)
@@ -260,7 +263,7 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 			return nil, err
 		}
 	} else {
-		startServing(chosen, in.OrderID, in.StaffID != nil && in.Designated)
+		startServing(chosen, env.Now, in.OrderID, in.StaffID != nil && in.Designated)
 		if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &chosen.turn.ServingDesignated); err != nil {
 			return nil, err
 		}

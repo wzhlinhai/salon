@@ -351,7 +351,7 @@ func persistTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.
 			StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day), StaffID: t.turn.StaffID,
 			Position: t.turn.Position, Status: t.turn.Status, HalfPending: t.turn.HalfPending,
 			RestUntil: t.turn.RestUntil, ServingOrderID: t.turn.ServingOrderID, ServingDesignated: t.turn.ServingDesignated,
-			ServingExtra: t.turn.ServingExtra,
+			ServingSince: t.turn.ServingSince, ServingExtra: t.turn.ServingExtra,
 		}); err != nil {
 			return err
 		}
@@ -434,11 +434,12 @@ func clearServing(t *turnState) {
 	t.dirty = true
 }
 
-// startServing 把等待的员工标成服务中：记第一次接客是否点客，穿插点客数清零。这段服务的开始时刻 serving_since 由 UpdateRotationTurn 在写入时用数据库时钟记下。
-func startServing(t *turnState, orderID *uuid.UUID, designated bool) {
+// startServing 把等待的员工标成服务中：记第一次接客是否点客，穿插点客数清零。这段服务的开始时刻 serving_since 记注入的 Now。
+func startServing(t *turnState, now time.Time, orderID *uuid.UUID, designated bool) {
 	t.turn.Status = StatusServing
 	t.turn.ServingOrderID = orderID
 	t.turn.ServingDesignated = designated
+	t.turn.ServingSince = timeValue(&now)
 	t.turn.ServingExtra = 0
 	t.dirty = true
 }

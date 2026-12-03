@@ -1263,10 +1263,9 @@ UPDATE rotation_turns
 SET position = $1, status = $2, half_pending = $3,
  rest_until = $4, serving_order_id = $5, serving_designated = $6,
  serving_extra = $7,
- -- 这段服务的开始时刻用数据库时钟，才能和 orders.opened_at 比较；离开服务清空，其余情况保持。
- serving_since = CASE WHEN $2::text = 'serving' THEN COALESCE(serving_since, clock_timestamp()) END,
+ serving_since = $8,
  updated_at = clock_timestamp()
-WHERE store_id = $8 AND queue_id = $9 AND business_date = $10 AND staff_id = $11
+WHERE store_id = $9 AND queue_id = $10 AND business_date = $11 AND staff_id = $12
 `
 
 type UpdateRotationTurnParams struct {
@@ -1277,6 +1276,7 @@ type UpdateRotationTurnParams struct {
 	ServingOrderID    *uuid.UUID
 	ServingDesignated bool
 	ServingExtra      int32
+	ServingSince      pgtype.Timestamptz
 	StoreID           uuid.UUID
 	QueueID           uuid.UUID
 	BusinessDate      pgtype.Date
@@ -1292,6 +1292,7 @@ func (q *Queries) UpdateRotationTurn(ctx context.Context, arg UpdateRotationTurn
 		arg.ServingOrderID,
 		arg.ServingDesignated,
 		arg.ServingExtra,
+		arg.ServingSince,
 		arg.StoreID,
 		arg.QueueID,
 		arg.BusinessDate,

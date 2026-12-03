@@ -116,8 +116,7 @@ UPDATE rotation_turns
 SET position = @position, status = @status, half_pending = @half_pending,
  rest_until = @rest_until, serving_order_id = @serving_order_id, serving_designated = @serving_designated,
  serving_extra = @serving_extra,
- -- 这段服务的开始时刻用数据库时钟，才能和 orders.opened_at 比较；离开服务清空，其余情况保持。
- serving_since = CASE WHEN @status::text = 'serving' THEN COALESCE(serving_since, clock_timestamp()) END,
+ serving_since = @serving_since,
  updated_at = clock_timestamp()
 WHERE store_id = @store_id AND queue_id = @queue_id AND business_date = @business_date AND staff_id = @staff_id;
 
