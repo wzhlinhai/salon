@@ -1,8 +1,9 @@
 // fakemcp 是验收 MCP 接入用的假 MCP 服务：只读、固定内容，只用于开发和测试，不要在生产部署。
 //
-//	fakemcp -listen :8080                  起 HTTP MCP 服务（地址 /mcp，健康检查 /healthz）
-//	fakemcp -forward :8080 -to 目标地址     只做 TCP 转发：容器网络里把发布到本机的端口转给假服务
+//	fakemcp -listen :8080                  起 HTTP MCP 服务（地址 /mcp，健康检查 /healthz）；写 unix:/路径 则监听 unix socket（沙箱里的假服务没有网络，只用共享卷里的 socket）
+//	fakemcp -forward :8080 -to 目标地址     只做转发：把发布到本机的端口转给假服务；目标写 unix:/路径 则转到 unix socket
 //	fakemcp -probe 地址                     探测能否连上这个 TCP 地址：能连退出码 0，连不上 1（容器里没有 shell，用它做网络隔离的探测）
+//	fakemcp -interfaces                    打印除 lo 外的网络接口名，一行一个（没有网络的容器应当什么都不打印）
 //	fakemcp -print-config 服务地址          打印这个假服务对应的 AI_MCP_SERVERS 配置（含工具指纹）
 //
 // 环境变量 FAKEMCP_DESCRIPTION 非空时替换 hair_trends 的说明：模拟服务改了工具说明，供工具名单的指纹测试用。
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -68,6 +70,7 @@ func main() {
 	forward := flag.String("forward", "", "TCP 转发的监听地址（和 -to 一起用）")
 	to := flag.String("to", "", "TCP 转发的目标地址")
 	probe := flag.String("probe", "", "探测能否连上这个 TCP 地址")
+	interfaces := flag.Bool("interfaces", false, "打印除 lo 外的网络接口名")
 	printConfig := flag.String("print-config", "", "打印 AI_MCP_SERVERS 配置，参数是服务地址")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -84,6 +87,8 @@ func main() {
 			os.Exit(1)
 		}
 		_ = conn.Close()
+	case *interfaces:
+		err = printInterfaces()
 	case *printConfig != "":
 		err = printServerConfig(ctx, *printConfig)
 	default:
@@ -95,11 +100,43 @@ func main() {
 	}
 }
 
+// splitAddr 把 unix:/路径 拆成 ("unix", 路径)，其余当 TCP 地址。
+func splitAddr(addr string) (network, address string) {
+	if path, ok := strings.CutPrefix(addr, "unix:"); ok {
+		return "unix", path
+	}
+	return "tcp", addr
+}
+
+// listen 监听 TCP 地址或 unix socket；socket 文件是上次留下的就先删掉。
+func listen(addr string) (net.Listener, error) {
+	network, address := splitAddr(addr)
+	if network == "unix" {
+		if err := os.Remove(address); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return net.Listen(network, address)
+}
+
+func printInterfaces() error {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return err
+	}
+	for _, i := range ifaces {
+		if i.Flags&net.FlagLoopback == 0 {
+			fmt.Println(i.Name)
+		}
+	}
+	return nil
+}
+
 func serve(ctx context.Context, addr string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return newServer() }, nil))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
-	ln, err := net.Listen("tcp", addr)
+	ln, err := listen(addr)
 	if err != nil {
 		return err
 	}
@@ -121,6 +158,7 @@ func forwardTCP(ctx context.Context, listen, target string) error {
 	if err != nil {
 		return err
 	}
+	targetNetwork, targetAddress := splitAddr(target)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -136,17 +174,24 @@ func forwardTCP(ctx context.Context, listen, target string) error {
 		}
 		go func() {
 			defer func() { _ = in.Close() }()
-			out, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", target)
+			out, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, targetNetwork, targetAddress)
 			if err != nil {
 				return
 			}
 			defer func() { _ = out.Close() }()
 			var wg sync.WaitGroup
-			wg.Go(func() { _, _ = io.Copy(out, in); _ = out.(*net.TCPConn).CloseWrite() })
+			wg.Go(func() { _, _ = io.Copy(out, in); closeWrite(out) })
 			_, _ = io.Copy(in, out)
-			_ = in.(*net.TCPConn).CloseWrite()
+			closeWrite(in)
 			wg.Wait()
 		}()
+	}
+}
+
+// closeWrite 半关闭写端（TCP 和 unix socket 都支持）。
+func closeWrite(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
 	}
 }
 

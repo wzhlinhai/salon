@@ -8,10 +8,11 @@
 #   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
 #
 # 假 MCP 服务（验收 AI 接 MCP 用，只读、固定内容）：MCP_FAKE=on scripts/dev.sh up 时，up 先 mcp-up，再给后端设 AI_MCP_SERVERS 指向它；
-# 默认不开，免得开发库里的真模型看到假工具。down 只在本 worktree 起过时才 mcp-down（mcp-up 写 .dev/mcp-<端口>/.up 作标记）；mcp-down 子命令照旧无条件清。mcp-up 和 mcp-down 只动 salon-mcp- 开头的容器、网络和镜像。
-# 隔离：假服务只挂在 --internal 网络 salon-mcp-net-$MCP_PORT 上（没有出网，连不到 DB 容器和宿主端口）；转发容器同时挂在这个网络和普通网络
-# salon-mcp-edge-$MCP_PORT 上，只把 127.0.0.1:$MCP_PORT 转给假服务。两个容器都只读根文件系统、非 root、丢掉全部能力、限 CPU 和内存、不带任何环境变量。
-# 假服务不出网。以后要出网的 MCP 服务：在 internal 网络里加一个只放行白名单地址的出网代理容器，让该服务只经它出去（现在没有，也不预留开关）。
+# 默认不开，免得开发库里的真模型看到假工具。down 只在本 worktree 起过时才 mcp-down（mcp-up 写 .dev/mcp-<端口>/.up 作标记）；mcp-down 子命令照旧无条件清。mcp-up 和 mcp-down 只动 salon-mcp- 开头的容器、网络、卷和镜像。
+# 隔离：假服务是 --network none（没有任何网络接口，连不到 DB 容器、宿主机和外网；--internal 网络在 Linux 上仍能经网桥地址连到宿主机上监听 0.0.0.0 的端口，所以不用），
+# 只在命名卷 salon-mcp-sock-$MCP_PORT 里的 unix socket 上监听；转发容器在普通网络 salon-mcp-edge-$MCP_PORT 上，挂同一个卷，把 127.0.0.1:$MCP_PORT 转成对这个 socket 的连接。
+# 卷只给这两个容器。两个容器都只读根文件系统、非 root、丢掉全部能力、限 CPU 和内存、不带任何环境变量。
+# 假服务不出网。以后要出网的 MCP 服务：给它一个只放行白名单地址的出网代理容器，让该服务只经它出去（现在没有，也不预留开关）。
 #
 # 环境变量：DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
@@ -28,7 +29,7 @@ DB_CONTAINER="salon-dev-db-$DB_PORT"
 BACKEND_ADDR="${DEV_BACKEND_ADDR:-127.0.0.1:8080}"
 ADMIN_PORT="${DEV_ADMIN_PORT:-3000}"
 MCP_PORT="${DEV_MCP_PORT:-55780}"
-MCP_NET="salon-mcp-net-$MCP_PORT"
+MCP_SOCK="salon-mcp-sock-$MCP_PORT"
 MCP_EDGE="salon-mcp-edge-$MCP_PORT"
 MCP_APP="salon-mcp-app-$MCP_PORT"
 MCP_FWD="salon-mcp-fwd-$MCP_PORT"
@@ -191,28 +192,28 @@ stop_proc() {
 # 假 MCP 服务的两个容器共用的隔离参数：只读根文件系统、非 root、丢掉全部能力、不能提权、限 CPU、内存和进程数；不传任何环境变量。
 MCP_SANDBOX=(--read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --cpus 0.5 --memory 64m --pids-limit 64)
 
-# 起假 MCP 服务：先编译静态二进制再做镜像（不拉外部镜像），再起 internal 网络里的假服务和只发布 127.0.0.1 端口的转发容器。
+# 起假 MCP 服务：先编译静态二进制再做镜像（不拉外部镜像），再起无网络的假服务和只发布 127.0.0.1 端口的转发容器。
 mcp_up() {
   mcp_down
   mkdir -p "$MCP_DIR"
   touch "$MCP_DIR/.up" # 标记这个 worktree 起过假 MCP；down 只在有标记时才清，免得动到别的 worktree 的同名容器
   (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux go build -o "$MCP_DIR/fakemcp" ./cmd/fakemcp)
   cp "$ROOT/backend/cmd/fakemcp/Dockerfile" "$MCP_DIR/Dockerfile"
+  mkdir -p "$MCP_DIR/sock"
   docker build -q -t "$MCP_IMAGE" "$MCP_DIR" >/dev/null
-  docker network create --internal "$MCP_NET" >/dev/null
   docker network create "$MCP_EDGE" >/dev/null
-  docker run -d --name "$MCP_APP" --network "$MCP_NET" --network-alias fakemcp "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -listen :8080 >/dev/null
-  docker create --name "$MCP_FWD" --network "$MCP_EDGE" -p "127.0.0.1:$MCP_PORT:8080" "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -forward :8080 -to fakemcp:8080 >/dev/null
-  docker network connect "$MCP_NET" "$MCP_FWD"
-  docker start "$MCP_FWD" >/dev/null
+  docker volume create "$MCP_SOCK" >/dev/null
+  docker run -d --name "$MCP_APP" --network none -v "$MCP_SOCK:/sock" "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -listen unix:/sock/mcp.sock >/dev/null
+  docker run -d --name "$MCP_FWD" --network "$MCP_EDGE" -p "127.0.0.1:$MCP_PORT:8080" -v "$MCP_SOCK:/sock" "${MCP_SANDBOX[@]}" "$MCP_IMAGE" -forward :8080 -to unix:/sock/mcp.sock >/dev/null
   wait_for "fake mcp" curl --max-time 2 -sf "http://127.0.0.1:$MCP_PORT/healthz"
   log "mcp:     http://127.0.0.1:$MCP_PORT/mcp  (fake, read-only)"
 }
 
-# 停掉并删除假 MCP 服务的容器、网络和镜像；没起就什么都不做。
+# 停掉并删除假 MCP 服务的容器、网络、卷和镜像；没起就什么都不做。
 mcp_down() {
   docker rm -f "$MCP_FWD" "$MCP_APP" >/dev/null 2>&1 || true
-  docker network rm "$MCP_EDGE" "$MCP_NET" >/dev/null 2>&1 || true
+  docker network rm "$MCP_EDGE" >/dev/null 2>&1 || true
+  docker volume rm "$MCP_SOCK" >/dev/null 2>&1 || true
   docker rmi "$MCP_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$MCP_DIR"
 }
