@@ -67,6 +67,8 @@ func NewOpenAIModel(cfg OpenAIConfig) *OpenAI {
 func (o *OpenAI) ModelName() string { return o.model }
 
 // Chat 发送一次 Chat Completions 请求并解析文本与工具调用。
+// ctx 带了文字增量回调（WithDelta）时走流式请求，边生成边把文字交给回调，最终拼出的回复和用量与非流式一致；
+// 没带时请求体和以前完全一样（不开 stream）。
 func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool) (Message, error) {
 	params := openai.ChatCompletionNewParams{
 		Messages: toOpenAIMessages(messages),
@@ -86,6 +88,9 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 			})
 		}
 	}
+	if onDelta := DeltaFrom(ctx); onDelta != nil {
+		return o.chatStream(ctx, params, onDelta)
+	}
 	completion, err := o.client.Chat.Completions.New(ctx, params)
 	if err != nil {
 		return Message{}, modelError(err)
@@ -104,17 +109,106 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 			return Message{}, &ModelError{Err: ErrMalformedResponse}
 		}
 		function := call.AsFunction().Function
-		arguments := function.Arguments
-		if arguments == "" {
-			arguments = "{}"
+		toolCall, err := finishToolCall(call.ID, function.Name, function.Arguments, truncated)
+		if err != nil {
+			return Message{}, err
 		}
-		// 被长度截断的调用参数多半是半截 JSON：不当作格式错误，由工具循环整批丢弃。
-		if !truncated && !json.Valid([]byte(arguments)) {
-			return Message{}, &ModelError{Err: ErrMalformedResponse}
-		}
-		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: call.ID, Name: function.Name, Arguments: arguments})
+		out.ToolCalls = append(out.ToolCalls, toolCall)
 	}
 	return out, nil
+}
+
+// finishToolCall 补全一次调用的空参数；被长度截断的调用参数多半是半截 JSON：不当作格式错误，由工具循环整批丢弃。
+func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error) {
+	if arguments == "" {
+		arguments = "{}"
+	}
+	if !truncated && !json.Valid([]byte(arguments)) {
+		return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+	}
+	return ToolCall{ID: id, Name: name, Arguments: arguments}, nil
+}
+
+// maxStreamToolCalls 是一次流式回复里工具调用分片 index 的上限（不含）；一轮不会有这么多调用。
+const maxStreamToolCalls = 64
+
+// chatStream 发流式请求（stream: true，用量照 stream_options.include_usage 取）：文字增量逐段交给 onDelta，
+// 工具调用的分片按 index 累加，流结束后拼成和非流式一致的回复。流中途出错按模型错误返回，已交出的文字由调用方作废。
+func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNewParams, onDelta func(string)) (Message, error) {
+	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}
+	stream := o.client.Chat.Completions.NewStreaming(ctx, params)
+	defer func() { _ = stream.Close() }()
+	var (
+		content   strings.Builder
+		finish    string
+		usage     string
+		sawChoice bool
+		calls     []streamedCall
+	)
+	for stream.Next() {
+		chunk := stream.Current()
+		if chunk.JSON.Usage.Valid() {
+			usage = chunk.Usage.RawJSON()
+		}
+		for _, choice := range chunk.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			sawChoice = true
+			if choice.FinishReason != "" {
+				finish = choice.FinishReason
+			}
+			if choice.Delta.Content != "" {
+				content.WriteString(choice.Delta.Content)
+				onDelta(choice.Delta.Content)
+			}
+			for _, piece := range choice.Delta.ToolCalls {
+				// 分片按 index 累加；函数名只在该调用的首片出现（后续分片只有参数），这里照 OpenAI 兼容流的惯例逐片相加。
+				// index 不会很大，超过上限当作格式错误，免得恶意或出错的流把内存撑大。
+				if piece.Index < 0 || piece.Index >= maxStreamToolCalls {
+					return Message{}, &ModelError{Err: ErrMalformedResponse}
+				}
+				for int(piece.Index) >= len(calls) {
+					calls = append(calls, streamedCall{})
+				}
+				call := &calls[piece.Index]
+				if piece.ID != "" {
+					call.id = piece.ID
+				}
+				if piece.Type != "" && piece.Type != "function" {
+					return Message{}, &ModelError{Err: ErrMalformedResponse}
+				}
+				call.name += piece.Function.Name
+				call.arguments += piece.Function.Arguments
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return Message{}, modelError(err)
+	}
+	if !sawChoice {
+		return Message{}, &ModelError{Err: ErrMalformedResponse}
+	}
+	truncated := finish == "length"
+	out := Message{Role: RoleAssistant, Content: content.String(), Truncated: truncated}
+	if usage != "" {
+		out.Usage = parseUsage(usage)
+	}
+	for _, call := range calls {
+		toolCall, err := finishToolCall(call.id, call.name, call.arguments, truncated)
+		if err != nil {
+			return Message{}, err
+		}
+		out.ToolCalls = append(out.ToolCalls, toolCall)
+	}
+	return out, nil
+}
+
+// streamedCall 是流式响应里一次工具调用已收到的分片。
+type streamedCall struct {
+	id        string
+	name      string
+	arguments string
 }
 
 func toOpenAIMessages(messages []Message) []openai.ChatCompletionMessageParamUnion {

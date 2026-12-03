@@ -344,8 +344,10 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		group.events = append(group.events[:len(group.events):len(group.events)], queued...)
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
-			if err := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result); err != nil {
-				return false, err
+			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result)
+			announceConversationDone(group)
+			if failErr != nil {
+				return false, failErr
 			}
 			logger.Warn("store ai: run failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", runErr)
 			handled = true
@@ -353,14 +355,21 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		}
 		if err := saveGroup(ctx, pool, tenantID, storeID, inbox.ID, token, session, group.events, result, clock()); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
+				announceConversationDone(group)
 				return false, err
 			}
-			if failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), noRetryForConversation(group.subject, err), RunResult{}); failErr != nil {
+			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), noRetryForConversation(group.subject, err), RunResult{})
+			announceConversationDone(group)
+			if failErr != nil {
 				return false, failErr
 			}
 			logger.Warn("store ai: save failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
-		} else if result.AfterSave != nil {
-			result.AfterSave(ctx)
+		} else {
+			// 回答已在上面的事务里存库并提交，这时才通知订阅者重新取会话。
+			announceConversationDone(group)
+			if result.AfterSave != nil {
+				result.AfterSave(ctx)
+			}
 		}
 		handled = true
 	}

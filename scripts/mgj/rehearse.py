@@ -62,9 +62,17 @@ SYSTEM_LABELS = {
 SALE_METHODS = {name: code for name, code in replay.DIRECT_METHODS.items()}
 
 
+CLOCK_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$")
+MAX_UNPARSED_RATIO = 0.05  # 时刻读不出来的单据/事件超过这个比例就报错，不带着缺口彩排
+
+
 def parse_clock(text):
-    """存档时间 'YYYY-MM-DD HH:MM:SS' 按门店时区（UTC+8）读成带时区的时刻。"""
-    return datetime.strptime(text.strip()[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ)
+    """存档时间按门店时区（UTC+8）读成带时区的时刻；'YYYY-MM-DD HH:MM'（存档大多数）和带 ':SS' 的都认，无秒按 :00。"""
+    match = CLOCK_PATTERN.match(text.strip())
+    if match is None:
+        raise ValueError("读不懂存档时刻：" + text)
+    day, hour, minute, second = match.groups()
+    return datetime.strptime("%s %s:%s:%s" % (day, hour, minute, second or "00"), "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ)
 
 
 class SimClock:
@@ -189,7 +197,7 @@ def bill_staff(bill):
     return names, items
 
 
-def build_events(bills, value_events, service_minutes=SERVICE_MINUTES):
+def build_events(bills, value_events, service_minutes=SERVICE_MINUTES, skipped=None):
     """把当天单据和开卡充值事件排成按时刻的事件序列；只读存档，不需要后端。
 
     每张单拆成开单（单据时刻前 service_minutes 分钟）和结账（单据时刻）；员工在第一次开单前、
@@ -197,8 +205,13 @@ def build_events(bills, value_events, service_minutes=SERVICE_MINUTES):
     """
     events = []
     span = {}
+    skipped = [] if skipped is None else skipped
     for bill in bills:
-        checkout_at = parse_clock(bill["occurred_at"])
+        try:
+            checkout_at = parse_clock(bill["occurred_at"])
+        except ValueError:
+            skipped.append(bill["bill_no"])
+            continue
         open_at = checkout_at - timedelta(minutes=service_minutes)
         events.append({"at": open_at, "kind": "open_bill", "ref": bill["bill_no"], "bill": bill})
         events.append({"at": checkout_at, "kind": "checkout", "ref": bill["bill_no"], "bill": bill})
@@ -215,7 +228,18 @@ def build_events(bills, value_events, service_minutes=SERVICE_MINUTES):
         events.append({"at": last + margin, "kind": "punch_out", "ref": name, "staff": name})
     for event in value_events:
         kind = VALUE_EVENT_TYPES[event["event_type"]]
+        try:
+            parse_clock(event["occurred_at"])
+        except ValueError:
+            skipped.append(event["ref"])
+            continue
         events.append({"at": parse_clock(event["occurred_at"]), "kind": kind, "ref": event["ref"], "value": event})
+    total = len(bills) + len(value_events)
+    if total and len(skipped) / total > MAX_UNPARSED_RATIO:
+        raise RuntimeError(
+            "有 %d / %d 张单据或开卡充值的时刻读不出来（超过 %d%%），先查存档的 occurred_at 格式：%s"
+            % (len(skipped), total, MAX_UNPARSED_RATIO * 100, "、".join(skipped[:5]))
+        )
     events.sort(key=lambda e: (e["at"], PRIORITY[e["kind"]], e["ref"]))
     for index, event in enumerate(events, start=1):
         event["seq"] = index
@@ -250,12 +274,16 @@ def archive_totals(bills, value_events):
     return totals, platforms
 
 
+MIN_NAME_CHARS = 2  # 单字顾客名替换会误伤正文，不参与替换
+LATE_MINUTES = 1  # 事件实际发出比原时刻晚超过这么多业务分钟，报告里标出
+
+
 class Masker:
     """员工打码成「员工01…」，并把任何文本里的员工名、顾客名和手机号抹掉。"""
 
     def __init__(self, customer_names=()):
         self.staff = {}
-        self.customers = sorted({n for n in customer_names if n}, key=len, reverse=True)
+        self.customers = sorted({n for n in customer_names if n and len(n) >= MIN_NAME_CHARS}, key=len, reverse=True)
 
     def staff_label(self, name):
         if name not in self.staff:
@@ -285,6 +313,7 @@ class Rehearsal:
         self.cards = {}
         self.failures = []
         self.log = []
+        self.skipped_opens = 0
 
     def fail(self, event, error):
         if isinstance(error, ApiError):
@@ -399,6 +428,10 @@ class Rehearsal:
             type_id = self.card_types.get(value["card_type"])
             if type_id is None:
                 raise replay.ReplayError("unknown_card_type", value["card_type"] or "卡种为空")
+            if any(card.get("card_type_name") == value["card_type"] for card in self.customer_cards(customer_id)):
+                # 存档导入时这张卡已经在了：不重复开，后面的刷卡和充值落在导入的卡上
+                self.skipped_opens += 1
+                return
             self.client.op("open_card", {"customer_id": customer_id, "card_type_id": type_id, **top_up})
             self.cards.pop(customer_id, None)
         else:
@@ -559,7 +592,10 @@ def hourly(bills, records, ai):
         return table.setdefault(hour, {"hour": hour, "bills": 0, "replayed": 0, "reminders": {}})
 
     for bill in bills:
-        hour = bill["occurred_at"][11:13] + ":00"
+        try:
+            hour = parse_clock(bill["occurred_at"]).strftime("%H:00")
+        except ValueError:
+            hour = "未知"
         row(hour)["bills"] += 1
         if records.get(bill["bill_no"], {}).get("status") == "replayed":
             row(hour)["replayed"] += 1
@@ -623,6 +659,23 @@ def compare(archive, system):
             }
         )
     return rows
+
+
+def late_events(log, late_minutes):
+    """实际发出时刻比原时刻晚超过 late_minutes 个业务分钟的事件。"""
+    late = []
+    for entry in log:
+        lag = (datetime.fromisoformat(entry["emitted_at"]) - datetime.fromisoformat(entry["at"])).total_seconds() / 60
+        if lag > late_minutes:
+            late.append({"seq": entry["seq"], "kind": entry["kind"], "at": entry["at"], "lag_minutes": round(lag, 1)})
+    return late
+
+
+def late_notes(late, show=5):
+    if not late:
+        return []
+    head = "；".join("#%d %s 晚 %s 分钟" % (e["seq"], e["kind"], e["lag_minutes"]) for e in late[:show])
+    return ["有 %d 个事件比原时刻晚发超过 %d 个业务分钟（后端或网络慢）：%s。" % (len(late), LATE_MINUTES, head)]
 
 
 def render(result):
@@ -698,7 +751,8 @@ def run(
         customer_names = load_customer_names(conn, day)
     finally:
         conn.close()
-    events = build_events(bills, value_events, service_minutes)
+    unparsed = []
+    events = build_events(bills, value_events, service_minutes, unparsed)
     if not events:
         raise RuntimeError(day + " 没有事件可彩排")
     if clock is None:
@@ -719,7 +773,7 @@ def run(
     for name in names:
         masker.staff_label(name)
     prepared = setup(client, scheme, names)
-    for name in sorted(prepared["staff_by_name"]):
+    for name in sorted(row["name"] for row in client.op("list_staff").get("staff") or []):
         masker.staff_label(name)
     context = {
         "customer_map": _customer_map(client),
@@ -745,6 +799,7 @@ def run(
     sleep(settle_seconds)
     ai = collect_ai(api, client, _load_accounts(accounts_path), masker, day, client_factory)
 
+    late = late_events(rehearsal.log, LATE_MINUTES)
     archive, platforms = archive_totals(bills, value_events)
     rows = compare(archive, figures_by_method(figures))
     records = {number: state["record"] for number, state in rehearsal.bills.items()}
@@ -765,8 +820,18 @@ def run(
         "comparison": rows,
         "archive_groupbuy_platforms": {k: money.money(v) for k, v in platforms.items()},
         "totals_match": day_close is not None and all(Decimal(r["difference"]) == 0 for r in rows),
+        "late_events": late,
+        "unparsed_time": unparsed,
         "notes": ai["notes"]
+        + late_notes(late)
+        + (
+            ["有 %d 张单据或开卡充值的时刻读不出来，已跳过，系统合计会因此和美管加有差额：%s。" % (len(unparsed), "、".join(unparsed[:5]))]
+            if unparsed
+            else []
+        )
         + [
+            "开卡前已有同卡种的卡（存档导入）就跳过开卡，共跳过 %d 次；开卡前的刷卡用的是导入时的最终余额，不是当天开卡时的余额。"
+            % rehearsal.skipped_opens,
             "员工考勤在存档里没有，打卡由当天各人第一张单前 %d 分钟、最后一张单后 %d 分钟推出；单据只有一个时刻，按它结账、提前 %d 分钟开单。"
             % (PUNCH_MARGIN_MINUTES, PUNCH_MARGIN_MINUTES, service_minutes)
         ],

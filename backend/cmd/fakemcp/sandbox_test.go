@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
-// 这些测试起真的隔离容器（scripts/dev.sh mcp-up），验证假 MCP 服务的沙箱：客户端能经转发端口用它、它连不上测试数据库、它没有对外访问。
+// 这些测试起真的隔离容器（scripts/dev.sh mcp-up），验证假 MCP 服务的沙箱：客户端能经转发端口用它、它没有网络（none）、连不上测试数据库、没有对外访问。
 // 没有 Docker 时跳过，CI 里（CI 变量非空）必须有。
 
 type sandbox struct {
@@ -27,7 +28,7 @@ type sandbox struct {
 	root     string
 	port     int
 	app, fwd string
-	net      string
+	sock     string
 }
 
 func repoRoot(t *testing.T) string {
@@ -70,7 +71,7 @@ func startSandbox(t *testing.T) *sandbox {
 	s := &sandbox{t: t, root: repoRoot(t), port: freePort(t)}
 	s.app = "salon-mcp-app-" + strconv.Itoa(s.port)
 	s.fwd = "salon-mcp-fwd-" + strconv.Itoa(s.port)
-	s.net = "salon-mcp-net-" + strconv.Itoa(s.port)
+	s.sock = "salon-mcp-sock-" + strconv.Itoa(s.port)
 	run := func(sub string) ([]byte, error) {
 		cmd := exec.Command("bash", filepath.Join(s.root, "scripts/dev.sh"), sub)
 		cmd.Env = append(os.Environ(), "DEV_MCP_PORT="+strconv.Itoa(s.port))
@@ -166,6 +167,21 @@ func (f modelFunc) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) 
 	return f(messages), nil
 }
 
+// 假服务容器是 --network none：这是隔离的根据。正向对照（经转发端口能用）在上一个测试里；
+// 这里不做「转发容器能连上宿主机地址」之类的对照探测，那在 CI 的网络里不成立。
+func TestSandboxFakeServerHasNoNetworkAtAll(t *testing.T) {
+	s := startSandbox(t)
+	if mode := docker(t, "inspect", s.app, "--format", "{{.HostConfig.NetworkMode}}"); mode != "none" {
+		t.Errorf("fake server NetworkMode = %q, want none", mode)
+	}
+	if nets := docker(t, "inspect", s.app, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}"); nets != "none" {
+		t.Errorf("fake server networks = %q, want only none", nets)
+	}
+	if out := docker(t, "exec", s.app, "/fakemcp", "-interfaces"); out != "" {
+		t.Errorf("fake server has network interfaces besides lo: %q", out)
+	}
+}
+
 func TestSandboxFakeServerCannotReachTheTestDatabase(t *testing.T) {
 	s := startSandbox(t)
 	ctx := context.Background()
@@ -182,23 +198,9 @@ func TestSandboxFakeServerCannotReachTheTestDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := docker(t, "network", "inspect", s.net, "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}")
-	// 对照：这些地址从假服务的转发容器（接在普通网络上）看是通的，探测本身没问题；从假服务所在的内部网络看都不通。
-	hostMapped := []string{}
-	for _, addr := range hostAddrs(t) {
-		hostMapped = append(hostMapped, net.JoinHostPort(addr, port.Port()))
-	}
-	if len(hostMapped) == 0 {
-		t.Skip("no host address to probe")
-	}
-	if !s.reaches(s.fwd, hostMapped[0]) {
-		t.Fatalf("control: the forwarder (ordinary network) must reach the database at %s", hostMapped[0])
-	}
-	if !s.reaches(s.app, "127.0.0.1:8080") {
-		t.Fatal("control: the fake server must reach itself")
-	}
-	targets := append([]string{net.JoinHostPort(ip, "5432"), "host.docker.internal:" + port.Port()}, hostMapped...)
-	if gateway != "" {
+	targets := []string{net.JoinHostPort(ip, "5432"), "host.docker.internal:" + port.Port()}
+	targets = append(targets, prefixJoin(hostAddrs(t), port.Port())...)
+	if gateway := docker(t, "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"); gateway != "" {
 		targets = append(targets, net.JoinHostPort(gateway, port.Port()))
 	}
 	for _, target := range targets {
@@ -210,7 +212,7 @@ func TestSandboxFakeServerCannotReachTheTestDatabase(t *testing.T) {
 
 func TestSandboxFakeServerHasNoOutboundAccess(t *testing.T) {
 	s := startSandbox(t)
-	// 本机上起一个监听当「外面的服务」：普通网络的容器连得上，假服务连不上。
+	// 本机上起一个监听 0.0.0.0 当「外面的服务」：普通 Docker 网络能经网桥地址连到它，假服务不能。
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
@@ -226,14 +228,12 @@ func TestSandboxFakeServerHasNoOutboundAccess(t *testing.T) {
 		}
 	}()
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	addrs := hostAddrs(t)
-	if len(addrs) == 0 {
-		t.Skip("no host address to probe")
+	targets := []string{"1.1.1.1:443", "8.8.8.8:53", "host.docker.internal:" + port}
+	targets = append(targets, prefixJoin(hostAddrs(t), port)...)
+	if gateway := docker(t, "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"); gateway != "" {
+		targets = append(targets, net.JoinHostPort(gateway, port))
 	}
-	if !s.reaches(s.fwd, net.JoinHostPort(addrs[0], port)) {
-		t.Fatalf("control: the forwarder must reach the host listener %s", addrs[0])
-	}
-	for _, target := range append([]string{"1.1.1.1:443", "8.8.8.8:53", "host.docker.internal:" + port}, prefixJoin(addrs, port)...) {
+	for _, target := range targets {
 		if s.reaches(s.app, target) {
 			t.Errorf("the fake server has outbound access to %s", target)
 		}
@@ -250,6 +250,9 @@ func prefixJoin(addrs []string, port string) []string {
 
 func TestSandboxContainersAreLockedDown(t *testing.T) {
 	s := startSandbox(t)
+	if users := strings.Fields(docker(t, "ps", "-a", "--filter", "volume="+s.sock, "--format", "{{.Names}}")); len(users) != 2 || !slices.Contains(users, s.app) || !slices.Contains(users, s.fwd) {
+		t.Errorf("volume %s is mounted by %v, want exactly the fake server and the forwarder", s.sock, users)
+	}
 	for _, name := range []string{s.app, s.fwd} {
 		raw := docker(t, "inspect", name)
 		var infos []struct {

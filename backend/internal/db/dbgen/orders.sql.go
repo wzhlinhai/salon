@@ -128,8 +128,8 @@ func (q *Queries) CreateCheckout(ctx context.Context, arg CreateCheckoutParams) 
 }
 
 const createOrder = `-- name: CreateOrder :one
-INSERT INTO orders (tenant_id,store_id,customer_id,gender,designated,settings_snapshot_id,business_date,opened_by,backfill)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING tenant_id, store_id, id, customer_id, gender, designated, status, settings_snapshot_id, business_date, opened_by, opened_at, merged_into, checkout_id, backfill
+INSERT INTO orders (tenant_id,store_id,customer_id,gender,designated,settings_snapshot_id,business_date,opened_by,backfill,opened_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING tenant_id, store_id, id, customer_id, gender, designated, status, settings_snapshot_id, business_date, opened_by, opened_at, merged_into, checkout_id, backfill
 `
 
 type CreateOrderParams struct {
@@ -142,6 +142,7 @@ type CreateOrderParams struct {
 	BusinessDate       pgtype.Date
 	OpenedBy           uuid.UUID
 	Backfill           bool
+	OpenedAt           pgtype.Timestamptz
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error) {
@@ -155,6 +156,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		arg.BusinessDate,
 		arg.OpenedBy,
 		arg.Backfill,
+		arg.OpenedAt,
 	)
 	var i Order
 	err := row.Scan(
@@ -177,8 +179,8 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 }
 
 const createOrderItem = `-- name: CreateOrderItem :one
-INSERT INTO order_items (tenant_id,store_id,order_id,item_id,item_name,price,price_source,level_id,added_by,item_kind,labor_fee_amount,labor_fee_percent,category_id,category_ratio)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING tenant_id, store_id, id, order_id, item_id, item_name, price, price_source, level_id, added_by, added_at, removed_at, removed_by, reprice_reason, card_type_id, discount, item_kind, labor_fee_amount, labor_fee_percent, category_id, category_ratio
+INSERT INTO order_items (tenant_id,store_id,order_id,item_id,item_name,price,price_source,level_id,added_by,item_kind,labor_fee_amount,labor_fee_percent,category_id,category_ratio,added_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING tenant_id, store_id, id, order_id, item_id, item_name, price, price_source, level_id, added_by, added_at, removed_at, removed_by, reprice_reason, card_type_id, discount, item_kind, labor_fee_amount, labor_fee_percent, category_id, category_ratio
 `
 
 type CreateOrderItemParams struct {
@@ -196,6 +198,7 @@ type CreateOrderItemParams struct {
 	LaborFeePercent *money.Percent
 	CategoryID      *uuid.UUID
 	CategoryRatio   int16
+	AddedAt         pgtype.Timestamptz
 }
 
 func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams) (OrderItem, error) {
@@ -214,6 +217,7 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 		arg.LaborFeePercent,
 		arg.CategoryID,
 		arg.CategoryRatio,
+		arg.AddedAt,
 	)
 	var i OrderItem
 	err := row.Scan(

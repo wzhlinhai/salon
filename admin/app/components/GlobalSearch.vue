@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { matchSettings } from '~/utils/settingsPages'
 
 type Overview = components['schemas']['CustomerOverview']
 type Staff = components['schemas']['Staff']
@@ -13,9 +14,9 @@ interface SearchItem {
   onSelect: () => void
 }
 
-// 全局搜索（样稿 L5）：输一个字同时找顾客、员工、页面，最下面是能直接做的事。
+// 全局搜索（样稿 L5）：输一个字同时找顾客、员工、设置、页面，最下面是能直接做的事。
 // 顾客那行先写「上次做了什么」，不写编号；搜到的顾客可以直接开单、约时间（默认第一位，Tab 换人）；搜不到的手机号，最后一行就是「用这个号新建」（样稿 L6）。
-// 页面来自用户看得到的导航；顾客、员工、各个动作都只在有对应权限时出现。
+// 设置项按名字和说明找，选中跳到对应的组和行。页面来自用户看得到的导航；顾客、员工、各个动作都只在有对应权限时出现。
 const open = defineModel<boolean>('open', { required: true })
 
 const api = useApi()
@@ -28,6 +29,8 @@ const customers = ref<Overview[]>([])
 const searchedFor = ref('')
 const searching = ref(false)
 const staff = ref<Staff[]>([])
+// 设置项：每次打开取一遍（get_settings 人人可看），按名字和说明在本机找，选中跳到那一组、那一行。
+const storeSettings = useStoreToday()
 const guard = useRequestGuard()
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -75,6 +78,10 @@ watch(open, async (value) => {
     return
   }
   staff.value = data.staff
+})
+
+watch(open, (value) => {
+  if (value) void storeSettings.load()
 })
 
 // 「直接做」对着哪位顾客：默认第一位，搜到多位时按 Tab 换下一位（样稿 L5「Tab 换人」）。
@@ -188,6 +195,22 @@ const groups = computed(() => {
       }))
     })
   }
+  const settingHits = matchSettings(storeSettings.settings.value, said.value).slice(0, 5)
+  if (settingHits.length) {
+    const groupLabel = (key: string) => storeSettings.groups.value.find(g => g.key === key)?.label ?? ''
+    list.push({
+      id: 'settings',
+      label: '设置',
+      ignoreFilter: true,
+      items: settingHits.map(s => ({
+        label: s.label,
+        description: groupLabel(s.group) || undefined,
+        icon: 'i-lucide-settings',
+        ui: { itemLeadingIcon: 'text-muted' },
+        onSelect: () => go({ path: `/settings/${s.group}`, query: { item: s.key } })
+      }))
+    })
+  }
   if (!pageFirst) list.push(pages)
   const actions: SearchItem[] = []
   const chosen = customers.value[target.value] ?? customers.value[0]
@@ -244,7 +267,7 @@ const groups = computed(() => {
     :color-mode="false"
     :loading="searching"
     title="搜索"
-    placeholder="找顾客、员工、页面，或说一句话交给 AI"
+    placeholder="找顾客、员工、设置、页面，或说一句话交给 AI"
     :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta' }"
   >
     <template #close>

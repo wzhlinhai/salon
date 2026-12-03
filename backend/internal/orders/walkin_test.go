@@ -264,3 +264,39 @@ func TestMergeMovesWalkinOccupancy(t *testing.T) {
 		t.Fatalf("merged walk-in = %v", row)
 	}
 }
+
+// 开单和加项写入的 opened_at / added_at 取注入的 Now，不取数据库时间（开发时钟下彩排依赖它）。
+func TestOpenAndAddItemStampInjectedNow(t *testing.T) {
+	s := open(t)
+	at := time.Date(2026, 6, 12, 14, 30, 0, 0, settings.Location)
+	s.SetNow(at)
+	order := s.call("open_order", s.opening(s.line()), 200)
+	s.call("add_order_item", orders.AddOrderItemInput{OrderID: id(order["id"]), Item: s.line()}, 200)
+	var opened time.Time
+	if err := s.Pool.QueryRow(context.Background(), "SELECT opened_at FROM orders WHERE id=$1", order["id"]).Scan(&opened); err != nil {
+		t.Fatal(err)
+	}
+	if !opened.Equal(at) {
+		t.Fatalf("opened_at = %s, want %s", opened, at)
+	}
+	rows, err := s.Pool.Query(context.Background(), "SELECT added_at FROM order_items WHERE order_id=$1", order["id"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var added time.Time
+		if err := rows.Scan(&added); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		// 开单时第 i 个项目比 Now 多 i 微秒，保证按 added_at 排序仍是加入顺序。
+		if added.Before(at) || added.After(at.Add(time.Millisecond)) {
+			t.Fatalf("added_at = %s, want %s (+1µs steps)", added, at)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("order_items = %d, want 2", n)
+	}
+}

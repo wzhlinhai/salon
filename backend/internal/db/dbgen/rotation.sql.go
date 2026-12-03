@@ -16,8 +16,8 @@ import (
 const addRotationEvent = `-- name: AddRotationEvent :one
 INSERT INTO rotation_events
  (tenant_id, store_id, queue_id, business_date, staff_id, kind, reason, note,
-  from_position, to_position, minutes, order_id, designated, actor_staff_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING tenant_id, store_id, id, queue_id, business_date, staff_id, kind, reason, note, from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at
+  from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING tenant_id, store_id, id, queue_id, business_date, staff_id, kind, reason, note, from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at
 `
 
 type AddRotationEventParams struct {
@@ -35,6 +35,7 @@ type AddRotationEventParams struct {
 	OrderID      *uuid.UUID
 	Designated   *bool
 	ActorStaffID uuid.UUID
+	CreatedAt    pgtype.Timestamptz
 }
 
 func (q *Queries) AddRotationEvent(ctx context.Context, arg AddRotationEventParams) (RotationEvent, error) {
@@ -53,6 +54,7 @@ func (q *Queries) AddRotationEvent(ctx context.Context, arg AddRotationEventPara
 		arg.OrderID,
 		arg.Designated,
 		arg.ActorStaffID,
+		arg.CreatedAt,
 	)
 	var i RotationEvent
 	err := row.Scan(

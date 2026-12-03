@@ -304,7 +304,7 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 3. `python3 -m mgj rehearse --db <存档> --api http://127.0.0.1:8080 --account boss --password <老板密码> --scheme <方案> --out <目录>`。脚本启动时读后端 `GET /dev/clock` 对表；业务时钟已经过了第一个事件就报错，要重起后端。
 4. 想只换时钟不换数据：`scripts/dev.sh down` 再带新变量 `scripts/dev.sh up`（数据库不动）。
 
-事件（按原时刻排序）：员工上班打卡（`add_punch` + `join_rotation`）、开单（`open_order` 加项目、改价，再 `assign_turn`：单据是点客就指定单据上的第一位员工，否则让轮牌取人）、团购券核销（结账前 `redeem_coupon` + `link_coupon_order`）、结账、开卡、充值、下班打卡（`add_punch` + `leave_rotation`）。存档没有考勤表，打卡由当天各人第一张单前 30 分钟、最后一张单后 30 分钟推出；存档单据只有一个时刻，按它结账，开单提前 `--service-minutes`。开卡和充值来自 `archive_member_value_events`：本金取实收，赠送金取总额超出实收的部分，销售员工是登录账号本人，支付方式取文本里第一个能认出的现场方式、认不出按现金。单据读取、映射和调用复用 replay.py（`prepare_bill`、`open_bill_order`、`checkout_bill_order`）。单个事件失败只记录，不中断彩排。
+事件（按原时刻排序）：员工上班打卡（`add_punch` + `join_rotation`）、开单（`open_order` 加项目、改价，再 `assign_turn`：单据是点客就指定单据上的第一位员工，否则让轮牌取人）、团购券核销（结账前 `redeem_coupon` + `link_coupon_order`）、结账、开卡、充值、下班打卡（`add_punch` + `leave_rotation`）。存档没有考勤表，打卡由当天各人第一张单前 30 分钟、最后一张单后 30 分钟推出；存档单据只有一个时刻，按它结账，开单提前 `--service-minutes`。开卡和充值来自 `archive_member_value_events`：本金取实收，赠送金取总额超出实收的部分，销售员工是登录账号本人，支付方式取文本里第一个能认出的现场方式、认不出按现金。单据读取、映射和调用复用 replay.py（`prepare_bill`、`open_bill_order`、`checkout_bill_order`）。开卡前如果该顾客已有同卡种的卡（存档导入的），就跳过开卡并在备注里计数，充值和刷卡落在导入的那张卡上；因此开卡前的刷卡用的是导入时的最终余额。单个事件失败只记录，不中断彩排。实际发出比原时刻晚超过 1 个业务分钟的事件，报告备注里给出数量和前几条。存档时刻 `YYYY-MM-DD HH:MM`（真实存档约 92%）和带秒的两种都认，无秒按 :00；读不懂时刻的单据或开卡充值不静默丢：计数写进报告备注，超过 5% 直接报错。员工名取 `list_staff` 全量（含停用）打码，少于 2 个字的顾客名不参与替换。
 
 到营业日换日后跑日结（`preview_day_close` 取系统应收，`close_day` 的实际到账照系统应收填，不制造差异），再等 120 秒让 AI 收尾，读：每个员工自己的 `list_my_reminders`、各人可见的 `list_drafts`、老板的 `list_ai_runs`（门店收件箱）。
 

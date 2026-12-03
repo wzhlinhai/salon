@@ -73,7 +73,7 @@ type memoryRun struct {
 
 // memoryRunFor 用分类器同款配置（没有时用主模型）建一次运行的记忆环境；没有可用模型时返回 false。
 func (r *Runner) memoryRunFor(in RunInput) (memoryRun, bool) {
-	model := r.classifierModel()
+	model := r.classifierModel(in)
 	if model == nil {
 		return memoryRun{}, false
 	}
@@ -83,14 +83,14 @@ func (r *Runner) memoryRunFor(in RunInput) (memoryRun, bool) {
 	}, true
 }
 
-func (r *Runner) classifierModel() ai.Model {
+func (r *Runner) classifierModel(in RunInput) ai.Model {
 	if r.Classifier != nil {
-		return r.Classifier()
+		return r.gate(r.Classifier(), in)
 	}
 	if r.Model == nil {
 		return nil
 	}
-	return r.Model()
+	return r.gate(r.Model(), in)
 }
 
 // ask 调一次记忆模型（run_kind memory，记用量）。

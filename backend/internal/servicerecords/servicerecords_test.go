@@ -516,6 +516,7 @@ func (s *shop) otherStoreOrder(template map[string]any) (uuid.UUID, uuid.UUID) {
 	row, err := q.CreateOrder(context.Background(), dbgen.CreateOrderParams{
 		TenantID: s.Res.TenantID, StoreID: store.ID, CustomerID: s.customer, Gender: "female", Designated: true,
 		SettingsSnapshotID: snapshot, BusinessDate: mustDate(s.t, template["business_date"].(string)), OpenedBy: s.Res.OwnerID,
+		OpenedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -523,6 +524,7 @@ func (s *shop) otherStoreOrder(template map[string]any) (uuid.UUID, uuid.UUID) {
 	item, err := q.CreateOrderItem(context.Background(), dbgen.CreateOrderItemParams{
 		TenantID: s.Res.TenantID, StoreID: store.ID, OrderID: row.ID, ItemID: s.service, ItemName: "剪发",
 		Price: mustAmount(s.t, "100.00"), PriceSource: "standard", AddedBy: s.Res.OwnerID, ItemKind: "service",
+		AddedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -546,6 +548,7 @@ func (s *shop) otherStorePaidOrder(template map[string]any) {
 	row, err := q.CreateOrder(context.Background(), dbgen.CreateOrderParams{
 		TenantID: s.Res.TenantID, StoreID: store.ID, CustomerID: s.customer, Gender: "female", Designated: true,
 		SettingsSnapshotID: snapshot, BusinessDate: mustDate(s.t, template["business_date"].(string)), OpenedBy: s.Res.OwnerID,
+		OpenedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -553,6 +556,7 @@ func (s *shop) otherStorePaidOrder(template map[string]any) {
 	if _, err := q.CreateOrderItem(context.Background(), dbgen.CreateOrderItemParams{
 		TenantID: s.Res.TenantID, StoreID: store.ID, OrderID: row.ID, ItemID: s.service, ItemName: "剪发",
 		Price: mustAmount(s.t, "100.00"), PriceSource: "standard", AddedBy: s.Res.OwnerID, ItemKind: "service",
+		AddedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}); err != nil {
 		s.t.Fatal(err)
 	}
