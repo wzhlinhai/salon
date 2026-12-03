@@ -1125,9 +1125,163 @@ def redeem_and_link(client, deal, order_id, bill_no, index):
     return redemption
 
 
-def replay_bill(client, bill, context):
-    """回放一张单；任何单张失败都只记录，不抛出到整批。"""
-    record = {
+def prepare_bill(bill, context, record):
+    """校验单据并映射成本系统的项目、员工、顾客和卡；不调用后端。结果供 open_bill_order 和 checkout_bill_order 用。"""
+    items, mixed = match_staff(parse_items(bill["items"]), parse_staff(bill["staff"]))
+    record["mixed_designation"] = mixed
+    record["lines"] = [
+        {
+            "item": line["name"],
+            "amount": money.money(line["amount"]),
+            "staff": list(line["staff"]),
+            "list_price": None,
+        }
+        for line in items
+    ]
+    for line in items:
+        if line["name"] not in context["items_by_name"]:
+            raise ReplayError("unknown_item", line["name"])
+        for name in line["staff"]:
+            if name not in context["staff_by_name"]:
+                raise ReplayError("unknown_staff", name)
+    plan = payment_plan(bill["payments"])
+    gender, defaulted = _gender(bill["gender"])
+    record["gender_defaulted"] = defaulted
+    designated = _flag(bill["designated"])
+    source_customer = bill["customer_id"]
+    has_card = plan["card"] is not None
+    member = bill["customer_kind"] == "会员" and has_card and source_customer != ""
+    if has_card and not member:
+        raise ReplayError(
+            "unknown_card",
+            "非会员单或缺少来源顾客的卡支付无法映射",
+        )
+    customer_id = None
+    card_id = None
+    if member:
+        customer_id = context["customer_map"].get(source_customer)
+        if customer_id is None:
+            raise ReplayError("unknown_customer", "来源顾客未映射")
+        card_id = context["card_map"].get((source_customer, bill["card_type"]))
+        if card_id is None:
+            raise ReplayError("unknown_card", bill["card_type"] or "卡种为空")
+    return {
+        "items": items,
+        "plan": plan,
+        "gender": gender,
+        "designated": designated,
+        "customer_id": customer_id,
+        "card_id": card_id,
+    }
+
+
+def open_bill_order(client, prepared, context, record):
+    """开单、逐行加项目并按美管加成交价改价；返回应收已和美管加支付合计核对过的订单。"""
+    payload = {
+        "gender": prepared["gender"],
+        "designated": prepared["designated"],
+        "items": [],
+    }
+    if prepared["customer_id"] is not None:
+        payload["customer_id"] = prepared["customer_id"]
+    order = client.op("open_order", payload)
+    record["order_id"] = order["id"]
+    known = set()
+    for line_index, line in enumerate(prepared["items"]):
+        item = context["items_by_name"].get(line["name"])
+        staff = []
+        for slot, name in enumerate(line["staff"], start=1):
+            employee = context["staff_by_name"].get(name)
+            staff.append({"slot": slot, "staff_id": employee["id"]})
+        order = client.op(
+            "add_order_item",
+            {
+                "order_id": order["id"],
+                "item": {"item_id": item["id"], "staff": staff},
+            },
+        )
+        fresh = _new_order_item(order, known)
+        known.add(fresh["id"])
+        record["lines"][line_index]["list_price"] = money.money(fresh["price"])
+        if money.money(fresh["price"]) != money.money(line["amount"]):
+            order = client.op(
+                "reprice_order_item",
+                {
+                    "order_id": order["id"],
+                    "order_item_id": fresh["id"],
+                    "price": money.money(line["amount"]),
+                    "reason": REPRICE_REASON,
+                },
+            )
+            record["repriced_lines"] += 1
+    receivable = money.quantize(order["receivable"])
+    if receivable != money.quantize(prepared["plan"]["total"]):
+        raise ReplayError(
+            "payment_mismatch",
+            "美管加 " + money.money(prepared["plan"]["total"]) + " 本系统 " + money.money(receivable),
+        )
+    return order
+
+
+def checkout_bill_order(client, bill, prepared, order, context, record):
+    """核销团购券、核对卡折扣并结账，把结果写进 record。"""
+    plan = prepared["plan"]
+    card_id = prepared["card_id"]
+    for groupbuy in plan["groupbuy"]:
+        deal = ensure_deal(
+            client,
+            context,
+            groupbuy["platform"],
+            groupbuy["label"],
+            groupbuy["amount"],
+        )
+        redeem_and_link(
+            client, deal, order["id"], bill["bill_no"], groupbuy_index(groupbuy, plan)
+        )
+    if plan["card"] is not None:
+        preview = client.op(
+            "preview_checkout", {"order_id": order["id"], "card_id": card_id}
+        )
+        preview_net = money.quantize(preview["net"])
+        if preview_net != money.quantize(plan["total"]):
+            discounted = [
+                _text(item.get("item_name")).strip()
+                for item in (preview.get("items") or [])
+                if item.get("price_source") != "manual"
+                and _change(item.get("discount")) > 0
+            ]
+            raise ReplayError(
+                "card_discount_mismatch",
+                "美管加 " + money.money(plan["total"])
+                + " 本系统 " + money.money(preview_net)
+                + " 打折行 " + ("、".join(discounted) or "无"),
+            )
+    payments = []
+    if plan["card"] is not None:
+        payments.append(
+            {
+                "method": "card",
+                "amount": money.money(plan["card"]["amount"]),
+                "card_id": card_id,
+            }
+        )
+    for method in plan["methods"]:
+        payments.append(
+            {"method": method["method"], "amount": money.money(method["amount"])}
+        )
+    checked = client.op(
+        "checkout_orders",
+        {"orders": [{"order_id": order["id"], "payments": payments}]},
+    )
+    final = checked["items"][0]
+    record["status"] = "replayed"
+    record["order_id"] = final["id"]
+    record["our_payments"] = final.get("payments", [])
+    record["our_groupbuy"] = final.get("groupbuy", [])
+
+
+def new_record(bill):
+    return {
         "bill_no": bill["bill_no"],
         "status": "failed",
         "reason": None,
@@ -1141,159 +1295,32 @@ def replay_bill(client, bill, context):
         "our_groupbuy": [],
         "lines": [],
     }
-    try:
-        items, mixed = match_staff(parse_items(bill["items"]), parse_staff(bill["staff"]))
-        record["mixed_designation"] = mixed
-        record["lines"] = [
-            {
-                "item": line["name"],
-                "amount": money.money(line["amount"]),
-                "staff": list(line["staff"]),
-                "list_price": None,
-            }
-            for line in items
-        ]
-        for line in items:
-            if line["name"] not in context["items_by_name"]:
-                raise ReplayError("unknown_item", line["name"])
-            for name in line["staff"]:
-                if name not in context["staff_by_name"]:
-                    raise ReplayError("unknown_staff", name)
-        plan = payment_plan(bill["payments"])
-        gender, defaulted = _gender(bill["gender"])
-        record["gender_defaulted"] = defaulted
-        designated = _flag(bill["designated"])
-        source_customer = bill["customer_id"]
-        has_card = plan["card"] is not None
-        member = (
-            bill["customer_kind"] == "会员"
-            and has_card
-            and source_customer != ""
-        )
-        if has_card and not member:
-            raise ReplayError(
-                "unknown_card",
-                "非会员单或缺少来源顾客的卡支付无法映射",
-            )
-        customer_id = None
-        card_id = None
-        if member:
-            customer_id = context["customer_map"].get(source_customer)
-            if customer_id is None:
-                raise ReplayError("unknown_customer", "来源顾客未映射")
-            card_id = context["card_map"].get(
-                (source_customer, bill["card_type"])
-            )
-            if card_id is None:
-                raise ReplayError("unknown_card", bill["card_type"] or "卡种为空")
 
-        payload = {
-            "gender": gender,
-            "designated": designated,
-            "items": [],
-        }
-        if customer_id is not None:
-            payload["customer_id"] = customer_id
-        order = client.op("open_order", payload)
-        record["order_id"] = order["id"]
-        known = set()
-        for line_index, line in enumerate(items):
-            item = context["items_by_name"].get(line["name"])
-            staff = []
-            for slot, name in enumerate(line["staff"], start=1):
-                employee = context["staff_by_name"].get(name)
-                staff.append({"slot": slot, "staff_id": employee["id"]})
-            order = client.op(
-                "add_order_item",
-                {
-                    "order_id": order["id"],
-                    "item": {"item_id": item["id"], "staff": staff},
-                },
-            )
-            fresh = _new_order_item(order, known)
-            known.add(fresh["id"])
-            record["lines"][line_index]["list_price"] = money.money(fresh["price"])
-            if money.money(fresh["price"]) != money.money(line["amount"]):
-                order = client.op(
-                    "reprice_order_item",
-                    {
-                        "order_id": order["id"],
-                        "order_item_id": fresh["id"],
-                        "price": money.money(line["amount"]),
-                        "reason": REPRICE_REASON,
-                    },
-                )
-                record["repriced_lines"] += 1
-        receivable = money.quantize(order["receivable"])
-        if receivable != money.quantize(plan["total"]):
-            raise ReplayError(
-                "payment_mismatch",
-                "美管加 " + money.money(plan["total"]) + " 本系统 " + money.money(receivable),
-            )
-        for groupbuy in plan["groupbuy"]:
-            deal = ensure_deal(
-                client,
-                context,
-                groupbuy["platform"],
-                groupbuy["label"],
-                groupbuy["amount"],
-            )
-            redeem_and_link(
-                client, deal, order["id"], bill["bill_no"], groupbuy_index(groupbuy, plan)
-            )
-        if plan["card"] is not None:
-            preview = client.op(
-                "preview_checkout", {"order_id": order["id"], "card_id": card_id}
-            )
-            preview_net = money.quantize(preview["net"])
-            if preview_net != money.quantize(plan["total"]):
-                discounted = [
-                    _text(item.get("item_name")).strip()
-                    for item in (preview.get("items") or [])
-                    if item.get("price_source") != "manual"
-                    and _change(item.get("discount")) > 0
-                ]
-                raise ReplayError(
-                    "card_discount_mismatch",
-                    "美管加 " + money.money(plan["total"])
-                    + " 本系统 " + money.money(preview_net)
-                    + " 打折行 " + ("、".join(discounted) or "无"),
-                )
-        payments = []
-        if plan["card"] is not None:
-            payments.append(
-                {
-                    "method": "card",
-                    "amount": money.money(plan["card"]["amount"]),
-                    "card_id": card_id,
-                }
-            )
-        for method in plan["methods"]:
-            payments.append(
-                {"method": method["method"], "amount": money.money(method["amount"])}
-            )
-        checked = client.op(
-            "checkout_orders",
-            {"orders": [{"order_id": order["id"], "payments": payments}]},
-        )
-        final = checked["items"][0]
-        record["status"] = "replayed"
-        record["order_id"] = final["id"]
-        record["our_payments"] = final.get("payments", [])
-        record["our_groupbuy"] = final.get("groupbuy", [])
-        return record
-    except ReplayError as error:
+
+def failure_record(record, error):
+    """把一次失败写进 record（ReplayError、ApiError 和其它异常各有原因码）；不抛出。"""
+    if isinstance(error, ReplayError):
         record["reason"] = error.reason
         record["detail"] = error.detail
-        return record
-    except ApiError as error:
+    elif isinstance(error, ApiError):
         record["reason"] = "api_" + str(error.status)
         record["detail"] = _text(error.detail)
-        return record
-    except Exception as error:  # noqa: BLE001 - 单张单的任何异常都不能中断整批
+    else:
         record["reason"] = "error_" + type(error).__name__
         record["detail"] = str(error)
+    return record
+
+
+def replay_bill(client, bill, context):
+    """回放一张单；任何单张失败都只记录，不抛出到整批。"""
+    record = new_record(bill)
+    try:
+        prepared = prepare_bill(bill, context, record)
+        order = open_bill_order(client, prepared, context, record)
+        checkout_bill_order(client, bill, prepared, order, context, record)
         return record
+    except Exception as error:  # noqa: BLE001 - 单张单的任何异常都不能中断整批
+        return failure_record(record, error)
 
 
 def groupbuy_index(groupbuy, plan):

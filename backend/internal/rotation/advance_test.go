@@ -15,6 +15,7 @@ func (s *fixture) openFor(staffID uuid.UUID, designated bool, itemIDs ...uuid.UU
 	for _, itemID := range itemIDs {
 		items = append(items, map[string]any{"item_id": itemID, "staff": []any{map[string]any{"slot": 1, "staff_id": staffID}}})
 	}
+	s.SetNow(s.Now().Add(time.Second)) // 开单晚于先前的轮牌事件：认领比较 opened_at 和 assign 事件的 created_at，两者都取注入的 Now
 	order := s.call("open_order", map[string]any{"gender": "female", "designated": designated, "items": items}, 200)
 	return id(order["id"])
 }
@@ -25,6 +26,7 @@ func (s *fixture) openForStaff(staffIDs []uuid.UUID, designated bool) uuid.UUID 
 	for _, staffID := range staffIDs {
 		items = append(items, map[string]any{"item_id": s.item, "staff": []any{map[string]any{"slot": 1, "staff_id": staffID}}})
 	}
+	s.SetNow(s.Now().Add(time.Second)) // 开单晚于先前的轮牌事件：认领比较 opened_at 和 assign 事件的 created_at，两者都取注入的 Now
 	order := s.call("open_order", map[string]any{"gender": "female", "designated": designated, "items": items}, 200)
 	return id(order["id"])
 }
@@ -392,7 +394,7 @@ func viewEntry(view map[string]any, staffID uuid.UUID) map[string]any {
 	return nil
 }
 
-// 认领比较 orders.opened_at 与 assign 事件的 created_at，两者都是 DB clock_timestamp()，测试不能把 opened_at 改成假 env.Now。
+// 认领比较 orders.opened_at 与 assign 事件的 created_at，两者都取注入的 Now；开单辅助函数先把假时钟拨快 1 秒。
 func TestCheckoutClaimsUnlinkedTurn(t *testing.T) {
 	s := openRotation(t)
 	for _, member := range s.members[:3] {
@@ -424,6 +426,7 @@ func TestCheckoutClaimsPerQueueAssignment(t *testing.T) {
 	s.call("join_rotation", map[string]any{"queue_id": secondID, "staff_id": s.members[0]}, 200)
 	s.call("assign_turn", map[string]any{"queue_id": s.queue}, 200)
 	order := s.openFor(s.members[0], false, s.item)
+	s.SetNow(s.Now().Add(time.Second))
 	s.call("assign_turn", map[string]any{"queue_id": secondID}, 200)
 	s.pay(order, "100")
 	if got := viewEntry(s.call("get_rotation", map[string]any{"queue_id": s.queue}, 200), s.members[0]); got["status"] != "waiting" || got["serving_order_id"] != nil {
@@ -486,6 +489,7 @@ func TestCheckoutDoesNotClaimBeforeAssignment(t *testing.T) {
 		s.join(member)
 	}
 	order := s.openFor(s.members[0], false, s.item)
+	s.SetNow(s.Now().Add(time.Second))
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	s.pay(order, "100")
 	if got := s.entry(s.members[0]); got["status"] != "serving" || got["serving_order_id"] != nil {
@@ -505,6 +509,7 @@ func TestCheckoutClaimsAfterLatestAssignment(t *testing.T) {
 	}
 	s.call("assign_turn", map[string]any{"queue_id": s.queue}, 200)
 	first := s.openFor(s.members[0], false, s.item)
+	s.SetNow(s.Now().Add(time.Second))
 	s.call("release_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	s.pay(first, "100")

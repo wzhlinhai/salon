@@ -31,6 +31,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/dataio"
 	"github.com/wzhlinhai/salon/backend/internal/debts"
+	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
@@ -62,7 +63,9 @@ type Config struct {
 	// Groupbuy 保存已配置的平台实现；未配置的平台拒绝操作。
 	Groupbuy *groupbuy.Providers
 	// Now 提供每次业务调用的时刻，nil 时使用真实时钟。
-	Now          func() time.Time
+	Now func() time.Time
+	// DevClock 非空时额外开放只读的 GET /dev/clock，报告业务时钟的现在和倍速；只给开发时钟用。
+	DevClock     *devclock.Clock
 	Authenticate Authenticator
 	// AuthenticateCustomer 识别顾客小程序凭证；与员工 Authenticate 互不通用。
 	AuthenticateCustomer Authenticator
@@ -86,6 +89,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	e := echo.New()
 	e.Use(middleware.Recover())
 	e.GET("/healthz", healthz(pool))
+	registerDevClock(e, cfg.DevClock)
 
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {

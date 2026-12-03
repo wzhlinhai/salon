@@ -6,7 +6,9 @@
 #   scripts/dev.sh reset   删除数据库后重新 up（全新数据）
 #   scripts/dev.sh reset --real   同 reset，再把本店在美管加存档里的基础资料（门店名、员工和账号、岗位、级别、项目和分类、卡种、
 #                          顾客来源、顾客、储值卡、次卡）导入；存档用 MGJ_ARCHIVE 指定，默认主仓库旁 nice-salon/mgj-cli/data/readable.sqlite，
-#                          不存在就在重建前报错退出。员工开发账号写到 .dev/real-accounts.json。e2e 全量要先跑普通 reset，不要用 --real。
+#                          不存在就在重建前报错退出。员工开发账号写到 .dev/real-accounts.json。
+#   scripts/dev.sh reset --real --visits   再跑 python3 -m mgj visits：把存档近 6 个月的到店记录直接补进开发库（日期整体平移，见 scripts/mgj/README.md），失败则 reset 失败；
+#                          只有和 --real 一起才认。彩排（带 DEV_CLOCK_START）和压测库不要加：平移后的历史会和彩排当天重叠。e2e 全量要先跑普通 reset，不要用 --real。
 #   scripts/dev.sh status  显示各部分是否在运行
 #   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
 #
@@ -19,6 +21,9 @@
 #
 # 环境变量：DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
+# 开发时钟（营业日彩排用，见 scripts/mgj/README.md）：DEV_CLOCK_START（如 2026-09-19T09:00:00+08:00）和 DEV_CLOCK_SPEED（如 12）原样传给后端，
+# 后端的业务"现在"就从 START 起按 SPEED 倍速走；up 总是给后端设 DEV_MODE=1（开发环境脚本，只有它允许时钟变量）。已有数据库换时钟：down 再 up。
+# 首次开店时若设了 DEV_CLOCK_START，开店时间以它为基准，所以彩排库要带着变量 reset --real。
 # 数据库容器名为 salon-dev-db-$DB_PORT，随 DEV_DB_PORT 变化。
 #
 # 进程的 pid 和日志在 .dev/ 下。停止进程只按 pid 文件里的进程组，不按名字匹配。
@@ -240,10 +245,12 @@ up() {
     BOOTSTRAP_PASSWORD=$OWNER_PASSWORD "$STATE/salon" bootstrap -tenant 本店 -store 本店 \
       -owner-name 王老板 -owner-number 001 -owner-account "$OWNER_ACCOUNT" >/dev/null
     # 新开发环境从上月开店，让开发和端到端测试可以锁定已结束的月份。
-    docker exec "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -c "UPDATE stores SET created_at = (date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'Asia/Shanghai'"
+    # 设了 DEV_CLOCK_START 时以它为"现在"，开店月份才早于彩排那天。
+    docker exec "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -c "UPDATE stores SET created_at = (date_trunc('month', coalesce(nullif('${DEV_CLOCK_START:-}', '')::timestamptz, now()) AT TIME ZONE 'Asia/Shanghai') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'Asia/Shanghai'"
   fi
   JWT_SECRET=dev-secret-dev-secret-dev-secret-0123 HTTP_ADDR=$BACKEND_ADDR \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
+    DEV_MODE=1 DEV_CLOCK_START="${DEV_CLOCK_START:-}" DEV_CLOCK_SPEED="${DEV_CLOCK_SPEED:-}" \
     AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" \
     start_proc backend "$ROOT/backend" "${BACKEND_ADDR##*:}" "$STATE/salon" serve
   wait_for backend curl --max-time 2 -sf "http://$BACKEND_ADDR/healthz"
@@ -283,19 +290,29 @@ real_import() {
     --out "$STATE/real" --accounts-out "$STATE/real-accounts.json")
 }
 
+# 把存档近 6 个月的到店记录直接补进开发库（#431，reset --real --visits 才调）；失败要让 reset 失败。
+real_visits() {
+  (cd "$ROOT/scripts" && python3 -m mgj visits --api "http://$BACKEND_ADDR" \
+    --account "$OWNER_ACCOUNT" --password "$OWNER_PASSWORD" --container "$DB_CONTAINER")
+}
+
 reset() {
-  local real=0
-  case "${1:-}" in
-    "") ;;
-    --real) real=1 ;;
-    *) log "usage: scripts/dev.sh reset [--real]"; exit 2 ;;
-  esac
+  local real=0 visits=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --real) real=1 ;;
+      --visits) visits=1 ;;
+      *) log "usage: scripts/dev.sh reset [--real [--visits]]"; exit 2 ;;
+    esac
+  done
+  if [ "$visits" = 1 ] && [ "$real" != 1 ]; then log "--visits 只能和 --real 一起用：scripts/dev.sh reset --real --visits"; exit 2; fi
   # 存档找不到就在删库前报错，不退回假数据。
   if [ "$real" = 1 ]; then (cd "$ROOT/scripts" && python3 -m mgj real --check-archive); fi
   down
   docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
   up
   if [ "$real" = 1 ]; then real_import; fi
+  if [ "$visits" = 1 ]; then real_visits; fi
 }
 
 status() {
@@ -308,9 +325,9 @@ status() {
 case "${1:-}" in
   up) up ;;
   down) down ;;
-  reset) reset "${2:-}" ;;
+  reset) shift; reset "$@" ;;
   status) status ;;
   mcp-up) mcp_up ;;
   mcp-down) mcp_down ;;
-  *) log "usage: scripts/dev.sh up|down|reset [--real]|status|mcp-up|mcp-down"; exit 2 ;;
+  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down"; exit 2 ;;
 esac

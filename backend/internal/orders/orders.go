@@ -87,12 +87,13 @@ func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, er
 		}
 		customerID = id
 	}
-	row, err := env.Q.CreateOrder(ctx, dbgen.CreateOrderParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: customerID, Gender: in.Gender, Designated: in.Designated, SettingsSnapshotID: snapshot.ID, BusinessDate: pgtype.Date{Time: snapshot.BusinessDate, Valid: true}, OpenedBy: env.Caller.StaffID, Backfill: backfill})
+	row, err := env.Q.CreateOrder(ctx, dbgen.CreateOrderParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: customerID, Gender: in.Gender, Designated: in.Designated, SettingsSnapshotID: snapshot.ID, BusinessDate: pgtype.Date{Time: snapshot.BusinessDate, Valid: true}, OpenedBy: env.Caller.StaffID, Backfill: backfill, OpenedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range in.Items {
-		if err := addItem(ctx, env, row.ID, item, snapshot.Rules); err != nil {
+	for i, item := range in.Items {
+		// 同一次操作的 Now 相同；每个项目多 1 微秒，保证按 added_at 排序仍是加入顺序。
+		if err := addItem(ctx, env, row.ID, item, snapshot.Rules, env.Now.Add(time.Duration(i)*time.Microsecond)); err != nil {
 			return nil, err
 		}
 	}
@@ -152,11 +153,11 @@ func addOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput) (*Ord
 		if err != nil {
 			return err
 		}
-		return addItem(ctx, env, row.ID, in.Item, rules)
+		return addItem(ctx, env, row.ID, in.Item, rules, env.Now)
 	})
 }
 
-func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemInput, rules settings.Rules) error {
+func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemInput, rules settings.Rules, addedAt time.Time) error {
 	item, err := catalog.LockReference(ctx, env.Q, env.Caller.StoreID, in.ItemID)
 	if err != nil {
 		return rowError(err)
@@ -181,7 +182,7 @@ func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemIn
 		}
 		categoryRatio = category.PerformanceRatio
 	}
-	row, err := env.Q.CreateOrderItem(ctx, dbgen.CreateOrderItemParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, OrderID: orderID, ItemID: item.ID, ItemName: item.Name, ItemKind: item.Kind, Price: price.Price, PriceSource: price.Source, LevelID: price.LevelID, AddedBy: env.Caller.StaffID, LaborFeeAmount: item.LaborFeeAmount, LaborFeePercent: item.LaborFeePercent, CategoryID: item.CategoryID, CategoryRatio: categoryRatio})
+	row, err := env.Q.CreateOrderItem(ctx, dbgen.CreateOrderItemParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, OrderID: orderID, ItemID: item.ID, ItemName: item.Name, ItemKind: item.Kind, Price: price.Price, PriceSource: price.Source, LevelID: price.LevelID, AddedBy: env.Caller.StaffID, LaborFeeAmount: item.LaborFeeAmount, LaborFeePercent: item.LaborFeePercent, CategoryID: item.CategoryID, CategoryRatio: categoryRatio, AddedAt: pgtype.Timestamptz{Time: addedAt, Valid: true}})
 	if err != nil {
 		return err
 	}
