@@ -65,6 +65,8 @@ func TestOutstandingDebtsOrderAndHistorical(t *testing.T) {
 	cut := s.createItem("剪发", "70.00")
 	shampoo := s.createItem("洗发水", "30.00")
 	o := s.order(s.customer, cut)
+	// 加项目时刻取注入时钟；拨后一分钟，项目顺序才不靠随机 id 定。
+	s.SetNow(time.Date(2026, 11, 25, 12, 1, 0, 0, settings.Location))
 	s.call("add_order_item", map[string]any{"order_id": o["id"], "item": map[string]any{"item_id": shampoo, "staff": []any{}}}, 200)
 	s.checkout(o, payment("debt", "100"))
 	s.historical("40")
