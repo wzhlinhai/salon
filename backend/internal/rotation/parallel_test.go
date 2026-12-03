@@ -276,7 +276,7 @@ func TestParallelRejectsOrderAlreadyServing(t *testing.T) {
 	order := s.openFor(a, false, s.item)
 	s.assign(a, false, order)
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": order}), 409, "这张单已经在他手上")
+	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": order}), 409, "这张单已经在他手上，不用再点客")
 	if s.snapshot() != before {
 		t.Fatal("rejected assignment changed data")
 	}
