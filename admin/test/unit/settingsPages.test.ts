@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+import { changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections } from '~/utils/settingsPages'
+
+const groups = [{ key: 'business', label: '营业' }, { key: 'ai', label: 'AI 提醒' }]
+
+describe('settingSections', () => {
+  it('门店在最前，后端分组照原顺序，顾客来源和修改记录在后', () => {
+    expect(settingSections(groups, true).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'changes'])
+  })
+
+  it('不能看修改记录的人没有这一组', () => {
+    expect(settingSections(groups, false).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources'])
+  })
+})
+
+describe('currentSection', () => {
+  it('地址里的组存在就用它，不存在或没写回第一组', () => {
+    const sections = settingSections(groups, false)
+    expect(currentSection(sections, 'ai')?.key).toBe('ai')
+    expect(currentSection(sections, 'nope')?.key).toBe('store')
+    expect(currentSection(sections, undefined)?.key).toBe('store')
+  })
+})
+
+const row = (key: string, label: string, hint: string, isDefault: boolean) => ({ key, label, hint, group: 'performance', is_default: isDefault })
+
+describe('changedCount', () => {
+  it('只数不是系统默认的', () => {
+    expect(changedCount([row('a', '甲', '', true), row('b', '乙', '', false), row('c', '丙', '', false)])).toBe(2)
+  })
+})
+
+describe('业绩比例', () => {
+  it('按 key 前缀认出比例项，支付方式列去掉「业绩比例」', () => {
+    expect(isRatio('performance_ratio_cash')).toBe(true)
+    expect(isRatio('performance_split')).toBe(false)
+    expect(ratioName('卡余额赠送金业绩比例')).toBe('卡余额赠送金')
+  })
+})
+
+describe('matchSettings', () => {
+  const items = [row('a', '营业日结束时间', '过了这个点算第二天', true), row('b', '现金业绩比例', '这种支付方式付的钱按百分之几计入业绩', true)]
+
+  it('名字或说明里有就命中，空白不算输入', () => {
+    expect(matchSettings(items, '结束').map(s => s.key)).toEqual(['a'])
+    expect(matchSettings(items, '支付方式').map(s => s.key)).toEqual(['b'])
+    expect(matchSettings(items, '  ')).toEqual([])
+  })
+})

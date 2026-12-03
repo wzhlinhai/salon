@@ -138,6 +138,7 @@ type Chat struct {
 	subRuns      SubRunStore
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
+	stream       StreamFunc
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -213,6 +214,12 @@ func (c *Chat) WithMCP(m *MCP, check func(ctx context.Context, texts []string) e
 	return c
 }
 
+// WithStream 设置增量事件的接收函数：模型文字、开始调工具、重试；不设置时和以前完全一样（模型一次返回完整回复）。返回自身，便于链式构造。
+func (c *Chat) WithStream(stream StreamFunc) *Chat {
+	c.stream = stream
+	return c
+}
+
 // WithExtension 给对话附加工具和提示；不设置时和以前完全一样。返回自身，便于链式构造。
 func (c *Chat) WithExtension(e Extension) *Chat {
 	c.extension = e
@@ -259,7 +266,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	loop := Loop{
 		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)},
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: c.record, Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep,
+		Record: c.record, Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep, Stream: c.stream,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)

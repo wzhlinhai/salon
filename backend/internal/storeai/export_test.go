@@ -2,10 +2,12 @@ package storeai
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
@@ -54,3 +56,11 @@ func MCPArgsCheckForTest(pool *pgxpool.Pool, tenantID, storeID uuid.UUID) func(c
 		return db.InTenant(ctx, pool, tenantID, fn)
 	}, storeID)
 }
+
+// NotifyQuotaForTest 在 q 的事务里调一次额度提醒，让外部测试包并发地撞同一个对象。
+func NotifyQuotaForTest(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, limitYuan int, day time.Time) error {
+	return notifyQuota(ctx, q, now, tenantID, storeID, &ai.DailyLimitError{LimitYuan: limitYuan, Day: day})
+}
+
+// QuotaSubjectForTest 返回某门店某营业日额度提醒的对象。
+func QuotaSubjectForTest(storeID uuid.UUID, day time.Time) Subject { return quotaSubject(storeID, day) }

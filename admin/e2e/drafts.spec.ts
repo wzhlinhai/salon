@@ -352,7 +352,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
 test('Ctrl K：输入页面名回车仍打开页面，说一句话回车交给 AI', async ({ page }) => {
   await mockChat(page, () => ({ reply: '收到。' }))
   await login(page, owner.account, owner.password)
-  const input = page.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const input = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
 
   await page.keyboard.press('Control+k')
   await input.fill('收银')
@@ -444,7 +444,7 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
   // 关掉面板，从 Ctrl K 又交给 AI 一句：上一句还没回完，这句放进面板输入框，不丢。
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+k')
-  const search = page.getByPlaceholder('找顾客、员工、页面，或说一句话交给 AI')
+  const search = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await search.fill('第二句')
   await expect(page.locator('[role=option][data-highlighted]')).toHaveText('问 AI：第二句')
   await expect(async () => {
@@ -734,4 +734,67 @@ test('没发成的话只能复制，不能撤回和修改', async ({ page }) => 
   await expect(asked.getByRole('button', { name: '复制' })).toBeVisible()
   await expect(asked.getByTestId('ai-rewind')).toHaveCount(0)
   await expect(asked.getByTestId('ai-revise')).toHaveCount(0)
+})
+
+// #464：AI 边想边说。流里的事件一次给完、不发 done，流结束后面板退回轮询，轮询放行前能看到流式显示的样子。
+function sse(events: [string, object][]) {
+  return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')
+}
+
+test('流里的字先显示，重试清掉重来，计划清单和转圈旁写正在做什么；存库后换成记录里的回答', async ({ page }) => {
+  const { conversations } = await mockChat(page, () => ({ reply: '张三今天下午三点有预约。', conversation_id: CONVERSATION, pendingPolls: 1000 }))
+  let auth: string | undefined
+  await page.route(`**/api/ai/conversations/${CONVERSATION}/stream`, async (route) => {
+    auth = route.request().headers().authorization
+    await route.fulfill({
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: ': keep-alive\n\n' + sse([['delta', { text: '先说错的' }], ['reset', {}], ['delta', { text: '我先查一下' }], ['plan', { items: [{ step: '查张三的预约', status: 'done' }, { step: '告诉店长几点', status: 'in_progress' }] }], ['tool', { label: '查预约' }], ['delta', { text: '张三今天' }], ['delta', { text: '下午' }]])
+    })
+  })
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '张三今天几点来')
+  const panel = aiPanel(page)
+  // 调工具前的过渡话（我先查一下）在工具开始时清掉，只留工具之后的回答。
+  await expect(panel.getByTestId('ai-streaming')).toHaveText('张三今天下午')
+  await expect(panel.getByTestId('ai-thinking')).toHaveText('正在想…')
+  const plan = panel.getByTestId('ai-plan').getByRole('listitem')
+  await expect(plan).toHaveText(['查张三的预约', '告诉店长几点'])
+  await expect(plan.nth(0)).toHaveAttribute('data-status', 'done')
+  await expect(plan.nth(1)).toHaveAttribute('data-status', 'in_progress')
+  expect(auth).toMatch(/^Bearer /)
+
+  conversations.get(CONVERSATION)!.pendingPolls = 0
+  await expect(panel.getByText('张三今天下午三点有预约。')).toBeVisible()
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-plan')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
+})
+
+test('正在调工具时转圈旁写工具名，之前的过渡话不再显示', async ({ page }) => {
+  await mockChat(page, () => ({ reply: '查好了。', conversation_id: CONVERSATION, pendingPolls: 1000 }))
+  await page.route(`**/api/ai/conversations/${CONVERSATION}/stream`, route => route.fulfill({
+    headers: { 'Content-Type': 'text/event-stream' },
+    body: sse([['delta', { text: '我先查一下' }], ['tool', { label: '查预约' }]])
+  }))
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '张三今天几点来')
+  const panel = aiPanel(page)
+  await expect(panel.getByTestId('ai-thinking')).toHaveText('正在查预约…')
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+})
+
+test('流连不上时照旧每秒取一次对话，回答照样出来', async ({ page }) => {
+  await mockChat(page, () => ({ reply: '好的，记下了。', conversation_id: CONVERSATION, pendingPolls: 2 }))
+  let streams = 0
+  await page.route('**/api/ai/conversations/*/stream', async (route) => {
+    streams++
+    await route.fulfill({ status: 503, json: { detail: 'unavailable' } })
+  })
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '记一下')
+  const panel = aiPanel(page)
+  await expect(panel.getByText('好的，记下了。')).toBeVisible()
+  await expect(panel.getByTestId('ai-streaming')).toHaveCount(0)
+  expect(streams).toBe(1)
 })
