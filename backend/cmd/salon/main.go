@@ -169,7 +169,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
 	}
 	if agentOn {
-		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp}
+		if name := ai.ModelName(model()); name != "" {
+			if _, priced := prices[name]; !priced {
+				slog.Warn("ai daily cost limit: current model has no price in "+aiusage.PricesEnv+", its calls are not counted toward the limit", "model", name)
+			}
+		}
+		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Limit: aiusage.NewLimiter(prices, time.Now)}
 		go storeai.RunLoop(ctx, pool, time.Now, runner.Run, slog.Default())
 	}
 	slog.Info("store ai agent", "enabled", agentOn)

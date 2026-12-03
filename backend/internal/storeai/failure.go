@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
 
@@ -16,6 +17,13 @@ import (
 // 失败提醒不会被同一对象上的写提醒替换、撤回，也不会和它们互相算重复。
 // 对象编号用失败事件的对象编号；事件没有对象时用事件自己的编号。
 const SubjectAIFailure = "ai_failure"
+
+// SubjectAIQuota 是「今天的 AI 额度用完了」提醒的对象类别；对象编号由门店和营业日算出，
+// 所以同一营业日对同一位老板只发一条，重启进程也不会重发（靠发件箱里已有的提醒判重）。
+const SubjectAIQuota = "ai_quota"
+
+// quotaNamespace 是额度提醒对象编号的命名空间。
+var quotaNamespace = uuid.MustParse("6f1c2c9e-3a0e-4d57-9a43-6b7d1d2f8a10")
 
 // maxFailureBodyRunes 是失败提醒正文的字数上限，和发件箱正文的限制一致。
 const maxFailureBodyRunes = 200
@@ -101,7 +109,7 @@ func notifyFailed(ctx context.Context, q *dbgen.Queries, now time.Time, failed [
 			return err
 		}
 		for _, owner := range owners {
-			if err := notifyOwner(ctx, q, now, event, subject, owner, reason); err != nil {
+			if err := notifyOwner(ctx, q, now, event.TenantID, event.StoreID, subject, owner, failureBody(event, reason)); err != nil {
 				return err
 			}
 		}
@@ -109,24 +117,56 @@ func notifyFailed(ctx context.Context, q *dbgen.Queries, now time.Time, failed [
 	return nil
 }
 
-func notifyOwner(ctx context.Context, q *dbgen.Queries, now time.Time, event dbgen.AiInboxEvent, subject Subject, owner uuid.UUID, reason string) error {
+// quotaSubject 是某门店某营业日额度提醒的对象：编号由门店和营业日算出，同一天同一家店固定不变。
+func quotaSubject(storeID uuid.UUID, day time.Time) Subject {
+	return Subject{Kind: SubjectAIQuota, ID: uuid.NewSHA1(quotaNamespace, []byte(storeID.String()+day.Format("2006-01-02")))}
+}
+
+// quotaBody 是额度提醒的正文。
+func quotaBody(limit *ai.DailyLimitError) string {
+	return truncateRunes(fmt.Sprintf("AI 今天的额度用完了（上限 %d 元）：后台运行已暂停、员工对话暂时不能用，新的营业日自动恢复。"+
+		"要现在继续用，请在设置里调高「AI 每天最多花多少钱」。", limit.LimitYuan), maxFailureBodyRunes)
+}
+
+// notifyQuota 在本营业日第一次撞上每日花费上限时，给本店每位在职老板写一条 tier=now 的提醒；
+// 同一营业日、同一位老板只一条：判重靠发件箱里已有的同对象提醒（对象编号由门店和营业日算出），不靠进程内存。
+// 必须和置 failed 的更新在同一个事务里调用，理由同 notifyFailed。
+func notifyQuota(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, limit *ai.DailyLimitError) error {
+	subject := quotaSubject(storeID, limit.Day)
+	owners, err := q.ListOwnerIDs(ctx, storeID)
+	if err != nil {
+		return err
+	}
+	if err := q.LockOutboxSubject(ctx, dbgen.LockOutboxSubjectParams{StoreID: storeID, SubjectKind: subject.Kind, SubjectID: subject.ID}); err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		if err := notifyOwner(ctx, q, now, tenantID, storeID, subject, owner, quotaBody(limit)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// notifyOwner 给一位老板写一条 tier=now 的提醒；该老板在这个对象上已有待发或已发的提醒就跳过。
+func notifyOwner(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, subject Subject, owner uuid.UUID, body string) error {
 	// 锁住收件人行再写，写的时候老板刚被停用就不发。
 	if _, err := q.GetActiveStaffForShare(ctx, dbgen.GetActiveStaffForShareParams{
-		TenantID: event.TenantID, StoreID: event.StoreID, StaffID: owner,
+		TenantID: tenantID, StoreID: storeID, StaffID: owner,
 	}); errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return err
 	}
 	exists, err := q.HasOutboxForSubject(ctx, dbgen.HasOutboxForSubjectParams{
-		StoreID: event.StoreID, RecipientID: owner, SubjectKind: subject.Kind, SubjectID: subject.ID,
+		StoreID: storeID, RecipientID: owner, SubjectKind: subject.Kind, SubjectID: subject.ID,
 	})
 	if err != nil || exists {
 		return err
 	}
 	_, err = q.InsertOutbox(ctx, dbgen.InsertOutboxParams{
-		TenantID: event.TenantID, StoreID: event.StoreID, RecipientID: owner, Tier: "now",
-		SubjectKind: subject.Kind, SubjectID: subject.ID, Body: failureBody(event, reason), QueuedAt: timestamp(now),
+		TenantID: tenantID, StoreID: storeID, RecipientID: owner, Tier: "now",
+		SubjectKind: subject.Kind, SubjectID: subject.ID, Body: body, QueuedAt: timestamp(now),
 	})
 	return err
 }
