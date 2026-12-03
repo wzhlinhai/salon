@@ -216,3 +216,30 @@ test('今天的轮次写出接的是哪位顾客：结账后照样写，点客�
   await rounds.getByRole('button', { name: customerName }).click()
   await expect(page.getByTestId('customer-peek')).toContainText(customerName)
 })
+
+test('在做的人也能接点他的客：位置不动、记另有几位点客，撤销时整段服务一起撤', async ({ page }) => {
+  const { queue, staff: [a, b] } = await makeQueue(2)
+  const desk = await hire('前台')
+  await login(page, desk.account, desk.password)
+  await page.goto(`/rotation?queue=${queue.id}`)
+  for (const s of [a!, b!]) {
+    await page.getByTestId('off-duty').locator(`li[data-staff="${s.name}"]`).getByRole('button', { name: '到岗' }).click()
+    await expect(onDuty(page, s.name)).toBeVisible()
+  }
+
+  await page.getByTestId('assign-next').click()
+  await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'serving')
+  await onDuty(page, a!.name).getByRole('button', { name: '点客' }).click()
+  await expect(page.getByText(`${a!.name} 又接了一位点客`, { exact: true })).toBeVisible()
+  await expect(onDuty(page, a!.name)).toContainText('在做 · 另有 1 位点客')
+  await expect(onDuty(page, a!.name)).toContainText('今天 2 位 · 轮 1 · 点 1')
+  await expect(page.getByTestId('on-duty').locator('li').first()).toHaveAttribute('data-staff', a!.name)
+  await expect(page.getByTestId('next-up')).toHaveText(b!.name)
+  await expect(page.getByTestId('rotation-events')).toContainText(`${a!.name} 服务中又接了一位点客`)
+
+  await onDuty(page, a!.name).getByRole('button', { name: '撤销接客' }).click()
+  await expect(page.getByText(`已撤销 ${a!.name} 这段服务（含另 1 位点客），不算一轮`, { exact: true })).toBeVisible()
+  await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'waiting')
+  await expect(onDuty(page, a!.name)).toContainText('今天还没接')
+  await expect(page.getByTestId('rotation-rounds').locator('li')).toHaveCount(0)
+})

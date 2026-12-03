@@ -47,7 +47,8 @@ type Turn struct {
 	Status            string     `json:"status" enum:"off,waiting,serving,resting,covered"`
 	Position          int        `json:"position"`
 	HalfPending       bool       `json:"half_pending" doc:"已经记过一次半轮，下一次半轮排到队尾"`
-	ServingDesignated bool       `json:"serving_designated" doc:"正在服务的是点客"`
+	ServingDesignated bool       `json:"serving_designated" doc:"这段服务第一次接的是点客"`
+	ServingExtra      int        `json:"serving_extra" doc:"服务中还没结账的穿插点客数"`
 }
 
 // Queue 是一个轮牌队列。
@@ -211,7 +212,7 @@ type RotationEvent struct {
 	ID           uuid.UUID  `json:"id"`
 	QueueID      uuid.UUID  `json:"queue_id"`
 	BusinessDate string     `json:"business_date" format:"date"`
-	Kind         string     `json:"kind" enum:"join,leave,assign,release,skip,auto_skip,cover,uncover,rest,rest_end,drag,advance_whole,advance_half,advance_designated_no_turn"`
+	Kind         string     `json:"kind" enum:"join,leave,assign,assign_parallel,release,skip,auto_skip,cover,uncover,rest,rest_end,drag,advance_whole,advance_half,advance_designated_no_turn,advance_parallel,release_on_checkout"`
 	Actor        staff.Ref  `json:"actor"`
 	CreatedAt    time.Time  `json:"created_at"`
 }

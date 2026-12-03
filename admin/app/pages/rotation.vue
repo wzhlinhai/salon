@@ -167,12 +167,16 @@ function assignNext() {
   act(q => api.POST('/api/ops/assign_turn', { body: { queue_id: q } }), r => `轮到${servingName(r, before) ?? '下一位'}接客`)
 }
 
+// 在做的人也能接点他的客（#479）：记一位穿插点客，不动他在牌上的位置。
 function designate(t: Turn) {
-  act(q => api.POST('/api/ops/assign_turn', { body: { queue_id: q, staff_id: t.staff.id, designated: true } }), () => `${t.staff.name} 点客接客`)
+  const text = t.status === 'serving' ? `${t.staff.name} 又接了一位点客` : `${t.staff.name} 点客接客`
+  act(q => api.POST('/api/ops/assign_turn', { body: { queue_id: q, staff_id: t.staff.id, designated: true } }), () => text)
 }
 
+// 撤销的是整段服务：穿插的点客一起撤掉。
 function release(t: Turn) {
-  act(q => api.POST('/api/ops/release_turn', { body: { queue_id: q, staff_id: t.staff.id } }), () => `已撤销 ${t.staff.name} 这次接客，不算一轮`)
+  const text = t.serving_extra ? `已撤销 ${t.staff.name} 这段服务（含另 ${t.serving_extra} 位点客），不算一轮` : `已撤销 ${t.staff.name} 这次接客，不算一轮`
+  act(q => api.POST('/api/ops/release_turn', { body: { queue_id: q, staff_id: t.staff.id } }), () => text)
 }
 
 function join(staff: { id: string, name: string }) {
@@ -303,7 +307,7 @@ const shownEvents = computed(() => showAllEvents.value ? events.value : events.v
 // ---- 今天的轮次（样稿 04）：谁接了谁，轮到的还是点的 ----
 // 撤销接客抵掉这人上一次接客。接的是哪位顾客：这人接客之后第一次结账记下的单；还在做的，找他名下最近开的挂单。
 type Order = components['schemas']['Order']
-interface Round { id: string, at: string, staff: RotationEvent['staff'], designated: boolean, orderId: string | null }
+interface Round { id: string, at: string, staff: RotationEvent['staff'], designated: boolean, orderId: string | null, parallel: boolean }
 
 const rounds = computed<Round[]>(() => {
   const asc = [...events.value].reverse()
@@ -311,12 +315,24 @@ const rounds = computed<Round[]>(() => {
   const stacks: Record<string, Round[]> = {}
   for (const e of asc) {
     const stack = (stacks[e.staff.id] ??= [])
-    if (e.kind === 'assign') {
-      const round = { id: e.id, at: e.created_at, staff: e.staff, designated: !!e.designated, orderId: e.order_id }
+    if (e.kind === 'assign' || e.kind === 'assign_parallel') {
+      const parallel = e.kind === 'assign_parallel'
+      const round = { id: e.id, at: e.created_at, staff: e.staff, designated: parallel || !!e.designated, orderId: e.order_id, parallel }
       stack.push(round)
       kept.push(round)
     } else if (e.kind === 'release') {
-      const dropped = stack.pop()
+      // 撤销整段服务：穿插的点客连同这段服务的第一次接客一起抵掉。
+      let dropped = stack.pop()
+      while (dropped) {
+        kept.splice(kept.indexOf(dropped), 1)
+        if (!dropped.parallel) break
+        dropped = stack.pop()
+      }
+    } else if (e.kind === 'release_on_checkout') {
+      // 单上换了人：这次接客不算他的（#476）。
+      let at = stack.findLastIndex(r => r.orderId === e.order_id)
+      if (at < 0) at = stack.findLastIndex(r => !r.orderId && !r.parallel)
+      const dropped = at >= 0 ? stack.splice(at, 1)[0] : undefined
       if (dropped) kept.splice(kept.indexOf(dropped), 1)
     } else if (e.order_id && e.kind.startsWith('advance')) {
       const open = stack.findLast(r => !r.orderId)
@@ -404,7 +420,7 @@ function doingText(t: Turn) {
   if (t.status === 'serving') {
     const last = rounds.value.find(r => r.staff.id === t.staff.id)
     const name = customerOf(orderOf(last?.orderId ?? null))
-    return [name ? `做${name}` : '在做', t.serving_designated && '点客'].filter(Boolean).join(' · ')
+    return [name ? `做${name}` : '在做', t.serving_designated && '点客', t.serving_extra && `另有 ${t.serving_extra} 位点客`].filter(Boolean).join(' · ')
   }
   if (t.status === 'resting') return `休息到 ${formatAttendanceTime(t.rest_until)}`
   if (t.status === 'covered') return '盖牌'
@@ -417,7 +433,9 @@ function eventText(e: RotationEvent): string {
     case 'join': return '到岗'
     case 'leave': return '离岗'
     case 'assign': return e.designated ? '点客接客' : '轮牌接客'
+    case 'assign_parallel': return '服务中又接了一位点客'
     case 'release': return '撤销接客，不算一轮'
+    case 'release_on_checkout': return '单上换了人，回到等待，不算一轮'
     case 'skip': return `被跳过${reason}`
     case 'auto_skip': return `自动跳过${reason}`
     case 'cover': return '盖牌'
@@ -428,6 +446,7 @@ function eventText(e: RotationEvent): string {
     case 'advance_whole': return '结账，算一轮排到队尾'
     case 'advance_half': return '结账，记半轮'
     case 'advance_designated_no_turn': return '点客结账，不占轮'
+    case 'advance_parallel': return '点客结账，手上还有客，位置不动'
   }
   return e.kind
 }
@@ -612,7 +631,10 @@ function onMembersSaved() {
                   <UButton size="lg" color="neutral" variant="outline" class="whitespace-nowrap" :disabled="busy" @click="askSkip(t)">跳过…</UButton>
                 </template>
                 <UButton v-else-if="t.status === 'waiting'" color="neutral" variant="outline" :disabled="busy" @click="designate(t)">点客</UButton>
-                <UButton v-else-if="t.status === 'serving'" color="neutral" variant="ghost" :disabled="busy" @click="release(t)">撤销接客</UButton>
+                <template v-else-if="t.status === 'serving'">
+                  <UButton color="neutral" variant="outline" :disabled="busy" @click="designate(t)">点客</UButton>
+                  <UButton color="neutral" variant="ghost" :disabled="busy" @click="release(t)">撤销接客</UButton>
+                </template>
                 <UButton v-else-if="t.status === 'resting'" color="neutral" variant="outline" :disabled="busy" @click="endRest(t)">结束休息</UButton>
                 <UButton v-else-if="t.status === 'covered'" color="neutral" variant="outline" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
               </div>

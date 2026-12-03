@@ -3585,6 +3585,8 @@ class RehearsalState(ReplayStubState):
             if self.fail_assign and payload.get("order_id") == self.fail_assign:
                 raise ApiError(409, "张岩 不在轮牌里；顾客 合成顾客 手机 13800138000；原员工 离职丁")
             return {}
+        if operation == "release_turn":
+            return {}
         if operation == "checkout_orders" and self.fail_checkout:
             if payload["orders"][0]["order_id"] == self.fail_checkout:
                 raise ApiError(422, "卡余额不足")
@@ -3915,6 +3917,21 @@ class RehearsalTests(unittest.TestCase):
         self.assertIn("## 失败汇总", text)
         self.assertIn("## 只算结账成功的单（2 张）", text)
         self.assertTrue(any("卡余额不足" in n and "存档截止日" in n for n in result["notes"]))
+        # 结账没成的单撤销它占的轮牌，撤的是这张单接轮牌时的那位员工（#479）。
+        assigned = [c["payload"]["staff_id"] for c in _state.calls if c["op"] == "assign_turn" and c["payload"]["order_id"] == "order-9"]
+        released = [c["payload"] for c in _state.calls if c["op"] == "release_turn"]
+        self.assertEqual(released, [{"queue_id": "queue-1", "staff_id": assigned[0]}])
+        self.assertTrue(any("共撤销 1 次" in n for n in result["notes"]))
+        # 结账成功的单不撤销。
+        result, state, _real = self.rehearse()
+        self.assertEqual([c for c in state.calls if c["op"] == "release_turn"], [])
+        self.assertTrue(any("共撤销 0 次" in n for n in result["notes"]))
+
+    def test_no_release_without_turn(self):
+        # 接轮牌失败的单没有占轮牌：结账失败时不撤销。
+        result, state, _real = self.rehearse(fail_assign="order-9", fail_checkout="order-9")
+        self.assertEqual([c for c in state.calls if c["op"] == "release_turn"], [])
+        self.assertEqual([f for f in result["failures"] if f["kind"] == "release_turn"], [])
 
     def test_late_events_are_reported(self):
         log = [

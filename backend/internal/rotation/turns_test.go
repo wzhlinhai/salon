@@ -350,7 +350,7 @@ func TestRestExpiryPersistsOnWrite(t *testing.T) {
 		s.call("skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "reason": "休息"}, 200)
 		assertRestPersisted(t, s, s.members[0], 1)
 	})
-	t.Run("advance with unchanged targets", func(t *testing.T) {
+	t.Run("advance releasing another turn", func(t *testing.T) {
 		s := openRotation(t)
 		s.join(s.members[0])
 		s.join(s.members[1])

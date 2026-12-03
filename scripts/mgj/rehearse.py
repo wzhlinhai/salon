@@ -315,6 +315,7 @@ class Rehearsal:
         self.failures = []
         self.log = []
         self.skipped_opens = 0
+        self.released_turns = 0
 
     def fail(self, event, error, kind=None):
         if isinstance(error, ApiError):
@@ -390,6 +391,7 @@ class Rehearsal:
                 "staff_id": self.staff_id(names[0]),
             }
             self.client.op("assign_turn", turn)
+            self.bills[bill["bill_no"]]["turn_staff"] = turn["staff_id"]
         except Exception as error:  # noqa: BLE001
             self.fail(event, error, "assign_turn")
 
@@ -419,6 +421,18 @@ class Rehearsal:
         except Exception as error:  # noqa: BLE001
             replay.failure_record(state["record"], error)
             self.fail(event, error)
+            self.release_turn(event, state)
+
+    def release_turn(self, event, state):
+        """结账没成的单：撤销这张单占的轮牌（不算一轮），员工回到等待，后面的单才接得上（#479）。"""
+        staff_id = state.get("turn_staff")
+        if staff_id is None:
+            return
+        try:
+            self.client.op("release_turn", {"queue_id": self.queue_id, "staff_id": staff_id})
+            self.released_turns += 1
+        except Exception as error:  # noqa: BLE001
+            self.fail(event, error, "release_turn")
 
     def card_sale(self, event):
         value = event["value"]
@@ -895,6 +909,8 @@ def run(
             "卡余额是存档截止日导入的最终余额，不是彩排当天的余额；结账报「卡余额不足」属彩排口径，不是系统问题。",
             "开卡前已有同卡种的卡（存档导入）就跳过开卡，共跳过 %d 次；开卡前的刷卡用的是导入时的最终余额，不是当天开卡时的余额。"
             % rehearsal.skipped_opens,
+            "结账没成的单撤销了它占的轮牌（不算一轮、员工回到等待），共撤销 %d 次；撤销的是这名员工手上整段服务。"
+            % rehearsal.released_turns,
             "员工考勤在存档里没有，打卡由当天各人第一张单前 %d 分钟、最后一张单后 %d 分钟推出；单据只有一个时刻，按它结账、提前 %d 分钟开单。"
             % (PUNCH_MARGIN_MINUTES, PUNCH_MARGIN_MINUTES, service_minutes)
         ],

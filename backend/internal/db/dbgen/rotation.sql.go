@@ -294,7 +294,7 @@ func (q *Queries) GetRotationQueue(ctx context.Context, arg GetRotationQueuePara
 
 const insertRotationTurn = `-- name: InsertRotationTurn :one
 INSERT INTO rotation_turns (tenant_id, store_id, queue_id, business_date, staff_id, position, status)
-VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING tenant_id, store_id, id, queue_id, business_date, staff_id, position, status, half_pending, rest_until, serving_order_id, serving_designated, created_at, updated_at
+VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING tenant_id, store_id, id, queue_id, business_date, staff_id, position, status, half_pending, rest_until, serving_order_id, serving_designated, created_at, updated_at, serving_since, serving_extra
 `
 
 type InsertRotationTurnParams struct {
@@ -333,6 +333,8 @@ func (q *Queries) InsertRotationTurn(ctx context.Context, arg InsertRotationTurn
 		&i.ServingDesignated,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ServingSince,
+		&i.ServingExtra,
 	)
 	return i, err
 }
@@ -412,7 +414,7 @@ func (q *Queries) ListAllRotationMembers(ctx context.Context, storeID uuid.UUID)
 }
 
 const listPreviousRotationTurns = `-- name: ListPreviousRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at FROM rotation_turns t
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 WHERE t.store_id = $1 AND t.queue_id = $2
  AND t.business_date = (
    SELECT max(p.business_date) FROM rotation_turns p
@@ -451,6 +453,8 @@ func (q *Queries) ListPreviousRotationTurns(ctx context.Context, arg ListPreviou
 			&i.ServingDesignated,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
 		); err != nil {
 			return nil, err
 		}
@@ -664,7 +668,7 @@ func (q *Queries) ListRotationQueues(ctx context.Context, storeID uuid.UUID) ([]
 }
 
 const listRotationTurns = `-- name: ListRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, s.name AS staff_name, s.number AS staff_number
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra, s.name AS staff_name, s.number AS staff_number
 FROM rotation_turns t JOIN staff s ON s.tenant_id = t.tenant_id AND s.id = t.staff_id
 WHERE t.store_id = $1 AND t.queue_id = $2 AND t.business_date = $3
 ORDER BY t.position, t.staff_id
@@ -691,6 +695,8 @@ type ListRotationTurnsRow struct {
 	ServingDesignated bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	ServingSince      pgtype.Timestamptz
+	ServingExtra      int32
 	StaffName         string
 	StaffNumber       string
 }
@@ -719,6 +725,8 @@ func (q *Queries) ListRotationTurns(ctx context.Context, arg ListRotationTurnsPa
 			&i.ServingDesignated,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
 			&i.StaffName,
 			&i.StaffNumber,
 		); err != nil {
@@ -733,7 +741,7 @@ func (q *Queries) ListRotationTurns(ctx context.Context, arg ListRotationTurnsPa
 }
 
 const listServingRotationTurns = `-- name: ListServingRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at FROM rotation_turns t
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 WHERE t.store_id = $1 AND t.business_date = $2
  AND t.status = 'serving' AND t.staff_id = ANY($3::uuid[])
 ORDER BY t.queue_id, t.position
@@ -769,6 +777,8 @@ func (q *Queries) ListServingRotationTurns(ctx context.Context, arg ListServingR
 			&i.ServingDesignated,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
 		); err != nil {
 			return nil, err
 		}
@@ -813,20 +823,16 @@ func (q *Queries) LockAllRotationQueues(ctx context.Context, storeID uuid.UUID) 
 }
 
 const lockCheckoutRotationTurns = `-- name: LockCheckoutRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at FROM rotation_turns t
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 JOIN orders o ON o.tenant_id = t.tenant_id AND o.store_id = t.store_id AND o.id = $1::uuid
 WHERE t.store_id = $2
  AND t.status = 'serving'
  AND (
   t.serving_order_id = $1::uuid
   OR (
-   t.serving_order_id IS NULL
-   AND t.staff_id = ANY($3::uuid[])
-   AND o.opened_at >= (
-    SELECT max(e.created_at) FROM rotation_events e
-    WHERE e.store_id = t.store_id AND e.queue_id = t.queue_id AND e.business_date = t.business_date
-     AND e.staff_id = t.staff_id AND e.kind = 'assign'
-   )
+   t.staff_id = ANY($3::uuid[])
+   AND o.opened_at >= t.serving_since
+   AND (t.serving_order_id IS NULL OR t.serving_extra > 0)
   )
  )
 ORDER BY t.queue_id, t.business_date, t.position, t.staff_id
@@ -863,6 +869,8 @@ func (q *Queries) LockCheckoutRotationTurns(ctx context.Context, arg LockCheckou
 			&i.ServingDesignated,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
 		); err != nil {
 			return nil, err
 		}
@@ -932,7 +940,7 @@ func (q *Queries) LockRotationQueueForUpdate(ctx context.Context, arg LockRotati
 }
 
 const lockRotationTurns = `-- name: LockRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, s.name AS staff_name, s.number AS staff_number
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra, s.name AS staff_name, s.number AS staff_number
 FROM rotation_turns t JOIN staff s ON s.tenant_id = t.tenant_id AND s.id = t.staff_id
 WHERE t.store_id = $1 AND t.queue_id = $2 AND t.business_date = $3
 ORDER BY t.position, t.staff_id
@@ -960,6 +968,8 @@ type LockRotationTurnsRow struct {
 	ServingDesignated bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	ServingSince      pgtype.Timestamptz
+	ServingExtra      int32
 	StaffName         string
 	StaffNumber       string
 }
@@ -988,6 +998,8 @@ func (q *Queries) LockRotationTurns(ctx context.Context, arg LockRotationTurnsPa
 			&i.ServingDesignated,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
 			&i.StaffName,
 			&i.StaffNumber,
 		); err != nil {
@@ -1104,7 +1116,7 @@ WITH served AS (
  FROM rotation_events e
  WHERE e.store_id = $2 AND e.business_date BETWEEN $3 AND $4
   AND e.staff_id IS NOT NULL AND e.order_id IS NOT NULL
-  AND e.kind IN ('advance_whole','advance_half','advance_designated_no_turn')
+  AND e.kind IN ('advance_whole','advance_half','advance_designated_no_turn','advance_parallel')
  GROUP BY e.staff_id, e.order_id
 )
 SELECT served.staff_id, s.name AS staff_name, s.number AS staff_number,
@@ -1250,8 +1262,10 @@ const updateRotationTurn = `-- name: UpdateRotationTurn :exec
 UPDATE rotation_turns
 SET position = $1, status = $2, half_pending = $3,
  rest_until = $4, serving_order_id = $5, serving_designated = $6,
+ serving_extra = $7,
+ serving_since = $8,
  updated_at = clock_timestamp()
-WHERE store_id = $7 AND queue_id = $8 AND business_date = $9 AND staff_id = $10
+WHERE store_id = $9 AND queue_id = $10 AND business_date = $11 AND staff_id = $12
 `
 
 type UpdateRotationTurnParams struct {
@@ -1261,6 +1275,8 @@ type UpdateRotationTurnParams struct {
 	RestUntil         pgtype.Timestamptz
 	ServingOrderID    *uuid.UUID
 	ServingDesignated bool
+	ServingExtra      int32
+	ServingSince      pgtype.Timestamptz
 	StoreID           uuid.UUID
 	QueueID           uuid.UUID
 	BusinessDate      pgtype.Date
@@ -1275,6 +1291,8 @@ func (q *Queries) UpdateRotationTurn(ctx context.Context, arg UpdateRotationTurn
 		arg.RestUntil,
 		arg.ServingOrderID,
 		arg.ServingDesignated,
+		arg.ServingExtra,
+		arg.ServingSince,
 		arg.StoreID,
 		arg.QueueID,
 		arg.BusinessDate,

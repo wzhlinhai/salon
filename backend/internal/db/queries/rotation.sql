@@ -99,13 +99,9 @@ WHERE t.store_id = @store_id
  AND (
   t.serving_order_id = sqlc.arg(order_id)::uuid
   OR (
-   t.serving_order_id IS NULL
-   AND t.staff_id = ANY(sqlc.arg(staff_ids)::uuid[])
-   AND o.opened_at >= (
-    SELECT max(e.created_at) FROM rotation_events e
-    WHERE e.store_id = t.store_id AND e.queue_id = t.queue_id AND e.business_date = t.business_date
-     AND e.staff_id = t.staff_id AND e.kind = 'assign'
-   )
+   t.staff_id = ANY(sqlc.arg(staff_ids)::uuid[])
+   AND o.opened_at >= t.serving_since
+   AND (t.serving_order_id IS NULL OR t.serving_extra > 0)
   )
  )
 ORDER BY t.queue_id, t.business_date, t.position, t.staff_id
@@ -119,6 +115,8 @@ WHERE store_id = @store_id AND queue_id = @queue_id AND business_date = @busines
 UPDATE rotation_turns
 SET position = @position, status = @status, half_pending = @half_pending,
  rest_until = @rest_until, serving_order_id = @serving_order_id, serving_designated = @serving_designated,
+ serving_extra = @serving_extra,
+ serving_since = @serving_since,
  updated_at = clock_timestamp()
 WHERE store_id = @store_id AND queue_id = @queue_id AND business_date = @business_date AND staff_id = @staff_id;
 
@@ -149,7 +147,7 @@ WITH served AS (
  FROM rotation_events e
  WHERE e.store_id = @store_id AND e.business_date BETWEEN @from_date AND @to_date
   AND e.staff_id IS NOT NULL AND e.order_id IS NOT NULL
-  AND e.kind IN ('advance_whole','advance_half','advance_designated_no_turn')
+  AND e.kind IN ('advance_whole','advance_half','advance_designated_no_turn','advance_parallel')
  GROUP BY e.staff_id, e.order_id
 )
 SELECT served.staff_id, s.name AS staff_name, s.number AS staff_number,

@@ -14,7 +14,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-// AdvanceAfterCheckout 在收银成功后推进这张单上的服务员工：点客按设置决定占轮，整轮或半轮按设置排到队尾；接客时没关联单的轮牌，由接客之后开的、有这名员工的单里先结账的那张认领。
+// AdvanceAfterCheckout 在收银成功后推进这张单上的服务员工：点客按设置决定占轮，整轮或半轮按设置排到队尾；没关联单的轮牌由这段服务开始之后开的、有这名员工的单认领；有穿插点客时先扣穿插数，一段服务只算一次轮；挂在这张单上但单上没有该员工的轮牌放回等待（#476）。
 func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) error {
 	rows, err := env.Q.OrderServiceStaff(ctx, dbgen.OrderServiceStaffParams{StoreID: env.Caller.StoreID, OrderID: orderID})
 	if err != nil {
@@ -79,9 +79,6 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 			seen[key] = map[uuid.UUID]bool{}
 			order = append(order, key)
 		}
-		if row.ServingOrderID != nil && !staffIDs[row.StaffID] {
-			continue
-		}
 		if seen[key][row.StaffID] {
 			continue
 		}
@@ -106,7 +103,31 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 			from := turn.turn.Position
 			to := from
 			designated := turn.turn.ServingDesignated
+			linked := turn.turn.ServingOrderID != nil && *turn.turn.ServingOrderID == orderID
 			switch {
+			case !staffIDs[staffID]:
+				// 轮牌挂在这张单上、单上服务员工却没有他（#476）：有穿插点客时只清掉关联，保持服务中；否则回到等待、原位、不占轮。认领查询只会选出单上有他的未关联行，所以走到这里的都挂在这张单上。
+				if turn.turn.ServingExtra > 0 {
+					turn.turn.ServingOrderID = nil
+					turn.dirty = true
+				} else {
+					setWaiting(turn)
+					clearServing(turn)
+					if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
+						return err
+					}
+				}
+			case turn.turn.ServingExtra > 0:
+				// 这段服务里还有没结账的穿插点客：先扣一，员工保持服务中，整段服务最后一张单才推进轮牌。
+				turn.turn.ServingExtra--
+				if linked {
+					turn.turn.ServingOrderID = nil
+				}
+				turn.dirty = true
+				parallelDesignated := true
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_parallel", nil, nil, position(from), position(to), nil, &orderID, &parallelDesignated); err != nil {
+					return err
+				}
 			case designated && rules.RotationDesignatedTakesTurn() == "no":
 				setWaiting(turn)
 				clearServing(turn)
