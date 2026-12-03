@@ -2,11 +2,12 @@
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
 
-from . import extract, fixture, load, loadtest, payroll_recon, real, rehearse, replay, seed
+from . import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
 
@@ -95,6 +96,23 @@ def _parser():
     real_parser.add_argument("--password")
     real_parser.add_argument("--out", type=Path)
     real_parser.add_argument("--accounts-out", type=Path, help="员工开发账号写到这个 JSON（含密码，只放 .dev/）")
+
+    visits_parser = commands.add_parser("visits", help="把存档近 6 个月的到店记录补进开发库（直接写库，开发专用；dev.sh reset --real 调用）")
+    visits_parser.add_argument("--db", type=Path, help="存档路径；默认同 real")
+    visits_parser.add_argument("--api", required=True)
+    visits_parser.add_argument("--account", required=True)
+    visits_parser.add_argument("--password", required=True)
+    visits_parser.add_argument("--container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT（55432）")
+
+    lists_parser = commands.add_parser("ai-lists", help="触发门店 AI 回访清单并导出四类名单（含顾客真名，只放 .dev/ 下）")
+    lists_parser.add_argument("--api", required=True)
+    lists_parser.add_argument("--account", required=True)
+    lists_parser.add_argument("--password", required=True)
+    lists_parser.add_argument("--out", required=True, type=Path)
+    lists_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON；默认 .dev/real-accounts.json，没有就跳过员工提醒")
+    lists_parser.add_argument("--max-per-list", type=int, default=ai_lists.MAX_PER_LIST, help="每类名单最多导出多少条，默认 150")
+    lists_parser.add_argument("--wait-minutes", type=float, default=ai_lists.WAIT_MINUTES, help="等 AI 回访清单跑完的分钟数，默认 10")
+    lists_parser.add_argument("--no-trigger", action="store_true", help="不触发回访清单，只读现有数据")
 
     fixture_parser = commands.add_parser("make-fixture", help="写出合成 SQLite 测试存档")
     fixture_parser.add_argument("path", type=Path)
@@ -249,6 +267,20 @@ def main(argv=None):
                     db, args.api, args.account, args.password, args.out, args.accounts_out
                 )
                 print(real.format_summary(summary))
+        elif args.command == "visits":
+            db = args.db if args.db is not None else real.default_archive()
+            container = args.container or history.default_container(os.environ)
+            summary = history.run(db, args.api, args.account, args.password, container)
+            print(history.format_summary(summary))
+        elif args.command == "ai-lists":
+            accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+            summary = ai_lists.run(
+                args.api, args.account, args.password, args.out, accounts,
+                max_per_list=args.max_per_list, wait_minutes=args.wait_minutes, trigger_run=not args.no_trigger,
+            )
+            print(json.dumps(summary, ensure_ascii=False))
+            if summary["restore_failed"] is not None:
+                return 1
         else:
             fixture.build_fixture(
                 args.path,

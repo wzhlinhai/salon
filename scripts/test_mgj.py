@@ -1,13 +1,15 @@
 """mgj 工具的合成存档测试；不读取任何真实美管加文件。"""
 
 import contextlib
+import csv
 import io
 import json
+import re
 import sqlite3
 import threading
 import unittest
 import zipfile
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,7 +17,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from mgj import extract, fixture, load, loadtest, payroll_recon, rehearse, replay, seed
+from mgj import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, rehearse, replay, seed
 from mgj.__main__ import main
 from mgj.client import ApiError, Client
 
@@ -3977,6 +3979,492 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(speed, 12.0)
         self.assertEqual(now.utcoffset(), timedelta(hours=8))
         self.assertEqual((now.hour, now.minute, now.microsecond), (8, 45, 123456))
+TENANT = "00000000-0000-0000-0000-0000000000a1"
+STORE = "00000000-0000-0000-0000-0000000000b1"
+CUSTOMER = "00000000-0000-0000-0000-0000000000c1"
+POSITION = "00000000-0000-0000-0000-0000000000d1"
+CATEGORY = "00000000-0000-0000-0000-0000000000e1"
+
+
+def history_context(orders=0):
+    def staff(index, name, login=None):
+        return {"id": "00000000-0000-0000-0000-00000000010%d" % index, "name": name, "active": True, "position_id": POSITION, "login_account": login}
+
+    def item(index, name, ratio=100):
+        return {"id": "00000000-0000-0000-0000-00000000020%d" % index, "name": name, "kind": "service", "active": True, "category_id": CATEGORY, "ratio": ratio}
+
+    return {
+        "stores": [{"tenant_id": TENANT, "id": STORE}],
+        "orders": orders,
+        "customers": {"C001": CUSTOMER},
+        "staff": [staff(0, "老板甲", "boss"), staff(1, "张岩"), staff(2, "李锦"), staff(3, "浩宇")],
+        "items": [item(1, "洗吹-造型"), item(2, "护理", 80), item(3, "剪发")],
+        "positions": [{"id": POSITION, "name": "大工", "active": True}],
+    }
+
+
+class FakePsql:
+    def __init__(self, context):
+        self.context = context
+        self.scripts = []
+
+    def query_json(self, sql):
+        return self.context
+
+    def execute(self, script):
+        self.scripts.append(script)
+        return ""
+
+
+class FakeHistoryClient:
+    def __init__(self, business_date="2026-12-02"):
+        self.business_date = business_date
+
+    def login(self, account, password):
+        return {}
+
+    def op(self, name, payload=None):
+        assert name == "get_settings"
+        return {"business_date": self.business_date}
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "fixture.sqlite"
+        fixture.build_fixture(self.db)
+
+        def bill(no, when, customer, items, staff):
+            return {
+                "bill_no": no, "occurred_at": when, "customer_kind": "会员", "customer_id": customer, "gender": "女",
+                "card_type": "", "items": items, "staff": staff, "designated": 0, "payments": [],
+            }
+
+        extra = [
+            bill("B100", "2026-02-01 10:00:00", "C001", "剪发 ¥70", "剪发：张岩"),  # 窗口前
+            bill("B101", "2026-03-12 10:00:00", "C001", "剪发 ¥70", "剪发：张岩"),  # 窗口内最早
+            bill("B102", "2026-05-01 10:00:00", "C999", "剪发 ¥70", "剪发：张岩"),  # 顾客没对应
+            bill("B103", "2026-05-02 10:00:00", "C001", "不存在的项目 ¥10", "不存在的项目：张岩"),  # 项目对不上
+            bill("B104", "2026-05-03 10:00:00", "C001", "剪发 ¥70", "剪发：张岩、不认识的人"),  # 员工对不上，行仍导入
+        ]
+        conn = sqlite3.connect(self.db)
+        try:
+            fixture.insert_bills(conn, extra, first_index=100)
+            conn.commit()
+        finally:
+            conn.close()
+        self.bills = self.read()
+
+    def read(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            bills, bad = history.read_bills(conn)
+        finally:
+            conn.close()
+        self.assertEqual(bad, 0)
+        return bills
+
+    def plan(self, today=date(2026, 12, 2)):
+        return history.plan(self.bills, history_context(), today)
+
+    def test_months_back_clamps_day(self):
+        self.assertEqual(history.months_back(date(2026, 8, 31), 6), date(2026, 2, 28))
+        self.assertEqual(history.months_back(date(2026, 1, 15), 6), date(2025, 7, 15))
+        self.assertEqual(history.months_back(date(2026, 9, 10), 6), date(2026, 3, 10))
+
+    def test_only_last_six_months_are_imported_and_counted(self):
+        result = self.plan()
+        counts = result["counts"]
+        self.assertEqual(counts["archive_bills"], 15)
+        self.assertEqual(counts["before_window"], 1)
+        self.assertEqual(counts["window_bills"], 14)
+        # 窗口内的会员单：B001 B009 B010 B101 B104 导入；B102 顾客没对应；B103 项目没对应；其余是散客。
+        self.assertEqual([v["bill_no"] for v in result["visits"]], ["B101", "B104", "B001", "B009", "B010"])
+        self.assertEqual(counts["imported_bills"], 5)
+        self.assertEqual(counts["skipped_customer_unmapped"], 1)
+        self.assertEqual(counts["skipped_no_item_matched"], 1)
+        self.assertEqual(counts["skipped_item_line_unmatched"], 1)
+        self.assertEqual(counts["skipped_no_customer"], 7)
+        self.assertEqual(counts["staff_unmatched"], 1)
+        self.assertEqual(result["window_start"], date(2026, 3, 10))
+
+    def test_dates_shift_so_last_archive_day_is_day_before_yesterday(self):
+        result = self.plan()
+        self.assertEqual(result["archive_last_day"], date(2026, 9, 10))
+        self.assertEqual(result["shift_days"], 81)
+        self.assertEqual(result["last_day"], date(2026, 11, 30))
+        self.assertEqual(result["first_day"], date(2026, 3, 12) + timedelta(days=81))
+        last = result["visits"][-1]
+        self.assertEqual(last["at"].strftime("%H:%M"), "10:00")
+        # 同一天数平移：另一个当前营业日，最后一天仍是它的前天。
+        other = self.plan(date(2027, 1, 20))
+        self.assertEqual(other["last_day"], date(2027, 1, 18))
+
+    def test_line_values_and_deterministic_ids(self):
+        result = self.plan()
+        visit = [v for v in result["visits"] if v["bill_no"] == "B001"][0]
+        self.assertEqual(visit["customer_id"], CUSTOMER)
+        self.assertEqual([line["price"] for line in visit["lines"]], ["60.00", "50.00"])
+        care = visit["lines"][1]
+        self.assertEqual(care["ratio"], 80)
+        self.assertEqual([slot["slot"] for slot in care["slots"]], [1, 2])
+        self.assertEqual([slot["required"] for slot in care["slots"]], [True, False])
+        self.assertEqual(visit["lines"][1]["added_at"] - visit["lines"][0]["added_at"], timedelta(seconds=1))
+        self.assertEqual(self.plan()["visits"][0]["order_id"], result["visits"][0]["order_id"])
+
+    def test_sql_writes_only_four_tables_plus_snapshot(self):
+        result = self.plan()
+        sql = history.build_sql(result)
+        targets = set(re.findall(r"INSERT INTO (\w+)", sql))
+        self.assertEqual(targets, {"settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions", "day_closes"})
+        self.assertEqual(targets, set(history.WRITTEN_TABLES))
+        for forbidden in ("order_payments", "performance_entries", "guest_visits", "card_ledger", "card_count_ledger", "UPDATE ", "DELETE ", "TRUNCATE"):
+            self.assertNotIn(forbidden, sql)
+        for table, columns in (
+            ("checkouts", history.CHECKOUT_COLUMNS), ("orders", history.ORDER_COLUMNS),
+            ("order_items", history.ITEM_COLUMNS), ("order_item_positions", history.POSITION_COLUMNS),
+            ("day_closes", history.DAY_CLOSE_COLUMNS),
+        ):
+            self.assertIn("INSERT INTO " + table + " (" + ", ".join(columns) + ") VALUES", sql)
+        self.assertEqual(sql.count("INSERT INTO checkouts"), 1)
+        self.assertIn("'paid'", sql)
+        self.assertIn(":'snapshot_id'", sql)
+        self.assertIn("\\gset", sql)
+        rows = history.table_rows(result)
+        self.assertEqual(len(rows["checkouts"]), len(result["visits"]))
+        self.assertEqual(len(rows["day_closes"]), len({v["business_date"] for v in result["visits"]}))
+        self.assertEqual(sql.count("(" + "'" + TENANT), sum(len(r) for r in rows.values()) + 1)
+
+    def test_every_row_has_one_value_per_column(self):
+        rows = history.table_rows(self.plan())
+        columns = {
+            "checkouts": history.CHECKOUT_COLUMNS, "orders": history.ORDER_COLUMNS, "order_items": history.ITEM_COLUMNS,
+            "order_item_positions": history.POSITION_COLUMNS, "day_closes": history.DAY_CLOSE_COLUMNS,
+        }
+        for table, table_rows_ in rows.items():
+            self.assertTrue(table_rows_, table)
+            for row in table_rows_:
+                self.assertEqual(len(row), len(columns[table]), table)
+
+    def test_each_history_day_gets_a_zero_day_close(self):
+        result = self.plan()
+        sql = history.build_sql(result)
+        self.assertEqual(sql.count("INSERT INTO day_closes"), 1)
+        days = sorted({v["business_date"] for v in result["visits"]})
+        rows = history.table_rows(result)["day_closes"]
+        self.assertEqual([row[2] for row in rows], ["'" + d.isoformat() + "'" for d in days])
+        self.assertEqual(rows[0][6:10], ["0", "0", "0", "0"])
+
+    def synthetic(self, bill_no, when, items="剪发 ¥70", staff="剪发：张岩", customer="C001"):
+        return {
+            "bill_no": bill_no, "when": datetime.strptime(when, "%Y-%m-%d %H:%M:%S"), "customer_kind": "会员",
+            "customer_id": customer, "gender": "女", "items": items, "staff": staff, "designated": 0,
+            "bdate": history.business_date_of(datetime.strptime(when, "%Y-%m-%d %H:%M:%S")),
+        }
+
+    def test_empty_and_duplicate_bill_numbers_are_skipped(self):
+        bills = [self.synthetic("X1", "2026-09-01 10:00:00"), self.synthetic("X1", "2026-09-02 10:00:00"), self.synthetic("", "2026-09-03 10:00:00")]
+        result = history.plan(bills, history_context(), date(2026, 12, 2))
+        self.assertEqual(result["counts"]["imported_bills"], 1)
+        self.assertEqual(result["counts"]["skipped_bill_no_duplicate"], 1)
+        self.assertEqual(result["counts"]["skipped_bill_no_empty"], 1)
+
+    def test_unmatched_first_staff_does_not_leave_slot_gap(self):
+        bill = self.synthetic("X1", "2026-09-01 10:00:00", staff="剪发：不认识的人、张岩、李锦")
+        slots = history.plan([bill], history_context(), date(2026, 12, 2))["visits"][0]["lines"][0]["slots"]
+        self.assertEqual([(slot["slot"], slot["required"]) for slot in slots], [(1, True), (2, False)])
+
+    def test_long_item_names_match_after_truncation(self):
+        context = history_context()
+        long_name = "甲" * 40
+        context["items"].append({"id": "00000000-0000-0000-0000-000000000299", "name": long_name, "kind": "service", "active": True, "category_id": None, "ratio": 100})
+        bill = self.synthetic("X1", "2026-09-01 10:00:00", items="甲" * 45 + " ¥10", staff="甲" * 45 + "：张岩")
+        result = history.plan([bill], context, date(2026, 12, 2))
+        self.assertEqual(result["counts"]["imported_bills"], 1)
+        self.assertEqual(result["visits"][0]["lines"][0]["item_name"], long_name)
+
+    def test_business_date_follows_day_end_setting(self):
+        self.assertEqual(history.business_date_of(datetime(2026, 9, 2, 2, 30), "04:00"), date(2026, 9, 1))
+        self.assertEqual(history.business_date_of(datetime(2026, 9, 2, 4, 0), "04:00"), date(2026, 9, 2))
+        self.assertEqual(history.business_date_of(datetime(2026, 9, 2, 0, 10)), date(2026, 9, 2))
+        bills = [dict(self.synthetic("X1", "2026-09-02 02:30:00"), bdate=date(2026, 9, 1))]
+        result = history.plan(bills, history_context(), date(2026, 12, 2))
+        self.assertEqual(result["archive_last_day"], date(2026, 9, 1))
+        self.assertEqual(result["visits"][0]["business_date"], date(2026, 11, 30))
+        self.assertEqual(result["visits"][0]["at"].date(), date(2026, 12, 1))
+
+    def test_window_start_day_is_included_and_day_before_excluded(self):
+        bills = [
+            self.synthetic("A", "2026-03-09 23:59:59"), self.synthetic("B", "2026-03-10 00:00:00"),
+            self.synthetic("C", "2026-09-10 10:00:00"),
+        ]
+        result = history.plan(bills, history_context(), date(2026, 12, 2))
+        self.assertEqual([v["bill_no"] for v in result["visits"]], ["B", "C"])
+        self.assertEqual(result["counts"]["before_window"], 1)
+
+    def test_large_import_is_chunked(self):
+        result = self.plan()
+        visit = result["visits"][0]
+        result["visits"] = [dict(visit, order_id=str(i), checkout_id="c%d" % i) for i in range(history.BATCH_ROWS + 1)]
+        sql = history.build_sql(result)
+        self.assertEqual(sql.count("INSERT INTO checkouts"), 2)
+
+    def test_run_refuses_when_orders_already_exist(self):
+        psql = FakePsql(history_context(orders=3))
+        with self.assertRaises(history.HistoryError) as caught:
+            history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient())
+        self.assertIn("dev.sh reset --real", str(caught.exception))
+        self.assertEqual(psql.scripts, [])
+
+    def test_run_executes_one_script_and_reports_counts_only(self):
+        psql = FakePsql(history_context())
+        summary = history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient())
+        self.assertEqual(len(psql.scripts), 1)
+        self.assertEqual(summary["shift_days"], 81)
+        self.assertEqual(summary["imported_last_day"], "2026-11-30")
+        text = history.format_summary(summary)
+        for secret in ("老板甲", "张岩", "C001", CUSTOMER):
+            self.assertNotIn(secret, text)
+        self.assertIn("+81 天", text)
+
+    def test_run_refuses_when_backend_has_dev_clock(self):
+        psql = FakePsql(history_context())
+        probe = lambda api: (datetime(2026, 10, 10, 9, 0), 12.0)
+        with self.assertRaises(history.HistoryError) as caught:
+            history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient(), clock_probe=probe)
+        self.assertIn("彩排库不要导入历史到店", str(caught.exception))
+        self.assertEqual(psql.scripts, [])
+
+    def test_cli_visits_reports_failure_exit_code(self):
+        err = io.StringIO()
+        with mock.patch.object(history, "Psql", lambda container: FakePsql(history_context(orders=1))), mock.patch.object(
+            history, "Client", lambda api: FakeHistoryClient()
+        ), contextlib.redirect_stderr(err):
+            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw"])
+        self.assertEqual(code, 1)
+        self.assertIn("dev.sh reset --real", err.getvalue())
+
+
+def revisit_detail(run_id="run-1", status="closed"):
+    call = {"id": "t1", "name": "assign_revisit", "arguments": json.dumps({"staff_id": "s1", "customer_id": "c1", "reason": "lapsed", "script": "好久没来了，约个时间吧"}, ensure_ascii=False)}
+    return {
+        "run": {"id": run_id, "status": status},
+        "events": [{"kind": "periodic_due", "status": "done", "payload": {"periodic_key": "revisit_list"}}],
+        "steps": [
+            {"role": "assistant", "text": "", "tool_calls": [call]},
+            {"role": "tool", "text": "已记下", "tool_call_id": "t1", "tool_calls": []},
+        ],
+    }
+
+
+OVERVIEW = {
+    "c1": {"customer": {"name": "顾客甲"}, "last_visit_date": "2026-08-01", "cycle_days": 30, "overdue_days": 20, "days_since_last_visit": 50,
+           "stored_balance": "0.00", "count_remaining": 0, "last_visit_staff": [{"name": "张岩"}]},
+    "c2": {"customer": {"name": "顾客乙"}, "last_visit_date": "2026-10-20", "cycle_days": 25, "overdue_days": 3, "days_since_last_visit": 28,
+           "stored_balance": "300.00", "count_remaining": 2, "last_visit_staff": [{"name": "李锦"}]},
+}
+
+
+class FakeListsClient:
+    """假后端：按登录账号区分老板和员工；list_ai_runs 在设置改过之后才出现新运行。"""
+
+    def __init__(self, state, who="boss"):
+        self.state = state
+        self.who = who
+
+    def login(self, account, password):
+        self.who = account
+        return {}
+
+    def op(self, name, payload=None):
+        payload = payload or {}
+        state = self.state
+        state["calls"].append((name, payload))
+        if name == "get_settings":
+            return {"business_date": "2026-12-02", "settings": [{"key": "ai_revisit_list_at", "is_default": state.get("original") is None, "value": state.get("original") or "09:30"}]}
+        if name == "change_setting":
+            if state.get("fail_restore") and state["changes"]:
+                raise state["fail_restore"]
+            state["changes"].append(payload)
+            return {}
+        if name == "list_ai_runs":
+            runs = [{"id": "old", "status": "closed"}]
+            if state["changes"] and not state.get("never"):
+                runs.append({"id": "run-1", "status": "closed"})
+            return {"runs": runs}
+        if name == "get_ai_run":
+            if payload["id"] == "old":
+                events = []
+                if state.get("today_run"):
+                    events = [{"kind": "periodic_due", "status": "done", "created_at": "2026-12-02T02:00:00Z", "payload": {"periodic_key": "revisit_list"}}]
+                return {"run": {"id": "old", "status": "closed"}, "events": events, "steps": []}
+            return revisit_detail()
+        if name == "list_staff":
+            return {"staff": [{"id": "s1", "name": "张岩", "active": True}, {"id": "s2", "name": "李锦", "active": True}, {"id": "s0", "name": "老板甲", "active": True}]}
+        if name == "list_customer_overview":
+            if "customer_id" in payload:
+                return {"items": [OVERVIEW[payload["customer_id"]]], "total": 1}
+            if payload["segment"] == "due":
+                return {"items": [OVERVIEW["c1"]], "total": 1}
+            return {"items": [OVERVIEW["c2"]], "total": 1}
+        if name == "list_my_revisits":
+            if self.who == "emp1":
+                return {"items": [{"customer_id": "c2", "customer_name": "顾客乙", "reason": "card_balance", "script": "卡里还有次数", "status": "open", "reaction": None}]}
+            return {"items": []}
+        raise AssertionError(name)
+
+
+class AIListsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        accounts = [{"number": "8", "name": "张岩", "account": "emp1", "password": "pw"}]
+        self.accounts = self.root / "accounts.json"
+        self.accounts.write_text(json.dumps(accounts, ensure_ascii=False), encoding="utf-8")
+        self.state = {"calls": [], "changes": [], "original": None}
+        patcher = mock.patch.object(ai_lists, "dev_roots", lambda: [self.root.resolve()])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def factory(self, api):
+        return FakeListsClient(self.state)
+
+    def now(self):
+        return datetime(2026, 12, 2, 10, 0, 20, tzinfo=ai_lists.SHANGHAI)
+
+    def test_trigger_sets_next_minute_polls_and_restores_default(self):
+        fake = FakeReal()
+        client = FakeListsClient(self.state)
+        details, notes, failed = ai_lists.trigger(client, "http://unused", 5, now_fn=self.now, sleep=fake.sleep, monotonic=fake.now)
+        self.assertEqual([d["run"]["id"] for d in details], ["run-1"])
+        self.assertEqual(notes, [])
+        self.assertIsNone(failed)
+        self.assertEqual(self.state["changes"][0], {"key": "ai_revisit_list_at", "value": "10:01", "effective_from": "2026-12-02"})
+        self.assertEqual(self.state["changes"][-1], {"key": "ai_revisit_list_at", "value": None, "effective_from": "2026-12-02"})
+
+    def test_trigger_restores_custom_value_on_timeout(self):
+        self.state["original"] = "08:15"
+        self.state["never"] = True
+        fake = FakeReal()
+        client = FakeListsClient(self.state)
+        with self.assertRaises(RuntimeError) as caught:
+            ai_lists.trigger(client, "http://unused", 1, now_fn=self.now, sleep=fake.sleep, monotonic=fake.now)
+        self.assertIn("AI_AGENT=on", str(caught.exception))
+        self.assertIn("每个营业日只能触发一次", str(caught.exception))
+        self.assertEqual(self.state["changes"][-1]["value"], "08:15")
+
+    def test_trigger_refuses_too_close_to_midnight_without_touching_settings(self):
+        late = lambda: datetime(2026, 12, 2, 23, 55, 0, tzinfo=ai_lists.SHANGHAI)
+        with self.assertRaises(RuntimeError) as caught:
+            ai_lists.trigger(FakeListsClient(self.state), "http://unused", 10, now_fn=late, sleep=lambda s: None)
+        self.assertIn("午夜", str(caught.exception))
+        self.assertEqual(self.state["changes"], [])
+
+    def test_trigger_refuses_when_todays_list_already_ran(self):
+        self.state["today_run"] = True
+        with self.assertRaises(RuntimeError) as caught:
+            ai_lists.trigger(FakeListsClient(self.state), "http://unused", 5, now_fn=self.now, sleep=lambda s: None)
+        self.assertIn("每个营业日只能触发一次", str(caught.exception))
+        self.assertEqual(self.state["changes"], [])
+
+    def test_restore_failure_is_reported_loudly_and_exits_nonzero(self):
+        self.state["original"] = "08:15"
+        self.state["fail_restore"] = RuntimeError("连不上")
+        fake = FakeReal()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            details, notes, failed = ai_lists.trigger(FakeListsClient(self.state), "http://unused", 5, now_fn=self.now, sleep=fake.sleep, monotonic=fake.now)
+        self.assertEqual(failed, {"value": "08:15"})
+        self.assertIn("08:15", err.getvalue())
+        self.assertIn("手工改回", notes[-1])
+        trigger = lambda client, api, wait: ([revisit_detail()], notes, failed)
+        stdout, err2 = io.StringIO(), io.StringIO()
+        with mock.patch.object(ai_lists, "Client", self.factory), mock.patch.object(ai_lists, "trigger", trigger), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(err2):
+            code = main(["ai-lists", "--api", "http://unused", "--account", "boss", "--password", "pw", "--out", str(self.root / "out2"), "--accounts-file", str(self.accounts)])
+        self.assertEqual(code, 1, err2.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())["restore_failed"], {"value": "08:15"})
+
+    def test_restore_catches_keyboard_interrupt_and_rereads_business_date(self):
+        self.state["fail_restore"] = KeyboardInterrupt()
+        self.state["changes"].append({"changed": "earlier"})
+        notes = []
+        with contextlib.redirect_stderr(io.StringIO()):
+            failed = ai_lists.restore(FakeListsClient(self.state), "09:00", True, notes)
+        self.assertEqual(failed, {"value": "09:00"})
+        self.assertTrue(any(c[0] == "get_settings" for c in self.state["calls"]))
+
+    def test_out_must_be_under_dev_dir(self):
+        with self.assertRaises(RuntimeError) as caught:
+            ai_lists.run("http://unused", "boss", "pw", self.root.parent / "elsewhere", self.accounts, client_factory=self.factory, trigger_fn=lambda *a: ([], [], None))
+        self.assertIn(".dev", str(caught.exception))
+
+    def test_failed_revisit_run_and_missing_evidence_are_reported(self):
+        failed = revisit_detail()
+        failed["run"]["last_error"] = "模型超时"
+        self.assertIn("模型超时", ai_lists.revisit_failures([failed])[0])
+        detail = revisit_detail()
+        detail["steps"][0]["tool_calls"][0]["arguments"] = json.dumps({"staff_id": "s1", "customer_id": "c9", "reason": "lapsed", "script": "x"})
+        client = FakeListsClient(self.state)
+        client.state["calls"] = []
+        original = client.op
+
+        def op(name, payload=None):
+            if name == "list_customer_overview" and (payload or {}).get("customer_id") == "c9":
+                return {"items": []}
+            return original(name, payload)
+
+        client.op = op
+        rows = ai_lists.ai_rows(client, [detail], {"s1": "张岩"}, {}, 10)
+        self.assertEqual(rows[0][4], ai_lists.MISSING_EVIDENCE)
+
+    def test_four_lists_each_row_has_reason_evidence_and_blank_label(self):
+        out = self.root / "out"
+        trigger = lambda client, api, wait: ([revisit_detail()], [], None)
+        summary = ai_lists.run(
+            "http://unused", "boss", "pw", out, self.accounts, client_factory=self.factory, trigger_fn=trigger
+        )
+        self.assertEqual(summary["rows"], {"AI 回访清单": 1, "该回来了": 1, "卡里有余额": 1, "交给负责员工的提醒": 1})
+        self.assertEqual(summary["staff_without_account"], 1)
+        self.assertEqual(summary["evidence_missing"], 0)
+        self.assertIsNone(summary["restore_failed"])
+        sheets = read_workbook(out / "ai-lists.xlsx")
+        self.assertEqual(list(sheets), list(ai_lists.LISTS))
+        for name in ai_lists.LISTS:
+            header, row = sheets[name][0], sheets[name][1]
+            self.assertEqual(header, ai_lists.HEADERS)
+            self.assertEqual(header[-1], "对 / 不该提 / 漏了谁")
+            self.assertNotEqual(row[0], "")
+            self.assertNotEqual(row[2], "")  # AI 给的理由
+            self.assertNotEqual(row[4], "")  # 上次到店日
+            self.assertNotEqual(row[8], "")  # 负责员工
+            self.assertEqual(row[-1], "")
+        ai_row = sheets["AI 回访清单"][1]
+        self.assertEqual(ai_row[0], "顾客甲")
+        self.assertIn("好久没来：好久没来了，约个时间吧", ai_row[2])
+        self.assertEqual(ai_row[3], "已记下")
+        self.assertEqual(ai_row[8], "张岩")
+        self.assertIn("超出平时间隔 20 天", sheets["该回来了"][1][2])
+        self.assertIn("没有「快用完」的线", sheets["卡里有余额"][1][2])
+        self.assertEqual(sheets["卡里有余额"][1][6:8], ["300.00", "2"])
+        self.assertEqual(sheets["交给负责员工的提醒"][1][8], "张岩")
+        csv_rows = list(csv.reader((out / "ai-lists.csv").read_text(encoding="utf-8-sig").splitlines()))
+        self.assertEqual(csv_rows[0], ai_lists.HEADERS)
+        self.assertEqual(len(csv_rows), 5)
+
+    def test_cli_no_trigger_reads_existing_runs(self):
+        out = self.root / "out"
+        err = io.StringIO()
+        stdout = io.StringIO()
+        with mock.patch.object(ai_lists, "Client", self.factory), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(err):
+            code = main(["ai-lists", "--api", "http://unused", "--account", "boss", "--password", "pw", "--out", str(out),
+                         "--accounts-file", str(self.accounts), "--no-trigger"])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(self.state["changes"], [])
+        self.assertEqual(json.loads(stdout.getvalue())["revisit_runs"], 0)
+
+
 class LoadState(RehearsalState):
     """压测测试用后端：在彩排后端上加顾客搜索、轮牌查询、可刷的卡，并让调用串行（内存后端不是线程安全的）。"""
 
