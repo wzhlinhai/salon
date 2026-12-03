@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import ai_lists, extract, fixture, history, load, payroll_recon, real, rehearse, replay, seed
+from . import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
 
@@ -71,6 +71,22 @@ def _parser():
     rehearse_parser.add_argument("--out", type=Path)
     rehearse_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON，读各人的 AI 提醒；默认 .dev/real-accounts.json，没有就只读老板的")
     rehearse_parser.add_argument("--service-minutes", type=int, default=rehearse.SERVICE_MINUTES, help="单据时刻前多少分钟开单，默认 45")
+
+    load_test = commands.add_parser("loadtest", help="按存档最忙 15 分钟的密度×放大系数压本机后端，或 --peak-only 只统计高峰窗口")
+    load_test.add_argument("--db", required=True, type=Path)
+    load_test.add_argument("--peak-only", action="store_true", help="只统计近 12 个月最忙的 15 分钟，不压测")
+    load_test.add_argument("--api")
+    load_test.add_argument("--account")
+    load_test.add_argument("--password")
+    load_test.add_argument("--scheme", type=Path, help="提成方案，同 replay（准备轮牌队列和项目岗位用）")
+    load_test.add_argument("--out", type=Path)
+    load_test.add_argument("--factor", type=float, default=loadtest.DEFAULT_FACTOR, help="放大系数，默认 3")
+    load_test.add_argument("--duration", type=float, default=loadtest.DEFAULT_DURATION, help="压测分钟数，默认 15")
+    load_test.add_argument("--workers", type=int, default=loadtest.DEFAULT_WORKERS, help="并发线程数，默认 16")
+    load_test.add_argument("--search-per-bill", type=int, default=loadtest.DEFAULT_SEARCH_PER_BILL, help="每张单查顾客次数，默认 3")
+    load_test.add_argument("--rotation-per-bill", type=int, default=loadtest.DEFAULT_ROTATION_PER_BILL, help="每张单查轮牌次数，默认 10")
+    load_test.add_argument("--seed", type=int, default=1)
+    load_test.add_argument("--db-container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT")
 
     real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
     real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
@@ -177,6 +193,30 @@ def main(argv=None):
                             "events": len(result["events"]),
                             "failures": len(result["failures"]),
                             "totals_match": result["totals_match"],
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+        elif args.command == "loadtest":
+            if args.peak_only:
+                print(json.dumps(loadtest.peak_only(args.db, args.out), ensure_ascii=False, indent=2))
+            else:
+                for name in ("api", "account", "password", "scheme", "out"):
+                    if getattr(args, name) is None:
+                        raise ValueError("压测需要 --" + name)
+                result = loadtest.run(
+                    args.db, args.api, args.account, args.password, args.scheme, args.out,
+                    args.factor, args.duration, args.workers, args.search_per_bill, args.rotation_per_bill,
+                    args.seed, args.db_container,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "report": str(Path(args.out) / "loadtest.md"),
+                            "result": str(Path(args.out) / "loadtest.json"),
+                            "bills": result["bills"],
+                            "slow_endpoints": result["slow_endpoints"],
+                            "warning": loadtest.RESET_HINT,
                         },
                         ensure_ascii=False,
                     )
