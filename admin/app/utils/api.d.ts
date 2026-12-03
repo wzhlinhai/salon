@@ -395,6 +395,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/change_settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 一次修改多项门店设置，从同一个营业日开始执行；任何一项不合规就整批不改 */
+        post: operations["change_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/checkout_orders": {
         parameters: {
             query?: never;
@@ -4826,6 +4843,15 @@ export interface components {
             /** @description 新的值，形式见 get_settings 的 kind；null 表示恢复系统默认做法 */
             value: unknown;
         };
+        ChangeSettingsInput: {
+            /** @description 要改的设置，同一项设置只能出现一次 */
+            changes: components["schemas"]["SettingValue"][];
+            /**
+             * Format: date
+             * @description 从哪一个营业日开始执行，全批共用，不能早于今天
+             */
+            effective_from: string;
+        };
         ChannelSummary: {
             amounts: {
                 [key: string]: string;
@@ -7902,6 +7928,12 @@ export interface components {
             groups: components["schemas"]["SettingGroupInfo"][];
             settings: components["schemas"]["Setting"][];
         };
+        SettingValue: {
+            /** @description 设置项，见 get_settings */
+            key: string;
+            /** @description 新的值，形式见 get_settings 的 kind；null 表示恢复系统默认做法 */
+            value: unknown;
+        };
         Settlement: {
             amount: string;
             /** Format: date-time */
@@ -9224,6 +9256,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingChange"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    change_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingChangeList"];
                 };
             };
             /** @description Error */

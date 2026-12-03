@@ -21,3 +21,14 @@ JOIN ai_model_calls c ON c.store_id = sqlc.arg(store_id)
  AND c.called_at >= (sqlc.arg(starts)::timestamptz[])[d.i] AND c.called_at < (sqlc.arg(ends)::timestamptz[])[d.i]
 GROUP BY d.i, c.run_kind, c.model
 ORDER BY d.i, c.run_kind, c.model;
+
+-- name: AIUsageByModelBetween :many
+-- 一个时间段内（左闭右开）本店按模型分组的 token 合计，给每日用量上限的缓存刷新用；口径同 AIUsageByDay：
+-- 未知 token 的行不进合计，缓存命中只统计输入已知的行。走 (store_id, called_at) 索引。
+SELECT model,
+       COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+       COALESCE(sum(cached_input_tokens) FILTER (WHERE input_tokens IS NOT NULL), 0)::bigint AS cached_input_tokens,
+       COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
+FROM ai_model_calls
+WHERE store_id = sqlc.arg(store_id) AND called_at >= sqlc.arg(starts) AND called_at < sqlc.arg(ends)
+GROUP BY model;

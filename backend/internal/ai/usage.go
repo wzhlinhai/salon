@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
@@ -28,6 +29,23 @@ const (
 	// RunKindDelegate 是 delegate 子运行里的模型调用，挂在父运行的收件箱或会话下，并记子运行的编号（ModelCall.SubRunID）。
 	RunKindDelegate = "delegate"
 )
+
+// ErrDailyLimit 表示本店今天的 AI 花费已到每日上限，这次模型调用没有发出；ChatRecorded 不记账（没有调用发生）。
+var ErrDailyLimit = errors.New("ai: daily usage limit reached")
+
+// DailyLimitError 是 ErrDailyLimit 的具体说明：上限是多少元、属于哪个营业日。
+type DailyLimitError struct {
+	LimitYuan int
+	// Day 是撞上限的营业日（UTC 零点的日历日期），提醒店主时用它判重。
+	Day time.Time
+}
+
+func (e *DailyLimitError) Error() string {
+	return fmt.Sprintf("今天的 AI 额度用完了（上限 %d 元）", e.LimitYuan)
+}
+
+// Is 让调用方用 errors.Is(err, ErrDailyLimit) 识别。
+func (e *DailyLimitError) Is(target error) bool { return target == ErrDailyLimit }
 
 // recordTimeout 是记一次模型调用最多等多久。记账脱离了调用方的取消和期限，
 // 没有它库卡住时每次模型调用都会无限阻塞在记账上；超时只记日志，业务结果照常返回。
@@ -140,6 +158,10 @@ type CallRecorder func(ctx context.Context, call ModelCall)
 func ChatRecorded(ctx context.Context, model Model, messages []Message, tools []ops.Tool, meta ModelCall, record CallRecorder) (Message, error) {
 	elapsed := stopwatch()
 	message, err := model.Chat(ctx, messages, tools)
+	if errors.Is(err, ErrDailyLimit) {
+		// 被每日上限拦下，调用没有发出，不记一行失败的调用。
+		return message, err
+	}
 	if record == nil {
 		return message, err
 	}
@@ -166,6 +188,8 @@ func CallErrorText(err error) string {
 	var text string
 	var modelErr *ModelError
 	switch {
+	case errors.Is(err, ErrDailyLimit):
+		text = "daily_limit"
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTimeout):
 		text = "timeout"
 	case errors.Is(err, context.Canceled):

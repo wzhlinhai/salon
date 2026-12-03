@@ -39,9 +39,16 @@ func runDeadlineHit(ctx context.Context) bool {
 var ErrRunLimit = errors.New("store ai: run limit")
 
 // RunLimitError 是运行被中止的具体说明，Detail 是简短中文，会写进事件的失败原因和老板的提醒。
-type RunLimitError struct{ Detail string }
+type RunLimitError struct {
+	Detail string
+	// Cause 是撞上限的原因错误，目前只有每日花费上限（*ai.DailyLimitError）；其余为 nil。
+	Cause error
+}
 
 func (e *RunLimitError) Error() string { return "撞上运行上限：" + e.Detail }
+
+// Unwrap 让 errors.As 找得到 Cause。
+func (e *RunLimitError) Unwrap() error { return e.Cause }
 
 // Is 让调用方用 errors.Is(err, ErrRunLimit) 识别。
 func (e *RunLimitError) Is(target error) bool { return target == ErrRunLimit }
@@ -50,6 +57,9 @@ func (e *RunLimitError) Is(target error) bool { return target == ErrRunLimit }
 type Runner struct {
 	Registry *ops.Registry
 	Model    func() ai.Model
+	// Limit 是每日 AI 花费上限的检查（#463）：所有模型（主模型、分类器、记忆、delegate、核对、压缩）都经它包一层，
+	// 本店当天花费到上限设置就不再调模型；nil 表示不检查（测试和评测）。
+	Limit *aiusage.Limiter
 	// Classifier 是分类器单独使用的模型；为空时沿用 Model。
 	Classifier func() ai.Model
 	Logger     *slog.Logger
@@ -120,7 +130,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
-	model := r.Model()
+	model := r.gate(r.Model(), in)
 	if model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
@@ -274,7 +284,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		// 汇总运行没有 read_tool_result，超长结果照旧截断；其余运行存档，随会话一起删。
 		loop.Archive = toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, sessionID: &in.Session.ID, now: in.Now}
 		// delegate 的子运行用分类器同款模型（没有就用本运行的模型），存进本会话，续跑时按调用编号找回。
-		subModel := r.classifierModel()
+		subModel := r.classifierModel(in)
 		if subModel == nil {
 			subModel = model
 		}
@@ -295,6 +305,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	case errors.Is(loopErr, ai.ErrStopLimit):
 		limit = &RunLimitError{Detail: stopLimitDetail}
 	case errors.As(loopErr, &limit):
+	case errors.Is(loopErr, ai.ErrDailyLimit):
+		// 今天的 AI 额度用完了：和撞上运行上限同一条路，事件交还给人、不重试，消息照样存下。
+		limit = &RunLimitError{Detail: loopErr.Error(), Cause: loopErr}
 	default:
 		return RunResult{}, loopErr
 	}
@@ -507,7 +520,7 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 	return raw, err
 }
 
-func (rc *runContext) classifierModel() ai.Model { return rc.runner.classifierModel() }
+func (rc *runContext) classifierModel() ai.Model { return rc.runner.classifierModel(rc.in) }
 
 func (rc *runContext) classifyTool(ctx context.Context, in ClassifyInput) error {
 	if !classifierTools[in.Tool] {

@@ -155,6 +155,10 @@ func (c *Compactor) summarizeOlder(ctx context.Context, messages []Message, cutA
 		return messages, nil, nil
 	}
 	summary, err := c.summarize(ctx, previous, messages[start:cut])
+	if errors.Is(err, ErrDailyLimit) {
+		// 额度用完不是摘要失败：原样交回，让调用方按额度用完处理。
+		return messages, nil, err
+	}
 	if err != nil {
 		slog.Warn("ai compaction: summary call failed", "err", err, "store_id", c.Meta.StoreID)
 		return messages, nil, fmt.Errorf("%w：%s", ErrCompactionFailed, CallErrorText(err))

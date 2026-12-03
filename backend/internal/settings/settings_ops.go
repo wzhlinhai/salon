@@ -3,6 +3,8 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,6 +67,19 @@ type ChangeSettingInput struct {
 	EffectiveFrom string `json:"effective_from" format:"date" doc:"从哪一个营业日开始执行，不能早于今天"`
 }
 
+// SettingValue 是批量修改里一项设置的新值。
+type SettingValue struct {
+	Key string `json:"key" minLength:"1" doc:"设置项，见 get_settings"`
+	// Value 为 null 表示恢复系统默认做法。
+	Value any `json:"value" doc:"新的值，形式见 get_settings 的 kind；null 表示恢复系统默认做法"`
+}
+
+// ChangeSettingsInput 是 change_settings 的参数。
+type ChangeSettingsInput struct {
+	EffectiveFrom string         `json:"effective_from" format:"date" doc:"从哪一个营业日开始执行，全批共用，不能早于今天"`
+	Changes       []SettingValue `json:"changes" minItems:"1" maxItems:"50" doc:"要改的设置，同一项设置只能出现一次"`
+}
+
 // SettingChange 是一次设置修改的记录。
 type SettingChange struct {
 	ID    uuid.UUID `json:"id"`
@@ -110,6 +125,13 @@ func Register(r *ops.Registry) {
 		Permission: perm.SettingsManage, AI: ops.AIDraft,
 		Handle: func(ctx context.Context, env ops.Env, in *ChangeSettingInput) (*SettingChange, error) {
 			return changeSetting(ctx, env, in)
+		},
+	})
+	ops.Register(r, ops.Operation[ChangeSettingsInput, SettingChangeList]{
+		Name: "change_settings", Summary: "一次修改多项门店设置，从同一个营业日开始执行；任何一项不合规就整批不改", Kind: ops.Write,
+		Permission: perm.SettingsManage, AI: ops.AIDraft,
+		Handle: func(ctx context.Context, env ops.Env, in *ChangeSettingsInput) (*SettingChangeList, error) {
+			return changeSettings(ctx, env, in)
 		},
 	})
 	ops.Register(r, ops.Operation[ListSettingChangesInput, SettingChangeList]{
@@ -174,18 +196,51 @@ func listSettings(ctx context.Context, env ops.Env, day time.Time) (*SettingList
 }
 
 func changeSetting(ctx context.Context, env ops.Env, in *ChangeSettingInput) (*SettingChange, error) {
-	d, ok := Lookup(in.Key)
-	if !ok {
-		return nil, ops.Rule("没有这项设置：" + in.Key)
-	}
-	from, err := time.Parse(DateLayout, in.EffectiveFrom)
+	today, err := BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
-		// rule-untested: ChangeSettingInput.EffectiveFrom 的 schema format=date 在调用前用 time.DateOnly 校验
-		return nil, ops.Rule("生效日期的格式是 YYYY-MM-DD")
+		return nil, err
+	}
+	return recordChange(ctx, env, today, in.EffectiveFrom, SettingValue{Key: in.Key, Value: in.Value})
+}
+
+// changeSettings 在同一个事务里按同一个生效日期改多项设置：任何一项出错，事务整体回滚，一项都不改。
+func changeSettings(ctx context.Context, env ops.Env, in *ChangeSettingsInput) (*SettingChangeList, error) {
+	order := make([]int, len(in.Changes))
+	seen := make(map[string]bool, len(in.Changes))
+	for i, c := range in.Changes {
+		if seen[c.Key] {
+			return nil, ops.Rule("同一项设置只能改一次：" + c.Key)
+		}
+		seen[c.Key] = true
+		order[i] = i
 	}
 	today, err := BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
 		return nil, err
+	}
+	// 按设置项排序后依次加锁，两个批量修改不会互相等死。
+	slices.SortFunc(order, func(a, b int) int { return strings.Compare(in.Changes[a].Key, in.Changes[b].Key) })
+	out := &SettingChangeList{Changes: make([]SettingChange, len(in.Changes))}
+	for _, i := range order {
+		row, err := recordChange(ctx, env, today, in.EffectiveFrom, in.Changes[i])
+		if err != nil {
+			return nil, err
+		}
+		out.Changes[i] = *row
+	}
+	return out, nil
+}
+
+// recordChange 校验一项设置的新值和生效日期，锁住这项设置，读改前值，追加一条修改记录。today 是调用时的营业日。
+func recordChange(ctx context.Context, env ops.Env, today time.Time, effectiveFrom string, c SettingValue) (*SettingChange, error) {
+	d, ok := Lookup(c.Key)
+	if !ok {
+		return nil, ops.Rule("没有这项设置：" + c.Key)
+	}
+	from, err := time.Parse(DateLayout, effectiveFrom)
+	if err != nil {
+		// rule-untested: ChangeSettingInput.EffectiveFrom 的 schema format=date 在调用前用 time.DateOnly 校验
+		return nil, ops.Rule("生效日期的格式是 YYYY-MM-DD")
 	}
 	if from.Before(today) {
 		// 修改只影响之后发生的业务（ADR-0002）。
@@ -194,9 +249,9 @@ func changeSetting(ctx context.Context, env ops.Env, in *ChangeSettingInput) (*S
 	if d.fromTomorrow && !from.After(today) {
 		return nil, ops.Rule(d.Label + "最早从明天（" + today.AddDate(0, 0, 1).Format(DateLayout) + "）开始执行")
 	}
-	value, isDefault := defaultJSON(d), in.Value == nil
+	value, isDefault := defaultJSON(d), c.Value == nil
 	if !isDefault {
-		if value, err = json.Marshal(in.Value); err != nil {
+		if value, err = json.Marshal(c.Value); err != nil {
 			return nil, err
 		}
 		if err := d.validate(value); err != nil {
