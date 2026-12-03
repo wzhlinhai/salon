@@ -6,7 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import extract, fixture, load, payroll_recon, real, replay, seed
+from . import extract, fixture, load, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
 
@@ -58,6 +58,19 @@ def _parser():
     recon_parser.add_argument("--reset-timeout", type=int, default=payroll_recon.DEFAULT_RESET_TIMEOUT, help="重置命令的超时秒数，默认 1800")
     recon_parser.add_argument("--rule-change-months", default="", help="美管加改过提成规则的月份，逗号分隔")
 
+    rehearse_parser = commands.add_parser("rehearse", help="按存档某个周六彩排一个营业日（后端要带开发时钟），或 --print-env 打印后端环境变量")
+    rehearse_parser.add_argument("--db", required=True, type=Path)
+    rehearse_parser.add_argument("--date", help="彩排日 YYYY-MM-DD；不给就挑存档最近 12 周内单数最多的周六")
+    rehearse_parser.add_argument("--speed", type=float, default=rehearse.DEFAULT_SPEED, help="倍速，默认 12（1 小时压成 5 分钟）；要和后端 DEV_CLOCK_SPEED 一致")
+    rehearse_parser.add_argument("--print-env", action="store_true", help="只打印后端该用的 DEV_CLOCK_START / DEV_CLOCK_SPEED 两行")
+    rehearse_parser.add_argument("--api")
+    rehearse_parser.add_argument("--account")
+    rehearse_parser.add_argument("--password")
+    rehearse_parser.add_argument("--scheme", type=Path, help="提成方案，同 replay")
+    rehearse_parser.add_argument("--out", type=Path)
+    rehearse_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON，读各人的 AI 提醒；默认 .dev/real-accounts.json，没有就只读老板的")
+    rehearse_parser.add_argument("--service-minutes", type=int, default=rehearse.SERVICE_MINUTES, help="单据时刻前多少分钟开单，默认 45")
+
     real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
     real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
     real_parser.add_argument("--check-archive", action="store_true", help="只检查存档是否存在，不导入")
@@ -72,6 +85,7 @@ def _parser():
     fixture_parser.add_argument("--force", action="store_true", help="覆盖已存在的文件")
     fixture_parser.add_argument("--orphan", action="store_true")
     fixture_parser.add_argument("--no-independent", action="store_true")
+    fixture_parser.add_argument("--rehearsal", action="store_true", help="再加一个周六营业日和开卡充值事件（彩排测试用）")
     fixture_parser.add_argument("--real", action="store_true", help="再加门店名、员工、岗位、级别、分类、来源等 real 用的表")
     return parser
 
@@ -123,6 +137,32 @@ def main(argv=None):
                     ensure_ascii=False,
                 )
             )
+        elif args.command == "rehearse":
+            if args.print_env:
+                day, text = rehearse.print_env(args.db, args.date, args.speed, args.service_minutes)
+                print(text)
+            else:
+                for name in ("api", "account", "password", "scheme", "out"):
+                    if getattr(args, name) is None:
+                        raise ValueError("彩排需要 --" + name)
+                accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+                result = rehearse.run(
+                    args.db, args.api, args.account, args.password, args.scheme, args.out,
+                    args.date, args.speed, accounts, service_minutes=args.service_minutes,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "report": str(Path(args.out) / "rehearsal.md"),
+                            "result": str(Path(args.out) / "rehearsal.json"),
+                            "date": result["date"],
+                            "events": len(result["events"]),
+                            "failures": len(result["failures"]),
+                            "totals_match": result["totals_match"],
+                        },
+                        ensure_ascii=False,
+                    )
+                )
         elif args.command == "payroll-recon":
             result = payroll_recon.run(
                 args.db,
@@ -176,6 +216,7 @@ def main(argv=None):
                 orphan=args.orphan,
                 independent=not args.no_independent,
                 real=args.real,
+                rehearsal=args.rehearsal,
             )
             print(json.dumps({"fixture": str(args.path)}, ensure_ascii=False))
     except (ApiError, RuntimeError, OSError, ValueError, sqlite3.Error) as error:

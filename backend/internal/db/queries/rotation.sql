@@ -125,8 +125,8 @@ WHERE store_id = @store_id AND queue_id = @queue_id AND business_date = @busines
 -- name: AddRotationEvent :one
 INSERT INTO rotation_events
  (tenant_id, store_id, queue_id, business_date, staff_id, kind, reason, note,
-  from_position, to_position, minutes, order_id, designated, actor_staff_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *;
+  from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *;
 
 -- name: AddRotationEventAt :one
 INSERT INTO rotation_events

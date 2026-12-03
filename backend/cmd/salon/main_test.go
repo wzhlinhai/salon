@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/devclock"
+	"github.com/wzhlinhai/salon/backend/internal/httpapi"
+	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 func TestDatabasePoolUsesStoreTimeZone(t *testing.T) {
@@ -33,11 +36,11 @@ func TestDatabasePoolUsesStoreTimeZone(t *testing.T) {
 }
 
 func TestFakeGroupbuyRegistry(t *testing.T) {
-	providers, platforms := fakeGroupbuy("")
+	providers, platforms := fakeGroupbuy("", time.Now())
 	if len(platforms) != 0 || providers.Get("meituan") != nil {
 		t.Fatal("unset GROUPBUY_FAKE_PLATFORMS must register nothing")
 	}
-	providers, platforms = fakeGroupbuy(" meituan, douyin,meituan,")
+	providers, platforms = fakeGroupbuy(" meituan, douyin,meituan,", time.Now())
 	if !reflect.DeepEqual(platforms, []string{"meituan", "douyin"}) {
 		t.Fatal(platforms)
 	}
@@ -108,5 +111,76 @@ func TestAIAgentEnabled(t *testing.T) {
 		if got := aiAgentEnabled(tc.value, tc.model); got != tc.want {
 			t.Fatalf("aiAgentEnabled(%q, %v) = %v, want %v", tc.value, tc.model, got, tc.want)
 		}
+	}
+}
+
+func devEnv(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
+}
+
+func TestClockWiringWithoutVariablesUsesRealTime(t *testing.T) {
+	real := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	w, err := newClockWiring(devEnv(nil), func() time.Time { return real })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Dev != nil || !w.Now().Equal(real) {
+		t.Fatalf("no clock variables must use real time, got dev=%v now=%s", w.Dev, w.Now())
+	}
+}
+
+func TestClockWiringBuildsDevClockAndScalesLease(t *testing.T) {
+	previous := storeai.LeaseDuration
+	t.Cleanup(func() { storeai.LeaseDuration = previous })
+	storeai.LeaseDuration = 5 * time.Minute
+	real := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	env := devEnv(map[string]string{"DEV_MODE": "1", "DEV_CLOCK_START": "2026-10-10T08:45:00+08:00", "DEV_CLOCK_SPEED": "12"})
+	w, err := newClockWiring(env, func() time.Time { return real })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Dev == nil || w.Now().Format(time.RFC3339) != "2026-10-10T08:45:00+08:00" {
+		t.Fatalf("dev clock not wired: dev=%v now=%s", w.Dev, w.Now())
+	}
+	if storeai.LeaseDuration != time.Hour {
+		t.Fatalf("lease = %s, want 1h at speed 12", storeai.LeaseDuration)
+	}
+}
+
+func TestClockWiringRefusesClockOutsideDevMode(t *testing.T) {
+	_, err := newClockWiring(devEnv(map[string]string{"DEV_CLOCK_START": "2026-10-10T08:45:00+08:00"}), time.Now)
+	if err == nil {
+		t.Fatal("clock variables without DEV_MODE must fail")
+	}
+}
+
+func TestClockWiringAppliesToHTTPConfigAndLoops(t *testing.T) {
+	fixed := time.Date(2026, 10, 10, 8, 45, 0, 0, time.UTC)
+	clock, err := devclock.New(fixed, 12, func() time.Time { return fixed })
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := clockWiring{Now: func() time.Time { return fixed }, Dev: clock}
+	var cfg httpapi.Config
+	w.apply(&cfg)
+	if cfg.DevClock != clock {
+		t.Fatal("httpapi.Config.DevClock must be the wired dev clock")
+	}
+	if cfg.Now == nil || !cfg.Now().Equal(fixed) {
+		t.Fatal("httpapi.Config.Now must be the wired clock")
+	}
+	var lock, ai time.Time
+	startLoops(w, true, true,
+		func(now func() time.Time) { lock = now() },
+		func(now func() time.Time) { ai = now() })
+	if !lock.Equal(fixed) || !ai.Equal(fixed) {
+		t.Fatalf("loops must run on the wired clock, got lock=%s ai=%s", lock, ai)
+	}
+	lock, ai = time.Time{}, time.Time{}
+	startLoops(w, false, false,
+		func(func() time.Time) { lock = fixed },
+		func(func() time.Time) { ai = fixed })
+	if !lock.IsZero() || !ai.IsZero() {
+		t.Fatal("disabled loops must not start")
 	}
 }
