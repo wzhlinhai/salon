@@ -35,6 +35,7 @@ PUNCH_REASON = "营业日彩排"
 CLOSE_NOTE = "营业日彩排"
 SATURDAY = 5
 SATURDAY_WINDOW_DAYS = 84
+UNKNOWN_STAFF_DETAIL = "存档员工在系统员工名单里找不到"
 PHONE = re.compile(r"1\d{10}")
 VALUE_EVENT_TYPES = {"开卡": "open_card", "充值": "recharge_card"}
 PRIORITY = {"punch_in": 0, "open_bill": 1, "checkout": 2, "open_card": 3, "recharge_card": 3, "punch_out": 4}
@@ -315,17 +316,19 @@ class Rehearsal:
         self.log = []
         self.skipped_opens = 0
 
-    def fail(self, event, error):
+    def fail(self, event, error, kind=None):
         if isinstance(error, ApiError):
             status, detail = error.status, replay._text(error.detail)
         elif isinstance(error, replay.ReplayError):
             status, detail = error.reason, error.detail
+            if error.reason == "unknown_staff":  # replay.prepare_bill 的 detail 带存档员工名，这个名字 Masker 可能没登记
+                detail = UNKNOWN_STAFF_DETAIL
         else:
             status, detail = type(error).__name__, str(error)
         self.failures.append(
             {
                 "at": self.clock.now().isoformat(),
-                "kind": event["kind"],
+                "kind": kind or event["kind"],
                 "ref": self.masker.text(event["ref"]),
                 "status": status,
                 "detail": self.masker.text(detail),
@@ -335,7 +338,7 @@ class Rehearsal:
     def staff_id(self, name):
         employee = self.context["staff_by_name"].get(name)
         if employee is None:
-            raise replay.ReplayError("unknown_staff", name)
+            raise replay.ReplayError("unknown_staff", UNKNOWN_STAFF_DETAIL)
         return employee["id"]
 
     def customer_cards(self, customer_id):
@@ -374,15 +377,21 @@ class Rehearsal:
             self.fail(event, error)
             return
         self.bills[bill["bill_no"]].update(prepared=prepared, order=order)
-        # 轮牌失败不影响这张单的成交，只记一笔失败；点客单指定单据上的第一位员工，非点客让轮牌自己取人。
+        # 轮牌失败不影响这张单的成交，只记一笔 assign_turn 失败。轮牌占用的人一律是单上第一位服务员工
+        # （存档里实际做的人），和结账时被推进轮牌的人是同一个；点客与否只决定 designated。
         try:
             names, _items = bill_staff(bill)
-            turn = {"order_id": order["id"], "queue_id": self.queue_id, "designated": prepared["designated"]}
-            if prepared["designated"]:
-                turn["staff_id"] = self.staff_id(names[0])
+            if not names:
+                raise replay.ReplayError("no_service_staff", "单上没有服务员工，不接轮牌")
+            turn = {
+                "order_id": order["id"],
+                "queue_id": self.queue_id,
+                "designated": prepared["designated"],
+                "staff_id": self.staff_id(names[0]),
+            }
             self.client.op("assign_turn", turn)
         except Exception as error:  # noqa: BLE001
-            self.fail(event, error)
+            self.fail(event, error, "assign_turn")
 
     def member_card(self, bill):
         """会员单的卡：顾客在开发库里的那张同名卡；没有映射就让 prepare_bill 报 unknown_customer。"""
@@ -422,7 +431,8 @@ class Rehearsal:
             "principal": money.money(principal),
             "bonus": money.money(bonus),
             "sales_staff_ids": [self.context["owner_id"]],
-            "payments": [{"method": method, "amount": money.money(principal)}],
+            # 纯赠送（本金 0）没有收款，后端不接受金额 0 的收款行。
+            "payments": [{"method": method, "amount": money.money(principal)}] if principal > 0 else [],
         }
         if event["kind"] == "open_card":
             type_id = self.card_types.get(value["card_type"])
@@ -645,6 +655,41 @@ def close_day(client, clock, day, close_delay):
     return figures, closed
 
 
+def failure_summary(failures):
+    """失败的调用按 (kind, 状态, 文字) 计数，次数降序，同数按首次出现的先后。"""
+    counts = {}
+    for item in failures:
+        key = (item["kind"], str(item["status"]), item["detail"])
+        counts[key] = counts.get(key, 0) + 1
+    rows = [{"kind": k[0], "status": k[1], "detail": k[2], "count": n} for k, n in counts.items()]
+    return sorted(rows, key=lambda row: -row["count"])
+
+
+def settled_bills(bills, records):
+    """结账成功的单（replay 记录的 status 为 replayed）。"""
+    return [bill for bill in bills if records.get(bill["bill_no"], {}).get("status") == "replayed"]
+
+
+# 口径和 replay._our_payment_totals 一致：卡取后端拆好的 principal/bonus，团购只取 our_groupbuy
+# （所以支付行里 method 为 groupbuy 的行不计，免得重复）。
+def settled_system_totals(bills, records):
+    """结账成功的单在系统里的各方式合计：取结账返回的支付行（卡拆本金和赠送金）和团购核销，不查全天数据。"""
+    totals = {code: Decimal("0.00") for code in SYSTEM_LABELS}
+    for bill in bills:
+        record = records[bill["bill_no"]]
+        for payment in record.get("our_payments") or []:
+            method = payment.get("method")
+            if method == "card":
+                card = payment.get("card") or {}
+                totals["card_principal"] += money.quantize(card.get("principal", "0"))
+                totals["card_bonus"] += money.quantize(card.get("bonus", "0"))
+            elif method in totals and method != "groupbuy":
+                totals[method] += money.quantize(payment.get("amount", "0"))
+        for groupbuy in record.get("our_groupbuy") or []:
+            totals["groupbuy"] += money.quantize(groupbuy.get("amount", "0"))
+    return totals
+
+
 def compare(archive, system):
     rows = []
     for code, label in SYSTEM_LABELS.items():
@@ -699,6 +744,11 @@ def render(result):
     lines += ["", "## AI 运行", "", "门店收件箱 %d 次运行：%s。" % (runs["count"], "、".join("%s %d" % kv for kv in sorted(runs["by_status"].items(), key=str)) or "无")]
     for item in runs["failed"]:
         lines.append("- 失败：%s %s" % (item["updated_at"], item["error"]))
+    lines += ["", "## 失败汇总", "", "| 调用 | 状态 | 文字 | 次数 |", "| --- | --- | --- | --- |"]
+    for row in result["failure_summary"]:
+        lines.append("| %s | %s | %s | %d |" % (row["kind"], row["status"], row["detail"].replace("|", "/"), row["count"]))
+    if not result["failure_summary"]:
+        lines.append("| 无 | | | 0 |")
     lines += ["", "## 失败的调用", ""]
     for item in result["failures"]:
         lines.append("- %s %s %s：%s %s" % (item["at"], item["kind"], item["ref"], item["status"], item["detail"]))
@@ -715,6 +765,11 @@ def render(result):
         lines.append("| %s | %s | %s | %s |" % (row["label"], row["archive"], row["system"], row["difference"]))
     lines.append("")
     lines.append("全部一致。" if result["totals_match"] else "有差额，见上表。")
+    lines += ["", "## 只算结账成功的单（%d 张）" % result["settled_count"], "", "| 方式 | 美管加 | 系统 | 差额 |", "| --- | --- | --- | --- |"]
+    for row in result["settled_comparison"]:
+        lines.append("| %s | %s | %s | %s |" % (row["label"], row["archive"], row["system"], row["difference"]))
+    lines.append("")
+    lines.append("全部一致。" if result["settled_totals_match"] else "有差额，见上表。")
     if result["notes"]:
         lines += ["", "## 备注", ""] + ["- " + note for note in result["notes"]]
     return "\n".join(lines) + "\n"
@@ -803,6 +858,9 @@ def run(
     archive, platforms = archive_totals(bills, value_events)
     rows = compare(archive, figures_by_method(figures))
     records = {number: state["record"] for number, state in rehearsal.bills.items()}
+    settled = settled_bills(bills, records)
+    settled_archive, _settled_platforms = archive_totals(settled, [])
+    settled_rows = compare(settled_archive, settled_system_totals(settled, records))
     result = {
         "date": day,
         "speed": speed,
@@ -813,6 +871,7 @@ def run(
         "drafts": ai["drafts"],
         "ai_runs": ai["ai_runs"],
         "failures": rehearsal.failures,
+        "failure_summary": failure_summary(rehearsal.failures),
         "day_close": None
         if day_close is None
         else {"version": day_close.get("version"), "business_date": day_close.get("business_date"), "differences": day_close.get("differences")},
@@ -820,6 +879,9 @@ def run(
         "comparison": rows,
         "archive_groupbuy_platforms": {k: money.money(v) for k, v in platforms.items()},
         "totals_match": day_close is not None and all(Decimal(r["difference"]) == 0 for r in rows),
+        "settled_count": len(settled),
+        "settled_comparison": settled_rows,
+        "settled_totals_match": all(Decimal(r["difference"]) == 0 for r in settled_rows),
         "late_events": late,
         "unparsed_time": unparsed,
         "notes": ai["notes"]
@@ -830,6 +892,7 @@ def run(
             else []
         )
         + [
+            "卡余额是存档截止日导入的最终余额，不是彩排当天的余额；结账报「卡余额不足」属彩排口径，不是系统问题。",
             "开卡前已有同卡种的卡（存档导入）就跳过开卡，共跳过 %d 次；开卡前的刷卡用的是导入时的最终余额，不是当天开卡时的余额。"
             % rehearsal.skipped_opens,
             "员工考勤在存档里没有，打卡由当天各人第一张单前 %d 分钟、最后一张单后 %d 分钟推出；单据只有一个时刻，按它结账、提前 %d 分钟开单。"
