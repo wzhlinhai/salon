@@ -19,6 +19,7 @@ import (
 
 // Register 声明轮牌队列、轮牌操作、事件和统计。
 func Register(r *ops.Registry) {
+	staff.OnDeactivate(leaveQueuesOnDeactivate)
 	ops.Register(r, ops.Operation[CreateRotationQueueInput, Queue]{Name: "create_rotation_queue", Summary: "新建轮牌队列，例如剪发牌、助理牌", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: createQueue})
 	ops.Register(r, ops.Operation[UpdateRotationQueueInput, Queue]{Name: "update_rotation_queue", Summary: "轮牌队列改名或停用", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: updateQueue})
 	ops.Register(r, ops.Operation[SetQueueMembersInput, Queue]{Name: "set_queue_members", Summary: "替换轮牌队列成员及其默认顺序", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: setQueueMembers})

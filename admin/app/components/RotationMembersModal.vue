@@ -14,15 +14,12 @@ const form = useModalForm()
 const queue = ref<Queue | null>(null)
 const options = ref<StaffOption[]>([])
 const order = ref<{ id: string, name: string }[]>([])
-// 已停用的员工还留在成员里；后端只收在职员工，所以打开时就从顺序里去掉，保存后移出队列。
-const dropped = ref<string[]>([])
 
 function start(target: Queue) {
   form.begin(() => {
     queue.value = target
     order.value = [...target.members].sort((a, b) => a.sort_order - b.sort_order).map(m => ({ id: m.staff.id, name: m.staff.name }))
     options.value = []
-    dropped.value = []
   })
   form.load(async (current) => {
     const { data, error } = await api.POST('/api/ops/list_staff_options', { body: {} })
@@ -32,9 +29,6 @@ function start(target: Queue) {
       return
     }
     options.value = data.staff.filter(s => s.active)
-    const active = new Set(options.value.map(s => s.id))
-    dropped.value = order.value.filter(m => !active.has(m.id)).map(m => m.name)
-    order.value = order.value.filter(m => active.has(m.id))
   })
 }
 
@@ -76,7 +70,6 @@ function save() {
     <template #body>
       <ListSkeleton v-if="form.loading.value" :rows="4" />
       <template v-else>
-        <p v-if="dropped.length" class="mb-4 text-meta text-muted">{{ dropped.join('、') }} 已离职，不再列出，保存后移出这个队列。</p>
         <div class="grid gap-6 sm:grid-cols-2">
           <fieldset>
             <legend class="mb-2 text-meta text-muted">在职员工</legend>
