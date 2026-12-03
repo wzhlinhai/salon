@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from mgj import extract, fixture, load, payroll_recon, rehearse, replay, seed
+from mgj import extract, fixture, load, loadtest, payroll_recon, rehearse, replay, seed
 from mgj.__main__ import main
 from mgj.client import ApiError, Client
 
@@ -3799,6 +3799,226 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(hours["11:00"]["reminders"], {"now": 2})
         self.assertIn("| 11:00 |", text)
 
+
+class LoadState(RehearsalState):
+    """压测测试用后端：在彩排后端上加顾客搜索、轮牌查询、可刷的卡，并让调用串行（内存后端不是线程安全的）。"""
+
+    def __init__(self, clock, real):
+        super().__init__(clock, real)
+        self.lock = threading.Lock()
+        self.counts = {}
+        self.fail_op = None
+        self.fail_error = None
+        self.cards["card-L1"] = {"principal": Decimal("5000"), "bonus": Decimal("0"), "card_type": "无折扣卡"}
+        self.cards_available = True
+
+    def handle_as(self, account, operation, payload):
+        with self.lock:
+            self.counts[operation] = self.counts.get(operation, 0) + 1
+            if operation == self.fail_op:
+                raise self.fail_error
+            if operation == "create_groupbuy_deal":
+                deal = super().handle_as(account, operation, payload)
+                deal["store_price"] = format(Decimal(deal["store_price"]) - Decimal("10"), "f")  # 等级价差：团购只抵标价
+                return deal
+            if operation == "search_customers":
+                return {"items": [{"id": "cust-L1", "name": "压测甲", "phone": "13900139000", "phone_masked": False}]}
+            if operation == "list_customer_cards" and payload["customer_id"] == "cust-L1":
+                return {"items": [] if not self.cards_available else [{"id": "card-L1", "status": "active", "kind": "stored_value", "principal": "5000.00", "bonus": "0.00"}]}
+            if operation == "get_rotation":
+                return {"entries": []}
+            return super().handle_as(account, operation, payload)
+
+
+class LoadtestTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.db = self.root / "fixture.sqlite"
+        fixture.build_fixture(self.db, rehearsal=True)
+        self.scheme = Path(__file__).resolve().parent / "mgj" / "replay-scheme.example.json"
+        busy = []
+        for index, (minute, methods) in enumerate(
+            [(0, [("卡金", "60.00")]), (2, [("卡金", "60.00")]), (4, [("卡金", "60.00")]),
+             (7, [("点评支付", "88.00")]), (9, [("抖音团购", "88.00")]), (14, [("现金", "70.00")])]
+        ):
+            busy.append(
+                {
+                    "bill_no": "LT%03d" % index, "occurred_at": "2026-10-10 18:%02d:00" % minute,
+                    "customer_kind": "会员" if methods[0][0] == "卡金" else "散客", "customer_id": "C001" if methods[0][0] == "卡金" else "",
+                    "gender": "男", "card_type": "无折扣卡", "items": "洗吹-造型 ¥60、护理 ¥28" if index == 0 else "洗吹-造型 ¥60",
+                    "staff": "洗吹-造型：张岩", "designated": 0, "payments": methods,
+                }
+            )
+        # 18:30 的单在窗口之外。
+        busy.append({**busy[0], "bill_no": "LT099", "occurred_at": "2026-10-10 18:30:00", "payments": [("现金", "70.00")], "customer_kind": "散客", "customer_id": ""})
+        conn = sqlite3.connect(self.db)
+        fixture.insert_bills(conn, busy, first_index=100)
+        conn.commit()
+        conn.close()
+
+    def smoke(self, **kwargs):
+        real = FakeReal()
+        clock = rehearse.SimClock(rehearse.parse_clock("2026-10-10 09:00:00"), 1, real.now, real.sleep)
+        return self.smoke_with(LoadState(clock, real), **kwargs)
+
+    def smoke_with(self, state, **kwargs):
+        state.fail_op = kwargs.pop("fail_op", None)
+        state.fail_error = kwargs.pop("fail_error", None)
+        calls = []
+
+        def probe():
+            calls.append(1)
+            return (7 + len(calls) % 3, 1 if len(calls) == 2 else 0, 3 if len(calls) < 4 else 4, 100)
+
+        client = RehearsalClient(state)
+        result = loadtest.run(
+            self.db, kwargs.pop("api", "http://localhost:8080"), "boss", "pw", self.scheme, self.root / "out",
+            factor=2000, duration=0.02, workers=4, client_factory=lambda api: client, probe=kwargs.pop("probe", probe), sample_interval=0.05, stats_flush=0,
+            fetch_clock=lambda api: (_ for _ in ()).throw(RuntimeError("no clock")), **kwargs,
+        )
+        return result, state
+
+    def test_peak_window_is_the_busiest_fifteen_minutes(self):
+        peak = loadtest.peak_from_archive(self.db)
+        self.assertEqual(peak["window_start"], "2026-10-10T18:00:00+08:00")
+        self.assertEqual(peak["counts"], {"open_order": 6, "add_order_item": 7, "checkout": 6, "groupbuy_redeem": 2})
+        self.assertEqual(peak["mix"], {"card": 3, "groupbuy": 2, "direct": 1})
+        self.assertEqual(peak["platforms"], {"点评支付": 1, "抖音团购": 1})
+        self.assertEqual(peak["hourly"]["checkout"]["18"], 7)
+        self.assertEqual(peak["hourly"]["groupbuy_redeem"]["18"], 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["loadtest", "--db", str(self.db), "--peak-only"])
+        printed = json.loads(out.getvalue())
+        self.assertEqual(printed["counts"]["checkout"], 6)
+        self.assertNotIn("合成顾客", out.getvalue())
+
+    def test_percentiles_use_nearest_rank(self):
+        values = list(range(1, 101))
+        self.assertEqual([loadtest.percentile(values, q) for q in (0.5, 0.95, 0.99)], [50, 95, 99])
+        self.assertEqual(loadtest.percentile([10, 20, 30, 40], 0.5), 20)
+        self.assertIsNone(loadtest.percentile([], 0.5))
+        ticks = iter(range(0, 1000))
+        recorder = loadtest.Recorder(clock=lambda: next(ticks) / 1000.0)
+
+        class Echo:
+            def op(self, name, payload=None):
+                return {}
+
+        timed = loadtest.TimedClient(Echo(), recorder)
+        for _ in range(3):
+            timed.op("x")
+        row = loadtest.summarize(recorder.samples["x"])
+        self.assertEqual((row["count"], row["errors"], row["p50"], row["max"]), (3, 0, 1.0, 1.0))
+
+    def test_smoke_hits_every_endpoint_and_writes_reports(self):
+        result, state = self.smoke()
+        for name in ("open_order", "add_order_item", "preview_checkout", "checkout_orders", "redeem_coupon",
+                     "link_coupon_order", "search_customers", "get_rotation"):
+            self.assertGreater(result["endpoints"][name]["count"], 0, name)
+            self.assertEqual(result["endpoints"][name]["errors"], 0, name)
+        self.assertEqual(result["bills"]["failed"], 0)
+        self.assertEqual(result["endpoints"]["open_order"]["count"], result["bills"]["planned"])
+        self.assertEqual(result["endpoints"]["get_rotation"]["count"], result["bills"]["planned"] * 10)
+        db = result["database"]
+        self.assertGreaterEqual(db["samples"], 2)
+        self.assertEqual(db["connections_peak"], 9)
+        self.assertEqual(db["lock_waiting_max"], 1)
+        self.assertEqual(db["deadlocks_before"], 3)
+        self.assertEqual(db["deadlocks_delta"], 1)
+        self.assertTrue((self.root / "out" / "loadtest.json").exists())
+        text = (self.root / "out" / "loadtest.md").read_text(encoding="utf-8")
+        self.assertIn("dev.sh reset --real", text)
+        self.assertEqual(result["slow_endpoints"], [])
+        # 团购单：假后端的团购额比应收少 10 元，差额现付补上。
+        groupbuy_orders = {c["payload"]["order_id"] for c in state.calls if c["op"] == "link_coupon_order"}
+        self.assertTrue(groupbuy_orders)
+        for call in state.calls:
+            if call["op"] == "checkout_orders":
+                entry = call["payload"]["orders"][0]
+                if entry["order_id"] in groupbuy_orders:
+                    self.assertEqual(entry["payments"], [{"method": "cash", "amount": "10.00"}])
+        self.assertEqual(sum(result["bills"]["by_kind_actual"].values()), result["bills"]["planned"])
+        self.assertEqual(result["bills"]["card_fallback"], 0)
+
+    def test_report_masks_customers_staff_and_phones(self):
+        error = ApiError(500, "internal error 顾客 压测甲 员工 张岩 手机 13900139000 / 139-0013-9000 / 139 0013 9000")
+        result, _state = self.smoke(fail_op="get_rotation", fail_error=error)
+        self.assertGreater(result["internal_errors"], 0)
+        self.assertEqual(result["client_timeouts"], 0)
+        self.assertGreater(result["bills"]["failed"], 0)
+        raw = (self.root / "out" / "loadtest.json").read_text(encoding="utf-8")
+        text = (self.root / "out" / "loadtest.md").read_text(encoding="utf-8")
+        for report in (raw, text):
+            for secret in ("压测甲", "张岩", "13900139000", "139-0013-9000", "139 0013 9000", "合成顾客"):
+                self.assertNotIn(secret, report)
+        self.assertIn("[顾客]", raw)
+        self.assertIn("[手机号]", raw)
+        self.assertIn("500 internal error", text)
+
+    def test_timeouts_are_counted_and_one_kind_failing_leaves_the_rest(self):
+        # 只让团购核销超时：团购单整单失败，卡单和现付单照常结账。
+        result, state = self.smoke(fail_op="redeem_coupon", fail_error=ApiError(0, "timed out"))
+        self.assertGreater(result["client_timeouts"], 0)
+        self.assertEqual(result["internal_errors"], 0)
+        groupbuy = result["bills"]["by_kind_actual"]["groupbuy"]
+        self.assertEqual(result["bills"]["failed"], groupbuy)
+        self.assertEqual(result["endpoints"]["checkout_orders"]["count"], result["bills"]["planned"] - groupbuy)
+        self.assertEqual(result["endpoints"]["checkout_orders"]["errors"], 0)
+
+    def test_unreachable_database_probe_stops_before_any_load(self):
+        def broken():
+            raise RuntimeError("no such container")
+
+        with self.assertRaisesRegex(RuntimeError, "容器 salon-dev-db-test"):
+            self.smoke(probe=broken, db_container="salon-dev-db-test")
+        self.assertFalse((self.root / "out" / "loadtest.json").exists())
+
+    def test_card_bills_fall_back_to_cash_without_cards(self):
+        real = FakeReal()
+        clock = rehearse.SimClock(rehearse.parse_clock("2026-10-10 09:00:00"), 1, real.now, real.sleep)
+        state = LoadState(clock, real)
+        state.cards_available = False
+        result, _ = self.smoke_with(state)
+        self.assertEqual(result["bills"]["by_kind_actual"].get("card", 0), 0)
+        self.assertGreater(result["bills"]["card_fallback"], 0)
+
+    def test_ties_pick_the_latest_window_and_the_right_end_is_open(self):
+        db = self.root / "ties.sqlite"
+        fixture.build_fixture(db, rehearsal=True)
+        base = loadtest.peak_from_archive(db)["counts"]["checkout"]
+
+        def cluster(tag, day, minutes):
+            return [
+                {"bill_no": "%s%02d" % (tag, i), "occurred_at": "%s %s:00" % (day, m), "customer_kind": "散客", "customer_id": "",
+                 "gender": "男", "card_type": "", "items": "洗吹-造型 ¥60", "staff": "洗吹-造型：张岩", "designated": 0,
+                 "payments": [("现金", "60.00")]}
+                for i, m in enumerate(minutes)
+            ]
+
+        conn = sqlite3.connect(db)
+        early = ["12:00", "12:02", "12:04", "12:06", "12:08", "12:10", "12:12", "12:14"]
+        bills = cluster("TA", "2026-09-01", early) + cluster("TB", "2026-09-02", early)
+        # 间隔恰好 15 分钟的两张单不在同一个窗口（右端点不含）。
+        bills += cluster("TC", "2026-09-03", ["12:00", "12:15", "12:30"])
+        fixture.insert_bills(conn, bills, first_index=500)
+        conn.commit()
+        conn.close()
+        peak = loadtest.peak_from_archive(db)
+        self.assertEqual(peak["counts"]["checkout"], 8)
+        self.assertGreater(8, base)
+        self.assertEqual(peak["window_start"], "2026-09-02T12:00:00+08:00")
+
+    def test_non_local_api_is_refused(self):
+        for api in ("https://salon.example.com", "http://10.0.0.5:8080", "http://localhost@evil.example:80", "localhost:8080"):
+            with self.subTest(api=api):
+                with self.assertRaisesRegex(ValueError, "本机"):
+                    self.smoke(api=api)
+        loadtest.check_local("http://127.0.0.1:8080")
+        loadtest.check_local("http://localhost:8080")
+        self.assertFalse((self.root / "out").exists())
 
 
 if __name__ == "__main__":

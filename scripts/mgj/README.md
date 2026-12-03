@@ -311,3 +311,42 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 输出 `rehearsal.md` 和 `rehearsal.json`：每个整点的单数和 AI 提醒类型、AI 提醒（档位、对象类型、收件人）、AI 草稿（操作和状态）、AI 运行状态计数和失败原因、失败的调用、日结结果，以及和美管加当天合计（单据支付行加开卡充值实收，按系统口径：现金、银联、微信、支付宝、卡本金、赠送金、团购）的对比。报告不含顾客姓名、手机号和提醒正文；员工打码成「员工01…」，所有文字里的员工名、顾客名和 11 位手机号都会被抹掉。
 
 测试在 `scripts/test_mgj.py` 的 `RehearsalTests`：`make-fixture --rehearsal` 的合成周六（3 张单、1 次开卡、1 次充值）加假客户端和假时钟，不真的睡眠。
+
+## 高峰压测（loadtest）
+
+按存档里最忙的 15 分钟的密度乘放大系数，并发调开发库后端的真实接口，报告各接口延迟、连接数峰值、锁等待和死锁。只允许本机后端（`--api` 主机必须是 `localhost` 或 `127.0.0.1`，否则直接拒绝）。
+
+```bash
+# 第一步：只统计近 12 个月最忙的 15 分钟（只输出计数，可加 --out <dir> 另存 peak.json）
+python3 -m mgj loadtest --db <archive.sqlite> --peak-only
+# 第二步：压测（后端要用 AI_AGENT=on 起，见 dev.sh 的 AI 环境；开发库刚 dev.sh reset --real；
+# 起后端和跑脚本的 shell 里 no_proxy 必须含 localhost,127.0.0.1，否则请求会走代理连不上本机后端）
+python3 -m mgj loadtest --db <archive.sqlite> --api http://127.0.0.1:<port> --account <账号> --password <密码> \
+  --scheme <scheme.json> --out <dir> [--factor 3] [--duration 15] [--workers 16] \
+  [--search-per-bill 3] [--rotation-per-bill 10] [--seed 1] [--db-container salon-dev-db-<DEV_DB_PORT>]
+```
+
+### 窗口口径
+
+按单据时刻滑动：窗口 `[t, t+15 分钟)`，起点取每张单自己的时刻，范围是存档最后一张单往前 365 天；单数最多的窗口胜，并列取最近的。存档每张单只有一个时刻，所以开单数和结账数是同一个数；加项目数是窗口内各单项目行数之和；团购核销数是窗口内点评支付、抖音团购支付行数。输出还有每类按整点（00–23）的 12 个月合计，以及窗口里卡支付/团购/现付三类单的比例、两个平台的比例。只有计数，没有任何人名。
+
+### 压测怎么跑
+
+单数 = 窗口结账数 × `--factor` × `--duration` ÷ 15，到达时刻在时长内均匀随机（`--seed` 固定）；类型（卡支付、团购、现付）、项目行数、团购平台按窗口里的分布抽。每张单依次：查顾客 → `open_order` → `add_order_item`（每行一次，员工取在职大工）→ 查轮牌 → 团购单 `redeem_coupon` + `link_coupon_order`（复用 replay 的 `ensure_deal` / `redeem_and_link`）、卡单 `preview_checkout`、现付直接 → `checkout_orders`。线程池 `--workers` 并发；任何一步失败这张单就停并记错误。压测前先调 `rehearse.setup` 准备提成方案、项目岗位和轮牌队列，并预建团购商品、读顾客搜索词和可刷的卡（准备阶段的调用不计入报告）。
+
+- 接口：`open_order`、`add_order_item`、`preview_checkout`、`checkout_orders`、`redeem_coupon`、`link_coupon_order`、`search_customers`（名字前两字或手机后四位，用开发库里已有顾客）、`get_rotation`。不调 `assign_turn`（轮牌只读）。
+- 默认值理由：`--factor 3` 取自工单；`--duration 15` 对应窗口长度；`--search-per-bill 3`：前台接客前搜一两次顾客、搜错再搜一次；`--rotation-per-bill 10`：平板和员工手机都在看轮牌，按单从开单到结账约 45 分钟、每 5 分钟刷新一次估；`--workers 16` 高于前台平板+员工手机的同时在线数。
+- 团购单结账时，订单应收比团购标价多（等级价差等）的部分用现金补一笔。卡支付单从开发库顾客里挑余额不少于 300 的储值卡，同一张卡同时只给一张单用；没有卡时退成现付，报告里「实际类型」和「卡单退成现付」按实际数计。每张单的轮牌查询是在加项目之后、结账之前连续发的，不是均匀分散在整个单子生命周期里。顾客搜索词只从前 600 个顾客取，但打码名单会翻页覆盖全部顾客。
+- 门店 AI：脚本不调模型，AI 要靠后端 `AI_AGENT=on` 开着；报告只记压测前后的开发时钟（有就记）和 `list_ai_runs` 的运行数。
+
+### 数据库观测
+
+每秒用 `docker exec salon-dev-db-$DEV_DB_PORT psql` 查一次 `pg_stat_activity`（本库 client backend 连接数、`wait_event_type='Lock'` 的连接数）和 `pg_stat_database.deadlocks`；报告给连接数峰值、等锁连接数最大值和有等锁的采样次数、死锁前后差。锁等待和死锁**只能靠这些采样和死锁计数判断**：后端把未知错误统一成 HTTP 500 "internal error"，也没设 `lock_timeout`，接口错误文字里基本看不到 `55P03` 之类的原文。所以报告另统计两类错误：「500 internal error」次数和「客户端超时」（status 0 / timed out）次数；文字里匹配到锁超时、死锁的次数保留，但不是主要信号。PG 统计视图刷新有延迟，压测结束后等约 11 秒（`stats_flush`）再采最后一次，死锁数才准。压测前先探一次连接数，探不到（容器名或端口不对）立即报错退出，不会跑完才发现。
+
+### 报告怎么读
+
+`<out>/loadtest.md`、`loadtest.json`：每个接口的次数、错误数、p50/p95/p99/最大（毫秒，最近秩法）；p95 超过 1 秒的接口单独列出；错误摘要（顾客名、员工名、手机号已抹掉，截断 120 字，抹名是尽力而为）；数据库一节；整单失败数和「单据开始时刻 p95 滞后」——滞后超过 1 秒说明 worker 不够，实际密度低于目标，加大 `--workers`。
+
+### 压测后必须 reset
+
+压测会在开发库留下大量单据、消费、核销记录；脚本不自己重置。跑完执行 `scripts/dev.sh reset --real`。
