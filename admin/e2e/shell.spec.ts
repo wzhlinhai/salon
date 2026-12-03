@@ -52,7 +52,7 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：正文顶上统一插画加标题，设置类页面居中收窄，首页用问候不用标题', async ({ page }) => {
+test('页面骨架：正文顶上统一插画加标题，待处理这类页面居中收窄，首页用问候不用标题', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
   await login(page, owner.account, owner.password)
   await expect(page.getByTestId('page-header')).toBeHidden()
@@ -65,11 +65,15 @@ test('页面骨架：正文顶上统一插画加标题，设置类页面居中�
   await expect(page.getByTestId('page-description')).toBeHidden()
   const wide = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
 
-  await page.goto('/settings')
-  await expect(header.getByRole('heading', { level: 1, name: '门店设置', exact: true })).toBeVisible()
+  await page.goto('/inbox')
+  await expect(header.getByRole('heading', { level: 1, name: '待处理', exact: true })).toBeVisible()
   const narrow = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
   expect(narrow).toBeLessThanOrEqual(800)
   expect(wide).toBeGreaterThan(narrow)
+  // 门店设置左边分组目录、右边一组，用宽版。
+  await page.goto('/settings')
+  await expect(header.getByRole('heading', { level: 1, name: '门店设置', exact: true })).toBeVisible()
+  expect(await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)).toBe(wide)
   // 随数据变的半句接在说明末尾，不另起一行。
   await expect(page.getByTestId('page-description')).toHaveText(/^修改从选定的日期开始执行，之前的业务和已经下的单不受影响。今天是营业日 \d{4}-\d{2}-\d{2}。$/)
 

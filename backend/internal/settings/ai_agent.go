@@ -37,6 +37,8 @@ const (
 	KeyAIPayrollPrecheckAt = "ai_payroll_precheck_at"
 	// KeyAIPayrollPrecheckDays 是工资自动锁定前几天开始提醒检查。
 	KeyAIPayrollPrecheckDays = "ai_payroll_precheck_days"
+	// KeyAIDailyCostLimitYuan 是本店每个营业日 AI 估算花费的上限（元），0 为不限。
+	KeyAIDailyCostLimitYuan = "ai_daily_cost_limit_yuan"
 )
 
 var aiAgentCatalogue = []Def{
@@ -153,6 +155,11 @@ var aiAgentCatalogue = []Def{
 		Key:   KeyAIPayrollPrecheckDays, Label: "工资自动锁定前几天提醒检查", Kind: KindInteger, Min: 0, Max: 10, Default: 2,
 		Hint: "距工资自动锁定日这么多天内，AI 检查漏打卡、没关联单据的团购券和待审批售后单并提醒；0 为不做",
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIDailyCostLimitYuan, Label: "AI 每天最多花多少钱", Kind: KindInteger, Min: 0, Max: 1000000, Default: 100,
+		Hint: "本店一个营业日里 AI 用掉的估算花费到这个数（元）就不再调用模型：后台运行交还给人，员工对话回复额度用完，并提醒老板一次；按用量页的估算花费算，没配单价的模型不计入；0 为不限；改动最多一分钟后生效",
+	},
 }
 
 func init() {
@@ -233,4 +240,9 @@ func (r Rules) AIPayrollPrecheckAt() string {
 // AIPayrollPrecheckDays 返回工资自动锁定前几天开始提醒检查；0 为不做。
 func (r Rules) AIPayrollPrecheckDays() int {
 	return r.integer(KeyAIPayrollPrecheckDays)
+}
+
+// AIDailyCostLimitYuan 返回本店每个营业日 AI 估算花费的上限（元）；0 为不限。
+func (r Rules) AIDailyCostLimitYuan() int {
+	return r.integer(KeyAIDailyCostLimitYuan)
 }
