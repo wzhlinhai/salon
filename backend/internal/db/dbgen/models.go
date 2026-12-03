@@ -1225,6 +1225,8 @@ type RotationTurn struct {
 	ServingDesignated bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	ServingSince      pgtype.Timestamptz
+	ServingExtra      int32
 }
 
 type SalePayment struct {

@@ -153,7 +153,8 @@ func loadTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Tim
 				TenantID: row.TenantID, StoreID: row.StoreID, ID: row.ID, QueueID: row.QueueID,
 				BusinessDate: row.BusinessDate, StaffID: row.StaffID, Position: row.Position, Status: row.Status,
 				HalfPending: row.HalfPending, RestUntil: row.RestUntil, ServingOrderID: row.ServingOrderID,
-				ServingDesignated: row.ServingDesignated, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+				ServingDesignated: row.ServingDesignated, ServingSince: row.ServingSince, ServingExtra: row.ServingExtra,
+				CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			},
 			staffName: row.StaffName, staffNumber: row.StaffNumber,
 		})
@@ -174,7 +175,8 @@ func loadTurnsRead(ctx context.Context, env ops.Env, queueID uuid.UUID, day time
 				TenantID: row.TenantID, StoreID: row.StoreID, ID: row.ID, QueueID: row.QueueID,
 				BusinessDate: row.BusinessDate, StaffID: row.StaffID, Position: row.Position, Status: row.Status,
 				HalfPending: row.HalfPending, RestUntil: row.RestUntil, ServingOrderID: row.ServingOrderID,
-				ServingDesignated: row.ServingDesignated, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+				ServingDesignated: row.ServingDesignated, ServingSince: row.ServingSince, ServingExtra: row.ServingExtra,
+				CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			},
 			staffName: row.StaffName, staffNumber: row.StaffNumber,
 		})
@@ -349,6 +351,7 @@ func persistTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.
 			StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day), StaffID: t.turn.StaffID,
 			Position: t.turn.Position, Status: t.turn.Status, HalfPending: t.turn.HalfPending,
 			RestUntil: t.turn.RestUntil, ServingOrderID: t.turn.ServingOrderID, ServingDesignated: t.turn.ServingDesignated,
+			ServingExtra: t.turn.ServingExtra,
 		}); err != nil {
 			return err
 		}
@@ -425,6 +428,17 @@ func moveToPosition(turns []turnState, staffID uuid.UUID, target int) (int32, in
 func clearServing(t *turnState) {
 	t.turn.ServingOrderID = nil
 	t.turn.ServingDesignated = false
+	t.turn.ServingSince = pgtype.Timestamptz{}
+	t.turn.ServingExtra = 0
+	t.dirty = true
+}
+
+// startServing 把等待的员工标成服务中：记第一次接客是否点客，穿插点客数清零。这段服务的开始时刻 serving_since 由 UpdateRotationTurn 在写入时用数据库时钟记下。
+func startServing(t *turnState, orderID *uuid.UUID, designated bool) {
+	t.turn.Status = StatusServing
+	t.turn.ServingOrderID = orderID
+	t.turn.ServingDesignated = designated
+	t.turn.ServingExtra = 0
 	t.dirty = true
 }
 
@@ -440,7 +454,7 @@ func rotationView(queue dbgen.RotationQueue, day time.Time, turns []turnState, r
 	for _, t := range turns {
 		out.Entries = append(out.Entries, Turn{
 			Position: int(t.turn.Position), Staff: t.ref(), Status: t.turn.Status, HalfPending: t.turn.HalfPending,
-			RestUntil: timePtr(t.turn.RestUntil), ServingOrderID: t.turn.ServingOrderID, ServingDesignated: t.turn.ServingDesignated,
+			RestUntil: timePtr(t.turn.RestUntil), ServingOrderID: t.turn.ServingOrderID, ServingDesignated: t.turn.ServingDesignated, ServingExtra: int(t.turn.ServingExtra),
 		})
 	}
 	return out

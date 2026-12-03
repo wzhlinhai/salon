@@ -7639,7 +7639,7 @@ export interface components {
             from_position: number | null;
             id: string;
             /** @enum {string} */
-            kind: "join" | "leave" | "assign" | "release" | "skip" | "auto_skip" | "cover" | "uncover" | "rest" | "rest_end" | "drag" | "advance_whole" | "advance_half" | "advance_designated_no_turn";
+            kind: "join" | "leave" | "assign" | "assign_parallel" | "release" | "skip" | "auto_skip" | "cover" | "uncover" | "rest" | "rest_end" | "drag" | "advance_whole" | "advance_half" | "advance_designated_no_turn" | "advance_parallel" | "release_on_checkout";
             /** Format: int64 */
             minutes: number | null;
             note: string | null;
@@ -8192,8 +8192,13 @@ export interface components {
              * @description 临时休息结束时刻
              */
             rest_until: string | null;
-            /** @description 正在服务的是点客 */
+            /** @description 这段服务第一次接的是点客 */
             serving_designated: boolean;
+            /**
+             * Format: int64
+             * @description 服务中还没结账的穿插点客数
+             */
+            serving_extra: number;
             /** @description 正在服务的单 */
             serving_order_id: string | null;
             staff: components["schemas"]["Ref"];

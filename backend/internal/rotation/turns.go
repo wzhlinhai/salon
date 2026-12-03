@@ -174,6 +174,7 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 	}
 	var chosen *turnState
 	renumberTurns := false
+	parallel := false
 	if in.StaffID != nil {
 		if err := requireMember(ctx, env, queue.ID, *in.StaffID); err != nil {
 			return nil, err
@@ -188,7 +189,8 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if index < 0 {
 			return nil, ops.Rule("员工不在轮牌中")
 		}
-		if turns[index].turn.Status != StatusWaiting {
+		parallel = turns[index].turn.Status == StatusServing && in.Designated
+		if turns[index].turn.Status != StatusWaiting && !parallel {
 			return nil, ops.Rule("员工当前不能接客")
 		}
 		chosen = &turns[index]
@@ -249,12 +251,19 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		}
 		chosen = &turns[indexOf(turns, candidateID)]
 	}
-	chosen.turn.Status = StatusServing
-	chosen.turn.ServingOrderID = in.OrderID
-	chosen.turn.ServingDesignated = in.StaffID != nil && in.Designated
-	chosen.dirty = true
-	if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &chosen.turn.ServingDesignated); err != nil {
-		return nil, err
+	if parallel {
+		// 服务中再接点客：只记穿插数，状态、位置、关联单和这段服务的开始时刻都不变。
+		chosen.turn.ServingExtra++
+		chosen.dirty = true
+		designated := true
+		if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign_parallel", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &designated); err != nil {
+			return nil, err
+		}
+	} else {
+		startServing(chosen, in.OrderID, in.StaffID != nil && in.Designated)
+		if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &chosen.turn.ServingDesignated); err != nil {
+			return nil, err
+		}
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, renumberTurns); err != nil {
 		return nil, err
