@@ -560,12 +560,62 @@ func groupMonetary(steps []dbgen.AiDraftStep) bool {
 	return false
 }
 
+// decidedBy 报告草稿是不是已由 staffID 以 status 里的某个状态定下来的。
+func decidedBy(d dbgen.AiDraft, staffID uuid.UUID, statuses ...string) bool {
+	if d.DecidedBy == nil || *d.DecidedBy != staffID {
+		return false
+	}
+	for _, status := range statuses {
+		if d.Status == status {
+			return true
+		}
+	}
+	return false
+}
+
+// settled 是确认、拒绝遇到不在待确认的草稿时的错误，说清现在的状态；已确认、已拒绝的带上决定人的姓名（查不到就不带，不带手机号）。
+func (s service) settled(ctx context.Context, env ops.Env, d dbgen.AiDraft) error {
+	var verb string
+	switch d.Status {
+	case "pending":
+		return nil
+	case "expired":
+		return ops.CommitRule("草稿已过期，请重新起草")
+	case "confirmed", "confirmed_modified":
+		verb = "确认"
+	case "rejected":
+		verb = "拒绝"
+	default:
+		return ops.Rule("草稿不是待确认状态")
+	}
+	name := ""
+	if d.DecidedBy != nil {
+		rows, err := env.Q.StaffNames(ctx, dbgen.StaffNamesParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{*d.DecidedBy}})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 1 {
+			name = rows[0].Name
+		}
+	}
+	if name == "" {
+		return ops.Rule("这张草稿已" + verb)
+	}
+	return ops.Rule("这张草稿已由" + name + verb)
+}
+
+// confirm 确认草稿。同一人用确认时的那一版重复确认已由他确认的草稿是同一个回复的重放：直接返回当前草稿，
+// 不再执行、不写事件、不送回 AI。判定在锁内，并发的两次确认第二次等第一次提交后走这条路。
 func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*Draft, error) {
 	d, steps, err := s.lock(ctx, env, in.ID, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := pending(d); err != nil {
+	// 确认保存时版本加一，所以重放带的版本（确认时看到的那一版）比现在的小一。
+	if decidedBy(d, env.Caller.StaffID, "confirmed", "confirmed_modified") && d.Version == in.Version+1 {
+		return s.view(env, d, steps)
+	}
+	if err := s.settled(ctx, env, d); err != nil {
 		return nil, err
 	}
 	if d.Version != in.Version {
@@ -644,12 +694,16 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	return s.view(env, d, steps)
 }
 
+// reject 拒绝草稿。同一人重复拒绝已由他拒绝的草稿是重放：返回当前草稿（原因保持第一次的），不写事件、不送回 AI。
 func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Draft, error) {
 	d, steps, err := s.lock(ctx, env, in.ID, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := pending(d); err != nil {
+	if decidedBy(d, env.Caller.StaffID, "rejected") {
+		return s.view(env, d, steps)
+	}
+	if err := s.settled(ctx, env, d); err != nil {
 		return nil, err
 	}
 	d.Status = "rejected"

@@ -102,7 +102,7 @@ func TestDraftLifecycle(t *testing.T) {
 	if !found {
 		t.Fatal(logs, got)
 	}
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿不是待确认状态")
+	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "这张草稿已由王老板确认")
 	rejected(t, s.HTTPWithToken(t, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{}, "summary": "再次修改"}), 409, "草稿不是待确认状态")
 	rejected(t, s.AI(t, c, "confirm_draft", confirmArgs(d)), 404, "unknown operation")
 }
@@ -243,8 +243,11 @@ func TestDraftReject(t *testing.T) {
 	if !found {
 		t.Fatal(got)
 	}
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿不是待确认状态")
-	rejected(t, s.HTTPWithToken(t, s.Owner, "reject_draft", map[string]any{"id": d["id"], "reason": "重复"}), 409, "草稿不是待确认状态")
+	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "这张草稿已由王老板拒绝")
+	// 同一人重复拒绝是重放：返回当前草稿，原因还是第一次的。
+	if again := call(t, s, s.Owner, "reject_draft", map[string]any{"id": d["id"], "reason": "重复"}).Body; again["reject_reason"] != "听错了" {
+		t.Fatal(again)
+	}
 }
 
 func TestDraftReadsAndCreateExpiry(t *testing.T) {
@@ -327,27 +330,29 @@ func TestDraftLocksAndAtomicity(t *testing.T) {
 	}
 	optest.AssertWaiting(t, s.Pool, done, 2)
 	dbtest.Rollback(t, tx)
-	succeeded, conflicted := 0, 0
+	succeeded := 0
 	for range 2 {
 		select {
 		case result := <-done:
-			if result.Status == 200 {
-				succeeded++
-			} else {
-				rejected(t, result, 409, "草稿不是待确认状态")
-				conflicted++
+			// 同一人的两次确认：第二次在锁上等第一次提交后走重放，也是 200，目标只执行一次。
+			if result.Status != 200 || result.Body["status"] != "confirmed" {
+				t.Fatal(result.Status, result.Body, result.Err)
 			}
+			succeeded++
 		case <-time.After(10 * time.Second):
 			t.Fatal("确认请求未返回")
 		}
 	}
-	if succeeded != 1 || conflicted != 1 {
-		t.Fatal(succeeded, conflicted)
+	if succeeded != 2 {
+		t.Fatal(succeeded)
 	}
 	if count(t, s, "customers") != 1 {
 		t.Fatal("目标未执行一次")
 	}
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿不是待确认状态")
+	call(t, s, s.Owner, "confirm_draft", confirmArgs(d))
+	if count(t, s, "customers") != 1 {
+		t.Fatal("重放执行了目标")
+	}
 	bad := call(t, s, s.Owner, "create_draft", map[string]any{"operation": "create_customer", "params": map[string]any{"phone": "bad"}, "summary": "错误手机号", "utterance": ""}).Body
 	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(bad)), 409, "手机号")
 	got := call(t, s, s.Owner, "get_draft", id(bad)).Body
