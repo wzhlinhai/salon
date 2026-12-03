@@ -221,32 +221,150 @@ func TestStoreRunVerificationRejectLimitHandsTheRunBackToAPerson(t *testing.T) {
 	}
 }
 
-func TestStoreRunVerificationFailureHandsTheRunBackWithoutRetry(t *testing.T) {
+// unknownVerdicts 是核对没法判断的几种回复，各配它在失败文字里的原因。
+var unknownVerdicts = []struct {
+	name, cause string
+	reply       verifyReply
+}{
+	{"模型出错", "模型出错", verifyReply{err: errors.New("上游 500")}},
+	{"回复不是 JSON", "回复解析不出来", verifyReply{reply: "办完了"}},
+	{"回复里没有 done", "回复解析不出来", verifyReply{reply: `{"reason":"缺通知"}`}},
+	{"超时", "超时", verifyReply{block: true}},
+}
+
+func shortenVerifyTimeout(t *testing.T) {
+	t.Helper()
 	original := storeai.VerifyTimeout
 	storeai.VerifyTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { storeai.VerifyTimeout = original })
-	for name, reply := range map[string]verifyReply{
-		"模型出错":       {err: errors.New("上游 500")},
-		"回复不是 JSON":  {reply: "办完了"},
-		"回复里没有 done": {reply: `{"reason":"缺通知"}`},
-		"超时":         {block: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			shop := open(t)
-			main, verifier := verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")}, reply)
+	// 去掉核对期限时，阻塞的假模型要等到运行期限才会停：缩短它，变异时测试只失败而不是挂几分钟。
+	shortenRunTimeout(t, 10*time.Second)
+}
 
-			if main.calls != 1 || verifier.calls() != 1 {
+func TestVerifyTimeoutIsNinetySeconds(t *testing.T) {
+	if storeai.VerifyTimeout != 90*time.Second {
+		t.Fatalf("VerifyTimeout = %v", storeai.VerifyTimeout)
+	}
+}
+
+func TestStoreRunVerificationRetriesOnceWhenItCannotJudgeAndTheSecondVerdictCounts(t *testing.T) {
+	shortenVerifyTimeout(t)
+	for _, first := range unknownVerdicts {
+		t.Run(first.name+"后办完", func(t *testing.T) {
+			shop := open(t)
+			main, verifier := verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")}, first.reply, verdict(true, ""))
+
+			if main.calls != 1 || verifier.calls() != 2 {
 				t.Fatalf("main calls = %d, verifier calls = %d", main.calls, verifier.calls())
 			}
 			inbox := storeInbox(t, shop)
 			events, sessions := allEvents(t, shop, inbox.ID), allSessions(t, shop, inbox.ID)
-			if events[0].Status != "failed" || events[0].Attempts != 1 || events[0].LastError == nil || !strings.Contains(*events[0].LastError, "收尾核对没通过：没法判断") {
-				t.Fatalf("event = %+v", events[0])
+			if events[0].Status != "done" || events[0].Attempts != 1 || len(sessions) != 1 || sessions[0].Status != "closed" {
+				t.Fatalf("events = %+v, sessions = %+v", events, sessions)
 			}
-			if sessions[0].Status == "closed" {
-				t.Fatalf("session = %+v, must not be closed", sessions[0])
+			if rows := failureRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
+				t.Fatalf("owner reminders = %v", rows)
 			}
 		})
+	}
+}
+
+func TestStoreRunVerificationSecondVerdictNotDoneRejectsTheFinish(t *testing.T) {
+	shortenVerifyTimeout(t)
+	for _, first := range unknownVerdicts {
+		t.Run(first.name+"后打回", func(t *testing.T) {
+			shop := open(t)
+			main, verifier := verifyStoreRun(t, shop, []ai.Message{
+				planTurn("p1", planStep("查券", "done"), planStep("通知员工", "pending")),
+				finishClosed("f1"),
+				callTurn("g1", "get_redemption", map[string]any{"key": "x"}),
+				finishClosed("f2"),
+			}, first.reply, verdict(false, "还没通知员工"), verdict(true, ""))
+
+			if main.calls != 4 || verifier.calls() != 3 {
+				t.Fatalf("main calls = %d, verifier calls = %d", main.calls, verifier.calls())
+			}
+			if got := lastUserMessage(main.messages[2]); got != "收尾核对没通过：还没通知员工。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。" {
+				t.Fatalf("message after the first finish = %q", got)
+			}
+			if events := allEvents(t, shop, storeInbox(t, shop).ID); events[0].Status != "done" {
+				t.Fatalf("events = %+v", events)
+			}
+		})
+	}
+}
+
+func TestStoreRunVerificationUnknownTwiceQueuesARetryWithoutAlerting(t *testing.T) {
+	shortenVerifyTimeout(t)
+	for _, first := range unknownVerdicts {
+		t.Run(first.name, func(t *testing.T) {
+			shop := open(t)
+			// 第二次也没法判断（原因取第二次的）：这里第二次一律用模型出错。
+			main, verifier := verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")}, first.reply, verifyReply{err: errors.New("上游 500")})
+
+			if main.calls != 1 || verifier.calls() != 2 {
+				t.Fatalf("main calls = %d, verifier calls = %d", main.calls, verifier.calls())
+			}
+			inbox := storeInbox(t, shop)
+			events := allEvents(t, shop, inbox.ID)
+			if events[0].Status == "failed" || events[0].Attempts != 1 || events[0].LastError == nil ||
+				*events[0].LastError != "收尾核对暂时没法判断：模型出错" || strings.Contains(*events[0].LastError, "撞上运行上限") {
+				t.Fatalf("event = %+v", events[0])
+			}
+			if rows := failureRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
+				t.Fatalf("owner reminders = %v", rows)
+			}
+			if sessions := allSessions(t, shop, inbox.ID); len(sessions) != 1 || sessions[0].Status == "closed" {
+				t.Fatalf("sessions = %+v", sessions)
+			}
+		})
+	}
+}
+
+func TestStoreRunVerificationUnknownTwiceNamesTheCause(t *testing.T) {
+	shortenVerifyTimeout(t)
+	for _, c := range unknownVerdicts {
+		t.Run(c.name, func(t *testing.T) {
+			shop := open(t)
+			verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")}, c.reply, c.reply)
+			events := allEvents(t, shop, storeInbox(t, shop).ID)
+			if events[0].LastError == nil || *events[0].LastError != "收尾核对暂时没法判断："+c.cause {
+				t.Fatalf("event = %+v, want cause %s", events[0], c.cause)
+			}
+		})
+	}
+}
+
+func TestStoreRunVerificationUnknownOnTheLastAttemptFailsAndAlertsWithTheNewText(t *testing.T) {
+	shop := open(t)
+	t0 := at("2026-11-27", 10, 0)
+	id := insertCouponRedemption(t, shop, t0)
+	emitCouponEventForTest(t, shop, t0, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	broken := verifyReply{err: errors.New("上游 500")}
+	main := &scriptedModel{turns: []ai.Message{finishClosed("f1"), finishClosed("f2"), finishClosed("f3")}}
+	verifier := &verifierModel{replies: []verifyReply{broken, broken, broken, broken, broken, broken}}
+	runner := newRunner(shop, main)
+	runner.Classifier = func() ai.Model { return verifier }
+
+	runOnce(t, shop, t0, runner.Run)
+	runOnce(t, shop, t0.Add(2*time.Minute), runner.Run)
+	inbox := storeInbox(t, shop)
+	if events := allEvents(t, shop, inbox.ID); events[0].Status == "failed" || events[0].Attempts != 2 {
+		t.Fatalf("event after two attempts = %+v", events[0])
+	}
+	if rows := failureRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
+		t.Fatalf("alerted before the retry limit: %v", rows)
+	}
+	runOnce(t, shop, t0.Add(5*time.Minute), runner.Run)
+
+	want := "收尾核对暂时没法判断：模型出错"
+	events := allEvents(t, shop, inbox.ID)
+	if events[0].Status != "failed" || events[0].Attempts != 3 || events[0].LastError == nil || *events[0].LastError != want {
+		t.Fatalf("event = %+v", events[0])
+	}
+	rows := failureRows(t, shop, shop.Res.OwnerID)
+	if len(rows) != 1 || !strings.Contains(rows[0], "原因："+want) || strings.Contains(rows[0], "撞上运行上限") {
+		t.Fatalf("owner reminders = %v", rows)
 	}
 }
 
@@ -508,7 +626,12 @@ func TestStoreRunVerificationHandBackDetailKeepsToTheLimit(t *testing.T) {
 	for _, name := range []string{"一", "二", "三", "四", "五"} {
 		steps = append(steps, planStep(strings.Repeat(name, 30), "pending"))
 	}
-	verifyStoreRun(t, shop, []ai.Message{planTurn("p1", steps...), finishClosed("f1")}, verifyReply{err: errors.New("上游 500")})
+	// 前两次被打回、第 3 次仍没通过：交还给人（没法判断现在走普通重试，不再交还）。
+	verifyStoreRun(t, shop, []ai.Message{
+		planTurn("p1", steps...), finishClosed("f1"),
+		callTurn("g1", "get_redemption", map[string]any{"key": "a"}), finishClosed("f2"),
+		callTurn("g2", "get_redemption", map[string]any{"key": "b"}), finishClosed("f3"),
+	}, verdict(false, "缺通知"), verdict(false, "缺通知"), verdict(false, "缺通知"))
 
 	events := allEvents(t, shop, storeInbox(t, shop).ID)
 	if events[0].Status != "failed" || events[0].LastError == nil {

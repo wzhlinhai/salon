@@ -68,6 +68,10 @@ func failureReason(runErr error) string {
 	if errors.As(runErr, &limit) {
 		return limit.Error()
 	}
+	var unknown *verifyUnknownError
+	if errors.As(runErr, &unknown) {
+		return unknown.Error()
+	}
 	return failureReasonRetries
 }
 
