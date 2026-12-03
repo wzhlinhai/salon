@@ -41,6 +41,7 @@ const (
 // 对话失败时存给员工看的说明，不带模型或内部错误的原文。
 const (
 	failureTextNotConfigured = "AI 未启用"
+	failureTextDailyLimit    = "今天的 AI 额度用完了，明天再试或请老板在设置里调高上限。"
 	failureTextTimeout       = "AI 对话超时，请稍后再试"
 	failureTextUnavailable   = "AI 暂时不可用，请稍后再试"
 	// 对话太长的两种失败：说清原因，员工可以新开一个对话再问。
@@ -192,6 +193,8 @@ func noRetryForConversation(subject Subject, err error) error {
 // conversationFailureText 是存进对话的失败说明：员工看得懂的中文，不带内部错误原文。
 func conversationFailureText(runErr error) string {
 	switch {
+	case errors.Is(runErr, ai.ErrDailyLimit):
+		return failureTextDailyLimit
 	case errors.Is(runErr, ai.ErrNotConfigured):
 		return failureTextNotConfigured
 	case errors.Is(runErr, ai.ErrTimeout), errors.Is(runErr, context.DeadlineExceeded):
@@ -258,6 +261,14 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 			return err
 		}
 	}
+	var quota *ai.DailyLimitError
+	if errors.As(runErr, &quota) {
+		// 额度用完：不给每个事件各发一条「没办成」，只在本营业日第一次时给老板发一条额度提醒。
+		if len(failed) == 0 {
+			return nil
+		}
+		return notifyQuota(ctx, q, now, failed[0].TenantID, failed[0].StoreID, quota)
+	}
 	return notifyFailed(ctx, q, now, others, reason)
 }
 
@@ -268,7 +279,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if in.Inbox.StaffID == nil {
 		return RunResult{}, errors.New("store ai: conversation events need a staff inbox")
 	}
-	model := r.conversationModel()
+	model := r.conversationModel(in)
 	if model == nil {
 		return RunResult{}, noRetry(ai.ErrNotConfigured)
 	}
@@ -391,7 +402,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return day, err
 		}).WithCallRecorder(record).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
-		WithDelegate(r.classifierModel(), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
+		WithDelegate(r.classifierModel(in), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
 		Tools: memoryTools, Guide: memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
 		Call: memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call,
 	})
@@ -516,11 +527,20 @@ func conversationRequest(m ai.Message) bool {
 	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix)
 }
 
-func (r *Runner) conversationModel() ai.Model {
+func (r *Runner) conversationModel(in RunInput) ai.Model {
 	if r.Model == nil {
 		return nil
 	}
-	return r.Model()
+	return r.gate(r.Model(), in)
+}
+
+// gate 给模型包上每日花费上限的检查（见 Runner.Limit）；没配上限检查或没有模型时原样返回。
+// 所有取模型的地方都经过它：Run、conversationModel、classifierModel。
+func (r *Runner) gate(model ai.Model, in RunInput) ai.Model {
+	if r.Limit == nil || model == nil {
+		return model
+	}
+	return r.Limit.Model(model, aiusage.Tx(in.Tx), in.StoreID)
 }
 
 func (r *Runner) logger() *slog.Logger {
