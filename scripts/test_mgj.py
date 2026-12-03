@@ -14,9 +14,9 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from mgj import extract, fixture, load, replay, seed
+from mgj import extract, fixture, load, payroll_recon, replay, seed
 from mgj.__main__ import main
-from mgj.client import Client
+from mgj.client import ApiError, Client
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -1589,6 +1589,104 @@ class ReplayTests(unittest.TestCase):
         )
         self.assertEqual(one[0]["staff"], ["张岩"])
 
+    def test_staff_notes_stripped_only_when_known(self):
+        segments = replay.parse_staff(
+            "剪发：小周（已离职·推断）、小吴(已离职)、小郑（推断）(指定)、小钱（实习）、小孙（已离职·实习）"
+        )
+        staff = segments[0]["staff"]
+        self.assertEqual(
+            [(row["name"], row["departed"], row["designated"]) for row in staff],
+            [
+                ("小周", True, False),
+                ("小吴", True, False),
+                ("小郑", False, True),
+                ("小钱（实习）", False, False),
+                ("小孙（已离职·实习）", False, False),
+            ],
+        )
+        matched, _ = replay.match_staff(
+            replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、小周（已离职）")
+        )
+        self.assertEqual(matched[0]["staff"], ["张岩", "小周"])
+
+    def test_backfill_staff_is_deterministic_and_avoids_label_numbers(self):
+        employees = [{"number": "8", "level": "首席", "name": "张岩"}]
+        digest = replay.hashlib.sha1("小周".encode("utf-8")).hexdigest()[:8]
+        employees.append(
+            {"number": "LZ" + digest, "level": "首席", "name": "占位"}
+        )
+        bills = [
+            {"staff": "剪发：张岩、小周（已离职·推断）"},
+            {"staff": "护理：小周、坏数据"},
+            {"staff": "没有冒号"},
+        ]
+        rows = replay.backfill_staff(bills, employees)
+        self.assertEqual([row["name"] for row in rows], ["坏数据", "小周"])
+        numbers = [row["number"] for row in rows]
+        self.assertEqual(len(set(numbers)), 2)
+        self.assertNotIn("LZ" + digest, numbers)
+        self.assertTrue(all(row["level"] == replay.BACKFILL_LEVEL for row in rows))
+        self.assertEqual(rows, replay.backfill_staff(bills, employees))
+
+    def test_departed_staff_not_in_labels_is_backfilled_and_bill_replays(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = ReplayStubState()
+            api = self.start_stub(state)
+            db = self.fixture(root, state)
+            before = replay.run(
+                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "before"
+            )
+            self.assertNotIn("backfilled_staff", before)
+            label_numbers = {row["number"] for row in state.staff}
+            self.assertFalse(
+                any(row["number"].startswith(replay.BACKFILL_NUMBER_PREFIX) for row in state.staff)
+            )
+            state2 = ReplayStubState()
+            api2 = self.start_stub(state2)
+            root2 = Path(temp) / "second"
+            root2.mkdir()
+            db2 = self.fixture(root2, state2)
+            self.insert_bill(
+                db2,
+                "B090",
+                "2026-09-20 10:00:00",
+                "散客",
+                "G090",
+                "女",
+                "",
+                "护理 ¥50",
+                "护理：李锦、小周（已离职·推断）",
+                0,
+                [("现金", "50.00")],
+            )
+            result = replay.run(
+                db2, "2026-09", api2, "boss", "pw", self.scheme_path(), root2 / "out"
+            )
+            by_bill = {row["bill_no"]: row for row in result["bills"]}
+            self.assertEqual(by_bill["B090"]["status"], "replayed")
+            self.assertEqual([row["name"] for row in result["backfilled_staff"]], ["小周"])
+            added = [row for row in state2.staff if row["name"] == "小周"]
+            self.assertEqual(len(added), 1)
+            self.assertTrue(added[0]["number"].startswith(replay.BACKFILL_NUMBER_PREFIX))
+            self.assertNotIn(added[0]["number"], label_numbers)
+            self.assertEqual(added[0]["level"], replay.BACKFILL_LEVEL)
+            self.assertEqual(added[0]["position"], replay.MAIN_POSITION)
+            report = (root2 / "out" / "replay-report.md").read_text(encoding="utf-8")
+            self.assertIn("补建员工", report)
+            self.assertIn("小周", report)
+            # 没有离职员工时，其余员工和单据结果与补建无关：标签员工集合不变。
+            other = [row["name"] for row in state2.staff if row["name"] != "小周"]
+            self.assertEqual(sorted(other), sorted(row["name"] for row in state.staff))
+            self.assertEqual(
+                {k: v for k, v in by_bill.items() if k != "B090"}.keys(),
+                {row["bill_no"] for row in before["bills"]},
+            )
+            for bill_no, row in by_bill.items():
+                if bill_no != "B090":
+                    old = {r["bill_no"]: r for r in before["bills"]}[bill_no]
+                    self.assertEqual((row["status"], row["reason"]), (old["status"], old["reason"]))
+
     def test_three_staff_and_four_rejected(self):
         three, _ = replay.match_staff(
             replay.parse_items("剪发 ¥70"),
@@ -2921,6 +3019,489 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(
             replay.money.money(replay._diff(Decimal("0.30"), Decimal("0.10"))), "0.20"
         )
+
+REAL_NAMES = ("张岩", "李锦", "浩宇")
+
+
+class FakeReconClient:
+    """工资对账测试用的假客户端：记录 lock/get_payroll 调用，返回写死的工资表。"""
+
+    calls = None
+    lock_error = None
+    lines = {}
+
+    def __init__(self, api):
+        self.api = api
+
+    def login(self, account, password):
+        return {"token": "t"}
+
+    def op(self, name, payload=None):
+        month = payload["month"]
+        if name == "lock_payroll_month":
+            self.calls.append(("lock", month))
+            if self.lock_error is not None:
+                raise self.lock_error
+            return {}
+        self.calls.append(("payroll", month))
+        return {"lines": self.lines[month]}
+
+
+def payroll_line(name, item, consume="0.00", labor="0.00", sale="0.00"):
+    return {
+        "staff": {"id": "id-" + name, "name": name},
+        "item_commission": item,
+        "consume_commission": consume,
+        "labor_commission": labor,
+        "sale_commission": sale,
+    }
+
+
+def recon_line(item, amount, staff, list_price):
+    return {"item": item, "amount": amount, "staff": staff, "list_price": list_price}
+
+
+def recon_record(bill_no, status, lines, reason=None, source=(), ours=()):
+    return {
+        "bill_no": bill_no,
+        "status": status,
+        "reason": reason,
+        "lines": lines,
+        "source_payments": [
+            {"method": method, "amount": Decimal(amount)} for method, amount in source
+        ],
+        "our_payments": [
+            {"method": "card", "card": {"principal": principal, "bonus": bonus}}
+            for principal, bonus in ours
+        ],
+    }
+
+
+class PayrollReconTests(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        FakeReconClient.calls = self.calls
+        FakeReconClient.lock_error = None
+        FakeReconClient.lines = {
+            "2026-11": [
+                payroll_line("张岩", "60.00", "10.00", "5.00", "999.00"),
+                payroll_line("李锦", "50.00"),
+                payroll_line("浩宇", "20.00"),
+            ],
+        }
+        self.replay_failure = {}
+        self.records = {
+            "2026-09": [
+                recon_record(
+                    "B-1",
+                    "replayed",
+                    [recon_line("洗吹", "80.00", ["浩宇"], "100.00")],
+                ),
+                recon_record(
+                    "B-2",
+                    "failed",
+                    [recon_line("护理", "60.00", ["浩宇"], "70.00")],
+                    reason="card_discount_mismatch",
+                ),
+                recon_record(
+                    "B-3",
+                    "failed",
+                    [recon_line("剪发", "30.00", ["浩宇"], None)],
+                    reason="api_500",
+                ),
+                recon_record(
+                    "B-4",
+                    "replayed",
+                    [recon_line("烫发", "70.00", ["浩宇", "李锦"], "70.00")],
+                    source=[("卡金", "60.00"), ("赠金", "10.00")],
+                    ours=[("70.00", "0.00")],
+                ),
+                recon_record("B-5", "failed", [], reason="missing_items"),
+                recon_record(
+                    "B-6",
+                    "replayed",
+                    [recon_line("剪发", "40.00", ["张岩"], "40.00")],
+                ),
+            ],
+            "2026-10": [],
+        }
+
+    def archive(self, root):
+        db = root / "fixture.sqlite"
+        fixture.build_fixture(db)
+        execute_many(
+            db,
+            "INSERT INTO business_employee_commission_monthly "
+            "(period_month, employee_label, item_total, item_commission, "
+            "card_sales_performance, card_sales_commission) VALUES (?,?,?,?,?,?)",
+            [
+                ("2026-10", "8 号 首席 [张岩]", "300.00", "120.00", "0", "0"),
+                ("2026-10", "21 号 助理 [李锦]", "300.00", "50.00", "0", "0"),
+                ("2026-10", "9 号 总监 [浩宇]", "300.00", "80.00", "0", "0"),
+            ],
+        )
+        return db
+
+    def fake_replay(self, db_path, month, api, account, password, scheme, out, records_out=None):
+        self.calls.append(("replay", month))
+        if month in self.replay_failure:
+            failure = self.replay_failure[month]
+            raise failure if isinstance(failure, Exception) else RuntimeError(failure)
+        records_out.extend(self.records[month])
+        return {
+            "business_date": "2026-11-15",
+            "bills_total": 6,
+            "bills_replayed": 3,
+            "bills_failed": 3,
+            "failure_counts": {
+                "api_500": {"count": 1, "examples": ["B-3"]},
+                "card_discount_mismatch": {"count": 1, "examples": ["B-2"]},
+                "missing_items": {"count": 1, "examples": ["B-5"]},
+            },
+        }
+
+    def run_recon(self, root, months=("2026-09", "2026-10"), **options):
+        db = self.archive(root)
+        out = root / "out"
+
+        def fake_subprocess(command, **kwargs):
+            self.calls.append(("reset", tuple(command)))
+            return mock.Mock(returncode=0)
+
+        def fake_seed(api, account, password, catalog):
+            self.calls.append(("seed", str(catalog)))
+            return {}
+
+        with mock.patch.object(payroll_recon.subprocess, "run", fake_subprocess), \
+                mock.patch.object(seed, "run", fake_seed), \
+                mock.patch.object(replay, "run", self.fake_replay), \
+                mock.patch.object(payroll_recon, "Client", FakeReconClient):
+            FakeReconClient.lines.setdefault("2026-11", [])
+            result = payroll_recon.run(
+                db,
+                list(months),
+                "http://api",
+                "boss",
+                "pw",
+                root / "scheme.json",
+                out,
+                root / "catalog.json",
+                "scripts/dev.sh reset",
+                **options,
+            )
+        return result, out
+
+    def test_parse_months(self):
+        self.assertEqual(
+            payroll_recon.parse_months("2025-11..2026-02"),
+            ["2025-11", "2025-12", "2026-01", "2026-02"],
+        )
+        self.assertEqual(payroll_recon.parse_months("2026-09"), ["2026-09"])
+        with self.assertRaisesRegex(ValueError, "起始月晚于结束月"):
+            payroll_recon.parse_months("2026-09..2026-08")
+        with self.assertRaisesRegex(ValueError, "YYYY-MM"):
+            payroll_recon.parse_months("2026-13")
+
+    def test_each_month_resets_seeds_replays_and_locks_once_in_order(self):
+        with TemporaryDirectory() as temp:
+            self.run_recon(Path(temp))
+        reset = ("reset", ("scripts/dev.sh", "reset"))
+        self.assertEqual(
+            self.calls,
+            [
+                reset,
+                ("seed", str(Path(temp) / "catalog.json")),
+                ("replay", "2026-09"),
+                ("lock", "2026-11"),
+                ("payroll", "2026-11"),
+                reset,
+                ("seed", str(Path(temp) / "catalog.json")),
+                ("replay", "2026-10"),
+                ("lock", "2026-11"),
+                ("payroll", "2026-11"),
+            ],
+        )
+
+    def test_lock_rejection_is_recorded_and_payroll_still_read(self):
+        FakeReconClient.lock_error = ApiError(409, "2026-11 还没结束，不能锁定")
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-09",))
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        self.assertEqual(self.calls[-2:], [("lock", "2026-11"), ("payroll", "2026-11")])
+        lock = result["months"][0]["lock"]
+        self.assertEqual(lock, {"status": "not_locked", "detail": "2026-11 还没结束，不能锁定"})
+        self.assertIn("未能锁定", report)
+
+    def test_difference_table_and_threshold_sources(self):
+        with TemporaryDirectory() as temp:
+            result, _out = self.run_recon(Path(temp), threshold="50")
+        september, october = result["months"]
+        rows = {row["employee"]: row for row in september["rows"]}
+        self.assertEqual(
+            {name: (row["mgj"], row["ours"], row["difference"], row["over_threshold"])
+             for name, row in rows.items()},
+            {
+                "员工01": ("100.00", "75.00", "25.00", False),
+                "员工02": ("80.00", "20.00", "60.00", True),
+                "员工03": ("50.00", "50.00", "0.00", False),
+            },
+        )
+        self.assertEqual(september["totals"], {"mgj": "230.00", "ours": "145.00", "difference": "85.00"})
+        self.assertEqual(rows["员工01"]["sources"], [])
+        self.assertEqual(rows["员工03"]["sources"], [])
+        self.assertEqual(
+            rows["员工02"]["sources"],
+            [
+                {"category": "支付方式比例", "bills": 1, "involved": "35.00"},
+                {"category": "卡折扣", "bills": 1, "involved": "60.00"},
+                {"category": "多人分业绩", "bills": 1, "involved": "35.00"},
+                {"category": "手工改价", "bills": 1, "involved": "80.00", "price_delta": "-20.00"},
+                {"category": "未能归类", "bills": 1, "involved": "30.00"},
+            ],
+        )
+        self.assertEqual(september["unattributed_bills"], 1)
+        self.assertEqual(
+            [(row["employee"], row["difference"], row["over_threshold"]) for row in october["rows"]],
+            [("员工01", "45.00", False), ("员工02", "60.00", True), ("员工03", "0.00", False)],
+        )
+        # 无可归属单据的超阈值单元格写“未能归类”，不编造来源
+        self.assertEqual(october["rows"][1]["sources"][0]["category"], "未能归类")
+        self.assertEqual(october["rows"][1]["sources"][0]["bills"], 0)
+        self.assertEqual(result["summary"]["compared"]["cells"], 6)
+        self.assertEqual(result["summary"]["compared"]["over_threshold"], 2)
+        self.assertEqual(result["summary"]["compared"]["within_threshold"], 4)
+
+    def test_threshold_boundary_is_strictly_greater(self):
+        with TemporaryDirectory() as temp:
+            result, _out = self.run_recon(Path(temp), months=("2026-09",), threshold="60.00")
+        over = [row["over_threshold"] for row in result["months"][0]["rows"]]
+        self.assertEqual(over, [False, False, False])
+
+    def test_reports_only_contain_masked_names(self):
+        self.replay_failure["2026-10"] = "phase 2 read_archive：unknown_staff 浩宇 李锦"
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp))
+            text = (out / "payroll-recon.json").read_text(encoding="utf-8")
+            text += (out / "payroll-recon.md").read_text(encoding="utf-8")
+        for name in REAL_NAMES:
+            self.assertNotIn(name, text)
+        self.assertIn("员工01", text)
+        self.assertEqual(result["months"][1]["status"], "failed")
+        self.assertEqual(result["summary"]["failed_months"], ["2026-10"])
+
+    def test_staff_without_mgj_commission_listed_apart_and_masked(self):
+        FakeReconClient.lines["2026-11"] = [
+            payroll_line("张岩", "60.00"),
+            payroll_line("李锦", "50.00"),
+            payroll_line("浩宇", "20.00"),
+            payroll_line("小周", "33.00"),
+        ]
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-10",))
+            text = (out / "payroll-recon.json").read_text(encoding="utf-8")
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        entry = result["months"][0]
+        self.assertEqual(len(entry["rows"]), 3)
+        self.assertEqual(len(entry["no_mgj_rows"]), 1)
+        self.assertEqual(entry["no_mgj_rows"][0]["ours"], "33.00")
+        self.assertEqual(entry["totals"]["ours"], "130.00")
+        self.assertEqual(result["summary"]["compared"]["cells"], 3)
+        self.assertEqual(result["staff_count"], 4)
+        self.assertIn("## 美管加没有提成记录", report)
+        self.assertNotIn("小周", text + report)
+        listed = entry["no_mgj_rows"][0]["employee"]
+        self.assertNotIn(listed, [row["employee"] for row in entry["rows"]])
+        self.assertIn(listed, report)
+
+    def test_rule_change_month_is_listed_apart_and_not_counted(self):
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), rule_change_months={"2026-10"})
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        compared = result["summary"]["compared"]
+        rule = result["summary"]["rule_change"]
+        self.assertEqual((compared["months"], compared["cells"], compared["over_threshold"]), (1, 3, 1))
+        self.assertEqual((rule["months"], rule["cells"], rule["over_threshold"]), (1, 3, 1))
+        self.assertTrue(result["months"][1]["rule_change"])
+        section = report.index("## 规则变化月份")
+        self.assertLess(report.index("### 2026-09"), section)
+        self.assertGreater(report.index("### 2026-10"), section)
+
+    def test_reset_failure_aborts_with_log(self):
+        with TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(RuntimeError, "重置命令失败，退出码 3"):
+                payroll_recon._reset(
+                    ["python3", "-c", "import sys; print('boom'); sys.exit(3)"],
+                    Path(temp),
+                    "2026-09",
+                )
+            log = (Path(temp) / "logs" / "reset-2026-09.log").read_text(encoding="utf-8")
+        self.assertIn("boom", log)
+
+    def read_outputs(self, out):
+        return (out / "payroll-recon.json").read_text(encoding="utf-8") + (
+            out / "payroll-recon.md"
+        ).read_text(encoding="utf-8")
+
+    def test_failure_text_masks_names_known_only_from_other_months(self):
+        # 周工资 不在提成表里，只出现在 2026-10 的工资表；2026-09 的失败文本里提到了他
+        FakeReconClient.lines["2026-11"] = FakeReconClient.lines["2026-11"] + [
+            payroll_line("周工资", "1.00")
+        ]
+        self.replay_failure["2026-09"] = "unknown_staff 周工资 打不开"
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp))
+            text = self.read_outputs(out)
+        self.assertNotIn("周工资", text)
+        self.assertEqual(result["months"][0]["status"], "failed")
+        self.assertEqual(result["months"][1]["status"], "ok")
+
+    def test_name_across_truncation_point_is_masked_before_cutting(self):
+        self.replay_failure["2026-09"] = "x" * 195 + "浩宇" + "y" * 50
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp))
+            text = self.read_outputs(out)
+        self.assertNotIn("浩", text)
+        self.assertLessEqual(len(result["months"][0]["detail"]), 220)
+
+    def test_lock_error_name_and_phone_are_masked(self):
+        FakeReconClient.lock_error = ApiError(409, "请先锁定 浩宇 手机 138-1234-5678 或 13912345678")
+        self.replay_failure["2026-10"] = "失败 15012345678 李锦"
+        with TemporaryDirectory() as temp:
+            _result, out = self.run_recon(Path(temp))
+            text = self.read_outputs(out)
+        for leaked in ("浩宇", "李锦", "5678", "138-1234", "13912345678", "15012345678"):
+            self.assertNotIn(leaked, text)
+        self.assertIn("手机号**", text)
+
+    def test_unexpected_exception_in_one_month_keeps_other_months(self):
+        self.replay_failure["2026-09"] = KeyError("oops 张岩")
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp))
+            text = self.read_outputs(out)
+        self.assertEqual([m["status"] for m in result["months"]], ["failed", "ok"])
+        self.assertIn("KeyError", result["months"][0]["detail"])
+        self.assertEqual(len(result["months"][1]["rows"]), 3)
+        self.assertNotIn("张岩", text)
+        self.assertEqual(result["summary"]["failed_months"], ["2026-09"])
+
+    def test_duplicate_payroll_names_fail_the_month(self):
+        FakeReconClient.lines["2026-11"] = [
+            payroll_line("张岩", "1.00"),
+            payroll_line("张岩", "2.00"),
+        ]
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-09",))
+            text = self.read_outputs(out)
+        self.assertEqual(result["months"][0]["status"], "failed")
+        self.assertIn("重名员工", result["months"][0]["detail"])
+        self.assertNotIn("张岩", text)
+
+    def test_reset_timeout_is_failure_with_log(self):
+        def hang(command, **kwargs):
+            raise payroll_recon.subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+        with TemporaryDirectory() as temp:
+            with mock.patch.object(payroll_recon.subprocess, "run", hang):
+                with self.assertRaisesRegex(RuntimeError, "超过 7 秒"):
+                    payroll_recon._reset(["x"], Path(temp), "2026-09", 7)
+            self.assertTrue((Path(temp) / "logs" / "reset-2026-09.log").exists())
+
+    def test_reset_failure_stops_later_months_but_writes_report(self):
+        def fail(command, **kwargs):
+            self.calls.append(("reset", tuple(command)))
+            return mock.Mock(returncode=2)
+
+        with TemporaryDirectory() as temp:
+            db = self.archive(Path(temp))
+            with mock.patch.object(payroll_recon.subprocess, "run", fail):
+                result = payroll_recon.run(
+                    db, ["2026-09", "2026-10"], "http://api", "boss", "pw",
+                    Path(temp) / "s.json", Path(temp) / "out", Path(temp) / "c.json", "reset",
+                )
+            self.assertTrue((Path(temp) / "out" / "payroll-recon.md").exists())
+        self.assertEqual([m["status"] for m in result["months"]], ["failed", "skipped"])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_bad_threshold_is_friendly_error(self):
+        with TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, "--threshold 必须是数字"):
+                self.run_recon(Path(temp), threshold="abc")
+        stderr = io.StringIO()
+        with TemporaryDirectory() as temp, contextlib.redirect_stderr(stderr):
+            code = main(
+                [
+                    "payroll-recon", "--db", "x.sqlite", "--months", "2026-09",
+                    "--api", "http://api", "--account", "boss", "--password", "pw",
+                    "--scheme", "s.json", "--catalog", "c.json", "--reset-cmd", "true",
+                    "--out", temp, "--threshold", "abc",
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("--threshold", stderr.getvalue())
+
+    def test_classify_skips_lines_without_staff(self):
+        sources, _unattributed = payroll_recon.classify_sources(
+            [recon_record("B-9", "replayed", [recon_line("剪发", "10.00", [], "10.00")])]
+        )
+        self.assertEqual(sources, {})
+
+    def test_main_rejects_reversed_months(self):
+        stderr = io.StringIO()
+        with TemporaryDirectory() as temp, contextlib.redirect_stderr(stderr):
+            code = main(
+                [
+                    "payroll-recon", "--db", "x.sqlite", "--months", "2026-09..2026-08",
+                    "--api", "http://api", "--account", "boss", "--password", "pw",
+                    "--scheme", "s.json", "--catalog", "c.json", "--reset-cmd", "true",
+                    "--out", temp,
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("起始月晚于结束月", stderr.getvalue())
+
+
+class ReplayRecordLinesTests(unittest.TestCase):
+    start_stub = ReplayTests.start_stub
+
+    def test_record_lines_carry_staff_and_list_price(self):
+        state = ReplayStubState()
+        api = self.start_stub(state)
+        item = state.add_item("剪发", "70.00")
+        state.positions = [
+            {"id": "p1", "name": "大工", "active": True},
+            {"id": "p2", "name": "助理", "active": True},
+        ]
+        staff = {name: {"id": "staff-" + name, "name": name} for name in ("张岩", "李锦")}
+        client = Client(api)
+        client.login("boss", "pw")
+        record = replay.replay_bill(
+            client,
+            {
+                "bill_no": "B-LINES",
+                "items": "剪发 ¥60",
+                "staff": "剪发：张岩、李锦",
+                "gender": "女",
+                "designated": 0,
+                "customer_kind": "散客",
+                "customer_id": "",
+                "card_type": "",
+                "payments": [{"method": "现金", "amount": Decimal("60.00"), "text": "60"}],
+            },
+            {
+                "items_by_name": {"剪发": item},
+                "staff_by_name": staff,
+                "customer_map": {},
+                "card_map": {},
+                "deals": {},
+            },
+        )
+        self.assertEqual(record["status"], "replayed")
+        self.assertEqual(record["repriced_lines"], 1)
+        self.assertEqual(
+            record["lines"],
+            [{"item": "剪发", "amount": "60.00", "staff": ["张岩", "李锦"], "list_price": "70.00"}],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

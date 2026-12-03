@@ -24,6 +24,12 @@ MAIN_POSITION = "大工"
 ASSISTANT_POSITION = "助理"
 ASSISTANT_LEVEL = "助理"
 DEFAULT_STAFF_ROLE = "发型师"
+# 单据员工栏里名字后的括号注释：只认括号内全部由这些词（用 · 分隔）组成的情况。
+STAFF_NOTE_WORDS = frozenset({"已离职", "推断"})
+DEPARTED_NOTE_WORD = "已离职"
+STAFF_NOTE_PATTERN = re.compile(r"^(.*?)\s*[（(]([^（）()]*)[）)]\s*$")
+BACKFILL_LEVEL = "已离职补建"
+BACKFILL_NUMBER_PREFIX = "LZ"
 REPRICE_REASON = "美管加回放"
 OPTIONAL_COIN = ["¥", "￥", "元", ","]
 COUPON_CODE_LIMIT = 500
@@ -205,6 +211,20 @@ def parse_items(value):
     return items
 
 
+def split_staff_note(part):
+    """去掉名字末尾的离职/推断注释，返回 (名字, 是否标已离职)；不认识的括号内容原样保留。"""
+    match = STAFF_NOTE_PATTERN.match(part)
+    if match is None:
+        return part, False
+    words = [word.strip() for word in match.group(2).split("·")]
+    if not words or any(word not in STAFF_NOTE_WORDS for word in words):
+        return part, False
+    name = match.group(1).strip()
+    if name == "":
+        return part, False
+    return name, DEPARTED_NOTE_WORD in words
+
+
 def parse_staff(value):
     """解析 '设计总监剪发：AK、浩宇；烫发D：AK(指定)、浩宇'。"""
     segments = []
@@ -231,7 +251,8 @@ def parse_staff(value):
                 part = part[:-4].strip()
             if part == "":
                 raise ReplayError("invalid_staff_line", raw)
-            staff.append({"name": part, "designated": designated})
+            part, departed = split_staff_note(part)
+            staff.append({"name": part, "designated": designated, "departed": departed})
         if not staff:
             raise ReplayError("missing_staff", name)
         segments.append({"item_name": name, "staff": staff})
@@ -686,6 +707,37 @@ def monthly_employees(conn, month):
     }
 
 
+def backfill_staff(bills, employees):
+    """单据上出现、但当月标签里没有的员工：按名字生成补建行（工号确定性生成，不与标签工号冲突）。
+
+    级别统一用 BACKFILL_LEVEL，岗位走 setup_staff 的默认（大工），只为让单据能回放，
+    不进入当月标签员工的任何计算。
+    """
+    known = {row["name"] for row in employees}
+    numbers = {row["number"] for row in employees}
+    missing = set()
+    for bill in bills:
+        try:
+            segments = parse_staff(bill["staff"])
+        except ReplayError:
+            continue
+        for segment in segments:
+            for entry in segment["staff"]:
+                if entry["name"] not in known:
+                    missing.add(entry["name"])
+    rows = []
+    for name in sorted(missing):
+        digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+        number = BACKFILL_NUMBER_PREFIX + digest
+        suffix = 0
+        while number in numbers:
+            suffix += 1
+            number = BACKFILL_NUMBER_PREFIX + digest + "-" + str(suffix)
+        numbers.add(number)
+        rows.append({"number": number, "level": BACKFILL_LEVEL, "name": name})
+    return rows
+
+
 def _list(client, name, key, kind):
     return _unique_by_name(client.op(name).get(key) or [], kind)
 
@@ -1087,10 +1139,20 @@ def replay_bill(client, bill, context):
         "source_payments": bill["payments"],
         "our_payments": [],
         "our_groupbuy": [],
+        "lines": [],
     }
     try:
         items, mixed = match_staff(parse_items(bill["items"]), parse_staff(bill["staff"]))
         record["mixed_designation"] = mixed
+        record["lines"] = [
+            {
+                "item": line["name"],
+                "amount": money.money(line["amount"]),
+                "staff": list(line["staff"]),
+                "list_price": None,
+            }
+            for line in items
+        ]
         for line in items:
             if line["name"] not in context["items_by_name"]:
                 raise ReplayError("unknown_item", line["name"])
@@ -1135,7 +1197,7 @@ def replay_bill(client, bill, context):
         order = client.op("open_order", payload)
         record["order_id"] = order["id"]
         known = set()
-        for line in items:
+        for line_index, line in enumerate(items):
             item = context["items_by_name"].get(line["name"])
             staff = []
             for slot, name in enumerate(line["staff"], start=1):
@@ -1150,6 +1212,7 @@ def replay_bill(client, bill, context):
             )
             fresh = _new_order_item(order, known)
             known.add(fresh["id"])
+            record["lines"][line_index]["list_price"] = money.money(fresh["price"])
             if money.money(fresh["price"]) != money.money(line["amount"]):
                 order = client.op(
                     "reprice_order_item",
@@ -1979,6 +2042,21 @@ def render_report(result):
             + str(result["commission_invalid_numbers"])
             + " 个，按 0 计。"
         )
+    if result.get("backfilled_staff"):
+        lines.extend(
+            [
+                "",
+                "## 补建员工（单据上有、当月提成表标签里没有）",
+                "",
+                "共 " + str(len(result["backfilled_staff"])) + " 人，级别 "
+                + BACKFILL_LEVEL + "，岗位 " + MAIN_POSITION + "。",
+                "",
+                "| 工号 | 姓名 |",
+                "|---|---|",
+            ]
+        )
+        for row in result["backfilled_staff"]:
+            lines.append("| " + cell(row["number"]) + " | " + cell(row["name"]) + " |")
     lines.extend(["", "## 说明", ""])
     for note in result["notes"]:
         lines.append("- " + note)
@@ -2041,8 +2119,14 @@ def _blocker_result(month, today, bills, blockers, employee_skips):
     return result
 
 
-def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None):
-    """执行安装、期初导入、逐单回放并写出报告。"""
+def run(
+    db_path, month, api, account, password, scheme_path, out_dir, limit=None, records_out=None
+):
+    """执行安装、期初导入、逐单回放并写出报告。
+
+    records_out 给一个列表时，把逐单记录追加进去（含每行项目的员工和标价），
+    供工资对账归类差额来源；不给则行为不变。
+    """
     if not MONTH_PATTERN.match(month):
         raise RuntimeError("月份格式是 YYYY-MM")
     if limit is not None and limit < 0:
@@ -2076,15 +2160,17 @@ def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None
         positions = phase_call(
             "phase 1", "setup_positions", lambda: setup_positions(phase1)
         )
+        backfilled = backfill_staff(bills, employees["staff"])
+        all_staff = employees["staff"] + backfilled
         levels = phase_call(
             "phase 1",
             "setup_levels",
-            lambda: setup_levels(phase1, employees["staff"]),
+            lambda: setup_levels(phase1, all_staff),
         )
         staff_by_name = phase_call(
             "phase 1",
             "setup_staff",
-            lambda: setup_staff(phase1, employees["staff"], levels, positions),
+            lambda: setup_staff(phase1, all_staff, levels, positions),
         )
         items_by_name = phase_call(
             "phase 1", "setup_items", lambda: setup_items(phase1, positions)
@@ -2174,6 +2260,8 @@ def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None
                         "our_groupbuy": [],
                     }
                 )
+        if records_out is not None:
+            records_out.extend(records)
         replayed_bills = {
             record["bill_no"] for record in records if record["status"] == "replayed"
         }
@@ -2197,6 +2285,8 @@ def run(db_path, month, api, account, password, scheme_path, out_dir, limit=None
             employees["invalid_numbers"],
             employees["item_total_invalid_numbers"],
         )
+        if backfilled:
+            result["backfilled_staff"] = backfilled
         if limit is not None:
             result["notes"].append(
                 "本次只回放前 " + str(limit) + " 张单；期初余额仍按整月计算。"

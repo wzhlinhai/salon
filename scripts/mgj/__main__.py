@@ -6,7 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import extract, fixture, load, real, replay, seed
+from . import extract, fixture, load, payroll_recon, real, replay, seed
 from .client import ApiError
 
 
@@ -41,6 +41,22 @@ def _parser():
     replay_parser.add_argument("--scheme", required=True, type=Path)
     replay_parser.add_argument("--out", required=True, type=Path)
     replay_parser.add_argument("--limit", type=int, help="只回放前 N 张单，便于调试")
+
+    recon_parser = commands.add_parser(
+        "payroll-recon", help="多月回放并和美管加月度提成对账（每月先 reset）"
+    )
+    recon_parser.add_argument("--db", required=True, type=Path)
+    recon_parser.add_argument("--months", required=True, help="YYYY-MM..YYYY-MM（闭区间）或单个月")
+    recon_parser.add_argument("--api", required=True)
+    recon_parser.add_argument("--account", required=True)
+    recon_parser.add_argument("--password", required=True)
+    recon_parser.add_argument("--scheme", required=True, type=Path)
+    recon_parser.add_argument("--catalog", required=True, type=Path, help="每月 reset 后先 seed 的目录文件")
+    recon_parser.add_argument("--reset-cmd", required=True, help="每个月开始前执行的重置命令，例如 'scripts/dev.sh reset'")
+    recon_parser.add_argument("--out", required=True, type=Path)
+    recon_parser.add_argument("--threshold", default=payroll_recon.DEFAULT_THRESHOLD, help="差额阈值（元），默认 50")
+    recon_parser.add_argument("--reset-timeout", type=int, default=payroll_recon.DEFAULT_RESET_TIMEOUT, help="重置命令的超时秒数，默认 1800")
+    recon_parser.add_argument("--rule-change-months", default="", help="美管加改过提成规则的月份，逗号分隔")
 
     real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
     real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
@@ -107,6 +123,39 @@ def main(argv=None):
                     ensure_ascii=False,
                 )
             )
+        elif args.command == "payroll-recon":
+            result = payroll_recon.run(
+                args.db,
+                payroll_recon.parse_months(args.months),
+                args.api,
+                args.account,
+                args.password,
+                args.scheme,
+                args.out,
+                args.catalog,
+                args.reset_cmd,
+                args.threshold,
+                payroll_recon.parse_rule_change_months(args.rule_change_months),
+                args.reset_timeout,
+            )
+            summary = result["summary"]
+            print(
+                json.dumps(
+                    {
+                        "report": str(Path(args.out) / "payroll-recon.md"),
+                        "result": str(Path(args.out) / "payroll-recon.json"),
+                        "compared": summary["compared"],
+                        "rule_change": summary["rule_change"],
+                        "failed_months": summary["failed_months"],
+                        "warning": "只有 payroll-recon.md/json 可外发；"
+                        + str(Path(args.out) / "replay")
+                        + " 下的单月报告含真实员工名，只留本机，不能整个目录外发",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            if summary["failed_months"]:
+                return 1
         elif args.command == "real":
             db = args.db if args.db is not None else real.default_archive()
             real.check_archive(db)
