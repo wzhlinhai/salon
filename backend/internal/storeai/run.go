@@ -99,6 +99,9 @@ type runContext struct {
 	// fed 是已经接进会话消息的事件编号：接着跑时从会话里带回来的，加上本次新接的（含排队输入）；每次存检查点都带上它。
 	fed []uuid.UUID
 
+	// feedbackIDs 是本次运行已取出的草稿结果（draft_feedback.go）的编号：followUp 不再重复取，运行保存时记为已带过。
+	feedbackIDs []uuid.UUID
+
 	// mcp 是本次运行可用的外部工具；没有时为 nil。
 	mcp *ai.MCPRun
 
@@ -323,7 +326,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			status = "active"
 		}
 	}
-	result := RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor}
+	result := RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor, DraftFeedback: rc.feedbackIDs}
 	if mem, ok := r.memoryRunFor(in); ok && rc.digest == nil && limit == nil {
 		result.AfterSave = mem.afterSave(roundText(history))
 	}
@@ -351,7 +354,11 @@ func (rc *runContext) prepareEvents(ctx context.Context, q *dbgen.Queries, event
 	if err != nil {
 		return nil, nil, err
 	}
-	return kept, facts, nil
+	feedback, err := rc.draftFeedbackEvents(ctx, q, kept)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(kept, feedback...), facts, nil
 }
 
 // followUp 在运行要自然结束时查一次排队输入（照 pi 的 followUp）：有新事件就准备成一条 user 消息，

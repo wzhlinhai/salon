@@ -29,7 +29,7 @@ import (
 const (
 	// EventChatMessage 是员工在 AI 对话里发的一句话，事件里只有消息编号，正文在对话表里。
 	EventChatMessage = "chat_message"
-	// EventDraftResolved 是员工对话里起草的草稿被确认或拒绝。
+	// EventDraftResolved 是员工对话里起草的草稿被确认或拒绝（过期不走事件，见 DraftResolved）。
 	EventDraftResolved = "draft_resolved"
 	// SubjectAIConversation 是员工 AI 对话的对象类别，对象编号是会话编号。
 	SubjectAIConversation = "ai_conversation"
@@ -127,23 +127,37 @@ func sendAIMessage(ctx context.Context, env ops.Env, in *SendAIMessageInput, aiC
 	return &SendAIMessageResult{ConversationID: conversation.ID, Title: conversation.Title, MessageID: message.ID}, nil
 }
 
-// DraftResolved 在草稿被确认或拒绝的同一个事务里，把结果送回起草这张草稿的员工对话：
-// 往对话主人的员工收件箱写一条 draft_resolved 事件，确认人是谁都一样；草稿不是对话里起的就什么都不写。
-// source_key 按草稿和结果去重，同一结果送两次只有一条。
+// DraftResolved 在草稿有了结果（确认、拒绝或过期）的同一个事务里，把结果送回起草方，不为它调用模型：
+//   - 员工对话里起的草稿：确认、拒绝往对话主人的员工收件箱写一条 draft_resolved 事件（确认人是谁都一样），worker 再让模型接着做；
+//     过期只往对话里写一条草稿结果说明，下次员工发话时模型历史里带着它。
+//   - 员工收件箱运行起的、带 reminder_id 的草稿：提醒话题下写一条给人看的跟进，并记一条草稿结果，
+//     起草它的员工 AI 下次处理同一个对象时，放进模型输入（draft_feedback.go）。
+//   - 其余草稿（手工起草等）什么都不写。
+//
+// 同一草稿同一结果送两次只有一条。
 func DraftResolved(ctx context.Context, q *dbgen.Queries, now time.Time, storeID, draftID uuid.UUID, outcome, reason string) error {
+	reason = truncateRunes(strings.TrimSpace(reason), maxResolvedReasonRunes)
 	conversation, err := q.ConversationForDraft(ctx, dbgen.ConversationForDraftParams{StoreID: storeID, DraftID: draftID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	if err == nil {
+		return conversationDraftResolved(ctx, q, now, conversation, draftID, outcome, reason)
 	}
-	if err != nil {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	return reminderDraftResolved(ctx, q, now, storeID, draftID, outcome, reason)
+}
+
+func conversationDraftResolved(ctx context.Context, q *dbgen.Queries, now time.Time, conversation dbgen.AiConversation, draftID uuid.UUID, outcome, reason string) error {
+	storeID := conversation.StoreID
 	inbox, err := EnsureInbox(ctx, q, storeID, &conversation.StaffID)
 	if err != nil {
 		return err
 	}
+	if outcome == OutcomeExpired {
+		return conversationDraftExpired(ctx, q, now, conversation, inbox, draftID)
+	}
 	payload, err := json.Marshal(map[string]any{
-		"draft_id": draftID, "outcome": outcome, "reason": truncateRunes(strings.TrimSpace(reason), maxResolvedReasonRunes),
+		"draft_id": draftID, "outcome": outcome, "reason": reason,
 	})
 	if err != nil {
 		return err
@@ -621,6 +635,9 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 	}
 	if outcome == "confirmed" {
 		return summary + "已确认" + results, nil
+	}
+	if outcome == OutcomeExpired {
+		return summary + "已过期，没人处理", nil
 	}
 	if reason = strings.TrimSpace(reason); reason != "" {
 		return summary + "被拒绝，原因：" + reason, nil

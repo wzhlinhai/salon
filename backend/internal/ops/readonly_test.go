@@ -20,7 +20,7 @@ func TestReadOperationsRunReadOnly(t *testing.T) {
 	s := optest.OpenShop(t)
 	ops.Register(s.Registry, ops.Operation[in, out]{Name: "write_probe_read", Summary: "测试只读事务", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect,
 		Handle: func(ctx context.Context, env ops.Env, _ *in) (*out, error) {
-			if err := env.Q.ExpireStoreDrafts(ctx, dbgen.ExpireStoreDraftsParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}, ActorID: env.Caller.StaffID}); err != nil {
+			if err := env.Q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}}); err != nil {
 				return nil, err
 			}
 			return &out{}, nil
@@ -96,7 +96,7 @@ func TestDraftPreviewRunsInReadOnlyTransaction(t *testing.T) {
 	ops.Register(s.Registry, ops.Operation[in, out]{Name: "preview_write_probe", Summary: "测试预览只读事务", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
 		Handle: func(context.Context, ops.Env, *in) (*out, error) { return &out{}, nil }})
 	s.Registry.SetDraftPreview("preview_write_probe", func(ctx context.Context, env ops.Env, _ json.RawMessage) (any, error) {
-		err := env.Q.ExpireStoreDrafts(ctx, dbgen.ExpireStoreDraftsParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}, ActorID: env.Caller.StaffID})
+		err := env.Q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 		return nil, err
 	})
 	draft := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "preview_write_probe", "params": map[string]any{}, "summary": "", "utterance": ""}, 200).Body

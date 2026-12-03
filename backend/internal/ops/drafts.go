@@ -22,13 +22,13 @@ func (r *Registry) SetDraftEditor(check func(context.Context, Env, uuid.UUID) er
 	r.draftEditor = check
 }
 
-// SetDraftResolved 接入草稿被确认或拒绝后的通知，避免草稿层依赖业务包。
-// 它在确认或拒绝的同一个事务里被调用，参数是草稿编号、结果（confirmed 或 rejected）和拒绝原因（确认时为空）。
+// SetDraftResolved 接入草稿有了结果后的通知，避免草稿层依赖业务包。
+// 它在确认、拒绝或标过期的同一个事务里被调用，参数是草稿编号、结果（confirmed、rejected 或 expired）和拒绝原因（其余结果为空）。
 func (r *Registry) SetDraftResolved(notify func(ctx context.Context, env Env, id uuid.UUID, outcome, reason string) error) {
 	r.draftResolved = notify
 }
 
-// DraftResolved 在草稿被确认或拒绝的同一个事务里通知已接入的处理者；没有接入时什么都不做。
+// DraftResolved 在草稿被确认、拒绝或标过期的同一个事务里通知已接入的处理者；没有接入时什么都不做。
 func (r *Registry) DraftResolved(ctx context.Context, env Env, id uuid.UUID, outcome, reason string) error {
 	if r.draftResolved == nil {
 		return nil
@@ -170,6 +170,23 @@ const trialConnWait = 5 * time.Second
 
 // errTrialRollback 让试跑的事务回滚；它只在 RunRolledBack 里产生和消化。
 var errTrialRollback = errors.New("trial run rolled back")
+
+// RunCommitted 在一个独立的租户事务里执行 fn 并提交：没有登录人的后台任务（例如草稿到期扫描）用它拿到带 AfterCommit 的 Env，
+// 事务提交成功后按登记顺序调用 fn 里登记的回调，回滚时不调用。fn 返回错误时回滚并原样返回。
+func (r *Registry) RunCommitted(ctx context.Context, caller Caller, now time.Time, fn func(context.Context, Env) error) error {
+	var after []func()
+	err := db.InTenant(ctx, r.pool, caller.TenantID, func(q *dbgen.Queries) error {
+		after = after[:0]
+		return fn(ctx, Env{Now: now, Caller: caller, Q: q, afterCommit: &after})
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range after {
+		f()
+	}
+	return nil
+}
 
 // RunRolledBack 在一个独立的租户事务里执行 fn，事务一律回滚：fn 写进去的行、序号、事件都不会留下，调用者本人的事务不受影响。
 // fn 返回错误时原样返回。事务里登记的 AfterCommit 回调随回滚丢弃，一个都不调用。

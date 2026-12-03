@@ -25,18 +25,6 @@ SELECT * FROM ai_draft_events WHERE store_id=$1 AND draft_id=$2 ORDER BY ordinal
 -- name: DraftAuditIDs :many
 SELECT id FROM audit_log WHERE store_id=$1 AND draft_id=$2 ORDER BY at,id;
 
--- name: ExpireStoreDrafts :exec
-WITH locked AS MATERIALIZED (
- SELECT x.id FROM ai_drafts x WHERE x.store_id= @store_id AND x.status='pending' AND x.expires_at<= @now::timestamptz
- ORDER BY x.id FOR NO KEY UPDATE
-), expired AS (
- UPDATE ai_drafts d SET status='expired',decided_at= @now
- FROM locked l WHERE d.id=l.id
- RETURNING d.*
-)
-INSERT INTO ai_draft_events (tenant_id,store_id,draft_id,kind,before_params,after_params,actor_id,at)
-SELECT tenant_id,store_id,id,'expired',params,params,@actor_id,@now FROM expired;
-
 -- name: SetDraftsReminder :exec
 UPDATE ai_drafts SET reminder_id = sqlc.arg(reminder_id)
 WHERE store_id = sqlc.arg(store_id) AND initiator = sqlc.arg(initiator)
@@ -62,3 +50,29 @@ WHERE store_id = sqlc.arg(store_id) AND draft_id = sqlc.arg(draft_id) AND seq = 
 
 -- name: SetDraftResult :exec
 UPDATE ai_drafts SET result = sqlc.arg(result) WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
+
+-- name: ListDueDrafts :many
+-- 到期仍待确认的草稿，加锁；后台扫描和起草时的批量过期共用，逐张标过期并通知。
+SELECT * FROM ai_drafts
+WHERE store_id = sqlc.arg(store_id) AND status = 'pending' AND expires_at <= sqlc.arg(now)::timestamptz
+ORDER BY id
+FOR NO KEY UPDATE;
+
+-- name: InsertDraftFeedback :one
+-- 记一条草稿结果；同一草稿同一结果已有就不写（返回无行），重复通知靠它去重。
+INSERT INTO ai_draft_feedback (tenant_id, store_id, draft_id, outcome, inbox_id, subject_kind, subject_id, note, created_at, delivered_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(draft_id), sqlc.arg(outcome), sqlc.arg(inbox_id),
+        sqlc.arg(subject_kind), sqlc.arg(subject_id), sqlc.arg(note), sqlc.arg(created_at), sqlc.narg(delivered_at))
+ON CONFLICT (draft_id, outcome) DO NOTHING
+RETURNING *;
+
+-- name: ListUndeliveredDraftFeedback :many
+-- 这个收件箱在这个对象上还没带给模型的草稿结果，按时间顺序。
+SELECT * FROM ai_draft_feedback
+WHERE store_id = sqlc.arg(store_id) AND inbox_id = sqlc.arg(inbox_id)
+  AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id) AND delivered_at IS NULL
+ORDER BY created_at, id;
+
+-- name: MarkDraftFeedbackDelivered :exec
+UPDATE ai_draft_feedback SET delivered_at = sqlc.arg(now)
+WHERE store_id = sqlc.arg(store_id) AND id = ANY(sqlc.arg(ids)::uuid[]) AND delivered_at IS NULL;

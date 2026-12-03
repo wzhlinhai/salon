@@ -853,6 +853,39 @@ func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) 
 	return i, err
 }
 
+const getOutboxByID = `-- name: GetOutboxByID :one
+SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox WHERE store_id = $1 AND id = $2
+`
+
+type GetOutboxByIDParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) GetOutboxByID(ctx context.Context, arg GetOutboxByIDParams) (AiOutbox, error) {
+	row := q.db.QueryRow(ctx, getOutboxByID, arg.StoreID, arg.ID)
+	var i AiOutbox
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.RecipientID,
+		&i.Tier,
+		&i.SubjectKind,
+		&i.SubjectID,
+		&i.ParentID,
+		&i.Body,
+		&i.Status,
+		&i.SessionID,
+		&i.QueuedAt,
+		&i.SentAt,
+		&i.ReadAt,
+		&i.WithdrawnAt,
+		&i.DigestID,
+	)
+	return i, err
+}
+
 const getQueuedOutbox = `-- name: GetQueuedOutbox :one
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE store_id = $1 AND recipient_id = $2
@@ -1479,6 +1512,58 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) (A
 		&i.CreatedAt,
 		&i.Attempt,
 		&i.Note,
+	)
+	return i, err
+}
+
+const insertSentReply = `-- name: InsertSentReply :one
+INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, queued_at, sent_at)
+VALUES ($1, $2, $3, 'now', $4, $5,
+        $6, $7, 'sent', $8, $8)
+RETURNING tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id
+`
+
+type InsertSentReplyParams struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+	ParentID    *uuid.UUID
+	Body        string
+	At          pgtype.Timestamptz
+}
+
+// 直接以「已发出」写一条话题下的跟进（系统写的，不经派发和抄送）。
+func (q *Queries) InsertSentReply(ctx context.Context, arg InsertSentReplyParams) (AiOutbox, error) {
+	row := q.db.QueryRow(ctx, insertSentReply,
+		arg.TenantID,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.ParentID,
+		arg.Body,
+		arg.At,
+	)
+	var i AiOutbox
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.RecipientID,
+		&i.Tier,
+		&i.SubjectKind,
+		&i.SubjectID,
+		&i.ParentID,
+		&i.Body,
+		&i.Status,
+		&i.SessionID,
+		&i.QueuedAt,
+		&i.SentAt,
+		&i.ReadAt,
+		&i.WithdrawnAt,
+		&i.DigestID,
 	)
 	return i, err
 }

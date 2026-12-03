@@ -302,7 +302,11 @@ func checkUpdatedSummary(summary string) (string, error) {
 }
 
 func event(ctx context.Context, env ops.Env, d dbgen.AiDraft, kind string, before []byte, beforeSummary *string) error {
-	return env.Q.AddDraftEvent(ctx, dbgen.AddDraftEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, DraftID: d.ID, Kind: kind, BeforeParams: before, BeforeSummary: beforeSummary, AfterParams: d.Params, ActorID: env.Caller.StaffID, At: stamp(env.Now)})
+	return eventBy(ctx, env, d, kind, before, beforeSummary, env.Caller.StaffID)
+}
+
+func eventBy(ctx context.Context, env ops.Env, d dbgen.AiDraft, kind string, before []byte, beforeSummary *string, actor uuid.UUID) error {
+	return env.Q.AddDraftEvent(ctx, dbgen.AddDraftEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, DraftID: d.ID, Kind: kind, BeforeParams: before, BeforeSummary: beforeSummary, AfterParams: d.Params, ActorID: actor, At: stamp(env.Now)})
 }
 
 func save(ctx context.Context, env ops.Env, d dbgen.AiDraft) (dbgen.AiDraft, error) {
@@ -341,17 +345,10 @@ func (s service) lock(ctx context.Context, env ops.Env, id uuid.UUID, requireVis
 }
 
 func (s service) persistExpiry(ctx context.Context, env ops.Env, d dbgen.AiDraft) (dbgen.AiDraft, error) {
-	var err error
 	if d.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
-		d.Status = "expired"
-		d.DecidedAt = stamp(env.Now)
-		d, err = save(ctx, env, d)
-		if err != nil {
-			return d, err
-		}
-		err = event(ctx, env, d, "expired", d.Params, &d.Summary)
+		return s.markExpired(ctx, env, d)
 	}
-	return d, err
+	return d, nil
 }
 
 func pending(d dbgen.AiDraft) error {
