@@ -291,6 +291,51 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 
 重复导入顾客的判据在后端：库里已有提交过的 `import.xlsx` 批次（`list_import_batches`）就不再提交；`reset` 清库后批次消失，会重新导入。没有这个批次时才看预览里的卡行（只看无错误或「已导入」的卡行）。
 
+## 到店记录导入（visits，#431）
+
+`scripts/dev.sh reset --real --visits` 在 real 导入之后跑 `python3 -m mgj visits`（失败则 reset 失败；`--visits` 只和 `--real` 一起才认，单独用报错）。普通 `reset --real` 不导历史：彩排（`DEV_CLOCK_START`）和压测库不要加，平移后的历史会和彩排当天重叠；后端带着开发时钟（`GET /dev/clock` 能取到）时 `visits` 直接拒绝。它把存档近 6 个月的到店记录直接补进开发库，让「该回来了」「久未到店」「卡里有余额」和门店 AI 的回访清单有真实底数可评估。开发专用：直接经开发库容器的 `psql` 在一个事务里写，不改后端、不加迁移；后端业务操作只能写当天的单，所以这里不走业务操作。
+
+```
+python3 -m mgj visits --api http://127.0.0.1:8080 --account boss --password <老板密码> [--db 存档] [--container salon-dev-db-55432]
+```
+
+`--db` 默认同 real；`--container` 默认 `salon-dev-db-$DEV_DB_PORT`（55432）。老板账号只用来读后端当前营业日（`get_settings.business_date`，遵守开发时钟）。
+
+口径：
+
+- 范围：以存档最后一张单所在日为止往前 6 个日历月（含起始日，日号超出该月天数取月末）。只导会员单，且顾客要已被 real 导入对应上（`import_batch_rows` 里存档顾客 id → 开发库顾客）；散客单、顾客对不上的单、解析不了的单、项目一行都对不上的单跳过并计数；单个项目对不上只跳过那一行。
+- 日期平移：`平移天数 = (当前营业日 − 2 天) − 存档最后一张单的日期`，所有到店日期和时刻整体加同样天数。存档最后一天落在当前营业日的前天，昨天和今天不碰（日结简报不会看到「昨天有营业没日结」）。卡余额是 real 按存档截止时导入的，和平移后的「现在」一致。平移天数、导入起止日写进输出。
+- 写的表：`checkouts`（无付款）、`orders`（`paid`，指向结账，`designated`、`gender` 取存档，`backfill` 用默认）、`order_items`（单价取存档行价，`price_source='standard'`，项目类型、分类和分类业绩比例取开发库项目）、`order_item_positions`（负责员工，第一位 `required`，最多 3 位）；外加一行空规则的 `settings_snapshots`（orders 要引用）；每个历史营业日再写一行金额全零的 `day_closes`（版本 1，系统数 `{}`、差异 `[]`，备注「历史到店导入」），所以日结列表不会报「有营业没日结」，今天的日结也不被历史日挡住（`seal_day` 要求前面各日有日结）。开发库不支持对这些历史日封账（封账要求存的系统数等于重算值，导入行是 `{}`）。开单人、加项人、结账人都是老板账号。
+- 营业日按后端 `business_day_end` 设置算（读 `get_settings`，没设就按默认 `00:00`）：早于当天结束点的时刻归前一营业日。
+- 同一个 `bill_no` 为空或重复的单只留第一张，其余跳过并计数（`skipped_bill_no_empty`、`skipped_bill_no_duplicate`）。第一位负责员工对不上时，后面对上的员工顺延，槽位从 1 起连续（第一位 `required`）。
+- 不写 `order_payments`、`performance_entries`、`guest_visits`、`card_ledger`、`card_count_ledger`：所以营业额、业绩、提成、客数和卡余额都不变。
+- 匹配：项目按名称（超过 40 字按 extract 的截断）；员工按姓名（去掉「已离职/推断」后缀），重名且不止一个在职的当对不上，对不上只少一位负责员工；员工岗位取其自己的岗位。
+- 对过去月份报表的影响：历史月份的单数、项目报表（项目数量和金额）、员工项目行会变多，顾客概览的「累计消费」会含这些项目行金额；收款、业绩、提成、客数、卡余额不变。另外：日结列表和日结预览里的历史日是零金额日结；不要对导入的历史单做作废（没有付款，作废/退款会算错）；售后单、改做的人（结账后改员工）也不要对导入的历史单操作，它们没有付款和业绩底数。
+- 幂等：开发库里已有任何单就拒绝并提示先 `scripts/dev.sh reset --real --visits`；不做增量。输出只有条数和日期，不含姓名、手机号。
+
+测试：`scripts/test_mgj.py` 的 `HistoryTests`（合成存档，假 psql，不连库）；后端 `internal/storeai/history_visits_test.go` 用同样形状的 SQL 验证营业额、业绩、提成不变且回访候选看得到。
+
+## AI 名单导出（ai-lists，#431）
+
+```
+python3 -m mgj ai-lists --api http://127.0.0.1:8080 --account boss --password <老板密码> --out .dev/ai-lists [--accounts-file .dev/real-accounts.json] [--max-per-list 150] [--wait-minutes 10] [--no-trigger]
+```
+
+先触发门店 AI 的回访清单：没有手动触发的操作，所以脚本用老板账号 `change_setting` 把 `ai_revisit_list_at` 临时改成约 90 秒后的那一分钟（时间取后端 `GET /dev/clock`，没带开发时钟就用上海时间），轮询 `list_ai_runs`（门店收件箱）等新出现、事件里 `periodic_key` 是 `revisit_list` 的运行结束，最后（含失败、Ctrl-C、SIGTERM）把设置改回原值（默认值就恢复默认）；恢复前重读当前营业日。恢复失败时在 stderr 醒目打印原值供手工改回，并以非零退出码结束。**每个营业日只能触发一次**回访清单：今天已有回访清单运行（事件创建于今天）就直接报错，不再改设置；等不到时超时错误也提示这条原因。离午夜不足「等待分钟数 + 90 秒」时拒绝启动（会跨日、排到明天）。前提：后端用 `AI_AGENT=on` 和模型密钥启动，`ai_revisit_per_staff` 大于 0；离午夜太近排不到今天时报错，明早再跑。`--out` 必须在仓库 `.dev/` 下，否则拒绝。回访清单运行失败（`failed`）会在输出里注明；依据查不到的行在依据列标「查不到依据」并计数 `evidence_missing`。`--no-trigger` 只读最近 30 次运行里已有的回访清单运行。
+
+四类名单，都用现有只读操作：
+
+| 名单 | 来源 |
+|---|---|
+| AI 回访清单 | 回访清单运行的 `get_ai_run` 步骤里每次 `assign_revisit` 调用（参数：员工、顾客、原因、话术；「AI 调用结果」列是对应工具步骤的文字，截断） |
+| 该回来了 | `list_customer_overview`，`segment=due`，按超期天数排序 |
+| 卡里有余额 | `list_customer_overview`，`segment=balance`；系统没有「快用完」的阈值，这里是所有卡里有余额的顾客 |
+| 交给负责员工的提醒 | 每位员工用 `--accounts-file` 里的开发账号登录，读自己的 `list_my_revisits`（加老板自己）；没有开发账号的员工跳过并计数 `staff_without_account` |
+
+每条写：顾客（真名）、名单类别、AI 给的理由（原因加话术）、依据（上次到店日、平时间隔天数、储值卡余额、次卡余次、负责员工，取自 `list_customer_overview` 的顾客概览）和一列空的「对 / 不该提 / 漏了谁」。每类最多 `--max-per-list` 条。输出 `ai-lists.xlsx`（每类一张表）和同内容的 `ai-lists.csv`。
+
+**这个目录含顾客真名：只放 `.dev/` 下，不提交、不外发，用完删掉。**测试：`scripts/test_mgj.py` 的 `AIListsTests`（假客户端和假时钟）。
+
 ## 营业日彩排（rehearse）
 
 `python3 -m mgj rehearse`：把存档里某个周六一整天的事件，按原时刻加速发给开发库后端，再读 AI 的提醒、草稿和日结结果。前提是开发库已经 `dev.sh reset --real`，后端带着开发时钟（见 `backend/README.md`「开发时钟」）。脚本不造基础数据，只发当天的事件。
