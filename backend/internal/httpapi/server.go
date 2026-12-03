@@ -119,6 +119,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 		model = func() ai.Model { return nil }
 	}
 	aiconversations.Register(reg)
+	aiconversations.RegisterStream(e, pool)
 	groupbuy.Register(reg, cfg.Groupbuy)
 	stores.Register(reg)
 	staff.Register(reg)

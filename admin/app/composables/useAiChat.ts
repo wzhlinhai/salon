@@ -20,11 +20,18 @@ export interface DraftEditing {
   summary: string
 }
 
+// AI 正在回的这句：流里来的文字、正在做的事（工具的中文名）和计划清单。存库后由取回的记录替换。
+export interface StreamingReply {
+  text: string
+  tool: string
+  plan: PlanStep[]
+}
+
 type ConversationDetail = components['schemas']['ConversationDetail']
 
 export const MAX_MESSAGE = 4000
 const EXPANDED_KEY = 'salon-ai-expanded'
-// 说出去的话进了收件箱，由后台的 AI 去办；面板每秒取一次对话，等它办完。
+// 说出去的话进了收件箱，由后台的 AI 去办；面板先跟流，流断了每秒取一次对话，等它办完。
 const POLL_MS = 1000
 // 最多等 5 分钟；连着 3 次取不到才算出错（偶尔断网不打断等待）。
 const POLL_LIMIT = 300
@@ -48,6 +55,9 @@ function draftIds(list: ChatEntry[]): Set<string> {
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
+
+// 正在跟的流；换对话、清空时断掉。只在浏览器里用，不放进 useState。
+let streamAbort: AbortController | null = null
 
 // AI 对话面板：侧栏搜索、首页指令框和草稿卡片的"修改"都往同一个右侧面板里说话，不另开页面。
 // 对话由服务端按人保存：每次只发这一句，前文由服务端从这个对话里取；历史对话可以打开接着聊。
@@ -73,10 +83,50 @@ export function useAiChat() {
   const generation = useState<number>('ai-generation', () => 0)
   // 草稿确认或拒绝后正在取一次对话：这时不发新话、不撤回，免得取回的旧记录盖住刚说的话或把撤回的话换回来。
   const syncing = useState<boolean>('ai-syncing', () => false)
+  const streaming = useState<StreamingReply | null>('ai-streaming', () => null)
 
-  // 等后台的 AI 把这个对话在收件箱里的事办完：照服务端的记录显示，还在排队或正在跑（pending）就隔一秒再取。
-  // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
+  // 先跟着流把 AI 边想边说的字显示出来，读到 done（回答已存库）就交给下面取一次记录；
+  // 连不上或中途断了也交给下面，照旧每秒取一次。流最多跟到轮询的时限。
+  async function stream(current: number) {
+    const id = conversationId.value
+    if (!id) return
+    streamAbort?.abort()
+    const controller = new AbortController()
+    streamAbort = controller
+    const timer = setTimeout(() => controller.abort(), POLL_MS * POLL_LIMIT)
+    try {
+      await followStream(`${useRuntimeConfig().public.apiBase}/api/ai/conversations/${id}/stream`, getToken(), controller.signal, (event) => {
+        if (current !== generation.value) return
+        // 流里来了事件说明还在办：和轮询看到 pending 一样，算 AI 在回话。
+        sending.value = true
+        const shown = streaming.value ?? { text: '', tool: '', plan: [] }
+        if (event.kind === 'delta') streaming.value = { ...shown, text: shown.text + event.text, tool: '' }
+        // 调工具前说的是过渡话（「我先查一下」），不是回答：换成正在用的工具，回答从工具之后重新显示。
+        else if (event.kind === 'tool') streaming.value = { ...shown, text: '', tool: event.label }
+        else if (event.kind === 'plan') streaming.value = { ...shown, plan: event.items }
+        else streaming.value = { text: '', tool: '', plan: [] }
+      })
+    } finally {
+      clearTimeout(timer)
+      if (streamAbort === controller) streamAbort = null
+    }
+  }
+
+  // 等后台的 AI 把这个对话在收件箱里的事办完：先跟流，再照服务端的记录显示。
   async function follow(current: number, target?: DraftEditing | null) {
+    try {
+      await stream(current)
+      if (current !== generation.value) return
+      await poll(current, target)
+    } finally {
+      // 取回的记录和清掉流式文字在同一轮里改，页面不会同时显示两份回答。
+      if (current === generation.value) streaming.value = null
+    }
+  }
+
+  // 取服务端的记录，还在排队或正在跑（pending）就隔一秒再取。
+  // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
+  async function poll(current: number, target?: DraftEditing | null) {
     const known = draftIds(entries.value)
     let errors = 0
     for (let round = 0; round < POLL_LIMIT; round++) {
@@ -183,6 +233,9 @@ export function useAiChat() {
   // 清掉面板里的对话（不动服务端），之前发出还没回来的结果作废。
   function clear() {
     generation.value++
+    streamAbort?.abort()
+    streamAbort = null
+    streaming.value = null
     entries.value = []
     editing.value = null
     conversationId.value = null
@@ -287,5 +340,5 @@ export function useAiChat() {
     open.value = false
   }
 
-  return { open, entries, sending, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, rewind, revise, setExpanded, restoreExpanded, reset }
 }

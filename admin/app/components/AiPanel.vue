@@ -3,7 +3,7 @@ import { MAX_MESSAGE } from '~/composables/useAiChat'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待处理"里由人确认。
-const { open, entries, sending, editing, input: text, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
+const { open, entries, sending, streaming, editing, input: text, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
@@ -131,7 +131,7 @@ async function copy(index: number, content: string) {
   }, 1500)
 }
 
-watch(() => [entries.value.length, sending.value], async () => {
+watch(() => [entries.value.length, sending.value, streaming.value?.text.length, streaming.value?.tool, streaming.value?.plan.length], async () => {
   await nextTick()
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
 })
@@ -246,9 +246,18 @@ watch(() => [entries.value.length, sending.value], async () => {
               />
             </div>
           </div>
+          <!-- AI 分几步办的事：计划清单，做完的打勾、正在做的加深；回答存库后收起，回看去 AI 运行记录。 -->
+          <ul v-if="sending && streaming?.plan.length" class="space-y-1 text-sm" data-testid="ai-plan">
+            <li v-for="(item, i) in streaming.plan" :key="i" class="flex items-start gap-2" :data-status="item.status">
+              <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" />
+              <span :class="item.status === 'in_progress' ? 'text-highlighted' : item.status === 'done' ? 'text-muted line-through' : 'text-muted'">{{ item.step }}</span>
+            </li>
+          </ul>
+          <!-- AI 边想边说：流里来的字先显示在这里，存库后换成取回的那条。 -->
+          <p v-if="sending && streaming?.text" class="text-sm leading-relaxed whitespace-pre-wrap text-pretty text-highlighted" data-testid="ai-streaming">{{ streaming.text }}</p>
           <p v-if="sending" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
-            正在想…
+            {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}
           </p>
         </div>
       </div>
