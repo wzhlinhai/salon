@@ -498,13 +498,14 @@ func (q *Queries) ExistsReminderBody(ctx context.Context, arg ExistsReminderBody
 
 const failEventsNow = `-- name: FailEventsNow :many
 UPDATE ai_inbox_events
-SET status = 'failed', last_error = $1, lease_token = NULL
-WHERE id = ANY($2::uuid[]) AND store_id = $3 AND lease_token = $4
+SET status = 'failed', last_error = $1, session_id = COALESCE($2, session_id), lease_token = NULL
+WHERE id = ANY($3::uuid[]) AND store_id = $4 AND lease_token = $5
 RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
 `
 
 type FailEventsNowParams struct {
 	LastError  *string
+	SessionID  *uuid.UUID
 	Ids        []uuid.UUID
 	StoreID    uuid.UUID
 	LeaseToken *uuid.UUID
@@ -514,6 +515,7 @@ type FailEventsNowParams struct {
 func (q *Queries) FailEventsNow(ctx context.Context, arg FailEventsNowParams) ([]AiInboxEvent, error) {
 	rows, err := q.db.Query(ctx, failEventsNow,
 		arg.LastError,
+		arg.SessionID,
 		arg.Ids,
 		arg.StoreID,
 		arg.LeaseToken,
@@ -560,8 +562,9 @@ SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
     not_before = CASE WHEN attempts >= $2::int THEN not_before
                       ELSE $3::timestamptz + make_interval(mins => attempts) END,
     last_error = $4,
+    session_id = COALESCE($5, session_id),
     lease_token = NULL
-WHERE id = ANY($5::uuid[]) AND store_id = $6 AND lease_token = $7
+WHERE id = ANY($6::uuid[]) AND store_id = $7 AND lease_token = $8
 RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
 `
 
@@ -570,6 +573,7 @@ type FailOrRetryEventsParams struct {
 	MaxAttemptsDue    int32
 	Now               pgtype.Timestamptz
 	LastError         *string
+	SessionID         *uuid.UUID
 	Ids               []uuid.UUID
 	StoreID           uuid.UUID
 	LeaseToken        *uuid.UUID
@@ -581,6 +585,7 @@ func (q *Queries) FailOrRetryEvents(ctx context.Context, arg FailOrRetryEventsPa
 		arg.MaxAttemptsDue,
 		arg.Now,
 		arg.LastError,
+		arg.SessionID,
 		arg.Ids,
 		arg.StoreID,
 		arg.LeaseToken,

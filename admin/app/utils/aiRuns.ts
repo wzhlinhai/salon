@@ -1,0 +1,55 @@
+// AI 运行记录页用的小工具：事件、对象、状态在页面上的叫法，一次运行的标题。
+// 运行记录只给人看 AI 做了什么，后端的 kind 认不出时原样显示，不拦。
+
+// 收件箱事件的种类（后端 storeai.Event*）。
+export const RUN_EVENT_LABELS: Record<string, string> = {
+  follow_up_due: '跟进到点',
+  periodic_due: '定时检查',
+  request: '交办',
+  request_answered: '交办有了回答',
+  late_answer: '晚到的回答',
+  coupon_redeemed: '团购券核销',
+  coupon_linked: '团购券关联单据',
+  coupon_unlinked: '团购券取消关联',
+  coupon_revoked: '团购核销撤销',
+  aftersale_created: '新售后单',
+  aftersale_resolved: '售后单审批完',
+  chat_message: '员工发话',
+  draft_resolved: '草稿处理完'
+}
+
+// 一次运行围绕的业务对象（后端 storeai.Subject* 等）。
+export const RUN_SUBJECT_LABELS: Record<string, string> = {
+  coupon_redemption: '团购核销',
+  aftersale: '售后单',
+  payroll_month: '工资月',
+  digest: '汇总',
+  ai_failure: 'AI 出错'
+}
+
+export type RunStatus = 'active' | 'waiting' | 'closed'
+
+// 运行状态：办完的灰标签，在等的黄标签（要有人回话），进行中的不用标签色（DESIGN.md 标签色一节）。
+export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+  active: '进行中',
+  waiting: '在等',
+  closed: '办完'
+}
+
+export function runEventLabel(kind: string): string {
+  return RUN_EVENT_LABELS[kind] ?? kind
+}
+
+// 一次运行的标题：围绕的对象，加上接进来的事件；都没有时叫「AI 自己的一次运行」。
+export function runTitle(run: { subject: { kind: string } | null, events: { kinds: string[] } }): string {
+  const parts: string[] = []
+  if (run.subject) parts.push(RUN_SUBJECT_LABELS[run.subject.kind] ?? run.subject.kind)
+  const kinds = run.events.kinds.map(runEventLabel)
+  if (kinds.length) parts.push(kinds.join('、'))
+  return parts.join(' · ') || 'AI 自己的一次运行'
+}
+
+// 计划进度：没有清单不显示，有清单写「计划 2/5」。
+export function runPlanText(plan: { total: number, done: number }): string {
+  return plan.total ? `计划 ${plan.done}/${plan.total}` : ''
+}

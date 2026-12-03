@@ -87,7 +87,7 @@ type DeleteAIMemoryFileResult struct {
 }
 
 // memoryInbox 返回调用者在这个范围能读写的收件箱：门店范围要老板，本人范围就是本人的员工收件箱，
-// 没有别的范围，所以谁也读不到别人的员工记忆。create 为真时没有收件箱就建一个；读操作在只读事务里，
+// 没有别的范围，所以谁也读不到别人的员工记忆；后台的 AI 运行记录（run_records.go）用同一条范围规则。create 为真时没有收件箱就建一个；读操作在只读事务里，
 // 没有收件箱时返回 false，由调用方当作没有任何文件。
 func memoryInbox(ctx context.Context, env ops.Env, scope string, create bool) (uuid.UUID, bool, error) {
 	var staffID *uuid.UUID
