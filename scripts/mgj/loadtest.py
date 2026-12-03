@@ -106,7 +106,7 @@ def peak_window(conn):
         raise RuntimeError("存档里没有单据")
     if unparsed > MAX_UNPARSED * len(all_bills) or not stamped:
         raise RuntimeError(
-            "存档里 %d / %d 张单的时间解析不了（超过 %d%%）；occurred_at 要是 'YYYY-MM-DD HH:MM:SS'，无秒的格式要先修时间解析再统计"
+            "存档里 %d / %d 张单的时间解析不了（超过 %d%%）；occurred_at 要是 'YYYY-MM-DD HH:MM' 或 'YYYY-MM-DD HH:MM:SS'"
             % (unparsed, len(all_bills), round(MAX_UNPARSED * 100))
         )
     stamped.sort(key=lambda pair: pair[0])
