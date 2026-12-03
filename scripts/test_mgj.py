@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import unittest
 import zipfile
+from datetime import timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from mgj import extract, fixture, load, payroll_recon, replay, seed
+from mgj import extract, fixture, load, payroll_recon, rehearse, replay, seed
 from mgj.__main__ import main
 from mgj.client import ApiError, Client
 
@@ -3379,6 +3380,303 @@ class ReplayRecordLinesTests(unittest.TestCase):
             record["lines"],
             [{"item": "剪发", "amount": "60.00", "staff": ["张岩", "李锦"], "list_price": "70.00"}],
         )
+
+class FakeReal:
+    """假的真实时间：睡眠只把它拨快，不真的等。"""
+
+    def __init__(self):
+        self.t = 0.0
+        self.sleeps = []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class RehearsalState(ReplayStubState):
+    """彩排测试用的内存后端：在回放后端上加打卡、轮牌、开卡充值、日结和 AI 读取，并记下每次调用的业务时刻。"""
+
+    NAMES = ["张岩", "李锦", "浩宇"]
+
+    def __init__(self, clock, real):
+        super().__init__()
+        self.clock = clock
+        self.real = real
+        self.calls = []
+        self.sales = []
+        self.closed = None
+        self.fail_assign = None
+        self.import_committed = True
+        self.import_detail = {
+            "id": "batch-replay",
+            "status": "committed",
+            "rows": [
+                {"kind": "customer", "source_key": key, "entity_id": "customer-" + key, "error": None}
+                for key in ("C001", "C002")
+            ],
+        }
+        self.cards["card-K1"] = {"principal": Decimal("1000"), "bonus": Decimal("0"), "card_type": "无折扣卡"}
+        for name in ("洗吹-造型", "护理", "剪发"):
+            self.add_item(name, {"洗吹-造型": "120.00", "护理": "88.00", "剪发": "70.00"}[name])
+        self.staff_rows = [
+            {"id": "staff-boss", "name": "老板甲", "number": "1", "active": True, "login_account": "boss"}
+        ] + [
+            {"id": "staff-" + str(index), "name": name, "number": str(index), "active": True, "login_account": "emp" + str(index)}
+            for index, name in enumerate(self.NAMES, start=8)
+        ]
+
+    def business_date(self):
+        return (self.clock.now() - timedelta(hours=4)).date().isoformat()
+
+    def system_totals(self):
+        totals = {key: Decimal("0.00") for key in ("cash", "unionpay", "wechat", "alipay", "card_principal", "card_bonus", "groupbuy")}
+        for order in self.orders.values():
+            for payment in order["payments"]:
+                if payment["method"] == "card":
+                    totals["card_principal"] += Decimal(payment["card"]["principal"])
+                    totals["card_bonus"] += Decimal(payment["card"]["bonus"])
+                else:
+                    totals[payment["method"]] += Decimal(payment["amount"])
+        for sale in self.sales:
+            totals[sale["payments"][0]["method"]] += Decimal(sale["principal"])
+        return totals
+
+    def handle_as(self, account, operation, payload):
+        self.calls.append({"sim": self.clock.now(), "real": self.real.t, "op": operation, "payload": payload})
+        self.settings["business_date"] = self.business_date()
+        if operation == "list_staff":
+            return {"staff": self.staff_rows}
+        if operation == "list_rotation_queues":
+            return {"entries": []}
+        if operation == "create_rotation_queue":
+            return {"id": "queue-1", "name": payload["name"], "active": True, "members": []}
+        if operation in ("set_queue_members", "add_punch", "join_rotation", "leave_rotation"):
+            return {}
+        if operation == "assign_turn":
+            if self.fail_assign and payload.get("order_id") == self.fail_assign:
+                raise ApiError(409, "张岩 不在轮牌里；顾客 合成顾客 手机 13800138000")
+            return {}
+        if operation == "list_import_batches":
+            return {"items": [{"id": "batch-replay", "status": "committed", "file_name": "import.xlsx", "committed_at": "x"}]}
+        if operation == "list_card_types":
+            return {"items": [{"id": "type-A", "name": "储值卡A"}]}
+        if operation == "list_customer_cards":
+            cards = {
+                "customer-C001": [
+                    {"id": "card-K1", "status": "active", "card_type_name": "无折扣卡"},
+                    {"id": "card-K2", "status": "active", "card_type_name": "储值卡A"},
+                ],
+                "customer-C002": [],
+            }
+            return {"items": cards[payload["customer_id"]]}
+        if operation in ("open_card", "recharge_card"):
+            self.sales.append({"op": operation, **payload})
+            return {"id": "card-new"}
+        if operation == "preview_day_close":
+            totals = self.system_totals()
+            on_site = ("cash", "unionpay", "wechat", "alipay")
+            return {
+                "business_date": payload["date"],
+                "on_site": [{"method": key, "amount": format(totals[key], "f")} for key in on_site],
+                "non_site": [{"method": key, "amount": format(totals[key], "f")} for key in totals if key not in on_site],
+            }
+        if operation == "close_day":
+            if payload["date"] >= self.business_date():
+                raise ApiError(409, "营业日还没结束")
+            self.closed = payload
+            return {"version": 1, "business_date": payload["date"], "differences": []}
+        if operation == "list_my_reminders":
+            return {
+                "items": [
+                    {
+                        "tier": "now",
+                        "subject_kind": "customer_revisit",
+                        "sent_at": "2026-10-10T03:00:00Z",
+                        "body": "提醒 张岩 回访 合成顾客 13800138000",
+                        "read_at": None,
+                        "replies": [],
+                    }
+                ]
+                if account in ("boss", "emp8")
+                else []
+            }
+        if operation == "list_drafts":
+            return {"drafts": [{"id": "draft-1", "operation": "recharge_card", "status": "pending", "created_at": "2026-10-10T04:00:00Z", "summary": "张岩 的顾客"}]}
+        if operation == "list_ai_runs":
+            return {"runs": [{"status": "closed", "updated_at": "2026-10-10T03:00:00Z", "last_error": None}, {"status": "waiting", "updated_at": "2026-10-10T05:00:00Z", "last_error": "模型超时 张岩"}]}
+        return self.handle(operation, payload)
+
+
+class RehearsalClient:
+    def __init__(self, state):
+        self.state = state
+        self.account = None
+
+    def login(self, account, password):
+        if password != "pw":
+            raise ApiError(401, "账号或密码不正确")
+        self.account = account
+
+    def op(self, name, payload=None):
+        return self.state.handle_as(self.account, name, payload or {})
+
+
+class RehearsalTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.db = self.root / "fixture.sqlite"
+        fixture.build_fixture(self.db, rehearsal=True)
+        self.scheme = Path(__file__).resolve().parent / "mgj" / "replay-scheme.example.json"
+        accounts = [{"number": "8", "name": "张岩", "account": "emp8", "password": "pw"}]
+        self.accounts = self.root / "accounts.json"
+        self.accounts.write_text(json.dumps(accounts, ensure_ascii=False), encoding="utf-8")
+
+    def start(self):
+        day, text = rehearse.print_env(self.db)
+        env = dict(line.split("=", 1) for line in text.splitlines())
+        return day, rehearse.datetime.fromisoformat(env["DEV_CLOCK_START"])
+
+    def rehearse(self, speed=12, fail_assign=None):
+        day, start = self.start()
+        real = FakeReal()
+        clock = rehearse.SimClock(start, speed, real.now, real.sleep)
+        state = RehearsalState(clock, real)
+        state.fail_assign = fail_assign
+        result = rehearse.run(
+            self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, speed, self.accounts,
+            clock=clock, client_factory=lambda api: RehearsalClient(state), sleep=real.sleep, settle_seconds=0,
+        )
+        return result, state, real
+
+    def test_default_date_is_busiest_recent_saturday_and_env_starts_before_opening(self):
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        # 周五有 4 张单、周六只有 3 张：默认日仍是周六；9 月的周六只有 1 张。
+        self.assertEqual(rehearse.pick_date(conn), "2026-10-10")
+        day, text = rehearse.print_env(self.db)
+        self.assertEqual(day, "2026-10-10")
+        # 第一件事是 9:15 的打卡（第一张单 9:45 开单），START 再提前 30 分钟。
+        self.assertEqual(text, "DEV_CLOCK_START=2026-10-10T08:45:00+08:00\nDEV_CLOCK_SPEED=12")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["rehearse", "--db", str(self.db), "--print-env", "--speed", "6"])
+        self.assertEqual(out.getvalue().splitlines()[1], "DEV_CLOCK_SPEED=6.0")
+
+    def test_events_are_emitted_in_time_order(self):
+        result, state, _real = self.rehearse()
+        kinds = [(event["kind"], event["ref"]) for event in result["events"]]
+        self.assertEqual(
+            kinds,
+            [
+                ("punch_in", "员工01"),
+                ("open_bill", "R001"),
+                ("punch_in", "员工02"),
+                ("checkout", "R001"),
+                ("open_bill", "R002"),
+                ("punch_out", "员工01"),
+                ("checkout", "R002"),
+                ("punch_out", "员工02"),
+                ("open_card", "V001"),
+                ("recharge_card", "V002"),
+                ("punch_in", "员工03"),
+                ("open_bill", "R003"),
+                ("checkout", "R003"),
+                ("punch_out", "员工03"),
+            ],
+        )
+        for event in result["events"]:
+            self.assertGreaterEqual(rehearse.datetime.fromisoformat(event["emitted_at"]), rehearse.datetime.fromisoformat(event["at"]))
+            self.assertTrue(event["ok"], event)
+        emitted = [event["emitted_at"] for event in result["events"]]
+        self.assertEqual(emitted, sorted(emitted))
+        # 后端实际收到的调用顺序和事件顺序一致，并且每个调用的业务时刻不早于事件时刻。
+        business = [c for c in state.calls if c["op"] in ("add_punch", "open_order", "checkout_orders", "open_card", "recharge_card")]
+        self.assertEqual(
+            [c["op"] for c in business],
+            ["add_punch", "open_order", "add_punch", "checkout_orders", "open_order", "add_punch", "checkout_orders",
+             "add_punch", "open_card", "recharge_card", "add_punch", "open_order", "checkout_orders", "add_punch"],
+        )
+        times = [c["sim"] for c in business]
+        self.assertEqual(times, sorted(times))
+        # 点客单指定员工，非点客单让轮牌取人。
+        turns = {c["payload"]["order_id"]: c["payload"] for c in state.calls if c["op"] == "assign_turn"}
+        designated = [t for t in turns.values() if t["designated"]]
+        self.assertEqual(len(designated), 1)
+        self.assertEqual(designated[0]["staff_id"], "staff-8")
+        self.assertTrue(all("staff_id" not in t for t in turns.values() if not t["designated"]))
+        joined = [c["payload"]["staff_id"] for c in state.calls if c["op"] == "join_rotation"]
+        self.assertEqual(joined, ["staff-8", "staff-9", "staff-10"])
+
+    def test_speed_scales_the_waits(self):
+        for speed in (12, 24):
+            with self.subTest(speed=speed):
+                result, state, real = self.rehearse(speed=speed)
+                # 15:40 的结账发生在开场（8:45）后 6 小时 55 分，真实等待是它除以倍速。
+                checkout = [c for c in state.calls if c["op"] == "checkout_orders"][-1]
+                self.assertAlmostEqual(checkout["real"], (6 * 3600 + 55 * 60 + 2) / speed, delta=1)
+                self.assertTrue(all(0 < s <= rehearse.MAX_SLEEP for s in real.sleeps if s))
+        clock_real = FakeReal()
+        clock = rehearse.SimClock(rehearse.parse_clock("2026-10-10 09:00:00"), 12, clock_real.now, clock_real.sleep)
+        clock.wait_until(rehearse.parse_clock("2026-10-10 10:00:00"))
+        self.assertAlmostEqual(sum(clock_real.sleeps), 300, delta=0.01)
+
+    def test_speed_must_match_backend_clock(self):
+        day, start = self.start()
+        real = FakeReal()
+        clock = rehearse.SimClock(start, 6, real.now, real.sleep)
+        with self.assertRaisesRegex(RuntimeError, "倍速"):
+            rehearse.run(self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, 12, None, clock=clock)
+
+    def test_day_close_totals_match_archive(self):
+        result, state, _real = self.rehearse()
+        self.assertTrue(result["totals_match"], result["comparison"])
+        rows = {row["method"]: row for row in result["comparison"]}
+        # 美管加：卡金 60；抖音团购 88；微信 70 + 充值 300；开卡现金实收 500。
+        self.assertEqual({k: v["archive"] for k, v in rows.items() if v["archive"] != "0.00"},
+                         {"cash": "500.00", "wechat": "370.00", "card_principal": "60.00", "groupbuy": "88.00"})
+        self.assertTrue(all(row["difference"] == "0.00" for row in rows.values()))
+        self.assertEqual(state.closed["date"], "2026-10-10")
+        self.assertEqual(state.closed["cash_counted"], "500.00")
+        self.assertEqual(state.closed["wechat_actual"], "370.00")
+        sales = {sale["op"]: sale for sale in state.sales}
+        self.assertEqual(sales["open_card"]["principal"], "500.00")
+        self.assertEqual(sales["open_card"]["bonus"], "100.00")
+        self.assertEqual(sales["recharge_card"]["card_id"], "card-K2")
+        # 日结在营业日换日后才做。
+        close_call = [c for c in state.calls if c["op"] == "close_day"][0]
+        self.assertGreater(close_call["sim"], rehearse.parse_clock("2026-10-11 00:00:00"))
+
+    def test_report_is_masked_and_keeps_failures_going(self):
+        # 第二张开的单（R002，非点客）是 order-9：ReplayStubState 的编号会被项目、级别等先占用。
+        result, _state, _real = self.rehearse(fail_assign="order-9")
+        failing = [f for f in result["failures"] if f["kind"] == "open_bill"]
+        self.assertEqual(len(failing), 1)
+        self.assertEqual(failing[0]["status"], 409)
+        # 轮牌失败不影响成交，当天合计照样对得上。
+        self.assertTrue(result["totals_match"])
+        text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
+        raw = (self.root / "out" / "rehearsal.json").read_text(encoding="utf-8")
+        for report in (text, raw):
+            for secret in ("张岩", "李锦", "浩宇", "老板甲", "合成顾客", "13800138000", "回访 "):
+                self.assertNotIn(secret, report)
+        self.assertIn("员工01", failing[0]["detail"])
+        self.assertIn("[顾客]", failing[0]["detail"])
+        self.assertIn("[手机号]", failing[0]["detail"])
+        recipients = {item["recipient"] for item in result["reminders"]}
+        self.assertEqual(recipients, {"老板", "员工01"})
+        self.assertEqual(result["drafts"], [{"operation": "recharge_card", "status": "pending", "created_at": "2026-10-10T04:00:00Z"}])
+        self.assertEqual(result["ai_runs"]["by_status"], {"closed": 1, "waiting": 1})
+        self.assertEqual(result["ai_runs"]["failed"][0]["error"], "模型超时 员工01")
+        hours = {row["hour"]: row for row in result["hourly"]}
+        self.assertEqual(hours["10:00"]["bills"], 1)
+        self.assertEqual(hours["11:00"]["reminders"], {"now": 2})
+        self.assertIn("| 11:00 |", text)
+
 
 
 if __name__ == "__main__":

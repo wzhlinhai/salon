@@ -33,6 +33,12 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 门店 AI 循环只在 `AI_AGENT=on` 且配置了模型时启动；它和 AI 对话共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`。
 
+### 开发时钟（营业日彩排）
+
+营业日彩排要把一天压缩到几十分钟，后端因此有一个只在开发配置下生效的测试时钟（`internal/devclock`）。环境变量：`DEV_MODE=1`（开发开关，`scripts/dev.sh up` 总会设）、`DEV_CLOCK_START`（RFC3339 带时区，如 `2026-10-10T08:45:00+08:00`）、`DEV_CLOCK_SPEED`（倍速，默认 1，大于 0 且不超过 1000）。服务启动时记下真实时刻 t0，之后业务「现在」= START + (真实现在 − t0) × SPEED。没有设置时一切照旧；设了时钟变量却没有 `DEV_MODE=1`，`serve` 直接启动失败（不是忽略），免得生产环境悄悄用着假时间。设置了时钟时启动日志有警告，并多一个只读的 `GET /dev/clock`（返回业务现在和倍速，彩排脚本据此对表；没有时钟时这个路径是 404）。
+
+走时钟的：`httpapi.Config.Now`（即全部业务操作的 `env.Now`）、工资自动锁月循环、门店 AI 循环（事件的 `not_before`、收件箱的租约到期和待处理判断都按传入的 now；租约时长 `LeaseDuration` 按倍速放大，使真实时长仍是 5 分钟）、假团购平台的当前时刻。仍用真实时间的：登录令牌签发和过期（JWT 库按真实时间验证，业务时钟落在过去会让令牌立刻过期）、微信 access_token 缓存、AI 循环的轮询间隔 `RunInterval`（5 真实秒，12 倍速下是业务 1 分钟）、模型调用和运行的超时（`RunTimeout`、各阶段超时），以及登录锁定的 `clock_timestamp()`。SQL 里仍取数据库时间的：订单 `opened_at` 和订单项 `added_at` 的默认值（`clock_timestamp()`，轮牌 `assign_turn` 靠传 `order_id` 避免依赖它；预约占位按它判断，彩排没有预约）、各表 `created_at` 默认值，以及 `queries/orders.sql`（`removed_at`）、`closing.sql`（`updated_at`）、`customers.sql`（`revoked_at`）、`red_packets.sql`、`rotation.sql`（`updated_at`）、`staff.sql`（`deactivated_at`、登录锁定）里的 `clock_timestamp()` / `now()`，它们只写审计性的时间戳，不参与彩排里的业务判断。
+
 `bootstrap` 开一个新租户：门店、内置的老板角色、四个默认角色（初始权限见 ADR-0009）和第一名老板。
 
 ## 租户隔离（ADR-0003、ADR-0005）

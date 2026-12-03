@@ -283,3 +283,24 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 注意：`.dev/real/` 里的 `import.xlsx` 含真实姓名和手机号，只在本机，被 .gitignore 忽略，用完可以删。
 
 重复导入顾客的判据在后端：库里已有提交过的 `import.xlsx` 批次（`list_import_batches`）就不再提交；`reset` 清库后批次消失，会重新导入。没有这个批次时才看预览里的卡行（只看无错误或「已导入」的卡行）。
+
+## 营业日彩排（rehearse）
+
+`python3 -m mgj rehearse`：把存档里某个周六一整天的事件，按原时刻加速发给开发库后端，再读 AI 的提醒、草稿和日结结果。前提是开发库已经 `dev.sh reset --real`，后端带着开发时钟（见 `backend/README.md`「开发时钟」）。脚本不造基础数据，只发当天的事件。
+
+参数：`--db 存档`；`--date YYYY-MM-DD`（不给就挑存档最近 12 周内单数最多的周六，同数取最近的）；`--speed`（默认 12，要和后端 `DEV_CLOCK_SPEED` 一致，不一致就报错）；`--print-env`（只读存档，打印后端该用的两行环境变量，不连后端）；`--api --account --password`（老板账号）；`--scheme`（同 replay，用来设门店设置、提成方案和项目岗位）；`--out`；`--accounts-file`（员工开发账号 JSON，默认 `.dev/real-accounts.json`，用来逐个员工登录读自己的提醒；没有就只读老板的）；`--service-minutes`（单据时刻前多少分钟开单，默认 45）。
+
+起后端和跑的步骤（协调者照做）：
+
+1. `python3 -m mgj rehearse --db <存档> --print-env`，得到 `DEV_CLOCK_START`（当天第一件事前 30 分钟）和 `DEV_CLOCK_SPEED`。
+2. `scripts/dev.sh down`，然后带着这两个变量重建：`DEV_CLOCK_START=… DEV_CLOCK_SPEED=… scripts/dev.sh reset --real`（首次开店时间以 START 为基准，所以要带着变量 reset）。重启后端别去掉代理，`AI_AGENT=on` 要保留，重启后先实发一句验证。
+3. `python3 -m mgj rehearse --db <存档> --api http://127.0.0.1:8080 --account boss --password <老板密码> --scheme <方案> --out <目录>`。脚本启动时读后端 `GET /dev/clock` 对表；业务时钟已经过了第一个事件就报错，要重起后端。
+4. 想只换时钟不换数据：`scripts/dev.sh down` 再带新变量 `scripts/dev.sh up`（数据库不动）。
+
+事件（按原时刻排序）：员工上班打卡（`add_punch` + `join_rotation`）、开单（`open_order` 加项目、改价，再 `assign_turn`：单据是点客就指定单据上的第一位员工，否则让轮牌取人）、团购券核销（结账前 `redeem_coupon` + `link_coupon_order`）、结账、开卡、充值、下班打卡（`add_punch` + `leave_rotation`）。存档没有考勤表，打卡由当天各人第一张单前 30 分钟、最后一张单后 30 分钟推出；存档单据只有一个时刻，按它结账，开单提前 `--service-minutes`。开卡和充值来自 `archive_member_value_events`：本金取实收，赠送金取总额超出实收的部分，销售员工是登录账号本人，支付方式取文本里第一个能认出的现场方式、认不出按现金。单据读取、映射和调用复用 replay.py（`prepare_bill`、`open_bill_order`、`checkout_bill_order`）。单个事件失败只记录，不中断彩排。
+
+到营业日换日后跑日结（`preview_day_close` 取系统应收，`close_day` 的实际到账照系统应收填，不制造差异），再等 120 秒让 AI 收尾，读：每个员工自己的 `list_my_reminders`、各人可见的 `list_drafts`、老板的 `list_ai_runs`（门店收件箱）。
+
+输出 `rehearsal.md` 和 `rehearsal.json`：每个整点的单数和 AI 提醒类型、AI 提醒（档位、对象类型、收件人）、AI 草稿（操作和状态）、AI 运行状态计数和失败原因、失败的调用、日结结果，以及和美管加当天合计（单据支付行加开卡充值实收，按系统口径：现金、银联、微信、支付宝、卡本金、赠送金、团购）的对比。报告不含顾客姓名、手机号和提醒正文；员工打码成「员工01…」，所有文字里的员工名、顾客名和 11 位手机号都会被抹掉。
+
+测试在 `scripts/test_mgj.py` 的 `RehearsalTests`：`make-fixture --rehearsal` 的合成周六（3 张单、1 次开卡、1 次充值）加假客户端和假时钟，不真的睡眠。

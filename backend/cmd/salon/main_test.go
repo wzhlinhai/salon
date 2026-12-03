@@ -33,11 +33,11 @@ func TestDatabasePoolUsesStoreTimeZone(t *testing.T) {
 }
 
 func TestFakeGroupbuyRegistry(t *testing.T) {
-	providers, platforms := fakeGroupbuy("")
+	providers, platforms := fakeGroupbuy("", time.Now())
 	if len(platforms) != 0 || providers.Get("meituan") != nil {
 		t.Fatal("unset GROUPBUY_FAKE_PLATFORMS must register nothing")
 	}
-	providers, platforms = fakeGroupbuy(" meituan, douyin,meituan,")
+	providers, platforms = fakeGroupbuy(" meituan, douyin,meituan,", time.Now())
 	if !reflect.DeepEqual(platforms, []string{"meituan", "douyin"}) {
 		t.Fatal(platforms)
 	}

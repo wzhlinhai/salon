@@ -18,6 +18,8 @@
 // 顾客小程序登录用 WECHAT_APPID 和 WECHAT_SECRET 启用微信官方接口；WECHAT_FAKE=1 只在
 // 开发环境启用假登录，二者不能同时设置。
 // PAYROLL_AUTO_LOCK=off 关闭后台自动锁月循环（开发环境和端到端测试使用）。
+// DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
+// SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
 package main
 
@@ -42,6 +44,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
@@ -151,7 +154,17 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	providers, fakes := fakeGroupbuy(os.Getenv("GROUPBUY_FAKE_PLATFORMS"))
+	now := time.Now
+	var devClock *devclock.Clock
+	if clock, err := devclock.FromEnv(os.Getenv, time.Now); err != nil {
+		return err
+	} else if clock != nil {
+		now, devClock = clock.Now, clock
+		storeai.ScaleLeaseForClock(clock.Speed())
+		slog.Warn("dev-only test clock enabled; never set DEV_MODE or DEV_CLOCK_* in production",
+			"start", clock.Start(), "speed", clock.Speed())
+	}
+	providers, fakes := fakeGroupbuy(os.Getenv("GROUPBUY_FAKE_PLATFORMS"), now())
 	if len(fakes) > 0 {
 		slog.Warn("dev-only fake groupbuy platforms enabled; never set GROUPBUY_FAKE_PLATFORMS in production", "platforms", fakes)
 	}
@@ -164,13 +177,14 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	e, registry := httpapi.New(pool, httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
+		Now: now, DevClock: devClock,
 	})
 	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
-		go payroll.RunAutoLock(ctx, pool, time.Now, slog.Default())
+		go payroll.RunAutoLock(ctx, pool, now, slog.Default())
 	}
 	if agentOn {
 		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp}
-		go storeai.RunLoop(ctx, pool, time.Now, runner.Run, slog.Default())
+		go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
 	}
 	slog.Info("store ai agent", "enabled", agentOn)
 	sc := echo.StartConfig{Address: addr, HideBanner: true}
@@ -203,7 +217,7 @@ func wechatLoginProvider() (wechat.Provider, error) {
 }
 
 // fakeGroupbuy 按逗号分隔的平台名注册内存假适配器；空值不注册任何平台。
-func fakeGroupbuy(value string) (*groupbuy.Providers, []string) {
+func fakeGroupbuy(value string, now time.Time) (*groupbuy.Providers, []string) {
 	providers := &groupbuy.Providers{}
 	seen := map[string]bool{}
 	platforms := []string{}
@@ -215,7 +229,6 @@ func fakeGroupbuy(value string) (*groupbuy.Providers, []string) {
 		seen[platform] = true
 		platforms = append(platforms, platform)
 	}
-	now := time.Now()
 	for _, platform := range platforms {
 		providers.Register(platform, fakeprovider.New(platform, now))
 	}

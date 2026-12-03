@@ -431,7 +431,147 @@ def add_real_tables(conn):
         conn.execute("UPDATE archive_members SET birthday = ? WHERE customer_id = ?", (birthday, customer_id))
 
 
-def build_fixture(path, force=False, orphan=False, independent=True, proposal=True, real=False):
+def insert_bills(conn, bills, first_index=1):
+    """把合成单据和支付行写进 archive_visits 和 business_transaction_payments。"""
+    visits = []
+    payments = []
+    for index, bill in enumerate(bills, start=first_index):
+        visits.append(
+            (
+                "bill-" + bill["bill_no"],
+                bill["bill_no"],
+                bill["occurred_at"],
+                "synthetic",
+                bill["customer_kind"],
+                bill["customer_id"],
+                "合成顾客",
+                "",
+                bill["gender"],
+                bill["card_type"],
+                1,
+                index,
+                bill["items"],
+                "",
+                0,
+                0,
+                0,
+                0,
+                "",
+                "",
+                bill["staff"],
+                bill["designated"],
+                "",
+                "",
+                "",
+                0,
+                "synthetic",
+            )
+        )
+        for payment_index, (method, amount) in enumerate(bill["payments"], start=1):
+            payments.append(
+                (
+                    "cap-" + bill["bill_no"],
+                    "read-" + bill["bill_no"],
+                    "synthetic",
+                    "ok",
+                    bill["occurred_at"],
+                    bill["bill_no"],
+                    bill["occurred_at"],
+                    "shop",
+                    "",
+                    amount,
+                    amount,
+                    payment_index,
+                    method,
+                    amount,
+                    "",
+                    0,
+                    method,
+                )
+            )
+    conn.executemany(
+        "INSERT INTO archive_visits VALUES (" + ",".join("?" for _ in range(27)) + ")",
+        visits,
+    )
+    conn.executemany(
+        "INSERT INTO business_transaction_payments VALUES ("
+        + ",".join("?" for _ in range(17))
+        + ")",
+        payments,
+    )
+
+
+REHEARSAL_DATE = "2026-10-10"
+REHEARSAL_BILLS = [
+    {
+        "bill_no": "R001",
+        "occurred_at": "2026-10-10 10:30:00",
+        "customer_kind": "会员",
+        "customer_id": "C001",
+        "gender": "男",
+        "card_type": "无折扣卡",
+        "items": "洗吹-造型 ¥60",
+        "staff": "洗吹-造型：张岩(指定)",
+        "designated": 1,
+        "payments": [("卡金", "60.00")],
+    },
+    {
+        "bill_no": "R002",
+        "occurred_at": "2026-10-10 11:20:00",
+        "customer_kind": "散客",
+        "customer_id": "G101",
+        "gender": "女",
+        "card_type": "",
+        "items": "护理 ¥88",
+        "staff": "护理：李锦",
+        "designated": 0,
+        "payments": [("抖音团购", "88.00")],
+    },
+    {
+        "bill_no": "R003",
+        "occurred_at": "2026-10-10 15:40:00",
+        "customer_kind": "散客",
+        "customer_id": "G102",
+        "gender": "男",
+        "card_type": "",
+        "items": "剪发 ¥70",
+        "staff": "剪发：浩宇",
+        "designated": 0,
+        "payments": [("微信支付", "70.00")],
+    },
+]
+# 周五两张单：单数比周六多也不能被挑成默认彩排日。
+REHEARSAL_WEEKDAY_BILLS = [
+    {**REHEARSAL_BILLS[2], "bill_no": "R901", "occurred_at": "2026-10-09 10:00:00"},
+    {**REHEARSAL_BILLS[2], "bill_no": "R902", "occurred_at": "2026-10-09 11:00:00"},
+    {**REHEARSAL_BILLS[2], "bill_no": "R903", "occurred_at": "2026-10-09 12:00:00"},
+    {**REHEARSAL_BILLS[2], "bill_no": "R904", "occurred_at": "2026-10-09 13:00:00"},
+]
+# 开卡和充值事件：金额含赠送，实收是本金。
+REHEARSAL_VALUE_EVENTS = [
+    ("C002", "合成顾客", "2026-10-10 12:00:00", "开卡", "V001", "bill-V001", "储值卡A", 600.0, 500.0, 0.0, 0.0, "现金", "synthetic"),
+    ("C001", "合成顾客", "2026-10-10 14:00:00", "充值", "V002", "bill-V002", "储值卡A", 300.0, 300.0, 1000.5, 200.0, "微信支付", "synthetic"),
+    ("C001", "合成顾客", "2026-10-09 14:00:00", "充值", "V003", "bill-V003", "储值卡A", 100.0, 100.0, 1000.5, 200.0, "现金", "synthetic"),
+]
+
+VALUE_EVENTS_SCHEMA = """
+CREATE TABLE archive_member_value_events (customer_id TEXT, customer_name TEXT, occurred_at TEXT, event_type TEXT,
+  bill_no TEXT, bill_id TEXT, card_type TEXT, amount REAL, actual_income REAL, card_balance_before REAL,
+  gifted_balance_before REAL, payment_methods TEXT, source TEXT);
+"""
+
+
+def add_rehearsal_day(conn):
+    """加一个周六营业日（3 张单、1 次开卡、1 次充值）和一个单数更多的周五，供彩排测试。"""
+    conn.executescript(VALUE_EVENTS_SCHEMA)
+    insert_bills(conn, REHEARSAL_BILLS + REHEARSAL_WEEKDAY_BILLS, first_index=100)
+    conn.executemany(
+        "INSERT INTO archive_member_value_events VALUES (" + ",".join("?" for _ in range(13)) + ")",
+        REHEARSAL_VALUE_EVENTS,
+    )
+
+
+def build_fixture(path, force=False, orphan=False, independent=True, proposal=True, real=False, rehearsal=False):
     """写出合成 SQLite；已存在路径只有 force 时才覆盖。"""
     path = Path(path)
     if path.exists():
@@ -476,72 +616,7 @@ def build_fixture(path, force=False, orphan=False, independent=True, proposal=Tr
             DISCOUNTS,
         )
         conn.executescript(REPLAY_SCHEMA)
-        visits = []
-        payments = []
-        for index, bill in enumerate(REPLAY_BILLS, start=1):
-            visits.append(
-                (
-                    "bill-" + bill["bill_no"],
-                    bill["bill_no"],
-                    bill["occurred_at"],
-                    "synthetic",
-                    bill["customer_kind"],
-                    bill["customer_id"],
-                    "合成顾客",
-                    "",
-                    bill["gender"],
-                    bill["card_type"],
-                    1,
-                    index,
-                    bill["items"],
-                    "",
-                    0,
-                    0,
-                    0,
-                    0,
-                    "",
-                    "",
-                    bill["staff"],
-                    bill["designated"],
-                    "",
-                    "",
-                    "",
-                    0,
-                    "synthetic",
-                )
-            )
-            for payment_index, (method, amount) in enumerate(bill["payments"], start=1):
-                payments.append(
-                    (
-                        "cap-" + bill["bill_no"],
-                        "read-" + bill["bill_no"],
-                        "synthetic",
-                        "ok",
-                        bill["occurred_at"],
-                        bill["bill_no"],
-                        bill["occurred_at"],
-                        "shop",
-                        "",
-                        amount,
-                        amount,
-                        payment_index,
-                        method,
-                        amount,
-                        "",
-                        0,
-                        method,
-                    )
-                )
-        conn.executemany(
-            "INSERT INTO archive_visits VALUES (" + ",".join("?" for _ in range(27)) + ")",
-            visits,
-        )
-        conn.executemany(
-            "INSERT INTO business_transaction_payments VALUES ("
-            + ",".join("?" for _ in range(17))
-            + ")",
-            payments,
-        )
+        insert_bills(conn, REPLAY_BILLS)
         conn.executemany(
             'INSERT INTO business_employee_commission_monthly '
             '(period_month, employee_label, item_total, item_commission, '
@@ -565,6 +640,8 @@ def build_fixture(path, force=False, orphan=False, independent=True, proposal=Tr
         )
         if real:
             add_real_tables(conn)
+        if rehearsal:
+            add_rehearsal_day(conn)
         conn.commit()
     finally:
         conn.close()

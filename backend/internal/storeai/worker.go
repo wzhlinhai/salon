@@ -22,8 +22,6 @@ import (
 const (
 	// RunInterval 是 RunLoop 的轮询间隔；Wake 会提前叫醒它。
 	RunInterval = 5 * time.Second
-	// LeaseDuration 是一个 worker 认领收件箱后的租约时长。
-	LeaseDuration = 5 * time.Minute
 	// MaxAttempts 是一组事件最多尝试几次，之后置 failed。
 	MaxAttempts = 3
 
@@ -32,9 +30,23 @@ const (
 	inboxParallelism  = 4
 )
 
+// LeaseDuration 是一个 worker 认领收件箱后的租约时长（按业务时钟算）。开发时钟加速时由
+// ScaleLeaseForClock 放大，使真实时长仍是 5 分钟；其余时候是常量。
+var LeaseDuration = baseLeaseDuration
+
+const baseLeaseDuration = 5 * time.Minute
+
+// ScaleLeaseForClock 在开发时钟以 speed 倍速运行时放大租约：租约到期按业务时钟算，不放大的话
+// 12 倍速下 5 分钟租约只有 25 秒真实时间，长运行会被别的 worker 抢走。RunTimeout 是真实超时，不变。
+func ScaleLeaseForClock(speed float64) {
+	if speed > 1 {
+		LeaseDuration = time.Duration(float64(baseLeaseDuration) * speed)
+	}
+}
+
 // RunTimeout 是每一组事件的一次运行期限，也是运行的中止信号：租约 LeaseDuration 减去 1 分钟余量，
 // 余量留给期限到后保存会话、置事件失败和通知老板，这些写入要在租约到期前完成。做成变量只是为了测试能缩短它。
-var RunTimeout = LeaseDuration - time.Minute
+var RunTimeout = baseLeaseDuration - time.Minute
 
 // RunFunc 是收件箱 worker 一次可注入的运行；生产实现是 Runner.Run。
 type RunFunc func(ctx context.Context, in RunInput) (RunResult, error)
