@@ -138,6 +138,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	redpackets.Register(reg)
 	storeai.Register(reg)
 	storeai.RegisterMemory(reg)
+	storeai.RegisterRuns(reg)
 	storeai.RegisterChat(reg, func() bool { return cfg.AIAgent && model() != nil })
 	aiusage.Register(reg, cfg.AIPrices)
 	cards.Register(reg)

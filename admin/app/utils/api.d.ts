@@ -1041,6 +1041,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_ai_run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对 */
+        post: operations["get_ai_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_ai_run_tool_result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取一次 AI 运行里某次工具调用存档的完整结果 */
+        post: operations["get_ai_run_tool_result"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/get_appointment": {
         parameters: {
             query?: never;
@@ -1647,6 +1681,23 @@ export interface paths {
         put?: never;
         /** 列出一套 AI 记忆的文件：路径、字节数、更新时间 */
         post: operations["list_ai_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_ai_runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、计划进度 */
+        post: operations["list_ai_runs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3938,6 +3989,112 @@ export interface components {
         AIMemoryFileList: {
             files: components["schemas"]["MemoryFile"][];
         };
+        AIRun: {
+            /** Format: date-time */
+            created_at: string;
+            events: components["schemas"]["AIRunEvents"];
+            id: string;
+            /** @description 会话里最近一条失败事件的失败原因；没有为空 */
+            last_error: string | null;
+            plan: components["schemas"]["AIRunPlanProgress"];
+            /** @enum {string} */
+            status: "active" | "waiting" | "closed";
+            subject: components["schemas"]["AIRunSubject"];
+            /** Format: date-time */
+            updated_at: string;
+            waiting_for: string | null;
+        };
+        AIRunDetail: {
+            events: components["schemas"]["AIRunEvent"][];
+            plan: components["schemas"]["AIRunPlanStep"][];
+            run: components["schemas"]["AIRun"];
+            steps: components["schemas"]["AIRunStep"][];
+            subruns: components["schemas"]["AIRunSubRun"][];
+            verify: components["schemas"]["AIRunVerify"];
+        };
+        AIRunEvent: {
+            /** Format: int32 */
+            attempts: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            done_at: string | null;
+            id: string;
+            kind: string;
+            last_error: string | null;
+            /** @description 事件载荷原文（JSON 对象） */
+            payload: unknown;
+            /** @enum {string} */
+            status: "pending" | "running" | "done" | "failed";
+        };
+        AIRunEvents: {
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: date-time
+             * @description 最早一条事件的创建时间；没有事件为空
+             */
+            first_at: string | null;
+            /** @description 按 kind 去重，保持首次出现的顺序 */
+            kinds: string[];
+        };
+        AIRunList: {
+            /** @description 后面还有更早的运行 */
+            has_more: boolean;
+            runs: components["schemas"]["AIRun"][];
+        };
+        AIRunPlanProgress: {
+            /** Format: int64 */
+            done: number;
+            /** Format: int64 */
+            total: number;
+        };
+        AIRunPlanStep: {
+            /** @enum {string} */
+            status: "pending" | "in_progress" | "done";
+            step: string;
+        };
+        AIRunStep: {
+            /** @description tool 步骤的结果超长，text 只是预览，完整结果用 get_ai_run_tool_result 取 */
+            archived: boolean;
+            /** @enum {string} */
+            role: "user" | "assistant" | "tool" | "notice";
+            text: string;
+            /** @description 只有 tool 步骤有：它回答的那次调用 */
+            tool_call_id: string;
+            /** @description 只有 assistant 步骤有 */
+            tool_calls: components["schemas"]["AIRunToolCall"][];
+        };
+        AIRunSubRun: {
+            conclusion: string;
+            /** Format: date-time */
+            created_at: string;
+            parent_tool_call_id: string;
+            /** @enum {string} */
+            status: "running" | "done" | "failed";
+            task: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AIRunSubject: {
+            id: string;
+            kind: string;
+        };
+        AIRunToolCall: {
+            /** @description 参数原文 */
+            arguments: string;
+            id: string;
+            name: string;
+        };
+        AIRunToolResult: {
+            content: string;
+            tool_call_id: string;
+        };
+        AIRunVerify: {
+            last_reason: string;
+            /** Format: int64 */
+            rejects: number;
+        };
         Actor: {
             id: string;
             /** @enum {string} */
@@ -5641,6 +5798,23 @@ export interface components {
              */
             scope: "store" | "me";
         };
+        GetAIRunInput: {
+            id: string;
+            /**
+             * @description store 是门店收件箱的运行（老板）；me 是本人收件箱的运行
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
+        GetAIRunToolResultInput: {
+            run_id: string;
+            /**
+             * @description store 是门店收件箱的运行（老板）；me 是本人收件箱的运行
+             * @enum {string}
+             */
+            scope: "store" | "me";
+            tool_call_id: string;
+        };
         GetAftersaleInput: {
             id: string;
         };
@@ -6002,6 +6176,25 @@ export interface components {
         ListAIMemoryInput: {
             /**
              * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
+        ListAIRunsInput: {
+            /** @description 上一页最后一条的 id；和 before_updated_at 一起给 */
+            before_id?: string;
+            /**
+             * Format: date-time
+             * @description 上一页最后一条的 updated_at；和 before_id 一起给
+             */
+            before_updated_at?: string;
+            /**
+             * Format: int32
+             * @description 一页几条，默认 50
+             */
+            limit?: number;
+            /**
+             * @description store 是门店收件箱的运行（老板）；me 是本人收件箱的运行
              * @enum {string}
              */
             scope: "store" | "me";
@@ -10298,6 +10491,72 @@ export interface operations {
             };
         };
     };
+    get_ai_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetAIRunInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRunDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_ai_run_tool_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetAIRunToolResultInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRunToolResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     get_appointment: {
         parameters: {
             query?: never;
@@ -11473,6 +11732,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIMemoryFileList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_ai_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAIRunsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRunList"];
                 };
             };
             /** @description Error */

@@ -4,8 +4,24 @@ package privacy
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 )
+
+// MobilePhone 匹配文字里的手机号，支持可选 +86/0086/86 前缀（前缀与号码之间可有一个空格或横线）
+// 和 3-4-4 分隔写法。取舍：11 位、以 1[3-9] 开头的数字串一律当手机号，金额、单号、券码也可能被误认；宁可误杀。
+var MobilePhone = regexp.MustCompile(`(?:\+86|0086|86)?[ -]?(?:1[3-9][0-9][ -][0-9]{4}[ -][0-9]{4}|1[3-9][0-9]{9})`)
+
+// MaskPhonesInText 把自由文字里识别到的每个手机号按 MaskPhone 打码，其余文字原样保留。
+func MaskPhonesInText(text string) string {
+	return MobilePhone.ReplaceAllStringFunc(text, func(match string) string {
+		// 匹配可能把号码前面一个空格或横线也吃进来，它是文字里的分隔，原样留着。
+		if match[0] == ' ' || match[0] == '-' {
+			return match[:1] + MaskPhone(match[1:])
+		}
+		return MaskPhone(match)
+	})
+}
 
 // MaskName 保留姓名第一个字，其余每个字替换为 *；空姓名返回空串。
 func MaskName(name string) string {
