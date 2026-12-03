@@ -96,17 +96,8 @@ watch(queueId, () => {
 
 // 别的设备也在操作、休息到点会自动恢复：页面开着时每 30 秒静默刷新一次。
 let timer: ReturnType<typeof setInterval> | undefined
-// 已停用的员工还留在队列成员里，未到岗名单只列在职的人。
-const activeStaff = ref<Set<string> | null>(null)
-
-async function loadActiveStaff() {
-  const { data } = await api.POST('/api/ops/list_staff_options', { body: {} })
-  if (data) activeStaff.value = new Set(data.staff.filter(s => s.active).map(s => s.id))
-}
-
 onMounted(async () => {
   loadRules()
-  loadActiveStaff()
   await loadQueues()
   timer = setInterval(() => {
     if (document.visibilityState === 'visible' && !busy.value) loadRotation(true)
@@ -121,8 +112,10 @@ const nextUp = computed(() => waiting.value[0] ?? null)
 // 未到岗：当天名单里还没上牌的，加上「先到先排」时还没出现在名单里的成员。
 const offDuty = computed(() => {
   const listed = new Set(turns.value.map(t => t.staff.id))
-  const off = turns.value.filter(t => t.status === 'off').map(t => t.staff)
-  const absent = [...(queue.value?.members ?? [])].sort((a, b) => a.sort_order - b.sort_order).map(m => m.staff).filter(s => !listed.has(s.id) && (activeStaff.value?.has(s.id) ?? true))
+  // 当天停用的人留着 off 行但已不是成员，不列出（到岗会被拒）。
+  const members = new Set((queue.value?.members ?? []).map(m => m.staff.id))
+  const off = turns.value.filter(t => t.status === 'off' && members.has(t.staff.id)).map(t => t.staff)
+  const absent = [...(queue.value?.members ?? [])].sort((a, b) => a.sort_order - b.sort_order).map(m => m.staff).filter(s => !listed.has(s.id))
   return [...off, ...absent]
 })
 
