@@ -154,16 +154,11 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now
-	var devClock *devclock.Clock
-	if clock, err := devclock.FromEnv(os.Getenv, time.Now); err != nil {
+	wiring, err := newClockWiring(os.Getenv, time.Now)
+	if err != nil {
 		return err
-	} else if clock != nil {
-		now, devClock = clock.Now, clock
-		storeai.ScaleLeaseForClock(clock.Speed())
-		slog.Warn("dev-only test clock enabled; never set DEV_MODE or DEV_CLOCK_* in production",
-			"start", clock.Start(), "speed", clock.Speed())
 	}
+	now := wiring.Now
 	providers, fakes := fakeGroupbuy(os.Getenv("GROUPBUY_FAKE_PLATFORMS"), now())
 	if len(fakes) > 0 {
 		slog.Warn("dev-only fake groupbuy platforms enabled; never set GROUPBUY_FAKE_PLATFORMS in production", "platforms", fakes)
@@ -174,21 +169,65 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	customerLogin := miniprogram.NewLoginService(pool, authn, wechatProvider)
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
-	e, registry := httpapi.New(pool, httpapi.Config{
+	apiConfig := httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
-		Now: now, DevClock: devClock,
-	})
-	if os.Getenv("PAYROLL_AUTO_LOCK") != "off" {
-		go payroll.RunAutoLock(ctx, pool, now, slog.Default())
 	}
+	wiring.apply(&apiConfig)
+	e, registry := httpapi.New(pool, apiConfig)
 	if agentOn {
-		runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp}
-		go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
+		if name := ai.ModelName(model()); name != "" {
+			if _, priced := prices[name]; !priced {
+				slog.Warn("ai daily cost limit: current model has no price in "+aiusage.PricesEnv+", its calls are not counted toward the limit", "model", name)
+			}
+		}
 	}
+	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
+		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },
+		func(now func() time.Time) {
+			runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Limit: aiusage.NewLimiter(prices, now)}
+			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
+		})
 	slog.Info("store ai agent", "enabled", agentOn)
 	sc := echo.StartConfig{Address: addr, HideBanner: true}
 	return sc.Start(ctx, e)
+}
+
+// clockWiring 是服务里所有业务「现在」的唯一来源：真实时间，或开发时钟。
+type clockWiring struct {
+	Now func() time.Time
+	Dev *devclock.Clock
+}
+
+// newClockWiring 按环境变量装配时钟；开发时钟下同时把门店 AI 的租约按倍速放大。
+func newClockWiring(getenv func(string) string, real func() time.Time) (clockWiring, error) {
+	clock, err := devclock.FromEnv(getenv, real)
+	if err != nil {
+		return clockWiring{}, err
+	}
+	if clock == nil {
+		return clockWiring{Now: real}, nil
+	}
+	storeai.ScaleLeaseForClock(clock.Speed())
+	slog.Warn("dev-only test clock enabled; never set DEV_MODE or DEV_CLOCK_* in production",
+		"start", clock.Start(), "speed", clock.Speed())
+	return clockWiring{Now: clock.Now, Dev: clock}, nil
+}
+
+// apply 把时钟交给 HTTP 服务配置。
+func (w clockWiring) apply(cfg *httpapi.Config) {
+	cfg.Now = w.Now
+	cfg.DevClock = w.Dev
+}
+
+// startLoops 用同一个时钟启动后台循环。
+func startLoops(w clockWiring, autoLock, aiAgent bool, runAutoLock, runAILoop func(now func() time.Time)) {
+	if autoLock {
+		runAutoLock(w.Now)
+	}
+	if aiAgent {
+		runAILoop(w.Now)
+	}
 }
 
 func aiAgentEnabled(value string, modelConfigured bool) bool {

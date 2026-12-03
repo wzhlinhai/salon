@@ -3533,6 +3533,7 @@ class RehearsalState(ReplayStubState):
         self.sales = []
         self.closed = None
         self.fail_assign = None
+        self.imported_c002_card = False
         self.import_committed = True
         self.import_detail = {
             "id": "batch-replay",
@@ -3550,7 +3551,7 @@ class RehearsalState(ReplayStubState):
         ] + [
             {"id": "staff-" + str(index), "name": name, "number": str(index), "active": True, "login_account": "emp" + str(index)}
             for index, name in enumerate(self.NAMES, start=8)
-        ]
+        ] + [{"id": "staff-gone", "name": "离职丁", "number": "99", "active": False, "login_account": ""}]
 
     def business_date(self):
         return (self.clock.now() - timedelta(hours=4)).date().isoformat()
@@ -3581,7 +3582,7 @@ class RehearsalState(ReplayStubState):
             return {}
         if operation == "assign_turn":
             if self.fail_assign and payload.get("order_id") == self.fail_assign:
-                raise ApiError(409, "张岩 不在轮牌里；顾客 合成顾客 手机 13800138000")
+                raise ApiError(409, "张岩 不在轮牌里；顾客 合成顾客 手机 13800138000；原员工 离职丁")
             return {}
         if operation == "list_import_batches":
             return {"items": [{"id": "batch-replay", "status": "committed", "file_name": "import.xlsx", "committed_at": "x"}]}
@@ -3593,7 +3594,7 @@ class RehearsalState(ReplayStubState):
                     {"id": "card-K1", "status": "active", "card_type_name": "无折扣卡"},
                     {"id": "card-K2", "status": "active", "card_type_name": "储值卡A"},
                 ],
-                "customer-C002": [],
+                "customer-C002": [{"id": "card-K3", "status": "active", "card_type_name": "储值卡A"}] if self.imported_c002_card else [],
             }
             return {"items": cards[payload["customer_id"]]}
         if operation in ("open_card", "recharge_card"):
@@ -3665,12 +3666,13 @@ class RehearsalTests(unittest.TestCase):
         env = dict(line.split("=", 1) for line in text.splitlines())
         return day, rehearse.datetime.fromisoformat(env["DEV_CLOCK_START"])
 
-    def rehearse(self, speed=12, fail_assign=None):
+    def rehearse(self, speed=12, fail_assign=None, imported_card=False):
         day, start = self.start()
         real = FakeReal()
         clock = rehearse.SimClock(start, speed, real.now, real.sleep)
         state = RehearsalState(clock, real)
         state.fail_assign = fail_assign
+        state.imported_c002_card = imported_card
         result = rehearse.run(
             self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, speed, self.accounts,
             clock=clock, client_factory=lambda api: RehearsalClient(state), sleep=real.sleep, settle_seconds=0,
@@ -4286,6 +4288,95 @@ class AIListsTests(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         self.assertEqual(self.state["changes"], [])
         self.assertEqual(json.loads(stdout.getvalue())["revisit_runs"], 0)
+    def test_open_card_is_skipped_when_import_already_has_the_card(self):
+        result, state, _real = self.rehearse(imported_card=True)
+        self.assertNotIn("open_card", [sale["op"] for sale in state.sales])
+        self.assertEqual([f for f in result["failures"] if f["kind"] == "open_card"], [])
+        note = [n for n in result["notes"] if "跳过开卡" in n]
+        self.assertEqual(len(note), 1)
+        self.assertIn("共跳过 1 次", note[0])
+        self.assertIn("开卡前的刷卡用的是导入时的最终余额", note[0])
+        # 充值照样落在导入的那张卡上。
+        self.assertEqual({s["op"]: s for s in state.sales}["recharge_card"]["card_id"], "card-K2")
+        # 没有已导入的卡时仍然开卡，计数为 0。
+        result, state, _real = self.rehearse()
+        self.assertIn("open_card", [sale["op"] for sale in state.sales])
+        self.assertIn("共跳过 0 次", [n for n in result["notes"] if "跳过开卡" in n][0])
+
+    def test_masker_covers_inactive_staff_and_ignores_single_char_names(self):
+        masker = rehearse.Masker(["王", "李小花"])
+        masker.staff_label("离职丙")
+        text = masker.text("王先生找离职丙，李小花来了 13800138000")
+        self.assertEqual(text, "王先生找员工01，[顾客]来了 [手机号]")
+        # 已停用的员工（RehearsalState 里的离职丁）出现在失败详情里也要打码。
+        result, _state, _real = self.rehearse(fail_assign="order-9")
+        raw = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn("离职丁", raw)
+        self.assertRegex([f for f in result["failures"] if f["kind"] == "open_bill"][0]["detail"], "员工0[4-9]")
+
+    def test_late_events_are_reported(self):
+        log = [
+            {"seq": 1, "kind": "punch_in", "at": "2026-10-10T09:00:00+08:00", "emitted_at": "2026-10-10T09:00:30+08:00"},
+            {"seq": 2, "kind": "open_bill", "at": "2026-10-10T09:10:00+08:00", "emitted_at": "2026-10-10T09:13:00+08:00"},
+        ]
+        late = rehearse.late_events(log, 1)
+        self.assertEqual(late, [{"seq": 2, "kind": "open_bill", "at": "2026-10-10T09:10:00+08:00", "lag_minutes": 3.0}])
+        self.assertIn("有 1 个事件比原时刻晚发", rehearse.late_notes(late)[0])
+        self.assertEqual(rehearse.late_notes([]), [])
+        result, _state, _real = self.rehearse()
+        self.assertEqual(result["late_events"], [])
+
+    def test_parse_clock_accepts_minutes_and_seconds(self):
+        self.assertEqual(rehearse.parse_clock("2026-10-10 10:30"), rehearse.parse_clock("2026-10-10 10:30:00"))
+        self.assertEqual(rehearse.parse_clock(" 2026-10-10 10:30:07 ").second, 7)
+        self.assertEqual(rehearse.parse_clock("2026-10-10 10:30").utcoffset(), timedelta(hours=8))
+        with self.assertRaises(ValueError):
+            rehearse.parse_clock("2026-10-10")
+
+    def test_minute_only_bills_are_emitted_at_the_right_time(self):
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        self.assertEqual(
+            [b["occurred_at"] for b in replay.load_month_bills(conn, "2026-10-10")],
+            ["2026-10-10 10:30", "2026-10-10 11:20", "2026-10-10 15:40:00"],
+        )
+        result, state, _real = self.rehearse()
+        checkouts = {e["ref"]: e["at"] for e in result["events"] if e["kind"] == "checkout"}
+        self.assertEqual(checkouts["R001"], "2026-10-10T10:30:00+08:00")
+        self.assertEqual(checkouts["R002"], "2026-10-10T11:20:00+08:00")
+        self.assertEqual(len([c for c in state.calls if c["op"] == "checkout_orders"]), 3)
+        self.assertEqual(result["unparsed_time"], [])
+
+    def test_unparsable_times_are_counted_and_too_many_fail(self):
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        bills = replay.load_month_bills(conn, "2026-10-10")
+        values = rehearse.load_value_events(conn, "2026-10-10")
+        many = [dict(bills[0], bill_no="B%02d" % i) for i in range(30)] + [dict(bills[0], bill_no="BAD", occurred_at="2026-10-10 坏")]
+        skipped = []
+        events = rehearse.build_events(many, values, skipped=skipped)
+        self.assertEqual(skipped, ["BAD"])
+        self.assertNotIn("BAD", [e["ref"] for e in events])
+        with self.assertRaisesRegex(RuntimeError, "读不出来"):
+            rehearse.build_events(bills[:2] + [dict(bills[0], bill_no="BAD", occurred_at="坏")], [])
+
+    def test_fetch_backend_clock_parses_go_output(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"now":"2026-10-10T08:45:00.123456789+08:00","speed":12}'
+
+        seen = []
+        now, speed = rehearse.fetch_backend_clock("http://x/", opener=lambda url, timeout: seen.append(url) or Response())
+        self.assertEqual(seen, ["http://x/dev/clock"])
+        self.assertEqual(speed, 12.0)
+        self.assertEqual(now.utcoffset(), timedelta(hours=8))
+        self.assertEqual((now.hour, now.minute, now.microsecond), (8, 45, 123456))
 
 
 if __name__ == "__main__":

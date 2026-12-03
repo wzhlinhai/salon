@@ -86,6 +86,56 @@ func (q *Queries) AIUsageByDay(ctx context.Context, arg AIUsageByDayParams) ([]A
 	return items, nil
 }
 
+const aIUsageByModelBetween = `-- name: AIUsageByModelBetween :many
+SELECT model,
+       COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+       COALESCE(sum(cached_input_tokens) FILTER (WHERE input_tokens IS NOT NULL), 0)::bigint AS cached_input_tokens,
+       COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
+FROM ai_model_calls
+WHERE store_id = $1 AND called_at >= $2 AND called_at < $3
+GROUP BY model
+`
+
+type AIUsageByModelBetweenParams struct {
+	StoreID uuid.UUID
+	Starts  pgtype.Timestamptz
+	Ends    pgtype.Timestamptz
+}
+
+type AIUsageByModelBetweenRow struct {
+	Model             string
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+}
+
+// 一个时间段内（左闭右开）本店按模型分组的 token 合计，给每日用量上限的缓存刷新用；口径同 AIUsageByDay：
+// 未知 token 的行不进合计，缓存命中只统计输入已知的行。走 (store_id, called_at) 索引。
+func (q *Queries) AIUsageByModelBetween(ctx context.Context, arg AIUsageByModelBetweenParams) ([]AIUsageByModelBetweenRow, error) {
+	rows, err := q.db.Query(ctx, aIUsageByModelBetween, arg.StoreID, arg.Starts, arg.Ends)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AIUsageByModelBetweenRow
+	for rows.Next() {
+		var i AIUsageByModelBetweenRow
+		if err := rows.Scan(
+			&i.Model,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAIModelCall = `-- name: InsertAIModelCall :exec
 INSERT INTO ai_model_calls (tenant_id, store_id, called_at, model, run_kind, inbox_id, session_id,
                             input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error, subrun_id)
