@@ -77,6 +77,8 @@ type RunResult struct {
 	WaitingFor *string
 	// Commit 在保存结果、完成事件的同一个事务里执行；员工对话用它把回答存进对话表。出错时整个保存回滚。
 	Commit func(ctx context.Context, q *dbgen.Queries) error
+	// DraftFeedback 是这次运行已经带进模型输入的草稿结果编号；保存结果时（含撞上限、消息照样存下的那条路径）在同一个事务里记为已带过，下次运行不再带。
+	DraftFeedback []uuid.UUID
 	// AfterSave 在结果保存成功之后、仍在这个收件箱的租约内同步执行；AI 记忆的自动提取用它。它自己吞掉失败，只记日志。
 	AfterSave func(ctx context.Context)
 }
@@ -619,6 +621,9 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 			}
 			sessionID = &session.ID
 		}
+		if err := markDraftFeedback(ctx, q, storeID, result, now); err != nil {
+			return err
+		}
 		if result.Commit != nil {
 			if err := result.Commit(ctx, q); err != nil {
 				return err
@@ -686,11 +691,21 @@ func saveLimitSession(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 	if session.ID == uuid.Nil || len(trimmed) == 0 || trimmed[0] != '[' || !json.Valid(trimmed) {
 		return nil
 	}
-	_, err := q.SaveSession(ctx, dbgen.SaveSessionParams{
+	if _, err := q.SaveSession(ctx, dbgen.SaveSessionParams{
 		Status: session.Status, WaitingFor: session.WaitingFor, Messages: trimmed, UpdatedAt: timestamp(now),
 		ID: session.ID, StoreID: storeID,
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	return markDraftFeedback(ctx, q, storeID, result, now)
+}
+
+// markDraftFeedback 把这次运行带进模型输入的草稿结果记为已带过；和会话消息在同一个事务里存，消息存下了它们就不再带。
+func markDraftFeedback(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, result RunResult, now time.Time) error {
+	if len(result.DraftFeedback) == 0 {
+		return nil
+	}
+	return q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: storeID, Ids: result.DraftFeedback, Now: timestamp(now)})
 }
 
 func eventIDs(events []dbgen.AiInboxEvent) []uuid.UUID {

@@ -557,7 +557,17 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 `internal/drafts` 保存草稿和只追加的事件。工具的可选 `summary`、`utterance` 为草稿元数据，从业务参数中分离后仍按原 schema 校验；也可用 `create_draft` 显式提供 operation、params、utterance、summary。原始参数不可改，修改记录保留前后参数。
 
-`list_drafts`、`get_draft` 仅返回本人发起或当前有目标操作权限的草稿；修改、拒绝采用相同范围。非发起人还要求目标操作的主权限、附加权限和 `DraftViewRequires` 里的权限（如新建预约的 `customer.view`）都不是「本人」范围。读路径是纯读：`pending` 且 `now >= expires_at` 的草稿在返回时计算为 `expired`（`decided_at` 仍为空），不写状态或事件；期限用 `settings.BusinessDayDeadline` 按创建营业日的结束设置计算。确认、修改、拒绝这张草稿时才持久化过期和 `expired` 事件并返回原来的“草稿已过期，请重新起草”；`create_draft` 也会批量过期本店到期的 pending 草稿。确认锁草稿后重读状态、检查期限、通过 ops 统一路径重新检查确认人的权限及参数，再以确认人身份执行原 Handle；成功后与状态、事件一并提交。业务失败保留 pending。确认和拒绝是幂等的（同一个回复重放安全，判定在锁内）：同一人用确认时看到的那一版再次确认已由他确认（`confirmed` / `confirmed_modified`）的草稿，或再次拒绝已由他拒绝的草稿，返回当前草稿、HTTP 200，不再执行、不写事件和审计、不再调用 `DraftResolved`；重复拒绝保留第一次的原因，草稿组同样。别人已确认或已拒绝返回「这张草稿已由某某确认/拒绝」（只带姓名，不带手机号），已过期返回同样的「草稿已过期，请重新起草」，同一人确认后再拒绝（或反过来）也按已确认/已拒绝报错，确认时版本对不上沿用「草稿已被修改，请重新查看后确认」。
+`list_drafts`、`get_draft` 仅返回本人发起或当前有目标操作权限的草稿；修改、拒绝采用相同范围。非发起人还要求目标操作的主权限、附加权限和 `DraftViewRequires` 里的权限（如新建预约的 `customer.view`）都不是「本人」范围。读路径是纯读：`pending` 且 `now >= expires_at` 的草稿在返回时计算为 `expired`（`decided_at` 仍为空），不写状态或事件；期限用 `settings.BusinessDayDeadline` 按创建营业日的结束设置计算。确认、修改、拒绝这张草稿时才持久化过期和 `expired` 事件并返回原来的“草稿已过期，请重新起草”；`create_draft` 也会过期本店到期的 pending 草稿（逐张走同一个通知）；另有每小时的后台扫描（见下）。确认锁草稿后重读状态、检查期限、通过 ops 统一路径重新检查确认人的权限及参数，再以确认人身份执行原 Handle；成功后与状态、事件一并提交。业务失败保留 pending。确认和拒绝是幂等的（同一个回复重放安全，判定在锁内）：同一人用确认时看到的那一版再次确认已由他确认（`confirmed` / `confirmed_modified`）的草稿，或再次拒绝已由他拒绝的草稿，返回当前草稿、HTTP 200，不再执行、不写事件和审计、不再调用 `DraftResolved`；重复拒绝保留第一次的原因，草稿组同样。别人已确认或已拒绝返回「这张草稿已由某某确认/拒绝」（只带姓名，不带手机号），已过期返回同样的「草稿已过期，请重新起草」，同一人确认后再拒绝（或反过来）也按已确认/已拒绝报错，确认时版本对不上沿用「草稿已被修改，请重新查看后确认」。
+
+过期有两条路径，共用同一个「标过期 + 写 `expired` 事件 + 通知」函数（`drafts.markExpired`），状态只变一次，所以通知只发一次：懒过期（确认、修改、拒绝、起草时碰到到期草稿）和后台扫描。后台扫描 `drafts.RunExpiry` 照 `payroll.RunAutoLock` 启动（`cmd/salon/main.go`）：启动时立即一轮，之后每小时一轮，逐店在独立事务里（`ops.Registry.RunCommitted`）找出到期仍待确认的草稿，逐张标过期；单店 5 分钟时限，出错或 panic 只记日志、不影响别的店，已处理的草稿不动，重复扫描不重复写。扫描没有登录人，`expired` 事件的操作人记草稿的发起人；结果出口只用 `TenantID`/`StoreID`/`Now`，不依赖登录人。
+
+结果送回起草的 AI：确认、拒绝、过期都经 `Registry.DraftResolved`（`outcome` 为 `confirmed`/`rejected`/`expired`）进 `storeai.DraftResolved`，按草稿的来源分三类，**都不为过期去调模型**：
+
+- 员工对话里起的草稿：确认、拒绝照上面 `draft_resolved` 事件（会触发一次对话运行）；过期不写收件箱事件、不调模型，直接往对话里写一条 `role=event` 的说明「草稿「摘要」已过期，没人处理」（归档的对话只记结果、不写），下次员工发话时模型历史里按「【草稿结果】」看到。过期不是拒绝，没有原因，文字里没有「拒绝」。
+- 员工收件箱运行起的草稿（有 `reminder_id`）：三种结果都不调模型。一是在提醒话题父条下写一条已发出的跟进（`InsertSentReply`，不新开表）：「草稿「摘要」已确认」/「…已拒绝：原因」/「…已过期，没人处理」，不写确认人（确认人不一定是店长），父条不是已发出就不写；二是在 `ai_draft_feedback`（迁移 00083）记一行，起草的员工 AI 下次在同一对象（同一收件箱、同一 Subject）上因真正的事件运行时，`prepareEvents` 把它做成 `draft_feedback` 合成事件放进模型输入（确认带执行结果）。这一行不是收件箱事件，所以写它不会让 worker 认领运行；标记已带在保存运行结果的事务里（`RunResult.DraftFeedback`，含触达上限那条保存路径），检查点恢复靠 `Session.RunEventIds`（合成事件用结果行编号）不重复带，`(draft_id, outcome)` 唯一保证每张草稿每种结果只记一次。员工运行重试耗尽置 `failed` 时不标已带，下次同一对象的运行可能再带一次，可以接受（模型只是多看到一句结果）。父条不是已发出状态（还排在汇总里没发的 queued，或已撤回）时只记这一行、不写给人看的跟进；写跟进前先对这个对象拿 `LockOutboxSubject` 再重读父条。
+- 既不是对话起的也没有 `reminder_id` 的草稿：什么都不送。
+
+门店 AI 没有起草工具，结果送回只涉及员工对话和员工收件箱运行。
 
 `draft_dual_confirm` 为 off/on，默认 off，可当天生效；on 时 adjust_card、void_order、refund_card、reprice_order_item 须另一人确认。`audit.Record` 自动把 `Env.DraftID` 写入 audit_log，日志输出 draft_id，get_draft 返回 audit_log_ids。
 
@@ -664,6 +674,8 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 写入规则：只有员工收件箱的运行会写。员工收件箱运行（非门店、非汇总）始终带本人有权限的起草工具（只创建草稿，须由人确认；系统提示让 AI 需要员工动手时顺带起草并在提醒里说一句），运行上下文记下本次创建的草稿 id（取自起草工具的返回，不按时间猜）；运行保存时在 `RunResult.Commit`（与续租、会话保存、事件完结同一事务）里持对象的 `LockOutboxSubject` 锁，找运行所属员工在这个对象上的话题父条（`recipient_id` = 本人、`subject` 相同、`parent_id IS NULL`、`digest_id IS NULL`、未撤回，取最新一条），把这些草稿补上 `reminder_id`。因此先起草后发提醒、先发提醒后起草效果相同；运行结束时没有话题父条就留空。门店收件箱运行、员工对话、手工起草、汇总运行都不写，且这些运行拿不到起草工具。
 
+结果送回（#487）：这些草稿被确认、拒绝或过期时，提醒话题下多一条跟进、起草的员工 AI 下次处理同一对象时在输入里看到结果，机制见「AI 草稿」一节。
+
 边界：运行失败（含触达上限）不走 Commit，这时已起的草稿不关联提醒，单独出现在待处理里；提醒后来被折进汇总（`digest_id` 非空）的草稿，其 `reminder_id` 指向的行不再作为顶层条目列出，前端当作独立草稿处理。
 
 每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。
@@ -725,6 +737,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 - `ai_sessions` 会话。按收件箱和对象接回未关闭的会话；没有对象的事件总是新开会话。`messages` 是 JSON 数组（`ai.Message`，里面可以有压缩记录，见「上下文压缩」），`status` 为 `active`/`waiting`/`closed`。
 - `ai_timers` 跟进和周期定时器。跟进到点置 `fired`；周期按 `settings.Location` 的本地时刻加天/周，错过几次只发一条。到点只写收件箱事件，从不直接启动运行。
 - `ai_memory_files` AI 记忆。门店一套、员工每人一套；路径只允许 `instructions.md`、`index.md`、`reported.md`、`notes/<名>.md`、`progress/<名>.md`，`<名>` 为 `^[a-z0-9][a-z0-9_-]{0,63}$`；每个文件不超过 16384 字节，每个收件箱最多 200 个。每次加载三个常驻文件，`notes/`、`progress/` 按需读。迁移 00079 加三列元数据：`kind`（`preference` 员工偏好、`correction` 员工纠正、`practice` 门店做法、`progress` 进行中的事；`instructions.md`、`index.md`、`reported.md` 为空）、`source`（`chat` 运行里模型写、`manual` 人在后台写、`auto` 自动提取或整理写）、`durable`（false 是临时记忆，整理时可以清掉），CHECK 约束取值：`notes/` 必须有 kind 且不是 `progress`，`progress/` 的 kind 必须是 `progress`；已有行按路径回填。`ai_model_calls.run_kind` 的 CHECK 加了 `memory`。
+- `ai_draft_feedback`（迁移 00083）员工收件箱运行起的草稿的结果记录：`(draft_id, outcome)` 唯一，`outcome` 为 confirmed/rejected/expired，`inbox_id` + `subject_kind`/`subject_id` 是起草它的员工收件箱和对象，`note` 是给模型的一句话（确认带执行结果），`delivered_at` 为空表示还没带进模型输入；员工对话的过期说明也记一行但直接标已带。行级安全照现有表，应用角色只有 SELECT、INSERT 和更新 `delivered_at`。
 - `ai_outbox` AI 提醒的外发表。`tier` 为 `now`/`daily`/`weekly`，`body` 1–200 字，`parent_id` 是话题父条；`digest_id` 指向带上的那条汇总，汇总行自己的 `subject_kind='digest'`、`digest_id` 必须为空。同一收件人同一对象：还没发就替换，已经发过就接在话题父条下面，撤回则整件事的各收件人行都置 `withdrawn`。
 - `ai_requests` 交办。只有编号和结构化字段（`kind`、`subject`、`options`、`due_at`），没有自由文字列；`attempt` 记录已经到点提醒过几次。员工只能选 `options` 里的短代码回答；处理时可留一句说明 `note`（迁移 00075，选填，去首尾空白后 1–200 字，空白当没写、存 NULL；`CHECK` 兜底），**只存在这张表里，绝不进 `request_answered`/`late_answer` 事件 payload**（收件箱之间不传自由文字，`TestAnswerMyRequestNoteNeverInEventPayload` 守着）；改交后原条置 `reassigned`，原来那位晚到的回答作为 `late_answer` 事件交门店核对。
 - `ai_classifier_checks` 分类器判断记录。每条有工具名、参数、`allow`/`block`、来源 `rule`/`model`、拦下原因和模型原始回答，单独事务提交；只给应用角色 SELECT、INSERT，没有读这张表的操作，先只作为评测数据落库。
@@ -849,7 +862,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 worker 按 subject 把同一会话的事件分成一组，一组一次运行，不建 `ai_sessions`：`Runner.runConversation` 用员工本人的权限（`auth.LoadCaller`，停用的员工不跑），历史从对话表读（`aiconversations.LoadHistory`：最新一条压缩记录的摘要加从它保留的第一条起的原文，没有压缩记录就是全部原文；按写入时刻排序；只排除序号晚于这批话里最大一条的 user 消息，它们有自己的事件、下一次运行回答，所以运行中追发的话不会让上一轮的回答丢出历史；失败说明不进历史），先做跨提问的压缩（`Runner.compactConversation`，见「上下文压缩」），再调同一个 `ai.Chat.Ask`（起草 5 张上限不变，`draft_id` 取这批里最后一个带的），回答由 `RunResult.Commit` 在保存结果、完成事件的同一个事务里存。存之前先锁会话行（和撤回互斥），这批话里有一条已被撤回或会话已删除就丢弃回答（同批的草稿结果说明照样先存），事件照样完成；会话已归档、已删除、这批话全被撤回时不调模型，事件直接完成。连发的几条合成一次运行、一条回答。
 
-`draft_resolved` 事件在草稿确认或拒绝的同一个事务里送出（`ops.Registry.SetDraftResolved` 钩子，drafts 包不依赖 storeai）：草稿的 id 在某个 assistant 消息的 `draft_ids` 里时，往会话主人的员工收件箱写事件，确认人是谁都一样，`source_key=draft:{草稿 id}:{confirmed|rejected}`（重放只有一条），payload 是草稿 id、结果和截到 100 字的拒绝原因；不是对话里起的草稿什么都不写。worker 以起草人本人权限运行：把「草稿「摘要」已确认」「…被拒绝，原因：…」存成对话里 `role=event` 的一条（前端 3b 显示成灰字），模型历史里它是以「【草稿结果】」开头的 user 消息（系统提示里有一句说明怎么处理），回答为空就只存这条说明；和 `chat_message` 同批到达时合成一次运行。
+`draft_resolved` 事件在草稿确认或拒绝的同一个事务里送出（过期不走它，见「AI 草稿」一节）（`ops.Registry.SetDraftResolved` 钩子，drafts 包不依赖 storeai）：草稿的 id 在某个 assistant 消息的 `draft_ids` 里时，往会话主人的员工收件箱写事件，确认人是谁都一样，`source_key=draft:{草稿 id}:{confirmed|rejected}`（重放只有一条），payload 是草稿 id、结果和截到 100 字的拒绝原因；不是对话里起的草稿什么都不写。worker 以起草人本人权限运行：把「草稿「摘要」已确认」「…被拒绝，原因：…」存成对话里 `role=event` 的一条（前端 3b 显示成灰字），模型历史里它是以「【草稿结果】」开头的 user 消息（系统提示里有一句说明怎么处理），回答为空就只存这条说明；和 `chat_message` 同批到达时合成一次运行。
 
 失败：员工对话事件（`chat_message`、`draft_resolved`）运行出错一律不重试，直接置 `failed`（超时、网络错误也是）：前几轮已提交的草稿不会回滚，重跑会重复起草，员工看得到失败说明，可以重发。门店和员工后台运行的重试口径不变（1、2 分钟退避，到 3 次置 `failed`；`ErrNotConfigured`、运行被中止和 4xx 规则错误也直接失败）。同批的 `draft_resolved` 说明在失败说明之前先存进对话（会话已归档或删除时都不存）。对话路径不限模型调用次数，只受 120 秒总期限约束。失败时在同一事务里往会话存一条 `role=assistant`、`failed=true` 的消息，说法和同步接口一致（「AI 未启用」「AI 对话超时，请稍后再试」，其余「AI 暂时不可用，请稍后再试」），每个会话一条。`chat_message` 和 `draft_resolved` 失败不发 405b 的老板失败通知（员工自己看得到），由 `recordFailures` 分流。`get_ai_conversation` 返回 `pending`：会话还有 `pending`/`running` 的这两种事件时为 `true`（等待重试的也算），消息带 `failed`，前端据此轮询、失败时停下。
 

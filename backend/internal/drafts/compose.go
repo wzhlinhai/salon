@@ -398,7 +398,7 @@ func (s service) confirmSteps(ctx context.Context, env ops.Env, d dbgen.AiDraft,
 
 // createRow 写草稿主行和「created」事件；单张和组合共用。
 func (s service) createRow(ctx context.Context, env ops.Env, operation string, params json.RawMessage, utterance, summary string) (dbgen.AiDraft, error) {
-	if err := env.Q.ExpireStoreDrafts(ctx, dbgen.ExpireStoreDraftsParams{StoreID: env.Caller.StoreID, Now: stamp(env.Now), ActorID: env.Caller.StaffID}); err != nil {
+	if err := s.expireDue(ctx, env); err != nil {
 		return dbgen.AiDraft{}, err
 	}
 	day, deadline, err := businessDay(ctx, env)

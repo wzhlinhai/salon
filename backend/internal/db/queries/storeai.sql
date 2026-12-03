@@ -601,3 +601,13 @@ SELECT EXISTS (
     WHERE cu.store_id = sqlc.arg(store_id) AND char_length(cu.name) >= 2
       AND EXISTS (SELECT 1 FROM unnest(sqlc.arg(texts)::text[]) AS t(text) WHERE strpos(t.text, cu.name) > 0)
 )::boolean AS found;
+
+-- name: GetOutboxByID :one
+SELECT * FROM ai_outbox WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
+
+-- name: InsertSentReply :one
+-- 直接以「已发出」写一条话题下的跟进（系统写的，不经派发和抄送）。
+INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, queued_at, sent_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(recipient_id), 'now', sqlc.arg(subject_kind), sqlc.arg(subject_id),
+        sqlc.arg(parent_id), sqlc.arg(body), 'sent', sqlc.arg(at), sqlc.arg(at))
+RETURNING *;

@@ -45,6 +45,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
+	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
@@ -182,6 +183,8 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 			}
 		}
 	}
+	// 草稿过期扫描和自动锁月同一个时钟；草稿的结果出口在 httpapi.New 里已接好。
+	go drafts.RunExpiry(ctx, pool, registry, now, slog.Default())
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
 		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },
 		func(now func() time.Time) {

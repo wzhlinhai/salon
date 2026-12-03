@@ -198,30 +198,6 @@ func (q *Queries) DraftEvents(ctx context.Context, arg DraftEventsParams) ([]AiD
 	return items, nil
 }
 
-const expireStoreDrafts = `-- name: ExpireStoreDrafts :exec
-WITH locked AS MATERIALIZED (
- SELECT x.id FROM ai_drafts x WHERE x.store_id= $3 AND x.status='pending' AND x.expires_at<= $2::timestamptz
- ORDER BY x.id FOR NO KEY UPDATE
-), expired AS (
- UPDATE ai_drafts d SET status='expired',decided_at= $2
- FROM locked l WHERE d.id=l.id
- RETURNING d.id, d.tenant_id, d.store_id, d.initiator, d.operation, d.utterance, d.params, d.original_params, d.summary, d.status, d.business_date, d.expires_at, d.created_at, d.decided_at, d.decided_by, d.reject_reason, d.version, d.reminder_id, d.result
-)
-INSERT INTO ai_draft_events (tenant_id,store_id,draft_id,kind,before_params,after_params,actor_id,at)
-SELECT tenant_id,store_id,id,'expired',params,params,$1,$2 FROM expired
-`
-
-type ExpireStoreDraftsParams struct {
-	ActorID uuid.UUID
-	Now     pgtype.Timestamptz
-	StoreID uuid.UUID
-}
-
-func (q *Queries) ExpireStoreDrafts(ctx context.Context, arg ExpireStoreDraftsParams) error {
-	_, err := q.db.Exec(ctx, expireStoreDrafts, arg.ActorID, arg.Now, arg.StoreID)
-	return err
-}
-
 const getDraft = `-- name: GetDraft :one
 SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id=$1 AND id=$2
 `
@@ -254,6 +230,58 @@ func (q *Queries) GetDraft(ctx context.Context, arg GetDraftParams) (AiDraft, er
 		&i.Version,
 		&i.ReminderID,
 		&i.Result,
+	)
+	return i, err
+}
+
+const insertDraftFeedback = `-- name: InsertDraftFeedback :one
+INSERT INTO ai_draft_feedback (tenant_id, store_id, draft_id, outcome, inbox_id, subject_kind, subject_id, note, created_at, delivered_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9, $10)
+ON CONFLICT (draft_id, outcome) DO NOTHING
+RETURNING tenant_id, store_id, id, draft_id, outcome, inbox_id, subject_kind, subject_id, note, created_at, delivered_at
+`
+
+type InsertDraftFeedbackParams struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	DraftID     uuid.UUID
+	Outcome     string
+	InboxID     uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+	Note        string
+	CreatedAt   pgtype.Timestamptz
+	DeliveredAt pgtype.Timestamptz
+}
+
+// 记一条草稿结果；同一草稿同一结果已有就不写（返回无行），重复通知靠它去重。
+func (q *Queries) InsertDraftFeedback(ctx context.Context, arg InsertDraftFeedbackParams) (AiDraftFeedback, error) {
+	row := q.db.QueryRow(ctx, insertDraftFeedback,
+		arg.TenantID,
+		arg.StoreID,
+		arg.DraftID,
+		arg.Outcome,
+		arg.InboxID,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Note,
+		arg.CreatedAt,
+		arg.DeliveredAt,
+	)
+	var i AiDraftFeedback
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.DraftID,
+		&i.Outcome,
+		&i.InboxID,
+		&i.SubjectKind,
+		&i.SubjectID,
+		&i.Note,
+		&i.CreatedAt,
+		&i.DeliveredAt,
 	)
 	return i, err
 }
@@ -393,6 +421,111 @@ func (q *Queries) ListDraftsByReminders(ctx context.Context, arg ListDraftsByRem
 	return items, nil
 }
 
+const listDueDrafts = `-- name: ListDueDrafts :many
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts
+WHERE store_id = $1 AND status = 'pending' AND expires_at <= $2::timestamptz
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type ListDueDraftsParams struct {
+	StoreID uuid.UUID
+	Now     pgtype.Timestamptz
+}
+
+// 到期仍待确认的草稿，加锁；后台扫描和起草时的批量过期共用，逐张标过期并通知。
+func (q *Queries) ListDueDrafts(ctx context.Context, arg ListDueDraftsParams) ([]AiDraft, error) {
+	rows, err := q.db.Query(ctx, listDueDrafts, arg.StoreID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiDraft
+	for rows.Next() {
+		var i AiDraft
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.StoreID,
+			&i.Initiator,
+			&i.Operation,
+			&i.Utterance,
+			&i.Params,
+			&i.OriginalParams,
+			&i.Summary,
+			&i.Status,
+			&i.BusinessDate,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.DecidedAt,
+			&i.DecidedBy,
+			&i.RejectReason,
+			&i.Version,
+			&i.ReminderID,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUndeliveredDraftFeedback = `-- name: ListUndeliveredDraftFeedback :many
+SELECT tenant_id, store_id, id, draft_id, outcome, inbox_id, subject_kind, subject_id, note, created_at, delivered_at FROM ai_draft_feedback
+WHERE store_id = $1 AND inbox_id = $2
+  AND subject_kind = $3 AND subject_id = $4 AND delivered_at IS NULL
+ORDER BY created_at, id
+`
+
+type ListUndeliveredDraftFeedbackParams struct {
+	StoreID     uuid.UUID
+	InboxID     uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// 这个收件箱在这个对象上还没带给模型的草稿结果，按时间顺序。
+func (q *Queries) ListUndeliveredDraftFeedback(ctx context.Context, arg ListUndeliveredDraftFeedbackParams) ([]AiDraftFeedback, error) {
+	rows, err := q.db.Query(ctx, listUndeliveredDraftFeedback,
+		arg.StoreID,
+		arg.InboxID,
+		arg.SubjectKind,
+		arg.SubjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiDraftFeedback
+	for rows.Next() {
+		var i AiDraftFeedback
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.DraftID,
+			&i.Outcome,
+			&i.InboxID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Note,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockDraft = `-- name: LockDraft :one
 SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE
 `
@@ -427,6 +560,22 @@ func (q *Queries) LockDraft(ctx context.Context, arg LockDraftParams) (AiDraft, 
 		&i.Result,
 	)
 	return i, err
+}
+
+const markDraftFeedbackDelivered = `-- name: MarkDraftFeedbackDelivered :exec
+UPDATE ai_draft_feedback SET delivered_at = $1
+WHERE store_id = $2 AND id = ANY($3::uuid[]) AND delivered_at IS NULL
+`
+
+type MarkDraftFeedbackDeliveredParams struct {
+	Now     pgtype.Timestamptz
+	StoreID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+func (q *Queries) MarkDraftFeedbackDelivered(ctx context.Context, arg MarkDraftFeedbackDeliveredParams) error {
+	_, err := q.db.Exec(ctx, markDraftFeedbackDelivered, arg.Now, arg.StoreID, arg.Ids)
+	return err
 }
 
 const saveDraft = `-- name: SaveDraft :one

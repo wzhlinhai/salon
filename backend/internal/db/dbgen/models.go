@@ -132,6 +132,20 @@ type AiDraftEvent struct {
 	BeforeSummary *string
 }
 
+type AiDraftFeedback struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	ID          uuid.UUID
+	DraftID     uuid.UUID
+	Outcome     string
+	InboxID     uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+	Note        string
+	CreatedAt   pgtype.Timestamptz
+	DeliveredAt pgtype.Timestamptz
+}
+
 type AiDraftStep struct {
 	TenantID  uuid.UUID
 	StoreID   uuid.UUID
