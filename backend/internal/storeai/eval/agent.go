@@ -107,6 +107,10 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		result.Error = err.Error()
 		return result
 	}
+	if err := applyAgentSetup(tb, f, testCase.Setup); err != nil {
+		result.Error = err.Error()
+		return result
+	}
 
 	sourceKeys := make([]string, 0, len(testCase.Events))
 	var firstSubject storeai.Subject
@@ -463,6 +467,19 @@ func (agentAllowClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.
 }
 
 func evalDiscardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// applyAgentSetup 在开跑前按用例的 setup 调整共用夹具。
+func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
+	for _, name := range setup {
+		switch name {
+		case storeai.SetupRejectFixtureAftersale:
+			f.Shop.Call(tb, f.Shop.Owner, "reject_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
+		default:
+			return fmt.Errorf("未知的 setup %q", name)
+		}
+	}
+	return nil
+}
 
 func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeai.AgentCase) error {
 	for i, reminder := range testCase.Reminders {

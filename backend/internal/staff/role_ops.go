@@ -294,7 +294,12 @@ func roleByID(ctx context.Context, env ops.Env, id uuid.UUID) (*Role, error) {
 
 func roleView(info *roleInfo) Role {
 	r := Role{ID: info.row.ID, Name: info.row.Name, IsOwner: info.row.IsOwner, Permissions: []GrantSpec{}}
-	for p, g := range info.grants {
+	grants := info.grants
+	if info.row.IsOwner {
+		// 老板角色没有权限行，权限是代码里的“全部”；列出来，调用方（含 AI）才看得出老板带哪些权限。
+		grants = perm.All()
+	}
+	for p, g := range grants {
 		r.Permissions = append(r.Permissions, specFromGrant(p, g))
 	}
 	order := map[string]int{}
