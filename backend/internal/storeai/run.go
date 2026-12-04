@@ -140,7 +140,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
-	model := r.gate(r.Model(), in)
+	model := r.deidentify(r.gate(r.Model(), in), in, nil)
 	if model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
@@ -156,10 +156,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 			return err
 		}
 		if rc.storeRun {
-			rc.caller = ops.Caller{
-				TenantID: in.TenantID, StoreID: in.StoreID, Owner: true,
-				Permissions: perm.All(), Channel: ops.ChannelAI, Name: "门店 AI", Roles: []string{perm.OwnerRoleName},
-			}
+			rc.caller = storeCaller(in.TenantID, in.StoreID)
 			rc.revisitIdle = onlyRevisitEvents(in.Events) && rules.AIRevisitPerStaff() == 0
 			return nil
 		}
@@ -347,6 +344,16 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		return result, limit
 	}
 	return result, nil
+}
+
+// storeCaller 是门店运行的调用者：老板角色的全部权限，但没有看完整手机号的权限（工单 #491，顾客手机号不发给外部模型）。
+func storeCaller(tenantID, storeID uuid.UUID) ops.Caller {
+	permissions := perm.All()
+	delete(permissions, perm.CustomerFullPhone)
+	return ops.Caller{
+		TenantID: tenantID, StoreID: storeID, Owner: true,
+		Permissions: permissions, Channel: ops.ChannelAI, Name: "门店 AI", Roles: []string{perm.OwnerRoleName},
+	}
 }
 
 // prepareEvents 把一批事件准备成可以交给模型的样子：员工运行先滤掉不是交给本人的交办事件并取结构化事实，

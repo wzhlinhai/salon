@@ -116,9 +116,17 @@ type Caller struct {
 	Channel     Channel
 }
 
-// Has 报告调用者是否有权限 p。
+// FullPhone 是看完整手机号的权限（perm.CustomerFullPhone 是它的别名）。放在这里是因为 Caller.Has 要对它做 AI 通道的特例。
+const FullPhone Permission = "customer.full_phone"
+
+// Has 报告调用者是否有权限 p。AI 通道（ChannelAI）上永远没有 FullPhone：发给外部模型的数据里手机号一律打码，
+// 不看调用者本人有没有这项权限（工单 #491）；所有按它决定要不要打码的视图因此都不会漏。
 func (c Caller) Has(p Permission) bool {
 	switch p {
+	case FullPhone:
+		if c.Channel == ChannelAI {
+			return false
+		}
 	case LoggedIn:
 		return c.StaffID != uuid.Nil
 	case CustomerSelf:

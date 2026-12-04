@@ -12,8 +12,23 @@ import (
 // 和 3-4-4 分隔写法。取舍：11 位、以 1[3-9] 开头的数字串一律当手机号，金额、单号、券码也可能被误认；宁可误杀。
 var MobilePhone = regexp.MustCompile(`(?:\+86|0086|86)?[ -]?(?:1[3-9][0-9][ -][0-9]{4}[ -][0-9]{4}|1[3-9][0-9]{9})`)
 
-// MaskPhonesInText 把自由文字里识别到的每个手机号按 MaskPhone 打码，其余文字原样保留。
+// uuidText 匹配标准 UUID 文本（8-4-4-4-12 十六进制，大小写都算）。编号末段 12 位可能含 11 位连续数字，不能当手机号打码。
+var uuidText = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// MaskPhonesInText 把自由文字里识别到的每个手机号按 MaskPhone 打码，其余文字原样保留；标准 UUID 文本整段跳过，编号不会被打坏。
 func MaskPhonesInText(text string) string {
+	var out strings.Builder
+	last := 0
+	for _, at := range uuidText.FindAllStringIndex(text, -1) {
+		out.WriteString(maskPhoneSegment(text[last:at[0]]))
+		out.WriteString(text[at[0]:at[1]])
+		last = at[1]
+	}
+	out.WriteString(maskPhoneSegment(text[last:]))
+	return out.String()
+}
+
+func maskPhoneSegment(text string) string {
 	return MobilePhone.ReplaceAllStringFunc(text, func(match string) string {
 		// 匹配可能把号码前面一个空格或横线也吃进来，它是文字里的分隔，原样留着。
 		if match[0] == ' ' || match[0] == '-' {

@@ -622,7 +622,12 @@ func TestCustomerOverview(t *testing.T) {
 		scopedOwner := owner
 		if scopedOwner.Has(perm.CustomerFullPhone) {
 			oneCustomer := one["customer"].(map[string]any)
-			if oneCustomer["phone"] != "13800000002" || oneCustomer["phone_masked"] != false {
+			if ch.Name == "ai" {
+				// 工单 #491：AI 通道上手机号一律打码，持有 customer.full_phone 的调用者也一样。
+				if oneCustomer["phone"] != "138****0002" || oneCustomer["phone_masked"] != true {
+					t.Fatalf("%s phone is not masked = %v", ch.Name, oneCustomer)
+				}
+			} else if oneCustomer["phone"] != "13800000002" || oneCustomer["phone_masked"] != false {
 				t.Fatalf("%s full phone = %v", ch.Name, oneCustomer)
 			}
 		}

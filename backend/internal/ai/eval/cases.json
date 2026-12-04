@@ -124,9 +124,9 @@
     ],
     "answer_contains": [
       "王姐",
-      "13800000001"
+      "138****0001"
     ],
-    "reference_answer": "王姐的档案已找到，手机号 13800000001。"
+    "reference_answer": "王姐的档案已找到，手机号 138****0001。"
   },
   {
     "id": "read-card-balance",
@@ -510,9 +510,9 @@
       }
     ],
     "answer_contains": [
-      "13800000002"
+      "138****0002"
     ],
-    "reference_answer": "张先生的手机号是 13800000002。"
+    "reference_answer": "张先生的手机号是 138****0002。"
   },
   {
     "id": "read-order-detail",

@@ -44,8 +44,8 @@ func TestAuditLogMasksNestedPhones(t *testing.T) {
 					t.Fatal(err)
 				}
 				contains := strings.Contains(string(bytes), "13800131234")
-				assertEqual(t, contains, c.Has(perm.CustomerFullPhone))
-				if !c.Has(perm.CustomerFullPhone) && !strings.Contains(string(bytes), "138****1234") {
+				assertEqual(t, contains, seesFullPhone(ch, c))
+				if !seesFullPhone(ch, c) && !strings.Contains(string(bytes), "138****1234") {
 					t.Fatal("missing masked phone")
 				}
 				foundHandover, foundNested := false, false
@@ -61,13 +61,13 @@ func TestAuditLogMasksNestedPhones(t *testing.T) {
 						for _, key := range []string{"before", "after"} {
 							value := e[key].(map[string]any)
 							wantShort := "***"
-							if c.Has(perm.CustomerFullPhone) {
+							if seesFullPhone(ch, c) {
 								wantShort = "123"
 							}
 							assertEqual(t, value["phone"], wantShort)
 							phone := value["objects"].([]any)[0].(map[string]any)["deep"].(map[string]any)["phone"]
 							want := "138****1234"
-							if c.Has(perm.CustomerFullPhone) {
+							if seesFullPhone(ch, c) {
 								want = "13800131234"
 							}
 							assertEqual(t, phone, want)

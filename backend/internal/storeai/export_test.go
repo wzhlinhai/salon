@@ -10,6 +10,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
 // LoadSessionToolResultForTest 按后台会话的归属读一条存档的工具结果，让外部测试包断言归属条件。
@@ -64,3 +65,13 @@ func NotifyQuotaForTest(ctx context.Context, q *dbgen.Queries, now time.Time, te
 
 // QuotaSubjectForTest 返回某门店某营业日额度提醒的对象。
 func QuotaSubjectForTest(storeID uuid.UUID, day time.Time) Subject { return quotaSubject(storeID, day) }
+
+// StoreCallerForTest 暴露门店 AI 的调用者，测试用来确认它没有 customer.full_phone。
+func StoreCallerForTest(tenantID, storeID uuid.UUID) ops.Caller {
+	return storeCaller(tenantID, storeID)
+}
+
+// NoOwnerModelForTest 取没有去标识归属时包出来的模型，测试用来确认它不发请求。
+func NoOwnerModelForTest(r *Runner, model ai.Model) ai.Model {
+	return r.deidentify(model, RunInput{}, nil)
+}

@@ -53,7 +53,8 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 		want  string
 	}{
 		{"masked", stylistToken, "138****1234"},
-		{"full", s.Owner, "13800001234"},
+		// 草稿卡只给人看，按人的通道算：持有 customer.full_phone 的老板看到完整手机号。
+		{"owner-full", s.Owner, "13800001234"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
@@ -74,6 +75,14 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 			preview, ok := drafts[0].(map[string]any)["preview"].(map[string]any)
 			if !ok || preview["phone"] != tt.want {
 				t.Fatal(drafts[0])
+			}
+			// 发给模型的请求里手机号一律打码，老板也一样。
+			for _, req := range fake.requests() {
+				for _, m := range req.Messages {
+					if strings.Contains(m.Content, "13800001234") {
+						t.Fatalf("model request carries the full phone: %q", m.Content)
+					}
+				}
 			}
 		})
 	}
