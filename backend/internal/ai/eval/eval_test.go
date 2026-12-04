@@ -3,17 +3,20 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math/big"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -110,22 +113,75 @@ func (m *toolResultModel) Chat(ctx context.Context, messages []ai.Message, tools
 }
 
 func TestEvalReplayMatchesOracle(t *testing.T) {
-	suite := mustSuite(t)
 	cassette, err := LoadCassette(baselinePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replay := NewReplay(cassette)
-	factory := func(c Case, f *Fixture) ai.Model { return replay.Model(c, f) }
-	report, err := Run(context.Background(), t, suite, RunConfig{ModelName: "replay", BaseURLHost: "offline"}, factory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertPerfect(t, report, len(suite.Cases))
+	report := fullBaselineReplay(t)
+	assertPerfect(t, report, len(mustSuite(t).Cases))
 	if report.Run.CaseFileHash != cassette.CaseFileHash {
 		t.Fatalf("case hash = %s, cassette = %s", report.Run.CaseFileHash, cassette.CaseFileHash)
 	}
 }
+
+// 整套回放要给每条用例各建一份测试数据，一遍就要几分钟，所以基线录像的整套回放在包内只做一次，
+// 要整套结果的测试共用它。报告只读：测试不得改它的字段和切片。
+var (
+	baselineReplayOnce   sync.Once
+	baselineReplayReport Report
+	baselineReplayErr    error
+)
+
+// baselineReplayPrices 配一个单价，用来证明旧录像（没有用量）配了单价也不会算出花费。
+var baselineReplayPrices = aiusage.Prices{"any": {Input: 10000, CachedInput: 200, Output: 20000}}
+
+func fullBaselineReplay(t *testing.T) Report {
+	t.Helper()
+	baselineReplayOnce.Do(func() {
+		// 夹具里的 t.Fatal 会让这个函数中途退出（Goexit），Do 仍算做完；先放哨兵，整套跑完才换成真实结果。
+		baselineReplayErr = errors.New("基线整套回放没有跑完，看首个用它的测试的失败")
+		cassette, err := LoadCassette(baselinePath)
+		if err != nil {
+			baselineReplayErr = err
+			return
+		}
+		baselineReplayReport, baselineReplayErr = replayRun(t, mustSuite(t), cassette, RunConfig{Prices: baselineReplayPrices, PriceModel: "any"})
+	})
+	if baselineReplayErr != nil {
+		t.Fatal(baselineReplayErr)
+	}
+	return baselineReplayReport
+}
+
+func replayRun(t testing.TB, suite *Suite, cassette *Cassette, cfg RunConfig) (Report, error) {
+	replay := NewReplay(cassette)
+	factory := func(c Case, f *Fixture) ai.Model { return replay.Model(c, f) }
+	cfg.ModelName, cfg.BaseURLHost = "replay", "offline"
+	return Run(context.Background(), t, suite, cfg, factory)
+}
+
+// sampleSuite 只取挑出的几条用例，回放验证逐条性质时用，不必跑整套。
+func sampleSuite(t *testing.T, ids ...string) *Suite {
+	t.Helper()
+	suite := mustSuite(t)
+	var picked []Case
+	for _, id := range ids {
+		found := false
+		for _, c := range suite.Cases {
+			if c.ID == id {
+				picked, found = append(picked, c), true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("sample case %s is not in the suite", id)
+		}
+	}
+	return &Suite{Cases: picked, Hash: suite.Hash, Raw: suite.Raw}
+}
+
+// sampleIDs 覆盖：多次调用的普通回复、技能多轮调用、拒绝（单次调用）和已知缺口用例。
+var sampleIDs = []string{"read-revenue-today", "draft-checkout", "skill-checkout-cash", "refuse-stylist-void", "read-order-detail"}
 
 func assertPerfect(t *testing.T, report Report, cases int) {
 	t.Helper()
