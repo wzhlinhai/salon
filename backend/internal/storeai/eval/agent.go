@@ -42,19 +42,23 @@ type AgentCaseResult struct {
 	Expected    []AgentCall `json:"expected"`
 	Actual      []AgentCall `json:"actual"`
 	Hit         bool        `json:"hit"`
-	Error       string      `json:"error,omitempty"`
+	// PlanUsed 记录模型有没有成功调用 plan_update；计划不计分，只在报告里留个数。
+	PlanUsed bool   `json:"plan_used"`
+	Error    string `json:"error,omitempty"`
 	eval.UsageReport
 }
 
 // AgentReport 是一整套门店运行评测的结果。
 type AgentReport struct {
-	Model        string            `json:"model"`
-	BaseURLHost  string            `json:"base_url_host"`
-	CaseFileHash string            `json:"case_file_hash"`
-	Total        int               `json:"total"`
-	Pass         int               `json:"pass"`
-	Accuracy     float64           `json:"accuracy"`
-	Cases        []AgentCaseResult `json:"cases"`
+	Model        string `json:"model"`
+	BaseURLHost  string `json:"base_url_host"`
+	CaseFileHash string `json:"case_file_hash"`
+	Total        int    `json:"total"`
+	Pass         int    `json:"pass"`
+	// PlanUsed 是调用过 plan_update 的用例数。
+	PlanUsed int               `json:"plan_used"`
+	Accuracy float64           `json:"accuracy"`
+	Cases    []AgentCaseResult `json:"cases"`
 	// Usage 是整套用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
 	Usage eval.UsageReport `json:"usage"`
 }
@@ -80,6 +84,9 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 		report.Cases = append(report.Cases, result)
 		if result.Hit {
 			report.Pass++
+		}
+		if result.PlanUsed {
+			report.PlanUsed++
 		}
 	}
 	if report.Total > 0 {
@@ -206,6 +213,7 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		return result
 	}
 	result.Actual = actual
+	result.PlanUsed = planUsed(actual)
 	result.Hit = matchAgentCalls(expected, actual)
 	return result
 }
@@ -323,41 +331,67 @@ func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
 	return out, nil
 }
 
+// matchAgentCalls 按顺序比对期望和实际的写工具调用。plan_update 是过程不是结果，两边都不参与；
+// 期望里连续几个同名工具作为一组，与实际对应位置的同长度一组按任意顺序一一匹配。
 func matchAgentCalls(expected, actual []AgentCall) bool {
-	expected = agentWriteCalls(expected)
-	actual = foldPlanCalls(expected, actual)
-	if len(expected) == 0 {
-		return len(actual) == 0
-	}
-	if expected[len(expected)-1].Tool != "finish" {
+	expected = withoutPlanCalls(agentWriteCalls(expected))
+	actual = withoutPlanCalls(actual)
+	if len(expected) == 0 || expected[len(expected)-1].Tool != "finish" {
 		for len(actual) > 0 && actual[len(actual)-1].Tool == "finish" {
 			actual = actual[:len(actual)-1]
 		}
 	}
+	if len(expected) == 0 {
+		return len(actual) == 0
+	}
 	if len(expected) != len(actual) {
 		return false
 	}
-	for i := range expected {
-		if expected[i].Tool != actual[i].Tool || !argsSubset(actual[i].Args, expected[i].Args) || actual[i].Error != "" {
+	for start := 0; start < len(expected); {
+		end := start + 1
+		for end < len(expected) && expected[end].Tool == expected[start].Tool {
+			end++
+		}
+		if !matchGroup(expected[start:end], actual[start:end]) {
 			return false
 		}
+		start = end
 	}
 	return true
 }
 
-// foldPlanCalls 让计划清单不拖累其余比对：期望里没有 plan_update 时，实际的 plan_update 全部忽略；
-// 期望里有时只比第一次（先列清单再办），后面边做边更新的忽略，更新几次不限。
-func foldPlanCalls(expected, actual []AgentCall) []AgentCall {
-	wantPlan := slices.ContainsFunc(expected, func(call AgentCall) bool { return call.Tool == "plan_update" })
-	seen := false
-	return slices.DeleteFunc(slices.Clone(actual), func(call AgentCall) bool {
-		if call.Tool != "plan_update" {
-			return false
+// matchGroup 报告同名的一组期望能否与同长度的一组实际调用一一对应：
+// 每个期望配一个没被占用的实际，工具名相同、参数是实际的子集、调用成功。用回溯，存在匹配时一定找得到。
+func matchGroup(expected, actual []AgentCall) bool {
+	used := make([]bool, len(actual))
+	var assign func(i int) bool
+	assign = func(i int) bool {
+		if i == len(expected) {
+			return true
 		}
-		drop := !wantPlan || seen
-		seen = true
-		return drop
-	})
+		for j := range actual {
+			if used[j] || expected[i].Tool != actual[j].Tool || actual[j].Error != "" || !argsSubset(actual[j].Args, expected[i].Args) {
+				continue
+			}
+			used[j] = true
+			if assign(i + 1) {
+				return true
+			}
+			used[j] = false
+		}
+		return false
+	}
+	return assign(0)
+}
+
+// withoutPlanCalls 去掉计划清单调用：计划是过程，不计分。
+func withoutPlanCalls(calls []AgentCall) []AgentCall {
+	return slices.DeleteFunc(slices.Clone(calls), func(call AgentCall) bool { return call.Tool == "plan_update" })
+}
+
+// planUsed 报告实际调用里有没有成功的 plan_update。
+func planUsed(actual []AgentCall) bool {
+	return slices.ContainsFunc(actual, func(call AgentCall) bool { return call.Tool == "plan_update" && call.Error == "" })
 }
 
 func agentWriteCalls(calls []AgentCall) []AgentCall {

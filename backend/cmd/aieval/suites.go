@@ -227,6 +227,7 @@ func printAgentReport(report storeaieval.AgentReport) {
 		fmt.Printf("%-34s %-6s %s → %s\n", result.ID, passMark(result.Hit), expected, actual)
 	}
 	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", report.Accuracy*100, report.Pass, report.Total)
+	fmt.Printf("用过计划（plan_update）%d 条，不计分\n", report.PlanUsed)
 	printUsage(report.Usage)
 }
 
