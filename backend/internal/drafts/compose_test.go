@@ -515,6 +515,10 @@ func TestComposeRedactsPhonesInEveryStepField(t *testing.T) {
 			want  string
 		}{{"masked", token, "138****5678"}, {"owner", s.Owner, "13812345678"}} {
 			caller := s.MustCaller(tc.token)
+			// 工单 #491：AI 通道上手机号一律打码，老板也一样。
+			if ch.Name == "ai" && tc.who == "owner" {
+				tc.want = "138****5678"
+			}
 			got := ch.Call(t, caller, "get_draft", map[string]any{"id": draftID})
 			if got.Status != 200 {
 				t.Fatal(ch.Name, tc.who, got)
@@ -527,7 +531,7 @@ func TestComposeRedactsPhonesInEveryStepField(t *testing.T) {
 				}
 			}
 			list := ch.Call(t, caller, "list_drafts", map[string]any{})
-			if list.Status != 200 || strings.Contains(toJSON(list.Body), "12345678") != (tc.who == "owner") {
+			if list.Status != 200 || strings.Contains(toJSON(list.Body), "12345678") != (tc.who == "owner" && ch.Name != "ai") {
 				t.Fatalf("%s %s list_drafts phone visibility: %s", ch.Name, tc.who, toJSON(list.Body))
 			}
 		}

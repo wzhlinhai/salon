@@ -689,7 +689,8 @@ func TestDraftResolvedRunStoresNoteAndAnswer(t *testing.T) {
 		t.Fatalf("conversation = %v", conversation)
 	}
 	last := asked[len(asked)-1]
-	if last.Role != ai.RoleUser || !strings.HasPrefix(last.Content, aiconversations.EventPrefix+"草稿「新建顾客王姐」已确认。执行结果：create_customer 结果编号 ") {
+	// 模型看到的是代号：新建出来的顾客在这次请求里有编号，姓名换成「顾客A」（工单 #491）；会话里存的和人看到的仍是真名。
+	if last.Role != ai.RoleUser || !strings.HasPrefix(last.Content, aiconversations.EventPrefix+"草稿「新建顾客顾客A」已确认。执行结果：create_customer 结果编号 ") {
 		t.Fatalf("last history message = %+v", last)
 	}
 	if !strings.Contains(asked[0].Content, aiconversations.EventPrefix) {
@@ -762,7 +763,7 @@ func TestSingleDraftResolvedNoteCarriesResultID(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbtest.Rollback(t, tx)
-	want := aiconversations.EventPrefix + "草稿「新建顾客王姐」已确认。执行结果：create_customer 结果编号 " + customerID
+	want := aiconversations.EventPrefix + "草稿「新建顾客顾客A」已确认。执行结果：create_customer 结果编号 " + customerID
 	if got := asked[len(asked)-1].Content; got != want {
 		t.Fatalf("note for %s = %q, want %q", draftID, got, want)
 	}
@@ -901,7 +902,7 @@ func TestDraftOnlyRunLeavesLaterMessagesToTheirOwnRun(t *testing.T) {
 	mustSend(t, shop, drafterToken, "后来的话", map[string]any{"conversation_id": conversationID.String()})
 	runner := newRunner(shop, model)
 	runOnce(t, shop, now, runner.Run)
-	want := []string{"user:建个顾客", "assistant:已起草，请确认", "user:" + aiconversations.EventPrefix + "草稿「新建顾客王姐」已确认"}
+	want := []string{"user:建个顾客", "assistant:已起草，请确认", "user:" + aiconversations.EventPrefix + "草稿「新建顾客顾客A」已确认"}
 	if !sameStrings(withoutResults(asked), want) {
 		t.Fatalf("history of the draft-only run = %v", asked)
 	}

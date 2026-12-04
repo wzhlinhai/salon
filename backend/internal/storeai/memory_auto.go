@@ -85,12 +85,12 @@ func (r *Runner) memoryRunFor(in RunInput) (memoryRun, bool) {
 
 func (r *Runner) classifierModel(in RunInput) ai.Model {
 	if r.Classifier != nil {
-		return r.gate(r.Classifier(), in)
+		return r.deidentify(r.gate(r.Classifier(), in), in, nil)
 	}
 	if r.Model == nil {
 		return nil
 	}
-	return r.gate(r.Model(), in)
+	return r.deidentify(r.gate(r.Model(), in), in, nil)
 }
 
 // ask 调一次记忆模型（run_kind memory，记用量）。

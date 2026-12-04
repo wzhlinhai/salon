@@ -396,6 +396,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
+	// 员工自己的话原样发，其余（历史里的回答、草稿结果说明、工具结果、摘要）去标识后才发给外部模型。
+	model = r.deidentify(model, in, employeeWords(history.Messages))
 	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())
 	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
 	asked, err := r.compactConversation(ctx, in, conversationID, caller, model, record, history)

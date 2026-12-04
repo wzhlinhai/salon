@@ -106,6 +106,11 @@ func TestGetCustomersMasksPhone(t *testing.T) {
 		r := ch.Call(t, owner, "get_customers", map[string]any{"ids": []any{a["id"]}})
 		assertEqual(t, r.Status, 200)
 		c := r.Body["items"].([]any)[0].(map[string]any)
+		if ch.Name == "ai" {
+			assertEqual(t, c["phone"], "138****1234")
+			assertEqual(t, c["phone_masked"], true)
+			continue
+		}
 		assertEqual(t, c["phone"], "13800131234")
 		assertEqual(t, c["phone_masked"], false)
 	}

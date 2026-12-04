@@ -113,6 +113,7 @@ func TestMaskPhonesInText(t *testing.T) {
 		{"country prefix hides every digit", "+8613812345678", "+*************"},
 		{"inside JSON text", `{"phone":"13812345678","n":2}`, `{"phone":"138****5678","n":2}`},
 		{"no phone", "单号 12345，金额 99.5", "单号 12345，金额 99.5"},
+		{"uuid tail of eleven digits is left alone", "顾客 019a0000-0000-7000-8000-113800000000 电话 13812345678", "顾客 019a0000-0000-7000-8000-113800000000 电话 138****5678"},
 		{"empty", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

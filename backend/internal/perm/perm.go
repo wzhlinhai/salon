@@ -26,7 +26,7 @@ const (
 	CustomerMerge       ops.Permission = "customer.merge"
 	CustomerAssign      ops.Permission = "customer.assign"
 	CustomerView        ops.Permission = "customer.view"
-	CustomerFullPhone   ops.Permission = "customer.full_phone"
+	CustomerFullPhone   ops.Permission = ops.FullPhone
 	PerformanceView     ops.Permission = "performance.view"
 	ReportView          ops.Permission = "report.view"
 	ClosingDaily        ops.Permission = "closing.daily"

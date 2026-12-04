@@ -96,6 +96,16 @@ type AiConversationMessage struct {
 	FirstKeptOrdinal *int64
 }
 
+type AiCustomerCode struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	SessionID      *uuid.UUID
+	ConversationID *uuid.UUID
+	CustomerID     uuid.UUID
+	Code           string
+}
+
 type AiDraft struct {
 	ID             uuid.UUID
 	TenantID       uuid.UUID

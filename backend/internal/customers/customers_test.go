@@ -118,16 +118,16 @@ func TestReadCustomers(t *testing.T) {
 				r := ch.Call(t, c, "get_customer", map[string]any{"id": a["id"]})
 				assertEqual(t, r.Status, 200)
 				wantPhone := "138****1234"
-				if c.Has(perm.CustomerFullPhone) {
+				if seesFullPhone(ch, c) {
 					wantPhone = "13800131234"
 				}
 				assertEqual(t, r.Body["phone"], wantPhone)
-				assertEqual(t, r.Body["phone_masked"], !c.Has(perm.CustomerFullPhone))
+				assertEqual(t, r.Body["phone_masked"], !seesFullPhone(ch, c))
 				r = ch.Call(t, c, "search_customers", map[string]any{"query": "13800131234"})
 				assertEqual(t, r.Status, 200)
 				item := r.Body["items"].([]any)[0].(map[string]any)
 				assertEqual(t, item["phone"], wantPhone)
-				assertEqual(t, item["phone_masked"], !c.Has(perm.CustomerFullPhone))
+				assertEqual(t, item["phone_masked"], !seesFullPhone(ch, c))
 			}
 			for _, id := range []any{b["id"], u["id"]} {
 				r := ch.Call(t, self, "get_customer", map[string]any{"id": id})
@@ -311,7 +311,12 @@ func TestCustomerHandover(t *testing.T) {
 			after := latest["after"].(map[string]any)
 			assertEqual(t, before["id"], id)
 			assertEqual(t, before["responsible"].(map[string]any)["id"], from.String())
-			assertEqual(t, after, s.get(id))
+			wantAfter := s.get(id)
+			if ch.Name == "ai" && wantAfter["phone"] != nil {
+				// 工单 #491：AI 通道的审计视图里手机号一律打码。
+				wantAfter["phone"] = "138****1234"
+			}
+			assertEqual(t, after, wantAfter)
 			assertEqual(t, after["responsible"].(map[string]any)["id"], to.String())
 		}
 	}
@@ -575,4 +580,9 @@ func TestResponsibleMustBeFromThisStore(t *testing.T) {
 			t.Fatal("refused cross-store assignment changed data", tc.op)
 		}
 	}
+}
+
+// seesFullPhone 报告这个调用者在这条通道上能不能看到完整手机号：AI 通道上一律看不到（工单 #491）。
+func seesFullPhone(ch optest.Channel, c ops.Caller) bool {
+	return ch.Name != "ai" && c.Has(perm.CustomerFullPhone)
 }

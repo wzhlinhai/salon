@@ -57,6 +57,18 @@ func (r *Registry) CheckDraftEdit(ctx context.Context, caller Caller, now time.T
 	return committed
 }
 
+// CheckPreviewPermission 查调用者现在还有没有预览这个操作的权限；没有就返回预览用的权限提示。
+func (r *Registry) CheckPreviewPermission(caller Caller, operation string) error {
+	e, ok := r.ops[operation]
+	if !ok {
+		return ErrUnknownOperation
+	}
+	if err := checkOperationPermission(caller, e); err != nil {
+		return Rule("已无该操作权限，无法预览")
+	}
+	return nil
+}
+
 // PreviewDraft 在现有只读事务或新的只读事务中生成草稿预览；没有预览时返回 nil。
 func (r *Registry) PreviewDraft(ctx context.Context, env Env, operation string, params json.RawMessage) (json.RawMessage, error) {
 	e, ok := r.ops[operation]
@@ -66,8 +78,8 @@ func (r *Registry) PreviewDraft(ctx context.Context, env Env, operation string, 
 	if e.preview == nil {
 		return nil, nil
 	}
-	if err := checkOperationPermission(env.Caller, e); err != nil {
-		return nil, Rule("已无该操作权限，无法预览")
+	if err := r.CheckPreviewPermission(env.Caller, operation); err != nil {
+		return nil, err
 	}
 	run := func(env Env) (json.RawMessage, error) {
 		env.Grant = env.Caller.Grant(e.permission)

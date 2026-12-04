@@ -453,13 +453,39 @@ func draftIDFromArguments(raw string) (uuid.UUID, bool) {
 	return in.ID, true
 }
 
+// draftView 算对话里给人看的草稿卡。卡片只给人看、不发给模型，所以按人的通道算：
+// result.Raw 是 AI 通道执行的结果，里面的手机号已经打码，只用它认出是哪张草稿，参数和预览都重读、重算。
 func (c *Chat) draftView(ctx context.Context, caller ops.Caller, now time.Time, raw json.RawMessage) (DraftView, bool) {
 	var d drafts.Draft
 	if json.Unmarshal(raw, &d) != nil {
 		return DraftView{}, false
 	}
+	human := caller
+	human.Channel = ops.ChannelHTTP
 	view := DraftView{Draft: d}
-	preview, err := drafts.PreviewDraft(ctx, c.registry, ops.Env{Now: now, Caller: caller}, d.Operation, d.Params)
+	// 没有预览权限就不用读草稿了。
+	if err := c.registry.CheckPreviewPermission(human, d.Operation); err != nil {
+		view.PreviewError = err.Error()
+		return view, true
+	}
+	found := false
+	err := c.registry.RunCommitted(ctx, human, now, func(ctx context.Context, env ops.Env) error {
+		views, err := drafts.ViewsByIDs(ctx, c.registry, env, []uuid.UUID{d.ID})
+		if err != nil {
+			return err
+		}
+		view, found = views[d.ID]
+		return nil
+	})
+	if err == nil && found {
+		return view, true
+	}
+	if err != nil {
+		slog.Error("draft view re-read failed", "err", err, "draft_id", d.ID)
+	}
+	// 读不到（不该发生）就用这次运行的结果现算预览。
+	view = DraftView{Draft: d}
+	preview, err := drafts.PreviewDraft(ctx, c.registry, ops.Env{Now: now, Caller: human}, d.Operation, d.Params)
 	if err != nil {
 		if ops.StatusOf(err) >= 500 {
 			slog.Error("draft preview failed", "err", err, "draft_id", d.ID, "operation", d.Operation)
