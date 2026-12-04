@@ -331,7 +331,7 @@ test('修改新建顾客草稿：直接弹表单改，卡片标题跟着改，�
   await card(page, draft.id).getByTestId('draft-confirm').click()
   // 待确认页默认只列未处理的，确认后卡片离开列表；状态用接口核对。
   await expect(card(page, draft.id)).toHaveCount(0)
-  const { drafts } = await api<{ drafts: (Draft & { params: { name: string, phone: string, gender: string } })[] }>(token, 'list_drafts', {})
+  const { drafts } = await api<{ drafts: (Draft & { params: { name: string, phone: string, gender: string } })[] }>(token, 'list_drafts', { status: 'decided' })
   const done = drafts.find(d => d.id === draft.id)!
   expect(done.status).toBe('confirmed_modified')
   expect(done.params).toMatchObject({ name: after, phone, gender: 'male' })

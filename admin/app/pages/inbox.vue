@@ -21,9 +21,11 @@ const doneOpen = ref(false)
 watch(doneOpen, (open) => {
   if (open) void done.reload()
 })
-// 展开着的时候有草稿刚被处理掉，重取第一页，它就出现在最上面。
-watch(() => pending.value.map(draft => draft.id).join(), () => {
-  if (doneOpen.value) void done.reload()
+// 展开着的时候有草稿刚离开待确认，重取第一页，它就出现在最上面；只是新起草的不重取，免得丢掉已翻过的页。
+watch(() => pending.value.map(draft => draft.id), (now, before) => {
+  if (!doneOpen.value) return
+  const current = new Set(now)
+  if (before.some(id => !current.has(id))) void done.reload()
 })
 
 const empty = computed(() => {

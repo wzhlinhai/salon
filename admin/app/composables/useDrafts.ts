@@ -15,6 +15,8 @@ interface DraftState {
   staffId: string
   pending: Draft[]
   settled: Draft[]
+  // 已离开待确认、但还没补到最新状态的草稿；补取失败时留到下次刷新。
+  unresolved: string[]
 }
 
 export function useDrafts() {
@@ -53,18 +55,27 @@ export function useDrafts() {
     }
     const before = state.value?.staffId === staffId ? state.value : null
     const now = new Set(list.data.drafts.map(draft => draft.id))
-    const gone = new Set((before?.pending ?? []).filter(draft => !now.has(draft.id)).map(draft => draft.id))
+    const gone = new Set([
+      ...(before?.unresolved ?? []),
+      ...(before?.pending ?? []).map(draft => draft.id)
+    ].filter(id => !now.has(id)))
     let settled = (before?.settled ?? []).filter(draft => !now.has(draft.id))
+    let unresolved: string[] = []
     if (gone.size) {
-      // 刚处理掉的一定在最新一页里；取不到就先留着旧的，下次刷新再补。
+      // 刚处理掉的草稿在已处理的第一页里；第一页里找不到的更早，不再追。
+      // 请求失败时记下这些 ID，下次刷新再补，卡片先停在旧状态。
       const decided = await api.POST('/api/ops/list_drafts', { body: { status: 'decided' } })
       if (current !== generation.value || me.value?.staff.id !== staffId) return
-      const fresh = (decided.data?.drafts ?? []).filter(draft => gone.has(draft.id))
-      const freshIds = new Set(fresh.map(draft => draft.id))
-      settled = [...fresh, ...settled.filter(draft => !freshIds.has(draft.id))].slice(0, SETTLED_KEPT)
+      if (decided.data) {
+        const fresh = decided.data.drafts.filter(draft => gone.has(draft.id))
+        const freshIds = new Set(fresh.map(draft => draft.id))
+        settled = [...fresh, ...settled.filter(draft => !freshIds.has(draft.id))].slice(0, SETTLED_KEPT)
+      } else {
+        unresolved = [...gone]
+      }
     }
     loadError.value = ''
-    state.value = { staffId, pending: list.data.drafts, settled }
+    state.value = { staffId, pending: list.data.drafts, settled, unresolved }
   }
 
   // 换人登录时丢掉上一个人的列表和进行中的请求。
