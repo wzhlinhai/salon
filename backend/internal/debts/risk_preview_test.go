@@ -4,8 +4,7 @@ import "testing"
 
 func (s *fixture) preview(op string, params any) (map[string]any, any) {
 	s.t.Helper()
-	d := s.call("create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""}, 200)
-	got := s.call("get_draft", map[string]any{"id": d["id"]}, 200)
+	got := s.InsertDraft(s.t, s.Owner, op, params)
 	p, _ := got["preview"].(map[string]any)
 	return p, got["preview_error"]
 }

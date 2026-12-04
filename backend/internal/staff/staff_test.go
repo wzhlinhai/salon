@@ -469,6 +469,9 @@ func TestRoleListsRequirePermission(t *testing.T) {
 func TestAICannotExecuteStaffAndRoleWrites(t *testing.T) {
 	s := open(t)
 	id, _ := s.Hire("小李", "002", "xiaoli")
+	// 起草会试跑：在职员工起草不出「恢复在职」，所以备一位已离职的。
+	left, _ := s.Hire("小王", "003", "xiaowang")
+	s.call(s.Owner, "deactivate_staff", map[string]any{"staff_id": left}, http.StatusOK)
 	cases := []struct {
 		op   string
 		args map[string]any
@@ -477,7 +480,7 @@ func TestAICannotExecuteStaffAndRoleWrites(t *testing.T) {
 		{"create_staff", map[string]any{"name": "AI", "number": "099", "role_ids": []any{}}, http.StatusConflict},
 		{"update_staff", map[string]any{"staff_id": id, "name": "AI 改名", "number": "002"}, http.StatusConflict},
 		{"deactivate_staff", map[string]any{"staff_id": id}, http.StatusConflict},
-		{"reactivate_staff", map[string]any{"staff_id": id}, http.StatusConflict},
+		{"reactivate_staff", map[string]any{"staff_id": left}, http.StatusConflict},
 		{"set_staff_roles", map[string]any{"staff_id": id, "role_ids": []any{s.Role("店长")}}, http.StatusConflict},
 		{"create_level", map[string]any{"name": "AI 级别"}, http.StatusConflict},
 		{"set_staff_login", map[string]any{"staff_id": id, "login_account": "ai-account", "password": "ai-password"}, http.StatusNotFound},
@@ -507,6 +510,15 @@ func TestAICannotExecuteStaffAndRoleWrites(t *testing.T) {
 		t.Fatalf("AI calls changed data")
 	}
 	s.MustLogin("boss", optest.OwnerPassword)
+}
+
+// TestAIDraftsGrantingFullPhoneRole 证明 AI 起草「给员工分配店长」（店长含 customer.full_phone）能起草成功：
+// 单张草稿的试跑按人工通道跑，不会因为 AI 通道没有完整手机号权限就拒掉人工确认能通过的操作。
+func TestAIDraftsGrantingFullPhoneRole(t *testing.T) {
+	s := open(t)
+	id, _ := s.Hire("小李", "002", "xiaoli")
+	r := s.ai(s.Owner, "set_staff_roles", map[string]any{"staff_id": id, "role_ids": []any{s.Role("店长")}})
+	optest.RequireDraftCreated(t, r, true)
 }
 
 func TestStaffOptionsAvailableWithoutStaffManagement(t *testing.T) {

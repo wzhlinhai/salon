@@ -54,7 +54,7 @@ func TestPositionShares(t *testing.T) {
 		}
 	}
 	for _, op := range []string{"create_item", "update_item"} {
-		args := in
+		args := renamed(in, "岗位比例草稿")
 		if op == "update_item" {
 			args = update(in, item["id"])
 		}

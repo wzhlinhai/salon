@@ -364,6 +364,7 @@ func TestCustomerWritePermissionsAndAI(t *testing.T) {
 	labeled := s.call("add_safety_label", map[string]any{"customer_id": a["id"], "kind": "allergy", "source": "customer_said", "observed_on": "2020-01-01"}, 200)
 	label := labeled["active_safety_labels"].([]any)[0].(map[string]any)["id"]
 	owner := s.MustCaller(s.Owner)
+	from, _ := s.Hire("交接员工", "002", "perm-from")
 	for _, tc := range []struct {
 		op   string
 		p    ops.Permission
@@ -377,7 +378,7 @@ func TestCustomerWritePermissionsAndAI(t *testing.T) {
 		{"add_safety_label", perm.CustomerSafetyLabel, map[string]any{"customer_id": a["id"], "kind": "allergy", "source": "customer_said", "observed_on": "2020-01-01"}},
 		{"revoke_safety_label", perm.CustomerSafetyLabel, map[string]any{"customer_id": a["id"], "id": label}},
 		{"assign_customer_responsible", perm.CustomerAssign, map[string]any{"customer_ids": []any{a["id"]}, "staff_id": s.Res.OwnerID}},
-		{"hand_over_customers", perm.CustomerAssign, map[string]any{"from_staff_id": uuid.New(), "to_staff_id": s.Res.OwnerID}},
+		{"hand_over_customers", perm.CustomerAssign, map[string]any{"from_staff_id": from, "to_staff_id": s.Res.OwnerID}},
 		{"create_customer_source", perm.SettingsManage, map[string]any{"name": "拒绝新建"}},
 		{"update_customer_source", perm.SettingsManage, map[string]any{"id": source["id"], "name": "拒绝修改", "active": false}},
 	} {

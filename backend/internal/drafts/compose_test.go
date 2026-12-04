@@ -309,7 +309,7 @@ func TestComposeBusyPoolFailsFastInsteadOfHanging(t *testing.T) {
 	r := s.attempt(t, s.Owner, customerStep("甲"), customerStep("乙"))
 	elapsed := time.Since(started)
 	release()
-	rejected(t, r, 409, "现在系统忙，草稿组没起成，请稍后再试")
+	rejected(t, r, 409, "现在系统忙，草稿没起成，请稍后再试")
 	if elapsed > 15*time.Second {
 		t.Fatalf("compose hung for %s", elapsed)
 	}

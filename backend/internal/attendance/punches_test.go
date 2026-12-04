@@ -236,9 +236,19 @@ func TestPunchPermissionsAI(t *testing.T) {
 	for _, op := range []string{"clock_in", "list_my_attendance"} {
 		reject(t, s.HTTP(t, &denied, op, inputs[op]), 403, "permission denied")
 	}
+	// 起草会试跑：作废要有真的打卡，核准要有异常的一天，撤销要有真的核准。
+	punch := manual(t, s, s.Res.OwnerID, time.Date(2026, 6, 11, 10, 0, 0, 0, settings.Location))
+	manual(t, s, s.Res.OwnerID, time.Date(2026, 6, 10, 10, 0, 0, 0, settings.Location))
+	approval := s.Call(t, s.Owner, "approve_attendance", map[string]any{"staff_id": s.Res.OwnerID, "business_date": "2026-06-11", "reason": "外出"}, 200).Body
+	drafts := map[string]any{
+		"add_punch":                  inputs["add_punch"],
+		"void_punch":                 map[string]any{"id": punch["id"], "reason": "错"},
+		"approve_attendance":         map[string]any{"staff_id": s.Res.OwnerID, "business_date": "2026-06-10", "reason": "外出"},
+		"revoke_attendance_approval": map[string]any{"id": approval["id"]},
+	}
 	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "punches", "attendance_approvals", "audit_log")
 	for _, op := range []string{"add_punch", "void_punch", "approve_attendance", "revoke_attendance_approval"} {
-		r := s.AI(t, s.MustCaller(s.Owner), op, inputs[op])
+		r := s.AI(t, s.MustCaller(s.Owner), op, drafts[op])
 		optest.RequireDraftCreated(t, r, dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "punches", "attendance_approvals", "audit_log") == before)
 	}
 	if after := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "punches", "attendance_approvals", "audit_log"); before != after {

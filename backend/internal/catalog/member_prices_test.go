@@ -255,7 +255,11 @@ func TestMemberPriceWritePermissionsAndAI(t *testing.T) {
 		if r := s.HTTPWithToken(t, token, tc.op, tc.args); r.Status != 403 || r.Detail() != "permission denied" {
 			t.Fatal(r)
 		}
-		optest.RequireDraftCreated(t, s.AI(t, s.MustCaller(s.Owner), tc.op, tc.args), reflect.DeepEqual(before, s.call("list_items", map[string]any{}, 200)))
+		draft := tc.args
+		if tc.op == "create_item" {
+			draft = renamed(tc.args, "会员价格草稿")
+		}
+		optest.RequireDraftCreated(t, s.AI(t, s.MustCaller(s.Owner), tc.op, draft), reflect.DeepEqual(before, s.call("list_items", map[string]any{}, 200)))
 	}
 }
 

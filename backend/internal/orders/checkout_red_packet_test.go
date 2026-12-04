@@ -2,6 +2,8 @@ package orders_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,8 +126,14 @@ func TestCheckoutRedPacketRules(t *testing.T) {
 	}
 	dbtest.Commit(t, tx)
 	s.packetRefused(c, checkoutInput(checkoutOrder(b, packetPayment(map[string]any{"id": packetID.String()}, "100"))), 404, "")
+	// AI 路径只起草、不执行：起草会试跑，所以用一个没用过的红包（用过的红包建不出草稿）。
+	fresh := s.redPacket(s.customer, "100")
 	before := s.packetSnapshot()
-	r := s.AI(t, c, "checkout_orders", checkoutInput(checkoutOrder(b, packetPayment(used, "100"))))
+	// 原来的场景：用过的红包，AI 起草时试跑就被拒，不建草稿、不动数据。
+	if r := s.AI(t, c, "checkout_orders", checkoutInput(checkoutOrder(b, packetPayment(used, "100")))); r.Status == 200 || !strings.Contains(fmt.Sprint(r.Err), "试跑没通过：") || s.packetSnapshot() != before {
+		t.Fatal("used red packet must be refused at drafting", r)
+	}
+	r := s.AI(t, c, "checkout_orders", checkoutInput(checkoutOrder(b, packetPayment(fresh, "100"))))
 	optest.RequireDraftCreated(t, r, s.packetSnapshot() == before)
 }
 func TestCheckoutRedPacketBusinessDate(t *testing.T) {

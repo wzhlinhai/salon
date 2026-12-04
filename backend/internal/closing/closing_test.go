@@ -415,11 +415,16 @@ func TestClosingAIDrafts(t *testing.T) {
 	}{
 		{"close_day", map[string]any{"date": "2026-10-01", "cash_counted": "0", "unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0"}},
 		{"seal_day", map[string]any{"date": "2026-10-01"}},
-		{"unseal_day", map[string]any{"reason": "AI 草稿"}},
 	} {
 		r := f.AI(t, caller, tc.op, tc.args)
 		optest.RequireDraftCreated(t, r, dbtest.Snapshot(t, f.Pool, f.Res.TenantID, "day_closes", "closing_events", "store_sealings") == before)
 	}
+	// 撤销封账的草稿要有封账可撤：起草时会试跑，没有封账就起草不出来。
+	f.Call(t, f.Owner, "close_day", map[string]any{"date": "2026-10-01", "cash_counted": "0", "unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0"}, 200)
+	seal(t, f, "2026-10-01")
+	before = dbtest.Snapshot(t, f.Pool, f.Res.TenantID, "day_closes", "closing_events", "store_sealings")
+	r := f.AI(t, caller, "unseal_day", map[string]any{"reason": "AI 草稿"})
+	optest.RequireDraftCreated(t, r, dbtest.Snapshot(t, f.Pool, f.Res.TenantID, "day_closes", "closing_events", "store_sealings") == before)
 }
 
 func TestPreviewNonSiteLinesAndVoid(t *testing.T) {

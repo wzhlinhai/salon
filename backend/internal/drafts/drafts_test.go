@@ -51,6 +51,12 @@ func count(t *testing.T, s *optest.Shop, table string) int {
 	return n
 }
 
+// insertDraft 直接放一张待确认草稿，不经起草的试跑，见 optest.Shop.InsertDraft。
+func insertDraft(t *testing.T, s *optest.Shop, token, operation string, params map[string]any) map[string]any {
+	t.Helper()
+	return s.InsertDraft(t, token, operation, params)
+}
+
 func TestDraftLifecycle(t *testing.T) {
 	s := optest.OpenShop(t)
 	c := s.MustCaller(s.Owner)
@@ -285,7 +291,7 @@ func TestDraftDualConfirm(t *testing.T) {
 	s.SetNow(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
 	// 逐个起草金额类操作；虚构业务目标使检查通过后在原 Handle 返回不存在。
 	for i, name := range []string{"adjust_card", "void_order", "refund_card", "reprice_order_item"} {
-		d := call(t, s, s.Owner, "create_draft", map[string]any{"operation": name, "params": monetaryParams(name), "summary": "金额", "utterance": "金额调整"}).Body
+		d := insertDraft(t, s, s.Owner, name, monetaryParams(name))
 		if name == "adjust_card" {
 			rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 404, "not found")
 		}
@@ -353,7 +359,7 @@ func TestDraftLocksAndAtomicity(t *testing.T) {
 	if count(t, s, "customers") != 1 {
 		t.Fatal("重放执行了目标")
 	}
-	bad := call(t, s, s.Owner, "create_draft", map[string]any{"operation": "create_customer", "params": map[string]any{"phone": "bad"}, "summary": "错误手机号", "utterance": ""}).Body
+	bad := insertDraft(t, s, s.Owner, "create_customer", map[string]any{"phone": "bad"})
 	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(bad)), 409, "手机号")
 	got := call(t, s, s.Owner, "get_draft", id(bad)).Body
 	if got["status"] != "pending" || len(got["events"].([]any)) != 1 || len(got["audit_log_ids"].([]any)) != 0 {
@@ -367,13 +373,21 @@ func TestDraftSchema(t *testing.T) {
 		c := s.MustCaller(s.Owner)
 		r := ch.Call(t, c, "create_draft", map[string]any{"operation": "create_customer", "params": map[string]any{"gender": "invalid"}, "summary": "", "utterance": ""})
 		rejected(t, r, 422, "gender")
+		// 参数格式不对由起草前的检查拦下，不能靠试跑兜底：试跑的拒绝带「试跑没通过：」，这里不该有。
+		if strings.Contains(r.Detail(), "试跑没通过") {
+			t.Fatal("schema failure must be refused before the trial run", r.Detail())
+		}
 		rejected(t, ch.Call(t, c, "create_draft", map[string]any{"operation": "confirm_draft", "params": map[string]any{}, "summary": "", "utterance": ""}), 404, "unknown operation")
 	}
 	if count(t, s, "ai_drafts") != 0 {
 		t.Fatal("invalid draft stored")
 	}
 	d := create(t, s, s.Owner)
-	rejected(t, s.HTTPWithToken(t, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"gender": "invalid"}, "summary": "改成无效性别"}), 422, "gender")
+	r := s.HTTPWithToken(t, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"gender": "invalid"}, "summary": "改成无效性别"})
+	rejected(t, r, 422, "gender")
+	if strings.Contains(r.Detail(), "试跑没通过") {
+		t.Fatal("schema failure must be refused before the trial run", r.Detail())
+	}
 	raw, _ := json.Marshal(map[string]any{"summary": 1})
 	_, err := s.Registry.CallTool(context.Background(), s.MustCaller(s.Owner), "create_customer", raw)
 	if ops.StatusOf(err) != 422 || !strings.Contains(err.Error(), "summary must be a string") {
@@ -553,6 +567,8 @@ func TestDraftUpdateRestoresMaskedPhone(t *testing.T) {
 
 func TestDraftCreateAppointmentPhoneMask(t *testing.T) {
 	s := optest.OpenShop(t)
+	// 起草会试跑，预约日期不能早于今天。
+	s.SetNow(time.Date(2026, 11, 19, 12, 0, 0, 0, time.FixedZone("CST", 8*3600)))
 	staff, token := s.Hire("发型师", "002", "stylist", s.Role("发型师"))
 	params := func(phone string) map[string]any {
 		return map[string]any{
@@ -735,7 +751,10 @@ func TestDraftConfirmationGrant(t *testing.T) {
 	second := call(t, s, s.Owner, "open_order", map[string]any{"customer_id": first["customer_id"], "gender": "male", "designated": false, "items": []any{}}).Body
 	role := call(t, s, s.Owner, "create_role", map[string]any{"name": "本人改单", "permissions": []any{map[string]any{"permission": "order.edit", "scope": "self"}}}).Body["id"].(string)
 	_, token := s.Hire("员工", "002", "selfedit", uuid.MustParse(role))
-	d := call(t, s, token, "create_draft", map[string]any{"operation": "merge_orders", "params": map[string]any{"order_id": first["id"], "merged_order_ids": []any{second["id"]}}, "summary": "合并单", "utterance": "合并"}).Body
+	params := map[string]any{"order_id": first["id"], "merged_order_ids": []any{second["id"]}}
+	// 起草的试跑也按本人范围执行，会直接拒绝（不是本人的单）：这里直接放一张草稿，只测确认时的范围检查。
+	rejected(t, s.HTTPWithToken(t, token, "create_draft", map[string]any{"operation": "merge_orders", "params": params, "summary": "合并单", "utterance": "合并"}), 403, trialPrefix+"permission denied")
+	d := insertDraft(t, s, token, "merge_orders", params)
 	rejected(t, s.HTTPWithToken(t, token, "confirm_draft", confirmArgs(d)), 403, "permission denied")
 	if call(t, s, s.Owner, "get_draft", id(d)).Body["status"] != "pending" {
 		t.Fatal(d)
@@ -811,9 +830,10 @@ func TestDraftBatchLock(t *testing.T) {
 func TestDraftScopeVisibility(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 19, 12, 0, 0, 0, time.FixedZone("CST", 8*3600)))
-	customer := call(t, s, s.Owner, "create_customer", map[string]any{"name": "顾客", "phone": "13800000001"}).Body["customer"].(map[string]any)["id"]
 	first, firstToken := s.Hire("发型师甲", "002", "scope-a", s.Role("发型师"))
 	secondStaff, secondToken := s.Hire("发型师乙", "003", "scope-b", s.Role("发型师"))
+	// 起草的试跑按甲的查看范围执行，所以顾客要是甲自己建的（负责人是甲）。
+	customer := call(t, s, firstToken, "create_customer", map[string]any{"name": "顾客", "phone": "13800000001"}).Body["customer"].(map[string]any)["id"]
 	params := map[string]any{"customer_id": customer, "staff_id": first.String(), "starts_at": "2026-11-20T15:00:00+08:00"}
 	draft := func() map[string]any {
 		return call(t, s, firstToken, "create_draft", map[string]any{"operation": "create_appointment", "params": params, "summary": "预约", "utterance": "预约"}).Body
@@ -852,7 +872,8 @@ func TestDraftScopeVisibility(t *testing.T) {
 	if confirmed.Body["status"] != "confirmed" {
 		t.Fatal(confirmed)
 	}
-	selfScoped := call(t, s, firstToken, "create_draft", map[string]any{"operation": "create_appointment", "params": map[string]any{"customer_id": customer, "staff_id": secondStaff.String(), "starts_at": "2026-11-20T16:00:00+08:00"}, "summary": "预约", "utterance": "预约"}).Body
+	// 甲给乙约预约，起草的试跑会按甲的本人范围拒绝：直接放一张草稿。
+	selfScoped := insertDraft(t, s, firstToken, "create_appointment", map[string]any{"customer_id": customer, "staff_id": secondStaff.String(), "starts_at": "2026-11-20T16:00:00+08:00"})
 	rejected(t, s.HTTPWithToken(t, secondToken, "confirm_draft", confirmArgs(selfScoped)), 404, "not found")
 }
 
@@ -1070,16 +1091,25 @@ func TestDraftVersionBoundConfirm(t *testing.T) {
 		t.Fatal(done)
 	}
 
-	call(t, s, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": "2026-11-04"})
-	amountDraft := call(t, s, s.Owner, "create_draft", map[string]any{"operation": "adjust_card", "params": monetaryParams("adjust_card"), "summary": "金额", "utterance": "金额调整"}).Body
-	_, approver := s.Hire("审批人", "003", "version-approver", s.Role("老板"))
-	before = count(t, s, "customers")
-	amountUpdated := call(t, s, s.Owner, "update_draft_params", map[string]any{"id": amountDraft["id"], "params": monetaryParams("adjust_card"), "summary": "金额草稿修改"})
-	rejected(t, s.HTTPWithToken(t, approver, "confirm_draft", confirmArgs(amountDraft)), 409, "草稿已被修改，请重新查看后确认")
-	if got := call(t, s, s.Owner, "get_draft", id(amountDraft)).Body; got["status"] != "pending" || count(t, s, "customers") != before {
+	// 金额类草稿：用真实的卡起草，修改走 update_draft_params（试跑要过），版本照样加一。
+	cs := newComposeShop(t)
+	cs.SetNow(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
+	call(t, cs.Shop, cs.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": "2026-11-04"})
+	amountParams := map[string]any{"card_id": cs.card, "principal": "400.00", "bonus": "0.00", "reason": "修正"}
+	amountDraft := call(t, cs.Shop, cs.Owner, "create_draft", map[string]any{"operation": "adjust_card", "params": amountParams, "summary": "金额", "utterance": "金额调整"}).Body
+	_, approver := cs.Hire("审批人", "003", "version-approver", cs.Role("老板"))
+	before = count(t, cs.Shop, "customers")
+	amountUpdated := call(t, cs.Shop, cs.Owner, "update_draft_params", map[string]any{"id": amountDraft["id"], "params": amountParams, "summary": "金额草稿修改"})
+	if amountUpdated.Body["version"] != float64(2) {
+		t.Fatal(amountUpdated)
+	}
+	rejected(t, cs.HTTPWithToken(t, approver, "confirm_draft", confirmArgs(amountDraft)), 409, "草稿已被修改，请重新查看后确认")
+	if got := call(t, cs.Shop, cs.Owner, "get_draft", id(amountDraft)).Body; got["status"] != "pending" || count(t, cs.Shop, "customers") != before {
 		t.Fatal(got)
 	}
-	rejected(t, s.HTTPWithToken(t, approver, "confirm_draft", confirmArgs(amountUpdated.Body)), 404, "not found")
+	if done := call(t, cs.Shop, approver, "confirm_draft", confirmArgs(amountUpdated.Body)); done.Body["status"] != "confirmed_modified" {
+		t.Fatal(done)
+	}
 }
 
 // can_confirm 只在待确认、未过期、且调用者按确认时的同一套检查有权限时为真。

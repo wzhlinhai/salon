@@ -24,8 +24,9 @@ func TestSetBaseSalaryPreview(t *testing.T) {
 	if perr != nil || optest.PreviewRow(p, "底薪") != "固定底薪 ¥3000.00 → 保底 ¥4500.50" {
 		t.Fatal(p, perr)
 	}
-	if p, perr = s.DraftPreview(t, s.Owner, "set_base_salary", salaryArgs(uuid.New(), m, "base", "1")); p != nil || perr == nil {
-		t.Fatal(p, perr)
+	// 员工不存在：起草时的试跑就拒绝，建不出草稿。
+	if r := s.HTTPWithToken(t, s.Owner, "create_draft", map[string]any{"operation": "set_base_salary", "params": salaryArgs(uuid.New(), m, "base", "1"), "summary": "", "utterance": ""}); r.Status != 404 || !strings.Contains(r.Detail(), "试跑没通过：") {
+		t.Fatal(r)
 	}
 }
 
@@ -77,8 +78,9 @@ func TestDeletePayrollAdjustmentPreview(t *testing.T) {
 		t.Fatal(p, perr)
 	}
 	s.Call(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": gone["id"]}, 200)
-	if p, perr = s.DraftPreview(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": gone["id"]}); p != nil || perr == nil {
-		t.Fatal(p, perr)
+	// 加减项已删掉：起草时的试跑就拒绝，建不出草稿。
+	if r := s.HTTPWithToken(t, s.Owner, "create_draft", map[string]any{"operation": "delete_payroll_adjustment", "params": map[string]any{"id": gone["id"]}, "summary": "", "utterance": ""}); r.Status != 404 || !strings.Contains(r.Detail(), "试跑没通过：") {
+		t.Fatal(r)
 	}
 }
 
