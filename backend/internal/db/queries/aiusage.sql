@@ -32,3 +32,9 @@ SELECT model,
 FROM ai_model_calls
 WHERE store_id = sqlc.arg(store_id) AND called_at >= sqlc.arg(starts) AND called_at < sqlc.arg(ends)
 GROUP BY model;
+
+-- name: InsertAIChatTurn :exec
+-- 员工对话一次运行的延迟（工单 #246）；只存标识、时间和数字。
+INSERT INTO ai_chat_turns (tenant_id, store_id, conversation_id, started_at, first_reply_ms, total_ms, model_calls, ok)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(conversation_id), sqlc.arg(started_at),
+        sqlc.narg(first_reply_ms), sqlc.arg(total_ms), sqlc.arg(model_calls), sqlc.arg(ok));

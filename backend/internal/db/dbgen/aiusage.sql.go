@@ -136,6 +136,38 @@ func (q *Queries) AIUsageByModelBetween(ctx context.Context, arg AIUsageByModelB
 	return items, nil
 }
 
+const insertAIChatTurn = `-- name: InsertAIChatTurn :exec
+INSERT INTO ai_chat_turns (tenant_id, store_id, conversation_id, started_at, first_reply_ms, total_ms, model_calls, ok)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8)
+`
+
+type InsertAIChatTurnParams struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	StartedAt      pgtype.Timestamptz
+	FirstReplyMs   *int32
+	TotalMs        int32
+	ModelCalls     int32
+	Ok             bool
+}
+
+// 员工对话一次运行的延迟（工单 #246）；只存标识、时间和数字。
+func (q *Queries) InsertAIChatTurn(ctx context.Context, arg InsertAIChatTurnParams) error {
+	_, err := q.db.Exec(ctx, insertAIChatTurn,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ConversationID,
+		arg.StartedAt,
+		arg.FirstReplyMs,
+		arg.TotalMs,
+		arg.ModelCalls,
+		arg.Ok,
+	)
+	return err
+}
+
 const insertAIModelCall = `-- name: InsertAIModelCall :exec
 INSERT INTO ai_model_calls (tenant_id, store_id, called_at, model, run_kind, inbox_id, session_id,
                             input_tokens, cached_input_tokens, output_tokens, latency_ms, ok, error, subrun_id)

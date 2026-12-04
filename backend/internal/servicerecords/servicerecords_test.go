@@ -561,7 +561,7 @@ func (s *shop) otherStorePaidOrder(template map[string]any) {
 		s.t.Fatal(err)
 	}
 	checkout, err := q.CreateCheckout(context.Background(), dbgen.CreateCheckoutParams{
-		TenantID: s.Res.TenantID, StoreID: store.ID, BusinessDate: mustDate(s.t, template["business_date"].(string)), CheckedOutBy: s.Res.OwnerID,
+		TenantID: s.Res.TenantID, StoreID: store.ID, BusinessDate: mustDate(s.t, template["business_date"].(string)), CheckedOutBy: s.Res.OwnerID, At: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
 		s.t.Fatal(err)

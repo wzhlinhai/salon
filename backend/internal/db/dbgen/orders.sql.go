@@ -97,8 +97,8 @@ func (q *Queries) CountOrdersByDate(ctx context.Context, arg CountOrdersByDatePa
 }
 
 const createCheckout = `-- name: CreateCheckout :one
-INSERT INTO checkouts (tenant_id,store_id,business_date,checked_out_by)
-VALUES ($1,$2,$3,$4) RETURNING tenant_id, store_id, id, business_date, checked_out_by, at
+INSERT INTO checkouts (tenant_id,store_id,business_date,checked_out_by,at)
+VALUES ($1,$2,$3,$4,$5) RETURNING tenant_id, store_id, id, business_date, checked_out_by, at
 `
 
 type CreateCheckoutParams struct {
@@ -106,6 +106,7 @@ type CreateCheckoutParams struct {
 	StoreID      uuid.UUID
 	BusinessDate pgtype.Date
 	CheckedOutBy uuid.UUID
+	At           pgtype.Timestamptz
 }
 
 func (q *Queries) CreateCheckout(ctx context.Context, arg CreateCheckoutParams) (Checkout, error) {
@@ -114,6 +115,7 @@ func (q *Queries) CreateCheckout(ctx context.Context, arg CreateCheckoutParams) 
 		arg.StoreID,
 		arg.BusinessDate,
 		arg.CheckedOutBy,
+		arg.At,
 	)
 	var i Checkout
 	err := row.Scan(

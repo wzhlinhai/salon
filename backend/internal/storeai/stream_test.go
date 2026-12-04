@@ -39,6 +39,8 @@ type streamScript struct {
 type streamStep struct {
 	deltas []string
 	reply  ai.Message
+	// pause 是交出文字之后、返回回复之前停的时间，用来拉开首个回复和整次运行的间隔。
+	pause time.Duration
 }
 
 func (m *streamScript) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
@@ -59,6 +61,7 @@ func (m *streamScript) Chat(ctx context.Context, messages []ai.Message, tools []
 			onDelta(text)
 		}
 	}
+	time.Sleep(step.pause)
 	return step.reply, nil
 }
 
