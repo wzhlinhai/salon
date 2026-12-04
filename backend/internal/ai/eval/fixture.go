@@ -87,6 +87,14 @@ func Seed(t testing.TB) *Fixture {
 	s.SetNow(fixtureNow.AddDate(0, 0, -1))
 	historyCare := openOrder(t, s, wang, "female", false, care, []any{map[string]any{"slot": 1, "staff_id": assistantID}})
 	checkoutCash(t, s, historyCare, "128.00")
+	// 昨天还有一张部分挂账的单：应收 128.00，现金实收 90.00，余 38.00 挂账（应收和实收不同）。
+	historyDebt := openOrder(t, s, zhang, "male", false, care, []any{map[string]any{"slot": 1, "staff_id": assistantID}})
+	s.Call(t, s.Owner, "checkout_orders", map[string]any{
+		"orders": []any{map[string]any{"order_id": historyDebt, "payments": []any{
+			map[string]any{"method": "cash", "amount": "90.00"},
+			map[string]any{"method": "debt", "amount": "38.00"},
+		}}},
+	}, 200)
 	s.SetNow(fixtureNow)
 
 	s.Call(t, s.Owner, "save_commission_scheme", map[string]any{
@@ -139,6 +147,7 @@ func Seed(t testing.TB) *Fixture {
 		"order:王姐挂单":        wangOpen,
 		"order:张先生挂单":       zhangOpen,
 		"order:历史单":         historyCare,
+		"order:昨日挂账单":       historyDebt,
 		"order:今日已结":        todayOrder,
 		"orderitem:王姐挂单洗剪吹": wangOpenItem,
 		"appointment:王姐预约":  appointment,

@@ -1,14 +1,12 @@
 package storeai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -31,8 +29,6 @@ const (
 	// digestNotificationLimit 是每次汇总最多取多少条 queued 通知，也是每条汇总最多带多少条通知。
 	digestNotificationLimit = 50
 )
-
-var numberPattern = regexp.MustCompile(`[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+`)
 
 // chineseQuantityPattern 拦住“两笔”“三万元”“五条”这类中文数字加量词；不拦“一两句”这种不以量词结尾的用法。
 var chineseQuantityPattern = regexp.MustCompile(`[零〇一二两三四五六七八九十百千万亿]+[笔次元块个位天日号月年条单张]`)
@@ -159,7 +155,7 @@ func validateDigestBody(body string, content *DigestContent) error {
 		return ops.Rule("汇总里的数量请用阿拉伯数字")
 	}
 	allowed := digestFactNumbers(content)
-	for _, number := range textNumbers(body) {
+	for _, number := range ai.TextNumbers(body) {
 		if !allowed[number] {
 			return ops.Rule("汇总里不能写事实里没有的数字")
 		}
@@ -172,13 +168,13 @@ func validateDigestBody(body string, content *DigestContent) error {
 func digestFactNumbers(content *DigestContent) map[string]bool {
 	out := map[string]bool{}
 	for _, item := range content.Notifications {
-		addNumbers(item.Body, out)
+		ai.AddNumbers(item.Body, out)
 	}
 	// 通知条数是由给出内容直接得出的真实数字，允许模型写「N 条通知」。
-	addNumbers(strconv.Itoa(len(content.Notifications)), out)
+	ai.AddNumbers(strconv.Itoa(len(content.Notifications)), out)
 	if content.Closing != nil {
 		if raw, err := json.Marshal(content.Closing); err == nil {
-			if values, ok := factNumbers(raw); ok {
+			if values, ok := ai.FactNumbers(raw); ok {
 				for number := range values {
 					out[number] = true
 				}
@@ -200,91 +196,9 @@ func addDateNumbers(date string, out map[string]bool) {
 
 func addTimeNumbers(value time.Time, out map[string]bool) {
 	local := value.In(settings.Location)
-	addNumbers(strconv.Itoa(local.Year()), out)
-	addNumbers(strconv.Itoa(int(local.Month())), out)
-	addNumbers(strconv.Itoa(local.Day()), out)
-}
-
-func factNumbers(raw json.RawMessage) (map[string]bool, bool) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, false
-	}
-	out := map[string]bool{}
-	collectFactNumbers(value, out)
-	return out, true
-}
-
-func collectFactNumbers(value any, out map[string]bool) {
-	switch v := value.(type) {
-	case map[string]any:
-		for _, child := range v {
-			collectFactNumbers(child, out)
-		}
-	case []any:
-		for _, child := range v {
-			collectFactNumbers(child, out)
-		}
-	case string:
-		addNumbers(v, out)
-	case json.Number:
-		addNumbers(v.String(), out)
-	case float64:
-		addNumbers(strconv.FormatFloat(v, 'f', -1, 64), out)
-	}
-}
-
-func textNumbers(text string) []string {
-	out := []string{}
-	for _, number := range extractNumbers(text) {
-		out = append(out, normalizeNumber(number))
-	}
-	return out
-}
-
-func addNumbers(text string, out map[string]bool) {
-	for _, number := range extractNumbers(text) {
-		out[normalizeNumber(number)] = true
-	}
-}
-
-func extractNumbers(text string) []string {
-	normalized := normalizeDigits(text)
-	return numberPattern.FindAllString(normalized, -1)
-}
-
-func normalizeDigits(text string) string {
-	var b strings.Builder
-	for _, r := range text {
-		switch {
-		case r >= '０' && r <= '９':
-			b.WriteRune('0' + r - '０')
-		case r == '．':
-			b.WriteRune('.')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func normalizeNumber(number string) string {
-	number = strings.ReplaceAll(number, ",", "")
-	integer, fraction, hasFraction := strings.Cut(number, ".")
-	integer = strings.TrimLeft(integer, "0")
-	if integer == "" {
-		integer = "0"
-	}
-	if !hasFraction {
-		return integer
-	}
-	fraction = strings.TrimRight(fraction, "0")
-	if fraction == "" {
-		return integer
-	}
-	return integer + "." + fraction
+	ai.AddNumbers(strconv.Itoa(local.Year()), out)
+	ai.AddNumbers(strconv.Itoa(int(local.Month())), out)
+	ai.AddNumbers(strconv.Itoa(local.Day()), out)
 }
 
 // sendDigest 把一个汇总事件合成一条消息：写一条 subject_kind=digest 的发件箱行，
