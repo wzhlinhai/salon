@@ -53,7 +53,7 @@ func finishTurn() ai.Message { return toolTurn("finish", map[string]any{"status"
 func runStoreWith(t *testing.T, shop *optest.Shop, now time.Time, turns ...ai.Message) (dbgen.AiInbox, *scriptedModel) {
 	t.Helper()
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: turns}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	return storeInbox(t, shop), model

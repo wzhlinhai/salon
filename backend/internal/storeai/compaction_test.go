@@ -53,7 +53,7 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 	base := messageRunes(probe.messages[0], probe.tools[0])
 
 	id := insertCouponRedemption(t, f.shop, f.now)
-	emitCouponEventForTest(t, f.shop, f.now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, f.shop, f.now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	var mu sync.Mutex
 	var summaryCalls int
 	var regular [][]ai.Message
@@ -136,7 +136,7 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 
 	// 同一个会话的下一次运行：发摘要 + 保留的原文，不再带甲轮，也不重新压缩。
 	later := f.now.Add(time.Hour)
-	emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, f.shop, later, storeai.EventFollowUpDue, "coupon_unlinked:"+id.String(), id, "{}")
 	next := &scriptedModel{turns: []ai.Message{finalTurn("接上了")}}
 	nextRunner := newRunner(f.shop, next)
 	// 保留量调小：压缩前的用量若还留在会话里，这一次就会按它再压缩一次。
@@ -146,7 +146,7 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 		t.Fatalf("next run model calls = %d", next.calls)
 	}
 	request := next.messages[0]
-	if request[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || request[2].Role != ai.RoleUser || !strings.Contains(request[2].Content, "coupon_redeemed") || !strings.HasPrefix(request[3].Content, "乙") {
+	if request[1].Content != ai.SummaryPrefix+"摘要：甲乙丙" || request[2].Role != ai.RoleUser || !strings.Contains(request[2].Content, "follow_up_due") || !strings.HasPrefix(request[3].Content, "乙") {
 		t.Fatalf("next request starts with %q / %q / %q", request[1].Content, request[2].Content, request[3].Content)
 	}
 	for _, m := range request {

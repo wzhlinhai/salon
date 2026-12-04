@@ -30,7 +30,7 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 	now := at("2026-11-27", 10, 0)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	return &resumeFixture{shop: shop, now: now, staff: staff, subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}}
 }
 
@@ -182,7 +182,7 @@ func TestResumeFeedsOnlyEventsThatAreNotInTheSession(t *testing.T) {
 	defer cancel()
 	run := crashAfterCheckpoint(2, cancel, newRunner(f.shop, &scriptedModel{turns: []ai.Message{f.createRequestTurn()}}).Run)
 	storeai.RunOnce(ctx, f.shop.Pool, func() time.Time { return f.now }, run, discardLogger())
-	emitEvent(t, f.shop, inbox, f.now, storeai.EventCouponRedeemed, source("new"), f.subject, `{"which":"new"}`)
+	emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("new"), f.subject, `{"which":"new"}`)
 	resumed := &scriptedModel{turns: []ai.Message{{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{f.followUpCall("later", 30)}}, finalTurn("两条都看了")}}
 	split := f.splitRun(resumed)
 	var saved []uuid.UUID
@@ -359,7 +359,7 @@ func TestRunWithoutCheckpointResumesAfterLimitWithTheStopNotices(t *testing.T) {
 	first := &scriptedModel{turns: []ai.Message{multiTurn(f.followUpCall("c1", 30), f.followUpCall("c2", 30), f.followUpCall("c3", 31))}}
 	runOnce(t, f.shop, f.now, withoutCheckpoint(newRunner(f.shop, first).Run))
 	later := f.now.Add(time.Hour)
-	emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+f.id.String(), f.id, "{}")
+	emitCouponEventForTest(t, f.shop, later, storeai.EventFollowUpDue, "coupon_unlinked:"+f.id.String(), f.id, "{}")
 	second := &scriptedModel{turns: []ai.Message{finalTurn("接上了")}}
 	runOnce(t, f.shop, later, newRunner(f.shop, second).Run)
 	requireEveryToolCallAnswered(t, second.messages[0])

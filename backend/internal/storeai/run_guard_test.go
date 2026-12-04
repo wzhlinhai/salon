@@ -428,7 +428,7 @@ func TestEndReasonIsRewrittenByTheNextRun(t *testing.T) {
 	first := f.followUpCall("c1", 30)
 	runOnce(t, f.shop, f.now, newRunner(f.shop, &scriptedModel{turns: []ai.Message{multiTurn(first), multiTurn(first)}}).Run)
 	later := f.now.Add(time.Hour)
-	emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+f.id.String(), f.id, "{}")
+	emitCouponEventForTest(t, f.shop, later, storeai.EventFollowUpDue, "coupon_unlinked:"+f.id.String(), f.id, "{}")
 	runOnce(t, f.shop, later, newRunner(f.shop, &scriptedModel{turns: []ai.Message{finishTurn()}}).Run)
 	sessions := allSessions(t, f.shop, storeInbox(t, f.shop).ID)
 	if len(sessions) != 1 || sessions[0].EndReason == nil || *sessions[0].EndReason != storeai.EndNatural {
@@ -592,7 +592,7 @@ func TestStoreRunCompactionLetsTheSameReadRunAgain(t *testing.T) {
 	base := messageRunes(probe.messages[0], probe.tools[0])
 
 	id := insertCouponRedemption(t, f.shop, f.now)
-	emitCouponEventForTest(t, f.shop, f.now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, f.shop, f.now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	big := func(turn ai.Message) ai.Message {
 		turn.Content = strings.Repeat("甲", 10000)
 		return turn
@@ -634,7 +634,7 @@ func wrapUpVerifyRun(t *testing.T, left time.Duration, replies ...verifyReply) (
 	shop = open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	clock := &offsetClock{}
 	main = &afterModel{
 		scriptedModel: scriptedModel{turns: []ai.Message{

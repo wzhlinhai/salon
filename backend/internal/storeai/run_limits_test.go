@@ -29,7 +29,7 @@ func TestStoreRunPromptStartsWithFixedInstructions(t *testing.T) {
 	for _, day := range []string{"2026-11-27", "2026-12-03"} {
 		now := at(day, 10, 0)
 		id := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 		model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
 		prompts = append(prompts, model.systemPrompt())
@@ -69,7 +69,7 @@ func TestRunToolOrderIsStable(t *testing.T) {
 	for i, day := range []string{"2026-11-27", "2026-11-28"} {
 		now := at(day, 10, 0)
 		id := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 		model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
 		names := model.toolNames(0)
@@ -119,7 +119,8 @@ func newLimitFixture(t *testing.T) *limitFixture {
 		},
 	})
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	// 跟进到点而券仍未关联：这样的事件按规则办不了，才会交给模型（coupon_redeemed 等由系统办，不调模型）。
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "follow_up_due:"+id.String(), id, "{}")
 	return &limitFixture{shop: shop, now: now, id: id, counter: counter}
 }
 
@@ -154,7 +155,7 @@ func (f *limitFixture) requireRunFailed(t *testing.T, model *scriptedModel, want
 		t.Fatalf("last_error = %v, want %q", events[0].LastError, reason)
 	}
 	bodies := failureRows(t, f.shop, f.shop.Res.OwnerID)
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "撞上运行上限："+reason) || !strings.Contains(bodies[0], "团购券核销") {
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "撞上运行上限："+reason) || !strings.Contains(bodies[0], "跟进到点") {
 		t.Fatalf("owner reminders = %v", bodies)
 	}
 	sessions := allSessions(t, f.shop, inbox.ID)
@@ -303,7 +304,7 @@ func TestRunResumesSessionAfterLimitWithCompleteHistory(t *testing.T) {
 			first := &scriptedModel{turns: turns(f)}
 			runOnce(t, f.shop, f.now, newRunner(f.shop, first).Run)
 			later := f.now.Add(time.Hour)
-			emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+f.id.String(), f.id, "{}")
+			emitCouponEventForTest(t, f.shop, later, storeai.EventFollowUpDue, "coupon_unlinked:"+f.id.String(), f.id, "{}")
 			second := &scriptedModel{turns: []ai.Message{finalTurn("接上了")}}
 			runOnce(t, f.shop, later, newRunner(f.shop, second).Run)
 			if second.calls != 1 {

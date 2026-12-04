@@ -90,7 +90,7 @@ func verifyStoreRun(t *testing.T, shop *optest.Shop, turns []ai.Message, replies
 	t.Helper()
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	main, verifier = &scriptedModel{turns: turns}, &verifierModel{replies: replies}
 	runner := newRunner(shop, main)
 	runner.Classifier = func() ai.Model { return verifier }
@@ -175,7 +175,7 @@ func TestStoreRunVerificationGivesTheToolResultsNotTheModelsOwnWords(t *testing.
 	_, verifier := verifyStoreRun(t, shop, []ai.Message{read, claim}, verdict(true, ""))
 
 	input := verifier.inputs[0]
-	if !strings.Contains(input, "工具 get_redemption 参数 {\"key\":\"missing\"} 结果：") || !strings.Contains(input, "coupon_linked") {
+	if !strings.Contains(input, "工具 get_redemption 参数 {\"key\":\"missing\"} 结果：") || !strings.Contains(input, "follow_up_due") {
 		t.Fatalf("input lacks the tool result or the event:\n%s", input)
 	}
 	if strings.Contains(input, "自述") || strings.Contains(input, "办完了") {
@@ -339,7 +339,7 @@ func TestStoreRunVerificationUnknownOnTheLastAttemptFailsAndAlertsWithTheNewText
 	shop := open(t)
 	t0 := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, t0)
-	emitCouponEventForTest(t, shop, t0, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, t0, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	broken := verifyReply{err: errors.New("上游 500")}
 	main := &scriptedModel{turns: []ai.Message{finishClosed("f1"), finishClosed("f2"), finishClosed("f3")}}
 	verifier := &verifierModel{replies: []verifyReply{broken, broken, broken, broken, broken, broken}}
@@ -507,7 +507,7 @@ func TestPlanUpdateIsOnlyInStoreAndEmployeeRunsBeforeFinish(t *testing.T) {
 	store := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 	employee := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
@@ -582,7 +582,7 @@ func TestStoreRunCompactionKeepsTheEventAsTheCurrentRequestNotTheReminder(t *tes
 	base := messageRunes(probe.messages[0], probe.tools[0])
 
 	id := insertCouponRedemption(t, f.shop, f.now)
-	emitCouponEventForTest(t, f.shop, f.now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, f.shop, f.now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	big := func(key string) ai.Message {
 		turn := countTurn(`{"key":"` + key + `"}`)
 		turn.Content = strings.Repeat(key, 10000)
@@ -615,7 +615,7 @@ func TestStoreRunCompactionKeepsTheEventAsTheCurrentRequestNotTheReminder(t *tes
 		t.Fatalf("no request was sent after compaction (%d requests)", len(regular))
 	}
 	request := sent[2]
-	if request.Role != ai.RoleUser || !strings.Contains(request.Content, "coupon_redeemed") || strings.HasPrefix(request.Content, "【提醒】") {
+	if request.Role != ai.RoleUser || !strings.Contains(request.Content, "follow_up_due") || strings.HasPrefix(request.Content, "【提醒】") {
 		t.Fatalf("current request after compaction = %+v", request)
 	}
 }
@@ -661,7 +661,7 @@ func TestStoreRunVerificationOnlyReadsThisRunsMessages(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	first := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+first.String(), first, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+first.String(), first, "{}")
 	main := &scriptedModel{turns: []ai.Message{
 		callTurn("g1", "get_redemption", map[string]any{"key": "第一次运行的查询"}), callTurn("f1", "finish", map[string]any{"status": "waiting", "waiting_for": "等老板回复"}),
 		callTurn("g2", "get_redemption", map[string]any{"key": "第二次运行的查询"}), finishClosed("f2"),
@@ -671,7 +671,7 @@ func TestStoreRunVerificationOnlyReadsThisRunsMessages(t *testing.T) {
 	runner.Classifier = func() ai.Model { return verifier }
 	runOnce(t, shop, now, runner.Run)
 	// 同一个对象的第二个事件接着第一次的会话。
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:again:"+first.String(), first, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:again:"+first.String(), first, "{}")
 	runOnce(t, shop, now, runner.Run)
 
 	// 第二次运行接着第一次（waiting）的会话：模型看得到第一次的查询，核对只看第二次的。
