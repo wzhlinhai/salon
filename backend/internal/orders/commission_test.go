@@ -115,7 +115,7 @@ func TestCommissionReadScopePaging(t *testing.T) {
 				t.Fatal(filtered)
 			}
 			filtered = ch.Call(t, self, "list_commissions", args)
-			if filtered.Status != 200 || len(filtered.Body["entries"].([]any)) != 0 || filtered.Body["total"] != "0.00" {
+			if filtered.Status != 409 || filtered.Detail() != "只能查看自己的记录" {
 				t.Fatal(filtered)
 			}
 			args = commissionArgs(s.Now())

@@ -57,7 +57,7 @@ func TestStaffReportScopeAndTotals(t *testing.T) {
 			t.Fatal(ch.Name, own)
 		}
 		other := ch.Call(t, caller, "get_staff_report", map[string]any{"from": "2026-11-02", "to": "2026-11-02", "staff_id": f.staffA})
-		if other.Status != 200 || len(other.Body["rows"].([]any)) != 0 {
+		if other.Status != 409 || other.Detail() != "只能查看自己的记录" {
 			t.Fatal(ch.Name, other)
 		}
 	}

@@ -68,9 +68,6 @@ func getStoredValueReport(ctx context.Context, env ops.Env, in *StoredValueRepor
 		return nil, err
 	}
 	out := &StoredValueReport{Rows: []StoredValueDay{}}
-	if q.Empty {
-		return out, nil
-	}
 	from, to := pgDate(q.From), pgDate(q.To)
 	var opening valuePair
 	start, err := env.Q.ReportStoredValueOpening(ctx, dbgen.ReportStoredValueOpeningParams{StoreID: env.Caller.StoreID, DateFrom: from})

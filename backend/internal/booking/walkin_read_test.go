@@ -1,6 +1,7 @@
 package booking_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -99,6 +100,23 @@ func TestWalkinListQueryCount(t *testing.T) {
 	for _, ch := range app.Channels() {
 		if many := count(ch, 5); one[ch.Name] != many {
 			t.Fatalf("%s query count grew with open orders: %d vs %d", ch.Name, one[ch.Name], many)
+		}
+	}
+}
+
+func TestListAppointmentsOthersRange(t *testing.T) {
+	s := openBooking(t)
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	stylist := s.MustCaller(s.MustLogin("stylist-a", "password-stylist-a"))
+	for _, ch := range s.Channels() {
+		denied := ch.Call(t, stylist, "list_appointments", map[string]any{"from": day, "to": day, "staff_id": s.other})
+		// booking 把规则错误包成工具参数错误（HTTP 422），消息原样带出。
+		if denied.Status != 422 || !strings.Contains(denied.Detail(), "只能查看自己的记录") {
+			t.Fatal(ch.Name, denied)
+		}
+		own := ch.Call(t, stylist, "list_appointments", map[string]any{"from": day, "to": day, "staff_id": s.staff})
+		if own.Status != 200 {
+			t.Fatal(ch.Name, own)
 		}
 	}
 }

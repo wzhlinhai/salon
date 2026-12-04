@@ -17,9 +17,6 @@ func getCustomerSourceReport(ctx context.Context, env ops.Env, in *CustomerSourc
 		return nil, err
 	}
 	out := &CustomerSourceReport{Rows: []CustomerSourceReportRow{}, Totals: CustomerSourceReportRow{}}
-	if q.Empty {
-		return out, nil
-	}
 	from, to := pgDate(q.From), pgDate(q.To)
 	rows, err := env.Q.CustomerSourceReport(ctx, dbgen.CustomerSourceReportParams{StoreID: env.Caller.StoreID, DateFrom: from, DateTo: to})
 	if err != nil {

@@ -21,12 +21,16 @@ func TestSalePerformanceRead(t *testing.T) {
 	day := settings.Date(time.Now()).Format(time.DateOnly)
 	for _, ch := range s.Channels() {
 		t.Run(ch.Name, func(t *testing.T) {
+			denied := ch.Call(t, s.MustCaller(token), "list_performance", map[string]any{"date_from": day, "date_to": day, "kind": "sale", "staff_id": s.Res.OwnerID})
+			if denied.Status != 409 || denied.Detail() != "只能查看自己的记录" {
+				t.Fatal(denied)
+			}
 			for _, tc := range []struct {
 				token  string
 				filter any
 				want   int
 				total  string
-			}{{s.Owner, nil, 3, "188.00"}, {token, nil, 1, "50.00"}, {token, s.Res.OwnerID, 0, "0"}, {s.Owner, mine, 1, "50.00"}} {
+			}{{s.Owner, nil, 3, "188.00"}, {token, nil, 1, "50.00"}, {s.Owner, mine, 1, "50.00"}} {
 				in := map[string]any{"date_from": day, "date_to": day, "kind": "sale"}
 				if tc.filter != nil {
 					in["staff_id"] = tc.filter

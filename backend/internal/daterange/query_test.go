@@ -42,18 +42,25 @@ func TestParseScope(t *testing.T) {
 		name            string
 		scope           ops.Scope
 		requested, want *uuid.UUID
-		empty           bool
+		message         string
 	}{
-		{"store none", ops.ScopeStore, nil, nil, false},
-		{"store staff", ops.ScopeStore, &other, &other, false},
-		{"self none", ops.ScopeSelf, nil, &self, false},
-		{"self self", ops.ScopeSelf, &self, &self, false},
-		{"self other", ops.ScopeSelf, &other, &self, true},
+		{"store none", ops.ScopeStore, nil, nil, ""},
+		{"store staff", ops.ScopeStore, &other, &other, ""},
+		{"self none", ops.ScopeSelf, nil, &self, ""},
+		{"self self", ops.ScopeSelf, &self, &self, ""},
+		{"self other", ops.ScopeSelf, &other, nil, "只能查看自己的记录"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := ops.Caller{StaffID: self, Permissions: map[ops.Permission]ops.Grant{perm.PerformanceView: {Scope: tc.scope}}}
 			q, err := daterange.Parse(caller, perm.PerformanceView, "2026-01-01", "2026-01-01", tc.requested, 0)
-			if err != nil || q.Empty != tc.empty || (q.StaffID == nil) != (tc.want == nil) {
+			if tc.message != "" {
+				var rule *ops.RuleError
+				if !errors.As(err, &rule) || rule.Message != tc.message {
+					t.Fatalf("error = %v", err)
+				}
+				return
+			}
+			if err != nil || (q.StaffID == nil) != (tc.want == nil) {
 				t.Fatal(q, err)
 			}
 			if tc.want != nil && *q.StaffID != *tc.want {

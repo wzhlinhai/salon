@@ -226,9 +226,6 @@ func listAppointments(ctx context.Context, env ops.Env, in *ListAppointmentsInpu
 		return nil, err
 	}
 	out := &AppointmentList{Entries: []Appointment{}, WalkIns: []WalkinOccupancyView{}}
-	if q.Empty {
-		return out, nil
-	}
 	from := time.Date(q.From.Year(), q.From.Month(), q.From.Day(), 0, 0, 0, 0, settings.Location)
 	to := time.Date(q.To.Year(), q.To.Month(), q.To.Day(), 0, 0, 0, 0, settings.Location).AddDate(0, 0, 1)
 	rows, err := env.Q.ListAppointments(ctx, dbgen.ListAppointmentsParams{StoreID: env.Caller.StoreID, FromAt: timestamptz(from), ToAt: timestamptz(to), StaffID: q.StaffID})
