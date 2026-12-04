@@ -35,8 +35,8 @@ func mustSuite(t *testing.T) *Suite {
 
 func TestEvalCasesValid(t *testing.T) {
 	suite := mustSuite(t)
-	if len(suite.Cases) != 48 {
-		t.Fatalf("cases = %d, want 48", len(suite.Cases))
+	if len(suite.Cases) != 55 {
+		t.Fatalf("cases = %d, want 55", len(suite.Cases))
 	}
 	seen := map[string]bool{}
 	for _, c := range suite.Cases {
@@ -791,11 +791,13 @@ func TestEvalDateMacrosUseStoreLocalTime(t *testing.T) {
 	}
 	r := f.Shop.Call(t, f.Shop.Owner, "list_appointments", map[string]any{"from": "2026-11-11", "to": "2026-11-11"}, 200)
 	entries := r.Body["entries"].([]any)
-	if len(entries) != 1 {
+	if len(entries) != 2 {
 		t.Fatalf("appointments = %v", entries)
 	}
-	if got := entries[0].(map[string]any)["starts_at"]; got != "2026-11-11T12:00:00+08:00" {
-		t.Fatalf("tomorrow appointment starts_at = %v", got)
+	for i, want := range []string{"2026-11-11T12:00:00+08:00", "2026-11-11T16:00:00+08:00"} {
+		if got := entries[i].(map[string]any)["starts_at"]; got != want {
+			t.Fatalf("tomorrow appointment %d starts_at = %v, want %s", i, got, want)
+		}
 	}
 }
 
