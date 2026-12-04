@@ -8,8 +8,17 @@ SELECT * FROM ai_drafts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE;
 -- name: GetDraft :one
 SELECT * FROM ai_drafts WHERE store_id=$1 AND id=$2;
 
--- name: ListDrafts :many
-SELECT * FROM ai_drafts WHERE store_id=$1 ORDER BY created_at, id;
+-- name: ListPendingDrafts :many
+SELECT * FROM ai_drafts WHERE store_id = @store_id AND status = 'pending' AND expires_at > @now
+ORDER BY created_at, id;
+
+-- name: ListDecidedDrafts :many
+-- 已处理 = 待确认且未到期以外的全部（含持久化仍是 pending 但已到期的）。before_id 指向不存在或别店的草稿时比较为空，返回空页。
+SELECT a.* FROM ai_drafts a
+WHERE a.store_id = @store_id AND NOT (a.status = 'pending' AND a.expires_at > @now)
+    AND (sqlc.narg(before_id)::uuid IS NULL OR (a.created_at, a.id) < (SELECT b.created_at, b.id FROM ai_drafts b WHERE b.id = sqlc.narg(before_id) AND b.store_id = @store_id))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT sqlc.arg(row_limit);
 
 -- name: SaveDraft :one
 UPDATE ai_drafts SET params=$3,summary=$4,status=$5,decided_at=$6,decided_by=$7,reject_reason=$8,version=version+1

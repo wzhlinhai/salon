@@ -2104,7 +2104,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 查看可见草稿 */
+        /** 查看可见草稿：默认只列待确认的（status=pending）；status=decided 列已确认、拒绝、过期的，最新的在前，每页 50 条，用 before_id 翻页 */
         post: operations["list_drafts"];
         delete?: never;
         options?: never;
@@ -6564,6 +6564,15 @@ export interface components {
             date_to: string;
         };
         ListDealsInput: Record<string, never>;
+        ListDraftsInput: {
+            /** @description 只对 decided 有用：上一页最后一条的 ID，只看比它更早的；不填为最新一页。这一页不满 50 条就是到底了；ID 不存在或不是本店草稿返回空页 */
+            before_id?: string;
+            /**
+             * @description pending（不填即此）：未过期的待确认草稿，不分页，按创建时刻和 ID 升序；decided：其余全部（已确认、改后确认、已拒绝、已过期，含已到期但还没落库的），最新的在前，每页 50 条
+             * @enum {string}
+             */
+            status?: "pending" | "decided";
+        };
         ListGuestVisitsInput: {
             before_id?: string;
             /** Format: date */
@@ -6671,7 +6680,6 @@ export interface components {
             /** Format: date */
             date: string;
         };
-        List_draftsRequest: Record<string, never>;
         List_my_remindersRequest: Record<string, never>;
         List_my_revisitsRequest: Record<string, never>;
         List_revisit_candidatesRequest: Record<string, never>;
@@ -12890,7 +12898,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["List_draftsRequest"];
+                "application/json": components["schemas"]["ListDraftsInput"];
             };
         };
         responses: {

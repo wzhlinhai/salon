@@ -193,7 +193,7 @@ func TestDraftExpiry(t *testing.T) {
 			} else {
 				args := id(d)
 				if path == "list_drafts" {
-					args = map[string]any{}
+					args = map[string]any{"status": "decided"}
 				}
 				got := call(t, s, s.Owner, path, args)
 				if path == "list_drafts" {
@@ -267,7 +267,7 @@ func TestDraftReadsAndCreateExpiry(t *testing.T) {
 	s.Advance(deadline.Sub(s.Now()))
 	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "ai_drafts", "ai_draft_events")
 	for _, ch := range s.Channels() {
-		list := ch.Call(t, s.MustCaller(s.Owner), "list_drafts", map[string]any{})
+		list := ch.Call(t, s.MustCaller(s.Owner), "list_drafts", map[string]any{"status": "decided"})
 		if list.Status != 200 || list.Body["drafts"].([]any)[0].(map[string]any)["status"] != "expired" {
 			t.Fatal(ch.Name, list)
 		}
@@ -1134,12 +1134,14 @@ func TestDraftCanConfirm(t *testing.T) {
 
 	canConfirm := func(token string, id any) any {
 		t.Helper()
-		for _, entry := range call(t, s, token, "list_drafts", map[string]any{}).Body["drafts"].([]any) {
-			if draft := entry.(map[string]any); draft["id"] == id {
-				if detail := call(t, s, token, "get_draft", map[string]any{"id": id}).Body; detail["can_confirm"] != draft["can_confirm"] {
-					t.Fatalf("get_draft can_confirm = %v, list = %v", detail["can_confirm"], draft["can_confirm"])
+		for _, status := range []string{"pending", "decided"} {
+			for _, entry := range call(t, s, token, "list_drafts", map[string]any{"status": status}).Body["drafts"].([]any) {
+				if draft := entry.(map[string]any); draft["id"] == id {
+					if detail := call(t, s, token, "get_draft", map[string]any{"id": id}).Body; detail["can_confirm"] != draft["can_confirm"] {
+						t.Fatalf("get_draft can_confirm = %v, list = %v", detail["can_confirm"], draft["can_confirm"])
+					}
+					return draft["can_confirm"]
 				}
-				return draft["can_confirm"]
 			}
 		}
 		t.Fatalf("draft %v not listed", id)

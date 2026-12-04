@@ -5,18 +5,32 @@ import type { components } from '~/utils/api'
 definePageMeta({ title: '待处理', width: 'narrow', description: 'AI 起草等你确认的单子，和门店 AI 发现要你处理的事。', art: 'curl' })
 
 type DraftDetail = components['schemas']['Detail']
+type Draft = components['schemas']['Draft']
 
 const api = useApi()
 const toast = useToast()
-const { drafts, staffName } = useDrafts()
+const { drafts, pending, staffName } = useDrafts()
 const { groups, loaded, loadError, load } = useInbox()
 
-// 已处理的草稿（确认、拒绝、过期）收在最底下，最新的在前，方便回头查。
-const done = computed(() => drafts.value.filter(draft => draft.status !== 'pending').reverse())
+// 已处理的草稿（确认、拒绝、过期）收在最底下，最新的在前，方便回头查。越积越多，所以展开时才取、按页往前翻（工单 #251）。
+const done = useCursorList<Draft>(async (beforeId) => {
+  const { data, error } = await api.POST('/api/ops/list_drafts', { body: { status: 'decided', before_id: beforeId } })
+  return { data: data?.drafts, error }
+})
+const doneOpen = ref(false)
+watch(doneOpen, (open) => {
+  if (open) void done.reload()
+})
+// 展开着的时候有草稿刚离开待确认，重取第一页，它就出现在最上面；只是新起草的不重取，免得丢掉已翻过的页。
+watch(() => pending.value.map(draft => draft.id), (now, before) => {
+  if (!doneOpen.value) return
+  const current = new Set(now)
+  if (before.some(id => !current.has(id))) void done.reload()
+})
 
 const empty = computed(() => {
   const g = groups.value
-  return !g.confirm.length && !g.reminders.length && !g.seen.length && !g.mine.length && !done.value.length
+  return !g.confirm.length && !g.reminders.length && !g.seen.length && !g.mine.length
 })
 
 // 详情：右侧滑出，显示预览和每次修改。
@@ -121,16 +135,16 @@ onMounted(() => load())
           </li>
         </ul>
       </details>
-
-      <details v-if="done.length" data-testid="inbox-done">
-        <summary class="cursor-pointer text-sm font-semibold">
-          已处理的草稿 <span class="text-meta font-normal text-dimmed tabular-nums">{{ done.length }}</span>
-        </summary>
-        <div class="mt-3 grid gap-3 md:grid-cols-2">
-          <DraftCard v-for="draft in done" :key="draft.id" :draft="draft" @open="openDetail" />
-        </div>
-      </details>
     </template>
+
+    <details v-if="loaded" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="cursor-pointer text-sm font-semibold">已处理的草稿</summary>
+      <div v-if="done.items.value.length" class="mt-3 grid gap-3 md:grid-cols-2">
+        <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
+      </div>
+      <p v-else-if="!done.loading.value" class="mt-3 text-sm text-muted">还没有处理过的草稿。</p>
+      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
+    </details>
 
     <USlideover v-model:open="detailOpen" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
       <template #body>

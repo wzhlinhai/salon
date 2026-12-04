@@ -550,7 +550,7 @@ func TestComposeRedactsPhonesInEveryStepField(t *testing.T) {
 					}
 				}
 			}
-			list := ch.Call(t, caller, "list_drafts", map[string]any{})
+			list := ch.Call(t, caller, "list_drafts", map[string]any{"status": "decided"})
 			if list.Status != 200 || strings.Contains(toJSON(list.Body), "12345678") != (tc.who == "owner" && ch.Name != "ai") {
 				t.Fatalf("%s %s list_drafts phone visibility: %s", ch.Name, tc.who, toJSON(list.Body))
 			}

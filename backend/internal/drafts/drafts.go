@@ -103,7 +103,25 @@ type RejectInput struct {
 	Reason string    `json:"reason" minLength:"1"`
 }
 
-// List 是可见草稿列表，按创建时刻和 ID 升序返回。
+// ListDraftsInput 是 list_drafts 的参数。
+type ListDraftsInput struct {
+	Status   string     `json:"status,omitempty" enum:"pending,decided" doc:"pending（不填即此）：未过期的待确认草稿，不分页，按创建时刻和 ID 升序；decided：其余全部（已确认、改后确认、已拒绝、已过期，含已到期但还没落库的），最新的在前，每页 50 条"`
+	BeforeID *uuid.UUID `json:"before_id,omitempty" doc:"只对 decided 有用：上一页最后一条的 ID，只看比它更早的；不填为最新一页。这一页不满 50 条就是到底了；ID 不存在或不是本店草稿返回空页"`
+}
+
+// DraftStatusPending 和 DraftStatusDecided 是 list_drafts 的两种取法。
+const (
+	DraftStatusPending = "pending"
+	DraftStatusDecided = "decided"
+)
+
+// decidedPageSize 是已处理草稿每页的条数。
+const decidedPageSize = 50
+
+// decidedBatch 是已处理草稿每次从库里取的条数；可见性在 Go 里过滤，一批里看不到的多就再取一批。
+const decidedBatch = 100
+
+// List 是可见草稿列表：待确认按创建时刻和 ID 升序，已处理最新的在前。
 type List struct {
 	Drafts []Draft `json:"drafts"`
 }
@@ -127,7 +145,7 @@ func Register(r *ops.Registry) {
 		}
 		return out.(*Draft), nil
 	}})
-	ops.Register(r, ops.Operation[struct{}, List]{Name: "list_drafts", Summary: "查看可见草稿", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: s.list})
+	ops.Register(r, ops.Operation[ListDraftsInput, List]{Name: "list_drafts", Summary: "查看可见草稿：默认只列待确认的（status=pending）；status=decided 列已确认、拒绝、过期的，最新的在前，每页 50 条，用 before_id 翻页", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: s.list})
 	ops.Register(r, ops.Operation[IDInput, Detail]{Name: "get_draft", Summary: "查看草稿与留痕", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: s.get})
 	ops.Register(r, ops.Operation[UpdateInput, Draft]{Name: "update_draft_params", Summary: "修改待确认草稿参数和摘要", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.update})
 	ops.Register(r, ops.Operation[ConfirmInput, Draft]{Name: "confirm_draft", Summary: "由人复检权限并确认执行草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Handle: s.confirm})
@@ -137,18 +155,20 @@ func Register(r *ops.Registry) {
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
 // view 是草稿给调用者看的样子：参数按权限打码，pending 且到期的算 expired，
-// can_confirm 按确认时同一套检查算出调用者现在能不能确认。
-func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) (*Draft, error) {
+// can_confirm 按确认时同一套检查算出调用者现在能不能确认；dual 是门店是否开了高风险草稿双人确认，由调用方每次请求读一次。
+func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep, dual bool) (*Draft, error) {
 	out := &Draft{HighRisk: s.highRisk(d.Operation, steps), ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
 	// 确认（confirm）要求可见，再用 PrepareDraft 同一个检查（权限、附加权限、参数）复检；这里只检查、不执行。
 	// 草稿组的参数带着引用、做不了 schema 校验，这里只查每一步的权限；参数在确认时换完引用再校验。
+	// 门店开了双人确认时，发起人自己的高风险草稿确认不了（见 needsOtherConfirmer），can_confirm 也要是 false。
+	permitted := out.Status == "pending" && s.visible(env, d, steps) && !s.needsOtherConfirmer(env.Caller, d, steps, dual)
 	if d.Operation == ops.ComposeDraft {
-		out.CanConfirm = out.Status == "pending" && s.visible(env, d, steps) && s.groupCanConfirm(env.Caller, steps)
+		out.CanConfirm = permitted && s.groupCanConfirm(env.Caller, steps)
 	} else {
-		out.CanConfirm = out.Status == "pending" && s.visible(env, d, steps) && s.registry.CheckDraft(env.Caller, d.Operation, d.Params) == nil
+		out.CanConfirm = permitted && s.registry.CheckDraft(env.Caller, d.Operation, d.Params) == nil
 	}
 	if d.DecidedAt.Valid {
 		out.DecidedAt = &d.DecidedAt.Time
@@ -176,6 +196,34 @@ func redact(env ops.Env, raw json.RawMessage) (json.RawMessage, error) {
 	return audit.MaskPhones(raw)
 }
 
+// dualConfirm 读门店现在是否开了高风险草稿双人确认；一次请求读一次，别在循环里每张草稿读。
+func dualConfirm(ctx context.Context, env ops.Env) (bool, error) {
+	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
+	if err != nil {
+		return false, err
+	}
+	rules, err := settings.Effective(ctx, env.Q, env.Caller.StoreID, day)
+	if err != nil {
+		return false, err
+	}
+	return rules.DraftDualConfirm(), nil
+}
+
+// needsOtherConfirmer 报告这张草稿是不是得由别人确认、而调用者恰是发起人：门店开了双人确认（dual），
+// 草稿是高风险的，发起人是调用者。confirm 拒绝和 view 的 can_confirm 共用这一个判断。
+func (s service) needsOtherConfirmer(caller ops.Caller, d dbgen.AiDraft, steps []dbgen.AiDraftStep, dual bool) bool {
+	return dual && d.Initiator == caller.StaffID && s.highRisk(d.Operation, steps)
+}
+
+// viewOne 读一次双人确认设置再出一张草稿的视图，给单张草稿的路径用。
+func (s service) viewOne(ctx context.Context, env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) (*Draft, error) {
+	dual, err := dualConfirm(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	return s.view(env, d, steps, dual)
+}
+
 // ViewsByIDs 按 ID 批量读取调用者现在可见的草稿，附带当前状态和预览。
 // 不存在或不可见的草稿直接略去；只对仍为 pending 的草稿生成预览。
 func ViewsByIDs(ctx context.Context, registry *ops.Registry, env ops.Env, ids []uuid.UUID) (map[uuid.UUID]DraftView, error) {
@@ -191,12 +239,16 @@ func ViewsByIDs(ctx context.Context, registry *ops.Registry, env ops.Env, ids []
 	if err != nil {
 		return nil, err
 	}
+	dual, err := dualConfirm(ctx, env)
+	if err != nil {
+		return nil, err
+	}
 	s := service{registry: registry}
 	for _, d := range rows {
 		if !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d, steps[d.ID])
+		item, err := s.view(env, d, steps[d.ID], dual)
 		if err != nil {
 			return nil, err
 		}
@@ -231,12 +283,16 @@ func PendingByReminders(ctx context.Context, registry *ops.Registry, env ops.Env
 	if err != nil {
 		return nil, err
 	}
+	dual, err := dualConfirm(ctx, env)
+	if err != nil {
+		return nil, err
+	}
 	s := service{registry: registry}
 	for _, d := range rows {
 		if d.ReminderID == nil || !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d, steps[d.ID])
+		item, err := s.view(env, d, steps[d.ID], dual)
 		if err != nil {
 			return nil, err
 		}
@@ -271,7 +327,7 @@ func (s service) create(ctx context.Context, env ops.Env, name string, params js
 	if err != nil {
 		return nil, err
 	}
-	return s.view(env, d, nil)
+	return s.viewOne(ctx, env, d, nil)
 }
 
 // businessDay 取当前营业日和它的草稿过期时刻。
@@ -365,21 +421,63 @@ func pending(d dbgen.AiDraft) error {
 	return nil
 }
 
-func (s service) list(ctx context.Context, env ops.Env, _ *struct{}) (*List, error) {
-	rows, err := env.Q.ListDrafts(ctx, env.Caller.StoreID)
+func (s service) list(ctx context.Context, env ops.Env, in *ListDraftsInput) (*List, error) {
+	dual, err := dualConfirm(ctx, env)
 	if err != nil {
 		return nil, err
 	}
+	// status 的取值由参数 schema 限定为 pending、decided，不填按 pending。
+	if in.Status == DraftStatusDecided {
+		return s.listDecided(ctx, env, in.BeforeID, dual)
+	}
+	rows, err := env.Q.ListPendingDrafts(ctx, dbgen.ListPendingDraftsParams{StoreID: env.Caller.StoreID, Now: stamp(env.Now)})
+	if err != nil {
+		return nil, err
+	}
+	return s.visibleViews(ctx, env, rows, dual, -1)
+}
+
+// listDecided 取一页已处理的草稿，最新的在前：一页凑满 decidedPageSize 条调用者看得到的，库里取出的批里看不到的跳过、接着往前取；
+// 不满一页就是到底了。
+func (s service) listDecided(ctx context.Context, env ops.Env, before *uuid.UUID, dual bool) (*List, error) {
+	out := &List{Drafts: []Draft{}}
+	for len(out.Drafts) < decidedPageSize {
+		rows, err := env.Q.ListDecidedDrafts(ctx, dbgen.ListDecidedDraftsParams{StoreID: env.Caller.StoreID, Now: stamp(env.Now), BeforeID: before, RowLimit: decidedBatch})
+		if err != nil {
+			return nil, err
+		}
+		page, err := s.visibleViews(ctx, env, rows, dual, decidedPageSize-len(out.Drafts))
+		if err != nil {
+			return nil, err
+		}
+		out.Drafts = append(out.Drafts, page.Drafts...)
+		if len(rows) < decidedBatch {
+			break
+		}
+		// 凑满时停在最后一条可见的上，下一页从它之后开始。
+		if len(out.Drafts) >= decidedPageSize {
+			break
+		}
+		before = &rows[len(rows)-1].ID
+	}
+	return out, nil
+}
+
+// visibleViews 把一批草稿里调用者看得到的出成视图，最多 limit 条（负数不限）。
+func (s service) visibleViews(ctx context.Context, env ops.Env, rows []dbgen.AiDraft, dual bool, limit int) (*List, error) {
 	steps, err := loadSteps(ctx, env, rows)
 	if err != nil {
 		return nil, err
 	}
 	out := &List{Drafts: []Draft{}}
 	for _, d := range rows {
+		if limit >= 0 && len(out.Drafts) >= limit {
+			break
+		}
 		if !s.visible(env, d, steps[d.ID]) {
 			continue
 		}
-		item, err := s.view(env, d, steps[d.ID])
+		item, err := s.view(env, d, steps[d.ID], dual)
 		if err != nil {
 			return nil, err
 		}
@@ -411,7 +509,7 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 	if err != nil {
 		return nil, err
 	}
-	item, err := s.view(env, d, steps)
+	item, err := s.viewOne(ctx, env, d, steps)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +604,7 @@ func (s service) update(ctx context.Context, env ops.Env, in *UpdateInput) (*Dra
 	if err := event(ctx, env, d, "modified", before, &beforeSummary); err != nil {
 		return nil, err
 	}
-	return s.view(env, d, nil)
+	return s.viewOne(ctx, env, d, nil)
 }
 
 // restoreMaskedPhones 把新参数里原样回传的打码手机号换回已存储的完整号码，
@@ -636,7 +734,7 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	}
 	// 确认保存时版本加一，所以重放带的版本（确认时看到的那一版）比现在的小一。
 	if decidedBy(d, env.Caller.StaffID, "confirmed", "confirmed_modified") && d.Version == in.Version+1 {
-		return s.view(env, d, steps)
+		return s.viewOne(ctx, env, d, steps)
 	}
 	if err := s.settled(ctx, env, d); err != nil {
 		return nil, err
@@ -652,15 +750,11 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 			return nil, err
 		}
 	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
+	dual, err := dualConfirm(ctx, env)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := settings.Effective(ctx, env.Q, env.Caller.StoreID, day)
-	if err != nil {
-		return nil, err
-	}
-	if rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID && s.highRisk(d.Operation, steps) {
+	if s.needsOtherConfirmer(env.Caller, d, steps, dual) {
 		return nil, ops.Rule("高风险草稿必须由另一人确认")
 	}
 	env.DraftID = &d.ID
@@ -714,7 +808,7 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 			return nil, err
 		}
 	}
-	return s.view(env, d, steps)
+	return s.viewOne(ctx, env, d, steps)
 }
 
 // reject 拒绝草稿。同一人重复拒绝已由他拒绝的草稿是重放：返回当前草稿（原因保持第一次的），不写事件、不送回 AI。
@@ -724,7 +818,7 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 		return nil, err
 	}
 	if decidedBy(d, env.Caller.StaffID, "rejected") {
-		return s.view(env, d, steps)
+		return s.viewOne(ctx, env, d, steps)
 	}
 	if err := s.settled(ctx, env, d); err != nil {
 		return nil, err
@@ -743,5 +837,5 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 	if err := s.registry.DraftResolved(ctx, env, d.ID, "rejected", in.Reason); err != nil {
 		return nil, err
 	}
-	return s.view(env, d, steps)
+	return s.viewOne(ctx, env, d, steps)
 }

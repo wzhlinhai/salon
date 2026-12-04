@@ -61,7 +61,7 @@ type MyReminderDraft struct {
 	ID      uuid.UUID `json:"id"`
 	Summary string    `json:"summary"`
 	Status  string    `json:"status" enum:"pending"`
-	// CanConfirm 是本人现在能不能确认这张草稿，口径同 list_drafts。
+	// CanConfirm 是本人现在能不能确认这张草稿，口径同 list_drafts（含双人确认）。
 	CanConfirm bool `json:"can_confirm"`
 	// HighRisk 是这张草稿是不是高风险，口径同 list_drafts。
 	HighRisk bool `json:"high_risk"`

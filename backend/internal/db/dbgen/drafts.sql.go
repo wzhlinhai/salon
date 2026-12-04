@@ -286,6 +286,67 @@ func (q *Queries) InsertDraftFeedback(ctx context.Context, arg InsertDraftFeedba
 	return i, err
 }
 
+const listDecidedDrafts = `-- name: ListDecidedDrafts :many
+SELECT a.id, a.tenant_id, a.store_id, a.initiator, a.operation, a.utterance, a.params, a.original_params, a.summary, a.status, a.business_date, a.expires_at, a.created_at, a.decided_at, a.decided_by, a.reject_reason, a.version, a.reminder_id, a.result FROM ai_drafts a
+WHERE a.store_id = $1 AND NOT (a.status = 'pending' AND a.expires_at > $2)
+    AND ($3::uuid IS NULL OR (a.created_at, a.id) < (SELECT b.created_at, b.id FROM ai_drafts b WHERE b.id = $3 AND b.store_id = $1))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT $4
+`
+
+type ListDecidedDraftsParams struct {
+	StoreID  uuid.UUID
+	Now      pgtype.Timestamptz
+	BeforeID *uuid.UUID
+	RowLimit int32
+}
+
+// 已处理 = 待确认且未到期以外的全部（含持久化仍是 pending 但已到期的）。before_id 指向不存在或别店的草稿时比较为空，返回空页。
+func (q *Queries) ListDecidedDrafts(ctx context.Context, arg ListDecidedDraftsParams) ([]AiDraft, error) {
+	rows, err := q.db.Query(ctx, listDecidedDrafts,
+		arg.StoreID,
+		arg.Now,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiDraft
+	for rows.Next() {
+		var i AiDraft
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.StoreID,
+			&i.Initiator,
+			&i.Operation,
+			&i.Utterance,
+			&i.Params,
+			&i.OriginalParams,
+			&i.Summary,
+			&i.Status,
+			&i.BusinessDate,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.DecidedAt,
+			&i.DecidedBy,
+			&i.RejectReason,
+			&i.Version,
+			&i.ReminderID,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDraftSteps = `-- name: ListDraftSteps :many
 SELECT tenant_id, store_id, draft_id, seq, operation, params, preview, result FROM ai_draft_steps
 WHERE store_id = $1 AND draft_id = ANY($2::uuid[])
@@ -314,50 +375,6 @@ func (q *Queries) ListDraftSteps(ctx context.Context, arg ListDraftStepsParams) 
 			&i.Operation,
 			&i.Params,
 			&i.Preview,
-			&i.Result,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listDrafts = `-- name: ListDrafts :many
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id=$1 ORDER BY created_at, id
-`
-
-func (q *Queries) ListDrafts(ctx context.Context, storeID uuid.UUID) ([]AiDraft, error) {
-	rows, err := q.db.Query(ctx, listDrafts, storeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AiDraft
-	for rows.Next() {
-		var i AiDraft
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.StoreID,
-			&i.Initiator,
-			&i.Operation,
-			&i.Utterance,
-			&i.Params,
-			&i.OriginalParams,
-			&i.Summary,
-			&i.Status,
-			&i.BusinessDate,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.DecidedAt,
-			&i.DecidedBy,
-			&i.RejectReason,
-			&i.Version,
-			&i.ReminderID,
 			&i.Result,
 		); err != nil {
 			return nil, err
@@ -436,6 +453,56 @@ type ListDueDraftsParams struct {
 // 到期仍待确认的草稿，加锁；后台扫描和起草时的批量过期共用，逐张标过期并通知。
 func (q *Queries) ListDueDrafts(ctx context.Context, arg ListDueDraftsParams) ([]AiDraft, error) {
 	rows, err := q.db.Query(ctx, listDueDrafts, arg.StoreID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiDraft
+	for rows.Next() {
+		var i AiDraft
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.StoreID,
+			&i.Initiator,
+			&i.Operation,
+			&i.Utterance,
+			&i.Params,
+			&i.OriginalParams,
+			&i.Summary,
+			&i.Status,
+			&i.BusinessDate,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.DecidedAt,
+			&i.DecidedBy,
+			&i.RejectReason,
+			&i.Version,
+			&i.ReminderID,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingDrafts = `-- name: ListPendingDrafts :many
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id = $1 AND status = 'pending' AND expires_at > $2
+ORDER BY created_at, id
+`
+
+type ListPendingDraftsParams struct {
+	StoreID uuid.UUID
+	Now     pgtype.Timestamptz
+}
+
+func (q *Queries) ListPendingDrafts(ctx context.Context, arg ListPendingDraftsParams) ([]AiDraft, error) {
+	rows, err := q.db.Query(ctx, listPendingDrafts, arg.StoreID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
