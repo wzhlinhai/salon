@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from mgj import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, rehearse, replay, seed
+from mgj import ai_lists, extract, fixture, history, load, loadtest, money_invariants, payroll_recon, rehearse, replay, seed
 from mgj.__main__ import main
 from mgj.client import ApiError, Client
 
@@ -1850,6 +1850,85 @@ class ReplayTests(unittest.TestCase):
             report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
             self.assertIn("negative_opening_balance", report)
 
+    def test_money_invariants_run_after_replay_and_land_in_both_reports(self):
+        state = ReplayStubState()
+        api = self.start_stub(state)
+        checked = []
+
+        def fake_check(container):
+            checked.append(container)
+            return {
+                "status": "ok",
+                "total_violations": 1,
+                "invariants": [
+                    {
+                        "name": "card_principal_balance",
+                        "title": "卡本金余额 = 本金流水之和",
+                        "checked": 3,
+                        "violations": 1,
+                        "examples": [{"ref": "card-1", "detail": "余额 1.00，流水合计 2.00"}],
+                    }
+                ],
+            }
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = self.fixture(root, state)
+            with mock.patch.object(money_invariants, "check_container", fake_check):
+                result = replay.run(
+                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
+                    db_container="dev-db",
+                )
+            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+            payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
+            plain = replay.run(
+                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "plain"
+            )
+        self.assertEqual(checked, ["dev-db"])
+        self.assertEqual(result["money_invariants"]["total_violations"], 1)
+        self.assertEqual(payload["money_invariants"]["invariants"][0]["examples"][0]["ref"], "card-1")
+        self.assertIn("## 钱的不变量", report)
+        self.assertIn("`card-1`", report)
+        self.assertNotIn("money_invariants", plain)
+
+    def test_money_invariants_unavailable_does_not_fail_the_replay(self):
+        state = ReplayStubState()
+        api = self.start_stub(state)
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = self.fixture(root, state)
+            done = mock.Mock(returncode=1, stdout="", stderr="no such container")
+            with mock.patch.object(money_invariants.subprocess, "run", return_value=done):
+                result = replay.run(
+                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
+                    db_container="gone",
+                )
+            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+        self.assertEqual(result["money_invariants"]["status"], "unavailable")
+        self.assertGreater(result["bills_replayed"], 0)
+        self.assertIn("巡检没有运行成功", report)
+
+    def test_money_invariants_also_run_when_replay_aborts(self):
+        state = ReplayStubState()
+        api = self.start_stub(state)
+        state.fail_operation = ("change_setting", 409, "生效日期不能早于今天（2026-11-15）")
+        calls = []
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = self.fixture(root, state)
+            with mock.patch.object(
+                money_invariants, "check_container",
+                lambda container: calls.append(container) or {"status": "ok", "total_violations": 0, "invariants": []},
+            ):
+                with self.assertRaisesRegex(RuntimeError, "生效日期"):
+                    replay.run(
+                        db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
+                        db_container="dev-db",
+                    )
+            payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
+        self.assertEqual(calls, ["dev-db"])
+        self.assertEqual(payload["money_invariants"]["total_violations"], 0)
+
     def test_scheme_resolution_and_unknown_name_abort(self):
         scheme = json.loads(self.scheme_path().read_text(encoding="utf-8"))["commission"]
         staff = {"张岩": "staff-1", "李锦": "staff-2"}
@@ -3083,6 +3162,7 @@ def recon_record(bill_no, status, lines, reason=None, source=(), ours=()):
 class PayrollReconTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.containers = []
         FakeReconClient.calls = self.calls
         FakeReconClient.lock_error = None
         FakeReconClient.lines = {
@@ -3145,13 +3225,14 @@ class PayrollReconTests(unittest.TestCase):
         )
         return db
 
-    def fake_replay(self, db_path, month, api, account, password, scheme, out, records_out=None):
+    def fake_replay(self, db_path, month, api, account, password, scheme, out, records_out=None, db_container=None):
         self.calls.append(("replay", month))
+        self.containers.append(db_container)
         if month in self.replay_failure:
             failure = self.replay_failure[month]
             raise failure if isinstance(failure, Exception) else RuntimeError(failure)
         records_out.extend(self.records[month])
-        return {
+        result = {
             "business_date": "2026-11-15",
             "bills_total": 6,
             "bills_replayed": 3,
@@ -3162,6 +3243,17 @@ class PayrollReconTests(unittest.TestCase):
                 "missing_items": {"count": 1, "examples": ["B-5"]},
             },
         }
+        if db_container is not None:
+            result["money_invariants"] = {
+                "status": "ok",
+                "total_violations": 2,
+                "invariants": [
+                    {"name": "card_principal_balance", "title": "t", "checked": 4, "violations": 2,
+                     "examples": [{"ref": "card-secret-id", "detail": "d"}]},
+                    {"name": "debt_not_overpaid", "title": "t", "checked": 4, "violations": 0, "examples": []},
+                ],
+            }
+        return result
 
     def run_recon(self, root, months=("2026-09", "2026-10"), **options):
         db = self.archive(root)
@@ -3193,6 +3285,24 @@ class PayrollReconTests(unittest.TestCase):
                 **options,
             )
         return result, out
+
+    def test_money_invariant_summary_per_month_without_examples(self):
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-09",), db_container="dev-db")
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+            raw = (out / "payroll-recon.json").read_text(encoding="utf-8")
+        self.assertEqual(self.containers, ["dev-db"])
+        self.assertEqual(result["months"][0]["money_invariants"]["violations"]["card_principal_balance"], 2)
+        self.assertIn("钱的不变量：违反 2 项（card_principal_balance 2）", report)
+        self.assertNotIn("card-secret-id", report + raw)
+
+    def test_money_invariants_off_by_default(self):
+        with TemporaryDirectory() as temp:
+            result, out = self.run_recon(Path(temp), months=("2026-09",))
+            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        self.assertEqual(self.containers, [None])
+        self.assertNotIn("money_invariants", result["months"][0])
+        self.assertNotIn("钱的不变量", report)
 
     def test_parse_months(self):
         self.assertEqual(

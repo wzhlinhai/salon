@@ -11,7 +11,7 @@ import subprocess
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import money, replay, seed
+from . import money, money_invariants, replay, seed
 from .client import ApiError, Client
 
 DEFAULT_THRESHOLD = "50"
@@ -309,6 +309,7 @@ def run(
     threshold=DEFAULT_THRESHOLD,
     rule_change_months=(),
     reset_timeout=DEFAULT_RESET_TIMEOUT,
+    db_container=None,
 ):
     """逐月 reset、seed、回放、锁工资月、取工资表，写 payroll-recon.json / .md 并返回结果。
 
@@ -357,6 +358,7 @@ def run(
                 names_by_month.append(employees["staff"])
                 all_names |= {row["name"] for row in employees["staff"]}
                 seed.run(api, account, password, catalog_path)
+                replay_options = {} if db_container is None else {"db_container": db_container}
                 result = replay.run(
                     db_path,
                     month,
@@ -366,6 +368,7 @@ def run(
                     scheme_path,
                     out / "replay" / month,
                     records_out=records,
+                    **replay_options,
                 )
                 payroll_month = replay._text(result["business_date"])[:7]
                 client = Client(api)
@@ -394,6 +397,8 @@ def run(
                         "no_mgj_rows": no_mgj_rows,
                     }
                 )
+                if "money_invariants" in result:
+                    entry["money_invariants"] = money_invariants.summary(result["money_invariants"])
             except Exception as error:  # noqa: BLE001 - 任何异常只算这个月失败
                 entry["status"] = "failed"
                 entry["_category"] = type(error).__name__
@@ -510,6 +515,13 @@ def _source_lines(entry):
     return lines
 
 
+def _money_line(summary):
+    if summary["status"] != "ok":
+        return "钱的不变量：巡检没有运行成功。"
+    bad = [name + " " + str(count) for name, count in summary["violations"].items() if count]
+    return "钱的不变量：" + ("违反 " + str(summary["total_violations"]) + " 项（" + "、".join(bad) + "）；示例见该月回放报告。" if bad else "全部为 0。")
+
+
 def _month_section(entry):
     lines = ["### " + entry["month"], ""]
     if entry["status"] != "ok":
@@ -529,6 +541,8 @@ def _month_section(entry):
                if entry["unattributed_bills"] else "")
             + "。"
         )
+    if "money_invariants" in entry:
+        lines.append(_money_line(entry["money_invariants"]))
     lines.append("")
     lines += _month_table(entry)
     sources = _source_lines(entry)
