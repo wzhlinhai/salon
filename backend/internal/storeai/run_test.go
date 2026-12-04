@@ -160,7 +160,7 @@ func TestStoreRunSchedulesFollowUp(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "minutes": 30}),
 		finalTurn("已定跟进"),
@@ -184,7 +184,7 @@ func TestStoreRunCreatesRequestAndFollowUp(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`","redeemed_by":"`+staff.String()+`"}`)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`","redeemed_by":"`+staff.String()+`"}`)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id}),
 		finalTurn("已交办"),
@@ -218,7 +218,7 @@ func TestStoreRunHasNoRemindMe(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	names := model.toolNames(0)
@@ -253,7 +253,7 @@ func TestStoreRunRejectsForeignTargets(t *testing.T) {
 	if _, err := shop.Pool.Exec(context.Background(), "INSERT INTO staff (id,tenant_id,store_id,name,number) VALUES ($1,$2,$3,'外店员工','009')", sameTenantStaff, shop.Res.TenantID, otherStore); err != nil {
 		t.Fatal(err)
 	}
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+local.String(), local, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+local.String(), local, "{}")
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("create_request", map[string]any{"to_staff_id": sameTenantStaff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": local}),
 		toolTurn("create_request", map[string]any{"to_staff_id": foreignStaff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": local}),
@@ -334,7 +334,7 @@ func TestRunWithoutModelRetries(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return nil }, Logger: discardLogger()}
 	runOnce(t, shop, now, runner.Run)
 	events := allEvents(t, shop, storeInbox(t, shop).ID)
@@ -365,7 +365,7 @@ func TestRunFinishSetsSessionStatus(t *testing.T) {
 			shop := open(t)
 			now := at("2026-11-27", 10, 0)
 			id := insertCouponRedemption(t, shop, now)
-			emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+			emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 			args := map[string]any{"status": tc.status}
 			if tc.waiting != "" {
 				args["waiting_for"] = tc.waiting
@@ -388,7 +388,7 @@ func TestStorePromptUsesAISettings(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	setAIHandoverSetting(t, shop, now, settings.KeyAICouponLinkWaitMinutes, 45)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	prompt := model.systemPrompt()
@@ -504,7 +504,7 @@ func TestChatErrorAfterWriteFinishesEvents(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{
 		turns: []ai.Message{toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id})},
 		errAt: 2, err: errors.New("model down"),
@@ -527,7 +527,7 @@ func TestChatErrorBeforeWriteRetries(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{
 		turns: []ai.Message{toolTurn("get_redemption", map[string]any{"key": "missing"})},
 		errAt: 2, err: errors.New("model down"),
@@ -544,7 +544,7 @@ func TestCreateRequestDeduplicatesOpenRequest(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	args := map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id}
 	twice := toolTurn("create_request", args)
 	// 参数不同才不会被「重复调用」拦下，走到按对象和收件人去重的分支。

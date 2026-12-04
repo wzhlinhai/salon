@@ -294,7 +294,7 @@ func TestRecallIsPlacedAfterTheDailyBlock(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	seedNotes(t, shop, storeInbox(t, shop).ID, map[string]string{"cash": "券要先核对"})
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	mc := &memoryClassifier{recall: picks("notes/cash.md")}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
@@ -471,7 +471,7 @@ func TestExtractionRunsAfterStoreAndStaffRuns(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	staffID, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staffID, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静"), finalTurn("安静")}}
 	mc := &memoryClassifier{extract: candidates(candidate("notes/habit.md", "practice", "做法"))}
@@ -767,7 +767,7 @@ func TestExtractionInputTruncatesToolResults(t *testing.T) {
 	long := strings.Repeat("长", 1000)
 	writeMemory(t, shop, storeInbox(t, shop).ID, "notes/big.md", long)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{toolTurn("memory_read", map[string]any{"path": "notes/big.md"}), finishTurn()}}
 	mc := &memoryClassifier{}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
@@ -844,7 +844,7 @@ func TestRecallKeywordFallbackIgnoresEventKeyNames(t *testing.T) {
 		"other": "完全无关的内容",
 	})
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, `{"subject":"咖啡券"}`)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, `{"subject":"咖啡券"}`)
 	mc := &memoryClassifier{recallErr: errors.New("上游 500")}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
@@ -893,7 +893,7 @@ func TestExtractionDoesNotRunWhenSavingTheResultFails(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	after := 0
 	run := func(context.Context, storeai.RunInput) (storeai.RunResult, error) {
 		return storeai.RunResult{
@@ -908,7 +908,7 @@ func TestExtractionDoesNotRunWhenSavingTheResultFails(t *testing.T) {
 	ok := func(context.Context, storeai.RunInput) (storeai.RunResult, error) {
 		return storeai.RunResult{AfterSave: func(context.Context) { after++ }}, nil
 	}
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked2:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked2:"+id.String(), id, "{}")
 	runOnce(t, shop, now.Add(time.Hour), ok)
 	if after != 1 {
 		t.Fatalf("AfterSave ran %d times after a good save, want 1", after)

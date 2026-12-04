@@ -395,7 +395,7 @@ func TestStoreRunHasNoDraftToolsEmployeeRunHasThem(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	shop.SetNow(now)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	runner := newRunner(shop, model)
 	runOnce(t, shop, now, runner.Run)
 	if names := model.toolNames(0); contains(names, "create_customer") || contains(names, "compose_draft") {

@@ -58,7 +58,7 @@ func TestStoreRunWritesModelCallRows(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{
 		withUsage(toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "minutes": 30}), 100, 60, 10),
 		finalTurn("好"),
@@ -83,7 +83,7 @@ func TestStoreRunModelErrorWritesFailedRow(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{errAlways: true, err: &ai.ModelError{Status: 503}}
 	runner := newRunner(shop, model)
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }
@@ -141,7 +141,7 @@ func TestRunSurvivesRecordingFailure(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	if _, err := shop.Pool.Exec(context.Background(), `DROP TABLE ai_model_calls`); err != nil {
 		t.Fatal(err)
 	}

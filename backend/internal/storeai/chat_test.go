@@ -456,7 +456,7 @@ func TestSlowInboxDoesNotHoldUpChat(t *testing.T) {
 		}
 		return storeai.RunResult{Status: "active"}, nil
 	}
-	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventCouponRedeemed, source("slow"),
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventFollowUpDue, source("slow"),
 		storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: uuid.New()}, "{}")
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -501,11 +501,11 @@ func TestPendingOnlyForOpenChatEvents(t *testing.T) {
 	first, _ := mustSend(t, shop, token, "第一个会话", nil)
 	second, _ := mustSend(t, shop, token, "第二个会话", nil)
 	// 门店收件箱里的别的事件不算。
-	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventCouponRedeemed, source("pending"),
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventFollowUpDue, source("pending"),
 		storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: uuid.New()}, "{}")
 	// 同一个会话对象上别的种类的事件也不算。
 	third, _ := mustSend(t, shop, token, "第三个会话", nil)
-	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventCouponRedeemed, source("other-kind"),
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventFollowUpDue, source("other-kind"),
 		storeai.Subject{Kind: storeai.SubjectAIConversation, ID: uuid.MustParse(third)}, "{}")
 	if _, err := shop.Pool.Exec(context.Background(), "UPDATE ai_inbox_events SET status='done' WHERE subject_id=$1 AND kind='chat_message'", third); err != nil {
 		t.Fatal(err)

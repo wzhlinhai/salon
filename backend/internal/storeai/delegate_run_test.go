@@ -111,7 +111,7 @@ func TestStoreRunDelegateKeepsOnlyTheConclusionAndRecordsTheSubRun(t *testing.T)
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查这张核销的情况"), finishTurn()}}
 	child := newSubModel(toolTurn("get_redemption", map[string]any{"key": "missing"}), finalTurn("没有这张核销"))
 	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
@@ -258,7 +258,7 @@ func TestResumeOpensANewSubRunWhenNoneWasStored(t *testing.T) {
 func TestResumeWithNewEventsAnswersTheDelegateCallBeforeThem(t *testing.T) {
 	f, session := crashedWithDelegateCall(t)
 	seedSubRun(t, f, session, "done", "上次查到的结论", `[]`)
-	emitEvent(t, f.shop, storeInbox(t, f.shop), f.now, storeai.EventCouponRedeemed, source("new"), f.subject, `{"which":"new"}`)
+	emitEvent(t, f.shop, storeInbox(t, f.shop), f.now, storeai.EventFollowUpDue, source("new"), f.subject, `{"which":"new"}`)
 	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, newSubModel()
 	f.resumeWith(t, parent, child)
 

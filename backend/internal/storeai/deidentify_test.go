@@ -130,9 +130,9 @@ func TestStoreRunSendsCodesAndKeepsThemAcrossRuns(t *testing.T) {
 		toolTurn("get_customer", map[string]any{"id": first}), finalTurn("甲已看"),
 		toolTurn("get_customer", map[string]any{"id": second}), toolTurn("get_customer", map[string]any{"id": first}), finalTurn("乙和甲已看"),
 	}}
-	emitEvent(t, shop, inbox, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+redemption.String(), subject, `{}`)
+	emitEvent(t, shop, inbox, now, storeai.EventFollowUpDue, "coupon_redeemed:"+redemption.String(), subject, `{}`)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	emitEvent(t, shop, inbox, now, storeai.EventCouponRedeemed, "coupon_redeemed:again:"+redemption.String(), subject, `{}`)
+	emitEvent(t, shop, inbox, now, storeai.EventFollowUpDue, "coupon_redeemed:again:"+redemption.String(), subject, `{}`)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 
 	if model.calls != 5 {

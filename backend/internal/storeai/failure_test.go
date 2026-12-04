@@ -87,11 +87,11 @@ func TestFailedEventReminderOncePerSubject(t *testing.T) {
 	inbox := storeInbox(t, shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: uuid.New()}
 	t0 := at("2026-11-27", 10, 0)
-	emitEvent(t, shop, inbox, t0, storeai.EventCouponRedeemed, source("first"), subject, "{}")
+	emitEvent(t, shop, inbox, t0, storeai.EventFollowUpDue, source("first"), subject, "{}")
 	last := exhaustRetries(t, shop, t0)
 	// 第二个事件在同一对象上再次失败：老板已有这个对象的失败提醒，不再发；提醒已经送出（sent）也算有。
 	later := last.Add(time.Hour)
-	emitEvent(t, shop, inbox, later, storeai.EventCouponLinked, source("second"), subject, "{}")
+	emitEvent(t, shop, inbox, later, storeai.EventFollowUpDue, source("second"), subject, "{}")
 	exhaustRetries(t, shop, later)
 	for _, owner := range []uuid.UUID{shop.Res.OwnerID, second} {
 		if rows := failureRows(t, shop, owner); len(rows) != 1 {
@@ -100,7 +100,7 @@ func TestFailedEventReminderOncePerSubject(t *testing.T) {
 	}
 	// 换一个对象仍然通知。
 	other := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: uuid.New()}
-	emitEvent(t, shop, inbox, later.Add(time.Hour), storeai.EventCouponRedeemed, source("third"), other, "{}")
+	emitEvent(t, shop, inbox, later.Add(time.Hour), storeai.EventFollowUpDue, source("third"), other, "{}")
 	exhaustRetries(t, shop, later.Add(time.Hour))
 	if rows := failureRows(t, shop, shop.Res.OwnerID); len(rows) != 2 {
 		t.Fatalf("reminders = %v, want one per subject", rows)

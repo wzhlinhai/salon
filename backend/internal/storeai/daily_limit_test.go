@@ -120,7 +120,7 @@ func requireOnlyQuotaReminders(t *testing.T, shop *optest.Shop, want int) {
 func emitRedemptionEvent(t *testing.T, shop *optest.Shop, now time.Time) uuid.UUID {
 	t.Helper()
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
 	return id
 }
 
