@@ -172,10 +172,37 @@ func conversationDraftResolved(ctx context.Context, q *dbgen.Queries, now time.T
 
 // announceConversationDone 在一组员工对话事件处理完（回答已存库，或失败说明已存、回答被丢弃）之后，
 // 通知这个会话流式接口的订阅者：这次回答已有结果，重新取会话即可。必须在存库的事务提交之后调用；不是员工对话的组什么都不做。
-func announceConversationDone(group eventGroup) {
-	if conversationGroup(group.subject) {
-		aiconversations.PublishStreamDone(group.subject.ID)
+// runErr 为空是成功（留下了草稿就是 drafts，否则 ok）；不为空是失败，reason 和存进对话的失败说明是同一句。
+func announceConversationDone(group eventGroup, result RunResult, runErr error) {
+	if !conversationGroup(group.subject) {
+		return
 	}
+	info := aiconversations.StreamDoneInfo{RunID: conversationRunID(group.events), Outcome: aiconversations.OutcomeOK}
+	switch {
+	case runErr != nil:
+		info.Outcome, info.Reason = aiconversations.OutcomeFailed, conversationFailureText(runErr)
+	case len(result.DraftIDs) > 0:
+		info.Outcome, info.DraftIDs = aiconversations.OutcomeDrafts, result.DraftIDs
+	}
+	aiconversations.PublishStreamDone(group.subject.ID, info)
+}
+
+// announceConversationFailed 在运行或保存失败、failGroup 处理完之后发 done：failGroup 返回 ErrLeaseLost 说明失败说明没存进库、
+// 别的 worker 会接手重跑，这时和保存时租约丢失一样按「没有结果」发 ok（run_id 保留）；否则发 failed。
+func announceConversationFailed(group eventGroup, result RunResult, runErr, failErr error) {
+	if errors.Is(failErr, ErrLeaseLost) {
+		announceConversationDone(group, RunResult{}, nil)
+		return
+	}
+	announceConversationDone(group, result, runErr)
+}
+
+// conversationRunID 是员工对话这一轮运行的编号：这一组事件里排第一个的事件编号（每次发话、每张草稿结果各有自己的事件，所以每一轮不同）。
+func conversationRunID(events []dbgen.AiInboxEvent) string {
+	if len(events) == 0 {
+		return ""
+	}
+	return events[0].ID.String()
 }
 
 // isConversationEvent 报告事件是不是员工对话的事件：它们失败时只在对话里告诉员工，不通知老板。
@@ -439,11 +466,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(record).WithStream(conversationStream(conversationID)).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
+		}).WithCallRecorder(record).WithStream(conversationStream(conversationID, conversationRunID(in.Events))).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
 		WithDelegate(r.classifierModel(in), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
 		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
-		Call: conversationToolCall(conversationID, memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call),
+		Call: conversationToolCall(conversationID, conversationRunID(in.Events), memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call),
 	})
 	chat.WithGuard(conversationGuard, subRunGuard)
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
@@ -453,7 +480,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	staffID := *in.Inbox.StaffID
 	// stored 记下回答是否真的存进了对话：员工撤回了话或会话没了，回答丢弃，也就不从里面提取记忆。
 	stored := false
-	result := RunResult{Commit: func(ctx context.Context, q *dbgen.Queries) error {
+	draftIDs := make([]uuid.UUID, len(answer.Drafts))
+	for i, view := range answer.Drafts {
+		draftIDs[i] = view.ID
+	}
+	result := RunResult{DraftIDs: draftIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
 		// 和撤回、删除互斥：先锁会话，再确认这批话还在。
 		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: staffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -496,9 +527,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 }
 
 // conversationStream 把这次运行的增量事件发给这个会话的流式订阅者；没人订阅就丢掉。
-func conversationStream(conversationID uuid.UUID) ai.StreamFunc {
+func conversationStream(conversationID uuid.UUID, runID string) ai.StreamFunc {
 	return func(event ai.StreamEvent) {
-		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: string(event.Kind), Text: event.Text})
+		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: string(event.Kind), Text: event.Text, RunID: runID})
 	}
 }
 
@@ -506,7 +537,7 @@ func conversationStream(conversationID uuid.UUID) ai.StreamFunc {
 var conversationExtraTools = append(slices.Clone(memoryTools), planUpdateTool)
 
 // conversationToolCall 执行员工对话的扩展工具：plan_update 成功后把整份清单发到流里（出错的那次不发），其余交给记忆工具。
-func conversationToolCall(conversationID uuid.UUID, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {
+func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {
 	return func(ctx context.Context, name, args string) (json.RawMessage, error) {
 		if name != planUpdateName {
 			return memory(ctx, name, args)
@@ -515,7 +546,7 @@ func conversationToolCall(conversationID uuid.UUID, memory func(ctx context.Cont
 		if err != nil {
 			return nil, err
 		}
-		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamPlan, Text: string(result)})
+		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamPlan, Text: string(result), RunID: runID})
 		return result, nil
 	}
 }

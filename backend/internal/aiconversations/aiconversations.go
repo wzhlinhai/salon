@@ -335,7 +335,7 @@ func (s service) rewind(ctx context.Context, env ops.Env, in *RewindConversation
 		emptied = true
 	}
 	// 撤回（或会话被删）之后流里还没存库的内容作废：提交后通知订阅者，前端重新取会话自然就没有了。
-	env.AfterCommit(func() { PublishStreamDone(c.ID) })
+	env.AfterCommit(func() { PublishStreamDone(c.ID, StreamDoneInfo{}) })
 	return &RewindConversationResult{ConversationID: c.ID, Emptied: emptied}, nil
 }
 

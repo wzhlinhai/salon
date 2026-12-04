@@ -1,17 +1,38 @@
 // AI 回答的流式事件（工单 #464）：后端 GET /api/ai/conversations/{id}/stream 发标准 SSE。
 // 要带 Authorization 头，EventSource 带不了，所以用 fetch 读流，这里自己拆事件。
+// 工单 #489 起每个事件带 run（这一次发话的运行编号，同一轮相同、下一轮不同；后端没带就是 undefined），
+// done 带结果：ok、drafts（附草稿编号）、failed（附给人看的原因）。字段见 backend/README.md「事件字段」。
 
 export interface PlanStep {
   step: string
   status: 'pending' | 'in_progress' | 'done'
 }
 
+export type StreamOutcome = 'ok' | 'drafts' | 'failed'
+
+export interface StreamDone {
+  kind: 'done'
+  run?: string
+  outcome: StreamOutcome
+  draftIds?: string[]
+  reason?: string
+}
+
+// AI 正在回的这句：流里来的文字、正在做的事（工具的中文名）和计划清单。存库后由取回的记录替换。
+// run 是正在显示的这一轮的运行编号（工单 #489）：别的轮的 reset 不清它，新一轮的字从空白开始。
+export interface StreamingReply {
+  text: string
+  tool: string
+  plan: PlanStep[]
+  run?: string
+}
+
 export type StreamEvent
-  = | { kind: 'delta', text: string }
-    | { kind: 'tool', label: string }
-    | { kind: 'plan', items: PlanStep[] }
-    | { kind: 'reset' }
-    | { kind: 'done' }
+  = | { kind: 'delta', text: string, run?: string }
+    | { kind: 'tool', label: string, run?: string }
+    | { kind: 'plan', items: PlanStep[], run?: string }
+    | { kind: 'reset', run?: string }
+    | StreamDone
 
 // 把收到的文字按 SSE 拆成事件：空行结束一个事件，「:」开头的是心跳注释，不认识的事件名和坏数据丢掉。
 // 一次收到的块可能断在事件中间，没拆完的部分留在 rest 里，和下一块拼起来再拆。
@@ -44,16 +65,26 @@ function toEvent(name: string, raw: string): StreamEvent | null {
   } catch {
     return null
   }
-  if (name === 'delta' && typeof data.text === 'string') return { kind: 'delta', text: data.text }
-  if (name === 'tool' && typeof data.label === 'string') return { kind: 'tool', label: data.label }
-  if (name === 'plan' && Array.isArray(data.items)) return { kind: 'plan', items: (data.items as PlanStep[]).filter(i => typeof i?.step === 'string' && ['pending', 'in_progress', 'done'].includes(i.status)) }
-  if (name === 'reset') return { kind: 'reset' }
-  if (name === 'done') return { kind: 'done' }
+  const run = typeof data.run_id === 'string' && data.run_id ? { run: data.run_id } : {}
+  if (name === 'delta' && typeof data.text === 'string') return { kind: 'delta', text: data.text, ...run }
+  if (name === 'tool' && typeof data.label === 'string') return { kind: 'tool', label: data.label, ...run }
+  if (name === 'plan' && Array.isArray(data.items)) return { kind: 'plan', items: (data.items as PlanStep[]).filter(i => typeof i?.step === 'string' && ['pending', 'in_progress', 'done'].includes(i.status)), ...run }
+  if (name === 'reset') return { kind: 'reset', ...run }
+  if (name === 'done') return toDone(data, run)
   return null
 }
 
-// 跟着一个会话的流读到 done 为止：返回 'done'；连不上、中途断了或被取消返回 'lost'，调用方退回轮询。
-export async function followStream(url: string, token: string | null, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<'done' | 'lost'> {
+// 老后端的 done 没有 outcome，按 ok 算；认不出的 outcome 也按 ok，前端照旧去取会话记录。
+function toDone(data: Record<string, unknown>, run: { run?: string }): StreamDone {
+  if (data.outcome === 'failed') return { kind: 'done', outcome: 'failed', reason: typeof data.reason === 'string' ? data.reason : '', ...run }
+  if (data.outcome === 'drafts' && Array.isArray(data.draft_ids)) {
+    return { kind: 'done', outcome: 'drafts', draftIds: data.draft_ids.filter((id): id is string => typeof id === 'string'), ...run }
+  }
+  return { kind: 'done', outcome: 'ok', ...run }
+}
+
+// 跟着一个会话的流读到 done 为止：返回那条 done；连不上、中途断了或被取消返回 'lost'，调用方退回轮询。
+export async function followStream(url: string, token: string | null, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<StreamDone | 'lost'> {
   let response: Response
   try {
     response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal })
@@ -70,7 +101,7 @@ export async function followStream(url: string, token: string | null, signal: Ab
       const parsed = parseSSE(buffer + value)
       buffer = parsed.rest
       for (const event of parsed.events) {
-        if (event.kind === 'done') return 'done'
+        if (event.kind === 'done') return event
         onEvent(event)
       }
     }
@@ -80,4 +111,20 @@ export async function followStream(url: string, token: string | null, signal: Ab
     // 读到 done 或出错都把连接断掉，后端随之取消订阅。
     void reader.cancel().catch(() => {})
   }
+}
+
+// 把流里的一条事件叠到正在显示的回答上。没带 run 的（老后端）都当作同一轮。
+// done 不改显示：读到 done 后由调用方取回存库的记录替换。
+export function applyStreamEvent(last: StreamingReply | null, event: StreamEvent): StreamingReply | null {
+  const sameRun = !event.run || !last?.run || event.run === last.run
+  // reset 只清它指的那一轮；别的轮（比如上一句晚到的重试）不动正在显示的这轮。
+  if (event.kind === 'reset') return sameRun ? { text: '', tool: '', plan: [], run: event.run ?? last?.run } : last
+  if (event.kind === 'done') return last
+  // 换了一轮：上一轮的字和清单不接着拼，从空白开始。
+  const shown = last && sameRun ? last : { text: '', tool: '', plan: [] }
+  const run = event.run ?? shown.run
+  if (event.kind === 'delta') return { ...shown, text: shown.text + event.text, tool: '', run }
+  // 调工具前说的是过渡话（「我先查一下」），不是回答：换成正在用的工具，回答从工具之后重新显示。
+  if (event.kind === 'tool') return { ...shown, text: '', tool: event.label, run }
+  return { ...shown, plan: event.items, run }
 }
