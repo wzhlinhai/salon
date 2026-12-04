@@ -151,6 +151,10 @@ func TestDefaultRolesMatchADR(t *testing.T) {
 	if byName["老板"]["is_owner"] != true {
 		t.Fatalf("老板 role = %v, want is_owner", byName["老板"])
 	}
+	// 老板角色没有权限行，但 list_roles 要把全部权限列出来，AI 才知道老板带 payroll.manage 等权限。
+	if got := permissions(optest.Result{Body: byName["老板"]}); len(got) != len(perm.Catalogue) || got["payroll.manage"] == nil {
+		t.Errorf("老板 permissions = %d 项，want %d 项且含 payroll.manage", len(got), len(perm.Catalogue))
+	}
 	for _, d := range perm.DefaultRoles {
 		got := permissions(optest.Result{Body: byName[d.Name]})
 		if len(got) != len(d.Grants) {

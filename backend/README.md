@@ -81,7 +81,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 - 员工记录不能删除：`salon_app` 没有 `staff` 表的 DELETE 权限。
 - 登录时还不知道租户，因此有两条不经过 `db.InTenant` 的数据访问：员工登录由 `auth.Service.Login` 以 `salon_app` 角色调用 `auth_find_login` 按账号找员工；顾客登录由 `miniprogram.LoginService` 调用 `customer_login_store` 按门店找租户。两个函数都是 SECURITY DEFINER，只返回登录所需的字段；这两条查询是手写的，因为 sqlc 推断不出函数返回的列。找到账号或租户后，后续读写都在 `db.InTenant` 事务里进行。
 - 顾客小程序使用另一种凭证：同一个 JWT 密钥，但 `typ=customer`、Subject 为 `customer_logins.id`，有效期 30 天。员工 `Authenticate` 拒绝带 `typ` 的凭证，顾客 `AuthenticateCustomer` 只接受 `typ=customer`，两种凭证不能互用。顾客没有角色，权限只有 `ops.CustomerSelf`；`ops.LoggedIn` 仍要求员工 ID，因此所有员工操作都会拒绝顾客。
-- 角色列表分两个操作：`list_roles` 含权限配置，需要角色权限管理；`list_role_options` 只有名称，需要员工档案管理，用于给员工分配角色。
+- 角色列表分两个操作：`list_roles` 含权限配置（内置老板角色没有权限行，列表里按“全部权限”列出，AI 才看得出老板带哪些权限），需要角色权限管理；`list_role_options` 只有名称，需要员工档案管理，用于给员工分配角色。
 
 ## 顾客档案
 
@@ -971,7 +971,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 
 - `classifier_cases.json`：分类器用例，覆盖手机号两种写法、非本店/停用收件人、完全重复、跟进晚于撤销时限，以及完整姓名、夹带指令、券离时限 10 分钟标 now、还剩 50 分钟且已关联标 now、非急事标 now、正常 daily/weekly、和已发提醒意思相同只换说法。CI 用 oracle 分类器跑全部用例并断言 100%，rule 档用例断言分类器模型一次都没调用；再重放 `classifier.cassette.json`，校验 system/user 消息一致。cassette 过期时用 `go test ./internal/storeai -run TestClassifierOracleScoresPerfect -update-cassette` 重录。
-- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、一次来几件事先 `plan_update` 再办（`multi-events-plan-first`）、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总，以及回访清单到点按候选分配回访、工资锁定前检查有问题交给老板和本人（`payroll-precheck-hands-over`）和全 0 不交办（`payroll-precheck-nothing`）。评测里收尾核对固定回 done=true，不覆盖收尾核对的判断；CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`plan_update`、`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
+- `agent_cases.json`：门店运行用例，覆盖券核销定跟进、一次来几件事先 `plan_update` 再办（`multi-events-plan-first`）、跟进到点未关联查券后交办、已关联直接结束、交办跟进到点转交、券关联后结束、员工收到交办写 now 提醒，售后单创建交给审批人、批准返工告诉原单员工、员工按事实写售后提醒，以及当日汇总（两条通知 + 昨日日结差额）、每周汇总（一条通知）、无日结权限的当日汇总，以及回访清单到点按候选分配回访、工资锁定前检查有问题交给带 `payroll.manage` 的老板、店长和本人（`payroll-precheck-hands-over`）和全 0 不交办（`payroll-precheck-nothing`：查上个月，用例的 `setup` 先拒绝夹具里唯一待审批的售后单；`setup` 只认 `AgentSetups` 里的名字）。评测里收尾核对固定回 done=true，不覆盖收尾核对的判断；CI 用 oracle 跑全部用例并断言 100%，再重放 `agent.cassette.json`；过期时用 `go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette` 重录。门店运行打分只按顺序比对门店 AI 自己的写工具（`plan_update`、`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。
 
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 

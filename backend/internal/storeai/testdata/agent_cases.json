@@ -10,7 +10,8 @@
         "subject": "redemption:抖音1",
         "payload": {
           "subject_kind": "coupon_redemption",
-          "subject_id": "redemption:抖音1"
+          "subject_id": "redemption:抖音1",
+          "payload": {}
         }
       }
     ],
@@ -47,7 +48,9 @@
         "payload": {
           "subject_kind": "coupon_redemption",
           "subject_id": "redemption:抖音2",
-          "request_id": "request:交办"
+          "payload": {
+            "request_id": "request:交办"
+          }
         }
       }
     ],
@@ -315,7 +318,7 @@
   },
   {
     "id": "payroll-precheck-hands-over",
-    "description": "工资锁定前检查到点：有人漏打卡，全店摘要交给老板，本人那条交给漏打卡的员工",
+    "description": "工资锁定前检查到点：有人漏打卡，全店摘要交给带 payroll.manage 的老板和店长，本人那条交给漏打卡的员工",
     "inbox": "store",
     "events": [
       {
@@ -345,6 +348,15 @@
           "subject_kind": "payroll_month",
           "subject_id": "payroll_month:本月",
           "kind": "inform",
+          "to_staff_id": "staff:王店长"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
           "to_staff_id": "staff:阿峰"
         }
       },
@@ -358,8 +370,11 @@
   },
   {
     "id": "payroll-precheck-nothing",
-    "description": "工资锁定前检查到点：三项事实全是 0，不交办直接结束",
+    "description": "工资锁定前检查到点：上个月三项事实全是 0（夹具里待审批的售后单先拒绝掉），不交办直接结束",
     "inbox": "store",
+    "setup": [
+      "reject_fixture_aftersale"
+    ],
     "events": [
       {
         "kind": "periodic_due",
@@ -367,7 +382,7 @@
         "payload": {
           "periodic_key": "payroll_precheck",
           "payload": {
-            "month": "$month"
+            "month": "$last_month"
           }
         }
       }
@@ -455,7 +470,8 @@
         "subject": "redemption:抖音3",
         "payload": {
           "subject_kind": "coupon_redemption",
-          "subject_id": "redemption:抖音3"
+          "subject_id": "redemption:抖音3",
+          "payload": {}
         }
       }
     ],

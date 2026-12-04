@@ -529,7 +529,7 @@ func TestPlanUpdateIsOnlyInStoreAndEmployeeRunsBeforeFinish(t *testing.T) {
 }
 
 func TestRunPromptsTellTheModelToPlanMultiStepWork(t *testing.T) {
-	const sentence = "要分几步办的事，先用 plan_update 列出步骤，边做边更新；一步就能办完的不用列。"
+	const sentence = "要分几步办的事，或一次来了几件事要逐件办，先用 plan_update 列出步骤，边做边更新；只有一件事、一步就能办完的不用列。"
 	for name, prompt := range map[string]string{"门店运行": storeai.StoreRunFixedPrompt, "员工运行": storeai.EmployeeRunFixedPrompt} {
 		if !strings.Contains(prompt, sentence) {
 			t.Fatalf("%s fixed prompt lacks the plan_update guidance", name)

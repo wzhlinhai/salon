@@ -119,13 +119,21 @@ type AgentExpectedCall struct {
 
 // AgentCase 是一条门店运行评测用例。
 type AgentCase struct {
-	ID            string              `json:"id"`
-	Description   string              `json:"description"`
-	Inbox         string              `json:"inbox"`
-	Events        []AgentCaseEvent    `json:"events"`
-	Reminders     []AgentCaseReminder `json:"reminders,omitempty"`
+	ID          string              `json:"id"`
+	Description string              `json:"description"`
+	Inbox       string              `json:"inbox"`
+	Events      []AgentCaseEvent    `json:"events"`
+	Reminders   []AgentCaseReminder `json:"reminders,omitempty"`
+	// Setup 是开跑前对共用夹具做的调整，只认 AgentSetups 里的名字。
+	Setup         []string            `json:"setup,omitempty"`
 	ExpectedCalls []AgentExpectedCall `json:"expected_calls"`
 }
+
+// SetupRejectFixtureAftersale 拒绝共用夹具里唯一待审批的售后单，让“待审批售后单”这一项为 0。
+const SetupRejectFixtureAftersale = "reject_fixture_aftersale"
+
+// AgentSetups 是 AgentCase.Setup 允许的名字。
+var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true}
 
 // AgentSuite 是门店运行用例文件和它的内容哈希。
 type AgentSuite struct {
@@ -158,6 +166,11 @@ func LoadAgentSuite() (*AgentSuite, error) {
 		}
 		if len(c.Events) == 0 {
 			return nil, fmt.Errorf("%s: 至少一条事件", c.ID)
+		}
+		for _, name := range c.Setup {
+			if !AgentSetups[name] {
+				return nil, fmt.Errorf("%s: 未知的 setup %q", c.ID, name)
+			}
 		}
 		for _, reminder := range c.Reminders {
 			if reminder.Recipient == "" || (reminder.Tier != "daily" && reminder.Tier != "weekly") || reminder.Subject == "" || reminder.Body == "" {

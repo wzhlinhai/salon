@@ -28,7 +28,7 @@ const (
 )
 
 // planGuidePrompt 是后台运行固定说明里关于计划清单的一句。
-const planGuidePrompt = "要分几步办的事，先用 plan_update 列出步骤，边做边更新；一步就能办完的不用列。\n"
+const planGuidePrompt = "要分几步办的事，或一次来了几件事要逐件办，先用 plan_update 列出步骤，边做边更新；只有一件事、一步就能办完的不用列。\n"
 
 // planItem 是计划清单里的一步。
 type planItem struct {

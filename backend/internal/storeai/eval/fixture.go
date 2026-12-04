@@ -84,6 +84,8 @@ func seedAgent(t testing.TB) *eval.Fixture {
 	shop.Call(t, shop.Owner, "add_punch", map[string]any{
 		"staff_id": f.Refs["staff:阿峰"], "at": f.Now.AddDate(0, 0, -3).Format(time.RFC3339), "reason": "评测用漏打卡",
 	}, 200)
+	// 上个月：没有漏打卡，也没有该月核销的团购券，供“三项全 0”的用例用。
+	f.Refs["$last_month"] = f.Now.AddDate(0, -1, 0).Format("2006-01")
 	f.Refs["payroll_month:本月"] = storeai.PayrollMonthSubjectID(shop.Res.StoreID, f.Now.Format("2006-01")).String()
 
 	staffRef := func(name string) uuid.UUID { return uuid.MustParse(f.Refs["staff:"+name]) }
