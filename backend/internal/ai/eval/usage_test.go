@@ -1,7 +1,6 @@
 package eval
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -11,11 +10,7 @@ import (
 
 func replayReport(t *testing.T, cassette *Cassette, cfg RunConfig) Report {
 	t.Helper()
-	suite := mustSuite(t)
-	replay := NewReplay(cassette)
-	factory := func(c Case, f *Fixture) ai.Model { return replay.Model(c, f) }
-	cfg.ModelName, cfg.BaseURLHost = "replay", "offline"
-	report, err := Run(context.Background(), t, suite, cfg, factory)
+	report, err := replayRun(t, sampleSuite(t, sampleIDs...), cassette, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +29,7 @@ func TestEvalOldCassetteReplaysWithUnknownUsage(t *testing.T) {
 			}
 		}
 	}
-	prices := aiusage.Prices{"any": {Input: 10000, CachedInput: 200, Output: 20000}}
-	report := replayReport(t, cassette, RunConfig{Prices: prices, PriceModel: "any"})
+	report := fullBaselineReplay(t)
 	assertPerfect(t, report, len(mustSuite(t).Cases))
 	for _, result := range report.Cases {
 		if result.InputTokens != nil || result.CachedInputTokens != nil || result.OutputTokens != nil || result.EstimatedCost != nil {
@@ -77,7 +71,7 @@ func TestEvalCassetteUsageFeedsReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := replayReport(t, cassette, RunConfig{Prices: prices, PriceModel: cassette.Model})
-	assertPerfect(t, report, len(mustSuite(t).Cases))
+	assertPerfect(t, report, len(sampleIDs))
 
 	var gapInput, mainInput int64
 	for _, result := range report.Cases {
@@ -106,7 +100,10 @@ func TestEvalCassetteUsageFeedsReport(t *testing.T) {
 	if *usage.EstimatedCost != aiusage.FormatYuan(want) {
 		t.Fatalf("cost = %s, want %s", *usage.EstimatedCost, aiusage.FormatYuan(want))
 	}
-	if gapInput > 0 && report.KnownGaps.Usage.InputTokens == nil || *report.KnownGaps.Usage.InputTokens != gapInput && gapInput > 0 {
+	if gapInput == 0 {
+		t.Fatal("the sample must contain a known gap case")
+	}
+	if report.KnownGaps.Usage.InputTokens == nil || *report.KnownGaps.Usage.InputTokens != gapInput {
 		t.Fatalf("known gap usage = %+v", report.KnownGaps.Usage)
 	}
 
