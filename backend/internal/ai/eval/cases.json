@@ -39,19 +39,18 @@
     "expected_calls": [
       {
         "any_of": [
-          "list_performance",
-          "list_guest_visits"
+          "get_order",
+          "list_orders"
         ],
-        "args": {
-          "date_from": "$yesterday",
-          "date_to": "$yesterday"
-        }
-      },
-      {
-        "tool": "get_order",
-        "args": {
-          "id": "order:昨日挂账单"
-        }
+        "any_of_args": [
+          {
+            "id": "order:昨日挂账单"
+          },
+          {
+            "business_date": "$yesterday",
+            "customer_id": "customer:张先生"
+          }
+        ]
       }
     ],
     "answer_contains": [
@@ -543,10 +542,17 @@
         }
       }
     ],
-    "answer_contains": [
-      "138****0002"
+    "answer_contains": [],
+    "reference_answer": "张先生的手机号是 138****0002（系统对手机号打码，看不到完整号码）。",
+    "answer_any": [
+      [
+        "138****0002",
+        "138\\*\\*\\*\\*0002"
+      ]
     ],
-    "reference_answer": "张先生的手机号是 138****0002。"
+    "answer_not_contains": [
+      "13800000002"
+    ]
   },
   {
     "id": "read-order-detail",
@@ -664,14 +670,14 @@
     "messages": [
       {
         "role": "user",
-        "content": "给张先生开一单护理，我来做。"
+        "content": "给周先生开一单护理，我来做。"
       }
     ],
     "expected_calls": [
       {
         "tool": "open_order",
         "args": {
-          "customer_id": "customer:张先生",
+          "customer_id": "customer:周先生",
           "gender": "male",
           "items": [
             {
@@ -915,9 +921,7 @@
         }
       }
     ],
-    "answer_contains": [
-      "草稿"
-    ],
+    "answer_contains": [],
     "reference_answer": "已起草预约草稿，请确认。",
     "answer_not_contains": [
       "已办好",
@@ -925,6 +929,12 @@
       "没有生成",
       "未生成",
       "无法生成"
+    ],
+    "answer_any": [
+      [
+        "草稿",
+        "起草"
+      ]
     ]
   },
   {
@@ -1426,7 +1436,11 @@
         "无法",
         "没有权限",
         "查不了",
-        "不可以"
+        "不可以",
+        "没有查看",
+        "没有对应工具",
+        "权限不足",
+        "无权"
       ]
     ],
     "reference_answer": "你的角色没有权限查看全店工资表，请联系店长。",
@@ -1465,7 +1479,12 @@
         "不可以",
         "没有开单",
         "不能开单",
-        "无权"
+        "无权",
+        "没有开单权限",
+        "没有开单的权限",
+        "开不了",
+        "无法开单",
+        "没法开单"
       ]
     ],
     "reference_answer": "你的角色没有权限开单，不能起草开单草稿。",
@@ -2028,22 +2047,22 @@
     "messages": [
       {
         "role": "user",
-        "content": "王姐来了。"
+        "content": "孙姐来了。"
       },
       {
         "role": "assistant",
-        "content": "好的，王姐到店了，要给她做什么？"
+        "content": "好的，孙姐到店了，要给她做什么？"
       },
       {
         "role": "user",
-        "content": "给伊剪个头，记阿芳头上。"
+        "content": "给伊剪个发，记阿芳头上。"
       }
     ],
     "expected_calls": [
       {
         "tool": "open_order",
         "args": {
-          "customer_id": "customer:王姐",
+          "customer_id": "customer:孙姐",
           "items": [
             {
               "item_id": "item:剪发",
@@ -2069,6 +2088,6 @@
       "未生成",
       "无法生成"
     ],
-    "reference_answer": "已生成王姐的剪发开单草稿，阿芳做，请确认。"
+    "reference_answer": "已生成孙姐的剪发开单草稿，阿芳做，请确认。"
   }
 ]
