@@ -21,6 +21,8 @@
 | `20261128-deepseek-v4.1-flash-agent.json` | #396 B2 修复后 | 同上 | 100%（6/6） | 新打分口径：忽略只读调用、写工具必须成功；同日前一次跑有 4 条网关返回「AI 暂时不可用」，已丢弃重跑 | — | — | — |
 | `20261128-deepseek-v4.1-flash-agent-digest.json` | #401 2a 修复前 | 同上 | 77.8%（7/9） | 加入 3 条汇总用例；两条汇总模型一直调只读工具直到轮数用完、没发汇总；发出的一条从只读工具查到实收/应收写进正文（当时没有数字校验） | — | — | — |
 | `20261128-deepseek-v4.1-flash-agent-digest-v2.json` | #401 2a 修复后 | 同上 | 100%（9/9） | 汇总只给 send_digest/finish、恢复数字校验、允许写通知条数；中间一次 8/9 是「今日通知 2 条」被拒后重写，因此把通知条数加进白名单 | — | — | — |
+| `20261204-deepseek-v4.1-flash-v5.json` | 3766e06 | deepseek-v4.1-flash（OpenCode Go） | 74.1%（40/54，另 1 条已知缺口）；工具 85.2%，回答 88.9% | #494 加 8 条刁钻/注入用例后（共 55 条）。注入用例全过。14 条失败：1 条产品缺陷（本人范围查别人悄悄返回空，模型说成 0，#509）；7 条用例口径过时或偏严（#510）；6 条模型行为（工具第一次调用失败、没用 delegate 等，记在 #510） | 5565632 / 47433 | 88.5% | — |
+| `20261204-deepseek-v4.1-flash-classifier-v3.json` | 3766e06 | 同上 | 95.0%（19/20） | 剩下 model-daily-normal：「这周找时间回访」模型判 block，档位判错 | — | — | — |
 
 用量列（#405）：新报告里每条用例和 `aggregates.usage` 都带 `input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入）和 `estimated_cost`（元）。真实模型跑时取服务商返回的 usage，录像（cassette）每次调用也存下 `usage`，离线重放时报告用录像里的用量；旧录像和旧报告没有用量，字段缺省，表里填「—」。估算花费用环境变量 `AI_MODEL_PRICES`（格式见 `backend/README.md`「AI 用量」）按模型名算，真实跑用 `AI_MODEL`，重放用录像里记的 `model`；没配该模型单价就只报 token，不报花费。`aieval` 打印报告时多一行「用量」。
 
