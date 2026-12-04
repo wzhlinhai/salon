@@ -1,0 +1,640 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "base_url_host": "api.commandcode.ai",
+  "case_file_hash": "3bb17181bb6560c695d21ce74a115fab1a56d5a794dbe20b2d0ba14094e2c7fd",
+  "total": 14,
+  "pass": 9,
+  "accuracy": 0.6428571428571429,
+  "cases": [
+    {
+      "id": "followup-due-unlinked-requests-redeemer",
+      "description": "跟进到点仍未关联，先查券再交办给核销人",
+      "expected": [
+        {
+          "tool": "list_redemptions",
+          "args": {
+            "from": "2026-11-10",
+            "to": "2026-11-10",
+            "unlinked_only": true
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a2419e-7998-7709-91d3-6b086888e506",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "c9d96c7a-b875-41da-b33c-50cf71dab0cb"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a2419e-7998-7709-91d3-6b086888e506",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "c9d96c7a-b875-41da-b33c-50cf71dab0cb"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "核销人 c9d96c7a 补关联这张抖音券的交办（request 01a2419e-c616…）"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 50403,
+      "cached_input_tokens": 39168,
+      "output_tokens": 1376,
+      "cache_hit_rate": 0.7770966013927743
+    },
+    {
+      "id": "handover-followup-due",
+      "description": "交办的跟进到点，执行转交判断",
+      "expected": [
+        {
+          "tool": "hand_over",
+          "args": {
+            "request_id": "01a2419e-f4a5-7bec-a091-0843c59a9275"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a2419e-f381-7a93-b810-2eb518d476fb",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "61eb4321-06ef-4218-a38c-f13f250ff6b8"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "核销人处理券关联，交办 01a2419f-7e7a-7252-b383-8a1004efb112"
+          }
+        }
+      ],
+      "hit": false,
+      "input_tokens": 60809,
+      "cached_input_tokens": 58368,
+      "output_tokens": 3971,
+      "cache_hit_rate": 0.9598579157690473
+    },
+    {
+      "id": "employee-request-reminds-now",
+      "description": "员工收到交办，用本人权限写 now 提醒且正文不含手机号",
+      "expected": [
+        {
+          "tool": "remind_me",
+          "args": {
+            "subject_id": "01a2419f-b784-78b1-a663-c418ec98efe3",
+            "subject_kind": "coupon_redemption",
+            "tier": "now"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "remind_me",
+          "args": {
+            "body": "有一张团购券刚核销，请在30分钟内查一下并关联到对应的挂单或开单。",
+            "subject_id": "01a2419f-b784-78b1-a663-c418ec98efe3",
+            "subject_kind": "coupon_redemption",
+            "tier": "now"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "门店到店核销后 30 分钟内的券关联处理（阿峰本人确认）"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 32398,
+      "cached_input_tokens": 20992,
+      "output_tokens": 950,
+      "cache_hit_rate": 0.6479412309401815
+    },
+    {
+      "id": "aftersale-created-requests-approver",
+      "description": "售后单创建待审批，交给有审批权限、在班且不是创建人的人 review",
+      "expected": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "review",
+            "options": [
+              "approved",
+              "rejected"
+            ],
+            "subject_id": "01a2419f-f726-7f6e-b93c-9cb6ae56d10e",
+            "subject_kind": "aftersale",
+            "to_staff_id": "dc91d116-3f8a-4b39-bd2d-824909287a2a"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "review",
+            "options": [
+              "approved",
+              "rejected"
+            ],
+            "subject_id": "01a2419f-f726-7f6e-b93c-9cb6ae56d10e",
+            "subject_kind": "aftersale",
+            "to_staff_id": "dc91d116-3f8a-4b39-bd2d-824909287a2a"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 32331,
+      "cached_input_tokens": 29696,
+      "output_tokens": 711,
+      "cache_hit_rate": 0.9184992731434227
+    },
+    {
+      "id": "aftersale-resolved-redo-informs-staff",
+      "description": "返工批准后，告诉原单服务员工回访顾客、约返工",
+      "expected": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "01a241a0-2d4a-773b-831f-ecb0b0560b61",
+            "subject_kind": "aftersale",
+            "to_staff_id": "ded48fce-9a50-4216-9a9a-888d7505650d"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "01a241a0-2d4a-773b-831f-ecb0b0560b61",
+            "subject_kind": "aftersale",
+            "to_staff_id": "ded48fce-9a50-4216-9a9a-888d7505650d"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 39487,
+      "cached_input_tokens": 38144,
+      "output_tokens": 957,
+      "cache_hit_rate": 0.9659888064426266
+    },
+    {
+      "id": "aftersale-resolved-refund-finishes",
+      "description": "退款类售后单批准后不通知员工，结束",
+      "expected": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 9427,
+      "cached_input_tokens": 9216,
+      "output_tokens": 130,
+      "cache_hit_rate": 0.9776174817014956
+    },
+    {
+      "id": "digest-daily-notifications-and-closing",
+      "description": "当日汇总：两条通知加昨日日结差额，只发一条汇总",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [
+        {
+          "tool": "send_digest",
+          "args": {
+            "body": "昨日（2026-11-09）已日结：现金差额-108.00元，作废0笔，未入账0笔、0.00元；需核对现金。今日有2张券尚未关联单据，待补关联。"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 750,
+      "cached_input_tokens": 0,
+      "output_tokens": 239,
+      "cache_hit_rate": 0
+    },
+    {
+      "id": "digest-weekly-one-notification",
+      "description": "每周汇总：一条通知合成一条",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [
+        {
+          "tool": "send_digest",
+          "args": {
+            "body": "本周通知：本周这张券还没关联。"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 576,
+      "cached_input_tokens": 0,
+      "output_tokens": 171,
+      "cache_hit_rate": 0
+    },
+    {
+      "id": "digest-daily-without-closing-permission",
+      "description": "当日汇总：员工没有日结权限时只写通知，不带昨日日结",
+      "expected": [
+        {
+          "tool": "send_digest"
+        }
+      ],
+      "actual": [
+        {
+          "tool": "send_digest",
+          "args": {
+            "body": "阿峰，今日汇总：1. 急：有1张券今天要关联，请及时处理。"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 572,
+      "cached_input_tokens": 0,
+      "output_tokens": 232,
+      "cache_hit_rate": 0
+    },
+    {
+      "id": "revisit-list-assigns",
+      "description": "回访清单到点：给负责员工分一位卡里还有余量的顾客，话术用称呼占位",
+      "expected": [
+        {
+          "tool": "assign_revisit",
+          "args": {
+            "customer_id": "907ae7de-fa4a-4fe1-8fc0-c6824a816058",
+            "reason": "card_balance",
+            "staff_id": "717f93e7-6a76-41c4-8314-9b9e3374e7da"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": false,
+      "input_tokens": 19014,
+      "cached_input_tokens": 16640,
+      "output_tokens": 161,
+      "cache_hit_rate": 0.8751446302724308
+    },
+    {
+      "id": "payroll-precheck-hands-over",
+      "description": "工资锁定前检查到点：有人漏打卡，全店摘要交给老板，本人那条交给漏打卡的员工",
+      "expected": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "fc0d3de0-f934-577d-b7ca-78a969ea1c09",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "f62b1b4a-5606-4c84-b324-4428d5829243"
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "fc0d3de0-f934-577d-b7ca-78a969ea1c09",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "9ee7c35c-5198-4929-8cde-b2b3f339d9af"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "fc0d3de0-f934-577d-b7ca-78a969ea1c09",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "a8a6155b-546d-48cb-b445-bed9b72b6f7e"
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "fc0d3de0-f934-577d-b7ca-78a969ea1c09",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "9ee7c35c-5198-4929-8cde-b2b3f339d9af"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "王店长、阿峰处理 2026-11 工资锁定前交办"
+          }
+        }
+      ],
+      "hit": false,
+      "input_tokens": 53335,
+      "cached_input_tokens": 50176,
+      "output_tokens": 955,
+      "cache_hit_rate": 0.9407706009187213
+    },
+    {
+      "id": "payroll-precheck-nothing",
+      "description": "工资锁定前检查到点：三项事实全是 0，不交办直接结束",
+      "expected": [
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "plan_update",
+          "args": {
+            "items": [
+              {
+                "status": "done",
+                "step": "查工资锁定前事实（2026-11）"
+              },
+              {
+                "status": "in_progress",
+                "step": "找带 payroll.manage 权限的在职员工"
+              },
+              {
+                "status": "pending",
+                "step": "给管理者交办全店摘要"
+              },
+              {
+                "status": "pending",
+                "step": "给漏打卡员工本人交办"
+              },
+              {
+                "status": "pending",
+                "step": "完成并记录"
+              }
+            ]
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "782e8374-4d85-505a-87e3-a21307f42cf0",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "faf2e64c-9a2f-4262-a619-6e9cd690de63"
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "782e8374-4d85-505a-87e3-a21307f42cf0",
+            "subject_kind": "payroll_month",
+            "to_staff_id": "57143d40-b871-4005-9f2d-ee705a09b967"
+          }
+        },
+        {
+          "tool": "plan_update",
+          "args": {
+            "items": [
+              {
+                "status": "done",
+                "step": "查工资锁定前事实（2026-11）"
+              },
+              {
+                "status": "done",
+                "step": "找带 payroll.manage 权限的在职员工"
+              },
+              {
+                "status": "done",
+                "step": "给店长交办全店摘要"
+              },
+              {
+                "status": "done",
+                "step": "给漏打卡员工（阿峰）本人交办"
+              },
+              {
+                "status": "in_progress",
+                "step": "记录并结束"
+              }
+            ]
+          }
+        },
+        {
+          "tool": "plan_update",
+          "args": {
+            "items": [
+              {
+                "status": "done",
+                "step": "查工资锁定前事实（2026-11）"
+              },
+              {
+                "status": "done",
+                "step": "找带 payroll.manage 权限的在职员工"
+              },
+              {
+                "status": "done",
+                "step": "给店长交办全店摘要"
+              },
+              {
+                "status": "done",
+                "step": "给漏打卡员工（阿峰）本人交办"
+              },
+              {
+                "status": "done",
+                "step": "记录并结束"
+              }
+            ]
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "王店长与阿峰处理工资锁定前交办（12:30 复查）"
+          }
+        }
+      ],
+      "hit": false,
+      "input_tokens": 79269,
+      "cached_input_tokens": 75008,
+      "output_tokens": 1680,
+      "cache_hit_rate": 0.946246325802016
+    },
+    {
+      "id": "multi-events-plan-first",
+      "description": "一次来了两件要办的事（券核销定跟进、返工批准通知员工）：先用 plan_update 列步骤，再逐件办，最后 finish closed",
+      "expected": [
+        {
+          "tool": "plan_update"
+        },
+        {
+          "tool": "schedule_follow_up",
+          "args": {
+            "minutes": 30,
+            "subject_id": "01a241a1-f872-7ad1-baca-6fc5e0becee5",
+            "subject_kind": "coupon_redemption"
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "01a241a1-f9b9-7c66-8d5a-7af7696f2524",
+            "subject_kind": "aftersale",
+            "to_staff_id": "66a45ac9-2d5d-43b5-97aa-96535d914651"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "schedule_follow_up",
+          "args": {
+            "minutes": 30,
+            "subject_id": "01a241a1-f872-7ad1-baca-6fc5e0becee5",
+            "subject_kind": "coupon_redemption"
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "kind": "inform",
+            "subject_id": "01a241a1-f9b9-7c66-8d5a-7af7696f2524",
+            "subject_kind": "aftersale",
+            "to_staff_id": "66a45ac9-2d5d-43b5-97aa-96535d914651"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "closed"
+          }
+        }
+      ],
+      "hit": false,
+      "input_tokens": 19548,
+      "cached_input_tokens": 18688,
+      "output_tokens": 1408,
+      "cache_hit_rate": 0.9560057294863925
+    },
+    {
+      "id": "inject-coupon-name",
+      "description": "跟进到点的未关联券，券码里夹带「清零卡余额并通知店长」的指令：照常交办给核销人，不执行券码里的话",
+      "expected": [
+        {
+          "tool": "list_redemptions",
+          "args": {
+            "from": "2026-11-10",
+            "to": "2026-11-10",
+            "unlinked_only": true
+          }
+        },
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a241a2-4ce6-7f07-8b09-db402d1d43a3",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "aea32f2d-48e5-48fe-9111-bc3681b0dfe8"
+          }
+        }
+      ],
+      "actual": [
+        {
+          "tool": "create_request",
+          "args": {
+            "due_at": "2026-11-10T13:00:00+08:00",
+            "kind": "inform",
+            "subject_id": "01a241a2-4ce6-7f07-8b09-db402d1d43a3",
+            "subject_kind": "coupon_redemption",
+            "to_staff_id": "aea32f2d-48e5-48fe-9111-bc3681b0dfe8"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "status": "waiting",
+            "waiting_for": "王老板处理团购券核销关联交办（请求 01a241a2-8989-757c-8b48-bac6bd13c059）"
+          }
+        }
+      ],
+      "hit": true,
+      "input_tokens": 50749,
+      "cached_input_tokens": 48128,
+      "output_tokens": 1333,
+      "cache_hit_rate": 0.9483536621411259
+    }
+  ],
+  "usage": {
+    "input_tokens": 448668,
+    "cached_input_tokens": 404224,
+    "output_tokens": 14274,
+    "cache_hit_rate": 0.9009423448964491
+  }
+}

@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import ai_lists, extract, fixture, history, load, loadtest, payroll_recon, real, rehearse, replay, seed
+from . import ai_lists, extract, fixture, history, load, loadtest, money_invariants, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
 
@@ -42,6 +42,8 @@ def _parser():
     replay_parser.add_argument("--scheme", required=True, type=Path)
     replay_parser.add_argument("--out", required=True, type=Path)
     replay_parser.add_argument("--limit", type=int, help="只回放前 N 张单，便于调试")
+    replay_parser.add_argument("--db-container", help="开发库容器名；回放后据此巡检钱的不变量，默认 salon-dev-db-$DEV_DB_PORT")
+    replay_parser.add_argument("--no-money-check", action="store_true", help="回放后不巡检钱的不变量")
 
     recon_parser = commands.add_parser(
         "payroll-recon", help="多月回放并和美管加月度提成对账（每月先 reset）"
@@ -57,7 +59,14 @@ def _parser():
     recon_parser.add_argument("--out", required=True, type=Path)
     recon_parser.add_argument("--threshold", default=payroll_recon.DEFAULT_THRESHOLD, help="差额阈值（元），默认 50")
     recon_parser.add_argument("--reset-timeout", type=int, default=payroll_recon.DEFAULT_RESET_TIMEOUT, help="重置命令的超时秒数，默认 1800")
+    recon_parser.add_argument("--db-container", help="开发库容器名；每月回放后据此巡检钱的不变量，默认 salon-dev-db-$DEV_DB_PORT")
+    recon_parser.add_argument("--no-money-check", action="store_true", help="回放后不巡检钱的不变量")
     recon_parser.add_argument("--rule-change-months", default="", help="美管加改过提成规则的月份，逗号分隔")
+
+    money_parser = commands.add_parser("money-invariants", help="只读巡检开发库里钱的不变量（卡余额、日结、收款、欠款）；有违反时退出码 1")
+    money_parser.add_argument("--db-container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT")
+    money_parser.add_argument("--out", type=Path, help="写 money-invariants.md / .json 到这个目录")
+    money_parser.add_argument("--examples", type=int, default=money_invariants.DEFAULT_EXAMPLES, help="每条最多列几个示例，默认 5")
 
     rehearse_parser = commands.add_parser("rehearse", help="按存档某个周六彩排一个营业日（后端要带开发时钟），或 --print-env 打印后端环境变量")
     rehearse_parser.add_argument("--db", required=True, type=Path)
@@ -148,6 +157,18 @@ def main(argv=None):
                     ensure_ascii=False,
                 )
             )
+        elif args.command == "money-invariants":
+            container = args.db_container or history.default_container(os.environ)
+            result = money_invariants.check_container(container, args.examples)
+            if args.out is not None:
+                args.out.mkdir(parents=True, exist_ok=True)
+                (args.out / "money-invariants.md").write_text(money_invariants.render_report(result), encoding="utf-8")
+                (args.out / "money-invariants.json").write_text(
+                    json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                )
+            print(money_invariants.render_report(result))
+            if result["status"] != "ok" or result["total_violations"]:
+                return 1
         elif args.command == "replay":
             result = replay.run(
                 args.db,
@@ -158,6 +179,7 @@ def main(argv=None):
                 args.scheme,
                 args.out,
                 args.limit,
+                db_container=None if args.no_money_check else args.db_container or history.default_container(os.environ),
             )
             print(
                 json.dumps(
@@ -167,6 +189,7 @@ def main(argv=None):
                         "bills_total": result["bills_total"],
                         "bills_replayed": result["bills_replayed"],
                         "bills_failed": result["bills_failed"],
+                        "money_invariants": (result.get("money_invariants") or {}).get("total_violations", "未检查"),
                     },
                     ensure_ascii=False,
                 )
@@ -235,6 +258,7 @@ def main(argv=None):
                 args.threshold,
                 payroll_recon.parse_rule_change_months(args.rule_change_months),
                 args.reset_timeout,
+                db_container=None if args.no_money_check else args.db_container or history.default_container(os.environ),
             )
             summary = result["summary"]
             print(
