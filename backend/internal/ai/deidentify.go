@@ -149,8 +149,108 @@ func messageTexts(message Message) []string {
 
 // codeTable 是一次请求用的替换表：姓名换代号（去标识，最长的先换）、整段代号换姓名（还原）。
 type codeTable struct {
-	hideNames *strings.Replacer
+	hideNames []namePair        // 已按长度从长到短排好：先换长的
 	names     map[string]string // 代号 → 真名（只含有姓名的）
+}
+
+// namePair 是一条「姓名写法 → 代号」的替换。
+type namePair struct{ from, to string }
+
+// 姓名在文字里怎样才算「出现」（替换和按姓名找顾客共用这一套，别处不要另写）：
+//   - 标准 UUID 文本整段跳过，里面的片段不算：编号被换坏，操作层收到的就是错编号；
+//   - 含汉字等非 ASCII 字符的姓名按子串匹配（中文没有词边界）；
+//   - 全由 ASCII 字符组成的姓名（字母、数字、空格、点、下划线、短横线等）只在整词出现时才算：
+//     姓名两端是字母或数字时，紧挨着的前一个和后一个字符都不能是 ASCII 字母或数字，
+//     否则「dd」会命中单号、券码里的片段；两端是标点、空格的，那一侧不检查；
+//   - 工具参数是原始 JSON：前一个字母前面紧跟反斜杠的（\n、\t、\r 这类转义）算作边界，宁可多换不可漏换。
+func nameAt(text string, i int, name string) bool {
+	if !strings.HasPrefix(text[i:], name) {
+		return false
+	}
+	if !isASCII(name) {
+		return true
+	}
+	if isASCIIAlnum(name[0]) && i > 0 && isASCIIAlnum(text[i-1]) && !afterJSONEscape(text, i) {
+		return false
+	}
+	end := i + len(name)
+	return !isASCIIAlnum(name[len(name)-1]) || end >= len(text) || !isASCIIAlnum(text[end])
+}
+
+// afterJSONEscape 判断 text[i] 前面是不是 JSON 转义（\n、\t、\r 这类）：反斜杠加一个字母，那个字母不是姓名的一部分，算作边界。
+func afterJSONEscape(text string, i int) bool {
+	return i > 1 && text[i-2] == '\\'
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlnum(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// uuidSpans 返回文字里每个 UUID 的起点到终点。
+func uuidSpans(text string) map[int]int {
+	spans := map[int]int{}
+	for _, at := range uuidInText.FindAllStringIndex(text, -1) {
+		spans[at[0]] = at[1]
+	}
+	return spans
+}
+
+// NameInText 判断姓名（去掉首尾空白后至少两个字）是否按上面的规则出现在文字里；按姓名找顾客分配代号用它复核。
+func NameInText(text, name string) bool {
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) < minDeidentifiedNameRunes {
+		return false
+	}
+	spans := uuidSpans(text)
+	for i := 0; i < len(text); {
+		if end, ok := spans[i]; ok {
+			i = end
+		} else if nameAt(text, i, name) {
+			return true
+		} else {
+			i++
+		}
+	}
+	return false
+}
+
+// replaceNames 把文字里按 nameAt 规则出现的姓名换成代号；同一位置先试排在前面的（最长优先）。
+func replaceNames(text string, pairs []namePair) string {
+	if len(pairs) == 0 {
+		return text
+	}
+	spans := uuidSpans(text)
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if end, ok := spans[i]; ok {
+			out.WriteString(text[i:end])
+			i = end
+			continue
+		}
+		replaced := false
+		for _, p := range pairs {
+			if nameAt(text, i, p.from) {
+				out.WriteString(p.to)
+				i += len(p.from)
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out.WriteByte(text[i])
+			i++
+		}
+	}
+	return out.String()
 }
 
 // codeToken 匹配整段代号：「顾客」加连续的大写字母。还原只认整段正好是已分配代号的，所以「顾客AAPI」不会被读成「顾客AA」加「PI」。
@@ -170,19 +270,18 @@ func (t codeTable) showCodes(text string) string {
 }
 
 func newCodeTable(codes []CustomerCode) codeTable {
-	type pair struct{ from, to string }
-	var hide []pair
+	var hide []namePair
 	names := map[string]string{}
 	taken := map[string]bool{}
 	for _, c := range codes {
 		name := strings.TrimSpace(c.Name)
 		if utf8.RuneCountInString(name) >= minDeidentifiedNameRunes && !taken[name] {
 			taken[name] = true
-			hide = append(hide, pair{name, c.Code})
+			hide = append(hide, namePair{name, c.Code})
 			// JSON 文本里的姓名可能带转义（引号、反斜杠）；换掉转义写法的，免得漏。
 			if quoted, err := json.Marshal(name); err == nil {
 				if escaped := string(quoted[1 : len(quoted)-1]); escaped != name {
-					hide = append(hide, pair{escaped, c.Code})
+					hide = append(hide, namePair{escaped, c.Code})
 				}
 			}
 		}
@@ -193,11 +292,7 @@ func newCodeTable(codes []CustomerCode) codeTable {
 	sort.SliceStable(hide, func(i, j int) bool {
 		return utf8.RuneCountInString(hide[i].from) > utf8.RuneCountInString(hide[j].from)
 	})
-	args := make([]string, 0, len(hide)*2)
-	for _, p := range hide {
-		args = append(args, p.from, p.to)
-	}
-	return codeTable{hideNames: strings.NewReplacer(args...), names: names}
+	return codeTable{hideNames: hide, names: names}
 }
 
 // hide 是一条发出去的消息的去标识：姓名换代号；不是模型自己说的话（assistant 以外）再把文字里的手机号打码。
@@ -209,7 +304,7 @@ func (t codeTable) hide(message Message) Message {
 		calls := make([]ToolCall, len(message.ToolCalls))
 		copy(calls, message.ToolCalls)
 		for i := range calls {
-			calls[i].Arguments = t.hideNames.Replace(calls[i].Arguments)
+			calls[i].Arguments = replaceNames(calls[i].Arguments, t.hideNames)
 		}
 		message.ToolCalls = calls
 	}
@@ -217,7 +312,7 @@ func (t codeTable) hide(message Message) Message {
 }
 
 func (t codeTable) hideText(text string, maskPhones bool) string {
-	text = t.hideNames.Replace(text)
+	text = replaceNames(text, t.hideNames)
 	if maskPhones {
 		text = privacy.MaskPhonesInText(text)
 	}

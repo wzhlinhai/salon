@@ -258,3 +258,100 @@ func TestRestoreCodesLeavesIDFieldsAndNonStringsAlone(t *testing.T) {
 		t.Error("invalid JSON was rewritten")
 	}
 }
+
+func chatWith(t *testing.T, name string, messages []ai.Message) (sent []ai.Message, reply ai.Message) {
+	t.Helper()
+	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: name}}}
+	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "好的顾客A"}}
+	reply, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), messages, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inner.got[0], reply
+}
+
+func TestDeidentifyLeavesIDsAlone(t *testing.T) {
+	const uuidText = "1998e469-2db2-4b1d-9354-dd9a7e3d1c7f"
+	const order = "X260919073978dd"
+	const coupon = "mgj-replay-X260919074003-1"
+	text := "get_order " + uuidText + " 单 " + order + " 券 " + coupon + " a1b2c3 1212"
+	for _, name := range []string{"dd", "12", "a1b2", "2db2", "9354", "X26"} {
+		sent, _ := chatWith(t, name, []ai.Message{{
+			Role: ai.RoleUser, Content: text,
+			ToolCalls: []ai.ToolCall{{ID: "1", Name: "get_order", Arguments: `{"id":"` + uuidText + `","no":"` + order + `","code":"` + coupon + `"}`}},
+		}})
+		if sent[0].Content != text {
+			t.Errorf("name %q changed the text: %q", name, sent[0].Content)
+		}
+		if want := `{"id":"` + uuidText + `","no":"` + order + `","code":"` + coupon + `"}`; sent[0].ToolCalls[0].Arguments != want {
+			t.Errorf("name %q changed the arguments: %s", name, sent[0].ToolCalls[0].Arguments)
+		}
+	}
+}
+
+func TestDeidentifyMasksAsciiNamesOnlyAsWholeWords(t *testing.T) {
+	const uuidText = "1998e469-2db2-4b1d-9354-dd9a7e3d1c7f"
+	for in, want := range map[string]string{
+		"dd 今天来了":                               "顾客A 今天来了",
+		"顾客dd":                                  "顾客顾客A",
+		"来了dd。":                                 "来了顾客A。",
+		"(dd)和dd,dd":                            "(顾客A)和顾客A,顾客A",
+		`{"name":"dd","id":"` + uuidText + `"}`: `{"name":"顾客A","id":"` + uuidText + `"}`,
+		`{"note":"改约\ndd 来了\tdd"}`:              `{"note":"改约\n顾客A 来了\t顾客A"}`,
+		"ddd 与 add 与 dd1":                       "ddd 与 add 与 dd1",
+		uuidText + " dd":                        uuidText + " 顾客A",
+	} {
+		sent, reply := chatWith(t, "dd", []ai.Message{{Role: ai.RoleUser, Content: in, ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: in}}}})
+		if sent[0].Content != want || sent[0].ToolCalls[0].Arguments != want {
+			t.Errorf("%q -> content %q, arguments %q, want %q", in, sent[0].Content, sent[0].ToolCalls[0].Arguments, want)
+		}
+		if reply.Content != "好的dd" {
+			t.Errorf("reply = %q", reply.Content)
+		}
+	}
+	// 含空格、点的 ASCII 名字同样整词匹配；以标点开头的一侧不检查。
+	sent, _ := chatWith(t, "Dd Wu", []ai.Message{{Role: ai.RoleUser, Content: "Dd Wu来了，xDd Wu 和 Dd Wux"}})
+	if want := "顾客A来了，xDd Wu 和 Dd Wux"; sent[0].Content != want {
+		t.Errorf("spaced name: %q, want %q", sent[0].Content, want)
+	}
+}
+
+func TestDeidentifyChineseNamesStaySubstrings(t *testing.T) {
+	sent, _ := chatWith(t, "测试dd", []ai.Message{{Role: ai.RoleUser, Content: "你好测试ddx"}})
+	if want := "你好顾客Ax"; sent[0].Content != want {
+		t.Errorf("mixed name: got %q, want %q", sent[0].Content, want)
+	}
+	sent, _ = chatWith(t, "测试顾客甲", []ai.Message{{Role: ai.RoleUser, Content: "你好测试顾客甲们和abc测试顾客甲def"}})
+	if want := "你好顾客A们和abc顾客Adef"; sent[0].Content != want {
+		t.Errorf("got %q, want %q", sent[0].Content, want)
+	}
+}
+
+func TestDeidentifyDoesNotMaskPhoneLikeDigitsInsideUUIDs(t *testing.T) {
+	const uuidText = "1998e469-2db2-4b1d-9354-13812345678a"
+	sent, _ := chatWith(t, "测试顾客甲", []ai.Message{{Role: ai.RoleTool, Content: "单 " + uuidText + " 电话 13812345678"}})
+	if want := "单 " + uuidText + " 电话 138****5678"; sent[0].Content != want {
+		t.Errorf("got %q, want %q", sent[0].Content, want)
+	}
+}
+
+func TestNameInTextFollowsTheSameRules(t *testing.T) {
+	for _, c := range []struct {
+		text, name string
+		want       bool
+	}{
+		{"1998e469-2db2-4b1d-9354-dd9a7e3d1c7f", "dd", false},
+		{"1998e469-2db2-4b1d-9354-dd9a7e3d1c7f", "2db2", false},
+		{"dd 来了", "dd", true},
+		{"单号X260919073978dd", "dd", false},
+		{"你好测试顾客甲们", "测试顾客甲", true},
+		{"d 来了", "d", false},
+		{"你好测试ddx", "测试dd", true},
+		{`{"note":"a\ndd"}`, "dd", true},
+		{"and", "nd", false},
+	} {
+		if got := ai.NameInText(c.text, c.name); got != c.want {
+			t.Errorf("NameInText(%q, %q) = %v, want %v", c.text, c.name, got, c.want)
+		}
+	}
+}

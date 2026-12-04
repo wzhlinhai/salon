@@ -75,3 +75,14 @@ func StoreCallerForTest(tenantID, storeID uuid.UUID) ops.Caller {
 func NoOwnerModelForTest(r *Runner, model ai.Model) ai.Model {
 	return r.deidentify(model, RunInput{}, nil)
 }
+
+// ResolveConversationCodesForTest 按员工对话的归属调一次账本的 Resolve（没有顾客编号，只按文字里的姓名找），让外部测试包断言谁被分到代号。
+func ResolveConversationCodesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, conversationID uuid.UUID, text string) ([]ai.CustomerCode, error) {
+	book := customerCodeBook{
+		tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, pool, tenantID, fn)
+		},
+		tenantID: tenantID, storeID: storeID, conversationID: &conversationID,
+	}
+	return book.Resolve(ctx, nil, text)
+}
