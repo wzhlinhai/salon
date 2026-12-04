@@ -222,7 +222,7 @@ func TestOpenAIOutboundMessages(t *testing.T) {
 		{Role: ai.RoleSystem, Content: "系统"},
 		{Role: ai.RoleUser, Content: "问题"},
 		{Role: ai.RoleAssistant, Content: "先查一下", ToolCalls: []ai.ToolCall{{ID: "call_1", Name: "get_me", Arguments: "{}"}}},
-		{Role: ai.RoleTool, Content: "结果", ToolCallID: "call_1"},
+		{Role: ai.RoleTool, Content: "结果", ToolCallID: "call_1", Failed: true},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -250,5 +250,8 @@ func TestOpenAIOutboundMessages(t *testing.T) {
 	tool := messages[3].(map[string]any)
 	if tool["role"] != "tool" || tool["content"] != "结果" || tool["tool_call_id"] != "call_1" {
 		t.Fatalf("tool message = %v", tool)
+	}
+	if _, has := tool["failed"]; has || len(tool) != 3 {
+		t.Fatalf("tool message carries the failed flag to the model: %v", tool)
 	}
 }

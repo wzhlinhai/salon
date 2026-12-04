@@ -73,6 +73,8 @@ type Message struct {
 	Request string `json:"request,omitempty"`
 	// ArchiveID 只在工具结果上有值：这条结果超长，history 里只有预览，完整原文存在存档里（Archive）这个编号下。
 	ArchiveID *uuid.UUID `json:"archive_id,omitempty"`
+	// Failed 只在工具结果上有值：这次调用出错、被拦下或被中断。只给运行记录看，发给模型的文字不变，也不发这个字段。
+	Failed bool `json:"failed,omitempty"`
 	// Usage 是模型这次响应带回的用量，只在内存里传给记账和评测：不进会话的持久化 JSON，也不发回模型。
 	Usage *Usage `json:"-"`
 	// Truncated 表示模型因为输出长度上限（finish_reason 为 length）而被截断，只在内存里传给工具循环：不进会话的持久化 JSON，也不发回模型。

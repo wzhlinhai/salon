@@ -122,6 +122,10 @@ async function loadFull(step: Step) {
 }
 
 const stepLabels: Record<Step['role'], string> = { user: '要办的事', assistant: 'AI', tool: '结果', notice: '提醒' }
+
+// 每次工具调用成没成（工单 #490）：按调用编号找错误文字，失败的在「用了 X」旁标红、展开看得到错误；没失败的不显示什么。
+const failedCalls = computed(() => new Map((detail.value?.tool_calls ?? []).filter(call => call.failed).map(call => [call.tool_call_id, call.error])))
+const toolCallCount = computed(() => detail.value?.tool_calls?.length ?? 0)
 const eventStatusLabels: Record<string, string> = { pending: '等着办', running: '在办', done: '办完', failed: '失败' }
 const subRunStatusLabels: Record<string, string> = { running: '在查', done: '查完', failed: '失败' }
 
@@ -199,6 +203,7 @@ function prettyPayload(payload: unknown) {
             <span v-else class="font-medium" data-testid="run-detail-status">{{ RUN_STATUS_LABELS[detail.run.status] }}</span>
             <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近一次：{{ endReasonLabel(detail.run.end_reason) }}</span>
             <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">出过错：{{ detail.run.last_error }}</span>
+            <span v-if="toolCallCount" class="block text-muted tabular-nums" data-testid="run-detail-tools">用了 {{ toolCallCount }} 次工具<template v-if="failedCalls.size">，<span class="text-error">{{ failedCalls.size }} 次失败</span></template></span>
             <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾核对打回 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
           </p>
 
@@ -216,7 +221,7 @@ function prettyPayload(payload: unknown) {
             <h2 class="sec">经过</h2>
             <ol class="space-y-3">
               <li v-for="(step, index) in detail.steps" :key="index" class="text-sm" :data-step-role="step.role">
-                <p class="text-meta text-muted">{{ stepLabels[step.role] }}</p>
+                <p class="text-meta text-muted">{{ stepLabels[step.role] }}<span v-if="step.role === 'tool' && failedCalls.has(step.tool_call_id)" class="tag bg-tag-red ms-2" data-testid="run-step-failed">失败</span></p>
                 <pre v-if="step.text" class="whitespace-pre-wrap break-words font-sans text-pretty" :class="step.role === 'notice' ? 'text-muted' : ''">{{ step.role === 'tool' && fullResults[step.tool_call_id] !== undefined ? fullResults[step.tool_call_id] : step.text }}</pre>
                 <UButton
                   v-if="step.role === 'tool' && step.archived && fullResults[step.tool_call_id] === undefined"
@@ -230,7 +235,8 @@ function prettyPayload(payload: unknown) {
                   这是开头一段，看全文
                 </UButton>
                 <details v-for="call in step.tool_calls" :key="call.id" class="mt-1">
-                  <summary class="cursor-pointer text-muted">用了 <span class="font-mono">{{ call.name }}</span></summary>
+                  <summary class="cursor-pointer text-muted">用了 <span class="font-mono">{{ call.name }}</span><span v-if="failedCalls.has(call.id)" class="tag bg-tag-red ms-2" data-testid="run-call-failed">失败</span></summary>
+                  <p v-if="failedCalls.has(call.id)" class="mt-1 whitespace-pre-wrap break-words text-error" data-testid="run-call-error">{{ failedCalls.get(call.id) }}</p>
                   <pre class="mt-1 whitespace-pre-wrap break-all rounded-md bg-elevated p-2 font-mono text-meta">{{ prettyArguments(call.arguments) }}</pre>
                 </details>
               </li>

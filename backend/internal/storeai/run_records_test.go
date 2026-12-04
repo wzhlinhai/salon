@@ -413,7 +413,7 @@ func TestRunRecordsMaskPhonesWithoutTheFullPhonePermission(t *testing.T) {
 			planCall("p1", plan...),
 			planResult("p1", plan...),
 			{Role: ai.RoleAssistant, Content: "打给 " + phone, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "remind", Arguments: `{"phone":"` + phone + `"}`}}},
-			{Role: ai.RoleTool, ToolCallID: "c1", Content: "号码 " + phone, ArchiveID: ptr(uuid.New())},
+			{Role: ai.RoleTool, ToolCallID: "c1", Content: "号码 " + phone, ArchiveID: ptr(uuid.New()), Failed: true},
 			{Role: ai.RoleUser, Content: "收尾核对没通过：没打给 " + phone + "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"},
 		}})
 		insertRunEvent(t, shop, inboxID, run, "request", "failed", ptr("打不通 "+phone), `{"phone":"`+phone+`","note":"`+phone+`"}`, now)
@@ -453,6 +453,9 @@ func TestRunRecordsMaskPhonesWithoutTheFullPhonePermission(t *testing.T) {
 			}
 			if fmt.Sprint(payloads) != "[map[note:138****5678 phone:138****5678] {\"n\": 138****5678}]" {
 				t.Fatalf("masked payloads = %v", payloads)
+			}
+			if calls := fmt.Sprint(detail["tool_calls"]); calls != "[map[error: failed:false name:plan_update tool_call_id:p1] map[error:号码 138****5678 failed:true name:remind tool_call_id:c1]]" {
+				t.Fatalf("masked tool calls = %s", calls)
 			}
 		}
 	}
@@ -495,5 +498,39 @@ func TestFailedEventsAreLinkedToTheirRunSoTheListShowsWhy(t *testing.T) {
 	}
 	if len(failed) != 1 || !strings.Contains(failed[0], "撞上了运行上限") {
 		t.Fatalf("failure reasons = %v", failed)
+	}
+}
+
+func TestRunDetailListsToolCallsWithFailureAndErrorTextOnly(t *testing.T) {
+	shop, now, _, _ := chatShop(t, nil)
+	inbox := storeInbox(t, shop)
+	history := []ai.Message{
+		{Role: ai.RoleUser, Content: "要办的事"},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "list_customers", Arguments: "{}"}, {ID: "c2", Name: "create_coupon", Arguments: "{}"}}},
+		{Role: ai.RoleTool, ToolCallID: "c1", Content: `{"很长的成功结果":"不该出现在列表里"}`},
+		{Role: ai.RoleTool, ToolCallID: "c2", Content: "测试顾客甲 13800000000 的券已发完", Failed: true},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c3", Name: "get_stats", Arguments: "{}"}, {ID: "c4", Name: "send_note", Arguments: "{}"}}},
+		{Role: ai.RoleTool, ToolCallID: "c3", Content: ai.InternalToolError, Failed: true},
+		{Role: ai.RoleTool, ToolCallID: "c4", Content: ai.InterruptedCallNotice, Failed: true},
+	}
+	run := insertRun(t, shop, runRow{inboxID: inbox.ID, messages: history, updatedAt: now})
+
+	body := shop.Call(t, shop.Owner, "get_ai_run", map[string]any{"scope": "store", "id": run}, 200).Body
+	var got []string
+	for _, item := range body["tool_calls"].([]any) {
+		call := item.(map[string]any)
+		got = append(got, fmt.Sprintf("%s %s failed=%v error=%s", call["tool_call_id"], call["name"], call["failed"], call["error"]))
+	}
+	want := []string{
+		"c1 list_customers failed=false error=",
+		"c2 create_coupon failed=true error=测试顾客甲 13800000000 的券已发完",
+		"c3 get_stats failed=true error=" + ai.InternalToolError,
+		"c4 send_note failed=true error=" + ai.InterruptedCallNotice,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tool_calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(fmt.Sprint(body["tool_calls"]), "不该出现") {
+		t.Fatalf("a successful result body is in tool_calls: %v", body["tool_calls"])
 	}
 }

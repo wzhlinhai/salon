@@ -138,6 +138,14 @@ type AIRunStep struct {
 	Archived   bool            `json:"archived" doc:"tool 步骤的结果超长，text 只是预览，完整结果用 get_ai_run_tool_result 取"`
 }
 
+// AIRunToolOutcome 是一次工具调用的结果摘要：按调用顺序，失败的带错误文字（就是模型看到的，5xx 已是固定文字），成功的不带结果正文。
+type AIRunToolOutcome struct {
+	ToolCallID string `json:"tool_call_id"`
+	Name       string `json:"name"`
+	Failed     bool   `json:"failed"`
+	Error      string `json:"error" doc:"只有失败的调用有：模型看到的错误文字"`
+}
+
 // AIRunSubRun 是这次运行里 delegate 开的一个子运行，只给任务和结论。
 type AIRunSubRun struct {
 	ParentToolCallID string    `json:"parent_tool_call_id"`
@@ -156,12 +164,13 @@ type AIRunVerify struct {
 
 // AIRunDetail 是一次 AI 运行的详情。
 type AIRunDetail struct {
-	Run     AIRun           `json:"run"`
-	Events  []AIRunEvent    `json:"events"`
-	Plan    []AIRunPlanStep `json:"plan"`
-	Steps   []AIRunStep     `json:"steps"`
-	SubRuns []AIRunSubRun   `json:"subruns"`
-	Verify  AIRunVerify     `json:"verify"`
+	Run     AIRun              `json:"run"`
+	Events  []AIRunEvent       `json:"events"`
+	Plan    []AIRunPlanStep    `json:"plan"`
+	Steps   []AIRunStep        `json:"steps"`
+	Tools   []AIRunToolOutcome `json:"tool_calls"`
+	SubRuns []AIRunSubRun      `json:"subruns"`
+	Verify  AIRunVerify        `json:"verify"`
 }
 
 // GetAIRunToolResultInput 选一次运行里的一次工具调用。
@@ -348,6 +357,7 @@ func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput) (*AIRunDetail
 		detail.Plan = append(detail.Plan, AIRunPlanStep{Step: mask(item.Step), Status: item.Status})
 	}
 	detail.Steps = runSteps(history, mask)
+	detail.Tools = runToolOutcomes(history, mask)
 	detail.Verify = runVerify(history, mask)
 	for i, sub := range subRuns {
 		detail.SubRuns[i] = AIRunSubRun{
@@ -384,6 +394,30 @@ func runSteps(history []ai.Message, mask func(string) string) []AIRunStep {
 		steps = append(steps, step)
 	}
 	return steps
+}
+
+// runToolOutcomes 按顺序列出会话里每次工具调用的名字和是否失败；失败的带模型看到的错误文字，成功的不带结果。还没有结果的调用算没失败。
+func runToolOutcomes(history []ai.Message, mask func(string) string) []AIRunToolOutcome {
+	results := map[string]ai.Message{}
+	for _, message := range history {
+		if message.Role == ai.RoleTool {
+			results[message.ToolCallID] = message
+		}
+	}
+	outcomes := []AIRunToolOutcome{}
+	for _, message := range history {
+		if message.Role != ai.RoleAssistant {
+			continue
+		}
+		for _, call := range message.ToolCalls {
+			outcome := AIRunToolOutcome{ToolCallID: call.ID, Name: call.Name}
+			if result, ok := results[call.ID]; ok && result.Failed {
+				outcome.Failed, outcome.Error = true, mask(result.Content)
+			}
+			outcomes = append(outcomes, outcome)
+		}
+	}
+	return outcomes
 }
 
 // runVerify 从会话消息里数出收尾核对打回过几次，并取最近一次的原因：打回消息是 user 消息，原因夹在固定的开头和结尾之间。

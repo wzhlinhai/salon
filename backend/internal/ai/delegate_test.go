@@ -555,8 +555,8 @@ func TestResumeRunsOnlyTheInterruptedDelegateCalls(t *testing.T) {
 
 func TestCompleteInterruptedCallsLeavesDelegateCallsAndNotesTheRest(t *testing.T) {
 	history := ai.CompleteInterruptedCalls(resumedHistory())
-	if len(history) != 3 || history[2].ToolCallID != "s1" || history[2].Content != ai.InterruptedCallNotice {
-		t.Fatalf("history = %+v, want a notice for get_stats only", history)
+	if len(history) != 3 || history[2].ToolCallID != "s1" || history[2].Content != ai.InterruptedCallNotice || !history[2].Failed {
+		t.Fatalf("history = %+v, want a failed notice for get_stats only", history)
 	}
 }
 
@@ -671,5 +671,29 @@ func TestDelegateSubRunToolFailureLogsTheCauseButShowsFixedText(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "password authentication failed") {
 		t.Fatalf("log = %q, want the raw error", logs.String())
+	}
+}
+
+func TestResumeFlagsAFailedDelegateResultAndNotASuccessfulOne(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		storedTask string
+		wantFailed bool
+	}{{"conclusion", "查本月", false}, {"conflict", "别的任务", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newRig(script(assistant("收到")), script())
+			store := newMemStore()
+			store.rows["d1"] = &ai.SubRun{ID: uuid.New(), Task: tc.storedTask, Done: true, Conclusion: "已有结论"}
+			rig.delegate.Store = store
+			history, err := rig.loop().Run(t.Context(), resumedHistory())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, message := range history {
+				if message.Role == ai.RoleTool && message.ToolCallID == "d1" && message.Failed != tc.wantFailed {
+					t.Fatalf("delegate result = %+v, want failed=%v", message, tc.wantFailed)
+				}
+			}
+		})
 	}
 }

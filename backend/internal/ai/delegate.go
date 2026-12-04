@@ -438,7 +438,7 @@ func CompleteInterruptedCalls(history []Message) []Message {
 	}
 	for _, call := range history[last].ToolCalls {
 		if !answered[call.ID] && call.Name != DelegateName {
-			history = append(history, Message{Role: RoleTool, Content: InterruptedCallNotice, ToolCallID: call.ID})
+			history = append(history, Message{Role: RoleTool, Content: InterruptedCallNotice, ToolCallID: call.ID, Failed: true})
 		}
 	}
 	return history
@@ -477,7 +477,7 @@ func (l *Loop) resumeDelegates(ctx context.Context, history []Message) ([]Messag
 			l.AfterTool(ctx, call, &result)
 		}
 		text, archiveID := l.shrinkResult(ctx, call, result.Text)
-		message := Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID}
+		message := Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID, Failed: result.Failed()}
 		history = slices.Insert(history, end, message)
 		end++
 		if err := l.checkpoint(ctx, history); err != nil {
