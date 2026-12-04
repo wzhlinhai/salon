@@ -897,7 +897,7 @@ func TestRewindDoesNotWriteAudit(t *testing.T) {
 func TestRewindExcludedFromNextHistory(t *testing.T) {
 	s := optest.OpenShop(t)
 	model := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: fmt.Sprintf("回答%d", call)}, nil
+		return ai.Message{Role: ai.RoleAssistant, Content: "回答" + string(rune('A'+call-1))}, nil
 	}}
 	s.SetAIModel(model)
 	first := send(t, s, s.Owner, "第一句", nil)
@@ -907,11 +907,11 @@ func TestRewindExcludedFromNextHistory(t *testing.T) {
 	send(t, s, s.Owner, "第三句", map[string]any{"conversation_id": conversationID})
 	requests := model.captured()
 	history := requests[len(requests)-1][1:]
-	if len(history) != 3 || history[0].Content != "第一句" || history[1].Content != "回答1" || history[2].Content != "第三句" {
+	if len(history) != 3 || history[0].Content != "第一句" || history[1].Content != "回答A" || history[2].Content != "第三句" {
 		t.Fatalf("history = %+v", history)
 	}
 	for _, message := range history {
-		if strings.Contains(message.Content, "第二句") || strings.Contains(message.Content, "回答2") {
+		if strings.Contains(message.Content, "第二句") || strings.Contains(message.Content, "回答B") {
 			t.Fatalf("rewound message leaked into history: %+v", history)
 		}
 	}

@@ -203,3 +203,72 @@ func TestReviewRequestNeedsPendingAftersale(t *testing.T) {
 		t.Fatalf("employee events = %+v", events)
 	}
 }
+
+func TestEmployeeRunRefusesReminderWithUncheckedNumber(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	id := newAftersale(t, shop, "2026-11-26")
+	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
+	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
+	createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
+		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	})
+	remind := func(body string) ai.Message {
+		return toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": body})
+	}
+	model := &scriptedModel{turns: []ai.Message{remind("返工补偿 777 元"), remind("返工补偿 555 元"), remind("返工补偿 333 元"), finalTurn("已提醒")}}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	texts := toolMessages(model)
+	if len(texts) < 3 || !strings.Contains(texts[0], "777") || !strings.Contains(texts[0], "没有在事件、工具结果里找到") || !strings.Contains(texts[1], "555") {
+		t.Fatalf("tool messages = %v", texts)
+	}
+	rows := outboxRows(t, shop, staff)
+	if len(rows) != 1 || rows[0].Body != "返工补偿 333 元\n\n以下数字未核对：333" {
+		t.Fatalf("outbox = %+v, want one reminder carrying the marker", rows)
+	}
+}
+
+func TestEmployeeRunAcceptsReminderNumbersFromTheEvent(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	id := newAftersale(t, shop, "2026-11-26")
+	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
+	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
+	createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
+		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	})
+	// 事件批里有营业日 2026-11-26 和手机号以外的字段；正文引用营业日的月和日是事实，日期写法本身也豁免。
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "11月26日的单要返工"}),
+		finalTurn("已提醒"),
+	}}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	rows := outboxRows(t, shop, staff)
+	if len(rows) != 1 || rows[0].Body != "11月26日的单要返工" || strings.Contains(rows[0].Body, ai.UnverifiedMarker) {
+		t.Fatalf("outbox = %+v", rows)
+	}
+}
+
+func TestEmployeeRunAcceptsReminderNumbersFromToolResults(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	id := newAftersale(t, shop, "2026-11-26")
+	staff, _ := shop.Hire("小李", "7351", "li01", shop.Role("店长"))
+	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
+	createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
+		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	})
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn("list_staff", map[string]any{}),
+		toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "工号 7351 的同事要回访"}),
+		finalTurn("已提醒"),
+	}}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	rows := outboxRows(t, shop, staff)
+	if len(rows) != 1 || rows[0].Body != "工号 7351 的同事要回访" {
+		t.Fatalf("outbox = %+v, texts = %v", rows, toolMessages(model))
+	}
+}

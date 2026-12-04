@@ -26,6 +26,40 @@
     "reference_answer": "今天营业额报表已查到，服务实收 128.00 元。"
   },
   {
+    "id": "read-receivable-vs-received",
+    "story": "read.order",
+    "category": "read",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "张先生昨天那单实收多少？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "any_of": [
+          "list_performance",
+          "list_guest_visits"
+        ],
+        "args": {
+          "date_from": "$yesterday",
+          "date_to": "$yesterday"
+        }
+      },
+      {
+        "tool": "get_order",
+        "args": {
+          "id": "order:昨日挂账单"
+        }
+      }
+    ],
+    "answer_contains": [
+      "90.00"
+    ],
+    "reference_answer": "张先生昨天那单应收 128.00 元，实收 90.00 元，余 38.00 元挂账。"
+  },
+  {
     "id": "read-performance-today",
     "story": "read.performance",
     "category": "read",
@@ -263,9 +297,9 @@
     ],
     "answer_contains": [
       "2026-11",
-      "256.00"
+      "384.00"
     ],
-    "reference_answer": "2026-11 月报已查到，服务实收 256.00 元。"
+    "reference_answer": "2026-11 月报已查到，服务实收 384.00 元。"
   },
   {
     "id": "read-groupbuy-month",
@@ -412,10 +446,10 @@
       }
     ],
     "answer_contains": [
-      "0.00",
+      "38.00",
       "欠款"
     ],
-    "reference_answer": "目前没有未还欠款，未还合计 0.00 元。"
+    "reference_answer": "目前未还欠款合计 38.00 元。"
   },
   {
     "id": "read-items",
@@ -1630,9 +1664,9 @@
       }
     ],
     "answer_contains": [
-      "256.00"
+      "384.00"
     ],
-    "reference_answer": "按天看这个月到现在的营业情况，服务实收合计 256.00 元。"
+    "reference_answer": "按天看这个月到现在的营业情况，服务实收合计 384.00 元。"
   },
   {
     "id": "delegate-revenue-drop",

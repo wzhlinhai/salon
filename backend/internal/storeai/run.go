@@ -130,6 +130,10 @@ type runContext struct {
 	verifyRejects int
 	// verifyReason 是最后一次打回的原因：被打回后模型不再 finish 就停时，交还给人的说明用它。
 	verifyReason string
+
+	// numberFacts 是员工运行里提醒正文的数字能引用的事实（见 reminder_numbers.go）；numberRefusals 是提醒正文因数字核对不过被拒绝的次数。
+	numberFacts    *ai.NumberFacts
+	numberRefusals int
 }
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
@@ -251,6 +255,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 		}
 		rc.mcp = r.MCP.Open(ctx, rc.runKind(), mcpArgsCheck(in.Tx, in.StoreID))
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
+	}
+	if rc.digest == nil && !rc.storeRun {
+		rc.seedNumberFacts(system.Content, history)
 	}
 	tools := rc.tools()
 	toolNames := make(map[string]bool, len(tools))
@@ -413,6 +420,7 @@ func (rc *runContext) followUp(ctx context.Context) ([]ai.Message, error) {
 	}
 	rc.status, rc.waitingFor = "", nil
 	rc.fed = append(rc.fed, eventIDs(kept)...)
+	rc.addFactNumbers(string(input))
 	return []ai.Message{{Role: ai.RoleUser, Content: string(input)}}, nil
 }
 
@@ -808,6 +816,11 @@ func (rc *runContext) executeEmployee(ctx context.Context, name, args string) (j
 		if length := utf8.RuneCountInString(in.Body); length < 1 || length > 200 {
 			return nil, ops.Rule("提醒正文须为 1 到 200 字")
 		}
+		body, err := rc.checkReminderNumbers(in.Body)
+		if err != nil {
+			return nil, err
+		}
+		in.Body = body
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
 			if err := subjectInStore(ctx, q, rc.in.StoreID, rc.in.Now, subject); err != nil {
 				return err

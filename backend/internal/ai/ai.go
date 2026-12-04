@@ -285,10 +285,14 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		config.Mutates = func(name string) bool { return isDraftCall(name) || (extraMutates != nil && extraMutates(name)) }
 		guard = NewGuard(config)
 	}
+	system := Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)}
+	// facts 是回答里的数字能引用的事实（numbers.go）：系统提示、历史里的话和之前的回答、本次提问里的全部工具结果。
+	facts := NewNumberFacts()
+	facts.AddText(system.Content)
 	loop := Loop{
-		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)},
+		Model: model, Tools: tools, System: system,
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: guard.Recorder(c.record), Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep, Stream: c.stream,
+		Record: guard.Recorder(c.record), Compaction: c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
@@ -376,6 +380,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		if source.Error != "" {
 			result.Text = source.Error
 		}
+		// 回答里的数字能引用这条结果（用循环截短、存档之前的全文）；计划清单的结果是模型自己写的，不算事实。
+		if !result.Blocked && call.Name != planUpdateToolName {
+			facts.AddTool(result.Text)
+		}
 		if source.OK && isDraftCall(call.Name) {
 			if view, ok := c.draftView(ctx, caller, now, result.Raw); ok {
 				allowedDrafts[view.ID] = true
@@ -403,16 +411,52 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	messages := make([]Message, len(history))
 	copy(messages, history)
 	messages = c.insertRecalled(messages)
+	facts.AddHistory(messages, true, nil)
+	// 回答里有核对不过的数字就打回让模型改，最多 MaxNumberBounces 次；进了软收尾没有工具可用，不打回，由下面标注。
+	bounces := 0
+	loop.BeforeStop = func(_ context.Context, history []Message) ([]Message, error) {
+		if guard.Reason() != "" || bounces >= MaxNumberBounces || len(history) == 0 {
+			return nil, nil
+		}
+		// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
+		for _, message := range history {
+			if isSummaryMessage(message) {
+				facts.AddText(message.Content)
+			}
+		}
+		problems := facts.Check(history[len(history)-1].Content)
+		if len(problems.Numbers()) == 0 {
+			return nil, nil
+		}
+		bounces++
+		// 被打回的这一轮回答已经流式发出去了：让页面丢掉。
+		loop.streamReset()
+		return []Message{{Role: RoleUser, Content: problems.BounceNotice()}}, nil
+	}
 	messages, err := loop.Run(ctx, messages)
 	if err != nil {
 		return Answer{}, err
 	}
 	reply := messages[len(messages)-1].Content
+	// 打回用完或在软收尾里：核对不过的数字不静默放行，在回答末尾标注。
+	if unchecked := facts.Check(reply).Numbers(); len(unchecked) > 0 {
+		reply = AppendUnverified(reply, unchecked)
+	}
 	if guard.Reason() != "" && !strings.HasPrefix(strings.TrimSpace(reply), ConversationIncompletePrefix) {
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
 	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts}, nil
+}
+
+// notNotice 在调用方给的「当前请求」判断上再排除运行自己追加的提醒（NoticePrefix 开头的 user 消息，包括数字打回），它们不是请求；没给判断时也一样。
+func (c *Chat) notNotice(request func(Message) bool) func(Message) bool {
+	return func(m Message) bool {
+		if strings.HasPrefix(m.Content, NoticePrefix) {
+			return false
+		}
+		return request == nil || request(m)
+	}
 }
 
 // insertRecalled 把召回的记忆作为用户消息插在最新的员工请求之前；找不到请求时插在最后一条用户消息之前。

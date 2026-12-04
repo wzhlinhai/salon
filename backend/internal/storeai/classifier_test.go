@@ -490,10 +490,11 @@ func TestClassifierBlockDoesNotWrite(t *testing.T) {
 		subject := insertCouponRedemption(t, shop, now)
 		staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 		createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
-		main := &scriptedModel{turns: []ai.Message{
-			toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "打 13800000000"}),
-			finalTurn("结束"),
-		}}
+		// 手机号也是事实里没有的数字：前两次先被数字核对拒绝（不进分类器），第三次带标注放行，再由分类器拦下。
+		phoneCall := func(body string) ai.Message {
+			return toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": body})
+		}
+		main := &scriptedModel{turns: []ai.Message{phoneCall("打 13800000000"), phoneCall("请打 13800000000"), phoneCall("现在打 13800000000"), finalTurn("结束")}}
 		classifier := &countingClassifier{}
 		runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return classifier }, Logger: discardLogger()}
 		runOnce(t, shop, now, runner.Run)

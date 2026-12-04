@@ -113,6 +113,7 @@ func (rc *runContext) afterTool(ctx context.Context, call ai.ToolCall, result *a
 		} else if isWriteTool(call.Name) || draft {
 			rc.wrote = true
 		}
+		rc.addToolNumbers(call.Name, result.Text)
 	}
 }
 
