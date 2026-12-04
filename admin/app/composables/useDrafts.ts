@@ -4,10 +4,17 @@ export type Draft = components['schemas']['Draft']
 export type DraftView = components['schemas']['DraftView']
 
 // AI 草稿收件箱：侧栏计数、待处理页和 AI 对话面板共用一份列表，任一处确认或拒绝后各处同时更新。
+// 列表只拉待确认的（工单 #251：已处理的越积越多，每分钟全拉一遍太重）；已处理的在待处理页底下分页看。
+// 上次还在待确认、这次不在了的草稿（这里或别人刚处理掉的），补取一页最新的已处理草稿记进 settled，
+// 开着的卡片（对话里、详情里）才能看到它已确认或已拒绝，而不是停在旧的「待确认」。
 // 列表按员工记，换人登录后不会显示上一个人的草稿；员工名用于显示草稿的发起人。
+// settled 只留最近这么多张，开一整天也不会越积越多；更早的卡片退回传进来的那一份。
+const SETTLED_KEPT = 50
+
 interface DraftState {
   staffId: string
-  drafts: Draft[]
+  pending: Draft[]
+  settled: Draft[]
 }
 
 export function useDrafts() {
@@ -21,7 +28,7 @@ export function useDrafts() {
 
   const drafts = computed(() => {
     const staffId = me.value?.staff.id
-    return staffId && state.value?.staffId === staffId ? state.value.drafts : []
+    return staffId && state.value?.staffId === staffId ? [...state.value.pending, ...state.value.settled] : []
   })
   const pending = computed(() => drafts.value.filter(draft => draft.status === 'pending'))
   // 本人的列表一次都没读到过时读失败：待处理页原地给「重试」，别写成「没有未处理的草稿」让人以为收件箱空了。
@@ -34,7 +41,7 @@ export function useDrafts() {
     if (!staffId) return
     const current = ++generation.value
     const [list, staff] = await Promise.all([
-      api.POST('/api/ops/list_drafts', { body: {} }),
+      api.POST('/api/ops/list_drafts', { body: { status: 'pending' } }),
       api.POST('/api/ops/list_staff_options', { body: {} })
     ])
     if (current !== generation.value || me.value?.staff.id !== staffId) return
@@ -44,8 +51,20 @@ export function useDrafts() {
       else if (!options.quiet) toast.add({ title: errorText(list.error), color: 'error' })
       return
     }
+    const before = state.value?.staffId === staffId ? state.value : null
+    const now = new Set(list.data.drafts.map(draft => draft.id))
+    const gone = new Set((before?.pending ?? []).filter(draft => !now.has(draft.id)).map(draft => draft.id))
+    let settled = (before?.settled ?? []).filter(draft => !now.has(draft.id))
+    if (gone.size) {
+      // 刚处理掉的一定在最新一页里；取不到就先留着旧的，下次刷新再补。
+      const decided = await api.POST('/api/ops/list_drafts', { body: { status: 'decided' } })
+      if (current !== generation.value || me.value?.staff.id !== staffId) return
+      const fresh = (decided.data?.drafts ?? []).filter(draft => gone.has(draft.id))
+      const freshIds = new Set(fresh.map(draft => draft.id))
+      settled = [...fresh, ...settled.filter(draft => !freshIds.has(draft.id))].slice(0, SETTLED_KEPT)
+    }
     loadError.value = ''
-    state.value = { staffId, drafts: list.data.drafts }
+    state.value = { staffId, pending: list.data.drafts, settled }
   }
 
   // 换人登录时丢掉上一个人的列表和进行中的请求。

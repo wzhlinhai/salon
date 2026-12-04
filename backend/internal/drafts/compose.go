@@ -358,7 +358,7 @@ func (s service) compose(ctx context.Context, env ops.Env, in *ComposeInput) (*D
 		}
 		rows[i] = dbgen.AiDraftStep{TenantID: arg.TenantID, StoreID: arg.StoreID, DraftID: arg.DraftID, Seq: arg.Seq, Operation: arg.Operation, Params: arg.Params, Preview: arg.Preview}
 	}
-	return s.view(env, d, rows)
+	return s.viewOne(ctx, env, d, rows)
 }
 
 // trialFailed 是单张草稿起草或修改时试跑没通过的错误文字开头。
