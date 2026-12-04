@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -683,5 +684,47 @@ func TestComposeChatToolCallsCompose(t *testing.T) {
 	out, err := s.Registry.CallChatTool(context.Background(), s.MustCaller(s.Owner), ops.ComposeDraft, raw)
 	if err != nil || !strings.Contains(string(out), `"steps"`) {
 		t.Fatalf("CallChatTool compose_draft: %v %s", err, out)
+	}
+}
+
+// TestComposeAIGrantsFullPhoneRole 是工单 #503：AI 通道起草「新建员工并分配含完整手机号的角色」
+// 能起草成功（本人有 customer.full_phone，授权上限不受 AI 通道打码特例影响），本人没有时仍被拒。
+// 返回只含员工和角色，打码仍由 Has(FullPhone) 决定，#491 的测试守着。
+func TestComposeAIGrantsFullPhoneRole(t *testing.T) {
+	s := newComposeShop(t)
+	roles := call(t, s.Shop, s.Owner, "list_roles", map[string]any{}).Body["roles"].([]any)
+	var withFull []any
+	managerRole := ""
+	for _, r := range roles {
+		if m := r.(map[string]any); m["name"] == "店长" {
+			withFull = m["permissions"].([]any)
+			managerRole = m["id"].(string)
+		}
+	}
+	var withoutFull []any
+	for _, p := range withFull {
+		if p.(map[string]any)["permission"] != "customer.full_phone" {
+			withoutFull = append(withoutFull, p)
+		}
+	}
+	n := 0
+	mk := func(name string, perms []any) ops.Caller {
+		n++
+		id := call(t, s.Shop, s.Owner, "create_role", map[string]any{"name": name, "permissions": perms}).Body["id"].(string)
+		_, token := s.Hire(name, fmt.Sprintf("8%02d", n), fmt.Sprintf("grant-ai-%d", n), uuid.MustParse(id))
+		return s.MustCaller(token)
+	}
+	steps := []any{
+		map[string]any{"operation": "create_staff", "params": map[string]any{"name": "新员工", "number": "901", "role_ids": []any{}}},
+		map[string]any{"operation": "set_staff_roles", "params": map[string]any{"staff_id": "$1.id", "role_ids": []any{managerRole}}},
+	}
+	compose := func(c ops.Caller) optest.Result {
+		return s.AI(t, c, "compose_draft", map[string]any{"steps": steps, "summary": "新员工配店长", "utterance": "加人"})
+	}
+	if r := compose(mk("有手机号权限", withFull)); r.Status != 200 || r.Err != nil {
+		t.Fatalf("holder of full_phone should draft: %d %v %v", r.Status, r.Body, r.Err)
+	}
+	if r := compose(mk("无手机号权限", withoutFull)); r.Status != 403 || !strings.Contains(r.Detail(), "permission denied") {
+		t.Fatalf("caller without full_phone should be forbidden: %d %v", r.Status, r.Body)
 	}
 }

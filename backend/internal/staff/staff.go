@@ -124,7 +124,11 @@ func canGrant(c ops.Caller, owner bool, grants map[ops.Permission]ops.Grant) boo
 		return c.Owner
 	}
 	for p, g := range grants {
-		if !c.Has(p) || !c.Grant(p).Covers(g) {
+		// 直接查 c.Permissions，不用 c.Has：AI 通道上 Has(FullPhone) 恒为 false，那个特例只管打码，
+		// 不管授权上限；授权比较看调用者本人有没有这项权限（工单 #503）。
+		// 角色里只有目录里的权限，不含 LoggedIn、CustomerSelf，所以与 Has 对它们的特例无关。
+		have, ok := c.Permissions[p]
+		if !ok || !have.Covers(g) {
 			return false
 		}
 	}
