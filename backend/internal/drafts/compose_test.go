@@ -180,6 +180,25 @@ func TestComposeReferencesPointOnlyToEarlierSteps(t *testing.T) {
 	}
 }
 
+// 新顾客加开单，模型把第 2 步写成 $1.id：错误里要告诉它该写 $1.customer.id，且不带手机号等值。
+func TestComposeBadReferenceHintsAvailablePaths(t *testing.T) {
+	s := newComposeShop(t)
+	open := s.open()
+	open["params"].(map[string]any)["customer_id"] = "$1.id"
+	create := map[string]any{"operation": "create_customer", "params": map[string]any{"name": "李小姐", "phone": "13900001111"}}
+	r := s.attempt(t, s.Owner, create, open)
+	rejected(t, r, 422, "第 2 步（open_order）：invalid arguments: 引用 $1.id 在第 1 步的结果里取不到值；第 1 步的结果里能引用的有：")
+	rejected(t, r, 422, "$1.customer.id")
+	for _, leak := range []string{"13900001111", "李小姐"} {
+		if strings.Contains(r.Detail(), leak) {
+			t.Fatalf("detail leaks %q: %s", leak, r.Detail())
+		}
+	}
+	if n := count(t, s.Shop, "ai_drafts") + count(t, s.Shop, "ai_draft_steps"); n != 0 {
+		t.Fatalf("rows left = %d", n)
+	}
+}
+
 func TestComposeTrialRunLeavesNothingBehind(t *testing.T) {
 	s := newComposeShop(t)
 	tables := []string{"orders", "order_items", "order_payments", "customers", "audit_log", "card_ledger"}

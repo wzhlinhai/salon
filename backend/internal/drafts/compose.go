@@ -175,6 +175,55 @@ func lookup(result any, path string) (any, bool) {
 	return cur, cur != nil
 }
 
+// 取不到值时提示里列出的引用路径的上限：层数和条数，免得把大结果整段塞回给模型。
+const (
+	maxHintDepth = 3
+	maxHintPaths = 30
+)
+
+// hintKeyPattern 是提示里允许出现的 map 键：字段名形式。键含「.」时 lookup 按点切开解析不了；
+// 键是纯数字等以值为键的情形（手机号、姓名当键）会把值带进提示；这样的键连同整棵子树都不列。
+var hintKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// refHint 是引用取不到值时接在错误文字后面的提示：第 n 步的结果里能引用的路径（只列路径，不列值，手机号之类不会进提示）。
+// 只列叶子值（字符串、数字、布尔），最多 maxHintDepth 层，按路径排序后取前 maxHintPaths 条，超出时末尾写「等」。
+// 数组只展开第 0 个元素（路径里写 0），其余元素的形状相同，不重复列。结果里没有可列的路径时返回空串。
+func refHint(n int, result any) string {
+	var paths []string
+	var walk func(v any, path []string)
+	walk = func(v any, path []string) {
+		switch t := v.(type) {
+		case map[string]any:
+			if len(path) >= maxHintDepth {
+				return
+			}
+			for key, item := range t {
+				if !hintKeyPattern.MatchString(key) {
+					continue
+				}
+				walk(item, append(path[:len(path):len(path)], key))
+			}
+		case []any:
+			if len(path) >= maxHintDepth || len(t) == 0 {
+				return
+			}
+			walk(t[0], append(path[:len(path):len(path)], "0"))
+		case string, bool, json.Number:
+			paths = append(paths, fmt.Sprintf("$%d.%s", n, strings.Join(path, ".")))
+		}
+	}
+	walk(result, nil)
+	if len(paths) == 0 {
+		return ""
+	}
+	sort.Strings(paths)
+	more := ""
+	if len(paths) > maxHintPaths {
+		paths, more = paths[:maxHintPaths], " 等"
+	}
+	return fmt.Sprintf("；第 %d 步的结果里能引用的有：%s%s", n, strings.Join(paths, "、"), more)
+}
+
 // resolveParams 在执行第 seq 步（从 1 起）前，把参数里的引用换成前面各步执行结果里的值；换完的参数才做 schema 校验。
 func resolveParams(seq int, params json.RawMessage, results []any) (json.RawMessage, error) {
 	v, err := decodeJSON(params)
@@ -187,7 +236,7 @@ func resolveParams(seq int, params json.RawMessage, results []any) (json.RawMess
 		}
 		value, ok := lookup(results[n-1], path)
 		if !ok {
-			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 在第 %d 步的结果里取不到值", ref, n)}}
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 在第 %d 步的结果里取不到值%s", ref, n, refHint(n, results[n-1]))}}
 		}
 		return value, nil
 	})
