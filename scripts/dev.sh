@@ -53,16 +53,14 @@ if ! command -v go >/dev/null && [ -x "$HOME/.local/go/bin/go" ]; then
 fi
 WAIT_SECONDS="${DEV_WAIT_SECONDS:-60}"
 
-# AI 对话：没设 AI_API_KEY 时，本机有 OpenCode Go 的 key 文件（DEV_AI_KEY_FILE，默认 ~/.codex/opencode-go.key）就读它，
-# 接口地址、模型、扩展头用 OpenCode Go 的默认值（已设的不覆盖）。两者都没有时后端不启用 AI（CI 即如此）。
-AI_KEY_FILE="${DEV_AI_KEY_FILE:-$HOME/.codex/opencode-go.key}"
+# AI 对话：没设 AI_API_KEY 时，本机有 Command Code 的 key 文件（DEV_AI_KEY_FILE，默认 ~/.config/salon/commandcode.key）就读它，
+# 接口地址和模型用 Command Code Provider API 的默认值（已设的不覆盖）。两者都没有时后端不启用 AI（CI 即如此）。
+AI_KEY_FILE="${DEV_AI_KEY_FILE:-$HOME/.config/salon/commandcode.key}"
 if [ -z "${AI_API_KEY:-}" ] && [ -s "$AI_KEY_FILE" ]; then
   AI_API_KEY="$(tr -d '\r\n' < "$AI_KEY_FILE")"
   export AI_API_KEY
-  export AI_BASE_URL="${AI_BASE_URL:-https://opencode.ai/inference/go/openai/v1}"
-  export AI_MODEL="${AI_MODEL:-deepseek-v4.1-flash}"
-  opencode_headers='{"x-opencode-session":"salon"}'
-  export AI_EXTRA_HEADERS="${AI_EXTRA_HEADERS:-$opencode_headers}"
+  export AI_BASE_URL="${AI_BASE_URL:-https://api.commandcode.ai/provider/v1}"
+  export AI_MODEL="${AI_MODEL:-deepseek/deepseek-v4.1-flash}"
 fi
 
 mkdir -p "$STATE"

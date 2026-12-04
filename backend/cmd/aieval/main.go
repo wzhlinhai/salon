@@ -8,8 +8,7 @@
 //
 // run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
 // 数据库使用 dbtest（SALON_TEST_PG_DSN 或 testcontainers），不连接开发库。
-// OpenCode Go 网关（https://opencode.ai/inference/go/openai/v1）需要 AI_EXTRA_HEADERS 提供
-// {"x-opencode-session":"salon"}；未设置时不会根据 base URL 自动猜测，报告也不记录头的名称或值。
+// 需要额外请求头的网关用 AI_EXTRA_HEADERS 提供；不会根据 base URL 自动猜测，报告也不记录头的名称或值。
 package main
 
 import (

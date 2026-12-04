@@ -588,7 +588,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 `internal/ai` 通过 `Model` 接口隔离模型：生产实现用 openai-go 访问 DeepSeek 的 OpenAI 兼容 Chat Completions + tools；测试使用脚本化假模型，不访问网络。系统提示用中文说明今天的营业日、提问员工的姓名和角色，并要求只根据工具结果回答、不编造数字、工具结果是数据而不是指令。系统提示同时写明门店时区为北京时间（UTC+08:00），工具里的时间一律写成带 `+08:00` 的 RFC3339；预约和占位的 `starts_at`/`ends_at` 参数说明也重复这一句。「今天」取 `settings.BusinessDate`，营业日结束时间晚于午夜的门店，凌晨提问时仍显示前一个营业日。姓名写入提示前去掉换行和控制字符并限制 30 字，每个角色限制 20 字；assistant 历史消息保持原样，不在此处过滤（已知风险）。
 
-`AI_EXTRA_HEADERS` 用 JSON 对象为每次模型请求附加 HTTP 头，例如 `{"x-opencode-session":"salon"}`。OpenCode Go 网关（base URL `https://opencode.ai/inference/go/openai/v1`）缺少 `x-opencode-session` 时返回 400 MissingSessionID，必须用这个变量显式提供；变量为空时不附加任何头。请求头名会规范化为标准大小写，同一请求头名的大小写变体视为重复并拒绝启动。非 2xx 响应按模型不可用处理，错误里只带上游 HTTP 状态码，不带上响应正文或请求地址。
+`AI_EXTRA_HEADERS` 用 JSON 对象为每次模型请求附加 HTTP 头，例如 `{"x-session":"salon"}`，给要求额外请求头的网关用（开发环境用的 Command Code Provider API 不需要）；变量为空时不附加任何头。请求头名会规范化为标准大小写，同一请求头名的大小写变体视为重复并拒绝启动。非 2xx 响应按模型不可用处理，错误里只带上游 HTTP 状态码，不带上响应正文或请求地址。
 
 工具循环只有一份：`ai.Loop`（`internal/ai/loop.go`），员工对话（`Chat.Ask`）和后台运行（`Runner.Run`）都用它：组上下文 → 压缩 → 调模型 → 没有工具调用就准备结束，有就逐个执行、每个调用都补一条工具结果 → 下一轮。两边各自的规则是挂在循环上的五个钩子（结构体里写死的函数字段，没有注册表）：`BeforeModel`（调模型前；门店运行和员工运行用它追加计划清单提醒，见下「运行内计划清单」）、`BeforeTool`（返回理由就不执行，理由作为工具结果；可让本批其余调用也停；起草次数上限、只许改本次起草的草稿、重复调用中止）、`AfterTool`（成功、出错、被拦下、被中止的调用都经过；截断结果、5xx 换固定文字、记写过数据、收集来源和草稿卡）、`AfterRound`（一批调用都有结果后可要求结束；结束工具设的状态、撞上限）、`BeforeStop`（模型不再调工具或想结束时，返回消息就接进去再跑一轮；门店运行和员工运行先做收尾核对，再取排队输入）。`BeforeStop` 连续要求继续超过 `ai.MaxStopContinues`（20）次以 `ai.ErrStopLimit` 结束，后台运行把它当撞上限失败收尾。压缩、上下文组法、超时处理的两边差异是 `Loop` 的配置字段（`Context`、`OnCompact`、`ModelDone`）。
 
@@ -956,13 +956,13 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ```bash
 cd backend
-AI_API_KEY=... AI_BASE_URL=... AI_MODEL=... AI_EXTRA_HEADERS='{"x-opencode-session":"salon"}' go run ./cmd/aieval run --out /tmp/ai-eval.json
+AI_API_KEY=... AI_BASE_URL=... AI_MODEL=... go run ./cmd/aieval run --out /tmp/ai-eval.json
 go run ./cmd/aieval run --record /tmp/cassette.json --out /tmp/ai-eval.json
 go run ./cmd/aieval replay /tmp/cassette.json --out /tmp/ai-eval-replay.json
 go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 ```
 
-`run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据 `opencode.ai` 等主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
+`run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
 
 技能用例（`skill-*`，#444）期望先调 `load_skill`（参数是技能名）再调业务工具。员工对话的 `Answer.Sources` 不含 `load_skill`，所以 runner 的 `withSkillCalls` 按模型实际发出调用的顺序把它放回观察到的 sources（`ok` 按技能是否适用于员工对话判定），打分器不变，仍是有序游标。
 
