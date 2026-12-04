@@ -4,7 +4,7 @@
 
 - 文件名建议：`<日期>-<模型名>-before.json`、`<日期>-<模型名>-after.json`。
 - 报告只包含模型名、base URL host、提示词指纹、git commit、用例文件哈希和逐条结果，不包含 API 密钥。
-- 用例和固定门店在 `backend/internal/ai/eval/cases.json`（40 条）。
+- 用例和固定门店在 `backend/internal/ai/eval/cases.json`（55 条）。
 - 分类器用例在 `backend/internal/storeai/testdata/classifier_cases.json`，门店运行用例在 `backend/internal/storeai/testdata/agent_cases.json`；两份 cassette 也在同一目录。
 
 ## 已有报告

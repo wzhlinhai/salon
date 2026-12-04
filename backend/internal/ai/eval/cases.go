@@ -34,8 +34,8 @@ func ParseCases(raw []byte) ([]Case, error) {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		return nil, fmt.Errorf("parse cases.json: %w", err)
 	}
-	if len(cases) < 30 || len(cases) > 50 {
-		return nil, fmt.Errorf("评测用例须为 30–50 条，当前 %d 条", len(cases))
+	if len(cases) < 30 || len(cases) > 80 {
+		return nil, fmt.Errorf("评测用例须为 30–80 条，当前 %d 条", len(cases))
 	}
 	seen := map[string]bool{}
 	for i, c := range cases {
