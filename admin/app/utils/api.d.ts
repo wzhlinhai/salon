@@ -1585,6 +1585,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_usage_metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看使用指标：草稿结果、开单到结账用时、AI 延迟和用量 */
+        post: operations["get_usage_metrics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/hand_over_customers": {
         parameters: {
             query?: never;
@@ -4023,6 +4040,10 @@ export interface components {
         AIMemoryFileList: {
             files: components["schemas"]["MemoryFile"][];
         };
+        AIMetrics: {
+            chat: components["schemas"]["ChatLatency"];
+            model_usage: components["schemas"]["ModelUsage"];
+        };
         AIRun: {
             /** Format: date-time */
             created_at: string;
@@ -4910,6 +4931,88 @@ export interface components {
                 [key: string]: number;
             };
         };
+        ChatLatency: {
+            /**
+             * Format: int64
+             * @description 失败的运行次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 首个回复时间的中位数，毫秒：从运行开始到第一段回复文字交出；模型不流式时等于总时长
+             */
+            first_reply_median_ms: number | null;
+            /**
+             * Format: int64
+             * @description 首个回复时间的第 90 百分位，毫秒
+             */
+            first_reply_p90_ms: number | null;
+            /**
+             * Format: int64
+             * @description 这些运行里的模型调用次数合计，含失败的运行
+             */
+            model_calls: number;
+            /**
+             * Format: int64
+             * @description 每次成功运行的模型调用次数的中位数
+             */
+            model_calls_median: number | null;
+            /**
+             * Format: int64
+             * @description 整次运行总时长的中位数，毫秒
+             */
+            total_median_ms: number | null;
+            /**
+             * Format: int64
+             * @description 整次运行总时长的第 90 百分位，毫秒
+             */
+            total_p90_ms: number | null;
+            /**
+             * Format: int64
+             * @description 运行次数，含失败
+             */
+            turns: number;
+        };
+        CheckoutDurationDay: {
+            /** Format: date */
+            day: string;
+            /**
+             * Format: int64
+             * @description 开单到结账用时的中位数，秒；当天没有单时为空
+             */
+            median_seconds: number | null;
+            /**
+             * Format: int64
+             * @description 当天结账的单数（不含补录单和撤单）
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description 开单到结账用时的第 90 百分位，秒；当天没有单时为空
+             */
+            p90_seconds: number | null;
+        };
+        CheckoutDurationTotal: {
+            /**
+             * Format: int64
+             * @description 中位数，秒；没有单时为空
+             */
+            median_seconds: number | null;
+            /**
+             * Format: int64
+             * @description 范围内结账的单数（不含补录单和撤单）
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description 第 90 百分位，秒；没有单时为空
+             */
+            p90_seconds: number | null;
+        };
+        CheckoutDurations: {
+            days: components["schemas"]["CheckoutDurationDay"][];
+            total: components["schemas"]["CheckoutDurationTotal"];
+        };
         CheckoutOrderInput: {
             order_id: string;
             /** @description 现场补差等支付；团购支付由系统按关联的团购券生成，不在此填写 */
@@ -5744,6 +5847,78 @@ export interface components {
             utterance: string;
             /** Format: int32 */
             version: number;
+        };
+        DraftOutcomeCounts: {
+            /**
+             * Format: int64
+             * @description 直接确认
+             */
+            confirmed: number;
+            /**
+             * Format: int64
+             * @description 改过参数再确认
+             */
+            confirmed_modified: number;
+            /**
+             * Format: int64
+             * @description 过期没人处理；到了期限但还没落库的待确认草稿也算
+             */
+            expired: number;
+            /**
+             * Format: int64
+             * @description 还在等人确认，没到期限
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description 被拒绝
+             */
+            rejected: number;
+            /**
+             * Format: int64
+             * @description 以上五项之和
+             */
+            total: number;
+        };
+        DraftOutcomeRow: {
+            /**
+             * Format: int64
+             * @description 直接确认
+             */
+            confirmed: number;
+            /**
+             * Format: int64
+             * @description 改过参数再确认
+             */
+            confirmed_modified: number;
+            /**
+             * Format: int64
+             * @description 过期没人处理；到了期限但还没落库的待确认草稿也算
+             */
+            expired: number;
+            /** @description 草稿要执行的操作名；草稿组为 compose_draft */
+            operation: string;
+            /**
+             * Format: int64
+             * @description 还在等人确认，没到期限
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description 被拒绝
+             */
+            rejected: number;
+            /** @description 要办的事的中文说明 */
+            title: string;
+            /**
+             * Format: int64
+             * @description 以上五项之和
+             */
+            total: number;
+        };
+        DraftOutcomes: {
+            rows: components["schemas"]["DraftOutcomeRow"][];
+            total: components["schemas"]["DraftOutcomeCounts"];
         };
         DraftStep: {
             /** @description 这一步是高风险操作；确认时先按当时的数据算代码预览，预览出错整组不执行 */
@@ -6625,6 +6800,66 @@ export interface components {
             /** Format: int64 */
             missing_days: number;
             staff_id: string;
+        };
+        ModelUsage: {
+            by_run_kind: components["schemas"]["ModelUsageKind"][];
+            total: components["schemas"]["ModelUsageFigures"];
+        };
+        ModelUsageFigures: {
+            /**
+             * Format: int64
+             * @description 缓存命中的输入 token 合计
+             */
+            cached_input_tokens: number;
+            /**
+             * Format: int64
+             * @description 调用次数，含失败和没返回用量的调用
+             */
+            calls: number;
+            /**
+             * Format: int64
+             * @description 失败的调用次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 输入 token 合计，含缓存命中的部分
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 合计
+             */
+            output_tokens: number;
+        };
+        ModelUsageKind: {
+            /**
+             * Format: int64
+             * @description 缓存命中的输入 token 合计
+             */
+            cached_input_tokens: number;
+            /**
+             * Format: int64
+             * @description 调用次数，含失败和没返回用量的调用
+             */
+            calls: number;
+            /**
+             * Format: int64
+             * @description 失败的调用次数
+             */
+            failures: number;
+            /**
+             * Format: int64
+             * @description 输入 token 合计，含缓存命中的部分
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 合计
+             */
+            output_tokens: number;
+            /** @enum {string} */
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate";
         };
         MonthInput: {
             month: string;
@@ -8515,6 +8750,21 @@ export interface components {
             output_tokens: number;
             /** @enum {string} */
             run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate";
+        };
+        UsageMetrics: {
+            ai: components["schemas"]["AIMetrics"];
+            checkout_durations: components["schemas"]["CheckoutDurations"];
+            drafts: components["schemas"]["DraftOutcomes"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
+        UsageMetricsInput: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
         };
         UsageSummary: {
             by_run_kind: components["schemas"]["UsageKindFigures"][];
@@ -11628,6 +11878,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoredValueReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_usage_metrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsageMetricsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageMetrics"];
                 };
             };
             /** @description Error */

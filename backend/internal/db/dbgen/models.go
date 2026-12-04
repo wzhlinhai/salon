@@ -54,6 +54,18 @@ type AftersaleRefund struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AiChatTurn struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	StartedAt      pgtype.Timestamptz
+	FirstReplyMs   *int32
+	TotalMs        int32
+	ModelCalls     int32
+	Ok             bool
+}
+
 type AiClassifierCheck struct {
 	TenantID   uuid.UUID
 	StoreID    uuid.UUID

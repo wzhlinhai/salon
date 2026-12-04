@@ -425,7 +425,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}
 	// 员工自己的话原样发，其余（历史里的回答、草稿结果说明、工具结果、摘要）去标识后才发给外部模型。
 	model = r.deidentify(model, in, employeeWords(history.Messages))
-	record := aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger())
+	// 量这次运行的延迟（首个回复文字、整次时长、模型调用次数），结束时写一行 ai_chat_turns。
+	meter := aiusage.NewTurnMeter()
+	record := meter.Recorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))
 	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
 	asked, err := r.compactConversation(ctx, in, conversationID, caller, model, record, history)
 	if err != nil {
@@ -466,7 +468,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(record).WithStream(conversationStream(conversationID, conversationRunID(in.Events))).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
+		}).WithCallRecorder(record).WithStream(meter.Stream(conversationStream(conversationID, conversationRunID(in.Events)))).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
 		WithDelegate(r.classifierModel(in), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
 		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
@@ -474,6 +476,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	})
 	chat.WithGuard(conversationGuard, subRunGuard)
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
+	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
 	if err != nil {
 		return RunResult{}, noRetry(err)
 	}

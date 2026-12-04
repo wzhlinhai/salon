@@ -247,7 +247,7 @@ func checkoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersInput) (
 		if err != nil {
 			return err
 		}
-		checkout, err := env.Q.CreateCheckout(ctx, dbgen.CreateCheckoutParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgtype.Date{Time: prepared.day, Valid: true}, CheckedOutBy: env.Caller.StaffID})
+		checkout, err := env.Q.CreateCheckout(ctx, dbgen.CreateCheckoutParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgtype.Date{Time: prepared.day, Valid: true}, CheckedOutBy: env.Caller.StaffID, At: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 		if err != nil {
 			return err
 		}

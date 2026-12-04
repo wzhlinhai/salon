@@ -240,6 +240,9 @@ func parseUsage(raw string) *Usage {
 	return usage
 }
 
+// Stopwatch 开始量一段耗时，返回的函数给出已过的时间；耗时不是业务时刻，调用方不要拿它当「现在」。
+func Stopwatch() func() time.Duration { return stopwatch() }
+
 // stopwatch 量一段耗时。耗时不是业务时刻，不走 env.Now。
 func stopwatch() func() time.Duration {
 	start := time.Now() //nolint:forbidigo // 只用来量模型调用耗时，不是业务时刻。

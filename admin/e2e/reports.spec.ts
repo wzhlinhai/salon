@@ -349,10 +349,31 @@ test('店长看业绩工资：本月结过账的发型师一行，项目业绩�
   await expectTotalsAreSums(table, 'wages-totals', 2, col => col === 'ratio')
 })
 
+test('店长看使用指标：今天现场结的单算进开单到结账用时，整段单数等于每天之和，各块合计等于各行之和', async ({ page }) => {
+  const { today } = await seedCheckout()
+  const manager = await hire('店长')
+  await login(page, manager.account, manager.password)
+  await page.goto('/reports')
+  await page.getByTestId('report-list').getByRole('link', { name: /使用指标/ }).click()
+  await expect(page).toHaveURL(/\/reports\/usage/)
+  const checkout = page.getByTestId('usage-checkout')
+  await expect(checkout.locator(`tbody tr[data-day="${today}"] td[data-col="orders"]`)).not.toHaveText('0')
+  await expectTotalsAreSums(checkout, 'usage-checkout-total', 1)
+  await expect(page.getByTestId('report-brief')).toContainText('开单到结账一般')
+  // 草稿和模型用量取决于这套库里 AI 跑过没有；有表时合计照样要等于各行之和。
+  const drafts = page.getByTestId('usage-drafts')
+  if (await drafts.count()) {
+    await expectTotalsAreSums(drafts, 'usage-drafts-total', 6)
+    await expectBriefIsTotal(drafts, 'usage-drafts-total', 'total')
+  }
+  const model = page.getByTestId('usage-model')
+  if (await model.count()) await expectTotalsAreSums(model, 'usage-model-total', 5)
+})
+
 test('发型师打不开只给店长看的报表', async ({ page }) => {
   const stylist = await hire('发型师')
   await login(page, stylist.account, stylist.password)
-  for (const path of ['/reports/items', '/reports/cards', '/reports/sources', '/reports/debts', '/reports/stored-value', '/reports/card-balances', '/reports/wages']) {
+  for (const path of ['/reports/items', '/reports/cards', '/reports/sources', '/reports/debts', '/reports/stored-value', '/reports/card-balances', '/reports/wages', '/reports/usage']) {
     await page.goto(path)
     await expect(page).toHaveURL('/forbidden')
   }

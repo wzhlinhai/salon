@@ -82,8 +82,8 @@ WHERE store_id=sqlc.arg(store_id) AND order_id=ANY(sqlc.arg(merged_order_ids)::u
 UPDATE orders SET status='merged', merged_into=sqlc.arg(merged_into) WHERE store_id=sqlc.arg(store_id) AND id=sqlc.arg(id);
 
 -- name: CreateCheckout :one
-INSERT INTO checkouts (tenant_id,store_id,business_date,checked_out_by)
-VALUES ($1,$2,$3,$4) RETURNING *;
+INSERT INTO checkouts (tenant_id,store_id,business_date,checked_out_by,at)
+VALUES ($1,$2,$3,$4,$5) RETURNING *;
 
 
 -- name: ListOrderPayments :many

@@ -237,6 +237,16 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 | get_customer_source_report | report.view | AIDirect | 营业日范围最多 92 天；每个本店来源一行（启用的来源始终返回，停用的只在有数据时返回），未填来源始终最后；来源按名称、ID 升序；另返回无法归属到顾客的单数 |
 | get_stored_value_report | report.view | AIDirect | 营业日范围最多 92 天；范围内每个营业日一行（无流水的日子也有），按日期升序；本店所有卡的 card_ledger 钱流水，本金和赠送分开：open、recharge 归“充入”，upgrade 归“升级”，consume、void、aftersale_refund 归“耗卡”（与 get_card_report 同口径，撤单和售后退回为负），refund 归“退卡”，adjust、transfer_in、transfer_out、import 归“调整”；遇到未知 kind 报错；期初为范围前每张卡最后一笔余额之和，期末 = 期初 + 各列流水，与 get_card_report 期末余额合计一致 |
 | get_card_balance_report | report.view + customer.view | AIDirect | 无日期范围；本店 active 卡里钱余额（本金+赠送）或剩余次数（购买+赠送）大于 0 的卡，按到期日从近到远，无到期日的排最后，同一天按开卡时间；可按 expiring_within_days（含已过期）和卡类型 kind 筛选；上限 1000 行，超出时 truncated；合计按全部符合条件的卡算，expiring_in_30_days 不受到期天数筛选影响；剩余价值 = 剩余购买次数 × 开卡单价 + 本金，赠送次数和赠送金不计 |
+| get_usage_metrics | report.view | AINone | 营业日范围最多 92 天（同其他报表的 from/to）；草稿结果按操作名升序（带中文说明 title），范围内每个营业日的开单到结账用时逐日一行，AI 延迟与用量按范围的首末营业日窗口。不给 AI 当工具 |
+
+
+使用指标（#246，`get_usage_metrics`，只给后台报表用，只读）：入参 `from`、`to`（YYYY-MM-DD，含首尾）。返回 `from`、`to`，和三块：
+
+- `drafts`：`rows`（每个操作一行，`operation` 升序）和 `total`，每行 `operation`、`title`（要办的事的中文说明：取操作注册时的 Summary，草稿组 `compose_draft` 为「一组事一起办」，查不到的操作用操作名本身）和 `confirmed`（直接确认）、`confirmed_modified`（改参数后确认）、`rejected`、`expired`、`pending`、`total`。按草稿的营业日分；`expired` 含已到期限但还没被惰性过期落库的待确认草稿。草稿组的操作名为 `compose_draft`。
+- `checkout_durations`：`days`（范围内每个营业日一行，没单的日子 `orders` 为 0、两个百分位为 `null`）和 `total`，字段 `orders`、`median_seconds`、`p90_seconds`，单位**秒**。用时 = 结账时刻 `checkouts.at` 减开单时刻 `orders.opened_at`，只算已结账、非补录的单，按结账营业日归属，撤单不算；百分位用 Postgres `percentile_cont`（线性插值，四舍五入到整秒）。`checkouts.at` 取 `env.Now`（不再用数据库时钟），测试注入时钟时用时才对。
+- `ai`：`chat`（员工对话每次提问一次：`turns`、`failures`、`first_reply_median_ms`、`first_reply_p90_ms`、`total_median_ms`、`total_p90_ms`、`model_calls`、`model_calls_median`，单位**毫秒**，没有成功运行时为 `null`）和 `model_usage`（`total` 与按 `run_kind` 升序的 `by_run_kind`，字段 `calls`、`failures`、`input_tokens`、`cached_input_tokens`、`output_tokens`，来自 `ai_model_calls`）。AI 部分按范围首日营业日起点到末日营业日截止点的时间窗口。
+
+对话延迟存在 `ai_chat_turns`（迁移 00087，租户隔离 + RLS，只授 SELECT、INSERT；只存标识、时间和数字，不存顾客姓名、手机号或对话内容；`conversation_id` 不加外键，对话删除后指标仍在）。`storeai.runConversation` 用 `aiusage.TurnMeter` 包住用量记录器和流事件：`first_reply_ms` 是运行开始到第一段回复文字的时间（模型不流式时成功运行取总时长，失败运行为空），`total_ms` 用 `ai.Stopwatch` 量真实耗时，`model_calls` 是这一次提问的模型调用数。保存失败只记日志，不影响回答。
 
 日期归属统一按营业日：补录单按纸单营业日计入开单、结账、业绩、客次、卡流水和收款；撤单和售后退款不重写原营业日，而是在撤单/审批营业日冲回或退款。营业日报的现场/非现场收款方式、客数、结账单数和撤单数逐日与 `preview_day_close` 的 `SystemFigures` 完全一致；实现复用同一组账本口径（结账支付、卡本金/赠送金拆分、欠款还款、销售收款、退卡退款、售后退款、撤单和撤单卡拆分），只是改成范围聚合。
 
