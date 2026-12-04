@@ -41,6 +41,7 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
         { role: 'tool', text: '原单开头一段', tool_calls: [], tool_call_id: 'c1', archived: true },
         { role: 'notice', text: '收尾核对没通过：还没问店长。', tool_calls: [], tool_call_id: '', archived: false }
       ],
+      tool_calls: [{ tool_call_id: 'c1', name: 'get_order', failed: true, error: '找不到这张单' }],
       subruns: [{ parent_tool_call_id: 'c9', task: '查这位顾客近三个月的单', status: 'done', conclusion: '来过两次', created_at: at(8), updated_at: at(7) }],
       verify: { rejects: 1, last_reason: '还没问店长' }
     }
@@ -71,6 +72,11 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(detail.getByTestId('run-detail-failure')).toHaveText('出过错：模型超时')
   await expect(detail.getByTestId('run-detail-verify')).toHaveText('收尾核对打回 1 次，最近一次：还没问店长')
   await expect(detail.getByTestId('run-detail-plan').locator('li')).toHaveCount(3)
+  await expect(detail.getByTestId('run-detail-tools')).toHaveText('用了 1 次工具，1 次失败')
+  await expect(detail.getByTestId('run-call-failed')).toHaveText('失败')
+  await expect(detail.getByTestId('run-step-failed')).toHaveText('失败')
+  await detail.getByTestId('run-call-failed').click()
+  await expect(detail.getByTestId('run-call-error')).toHaveText('找不到这张单')
   await expect(detail.getByTestId('run-detail-steps').locator('[data-step-role]')).toHaveCount(4)
   await expect(detail.locator('[data-step-role="notice"]')).toContainText('收尾核对没通过')
   await expect(detail.getByTestId('run-detail-subruns')).toContainText('来过两次')

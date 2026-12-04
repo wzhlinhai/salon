@@ -4049,6 +4049,7 @@ export interface components {
             run: components["schemas"]["AIRun"];
             steps: components["schemas"]["AIRunStep"][];
             subruns: components["schemas"]["AIRunSubRun"][];
+            tool_calls: components["schemas"]["AIRunToolOutcome"][];
             verify: components["schemas"]["AIRunVerify"];
         };
         AIRunEndDay: {
@@ -4142,6 +4143,13 @@ export interface components {
             arguments: string;
             id: string;
             name: string;
+        };
+        AIRunToolOutcome: {
+            /** @description 只有失败的调用有：模型看到的错误文字 */
+            error: string;
+            failed: boolean;
+            name: string;
+            tool_call_id: string;
         };
         AIRunToolResult: {
             content: string;

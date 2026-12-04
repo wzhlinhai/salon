@@ -42,6 +42,9 @@ type ToolResult struct {
 	Text string
 }
 
+// Failed 表示这次调用没有成功：执行出错，或没有执行（被拦下、被中止）。
+func (r ToolResult) Failed() bool { return r.Blocked || r.Err != nil }
+
 // Stop 是钩子要求结束循环。
 type Stop struct {
 	// Err 非空时循环立即以这个错误结束；为空时正常结束。两种都不再问 BeforeStop。
@@ -219,7 +222,7 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 				l.AfterTool(ctx, call, &result)
 			}
 			text, archiveID := l.shrinkResult(ctx, call, result.Text)
-			history = append(history, Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID})
+			history = append(history, Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID, Failed: result.Failed()})
 			if err := l.checkpoint(ctx, history); err != nil {
 				return history, err
 			}
