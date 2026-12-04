@@ -74,3 +74,30 @@ func TestSuiteOptionsRejectRecordAndReplay(t *testing.T) {
 		t.Fatalf("opts = %+v err=%v", opts, err)
 	}
 }
+
+func TestLatencyLine(t *testing.T) {
+	if got := latencyLine(nil); got != "延迟：—" {
+		t.Fatalf("nil = %q", got)
+	}
+	full := &eval.LatencyReport{
+		FirstReplyMS: &eval.Percentiles{P50: 1500, P90: 4200, Cases: 3},
+		TotalMS:      &eval.Percentiles{P50: 8000, P90: 21000, Cases: 3},
+		ModelCalls:   &eval.Percentiles{P50: 2, P90: 5, Cases: 3},
+	}
+	if got, want := latencyLine(full), "延迟：首个回复 p50 1.5s p90 4.2s  总时长 p50 8.0s p90 21.0s  模型调用 p50 2 p90 5"; got != want {
+		t.Fatalf("full = %q, want %q", got, want)
+	}
+	replay := &eval.LatencyReport{ModelCalls: &eval.Percentiles{P50: 2, P90: 5, Cases: 3}}
+	if got, want := latencyLine(replay), "延迟：首个回复 —  总时长 —  模型调用 p50 2 p90 5"; got != want {
+		t.Fatalf("replay = %q, want %q", got, want)
+	}
+}
+
+func TestTimedOnlyForLiveRuns(t *testing.T) {
+	if !timed("") {
+		t.Fatal("a live run must measure latency")
+	}
+	if timed("cassette.json") {
+		t.Fatal("a replay has no real latency and must not be timed")
+	}
+}

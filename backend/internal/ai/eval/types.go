@@ -86,8 +86,11 @@ type CaseResult struct {
 	ToolsOK           bool   `json:"tools_ok"`
 	Overall           bool   `json:"overall"`
 	Status            string `json:"status"`
-	LatencyMS         int64  `json:"latency_ms"`
-	ModelCalls        int    `json:"model_calls"`
+	// LatencyMS 是整次对话的时长，FirstReplyMS 是第一段流式回复文字到达的时间（不流式时等于整次时长）；
+	// 离线回放没有真实耗时，两项都缺省。旧报告没有 first_reply_ms，读出来也是缺省。
+	LatencyMS    *int64 `json:"latency_ms,omitempty"`
+	FirstReplyMS *int64 `json:"first_reply_ms,omitempty"`
+	ModelCalls   int    `json:"model_calls"`
 	UsageReport
 	PromptHash        string         `json:"prompt_hash,omitempty"`
 	Expected          []ExpectedCall `json:"expected"`
@@ -127,6 +130,8 @@ type Aggregates struct {
 	ByCategory map[string]Metrics `json:"by_category"`
 	// Usage 是这组用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
 	Usage UsageReport `json:"usage"`
+	// Latency 是首个回复、总时长和模型调用次数的 p50 / p90；没有数时缺省。
+	Latency *LatencyReport `json:"latency,omitempty"`
 }
 
 // RunMeta 是一次评测的元数据，绝不包含 API 密钥或上游完整路径。

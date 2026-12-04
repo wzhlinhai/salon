@@ -29,6 +29,8 @@
 
 用量列（#405）：新报告里每条用例和 `aggregates.usage` 都带 `input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入）和 `estimated_cost`（元）。真实模型跑时取服务商返回的 usage，录像（cassette）每次调用也存下 `usage`，离线重放时报告用录像里的用量；旧录像和旧报告没有用量，字段缺省，表里填「—」。估算花费用环境变量 `AI_MODEL_PRICES`（格式见 `backend/README.md`「AI 用量」）按模型名算，真实跑用 `AI_MODEL`，重放用录像里记的 `model`；没配该模型单价就只报 token，不报花费。`aieval` 打印报告时多一行「用量」。
 
+延迟列（#247）：`aieval run` 实跑时每条用例带 `first_reply_ms`（第一段流式回复文字到达的时间，流重置后取重发后的第一段；模型不流式、回复只在最后整段返回时等于总时长）、`latency_ms`（整次对话时长）和 `model_calls`（模型调用次数）；评测改用流式调模型，和线上一致。`aggregates.latency` 和 `known_gaps.latency` 给这三项的 `p50`、`p90` 和参与的用例数 `cases`（最近秩法，只算有数的用例）。离线回放（`--replay`、`aieval replay`）和 oracle 没有真实耗时：`first_reply_ms`、`latency_ms` 不写，聚合里这两项也缺省，`model_calls` 仍是录像里的真实次数；旧报告没有这些字段，照常读、照常 `compare`，表里填「—」。`aieval` 打印报告时多一行「延迟」。只有对话评测（`run`）带延迟，`classifier` 和 `agent` 报告暂无。
+
 v2 剩下的 7 条失败中，5 条是评分误判（日期写法、"1 人"这类说法、禁止词出现在否定句里、拒绝措辞），2 条是模型行为（没有工具时没明说做不了；用草稿 id 调 preview_checkout），见 #215。
 - 比较时用例文件哈希必须一致；确实换了用例才加 `--allow-different-cases`，并在报告或提交说明里写清原因。
 
