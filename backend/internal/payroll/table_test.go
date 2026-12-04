@@ -483,7 +483,7 @@ func TestPayrollStoredCommissions(t *testing.T) {
 		}
 		args := commissionRange(m, 1)
 		args["staff_id"] = s.Res.OwnerID
-		if got := ch.Call(t, caller, "list_commissions", args); got.Status != 409 || got.Body["detail"] != "只能查看自己的记录" {
+		if got := ch.Call(t, caller, "list_commissions", args); got.Status != 409 || got.Detail() != "只能查看自己的记录" {
 			t.Fatal(got)
 		}
 		args = commissionRange(m, 2)
