@@ -119,6 +119,7 @@ func TestRunRecordsScope(t *testing.T) {
 
 	for op, args := range map[string]map[string]any{
 		"list_ai_runs":           {"scope": "store"},
+		"ai_run_end_summary":     {"scope": "store"},
 		"get_ai_run":             {"scope": "store", "id": storeRun},
 		"get_ai_run_tool_result": {"scope": "store", "run_id": storeRun, "tool_call_id": "c1"},
 	} {

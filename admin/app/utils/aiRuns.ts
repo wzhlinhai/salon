@@ -53,3 +53,19 @@ export function runTitle(run: { subject: { kind: string } | null, events: { kind
 export function runPlanText(plan: { total: number, done: number }): string {
   return plan.total ? `计划 ${plan.done}/${plan.total}` : ''
 }
+
+// 一次运行怎么结束的（后端 storeai.End*，工单 #495）：软收尾是 AI 自己在时限、打转或花费到顶前收了尾。
+export const END_REASONS = ['natural', 'wrap_up_time', 'wrap_up_loop', 'wrap_up_budget', 'deadline', 'failed'] as const
+
+export const END_REASON_LABELS: Record<string, string> = {
+  natural: '自然结束',
+  wrap_up_time: '时间快到收尾',
+  wrap_up_loop: '查询打转收尾',
+  wrap_up_budget: '花费到顶收尾',
+  deadline: '撞上时限',
+  failed: '失败'
+}
+
+export function endReasonLabel(reason: string): string {
+  return END_REASON_LABELS[reason] ?? reason
+}

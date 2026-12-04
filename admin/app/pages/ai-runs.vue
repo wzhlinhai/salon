@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
-import { RUN_STATUS_LABELS, runEventLabel, runPlanText, runTitle } from '~/utils/aiRuns'
+import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runEventLabel, runPlanText, runTitle } from '~/utils/aiRuns'
 
 // AI 运行记录（工单 #462）：门店 AI 和本人的 AI 每次被事情叫起来做了什么。
 // 列表一行一次运行：为了什么事、现在什么状态、出没出错、计划做到哪；点开从右侧滑出这一次的经过。
@@ -38,9 +38,25 @@ const loaded = ref(false)
 
 async function load() {
   loaded.value = false
+  void loadEnds()
   await runs.reload()
   loaded.value = true
 }
+
+// 最近 7 个营业日每次运行怎么结束的（工单 #495）：看护栏有没有起作用；读不出来不挡列表，只是不显示。
+const ends = ref<Schema['AIRunEndDay'][]>([])
+const endsGuard = useRequestGuard()
+
+async function loadEnds() {
+  const current = endsGuard.next()
+  ends.value = []
+  const { data } = await api.POST('/api/ops/ai_run_end_summary', { body: { scope: scope.value } })
+  if (!current() || !data) return
+  ends.value = [...data.days].reverse()
+}
+
+// 只列出现过的结束原因，没有一次运行时整块不显示。
+const endColumns = computed(() => END_REASONS.filter(reason => ends.value.some(day => (day.reasons[reason] ?? 0) > 0)))
 
 watch(scope, () => {
   detailOpen.value = false
@@ -58,7 +74,8 @@ const statusTag: Record<string, string> = { waiting: 'bg-tag-yellow', closed: 'b
 function runMeta(run: Run) {
   return [
     run.events.count ? `${run.events.count} 件事` : '',
-    runPlanText(run.plan)
+    runPlanText(run.plan),
+    run.end_reason && run.end_reason !== 'natural' ? endReasonLabel(run.end_reason) : ''
   ].filter(Boolean).join(' · ')
 }
 
@@ -126,6 +143,24 @@ function prettyPayload(payload: unknown) {
   <div class="space-y-6">
     <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="哪个 AI 的记录" testid="runs-scope" />
 
+    <section v-if="endColumns.length" data-testid="runs-ends">
+      <h2 class="sec">最近 7 天怎么结束的</h2>
+      <table class="data-table">
+        <thead class="text-left">
+          <tr>
+            <th>营业日</th>
+            <th v-for="reason in endColumns" :key="reason" class="text-right">{{ endReasonLabel(reason) }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="day in ends" :key="day.day" :data-day="day.day">
+            <td class="tabular-nums whitespace-nowrap">{{ day.day }}</td>
+            <td v-for="reason in endColumns" :key="reason" class="text-right tabular-nums" :data-reason="reason">{{ day.reasons[reason] ?? 0 }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
     <ListSkeleton v-if="!loaded && !loadError" />
     <LoadError v-else-if="loadError && !items.length" title="运行记录没有读出来" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="!items.length" title="还没有运行记录" :hint="scope === 'store' ? '门店里有核销、售后、交办这些事时，门店 AI 会被叫起来。' : '有人交给你事、或你的提醒到点时，你的 AI 会被叫起来。'" />
@@ -162,6 +197,7 @@ function prettyPayload(payload: unknown) {
           <p class="text-sm">
             <span v-if="detail.run.status === 'waiting' && detail.run.waiting_for" class="font-medium" data-testid="run-detail-status">在等：{{ detail.run.waiting_for }}</span>
             <span v-else class="font-medium" data-testid="run-detail-status">{{ RUN_STATUS_LABELS[detail.run.status] }}</span>
+            <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近一次：{{ endReasonLabel(detail.run.end_reason) }}</span>
             <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">出过错：{{ detail.run.last_error }}</span>
             <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾核对打回 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
           </p>

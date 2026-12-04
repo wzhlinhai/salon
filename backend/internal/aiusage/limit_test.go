@@ -206,3 +206,24 @@ func TestLimiterLoadsTheDaysSpendFromTheDatabase(t *testing.T) {
 		t.Fatalf("yesterday's spend counted today: %v", err)
 	}
 }
+
+// Cost 按单价算一次调用的估算花费，给运行预算用：没配单价的模型算不出来、没有用量的调用花费为 0；没有限制器时都算不出来。
+func TestLimiterCostPricesOneCall(t *testing.T) {
+	limiter := aiusage.NewLimiter(limitPrices(t), time.Now)
+	input, output := int64(1_000_000), int64(500_000)
+	cost, ok := limiter.Cost(limitModel, &ai.Usage{InputTokens: &input, OutputTokens: &output})
+	// 输入 1 百万 token 10 元，输出 0.5 百万 token 5 元：共 15 元。
+	if !ok || cost != 1500*aiusage.CostPerCent {
+		t.Fatalf("cost = %d ok=%v, want 15 yuan = %d", cost, ok, 1500*aiusage.CostPerCent)
+	}
+	if _, ok := limiter.Cost("other-model", &ai.Usage{InputTokens: &input}); ok {
+		t.Fatal("a model without a price has no cost")
+	}
+	if cost, _ := limiter.Cost(limitModel, nil); cost != 0 {
+		t.Fatalf("a call without usage costs nothing, got %d", cost)
+	}
+	var none *aiusage.Limiter
+	if _, ok := none.Cost(limitModel, &ai.Usage{InputTokens: &input}); ok {
+		t.Fatal("no limiter has no cost")
+	}
+}

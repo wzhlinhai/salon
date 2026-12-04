@@ -39,6 +39,18 @@ const (
 	KeyAIPayrollPrecheckDays = "ai_payroll_precheck_days"
 	// KeyAIDailyCostLimitYuan 是本店每个营业日 AI 估算花费的上限（元），0 为不限。
 	KeyAIDailyCostLimitYuan = "ai_daily_cost_limit_yuan"
+	// KeyAIWrapUpMarginSeconds 是 AI 运行离期限还剩多少秒时开始收尾。
+	KeyAIWrapUpMarginSeconds = "ai_wrap_up_margin_seconds"
+	// KeyAIBudgetStoreRunCents 是门店 AI 一次运行的花费预算（分），0 为不限。
+	KeyAIBudgetStoreRunCents = "ai_budget_store_run_cents"
+	// KeyAIBudgetStaffRunCents 是员工 AI 一次后台运行的花费预算（分），0 为不限。
+	KeyAIBudgetStaffRunCents = "ai_budget_staff_run_cents"
+	// KeyAIBudgetConversationCents 是员工 AI 对话每回答一次的花费预算（分），0 为不限。
+	KeyAIBudgetConversationCents = "ai_budget_conversation_cents"
+	// KeyAIBudgetSubRunCents 是一个子运行的花费预算（分），0 为不限。
+	KeyAIBudgetSubRunCents = "ai_budget_subrun_cents"
+	// KeyAIDelegateHintReads 是门店 AI 一次运行直接查了多少次数据后提醒它派子运行去查。
+	KeyAIDelegateHintReads = "ai_delegate_hint_reads"
 )
 
 var aiAgentCatalogue = []Def{
@@ -160,6 +172,36 @@ var aiAgentCatalogue = []Def{
 		Key:   KeyAIDailyCostLimitYuan, Label: "AI 每天最多花多少钱", Kind: KindInteger, Min: 0, Max: 1000000, Default: 100,
 		Hint: "本店一个营业日里 AI 用掉的估算花费到这个数（元）就不再调用模型：后台运行交还给人，员工对话回复额度用完，并提醒老板一次；按用量页的估算花费算，没配单价的模型不计入；0 为不限；改动最多一分钟后生效",
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIWrapUpMarginSeconds, Label: "AI 运行离期限多久开始收尾", Kind: KindInteger, Min: 10, Max: 60, Default: 60,
+		Hint: "后台运行和员工对话离时限还剩不到这么多秒时，AI 不再查新东西，只做收尾（办完就结束，没办完就写清卡在哪）；后台运行最多按 60 秒算（运行期限的四分之一），员工对话最多按 30 秒算；单位秒",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIBudgetStoreRunCents, Label: "门店 AI 一次运行最多花多少钱", Kind: KindInteger, Min: 0, Max: 100000, Default: 300,
+		Hint: "门店 AI 一次运行（含它派的子运行）的估算花费到这个数就进入收尾，不再查新东西；按用量页的估算花费算，没配单价的模型不计入；单位分，0 为不限",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIBudgetStaffRunCents, Label: "员工 AI 一次运行最多花多少钱", Kind: KindInteger, Min: 0, Max: 100000, Default: 200,
+		Hint: "员工 AI 的一次后台运行（含它派的子运行）的估算花费到这个数就进入收尾，不再查新东西；单位分，0 为不限",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIBudgetConversationCents, Label: "员工 AI 对话一次回答最多花多少钱", Kind: KindInteger, Min: 0, Max: 100000, Default: 300,
+		Hint: "员工对话里 AI 回答一次（含它派的子运行）的估算花费到这个数就收尾，直接说已经查到的；单位分，0 为不限",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIBudgetSubRunCents, Label: "AI 一个子运行最多花多少钱", Kind: KindInteger, Min: 0, Max: 100000, Default: 100,
+		Hint: "AI 派出的一个子运行的估算花费到这个数，就让它按已经查到的写结论；单位分，0 为不限",
+	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIDelegateHintReads, Label: "门店 AI 直接查几次后提醒派子运行", Kind: KindInteger, Min: 1, Max: 50, Default: 5,
+		Hint: "门店 AI 一次运行里自己直接查数据超过这个次数，就提醒它要查的多就派子运行去查；只是提醒，不限制次数",
+	},
 }
 
 func init() {
@@ -245,4 +287,34 @@ func (r Rules) AIPayrollPrecheckDays() int {
 // AIDailyCostLimitYuan 返回本店每个营业日 AI 估算花费的上限（元）；0 为不限。
 func (r Rules) AIDailyCostLimitYuan() int {
 	return r.integer(KeyAIDailyCostLimitYuan)
+}
+
+// AIWrapUpMarginSeconds 返回 AI 运行离期限还剩多少秒时开始收尾。
+func (r Rules) AIWrapUpMarginSeconds() int {
+	return r.integer(KeyAIWrapUpMarginSeconds)
+}
+
+// AIBudgetStoreRunCents 返回门店 AI 一次运行的花费预算（分）；0 为不限。
+func (r Rules) AIBudgetStoreRunCents() int {
+	return r.integer(KeyAIBudgetStoreRunCents)
+}
+
+// AIBudgetStaffRunCents 返回员工 AI 一次后台运行的花费预算（分）；0 为不限。
+func (r Rules) AIBudgetStaffRunCents() int {
+	return r.integer(KeyAIBudgetStaffRunCents)
+}
+
+// AIBudgetConversationCents 返回员工 AI 对话每回答一次的花费预算（分）；0 为不限。
+func (r Rules) AIBudgetConversationCents() int {
+	return r.integer(KeyAIBudgetConversationCents)
+}
+
+// AIBudgetSubRunCents 返回一个子运行的花费预算（分）；0 为不限。
+func (r Rules) AIBudgetSubRunCents() int {
+	return r.integer(KeyAIBudgetSubRunCents)
+}
+
+// AIDelegateHintReads 返回门店 AI 一次运行直接查了多少次数据后提醒它派子运行去查。
+func (r Rules) AIDelegateHintReads() int {
+	return r.integer(KeyAIDelegateHintReads)
 }

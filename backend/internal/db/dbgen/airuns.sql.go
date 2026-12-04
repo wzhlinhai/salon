@@ -12,8 +12,59 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAIRunEndReasonsByDay = `-- name: CountAIRunEndReasonsByDay :many
+SELECT ($1::date[])[d.i]::date AS day, e.end_reason::text AS end_reason, count(*)::bigint AS runs
+FROM generate_series(1, cardinality($1::date[])) AS d(i)
+JOIN ai_run_ends e ON e.store_id = $2 AND e.inbox_id = $3
+ AND e.ended_at >= ($4::timestamptz[])[d.i] AND e.ended_at < ($5::timestamptz[])[d.i]
+GROUP BY d.i, e.end_reason
+ORDER BY d.i, e.end_reason
+`
+
+type CountAIRunEndReasonsByDayParams struct {
+	Days    []pgtype.Date
+	StoreID uuid.UUID
+	InboxID uuid.UUID
+	Starts  []pgtype.Timestamptz
+	Ends    []pgtype.Timestamptz
+}
+
+type CountAIRunEndReasonsByDayRow struct {
+	Day       pgtype.Date
+	EndReason string
+	Runs      int64
+}
+
+// 每个营业日（起止时刻由调用方按营业日结束时间算好）里，一个收件箱的每次运行（不是每个会话，同一会话一天跑几次就数几次）按结束原因分组的个数；
+// 按运行结束的时刻归日；员工对话不是运行，没有记录。
+func (q *Queries) CountAIRunEndReasonsByDay(ctx context.Context, arg CountAIRunEndReasonsByDayParams) ([]CountAIRunEndReasonsByDayRow, error) {
+	rows, err := q.db.Query(ctx, countAIRunEndReasonsByDay,
+		arg.Days,
+		arg.StoreID,
+		arg.InboxID,
+		arg.Starts,
+		arg.Ends,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountAIRunEndReasonsByDayRow
+	for rows.Next() {
+		var i CountAIRunEndReasonsByDayRow
+		if err := rows.Scan(&i.Day, &i.EndReason, &i.Runs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAIRunSession = `-- name: GetAIRunSession :one
-SELECT id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at
+SELECT id, subject_kind, subject_id, status, waiting_for, end_reason, messages, created_at, updated_at
 FROM ai_sessions
 WHERE store_id = $1 AND inbox_id = $2 AND id = $3
   AND subject_kind IS DISTINCT FROM 'ai_conversation'
@@ -31,6 +82,7 @@ type GetAIRunSessionRow struct {
 	SubjectID   *uuid.UUID
 	Status      string
 	WaitingFor  *string
+	EndReason   *string
 	Messages    []byte
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
@@ -46,6 +98,7 @@ func (q *Queries) GetAIRunSession(ctx context.Context, arg GetAIRunSessionParams
 		&i.SubjectID,
 		&i.Status,
 		&i.WaitingFor,
+		&i.EndReason,
 		&i.Messages,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -174,7 +227,7 @@ func (q *Queries) ListAIRunEvents(ctx context.Context, arg ListAIRunEventsParams
 }
 
 const listAIRunSessions = `-- name: ListAIRunSessions :many
-SELECT id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at
+SELECT id, subject_kind, subject_id, status, waiting_for, end_reason, messages, created_at, updated_at
 FROM ai_sessions
 WHERE store_id = $1 AND inbox_id = $2
   AND subject_kind IS DISTINCT FROM 'ai_conversation'
@@ -198,6 +251,7 @@ type ListAIRunSessionsRow struct {
 	SubjectID   *uuid.UUID
 	Status      string
 	WaitingFor  *string
+	EndReason   *string
 	Messages    []byte
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
@@ -225,6 +279,7 @@ func (q *Queries) ListAIRunSessions(ctx context.Context, arg ListAIRunSessionsPa
 			&i.SubjectID,
 			&i.Status,
 			&i.WaitingFor,
+			&i.EndReason,
 			&i.Messages,
 			&i.CreatedAt,
 			&i.UpdatedAt,

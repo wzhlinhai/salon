@@ -26,6 +26,10 @@ const (
 	verifyRejectTail = "。办完后再 finish(closed)；办不了就 finish(waiting) 并写清在等什么。"
 	// verifyNoReason 是核对没通过却没写原因时的原因。
 	verifyNoReason = "没说明缺什么"
+	// verifyReserve 是软收尾期间核对结束后给运行留的剩余时间（保存结果、收尾）；剩余减去它不到 minVerifyTime 就跳过核对。
+	verifyReserve = 10 * time.Second
+	// minVerifyTime 是软收尾期间核对至少要有的时间。
+	minVerifyTime = 10 * time.Second
 )
 
 // VerifyTimeout 是收尾核对每一次模型调用的期限；到期按没法判断处理。实际期限不超过运行剩余期限：核对的 ctx 是运行 ctx 的子 ctx。
@@ -83,19 +87,34 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	if rc.digest != nil || runDeadlineHit(ctx) {
 		return nil, nil
 	}
+	wrapUp := rc.guard.Reason() != ""
 	if rc.status == "" && rc.verifyRejects > 0 {
+		if wrapUp {
+			// 软收尾里不把没办完的运行记成失败：放行为 waiting，写明卡在哪。
+			return nil, rc.releaseWaiting(rc.verifyReason)
+		}
 		// 被打回后模型没再 finish 就停了：事情还没办完，不能当作办完，按未完成交还给人。
 		return nil, rc.handBack(planFromHistory(history), rc.verifyReason)
 	}
 	if rc.status != "closed" {
 		return nil, nil
 	}
+	timeout := VerifyTimeout
+	if wrapUp {
+		// 软收尾期间时间紧：核对的期限不超过运行剩余减去保留的时间，剩余太短就跳过核对直接放行。
+		if left, ok := rc.guard.Remaining(ctx); ok {
+			timeout = min(timeout, left-verifyReserve)
+			if timeout < minVerifyTime {
+				return nil, nil
+			}
+		}
+	}
 	plan := planFromHistory(history)
 	input := rc.verifyInput(history, plan)
-	verdict, ok, err := rc.askVerifier(ctx, input)
+	verdict, ok, err := rc.askVerifier(ctx, input, timeout)
 	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && (err != nil || !ok) {
 		// 没法判断：同一次运行里再核对一次。
-		verdict, ok, err = rc.askVerifier(ctx, input)
+		verdict, ok, err = rc.askVerifier(ctx, input, timeout)
 	}
 	if ctx.Err() != nil {
 		if runDeadlineHit(ctx) {
@@ -122,6 +141,10 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	if reason == "" {
 		reason = verifyNoReason
 	}
+	if wrapUp {
+		// 软收尾里没时间再来回打回：直接放行为 waiting，把核对指出的缺口写进 waiting_for。
+		return nil, rc.releaseWaiting(reason)
+	}
 	rc.status, rc.waitingFor = "", nil
 	if rc.verifyRejects < maxVerifyRejects {
 		rc.verifyRejects++
@@ -131,6 +154,13 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 		return []ai.Message{{Role: ai.RoleUser, Content: verifyRejectPrefix + truncateRunes(reason, 200) + verifyRejectTail}}, nil
 	}
 	return nil, rc.handBack(plan, reason)
+}
+
+// releaseWaiting 在软收尾期间放行没办完的运行：状态置为 waiting，waiting_for 写明核对指出的缺口；不是失败，也不提醒老板。
+func (rc *runContext) releaseWaiting(reason string) error {
+	value := truncateRunes(verifyRejectPrefix+truncateRunes(reason, verifyReasonRunes), 100)
+	rc.status, rc.waitingFor = "waiting", &value
+	return nil
 }
 
 // handBack 把没办完的运行交还给人：RunLimitError，事件失败、不重试、提醒老板；说明是没通过的原因加未完成的清单步骤。
@@ -145,8 +175,8 @@ func (rc *runContext) handBack(plan []planItem, reason string) error {
 
 // askVerifier 调一次核对模型（run_kind classifier，记用量，挂在本运行的收件箱和会话下），解析回复。
 // ok 为 false 表示回复里没有可用的 done。
-func (rc *runContext) askVerifier(ctx context.Context, input string) (verdict verifyVerdict, ok bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, VerifyTimeout)
+func (rc *runContext) askVerifier(ctx context.Context, input string, timeout time.Duration) (verdict verifyVerdict, ok bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	reply, err := ai.ChatRecorded(ctx, rc.verifyModel, []ai.Message{
 		{Role: ai.RoleSystem, Content: verifySystemPrompt}, {Role: ai.RoleUser, Content: input},

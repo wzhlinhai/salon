@@ -251,7 +251,7 @@ func TestFollowUpEventsFailWithTheRun(t *testing.T) {
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
 	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
-		finalTurn("先看第一条"), countTurn(`{"key":"a"}`), countTurn(`{"key":"a"}`),
+		finalTurn("先看第一条"), multiTurn(f.followUpCall("r1", 30)), multiTurn(f.followUpCall("r2", 30)),
 	}}}
 	model.before = func(call int) {
 		if call == 0 {
@@ -351,7 +351,7 @@ func TestFollowUpNotTakenWhenRunHitsALimit(t *testing.T) {
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
 	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
-		countTurn(`{"key":"a"}`), countTurn(`{"key":"a"}`), finalTurn("不应到这里"),
+		multiTurn(f.followUpCall("r1", 30)), multiTurn(f.followUpCall("r2", 30)), finalTurn("不应到这里"),
 	}}}
 	model.before = func(call int) {
 		if call == 0 {
@@ -372,7 +372,7 @@ func TestFollowUpAfterNaturalEndAllowsTheSameCallAgain(t *testing.T) {
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
 	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
-		countTurn(`{"key":"a"}`), finalTurn("办完了"), countTurn(`{"key":"a"}`), finalTurn("新事件也办完了"),
+		multiTurn(f.followUpCall("r1", 30)), finalTurn("办完了"), multiTurn(f.followUpCall("r2", 30)), finalTurn("新事件也办完了"),
 	}}}
 	model.before = func(call int) {
 		if call == 1 {
@@ -381,8 +381,8 @@ func TestFollowUpAfterNaturalEndAllowsTheSameCallAgain(t *testing.T) {
 	}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	events := allEvents(t, f.shop, inbox.ID)
-	if model.calls != 4 || f.counter.Load() != 2 || len(events) != 2 || events[0].Status != "done" || events[1].Status != "done" {
-		t.Fatalf("model calls = %d, tool runs = %d, events = %+v, want the same call allowed again after the new input", model.calls, f.counter.Load(), events)
+	if model.calls != 4 || len(events) != 2 || events[0].Status != "done" || events[1].Status != "done" {
+		t.Fatalf("model calls = %d, events = %+v, want the same call allowed again after the new input", model.calls, events)
 	}
 }
 

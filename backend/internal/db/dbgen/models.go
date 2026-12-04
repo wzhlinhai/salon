@@ -271,6 +271,16 @@ type AiRevisit struct {
 	Reaction     *string
 }
 
+type AiRunEnd struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	InboxID   uuid.UUID
+	SessionID uuid.UUID
+	EndReason string
+	EndedAt   pgtype.Timestamptz
+}
+
 type AiSession struct {
 	TenantID    uuid.UUID
 	StoreID     uuid.UUID
@@ -284,6 +294,7 @@ type AiSession struct {
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	RunEventIds []uuid.UUID
+	EndReason   *string
 }
 
 type AiSubrun struct {

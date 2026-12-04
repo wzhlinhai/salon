@@ -43,14 +43,26 @@ func (rc *runContext) modelDone(ctx context.Context, err error) *ai.Stop {
 	return nil
 }
 
-// beforeTool 是 BeforeTool：被运行期限打断后的其余调用不执行；同一调用连续重复就停；员工运行的起草次数超上限就拦下。第一条拦下就停。
+// beforeTool 是 BeforeTool：被运行期限打断后的其余调用不执行；软收尾后只放行收尾工具；
+// 循环检测和重复查询（护栏）；同一调用连续重复（只管会改数据的工具）就停；员工运行的起草次数超上限就拦下。第一条拦下就停。
 func (rc *runContext) beforeTool(_ context.Context, call ai.ToolCall) (string, bool) {
 	if rc.limit != nil {
 		// 前面有调用被运行期限打断，这一批其余调用不再执行。
 		return "已中止：" + runTimeoutDetail, true
 	}
+	if rc.guard.Reason() != "" && !rc.endingTool(call.Name) {
+		return ai.WrapUpToolBlocked, false
+	}
+	if text, replay := rc.guard.BeforeCall(call); replay {
+		rc.lastCall = ai.CallKey(call)
+		return text, false
+	}
+	// 重复的只读调用没有真查（返回上次的结果），不计入直接查的次数。
+	if rc.storeRun && rc.runner.Registry.IsReadTool(call.Name) {
+		rc.directReads++
+	}
 	key := ai.CallKey(call)
-	if key == rc.lastCall {
+	if key == rc.lastCall && !rc.readOnly(call.Name) {
 		// 工具名是模型写的：不属于本次工具列表的不原样写进失败说明和老板的提醒。
 		name := call.Name
 		if !rc.toolNames[name] {
@@ -73,6 +85,7 @@ func (rc *runContext) beforeTool(_ context.Context, call ai.ToolCall) (string, b
 // afterTool 是 AfterTool：每个调用的结果（含被拦下的）都经过这里。被运行期限打断的调用换成中止说明；
 // 员工运行记下起草工具创建的草稿编号；5xx 原文只进日志、换固定文字；记下写过数据。结果限长（超长的存档）由循环统一做。
 func (rc *runContext) afterTool(ctx context.Context, call ai.ToolCall, result *ai.ToolResult) {
+	defer rc.guard.AfterCall(call, result)
 	if result.Err != nil && runDeadlineHit(ctx) {
 		// 期限到时被打断的调用，结果不可信，不当作模型能看到的工具错误。
 		rc.limit = &RunLimitError{Detail: runTimeoutDetail}
@@ -120,6 +133,10 @@ func (rc *runContext) afterRound(context.Context, []ai.ToolCall) *ai.Stop {
 func (rc *runContext) beforeStop(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
 	if messages, err := rc.verifyFinish(ctx, history); err != nil || len(messages) > 0 {
 		return messages, err
+	}
+	if rc.guard.Reason() != "" {
+		// 软收尾：不再接排队输入（会要求继续查），留给下一次运行。
+		return nil, nil
 	}
 	messages, err := rc.followUp(ctx)
 	if len(messages) > 0 {

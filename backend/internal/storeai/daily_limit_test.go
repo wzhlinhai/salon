@@ -294,6 +294,8 @@ func TestDailyLimitGatesTheClassifierModelPaths(t *testing.T) {
 			shop := open(t)
 			now := at("2026-11-27", 10, 0)
 			setDailyLimit(t, shop, 10)
+			// 单次运行预算关掉：这里要测的是每日上限拦子运行，不是运行预算先让门店 AI 收尾。
+			setRunSetting(t, shop, "ai_budget_store_run_cents", 0)
 			emitRedemptionEvent(t, shop, now)
 			// 主模型第一轮花满上限并让它派一个子运行；子运行（和记忆）再调模型就该被拦。
 			main := &scriptedModel{turns: []ai.Message{withUsage(delegateTurn("查一下"), 1_000_000, 0, 0), finalTurn("不该调到")}}
@@ -335,6 +337,8 @@ func TestDailyLimitGatesAConversationDelegate(t *testing.T) {
 	main := &scriptedModel{turns: []ai.Message{withUsage(delegateTurn("查一下"), 1_000_000, 0, 0), finalTurn("不该调到")}}
 	shop, now, _, token := chatShop(t, main)
 	setDailyLimit(t, shop, 10)
+	// 单次回答预算关掉：这里要测的是每日上限拦子运行，不是回答预算先让对话收尾。
+	setRunSetting(t, shop, "ai_budget_conversation_cents", 0)
 	conversationID, _ := mustSend(t, shop, token, "帮我查一下", nil)
 	sub := &countingModel{}
 	runner := limitedRunner(t, shop, main, now)

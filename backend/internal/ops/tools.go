@@ -64,6 +64,12 @@ func (r *Registry) ReadTools(caller Caller) []Tool {
 	return out
 }
 
+// IsReadTool 报告 name 是否是 Read + AIDirect 的操作（AI 能直接调的只读工具）；不看调用者的权限。
+func (r *Registry) IsReadTool(name string) bool {
+	e, ok := r.ops[name]
+	return ok && e.kind == Read && e.ai == AIDirect
+}
+
 // CallReadTool 执行 AI 对话中的一次只读工具调用。不是 Read + AIDirect 的操作一律当作未知工具。
 func (r *Registry) CallReadTool(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
 	e, ok := r.ops[name]

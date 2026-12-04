@@ -413,6 +413,21 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if memOK {
 		recalled = mem.recall(ctx, requestText(asked))
 	}
+	var rules settings.Rules
+	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		_, rules, err = settings.CurrentRules(ctx, q, in.StoreID, in.Now)
+		return err
+	}); err != nil {
+		return RunResult{}, err
+	}
+	conversationGuard := ai.GuardConfig{
+		Margin: time.Duration(rules.AIWrapUpMarginSeconds()) * time.Second,
+		Budget: int64(rules.AIBudgetConversationCents()) * aiusage.CostPerCent, Cost: r.Limit.Cost, Clock: r.Clock,
+		ReadOnly: func(name string) bool { return name == "memory_list" || name == "memory_read" },
+		Mutates:  func(name string) bool { return name == "memory_write" || name == "memory_delete" },
+	}
+	subRunGuard := ai.GuardConfig{Budget: int64(rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: r.Limit.Cost, Clock: r.Clock}
 	chat := ai.NewChat(r.Registry, func() ai.Model { return model }, func() time.Time { return in.Now },
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -428,6 +443,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
 		Call: conversationToolCall(conversationID, memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call),
 	})
+	chat.WithGuard(conversationGuard, subRunGuard)
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	if err != nil {
 		return RunResult{}, noRetry(err)

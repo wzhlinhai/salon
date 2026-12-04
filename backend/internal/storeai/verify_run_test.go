@@ -537,8 +537,22 @@ func TestRunPromptsTellTheModelToPlanMultiStepWork(t *testing.T) {
 	}
 }
 
+func TestStoreRunPromptTellsWhenToDelegateAndWhatToKeep(t *testing.T) {
+	for _, want := range []string{
+		"要翻多条记录、对账、追来龙去脉的事，派 delegate 子运行去查，只拿回一句结论",
+		"一两次查询就能判断的自己查",
+		"只留发生了什么、决定了什么、交给了谁",
+	} {
+		if !strings.Contains(storeai.StoreRunFixedPrompt, want) {
+			t.Fatalf("store run fixed prompt lacks %q", want)
+		}
+	}
+}
+
 func TestStoreRunRemindsAboutAStalePlanOnceEveryThreeRounds(t *testing.T) {
 	f := newLimitFixture(t)
+	// 这里连查 9 次：调高「直接查几次后提醒派子运行」，免得那条提醒占掉计划提醒的轮次。
+	setRunSetting(t, f.shop, "ai_delegate_hint_reads", 50)
 	turns := []ai.Message{planTurn("p1", planStep("查券", "in_progress"))}
 	for _, key := range []string{"a", "b", "c", "d", "e", "f"} {
 		turns = append(turns, countTurn(`{"key":"`+key+`"}`))

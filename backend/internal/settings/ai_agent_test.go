@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,6 +25,12 @@ func TestAIAgentSettingDefaultsAndRanges(t *testing.T) {
 		{settings.KeyAIHandoverManagerMarginMinutes, 15, 0, 120, "交办离时限多久交店长"},
 		{settings.KeyAIHandoverMaxReminders, 3, 1, 20, "交办没处理最多提醒几次"},
 		{settings.KeyAIDailyCostLimitYuan, 100, 0, 1000000, "AI 每天最多花多少钱"},
+		{settings.KeyAIWrapUpMarginSeconds, 60, 10, 60, "AI 运行离期限多久开始收尾"},
+		{settings.KeyAIBudgetStoreRunCents, 300, 0, 100000, "门店 AI 一次运行最多花多少钱"},
+		{settings.KeyAIBudgetStaffRunCents, 200, 0, 100000, "员工 AI 一次运行最多花多少钱"},
+		{settings.KeyAIBudgetConversationCents, 300, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
+		{settings.KeyAIBudgetSubRunCents, 100, 0, 100000, "AI 一个子运行最多花多少钱"},
+		{settings.KeyAIDelegateHintReads, 5, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)
@@ -200,4 +207,34 @@ func TestAIDailyCostLimitRejectsOutOfRange(t *testing.T) {
 		}
 	}
 	s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": 0, "effective_from": "2026-12-31"}, 200)
+}
+
+// 运行护栏的设置越界时拒绝，说明里写明范围；边界值本身可以存。
+func TestAIRunGuardSettingsRejectOutOfRangeValues(t *testing.T) {
+	s := open(t)
+	cases := []struct {
+		key      string
+		min, max int
+		label    string
+	}{
+		{settings.KeyAIWrapUpMarginSeconds, 10, 60, "AI 运行离期限多久开始收尾"},
+		{settings.KeyAIBudgetStoreRunCents, 0, 100000, "门店 AI 一次运行最多花多少钱"},
+		{settings.KeyAIBudgetStaffRunCents, 0, 100000, "员工 AI 一次运行最多花多少钱"},
+		{settings.KeyAIBudgetConversationCents, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
+		{settings.KeyAIBudgetSubRunCents, 0, 100000, "AI 一个子运行最多花多少钱"},
+		{settings.KeyAIDelegateHintReads, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
+	}
+	for _, tc := range cases {
+		want := fmt.Sprintf("%s须为 %d 到 %d 的整数", tc.label, tc.min, tc.max)
+		if tc.min > 0 {
+			if bad := s.change(s.owner, tc.key, tc.min-1, day(0), 409); bad.Detail() != want {
+				t.Fatalf("%s below the minimum: %v", tc.key, bad.Detail())
+			}
+		}
+		if bad := s.change(s.owner, tc.key, tc.max+1, day(0), 409); bad.Detail() != want {
+			t.Fatalf("%s above the maximum: %v", tc.key, bad.Detail())
+		}
+		s.change(s.owner, tc.key, tc.min, day(0), 200)
+		s.change(s.owner, tc.key, tc.max, day(0), 200)
+	}
 }

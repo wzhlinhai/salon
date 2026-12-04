@@ -9,12 +9,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 const (
@@ -29,15 +31,19 @@ const (
 	runStepNotice = "notice"
 )
 
-// RegisterRuns 声明后台看 AI 运行记录的三个只读操作；都不向 AI 开放。
+// RegisterRuns 声明后台看 AI 运行记录的四个只读操作；都不向 AI 开放。
 func RegisterRuns(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListAIRunsInput, AIRunList]{
-		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、计划进度", Kind: ops.Read,
+		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: listAIRuns,
 	})
 	ops.Register(r, ops.Operation[GetAIRunInput, AIRunDetail]{
 		Name: "get_ai_run", Summary: "取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: getAIRun,
+	})
+	ops.Register(r, ops.Operation[AIRunEndSummaryInput, AIRunEndSummary]{
+		Name: "ai_run_end_summary", Summary: "最近 7 个营业日里 AI 运行按结束原因（自然结束、软收尾、撞期限、失败）每天的个数", Kind: ops.Read,
+		Permission: ops.LoggedIn, AI: ops.AINone, Handle: aiRunEndSummary,
 	})
 	ops.Register(r, ops.Operation[GetAIRunToolResultInput, AIRunToolResult]{
 		Name: "get_ai_run_tool_result", Summary: "取一次 AI 运行里某次工具调用存档的完整结果", Kind: ops.Read,
@@ -88,6 +94,7 @@ type AIRun struct {
 	WaitingFor *string           `json:"waiting_for"`
 	Events     AIRunEvents       `json:"events"`
 	LastError  *string           `json:"last_error" doc:"会话里最近一条失败事件的失败原因；没有为空"`
+	EndReason  *string           `json:"end_reason" enum:"natural,wrap_up_time,wrap_up_loop,wrap_up_budget,deadline,failed" doc:"最近一次运行的结束原因：自然结束、进软收尾后结束（时间、循环、预算）、撞上运行期限、其他失败；没记的旧运行为空"`
 	Plan       AIRunPlanProgress `json:"plan"`
 }
 
@@ -224,6 +231,7 @@ func runOverview(row dbgen.ListAIRunSessionsRow, events []runEvent, history []ai
 		waitingFor := mask(*row.WaitingFor)
 		run.WaitingFor = &waitingFor
 	}
+	run.EndReason = row.EndReason
 	if row.SubjectKind != nil && row.SubjectID != nil {
 		run.Subject = &AIRunSubject{Kind: *row.SubjectKind, ID: *row.SubjectID}
 	}
@@ -404,4 +412,71 @@ func getAIRunToolResult(ctx context.Context, env ops.Env, in *GetAIRunToolResult
 		return nil, err
 	}
 	return &AIRunToolResult{ToolCallID: in.ToolCallID, Content: phoneMasker(env)(content)}, nil
+}
+
+// endSummaryDays 是结束原因日统计看最近几个营业日。
+const endSummaryDays = 7
+
+// AIRunEndSummaryInput 选一个收件箱。
+type AIRunEndSummaryInput struct {
+	Scope string `json:"scope" enum:"store,me" doc:"store 是门店收件箱的运行（老板）；me 是本人收件箱的运行"`
+}
+
+// AIRunEndDay 是一个营业日里各结束原因的运行个数；没有的原因不列。
+type AIRunEndDay struct {
+	Day     string           `json:"day" doc:"营业日，YYYY-MM-DD"`
+	Reasons map[string]int64 `json:"reasons" doc:"结束原因 → 运行个数；按运行最后更新时间归日"`
+}
+
+// AIRunEndSummary 是最近 7 个营业日（含今天）每天的结束原因个数，最早的在前。
+type AIRunEndSummary struct {
+	Days []AIRunEndDay `json:"days"`
+}
+
+// aiRunEndSummary 按营业日统计运行的结束原因。
+func aiRunEndSummary(ctx context.Context, env ops.Env, in *AIRunEndSummaryInput) (*AIRunEndSummary, error) {
+	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	if err != nil {
+		return nil, err
+	}
+	storeID := env.Caller.StoreID
+	today, err := settings.BusinessDate(ctx, env.Q, storeID, env.Now)
+	if err != nil {
+		return nil, err
+	}
+	// 第 0 项是 7 天前一天，只为取它的结束时刻作第一天的起点。
+	bounds := make([]time.Time, endSummaryDays+1)
+	for i := range bounds {
+		bounds[i] = today.AddDate(0, 0, i-endSummaryDays)
+	}
+	deadlines, err := settings.BusinessDayDeadlines(ctx, env.Q, storeID, bounds)
+	if err != nil {
+		return nil, err
+	}
+	out := &AIRunEndSummary{Days: make([]AIRunEndDay, endSummaryDays)}
+	days := make([]pgtype.Date, endSummaryDays)
+	starts := make([]pgtype.Timestamptz, endSummaryDays)
+	ends := make([]pgtype.Timestamptz, endSummaryDays)
+	index := map[string]int{}
+	for i := range endSummaryDays {
+		day := bounds[i+1]
+		days[i] = pgtype.Date{Time: day, Valid: true}
+		starts[i] = pgtype.Timestamptz{Time: deadlines[i], Valid: true}
+		ends[i] = pgtype.Timestamptz{Time: deadlines[i+1], Valid: true}
+		out.Days[i] = AIRunEndDay{Day: day.Format(settings.DateLayout), Reasons: map[string]int64{}}
+		index[out.Days[i].Day] = i
+	}
+	if !ok {
+		return out, nil
+	}
+	rows, err := env.Q.CountAIRunEndReasonsByDay(ctx, dbgen.CountAIRunEndReasonsByDayParams{StoreID: storeID, InboxID: inboxID, Days: days, Starts: starts, Ends: ends})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if i, found := index[row.Day.Time.Format(settings.DateLayout)]; found {
+			out.Days[i].Reasons[row.EndReason] = row.Runs
+		}
+	}
+	return out, nil
 }

@@ -19,7 +19,7 @@ const (
 	// planReminderRounds 是清单还有没做完的步骤时，连续几轮工具调用都没调 plan_update 就提醒一次。
 	planReminderRounds = 3
 	// planReminderPrefix 是提醒的开头：提醒是追加在最近一批工具结果后面的 user 消息，数轮次和认出它时据此判断。
-	planReminderPrefix = "【提醒】"
+	planReminderPrefix = ai.NoticePrefix
 	planReminderText   = planReminderPrefix + "计划清单已 3 轮没更新：做完的步骤标 done，正在做的标 in_progress。"
 
 	planPending    = "pending"
@@ -139,12 +139,29 @@ func unfinishedSteps(plan []planItem) []string {
 	return steps
 }
 
-// beforeModel 是 BeforeModel：清单里还有没做完的步骤，而最近连续 planReminderRounds 轮工具调用都没调 plan_update 时，
-// 追加一条提醒（user 消息）；提醒本身也让计数清零，所以再隔 3 轮才会再提醒。没有清单或全部 done 不提醒。
-// 清单从整段会话取（等待后接着跑时模型需要它），数轮次只数本次运行（runStart 之后）：上次运行里没更新的轮次不算；续跑（runStart 为 0）照旧数全部。
-func (rc *runContext) beforeModel(_ context.Context, history []ai.Message) ([]ai.Message, error) {
-	if len(unfinishedSteps(planFromHistory(history))) == 0 {
+// beforeModel 是 BeforeModel，按顺序给模型追加提醒（user 消息，都以 ai.NoticePrefix 开头）：
+//  1. 先让护栏看时间和预算：进了软收尾就追加一次收尾提醒（之后发给模型的只有收尾工具），这一轮不再追加别的；
+//  2. 门店运行直接查数据的次数超过设置，追加一次「要查的多，派子运行去查」；
+//  3. 计划清单还有没做完的步骤，而最近连续 planReminderRounds 轮工具调用都没调 plan_update，追加计划提醒。
+func (rc *runContext) beforeModel(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
+	if rc.guard.Check(ctx) != "" {
+		if text, ok := rc.guard.Notice(rc.wrapUpNotice); ok {
+			return []ai.Message{{Role: ai.RoleUser, Content: text}}, nil
+		}
 		return nil, nil
+	}
+	if hint, ok := rc.delegateHint(); ok {
+		return []ai.Message{hint}, nil
+	}
+	return rc.planReminder(history), nil
+}
+
+// planReminder 是计划提醒：清单里还有没做完的步骤，而最近连续 planReminderRounds 轮工具调用都没调 plan_update 时，
+// 追加一条提醒；提醒本身也让计数清零，所以再隔 3 轮才会再提醒。没有清单或全部 done 不提醒。
+// 清单从整段会话取（等待后接着跑时模型需要它），数轮次只数本次运行（runStart 之后）：上次运行里没更新的轮次不算；续跑（runStart 为 0）照旧数全部。
+func (rc *runContext) planReminder(history []ai.Message) []ai.Message {
+	if len(unfinishedSteps(planFromHistory(history))) == 0 {
+		return nil
 	}
 	rounds := 0
 	for i := len(history) - 1; i >= rc.runStart; i-- {
@@ -161,9 +178,9 @@ func (rc *runContext) beforeModel(_ context.Context, history []ai.Message) ([]ai
 		rounds++
 	}
 	if rounds < planReminderRounds {
-		return nil, nil
+		return nil
 	}
-	return []ai.Message{{Role: ai.RoleUser, Content: planReminderText}}, nil
+	return []ai.Message{{Role: ai.RoleUser, Content: planReminderText}}
 }
 
 // calledPlanUpdate 报告这一轮是否调了 plan_update（成功与否都算：模型确实在更新清单）。
