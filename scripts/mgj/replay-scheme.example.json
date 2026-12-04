@@ -1,7 +1,7 @@
 {
   "settings": {
     "card_deduction_order": "proportional",
-    "performance_ratio_card_bonus": 100,
+    "performance_ratio_card_bonus": 0,
     "performance_split": "by_position",
     "commission_split": "same"
   },
