@@ -79,7 +79,8 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: go test
         # CI 是全量测试的最终结果：恢复的 Go 缓存里存有旧的测试结果，-count=1 强制每个包真跑。
-        run: go test -count=1 ./...
+        # ai/eval 每个测试回放整套评测，整包已到 590 秒，默认 10 分钟单包超时会偶发打断。
+        run: go test -count=1 -timeout 20m ./...
 
   admin:
     timeout-minutes: 15
