@@ -55,7 +55,8 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 			return err
 		}
 		for _, row := range named {
-			if !have[row.ID] {
+			// SQL 的子串匹配只是粗筛；整词和 UUID 的规则在 ai.NameInText，和替换共用。
+			if !have[row.ID] && row.Name != nil && ai.NameInText(text, *row.Name) {
 				have[row.ID] = true
 				missing = append(missing, row.ID)
 			}
