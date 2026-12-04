@@ -172,6 +172,9 @@ go test ./internal/dataio/...
 - `settings.performance_split` 可以为 `by_position` 或 `full`；`settings.commission_split` 可以为 `same`、`equal` 或 `by_position`，都原样传给 `change_setting`。
 
 - `settings.card_deduction_order` 可以为 `principal_first`、`bonus_first` 或 `proportional`；回放美管加存档用 `proportional`（见下一节）。
+- `settings.performance_ratio_card_bonus` 回放美管加存档用 `0`：美管加用卡赠送金付的钱不计业绩
+  （2026-09 有 133 对单×员工的差额正好等于赠送金实付）。写成 100 时，每个参与员工都多算一份赠送金，
+  2026-09 因此多出 593.18 元业绩（#244）。
 
 最小示例见 `scripts/mgj/replay-scheme.example.json`。
 
@@ -224,6 +227,13 @@ go test ./internal/dataio/...
 - “员工姓名为空”的计数包含未回放单的逐行流水行。
 - `card_discount_mismatch` 是规则差异：美管加按行实收，本系统结账会对非手工改价的可打折行
   套用卡折扣；不是工具 bug。
+- 美管加允许收银时逐行手工给每个员工填业绩金额（例如一行 523.5 元分成 174.4 + 348.9）。
+  回放只按门店的业绩分配设置算，不还原手工金额；2026-09 只有 1 单（X260923074158），
+  本系统多 419.00 元。
+- 改价行和带成本的项目有小差异：美管加有的改价行按原价计业绩，有的项目从业绩里扣成本。
+  2026-09 共 3 单，合计美管加多 8.52 元，没有还原。
+- 2026-09 回放（replay7）的业绩差额 −1,003.58 元已全部归类：赠送金业绩比例 −593.18、
+  手工分业绩 −419.00、改价和成本 +8.52，余下 0.08 是逐行合并取整（#244）。
 
 ## 工资对账（payroll-recon）
 
