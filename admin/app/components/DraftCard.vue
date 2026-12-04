@@ -29,15 +29,21 @@ const stale = computed(() => isPending.value && current.value.version !== props.
 
 interface PreviewLine { item_name: string, price: string, staff: { staff_name: string }[] }
 
-const previewLines = computed<PreviewLine[]>(() => {
-  const preview = 'preview' in props.draft ? props.draft.preview as { lines?: PreviewLine[] } | null : null
-  return Array.isArray(preview?.lines) ? preview.lines : []
-})
+// 代码预览（工单 #492）：高风险草稿由代码按参数和当前数据算出一句标题和改前→改后的关键数字。
+// 有代码标题时它做主标题，AI 写的摘要降为副标题——人核对的是代码算的，不是模型说的。
+interface PreviewRow { label: string, value: string }
+interface CodePreview { title?: unknown, rows?: unknown, lines?: unknown }
+
+const codePreview = computed(() => 'preview' in props.draft ? props.draft.preview as CodePreview | null : null)
+const previewLines = computed<PreviewLine[]>(() => Array.isArray(codePreview.value?.lines) ? codePreview.value.lines as PreviewLine[] : [])
+const previewRows = computed<PreviewRow[]>(() => Array.isArray(codePreview.value?.rows) ? codePreview.value.rows as PreviewRow[] : [])
+const codeTitle = computed(() => typeof codePreview.value?.title === 'string' ? codePreview.value.title : '')
+const heading = computed(() => codeTitle.value || props.draft.summary)
 const previewError = computed(() => 'preview_error' in props.draft ? props.draft.preview_error : '')
 
 // 草稿组（工单 #422）：一张草稿里连着办的几步，整组一次确认、要么全办成要么一步不办。
 // 每步一行：步号、操作说明，能认出名字或开单明细的带上；确认后办成的步打勾。组合草稿不能改，只能拒绝后让 AI 重新起草。
-interface StepLine { seq: number, title: string, detail: string, lines: PreviewLine[], done: boolean }
+interface StepLine { seq: number, title: string, detail: string, lines: PreviewLine[], done: boolean, highRisk: boolean }
 
 function stepDetail(step: { params: unknown, preview: unknown }) {
   for (const source of [step.preview, step.params]) {
@@ -57,7 +63,8 @@ const steps = computed<StepLine[]>(() => (props.draft.steps ?? []).map((step) =>
     title: step.title.split(/[，,]/)[0] || step.operation,
     detail: stepDetail(step),
     lines: Array.isArray(preview?.lines) ? preview.lines : [],
-    done: !!latest.result
+    done: !!latest.result,
+    highRisk: step.high_risk
   }
 }))
 const isGroup = computed(() => steps.value.length > 0)
@@ -138,14 +145,16 @@ async function saveReject() {
         class="min-w-0 flex-1 text-left text-sm font-medium text-pretty hover:underline"
         @click="emit('open', props.draft.id)"
       >
-        {{ props.draft.summary }}
+        {{ heading }}
       </button>
+      <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
       <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿' : statusBadge.label }}</span>
     </header>
     <header v-else class="flex items-center gap-2 text-xs text-muted">
       <span class="tag shrink-0 bg-ai-soft text-ai">AI 起草</span>
       <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>说 · <span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
-      <span v-if="!isPending" class="tag ms-auto shrink-0" :class="statusBadge.tone">{{ statusBadge.label }}</span>
+      <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag ms-auto shrink-0 bg-tag-red">高风险</span>
+      <span v-if="!isPending" class="tag shrink-0" :class="[statusBadge.tone, props.draft.high_risk ? '' : 'ms-auto']">{{ statusBadge.label }}</span>
     </header>
 
     <button
@@ -155,8 +164,9 @@ async function saveReject() {
       class="block w-full text-left text-sm font-semibold text-pretty hover:underline"
       @click="emit('open', props.draft.id)"
     >
-      {{ props.draft.summary }}
+      {{ heading }}
     </button>
+    <p v-if="codeTitle" data-testid="draft-ai-summary" class="text-xs text-muted text-pretty">AI 摘要：{{ props.draft.summary }}</p>
 
     <p v-if="!compact && props.draft.utterance" data-testid="draft-utterance" class="text-xs text-muted text-pretty">“{{ props.draft.utterance }}”</p>
 
@@ -167,6 +177,7 @@ async function saveReject() {
           <p class="flex items-baseline gap-2">
             <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
             <span v-if="step.detail" class="min-w-0 truncate text-muted">{{ step.detail }}</span>
+            <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
             <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已办成" />
           </p>
           <ul v-if="step.lines.length" class="space-y-1 text-muted">
@@ -188,6 +199,12 @@ async function saveReject() {
         <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
       </li>
     </ul>
+    <dl v-if="previewRows.length" data-testid="draft-preview-rows" class="space-y-1 text-meta" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
+      <div v-for="(row, index) in previewRows" :key="index" data-testid="draft-preview-row" class="flex gap-2">
+        <dt class="shrink-0 text-muted">{{ row.label }}</dt>
+        <dd class="ms-auto min-w-0 text-right tabular-nums text-default">{{ row.value }}</dd>
+      </div>
+    </dl>
     <p v-if="previewError" class="rounded-md bg-tag-yellow/60 px-2 py-2 text-meta">{{ previewError }}</p>
     <p v-if="current.status === 'rejected' && current.reject_reason" class="text-meta text-muted">
       拒绝原因：{{ current.reject_reason }}
@@ -204,7 +221,7 @@ async function saveReject() {
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />
 
-    <UModal v-model:open="rejectOpen" title="拒绝草稿" :description="props.draft.summary">
+    <UModal v-model:open="rejectOpen" title="拒绝草稿" :description="heading">
       <template #body>
         <UFormField label="原因" required>
           <UTextarea v-model="rejectReason" :rows="2" autofocus class="w-full" placeholder="例如：顾客改约了" data-testid="reject-reason" />

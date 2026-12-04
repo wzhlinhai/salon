@@ -383,7 +383,7 @@ func (r Rules) CollectionChannelEnabled(code string) bool {
 	return r.text("collection_channel_"+code) == "on"
 }
 
-// DraftDualConfirm 返回金额草稿是否需要另一人确认。
+// DraftDualConfirm 返回高风险草稿是否需要另一人确认。
 func (r Rules) DraftDualConfirm() bool {
 	return r.text(KeyDraftDualConfirm) == "on"
 }

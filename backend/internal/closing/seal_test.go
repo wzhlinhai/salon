@@ -351,7 +351,7 @@ func TestSealedDraftConfirmRejected(t *testing.T) {
 	caller := f.MustCaller(f.Owner)
 	draft := f.AI(t, caller, "void_order", map[string]any{"order_id": order, "reason": "封账后撤单"}).Body
 	r := f.HTTP(t, &caller, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]})
-	if r.Status != http.StatusConflict || r.Detail() != "该营业日已封账（2026-10-01）" {
+	if r.Status != http.StatusConflict || r.Detail() != "预览没通过：该营业日已封账（2026-10-01）" {
 		t.Fatal(r)
 	}
 }
@@ -367,4 +367,33 @@ func TestBackfillEntryDayNeedsNoClose(t *testing.T) {
 	f.checkout(orderID, payment("cash", "100"))
 	f.now("2026-11-11", 12)
 	seal(t, f, "2026-11-10")
+}
+
+func TestSealDayPreview(t *testing.T) {
+	f := open(t)
+	f.now("2026-10-05", 12)
+	seal(t, f, "2026-10-01")
+	p, perr := f.DraftPreview(t, f.Owner, "seal_day", map[string]any{"date": "2026-10-02"})
+	if perr != nil || p["title"] != "封账营业日 2026-10-02" || optest.PreviewRow(p, "营业日") != "2026-10-02" || optest.PreviewRow(p, "封账状态") != "封到 2026-10-01 → 封到 2026-10-02" {
+		t.Fatal(p, perr)
+	}
+	if p, perr = f.DraftPreview(t, f.Owner, "seal_day", map[string]any{"date": "2026-10-04"}); p != nil || perr == nil || !strings.Contains(perr.(string), "只能按日期顺序封账，下一个封账日是 2026-10-02") {
+		t.Fatal(p, perr)
+	}
+}
+
+func TestUnsealDayPreview(t *testing.T) {
+	f := open(t)
+	f.now("2026-10-05", 12)
+	seal(t, f, "2026-10-01")
+	seal(t, f, "2026-10-02")
+	p, perr := f.DraftPreview(t, f.Owner, "unseal_day", map[string]any{"reason": "录错"})
+	if perr != nil || p["title"] != "撤销营业日 2026-10-02 的封账" || optest.PreviewRow(p, "营业日") != "2026-10-02" || optest.PreviewRow(p, "封账状态") != "封到 2026-10-02 → 封到 2026-10-01" || optest.PreviewRow(p, "原因") != "录错" {
+		t.Fatal(p, perr)
+	}
+	f.Call(t, f.Owner, "unseal_day", map[string]any{"reason": "一"}, 200)
+	f.Call(t, f.Owner, "unseal_day", map[string]any{"reason": "二"}, 200)
+	if p, perr = f.DraftPreview(t, f.Owner, "unseal_day", map[string]any{"reason": "再撤"}); p != nil || perr == nil || !strings.Contains(perr.(string), "当前没有封账") {
+		t.Fatal(p, perr)
+	}
 }

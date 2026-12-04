@@ -11,123 +11,159 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
-func adjustCard(ctx context.Context, env ops.Env, in *AdjustCardInput) (*Card, error) {
-	in.Reason = strings.TrimSpace(in.Reason)
-	if utf8.RuneCountInString(in.Reason) < 1 || utf8.RuneCountInString(in.Reason) > 200 {
-		return nil, ops.Rule("原因须为一到二百字")
+type countChange struct {
+	itemID                           uuid.UUID
+	paid, gift, paidDelta, giftDelta int32
+}
+
+// adjustPlan 是调整单算出的目标：各项是否有改动，以及改后的余额、有效期、卡类型和次数。
+type adjustPlan struct {
+	principal, bonus                             money.Amount
+	expires                                      pgtype.Date
+	typeID                                       uuid.UUID
+	typeBefore, typeAfter                        *uuid.UUID
+	changes                                      []countChange
+	balanceChanged, expiryChanged, pointsChanged bool
+}
+
+// planAdjust 检查调整单并算出改后的值，不写任何数据。lock 为真时对新卡类型加共享锁（正式调整）；
+// 为假时只读（草稿预览），规则和计算完全相同。
+func planAdjust(ctx context.Context, env ops.Env, in *AdjustCardInput, card dbgen.Card, before *Card, lock bool) (*adjustPlan, error) {
+	plan := &adjustPlan{pointsChanged: in.Points != nil && *in.Points != before.Points}
+	if in.Points != nil && (*in.Points < 0 || *in.Points > 99999999) {
+		// rule-untested: AdjustCardInput.Points 的 schema minimum=0、maximum=99999999 在调用前拒绝越界积分
+		return nil, ops.Rule("积分须为 0 到 99999999")
 	}
+	plan.principal, plan.bonus = before.Principal, before.Bonus
+	if in.Principal != nil {
+		plan.principal = *in.Principal
+	}
+	if in.Bonus != nil {
+		plan.bonus = *in.Bonus
+	}
+	plan.balanceChanged = plan.principal.Cmp(before.Principal) != 0 || plan.bonus.Cmp(before.Bonus) != 0
+	plan.expires = card.ExpiresOn
+	if in.Expiry != nil {
+		plan.expires = pgtype.Date{}
+		if in.Expiry.ExpiresOn != nil {
+			date, err := time.Parse(time.DateOnly, *in.Expiry.ExpiresOn)
+			if err != nil {
+				return nil, ops.Rule("有效期日期无效")
+			}
+			// 调整单用于更正历史，有效期可以早于当前营业日。
+			plan.expires = pgtype.Date{Time: date, Valid: true}
+		}
+	}
+	plan.expiryChanged = plan.expires.Valid != card.ExpiresOn.Valid || (plan.expires.Valid && !plan.expires.Time.Equal(card.ExpiresOn.Time))
+	plan.typeID = card.CardTypeID
+	if in.CardTypeID != nil && *in.CardTypeID != card.CardTypeID {
+		// 固定锁序：卡 → 新卡类型；开卡只锁类型，类型编辑也只锁类型。
+		var ct dbgen.CardType
+		var err error
+		if lock {
+			ct, err = env.Q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: env.Caller.StoreID, ID: *in.CardTypeID})
+		} else {
+			ct, err = env.Q.GetCardType(ctx, dbgen.GetCardTypeParams{StoreID: env.Caller.StoreID, ID: *in.CardTypeID})
+		}
+		if err != nil {
+			return nil, rowError(err)
+		}
+		old, err := env.Q.GetCardType(ctx, dbgen.GetCardTypeParams{StoreID: env.Caller.StoreID, ID: card.CardTypeID})
+		if err != nil {
+			return nil, err
+		}
+		if old.Kind != ct.Kind {
+			return nil, ops.Rule("卡类型必须同类")
+		}
+		if !ct.Active {
+			return nil, ops.Rule("卡类型已停用")
+		}
+		plan.typeID = ct.ID
+		plan.typeBefore, plan.typeAfter = &card.CardTypeID, &plan.typeID
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, target := range in.Counts {
+		if seen[target.ItemID] || target.Paid < 0 || target.Gift < 0 {
+			return nil, ops.Rule("次数目标不能重复或为负")
+		}
+		seen[target.ItemID] = true
+		found := false
+		for _, item := range before.Items {
+			if item.ItemID == target.ItemID {
+				found = true
+				if target.Paid != item.PaidRemaining || target.Gift != item.GiftRemaining {
+					plan.changes = append(plan.changes, countChange{itemID: target.ItemID, paid: item.PaidRemaining, gift: item.GiftRemaining, paidDelta: target.Paid - item.PaidRemaining, giftDelta: target.Gift - item.GiftRemaining})
+				}
+			}
+		}
+		if !found {
+			return nil, ops.Rule("项目不在卡上")
+		}
+	}
+	if !plan.balanceChanged && !plan.expiryChanged && plan.typeAfter == nil && len(plan.changes) == 0 && !plan.pointsChanged {
+		return nil, ops.Rule("调整单没有任何改动")
+	}
+	return plan, nil
+}
+
+func adjustCard(ctx context.Context, env ops.Env, in *AdjustCardInput) (*Card, error) {
+	reason, err := checkAdjustReason(in.Reason)
+	if err != nil {
+		return nil, err
+	}
+	in.Reason = reason
 	return changeOne(ctx, env, "adjust_card", in.CardID, func(c cardChange, day time.Time) error {
 		card, before := c.row, c.before
-		pointsChanged := in.Points != nil && *in.Points != before.Points
-		if in.Points != nil && (*in.Points < 0 || *in.Points > 99999999) {
-			// rule-untested: AdjustCardInput.Points 的 schema minimum=0、maximum=99999999 在调用前拒绝越界积分
-			return ops.Rule("积分须为 0 到 99999999")
-		}
-		principal, bonus := before.Principal, before.Bonus
-		if in.Principal != nil {
-			principal = *in.Principal
-		}
-		if in.Bonus != nil {
-			bonus = *in.Bonus
-		}
-		balanceChanged := principal.Cmp(before.Principal) != 0 || bonus.Cmp(before.Bonus) != 0
-		expires := card.ExpiresOn
-		if in.Expiry != nil {
-			expires = pgtype.Date{}
-			if in.Expiry.ExpiresOn != nil {
-				date, err := time.Parse(time.DateOnly, *in.Expiry.ExpiresOn)
-				if err != nil {
-					return ops.Rule("有效期日期无效")
-				}
-				// 调整单用于更正历史，有效期可以早于当前营业日。
-				expires = pgtype.Date{Time: date, Valid: true}
-			}
-		}
-		expiryChanged := expires.Valid != card.ExpiresOn.Valid || (expires.Valid && !expires.Time.Equal(card.ExpiresOn.Time))
-		typeID := card.CardTypeID
-		var typeBefore, typeAfter *uuid.UUID
-		if in.CardTypeID != nil && *in.CardTypeID != card.CardTypeID {
-			// 固定锁序：卡 → 新卡类型；开卡只锁类型，类型编辑也只锁类型。
-			ct, err := env.Q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: env.Caller.StoreID, ID: *in.CardTypeID})
-			if err != nil {
-				return rowError(err)
-			}
-			old, err := env.Q.GetCardType(ctx, dbgen.GetCardTypeParams{StoreID: env.Caller.StoreID, ID: card.CardTypeID})
-			if err != nil {
-				return err
-			}
-			if old.Kind != ct.Kind {
-				return ops.Rule("卡类型必须同类")
-			}
-			if !ct.Active {
-				return ops.Rule("卡类型已停用")
-			}
-			typeID = ct.ID
-			typeBefore, typeAfter = &card.CardTypeID, &typeID
-		}
-		type countChange struct {
-			itemID                           uuid.UUID
-			paid, gift, paidDelta, giftDelta int32
-		}
-		changes := []countChange{}
-		seen := map[uuid.UUID]bool{}
-		for _, target := range in.Counts {
-			if seen[target.ItemID] || target.Paid < 0 || target.Gift < 0 {
-				return ops.Rule("次数目标不能重复或为负")
-			}
-			seen[target.ItemID] = true
-			found := false
-			for _, item := range before.Items {
-				if item.ItemID == target.ItemID {
-					found = true
-					if target.Paid != item.PaidRemaining || target.Gift != item.GiftRemaining {
-						changes = append(changes, countChange{itemID: target.ItemID, paid: item.PaidRemaining, gift: item.GiftRemaining, paidDelta: target.Paid - item.PaidRemaining, giftDelta: target.Gift - item.GiftRemaining})
-					}
-				}
-			}
-			if !found {
-				return ops.Rule("项目不在卡上")
-			}
-		}
-		if !balanceChanged && !expiryChanged && typeAfter == nil && len(changes) == 0 && !pointsChanged {
-			return ops.Rule("调整单没有任何改动")
+		plan, err := planAdjust(ctx, env, in, card, before, true)
+		if err != nil {
+			return err
 		}
 		var ledgerID *uuid.UUID
-		if balanceChanged {
-			row, err := writeBalance(ctx, env, card.ID, "adjust", before.Principal, before.Bonus, principal.Sub(before.Principal), bonus.Sub(before.Bonus), day, nil, nil, nil)
+		if plan.balanceChanged {
+			row, err := writeBalance(ctx, env, card.ID, "adjust", before.Principal, before.Bonus, plan.principal.Sub(before.Principal), plan.bonus.Sub(before.Bonus), day, nil, nil, nil)
 			if err != nil {
 				return err
 			}
 			ledgerID = &row.ID
 		}
-		if expiryChanged || typeAfter != nil {
-			if err := env.Q.UpdateAdjustedCard(ctx, dbgen.UpdateAdjustedCardParams{ID: card.ID, ExpiresOn: expires, CardTypeID: typeID}); err != nil {
+		if plan.expiryChanged || plan.typeAfter != nil {
+			if err := env.Q.UpdateAdjustedCard(ctx, dbgen.UpdateAdjustedCardParams{ID: card.ID, ExpiresOn: plan.expires, CardTypeID: plan.typeID}); err != nil {
 				return err
 			}
 		}
 		var expiresBefore, expiresAfter pgtype.Date
-		if expiryChanged {
-			expiresBefore, expiresAfter = card.ExpiresOn, expires
+		if plan.expiryChanged {
+			expiresBefore, expiresAfter = card.ExpiresOn, plan.expires
 		}
-		adjustment, err := env.Q.AddCardAdjustment(ctx, dbgen.AddCardAdjustmentParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, Reason: in.Reason, ExpiresBefore: expiresBefore, ExpiresAfter: expiresAfter, ExpiryChanged: expiryChanged, CardTypeBefore: typeBefore, CardTypeAfter: typeAfter, LedgerID: ledgerID, CountsChanged: len(changes) > 0, PointsChanged: pointsChanged, BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID})
+		adjustment, err := env.Q.AddCardAdjustment(ctx, dbgen.AddCardAdjustmentParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, Reason: in.Reason, ExpiresBefore: expiresBefore, ExpiresAfter: expiresAfter, ExpiryChanged: plan.expiryChanged, CardTypeBefore: plan.typeBefore, CardTypeAfter: plan.typeAfter, LedgerID: ledgerID, CountsChanged: len(plan.changes) > 0, PointsChanged: plan.pointsChanged, BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID})
 		if err != nil {
 			return err
 		}
-		if pointsChanged {
+		if plan.pointsChanged {
 			if err := adjustPoints(ctx, env, card.ID, adjustment.ID, before.Points, *in.Points, day); err != nil {
 				return err
 			}
 		}
-		for _, change := range changes {
+		for _, change := range plan.changes {
 			if _, err := writeCount(ctx, env, card.ID, change.itemID, "adjust", change.paid, change.gift, change.paidDelta, change.giftDelta, day, &adjustment.ID, nil, nil, nil); err != nil {
 				return err
 			}
 		}
 		return nil
 	}, env.Now)
+}
+
+// checkAdjustReason 是调整原因的规则，执行和预览共用。
+func checkAdjustReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) < 1 || utf8.RuneCountInString(reason) > 200 {
+		return "", ops.Rule("原因须为一到二百字")
+	}
+	return reason, nil
 }
 
 func listCardAdjustments(ctx context.Context, env ops.Env, in *ListCardAdjustmentsInput) (*CardAdjustmentList, error) {

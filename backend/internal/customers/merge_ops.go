@@ -60,13 +60,21 @@ var customerReferences = []customerReference{
 	}},
 }
 
+// checkMergeIDs 拒绝把一位顾客合并到他自己。
+func checkMergeIDs(in *MergeCustomersInput) error {
+	if in.KeepID == in.MergedID {
+		return ops.Rule("不能合并同一位顾客")
+	}
+	return nil
+}
+
 func registerMerge(r *ops.Registry) {
 	ops.Register(r, ops.Operation[MergeCustomersInput, MergeCustomersResult]{
 		Name: "merge_customers", Summary: "不可撤销地合并重复顾客及其关联记录", Kind: ops.Write,
-		Permission: perm.CustomerMerge, AI: ops.AIDraft,
+		Permission: perm.CustomerMerge, AI: ops.AIDraft, HighRisk: true, Preview: previewMerge,
 		Handle: func(ctx context.Context, env ops.Env, in *MergeCustomersInput) (*MergeCustomersResult, error) {
-			if in.KeepID == in.MergedID {
-				return nil, ops.Rule("不能合并同一位顾客")
+			if err := checkMergeIDs(in); err != nil {
+				return nil, err
 			}
 			items, err := change(ctx, env, "merge_customers", byIDs(in.MergedID, in.KeepID), func(rows []dbgen.Customer) error {
 				merged, keep := &rows[0], &rows[1]

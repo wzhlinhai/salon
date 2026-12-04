@@ -26,6 +26,15 @@ type PreviousLinePrice struct {
 // QuoteLine 校验完整岗位分配，按项目、UUID 员工顺序加锁，再按第一个岗位报价。
 // 手工改价或第一个岗位未换人时不重取价，返回的价格为 nil；仍校验全部新指派。
 func QuoteLine(ctx context.Context, env ops.Env, itemID uuid.UUID, slots map[int16]bool, in []LineStaff, previous *PreviousLinePrice, rules settings.Rules) (map[int16]*uuid.UUID, *ItemPrice, error) {
+	return quoteLine(ctx, env, itemID, slots, in, previous, rules, true)
+}
+
+// PreviewLine 与 QuoteLine 用同一套岗位校验和报价规则，但不加任何锁，供只读事务里的草稿预览使用。
+func PreviewLine(ctx context.Context, env ops.Env, itemID uuid.UUID, slots map[int16]bool, in []LineStaff, previous *PreviousLinePrice, rules settings.Rules) (map[int16]*uuid.UUID, *ItemPrice, error) {
+	return quoteLine(ctx, env, itemID, slots, in, previous, rules, false)
+}
+
+func quoteLine(ctx context.Context, env ops.Env, itemID uuid.UUID, slots map[int16]bool, in []LineStaff, previous *PreviousLinePrice, rules settings.Rules, lock bool) (map[int16]*uuid.UUID, *ItemPrice, error) {
 	assigned := map[int16]*uuid.UUID{}
 	ids := []uuid.UUID{}
 	for _, s := range in {
@@ -40,12 +49,19 @@ func QuoteLine(ctx context.Context, env ops.Env, itemID uuid.UUID, slots map[int
 	}
 	first := assigned[1]
 	requote := previous == nil || previous.Source != "manual" && !sameStaff(previous.Staff[1], first)
-	if requote {
-		if _, err := LockReference(ctx, env.Q, env.Caller.StoreID, itemID); err != nil {
-			return nil, nil, rowError(err)
+	if lock {
+		if requote {
+			if _, err := LockReference(ctx, env.Q, env.Caller.StoreID, itemID); err != nil {
+				return nil, nil, rowError(err)
+			}
 		}
-	}
-	if err := staff.LockAssignable(ctx, env.Q, env.Caller.StoreID, ids...); err != nil {
+		if err := staff.LockAssignable(ctx, env.Q, env.Caller.StoreID, ids...); err != nil {
+			if errors.Is(err, staff.ErrNotAssignable) {
+				return nil, nil, ops.Rule("岗位上的员工必须是本店在职员工")
+			}
+			return nil, nil, err
+		}
+	} else if err := staff.CheckAssignable(ctx, env.Q, env.Caller.StoreID, ids...); err != nil {
 		if errors.Is(err, staff.ErrNotAssignable) {
 			return nil, nil, ops.Rule("岗位上的员工必须是本店在职员工")
 		}
@@ -53,6 +69,10 @@ func QuoteLine(ctx context.Context, env ops.Env, itemID uuid.UUID, slots map[int
 	}
 	if !requote {
 		return assigned, nil, nil
+	}
+	if !lock {
+		price, err := PeekQuote(ctx, env.Q, env.Caller.StoreID, itemID, first, rules)
+		return assigned, price, err
 	}
 	price, err := Quote(ctx, env.Q, env.Caller.StoreID, itemID, first, nil, rules)
 	return assigned, price, err

@@ -24,8 +24,8 @@ import (
 
 // Register 声明红包发放、撤回及列表操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[IssueRedPacketInput, RedPacket]{Name: "issue_red_packet", Summary: "卖或送红包给顾客", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, Handle: issueRedPacket})
-	ops.Register(r, ops.Operation[RevokeRedPacketInput, RedPacket]{Name: "revoke_red_packet", Summary: "撤回未用的红包", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, Handle: revokeRedPacket})
+	ops.Register(r, ops.Operation[IssueRedPacketInput, RedPacket]{Name: "issue_red_packet", Summary: "卖或送红包给顾客", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewIssueRedPacket, Handle: issueRedPacket})
+	ops.Register(r, ops.Operation[RevokeRedPacketInput, RedPacket]{Name: "revoke_red_packet", Summary: "撤回未用的红包", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRevokeRedPacket, Handle: revokeRedPacket})
 	ops.Register(r, ops.Operation[ListCustomerRedPacketsInput, RedPacketList]{Name: "list_customer_red_packets", Summary: "查看顾客红包", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerRedPackets})
 }
 
@@ -36,40 +36,49 @@ func rowError(err error) error {
 	return err
 }
 
-func issueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (*RedPacket, error) {
+// checkIssue 做发放前所有只看参数和营业日的校验，返回营业日和到期日；执行和预览共用。
+func checkIssue(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (day, expires time.Time, err error) {
 	now := env.Now
 	if in.FaceValue.Cmp(money.Amount{}) <= 0 {
-		return nil, ops.Rule("面额须大于零")
+		return day, expires, ops.Rule("面额须大于零")
 	}
 	var expected money.Total
 	switch in.Kind {
 	case "sold":
 		if in.Price == nil || in.Price.Cmp(money.Amount{}) <= 0 {
-			return nil, ops.Rule("卖红包须填写大于零的售价")
+			return day, expires, ops.Rule("卖红包须填写大于零的售价")
 		}
 		expected = (money.Total{}).AddProduct(*in.Price, 1)
 	case "gift":
 		if in.Price != nil || len(in.SalesStaffIDs) > 0 {
-			return nil, ops.Rule("送红包不能填写售价或业绩归属人")
+			return day, expires, ops.Rule("送红包不能填写售价或业绩归属人")
 		}
 	default:
 		// rule-untested: IssueRedPacketInput.Kind 的 schema enum 在调用前拒绝 sold、gift 以外的值
-		return nil, ops.Rule("红包种类无效")
+		return day, expires, ops.Rule("红包种类无效")
 	}
 	if err := salepayments.Validate(in.Payments, expected); err != nil {
-		return nil, err
+		return day, expires, err
 	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
+	day, err = settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
 	if err != nil {
-		return nil, err
+		return day, expires, err
 	}
-	expires, err := time.Parse(time.DateOnly, in.ExpiresOn)
+	expires, err = time.Parse(time.DateOnly, in.ExpiresOn)
 	if err != nil {
 		// rule-untested: IssueRedPacketInput.ExpiresOn 的 schema format=date 在调用前用 time.DateOnly 校验
-		return nil, ops.Rule("有效期无效")
+		return day, expires, ops.Rule("有效期无效")
 	}
 	if expires.Format(time.DateOnly) < day.Format(time.DateOnly) {
-		return nil, ops.Rule("有效期不能早于今天")
+		return day, expires, ops.Rule("有效期不能早于今天")
+	}
+	return day, expires, nil
+}
+
+func issueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (*RedPacket, error) {
+	day, expires, err := checkIssue(ctx, env, in)
+	if err != nil {
+		return nil, err
 	}
 	// 发放先共享锁顾客再共享锁员工；不在持有红包锁后回锁顾客。
 	if _, err := customers.LockReference(ctx, env, in.CustomerID); err != nil {
@@ -107,23 +116,40 @@ func issueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (
 	return out, nil
 }
 
-func revokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacketInput) (*RedPacket, error) {
-	reason := strings.TrimSpace(in.Reason)
+// checkRevokeReason 校验并整理撤回原因。
+func checkRevokeReason(raw string) (string, error) {
+	reason := strings.TrimSpace(raw)
 	if reason == "" || len([]rune(reason)) > 200 {
-		return nil, ops.Rule("请填写不超过200字的撤回原因")
+		return "", ops.Rule("请填写不超过200字的撤回原因")
+	}
+	return reason, nil
+}
+
+// checkRevocable 检查红包能不能撤回；执行和预览共用。
+func checkRevocable(ctx context.Context, env ops.Env, row dbgen.RedPacket) error {
+	if err := customers.CheckViewable(ctx, env, row.CustomerID); err != nil {
+		return err
+	}
+	if row.OrderPaymentID != nil {
+		return ops.Rule("红包已用，不能撤回")
+	}
+	if row.RevokedAt.Valid {
+		return ops.Rule("红包已撤回")
+	}
+	return nil
+}
+
+func revokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacketInput) (*RedPacket, error) {
+	reason, err := checkRevokeReason(in.Reason)
+	if err != nil {
+		return nil, err
 	}
 	row, err := env.Q.LockRedPacket(ctx, dbgen.LockRedPacketParams{StoreID: env.Caller.StoreID, ID: in.RedPacketID})
 	if err != nil {
 		return nil, rowError(err)
 	}
-	if err := customers.CheckViewable(ctx, env, row.CustomerID); err != nil {
+	if err := checkRevocable(ctx, env, row); err != nil {
 		return nil, err
-	}
-	if row.OrderPaymentID != nil {
-		return nil, ops.Rule("红包已用，不能撤回")
-	}
-	if row.RevokedAt.Valid {
-		return nil, ops.Rule("红包已撤回")
 	}
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
@@ -225,6 +251,21 @@ func LockPayments(ctx context.Context, env ops.Env, ids []uuid.UUID) (map[uuid.U
 	out := map[uuid.UUID]dbgen.RedPacket{}
 	for _, id := range slices.Compact(ordered) {
 		row, err := env.Q.LockRedPacket(ctx, dbgen.LockRedPacketParams{StoreID: env.Caller.StoreID, ID: id})
+		if err != nil {
+			return nil, rowError(err)
+		}
+		out[id] = row
+	}
+	return out, nil
+}
+
+// PeekPayments 与 LockPayments 读同样的红包，但不加锁，供只读事务里的草稿预览使用。
+func PeekPayments(ctx context.Context, env ops.Env, ids []uuid.UUID) (map[uuid.UUID]dbgen.RedPacket, error) {
+	out := map[uuid.UUID]dbgen.RedPacket{}
+	ordered := slices.Clone(ids)
+	slices.SortFunc(ordered, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	for _, id := range slices.Compact(ordered) {
+		row, err := env.Q.GetRedPacket(ctx, dbgen.GetRedPacketParams{StoreID: env.Caller.StoreID, ID: id})
 		if err != nil {
 			return nil, rowError(err)
 		}

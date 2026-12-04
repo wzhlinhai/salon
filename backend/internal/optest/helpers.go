@@ -93,3 +93,25 @@ func AssertWaiting(t testing.TB, pool *pgxpool.Pool, done <-chan Result, waiters
 		}
 	}
 }
+
+// DraftPreview 用凭证起草一份草稿再读 get_draft，返回代码预览和预览错误（预览没通过时 preview 为 nil）。
+func (a *App) DraftPreview(t testing.TB, token, op string, params any) (map[string]any, any) {
+	t.Helper()
+	d := a.Call(t, token, "create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""}, http.StatusOK).Body
+	got := a.Call(t, token, "get_draft", map[string]any{"id": d["id"]}, http.StatusOK).Body
+	p, _ := got["preview"].(map[string]any)
+	return p, got["preview_error"]
+}
+
+// PreviewRow 取预览里某个标签的那一行文字，没有则返回空串。
+func PreviewRow(p map[string]any, label string) string {
+	rows, _ := p["rows"].([]any)
+	for _, raw := range rows {
+		r, _ := raw.(map[string]any)
+		if r["label"] == label {
+			value, _ := r["value"].(string)
+			return value
+		}
+	}
+	return ""
+}

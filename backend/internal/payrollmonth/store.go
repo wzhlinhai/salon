@@ -97,6 +97,11 @@ func Guard(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, ac
 	if err := q.LockPayroll(ctx, storeID); err != nil {
 		return err
 	}
+	return PeekGuard(ctx, q, storeID, m, action)
+}
+
+// PeekGuard 与 Guard 做同样的开店月下限和未锁定检查，但不加咨询锁，供只读预览使用。
+func PeekGuard(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, action string) error {
 	if _, _, err := check(ctx, q, storeID, m); err != nil {
 		return err
 	}
@@ -137,42 +142,51 @@ func List(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Tim
 	return out, nil
 }
 
+// PeekLock 做锁月的全部检查（格式、开店月下限、未锁定、月已结束、上月已锁），不加咨询锁，供只读预览使用；返回结算月和租户。
+func PeekLock(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, s string, now time.Time) (Month, uuid.UUID, error) {
+	m, err := Parse(s)
+	if err != nil {
+		return m, uuid.Nil, err
+	}
+	tenantID, opened, err := check(ctx, q, storeID, m)
+	if err != nil {
+		return m, uuid.Nil, err
+	}
+	existing, err := GetSettlement(ctx, q, storeID, m)
+	if err != nil {
+		return m, uuid.Nil, err
+	}
+	if existing != nil {
+		return m, uuid.Nil, ops.Rule(m.String() + " 已经锁定")
+	}
+	today, err := settings.BusinessDate(ctx, q, storeID, now)
+	if err != nil {
+		return m, uuid.Nil, err
+	}
+	if !today.After(m.Last()) {
+		return m, uuid.Nil, ops.Rule(m.String() + " 还没结束，不能锁定")
+	}
+	if m != opened {
+		previous, err := GetSettlement(ctx, q, storeID, m.Prev())
+		if err != nil {
+			return m, uuid.Nil, err
+		}
+		if previous == nil {
+			return m, uuid.Nil, ops.Rule("请先锁定 " + m.Prev().String())
+		}
+	}
+	return m, tenantID, nil
+}
+
 // Lock 检查锁定条件并写入结算月锁定记录，调用者在同一事务保存提成和工资表行。
 // by 为零值表示系统自动锁定，锁定记录没有员工操作者。
 func Lock(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, s string, by uuid.UUID, now time.Time) (*Settlement, error) {
 	if err := q.LockPayroll(ctx, storeID); err != nil {
 		return nil, err
 	}
-	m, err := Parse(s)
+	m, tenantID, err := PeekLock(ctx, q, storeID, s, now)
 	if err != nil {
 		return nil, err
-	}
-	tenantID, opened, err := check(ctx, q, storeID, m)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := GetSettlement(ctx, q, storeID, m)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil {
-		return nil, ops.Rule(m.String() + " 已经锁定")
-	}
-	today, err := settings.BusinessDate(ctx, q, storeID, now)
-	if err != nil {
-		return nil, err
-	}
-	if !today.After(m.Last()) {
-		return nil, ops.Rule(m.String() + " 还没结束，不能锁定")
-	}
-	if m != opened {
-		previous, err := GetSettlement(ctx, q, storeID, m.Prev())
-		if err != nil {
-			return nil, err
-		}
-		if previous == nil {
-			return nil, ops.Rule("请先锁定 " + m.Prev().String())
-		}
 	}
 	var settledBy *uuid.UUID
 	if by != uuid.Nil {

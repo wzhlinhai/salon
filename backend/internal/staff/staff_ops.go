@@ -199,7 +199,7 @@ func registerStaff(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[SetStaffRolesInput, Staff]{
 		Name: "set_staff_roles", Summary: "设置员工的角色", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AIDraft,
+		Permission: perm.StaffManage, AI: ops.AIDraft, HighRisk: true, Preview: previewSetStaffRoles,
 		Handle: func(ctx context.Context, env ops.Env, in *SetStaffRolesInput) (*Staff, error) {
 			return change(ctx, env, "set_staff_roles", in.StaffID, plainColumns, func(_ dbgen.Staff) error {
 				return setRoles(ctx, env, in.StaffID, in.RoleIDs)
@@ -208,37 +208,55 @@ func registerStaff(r *ops.Registry) {
 	})
 }
 
-// setRoles 把员工的角色设为 ids。增加或去掉的每个角色都必须是调用者能授予的。
-func setRoles(ctx context.Context, env ops.Env, staffID uuid.UUID, ids []uuid.UUID) error {
+// rolePlan 是把员工角色设为一组角色要做的增减。
+type rolePlan struct {
+	ids     []uuid.UUID
+	current []dbgen.Role
+	added   []uuid.UUID
+	removed []uuid.UUID
+}
+
+// planRoles 算出把员工的角色设为 ids 要增减哪些角色，并检查增加或去掉的每个角色都是调用者能授予的；不写库。
+func planRoles(ctx context.Context, env ops.Env, staffID uuid.UUID, ids []uuid.UUID) (*rolePlan, error) {
 	ids = dedupe(ids)
 	current, err := env.Q.ListStaffRoles(ctx, staffID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var added, removed []uuid.UUID
+	plan := &rolePlan{ids: ids, current: current}
 	for _, id := range ids {
 		if !slices.ContainsFunc(current, func(r dbgen.Role) bool { return r.ID == id }) {
-			added = append(added, id)
+			plan.added = append(plan.added, id)
 		}
 	}
 	for _, r := range current {
 		if !slices.Contains(ids, r.ID) {
-			removed = append(removed, r.ID)
+			plan.removed = append(plan.removed, r.ID)
 		}
 	}
-	changed := append(slices.Clone(added), removed...)
+	changed := append(slices.Clone(plan.added), plan.removed...)
 	if len(changed) == 0 {
-		return nil
+		return plan, nil
 	}
 	infos, err := loadRoles(ctx, env, changed)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, info := range infos {
 		if !canGrant(env.Caller, info.row.IsOwner, info.grants) {
-			return ops.ErrForbidden
+			return nil, ops.ErrForbidden
 		}
 	}
+	return plan, nil
+}
+
+// setRoles 把员工的角色设为 ids。增加或去掉的每个角色都必须是调用者能授予的。
+func setRoles(ctx context.Context, env ops.Env, staffID uuid.UUID, ids []uuid.UUID) error {
+	plan, err := planRoles(ctx, env, staffID, ids)
+	if err != nil {
+		return err
+	}
+	added, removed := plan.added, plan.removed
 	for _, id := range removed {
 		if err := env.Q.DeleteStaffRole(ctx, dbgen.DeleteStaffRoleParams{StaffID: staffID, RoleID: id}); err != nil {
 			return err

@@ -22,12 +22,12 @@ func TestChatDraftViewPreviewPermissionError(t *testing.T) {
 	registry := ops.NewRegistry(nil, api, time.Now)
 	ops.Register(registry, ops.Operation[previewProbeInput, previewProbeOutput]{
 		Name: "preview_probe", Summary: "预览测试", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft,
+		Preview: func(context.Context, ops.Env, *previewProbeInput) (any, error) {
+			return map[string]any{"live": true}, nil
+		},
 		Handle: func(context.Context, ops.Env, *previewProbeInput) (*previewProbeOutput, error) {
 			return &previewProbeOutput{}, nil
 		},
-	})
-	registry.SetDraftPreview("preview_probe", func(context.Context, ops.Env, json.RawMessage) (any, error) {
-		return map[string]any{"live": true}, nil
 	})
 	raw, err := json.Marshal(drafts.Draft{ID: uuid.New(), Operation: "preview_probe", Params: json.RawMessage(`{}`)})
 	if err != nil {

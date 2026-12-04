@@ -654,6 +654,37 @@ func Quote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID, sta
 	return &out, nil
 }
 
+// PeekQuote 按给定规则计算项目对某位员工的标准价或级别价，不加锁，供只读预览使用；项目须在用。
+func PeekQuote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID, staffID *uuid.UUID, rules settings.Rules) (*ItemPrice, error) {
+	item, err := q.GetItem(ctx, dbgen.GetItemParams{StoreID: storeID, ID: itemID})
+	if err != nil {
+		return nil, rowError(err)
+	}
+	if !item.Active {
+		return nil, ops.Rule("项目已停用")
+	}
+	var levelID *uuid.UUID
+	var levelPrice *money.Amount
+	if staffID != nil {
+		rows, err := q.StaffLevels(ctx, dbgen.StaffLevelsParams{StoreID: storeID, Ids: []uuid.UUID{*staffID}})
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 1 && rows[0].LevelID != nil {
+			levelID = rows[0].LevelID
+			row, err := q.GetItemLevelPrice(ctx, dbgen.GetItemLevelPriceParams{ItemID: itemID, LevelID: *levelID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+			if err == nil {
+				levelPrice = &row.Price
+			}
+		}
+	}
+	out := PriceFor(item, levelID, levelPrice, nil, nil, rules.MemberPriceRule())
+	return &out, nil
+}
+
 // PriceFor 用已读取的项目、级别价和会员价计算适用价格，不加锁，供只读预览复用。
 func PriceFor(item dbgen.Item, levelID *uuid.UUID, levelPrice, memberPrice *money.Amount, cardTypeID *uuid.UUID, memberPriceRule string) ItemPrice {
 	out := ItemPrice{Price: item.Price, Source: "standard"}

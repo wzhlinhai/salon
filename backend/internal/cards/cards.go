@@ -28,13 +28,13 @@ func Register(r *ops.Registry) {
 	registerUpgrades(r)
 	registerTransfers(r)
 	ops.Register(r, ops.Operation[ListCardCountsInput, CardCountList]{Name: "list_card_counts", Summary: "查看次数流水", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardCounts})
-	ops.Register(r, ops.Operation[AdjustCardInput, Card]{Name: "adjust_card", Summary: "更正卡并追加调整单", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, Handle: adjustCard})
+	ops.Register(r, ops.Operation[AdjustCardInput, Card]{Name: "adjust_card", Summary: "更正卡并追加调整单", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewAdjustCard, Handle: adjustCard})
 	ops.Register(r, ops.Operation[ListCardAdjustmentsInput, CardAdjustmentList]{Name: "list_card_adjustments", Summary: "查看卡调整单", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardAdjustments})
 	ops.Register(r, ops.Operation[ListCardTypesInput, CardTypeList]{Name: "list_card_types", Summary: "列出本店卡类型", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: listCardTypes})
 	ops.Register(r, ops.Operation[CreateCardTypeInput, CardType]{Name: "create_card_type", Summary: "新建卡类型", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createCardType})
 	ops.Register(r, ops.Operation[UpdateCardTypeInput, CardType]{Name: "update_card_type", Summary: "编辑或停用卡类型", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: updateCardType})
-	ops.Register(r, ops.Operation[OpenCardInput, Card]{Name: "open_card", Summary: "为顾客开卡并记录首次充值", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, Handle: openCard})
-	ops.Register(r, ops.Operation[RechargeInput, RechargeResult]{Name: "recharge_card", Summary: "充值并追加卡流水", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, Handle: rechargeCard})
+	ops.Register(r, ops.Operation[OpenCardInput, Card]{Name: "open_card", Summary: "为顾客开卡并记录首次充值", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenCard, Handle: openCard})
+	ops.Register(r, ops.Operation[RechargeInput, RechargeResult]{Name: "recharge_card", Summary: "充值并追加卡流水", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewRechargeCard, Handle: rechargeCard})
 	ops.Register(r, ops.Operation[ListCustomerCardsInput, CardList]{Name: "list_customer_cards", Summary: "查看顾客在发行门店的卡", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerCards})
 	ops.Register(r, ops.Operation[ListCardLedgerInput, CardLedgerList]{Name: "list_card_ledger", Summary: "查看卡流水和业绩归属人", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardLedger})
 }
@@ -85,11 +85,8 @@ func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error
 	if err != nil {
 		return nil, rowError(err)
 	}
-	if !ct.Active {
-		return nil, ops.Rule("卡类型已停用")
-	}
-	if ct.Kind == CountCard && (in.Principal.Cmp(money.Amount{}) != 0 || in.Bonus.Cmp(money.Amount{}) != 0) {
-		return nil, ops.Rule("次卡本金和赠送金必须为零")
+	if err := checkOpening(ct, in); err != nil {
+		return nil, err
 	}
 	expected, err := openingSaleTotal(ctx, env, ct.ID, in.Principal)
 	if err != nil {
@@ -128,6 +125,29 @@ func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error
 	}
 	return out, nil
 }
+
+// checkOpening 是开卡对卡类型的规则，执行和草稿预览共用。
+func checkOpening(ct dbgen.CardType, in *OpenCardInput) error {
+	if !ct.Active {
+		return ops.Rule("卡类型已停用")
+	}
+	if ct.Kind == CountCard && (in.Principal.Cmp(money.Amount{}) != 0 || in.Bonus.Cmp(money.Amount{}) != 0) {
+		return ops.Rule("次卡本金和赠送金必须为零")
+	}
+	return nil
+}
+
+// checkRecharge 是充值对卡种类和金额的规则，执行和草稿预览共用。
+func checkRecharge(kind string, in *RechargeInput) error {
+	if kind == CountCard {
+		return ops.Rule("次卡不能充值")
+	}
+	if in.Principal.Cmp(money.Amount{}) == 0 && in.Bonus.Cmp(money.Amount{}) == 0 {
+		return ops.Rule("充值本金与赠送金合计必须大于零")
+	}
+	return nil
+}
+
 func rechargeCard(ctx context.Context, env ops.Env, in *RechargeInput) (*RechargeResult, error) {
 	if err := salepayments.Validate(in.Payments, (money.Total{}).AddProduct(in.Principal, 1)); err != nil {
 		return nil, err
@@ -137,11 +157,8 @@ func rechargeCard(ctx context.Context, env ops.Env, in *RechargeInput) (*Recharg
 	}
 	var upgraded *CardUpgradeType
 	out, err := changeOne(ctx, env, "recharge_card", in.CardID, func(c cardChange, day time.Time) error {
-		if c.before.Kind == CountCard {
-			return ops.Rule("次卡不能充值")
-		}
-		if in.Principal.Cmp(money.Amount{}) == 0 && in.Bonus.Cmp(money.Amount{}) == 0 {
-			return ops.Rule("充值本金与赠送金合计必须大于零")
+		if err := checkRecharge(c.before.Kind, in); err != nil {
+			return err
 		}
 		ledger, err := appendLedger(ctx, env, c.row.ID, "recharge", c.before.Principal, c.before.Bonus, in.TopUpInput, day)
 		if err != nil {

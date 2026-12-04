@@ -63,6 +63,8 @@ type MyReminderDraft struct {
 	Status  string    `json:"status" enum:"pending"`
 	// CanConfirm 是本人现在能不能确认这张草稿，口径同 list_drafts。
 	CanConfirm bool `json:"can_confirm"`
+	// HighRisk 是这张草稿是不是高风险，口径同 list_drafts。
+	HighRisk bool `json:"high_risk"`
 }
 
 // MyReminderReply 是同一话题下已发出的一条后续，不再嵌套 replies。
@@ -204,7 +206,7 @@ func listMyReminders(ctx context.Context, registry *ops.Registry, env ops.Env, _
 		}
 		reminderDrafts := make([]MyReminderDraft, 0, len(pendingDrafts[parent.ID]))
 		for _, draft := range pendingDrafts[parent.ID] {
-			reminderDrafts = append(reminderDrafts, MyReminderDraft{ID: draft.ID, Summary: draft.Summary, Status: draft.Status, CanConfirm: draft.CanConfirm})
+			reminderDrafts = append(reminderDrafts, MyReminderDraft{ID: draft.ID, Summary: draft.Summary, Status: draft.Status, CanConfirm: draft.CanConfirm, HighRisk: draft.HighRisk})
 		}
 		var request *MyReminderRequest
 		if found, ok := myRequests[Subject{Kind: parent.SubjectKind, ID: parent.SubjectID}]; ok {

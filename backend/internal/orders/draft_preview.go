@@ -2,8 +2,9 @@ package orders
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,8 @@ import (
 
 // DraftPreview 是开单类草稿的只读预览：逐行价格和顾客可用的卡。
 type DraftPreview struct {
+	Title string             `json:"title" doc:"代码生成的一句话：开什么单、对谁、应收多少"`
+	Rows  []ops.PreviewRow   `json:"rows" doc:"关键数字：每个项目的价格，以及应收合计"`
 	Lines []DraftPreviewLine `json:"lines"`
 	Cards []DraftPreviewCard `json:"cards"`
 }
@@ -90,19 +93,67 @@ func PreviewOpenOrder(ctx context.Context, env ops.Env, in OpenOrderInput) (*Dra
 	return buildDraftPreview(ctx, env, in.CustomerID, in.Items, rules, day)
 }
 
-func previewOpenOrder(ctx context.Context, env ops.Env, params json.RawMessage) (any, error) {
-	var in OpenOrderInput
-	if err := json.Unmarshal(params, &in); err != nil {
+func previewOpenOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (any, error) {
+	out, err := PreviewOpenOrder(ctx, env, *in)
+	if err != nil {
 		return nil, err
 	}
-	return PreviewOpenOrder(ctx, env, in)
+	who, err := PreviewCustomer(ctx, env, in.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	out.Title = "给" + who + "开单：" + strconv.Itoa(len(out.Lines)) + " 个项目，应收 " + ops.Yuan(draftTotal(out.Lines).Format())
+	return out, nil
 }
 
-func previewAddOrderItem(ctx context.Context, env ops.Env, params json.RawMessage) (any, error) {
-	var in AddOrderItemInput
-	if err := json.Unmarshal(params, &in); err != nil {
-		return nil, err
+// PreviewCustomer 返回开单预览标题里称呼顾客的话：本店可查看的顾客写「顾客 姓名」；没填顾客或看不到时写「顾客」，不泄露看不到的人。
+func PreviewCustomer(ctx context.Context, env ops.Env, id *uuid.UUID) (string, error) {
+	if id == nil {
+		return "顾客", nil
 	}
+	name, err := customers.PreviewName(ctx, env, *id)
+	if errors.Is(err, ops.ErrNotFound) {
+		return "顾客", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "顾客 " + name, nil
+}
+
+func draftTotal(lines []DraftPreviewLine) money.Total {
+	total := money.Total{}
+	for _, line := range lines {
+		total = total.AddProduct(line.Price, 1)
+	}
+	return total
+}
+
+func priceSourceName(source string) string {
+	switch source {
+	case "level":
+		return "级别价"
+	case "member":
+		return "会员价"
+	}
+	return "标准价"
+}
+
+// draftRows 是开单预览的关键数字：每个项目一行（价格和价格来源），再加应收合计。
+// base 非空时是加项目前的应收，应收一行写成「改前 → 改后」。
+func draftRows(lines []DraftPreviewLine, base *money.Total) []ops.PreviewRow {
+	rows := make([]ops.PreviewRow, 0, len(lines)+1)
+	for _, line := range lines {
+		rows = append(rows, ops.Row(line.ItemName, ops.Yuan(line.Price.Format())+"（"+priceSourceName(line.PriceSource)+"）"))
+	}
+	total := draftTotal(lines)
+	if base == nil {
+		return append(rows, ops.Row("应收", ops.Yuan(total.Format())))
+	}
+	return append(rows, ops.Row("应收", ops.Move(ops.Yuan(base.Format()), ops.Yuan(base.AddTotal(total).Format()))))
+}
+
+func previewAddOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput) (any, error) {
 	order, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: in.OrderID})
 	if err != nil {
 		return nil, rowError(err)
@@ -117,7 +168,33 @@ func previewAddOrderItem(ctx context.Context, env ops.Env, params json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	return buildDraftPreview(ctx, env, &order.CustomerID, []OrderItemInput{in.Item}, rules, order.BusinessDate.Time)
+	out, err := buildDraftPreview(ctx, env, &order.CustomerID, []OrderItemInput{in.Item}, rules, order.BusinessDate.Time)
+	if err != nil {
+		return nil, err
+	}
+	current, err := view(ctx, env, order)
+	if err != nil {
+		return nil, err
+	}
+	who, err := PreviewCustomer(ctx, env, &order.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	var before money.Total
+	if err := before.Scan(current.Receivable); err != nil {
+		return nil, err
+	}
+	out.Title = "给" + who + "的挂单加项目：" + joinNames(out.Lines) + "，应收增加 " + ops.Yuan(draftTotal(out.Lines).Format())
+	out.Rows = draftRows(out.Lines, &before)
+	return out, nil
+}
+
+func joinNames(lines []DraftPreviewLine) string {
+	names := make([]string, len(lines))
+	for i, line := range lines {
+		names[i] = line.ItemName
+	}
+	return strings.Join(names, "、")
 }
 
 func buildDraftPreview(ctx context.Context, env ops.Env, customerID *uuid.UUID, in []OrderItemInput, rules settings.Rules, day time.Time) (*DraftPreview, error) {
@@ -174,7 +251,7 @@ func buildDraftPreview(ctx context.Context, env ops.Env, customerID *uuid.UUID, 
 	for _, row := range staffRows {
 		staff[row.ID] = row
 	}
-	out := &DraftPreview{Lines: make([]DraftPreviewLine, 0, len(in)), Cards: []DraftPreviewCard{}}
+	out := &DraftPreview{Lines: make([]DraftPreviewLine, 0, len(in)), Cards: []DraftPreviewCard{}, Rows: []ops.PreviewRow{}}
 	for _, line := range in {
 		item := items[line.ItemID]
 		preview := DraftPreviewLine{ItemID: item.ID, ItemName: item.Name, Staff: []DraftPreviewStaff{}}
@@ -210,6 +287,7 @@ func buildDraftPreview(ctx context.Context, env ops.Env, customerID *uuid.UUID, 
 		preview.Price, preview.PriceSource, preview.LevelID = price.Price, price.Source, price.LevelID
 		out.Lines = append(out.Lines, preview)
 	}
+	out.Rows = draftRows(out.Lines, nil)
 	if customerID == nil {
 		return out, nil
 	}

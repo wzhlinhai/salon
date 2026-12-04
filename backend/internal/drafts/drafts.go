@@ -40,6 +40,7 @@ type Draft struct {
 	RejectReason   *string         `json:"reject_reason"`
 	CanConfirm     bool            `json:"can_confirm" doc:"调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过"`
 	ReminderID     *uuid.UUID      `json:"reminder_id" nullable:"true" doc:"员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空"`
+	HighRisk       bool            `json:"high_risk" doc:"高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认"`
 	Steps          []DraftStep     `json:"steps,omitempty" doc:"草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它"`
 }
 
@@ -138,7 +139,7 @@ func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, 
 // view 是草稿给调用者看的样子：参数按权限打码，pending 且到期的算 expired，
 // can_confirm 按确认时同一套检查算出调用者现在能不能确认。
 func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) (*Draft, error) {
-	out := &Draft{ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
+	out := &Draft{HighRisk: s.highRisk(d.Operation, steps), ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
@@ -544,17 +545,33 @@ func restoreMaskedPhones(stored json.RawMessage, current any) (bool, error) {
 	return walk(previous, current), nil
 }
 
-// 金额类白名单统一在这里声明。
-var monetary = map[string]bool{"adjust_card": true, "void_order": true, "refund_card": true, "reprice_order_item": true}
-
-// groupMonetary 报告草稿组里有没有金额类的步：任一步是，整组按金额草稿处理。
-func groupMonetary(steps []dbgen.AiDraftStep) bool {
+// highRisk 报告草稿是不是高风险：单张看目标操作的声明，草稿组任一步是，整组就是。
+func (s service) highRisk(operation string, steps []dbgen.AiDraftStep) bool {
+	if operation != ops.ComposeDraft {
+		return s.registry.HighRisk(operation)
+	}
 	for _, step := range steps {
-		if monetary[step.Operation] {
+		if s.registry.HighRisk(step.Operation) {
 			return true
 		}
 	}
 	return false
+}
+
+// requirePreview 在执行高风险操作之前先算它的代码预览：预览出错（业务规则不符或内部错误）就不执行，错误原样回给确认人，事务回滚、草稿保持待确认。
+// 非高风险操作没有这道关。预览是只读的，和执行用同一个事务，所以草稿组里后一步的预览看得到前一步已写入的数据。
+func (s service) requirePreview(ctx context.Context, env ops.Env, operation string, params json.RawMessage) error {
+	if !s.registry.HighRisk(operation) {
+		return nil
+	}
+	if _, err := s.registry.PreviewDraft(ctx, env, operation, params); err != nil {
+		var rule *ops.RuleError
+		if errors.As(err, &rule) {
+			return ops.Rule("预览没通过：" + rule.Message)
+		}
+		return err
+	}
+	return nil
 }
 
 // decidedBy 报告草稿是不是已由 staffID 以 status 里的某个状态定下来的。
@@ -634,11 +651,8 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 	if err != nil {
 		return nil, err
 	}
-	if monetary[d.Operation] && rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID {
-		return nil, ops.Rule("金额草稿必须由另一人确认")
-	}
-	if rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID && groupMonetary(steps) {
-		return nil, ops.Rule("金额草稿必须由另一人确认")
+	if rules.DraftDualConfirm() && d.Initiator == env.Caller.StaffID && s.highRisk(d.Operation, steps) {
+		return nil, ops.Rule("高风险草稿必须由另一人确认")
 	}
 	env.DraftID = &d.ID
 	if compose {
@@ -647,6 +661,9 @@ func (s service) confirm(ctx context.Context, env ops.Env, in *ConfirmInput) (*D
 			return nil, err
 		}
 	} else {
+		if err := s.requirePreview(ctx, env, d.Operation, d.Params); err != nil {
+			return nil, err
+		}
 		result, err := execute(ctx, env)
 		if err != nil {
 			return nil, err

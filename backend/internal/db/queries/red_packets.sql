@@ -5,6 +5,9 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *;
 -- name: LockRedPacket :one
 SELECT * FROM red_packets WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE;
 
+-- name: GetRedPacket :one
+SELECT * FROM red_packets WHERE store_id=$1 AND id=$2;
+
 -- name: ListCustomerRedPackets :many
 SELECT * FROM red_packets WHERE store_id=$1 AND customer_id=$2 ORDER BY at DESC,id DESC;
 

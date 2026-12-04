@@ -23,8 +23,8 @@ import (
 // Register 声明欠款查询、还款、历史欠款登记和对账操作。
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListCustomerDebtsInput, CustomerDebtList]{Name: "list_customer_debts", Summary: "查看顾客逐笔欠款和还款", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerDebts})
-	ops.Register(r, ops.Operation[RepayDebtInput, Debt]{Name: "repay_debt", Summary: "偿还一笔欠款的全部或部分", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, Handle: repayDebt})
-	ops.Register(r, ops.Operation[RegisterHistoricalDebtInput, Debt]{Name: "register_historical_debt", Summary: "登记不关联单的历史欠款", Kind: ops.Write, Permission: perm.DataImportExport, AI: ops.AIDraft, Handle: func(ctx context.Context, env ops.Env, in *RegisterHistoricalDebtInput) (*Debt, error) {
+	ops.Register(r, ops.Operation[RepayDebtInput, Debt]{Name: "repay_debt", Summary: "偿还一笔欠款的全部或部分", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: previewRepayDebt, Handle: repayDebt})
+	ops.Register(r, ops.Operation[RegisterHistoricalDebtInput, Debt]{Name: "register_historical_debt", Summary: "登记不关联单的历史欠款", Kind: ops.Write, Permission: perm.DataImportExport, AI: ops.AIDraft, HighRisk: true, Preview: previewRegisterHistoricalDebt, Handle: func(ctx context.Context, env ops.Env, in *RegisterHistoricalDebtInput) (*Debt, error) {
 		return RegisterHistoricalDebt(ctx, env, in)
 	}})
 	ops.Register(r, ops.Operation[DebtSummaryInput, Summary]{Name: "debt_summary", Summary: "本店挂账、历史欠款、已还及未还对账", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: debtSummary})
@@ -37,23 +37,31 @@ func RecordOrderDebt(ctx context.Context, env ops.Env, customerID, orderID, paym
 	return err
 }
 
-// RegisterHistoricalDebt 在调用者事务中校验并登记历史欠款，供操作和导入复用。
-func RegisterHistoricalDebt(ctx context.Context, env ops.Env, in *RegisterHistoricalDebtInput) (*Debt, error) {
-	now := env.Now
+// checkHistoricalDate 检查历史欠款的金额和日期，返回欠款日期，执行和草稿预览共用。
+func checkHistoricalDate(ctx context.Context, env ops.Env, in *RegisterHistoricalDebtInput) (time.Time, error) {
 	if in.Amount.Cmp(money.Amount{}) <= 0 {
-		return nil, ops.Rule("欠款金额须大于零")
+		return time.Time{}, ops.Rule("欠款金额须大于零")
 	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
+	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
-		return nil, err
+		return time.Time{}, err
 	}
 	incurred, err := time.Parse(time.DateOnly, in.IncurredOn)
 	if err != nil {
 		// rule-untested: RegisterHistoricalDebtInput.IncurredOn 的 schema format=date 在调用前用 time.DateOnly 校验
-		return nil, ops.Rule("欠款日期无效")
+		return time.Time{}, ops.Rule("欠款日期无效")
 	}
 	if incurred.Format(time.DateOnly) > day.Format(time.DateOnly) {
-		return nil, ops.Rule("欠款日期不能晚于今天")
+		return time.Time{}, ops.Rule("欠款日期不能晚于今天")
+	}
+	return incurred, nil
+}
+
+// RegisterHistoricalDebt 在调用者事务中校验并登记历史欠款，供操作和导入复用。
+func RegisterHistoricalDebt(ctx context.Context, env ops.Env, in *RegisterHistoricalDebtInput) (*Debt, error) {
+	incurred, err := checkHistoricalDate(ctx, env, in)
+	if err != nil {
+		return nil, err
 	}
 	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, incurred); err != nil {
 		return nil, err
@@ -242,6 +250,20 @@ func view(ctx context.Context, env ops.Env, row dbgen.Debt) (*Debt, error) {
 	return &ds[0], nil
 }
 
+// checkRepay 检查这笔欠款还能不能按这个金额还，执行和草稿预览共用。
+func checkRepay(before *Debt, in *RepayDebtInput) error {
+	if before.Status == "voided" {
+		return ops.Rule("这笔欠款已撤单")
+	}
+	if before.Outstanding.Cmp(money.Amount{}) == 0 {
+		return ops.Rule("这笔欠款已还清")
+	}
+	if in.Amount.Cmp(before.Outstanding) > 0 {
+		return ops.Rule("还款超过未还金额")
+	}
+	return nil
+}
+
 func repayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (*Debt, error) {
 	now := env.Now
 	if in.Amount.Cmp(money.Amount{}) <= 0 {
@@ -258,14 +280,8 @@ func repayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (*Debt, err
 	if err != nil {
 		return nil, err
 	}
-	if before.Status == "voided" {
-		return nil, ops.Rule("这笔欠款已撤单")
-	}
-	if before.Outstanding.Cmp(money.Amount{}) == 0 {
-		return nil, ops.Rule("这笔欠款已还清")
-	}
-	if in.Amount.Cmp(before.Outstanding) > 0 {
-		return nil, ops.Rule("还款超过未还金额")
+	if err := checkRepay(before, in); err != nil {
+		return nil, err
 	}
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
 	if err != nil {

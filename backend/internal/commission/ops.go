@@ -22,7 +22,7 @@ import (
 // Register 声明提成方案的保存、版本列表和查询操作。
 func Register(r *ops.Registry) {
 	registerCommissions(r)
-	ops.Register(r, ops.Operation[SaveCommissionSchemeInput, CommissionSchemeVersionView]{Name: "save_commission_scheme", Summary: "保存提成方案的新版本", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: save})
+	ops.Register(r, ops.Operation[SaveCommissionSchemeInput, CommissionSchemeVersionView]{Name: "save_commission_scheme", Summary: "保存提成方案的新版本", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, HighRisk: true, Preview: previewSaveScheme, Handle: save})
 	ops.Register(r, ops.Operation[ListCommissionSchemeVersionsInput, CommissionSchemeVersionList]{Name: "list_commission_scheme_versions", Summary: "列出提成方案版本", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Handle: list})
 	ops.Register(r, ops.Operation[GetCommissionSchemeInput, CommissionSchemeVersionView]{Name: "get_commission_scheme", Summary: "按版本号或营业日查看提成方案", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Handle: get})
 }
@@ -36,14 +36,26 @@ func VersionInForce(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, da
 	return selectVersion(rows, day, savedNoLaterThan)
 }
 
-func save(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput) (*CommissionSchemeVersionView, error) {
+// schemePlan 是保存提成方案新版本的检查结果：生效日、新版本号、上一版和待存方案的内容。
+type schemePlan struct {
+	from    time.Time
+	version int32
+	before  *CommissionSchemeVersionView
+	raw     []byte
+	after   *CommissionSchemeVersionView
+}
+
+// planScheme 是保存新版本的全部检查和计算；lock 为真时先锁方案，预览不锁。
+func planScheme(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput, lock bool) (*schemePlan, error) {
 	from, err := time.Parse(settings.DateLayout, in.EffectiveFrom)
 	if err != nil {
 		// rule-untested: SaveCommissionSchemeInput.EffectiveFrom 的 schema format=date 已在调用前校验
 		return nil, ops.Rule("生效日期的格式是 YYYY-MM-DD")
 	}
-	if err := env.Q.LockCommissionScheme(ctx, env.Caller.StoreID); err != nil {
-		return nil, err
+	if lock {
+		if err := env.Q.LockCommissionScheme(ctx, env.Caller.StoreID); err != nil {
+			return nil, err
+		}
 	}
 	today, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
@@ -56,14 +68,13 @@ func save(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput) (*Com
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	var before *CommissionSchemeVersionView
-	version := int32(1)
+	plan := &schemePlan{from: from, version: 1}
 	if err == nil {
 		if from.Before(latest.EffectiveFrom.Time) {
 			return nil, ops.Rule("提成方案生效日期不能早于最新版本（" + latest.EffectiveFrom.Time.Format(settings.DateLayout) + "）")
 		}
-		version = latest.Version + 1
-		before, err = view(ctx, env.Q, latest)
+		plan.version = latest.Version + 1
+		plan.before, err = view(ctx, env.Q, latest)
 		if err != nil {
 			return nil, err
 		}
@@ -71,16 +82,25 @@ func save(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput) (*Com
 	if err := validate(&in.Scheme); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(in.Scheme)
+	plan.raw, err = json.Marshal(in.Scheme)
 	if err != nil {
 		return nil, err
 	}
 	// 先批量校验引用，再插入版本；引用无 DELETE 权限且允许所有状态，无需行锁。
-	proposed := dbgen.CommissionSchemeVersion{StoreID: env.Caller.StoreID, SavedBy: env.Caller.StaffID, Scheme: raw}
-	after, err := view(ctx, env.Q, proposed)
+	proposed := dbgen.CommissionSchemeVersion{StoreID: env.Caller.StoreID, SavedBy: env.Caller.StaffID, Scheme: plan.raw}
+	plan.after, err = view(ctx, env.Q, proposed)
 	if err != nil {
 		return nil, err
 	}
+	return plan, nil
+}
+
+func save(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput) (*CommissionSchemeVersionView, error) {
+	plan, err := planScheme(ctx, env, in, true)
+	if err != nil {
+		return nil, err
+	}
+	from, version, before, raw, after := plan.from, plan.version, plan.before, plan.raw, plan.after
 	row, err := env.Q.AddCommissionScheme(ctx, dbgen.AddCommissionSchemeParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Version: version, EffectiveFrom: pgtype.Date{Time: from, Valid: true}, Scheme: raw, SavedBy: env.Caller.StaffID})
 	if err != nil {
 		return nil, err

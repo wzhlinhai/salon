@@ -93,7 +93,7 @@ func TestMyReminderDraftsOnlyVisiblePendingUnexpired(t *testing.T) {
 		t.Fatalf("drafts = %v", got)
 	}
 	first := got[0].(map[string]any)
-	if first["id"] != shown.String() || first["summary"] != "本人待确认" || first["status"] != "pending" || first["can_confirm"] != true {
+	if first["id"] != shown.String() || first["summary"] != "本人待确认" || first["status"] != "pending" || first["can_confirm"] != true || first["high_risk"] != false {
 		t.Fatalf("draft = %v", first)
 	}
 	mine := shop.Call(t, powerlessToken, "list_my_reminders", map[string]any{}, 200)

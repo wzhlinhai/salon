@@ -211,6 +211,42 @@ func (q *Queries) CreateCustomerSource(ctx context.Context, arg CreateCustomerSo
 	return i, err
 }
 
+const customerMergeFootprint = `-- name: CustomerMergeFootprint :one
+SELECT (SELECT count(*) FROM orders x WHERE x.customer_id=$1)::int AS orders,
+ (SELECT count(*) FROM debts x WHERE x.customer_id=$1)::int AS debts,
+ (SELECT count(*) FROM cards x WHERE x.customer_id=$1)::int AS cards,
+ (SELECT count(*) FROM red_packets x WHERE x.customer_id=$1)::int AS red_packets,
+ (SELECT count(*) FROM customer_safety_labels x WHERE x.customer_id=$1)::int AS safety_labels,
+ (SELECT count(*) FROM appointments x WHERE x.customer_id=$1)::int AS appointments,
+ (SELECT count(*) FROM customer_logins x WHERE x.customer_id=$1)::int AS logins
+`
+
+type CustomerMergeFootprintRow struct {
+	Orders       int32
+	Debts        int32
+	Cards        int32
+	RedPackets   int32
+	SafetyLabels int32
+	Appointments int32
+	Logins       int32
+}
+
+// 合并预览用：这位顾客名下会被改挂的各类记录条数，与 customerReferences 一一对应。
+func (q *Queries) CustomerMergeFootprint(ctx context.Context, id uuid.UUID) (CustomerMergeFootprintRow, error) {
+	row := q.db.QueryRow(ctx, customerMergeFootprint, id)
+	var i CustomerMergeFootprintRow
+	err := row.Scan(
+		&i.Orders,
+		&i.Debts,
+		&i.Cards,
+		&i.RedPackets,
+		&i.SafetyLabels,
+		&i.Appointments,
+		&i.Logins,
+	)
+	return i, err
+}
+
 const findCustomerByPhone = `-- name: FindCustomerByPhone :one
 SELECT id, tenant_id, store_id, name, phone, gender, source_id, responsible_staff_id, note, merged_into, created_by, created_at, created_by_customer, hair_texture, preferences, dislikes FROM customers WHERE phone = $1 AND merged_into IS NULL
 `

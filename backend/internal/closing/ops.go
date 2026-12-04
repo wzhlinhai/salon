@@ -24,8 +24,8 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CloseDayInput, DayClose]{Name: "close_day", Summary: "日结并保存系统快照与实际到账差异", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, Handle: closeDay})
 	ops.Register(r, ops.Operation[DayInput, DayCloseDetail]{Name: "get_day_close", Summary: "查看某天的当前日结和历史版本", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: getDayClose})
 	ops.Register(r, ops.Operation[ListDayClosesInput, DayCloseList]{Name: "list_day_closes", Summary: "按营业日范围查看日结及封账状态", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: listDayCloses})
-	ops.Register(r, ops.Operation[DayInput, SealResult]{Name: "seal_day", Summary: "按日期顺序封账", Kind: ops.Write, Permission: perm.ClosingSeal, AI: ops.AIDraft, Handle: sealDay})
-	ops.Register(r, ops.Operation[UnsealDayInput, SealResult]{Name: "unseal_day", Summary: "撤销最后一个封账日并记录原因", Kind: ops.Write, Permission: perm.ClosingUnseal, AI: ops.AIDraft, Handle: unsealDay})
+	ops.Register(r, ops.Operation[DayInput, SealResult]{Name: "seal_day", Summary: "按日期顺序封账", Kind: ops.Write, Permission: perm.ClosingSeal, AI: ops.AIDraft, HighRisk: true, Preview: previewSealDay, Handle: sealDay})
+	ops.Register(r, ops.Operation[UnsealDayInput, SealResult]{Name: "unseal_day", Summary: "撤销最后一个封账日并记录原因", Kind: ops.Write, Permission: perm.ClosingUnseal, AI: ops.AIDraft, HighRisk: true, Preview: previewUnsealDay, Handle: unsealDay})
 }
 
 // ListDayClosesInput 是日结列表的营业日范围。
@@ -188,71 +188,82 @@ func listDayCloses(ctx context.Context, env ops.Env, in *ListDayClosesInput) (*D
 	return out, nil
 }
 
-func sealDay(ctx context.Context, env ops.Env, in *DayInput) (*SealResult, error) {
+// checkSeal 是封账的全部检查，返回要封的日和当前已封到的日；lock 为真时先锁封账，预览不锁。
+func checkSeal(ctx context.Context, env ops.Env, in *DayInput, lock bool) (time.Time, *time.Time, error) {
 	day, err := parseDay(in.Date)
 	if err != nil {
-		return nil, err
+		return day, nil, err
 	}
-	if err := env.Q.LockClosing(ctx, env.Caller.StoreID); err != nil {
-		return nil, err
+	if lock {
+		if err := env.Q.LockClosing(ctx, env.Caller.StoreID); err != nil {
+			return day, nil, err
+		}
 	}
 	today, err := currentDay(ctx, env)
 	if err != nil {
-		return nil, err
+		return day, nil, err
 	}
 	if !day.Before(today) {
-		return nil, ops.Rule("只能封今天以前的营业日")
+		return day, nil, ops.Rule("只能封今天以前的营业日")
 	}
 	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
 	if err != nil {
-		return nil, err
+		return day, nil, err
 	}
 	if sealed != nil && !day.Equal(sealed.AddDate(0, 0, 1)) {
-		return nil, ops.Rule("只能按日期顺序封账，下一个封账日是 " + sealed.AddDate(0, 0, 1).Format(settings.DateLayout))
+		return day, nil, ops.Rule("只能按日期顺序封账，下一个封账日是 " + sealed.AddDate(0, 0, 1).Format(settings.DateLayout))
 	}
 	open, err := env.Q.OpenOrdersThrough(ctx, dbgen.OpenOrdersThroughParams{StoreID: env.Caller.StoreID, ThroughDate: pgDate(day)})
 	if err != nil {
-		return nil, err
+		return day, nil, err
 	}
 	if len(open) > 0 {
 		ids := make([]string, len(open))
 		for i, id := range open {
 			ids[i] = id.String()
 		}
-		return nil, ops.Rule("有未结账的挂单，请先处理：" + strings.Join(ids, ", "))
+		return day, nil, ops.Rule("有未结账的挂单，请先处理：" + strings.Join(ids, ", "))
 	}
 	versions, err := env.Q.ListDayCloseVersions(ctx, dbgen.ListDayCloseVersionsParams{StoreID: env.Caller.StoreID, BusinessDate: pgDate(day)})
 	if err != nil {
-		return nil, err
+		return day, nil, err
 	}
 	if len(versions) == 0 {
 		businessDays, err := businessDaysIn(ctx, env, day, day)
 		if err != nil {
-			return nil, err
+			return day, nil, err
 		}
 		if len(businessDays) > 0 {
-			return nil, ops.Rule("请先日结 " + day.Format(settings.DateLayout))
+			return day, nil, ops.Rule("请先日结 " + day.Format(settings.DateLayout))
 		}
 	} else {
 		current, err := viewDayClose(versions[0])
 		if err != nil {
-			return nil, err
+			return day, nil, err
 		}
 		system, err := systemFigures(ctx, env, day)
 		if err != nil {
-			return nil, err
+			return day, nil, err
 		}
 		storedJSON, err := json.Marshal(current.System)
 		if err != nil {
-			return nil, err
+			return day, nil, err
 		}
 		currentJSON, err := json.Marshal(system)
 		if err != nil {
-			return nil, err
+			return day, nil, err
 		}
 		if !bytes.Equal(storedJSON, currentJSON) {
-			return nil, ops.Rule("日结后当天账目有变化，请重新日结")
+			return day, nil, ops.Rule("日结后当天账目有变化，请重新日结")
 		}
+	}
+	return day, sealed, nil
+}
+
+func sealDay(ctx context.Context, env ops.Env, in *DayInput) (*SealResult, error) {
+	day, sealed, err := checkSeal(ctx, env, in, true)
+	if err != nil {
+		return nil, err
 	}
 	previous := pgtype.Date{}
 	if sealed != nil {
@@ -272,27 +283,37 @@ func sealDay(ctx context.Context, env ops.Env, in *DayInput) (*SealResult, error
 	return out, nil
 }
 
-func unsealDay(ctx context.Context, env ops.Env, in *UnsealDayInput) (*SealResult, error) {
+// checkUnseal 是撤销封账的全部检查，返回清理后的原因、要撤的封账日和撤后封到的日；lock 为真时先锁封账，预览不锁。
+func checkUnseal(ctx context.Context, env ops.Env, in *UnsealDayInput, lock bool) (string, time.Time, pgtype.Date, error) {
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" || len([]rune(reason)) > 200 {
-		return nil, ops.Rule("请填写不超过200字的撤销封账原因")
+		return reason, time.Time{}, pgtype.Date{}, ops.Rule("请填写不超过200字的撤销封账原因")
 	}
-	if err := env.Q.LockClosing(ctx, env.Caller.StoreID); err != nil {
-		return nil, err
+	if lock {
+		if err := env.Q.LockClosing(ctx, env.Caller.StoreID); err != nil {
+			return reason, time.Time{}, pgtype.Date{}, err
+		}
 	}
 	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
 	if err != nil {
-		return nil, err
+		return reason, time.Time{}, pgtype.Date{}, err
 	}
 	if sealed == nil {
-		return nil, ops.Rule("当前没有封账")
+		return reason, time.Time{}, pgtype.Date{}, ops.Rule("当前没有封账")
 	}
 	day := *sealed
 	sealEvent, err := env.Q.LatestSealEvent(ctx, dbgen.LatestSealEventParams{StoreID: env.Caller.StoreID, BusinessDate: pgDate(day)})
 	if err != nil {
+		return reason, day, pgtype.Date{}, err
+	}
+	return reason, day, sealEvent.PreviousThrough, nil
+}
+
+func unsealDay(ctx context.Context, env ops.Env, in *UnsealDayInput) (*SealResult, error) {
+	reason, day, previous, err := checkUnseal(ctx, env, in, true)
+	if err != nil {
 		return nil, err
 	}
-	previous := sealEvent.PreviousThrough
 	next := pgtype.Date{}
 	if previous.Valid {
 		next = previous

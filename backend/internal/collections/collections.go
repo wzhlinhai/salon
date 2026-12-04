@@ -58,10 +58,14 @@ type CollectionList struct {
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListCollectionsInput, CollectionList]{Name: "list_collections", Summary: "查看单据收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Handle: list})
 	ops.Register(r, ops.Operation[GetCollectionInput, Collection]{Name: "get_collection", Summary: "查看一笔收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Handle: get})
-	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "cancel_collection", Summary: "登记撤销收款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
+	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "cancel_collection", Summary: "登记撤销收款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
+		return previewChange(ctx, env, in, "cancelled")
+	}, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
 		return change(ctx, env, in, "cancelled")
 	}})
-	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "refund_collection", Summary: "登记收款退款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
+	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "refund_collection", Summary: "登记收款退款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
+		return previewChange(ctx, env, in, "refunded")
+	}, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
 		return change(ctx, env, in, "refunded")
 	}})
 }
@@ -131,18 +135,21 @@ func Query(ctx context.Context, env ops.Env, id uuid.UUID) (Result, error) {
 	return r.Channel.Query(ctx, env, row)
 }
 
-func change(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to string) (*Collection, error) {
+// checkChange 做撤销或退款前的全部检查并返回收款行，lock 为 true 时锁行；执行和预览共用。
+func checkChange(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to string, lock bool) (dbgen.Collection, error) {
 	reason := strings.TrimSpace(in.Reason)
 	if to == "refunded" && reason == "" {
-		return nil, ops.Rule("请填写退款原因")
+		return dbgen.Collection{}, ops.Rule("请填写退款原因")
 	}
-	row, err := env.Q.LockCollection(ctx, dbgen.LockCollectionParams{StoreID: env.Caller.StoreID, ID: in.ID})
-	if err != nil {
-		return nil, rowError(err)
+	var row dbgen.Collection
+	var err error
+	if lock {
+		row, err = env.Q.LockCollection(ctx, dbgen.LockCollectionParams{StoreID: env.Caller.StoreID, ID: in.ID})
+	} else {
+		row, err = env.Q.GetCollection(ctx, dbgen.GetCollectionParams{StoreID: env.Caller.StoreID, ID: in.ID})
 	}
-	r, err := Lookup(row.Channel)
 	if err != nil {
-		return nil, err
+		return row, rowError(err)
 	}
 	day := row.CreatedAt.Time
 	if row.BusinessDate.Valid {
@@ -150,10 +157,25 @@ func change(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to stri
 	} else {
 		day, err = settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, day)
 		if err != nil {
-			return nil, err
+			return row, err
 		}
 	}
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
+	if lock {
+		err = closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day)
+	} else {
+		err = closingguard.Check(ctx, env.Q, env.Caller.StoreID, day)
+	}
+	return row, err
+}
+
+func change(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to string) (*Collection, error) {
+	reason := strings.TrimSpace(in.Reason)
+	row, err := checkChange(ctx, env, in, to, true)
+	if err != nil {
+		return nil, err
+	}
+	r, err := Lookup(row.Channel)
+	if err != nil {
 		return nil, err
 	}
 	action := "cancel_collection"
@@ -269,3 +291,34 @@ func reconcile(ctx context.Context, env ops.Env, code string, day time.Time) (Su
 	}
 	return out, nil
 }
+
+// previewChange 给撤销或退款草稿生成预览：只读，状态转换规则和执行共用 Transition。
+func previewChange(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to string) (any, error) {
+	row, err := checkChange(ctx, env, in, to, false)
+	if err != nil {
+		return nil, err
+	}
+	r, err := Lookup(row.Channel)
+	if err != nil {
+		return nil, err
+	}
+	if err := Transition(row.Status, to); err != nil {
+		return nil, err
+	}
+	verb := "撤销"
+	if to == "refunded" {
+		verb = "退款"
+	}
+	amount := ops.Yuan(row.Amount.Format())
+	rows := []ops.PreviewRow{
+		ops.Row("收款状态", ops.Move(statusText[row.Status], statusText[to])),
+		ops.Row("收款金额", amount),
+		ops.Row("收款通道", r.Name),
+	}
+	if reason := strings.TrimSpace(in.Reason); reason != "" {
+		rows = append(rows, ops.Row("原因", reason))
+	}
+	return ops.NewPreview(verb+"一笔"+r.Name+"收款 "+amount, rows...), nil
+}
+
+var statusText = map[string]string{"pending": "待处理", "processing": "处理中", "succeeded": "已收款", "failed": "失败", "cancelled": "已撤销", "refunded": "已退款"}

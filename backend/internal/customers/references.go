@@ -81,3 +81,19 @@ func LockSurvivingSelf(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.Cu
 	}
 	return dbgen.Customer{}, errors.New("customer merge chain too long")
 }
+
+// PreviewName 返回草稿预览里称呼顾客用的名字：本店可查看的顾客用姓名，没有姓名写「未识别顾客」；
+// 不存在、已合并或调用者查看范围外的顾客返回 ErrNotFound，和 CheckViewable 一致。只读，不加锁，不含手机号。
+func PreviewName(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) {
+	rows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
+	if err != nil {
+		return "", err
+	}
+	if len(rows) != 1 || !CanView(env.Caller, rows[0]) || rows[0].MergedInto != nil {
+		return "", ops.ErrNotFound
+	}
+	if rows[0].Name == nil || *rows[0].Name == "" {
+		return "未识别顾客", nil
+	}
+	return *rows[0].Name, nil
+}

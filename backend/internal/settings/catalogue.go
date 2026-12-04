@@ -156,7 +156,7 @@ const (
 
 // Catalogue 是全部门店设置，顺序即设置页面的显示顺序。后续模块的业务规则在这里添加。
 var Catalogue = []Def{
-	{Group: GroupBusiness, Key: KeyDraftDualConfirm, Label: "金额草稿双人确认", Kind: KindChoice, Default: "off", Options: []ChoiceOption{{Value: "off", Label: "不强制"}, {Value: "on", Label: "必须另一人确认"}}},
+	{Group: GroupBusiness, Key: KeyDraftDualConfirm, Label: "高风险草稿双人确认", Kind: KindChoice, Default: "off", Options: []ChoiceOption{{Value: "off", Label: "不强制"}, {Value: "on", Label: "必须另一人确认"}}},
 	{
 		Group: GroupCashier,
 		Key:   KeyMemberPriceRule, Label: "会员价取价", Kind: KindChoice,

@@ -34,10 +34,16 @@ type draftFixture struct {
 func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 	s := optest.OpenShop(t)
 	_, stylistToken := s.Hire("发型师", "002", "chat-mask", s.Role("发型师"))
-	s.Registry.SetDraftPreview("create_customer", func(context.Context, ops.Env, json.RawMessage) (any, error) {
-		return map[string]any{"phone": "13800001234"}, nil
-	})
-	args, err := json.Marshal(map[string]any{"name": "聊天顾客", "phone": "13900001234"})
+	type phoneProbeIn struct {
+		Name string `json:"name"`
+	}
+	type phoneProbeOut struct{}
+	ops.Register(s.Registry, ops.Operation[phoneProbeIn, phoneProbeOut]{Name: "preview_phone_probe", Summary: "测试预览打码", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
+		Preview: func(context.Context, ops.Env, *phoneProbeIn) (any, error) {
+			return map[string]any{"phone": "13800001234"}, nil
+		},
+		Handle: func(context.Context, ops.Env, *phoneProbeIn) (*phoneProbeOut, error) { return &phoneProbeOut{}, nil }})
+	args, err := json.Marshal(map[string]any{"name": "聊天顾客"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +58,7 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 				if call == 1 {
-					return toolCall("call_1", "create_customer", string(args)), nil
+					return toolCall("call_1", "preview_phone_probe", string(args)), nil
 				}
 				return assistant("已起草。"), nil
 			}}
@@ -271,11 +277,11 @@ func TestChatDraftAdjustCardDualConfirm(t *testing.T) {
 	s.SetAIModel(fake)
 	r := chatCall(t, s.Shop, s.Owner, []map[string]any{user("把王姐卡余额改成六百")})
 	draft := s.draftBody(t, r.Body)
-	if draft["operation"] != "adjust_card" {
+	if draft["operation"] != "adjust_card" || draft["high_risk"] != true {
 		t.Fatal(draft)
 	}
 	owner := s.HTTPWithToken(t, s.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]})
-	if owner.Status != http.StatusConflict || !strings.Contains(owner.Detail(), "金额草稿必须由另一人确认") {
+	if owner.Status != http.StatusConflict || !strings.Contains(owner.Detail(), "高风险草稿必须由另一人确认") {
 		t.Fatal(owner)
 	}
 	role := s.Call(t, s.Owner, "create_role", map[string]any{"name": "调卡员", "permissions": []any{map[string]any{"permission": "card.adjust"}, map[string]any{"permission": "customer.view"}}}, 200).Body

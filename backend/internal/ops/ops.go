@@ -232,5 +232,13 @@ type Operation[I, O any] struct {
 	// DraftViewRequires 是非发起人查看这项操作的草稿还需要的权限，用于参数带着执行本身不要求查看的资料的操作。
 	DraftViewRequires []Permission
 	AI                AIMode
-	Handle            func(ctx context.Context, env Env, in *I) (*O, error)
+	// HighRisk 标出改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成的操作（ADR-0013 第三层）。
+	// 只有 AIDraft 操作能标；标了就必须同时声明 Preview，缺了注册时 panic。
+	// 门店开了 draft_dual_confirm 时，高风险草稿（含草稿组里有高风险步的整组）必须由另一人确认。
+	HighRisk bool
+	// Preview 由代码按参数和当前数据算出这张草稿执行后的样子，严格只读，不加锁；规则不符返回 *RuleError（变成 preview_error）。
+	// 返回值按 JSON 给人看，高风险操作的预览必须含 title 和 rows（用 NewPreview 生成）。
+	// 高风险草稿确认前、草稿组每个高风险步执行前都会先算一遍：预览失败就不执行，草稿保持待确认。
+	Preview func(ctx context.Context, env Env, in *I) (any, error)
+	Handle  func(ctx context.Context, env Env, in *I) (*O, error)
 }
