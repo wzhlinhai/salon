@@ -3,6 +3,7 @@ package optest
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,10 +96,24 @@ func AssertWaiting(t testing.TB, pool *pgxpool.Pool, done <-chan Result, waiters
 }
 
 // DraftPreview 用凭证起草一份草稿再读 get_draft，返回代码预览和预览错误（预览没通过时 preview 为 nil）。
-func (a *App) DraftPreview(t testing.TB, token, op string, params any) (map[string]any, any) {
+// 起草时的试跑会先拦下预览不过的高风险草稿（「试跑没通过：预览没通过：…」）；这种情况下把同样的参数直接放进库里，
+// 再读 get_draft，检查的仍是 get_draft 里 preview_error 那条真实路径。
+func (s *Shop) DraftPreview(t testing.TB, token, op string, params any) (map[string]any, any) {
 	t.Helper()
-	d := a.Call(t, token, "create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""}, http.StatusOK).Body
-	got := a.Call(t, token, "get_draft", map[string]any{"id": d["id"]}, http.StatusOK).Body
+	r := s.HTTPWithToken(t, token, "create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""})
+	var d map[string]any
+	switch detail, _ := r.Body["detail"].(string); {
+	case r.Status == http.StatusOK:
+		d = r.Body
+	case strings.HasPrefix(detail, "试跑没通过：预览没通过："):
+		d = s.InsertDraft(t, token, op, params)
+		if d["preview_error"] == nil {
+			t.Fatalf("trial refused the draft (%s) but get_draft has no preview_error: %v", detail, d)
+		}
+	default:
+		t.Fatalf("create_draft: got %d %v", r.Status, r.Body)
+	}
+	got := s.Call(t, token, "get_draft", map[string]any{"id": d["id"]}, http.StatusOK).Body
 	p, _ := got["preview"].(map[string]any)
 	return p, got["preview_error"]
 }

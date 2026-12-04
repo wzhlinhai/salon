@@ -74,6 +74,8 @@ func (e *StepError) Unwrap() error {
 type stepInput struct {
 	Operation string
 	Params    json.RawMessage
+	// literal 为真时参数原样使用、不解析 $ 引用：单张草稿的试跑用它，和单张草稿确认时不解析引用保持一致。
+	literal bool
 }
 
 func inputsOf(rows []dbgen.AiDraftStep) []stepInput {
@@ -204,9 +206,12 @@ func (s service) runSteps(ctx context.Context, env ops.Env, steps []stepInput, v
 	for i, step := range steps {
 		seq := i + 1
 		fail := func(err error) error { return &StepError{Seq: seq, Operation: step.Operation, Verb: verb, Err: err} }
-		params, err := resolveParams(seq, step.Params, decoded)
-		if err != nil {
-			return nil, fail(err)
+		params := step.Params
+		if !step.literal {
+			var err error
+			if params, err = resolveParams(seq, step.Params, decoded); err != nil {
+				return nil, fail(err)
+			}
 		}
 		execute, err := s.registry.PrepareDraft(env.Caller, step.Operation, params)
 		if err != nil {
@@ -305,6 +310,49 @@ func (s service) compose(ctx context.Context, env ops.Env, in *ComposeInput) (*D
 		rows[i] = dbgen.AiDraftStep{TenantID: arg.TenantID, StoreID: arg.StoreID, DraftID: arg.DraftID, Seq: arg.Seq, Operation: arg.Operation, Params: arg.Params, Preview: arg.Preview}
 	}
 	return s.view(env, d, rows)
+}
+
+// trialFailed 是单张草稿起草或修改时试跑没通过的错误文字开头。
+const trialFailed = "试跑没通过："
+
+// trialNotFoundHint 接在「找不到」之后：AI 常把还没建的对象（新顾客）当成已存在的编号起草。
+const trialNotFoundHint = "。如果要用到的对象还没建（比如新顾客），用 compose_draft 把新建和后续操作放进一组，后一步引用前一步的结果"
+
+// trialSingle 在起草或修改单张草稿时试跑它：和草稿组的试跑共用 RunRolledBack 和 runSteps（一步），
+// 单独事务里真跑、一律回滚，不留下任何数据。业务规则、找不到、无权和参数错误都拒绝；单张草稿的参数从不解析 $ 引用（确认时也不解析），错误前加「试跑没通过：」并保持原错误的状态码；
+// 找不到再补一句改用草稿组的提示。内部错误原样返回。试跑以起草人身份、按人工通道（ChannelHTTP）跑，不拒绝人工确认能通过的操作。
+func (s service) trialSingle(ctx context.Context, env ops.Env, operation string, params json.RawMessage) error {
+	// 试跑只返回错误、不把数据交给模型，所以按人工确认的通道（HTTP）跑：AI 通道没有 FullPhone，会拒掉人工确认其实能通过的操作（如授予店长）。
+	caller := env.Caller
+	caller.Channel = ops.ChannelHTTP
+	err := s.registry.RunRolledBack(ctx, caller, env.Now, func(ctx context.Context, trial ops.Env) error {
+		_, err := s.runSteps(ctx, trial, []stepInput{{Operation: operation, Params: params, literal: true}}, "")
+		return err
+	})
+	if err == nil {
+		return nil
+	}
+	var step *StepError
+	if errors.As(err, &step) {
+		err = step.Err
+	}
+	var rule *ops.RuleError
+	var tool *ops.ToolError
+	switch {
+	case errors.As(err, &rule):
+		return ops.Rule(trialFailed + rule.Message)
+	case errors.As(err, &tool):
+		msgs := append([]string{}, tool.Messages...)
+		if len(msgs) > 0 {
+			msgs[0] = trialFailed + msgs[0]
+		}
+		return &ops.ToolError{Messages: msgs}
+	case errors.Is(err, ops.ErrNotFound):
+		return fmt.Errorf("%s%w%s", trialFailed, err, trialNotFoundHint)
+	case errors.Is(err, ops.ErrForbidden):
+		return fmt.Errorf("%s%w", trialFailed, err)
+	}
+	return err
 }
 
 // groupVisible 报告非发起人能否看到一组草稿：每一步的操作都要满足草稿可见条件；没有步骤的组谁也看不到。

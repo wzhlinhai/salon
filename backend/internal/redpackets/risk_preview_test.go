@@ -2,11 +2,10 @@ package redpackets_test
 
 import "testing"
 
-// preview 起草一份草稿再读 get_draft，返回代码预览和预览错误。
+// preview 直接放一张草稿（起草会试跑，规则不成立的建不出来）再读 get_draft，返回代码预览和预览错误。
 func (s *fixture) preview(op string, params any) (map[string]any, any) {
 	s.t.Helper()
-	d := s.call("create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""}, 200)
-	got := s.call("get_draft", map[string]any{"id": d["id"]}, 200)
+	got := s.InsertDraft(s.t, s.Owner, op, params)
 	p, _ := got["preview"].(map[string]any)
 	return p, got["preview_error"]
 }

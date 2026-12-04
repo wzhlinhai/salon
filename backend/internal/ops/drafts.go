@@ -211,7 +211,7 @@ func (r *Registry) RunRolledBack(ctx context.Context, caller Caller, now time.Ti
 		return nil
 	}
 	if errors.Is(err, db.ErrPoolBusy) {
-		return Rule("现在系统忙，草稿组没起成，请稍后再试")
+		return Rule("现在系统忙，草稿没起成，请稍后再试")
 	}
 	return err
 }

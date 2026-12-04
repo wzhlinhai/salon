@@ -54,6 +54,16 @@ func TestItemAllowsRepeatedPositionSlots(t *testing.T) {
 	}
 }
 
+// renamed 是换了名字的副本：AI 起草会试跑，重名的新建项目建不出草稿。
+func renamed(in map[string]any, name string) map[string]any {
+	out := map[string]any{}
+	for k, v := range in {
+		out[k] = v
+	}
+	out["name"] = name
+	return out
+}
+
 func update(in map[string]any, id any) map[string]any {
 	out := map[string]any{}
 	for k, v := range in {

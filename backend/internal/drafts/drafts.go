@@ -264,6 +264,9 @@ func (s service) create(ctx context.Context, env ops.Env, name string, params js
 	if err := checkSummaryLen(summary); err != nil {
 		return nil, err
 	}
+	if err := s.trialSingle(ctx, env, name, params); err != nil {
+		return nil, err
+	}
 	d, err := s.createRow(ctx, env, name, params, utterance, summary)
 	if err != nil {
 		return nil, err
@@ -485,6 +488,12 @@ func (s service) update(ctx context.Context, env ops.Env, in *UpdateInput) (*Dra
 	// 发起人可能已失去权限，仍可整理参数；执行权限在确认时复检。
 	if err := s.registry.ValidateDraftParams(d.Operation, params); err != nil {
 		return nil, err
+	}
+	// 改完的参数也要试跑一遍；编辑人没有执行权限时（发起人可能已失权）只整理参数，不试跑，执行权限在确认时复检。
+	if s.registry.CheckDraftOperation(env.Caller, d.Operation) == nil {
+		if err := s.trialSingle(ctx, env, d.Operation, params); err != nil {
+			return nil, err
+		}
 	}
 	before := d.Params
 	beforeSummary := d.Summary

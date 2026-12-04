@@ -104,7 +104,7 @@ func TestDraftPreviewBothChannelsAndPrivacy(t *testing.T) {
 func TestDraftPreviewRuleError(t *testing.T) {
 	s := open(t)
 	in := s.opening(orders.OrderItemInput{ItemID: s.item, Staff: []orders.OrderItemStaffInput{{Slot: 9, StaffID: s.employee}}})
-	draft := s.call("create_draft", map[string]any{"operation": "open_order", "params": in, "summary": "错岗位", "utterance": "开单"}, 200)
+	draft := s.InsertDraft(t, s.Owner, "open_order", in) // 起草会试跑，错岗位的草稿建不出来
 	for _, ch := range s.Channels() {
 		r := ch.Call(t, s.MustCaller(s.Owner), "get_draft", map[string]any{"id": draft["id"]})
 		if r.Status != 200 || r.Body["preview"] != nil || r.Body["preview_error"] != "项目没有这个岗位" {
@@ -228,7 +228,7 @@ func TestDraftPreviewAddItemRejectsPaidOrder(t *testing.T) {
 	s := open(t)
 	order := s.customerOrder(s.line(1, 2, 3))
 	s.paid(order, payment("cash", "150.00"))
-	draft := s.call("create_draft", map[string]any{"operation": "add_order_item", "params": orders.AddOrderItemInput{OrderID: id(order["id"]), Item: s.line(2)}, "summary": "加项目", "utterance": "再加一个项目"}, 200)
+	draft := s.InsertDraft(t, s.Owner, "add_order_item", orders.AddOrderItemInput{OrderID: id(order["id"]), Item: s.line(2)}) // 起草时单还没结账，之后才结账
 	for _, ch := range s.Channels() {
 		r := ch.Call(t, s.MustCaller(s.Owner), "get_draft", map[string]any{"id": draft["id"]})
 		if r.Status != 200 || r.Body["preview"] != nil || r.Body["preview_error"] != "单已结账" {
@@ -242,7 +242,7 @@ func TestDraftPreviewBackfillFuture(t *testing.T) {
 	tomorrow := settings.Date(s.Now()).AddDate(0, 0, 1).Format(settings.DateLayout)
 	in := s.opening(s.line(1))
 	in.PaperDate = &tomorrow
-	draft := s.call("create_draft", map[string]any{"operation": "open_order", "params": in, "summary": "补录", "utterance": "补录"}, 200)
+	draft := s.InsertDraft(t, s.Owner, "open_order", in) // 起草会试跑，未来的补录日期建不出来
 	for _, ch := range s.Channels() {
 		r := ch.Call(t, s.MustCaller(s.Owner), "get_draft", map[string]any{"id": draft["id"]})
 		if r.Status != 200 || r.Body["preview"] != nil || r.Body["preview_error"] != "补录日期不能晚于今天" {

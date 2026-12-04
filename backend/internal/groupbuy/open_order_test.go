@@ -111,7 +111,7 @@ func TestOpenGroupbuyOrderPreviewValidation(t *testing.T) {
 		if r := e.link(c.id, deal, existing); r.Status != 200 {
 			t.Fatal(r)
 		}
-		draft := e.Call(t, e.Owner, "create_draft", map[string]any{"operation": "open_groupbuy_order", "params": e.openGroupbuy(c.id, deal, item, e.staff), "summary": "团购开单", "utterance": "团购开单"}, 200).Body
+		draft := e.InsertDraft(t, e.Owner, "open_groupbuy_order", e.openGroupbuy(c.id, deal, item, e.staff)) // 起草会试跑，规则不成立的建不出来
 		for _, ch := range e.Channels() {
 			r := ch.Call(t, e.MustCaller(e.Owner), "get_draft", map[string]any{"id": draft["id"]})
 			if r.Status != 200 || r.Body["preview_error"] != "团购券已关联其他单" {
@@ -125,7 +125,7 @@ func TestOpenGroupbuyOrderPreviewValidation(t *testing.T) {
 		deal := e.deal("douyin", "剪发券", "99.00", item)
 		c := e.coupon("preview-inactive")
 		e.Call(t, e.Owner, "update_groupbuy_deal", groupbuy.UpdateDealInput{ID: deal, Name: "剪发券", PurchasePrice: amount("99.00"), ItemID: item, Active: false}, 200)
-		draft := e.Call(t, e.Owner, "create_draft", map[string]any{"operation": "open_groupbuy_order", "params": e.openGroupbuy(c.id, deal, item, e.staff), "summary": "团购开单", "utterance": "团购开单"}, 200).Body
+		draft := e.InsertDraft(t, e.Owner, "open_groupbuy_order", e.openGroupbuy(c.id, deal, item, e.staff)) // 起草会试跑，规则不成立的建不出来
 		for _, ch := range e.Channels() {
 			r := ch.Call(t, e.MustCaller(e.Owner), "get_draft", map[string]any{"id": draft["id"]})
 			if r.Status != 200 || r.Body["preview_error"] != "团购商品已停用" {
@@ -139,7 +139,7 @@ func TestOpenGroupbuyOrderPreviewValidation(t *testing.T) {
 		other := e.item("别的项目", "398.00", 100)
 		deal := e.deal("douyin", "剪发券", "99.00", item)
 		c := e.coupon("preview-mismatch")
-		draft := e.Call(t, e.Owner, "create_draft", map[string]any{"operation": "open_groupbuy_order", "params": e.openGroupbuy(c.id, deal, other, e.staff), "summary": "团购开单", "utterance": "团购开单"}, 200).Body
+		draft := e.InsertDraft(t, e.Owner, "open_groupbuy_order", e.openGroupbuy(c.id, deal, other, e.staff)) // 起草会试跑，规则不成立的建不出来
 		for _, ch := range e.Channels() {
 			r := ch.Call(t, e.MustCaller(e.Owner), "get_draft", map[string]any{"id": draft["id"]})
 			if r.Status != 200 || r.Body["preview_error"] != "开单项目必须包含团购商品对应的项目" {
@@ -218,7 +218,7 @@ func TestGroupbuyLinkRequiresOrderCreate(t *testing.T) {
 		{"link_coupon_order", map[string]any{"redemption_id": uuid.NewString(), "deal_id": uuid.NewString(), "order_id": uuid.NewString()}},
 		{"unlink_coupon_order", map[string]any{"redemption_id": uuid.NewString()}},
 	} {
-		draft := e.Call(t, e.Owner, "create_draft", map[string]any{"operation": tc.op, "params": tc.params, "summary": "团购", "utterance": "团购"}, 200).Body
+		draft := e.InsertDraft(t, e.Owner, tc.op, tc.params) // 虚构的券和单，起草的试跑过不了
 		for _, ch := range e.Channels() {
 			if r := ch.Call(t, redeemOnly, "get_draft", map[string]any{"id": draft["id"]}); r.Status != 404 {
 				t.Fatal(ch.Name, tc.op, r)

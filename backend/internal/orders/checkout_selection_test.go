@@ -1,6 +1,7 @@
 package orders_test
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -43,8 +44,16 @@ func TestSelectionRules(t *testing.T) {
 	s.countRefused(s.MustCaller(s.Owner), checkoutInput(checkoutOrder(o, payment("card", "100"))), 409, "卡余额支付要选卡")
 	s.paymentSetting("card_selection", "manual")
 	s.paid(auto, payment("card", "100"))
+	// AI 路径只起草、不执行：起草会试跑，所以用能通过的结账（按余额自动选卡的单）；手动选卡的旧单要选卡，建不出草稿。
 	before := s.cardSnapshot()
-	r := s.AI(t, s.MustCaller(s.Owner), "checkout_orders", checkoutInput(checkoutOrder(o, payment("card", "100"))))
+	// 原来的场景：手动选卡的旧单没选卡，AI 起草时试跑就被拒，不建草稿、不动数据。
+	if r := s.AI(t, s.MustCaller(s.Owner), "checkout_orders", checkoutInput(checkoutOrder(o, payment("card", "100")))); r.Status == 200 || !strings.Contains(fmt.Sprint(r.Err), "试跑没通过：") || before != s.cardSnapshot() {
+		t.Fatal("manual card selection without a card must be refused at drafting", r)
+	}
+	s.paymentSetting("card_selection", "by_balance")
+	fresh := s.customerOrder(line)
+	before = s.cardSnapshot()
+	r := s.AI(t, s.MustCaller(s.Owner), "checkout_orders", checkoutInput(checkoutOrder(fresh, payment("card", "100"))))
 	optest.RequireDraftCreated(t, r, before == s.cardSnapshot())
 }
 

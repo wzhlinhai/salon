@@ -2,14 +2,17 @@ package optest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -87,4 +90,37 @@ func (s *Shop) MustCaller(token string) ops.Caller {
 		s.t.Fatal("token does not authenticate")
 	}
 	return c
+}
+
+// InsertDraft 在库里直接放一张该登录人起草的待确认草稿（连同 created 事件），不经起草的试跑，返回他看到的草稿（get_draft）。
+// 起草会试跑、规则已经不成立的草稿建不出来；测试要的正是「起草之后目标变了、没了」的草稿（预览出错、确认失败）时用它。
+func (s *Shop) InsertDraft(t testing.TB, token, operation string, params any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staffID := s.MustCaller(token).StaffID
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	var draftID uuid.UUID
+	if err := tx.QueryRow(context.Background(), `
+		INSERT INTO ai_drafts (tenant_id,store_id,initiator,operation,utterance,params,original_params,summary,status,business_date,expires_at,created_at)
+		VALUES ($1,$2,$3,$4,'口述',$5,$5,'直接放入','pending',$6,$7,$7) RETURNING id`,
+		s.Res.TenantID, s.Res.StoreID, staffID, operation, raw, settings.Date(s.Now()), s.Now().Add(time.Hour)).Scan(&draftID); err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), `
+		INSERT INTO ai_draft_events (tenant_id,store_id,draft_id,kind,after_params,actor_id,at)
+		VALUES ($1,$2,$3,'created',$4,$5,$6)`,
+		s.Res.TenantID, s.Res.StoreID, draftID, raw, staffID, s.Now()); err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	dbtest.Commit(t, tx)
+	r := s.HTTPWithToken(t, token, "get_draft", map[string]any{"id": draftID})
+	if r.Status != http.StatusOK {
+		t.Fatalf("get_draft: %d %v", r.Status, r.Body)
+	}
+	return r.Body
 }

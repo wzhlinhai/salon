@@ -8,8 +8,8 @@ import (
 
 func previewOf(t *testing.T, s *optest.Shop, op string, params any) (map[string]any, any) {
 	t.Helper()
-	d := call(t, s, "create_draft", map[string]any{"operation": op, "params": params, "summary": "", "utterance": ""})
-	got := call(t, s, "get_draft", map[string]any{"id": d["id"]})
+	// 起草会试跑，规则不成立的草稿建不出来：直接放一张草稿，只看它的预览。
+	got := s.InsertDraft(t, s.Owner, op, params)
 	p, _ := got["preview"].(map[string]any)
 	return p, got["preview_error"]
 }

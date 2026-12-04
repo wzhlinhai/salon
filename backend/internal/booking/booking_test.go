@@ -328,19 +328,23 @@ func TestAIWritesCreateDrafts(t *testing.T) {
 	s := openBooking(t)
 	owner := s.MustCaller(s.Owner)
 	appointment := s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "ends_at": s.at(0, "14:00")})
+	// 起草会试跑：确认要有待确认的预约，取消占位要有真的占位，记爽约要在开始时间之后。
+	pending := s.insertPending(s.staff, s.customer, s.at(1, "13:00"), s.at(1, "14:00"))
+	block := s.bookedBlock(s.staff, s.at(0, "19:00"), s.at(0, "20:00"))
+	s.SetNow(s.at(0, "13:30"))
 	before := s.snapshot()
 	cases := []struct {
 		op   string
 		args map[string]any
 	}{
-		{"create_appointment", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "15:00")}},
+		{"create_appointment", map[string]any{"customer_id": s.customer, "staff_id": s.staff, "starts_at": s.at(0, "15:00")}},
 		{"reschedule_appointment", map[string]any{"id": appointment["id"], "starts_at": s.at(0, "16:00")}},
 		{"cancel_appointment", map[string]any{"id": appointment["id"], "reason": "顾客取消"}},
-		{"confirm_appointment", map[string]any{"id": appointment["id"]}},
+		{"confirm_appointment", map[string]any{"id": pending}},
 		{"complete_appointment", map[string]any{"id": appointment["id"]}},
 		{"mark_no_show", map[string]any{"id": appointment["id"]}},
 		{"create_block", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "17:00"), "ends_at": s.at(0, "18:00")}},
-		{"cancel_block", map[string]any{"id": appointment["id"]}},
+		{"cancel_block", map[string]any{"id": block["id"]}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.op, func(t *testing.T) {
