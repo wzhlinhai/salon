@@ -64,8 +64,26 @@ func seedAgent(t testing.TB) *eval.Fixture {
 		"order_id":      f.Refs["order:王姐挂单"],
 	}, 200)
 
-	// 昨日日结留一个现金差额，供当日汇总的日结事实使用。
+	// 陈女士只给回访用例用：卡里有余额，最近一次是 25 天前由阿峰做的一单（超过 ai_revisit_card_idle_days 的 14 天），
+	// 所以回访候选里负责员工是阿峰、原因是 card_balance。张先生昨天刚来过，不会进候选。
+	chenResult := shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "陈女士", "phone": "13800000007", "gender": "female"}, 200)
+	chen := chenResult.Body["customer"].(map[string]any)["id"].(string)
+	f.Refs["customer:陈女士"] = chen
+	shop.SetNow(f.Now.AddDate(0, 0, -25))
+	shop.Call(t, shop.Owner, "open_card", map[string]any{
+		"customer_id": chen, "card_type_id": f.Refs["cardtype:储值卡"], "principal": "300.00", "bonus": "0.00",
+		"sales_staff_ids": []any{shop.Res.OwnerID}, "payments": []any{map[string]any{"method": "cash", "amount": "300.00"}},
+	}, 200)
+	chenOrder := shop.Call(t, shop.Owner, "open_order", map[string]any{
+		"customer_id": chen, "gender": "female", "designated": false,
+		"items": []any{map[string]any{"item_id": f.Refs["item:护理"], "staff": []any{map[string]any{"slot": 1, "staff_id": f.Refs["staff:阿峰"]}}}},
+	}, 200)
+	shop.Call(t, shop.Owner, "checkout_orders", map[string]any{
+		"orders": []any{map[string]any{"order_id": chenOrder.Body["id"], "payments": []any{map[string]any{"method": "cash", "amount": chenOrder.Body["receivable"]}}}},
+	}, 200)
 	shop.SetNow(f.Now)
+
+	// 昨日日结留一个现金差额，供当日汇总的日结事实使用。
 	shop.Call(t, shop.Owner, "close_day", map[string]any{
 		"date": f.Now.AddDate(0, 0, -1).Format("2006-01-02"), "cash_counted": "110.00",
 		"unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0", "note": nil,

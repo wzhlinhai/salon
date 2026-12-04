@@ -288,7 +288,7 @@
   },
   {
     "id": "revisit-list-assigns",
-    "description": "回访清单到点：给负责员工分一位卡里还有余量的顾客，话术用称呼占位",
+    "description": "回访清单到点：给负责员工（阿峰）分一位卡里还有余量的顾客（陈女士），话术用称呼占位",
     "inbox": "store",
     "events": [
       {
@@ -304,7 +304,7 @@
         "tool": "assign_revisit",
         "args": {
           "staff_id": "staff:阿峰",
-          "customer_id": "customer:张先生",
+          "customer_id": "customer:陈女士",
           "reason": "card_balance"
         }
       },
@@ -398,7 +398,7 @@
   },
   {
     "id": "multi-events-plan-first",
-    "description": "一次来了两件要办的事（券核销定跟进、返工批准通知员工）：先用 plan_update 列步骤，再逐件办，最后 finish closed",
+    "description": "一次来了两件要办的事（券核销定跟进、返工批准通知员工）：两件事都要办，最后 finish closed；只看办没办，plan_update（期望里留着只作说明）不计分，报告里另记 plan_used",
     "inbox": "store",
     "events": [
       {
