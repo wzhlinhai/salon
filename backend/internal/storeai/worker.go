@@ -75,6 +75,8 @@ type RunResult struct {
 	Messages   json.RawMessage
 	Status     string
 	WaitingFor *string
+	// EndReason 是这次运行的结束原因（见 EndReason* 常量）；空表示 natural。运行失败的原因由 failGroup 按错误判断，不在这里。
+	EndReason string
 	// Commit 在保存结果、完成事件的同一个事务里执行；员工对话用它把回答存进对话表。出错时整个保存回滚。
 	Commit func(ctx context.Context, q *dbgen.Queries) error
 	// DraftFeedback 是这次运行已经带进模型输入的草稿结果编号；保存结果时（含撞上限、消息照样存下的那条路径）在同一个事务里记为已带过，下次运行不再带。
@@ -619,6 +621,13 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 			}); err != nil {
 				return err
 			}
+			reason := result.EndReason
+			if reason == "" {
+				reason = EndNatural
+			}
+			if err := recordRunEnd(ctx, q, session, reason, now); err != nil {
+				return err
+			}
 			sessionID = &session.ID
 		}
 		if err := markDraftFeedback(ctx, q, storeID, result, now); err != nil {
@@ -675,6 +684,13 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 		if err != nil {
 			return err
 		}
+		if session.ID != uuid.Nil && len(rows) > 0 {
+			// 失败的运行也记结束原因：期限到了是 deadline，其余是 failed；会话上的结束原因下次运行会覆盖，每次运行的记录不覆盖。
+			reason := failedEndReason(runErr)
+			if err := recordRunEnd(ctx, q, session, reason, now); err != nil {
+				return err
+			}
+		}
 		if session.ID != uuid.Nil && len(rows) > 0 && len(failedEvents(rows)) == len(rows) {
 			// 这组事件都最终失败了，不会再接着跑：检查点标记清掉（可重试的失败要留着，下次认领时接着跑）。
 			if err := q.ClearSessionCheckpoint(ctx, dbgen.ClearSessionCheckpointParams{ID: session.ID, StoreID: storeID}); err != nil {
@@ -718,4 +734,15 @@ func eventIDs(events []dbgen.AiInboxEvent) []uuid.UUID {
 
 func validSessionStatus(status string) bool {
 	return status == "active" || status == "waiting" || status == "closed"
+}
+
+// recordRunEnd 记下一次运行的结束原因：会话上存最近一次（运行记录页显示它），另插一行进 ai_run_ends（后台按它数每天各种结束原因）。
+// 和保存会话、改事件状态在同一个事务里。
+func recordRunEnd(ctx context.Context, q *dbgen.Queries, session dbgen.AiSession, reason string, now time.Time) error {
+	if err := q.SetSessionEndReason(ctx, dbgen.SetSessionEndReasonParams{EndReason: &reason, ID: session.ID, StoreID: session.StoreID}); err != nil {
+		return err
+	}
+	return q.InsertAIRunEnd(ctx, dbgen.InsertAIRunEndParams{
+		TenantID: session.TenantID, StoreID: session.StoreID, InboxID: session.InboxID, SessionID: session.ID, EndReason: reason, EndedAt: timestamp(now),
+	})
 }

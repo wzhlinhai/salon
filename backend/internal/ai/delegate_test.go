@@ -97,6 +97,15 @@ func (s *memStore) Open(_ context.Context, parentToolCallID, task string) (ai.Su
 	return *row, nil
 }
 
+func (s *memStore) Find(_ context.Context, parentToolCallID string) (ai.SubRun, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if row, ok := s.rows[parentToolCallID]; ok {
+		return *row, true, nil
+	}
+	return ai.SubRun{}, false, nil
+}
+
 func (s *memStore) Save(_ context.Context, id uuid.UUID, messages []ai.Message, status, conclusion string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -278,6 +287,10 @@ func TestDelegateStopsOnRepeatedCallAndMarksIncomplete(t *testing.T) {
 	}
 	if got, want := history[2].Content, "没查完：只查到一次。"; got != want {
 		t.Fatalf("conclusion = %q, want %q", got, want)
+	}
+	// 同一只读调用到第 3 次就软停：两次重复的调用都不执行，再加一次写结论的调用，共 4 次；不该一直查到轮数上限。
+	if child.calls != 4 {
+		t.Fatalf("sub-run model calls = %d, want 4 (stopped at the third repeat)", child.calls)
 	}
 }
 
@@ -470,8 +483,8 @@ func TestResumeUsesTheConclusionOfADoneSubRunWithoutCallingTheModel(t *testing.T
 	if results["d1"] != "已有结论" || results["s1"] != ai.InterruptedCallNotice {
 		t.Fatalf("tool results = %v, want the stored conclusion and the interrupted notice for the other call", results)
 	}
-	if !slices.Equal(store.opens, []string{"d1"}) {
-		t.Fatalf("opens = %v, want the lookup by the parent call id", store.opens)
+	if len(store.opens) != 0 {
+		t.Fatalf("opens = %v, want a finished sub run found without opening a row", store.opens)
 	}
 }
 

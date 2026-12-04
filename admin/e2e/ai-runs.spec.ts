@@ -80,3 +80,43 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(tool).toContainText('原单全文：剪发 88 元')
   await expect(tool.getByTestId('run-step-full')).toHaveCount(0)
 })
+
+// 结束原因（工单 #495）：列表里非自然结束的写出来，上方按营业日列各结束原因的次数，只列出现过的原因。
+test('老板看每次运行怎么结束的，以及最近 7 天的统计', async ({ page }) => {
+  const now = new Date().toISOString()
+  const run = (id: string, endReason: string | null) => ({
+    id, created_at: now, updated_at: now, subject: null, status: 'closed', waiting_for: null,
+    events: { count: 1, kinds: ['periodic_due'], first_at: now }, last_error: null, end_reason: endReason, plan: { total: 0, done: 0 }
+  })
+  const wrapped = run('00000000-0000-4000-8000-000000000101', 'wrap_up_time')
+  const natural = run('00000000-0000-4000-8000-000000000102', 'natural')
+  await page.route('**/api/ops/list_ai_runs', route => route.fulfill({ json: { runs: [wrapped, natural], has_more: false } }))
+  await page.route('**/api/ops/ai_run_end_summary', route => route.fulfill({
+    json: {
+      days: [
+        { day: '2026-11-27', reasons: {} },
+        { day: '2026-11-28', reasons: { natural: 3, deadline: 1 } },
+        { day: '2026-11-29', reasons: { natural: 5, wrap_up_time: 2 } }
+      ]
+    }
+  }))
+  await page.route('**/api/ops/get_ai_run', route => route.fulfill({
+    json: { run: wrapped, events: [], plan: [], steps: [], subruns: [], verify: { rejects: 0, last_reason: null } }
+  }))
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/ai-runs')
+  const list = page.getByTestId('runs-list')
+  await expect(list.locator(`[data-run="${wrapped.id}"]`).getByTestId('run-meta')).toHaveText('1 件事 · 时间快到收尾')
+  await expect(list.locator(`[data-run="${natural.id}"]`).getByTestId('run-meta')).toHaveText('1 件事')
+
+  const ends = page.getByTestId('runs-ends')
+  await expect(ends.locator('th')).toHaveText(['营业日', '自然结束', '时间快到收尾', '撞上时限'])
+  await expect(ends.locator('tbody tr').first()).toHaveAttribute('data-day', '2026-11-29')
+  await expect(ends.locator('[data-day="2026-11-29"] [data-reason="wrap_up_time"]')).toHaveText('2')
+  await expect(ends.locator('[data-day="2026-11-28"] [data-reason="deadline"]')).toHaveText('1')
+  await expect(ends.locator('[data-day="2026-11-27"] [data-reason="natural"]')).toHaveText('0')
+
+  await list.locator(`[data-run="${wrapped.id}"] button`).click()
+  await expect(page.getByTestId('run-detail-end')).toHaveText('最近一次：时间快到收尾')
+})

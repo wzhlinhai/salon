@@ -139,6 +139,9 @@ type Chat struct {
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
 	stream       StreamFunc
+	// guard 和 subGuard 是员工对话和它的子运行的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
+	guard, subGuard GuardConfig
+	guardOn         bool
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -220,6 +223,14 @@ func (c *Chat) WithStream(stream StreamFunc) *Chat {
 	return c
 }
 
+// WithGuard 设置员工对话的护栏：收尾余量（不超过 WrapUpMarginCap）、花费预算和单价，subRun 是它派的子运行自己的预算；
+// 不设置时和以前完全一样。返回自身，便于链式构造。
+func (c *Chat) WithGuard(conversation, subRun GuardConfig) *Chat {
+	conversation.Margin = min(conversation.Margin, WrapUpMarginCap)
+	c.guard, c.subGuard, c.guardOn = conversation, subRun, true
+	return c
+}
+
 // WithExtension 给对话附加工具和提示；不设置时和以前完全一样。返回自身，便于链式构造。
 func (c *Chat) WithExtension(e Extension) *Chat {
 	c.extension = e
@@ -263,16 +274,28 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	draftCalls := 0
 	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
+	var guard *Guard
+	if c.guardOn {
+		config := c.guard
+		extraReads := config.ReadOnly
+		config.ReadOnly = func(name string) bool {
+			return c.registry.IsReadTool(name) || name == LoadSkillName || name == ReadToolResultName || (extraReads != nil && extraReads(name))
+		}
+		extraMutates := config.Mutates
+		config.Mutates = func(name string) bool { return isDraftCall(name) || (extraMutates != nil && extraMutates(name)) }
+		guard = NewGuard(config)
+	}
 	loop := Loop{
 		Model: model, Tools: tools, System: Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)},
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: c.record, Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep, Stream: c.stream,
+		Record: guard.Recorder(c.record), Compaction: c.compaction, Archive: c.archive, Request: c.request, Sleep: c.sleep, Stream: c.stream,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
 			return c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
 		},
+		OnCompacted: guard.Reset,
 		ModelDone: func(ctx context.Context, err error) *Stop {
 			if err != nil {
 				return &Stop{Err: askError(ctx, err)}
@@ -288,10 +311,36 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		subModel = model
 	}
 	loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
+	if guard != nil {
+		loop.Delegate.Parent, loop.Delegate.Budget = guard, c.subGuard
+		// 进软收尾后对话没有结束工具：不再发工具，模型只能直接回复；每次软收尾只追加一次提醒。
+		loop.ModelTools = func(tools []ops.Tool) []ops.Tool {
+			if guard.Reason() != "" {
+				return nil
+			}
+			return tools
+		}
+		loop.BeforeModel = func(ctx context.Context, _ []Message) ([]Message, error) {
+			guard.Check(ctx)
+			if text, ok := guard.Notice(ConversationWrapUpNotice); ok {
+				return []Message{{Role: RoleUser, Content: text}}, nil
+			}
+			return nil, nil
+		}
+	}
 	loop.MCP = mcp
+	replayed := map[string]bool{}
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "已中止：" + ErrTimeout.Error(), true
+		}
+		if guard.Reason() != "" {
+			// 已经在收尾：模型没有工具可用，仍然调了的一律不执行。
+			return WrapUpToolBlocked, false
+		}
+		if text, replay := guard.BeforeCall(call); replay {
+			replayed[call.ID] = true
+			return text, false
 		}
 		draftCall := isDraftCall(call.Name)
 		if draftCall {
@@ -308,6 +357,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		return "", false
 	}
 	loop.AfterTool = func(ctx context.Context, call ToolCall, result *ToolResult) {
+		defer guard.AfterCall(call, result)
+		if replayed[call.ID] {
+			// 重复的只读调用没有重新执行，来源里已经有第一次的记录。
+			return
+		}
 		source := Source{Tool: call.Name, Arguments: objectArguments(call.Arguments)}
 		switch {
 		case result.Blocked:
@@ -353,7 +407,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Reply: messages[len(messages)-1].Content, Sources: sources, Drafts: answerDrafts}, nil
+	reply := messages[len(messages)-1].Content
+	if guard.Reason() != "" && !strings.HasPrefix(strings.TrimSpace(reply), ConversationIncompletePrefix) {
+		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
+		reply = ConversationIncompletePrefix + reply
+	}
+	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts}, nil
 }
 
 // insertRecalled 把召回的记忆作为用户消息插在最新的员工请求之前；找不到请求时插在最后一条用户消息之前。

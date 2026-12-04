@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/ai_run_end_summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 最近 7 个营业日里 AI 运行按结束原因（自然结束、软收尾、撞期限、失败）每天的个数 */
+        post: operations["ai_run_end_summary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/ai_usage_summary": {
         parameters: {
             query?: never;
@@ -1713,7 +1730,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、计划进度 */
+        /** 列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度 */
         post: operations["list_ai_runs"];
         delete?: never;
         options?: never;
@@ -4009,6 +4026,11 @@ export interface components {
         AIRun: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description 最近一次运行的结束原因：自然结束、进软收尾后结束（时间、循环、预算）、撞上运行期限、其他失败；没记的旧运行为空
+             * @enum {string|null}
+             */
+            end_reason: "natural" | "wrap_up_time" | "wrap_up_loop" | "wrap_up_budget" | "deadline" | "failed" | null;
             events: components["schemas"]["AIRunEvents"];
             id: string;
             /** @description 会话里最近一条失败事件的失败原因；没有为空 */
@@ -4028,6 +4050,24 @@ export interface components {
             steps: components["schemas"]["AIRunStep"][];
             subruns: components["schemas"]["AIRunSubRun"][];
             verify: components["schemas"]["AIRunVerify"];
+        };
+        AIRunEndDay: {
+            /** @description 营业日，YYYY-MM-DD */
+            day: string;
+            /** @description 结束原因 → 运行个数；按运行最后更新时间归日 */
+            reasons: {
+                [key: string]: number;
+            };
+        };
+        AIRunEndSummary: {
+            days: components["schemas"]["AIRunEndDay"][];
+        };
+        AIRunEndSummaryInput: {
+            /**
+             * @description store 是门店收件箱的运行（老板）；me 是本人收件箱的运行
+             * @enum {string}
+             */
+            scope: "store" | "me";
         };
         AIRunEvent: {
             /** Format: int32 */
@@ -8766,6 +8806,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Card"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    ai_run_end_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIRunEndSummaryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRunEndSummary"];
                 };
             };
             /** @description Error */

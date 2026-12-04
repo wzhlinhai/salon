@@ -171,38 +171,44 @@ func (f *limitFixture) requireRunFailed(t *testing.T, model *scriptedModel, want
 
 func TestRunConsecutiveSameCallStops(t *testing.T) {
 	f := newLimitFixture(t)
-	// 参数键的顺序和空白不同，规范化后相同。
-	model := &scriptedModel{turns: []ai.Message{
-		countTurn(`{"key":"a","note":"x"}`),
-		countTurn(` {"note": "x", "key": "a"} `),
-		finalTurn("不应到这里"),
-	}}
+	// 会改数据的工具：参数键的顺序和空白不同，规范化后相同。
+	first := f.followUpCall("c1", 30)
+	second := ai.ToolCall{ID: "c2", Name: "schedule_follow_up", Arguments: ` {"minutes": 1030, "subject_id": "` + f.id.String() + `", "subject_kind": "` + storeai.SubjectCouponRedemption + `"} `}
+	model := &scriptedModel{turns: []ai.Message{multiTurn(first), multiTurn(second), finalTurn("不应到这里")}}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	f.requireRunFailed(t, model, 2, "重复调用 test_counter")
-	if f.counter.Load() != 1 {
-		t.Fatalf("tool ran %d times, want 1 (second call must not execute)", f.counter.Load())
-	}
+	f.requireRunFailed(t, model, 2, "重复调用 schedule_follow_up")
 	var saved []ai.Message
 	sessions := allSessions(t, f.shop, storeInbox(t, f.shop).ID)
 	if err := json.Unmarshal(sessions[0].Messages, &saved); err != nil {
 		t.Fatal(err)
 	}
-	last := saved[len(saved)-1]
-	if last.Role != ai.RoleTool || !strings.Contains(last.Content, "重复调用") {
+	results := toolResultsByCall(saved)
+	if strings.Contains(results["c1"], "重复调用") || results["c2"] != "已停止：重复调用 schedule_follow_up" {
+		t.Fatalf("tool results = %v, want the first call to run and the second to be stopped", results)
+	}
+	if last := saved[len(saved)-1]; last.Role != ai.RoleTool || !strings.Contains(last.Content, "重复调用") {
 		t.Fatalf("saved history ends with %+v, want the stop notice as the last tool result", last)
 	}
 }
 
 func TestRunSeparatedSameCallIsAllowed(t *testing.T) {
 	f := newLimitFixture(t)
+	// 会改数据的工具：中间隔了别的调用，同一调用再来一次不算重复。
 	model := &scriptedModel{turns: []ai.Message{
-		countTurn(`{"key":"a"}`), countTurn(`{"key":"b"}`), countTurn(`{"key":"a"}`), finalTurn("办完"),
+		multiTurn(f.followUpCall("c1", 30)), multiTurn(f.followUpCall("c2", 31)), multiTurn(f.followUpCall("c3", 30)), finalTurn("办完"),
 	}}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	events := allEvents(t, f.shop, storeInbox(t, f.shop).ID)
-	if len(events) != 1 || events[0].Status != "done" || f.counter.Load() != 3 {
-		t.Fatalf("events = %+v, tool runs = %d", events, f.counter.Load())
+	if len(events) != 1 || events[0].Status != "done" || model.calls != 4 {
+		t.Fatalf("events = %+v, model calls = %d", events, model.calls)
 	}
+}
+
+// followUpCall 是对这个事件对象的一次 schedule_follow_up 调用（会改数据的工具，同一调用连续重复仍然中止）；minutes 不同就是不同的调用。
+// 跟进时刻定在十几个小时以后，不会在测试的几轮运行里到期而再触发一次运行。
+func (f *limitFixture) followUpCall(id string, minutes int) ai.ToolCall {
+	args, _ := json.Marshal(map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": f.id, "minutes": 1000 + minutes})
+	return ai.ToolCall{ID: id, Name: "schedule_follow_up", Arguments: string(args)}
 }
 
 func multiTurn(calls ...ai.ToolCall) ai.Message {
@@ -239,19 +245,21 @@ func requireEveryToolCallAnswered(t *testing.T, messages []ai.Message) {
 func TestRunRepeatInsideOneResponseAnswersEveryCall(t *testing.T) {
 	f := newLimitFixture(t)
 	model := &scriptedModel{turns: []ai.Message{
-		multiTurn(counterCall("c1", "a"), counterCall("c2", "b"), counterCall("c3", "b"), counterCall("c4", "c")),
+		multiTurn(f.followUpCall("c1", 30), f.followUpCall("c2", 45), f.followUpCall("c3", 45), f.followUpCall("c4", 60)),
 		finalTurn("不应到这里"),
 	}}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	f.requireRunFailed(t, model, 1, "重复调用 test_counter")
-	if f.counter.Load() != 2 {
-		t.Fatalf("tool ran %d times, want 2 (the repeat and the call after it must not execute)", f.counter.Load())
-	}
+	f.requireRunFailed(t, model, 1, "重复调用 schedule_follow_up")
 	var saved []ai.Message
 	if err := json.Unmarshal(allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages, &saved); err != nil {
 		t.Fatal(err)
 	}
 	requireEveryToolCallAnswered(t, saved)
+	stopped := "已停止：重复调用 schedule_follow_up"
+	results := toolResultsByCall(saved)
+	if results["c1"] == stopped || results["c2"] == stopped || results["c3"] != stopped || results["c4"] != stopped {
+		t.Fatalf("tool results = %v, want only the repeat and the call after it stopped", results)
+	}
 }
 
 func TestRunUnknownToolNameIsNotEchoedInFailure(t *testing.T) {
@@ -284,15 +292,15 @@ func TestRunUnknownToolNameIsNotEchoedInFailure(t *testing.T) {
 
 // 被中止后同一会话再来一个事件：模型收到的历史里每个 tool_call 都有 tool 消息。
 func TestRunResumesSessionAfterLimitWithCompleteHistory(t *testing.T) {
-	cases := map[string]func() []ai.Message{
-		"repeat": func() []ai.Message {
-			return []ai.Message{multiTurn(counterCall("c1", "a"), counterCall("c2", "a"), counterCall("c3", "b"))}
+	cases := map[string]func(f *limitFixture) []ai.Message{
+		"repeat": func(f *limitFixture) []ai.Message {
+			return []ai.Message{multiTurn(f.followUpCall("c1", 30), f.followUpCall("c2", 30), f.followUpCall("c3", 45))}
 		},
 	}
 	for name, turns := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newLimitFixture(t)
-			first := &scriptedModel{turns: turns()}
+			first := &scriptedModel{turns: turns(f)}
 			runOnce(t, f.shop, f.now, newRunner(f.shop, first).Run)
 			later := f.now.Add(time.Hour)
 			emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+f.id.String(), f.id, "{}")

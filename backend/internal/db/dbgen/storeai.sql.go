@@ -311,7 +311,7 @@ const createSession = `-- name: CreateSession :one
 INSERT INTO ai_sessions (tenant_id, store_id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
         'active', NULL, '[]'::jsonb, $6, $6)
-RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids
+RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason
 `
 
 type CreateSessionParams struct {
@@ -346,6 +346,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (A
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RunEventIds,
+		&i.EndReason,
 	)
 	return i, err
 }
@@ -813,7 +814,7 @@ func (q *Queries) GetOpenRequestForSubjectAndStaff(ctx context.Context, arg GetO
 }
 
 const getOpenSession = `-- name: GetOpenSession :one
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason FROM ai_sessions
 WHERE store_id = $1 AND inbox_id = $2
   AND subject_kind = $3 AND subject_id = $4
   AND status <> 'closed'
@@ -849,6 +850,7 @@ func (q *Queries) GetOpenSession(ctx context.Context, arg GetOpenSessionParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RunEventIds,
+		&i.EndReason,
 	)
 	return i, err
 }
@@ -1033,7 +1035,7 @@ func (q *Queries) GetSentOutboxParent(ctx context.Context, arg GetSentOutboxPare
 }
 
 const getSession = `-- name: GetSession :one
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions WHERE store_id = $1 AND id = $2
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason FROM ai_sessions WHERE store_id = $1 AND id = $2
 `
 
 type GetSessionParams struct {
@@ -1057,6 +1059,7 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (AiSessi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RunEventIds,
+		&i.EndReason,
 	)
 	return i, err
 }
@@ -1272,6 +1275,33 @@ func (q *Queries) IncrementRequestAttempt(ctx context.Context, arg IncrementRequ
 		&i.Note,
 	)
 	return i, err
+}
+
+const insertAIRunEnd = `-- name: InsertAIRunEnd :exec
+INSERT INTO ai_run_ends (tenant_id, store_id, inbox_id, session_id, end_reason, ended_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertAIRunEndParams struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	InboxID   uuid.UUID
+	SessionID uuid.UUID
+	EndReason string
+	EndedAt   pgtype.Timestamptz
+}
+
+// InsertAIRunEnd 记下一次运行是怎么结束的（工单 #495）：每次运行结束一行，后台按它数每天各种结束原因。
+func (q *Queries) InsertAIRunEnd(ctx context.Context, arg InsertAIRunEndParams) error {
+	_, err := q.db.Exec(ctx, insertAIRunEnd,
+		arg.TenantID,
+		arg.StoreID,
+		arg.InboxID,
+		arg.SessionID,
+		arg.EndReason,
+		arg.EndedAt,
+	)
+	return err
 }
 
 const insertClassifierCheck = `-- name: InsertClassifierCheck :exec
@@ -2358,7 +2388,7 @@ func (q *Queries) ListQueuedNowOutbox(ctx context.Context, storeID uuid.UUID) ([
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids FROM ai_sessions WHERE inbox_id = $1 ORDER BY created_at, id
+SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason FROM ai_sessions WHERE inbox_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListSessions(ctx context.Context, inboxID uuid.UUID) ([]AiSession, error) {
@@ -2383,6 +2413,7 @@ func (q *Queries) ListSessions(ctx context.Context, inboxID uuid.UUID) ([]AiSess
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.RunEventIds,
+			&i.EndReason,
 		); err != nil {
 			return nil, err
 		}
@@ -2831,7 +2862,7 @@ UPDATE ai_sessions
 SET status = $1, waiting_for = $2, messages = $3::jsonb, updated_at = $4,
     run_event_ids = NULL
 WHERE id = $5 AND store_id = $6
-RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids
+RETURNING tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason
 `
 
 type SaveSessionParams struct {
@@ -2867,6 +2898,7 @@ func (q *Queries) SaveSession(ctx context.Context, arg SaveSessionParams) (AiSes
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RunEventIds,
+		&i.EndReason,
 	)
 	return i, err
 }
@@ -3046,6 +3078,23 @@ func (q *Queries) SetRequestReassigned(ctx context.Context, arg SetRequestReassi
 		&i.Note,
 	)
 	return i, err
+}
+
+const setSessionEndReason = `-- name: SetSessionEndReason :exec
+UPDATE ai_sessions SET end_reason = $1
+WHERE id = $2 AND store_id = $3
+`
+
+type SetSessionEndReasonParams struct {
+	EndReason *string
+	ID        uuid.UUID
+	StoreID   uuid.UUID
+}
+
+// SetSessionEndReason 记下这个会话最近一次运行的结束原因（工单 #495）；每次运行结束覆盖一次。
+func (q *Queries) SetSessionEndReason(ctx context.Context, arg SetSessionEndReasonParams) error {
+	_, err := q.db.Exec(ctx, setSessionEndReason, arg.EndReason, arg.ID, arg.StoreID)
+	return err
 }
 
 const storeTenant = `-- name: StoreTenant :one

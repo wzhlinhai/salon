@@ -33,8 +33,14 @@ const (
 	// IncompletePrefix 是撞上轮数、时限或重复调用而没查完时，结论开头的标记。
 	IncompletePrefix = "没查完："
 
+	// MinSubRunTime 是父运行剩余时间（减去收尾余量）不到这么久就不再派子运行：派出去也查不出东西，还会占掉父运行写收尾的时间。
+	MinSubRunTime = 15 * time.Second
 	// subRunWrapUp 是子运行自己的时限到了之后，留给它写结论的最后一次模型调用的时间。
 	subRunWrapUp = 30 * time.Second
+	// minSubRunWrapUp 是这次收尾调用至少要有的时间（受父运行剩余约束后）：不够就不调，直接按没查完给结论。
+	minSubRunWrapUp = 5 * time.Second
+	// wrapUpNoDelegate 是父运行已经在收尾、或剩下的时间不够派子运行时，delegate 返回的规则错误。
+	wrapUpNoDelegate = "已经在收尾，不再派子运行"
 	// subRunLimitNotice 是子运行撞上限后追加给它的 user 消息。
 	subRunLimitNotice = "已到查询上限，不要再调用工具：请按已经查到的内容写结论，没查到的部分直接说明。"
 	// noSubRunConclusion 是子运行没有写出任何文字时的结论。
@@ -76,6 +82,8 @@ type SubRun struct {
 
 // SubRunStore 把子运行存下来，绑定归属（后台会话或员工对话）和门店；nil 表示不存（评测、测试）。
 type SubRunStore interface {
+	// Find 只按父运行里那次 delegate 调用的编号找回子运行，不新开；没有返回 found 为 false。
+	Find(ctx context.Context, parentToolCallID string) (sub SubRun, found bool, err error)
 	// Open 按父运行里那次 delegate 调用的编号找回子运行；没有就新开一行（状态 running，消息为空）。
 	Open(ctx context.Context, parentToolCallID, task string) (SubRun, error)
 	// Save 写子运行的当前消息；status 是 running、done 或 failed，done 时带结论。
@@ -97,6 +105,11 @@ type Delegate struct {
 	Store SubRunStore
 	// Timeout 是子运行自己的时限，零值取 SubRunTimeout（测试里改小）。
 	Timeout time.Duration
+	// Parent 是父运行的护栏：父运行进了软收尾就不再派子运行；子运行的时限不超过父运行剩下的时间减去收尾余量；
+	// 子运行的花费经父运行的记账函数记，自然累计进父运行的预算。nil 表示不受父运行的护栏约束。
+	Parent *Guard
+	// Budget 是子运行自己的护栏参数（预算、单价、时钟）：花费到了预算子运行按没查完收尾；Margin 和 ReadOnly 不用，零值表示不查。
+	Budget GuardConfig
 
 	// used 是这次提问或运行里已经派出的子运行数；Delegate 随一次提问或一次运行新建。
 	used int
@@ -132,6 +145,9 @@ type subRun struct {
 	rounds           int
 	limited, noticed bool
 	lastCall         string
+	// guard 管子运行自己的只读调用重复、来回打转和预算；readOnly 是子运行工具里的只读工具名。
+	guard    *Guard
+	readOnly map[string]bool
 }
 
 // runDelegate 执行一次 delegate 调用：开（或按调用编号找回）子运行，同步跑完，返回结论。
@@ -146,8 +162,30 @@ func (l *Loop) runDelegate(ctx context.Context, call ToolCall) (json.RawMessage,
 	if d.used >= MaxSubRuns {
 		return nil, ops.Rule(fmt.Sprintf("一次最多派 %d 个子运行", MaxSubRuns))
 	}
+	// 续跑时已经跑完的子运行先交回结论（不受父运行是否在收尾的限制）；找到没跑完的也先记下，拒派时把它标成失败。
+	var sub SubRun
+	found := false
+	if d.Store != nil {
+		var err error
+		if sub, found, err = d.Store.Find(ctx, call.ID); err != nil {
+			return nil, err
+		}
+		if found && sub.Task != in.Task {
+			return nil, ops.Rule("子运行编号冲突：同一个调用编号对应的不是这个任务，请重新派")
+		}
+		if found && sub.Done {
+			d.used++
+			return json.RawMessage(sub.Conclusion), nil
+		}
+	}
+	// 父运行已经在收尾、或剩下的时间不够派子运行：不再派，也不新开子运行行（不留 running 的孤儿行）。
+	if err := d.admit(ctx); err != nil {
+		if found && d.Store != nil {
+			(&subRun{store: d.Store, id: sub.ID}).save(ctx, sub.Messages, "failed", "")
+		}
+		return nil, err
+	}
 	d.used++
-	sub := SubRun{}
 	if d.Store != nil {
 		var err error
 		if sub, err = d.Store.Open(ctx, call.ID, in.Task); err != nil {
@@ -164,7 +202,31 @@ func (l *Loop) runDelegate(ctx context.Context, call ToolCall) (json.RawMessage,
 	if len(history) == 0 {
 		history = []Message{{Role: RoleUser, Content: in.Task}}
 	}
-	return l.runSubRun(ctx, &subRun{delegate: d, id: sub.ID, store: d.Store}, history)
+	return l.runSubRun(ctx, d.newSubRun(sub.ID), history)
+}
+
+// admit 在派子运行前看父运行：已经在收尾（或这时才发现离期限不到余量、花费到了预算），
+// 或父运行剩余时间减去收尾余量不到 MinSubRunTime，都以「已经在收尾」拒派。
+func (d *Delegate) admit(ctx context.Context) error {
+	if d.Parent.Check(ctx) != "" {
+		return ops.Rule(wrapUpNoDelegate)
+	}
+	if left, ok := d.Parent.Remaining(ctx); ok && d.Parent != nil && left-d.Parent.Margin() < MinSubRunTime {
+		return ops.Rule(wrapUpNoDelegate)
+	}
+	return nil
+}
+
+// newSubRun 建一个子运行的状态和它自己的护栏（预算、只读调用重复、来回打转）：新开的和续跑的子运行共用。
+func (d *Delegate) newSubRun(id uuid.UUID) *subRun {
+	readOnly := map[string]bool{}
+	for _, tool := range d.Tools {
+		readOnly[tool.Name] = tool.Name != CompactToolName
+	}
+	guardConfig := d.Budget
+	guardConfig.Margin, guardConfig.ReadOnly = 0, func(name string) bool { return readOnly[name] }
+	guardConfig.Mutates = func(string) bool { return false }
+	return &subRun{delegate: d, id: id, store: d.Store, guard: NewGuard(guardConfig), readOnly: readOnly}
 }
 
 // runSubRun 跑子运行的循环：撞上限（轮数、重复调用、自己的时限）时让它按已查到的写结论，结论开头标没查完；
@@ -175,6 +237,10 @@ func (l *Loop) runSubRun(ctx context.Context, sr *subRun, history []Message) (js
 	if timeout <= 0 {
 		timeout = SubRunTimeout
 	}
+	// 子运行的时限不超过父运行剩下的时间减去收尾余量：留给父运行写收尾的时间不能被子运行占掉。
+	if left, ok := d.Parent.Remaining(ctx); ok && d.Parent != nil {
+		timeout = min(timeout, max(left-d.Parent.Margin(), 0))
+	}
 	child := l.subLoop(sr)
 	own, cancel := context.WithTimeout(ctx, timeout)
 	history, err := child.Run(own, history)
@@ -183,10 +249,19 @@ func (l *Loop) runSubRun(ctx context.Context, sr *subRun, history []Message) (js
 	if err != nil && ctx.Err() == nil && ownExpired {
 		// 子运行自己的时限到了：给它最后一次机会，按已查到的写结论。
 		sr.limited, sr.noticed = true, true
-		history = append(history, Message{Role: RoleUser, Content: subRunLimitNotice})
-		wrap, cancelWrap := context.WithTimeout(ctx, subRunWrapUp)
-		history, err = child.Run(wrap, history)
-		cancelWrap()
+		// 收尾调用也不能占掉父运行写收尾的时间：不超过父运行剩余减去余量，不够就不调，直接按没查完给结论。
+		wrapTimeout := subRunWrapUp
+		if left, ok := d.Parent.Remaining(ctx); ok && d.Parent != nil {
+			wrapTimeout = min(wrapTimeout, left-d.Parent.Margin())
+		}
+		if wrapTimeout < minSubRunWrapUp {
+			err = nil
+		} else {
+			history = append(history, Message{Role: RoleUser, Content: subRunLimitNotice})
+			wrap, cancelWrap := context.WithTimeout(ctx, wrapTimeout)
+			history, err = child.Run(wrap, history)
+			cancelWrap()
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -217,6 +292,8 @@ func (l *Loop) subLoop(sr *subRun) *Loop {
 			parent(ctx, call)
 		}
 	}
+	// 子运行自己的预算：先累计子运行的花费，再交给父运行的记账函数（它会累计进父运行的预算）。
+	record = sr.guard.Recorder(record)
 	child := &Loop{
 		Model: d.Model, Tools: d.Tools, System: Message{Role: RoleSystem, Content: d.System},
 		// RunKind 沿用父运行的种类：load_skill 按它取本类运行的技能；记账时由 record 改成 delegate。
@@ -229,7 +306,7 @@ func (l *Loop) subLoop(sr *subRun) *Loop {
 			}
 			return nil, ops.ErrUnknownOperation
 		},
-		Checkpoint: sr.checkpoint,
+		Checkpoint: sr.checkpoint, OnCompacted: sr.guard.Reset,
 		Hooks: Hooks{
 			BeforeTool: sr.beforeTool, AfterTool: sr.afterTool, AfterRound: sr.afterRound, BeforeStop: sr.beforeStop,
 		},
@@ -255,13 +332,21 @@ func (sr *subRun) save(ctx context.Context, history []Message, status, conclusio
 	}
 }
 
-// beforeTool 是子运行的 BeforeTool：撞上限之后的调用不执行；同一调用连续重复就停（算没查完）。
+// beforeTool 是子运行的 BeforeTool：撞上限之后的调用不执行；只读调用重复时第 2 次返回上次的结果、不执行，第 3 次和来回打转按没查完收尾（见 Guard）；
+// 其余工具（compact）同一调用连续重复就停（算没查完）。
 func (sr *subRun) beforeTool(_ context.Context, call ToolCall) (string, bool) {
+	if sr.guard.Reason() != "" {
+		// 护栏已经进了收尾（同一批里前面的调用打转或重复到了第 3 次）：和已到查询上限一样，这一批其余调用不再执行。
+		sr.limited = true
+	}
 	if sr.limited {
 		return "已到查询上限，没有执行", true
 	}
+	if text, replay := sr.guard.BeforeCall(call); replay {
+		return text, false
+	}
 	key := CallKey(call)
-	if key == sr.lastCall {
+	if key == sr.lastCall && !sr.readOnly[call.Name] {
 		sr.limited = true
 		return "已停止：重复调用 " + call.Name, true
 	}
@@ -271,6 +356,7 @@ func (sr *subRun) beforeTool(_ context.Context, call ToolCall) (string, bool) {
 
 // afterTool 是子运行的 AfterTool：出错的调用把错误文字（5xx 只给固定文字）写进结果；不认识的工具名换成说明。
 func (sr *subRun) afterTool(_ context.Context, call ToolCall, result *ToolResult) {
+	defer func() { sr.guard.AfterCall(call, result) }()
 	switch {
 	case result.Blocked:
 	case errors.Is(result.Err, ops.ErrUnknownOperation):
@@ -284,10 +370,10 @@ func (sr *subRun) afterTool(_ context.Context, call ToolCall, result *ToolResult
 	}
 }
 
-// afterRound 是子运行的 AfterRound：工具调用满 MaxSubRunRounds 轮就软停止，让它写结论。
-func (sr *subRun) afterRound(context.Context, []ToolCall) *Stop {
+// afterRound 是子运行的 AfterRound：工具调用满 MaxSubRunRounds 轮、只读调用重复到第 3 次、来回打转或花费到了子运行的预算就软停止，让它写结论。
+func (sr *subRun) afterRound(ctx context.Context, _ []ToolCall) *Stop {
 	sr.rounds++
-	if sr.rounds >= MaxSubRunRounds {
+	if sr.rounds >= MaxSubRunRounds || sr.guard.Check(ctx) != "" {
 		sr.limited = true
 	}
 	if sr.limited {

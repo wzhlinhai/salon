@@ -72,11 +72,14 @@ type Hooks struct {
 // 工具结果进 history 前统一限长（超长的存档，见 Archive）。不设轮数和 token 上限，结束靠模型不再调工具、钩子要求结束、ctx 中止。
 // 两边的差异写成下面的配置字段和 Hooks。
 type Loop struct {
-	Model  Model
-	Tools  []ops.Tool
-	System Message
-	Meta   ModelCall
-	Record CallRecorder
+	Model Model
+	Tools []ops.Tool
+	// ModelTools 决定每次调模型时发哪些工具：拿到当前的 Tools，返回要发的那部分；nil 表示全发。
+	// 软收尾（Guard）用它在进收尾后只留结束用的工具；Execute 和压缩估算仍按完整的 Tools。
+	ModelTools func(tools []ops.Tool) []ops.Tool
+	System     Message
+	Meta       ModelCall
+	Record     CallRecorder
 	// Compaction 是压缩的窗口和阈值，全零值按模型名取配置（CompactConfigFor）。
 	Compaction CompactConfig
 	// Archive 存放超长工具结果的完整原文；nil 表示不存档，超长结果退回 TruncateToolResult 截断（评测、测试）。
@@ -87,6 +90,8 @@ type Loop struct {
 	Context func(history []Message) (messages []Message, origin []int)
 	// OnCompact 在压缩发生后把压缩记录并进 history 并返回新的 history；nil 表示压缩只在内存里，history 直接换成压缩后的消息。
 	OnCompact func(history []Message, compaction *Compaction, origin []int) []Message
+	// OnCompacted 在一次压缩成功、history 已更新后调用（运行自己的护栏借它清掉已不在模型眼前的只读结果缓存）；nil 表示不通知。
+	OnCompacted func()
 	// Execute 执行一次工具调用。
 	Execute func(ctx context.Context, call ToolCall) (json.RawMessage, error)
 	// ModelDone 在每次模型调用返回后调用（err 是模型错误，成功时为 nil）：返回非空就按 Stop 结束（Err 为空时正常结束，
@@ -266,6 +271,9 @@ func (l *Loop) compactNow(ctx context.Context, c *Compactor, history []Message, 
 		history = l.OnCompact(history, compaction, origin)
 	} else {
 		history = sent[1:]
+	}
+	if l.OnCompacted != nil {
+		l.OnCompacted()
 	}
 	return sent, history, true, nil
 }

@@ -120,6 +120,22 @@ func (l *Limiter) add(storeID uuid.UUID, model string, usage *ai.Usage) {
 	}
 }
 
+// CostPerCent 是 1 分钱对应的花费整数（Prices.Cost 的单位 1e-10 元）：运行预算按分设置，换成花费整数再比。
+const CostPerCent = costScale / 100
+
+// CallCost 返回一次模型调用的估算花费（1e-10 元），口径同每日上限和用量页；没配单价的模型返回 false。
+func (p Prices) CallCost(model string, usage *ai.Usage) (int64, bool) {
+	return p.Cost(model, callTokens(usage))
+}
+
+// Cost 返回一次模型调用的估算花费（1e-10 元）；没配单价的模型返回 false。单次运行的预算（ai.Guard）用它累计花费。
+func (l *Limiter) Cost(model string, usage *ai.Usage) (int64, bool) {
+	if l == nil {
+		return 0, false
+	}
+	return l.prices.CallCost(model, usage)
+}
+
 // callTokens 把一次调用的用量换成和记账、汇总一致的口径：未知项当 0，缓存命中只在输入已知时算且不超过输入。
 func callTokens(usage *ai.Usage) Tokens {
 	var t Tokens

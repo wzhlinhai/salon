@@ -66,8 +66,12 @@ func (l *Loop) callModel(ctx context.Context, sent []Message) (Message, error) {
 	if sleep == nil {
 		sleep = sleepContext
 	}
+	tools := l.Tools
+	if l.ModelTools != nil {
+		tools = l.ModelTools(tools)
+	}
 	for attempt := 0; ; attempt++ {
-		message, err := ChatRecorded(l.streamContext(ctx), l.Model, sent, l.Tools, l.Meta, l.Record)
+		message, err := ChatRecorded(l.streamContext(ctx), l.Model, sent, tools, l.Meta, l.Record)
 		if err == nil || attempt >= MaxModelRetries || !retryableModelError(ctx, err) {
 			return message, err
 		}

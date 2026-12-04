@@ -342,12 +342,12 @@ func withoutCheckpoint(run storeai.RunFunc) storeai.RunFunc {
 func TestRunWithoutCheckpointLimitStillSavesTheSession(t *testing.T) {
 	f := newLimitFixture(t)
 	model := &scriptedModel{turns: []ai.Message{
-		countTurn(`{"key":"a","note":"x"}`),
-		countTurn(` {"note": "x", "key": "a"} `),
+		multiTurn(f.followUpCall("r1", 30)),
+		multiTurn(ai.ToolCall{ID: "r2", Name: "schedule_follow_up", Arguments: ` {"minutes": 1030, "subject_id": "` + f.id.String() + `", "subject_kind": "` + storeai.SubjectCouponRedemption + `"} `}),
 		finalTurn("不应到这里"),
 	}}
 	runOnce(t, f.shop, f.now, withoutCheckpoint(newRunner(f.shop, model).Run))
-	f.requireRunFailed(t, model, 2, "重复调用 test_counter")
+	f.requireRunFailed(t, model, 2, "重复调用 schedule_follow_up")
 	saved := sessionMessages(t, allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages)
 	if last := saved[len(saved)-1]; last.Role != ai.RoleTool || !strings.Contains(last.Content, "重复调用") {
 		t.Fatalf("saved history ends with %+v, want the stop notice as the last tool result", last)
@@ -356,7 +356,7 @@ func TestRunWithoutCheckpointLimitStillSavesTheSession(t *testing.T) {
 
 func TestRunWithoutCheckpointResumesAfterLimitWithTheStopNotices(t *testing.T) {
 	f := newLimitFixture(t)
-	first := &scriptedModel{turns: []ai.Message{multiTurn(counterCall("c1", "a"), counterCall("c2", "a"), counterCall("c3", "b"))}}
+	first := &scriptedModel{turns: []ai.Message{multiTurn(f.followUpCall("c1", 30), f.followUpCall("c2", 30), f.followUpCall("c3", 31))}}
 	runOnce(t, f.shop, f.now, withoutCheckpoint(newRunner(f.shop, first).Run))
 	later := f.now.Add(time.Hour)
 	emitCouponEventForTest(t, f.shop, later, storeai.EventCouponUnlinked, "coupon_unlinked:"+f.id.String(), f.id, "{}")

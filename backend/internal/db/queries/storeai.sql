@@ -195,6 +195,16 @@ SET status = sqlc.arg(status), waiting_for = sqlc.narg(waiting_for), messages = 
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id)
 RETURNING *;
 
+-- SetSessionEndReason 记下这个会话最近一次运行的结束原因（工单 #495）；每次运行结束覆盖一次。
+-- name: SetSessionEndReason :exec
+UPDATE ai_sessions SET end_reason = sqlc.arg(end_reason)
+WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id);
+
+-- InsertAIRunEnd 记下一次运行是怎么结束的（工单 #495）：每次运行结束一行，后台按它数每天各种结束原因。
+-- name: InsertAIRunEnd :exec
+INSERT INTO ai_run_ends (tenant_id, store_id, inbox_id, session_id, end_reason, ended_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(session_id), sqlc.arg(end_reason), sqlc.arg(ended_at));
+
 -- SaveSessionCheckpoint 在运行中途存检查点：只改消息和已接进消息的事件编号，状态和等待对象不动。
 -- name: SaveSessionCheckpoint :exec
 UPDATE ai_sessions
