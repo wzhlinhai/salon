@@ -69,7 +69,7 @@ func TestCommissionTierReadMonthAndScope(t *testing.T) {
 			t.Logf("whole list_commissions explanation.tier: %s", raw)
 			args["staff_id"] = s.Res.OwnerID
 			empty := ch.Call(t, s.MustCaller(token), "list_commissions", args)
-			if empty.Status != 200 || len(empty.Body["entries"].([]any)) != 0 || empty.Body["total"] != "0.00" || empty.Body["totals"].([]any)[0].(map[string]any)["amount"] != "0.00" {
+			if empty.Status != 409 || empty.Detail() != "只能查看自己的记录" {
 				t.Fatal(empty)
 			}
 		}

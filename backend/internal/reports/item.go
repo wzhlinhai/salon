@@ -25,9 +25,6 @@ func getItemReport(ctx context.Context, env ops.Env, in *ItemReportInput) (*Item
 		return nil, err
 	}
 	out := &ItemReport{Rows: []ItemReportRow{}, Totals: ItemReportRow{ItemName: "合计"}}
-	if q.Empty {
-		return out, nil
-	}
 	rows, err := env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: env.Caller.StoreID, DateFrom: pgDate(q.From), DateTo: pgDate(q.To)})
 	if err != nil {
 		return nil, err

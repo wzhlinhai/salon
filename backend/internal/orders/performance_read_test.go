@@ -43,7 +43,7 @@ func TestPerformanceRead(t *testing.T) {
 			}
 			filtered := map[string]any{"date_from": day, "date_to": day, "staff_id": s.employee}
 			r := ch.Call(t, self, "list_performance", filtered)
-			if r.Status != 200 || len(r.Body["entries"].([]any)) != 0 || r.Body["totals"].([]any)[0].(map[string]any)["paid_amount"] != "0" {
+			if r.Status != 409 || r.Detail() != "只能查看自己的记录" {
 				t.Fatal(r)
 			}
 			r = ch.Call(t, owner, "list_performance", filtered)

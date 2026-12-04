@@ -80,16 +80,14 @@ func listPerformance(ctx context.Context, env ops.Env, in *ListPerformanceInput)
 	}
 	var rows []dbgen.ListPerformanceRow
 	var totals []dbgen.PerformanceTotalsRow
-	if !q.Empty {
-		datesFrom, datesTo := pgtype.Date{Time: q.From, Valid: true}, pgtype.Date{Time: q.To, Valid: true}
-		rows, err = env.Q.ListPerformance(ctx, dbgen.ListPerformanceParams{StoreID: env.Caller.StoreID, DateFrom: datesFrom, DateTo: datesTo, StaffID: q.StaffID, Kind: in.Kind, BeforeID: in.BeforeID, RowLimit: q.Limit})
-		if err != nil {
-			return nil, err
-		}
-		totals, err = env.Q.PerformanceTotals(ctx, dbgen.PerformanceTotalsParams{StoreID: env.Caller.StoreID, DateFrom: datesFrom, DateTo: datesTo, StaffID: q.StaffID, Kind: in.Kind})
-		if err != nil {
-			return nil, err
-		}
+	datesFrom, datesTo := pgtype.Date{Time: q.From, Valid: true}, pgtype.Date{Time: q.To, Valid: true}
+	rows, err = env.Q.ListPerformance(ctx, dbgen.ListPerformanceParams{StoreID: env.Caller.StoreID, DateFrom: datesFrom, DateTo: datesTo, StaffID: q.StaffID, Kind: in.Kind, BeforeID: in.BeforeID, RowLimit: q.Limit})
+	if err != nil {
+		return nil, err
+	}
+	totals, err = env.Q.PerformanceTotals(ctx, dbgen.PerformanceTotalsParams{StoreID: env.Caller.StoreID, DateFrom: datesFrom, DateTo: datesTo, StaffID: q.StaffID, Kind: in.Kind})
+	if err != nil {
+		return nil, err
 	}
 	out := &PerformanceList{Entries: make([]PerformanceEntry, 0, len(rows)), Totals: []PerformanceTotals{{Kind: "item", Amount: "0", PaidAmount: "0"}, {Kind: "consume", Amount: "0", PaidAmount: "0"}, {Kind: "labor", Amount: "0", PaidAmount: "0"}, {Kind: "sale", Amount: "0", PaidAmount: "0"}}}
 	for _, total := range totals {

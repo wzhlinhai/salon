@@ -231,7 +231,7 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 | 操作 | 权限 | AI | 范围与顺序 |
 | --- | --- | --- | --- |
 | get_business_report | report.view | AIDirect | 日报 from..to 最多 92 个营业日，逐日返回（无业务的日子为全零行）；月报 from/to 为 YYYY-MM，最多 12 个月，逐月返回；按期间升序 |
-| get_staff_report | performance.view | AIDirect | 营业日范围最多 92 天；本人范围只返回本人，传入别人的 staff_id 与查不到一样为空；全店范围返回有业绩、客次或项目行的员工，最后是 staff 为空的未分配行；按员工姓名、ID 升序 |
+| get_staff_report | performance.view | AIDirect | 营业日范围最多 92 天；本人范围只返回本人，传入别人的 staff_id 返回规则错误「只能查看自己的记录」；全店范围返回有业绩、客次或项目行的员工，最后是 staff 为空的未分配行；按员工姓名、ID 升序 |
 | get_item_report | report.view | AIDirect | 营业日范围最多 92 天；按项目/商品返回；实收降序，再按名称、ID 升序 |
 | get_card_report | report.view | AIDirect | 营业日范围最多 92 天；返回范围内有活动或期末余额/剩余次数不为零的卡类型，按名称、ID 升序 |
 | get_customer_source_report | report.view | AIDirect | 营业日范围最多 92 天；每个本店来源一行（启用的来源始终返回，停用的只在有数据时返回），未填来源始终最后；来源按名称、ID 升序；另返回无法归属到顾客的单数 |
@@ -328,7 +328,7 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 ## 业绩
 
-营业日范围、92 天上限、本人范围求交和 limit 默认值统一在 `internal/daterange`，由 list_performance、list_guest_visits 和 list_commissions 共用。
+营业日范围、92 天上限、本人范围收窄（本人范围指名别人时返回规则错误「只能查看自己的记录」，不再静默返回空）和 limit 默认值统一在 `internal/daterange`，由 list_performance、list_guest_visits、list_commissions、list_appointments 和报表共用。
 
 performance_entries.member 在非 sale 时必填，既有非销售行迁移为 false；sale 必须 NULL，由 CHECK 保护。RecordCheckout 把同一张单的判断写入 item、consume、labor 的所有记录；ReversePerformanceOrder 原样复制。list_performance 暴露这个可空布尔值，与提成解释一致。
 
@@ -374,7 +374,7 @@ item 基数按单位汇总：paid 为 paid_amount 之和；performance 为 amoun
 
 结账在支付写入后、业绩写入前，以 cards.HasValidCard 为每张单读取一次会员判断：本店、该单顾客、active，复用卡支付 checkExpiry 的到期日规则，到期当天有效；不限卡种和余额。这是一个当时已提交状态的快照，不依赖该结果扣余额、次数或改变卡，卡随后开通、调整或退卡不应重算历史会员事实，所以无需新增行锁。该读取位于已有的单 → 卡 → 红包 → 团购券 → 卡类型 → 项目锁之后，不回锁顾客或其他卡，不逆转结账锁顺序。
 
-list_commissions 是 Read / AIDirect，要求 performance.view。本人与全店范围沿用 list_performance；本人范围叠加他人的 staff_id 时为空，不能扩大范围。按营业日范围（相隔最多 92 天）、staff_id、source 筛选。以营业日降序、单位最早 created_at 降序、稳定单位 ID 降序排列；单位 ID 为该笔最小业绩记录 ID，limit / before_id 翻页。total 与按 item、consume、labor、sale 的 totals 使用完整筛选范围，原笔减冲回，不受分页影响。entries、explanation、totals 都在同一权限范围内，不含任何顾客字段。
+list_commissions 是 Read / AIDirect，要求 performance.view。本人与全店范围沿用 list_performance；本人范围指名他人的 staff_id 时返回规则错误「只能查看自己的记录」，不能扩大范围。按营业日范围（相隔最多 92 天）、staff_id、source 筛选。以营业日降序、单位最早 created_at 降序、稳定单位 ID 降序排列；单位 ID 为该笔最小业绩记录 ID，limit / before_id 翻页。total 与按 item、consume、labor、sale 的 totals 使用完整筛选范围，原笔减冲回，不受分页影响。entries、explanation、totals 都在同一权限范围内，不含任何顾客字段。
 
 explain_commission 是 Read / AIDirect，要求 performance.view，按提成 ID 复用 list_commissions 的同一份计算结果，返回该笔提成的来源（单、项目行、项目类别、岗位、卡流水或红包）、计提基数、命中规则/覆盖、方案版本、阶梯解释和业绩记录；项目类别取自项目行加单时的快照，未归类时为空。本人范围只能查自己的提成，查他人的提成与他人不存在的 ID 一样返回 404，不泄露是否存在。
 
@@ -518,7 +518,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | list_appointments | booking.manage | AIDirect |
 | get_appointment | booking.manage | AIDirect |
 
-发型师的 booking.manage 只有本人范围：只能查看、创建、改约、取消和登记自己的预约或占位，其他员工的记录按不存在处理；店长和前台为全店范围。完成预约可关联同一顾客的一张单；轮牌“按预约”用这条关联把已完成的预约记半轮，因此前台必须在结账前完成预约并关联这张单，否则这张单按整轮推进。`list_appointments` 按营业日范围（最多 92 天）和可选员工筛选，项目、顾客、员工名称都按批读取；`get_appointment` 同时返回项目和全部事件。预约与占位写入 `audit_log`，目标分别为 `appointment` 和 `appointment_block`。
+发型师的 booking.manage 只有本人范围：只能查看、创建、改约、取消和登记自己的预约或占位，按 ID 访问其他员工的记录按不存在处理，`list_appointments` 指名其他员工返回规则错误「只能查看自己的记录」；店长和前台为全店范围。完成预约可关联同一顾客的一张单；轮牌“按预约”用这条关联把已完成的预约记半轮，因此前台必须在结账前完成预约并关联这张单，否则这张单按整轮推进。`list_appointments` 按营业日范围（最多 92 天）和可选员工筛选，项目、顾客、员工名称都按批读取；`get_appointment` 同时返回项目和全部事件。预约与占位写入 `audit_log`，目标分别为 `appointment` 和 `appointment_block`。
 
 轮牌自动分配（不指定员工）时，`rotation.assign_turn` 一次询问 `booking.OccupiedStaff`：等待中的员工若在当前时刻被预约或私约占位覆盖，就跳过并记录一条原因为“预约/私约占位中”的 auto_skip，不改变其位置；点客不受影响。`rotation_half_rule=by_appointment` 时，结账的单关联了已完成的预约记半轮，否则记整轮。
 

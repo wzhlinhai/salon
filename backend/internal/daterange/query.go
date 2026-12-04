@@ -8,15 +8,16 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
+const ruleOthersRecords = "只能查看自己的记录"
+
 // Query 是一次按营业日范围查询的条件。
 type Query struct {
 	From, To time.Time  // 已校验：From ≤ To，跨度 ≤ 92 天
 	StaffID  *uuid.UUID // 本人范围与请求求交后的员工条件
-	Empty    bool       // 本人范围与请求的员工不同，结果必为空
 	Limit    int32      // 0 → 50
 }
 
-// Parse 校验营业日范围和上限，并按权限范围求交员工条件。
+// Parse 校验营业日范围和上限，并按权限范围收窄员工条件；只有本人范围的调用人指名别人时返回规则错误。
 func Parse(caller ops.Caller, p ops.Permission, dateFrom, dateTo string, staffID *uuid.UUID, limit int32) (Query, error) {
 	from, fromErr := time.Parse(settings.DateLayout, dateFrom)
 	to, toErr := time.Parse(settings.DateLayout, dateTo)
@@ -33,8 +34,10 @@ func Parse(caller ops.Caller, p ops.Permission, dateFrom, dateTo string, staffID
 	q := Query{From: from, To: to, StaffID: staffID, Limit: limit}
 	_, self := caller.ScopeFilter(p)
 	if self != nil {
+		if staffID != nil && *staffID != *self {
+			return Query{}, ops.Rule(ruleOthersRecords)
+		}
 		q.StaffID = self
-		q.Empty = staffID != nil && *staffID != *self
 	}
 	if q.Limit == 0 {
 		q.Limit = 50

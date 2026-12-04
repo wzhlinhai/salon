@@ -64,18 +64,14 @@ func listGuestVisits(ctx context.Context, env ops.Env, in *ListGuestVisitsInput)
 	}
 	var rows []dbgen.ListGuestVisitsRow
 	var totals dbgen.GuestVisitTotalsRow
-	if !q.Empty {
-		dateFrom, dateTo := pgtype.Date{Time: q.From, Valid: true}, pgtype.Date{Time: q.To, Valid: true}
-		rows, err = env.Q.ListGuestVisits(ctx, dbgen.ListGuestVisitsParams{StoreID: env.Caller.StoreID, DateFrom: dateFrom, DateTo: dateTo, StaffID: q.StaffID, BeforeID: in.BeforeID, RowLimit: q.Limit})
-		if err != nil {
-			return nil, err
-		}
-		totals, err = env.Q.GuestVisitTotals(ctx, dbgen.GuestVisitTotalsParams{StoreID: env.Caller.StoreID, DateFrom: dateFrom, DateTo: dateTo, StaffID: q.StaffID})
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		totals = dbgen.GuestVisitTotalsRow{Total: "0.0000", Designated: "0.0000", NotDesignated: "0.0000", Male: "0.0000", Female: "0.0000"}
+	dateFrom, dateTo := pgtype.Date{Time: q.From, Valid: true}, pgtype.Date{Time: q.To, Valid: true}
+	rows, err = env.Q.ListGuestVisits(ctx, dbgen.ListGuestVisitsParams{StoreID: env.Caller.StoreID, DateFrom: dateFrom, DateTo: dateTo, StaffID: q.StaffID, BeforeID: in.BeforeID, RowLimit: q.Limit})
+	if err != nil {
+		return nil, err
+	}
+	totals, err = env.Q.GuestVisitTotals(ctx, dbgen.GuestVisitTotalsParams{StoreID: env.Caller.StoreID, DateFrom: dateFrom, DateTo: dateTo, StaffID: q.StaffID})
+	if err != nil {
+		return nil, err
 	}
 	out := &GuestVisitList{Entries: make([]GuestVisit, 0, len(rows)), Totals: GuestVisitTotals{Total: totals.Total, Designated: totals.Designated, NotDesignated: totals.NotDesignated, Male: totals.Male, Female: totals.Female}}
 	for _, e := range rows {

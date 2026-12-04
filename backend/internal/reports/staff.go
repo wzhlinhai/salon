@@ -37,9 +37,6 @@ func getStaffReport(ctx context.Context, env ops.Env, in *StaffReportInput) (*St
 		return nil, err
 	}
 	out := &StaffReport{Rows: []StaffReportRow{}, Totals: StaffReportRow{}}
-	if q.Empty {
-		return out, nil
-	}
 	from, to := pgDate(q.From), pgDate(q.To)
 	rows := map[string]*staffAccum{}
 	get := func(id *uuid.UUID) *staffAccum {

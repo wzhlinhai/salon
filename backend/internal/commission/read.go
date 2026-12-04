@@ -50,9 +50,6 @@ func listCommissions(ctx context.Context, env ops.Env, in *ListCommissionsInput)
 	if err != nil {
 		return nil, err
 	}
-	if q.Empty {
-		return Page(nil, in.Source, q.Limit, in.BeforeID), nil
-	}
 	rows, err := Commissions(ctx, env.Q, env.Caller.StoreID, q.From, q.To, q.StaffID)
 	if err != nil {
 		return nil, err

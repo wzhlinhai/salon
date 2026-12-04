@@ -32,9 +32,6 @@ func getCardReport(ctx context.Context, env ops.Env, in *CardReportInput) (*Card
 		return nil, err
 	}
 	out := &CardReport{Rows: []CardReportRow{}, Totals: CardReportRow{CardType: CardTypeRef{Name: "合计"}}}
-	if q.Empty {
-		return out, nil
-	}
 	types, err := env.Q.ReportCardTypes(ctx, env.Caller.StoreID)
 	if err != nil {
 		return nil, err

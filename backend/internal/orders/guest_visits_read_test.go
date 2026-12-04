@@ -57,7 +57,7 @@ func TestGuestVisitRead(t *testing.T) {
 			}
 			filter := map[string]any{"date_from": day, "date_to": day, "staff_id": s.employee}
 			r := ch.Call(t, self, "list_guest_visits", filter)
-			if r.Status != 200 || len(r.Body["entries"].([]any)) != 0 || r.Body["totals"].(map[string]any)["total"] != "0.0000" {
+			if r.Status != 409 || r.Detail() != "只能查看自己的记录" {
 				t.Fatal(r)
 			}
 			r = ch.Call(t, owner, "list_guest_visits", filter)
