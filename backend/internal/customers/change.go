@@ -39,6 +39,30 @@ func byIDs(ids ...uuid.UUID) selection {
 	}
 }
 
+// peekByIDs 是 byIDs 的只读版：不加锁，同样检查查看范围和未合并，返回顺序与传入顺序相同。
+func peekByIDs(ctx context.Context, env ops.Env, ids ...uuid.UUID) ([]dbgen.Customer, error) {
+	found, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: env.Caller.StoreID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]dbgen.Customer, len(found))
+	for _, row := range found {
+		byID[row.ID] = row
+	}
+	rows := make([]dbgen.Customer, 0, len(ids))
+	for _, id := range ids {
+		row, ok := byID[id]
+		if !ok {
+			return nil, ops.ErrNotFound
+		}
+		if err := checkReference(env, row); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
 // responsibleOf 锁住员工负责的全部未合并顾客，任一顾客不可查看时拒绝交接。
 func responsibleOf(staffID uuid.UUID) selection {
 	return func(ctx context.Context, env ops.Env) ([]dbgen.Customer, error) {

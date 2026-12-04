@@ -5688,6 +5688,8 @@ export interface components {
             events: components["schemas"]["Event"][];
             /** Format: date-time */
             expires_at: string;
+            /** @description 高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认 */
+            high_risk: boolean;
             id: string;
             initiator: string;
             operation: string;
@@ -5717,6 +5719,8 @@ export interface components {
             decided_by: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description 高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认 */
+            high_risk: boolean;
             id: string;
             initiator: string;
             operation: string;
@@ -5734,6 +5738,8 @@ export interface components {
             version: number;
         };
         DraftStep: {
+            /** @description 这一步是高风险操作；确认时先按当时的数据算代码预览，预览出错整组不执行 */
+            high_risk: boolean;
             operation: string;
             /** @description 这一步的参数；值为 "$N.字段" 的是对第 N 步执行结果的引用，执行时才换成真实的值 */
             params: unknown;
@@ -5760,6 +5766,8 @@ export interface components {
             decided_by: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description 高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认 */
+            high_risk: boolean;
             id: string;
             initiator: string;
             operation: string;
@@ -6749,6 +6757,7 @@ export interface components {
         };
         MyReminderDraft: {
             can_confirm: boolean;
+            high_risk: boolean;
             id: string;
             /** @enum {string} */
             status: "pending";

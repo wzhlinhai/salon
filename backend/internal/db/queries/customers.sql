@@ -136,3 +136,13 @@ WHERE store_id=$1 AND id=$2;
 
 -- name: MoveCustomerLoginCustomer :exec
 UPDATE customer_logins SET customer_id=$3 WHERE store_id=$1 AND id=$2;
+
+-- name: CustomerMergeFootprint :one
+-- 合并预览用：这位顾客名下会被改挂的各类记录条数，与 customerReferences 一一对应。
+SELECT (SELECT count(*) FROM orders x WHERE x.customer_id=sqlc.arg(id))::int AS orders,
+ (SELECT count(*) FROM debts x WHERE x.customer_id=sqlc.arg(id))::int AS debts,
+ (SELECT count(*) FROM cards x WHERE x.customer_id=sqlc.arg(id))::int AS cards,
+ (SELECT count(*) FROM red_packets x WHERE x.customer_id=sqlc.arg(id))::int AS red_packets,
+ (SELECT count(*) FROM customer_safety_labels x WHERE x.customer_id=sqlc.arg(id))::int AS safety_labels,
+ (SELECT count(*) FROM appointments x WHERE x.customer_id=sqlc.arg(id))::int AS appointments,
+ (SELECT count(*) FROM customer_logins x WHERE x.customer_id=sqlc.arg(id))::int AS logins;

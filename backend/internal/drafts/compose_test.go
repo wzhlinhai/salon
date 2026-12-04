@@ -431,14 +431,14 @@ func TestComposeMonetaryStepNeedsAnotherConfirmer(t *testing.T) {
 	adjust := map[string]any{"operation": "adjust_card", "params": map[string]any{"card_id": s.card, "principal": "300.00", "reason": "核对"}}
 	// 金额步不在最后一步也算：整组按金额草稿处理。
 	d := s.draft(t, s.Owner, adjust, customerStep("乙"))
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "金额草稿必须由另一人确认")
+	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "高风险草稿必须由另一人确认")
 	_, second := s.Hire("确认人", "004", "compose-second", s.Role("老板"))
 	if call(t, s.Shop, second, "confirm_draft", confirmArgs(d)).Body["status"] != "confirmed" {
 		t.Fatal(d)
 	}
 	// 金额步在后面也一样。
 	later := s.draft(t, s.Owner, customerStep("戊"), map[string]any{"operation": "adjust_card", "params": map[string]any{"card_id": s.card, "principal": "250.00", "reason": "核对"}})
-	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(later)), 409, "金额草稿必须由另一人确认")
+	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(later)), 409, "高风险草稿必须由另一人确认")
 	// 没有金额步的组，发起人自己能确认。
 	plain := s.draft(t, s.Owner, customerStep("丙"), customerStep("丁"))
 	if call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(plain)).Body["status"] != "confirmed" {

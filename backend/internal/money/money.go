@@ -58,6 +58,9 @@ type Percent struct{ value decimal.Decimal }
 // String 返回固定两位小数。
 func (a Percent) String() string { return a.value.StringFixed(2) }
 
+// Format 是展示用的文本；比较和运算用 money 方法。
+func (a Percent) Format() string { return a.value.StringFixed(2) }
+
 // MarshalJSON 将数值编码为两位小数的字符串。
 func (a Percent) MarshalJSON() ([]byte, error) { return json.Marshal(a.String()) }
 

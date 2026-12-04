@@ -131,6 +131,34 @@ func (q *Queries) DebtSummary(ctx context.Context, storeID uuid.UUID) ([]DebtSum
 	return items, nil
 }
 
+const getDebt = `-- name: GetDebt :one
+SELECT tenant_id, store_id, id, customer_id, amount, business_date, order_id, order_payment_id, note, recorded_by, at FROM debts WHERE store_id=$1 AND id=$2
+`
+
+type GetDebtParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) GetDebt(ctx context.Context, arg GetDebtParams) (Debt, error) {
+	row := q.db.QueryRow(ctx, getDebt, arg.StoreID, arg.ID)
+	var i Debt
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.CustomerID,
+		&i.Amount,
+		&i.BusinessDate,
+		&i.OrderID,
+		&i.OrderPaymentID,
+		&i.Note,
+		&i.RecordedBy,
+		&i.At,
+	)
+	return i, err
+}
+
 const listCustomerDebts = `-- name: ListCustomerDebts :many
 SELECT tenant_id, store_id, id, customer_id, amount, business_date, order_id, order_payment_id, note, recorded_by, at FROM debts WHERE store_id=$1 AND customer_id=$2 ORDER BY id DESC
 `

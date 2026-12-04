@@ -34,11 +34,14 @@ type entry struct {
 	alsoRequires      []Permission
 	draftViewRequires []Permission
 	ai                AIMode
+	highRisk          bool
 	phased            bool
 	locking           bool
 	self              bool
 	// call 把 JSON 参数解码为 I 并执行操作，返回 *O。
 	call func(ctx context.Context, env Env, args []byte) (any, error)
+	// preview 把 JSON 参数解码为 I 并算只读预览；没有声明预览时为空。
+	preview func(ctx context.Context, env Env, args []byte) (any, error)
 }
 
 // Registry 保存所有已声明的操作。
@@ -50,7 +53,6 @@ type Registry struct {
 	draftCreator  func(context.Context, Env, string, json.RawMessage, string, string) (any, error)
 	draftEditor   func(context.Context, Env, uuid.UUID) error
 	draftResolved func(context.Context, Env, uuid.UUID, string, string) error
-	draftPreviews map[string]func(context.Context, Env, json.RawMessage) (any, error)
 }
 
 // NewRegistry 返回一个空的 Registry。注册的操作会挂到 api 上。
@@ -61,6 +63,9 @@ func NewRegistry(pool *pgxpool.Pool, api huma.API, now func() time.Time) *Regist
 // Register 声明一个操作，并生成它的 HTTP 接口。声明不合规时 panic，在启动时暴露错误。
 func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if err := validate(op.Name, op.Kind, op.Permission, op.AI, op.DraftViewRequires, op.Handle != nil); err != nil {
+		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
+	if err := validateRisk(op.AI, op.HighRisk, op.Preview != nil); err != nil {
 		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 	}
 	if op.Self && op.Kind != Read {
@@ -85,24 +90,26 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		alsoRequires:      append([]Permission{}, op.AlsoRequires...),
 		draftViewRequires: append([]Permission{}, op.DraftViewRequires...),
 		ai:                op.AI,
+		highRisk:          op.HighRisk,
 		phased:            op.Phased,
 		locking:           op.Locking,
 		self:              op.Self,
 		call: func(ctx context.Context, env Env, args []byte) (any, error) {
-			in := new(I)
-			if err := json.Unmarshal(args, in); err != nil {
-				// 参数的类型对不上（例如草稿组里引用换进来的值不是 uuid）：是调用方的错，不是服务器的。
-				// 原文是 Go 内部字样，只进日志，不给模型和用户看。
-				slog.Warn("operation arguments do not fit", "operation", op.Name, "err", err)
-				msg := "参数格式不对"
-				var typeErr *json.UnmarshalTypeError
-				if errors.As(err, &typeErr) && typeErr.Field != "" {
-					msg += "：字段 " + typeErr.Field + " 的类型不对"
-				}
-				return nil, &ToolError{Messages: []string{msg}}
+			in, err := decodeArgs[I](op.Name, args)
+			if err != nil {
+				return nil, err
 			}
 			return op.Handle(ctx, env, in)
 		},
+	}
+	if op.Preview != nil {
+		e.preview = func(ctx context.Context, env Env, args []byte) (any, error) {
+			in, err := decodeArgs[I](op.Name, args)
+			if err != nil {
+				return nil, err
+			}
+			return op.Preview(ctx, env, in)
+		}
 	}
 	r.ops[op.Name] = e
 
@@ -129,6 +136,35 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		}
 		return &struct{ Body *O }{Body: out.(*O)}, nil
 	})
+}
+
+// decodeArgs 把 JSON 参数解码为 I；类型对不上是调用方的错，不是服务器的。
+func decodeArgs[I any](name string, args []byte) (*I, error) {
+	in := new(I)
+	if err := json.Unmarshal(args, in); err != nil {
+		// 参数的类型对不上（例如草稿组里引用换进来的值不是 uuid）：原文是 Go 内部字样，只进日志，不给模型和用户看。
+		slog.Warn("operation arguments do not fit", "operation", name, "err", err)
+		msg := "参数格式不对"
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) && typeErr.Field != "" {
+			msg += "：字段 " + typeErr.Field + " 的类型不对"
+		}
+		return nil, &ToolError{Messages: []string{msg}}
+	}
+	return in, nil
+}
+
+// validateRisk 检查高风险标记和预览的搭配：高风险只能在 AIDraft 操作上，且必须有预览（ADR-0013 第三层）；预览也只给 AIDraft 操作。
+func validateRisk(ai AIMode, highRisk, hasPreview bool) error {
+	switch {
+	case highRisk && ai != AIDraft:
+		return errors.New("high risk is only allowed on AIDraft operations")
+	case highRisk && !hasPreview:
+		return errors.New("high-risk operations must declare a Preview (ADR-0013)")
+	case hasPreview && ai != AIDraft:
+		return errors.New("preview is only allowed on AIDraft operations")
+	}
+	return nil
 }
 
 func validate(name string, kind Kind, perm Permission, ai AIMode, draftView []Permission, hasHandler bool) error {
@@ -297,13 +333,15 @@ type OperationInfo struct {
 	Kind       Kind
 	Permission Permission
 	AI         AIMode
+	HighRisk   bool
+	HasPreview bool
 }
 
 // Operations 返回全部已注册操作，按名称排序。
 func (r *Registry) Operations() []OperationInfo {
 	out := make([]OperationInfo, 0, len(r.ops))
 	for _, e := range r.ops {
-		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AI: e.ai})
+		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

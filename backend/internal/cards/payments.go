@@ -172,28 +172,55 @@ func Audit(ctx context.Context, env ops.Env, action string, used map[uuid.UUID]*
 
 // ConsumeCount 在已持卡锁下读取当前次数并按快照顺序扣一次，接续同卡同项目的前笔流水。
 func (c *PaymentCard) ConsumeCount(ctx context.Context, env ops.Env, itemID uuid.UUID, order string, day time.Time) (uuid.UUID, error) {
-	rows, err := env.Q.RemainingCounts(ctx, []uuid.UUID{c.row.ID})
+	paid, gift, err := c.countLeft(ctx, env, itemID)
 	if err != nil {
 		return uuid.Nil, err
+	}
+	var pd, gd int32
+	if order == "paid_first" && paid > 0 || order == "gift_first" && gift == 0 {
+		pd = -1
+	} else {
+		gd = -1
+	}
+	c.charged = true
+	return writeCount(ctx, env, c.row.ID, itemID, "consume", paid, gift, pd, gd, day, nil, nil, nil, nil)
+}
+
+// countLeft 读卡上某个项目剩余的付费和赠送次数；没有这个项目或次数用完都是规则错误。
+func (c *PaymentCard) countLeft(ctx context.Context, env ops.Env, itemID uuid.UUID) (paid, gift int32, err error) {
+	rows, err := env.Q.RemainingCounts(ctx, []uuid.UUID{c.row.ID})
+	if err != nil {
+		return 0, 0, err
 	}
 	for _, row := range rows {
 		if row.CardItem.ItemID != itemID {
 			continue
 		}
-		paid, gift := row.PaidAfter, row.GiftAfter
-		if paid == 0 && gift == 0 {
-			return uuid.Nil, ops.Rule("次数不足")
+		if row.PaidAfter == 0 && row.GiftAfter == 0 {
+			return 0, 0, ops.Rule("次数不足")
 		}
-		var pd, gd int32
-		if order == "paid_first" && paid > 0 || order == "gift_first" && gift == 0 {
-			pd = -1
-		} else {
-			gd = -1
-		}
-		c.charged = true
-		return writeCount(ctx, env, c.row.ID, itemID, "consume", paid, gift, pd, gd, day, nil, nil, nil, nil)
+		return row.PaidAfter, row.GiftAfter, nil
 	}
-	return uuid.Nil, ops.Rule("卡上没有这个项目")
+	return 0, 0, ops.Rule("卡上没有这个项目")
+}
+
+// CheckCount 是扣次的只读版：用和 ConsumeCount 相同的规则检查卡上还有次数。
+// spent 是本次结账前面已扣的 {付费, 赠送} 次数，返回加上这一次后的累计。
+func (c *PaymentCard) CheckCount(ctx context.Context, env ops.Env, itemID uuid.UUID, order string, spent [2]int32) ([2]int32, error) {
+	paid, gift, err := c.countLeft(ctx, env, itemID)
+	if err != nil {
+		return spent, err
+	}
+	paid, gift = paid-spent[0], gift-spent[1]
+	if paid <= 0 && gift <= 0 {
+		return spent, ops.Rule("次数不足")
+	}
+	if order == "paid_first" && paid > 0 || order == "gift_first" && gift == 0 {
+		spent[0]++
+	} else {
+		spent[1]++
+	}
+	return spent, nil
 }
 
 func checkExpiry(row dbgen.Card, day time.Time) error {

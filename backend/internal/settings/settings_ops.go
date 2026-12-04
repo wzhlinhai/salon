@@ -122,14 +122,14 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[ChangeSettingInput, SettingChange]{
 		Name: "change_setting", Summary: "修改一项门店设置，从指定的营业日开始执行；之前的业务和已下的单不受影响", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, HighRisk: true, Preview: previewChangeSetting,
 		Handle: func(ctx context.Context, env ops.Env, in *ChangeSettingInput) (*SettingChange, error) {
 			return changeSetting(ctx, env, in)
 		},
 	})
 	ops.Register(r, ops.Operation[ChangeSettingsInput, SettingChangeList]{
 		Name: "change_settings", Summary: "一次修改多项门店设置，从同一个营业日开始执行；任何一项不合规就整批不改", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, HighRisk: true, Preview: previewChangeSettings,
 		Handle: func(ctx context.Context, env ops.Env, in *ChangeSettingsInput) (*SettingChangeList, error) {
 			return changeSettings(ctx, env, in)
 		},
@@ -205,13 +205,11 @@ func changeSetting(ctx context.Context, env ops.Env, in *ChangeSettingInput) (*S
 
 // changeSettings 在同一个事务里按同一个生效日期改多项设置：任何一项出错，事务整体回滚，一项都不改。
 func changeSettings(ctx context.Context, env ops.Env, in *ChangeSettingsInput) (*SettingChangeList, error) {
+	if err := checkDistinct(in.Changes); err != nil {
+		return nil, err
+	}
 	order := make([]int, len(in.Changes))
-	seen := make(map[string]bool, len(in.Changes))
-	for i, c := range in.Changes {
-		if seen[c.Key] {
-			return nil, ops.Rule("同一项设置只能改一次：" + c.Key)
-		}
-		seen[c.Key] = true
+	for i := range in.Changes {
 		order[i] = i
 	}
 	today, err := BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
@@ -231,8 +229,29 @@ func changeSettings(ctx context.Context, env ops.Env, in *ChangeSettingsInput) (
 	return out, nil
 }
 
-// recordChange 校验一项设置的新值和生效日期，锁住这项设置，读改前值，追加一条修改记录。today 是调用时的营业日。
-func recordChange(ctx context.Context, env ops.Env, today time.Time, effectiveFrom string, c SettingValue) (*SettingChange, error) {
+// checkDistinct 拒绝同一项设置在一批里出现两次。
+func checkDistinct(changes []SettingValue) error {
+	seen := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		if seen[c.Key] {
+			return ops.Rule("同一项设置只能改一次：" + c.Key)
+		}
+		seen[c.Key] = true
+	}
+	return nil
+}
+
+// changePlan 是一项设置修改校验后的结果：设置项、生效日、新值和生效日那天原本执行的值。
+type changePlan struct {
+	def       Def
+	from      time.Time
+	value     json.RawMessage
+	isDefault bool
+	old       inForce
+}
+
+// planChange 校验一项设置的新值和生效日期并读出改前值；lock 为真时先锁住这项设置，预览不锁。today 是调用时的营业日。
+func planChange(ctx context.Context, env ops.Env, today time.Time, effectiveFrom string, c SettingValue, lock bool) (*changePlan, error) {
 	d, ok := Lookup(c.Key)
 	if !ok {
 		return nil, ops.Rule("没有这项设置：" + c.Key)
@@ -259,17 +278,28 @@ func recordChange(ctx context.Context, env ops.Env, today time.Time, effectiveFr
 		}
 	}
 	// 改前的值：生效日期那天原本执行的值。同一项设置的修改排队进行，改前值才接得上前一次的改后值。
-	if err := env.Q.LockSettingKey(ctx, dbgen.LockSettingKeyParams{StoreID: env.Caller.StoreID, Key: d.Key}); err != nil {
-		return nil, err
+	if lock {
+		if err := env.Q.LockSettingKey(ctx, dbgen.LockSettingKeyParams{StoreID: env.Caller.StoreID, Key: d.Key}); err != nil {
+			return nil, err
+		}
 	}
 	h, err := loadHistory(ctx, env.Q, env.Caller.StoreID, &d.Key)
 	if err != nil {
 		return nil, err
 	}
-	old := h.at(d, from)
+	return &changePlan{def: d, from: from, value: value, isDefault: isDefault, old: h.at(d, from)}, nil
+}
+
+// recordChange 按 planChange 的结果追加一条修改记录。
+func recordChange(ctx context.Context, env ops.Env, today time.Time, effectiveFrom string, c SettingValue) (*SettingChange, error) {
+	plan, err := planChange(ctx, env, today, effectiveFrom, c, true)
+	if err != nil {
+		return nil, err
+	}
+	d, from, old := plan.def, plan.from, plan.old
 	row, err := env.Q.AddSettingChange(ctx, dbgen.AddSettingChangeParams{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Key: d.Key,
-		Value: value, IsDefault: isDefault, OldValue: old.value, OldIsDefault: old.isDefault,
+		Value: plan.value, IsDefault: plan.isDefault, OldValue: old.value, OldIsDefault: old.isDefault,
 		EffectiveFrom: pgDate(from), ChangedBy: env.Caller.StaffID,
 	})
 	if err != nil {

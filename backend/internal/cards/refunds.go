@@ -61,7 +61,7 @@ type CardRefund struct {
 
 func registerRefunds(r *ops.Registry) {
 	ops.Register(r, ops.Operation[PreviewCardRefundInput, CardRefundQuote]{Name: "preview_card_refund", Summary: "试算整卡退款", Kind: ops.Read, Permission: perm.CardAdjust, AI: ops.AIDirect, Handle: previewCardRefund})
-	ops.Register(r, ops.Operation[RefundCardInput, CardRefund]{Name: "refund_card", Summary: "登记整卡退款", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, Handle: refundCard})
+	ops.Register(r, ops.Operation[RefundCardInput, CardRefund]{Name: "refund_card", Summary: "登记整卡退款", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRefundCard, Handle: refundCard})
 }
 
 func previewCardRefund(ctx context.Context, env ops.Env, in *PreviewCardRefundInput) (*CardRefundQuote, error) {
@@ -133,6 +133,14 @@ func refundQuote(ctx context.Context, env ops.Env, card *Card, day time.Time) (*
 	return out, nil
 }
 
+// checkRefundAmount 检查确认的退款金额还等于现在算出的报价，执行和草稿预览共用。
+func checkRefundAmount(quote *CardRefundQuote, in *RefundCardInput) error {
+	if quote.Amount.Cmp(in.Amount) != 0 {
+		return ops.Rule("退款金额已变化，请重新确认")
+	}
+	return nil
+}
+
 func refundCard(ctx context.Context, env ops.Env, in *RefundCardInput) (*CardRefund, error) {
 	now := env.Now
 	var out CardRefund
@@ -141,8 +149,8 @@ func refundCard(ctx context.Context, env ops.Env, in *RefundCardInput) (*CardRef
 		if err != nil {
 			return err
 		}
-		if quote.Amount.Cmp(in.Amount) != 0 {
-			return ops.Rule("退款金额已变化，请重新确认")
+		if err := checkRefundAmount(quote, in); err != nil {
+			return err
 		}
 		row, err := env.Q.AddCardRefund(ctx, dbgen.AddCardRefundParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: in.CardID, Method: in.Method, Principal: quote.Principal, Bonus: quote.Bonus, CountsAmount: quote.CountsAmount, BonusPolicy: quote.BonusPolicy, BonusDeducted: quote.BonusDeducted, FeePercent: int32(quote.FeePercent), Fee: quote.Fee, Amount: quote.Amount, BusinessDate: pgtype.Date{Time: day, Valid: true}, RefundedBy: env.Caller.StaffID})
 		if err != nil {

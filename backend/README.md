@@ -570,9 +570,11 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 门店 AI 没有起草工具，结果送回只涉及员工对话和员工收件箱运行。
 
-`draft_dual_confirm` 为 off/on，默认 off，可当天生效；on 时 adjust_card、void_order、refund_card、reprice_order_item 须另一人确认。`audit.Record` 自动把 `Env.DraftID` 写入 audit_log，日志输出 draft_id，get_draft 返回 audit_log_ids。
+`draft_dual_confirm` 为 off/on，默认 off，可当天生效；on 时所有声明了 `HighRisk: true` 的可起草操作（改应收或实收、卡余额或次数、欠款、员工业绩或提成，加上 ADR-0013 第三档的合并顾客、封账与撤封、工资与提成方案、门店设置、员工角色，共 32 个，清单见 `internal/drafts` 的注册表测试）须另一人确认。`audit.Record` 自动把 `Env.DraftID` 写入 audit_log，日志输出 draft_id，get_draft 返回 audit_log_ids。
 
-`Registry.SetDraftPreview(operation, fn)` 为可起草操作接入只读预览；预览不写表，`get_draft` 在原有的可重复读只读事务里执行它。`open_order`、`add_order_item`、`open_groupbuy_order` 有预览：逐行返回项目名、岗位上员工名，以及按第一个岗位员工计算的一个适用价格（标准价或级别价及来源，第一个岗位为空时取标准价），与 `open_order`/`add_order_item` 的计价一致；顾客的可用卡按类型返回余额和本项目剩余次数，储值类卡的会员价按行（含行号和项目）返回，并按该行第一个岗位员工的级别价与会员价规则计算。没有 `customer.view` 或顾客不在查看范围时，预览仍返回项目和员工，但不返回卡。补录预览与补录开单共用日期校验，未来的、超过补录天数的、已封账或工资月已锁定的日期返回同一条规则提示。预览查询全部按批读取，条数不随行数增长；`get_draft` 返回 `preview`，规则拒绝时返回 `preview_error` 文字，内部错误则整次读取失败。`list_drafts` 不生成预览，避免列表的 N× 成本。草稿参数、事件和预览里的手机号都按同一规则打码，没有 `customer.full_phone` 的调用者看不到完整号码。手机号字段按 Go 字段名包含 "phone" 识别，所以新增手机号输入必须这样命名，并使用 `phone` 或 `*_phone` 键。`summary` 和 `utterance` 是自由文本，不打码。
+操作声明里的 `Preview` 字段为可起草操作接入只读预览（`HighRisk: true` 的操作必须声明，否则注册时 panic，只有可起草操作能声明这两个字段）；已有三个预览保留 `lines`，另加 `title` 和 `rows`，其余高风险操作只返回 `{title, rows:[{label,value}]}`，数字尽量写成「改前 → 改后」，并与操作共用校验和计算函数、不加锁。确认高风险草稿（含草稿组里的高风险步骤）时先在事务内算预览，规则错误或内部错误都不执行、草稿保持待确认；组内步骤的代码预览不入库，只在试跑和确认时检查。`get_draft`、`list_drafts`、草稿组每一步和员工对话的草稿卡都带 `high_risk`。预览不写表，`get_draft` 在原有的可重复读只读事务里执行它。`open_order`、`add_order_item`、`open_groupbuy_order` 有预览：逐行返回项目名、岗位上员工名，以及按第一个岗位员工计算的一个适用价格（标准价或级别价及来源，第一个岗位为空时取标准价），与 `open_order`/`add_order_item` 的计价一致；顾客的可用卡按类型返回余额和本项目剩余次数，储值类卡的会员价按行（含行号和项目）返回，并按该行第一个岗位员工的级别价与会员价规则计算。没有 `customer.view` 或顾客不在查看范围时，预览仍返回项目和员工，但不返回卡。补录预览与补录开单共用日期校验，未来的、超过补录天数的、已封账或工资月已锁定的日期返回同一条规则提示。预览查询全部按批读取，条数不随行数增长；`get_draft` 返回 `preview`，规则拒绝时返回 `preview_error` 文字，内部错误则整次读取失败。`list_drafts` 不生成预览，避免列表的 N× 成本。草稿参数、事件和预览里的手机号都按同一规则打码，没有 `customer.full_phone` 的调用者看不到完整号码。手机号字段按 Go 字段名包含 "phone" 识别，所以新增手机号输入必须这样命名，并使用 `phone` 或 `*_phone` 键。`summary` 和 `utterance` 是自由文本，不打码。
+
+ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`set_base_salary`、`add_payroll_adjustment`、`delete_payroll_adjustment`、`lock_payroll_month`、`save_commission_scheme`、`change_setting`、`change_settings`、`set_staff_roles`）也标 `HighRisk`，预览与操作共用检查函数（带 `lock` 参数的 `checkSeal`、`checkUnseal`、`checkBaseSalary`、`checkAdjustment`、`checkDeleteAdjustment`、`planScheme`、`planChange`、`planRoles`，以及 `payrollmonth.PeekGuard`、`payrollmonth.PeekLock`），预览走不加锁的一支；`merge_customers` 的各类条数来自 `CustomerMergeFootprint`，改挂清单变化时要同步。`link_coupon_order`、`unlink_coupon_order`、`merge_orders` 不标：前两个只记关联，不动金额；后者合并两张挂单，总应收不变。
 
 草稿控制的 create/compose/update/reject 声明为专用 `AIManageDraft`，仅这四个操作允许使用（`compose_draft` 见「草稿组」）；它们只写草稿。`confirm_draft` 为 AINone，只允许人通过 HTTP 确认，AI 无法自行确认业务写入。
 
@@ -681,7 +683,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 
 每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。
 
-`Draft.can_confirm`：草稿为 pending、未过期，且调用者现在通过确认时同一道权限检查（`Registry.CheckDraft`，不执行）。所有返回 Draft 的地方都带。「金额草稿须另一人确认」的设置不计入（要查设置）：起草人看到 true，确认时才拦。
+`Draft.can_confirm`：草稿为 pending、未过期，且调用者现在通过确认时同一道权限检查（`Registry.CheckDraft`，不执行）。所有返回 Draft 的地方都带。「高风险草稿须另一人确认」的设置不计入（要查设置）：起草人看到 true，确认时才拦。
 
 ### 草稿组（`compose_draft`，#422，ADR-0013 第二档）
 
@@ -693,7 +695,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 4. 引用前一步结果：参数里某个值**整个**是字符串 `"$N.path"`（N 从 1 起且必须小于当前步，path 是第 N 步执行结果 JSON 里用点分隔的路径，对象按字段名、数组按从 0 起的序号，例如 `"$1.id"`、`"$1.customer.id"`、`"$1.items.0.id"`）时，执行那一步前换成第 N 步结果里的值（任意 JSON 类型）；夹在别的文字里的不换。引用指向自己、后面的步、不存在的步，起草时直接报错；路径取不到值（或为 null）在试跑时报错。参数的 schema 校验在换完之后做（`PrepareDraft` 同一套复检），换进来的值类型不对返回 422，不是 500。
 5. 起草时整组试跑：在单独的租户事务里（`Registry.RunRolledBack`，函数返回后一律返回哨兵错误让 `db.InTenant` 回滚，不可能提交）以起草人身份按顺序真跑每一步（权限、schema、原 Handle 全走），任一步失败报「第 N 步（操作名）：原错误」（状态码保持原错误的），不建草稿。试跑成功才在起草事务里落库：`ai_drafts` 一行（`operation='compose_draft'`、`params='{}'`、summary/utterance 照常）加 `ai_draft_steps` 每步一行（迁移 00076；`seq` 1..5、`operation`、带引用的 `params`、试跑的执行结果 `preview`、确认后回填的 `result`）。步骤只追加：应用角色只能插入和更新 `result`。起草一组要同时占两条数据库连接（外层起草事务一条，试跑事务一条）；试跑借第二条最多等 5 秒（`trialConnWait`），连接池被并发起草占满时借不到，就返回 409「现在系统忙，草稿组没起成，请稍后再试」、外层照常回滚，不会互相等到请求超时。试跑里序号、审计、事件、门店收件箱事件都在同一事务里随回滚消失；`AfterCommit` 回调（叫醒收件箱 worker 等）在试跑事务里登记后被丢弃，一个都不调用，所以试跑没有不走数据库的副作用。
 6. 确认：`confirm_draft` 对组合草稿在确认事务里按顺序执行每一步，以确认人身份、用 `PrepareDraft` 同一套复检（权限、附加权限、换完引用的参数 schema），引用用本次执行的前步结果；`env.DraftID` 照常设置，每步的业务记录和审计都能反查到草稿；每步执行结果写进该步 `result`。任一步失败整个确认事务回滚，草稿仍 pending，错误是「第 N 步（操作名）没办成：原错误」，状态码和错误类型保持原错误的（`StepError.Unwrap` 还会去掉原错误的「保留事务写入」标记，失败的组一步都不能留下）。`DraftResolved` 整组调一次。
-7. 金额类：任一步在 `monetary` 名单里，整组按金额草稿处理（`draft_dual_confirm` 开着时发起人不能自己确认）。`can_confirm` 按每一步的操作权限算（存的参数带着引用，做不了 schema 校验，所以只查权限；参数在确认时换完引用再校验）。
+7. 高风险：任一步是高风险操作（`HighRisk`），整组按高风险草稿处理（`draft_dual_confirm` 开着时发起人不能自己确认）。`can_confirm` 按每一步的操作权限算（存的参数带着引用，做不了 schema 校验，所以只查权限；参数在确认时换完引用再校验）。
 8. 可见性和打码：发起人看得到自己的；非发起人必须对**每一步**的操作都满足 `DraftVisible`。每步的 `params`、`preview`、`result` 都按 `redact` 规则打码手机号（步骤另有 `title`：操作注册时的中文说明，查不到为空串，供前端显示步骤名）（预览是起草人权限下跑出来的，本来就可能已经被操作自己打码）。
 9. 修改：`update_draft_params` 对组合草稿一律拒绝（409「组合草稿不能改，请拒绝后重新起草」，先检查状态，过期和已决定的照单张规则）；拒绝、过期照单张草稿。
 10. 视图：`Draft`（`list_drafts`、`get_draft`、待处理里带出的草稿、`ViewsByIDs`、对话的 `drafts`）对组合草稿多一个 `steps` 数组，每项 `{seq, operation, params, preview, result}`（`result` 确认前为 null）；单张草稿**省略** `steps`（`omitempty`），前端按它是否存在、或 `operation === 'compose_draft'` 区分。组合草稿不另算整体预览（`preview` 为空），用各步自己的 `preview`。

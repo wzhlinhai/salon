@@ -98,6 +98,43 @@ func Lock(ctx context.Context, env ops.Env, explicit, candidates, packetIDs []uu
 	return &Checkout{env: env, day: day, cards: used, packets: packets}, nil
 }
 
+// Peek 与 Lock 读同样的卡和红包、做同样的归属和有效期检查，但不加任何锁，供只读事务里的草稿预览使用。
+func Peek(ctx context.Context, env ops.Env, explicit, candidates, packetIDs []uuid.UUID, day time.Time) (*Checkout, error) {
+	used, err := cards.PaymentCards(ctx, env, explicit, day, candidates...)
+	if err != nil {
+		return nil, err
+	}
+	packets, err := redpackets.PeekPayments(ctx, env, packetIDs)
+	if err != nil {
+		return nil, err
+	}
+	return &Checkout{env: env, day: day, cards: used, packets: packets}, nil
+}
+
+// CheckPlanned 检查一张单计划好的红包和扣次支付能不能登记，规则与 Record 里相同，但不写任何数据；
+// usedCounts 记录本次结账前面已扣的次数，跨单接续。
+func (p *Checkout) CheckPlanned(ctx context.Context, order dbgen.Order, items map[uuid.UUID]uuid.UUID, rules settings.Rules, planned []Input, usedCounts map[CountKey][2]int32) error {
+	for _, payment := range planned {
+		switch payment.Method {
+		case "red_packet":
+			if err := p.checkRedPacket(ctx, payment, order.CustomerID); err != nil {
+				return err
+			}
+		case "count":
+			key := CountKey{Card: *payment.CardID, Item: items[*payment.OrderItemID]}
+			spent, err := p.cards[key.Card].CheckCount(ctx, p.env, key.Item, rules.CardCountOrder(), usedCounts[key])
+			if err != nil {
+				return err
+			}
+			usedCounts[key] = spent
+		}
+	}
+	return nil
+}
+
+// CountKey 是一张卡上的一个项目，用于累计一次结账里扣掉的次数。
+type CountKey struct{ Card, Item uuid.UUID }
+
 // Snapshots 返回结账计划所需的卡状态副本。
 func (p *Checkout) Snapshots() map[uuid.UUID]cards.CardSnapshot {
 	out := make(map[uuid.UUID]cards.CardSnapshot, len(p.cards))

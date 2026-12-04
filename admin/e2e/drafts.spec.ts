@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, cash, hire, login, owner, uniqueSuffix } from './helpers'
 
 interface Draft { id: string, status: string, summary: string, version: number }
 
@@ -116,6 +116,34 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   const done = page.getByTestId('inbox-done')
   await done.locator('summary').click()
   await expect(done.locator(`[data-draft-id="${draft.id}"]`).getByText('已确认')).toBeVisible()
+})
+
+test('高风险草稿：卡片标出高风险，详情以代码算的标题和改前改后的数字为主，AI 摘要降为副标题', async ({ page }) => {
+  await page.route('**/api/ops/list_my_reminders', route => route.fulfill({ json: { unread_count: 0, items: [] } }))
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const staff = await hire('发型师')
+  const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `充值顾客${suffix}` })
+  const type = await api<{ id: string }>(token, 'create_card_type', { name: `储值卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  const card = await api<{ id: string }>(token, 'open_card', { customer_id: customer.id, card_type_id: type.id, principal: '100.00', bonus: '0.00', sales_staff_ids: [staff.id], payments: cash('100.00') })
+  const draft = await api<Draft>(token, 'create_draft', {
+    operation: 'recharge_card',
+    params: { card_id: card.id, principal: '50.00', bonus: '0.00', sales_staff_ids: [staff.id], payments: cash('50.00') },
+    utterance: '给他充五十',
+    summary: '给顾客充值'
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/inbox')
+  const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
+  await expect(row.getByTestId('draft-high-risk')).toHaveText('高风险')
+  await row.getByTestId('draft-summary').click()
+
+  const detail = page.getByTestId('draft-detail').getByTestId('draft-card')
+  await expect(detail.getByTestId('draft-summary')).toContainText('充值本金 ¥50.00')
+  await expect(detail.getByTestId('draft-ai-summary')).toHaveText('AI 摘要：给顾客充值')
+  await expect(detail.getByTestId('draft-preview-row').filter({ hasText: '本金' }).first()).toContainText('¥100.00 → ¥150.00')
+  await expect(detail.getByTestId('draft-high-risk')).toBeVisible()
 })
 
 test('草稿组：按步列出要办的事，不能改；整组确认后每步都办成并打勾', async ({ page }) => {

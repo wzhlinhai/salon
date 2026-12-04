@@ -40,6 +40,16 @@ func TestInvalidDeclarationsPanicAtRegistration(t *testing.T) {
 		"write executed by AI directly":   {func(o *ops.Operation[in, out]) { o.Kind = ops.Write }, "cannot be executed by AI directly"},
 		"draft view on non-draft op":      {func(o *ops.Operation[in, out]) { o.DraftViewRequires = []ops.Permission{"other.view"} }, "draft view requirements are only allowed on AIDraft operations"},
 		"missing handler":                 {func(o *ops.Operation[in, out]) { o.Handle = nil }, "handler is required"},
+		"high risk without preview": {func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI, o.HighRisk = ops.Write, ops.AIDraft, true
+		}, "high-risk operations must declare a Preview"},
+		"high risk on non-draft op": {func(o *ops.Operation[in, out]) {
+			o.HighRisk = true
+			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
+		}, "high risk is only allowed on AIDraft operations"},
+		"preview on non-draft op": {func(o *ops.Operation[in, out]) {
+			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
+		}, "preview is only allowed on AIDraft operations"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -32,6 +32,7 @@ type DraftStep struct {
 	Params    json.RawMessage `json:"params" doc:"这一步的参数；值为 \"$N.字段\" 的是对第 N 步执行结果的引用，执行时才换成真实的值"`
 	Preview   json.RawMessage `json:"preview" doc:"起草时在事务里真跑这一步、再整组回滚得到的执行结果"`
 	Result    json.RawMessage `json:"result" nullable:"true" doc:"确认后这一步的执行结果；未确认时为空"`
+	HighRisk  bool            `json:"high_risk" doc:"这一步是高风险操作；确认时先按当时的数据算代码预览，预览出错整组不执行"`
 }
 
 // ComposeStepInput 是模型或人给出的一步。
@@ -211,6 +212,10 @@ func (s service) runSteps(ctx context.Context, env ops.Env, steps []stepInput, v
 		if err != nil {
 			return nil, fail(err)
 		}
+		// 高风险步先算代码预览：前面各步已在本事务里写入，预览看到的是这一步执行前的真实数据；出错就整组不执行。
+		if err := s.requirePreview(ctx, env, step.Operation, params); err != nil {
+			return nil, fail(err)
+		}
 		out, err := execute(ctx, env)
 		if err != nil {
 			return nil, fail(err)
@@ -366,7 +371,7 @@ func (s service) stepViews(env ops.Env, steps []dbgen.AiDraftStep) ([]DraftStep,
 	}
 	out := make([]DraftStep, len(steps))
 	for i, step := range steps {
-		v := DraftStep{Seq: step.Seq, Operation: step.Operation, Title: s.registry.OperationSummary(step.Operation)}
+		v := DraftStep{Seq: step.Seq, Operation: step.Operation, Title: s.registry.OperationSummary(step.Operation), HighRisk: s.registry.HighRisk(step.Operation)}
 		var err error
 		if v.Params, err = redact(env, step.Params); err != nil {
 			return nil, err

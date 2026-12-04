@@ -290,7 +290,7 @@ func TestDraftDualConfirm(t *testing.T) {
 			rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 404, "not found")
 		}
 		call(t, s, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": "2026-11-04"})
-		rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "金额草稿必须由另一人确认")
+		rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "高风险草稿必须由另一人确认")
 		_, second := s.Hire("确认人", strconv.Itoa(i+2), "confirmer"+strconv.Itoa(i), s.Role("老板"))
 		r := s.HTTPWithToken(t, second, "confirm_draft", confirmArgs(d))
 		rejected(t, r, 404, "not found") // 通过双人检查，原 Handle 找不到虚构业务目标。
@@ -638,10 +638,16 @@ func TestDraftPreviewRedacted(t *testing.T) {
 	s := optest.OpenShop(t)
 	role := call(t, s, s.Owner, "create_role", map[string]any{"name": "预览无完整手机", "permissions": []any{map[string]any{"permission": "customer.edit"}, map[string]any{"permission": "customer.view"}}}).Body["id"].(string)
 	_, token := s.Hire("员工", "002", "preview", uuid.MustParse(role))
-	s.Registry.SetDraftPreview("create_customer", func(context.Context, ops.Env, json.RawMessage) (any, error) {
-		return map[string]any{"phone": "13800001234"}, nil
-	})
-	d := call(t, s, token, "create_draft", map[string]any{"operation": "create_customer", "params": map[string]any{"name": "预览"}, "summary": "", "utterance": ""}).Body
+	type phoneProbeIn struct {
+		Name string `json:"name"`
+	}
+	type phoneProbeOut struct{}
+	ops.Register(s.Registry, ops.Operation[phoneProbeIn, phoneProbeOut]{Name: "preview_phone_probe", Summary: "测试预览打码", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
+		Preview: func(context.Context, ops.Env, *phoneProbeIn) (any, error) {
+			return map[string]any{"phone": "13800001234"}, nil
+		},
+		Handle: func(context.Context, ops.Env, *phoneProbeIn) (*phoneProbeOut, error) { return &phoneProbeOut{}, nil }})
+	d := call(t, s, token, "create_draft", map[string]any{"operation": "preview_phone_probe", "params": map[string]any{"name": "预览"}, "summary": "", "utterance": ""}).Body
 	c := s.MustCaller(token)
 	for _, ch := range s.Channels() {
 		got := ch.Call(t, c, "get_draft", id(d))

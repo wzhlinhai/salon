@@ -171,6 +171,11 @@ func ensureOwnerRemains(ctx context.Context, env ops.Env) error {
 	if err != nil {
 		return err
 	}
+	return ownersRemain(n)
+}
+
+// ownersRemain 在在职老板数为零时拒绝，改动前后都用它守住老板底线。
+func ownersRemain(n int64) error {
 	if n == 0 {
 		return ops.Rule("至少要保留一名在职老板")
 	}

@@ -2,7 +2,6 @@ package groupbuy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -14,15 +13,10 @@ import (
 )
 
 func registerOpenGroupbuyOrder(r *ops.Registry) {
-	ops.Register(r, ops.Operation[OpenGroupbuyOrderInput, OpenGroupbuyOrderOutput]{Name: "open_groupbuy_order", Summary: "按已核销且未关联的团购券开单并关联", Kind: ops.Write, Permission: perm.OrderCreate, AlsoRequires: []ops.Permission{perm.GroupBuyRedeem}, AI: ops.AIDraft, Handle: openGroupbuyOrder})
-	r.SetDraftPreview("open_groupbuy_order", previewOpenGroupbuyOrder)
+	ops.Register(r, ops.Operation[OpenGroupbuyOrderInput, OpenGroupbuyOrderOutput]{Name: "open_groupbuy_order", Summary: "按已核销且未关联的团购券开单并关联", Kind: ops.Write, Permission: perm.OrderCreate, AlsoRequires: []ops.Permission{perm.GroupBuyRedeem}, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenGroupbuyOrder, Handle: openGroupbuyOrder})
 }
 
-func previewOpenGroupbuyOrder(ctx context.Context, env ops.Env, params json.RawMessage) (any, error) {
-	var in OpenGroupbuyOrderInput
-	if err := json.Unmarshal(params, &in); err != nil {
-		return nil, err
-	}
+func previewOpenGroupbuyOrder(ctx context.Context, env ops.Env, in *OpenGroupbuyOrderInput) (any, error) {
 	deal, err := env.Q.GetGroupbuyDeal(ctx, dbgen.GetGroupbuyDealParams{StoreID: env.Caller.StoreID, ID: in.DealID})
 	if err != nil {
 		return nil, dealError(err)
@@ -43,7 +37,17 @@ func previewOpenGroupbuyOrder(ctx context.Context, env ops.Env, params json.RawM
 	if err := checkRedemptionLinkable(redemption); err != nil {
 		return nil, err
 	}
-	return orders.PreviewOpenOrder(ctx, env, orders.OpenOrderInput{CustomerID: in.CustomerID, Gender: in.Gender, Designated: in.Designated, Items: in.Items})
+	out, err := orders.PreviewOpenOrder(ctx, env, orders.OpenOrderInput{CustomerID: in.CustomerID, Gender: in.Gender, Designated: in.Designated, Items: in.Items})
+	if err != nil {
+		return nil, err
+	}
+	who, err := orders.PreviewCustomer(ctx, env, in.CustomerID)
+	if err != nil {
+		return nil, err
+	}
+	out.Title = "按团购券「" + deal.Name + "」给" + who + "开单并关联，平台购买价 " + ops.Yuan(deal.PurchasePrice.Format())
+	out.Rows = append(out.Rows, ops.Row("团购平台购买价", ops.Yuan(deal.PurchasePrice.Format())))
+	return out, nil
 }
 
 func openGroupbuyOrder(ctx context.Context, env ops.Env, in *OpenGroupbuyOrderInput) (*OpenGroupbuyOrderOutput, error) {

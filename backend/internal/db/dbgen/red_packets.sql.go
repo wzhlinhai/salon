@@ -84,6 +84,38 @@ func (q *Queries) CreateRedPacket(ctx context.Context, arg CreateRedPacketParams
 	return i, err
 }
 
+const getRedPacket = `-- name: GetRedPacket :one
+SELECT tenant_id, store_id, id, customer_id, kind, face_value, price, expires_on, business_date, issued_by, at, order_payment_id, revoked_by, revoked_at, revoke_reason FROM red_packets WHERE store_id=$1 AND id=$2
+`
+
+type GetRedPacketParams struct {
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) GetRedPacket(ctx context.Context, arg GetRedPacketParams) (RedPacket, error) {
+	row := q.db.QueryRow(ctx, getRedPacket, arg.StoreID, arg.ID)
+	var i RedPacket
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.CustomerID,
+		&i.Kind,
+		&i.FaceValue,
+		&i.Price,
+		&i.ExpiresOn,
+		&i.BusinessDate,
+		&i.IssuedBy,
+		&i.At,
+		&i.OrderPaymentID,
+		&i.RevokedBy,
+		&i.RevokedAt,
+		&i.RevokeReason,
+	)
+	return i, err
+}
+
 const listCustomerRedPackets = `-- name: ListCustomerRedPackets :many
 SELECT tenant_id, store_id, id, customer_id, kind, face_value, price, expires_on, business_date, issued_by, at, order_payment_id, revoked_by, revoked_at, revoke_reason FROM red_packets WHERE store_id=$1 AND customer_id=$2 ORDER BY at DESC,id DESC
 `

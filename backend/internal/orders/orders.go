@@ -34,13 +34,11 @@ func Register(r *ops.Registry) {
 	registerPreview(r)
 	registerVoid(r)
 	registerReceipt(r)
-	ops.Register(r, ops.Operation[OpenOrderInput, Order]{Name: "open_order", Summary: "开单并保存规则快照", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, Handle: openOrder})
-	ops.Register(r, ops.Operation[AddOrderItemInput, Order]{Name: "add_order_item", Summary: "向单添加项目行", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, Handle: addOrderItem})
+	ops.Register(r, ops.Operation[OpenOrderInput, Order]{Name: "open_order", Summary: "开单并保存规则快照", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenOrder, Handle: openOrder})
+	ops.Register(r, ops.Operation[AddOrderItemInput, Order]{Name: "add_order_item", Summary: "向单添加项目行", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewAddOrderItem, Handle: addOrderItem})
 	ops.Register(r, ops.Operation[ListOpenOrdersInput, OrderList]{Name: "list_open_orders", Summary: "列出本店挂单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOpenOrders})
 	ops.Register(r, ops.Operation[ListOrdersInput, OrderPage]{Name: "list_orders", Summary: "按营业日列出本店已结和已撤的单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOrders})
 	ops.Register(r, ops.Operation[GetOrderInput, Order]{Name: "get_order", Summary: "查看本店单据", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: getOrder})
-	r.SetDraftPreview("open_order", previewOpenOrder)
-	r.SetDraftPreview("add_order_item", previewAddOrderItem)
 }
 
 // OpenOrder 在调用者事务中按 open_order 的规则开单，供团购核销后开单复用。

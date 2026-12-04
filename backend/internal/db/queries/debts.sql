@@ -5,6 +5,9 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *;
 -- name: LockDebt :one
 SELECT * FROM debts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE;
 
+-- name: GetDebt :one
+SELECT * FROM debts WHERE store_id=$1 AND id=$2;
+
 -- name: ListCustomerDebts :many
 SELECT * FROM debts WHERE store_id=$1 AND customer_id=$2 ORDER BY id DESC;
 

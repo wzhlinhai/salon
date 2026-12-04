@@ -94,11 +94,11 @@ func TestReadOperationsUseRepeatableRead(t *testing.T) {
 func TestDraftPreviewRunsInReadOnlyTransaction(t *testing.T) {
 	s := optest.OpenShop(t)
 	ops.Register(s.Registry, ops.Operation[in, out]{Name: "preview_write_probe", Summary: "测试预览只读事务", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
+		Preview: func(ctx context.Context, env ops.Env, _ *in) (any, error) {
+			err := env.Q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}})
+			return nil, err
+		},
 		Handle: func(context.Context, ops.Env, *in) (*out, error) { return &out{}, nil }})
-	s.Registry.SetDraftPreview("preview_write_probe", func(ctx context.Context, env ops.Env, _ json.RawMessage) (any, error) {
-		err := env.Q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}})
-		return nil, err
-	})
 	draft := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "preview_write_probe", "params": map[string]any{}, "summary": "", "utterance": ""}, 200).Body
 	args, err := json.Marshal(map[string]any{"id": draft["id"]})
 	if err != nil {

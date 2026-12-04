@@ -57,30 +57,21 @@ func (r *Registry) CheckDraftEdit(ctx context.Context, caller Caller, now time.T
 	return committed
 }
 
-// SetDraftPreview 为可起草操作接入只读预览，避免草稿层依赖业务包。
-func (r *Registry) SetDraftPreview(operation string, preview func(context.Context, Env, json.RawMessage) (any, error)) {
-	if r.draftPreviews == nil {
-		r.draftPreviews = map[string]func(context.Context, Env, json.RawMessage) (any, error){}
-	}
-	r.draftPreviews[operation] = preview
-}
-
 // PreviewDraft 在现有只读事务或新的只读事务中生成草稿预览；没有预览时返回 nil。
 func (r *Registry) PreviewDraft(ctx context.Context, env Env, operation string, params json.RawMessage) (json.RawMessage, error) {
-	preview := r.draftPreviews[operation]
-	if preview == nil {
-		return nil, nil
-	}
 	e, ok := r.ops[operation]
 	if !ok {
 		return nil, ErrUnknownOperation
+	}
+	if e.preview == nil {
+		return nil, nil
 	}
 	if err := checkOperationPermission(env.Caller, e); err != nil {
 		return nil, Rule("已无该操作权限，无法预览")
 	}
 	run := func(env Env) (json.RawMessage, error) {
 		env.Grant = env.Caller.Grant(e.permission)
-		out, err := preview(ctx, env, params)
+		out, err := e.preview(ctx, env, params)
 		if err != nil {
 			return nil, err
 		}
@@ -102,6 +93,12 @@ func (r *Registry) PreviewDraft(ctx context.Context, env Env, operation string, 
 		return err
 	})
 	return out, err
+}
+
+// HighRisk 报告目标操作是不是高风险（改变应收实收、卡余额次数、欠款、业绩提成）；不是可起草操作时为 false。
+func (r *Registry) HighRisk(name string) bool {
+	e, ok := r.ops[name]
+	return ok && e.ai == AIDraft && e.highRisk
 }
 
 // DraftPermission 返回可起草目标操作的主权限。

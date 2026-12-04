@@ -110,7 +110,7 @@ func registerUpgrades(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListCardUpgradeRulesInput, CardUpgradeRuleList]{Name: "list_card_upgrade_rules", Summary: "列出升级规则", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: listCardUpgradeRules})
 	ops.Register(r, ops.Operation[CreateCardUpgradeRuleInput, CardUpgradeRule]{Name: "create_card_upgrade_rule", Summary: "新建升级规则", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createCardUpgradeRule})
 	ops.Register(r, ops.Operation[UpdateCardUpgradeRuleInput, CardUpgradeRule]{Name: "update_card_upgrade_rule", Summary: "编辑升级规则", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: updateCardUpgradeRule})
-	ops.Register(r, ops.Operation[UpgradeCardInput, Card]{Name: "upgrade_card", Summary: "补差价升级储值卡", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, Handle: upgradeCard})
+	ops.Register(r, ops.Operation[UpgradeCardInput, Card]{Name: "upgrade_card", Summary: "补差价升级储值卡", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewUpgradeCard, Handle: upgradeCard})
 	ops.Register(r, ops.Operation[ListCardUpgradesInput, CardUpgradeList]{Name: "list_card_upgrades", Summary: "查看升级记录", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardUpgrades})
 }
 func ruleView(r dbgen.CardUpgradeRule, from, to string) CardUpgradeRule {
@@ -234,6 +234,15 @@ func updateCardUpgradeRule(ctx context.Context, env ops.Env, in *UpdateCardUpgra
 	}
 	return &out, nil
 }
+
+// checkUpgradeTarget 是手动升级对目标卡类型的规则，执行和草稿预览共用。
+func checkUpgradeTarget(target dbgen.CardType, currentTypeID uuid.UUID) error {
+	if !target.Active || target.Kind != StoredValue || target.ID == currentTypeID {
+		return ops.Rule("目标须为启用的其他储值卡类型")
+	}
+	return nil
+}
+
 func upgradeCard(ctx context.Context, env ops.Env, in *UpgradeCardInput) (*Card, error) {
 	if err := salepayments.Validate(in.Payments, (money.Total{}).AddProduct(in.Principal, 1)); err != nil {
 		return nil, err
@@ -252,8 +261,8 @@ func upgradeCard(ctx context.Context, env ops.Env, in *UpgradeCardInput) (*Card,
 		if err != nil {
 			return rowError(err)
 		}
-		if !ct.Active || ct.Kind != StoredValue || ct.ID == card.CardTypeID {
-			return ops.Rule("目标须为启用的其他储值卡类型")
+		if err := checkUpgradeTarget(ct, card.CardTypeID); err != nil {
+			return err
 		}
 		ledger, err := appendLedger(ctx, env, card.ID, "upgrade", before.Principal, before.Bonus, TopUpInput{Principal: in.Principal, Bonus: in.Bonus, SalesStaffIDs: in.SalesStaffIDs, Payments: in.Payments}, day)
 		if err != nil {
@@ -272,47 +281,64 @@ func recordUpgrade(ctx context.Context, env ops.Env, card dbgen.Card, to uuid.UU
 	}
 	return env.Q.AddCardUpgrade(ctx, dbgen.AddCardUpgradeParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, TypeBefore: card.CardTypeID, TypeAfter: to, Trigger: trigger, RuleID: rule, LedgerID: &ledger, BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID})
 }
-func autoUpgradeCard(ctx context.Context, env ops.Env, card dbgen.Card, principal money.Amount, ledgerID uuid.UUID, day time.Time) (*CardUpgradeType, error) {
+
+// pickUpgrade 找出这次充值触发的自动升级：第一条条件已满足且目标类型仍启用的规则。
+// pending 是本次充值还没写进累计充值的本金（正式充值已先写流水，传零）；lock 为真时对目标类型加共享锁，否则只读。
+func pickUpgrade(ctx context.Context, env ops.Env, card dbgen.Card, principal, pending money.Amount, lock bool) (*dbgen.CardType, *uuid.UUID, error) {
 	rows, err := env.Q.ActiveCardUpgradeRules(ctx, dbgen.ActiveCardUpgradeRulesParams{StoreID: env.Caller.StoreID, FromTypeID: card.CardTypeID})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	total, err := env.Q.TotalCardRecharge(ctx, card.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var cumulative money.Total
 	if err := cumulative.Scan(total); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	cumulative = cumulative.AddProduct(pending, 1)
 	for _, r := range rows {
 		met := r.ConditionKind == "single_recharge" && principal.Cmp(r.Threshold) >= 0 || r.ConditionKind == "total_recharge" && cumulative.Cmp(r.Threshold) >= 0
 		if !met {
 			continue
 		}
-		target, err := env.Q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: env.Caller.StoreID, ID: r.ToTypeID})
+		var target dbgen.CardType
+		if lock {
+			target, err = env.Q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: env.Caller.StoreID, ID: r.ToTypeID})
+		} else {
+			target, err = env.Q.GetCardType(ctx, dbgen.GetCardTypeParams{StoreID: env.Caller.StoreID, ID: r.ToTypeID})
+		}
 		if err != nil {
-			return nil, rowError(err)
+			return nil, nil, rowError(err)
 		}
 		if !target.Active {
 			continue
 		}
-		before, err := cardView(ctx, env, card.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := recordUpgrade(ctx, env, card, target.ID, "auto", &r.ID, ledgerID, day); err != nil {
-			return nil, err
-		}
-		if _, err := recordChange(ctx, env, "auto_upgrade_card", card, before); err != nil {
-			return nil, err
-		}
-		return &CardUpgradeType{ID: target.ID, Name: target.Name}, nil
+		return &target, &r.ID, nil
 	}
-	return nil, nil
+	return nil, nil, nil
+}
+
+func autoUpgradeCard(ctx context.Context, env ops.Env, card dbgen.Card, principal money.Amount, ledgerID uuid.UUID, day time.Time) (*CardUpgradeType, error) {
+	target, ruleID, err := pickUpgrade(ctx, env, card, principal, money.Amount{}, true)
+	if err != nil || target == nil {
+		return nil, err
+	}
+	before, err := cardView(ctx, env, card.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := recordUpgrade(ctx, env, card, target.ID, "auto", ruleID, ledgerID, day); err != nil {
+		return nil, err
+	}
+	if _, err := recordChange(ctx, env, "auto_upgrade_card", card, before); err != nil {
+		return nil, err
+	}
+	return &CardUpgradeType{ID: target.ID, Name: target.Name}, nil
 }
 func listCardUpgrades(ctx context.Context, env ops.Env, in *ListCardUpgradesInput) (*CardUpgradeList, error) {
 	card, err := env.Q.GetCard(ctx, dbgen.GetCardParams{StoreID: env.Caller.StoreID, ID: in.CardID})

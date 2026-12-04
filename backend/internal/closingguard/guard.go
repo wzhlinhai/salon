@@ -34,6 +34,11 @@ func Guard(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, businessDat
 	if err := q.LockClosingShared(ctx, storeID); err != nil {
 		return err
 	}
+	return Check(ctx, q, storeID, businessDate)
+}
+
+// Check 与 Guard 用同一条封账规则，但不取咨询锁，供只读事务里的草稿预览使用。
+func Check(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, businessDate time.Time) error {
 	sealed, err := SealedThrough(ctx, q, storeID)
 	if err != nil {
 		return err
