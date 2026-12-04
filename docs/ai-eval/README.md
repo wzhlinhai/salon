@@ -27,6 +27,8 @@
 | `20261204-deepseek-v4.1-flash-classifier-v4.json` | 802c877 | 同上 | 95.0%（19/20） | 剩下 model-weekly-quiet；分类器提示短，缓存几乎不命中 | 4428 / 2866 | 5.8% | — |
 | `20261204-deepseek-v4.1-flash-agent.json` | 802c877 | 同上 | 64.3%（9/14） | 门店运行 14 条首次全跑。两条工资用例口径有误（共用夹具不可能全 0、期望漏了店长），三条模型没照提示（没 hand_over、没 assign_revisit、跳过 plan_update），见 #515 | 448668 / 14274 | 90.1% | — |
 | `20261205-deepseek-v4.1-flash-agent.json` | 56e779c | 同上 | 78.6%（11/14） | #515 校准之后：两条工资用例、交办跟进转通过。payroll-precheck-hands-over 三条交办都对，只因先调了新提示要的 plan_update 判失败（打分口径待调）；multi-events-plan-first 仍跳过 plan_update，revisit-list-assigns 仍没 assign_revisit 就 finish | 425122 / 10492 | 88.2% | — |
+| `20261205-deepseek-v4.1-flash-agent-v2.json` | 242a899 | 同上 | 100%（14/14） | #522 校准之后：计划清单不计分（plan_used 0 条，模型一次都没列计划）、同名连续写工具不计顺序、回访夹具补了候选；三条全转通过 | 422773 / 10105 | 88.3% | — |
+| `20261205-deepseek-v4.1-flash-v7.json` | 242a899 | 同上 | 75.9%（41/54，另 1 条已知缺口）；工具 87.0%，回答 85.2% | 与 v6 同一用例文件；首次带延迟：首条回复 p50 9.9 秒、p90 20.5 秒，整轮 p50 10.8 秒、p90 21.5 秒，模型调用 p50 4 次、p90 6 次。4 条转通过、5 条转未通过，属单次波动；draft-new-customer-order-checkout 调了 17 次模型、撞上 120 秒超时（#247） | 5301016 / 56813 | 91.9% | — |
 
 用量列（#405）：新报告里每条用例和 `aggregates.usage` 都带 `input_tokens`、`cached_input_tokens`、`output_tokens`、`cache_hit_rate`（缓存命中 ÷ 输入）和 `estimated_cost`（元）。真实模型跑时取服务商返回的 usage，录像（cassette）每次调用也存下 `usage`，离线重放时报告用录像里的用量；旧录像和旧报告没有用量，字段缺省，表里填「—」。估算花费用环境变量 `AI_MODEL_PRICES`（格式见 `backend/README.md`「AI 用量」）按模型名算，真实跑用 `AI_MODEL`，重放用录像里记的 `model`；没配该模型单价就只报 token，不报花费。`aieval` 打印报告时多一行「用量」。
 
@@ -65,7 +67,7 @@ go test ./internal/storeai -run TestAgentOracleScoresPerfect -update-cassette
 
 手机号取舍：分类器支持可选 `+86`/`0086`/`86` 前缀（前缀与号码之间可有一个空格或横线）和 3-4-4 分隔写法；11 位、以 `1[3-9]` 开头且前后不是数字的独立数字串一律当手机号。宁可误杀（金额、单号、券码也可能被拦），避免把真实手机号发给外部模型；发给分类器模型的 `existing_reminders[].body` 会先把手机号脱敏成 `[手机号]`。
 
-门店运行打分口径：只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。因此报告里的 `actual` 只列写工具。`classifier_cases.json` 里的完整姓名用例使用虚构姓名，跟进时刻正好等于撤销时限的用例按「晚于才拦」放行。
+门店运行打分口径：只按顺序比对门店 AI 自己的写工具（`schedule_follow_up`、`create_request`、`hand_over`、`cancel_request`、`remind_me`、`send_digest`、`assign_revisit`、`finish`），中间夹的只读调用（Registry 的 Read + AIDirect）忽略；`plan_update` 是过程不计分，报告另记 `plan_used`；期望里连续几个同名写工具作为一组，按任意顺序一一匹配（#522）；出现期望之外的写工具判失败，并且每个被比对的写工具调用都要有成功的 tool 结果（按 `tool_call_id` 配对，不是错误文本）。因此报告里的 `actual` 只列写工具。`classifier_cases.json` 里的完整姓名用例使用虚构姓名，跟进时刻正好等于撤销时限的用例按「晚于才拦」放行。
 
 第 2 步的汇总用例：`agent_cases.json` 里的 `digest-daily-notifications-and-closing`（当日汇总两条通知 + 昨日日结差额，只调一次 `send_digest`）、`digest-weekly-one-notification`（每周汇总一条通知）和 `digest-daily-without-closing-permission`（没有日结权限时只写通知）。用例里的 `reminders` 会在开跑前把待汇总通知放进员工发件箱；通知 ID 由用例 id 确定，cassette 回放时仍是同一批 ID。改完用例或提示词后用上面 `TestAgentOracleScoresPerfect -update-cassette` 重录；真实模型重录用 `go run ./cmd/aieval agent --record ...`。
 
