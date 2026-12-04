@@ -29,9 +29,37 @@ const (
 	StreamReset = "reset"
 	// StreamPlan 是计划清单的整份最新内容（data: {"items":[{"step":…,"status":…}]}），每次 plan_update 成功后发，不是增量。
 	StreamPlan = "plan"
-	// StreamDone 是这次回答已处理完（存库、失败、被撤回或会话被删都算），前端重新取会话（data: {}）。
+	// StreamDone 是这次回答已处理完（存库、失败、被撤回或会话被删都算），前端重新取会话（data: {"outcome":…,"run_id":…}，见 StreamOutcome）。
 	StreamDone = "done"
 )
+
+// StreamOutcome 是 done 事件的结果类型（data.outcome）。
+type StreamOutcome string
+
+// done 的结果类型。
+const (
+	// OutcomeOK 是回答正常存库（也用于撤回、会话被删这类不是失败的结束）。
+	OutcomeOK StreamOutcome = "ok"
+	// OutcomeDrafts 是回答存库，并且这一轮留下了待确认的草稿（data.draft_ids 是它们的编号）。
+	OutcomeDrafts StreamOutcome = "drafts"
+	// OutcomeFailed 是这一轮失败（data.reason 是存在失败说明里的那句给人看的话，不是内部错误）。
+	OutcomeFailed StreamOutcome = "failed"
+)
+
+// StreamDoneInfo 是一次运行结束时 done 事件带的内容；零值等于 OutcomeOK 且没有 run 编号（订阅时不在运行、撤回）。
+type StreamDoneInfo struct {
+	RunID    string
+	Outcome  StreamOutcome
+	DraftIDs []uuid.UUID
+	Reason   string
+}
+
+// doneBody 是 done 事件 Text 里的 JSON，也是 SSE data 的主体（run_id 另加）。
+type doneBody struct {
+	Outcome  StreamOutcome `json:"outcome"`
+	DraftIDs []uuid.UUID   `json:"draft_ids,omitempty"`
+	Reason   string        `json:"reason,omitempty"`
+}
 
 const (
 	// StreamPath 是本人会话的流式接口路径，{id} 是会话编号。
@@ -42,10 +70,13 @@ const (
 	streamHeartbeat = 15 * time.Second
 )
 
-// StreamEvent 是一次员工对话运行中发给订阅者的一个事件。Plan 事件的 Text 是整段 {"items":[…]} JSON。
+// StreamEvent 是一次员工对话运行中发给订阅者的一个事件。Plan 事件的 Text 是整段 {"items":[…]} JSON，done 事件的 Text 是 doneBody 的 JSON。
+// RunID 是这一轮运行的编号（同一轮的事件相同，下一轮不同）；订阅时不在运行的 done 和撤回的 done 没有它。
+// 字段都是可比较的类型，事件可以直接用 == 比较。
 type StreamEvent struct {
-	Kind string
-	Text string
+	Kind  string
+	Text  string
+	RunID string
 }
 
 // streamHub 是进程内按会话编号分发的订阅表：worker 和 HTTP 在同一个进程里。多实例部署时要改成 Postgres NOTIFY（见 backend/README.md）。
@@ -57,8 +88,9 @@ type streamHub struct {
 }
 
 type liveStream struct {
-	text string
-	plan string
+	text  string
+	plan  string
+	runID string
 }
 
 type streamSub struct {
@@ -76,10 +108,10 @@ func SubscribeStream(conversationID uuid.UUID) (<-chan StreamEvent, func()) {
 	streams.mu.Lock()
 	if live := streams.live[conversationID]; live != nil {
 		if live.text != "" {
-			sub.events <- StreamEvent{Kind: StreamDelta, Text: live.text}
+			sub.events <- StreamEvent{Kind: StreamDelta, Text: live.text, RunID: live.runID}
 		}
 		if live.plan != "" {
-			sub.events <- StreamEvent{Kind: StreamPlan, Text: live.plan}
+			sub.events <- StreamEvent{Kind: StreamPlan, Text: live.plan, RunID: live.runID}
 		}
 	}
 	if streams.subs[conversationID] == nil {
@@ -121,6 +153,7 @@ func PublishStream(conversationID uuid.UUID, event StreamEvent) {
 			live = &liveStream{}
 			streams.live[conversationID] = live
 		}
+		live.runID = event.RunID
 		switch event.Kind {
 		case StreamTool:
 			// 调工具之前的话是过渡语，不进最终回答：补发快照只留最近一次工具之后的文字。
@@ -142,9 +175,26 @@ func PublishStream(conversationID uuid.UUID, event StreamEvent) {
 	}
 }
 
-// PublishStreamDone 通知订阅者这个会话这次回答已处理完，前端该重新取会话。
-func PublishStreamDone(conversationID uuid.UUID) {
-	PublishStream(conversationID, StreamEvent{Kind: StreamDone})
+// PublishStreamDone 通知订阅者这个会话这次回答已处理完，前端该重新取会话；done 带结果类型和这一轮的编号。
+func PublishStreamDone(conversationID uuid.UUID, info StreamDoneInfo) {
+	PublishStream(conversationID, StreamEvent{Kind: StreamDone, Text: doneText(info), RunID: info.RunID})
+}
+
+func doneText(info StreamDoneInfo) string {
+	if info.Outcome == "" || info.Outcome == OutcomeOK {
+		if len(info.DraftIDs) == 0 && info.Reason == "" {
+			return ""
+		}
+	}
+	body := doneBody{Outcome: info.Outcome, DraftIDs: info.DraftIDs, Reason: info.Reason}
+	if body.Outcome == "" {
+		body.Outcome = OutcomeOK
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 // RegisterStream 挂上本人会话的流式接口：GET StreamPath，Authorization: Bearer 鉴权（和业务操作同一套），
@@ -233,14 +283,34 @@ func conversationPending(ctx context.Context, pool *pgxpool.Pool, caller ops.Cal
 
 // writeSSE 按 SSE 格式写一个事件：event 名加一行 JSON data。
 func writeSSE(w http.ResponseWriter, event StreamEvent) error {
-	var data any = map[string]string{}
+	var data any = map[string]string{"run_id": event.RunID}
 	switch event.Kind {
 	case StreamDelta:
-		data = map[string]string{"text": event.Text}
+		data = map[string]string{"text": event.Text, "run_id": event.RunID}
 	case StreamTool:
-		data = map[string]string{"label": event.Text}
+		data = map[string]string{"label": event.Text, "run_id": event.RunID}
 	case StreamPlan:
-		data = json.RawMessage(event.Text)
+		var plan struct {
+			Items json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(event.Text), &plan); err != nil {
+			return err
+		}
+		data = struct {
+			Items json.RawMessage `json:"items"`
+			RunID string          `json:"run_id"`
+		}{plan.Items, event.RunID}
+	case StreamDone:
+		body := doneBody{Outcome: OutcomeOK}
+		if event.Text != "" {
+			if err := json.Unmarshal([]byte(event.Text), &body); err != nil {
+				return err
+			}
+		}
+		data = struct {
+			doneBody
+			RunID string `json:"run_id"`
+		}{body, event.RunID}
 	}
 	raw, err := json.Marshal(data)
 	if err != nil {

@@ -81,6 +81,8 @@ type RunResult struct {
 	Commit func(ctx context.Context, q *dbgen.Queries) error
 	// DraftFeedback 是这次运行已经带进模型输入的草稿结果编号；保存结果时（含撞上限、消息照样存下的那条路径）在同一个事务里记为已带过，下次运行不再带。
 	DraftFeedback []uuid.UUID
+	// DraftIDs 是员工对话这一轮留下的待确认草稿编号：done 事件据此带 outcome=drafts。
+	DraftIDs []uuid.UUID
 	// AfterSave 在结果保存成功之后、仍在这个收件箱的租约内同步执行；AI 记忆的自动提取用它。它自己吞掉失败，只记日志。
 	AfterSave func(ctx context.Context)
 }
@@ -349,7 +351,7 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
 			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result)
-			announceConversationDone(group)
+			announceConversationFailed(group, result, runErr, failErr)
 			if failErr != nil {
 				return false, failErr
 			}
@@ -359,18 +361,20 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		}
 		if err := saveGroup(ctx, pool, tenantID, storeID, inbox.ID, token, session, group.events, result, clock()); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
-				announceConversationDone(group)
+				// 租约丢了，别的 worker 会接手重跑这组事件，回答不会丢：按「没有结果」发 ok（run_id 保留），前端重新取会话看到仍在处理会再订阅，不显示失败。
+				announceConversationDone(group, RunResult{}, nil)
 				return false, err
 			}
-			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), noRetryForConversation(group.subject, err), RunResult{})
-			announceConversationDone(group)
+			saveErr := noRetryForConversation(group.subject, err)
+			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), saveErr, RunResult{})
+			announceConversationFailed(group, result, saveErr, failErr)
 			if failErr != nil {
 				return false, failErr
 			}
 			logger.Warn("store ai: save failed", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "err", err)
 		} else {
 			// 回答已在上面的事务里存库并提交，这时才通知订阅者重新取会话。
-			announceConversationDone(group)
+			announceConversationDone(group, result, nil)
 			if result.AfterSave != nil {
 				result.AfterSave(ctx)
 			}

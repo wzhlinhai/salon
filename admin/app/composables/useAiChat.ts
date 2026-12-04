@@ -20,13 +20,6 @@ export interface DraftEditing {
   summary: string
 }
 
-// AI 正在回的这句：流里来的文字、正在做的事（工具的中文名）和计划清单。存库后由取回的记录替换。
-export interface StreamingReply {
-  text: string
-  tool: string
-  plan: PlanStep[]
-}
-
 type ConversationDetail = components['schemas']['ConversationDetail']
 
 export const MAX_MESSAGE = 4000
@@ -99,12 +92,7 @@ export function useAiChat() {
         if (current !== generation.value) return
         // 流里来了事件说明还在办：和轮询看到 pending 一样，算 AI 在回话。
         sending.value = true
-        const shown = streaming.value ?? { text: '', tool: '', plan: [] }
-        if (event.kind === 'delta') streaming.value = { ...shown, text: shown.text + event.text, tool: '' }
-        // 调工具前说的是过渡话（「我先查一下」），不是回答：换成正在用的工具，回答从工具之后重新显示。
-        else if (event.kind === 'tool') streaming.value = { ...shown, text: '', tool: event.label }
-        else if (event.kind === 'plan') streaming.value = { ...shown, plan: event.items }
-        else streaming.value = { text: '', tool: '', plan: [] }
+        streaming.value = applyStreamEvent(streaming.value, event)
       })
     } finally {
       clearTimeout(timer)

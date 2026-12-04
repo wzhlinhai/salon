@@ -20,7 +20,7 @@ func TestStreamDeliversToSubscribersOfThatConversationInOrder(t *testing.T) {
 	defer cancelOther()
 	aiconversations.PublishStream(id, aiconversations.StreamEvent{Kind: aiconversations.StreamDelta, Text: "一"})
 	aiconversations.PublishStream(id, aiconversations.StreamEvent{Kind: aiconversations.StreamTool, Text: "查"})
-	aiconversations.PublishStreamDone(id)
+	aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{})
 	for _, want := range []aiconversations.StreamEvent{
 		{Kind: aiconversations.StreamDelta, Text: "一"}, {Kind: aiconversations.StreamTool, Text: "查"}, {Kind: aiconversations.StreamDone},
 	} {
@@ -44,7 +44,7 @@ func TestStreamDeliversToSubscribersOfThatConversationInOrder(t *testing.T) {
 func TestStreamCancelStopsDeliveryAndPublishWithoutSubscribersIsHarmless(t *testing.T) {
 	id := uuid.New()
 	aiconversations.PublishStream(id, aiconversations.StreamEvent{Kind: aiconversations.StreamDelta, Text: "没人听"})
-	aiconversations.PublishStreamDone(id)
+	aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{})
 	events, cancel := aiconversations.SubscribeStream(id)
 	cancel()
 	cancel()
@@ -161,7 +161,7 @@ func TestStreamResetClearsAndDoneDropsTheReplayState(t *testing.T) {
 	}
 	assertNoEvent(t, events)
 	cancel()
-	aiconversations.PublishStreamDone(id)
+	aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{})
 	events, cancel = aiconversations.SubscribeStream(id)
 	defer cancel()
 	assertNoEvent(t, events)
@@ -186,7 +186,7 @@ func TestStreamReplayAndLiveEventsHaveNoGapAndNoDuplicate(t *testing.T) {
 				}
 			}
 			<-subscribed
-			aiconversations.PublishStreamDone(id)
+			aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{})
 		}()
 		<-started
 		events, cancel := aiconversations.SubscribeStream(id)
@@ -229,7 +229,7 @@ func TestStreamToolEventClearsTheReplayedText(t *testing.T) {
 		t.Fatalf("first event = %+v, want only the text after the last tool", got)
 	}
 	assertNoEvent(t, events)
-	aiconversations.PublishStreamDone(id)
+	aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{})
 }
 
 // 模型端（ai.StreamKind）和分发端（aiconversations.Stream*）两套事件名靠字符串对接，必须一一相等。
@@ -243,4 +243,19 @@ func TestStreamKindsMatchBetweenTheModelAndTheHub(t *testing.T) {
 			t.Errorf("ai kind %q != hub kind %q", pair[0], pair[1])
 		}
 	}
+}
+
+// 晚到的订阅者补发的文字和清单带这一轮的 run_id。
+func TestStreamSnapshotForLateSubscriberCarriesRunID(t *testing.T) {
+	id := uuid.New()
+	aiconversations.PublishStream(id, aiconversations.StreamEvent{Kind: aiconversations.StreamDelta, Text: "半句", RunID: "run-1"})
+	aiconversations.PublishStream(id, aiconversations.StreamEvent{Kind: aiconversations.StreamPlan, Text: `{"items":[]}`, RunID: "run-1"})
+	events, cancel := aiconversations.SubscribeStream(id)
+	defer cancel()
+	for _, kind := range []string{aiconversations.StreamDelta, aiconversations.StreamPlan} {
+		if got := nextEvent(t, events); got.Kind != kind || got.RunID != "run-1" {
+			t.Fatalf("snapshot event = %+v, want a %s of run-1", got, kind)
+		}
+	}
+	aiconversations.PublishStreamDone(id, aiconversations.StreamDoneInfo{RunID: "run-1"})
 }
