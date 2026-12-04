@@ -83,6 +83,9 @@ func run(args []string) (err error) {
 	}
 }
 
+// timed 报告这次运行要不要量耗时：实跑量，离线回放没有真实耗时，不量。
+func timed(replayPath string) bool { return replayPath == "" }
+
 func runSuite(outPath, recordPath, replayPath string) error {
 	suite, err := eval.LoadSuite()
 	if err != nil {
@@ -135,7 +138,7 @@ func runSuite(outPath, recordPath, replayPath string) error {
 	}
 	tb := eval.NewCLITB()
 	report, err := eval.Run(context.Background(), tb, suite, eval.RunConfig{
-		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now,
+		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(replayPath),
 		Prices: prices, PriceModel: priceModel, Compaction: compaction,
 	}, factory)
 	if err != nil {
@@ -211,6 +214,7 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
 	printUsage(report.Aggregates.Usage)
+	printLatency(report.Aggregates.Latency)
 	if report.KnownGaps.Overall.Cases > 0 {
 		fmt.Printf("\n已知缺口（单独统计）：%d 条，通过率 %.1f%%\n", report.KnownGaps.Overall.Cases, report.KnownGaps.Overall.OverallAccuracy*100)
 	}
@@ -226,6 +230,29 @@ func printUsage(usage eval.UsageReport) {
 		tokenText(usage.InputTokens), tokenText(usage.CachedInputTokens), rateText(usage.CacheHitRate),
 		tokenText(usage.OutputTokens), costText(usage.EstimatedCost))
 }
+
+// printLatency 打印延迟一行。
+func printLatency(latency *eval.LatencyReport) { fmt.Println(latencyLine(latency)) }
+
+// latencyLine 是延迟一行；没有的项（离线回放没有耗时）写「—」。
+func latencyLine(latency *eval.LatencyReport) string {
+	if latency == nil {
+		return "延迟：—"
+	}
+	return fmt.Sprintf("延迟：首个回复 %s  总时长 %s  模型调用 %s",
+		percentilesText(latency.FirstReplyMS, secondsText), percentilesText(latency.TotalMS, secondsText), percentilesText(latency.ModelCalls, countText))
+}
+
+func percentilesText(p *eval.Percentiles, format func(int64) string) string {
+	if p == nil {
+		return "—"
+	}
+	return "p50 " + format(p.P50) + " p90 " + format(p.P90)
+}
+
+func secondsText(ms int64) string { return fmt.Sprintf("%.1fs", float64(ms)/1000) }
+
+func countText(n int64) string { return fmt.Sprint(n) }
 
 func tokenText(value *int64) string {
 	if value == nil {

@@ -38,8 +38,11 @@ type RunConfig struct {
 	PriceModel string
 	// Compaction 是对话上下文压缩的窗口和阈值；全零值用默认配置。aieval 按 AI_CONTEXT_WINDOW 填，和 salon serve 一致。
 	Compaction ai.CompactConfig
-	// Now 是报告时间和耗时用的时钟；不填时使用固定评测时刻，耗时记为零。
+	// Now 是报告时间和耗时用的时钟；不填时使用固定评测时刻。
 	Now func() time.Time
+	// Timed 为真时才量每条用例的首个回复时间和整次时长（对话改用流式，和线上一致）；
+	// 离线回放和 oracle 没有真实耗时，不能置真，报告里这两项缺省。
+	Timed bool
 }
 
 // Run 为每条用例新建隔离门店并执行一次对话，返回完整报告。
@@ -82,9 +85,17 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 			}
 			chat = chat.WithExtension(ai.Extension{Recalled: storeai.RecalledMemory(files)})
 		}
-		started := cfg.Now()
+		var timer *replyTimer
+		if cfg.Timed {
+			timer = newReplyTimer(cfg.Now)
+			chat = chat.WithStream(timer.Event)
+		}
 		answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
-		latency := cfg.Now().Sub(started)
+		// 计时在 Ask 返回时立即取，不含后面的收尾和评分。
+		var total, first int64
+		if timer != nil {
+			total, first = timer.Finish()
+		}
 		if askErr == nil {
 			if finisher, ok := model.(interface{ Finish() error }); ok {
 				askErr = finisher.Finish()
@@ -95,7 +106,9 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool)
 		}
 		result := ScoreCase(resolved, Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}, askErr)
-		result.LatencyMS = latency.Milliseconds()
+		if timer != nil {
+			result.LatencyMS, result.FirstReplyMS = &total, &first
+		}
 		result.ModelCalls = counted.Count()
 		result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
 		tools := fixture.Shop.Registry.ChatTools(caller)

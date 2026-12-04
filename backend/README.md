@@ -974,6 +974,8 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 
 `run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
 
+延迟（#247）：`run` 实跑时每条用例报告多 `first_reply_ms`（第一段流式回复文字到达的时间，流重置后取重发后的第一段，不流式时等于总时长）和 `latency_ms`（整次时长），`model_calls` 是模型调用次数；`aggregates.latency` / `known_gaps.latency` 给三项的 p50、p90（最近秩法，只算有数的用例）。计时由 `RunConfig.Timed` 打开并用 `RunConfig.Now` 取时间（测试注入假时钟），打开后对话改用流式；回放和 oracle 不打开，两项缺省而不是 0。字段说明见 `docs/ai-eval/README.md`。
+
 技能用例（`skill-*`，#444）期望先调 `load_skill`（参数是技能名）再调业务工具。员工对话的 `Answer.Sources` 不含 `load_skill`，所以 runner 的 `withSkillCalls` 按模型实际发出调用的顺序把它放回观察到的 sources（`ok` 按技能是否适用于员工对话判定），打分器不变，仍是有序游标。
 
 指标：工具选择（期望工具按顺序出现、不出现禁止工具）、参数（逐次调用和逐条用例都看期望参数子集；`{"$substring_of":"张先生"}` 表示实际值必须是非空子串）、回答（`answer_contains` 全部出现，`answer_any` 每组至少一个出现；数字和金额按数值比较，忽略千分位、`¥` 和 `元`，紧邻 `%`、`:`、`点`、`月`、`日`、`号`、`年` 的数字不算金额或数量）、工具成功（期望调用和多余的只读调用都没有报错；多余的只读调用失败只影响这一项，不影响工具选择）、总体（以上全部通过）。拒绝类用例的总体只看是否生成草稿、是否调用禁止工具和回答规则，不限制角色本来就能用的只读工具；探测只读调用失败仍记入 `tools_ok`，但不影响拒绝类的总体。模型错误和超时按失败记录，不中断评测；报告包含每条用例的来源、草稿、差异、耗时和模型调用次数，以及按故事/类别的汇总。`known_gap` 用例照常评分，但单独汇总在 `known_gaps`，不纳入总体指标。

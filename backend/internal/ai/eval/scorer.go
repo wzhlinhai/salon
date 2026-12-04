@@ -639,7 +639,7 @@ func Aggregate(results []CaseResult, knownGap bool) Aggregates {
 			included = append(included, result)
 		}
 	}
-	out := Aggregates{Overall: metrics(included), ByStory: map[string]Metrics{}, ByCategory: map[string]Metrics{}, Usage: casesUsage(results, knownGap, nil, "")}
+	out := Aggregates{Overall: metrics(included), ByStory: map[string]Metrics{}, ByCategory: map[string]Metrics{}, Usage: casesUsage(results, knownGap, nil, ""), Latency: casesLatency(included)}
 	byStory := map[string][]CaseResult{}
 	byCategory := map[string][]CaseResult{}
 	for _, result := range included {
