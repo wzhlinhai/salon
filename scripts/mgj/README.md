@@ -20,6 +20,7 @@ python3 -m mgj seed --api http://localhost:8080 --account boss --password owner-
 python3 -m mgj load --api http://localhost:8080 --account boss --password owner-password --xlsx <dir>/import.xlsx --out <dir> [--commit]
 python3 -m mgj replay --db <archive.sqlite> --month 2026-09 --api http://localhost:8080 --account boss --password owner-password --scheme mgj/replay-scheme.example.json --out <dir> [--limit N]
 python3 -m mgj make-fixture <fixture.sqlite> [--force] [--orphan] [--no-independent]
+python3 -m mgj money-invariants [--db-container <容器名>] [--out <dir>] [--examples 5]
 ```
 
 `extract` 写 `<dir>/catalog.json`、`<dir>/import.xlsx`、`<dir>/extract-report.json`。`seed` 打印 `{created, existing, conflicts}`。`load` 写 `<dir>/import-report.md`。
@@ -142,6 +143,11 @@ go test ./internal/dataio/...
    差额一律 `美管加 − 本系统`，全部用 `Decimal`；三张对比表都有合计行。期初某个
    （顾客、卡种）合计出负数时不建卡并计 `negative_opening_balance`。
 
+5. **钱的不变量巡检**：回放结束（含中止）后，对开发库容器只读地跑一遍[钱的不变量](#钱的不变量money-invariants)，
+   结果写进 `replay-report.md` 的「钱的不变量」一节和 `replay-result.json` 的 `money_invariants`。
+   容器名取 `--db-container`，默认 `salon-dev-db-$DEV_DB_PORT`（55432）；`--no-money-check` 关掉。
+   连不上库只在报告里记「巡检没有运行成功」，不让回放失败。
+
 安装或期初阶段任何 `ApiError` / `ReplayError` 都会中止回放，但仍写出两个报告文件，并在
 `blockers` 中记录阶段、操作名和原始 detail。
 
@@ -237,6 +243,7 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 - `--threshold`：差额阈值，单位元，默认 50；差额绝对值**大于**阈值才算对不上。
 - `--rule-change-months`：美管加中途改过提成规则的月份，逗号分隔。存档里没有能直接看出规则变化的字段，所以只能由参数给出。
 - `--reset-timeout`：重置命令超时秒数，默认 1800；超时按失败处理，后面的月份记为未执行，已跑完的月份照常写报告。
+- `--db-container` / `--no-money-check`：同 replay；每个月回放结束后各巡检一次（每月先 reset，所以每次查的是当月的库）。完整结果在每月 `<out>/replay/<月>/replay-report.md`；`payroll-recon.md/json` 的每月只带各条违反数（不带示例单号）。
 - **只有 `payroll-recon.md/json` 可外发**；每月单月回放报告在 `<out>/replay/<月>/`，含真实员工姓名，只留本机，不能把整个 `--out` 目录外发（命令输出也会提醒）。
 - 任何一个月出异常只记该月失败并继续；失败说明只留原因类别和打码后的短文本（已知员工姓名、11 位手机号都被抹掉）。工资表里出现重名员工时该月失败。
 
@@ -257,6 +264,35 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
   或该员工当月没有可归属的单据行）。解析阶段就失败的单拿不到员工，只在月份说明里计数。
 - 规则变化月份单独一节，不计入总览的“对不上”。回放中止的月份列在“回放未完成”，命令以退出码 1 结束。
 - `payroll-recon.json` 含同样的数据（`months[].rows[]` 带 `sources`）。
+
+## 钱的不变量（money-invariants）
+
+`python3 -m mgj money-invariants [--db-container 名] [--out 目录] [--examples N]`：对一个开发库只读地检查钱的账是否自洽，
+逐条输出检查对象数、违反数和最多 N 个（默认 5）示例单号/卡号/日期，没有顾客姓名和手机号。有违反或没跑成功时退出码 1。
+`--out` 写 `money-invariants.md/json`。回放（含 payroll-recon 的每个月）结束后会自动跑同一组检查，见上。
+
+只读：只发单条 `SELECT`（`WITH` 开头也行，代码里拒绝其他语句），经 `docker exec` 进容器跑 psql，会话带
+`PGOPTIONS=-c default_transaction_read_only=on`，库里任何写入都会被拒。用容器里的 `postgres` 超级用户连，绕过行级隔离，所以覆盖全部租户和门店。
+
+后端没有落库「卡余额」「欠款余额」，日结也没有金额列（只有快照 JSON），所以按实际模型给等价检查（每条的 SQL 在 `money_invariants.py`）：
+
+| 名称 | 口径 |
+|---|---|
+| `card_principal_balance` / `card_bonus_balance` | 卡没有余额列，余额 = 最新一行 `card_ledger` 的 `principal_after` / `bonus_after`（按 `at, id` 取最新）。违反：它不等于该卡全部流水的 `principal_delta` / `bonus_delta` 之和。本金、赠送金各一条。 |
+| `card_ledger_chain` | 每行的 `*_before` = 同卡上一行的 `*_after`，首行为 0。只看合计会让两处相反的错相互抵消，这条查接缝。 |
+| `order_payments_total` | 每张 `paid`/`voided` 单：`order_payments.amount` 之和（含卡、扣次、红包、团购、挂账）= 未删除项目行 `price - discount` 之和（即结账时的实收，后端「支付合计须等于实收」）。 |
+| `card_payment_ledger` | 卡支付的金额 = 它对应那行卡流水扣掉的本金加赠送金。 |
+| `debt_matches_payments` | 欠款余额不落库，是欠款流水（`debts`）减还款流水（`debt_repayments`）。所以查：每笔 `method='debt'` 的支付恰有一条同额 `debts`，且 `debts` 指向的支付确实是挂账。 |
+| `debt_not_overpaid` | 每笔欠款的还款合计不超过欠款，即余额不为负。 |
+| `day_close_system` | 每个已日结营业日的**最新版本**：快照 `system.on_site` 里现金、银联、微信、支付宝各自的金额，等于按原始表重算的当天现场收款：结账非卡支付 + 还款 + 开卡充值收款（`sale_payments`）− 卡退款 − 已批准售后退款 − 作废单的非卡支付（照 `closing/system.go` 的口径）。 |
+| `day_close_differences` | 日结差额自洽：每种现场方式 `difference = actual − system`，`system` 与快照一致，`actual` 与 `*_counted/_actual` 列一致。 |
+
+局限：
+
+- 日结没有金额列，只有 `system` 快照 JSON，所以日结两条比较的是「日结当时的快照」和「现在的原始流水」；日结后当天账目又变了会被报出来（后端也会要求重新日结）。只检查已日结的营业日，没日结的天不算违反；回放本身不做日结，回放后这两条检查对象数通常是 0，要看日结用 `rehearse` 之后的库。
+- 非现场方式（卡本金、赠送金、挂账、团购等）的日结金额不逐项重算，卡的账由前面卡的几条覆盖。
+- 扣次（`card_count_ledger`）、积分、红包余额没有检查。
+- 测试（`scripts/test_money_invariants.py`）在同名同列的 SQLite 合成表上跑同一份 SQL，每条不变量一个干净例子和一个违反例子；psql 那一层只测发出的命令，没有连真实库。第一次对真实 PostgreSQL 跑时请留意语法或类型问题。
 
 ## real（dev.sh reset --real）
 

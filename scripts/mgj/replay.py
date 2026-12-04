@@ -11,7 +11,7 @@ import sqlite3
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
-from . import extract, money, xlsx
+from . import extract, money, money_invariants, xlsx
 from .client import ApiError, Client
 
 MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -2084,6 +2084,9 @@ def render_report(result):
         )
         for row in result["backfilled_staff"]:
             lines.append("| " + cell(row["number"]) + " | " + cell(row["name"]) + " |")
+    if "money_invariants" in result:
+        lines.append("")
+        lines.extend(money_invariants.render_lines(result["money_invariants"])[:-1])
     lines.extend(["", "## 说明", ""])
     for note in result["notes"]:
         lines.append("- " + note)
@@ -2146,13 +2149,26 @@ def _blocker_result(month, today, bills, blockers, employee_skips):
     return result
 
 
+def _attach_money_invariants(result, db_container, records):
+    """db_container 给了就在回放后巡检开发库里钱的不变量，结果放进 result；不给则不检查。"""
+    if db_container is None:
+        return
+    check = money_invariants.check_container(db_container)
+    money_invariants.label_examples(
+        check, {record["order_id"]: record["bill_no"] for record in records if record.get("order_id")}
+    )
+    result["money_invariants"] = check
+
+
 def run(
-    db_path, month, api, account, password, scheme_path, out_dir, limit=None, records_out=None
+    db_path, month, api, account, password, scheme_path, out_dir, limit=None, records_out=None,
+    db_container=None,
 ):
     """执行安装、期初导入、逐单回放并写出报告。
 
     records_out 给一个列表时，把逐单记录追加进去（含每行项目的员工和标价），
     供工资对账归类差额来源；不给则行为不变。
+    db_container 是开发库容器名；给了就在回放结束后只读巡检钱的不变量并写进报告。
     """
     if not MONTH_PATTERN.match(month):
         raise RuntimeError("月份格式是 YYYY-MM")
@@ -2318,6 +2334,7 @@ def run(
             result["notes"].append(
                 "本次只回放前 " + str(limit) + " 张单；期初余额仍按整月计算。"
             )
+        _attach_money_invariants(result, db_container, records)
         _write_result(result, out)
         return result
     except PhaseError as error:
@@ -2334,6 +2351,7 @@ def run(
             [blocker],
             employees["skipped"] if employees else {},
         )
+        _attach_money_invariants(result, db_container, [])
         _write_result(result, out)
         raise RuntimeError(error.phase + " " + error.op + "：" + error.detail) from error
     finally:
