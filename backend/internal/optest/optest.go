@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
@@ -37,6 +38,7 @@ type App struct {
 	callers map[string]ops.Caller
 	instant *time.Time
 	aiModel ai.Model
+	prices  aiusage.Prices
 	build   func(aiAgent bool)
 }
 
@@ -62,7 +64,7 @@ func newApp(t testing.TB, pool *pgxpool.Pool, provider wechat.Provider) *App {
 		a.Handler, a.Registry = httpapi.New(pool, httpapi.Config{
 			Groupbuy: a.Groupbuy, Authenticate: a.authenticate, AuthenticateCustomer: svc.AuthenticateCustomer,
 			Login: svc.Login, CustomerLogin: customerLogin.Login, Now: a.Now, AIModel: a.currentAIModel,
-			AIAgent: aiAgent,
+			AIAgent: aiAgent, AIPrices: a.currentAIPrices(),
 		})
 	}
 	a.build(true)
@@ -77,6 +79,20 @@ func (a *App) SetAIModel(model ai.Model) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.aiModel = model
+}
+
+// SetAIPrices 按给定单价重建后端，用来验证运行记录和用量汇总里的花费估算。
+func (a *App) SetAIPrices(prices aiusage.Prices) {
+	a.mu.Lock()
+	a.prices = prices
+	a.mu.Unlock()
+	a.build(true)
+}
+
+func (a *App) currentAIPrices() aiusage.Prices {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prices
 }
 
 // AIModel 返回当前 AI 对话使用的模型。

@@ -1084,7 +1084,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对 */
+        /** 取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对、模型调用次数 token 和估算花费 */
         post: operations["get_ai_run"];
         delete?: never;
         options?: never;
@@ -1747,7 +1747,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度 */
+        /** 列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度、模型调用次数 token 和估算花费 */
         post: operations["list_ai_runs"];
         delete?: never;
         options?: never;
@@ -4062,6 +4062,8 @@ export interface components {
             subject: components["schemas"]["AIRunSubject"];
             /** Format: date-time */
             updated_at: string;
+            /** @description 这次运行（会话）下全部模型调用的用量，含子运行、压缩的调用；记忆提取不挂会话，不计入（只在用量页 memory 类别）；estimated_cost 为空表示用到的模型没配单价或没有已知 token，是未估算，不是 0 */
+            usage: components["schemas"]["UsageFigures"];
             waiting_for: string | null;
         };
         AIRunDetail: {

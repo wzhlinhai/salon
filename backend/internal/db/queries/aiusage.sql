@@ -22,6 +22,22 @@ JOIN ai_model_calls c ON c.store_id = sqlc.arg(store_id)
 GROUP BY d.i, c.run_kind, c.model
 ORDER BY d.i, c.run_kind, c.model;
 
+-- name: AIUsageBySessions :many
+-- 一批运行（会话）各自按模型分组的用量，给运行记录显示每次运行的花费；口径同 AIUsageByDay。
+-- 含子运行（delegate）、压缩的调用，它们记在父会话上；记忆提取不挂会话（session_id 为空），不计入，只在用量页的 memory 类别里。走 ai_model_calls_store_session 部分索引（store_id, session_id）。
+SELECT session_id::uuid AS session_id, model,
+       count(*)::bigint AS calls,
+       (count(*) FILTER (WHERE NOT ok))::bigint AS failures,
+       count(input_tokens)::bigint AS input_known_calls,
+       count(output_tokens)::bigint AS output_known_calls,
+       COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+       COALESCE(sum(cached_input_tokens) FILTER (WHERE input_tokens IS NOT NULL), 0)::bigint AS cached_input_tokens,
+       COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
+FROM ai_model_calls
+WHERE store_id = sqlc.arg(store_id) AND session_id = ANY(sqlc.arg(session_ids)::uuid[])
+GROUP BY session_id, model
+ORDER BY session_id, model;
+
 -- name: AIUsageByModelBetween :many
 -- 一个时间段内（左闭右开）本店按模型分组的 token 合计，给每日用量上限的缓存刷新用；口径同 AIUsageByDay：
 -- 未知 token 的行不进合计，缓存命中只统计输入已知的行。走 (store_id, called_at) 索引。

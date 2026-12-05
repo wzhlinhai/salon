@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -31,15 +32,21 @@ const (
 	runStepNotice = "notice"
 )
 
-// RegisterRuns 声明后台看 AI 运行记录的四个只读操作；都不向 AI 开放。
-func RegisterRuns(r *ops.Registry) {
+// RegisterRuns 声明后台看 AI 运行记录的四个只读操作；都不向 AI 开放。prices 是按模型配的单价，用来估算每次运行的花费。
+func RegisterRuns(r *ops.Registry, prices aiusage.Prices) {
 	ops.Register(r, ops.Operation[ListAIRunsInput, AIRunList]{
-		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度", Kind: ops.Read,
-		Permission: ops.LoggedIn, AI: ops.AINone, Handle: listAIRuns,
+		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度、模型调用次数 token 和估算花费", Kind: ops.Read,
+		Permission: ops.LoggedIn, AI: ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *ListAIRunsInput) (*AIRunList, error) {
+			return listAIRuns(ctx, env, in, prices)
+		},
 	})
 	ops.Register(r, ops.Operation[GetAIRunInput, AIRunDetail]{
-		Name: "get_ai_run", Summary: "取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对", Kind: ops.Read,
-		Permission: ops.LoggedIn, AI: ops.AINone, Handle: getAIRun,
+		Name: "get_ai_run", Summary: "取一次 AI 运行的详情：事件、计划清单、按顺序的消息和工具调用、子运行结论、收尾核对、模型调用次数 token 和估算花费", Kind: ops.Read,
+		Permission: ops.LoggedIn, AI: ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *GetAIRunInput) (*AIRunDetail, error) {
+			return getAIRun(ctx, env, in, prices)
+		},
 	})
 	ops.Register(r, ops.Operation[AIRunEndSummaryInput, AIRunEndSummary]{
 		Name: "ai_run_end_summary", Summary: "最近 7 个营业日里 AI 运行按结束原因（自然结束、软收尾、撞期限、失败）每天的个数", Kind: ops.Read,
@@ -86,16 +93,17 @@ type AIRunPlanProgress struct {
 
 // AIRun 是一次 AI 运行（一个会话）的概览；员工对话的会话不算运行。
 type AIRun struct {
-	ID         uuid.UUID         `json:"id"`
-	CreatedAt  time.Time         `json:"created_at"`
-	UpdatedAt  time.Time         `json:"updated_at"`
-	Subject    *AIRunSubject     `json:"subject"`
-	Status     string            `json:"status" enum:"active,waiting,closed"`
-	WaitingFor *string           `json:"waiting_for"`
-	Events     AIRunEvents       `json:"events"`
-	LastError  *string           `json:"last_error" doc:"会话里最近一条失败事件的失败原因；没有为空"`
-	EndReason  *string           `json:"end_reason" enum:"natural,wrap_up_time,wrap_up_loop,wrap_up_budget,deadline,failed" doc:"最近一次运行的结束原因：自然结束、进软收尾后结束（时间、循环、预算）、撞上运行期限、其他失败；没记的旧运行为空"`
-	Plan       AIRunPlanProgress `json:"plan"`
+	ID         uuid.UUID            `json:"id"`
+	CreatedAt  time.Time            `json:"created_at"`
+	UpdatedAt  time.Time            `json:"updated_at"`
+	Subject    *AIRunSubject        `json:"subject"`
+	Status     string               `json:"status" enum:"active,waiting,closed"`
+	WaitingFor *string              `json:"waiting_for"`
+	Events     AIRunEvents          `json:"events"`
+	LastError  *string              `json:"last_error" doc:"会话里最近一条失败事件的失败原因；没有为空"`
+	EndReason  *string              `json:"end_reason" enum:"natural,wrap_up_time,wrap_up_loop,wrap_up_budget,deadline,failed" doc:"最近一次运行的结束原因：自然结束、进软收尾后结束（时间、循环、预算）、撞上运行期限、其他失败；没记的旧运行为空"`
+	Plan       AIRunPlanProgress    `json:"plan"`
+	Usage      aiusage.UsageFigures `json:"usage" doc:"这次运行（会话）下全部模型调用的用量，含子运行、压缩的调用；记忆提取不挂会话，不计入（只在用量页 memory 类别）；estimated_cost 为空表示用到的模型没配单价或没有已知 token，是未估算，不是 0"`
 }
 
 // GetAIRunInput 选一个收件箱里的一次运行。
@@ -231,10 +239,10 @@ func runSession(ctx context.Context, env ops.Env, scope string, id uuid.UUID) (d
 }
 
 // runOverview 由会话行、它的事件和它的消息拼出概览；失败原因取最近一条失败事件的。
-func runOverview(row dbgen.ListAIRunSessionsRow, events []runEvent, history []ai.Message, mask func(string) string) AIRun {
+func runOverview(row dbgen.ListAIRunSessionsRow, events []runEvent, history []ai.Message, usage aiusage.UsageFigures, mask func(string) string) AIRun {
 	run := AIRun{
 		ID: row.ID, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
-		Status: row.Status, Events: AIRunEvents{Count: len(events), Kinds: []string{}},
+		Status: row.Status, Events: AIRunEvents{Count: len(events), Kinds: []string{}}, Usage: usage,
 	}
 	if row.WaitingFor != nil {
 		waitingFor := mask(*row.WaitingFor)
@@ -265,7 +273,16 @@ func runOverview(row dbgen.ListAIRunSessionsRow, events []runEvent, history []ai
 	return run
 }
 
-func listAIRuns(ctx context.Context, env ops.Env, in *ListAIRunsInput) (*AIRunList, error) {
+// runUsage 一次查询取一批运行各自的用量；没有调用的运行是零值（调用 0 次、花费为空）。
+func runUsage(ctx context.Context, env ops.Env, ids []uuid.UUID, prices aiusage.Prices) (map[uuid.UUID]aiusage.UsageFigures, error) {
+	rows, err := env.Q.AIUsageBySessions(ctx, dbgen.AIUsageBySessionsParams{StoreID: env.Caller.StoreID, SessionIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	return aiusage.SessionFigures(rows, prices), nil
+}
+
+func listAIRuns(ctx context.Context, env ops.Env, in *ListAIRunsInput, prices aiusage.Prices) (*AIRunList, error) {
 	if (in.BeforeUpdatedAt == nil) != (in.BeforeID == nil) {
 		return nil, ops.Rule("翻页要同时给 before_updated_at 和 before_id")
 	}
@@ -305,18 +322,22 @@ func listAIRuns(ctx context.Context, env ops.Env, in *ListAIRunsInput) (*AIRunLi
 			kind: summary.Kind, status: summary.Status, lastError: summary.LastError, createdAt: summary.CreatedAt.Time,
 		})
 	}
+	usage, err := runUsage(ctx, env, ids, prices)
+	if err != nil {
+		return nil, err
+	}
 	mask := phoneMasker(env)
 	for _, row := range rows {
 		history, err := sessionMessages(row.Messages)
 		if err != nil {
 			return nil, err
 		}
-		out.Runs = append(out.Runs, runOverview(row, bySession[row.ID], history, mask))
+		out.Runs = append(out.Runs, runOverview(row, bySession[row.ID], history, usage[row.ID], mask))
 	}
 	return out, nil
 }
 
-func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput) (*AIRunDetail, error) {
+func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput, prices aiusage.Prices) (*AIRunDetail, error) {
 	row, inboxID, err := runSession(ctx, env, in.Scope, in.ID)
 	if err != nil {
 		return nil, err
@@ -330,6 +351,10 @@ func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput) (*AIRunDetail
 		return nil, err
 	}
 	subRuns, err := env.Q.ListAIRunSubRuns(ctx, dbgen.ListAIRunSubRunsParams{StoreID: env.Caller.StoreID, SessionID: &row.ID})
+	if err != nil {
+		return nil, err
+	}
+	usage, err := runUsage(ctx, env, []uuid.UUID{row.ID}, prices)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +377,7 @@ func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput) (*AIRunDetail
 			DoneAt: doneAt, LastError: lastError, Payload: maskJSON(mask, event.Payload),
 		}
 	}
-	detail.Run = runOverview(row, events, history, mask)
+	detail.Run = runOverview(row, events, history, usage[row.ID], mask)
 	for _, item := range planFromHistory(history) {
 		detail.Plan = append(detail.Plan, AIRunPlanStep{Step: mask(item.Step), Status: item.Status})
 	}

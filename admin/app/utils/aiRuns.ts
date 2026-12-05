@@ -1,3 +1,5 @@
+import type { components } from '~/utils/api'
+
 // AI 运行记录页用的小工具：事件、对象、状态在页面上的叫法，一次运行的标题。
 // 运行记录只给人看 AI 做了什么，后端的 kind 认不出时原样显示，不拦。
 
@@ -68,4 +70,22 @@ export const END_REASON_LABELS: Record<string, string> = {
 
 export function endReasonLabel(reason: string): string {
   return END_REASON_LABELS[reason] ?? reason
+}
+
+// 一次运行的用量（后端 aiusage.UsageFigures，工单 #552）：没调过模型不显示；调过但没估出花费写「花费未估算」，不写 0。
+type RunUsage = Pick<components['schemas']['UsageFigures'], 'calls' | 'input_tokens' | 'cached_input_tokens' | 'output_tokens' | 'estimated_cost'>
+
+export function runCostText(usage: RunUsage): string {
+  if (!usage.calls) return ''
+  return usage.estimated_cost == null ? '花费未估算' : `¥${usage.estimated_cost}`
+}
+
+const tokenFormat = new Intl.NumberFormat('zh-CN')
+
+// 详情里的一行：调了几次模型、输入（含缓存命中）和输出 token、花费。
+export function runUsageText(usage: RunUsage): string {
+  if (!usage.calls) return ''
+  const input = `输入 ${tokenFormat.format(usage.input_tokens)} token`
+  const cached = usage.cached_input_tokens ? `（缓存命中 ${tokenFormat.format(usage.cached_input_tokens)}）` : ''
+  return `调了 ${usage.calls} 次模型 · ${input}${cached} · 输出 ${tokenFormat.format(usage.output_tokens)} token · ${runCostText(usage)}`
 }

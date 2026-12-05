@@ -136,6 +136,70 @@ func (q *Queries) AIUsageByModelBetween(ctx context.Context, arg AIUsageByModelB
 	return items, nil
 }
 
+const aIUsageBySessions = `-- name: AIUsageBySessions :many
+SELECT session_id::uuid AS session_id, model,
+       count(*)::bigint AS calls,
+       (count(*) FILTER (WHERE NOT ok))::bigint AS failures,
+       count(input_tokens)::bigint AS input_known_calls,
+       count(output_tokens)::bigint AS output_known_calls,
+       COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+       COALESCE(sum(cached_input_tokens) FILTER (WHERE input_tokens IS NOT NULL), 0)::bigint AS cached_input_tokens,
+       COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
+FROM ai_model_calls
+WHERE store_id = $1 AND session_id = ANY($2::uuid[])
+GROUP BY session_id, model
+ORDER BY session_id, model
+`
+
+type AIUsageBySessionsParams struct {
+	StoreID    uuid.UUID
+	SessionIds []uuid.UUID
+}
+
+type AIUsageBySessionsRow struct {
+	SessionID         uuid.UUID
+	Model             string
+	Calls             int64
+	Failures          int64
+	InputKnownCalls   int64
+	OutputKnownCalls  int64
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+}
+
+// 一批运行（会话）各自按模型分组的用量，给运行记录显示每次运行的花费；口径同 AIUsageByDay。
+// 含子运行（delegate）、压缩的调用，它们记在父会话上；记忆提取不挂会话（session_id 为空），不计入，只在用量页的 memory 类别里。走 ai_model_calls_store_session 部分索引（store_id, session_id）。
+func (q *Queries) AIUsageBySessions(ctx context.Context, arg AIUsageBySessionsParams) ([]AIUsageBySessionsRow, error) {
+	rows, err := q.db.Query(ctx, aIUsageBySessions, arg.StoreID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AIUsageBySessionsRow
+	for rows.Next() {
+		var i AIUsageBySessionsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.Model,
+			&i.Calls,
+			&i.Failures,
+			&i.InputKnownCalls,
+			&i.OutputKnownCalls,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAIChatTurn = `-- name: InsertAIChatTurn :exec
 INSERT INTO ai_chat_turns (tenant_id, store_id, conversation_id, started_at, first_reply_ms, total_ms, model_calls, ok)
 VALUES ($1, $2, $3, $4,
