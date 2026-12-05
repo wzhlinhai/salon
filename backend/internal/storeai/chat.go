@@ -482,7 +482,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
 		WithDelegate(r.classifierModel(in), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
 		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
-		Call: conversationToolCall(conversationID, conversationRunID(in.Events), memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now}.call),
+		Call: conversationToolCall(conversationID, conversationRunID(in.Events), memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events)}.call),
 	})
 	chat.WithGuard(conversationGuard, subRunGuard)
 	answer, err := chat.Ask(ctx, caller, draftID, asked)

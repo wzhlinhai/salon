@@ -439,11 +439,11 @@ func TestDeleteAIMemoryFileRewritesIndexAndKeepsOtherFiles(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for path, content := range map[string]string{"notes/a.md": "错的记忆", "notes/b.md": "对的记忆", "instructions.md": "规矩"} {
-			if err := storeai.WriteMemory(context.Background(), q, now, store.ID, path, content, testMeta(path)); err != nil {
+			if err := storeai.WriteMemory(context.Background(), q, now, store.ID, path, content, testMeta(path), testChange); err != nil {
 				return err
 			}
 		}
-		return storeai.WriteMemory(context.Background(), q, now, store.ID, "index.md", "notes/a.md [practice] — 错的记忆\nnotes/b.md [practice] — 对的记忆\n", testMeta("index.md"))
+		return storeai.WriteMemory(context.Background(), q, now, store.ID, "index.md", "notes/a.md [practice] — 错的记忆\nnotes/b.md [practice] — 对的记忆\n", testMeta("index.md"), testChange)
 	})
 	if err != nil {
 		t.Fatal(err)
