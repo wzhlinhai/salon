@@ -386,7 +386,7 @@ test('用次卡结账并在小票显示剩余次数', async ({ page }) => {
   await expect(page.getByTestId('receipt-cards')).toContainText('1 次')
 })
 
-test('计价卡试算刷新后保留默认收款行，卡余额支付要选卡', async ({ page }) => {
+test('只有一张储值卡时默认按卡计价、卡余额收款；改回不使用卡后卡余额支付要选卡', async ({ page }) => {
   const { token, suffix, staff, item, customer } = await seed()
   const cardType = await seedValueCard(token, suffix, customer.id, staff.id)
   const order = await api<{ id: string }>(token, 'open_order', {
@@ -397,27 +397,23 @@ test('计价卡试算刷新后保留默认收款行，卡余额支付要选卡',
   await page.goto('/cashier')
   await page.locator(`[data-order-id="${order.id}"]`).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  // 一张卡、余额 100 够付 88：计价卡默认选它，收款默认卡余额（工单 #539）。
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await expect(page.getByTestId('pick-card-hint')).toHaveCount(0)
   // 收款平时收起：一种方式按应收全额收，金额框不露，只写一句付没付清。
   const paid = page.getByTestId('payment-status')
   await expect(page.getByTestId('sale-payments').getByLabel('金额')).toHaveCount(0)
   await expect(paid).toHaveText('✓ 正好付清')
-
-  // 先点了卡余额再选计价卡：重新试算不把付款方式悄悄改回现金。
   const cardBalance = page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })
-  await cardBalance.click()
-  const firstPreview = page.waitForResponse(r => r.url().endsWith('/api/ops/preview_checkout'))
-  await page.getByLabel('计价卡').click()
-  await page.getByRole('option', { name: new RegExp(cardType.name) }).click()
-  await firstPreview
-  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
-  await expect(paid).toHaveText('✓ 正好付清')
   await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
 
-  const secondPreview = page.waitForResponse(r => r.url().endsWith('/api/ops/preview_checkout'))
+  // 改回不使用卡：重新试算不把付款方式悄悄改回现金，结账时拦下「先选计价卡」。
+  const preview = page.waitForResponse(r => r.url().endsWith('/api/ops/preview_checkout'))
   await page.getByLabel('计价卡').click()
   await page.getByRole('option', { name: '不使用卡', exact: true }).click()
-  await secondPreview
-  await page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true }).click()
+  await preview
+  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
 
   let checkoutCalls = 0
   await page.route('**/api/ops/checkout_orders', async (route) => {
@@ -427,6 +423,23 @@ test('计价卡试算刷新后保留默认收款行，卡余额支付要选卡',
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   await expect(page.getByText('卡余额支付请先选择计价卡', { exact: true })).toBeVisible()
   expect(checkoutCalls).toBe(0)
+})
+
+test('几张储值卡时不替人选卡，提示选一张，收款默认现金', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  await seedValueCard(token, suffix, customer.id, staff.id)
+  await seedValueCard(token, `${suffix}b`, customer.id, staff.id)
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByLabel('计价卡')).toContainText('不使用卡')
+  await expect(page.getByTestId('pick-card-hint')).toHaveText('有 2 张卡，选一张计价')
+  await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
 })
 
 test('结账进行中不能重复结账或切换挂单', async ({ page }) => {
