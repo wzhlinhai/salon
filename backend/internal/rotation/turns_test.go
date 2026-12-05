@@ -42,6 +42,22 @@ func TestJoinLeaveRelease(t *testing.T) {
 	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工不属于这个轮牌队列")
 }
 
+// TestJoinAndAssignRejectInactiveMember 证明：队列成员若在职状态已是离职（停用时没清掉成员关系的遗留数据），
+// 入牌和指定接客仍以「必须是本店在职员工」拒绝，而不是 500。直接改库造出这个状态，因为正常停用会先把人移出队列。
+func TestJoinAndAssignRejectInactiveMember(t *testing.T) {
+	s := openRotation(t)
+	left := s.members[0]
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	dbtest.Exec(t, tx, "UPDATE staff SET active=false,deactivated_at=clock_timestamp() WHERE id=$1", left)
+	dbtest.Commit(t, tx)
+	before := s.snapshot()
+	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
+	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
+	if s.snapshot() != before {
+		t.Fatal("rejected calls changed data")
+	}
+}
+
 func TestSkipPolicyAndReasons(t *testing.T) {
 	s := openRotation(t)
 	for _, member := range s.members[:3] {

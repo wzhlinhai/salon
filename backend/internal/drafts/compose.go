@@ -371,7 +371,8 @@ const trialNotFoundHint = "。如果要用到的对象还没建（比如新顾�
 // 单独事务里真跑、一律回滚，不留下任何数据。业务规则、找不到、无权和参数错误都拒绝；单张草稿的参数从不解析 $ 引用（确认时也不解析），错误前加「试跑没通过：」并保持原错误的状态码；
 // 找不到再补一句改用草稿组的提示。内部错误原样返回。试跑以起草人身份、按人工通道（ChannelHTTP）跑，不拒绝人工确认能通过的操作。
 func (s service) trialSingle(ctx context.Context, env ops.Env, operation string, params json.RawMessage) error {
-	// 试跑只返回错误、不把数据交给模型，所以按人工确认的通道（HTTP）跑：AI 通道没有 FullPhone，会拒掉人工确认其实能通过的操作（如授予店长）。
+	// 试跑只返回错误、不把数据交给模型，所以按人工确认的通道（HTTP）跑。#503 之后授予店长不再看通道，
+	// 目前两种通道在试跑里行为相同；这里仍按人工通道跑，免得以后有操作按通道拒绝时试跑和确认不一致。
 	caller := env.Caller
 	caller.Channel = ops.ChannelHTTP
 	err := s.registry.RunRolledBack(ctx, caller, env.Now, func(ctx context.Context, trial ops.Env) error {
