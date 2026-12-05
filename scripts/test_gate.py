@@ -58,7 +58,7 @@ class HeavyLockTests(unittest.TestCase):
 
     def test_heavy_gates_wait_for_each_other_and_light_gates_do_not(self):
         with tempfile.TemporaryDirectory() as folder:
-            env = dict(os.environ, GATE_HEAVY_LOCK=str(Path(folder) / 'heavy.lock'))
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(Path(folder) / 'heavy.lock'), GATE_HEAVY_SLOTS='1')
             first = self.run_gate(folder, 'first', 'sleep 1; : go test', env)
             time.sleep(0.3)
             second = self.run_gate(folder, 'second', ': mutchecks.py', env)
@@ -71,6 +71,48 @@ class HeavyLockTests(unittest.TestCase):
             self.assertEqual(records['first']['lock_wait'], 0)
             self.assertGreater(records['second']['lock_wait'], 0.4)
             self.assertNotIn('lock_wait', records['light'])
+
+    def run_all(self, *processes):
+        records = {}
+        for process in processes:
+            out, _ = process.communicate()
+            record = json.loads(out)
+            records[record['label']] = record
+        return records
+
+    def test_second_slot_runs_alongside_when_memory_allows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(Path(folder) / 'heavy.lock'),
+                       GATE_HEAVY_SLOTS='2', GATE_HEAVY_MEM_FLOOR_MB='0')
+            first = self.run_gate(folder, 'first', 'sleep 1; : go test', env)
+            time.sleep(0.3)
+            second = self.run_gate(folder, 'second', ': mutchecks.py', env)
+            records = self.run_all(first, second)
+            self.assertEqual((records['first']['slot'], records['first']['lock_wait']), (0, 0))
+            self.assertEqual(records['second']['slot'], 1)
+            self.assertLess(records['second']['lock_wait'], 0.4)
+
+    def test_second_slot_waits_when_memory_is_low(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(Path(folder) / 'heavy.lock'),
+                       GATE_HEAVY_SLOTS='2', GATE_HEAVY_MEM_FLOOR_MB=str(10 ** 9))
+            first = self.run_gate(folder, 'first', 'sleep 1; : go test', env)
+            time.sleep(0.3)
+            second = self.run_gate(folder, 'second', ': go test', env)
+            records = self.run_all(first, second)
+            self.assertEqual(records['second']['slot'], 0)
+            self.assertGreater(records['second']['lock_wait'], 0.4)
+
+    def test_e2e_takes_every_slot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(Path(folder) / 'heavy.lock'),
+                       GATE_HEAVY_SLOTS='2', GATE_HEAVY_MEM_FLOOR_MB='0')
+            first = self.run_gate(folder, 'first', 'sleep 1; : go test', env)
+            time.sleep(0.3)
+            e2e = self.run_gate(folder, 'e2e', ': npm run e2e', env)
+            records = self.run_all(first, e2e)
+            self.assertEqual(records['e2e']['slot'], -1)
+            self.assertGreater(records['e2e']['lock_wait'], 0.4)
 
 
 if __name__ == '__main__':
