@@ -253,7 +253,7 @@ func TestRotationDateRanges(t *testing.T) {
 		}
 		for _, op := range []string{"list_rotation_events", "get_rotation_stats"} {
 			r := ch.Call(t, owner, op, map[string]any{"from": "2026-02-30", "to": today})
-			if r.Status != 422 || ch.Name == "http" && r.Detail() != "validation failed" || ch.Name == "ai" && !strings.Contains(r.Detail(), "2026-02-30") {
+			if r.Status != 422 || ch.Name == "http" && r.Detail() != "validation failed" || ch.Name == "ai" && !strings.Contains(r.Detail(), "字段 from") {
 				t.Fatal(ch.Name, op, r)
 			}
 		}
