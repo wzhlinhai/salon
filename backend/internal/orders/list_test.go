@@ -220,7 +220,7 @@ func assertSchemaField(t *testing.T, ch optest.Channel, r optest.Result, field s
 		}
 		t.Fatal(ch.Name, "errors do not point to", field, r)
 	}
-	if !strings.Contains(r.Detail(), field+":") {
+	if !strings.Contains(r.Detail(), "字段 "+field+" ") {
 		t.Fatal(ch.Name, "detail does not point to", field, r)
 	}
 }

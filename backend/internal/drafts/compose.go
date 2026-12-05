@@ -311,6 +311,10 @@ func (s service) checkCompose(c ops.Caller, in *ComposeInput) ([]stepInput, stri
 		if err != nil {
 			return nil, "", err
 		}
+		// 步骤参数里的 utterance、summary 和单张起草同一规则：剥掉；组的原话和摘要在组上。
+		if raw, err = ops.StripDraftFields(raw); err != nil {
+			return nil, "", &StepError{Seq: seq, Operation: step.Operation, Err: err}
+		}
 		if err := checkRefs(seq, raw); err != nil {
 			return nil, "", &StepError{Seq: seq, Operation: step.Operation, Err: err}
 		}

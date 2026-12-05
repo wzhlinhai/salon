@@ -87,7 +87,7 @@ func TestGuestVisitRead(t *testing.T) {
 					if arg["date_to"] == "2026-02-30" {
 						field = "date_to"
 					}
-					detail = "invalid arguments: expected string to be RFC 3339 date (" + field + ": 2026-02-30)"
+					detail = "invalid arguments: 字段 " + field + " 不合要求：expected string to be RFC 3339 date"
 				}
 				if r.Status != 422 || r.Detail() != detail {
 					t.Fatal(r)

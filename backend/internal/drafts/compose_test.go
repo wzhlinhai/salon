@@ -293,6 +293,45 @@ func TestComposeTypeMismatchHidesGoTypeNames(t *testing.T) {
 	}
 }
 
+// 单张起草剥掉 utterance、summary，步骤参数里同样（#564）：模型照单张的习惯带上也能起草成功，步骤里的值直接丢掉。
+func TestComposeStepParamsMayCarryUtteranceAndSummary(t *testing.T) {
+	s := newComposeShop(t)
+	step := customerStep("带原话")
+	step["params"].(map[string]any)["utterance"] = "步骤里的原话"
+	step["params"].(map[string]any)["summary"] = "步骤里的摘要"
+	d := s.draft(t, s.Owner, step, s.open())
+	params := stepsOf(t, d)[0]["params"].(map[string]any)
+	if _, ok := params["utterance"]; ok || params["name"] != "带原话" {
+		t.Fatalf("step params = %v", params)
+	}
+	if _, ok := params["summary"]; ok {
+		t.Fatalf("step params = %v", params)
+	}
+	step["params"].(map[string]any)["utterance"] = 3
+	rejected(t, s.attempt(t, s.Owner, step, s.open()), 422, "第 1 步（create_customer）：invalid arguments: utterance must be a string")
+}
+
+// 步骤参数多了未知字段：错误指出步骤号和字段名，不带 Go 的 map 格式。
+func TestComposeStepSchemaErrorsAreReadable(t *testing.T) {
+	s := newComposeShop(t)
+	extra := customerStep("多字段")
+	extra["params"].(map[string]any)["nickname"] = "小王"
+	missing := map[string]any{"operation": "checkout_orders", "params": map[string]any{}}
+	wrongType := map[string]any{"operation": "create_customer", "params": map[string]any{"name": 5}}
+	for _, tc := range []struct{ name, want string }{
+		{"extra", "第 2 步（create_customer）：invalid arguments: 多了字段 nickname，这个操作的参数里没有它，去掉它"},
+		{"missing", "第 2 步（checkout_orders）：invalid arguments: 缺少字段 orders"},
+		{"wrong type", "第 2 步（create_customer）：invalid arguments: 字段 name 的类型不对，应为字符串"},
+	} {
+		step := map[string]map[string]any{"extra": extra, "missing": missing, "wrong type": wrongType}[tc.name]
+		r := s.attempt(t, s.Owner, s.open(), step)
+		rejected(t, r, 422, tc.want)
+		if strings.Contains(r.Detail(), "map[") {
+			t.Fatalf("%s: detail leaks a Go map: %s", tc.name, r.Detail())
+		}
+	}
+}
+
 func TestComposeStepsCarryOperationTitle(t *testing.T) {
 	s := newComposeShop(t)
 	d := s.draft(t, s.Owner, s.open(), s.checkout("$1.id", "100.00"))

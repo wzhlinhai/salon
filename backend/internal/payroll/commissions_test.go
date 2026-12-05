@@ -101,7 +101,7 @@ func TestPayrollCommissions(t *testing.T) {
 			reject(t, ch.Call(t, caller, "list_payroll_commissions", map[string]any{"month": month(m.AddDate(0, -1, 0)), "staff_id": id}), 409, "结算月不能早于开店的月份（"+month(m)+"）")
 			detail := "validation failed"
 			if ch.Name == "ai" {
-				detail = "invalid arguments: expected string to match pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ (month: 2026-13)"
+				detail = "invalid arguments: 字段 month 不合要求：expected string to match pattern ^[0-9]{4}-(0[1-9]|1[0-2])$"
 			}
 			reject(t, ch.Call(t, caller, "list_payroll_commissions", map[string]any{"month": "2026-13", "staff_id": id}), 422, detail)
 		}
