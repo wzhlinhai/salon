@@ -16,11 +16,13 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
   const run = (id: string, minutes: number, extra: object = {}) => ({
     id, created_at: at(minutes + 5), updated_at: at(minutes), subject: null, status: 'closed', waiting_for: null,
-    events: { count: 1, kinds: ['periodic_due'], first_at: at(minutes + 5) }, last_error: null, plan: { total: 0, done: 0 }, ...extra
+    events: { count: 1, kinds: ['periodic_due'], first_at: at(minutes + 5) }, last_error: null, plan: { total: 0, done: 0 },
+    usage: { calls: 0, failures: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, cache_hit_rate: null, estimated_cost: null }, ...extra
   })
   const failed = run('00000000-0000-4000-8000-000000000001', 1, {
     subject: { kind: 'aftersale', id: '00000000-0000-4000-8000-0000000000aa' }, status: 'waiting', waiting_for: '店长回话',
-    events: { count: 2, kinds: ['aftersale_created', 'draft_resolved'], first_at: at(10) }, last_error: '模型超时', plan: { total: 3, done: 1 }
+    events: { count: 2, kinds: ['aftersale_created', 'draft_resolved'], first_at: at(10) }, last_error: '模型超时', plan: { total: 3, done: 1 },
+    usage: { calls: 3, failures: 1, input_tokens: 12000, cached_input_tokens: 8000, output_tokens: 450, cache_hit_rate: 0.6667, estimated_cost: '0.0050' }
   })
   const firstPage = [failed, ...Array.from({ length: 49 }, (_, i) => run(`00000000-0000-4000-8000-1${String(i).padStart(11, '0')}`, i + 2))]
   const older = run('00000000-0000-4000-8000-000000000999', 500, { events: { count: 1, kinds: ['request'], first_at: at(505) } })
@@ -58,7 +60,7 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(row.getByTestId('run-failed')).toBeVisible()
   await expect(row.getByTestId('run-status')).toHaveText('在等')
   await expect(row.getByTestId('run-waiting')).toHaveText('在等：店长回话')
-  await expect(row.getByTestId('run-meta')).toHaveText('2 件事 · 计划 1/3')
+  await expect(row.getByTestId('run-meta')).toHaveText('2 件事 · 计划 1/3 · ¥0.0050')
 
   await page.getByTestId('runs-more').click()
   await expect(list.locator('[data-run]')).toHaveCount(51)
@@ -72,6 +74,7 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(detail.getByTestId('run-detail-failure')).toHaveText('出过错：模型超时')
   await expect(detail.getByTestId('run-detail-verify')).toHaveText('收尾核对打回 1 次，最近一次：还没问店长')
   await expect(detail.getByTestId('run-detail-plan').locator('li')).toHaveCount(3)
+  await expect(detail.getByTestId('run-detail-usage')).toHaveText('调了 3 次模型 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
   await expect(detail.getByTestId('run-detail-tools')).toHaveText('用了 1 次工具，1 次失败')
   await expect(detail.getByTestId('run-call-failed')).toHaveText('失败')
   await expect(detail.getByTestId('run-step-failed')).toHaveText('失败')
@@ -92,7 +95,8 @@ test('老板看每次运行怎么结束的，以及最近 7 天的统计', async
   const now = new Date().toISOString()
   const run = (id: string, endReason: string | null) => ({
     id, created_at: now, updated_at: now, subject: null, status: 'closed', waiting_for: null,
-    events: { count: 1, kinds: ['periodic_due'], first_at: now }, last_error: null, end_reason: endReason, plan: { total: 0, done: 0 }
+    events: { count: 1, kinds: ['periodic_due'], first_at: now }, last_error: null, end_reason: endReason, plan: { total: 0, done: 0 },
+    usage: { calls: 0, failures: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, cache_hit_rate: null, estimated_cost: null }
   })
   const wrapped = run('00000000-0000-4000-8000-000000000101', 'wrap_up_time')
   const natural = run('00000000-0000-4000-8000-000000000102', 'natural')

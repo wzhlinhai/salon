@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -70,16 +71,21 @@ type accumulator struct {
 }
 
 func (a *accumulator) add(row dbgen.AIUsageByDayRow, prices Prices) {
-	a.calls += row.Calls
-	a.failures += row.Failures
-	a.tokens.Input += row.InputTokens
-	a.tokens.Cached += row.CachedInputTokens
-	a.tokens.Output += row.OutputTokens
-	if row.InputKnownCalls == 0 && row.OutputKnownCalls == 0 {
+	a.addGroup(row.Model, row.Calls, row.Failures, row.InputKnownCalls+row.OutputKnownCalls, Tokens{Input: row.InputTokens, Cached: row.CachedInputTokens, Output: row.OutputTokens}, prices)
+}
+
+// addGroup 累计一个按模型分组的行：knownCalls 是返回了用量的调用数，为 0 时这一组没有花费可算。
+func (a *accumulator) addGroup(model string, calls, failures, knownCalls int64, tokens Tokens, prices Prices) {
+	a.calls += calls
+	a.failures += failures
+	a.tokens.Input += tokens.Input
+	a.tokens.Cached += tokens.Cached
+	a.tokens.Output += tokens.Output
+	if knownCalls == 0 {
 		return
 	}
 	a.costKnown = true
-	cost, ok := prices.Cost(row.Model, Tokens{Input: row.InputTokens, Cached: row.CachedInputTokens, Output: row.OutputTokens})
+	cost, ok := prices.Cost(model, tokens)
 	if !ok {
 		a.unpriced = true
 		return
@@ -174,6 +180,25 @@ func kindFigures(byKind map[string]*accumulator) []UsageKindFigures {
 	out := make([]UsageKindFigures, 0, len(kinds))
 	for _, kind := range kinds {
 		out = append(out, UsageKindFigures{RunKind: kind, UsageFigures: byKind[kind].figures()})
+	}
+	return out
+}
+
+// SessionFigures 把按会话和模型分组的用量行合成每个会话的 UsageFigures（口径同用量汇总）；没有调用的会话不在结果里。
+func SessionFigures(rows []dbgen.AIUsageBySessionsRow, prices Prices) map[uuid.UUID]UsageFigures {
+	accs := map[uuid.UUID]*accumulator{}
+	for _, row := range rows {
+		acc := accs[row.SessionID]
+		if acc == nil {
+			acc = &accumulator{}
+			accs[row.SessionID] = acc
+		}
+		acc.addGroup(row.Model, row.Calls, row.Failures, row.InputKnownCalls+row.OutputKnownCalls,
+			Tokens{Input: row.InputTokens, Cached: row.CachedInputTokens, Output: row.OutputTokens}, prices)
+	}
+	out := make(map[uuid.UUID]UsageFigures, len(accs))
+	for id, acc := range accs {
+		out[id] = acc.figures()
 	}
 	return out
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
-import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runEventLabel, runPlanText, runTitle } from '~/utils/aiRuns'
+import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runCostText, runEventLabel, runPlanText, runTitle, runUsageText } from '~/utils/aiRuns'
 
 // AI 运行记录（工单 #462）：门店 AI 和本人的 AI 每次被事情叫起来做了什么。
 // 列表一行一次运行：为了什么事、现在什么状态、出没出错、计划做到哪；点开从右侧滑出这一次的经过。
@@ -75,7 +75,8 @@ function runMeta(run: Run) {
   return [
     run.events.count ? `${run.events.count} 件事` : '',
     runPlanText(run.plan),
-    run.end_reason && run.end_reason !== 'natural' ? endReasonLabel(run.end_reason) : ''
+    run.end_reason && run.end_reason !== 'natural' ? endReasonLabel(run.end_reason) : '',
+    runCostText(run.usage)
   ].filter(Boolean).join(' · ')
 }
 
@@ -204,6 +205,7 @@ function prettyPayload(payload: unknown) {
             <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近一次：{{ endReasonLabel(detail.run.end_reason) }}</span>
             <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">出过错：{{ detail.run.last_error }}</span>
             <span v-if="toolCallCount" class="block text-muted tabular-nums" data-testid="run-detail-tools">用了 {{ toolCallCount }} 次工具<template v-if="failedCalls.size">，<span class="text-error">{{ failedCalls.size }} 次失败</span></template></span>
+            <span v-if="runUsageText(detail.run.usage)" class="block text-muted tabular-nums" data-testid="run-detail-usage">{{ runUsageText(detail.run.usage) }}</span>
             <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾核对打回 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
           </p>
 
