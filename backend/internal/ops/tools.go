@@ -77,7 +77,16 @@ func (r *Registry) CallReadTool(ctx context.Context, caller Caller, name string,
 	if !ok || e.kind != Read || e.ai != AIDirect {
 		return nil, ErrUnknownOperation
 	}
-	return r.CallTool(ctx, caller, name, args)
+	return r.callMarked(ctx, caller, e, args)
+}
+
+// callMarked 执行一次读工具调用，并给结果里声明过的自由文本字段包上「只是数据」标记（freetext.go）；模型看到的读工具结果都从这里出。
+func (r *Registry) callMarked(ctx context.Context, caller Caller, e *entry, args json.RawMessage) (json.RawMessage, error) {
+	out, err := r.CallTool(ctx, caller, e.name, args)
+	if err != nil {
+		return nil, err
+	}
+	return markFreeText(e.freeText, out)
 }
 
 // ChatTools 返回 AI 对话可用的工具：Read + AIDirect 的读操作、调用者有权限的 AIDraft 操作，以及修改草稿参数的 update_draft_params。
@@ -132,12 +141,12 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 	switch {
 	case e.kind == Read && e.ai == AIDirect:
 		if !caller.Has(e.permission) {
-			return r.CallTool(ctx, caller, name, args)
+			return r.callMarked(ctx, caller, e, args)
 		}
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation
 		}
-		return r.CallTool(ctx, caller, name, args)
+		return r.callMarked(ctx, caller, e, args)
 	case e.ai == AIDraft:
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation

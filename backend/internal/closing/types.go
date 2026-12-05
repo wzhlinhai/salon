@@ -82,7 +82,7 @@ type DayClose struct {
 	UnionpayActual money.Amount       `json:"unionpay_actual"`
 	WechatActual   money.Amount       `json:"wechat_actual"`
 	AlipayActual   money.Amount       `json:"alipay_actual"`
-	Note           *string            `json:"note" nullable:"true"`
+	Note           *string            `json:"note" nullable:"true" aitext:"staff"`
 	CreatedBy      uuid.UUID          `json:"created_by"`
 	CreatedAt      time.Time          `json:"created_at"`
 }
@@ -103,7 +103,7 @@ type DayCloseListItem struct {
 	UnionpayActual money.Amount       `json:"unionpay_actual"`
 	WechatActual   money.Amount       `json:"wechat_actual"`
 	AlipayActual   money.Amount       `json:"alipay_actual"`
-	Note           *string            `json:"note" nullable:"true"`
+	Note           *string            `json:"note" nullable:"true" aitext:"staff"`
 	Sealed         bool               `json:"sealed"`
 	CreatedAt      time.Time          `json:"created_at"`
 }

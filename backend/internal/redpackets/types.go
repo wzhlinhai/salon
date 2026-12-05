@@ -30,7 +30,7 @@ type RedPacket struct {
 	Status       string                `json:"status" enum:"available,used,revoked,expired"`
 	OrderID      *uuid.UUID            `json:"order_id" nullable:"true"`
 	UsedAmount   *money.Amount         `json:"used_amount" nullable:"true"`
-	RevokeReason *string               `json:"revoke_reason" nullable:"true"`
+	RevokeReason *string               `json:"revoke_reason" nullable:"true" aitext:"staff"`
 	RevokedBy    *uuid.UUID            `json:"revoked_by" nullable:"true"`
 	RevokedAt    *time.Time            `json:"revoked_at" nullable:"true"`
 }

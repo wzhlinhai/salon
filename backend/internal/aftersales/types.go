@@ -68,7 +68,7 @@ type AftersaleRefund struct {
 type AftersaleEvent struct {
 	ID    uuid.UUID `json:"id"`
 	Kind  string    `json:"kind" enum:"created,approved,rejected"`
-	Note  *string   `json:"note,omitempty" nullable:"true"`
+	Note  *string   `json:"note,omitempty" nullable:"true" aitext:"staff"`
 	Actor staff.Ref `json:"actor"`
 	At    time.Time `json:"at"`
 }
@@ -112,12 +112,12 @@ type Aftersale struct {
 	ApprovedAt        *time.Time        `json:"approved_at,omitempty"`
 	RejectedBy        *staff.Ref        `json:"rejected_by,omitempty"`
 	RejectedAt        *time.Time        `json:"rejected_at,omitempty"`
-	RejectNote        *string           `json:"reject_note,omitempty"`
+	RejectNote        *string           `json:"reject_note,omitempty" aitext:"staff"`
 	ID                uuid.UUID         `json:"id"`
 	OrderID           uuid.UUID         `json:"order_id"`
 	Order             AftersaleOrder    `json:"order"`
 	Type              string            `json:"type" enum:"repair,redo,partial_refund,full_refund"`
-	Reason            string            `json:"reason"`
+	Reason            string            `json:"reason" aitext:"staff"`
 	Status            string            `json:"status" enum:"pending,approved,rejected"`
 	BusinessDate      string            `json:"business_date" format:"date"`
 	CreatedBy         staff.Ref         `json:"created_by"`

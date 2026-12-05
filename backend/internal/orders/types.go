@@ -64,7 +64,7 @@ type BookingConflict struct {
 type OrderGroupbuy struct {
 	RedemptionID  uuid.UUID    `json:"redemption_id"`
 	DealID        uuid.UUID    `json:"deal_id"`
-	DealName      string       `json:"deal_name"`
+	DealName      string       `json:"deal_name" aitext:"staff"`
 	Platform      string       `json:"platform"`
 	PurchasePrice money.Amount `json:"purchase_price"`
 	StorePrice    money.Amount `json:"store_price"`
@@ -86,7 +86,7 @@ type OrderItem struct {
 	LevelID         *uuid.UUID          `json:"level_id" nullable:"true"`
 	RemovedAt       *time.Time          `json:"removed_at" nullable:"true"`
 	RemovedBy       *uuid.UUID          `json:"removed_by" nullable:"true"`
-	RepriceReason   *string             `json:"reprice_reason" nullable:"true"`
+	RepriceReason   *string             `json:"reprice_reason" nullable:"true" aitext:"staff"`
 	AddedAt         time.Time           `json:"added_at"`
 	CategoryRatio   int16               `json:"-" doc:"加项目时留存的类别业绩比例"`
 	Positions       []OrderItemPosition `json:"positions"`
@@ -263,7 +263,7 @@ type PreviewCheckout struct {
 // OrderVoid 是保留原单的反向单。
 type OrderVoid struct {
 	ID           uuid.UUID `json:"id"`
-	Reason       string    `json:"reason"`
+	Reason       string    `json:"reason" aitext:"staff"`
 	BusinessDate string    `json:"business_date" format:"date"`
 	VoidedBy     uuid.UUID `json:"voided_by"`
 	At           time.Time `json:"at"`

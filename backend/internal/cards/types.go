@@ -122,7 +122,7 @@ type CardLedgerEntry struct {
 	OtherCardID     *uuid.UUID      `json:"other_card_id,omitempty"`
 	ID              uuid.UUID       `json:"id"`
 	Kind            string          `json:"kind"`
-	Reason          string          `json:"reason,omitempty"`
+	Reason          string          `json:"reason,omitempty" aitext:"staff"`
 	PrincipalBefore money.Amount    `json:"principal_before"`
 	PrincipalDelta  money.Change    `json:"principal_delta"`
 	PrincipalAfter  money.Amount    `json:"principal_after"`
@@ -191,7 +191,7 @@ type CardAdjustmentBalance struct {
 type CardAdjustment struct {
 	Counts         []CardCountEntry       `json:"counts"`
 	ID             uuid.UUID              `json:"id"`
-	Reason         string                 `json:"reason"`
+	Reason         string                 `json:"reason" aitext:"staff"`
 	ExpiryBefore   *CardExpiry            `json:"expiry_before,omitempty"`
 	ExpiryAfter    *CardExpiry            `json:"expiry_after,omitempty"`
 	CardTypeBefore *CardAdjustmentType    `json:"card_type_before,omitempty"`
@@ -266,7 +266,7 @@ type CardCountEntry struct {
 	GiftBefore   int32           `json:"gift_before"`
 	GiftDelta    int32           `json:"gift_delta"`
 	GiftAfter    int32           `json:"gift_after"`
-	Reason       string          `json:"reason,omitempty"`
+	Reason       string          `json:"reason,omitempty" aitext:"staff"`
 	BusinessDate string          `json:"business_date"`
 	At           time.Time       `json:"at"`
 	Actor        CardLedgerActor `json:"actor"`

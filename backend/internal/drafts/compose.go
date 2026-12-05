@@ -29,9 +29,9 @@ type DraftStep struct {
 	Seq       int32           `json:"seq" doc:"从 1 起的步号"`
 	Operation string          `json:"operation"`
 	Title     string          `json:"title" doc:"这个操作的中文名（注册时的说明），查不到时为空"`
-	Params    json.RawMessage `json:"params" doc:"这一步的参数；值为 \"$N.字段\" 的是对第 N 步执行结果的引用，执行时才换成真实的值"`
-	Preview   json.RawMessage `json:"preview" doc:"起草时在事务里真跑这一步、再整组回滚得到的执行结果"`
-	Result    json.RawMessage `json:"result" nullable:"true" doc:"确认后这一步的执行结果；未确认时为空"`
+	Params    json.RawMessage `json:"params" aitext:"staff" doc:"这一步的参数；值为 \"$N.字段\" 的是对第 N 步执行结果的引用，执行时才换成真实的值"`
+	Preview   json.RawMessage `json:"preview" aitext:"staff" doc:"起草时在事务里真跑这一步、再整组回滚得到的执行结果"`
+	Result    json.RawMessage `json:"result" aitext:"staff" nullable:"true" doc:"确认后这一步的执行结果；未确认时为空"`
 	HighRisk  bool            `json:"high_risk" doc:"这一步是高风险操作；确认时先按当时的数据算代码预览，预览出错整组不执行"`
 }
 

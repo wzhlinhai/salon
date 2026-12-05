@@ -203,7 +203,7 @@ type ListRotationEventsInput struct {
 type RotationEvent struct {
 	Staff        *staff.Ref `json:"staff"`
 	Reason       *string    `json:"reason" nullable:"true"`
-	Note         *string    `json:"note" nullable:"true"`
+	Note         *string    `json:"note" nullable:"true" aitext:"staff"`
 	OrderID      *uuid.UUID `json:"order_id" nullable:"true"`
 	Designated   *bool      `json:"designated" nullable:"true"`
 	FromPosition *int       `json:"from_position" nullable:"true"`

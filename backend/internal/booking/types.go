@@ -78,8 +78,8 @@ type AppointmentEvent struct {
 	ToEndsAt     time.Time        `json:"to_ends_at"`
 	FromStaff    *staff.Ref       `json:"from_staff"`
 	ToStaff      staff.Ref        `json:"to_staff"`
-	Reason       *string          `json:"reason" nullable:"true"`
-	Note         *string          `json:"note" nullable:"true"`
+	Reason       *string          `json:"reason" nullable:"true" aitext:"staff"`
+	Note         *string          `json:"note" nullable:"true" aitext:"staff"`
 	ID           uuid.UUID        `json:"id"`
 	Kind         string           `json:"kind" enum:"create,reschedule,confirm,complete,cancel,no_show"`
 	Actor        AppointmentActor `json:"actor"`
@@ -96,7 +96,7 @@ func (Appointment) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema
 type Appointment struct {
 	Customer  *AppointmentCustomer `json:"customer" doc:"私约占位不关联顾客"`
 	OrderID   *uuid.UUID           `json:"order_id" nullable:"true"`
-	Note      *string              `json:"note" nullable:"true"`
+	Note      *string              `json:"note" nullable:"true" aitext:"customer"`
 	ID        uuid.UUID            `json:"id"`
 	Kind      string               `json:"kind" enum:"appointment,block"`
 	Status    string               `json:"status" enum:"pending,confirmed,completed,cancelled,no_show"`

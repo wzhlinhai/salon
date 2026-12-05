@@ -34,8 +34,8 @@ type ServiceRecord struct {
 	ID          uuid.UUID `json:"id"`
 	OrderID     uuid.UUID `json:"order_id"`
 	OrderItemID uuid.UUID `json:"order_item_id"`
-	Result      *string   `json:"result" nullable:"true"`
-	Formula     *string   `json:"formula" nullable:"true"`
+	Result      *string   `json:"result" nullable:"true" aitext:"staff"`
+	Formula     *string   `json:"formula" nullable:"true" aitext:"staff"`
 	Feedback    *string   `json:"feedback" nullable:"true" enum:"satisfied,neutral,unsatisfied"`
 	RecordedBy  uuid.UUID `json:"recorded_by" doc:"最后一次写的人"`
 	CreatedAt   time.Time `json:"created_at"`
