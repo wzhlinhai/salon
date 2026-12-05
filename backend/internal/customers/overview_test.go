@@ -232,6 +232,8 @@ VALUES ($1,$2,$3,$4,'adjust',50,0,50,0,0,0,$5,$6,clock_timestamp()+interval '1 h
 	f.insertAppointment("today_voided", "confirmed", f.at(0, 13), f.staffA)
 	f.insertAppointment("today_merged", "pending", f.at(0, 14), f.staffA)
 	f.insertAppointment("today_old_paid", "confirmed", f.at(0, 15), f.staffA)
+	// 今天已取消的预约不算今天要来（顾客 none 没有任何别的今天记录）。
+	f.insertAppointment("none", "cancelled", f.at(0, 12), f.staffA)
 	f.allowBlockWithCustomer()
 	f.insertBlockFor("today_block", "confirmed", f.at(0, 16), f.staffA)
 	f.insertAppointment("appt", "pending", f.at(3, 10), f.staffA)
@@ -248,6 +250,8 @@ VALUES ($1,$2,$3,$4,'adjust',50,0,50,0,0,0,$5,$6,clock_timestamp()+interval '1 h
 	f.insertBlockFor("due_block", "confirmed", f.at(3, 13), f.staffA)
 
 	f.foreignOrderFor("one", day(-1))
+	// 别店今天的已结账单不算本店到店（顾客 today_booked 今天在本店有预约、没有单）。
+	f.foreignOrderFor("today_booked", day(0))
 
 	for _, key := range []string{"one", "cards"} {
 		s.call("assign_customer_responsible", map[string]any{"customer_ids": []any{f.ids[key]}, "staff_id": f.staffB}, 200)

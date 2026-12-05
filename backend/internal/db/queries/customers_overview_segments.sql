@@ -67,6 +67,22 @@ next_appointments AS (
     AND a.status IN ('pending','confirmed') AND a.starts_at >= sqlc.arg(now)::timestamptz
   ORDER BY a.customer_id,a.starts_at,a.id
 ),
+-- 每个集合一次扫出「本月到店、今天有预约、今天到店」的顾客，再按顾客 ID 连接；不在每位顾客上各跑一次相关子查询。
+month_visits AS (
+  SELECT DISTINCT po.customer_id FROM paid_orders po
+  WHERE date_trunc('month',po.business_date)::date=date_trunc('month',sqlc.arg(today)::date)::date
+),
+today_appointments AS (
+  SELECT DISTINCT a.customer_id FROM appointments a
+  WHERE a.store_id=sqlc.arg(store_id) AND a.kind='appointment'
+    AND a.status IN ('pending','confirmed','completed')
+    AND a.starts_at >= sqlc.arg(today_start)::timestamptz AND a.starts_at < sqlc.arg(today_end)::timestamptz
+),
+arrived_today AS (
+  SELECT DISTINCT o.customer_id FROM orders o
+  WHERE o.store_id=sqlc.arg(store_id)
+    AND o.status NOT IN ('voided','merged') AND o.business_date=sqlc.arg(today)::date
+),
 metrics AS (
   SELECT b.*,
          COALESCE(v.visit_count,0)::int AS visit_count,
@@ -87,30 +103,21 @@ metric_rows AS (
          COALESCE(ba.stored_balance,0) AS stored_balance,
          COALESCE(cc.count_remaining,0)::bigint AS count_remaining,
          na.id AS next_appointment_id,
-         EXISTS (
-           SELECT 1 FROM paid_orders po
-           WHERE po.customer_id=e.id AND date_trunc('month',po.business_date)::date=date_trunc('month',sqlc.arg(today)::date)::date
-         ) AS visited_this_month,
-         EXISTS (
-           SELECT 1 FROM appointments a
-           WHERE a.store_id=sqlc.arg(store_id) AND a.kind='appointment'
-             AND a.status IN ('pending','confirmed','completed')
-             AND a.customer_id=e.id
-             AND a.starts_at >= sqlc.arg(today_start)::timestamptz AND a.starts_at < sqlc.arg(today_end)::timestamptz
-         ) AS has_today_appointment,
-         EXISTS (
-           SELECT 1 FROM orders o
-           WHERE o.store_id=sqlc.arg(store_id) AND o.customer_id=e.id
-             AND o.status NOT IN ('voided','merged') AND o.business_date=sqlc.arg(today)::date
-         ) AS arrived,
+         (mv.customer_id IS NOT NULL) AS visited_this_month,
+         (ta.customer_id IS NOT NULL) AS has_today_appointment,
+         (ar.customer_id IS NOT NULL) AS arrived,
          (e.overdue_days > 0 AND e.days_since_last_visit <= sqlc.arg(stale_days)::int AND na.id IS NULL) AS due,
          (COALESCE(ba.stored_balance,0) > 0 OR COALESCE(cc.count_remaining,0) > 0) AS has_balance,
          (e.first_visit_date BETWEEN (sqlc.arg(today)::date-(sqlc.arg(new_days)::int-1)) AND sqlc.arg(today)::date
-          AND NOT EXISTS (SELECT 1 FROM imported i WHERE i.root_id=e.id)) AS is_new
+          AND im.root_id IS NULL) AS is_new
   FROM enriched e
   LEFT JOIN balances ba ON ba.customer_id=e.id
   LEFT JOIN card_counts cc ON cc.customer_id=e.id
   LEFT JOIN next_appointments na ON na.customer_id=e.id
+  LEFT JOIN month_visits mv ON mv.customer_id=e.id
+  LEFT JOIN today_appointments ta ON ta.customer_id=e.id
+  LEFT JOIN arrived_today ar ON ar.customer_id=e.id
+  LEFT JOIN imported im ON im.root_id=e.id
 )
 SELECT count(*)::bigint AS all_count,
        count(*) FILTER (WHERE visited_this_month)::bigint AS visited_this_month,
