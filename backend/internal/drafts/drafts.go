@@ -370,7 +370,7 @@ func eventBy(ctx context.Context, env ops.Env, d dbgen.AiDraft, kind string, bef
 }
 
 func save(ctx context.Context, env ops.Env, d dbgen.AiDraft) (dbgen.AiDraft, error) {
-	return env.Q.SaveDraft(ctx, dbgen.SaveDraftParams{StoreID: env.Caller.StoreID, ID: d.ID, Params: d.Params, Summary: d.Summary, Status: d.Status, DecidedAt: d.DecidedAt, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason})
+	return env.Q.SaveDraft(ctx, dbgen.SaveDraftParams{StoreID: env.Caller.StoreID, ID: d.ID, Params: d.Params, Summary: d.Summary, Status: d.Status, DecidedAt: d.DecidedAt, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, RejectByAi: d.RejectByAi})
 }
 
 func (s service) visible(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep) bool {
@@ -827,6 +827,8 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 	d.DecidedAt = stamp(env.Now)
 	d.DecidedBy = &env.Caller.StaffID
 	d.RejectReason = &in.Reason
+	// reject_draft 对 AI 开放：AI 写的原因记下是 AI 写的，记忆提取不当员工的话（工单 #546）。
+	d.RejectByAi = env.Caller.Channel == ops.ChannelAI
 	d, err = save(ctx, env, d)
 	if err != nil {
 		return nil, err

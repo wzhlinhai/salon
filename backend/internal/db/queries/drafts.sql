@@ -21,7 +21,7 @@ ORDER BY a.created_at DESC, a.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: SaveDraft :one
-UPDATE ai_drafts SET params=$3,summary=$4,status=$5,decided_at=$6,decided_by=$7,reject_reason=$8,version=version+1
+UPDATE ai_drafts SET params=$3,summary=$4,status=$5,decided_at=$6,decided_by=$7,reject_reason=$8,reject_by_ai=$9,version=version+1
 WHERE store_id=$1 AND id=$2 RETURNING *;
 
 -- name: AddDraftEvent :exec

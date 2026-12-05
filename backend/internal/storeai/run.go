@@ -103,6 +103,8 @@ type runContext struct {
 
 	// feedbackIDs 是本次运行已取出的草稿结果（draft_feedback.go）的编号：followUp 不再重复取，运行保存时记为已带过。
 	feedbackIDs []uuid.UUID
+	// draftOutcomes 是本次运行取出的草稿结果，交给记忆提取；运行里别的东西（事件正文、工具结果、AI 回复）都不进记忆提取。
+	draftOutcomes []draftOutcome
 
 	// mcp 是本次运行可用的外部工具；没有时为 nil。
 	mcp *ai.MCPRun
@@ -348,7 +350,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	}
 	result := RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor, DraftFeedback: rc.feedbackIDs, EndReason: rc.endReason()}
 	if mem, ok := r.memoryRunFor(in); ok && rc.digest == nil && limit == nil {
-		result.AfterSave = mem.afterSave(roundText(history))
+		result.AfterSave = mem.afterSave(roundText(memoryRound{drafts: rc.draftOutcomes}))
 	}
 	if len(rc.draftIDs) > 0 {
 		result.Commit = rc.attachDrafts

@@ -86,3 +86,17 @@ func ResolveConversationCodesForTest(ctx context.Context, pool *pgxpool.Pool, te
 	}
 	return book.Resolve(ctx, nil, text)
 }
+
+// RoundTextForTest 让外部测试包直接看记忆提取的输入文字：只有员工原话。
+func RoundTextForTest(words []string) string { return roundText(memoryRound{words: words}) }
+
+// DraftOutcomeRoundForTest 返回一轮里有一句员工原话加这张草稿结果时，记忆提取的输入文字。
+func DraftOutcomeRoundForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, draftID uuid.UUID, outcome, reason string) (string, error) {
+	var text string
+	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+		o, err := draftOutcomeFor(ctx, q, storeID, &draftID, outcome, reason)
+		text = roundText(memoryRound{words: []string{"好的"}, drafts: []draftOutcome{o}})
+		return err
+	})
+	return text, err
+}
