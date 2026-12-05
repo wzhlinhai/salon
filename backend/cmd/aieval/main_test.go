@@ -124,3 +124,69 @@ func TestRescoreNeverOverwritesTheOriginal(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCheckRepeat(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		repeat         int
+		record, replay string
+		want           string
+	}{
+		{"default", 1, "", "", ""},
+		{"several", 3, "", "", ""},
+		{"largest", maxRepeat, "", "", ""},
+		{"one with replay", 1, "", "c.json", ""},
+		{"one with record", 1, "c.json", "", ""},
+		{"zero", 0, "", "", "--repeat 必须是 1 到"},
+		{"negative", -2, "", "", "--repeat 必须是 1 到"},
+		{"too many", maxRepeat + 1, "", "", "--repeat 必须是 1 到"},
+		{"replay is deterministic", 2, "", "c.json", "--replay 是确定性的"},
+		{"record records once", 2, "c.json", "", "--record 只录一次"},
+	} {
+		err := checkRepeat(tc.repeat, tc.record, tc.replay)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestRunRejectsBadRepeatBeforeTouchingTheModel(t *testing.T) {
+	t.Setenv("AI_API_KEY", "")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", "--repeat", "0"}, "--repeat 必须是 1 到"},
+		{[]string{"run", "--repeat", "-1"}, "--repeat 必须是 1 到"},
+		{[]string{"run", "--repeat", "abc"}, "invalid value"},
+		{[]string{"run", "--repeat", "2", "--replay", "c.json"}, "--replay 是确定性的"},
+		{[]string{"run", "--repeat", "2", "--record", "c.json"}, "--record 只录一次"},
+	} {
+		err := run(tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%v: err = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	// 默认（不写 --repeat）仍走原来的路径：没有 API 密钥时报密钥缺失。
+	if err := run([]string{"run"}); err == nil || !strings.Contains(err.Error(), "AI_API_KEY 未设置") {
+		t.Fatalf("default err = %v", err)
+	}
+}
+
+func TestRepeatEstimateAndRunsText(t *testing.T) {
+	got := repeatEstimate(55, 3)
+	for _, want := range []string{"165 次", "55 条用例 × 3 次", "每次最长 120 秒", "330 分钟", "3 倍"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("estimate %q lacks %q", got, want)
+		}
+	}
+	if got := runsText(1, 1, 1, 0, false); got != "" {
+		t.Fatalf("single vs single = %q", got)
+	}
+	if got := runsText(3, 1, 3, 3, false); got != "  通过 1/3 → 3/3" {
+		t.Fatalf("multi = %q", got)
+	}
+	if got := runsText(1, 1, 3, 0, true); !strings.Contains(got, "单次结果，分不清波动") || !strings.Contains(got, "1/1 → 0/3") {
+		t.Fatalf("single vs multi = %q", got)
+	}
+}

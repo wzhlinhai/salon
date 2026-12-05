@@ -979,6 +979,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 ```bash
 cd backend
 AI_API_KEY=... AI_BASE_URL=... AI_MODEL=... go run ./cmd/aieval run --out /tmp/ai-eval.json
+go run ./cmd/aieval run --repeat 3 --out /tmp/ai-eval-x3.json
 go run ./cmd/aieval run --record /tmp/cassette.json --out /tmp/ai-eval.json
 go run ./cmd/aieval replay /tmp/cassette.json --out /tmp/ai-eval-replay.json
 go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
@@ -986,6 +987,8 @@ go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored
 ```
 
 `run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
+
+`run --repeat N`（#553，默认 1，上限 10）让每条用例连续跑 N 次，分清波动和真变化。报告里每次运行各占 `cases` 里一条（带 `run`，从 1 起），`run.repeat` 记 N，`repeat` 一项给通过率汇总：`runs`、`pass_runs`、`pass_rate`（按次数）、`majority_pass_cases`（通过次数过半的用例数）、`unstable_cases`（有过有不过的用例数）和 `per_case`（每条用例的 `runs`、`passes`、`pass_rate`）；`aggregates` 各项也按次数算（`cases` 是运行次数）；已知缺口不计入汇总的总体。N 为 1 时报告和不加 `--repeat` 完全一样（没有 `run`、`repeat`），旧报告照常读。跑之前打印估计：对话次数（用例数 × N）、每次最长 120 秒（`ai.AskTimeout`）和串行最长时间；评测里的对话不设单次花费预算，用量和花费约为单次跑的 N 倍，没有绕过上限的开关。录像回放是确定的、`--record` 只录一次，所以 `--replay` 或 `--record` 与大于 1 的 `--repeat` 同用直接报错；CI 回放不变，仍要求 100%。`classifier` 和 `agent` 暂不支持 `--repeat`。`compare` 把每条用例的多次运行合起来比：通过次数严格过半算“多数通过”，严格不到一半算“多数不过”，只有两边多数方向相反（多数不过 ↔ 多数通过）才算变化，列在“通过状态变化”（带两边通过次数）；其余只要一边有过有不过（含各一半），列在“不稳定”，不算变化。一边只有单次结果（旧报告或没加 `--repeat`）时仍按单次结果比，并在该行标“单次结果，分不清波动”。`rescore` 也按每次运行重打分。
 
 `rescore`（#565）用当前用例集和评分器给已有报告重新打分，不调用模型也不连数据库：回答、工具来源、草稿和期望的工具调用（已解析成真实 id）取报告里记的，关键词、`expect_draft`、禁止工具、拒绝取当前 `cases.json`；耗时、用量、提示词指纹沿用原报告。打印指标变化和判定变了的用例（原因新旧对照），`--out` 写新报告，不能覆盖原报告。报告里每条用例带 `draft_tools`（本次调用过的起草工具，判“多余的起草工具调用”用），旧报告没有，重打分时按报告里草稿的操作名加 `compose_draft` 推断并提示，写出的报告带 `draft_tools_inferred: true`，再次重打分仍提示；需要测试数据解析的符号文字（以 `$` 开头的关键词）无法离线重打分。报告里没有 `answer_contains`，所以关键词只能取当前用例集，改过的用例不会按旧口径重算。
 
