@@ -509,9 +509,15 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 {
 			return nil
 		}
-		_, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
-		stored = err == nil
-		return err
+		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
+		if err != nil {
+			return err
+		}
+		if err := recordSkillLoads(ctx, q, message, answer.Skills); err != nil {
+			return err
+		}
+		stored = true
+		return nil
 	}}
 	if memOK {
 		extract := mem.afterSave(roundText(memoryRound{words: words, drafts: outcomes}))

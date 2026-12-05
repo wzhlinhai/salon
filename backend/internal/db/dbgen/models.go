@@ -338,6 +338,15 @@ type AiSession struct {
 	EndReason   *string
 }
 
+type AiSkillLoad struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	MessageID uuid.UUID
+	Skill     string
+	Loads     int32
+}
+
 type AiSubrun struct {
 	TenantID         uuid.UUID
 	StoreID          uuid.UUID

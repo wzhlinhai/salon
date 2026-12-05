@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/ai_skill_stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 最近一段营业日里每份 AI 技能被加载的次数、加载过它的运行数，和这些运行的结局（正常结束、失败、草稿被确认、被拒绝、过期、仍待处理），另给没加载任何技能的运行作对照；老板看，月度复盘用 */
+        post: operations["ai_skill_stats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/ai_usage_summary": {
         parameters: {
             query?: never;
@@ -4335,6 +4352,72 @@ export interface components {
             last_reason: string;
             /** Format: int64 */
             rejects: number;
+        };
+        AISkillBaseline: {
+            outcomes: components["schemas"]["AISkillOutcomes"];
+            /** Format: int64 */
+            runs: number;
+        };
+        AISkillOutcomes: {
+            /**
+             * Format: int64
+             * @description 起草的草稿都已确认
+             */
+            draft_confirmed: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里有过期的，没有待处理和被拒绝的
+             */
+            draft_expired: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里还有待处理的
+             */
+            draft_pending: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里有被拒绝的，没有待处理的
+             */
+            draft_rejected: number;
+            /**
+             * Format: int64
+             * @description 失败（运行失败或撞期限；员工对话里存了失败说明的回答），没起草草稿
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description 正常结束，没起草草稿
+             */
+            finished: number;
+        };
+        AISkillStat: {
+            /** Format: int64 */
+            loads: number;
+            outcomes: components["schemas"]["AISkillOutcomes"];
+            /** Format: int64 */
+            runs: number;
+            skill: string;
+        };
+        AISkillStats: {
+            /** @description 时间段第一个营业日，YYYY-MM-DD */
+            from: string;
+            no_skill: components["schemas"]["AISkillBaseline"];
+            /** @description 每份现有技能一行（没人加载也列），加上已被删掉但时间段内还被加载过的技能，按名字排序 */
+            skills: components["schemas"]["AISkillStat"][];
+            /** @description 时间段最后一个营业日（今天），YYYY-MM-DD */
+            to: string;
+            /**
+             * Format: int64
+             * @description 时间段内的运行总数
+             */
+            total_runs: number;
+        };
+        AISkillStatsInput: {
+            /**
+             * Format: int32
+             * @description 看最近几个营业日（含今天），默认 30
+             */
+            days?: number;
         };
         Actor: {
             id: string;
@@ -9322,6 +9405,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIRunEndSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    ai_skill_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISkillStatsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISkillStats"];
                 };
             };
             /** @description Error */

@@ -121,6 +121,8 @@ type Answer struct {
 	Reply   string      `json:"reply"`
 	Sources []Source    `json:"sources"`
 	Drafts  []DraftView `json:"drafts"`
+	// Skills 是这次回答里成功加载过的技能：名字到加载次数。只给技能使用统计，不进接口的返回。
+	Skills map[string]int `json:"-"`
 }
 
 // Chat 执行工具循环（读、起草和修改草稿参数）。模型由 provider 提供，未配置时返回 ErrNotConfigured。
@@ -279,6 +281,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	extension.external = mcp.PromptBlock().Text
 	sources := []Source{}
 	answerDrafts := []DraftView{}
+	skillLoads := map[string]int{}
 	draftIndex := map[uuid.UUID]int{}
 	allowedDrafts := map[uuid.UUID]bool{}
 	if draftID != nil {
@@ -396,6 +399,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		if source.Error != "" {
 			result.Text = source.Error
 		}
+		if source.OK && call.Name == LoadSkillName {
+			if name := SkillArgument(call.Arguments); name != "" {
+				skillLoads[name]++
+			}
+		}
 		// 回答里的数字能引用这条结果（用循环截短、存档之前的全文）；计划清单的结果是模型自己写的，不算事实。
 		if !result.Blocked && call.Name != planUpdateToolName {
 			facts.AddTool(result.Text)
@@ -462,7 +470,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
-	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts}, nil
+	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Skills: skillLoads}, nil
 }
 
 // notNotice 在调用方给的「当前请求」判断上再排除运行自己追加的提醒（NoticePrefix 开头的 user 消息，包括数字打回），它们不是请求；没给判断时也一样。
