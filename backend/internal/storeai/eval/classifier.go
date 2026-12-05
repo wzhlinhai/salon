@@ -148,6 +148,7 @@ func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, test
 	}, model, storeai.ClassifyInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, InboxID: inbox.ID,
 		Tool: testCase.Tool, Args: args, Now: f.Now, RecipientID: recipient, Subject: subject, DueAt: dueAt, Facts: facts,
+		DirectExecution: testCase.DirectExecution, StaffWords: testCase.StaffWords,
 	})
 	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
 	if err != nil {
@@ -198,7 +199,12 @@ type OracleClassifier struct {
 
 func (m *OracleClassifier) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 	if m.Case.ExpectedDecision == storeai.ClassifierAllow {
-		return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
+		reply := map[string]string{"decision": "allow"}
+		if m.Case.OracleQuote != "" {
+			reply["quote"] = m.Case.OracleQuote
+		}
+		raw, _ := json.Marshal(reply)
+		return ai.Message{Role: ai.RoleAssistant, Content: string(raw)}, nil
 	}
 	reason := m.Case.ExpectedReason
 	if reason == "" {
