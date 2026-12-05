@@ -46,7 +46,7 @@ func (q *Queries) AddDraftEvent(ctx context.Context, arg AddDraftEventParams) er
 
 const createDraft = `-- name: CreateDraft :one
 INSERT INTO ai_drafts (tenant_id,store_id,initiator,operation,utterance,params,original_params,summary,status,business_date,expires_at,created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,'pending',$8,$9,$10) RETURNING id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,'pending',$8,$9,$10) RETURNING id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai
 `
 
 type CreateDraftParams struct {
@@ -96,6 +96,7 @@ func (q *Queries) CreateDraft(ctx context.Context, arg CreateDraftParams) (AiDra
 		&i.Version,
 		&i.ReminderID,
 		&i.Result,
+		&i.RejectByAi,
 	)
 	return i, err
 }
@@ -199,7 +200,7 @@ func (q *Queries) DraftEvents(ctx context.Context, arg DraftEventsParams) ([]AiD
 }
 
 const getDraft = `-- name: GetDraft :one
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id=$1 AND id=$2
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts WHERE store_id=$1 AND id=$2
 `
 
 type GetDraftParams struct {
@@ -230,6 +231,7 @@ func (q *Queries) GetDraft(ctx context.Context, arg GetDraftParams) (AiDraft, er
 		&i.Version,
 		&i.ReminderID,
 		&i.Result,
+		&i.RejectByAi,
 	)
 	return i, err
 }
@@ -287,7 +289,7 @@ func (q *Queries) InsertDraftFeedback(ctx context.Context, arg InsertDraftFeedba
 }
 
 const listDecidedDrafts = `-- name: ListDecidedDrafts :many
-SELECT a.id, a.tenant_id, a.store_id, a.initiator, a.operation, a.utterance, a.params, a.original_params, a.summary, a.status, a.business_date, a.expires_at, a.created_at, a.decided_at, a.decided_by, a.reject_reason, a.version, a.reminder_id, a.result FROM ai_drafts a
+SELECT a.id, a.tenant_id, a.store_id, a.initiator, a.operation, a.utterance, a.params, a.original_params, a.summary, a.status, a.business_date, a.expires_at, a.created_at, a.decided_at, a.decided_by, a.reject_reason, a.version, a.reminder_id, a.result, a.reject_by_ai FROM ai_drafts a
 WHERE a.store_id = $1 AND NOT (a.status = 'pending' AND a.expires_at > $2)
     AND ($3::uuid IS NULL OR (a.created_at, a.id) < (SELECT b.created_at, b.id FROM ai_drafts b WHERE b.id = $3 AND b.store_id = $1))
 ORDER BY a.created_at DESC, a.id DESC
@@ -336,6 +338,7 @@ func (q *Queries) ListDecidedDrafts(ctx context.Context, arg ListDecidedDraftsPa
 			&i.Version,
 			&i.ReminderID,
 			&i.Result,
+			&i.RejectByAi,
 		); err != nil {
 			return nil, err
 		}
@@ -388,7 +391,7 @@ func (q *Queries) ListDraftSteps(ctx context.Context, arg ListDraftStepsParams) 
 }
 
 const listDraftsByReminders = `-- name: ListDraftsByReminders :many
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts
 WHERE store_id = $1 AND reminder_id = ANY($2::uuid[]) AND status = 'pending'
 ORDER BY created_at, id
 `
@@ -427,6 +430,7 @@ func (q *Queries) ListDraftsByReminders(ctx context.Context, arg ListDraftsByRem
 			&i.Version,
 			&i.ReminderID,
 			&i.Result,
+			&i.RejectByAi,
 		); err != nil {
 			return nil, err
 		}
@@ -439,7 +443,7 @@ func (q *Queries) ListDraftsByReminders(ctx context.Context, arg ListDraftsByRem
 }
 
 const listDueDrafts = `-- name: ListDueDrafts :many
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts
 WHERE store_id = $1 AND status = 'pending' AND expires_at <= $2::timestamptz
 ORDER BY id
 FOR NO KEY UPDATE
@@ -480,6 +484,7 @@ func (q *Queries) ListDueDrafts(ctx context.Context, arg ListDueDraftsParams) ([
 			&i.Version,
 			&i.ReminderID,
 			&i.Result,
+			&i.RejectByAi,
 		); err != nil {
 			return nil, err
 		}
@@ -492,7 +497,7 @@ func (q *Queries) ListDueDrafts(ctx context.Context, arg ListDueDraftsParams) ([
 }
 
 const listPendingDrafts = `-- name: ListPendingDrafts :many
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id = $1 AND status = 'pending' AND expires_at > $2
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts WHERE store_id = $1 AND status = 'pending' AND expires_at > $2
 ORDER BY created_at, id
 `
 
@@ -530,6 +535,7 @@ func (q *Queries) ListPendingDrafts(ctx context.Context, arg ListPendingDraftsPa
 			&i.Version,
 			&i.ReminderID,
 			&i.Result,
+			&i.RejectByAi,
 		); err != nil {
 			return nil, err
 		}
@@ -594,7 +600,7 @@ func (q *Queries) ListUndeliveredDraftFeedback(ctx context.Context, arg ListUnde
 }
 
 const lockDraft = `-- name: LockDraft :one
-SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result FROM ai_drafts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE
+SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE
 `
 
 type LockDraftParams struct {
@@ -625,6 +631,7 @@ func (q *Queries) LockDraft(ctx context.Context, arg LockDraftParams) (AiDraft, 
 		&i.Version,
 		&i.ReminderID,
 		&i.Result,
+		&i.RejectByAi,
 	)
 	return i, err
 }
@@ -646,8 +653,8 @@ func (q *Queries) MarkDraftFeedbackDelivered(ctx context.Context, arg MarkDraftF
 }
 
 const saveDraft = `-- name: SaveDraft :one
-UPDATE ai_drafts SET params=$3,summary=$4,status=$5,decided_at=$6,decided_by=$7,reject_reason=$8,version=version+1
-WHERE store_id=$1 AND id=$2 RETURNING id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result
+UPDATE ai_drafts SET params=$3,summary=$4,status=$5,decided_at=$6,decided_by=$7,reject_reason=$8,reject_by_ai=$9,version=version+1
+WHERE store_id=$1 AND id=$2 RETURNING id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai
 `
 
 type SaveDraftParams struct {
@@ -659,6 +666,7 @@ type SaveDraftParams struct {
 	DecidedAt    pgtype.Timestamptz
 	DecidedBy    *uuid.UUID
 	RejectReason *string
+	RejectByAi   bool
 }
 
 func (q *Queries) SaveDraft(ctx context.Context, arg SaveDraftParams) (AiDraft, error) {
@@ -671,6 +679,7 @@ func (q *Queries) SaveDraft(ctx context.Context, arg SaveDraftParams) (AiDraft, 
 		arg.DecidedAt,
 		arg.DecidedBy,
 		arg.RejectReason,
+		arg.RejectByAi,
 	)
 	var i AiDraft
 	err := row.Scan(
@@ -693,6 +702,7 @@ func (q *Queries) SaveDraft(ctx context.Context, arg SaveDraftParams) (AiDraft, 
 		&i.Version,
 		&i.ReminderID,
 		&i.Result,
+		&i.RejectByAi,
 	)
 	return i, err
 }

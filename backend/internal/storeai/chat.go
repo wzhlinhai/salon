@@ -338,6 +338,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		messages []uuid.UUID
 		draftID  *uuid.UUID
 		notes    []string
+		words    []string
+		outcomes []draftOutcome
 		history  aiconversations.History
 		memory   AlwaysMemory
 		skip     bool
@@ -386,6 +388,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 					return err
 				}
 				notes = append(notes, note)
+				outcome, err := resolvedOutcome(ctx, q, in.StoreID, event)
+				if err != nil {
+					return err
+				}
+				outcomes = append(outcomes, outcome)
 			}
 		}
 		upTo := int64(0)
@@ -401,6 +408,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return nil
 			}
 			for _, row := range rows {
+				if row.Role == ai.RoleUser {
+					words = append(words, row.Content)
+				}
 				if row.Ordinal != nil && *row.Ordinal > upTo {
 					upTo = *row.Ordinal
 				}
@@ -519,7 +529,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return err
 	}}
 	if memOK {
-		extract := mem.afterSave(roundText(append(slices.Clone(asked), ai.Message{Role: ai.RoleAssistant, Content: answer.Reply})))
+		extract := mem.afterSave(roundText(memoryRound{words: words, drafts: outcomes}))
 		result.AfterSave = func(ctx context.Context) {
 			if stored {
 				extract(ctx)
@@ -664,6 +674,15 @@ func resolvedNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, even
 		return "", err
 	}
 	return draftNote(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)
+}
+
+// resolvedOutcome 是一条 draft_resolved 事件给记忆提取看的结果（不含草稿摘要和执行结果）。
+func resolvedOutcome(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, event dbgen.AiInboxEvent) (draftOutcome, error) {
+	var payload conversationPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return draftOutcome{}, err
+	}
+	return draftOutcomeFor(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)
 }
 
 // draftNote 是放进对话历史的一句草稿处理结果说明；草稿读不到时只说「草稿」。

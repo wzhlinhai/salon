@@ -138,6 +138,7 @@ type AiDraft struct {
 	Version        int32
 	ReminderID     *uuid.UUID
 	Result         []byte
+	RejectByAi     bool
 }
 
 type AiDraftEvent struct {
