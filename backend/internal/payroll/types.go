@@ -60,9 +60,9 @@ type PayrollAdjustment struct {
 	ID        uuid.UUID    `json:"id"`
 	Month     string       `json:"month" pattern:"^[0-9]{4}-(0[1-9]|1[0-2])$"`
 	Staff     staff.Ref    `json:"staff"`
-	Name      string       `json:"name"`
+	Name      string       `json:"name" aitext:"staff"`
 	Amount    money.Change `json:"amount"`
-	Note      string       `json:"note"`
+	Note      string       `json:"note" aitext:"staff"`
 	CreatedBy staff.Ref    `json:"created_by"`
 	CreatedAt time.Time    `json:"created_at"`
 }

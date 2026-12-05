@@ -21,7 +21,7 @@ type PointsLedgerEntry struct {
 	Before       int32           `json:"before"`
 	Delta        int32           `json:"delta"`
 	After        int32           `json:"after"`
-	Reason       string          `json:"reason,omitempty"`
+	Reason       string          `json:"reason,omitempty" aitext:"staff"`
 	BusinessDate string          `json:"business_date"`
 	At           time.Time       `json:"at"`
 	Actor        CardLedgerActor `json:"actor"`

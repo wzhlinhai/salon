@@ -13,7 +13,7 @@ import (
 type Deal struct {
 	ID            uuid.UUID    `json:"id"`
 	Platform      string       `json:"platform"`
-	Name          string       `json:"name"`
+	Name          string       `json:"name" aitext:"staff"`
 	PurchasePrice money.Amount `json:"purchase_price"`
 	ItemID        uuid.UUID    `json:"item_id"`
 	ItemName      string       `json:"item_name"`
@@ -66,7 +66,7 @@ type Settlement struct {
 	Platform      string       `json:"platform"`
 	Month         string       `json:"month"`
 	Amount        money.Amount `json:"amount"`
-	Note          string       `json:"note"`
+	Note          string       `json:"note" aitext:"staff"`
 	EnteredBy     uuid.UUID    `json:"entered_by"`
 	EnteredByName string       `json:"entered_by_name"`
 	CreatedAt     time.Time    `json:"created_at"`

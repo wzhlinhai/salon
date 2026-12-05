@@ -30,7 +30,7 @@ type SafetyLabel struct {
 	ID         uuid.UUID `json:"id"`
 	Kind       string    `json:"kind"`
 	Source     string    `json:"source"`
-	Note       *string   `json:"note"`
+	Note       *string   `json:"note" aitext:"customer"`
 	ObservedOn string    `json:"observed_on"`
 	RecordedBy uuid.UUID `json:"recorded_by"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -45,10 +45,10 @@ type Customer struct {
 	Gender             *string       `json:"gender"`
 	Source             *CustomerRef  `json:"source"`
 	Responsible        *CustomerRef  `json:"responsible"`
-	Note               *string       `json:"note"`
-	HairTexture        *string       `json:"hair_texture" doc:"发质，最多 40 字"`
-	Preferences        *string       `json:"preferences" doc:"喜好，最多 200 字"`
-	Dislikes           *string       `json:"dislikes" doc:"忌讳，最多 200 字"`
+	Note               *string       `json:"note" aitext:"customer"`
+	HairTexture        *string       `json:"hair_texture" doc:"发质，最多 40 字" aitext:"customer"`
+	Preferences        *string       `json:"preferences" doc:"喜好，最多 200 字" aitext:"customer"`
+	Dislikes           *string       `json:"dislikes" doc:"忌讳，最多 200 字" aitext:"customer"`
 	Unidentified       bool          `json:"unidentified"`
 	MergedInto         *uuid.UUID    `json:"merged_into"`
 	CreatedAt          time.Time     `json:"created_at"`

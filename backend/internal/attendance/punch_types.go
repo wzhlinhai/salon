@@ -60,13 +60,13 @@ type Punch struct {
 	At           time.Time  `json:"at"`
 	BusinessDate string     `json:"business_date" format:"date"`
 	Source       string     `json:"source" enum:"self,manual"`
-	Reason       string     `json:"reason"`
+	Reason       string     `json:"reason" aitext:"staff"`
 	CreatedBy    staff.Ref  `json:"created_by"`
 	CreatedAt    time.Time  `json:"created_at"`
 	Voided       bool       `json:"voided"`
 	VoidedBy     *staff.Ref `json:"voided_by"`
 	VoidedAt     *time.Time `json:"voided_at"`
-	VoidReason   *string    `json:"void_reason"`
+	VoidReason   *string    `json:"void_reason" aitext:"staff"`
 }
 
 // AttendanceApproval 是一个营业日全部异常的核准记录。
@@ -74,7 +74,7 @@ type AttendanceApproval struct {
 	ID           uuid.UUID  `json:"id"`
 	Staff        staff.Ref  `json:"staff"`
 	BusinessDate string     `json:"business_date" format:"date"`
-	Reason       string     `json:"reason"`
+	Reason       string     `json:"reason" aitext:"staff"`
 	ApprovedBy   staff.Ref  `json:"approved_by"`
 	ApprovedAt   time.Time  `json:"approved_at"`
 	RevokedBy    *staff.Ref `json:"revoked_by"`
