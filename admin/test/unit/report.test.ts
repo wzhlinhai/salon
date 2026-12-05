@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { presetOf } from '~/utils/report'
+import { monthBrief, presetOf } from '~/utils/report'
 
 describe('presetOf', () => {
   it('月初第一天，今天和本月是同一段，认作本月', () => {
@@ -13,5 +13,23 @@ describe('presetOf', () => {
 
   it('自己填的起止不对应任何快捷范围时为空', () => {
     expect(presetOf({ granularity: 'day', from: '2026-12-03', to: '2026-12-09' }, '2026-12-15')).toBe('')
+  })
+})
+
+describe('monthBrief 办卡充值', () => {
+  const text = (parts: ReturnType<typeof monthBrief>) => parts.map(p => p.text).join('')
+
+  it('有办卡充值时跟在实收后面说，实收不含它', () => {
+    const parts = monthBrief({ revenue: '1200', cardSales: '4500' })
+    expect(text(parts)).toContain('实收 ¥1,200；另有办卡充值 ¥4,500。')
+    expect(parts.find(p => p.figure === 'sales_revenue')?.text).toBe('¥4,500')
+  })
+
+  it('本月和上月同期都没有办卡充值时不说', () => {
+    expect(text(monthBrief({ revenue: '1200', cardSales: '0', lastCardSales: '0' }))).not.toContain('办卡充值')
+  })
+
+  it('本月没有、上月同期有时照样说出来，看得到少了', () => {
+    expect(text(monthBrief({ revenue: '1200', cardSales: '0', lastCardSales: '500' }))).toContain('另有办卡充值 ¥0')
   })
 })

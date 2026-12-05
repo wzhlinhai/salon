@@ -52,7 +52,7 @@ async function load() {
   if (keys.has('business')) {
     jobs.push(api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...range } }).then((r) => {
       if (!r.data) return
-      merge({ revenue: r.data.totals.service_revenue, guests: r.data.totals.guest_total })
+      merge({ revenue: r.data.totals.service_revenue, cardSales: r.data.totals.sales_revenue, guests: r.data.totals.guest_total })
       link('business', yuan(r.data.totals.service_revenue))
       const byDay = new Map(r.data.rows.map(row => [row.period, Number(row.service_revenue)]))
       const list: { day: string, revenue: number }[] = []
@@ -60,7 +60,7 @@ async function load() {
       days.value = list
     }))
     jobs.push(api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...samePeriodLastMonth(today) } }).then((r) => {
-      if (r.data) merge({ lastRevenue: r.data.totals.service_revenue })
+      if (r.data) merge({ lastRevenue: r.data.totals.service_revenue, lastCardSales: r.data.totals.sales_revenue })
     }))
   }
   if (keys.has('sources')) {
