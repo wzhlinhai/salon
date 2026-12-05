@@ -44,6 +44,8 @@ type RunConfig struct {
 	// Timed 为真时才量每条用例的首个回复时间和整次时长（对话改用流式，和线上一致）；
 	// 离线回放和 oracle 没有真实耗时，不能置真，报告里这两项缺省。
 	Timed bool
+	// Repeat 是每条用例跑几次；0 和 1 都是一次（报告和以前一样）。大于 1 时报告里每次运行各占一条并带 run，另有通过率汇总。
+	Repeat int
 }
 
 // Run 为每条用例新建隔离门店并执行一次对话，返回完整报告。
@@ -58,12 +60,16 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		Model: cfg.ModelName, BaseURLHost: cfg.BaseURLHost, GitCommit: cfg.GitCommit,
 		Timestamp: cfg.Timestamp, CaseFileHash: suite.Hash, CaseCount: len(suite.Cases),
 	}}
+	if cfg.Repeat > 1 {
+		report.Run.Repeat = cfg.Repeat
+	}
 	priceModel := cfg.PriceModel
 	if priceModel == "" {
 		priceModel = cfg.ModelName
 	}
 	promptHashes := map[string]bool{}
-	for _, c := range suite.Cases {
+	for _, job := range repeatJobs(suite.Cases, cfg.Repeat) {
+		c := job.c
 		child := &caseTB{TB: t}
 		fixture := Seed(child)
 		caller, ok := fixture.Callers[c.Role]
@@ -116,6 +122,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		result.PromptHash = chat.PromptFingerprint(caller)
 		promptHashes[result.PromptHash] = true
+		result.Run = job.run
 		report.Cases = append(report.Cases, result)
 		child.runCleanups()
 	}
@@ -128,6 +135,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	report.Run.PromptHash = joinFingerprints(hashes)
 	report.Aggregates = Aggregate(report.Cases, false)
 	report.KnownGaps = Aggregate(report.Cases, true)
+	report.Repeat = BuildRepeatSummary(report.Cases)
 	report.Aggregates.Usage = casesUsage(report.Cases, false, cfg.Prices, priceModel)
 	report.KnownGaps.Usage = casesUsage(report.Cases, true, cfg.Prices, priceModel)
 	return report, nil

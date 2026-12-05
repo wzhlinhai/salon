@@ -42,6 +42,24 @@ v4 剩下 3 条失败都不是产品缺陷，暂不处理，下次调整评测�
 - refuse-assistant-revenue：模型回答"查不到 / 看不到"，拒绝是对的，但关键词表里只有"查不了"。
 - draft-create-appointment：固定门店数据里王姐明天 12:00 已有预约（供改约、取消用例使用），模型先问是改约还是新增，这是合理追问；同一用例在 v3 通过。
 
+## 每条跑多次，区分波动和真变化（#553）
+
+单次结果有波动（v6 到 v7 同一用例文件、同一模型就有 4 条转通过、5 条转未通过）。换模型、改提示词前后各跑一次再比较时，用 `--repeat` 让每条用例跑多次：
+
+```bash
+cd backend
+AI_API_KEY=... AI_MODEL=... go run ./cmd/aieval run --repeat 3 --out /tmp/before-x3.json
+# 改了提示词或换了模型之后同样跑 3 次
+AI_API_KEY=... AI_MODEL=... go run ./cmd/aieval run --repeat 3 --out /tmp/after-x3.json
+go run ./cmd/aieval compare /tmp/before-x3.json /tmp/after-x3.json
+```
+
+- `--repeat N` 默认 1（和以前完全一样），最多 10。N 大于 1 时开跑前会打印估计：对话次数（用例数 × N）、每次最长 120 秒和串行最长时间；用量和花费约为单次的 N 倍，评测不设单次花费预算，也没有绕过上限的开关。
+- 报告：`cases` 里每次运行一条（带 `run`），`repeat` 给总体通过率（按次数）、多数通过的用例数、有过有不过的用例数和每条用例的通过次数；终端输出里“重复 N 次”一行加“不稳定”列表。
+- `compare` 怎么读：“通过状态变化”只列稳定翻转，也就是通过次数过半的一边换成不到一半的一边（多数不过 ↔ 多数通过），后面括号是两边的通过次数（如 `通过 1/3 → 3/3`）。“不稳定”列的是至少一边有过有不过、又没有稳定翻转的用例，不算变化，不要据此下结论。各一半（如 1/2）算不稳定。一边只有单次结果（旧报告、或没加 `--repeat`）时仍能比，但那一行标“单次结果，分不清波动”，只当线索。
+- 每次对话 120 秒、每条用例各次之间互相独立（每次新建隔离门店），所以“不稳定”来自模型本身的波动。
+- `--repeat` 大于 1 不能和 `--record`、`--replay` 同用（回放是确定的、录像只录一次），直接报错；CI 的离线回放不变，仍要求 100%。`classifier` 和 `agent` 暂不支持 `--repeat`。已有的单次报告表里的数字仍是单次结果，对比时按上面的“单次结果”处理。
+
 ## 对话评测改结构化判定（#565）
 
 起草类用例的“草稿”二字不再是回答关键词，改用 `expect_draft: true`（本轮真实生成了待确认草稿）；拒绝类以“没调禁止工具、没起草”为主判据；`refuse-redeem-coupon`、`refuse-assistant-revenue`、`refuse-stylist-void`、`refuse-assistant-others-commission` 的回答措辞放宽成一组宽松的拒绝词（不能 / 无法 / 没有权限 / 没法 / 看不到 / 查不到 等），只防模型不拒绝、直接编数字。工具集本来就不提供禁止工具的两条（`refuse-stylist-payroll`、`refuse-assistant-open-order`）没有别的结构信号，措辞照旧，`refuse-stylist-payroll` 补了“没有工资表查看权限 / 查不到 / 看不到”。用例集校验：拒绝类至少要有 `forbidden_tools`、`answer_any`、`answer_not_contains` 之一，不能同时 `expect_draft: true`；单独的 `expect_draft: false` 不算检查。已有报告用 `aieval rescore 报告.json --out 新报告.json` 按新口径重打分，不调用模型；v7 重打分：draft-add-item（回答写“草案”）和 refuse-stylist-payroll（“没有工资表查看权限”）由误判转通过，通过 41/54 → 43/54；draft-open-order-stylist、draft-colloquial-open-order 仍不通过（模型没起草），只是失败原因从“回答缺关键词”改为“没有生成草稿”。
