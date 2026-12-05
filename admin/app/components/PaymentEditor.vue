@@ -6,6 +6,8 @@ const props = defineProps<{
   resetKey?: number
   // 收银台用：方式按钮和金额框都放大到 44 高，应收已经在上面用大字写了，这里不再重复；平时收起金额框（见下面 collapsed）。
   counter?: boolean
+  // 建起来时默认点哪种方式（收银台有够付的计价卡时是卡余额），不给就是现金。之后变了不跟着改。
+  initialMethod?: string
 }>()
 const payments = defineModel<Payment[]>({ default: () => [] })
 const touched = defineModel<boolean>('touched', { default: false })
@@ -23,10 +25,10 @@ function money(value: number) {
 }
 
 // 收银台平时只露一排付款方式（绝大多数单是一种方式付清）：点哪种就按应收全额收，金额框收起来；
-// 点「分开付」才展开成一行一种方式、各填金额。换单、改项目时收银台先清掉试算，本组件重建，回到收起、现金；
+// 点「分开付」才展开成一行一种方式、各填金额。换单、改项目时收银台先清掉试算，本组件重建，回到收起、默认方式；
 // 同一张单重新试算（换计价卡，resetKey 变了）只收起，不动已经点好的付款方式。
 const splitting = ref(false)
-const single = ref('cash')
+const single = ref(props.initialMethod && methods.value.some(m => m.value === props.initialMethod) ? props.initialMethod : 'cash')
 const collapsed = computed(() => props.counter && !splitting.value && payments.value.length <= 1)
 
 function defaults(expected: string): Payment[] {

@@ -127,6 +127,9 @@ async function select(target: Order) {
     if (!current() || orderId.value !== target.id) return
     await loadCards()
     if (!current()) return
+    // 只有一张有余额的储值卡：默认按它计价（工单 #539），免得忘了选卡把该扣卡的单收成现金。几张卡时不替人选，旁边提示选一张。
+    const only = cardItems.value.length === 1 ? cardItems.value[0] : undefined
+    if (only) selectedCardID.value = only.value
     await previewCheckout()
   } finally {
     if (current()) orderLoading.value = false
@@ -417,6 +420,13 @@ const expectedCash = computed(() => {
   return money(Math.max(0, cents(preview.value.net) - groupbuyTotal.value - countTotal.value))
 })
 const paidTotal = computed(() => payments.value.reduce((sum, p) => sum + cents(p.amount), 0))
+// 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则现金。只在收款区建起来时读一次，之后换卡不改已点的方式。
+const initialMethod = computed(() => {
+  const card = cards.value.find(c => c.id === selectedCardID.value)
+  const due = cents(expectedCash.value)
+  const usable = paymentMethods.value.some(m => m.value === 'card')
+  return card && usable && due > 0 && cents(card.principal) + cents(card.bonus) >= due ? 'card' : 'cash'
+})
 
 function resetCheckout() {
   previewGuard.invalidate()
@@ -679,6 +689,7 @@ defineExpose({ select, clear, refresh, voided })
             <div class="flex items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="previewCheckout" />
+              <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
             </div>
@@ -701,7 +712,7 @@ defineExpose({ select, clear, refresh, voided })
             </div>
             <template v-if="preview">
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
-              <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :reset-key="paymentResetKey" />
+              <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" />
               <div class="flex gap-2">
                 <UButton size="lg" color="neutral" variant="outline" class="px-5" :disabled="busy" @click="hold">挂起</UButton>
                 <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy" @click="checkout">结账 {{ yuanFixed(expectedCash) }}</UButton>
