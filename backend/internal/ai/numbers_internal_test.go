@@ -104,6 +104,14 @@ func TestBounceNoticeIsARunNotice(t *testing.T) {
 	if !strings.HasPrefix(notice.Content, NoticePrefix) || !strings.Contains(notice.Content, "300") {
 		t.Fatalf("notice = %q", notice.Content)
 	}
+	for _, want := range []string{"员工看不到之前的回答", "直接给出改正后的完整回答", "不要提及之前的回答", "不要道歉", "不要说重新核对过"} {
+		if !strings.Contains(notice.Content, want) {
+			t.Errorf("notice lacks %q: %q", want, notice.Content)
+		}
+	}
+	if !strings.HasSuffix(notice.Content, BounceAnswerDirectly) {
+		t.Errorf("notice must end with the answer-directly request: %q", notice.Content)
+	}
 	chat := &Chat{}
 	for name, request := range map[string]func(Message) bool{"nil": nil, "custom": func(Message) bool { return true }} {
 		filter := chat.notNotice(request)

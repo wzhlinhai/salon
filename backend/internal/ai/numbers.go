@@ -158,6 +158,9 @@ func AppendUnverified(text string, numbers []string) string {
 	return text + "\n\n" + UnverifiedMarker + strings.Join(numbers, "、")
 }
 
+// BounceAnswerDirectly 是打回提示的结尾：员工看不到被打回的那一版，所以要模型直接给出改正后的完整回答，不提上一版。
+const BounceAnswerDirectly = "员工看不到之前的回答，请直接给出改正后的完整回答：不要提及之前的回答，不要道歉，不要说重新核对过。"
+
 // NumberBounceNotice 是员工对话的回答里有核对不过的数字时打回给模型的 user 消息；它以 NoticePrefix 开头，
 // 和其他运行提醒一样：不是员工的话，压缩时也不当作当前请求。unchecked 是找不到的数字，notes 是张冠李戴的说明（见 NumberFacts.Check）。
 func NumberBounceNotice(unchecked []string, notes ...string) string {
@@ -168,7 +171,7 @@ func NumberBounceNotice(unchecked []string, notes ...string) string {
 	if len(notes) > 0 {
 		text += strings.Join(notes, "；") + "。"
 	}
-	return text + "请改用工具返回的数字；需要时再查一次；查不到的数字就去掉，不要自己估算或推算。然后重新回答。"
+	return text + "请改用工具返回的数字；需要时再查一次；查不到的数字就去掉，不要自己估算或推算。" + BounceAnswerDirectly
 }
 
 func extractNumbers(text string) []string {
