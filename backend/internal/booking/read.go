@@ -270,9 +270,26 @@ func loadWalkinViews(ctx context.Context, env ops.Env, staffID *uuid.UUID, from,
 	for _, row := range refs {
 		names[row.ID] = staff.Ref{ID: row.ID, Name: row.Name}
 	}
+	customerIDs := make([]uuid.UUID, 0, len(filtered))
+	for _, row := range filtered {
+		customerIDs = append(customerIDs, row.CustomerID)
+	}
+	customerRows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: env.Caller.StoreID, Ids: customerIDs})
+	if err != nil {
+		return nil, err
+	}
+	customersByID := make(map[uuid.UUID]dbgen.Customer, len(customerRows))
+	for _, row := range customerRows {
+		customersByID[row.ID] = row
+	}
 	out := make([]WalkinOccupancyView, 0, len(filtered))
 	for _, row := range filtered {
-		out = append(out, WalkinOccupancyView{OrderID: row.OrderID, Staff: names[row.StaffID], StartsAt: row.StartsAt, EndsAt: row.EndsAt})
+		view := WalkinOccupancyView{OrderID: row.OrderID, Staff: names[row.StaffID], StartsAt: row.StartsAt, EndsAt: row.EndsAt}
+		// 没有手机号的是未识别顾客（散客），不给顾客。
+		if customer, ok := customersByID[row.CustomerID]; ok && customer.Phone != nil {
+			view.Customer = customerRef(env, row.CustomerID, customer)
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }

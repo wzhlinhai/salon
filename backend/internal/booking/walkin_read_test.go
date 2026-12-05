@@ -4,7 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -30,9 +34,9 @@ func TestListAppointmentsWalkIns(t *testing.T) {
 		for _, raw := range walkIns {
 			row := raw.(map[string]any)
 			byOrder[row["order_id"].(string)] = row
-			for _, key := range []string{"customer", "customer_id", "order"} {
+			for _, key := range []string{"customer_id", "order"} {
 				if _, ok := row[key]; ok {
-					t.Fatalf("%s walk-in leaked customer data: %v", ch.Name, row)
+					t.Fatalf("%s walk-in leaked order data: %v", ch.Name, row)
 				}
 			}
 		}
@@ -117,6 +121,60 @@ func TestListAppointmentsOthersRange(t *testing.T) {
 		own := ch.Call(t, stylist, "list_appointments", map[string]any{"from": day, "to": day, "staff_id": s.staff})
 		if own.Status != 200 {
 			t.Fatal(ch.Name, own)
+		}
+	}
+}
+
+func TestListAppointmentsWalkInCustomer(t *testing.T) {
+	s := openBooking(t)
+	item := s.positionedItem("主做烫发", 60)
+	s.SetNow(s.at(0, "14:00"))
+	known := s.walkinOrder(s.customer, s.staff, item)
+	anonymous := id(s.call("create_customer", map[string]any{}, 200)["customer"].(map[string]any)["id"])
+	unknown := s.walkinOrder(anonymous, s.other, item)
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	byOrder := func(caller ops.Caller, ch optest.Channel) map[string]map[string]any {
+		t.Helper()
+		r := ch.Call(t, caller, "list_appointments", map[string]any{"from": day, "to": day})
+		if r.Status != 200 {
+			t.Fatal(ch.Name, r)
+		}
+		out := map[string]map[string]any{}
+		for _, raw := range r.Body["walk_ins"].([]any) {
+			row := raw.(map[string]any)
+			out[row["order_id"].(string)] = row
+		}
+		return out
+	}
+
+	owner := s.MustCaller(s.Owner)
+	for _, ch := range s.Channels() {
+		rows := byOrder(owner, ch)
+		customer, _ := rows[known["id"].(string)]["customer"].(map[string]any)
+		if customer == nil || customer["id"] != s.customer.String() || customer["name"] != "顾客甲" || customer["phone"] == nil {
+			t.Fatalf("%s known walk-in customer = %v", ch.Name, rows[known["id"].(string)])
+		}
+		row, ok := rows[unknown["id"].(string)]
+		if !ok || row["customer"] != nil {
+			t.Fatalf("%s anonymous walk-in must have null customer: %v", ch.Name, row)
+		}
+	}
+
+	scoped := s.MustCaller(s.MustLogin("stylist-a", "password-stylist-a"))
+	scoped.Permissions = map[ops.Permission]ops.Grant{perm.BookingManage: {}, perm.CustomerView: {Scope: ops.ScopeSelf}}
+	for _, ch := range s.Channels() {
+		got := byOrder(scoped, ch)[known["id"].(string)]["customer"].(map[string]any)
+		if got["id"] != s.customer.String() || got["name"] != nil || got["phone"] != nil {
+			t.Fatalf("%s out-of-scope customer must keep only the id: %v", ch.Name, got)
+		}
+	}
+
+	s.call("assign_customer_responsible", map[string]any{"customer_ids": []uuid.UUID{s.customer}, "staff_id": s.staff}, 200)
+	for _, ch := range s.Channels() {
+		got := byOrder(scoped, ch)[known["id"].(string)]["customer"].(map[string]any)
+		phone, _ := got["phone"].(string)
+		if got["name"] != "顾客甲" || got["phone_masked"] != true || phone == "13800000001" || phone == "" {
+			t.Fatalf("%s in-scope customer must be named with masked phone: %v", ch.Name, got)
 		}
 	}
 }

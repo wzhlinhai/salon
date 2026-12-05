@@ -84,6 +84,36 @@ test('店长首页的接下来把今天做完的收成一行，写营业额，�
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 
+test('没约直接到店的挂单：选了老顾客写名字，没选的写散客', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const position = await api<{ id: string }>(token, 'create_position', { name: `挂单岗位${suffix}` })
+  const stylist = await hire('发型师')
+  const item = await api<{ id: string }>(token, 'create_item', {
+    name: `挂单项目${suffix}`,
+    price: '88.00',
+    discountable: true,
+    labor_fee_amount: null,
+    labor_fee_percent: null,
+    positions: [{ position_id: position.id, required: true }],
+    level_prices: []
+  })
+  const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
+    name: `挂单顾客${suffix}`,
+    phone: `137${String(Date.now()).slice(-8)}`
+  })
+  const items = [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
+  await api(token, 'open_order', { customer_id: created.customer.id, gender: 'female', designated: false, items })
+  await api(token, 'open_order', { gender: 'male', designated: false, items })
+
+  await login(page, stylist.account, stylist.password)
+  const rows = page.getByTestId('home-next').getByTestId('next-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.filter({ hasText: `挂单顾客${suffix}` })).toHaveCount(1)
+  await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
+  for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
+})
+
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
 test('前台首页的接下来按时间排：正在做的写配方和还要多久，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
   const front = await hire('前台')

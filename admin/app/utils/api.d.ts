@@ -8796,6 +8796,7 @@ export interface components {
             staff_id: string;
         };
         WalkinOccupancyView: {
+            customer: components["schemas"]["AppointmentCustomer"] | null;
             /** Format: date-time */
             ends_at: string;
             order_id: string;
