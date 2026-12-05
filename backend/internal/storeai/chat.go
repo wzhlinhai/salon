@@ -465,7 +465,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model, SubRunModel: r.classifierModel(in),
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
-		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events),
+		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled,

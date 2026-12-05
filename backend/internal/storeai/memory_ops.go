@@ -20,8 +20,9 @@ const (
 	MemoryScopeMe = "me"
 )
 
-// RegisterMemory 声明人在后台读写 AI 记忆的五个操作；都不向 AI 开放。
+// RegisterMemory 声明人在后台读写 AI 记忆的五个操作（加上 RegisterMemoryVersions 的四个版本历史操作）；都不向 AI 开放。
 func RegisterMemory(r *ops.Registry) {
+	RegisterMemoryVersions(r)
 	ops.Register(r, ops.Operation[ListAIMemoryInput, AIMemoryFileList]{
 		Name: "list_ai_memory", Summary: "列出一套 AI 记忆的文件：路径、字节数、更新时间", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: listAIMemory,
@@ -159,7 +160,7 @@ func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsIn
 	}
 	const path = "instructions.md"
 	if strings.TrimSpace(in.Content) == "" {
-		if err := DeleteMemory(ctx, env.Q, inboxID, path); err != nil {
+		if err := DeleteMemory(ctx, env.Q, env.Now, inboxID, path, manualChange(env)); err != nil {
 			return nil, err
 		}
 		return &MemoryFileContent{Path: path}, nil
@@ -167,7 +168,7 @@ func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsIn
 	if err := checkMemoryContent(in.Content); err != nil {
 		return nil, memoryRuleError(err)
 	}
-	if err := WriteMemory(ctx, env.Q, env.Now, inboxID, path, in.Content, MemoryMeta{Source: SourceManual, Durable: true}); err != nil {
+	if err := WriteMemory(ctx, env.Q, env.Now, inboxID, path, in.Content, MemoryMeta{Source: SourceManual, Durable: true}, manualChange(env)); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: path, Exists: true, Content: in.Content}, nil
@@ -181,7 +182,7 @@ func deleteAIMemoryFile(ctx context.Context, env ops.Env, in *DeleteAIMemoryFile
 	if err := checkDeletablePath(in.Path); err != nil {
 		return nil, err
 	}
-	if err := deleteIndexed(ctx, env.Q, env.Now, inboxID, in.Path); err != nil {
+	if err := deleteIndexed(ctx, env.Q, env.Now, inboxID, in.Path, manualChange(env)); err != nil {
 		return nil, err
 	}
 	return &DeleteAIMemoryFileResult{Path: in.Path}, nil
@@ -202,8 +203,13 @@ func writeAIMemoryNote(ctx context.Context, env ops.Env, in *WriteAIMemoryNoteIn
 	if err != nil {
 		return nil, err
 	}
-	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, in.Path, in.Content, meta); err != nil {
+	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, in.Path, in.Content, meta, manualChange(env)); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: in.Path, Exists: true, Content: in.Content, Kind: meta.Kind, Source: meta.Source, Durable: meta.Durable}, nil
+}
+
+// manualChange 是后台人工改记忆的来源：操作人是调用者本人。
+func manualChange(env ops.Env) MemoryChange {
+	return MemoryChange{Origin: OriginManual, ActorID: &env.Caller.StaffID}
 }

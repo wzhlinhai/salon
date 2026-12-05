@@ -40,6 +40,35 @@ const (
 	SourceAuto = "auto"
 )
 
+// 记忆版本的动作和来源（迁移 00093）。
+const (
+	// ActionOverwrite 是覆盖：改前内容记成一个版本。
+	ActionOverwrite = "overwrite"
+	// ActionConsolidate 是整理改写或删掉的文件。
+	ActionConsolidate = "consolidate"
+	// ActionDelete 是删除。
+	ActionDelete = "delete"
+	// ActionRestore 是恢复：被恢复覆盖掉的内容记成一个版本。
+	ActionRestore = "restore"
+	// OriginAuto 是自动提取。
+	OriginAuto = "auto"
+	// OriginConsolidate 是整理。
+	OriginConsolidate = "consolidate"
+	// OriginTool 是模型用 memory_write、memory_delete。
+	OriginTool = "tool"
+	// OriginManual 是人在后台。
+	OriginManual = "manual"
+)
+
+// MemoryChange 说明一次记忆改动是谁、为什么做的，写进版本历史：Origin 必填；EventID 是来源运行处理的收件箱事件，
+// 自动提取、整理、工具有，人工为空；ActorID 只有人工有；Action 为空时按改动推出（整理为 consolidate，其余删除为 delete、覆盖为 overwrite）。
+type MemoryChange struct {
+	Origin  string
+	Action  string
+	EventID *uuid.UUID
+	ActorID *uuid.UUID
+}
+
 // MemoryMeta 是一份记忆文件的种类、来源和耐久度；instructions.md、index.md、reported.md 的 Kind 为空。
 type MemoryMeta struct {
 	Kind    string
@@ -80,9 +109,9 @@ func ReadMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, path s
 	return file.Content, nil
 }
 
-// WriteMemory 写入或覆盖一个记忆文件。写新文件前先锁住收件箱行再数，避免并发写超出 200 个。
+// WriteMemory 写入或覆盖一个记忆文件；覆盖时先把改前的内容记成一个版本（index.md 除外）。写新文件前先锁住收件箱行再数，避免并发写超出 200 个。
 // 调用方应在同一个租户事务里调用它。
-func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta) error {
+func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta, by MemoryChange) error {
 	if !validMemoryPath(path) {
 		return ErrInvalidMemoryPath
 	}
@@ -93,7 +122,7 @@ func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID u
 	if err != nil {
 		return err
 	}
-	_, err = q.GetMemoryFile(ctx, dbgen.GetMemoryFileParams{InboxID: inboxID, Path: path})
+	old, err := q.GetMemoryFile(ctx, dbgen.GetMemoryFileParams{InboxID: inboxID, Path: path})
 	if errors.Is(err, pgx.ErrNoRows) {
 		count, err := q.CountMemoryFiles(ctx, inboxID)
 		if err != nil {
@@ -102,13 +131,25 @@ func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID u
 		if count >= MaxMemoryFiles {
 			return ErrMemoryLimit
 		}
+		if by.Action == ActionRestore {
+			err := q.InsertMemoryVersion(ctx, dbgen.InsertMemoryVersionParams{
+				TenantID: inbox.TenantID, StoreID: inbox.StoreID, InboxID: inboxID, Path: path, Kind: nilIfEmpty(meta.Kind),
+				Durable: meta.Durable, Existed: false, FileSource: meta.Source, Action: ActionRestore, Origin: by.Origin,
+				EventID: by.EventID, ActorID: by.ActorID, CreatedAt: timestamp(now),
+			})
+			if err != nil {
+				return err
+			}
+		}
 	} else if err != nil {
 		return err
+	} else if old.Content != content || stringValue(old.Kind) != meta.Kind || old.Durable != meta.Durable || by.Action == ActionRestore {
+		// 内容、种类、耐久度都没变的覆盖不记版本（恢复除外：它要留下谁恢复的）。
+		if err := recordMemoryVersion(ctx, q, now, old, ActionOverwrite, by); err != nil {
+			return err
+		}
 	}
-	var kind *string
-	if meta.Kind != "" {
-		kind = &meta.Kind
-	}
+	kind := nilIfEmpty(meta.Kind)
 	_, err = q.UpsertMemoryFile(ctx, dbgen.UpsertMemoryFileParams{
 		TenantID: inbox.TenantID, StoreID: inbox.StoreID, InboxID: inboxID,
 		Path: path, Content: content, UpdatedAt: timestamp(now),
@@ -117,12 +158,46 @@ func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID u
 	return err
 }
 
-// DeleteMemory 删除一个记忆文件；文件不存在不算错误。
-func DeleteMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, path string) error {
+// DeleteMemory 删除一个记忆文件，先锁住收件箱行再读，删前把内容记成一个版本（index.md 除外）；文件不存在不算错误。调用方应在同一个租户事务里调用它。
+func DeleteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path string, by MemoryChange) error {
 	if !validMemoryPath(path) {
 		return ErrInvalidMemoryPath
 	}
+	if _, err := q.LockInbox(ctx, inboxID); err != nil {
+		return err
+	}
+	old, err := q.GetMemoryFile(ctx, dbgen.GetMemoryFileParams{InboxID: inboxID, Path: path})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := recordMemoryVersion(ctx, q, now, old, ActionDelete, by); err != nil {
+		return err
+	}
 	return q.DeleteMemoryFile(ctx, dbgen.DeleteMemoryFileParams{InboxID: inboxID, Path: path})
+}
+
+// recordMemoryVersion 把文件改前的完整内容记成一个版本；index.md 由系统维护，不记。
+// 动作由 by.Action 定，没给时整理记 consolidate，其余用 fallback（覆盖或删除）。
+func recordMemoryVersion(ctx context.Context, q *dbgen.Queries, now time.Time, old dbgen.AiMemoryFile, fallback string, by MemoryChange) error {
+	if old.Path == "index.md" {
+		return nil
+	}
+	action := by.Action
+	switch {
+	case action != "":
+	case by.Origin == OriginConsolidate:
+		action = ActionConsolidate
+	default:
+		action = fallback
+	}
+	return q.InsertMemoryVersion(ctx, dbgen.InsertMemoryVersionParams{
+		TenantID: old.TenantID, StoreID: old.StoreID, InboxID: old.InboxID, Path: old.Path, Content: old.Content,
+		Kind: old.Kind, Durable: old.Durable, Existed: true, FileSource: old.Source, Action: action, Origin: by.Origin,
+		EventID: by.EventID, ActorID: by.ActorID, CreatedAt: timestamp(now),
+	})
 }
 
 // ListMemory 列出一个收件箱的记忆文件，不带正文。
@@ -137,12 +212,18 @@ func ListMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) ([]Mem
 			Path: row.Path, Bytes: int(row.Bytes), UpdatedAt: row.UpdatedAt.Time,
 			Kind: stringValue(row.Kind), Source: row.Source, Durable: row.Durable,
 		}
-		if strings.HasPrefix(row.Path, "notes/") || strings.HasPrefix(row.Path, "progress/") {
-			file.Title = indexTitleRunes(row.FirstLine, maxIndexLineRunes)
-		}
+		file.Title = memoryTitle(row.Path, row.FirstLine)
 		files = append(files, file)
 	}
 	return files, nil
+}
+
+// memoryTitle 是文件列表里显示的标题：notes/ 和 progress/ 文件取正文首行，其他文件为空。
+func memoryTitle(path, firstLine string) string {
+	if strings.HasPrefix(path, "notes/") || strings.HasPrefix(path, "progress/") {
+		return indexTitleRunes(firstLine, maxIndexLineRunes)
+	}
+	return ""
 }
 
 // LoadAlwaysMemory 加载 instructions.md、index.md、reported.md；缺的按空字符串处理。
@@ -188,4 +269,11 @@ func stringValue(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

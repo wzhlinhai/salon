@@ -69,6 +69,7 @@ type memoryRun struct {
 	store   uuid.UUID
 	inbox   uuid.UUID
 	now     time.Time
+	eventID *uuid.UUID // 本次运行处理的收件箱事件，记进记忆版本的来源
 	logger  *slog.Logger
 	recordC ai.CallRecorder
 }
@@ -80,7 +81,7 @@ func (r *Runner) memoryRunFor(in RunInput) (memoryRun, bool) {
 		return memoryRun{}, false
 	}
 	return memoryRun{
-		model: model, tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, logger: r.logger(),
+		model: model, tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events), logger: r.logger(),
 		recordC: aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()),
 	}, true
 }
@@ -457,7 +458,7 @@ func (m memoryRun) writeCandidate(ctx context.Context, c extractCandidate) bool 
 				}
 			}
 		}
-		if err := writeIndexed(ctx, q, m.now, m.inbox, c.Path, c.Content, meta); err != nil {
+		if err := writeIndexed(ctx, q, m.now, m.inbox, c.Path, c.Content, meta, MemoryChange{Origin: OriginAuto, EventID: m.eventID}); err != nil {
 			return err
 		}
 		wrote = true
@@ -600,7 +601,7 @@ func (m memoryRun) replace(ctx context.Context, old []memoryEntry, files []conso
 		}
 		for path, c := range current {
 			if _, ok := keep[path]; !ok && c.Source != SourceManual {
-				if err := DeleteMemory(ctx, q, m.inbox, path); err != nil {
+				if err := DeleteMemory(ctx, q, m.now, m.inbox, path, MemoryChange{Origin: OriginConsolidate, EventID: m.eventID}); err != nil {
 					return err
 				}
 			}
@@ -613,7 +614,7 @@ func (m memoryRun) replace(ctx context.Context, old []memoryEntry, files []conso
 			if err != nil {
 				return err
 			}
-			if err := WriteMemory(ctx, q, m.now, m.inbox, f.Path, f.Content, meta); err != nil {
+			if err := WriteMemory(ctx, q, m.now, m.inbox, f.Path, f.Content, meta, MemoryChange{Origin: OriginConsolidate, EventID: m.eventID}); err != nil {
 				return err
 			}
 		}
