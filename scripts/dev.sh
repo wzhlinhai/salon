@@ -11,6 +11,7 @@
 #                          只有和 --real 一起才认。彩排（带 DEV_CLOCK_START）和压测库不要加：平移后的历史会和彩排当天重叠。e2e 全量要先跑普通 reset，不要用 --real。
 #   scripts/dev.sh status  显示各部分是否在运行
 #   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
+#   scripts/dev.sh analysis-up   起数据分析执行器的隔离容器（见下）；analysis-down 停掉并删除它
 #
 # 假 MCP 服务（验收 AI 接 MCP 用，只读、固定内容）：MCP_FAKE=on scripts/dev.sh up 时，up 先 mcp-up，再给后端设 AI_MCP_SERVERS 指向它；
 # 默认不开，免得开发库里的真模型看到假工具。down 只在本 worktree 起过时才 mcp-down（mcp-up 写 .dev/mcp-<端口>/.up 作标记）；mcp-down 子命令照旧无条件清。mcp-up 和 mcp-down 只动 salon-mcp- 开头的容器、网络、卷和镜像。
@@ -19,7 +20,12 @@
 # 卷只给这两个容器。两个容器都只读根文件系统、非 root、丢掉全部能力、限 CPU 和内存、不带任何环境变量。
 # 假服务不出网。以后要出网的 MCP 服务：给它一个只放行白名单地址的出网代理容器，让该服务只经它出去（现在没有，也不预留开关）。
 #
-# 环境变量：DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
+# 数据分析执行器（ADR-0016，cmd/analysisexec）：ANALYSIS_EXEC=on scripts/dev.sh up 时 up 先 analysis-up；默认不开。down 只在本 worktree 起过时才 analysis-down（写 .dev/analysis-<名字>/.up 作标记）。
+# 容器 --network none、只读根文件系统、能力只留六个（见 ANALYSIS_SANDBOX 的注释）、限 CPU、内存和进程数、不带环境变量；执行器是 root，任务子进程是 65534；/work 是给任务用的 tmpfs。它只在命名卷 salon-analysis-sock-<名字> 里的 unix socket 上监听。
+# 开发里后端是宿主机进程，要连得上 socket，所以这个命名卷用 local 驱动绑定到 .dev/analysis-<名字>/sock（目录和 socket 属宿主机当前用户，socket 0600；生产里卷只给后端容器，用 -socket-uid 交给后端的用户）。socket 路径：.dev/analysis-<名字>/sock/analysis.sock。
+# analysis-up 和 analysis-down 只动 salon-analysis- 开头的容器、卷和镜像。
+#
+# 环境变量：DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
 # 开发时钟（营业日彩排用，见 scripts/mgj/README.md）：DEV_CLOCK_START（如 2026-09-19T09:00:00+08:00）和 DEV_CLOCK_SPEED（如 12）原样传给后端，
 # 后端的业务"现在"就从 START 起按 SPEED 倍速走；up 总是给后端设 DEV_MODE=1（开发环境脚本，只有它允许时钟变量）。已有数据库换时钟：down 再 up。
@@ -43,6 +49,16 @@ MCP_APP="salon-mcp-app-$MCP_PORT"
 MCP_FWD="salon-mcp-fwd-$MCP_PORT"
 MCP_IMAGE="salon-mcp-fakemcp:$MCP_PORT"
 MCP_DIR="$ROOT/.dev/mcp-$MCP_PORT"
+ANALYSIS_NAME="${DEV_ANALYSIS_NAME:-dev}"
+# 名字拼进容器名、卷名、镜像 tag 和 rm -rf 的目录：只允许小写字母、数字和连字符，最长 32。
+if [[ ! "$ANALYSIS_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+  echo "DEV_ANALYSIS_NAME 只能是小写字母、数字和连字符，以字母或数字开头，最长 32 个字符：$ANALYSIS_NAME" >&2
+  exit 2
+fi
+ANALYSIS_SOCK="salon-analysis-sock-$ANALYSIS_NAME"
+ANALYSIS_APP="salon-analysis-app-$ANALYSIS_NAME"
+ANALYSIS_IMAGE="salon-analysis:$ANALYSIS_NAME"
+ANALYSIS_DIR="$ROOT/.dev/analysis-$ANALYSIS_NAME"
 OWNER_ACCOUNT=boss
 OWNER_PASSWORD=owner-password
 
@@ -224,6 +240,41 @@ mcp_down() {
   rm -rf "$MCP_DIR"
 }
 
+# 数据分析执行器容器的隔离参数：只读根文件系统、不能提权、丢掉全部能力再加回六个、限 CPU、内存（含 /work 的 tmpfs）和进程数、共享内存只给 16 MB；不传任何环境变量。
+# 执行器以 root 起，把每个任务的子进程切到 65534（执行器和任务分属两个用户，任务写不了 socket 目录、连不上 socket、碰不了执行器进程）。能力：
+# SETUID、SETGID（切换任务用户并清空附加组）、KILL（杀 65534 的进程）、CHOWN（把任务目录交给 65534，把 socket 交给后端用户）、
+# DAC_OVERRIDE、FOWNER（清理 65534 的文件，包括 /dev/shm 里带粘滞位的）。任务子进程切完用户就一个能力都没有。
+# --restart unless-stopped：执行器清不干净、或发现 socket 被换就退出，由 Docker 拉起，次数不设上限（socket 路径在绑定的宿主机目录里，重启不变；
+# 手动 docker stop / analysis-down 不会被拉起）。--sysctl 把容器私有 IPC 命名空间里的 SysV 共享内存、消息队列、信号量上限设成 0：
+# 这些对象在进程被杀后还留在内核里，会成为任务之间的通道，而清它们需要 CAP_SYS_ADMIN，所以直接让任务建不出来。
+ANALYSIS_SANDBOX=(--read-only --user 0:0 --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER
+  --security-opt no-new-privileges --cpus 1 --memory 2g --memory-swap 2g --pids-limit 128 --shm-size 16m --restart unless-stopped
+  --sysctl kernel.shmmax=0 --sysctl kernel.shmall=0 --sysctl kernel.msgmni=0 --sysctl "kernel.sem=0 0 0 0")
+
+# 起数据分析执行器：先编译静态二进制再做镜像（基础镜像和 Python 包第一次要下载），再起无网络的容器。
+analysis_up() {
+  analysis_down
+  mkdir -p "$ANALYSIS_DIR/sock"
+  touch "$ANALYSIS_DIR/.up" # 标记这个 worktree 起过执行器；down 只在有标记时才清
+  (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux go build -o "$ANALYSIS_DIR/analysisexec" ./cmd/analysisexec)
+  cp "$ROOT/backend/cmd/analysisexec/Dockerfile" "$ROOT/backend/cmd/analysisexec/matplotlibrc" "$ANALYSIS_DIR/"
+  docker build -q -t "$ANALYSIS_IMAGE" "$ANALYSIS_DIR" >/dev/null
+  docker volume create --driver local --opt type=none --opt o=bind --opt "device=$ANALYSIS_DIR/sock" "$ANALYSIS_SOCK" >/dev/null
+  docker run -d --name "$ANALYSIS_APP" --network none -v "$ANALYSIS_SOCK:/sock" \
+    --tmpfs /work:rw,noexec,nosuid,size=256m,mode=0755 "${ANALYSIS_SANDBOX[@]}" \
+    "$ANALYSIS_IMAGE" -listen unix:/sock/analysis.sock -socket-mode 0600 -socket-uid "$(id -u)" -socket-gid "$(id -g)" -wall "${DEV_ANALYSIS_WALL:-60s}" >/dev/null
+  wait_for "analysis executor" curl --max-time 2 -sf --unix-socket "$ANALYSIS_DIR/sock/analysis.sock" http://analysis/healthz
+  log "analysis: unix:$ANALYSIS_DIR/sock/analysis.sock  (sandboxed python executor)"
+}
+
+# 停掉并删除数据分析执行器的容器、卷和镜像；没起就什么都不做。
+analysis_down() {
+  docker rm -f "$ANALYSIS_APP" >/dev/null 2>&1 || true
+  docker volume rm "$ANALYSIS_SOCK" >/dev/null 2>&1 || true
+  docker rmi "$ANALYSIS_IMAGE" >/dev/null 2>&1 || true
+  rm -rf "$ANALYSIS_DIR"
+}
+
 up() {
   local port_status=0
   check_port backend "${BACKEND_ADDR##*:}" || port_status=1
@@ -231,6 +282,7 @@ up() {
   [ "$port_status" = "0" ] || return 1
   start_db
   local mcp_servers=""
+  if [ "${ANALYSIS_EXEC:-}" = on ]; then analysis_up; fi
   if [ "${MCP_FAKE:-}" = on ]; then
     mcp_up
     mcp_servers=$("$MCP_DIR/fakemcp" -print-config "http://127.0.0.1:$MCP_PORT/mcp")
@@ -278,6 +330,7 @@ down() {
   stop_proc backend
   if db_running; then docker stop "$DB_CONTAINER" >/dev/null; fi
   if [ -e "$MCP_DIR/.up" ]; then mcp_down; fi
+  if [ -e "$ANALYSIS_DIR/.up" ]; then analysis_down; fi
   log "stopped"
 }
 
@@ -327,5 +380,7 @@ case "${1:-}" in
   status) status ;;
   mcp-up) mcp_up ;;
   mcp-down) mcp_down ;;
-  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down"; exit 2 ;;
+  analysis-up) analysis_up ;;
+  analysis-down) analysis_down ;;
+  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down|analysis-up|analysis-down"; exit 2 ;;
 esac
