@@ -182,6 +182,10 @@ func listCustomerOverview(ctx context.Context, env ops.Env, in *CustomerOverview
 		TodayStart: pgTime(start), TodayEnd: pgTime(end),
 		StaleDays: customerOverviewStaleDays, NewDays: customerOverviewNewDays,
 	}
+	// 同一连接第 6 次起通用计划会让「全部」分组从约 55 毫秒退到约 205 毫秒（工单 #535）。
+	if err := env.Q.ForceCustomPlans(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := env.Q.ListCustomerOverview(ctx, params)
 	if err != nil {
 		return nil, err
@@ -303,6 +307,10 @@ func getCustomerSegments(ctx context.Context, env ops.Env, in *CustomerSegmentsI
 	}
 	today, start, end, err := overviewWindow(ctx, env)
 	if err != nil {
+		return nil, err
+	}
+	// 连接池里的连接反复执行同一条预编译语句，第 6 次起 PostgreSQL 会改用通用计划，这条查询随之从约 60 毫秒退到约 450 毫秒（工单 #535）。
+	if err := env.Q.ForceCustomPlans(ctx); err != nil {
 		return nil, err
 	}
 	row, err := env.Q.CustomerOverviewSegments(ctx, dbgen.CustomerOverviewSegmentsParams{

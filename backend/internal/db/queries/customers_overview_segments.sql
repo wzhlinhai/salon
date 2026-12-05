@@ -131,3 +131,7 @@ SELECT count(*)::bigint AS all_count,
        count(*) FILTER (WHERE is_new AND visit_count=1)::bigint AS new_single_visit,
        count(*) FILTER (WHERE visit_count >= 1 AND days_since_last_visit > sqlc.arg(stale_days)::int)::bigint AS sleeping_count
 FROM metric_rows;
+
+-- name: ForceCustomPlans :exec
+-- 只对当前事务生效。分组计数的参数每次都是具体值，通用计划把各 CTE 的基数估成 1，选了嵌套循环（约 8 倍慢，工单 #535）。
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true);
