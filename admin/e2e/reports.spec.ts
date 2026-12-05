@@ -229,6 +229,10 @@ test('店长看卡项报表：今天开的卡记在它的卡类型下，合计�
   await expect(row.locator('td[data-col="ending_balance"]')).toHaveText('¥330')
   await expectTotalsAreSums(table, 'card-totals', 14)
   await expectBriefIsTotal(table, 'card-totals', 'ending_balance')
+
+  // 报表首页的一段话也说办卡充值，不只说实收（工单 #540）。
+  await page.goto('/reports')
+  await expect(page.locator('[data-figure="sales_revenue"]')).not.toHaveText('¥0')
 })
 
 test('店长看新客来源：今天第一次结账的顾客算新客；新客来源和欠款对账的合计都等于各行之和', async ({ page }) => {

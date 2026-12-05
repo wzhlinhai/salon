@@ -208,6 +208,9 @@ export function briefWriter() {
 export interface MonthFigures {
   revenue?: string
   lastRevenue?: string
+  // 办卡充值（卖卡和充值收的钱）：不算实收，单独说一句，免得只看首页以为卖卡的钱没了（工单 #540）。
+  cardSales?: string
+  lastCardSales?: string
   guests?: string
   newCustomers?: number
   topSource?: string | null
@@ -222,6 +225,11 @@ export function monthBrief(f: MonthFigures): BriefPart[] {
     say('这个月到今天实收 ')
     bold(yuan(f.revenue))
     change(f.revenue, f.lastRevenue, '比上月同期')
+    if (Number(f.cardSales ?? 0) || Number(f.lastCardSales ?? 0)) {
+      say('；另有办卡充值 ')
+      bold(yuan(f.cardSales ?? '0'), undefined, 'sales_revenue')
+      change(f.cardSales ?? '0', f.lastCardSales, '比上月同期')
+    }
     say('。')
   }
   if (f.guests !== undefined) {
