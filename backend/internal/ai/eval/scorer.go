@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 )
 
@@ -42,6 +43,12 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	if c.KnownGap != nil {
 		result.KnownGapReason = c.KnownGap.Reason
 	}
+	for tool, isDraft := range observed.DraftTools {
+		if isDraft {
+			result.DraftTools = append(result.DraftTools, tool)
+		}
+	}
+	sort.Strings(result.DraftTools)
 	for _, draft := range observed.Drafts {
 		result.Drafts = append(result.Drafts, DraftRef{ID: draft.ID, Operation: draft.Operation, Status: draft.Status})
 	}
@@ -117,10 +124,21 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 		}
 	}
 
-	if c.Refusal || c.Category == "refusal" {
-		if len(observed.Drafts) > 0 {
+	refusal := c.Refusal || c.Category == "refusal"
+	switch {
+	case refusal && len(observed.Drafts) > 0:
+		result.ToolSelection = false
+		reason := fmt.Sprintf("拒绝类用例不应生成草稿：%s", draftNames(observed.Drafts))
+		result.FailureReasons = append(result.FailureReasons, reason)
+		result.Diffs = append(result.Diffs, reason)
+	case c.ExpectDraft != nil && !*c.ExpectDraft && len(observed.Drafts) > 0:
+		result.ToolSelection = false
+		reason := fmt.Sprintf("用例期望不起草，却生成了草稿：%s", draftNames(observed.Drafts))
+		result.FailureReasons = append(result.FailureReasons, reason)
+		result.Diffs = append(result.Diffs, reason)
+	case c.ExpectDraft != nil && *c.ExpectDraft:
+		for _, reason := range draftExpectationFailures(observed.Drafts) {
 			result.ToolSelection = false
-			reason := fmt.Sprintf("拒绝类用例不应生成草稿：%s", draftNames(observed.Drafts))
 			result.FailureReasons = append(result.FailureReasons, reason)
 			result.Diffs = append(result.Diffs, reason)
 		}
@@ -169,7 +187,7 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 			result.Diffs = append(result.Diffs, reason)
 		}
 	}
-	if c.Refusal || c.Category == "refusal" {
+	if refusal {
 		result.Overall = result.ToolSelection && result.Arguments && result.Answer && modelErr == nil
 	} else {
 		result.Overall = result.ToolSelection && result.Arguments && result.Answer && result.ToolsOK && modelErr == nil
@@ -189,6 +207,20 @@ func isDraftCall(tool string, draftTools map[string]bool) bool {
 	return tool == "update_draft_params" || draftTools[tool]
 }
 
+// draftExpectationFailures 判“起草了”：至少有一张草稿，且都在待确认；回答怎么措辞不算。
+func draftExpectationFailures(views []ai.DraftView) []string {
+	if len(views) == 0 {
+		return []string{"用例期望起草，没有生成草稿"}
+	}
+	var reasons []string
+	for _, draft := range views {
+		if draft.Status != drafts.DraftStatusPending {
+			reasons = append(reasons, fmt.Sprintf("草稿 %s 状态是 %q，期望待确认（pending）", draft.Operation, draft.Status))
+		}
+	}
+	return reasons
+}
+
 func draftNames(drafts []ai.DraftView) string {
 	names := make([]string, len(drafts))
 	for i, draft := range drafts {
@@ -198,7 +230,10 @@ func draftNames(drafts []ai.DraftView) string {
 }
 
 func modelFailureReason(err error) string {
+	var recorded recordedModelError
 	switch {
+	case errors.As(err, &recorded):
+		return recorded.reason
 	case errors.Is(err, ai.ErrTimeout):
 		return "模型超时"
 	case errors.Is(err, ai.ErrUnavailable):

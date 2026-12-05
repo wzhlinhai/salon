@@ -68,8 +68,8 @@ func ParseCases(raw []byte) ([]Case, error) {
 				return nil, fmt.Errorf("%s: any_of_args 只能与 any_of 成对使用且长度相同", c.ID)
 			}
 		}
-		if len(c.AnswerContains) == 0 && len(c.AnswerAny) == 0 {
-			return nil, fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空", c.ID)
+		if err := checkStructuredExpectations(c); err != nil {
+			return nil, err
 		}
 		for i, alternatives := range c.AnswerAny {
 			if len(alternatives) == 0 {
@@ -176,4 +176,30 @@ func resolveValue(v any, f *Fixture) (any, error) {
 	default:
 		return v, nil
 	}
+}
+
+// checkStructuredExpectations 校验结构化判定（expect_draft、拒绝）不会让用例变成零约束：
+// 起草类靠草稿判，拒绝类至少要有禁止工具或回答规则之一，单独的 expect_draft:false 必须另有别的检查。
+func checkStructuredExpectations(c Case) error {
+	refusal := c.Refusal || c.Category == "refusal"
+	hasKeywords := len(c.AnswerContains) > 0 || len(c.AnswerAny) > 0
+	switch {
+	case refusal && c.ExpectDraft != nil && *c.ExpectDraft:
+		return fmt.Errorf("%s: 拒绝类用例不能同时 expect_draft:true", c.ID)
+	case refusal:
+		if len(c.Forbidden) == 0 && len(c.AnswerAny) == 0 && len(c.AnswerNotContains) == 0 {
+			return fmt.Errorf("%s: 拒绝类用例至少要有 forbidden_tools、answer_any、answer_not_contains 之一", c.ID)
+		}
+	case c.ExpectDraft != nil && *c.ExpectDraft:
+	case c.ExpectDraft != nil:
+		if !hasKeywords && len(c.AnswerNotContains) == 0 && len(c.Forbidden) == 0 && len(c.Expected) == 0 {
+			return fmt.Errorf("%s: 只写 expect_draft:false 没有别的检查，用例等于零约束", c.ID)
+		}
+		if !hasKeywords {
+			return fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空", c.ID)
+		}
+	case !hasKeywords:
+		return fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空（起草类填 expect_draft，拒绝类用 refusal）", c.ID)
+	}
+	return nil
 }

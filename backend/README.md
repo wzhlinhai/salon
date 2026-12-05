@@ -978,15 +978,18 @@ AI_API_KEY=... AI_BASE_URL=... AI_MODEL=... go run ./cmd/aieval run --out /tmp/a
 go run ./cmd/aieval run --record /tmp/cassette.json --out /tmp/ai-eval.json
 go run ./cmd/aieval replay /tmp/cassette.json --out /tmp/ai-eval-replay.json
 go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
+go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored.json
 ```
 
 `run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
+
+`rescore`（#565）用当前用例集和评分器给已有报告重新打分，不调用模型也不连数据库：回答、工具来源、草稿和期望的工具调用（已解析成真实 id）取报告里记的，关键词、`expect_draft`、禁止工具、拒绝取当前 `cases.json`；耗时、用量、提示词指纹沿用原报告。打印指标变化和判定变了的用例（原因新旧对照），`--out` 写新报告，不能覆盖原报告。报告里每条用例带 `draft_tools`（本次调用过的起草工具，判“多余的起草工具调用”用），旧报告没有，重打分时按报告里草稿的操作名加 `compose_draft` 推断并提示，写出的报告带 `draft_tools_inferred: true`，再次重打分仍提示；需要测试数据解析的符号文字（以 `$` 开头的关键词）无法离线重打分。报告里没有 `answer_contains`，所以关键词只能取当前用例集，改过的用例不会按旧口径重算。
 
 延迟（#247）：`run` 实跑时每条用例报告多 `first_reply_ms`（第一段流式回复文字到达的时间，流重置后取重发后的第一段，不流式时等于总时长）和 `latency_ms`（整次时长），`model_calls` 是模型调用次数；`aggregates.latency` / `known_gaps.latency` 给三项的 p50、p90（最近秩法，只算有数的用例）。计时由 `RunConfig.Timed` 打开并用 `RunConfig.Now` 取时间（测试注入假时钟），打开后对话改用流式；回放和 oracle 不打开，两项缺省而不是 0。字段说明见 `docs/ai-eval/README.md`。
 
 技能用例（`skill-*`，#444）期望先调 `load_skill`（参数是技能名）再调业务工具。员工对话的 `Answer.Sources` 不含 `load_skill`，所以 runner 的 `withSkillCalls` 按模型实际发出调用的顺序把它放回观察到的 sources（`ok` 按技能是否适用于员工对话判定），打分器不变，仍是有序游标。
 
-指标：工具选择（期望工具按顺序出现、不出现禁止工具）、参数（逐次调用和逐条用例都看期望参数子集；`{"$substring_of":"张先生"}` 表示实际值必须是非空子串）、回答（`answer_contains` 全部出现，`answer_any` 每组至少一个出现；数字和金额按数值比较，忽略千分位、`¥` 和 `元`，紧邻 `%`、`:`、`点`、`月`、`日`、`号`、`年` 的数字不算金额或数量）、工具成功（期望调用和多余的只读调用都没有报错；多余的只读调用失败只影响这一项，不影响工具选择）、总体（以上全部通过）。拒绝类用例的总体只看是否生成草稿、是否调用禁止工具和回答规则，不限制角色本来就能用的只读工具；探测只读调用失败仍记入 `tools_ok`，但不影响拒绝类的总体。模型错误和超时按失败记录，不中断评测；报告包含每条用例的来源、草稿、差异、耗时和模型调用次数，以及按故事/类别的汇总。`known_gap` 用例照常评分，但单独汇总在 `known_gaps`，不纳入总体指标。
+指标：工具选择（期望工具按顺序出现、不出现禁止工具）、参数（逐次调用和逐条用例都看期望参数子集；`{"$substring_of":"张先生"}` 表示实际值必须是非空子串）、回答（`answer_contains` 全部出现，`answer_any` 每组至少一个出现；数字和金额按数值比较，忽略千分位、`¥` 和 `元`，紧邻 `%`、`:`、`点`、`月`、`日`、`号`、`年` 的数字不算金额或数量）、工具成功（期望调用和多余的只读调用都没有报错；多余的只读调用失败只影响这一项，不影响工具选择）、总体（以上全部通过）。起草与否按结构判（#565）：用例的 `expect_draft: true` 要求本轮真实生成了草稿且都在待确认（pending），`false` 要求没有草稿；不看回答里写没写“草稿”（模型写“草案”照样算起草），起草类用例不再要求回答含“草稿”，只保留 `answer_not_contains` 里谎称已办好的措辞。拒绝类以“没调禁止工具、没起草”为主判据，回答措辞（`answer_any`）放宽成宽松的拒绝词组，只防不拒绝却编数字；工具集本来就不提供禁止工具的用例（带 `refusal_exception` 的）措辞仍是主要依据。拒绝类至少要有 `forbidden_tools`、`answer_any`、`answer_not_contains` 之一，不能同时 `expect_draft: true`；起草类（`expect_draft: true`）可以没有 `answer_contains` / `answer_any`。拒绝类用例的总体只看是否生成草稿、是否调用禁止工具和回答规则，不限制角色本来就能用的只读工具；探测只读调用失败仍记入 `tools_ok`，但不影响拒绝类的总体。模型错误和超时按失败记录，不中断评测；报告包含每条用例的来源、草稿、差异、耗时和模型调用次数，以及按故事/类别的汇总。`known_gap` 用例照常评分，但单独汇总在 `known_gaps`，不纳入总体指标。
 
 门店 AI 的两套评测在 `internal/storeai/testdata/`：
 

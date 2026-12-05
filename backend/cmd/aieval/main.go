@@ -5,6 +5,7 @@
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
 //	aieval compare 旧报告.json 新报告.json [--allow-different-cases]
+//	aieval rescore 报告.json [--out 新报告.json]
 //
 // run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
 // 数据库使用 dbtest（SALON_TEST_PG_DSN 或 testcontainers），不连接开发库。
@@ -19,6 +20,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +30,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases]"
+const usage = "usage: aieval run [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -78,6 +80,12 @@ func run(args []string) (err error) {
 			return err
 		}
 		return compareReports(files[0], files[1], allow)
+	case "rescore":
+		in, out, err := rescoreArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		return rescoreReport(in, out)
 	default:
 		return errors.New(usage)
 	}
@@ -193,6 +201,60 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 	}
 	if len(comparison.OnlyNew) > 0 {
 		fmt.Printf("\n只在新报告：%s\n", strings.Join(comparison.OnlyNew, ", "))
+	}
+	return nil
+}
+
+// rescoreReport 用当前用例集和评分器给已有报告重新打分（不调用模型），打印判定变了的用例；给了 out 就写出新报告。
+func rescoreReport(inPath, outPath string) error {
+	if outPath != "" && filepath.Clean(outPath) == filepath.Clean(inPath) {
+		return errors.New("--out 不能覆盖原报告")
+	}
+	var old eval.Report
+	if err := readJSON(inPath, &old); err != nil {
+		return err
+	}
+	suite, err := eval.LoadSuite()
+	if err != nil {
+		return err
+	}
+	rescored, notes, err := eval.Rescore(old, suite)
+	if err != nil {
+		return err
+	}
+	if outPath != "" {
+		if err := writeJSON(outPath, rescored); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("重打分：%s（用例文件 %s → %s）\n", inPath, shortHash(old.Run.CaseFileHash), shortHash(rescored.Run.CaseFileHash))
+	if notes.DraftToolsInferred {
+		fmt.Println("注意：报告没有 draft_tools（旧报告），起草工具集按报告里草稿的操作名加 compose_draft 推断，只影响“多余的起草工具调用”一项")
+	}
+	if len(notes.OnlyInReport) > 0 {
+		fmt.Printf("注意：当前用例集没有这些用例，已不计入：%s\n", strings.Join(notes.OnlyInReport, ", "))
+	}
+	if len(notes.OnlyInSuite) > 0 {
+		fmt.Printf("注意：报告里没有这些当前用例，未打分：%s\n", strings.Join(notes.OnlyInSuite, ", "))
+	}
+	fmt.Println("\n指标（原报告 → 重打分）")
+	before, after := old.Aggregates.Overall, rescored.Aggregates.Overall
+	fmt.Printf("  工具 %s → %s  回答 %s → %s  通过 %s → %s（%d/%d → %d/%d）\n",
+		percent(before.ToolSelectionAccuracy), percent(after.ToolSelectionAccuracy), percent(before.AnswerAccuracy), percent(after.AnswerAccuracy),
+		percent(before.OverallAccuracy), percent(after.OverallAccuracy), before.OverallPass, before.Cases, after.OverallPass, after.Cases)
+	changes := eval.RescoreChanges(old, rescored)
+	fmt.Println("\n判定变化")
+	if len(changes) == 0 {
+		fmt.Println("  没有判定变化的用例")
+	}
+	for _, change := range changes {
+		fmt.Printf("  %-34s %s → %s  变化项：%s\n", change.ID, change.Before.Status, change.After.Status, strings.Join(change.Dimensions, "、"))
+		for _, reason := range change.Before.FailureReasons {
+			fmt.Printf("      原因（原）  %s\n", reason)
+		}
+		for _, reason := range change.After.FailureReasons {
+			fmt.Printf("      原因（新）  %s\n", reason)
+		}
 	}
 	return nil
 }
@@ -400,4 +462,30 @@ func compareArgs(args []string) (files []string, allow bool, err error) {
 		return nil, false, errors.New("usage: aieval compare 旧报告.json 新报告.json [--allow-different-cases]")
 	}
 	return files, allow, nil
+}
+
+func rescoreArgs(args []string) (in, out string, err error) {
+	const message = "usage: aieval rescore 报告.json [--out 新报告.json]"
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "--out":
+			if i+1 >= len(args) {
+				return "", "", errors.New("--out 需要文件路径")
+			}
+			i++
+			out = args[i]
+		case strings.HasPrefix(arg, "--out="):
+			out = strings.TrimPrefix(arg, "--out=")
+		case strings.HasPrefix(arg, "-"):
+			return "", "", fmt.Errorf("未知参数 %s", arg)
+		case in == "":
+			in = arg
+		default:
+			return "", "", errors.New(message)
+		}
+	}
+	if in == "" {
+		return "", "", errors.New(message)
+	}
+	return in, out, nil
 }
