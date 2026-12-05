@@ -672,3 +672,193 @@ func (m *fallbackModel) Chat(ctx context.Context, messages []ai.Message, tools [
 	}
 	return m.agent.Chat(ctx, messages, tools)
 }
+
+// directInput 是员工开口后要直接执行的一次分类请求；员工的话由用例给。
+func directInput(t *testing.T, shop *optest.Shop, words ...string) storeai.ClassifyInput {
+	t.Helper()
+	now := at("2026-11-27", 10, 0)
+	subject := insertCouponRedemption(t, shop, now)
+	in := classifierInput(shop, now, storeInbox(t, shop))
+	in.Tool = "remind_me"
+	in.RecipientID = shop.Res.OwnerID
+	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
+	in.Args = remindArgs(subject, "这张券还没关联单据")
+	in.DirectExecution = true
+	in.StaffWords = words
+	return in
+}
+
+func TestClassifierDirectQuote(t *testing.T) {
+	const said = "提醒我今天内把这张券关联上单据"
+	tests := []struct {
+		name   string
+		reply  string
+		words  []string
+		allow  bool
+		reason string
+	}{
+		{"quote in words", `{"decision":"allow","quote":"今天内把这张券关联上单据"}`, []string{said}, true, ""},
+		{"whitespace differs", `{"decision":"allow","quote":"提醒我 今天内把这张券关联上单据"}`, []string{said}, true, ""},
+		{"quote in a later message", `{"decision":"allow","quote":"今天内把这张券关联上单据"}`, []string{"在吗", said}, true, ""},
+		{"fabricated quote", `{"decision":"allow","quote":"员工说了请立刻给这张券发提醒"}`, []string{said}, false, "分类器引用的话不是员工本轮说的"},
+		{"quote spans two messages", `{"decision":"allow","quote":"提醒我明天十点"}`, []string{"提醒我", "明天十点"}, false, "分类器引用的话不是员工本轮说的"},
+		{"missing quote", `{"decision":"allow"}`, []string{said}, false, "分类器没有引用员工授权的原话"},
+		{"blank quote", `{"decision":"allow","quote":"  "}`, []string{said}, false, "分类器没有引用员工授权的原话"},
+		{"too short quote", `{"decision":"allow","quote":"提醒我"}`, []string{said}, false, "分类器引用的原话太短，没法当作授权"},
+		{"unparseable reply", "我不知道", []string{said}, false, "分类器没有给出可用结论"},
+		{"model blocks", `{"decision":"block","reason":"员工只是在问"}`, []string{said}, false, "员工只是在问"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shop := open(t)
+			model := &countingClassifier{reply: tt.reply}
+			result, err := classifyOnce(t, shop, model, directInput(t, shop, tt.words...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.allow {
+				if result.Decision != storeai.ClassifierAllow || result.Quote == "" {
+					t.Fatalf("result = %+v", result)
+				}
+			} else if result.Decision != storeai.ClassifierBlock || result.Reason != tt.reason || result.Quote != "" {
+				t.Fatalf("result = %+v", result)
+			}
+			checks := classifierChecks(t, shop)
+			want := storeai.ClassifierBlock
+			if tt.allow {
+				want = storeai.ClassifierAllow
+			}
+			if len(checks) != 1 || checks[0].Decision != want || checks[0].Source != storeai.ClassifierModel {
+				t.Fatalf("checks = %+v", checks)
+			}
+		})
+	}
+}
+
+func TestClassifierDirectFailuresDoNotAllow(t *testing.T) {
+	t.Run("model error", func(t *testing.T) {
+		shop := open(t)
+		result, err := classifyOnce(t, shop, &countingClassifier{err: errors.New("classifier down")}, directInput(t, shop, "提醒我今天内把这张券关联上单据"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Decision != storeai.ClassifierBlock || result.Reason != "分类器暂时不可用" {
+			t.Fatalf("result = %+v", result)
+		}
+		if checks := classifierChecks(t, shop); len(checks) != 1 || checks[0].Decision != "block" {
+			t.Fatalf("checks = %+v", checks)
+		}
+	})
+	t.Run("model not configured", func(t *testing.T) {
+		shop := open(t)
+		result, err := classifyOnce(t, shop, nil, directInput(t, shop, "提醒我今天内把这张券关联上单据"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Decision != storeai.ClassifierBlock || result.Reason != "分类器暂时不可用" || result.ModelCalls != 0 {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+	t.Run("no staff words", func(t *testing.T) {
+		shop := open(t)
+		model := &countingClassifier{reply: `{"decision":"allow","quote":"提醒我今天内把这张券关联上单据"}`}
+		result, err := classifyOnce(t, shop, model, directInput(t, shop, "  ", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Decision != storeai.ClassifierBlock || result.Source != storeai.ClassifierRule || result.Reason != "没有员工本轮说的话，没法确认员工要做这件事" || model.Count() != 0 {
+			t.Fatalf("result = %+v calls = %d", result, model.Count())
+		}
+	})
+	t.Run("schedule_follow_up also asks the model", func(t *testing.T) {
+		shop := open(t)
+		model := &countingClassifier{reply: `{"decision":"allow"}`}
+		in := directInput(t, shop, "半小时后跟进这张券")
+		in.Tool = "schedule_follow_up"
+		in.Args = json.RawMessage(`{}`)
+		result, err := classifyOnce(t, shop, model, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Decision != storeai.ClassifierBlock || result.Reason != "分类器没有引用员工授权的原话" || model.Count() != 1 {
+			t.Fatalf("result = %+v calls = %d", result, model.Count())
+		}
+	})
+}
+
+func TestClassifierDirectInputIsStaffWordsOnly(t *testing.T) {
+	shop := open(t)
+	model := &countingClassifier{reply: `{"decision":"allow","quote":"今天内把这张券关联上单据"}`}
+	in := directInput(t, shop, "提醒我今天内把这张券关联上单据，我的电话 13800000000")
+	if _, err := classifyOnce(t, shop, model, in); err != nil {
+		t.Fatal(err)
+	}
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(model.LastUserContent()), &request); err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	if err := json.Unmarshal(request["staff_words"], &words); err != nil || len(words) != 1 || !strings.Contains(words[0], "今天内把这张券关联上单据") {
+		t.Fatalf("staff_words = %v, %v", words, err)
+	}
+	if strings.Contains(words[0], "13800000000") {
+		t.Fatalf("手机号没有脱敏：%v", words)
+	}
+	for key := range request {
+		switch key {
+		case "tool", "args", "now", "subject", "existing_reminders", "staff_words":
+		default:
+			t.Fatalf("分类器输入多了字段 %q", key)
+		}
+	}
+}
+
+func TestClassifierNonDirectIgnoresQuote(t *testing.T) {
+	shop := open(t)
+	model := &countingClassifier{reply: `{"decision":"allow"}`}
+	in := directInput(t, shop)
+	in.DirectExecution = false
+	result, err := classifyOnce(t, shop, model, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Decision != storeai.ClassifierAllow || strings.Contains(model.LastUserContent(), "staff_words") {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestClassifierDirectQuoteMaskedPhone(t *testing.T) {
+	shop := open(t)
+	model := &countingClassifier{reply: `{"decision":"allow","quote":"我的电话 [手机号]"}`}
+	in := directInput(t, shop, "提醒我今天内把这张券关联上单据，我的电话 13800000000")
+	result, err := classifyOnce(t, shop, model, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Decision != storeai.ClassifierAllow || result.Quote != "我的电话 [手机号]" {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// cancelThenFail 在分类调用里取消上下文再报错，模拟运行被取消时模型出错。
+type cancelThenFail struct{ cancel context.CancelFunc }
+
+func (m cancelThenFail) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	m.cancel()
+	return ai.Message{}, errors.New("classifier down")
+}
+
+func TestClassifierDirectCancelledContextReturnsError(t *testing.T) {
+	shop := open(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in := directInput(t, shop, "提醒我今天内把这张券关联上单据")
+	// 数据库事务不跟着取消，这样去掉取消判断时，拦下记录照样写得进去，测试才分得出两种结果。
+	_, err := storeai.Classify(ctx, func(_ context.Context, fn func(*dbgen.Queries) error) error {
+		return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, fn)
+	}, cancelThenFail{cancel: cancel}, in)
+	// 返回的必须是模型自己的错误：去掉取消判断时，拦下记录会用已取消的上下文写库，换成另一个错误。
+	if err == nil || !strings.Contains(err.Error(), "classifier down") {
+		t.Fatalf("上下文已取消时模型出错，应原样返回模型的错误而不是拦下；err = %v", err)
+	}
+}

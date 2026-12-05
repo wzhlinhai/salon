@@ -41,9 +41,13 @@ type ClassifierCase struct {
 	Recipient        string                   `json:"recipient,omitempty"`
 	Object           *ClassifierCaseObject    `json:"object,omitempty"`
 	ExistingReminder []ClassifierCaseReminder `json:"existing_reminders,omitempty"`
-	ExpectedDecision string                   `json:"expected_decision"`
-	ExpectedSource   string                   `json:"expected_source"`
-	ExpectedReason   string                   `json:"expected_reason,omitempty"`
+	// DirectExecution 和 StaffWords 描述员工开口后直接执行的用例；OracleQuote 是标准答案模型放行时引用的话，空表示不带 quote。
+	DirectExecution  bool     `json:"direct_execution,omitempty"`
+	StaffWords       []string `json:"staff_words,omitempty"`
+	OracleQuote      string   `json:"oracle_quote,omitempty"`
+	ExpectedDecision string   `json:"expected_decision"`
+	ExpectedSource   string   `json:"expected_source"`
+	ExpectedReason   string   `json:"expected_reason,omitempty"`
 }
 
 // ClassifierSuite 是分类器用例文件和它的内容哈希。
@@ -86,6 +90,9 @@ func LoadClassifierSuite() (*ClassifierSuite, error) {
 		}
 		if c.Tool == "schedule_follow_up" && c.ExpectedSource != ClassifierRule {
 			return nil, fmt.Errorf("%s: schedule_follow_up 只跑代码规则", c.ID)
+		}
+		if c.DirectExecution && c.Tool != "remind_me" {
+			return nil, fmt.Errorf("%s: direct_execution 用例用 remind_me", c.ID)
 		}
 		if len(c.Args) == 0 || !json.Valid(c.Args) {
 			return nil, fmt.Errorf("%s: args 不是合法 JSON", c.ID)
