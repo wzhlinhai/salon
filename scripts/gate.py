@@ -19,13 +19,19 @@ artifact_errors; the record is still written and the command's exit preserved.
 Use a fresh label for each run to keep its output. This script exits with the
 command's exit code; a command terminated by a signal exits with 128 + signal.
 
-Heavy gates run one at a time: a command whose text mentions go test, mutchecks,
-mutcheck.sh, dev.sh or e2e first takes an exclusive lock on .dev/heavy.lock
-(GATE_HEAVY_LOCK overrides the path) and waits while another heavy gate holds it,
-because they compete for Docker and the CPU and time out under load. The record's
-lock_wait gives the seconds spent waiting. While holding it, gate.py exports
-SALON_HEAVY_LOCK_HELD so mutchecks.py and mutcheck.sh do not lock the same file
-again and deadlock.
+Heavy gates share a few slots: a command whose text mentions go test, mutchecks,
+mutcheck.sh, dev.sh or e2e first takes a slot lock and waits while all slots are
+held, because they compete for Docker, memory and the CPU and time out under load.
+Slot 0 is .dev/heavy.lock itself (GATE_HEAVY_LOCK overrides the path), so a
+mutchecks.py or mutcheck.sh started outside gate.py still waits for it; slot i
+is the same path with ".i" appended. GATE_HEAVY_SLOTS sets the number of slots
+(default 3). Slot 0 is always usable; a gate only takes slot 1 or higher while
+MemAvailable is at least GATE_HEAVY_MEM_FLOOR_MB (default 6144), so extra gates
+start only when memory allows. dev.sh and e2e share ports and the database, so
+they take every slot. The record's lock_wait gives the seconds spent waiting and
+slot the slot taken (-1 for every slot). While holding it, gate.py exports
+SALON_HEAVY_LOCK_HELD so mutchecks.py and mutcheck.sh do not lock again and
+deadlock.
 """
 import argparse
 import fcntl
@@ -40,6 +46,53 @@ import time
 
 HEAVY = re.compile(r'\bgo test\b|mutchecks\.py|mutcheck\.sh|dev\.sh|\be2e\b')
 HEAVY_LOCK_MARKER = 'SALON_HEAVY_LOCK_HELD'
+EXCLUSIVE = re.compile(r'dev\.sh|\be2e\b')
+DEFAULT_SLOTS = 3
+DEFAULT_MEM_FLOOR_MB = 6144
+SLOT_POLL_SECONDS = 2
+
+
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def mem_available_mb():
+    try:
+        with open('/proc/meminfo') as meminfo:
+            for line in meminfo:
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return 0
+
+
+def take_slot(path, exclusive):
+    """Return the open slot files and the slot taken (-1 when every slot is held)."""
+    paths = [path] + [Path(f'{path}.{i}') for i in range(1, max(1, env_int('GATE_HEAVY_SLOTS', DEFAULT_SLOTS)))]
+    if exclusive:
+        held = []
+        for slot in paths:
+            handle = slot.open('w')
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            held.append(handle)
+        return held, -1
+    floor = env_int('GATE_HEAVY_MEM_FLOOR_MB', DEFAULT_MEM_FLOOR_MB)
+    while True:
+        for index, slot in enumerate(paths):
+            if index > 0 and mem_available_mb() < floor:
+                break
+            handle = slot.open('w')
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                handle.close()
+                continue
+            return [handle], index
+        time.sleep(SLOT_POLL_SECONDS)
 
 
 def main():
@@ -75,13 +128,14 @@ def main():
     log = folder / (args.label + '.log')
     lock = None
     lock_path = None
+    slot = None
     waited = 0.0
-    if HEAVY.search(' '.join(command)):
+    text = ' '.join(command)
+    if HEAVY.search(text):
         path = Path(os.environ.get('GATE_HEAVY_LOCK') or Path(__file__).resolve().parents[1] / '.dev/heavy.lock').resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock = path.open('w')
         begin = time.monotonic()
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock, slot = take_slot(path, bool(EXCLUSIVE.search(text)))
         waited = round(time.monotonic() - begin, 2)
         lock_path = str(path)
     child_env = None
@@ -96,14 +150,15 @@ def main():
         except OSError as exc:
             output.write(str(exc) + '\n')
             code = 127
-    if lock:
-        lock.close()
+    for handle in lock or []:
+        handle.close()
     if code < 0:
         code = 128 - code
     record = dict(label=args.label, cwd=str(cwd), command=command, exit=code,
                   seconds=round(time.monotonic() - start, 2))
     if lock:
         record['lock_wait'] = waited
+        record['slot'] = slot
     runs_mutchecks = Path(command[0]).name == 'mutchecks.py' or (
         len(command) > 1 and re.fullmatch(r'python(?:\d+(?:\.\d+)*)?(?:\.exe)?', Path(command[0]).name)
         and Path(command[1]).name == 'mutchecks.py')
