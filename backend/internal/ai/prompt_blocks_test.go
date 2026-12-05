@@ -93,8 +93,21 @@ func TestPromptTemplateAndFingerprintFollowCatalog(t *testing.T) {
 		_, _ = h.Write([]byte(name))
 	}
 	want := hex.EncodeToString(h.Sum(nil))
-	if got := PromptFingerprint([]ops.Tool{{Name: "b_tool"}, {Name: "a_tool"}}); got != want {
+	if got := PromptFingerprint("", []ops.Tool{{Name: "b_tool"}, {Name: "a_tool"}}); got != want {
 		t.Fatalf("fingerprint = %s, want %s", got, want)
+	}
+}
+
+// 提示词指纹含调用方附加的固定说明（Guide）：只改它，指纹就变；记忆和召回是数据，不在其中。
+func TestPromptFingerprintCoversGuide(t *testing.T) {
+	tools := []ops.Tool{{Name: "a_tool"}}
+	if PromptFingerprint("", tools) == PromptFingerprint("附加说明\n", tools) {
+		t.Fatal("fingerprint ignores the extension guide")
+	}
+	chat := NewChat(ops.NewRegistry(nil, nil, nil), nil, nil, nil).WithExtension(Extension{Guide: "附加说明\n", Memory: "记忆甲", Recalled: "召回甲"})
+	other := NewChat(ops.NewRegistry(nil, nil, nil), nil, nil, nil).WithExtension(Extension{Guide: "附加说明\n", Memory: "记忆乙", Recalled: "召回乙"})
+	if chat.PromptFingerprint(ops.Caller{}) != other.PromptFingerprint(ops.Caller{}) {
+		t.Fatal("fingerprint must not depend on memory or recalled text")
 	}
 }
 

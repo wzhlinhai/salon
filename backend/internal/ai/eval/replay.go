@@ -55,7 +55,7 @@ func NewRecorder() *Recorder { return &Recorder{cases: map[string]*CaseRecording
 
 // Model 返回包在 inner 外面的记录模型；用例和 fixture 提供提示词、fixture 指纹和符号引用。
 func (r *Recorder) Model(c Case, f *Fixture, inner ai.Model) ai.Model {
-	promptHash := ai.PromptFingerprint(f.Shop.Registry.ChatTools(f.Callers[c.Role]))
+	promptHash := promptFingerprint(f, c.Role)
 	return &recordingModel{recorder: r, caseID: c.ID, inner: inner, refs: cloneRefs(f.Refs), promptHash: promptHash, fingerprint: f.Fingerprint}
 }
 
@@ -115,7 +115,7 @@ func NewReplay(cassette *Cassette) *Replay { return &Replay{cassette: cassette} 
 // Model 返回一条用例的重放模型；用例和 fixture 用于校验提示词、fixture 指纹并映射 ID。
 func (r *Replay) Model(c Case, f *Fixture) ai.Model {
 	recording := r.cassette.Cases[c.ID]
-	promptHash := ai.PromptFingerprint(f.Shop.Registry.ChatTools(f.Callers[c.Role]))
+	promptHash := promptFingerprint(f, c.Role)
 	return newReplayModel(c.ID, recording, f.Refs, promptHash, f.Fingerprint)
 }
 

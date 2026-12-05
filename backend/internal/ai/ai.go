@@ -239,6 +239,21 @@ func (c *Chat) WithExtension(e Extension) *Chat {
 	return c
 }
 
+// tools 是这次提问给模型的工具列表：注册表里调用者可用的对话工具、扩展工具、delegate、load_skill、外部工具、循环内置工具，顺序固定。
+func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
+	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), external...)
+	return append(tools, LoopTools...)
+}
+
+// PromptFingerprint 返回这个对话给 caller 的提示词指纹：系统提示模板加扩展的固定说明，再加工具名（不含外部工具 MCP：它由配置决定，不是代码）。
+// 线上和评测用同一个构造函数组对话，所以各自算出的指纹相同；以后有人只改一边，对比它们的测试就会红。
+func (c *Chat) PromptFingerprint(caller ops.Caller) string {
+	return PromptFingerprint(c.extension.Guide, c.tools(caller, nil))
+}
+
+// Guarded 报告这个对话设了员工对话护栏（WithGuard）；测试用它断言线上和评测的构造没有漏掉护栏。
+func (c *Chat) Guarded() bool { return c.guardOn }
+
 // Ask 用调用者本人的权限回答一组 user/assistant 消息；draftID 是人在草稿卡上点「修改」的那张草稿。
 func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, history []Message) (Answer, error) {
 	model := c.model()
@@ -259,8 +274,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	// 这次提问可用的外部工具：没有时 mcp 为 nil，工具列表和提示都和没配置时一样。
 	mcp := c.mcp.Open(ctx, RunKindChat, c.mcpCheck)
-	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), mcp.SearchTools()...)
-	tools = append(tools, LoopTools...)
+	tools := c.tools(caller, mcp.SearchTools())
 	extension := c.extension
 	extension.external = mcp.PromptBlock().Text
 	sources := []Source{}
