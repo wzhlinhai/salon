@@ -1,8 +1,10 @@
 package ops_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -249,6 +251,53 @@ func TestDraftToolSchemaAndValidation(t *testing.T) {
 	_, err = r.CallTool(context.Background(), c, "new_thing", []byte(`{"name":"a","utterance":3}`))
 	if ops.StatusOf(err) != 422 || !strings.Contains(err.Error(), "utterance must be a string") {
 		t.Fatal(err)
+	}
+}
+
+// 单张起草的 schema 错误同样给读得懂的中文：字段名和改法，不带出错的值（Go 的 map 格式，#564）。
+func TestDraftToolSchemaErrorsAreReadable(t *testing.T) {
+	r := newRegistry(t)
+	type in struct {
+		Name string `json:"name" minLength:"1"`
+		Qty  int    `json:"qty,omitempty"`
+	}
+	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, Handle: func(context.Context, ops.Env, *in) (*out, error) {
+		t.Fatal("business handler called by AI")
+		return nil, nil
+	}})
+	c := ops.Caller{Permissions: map[ops.Permission]ops.Grant{"thing.edit": {}}}
+	for _, tc := range []struct{ args, want string }{
+		{`{"name":"a","nickname":"x"}`, "多了字段 nickname，这个操作的参数里没有它，去掉它"},
+		{`{"summary":"草稿"}`, "缺少字段 name"},
+		{`{"name":"a","qty":"三"}`, "字段 qty 的类型不对，应为整数"},
+	} {
+		_, err := r.CallTool(context.Background(), c, "new_thing", []byte(tc.args))
+		if ops.StatusOf(err) != 422 || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "map[") {
+			t.Fatalf("%s: %v", tc.args, err)
+		}
+	}
+}
+
+// 校验失败时，返回文字和日志都不带参数里的值（手机号等）。
+func TestDraftToolSchemaErrorsDoNotLeakValues(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+	r := newRegistry(t)
+	type in struct {
+		Name string `json:"name" minLength:"1"`
+	}
+	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, Handle: func(context.Context, ops.Env, *in) (*out, error) {
+		return nil, nil
+	}})
+	c := ops.Caller{Permissions: map[ops.Permission]ops.Grant{"thing.edit": {}}}
+	_, err := r.CallTool(context.Background(), c, "new_thing", []byte(`{"name":"a","phone":"13812345678"}`))
+	if err == nil || strings.Contains(err.Error(), "13812345678") {
+		t.Fatalf("error leaks the value: %v", err)
+	}
+	if !strings.Contains(logs.String(), "operation arguments rejected by schema") || strings.Contains(logs.String(), "13812345678") {
+		t.Fatalf("log: %s", logs.String())
 	}
 }
 

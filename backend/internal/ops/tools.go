@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -171,22 +172,10 @@ func (r *Registry) CallTool(ctx context.Context, caller Caller, name string, arg
 	}
 	utterance, summary := "", e.summary
 	if e.ai == AIDraft {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(args, &fields); err != nil {
-			return nil, &ToolError{Messages: []string{"arguments must be an object"}}
+		var err error
+		if args, utterance, summary, err = splitDraftFields(args, e.summary); err != nil {
+			return nil, err
 		}
-		for key, dst := range map[string]*string{"utterance": &utterance, "summary": &summary} {
-			if raw, ok := fields[key]; ok {
-				if string(raw) == "null" {
-					return nil, &ToolError{Messages: []string{key + " must be a string"}}
-				}
-				if err := json.Unmarshal(raw, dst); err != nil {
-					return nil, &ToolError{Messages: []string{key + " must be a string"}}
-				}
-				delete(fields, key)
-			}
-		}
-		args, _ = json.Marshal(fields)
 	}
 	if err := r.validateArgs(e, args); err != nil {
 		return nil, err
@@ -206,9 +195,68 @@ func (r *Registry) CallTool(ctx context.Context, caller Caller, name string, arg
 	return json.Marshal(out)
 }
 
+// splitDraftFields 把起草参数里模型随手带上的 utterance（员工原话）和 summary（草稿摘要）剥出来，余下的才按操作自己的 schema 校验。
+// 没给 summary 时用 defaultSummary。单张起草（CallTool）和草稿组每一步的参数（StripDraftFields）共用这一条规则。
+func splitDraftFields(args json.RawMessage, defaultSummary string) (rest json.RawMessage, utterance, summary string, err error) {
+	summary = defaultSummary
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return nil, "", "", &ToolError{Messages: []string{"arguments must be an object"}}
+	}
+	for key, dst := range map[string]*string{"utterance": &utterance, "summary": &summary} {
+		if raw, ok := fields[key]; ok {
+			if string(raw) == "null" {
+				return nil, "", "", &ToolError{Messages: []string{key + " must be a string"}}
+			}
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return nil, "", "", &ToolError{Messages: []string{key + " must be a string"}}
+			}
+			delete(fields, key)
+		}
+	}
+	rest, _ = json.Marshal(fields)
+	return rest, utterance, summary, nil
+}
+
+// StripDraftFields 去掉草稿组某一步参数里的 utterance 和 summary，规则同单张起草；组的原话和摘要在组上，步骤里的直接丢掉。
+func StripDraftFields(params json.RawMessage) (json.RawMessage, error) {
+	rest, _, _, err := splitDraftFields(params, "")
+	return rest, err
+}
+
 func (r *Registry) requestSchema(e *entry) *huma.Schema {
 	item := r.api.OpenAPI().Paths[PathPrefix+e.name]
 	return item.Post.RequestBody.Content["application/json"].Schema
+}
+
+// readableSchemaError 把一条 schema 校验错误写成中文：哪个字段、怎么改。不带出错的值（原文里是 Go 的 map 格式）。
+func readableSchemaError(err error) string {
+	detail, ok := err.(*huma.ErrorDetail)
+	if !ok {
+		return "参数不合要求"
+	}
+	field := strings.TrimPrefix(strings.TrimPrefix(detail.Location, "body."), "body")
+	join := func(name string) string {
+		if field == "" {
+			return name
+		}
+		return field + "." + name
+	}
+	if name, ok := strings.CutPrefix(detail.Message, "expected required property "); ok {
+		return "缺少字段 " + join(strings.TrimSuffix(name, " to be present"))
+	}
+	label := "参数"
+	if field != "" {
+		label = "字段 " + field
+	}
+	names := map[string]string{"expected string": "字符串", "expected number": "数字", "expected integer": "整数", "expected boolean": "布尔值", "expected array": "数组", "expected object": "对象"}
+	if detail.Message == "unexpected property" && field != "" {
+		return "多了字段 " + field + "，这个操作的参数里没有它，去掉它"
+	}
+	if name, ok := names[detail.Message]; ok {
+		return label + " 的类型不对，应为" + name
+	}
+	return label + " 不合要求：" + detail.Message
 }
 
 func (r *Registry) validateArgs(e *entry, args json.RawMessage) error {
@@ -223,7 +271,13 @@ func (r *Registry) validateArgs(e *entry, args json.RawMessage) error {
 	}
 	msgs := make([]string, len(res.Errors))
 	for i, err := range res.Errors {
-		msgs[i] = err.Error()
+		// 日志只记位置和消息：huma 原文带出错的值（整个参数，可能有手机号、姓名），不写进日志。
+		if detail, ok := err.(*huma.ErrorDetail); ok {
+			slog.Warn("operation arguments rejected by schema", "operation", e.name, "location", detail.Location, "message", detail.Message)
+		} else {
+			slog.Warn("operation arguments rejected by schema", "operation", e.name)
+		}
+		msgs[i] = readableSchemaError(err)
 	}
 	return &ToolError{Messages: msgs}
 }
