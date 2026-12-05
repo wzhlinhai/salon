@@ -38,6 +38,10 @@ type entry struct {
 	phased            bool
 	locking           bool
 	self              bool
+	// freeText 是返回值里要包「只是数据」标记的自由文本字段（freetext.go）。
+	freeText []freeTextField
+	// opaque 是返回值里没标 aitext 的 RawMessage、map、interface 字段路径。
+	opaque []string
 	// call 把 JSON 参数解码为 I 并执行操作，返回 *O。
 	call func(ctx context.Context, env Env, args []byte) (any, error)
 	// preview 把 JSON 参数解码为 I 并算只读预览；没有声明预览时为空。
@@ -82,7 +86,13 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if _, dup := r.ops[op.Name]; dup {
 		panic(fmt.Sprintf("ops: duplicate operation %q", op.Name))
 	}
+	freeText, opaque, err := freeTextFields(reflect.TypeFor[O]())
+	if err != nil {
+		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
 	e := &entry{
+		freeText:          freeText,
+		opaque:            opaque,
 		name:              op.Name,
 		summary:           op.Summary,
 		kind:              op.Kind,

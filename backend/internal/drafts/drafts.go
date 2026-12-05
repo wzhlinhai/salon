@@ -26,9 +26,9 @@ type Draft struct {
 	ID             uuid.UUID       `json:"id"`
 	Initiator      uuid.UUID       `json:"initiator"`
 	Operation      string          `json:"operation"`
-	Utterance      string          `json:"utterance"`
-	Params         json.RawMessage `json:"params"`
-	OriginalParams json.RawMessage `json:"original_params"`
+	Utterance      string          `json:"utterance" aitext:"staff"`
+	Params         json.RawMessage `json:"params" aitext:"staff"`
+	OriginalParams json.RawMessage `json:"original_params" aitext:"staff"`
 	Summary        string          `json:"summary"`
 	Status         string          `json:"status"`
 	Version        int32           `json:"version"`
@@ -37,7 +37,7 @@ type Draft struct {
 	CreatedAt      time.Time       `json:"created_at"`
 	DecidedAt      *time.Time      `json:"decided_at"`
 	DecidedBy      *uuid.UUID      `json:"decided_by"`
-	RejectReason   *string         `json:"reject_reason"`
+	RejectReason   *string         `json:"reject_reason" aitext:"staff"`
 	CanConfirm     bool            `json:"can_confirm" doc:"调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过"`
 	ReminderID     *uuid.UUID      `json:"reminder_id" nullable:"true" doc:"员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空"`
 	HighRisk       bool            `json:"high_risk" doc:"高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认"`
@@ -48,9 +48,9 @@ type Draft struct {
 type Event struct {
 	ID            uuid.UUID       `json:"id"`
 	Kind          string          `json:"kind"`
-	BeforeParams  json.RawMessage `json:"before_params"`
+	BeforeParams  json.RawMessage `json:"before_params" aitext:"staff"`
 	BeforeSummary *string         `json:"before_summary"`
-	AfterParams   json.RawMessage `json:"after_params"`
+	AfterParams   json.RawMessage `json:"after_params" aitext:"staff"`
 	ActorID       uuid.UUID       `json:"actor_id"`
 	At            time.Time       `json:"at"`
 }
@@ -60,14 +60,14 @@ type Detail struct {
 	Draft
 	Events       []Event         `json:"events"`
 	AuditLogIDs  []uuid.UUID     `json:"audit_log_ids"`
-	Preview      json.RawMessage `json:"preview,omitempty"`
+	Preview      json.RawMessage `json:"preview,omitempty" aitext:"staff"`
 	PreviewError string          `json:"preview_error,omitempty"`
 }
 
 // DraftView 是草稿的当前状态和只读预览，供 AI 回答和 AI 对话历史共用。
 type DraftView struct {
 	Draft
-	Preview      json.RawMessage `json:"preview,omitempty"`
+	Preview      json.RawMessage `json:"preview,omitempty" aitext:"staff"`
 	PreviewError string          `json:"preview_error,omitempty"`
 }
 

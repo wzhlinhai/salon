@@ -37,7 +37,7 @@ const (
 )
 
 // promptBlocks 是员工对话系统提示的区块，按「固定说明 → 附加的固定说明 → 技能目录 → 外部工具 → 每天变的 → 记忆 → 每人不同的」排。
-// daily、person 是已填好的文字；模板文字不依赖它们，附加说明和记忆没有模板（不进指纹）。
+// daily、person 是已填好的文字；模板文字不依赖它们。附加说明是固定文字，进模板（也就进指纹）；记忆是数据，没有模板。
 func promptBlocks(daily, person string, ext Extension) []PromptBlock {
 	memory := ""
 	if ext.Memory != "" {
@@ -45,7 +45,7 @@ func promptBlocks(daily, person string, ext Extension) []PromptBlock {
 	}
 	return []PromptBlock{
 		FixedBlock("fixed", promptFixed),
-		{Name: "guide", Layer: LayerFixed, Text: ext.Guide},
+		FixedBlock("guide", ext.Guide),
 		SkillCatalogBlock(RunKindChat),
 		{Name: "mcp", Layer: LayerFixed, Text: ext.external},
 		{Name: "daily", Layer: LayerDaily, Text: daily, Template: promptDaily},
@@ -78,15 +78,16 @@ func PromptTemplate() string {
 	return AssemblePromptTemplate(promptBlocks("", "", Extension{}))
 }
 
-// PromptFingerprint 返回系统提示模板与工具名列表的 sha256 指纹，用于比较评测前后的提示词和工具集。
-func PromptFingerprint(tools []ops.Tool) string {
+// PromptFingerprint 返回员工对话系统提示模板（含调用方附加的固定说明 guide）与工具名列表的 sha256 指纹，
+// 用于比较评测前后的提示词和工具集。记忆、召回和每天、每人变的内容是数据，不进指纹。
+func PromptFingerprint(guide string, tools []ops.Tool) string {
 	names := make([]string, len(tools))
 	for i, tool := range tools {
 		names[i] = tool.Name
 	}
 	sort.Strings(names)
 	h := sha256.New()
-	_, _ = h.Write([]byte(PromptTemplate()))
+	_, _ = h.Write([]byte(AssemblePromptTemplate(promptBlocks("", "", Extension{Guide: guide}))))
 	for _, name := range names {
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(name))

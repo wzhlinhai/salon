@@ -50,6 +50,9 @@ func defaultJSON(d Def) json.RawMessage {
 	return b
 }
 
+// DefaultRules 返回全部是系统默认做法的设置，给不读库的调用方（例如只要提示词指纹的评测）用。
+func DefaultRules() Rules { return rulesFrom(nil) }
+
 func (r Rules) decode(key string, v any) {
 	if err := json.Unmarshal(r.values[key], v); err != nil {
 		panic(fmt.Sprintf("settings: stored %s is invalid: %v", key, err))

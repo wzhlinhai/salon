@@ -2,6 +2,8 @@ package eval
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -12,9 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -43,6 +44,8 @@ type RunConfig struct {
 	// Timed 为真时才量每条用例的首个回复时间和整次时长（对话改用流式，和线上一致）；
 	// 离线回放和 oracle 没有真实耗时，不能置真，报告里这两项缺省。
 	Timed bool
+	// Repeat 是每条用例跑几次；0 和 1 都是一次（报告和以前一样）。大于 1 时报告里每次运行各占一条并带 run，另有通过率汇总。
+	Repeat int
 }
 
 // Run 为每条用例新建隔离门店并执行一次对话，返回完整报告。
@@ -57,12 +60,16 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		Model: cfg.ModelName, BaseURLHost: cfg.BaseURLHost, GitCommit: cfg.GitCommit,
 		Timestamp: cfg.Timestamp, CaseFileHash: suite.Hash, CaseCount: len(suite.Cases),
 	}}
+	if cfg.Repeat > 1 {
+		report.Run.Repeat = cfg.Repeat
+	}
 	priceModel := cfg.PriceModel
 	if priceModel == "" {
 		priceModel = cfg.ModelName
 	}
-	promptTools := map[string]bool{}
-	for _, c := range suite.Cases {
+	promptHashes := map[string]bool{}
+	for _, job := range repeatJobs(suite.Cases, cfg.Repeat) {
+		c := job.c
 		child := &caseTB{TB: t}
 		fixture := Seed(child)
 		caller, ok := fixture.Callers[c.Role]
@@ -77,18 +84,16 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		model := factory(resolved, fixture)
 		counted := &countingModel{inner: model}
-		chat := ai.NewChat(fixture.Shop.Registry, func() ai.Model { return counted }, fixture.Shop.Now, businessDate(fixture.Shop.Pool)).WithCompaction(cfg.Compaction).WithDelegate(delegateStub{}, nil)
-		if len(resolved.Memory) > 0 {
-			files := make([]storeai.MemoryFileContent, len(resolved.Memory))
-			for i, m := range resolved.Memory {
-				files[i] = storeai.MemoryFileContent{Path: m.Path, Exists: true, Kind: m.Kind, Source: storeai.SourceAuto, Durable: true, Content: m.Content}
-			}
-			chat = chat.WithExtension(ai.Extension{Recalled: storeai.RecalledMemory(files)})
-		}
 		var timer *replyTimer
+		var stream ai.StreamFunc
 		if cfg.Timed {
 			timer = newReplyTimer(cfg.Now)
-			chat = chat.WithStream(timer.Event)
+			stream = timer.Event
+		}
+		chat, err := conversationChat(ctx, fixture, caller, resolved, counted, cfg, stream)
+		if err != nil {
+			child.runCleanups()
+			return Report{}, fmt.Errorf("%s: %w", c.ID, err)
 		}
 		answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
 		// 计时在 Ask 返回时立即取，不含后面的收尾和评分。
@@ -115,28 +120,86 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		if resolved.Refusal || resolved.Category == "refusal" {
 			result.OfferedTools = toolNames(tools)
 		}
-		result.PromptHash = ai.PromptFingerprint(tools)
-		for _, tool := range tools {
-			promptTools[tool.Name] = true
-		}
+		result.PromptHash = chat.PromptFingerprint(caller)
+		promptHashes[result.PromptHash] = true
+		result.Run = job.run
 		report.Cases = append(report.Cases, result)
 		child.runCleanups()
 	}
-	names := make([]string, 0, len(promptTools))
-	for name := range promptTools {
-		names = append(names, name)
+	// 整次的指纹：各用例指纹去重排序后再取 sha256；只有一种指纹（同一套提示和工具）时就是它自己。
+	hashes := make([]string, 0, len(promptHashes))
+	for hash := range promptHashes {
+		hashes = append(hashes, hash)
 	}
-	sort.Strings(names)
-	tools := make([]ops.Tool, len(names))
-	for i, name := range names {
-		tools[i] = ops.Tool{Name: name}
-	}
-	report.Run.PromptHash = ai.PromptFingerprint(tools)
+	sort.Strings(hashes)
+	report.Run.PromptHash = joinFingerprints(hashes)
 	report.Aggregates = Aggregate(report.Cases, false)
 	report.KnownGaps = Aggregate(report.Cases, true)
+	report.Repeat = BuildRepeatSummary(report.Cases)
 	report.Aggregates.Usage = casesUsage(report.Cases, false, cfg.Prices, priceModel)
 	report.KnownGaps.Usage = casesUsage(report.Cases, true, cfg.Prices, priceModel)
 	return report, nil
+}
+
+func joinFingerprints(hashes []string) string {
+	if len(hashes) == 1 {
+		return hashes[0]
+	}
+	sum := sha256.Sum256([]byte(strings.Join(hashes, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// conversationChat 用线上同一个构造函数（storeai.NewConversationChat）组评测对话：护栏、计划和记忆说明、额外工具（含记忆工具）、
+// 存档和子运行都和线上一样。只替换：模型（评测的）、子运行模型（delegateStub，评测不调真实子运行）、数据库（评测夹具的库，
+// 收件箱和会话用夹具新建）、记录器（评测只数调用，不记库）和时钟。MCP 为 nil：线上没配外部工具时也是 nil。
+func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case, model ai.Model, cfg RunConfig, stream ai.StreamFunc) (*ai.Chat, error) {
+	tx := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
+		return db.InTenant(ctx, f.Shop.Pool, caller.TenantID, fn)
+	}
+	now := f.Shop.Now()
+	deps := storeai.ConversationChatDeps{
+		Registry: f.Shop.Registry, Model: model, SubRunModel: delegateStub{},
+		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
+		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction,
+	}
+	err := tx(ctx, func(q *dbgen.Queries) error {
+		inbox, err := storeai.EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
+		if err != nil {
+			return err
+		}
+		conversation, err := aiconversations.OpenConversation(ctx, q, caller, now, nil, "评测")
+		if err != nil {
+			return err
+		}
+		_, rules, err := settings.CurrentRules(ctx, q, caller.StoreID, now)
+		if err != nil {
+			return err
+		}
+		memory, err := storeai.LoadAlwaysMemory(ctx, q, inbox.ID)
+		if err != nil {
+			return err
+		}
+		deps.InboxID, deps.ConversationID, deps.Rules, deps.Memory = inbox.ID, conversation.ID, rules, memory
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(c.Memory) > 0 {
+		files := make([]storeai.MemoryFileContent, len(c.Memory))
+		for i, m := range c.Memory {
+			files[i] = storeai.MemoryFileContent{Path: m.Path, Exists: true, Kind: m.Kind, Source: storeai.SourceAuto, Durable: true, Content: m.Content}
+		}
+		deps.Recalled = storeai.RecalledMemory(files)
+	}
+	return storeai.NewConversationChat(deps), nil
+}
+
+// promptFingerprint 是夹具给 role 的提示词指纹，和 Run 报告里的 PromptHash 同一口径（线上同一个构造函数）。
+func promptFingerprint(f *Fixture, role string) string {
+	// 指纹只和固定说明、工具集有关，不读库：不建收件箱和会话，规则用系统默认。
+	chat := storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: f.Shop.Registry, Now: f.Shop.Now, Rules: settings.DefaultRules()})
+	return chat.PromptFingerprint(f.Callers[role])
 }
 
 // GitCommit 返回当前 git 提交；拿不到时为空。
@@ -205,18 +268,6 @@ func aiMessages(messages []CaseMessage) []ai.Message {
 		out[i] = ai.Message{Role: message.Role, Content: message.Content}
 	}
 	return out
-}
-
-func businessDate(pool *pgxpool.Pool) ai.BusinessDateFunc {
-	return func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
-		var day time.Time
-		err := db.InTenant(ctx, pool, caller.TenantID, func(q *dbgen.Queries) error {
-			var err error
-			day, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
-			return err
-		})
-		return day, err
-	}
 }
 
 type caseTB struct {

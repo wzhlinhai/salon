@@ -21,6 +21,23 @@ type Flip struct {
 	Story  string `json:"story"`
 	Before string `json:"before"`
 	After  string `json:"after"`
+	// OldRuns/OldPasses/NewRuns/NewPasses 是两边各跑几次、通过几次；SingleRun 为真表示一边只有单次结果，分不清波动。
+	OldRuns   int  `json:"old_runs,omitempty"`
+	OldPasses int  `json:"old_passes,omitempty"`
+	NewRuns   int  `json:"new_runs,omitempty"`
+	NewPasses int  `json:"new_passes,omitempty"`
+	SingleRun bool `json:"single_run,omitempty"`
+}
+
+// Unstable 是有过有不过、不算稳定变化的用例：至少一边的多次运行里有过有不过，而且两边没有稳定翻转（多数通过和多数不通过互换）。
+type Unstable struct {
+	ID        string `json:"id"`
+	Story     string `json:"story"`
+	OldRuns   int    `json:"old_runs"`
+	OldPasses int    `json:"old_passes"`
+	NewRuns   int    `json:"new_runs"`
+	NewPasses int    `json:"new_passes"`
+	SingleRun bool   `json:"single_run,omitempty"`
 }
 
 // Comparison 是两份评测报告的差异。
@@ -30,6 +47,7 @@ type Comparison struct {
 	Metrics         []MetricDelta            `json:"metrics"`
 	ByStory         map[string][]MetricDelta `json:"by_story"`
 	Flips           []Flip                   `json:"flips"`
+	Unstable        []Unstable               `json:"unstable,omitempty"`
 	OnlyOld         []string                 `json:"only_old,omitempty"`
 	OnlyNew         []string                 `json:"only_new,omitempty"`
 }
@@ -55,26 +73,26 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 	for story := range stories {
 		out.ByStory[story] = metricDeltas(oldReport.Aggregates.ByStory[story], newReport.Aggregates.ByStory[story])
 	}
-	oldCases := map[string]CaseResult{}
-	newCases := map[string]CaseResult{}
-	for _, result := range oldReport.Cases {
-		oldCases[result.ID] = result
-	}
-	for _, result := range newReport.Cases {
-		newCases[result.ID] = result
-	}
+	oldCases := repeatIndex(oldReport.Cases)
+	newCases := repeatIndex(newReport.Cases)
 	for id, before := range oldCases {
 		after, ok := newCases[id]
 		if !ok {
 			out.OnlyOld = append(out.OnlyOld, id)
 			continue
 		}
-		if before.Overall != after.Overall {
+		single := (before.Runs == 1) != (after.Runs == 1)
+		switch {
+		case before.MajorityPass() && after.MajorityFail(), before.MajorityFail() && after.MajorityPass():
 			from, to := "未通过", "通过"
-			if before.Overall {
+			if before.MajorityPass() {
 				from, to = "通过", "未通过"
 			}
-			out.Flips = append(out.Flips, Flip{ID: id, Story: after.Story, Before: from, After: to})
+			out.Flips = append(out.Flips, Flip{ID: id, Story: after.Story, Before: from, After: to,
+				OldRuns: before.Runs, OldPasses: before.Passes, NewRuns: after.Runs, NewPasses: after.Passes, SingleRun: single})
+		case before.Unstable() || after.Unstable():
+			out.Unstable = append(out.Unstable, Unstable{ID: id, Story: after.Story,
+				OldRuns: before.Runs, OldPasses: before.Passes, NewRuns: after.Runs, NewPasses: after.Passes, SingleRun: single})
 		}
 	}
 	for id := range newCases {
@@ -85,7 +103,16 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 	sort.Strings(out.OnlyOld)
 	sort.Strings(out.OnlyNew)
 	sort.Slice(out.Flips, func(i, j int) bool { return out.Flips[i].ID < out.Flips[j].ID })
+	sort.Slice(out.Unstable, func(i, j int) bool { return out.Unstable[i].ID < out.Unstable[j].ID })
 	return out, nil
+}
+
+func repeatIndex(results []CaseResult) map[string]CaseRepeat {
+	index := map[string]CaseRepeat{}
+	for _, c := range CaseRepeats(results) {
+		index[c.ID] = c
+	}
+	return index
 }
 
 func metricDeltas(oldMetrics, newMetrics Metrics) []MetricDelta {

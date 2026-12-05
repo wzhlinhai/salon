@@ -20,7 +20,7 @@ type Debt struct {
 	Amount       money.Amount `json:"amount"`
 	Repaid       money.Amount `json:"repaid"`
 	Outstanding  money.Amount `json:"outstanding"`
-	Note         *string      `json:"note" nullable:"true"`
+	Note         *string      `json:"note" nullable:"true" aitext:"staff"`
 	RecordedBy   uuid.UUID    `json:"recorded_by"`
 	At           time.Time    `json:"at"`
 	Repayments   []Repayment  `json:"repayments"`
@@ -97,7 +97,7 @@ type OutstandingDebt struct {
 	Amount       money.Amount            `json:"amount"`
 	Repaid       money.Amount            `json:"repaid"`
 	Outstanding  money.Amount            `json:"outstanding"`
-	Note         *string                 `json:"note" nullable:"true"`
+	Note         *string                 `json:"note" nullable:"true" aitext:"staff"`
 	OrderID      *uuid.UUID              `json:"order_id" nullable:"true"`
 	Customer     OutstandingDebtCustomer `json:"customer"`
 	RecordedBy   staff.Ref               `json:"recorded_by"`

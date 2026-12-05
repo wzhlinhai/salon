@@ -462,29 +462,14 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}); err != nil {
 		return RunResult{}, err
 	}
-	conversationGuard := ai.GuardConfig{
-		Margin: time.Duration(rules.AIWrapUpMarginSeconds()) * time.Second,
-		Budget: int64(rules.AIBudgetConversationCents()) * aiusage.CostPerCent, Cost: r.Limit.Cost, Clock: r.Clock,
-		ReadOnly: func(name string) bool { return name == "memory_list" || name == "memory_read" },
-		Mutates:  func(name string) bool { return name == "memory_write" || name == "memory_delete" },
-	}
-	subRunGuard := ai.GuardConfig{Budget: int64(rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: r.Limit.Cost, Clock: r.Clock}
-	chat := ai.NewChat(r.Registry, func() ai.Model { return model }, func() time.Time { return in.Now },
-		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
-			var day time.Time
-			err := in.Tx(ctx, func(q *dbgen.Queries) error {
-				var err error
-				day, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
-				return err
-			})
-			return day, err
-		}).WithCallRecorder(record).WithStream(meter.Stream(conversationStream(conversationID, conversationRunID(in.Events)))).WithCompaction(r.Compaction).WithSleep(r.Sleep).WithRequestFilter(conversationRequest).
-		WithArchive(toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).
-		WithDelegate(r.classifierModel(in), subRunStore{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, conversationID: &conversationID, now: in.Now}).WithMCP(r.MCP, mcpArgsCheck(in.Tx, in.StoreID)).WithExtension(ai.Extension{
-		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(memory), Recalled: recalled,
-		Call: conversationToolCall(conversationID, conversationRunID(in.Events), memoryTool{tx: in.Tx, inboxID: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events)}.call),
+	chat := NewConversationChat(ConversationChatDeps{
+		Registry: r.Registry, Model: model, SubRunModel: r.classifierModel(in),
+		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
+		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
+		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
+		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
+		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled,
 	})
-	chat.WithGuard(conversationGuard, subRunGuard)
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
 	if err != nil {

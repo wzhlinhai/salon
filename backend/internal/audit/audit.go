@@ -181,8 +181,8 @@ type Entry struct {
 	Action     string          `json:"action"`
 	TargetID   uuid.UUID       `json:"target_id"`
 	TargetKind string          `json:"target_kind"`
-	Before     json.RawMessage `json:"before"`
-	After      json.RawMessage `json:"after"`
+	Before     json.RawMessage `json:"before" aitext:"staff"`
+	After      json.RawMessage `json:"after" aitext:"staff"`
 	Actor      *Actor          `json:"actor"`
 	At         time.Time       `json:"at"`
 }

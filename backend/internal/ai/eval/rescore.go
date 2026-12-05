@@ -64,6 +64,7 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 			}
 		}
 		after := ScoreCase(c, observed, modelErr)
+		after.Run = before.Run
 		after.LatencyMS, after.FirstReplyMS, after.ModelCalls = before.LatencyMS, before.FirstReplyMS, before.ModelCalls
 		after.UsageReport, after.PromptHash, after.OfferedTools = before.UsageReport, before.PromptHash, before.OfferedTools
 		out.Cases = append(out.Cases, after)
@@ -76,7 +77,8 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 	if len(out.Cases) == 0 {
 		return Report{}, notes, ErrNoRescoreCases
 	}
-	out.Run.CaseCount = len(out.Cases)
+	out.Run.CaseCount = len(CaseRepeats(out.Cases))
+	out.Repeat = BuildRepeatSummary(out.Cases)
 	out.Aggregates = Aggregate(out.Cases, false)
 	out.KnownGaps = Aggregate(out.Cases, true)
 	out.Aggregates.Usage, out.KnownGaps.Usage = old.Aggregates.Usage, old.KnownGaps.Usage
@@ -130,15 +132,21 @@ type CaseChange struct {
 	Dimensions []string
 }
 
-// RescoreChanges 列出新旧报告里判定有变化的用例，按 id 排序。
+// runKey 是一次运行的身份：用例 id 加第几次（只跑一次的为 0）。
+type runKey struct {
+	id  string
+	run int
+}
+
+// RescoreChanges 列出新旧报告里判定有变化的用例（跑多次的按每次运行各列），按 id 和次数排序。
 func RescoreChanges(old, rescored Report) []CaseChange {
-	before := map[string]CaseResult{}
+	before := map[runKey]CaseResult{}
 	for _, result := range old.Cases {
-		before[result.ID] = result
+		before[runKey{result.ID, result.Run}] = result
 	}
 	var changes []CaseChange
 	for _, after := range rescored.Cases {
-		prior, ok := before[after.ID]
+		prior, ok := before[runKey{after.ID, after.Run}]
 		if !ok {
 			continue
 		}
@@ -158,7 +166,12 @@ func RescoreChanges(old, rescored Report) []CaseChange {
 			changes = append(changes, CaseChange{ID: after.ID, Before: prior, After: after, Dimensions: dims})
 		}
 	}
-	sort.Slice(changes, func(i, j int) bool { return changes[i].ID < changes[j].ID })
+	sort.Slice(changes, func(i, j int) bool {
+		if changes[i].ID != changes[j].ID {
+			return changes[i].ID < changes[j].ID
+		}
+		return changes[i].After.Run < changes[j].After.Run
+	})
 	return changes
 }
 
