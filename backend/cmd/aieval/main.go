@@ -1,6 +1,6 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
-//	aieval run [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval run [--repeat N] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
@@ -30,7 +30,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -54,6 +54,7 @@ func run(args []string) (err error) {
 		out := fs.String("out", "", "写入 JSON 报告")
 		record := fs.String("record", "", "把模型响应记录为 cassette")
 		replay := fs.String("replay", "", "离线重放 cassette，不访问模型")
+		repeat := fs.Int("repeat", 1, "每条用例跑几次，区分波动和真变化（不能和 --record、--replay 同用）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -63,7 +64,10 @@ func run(args []string) (err error) {
 		if *record != "" && *replay != "" {
 			return errors.New("--record 和 --replay 不能同时使用")
 		}
-		return runSuite(*out, *record, *replay)
+		if err := checkRepeat(*repeat, *record, *replay); err != nil {
+			return err
+		}
+		return runSuite(*out, *record, *replay, *repeat)
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -73,7 +77,7 @@ func run(args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		return runSuite(out, "", cassette)
+		return runSuite(out, "", cassette, 1)
 	case "compare":
 		files, allow, err := compareArgs(args[1:])
 		if err != nil {
@@ -94,7 +98,33 @@ func run(args []string) (err error) {
 // timed 报告这次运行要不要量耗时：实跑量，离线回放没有真实耗时，不量。
 func timed(replayPath string) bool { return replayPath == "" }
 
-func runSuite(outPath, recordPath, replayPath string) error {
+// maxRepeat 是 --repeat 的上限：每多一次就多一整套真实对话的用量，防止手滑。
+const maxRepeat = 10
+
+// checkRepeat 校验 --repeat：1 到 maxRepeat 的整数；录像回放是确定的、录像只录一次，所以大于 1 时不能和 --replay、--record 同用。
+func checkRepeat(repeat int, record, replay string) error {
+	if repeat < 1 || repeat > maxRepeat {
+		return fmt.Errorf("--repeat 必须是 1 到 %d 的整数，收到 %d", maxRepeat, repeat)
+	}
+	if repeat > 1 && replay != "" {
+		return errors.New("--replay 是确定性的，重复跑结果一样，--repeat 大于 1 没有意义")
+	}
+	if repeat > 1 && record != "" {
+		return errors.New("--record 只录一次，不能和大于 1 的 --repeat 同用")
+	}
+	return nil
+}
+
+// repeatEstimate 是 --repeat 大于 1 时跑之前打印的用量估计：对话次数、单次最长时间和总时间上界。
+// 评测里的对话不设单次花费预算，只有 ai.AskTimeout 的时限，所以花费只能说是单次跑的几倍。
+func repeatEstimate(cases, repeat int) string {
+	conversations := cases * repeat
+	worst := time.Duration(conversations) * ai.AskTimeout
+	return fmt.Sprintf("预计对话 %d 次（%d 条用例 × %d 次），每次最长 %.0f 秒，全部串行最长约 %.0f 分钟；用量和花费约为单次跑的 %d 倍（评测不设单次花费预算，只有时限）",
+		conversations, cases, repeat, ai.AskTimeout.Seconds(), worst.Minutes(), repeat)
+}
+
+func runSuite(outPath, recordPath, replayPath string, repeat int) error {
 	suite, err := eval.LoadSuite()
 	if err != nil {
 		return err
@@ -144,10 +174,13 @@ func runSuite(outPath, recordPath, replayPath string) error {
 			}
 		}
 	}
+	if repeat > 1 {
+		fmt.Println(repeatEstimate(len(suite.Cases), repeat))
+	}
 	tb := eval.NewCLITB()
 	report, err := eval.Run(context.Background(), tb, suite, eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(replayPath),
-		Prices: prices, PriceModel: priceModel, Compaction: compaction,
+		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: repeat,
 	}, factory)
 	if err != nil {
 		tb.RunCleanups()
@@ -194,7 +227,14 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 		fmt.Println("  没有通过状态变化的用例")
 	}
 	for _, flip := range comparison.Flips {
-		fmt.Printf("  %-28s %-6s → %-6s  %s\n", flip.ID, flip.Before, flip.After, flip.Story)
+		fmt.Printf("  %-28s %-6s → %-6s  %s%s\n", flip.ID, flip.Before, flip.After, flip.Story,
+			runsText(flip.OldRuns, flip.OldPasses, flip.NewRuns, flip.NewPasses, flip.SingleRun))
+	}
+	if len(comparison.Unstable) > 0 {
+		fmt.Println("\n不稳定（多次运行里有过有不过，没有稳定翻转，不算变化）")
+		for _, item := range comparison.Unstable {
+			fmt.Printf("  %-28s %s\n", item.ID, strings.TrimSpace(runsText(item.OldRuns, item.OldPasses, item.NewRuns, item.NewPasses, item.SingleRun)))
+		}
 	}
 	if len(comparison.OnlyOld) > 0 {
 		fmt.Printf("\n只在旧报告：%s\n", strings.Join(comparison.OnlyOld, ", "))
@@ -203,6 +243,18 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 		fmt.Printf("\n只在新报告：%s\n", strings.Join(comparison.OnlyNew, ", "))
 	}
 	return nil
+}
+
+// runsText 是比较结果里的通过次数说明：任一边跑了多次才有；一边只有单次时提示分不清波动。
+func runsText(oldRuns, oldPasses, newRuns, newPasses int, single bool) string {
+	if oldRuns <= 1 && newRuns <= 1 {
+		return ""
+	}
+	text := fmt.Sprintf("  通过 %d/%d → %d/%d", oldPasses, oldRuns, newPasses, newRuns)
+	if single {
+		text += "（单次结果，分不清波动）"
+	}
+	return text
 }
 
 // rescoreReport 用当前用例集和评分器给已有报告重新打分（不调用模型），打印判定变了的用例；给了 out 就写出新报告。
@@ -265,7 +317,11 @@ func printReport(report eval.Report) {
 	fmt.Printf("用例 %d 条，提示词指纹 %s，用例文件 %s\n", meta.CaseCount, shortHash(meta.PromptHash), shortHash(meta.CaseFileHash))
 	fmt.Printf("%-30s %-7s %-7s %-7s %-7s %-7s\n", "用例", "工具", "参数", "回答", "工具成功", "通过")
 	for _, result := range report.Cases {
-		fmt.Printf("%-30s %-7s %-7s %-7s %-7s %-7s\n", result.ID,
+		name := result.ID
+		if result.Run > 0 {
+			name = fmt.Sprintf("%s #%d", result.ID, result.Run)
+		}
+		fmt.Printf("%-30s %-7s %-7s %-7s %-7s %-7s\n", name,
 			passMark(result.ToolSelection), passMark(result.Arguments), passMark(result.Answer), passMark(result.ToolsOK), passMark(result.Overall))
 	}
 	fmt.Println("\n按故事")
@@ -275,10 +331,25 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ToolSelectionAccuracy*100, report.Aggregates.Overall.ArgumentCallAccuracy*100,
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
+	printRepeat(report.Repeat)
 	printUsage(report.Aggregates.Usage)
 	printLatency(report.Aggregates.Latency)
 	if report.KnownGaps.Overall.Cases > 0 {
 		fmt.Printf("\n已知缺口（单独统计）：%d 条，通过率 %.1f%%\n", report.KnownGaps.Overall.Cases, report.KnownGaps.Overall.OverallAccuracy*100)
+	}
+}
+
+// printRepeat 打印每条用例跑多次的汇总：通过率按次数算，多数通过的用例数，以及有过有不过的用例。没跑多次时不打印。
+func printRepeat(summary *eval.RepeatSummary) {
+	if summary == nil {
+		return
+	}
+	fmt.Printf("\n重复 %d 次：共 %d 次对话，通过 %d 次（%s）；多数通过的用例 %d/%d 条，有过有不过 %d 条\n",
+		summary.Repeat, summary.Runs, summary.PassRuns, percent(summary.PassRate), summary.MajorityPassCases, summary.Cases, summary.UnstableCases)
+	for _, c := range summary.PerCase {
+		if c.Unstable() {
+			fmt.Printf("  不稳定  %-28s %d/%d（%s）\n", c.ID, c.Passes, c.Runs, percent(c.PassRate))
+		}
 	}
 }
 

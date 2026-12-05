@@ -89,6 +89,8 @@ type CaseResult struct {
 	ToolsOK           bool   `json:"tools_ok"`
 	Overall           bool   `json:"overall"`
 	Status            string `json:"status"`
+	// Run 是这条用例在 --repeat 里的第几次（从 1 起）；只跑一次的报告和旧报告没有这一项。
+	Run int `json:"run,omitempty"`
 	// LatencyMS 是整次对话的时长，FirstReplyMS 是第一段流式回复文字到达的时间（不流式时等于整次时长）；
 	// 离线回放没有真实耗时，两项都缺省。旧报告没有 first_reply_ms，读出来也是缺省。
 	LatencyMS    *int64 `json:"latency_ms,omitempty"`
@@ -149,6 +151,8 @@ type RunMeta struct {
 	Timestamp    time.Time `json:"timestamp"`
 	CaseFileHash string    `json:"case_file_hash"`
 	CaseCount    int       `json:"case_count"`
+	// Repeat 是每条用例跑了几次（--repeat）；只跑一次的报告和旧报告没有这一项。
+	Repeat int `json:"repeat,omitempty"`
 }
 
 // Report 是一次评测的完整 JSON 报告。
@@ -159,4 +163,6 @@ type Report struct {
 	KnownGaps  Aggregates   `json:"known_gaps"`
 	// DraftToolsInferred 为真表示报告里各条用例的 draft_tools 是重打分时推断的，不是实跑记下的；再次重打分仍会提示。
 	DraftToolsInferred bool `json:"draft_tools_inferred,omitempty"`
+	// Repeat 是每条用例跑多次时的通过率汇总；只跑一次的报告和旧报告没有。Cases 里每次运行各占一条（带 run）。
+	Repeat *RepeatSummary `json:"repeat,omitempty"`
 }
