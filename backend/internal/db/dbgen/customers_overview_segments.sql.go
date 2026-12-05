@@ -203,3 +203,13 @@ func (q *Queries) CustomerOverviewSegments(ctx context.Context, arg CustomerOver
 	)
 	return i, err
 }
+
+const forceCustomPlans = `-- name: ForceCustomPlans :exec
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true)
+`
+
+// 只对当前事务生效。分组计数的参数每次都是具体值，通用计划把各 CTE 的基数估成 1，选了嵌套循环（约 8 倍慢，工单 #535）。
+func (q *Queries) ForceCustomPlans(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, forceCustomPlans)
+	return err
+}

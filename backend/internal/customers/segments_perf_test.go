@@ -106,13 +106,21 @@ SELECT $1,$2,id,'open',0,500,500,0,50,50,$3,$4 FROM cards WHERE store_id=$2`, te
 	// 冷：关掉池里的全部连接，随后第一次调用走新连接（新的后端进程，没有计划和目录缓存）。
 	s.Pool.Reset()
 	cold := callMillis()
-	hot := make([]float64, 5)
-	for i := range hot {
-		hot[i] = callMillis()
+	// 同一连接上连跑 12 次：预编译语句第 6 次起可能改用通用计划（工单 #535），后 7 次中位数不应明显变慢。
+	runs := make([]float64, 12)
+	for i := range runs {
+		runs[i] = callMillis()
 	}
-	order := append([]float64(nil), hot...)
-	sort.Float64s(hot)
-	t.Logf("PERF cold_ms=%.1f hot_median_ms=%.1f hot_in_call_order_ms=%v", cold, hot[2], order)
+	median := func(v []float64) float64 {
+		c := append([]float64(nil), v...)
+		sort.Float64s(c)
+		return c[len(c)/2]
+	}
+	early, late := median(runs[:5]), median(runs[5:])
+	t.Logf("PERF cold_ms=%.1f early_median_ms=%.1f late_median_ms=%.1f in_call_order_ms=%v", cold, early, late, runs)
+	if late > 2*early {
+		t.Errorf("segments slowed after the 5th call: early median %.1f ms, late median %.1f ms (generic plan?)", early, late)
+	}
 
 	// EXPLAIN 在同一份查询上，以 salon_app 身份和租户上下文执行，与线上一致。
 	tx := dbtest.AppTx(t, s.Pool, tenant)
