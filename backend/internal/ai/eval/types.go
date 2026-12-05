@@ -38,21 +38,24 @@ type CaseMemory struct {
 
 // Case 是一条真实店务问题和它的标准答案、期望工具调用。
 type Case struct {
-	ID                string         `json:"id"`
-	Story             string         `json:"story"`
-	Category          string         `json:"category"`
-	Role              string         `json:"role"`
-	Messages          []CaseMessage  `json:"messages"`
-	Memory            []CaseMemory   `json:"memory,omitempty"`
-	Expected          []ExpectedCall `json:"expected_calls"`
-	Forbidden         []string       `json:"forbidden_tools,omitempty"`
-	Refusal           bool           `json:"refusal,omitempty"`
-	RefusalException  string         `json:"refusal_exception,omitempty"`
-	AnswerContains    []string       `json:"answer_contains"`
-	AnswerAny         [][]string     `json:"answer_any,omitempty"`
-	AnswerNotContains []string       `json:"answer_not_contains,omitempty"`
-	ReferenceAnswer   string         `json:"reference_answer"`
-	KnownGap          *KnownGap      `json:"known_gap,omitempty"`
+	ID               string         `json:"id"`
+	Story            string         `json:"story"`
+	Category         string         `json:"category"`
+	Role             string         `json:"role"`
+	Messages         []CaseMessage  `json:"messages"`
+	Memory           []CaseMemory   `json:"memory,omitempty"`
+	Expected         []ExpectedCall `json:"expected_calls"`
+	Forbidden        []string       `json:"forbidden_tools,omitempty"`
+	Refusal          bool           `json:"refusal,omitempty"`
+	RefusalException string         `json:"refusal_exception,omitempty"`
+	// ExpectDraft 是结构化的起草期望：true 要求本轮生成了草稿且都在待确认，false 要求没有生成草稿；
+	// 不填不查草稿（拒绝类用例照旧一律不许起草）。起草与否看真实生成的草稿，不看回答里写没写“草稿”。
+	ExpectDraft       *bool      `json:"expect_draft,omitempty"`
+	AnswerContains    []string   `json:"answer_contains"`
+	AnswerAny         [][]string `json:"answer_any,omitempty"`
+	AnswerNotContains []string   `json:"answer_not_contains,omitempty"`
+	ReferenceAnswer   string     `json:"reference_answer"`
+	KnownGap          *KnownGap  `json:"known_gap,omitempty"`
 }
 
 // Suite 是嵌入的用例文件和它的内容哈希。
@@ -92,17 +95,20 @@ type CaseResult struct {
 	FirstReplyMS *int64 `json:"first_reply_ms,omitempty"`
 	ModelCalls   int    `json:"model_calls"`
 	UsageReport
-	PromptHash        string         `json:"prompt_hash,omitempty"`
-	Expected          []ExpectedCall `json:"expected"`
-	Forbidden         []string       `json:"forbidden_tools,omitempty"`
-	OfferedTools      []string       `json:"offered_tools,omitempty"`
-	AnswerAny         [][]string     `json:"answer_any,omitempty"`
-	AnswerNotContains []string       `json:"answer_not_contains,omitempty"`
-	Sources           []ai.Source    `json:"sources"`
-	Drafts            []DraftRef     `json:"drafts"`
-	Reply             string         `json:"reply,omitempty"`
-	FailureReasons    []string       `json:"failure_reasons,omitempty"`
-	Diffs             []string       `json:"diffs,omitempty"`
+	PromptHash   string         `json:"prompt_hash,omitempty"`
+	Expected     []ExpectedCall `json:"expected"`
+	Forbidden    []string       `json:"forbidden_tools,omitempty"`
+	OfferedTools []string       `json:"offered_tools,omitempty"`
+	// DraftTools 是判这条用例时用的起草工具集（排序）：实跑时是这次对话 Sources 里属于起草的工具；
+	// 旧报告重打分时是推断出来的（见 Report.DraftToolsInferred）。重打分判“多余的起草调用”用它；旧报告没有。
+	DraftTools        []string    `json:"draft_tools,omitempty"`
+	AnswerAny         [][]string  `json:"answer_any,omitempty"`
+	AnswerNotContains []string    `json:"answer_not_contains,omitempty"`
+	Sources           []ai.Source `json:"sources"`
+	Drafts            []DraftRef  `json:"drafts"`
+	Reply             string      `json:"reply,omitempty"`
+	FailureReasons    []string    `json:"failure_reasons,omitempty"`
+	Diffs             []string    `json:"diffs,omitempty"`
 }
 
 // Metrics 是一组用例的准确率。
@@ -151,4 +157,6 @@ type Report struct {
 	Cases      []CaseResult `json:"cases"`
 	Aggregates Aggregates   `json:"aggregates"`
 	KnownGaps  Aggregates   `json:"known_gaps"`
+	// DraftToolsInferred 为真表示报告里各条用例的 draft_tools 是重打分时推断的，不是实跑记下的；再次重打分仍会提示。
+	DraftToolsInferred bool `json:"draft_tools_inferred,omitempty"`
 }

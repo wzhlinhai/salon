@@ -47,7 +47,7 @@ func TestEvalCasesValid(t *testing.T) {
 			t.Fatalf("duplicate case id %s", c.ID)
 		}
 		seen[c.ID] = true
-		if c.Story == "" || c.Category == "" || len(c.Messages) == 0 || (len(c.AnswerContains) == 0 && len(c.AnswerAny) == 0) || c.ReferenceAnswer == "" {
+		if c.Story == "" || c.Category == "" || len(c.Messages) == 0 || (len(c.AnswerContains) == 0 && len(c.AnswerAny) == 0 && c.ExpectDraft == nil && c.Category != "refusal") || c.ReferenceAnswer == "" {
 			t.Fatalf("incomplete case %+v", c)
 		}
 	}

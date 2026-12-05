@@ -101,3 +101,26 @@ func TestTimedOnlyForLiveRuns(t *testing.T) {
 		t.Fatal("a replay has no real latency and must not be timed")
 	}
 }
+
+func TestRescoreArgs(t *testing.T) {
+	in, out, err := rescoreArgs([]string{"report.json", "--out", "new.json"})
+	if err != nil || in != "report.json" || out != "new.json" {
+		t.Fatalf("rescoreArgs = %q %q %v", in, out, err)
+	}
+	if _, _, err := rescoreArgs(nil); err == nil {
+		t.Fatal("rescoreArgs should require a report")
+	}
+	if _, _, err := rescoreArgs([]string{"a.json", "b.json"}); err == nil {
+		t.Fatal("rescoreArgs should take one report")
+	}
+	if _, _, err := rescoreArgs([]string{"a.json", "--bogus"}); err == nil {
+		t.Fatal("rescoreArgs should reject unknown flags")
+	}
+}
+
+func TestRescoreNeverOverwritesTheOriginal(t *testing.T) {
+	err := rescoreReport("report.json", "./report.json")
+	if err == nil || !strings.Contains(err.Error(), "不能覆盖原报告") {
+		t.Fatalf("err = %v", err)
+	}
+}
