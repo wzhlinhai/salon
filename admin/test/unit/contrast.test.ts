@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+// 灰字和底色都从 main.css 读，改了色值这里就重新算（工单 #542）：WCAG 2.2 AA 正文要 4.5:1。
+const css = readFileSync(new URL('../../app/assets/css/main.css', import.meta.url), 'utf8')
+
+function token(name: string) {
+  const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))
+  if (!match) throw new Error(`main.css 里没有 --${name}`)
+  return match[1]!
+}
+
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+}
+
+function ratio(a: string, b: string) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi! + 0.05) / (lo! + 0.05)
+}
+
+// 灰字会落在的底：页面、侧栏、bg-muted、bg-elevated（含 AI 面板）、提醒条、泳道、斜纹格、行悬停。
+const surfaces = ['color-page', 'color-side', 'ui-bg-muted', 'ui-bg-elevated', 'color-ai-soft', 'color-notice', 'color-lane', 'color-hatch', 'color-row-hover']
+
+describe('灰字对比度', () => {
+  for (const text of ['ui-text-toned', 'ui-text-muted', 'ui-text-dimmed']) {
+    for (const surface of surfaces) {
+      it(`${text} 在 ${surface} 上 ≥ 4.5:1`, () => {
+        expect(ratio(token(text), token(surface))).toBeGreaterThanOrEqual(4.5)
+      })
+    }
+  }
+
+  it('bg-tag-gray 上只有 text-toned 够 4.5:1，说明字用它', () => {
+    expect(ratio(token('ui-text-toned'), token('color-tag-gray'))).toBeGreaterThanOrEqual(4.5)
+  })
+})

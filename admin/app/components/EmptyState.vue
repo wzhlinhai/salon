@@ -13,7 +13,7 @@ const shownArt = computed(() => route.meta.art ? undefined : props.art)
 <template>
   <div
     class="flex flex-col items-center gap-2 text-center"
-    :class="shownArt ? 'box mx-auto my-8 max-w-md px-8 py-10' : 'px-4 py-12'"
+    :class="art ? 'box mx-auto my-8 max-w-md px-8 py-10' : 'px-4 py-12'"
     data-testid="empty-state"
   >
     <SpotArt v-if="shownArt" :name="shownArt" class="mb-2 w-24" />

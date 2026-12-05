@@ -618,7 +618,7 @@ onBeforeUnmount(() => {
                   <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
                   <template v-for="item in lastVisit.items" :key="item.order_item_id">
                     <div v-if="item.record?.formula" class="rounded-card bg-tag-gray px-3 py-2 text-sm">
-                      <p class="text-meta text-muted">{{ item.item.name }} · 配方</p>
+                      <p class="text-meta text-toned">{{ item.item.name }} · 配方</p>
                       <p class="whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
                     </div>
                     <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">做成</span>{{ item.record.result }}</p>
