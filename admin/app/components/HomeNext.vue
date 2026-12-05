@@ -167,12 +167,13 @@ const rows = computed<Row[]>(() => {
       iso: walk.starts_at,
       time: clock(walk.starts_at),
       who: walk.staff.name,
-      title: '散客',
+      // 单上认出了老顾客就写名字、取配方；没认出的才是散客。
+      title: walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客',
       items: '',
       state: 'serving',
       tag: '',
       remain: left > 0 ? `还要 ${left} 分钟` : '',
-      customerId: null,
+      customerId: walk.customer?.id ?? null,
       note: '',
       near: false
     })

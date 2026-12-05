@@ -115,12 +115,19 @@ type AppointmentList struct {
 	WalkIns []WalkinOccupancyView `json:"walk_ins"`
 }
 
-// WalkinOccupancyView 是预约日历上挂单占用的时段，不含顾客资料。
+// TransformSchema 声明未识别顾客（散客）的挂单没有顾客。
+func (WalkinOccupancyView) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["customer"] = &huma.Schema{AnyOf: []*huma.Schema{s.Properties["customer"], {Type: "null"}}}
+	return s
+}
+
+// WalkinOccupancyView 是预约日历上挂单占用的时段，顾客按预约同样的查看范围和打码规则给出。
 type WalkinOccupancyView struct {
-	OrderID  uuid.UUID `json:"order_id"`
-	Staff    staff.Ref `json:"staff"`
-	StartsAt time.Time `json:"starts_at"`
-	EndsAt   time.Time `json:"ends_at"`
+	OrderID  uuid.UUID            `json:"order_id"`
+	Staff    staff.Ref            `json:"staff"`
+	StartsAt time.Time            `json:"starts_at"`
+	EndsAt   time.Time            `json:"ends_at"`
+	Customer *AppointmentCustomer `json:"customer" doc:"单上已认出的顾客；未识别顾客（散客）为空"`
 }
 
 // AppointmentItemInput 是预约选择的一个项目。
