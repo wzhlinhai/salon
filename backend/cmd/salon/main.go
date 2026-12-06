@@ -45,6 +45,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
@@ -200,6 +201,9 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	// 员工对话里 AI 只读浏览商家后台（#560）：没连接任何平台、或连接功能没配置时对话里没有浏览工具。
+	runner.Browse = aibrowse.FromService(platformConn)
+	runner.BrowseGap = aibrowse.NewGap()
 	go drafts.RunExpiry(ctx, pool, registry, now, slog.Default())
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
 		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },

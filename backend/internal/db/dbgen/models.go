@@ -81,6 +81,13 @@ type AiAnalysisImage struct {
 	AnalysisID     *uuid.UUID
 }
 
+type AiBrowsePage struct {
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
+	BusinessDate pgtype.Date
+	Pages        int32
+}
+
 type AiChatTurn struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID

@@ -22,6 +22,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -459,6 +460,12 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}); err != nil {
 		return RunResult{}, err
 	}
+	var connected []platformconn.Platform
+	if r.Browse != nil {
+		if connected, err = r.Browse.Connected(ctx, in.TenantID, in.StoreID); err != nil {
+			return RunResult{}, err
+		}
+	}
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model, SubRunModel: r.classifierModel(in),
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
@@ -466,6 +473,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
+		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
 	})
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})

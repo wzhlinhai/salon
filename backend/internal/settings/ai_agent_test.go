@@ -31,6 +31,7 @@ func TestAIAgentSettingDefaultsAndRanges(t *testing.T) {
 		{settings.KeyAIBudgetConversationCents, 300, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
 		{settings.KeyAIBudgetSubRunCents, 100, 0, 100000, "AI 一个子运行最多花多少钱"},
 		{settings.KeyAIDelegateHintReads, 5, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
+		{settings.KeyAIBrowseDailyPages, 200, 1, 5000, "AI 每天最多翻多少页商家后台"},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)
@@ -223,6 +224,7 @@ func TestAIRunGuardSettingsRejectOutOfRangeValues(t *testing.T) {
 		{settings.KeyAIBudgetConversationCents, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
 		{settings.KeyAIBudgetSubRunCents, 0, 100000, "AI 一个子运行最多花多少钱"},
 		{settings.KeyAIDelegateHintReads, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
+		{settings.KeyAIBrowseDailyPages, 1, 5000, "AI 每天最多翻多少页商家后台"},
 	}
 	for _, tc := range cases {
 		want := fmt.Sprintf("%s须为 %d 到 %d 的整数", tc.label, tc.min, tc.max)

@@ -7,10 +7,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -41,6 +43,13 @@ type ConversationChatDeps struct {
 	Recalled string
 	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
 	Analysis analysisdata.Executor
+	// Browse 是商家后台只读浏览（#560，ADR-0017）：Platforms 为 nil 或 BrowseConnected 为空（门店没有已连接的平台）时对话里没有 browse_* 工具。
+	// BrowseConnected 由调用方在这次运行开始时查好；BrowseGap 是跨运行共享的翻页间隔记录，nil 只在本次运行内隔开；BrowseClock、BrowseSleep 量和等两次翻页的间隔，nil 用真实时钟，测试注入假的。
+	Browse          aibrowse.Platforms
+	BrowseConnected []platformconn.Platform
+	BrowseGap       *aibrowse.Gap
+	BrowseClock     func() time.Time
+	BrowseSleep     func(ctx context.Context, d time.Duration) error
 	// Off 是要关掉的可关约束（ai.ConstraintsOff，#577）：线上取自 AI_CONSTRAINTS_OFF，评测取自 --off；nil（默认）全开。
 	Off ai.ConstraintsOff
 }
@@ -69,6 +78,12 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		extension.Analyzer = analysisdata.New(analysisdata.Config{
 			Exec: d.Analysis, Tx: d.Tx, TenantID: d.TenantID, StoreID: d.StoreID, ConversationID: conversationID, RunID: runID, Now: d.Now,
 		})
+	}
+	if run := aibrowse.New(aibrowse.Config{
+		Platforms: d.Browse, Connected: d.BrowseConnected, TenantID: d.TenantID, StoreID: d.StoreID, Tx: d.Tx, Now: d.Now,
+		DailyPages: d.Rules.AIBrowseDailyPages(), Check: mcpArgsCheck(d.Tx, d.StoreID), Clock: d.BrowseClock, Sleep: d.BrowseSleep, Gap: d.BrowseGap,
+	}); run != nil {
+		extension.Browser = run
 	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
