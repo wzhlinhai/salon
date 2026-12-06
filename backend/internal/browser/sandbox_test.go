@@ -733,6 +733,7 @@ func TestUnknownSessionAndBadRequestsAreRejected(t *testing.T) {
 		t.Errorf("Start with a bad session id: %v", err)
 	}
 	id := session(t, c, ModeReadOnly, nil)
+	// rejection-detail: the browser service's status mapping for a duplicate session id; no rule text to assert.
 	if err := c.Start(ctx(t), id, ModeReadOnly, nil); !errors.As(err, &e) || e.Status != 409 {
 		t.Errorf("Start twice: %v", err)
 	}

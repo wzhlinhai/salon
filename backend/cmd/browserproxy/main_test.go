@@ -88,6 +88,7 @@ func TestProxyRefusesDomainsOutsideTheAllowList(t *testing.T) {
 	defer backend.Close()
 	rec := httptest.NewRecorder()
 	newProxy([]string{"merchant.test"}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, backend.URL+"/", nil))
+	// rejection-detail: the proxy's refusal text is the response body, compared on this line.
 	if hit || rec.Code != http.StatusForbidden || rec.Body.String() != "domain not allowed\n" {
 		t.Errorf("status = %d body = %q hit = %v, want 403 domain not allowed", rec.Code, rec.Body.String(), hit)
 	}
@@ -140,6 +141,7 @@ func TestOnlyListedPortsAreAllowed(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	newProxy([]string{"merchant.test"}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://merchant.test:8080/", nil))
+	// rejection-detail: the proxy's refusal text is the response body, compared on this line.
 	if rec.Code != http.StatusForbidden || rec.Body.String() != "port not allowed\n" {
 		t.Errorf("HTTP to port 8080 = %d %q, want 403 port not allowed", rec.Code, rec.Body.String())
 	}
