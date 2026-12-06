@@ -5499,10 +5499,27 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        ConversationAnalysis: {
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description 数据集的英文名（orders、customers 等），前端自己翻成中文 */
+            datasets: string[];
+            /**
+             * Format: int64
+             * @description 0 是成功；脚本出错非 0，被信号杀死为 -1
+             */
+            exit_code: number;
+            id: string;
+            images: components["schemas"]["ConversationImage"][];
+            output: string;
+            timed_out: boolean;
+            /** @description 文字输出超过上限被截断 */
+            truncated: boolean;
+        };
         ConversationDetail: {
             archived: boolean;
             id: string;
-            images: components["schemas"]["ConversationImage"][];
             messages: components["schemas"]["ConversationMessage"][];
             pending: boolean;
             title: string;
@@ -5520,6 +5537,7 @@ export interface components {
             conversations: components["schemas"]["ConversationSummary"][];
         };
         ConversationMessage: {
+            analyses: components["schemas"]["ConversationAnalysis"][];
             content: string;
             /** Format: date-time */
             created_at: string;

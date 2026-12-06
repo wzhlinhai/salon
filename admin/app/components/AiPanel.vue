@@ -3,7 +3,7 @@ import { MAX_MESSAGE } from '~/composables/useAiChat'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待处理"里由人确认。
-const { open, entries, sending, streaming, editing, input: text, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
+const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
@@ -230,6 +230,9 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             <div v-else>
               <div class="space-y-3">
                 <p class="text-sm leading-relaxed whitespace-pre-wrap text-pretty" :class="entry.failed ? 'text-ink-red' : 'text-highlighted'">{{ entry.content }}</p>
+                <template v-if="conversationId">
+                  <AiAnalysis v-for="analysis in entry.analyses ?? []" :key="analysis.id" :conversation-id="conversationId" :analysis="analysis" />
+                </template>
                 <DraftCard v-for="draft in entry.drafts ?? []" :key="draft.id" :draft="draft" compact />
               </div>
               <UButton

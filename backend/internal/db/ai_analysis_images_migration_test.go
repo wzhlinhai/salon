@@ -86,3 +86,47 @@ func TestAIAnalysisImagesAreTenantIsolated(t *testing.T) {
 		t.Fatalf("inserting for another tenant: err = %v", err)
 	}
 }
+
+// 迁移 00096：ai_analyses 表带行级安全，ai_analysis_images 有 analysis_id 列；往回退后两者都消失，再升上来恢复。
+func TestAIAnalysesMigrationUpAndDown(t *testing.T) {
+	s := optest.OpenShop(t)
+	state := func() (table, rls, column bool) {
+		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+		defer dbtest.Rollback(t, tx)
+		if err := tx.QueryRow(t.Context(), `SELECT to_regclass('ai_analyses') IS NOT NULL`).Scan(&table); err != nil {
+			t.Fatal(err)
+		}
+		if table {
+			if err := tx.QueryRow(t.Context(), `SELECT relrowsecurity FROM pg_class WHERE oid = 'ai_analyses'::regclass`).Scan(&rls); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ai_analysis_images' AND column_name = 'analysis_id')`).Scan(&column); err != nil {
+			t.Fatal(err)
+		}
+		return table, rls, column
+	}
+	if table, rls, column := state(); !table || !rls || !column {
+		t.Fatalf("after up: table = %v, rls = %v, column = %v", table, rls, column)
+	}
+	for steps := 0; ; steps++ {
+		if table, _, _ := state(); !table {
+			break
+		}
+		if steps == 50 {
+			t.Fatal("ai_analyses still exists after 50 down steps")
+		}
+		if err := db.MigrateDown(t.Context(), s.Pool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, column := state(); column {
+		t.Fatal("analysis_id still exists after the down migration")
+	}
+	if err := db.MigrateUp(t.Context(), s.Pool); err != nil {
+		t.Fatal(err)
+	}
+	if table, rls, column := state(); !table || !rls || !column {
+		t.Fatalf("after up again: table = %v, rls = %v, column = %v", table, rls, column)
+	}
+}

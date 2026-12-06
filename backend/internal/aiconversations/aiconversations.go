@@ -96,6 +96,21 @@ type ConversationMessage struct {
 	Editing   *string            `json:"editing"`
 	CreatedAt time.Time          `json:"created_at"`
 	Drafts    []drafts.DraftView `json:"drafts"`
+	// Analyses 是这条回答前 AI 跑的数据分析（#557），按运行顺序；没有时是空数组。
+	Analyses []ConversationAnalysis `json:"analyses"`
+}
+
+// ConversationAnalysis 是一次 AI 数据分析：用了哪些数据集、AI 写的代码、文字输出和执行结果，以及画出的图。
+type ConversationAnalysis struct {
+	ID        uuid.UUID           `json:"id"`
+	Datasets  []string            `json:"datasets" doc:"数据集的英文名（orders、customers 等），前端自己翻成中文"`
+	Code      string              `json:"code"`
+	Output    string              `json:"output"`
+	ExitCode  int                 `json:"exit_code" doc:"0 是成功；脚本出错非 0，被信号杀死为 -1"`
+	TimedOut  bool                `json:"timed_out"`
+	Truncated bool                `json:"truncated" doc:"文字输出超过上限被截断"`
+	CreatedAt time.Time           `json:"created_at"`
+	Images    []ConversationImage `json:"images"`
 }
 
 // ConversationDetail 是一个历史会话和它的全部消息。
@@ -106,8 +121,6 @@ type ConversationDetail struct {
 	// Pending 为 true 表示还有员工发的话或草稿处理结果在收件箱里排队或正在跑，前端据此继续轮询。
 	Pending  bool                  `json:"pending"`
 	Messages []ConversationMessage `json:"messages"`
-	// Images 是 AI 数据分析在这个会话里画的图，按生成顺序；图本身用 ImagePath 取。
-	Images []ConversationImage `json:"images"`
 }
 
 // OpenConversation 在调用者本人名下接回一个会话（取消归档、刷新更新时刻），id 为空时新建，标题取 content。
@@ -132,15 +145,36 @@ func AddUserMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, co
 }
 
 // AddAssistantMessage 把 AI 的回答存进会话，并记下本次回答创建或修改的草稿。
-func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID uuid.UUID, now time.Time, answer ai.Answer) (dbgen.AiConversationMessage, error) {
+func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID, runID uuid.UUID, now time.Time, answer ai.Answer) (dbgen.AiConversationMessage, error) {
 	ids := make([]uuid.UUID, len(answer.Drafts))
 	for i, view := range answer.Drafts {
 		ids[i] = view.ID
 	}
-	return q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
+	message, err := q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
 		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
 		Role: ai.RoleAssistant, Content: answer.Reply, DraftIds: ids, CreatedAt: stamp(now),
 	})
+	if err != nil {
+		return dbgen.AiConversationMessage{}, err
+	}
+	return message, AttachAnalyses(ctx, q, caller.StoreID, conversationID, runID, message.ID)
+}
+
+// AddFailureMessage 把 AI 没能回答的失败说明存进会话，本轮（runID）已跑出的数据分析挂到这条说明上。
+func AddFailureMessage(ctx context.Context, q *dbgen.Queries, tenantID, storeID, conversationID, runID uuid.UUID, now time.Time, content string) (dbgen.AiConversationMessage, error) {
+	message, err := q.AddAIConversationFailure(ctx, dbgen.AddAIConversationFailureParams{
+		TenantID: tenantID, StoreID: storeID, ConversationID: conversationID, Content: content, CreatedAt: stamp(now),
+	})
+	if err != nil {
+		return dbgen.AiConversationMessage{}, err
+	}
+	return message, AttachAnalyses(ctx, q, storeID, conversationID, runID, message.ID)
+}
+
+// AttachAnalyses 把会话里本轮（runID）还没挂到回答上的数据分析（#557）挂到这条回答上；和存回答在同一个事务里。
+func AttachAnalyses(ctx context.Context, q *dbgen.Queries, storeID, conversationID, runID, messageID uuid.UUID) error {
+	_, err := q.AttachAIAnalyses(ctx, dbgen.AttachAIAnalysesParams{StoreID: storeID, ConversationID: conversationID, RunID: runID, MessageID: &messageID})
+	return err
 }
 
 // History 是发给模型的会话历史：Ordinals 和 Messages 一一对应，是每条消息在会话消息表里的序号；
@@ -259,12 +293,36 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
-	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}, Images: []ConversationImage{}}
-	for _, image := range images {
-		out.Images = append(out.Images, ConversationImage{ID: image.ID, Title: image.Title, CreatedAt: image.CreatedAt.Time})
+	analyses, err := env.Q.ListAIAnalyses(ctx, dbgen.ListAIAnalysesParams{StoreID: env.Caller.StoreID, ConversationID: c.ID})
+	if err != nil {
+		return nil, err
 	}
+	imagesOf := map[uuid.UUID][]ConversationImage{}
+	for _, image := range images {
+		if image.AnalysisID != nil { // 没有分析记录的旧图只能用读图接口取
+			imagesOf[*image.AnalysisID] = append(imagesOf[*image.AnalysisID], ConversationImage{ID: image.ID, Title: image.Title, CreatedAt: image.CreatedAt.Time})
+		}
+	}
+	byMessage := map[uuid.UUID][]ConversationAnalysis{}
+	for _, a := range analyses {
+		if a.MessageID == nil {
+			continue
+		}
+		item := ConversationAnalysis{
+			ID: a.ID, Datasets: a.Datasets, Code: a.Code, Output: a.Output, ExitCode: int(a.ExitCode),
+			TimedOut: a.TimedOut, Truncated: a.Truncated, CreatedAt: a.CreatedAt.Time, Images: imagesOf[a.ID],
+		}
+		if item.Images == nil {
+			item.Images = []ConversationImage{}
+		}
+		byMessage[*a.MessageID] = append(byMessage[*a.MessageID], item)
+	}
+	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
 	for _, m := range rows {
-		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}}
+		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}, Analyses: byMessage[m.ID]}
+		if item.Analyses == nil {
+			item.Analyses = []ConversationAnalysis{}
+		}
 		for _, id := range m.DraftIds {
 			if view, ok := views[id]; ok {
 				item.Drafts = append(item.Drafts, view)

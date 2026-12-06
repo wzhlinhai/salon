@@ -54,6 +54,22 @@ type AftersaleRefund struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AiAnalysis struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	RunID          uuid.UUID
+	MessageID      *uuid.UUID
+	Datasets       []string
+	Code           string
+	Output         string
+	ExitCode       int32
+	TimedOut       bool
+	Truncated      bool
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AiAnalysisImage struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID
@@ -62,6 +78,7 @@ type AiAnalysisImage struct {
 	Title          string
 	Png            []byte
 	CreatedAt      pgtype.Timestamptz
+	AnalysisID     *uuid.UUID
 }
 
 type AiChatTurn struct {

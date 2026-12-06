@@ -57,13 +57,17 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
 	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
+	var runID uuid.UUID
+	if d.EventID != nil {
+		runID = *d.EventID
+	}
 	extension := ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
 		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
 	}
 	if d.Analysis != nil {
 		extension.Analyzer = analysisdata.New(analysisdata.Config{
-			Exec: d.Analysis, Tx: d.Tx, TenantID: d.TenantID, StoreID: d.StoreID, ConversationID: conversationID, Now: d.Now,
+			Exec: d.Analysis, Tx: d.Tx, TenantID: d.TenantID, StoreID: d.StoreID, ConversationID: conversationID, RunID: runID, Now: d.Now,
 		})
 	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,

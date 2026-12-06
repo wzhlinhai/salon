@@ -29,13 +29,13 @@ function card(page: Page, id: string) {
 interface ChatBody { conversation_id?: string, content: string, sent?: string, editing?: string, draft_id?: string }
 const CONVERSATION = '00000000-0000-4000-8000-000000000001'
 
-interface MockMessage { id: string, role: 'user' | 'assistant' | 'event', content: string, editing: string | null, created_at: string, drafts: unknown[], failed: boolean }
+interface MockMessage { id: string, role: 'user' | 'assistant' | 'event', content: string, editing: string | null, created_at: string, drafts: unknown[], failed: boolean, analyses: unknown[] }
 interface MockConversation { title: string, messages: MockMessage[], pendingPolls: number }
 // AI 的回答：reply 是回话（failed 为 true 时是后台没办成的失败说明）；status 是发话接口本身出错。
-type ChatAnswer = { reply: string, drafts?: unknown[], failed?: boolean, conversation_id?: string, title?: string, pendingPolls?: number } | { status: number, detail: string }
+type ChatAnswer = { reply: string, drafts?: unknown[], analyses?: unknown[], failed?: boolean, conversation_id?: string, title?: string, pendingPolls?: number } | { status: number, detail: string }
 
 function mockMessage(role: MockMessage['role'], content: string, extra: Partial<MockMessage> = {}): MockMessage {
-  return { id: crypto.randomUUID(), role, content, editing: null, created_at: new Date().toISOString(), drafts: [], failed: false, ...extra }
+  return { id: crypto.randomUUID(), role, content, editing: null, created_at: new Date().toISOString(), drafts: [], failed: false, analyses: [], ...extra }
 }
 
 // 模拟员工对话：send_ai_message 存下这句话就返回，AI 的回答放进模拟的对话里；
@@ -57,7 +57,7 @@ async function mockChat(page: Page, answer: (body: ChatBody, n: number) => ChatA
     const asked = mockMessage('user', body.content, { editing: body.editing ?? null })
     conversation.messages.push(asked)
     conversation.pendingPolls = result.pendingPolls ?? 0
-    later.set(id, [mockMessage('assistant', result.reply, { drafts: result.drafts ?? [], failed: result.failed ?? false })])
+    later.set(id, [mockMessage('assistant', result.reply, { drafts: result.drafts ?? [], analyses: result.analyses ?? [], failed: result.failed ?? false })])
     await route.fulfill({ json: { conversation_id: id, message_id: asked.id, title: conversation.title } })
   })
   await page.route('**/api/ops/get_ai_conversation', async (route) => {
@@ -797,6 +797,50 @@ test('流里的字先显示，重试清掉重来，计划清单和转圈旁写�
   await expect(panel.getByTestId('ai-thinking')).toHaveCount(0)
   await expect(panel.getByTestId('ai-plan')).toHaveCount(0)
   await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
+})
+
+// 1×1 的 PNG，模拟 AI 分析时画的图。
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+
+test('AI 写代码分析过数据：回答下面有图，点开放大；一行说明分析了哪些数据，展开看代码和结果', async ({ page }) => {
+  const image = '00000000-0000-4000-8000-0000000000a1'
+  const analysis = {
+    id: '00000000-0000-4000-8000-0000000000b1',
+    datasets: ['orders', 'payments'],
+    code: 'import pandas as pd\nprint(len(orders))',
+    output: '共 3 单',
+    exit_code: 0,
+    timed_out: false,
+    truncated: false,
+    created_at: new Date().toISOString(),
+    images: [{ id: image, title: '每周收款', created_at: new Date().toISOString() }]
+  }
+  await mockChat(page, () => ({ reply: '上个月一共 3 单。', analyses: [analysis], conversation_id: CONVERSATION }))
+  // 第一次读图失败，点一下重读。
+  let auth: string | undefined
+  let reads = 0
+  await page.route(`**/api/ai/conversations/${CONVERSATION}/images/${image}`, (route) => {
+    auth = route.request().headers()['authorization']
+    if (++reads === 1) return route.fulfill({ status: 500, body: '' })
+    return route.fulfill({ contentType: 'image/png', body: PIXEL })
+  })
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '上个月多少单')
+  const panel = aiPanel(page)
+  const block = panel.getByTestId('ai-analysis')
+  await expect(block.getByTestId('ai-analysis-image')).toHaveText('图没有读出来，点一下再试')
+  await block.getByRole('button', { name: '重新读图：每周收款' }).click()
+  await expect(block.getByRole('img', { name: '每周收款' })).toBeVisible()
+  expect(auth).toMatch(/^Bearer /)
+
+  await expect(block.getByTestId('ai-analysis-summary')).toHaveText('AI 写代码分析了订单、收款数据')
+  await expect(block.getByTestId('ai-analysis-code')).toBeHidden()
+  await block.getByTestId('ai-analysis-summary').click()
+  await expect(block.getByTestId('ai-analysis-code')).toContainText('print(len(orders))')
+  await expect(block.getByTestId('ai-analysis-output')).toHaveText('共 3 单')
+
+  await block.getByRole('button', { name: '放大看：每周收款' }).click()
+  await expect(page.getByTestId('ai-analysis-zoomed')).toBeVisible()
 })
 
 test('正在调工具时转圈旁写工具名，之前的过渡话不再显示', async ({ page }) => {

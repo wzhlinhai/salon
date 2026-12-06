@@ -110,3 +110,31 @@ func TestRunnerConstraintsOffReachesTheConversation(t *testing.T) {
 		t.Fatalf("关约束不该动记忆工具：%v", off)
 	}
 }
+
+// 员工对话里 analyze_data 跑过之后，打开会话时这条回答带着分析记录（数据集、代码、输出）。
+func TestAnalyzeDataRecordIsShownOnTheAnswer(t *testing.T) {
+	model := &scriptedModel{}
+	shop, now, _, _ := chatShop(t, model)
+	token := shop.Owner // 只有有 report.view 的人才有 analyze_data
+	model.turns = []ai.Message{
+		toolTurn("analyze_data", map[string]any{"datasets": []string{"payments", "orders"}, "code": "print('x')"}),
+		finalTurn("看完了"),
+	}
+	conversationID, _ := mustSend(t, shop, token, "分析一下付款", nil)
+	runner := newRunner(shop, model)
+	runner.Analysis = leakyExec{output: "共 3 单"}
+	runOnce(t, shop, now, runner.Run)
+
+	detail := shop.Call(t, token, "get_ai_conversation", map[string]any{"id": conversationID}, 200).Body
+	messages, _ := detail["messages"].([]any)
+	last, _ := messages[len(messages)-1].(map[string]any)
+	analyses, _ := last["analyses"].([]any)
+	if last["role"] != "assistant" || len(analyses) != 1 {
+		t.Fatalf("last message = %v", last)
+	}
+	got, _ := analyses[0].(map[string]any)
+	datasets, _ := got["datasets"].([]any)
+	if got["code"] != "print('x')" || got["output"] != "共 3 单" || got["exit_code"] != float64(0) || len(datasets) != 2 || datasets[0] != "payments" || datasets[1] != "orders" {
+		t.Fatalf("analysis = %v", got)
+	}
+}

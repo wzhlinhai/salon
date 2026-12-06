@@ -45,8 +45,8 @@ func (q *Queries) GetAIAnalysisImage(ctx context.Context, arg GetAIAnalysisImage
 }
 
 const insertAIAnalysisImage = `-- name: InsertAIAnalysisImage :one
-INSERT INTO ai_analysis_images (tenant_id, store_id, conversation_id, title, png, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO ai_analysis_images (tenant_id, store_id, conversation_id, analysis_id, title, png, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING id
 `
 
@@ -54,6 +54,7 @@ type InsertAIAnalysisImageParams struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID
 	ConversationID uuid.UUID
+	AnalysisID     *uuid.UUID
 	Title          string
 	Png            []byte
 	CreatedAt      pgtype.Timestamptz
@@ -65,6 +66,7 @@ func (q *Queries) InsertAIAnalysisImage(ctx context.Context, arg InsertAIAnalysi
 		arg.TenantID,
 		arg.StoreID,
 		arg.ConversationID,
+		arg.AnalysisID,
 		arg.Title,
 		arg.Png,
 		arg.CreatedAt,
@@ -75,7 +77,7 @@ func (q *Queries) InsertAIAnalysisImage(ctx context.Context, arg InsertAIAnalysi
 }
 
 const listAIAnalysisImages = `-- name: ListAIAnalysisImages :many
-SELECT id, title, created_at
+SELECT id, analysis_id, title, created_at
 FROM ai_analysis_images
 WHERE store_id = $1 AND conversation_id = $2
 ORDER BY created_at, id
@@ -87,12 +89,13 @@ type ListAIAnalysisImagesParams struct {
 }
 
 type ListAIAnalysisImagesRow struct {
-	ID        uuid.UUID
-	Title     string
-	CreatedAt pgtype.Timestamptz
+	ID         uuid.UUID
+	AnalysisID *uuid.UUID
+	Title      string
+	CreatedAt  pgtype.Timestamptz
 }
 
-// 会话里的图（不含图本身），按生成顺序。
+// 会话里的图（不含图本身），按生成顺序；analysis_id 为空的是 #556 存的旧图。
 func (q *Queries) ListAIAnalysisImages(ctx context.Context, arg ListAIAnalysisImagesParams) ([]ListAIAnalysisImagesRow, error) {
 	rows, err := q.db.Query(ctx, listAIAnalysisImages, arg.StoreID, arg.ConversationID)
 	if err != nil {
@@ -102,7 +105,12 @@ func (q *Queries) ListAIAnalysisImages(ctx context.Context, arg ListAIAnalysisIm
 	var items []ListAIAnalysisImagesRow
 	for rows.Next() {
 		var i ListAIAnalysisImagesRow
-		if err := rows.Scan(&i.ID, &i.Title, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnalysisID,
+			&i.Title,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
