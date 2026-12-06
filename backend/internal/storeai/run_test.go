@@ -85,6 +85,26 @@ func (m *scriptedModel) systemPromptWith(prefix string) string {
 	return ""
 }
 
+// toolNamesWithPrompt 返回第一次系统提示词以 prefix 开头的调用拿到的工具名；没有这样的调用时返回 nil。
+// 与 systemPromptWith 同理：并发的收件箱共用模型时，按开头挑出要看的那一次调用。
+func (m *scriptedModel) toolNamesWithPrompt(prefix string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for call, messages := range m.messages {
+		for _, message := range messages {
+			if message.Role != ai.RoleSystem || !strings.HasPrefix(message.Content, prefix) {
+				continue
+			}
+			out := make([]string, 0, len(m.tools[call]))
+			for _, tool := range m.tools[call] {
+				out = append(out, tool.Name)
+			}
+			return out
+		}
+	}
+	return nil
+}
+
 func toolTurn(name string, args map[string]any) ai.Message {
 	raw, _ := json.Marshal(args)
 	return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: name, Name: name, Arguments: string(raw)}}}
