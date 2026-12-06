@@ -27,7 +27,7 @@
 # ANALYSIS_EXEC=on 时 up 把这个 socket 路径作为 ANALYSIS_SOCKET 交给后端，员工对话才有 analyze_data 工具（#556）；没开执行器时后端没有这个工具。
 # analysis-up 和 analysis-down 只动 salon-analysis- 开头的容器、卷和镜像。
 #
-# AI 浏览器（ADR-0017，#558，服务在 cmd/browser，出站代理 cmd/browserproxy，假商家后台 cmd/fakemerchant）：只有 browser-up 和 browser-down，不接进 up（浏览器还没接进 AI）。
+# AI 浏览器（ADR-0017，#558，服务在 cmd/browser，出站代理 cmd/browserproxy，假商家后台 cmd/fakemerchant）：只有 browser-up 和 browser-down，BROWSER_FAKE_MERCHANT=on scripts/dev.sh up 时 up 先 browser-up（e2e 对假商家后台远程登录用，#559），把 socket 和登录页网址交给后端；不设时 up 不起它（已手动 browser-up 的，up 也会把 socket 传给后端）。down 只在有 .dev/browser-<名字>/.up 标记时才 browser-down。
 # 三个容器：浏览器（Chromium 加 Playwright 的窄接口）、出站代理、假商家后台（只有 BROWSER_FAKE_MERCHANT=on 才起）。网络：
 #   salon-browser-int-<名字>      --internal，且网桥不带 IPv4 地址（inhibit_ipv4：否则容器能经网桥地址连到宿主机上监听 0.0.0.0 的端口）；浏览器和代理在这里
 #   salon-browser-egress-<名字>   普通网络，只有代理（和假商家后台）在这里
@@ -365,6 +365,7 @@ up() {
   start_db
   local mcp_servers="" analysis_socket=""
   if [ "${ANALYSIS_EXEC:-}" = on ]; then analysis_up; analysis_socket="$ANALYSIS_DIR/sock/analysis.sock"; fi
+  if [ "${BROWSER_FAKE_MERCHANT:-}" = on ]; then browser_up; fi
   if [ "${MCP_FAKE:-}" = on ]; then
     mcp_up
     mcp_servers=$("$MCP_DIR/fakemcp" -print-config "http://127.0.0.1:$MCP_PORT/mcp")
@@ -380,7 +381,15 @@ up() {
     # 设了 DEV_CLOCK_START 时以它为"现在"，开店月份才早于彩排那天。
     docker exec "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -c "UPDATE stores SET created_at = (date_trunc('month', coalesce(nullif('${DEV_CLOCK_START:-}', '')::timestamptz, now()) AT TIME ZONE 'Asia/Shanghai') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'Asia/Shanghai'"
   fi
+  # 浏览器服务（browser-up）起着时，把 socket 和开发用的固定密钥传给后端，「设置 → 连接商家后台」才可用；假商家后台起着时登录页指向它。
+  local browser_socket="" platform_login_url=""
+  if [ -S "$BROWSER_DIR/sock/browser.sock" ]; then
+    browser_socket="$BROWSER_DIR/sock/browser.sock"
+    if [ -x "$BROWSER_DIR/merchant/fakemerchant" ]; then platform_login_url="http://merchant.test:8080/login"; fi
+  fi
   JWT_SECRET=dev-secret-dev-secret-dev-secret-0123 HTTP_ADDR=$BACKEND_ADDR \
+    BROWSER_SOCKET="$browser_socket" PLATFORM_CONN_KEY="${PLATFORM_CONN_KEY:-ZGV2LW9ubHktcGxhdGZvcm0tY29ubi1rZXktMDEyMzQ=}" \
+    PLATFORM_LOGIN_URL_MEITUAN="$platform_login_url" PLATFORM_LOGIN_URL_DIANPING="$platform_login_url" \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
     DEV_MODE=1 DEV_CLOCK_START="${DEV_CLOCK_START:-}" DEV_CLOCK_SPEED="${DEV_CLOCK_SPEED:-}" \
     AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" ANALYSIS_SOCKET="${analysis_socket:-${ANALYSIS_SOCKET:-}}" \

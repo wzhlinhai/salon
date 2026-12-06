@@ -39,6 +39,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/payroll"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
+	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/redpackets"
 	"github.com/wzhlinhai/salon/backend/internal/reports"
 	"github.com/wzhlinhai/salon/backend/internal/rotation"
@@ -77,6 +78,8 @@ type Config struct {
 	AIPrices aiusage.Prices
 	// AIAgent 表示门店 AI 循环在跑；不在跑时员工发话（send_ai_message）返回 503 AI 未启用。
 	AIAgent bool
+	// PlatformConn 管门店的商家后台连接（#559）；nil 时这组操作都返回「未配置」。
+	PlatformConn *platformconn.Service
 }
 
 func init() {
@@ -155,6 +158,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	settings.Register(reg)
 	audit.Register(reg)
 	drafts.Register(reg)
+	platformconn.Register(reg, cfg.PlatformConn)
 	dataio.RegisterHTTP(e, pool, cfg.Now)
 	return e, reg
 }

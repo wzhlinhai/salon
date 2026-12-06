@@ -729,7 +729,7 @@ AI 写 Python 分析去标识数据时用的隔离执行器（#556 起已接进�
 
 ### AI 浏览器服务（#558，ADR-0017）
 
-AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务、出站代理、假商家后台和后端客户端，还没接进 AI（工具、权限 `platform.browse`、登录页面、登录态存储是 #559、#560）。三个容器：
+AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务、出站代理、假商家后台和后端客户端，还没接进 AI（权限 `platform.browse`、登录会话和登录态存储是 #559，见下一节；AI 浏览工具是 #560）。三个容器：
 
 - **浏览器**（`cmd/browser`，Node 加 `playwright-core` 加 Alpine 的 Chromium，镜像大小见 `.dev/codex/ai-browser-558/report.md`）：外面一层窄接口，HTTP 加 JSON，只监听 unix socket。每个请求带会话号，一个会话是一个浏览器上下文（cookie 互相隔离，可装入、导出 storageState，闲置 10 分钟自动关，最多 4 个，同时到达的 `start` 也数得对、不会覆盖同名会话；`--max-sessions`、`--idle-seconds` 可配）。接口：`start`、`open`、`read`（页面文字加可点元素编号，文字最多 20 万字）、`click`、`back`、`export`、`close`，登录模式另有 `screenshot`、`click_at`、`type`、`press`。没有执行任意脚本的接口，页面里只跑写死的一个读页面函数；只允许 http、https 网址。
 - **出站代理**（`cmd/browserproxy`，Go 静态二进制）：按域名放行（域名本身和子域名，默认空即全拒），拒绝的请求记一行 `deny <方法> <主机>` 日志。端口：CONNECT（HTTPS、WebSocket）只放行 443，普通 HTTP 只放行 80、443（`-connect-ports`、`-http-ports` 可改，开发时假商家后台加 8080）。解析出回环、私网（RFC1918、IPv6 ULA）、100.64/10、链路本地、未指定地址的一律拒绝并记日志，连接用解析出的 IP、不再解析第二次（防 DNS 重绑定）；`-allow-private` 只放开私网和 100.64/10，只有开发时假商家后台（在私网里、监听 8080）用。生产部署的 `-allow` 由部署配置给。不转发逐跳头。
@@ -744,6 +744,18 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 后端客户端 `internal/browser`：`browser.NewClient(socket路径)` 的 `Start`、`Open`、`Read`、`Click`、`Back`、`Screenshot`、`ClickAt`、`Type`、`Press`、`Export`、`Close`；服务拒绝的操作是 `ErrRefused`（`errors.Is`），连不上或应答不合法是 `ErrUnavailable`，其他业务错误是 `*browser.Error`。客户端不做限额、打码和外发检查，那些在以后调用它的工具里。
 
 真容器测试在 `internal/browser/sandbox_test.go`，共用一套容器（浏览器镜像第一次构建要下载 Chromium，慢）：只读翻页和后退、点「回复」「核销」被拒且写接口没被调、网络层 abort 非白名单 POST 而白名单里的 POST 查询放行、写操作字样藏在图标按钮的各个位置（子元素 alt、aria-label、title、label for、aria-labelledby、input value、全角空格）也被拒、WebSocket 和 sendBeacon 和 target=_blank 表单 POST 和 307 转写接口在只读模式被拦（登录模式下同一页面照样写入，作对照）、同时到达的 start 不突破上限和不覆盖同名会话、第 5 个会话 429 和闲置超时自动关、socket 权限、登录模式不拦、只读模式没有登录模式的接口、登录模式按坐标输入并提交拿到 cookie、两个会话互相看不到 cookie、导出再装入 storageState 后仍是登录态、代理拒绝白名单外的域名并记日志、只接受 http 和 https、浏览器容器连不到数据库、宿主机上的后端、外网和假商家后台（只连得到代理）、三个容器的加固参数；没有 Docker 时跳过，CI（`CI` 非空）必须有。代理的域名匹配、CONNECT 隧道放行和拒绝、端口限制、私网地址拒绝、逐跳头另有不用 Docker 的单元测试（`cmd/browserproxy`）。
+
+### 商家后台连接（#559，ADR-0017）
+
+店主在后台「设置 → 连接商家后台」里经远程浏览器登录美团、点评商家后台，登录态（Playwright 的 storageState）加密存库，#560 的只读浏览工具按门店取用。包 `internal/platformconn`，权限 `platform.browse`（`perm.PlatformBrowse`；默认只有老板，店长要在角色设置里授予；不给 AI：所有操作 `AI: ops.AINone`）。
+
+- **配置**（都是可选，缺了功能关闭，其他功能不受影响）：`BROWSER_SOCKET`（浏览器服务 socket，同 `internal/browser`）、`PLATFORM_CONN_KEY`（32 字节的标准 base64，如 `openssl rand -base64 32`；缺失时所有会开会话、存登录态的操作返回规则错误「未配置商家后台连接密钥」）、`PLATFORM_LOGIN_URL_MEITUAN`、`PLATFORM_LOGIN_URL_DIANPING`（各平台登录页网址，http 或 https；没设置的平台不能开始连接：「未配置该平台的登录页网址」）。密钥格式不对或网址不合法时服务启动就报错停下。没配 `BROWSER_SOCKET`、或浏览器服务没起：「浏览器服务未启动」。`scripts/dev.sh up` 在本 worktree 的 `browser-up` 已起时把 socket 和一个固定的开发密钥传给后端，`BROWSER_FAKE_MERCHANT=on` 时两个登录页网址指向假商家后台 `http://merchant.test:8080/login`。
+- **加密**：AES-256-GCM，每次随机 nonce，密文是 `v1:` 加 base64（版本前缀便于以后换钥），附加数据是「门店 ID/平台」，密文被挪到别的门店或平台的行里解不开。接口永远不返回密文。
+- **表**（迁移 00097）：`platform_connections(tenant_id, store_id, platform, status, storage_state, connected_at, last_ok_at)`，主键 `(store_id, platform)`，`platform` 是 `meituan` 或 `dianping`，`status` 是 `connected`（有密文）或 `needs_reconnect`（密文已清空）；断开连接就删行（三态里的「未连接」是没有行）。`platform_login_sessions(tenant_id, store_id, id, platform, staff_id, created_at, last_active_at)`：进行中的登录会话，会话号只能被发起它的员工在发起它的门店用，别人拿到同一个号得 404。两张表都有行级安全，查询另按 `store_id` 过滤。
+- **登录会话**：10 分钟没动静就失效（`platformconn.LoginIdle`，不超过浏览器服务自己的 10 分钟闲置关闭），开始起最多 30 分钟（`platformconn.LoginMaxAge`，按 `created_at`，一直有截图轮询也到点失效）。没有定时器，过期会话在本店的 `list_platform_connections`（设置页必调）、开始连接、使用任何会话时顺手清理并关掉浏览器里的那一份（只清本店；从不再用的门店留着行，浏览器服务自己的闲置关闭兜底），使用已过期的会话返回「登录会话已过期，请重新开始连接」。同一门店同一平台的开始连接按 `(store_id, platform)` 取 `pg_advisory_xact_lock` 排队，在同一个事务里清旧会话并登记新会话，所以同一平台最后只剩最新的一行；浏览器里的会话在事务之后开，被后来者清掉的会关掉。后端对坐标（0..视口-1，`browser.ViewportWidth/Height`，与 `cmd/browser/server.js` 的 VIEWPORT 一致）和键名（`^[A-Za-z0-9+]{1,30}$`）先做校验，浏览器服务回的 400/409 翻成规则错误「浏览器拒绝了这个操作」；「打不开商家后台登录页」只用于打开登录页那一步的导航错误。浏览器里的会话没了（服务重启）也按过期处理。
+- **操作**（都需要 `platform.browse`）：`list_platform_connections`（读；返回 `enabled`、`disabled_reason`、各平台 `platform`、`label`、`status`（`connected`、`needs_reconnect`、`not_connected`）、`connected_at`、`last_ok_at`；功能没开时也能调）；`start_platform_login {platform}` 返回 `{session_id, platform, url, title}`；`screenshot_platform_login {session_id}` 返回 `{png}`（base64）；`click_platform_login {session_id, x, y}`、`press_platform_login {session_id, key}` 返回 `{url, title}`；`type_platform_login {session_id, text}` 返回 `{ok}`；`finish_platform_login {session_id}` 导出登录态、加密存库、关会话，返回该平台的连接状态；`disconnect_platform {platform}` 删除登录态和该平台未完成的会话，不需要密钥和浏览器（密钥丢了也能清掉库里的登录态）。
+- **运行时函数（#560 用）**：`(*Service).OpenReadOnly(ctx, tenantID, storeID, platform)` 取登录态、解密、开只读会话，返回 `*ReadSession{ID, Browser}`；没连接是 `ErrNotConnected`，要重新连接是 `ErrNeedsReconnect`，功能没开是 `ErrNoKey`、`ErrBrowserDown`。用完必须调 `End(ctx, now, loginExpired)`：`loginExpired` 为假时导出刷新后的登录态、加密存回并把 `last_ok_at` 记为 now；调用方看到页面跳回登录页就传真，状态标成 `needs_reconnect` 并清掉登录态。两种写回都只改取用时的那一次连接（`connected_at` 对得上），期间店主断开或重新连接了就不动。`End` 总会关掉浏览器里的会话，存回和标记不受调用者取消的影响（用不会取消的 ctx 加 30 秒期限）。登录态解不开（多半是换了密钥）时 `OpenReadOnly` 把状态标成 `needs_reconnect` 并返回 `ErrNeedsReconnect`，日志不含内容。两次运行同时 `End` 存回时后写者胜。
+- 测试：`internal/platformconn`（假浏览器：权限、行级安全和会话归属、密文、缺密钥、断开、闲置过期、运行时存回和 `needs_reconnect`）和 `browser_test.go`（真容器、假商家后台：开始、截图、点击、输入验证码、完成、运行时只读会话看到登录后的页面、断开；没有 Docker 时跳过，CI 必须有）。
 
 ### AI 历史会话
 

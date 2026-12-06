@@ -12,7 +12,7 @@ const GROUPS: { key: string, label: string, hint: string, prefixes: string[] }[]
   { key: 'floor', label: '店面', hint: '轮牌、预约和打卡', prefixes: ['queue', 'booking', 'attendance'] },
   { key: 'customer', label: '顾客', hint: '档案、手机号和负责人', prefixes: ['customer'] },
   { key: 'money', label: '经营与账目', hint: '业绩、报表、日结和工资', prefixes: ['performance', 'report', 'closing', 'payroll'] },
-  { key: 'admin', label: '店务管理', hint: '员工、角色、设置和数据', prefixes: ['staff', 'audit_log', 'role', 'settings', 'data'] }
+  { key: 'admin', label: '店务管理', hint: '员工、角色、设置、数据和商家后台', prefixes: ['staff', 'audit_log', 'role', 'settings', 'data', 'platform'] }
 ]
 
 export function groupPermissions(defs: Def[]): PermGroup[] {

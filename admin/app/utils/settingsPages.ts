@@ -14,11 +14,13 @@ export interface SettingSection {
 }
 
 // 门店名排第一，顾客来源和修改记录排在后端分组之后；修改记录只给能看修改记录的人。
-export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean): SettingSection[] {
+export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean, canBrowse: boolean): SettingSection[] {
   return [
     { key: 'store', label: '门店' },
     ...groups.map(g => ({ key: g.key, label: g.label })),
     { key: 'sources', label: '顾客来源' },
+    // 连接美团、点评商家后台（#559）：只给有 platform.browse 的人。
+    ...(canBrowse ? [{ key: 'platforms', label: '商家后台' }] : []),
     ...(canViewChanges ? [{ key: 'changes', label: '修改记录' }] : [])
   ]
 }

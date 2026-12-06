@@ -463,6 +463,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/click_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在登录会话的截图上点一个位置 */
+        post: operations["click_platform_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/clock_in": {
         parameters: {
             query?: never;
@@ -990,6 +1007,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/disconnect_platform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 断开连接：删除已保存的登录态 */
+        post: operations["disconnect_platform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/drag_turn": {
         parameters: {
             query?: never;
@@ -1035,6 +1069,23 @@ export interface paths {
         put?: never;
         /** 按 ID 查看一笔提成的来源、基数、命中规则和方案版本 */
         post: operations["explain_commission"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/finish_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 完成连接：把登录会话里的登录态加密保存，关掉会话 */
+        post: operations["finish_platform_login"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2486,6 +2537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_platform_connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看本店各平台商家后台的连接状态 */
+        post: operations["list_platform_connections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_positions": {
         parameters: {
             query?: never;
@@ -3013,6 +3081,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/press_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在登录会话里按一个键 */
+        post: operations["press_platform_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/preview_card_refund": {
         parameters: {
             query?: never;
@@ -3489,6 +3574,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/screenshot_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取登录会话当前的截图 */
+        post: operations["screenshot_platform_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/seal_day": {
         parameters: {
             query?: never;
@@ -3710,6 +3812,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/start_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 开始连接商家后台：开一个远程登录会话，打开该平台的登录页 */
+        post: operations["start_platform_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/transfer_card_balance": {
         parameters: {
             query?: never;
@@ -3721,6 +3840,23 @@ export interface paths {
         put?: never;
         /** 在两张卡之间转余额并记录原因 */
         post: operations["transfer_card_balance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/type_platform_login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向登录会话当前的输入框打字 */
+        post: operations["type_platform_login"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5262,6 +5398,19 @@ export interface components {
         ChoiceOption: {
             label: string;
             value: string;
+        };
+        ClickInput: {
+            session_id: string;
+            /**
+             * Format: int64
+             * @description 截图上的横坐标（像素）
+             */
+            x: number;
+            /**
+             * Format: int64
+             * @description 截图上的纵坐标（像素）
+             */
+            y: number;
         };
         ClockInInput: Record<string, never>;
         CloseDayInput: {
@@ -6839,6 +6988,7 @@ export interface components {
             source?: "item" | "consume" | "labor" | "sale";
             staff_id?: string;
         };
+        ListConnectionsInput: Record<string, never>;
         ListConversationsInput: {
             /** @description 是否只看已归档的会话 */
             archived?: boolean;
@@ -7007,10 +7157,26 @@ export interface components {
             /** @description 登录凭证，放在 Authorization: Bearer 头里 */
             token: string;
         };
+        LoginPage: {
+            title: string;
+            url: string;
+        };
         LoginResult: {
             customer?: components["schemas"]["LoginCustomer"];
             need_phone: boolean;
             token?: string;
+        };
+        LoginScreenshot: {
+            /** @description PNG 图片（JSON 里是 base64） */
+            png: string;
+        };
+        LoginSession: {
+            platform: string;
+            session_id: string;
+            /** @description 浏览器当前页面的标题 */
+            title: string;
+            /** @description 浏览器当前所在的网址 */
+            url: string;
         };
         LookupInput: {
             key: string;
@@ -7791,6 +7957,40 @@ export interface components {
         PermissionList: {
             permissions: components["schemas"]["Def"][];
         };
+        PlatformConnection: {
+            /**
+             * Format: date-time
+             * @description 最近一次连接成功的时间
+             */
+            connected_at?: string;
+            /** @description 平台中文名 */
+            label: string;
+            /**
+             * Format: date-time
+             * @description 登录态最后一次确认可用的时间
+             */
+            last_ok_at?: string;
+            platform: string;
+            /**
+             * @description 已连接、要重新连接、未连接
+             * @enum {string}
+             */
+            status: "connected" | "needs_reconnect" | "not_connected";
+        };
+        PlatformConnections: {
+            /** @description 不可用的原因，可直接显示 */
+            disabled_reason?: string;
+            /** @description 功能是否可用：没配置加密密钥或浏览器服务时为 false */
+            enabled: boolean;
+            platforms: components["schemas"]["PlatformConnection"][];
+        };
+        PlatformInput: {
+            /**
+             * @description 平台：meituan 美团，dianping 大众点评
+             * @enum {string}
+             */
+            platform: "meituan" | "dianping";
+        };
         PointsLedgerEntry: {
             actor: components["schemas"]["CardLedgerActor"];
             /** Format: int32 */
@@ -7822,6 +8022,11 @@ export interface components {
             count: number;
             /** @description 最多 20 个编号；总数多于 20 时只给最早的 20 个 */
             ids: string[];
+        };
+        PressInput: {
+            /** @description 按键名，例如 Enter、Tab、Backspace */
+            key: string;
+            session_id: string;
         };
         PreviewCardRefundInput: {
             card_id: string;
@@ -8417,6 +8622,10 @@ export interface components {
             /** @description 岗位名 */
             position: string;
         };
+        SessionInput: {
+            /** @description 开始连接时返回的登录会话号；只有发起它的员工在发起它的门店能用 */
+            session_id: string;
+        };
         SetAIInstructionsInput: {
             /** @description 最多 16384 字节，不能含手机号；空内容表示删除这个文件 */
             content: string;
@@ -8819,6 +9028,14 @@ export interface components {
             staff: components["schemas"]["Ref"];
             /** @enum {string} */
             status: "off" | "waiting" | "serving" | "resting" | "covered";
+        };
+        TypeAck: {
+            ok: boolean;
+        };
+        TypeInput: {
+            session_id: string;
+            /** @description 打到当前输入框里的文字，例如短信验证码 */
+            text: string;
         };
         UncoverTurnInput: {
             queue_id: string;
@@ -10037,6 +10254,39 @@ export interface operations {
             };
         };
     };
+    click_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClickInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     clock_in: {
         parameters: {
             query?: never;
@@ -11060,6 +11310,39 @@ export interface operations {
             };
         };
     };
+    disconnect_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformConnection"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     drag_turn: {
         parameters: {
             query?: never;
@@ -11146,6 +11429,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Commission"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    finish_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformConnection"];
                 };
             };
             /** @description Error */
@@ -13964,6 +14280,39 @@ export interface operations {
             };
         };
     };
+    list_platform_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListConnectionsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformConnections"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_positions: {
         parameters: {
             query?: never;
@@ -14987,6 +15336,39 @@ export interface operations {
             };
         };
     };
+    press_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PressInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     preview_card_refund: {
         parameters: {
             query?: never;
@@ -15911,6 +16293,39 @@ export interface operations {
             };
         };
     };
+    screenshot_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginScreenshot"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     seal_day: {
         parameters: {
             query?: never;
@@ -16340,6 +16755,39 @@ export interface operations {
             };
         };
     };
+    start_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     transfer_card_balance: {
         parameters: {
             query?: never;
@@ -16360,6 +16808,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardTransferResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    type_platform_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeAck"];
                 };
             };
             /** @description Error */

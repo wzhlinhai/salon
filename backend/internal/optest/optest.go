@@ -22,6 +22,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
 )
@@ -34,12 +35,13 @@ type App struct {
 	Registry *ops.Registry
 	Auth     *auth.Service
 
-	mu      sync.Mutex
-	callers map[string]ops.Caller
-	instant *time.Time
-	aiModel ai.Model
-	prices  aiusage.Prices
-	build   func(aiAgent bool)
+	mu           sync.Mutex
+	callers      map[string]ops.Caller
+	instant      *time.Time
+	aiModel      ai.Model
+	prices       aiusage.Prices
+	platformConn *platformconn.Service
+	build        func(aiAgent bool)
 }
 
 // New 用 pool 组装后端。
@@ -64,7 +66,7 @@ func newApp(t testing.TB, pool *pgxpool.Pool, provider wechat.Provider) *App {
 		a.Handler, a.Registry = httpapi.New(pool, httpapi.Config{
 			Groupbuy: a.Groupbuy, Authenticate: a.authenticate, AuthenticateCustomer: svc.AuthenticateCustomer,
 			Login: svc.Login, CustomerLogin: customerLogin.Login, Now: a.Now, AIModel: a.currentAIModel,
-			AIAgent: aiAgent, AIPrices: a.currentAIPrices(),
+			AIAgent: aiAgent, AIPrices: a.currentAIPrices(), PlatformConn: a.currentPlatformConn(),
 		})
 	}
 	a.build(true)
@@ -87,6 +89,20 @@ func (a *App) SetAIPrices(prices aiusage.Prices) {
 	a.prices = prices
 	a.mu.Unlock()
 	a.build(true)
+}
+
+// SetPlatformConn 换上商家后台连接服务（默认没配置：相关操作都返回「未配置」）并重建后端；测试用假浏览器和固定的测试密钥。
+func (a *App) SetPlatformConn(s *platformconn.Service) {
+	a.mu.Lock()
+	a.platformConn = s
+	a.mu.Unlock()
+	a.build(true)
+}
+
+func (a *App) currentPlatformConn() *platformconn.Service {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.platformConn
 }
 
 func (a *App) currentAIPrices() aiusage.Prices {
