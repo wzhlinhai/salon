@@ -62,13 +62,13 @@ go run ./cmd/aieval compare /tmp/before-x3.json /tmp/after-x3.json
 
 ## 计划清单和子运行的去留实验（#567）
 
-员工对话里有计划清单（计划说明加 `plan_update` 工具）和子运行（`delegate` 工具）。评测一直注入它们，但以前 delegate 的子运行是固定假模型，所以「delegate 没用上」的结论不一定成立。现在 `aieval run` 有两个开关，分别关掉这两样；默认都开，行为和线上完全一样：
+员工对话里有计划清单（计划说明加 `plan_update` 工具）和子运行（`delegate` 工具）。评测一直注入它们，但以前 delegate 的子运行是固定假模型，所以「delegate 没用上」的结论不一定成立。现在 `aieval run` 有开关，分别关掉这两样；默认都开，行为和线上完全一样。#577 把它们并进了统一的约束开关（`--off 名字,名字`，名字表见 `constraints.md`），`--no-plan`、`--no-delegate` 作为兼容写法保留：
 
-- `--no-plan`：不给计划说明和 `plan_update` 工具（记忆说明和记忆工具照旧）。
-- `--no-delegate`：不给 `delegate` 工具。
+- `--no-plan`（等于 `--off plan`）：不给计划说明和 `plan_update` 工具（记忆说明和记忆工具照旧）。
+- `--no-delegate`（等于 `--off delegate`）：不给 `delegate` 工具。
 - 实跑（不带 `--record`、`--replay`）时 delegate 子运行接真实模型，用对话本身的那一个；子运行的调用计入用量和 `model_calls`。录像和重放里没有子运行的模型响应，仍用固定假模型，所以两个开关都不能和 `--record`、`--replay` 同用（请求变了，录像对不上），直接报错；CI 的离线回放不变，仍要求 100%。
-- 两个开关能和 `--repeat N` 一起用。报告 `run` 里记 `no_plan`、`no_delegate`、`real_sub_run`（默认值不写，旧报告也没有，等于默认），打印报告时多一行“开关”；提示词指纹随开关变。
-- `compare` 两边开关不同时打印“注意：两份报告的运行开关不同”，只提示不报错。拿旧的单次报告（子运行是假模型）和新报告比，会提示“delegate 子运行接真实模型”不同。
+- 两个开关能和 `--repeat N` 一起用。报告 `run` 里记 `constraints_off`（关了哪些约束，按名字排序；全开不写）和 `real_sub_run`（默认值不写，旧报告也没有，等于默认），打印报告时多一行“开关”；提示词指纹随开关变。
+- `compare` 两边开关不同时打印“注意：两份报告的运行开关不同”，并逐条列出哪个约束两边不一样，只提示不报错。#577 之前的报告里的 `no_plan`、`no_delegate` 读入时折成 `constraints_off`（plan、delegate），所以旧报告和新报告照样比得出开关差别，重打分也不丢；写出时只写 `constraints_off`。拿旧的单次报告（子运行是假模型）和新报告比，会提示“delegate 子运行接真实模型”不同。
 
 四组各跑 5 次（每组 55 条 × 5 次，用量约为单次的 5 倍，开跑前会打印估计），同一个模型、同一个用例文件：
 
@@ -95,6 +95,18 @@ go run ./cmd/aieval compare /tmp/plan-on-delegate-on.json /tmp/plan-off-delegate
 - 实跑时子运行一律接真实模型，没有开关切回假模型。所以四组之间要互相比，不要拿 #567 之前的旧报告（子运行是假模型）当基线。
 
 判定（工单 #567）：某个机制既不提升通过率，也不降延迟或 token，就从员工对话里拿掉；门店后台运行另外评估。数据和结论写在这里。
+
+## 换模型时怎么拆约束（#577）
+
+提示词、工具和阈值里有一部分是为当前模型（DeepSeek V4.1 Flash）补能力、省时间加的。清单、类别和出处在 [constraints.md](constraints.md)：第 1 类是业务规矩，不参与实验；第 2、3 类可以按名字关。换更强的模型时：
+
+1. 配好新模型（`AI_MODEL`、`AI_BASE_URL`、`AI_API_KEY`，必要时 `AI_CONTEXT_WINDOW`），先全开跑基线：`go run ./cmd/aieval run --repeat 5 --out /tmp/base.json`。
+2. 逐个关第 2、3 类约束，每个单独一组，同样 `--repeat 5`（#553 的口径）：`go run ./cmd/aieval run --repeat 5 --off plan --out /tmp/off-plan.json`。名字见 constraints.md 的「有开关的」表；写错名字或写了第 1 类的名字会直接报错。关了约束请求就变了，不能和 `--record`、`--replay` 同用。
+3. 和基线逐个 `compare`，看通过率、首条回复 p50/p90、每条输入 token（口径见上一节）。通过率不降、且延迟或 token 下降的，拿掉；通过率降了的留着。有的约束关掉后某几条用例必不过（如 delegate），比较时按上一节的说明另算。
+4. 拿掉的约束线上用环境变量 `AI_CONSTRAINTS_OFF=名字,名字` 关（见 `backend/README.md`），不改代码；换回旧模型时去掉变量即可。
+5. 结论和数据回写 constraints.md 末尾的「换模型后的结论」表：模型、约束、通过率（开 → 关）、延迟、token、结论、日期。依据写不出来的写「未查到」，不要估。
+
+新加一条第 2、3 类约束时，在 `backend/internal/ai/constraints.go` 的表里加一行并在对应机制处用 `Has` 判断，同时在 constraints.md 补一行；第 1 类只补 constraints.md，不进表。
 
 ## 对话评测改结构化判定（#565）
 

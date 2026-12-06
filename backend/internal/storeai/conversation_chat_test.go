@@ -79,3 +79,41 @@ func TestConversationChatGuardTreatsMemoryListAsReadOnly(t *testing.T) {
 		t.Fatalf("重复的 memory_list 又进了库：一次 %d 次事务，两次 %d 次", once, twice)
 	}
 }
+
+// 关掉的约束进员工对话的构造：计划、delegate、技能、教做法改提示词和工具集（指纹变），数字打回和打转检测不改请求（指纹不变）；
+// 空集合和不设一样。线上从 AI_CONSTRAINTS_OFF 读，评测从 --off 读，都走 ConversationChatDeps.Off。
+func TestNewConversationChatOffConstraints(t *testing.T) {
+	shop := optest.OpenShop(t)
+	now := time.Now()
+	caller, ok := shop.CallerFor(t, shop.Owner)
+	if !ok {
+		t.Fatal("no owner caller")
+	}
+	var rules settings.Rules
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		_, rules, err = settings.CurrentRules(context.Background(), q, shop.Res.StoreID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := func(off ai.ConstraintsOff) string {
+		return storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: shop.Registry, Now: func() time.Time { return now }, Rules: rules, Off: off}).PromptFingerprint(caller)
+	}
+	base := fingerprint(nil)
+	if fingerprint(ai.ConstraintsOff{}) != base {
+		t.Fatal("空集合应和不设一样")
+	}
+	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintDelegate: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true}
+	seen := map[string]string{}
+	for _, c := range ai.Constraints() {
+		got := fingerprint(ai.ConstraintsOff{c.Name: true})
+		if (got != base) != changesRequest[c.Name] {
+			t.Errorf("%s：指纹变化 = %v，想要 %v", c.Name, got != base, changesRequest[c.Name])
+		}
+		if prev, dup := seen[got]; dup && changesRequest[c.Name] {
+			t.Errorf("%s 和 %s 关掉后指纹相同", c.Name, prev)
+		}
+		seen[got] = c.Name
+	}
+}

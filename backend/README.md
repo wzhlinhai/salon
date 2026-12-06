@@ -29,7 +29,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 `mutcheck.sh` 退出码：0 测试抓到了变异；1 没有抓到；2 用法、匹配、构建错误，或变异让迁移无法执行（清单错误，`mutchecks.py` 计为 failed）；3 测试失败但没有 `--- FAIL` 行（超时、panic 等）；4 PostgreSQL 容器等环境失败（重试一次后仍失败，计为 not run (environment)）。迁移文件被改坏后 `migrate up` 失败会报 `mutcheck: mutated migration does not apply:` 并退出 2，不再重试或计为环境失败。
 
-`serve` 的可选环境变量：`HTTP_ADDR`（默认 `:8080`）、`TOKEN_TTL`（默认 `12h`）。健康检查 `GET /healthz`，登录 `POST /api/auth/login`。AI 对话的环境变量：`AI_API_KEY`（设置后才启用员工对话；未设置时发话（`send_ai_message`）返回 503「AI 未启用」）、`AI_BASE_URL`（默认 `https://api.deepseek.com`）、`AI_MODEL`（默认 `deepseek-flash`）、`AI_EXTRA_HEADERS`（可选，JSON 对象，每次模型请求附加的 HTTP 头；不能设置 `Authorization` 或 `Content-Type`）、`AI_CONTEXT_WINDOW`（模型的上下文窗口，token 数；未设置时按模型名取配置表，默认模型是 `1000000`，是默认模型 `deepseek-flash` 的官方上下文长度「1M」，取自 DeepSeek 定价页，2026-11-29 核对；必须是不小于 36384 的整数，否则启动报错；用于上下文压缩，见「上下文压缩」）。密钥和扩展头的值不写日志，也不出现在错误或响应里。
+`serve` 的可选环境变量：`HTTP_ADDR`（默认 `:8080`）、`TOKEN_TTL`（默认 `12h`）。健康检查 `GET /healthz`，登录 `POST /api/auth/login`。AI 对话的环境变量：`AI_API_KEY`（设置后才启用员工对话；未设置时发话（`send_ai_message`）返回 503「AI 未启用」）、`AI_BASE_URL`（默认 `https://api.deepseek.com`）、`AI_MODEL`（默认 `deepseek-flash`）、`AI_EXTRA_HEADERS`（可选，JSON 对象，每次模型请求附加的 HTTP 头；不能设置 `Authorization` 或 `Content-Type`）、`AI_CONTEXT_WINDOW`（模型的上下文窗口，token 数；未设置时按模型名取配置表，默认模型是 `1000000`，是默认模型 `deepseek-flash` 的官方上下文长度「1M」，取自 DeepSeek 定价页，2026-11-29 核对；必须是不小于 36384 的整数，否则启动报错；用于上下文压缩，见「上下文压缩」）。`AI_CONSTRAINTS_OFF`（可选，逗号分隔的约束名，如 `plan,delegate`，关掉员工对话里对应的能力拐杖或速度成本约束；未设置或为空是全开；名字写错或写了业务规矩的名字，启动报错；名字表和每个名字的含义见 `docs/ai-eval/constraints.md`，换模型时按 `docs/ai-eval/README.md` 的流程决定关哪些；只管员工对话，门店后台运行不受影响）。密钥和扩展头的值不写日志，也不出现在错误或响应里。
 
 门店 AI 循环只在 `AI_AGENT=on` 且配置了模型时启动；它和 AI 对话共用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`。
 

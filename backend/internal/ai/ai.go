@@ -142,7 +142,7 @@ type Chat struct {
 	sleep        func(ctx context.Context, d time.Duration) error
 	subModel     Model
 	subRuns      SubRunStore
-	noDelegate   bool
+	off          ConstraintsOff
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
 	stream       StreamFunc
@@ -166,6 +166,8 @@ type Extension struct {
 	Recalled string
 	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填。
 	external string
+	// noSkills 表示提示里不放技能目录（skills 约束被关）；noHowTo 表示固定说明里去掉两段教做法的话（howto 约束被关）；都由 Chat 填。
+	noSkills, noHowTo bool
 }
 
 // AnalyzeDataName 是数据分析工具名。
@@ -231,9 +233,10 @@ func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
 	return c
 }
 
-// WithoutDelegate 让对话不带 delegate 工具（模型看不到、也派不了子运行）；只给评测做对照实验用，线上不调。返回自身，便于链式构造。
-func (c *Chat) WithoutDelegate() *Chat {
-	c.noDelegate = true
+// WithConstraintsOff 关掉 ai 包里的可关约束（delegate、skills、howto、number-bounce、loop-guard，见 constraints.go）；
+// 不设置（nil）时全开，和以前完全一样。plan 在调用方的扩展里（storeai），不在这里。返回自身，便于链式构造。
+func (c *Chat) WithConstraintsOff(off ConstraintsOff) *Chat {
+	c.off = off
 	return c
 }
 
@@ -271,17 +274,19 @@ func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
 			tools = append(tools, tool)
 		}
 	}
-	if !c.noDelegate {
+	if !c.off.Has(ConstraintDelegate) {
 		tools = append(tools, DelegateTool)
 	}
-	tools = append(append(tools, LoadSkillTool), external...)
-	return append(tools, LoopTools...)
+	if !c.off.Has(ConstraintSkills) {
+		tools = append(tools, LoadSkillTool)
+	}
+	return append(append(tools, external...), LoopTools...)
 }
 
 // PromptFingerprint 返回这个对话给 caller 的提示词指纹：系统提示模板加扩展的固定说明，再加工具名（不含外部工具 MCP：它由配置决定，不是代码）。
 // 线上和评测用同一个构造函数组对话，所以各自算出的指纹相同；以后有人只改一边，对比它们的测试就会红。
 func (c *Chat) PromptFingerprint(caller ops.Caller) string {
-	return PromptFingerprint(c.extension.Guide, c.tools(caller, nil))
+	return promptFingerprint(Extension{Guide: c.extension.Guide, noSkills: c.off.Has(ConstraintSkills), noHowTo: c.off.Has(ConstraintHowTo)}, c.tools(caller, nil))
 }
 
 // Guarded 报告这个对话设了员工对话护栏（WithGuard）；测试用它断言线上和评测的构造没有漏掉护栏。
@@ -310,6 +315,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	tools := c.tools(caller, mcp.SearchTools())
 	extension := c.extension
 	extension.external = mcp.PromptBlock().Text
+	extension.noSkills, extension.noHowTo = c.off.Has(ConstraintSkills), c.off.Has(ConstraintHowTo)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	skillLoads := map[string]int{}
@@ -333,6 +339,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		extraMutates := config.Mutates
 		config.Mutates = func(name string) bool { return isDraftCall(name) || (extraMutates != nil && extraMutates(name)) }
+		config.NoLoopCheck = c.off.Has(ConstraintLoopGuard)
 		guard = NewGuard(config)
 	}
 	system := Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)}
@@ -370,12 +377,16 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	if subModel == nil {
 		subModel = model
 	}
-	if !c.noDelegate {
+	if !c.off.Has(ConstraintDelegate) {
 		loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
+		if c.off.Has(ConstraintSkills) {
+			loop.Delegate.dropSkills(RunKindChat, day)
+		}
 	}
 	if guard != nil {
 		if loop.Delegate != nil {
 			loop.Delegate.Parent, loop.Delegate.Budget = guard, c.subGuard
+			loop.Delegate.Budget.NoLoopCheck = c.off.Has(ConstraintLoopGuard)
 		}
 		// 进软收尾后对话没有结束工具：不再发工具，模型只能直接回复；每次软收尾只追加一次提醒。
 		loop.ModelTools = func(tools []ops.Tool) []ops.Tool {
@@ -486,7 +497,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	// 回答里有核对不过的数字就打回让模型改，最多 MaxNumberBounces 次；进了软收尾没有工具可用，不打回，由下面标注。
 	bounces := 0
 	loop.BeforeStop = func(_ context.Context, history []Message) ([]Message, error) {
-		if guard.Reason() != "" || bounces >= MaxNumberBounces || len(history) == 0 {
+		if c.off.Has(ConstraintNumberBounce) || guard.Reason() != "" || bounces >= MaxNumberBounces || len(history) == 0 {
 			return nil, nil
 		}
 		// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。

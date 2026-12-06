@@ -468,7 +468,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
-		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis,
+		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 	})
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
@@ -583,7 +583,7 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
 		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
-	tools := append(r.Registry.ChatTools(caller), conversationExtraTools...)
+	tools := append(r.Registry.ChatTools(caller), conversationTools(r.ConstraintsOff)...)
 	compacted, compaction, err := compactor.Compact(ctx, history.Messages, tools)
 	if err != nil {
 		return nil, err

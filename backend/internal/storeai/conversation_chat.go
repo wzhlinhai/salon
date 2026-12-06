@@ -41,9 +41,8 @@ type ConversationChatDeps struct {
 	Recalled string
 	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
 	Analysis analysisdata.Executor
-	// NoPlan 和 NoDelegate 只给评测做对照实验：NoPlan 不给计划说明和 plan_update 工具，NoDelegate 不给 delegate 工具。
-	// 零值（线上和评测默认）两样都给；线上的 runConversation 不设。
-	NoPlan, NoDelegate bool
+	// Off 是要关掉的可关约束（ai.ConstraintsOff，#577）：线上取自 AI_CONSTRAINTS_OFF，评测取自 --off；nil（默认）全开。
+	Off ai.ConstraintsOff
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -57,10 +56,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}
 	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
-	tools, guide := conversationExtraTools, planGuidePrompt+memoryGuidePrompt
-	if d.NoPlan {
-		tools, guide = memoryTools, memoryGuidePrompt
-	}
+	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
 	extension := ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
 		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
@@ -83,8 +79,21 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
-	if d.NoDelegate {
-		chat.WithoutDelegate()
+	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard, subRunGuard)
+}
+
+// conversationTools 是员工对话的扩展工具：记忆工具，加上计划清单（plan 约束被关时没有）。
+func conversationTools(off ai.ConstraintsOff) []ops.Tool {
+	if off.Has(ai.ConstraintPlan) {
+		return memoryTools
 	}
-	return chat.WithGuard(conversationGuard, subRunGuard)
+	return conversationExtraTools
+}
+
+// conversationGuide 是员工对话系统提示里跟在固定说明后的附加说明：计划说明（plan 约束被关时没有）加记忆说明。
+func conversationGuide(off ai.ConstraintsOff) string {
+	if off.Has(ai.ConstraintPlan) {
+		return memoryGuidePrompt
+	}
+	return planGuidePrompt + memoryGuidePrompt
 }

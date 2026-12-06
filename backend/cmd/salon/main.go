@@ -21,6 +21,7 @@
 // DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
 // SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
+// AI_CONSTRAINTS_OFF（逗号分隔，如 plan,delegate）关掉员工对话里按模型可关的约束（#577）；未设置全开，名字写错拒绝启动。
 // ANALYSIS_SOCKET 是数据分析执行器的 unix socket 路径（ADR-0016）；设置后员工对话才有 analyze_data 工具。
 package main
 
@@ -187,11 +188,15 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	// 草稿过期扫描和自动锁月同一个时钟；草稿的结果出口在 httpapi.New 里已接好。
+	runner, err := newStoreRunner(os.Getenv, registry, model, compaction, mcp)
+	if err != nil {
+		return err
+	}
 	go drafts.RunExpiry(ctx, pool, registry, now, slog.Default())
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
 		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },
 		func(now func() time.Time) {
-			runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Limit: aiusage.NewLimiter(prices, now), Analysis: analysisExecutor(os.Getenv)}
+			runner.Limit = aiusage.NewLimiter(prices, now)
 			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
 		})
 	slog.Info("store ai agent", "enabled", agentOn)
@@ -203,6 +208,19 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 type clockWiring struct {
 	Now func() time.Time
 	Dev *devclock.Clock
+}
+
+// newStoreRunner 造门店 AI 循环的 Runner：除了花费上限（要等时钟定下来才有）以外的配置都在这里，
+// 其中 AI_CONSTRAINTS_OFF 写错名字返回错误，服务启动时就停。
+func newStoreRunner(getenv func(string) string, registry *ops.Registry, model func() ai.Model, compaction ai.CompactConfig, mcp *ai.MCP) (*storeai.Runner, error) {
+	constraintsOff, err := ai.ConstraintsOffFromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if names := constraintsOff.Names(); len(names) > 0 {
+		slog.Info("ai constraints turned off for this model", "constraints", names)
+	}
+	return &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Analysis: analysisExecutor(getenv), ConstraintsOff: constraintsOff}, nil
 }
 
 // newClockWiring 按环境变量装配时钟；开发时钟下同时把门店 AI 的租约按倍速放大。
