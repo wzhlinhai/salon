@@ -23,6 +23,12 @@ const (
 	ModeLogin    Mode = "login"
 )
 
+// 登录模式截图和点坐标用的视口大小，和 cmd/browser/server.js 里的 VIEWPORT（1280x800）一致；改一处要改另一处。
+const (
+	ViewportWidth  = 1280
+	ViewportHeight = 800
+)
+
 // CallTimeout 是调用者没给期限时一次调用最长等多久。
 const CallTimeout = 60 * time.Second
 

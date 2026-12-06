@@ -1197,6 +1197,26 @@ type PerformanceEntry struct {
 	StaffChangeID        *uuid.UUID
 }
 
+type PlatformConnection struct {
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
+	Platform     string
+	Status       string
+	StorageState *string
+	ConnectedAt  pgtype.Timestamptz
+	LastOkAt     pgtype.Timestamptz
+}
+
+type PlatformLoginSession struct {
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
+	ID           uuid.UUID
+	Platform     string
+	StaffID      uuid.UUID
+	CreatedAt    pgtype.Timestamptz
+	LastActiveAt pgtype.Timestamptz
+}
+
 type Position struct {
 	ID        uuid.UUID
 	TenantID  uuid.UUID

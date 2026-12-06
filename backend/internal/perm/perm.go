@@ -40,6 +40,7 @@ const (
 	DataImportExport    ops.Permission = "data.import_export"
 	DataImport          ops.Permission = "data.import"
 	DataExport          ops.Permission = "data.export"
+	PlatformBrowse      ops.Permission = "platform.browse"
 )
 
 // Def 描述一项权限。
@@ -87,6 +88,7 @@ var Catalogue = []Def{
 	{DataImportExport, "导入导出", false, false},
 	{DataImport, "数据导入", false, false},
 	{DataExport, "数据导出", false, false},
+	{PlatformBrowse, "连接美团、点评商家后台", false, false},
 }
 
 // Lookup 返回权限 p 的定义。

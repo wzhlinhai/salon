@@ -23,6 +23,8 @@
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
 // AI_CONSTRAINTS_OFF（逗号分隔，如 plan,delegate）关掉员工对话里按模型可关的约束（#577）；未设置全开，名字写错拒绝启动。
 // ANALYSIS_SOCKET 是数据分析执行器的 unix socket 路径（ADR-0016）；设置后员工对话才有 analyze_data 工具。
+// 连接美团、点评商家后台（#559，ADR-0017）要三样配置，缺哪样对应的操作就返回规则错误、其他功能不受影响：BROWSER_SOCKET（浏览器服务的 unix socket 路径）、
+// PLATFORM_CONN_KEY（加密登录态的密钥，32 字节的 base64）、PLATFORM_LOGIN_URL_MEITUAN 和 PLATFORM_LOGIN_URL_DIANPING（各平台商家后台的登录页网址）。
 package main
 
 import (
@@ -56,6 +58,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payroll"
+	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
@@ -173,10 +176,15 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	customerLogin := miniprogram.NewLoginService(pool, authn, wechatProvider)
+	platformConn, err := platformconn.FromEnv(os.Getenv, pool)
+	if err != nil {
+		return err
+	}
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	apiConfig := httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
+		PlatformConn: platformConn,
 	}
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)

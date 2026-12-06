@@ -41,7 +41,7 @@ onMounted(load)
 
 // 分组目录（照 Notion 设置）：左边一列分组，右边一次只看一组；地址带组，`/settings/ai` 能直接链过去。
 // 分组和顺序由后端目录给；门店名在最前，顾客来源和修改记录在后（修改记录只给能看的人）。
-const sections = computed(() => settingSections(groups.value, can('audit_log.view')))
+const sections = computed(() => settingSections(groups.value, can('audit_log.view'), can('platform.browse')))
 const wanted = computed(() => {
   const group = route.params.group
   return typeof group === 'string' && group ? group : undefined
@@ -355,6 +355,8 @@ onMounted(loadSources)
             </form>
           </div>
         </section>
+
+        <PlatformConnections v-else-if="section?.key === 'platforms'" />
 
         <section v-else-if="section?.key === 'changes'" data-testid="settings-changes">
           <h2 class="sec">修改记录</h2>

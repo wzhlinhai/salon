@@ -5,17 +5,21 @@ const groups = [{ key: 'business', label: '营业' }, { key: 'ai', label: 'AI �
 
 describe('settingSections', () => {
   it('门店在最前，后端分组照原顺序，顾客来源和修改记录在后', () => {
-    expect(settingSections(groups, true).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'changes'])
+    expect(settingSections(groups, true, false).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'changes'])
   })
 
   it('不能看修改记录的人没有这一组', () => {
-    expect(settingSections(groups, false).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources'])
+    expect(settingSections(groups, false, false).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources'])
+  })
+
+  it('有连接商家后台权限的人多一组商家后台，在顾客来源和修改记录之间', () => {
+    expect(settingSections(groups, true, true).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'platforms', 'changes'])
   })
 })
 
 describe('currentSection', () => {
   it('地址里的组存在就用它，不存在或没写回第一组', () => {
-    const sections = settingSections(groups, false)
+    const sections = settingSections(groups, false, false)
     expect(currentSection(sections, 'ai')?.key).toBe('ai')
     expect(currentSection(sections, 'nope')?.key).toBe('store')
     expect(currentSection(sections, undefined)?.key).toBe('store')
