@@ -80,7 +80,7 @@ func TestConversationChatGuardTreatsMemoryListAsReadOnly(t *testing.T) {
 	}
 }
 
-// 关掉的约束进员工对话的构造：计划、delegate、技能、教做法改提示词和工具集（指纹变），数字打回和打转检测不改请求（指纹不变）；
+// 关掉的约束进员工对话的构造：计划、技能、教做法改提示词和工具集（指纹变），数字打回和打转检测不改请求（指纹不变）；
 // 空集合和不设一样。线上从 AI_CONSTRAINTS_OFF 读，评测从 --off 读，都走 ConversationChatDeps.Off。
 func TestNewConversationChatOffConstraints(t *testing.T) {
 	shop := optest.OpenShop(t)
@@ -104,7 +104,7 @@ func TestNewConversationChatOffConstraints(t *testing.T) {
 	if fingerprint(ai.ConstraintsOff{}) != base {
 		t.Fatal("空集合应和不设一样")
 	}
-	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintDelegate: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true, ai.ConstraintToolTrim: true}
+	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true, ai.ConstraintToolTrim: true}
 	seen := map[string]string{}
 	for _, c := range ai.Constraints() {
 		got := fingerprint(ai.ConstraintsOff{c.Name: true})

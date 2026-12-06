@@ -208,12 +208,12 @@ func TestNewStoreRunnerReadsTheConstraintsVariable(t *testing.T) {
 	if _, err := newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: "plan,nope"}), nil, nil, ai.CompactConfig{}, nil); err == nil || !strings.Contains(err.Error(), ai.ConstraintsOffEnv) || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("unknown name: err = %v, want an error naming %s and the bad name", err, ai.ConstraintsOffEnv)
 	}
-	runner, err := newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: " plan , delegate "}), nil, nil, ai.CompactConfig{}, nil)
+	runner, err := newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: " plan , skills "}), nil, nil, ai.CompactConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !runner.ConstraintsOff.Has(ai.ConstraintPlan) || !runner.ConstraintsOff.Has(ai.ConstraintDelegate) || len(runner.ConstraintsOff.Names()) != 2 {
-		t.Fatalf("runner.ConstraintsOff = %v, want plan and delegate", runner.ConstraintsOff.Names())
+	if !runner.ConstraintsOff.Has(ai.ConstraintPlan) || !runner.ConstraintsOff.Has(ai.ConstraintSkills) || len(runner.ConstraintsOff.Names()) != 2 {
+		t.Fatalf("runner.ConstraintsOff = %v, want plan and skills", runner.ConstraintsOff.Names())
 	}
 	runner, err = newStoreRunner(devEnv(nil), nil, nil, ai.CompactConfig{}, nil)
 	if err != nil || len(runner.ConstraintsOff.Names()) != 0 {

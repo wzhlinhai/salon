@@ -82,7 +82,7 @@ func TestNewConversationChatOffersAnalyzeDataOnlyWithAnExecutor(t *testing.T) {
 	}
 }
 
-// Runner.ConstraintsOff（线上取自 AI_CONSTRAINTS_OFF）进到员工对话：关 plan、delegate、skills 后发给模型的工具里没有它们；默认都有。
+// Runner.ConstraintsOff（线上取自 AI_CONSTRAINTS_OFF）进到员工对话：关 plan、skills 后发给模型的工具里没有它们；默认都有。
 func TestRunnerConstraintsOffReachesTheConversation(t *testing.T) {
 	offered := func(off ai.ConstraintsOff) []string {
 		model := &scriptedModel{}
@@ -95,13 +95,16 @@ func TestRunnerConstraintsOffReachesTheConversation(t *testing.T) {
 		return model.toolNames(0)
 	}
 	on := offered(nil)
-	for _, name := range []string{"plan_update", ai.DelegateName, ai.LoadSkillName} {
+	if hasTool(on, ai.DelegateName) {
+		t.Fatalf("员工对话不该有 delegate（#567）：%v", on)
+	}
+	for _, name := range []string{"plan_update", ai.LoadSkillName} {
 		if !hasTool(on, name) {
 			t.Fatalf("默认请求缺 %s：%v", name, on)
 		}
 	}
-	off := offered(ai.ConstraintsOff{ai.ConstraintPlan: true, ai.ConstraintDelegate: true, ai.ConstraintSkills: true})
-	for _, name := range []string{"plan_update", ai.DelegateName, ai.LoadSkillName} {
+	off := offered(ai.ConstraintsOff{ai.ConstraintPlan: true, ai.ConstraintSkills: true})
+	for _, name := range []string{"plan_update", ai.LoadSkillName} {
 		if hasTool(off, name) {
 			t.Fatalf("关掉后请求里还有 %s：%v", name, off)
 		}

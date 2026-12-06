@@ -276,7 +276,7 @@ func TestAskDoesNotBounceDuringWrapUp(t *testing.T) {
 	chat := numberChat(model, reportResult).WithGuard(GuardConfig{
 		Margin: 30 * time.Second,
 		Clock:  func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }, //nolint:forbidigo // 假时钟加偏移，不是业务时刻。
-	}, GuardConfig{})
+	})
 	answer := askNumbers(t, chat, Message{Role: RoleUser, Content: "今天实收多少"})
 	if model.calls() != 2 {
 		t.Fatalf("model calls = %d, want 2 (no bounce while wrapping up)", model.calls())

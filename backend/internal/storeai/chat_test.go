@@ -264,8 +264,8 @@ func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
 	if len(deferred) == 0 {
 		t.Fatal("the default tool set must hold some draft tools back (tool-trim)")
 	}
-	if len(tools) != len(want)+4+1+2+1+len(ai.LoopTools) {
-		t.Fatalf("tools offered = %d, want the employee's %d default chat tools plus 4 memory tools, plan_update, delegate, load_skill, tool_search and the loop tools", len(tools), len(want))
+	if len(tools) != len(want)+4+1+1+1+len(ai.LoopTools) {
+		t.Fatalf("tools offered = %d, want the employee's %d default chat tools plus 4 memory tools, plan_update, load_skill, tool_search and the loop tools", len(tools), len(want))
 	}
 	owner, _ := ai.SplitChatTools(shop.Registry, shop.MustCaller(shop.Owner), nil)
 	if len(owner) == len(want) {

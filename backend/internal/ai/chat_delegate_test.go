@@ -5,45 +5,28 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
-// askWithSubRun 用 parent 脚本回答、child 脚本跑子运行，返回对话的回答。
-func askWithSubRun(t *testing.T, s *optest.Shop, token string, parent, child *funcModel) ai.Answer {
+// 员工对话不给 delegate（#567），但门店运行用 NewDelegate 按调用者的权限开子运行：这里用一个带 delegate 的 Loop 验证它。
+
+// askWithSubRun 用 parent 脚本回答、child 脚本跑子运行；子运行按 token 对应员工本人的权限配置（NewDelegate）。
+func askWithSubRun(t *testing.T, s *optest.Shop, token string, parent, child *funcModel) {
 	t.Helper()
-	s.SetAIModel(parent)
-	chat := newChat(s).WithDelegate(child, nil)
-	answer, err := chat.Ask(context.Background(), s.MustCaller(token), nil, []ai.Message{{Role: ai.RoleUser, Content: "这个月业绩比上个月掉了多少"}})
-	if err != nil {
+	caller := s.MustCaller(token)
+	day := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	loop := &ai.Loop{
+		Model: parent, System: ai.Message{Role: ai.RoleSystem, Content: "父运行说明"},
+		Tools:    append([]ops.Tool{ai.DelegateTool, ai.LoadSkillTool}, ai.LoopTools...),
+		Delegate: ai.NewDelegate(s.Registry, caller, ai.RunKindStore, day, child, nil),
+		Meta:     ai.ModelCall{RunKind: ai.RunKindStore},
+	}
+	if _, err := loop.Run(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "这个月业绩比上个月掉了多少"}}); err != nil {
 		t.Fatal(err)
-	}
-	return answer
-}
-
-func TestChatSourcesHaveTheDelegateCallButNotTheSubRunInternals(t *testing.T) {
-	s := optest.OpenShop(t)
-	parent := script(delegateCall("d1", "比较本月和上月业绩"), assistant("掉了一成。"))
-	child := script(toolCall("c1", "get_me", "{}"), assistant("少了 12%。"))
-	answer := askWithSubRun(t, s, s.Owner, parent, child)
-
-	if len(answer.Sources) != 1 || answer.Sources[0].Tool != ai.DelegateName || !answer.Sources[0].OK || answer.Sources[0].Arguments["task"] != "比较本月和上月业绩" {
-		t.Fatalf("sources = %+v, want the delegate call only", answer.Sources)
-	}
-	if answer.Reply != "掉了一成。" {
-		t.Fatalf("reply = %q", answer.Reply)
-	}
-}
-
-func TestChatToolListHasDelegateRightBeforeLoadSkill(t *testing.T) {
-	s := optest.OpenShop(t)
-	parent := script(assistant("好。"))
-	askWithSubRun(t, s, s.Owner, parent, script())
-	names := toolNames(parent.toolList(1))
-	i := slices.Index(names, ai.DelegateName)
-	if i < 0 || names[i+1] != ai.LoadSkillName {
-		t.Fatalf("tools = %v, want delegate right before load_skill", names)
 	}
 }
 
@@ -95,5 +78,19 @@ func TestChatSubRunStartsFromItsOwnSystemPromptAndTheTaskOnly(t *testing.T) {
 	system := first[0].Content
 	if first[0].Role != ai.RoleSystem || !strings.Contains(system, "只能读数据") || !strings.Contains(system, "今天营业日：") || strings.Contains(system, parent.request(1)[0].Content) {
 		t.Fatalf("sub run system prompt = %q", system)
+	}
+}
+
+// 员工对话的请求里没有 delegate 工具，系统提示也不提它：各角色、tool-trim 开和关都一样（#567）。
+func TestChatRequestHasNoDelegate(t *testing.T) {
+	s := optest.OpenShop(t)
+	_, stylist := s.Hire("发型师", "102", "no-delegate-stylist", s.Role("发型师"))
+	for _, token := range []string{s.Owner, stylist} {
+		for _, off := range []ai.ConstraintsOff{nil, {ai.ConstraintToolTrim: true}} {
+			_, requests := askTrim(t, s, token, off, replyDone)
+			if slices.Contains(toolNames(requests[0].Tools), ai.DelegateName) || strings.Contains(requests[0].Messages[0].Content, ai.DelegateName) {
+				t.Fatalf("token %s off %v: the chat request offers delegate: %v", token, off.Names(), toolNames(requests[0].Tools))
+			}
+		}
 	}
 }

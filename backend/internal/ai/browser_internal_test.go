@@ -128,7 +128,7 @@ func (m *pagingModel) Chat(context.Context, []Message, []ops.Tool) (Message, err
 func TestBrowsePagingDoesNotTripTheLoopGuard(t *testing.T) {
 	browser := &fakeBrowser{present: true}
 	chat := NewChat(ops.NewRegistry(nil, nil, time.Now), func() Model { return &pagingModel{rounds: 4} }, time.Now, nil).
-		WithExtension(Extension{Browser: browser}).WithGuard(GuardConfig{}, GuardConfig{})
+		WithExtension(Extension{Browser: browser}).WithGuard(GuardConfig{})
 	answer, err := chat.Ask(context.Background(), ops.Caller{}, nil, []Message{{Role: RoleUser, Content: "翻翻"}})
 	if err != nil {
 		t.Fatal(err)

@@ -11,8 +11,7 @@ import (
 // 第 1 类（只起草不直接改数据、门店隔离、预算和总期限、对话里起草/分析次数上限……）传进来按未知名字报错。
 const (
 	ConstraintPlan         = "plan"          // 计划说明和 plan_update 工具
-	ConstraintDelegate     = "delegate"      // delegate 工具（子运行）
-	ConstraintSkills       = "skills"        // 提示里的技能目录和 load_skill 工具（含子运行里的）
+	ConstraintSkills       = "skills"        // 提示里的技能目录和 load_skill 工具
 	ConstraintHowTo        = "howto"         // 固定说明里两段教模型怎么做的话（compose_draft 的用法、草稿结果的处理）
 	ConstraintNumberBounce = "number-bounce" // 回答里有核对不过的数字时打回让模型改
 	ConstraintLoopGuard    = "loop-guard"    // 来回打转检测和重复只读调用的拦截
@@ -34,8 +33,7 @@ type Constraint struct {
 // 再在对应机制处用 Has 判断。
 var constraints = []Constraint{
 	{ConstraintPlan, 2, "提示里没有计划说明，工具里没有 plan_update"},
-	{ConstraintDelegate, 2, "工具里没有 delegate，不派子运行"},
-	{ConstraintSkills, 2, "提示里没有技能目录，工具里没有 load_skill（子运行里也没有）"},
+	{ConstraintSkills, 2, "提示里没有技能目录，工具里没有 load_skill"},
 	{ConstraintHowTo, 2, "固定说明里没有 compose_draft 用法和草稿结果处理这两段，工具不变"},
 	{ConstraintNumberBounce, 2, "回答里核对不过的数字不打回，直接在回答末尾标注未核对"},
 	{ConstraintLoopGuard, 2, "不检测来回打转，也不拦重复的只读调用（时间、花费、总期限的收尾照旧）"},
