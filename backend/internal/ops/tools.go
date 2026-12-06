@@ -27,6 +27,9 @@ type ToolError struct{ Messages []string }
 
 func (e *ToolError) Error() string { return "invalid arguments: " + strings.Join(e.Messages, "; ") }
 
+// DraftNote 是起草工具的说明末尾固定追加的一句：调用只创建草稿。
+const DraftNote = "（只创建草稿，须由人确认后执行）"
+
 // Tools 返回 caller 可以让 AI 调用的工具：操作向 AI 开放，且 caller 本人有全部所需权限。
 func (r *Registry) Tools(caller Caller) []Tool {
 	var tools []Tool
@@ -37,7 +40,7 @@ func (r *Registry) Tools(caller Caller) []Tool {
 		desc := e.summary
 		if e.ai == AIDraft {
 			// 工具调用只创建草稿。
-			desc += "（只创建草稿，须由人确认后执行）"
+			desc += DraftNote
 		}
 		tools = append(tools, Tool{
 			Name:        e.name,
@@ -103,7 +106,7 @@ func (r *Registry) ChatTools(caller Caller) []Tool {
 			if !r.allowed(caller, e) {
 				continue
 			}
-			tools = append(tools, Tool{Name: e.name, Description: e.summary + "（只创建草稿，须由人确认后执行）", Parameters: r.toolSchema(e), Draft: true})
+			tools = append(tools, Tool{Name: e.name, Description: e.summary + DraftNote, Parameters: r.toolSchema(e), Draft: true})
 		}
 	}
 	if e, ok := r.ops["update_draft_params"]; ok && caller.Has(e.permission) {
