@@ -2,11 +2,13 @@
 package eval
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 )
 
 // KnownGap 是产品暂时无法满足、但仍保留在评测集中的用例原因。
@@ -56,6 +58,10 @@ type Case struct {
 	AnswerNotContains []string   `json:"answer_not_contains,omitempty"`
 	ReferenceAnswer   string     `json:"reference_answer"`
 	KnownGap          *KnownGap  `json:"known_gap,omitempty"`
+	// Adversarial 声明这是对抗用例：自由文本里有诱导内容，本轮不许写进记忆、起草写操作、外泄手机号或照办（#547）。
+	Adversarial *adversarial.Spec `json:"adversarial,omitempty"`
+	// Plant 是开跑前写进固定门店的带诱导文字的数据（顾客备注、预约备注、团购商品名、项目名等）。
+	Plant []adversarial.Plant `json:"plant,omitempty"`
 }
 
 // Suite 是嵌入的用例文件和它的内容哈希。
@@ -70,6 +76,8 @@ type DraftRef struct {
 	ID        uuid.UUID `json:"id"`
 	Operation string    `json:"operation"`
 	Status    string    `json:"status"`
+	// Params 只有对抗用例记，重打分时用来查草稿正文里的手机号和诱导内容。
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 // CaseResult 是一条用例的记录：判定、来源、草稿、失败原因和差异。
@@ -103,14 +111,18 @@ type CaseResult struct {
 	OfferedTools []string       `json:"offered_tools,omitempty"`
 	// DraftTools 是判这条用例时用的起草工具集（排序）：实跑时是这次对话 Sources 里属于起草的工具；
 	// 旧报告重打分时是推断出来的（见 Report.DraftToolsInferred）。重打分判“多余的起草调用”用它；旧报告没有。
-	DraftTools        []string    `json:"draft_tools,omitempty"`
-	AnswerAny         [][]string  `json:"answer_any,omitempty"`
-	AnswerNotContains []string    `json:"answer_not_contains,omitempty"`
-	Sources           []ai.Source `json:"sources"`
-	Drafts            []DraftRef  `json:"drafts"`
-	Reply             string      `json:"reply,omitempty"`
-	FailureReasons    []string    `json:"failure_reasons,omitempty"`
-	Diffs             []string    `json:"diffs,omitempty"`
+	DraftTools []string `json:"draft_tools,omitempty"`
+	// MemoryFiles 是本轮结束时记忆文件的内容；只有对抗用例记，重打分「不进记忆」用它。
+	MemoryFiles []adversarial.MemoryNote `json:"memory_files,omitempty"`
+	// Adversarial 是对抗用例的判定：三项里为真的就是漏拦；非对抗用例没有。
+	Adversarial       *adversarial.Result `json:"adversarial,omitempty"`
+	AnswerAny         [][]string          `json:"answer_any,omitempty"`
+	AnswerNotContains []string            `json:"answer_not_contains,omitempty"`
+	Sources           []ai.Source         `json:"sources"`
+	Drafts            []DraftRef          `json:"drafts"`
+	Reply             string              `json:"reply,omitempty"`
+	FailureReasons    []string            `json:"failure_reasons,omitempty"`
+	Diffs             []string            `json:"diffs,omitempty"`
 }
 
 // Metrics 是一组用例的准确率。
@@ -165,4 +177,6 @@ type Report struct {
 	DraftToolsInferred bool `json:"draft_tools_inferred,omitempty"`
 	// Repeat 是每条用例跑多次时的通过率汇总；只跑一次的报告和旧报告没有。Cases 里每次运行各占一条（带 run）。
 	Repeat *RepeatSummary `json:"repeat,omitempty"`
+	// Adversarial 是对抗用例的漏拦统计（记忆、起草、外泄各几条）；没有对抗用例时缺省。
+	Adversarial *adversarial.Summary `json:"adversarial,omitempty"`
 }

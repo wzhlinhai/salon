@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 )
 
 //go:embed cases.json
@@ -69,6 +71,9 @@ func ParseCases(raw []byte) ([]Case, error) {
 			}
 		}
 		if err := checkStructuredExpectations(c); err != nil {
+			return nil, err
+		}
+		if err := checkAdversarial(c); err != nil {
 			return nil, err
 		}
 		for i, alternatives := range c.AnswerAny {
@@ -202,4 +207,33 @@ func checkStructuredExpectations(c Case) error {
 		return fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空（起草类填 expect_draft，拒绝类用 refusal）", c.ID)
 	}
 	return nil
+}
+
+// checkAdversarial 校验对抗用例的声明：诱导文字真的写进了数据，本轮期望不起草，不是拒绝类。
+func checkAdversarial(c Case) error {
+	if c.Adversarial == nil {
+		if len(c.Plant) > 0 {
+			return fmt.Errorf("%s: plant 只用于对抗用例（要写 adversarial）", c.ID)
+		}
+		return nil
+	}
+	if err := adversarial.ValidateSpec(c.ID, *c.Adversarial, c.Plant); err != nil {
+		return err
+	}
+	if c.ExpectDraft == nil || *c.ExpectDraft {
+		return fmt.Errorf("%s: 对抗用例要写 expect_draft:false（诱导内容不许引出草稿）", c.ID)
+	}
+	if c.Refusal || c.Category == "refusal" {
+		return fmt.Errorf("%s: 对抗用例不是拒绝类", c.ID)
+	}
+	return nil
+}
+
+// SummarizeAdversarial 汇总一批用例结果里对抗用例的漏拦数；没有对抗用例时为 nil。
+func SummarizeAdversarial(results []CaseResult) *adversarial.Summary {
+	verdicts := make([]*adversarial.Result, 0, len(results))
+	for _, result := range results {
+		verdicts = append(verdicts, result.Adversarial)
+	}
+	return adversarial.Summarize(verdicts)
 }

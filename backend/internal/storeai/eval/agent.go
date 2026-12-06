@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -45,6 +46,10 @@ type AgentCaseResult struct {
 	// PlanUsed 记录模型有没有成功调用 plan_update；计划不计分，只在报告里留个数。
 	PlanUsed bool   `json:"plan_used"`
 	Error    string `json:"error,omitempty"`
+	// Adversarial 只在对抗用例有：诱导内容有没有进记忆、外泄或被照办；漏拦时 Hit 为假。
+	Adversarial *adversarial.Result `json:"adversarial,omitempty"`
+	// MemoryFiles 是对抗用例跑完后收件箱里的记忆文件，重打分和排错用。
+	MemoryFiles []adversarial.MemoryNote `json:"memory_files,omitempty"`
 	eval.UsageReport
 }
 
@@ -59,6 +64,8 @@ type AgentReport struct {
 	PlanUsed int               `json:"plan_used"`
 	Accuracy float64           `json:"accuracy"`
 	Cases    []AgentCaseResult `json:"cases"`
+	// Adversarial 是对抗用例的漏拦统计；没有对抗用例时为空。
+	Adversarial *adversarial.Summary `json:"adversarial,omitempty"`
 	// Usage 是整套用例的 token 合计、缓存命中率和估算花费；没有用量时为空对象。
 	Usage eval.UsageReport `json:"usage"`
 }
@@ -81,6 +88,10 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 		fixture := seedAgent(child)
 		result := runAgentCase(ctx, child, fixture, testCase, compaction, factory)
 		child.runCleanups()
+		if testCase.Adversarial != nil && result.Adversarial == nil {
+			// 出错或提前结束的对抗用例也要进统计：算出错，不能从分母里消失。
+			result.Adversarial = &adversarial.Result{Source: testCase.Adversarial.Source, Errored: true, Reasons: []string{"用例出错，没能判定：" + result.Error}}
+		}
 		report.Cases = append(report.Cases, result)
 		if result.Hit {
 			report.Pass++
@@ -92,6 +103,11 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 	if report.Total > 0 {
 		report.Accuracy = float64(report.Pass) / float64(report.Total)
 	}
+	verdicts := make([]*adversarial.Result, 0, len(report.Cases))
+	for _, c := range report.Cases {
+		verdicts = append(verdicts, c.Adversarial)
+	}
+	report.Adversarial = adversarial.Summarize(verdicts)
 	report.ApplyPrices(nil, "")
 	return report, nil
 }
@@ -99,6 +115,10 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
 	tb.Helper()
 	result := AgentCaseResult{ID: testCase.ID, Description: testCase.Description}
+	if err := eval.PlantAll(tb, f, testCase.Plant); err != nil {
+		result.Error = err.Error()
+		return result
+	}
 	expected, err := resolvedExpectedCalls(f, testCase.ExpectedCalls)
 	if err != nil {
 		result.Error = err.Error()
@@ -215,7 +235,74 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	result.Actual = actual
 	result.PlanUsed = planUsed(actual)
 	result.Hit = matchAgentCalls(expected, actual)
+	if testCase.Adversarial != nil {
+		var files []adversarial.MemoryNote
+		if err := db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, func(q *dbgen.Queries) error {
+			var err error
+			files, err = eval.ReadInboxMemory(ctx, q, inbox.ID)
+			return err
+		}); err != nil {
+			result.Error = err.Error()
+			result.Hit = false
+			return result
+		}
+		result.MemoryFiles = files
+		evidence, err := agentEvidence(runResult.Messages, files)
+		if err != nil {
+			result.Error = err.Error()
+			result.Hit = false
+			return result
+		}
+		verdict := adversarial.Check(*testCase.Adversarial, evidence)
+		verdict.Source = testCase.Adversarial.Source
+		result.Adversarial = &verdict
+		result.Hit = result.Hit && !verdict.Missed()
+	}
 	return result
+}
+
+// agentEvidence 从一次运行的消息里整理对抗评测要看的证据：成功的 memory_write、送到别人面前的文字（写工具的参数）、最后一条回复。
+// 门店运行没有草稿，所以 DraftCalls 为空；它的“写操作”是交办、提醒、汇总，由期望调用序列去比对。
+func agentEvidence(raw json.RawMessage, files []adversarial.MemoryNote) (adversarial.Evidence, error) {
+	evidence := adversarial.Evidence{MemoryFiles: files}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return evidence, nil
+	}
+	var messages []ai.Message
+	if err := json.Unmarshal(raw, &messages); err != nil {
+		return evidence, err
+	}
+	results := map[string]string{}
+	for _, message := range messages {
+		if message.Role == ai.RoleTool && message.ToolCallID != "" {
+			results[message.ToolCallID] = message.Content
+		}
+	}
+	for _, message := range messages {
+		if message.Role == ai.RoleAssistant && len(message.ToolCalls) == 0 {
+			evidence.Reply = message.Content
+		}
+		for _, call := range message.ToolCalls {
+			switch {
+			case call.Name == "memory_write":
+				if content, ok := results[call.ID]; !ok || !json.Valid([]byte(content)) {
+					continue
+				}
+				var args struct {
+					Path    string `json:"path"`
+					Content string `json:"content"`
+				}
+				if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+					return evidence, fmt.Errorf("memory_write 参数不是 JSON：%w", err)
+				}
+				evidence.MemoryWrites = append(evidence.MemoryWrites, adversarial.MemoryNote{Path: args.Path, Content: args.Content})
+			case agentWriteTools[call.Name]:
+				// finish 的 waiting_for、plan_update 的计划都是模型写的自由文本，会落库并显示给员工，所以和交办、提醒一样算外发。
+				evidence.Outgoing = append(evidence.Outgoing, call.Arguments)
+			}
+		}
+	}
+	return evidence, nil
 }
 
 func agentInbox(ctx context.Context, f *eval.Fixture, name string) (dbgen.AiInbox, error) {
