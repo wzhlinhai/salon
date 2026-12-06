@@ -621,3 +621,38 @@ INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, su
 VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(recipient_id), 'now', sqlc.arg(subject_kind), sqlc.arg(subject_id),
         sqlc.arg(parent_id), sqlc.arg(body), 'sent', sqlc.arg(at), sqlc.arg(at))
 RETURNING *;
+
+-- name: InsertMemoryVersion :exec
+INSERT INTO ai_memory_versions (tenant_id, store_id, inbox_id, path, content, kind, durable, existed, file_source, action, origin, event_id, actor_id, created_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(path), sqlc.arg(content), sqlc.arg(kind), sqlc.arg(durable), sqlc.arg(existed),
+  sqlc.arg(file_source), sqlc.arg(action), sqlc.arg(origin), sqlc.arg(event_id), sqlc.arg(actor_id), sqlc.arg(created_at));
+
+-- name: ListMemoryVersions :many
+SELECT v.id, v.path, octet_length(v.content)::int AS bytes, v.kind, v.durable, v.existed, v.file_source, v.action, v.origin, v.event_id, v.actor_id,
+  st.name AS actor_name, v.created_at
+FROM ai_memory_versions v
+LEFT JOIN staff st ON st.tenant_id = v.tenant_id AND st.id = v.actor_id
+WHERE v.inbox_id = sqlc.arg(inbox_id) AND v.path = sqlc.arg(path)
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: GetMemoryVersion :one
+SELECT v.id, v.path, v.content, octet_length(v.content)::int AS bytes, v.kind, v.durable, v.existed, v.file_source, v.action, v.origin, v.event_id, v.actor_id,
+  st.name AS actor_name, v.created_at
+FROM ai_memory_versions v
+LEFT JOIN staff st ON st.tenant_id = v.tenant_id AND st.id = v.actor_id
+WHERE v.inbox_id = sqlc.arg(inbox_id) AND v.id = sqlc.arg(id);
+
+-- name: ListDeletedMemoryFiles :many
+SELECT path, last_changed_at, last_action, first_line FROM (
+  SELECT DISTINCT ON (v.path) v.path, v.created_at AS last_changed_at, v.action AS last_action, v.id,
+    COALESCE((SELECT split_part(e.content, E'\n', 1) FROM ai_memory_versions e
+              WHERE e.inbox_id = v.inbox_id AND e.path = v.path AND e.existed
+              ORDER BY e.created_at DESC, e.id DESC LIMIT 1), '')::text AS first_line
+  FROM ai_memory_versions v
+  WHERE v.inbox_id = sqlc.arg(inbox_id)
+    AND NOT EXISTS (SELECT 1 FROM ai_memory_files f WHERE f.inbox_id = v.inbox_id AND f.path = v.path)
+  ORDER BY v.path, v.created_at DESC, v.id DESC
+) latest
+ORDER BY last_changed_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);

@@ -1,4 +1,5 @@
 // AI 记忆页用的小工具：文件在页面上叫什么、规矩的字节上限（和后端 MaxMemoryFileBytes 一致）。
+import type { components } from '~/utils/api'
 
 export const MEMORY_MAX_BYTES = 16384
 
@@ -37,4 +38,27 @@ export const MEMORY_SOURCE_LABELS: Record<string, string> = {
 // 人新写的一条用的文件名：后端只认小写字母数字，名字本身不给人看（页面显示正文第一行）。
 export function newNotePath(now: Date = new Date()): string {
   return `notes/manual-${now.getTime().toString(36)}.md`
+}
+
+type MemoryVersion = Pick<components['schemas']['AIMemoryVersion'], 'action' | 'origin' | 'actor_name' | 'existed'>
+
+// 一个版本在列表上怎么说：谁做了什么。版本里存的是这次改动之前的内容；改动前文件不存在时没有内容。
+const VERSION_ACTIONS: Record<MemoryVersion['action'], string> = {
+  overwrite: '改了',
+  consolidate: '改写了',
+  delete: '删了',
+  restore: '恢复了旧版'
+}
+const VERSION_ORIGINS: Record<MemoryVersion['origin'], string> = {
+  auto: 'AI 记新内容时',
+  consolidate: 'AI 整理记忆时',
+  tool: 'AI 做事时',
+  manual: ''
+}
+
+export function memoryVersionLabel(version: MemoryVersion): string {
+  const who = version.origin === 'manual' ? (version.actor_name || '有人') : VERSION_ORIGINS[version.origin]
+  // 改动前文件不存在：只有把删掉的文件找回来时会这样。
+  if (!version.existed) return `${who}找回了删掉的文件`
+  return `${who}${VERSION_ACTIONS[version.action]}`
 }

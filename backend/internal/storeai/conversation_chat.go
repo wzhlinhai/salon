@@ -26,19 +26,24 @@ type ConversationChatDeps struct {
 	TenantID, StoreID       uuid.UUID
 	ConversationID, InboxID uuid.UUID
 	RunID                   string
-	Rules                   settings.Rules
-	Cost                    func(model string, usage *ai.Usage) (int64, bool)
-	Clock                   func() time.Time
-	Record                  ai.CallRecorder
-	Stream                  ai.StreamFunc
-	Compaction              ai.CompactConfig
-	Sleep                   func(ctx context.Context, d time.Duration) error
+	// EventID 是触发这次对话的收件箱事件，记忆版本记它作来源；评测没有，为 nil。
+	EventID    *uuid.UUID
+	Rules      settings.Rules
+	Cost       func(model string, usage *ai.Usage) (int64, bool)
+	Clock      func() time.Time
+	Record     ai.CallRecorder
+	Stream     ai.StreamFunc
+	Compaction ai.CompactConfig
+	Sleep      func(ctx context.Context, d time.Duration) error
 	// MCP 为 nil 表示没配外部工具（线上没配置时也是 nil；评测不配）。
 	MCP      *ai.MCP
 	Memory   AlwaysMemory
 	Recalled string
 	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
 	Analysis analysisdata.Executor
+	// NoPlan 和 NoDelegate 只给评测做对照实验：NoPlan 不给计划说明和 plan_update 工具，NoDelegate 不给 delegate 工具。
+	// 零值（线上和评测默认）两样都给；线上的 runConversation 不设。
+	NoPlan, NoDelegate bool
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -52,9 +57,13 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}
 	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
+	tools, guide := conversationExtraTools, planGuidePrompt+memoryGuidePrompt
+	if d.NoPlan {
+		tools, guide = memoryTools, memoryGuidePrompt
+	}
 	extension := ai.Extension{
-		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now()}.call),
+		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
+		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
 	}
 	if d.Analysis != nil {
 		extension.Analyzer = analysisdata.New(analysisdata.Config{
@@ -74,5 +83,8 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
+	if d.NoDelegate {
+		chat.WithoutDelegate()
+	}
 	return chat.WithGuard(conversationGuard, subRunGuard)
 }

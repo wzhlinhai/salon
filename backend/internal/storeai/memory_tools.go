@@ -75,6 +75,7 @@ type memoryTool struct {
 	tx      func(context.Context, func(*dbgen.Queries) error) error
 	inboxID uuid.UUID
 	now     time.Time
+	eventID *uuid.UUID // 本次运行处理的收件箱事件，记进记忆版本的来源；没有事件时为空
 }
 
 func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessage, error) {
@@ -113,7 +114,7 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 			return nil, err
 		}
 		if err := m.tx(ctx, func(q *dbgen.Queries) error {
-			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content, meta)
+			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content, meta, MemoryChange{Origin: OriginTool, EventID: m.eventID})
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
@@ -123,7 +124,7 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 			return nil, err
 		}
 		if err := m.tx(ctx, func(q *dbgen.Queries) error {
-			return deleteIndexed(ctx, q, m.now, m.inboxID, in.Path)
+			return deleteIndexed(ctx, q, m.now, m.inboxID, in.Path, MemoryChange{Origin: OriginTool, EventID: m.eventID})
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
@@ -236,12 +237,12 @@ func memoryRuleError(err error) error {
 	return err
 }
 
-// writeIndexed 写一个文件并重写 index.md：必须在一个租户事务里调用。reported.md 不进索引，只写文件。
-func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta) error {
+// writeIndexed 写一个文件并重写 index.md（改前内容按 by 记版本）：必须在一个租户事务里调用。reported.md 不进索引，只写文件。
+func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta, by MemoryChange) error {
 	if err := checkMemoryContent(content); err != nil {
 		return err
 	}
-	if err := WriteMemory(ctx, q, now, inboxID, path, content, meta); err != nil {
+	if err := WriteMemory(ctx, q, now, inboxID, path, content, meta, by); err != nil {
 		return err
 	}
 	if path == "reported.md" {
@@ -250,12 +251,12 @@ func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID 
 	return reindexMemory(ctx, q, now, inboxID)
 }
 
-// deleteIndexed 删掉 notes/ 或 progress/ 下的一个文件并重写 index.md：先锁住收件箱行，再删，再重写。
-func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path string) error {
+// deleteIndexed 删掉 notes/ 或 progress/ 下的一个文件（删前按 by 记版本）并重写 index.md：先锁住收件箱行，再删，再重写。
+func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path string, by MemoryChange) error {
 	if _, err := q.LockInbox(ctx, inboxID); err != nil {
 		return err
 	}
-	if err := DeleteMemory(ctx, q, inboxID, path); err != nil {
+	if err := DeleteMemory(ctx, q, now, inboxID, path, by); err != nil {
 		return err
 	}
 	return reindexMemory(ctx, q, now, inboxID)
@@ -269,7 +270,7 @@ func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 		return err
 	}
 	if len(rows) == 0 {
-		return DeleteMemory(ctx, q, inboxID, "index.md")
+		return DeleteMemory(ctx, q, now, inboxID, "index.md", MemoryChange{})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	var index strings.Builder
@@ -281,7 +282,7 @@ func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 		}
 		index.WriteString(line)
 	}
-	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String(), MemoryMeta{Source: SourceChat, Durable: true})
+	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String(), MemoryMeta{Source: SourceChat, Durable: true}, MemoryChange{})
 }
 
 // indexTitle 是文件首行在索引里的样子：去掉 Markdown 标题符号和首尾空白，截到 60 字。
@@ -296,4 +297,12 @@ func indexTitle(firstLine string) string {
 // formatMemory 是放进系统提示的三个常驻文件；后台运行和员工对话共用这一种格式。
 func formatMemory(m AlwaysMemory) string {
 	return fmt.Sprintf("instructions.md:\n%s\n\nindex.md:\n%s\n\nreported.md:\n%s", m.Instructions, m.Index, m.Reported)
+}
+
+// runEventID 是一次运行处理的第一个收件箱事件的编号，记进记忆版本的来源；没有事件时为空。
+func runEventID(events []dbgen.AiInboxEvent) *uuid.UUID {
+	if len(events) == 0 {
+		return nil
+	}
+	return &events[0].ID
 }

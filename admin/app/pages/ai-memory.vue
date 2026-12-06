@@ -9,6 +9,7 @@ import { memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMORY_SOURCE_LA
 definePageMeta({ title: 'AI 记忆', width: 'narrow', description: 'AI 每次做事前都会先读这里写的规矩，照着办。', art: 'roller' })
 
 type MemoryFile = components['schemas']['MemoryFile']
+type DeletedFile = components['schemas']['DeletedAIMemoryFile']
 type Scope = 'store' | 'me'
 
 const api = useApi()
@@ -89,6 +90,9 @@ watch(scope, (_, previous) => {
   draft.value = ''
   contents.value = {}
   reading.value = {}
+  deleted.value = undefined
+  deletedError.value = ''
+  deletedOpen.value = false
   void load()
 })
 
@@ -196,6 +200,67 @@ function deletable(file: MemoryFile) {
   return file.path.startsWith('notes/') || file.path.startsWith('progress/')
 }
 
+// 以前的样子（#549）：哪份文件的版本弹窗开着。
+const historyOpen = ref(false)
+const historyPath = ref('')
+const historyTitle = ref('')
+
+function openHistory(path: string, title: string) {
+  historyPath.value = path
+  historyTitle.value = title
+  historyOpen.value = true
+}
+
+// 恢复成某一版后：规矩换进输入框（框里有没保存的字时只换 saved，字留着）；其余文件换掉已展开的内容，重读列表和删掉的那些。
+// 已经换到另一套记忆时不动页面，那一套下次读时自然是新的。
+function restored(restoredScope: Scope, path: string, content: string) {
+  if (restoredScope !== scope.value) return
+  if (path === 'instructions.md') {
+    if (!dirty.value) draft.value = content
+    saved.value = content
+  } else {
+    contents.value[path] = content
+  }
+  void loadFiles()
+  if (deletedOpen.value) void loadDeleted()
+}
+
+// 删掉的文件：展开时才去读，还留着版本的都能找回。
+const deletedOpen = ref(false)
+const deleted = ref<DeletedFile[]>()
+const deletedError = ref('')
+const deletedGuard = useRequestGuard()
+
+async function loadDeleted() {
+  const scoped = guard.hold()
+  const latest = deletedGuard.next()
+  deletedError.value = ''
+  const { data, error } = await api.POST('/api/ops/list_deleted_ai_memory_files', { body: { scope: scope.value } })
+  if (!scoped() || !latest()) return
+  if (!data) {
+    if (deleted.value) toast.add({ title: errorText(error), color: 'error' })
+    else deletedError.value = errorText(error)
+    return
+  }
+  deleted.value = data.files
+}
+
+// 收起时丢掉旧列表，下次展开从骨架开始，不会先闪一下过时的内容。
+function toggleDeleted(event: Event) {
+  deletedOpen.value = (event.target as HTMLDetailsElement).open
+  if (deletedOpen.value) {
+    void loadDeleted()
+  } else {
+    deletedGuard.next()
+    deleted.value = undefined
+    deletedError.value = ''
+  }
+}
+
+function deletedTitle(file: DeletedFile) {
+  return file.title || memoryFileLabel(file.path)
+}
+
 const deletion = useModalForm()
 const { open: deleteOpen, saving: deleting } = deletion
 const target = ref<MemoryFile>()
@@ -217,6 +282,7 @@ async function remove() {
     const { [path]: _, ...rest } = contents.value
     contents.value = rest
     void loadFiles()
+    if (deletedOpen.value) void loadDeleted()
     if (!current()) return
     deleteOpen.value = false
     toast.add({ title: '已删掉，AI 以后不会再按它来' })
@@ -249,6 +315,7 @@ async function remove() {
         />
         <div class="mt-2 flex items-center justify-end gap-2">
           <span v-if="tooLong" class="me-auto text-meta text-error">太长了，删掉一些再保存</span>
+          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="给 AI 的规矩以前的样子" data-testid="memory-instructions-history" @click="openHistory('instructions.md', '给 AI 的规矩')">以前的样子</UButton>
           <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">不改了</UButton>
           <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
         </div>
@@ -276,16 +343,42 @@ async function remove() {
                 <p v-if="reading[file.path]" class="text-meta text-muted">正在读…</p>
                 <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
                 <p v-else class="text-meta text-muted">没读出来，收起再展开试一次。</p>
-                <div v-if="deletable(file)" class="mt-2 flex gap-1">
-                  <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">改这条</UButton>
-                  <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+                <div class="mt-2 flex gap-1">
+                  <template v-if="deletable(file)">
+                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">改这条</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+                  </template>
+                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`「${fileTitle(file)}」以前的样子`" @click="openHistory(file.path, fileTitle(file))">以前的样子</UButton>
                 </div>
               </div>
             </details>
           </li>
         </ul>
       </section>
+
+      <section data-testid="memory-deleted">
+        <details class="group" @toggle="toggleDeleted">
+          <summary class="flex cursor-pointer items-center gap-1">
+            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+            <h2 class="sec">删掉的，还能找回</h2>
+          </summary>
+          <div class="mt-2">
+            <LoadError v-if="deletedError" title="删掉的没有读出来" :hint="deletedError" @retry="loadDeleted()" />
+            <ListSkeleton v-else-if="!deleted" />
+            <p v-else-if="!deleted.length" class="text-meta text-muted">没有删掉的。</p>
+            <ul v-else class="divide-y divide-default border-y border-default">
+              <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
+                <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
+                <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
+                <UButton size="sm" color="neutral" variant="ghost" :aria-label="`找回「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">找回</UButton>
+              </li>
+            </ul>
+          </div>
+        </details>
+      </section>
     </template>
+
+    <AiMemoryHistory v-model:open="historyOpen" :scope="scope" :path="historyPath" :title="historyTitle" @restored="restored" />
 
     <UModal v-model:open="writeOpen" :title="notePath ? '改这条记忆' : '写一条记忆'" :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'">
       <template #body>
@@ -305,7 +398,7 @@ async function remove() {
       </template>
     </UModal>
 
-    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? fileTitle(target) : ''}」？`" description="AI 以后不会再按这条来，删了不能恢复。">
+    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? fileTitle(target) : ''}」？`" description="AI 以后不会再按这条来。删了还能在下面「删掉的」里找回。">
       <template #footer>
         <ModalActions cancel-label="不删了" @cancel="deleteOpen = false">
           <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删掉</UButton>

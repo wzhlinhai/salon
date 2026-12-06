@@ -550,7 +550,7 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 		}
 	case "memory_list", "memory_read", "memory_write", "memory_delete":
 		if rc.digest == nil {
-			return memoryTool{tx: rc.in.Tx, inboxID: rc.in.Inbox.ID, now: rc.in.Now}.call(ctx, name, args)
+			return memoryTool{tx: rc.in.Tx, inboxID: rc.in.Inbox.ID, now: rc.in.Now, eventID: runEventID(rc.in.Events)}.call(ctx, name, args)
 		}
 	}
 	if rc.employeeDrafting() && rc.runner.Registry.DraftTool(name) {

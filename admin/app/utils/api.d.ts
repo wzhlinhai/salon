@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/ai_skill_stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 最近一段营业日里每份 AI 技能被加载的次数、加载过它的运行数，和这些运行的结局（正常结束、失败、草稿被确认、被拒绝、过期、仍待处理），另给没加载任何技能的运行作对照；老板看，月度复盘用 */
+        post: operations["ai_skill_stats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/ai_usage_summary": {
         parameters: {
             query?: never;
@@ -1075,6 +1092,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_ai_memory_version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 读一个 AI 记忆版本的完整内容 */
+        post: operations["get_ai_memory_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/get_ai_run": {
         parameters: {
             query?: never;
@@ -1738,6 +1772,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_ai_memory_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出一个 AI 记忆文件的版本历史（新到旧，不带内容）；文件已删除也能列 */
+        post: operations["list_ai_memory_versions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_ai_runs": {
         parameters: {
             query?: never;
@@ -2089,6 +2140,23 @@ export interface paths {
         put?: never;
         /** 按营业日范围查看日结及封账状态 */
         post: operations["list_day_closes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_deleted_ai_memory_files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出一套 AI 记忆里已被删除（或被整理掉）、但还留着版本历史的文件 */
+        post: operations["list_deleted_ai_memory_files"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3302,6 +3370,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/restore_ai_memory_version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把一个 AI 记忆文件恢复到某个版本的内容（来源记为手动）；覆盖掉的当前内容另记一个版本 */
+        post: operations["restore_ai_memory_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/revoke_attendance_approval": {
         parameters: {
             query?: never;
@@ -4040,6 +4125,91 @@ export interface components {
         AIMemoryFileList: {
             files: components["schemas"]["MemoryFile"][];
         };
+        AIMemoryVersion: {
+            /**
+             * @description overwrite 覆盖、consolidate 整理、delete 删除、restore 恢复；内容是被这次改动换掉或删掉的旧内容
+             * @enum {string}
+             */
+            action: "overwrite" | "consolidate" | "delete" | "restore";
+            /** @description 人工改动的操作人；其余为空 */
+            actor_id: string;
+            /** @description 操作人姓名；没有时为空 */
+            actor_name: string;
+            /**
+             * Format: int64
+             * @description 旧内容的字节数
+             */
+            bytes: number;
+            /**
+             * Format: date-time
+             * @description 这次改动发生的时间
+             */
+            created_at: string;
+            durable: boolean;
+            /** @description 来源运行处理的收件箱事件编号；人工改动为空 */
+            event_id: string;
+            /** @description 这次改动之前文件是否存在；false 只出现在恢复已删除文件的版本上（没有旧内容，不能再恢复成它） */
+            existed: boolean;
+            /**
+             * @description 旧文件的来源
+             * @enum {string}
+             */
+            file_source: "chat" | "manual" | "auto";
+            id: string;
+            /** @description 旧文件的种类；instructions.md、reported.md 为空 */
+            kind: string;
+            /**
+             * @description auto 自动提取、consolidate 整理、tool 模型用记忆工具写或删、manual 人在后台
+             * @enum {string}
+             */
+            origin: "auto" | "consolidate" | "tool" | "manual";
+            path: string;
+        };
+        AIMemoryVersionContent: {
+            /**
+             * @description overwrite 覆盖、consolidate 整理、delete 删除、restore 恢复；内容是被这次改动换掉或删掉的旧内容
+             * @enum {string}
+             */
+            action: "overwrite" | "consolidate" | "delete" | "restore";
+            /** @description 人工改动的操作人；其余为空 */
+            actor_id: string;
+            /** @description 操作人姓名；没有时为空 */
+            actor_name: string;
+            /**
+             * Format: int64
+             * @description 旧内容的字节数
+             */
+            bytes: number;
+            /** @description 被这次改动换掉或删掉的旧内容 */
+            content: string;
+            /**
+             * Format: date-time
+             * @description 这次改动发生的时间
+             */
+            created_at: string;
+            durable: boolean;
+            /** @description 来源运行处理的收件箱事件编号；人工改动为空 */
+            event_id: string;
+            /** @description 这次改动之前文件是否存在；false 只出现在恢复已删除文件的版本上（没有旧内容，不能再恢复成它） */
+            existed: boolean;
+            /**
+             * @description 旧文件的来源
+             * @enum {string}
+             */
+            file_source: "chat" | "manual" | "auto";
+            id: string;
+            /** @description 旧文件的种类；instructions.md、reported.md 为空 */
+            kind: string;
+            /**
+             * @description auto 自动提取、consolidate 整理、tool 模型用记忆工具写或删、manual 人在后台
+             * @enum {string}
+             */
+            origin: "auto" | "consolidate" | "tool" | "manual";
+            path: string;
+        };
+        AIMemoryVersionList: {
+            versions: components["schemas"]["AIMemoryVersion"][];
+        };
         AIMetrics: {
             chat: components["schemas"]["ChatLatency"];
             model_usage: components["schemas"]["ModelUsage"];
@@ -4182,6 +4352,72 @@ export interface components {
             last_reason: string;
             /** Format: int64 */
             rejects: number;
+        };
+        AISkillBaseline: {
+            outcomes: components["schemas"]["AISkillOutcomes"];
+            /** Format: int64 */
+            runs: number;
+        };
+        AISkillOutcomes: {
+            /**
+             * Format: int64
+             * @description 起草的草稿都已确认
+             */
+            draft_confirmed: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里有过期的，没有待处理和被拒绝的
+             */
+            draft_expired: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里还有待处理的
+             */
+            draft_pending: number;
+            /**
+             * Format: int64
+             * @description 起草的草稿里有被拒绝的，没有待处理的
+             */
+            draft_rejected: number;
+            /**
+             * Format: int64
+             * @description 失败（运行失败或撞期限；员工对话里存了失败说明的回答），没起草草稿
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description 正常结束，没起草草稿
+             */
+            finished: number;
+        };
+        AISkillStat: {
+            /** Format: int64 */
+            loads: number;
+            outcomes: components["schemas"]["AISkillOutcomes"];
+            /** Format: int64 */
+            runs: number;
+            skill: string;
+        };
+        AISkillStats: {
+            /** @description 时间段第一个营业日，YYYY-MM-DD */
+            from: string;
+            no_skill: components["schemas"]["AISkillBaseline"];
+            /** @description 每份现有技能一行（没人加载也列），加上已被删掉但时间段内还被加载过的技能，按名字排序 */
+            skills: components["schemas"]["AISkillStat"][];
+            /** @description 时间段最后一个营业日（今天），YYYY-MM-DD */
+            to: string;
+            /**
+             * Format: int64
+             * @description 时间段内的运行总数
+             */
+            total_runs: number;
+        };
+        AISkillStatsInput: {
+            /**
+             * Format: int32
+             * @description 看最近几个营业日（含今天），默认 30
+             */
+            days?: number;
         };
         Actor: {
             id: string;
@@ -5795,6 +6031,24 @@ export interface components {
         DeletePayrollAdjustmentInput: {
             id: string;
         };
+        DeletedAIMemoryFile: {
+            /**
+             * @description 最近一次改动的动作
+             * @enum {string}
+             */
+            last_action: "overwrite" | "consolidate" | "delete" | "restore";
+            /**
+             * Format: date-time
+             * @description 最近一次改动（删除或整理掉）的时间
+             */
+            last_changed_at: string;
+            path: string;
+            /** @description notes/ 和 progress/ 文件的标题：取最近一个文件存在的版本的正文首行，去掉开头的 # 和空白，最多 60 字；其他文件为空 */
+            title: string;
+        };
+        DeletedAIMemoryFileList: {
+            files: components["schemas"]["DeletedAIMemoryFile"][];
+        };
         Detail: {
             audit_log_ids: string[];
             business_date: string;
@@ -6058,6 +6312,15 @@ export interface components {
         GetAIMemoryFileInput: {
             /** @description instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md */
             path: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
+        GetAIMemoryVersionInput: {
+            /** @description 版本编号，取自 list_ai_memory_versions */
+            id: string;
             /**
              * @description store 是门店的记忆（老板）；me 是本人的记忆
              * @enum {string}
@@ -6446,6 +6709,15 @@ export interface components {
              */
             scope: "store" | "me";
         };
+        ListAIMemoryVersionsInput: {
+            /** @description instructions.md、reported.md、notes/<名>.md 或 progress/<名>.md；index.md 由系统维护，没有版本 */
+            path: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
         ListAIRunsInput: {
             /** @description 上一页最后一条的 id；和 before_updated_at 一起给 */
             before_id?: string;
@@ -6573,6 +6845,13 @@ export interface components {
             date_to: string;
         };
         ListDealsInput: Record<string, never>;
+        ListDeletedAIMemoryFilesInput: {
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
         ListDraftsInput: {
             /** @description 只对 decided 有用：上一页最后一条的 ID，只看比它更早的；不填为最新一页。这一页不满 50 条就是到底了；ID 不存在或不是本店草稿返回空页 */
             before_id?: string;
@@ -7862,6 +8141,15 @@ export interface components {
             queue_id: string;
             staff_id: string;
         };
+        RestoreAIMemoryVersionInput: {
+            /** @description 版本编号；文件会变回这个版本记下的内容、种类和耐久度 */
+            id: string;
+            /**
+             * @description store 是门店的记忆（老板）；me 是本人的记忆
+             * @enum {string}
+             */
+            scope: "store" | "me";
+        };
         RevisitCandidate: {
             customer_id: string;
             /** Format: int64 */
@@ -9124,6 +9412,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIRunEndSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    ai_skill_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISkillStatsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISkillStats"];
                 };
             };
             /** @description Error */
@@ -10919,6 +11240,39 @@ export interface operations {
             };
         };
     };
+    get_ai_memory_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetAIMemoryVersionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIMemoryVersionContent"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     get_ai_run: {
         parameters: {
             query?: never;
@@ -12206,6 +12560,39 @@ export interface operations {
             };
         };
     };
+    list_ai_memory_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAIMemoryVersionsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIMemoryVersionList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_ai_runs: {
         parameters: {
             query?: never;
@@ -12886,6 +13273,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DayCloseList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_deleted_ai_memory_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListDeletedAIMemoryFilesInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedAIMemoryFileList"];
                 };
             };
             /** @description Error */
@@ -15229,6 +15649,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rotation"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    restore_ai_memory_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreAIMemoryVersionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryFileContent"];
                 };
             };
             /** @description Error */
