@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -95,7 +94,7 @@ func (l *Loop) hasTool(name string) bool {
 	return false
 }
 
-// builtinTool 执行 Loop 自己的工具（read_tool_result、compact、load_skill、delegate、tool_search 和外部工具 mcp__*）（工具列表里有它们时；外部工具由 MCPRun 判断）：handled 为 false 表示不是，交给调用方的 Execute。
+// builtinTool 执行 Loop 自己的工具（read_tool_result、compact、load_skill、delegate、tool_search、外部工具 mcp__* 和没取过定义的按需起草工具）（工具列表里有它们时；外部工具由 MCPRun 判断）：handled 为 false 表示不是，交给调用方的 Execute。
 func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall, compact *bool) (raw json.RawMessage, handled bool, err error) {
 	switch {
 	case call.Name == ReadToolResultName && l.hasTool(ReadToolResultName):
@@ -110,11 +109,14 @@ func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall
 	case call.Name == LoadSkillName && l.hasTool(LoadSkillName):
 		raw, err = loadSkill(l.Meta.RunKind, call.Arguments)
 		return raw, true, err
-	case call.Name == ToolSearchName && l.MCP != nil && l.hasTool(ToolSearchName):
+	case call.Name == ToolSearchName && (l.MCP != nil || len(l.Deferred) > 0) && l.hasTool(ToolSearchName):
 		var added []ops.Tool
-		raw, added, err = l.MCP.search(call.Arguments)
-		l.Tools = append(slices.Clip(l.Tools), added...)
+		raw, added, err = l.toolSearch(call.Arguments)
+		l.addTools(added)
 		return raw, true, err
+	case l.isDeferred(call.Name) && !l.hasTool(call.Name):
+		// 按需取用的起草工具没取过定义就调：不执行。取过的从下一轮起在工具列表里，照常经调用方的 Execute（权限检查在那里）。
+		return nil, true, ops.Rule("先用 " + ToolSearchName + " 取定义：" + call.Name)
 	case strings.HasPrefix(call.Name, MCPToolPrefix) && l.MCP != nil:
 		raw, err = l.MCP.call(ctx, call)
 		return raw, true, err

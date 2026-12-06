@@ -59,13 +59,16 @@ func TestChatLoadSkill(t *testing.T) {
 	requests := fake.requests()
 	names := toolNames(requests[0].Tools)
 	loop := len(ai.LoopTools)
-	if len(names) < loop+2 || names[len(names)-loop-1] != ai.LoadSkillName || names[len(names)-loop] != ai.ReadToolResultName || names[len(names)-1] != ai.CompactToolName {
+	if len(names) < loop+3 || names[len(names)-loop-2] != ai.LoadSkillName || names[len(names)-loop-1] != ai.ToolSearchName || names[len(names)-loop] != ai.ReadToolResultName || names[len(names)-1] != ai.CompactToolName {
 		t.Fatalf("tool list tail = %v", names[len(names)-loop-2:])
 	}
+	// 技能里提到的工具要么直接在工具列表里，要么是按需取用的起草工具（用 tool_search 取，tool-trim，#568）。
+	_, deferred := ai.SplitChatTools(s.Registry, s.MustCaller(s.Owner), nil)
+	callable := append(slices.Clone(names), toolNames(deferred)...)
 	quoted := regexp.MustCompile("`([a-z_]+)`")
 	for _, skill := range ai.SkillsFor(ai.RunKindChat) {
 		for _, match := range quoted.FindAllStringSubmatch(skill.Body, -1) {
-			if !slices.Contains(names, match[1]) {
+			if !slices.Contains(callable, match[1]) {
 				t.Fatalf("skill %s names %q, which the chat run cannot call", skill.Name, match[1])
 			}
 		}

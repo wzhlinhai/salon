@@ -77,7 +77,7 @@ func TestConstraintTableHoldsOnlyClassTwoAndThree(t *testing.T) {
 		}
 		seen[c.Name] = true
 	}
-	for _, name := range []string{ConstraintPlan, ConstraintDelegate, ConstraintSkills, ConstraintNumberBounce, ConstraintLoopGuard} {
+	for _, name := range []string{ConstraintPlan, ConstraintDelegate, ConstraintSkills, ConstraintNumberBounce, ConstraintLoopGuard, ConstraintToolTrim} {
 		if !seen[name] {
 			t.Errorf("%s is not in the table", name)
 		}

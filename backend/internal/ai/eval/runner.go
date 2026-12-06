@@ -135,6 +135,8 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		result.ModelCalls = counted.Count()
 		result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
+		// 拒绝类用例的 OfferedTools 有意用全量 ChatTools（不裁剪）：被裁掉的起草工具仍可经 tool_search 取到再调用，
+		// 所以「是否被提供」要按全量判断，才能抓到权限外或不该调的工具被模型调用。
 		tools := fixture.Shop.Registry.ChatTools(caller)
 		if resolved.Refusal || resolved.Category == "refusal" {
 			result.OfferedTools = toolNames(tools)

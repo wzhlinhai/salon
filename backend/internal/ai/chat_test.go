@@ -268,7 +268,7 @@ func TestChatToolListFollowsRole(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{"owner", s.Owner, s.MustCaller(s.Owner), []string{"get_me", "list_commissions", "explain_commission", "list_payroll_commissions", "list_drafts", "get_draft", "get_redemption", "get_rotation", "open_order", "adjust_card", "save_commission_scheme", "checkout_orders", "update_draft_params", "compose_draft"}, []string{"create_draft", "reject_draft", "confirm_draft", "redeem_coupon", "verify_coupon", "revoke_coupon"}},
+		{"owner", s.Owner, s.MustCaller(s.Owner), []string{"get_me", "list_commissions", "explain_commission", "list_payroll_commissions", "list_drafts", "get_draft", "get_redemption", "get_rotation", "open_order", "adjust_card", "checkout_orders", "update_draft_params", "compose_draft"}, []string{"create_draft", "reject_draft", "confirm_draft", "redeem_coupon", "verify_coupon", "revoke_coupon"}},
 		{"stylist", token, s.MustCaller(token), []string{"get_me", "list_performance", "list_commissions", "explain_commission", "list_drafts", "get_draft", "get_rotation", "update_draft_params", "open_order", "set_order_item_staff", "compose_draft"}, []string{"list_payroll_commissions", "create_draft", "reject_draft", "confirm_draft", "get_redemption", "adjust_card"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -278,9 +278,14 @@ func TestChatToolListFollowsRole(t *testing.T) {
 				t.Fatal(r)
 			}
 			got := toolNames(fake.requests()[0].Tools)
-			want := append(toolNames(s.Registry.ChatTools(tc.caller)), ai.DelegateName, ai.LoadSkillName, ai.ReadToolResultName, ai.CompactToolName)
+			// 默认只发常用的起草工具（tool-trim，#568）：其余的在 deferred 里，按需用 tool_search 取。
+			loaded, deferred := ai.SplitChatTools(s.Registry, tc.caller, nil)
+			if len(deferred) == 0 {
+				t.Fatal("the default tool set must hold some draft tools back")
+			}
+			want := append(toolNames(loaded), ai.DelegateName, ai.LoadSkillName, ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName)
 			if !slices.Equal(got, want) {
-				t.Fatalf("tools = %v, want ChatTools %v", got, want)
+				t.Fatalf("tools = %v, want the trimmed ChatTools %v", got, want)
 			}
 			for _, name := range tc.want {
 				if !slices.Contains(got, name) {

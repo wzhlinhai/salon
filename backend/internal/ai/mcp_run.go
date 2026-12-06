@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// ToolSearchName 是取外部工具定义的工具名；它由 Loop 自己执行，只在有可用外部工具时出现，放在 load_skill 之后、LoopTools 之前。
+	// ToolSearchName 是取工具定义的工具名（外部工具，和 tool-trim 下按需取用的起草工具）；它由 Loop 自己执行，只在有可取的工具时出现，放在 load_skill 之后、LoopTools 之前。
 	ToolSearchName = "tool_search"
 	// MaxMCPCalls 是一次运行（或一次提问）里调外部工具的次数上限，被拒绝的调用也算。
 	MaxMCPCalls = 10
@@ -23,17 +23,27 @@ const (
 	maxToolSearchNames = 5
 )
 
-// ToolSearchTool 是有可用外部工具时工具列表里多出来的 tool_search；描述不随运行变，免得前缀缓存失效。
+// toolSearchParameters 是 tool_search 的参数定义，两个版本的工具共用。
+var toolSearchParameters = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": maxToolSearchNames},
+	},
+	"required": []string{"names"},
+}
+
+// ToolSearchTool 是只有外部工具时工具列表里多出来的 tool_search；描述不随运行变，免得前缀缓存失效。
 var ToolSearchTool = ops.Tool{
 	Name:        ToolSearchName,
 	Description: "取外部工具的说明和参数：names 是提示里「外部工具」区块列出的工具名（1 到 5 个）。取过之后这些工具才加进工具列表、才能调用。",
-	Parameters: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": maxToolSearchNames},
-		},
-		"required": []string{"names"},
-	},
+	Parameters:  toolSearchParameters,
+}
+
+// DeferredToolSearchTool 是有按需取用的起草工具（tool-trim 默认开）时用的 tool_search，同时覆盖外部工具；描述同样不随运行变。
+var DeferredToolSearchTool = ops.Tool{
+	Name:        ToolSearchName,
+	Description: "取工具的说明和参数：names 是提示里「外部工具」或「可按需取用的起草工具」区块列出的工具名（1 到 5 个）。取过之后这些工具才加进工具列表、才能调用。",
+	Parameters:  toolSearchParameters,
 }
 
 // MCPRun 是一次运行（一次提问）里可用的外部工具和这次运行的外部调用状态：取过定义的工具、调用次数、已连不上的服务。
@@ -101,16 +111,35 @@ func (r *MCPRun) search(arguments string) (raw json.RawMessage, added []ops.Tool
 			continue
 		}
 		seen[name] = true
-		tool := r.byName[name]
-		schema, _ := json.Marshal(tool.schema)
-		fmt.Fprintf(&out, "%s\n说明：%s\n参数（JSON Schema）：%s\n\n", name, tool.description, schema)
-		if !r.fetched[name] {
-			r.fetched[name] = true
-			added = append(added, ops.Tool{Name: name, Description: tool.description, Parameters: tool.schema})
+		text, tool := r.describe(name)
+		out.WriteString(text)
+		if tool != nil {
+			added = append(added, *tool)
 		}
 	}
 	out.WriteString("以上工具已加进工具列表，从下一步起可以直接调用。")
 	return json.RawMessage(out.String()), added, nil
+}
+
+// has 报告 name 是不是这次运行可用的外部工具；nil 的 MCPRun 没有。
+func (r *MCPRun) has(name string) bool {
+	if r == nil {
+		return false
+	}
+	_, ok := r.byName[name]
+	return ok
+}
+
+// describe 返回外部工具 name（须是可用的）的说明和参数文字；它还没取过时标记为已取，并返回要加进工具列表末尾的工具。
+func (r *MCPRun) describe(name string) (text string, added *ops.Tool) {
+	tool := r.byName[name]
+	schema, _ := json.Marshal(tool.schema)
+	text = fmt.Sprintf("%s\n说明：%s\n参数（JSON Schema）：%s\n\n", name, tool.description, schema)
+	if !r.fetched[name] {
+		r.fetched[name] = true
+		added = &ops.Tool{Name: name, Description: tool.description, Parameters: tool.schema}
+	}
+	return text, added
 }
 
 // restore 从 history 恢复取过定义的工具：重放里面的 tool_search 调用，规则错误的跳过；返回要加进工具列表的工具。
