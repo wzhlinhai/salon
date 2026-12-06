@@ -52,3 +52,36 @@ JOIN ai_run_ends e ON e.store_id = sqlc.arg(store_id) AND e.inbox_id = sqlc.arg(
  AND e.ended_at >= (sqlc.arg(starts)::timestamptz[])[d.i] AND e.ended_at < (sqlc.arg(ends)::timestamptz[])[d.i]
 GROUP BY d.i, e.end_reason
 ORDER BY d.i, e.end_reason;
+
+-- name: ListAISkillRuns :many
+-- 技能使用统计用：时间段内（按最近更新时间）门店里的运行，员工对话的会话不算（它的运行在 ai_conversation_messages 里）。
+-- 只取统计要用的片段，不把整段消息读出来：load_skill 的调用、失败的工具结果的调用编号、以 {"id":" 开头的工具结果（起草工具返回草稿，开头是草稿编号）。
+SELECT id, end_reason,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "assistant").tool_calls[*] ? (@.name == "load_skill")')::jsonb AS skill_calls,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "tool" && @.failed == true).tool_call_id')::jsonb AS failed_calls,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "tool").content ? (@ starts with "{\"id\":\"")')::jsonb AS draft_results
+FROM ai_sessions
+WHERE store_id = sqlc.arg(store_id) AND subject_kind IS DISTINCT FROM 'ai_conversation'
+  AND updated_at >= sqlc.arg(starts)::timestamptz AND updated_at < sqlc.arg(ends)::timestamptz
+ORDER BY id;
+
+-- name: ListAIChatAnswers :many
+-- 技能使用统计用：时间段内员工对话里 AI 的回答（一条回答是一次运行），失败说明也在里面。
+SELECT id, failed, draft_ids FROM ai_conversation_messages
+WHERE store_id = sqlc.arg(store_id) AND role = 'assistant'
+  AND created_at >= sqlc.arg(starts)::timestamptz AND created_at < sqlc.arg(ends)::timestamptz
+ORDER BY id;
+
+-- name: InsertAISkillLoad :exec
+-- 一条回答里某份技能被成功加载了几次；只在回答存进对话的同一事务里写。
+INSERT INTO ai_skill_loads (tenant_id, store_id, message_id, skill, loads)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(message_id), sqlc.arg(skill), sqlc.arg(loads));
+
+-- name: ListAISkillLoadsByMessages :many
+SELECT message_id, skill, loads FROM ai_skill_loads
+WHERE store_id = sqlc.arg(store_id) AND message_id = ANY(sqlc.arg(message_ids)::uuid[]);
+
+-- name: ListDraftStatusesByIDs :many
+-- 一批草稿当前的处理状态；别的门店的编号取不到。
+SELECT id, status FROM ai_drafts
+WHERE store_id = sqlc.arg(store_id) AND id = ANY(sqlc.arg(ids)::uuid[]);

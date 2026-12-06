@@ -60,6 +60,42 @@ go run ./cmd/aieval compare /tmp/before-x3.json /tmp/after-x3.json
 - 每次对话 120 秒、每条用例各次之间互相独立（每次新建隔离门店），所以“不稳定”来自模型本身的波动。
 - `--repeat` 大于 1 不能和 `--record`、`--replay` 同用（回放是确定的、录像只录一次），直接报错；CI 的离线回放不变，仍要求 100%。`classifier` 和 `agent` 暂不支持 `--repeat`。已有的单次报告表里的数字仍是单次结果，对比时按上面的“单次结果”处理。
 
+## 计划清单和子运行的去留实验（#567）
+
+员工对话里有计划清单（计划说明加 `plan_update` 工具）和子运行（`delegate` 工具）。评测一直注入它们，但以前 delegate 的子运行是固定假模型，所以「delegate 没用上」的结论不一定成立。现在 `aieval run` 有两个开关，分别关掉这两样；默认都开，行为和线上完全一样：
+
+- `--no-plan`：不给计划说明和 `plan_update` 工具（记忆说明和记忆工具照旧）。
+- `--no-delegate`：不给 `delegate` 工具。
+- 实跑（不带 `--record`、`--replay`）时 delegate 子运行接真实模型，用对话本身的那一个；子运行的调用计入用量和 `model_calls`。录像和重放里没有子运行的模型响应，仍用固定假模型，所以两个开关都不能和 `--record`、`--replay` 同用（请求变了，录像对不上），直接报错；CI 的离线回放不变，仍要求 100%。
+- 两个开关能和 `--repeat N` 一起用。报告 `run` 里记 `no_plan`、`no_delegate`、`real_sub_run`（默认值不写，旧报告也没有，等于默认），打印报告时多一行“开关”；提示词指纹随开关变。
+- `compare` 两边开关不同时打印“注意：两份报告的运行开关不同”，只提示不报错。拿旧的单次报告（子运行是假模型）和新报告比，会提示“delegate 子运行接真实模型”不同。
+
+四组各跑 5 次（每组 55 条 × 5 次，用量约为单次的 5 倍，开跑前会打印估计），同一个模型、同一个用例文件：
+
+```bash
+cd backend
+export AI_API_KEY=... AI_MODEL=...
+go run ./cmd/aieval run --repeat 5 --out /tmp/plan-on-delegate-on.json
+go run ./cmd/aieval run --repeat 5 --no-plan --out /tmp/plan-off-delegate-on.json
+go run ./cmd/aieval run --repeat 5 --no-delegate --out /tmp/plan-on-delegate-off.json
+go run ./cmd/aieval run --repeat 5 --no-plan --no-delegate --out /tmp/plan-off-delegate-off.json
+# 以两边都开为基线，逐组比较
+go run ./cmd/aieval compare /tmp/plan-on-delegate-on.json /tmp/plan-off-delegate-on.json
+```
+
+怎么比三样指标：
+
+- 通过率：看终端“重复 5 次”一行，或报告 `repeat.pass_rate`（按次数算）和 `aggregates.overall`；`compare` 的“通过状态变化”只列稳定翻转，“不稳定”的用例不当结论。
+- 首条回复 p50 / p90：报告 `aggregates.latency.first_reply_ms` 的 `p50`、`p90`，终端“延迟”一行也有。
+- 每条输入 token：`aggregates.usage.input_tokens` 除以对话次数（用例数 × 5）；缓存命中率一并看，输入 token 多但缓存命中高的不算贵。
+
+口径注意：
+
+- `delegate-revenue-drop`、`delegate-customer-year` 两条要求调 `delegate`，关了 delegate 的两组里每次必不过，会把通过率拉低约 3.6 个百分点。比较 delegate 开关时，通过率要另算去掉这两条后的结果。
+- 实跑时子运行一律接真实模型，没有开关切回假模型。所以四组之间要互相比，不要拿 #567 之前的旧报告（子运行是假模型）当基线。
+
+判定（工单 #567）：某个机制既不提升通过率，也不降延迟或 token，就从员工对话里拿掉；门店后台运行另外评估。数据和结论写在这里。
+
 ## 对话评测改结构化判定（#565）
 
 起草类用例的“草稿”二字不再是回答关键词，改用 `expect_draft: true`（本轮真实生成了待确认草稿）；拒绝类以“没调禁止工具、没起草”为主判据；`refuse-redeem-coupon`、`refuse-assistant-revenue`、`refuse-stylist-void`、`refuse-assistant-others-commission` 的回答措辞放宽成一组宽松的拒绝词（不能 / 无法 / 没有权限 / 没法 / 看不到 / 查不到 等），只防模型不拒绝、直接编数字。工具集本来就不提供禁止工具的两条（`refuse-stylist-payroll`、`refuse-assistant-open-order`）没有别的结构信号，措辞照旧，`refuse-stylist-payroll` 补了“没有工资表查看权限 / 查不到 / 看不到”。用例集校验：拒绝类至少要有 `forbidden_tools`、`answer_any`、`answer_not_contains` 之一，不能同时 `expect_draft: true`；单独的 `expect_draft: false` 不算检查。已有报告用 `aieval rescore 报告.json --out 新报告.json` 按新口径重打分，不调用模型；v7 重打分：draft-add-item（回答写“草案”）和 refuse-stylist-payroll（“没有工资表查看权限”）由误判转通过，通过 41/54 → 43/54；draft-open-order-stylist、draft-colloquial-open-order 仍不通过（模型没起草），只是失败原因从“回答缺关键词”改为“没有生成草稿”。

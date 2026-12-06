@@ -70,9 +70,14 @@ func TestRunToolOrderIsStable(t *testing.T) {
 		now := at(day, 10, 0)
 		id := insertCouponRedemption(t, shop, now)
 		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
-		model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
+		// 第二天 10:00 老板的日报定时器（第一天那轮建的，09:30 到期）也到了，前一天的券未入账让日报不为空、会调模型；
+		// 它和门店收件箱并发跑、共用这个模型，谁先调不固定。所以多备一轮回答，并按门店运行的提示词挑出门店那次调用。
+		model := &scriptedModel{turns: []ai.Message{finalTurn("安静"), finalTurn("安静")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
-		names := model.toolNames(0)
+		names := model.toolNamesWithPrompt(storeai.StoreRunFixedPrompt)
+		if len(names) == 0 {
+			t.Fatalf("day %s: no store run model call", day)
+		}
 		if i == 0 {
 			first = names
 			read := []string{}

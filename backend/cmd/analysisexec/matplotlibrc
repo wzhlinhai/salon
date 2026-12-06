@@ -1,0 +1,7 @@
+# 分析执行器里 matplotlib 的默认配置：无界面后端，默认字体用中文字体，负号不用 Unicode 减号（避免字体里缺字）。
+backend: Agg
+font.family: sans-serif
+font.sans-serif: WenQuanYi Micro Hei, DejaVu Sans
+axes.unicode_minus: False
+figure.dpi: 100
+savefig.dpi: 100

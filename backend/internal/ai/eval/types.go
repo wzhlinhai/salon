@@ -165,6 +165,11 @@ type RunMeta struct {
 	CaseCount    int       `json:"case_count"`
 	// Repeat 是每条用例跑了几次（--repeat）；只跑一次的报告和旧报告没有这一项。
 	Repeat int `json:"repeat,omitempty"`
+	// NoPlan、NoDelegate 是去留实验的开关（关了计划说明和 plan_update、关了 delegate）；RealSubRun 是 delegate 子运行接了真实模型。
+	// 默认（都不是）不写，旧报告也没有，等于默认。
+	NoPlan     bool `json:"no_plan,omitempty"`
+	NoDelegate bool `json:"no_delegate,omitempty"`
+	RealSubRun bool `json:"real_sub_run,omitempty"`
 }
 
 // Report 是一次评测的完整 JSON 报告。

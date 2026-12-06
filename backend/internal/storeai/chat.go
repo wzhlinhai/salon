@@ -465,7 +465,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model, SubRunModel: r.classifierModel(in),
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
-		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events),
+		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled,
@@ -509,9 +509,15 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 {
 			return nil
 		}
-		_, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
-		stored = err == nil
-		return err
+		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
+		if err != nil {
+			return err
+		}
+		if err := recordSkillLoads(ctx, q, message, answer.Skills); err != nil {
+			return err
+		}
+		stored = true
+		return nil
 	}}
 	if memOK {
 		extract := mem.afterSave(roundText(memoryRound{words: words, drafts: outcomes}))

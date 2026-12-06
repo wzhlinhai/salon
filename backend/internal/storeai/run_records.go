@@ -32,8 +32,9 @@ const (
 	runStepNotice = "notice"
 )
 
-// RegisterRuns 声明后台看 AI 运行记录的四个只读操作；都不向 AI 开放。prices 是按模型配的单价，用来估算每次运行的花费。
+// RegisterRuns 声明后台看 AI 运行记录的四个只读操作和技能使用统计（ai_skill_stats）；都不向 AI 开放。prices 是按模型配的单价，用来估算每次运行的花费。
 func RegisterRuns(r *ops.Registry, prices aiusage.Prices) {
+	registerSkillStats(r)
 	ops.Register(r, ops.Operation[ListAIRunsInput, AIRunList]{
 		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度、模型调用次数 token 和估算花费", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AINone,
