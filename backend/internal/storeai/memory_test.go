@@ -29,6 +29,9 @@ func testMeta(path string) storeai.MemoryMeta {
 	return storeai.MemoryMeta{Source: storeai.SourceChat, Durable: true}
 }
 
+// testChange 是测试里直接写记忆时的来源：人工、没有操作人以外的信息；操作人只在走后台操作时才有，直接调用时用 tool 来源。
+var testChange = storeai.MemoryChange{Origin: storeai.OriginTool}
+
 func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, content string) {
 	t.Helper()
 	if err := writeMemoryErr(shop, inboxID, path, content, time.Now()); err != nil {
@@ -38,13 +41,13 @@ func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, conte
 
 func writeMemoryErr(shop *optest.Shop, inboxID uuid.UUID, path, content string, now time.Time) error {
 	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, testMeta(path))
+		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, testMeta(path), testChange)
 	})
 }
 
 func writeMemoryMeta(shop *optest.Shop, inboxID uuid.UUID, path, content string, meta storeai.MemoryMeta, now time.Time) error {
 	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, meta)
+		return storeai.WriteMemory(context.Background(), q, now, inboxID, path, content, meta, testChange)
 	})
 }
 
@@ -75,7 +78,7 @@ func TestMemoryAllowedPaths(t *testing.T) {
 	invalid := []string{"../x.md", "notes/a/b.md", "foo.md", "Notes/x.md"}
 	for _, path := range invalid {
 		err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-			return storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, path, "x", testMeta(path))
+			return storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, path, "x", testMeta(path), testChange)
 		})
 		if !errors.Is(err, storeai.ErrInvalidMemoryPath) {
 			t.Fatalf("%s = %v, want ErrInvalidMemoryPath", path, err)
@@ -92,7 +95,7 @@ func TestMemorySizeAndFileLimit(t *testing.T) {
 	}
 	err = db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for i := range storeai.MaxMemoryFiles {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md")); err != nil {
+			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
 				return err
 			}
 		}
@@ -112,7 +115,7 @@ func TestMemoryFileLimitLock(t *testing.T) {
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for i := range storeai.MaxMemoryFiles - 1 {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md")); err != nil {
+			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
 				return err
 			}
 		}

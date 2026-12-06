@@ -223,6 +223,24 @@ type AiMemoryFile struct {
 	Durable   bool
 }
 
+type AiMemoryVersion struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+	InboxID    uuid.UUID
+	Path       string
+	Content    string
+	Kind       *string
+	Durable    bool
+	Existed    bool
+	FileSource string
+	Action     string
+	Origin     string
+	EventID    *uuid.UUID
+	ActorID    *uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+}
+
 type AiModelCall struct {
 	TenantID          uuid.UUID
 	StoreID           uuid.UUID

@@ -25,13 +25,15 @@ type ConversationChatDeps struct {
 	TenantID, StoreID       uuid.UUID
 	ConversationID, InboxID uuid.UUID
 	RunID                   string
-	Rules                   settings.Rules
-	Cost                    func(model string, usage *ai.Usage) (int64, bool)
-	Clock                   func() time.Time
-	Record                  ai.CallRecorder
-	Stream                  ai.StreamFunc
-	Compaction              ai.CompactConfig
-	Sleep                   func(ctx context.Context, d time.Duration) error
+	// EventID 是触发这次对话的收件箱事件，记忆版本记它作来源；评测没有，为 nil。
+	EventID    *uuid.UUID
+	Rules      settings.Rules
+	Cost       func(model string, usage *ai.Usage) (int64, bool)
+	Clock      func() time.Time
+	Record     ai.CallRecorder
+	Stream     ai.StreamFunc
+	Compaction ai.CompactConfig
+	Sleep      func(ctx context.Context, d time.Duration) error
 	// MCP 为 nil 表示没配外部工具（线上没配置时也是 nil；评测不配）。
 	MCP      *ai.MCP
 	Memory   AlwaysMemory
@@ -70,7 +72,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now()}.call),
+		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
 	})
 	if d.NoDelegate {
 		chat.WithoutDelegate()

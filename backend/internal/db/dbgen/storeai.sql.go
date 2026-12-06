@@ -732,6 +732,58 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (A
 	return i, err
 }
 
+const getMemoryVersion = `-- name: GetMemoryVersion :one
+SELECT v.id, v.path, v.content, octet_length(v.content)::int AS bytes, v.kind, v.durable, v.existed, v.file_source, v.action, v.origin, v.event_id, v.actor_id,
+  st.name AS actor_name, v.created_at
+FROM ai_memory_versions v
+LEFT JOIN staff st ON st.tenant_id = v.tenant_id AND st.id = v.actor_id
+WHERE v.inbox_id = $1 AND v.id = $2
+`
+
+type GetMemoryVersionParams struct {
+	InboxID uuid.UUID
+	ID      uuid.UUID
+}
+
+type GetMemoryVersionRow struct {
+	ID         uuid.UUID
+	Path       string
+	Content    string
+	Bytes      int32
+	Kind       *string
+	Durable    bool
+	Existed    bool
+	FileSource string
+	Action     string
+	Origin     string
+	EventID    *uuid.UUID
+	ActorID    *uuid.UUID
+	ActorName  *string
+	CreatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) GetMemoryVersion(ctx context.Context, arg GetMemoryVersionParams) (GetMemoryVersionRow, error) {
+	row := q.db.QueryRow(ctx, getMemoryVersion, arg.InboxID, arg.ID)
+	var i GetMemoryVersionRow
+	err := row.Scan(
+		&i.ID,
+		&i.Path,
+		&i.Content,
+		&i.Bytes,
+		&i.Kind,
+		&i.Durable,
+		&i.Existed,
+		&i.FileSource,
+		&i.Action,
+		&i.Origin,
+		&i.EventID,
+		&i.ActorID,
+		&i.ActorName,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getMyReminderParent = `-- name: GetMyReminderParent :one
 SELECT tenant_id, store_id, id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at, sent_at, read_at, withdrawn_at, digest_id FROM ai_outbox
 WHERE id = $1 AND store_id = $2 AND recipient_id = $3
@@ -1435,6 +1487,49 @@ func (q *Queries) InsertInboxEvent(ctx context.Context, arg InsertInboxEventPara
 	return result.RowsAffected(), nil
 }
 
+const insertMemoryVersion = `-- name: InsertMemoryVersion :exec
+INSERT INTO ai_memory_versions (tenant_id, store_id, inbox_id, path, content, kind, durable, existed, file_source, action, origin, event_id, actor_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+  $9, $10, $11, $12, $13, $14)
+`
+
+type InsertMemoryVersionParams struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	InboxID    uuid.UUID
+	Path       string
+	Content    string
+	Kind       *string
+	Durable    bool
+	Existed    bool
+	FileSource string
+	Action     string
+	Origin     string
+	EventID    *uuid.UUID
+	ActorID    *uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) InsertMemoryVersion(ctx context.Context, arg InsertMemoryVersionParams) error {
+	_, err := q.db.Exec(ctx, insertMemoryVersion,
+		arg.TenantID,
+		arg.StoreID,
+		arg.InboxID,
+		arg.Path,
+		arg.Content,
+		arg.Kind,
+		arg.Durable,
+		arg.Existed,
+		arg.FileSource,
+		arg.Action,
+		arg.Origin,
+		arg.EventID,
+		arg.ActorID,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertOutbox = `-- name: InsertOutbox :one
 INSERT INTO ai_outbox (tenant_id, store_id, recipient_id, tier, subject_kind, subject_id, parent_id, body, status, session_id, queued_at)
 VALUES ($1, $2, $3, $4, $5, $6,
@@ -1716,6 +1811,58 @@ func (q *Queries) ListClassifierReminders(ctx context.Context, arg ListClassifie
 	return items, nil
 }
 
+const listDeletedMemoryFiles = `-- name: ListDeletedMemoryFiles :many
+SELECT path, last_changed_at, last_action, first_line FROM (
+  SELECT DISTINCT ON (v.path) v.path, v.created_at AS last_changed_at, v.action AS last_action, v.id,
+    COALESCE((SELECT split_part(e.content, E'\n', 1) FROM ai_memory_versions e
+              WHERE e.inbox_id = v.inbox_id AND e.path = v.path AND e.existed
+              ORDER BY e.created_at DESC, e.id DESC LIMIT 1), '')::text AS first_line
+  FROM ai_memory_versions v
+  WHERE v.inbox_id = $1
+    AND NOT EXISTS (SELECT 1 FROM ai_memory_files f WHERE f.inbox_id = v.inbox_id AND f.path = v.path)
+  ORDER BY v.path, v.created_at DESC, v.id DESC
+) latest
+ORDER BY last_changed_at DESC, id DESC
+LIMIT $2
+`
+
+type ListDeletedMemoryFilesParams struct {
+	InboxID  uuid.UUID
+	RowLimit int32
+}
+
+type ListDeletedMemoryFilesRow struct {
+	Path          string
+	LastChangedAt pgtype.Timestamptz
+	LastAction    string
+	FirstLine     string
+}
+
+func (q *Queries) ListDeletedMemoryFiles(ctx context.Context, arg ListDeletedMemoryFilesParams) ([]ListDeletedMemoryFilesRow, error) {
+	rows, err := q.db.Query(ctx, listDeletedMemoryFiles, arg.InboxID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeletedMemoryFilesRow
+	for rows.Next() {
+		var i ListDeletedMemoryFilesRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.LastChangedAt,
+			&i.LastAction,
+			&i.FirstLine,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxEvents = `-- name: ListInboxEvents :many
 SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM ai_inbox_events WHERE inbox_id = $1 ORDER BY created_at, id
 `
@@ -1922,6 +2069,72 @@ func (q *Queries) ListMemoryNotes(ctx context.Context, inboxID uuid.UUID) ([]Lis
 			&i.Source,
 			&i.Durable,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryVersions = `-- name: ListMemoryVersions :many
+SELECT v.id, v.path, octet_length(v.content)::int AS bytes, v.kind, v.durable, v.existed, v.file_source, v.action, v.origin, v.event_id, v.actor_id,
+  st.name AS actor_name, v.created_at
+FROM ai_memory_versions v
+LEFT JOIN staff st ON st.tenant_id = v.tenant_id AND st.id = v.actor_id
+WHERE v.inbox_id = $1 AND v.path = $2
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT $3
+`
+
+type ListMemoryVersionsParams struct {
+	InboxID  uuid.UUID
+	Path     string
+	RowLimit int32
+}
+
+type ListMemoryVersionsRow struct {
+	ID         uuid.UUID
+	Path       string
+	Bytes      int32
+	Kind       *string
+	Durable    bool
+	Existed    bool
+	FileSource string
+	Action     string
+	Origin     string
+	EventID    *uuid.UUID
+	ActorID    *uuid.UUID
+	ActorName  *string
+	CreatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) ListMemoryVersions(ctx context.Context, arg ListMemoryVersionsParams) ([]ListMemoryVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryVersions, arg.InboxID, arg.Path, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryVersionsRow
+	for rows.Next() {
+		var i ListMemoryVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.Bytes,
+			&i.Kind,
+			&i.Durable,
+			&i.Existed,
+			&i.FileSource,
+			&i.Action,
+			&i.Origin,
+			&i.EventID,
+			&i.ActorID,
+			&i.ActorName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
