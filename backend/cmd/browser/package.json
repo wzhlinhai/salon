@@ -1,0 +1,8 @@
+{
+  "name": "salon-browser",
+  "private": true,
+  "description": "AI 浏览器服务（ADR-0017）：容器里的 Chromium 加 Playwright，外面一层窄接口，经 unix socket 对外。",
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}
