@@ -76,6 +76,10 @@ func oracleArgs(tool string, expected map[string]any, messages []ai.Message, f *
 		if _, ok := args["task"]; !ok {
 			args["task"] = "评测用例：把要查的数据查清楚，交回结论"
 		}
+	case ai.AnalyzeDataName:
+		if _, ok := args["code"]; !ok {
+			args["code"] = "import pandas as pd\nprint('评测用例')"
+		}
 	case "open_order", "open_groupbuy_order":
 		if _, ok := args["designated"]; !ok {
 			args["designated"] = false

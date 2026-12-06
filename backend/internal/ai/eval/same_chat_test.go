@@ -44,6 +44,8 @@ func TestEvalConversationChatMatchesOnline(t *testing.T) {
 		Registry: f.Shop.Registry, Model: delegateStub{}, SubRunModel: delegateStub{},
 		Now: func() time.Time { return fixtureNow }, ConversationID: uuid.New(), InboxID: uuid.New(), RunID: "run", Rules: rules,
 		Record: func(context.Context, ai.ModelCall) {},
+		// 线上配了执行器（ANALYSIS_SOCKET）时有 analyze_data；评测按「配了」算。
+		Analysis: analysisStub{},
 	})
 	if !evalChat.Guarded() || !online.Guarded() {
 		t.Fatalf("护栏：评测 %v，线上 %v，都应有", evalChat.Guarded(), online.Guarded())

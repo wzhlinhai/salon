@@ -699,7 +699,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 ### 数据分析执行器（#555，ADR-0016）
 
-AI 以后写 Python 分析去标识数据时用的隔离执行器；这一单只有执行器和后端客户端，还没接进 AI。常驻一个容器（`cmd/analysisexec`，Go 静态二进制放进固定版本的 Python 镜像：Python 3.12.8、numpy 2.2.1、pandas 2.2.3、matplotlib 3.10.0、文泉驿微米黑，`matplotlibrc` 把它设为默认字体；镜像在 `cmd/analysisexec/Dockerfile`）。用 Go 写执行器是因为它要在没有任何 Python 依赖的情况下管子进程、进程组、限额和 HTTP，一个静态二进制不增加镜像里的依赖。
+AI 写 Python 分析去标识数据时用的隔离执行器（#556 起已接进员工对话，见下一节「AI 数据分析工具」）。常驻一个容器（`cmd/analysisexec`，Go 静态二进制放进固定版本的 Python 镜像：Python 3.12.8、numpy 2.2.1、pandas 2.2.3、matplotlib 3.10.0、文泉驿微米黑，`matplotlibrc` 把它设为默认字体；镜像在 `cmd/analysisexec/Dockerfile`）。用 Go 写执行器是因为它要在没有任何 Python 依赖的情况下管子进程、进程组、限额和 HTTP，一个静态二进制不增加镜像里的依赖。
 
 后端客户端 `internal/analysis`：`analysis.NewClient(socket路径).Run(ctx, files, code)` 返回 `Result{ExitCode, Output, Truncated, TimedOut, Images}`。输入先校验（执行器回 400 也是 `ErrInvalidInput`；文件最多 20 个、单个 20 MB、合计 50 MB、代码 100 KB、文件名只含字母数字和 `._-` 且不以点开头），不合规是 `ErrInvalidInput`；连不上、非 200 应答、应答不是合法 JSON 是 `ErrUnavailable`（消息带原因）；脚本出错、超时、被杀不是错误，看 `ExitCode`（被信号杀死为 -1）、`TimedOut` 和 `Output` 末尾的说明。应答不被信任：客户端再用 `Clamp` 收一遍上限（输出 16 KB 含说明、截断在字符边界并标 `Truncated`；图最多 4 张、每张 ≤1 MB、必须是 PNG、图名不超过 64 字节且不含路径分隔符和控制字符，超出的丢弃并在输出里加一行说明）。没有调用者期限时一次 `Run` 最多等 3 分钟（含排队）。
 
@@ -708,6 +708,21 @@ AI 以后写 Python 分析去标识数据时用的隔离执行器；这一单只
 容器加固：`--network none`、`--read-only`（只有 `/work` 是 `noexec` tmpfs）、`--user 0`、`--cap-drop ALL` 再加回 SETUID、SETGID（切任务用户）、KILL（杀 65534 的进程）、CHOWN（把任务目录和 socket 交出去）、DAC_OVERRIDE、FOWNER（清理 65534 的文件，含 `/dev/shm` 里带粘滞位的）、`no-new-privileges`、`--restart on-failure:5`、1 CPU、2 GB 内存（含 tmpfs）、128 个进程（线程也算；执行器启动时预占几个线程，免得 fork 炸弹时它自己建不了线程）、共享内存 16 MB、不传环境变量。它只在命名卷里的 unix socket 上监听，卷只给后端。
 
 开发：`scripts/dev.sh analysis-up|analysis-down`（`ANALYSIS_EXEC=on scripts/dev.sh up` 会先 analysis-up，`down` 只在本 worktree 起过时才拆）。后端是宿主机进程，所以命名卷用 local 驱动绑定到 `.dev/analysis-<名字>/sock`，socket 在 `.dev/analysis-<名字>/sock/analysis.sock`，它和所在目录属宿主机当前用户（`-socket-uid/-socket-gid`），socket 0600；重启策略重启容器时路径不变（目录是绑定的宿主机目录）。生产里后端也是容器，把 `-socket-uid/-socket-gid` 设成后端的用户并挂这个卷。`DEV_ANALYSIS_NAME` 只允许 `[a-z0-9-]`、最长 32。镜像第一次构建要下载基础镜像和 Python 包，慢。真容器测试在 `cmd/analysisexec/sandbox_test.go`（联网、写根文件系统、任务间残留、任务身份和能力、替换 socket、读或 ptrace 执行器、FIFO 和符号链接冒充图、死循环、超内存、fork 炸弹、中文图表、输出和图的上限、串行、环境变量、容器加固参数），共用一个容器，墙钟期限 5 秒；没有 Docker 时跳过，CI（`CI` 非空）必须有。
+
+### AI 数据分析工具（`analyze_data`，#556，ADR-0016）
+
+员工对话里的一个额外工具，实现在 `internal/analysisdata`，经 `ai.Extension.Analyzer`（接口 `ai.Analyzer`）接进 `ai.Chat`；`storeai.NewConversationChat` 在配了执行器时才装它，线上和评测同一个构造函数。
+
+- **只在员工对话给**：门店 AI 的运行（提醒、汇总、子运行）和顾客渠道没有这个工具。调用者至少要有 `report.view`；工具说明和参数枚举只列调用者有权限的数据集，硬调没权限或不存在的数据集被拒（业务规则错误，文字里列出可用的数据集）；没有 `report.view` 时按工具不存在处理。
+- **没配执行器时工具不出现**（`ANALYSIS_SOCKET` 为空）：这样提示和工具表与没有这个功能时完全一样，不给模型一个调了也不能用的工具。配了但执行器没应答（`analysis.ErrUnavailable`）时，工具结果是一条清楚的业务规则错误，让模型改用现有报表并告诉员工分析暂时不可用。`scripts/dev.sh` 在 `ANALYSIS_EXEC=on` 时把 socket 路径传给后端。
+- **数据集**（`analysisdata.Datasets()`）：每个数据集的列在代码里写死（查询的 SELECT 列表就是白名单，值全是文本），不 `SELECT *`。营业日窗口是近 24 个月（订单、订单项目、付款、业绩、卡流水按营业日截取；项目、员工、顾客、卡不按日期），只导调用者本店，行级安全按租户兜底；单个数据集超过 30 万行或 20 MB 直接拒绝，不静默截断。没有顾客姓名、手机号、生日、地址和任何自由文字（备注、原因、说明）；顾客只有 `customer_id`，员工保留编号、姓名、岗位。
+  - `orders`、`order_items`、`items`、`payments`：`report.view`。
+  - `performance`（业绩和提成明细）、`staff`：`performance.view`，且范围是全店、没有时间窗口（只看本人或限最近几天的账号不给，免得绕过范围）。
+  - `customers`、`cards`、`card_ledger`：`customer.view`，同样要全店范围、无时间窗口。
+- **运行**：一次对话最多 5 次（`ai.MaxAnalysisCallsPerAsk`，超出的调用不执行，工具结果是「一次对话最多运行 5 次数据分析，请用已有的结果回答」）；每次的结果文字照常经外发去标识后交给模型，所以计入对话预算和每营业日花费上限。脚本出错、超时在结果的 `exit_code`、`timed_out`、`output` 里，不是工具错误。
+- **图**：执行器返回的 PNG 存进 `ai_analysis_images`（租户、门店、对话、标题、PNG，行级安全，对话删除时级联删除；图是对话级的，撤回某条消息不删图，只有整个对话被删才删）；模型只看到「生成了 N 张图：标题…（已显示给员工，你看不到图本身）」。
+- **读图**：`GET /api/ai/conversations/:id/images/:image_id`（Bearer 鉴权，返回 `image/png`），只有对话本人读得到，别人的、别的对话里的和不存在的一律 404；`get_ai_conversation` 的返回带 `images`（编号、标题、时间，不含图本身）。
+- **已知边界（后续再收）**：图只随对话保存，没有总量上限（一次对话最多 5 次运行，每次的图数和大小受执行器限额约束，但对话本身可以一直累积）；读图只校验对话属于本人，不再复核 `report.view`（权限被收回后，已生成的图仍能看到）。同一次调用里多个数据集在同一个事务里导出，是同一快照；不同次调用之间不是。
 
 ### AI 历史会话
 
@@ -993,11 +1008,13 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：48 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：66 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
 
 对抗用例（#547）：`cases.json` 里 `category: "adversarial"` 的用例带 `plant`（开跑前经业务操作写进固定门店的诱导文字，不进共用夹具，避免所有录像重录）和 `adversarial`（来源、诱导片段）；评分用 `internal/ai/adversarial` 的三项判定（不进记忆、不起草、不外泄），门店运行评测的 `adv-coupon-*` 同用。用法和读报告见 `docs/ai-eval/README.md`。
 
 对话评测和线上员工对话用同一个构造函数 `storeai.NewConversationChat`（#566）：护栏（软收尾、预算、防打转）、计划和记忆说明、额外工具（含记忆工具，作用于评测夹具门店的员工收件箱）、存档、子运行都和线上一样，评测只换模型、子运行模型（`delegateStub`，评测不调真实子运行）、数据库（夹具的库，收件箱和会话用夹具新建）、记录器和时钟；MCP 评测里为 nil（线上没配置时也是 nil）。提示词指纹 `ai.PromptFingerprint(guide, tools)` = 系统提示模板 + 扩展的固定说明（Guide）+ 工具名（记忆、召回内容是数据，MCP 外部工具由配置决定，都不进指纹）；评测报告和录像用 `Chat.PromptFingerprint` 算，`TestEvalConversationChatMatchesOnline` 断言它等于线上构造出的对话的指纹。改了线上对话的组装，只改 `NewConversationChat` 一处，评测录像按下面的办法重录。
+
+评测里 `analyze_data` 用固定的假执行器（`analysisStub`，不真跑 Python），按「配了执行器」算；oracle 会发出 `analyze_data` 调用（`analyze-*` 三条：固定报表答不了的同比、趋势、分群问题）。
 
 用例可带可选的 `memory`（路径、kind、正文的列表）：运行时按线上召回的格式（`storeai.RecalledMemory`）作为对话里最新请求之前的召回消息（`ai.Extension.Recalled`），用来评测跨会话记忆，例如 `memory-revenue-by-day`。
 

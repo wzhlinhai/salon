@@ -8,6 +8,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -38,6 +39,8 @@ type ConversationChatDeps struct {
 	MCP      *ai.MCP
 	Memory   AlwaysMemory
 	Recalled string
+	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
+	Analysis analysisdata.Executor
 	// NoPlan 和 NoDelegate 只给评测做对照实验：NoPlan 不给计划说明和 plan_update 工具，NoDelegate 不给 delegate 工具。
 	// 零值（线上和评测默认）两样都给；线上的 runConversation 不设。
 	NoPlan, NoDelegate bool
@@ -58,6 +61,15 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	if d.NoPlan {
 		tools, guide = memoryTools, memoryGuidePrompt
 	}
+	extension := ai.Extension{
+		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
+		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
+	}
+	if d.Analysis != nil {
+		extension.Analyzer = analysisdata.New(analysisdata.Config{
+			Exec: d.Analysis, Tx: d.Tx, TenantID: d.TenantID, StoreID: d.StoreID, ConversationID: conversationID, Now: d.Now,
+		})
+	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -70,10 +82,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		}).WithCallRecorder(d.Record).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
-		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(ai.Extension{
-		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
-	})
+		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
 	if d.NoDelegate {
 		chat.WithoutDelegate()
 	}

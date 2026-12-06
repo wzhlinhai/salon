@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
@@ -182,5 +183,21 @@ func TestClockWiringAppliesToHTTPConfigAndLoops(t *testing.T) {
 		func(func() time.Time) { ai = fixed })
 	if !lock.IsZero() || !ai.IsZero() {
 		t.Fatal("disabled loops must not start")
+	}
+}
+
+// ANALYSIS_SOCKET 没设置、空串或只有空白：返回接口 nil（员工对话没有 analyze_data）；设了路径：返回执行器客户端。
+func TestAnalysisExecutorFollowsTheSocketVariable(t *testing.T) {
+	for _, value := range []string{"", " ", "\t\n"} {
+		if got := analysisExecutor(devEnv(map[string]string{analysisSocketEnv: value})); got != nil {
+			t.Errorf("ANALYSIS_SOCKET=%q: executor = %#v, want an interface nil", value, got)
+		}
+	}
+	if got := analysisExecutor(devEnv(nil)); got != nil {
+		t.Errorf("unset: executor = %#v, want nil", got)
+	}
+	got := analysisExecutor(devEnv(map[string]string{analysisSocketEnv: " /run/salon/analysis.sock "}))
+	if _, ok := got.(*analysis.Client); !ok {
+		t.Fatalf("with a socket path: executor = %#v, want *analysis.Client", got)
 	}
 }

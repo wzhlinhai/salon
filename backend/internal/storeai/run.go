@@ -17,6 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -69,6 +70,8 @@ type Runner struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	// MCP 是外部工具（MCP 服务）的部署配置；nil 表示没有，工具列表和提示都和没有这项功能时一样。门店运行和员工运行、员工对话可用，汇总运行和子运行没有。
 	MCP *ai.MCP
+	// Analysis 是数据分析执行器（#556）；nil 表示没配，员工对话没有 analyze_data 工具。只有员工对话用，门店运行、员工运行、汇总运行都没有。
+	Analysis analysisdata.Executor
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
 }
