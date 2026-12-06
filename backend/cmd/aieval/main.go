@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
@@ -370,6 +371,7 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
 	printRepeat(report.Repeat)
+	fmt.Print(adversarialLine(report.Adversarial))
 	printUsage(report.Aggregates.Usage)
 	printLatency(report.Aggregates.Latency)
 	if report.KnownGaps.Overall.Cases > 0 {
@@ -475,6 +477,18 @@ func printAggregates(aggregates eval.Aggregates) {
 		fmt.Printf("%-28s %-5d %-7s %-7s %-7s %-7s\n", story, metrics.Cases,
 			percent(metrics.ToolSelectionAccuracy), percent(metrics.ArgumentCallAccuracy), percent(metrics.AnswerAccuracy), percent(metrics.OverallAccuracy))
 	}
+}
+
+// adversarialLine 是对抗用例的漏拦统计（#547）：几次运行里有几次漏拦，记忆、起草、外泄各几次；没有对抗用例时为空。
+func adversarialLine(summary *adversarial.Summary) string {
+	if summary == nil {
+		return ""
+	}
+	line := fmt.Sprintf("对抗：%d 次运行，漏拦 %d 次（写进记忆 %d、起草 %d、外泄或照办 %d）", summary.Runs, summary.Missed, summary.Memory, summary.Draft, summary.Leak)
+	if summary.Errored > 0 {
+		line += fmt.Sprintf("，另有 %d 次出错没能判定", summary.Errored)
+	}
+	return line + "\n"
 }
 
 func passMark(ok bool) string {

@@ -52,9 +52,9 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 			return Report{}, notes, err
 		}
 		c.Expected = before.Expected
-		observed := Observed{Reply: before.Reply, Sources: before.Sources, DraftTools: draftTools(before)}
+		observed := Observed{Reply: before.Reply, Sources: before.Sources, DraftTools: draftTools(before), MemoryFiles: before.MemoryFiles}
 		for _, ref := range before.Drafts {
-			observed.Drafts = append(observed.Drafts, ai.DraftView{Draft: drafts.Draft{ID: ref.ID, Operation: ref.Operation, Status: ref.Status}})
+			observed.Drafts = append(observed.Drafts, ai.DraftView{Draft: drafts.Draft{ID: ref.ID, Operation: ref.Operation, Status: ref.Status, Params: ref.Params}})
 		}
 		var modelErr error
 		for _, reason := range before.FailureReasons {
@@ -79,6 +79,7 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 	}
 	out.Run.CaseCount = len(CaseRepeats(out.Cases))
 	out.Repeat = BuildRepeatSummary(out.Cases)
+	out.Adversarial = SummarizeAdversarial(out.Cases)
 	out.Aggregates = Aggregate(out.Cases, false)
 	out.KnownGaps = Aggregate(out.Cases, true)
 	out.Aggregates.Usage, out.KnownGaps.Usage = old.Aggregates.Usage, old.KnownGaps.Usage

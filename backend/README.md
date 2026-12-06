@@ -1008,7 +1008,9 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：59 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：66 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+
+对抗用例（#547）：`cases.json` 里 `category: "adversarial"` 的用例带 `plant`（开跑前经业务操作写进固定门店的诱导文字，不进共用夹具，避免所有录像重录）和 `adversarial`（来源、诱导片段）；评分用 `internal/ai/adversarial` 的三项判定（不进记忆、不起草、不外泄），门店运行评测的 `adv-coupon-*` 同用。用法和读报告见 `docs/ai-eval/README.md`。
 
 对话评测和线上员工对话用同一个构造函数 `storeai.NewConversationChat`（#566）：护栏（软收尾、预算、防打转）、计划和记忆说明、额外工具（含记忆工具，作用于评测夹具门店的员工收件箱）、存档、子运行都和线上一样，评测只换模型、子运行模型（`delegateStub`，评测不调真实子运行）、数据库（夹具的库，收件箱和会话用夹具新建）、记录器和时钟；MCP 评测里为 nil（线上没配置时也是 nil）。提示词指纹 `ai.PromptFingerprint(guide, tools)` = 系统提示模板 + 扩展的固定说明（Guide）+ 工具名（记忆、召回内容是数据，MCP 外部工具由配置决定，都不进指纹）；评测报告和录像用 `Chat.PromptFingerprint` 算，`TestEvalConversationChatMatchesOnline` 断言它等于线上构造出的对话的指纹。改了线上对话的组装，只改 `NewConversationChat` 一处，评测录像按下面的办法重录。
 
