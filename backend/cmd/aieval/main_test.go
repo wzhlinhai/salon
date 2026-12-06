@@ -190,3 +190,79 @@ func TestRepeatEstimateAndRunsText(t *testing.T) {
 		t.Fatalf("single vs multi = %q", got)
 	}
 }
+
+func TestCheckToggles(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		noPlan, noDel  bool
+		record, replay string
+		want           string
+	}{
+		{"defaults with replay", false, false, "", "c.json", ""},
+		{"defaults with record", false, false, "c.json", "", ""},
+		{"no plan live", true, false, "", "", ""},
+		{"no delegate live", false, true, "", "", ""},
+		{"both live", true, true, "", "", ""},
+		{"no plan with replay", true, false, "", "c.json", "不能和 --replay 同用"},
+		{"no delegate with replay", false, true, "", "c.json", "不能和 --replay 同用"},
+		{"no plan with record", true, false, "c.json", "", "不能和 --record 同用"},
+		{"no delegate with record", false, true, "c.json", "", "不能和 --record 同用"},
+	} {
+		err := checkToggles(tc.noPlan, tc.noDel, tc.record, tc.replay)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T) {
+	t.Setenv("AI_API_KEY", "")
+	for _, args := range [][]string{
+		{"run", "--no-plan", "--replay", "c.json"},
+		{"run", "--no-delegate", "--record", "c.json"},
+	} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "不能和") {
+			t.Fatalf("%v: err = %v", args, err)
+		}
+	}
+	// 开关本身合法：没有 API 密钥时走到密钥缺失，说明参数解析通过，并且能和 --repeat 一起用。
+	if err := run([]string{"run", "--no-plan", "--no-delegate", "--repeat", "5"}); err == nil || !strings.Contains(err.Error(), "AI_API_KEY 未设置") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSubRunRealOnlyForLiveRuns(t *testing.T) {
+	if !subRunReal("", "") || subRunReal("c.json", "") || subRunReal("", "c.json") {
+		t.Fatal("只有不录不放的实跑才接真实子运行")
+	}
+}
+
+func TestSettingsLine(t *testing.T) {
+	if got := settingsLine(eval.RunMeta{}); got != "" {
+		t.Fatalf("默认不打印：%q", got)
+	}
+	got := settingsLine(eval.RunMeta{NoPlan: true, NoDelegate: true, RealSubRun: true})
+	if !strings.Contains(got, "计划") || !strings.Contains(got, "delegate 已关") || strings.Contains(got, "子运行接真实模型") {
+		t.Fatalf("两个都关：%q", got)
+	}
+	if got := settingsLine(eval.RunMeta{RealSubRun: true}); !strings.Contains(got, "子运行接真实模型") {
+		t.Fatalf("真子运行：%q", got)
+	}
+}
+
+func TestWithTogglesFillsTheRunConfig(t *testing.T) {
+	live := withToggles(eval.RunConfig{ModelName: "m"}, toggles{noPlan: true}, "", "")
+	if live.ModelName != "m" || !live.NoPlan || live.NoDelegate || !live.RealSubRun {
+		t.Fatalf("live = %+v", live)
+	}
+	both := withToggles(eval.RunConfig{}, toggles{noDelegate: true}, "", "")
+	if both.NoPlan || !both.NoDelegate {
+		t.Fatalf("no-delegate = %+v", both)
+	}
+	if got := withToggles(eval.RunConfig{}, toggles{}, "c.json", ""); got.NoPlan || got.NoDelegate || got.RealSubRun {
+		t.Fatalf("record = %+v", got)
+	}
+	if got := withToggles(eval.RunConfig{}, toggles{}, "", "c.json"); got.RealSubRun {
+		t.Fatalf("replay = %+v", got)
+	}
+}

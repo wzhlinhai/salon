@@ -1,6 +1,6 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
-//	aieval run [--repeat N] [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval run [--repeat N] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
@@ -30,7 +30,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -55,6 +55,8 @@ func run(args []string) (err error) {
 		record := fs.String("record", "", "把模型响应记录为 cassette")
 		replay := fs.String("replay", "", "离线重放 cassette，不访问模型")
 		repeat := fs.Int("repeat", 1, "每条用例跑几次，区分波动和真变化（不能和 --record、--replay 同用）")
+		noPlan := fs.Bool("no-plan", false, "不给计划说明和 plan_update 工具（去留实验；不能和 --record、--replay 同用）")
+		noDelegate := fs.Bool("no-delegate", false, "不给 delegate 工具（去留实验；不能和 --record、--replay 同用）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -67,7 +69,10 @@ func run(args []string) (err error) {
 		if err := checkRepeat(*repeat, *record, *replay); err != nil {
 			return err
 		}
-		return runSuite(*out, *record, *replay, *repeat)
+		if err := checkToggles(*noPlan, *noDelegate, *record, *replay); err != nil {
+			return err
+		}
+		return runSuite(*out, *record, *replay, *repeat, toggles{noPlan: *noPlan, noDelegate: *noDelegate})
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -77,7 +82,7 @@ func run(args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		return runSuite(out, "", cassette, 1)
+		return runSuite(out, "", cassette, 1, toggles{})
 	case "compare":
 		files, allow, err := compareArgs(args[1:])
 		if err != nil {
@@ -115,6 +120,33 @@ func checkRepeat(repeat int, record, replay string) error {
 	return nil
 }
 
+// toggles 是去留实验的开关：关计划说明和 plan_update、关 delegate；零值是线上的样子。
+type toggles struct{ noPlan, noDelegate bool }
+
+// checkToggles 校验 --no-plan、--no-delegate：录像按默认的提示词和工具集录制，关了开关请求就对不上，所以不能和 --record、--replay 同用。
+func checkToggles(noPlan, noDelegate bool, record, replay string) error {
+	if !noPlan && !noDelegate {
+		return nil
+	}
+	if replay != "" {
+		return errors.New("--no-plan、--no-delegate 改变发给模型的请求，不能和 --replay 同用（录像按默认请求录制）")
+	}
+	if record != "" {
+		return errors.New("--no-plan、--no-delegate 不能和 --record 同用：录像要和线上默认的请求一致")
+	}
+	return nil
+}
+
+// subRunReal 报告这次运行的 delegate 子运行要不要接真实模型：只有实跑（不录、不放）才接；
+// 录像和重放里没有子运行的模型响应，仍用固定假模型，保持录像可重放。
+func subRunReal(record, replay string) bool { return record == "" && replay == "" }
+
+// withToggles 把去留实验的开关和子运行用不用真实模型填进评测配置。
+func withToggles(cfg eval.RunConfig, t toggles, record, replay string) eval.RunConfig {
+	cfg.NoPlan, cfg.NoDelegate, cfg.RealSubRun = t.noPlan, t.noDelegate, subRunReal(record, replay)
+	return cfg
+}
+
 // repeatEstimate 是 --repeat 大于 1 时跑之前打印的用量估计：对话次数、单次最长时间和总时间上界。
 // 评测里的对话不设单次花费预算，只有 ai.AskTimeout 的时限，所以花费只能说是单次跑的几倍。
 func repeatEstimate(cases, repeat int) string {
@@ -124,7 +156,7 @@ func repeatEstimate(cases, repeat int) string {
 		conversations, cases, repeat, ai.AskTimeout.Seconds(), worst.Minutes(), repeat)
 }
 
-func runSuite(outPath, recordPath, replayPath string, repeat int) error {
+func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles) error {
 	suite, err := eval.LoadSuite()
 	if err != nil {
 		return err
@@ -178,10 +210,10 @@ func runSuite(outPath, recordPath, replayPath string, repeat int) error {
 		fmt.Println(repeatEstimate(len(suite.Cases), repeat))
 	}
 	tb := eval.NewCLITB()
-	report, err := eval.Run(context.Background(), tb, suite, eval.RunConfig{
+	report, err := eval.Run(context.Background(), tb, suite, withToggles(eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(replayPath),
 		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: repeat,
-	}, factory)
+	}, t, recordPath, replayPath), factory)
 	if err != nil {
 		tb.RunCleanups()
 		return err
@@ -217,6 +249,9 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 	}
 	fmt.Printf("比较：%s → %s\n", oldPath, newPath)
 	fmt.Printf("用例文件：%s → %s\n", shortHash(comparison.OldCaseFileHash), shortHash(comparison.NewCaseFileHash))
+	for _, note := range comparison.Settings {
+		fmt.Printf("注意：两份报告的运行开关不同，%s\n", note)
+	}
 	fmt.Println("\n指标")
 	for _, metric := range comparison.Metrics {
 		fmt.Printf("  %-22s %6.1f%% → %6.1f%%  Δ%+6.1f  (%d → %d)\n",
@@ -315,6 +350,9 @@ func printReport(report eval.Report) {
 	meta := report.Run
 	fmt.Printf("AI 评测：%s（%s）\n", meta.Model, meta.BaseURLHost)
 	fmt.Printf("用例 %d 条，提示词指纹 %s，用例文件 %s\n", meta.CaseCount, shortHash(meta.PromptHash), shortHash(meta.CaseFileHash))
+	if line := settingsLine(meta); line != "" {
+		fmt.Println(line)
+	}
 	fmt.Printf("%-30s %-7s %-7s %-7s %-7s %-7s\n", "用例", "工具", "参数", "回答", "工具成功", "通过")
 	for _, result := range report.Cases {
 		name := result.ID
@@ -337,6 +375,24 @@ func printReport(report eval.Report) {
 	if report.KnownGaps.Overall.Cases > 0 {
 		fmt.Printf("\n已知缺口（单独统计）：%d 条，通过率 %.1f%%\n", report.KnownGaps.Overall.Cases, report.KnownGaps.Overall.OverallAccuracy*100)
 	}
+}
+
+// settingsLine 是运行开关一行：只在有开关偏离默认时才有（关计划、关 delegate、子运行接了真实模型）。
+func settingsLine(meta eval.RunMeta) string {
+	var parts []string
+	if meta.NoPlan {
+		parts = append(parts, "计划说明和 plan_update 已关")
+	}
+	if meta.NoDelegate {
+		parts = append(parts, "delegate 已关")
+	}
+	if meta.RealSubRun && !meta.NoDelegate {
+		parts = append(parts, "delegate 子运行接真实模型")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "开关：" + strings.Join(parts, "；")
 }
 
 // printRepeat 打印每条用例跑多次的汇总：通过率按次数算，多数通过的用例数，以及有过有不过的用例。没跑多次时不打印。

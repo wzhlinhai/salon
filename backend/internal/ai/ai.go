@@ -140,6 +140,7 @@ type Chat struct {
 	sleep        func(ctx context.Context, d time.Duration) error
 	subModel     Model
 	subRuns      SubRunStore
+	noDelegate   bool
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
 	stream       StreamFunc
@@ -215,6 +216,12 @@ func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
 	return c
 }
 
+// WithoutDelegate 让对话不带 delegate 工具（模型看不到、也派不了子运行）；只给评测做对照实验用，线上不调。返回自身，便于链式构造。
+func (c *Chat) WithoutDelegate() *Chat {
+	c.noDelegate = true
+	return c
+}
+
 // WithMCP 设置外部工具（MCP）：m 为 nil 表示没有；check 在每次外部调用发出前检查参数里的全部字符串，返回错误就拒绝这次调用。返回自身，便于链式构造。
 func (c *Chat) WithMCP(m *MCP, check func(ctx context.Context, texts []string) error) *Chat {
 	c.mcp, c.mcpCheck = m, check
@@ -243,7 +250,11 @@ func (c *Chat) WithExtension(e Extension) *Chat {
 
 // tools 是这次提问给模型的工具列表：注册表里调用者可用的对话工具、扩展工具、delegate、load_skill、外部工具、循环内置工具，顺序固定。
 func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
-	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), external...)
+	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
+	if !c.noDelegate {
+		tools = append(tools, DelegateTool)
+	}
+	tools = append(append(tools, LoadSkillTool), external...)
 	return append(tools, LoopTools...)
 }
 
@@ -333,9 +344,13 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	if subModel == nil {
 		subModel = model
 	}
-	loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
+	if !c.noDelegate {
+		loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
+	}
 	if guard != nil {
-		loop.Delegate.Parent, loop.Delegate.Budget = guard, c.subGuard
+		if loop.Delegate != nil {
+			loop.Delegate.Parent, loop.Delegate.Budget = guard, c.subGuard
+		}
 		// 进软收尾后对话没有结束工具：不再发工具，模型只能直接回复；每次软收尾只追加一次提醒。
 		loop.ModelTools = func(tools []ops.Tool) []ops.Tool {
 			if guard.Reason() != "" {

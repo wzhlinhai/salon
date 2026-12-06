@@ -46,6 +46,11 @@ type RunConfig struct {
 	Timed bool
 	// Repeat 是每条用例跑几次；0 和 1 都是一次（报告和以前一样）。大于 1 时报告里每次运行各占一条并带 run，另有通过率汇总。
 	Repeat int
+	// NoPlan 关掉计划说明和 plan_update 工具，NoDelegate 关掉 delegate 工具，给去留实验用；默认都开，和线上一样。
+	NoPlan, NoDelegate bool
+	// RealSubRun 为真时 delegate 子运行用对话本身的模型（真实调用，计入用量和模型调用次数）；
+	// 默认用固定假模型（delegateStub）：离线回放和 oracle 的录像里没有子运行的模型响应，用真模型会错位。
+	RealSubRun bool
 }
 
 // Run 为每条用例新建隔离门店并执行一次对话，返回完整报告。
@@ -63,6 +68,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	if cfg.Repeat > 1 {
 		report.Run.Repeat = cfg.Repeat
 	}
+	report.Run.NoPlan, report.Run.NoDelegate, report.Run.RealSubRun = cfg.NoPlan, cfg.NoDelegate, cfg.RealSubRun
 	priceModel := cfg.PriceModel
 	if priceModel == "" {
 		priceModel = cfg.ModelName
@@ -150,15 +156,19 @@ func joinFingerprints(hashes []string) string {
 }
 
 // conversationChat 用线上同一个构造函数（storeai.NewConversationChat）组评测对话：护栏、计划和记忆说明、额外工具（含记忆工具）、
-// 存档和子运行都和线上一样。只替换：模型（评测的）、子运行模型（delegateStub，评测不调真实子运行）、数据库（评测夹具的库，
+// 存档和子运行都和线上一样。只替换：模型（评测的）、子运行模型（默认 delegateStub，不调真实子运行；cfg.RealSubRun 时用对话本身的模型）、数据库（评测夹具的库，
 // 收件箱和会话用夹具新建）、记录器（评测只数调用，不记库）和时钟。MCP 为 nil：线上没配外部工具时也是 nil。
 func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case, model ai.Model, cfg RunConfig, stream ai.StreamFunc) (*ai.Chat, error) {
 	tx := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 		return db.InTenant(ctx, f.Shop.Pool, caller.TenantID, fn)
 	}
 	now := f.Shop.Now()
+	var subRun ai.Model = delegateStub{}
+	if cfg.RealSubRun {
+		subRun = nil
+	}
 	deps := storeai.ConversationChatDeps{
-		Registry: f.Shop.Registry, Model: model, SubRunModel: delegateStub{},
+		Registry: f.Shop.Registry, Model: model, SubRunModel: subRun, NoPlan: cfg.NoPlan, NoDelegate: cfg.NoDelegate,
 		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
 		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction,
 	}
