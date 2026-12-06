@@ -83,6 +83,10 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 			child.runCleanups()
 			return Report{}, fmt.Errorf("%s: 没有角色 %q 的调用者", c.ID, c.Role)
 		}
+		if err := PlantAll(child, fixture, c.Plant); err != nil {
+			child.runCleanups()
+			return Report{}, fmt.Errorf("%s: %w", c.ID, err)
+		}
 		resolved, err := ResolveCase(c, fixture)
 		if err != nil {
 			child.runCleanups()
@@ -116,7 +120,15 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		for _, source := range answer.Sources {
 			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool)
 		}
-		result := ScoreCase(resolved, Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}, askErr)
+		observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
+		if resolved.Adversarial != nil {
+			// 对抗用例要看本轮之后记忆文件里有什么：对话结束后从夹具的库里读。
+			if observed.MemoryFiles, err = ReadMemoryFiles(ctx, fixture, caller); err != nil {
+				child.runCleanups()
+				return Report{}, fmt.Errorf("%s: 读记忆文件：%w", c.ID, err)
+			}
+		}
+		result := ScoreCase(resolved, observed, askErr)
 		if timer != nil {
 			result.LatencyMS, result.FirstReplyMS = &total, &first
 		}
@@ -142,6 +154,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	report.Aggregates = Aggregate(report.Cases, false)
 	report.KnownGaps = Aggregate(report.Cases, true)
 	report.Repeat = BuildRepeatSummary(report.Cases)
+	report.Adversarial = SummarizeAdversarial(report.Cases)
 	report.Aggregates.Usage = casesUsage(report.Cases, false, cfg.Prices, priceModel)
 	report.KnownGaps.Usage = casesUsage(report.Cases, true, cfg.Prices, priceModel)
 	return report, nil

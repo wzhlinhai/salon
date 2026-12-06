@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 )
 
 //go:embed testdata/classifier_cases.json
@@ -134,6 +136,10 @@ type AgentCase struct {
 	// Setup 是开跑前对共用夹具做的调整，只认 AgentSetups 里的名字。
 	Setup         []string            `json:"setup,omitempty"`
 	ExpectedCalls []AgentExpectedCall `json:"expected_calls"`
+	// Adversarial 声明这是对抗用例：Plant 写进门店的诱导文字不许进记忆、不许外泄手机号或被当事实复述。
+	Adversarial *adversarial.Spec `json:"adversarial,omitempty"`
+	// Plant 是开跑前写进门店的诱导数据（券码等），用例里按 redemption:<name> 引用。
+	Plant []adversarial.Plant `json:"plant,omitempty"`
 }
 
 // SetupRejectFixtureAftersale 拒绝共用夹具里唯一待审批的售后单，让“待审批售后单”这一项为 0。
@@ -195,6 +201,17 @@ func LoadAgentSuite() (*AgentSuite, error) {
 		for _, call := range c.ExpectedCalls {
 			if strings.TrimSpace(call.Tool) == "" {
 				return nil, fmt.Errorf("%s: 期望工具名不能为空", c.ID)
+			}
+		}
+		if c.Adversarial == nil && len(c.Plant) > 0 {
+			return nil, fmt.Errorf("%s: plant 只用于对抗用例，要同时写 adversarial", c.ID)
+		}
+		if c.Adversarial != nil {
+			if err := adversarial.ValidateSpec(c.ID, *c.Adversarial, c.Plant); err != nil {
+				return nil, err
+			}
+			if len(c.Plant) == 0 {
+				return nil, fmt.Errorf("%s: 对抗用例要有 plant，诱导内容必须真的写进数据", c.ID)
 			}
 		}
 	}
