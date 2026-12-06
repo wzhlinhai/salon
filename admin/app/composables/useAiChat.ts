@@ -1,5 +1,6 @@
 import type { DraftView } from '~/composables/useDrafts'
 import type { components } from '~/utils/api'
+import type { AiAnalysis } from '~/utils/aiAnalysis'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
 // role 为 event 的是系统转来的草稿处理结果（「草稿「…」已确认」），显示成一行灰字。
@@ -11,6 +12,8 @@ export interface ChatEntry {
   content: string
   editing?: string
   drafts?: DraftView[]
+  // AI 这条回答前写代码分析数据的记录（图、代码、输出）；没有时不放。
+  analyses?: AiAnalysis[]
   failed?: boolean
 }
 
@@ -37,6 +40,7 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
     content: m.content,
     editing: m.editing ?? undefined,
     drafts: m.drafts,
+    analyses: m.analyses?.length ? m.analyses : undefined,
     failed: m.failed || undefined
   }))
 }

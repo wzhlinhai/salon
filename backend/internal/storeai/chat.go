@@ -303,10 +303,7 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 				}
 			}
 		}
-		if _, err := q.AddAIConversationFailure(ctx, dbgen.AddAIConversationFailureParams{
-			TenantID: conversation.TenantID, StoreID: conversation.StoreID, ConversationID: conversation.ID,
-			Content: conversationFailureText(runErr), CreatedAt: timestamp(now),
-		}); err != nil {
+		if _, err := aiconversations.AddFailureMessage(ctx, q, conversation.TenantID, conversation.StoreID, conversation.ID, event.ID, now, conversationFailureText(runErr)); err != nil {
 			return err
 		}
 	}
@@ -509,7 +506,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 {
 			return nil
 		}
-		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, in.Now, answer)
+		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, *runEventID(in.Events), in.Now, answer)
 		if err != nil {
 			return err
 		}

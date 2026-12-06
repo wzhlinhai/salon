@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
@@ -258,13 +259,88 @@ func (e *fakeExec) Run(_ context.Context, files map[string][]byte, code string) 
 }
 
 func newService(f *eval.Fixture, exec analysisdata.Executor) *analysisdata.Service {
+	svc, _ := newServiceIn(f, exec)
+	return svc
+}
+
+// newServiceIn 在本店新开一个员工对话，返回挂着它的 analyze_data 工具和对话编号。
+func newServiceIn(f *eval.Fixture, exec analysisdata.Executor) (*analysisdata.Service, uuid.UUID) {
+	owner := f.Callers["owner"]
+	var conversation uuid.UUID
+	err := db.InTenant(context.Background(), f.Shop.Pool, owner.TenantID, func(q *dbgen.Queries) error {
+		c, err := aiconversations.OpenConversation(context.Background(), q, owner, f.Now, nil, "分析")
+		conversation = c.ID
+		return err
+	})
+	if err != nil {
+		panic(err)
+	}
 	return analysisdata.New(analysisdata.Config{
-		Exec: exec, TenantID: f.Callers["owner"].TenantID, StoreID: f.Callers["owner"].StoreID, ConversationID: uuid.New(),
+		Exec: exec, TenantID: owner.TenantID, StoreID: owner.StoreID, ConversationID: conversation, RunID: testRun,
 		Now: func() time.Time { return f.Now },
 		Tx: func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
-			return db.InTenant(ctx, f.Shop.Pool, f.Callers["owner"].TenantID, fn)
+			return db.InTenant(ctx, f.Shop.Pool, owner.TenantID, fn)
 		},
-	})
+	}), conversation
+}
+
+var testRun = uuid.MustParse("00000000-0000-7000-8000-0000000000a1")
+
+type storedAnalysis struct {
+	ID, RunID                   uuid.UUID
+	MessageID                   *uuid.UUID
+	Datasets                    []string
+	Code, Output                string
+	ExitCode                    int
+	TimedOut, Truncated         bool
+	ImageTitles                 []string
+	ImagesWithoutThisAnalysisID int
+}
+
+// storedAnalyses 直接读本店所有分析记录（含还没挂到回答上的）和它们的图。
+func storedAnalyses(t *testing.T, f *eval.Fixture) []storedAnalysis {
+	t.Helper()
+	ctx := context.Background()
+	tx := dbtest.AppTx(t, f.Shop.Pool, f.Callers["owner"].TenantID)
+	defer dbtest.Rollback(t, tx)
+	rows, err := tx.Query(ctx, `SELECT id, run_id, message_id, datasets, code, output, exit_code, timed_out, truncated FROM ai_analyses ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []storedAnalysis
+	for rows.Next() {
+		var a storedAnalysis
+		if err := rows.Scan(&a.ID, &a.RunID, &a.MessageID, &a.Datasets, &a.Code, &a.Output, &a.ExitCode, &a.TimedOut, &a.Truncated); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range out {
+		imgs, err := tx.Query(ctx, `SELECT title FROM ai_analysis_images WHERE analysis_id = $1 ORDER BY created_at, id`, out[i].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for imgs.Next() {
+			var title string
+			if err := imgs.Scan(&title); err != nil {
+				t.Fatal(err)
+			}
+			out[i].ImageTitles = append(out[i].ImageTitles, title)
+		}
+		imgs.Close()
+	}
+	var orphan int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM ai_analysis_images WHERE analysis_id IS NULL`).Scan(&orphan); err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > 0 {
+		out[0].ImagesWithoutThisAnalysisID = orphan
+	}
+	return out
 }
 
 func TestCallRejectsAndExplains(t *testing.T) {
@@ -388,5 +464,65 @@ func TestCallSavesImagesAndTellsTheModelOnlyTheTitles(t *testing.T) {
 	})
 	if err != nil || len(stored) != 2 || stored[0].Title != "染发复购率" || stored[1].Title != "月度趋势" {
 		t.Fatalf("stored = %+v, err = %v", stored, err)
+	}
+}
+
+// 执行器真跑了就存一条分析记录：代码、去重后的数据集（英文名）、文字输出、退出码、超时和截断；图带着它的编号；还没挂到回答上。
+func TestCallStoresTheAnalysisRecordWithItsImages(t *testing.T) {
+	f := eval.Seed(t)
+	png := []byte("\x89PNG\r\n\x1a\nfake-image")
+	exec := &fakeExec{result: analysis.Result{
+		ExitCode: 1, Output: "Traceback: boom", Truncated: true, TimedOut: true,
+		Images: []analysis.Image{{Name: "趋势.png", PNG: png}, {Name: "分布.png", PNG: png}},
+	}}
+	svc, _ := newServiceIn(f, exec)
+	if _, err := svc.Call(context.Background(), f.Callers["owner"], `{"datasets":["orders","items","orders"],"code":"print(1/0)"}`); err != nil {
+		t.Fatal(err)
+	}
+	got := storedAnalyses(t, f)
+	if len(got) != 1 {
+		t.Fatalf("stored analyses = %+v, want 1", got)
+	}
+	a := got[0]
+	if a.Code != "print(1/0)" || !slices.Equal(a.Datasets, []string{"orders", "items"}) || a.Output != "Traceback: boom" ||
+		a.ExitCode != 1 || !a.TimedOut || !a.Truncated || a.MessageID != nil || a.RunID != testRun {
+		t.Errorf("analysis = %+v", a)
+	}
+	if !slices.Equal(a.ImageTitles, []string{"趋势", "分布"}) || a.ImagesWithoutThisAnalysisID != 0 {
+		t.Errorf("images of the analysis = %v, images without analysis = %d", a.ImageTitles, a.ImagesWithoutThisAnalysisID)
+	}
+}
+
+// 没跑到执行器的（规则错误、执行器不可用、输入不合法）不存分析记录。
+func TestCallStoresNothingWhenTheExecutorNeverRan(t *testing.T) {
+	f := eval.Seed(t)
+	owner := f.Callers["owner"]
+	svc, _ := newServiceIn(f, &fakeExec{})
+	for _, args := range []string{`{"datasets":["orders"],"code":" "}`, `{"datasets":["secrets"],"code":"print(1)"}`, `{"datasets":[],"code":"print(1)"}`} {
+		if _, err := svc.Call(context.Background(), owner, args); err == nil {
+			t.Errorf("%s: want an error", args)
+		}
+	}
+	for _, execErr := range []error{analysis.ErrUnavailable, analysis.ErrInvalidInput, errors.New("别的错")} {
+		svc, _ := newServiceIn(f, &fakeExec{err: execErr})
+		if _, err := svc.Call(context.Background(), owner, `{"datasets":["orders"],"code":"print(1)"}`); err == nil {
+			t.Errorf("%v: want an error", execErr)
+		}
+	}
+	if got := storedAnalyses(t, f); len(got) != 0 {
+		t.Fatalf("stored analyses = %+v, want none", got)
+	}
+}
+
+// 脚本出错、没有图的分析照样存（出错的代码正是员工想看的）。
+func TestCallStoresAFailedScriptWithoutImages(t *testing.T) {
+	f := eval.Seed(t)
+	svc, _ := newServiceIn(f, &fakeExec{result: analysis.Result{ExitCode: 2, Output: "NameError"}})
+	if _, err := svc.Call(context.Background(), f.Callers["owner"], `{"datasets":["customers"],"code":"oops"}`); err != nil {
+		t.Fatal(err)
+	}
+	got := storedAnalyses(t, f)
+	if len(got) != 1 || got[0].ExitCode != 2 || got[0].Output != "NameError" || len(got[0].ImageTitles) != 0 {
+		t.Fatalf("stored = %+v", got)
 	}
 }
