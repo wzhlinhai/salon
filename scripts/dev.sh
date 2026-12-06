@@ -12,6 +12,7 @@
 #   scripts/dev.sh status  显示各部分是否在运行
 #   scripts/dev.sh mcp-up   起假 MCP 服务的隔离容器（见下）；mcp-down 停掉并删除它们
 #   scripts/dev.sh analysis-up   起数据分析执行器的隔离容器（见下）；analysis-down 停掉并删除它
+#   scripts/dev.sh browser-up    起 AI 浏览器的隔离容器、出站代理（和可选的假商家后台，见下）；browser-down 停掉并删除它们
 #
 # 假 MCP 服务（验收 AI 接 MCP 用，只读、固定内容）：MCP_FAKE=on scripts/dev.sh up 时，up 先 mcp-up，再给后端设 AI_MCP_SERVERS 指向它；
 # 默认不开，免得开发库里的真模型看到假工具。down 只在本 worktree 起过时才 mcp-down（mcp-up 写 .dev/mcp-<端口>/.up 作标记）；mcp-down 子命令照旧无条件清。mcp-up 和 mcp-down 只动 salon-mcp- 开头的容器、网络、卷和镜像。
@@ -26,7 +27,18 @@
 # ANALYSIS_EXEC=on 时 up 把这个 socket 路径作为 ANALYSIS_SOCKET 交给后端，员工对话才有 analyze_data 工具（#556）；没开执行器时后端没有这个工具。
 # analysis-up 和 analysis-down 只动 salon-analysis- 开头的容器、卷和镜像。
 #
-# 环境变量：DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
+# AI 浏览器（ADR-0017，#558，服务在 cmd/browser，出站代理 cmd/browserproxy，假商家后台 cmd/fakemerchant）：只有 browser-up 和 browser-down，不接进 up（浏览器还没接进 AI）。
+# 三个容器：浏览器（Chromium 加 Playwright 的窄接口）、出站代理、假商家后台（只有 BROWSER_FAKE_MERCHANT=on 才起）。网络：
+#   salon-browser-int-<名字>      --internal，且网桥不带 IPv4 地址（inhibit_ipv4：否则容器能经网桥地址连到宿主机上监听 0.0.0.0 的端口）；浏览器和代理在这里
+#   salon-browser-egress-<名字>   普通网络，只有代理（和假商家后台）在这里
+# 浏览器容器只接入内部网络，网络上只有代理；它只在 .dev/browser-<名字>/sock/browser.sock 上监听（bind mount，socket 0600，属宿主机当前用户，容器也以这个用户运行）。
+# 浏览器容器：--read-only（Chromium 要写的 /tmp 是 tmpfs）、非 root、--cap-drop ALL、no-new-privileges、限 CPU、内存和进程数、不带 docker run 的环境变量（镜像只设 HOME=/tmp）。
+# 代理和假商家后台是 scratch 镜像里的静态二进制，同样 --read-only、65534、--cap-drop ALL、限资源。代理放行的域名由 DEV_BROWSER_ALLOW（逗号分隔，默认空）给，
+# 假商家后台起来时自动加上 merchant.test；假商家后台在出站网络上有两个别名 merchant.test（放行）和 other.test（不放行），页面在 http://merchant.test:8080/。
+# 只读模式放行的非 GET 路径由 DEV_BROWSER_POST_ALLOW 给（假商家后台时默认 /api/query），写操作字样由 DEV_BROWSER_WRITE_WORDS 给（默认用服务里的内置列表）。
+# browser-up 和 browser-down 只动 salon-browser- 开头的容器、网络和镜像。
+#
+# 环境变量：DEV_BROWSER_NAME（实例名，默认 dev，决定容器、网络、镜像和目录名，只允许小写字母、数字和连字符）、BROWSER_FAKE_MERCHANT、DEV_BROWSER_ALLOW、DEV_BROWSER_POST_ALLOW、DEV_BROWSER_WRITE_WORDS、DEV_BROWSER_MAX_SESSIONS（同时会话数上限，默认 4）、DEV_BROWSER_IDLE_SECONDS（会话闲置多久自动关，默认 600）、DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
 # 开发时钟（营业日彩排用，见 scripts/mgj/README.md）：DEV_CLOCK_START（如 2026-09-19T09:00:00+08:00）和 DEV_CLOCK_SPEED（如 12）原样传给后端，
 # 后端的业务"现在"就从 START 起按 SPEED 倍速走；up 总是给后端设 DEV_MODE=1（开发环境脚本，只有它允许时钟变量）。已有数据库换时钟：down 再 up。
@@ -60,6 +72,20 @@ ANALYSIS_SOCK="salon-analysis-sock-$ANALYSIS_NAME"
 ANALYSIS_APP="salon-analysis-app-$ANALYSIS_NAME"
 ANALYSIS_IMAGE="salon-analysis:$ANALYSIS_NAME"
 ANALYSIS_DIR="$ROOT/.dev/analysis-$ANALYSIS_NAME"
+BROWSER_NAME="${DEV_BROWSER_NAME:-dev}"
+if [[ ! "$BROWSER_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+  echo "DEV_BROWSER_NAME 只能是小写字母、数字和连字符，以字母或数字开头，最长 32 个字符：$BROWSER_NAME" >&2
+  exit 2
+fi
+BROWSER_INT="salon-browser-int-$BROWSER_NAME"
+BROWSER_EGRESS="salon-browser-egress-$BROWSER_NAME"
+BROWSER_APP="salon-browser-app-$BROWSER_NAME"
+BROWSER_PROXY="salon-browser-proxy-$BROWSER_NAME"
+BROWSER_MERCHANT="salon-browser-merchant-$BROWSER_NAME"
+BROWSER_IMAGE="salon-browser:$BROWSER_NAME"
+BROWSER_PROXY_IMAGE="salon-browser-proxy:$BROWSER_NAME"
+BROWSER_MERCHANT_IMAGE="salon-browser-merchant:$BROWSER_NAME"
+BROWSER_DIR="$ROOT/.dev/browser-$BROWSER_NAME"
 OWNER_ACCOUNT=boss
 OWNER_PASSWORD=owner-password
 
@@ -276,6 +302,61 @@ analysis_down() {
   rm -rf "$ANALYSIS_DIR"
 }
 
+# AI 浏览器三个容器共用的隔离参数：只读根文件系统、不能提权、丢掉全部能力、限 CPU、内存和进程数；不传任何环境变量。
+BROWSER_SANDBOX=(--read-only --cap-drop ALL --security-opt no-new-privileges)
+
+# 起 AI 浏览器：编译代理和假商家后台的静态二进制再做镜像，浏览器镜像第一次构建要下载基础镜像、Alpine 的 Chromium 和 npm 包，慢。
+browser_up() {
+  browser_down
+  mkdir -p "$BROWSER_DIR/build" "$BROWSER_DIR/proxy" "$BROWSER_DIR/merchant" "$BROWSER_DIR/sock"
+  chmod 700 "$BROWSER_DIR/sock" # socket 所在目录只有当前用户进得去（socket 本身由服务设成 0600）
+  touch "$BROWSER_DIR/.up" # 标记这个 worktree 起过浏览器；down 只在有标记时才清
+  local allow="${DEV_BROWSER_ALLOW:-}" post_allow="${DEV_BROWSER_POST_ALLOW:-}" fake=0 proxy_flags=()
+  if [ "${BROWSER_FAKE_MERCHANT:-}" = on ]; then
+    fake=1
+    # 假商家后台在私网里、监听 8080：只有开发时才放开这两项，代理默认只放 80/443、拒私网地址。
+    proxy_flags=(-allow-private -http-ports 80,443,8080 -connect-ports 443,8080)
+    allow="${allow:+$allow,}merchant.test"
+    post_allow="${post_allow:-/api/query}"
+  fi
+  (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux go build -o "$BROWSER_DIR/proxy/browserproxy" ./cmd/browserproxy)
+  cp "$ROOT/backend/cmd/browserproxy/Dockerfile" "$BROWSER_DIR/proxy/"
+  cp "$ROOT/backend/cmd/browser/"{Dockerfile,package.json,package-lock.json,server.js} "$BROWSER_DIR/build/"
+  docker build -q -t "$BROWSER_IMAGE" "$BROWSER_DIR/build" >/dev/null
+  docker build -q -t "$BROWSER_PROXY_IMAGE" "$BROWSER_DIR/proxy" >/dev/null
+  docker network create --internal --opt com.docker.network.bridge.inhibit_ipv4=true "$BROWSER_INT" >/dev/null
+  docker network create "$BROWSER_EGRESS" >/dev/null
+  # 代理先接内部网络创建，再接出站网络，最后启动：它是内部网络里唯一通向外面的地方。
+  docker create --name "$BROWSER_PROXY" --network "$BROWSER_INT" --user 65534:65534 "${BROWSER_SANDBOX[@]}" --cpus 0.5 --memory 64m --pids-limit 64 \
+    "$BROWSER_PROXY_IMAGE" -listen :3128 -allow "$allow" "${proxy_flags[@]}" >/dev/null
+  docker network connect "$BROWSER_EGRESS" "$BROWSER_PROXY"
+  docker start "$BROWSER_PROXY" >/dev/null
+  if [ "$fake" = 1 ]; then
+    (cd "$ROOT/backend" && CGO_ENABLED=0 GOOS=linux go build -o "$BROWSER_DIR/merchant/fakemerchant" ./cmd/fakemerchant)
+    cp "$ROOT/backend/cmd/fakemerchant/Dockerfile" "$BROWSER_DIR/merchant/"
+    docker build -q -t "$BROWSER_MERCHANT_IMAGE" "$BROWSER_DIR/merchant" >/dev/null
+    docker run -d --name "$BROWSER_MERCHANT" --network "$BROWSER_EGRESS" --network-alias merchant.test --network-alias other.test --user 65534:65534 \
+      "${BROWSER_SANDBOX[@]}" --cpus 0.25 --memory 32m --pids-limit 32 "$BROWSER_MERCHANT_IMAGE" -listen :8080 >/dev/null
+  fi
+  # --restart unless-stopped：Chromium 崩溃或被 OOM 杀掉时服务退出，由 Docker 拉起（browser-down 用 rm -f，照样清得掉）。
+  docker run -d --name "$BROWSER_APP" --restart unless-stopped --network "$BROWSER_INT" --user "$(id -u):$(id -g)" -v "$BROWSER_DIR/sock:/sock" \
+    --tmpfs /tmp:rw,noexec,nosuid,size=512m --shm-size 256m "${BROWSER_SANDBOX[@]}" --cpus 1 --memory 1g --memory-swap 1g --pids-limit 512 \
+    "$BROWSER_IMAGE" --listen /sock/browser.sock --proxy "http://$BROWSER_PROXY:3128" --write-words "${DEV_BROWSER_WRITE_WORDS:-}" --post-allow "$post_allow" \
+    --max-sessions "${DEV_BROWSER_MAX_SESSIONS:-4}" --idle-seconds "${DEV_BROWSER_IDLE_SECONDS:-600}" >/dev/null
+  wait_for "browser service" curl --max-time 2 -sf --unix-socket "$BROWSER_DIR/sock/browser.sock" http://browser/healthz
+  wait_for "browser proxy" docker exec "$BROWSER_PROXY" /browserproxy -probe 127.0.0.1:3128
+  if [ "$fake" = 1 ]; then wait_for "fake merchant" docker exec "$BROWSER_PROXY" /browserproxy -probe merchant.test:8080; fi
+  log "browser: unix:$BROWSER_DIR/sock/browser.sock  (sandboxed chromium; proxy allows: ${allow:-nothing})"
+}
+
+# 停掉并删除 AI 浏览器的容器、网络和镜像；没起就什么都不做。
+browser_down() {
+  docker rm -f "$BROWSER_APP" "$BROWSER_PROXY" "$BROWSER_MERCHANT" >/dev/null 2>&1 || true
+  docker network rm "$BROWSER_INT" "$BROWSER_EGRESS" >/dev/null 2>&1 || true
+  docker rmi "$BROWSER_IMAGE" "$BROWSER_PROXY_IMAGE" "$BROWSER_MERCHANT_IMAGE" >/dev/null 2>&1 || true
+  rm -rf "$BROWSER_DIR"
+}
+
 up() {
   local port_status=0
   check_port backend "${BACKEND_ADDR##*:}" || port_status=1
@@ -332,6 +413,7 @@ down() {
   if db_running; then docker stop "$DB_CONTAINER" >/dev/null; fi
   if [ -e "$MCP_DIR/.up" ]; then mcp_down; fi
   if [ -e "$ANALYSIS_DIR/.up" ]; then analysis_down; fi
+  if [ -e "$BROWSER_DIR/.up" ]; then browser_down; fi
   log "stopped"
 }
 
@@ -383,5 +465,7 @@ case "${1:-}" in
   mcp-down) mcp_down ;;
   analysis-up) analysis_up ;;
   analysis-down) analysis_down ;;
-  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down|analysis-up|analysis-down"; exit 2 ;;
+  browser-up) browser_up ;;
+  browser-down) browser_down ;;
+  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down|analysis-up|analysis-down|browser-up|browser-down"; exit 2 ;;
 esac

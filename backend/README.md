@@ -727,6 +727,24 @@ AI 写 Python 分析去标识数据时用的隔离执行器（#556 起已接进�
 - **读图**：`GET /api/ai/conversations/:id/images/:image_id`（Bearer 鉴权，返回 `image/png`），只有对话本人读得到，别人的、别的对话里的和不存在的一律 404（旧图也走这条）。`get_ai_conversation` 的每条消息带 `analyses`（总是数组，没有时为空数组），每项 `{id, datasets, code, output, exit_code, timed_out, truncated, created_at, images:[{id, title, created_at}]}`（图不含图本身，按生成顺序；数据集是英文名，前端自己翻成中文）；会话详情本身没有会话级的 `images`。
 - **已知边界（后续再收）**：图只随对话保存，没有总量上限（一次对话最多 5 次运行，每次的图数和大小受执行器限额约束，但对话本身可以一直累积）；读图只校验对话属于本人，不再复核 `report.view`（权限被收回后，已生成的图仍能看到）。同一次调用里多个数据集在同一个事务里导出，是同一快照；不同次调用之间不是。
 
+### AI 浏览器服务（#558，ADR-0017）
+
+AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务、出站代理、假商家后台和后端客户端，还没接进 AI（工具、权限 `platform.browse`、登录页面、登录态存储是 #559、#560）。三个容器：
+
+- **浏览器**（`cmd/browser`，Node 加 `playwright-core` 加 Alpine 的 Chromium，镜像大小见 `.dev/codex/ai-browser-558/report.md`）：外面一层窄接口，HTTP 加 JSON，只监听 unix socket。每个请求带会话号，一个会话是一个浏览器上下文（cookie 互相隔离，可装入、导出 storageState，闲置 10 分钟自动关，最多 4 个，同时到达的 `start` 也数得对、不会覆盖同名会话；`--max-sessions`、`--idle-seconds` 可配）。接口：`start`、`open`、`read`（页面文字加可点元素编号，文字最多 20 万字）、`click`、`back`、`export`、`close`，登录模式另有 `screenshot`、`click_at`、`type`、`press`。没有执行任意脚本的接口，页面里只跑写死的一个读页面函数；只允许 http、https 网址。
+- **出站代理**（`cmd/browserproxy`，Go 静态二进制）：按域名放行（域名本身和子域名，默认空即全拒），拒绝的请求记一行 `deny <方法> <主机>` 日志。端口：CONNECT（HTTPS、WebSocket）只放行 443，普通 HTTP 只放行 80、443（`-connect-ports`、`-http-ports` 可改，开发时假商家后台加 8080）。解析出回环、私网（RFC1918、IPv6 ULA）、100.64/10、链路本地、未指定地址的一律拒绝并记日志，连接用解析出的 IP、不再解析第二次（防 DNS 重绑定）；`-allow-private` 只放开私网和 100.64/10，只有开发时假商家后台（在私网里、监听 8080）用。生产部署的 `-allow` 由部署配置给。不转发逐跳头。
+- **假商家后台**（`cmd/fakemerchant`，只用于开发和测试）：评价列表（三页）、带「回复」「核销」「更多」「查询」按钮的订单页（「更多」名字没有写操作字样却调写接口，用来单独验证网络层拦截）、POST 查询接口 `/api/query`、写接口 `/api/reply` 和 `/api/redeem`、登录页（扫码图加验证码表单，按固定坐标摆放）、`/me`、`/stats`。内容全是虚构的。
+
+只读模式的拦截（登录模式不拦）：1）`click` 前取元素自己和所有后代的 aria-label、title、alt、value、aria-labelledby 指向的文字、可见文字，和指向它的 `label[for]` 的文字，规整后（全角转半角、转小写、去掉所有空白和零宽字符）含写操作字样（默认回复、提交、核销、删除、确认、保存、发布、退款、撤销、修改，`--write-words` 可配）的拒绝，客户端得到 `ErrRefused`；2）非 GET、HEAD、OPTIONS 的请求只放行 `--post-allow` 里的路径（`/路径` 或 `主机/路径`），其余在浏览器内 abort。截图、点坐标、打字、按键在只读模式下也拒绝。只读模式还用 `routeWebSocket` 关掉所有 WebSocket（登录模式不关）；`sendBeacon`、`target=_blank` 的表单 POST、允许路径经 307 转到写接口，都走上下文级的请求拦截，有测试。**限制：GET 请求不拦**：商家后台要是用 GET 做写操作（如 `<a href="/api/redeem?id=1">`），按钮名字又没有写操作字样，没有任何一层拦得住，`open(url)` 也能打开任意 GET 地址；彩排用真实账号核对页面时要逐页确认。
+
+网络：浏览器容器只接入内部网络 `salon-browser-int-<名字>`（`--internal`，且网桥不带 IPv4 地址：否则容器能经网桥地址连到宿主机上监听 0.0.0.0 的端口），那里只有它和代理；代理另接普通网络 `salon-browser-egress-<名字>`。浏览器容器 `--read-only`（`/tmp` 是 tmpfs）、以宿主机当前用户运行（socket 属它、0600）、`--cap-drop ALL`、`no-new-privileges`、限 CPU、内存、进程数；Chromium 用 `--no-sandbox`，隔离靠容器。
+
+开发：`scripts/dev.sh browser-up|browser-down`（不接进 `up`）。`BROWSER_FAKE_MERCHANT=on` 起假商家后台并把 `merchant.test` 加进代理白名单，页面在 `http://merchant.test:8080/`（出站网络上另有别名 `other.test`，不在白名单里）；`DEV_BROWSER_ALLOW`（代理白名单，默认空）、`DEV_BROWSER_POST_ALLOW`、`DEV_BROWSER_WRITE_WORDS`、`DEV_BROWSER_MAX_SESSIONS`、`DEV_BROWSER_IDLE_SECONDS`、`DEV_BROWSER_NAME`（只允许 `[a-z0-9-]`，默认 `dev`）。**并行的 worktree 必须各设不同的 `DEV_BROWSER_NAME`**（和 `DEV_ANALYSIS_NAME` 一样）：默认名相同时，后一个的 `browser-up` 会把前一个的容器删掉。浏览器容器带 `--restart unless-stopped`，Chromium 崩溃或被 OOM 杀掉后由 Docker 拉起。socket 在 `.dev/browser-<名字>/sock/browser.sock`（目录 0700，socket 0600）。
+
+后端客户端 `internal/browser`：`browser.NewClient(socket路径)` 的 `Start`、`Open`、`Read`、`Click`、`Back`、`Screenshot`、`ClickAt`、`Type`、`Press`、`Export`、`Close`；服务拒绝的操作是 `ErrRefused`（`errors.Is`），连不上或应答不合法是 `ErrUnavailable`，其他业务错误是 `*browser.Error`。客户端不做限额、打码和外发检查，那些在以后调用它的工具里。
+
+真容器测试在 `internal/browser/sandbox_test.go`，共用一套容器（浏览器镜像第一次构建要下载 Chromium，慢）：只读翻页和后退、点「回复」「核销」被拒且写接口没被调、网络层 abort 非白名单 POST 而白名单里的 POST 查询放行、写操作字样藏在图标按钮的各个位置（子元素 alt、aria-label、title、label for、aria-labelledby、input value、全角空格）也被拒、WebSocket 和 sendBeacon 和 target=_blank 表单 POST 和 307 转写接口在只读模式被拦（登录模式下同一页面照样写入，作对照）、同时到达的 start 不突破上限和不覆盖同名会话、第 5 个会话 429 和闲置超时自动关、socket 权限、登录模式不拦、只读模式没有登录模式的接口、登录模式按坐标输入并提交拿到 cookie、两个会话互相看不到 cookie、导出再装入 storageState 后仍是登录态、代理拒绝白名单外的域名并记日志、只接受 http 和 https、浏览器容器连不到数据库、宿主机上的后端、外网和假商家后台（只连得到代理）、三个容器的加固参数；没有 Docker 时跳过，CI（`CI` 非空）必须有。代理的域名匹配、CONNECT 隧道放行和拒绝、端口限制、私网地址拒绝、逐跳头另有不用 Docker 的单元测试（`cmd/browserproxy`）。
+
 ### AI 历史会话
 
 `list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
