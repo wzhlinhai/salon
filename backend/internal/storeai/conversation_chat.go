@@ -36,6 +36,9 @@ type ConversationChatDeps struct {
 	MCP      *ai.MCP
 	Memory   AlwaysMemory
 	Recalled string
+	// NoPlan 和 NoDelegate 只给评测做对照实验：NoPlan 不给计划说明和 plan_update 工具，NoDelegate 不给 delegate 工具。
+	// 零值（线上和评测默认）两样都给；线上的 runConversation 不设。
+	NoPlan, NoDelegate bool
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -49,6 +52,10 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}
 	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
+	tools, guide := conversationExtraTools, planGuidePrompt+memoryGuidePrompt
+	if d.NoPlan {
+		tools, guide = memoryTools, memoryGuidePrompt
+	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -62,8 +69,11 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(ai.Extension{
-		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
+		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
 		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now()}.call),
 	})
+	if d.NoDelegate {
+		chat.WithoutDelegate()
+	}
 	return chat.WithGuard(conversationGuard, subRunGuard)
 }
