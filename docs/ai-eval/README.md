@@ -60,41 +60,42 @@ go run ./cmd/aieval compare /tmp/before-x3.json /tmp/after-x3.json
 - 每次对话 120 秒、每条用例各次之间互相独立（每次新建隔离门店），所以“不稳定”来自模型本身的波动。
 - `--repeat` 大于 1 不能和 `--record`、`--replay` 同用（回放是确定的、录像只录一次），直接报错；CI 的离线回放不变，仍要求 100%。`classifier` 和 `agent` 暂不支持 `--repeat`。已有的单次报告表里的数字仍是单次结果，对比时按上面的“单次结果”处理。
 
-## 计划清单和子运行的去留实验（#567）
+## 计划清单和 delegate 去留（#567，2026-12-06）
 
-员工对话里有计划清单（计划说明加 `plan_update` 工具）和子运行（`delegate` 工具）。评测一直注入它们，但以前 delegate 的子运行是固定假模型，所以「delegate 没用上」的结论不一定成立。现在 `aieval run` 有开关，分别关掉这两样；默认都开，行为和线上完全一样。#577 把它们并进了统一的约束开关（`--off 名字,名字`，名字表见 `constraints.md`），`--no-plan`、`--no-delegate` 作为兼容写法保留：
+员工对话里有计划清单（计划说明加 `plan_update` 工具）和子运行（`delegate` 工具）。#567 用四组实验看它们该不该留，结论是：计划清单保留，`delegate` 从员工对话拿掉（门店运行的 delegate 不动）。
 
-- `--no-plan`（等于 `--off plan`）：不给计划说明和 `plan_update` 工具（记忆说明和记忆工具照旧）。
-- `--no-delegate`（等于 `--off delegate`）：不给 `delegate` 工具。
-- 实跑（不带 `--record`、`--replay`）时 delegate 子运行接真实模型，用对话本身的那一个；子运行的调用计入用量和 `model_calls`。录像和重放里没有子运行的模型响应，仍用固定假模型，所以两个开关都不能和 `--record`、`--replay` 同用（请求变了，录像对不上），直接报错；CI 的离线回放不变，仍要求 100%。
-- 两个开关能和 `--repeat N` 一起用。报告 `run` 里记 `constraints_off`（关了哪些约束，按名字排序；全开不写）和 `real_sub_run`（默认值不写，旧报告也没有，等于默认），打印报告时多一行“开关”；提示词指纹随开关变。
-- `compare` 两边开关不同时打印“注意：两份报告的运行开关不同”，并逐条列出哪个约束两边不一样，只提示不报错。#577 之前的报告里的 `no_plan`、`no_delegate` 读入时折成 `constraints_off`（plan、delegate），所以旧报告和新报告照样比得出开关差别，重打分也不丢；写出时只写 `constraints_off`。拿旧的单次报告（子运行是假模型）和新报告比，会提示“delegate 子运行接真实模型”不同。
+实验设置：模型 deepseek/deepseek-v4.1-flash（Command Code），员工对话评测集 54 条（不含 5 条已知缺口）× `--repeat 5` = 270 次/组，同一个二进制。两个开关当时是 `--no-plan`、`--no-delegate`（这一单之后 `--no-delegate` 和 `--off delegate` 已删，`--no-plan` 保留；`delegate` 也不再是可关约束的名字）。「剔除」列去掉 `delegate-revenue-drop`、`delegate-customer-year` 两条（它们的期望要求调 delegate，关掉必然判失败，两边不可比）。
 
-四组各跑 5 次（每组 55 条 × 5 次，用量约为单次的 5 倍，开跑前会打印估计），同一个模型、同一个用例文件：
+| 组 | 开始 | 全部通过率 | 剔除后 | 首条回复 p50 / p90 | 每条输入 token |
+|---|---|---|---|---|---|
+| 计划开 · delegate 开 | 22:33 | 77.8% | 80.0% | 13.9s / 36.6s | 100742 |
+| 计划关 · delegate 开 | 00:17 | 82.6% | 84.6% | 18.6s / 40.8s | 99597 |
+| 计划开 · delegate 关 | 04:57 | 78.9% | 81.9% | 14.8s / 42.3s | 101759 |
+| 计划关 · delegate 关 | 06:45 | 78.1% | 81.2% | 20.0s / 44.5s | 99779 |
 
-```bash
-cd backend
-export AI_API_KEY=... AI_MODEL=...
-go run ./cmd/aieval run --repeat 5 --out /tmp/plan-on-delegate-on.json
-go run ./cmd/aieval run --repeat 5 --no-plan --out /tmp/plan-off-delegate-on.json
-go run ./cmd/aieval run --repeat 5 --no-delegate --out /tmp/plan-on-delegate-off.json
-go run ./cmd/aieval run --repeat 5 --no-plan --no-delegate --out /tmp/plan-off-delegate-off.json
-# 以两边都开为基线，逐组比较
-go run ./cmd/aieval compare /tmp/plan-on-delegate-on.json /tmp/plan-off-delegate-on.json
-```
+按类别（通过 / 次数）：
 
-怎么比三样指标：
+| 组 | draft | read | refusal | tricky |
+|---|---|---|---|---|
+| 计划开 · delegate 开 | 65/95 | 110/125 | 19/30 | 16/20 |
+| 计划关 · delegate 开 | 68/95 | 114/125 | 21/30 | 20/20 |
+| 计划开 · delegate 关 | 65/95 | 106/125 | 24/30 | 18/20 |
+| 计划关 · delegate 关 | 66/95 | 110/125 | 17/30 | 18/20 |
 
-- 通过率：看终端“重复 5 次”一行，或报告 `repeat.pass_rate`（按次数算）和 `aggregates.overall`；`compare` 的“通过状态变化”只列稳定翻转，“不稳定”的用例不当结论。
-- 首条回复 p50 / p90：报告 `aggregates.latency.first_reply_ms` 的 `p50`、`p90`，终端“延迟”一行也有。
-- 每条输入 token：`aggregates.usage.input_tokens` 除以对话次数（用例数 × 5）；缓存命中率一并看，输入 token 多但缓存命中高的不算贵。
+delegate 实际被调用：delegate 开的两组各 270 次里只有 5 次、3 次。
 
-口径注意：
+判定标准（工单 #567）：某个机制既不提升通过率，也不降延迟或 token，就拿掉。
 
-- `delegate-revenue-drop`、`delegate-customer-year` 两条要求调 `delegate`，关了 delegate 的两组里每次必不过，会把通过率拉低约 3.6 个百分点。比较 delegate 开关时，通过率要另算去掉这两条后的结果。
-- 实跑时子运行一律接真实模型，没有开关切回假模型。所以四组之间要互相比，不要拿 #567 之前的旧报告（子运行是假模型）当基线。
+- **计划说明：保留。** 通过率差别方向不一（delegate 开时关计划 +4.6 点，delegate 关时 −0.7 点），属噪声；但两对相邻时段的对照里，开计划的首条回复 p50 都快约 5 秒（13.9 对 18.6，14.8 对 20.0），p90 也快 2 到 4 秒；token 基本相同。所以不拿掉，`--no-plan` 保留。
+- **delegate：从员工对话拿掉。** 几乎不被调用（不到 2%），通过率没有稳定差别（80.0 对 81.9，84.6 对 81.2），token 没有差别。延迟对比跨时段（delegate 关的两组在清晨跑），不作依据。门店后台运行里的 delegate（子运行）不在这一单，照旧。
 
-判定（工单 #567）：某个机制既不提升通过率，也不降延迟或 token，就从员工对话里拿掉；门店后台运行另外评估。数据和结论写在这里。
+落实：员工对话（`ai.Chat`）不再提供 `delegate`，系统提示和工具描述里也不提它；`delegate` 不再是员工对话的约束开关，`aieval` 的 `--no-delegate`、`--off delegate`（和 `AI_CONSTRAINTS_OFF=delegate`）按未知名字报错；评测不再有子运行，`RunConfig.RealSubRun`、`delegateStub` 没了。两条原来要求调 delegate 的用例改成直接读数据：`delegate-revenue-drop` 改为 `read-revenue-drop-reason`（`read.report`，期望 `get_item_report`），`delegate-customer-year` 改为 `read-customer-year`（`read.customer`，期望 `get_customer`），评分口径同类 read 用例；oracle 录像因此重录。
+
+口径说明：
+
+- 通过率看终端“重复 5 次”一行或报告 `repeat.pass_rate`；首条回复 p50 / p90 取 `aggregates.latency.first_reply_ms`；每条输入 token 是 `aggregates.usage.input_tokens` 除以对话次数（用例数 × 5）。
+- 旧报告里的 `no_plan` 读入时折成 `constraints_off`（plan）；`no_delegate`、`real_sub_run` 不再有含义，读到忽略；`constraints_off` 里的 `delegate` 照原样显示。`compare` 因此仍能比 #567 之前的报告，但那些报告里用例 id 是旧名字（`delegate-*`），compare 会列出用例集不同，需要 `--allow-different-cases`。
+- 门店后台运行里的同名机制（计划提醒、`delegate`、技能、收尾核对）另外评估。
 
 ## 换模型时怎么拆约束（#577）
 
@@ -102,7 +103,7 @@ go run ./cmd/aieval compare /tmp/plan-on-delegate-on.json /tmp/plan-off-delegate
 
 1. 配好新模型（`AI_MODEL`、`AI_BASE_URL`、`AI_API_KEY`，必要时 `AI_CONTEXT_WINDOW`），先全开跑基线：`go run ./cmd/aieval run --repeat 5 --out /tmp/base.json`。
 2. 逐个关第 2、3 类约束，每个单独一组，同样 `--repeat 5`（#553 的口径）：`go run ./cmd/aieval run --repeat 5 --off plan --out /tmp/off-plan.json`。名字见 constraints.md 的「有开关的」表；写错名字或写了第 1 类的名字会直接报错。关了约束请求就变了，不能和 `--record`、`--replay` 同用。
-3. 和基线逐个 `compare`，看通过率、首条回复 p50/p90、每条输入 token（口径见上一节）。通过率不降、且延迟或 token 下降的，拿掉；通过率降了的留着。有的约束关掉后某几条用例必不过（如 delegate），比较时按上一节的说明另算。
+3. 和基线逐个 `compare`，看通过率、首条回复 p50/p90、每条输入 token（口径见上一节）。通过率不降、且延迟或 token 下降的，拿掉；通过率降了的留着。有的约束关掉后某几条用例必不过，比较时要另算去掉它们后的结果。
 4. 拿掉的约束线上用环境变量 `AI_CONSTRAINTS_OFF=名字,名字` 关（见 `backend/README.md`），不改代码；换回旧模型时去掉变量即可。
 5. 结论和数据回写 constraints.md 末尾的「换模型后的结论」表：模型、约束、通过率（开 → 关）、延迟、token、结论、日期。依据写不出来的写「未查到」，不要估。
 

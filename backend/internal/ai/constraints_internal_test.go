@@ -21,7 +21,7 @@ func TestParseConstraintsOff(t *testing.T) {
 		{"unset or empty is all on", "", nil},
 		{"blank is all on", "  ", nil},
 		{"one", "plan", []string{"plan"}},
-		{"several", "plan,delegate,skills", []string{"delegate", "plan", "skills"}},
+		{"several", "plan,howto,skills", []string{"howto", "plan", "skills"}},
 		{"spaces and empty items", " plan , ,loop-guard,", []string{"loop-guard", "plan"}},
 		{"duplicates merge", "plan,plan", []string{"plan"}},
 	} {
@@ -57,7 +57,7 @@ func TestConstraintsOffFromEnv(t *testing.T) {
 	if off, err := ConstraintsOffFromEnv(env("")); err != nil || len(off.Names()) != 0 {
 		t.Fatalf("unset: %v %v", off, err)
 	}
-	if off, err := ConstraintsOffFromEnv(env("plan, delegate")); err != nil || !slices.Equal(off.Names(), []string{"delegate", "plan"}) {
+	if off, err := ConstraintsOffFromEnv(env("plan, skills")); err != nil || !slices.Equal(off.Names(), []string{"plan", "skills"}) {
 		t.Fatalf("two: %v %v", off, err)
 	}
 	if _, err := ConstraintsOffFromEnv(env("plan,bogus")); err == nil || !strings.Contains(err.Error(), ConstraintsOffEnv) {
@@ -77,7 +77,7 @@ func TestConstraintTableHoldsOnlyClassTwoAndThree(t *testing.T) {
 		}
 		seen[c.Name] = true
 	}
-	for _, name := range []string{ConstraintPlan, ConstraintDelegate, ConstraintSkills, ConstraintNumberBounce, ConstraintLoopGuard, ConstraintToolTrim} {
+	for _, name := range []string{ConstraintPlan, ConstraintSkills, ConstraintNumberBounce, ConstraintLoopGuard, ConstraintToolTrim} {
 		if !seen[name] {
 			t.Errorf("%s is not in the table", name)
 		}
@@ -124,15 +124,15 @@ func firstRequest(t *testing.T, off ConstraintsOff) (system string, tools []stri
 
 func TestSkillsOffDropsCatalogAndLoadSkillTool(t *testing.T) {
 	system, tools, onPrint := firstRequest(t, nil)
-	if !strings.Contains(system, "技能目录") || !slices.Contains(tools, LoadSkillName) || !slices.Contains(tools, DelegateName) {
+	if !strings.Contains(system, "技能目录") || !slices.Contains(tools, LoadSkillName) {
 		t.Fatalf("default request lacks the skills: tools = %v", tools)
 	}
 	system, tools, offPrint := firstRequest(t, ConstraintsOff{ConstraintSkills: true})
 	if strings.Contains(system, "技能目录") || strings.Contains(system, LoadSkillName) || slices.Contains(tools, LoadSkillName) {
 		t.Fatalf("skills off but the request still has them: tools = %v", tools)
 	}
-	if !slices.Contains(tools, DelegateName) || !strings.HasPrefix(system, promptFixed) {
-		t.Fatalf("skills off must not touch delegate or the fixed prompt: tools = %v", tools)
+	if !strings.HasPrefix(system, promptFixed) {
+		t.Fatalf("skills off must not touch the fixed prompt: tools = %v", tools)
 	}
 	if onPrint == offPrint {
 		t.Fatal("the prompt fingerprint must change when skills are off")
@@ -159,30 +159,16 @@ func TestHowToOffDropsTheTwoTeachingParagraphs(t *testing.T) {
 	}
 }
 
-func TestDelegateOffDropsTheTool(t *testing.T) {
-	system, tools, onPrint := firstRequest(t, nil)
-	_, offTools, offPrint := firstRequest(t, ConstraintsOff{ConstraintDelegate: true})
-	if !slices.Contains(tools, DelegateName) || slices.Contains(offTools, DelegateName) {
-		t.Fatalf("delegate on: %v; off: %v", tools, offTools)
+// 员工对话不给 delegate（#567），不论开关怎么设；"delegate" 也不再是可关约束的名字。
+func TestChatNeverOffersDelegate(t *testing.T) {
+	for _, off := range []ConstraintsOff{nil, {ConstraintSkills: true}, {ConstraintToolTrim: true}, {ConstraintPlan: true, ConstraintHowTo: true, ConstraintLoopGuard: true}} {
+		system, tools, _ := firstRequest(t, off)
+		if slices.Contains(tools, DelegateName) || strings.Contains(system, DelegateName) {
+			t.Fatalf("off %v: the chat request mentions delegate: tools = %v", off.Names(), tools)
+		}
 	}
-	if !slices.Contains(offTools, LoadSkillName) || !strings.Contains(system, "技能目录") || onPrint == offPrint {
-		t.Fatalf("delegate off must keep skills and change the fingerprint: %v", offTools)
-	}
-}
-
-// 关 skills 时子运行也没有 load_skill 和技能目录。
-func TestDropSkillsClearsTheSubRun(t *testing.T) {
-	day := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
-	d := NewDelegate(ops.NewRegistry(nil, nil, time.Now), ops.Caller{}, RunKindChat, day, nil, nil)
-	if !strings.Contains(d.System, "技能目录") || !slices.ContainsFunc(d.Tools, func(t ops.Tool) bool { return t.Name == LoadSkillName }) {
-		t.Fatal("the default sub-run has the skills")
-	}
-	d.dropSkills(RunKindChat, day)
-	if strings.Contains(d.System, "技能目录") || slices.ContainsFunc(d.Tools, func(t ops.Tool) bool { return t.Name == LoadSkillName }) {
-		t.Fatalf("sub-run still has skills: %q", d.System)
-	}
-	if !strings.Contains(d.System, "只能读数据") || !slices.ContainsFunc(d.Tools, func(t ops.Tool) bool { return t.Name == ReadToolResultName }) {
-		t.Fatal("dropping skills must keep the rest of the sub-run")
+	if _, err := ParseConstraintsOff("delegate"); err == nil {
+		t.Fatal("delegate must not be a switchable constraint")
 	}
 }
 
@@ -221,7 +207,7 @@ func guardedChat(model Model, off ConstraintsOff, executed *atomic.Int32) *Chat 
 		},
 	})
 	cfg := GuardConfig{ReadOnly: func(name string) bool { return name == "get_report" }}
-	return chat.WithConstraintsOff(off).WithGuard(cfg, GuardConfig{})
+	return chat.WithConstraintsOff(off).WithGuard(cfg)
 }
 
 // 默认：同一个只读调用第 2 次不执行、第 3 次进软收尾；关 loop-guard 后每次都执行，也不进软收尾。

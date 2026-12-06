@@ -140,15 +140,13 @@ type Chat struct {
 	archive      Archive
 	request      func(Message) bool
 	sleep        func(ctx context.Context, d time.Duration) error
-	subModel     Model
-	subRuns      SubRunStore
 	off          ConstraintsOff
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
 	stream       StreamFunc
-	// guard 和 subGuard 是员工对话和它的子运行的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
-	guard, subGuard GuardConfig
-	guardOn         bool
+	// guard 是员工对话的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
+	guard   GuardConfig
+	guardOn bool
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -241,13 +239,7 @@ func (c *Chat) WithSleep(sleep func(ctx context.Context, d time.Duration) error)
 	return c
 }
 
-// WithDelegate 设置 delegate 子运行用的模型（nil 表示用对话本身的模型）和存档（nil 表示不存）。返回自身，便于链式构造。
-func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
-	c.subModel, c.subRuns = model, store
-	return c
-}
-
-// WithConstraintsOff 关掉 ai 包里的可关约束（delegate、skills、howto、number-bounce、loop-guard、tool-trim，见 constraints.go）；
+// WithConstraintsOff 关掉 ai 包里的可关约束（skills、howto、number-bounce、loop-guard、tool-trim，见 constraints.go）；
 // 不设置（nil）时全开，和以前完全一样。plan 在调用方的扩展里（storeai），不在这里。返回自身，便于链式构造。
 func (c *Chat) WithConstraintsOff(off ConstraintsOff) *Chat {
 	c.off = off
@@ -266,11 +258,11 @@ func (c *Chat) WithStream(stream StreamFunc) *Chat {
 	return c
 }
 
-// WithGuard 设置员工对话的护栏：收尾余量（不超过 WrapUpMarginCap）、花费预算和单价，subRun 是它派的子运行自己的预算；
+// WithGuard 设置员工对话的护栏：收尾余量（不超过 WrapUpMarginCap）、花费预算和单价；
 // 不设置时和以前完全一样。返回自身，便于链式构造。
-func (c *Chat) WithGuard(conversation, subRun GuardConfig) *Chat {
+func (c *Chat) WithGuard(conversation GuardConfig) *Chat {
 	conversation.Margin = min(conversation.Margin, WrapUpMarginCap)
-	c.guard, c.subGuard, c.guardOn = conversation, subRun, true
+	c.guard, c.guardOn = conversation, true
 	return c
 }
 
@@ -280,7 +272,7 @@ func (c *Chat) WithExtension(e Extension) *Chat {
 	return c
 }
 
-// tools 是这次提问给模型的工具列表：注册表里调用者默认发的对话工具（tool-trim 开着时只含常用起草工具）、扩展工具、delegate、load_skill、tool_search、外部工具、循环内置工具，顺序固定；
+// tools 是这次提问给模型的工具列表：注册表里调用者默认发的对话工具（tool-trim 开着时只含常用起草工具）、扩展工具、load_skill、tool_search、外部工具、循环内置工具，顺序固定；
 // deferred 是按需用 tool_search 取用的起草工具。mcpSearch 是外部工具带来的 tool_search，有按需取用的起草工具时不论有没有外部工具都带 tool_search。
 func (c *Chat) tools(caller ops.Caller, mcpSearch []ops.Tool) (tools, deferred []ops.Tool) {
 	tools, deferred = SplitChatTools(c.registry, caller, c.off)
@@ -292,9 +284,6 @@ func (c *Chat) tools(caller ops.Caller, mcpSearch []ops.Tool) (tools, deferred [
 	}
 	if c.extension.Browser != nil {
 		tools = append(tools, c.extension.Browser.Tools(caller)...)
-	}
-	if !c.off.Has(ConstraintDelegate) {
-		tools = append(tools, DelegateTool)
 	}
 	if !c.off.Has(ConstraintSkills) {
 		tools = append(tools, LoadSkillTool)
@@ -407,21 +396,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			return nil
 		},
 	}
-	subModel := c.subModel
-	if subModel == nil {
-		subModel = model
-	}
-	if !c.off.Has(ConstraintDelegate) {
-		loop.Delegate = NewDelegate(c.registry, caller, RunKindChat, day, subModel, c.subRuns)
-		if c.off.Has(ConstraintSkills) {
-			loop.Delegate.dropSkills(RunKindChat, day)
-		}
-	}
 	if guard != nil {
-		if loop.Delegate != nil {
-			loop.Delegate.Parent, loop.Delegate.Budget = guard, c.subGuard
-			loop.Delegate.Budget.NoLoopCheck = c.off.Has(ConstraintLoopGuard)
-		}
 		// 进软收尾后对话没有结束工具：不再发工具，模型只能直接回复；每次软收尾只追加一次提醒。
 		loop.ModelTools = func(tools []ops.Tool) []ops.Tool {
 			if guard.Reason() != "" {

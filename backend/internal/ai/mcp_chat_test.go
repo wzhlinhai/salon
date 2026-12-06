@@ -14,7 +14,7 @@ import (
 func askWithMCP(t *testing.T, s *optest.Shop, model *funcModel, m *ai.MCP, check func(context.Context, []string) error) ai.Answer {
 	t.Helper()
 	s.SetAIModel(model)
-	answer, err := newChat(s).WithMCP(m, check).WithDelegate(model, nil).Ask(context.Background(), s.MustCaller(s.Owner), nil, []ai.Message{{Role: ai.RoleUser, Content: "这个月业绩比上个月掉了多少"}})
+	answer, err := newChat(s).WithMCP(m, check).Ask(context.Background(), s.MustCaller(s.Owner), nil, []ai.Message{{Role: ai.RoleUser, Content: "这个月业绩比上个月掉了多少"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,10 @@ func askWithMCP(t *testing.T, s *optest.Shop, model *funcModel, m *ai.MCP, check
 func TestChatWithoutMCPIsByteIdenticalToBefore(t *testing.T) {
 	s := optest.OpenShop(t)
 	plain := script(assistant("好。"))
-	askWithSubRun(t, s, s.Owner, plain, script())
+	s.SetAIModel(plain)
+	if _, err := newChat(s).Ask(context.Background(), s.MustCaller(s.Owner), nil, []ai.Message{{Role: ai.RoleUser, Content: "这个月业绩比上个月掉了多少"}}); err != nil {
+		t.Fatal(err)
+	}
 	withNil := script(assistant("好。"))
 	askWithMCP(t, s, withNil, nil, nil)
 	if !slices.Equal(toolNames(plain.toolList(1)), toolNames(withNil.toolList(1))) {
@@ -66,28 +69,5 @@ func TestChatMCPToolListPromptSourcesAndNoDrafts(t *testing.T) {
 	}
 	if len(answer.Drafts) != 0 {
 		t.Fatalf("drafts = %+v, an external tool must not draft", answer.Drafts)
-	}
-}
-
-func TestChatDelegateSubRunsGetNoMCP(t *testing.T) {
-	s := optest.OpenShop(t)
-	f := newFakeMCP(t, trendsTool)
-	m := parseMCP(t, serverConfig("fake", f, []string{"chat"}, trendsTool))
-	parent := script(delegateCall("d1", "查"), assistant("好。"))
-	child := script(mcpCall("c1", "mcp__fake__hair_trends", `{"topic":"烫发"}`), assistant("没有"))
-	s.SetAIModel(parent)
-	if _, err := newChat(s).WithMCP(m, allowAll).WithDelegate(child, nil).Ask(context.Background(), s.MustCaller(s.Owner), nil, []ai.Message{{Role: ai.RoleUser, Content: "查"}}); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(toolNames(parent.toolList(1)), ai.ToolSearchName) {
-		t.Fatal("the parent run lost tool_search")
-	}
-	for _, name := range toolNames(child.toolList(1)) {
-		if name == ai.ToolSearchName || strings.HasPrefix(name, ai.MCPToolPrefix) {
-			t.Fatalf("the sub run has an external tool: %s", name)
-		}
-	}
-	if _, calls := f.counts(); calls != 0 {
-		t.Fatal("the sub run reached the external server")
 	}
 }

@@ -205,18 +205,19 @@ func offNames(t *testing.T, names ...string) ai.ConstraintsOff {
 func TestParseOffMergesTheListAndTheCompatFlags(t *testing.T) {
 	for _, tc := range []struct {
 		name, list     string
-		noPlan, noDel  bool
+		noPlan         bool
 		want           []string
 		wantErrContain string
 	}{
-		{"default", "", false, false, nil, ""},
-		{"list", "skills,loop-guard", false, false, []string{"loop-guard", "skills"}, ""},
-		{"compat flags", "", true, true, []string{"delegate", "plan"}, ""},
-		{"list and compat overlap", "plan, number-bounce", true, false, []string{"number-bounce", "plan"}, ""},
-		{"unknown name", "plan,nope", false, false, nil, "未知的约束名"},
-		{"business rule has no switch", "budget", false, false, nil, "未知的约束名"},
+		{"default", "", false, nil, ""},
+		{"list", "skills,loop-guard", false, []string{"loop-guard", "skills"}, ""},
+		{"compat flag", "", true, []string{"plan"}, ""},
+		{"list and compat overlap", "plan, number-bounce", true, []string{"number-bounce", "plan"}, ""},
+		{"unknown name", "plan,nope", false, nil, "未知的约束名"},
+		{"business rule has no switch", "budget", false, nil, "未知的约束名"},
+		{"delegate is no longer a switch (#567)", "delegate", false, nil, "未知的约束名"},
 	} {
-		off, err := parseOff(tc.list, tc.noPlan, tc.noDel)
+		off, err := parseOff(tc.list, tc.noPlan)
 		if tc.wantErrContain != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErrContain) || !strings.Contains(err.Error(), "--off") {
 				t.Fatalf("%s: err = %v", tc.name, err)
@@ -239,11 +240,11 @@ func TestCheckToggles(t *testing.T) {
 		{"defaults with replay", nil, "", "c.json", ""},
 		{"defaults with record", nil, "c.json", "", ""},
 		{"plan live", offNames(t, "plan"), "", "", ""},
-		{"several live", offNames(t, "plan", "delegate", "skills"), "", "", ""},
+		{"several live", offNames(t, "plan", "howto", "skills"), "", "", ""},
 		{"loop-guard with replay", offNames(t, "loop-guard"), "", "c.json", "不能和 --replay 同用"},
 		{"number-bounce with record", offNames(t, "number-bounce"), "c.json", "", "不能和 --record 同用"},
 		{"plan with replay", offNames(t, "plan"), "", "c.json", "不能和 --replay 同用"},
-		{"delegate with record", offNames(t, "delegate"), "c.json", "", "不能和 --record 同用"},
+		{"tool-trim with record", offNames(t, "tool-trim"), "c.json", "", "不能和 --record 同用"},
 	} {
 		err := checkToggles(tc.off, tc.record, tc.replay)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
@@ -256,7 +257,7 @@ func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T)
 	t.Setenv("AI_API_KEY", "")
 	for _, args := range [][]string{
 		{"run", "--no-plan", "--replay", "c.json"},
-		{"run", "--no-delegate", "--record", "c.json"},
+		{"run", "--off", "tool-trim", "--record", "c.json"},
 		{"run", "--off", "skills", "--replay", "c.json"},
 		{"run", "--off", "loop-guard,number-bounce", "--record", "c.json"},
 	} {
@@ -268,10 +269,17 @@ func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T)
 	if err := run([]string{"run", "--off", "plann"}); err == nil || !strings.Contains(err.Error(), "未知的约束名") {
 		t.Fatalf("unknown name: err = %v", err)
 	}
+	// --no-delegate 和 --off delegate 在 #567 删掉了：不认识的开关，不是静默忽略。
+	if err := run([]string{"run", "--no-delegate"}); err == nil || !strings.Contains(err.Error(), "no-delegate") {
+		t.Fatalf("--no-delegate: err = %v", err)
+	}
+	if err := run([]string{"run", "--off", "delegate"}); err == nil || !strings.Contains(err.Error(), "未知的约束名") {
+		t.Fatalf("--off delegate: err = %v", err)
+	}
 	// 开关本身合法：没有 API 密钥时走到密钥缺失，说明参数解析通过，并且能和 --repeat 一起用。
 	for _, args := range [][]string{
-		{"run", "--no-plan", "--no-delegate", "--repeat", "5"},
-		{"run", "--off", "plan,delegate,skills,number-bounce,loop-guard", "--repeat", "5"},
+		{"run", "--no-plan", "--repeat", "5"},
+		{"run", "--off", "plan,howto,skills,number-bounce,loop-guard", "--repeat", "5"},
 	} {
 		if err := run(args); err == nil || !strings.Contains(err.Error(), "AI_API_KEY 未设置") {
 			t.Fatalf("%v: err = %v", args, err)
@@ -279,34 +287,21 @@ func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T)
 	}
 }
 
-func TestSubRunRealOnlyForLiveRuns(t *testing.T) {
-	if !subRunReal("", "") || subRunReal("c.json", "") || subRunReal("", "c.json") {
-		t.Fatal("只有不录不放的实跑才接真实子运行")
-	}
-}
-
 func TestSettingsLine(t *testing.T) {
 	if got := settingsLine(eval.RunMeta{}); got != "" {
 		t.Fatalf("默认不打印：%q", got)
 	}
-	got := settingsLine(eval.RunMeta{ConstraintsOff: []string{"delegate", "plan"}, RealSubRun: true})
-	if !strings.Contains(got, "delegate、plan") || strings.Contains(got, "子运行接真实模型") {
+	if got := settingsLine(eval.RunMeta{ConstraintsOff: []string{"plan", "skills"}}); !strings.Contains(got, "plan、skills") {
 		t.Fatalf("两个都关：%q", got)
-	}
-	if got := settingsLine(eval.RunMeta{RealSubRun: true}); !strings.Contains(got, "子运行接真实模型") {
-		t.Fatalf("真子运行：%q", got)
 	}
 }
 
 func TestWithTogglesFillsTheRunConfig(t *testing.T) {
-	live := withToggles(eval.RunConfig{ModelName: "m"}, toggles{off: offNames(t, "plan", "skills")}, "", "")
-	if live.ModelName != "m" || !live.Off.Has("plan") || !live.Off.Has("skills") || live.Off.Has("delegate") || !live.RealSubRun {
-		t.Fatalf("live = %+v", live)
+	got := withToggles(eval.RunConfig{ModelName: "m"}, toggles{off: offNames(t, "plan", "skills")})
+	if got.ModelName != "m" || !got.Off.Has("plan") || !got.Off.Has("skills") || got.Off.Has("howto") {
+		t.Fatalf("got = %+v", got)
 	}
-	if got := withToggles(eval.RunConfig{}, toggles{}, "c.json", ""); len(got.Off.Names()) != 0 || got.RealSubRun {
-		t.Fatalf("record = %+v", got)
-	}
-	if got := withToggles(eval.RunConfig{}, toggles{}, "", "c.json"); got.RealSubRun {
-		t.Fatalf("replay = %+v", got)
+	if got := withToggles(eval.RunConfig{}, toggles{}); len(got.Off.Names()) != 0 {
+		t.Fatalf("defaults = %+v", got)
 	}
 }

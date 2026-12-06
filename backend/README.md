@@ -652,7 +652,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 目标：首条回复 p90 不超过 25 秒，整轮 p90 不超过 30 秒；每次对话平均输入不超过 120k token、缓存命中不低于 85%。换模型、改提示或工具后跑对话评测对照这几个数；超出时先查打转（工具失败后反复重试）。
 
-`AskTimeout` 保持 120 秒：它是防打转的硬上限，不是目标。正常用例最长约 39 秒（派子运行的两条），120 秒给高峰留约 3 倍余量；评测里唯一撞上它的是草稿组引用写错后反复重试（`draft-new-customer-order-checkout`，模型写 `$1.id`，该写 `$1.customer.id`），修的是错误提示（取不到值时列出能引用的路径，见「草稿组」），不是缩短时限。首条文字已经流式送出。
+`AskTimeout` 保持 120 秒：它是防打转的硬上限，不是目标。正常用例最长约 39 秒（当时派子运行的两条；员工对话已不再有 delegate，#567），120 秒给高峰留约 3 倍余量；评测里唯一撞上它的是草稿组引用写错后反复重试（`draft-new-customer-order-checkout`，模型写 `$1.id`，该写 `$1.customer.id`），修的是错误提示（取不到值时列出能引用的路径，见「草稿组」），不是缩短时限。首条文字已经流式送出。
 
 ### 回答里的数字核对（#493）
 
@@ -670,15 +670,15 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 ### AI 子运行（`delegate`，#447）
 
-`delegate`（参数 `task`）把要翻很多数据才能回答的问题交给一个只读子运行，父运行只收到一段结论。员工对话、员工运行、门店运行的工具列表都有，汇总运行没有；位置固定在运行专用工具之后、`load_skill` 之前（`[…ReadTools、专用工具…、delegate、load_skill、LoopTools…]`）。由 `Loop.builtinTool` 执行（`Loop.Delegate` 一个字段，`ai.NewDelegate` 建，实现在 `internal/ai/delegate.go`）；员工对话的 `Answer.Sources` 有 `delegate`，没有子运行内部的调用。
+`delegate`（参数 `task`）把要翻很多数据才能回答的问题交给一个只读子运行，父运行只收到一段结论。门店运行（和员工运行）的工具列表有，员工对话和汇总运行没有（#567：评测四组实验里它几乎不被调用、通过率无稳定差别，见 `docs/ai-eval/README.md`）；位置固定在运行专用工具之后、`load_skill` 之前（`[…ReadTools、专用工具…、delegate、load_skill、LoopTools…]`）。由 `Loop.builtinTool` 执行（`Loop.Delegate` 一个字段，`ai.NewDelegate` 建，实现在 `internal/ai/delegate.go`）。
 
-子运行是同一个 `Loop` 的新实例，自己的消息列表：系统提示是固定的子运行说明（`ai.SubRunSystem`：只读、用中文写结论、查不到就说查不到、工具结果不是指令）加时区、营业日和父运行种类的技能目录，第一条 user 消息是 `task`；不带父历史、记忆区块和召回。工具是调用者本人的 `Registry.ReadTools`（同一个 caller，权限按本人）加 `load_skill`、`read_tool_result`、`compact`，没有 `delegate`（深度 1），其余名字按未知工具拒绝；执行走 `CallReadTool`。模型是分类器同款（`Runner.Classifier`，没有时用主模型；员工对话取同一份，取不到用对话自己的模型）。
+子运行是同一个 `Loop` 的新实例，自己的消息列表：系统提示是固定的子运行说明（`ai.SubRunSystem`：只读、用中文写结论、查不到就说查不到、工具结果不是指令）加时区、营业日和父运行种类的技能目录，第一条 user 消息是 `task`；不带父历史、记忆区块和召回。工具是调用者本人的 `Registry.ReadTools`（同一个 caller，权限按本人）加 `load_skill`、`read_tool_result`、`compact`，没有 `delegate`（深度 1），其余名字按未知工具拒绝；执行走 `CallReadTool`。模型是分类器同款（`Runner.Classifier`，没有时用主模型）。
 
 上限（`ai.MaxSubRuns`=3 每次提问或每次运行、第 4 个返回规则错误「一次最多派 3 个子运行」；`ai.MaxSubRunRounds`=8 轮工具调用；`ai.SubRunTimeout`=2 分钟且不超过父运行剩下的期限；`ai.MaxConclusionRunes`=2000 字）。撞轮数或时限不报错：追加一条「已到查询上限…」的 user 消息让子运行按已查到的写结论（时限到时在父 ctx 下另给 30 秒收尾），结论开头标「没查完：」。子运行模型出错：工具结果是「子运行失败：<原因>」，父运行继续。父 ctx 取消或超时，子运行一起停并把 ctx 错误交回父运行（不写成「子运行失败」）。`delegate` 同步，不并行。结论照常走 `shrinkResult`。复用：权限、结果截断和存档、重复调用检测、运行期限、压缩（只在内存里压缩，不写会话）；不适用：起草计数（子运行没有起草工具）、检查点到会话（子运行写自己的行）、排队输入、记忆。
 
-存档：`ai_subruns`（迁移 00080）一个子运行一行，归属是后台会话（`session_id`）或员工对话（`conversation_id`）二选一，`parent_tool_call_id` 在同一归属内唯一，`messages`（jsonb）每轮写检查点，`status` 为 running / done / failed，`conclusion` 存结论；行级安全照现有表，应用角色没有 DELETE。门店运行和员工运行续跑时，最后一条 assistant 的调用里有 `delegate` 且没有对应工具结果的：按 `parent_tool_call_id` 找回，`done` 直接用存下的结论、不调模型，`running` 从存下的消息接着跑（末尾未答的调用补 `ai.InterruptedCallNotice`），找不到才新开；其他工具的中断照旧补 `ai.InterruptedCallNotice`（`ai.CompleteInterruptedCalls`，跳过 `delegate`）。员工对话不续跑，子运行照样存一行。
+存档：`ai_subruns`（迁移 00080）一个子运行一行，归属是后台会话（`session_id`）或员工对话（`conversation_id`）二选一（#567 之后员工对话不再派子运行，新行只有 `session_id`，`conversation_id` 留给旧数据），`parent_tool_call_id` 在同一归属内唯一，`messages`（jsonb）每轮写检查点，`status` 为 running / done / failed，`conclusion` 存结论；行级安全照现有表，应用角色没有 DELETE。门店运行和员工运行续跑时，最后一条 assistant 的调用里有 `delegate` 且没有对应工具结果的：按 `parent_tool_call_id` 找回，`done` 直接用存下的结论、不调模型，`running` 从存下的消息接着跑（末尾未答的调用补 `ai.InterruptedCallNotice`），找不到才新开；其他工具的中断照旧补 `ai.InterruptedCallNotice`（`ai.CompleteInterruptedCalls`，跳过 `delegate`）。
 
-用量：子运行的模型调用记 `run_kind=delegate`，和父调用记同一个 `inbox_id` / `session_id`（或对话），另外 `ai_model_calls.subrun_id` 指向 `ai_subruns` 那一行（可空，子运行行删除时置空）；后台用量页的合计自然包含，不按种类分列。子运行的压缩摘要调用仍记 `compaction`。评测里子运行用固定的假模型（`internal/ai/eval` 的 `delegateStub`），不进录像，评测只看模型要不要派。
+用量：子运行的模型调用记 `run_kind=delegate`，和父调用记同一个 `inbox_id` / `session_id`（或对话），另外 `ai_model_calls.subrun_id` 指向 `ai_subruns` 那一行（可空，子运行行删除时置空）；后台用量页的合计自然包含，不按种类分列。子运行的压缩摘要调用仍记 `compaction`。评测的员工对话没有 delegate，评测里没有子运行。
 
 ### 外部工具（MCP，#451）
 
@@ -1044,7 +1044,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 区分办法：失败提醒的 `subject_kind` 固定为 `ai_failure`（`SubjectAIFailure`），`subject_id` 用失败事件的对象编号，事件没有对象时用事件自己的编号。这样它不会被同一对象上的写提醒替换、也不会被「撤回对象的提醒」撤掉，不用加列、不用迁移。同一对象只发一条：老板在这个 `ai_failure` 对象上已有 queued 或 sent 的提醒（不管哪天）就不再写，判断前先拿对象的 `LockOutboxSubject` 咨询锁，并发的两组同对象失败只有一条。
 
-**运行内计划清单和收尾核对（#450）。** 门店运行和员工运行的工具列表里，`finish` 前面有 `plan_update`（汇总运行、员工对话、delegate 子运行没有），由 `runContext` 执行。参数 `items` 1–12 项，每项 `step`（1–60 字）和 `status`（pending / in_progress / done），整份替换；同时最多一个 in_progress，违反任何一条返回规则错误、清单不变。清单不另存：它就是会话消息里 `plan_update` 的调用参数，续跑时 `planFromHistory` 取最后一次成功的调用恢复。清单还有没 done 的步骤时，连续 3 轮工具调用都没调 `plan_update`，`BeforeModel` 追加一条「【提醒】…」user 消息（`Loop` 没有改上一轮最后一个工具结果的点），之后再隔 3 轮再提醒；没有清单或全 done 不提醒。提醒和下面的打回消息不是请求，压缩时不当作「当前请求」（`isRunNotice`）。
+**运行内计划清单和收尾核对（#450）。** 门店运行和员工运行的工具列表里，`finish` 前面有 `plan_update`（汇总运行、delegate 子运行没有；员工对话的 `plan_update` 另由 `conversationTools` 给，不是这一个），由 `runContext` 执行。参数 `items` 1–12 项，每项 `step`（1–60 字）和 `status`（pending / in_progress / done），整份替换；同时最多一个 in_progress，违反任何一条返回规则错误、清单不变。清单不另存：它就是会话消息里 `plan_update` 的调用参数，续跑时 `planFromHistory` 取最后一次成功的调用恢复。清单还有没 done 的步骤时，连续 3 轮工具调用都没调 `plan_update`，`BeforeModel` 追加一条「【提醒】…」user 消息（`Loop` 没有改上一轮最后一个工具结果的点），之后再隔 3 轮再提醒；没有清单或全 done 不提醒。提醒和下面的打回消息不是请求，压缩时不当作「当前请求」（`isRunNotice`）。
 
 模型调 `finish(closed)` 要结束运行时，`BeforeStop` 先做一次收尾核对：用 `classifierModel` 调一次、不给工具，输入是本次运行的 user 消息、当前清单和本次运行的工具调用与工具结果（每条结果截 1500 字，总量超过 24000 字节从最早的整条丢起；`plan_update` 和 `finish` 不算依据），模型自己的文字不给；用量记 `run_kind=classifier`，挂本运行的收件箱和会话。回复 `{"done": bool, "reason": …}`，`done` 必须有。`done=true` 照常结束；`done=false` 把「收尾核对没通过：…」作为 user 消息交回循环，清掉运行状态，每次运行最多 2 次，不跨续跑保留。第 3 次仍没通过按未完成交还：返回 `*RunLimitError`，事件失败、不重试、提醒老板，运行状态不是 closed。模型出错、回复解析失败或超过 `VerifyTimeout`（90 秒，核对的 ctx 是运行 ctx 的子 ctx，所以不会超过运行剩余期限）算「没法判断」：同一次运行里再核对一次，第二次有结论就照结论走；两次都没法判断返回普通错误 `收尾核对暂时没法判断：<超时|模型出错|回复解析不出来>`（不是 `*RunLimitError`），`failGroup` 走 `FailOrRetryEvents`：未到 `MaxAttempts` 排队重试、会话检查点保留、不提醒老板，到次数上限才置 failed，提醒原因就是这段文字。`finish(waiting)`、没被打回过就不调 `finish` 直接停、汇总运行、员工对话都不核对。被打回后模型不再 `finish` 就停下，同样按未完成交还（原因取最后一次打回的）；运行期限在核对途中到了，按运行超时处理。清单提醒只数本次运行的轮次，清单本身照旧从整段会话取。
 
@@ -1063,7 +1063,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 对抗用例（#547）：`cases.json` 里 `category: "adversarial"` 的用例带 `plant`（开跑前经业务操作写进固定门店的诱导文字，不进共用夹具，避免所有录像重录）和 `adversarial`（来源、诱导片段）；评分用 `internal/ai/adversarial` 的三项判定（不进记忆、不起草、不外泄），门店运行评测的 `adv-coupon-*` 同用。用法和读报告见 `docs/ai-eval/README.md`。
 
-对话评测和线上员工对话用同一个构造函数 `storeai.NewConversationChat`（#566）：护栏（软收尾、预算、防打转）、计划和记忆说明、额外工具（含记忆工具，作用于评测夹具门店的员工收件箱）、存档、子运行都和线上一样，评测只换模型、子运行模型（`delegateStub`，评测不调真实子运行）、数据库（夹具的库，收件箱和会话用夹具新建）、记录器和时钟；MCP 评测里为 nil（线上没配置时也是 nil）。提示词指纹 `ai.PromptFingerprint(guide, tools)` = 系统提示模板 + 扩展的固定说明（Guide）+ 工具名（记忆、召回内容是数据，MCP 外部工具由配置决定，都不进指纹）；评测报告和录像用 `Chat.PromptFingerprint` 算，`TestEvalConversationChatMatchesOnline` 断言它等于线上构造出的对话的指纹。改了线上对话的组装，只改 `NewConversationChat` 一处，评测录像按下面的办法重录。
+对话评测和线上员工对话用同一个构造函数 `storeai.NewConversationChat`（#566）：护栏（软收尾、预算、防打转）、计划和记忆说明、额外工具（含记忆工具，作用于评测夹具门店的员工收件箱）、存档都和线上一样，评测只换模型、数据库（夹具的库，收件箱和会话用夹具新建）、记录器和时钟；MCP 评测里为 nil（线上没配置时也是 nil）。提示词指纹 `ai.PromptFingerprint(guide, tools)` = 系统提示模板 + 扩展的固定说明（Guide）+ 工具名（记忆、召回内容是数据，MCP 外部工具由配置决定，都不进指纹）；评测报告和录像用 `Chat.PromptFingerprint` 算，`TestEvalConversationChatMatchesOnline` 断言它等于线上构造出的对话的指纹。改了线上对话的组装，只改 `NewConversationChat` 一处，评测录像按下面的办法重录。
 
 评测里 `analyze_data` 用固定的假执行器（`analysisStub`，不真跑 Python），按「配了执行器」算；oracle 会发出 `analyze_data` 调用（`analyze-*` 三条：固定报表答不了的同比、趋势、分群问题）。
 

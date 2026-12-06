@@ -126,6 +126,33 @@ func TestStoreRunUsesMCPOnlyWhenConfiguredForStoreRuns(t *testing.T) {
 	}
 }
 
+// 门店运行带外部工具时，它派出的子运行仍拿不到：子运行工具只来自 ai.NewDelegate（只读工具、load_skill、LoopTools），
+// 父运行才有 tool_search；子运行调 mcp__ 工具按未知工具拒绝，外部服务器收不到调用。
+func TestStoreRunDelegateSubRunsGetNoMCP(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	fake := newMCPFake(t)
+	id := insertCouponRedemption(t, shop, now)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查热点"), finishTurn()}}
+	child := newSubModel(toolTurn(mcpFullName, map[string]any{"topic": "烫发"}), finalTurn("没有"))
+	runner := runnerWithSubModel(shop, parent, child)
+	runner.MCP = fake.config(t, "store")
+	runOnce(t, shop, now, runner.Run)
+
+	if !slices.Contains(parent.toolNames(0), ai.ToolSearchName) {
+		t.Fatalf("the parent run lost tool_search: %v", parent.toolNames(0))
+	}
+	for _, name := range child.toolNames(0) {
+		if name == ai.ToolSearchName || strings.HasPrefix(name, ai.MCPToolPrefix) {
+			t.Fatalf("the sub run has an external tool: %s", name)
+		}
+	}
+	if _, hits := fake.counts(); hits != 0 {
+		t.Fatalf("the sub run reached the external server: hits = %d", hits)
+	}
+}
+
 func TestEmployeeRunUsesMCPOnlyWhenConfiguredForEmployeeRuns(t *testing.T) {
 	for _, tc := range []struct {
 		kinds []string

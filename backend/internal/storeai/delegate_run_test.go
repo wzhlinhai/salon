@@ -279,25 +279,3 @@ func TestResumeWithNewEventsAnswersTheDelegateCallBeforeThem(t *testing.T) {
 		t.Fatalf("request = %+v, want the stored conclusion before the new event and no sub run model call", sent)
 	}
 }
-
-func TestConversationDelegateStoresTheSubRunUnderTheConversation(t *testing.T) {
-	parent := &scriptedModel{turns: []ai.Message{delegateTurn("比较本月和上月"), finalTurn("少了一成")}}
-	shop, now, _, token := chatShop(t, parent)
-	child := newSubModel(finalTurn("少了 12%"))
-	conversationID, _ := mustSend(t, shop, token, "这个月业绩比上个月掉了多少", nil)
-	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
-
-	conversation := getConversation(t, shop, token, conversationID)
-	if !strings.HasSuffix(strings.Join(messageSummary(conversation), "|"), "assistant:少了一成") {
-		t.Fatalf("conversation = %v", messageSummary(conversation))
-	}
-	rows := subRunRows(t, shop)
-	if len(rows) != 1 || rows[0].ConversationID == nil || rows[0].ConversationID.String() != conversationID || rows[0].SessionID != nil ||
-		rows[0].Status != "done" || rows[0].Conclusion != "少了 12%" {
-		t.Fatalf("sub run rows = %+v, want one done row under the conversation", rows)
-	}
-	usage := delegateUsageRows(t, shop)
-	if len(usage) != 1 || usage[0].SubRunID == nil || *usage[0].SubRunID != rows[0].ID {
-		t.Fatalf("delegate usage = %+v", usage)
-	}
-}

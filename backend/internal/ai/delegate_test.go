@@ -587,6 +587,17 @@ func TestSubRunSystemCarriesTheBusinessDay(t *testing.T) {
 	}
 }
 
+func TestSubRunSystemCarriesTheSkillCatalogOfItsRun(t *testing.T) {
+	day := time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
+	store, chat := ai.SubRunSystem(ai.RunKindStore, day), ai.SubRunSystem(ai.RunKindChat, day)
+	if catalog := ai.SkillCatalog(ai.RunKindStore); catalog == "" || !strings.Contains(store, catalog) {
+		t.Fatalf("store sub run system = %q, want the store run skill catalog", store)
+	}
+	if store == chat {
+		t.Fatal("sub run system of a store run and a chat run should differ by their skill catalogs")
+	}
+}
+
 func TestResumeInsertsTheDelegateResultBeforeNewEvents(t *testing.T) {
 	parent := script(assistant("收到"))
 	child := script(assistant("新查的结论"))

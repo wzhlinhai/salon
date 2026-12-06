@@ -52,7 +52,7 @@ type Comparison struct {
 	Unstable        []Unstable               `json:"unstable,omitempty"`
 	OnlyOld         []string                 `json:"only_old,omitempty"`
 	OnlyNew         []string                 `json:"only_new,omitempty"`
-	// Settings 是两份报告开关取值不同的提示（计划、delegate、子运行）；不同只是提示，不报错，比较结果要连这个差别一起读。
+	// Settings 是两份报告开关取值不同的提示（已关的约束）；不同只是提示，不报错，比较结果要连这个差别一起读。
 	Settings []string `json:"settings,omitempty"`
 }
 
@@ -68,9 +68,6 @@ func SettingDiffs(oldMeta, newMeta RunMeta) []string {
 		if oldOff != newOff {
 			out = append(out, fmt.Sprintf("约束 %s 已关闭（--off）：旧报告 %s，新报告 %s", name, yesNo(oldOff), yesNo(newOff)))
 		}
-	}
-	if oldMeta.RealSubRun != newMeta.RealSubRun {
-		out = append(out, fmt.Sprintf("delegate 子运行接真实模型：旧报告 %s，新报告 %s", yesNo(oldMeta.RealSubRun), yesNo(newMeta.RealSubRun)))
 	}
 	return out
 }

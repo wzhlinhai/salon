@@ -20,9 +20,8 @@ import (
 // 护栏、计划和记忆说明、额外工具、存档、压缩的过滤等都由 NewConversationChat 固定，线上和评测一样。
 type ConversationChatDeps struct {
 	Registry *ops.Registry
-	// Model 是对话用的模型；SubRunModel 是 delegate 子运行用的模型（nil 表示用对话本身的）。
-	Model, SubRunModel ai.Model
-	// Now 是这次对话的时刻；Tx 在本租户的事务里执行，存档、子运行、记忆工具和营业日都用它。
+	Model    ai.Model
+	// Now 是这次对话的时刻；Tx 在本租户的事务里执行，存档、记忆工具和营业日都用它。
 	Now                     func() time.Time
 	Tx                      func(ctx context.Context, fn func(q *dbgen.Queries) error) error
 	TenantID, StoreID       uuid.UUID
@@ -55,7 +54,7 @@ type ConversationChatDeps struct {
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
-// 计划和记忆说明、额外工具（含记忆工具）、存档和子运行；两边只换模型、数据库、记录器、时钟。
+// 计划和记忆说明、额外工具（含记忆工具）、存档；两边只换模型、数据库、记录器、时钟。
 func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	conversationGuard := ai.GuardConfig{
 		Margin: time.Duration(d.Rules.AIWrapUpMarginSeconds()) * time.Second,
@@ -63,7 +62,6 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		ReadOnly: func(name string) bool { return name == "memory_list" || name == "memory_read" },
 		Mutates:  func(name string) bool { return name == "memory_write" || name == "memory_delete" },
 	}
-	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
 	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
 	var runID uuid.UUID
@@ -96,9 +94,8 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 			return day, err
 		}).WithCallRecorder(d.Record).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
-		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
-	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard, subRunGuard)
+	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard)
 }
 
 // conversationTools 是员工对话的扩展工具：记忆工具，加上计划清单（plan 约束被关时没有）。

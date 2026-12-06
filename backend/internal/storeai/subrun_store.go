@@ -15,6 +15,7 @@ import (
 
 // subRunStore 是 ai.SubRunStore 的数据库实现（工单 #447）：子运行存进 ai_subruns，
 // 归属是一个后台会话（sessionID）或一个员工对话（conversationID），二者给一个；读写都带门店和归属做条件。
+// #567 起员工对话不再派子运行，conversationID 分支（含 GetAIConversationSubRun）只用于读旧数据。
 type subRunStore struct {
 	tx             func(context.Context, func(*dbgen.Queries) error) error
 	tenantID       uuid.UUID

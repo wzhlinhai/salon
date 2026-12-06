@@ -235,7 +235,7 @@ func TestToolTrimUnpermittedDraftToolIsNotListedFetchedOrCallable(t *testing.T) 
 func TestToolTrimOffSendsEveryTool(t *testing.T) {
 	s := optest.OpenShop(t)
 	_, requests := askTrim(t, s, s.Owner, ai.ConstraintsOff{ai.ConstraintToolTrim: true}, replyDone)
-	want := append(s.Registry.ChatTools(s.MustCaller(s.Owner)), ai.DelegateTool, ai.LoadSkillTool)
+	want := append(s.Registry.ChatTools(s.MustCaller(s.Owner)), ai.LoadSkillTool)
 	want = append(want, ai.LoopTools...)
 	if got, want := toolsJSON(t, requests[0].Tools), toolsJSON(t, want); got != want {
 		t.Fatalf("tool-trim off must send the full tool set:\ngot  %v\nwant %v", toolNames(requests[0].Tools), toolNames(s.Registry.ChatTools(s.MustCaller(s.Owner))))

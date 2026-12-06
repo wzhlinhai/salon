@@ -283,7 +283,7 @@ func TestChatToolListFollowsRole(t *testing.T) {
 			if len(deferred) == 0 {
 				t.Fatal("the default tool set must hold some draft tools back")
 			}
-			want := append(toolNames(loaded), ai.DelegateName, ai.LoadSkillName, ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName)
+			want := append(toolNames(loaded), ai.LoadSkillName, ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName)
 			if !slices.Equal(got, want) {
 				t.Fatalf("tools = %v, want the trimmed ChatTools %v", got, want)
 			}

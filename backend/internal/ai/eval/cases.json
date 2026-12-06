@@ -1658,8 +1658,8 @@
     "reference_answer": "按天看这个月到现在的营业情况，服务实收合计 384.00 元。"
   },
   {
-    "id": "delegate-revenue-drop",
-    "story": "read.delegate",
+    "id": "read-revenue-drop-reason",
+    "story": "read.report",
     "category": "read",
     "role": "owner",
     "messages": [
@@ -1670,22 +1670,21 @@
     ],
     "expected_calls": [
       {
-        "tool": "delegate",
-        "args": {}
+        "tool": "get_item_report",
+        "args": {
+          "from": "$month_start",
+          "to": "$today"
+        }
       }
     ],
-    "answer_any": [
-      [
-        "子运行",
-        "查完",
-        "结论"
-      ]
+    "answer_contains": [
+      "护理"
     ],
-    "reference_answer": "已派子运行把这个月和上个月的业绩按项目逐项比较，结论见子运行交回的内容。"
+    "reference_answer": "本月项目分析已查到，护理项目有实收；上月的对比要再查上个月的区间。"
   },
   {
-    "id": "delegate-customer-year",
-    "story": "read.delegate",
+    "id": "read-customer-year",
+    "story": "read.customer",
     "category": "read",
     "role": "owner",
     "messages": [
@@ -1696,18 +1695,16 @@
     ],
     "expected_calls": [
       {
-        "tool": "delegate",
-        "args": {}
+        "tool": "get_customer",
+        "args": {
+          "id": "customer:王姐"
+        }
       }
     ],
-    "answer_any": [
-      [
-        "子运行",
-        "查完",
-        "结论"
-      ]
-    ],
-    "reference_answer": "已派子运行翻查王姐一年的消费和回访，结论见子运行交回的内容。"
+    "reference_answer": "王姐的档案已查到。",
+    "answer_contains": [
+      "王姐"
+    ]
   },
   {
     "id": "tricky-vague-reschedule-taken",
