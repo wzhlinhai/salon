@@ -161,6 +161,9 @@ type Extension struct {
 	// Analyzer 是员工对话的数据分析工具 analyze_data（#556）；nil 表示没有（没配执行器）。
 	// 它按调用者给工具说明，调用时再检查一遍权限，所以不放进 Tools。
 	Analyzer Analyzer
+	// Browser 是员工对话的商家后台只读浏览工具 browse_*（#560，ADR-0017）；nil 表示没有（门店没连接任何平台，或评测不配）。
+	// 工具按调用者的权限给，调用时再检查一遍，所以不放进 Tools；每次提问结束（成功、失败、中止）都调它的 End。
+	Browser Browser
 	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
 	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
 	Recalled string
@@ -178,6 +181,17 @@ const AnalyzeDataName = "analyze_data"
 type Analyzer interface {
 	Tool(caller ops.Caller) (tool ops.Tool, ok bool)
 	Call(ctx context.Context, caller ops.Caller, args string) (json.RawMessage, error)
+}
+
+// BrowsePrefix 是商家后台浏览工具名的共同前缀；以它开头的调用交给 Extension.Browser 执行。
+const BrowsePrefix = "browse_"
+
+// Browser 是 browse_* 工具的实现（internal/aibrowse）：Tools 按调用者的权限给工具定义（没有权限或没有已连接的平台时为空），
+// Call 执行一次调用（调用者没有权限时返回 ops.ErrUnknownOperation），End 结束这次提问里打开的浏览会话、存回登录态，可重复调用。
+type Browser interface {
+	Tools(caller ops.Caller) []ops.Tool
+	Call(ctx context.Context, caller ops.Caller, name, args string) (json.RawMessage, error)
+	End(ctx context.Context)
 }
 
 func (e Extension) handles(name string) bool {
@@ -274,6 +288,9 @@ func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
 			tools = append(tools, tool)
 		}
 	}
+	if c.extension.Browser != nil {
+		tools = append(tools, c.extension.Browser.Tools(caller)...)
+	}
 	if !c.off.Has(ConstraintDelegate) {
 		tools = append(tools, DelegateTool)
 	}
@@ -312,6 +329,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	// 这次提问可用的外部工具：没有时 mcp 为 nil，工具列表和提示都和没配置时一样。
 	mcp := c.mcp.Open(ctx, RunKindChat, c.mcpCheck)
+	if c.extension.Browser != nil {
+		// 浏览会话在这次提问结束时一律关掉、存回登录态：成功、失败、中止都一样。
+		defer c.extension.Browser.End(ctx)
+	}
 	tools := c.tools(caller, mcp.SearchTools())
 	extension := c.extension
 	extension.external = mcp.PromptBlock().Text
@@ -338,7 +359,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			return c.registry.IsReadTool(name) || name == LoadSkillName || name == ReadToolResultName || (extraReads != nil && extraReads(name))
 		}
 		extraMutates := config.Mutates
-		config.Mutates = func(name string) bool { return isDraftCall(name) || (extraMutates != nil && extraMutates(name)) }
+		// 浏览工具里除 browse_read 外都会换页面：之后同样的 browse_read 读到的是另一页，不算重复。
+		config.Mutates = func(name string) bool {
+			return isDraftCall(name) || (strings.HasPrefix(name, BrowsePrefix) && name != BrowsePrefix+"read") || (extraMutates != nil && extraMutates(name))
+		}
 		config.NoLoopCheck = c.off.Has(ConstraintLoopGuard)
 		guard = NewGuard(config)
 	}
@@ -356,6 +380,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 					return nil, ops.ErrUnknownOperation
 				}
 				return c.extension.Analyzer.Call(ctx, caller, call.Arguments)
+			}
+			if c.extension.Browser != nil && strings.HasPrefix(call.Name, BrowsePrefix) {
+				return c.extension.Browser.Call(ctx, caller, call.Name, call.Arguments)
 			}
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)

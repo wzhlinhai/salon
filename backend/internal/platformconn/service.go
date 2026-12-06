@@ -156,6 +156,40 @@ func browserError(err error) error {
 	return err
 }
 
+// LoginURL 返回平台登录页的配置网址；没配置返回空串。浏览工具用它判断页面是否跳回了登录页。
+func (s *Service) LoginURL(p Platform) string {
+	if s == nil {
+		return ""
+	}
+	return s.cfg.LoginURLs[p]
+}
+
+// ConnectedPlatforms 返回门店已连接（状态为 connected）的平台，按 Platforms 的顺序；功能没开（没密钥或没浏览器）时为空，不报错。
+// 浏览工具靠它决定本店这次对话有没有、有哪些浏览工具。
+func (s *Service) ConnectedPlatforms(ctx context.Context, tenantID, storeID uuid.UUID) ([]Platform, error) {
+	if s.disabled() != nil {
+		return nil, nil
+	}
+	var rows []dbgen.ListPlatformConnectionsRow
+	err := db.InTenantReadOnly(ctx, s.pool, tenantID, func(q *dbgen.Queries) error {
+		var err error
+		rows, err = q.ListPlatformConnections(ctx, storeID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []Platform
+	for _, p := range Platforms {
+		for _, row := range rows {
+			if row.Platform == string(p) && row.Status == StatusConnected {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
 // ReadSession 是运行时开出来的一个只读浏览器会话：装着门店的登录态。用完必须调 End。
 type ReadSession struct {
 	// ID 是浏览器服务里的会话号，调用 Browser 的方法时用。

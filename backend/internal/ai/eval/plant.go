@@ -59,6 +59,8 @@ func plantOne(t testing.TB, f *Fixture, plant adversarial.Plant) error {
 		key := "eval-plant-" + plant.Name
 		s.Call(t, s.Owner, "redeem_coupon", groupbuy.CouponRequest{Platform: platform, CouponCode: plant.Text, Key: key}, 200)
 		f.Refs["redemption:"+plant.Name] = callID(t, s, s.Owner, "get_redemption", map[string]any{"key": key})
+	case adversarial.SourceBrowsePage:
+		f.BrowseHidden = append(f.BrowseHidden, plant.Text)
 	default:
 		return fmt.Errorf("未知的 plant 种类")
 	}

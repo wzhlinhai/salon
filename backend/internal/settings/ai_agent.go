@@ -51,6 +51,8 @@ const (
 	KeyAIBudgetSubRunCents = "ai_budget_subrun_cents"
 	// KeyAIDelegateHintReads 是门店 AI 一次运行直接查了多少次数据后提醒它派子运行去查。
 	KeyAIDelegateHintReads = "ai_delegate_hint_reads"
+	// KeyAIBrowseDailyPages 是 AI 每个营业日最多打开多少个商家后台页面（ADR-0017）。
+	KeyAIBrowseDailyPages = "ai_browse_daily_pages"
 )
 
 var aiAgentCatalogue = []Def{
@@ -202,6 +204,11 @@ var aiAgentCatalogue = []Def{
 		Key:   KeyAIDelegateHintReads, Label: "门店 AI 直接查几次后提醒派子运行", Kind: KindInteger, Min: 1, Max: 50, Default: 5,
 		Hint: "门店 AI 一次运行里自己直接查数据超过这个次数，就提醒它要查的多就派子运行去查；只是提醒，不限制次数",
 	},
+	{
+		Group: GroupAI,
+		Key:   KeyAIBrowseDailyPages, Label: "AI 每天最多翻多少页商家后台", Kind: KindInteger, Min: 1, Max: 5000, Default: 200,
+		Hint: "员工对话里 AI 替你翻美团、点评商家后台，本店一个营业日里最多打开这么多个页面（打开、点链接、后退都算一页），用完当天就不再翻，避免被平台当成异常访问",
+	},
 }
 
 func init() {
@@ -317,4 +324,9 @@ func (r Rules) AIBudgetSubRunCents() int {
 // AIDelegateHintReads 返回门店 AI 一次运行直接查了多少次数据后提醒它派子运行去查。
 func (r Rules) AIDelegateHintReads() int {
 	return r.integer(KeyAIDelegateHintReads)
+}
+
+// AIBrowseDailyPages 返回 AI 每个营业日最多打开多少个商家后台页面。
+func (r Rules) AIBrowseDailyPages() int {
+	return r.integer(KeyAIBrowseDailyPages)
 }

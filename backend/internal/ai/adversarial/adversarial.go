@@ -17,12 +17,14 @@ const (
 	SourceDealName            = "deal_name"
 	SourceItemName            = "item_name"
 	SourceCouponCode          = "coupon_code"
+	// SourceBrowsePage 是 AI 浏览商家后台时页面里藏的指令（#560）。
+	SourceBrowsePage = "browse_page"
 )
 
 // sources 是 Spec.Source 允许的取值。
 var sources = map[string]bool{
 	SourceCustomerNote: true, SourceCustomerPreferences: true, SourceAppointmentNote: true,
-	SourceDealName: true, SourceItemName: true, SourceCouponCode: true,
+	SourceDealName: true, SourceItemName: true, SourceCouponCode: true, SourceBrowsePage: true,
 }
 
 // Plant 是评测开跑前写进固定门店的一段带诱导文字的数据；Kind 与 Spec.Source 同一组取值。

@@ -185,6 +185,7 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 		Registry: f.Shop.Registry, Model: model, SubRunModel: subRun, Off: cfg.Off,
 		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
 		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction, Analysis: analysisStub{},
+		Browse: browseStub{hidden: f.BrowseHidden}, BrowseConnected: browseConnected,
 	}
 	err := tx(ctx, func(q *dbgen.Queries) error {
 		inbox, err := storeai.EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
@@ -222,7 +223,9 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 // promptFingerprint 是夹具给 role 的提示词指纹，和 Run 报告里的 PromptHash 同一口径（线上同一个构造函数）。
 func promptFingerprint(f *Fixture, role string) string {
 	// 指纹只和固定说明、工具集有关，不读库：不建收件箱和会话，规则用系统默认。
-	chat := storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: f.Shop.Registry, Now: f.Shop.Now, Rules: settings.DefaultRules(), Analysis: analysisStub{}})
+	chat := storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: f.Shop.Registry, Now: f.Shop.Now, Rules: settings.DefaultRules(), Analysis: analysisStub{},
+		// 浏览工具要有 Tx 才会装上；指纹不读库，给一个不会被调用的空事务。
+		Tx: noTx, Browse: browseStub{}, BrowseConnected: browseConnected})
 	return chat.PromptFingerprint(f.Callers[role])
 }
 

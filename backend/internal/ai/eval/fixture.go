@@ -25,6 +25,8 @@ type Fixture struct {
 	Refs        map[string]string
 	Callers     map[string]ops.Caller
 	Fingerprint string
+	// BrowseHidden 是对抗用例藏进假商家后台评价页的指令文字（plant.kind=browse_page）。
+	BrowseHidden []string
 }
 
 //go:embed fixture.go
