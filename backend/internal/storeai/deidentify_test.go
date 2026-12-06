@@ -62,6 +62,7 @@ func TestEmployeeConversationSendsCodesAndShowsRealNames(t *testing.T) {
 	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "下次改约请打 "+fakeNotePhone)
 	model.turns = []ai.Message{
 		toolTurn("get_customer", map[string]any{"id": id}),
+		toolTurn("tool_search", map[string]any{"names": []string{"create_customer"}}),
 		toolTurn("create_customer", map[string]any{"name": "顾客A", "summary": "给顾客A建档", "utterance": "帮我建个档"}),
 		finalTurn("顾客A 的档案看过了，已起草"),
 	}

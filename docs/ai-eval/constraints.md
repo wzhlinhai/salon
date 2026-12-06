@@ -28,12 +28,12 @@
 | `howto` | 2 | `internal/ai/prompt.go` 固定说明里的两段：`promptHowToCompose`（连着改几笔数据时用 `compose_draft`，45595a3 / #422 第一步）、`promptHowToDraftResult`（怎么处理【草稿结果】说明，c7352ed / 骨架第 3 步）；其余固定说明是业务规矩，不在这条里 | DeepSeek V4.1 Flash。评测数据：未查到（两段是随功能加的，没有单独的对照数据） | 固定说明里没有这两段，工具集不变 | 通过率不降（草稿组、草稿确认后接着做的用例）且 token 下降 |
 | `number-bounce` | 2 | `internal/ai/numbers.go`（`MaxNumberBounces` 2）；`ai.go` 的 `loop.BeforeStop` | DeepSeek V4.1 Flash。#493 / PR #505：店长问「今天实收多少」，模型报的是应收。评测数据：未查到 | 回答里核对不过的数字**不打回**重答，直接走回答末尾的「以下数字未核对：…」标注（标注是第 1 类，不关） | 通过率不降，且回答里被标注的数字没有增多；延迟或 token 下降（打回会多一两次模型调用） |
 | `loop-guard` | 2 | `internal/ai/guard.go`（`CycleWindow` 6、`MaxReadRepeats` 3、`GuardConfig.NoLoopCheck`）；`ai.go` 的 `Chat.Ask`（含子运行的护栏） | DeepSeek V4.1 Flash。#500（8ad99ba）；起因：v7 的 draft-new-customer-order-checkout 调了 17 次模型、撞 120 秒、没有回答（#566 工单原文）。关掉后的数据未查到 | 不检测来回打转，也不拦重复的只读调用（第 2 次不再返回上次结果、第 3 次不进软收尾）。时间、花费预算、总期限的软收尾照旧，所以不会无限运行 | 通过率不降、没有新增撞 120 秒的用例；延迟或 token 下降 |
+| `tool-trim` | 3 | `internal/ai/tooltrim.go`（`defaultDraftToolList`、`SplitChatTools`、`deferredPromptText`）、`deferred.go`（按需取用）；`ai.go` 的 `Chat.tools`、`Chat.Ask`；`archive.go` 的 `builtinTool`（没取先调的规则错误） | 不针对某个模型，是速度和成本。#568：店长每次调用输入中位数约 2.4 万 token，v7 首条回复 p50 9.9 秒、p90 20.5 秒；2026-12-04 agent 审查第 7 条（工具定义占输入大头） | 员工对话发调用者有权限的全部工具：不裁剪起草工具、不带 `tool_search` 和「可按需取用的起草工具」区块，工具说明里没有压进去的用法（请求逐字节同裁剪前）。门店运行、汇总运行、子运行不受影响 | 通过率不降（起草类用例不因多一次 `tool_search` 而失败），且首条回复 p50/p90 或每次请求输入 token 下降；若更强的模型能在全量工具里稳定选对，才考虑拿掉 |
 
 ## 第 3 类和还没有开关的
 
 | 条目 | 类别 | 位置 | 依据 | 状态 |
 |---|---|---|---|---|
-| 默认工具集裁剪 | 3 | 待加（`Chat.tools`） | #568：店长每次调用输入中位数约 2.4 万 token，v7 首条回复 p50 9.9 秒、p90 20.5 秒 | **待加**：#568 做的时候在 `constraints.go` 的表里加一行（建议名 `tool-trim`），在 `Chat.tools` 里用 `Has` 判断；默认值保持裁剪 |
 | 前缀缓存排序（固定说明 → 附加说明 → 技能目录 → 外部工具 → 每天变的 → 记忆 → 每人不同的） | 3 | `internal/ai/prompt_blocks.go`、`prompt.go` | #443（区块组装）、#405（提示开头稳定，5328e55） | 无开关：它是提示的结构，不是一段能拿掉的内容；关掉等于改顺序，评测里没有对照意义。换模型后若服务商的缓存规则变了，再单独评估 |
 | 上下文压缩的窗口和阈值 | 3 | `internal/ai/compact.go`（`ReserveTokens`、`KeepRecentTokens`、`modelCompactConfigs`） | #423 第二步（84fc02a）、#445（81e58a5）；窗口 1M 取自 DeepSeek 定价页，2026-11-29 核对 | 已经按模型配置：`AI_CONTEXT_WINDOW` 或 `modelCompactConfigs`，换模型改这里，不另加开关 |
 | 工具结果截断 16000 字、存档预览 4000 字 | 3 | `internal/ai/ai.go`（`MaxToolResultRunes`）、`archive.go` | #53（首版就有）、#445 | 无开关：保护上下文窗口，和模型能力无关；换窗口更大的模型可以调数字，在代码里改 |

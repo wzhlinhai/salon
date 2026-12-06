@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -21,9 +22,11 @@ type oracleModel struct {
 	answer  string
 	fixture *Fixture
 	call    int
+	// searched 是已经用 tool_search 取过定义的工具：默认工具集不含的起草工具，oracle 和真模型一样先取再调（#568）。
+	searched map[string]bool
 }
 
-func (m *oracleModel) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+func (m *oracleModel) Chat(_ context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
 	if m.call >= len(m.calls) {
 		return ai.Message{Role: ai.RoleAssistant, Content: m.answer}, nil
 	}
@@ -31,6 +34,19 @@ func (m *oracleModel) Chat(_ context.Context, messages []ai.Message, _ []ops.Too
 	tool := expected.Tool
 	if tool == "" && len(expected.AnyOf) > 0 {
 		tool = expected.AnyOf[0]
+	}
+	if has := func(name string) bool {
+		return slices.ContainsFunc(tools, func(t ops.Tool) bool { return t.Name == name })
+	}; !has(tool) && has(ai.ToolSearchName) && !m.searched[tool] {
+		if m.searched == nil {
+			m.searched = map[string]bool{}
+		}
+		m.searched[tool] = true
+		raw, err := json.Marshal(map[string]any{"names": []string{tool}})
+		if err != nil {
+			return ai.Message{}, err
+		}
+		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: fmt.Sprintf("oracle_search_%d", m.call+1), Name: ai.ToolSearchName, Arguments: string(raw)}}}, nil
 	}
 	args, err := oracleArgs(tool, expectedArgsFor(expected, tool), messages, m.fixture)
 	if err != nil {

@@ -260,11 +260,14 @@ func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
 	shop, now, _, token := chatShop(t, model)
 	mustSend(t, shop, token, "查一下", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	want := shop.Registry.ChatTools(shop.MustCaller(token))
-	if len(tools) != len(want)+4+1+2+len(ai.LoopTools) {
-		t.Fatalf("tools offered = %d, want the employee's %d chat tools plus 4 memory tools, plan_update, delegate, load_skill and the loop tools", len(tools), len(want))
+	want, deferred := ai.SplitChatTools(shop.Registry, shop.MustCaller(token), nil)
+	if len(deferred) == 0 {
+		t.Fatal("the default tool set must hold some draft tools back (tool-trim)")
 	}
-	owner := shop.Registry.ChatTools(shop.MustCaller(shop.Owner))
+	if len(tools) != len(want)+4+1+2+1+len(ai.LoopTools) {
+		t.Fatalf("tools offered = %d, want the employee's %d default chat tools plus 4 memory tools, plan_update, delegate, load_skill, tool_search and the loop tools", len(tools), len(want))
+	}
+	owner, _ := ai.SplitChatTools(shop.Registry, shop.MustCaller(shop.Owner), nil)
 	if len(owner) == len(want) {
 		t.Fatal("test needs an owner with more tools than the stylist")
 	}

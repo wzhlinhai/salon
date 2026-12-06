@@ -35,8 +35,9 @@ func TestChatWithoutMCPIsByteIdenticalToBefore(t *testing.T) {
 	if string(a) != string(b) {
 		t.Fatalf("requests differ:\n%s\n%s", a, b)
 	}
-	if slices.Contains(toolNames(withNil.toolList(1)), ai.ToolSearchName) {
-		t.Fatal("tool_search must not exist without MCP")
+	// 没有外部工具时，系统提示里没有「外部工具」区块（tool_search 现在可能因为按需取用的起草工具而在，tool-trim，#568）。
+	if strings.Contains(withNil.request(1)[0].Content, "外部工具") {
+		t.Fatal("the prompt must not carry an external tools block without MCP")
 	}
 }
 

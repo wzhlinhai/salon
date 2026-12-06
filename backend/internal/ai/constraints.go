@@ -16,6 +16,7 @@ const (
 	ConstraintHowTo        = "howto"         // 固定说明里两段教模型怎么做的话（compose_draft 的用法、草稿结果的处理）
 	ConstraintNumberBounce = "number-bounce" // 回答里有核对不过的数字时打回让模型改
 	ConstraintLoopGuard    = "loop-guard"    // 来回打转检测和重复只读调用的拦截
+	ConstraintToolTrim     = "tool-trim"     // 员工对话默认只发常用工具，其余起草工具按需用 tool_search 取（#568）
 )
 
 // ConstraintsOffEnv 是线上按模型关约束的环境变量：逗号分隔的名字；未设置或为空表示全开（和现在一样）。
@@ -29,7 +30,7 @@ type Constraint struct {
 	Off string
 }
 
-// constraints 是可关约束的名字表：名字只在这里定义。加一项（例如 #568 的默认工具集裁剪）只要在这里加一行，
+// constraints 是可关约束的名字表：名字只在这里定义。加一项只要在这里加一行，
 // 再在对应机制处用 Has 判断。
 var constraints = []Constraint{
 	{ConstraintPlan, 2, "提示里没有计划说明，工具里没有 plan_update"},
@@ -38,6 +39,7 @@ var constraints = []Constraint{
 	{ConstraintHowTo, 2, "固定说明里没有 compose_draft 用法和草稿结果处理这两段，工具不变"},
 	{ConstraintNumberBounce, 2, "回答里核对不过的数字不打回，直接在回答末尾标注未核对"},
 	{ConstraintLoopGuard, 2, "不检测来回打转，也不拦重复的只读调用（时间、花费、总期限的收尾照旧）"},
+	{ConstraintToolTrim, 3, "员工对话发调用者有权限的全部工具（不裁剪起草工具，工具说明里没有压进去的用法）"},
 }
 
 // Constraints 返回可关约束的名字表（拷贝）。

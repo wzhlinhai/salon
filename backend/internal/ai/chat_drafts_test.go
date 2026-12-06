@@ -58,7 +58,10 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-				if call == 1 {
+				switch call {
+				case 1: // 探针不在默认工具集里，先取定义（tool-trim，#568）。
+					return toolCall("call_0", ai.ToolSearchName, `{"names":["preview_phone_probe"]}`), nil
+				case 2:
 					return toolCall("call_1", "preview_phone_probe", string(args)), nil
 				}
 				return assistant("已起草。"), nil

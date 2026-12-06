@@ -580,7 +580,11 @@ func TestGetConversationMessagesAndDraftStatus(t *testing.T) {
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
 	var draftID uuid.UUID
 	model := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		if call == 1 {
+		switch call {
+		case 1:
+			// create_customer 不在默认工具集里，先用 tool_search 取定义（tool-trim，#568）。
+			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_0", Name: ai.ToolSearchName, Arguments: `{"names":["create_customer"]}`}}}, nil
+		case 2:
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_1", Name: "create_customer", Arguments: `{"name":"新顾客","summary":"建顾客"}`}}}, nil
 		}
 		return ai.Message{Role: ai.RoleAssistant, Content: "已经起草"}, nil
