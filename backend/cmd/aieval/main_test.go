@@ -1,9 +1,11 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 )
 
@@ -191,24 +193,59 @@ func TestRepeatEstimateAndRunsText(t *testing.T) {
 	}
 }
 
+func offNames(t *testing.T, names ...string) ai.ConstraintsOff {
+	t.Helper()
+	off, err := ai.NewConstraintsOff(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return off
+}
+
+func TestParseOffMergesTheListAndTheCompatFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name, list     string
+		noPlan, noDel  bool
+		want           []string
+		wantErrContain string
+	}{
+		{"default", "", false, false, nil, ""},
+		{"list", "skills,loop-guard", false, false, []string{"loop-guard", "skills"}, ""},
+		{"compat flags", "", true, true, []string{"delegate", "plan"}, ""},
+		{"list and compat overlap", "plan, number-bounce", true, false, []string{"number-bounce", "plan"}, ""},
+		{"unknown name", "plan,nope", false, false, nil, "未知的约束名"},
+		{"business rule has no switch", "budget", false, false, nil, "未知的约束名"},
+	} {
+		off, err := parseOff(tc.list, tc.noPlan, tc.noDel)
+		if tc.wantErrContain != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrContain) || !strings.Contains(err.Error(), "--off") {
+				t.Fatalf("%s: err = %v", tc.name, err)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(off.Names(), tc.want) {
+			t.Fatalf("%s: names = %v, err = %v, want %v", tc.name, off.Names(), err, tc.want)
+		}
+	}
+}
+
 func TestCheckToggles(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
-		noPlan, noDel  bool
+		off            ai.ConstraintsOff
 		record, replay string
 		want           string
 	}{
-		{"defaults with replay", false, false, "", "c.json", ""},
-		{"defaults with record", false, false, "c.json", "", ""},
-		{"no plan live", true, false, "", "", ""},
-		{"no delegate live", false, true, "", "", ""},
-		{"both live", true, true, "", "", ""},
-		{"no plan with replay", true, false, "", "c.json", "不能和 --replay 同用"},
-		{"no delegate with replay", false, true, "", "c.json", "不能和 --replay 同用"},
-		{"no plan with record", true, false, "c.json", "", "不能和 --record 同用"},
-		{"no delegate with record", false, true, "c.json", "", "不能和 --record 同用"},
+		{"defaults with replay", nil, "", "c.json", ""},
+		{"defaults with record", nil, "c.json", "", ""},
+		{"plan live", offNames(t, "plan"), "", "", ""},
+		{"several live", offNames(t, "plan", "delegate", "skills"), "", "", ""},
+		{"loop-guard with replay", offNames(t, "loop-guard"), "", "c.json", "不能和 --replay 同用"},
+		{"number-bounce with record", offNames(t, "number-bounce"), "c.json", "", "不能和 --record 同用"},
+		{"plan with replay", offNames(t, "plan"), "", "c.json", "不能和 --replay 同用"},
+		{"delegate with record", offNames(t, "delegate"), "c.json", "", "不能和 --record 同用"},
 	} {
-		err := checkToggles(tc.noPlan, tc.noDel, tc.record, tc.replay)
+		err := checkToggles(tc.off, tc.record, tc.replay)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
 		}
@@ -220,14 +257,25 @@ func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T)
 	for _, args := range [][]string{
 		{"run", "--no-plan", "--replay", "c.json"},
 		{"run", "--no-delegate", "--record", "c.json"},
+		{"run", "--off", "skills", "--replay", "c.json"},
+		{"run", "--off", "loop-guard,number-bounce", "--record", "c.json"},
 	} {
 		if err := run(args); err == nil || !strings.Contains(err.Error(), "不能和") {
 			t.Fatalf("%v: err = %v", args, err)
 		}
 	}
+	// 名字写错在碰模型之前就报错。
+	if err := run([]string{"run", "--off", "plann"}); err == nil || !strings.Contains(err.Error(), "未知的约束名") {
+		t.Fatalf("unknown name: err = %v", err)
+	}
 	// 开关本身合法：没有 API 密钥时走到密钥缺失，说明参数解析通过，并且能和 --repeat 一起用。
-	if err := run([]string{"run", "--no-plan", "--no-delegate", "--repeat", "5"}); err == nil || !strings.Contains(err.Error(), "AI_API_KEY 未设置") {
-		t.Fatalf("err = %v", err)
+	for _, args := range [][]string{
+		{"run", "--no-plan", "--no-delegate", "--repeat", "5"},
+		{"run", "--off", "plan,delegate,skills,number-bounce,loop-guard", "--repeat", "5"},
+	} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "AI_API_KEY 未设置") {
+			t.Fatalf("%v: err = %v", args, err)
+		}
 	}
 }
 
@@ -241,8 +289,8 @@ func TestSettingsLine(t *testing.T) {
 	if got := settingsLine(eval.RunMeta{}); got != "" {
 		t.Fatalf("默认不打印：%q", got)
 	}
-	got := settingsLine(eval.RunMeta{NoPlan: true, NoDelegate: true, RealSubRun: true})
-	if !strings.Contains(got, "计划") || !strings.Contains(got, "delegate 已关") || strings.Contains(got, "子运行接真实模型") {
+	got := settingsLine(eval.RunMeta{ConstraintsOff: []string{"delegate", "plan"}, RealSubRun: true})
+	if !strings.Contains(got, "delegate、plan") || strings.Contains(got, "子运行接真实模型") {
 		t.Fatalf("两个都关：%q", got)
 	}
 	if got := settingsLine(eval.RunMeta{RealSubRun: true}); !strings.Contains(got, "子运行接真实模型") {
@@ -251,15 +299,11 @@ func TestSettingsLine(t *testing.T) {
 }
 
 func TestWithTogglesFillsTheRunConfig(t *testing.T) {
-	live := withToggles(eval.RunConfig{ModelName: "m"}, toggles{noPlan: true}, "", "")
-	if live.ModelName != "m" || !live.NoPlan || live.NoDelegate || !live.RealSubRun {
+	live := withToggles(eval.RunConfig{ModelName: "m"}, toggles{off: offNames(t, "plan", "skills")}, "", "")
+	if live.ModelName != "m" || !live.Off.Has("plan") || !live.Off.Has("skills") || live.Off.Has("delegate") || !live.RealSubRun {
 		t.Fatalf("live = %+v", live)
 	}
-	both := withToggles(eval.RunConfig{}, toggles{noDelegate: true}, "", "")
-	if both.NoPlan || !both.NoDelegate {
-		t.Fatalf("no-delegate = %+v", both)
-	}
-	if got := withToggles(eval.RunConfig{}, toggles{}, "c.json", ""); got.NoPlan || got.NoDelegate || got.RealSubRun {
+	if got := withToggles(eval.RunConfig{}, toggles{}, "c.json", ""); len(got.Off.Names()) != 0 || got.RealSubRun {
 		t.Fatalf("record = %+v", got)
 	}
 	if got := withToggles(eval.RunConfig{}, toggles{}, "", "c.json"); got.RealSubRun {

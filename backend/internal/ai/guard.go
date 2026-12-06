@@ -43,6 +43,8 @@ type GuardConfig struct {
 	ReadOnly func(name string) bool
 	// Mutates 报告一个工具成功后会不会改变之后读到的数据（写、起草、写记忆）：会就让已存的只读结果作废；nil 表示所有非只读工具都算。
 	Mutates func(name string) bool
+	// NoLoopCheck 关掉来回打转检测和重复只读调用的拦截（loop-guard 约束被关）：BeforeCall 什么都不记、不拦；时间和花费的收尾照旧。
+	NoLoopCheck bool
 }
 
 // Guard 是一次运行（或一个子运行）的护栏状态：软收尾的原因、花费累计、只读调用的结果缓存和来回打转的检测。
@@ -175,7 +177,7 @@ func (g *Guard) Notice(text func(reason string) string) (string, bool) {
 // BeforeCall 在执行一次工具调用前调用：先把它记进最近的调用，来回打转就进软收尾（loop）；
 // 只读调用在这次运行里第 2 次出现且上次成功了，返回上次的结果（replay 为 true，调用方不再执行）；第 3 次起进软收尾（loop）。
 func (g *Guard) BeforeCall(call ToolCall) (text string, replay bool) {
-	if g == nil {
+	if g == nil || g.cfg.NoLoopCheck {
 		return "", false
 	}
 	g.mu.Lock()

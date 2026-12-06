@@ -3,6 +3,7 @@ package eval
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -165,11 +166,31 @@ type RunMeta struct {
 	CaseCount    int       `json:"case_count"`
 	// Repeat 是每条用例跑了几次（--repeat）；只跑一次的报告和旧报告没有这一项。
 	Repeat int `json:"repeat,omitempty"`
-	// NoPlan、NoDelegate 是去留实验的开关（关了计划说明和 plan_update、关了 delegate）；RealSubRun 是 delegate 子运行接了真实模型。
-	// 默认（都不是）不写，旧报告也没有，等于默认。
-	NoPlan     bool `json:"no_plan,omitempty"`
-	NoDelegate bool `json:"no_delegate,omitempty"`
-	RealSubRun bool `json:"real_sub_run,omitempty"`
+	// ConstraintsOff 是去留实验关掉的约束名字（plan、delegate……，见 ai.Constraints），按字母序；RealSubRun 是 delegate 子运行接了真实模型。
+	// 默认（全开）不写，旧报告也没有，等于默认。
+	ConstraintsOff []string `json:"constraints_off,omitempty"`
+	RealSubRun     bool     `json:"real_sub_run,omitempty"`
+}
+
+// UnmarshalJSON 读报告时认 #567 的旧字段 no_plan、no_delegate（#577 之前的 aieval 写出）：为真就折进 ConstraintsOff
+// （plan、delegate 已关），所以旧报告和新报告 compare、rescore 都不丢开关；写出时只写 constraints_off。
+func (m *RunMeta) UnmarshalJSON(data []byte) error {
+	type plain RunMeta
+	legacy := struct {
+		*plain
+		NoPlan     bool `json:"no_plan"`
+		NoDelegate bool `json:"no_delegate"`
+	}{plain: (*plain)(m)}
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return err
+	}
+	for name, off := range map[string]bool{ai.ConstraintPlan: legacy.NoPlan, ai.ConstraintDelegate: legacy.NoDelegate} {
+		if off && !slices.Contains(m.ConstraintsOff, name) {
+			m.ConstraintsOff = append(m.ConstraintsOff, name)
+		}
+	}
+	slices.Sort(m.ConstraintsOff)
+	return nil
 }
 
 // Report 是一次评测的完整 JSON 报告。

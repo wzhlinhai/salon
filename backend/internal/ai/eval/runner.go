@@ -47,8 +47,8 @@ type RunConfig struct {
 	Timed bool
 	// Repeat 是每条用例跑几次；0 和 1 都是一次（报告和以前一样）。大于 1 时报告里每次运行各占一条并带 run，另有通过率汇总。
 	Repeat int
-	// NoPlan 关掉计划说明和 plan_update 工具，NoDelegate 关掉 delegate 工具，给去留实验用；默认都开，和线上一样。
-	NoPlan, NoDelegate bool
+	// Off 是去留实验要关掉的可关约束（plan、delegate、skills……，见 ai.Constraints）；nil 全开，和线上一样。
+	Off ai.ConstraintsOff
 	// RealSubRun 为真时 delegate 子运行用对话本身的模型（真实调用，计入用量和模型调用次数）；
 	// 默认用固定假模型（delegateStub）：离线回放和 oracle 的录像里没有子运行的模型响应，用真模型会错位。
 	RealSubRun bool
@@ -69,7 +69,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	if cfg.Repeat > 1 {
 		report.Run.Repeat = cfg.Repeat
 	}
-	report.Run.NoPlan, report.Run.NoDelegate, report.Run.RealSubRun = cfg.NoPlan, cfg.NoDelegate, cfg.RealSubRun
+	report.Run.ConstraintsOff, report.Run.RealSubRun = cfg.Off.Names(), cfg.RealSubRun
 	priceModel := cfg.PriceModel
 	if priceModel == "" {
 		priceModel = cfg.ModelName
@@ -182,7 +182,7 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 		subRun = nil
 	}
 	deps := storeai.ConversationChatDeps{
-		Registry: f.Shop.Registry, Model: model, SubRunModel: subRun, NoPlan: cfg.NoPlan, NoDelegate: cfg.NoDelegate,
+		Registry: f.Shop.Registry, Model: model, SubRunModel: subRun, Off: cfg.Off,
 		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
 		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction, Analysis: analysisStub{},
 	}

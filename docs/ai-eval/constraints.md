@@ -1,0 +1,68 @@
+# AI 约束清单
+
+来源：#577。我们为 DeepSeek V4.1 Flash（默认模型，目前唯一用的）加了不少提示词、工具和阈值。换更强的模型时，一部分会从帮助变成拘束。这张清单把每条约束分了类，写清为什么加、依据是什么、拿掉的判定标准，第 2、3 类能按模型开关，用评测数据决定去留。
+
+## 三类
+
+1. **业务规矩（不参与实验，模型再强也保留）**：代码上没有开关；传进开关的名字表会按未知名字报错。
+2. **能力拐杖（候选拆除）**：为弥补模型能力加的，可以关。
+3. **速度和成本（单独判断）**：模型变强后理由不一定消失，单独看数据。
+
+「依据」一栏只写能查到的出处（提交、工单、ADR、评测报告）；查不到写「未查到」。工单号指 GitHub Issues，提交号是 `git log` 里的短哈希。
+
+## 怎么关
+
+名字表只在一处定义：`backend/internal/ai/constraints.go` 的 `constraints`。加一项约束只要在表里加一行，再在对应机制处用 `Has` 判断。
+
+- 线上：环境变量 `AI_CONSTRAINTS_OFF`，逗号分隔，如 `AI_CONSTRAINTS_OFF=plan,delegate`；未设置或为空是全开（和没有这个变量时完全一样）；名字写错、或写了第 1 类的名字，`salon serve` 拒绝启动。
+- 评测：`aieval run --off plan,delegate`；`--no-plan`、`--no-delegate` 仍可用，等于 `--off plan`、`--off delegate`。关了约束请求就变了，不能和 `--record`、`--replay` 同用。报告 `run.constraints_off` 记关了哪些（全开不写），`compare` 两边不同时提示。
+- 范围：本单的开关只管**员工对话**（`ai.Chat`）。门店运行、员工运行、汇总运行里的同名机制见「还没有开关的」。
+
+## 第 2、3 类：有开关的
+
+| 名字 | 类别 | 位置 | 为哪个模型、依据 | 关掉的含义 | 拿掉的判定标准 |
+|---|---|---|---|---|---|
+| `plan` | 2 | `internal/storeai/plan.go`（`planGuidePrompt`、`planUpdateTool`）；`conversation_chat.go` 的 `conversationTools`、`conversationGuide` | DeepSeek V4.1 Flash。#450（运行内计划清单，照 learn-claude-code s05，为长任务不漏项）；员工对话带清单见 dcb4982（#464）。评测数据：agent-v2 报告「plan_used 0 条，模型一次都没列计划」（#566 工单原文），但当时对话评测没有计划说明，结论不可靠；对照实验是 #567（进行中），数据未回写 | 提示里没有计划说明，工具里没有 `plan_update`（记忆说明和记忆工具照旧） | 开/关两组按 `--repeat 5` 比：通过率不降，且首条回复 p50/p90 或每条输入 token 下降 |
+| `delegate` | 2 | `internal/ai/delegate.go`（`DelegateTool`、`NewDelegate`，含 `MaxSubRuns` 3、`MaxSubRunRounds` 8、`SubRunTimeout` 2 分钟、`MinSubRunTime` 等随它走的上限）；`ai.go` 的 `Chat.tools`、`Chat.Ask` | DeepSeek V4.1 Flash。#447（查很多数据的问题不把结果堆在主上下文里）。评测：v7 里两条 delegate 用例都没通过（#567 工单原文）；当时子运行只是桩，结论不一定成立；对照实验 #567 进行中，数据未回写 | 工具里没有 `delegate`，不派子运行，子运行的上限也就不存在 | 同上；比较通过率时去掉 `delegate-revenue-drop`、`delegate-customer-year` 两条（关了必不过，见 README #567 一节） |
+| `skills` | 2 | `internal/ai/skills.go`（`LoadSkillTool`、`SkillCatalog`）、`skills/*.md`；`prompt.go` 的技能目录区块；子运行的 `Delegate.dropSkills` | DeepSeek V4.1 Flash。#444（业务做法按需加载，不全塞固定说明）；评测加了「要先读技能才答得对」的用例（#444 工单）。#568 工单记「很多用例第一步要先 load_skill，又多一次往返」；关掉后的通过率数据未查到 | 提示里没有技能目录，工具里没有 `load_skill`，子运行里也没有 | 通过率不降（尤其「要先读技能」那几条）且延迟或 token 下降；若通过率掉，说明技能正文里的做法模型还不会，先别拿 |
+| `howto` | 2 | `internal/ai/prompt.go` 固定说明里的两段：`promptHowToCompose`（连着改几笔数据时用 `compose_draft`，45595a3 / #422 第一步）、`promptHowToDraftResult`（怎么处理【草稿结果】说明，c7352ed / 骨架第 3 步）；其余固定说明是业务规矩，不在这条里 | DeepSeek V4.1 Flash。评测数据：未查到（两段是随功能加的，没有单独的对照数据） | 固定说明里没有这两段，工具集不变 | 通过率不降（草稿组、草稿确认后接着做的用例）且 token 下降 |
+| `number-bounce` | 2 | `internal/ai/numbers.go`（`MaxNumberBounces` 2）；`ai.go` 的 `loop.BeforeStop` | DeepSeek V4.1 Flash。#493 / PR #505：店长问「今天实收多少」，模型报的是应收。评测数据：未查到 | 回答里核对不过的数字**不打回**重答，直接走回答末尾的「以下数字未核对：…」标注（标注是第 1 类，不关） | 通过率不降，且回答里被标注的数字没有增多；延迟或 token 下降（打回会多一两次模型调用） |
+| `loop-guard` | 2 | `internal/ai/guard.go`（`CycleWindow` 6、`MaxReadRepeats` 3、`GuardConfig.NoLoopCheck`）；`ai.go` 的 `Chat.Ask`（含子运行的护栏） | DeepSeek V4.1 Flash。#500（8ad99ba）；起因：v7 的 draft-new-customer-order-checkout 调了 17 次模型、撞 120 秒、没有回答（#566 工单原文）。关掉后的数据未查到 | 不检测来回打转，也不拦重复的只读调用（第 2 次不再返回上次结果、第 3 次不进软收尾）。时间、花费预算、总期限的软收尾照旧，所以不会无限运行 | 通过率不降、没有新增撞 120 秒的用例；延迟或 token 下降 |
+
+## 第 3 类和还没有开关的
+
+| 条目 | 类别 | 位置 | 依据 | 状态 |
+|---|---|---|---|---|
+| 默认工具集裁剪 | 3 | 待加（`Chat.tools`） | #568：店长每次调用输入中位数约 2.4 万 token，v7 首条回复 p50 9.9 秒、p90 20.5 秒 | **待加**：#568 做的时候在 `constraints.go` 的表里加一行（建议名 `tool-trim`），在 `Chat.tools` 里用 `Has` 判断；默认值保持裁剪 |
+| 前缀缓存排序（固定说明 → 附加说明 → 技能目录 → 外部工具 → 每天变的 → 记忆 → 每人不同的） | 3 | `internal/ai/prompt_blocks.go`、`prompt.go` | #443（区块组装）、#405（提示开头稳定，5328e55） | 无开关：它是提示的结构，不是一段能拿掉的内容；关掉等于改顺序，评测里没有对照意义。换模型后若服务商的缓存规则变了，再单独评估 |
+| 上下文压缩的窗口和阈值 | 3 | `internal/ai/compact.go`（`ReserveTokens`、`KeepRecentTokens`、`modelCompactConfigs`） | #423 第二步（84fc02a）、#445（81e58a5）；窗口 1M 取自 DeepSeek 定价页，2026-11-29 核对 | 已经按模型配置：`AI_CONTEXT_WINDOW` 或 `modelCompactConfigs`，换模型改这里，不另加开关 |
+| 工具结果截断 16000 字、存档预览 4000 字 | 3 | `internal/ai/ai.go`（`MaxToolResultRunes`）、`archive.go` | #53（首版就有）、#445 | 无开关：保护上下文窗口，和模型能力无关；换窗口更大的模型可以调数字，在代码里改 |
+| 门店运行、员工运行里的同名机制：计划清单和 3 轮没更新的提醒（`planReminderRounds`，e9faa9a（#450））、`delegate`、技能、收尾核对打回（`internal/storeai/finish_verify.go`，#450、#477）、打转检测 | 2 | `internal/storeai/run.go`、`finish_verify.go`、`loop_hooks.go` | #450、#500；#567 明确「门店后台运行另外评估，不在本单」 | **待加**：本单只接了员工对话；后台运行要等有后台评测的对照口径（`aieval agent` 还没有 `--repeat` 和 `--off`）再接，接时沿用同一张名字表 |
+
+## 第 1 类：业务规矩（不参与实验）
+
+这些在代码上没有开关：不在名字表里，写进 `AI_CONSTRAINTS_OFF` 或 `--off` 都按未知名字报错。
+
+| 约束 | 位置 | 依据 |
+|---|---|---|
+| AI 只起草、不直接改数据，人确认才生效 | 固定说明（`promptRulesHead`）；`internal/ops` 的 `ChatTools` 只给读工具和起草工具 | ADR-0004；#54 |
+| 用调用者本人的权限和数据范围、门店隔离 | `ops.Registry.CallChatTool`、行级安全 | ADR-0003、ADR-0009；#53 |
+| 顾客姓名、手机号不发给外部模型 | `internal/ai/deidentify.go`（111ad4c、657dc32）；压缩摘要的 `SummaryPrivacyRule`（84fc02a）；`analyze_data` 的列白名单 | ADR-0016；#556 |
+| 分类器直接执行要引用员工原话，代码核对 | `internal/storeai/classifier.go`（`reasonClassifierNoQuote`） | #548 |
+| 每日花费上限 | `internal/aiusage` 的 `Limiter` | #463 |
+| 每次对话和子运行的花费预算（超了软收尾） | `GuardConfig.Budget`，设置 `AIBudgetConversationCents`、`AIBudgetSubRunCents` | #500（8ad99ba） |
+| 一次对话的总期限和收尾余量（兜底超时） | `ai.AskTimeout` 120 秒、`WrapUpMarginCap`、设置 `AIWrapUpMarginSeconds` | #53、#500 |
+| 一次对话最多起草 5 次、最多 5 次数据分析 | `MaxDraftCallsPerAsk`（#54）、`MaxAnalysisCallsPerAsk`（#556） | #54、#556、ADR-0016 |
+| 回答里核对不过的数字要标注，不静默放行 | `ai.go` 的 `AppendUnverified`、`UnverifiedMarker` | #493 / #505 |
+| 工具结果当数据不当指令；内部错误不透出 | 固定说明；`InternalToolError` | #53 |
+| 外部工具（MCP）只连名单内工具、不写本店数据、只发模型填的参数且不含手机号姓名、凭据不外露 | `internal/ai/mcp.go`、`mcp_run.go` | #451（#468 四项防护） |
+| 子运行只读、不能再派子运行 | `internal/ai/delegate.go` | #447 |
+| 模型调用失败重试和输出被截断时续写；循环续跑上限 | `retry.go`（`MaxModelRetries` 3）、`loop.go`（`MaxContinuations` 2、`MaxStopContinues` 20） | #449、#423；是网络和输出长度的兜底，不补模型能力 |
+
+## 换模型后的结论
+
+换模型时按 `docs/ai-eval/README.md`「换模型时怎么拆约束（#577）」跑。每条的结论和数据回写这里：
+
+| 模型 | 约束 | 通过率（开 → 关） | 首条回复 p50/p90 | 每条输入 token | 结论 | 日期 |
+|---|---|---|---|---|---|---|
+| （还没有） | | | | | | |

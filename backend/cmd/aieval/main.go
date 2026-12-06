@@ -1,6 +1,6 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
-//	aieval run [--repeat N] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--no-delegate] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -56,8 +57,9 @@ func run(args []string) (err error) {
 		record := fs.String("record", "", "把模型响应记录为 cassette")
 		replay := fs.String("replay", "", "离线重放 cassette，不访问模型")
 		repeat := fs.Int("repeat", 1, "每条用例跑几次，区分波动和真变化（不能和 --record、--replay 同用）")
-		noPlan := fs.Bool("no-plan", false, "不给计划说明和 plan_update 工具（去留实验；不能和 --record、--replay 同用）")
-		noDelegate := fs.Bool("no-delegate", false, "不给 delegate 工具（去留实验；不能和 --record、--replay 同用）")
+		offList := fs.String("off", "", "关掉的约束，逗号分隔（去留实验；不能和 --record、--replay 同用；可关的见 docs/ai-eval/constraints.md）")
+		noPlan := fs.Bool("no-plan", false, "同 --off plan：不给计划说明和 plan_update 工具")
+		noDelegate := fs.Bool("no-delegate", false, "同 --off delegate：不给 delegate 工具")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -70,10 +72,14 @@ func run(args []string) (err error) {
 		if err := checkRepeat(*repeat, *record, *replay); err != nil {
 			return err
 		}
-		if err := checkToggles(*noPlan, *noDelegate, *record, *replay); err != nil {
+		off, err := parseOff(*offList, *noPlan, *noDelegate)
+		if err != nil {
 			return err
 		}
-		return runSuite(*out, *record, *replay, *repeat, toggles{noPlan: *noPlan, noDelegate: *noDelegate})
+		if err := checkToggles(off, *record, *replay); err != nil {
+			return err
+		}
+		return runSuite(*out, *record, *replay, *repeat, toggles{off: off})
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -121,19 +127,35 @@ func checkRepeat(repeat int, record, replay string) error {
 	return nil
 }
 
-// toggles 是去留实验的开关：关计划说明和 plan_update、关 delegate；零值是线上的样子。
-type toggles struct{ noPlan, noDelegate bool }
+// toggles 是去留实验的开关：要关掉的约束；零值（全开）是线上的样子。
+type toggles struct{ off ai.ConstraintsOff }
 
-// checkToggles 校验 --no-plan、--no-delegate：录像按默认的提示词和工具集录制，关了开关请求就对不上，所以不能和 --record、--replay 同用。
-func checkToggles(noPlan, noDelegate bool, record, replay string) error {
-	if !noPlan && !noDelegate {
+// parseOff 把 --off 的名字表和兼容写法 --no-plan（plan）、--no-delegate（delegate）合成要关的约束；名字不在表里就报错。
+func parseOff(list string, noPlan, noDelegate bool) (ai.ConstraintsOff, error) {
+	names := strings.Split(list, ",")
+	if noPlan {
+		names = append(names, ai.ConstraintPlan)
+	}
+	if noDelegate {
+		names = append(names, ai.ConstraintDelegate)
+	}
+	off, err := ai.NewConstraintsOff(names)
+	if err != nil {
+		return nil, fmt.Errorf("--off：%w", err)
+	}
+	return off, nil
+}
+
+// checkToggles 校验关约束的开关：录像按默认的提示词和工具集录制，关了约束请求就对不上，所以不能和 --record、--replay 同用。
+func checkToggles(off ai.ConstraintsOff, record, replay string) error {
+	if len(off.Names()) == 0 {
 		return nil
 	}
 	if replay != "" {
-		return errors.New("--no-plan、--no-delegate 改变发给模型的请求，不能和 --replay 同用（录像按默认请求录制）")
+		return errors.New("--off、--no-plan、--no-delegate 改变发给模型的请求，不能和 --replay 同用（录像按默认请求录制）")
 	}
 	if record != "" {
-		return errors.New("--no-plan、--no-delegate 不能和 --record 同用：录像要和线上默认的请求一致")
+		return errors.New("--off、--no-plan、--no-delegate 不能和 --record 同用：录像要和线上默认的请求一致")
 	}
 	return nil
 }
@@ -144,7 +166,7 @@ func subRunReal(record, replay string) bool { return record == "" && replay == "
 
 // withToggles 把去留实验的开关和子运行用不用真实模型填进评测配置。
 func withToggles(cfg eval.RunConfig, t toggles, record, replay string) eval.RunConfig {
-	cfg.NoPlan, cfg.NoDelegate, cfg.RealSubRun = t.noPlan, t.noDelegate, subRunReal(record, replay)
+	cfg.Off, cfg.RealSubRun = t.off, subRunReal(record, replay)
 	return cfg
 }
 
@@ -382,13 +404,10 @@ func printReport(report eval.Report) {
 // settingsLine 是运行开关一行：只在有开关偏离默认时才有（关计划、关 delegate、子运行接了真实模型）。
 func settingsLine(meta eval.RunMeta) string {
 	var parts []string
-	if meta.NoPlan {
-		parts = append(parts, "计划说明和 plan_update 已关")
+	if len(meta.ConstraintsOff) > 0 {
+		parts = append(parts, "已关约束 "+strings.Join(meta.ConstraintsOff, "、"))
 	}
-	if meta.NoDelegate {
-		parts = append(parts, "delegate 已关")
-	}
-	if meta.RealSubRun && !meta.NoDelegate {
+	if meta.RealSubRun && !slices.Contains(meta.ConstraintsOff, ai.ConstraintDelegate) {
 		parts = append(parts, "delegate 子运行接真实模型")
 	}
 	if len(parts) == 0 {

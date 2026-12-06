@@ -116,10 +116,17 @@ type Delegate struct {
 }
 
 // SubRunSystem 返回子运行的系统提示：固定说明、run 这类运行的技能目录和营业日。
-func SubRunSystem(run string, day time.Time) string {
+func SubRunSystem(run string, day time.Time) string { return subRunSystem(run, day, false) }
+
+// subRunSystem 同 SubRunSystem；noSkills 为真时提示里没有技能目录。
+func subRunSystem(run string, day time.Time, noSkills bool) string {
+	skills := SkillCatalogBlock(run)
+	if noSkills {
+		skills = FixedBlock("skills", "")
+	}
 	return AssemblePrompt([]PromptBlock{
 		FixedBlock("subrun", subRunFixedPrompt),
-		SkillCatalogBlock(run),
+		skills,
 		{Name: "daily", Layer: LayerDaily, Text: "今天营业日：" + day.Format(settings.DateLayout) + "\n"},
 	})
 }
@@ -134,6 +141,12 @@ func NewDelegate(registry *ops.Registry, caller ops.Caller, run string, day time
 			return registry.CallReadTool(ctx, caller, call.Name, json.RawMessage(call.Arguments))
 		},
 	}
+}
+
+// dropSkills 让子运行没有技能：工具里去掉 load_skill，提示里去掉技能目录（skills 约束被关）。
+func (d *Delegate) dropSkills(run string, day time.Time) {
+	d.Tools = slices.DeleteFunc(slices.Clone(d.Tools), func(t ops.Tool) bool { return t.Name == LoadSkillName })
+	d.System = subRunSystem(run, day, true)
 }
 
 // subRun 是一个子运行在一次执行里的状态和钩子。

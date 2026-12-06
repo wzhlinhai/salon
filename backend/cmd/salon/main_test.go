@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
@@ -199,5 +201,22 @@ func TestAnalysisExecutorFollowsTheSocketVariable(t *testing.T) {
 	got := analysisExecutor(devEnv(map[string]string{analysisSocketEnv: " /run/salon/analysis.sock "}))
 	if _, ok := got.(*analysis.Client); !ok {
 		t.Fatalf("with a socket path: executor = %#v, want *analysis.Client", got)
+	}
+}
+
+func TestNewStoreRunnerReadsTheConstraintsVariable(t *testing.T) {
+	if _, err := newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: "plan,nope"}), nil, nil, ai.CompactConfig{}, nil); err == nil || !strings.Contains(err.Error(), ai.ConstraintsOffEnv) || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("unknown name: err = %v, want an error naming %s and the bad name", err, ai.ConstraintsOffEnv)
+	}
+	runner, err := newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: " plan , delegate "}), nil, nil, ai.CompactConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runner.ConstraintsOff.Has(ai.ConstraintPlan) || !runner.ConstraintsOff.Has(ai.ConstraintDelegate) || len(runner.ConstraintsOff.Names()) != 2 {
+		t.Fatalf("runner.ConstraintsOff = %v, want plan and delegate", runner.ConstraintsOff.Names())
+	}
+	runner, err = newStoreRunner(devEnv(nil), nil, nil, ai.CompactConfig{}, nil)
+	if err != nil || len(runner.ConstraintsOff.Names()) != 0 {
+		t.Fatalf("unset: %v, %v, want everything on", runner.ConstraintsOff, err)
 	}
 }

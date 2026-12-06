@@ -72,6 +72,8 @@ type Runner struct {
 	MCP *ai.MCP
 	// Analysis 是数据分析执行器（#556）；nil 表示没配，员工对话没有 analyze_data 工具。只有员工对话用，门店运行、员工运行、汇总运行都没有。
 	Analysis analysisdata.Executor
+	// ConstraintsOff 是员工对话里要关掉的可关约束（AI_CONSTRAINTS_OFF，#577）；nil 全开。只管员工对话，门店运行、员工运行、汇总运行不受影响。
+	ConstraintsOff ai.ConstraintsOff
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
 }

@@ -2,6 +2,8 @@ package eval
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 )
 
@@ -57,17 +59,18 @@ type Comparison struct {
 // SettingDiffs 列出两份报告运行开关取值不同的项（中文说明）；都一样时为空。
 func SettingDiffs(oldMeta, newMeta RunMeta) []string {
 	var out []string
-	for _, item := range []struct {
-		name     string
-		old, new bool
-	}{
-		{"计划说明和 plan_update 已关闭（--no-plan）", oldMeta.NoPlan, newMeta.NoPlan},
-		{"delegate 已关闭（--no-delegate）", oldMeta.NoDelegate, newMeta.NoDelegate},
-		{"delegate 子运行接真实模型", oldMeta.RealSubRun, newMeta.RealSubRun},
-	} {
-		if item.old != item.new {
-			out = append(out, fmt.Sprintf("%s：旧报告 %s，新报告 %s", item.name, yesNo(item.old), yesNo(item.new)))
+	names := map[string]bool{}
+	for _, name := range append(slices.Clone(oldMeta.ConstraintsOff), newMeta.ConstraintsOff...) {
+		names[name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		oldOff, newOff := slices.Contains(oldMeta.ConstraintsOff, name), slices.Contains(newMeta.ConstraintsOff, name)
+		if oldOff != newOff {
+			out = append(out, fmt.Sprintf("约束 %s 已关闭（--off）：旧报告 %s，新报告 %s", name, yesNo(oldOff), yesNo(newOff)))
 		}
+	}
+	if oldMeta.RealSubRun != newMeta.RealSubRun {
+		out = append(out, fmt.Sprintf("delegate 子运行接真实模型：旧报告 %s，新报告 %s", yesNo(oldMeta.RealSubRun), yesNo(newMeta.RealSubRun)))
 	}
 	return out
 }
