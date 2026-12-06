@@ -127,6 +127,71 @@ func (q *Queries) GetAIRunToolResult(ctx context.Context, arg GetAIRunToolResult
 	return content, err
 }
 
+const insertAISkillLoad = `-- name: InsertAISkillLoad :exec
+INSERT INTO ai_skill_loads (tenant_id, store_id, message_id, skill, loads)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertAISkillLoadParams struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	MessageID uuid.UUID
+	Skill     string
+	Loads     int32
+}
+
+// 一条回答里某份技能被成功加载了几次；只在回答存进对话的同一事务里写。
+func (q *Queries) InsertAISkillLoad(ctx context.Context, arg InsertAISkillLoadParams) error {
+	_, err := q.db.Exec(ctx, insertAISkillLoad,
+		arg.TenantID,
+		arg.StoreID,
+		arg.MessageID,
+		arg.Skill,
+		arg.Loads,
+	)
+	return err
+}
+
+const listAIChatAnswers = `-- name: ListAIChatAnswers :many
+SELECT id, failed, draft_ids FROM ai_conversation_messages
+WHERE store_id = $1 AND role = 'assistant'
+  AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+ORDER BY id
+`
+
+type ListAIChatAnswersParams struct {
+	StoreID uuid.UUID
+	Starts  pgtype.Timestamptz
+	Ends    pgtype.Timestamptz
+}
+
+type ListAIChatAnswersRow struct {
+	ID       uuid.UUID
+	Failed   bool
+	DraftIds []uuid.UUID
+}
+
+// 技能使用统计用：时间段内员工对话里 AI 的回答（一条回答是一次运行），失败说明也在里面。
+func (q *Queries) ListAIChatAnswers(ctx context.Context, arg ListAIChatAnswersParams) ([]ListAIChatAnswersRow, error) {
+	rows, err := q.db.Query(ctx, listAIChatAnswers, arg.StoreID, arg.Starts, arg.Ends)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAIChatAnswersRow
+	for rows.Next() {
+		var i ListAIChatAnswersRow
+		if err := rows.Scan(&i.ID, &i.Failed, &i.DraftIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAIRunEventSummaries = `-- name: ListAIRunEventSummaries :many
 SELECT session_id, kind, status, last_error, created_at
 FROM ai_inbox_events
@@ -333,6 +398,131 @@ func (q *Queries) ListAIRunSubRuns(ctx context.Context, arg ListAIRunSubRunsPara
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAISkillLoadsByMessages = `-- name: ListAISkillLoadsByMessages :many
+SELECT message_id, skill, loads FROM ai_skill_loads
+WHERE store_id = $1 AND message_id = ANY($2::uuid[])
+`
+
+type ListAISkillLoadsByMessagesParams struct {
+	StoreID    uuid.UUID
+	MessageIds []uuid.UUID
+}
+
+type ListAISkillLoadsByMessagesRow struct {
+	MessageID uuid.UUID
+	Skill     string
+	Loads     int32
+}
+
+func (q *Queries) ListAISkillLoadsByMessages(ctx context.Context, arg ListAISkillLoadsByMessagesParams) ([]ListAISkillLoadsByMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listAISkillLoadsByMessages, arg.StoreID, arg.MessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAISkillLoadsByMessagesRow
+	for rows.Next() {
+		var i ListAISkillLoadsByMessagesRow
+		if err := rows.Scan(&i.MessageID, &i.Skill, &i.Loads); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAISkillRuns = `-- name: ListAISkillRuns :many
+SELECT id, end_reason,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "assistant").tool_calls[*] ? (@.name == "load_skill")')::jsonb AS skill_calls,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "tool" && @.failed == true).tool_call_id')::jsonb AS failed_calls,
+  jsonb_path_query_array(messages, '$[*] ? (@.role == "tool").content ? (@ starts with "{\"id\":\"")')::jsonb AS draft_results
+FROM ai_sessions
+WHERE store_id = $1 AND subject_kind IS DISTINCT FROM 'ai_conversation'
+  AND updated_at >= $2::timestamptz AND updated_at < $3::timestamptz
+ORDER BY id
+`
+
+type ListAISkillRunsParams struct {
+	StoreID uuid.UUID
+	Starts  pgtype.Timestamptz
+	Ends    pgtype.Timestamptz
+}
+
+type ListAISkillRunsRow struct {
+	ID           uuid.UUID
+	EndReason    *string
+	SkillCalls   []byte
+	FailedCalls  []byte
+	DraftResults []byte
+}
+
+// 技能使用统计用：时间段内（按最近更新时间）门店里的运行，员工对话的会话不算（它的运行在 ai_conversation_messages 里）。
+// 只取统计要用的片段，不把整段消息读出来：load_skill 的调用、失败的工具结果的调用编号、以 {"id":" 开头的工具结果（起草工具返回草稿，开头是草稿编号）。
+func (q *Queries) ListAISkillRuns(ctx context.Context, arg ListAISkillRunsParams) ([]ListAISkillRunsRow, error) {
+	rows, err := q.db.Query(ctx, listAISkillRuns, arg.StoreID, arg.Starts, arg.Ends)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAISkillRunsRow
+	for rows.Next() {
+		var i ListAISkillRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EndReason,
+			&i.SkillCalls,
+			&i.FailedCalls,
+			&i.DraftResults,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDraftStatusesByIDs = `-- name: ListDraftStatusesByIDs :many
+SELECT id, status FROM ai_drafts
+WHERE store_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListDraftStatusesByIDsParams struct {
+	StoreID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+type ListDraftStatusesByIDsRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// 一批草稿当前的处理状态；别的门店的编号取不到。
+func (q *Queries) ListDraftStatusesByIDs(ctx context.Context, arg ListDraftStatusesByIDsParams) ([]ListDraftStatusesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listDraftStatusesByIDs, arg.StoreID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDraftStatusesByIDsRow
+	for rows.Next() {
+		var i ListDraftStatusesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Status); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

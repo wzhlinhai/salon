@@ -88,17 +88,26 @@ func SkillCatalogBlock(run string) PromptBlock {
 	return FixedBlock("skills", SkillCatalog(run))
 }
 
-// loadSkill 返回 load_skill 的结果：本类运行适用的技能的正文；名字不对或不适用时是规则错误，并列出可用的名字。
-func loadSkill(run, arguments string) (json.RawMessage, error) {
+// SkillArgument 取一次 load_skill 调用的技能名；参数不合法或没给名字时返回空。技能使用统计按它数加载次数。
+func SkillArgument(arguments string) string {
 	var in struct {
 		Name string `json:"name"`
 	}
-	if err := json.Unmarshal([]byte(arguments), &in); err != nil || in.Name == "" {
+	if err := json.Unmarshal([]byte(arguments), &in); err != nil {
+		return ""
+	}
+	return in.Name
+}
+
+// loadSkill 返回 load_skill 的结果：本类运行适用的技能的正文；名字不对或不适用时是规则错误，并列出可用的名字。
+func loadSkill(run, arguments string) (json.RawMessage, error) {
+	name := SkillArgument(arguments)
+	if name == "" {
 		return nil, ops.Rule("参数应为 name（技能名，见提示里的技能目录）")
 	}
 	list := SkillsFor(run)
 	for _, skill := range list {
-		if skill.Name == in.Name {
+		if skill.Name == name {
 			return json.RawMessage(skill.Body), nil
 		}
 	}
@@ -106,7 +115,7 @@ func loadSkill(run, arguments string) (json.RawMessage, error) {
 	for i, skill := range list {
 		names[i] = skill.Name
 	}
-	return nil, ops.Rule("没有名为 " + in.Name + " 的技能；可用的技能：" + strings.Join(names, "、"))
+	return nil, ops.Rule("没有名为 " + name + " 的技能；可用的技能：" + strings.Join(names, "、"))
 }
 
 func mustLoadSkills(files fs.FS) []Skill {
