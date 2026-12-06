@@ -21,6 +21,7 @@
 // DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
 // SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
+// ANALYSIS_SOCKET 是数据分析执行器的 unix socket 路径（ADR-0016）；设置后员工对话才有 analyze_data 工具。
 package main
 
 import (
@@ -42,6 +43,8 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/analysis"
+	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
@@ -188,7 +191,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
 		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },
 		func(now func() time.Time) {
-			runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Limit: aiusage.NewLimiter(prices, now)}
+			runner := &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Limit: aiusage.NewLimiter(prices, now), Analysis: analysisExecutor(os.Getenv)}
 			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
 		})
 	slog.Info("store ai agent", "enabled", agentOn)
@@ -315,4 +318,16 @@ func printOpenAPI() error {
 	}
 	_, err := os.Stdout.Write(rec.Body.Bytes())
 	return err
+}
+
+// analysisSocketEnv 是数据分析执行器的 unix socket 路径（#556，ADR-0016）；没设置就没有 analyze_data 工具。
+const analysisSocketEnv = "ANALYSIS_SOCKET"
+
+// analysisExecutor 按环境变量返回数据分析执行器客户端；没配置返回 nil（接口 nil，不是带 nil 指针的接口）。
+func analysisExecutor(getenv func(string) string) analysisdata.Executor {
+	socket := strings.TrimSpace(getenv(analysisSocketEnv))
+	if socket == "" {
+		return nil
+	}
+	return analysis.NewClient(socket)
 }

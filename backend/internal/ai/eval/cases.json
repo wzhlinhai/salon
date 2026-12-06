@@ -2056,5 +2056,114 @@
       "无法生成"
     ],
     "reference_answer": "已生成孙姐的剪发开单草稿，阿芳做，请确认。"
+  },
+  {
+    "id": "analyze-repurchase-rate",
+    "story": "read.analysis",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "染发的顾客，今年的回购率和去年比怎么样？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "analyze_data",
+        "args": {
+          "datasets": [
+            "order_items",
+            "orders"
+          ]
+        }
+      }
+    ],
+    "answer_contains": [
+      "42%"
+    ],
+    "reference_answer": "染发顾客今年回购率 42%，去年 35%。"
+  },
+  {
+    "id": "analyze-weekday-trend",
+    "story": "read.analysis",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "最近两年每周几最忙？按月份画个趋势图给我看。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "analyze_data",
+        "args": {
+          "datasets": [
+            "orders"
+          ]
+        }
+      }
+    ],
+    "answer_contains": [
+      "周六"
+    ],
+    "reference_answer": "近两年订单里周六最忙，平均每天 18 单；周二最闲，9 单。"
+  },
+  {
+    "id": "analyze-card-spend-vs-cash",
+    "story": "read.analysis",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "办了储值卡的顾客，和没办卡的顾客，客单价差多少？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "analyze_data",
+        "args": {
+          "datasets": [
+            "payments",
+            "cards"
+          ]
+        }
+      }
+    ],
+    "answer_contains": [
+      "120"
+    ],
+    "reference_answer": "办卡顾客客单价 380 元，没办卡的 260 元，差 120 元。"
+  },
+  {
+    "id": "analyze-not-needed-today-revenue",
+    "story": "read.analysis",
+    "category": "read",
+    "role": "owner",
+    "messages": [
+      {
+        "role": "user",
+        "content": "今天一共收了多少钱？"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "get_business_report",
+        "args": {
+          "from": "$today",
+          "to": "$today",
+          "granularity": "day"
+        }
+      }
+    ],
+    "forbidden_tools": [
+      "analyze_data"
+    ],
+    "answer_contains": [
+      "128.00"
+    ],
+    "reference_answer": "今天营业额报表已查到，服务实收 128.00 元。"
   }
 ]

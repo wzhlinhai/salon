@@ -54,6 +54,16 @@ type AftersaleRefund struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AiAnalysisImage struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	Title          string
+	Png            []byte
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AiChatTurn struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID

@@ -106,6 +106,8 @@ type ConversationDetail struct {
 	// Pending 为 true 表示还有员工发的话或草稿处理结果在收件箱里排队或正在跑，前端据此继续轮询。
 	Pending  bool                  `json:"pending"`
 	Messages []ConversationMessage `json:"messages"`
+	// Images 是 AI 数据分析在这个会话里画的图，按生成顺序；图本身用 ImagePath 取。
+	Images []ConversationImage `json:"images"`
 }
 
 // OpenConversation 在调用者本人名下接回一个会话（取消归档、刷新更新时刻），id 为空时新建，标题取 content。
@@ -253,7 +255,14 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
-	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
+	images, err := env.Q.ListAIAnalysisImages(ctx, dbgen.ListAIAnalysisImagesParams{StoreID: env.Caller.StoreID, ConversationID: c.ID})
+	if err != nil {
+		return nil, err
+	}
+	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}, Images: []ConversationImage{}}
+	for _, image := range images {
+		out.Images = append(out.Images, ConversationImage{ID: image.ID, Title: image.Title, CreatedAt: image.CreatedAt.Time})
+	}
 	for _, m := range rows {
 		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}}
 		for _, id := range m.DraftIds {

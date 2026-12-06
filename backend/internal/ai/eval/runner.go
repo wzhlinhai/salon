@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -160,7 +161,7 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 	deps := storeai.ConversationChatDeps{
 		Registry: f.Shop.Registry, Model: model, SubRunModel: delegateStub{},
 		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
-		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction,
+		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction, Analysis: analysisStub{},
 	}
 	err := tx(ctx, func(q *dbgen.Queries) error {
 		inbox, err := storeai.EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
@@ -198,7 +199,7 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 // promptFingerprint 是夹具给 role 的提示词指纹，和 Run 报告里的 PromptHash 同一口径（线上同一个构造函数）。
 func promptFingerprint(f *Fixture, role string) string {
 	// 指纹只和固定说明、工具集有关，不读库：不建收件箱和会话，规则用系统默认。
-	chat := storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: f.Shop.Registry, Now: f.Shop.Now, Rules: settings.DefaultRules()})
+	chat := storeai.NewConversationChat(storeai.ConversationChatDeps{Registry: f.Shop.Registry, Now: f.Shop.Now, Rules: settings.DefaultRules(), Analysis: analysisStub{}})
 	return chat.PromptFingerprint(f.Callers[role])
 }
 
@@ -217,6 +218,29 @@ type delegateStub struct{}
 
 func (delegateStub) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 	return ai.Message{Role: ai.RoleAssistant, Content: "评测用的子运行结论：已按任务查完，没有可用的数据。"}, nil
+}
+
+// analysisStub 是评测里 analyze_data 用的固定假执行器：评测看的是模型会不会选对数据集、写出像样的分析，
+// 不真跑 Python（执行器和沙箱由 internal/analysis 的测试保证）；线上有没有这个工具取决于有没有配执行器，评测按「配了」算。
+// 输出按收到的数据集组合给不同的固定结果：选错数据集拿到的是「数据集不对」，回答里就没有用例要的关键词，不能靠抄一个通用数字过关。
+type analysisStub struct{}
+
+var analysisStubOutputs = map[string]string{
+	"order_items.csv,orders.csv": "评测用的分析结果：染发顾客今年回购率 42%，去年 35%。",
+	"orders.csv":                 "评测用的分析结果：近两年订单按周几统计，周六最忙，平均每天 18 单；周二最闲，9 单；月度趋势图已生成。",
+	"cards.csv,payments.csv":     "评测用的分析结果：办卡顾客客单价 380 元，没办卡顾客 260 元，差 120 元。",
+}
+
+func (analysisStub) Run(_ context.Context, files map[string][]byte, _ string) (analysis.Result, error) {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if out, ok := analysisStubOutputs[strings.Join(names, ",")]; ok {
+		return analysis.Result{Output: out}, nil
+	}
+	return analysis.Result{Output: "评测用的分析结果：选的数据集（" + strings.Join(names, "、") + "）回答不了这个问题，没有可用的结果。"}, nil
 }
 
 type countingModel struct {

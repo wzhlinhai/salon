@@ -1,0 +1,83 @@
+package storeai_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/analysis"
+	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeai"
+)
+
+// 假执行器：固定返回一段带顾客姓名和完整手机号的文字，模拟脚本把身份打印了出来。
+type leakyExec struct{ output string }
+
+func (e leakyExec) Run(context.Context, map[string][]byte, string) (analysis.Result, error) {
+	return analysis.Result{Output: e.output}, nil
+}
+
+func hasTool(names []string, want string) bool { return slices.Contains(names, want) }
+
+// analyze_data 的文字输出和其他工具结果一样先去标识再发给外部模型：执行器输出里的顾客姓名、完整手机号发出去时已被替换；
+// 配了执行器时对话里有这个工具。
+func TestAnalyzeDataOutputIsDeidentifiedBeforeTheModelSeesIt(t *testing.T) {
+	model := &scriptedModel{}
+	shop, now, _, _ := chatShop(t, model)
+	addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
+	model.turns = []ai.Message{
+		toolTurn("analyze_data", map[string]any{"datasets": []string{"payments"}, "code": "print('x')"}),
+		finalTurn("看完了"),
+	}
+	mustSend(t, shop, shop.Owner, "分析一下付款", nil)
+	runner := newRunner(shop, model)
+	runner.Analysis = leakyExec{output: "最高的顾客是 " + fakeName1 + "，电话 " + fakePhone1 + "，共 3 单"}
+	runOnce(t, shop, now, runner.Run)
+
+	if model.calls != 2 {
+		t.Fatalf("model calls = %d, want 2", model.calls)
+	}
+	if !hasTool(model.toolNames(0), "analyze_data") {
+		t.Fatalf("analyze_data is not offered with an executor: %v", model.toolNames(0))
+	}
+	sent := sentText(model)
+	requireNoPersonalData(t, strings.ReplaceAll(sent, "分析一下付款", ""), fakeName1, fakePhone1)
+	if !strings.Contains(sent, "共 3 单") {
+		t.Fatalf("the tool result never reached the model:\n%s", sent)
+	}
+}
+
+// 员工对话的构造：Analysis 为 nil 时指纹里没有 analyze_data，非 nil 时有（指纹含工具名）。
+func TestNewConversationChatOffersAnalyzeDataOnlyWithAnExecutor(t *testing.T) {
+	shop := optest.OpenShop(t)
+	now := time.Now()
+	var rules settings.Rules
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		_, rules, err = settings.CurrentRules(context.Background(), q, shop.Res.StoreID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	caller, ok := shop.CallerFor(t, shop.Owner)
+	if !ok {
+		t.Fatal("no owner caller")
+	}
+	deps := storeai.ConversationChatDeps{Registry: shop.Registry, Now: func() time.Time { return now }, Rules: rules}
+	without := storeai.NewConversationChat(deps).PromptFingerprint(caller)
+	deps.Analysis = leakyExec{}
+	with := storeai.NewConversationChat(deps).PromptFingerprint(caller)
+	if without == with {
+		t.Fatal("指纹没有反映 analyze_data 工具")
+	}
+	deps.Analysis = nil
+	if again := storeai.NewConversationChat(deps).PromptFingerprint(caller); again != without {
+		t.Fatal("没配执行器的指纹应当稳定")
+	}
+}

@@ -5266,12 +5266,19 @@ export interface components {
         ConversationDetail: {
             archived: boolean;
             id: string;
+            images: components["schemas"]["ConversationImage"][];
             messages: components["schemas"]["ConversationMessage"][];
             pending: boolean;
             title: string;
         };
         ConversationIDInput: {
             id: string;
+        };
+        ConversationImage: {
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            title: string;
         };
         ConversationList: {
             conversations: components["schemas"]["ConversationSummary"][];

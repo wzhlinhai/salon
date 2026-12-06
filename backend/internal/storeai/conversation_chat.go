@@ -8,6 +8,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -36,6 +37,8 @@ type ConversationChatDeps struct {
 	MCP      *ai.MCP
 	Memory   AlwaysMemory
 	Recalled string
+	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
+	Analysis analysisdata.Executor
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -49,6 +52,15 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}
 	subRunGuard := ai.GuardConfig{Budget: int64(d.Rules.AIBudgetSubRunCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock}
 	conversationID := d.ConversationID
+	extension := ai.Extension{
+		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
+		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now()}.call),
+	}
+	if d.Analysis != nil {
+		extension.Analyzer = analysisdata.New(analysisdata.Config{
+			Exec: d.Analysis, Tx: d.Tx, TenantID: d.TenantID, StoreID: d.StoreID, ConversationID: conversationID, Now: d.Now,
+		})
+	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -61,9 +73,6 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		}).WithCallRecorder(d.Record).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithDelegate(d.SubRunModel, subRunStore{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
-		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(ai.Extension{
-		Tools: conversationExtraTools, Guide: planGuidePrompt + memoryGuidePrompt, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now()}.call),
-	})
+		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
 	return chat.WithGuard(conversationGuard, subRunGuard)
 }

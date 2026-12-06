@@ -33,6 +33,8 @@ const (
 	MaxToolResultRunes = 16000
 	// MaxDraftCallsPerAsk 是一次对话最多起草或修改草稿的次数，包括失败的调用。
 	MaxDraftCallsPerAsk = 5
+	// MaxAnalysisCallsPerAsk 是一次对话最多调 analyze_data 的次数，包括失败的调用（#556，ADR-0016）。
+	MaxAnalysisCallsPerAsk = 5
 	// AskTimeout 是一次对话的总期限，覆盖提示构造、模型调用和全部工具执行；
 	// 循环不设次数和 token 上限，结束靠模型不再调工具或这个期限（中止信号）。
 	AskTimeout = 120 * time.Second
@@ -153,11 +155,24 @@ type Extension struct {
 	Call   func(ctx context.Context, name, args string) (json.RawMessage, error)
 	Guide  string
 	Memory string
+	// Analyzer 是员工对话的数据分析工具 analyze_data（#556）；nil 表示没有（没配执行器）。
+	// 它按调用者给工具说明，调用时再检查一遍权限，所以不放进 Tools。
+	Analyzer Analyzer
 	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
 	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
 	Recalled string
 	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填。
 	external string
+}
+
+// AnalyzeDataName 是数据分析工具名。
+const AnalyzeDataName = "analyze_data"
+
+// Analyzer 是 analyze_data 的实现（internal/analysisdata）：Tool 按调用者的权限给工具定义，没有权限时 ok 为 false；
+// Call 执行一次调用，调用者没有权限时返回 ops.ErrUnknownOperation。
+type Analyzer interface {
+	Tool(caller ops.Caller) (tool ops.Tool, ok bool)
+	Call(ctx context.Context, caller ops.Caller, args string) (json.RawMessage, error)
 }
 
 func (e Extension) handles(name string) bool {
@@ -241,7 +256,13 @@ func (c *Chat) WithExtension(e Extension) *Chat {
 
 // tools 是这次提问给模型的工具列表：注册表里调用者可用的对话工具、扩展工具、delegate、load_skill、外部工具、循环内置工具，顺序固定。
 func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
-	tools := append(append(append(c.registry.ChatTools(caller), c.extension.Tools...), DelegateTool, LoadSkillTool), external...)
+	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
+	if c.extension.Analyzer != nil {
+		if tool, ok := c.extension.Analyzer.Tool(caller); ok {
+			tools = append(tools, tool)
+		}
+	}
+	tools = append(append(tools, DelegateTool, LoadSkillTool), external...)
 	return append(tools, LoopTools...)
 }
 
@@ -287,7 +308,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		allowedDrafts[*draftID] = true
 	}
-	draftCalls := 0
+	draftCalls, analysisCalls := 0, 0
 	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
 	var guard *Guard
@@ -310,6 +331,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
 		Record: guard.Recorder(c.record), Compaction: c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
+			if call.Name == AnalyzeDataName {
+				if c.extension.Analyzer == nil {
+					return nil, ops.ErrUnknownOperation
+				}
+				return c.extension.Analyzer.Call(ctx, caller, call.Arguments)
+			}
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
@@ -365,6 +392,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		draftCall := isDraftCall(call.Name)
 		if draftCall {
 			draftCalls++
+		}
+		if call.Name == AnalyzeDataName {
+			analysisCalls++
+			if analysisCalls > MaxAnalysisCallsPerAsk {
+				return AnalysisLimitError().Error(), false
+			}
 		}
 		switch {
 		case draftCall && draftCalls > MaxDraftCallsPerAsk:
@@ -573,6 +606,11 @@ func objectArguments(raw string) map[string]any {
 		out = map[string]any{}
 	}
 	return out
+}
+
+// AnalysisLimitError 是数据分析次数超过 MaxAnalysisCallsPerAsk 时返回给模型的工具错误。
+func AnalysisLimitError() error {
+	return ops.Rule(fmt.Sprintf("一次对话最多运行 %d 次数据分析，请用已有的结果回答", MaxAnalysisCallsPerAsk))
 }
 
 // DraftLimitError 是起草次数超过 MaxDraftCallsPerAsk 时返回给模型的工具错误；员工对话和员工收件箱运行共用。

@@ -468,7 +468,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
-		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled,
+		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis,
 	})
 	answer, err := chat.Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})

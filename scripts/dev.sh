@@ -23,6 +23,7 @@
 # 数据分析执行器（ADR-0016，cmd/analysisexec）：ANALYSIS_EXEC=on scripts/dev.sh up 时 up 先 analysis-up；默认不开。down 只在本 worktree 起过时才 analysis-down（写 .dev/analysis-<名字>/.up 作标记）。
 # 容器 --network none、只读根文件系统、能力只留六个（见 ANALYSIS_SANDBOX 的注释）、限 CPU、内存和进程数、不带环境变量；执行器是 root，任务子进程是 65534；/work 是给任务用的 tmpfs。它只在命名卷 salon-analysis-sock-<名字> 里的 unix socket 上监听。
 # 开发里后端是宿主机进程，要连得上 socket，所以这个命名卷用 local 驱动绑定到 .dev/analysis-<名字>/sock（目录和 socket 属宿主机当前用户，socket 0600；生产里卷只给后端容器，用 -socket-uid 交给后端的用户）。socket 路径：.dev/analysis-<名字>/sock/analysis.sock。
+# ANALYSIS_EXEC=on 时 up 把这个 socket 路径作为 ANALYSIS_SOCKET 交给后端，员工对话才有 analyze_data 工具（#556）；没开执行器时后端没有这个工具。
 # analysis-up 和 analysis-down 只动 salon-analysis- 开头的容器、卷和镜像。
 #
 # 环境变量：DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
@@ -281,8 +282,8 @@ up() {
   check_port admin "$ADMIN_PORT" || port_status=1
   [ "$port_status" = "0" ] || return 1
   start_db
-  local mcp_servers=""
-  if [ "${ANALYSIS_EXEC:-}" = on ]; then analysis_up; fi
+  local mcp_servers="" analysis_socket=""
+  if [ "${ANALYSIS_EXEC:-}" = on ]; then analysis_up; analysis_socket="$ANALYSIS_DIR/sock/analysis.sock"; fi
   if [ "${MCP_FAKE:-}" = on ]; then
     mcp_up
     mcp_servers=$("$MCP_DIR/fakemcp" -print-config "http://127.0.0.1:$MCP_PORT/mcp")
@@ -301,7 +302,7 @@ up() {
   JWT_SECRET=dev-secret-dev-secret-dev-secret-0123 HTTP_ADDR=$BACKEND_ADDR \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
     DEV_MODE=1 DEV_CLOCK_START="${DEV_CLOCK_START:-}" DEV_CLOCK_SPEED="${DEV_CLOCK_SPEED:-}" \
-    AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" \
+    AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" ANALYSIS_SOCKET="${analysis_socket:-${ANALYSIS_SOCKET:-}}" \
     start_proc backend "$ROOT/backend" "${BACKEND_ADDR##*:}" "$STATE/salon" serve
   wait_for backend curl --max-time 2 -sf "http://$BACKEND_ADDR/healthz"
   if [ ! -d "$ROOT/admin/node_modules" ]; then (cd "$ROOT/admin" && npm install); fi
