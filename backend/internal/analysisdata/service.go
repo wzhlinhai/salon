@@ -32,7 +32,9 @@ type Config struct {
 	Exec                              Executor
 	Tx                                func(ctx context.Context, fn func(q *dbgen.Queries) error) error
 	TenantID, StoreID, ConversationID uuid.UUID
-	Now                               func() time.Time
+	// RunID 是这一轮的编号（收件箱事件编号）：分析记下它，回答存进对话时只挂同一轮的。
+	RunID uuid.UUID
+	Now   func() time.Time
 }
 
 // Service 是一次员工对话里的 analyze_data 工具：选数据集、导出、交给执行器、存图。
@@ -118,7 +120,7 @@ func (s *Service) Call(ctx context.Context, caller ops.Caller, args string) (jso
 	case err != nil:
 		return nil, err
 	}
-	return s.result(ctx, res)
+	return s.result(ctx, chosen, in.Code, res)
 }
 
 // choose 检查每个数据集存在、调用者有权限，返回按请求顺序、去重后的数据集。
@@ -177,34 +179,46 @@ type toolResult struct {
 	Images    string `json:"images,omitempty"`
 }
 
-// result 把图存进对话，返回给模型的 JSON：文字输出照给，图只给「生成了 N 张图：标题…」。
-func (s *Service) result(ctx context.Context, res analysis.Result) (json.RawMessage, error) {
+// result 把这次分析（代码、数据集、文字输出）连同图存进对话，返回给模型的 JSON：文字输出照给，图只给「生成了 N 张图：标题…」。
+// 分析记录和图在同一个事务里，要么都存要么都不存；存不下来时文字照给，并告诉模型员工看不到图。
+func (s *Service) result(ctx context.Context, chosen []Dataset, code string, res analysis.Result) (json.RawMessage, error) {
 	out := toolResult{ExitCode: res.ExitCode, Output: res.Output, Truncated: res.Truncated, TimedOut: res.TimedOut}
-	if len(res.Images) > 0 {
-		titles, saveErr := s.saveImages(ctx, res.Images)
-		switch {
-		case saveErr != nil:
-			slog.Warn("analyze_data: save images failed", "err", saveErr, "conversation_id", s.cfg.ConversationID)
+	titles, saveErr := s.save(ctx, chosen, code, res)
+	switch {
+	case saveErr != nil:
+		slog.Warn("analyze_data: save analysis failed", "err", saveErr, "conversation_id", s.cfg.ConversationID)
+		if len(res.Images) > 0 {
 			out.Images = "图没有保存成功，员工看不到；请只用文字回答，并告诉员工图没有生成"
-		default:
-			out.Images = fmt.Sprintf("生成了 %d 张图：%s（已显示给员工，你看不到图本身）", len(titles), strings.Join(titles, "、"))
 		}
+	case len(titles) > 0:
+		out.Images = fmt.Sprintf("生成了 %d 张图：%s（已显示给员工，你看不到图本身）", len(titles), strings.Join(titles, "、"))
 	}
 	return json.Marshal(out)
 }
 
-// saveImages 把图存进对话（同一个事务，要么全存要么都不存），返回每张的标题（去掉 .png）。
-func (s *Service) saveImages(ctx context.Context, images []analysis.Image) ([]string, error) {
-	titles := make([]string, len(images))
+// save 把分析记录和它的图存进对话（同一个事务），返回每张图的标题（去掉 .png）。
+func (s *Service) save(ctx context.Context, chosen []Dataset, code string, res analysis.Result) ([]string, error) {
+	names := make([]string, len(chosen))
+	for i, d := range chosen {
+		names[i] = d.Name
+	}
+	titles := make([]string, len(res.Images))
 	now := pgtype.Timestamptz{Time: s.cfg.Now(), Valid: true}
 	err := s.cfg.Tx(ctx, func(q *dbgen.Queries) error {
-		for i, img := range images {
+		analysisID, err := q.InsertAIAnalysis(ctx, dbgen.InsertAIAnalysisParams{
+			TenantID: s.cfg.TenantID, StoreID: s.cfg.StoreID, ConversationID: s.cfg.ConversationID, RunID: s.cfg.RunID,
+			Datasets: names, Code: code, Output: res.Output, ExitCode: int32(res.ExitCode), TimedOut: res.TimedOut, Truncated: res.Truncated, CreatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
+		for i, img := range res.Images {
 			titles[i] = strings.TrimSuffix(img.Name, ".png")
 			if titles[i] == "" {
 				titles[i] = "图" + fmt.Sprint(i+1)
 			}
 			if _, err := q.InsertAIAnalysisImage(ctx, dbgen.InsertAIAnalysisImageParams{
-				TenantID: s.cfg.TenantID, StoreID: s.cfg.StoreID, ConversationID: s.cfg.ConversationID, Title: titles[i], Png: img.PNG, CreatedAt: now,
+				TenantID: s.cfg.TenantID, StoreID: s.cfg.StoreID, ConversationID: s.cfg.ConversationID, AnalysisID: &analysisID, Title: titles[i], Png: img.PNG, CreatedAt: now,
 			}); err != nil {
 				return err
 			}

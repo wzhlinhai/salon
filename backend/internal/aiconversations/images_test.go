@@ -94,27 +94,22 @@ func TestAnalysisImageReadPermissions(t *testing.T) {
 	}
 }
 
-// 会话详情带图的编号和标题，不带图本身；图随会话一起删除。
-func TestAnalysisImagesListedAndDeletedWithTheConversation(t *testing.T) {
+// 旧图（#556 存的、没有分析记录）仍能读，也随会话一起删；会话详情不再有会话级的图列表。
+func TestLegacyAnalysisImagesStillReadableAndDeletedWithTheConversation(t *testing.T) {
 	s := optest.OpenShop(t)
+	server := httptest.NewServer(s.Handler)
+	t.Cleanup(server.Close)
 	owner := s.MustCaller(s.Owner)
 	conversation := seedConversation(t, s, owner, "分析", time.Now(), []seedMessage{{role: "user", content: "画个图", at: time.Now()}})
-	first := seedImage(t, s, owner, conversation, "染发复购率")
-	seedImage(t, s, owner, conversation, "月度趋势")
+	image := seedImage(t, s, owner, conversation, "染发复购率")
 
+	if status, _, body := getImage(t, server, s.Owner, conversation.String(), image.String()); status != http.StatusOK || body != string(fakePNG) {
+		t.Fatalf("legacy image read = %d %q", status, body)
+	}
 	detail := call(t, s, s.Owner, "get_ai_conversation", map[string]any{"id": conversation}).Body
-	images, _ := detail["images"].([]any)
-	if len(images) != 2 {
-		t.Fatalf("images = %v", detail["images"])
+	if _, has := detail["images"]; has {
+		t.Errorf("conversation detail still has a conversation-level images list: %v", detail["images"])
 	}
-	head := images[0].(map[string]any)
-	if head["id"] != first.String() || head["title"] != "染发复购率" || len(head) != 3 {
-		t.Fatalf("first image = %v, want id, title and created_at only", head)
-	}
-	if count(t, s, "ai_analysis_images") != 2 {
-		t.Fatalf("images stored = %d", count(t, s, "ai_analysis_images"))
-	}
-	// 撤回第一条消息会删掉整个会话，图跟着删。
 	messages := detail["messages"].([]any)
 	call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversation, "message_id": messages[0].(map[string]any)["id"]})
 	if count(t, s, "ai_conversations") != 0 || count(t, s, "ai_analysis_images") != 0 {

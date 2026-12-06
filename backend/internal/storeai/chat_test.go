@@ -557,7 +557,7 @@ func conversationForDraft(t *testing.T, shop *optest.Shop, drafter uuid.UUID, at
 		if _, err := aiconversations.AddUserMessage(context.Background(), q, caller, conversation.ID, at, "建个顾客", nil, nil); err != nil {
 			return err
 		}
-		_, err = aiconversations.AddAssistantMessage(context.Background(), q, caller, conversation.ID, at,
+		_, err = aiconversations.AddAssistantMessage(context.Background(), q, caller, conversation.ID, uuid.New(), at,
 			ai.Answer{Reply: "已起草，请确认", Drafts: []ai.DraftView{{Draft: drafts.Draft{ID: draftID}}}})
 		return err
 	})
