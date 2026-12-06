@@ -573,6 +573,7 @@ func TestConversationStreamDoneOutcomeOKAndDrafts(t *testing.T) {
 	}
 
 	drafting := &scriptedModel{turns: []ai.Message{
+		toolTurn("tool_search", map[string]any{"names": []string{"create_customer"}}),
 		toolTurn("create_customer", map[string]any{"name": "测试顾客甲", "summary": "新建顾客测试顾客甲"}),
 		finalTurn("已起草，请确认"),
 	}}

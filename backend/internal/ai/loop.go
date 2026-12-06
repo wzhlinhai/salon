@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -110,6 +109,9 @@ type Loop struct {
 	// MCP 是这次运行可用的外部工具；nil 表示没有（工具列表里也不放 tool_search）。tool_search 和 mcp__ 开头的调用由循环交给它执行，
 	// 不经调用方的 Execute；取过定义的工具从下一轮起加进 Tools 末尾。
 	MCP *MCPRun
+	// Deferred 是这次运行里按需取用的起草工具（tool-trim，#568）：不在 Tools 里，提示里列了名字，用 tool_search 取到定义后才追加到 Tools 末尾、才能调用；
+	// 没取就调是规则错误。已按调用者的权限筛过；nil 表示没有。
+	Deferred []ops.Tool
 	// Stream 接收这次运行的增量事件：模型文字、开始调工具（只有中文名）、模型调用重试；nil 表示不流式（模型客户端照旧一次返回完整回复）。
 	Stream StreamFunc
 	Hooks
@@ -120,10 +122,8 @@ type Loop struct {
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
 	continues := 0
-	// 续跑：取过定义的外部工具从 history 里的 tool_search 调用恢复。
-	if added := l.MCP.restore(history); len(added) > 0 {
-		l.Tools = append(slices.Clip(l.Tools), added...)
-	}
+	// 续跑：取过定义的外部工具和按需起草工具从 history 里的 tool_search 调用恢复。
+	l.addTools(l.restoreSearched(history))
 	// 上次运行中断在一次 delegate 调用上：先按调用编号找回子运行，补上这次调用的结果。
 	history, err := l.resumeDelegates(ctx, history)
 	if err != nil {

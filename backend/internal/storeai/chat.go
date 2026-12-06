@@ -588,7 +588,8 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
 		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
-	tools := append(r.Registry.ChatTools(caller), conversationTools(r.ConstraintsOff)...)
+	loaded, _ := ai.SplitChatTools(r.Registry, caller, r.ConstraintsOff)
+	tools := append(loaded, conversationTools(r.ConstraintsOff)...)
 	compacted, compaction, err := compactor.Compact(ctx, history.Messages, tools)
 	if err != nil {
 		return nil, err

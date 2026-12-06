@@ -45,7 +45,7 @@ const (
 	promptPerson = "本次提问的员工：%s；角色：%s。"
 )
 
-// promptBlocks 是员工对话系统提示的区块，按「固定说明 → 附加的固定说明 → 技能目录 → 外部工具 → 每天变的 → 记忆 → 每人不同的」排。
+// promptBlocks 是员工对话系统提示的区块，按「固定说明 → 附加的固定说明 → 技能目录 → 外部工具 → 按需取用的起草工具 → 每天变的 → 记忆 → 每人不同的」排。
 // daily、person 是已填好的文字；模板文字不依赖它们。附加说明是固定文字，进模板（也就进指纹）；记忆是数据，没有模板。
 func promptBlocks(daily, person string, ext Extension) []PromptBlock {
 	memory := ""
@@ -65,6 +65,7 @@ func promptBlocks(daily, person string, ext Extension) []PromptBlock {
 		FixedBlock("guide", ext.Guide),
 		skills,
 		{Name: "mcp", Layer: LayerFixed, Text: ext.external},
+		FixedBlock("deferred", ext.deferred),
 		{Name: "daily", Layer: LayerDaily, Text: daily, Template: promptDaily},
 		{Name: "memory", Layer: LayerMemory, Text: memory},
 		{Name: "person", Layer: LayerPerson, Text: person, Template: promptPerson},

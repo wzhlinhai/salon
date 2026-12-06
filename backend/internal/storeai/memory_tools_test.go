@@ -289,7 +289,7 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 		t.Fatalf("the memory guide must be in the fixed part: %s", prompt)
 	}
 	names := model.toolNames(0)
-	names = names[:len(names)-len(ai.LoopTools)-2] // 去掉 delegate、load_skill 和 LoopTools
+	names = names[:len(names)-len(ai.LoopTools)-3] // 去掉 delegate、load_skill、tool_search（tool-trim）和 LoopTools
 	// 员工对话在记忆工具后多给计划清单。
 	want := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "plan_update"}
 	if len(names) < len(want) || !sameStrings(names[len(names)-len(want):], want) {

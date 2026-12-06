@@ -104,7 +104,7 @@ func TestNewConversationChatOffConstraints(t *testing.T) {
 	if fingerprint(ai.ConstraintsOff{}) != base {
 		t.Fatal("空集合应和不设一样")
 	}
-	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintDelegate: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true}
+	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintDelegate: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true, ai.ConstraintToolTrim: true}
 	seen := map[string]string{}
 	for _, c := range ai.Constraints() {
 		got := fingerprint(ai.ConstraintsOff{c.Name: true})

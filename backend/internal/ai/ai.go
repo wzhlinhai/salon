@@ -167,8 +167,8 @@ type Extension struct {
 	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
 	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
 	Recalled string
-	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填。
-	external string
+	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填；deferred 是按需取用的起草工具区块文字（tool-trim），由 Chat 按调用者填。
+	external, deferred string
 	// noSkills 表示提示里不放技能目录（skills 约束被关）；noHowTo 表示固定说明里去掉两段教做法的话（howto 约束被关）；都由 Chat 填。
 	noSkills, noHowTo bool
 }
@@ -247,7 +247,7 @@ func (c *Chat) WithDelegate(model Model, store SubRunStore) *Chat {
 	return c
 }
 
-// WithConstraintsOff 关掉 ai 包里的可关约束（delegate、skills、howto、number-bounce、loop-guard，见 constraints.go）；
+// WithConstraintsOff 关掉 ai 包里的可关约束（delegate、skills、howto、number-bounce、loop-guard、tool-trim，见 constraints.go）；
 // 不设置（nil）时全开，和以前完全一样。plan 在调用方的扩展里（storeai），不在这里。返回自身，便于链式构造。
 func (c *Chat) WithConstraintsOff(off ConstraintsOff) *Chat {
 	c.off = off
@@ -280,9 +280,11 @@ func (c *Chat) WithExtension(e Extension) *Chat {
 	return c
 }
 
-// tools 是这次提问给模型的工具列表：注册表里调用者可用的对话工具、扩展工具、delegate、load_skill、外部工具、循环内置工具，顺序固定。
-func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
-	tools := append(c.registry.ChatTools(caller), c.extension.Tools...)
+// tools 是这次提问给模型的工具列表：注册表里调用者默认发的对话工具（tool-trim 开着时只含常用起草工具）、扩展工具、delegate、load_skill、tool_search、外部工具、循环内置工具，顺序固定；
+// deferred 是按需用 tool_search 取用的起草工具。mcpSearch 是外部工具带来的 tool_search，有按需取用的起草工具时不论有没有外部工具都带 tool_search。
+func (c *Chat) tools(caller ops.Caller, mcpSearch []ops.Tool) (tools, deferred []ops.Tool) {
+	tools, deferred = SplitChatTools(c.registry, caller, c.off)
+	tools = append(tools, c.extension.Tools...)
 	if c.extension.Analyzer != nil {
 		if tool, ok := c.extension.Analyzer.Tool(caller); ok {
 			tools = append(tools, tool)
@@ -297,13 +299,18 @@ func (c *Chat) tools(caller ops.Caller, external []ops.Tool) []ops.Tool {
 	if !c.off.Has(ConstraintSkills) {
 		tools = append(tools, LoadSkillTool)
 	}
-	return append(append(tools, external...), LoopTools...)
+	if len(deferred) > 0 {
+		mcpSearch = []ops.Tool{DeferredToolSearchTool}
+	}
+	return append(append(tools, mcpSearch...), LoopTools...), deferred
 }
 
-// PromptFingerprint 返回这个对话给 caller 的提示词指纹：系统提示模板加扩展的固定说明，再加工具名（不含外部工具 MCP：它由配置决定，不是代码）。
+// PromptFingerprint 返回这个对话给 caller 的提示词指纹：系统提示模板加扩展的固定说明，再加工具名（不含外部工具 MCP：它由配置决定，不是代码）；
+// 按需取用的起草工具的区块文字由代码和调用者的权限决定，进指纹。
 // 线上和评测用同一个构造函数组对话，所以各自算出的指纹相同；以后有人只改一边，对比它们的测试就会红。
 func (c *Chat) PromptFingerprint(caller ops.Caller) string {
-	return promptFingerprint(Extension{Guide: c.extension.Guide, noSkills: c.off.Has(ConstraintSkills), noHowTo: c.off.Has(ConstraintHowTo)}, c.tools(caller, nil))
+	tools, deferred := c.tools(caller, nil)
+	return promptFingerprint(Extension{Guide: c.extension.Guide, deferred: deferredPromptText(deferred), noSkills: c.off.Has(ConstraintSkills), noHowTo: c.off.Has(ConstraintHowTo)}, tools)
 }
 
 // Guarded 报告这个对话设了员工对话护栏（WithGuard）；测试用它断言线上和评测的构造没有漏掉护栏。
@@ -333,9 +340,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 浏览会话在这次提问结束时一律关掉、存回登录态：成功、失败、中止都一样。
 		defer c.extension.Browser.End(ctx)
 	}
-	tools := c.tools(caller, mcp.SearchTools())
+	tools, deferred := c.tools(caller, mcp.SearchTools())
 	extension := c.extension
-	extension.external = mcp.PromptBlock().Text
+	extension.external, extension.deferred = mcp.PromptBlock().Text, deferredPromptText(deferred)
 	extension.noSkills, extension.noHowTo = c.off.Has(ConstraintSkills), c.off.Has(ConstraintHowTo)
 	sources := []Source{}
 	answerDrafts := []DraftView{}
@@ -430,7 +437,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			return nil, nil
 		}
 	}
-	loop.MCP = mcp
+	loop.MCP, loop.Deferred = mcp, deferred
 	replayed := map[string]bool{}
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -444,7 +451,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			replayed[call.ID] = true
 			return text, false
 		}
-		draftCall := isDraftCall(call.Name)
+		// 没取定义就调的按需起草工具会在 Loop 里被规则错误拒绝、不执行，不占起草次数。
+		draftCall := isDraftCall(call.Name) && (!loop.isDeferred(call.Name) || loop.hasTool(call.Name))
 		if draftCall {
 			draftCalls++
 		}
