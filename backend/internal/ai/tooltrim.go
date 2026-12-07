@@ -24,7 +24,7 @@ type defaultDraftTool struct{ Name, Hint string }
 //
 // 表里的 13 个就是上面两处出现过的全部起草工具：两处没有出现的都按需取。次序按调用次数从多到少。
 var defaultDraftToolList = []defaultDraftTool{
-	{"open_order", "开单前先用 search_customers 找顾客（查不到或重名先问，不要猜）、list_items 看项目；必须带男客或女客、是否指定，每个项目带各岗位的员工，员工没说就问。"},
+	{"open_order", "开单前先用 search_customers 找顾客（重名先问，不要猜；员工给了姓名和手机号、按手机号查不到，就用 compose_draft 先 create_customer 再开单）、list_items 看项目；必须带男客或女客、是否指定，每个项目带各岗位的员工，员工没说就问，缺几项一次问齐。"},
 	{"checkout_orders", "结账前先用 preview_checkout 试算；每张单的支付合计必须等于它的实收，挂账的支付方式是 debt。"},
 	{"open_groupbuy_order", "先用 list_redemptions（unlinked_only=true）找已核销、未关联的券，再用 list_groupbuy_deals 找团购商品；开单项目必须包含团购商品对应的项目。"},
 	{"add_order_item", "先用 list_open_orders 找到要加项目的那张挂单。"},

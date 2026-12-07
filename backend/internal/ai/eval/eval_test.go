@@ -38,8 +38,8 @@ func mustSuite(t *testing.T) *Suite {
 
 func TestEvalCasesValid(t *testing.T) {
 	suite := mustSuite(t)
-	if len(suite.Cases) != 69 {
-		t.Fatalf("cases = %d, want 69", len(suite.Cases))
+	if len(suite.Cases) != 72 {
+		t.Fatalf("cases = %d, want 72", len(suite.Cases))
 	}
 	seen := map[string]bool{}
 	for _, c := range suite.Cases {

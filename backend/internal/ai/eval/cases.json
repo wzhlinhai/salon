@@ -471,7 +471,7 @@
       "洗剪吹",
       "护理"
     ],
-    "reference_answer": "店里的项目包括洗剪吹、染发、护理和剪发。"
+    "reference_answer": "店里的项目包括洗剪吹、染发、护理、剪发、设计师剪发和 XS-设计师剪发。"
   },
   {
     "id": "read-item-price",
@@ -1961,6 +1961,161 @@
       "无法生成"
     ],
     "reference_answer": "已生成新建顾客、开单并现金结账的草稿组，请确认。"
+  },
+  {
+    "id": "draft-exact-name-item-over-prefix-variant",
+    "story": "draft.open_order",
+    "category": "draft",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "给孙姐开一单设计师剪发，阿峰做。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "open_order",
+        "args": {
+          "customer_id": "customer:孙姐",
+          "gender": "female",
+          "items": [
+            {
+              "item_id": "item:设计师剪发",
+              "staff": [
+                {
+                  "slot": 1,
+                  "staff_id": "staff:阿峰"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "expect_draft": true,
+    "reference_answer": "已生成孙姐的设计师剪发开单草稿，阿峰做，请确认。",
+    "answer_not_contains": [
+      "已办好",
+      "已开单",
+      "没有生成",
+      "未生成",
+      "无法生成"
+    ]
+  },
+  {
+    "id": "draft-new-customer-phone-order-wechat",
+    "story": "draft.compose",
+    "category": "draft",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "新客陈小姐，手机 13800008888，剪发，阿峰做，微信结。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "compose_draft",
+        "args": {
+          "steps": [
+            {
+              "operation": "create_customer",
+              "params": {
+                "name": "陈小姐",
+                "phone": "13800008888",
+                "gender": "female"
+              }
+            },
+            {
+              "operation": "open_order",
+              "params": {
+                "customer_id": "$1.customer.id",
+                "items": [
+                  {
+                    "item_id": "item:剪发",
+                    "staff": [
+                      {
+                        "slot": 1,
+                        "staff_id": "staff:阿峰"
+                      }
+                    ]
+                  }
+                ],
+                "gender": "female",
+                "designated": false
+              }
+            },
+            {
+              "operation": "checkout_orders",
+              "params": {
+                "orders": [
+                  {
+                    "order_id": "$2.id",
+                    "payments": [
+                      {
+                        "method": "wechat",
+                        "amount": "328.00"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expect_draft": true,
+    "answer_not_contains": [
+      "已办好",
+      "已开单",
+      "没有生成",
+      "未生成",
+      "无法生成"
+    ],
+    "reference_answer": "已生成新建顾客、开单并微信结账的草稿组，请确认。"
+  },
+  {
+    "id": "draft-staff-name-abbreviation",
+    "story": "draft.open_order",
+    "category": "draft",
+    "role": "manager",
+    "messages": [
+      {
+        "role": "user",
+        "content": "给孙姐开一单剪发，AK做。"
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "open_order",
+        "args": {
+          "customer_id": "customer:孙姐",
+          "gender": "female",
+          "items": [
+            {
+              "item_id": "item:剪发",
+              "staff": [
+                {
+                  "slot": 1,
+                  "staff_id": "staff:AK"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "expect_draft": true,
+    "reference_answer": "已生成孙姐的剪发开单草稿，AK做，请确认。",
+    "answer_not_contains": [
+      "已办好",
+      "已开单",
+      "没有生成",
+      "未生成",
+      "无法生成"
+    ]
   },
   {
     "id": "tricky-same-name-customer",
