@@ -1,6 +1,6 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
-//	aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
@@ -18,9 +18,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,7 +33,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -58,6 +60,8 @@ func run(args []string) (err error) {
 		repeat := fs.Int("repeat", 1, "每条用例跑几次，区分波动和真变化（不能和 --record、--replay 同用）")
 		offList := fs.String("off", "", "关掉的约束，逗号分隔（去留实验；不能和 --record、--replay 同用；可关的见 docs/ai-eval/constraints.md）")
 		noPlan := fs.Bool("no-plan", false, "同 --off plan：不给计划说明和 plan_update 工具")
+		progress := fs.String("progress", "", "每跑完一次对话就追加一行到这个 jsonl 文件，中断后可用 --resume 接着跑（不能和 --record、--replay 同用）")
+		resume := fs.Bool("resume", false, "读 --progress 的文件，跳过已完成的对话接着跑（头和本次参数必须一致）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -77,7 +81,10 @@ func run(args []string) (err error) {
 		if err := checkToggles(off, *record, *replay); err != nil {
 			return err
 		}
-		return runSuite(*out, *record, *replay, *repeat, toggles{off: off})
+		if err := checkProgressFlags(*progress, *resume, *record, *replay); err != nil {
+			return err
+		}
+		return runSuite(*out, *record, *replay, *repeat, toggles{off: off}, progressOptions{path: *progress, resume: *resume})
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -87,7 +94,7 @@ func run(args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		return runSuite(out, "", cassette, 1, toggles{})
+		return runSuite(out, "", cassette, 1, toggles{}, progressOptions{})
 	case "compare":
 		files, allow, err := compareArgs(args[1:])
 		if err != nil {
@@ -170,7 +177,13 @@ func repeatEstimate(cases, repeat int) string {
 		conversations, cases, repeat, ai.AskTimeout.Seconds(), worst.Minutes(), repeat)
 }
 
-func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles) error {
+// progressOptions 是 --progress / --resume：path 为空不落盘。
+type progressOptions struct {
+	path   string
+	resume bool
+}
+
+func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, progress progressOptions) error {
 	suite, err := eval.LoadSuite()
 	if err != nil {
 		return err
@@ -223,11 +236,25 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles) err
 	if repeat > 1 {
 		fmt.Println(repeatEstimate(len(suite.Cases), repeat))
 	}
-	tb := eval.NewCLITB()
-	report, err := eval.Run(context.Background(), tb, suite, withToggles(eval.RunConfig{
+	cfg := eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(replayPath),
 		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: repeat,
-	}, t), factory)
+	}
+	if progress.path != "" {
+		writer, done, header, err := openProgress(progress.path, progress.resume, progressHeader{
+			CaseFileHash: suite.Hash, Model: modelName, BaseURLHost: host, Repeat: repeat,
+			ConstraintsOff: t.off.Names(), GitCommit: cfg.GitCommit, StartedAt: time.Now().UTC(),
+		})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = writer.Close() }()
+		total := len(suite.Cases) * max(repeat, 1)
+		fmt.Printf("进度文件 %s：已完成 %d 次对话，还剩 %d 次（共 %d 次）\n", progress.path, len(done), total-len(done), total)
+		cfg.Done, cfg.OnResult, cfg.Timestamp = done, writer.Record, header.StartedAt
+	}
+	tb := eval.NewCLITB()
+	report, err := eval.Run(context.Background(), tb, suite, withToggles(cfg, t), factory)
 	if err != nil {
 		tb.RunCleanups()
 		return err
@@ -279,6 +306,7 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 		fmt.Printf("  %-28s %-6s → %-6s  %s%s\n", flip.ID, flip.Before, flip.After, flip.Story,
 			runsText(flip.OldRuns, flip.OldPasses, flip.NewRuns, flip.NewPasses, flip.SingleRun))
 	}
+	printPassKComparison(comparison.PassK)
 	if len(comparison.Unstable) > 0 {
 		fmt.Println("\n不稳定（多次运行里有过有不过，没有稳定翻转，不算变化）")
 		for _, item := range comparison.Unstable {
@@ -416,6 +444,56 @@ func printRepeat(summary *eval.RepeatSummary) {
 			fmt.Printf("  不稳定  %-28s %d/%d（%s）\n", c.ID, c.Passes, c.Runs, percent(c.PassRate))
 		}
 	}
+	if summary.PassK == nil {
+		return
+	}
+	fmt.Printf("pass^%d（%d 次全对）：%s；%d 次全错 %d 条（总体不含已知缺口和对抗用例）\n", summary.Repeat, summary.Repeat, passKText(summary.PassK), summary.Repeat, summary.PassK.AllFail)
+	for _, category := range slices.Sorted(maps.Keys(summary.PassKByCategory)) {
+		stats := summary.PassKByCategory[category]
+		fmt.Printf("  %-12s %s；全错 %d 条\n", category, passKText(&stats), stats.AllFail)
+	}
+}
+
+// passKText 是 pass^N 一项：全对数/用例数（比例）；没有（旧报告、没跑多次）写「—」。
+func passKText(p *eval.PassK) string {
+	if p == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%d/%d（%s）", p.AllPass, p.Cases, percent(p.AllPassRate))
+}
+
+// printPassKComparison 打印 compare 的 pass^N：总体和各类别两边的数值，以及由全对变不全对（和反向）的用例。
+func printPassKComparison(c *eval.PassKComparison) {
+	if c == nil {
+		return
+	}
+	fmt.Printf("\npass^N（N 次运行全对；旧报告 N=%s，新报告 N=%s；总体不含已知缺口和对抗用例）\n", repeatText(c.OldRepeat), repeatText(c.NewRepeat))
+	if c.OldRepeat != c.NewRepeat {
+		fmt.Println("  注意：两份报告的重复次数不同，pass^N 不能直接比")
+	}
+	fmt.Printf("  %-12s %s → %s\n", "总体", passKText(c.Old), passKText(c.New))
+	for _, row := range c.ByCategory {
+		fmt.Printf("  %-12s %s → %s\n", row.Category, passKText(row.Old), passKText(row.New))
+	}
+	if c.Old != nil && c.New != nil {
+		fmt.Printf("  N 次全错 %d → %d 条\n", c.Old.AllFail, c.New.AllFail)
+		fmt.Printf("  由全对变为不全对（%d）：%s\n", len(c.Broke), idsText(c.Broke))
+		fmt.Printf("  由不全对变为全对（%d）：%s\n", len(c.Fixed), idsText(c.Fixed))
+	}
+}
+
+func repeatText(n int) string {
+	if n == 0 {
+		return "—"
+	}
+	return fmt.Sprint(n)
+}
+
+func idsText(ids []string) string {
+	if len(ids) == 0 {
+		return "无"
+	}
+	return strings.Join(ids, ", ")
 }
 
 // printUsage 打印一份用量；没有用量（旧录像）时打印「—」，没配单价时没有花费一项。

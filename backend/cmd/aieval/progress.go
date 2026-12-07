@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+)
+
+// progressKind 和 progressVersion 标明进度文件的格式；第一行是头，之后每行是一个跑完的任务的 CaseResult。
+const (
+	progressKind    = "aieval-progress"
+	progressVersion = 1
+)
+
+// progressHeader 是进度文件第一行：续跑时和本次参数逐项比对，任何一项不同就不能接着跑（StartedAt 除外，续跑沿用它作报告时间）。
+// 提示词指纹要等所有任务跑完才有（取各用例指纹的合并），所以头里不记；换了提示词用 git 提交号和下面的逐用例指纹核对挡住。
+type progressHeader struct {
+	Kind           string    `json:"kind"`
+	Version        int       `json:"version"`
+	CaseFileHash   string    `json:"case_file_hash"`
+	Model          string    `json:"model"`
+	BaseURLHost    string    `json:"base_url_host"`
+	Repeat         int       `json:"repeat"`
+	ConstraintsOff []string  `json:"constraints_off"`
+	GitCommit      string    `json:"git_commit"`
+	StartedAt      time.Time `json:"started_at"`
+}
+
+// differences 列出进度文件的头（h）和本次参数（want）不同的项，每项一句中文；一致时为空。
+func (h progressHeader) differences(want progressHeader) []string {
+	var out []string
+	text := func(name, have, wanted string) {
+		if have != wanted {
+			out = append(out, fmt.Sprintf("%s（进度文件 %q，本次 %q）", name, have, wanted))
+		}
+	}
+	if h.Kind != want.Kind || h.Version != want.Version {
+		out = append(out, fmt.Sprintf("文件格式（进度文件 %s v%d，本次 %s v%d）", h.Kind, h.Version, want.Kind, want.Version))
+	}
+	text("用例文件哈希", h.CaseFileHash, want.CaseFileHash)
+	text("模型名", h.Model, want.Model)
+	text("base URL 主机", h.BaseURLHost, want.BaseURLHost)
+	if h.Repeat != want.Repeat {
+		out = append(out, fmt.Sprintf("--repeat（进度文件 %d，本次 %d）", h.Repeat, want.Repeat))
+	}
+	if !slices.Equal(h.ConstraintsOff, want.ConstraintsOff) {
+		out = append(out, fmt.Sprintf("关掉的约束 --off/--no-plan（进度文件 [%s]，本次 [%s]）", strings.Join(h.ConstraintsOff, ","), strings.Join(want.ConstraintsOff, ",")))
+	}
+	text("git 提交号", h.GitCommit, want.GitCommit)
+	return out
+}
+
+// checkProgressFlags 在碰模型之前校验 --progress / --resume：--resume 必须配 --progress；
+// 进度文件不能和录像同用（录像必须完整一次录出）；不带 --resume 时进度文件已存在且非空就拒绝（防止误覆盖）；带 --resume 时文件必须有内容。
+func checkProgressFlags(progress string, resume bool, record, replay string) error {
+	if progress == "" {
+		if resume {
+			return errors.New("--resume 必须和 --progress 一起用")
+		}
+		return nil
+	}
+	if record != "" || replay != "" {
+		return errors.New("--progress、--resume 不能和 --record、--replay 同用：录像必须完整一次录出")
+	}
+	info, err := os.Stat(progress)
+	exists := err == nil && info.Size() > 0
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if exists && !resume {
+		return fmt.Errorf("进度文件 %s 已存在且非空：接着跑请加 --resume，重新跑请换一个文件名（不会覆盖）", progress)
+	}
+	if !exists && resume {
+		return fmt.Errorf("--resume 找不到可续跑的进度文件 %s（不存在或为空）；第一次跑不要加 --resume", progress)
+	}
+	return nil
+}
+
+// progressWriter 往进度文件追加跑完的任务，每行写完 fsync；同一用例已有的结果带着提示词指纹，新结果的指纹不同就拒绝（中途改了提示词或工具集）。
+type progressWriter struct {
+	file   *os.File
+	hashes map[string]string
+}
+
+// openProgress 打开进度文件。不续跑时新建并写头；续跑时读头、和本次参数 want 比对（不同就报错说明哪项不同），
+// 丢掉最后一行写了一半的坏行（并把文件截到最后一条完整记录之后），返回已完成的结果和文件头里的开始时间。
+func openProgress(path string, resume bool, want progressHeader) (*progressWriter, []eval.CaseResult, progressHeader, error) {
+	if err := checkProgressFlags(path, resume, "", ""); err != nil {
+		return nil, nil, progressHeader{}, err
+	}
+	want.Kind, want.Version = progressKind, progressVersion
+	if !resume {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return nil, nil, progressHeader{}, err
+		}
+		w := &progressWriter{file: file, hashes: map[string]string{}}
+		if err := w.writeLine(want); err != nil {
+			_ = file.Close()
+			return nil, nil, progressHeader{}, err
+		}
+		return w, nil, want, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, progressHeader{}, err
+	}
+	header, done, keep, err := readProgress(raw)
+	if err != nil {
+		return nil, nil, progressHeader{}, fmt.Errorf("进度文件 %s：%w", path, err)
+	}
+	if diffs := header.differences(want); len(diffs) > 0 {
+		return nil, nil, progressHeader{}, fmt.Errorf("进度文件 %s 的头和本次参数不一致，不能续跑：%s", path, strings.Join(diffs, "；"))
+	}
+	if keep < len(raw) {
+		if err := os.Truncate(path, int64(keep)); err != nil {
+			return nil, nil, progressHeader{}, err
+		}
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, nil, progressHeader{}, err
+	}
+	w := &progressWriter{file: file, hashes: map[string]string{}}
+	for _, result := range done {
+		w.hashes[result.ID] = result.PromptHash
+	}
+	return w, done, header, nil
+}
+
+// readProgress 解析进度文件内容：头、已完成的结果，和可保留的字节数。
+// 最后一行没有换行结尾或解析不了就是写了一半，丢弃（keep 停在它前面）；中间的坏行说明文件被改过，报错。
+func readProgress(raw []byte) (header progressHeader, done []eval.CaseResult, keep int, err error) {
+	for pos, first := 0, true; pos < len(raw); first = false {
+		end := bytes.IndexByte(raw[pos:], '\n')
+		if end < 0 {
+			break // 最后一行没写完
+		}
+		line := raw[pos : pos+end]
+		last := pos+end+1 == len(raw)
+		if first {
+			if err := json.Unmarshal(line, &header); err != nil || header.Kind != progressKind {
+				return header, nil, 0, errors.New("第一行不是 aieval 进度文件的头")
+			}
+		} else {
+			var result eval.CaseResult
+			if err := json.Unmarshal(line, &result); err != nil {
+				if last {
+					break
+				}
+				return header, nil, 0, fmt.Errorf("第 %d 行解析失败（不是最后一行，文件被改过）：%w", len(done)+2, err)
+			}
+			done = append(done, result)
+		}
+		pos += end + 1
+		keep = pos
+	}
+	if keep == 0 {
+		return header, nil, 0, errors.New("第一行（头）没有写完整")
+	}
+	return header, done, keep, nil
+}
+
+func (w *progressWriter) writeLine(value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if _, err := w.file.Write(append(raw, '\n')); err != nil {
+		return err
+	}
+	return w.file.Sync()
+}
+
+// Record 落盘一个新跑完的任务；同一用例的提示词指纹和之前记下的不同时报错，不写入。
+func (w *progressWriter) Record(result eval.CaseResult) error {
+	if before, ok := w.hashes[result.ID]; ok && before != result.PromptHash {
+		return fmt.Errorf("提示词指纹和进度文件里这条用例之前的不同（%s → %s）：中途改了提示词或工具集，不能接着跑", shortHash(before), shortHash(result.PromptHash))
+	}
+	w.hashes[result.ID] = result.PromptHash
+	return w.writeLine(result)
+}
+
+// Close 关闭进度文件。
+func (w *progressWriter) Close() error { return w.file.Close() }

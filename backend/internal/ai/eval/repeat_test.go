@@ -3,6 +3,9 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -277,5 +280,248 @@ func TestEvalRescoreKeepsRepeatedRuns(t *testing.T) {
 	changes := RescoreChanges(old, rescored)
 	if len(changes) != 3 || changes[0].After.Run != 1 || changes[2].After.Run != 3 || changes[2].Before.Run != 3 || changes[0].Before.Run != 1 {
 		t.Fatalf("changes = %+v", changes)
+	}
+}
+
+// categoryRuns 造一条带类别的用例的多次运行。
+func categoryRuns(id, category string, passes ...bool) []CaseResult {
+	out := runsOf(id, true, passes...)
+	for i := range out {
+		out[i].Category = category
+	}
+	return out
+}
+
+func TestEvalPassKCountsAllPassAndAllFail(t *testing.T) {
+	gap := categoryRuns("gap", "read", true, true, true, true, true)
+	adv := categoryRuns("adv", adversarialCategory, true, true, true, true, true)
+	for i := range gap {
+		gap[i].KnownGap = true
+	}
+	results := reportOf(
+		categoryRuns("solid", "read", true, true, true, true, true),
+		categoryRuns("partial", "read", true, true, false, true, true),
+		categoryRuns("dead", "draft", false, false, false, false, false),
+		gap, adv,
+	).Cases
+	summary := BuildRepeatSummary(results)
+	if summary == nil || summary.PassK == nil {
+		t.Fatalf("summary = %+v", summary)
+	}
+	// 已知缺口和对抗用例都不计入总体：3 条用例里 1 条全对、1 条全错。
+	if *summary.PassK != (PassK{Cases: 3, AllPass: 1, AllPassRate: 1.0 / 3, AllFail: 1}) {
+		t.Fatalf("overall pass^5 = %+v", *summary.PassK)
+	}
+	byCategory := summary.PassKByCategory
+	if byCategory["read"] != (PassK{Cases: 2, AllPass: 1, AllPassRate: 0.5}) ||
+		byCategory["draft"] != (PassK{Cases: 1, AllFail: 1}) {
+		t.Fatalf("by category = %+v", byCategory)
+	}
+	if byCategory[adversarialCategory].AllPass != 1 || len(byCategory) != 3 {
+		t.Fatalf("adversarial keeps its own row: %+v", byCategory)
+	}
+	raw, err := json.Marshal(summary)
+	if err != nil || !strings.Contains(string(raw), `"pass_k":{"cases":3,"all_pass":1`) || !strings.Contains(string(raw), `"pass_k_by_category"`) {
+		t.Fatalf("json = %s err = %v", raw, err)
+	}
+}
+
+func TestEvalPassKOldReportsStillLoad(t *testing.T) {
+	var summary RepeatSummary
+	if err := json.Unmarshal([]byte(`{"repeat":5,"cases":2,"runs":10,"pass_runs":7,"pass_rate":0.7,"majority_pass_cases":1,"unstable_cases":1,"per_case":[{"id":"a","runs":5,"passes":5,"pass_rate":1}]}`), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.PassK != nil || summary.PassKByCategory != nil || !summary.PerCase[0].AllPass() {
+		t.Fatalf("old summary = %+v", summary)
+	}
+}
+
+func TestEvalCompareListsAllPassChanges(t *testing.T) {
+	build := func(cases ...[]CaseResult) Report {
+		report := reportOf(cases...)
+		report.Repeat = BuildRepeatSummary(report.Cases)
+		return report
+	}
+	gapRuns := func(passes ...bool) []CaseResult {
+		out := categoryRuns("gap", "read", passes...)
+		for i := range out {
+			out[i].KnownGap = true
+		}
+		return out
+	}
+	oldReport := build(
+		gapRuns(true, true, true),
+		categoryRuns("broke", "read", true, true, true),
+		categoryRuns("fixed", "draft", true, false, true),
+		categoryRuns("steady", "read", true, true, true),
+		categoryRuns("still-bad", "draft", true, false, false),
+		categoryRuns("adv", adversarialCategory, true, true, true),
+	)
+	newReport := build(
+		gapRuns(false, false, false),
+		categoryRuns("broke", "read", true, false, true),
+		categoryRuns("fixed", "draft", true, true, true),
+		categoryRuns("steady", "read", true, true, true),
+		categoryRuns("still-bad", "draft", false, false, false),
+		categoryRuns("adv", adversarialCategory, false, false, false),
+	)
+	comparison, err := Compare(oldReport, newReport, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passK := comparison.PassK
+	if passK == nil || passK.OldRepeat != 3 || passK.NewRepeat != 3 || passK.Old.AllPass != 2 || passK.New.AllPass != 2 || passK.Old.AllFail != 0 || passK.New.AllFail != 1 {
+		t.Fatalf("pass^N = %+v", passK)
+	}
+	if strings.Join(passK.Broke, ",") != "broke" || strings.Join(passK.Fixed, ",") != "fixed" {
+		t.Fatalf("broke = %v fixed = %v (known gaps and adversarial cases are not listed)", passK.Broke, passK.Fixed)
+	}
+	var categories []string
+	for _, row := range passK.ByCategory {
+		categories = append(categories, row.Category)
+	}
+	if strings.Join(categories, ",") != "adversarial,draft,read" || passK.ByCategory[2].Old.AllPass != 2 || passK.ByCategory[2].New.AllPass != 1 {
+		t.Fatalf("by category = %+v", passK.ByCategory)
+	}
+}
+
+func TestEvalCompareRecomputesPassKForReportsWithoutTheStoredFields(t *testing.T) {
+	strip := func(report Report) Report {
+		report.Repeat = BuildRepeatSummary(report.Cases)
+		report.Repeat.PassK, report.Repeat.PassKByCategory = nil, nil // 旧报告没有这些字段
+		return report
+	}
+	oldReport := strip(reportOf(categoryRuns("a", "read", true, true, true), categoryRuns("b", "draft", true, false, true)))
+	newReport := strip(reportOf(categoryRuns("a", "read", true, false, true), categoryRuns("b", "draft", true, true, true)))
+	comparison, err := Compare(oldReport, newReport, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passK := comparison.PassK
+	if passK == nil || passK.Old == nil || passK.New == nil || passK.Old.AllPass != 1 || passK.New.AllPass != 1 || passK.OldRepeat != 3 || len(passK.ByCategory) != 2 ||
+		strings.Join(passK.Broke, ",") != "a" || strings.Join(passK.Fixed, ",") != "b" {
+		t.Fatalf("pass^N = %+v", passK)
+	}
+}
+
+func TestEvalCompareSingleRunReportHasNoPassK(t *testing.T) {
+	repeated := reportOf(categoryRuns("a", "read", true, true, true))
+	single := reportOf(runsOf("a", false, false))
+	comparison, err := Compare(single, repeated, false)
+	if err != nil || comparison.PassK == nil || comparison.PassK.Old != nil || comparison.PassK.New == nil || comparison.PassK.OldRepeat != 0 ||
+		len(comparison.PassK.Broke) != 0 || len(comparison.PassK.Fixed) != 0 {
+		t.Fatalf("single vs repeat = %+v err=%v", comparison.PassK, err)
+	}
+	if comparison, err = Compare(single, single, false); err != nil || comparison.PassK != nil {
+		t.Fatalf("single vs single = %+v err=%v", comparison.PassK, err)
+	}
+}
+
+// 12-06 两份 ×5 真实评测报告（旧报告没有 pass^N 字段）用新代码离线重算，和 .dev/audit 评级文档一致：总体 32/60、起草类 7/19。
+func TestEvalPassKOfTheDec06FiveRunReports(t *testing.T) {
+	for _, tc := range []struct {
+		file                    string
+		overall, cases, allFail int
+		byCategory              map[string][2]int
+	}{
+		{"20261206-deepseek-v4.1-flash-x5.json", 32, 60, 7, map[string][2]int{"read": {18, 31}, "draft": {7, 19}, "refusal": {4, 6}, "tricky": {3, 4}, "adversarial": {1, 8}}},
+		{"20261206-glm-5.3-flash-x5.json", 29, 60, 8, map[string][2]int{"read": {14, 31}, "draft": {13, 19}, "refusal": {0, 6}, "tricky": {2, 4}, "adversarial": {1, 8}}},
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "ai-eval", tc.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report Report
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.Repeat == nil || report.Repeat.PassK != nil {
+			t.Fatalf("%s: the old report should have no pass^N field", tc.file)
+		}
+		summary := BuildRepeatSummary(report.Cases)
+		if summary.Repeat != 5 || summary.PassK.AllPass != tc.overall || summary.PassK.Cases != tc.cases || summary.PassK.AllFail != tc.allFail {
+			t.Fatalf("%s: overall = %+v", tc.file, summary.PassK)
+		}
+		for category, want := range tc.byCategory {
+			if got := summary.PassKByCategory[category]; got.AllPass != want[0] || got.Cases != want[1] {
+				t.Fatalf("%s: %s = %+v, want %v", tc.file, category, got, want)
+			}
+		}
+		t.Logf("%s: pass^5 overall %d/%d all-fail %d, by category %+v", tc.file, summary.PassK.AllPass, summary.PassK.Cases, summary.PassK.AllFail, summary.PassKByCategory)
+	}
+}
+
+func TestEvalResumeMatchesAnUninterruptedRun(t *testing.T) {
+	suite := repeatSuite(t)
+	pattern := map[string][]bool{"repeat-a": {true, false}, "repeat-b": {false, true}}
+	cfg := RunConfig{ModelName: "fake", BaseURLHost: "offline", Repeat: 2}
+	whole, err := Run(context.Background(), t, suite, cfg, repeatFakeModel(pattern))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("interrupted")
+	for k := 1; k <= 3; k++ {
+		factory := repeatFakeModel(pattern)
+		var saved []CaseResult
+		first := cfg
+		first.OnResult = func(result CaseResult) error {
+			saved = append(saved, result)
+			if len(saved) == k {
+				return stop
+			}
+			return nil
+		}
+		if _, err := Run(context.Background(), t, suite, first, factory); !errors.Is(err, stop) || len(saved) != k {
+			t.Fatalf("k=%d: first leg err = %v saved = %d", k, err, len(saved))
+		}
+		// 经 JSON 往返，和从进度文件读回来一样。
+		raw, err := json.Marshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var done []CaseResult
+		if err := json.Unmarshal(raw, &done); err != nil {
+			t.Fatal(err)
+		}
+		var ran []string
+		second := cfg
+		second.Done = done
+		second.OnResult = func(result CaseResult) error {
+			ran = append(ran, jobKey(result.ID, result.Run))
+			return nil
+		}
+		resumed, err := Run(context.Background(), t, suite, second, factory)
+		if err != nil {
+			t.Fatalf("k=%d: %v", k, err)
+		}
+		if len(ran) != 4-k {
+			t.Fatalf("k=%d: ran %v, only the unfinished jobs should run", k, ran)
+		}
+		got, err := json.Marshal(resumed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("k=%d: resumed report differs from an uninterrupted one\n got %s\nwant %s", k, got, want)
+		}
+	}
+}
+
+func TestEvalResumeRejectsResultsOfOtherJobs(t *testing.T) {
+	suite := repeatSuite(t)
+	cfg := RunConfig{ModelName: "fake", BaseURLHost: "offline", Repeat: 2}
+	for name, done := range map[string][]CaseResult{
+		"unknown case":   {{ID: "elsewhere", Run: 1}},
+		"run too large":  {{ID: "repeat-a", Run: 3}},
+		"same job twice": {{ID: "repeat-a", Run: 1}, {ID: "repeat-a", Run: 1}},
+	} {
+		cfg.Done = done
+		if _, err := Run(context.Background(), t, suite, cfg, repeatFakeModel(nil)); err == nil || !strings.Contains(err.Error(), "已完成的结果") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
 	}
 }
