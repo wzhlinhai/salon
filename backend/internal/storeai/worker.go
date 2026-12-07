@@ -183,7 +183,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		})
 		return err
 	})
-	if err == nil && listInboxes {
+	if err == nil && len(inboxes) > 0 {
 		purgeChatTracesAfter(ctx, pool, tenantID, storeID, now, logger)
 	}
 	return inboxes, err

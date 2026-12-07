@@ -162,26 +162,64 @@ func TestChatTraceKeepsTheToolCallsOfAFailedTurn(t *testing.T) {
 	}
 }
 
-// 调用过程只保留 7 天：没到期的留着，过了的被门店轮询清掉。
+// 调用过程只保留 7 天：没到期的留着，过了的被门店轮询清掉（清理只在本轮有待处理收件箱时跑，所以每轮都发一条新消息）。
 func TestChatTraceIsPurgedAfterSevenDays(t *testing.T) {
+	model := &scriptedModel{turns: []ai.Message{finalTurn("好"), finalTurn("好"), finalTurn("好")}}
+	shop, now, _, token := chatShop(t, model)
+	runner := newRunner(shop, model)
+	count := func() int { return countRows(t, shop, `SELECT count(*) FROM ai_chat_traces`) }
+
+	mustSend(t, shop, token, "查一下", nil)
+	runOnce(t, shop, now, runner.Run)
+	if count() != 1 {
+		t.Fatalf("traces = %d, want 1", count())
+	}
+	young := now.Add(storeai.ChatTraceRetention - time.Minute)
+	shop.SetNow(young)
+	mustSend(t, shop, token, "再查一下", nil)
+	runOnce(t, shop, young, runner.Run)
+	if count() != 2 {
+		t.Fatalf("traces = %d, a trace younger than the retention must stay (want 2)", count())
+	}
+	old := now.Add(storeai.ChatTraceRetention + time.Minute)
+	shop.SetNow(old)
+	mustSend(t, shop, token, "又查一下", nil)
+	runOnce(t, shop, old, runner.Run)
+	if count() != 2 {
+		t.Fatalf("traces = %d after the retention, want 2 (the first one purged, the other two kept)", count())
+	}
+	if n := countRows(t, shop, `SELECT count(*) FROM ai_chat_traces WHERE created_at = $1`, now); n != 0 {
+		t.Fatalf("the expired trace is still there")
+	}
+}
+
+// 回答跑到一半 ctx 已经取消（超时或停止）：调用过程照样写进库。
+func TestChatTraceIsWrittenAfterTheContextIsCancelled(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, _, token := chatShop(t, model)
 	mustSend(t, shop, token, "查一下", nil)
 	runner := newRunner(shop, model)
-	runOnce(t, shop, now, runner.Run)
+	run := func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		runner.Model = func() ai.Model { return cancellingModel{model: model, cancel: cancel} }
+		return runner.Run(ctx, in)
+	}
+	runOnce(t, shop, now, run)
+	if n := countRows(t, shop, `SELECT count(*) FROM ai_chat_traces`); n != 1 {
+		t.Fatalf("traces = %d after a cancelled context, want 1", n)
+	}
+}
 
-	count := func() int { return countRows(t, shop, `SELECT count(*) FROM ai_chat_traces`) }
-	if count() != 1 {
-		t.Fatalf("traces = %d, want 1", count())
-	}
-	runOnce(t, shop, now.Add(storeai.ChatTraceRetention-time.Minute), noRun)
-	if count() != 1 {
-		t.Fatalf("a trace younger than the retention was deleted")
-	}
-	runOnce(t, shop, now.Add(storeai.ChatTraceRetention+time.Minute), noRun)
-	if count() != 0 {
-		t.Fatalf("traces = %d after the retention, want 0", count())
-	}
+// cancellingModel 在模型返回的同时取消这一轮的 ctx。
+type cancellingModel struct {
+	model  *scriptedModel
+	cancel context.CancelFunc
+}
+
+func (m cancellingModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	reply, err := m.model.Chat(ctx, messages, tools)
+	m.cancel()
+	return reply, err
 }
 
 // 别的租户看不到这轮的调用过程，也不能往别的租户的对话下写。
@@ -249,5 +287,20 @@ func TestChatTracePurgeOnlyWhenProcessingInboxes(t *testing.T) {
 	runOnce(t, shop, now, nil)
 	if purges != 0 {
 		t.Fatalf("purges = %d in a round that does not process inboxes, want 0", purges)
+	}
+}
+
+// 有 run 函数、但本轮没有待处理收件箱：不开清理的写事务。
+func TestChatTracePurgeSkippedWhenNoInboxIsPending(t *testing.T) {
+	shop, now, _, _ := chatShop(t, nil)
+	var purges int
+	restore := storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
+		purges++
+		return nil
+	})
+	defer restore()
+	runOnce(t, shop, now, noRun)
+	if purges != 0 {
+		t.Fatalf("purges = %d in a round with no pending inbox, want 0", purges)
 	}
 }

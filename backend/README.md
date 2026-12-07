@@ -248,7 +248,7 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 对话延迟存在 `ai_chat_turns`（迁移 00087，租户隔离 + RLS，只授 SELECT、INSERT；只存标识、时间和数字，不存顾客姓名、手机号或对话内容；`conversation_id` 不加外键，对话删除后指标仍在）。`storeai.runConversation` 用 `aiusage.TurnMeter` 包住用量记录器和流事件：`first_reply_ms` 是运行开始到第一段回复文字的时间（模型不流式时成功运行取总时长，失败运行为空），`total_ms` 用 `ai.Stopwatch` 量真实耗时，`model_calls` 是这一次提问的模型调用数。保存失败只记日志，不影响回答。
 
-员工对话每一轮的调用过程存在 `ai_chat_traces`（#597，迁移 00099，租户隔离 + RLS，授 SELECT、INSERT、DELETE）：一次 `Chat.Ask` 结束时（`Chat.WithTrace`，成功和失败都调，失败时是停下之前的那一段）把模型消息序列（assistant 的工具调用名和参数、工具结果、最终回复，整段 JSON，含这次提问带进来的历史；超长工具结果只有预览，原文在 `ai_tool_results`）存一行，同时记 `run_id`、`ok` 和失败类型（`ai.CallErrorText`）。员工对话不使用 `ai_sessions`（那是后台运行的会话），一轮结束后消息序列只在内存里，对话表只存员工的话和最终回复，所以过去查不到；这张表只给排查用，没有接口和页面，按 `conversation_id` 加 `created_at` 查。随对话一起删（外键级联），保留 `storeai.ChatTraceRetention`（7 天，常量，不是门店设置）：门店轮询（`runStoreSafely`）在本轮要处理收件箱时，主事务提交之后另开一个事务（`purgeChatTracesAfter`）删本店超期的行，出错只记日志，不影响本店本轮的调度和收件箱。存失败只记日志，不影响回答。
+员工对话每一轮的调用过程存在 `ai_chat_traces`（#597，迁移 00099，租户隔离 + RLS，授 SELECT、INSERT、DELETE）：一次 `Chat.Ask` 结束时（`Chat.WithTrace`，成功和失败都调，失败时是停下之前的那一段）把模型消息序列（assistant 的工具调用名和参数、工具结果、最终回复，整段 JSON，含这次提问带进来的历史；超长工具结果只有预览，原文在 `ai_tool_results`）存一行，同时记 `run_id`、`ok` 和失败类型（`ai.CallErrorText`）。员工对话不使用 `ai_sessions`（那是后台运行的会话），一轮结束后消息序列只在内存里，对话表只存员工的话和最终回复，所以过去查不到；这张表只给排查用，没有接口和页面，按 `conversation_id` 加 `created_at` 查。随对话一起删（外键级联），保留 `storeai.ChatTraceRetention`（7 天，常量，不是门店设置）：门店轮询（`runStoreSafely`）在本轮确有待处理的收件箱时（空闲的门店不开这个写事务），主事务提交之后另开一个事务（`purgeChatTracesAfter`）删本店超期的行，出错只记日志，不影响本店本轮的调度和收件箱。存失败只记日志，不影响回答。
 
 日期归属统一按营业日：补录单按纸单营业日计入开单、结账、业绩、客次、卡流水和收款；撤单和售后退款不重写原营业日，而是在撤单/审批营业日冲回或退款。营业日报的现场/非现场收款方式、客数、结账单数和撤单数逐日与 `preview_day_close` 的 `SystemFigures` 完全一致；实现复用同一组账本口径（结账支付、卡本金/赠送金拆分、欠款还款、销售收款、退卡退款、售后退款、撤单和撤单卡拆分），只是改成范围聚合。
 

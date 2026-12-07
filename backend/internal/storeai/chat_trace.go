@@ -14,11 +14,17 @@ import (
 // ChatTraceRetention 是员工对话每一轮调用过程（ai_chat_traces，#597）保留多久；超过的由门店轮询顺手清掉。
 const ChatTraceRetention = 7 * 24 * time.Hour
 
+// chatTraceWriteTimeout 是存一行调用过程的期限。
+const chatTraceWriteTimeout = 5 * time.Second
+
 // chatTrace 返回员工对话一次提问结束时存调用过程的函数：模型消息序列（工具调用名和参数、工具结果、回复）整段存一行，成功和失败都存。
 // 只给排查用，内容和对话消息表同级；存失败只记日志，不影响回答。
 func (r *Runner) chatTrace(in RunInput, conversationID uuid.UUID) ai.TraceFunc {
 	runID := conversationRunID(in.Events)
 	return func(ctx context.Context, messages []ai.Message, runErr error) {
+		// 调用方给的是脱离取消的 ctx，没有期限；这里补上，库卡住时不会拖住回答。
+		ctx, cancel := context.WithTimeout(ctx, chatTraceWriteTimeout)
+		defer cancel()
 		raw, err := json.Marshal(messages)
 		if err == nil {
 			var failure *string
