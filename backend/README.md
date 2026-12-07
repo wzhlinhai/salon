@@ -248,6 +248,8 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 对话延迟存在 `ai_chat_turns`（迁移 00087，租户隔离 + RLS，只授 SELECT、INSERT；只存标识、时间和数字，不存顾客姓名、手机号或对话内容；`conversation_id` 不加外键，对话删除后指标仍在）。`storeai.runConversation` 用 `aiusage.TurnMeter` 包住用量记录器和流事件：`first_reply_ms` 是运行开始到第一段回复文字的时间（模型不流式时成功运行取总时长，失败运行为空），`total_ms` 用 `ai.Stopwatch` 量真实耗时，`model_calls` 是这一次提问的模型调用数。保存失败只记日志，不影响回答。
 
+员工对话每一轮的调用过程存在 `ai_chat_traces`（#597，迁移 00099，租户隔离 + RLS，授 SELECT、INSERT、DELETE）：一次 `Chat.Ask` 结束时（`Chat.WithTrace`，成功和失败都调，失败时是停下之前的那一段）把模型消息序列（assistant 的工具调用名和参数、工具结果、最终回复，整段 JSON，含这次提问带进来的历史；超长工具结果只有预览，原文在 `ai_tool_results`）存一行，同时记 `run_id`、`ok` 和失败类型（`ai.CallErrorText`）。员工对话不使用 `ai_sessions`（那是后台运行的会话），一轮结束后消息序列只在内存里，对话表只存员工的话和最终回复，所以过去查不到；这张表只给排查用，没有接口和页面，按 `conversation_id` 加 `created_at` 查。随对话一起删（外键级联），保留 `storeai.ChatTraceRetention`（7 天，常量，不是门店设置）：门店轮询（`runStoreSafely`）在本轮确有待处理的收件箱时（空闲的门店不开这个写事务），主事务提交之后另开一个事务（`purgeChatTracesAfter`）删本店超期的行，出错只记日志，不影响本店本轮的调度和收件箱。存失败只记日志，不影响回答。
+
 日期归属统一按营业日：补录单按纸单营业日计入开单、结账、业绩、客次、卡流水和收款；撤单和售后退款不重写原营业日，而是在撤单/审批营业日冲回或退款。营业日报的现场/非现场收款方式、客数、结账单数和撤单数逐日与 `preview_day_close` 的 `SystemFigures` 完全一致；实现复用同一组账本口径（结账支付、卡本金/赠送金拆分、欠款还款、销售收款、退卡退款、售后退款、撤单和撤单卡拆分），只是改成范围聚合。
 
 营业日报字段：
@@ -620,7 +622,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 `ai.Loop` 的每次模型调用走 `callModel`（`internal/ai/retry.go`），员工对话和后台运行共用。分类器和压缩摘要的调用不重试，它们各有兜底。
 
-- 重试：`ModelError` 的状态码为 429 或 500–599，或状态码为 0 的连接错误（ctx 取消或超时、`ErrMalformedResponse`、`ErrNotConfigured` 除外）。其余 4xx 不重试。最多重试 3 次（共 4 次），退避 1s、2s、4s 加不超过 20% 的抖动；上游带了 `Retry-After`（秒数，`openai.go` 的 `modelError` 读进 `ModelError.RetryAfter`）就按它等，最多 30 秒。等待会越过 ctx 截止时间时不等，直接返回最后一次的错误。每次尝试都经 `ChatRecorded` 记一条 `ai_model_calls`；每次重试 `slog.Warn` 一行；`ModelDone` 只看最后一次结果。`Loop.Sleep` 可注入，测试不真等。
+- 重试：`ModelError` 的状态码为 429 或 500–599，或状态码为 0 的连接错误（ctx 取消或超时、`ErrNotConfigured` 除外），以及 `ErrMalformedResponse`（没有 choices、工具参数不是合法 JSON，多半是偶发，#597）；重试前已流式交出的半截文字照 5xx 重试一样先发 `StreamReset` 作废。其余 4xx 不重试。最多重试 3 次（共 4 次），退避 1s、2s、4s 加不超过 20% 的抖动；上游带了 `Retry-After`（秒数，`openai.go` 的 `modelError` 读进 `ModelError.RetryAfter`）就按它等，最多 30 秒。等待会越过 ctx 截止时间时不等，直接返回最后一次的错误。每次尝试都经 `ChatRecorded` 记一条 `ai_model_calls`；每次重试 `slog.Warn` 一行；`ModelDone` 只看最后一次结果。`Loop.Sleep` 可注入，测试不真等。
 - 截断：`finish_reason` 为 `length` 时 `Message.Truncated`（只在内存里，`json:"-"`）为真。没有工具调用的截断回答会续写：半截作为 assistant 消息，加一条 user 提示（`ContinueNotice`）再请求，结果与半截合成一条 assistant 消息，提示不进 history；最多续写 2 次，仍截断就照用并 `slog.Warn`。带工具调用的截断回答一个调用都不执行，每个补一条结果（`TruncatedCallNotice`），进入下一轮。Model 接口没有单次请求的输出上限，所以不做「先提高上限」。
 
 门店运行和员工收件箱运行（不含员工对话、汇总）在每个工具调用前后存检查点，中断后接着跑：`ai_sessions.run_event_ids`（迁移 00077）记着已经接进 history 的事件编号。`RunInput.Checkpoint` 由 worker 实现：同一事务里先续租约（不是本 token 返回 `ErrLeaseLost`），再写 `messages`、`run_event_ids`、`updated_at`。存的时机是带工具调用的回答追加进 history 之后（第一个工具执行之前）和每个工具结果追加之后；检查点出错，循环以这个错误结束，照原有规则重试。`run_event_ids` 只在事件终结时清空：`saveGroup` 置 done，或 `failGroup` 把事件置为最终 failed；可重试的失败和崩溃后 `ResetRunningEvents` 放回 pending 都保留。重新认领后，已在 `run_event_ids` 里的事件不再接进 history（全在里面就不加 user 消息），没有工具结果的调用补一条中断说明、不重跑任何工具；排队输入的事件编号并进下一次检查点。重启次数上限就是 `TakePendingEvents` 的 `MaxAttempts`（3），相当于 pi 的 restartLimit。写检查点时运行期限到了，写库失败不当作可重试的失败，运行按撞上限结束，会话仍由 `saveLimitSession` 存。

@@ -41,6 +41,8 @@ type streamStep struct {
 	reply  ai.Message
 	// pause 是交出文字之后、返回回复之前停的时间，用来拉开首个回复和整次运行的间隔。
 	pause time.Duration
+	// err 不为空时交出文字后返回这个错误，不返回 reply。
+	err error
 }
 
 func (m *streamScript) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
@@ -62,6 +64,9 @@ func (m *streamScript) Chat(ctx context.Context, messages []ai.Message, tools []
 		}
 	}
 	time.Sleep(step.pause)
+	if step.err != nil {
+		return ai.Message{}, step.err
+	}
 	return step.reply, nil
 }
 
@@ -734,5 +739,29 @@ func TestConversationStreamDoneOKWhenLeaseIsLostWhileFailing(t *testing.T) {
 	done, body := doneOf(t, events)
 	if body["outcome"] != nil && body["outcome"] != "ok" || body["reason"] != nil || done.RunID == "" {
 		t.Fatalf("done = %+v %v, want outcome ok with the run_id kept", done, body)
+	}
+}
+
+// 模型先流出一段文字再返回解析失败、重试后正常：事件流里有一个 reset，前面那段不进最终回复。
+func TestConversationStreamResetsOnAMalformedRetry(t *testing.T) {
+	model := &streamScript{}
+	shop, now, _, token := chatShop(t, model)
+	model.steps = []streamStep{
+		{deltas: []string{"半截的话"}, err: &ai.ModelError{Err: ai.ErrMalformedResponse}},
+		{deltas: []string{"完整回答"}, reply: finalTurn("完整回答")},
+	}
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	result := watchStream(t, shop, uuid.MustParse(conversationID))
+	runner := newRunner(shop, model)
+	runner.Sleep = func(context.Context, time.Duration) error { return nil }
+	runOnce(t, shop, now, runner.Run)
+
+	w := result()
+	want := []string{"delta:半截的话", "reset:", "delta:完整回答", "done:"}
+	if !sameStrings(w.events, want) {
+		t.Fatalf("events = %q, want %q", w.events, want)
+	}
+	if got := messageSummary(getConversation(t, shop, token, conversationID)); !sameStrings(got, []string{"user:查一下", "assistant:完整回答"}) {
+		t.Fatalf("conversation = %v", got)
 	}
 }

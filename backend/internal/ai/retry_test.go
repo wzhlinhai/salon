@@ -157,7 +157,7 @@ func TestLoopRetriesOnlyTransientErrors(t *testing.T) {
 		{"canceled", &ai.ModelError{Err: context.Canceled}, 1},
 		{"deadline", &ai.ModelError{Err: context.DeadlineExceeded}, 1},
 		{"timeout", &ai.ModelError{Err: ai.ErrTimeout}, 1},
-		{"malformed", &ai.ModelError{Err: ai.ErrMalformedResponse}, 1},
+		{"malformed", &ai.ModelError{Err: ai.ErrMalformedResponse}, 4},
 		{"not configured", &ai.ModelError{Err: ai.ErrNotConfigured}, 1},
 		{"not a model error", errors.New("boom"), 1},
 	}

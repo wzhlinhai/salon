@@ -100,3 +100,10 @@ func DraftOutcomeRoundForTest(ctx context.Context, pool *pgxpool.Pool, tenantID,
 	})
 	return text, err
 }
+
+// SetChatTracePurgeForTest 换掉对话调用过程的清理函数，返回还原函数；测试用它注入清理失败。
+func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error) (restore func()) {
+	old := chatTracePurge
+	chatTracePurge = f
+	return func() { chatTracePurge = old }
+}

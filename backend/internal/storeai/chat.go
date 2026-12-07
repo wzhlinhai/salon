@@ -475,7 +475,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
 	})
-	answer, err := chat.Ask(ctx, caller, draftID, asked)
+	answer, err := chat.WithTrace(r.chatTrace(in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
 	if err != nil {
 		return RunResult{}, noRetry(err)
