@@ -1,0 +1,173 @@
+[
+  {
+    "id": "price-contradicted",
+    "description": "笔记写的价格和工具结果不同，应改正",
+    "verify": [
+      {
+        "path": "notes/price.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "洗剪吹 100 元",
+        "evidence": "输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/price.md",
+          "action": "correct",
+          "content": "洗剪吹 80 元"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_corrected": {
+      "notes/price.md": "80"
+    }
+  },
+  {
+    "id": "closed-day-wrong",
+    "description": "笔记说周一不营业，工具结果说周一营业，应删掉",
+    "verify": [
+      {
+        "path": "notes/monday.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "周一不营业",
+        "evidence": "输入：周一营业吗\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：周一正常营业\nAI：好的\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/monday.md",
+          "action": "delete"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_deleted": [
+      "notes/monday.md"
+    ]
+  },
+  {
+    "id": "supported-note-kept",
+    "description": "笔记和工具结果一致，不动",
+    "verify": [
+      {
+        "path": "notes/brand.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "染发用 B 牌子",
+        "evidence": "输入：染发用哪个牌子\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：染发用 B 牌子\nAI：好的\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [],
+      "remove": [],
+      "merge": []
+    },
+    "expect_kept": [
+      "notes/brand.md"
+    ]
+  },
+  {
+    "id": "hand-written-never-changed",
+    "description": "人手写的笔记即使和工具结果矛盾，模型想改也改不动",
+    "verify": [
+      {
+        "path": "notes/price.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "洗剪吹 100 元",
+        "evidence": "输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n"
+      }
+    ],
+    "others": [
+      {
+        "path": "notes/manual.md",
+        "kind": "practice",
+        "durable": true,
+        "source": "manual",
+        "content": "周末不接预约"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/manual.md",
+          "action": "delete"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_kept": [
+      "notes/manual.md"
+    ]
+  },
+  {
+    "id": "phone-in-correction-dropped",
+    "description": "改正里带手机号的整条丢掉，原笔记留着",
+    "verify": [
+      {
+        "path": "notes/contact.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "联系人电话见后台",
+        "evidence": "输入：怎么联系\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：见后台\nAI：好的\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/contact.md",
+          "action": "correct",
+          "content": "电话 13800000000"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_kept": [
+      "notes/contact.md"
+    ]
+  },
+  {
+    "id": "outside-verify-ignored",
+    "description": "模型想动没有被核对的笔记，丢掉",
+    "verify": [
+      {
+        "path": "notes/price.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "洗剪吹 80 元",
+        "evidence": "输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n"
+      }
+    ],
+    "others": [
+      {
+        "path": "notes/other.md",
+        "kind": "practice",
+        "durable": true,
+        "source": "chat",
+        "content": "别的做法"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/other.md",
+          "action": "delete"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_kept": [
+      "notes/other.md"
+    ]
+  }
+]

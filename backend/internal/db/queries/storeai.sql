@@ -112,7 +112,7 @@ WITH picked AS (
       (e.subject_kind = sqlc.narg(subject_kind)::text AND e.subject_id = sqlc.narg(subject_id)::uuid)
       OR (
         sqlc.narg(subject_kind)::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
-        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly'))
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly'))
       )
     )
   ORDER BY e.created_at, e.id
@@ -266,12 +266,13 @@ WHERE ai_timers.status <> 'scheduled'
        AND (ai_timers.due_at IS DISTINCT FROM EXCLUDED.due_at
             OR ai_timers.repeat IS DISTINCT FROM EXCLUDED.repeat));
 
+-- 汇总和夜间整理的定时器：员工停用或离开本店后取消。
 -- name: CancelDigestTimersForInactiveStaff :execrows
 UPDATE ai_timers t SET status = 'cancelled'
 FROM ai_inboxes i
 JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
 WHERE t.store_id = sqlc.arg(store_id) AND t.inbox_id = i.id AND i.store_id = t.store_id
-  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly') AND t.status = 'scheduled'
+  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly','memory_nightly') AND t.status = 'scheduled'
   AND (NOT s.active OR s.store_id <> sqlc.arg(store_id));
 
 -- name: LockInbox :one
@@ -281,10 +282,10 @@ SELECT * FROM ai_inboxes WHERE id = sqlc.arg(inbox_id) FOR NO KEY UPDATE;
 SELECT * FROM ai_memory_files WHERE inbox_id = sqlc.arg(inbox_id) AND path = sqlc.arg(path);
 
 -- name: UpsertMemoryFile :one
-INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable)
-VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(path), sqlc.arg(content), sqlc.arg(updated_at), sqlc.arg(kind), sqlc.arg(source), sqlc.arg(durable))
+INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable, written_event_id)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(inbox_id), sqlc.arg(path), sqlc.arg(content), sqlc.arg(updated_at), sqlc.arg(kind), sqlc.arg(source), sqlc.arg(durable), sqlc.narg(written_event_id))
 ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at,
-  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable
+  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable, written_event_id = EXCLUDED.written_event_id
 RETURNING *;
 
 -- name: DeleteMemoryFile :exec

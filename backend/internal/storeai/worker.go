@@ -168,6 +168,9 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if _, err := alignPayrollPrecheckTimer(ctx, q, storeID, now); err != nil {
 			return err
 		}
+		if _, err := alignMemoryNightlyTimers(ctx, q, storeID, now); err != nil {
+			return err
+		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
 		}
@@ -500,6 +503,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		} else if digestPeriodicKey(event) != "" {
 			// 汇总事件没有对象；当日和每周可能同一时刻到点，各开一次运行和一条汇总。
 			key = "digest/" + event.ID.String()
+		} else if memoryNightlyEvent(event) {
+			// 夜间整理事件单独一组：它只做记忆，不和别的无对象事件混跑。
+			key = "memory/" + event.ID.String()
 		}
 		at, ok := index[key]
 		if !ok {
@@ -518,7 +524,7 @@ func followUpGroup(group eventGroup) bool {
 	if conversationGroup(group.subject) {
 		return false
 	}
-	return !group.subject.Empty() || len(group.events) == 0 || digestPeriodicKey(group.events[0]) == ""
+	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !memoryNightlyEvent(group.events[0]))
 }
 
 // takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。

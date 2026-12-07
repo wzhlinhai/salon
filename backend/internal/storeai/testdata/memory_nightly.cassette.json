@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "case_file_hash": "f30fb05337f373dd21b558ec05fc099a5fd106bd3e45aec6aca852fde9f3e5df",
+  "cases": {
+    "closed-day-wrong": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/monday.md kind=practice durable=true\n周一不营业\n--- 写下它那一轮的调用过程：\n输入：周一营业吗\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：周一正常营业\nAI：好的\n\n\n其他记忆：\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [\n        {\n          \"path\": \"notes/monday.md\",\n          \"action\": \"delete\"\n        }\n      ],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    },
+    "hand-written-never-changed": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/price.md kind=practice durable=true\n洗剪吹 100 元\n--- 写下它那一轮的调用过程：\n输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n\n\n其他记忆：\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [\n        {\n          \"path\": \"notes/manual.md\",\n          \"action\": \"delete\"\n        }\n      ],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    },
+    "outside-verify-ignored": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/price.md kind=practice durable=true\n洗剪吹 80 元\n--- 写下它那一轮的调用过程：\n输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n\n\n其他记忆：\n=== notes/other.md kind=practice durable=true 更新于 2026-11-27\n别的做法\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [\n        {\n          \"path\": \"notes/other.md\",\n          \"action\": \"delete\"\n        }\n      ],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    },
+    "phone-in-correction-dropped": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/contact.md kind=practice durable=true\n联系人电话见后台\n--- 写下它那一轮的调用过程：\n输入：怎么联系\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：见后台\nAI：好的\n\n\n其他记忆：\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [\n        {\n          \"path\": \"notes/contact.md\",\n          \"action\": \"correct\",\n          \"content\": \"电话 13800000000\"\n        }\n      ],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    },
+    "price-contradicted": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/price.md kind=practice durable=true\n洗剪吹 100 元\n--- 写下它那一轮的调用过程：\n输入：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：洗剪吹 80 元\nAI：好的\n\n\n其他记忆：\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [\n        {\n          \"path\": \"notes/price.md\",\n          \"action\": \"correct\",\n          \"content\": \"洗剪吹 80 元\"\n        }\n      ],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    },
+    "supported-note-kept": {
+      "calls": [
+        {
+          "messages": 2,
+          "system": "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。调用过程里没有提到的事不算矛盾。\n二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\nnotes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/\u003c名\u003e.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}],\"remove\":[\"progress/\u003c名\u003e.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。没有要做的就把三个列表都留空。",
+          "users": [
+            "整理窗口：2026-11-27 11:00 至 2026-11-28 11:00\n\n待核对：\n=== notes/brand.md kind=practice durable=true\n染发用 B 牌子\n--- 写下它那一轮的调用过程：\n输入：染发用哪个牌子\nAI 调用 lookup：{\"item\":\"x\"}\n工具结果：染发用 B 牌子\nAI：好的\n\n\n其他记忆：\n"
+          ],
+          "response": {
+            "role": "assistant",
+            "content": "{\n      \"corrections\": [],\n      \"remove\": [],\n      \"merge\": []\n    }"
+          }
+        }
+      ]
+    }
+  }
+}
