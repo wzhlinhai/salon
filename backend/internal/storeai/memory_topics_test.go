@@ -99,8 +99,9 @@ func TestMemoryTopicsAreReadOnlyForDaytimeToolsAndManualEditing(t *testing.T) {
 func TestNightlyTopicRejectsEntriesWithoutValidSourcesOrReplacement(t *testing.T) {
 	env := newNightlyEnv(t)
 	env.writeAuto(t, env.inbox.ID, "notes/today.md", "新规矩", uuid.New(), env.day)
+	writeMemory(t, env.shop, env.inbox.ID, "notes/old.md", "此前的规矩")
 	env.mc.nightly = `{"topics":[
-		{"path":"topics/outside.md","title":"无关","entries":[{"note":"notes/missing.md","text":"凭空加一条"}]},
+		{"path":"topics/outside.md","title":"无关","entries":[{"note":"notes/old.md","text":"用窗口之外的笔记新建主题"}]},
 		{"path":"topics/typo.md","title":"错误","entries":[{"note":"notes/today.md","text":"新规矩","replaces":"- 2026-11-26 找不到的旧规矩"}]},
 		{"path":"topics/private.md","title":"隐私","entries":[{"note":"notes/today.md","text":"联系 13812345678"}]}
 	]}`
