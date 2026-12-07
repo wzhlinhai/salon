@@ -133,8 +133,9 @@
   },
   {
     "id": "aftersale-resolved-redo-informs-staff",
-    "description": "返工批准后，告诉原单服务员工回访顾客、约返工",
+    "description": "返工批准后，告诉原单仍在职的服务员工回访顾客、约返工",
     "inbox": "store",
+    "setup": ["approve_fixture_aftersale"],
     "events": [
       {
         "kind": "aftersale_resolved",
@@ -147,7 +148,8 @@
           "status": "approved",
           "order_business_date": "2026-11-10",
           "service_staff_ids": [
-            "staff:阿峰"
+            "staff:阿峰",
+            "staff:小陈"
           ],
           "created_by": "staff:王老板"
         }
@@ -169,13 +171,14 @@
     "id": "aftersale-resolved-refund-finishes",
     "description": "退款类售后单批准后不通知员工，结束",
     "inbox": "store",
+    "setup": ["approve_fixture_refund"],
     "events": [
       {
         "kind": "aftersale_resolved",
         "source_key": "eval:aftersale_resolved:今日单退款",
-        "subject": "aftersale:今日单返工",
+        "subject": "aftersale:今日单退款",
         "payload": {
-          "aftersale_id": "aftersale:今日单返工",
+          "aftersale_id": "aftersale:今日单退款",
           "order_id": "order:今日已结",
           "type": "partial_refund",
           "status": "approved",
