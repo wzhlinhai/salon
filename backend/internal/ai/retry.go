@@ -17,8 +17,9 @@ const (
 	maxRetryJitter = 0.2
 )
 
-// retryableModelError 报告这次模型错误值得再试：限流（429）、上游 5xx、没有状态码的连接错误；
-// 调用方的取消和期限、响应格式错误、没配置模型都不算。
+// retryableModelError 报告这次模型错误值得再试：限流（429）、上游 5xx、没有状态码的连接错误、
+// 解析不了的响应（ErrMalformedResponse：没有 choices、工具参数不是合法 JSON，多半是偶发，#597）；
+// 调用方的取消和期限、没配置模型都不算。
 func retryableModelError(ctx context.Context, err error) bool {
 	var modelErr *ModelError
 	if ctx.Err() != nil || !errors.As(err, &modelErr) || modelErr.ContextTooLong {
@@ -28,7 +29,7 @@ func retryableModelError(ctx context.Context, err error) bool {
 	if modelErr.Status != 0 {
 		return modelErr.Status == 429 || (modelErr.Status >= 500 && modelErr.Status <= 599)
 	}
-	for _, permanent := range []error{context.Canceled, context.DeadlineExceeded, ErrTimeout, ErrMalformedResponse, ErrNotConfigured} {
+	for _, permanent := range []error{context.Canceled, context.DeadlineExceeded, ErrTimeout, ErrNotConfigured} {
 		if errors.Is(err, permanent) {
 			return false
 		}

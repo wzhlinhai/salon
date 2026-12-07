@@ -183,7 +183,23 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		})
 		return err
 	})
+	if err == nil && listInboxes {
+		purgeChatTracesAfter(ctx, pool, tenantID, storeID, now, logger)
+	}
 	return inboxes, err
+}
+
+// purgeChatTracesAfter 在门店主事务提交之后另开一个事务清本店超期的对话调用过程（#597）：出错只记日志，不影响本店本轮的调度和收件箱处理。
+func purgeChatTracesAfter(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", fmt.Errorf("panic: %v", r))
+		}
+	}()
+	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error { return chatTracePurge(ctx, q, storeID, now) })
+	if err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", err)
+	}
 }
 
 // inboxTracker 记着哪些收件箱正在被处理，让同一个收件箱同时只有一个在跑。

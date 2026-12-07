@@ -88,6 +88,18 @@ type AiBrowsePage struct {
 	Pages        int32
 }
 
+type AiChatTrace struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	RunID          string
+	Ok             bool
+	Error          *string
+	Messages       []byte
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AiChatTurn struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID

@@ -144,6 +144,7 @@ type Chat struct {
 	mcp          *MCP
 	mcpCheck     func(ctx context.Context, texts []string) error
 	stream       StreamFunc
+	trace        TraceFunc
 	// guard 是员工对话的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
 	guard   GuardConfig
 	guardOn bool
@@ -255,6 +256,16 @@ func (c *Chat) WithMCP(m *MCP, check func(ctx context.Context, texts []string) e
 // WithStream 设置增量事件的接收函数：模型文字、开始调工具、重试；不设置时和以前完全一样（模型一次返回完整回复）。返回自身，便于链式构造。
 func (c *Chat) WithStream(stream StreamFunc) *Chat {
 	c.stream = stream
+	return c
+}
+
+// TraceFunc 在一次提问结束时收到这次的模型消息序列（工具调用、工具结果、回复）和结果（成功为 nil）；
+// 成功和失败都会调，失败时是停下来之前的那一段。ctx 不带提问的期限和取消。
+type TraceFunc func(ctx context.Context, messages []Message, err error)
+
+// WithTrace 设置提问结束时接收调用过程的函数（#597）；不设置时和以前完全一样。返回自身，便于链式构造。
+func (c *Chat) WithTrace(trace TraceFunc) *Chat {
+	c.trace = trace
 	return c
 }
 
@@ -526,6 +537,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		return []Message{{Role: RoleUser, Content: problems.BounceNotice()}}, nil
 	}
 	messages, err := loop.Run(ctx, messages)
+	if c.trace != nil {
+		c.trace(context.WithoutCancel(ctx), messages, err)
+	}
 	if err != nil {
 		return Answer{}, err
 	}
