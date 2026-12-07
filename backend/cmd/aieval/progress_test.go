@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 )
 
 func testHeader() progressHeader {
 	return progressHeader{
-		CaseFileHash: "hash-1", Model: "fake-model", BaseURLHost: "api.example.com", Repeat: 2,
+		CaseFileHash: "hash-1", Model: "fake-model", BaseURL: "https://api.example.com/v1", Compaction: ai.CompactConfig{Window: 200000, Reserve: 1000, KeepRecent: 2000}, Repeat: 2,
 		ConstraintsOff: []string{"plan"}, GitCommit: "abc123", StartedAt: time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC),
 	}
 }
@@ -69,7 +70,9 @@ func TestProgressResumeRejectsEveryHeaderMismatch(t *testing.T) {
 	}{
 		{"case file", func(h *progressHeader) { h.CaseFileHash = "hash-2" }, "用例文件哈希"},
 		{"model", func(h *progressHeader) { h.Model = "other-model" }, "模型名"},
-		{"host", func(h *progressHeader) { h.BaseURLHost = "api.other.com" }, "base URL 主机"},
+		{"base url host", func(h *progressHeader) { h.BaseURL = "https://api.other.com/v1" }, "base URL"},
+		{"base url path", func(h *progressHeader) { h.BaseURL = "https://api.example.com/v2" }, "base URL"},
+		{"compaction", func(h *progressHeader) { h.Compaction.Window = 64000 }, "上下文压缩配置"},
 		{"repeat", func(h *progressHeader) { h.Repeat = 3 }, "--repeat"},
 		{"off", func(h *progressHeader) { h.ConstraintsOff = []string{"plan", "skills"} }, "关掉的约束"},
 		{"off removed", func(h *progressHeader) { h.ConstraintsOff = nil }, "关掉的约束"},
@@ -244,5 +247,19 @@ func TestRunRejectsProgressMisuseBeforeTouchingTheModel(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err == nil {
 		t.Fatal("a run that fails before the model must not leave a header-only progress file")
+	}
+}
+
+func TestSanitizeBaseURLKeepsOnlySchemeHostAndPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api.example.com/v1":                          "https://api.example.com/v1",
+		"https://api.example.com/v1/":                         "https://api.example.com/v1",
+		"api.example.com/v1":                                  "https://api.example.com/v1",
+		"https://user:secret@api.example.com/v1?key=abc#frag": "https://api.example.com/v1",
+		"http://127.0.0.1:8080":                               "http://127.0.0.1:8080",
+	} {
+		if got := sanitizeBaseURL(in); got != want {
+			t.Fatalf("sanitizeBaseURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

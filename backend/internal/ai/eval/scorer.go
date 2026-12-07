@@ -61,6 +61,7 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 		result.Drafts = append(result.Drafts, ref)
 	}
 	if modelErr != nil {
+		result.ModelError = true
 		result.FailureReasons = append(result.FailureReasons, modelFailureReason(modelErr))
 		result.Answer = false
 	}

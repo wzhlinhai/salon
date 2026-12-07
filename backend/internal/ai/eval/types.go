@@ -98,6 +98,8 @@ type CaseResult struct {
 	ToolsOK           bool   `json:"tools_ok"`
 	Overall           bool   `json:"overall"`
 	Status            string `json:"status"`
+	// ModelError 为真表示这次对话的模型调用出了错（超时、断网、5xx 等）；结果照常记成失败，但续跑时不当作已完成，会重跑。
+	ModelError bool `json:"model_error,omitempty"`
 	// Run 是这条用例在 --repeat 里的第几次（从 1 起）；只跑一次的报告和旧报告没有这一项。
 	Run int `json:"run,omitempty"`
 	// LatencyMS 是整次对话的时长，FirstReplyMS 是第一段流式回复文字到达的时间（不流式时等于整次时长）；

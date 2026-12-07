@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 )
 
@@ -22,15 +24,16 @@ const (
 // progressHeader 是进度文件第一行：续跑时和本次参数逐项比对，任何一项不同就不能接着跑（StartedAt 除外，续跑沿用它作报告时间）。
 // 提示词指纹要等所有任务跑完才有（取各用例指纹的合并），所以头里不记；换了提示词用 git 提交号和下面的逐用例指纹核对挡住。
 type progressHeader struct {
-	Kind           string    `json:"kind"`
-	Version        int       `json:"version"`
-	CaseFileHash   string    `json:"case_file_hash"`
-	Model          string    `json:"model"`
-	BaseURLHost    string    `json:"base_url_host"`
-	Repeat         int       `json:"repeat"`
-	ConstraintsOff []string  `json:"constraints_off"`
-	GitCommit      string    `json:"git_commit"`
-	StartedAt      time.Time `json:"started_at"`
+	Kind           string           `json:"kind"`
+	Version        int              `json:"version"`
+	CaseFileHash   string           `json:"case_file_hash"`
+	Model          string           `json:"model"`
+	BaseURL        string           `json:"base_url"`
+	Compaction     ai.CompactConfig `json:"compaction"`
+	Repeat         int              `json:"repeat"`
+	ConstraintsOff []string         `json:"constraints_off"`
+	GitCommit      string           `json:"git_commit"`
+	StartedAt      time.Time        `json:"started_at"`
 }
 
 // differences 列出进度文件的头（h）和本次参数（want）不同的项，每项一句中文；一致时为空。
@@ -46,7 +49,10 @@ func (h progressHeader) differences(want progressHeader) []string {
 	}
 	text("用例文件哈希", h.CaseFileHash, want.CaseFileHash)
 	text("模型名", h.Model, want.Model)
-	text("base URL 主机", h.BaseURLHost, want.BaseURLHost)
+	text("base URL", h.BaseURL, want.BaseURL)
+	if h.Compaction != want.Compaction {
+		out = append(out, fmt.Sprintf("上下文压缩配置 AI_CONTEXT_WINDOW（进度文件 %+v，本次 %+v）", h.Compaction, want.Compaction))
+	}
 	if h.Repeat != want.Repeat {
 		out = append(out, fmt.Sprintf("--repeat（进度文件 %d，本次 %d）", h.Repeat, want.Repeat))
 	}
@@ -190,3 +196,15 @@ func (w *progressWriter) Record(result eval.CaseResult) error {
 
 // Close 关闭进度文件。
 func (w *progressWriter) Close() error { return w.file.Close() }
+
+// sanitizeBaseURL 把 base URL 化成可比较的值：只留 scheme、主机和路径，去掉凭据、查询串和片段；没写 scheme 按 https 算。
+func sanitizeBaseURL(baseURL string) string {
+	if !strings.Contains(baseURL, "://") {
+		baseURL = "https://" + baseURL
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host + strings.TrimRight(parsed.Path, "/")
+}

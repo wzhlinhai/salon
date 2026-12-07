@@ -525,3 +525,85 @@ func TestEvalResumeRejectsResultsOfOtherJobs(t *testing.T) {
 		}
 	}
 }
+
+type failingModel struct{}
+
+func (failingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	return ai.Message{}, errors.New("connection reset")
+}
+
+// 模型调用出错的任务只进报告（记成失败），不交给回调落盘；续跑时它会重跑，最终报告和一次跑完的一样。
+func TestEvalResumeRerunsJobsWhoseModelCallFailed(t *testing.T) {
+	suite := repeatSuite(t)
+	pattern := map[string][]bool{"repeat-a": {true, false}, "repeat-b": {false, true}}
+	cfg := RunConfig{ModelName: "fake", BaseURLHost: "offline", Repeat: 2}
+	whole, err := Run(context.Background(), t, suite, cfg, repeatFakeModel(pattern))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 第一段：repeat-a 的第 2 次对话模型调用出错。
+	seen := map[string]int{}
+	flaky := func(c Case, _ *Fixture) ai.Model {
+		run := seen[c.ID]
+		seen[c.ID]++
+		if c.ID == "repeat-a" && run == 1 {
+			return failingModel{}
+		}
+		return replyModel(pattern[c.ID][run])
+	}
+	var saved []CaseResult
+	first := cfg
+	first.OnResult = func(result CaseResult) error {
+		saved = append(saved, result)
+		return nil
+	}
+	broken, err := Run(context.Background(), t, suite, first, flaky)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := broken.Cases[1]
+	if failed.ID != "repeat-a" || failed.Run != 2 || !failed.ModelError || failed.Overall || len(broken.Cases) != 4 {
+		t.Fatalf("the failed job stays in the report as a failure: %+v", failed)
+	}
+	if len(saved) != 3 {
+		t.Fatalf("saved %d results, want 3 (the failed job must not be saved)", len(saved))
+	}
+	for _, result := range saved {
+		if result.ModelError {
+			t.Fatalf("a model error was saved: %+v", result)
+		}
+	}
+	// 第二段：只重跑出错的那个。
+	var ran []string
+	second := cfg
+	second.Done = saved
+	second.OnResult = func(result CaseResult) error {
+		ran = append(ran, jobKey(result.ID, result.Run))
+		return nil
+	}
+	// 恢复正常的模型：repeat-a 已经跑过一次，下一次是它的第 2 次。
+	healthySeen := map[string]int{"repeat-a": 1}
+	healthy := func(c Case, _ *Fixture) ai.Model {
+		run := healthySeen[c.ID]
+		healthySeen[c.ID]++
+		return replyModel(pattern[c.ID][run])
+	}
+	resumed, err := Run(context.Background(), t, suite, second, healthy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 1 || ran[0] != "repeat-a#2" {
+		t.Fatalf("ran %v, want only repeat-a#2", ran)
+	}
+	got, err := json.Marshal(resumed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("resumed report differs from an uninterrupted one\n got %s\nwant %s", got, want)
+	}
+}

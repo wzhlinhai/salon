@@ -52,7 +52,7 @@ type RunConfig struct {
 	// Done 是已经跑完的结果（续跑时从进度文件读来）：按用例 id 和 run 对上的任务不再跑，直接用这里的结果，报告里的顺序和一次跑完相同。
 	// 有对不上任何任务的结果（用例集或 --repeat 变了）时 Run 报错。
 	Done []CaseResult
-	// OnResult 在每个新跑完的任务之后调用（不含 Done 里的），续跑靠它把结果落盘；返回错误就中止 Run，该任务的结果已交给回调。
+	// OnResult 在每个新跑完的任务之后调用（不含 Done 里的，也不含模型调用出错的），续跑靠它把结果落盘；返回错误就中止 Run，该任务的结果已交给回调。
 	OnResult func(CaseResult) error
 }
 
@@ -158,7 +158,8 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		result.Run = job.run
 		report.Cases = append(report.Cases, result)
 		child.runCleanups()
-		if cfg.OnResult != nil {
+		// 模型调用出错的结果只进报告（记成失败），不交给回调落盘：续跑时它不算已完成，会重跑。
+		if cfg.OnResult != nil && !result.ModelError {
 			if err := cfg.OnResult(result); err != nil {
 				return Report{}, fmt.Errorf("%s: %w", c.ID, err)
 			}

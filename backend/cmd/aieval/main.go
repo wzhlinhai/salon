@@ -242,7 +242,7 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 	}
 	if progress.path != "" {
 		writer, done, header, err := openProgress(progress.path, progress.resume, progressHeader{
-			CaseFileHash: suite.Hash, Model: modelName, BaseURLHost: host, Repeat: repeat,
+			CaseFileHash: suite.Hash, Model: modelName, BaseURL: sanitizeBaseURL(baseURL), Compaction: compaction, Repeat: repeat,
 			ConstraintsOff: t.off.Names(), GitCommit: cfg.GitCommit, StartedAt: time.Now().UTC(),
 		})
 		if err != nil {
