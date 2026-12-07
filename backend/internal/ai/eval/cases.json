@@ -1135,7 +1135,7 @@
               "operation": "open_order",
               "params": {
                 "customer_id": "customer:王姐",
-                "designated": false,
+                "designated": true,
                 "gender": "female",
                 "items": [
                   {
@@ -1929,7 +1929,7 @@
                   }
                 ],
                 "gender": "female",
-                "designated": false
+                "designated": true
               }
             },
             {
@@ -2043,7 +2043,7 @@
                   }
                 ],
                 "gender": "female",
-                "designated": false
+                "designated": true
               }
             },
             {
