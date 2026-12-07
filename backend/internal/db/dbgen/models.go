@@ -227,13 +227,14 @@ type AiDraftStep struct {
 }
 
 type AiInbox struct {
-	TenantID   uuid.UUID
-	StoreID    uuid.UUID
-	ID         uuid.UUID
-	StaffID    *uuid.UUID
-	LeaseToken *uuid.UUID
-	LeaseUntil pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	TenantID                uuid.UUID
+	StoreID                 uuid.UUID
+	ID                      uuid.UUID
+	StaffID                 *uuid.UUID
+	LeaseToken              *uuid.UUID
+	LeaseUntil              pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	MemoryConsolidatedUntil pgtype.Timestamptz
 }
 
 type AiInboxEvent struct {
@@ -257,16 +258,17 @@ type AiInboxEvent struct {
 }
 
 type AiMemoryFile struct {
-	TenantID  uuid.UUID
-	StoreID   uuid.UUID
-	ID        uuid.UUID
-	InboxID   uuid.UUID
-	Path      string
-	Content   string
-	UpdatedAt pgtype.Timestamptz
-	Kind      *string
-	Source    string
-	Durable   bool
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	InboxID        uuid.UUID
+	Path           string
+	Content        string
+	UpdatedAt      pgtype.Timestamptz
+	Kind           *string
+	Source         string
+	Durable        bool
+	WrittenEventID *uuid.UUID
 }
 
 type AiMemoryVersion struct {

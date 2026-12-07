@@ -275,6 +275,10 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 	var others []dbgen.AiInboxEvent
 	seen := map[uuid.UUID]bool{}
 	for _, event := range failed {
+		if memoryNightlyEvent(event) {
+			// 夜间整理失败只在 AI 运行记录里看（事件失败原因和结束原因），不打扰老板。
+			continue
+		}
 		if !isConversationEvent(event) {
 			others = append(others, event)
 			continue

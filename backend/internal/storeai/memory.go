@@ -153,9 +153,18 @@ func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID u
 	_, err = q.UpsertMemoryFile(ctx, dbgen.UpsertMemoryFileParams{
 		TenantID: inbox.TenantID, StoreID: inbox.StoreID, InboxID: inboxID,
 		Path: path, Content: content, UpdatedAt: timestamp(now),
-		Kind: kind, Source: meta.Source, Durable: meta.Durable,
+		Kind: kind, Source: meta.Source, Durable: meta.Durable, WrittenEventID: writtenEvent(by),
 	})
 	return err
+}
+
+// writtenEvent 是要记在文件上的「哪一轮写的」：只有自动提取和运行里的记忆工具写的才记（夜间整理凭它找调用过程核对）；
+// 人工、整理、恢复写的不记，它们不再被核对，整理改正过的笔记也就不会被反复核对。
+func writtenEvent(by MemoryChange) *uuid.UUID {
+	if by.Action == ActionRestore || (by.Origin != OriginAuto && by.Origin != OriginTool) {
+		return nil
+	}
+	return by.EventID
 }
 
 // DeleteMemory 删除一个记忆文件，先锁住收件箱行再读，删前把内容记成一个版本（index.md 除外）；文件不存在不算错误。调用方应在同一个租户事务里调用它。

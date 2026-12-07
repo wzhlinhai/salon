@@ -113,6 +113,13 @@ type memoryEntry struct {
 	Source  string
 	Durable bool
 	Content string
+	// Updated 只有夜间整理读（它按更新时间清过期的 progress/）；其余调用方不填，所以整理里比较两份记忆是否一样时不看它。
+	Updated time.Time
+}
+
+// sameContent 报告两份记忆的路径、种类、来源、耐久度和正文都一样（不比较更新时间）。
+func (e memoryEntry) sameContent(o memoryEntry) bool {
+	return e.Path == o.Path && e.Kind == o.Kind && e.Source == o.Source && e.Durable == o.Durable && e.Content == o.Content
 }
 
 func (m memoryRun) entries(ctx context.Context) ([]memoryEntry, error) {

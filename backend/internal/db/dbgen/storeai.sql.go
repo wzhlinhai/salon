@@ -104,10 +104,11 @@ UPDATE ai_timers t SET status = 'cancelled'
 FROM ai_inboxes i
 JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
 WHERE t.store_id = $1 AND t.inbox_id = i.id AND i.store_id = t.store_id
-  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly') AND t.status = 'scheduled'
+  AND t.kind = 'periodic' AND t.periodic_key IN ('digest_daily','digest_weekly','memory_nightly') AND t.status = 'scheduled'
   AND (NOT s.active OR s.store_id <> $1)
 `
 
+// 汇总和夜间整理的定时器：员工停用或离开本店后取消。
 func (q *Queries) CancelDigestTimersForInactiveStaff(ctx context.Context, storeID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelDigestTimersForInactiveStaff, storeID)
 	if err != nil {
@@ -187,7 +188,7 @@ UPDATE ai_inboxes
 SET lease_token = $1, lease_until = $2
 WHERE id = $3 AND store_id = $4
   AND (lease_until IS NULL OR lease_until < $5)
-RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at
+RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until
 `
 
 type ClaimInboxLeaseParams struct {
@@ -215,6 +216,7 @@ func (q *Queries) ClaimInboxLease(ctx context.Context, arg ClaimInboxLeaseParams
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
@@ -687,7 +689,7 @@ func (q *Queries) GetActiveStaffForShare(ctx context.Context, arg GetActiveStaff
 }
 
 const getInbox = `-- name: GetInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at FROM ai_inboxes WHERE id = $1
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes WHERE id = $1
 `
 
 func (q *Queries) GetInbox(ctx context.Context, id uuid.UUID) (AiInbox, error) {
@@ -701,12 +703,13 @@ func (q *Queries) GetInbox(ctx context.Context, id uuid.UUID) (AiInbox, error) {
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
 
 const getMemoryFile = `-- name: GetMemoryFile :one
-SELECT tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
+SELECT tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable, written_event_id FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
 `
 
 type GetMemoryFileParams struct {
@@ -728,6 +731,7 @@ func (q *Queries) GetMemoryFile(ctx context.Context, arg GetMemoryFileParams) (A
 		&i.Kind,
 		&i.Source,
 		&i.Durable,
+		&i.WrittenEventID,
 	)
 	return i, err
 }
@@ -1136,7 +1140,7 @@ func (q *Queries) GetStaffInStoreForShare(ctx context.Context, arg GetStaffInSto
 }
 
 const getStaffInbox = `-- name: GetStaffInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at FROM ai_inboxes
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes
 WHERE tenant_id = $1 AND store_id = $2 AND staff_id = $3
 `
 
@@ -1157,12 +1161,13 @@ func (q *Queries) GetStaffInbox(ctx context.Context, arg GetStaffInboxParams) (A
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
 
 const getStoreInbox = `-- name: GetStoreInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at FROM ai_inboxes
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes
 WHERE tenant_id = $1 AND store_id = $2 AND staff_id IS NULL
 `
 
@@ -1182,6 +1187,7 @@ func (q *Queries) GetStoreInbox(ctx context.Context, arg GetStoreInboxParams) (A
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
@@ -1906,7 +1912,7 @@ func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiI
 }
 
 const listInboxesWithPending = `-- name: ListInboxesWithPending :many
-SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at FROM ai_inboxes i
+SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until FROM ai_inboxes i
 WHERE i.store_id = $1
   AND (
     EXISTS (
@@ -1949,6 +1955,7 @@ func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWit
 			&i.LeaseToken,
 			&i.LeaseUntil,
 			&i.CreatedAt,
+			&i.MemoryConsolidatedUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -2791,7 +2798,7 @@ func (q *Queries) LockCouponRedemptionSubject(ctx context.Context, arg LockCoupo
 }
 
 const lockInbox = `-- name: LockInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at FROM ai_inboxes WHERE id = $1 FOR NO KEY UPDATE
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockInbox(ctx context.Context, inboxID uuid.UUID) (AiInbox, error) {
@@ -2805,6 +2812,7 @@ func (q *Queries) LockInbox(ctx context.Context, inboxID uuid.UUID) (AiInbox, er
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
@@ -2923,7 +2931,7 @@ func (q *Queries) ReleaseInboxLease(ctx context.Context, arg ReleaseInboxLeasePa
 const renewInboxLease = `-- name: RenewInboxLease :one
 UPDATE ai_inboxes SET lease_until = $1
 WHERE id = $2 AND store_id = $3 AND lease_token = $4
-RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at
+RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until
 `
 
 type RenewInboxLeaseParams struct {
@@ -2949,6 +2957,7 @@ func (q *Queries) RenewInboxLease(ctx context.Context, arg RenewInboxLeaseParams
 		&i.LeaseToken,
 		&i.LeaseUntil,
 		&i.CreatedAt,
+		&i.MemoryConsolidatedUntil,
 	)
 	return i, err
 }
@@ -3336,7 +3345,7 @@ WITH picked AS (
       (e.subject_kind = $6::text AND e.subject_id = $7::uuid)
       OR (
         $6::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
-        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly'))
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly'))
       )
     )
   ORDER BY e.created_at, e.id
@@ -3573,23 +3582,24 @@ func (q *Queries) UpsertFollowUpTimer(ctx context.Context, arg UpsertFollowUpTim
 }
 
 const upsertMemoryFile = `-- name: UpsertMemoryFile :one
-INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO ai_memory_files (tenant_id, store_id, inbox_id, path, content, updated_at, kind, source, durable, written_event_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (inbox_id, path) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at,
-  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable
-RETURNING tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable
+  kind = EXCLUDED.kind, source = EXCLUDED.source, durable = EXCLUDED.durable, written_event_id = EXCLUDED.written_event_id
+RETURNING tenant_id, store_id, id, inbox_id, path, content, updated_at, kind, source, durable, written_event_id
 `
 
 type UpsertMemoryFileParams struct {
-	TenantID  uuid.UUID
-	StoreID   uuid.UUID
-	InboxID   uuid.UUID
-	Path      string
-	Content   string
-	UpdatedAt pgtype.Timestamptz
-	Kind      *string
-	Source    string
-	Durable   bool
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	InboxID        uuid.UUID
+	Path           string
+	Content        string
+	UpdatedAt      pgtype.Timestamptz
+	Kind           *string
+	Source         string
+	Durable        bool
+	WrittenEventID *uuid.UUID
 }
 
 func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFileParams) (AiMemoryFile, error) {
@@ -3603,6 +3613,7 @@ func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFilePara
 		arg.Kind,
 		arg.Source,
 		arg.Durable,
+		arg.WrittenEventID,
 	)
 	var i AiMemoryFile
 	err := row.Scan(
@@ -3616,6 +3627,7 @@ func (q *Queries) UpsertMemoryFile(ctx context.Context, arg UpsertMemoryFilePara
 		&i.Kind,
 		&i.Source,
 		&i.Durable,
+		&i.WrittenEventID,
 	)
 	return i, err
 }

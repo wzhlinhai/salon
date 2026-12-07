@@ -49,6 +49,7 @@ const (
 	MemoryExtractPromptForTest     = memoryExtractPrompt
 	MemoryRecallPromptForTest      = memoryRecallPrompt
 	MemoryConsolidatePromptForTest = memoryConsolidatePrompt
+	MemoryNightlyPromptForTest     = memoryNightlyPrompt
 )
 
 // MCPArgsCheckForTest 返回外部工具参数检查（防护 3），让外部测试包直接断言它拒绝什么。

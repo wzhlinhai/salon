@@ -153,6 +153,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation {
 		return r.runConversation(ctx, in)
 	}
+	if allMemoryNightlyEvents(in.Events) {
+		return r.runMemoryNightly(ctx, in)
+	}
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}

@@ -26,6 +26,8 @@ type memoryClassifier struct {
 	extract       string
 	recall        string
 	consolidate   string
+	nightly       string
+	nightlyErr    error
 	extractErr    error
 	recallErr     error
 	onConsolidate func()
@@ -42,6 +44,8 @@ func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []op
 		kind = "recall"
 	case storeai.MemoryConsolidatePromptForTest:
 		kind = "consolidate"
+	case storeai.MemoryNightlyPromptForTest:
+		kind = "nightly"
 	case storeai.MemoryExtractPromptForTest:
 		kind = "extract"
 	}
@@ -67,6 +71,11 @@ func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []op
 		}
 	case "consolidate":
 		reply = c.consolidate
+	case "nightly":
+		reply, err = c.nightly, c.nightlyErr
+		if reply == "" {
+			reply = `{"corrections":[],"remove":[],"merge":[]}`
+		}
 	}
 	c.mu.Unlock()
 	if kind == "consolidate" && hook != nil {

@@ -90,12 +90,12 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 	return events
 }
 
-// allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单和工资锁定前检查定时器；回访清单那个用 revisitTimer 取。
+// allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单和工资锁定前检查定时器、每个收件箱每天一个的夜间整理定时器；回访清单那个用 revisitTimer 取。
 func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTimer {
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly) {
 			timers = append(timers, timer)
 		}
 	}
