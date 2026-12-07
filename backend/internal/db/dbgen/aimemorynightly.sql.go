@@ -12,46 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countNightlyActivity = `-- name: CountNightlyActivity :one
-SELECT (
-  SELECT count(*) FROM ai_chat_traces t
-  JOIN ai_conversations c ON c.tenant_id = t.tenant_id AND c.store_id = t.store_id AND c.id = t.conversation_id
-  WHERE t.store_id = $1 AND c.staff_id = $2
-    AND t.created_at >= $3 AND t.created_at < $4
-) + (
-  SELECT count(*) FROM ai_run_ends r
-  WHERE r.store_id = $1 AND r.inbox_id = $5
-    AND r.ended_at >= $3 AND r.ended_at < $4
-    AND NOT EXISTS (
-      SELECT 1 FROM ai_inbox_events e
-      WHERE e.store_id = r.store_id AND e.session_id = r.session_id
-        AND e.kind = 'periodic_due' AND e.payload->>'periodic_key' = 'memory_nightly'
-    )
-)::bigint AS count
-`
-
-type CountNightlyActivityParams struct {
-	StoreID uuid.UUID
-	StaffID *uuid.UUID
-	FromAt  pgtype.Timestamptz
-	ToAt    pgtype.Timestamptz
-	InboxID uuid.UUID
-}
-
-// 窗口内本收件箱的新调用过程（员工对话）加新运行记录（不含夜间整理自己的运行）。
-func (q *Queries) CountNightlyActivity(ctx context.Context, arg CountNightlyActivityParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countNightlyActivity,
-		arg.StoreID,
-		arg.StaffID,
-		arg.FromAt,
-		arg.ToAt,
-		arg.InboxID,
-	)
-	var count int32
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getInboxEventSessionMessages = `-- name: GetInboxEventSessionMessages :one
 SELECT s.messages
 FROM ai_inbox_events e

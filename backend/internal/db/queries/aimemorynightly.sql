@@ -23,24 +23,6 @@ JOIN ai_sessions s ON s.tenant_id = e.tenant_id AND s.store_id = e.store_id AND 
 WHERE e.store_id = sqlc.arg(store_id) AND e.inbox_id = sqlc.arg(inbox_id) AND e.id = sqlc.arg(event_id)
   AND s.inbox_id = sqlc.arg(inbox_id);
 
--- name: CountNightlyActivity :one
--- 窗口内本收件箱的新调用过程（员工对话）加新运行记录（不含夜间整理自己的运行）。
-SELECT (
-  SELECT count(*) FROM ai_chat_traces t
-  JOIN ai_conversations c ON c.tenant_id = t.tenant_id AND c.store_id = t.store_id AND c.id = t.conversation_id
-  WHERE t.store_id = sqlc.arg(store_id) AND c.staff_id = sqlc.narg(staff_id)
-    AND t.created_at >= sqlc.arg(from_at) AND t.created_at < sqlc.arg(to_at)
-) + (
-  SELECT count(*) FROM ai_run_ends r
-  WHERE r.store_id = sqlc.arg(store_id) AND r.inbox_id = sqlc.arg(inbox_id)
-    AND r.ended_at >= sqlc.arg(from_at) AND r.ended_at < sqlc.arg(to_at)
-    AND NOT EXISTS (
-      SELECT 1 FROM ai_inbox_events e
-      WHERE e.store_id = r.store_id AND e.session_id = r.session_id
-        AND e.kind = 'periodic_due' AND e.payload->>'periodic_key' = 'memory_nightly'
-    )
-)::bigint AS count;
-
 -- name: SetMemoryConsolidatedUntil :exec
 -- 夜间整理处理到的时间只往后推。
 UPDATE ai_inboxes SET memory_consolidated_until = sqlc.arg(until)

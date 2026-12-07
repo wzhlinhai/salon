@@ -318,10 +318,12 @@ func TestNightlyLeavesAHandWrittenNoteAlone(t *testing.T) {
 
 func TestNightlyWithoutNewWritesDoesNotCallTheModel(t *testing.T) {
 	env := newNightlyEnv(t)
-	// 有一条老笔记，但当天没有新写入、也没有新的调用过程。
+	// 有一条老的非人手写笔记，但当天没有新写入。
 	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/old.md", "老做法", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -3)); err != nil {
 		t.Fatal(err)
 	}
+	// 窗口里有别的运行记录（汇总、回访等周期运行天天有），也不算新写入。
+	env.addRunSession(t, env.inbox.ID, uuid.New(), []ai.Message{{Role: ai.RoleAssistant, Content: "今日汇总"}})
 	env.runNight(t)
 	if n := env.mc.count("nightly"); n != 0 {
 		t.Fatalf("nightly model calls = %d, want 0", n)
@@ -416,12 +418,6 @@ func TestNightlyIsolatesInboxesAndTenants(t *testing.T) {
 		if _, err := q.GetStaffChatTraceByRun(t.Context(), dbgen.GetStaffChatTraceByRunParams{StoreID: env.shop.Res.StoreID, StaffID: env.staffID, RunID: run.String()}); err == nil {
 			t.Fatal("another tenant reads a chat trace")
 		}
-		count, err := q.CountNightlyActivity(t.Context(), dbgen.CountNightlyActivityParams{
-			StoreID: env.shop.Res.StoreID, StaffID: &env.staffID, InboxID: env.inbox.ID, FromAt: timestampValue(env.day.AddDate(0, 0, -1)), ToAt: timestampValue(env.night),
-		})
-		if err != nil || count != 0 {
-			t.Fatalf("another tenant counts %d activity rows, err = %v", count, err)
-		}
 		return nil
 	})
 	if err != nil {
@@ -460,28 +456,6 @@ func TestNightlyStoreInboxUsesItsRunSession(t *testing.T) {
 	}
 }
 
-func TestNightlyIgnoresItsOwnRunRecordsAsActivity(t *testing.T) {
-	env := newNightlyEnv(t)
-	env.runNight(t)
-	from, to := timestampValue(at("2026-11-28", 3, 0)), timestampValue(at("2026-11-29", 3, 0))
-	var ends int
-	if err := env.shop.Pool.QueryRow(t.Context(), `SELECT count(*) FROM ai_run_ends WHERE inbox_id = $1 AND ended_at >= $2 AND ended_at < $3`, env.inbox.ID, from, to).Scan(&ends); err != nil || ends == 0 {
-		t.Fatalf("run records = %d, err = %v, want the nightly run to have left one", ends, err)
-	}
-	err := db.InTenant(t.Context(), env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
-		count, err := q.CountNightlyActivity(t.Context(), dbgen.CountNightlyActivityParams{
-			StoreID: env.shop.Res.StoreID, StaffID: &env.staffID, InboxID: env.inbox.ID, FromAt: from, ToAt: to,
-		})
-		if err != nil || count != 0 {
-			t.Fatalf("activity = %d, err = %v, want the nightly run's own record not to count", count, err)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestNightlyInputIsCappedInBytes(t *testing.T) {
 	env := newNightlyEnv(t)
 	big := strings.Repeat("长", 5000) // 15000 字节
@@ -490,10 +464,16 @@ func TestNightlyInputIsCappedInBytes(t *testing.T) {
 		env.writeAuto(t, env.inbox.ID, "notes/big"+string(rune('a'+i))+".md", big, run, env.day)
 		env.addTrace(t, env.staffID, run, toolTrace("问", "答"))
 	}
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
+		t.Fatal(err)
+	}
 	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/biga.md", "action": "delete"})
 	env.runNight(t)
 	if n := env.mc.count("nightly"); n != 0 {
 		t.Fatalf("nightly model calls = %d, want 0 over the byte cap", n)
+	}
+	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
+		t.Fatal("the expired progress file survived a skipped night")
 	}
 	if !env.file(t, env.inbox.ID, "notes/biga.md").exists {
 		t.Fatal("a note was deleted although the call was skipped")
@@ -745,5 +725,97 @@ func TestAutoWritesRecordTheRoundAndManualWritesDoNot(t *testing.T) {
 	}
 	if got := env.file(t, env.inbox.ID, "notes/a.md"); got.written != nil {
 		t.Fatalf("hand-written note = %+v, want no round recorded", got)
+	}
+}
+
+func TestNightlyKeepsTheTailOfALongEvidence(t *testing.T) {
+	env := newNightlyEnv(t)
+	run := uuid.New()
+	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
+	var trace []ai.Message
+	for i := range 40 {
+		trace = append(trace, ai.Message{Role: ai.RoleUser, Content: strings.Repeat("闲聊", 100) + string(rune('a'+i%26))})
+	}
+	trace = append(trace, ai.Message{Role: ai.RoleTool, ToolCallID: "c1", Content: "本轮最后的工具结果：洗剪吹 80 元"})
+	env.addTrace(t, env.staffID, run, trace)
+	env.runNight(t)
+	sent := env.mc.lastUser("nightly")
+	if !strings.Contains(sent, "本轮最后的工具结果：洗剪吹 80 元") {
+		t.Fatalf("the last tool result was cut: %q", sent)
+	}
+	if !strings.Contains(sent, "…（前面的略）") {
+		t.Fatalf("the cut is not marked: %q", sent)
+	}
+}
+
+func mergeReply(merges ...map[string]any) string {
+	raw, _ := json.Marshal(map[string]any{"corrections": []any{}, "remove": []string{}, "merge": merges})
+	return string(raw)
+}
+
+func mergeOf(from []string, path, content string, durable bool) map[string]any {
+	return map[string]any{"from": from, "into": map[string]any{"path": path, "kind": "practice", "durable": durable, "content": content}}
+}
+
+// seedNightlyNotes 写四条老的 durable 笔记和一条当天新写的，让夜间整理有东西可调模型。
+func seedNightlyNotes(t *testing.T, env *nightlyEnv, durable bool) {
+	t.Helper()
+	meta := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: durable}
+	for _, path := range []string{"notes/a.md", "notes/b.md", "notes/c.md", "notes/d.md"} {
+		if err := writeMemoryMeta(env.shop, env.inbox.ID, path, "内容 "+path, meta, env.day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := uuid.New()
+	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
+	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+}
+
+func TestNightlyDropsASecondMergeIntoTheSameTarget(t *testing.T) {
+	env := newNightlyEnv(t)
+	seedNightlyNotes(t, env, true)
+	env.mc.nightly = mergeReply(
+		mergeOf([]string{"notes/a.md", "notes/b.md"}, "notes/m.md", "内容 notes/a.md\n内容 notes/b.md", true),
+		mergeOf([]string{"notes/c.md", "notes/d.md"}, "notes/m.md", "内容 notes/c.md\n内容 notes/d.md", true),
+	)
+	env.runNight(t)
+	if !env.file(t, env.inbox.ID, "notes/m.md").exists || env.file(t, env.inbox.ID, "notes/a.md").exists {
+		t.Fatal("the first merge was not applied")
+	}
+	if !env.file(t, env.inbox.ID, "notes/c.md").exists || !env.file(t, env.inbox.ID, "notes/d.md").exists {
+		t.Fatal("the second merge into the same target was applied and its sources were lost")
+	}
+}
+
+func TestNightlyGivesUpWhenAHumanWroteTheMergeTargetMeanwhile(t *testing.T) {
+	env := newNightlyEnv(t)
+	seedNightlyNotes(t, env, true)
+	env.mc.nightly = mergeReply(mergeOf([]string{"notes/a.md", "notes/b.md"}, "notes/m.md", "内容 notes/a.md\n内容 notes/b.md", true))
+	mc := env.mc
+	hook := func() {
+		if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/m.md", "人写的", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual}, env.night); err != nil {
+			panic(err)
+		}
+	}
+	env.runner.Classifier = func() ai.Model { return hookedClassifier{mc: mc, hook: hook} }
+	env.runNight(t)
+	if got := env.file(t, env.inbox.ID, "notes/m.md"); got.content != "人写的" {
+		t.Fatalf("target = %+v, want the human's version kept", got)
+	}
+	if !env.file(t, env.inbox.ID, "notes/a.md").exists || !env.file(t, env.inbox.ID, "notes/b.md").exists {
+		t.Fatal("the sources were deleted although the target changed")
+	}
+	if until := env.watermark(t, env.inbox.ID); until != nil {
+		t.Fatalf("watermark = %v, want it kept", until)
+	}
+}
+
+func TestNightlyDoesNotMakeNonDurableNotesDurable(t *testing.T) {
+	env := newNightlyEnv(t)
+	seedNightlyNotes(t, env, false)
+	env.mc.nightly = mergeReply(mergeOf([]string{"notes/a.md", "notes/b.md"}, "notes/m.md", "内容 notes/a.md\n内容 notes/b.md", true))
+	env.runNight(t)
+	if env.file(t, env.inbox.ID, "notes/m.md").exists || !env.file(t, env.inbox.ID, "notes/a.md").exists {
+		t.Fatal("a merge promoted non-durable notes to durable")
 	}
 }

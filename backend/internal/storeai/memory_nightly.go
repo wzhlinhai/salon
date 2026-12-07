@@ -136,7 +136,6 @@ type nightlyLoad struct {
 	entries  []memoryEntry // notes/ 和 progress/ 全部（含人手写的，校验要用）
 	verify   []nightlyNote // 待核对：窗口内自动写下、有调用过程可核对的非人手写笔记
 	written  int           // 窗口内自动写下的非人手写笔记数（含没有调用过程的）
-	activity int32         // 窗口内本收件箱的新调用过程和新运行记录数
 }
 
 // loadNightly 在一个事务里读夜间整理要用的一切；只读本收件箱：调用过程按收件箱（员工收件箱还要对话属于这位员工）取。
@@ -181,10 +180,7 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoa
 			Evidence:    evidence,
 		})
 	}
-	load.activity, err = q.CountNightlyActivity(ctx, dbgen.CountNightlyActivityParams{
-		StoreID: inbox.StoreID, StaffID: inbox.StaffID, InboxID: inbox.ID, FromAt: timestamp(load.from), ToAt: timestamp(load.to),
-	})
-	return load, err
+	return load, nil
 }
 
 // nightlyEvidence 取写下笔记那一轮的调用过程并渲染成文字：员工收件箱先找员工对话的调用过程（run_id 就是那一轮的第一个事件编号），
@@ -240,12 +236,18 @@ func renderEvidence(messages []ai.Message) string {
 			line("工具结果：", m.Content)
 		}
 	}
+	// 超限时丢最前面的行、留最后的行：本轮的工具结果在末尾，最要紧。
+	const cut = "…（前面的略）\n"
+	size, keep := len(cut), len(lines)
+	for keep > 0 && size+len(lines[keep-1])+1 <= maxEvidenceBytes {
+		size += len(lines[keep-1]) + 1
+		keep--
+	}
 	var b strings.Builder
-	for _, l := range lines {
-		if b.Len()+len(l)+1 > maxEvidenceBytes {
-			b.WriteString("…（后面的略）\n")
-			break
-		}
+	if keep > 0 {
+		b.WriteString(cut)
+	}
+	for _, l := range lines[keep:] {
 		b.WriteString(l + "\n")
 	}
 	return b.String()
@@ -298,6 +300,7 @@ type nightlyPlan struct {
 	merges    []nightlyMerge
 	dropped   []string
 	touched   map[string]memoryEntry
+	absent    []string // 合并后文件的路径里加载时不存在的：执行前要确认仍不存在
 }
 
 type nightlyCorrection struct {
@@ -373,10 +376,13 @@ func planNightly(parsed nightlyReply, load nightlyLoad, expired []string) nightl
 		plan.touched[path] = e
 	}
 	for _, m := range parsed.Merge {
-		if merge, err := planMerge(m.From, m.Into, byPath, plan.touched); err != nil {
+		if merge, err := planMerge(m.From, m.Into, byPath, plan.touched, plan.absent); err != nil {
 			drop("merge into %q: %v", m.Into.Path, err)
 		} else {
 			plan.merges = append(plan.merges, merge)
+			if _, exists := byPath[merge.into.Path]; !exists {
+				plan.absent = append(plan.absent, merge.into.Path)
+			}
 			for _, path := range merge.from {
 				plan.touched[path] = byPath[path]
 			}
@@ -387,7 +393,7 @@ func planNightly(parsed nightlyReply, load nightlyLoad, expired []string) nightl
 
 // planMerge 校验一次合并：来源至少两份、都是非人手写的 notes/、没被别的动作碰过；合并后的文件路径合法、不占人手写的路径、
 // 种类合规、不含手机号、不超大小，来源里 durable 的内容原文留下且合并后 durable。
-func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEntry, touched map[string]memoryEntry) (nightlyMerge, error) {
+func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEntry, touched map[string]memoryEntry, newTargets []string) (nightlyMerge, error) {
 	if len(from) < 2 || len(slices.Compact(slices.Sorted(slices.Values(from)))) != len(from) {
 		return nightlyMerge{}, errors.New("needs at least two distinct sources")
 	}
@@ -400,6 +406,9 @@ func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEnt
 	if !strings.HasPrefix(into.Path, "notes/") || !validMemoryPath(into.Path) {
 		return nightlyMerge{}, errors.New("bad target path")
 	}
+	if slices.Contains(newTargets, into.Path) {
+		return nightlyMerge{}, fmt.Errorf("target %q is already used by another merge", into.Path)
+	}
 	if existing, ok := byPath[into.Path]; ok && !slices.Contains(from, into.Path) {
 		return nightlyMerge{}, fmt.Errorf("target %q already exists (source %s)", existing.Path, existing.Source)
 	}
@@ -408,6 +417,13 @@ func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEnt
 	}
 	if strings.TrimSpace(into.Content) == "" || byteLen(into.Content) > MaxMemoryFileBytes || checkMemoryContent(into.Content) != nil {
 		return nightlyMerge{}, errors.New("unusable content")
+	}
+	anyDurable := false
+	for _, path := range from {
+		anyDurable = anyDurable || byPath[path].Durable
+	}
+	if into.Durable && !anyDurable {
+		return nightlyMerge{}, errors.New("no source is durable, cannot make the result durable")
 	}
 	for _, path := range from {
 		if e := byPath[path]; e.Durable && (!into.Durable || !strings.Contains(into.Content, strings.TrimSpace(e.Content))) {
@@ -418,7 +434,7 @@ func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEnt
 }
 
 // applyNightly 在一个事务里执行整理：先锁收件箱行，确认碰到的文件还和读到时一样（人这期间改了就整批放弃），
-// 再改正、删除、清理、合并（版本来源都记整理），重写 index.md，最后把处理到的时间推到窗口末尾。
+// 再改正、删除、清理、合并（版本来源都记整理），重写 index.md，最后把处理到的时间推到窗口末尾（until 为零值时不推）。
 func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until time.Time) error {
 	return m.tx(ctx, func(q *dbgen.Queries) error {
 		if _, err := q.LockInbox(ctx, m.inbox); err != nil {
@@ -434,6 +450,11 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 		}
 		for path, seen := range plan.touched {
 			if c, ok := current[path]; !ok || !c.sameContent(seen) {
+				return errMemoryChanged
+			}
+		}
+		for _, path := range plan.absent {
+			if _, ok := current[path]; ok {
 				return errMemoryChanged
 			}
 		}
@@ -471,8 +492,23 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 				return err
 			}
 		}
+		if until.IsZero() {
+			return nil
+		}
 		return q.SetMemoryConsolidatedUntil(ctx, dbgen.SetMemoryConsolidatedUntilParams{Until: timestamp(until), InboxID: m.inbox, StoreID: m.store})
 	})
+}
+
+// cleanExpired 只清过期 progress/（不调模型、不推处理到的时间）；清理期间记忆被改动就放弃，返回清掉的份数。
+func (m memoryRun) cleanExpired(ctx context.Context, load nightlyLoad, expired []string) (int, error) {
+	plan := planNightly(nightlyReply{}, load, expired)
+	if err := m.applyNightly(ctx, plan, time.Time{}); err != nil {
+		if errors.Is(err, errMemoryChanged) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return len(plan.removed), nil
 }
 
 // nightlyResult 是夜间整理运行留在会话里的一句话：运行记录里点开能看到这晚做了什么或为什么没做。
@@ -484,7 +520,7 @@ func nightlyResult(summary string) (RunResult, error) {
 	return RunResult{Messages: raw, Status: "closed"}, nil
 }
 
-// runMemoryNightly 是夜间整理事件的运行：没有新写入、也没有新调用过程和运行记录就直接结束（不调模型）；
+// runMemoryNightly 是夜间整理事件的运行：没有新写入就直接结束（不调模型）；
 // 送模型的字节数超过上限或当日花费用完就跳过并记日志（处理到的时间不推，下次补）；模型出错、回复解不出按失败返回，运行记录里看得到。
 func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, error) {
 	if !allMemoryNightlyEvents(in.Events) {
@@ -509,17 +545,21 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if !load.from.Before(load.to) {
 		return nightlyResult("夜间整理：这段时间已经整理过")
 	}
-	if len(consolidatable(load.entries)) == 0 || (load.written == 0 && load.activity == 0) {
+	if len(consolidatable(load.entries)) == 0 || load.written == 0 {
 		plan := planNightly(nightlyReply{}, load, expired)
 		if err := mem.applyNightly(ctx, plan, load.to); err != nil {
 			return RunResult{}, err
 		}
-		return nightlyResult(fmt.Sprintf("夜间整理：没有新写入的记忆，也没有新的调用过程，没有调用模型；清掉过期 progress/ %d 份", len(plan.removed)))
+		return nightlyResult(fmt.Sprintf("夜间整理：没有新写入的记忆，没有调用模型；清掉过期 progress/ %d 份", len(plan.removed)))
 	}
 	input := nightlyInput(load)
 	if len(input) > maxNightlyInputBytes {
 		log.Info("store ai: memory nightly skipped, input too large", "inbox_id", in.Inbox.ID, "bytes", len(input), "limit", maxNightlyInputBytes)
-		return nightlyResult(fmt.Sprintf("夜间整理：要送模型的内容 %d 字节超过上限 %d，今晚跳过", len(input), maxNightlyInputBytes))
+		cleaned, err := mem.cleanExpired(ctx, load, expired)
+		if err != nil {
+			return RunResult{}, err
+		}
+		return nightlyResult(fmt.Sprintf("夜间整理：要送模型的内容 %d 字节超过上限 %d，今晚跳过；清掉过期 progress/ %d 份", len(input), maxNightlyInputBytes, cleaned))
 	}
 	model := r.classifierModel(in)
 	if model == nil {
@@ -530,7 +570,11 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	var quota *ai.DailyLimitError
 	if errors.As(err, &quota) {
 		log.Info("store ai: memory nightly skipped, daily spend limit reached", "inbox_id", in.Inbox.ID, "limit_yuan", quota.LimitYuan)
-		return nightlyResult("夜间整理：今天的 AI 花费已用完，今晚跳过")
+		cleaned, err := mem.cleanExpired(ctx, load, expired)
+		if err != nil {
+			return RunResult{}, err
+		}
+		return nightlyResult(fmt.Sprintf("夜间整理：今天的 AI 花费已用完，今晚跳过；清掉过期 progress/ %d 份", cleaned))
 	}
 	if err != nil {
 		return RunResult{}, fmt.Errorf("store ai: memory nightly model: %w", err)

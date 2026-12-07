@@ -987,7 +987,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 **夜间整理（工单 #600，ADR-0018 第一步，`storeai/memory_nightly.go`）。** 每个收件箱（门店一个、每位在职员工一个）有一个周期定时器 `memory_nightly`，每天 03:00（代码常量 `memoryNightlyAt`，这之前算前一个营业日）到点，只写一个 `periodic_due` 事件（key `memory_nightly`），照 ADR-0015「定时器只写事件」；定时器在 `runStoreSafely` 里和汇总定时器一起补齐（`alignMemoryNightlyTimers`）。该事件自成一组（`memory/<事件编号>`），不进跟进批次（`TakeFollowUpEvents` 排除这个 key），运行由 `Run` 分流到 `runMemoryNightly`：没有业务工具，只有一次记忆调用（`run_kind=memory`，经 `classifierModel`，所以外发去标识和每日花费上限都在里面）。
 - 窗口与补跑：迁移 00100 给 `ai_inboxes` 加 `memory_consolidated_until`（处理到的时刻，只往后推），整理窗口是 `[max(处理到的时刻, 现在−ChatTraceRetention 7 天), 最近一个 03:00)`，所以漏跑的几天下次一起补，最多补到调用过程的保留期。跳过（超字节、超花费、核对期间笔记被人改）和失败不推进它，下一晚再看。
-- 什么时候不调模型：窗口内本收件箱没有新写入的非 manual 笔记、也没有新的调用过程（员工对话）或新运行记录（不含夜间整理自己的运行），或者没有可动的东西，就直接结束并推进处理到的时刻；做完或过期（14 天没更新）的非人手写 `progress/` 由代码直接清，不需要模型。
+- 什么时候不调模型：窗口内本收件箱没有新写入的非 manual 笔记（每天的汇总、回访等定时运行不算），或者没有可动的东西，就直接结束并推进处理到的时刻；做完或过期（14 天没更新）的非人手写 `progress/` 由代码直接清，不需要模型。送模型的内容超过字节上限或当日花费用完时，今晚跳过、处理到的时刻不推，但过期 `progress/` 照清。
 - 怎么知道笔记是哪一轮写的：迁移 00100 给 `ai_memory_files` 加 `written_event_id`，`WriteMemory` 在来源是 `auto` 或 `tool`（不含恢复）时记下这轮处理的第一个收件箱事件，`manual`、`consolidate`、`restore` 写入记空。核对时按它取证据：员工收件箱先用 `ai_chat_traces`（`run_id` 就是这个事件编号，且会话的 `staff_id` 必须是本人），取不到再用事件所在运行会话的消息；门店收件箱只用运行会话，且会话必须属于本收件箱。证据去掉系统提示、手机号打码、每行和总量截短，再经去标识外发。
 - 模型回复：`corrections`（只能落在待核对的笔记上，改正或删除）、`remove`（只能是非人手写的 `progress/`）、`merge`（把至少两份非人手写 `notes/` 合成一份，durable 的内容必须原文留在合并后的 durable 文件里）。每条单独校验，不合规的丢掉并记日志；执行前锁收件箱行重读，被碰的文件和整理时的快照不一样（人中途改过）就整次放弃。所有写入的来源是 `consolidate`，版本历史里有改前内容；之后重写 `index.md`。人手写的笔记不送给模型、也不能被它碰；手机号不进记忆。
 - 上限：一次送给模型的字节数 64000，超了跳过并记日志；每日花费上限用现有的 `Runner.Limit`，到了返回 `ai.DailyLimitError`，跳过并记日志，不算失败。
