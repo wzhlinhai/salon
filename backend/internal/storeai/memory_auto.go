@@ -238,7 +238,7 @@ func roundText(round memoryRound) string {
 	return b.String()
 }
 
-// recall 按这次的话或事件从本收件箱的 notes/、progress/ 里挑最多 5 份记忆，拼成放进记忆区块的文字；
+// recall 按这次的话或事件从本收件箱的 notes/、progress/ 里挑最多 5 份记忆（全部笔记在字节上限内时不调模型，全放），拼成放进记忆区块的文字；
 // 没有笔记、没挑中、出错都返回空字符串。模型挑选出错或解析失败时退回关键词匹配；召回从不让运行失败。
 func (m memoryRun) recall(ctx context.Context, query string) string {
 	entries, err := m.entries(ctx)
@@ -249,11 +249,36 @@ func (m memoryRun) recall(ctx context.Context, query string) string {
 	if len(entries) == 0 || strings.TrimSpace(query) == "" {
 		return ""
 	}
+	if all, fits := renderAllIfFits(entries); fits {
+		return all
+	}
 	picked, ok := m.pick(ctx, entries, query)
 	if !ok {
 		picked = keywordPick(entries, query)
 	}
 	return renderRecall(picked)
+}
+
+// renderAllIfFits 在全部笔记拼起来不超过 maxRecallBytes 时整批返回（不受 5 份上限限制），这时不必调模型挑选。
+func renderAllIfFits(entries []memoryEntry) (string, bool) {
+	used := 0
+	var b strings.Builder
+	for _, e := range entries {
+		section := recallSection(e)
+		used += byteLen(section)
+		if used > maxRecallBytes {
+			return "", false
+		}
+		b.WriteString(section)
+	}
+	if b.Len() == 0 {
+		return "", false
+	}
+	return recallHeader + b.String(), true
+}
+
+func recallSection(e memoryEntry) string {
+	return fmt.Sprintf("--- %s [%s]\n%s\n", e.Path, e.Kind, e.Content)
 }
 
 // pick 让模型从目录里挑；回复解析不出来或出错时返回 false。
@@ -353,7 +378,7 @@ func renderRecall(picked []memoryEntry) string {
 		if i == maxRecallFiles {
 			break
 		}
-		section := fmt.Sprintf("--- %s [%s]\n%s\n", e.Path, e.Kind, e.Content)
+		section := recallSection(e)
 		if used+byteLen(section) > maxRecallBytes {
 			break
 		}
