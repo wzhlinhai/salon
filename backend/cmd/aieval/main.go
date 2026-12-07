@@ -455,11 +455,11 @@ func printRepeat(summary *eval.RepeatSummary) {
 }
 
 // passKText 是 pass^N 一项：全对数/用例数（比例）；没有（旧报告、没跑多次）写「—」。
-func passKText(p *eval.PassK) string {
-	if p == nil {
+func passKText(stats *eval.PassK) string {
+	if stats == nil {
 		return "—"
 	}
-	return fmt.Sprintf("%d/%d（%s）", p.AllPass, p.Cases, percent(p.AllPassRate))
+	return fmt.Sprintf("%d/%d（%s）", stats.AllPass, stats.Cases, percent(stats.AllPassRate))
 }
 
 // printPassKComparison 打印 compare 的 pass^N：总体和各类别两边的数值，以及由全对变不全对（和反向）的用例。
