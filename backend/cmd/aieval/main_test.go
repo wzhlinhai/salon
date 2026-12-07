@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -303,5 +305,61 @@ func TestWithTogglesFillsTheRunConfig(t *testing.T) {
 	}
 	if got := withToggles(eval.RunConfig{}, toggles{}); len(got.Off.Names()) != 0 {
 		t.Fatalf("defaults = %+v", got)
+	}
+}
+
+// captureStdout 返回 fn 打印到标准输出的内容。
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = write
+	fn()
+	os.Stdout = saved
+	_ = write.Close()
+	out, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestPrintPassK(t *testing.T) {
+	summary := &eval.RepeatSummary{Repeat: 5, PassK: &eval.PassK{Cases: 3, AllPass: 1, AllPassRate: 1.0 / 3, AllFail: 1},
+		PassKByCategory: map[string]eval.PassK{"read": {Cases: 2, AllPass: 1, AllPassRate: 0.5}, "draft": {Cases: 1, AllFail: 1}}}
+	out := captureStdout(t, func() { printRepeat(summary) })
+	for _, want := range []string{"pass^5（5 次全对）：1/3（33.3%）", "5 次全错 1 条", "draft", "0/1（0.0%）；全错 1 条", "read"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in\n%s", want, out)
+		}
+	}
+	// 旧报告没有 pass^N：不打印这一块。
+	if out := captureStdout(t, func() { printRepeat(&eval.RepeatSummary{Repeat: 5}) }); strings.Contains(out, "pass^") {
+		t.Fatalf("old summary printed pass^N:\n%s", out)
+	}
+}
+
+func TestPrintPassKComparisonShowsDashForOldReports(t *testing.T) {
+	now := &eval.PassK{Cases: 3, AllPass: 2, AllPassRate: 2.0 / 3}
+	out := captureStdout(t, func() {
+		printPassKComparison(&eval.PassKComparison{OldRepeat: 5, NewRepeat: 5, New: now,
+			ByCategory: []eval.PassKCategory{{Category: "read", New: now}}})
+	})
+	if !strings.Contains(out, "总体") || !strings.Contains(out, "— → 2/3（66.7%）") || strings.Contains(out, "由全对变为不全对") {
+		t.Fatalf("output:\n%s", out)
+	}
+	both := captureStdout(t, func() {
+		printPassKComparison(&eval.PassKComparison{OldRepeat: 5, NewRepeat: 3, Old: now, New: now, Broke: []string{"case-x"}})
+	})
+	for _, want := range []string{"重复次数不同", "由全对变为不全对（1）：case-x", "由不全对变为全对（0）：无"} {
+		if !strings.Contains(both, want) {
+			t.Fatalf("missing %q in\n%s", want, both)
+		}
+	}
+	if captureStdout(t, func() { printPassKComparison(nil) }) != "" {
+		t.Fatal("no comparison, no output")
 	}
 }
