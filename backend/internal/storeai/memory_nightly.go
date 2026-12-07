@@ -38,16 +38,19 @@ const (
 	nightlyTimeout = 3 * time.Minute
 )
 
-const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分两部分：\n" +
+const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分三部分：\n" +
 	"一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。" +
 	"如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。" +
 	"调用过程里没有提到的事不算矛盾。\n" +
-	"二、「其他记忆」：可以整理的其他 notes/ 和 progress/。progress/ 里已经做完的、不再需要的列进 remove；" +
+	"二、「其他记忆」：其他 notes/、progress/ 和现有 topics/。progress/ 里已经做完的、不再需要的列进 remove；" +
 	"notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。\n" +
-	"notes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要碰没出现在输入里的文件。\n" +
+	"三、「待归并笔记」列出本窗口内的新笔记路径，内容在前两部分。把持久有用的事实归入 topics/；被判为错误而删除的笔记不要用，改正过的只用改正后的内容。" +
+	"每个条目必须注明来源笔记路径，日期由代码写入。新主题页要有标题。员工改口时在 replaces 逐字填写主题页里被替代的整行（包括减号和日期），旧条目由代码保留并标已替代。" +
+	"若是补充新事实就省略 replaces；已替代的条目不再生效。\n" +
+	"notes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要改删没出现在输入里的旧文件。\n" +
 	"只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/<名>.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}]," +
-	"\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]}。" +
-	"没有要做的就把三个列表都留空。"
+	"\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}],\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]}。" +
+	"没有要做的就把列表留空。"
 
 // memoryNightlyEvent 报告事件是不是夜间整理的周期事件。
 func memoryNightlyEvent(event dbgen.AiInboxEvent) bool {
@@ -132,10 +135,10 @@ type nightlyNote struct {
 
 // nightlyLoad 是夜间整理读到的全部输入。
 type nightlyLoad struct {
-	from, to time.Time
-	entries  []memoryEntry // notes/ 和 progress/ 全部（含人手写的，校验要用）
-	verify   []nightlyNote // 待核对：窗口内自动写下、有调用过程可核对的非人手写笔记
-	written  int           // 窗口内自动写下的非人手写笔记数（含没有调用过程的）
+	from, to   time.Time
+	entries    []memoryEntry           // notes/、progress/、topics/ 全部（含人手写的，校验要用）
+	verify     []nightlyNote           // 待核对：窗口内自动写下、有调用过程可核对的非人手写笔记
+	candidates []nightlyTopicCandidate // 窗口内自动写下的非人手写笔记路径（含没有调用过程的）
 }
 
 // loadNightly 在一个事务里读夜间整理要用的一切；只读本收件箱：调用过程按收件箱（员工收件箱还要对话属于这位员工）取。
@@ -150,7 +153,7 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoa
 	}
 	load := nightlyLoad{}
 	load.from, load.to = nightlyWindow(in.Now, until)
-	rows, err := q.ListMemoryNotes(ctx, inbox.ID)
+	rows, err := q.ListRecallMemoryFiles(ctx, inbox.ID)
 	if err != nil {
 		return load, err
 	}
@@ -166,8 +169,19 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoa
 	if err != nil {
 		return load, err
 	}
-	load.written = len(cands)
-	for _, c := range cands {
+	if len(cands) == 0 {
+		return load, nil
+	}
+	times := make([]time.Time, len(cands))
+	for i, c := range cands {
+		times[i] = c.UpdatedAt.Time
+	}
+	dates, err := settings.BusinessDates(ctx, q, in.StoreID, times)
+	if err != nil {
+		return load, err
+	}
+	for i, c := range cands {
+		load.candidates = append(load.candidates, nightlyTopicCandidate{path: c.Path, date: dates[i].Format(time.DateOnly)})
 		evidence, err := nightlyEvidence(ctx, q, inbox, *c.WrittenEventID)
 		if err != nil {
 			return load, err
@@ -269,6 +283,10 @@ func nightlyInput(load nightlyLoad) string {
 		}
 		fmt.Fprintf(&b, "=== %s kind=%s durable=%t 更新于 %s\n%s\n", e.Path, e.Kind, e.Durable, e.Updated.In(settings.Location).Format("2006-01-02"), e.Content)
 	}
+	b.WriteString("\n待归并笔记：\n")
+	for _, candidate := range load.candidates {
+		b.WriteString(candidate.path + "\n")
+	}
 	return b.String()
 }
 
@@ -284,6 +302,7 @@ type nightlyReply struct {
 		From []string         `json:"from"`
 		Into consolidatedFile `json:"into"`
 	} `json:"merge"`
+	Topics []nightlyTopicUpdate `json:"topics"`
 }
 
 // nightlyMerge 是通过校验的一次合并：into 写入，from 里其余的删掉。
@@ -298,9 +317,10 @@ type nightlyPlan struct {
 	deleted   []string
 	removed   []string
 	merges    []nightlyMerge
+	topics    []nightlyTopicWrite
 	dropped   []string
 	touched   map[string]memoryEntry
-	absent    []string // 合并后文件的路径里加载时不存在的：执行前要确认仍不存在
+	absent    []string // 加载时尚不存在的目标路径：执行前要确认仍不存在
 }
 
 type nightlyCorrection struct {
@@ -309,7 +329,7 @@ type nightlyCorrection struct {
 }
 
 func (p nightlyPlan) empty() bool {
-	return len(p.corrected)+len(p.deleted)+len(p.removed)+len(p.merges) == 0
+	return len(p.corrected)+len(p.deleted)+len(p.removed)+len(p.merges)+len(p.topics) == 0
 }
 
 // expiredProgress 是超过期限没更新的非人手写 progress/ 文件，夜间整理直接清掉。
@@ -388,6 +408,34 @@ func planNightly(parsed nightlyReply, load nightlyLoad, expired []string) nightl
 			}
 		}
 	}
+	candidates := map[string]string{}
+	for _, candidate := range load.candidates {
+		if !slices.Contains(plan.deleted, candidate.path) {
+			candidates[candidate.path] = candidate.date
+		}
+	}
+	updatedTopics := map[string]bool{}
+	for _, topic := range parsed.Topics {
+		old := byPath[topic.Path]
+		content, err := planTopicUpdate(topic, old, candidates)
+		if err != nil {
+			drop("topic %q: %v", topic.Path, err)
+			continue
+		}
+		if content == old.Content || updatedTopics[topic.Path] {
+			continue
+		}
+		updatedTopics[topic.Path] = true
+		plan.topics = append(plan.topics, nightlyTopicWrite{path: topic.Path, content: content})
+		if old.Path == "" {
+			plan.absent = append(plan.absent, topic.Path)
+		} else {
+			plan.touched[topic.Path] = old
+		}
+		for _, entry := range topic.Entries {
+			plan.touched[entry.Note] = byPath[entry.Note]
+		}
+	}
 	return plan
 }
 
@@ -440,7 +488,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 		if _, err := q.LockInbox(ctx, m.inbox); err != nil {
 			return err
 		}
-		rows, err := q.ListMemoryNotes(ctx, m.inbox)
+		rows, err := q.ListRecallMemoryFiles(ctx, m.inbox)
 		if err != nil {
 			return err
 		}
@@ -485,6 +533,11 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 						return err
 					}
 				}
+			}
+		}
+		for _, topic := range plan.topics {
+			if err := WriteMemory(ctx, q, m.now, m.inbox, topic.path, topic.content, MemoryMeta{Source: SourceAuto, Durable: true}, by); err != nil {
+				return err
 			}
 		}
 		if !plan.empty() {
@@ -545,7 +598,7 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if !load.from.Before(load.to) {
 		return nightlyResult("夜间整理：这段时间已经整理过")
 	}
-	if len(consolidatable(load.entries)) == 0 || load.written == 0 {
+	if len(consolidatable(load.entries)) == 0 || len(load.candidates) == 0 {
 		plan := planNightly(nightlyReply{}, load, expired)
 		if err := mem.applyNightly(ctx, plan, load.to); err != nil {
 			return RunResult{}, err
@@ -595,6 +648,6 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		return RunResult{}, err
 	}
 	paths := func(list []string) string { sort.Strings(list); return strings.Join(list, "、") }
-	return nightlyResult(fmt.Sprintf("夜间整理：核对 %d 条，改正 %d 条，删除 %d 条（%s），清理 progress/ %d 份，合并 %d 组，丢弃 %d 项不合规的",
-		len(load.verify), len(plan.corrected), len(plan.deleted), paths(slices.Clone(plan.deleted)), len(plan.removed), len(plan.merges), len(plan.dropped)))
+	return nightlyResult(fmt.Sprintf("夜间整理：核对 %d 条，改正 %d 条，删除 %d 条（%s），清理 progress/ %d 份，合并 %d 组，更新主题页 %d 份，丢弃 %d 项不合规的",
+		len(load.verify), len(plan.corrected), len(plan.deleted), paths(slices.Clone(plan.deleted)), len(plan.removed), len(plan.merges), len(plan.topics), len(plan.dropped)))
 }

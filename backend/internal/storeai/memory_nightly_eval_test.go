@@ -41,6 +41,17 @@ func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.
 			t.Errorf("%s: %s was changed: %+v", c.ID, path, out)
 		}
 	}
+	for path, want := range c.ExpectTopics {
+		if got := out.Topics[path]; got != want {
+			t.Errorf("%s: %s topic = %q, want %q", c.ID, path, got, want)
+		}
+	}
+	for path, want := range c.ExpectRecall {
+		got := storeai.RecalledMemory([]storeai.MemoryFileContent{{Path: path, Content: out.Topics[path]}})
+		if !strings.HasSuffix(got, want) || strings.Contains(got, "已替代") {
+			t.Errorf("%s: %s recall = %q, want active entries %q", c.ID, path, got, want)
+		}
+	}
 }
 
 func TestMemoryNightlyOracleScoresPerfect(t *testing.T) {

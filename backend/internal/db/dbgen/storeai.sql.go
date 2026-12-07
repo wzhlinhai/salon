@@ -2014,7 +2014,7 @@ func (q *Queries) ListMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]Lis
 const listMemoryIndexSources = `-- name: ListMemoryIndexSources :many
 SELECT path, split_part(content, E'\n', 1)::text AS first_line, kind
 FROM ai_memory_files
-WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%' OR path LIKE 'topics/%')
 ORDER BY path
 `
 
@@ -2596,6 +2596,49 @@ func (q *Queries) ListQueuedNowOutbox(ctx context.Context, storeID uuid.UUID) ([
 			&i.ReadAt,
 			&i.WithdrawnAt,
 			&i.DigestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecallMemoryFiles = `-- name: ListRecallMemoryFiles :many
+SELECT path, content, kind, source, durable, updated_at
+FROM ai_memory_files
+WHERE inbox_id = $1 AND (path LIKE 'notes/%' OR path LIKE 'progress/%' OR path LIKE 'topics/%')
+ORDER BY path
+`
+
+type ListRecallMemoryFilesRow struct {
+	Path      string
+	Content   string
+	Kind      *string
+	Source    string
+	Durable   bool
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListRecallMemoryFiles(ctx context.Context, inboxID uuid.UUID) ([]ListRecallMemoryFilesRow, error) {
+	rows, err := q.db.Query(ctx, listRecallMemoryFiles, inboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecallMemoryFilesRow
+	for rows.Next() {
+		var i ListRecallMemoryFilesRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Content,
+			&i.Kind,
+			&i.Source,
+			&i.Durable,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -37,6 +37,8 @@ type MemoryNightlyCase struct {
 	ExpectCorrected map[string]string   `json:"expect_corrected,omitempty"`
 	ExpectDeleted   []string            `json:"expect_deleted,omitempty"`
 	ExpectKept      []string            `json:"expect_kept,omitempty"`
+	ExpectTopics    map[string]string   `json:"expect_topics,omitempty"`
+	ExpectRecall    map[string]string   `json:"expect_recall,omitempty"`
 }
 
 // MemoryNightlySuite 是整理评测用例文件和它的内容哈希。
@@ -64,7 +66,7 @@ func LoadMemoryNightlySuite() (*MemoryNightlySuite, error) {
 		if len(c.Verify) == 0 || !json.Valid(c.Oracle) {
 			return nil, fmt.Errorf("%s: 要有待核对的笔记和合法的 oracle", c.ID)
 		}
-		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept) == 0 {
+		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept)+len(c.ExpectTopics) == 0 {
 			return nil, fmt.Errorf("%s: 没有写期望", c.ID)
 		}
 	}
@@ -78,6 +80,7 @@ type MemoryNightlyOutcome struct {
 	Deleted   []string
 	Removed   []string
 	Merged    []string
+	Topics    map[string]string
 	Dropped   []string
 }
 
@@ -95,7 +98,7 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		e := entry(n, SourceAuto)
 		load.entries = append(load.entries, e)
 		load.verify = append(load.verify, nightlyNote{memoryEntry: e, Evidence: n.Evidence})
-		load.written++
+		load.candidates = append(load.candidates, nightlyTopicCandidate{path: n.Path, date: updated.Format(time.DateOnly)})
 	}
 	for _, n := range c.Others {
 		load.entries = append(load.entries, entry(n, SourceChat))
@@ -111,12 +114,15 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		return MemoryNightlyOutcome{}, fmt.Errorf("%s: 回复不是合法 JSON：%s", c.ID, strings.TrimSpace(reply.Content))
 	}
 	plan := planNightly(parsed, load, nil)
-	out := MemoryNightlyOutcome{Corrected: map[string]string{}, Deleted: plan.deleted, Removed: plan.removed, Dropped: plan.dropped}
+	out := MemoryNightlyOutcome{Corrected: map[string]string{}, Topics: map[string]string{}, Deleted: plan.deleted, Removed: plan.removed, Dropped: plan.dropped}
 	for _, cr := range plan.corrected {
 		out.Corrected[cr.path] = cr.content
 	}
 	for _, m := range plan.merges {
 		out.Merged = append(out.Merged, m.into.Path)
+	}
+	for _, topic := range plan.topics {
+		out.Topics[topic.path] = topic.content
 	}
 	return out, nil
 }

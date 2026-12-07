@@ -299,13 +299,19 @@ FROM ai_memory_files WHERE inbox_id = sqlc.arg(inbox_id) ORDER BY path;
 -- name: ListMemoryIndexSources :many
 SELECT path, split_part(content, E'\n', 1)::text AS first_line, kind
 FROM ai_memory_files
-WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%' OR path LIKE 'topics/%')
 ORDER BY path;
 
 -- name: ListMemoryNotes :many
 SELECT path, content, kind, source, durable, updated_at
 FROM ai_memory_files
 WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%')
+ORDER BY path;
+
+-- name: ListRecallMemoryFiles :many
+SELECT path, content, kind, source, durable, updated_at
+FROM ai_memory_files
+WHERE inbox_id = sqlc.arg(inbox_id) AND (path LIKE 'notes/%' OR path LIKE 'progress/%' OR path LIKE 'topics/%')
 ORDER BY path;
 
 -- name: CountMemoryFiles :one

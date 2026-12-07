@@ -174,7 +174,7 @@ func TestAIMemoryWriteRejectsTooLargeAndBadPath(t *testing.T) {
 		toolTurn("memory_write", map[string]any{"path": "../x.md", "content": "x"}),
 		finishTurn())
 	results := strings.Join(lastToolResults(model), "\n")
-	for _, want := range []string{"内容超过 16384 字节", "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符"} {
+	for _, want := range []string{"内容超过 16384 字节", "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符"} {
 		if !strings.Contains(results, want) {
 			t.Fatalf("tool results lack %q: %s", want, results)
 		}
@@ -457,7 +457,7 @@ func TestDeleteAIMemoryFileRewritesIndexAndKeepsOtherFiles(t *testing.T) {
 	}
 	for _, path := range []string{"instructions.md", "index.md", "reported.md", "../x.md"} {
 		r := memoryAdmin(t, shop, shop.Owner, "delete_ai_memory_file", map[string]any{"scope": "store", "path": path}, 409)
-		if !strings.Contains(r.Detail(), "只能删除 notes/ 或 progress/ 下的文件；") && !strings.Contains(r.Detail(), "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符") {
+		if !strings.Contains(r.Detail(), "只能删除 notes/ 或 progress/ 下的文件；") && !strings.Contains(r.Detail(), "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符") {
 			t.Fatalf("%s detail = %s", path, r.Detail())
 		}
 	}

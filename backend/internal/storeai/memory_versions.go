@@ -33,7 +33,7 @@ func RegisterMemoryVersions(r *ops.Registry) {
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: listDeletedAIMemoryFiles,
 	})
 	ops.Register(r, ops.Operation[RestoreAIMemoryVersionInput, MemoryFileContent]{
-		Name: "restore_ai_memory_version", Summary: "把一个 AI 记忆文件恢复到某个版本的内容（来源记为手动）；覆盖掉的当前内容另记一个版本", Kind: ops.Write,
+		Name: "restore_ai_memory_version", Summary: "把一个 AI 记忆文件恢复到某个版本的内容；覆盖掉的当前内容另记一个版本", Kind: ops.Write,
 		Permission: ops.LoggedIn, AI: ops.AINone, Handle: restoreAIMemoryVersion,
 	})
 }
@@ -177,7 +177,7 @@ func listDeletedAIMemoryFiles(ctx context.Context, env ops.Env, in *ListDeletedA
 	return out, nil
 }
 
-// restoreAIMemoryVersion 把文件写回版本记下的内容、种类和耐久度，来源记为手动（所以整理不再动它）；
+// restoreAIMemoryVersion 把文件写回版本记下的内容、种类和耐久度，来源记为手动（所以整理不再动它），主题页保留原来源以便后续继续整理；
 // 文件还在时，被覆盖掉的当前内容另记一个 restore 版本；文件已删除时没有当前内容，记一个 existed=false、内容为空的 restore 版本，只说明谁在何时恢复了它。
 func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemoryVersionInput) (*MemoryFileContent, error) {
 	row, inboxID, err := memoryVersionInScope(ctx, env, in.Scope, in.ID)
@@ -188,6 +188,9 @@ func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemor
 		return nil, ops.Rule("这一版之前文件还不存在，不能恢复成它；选更早的版本")
 	}
 	meta := MemoryMeta{Kind: stringValue(row.Kind), Source: SourceManual, Durable: row.Durable}
+	if isMemoryTopic(row.Path) {
+		meta.Source = row.FileSource
+	}
 	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: &env.Caller.StaffID}
 	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, row.Path, row.Content, meta, by); err != nil {
 		return nil, memoryRuleError(err)

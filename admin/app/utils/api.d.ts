@@ -3464,7 +3464,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 把一个 AI 记忆文件恢复到某个版本的内容（来源记为手动）；覆盖掉的当前内容另记一个版本 */
+        /** 把一个 AI 记忆文件恢复到某个版本的内容；覆盖掉的当前内容另记一个版本 */
         post: operations["restore_ai_memory_version"];
         delete?: never;
         options?: never;
@@ -6477,7 +6477,7 @@ export interface components {
             id: string;
         };
         GetAIMemoryFileInput: {
-            /** @description instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md */
+            /** @description instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md */
             path: string;
             /**
              * @description store 是门店的记忆（老板）；me 是本人的记忆
@@ -7237,7 +7237,7 @@ export interface components {
              * @enum {string}
              */
             source: "chat" | "manual" | "auto";
-            /** @description notes/ 和 progress/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空 */
+            /** @description notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空 */
             title: string;
             /** Format: date-time */
             updated_at: string;
