@@ -179,6 +179,7 @@ func TestRecalledMemoryWithARealNameSendsOnlyTheCode(t *testing.T) {
 	shop, now, staffID, token := chatShop(t, model)
 	addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
 	writeMemory(t, shop, staffInbox(t, shop, staffID).ID, "notes/pref.md", fakeName1+"喜欢冷棕色")
+	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
 	mc := &memoryClassifier{recall: picks("notes/pref.md")}
 	conversationID := askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "给我报个价")
 
