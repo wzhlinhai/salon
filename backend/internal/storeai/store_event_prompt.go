@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	couponEventPrompt    = "团购券：收到 coupon_redeemed 或 coupon_unlinked → 按门店设置定跟进；券自己的跟进到点（payload.payload 没有 request_id）→ 查 get_redemption，未关联就给 redeemed_by 建 inform 交办，due_at 用撤销时限（抖音为 redeemed_at + 1 小时）；coupon_linked 或 coupon_revoked → finish closed。\n"
+	couponEventPrompt    = "团购券：收到 coupon_redeemed 或 coupon_unlinked → 按门店设置定跟进；券自己的跟进到点（payload.payload 没有 request_id）→ 用 get_redemption 或 list_redemptions（按营业日范围、unlinked_only=true）查这张券，未关联就给 redeemed_by 建 inform 交办，due_at 用撤销时限（抖音为 redeemed_at + 1 小时）；coupon_linked 或 coupon_revoked → finish closed。\n"
 	handoverEventPrompt  = "跟进到点且事件 payload.payload 带 request_id → 用这个编号调 hand_over，不另开 create_request。\n"
 	aftersaleEventPrompt = "售后单：收到 aftersale_created 且仍待审批时，用 list_roles 和 list_staff 查有 aftersales.manage 的在职员工，排除 created_by，优先在班，建 review 交办，options 为 approved 和 rejected；找不到人就挂起。aftersale_resolved 仅在已批准的 redo 或 repair 时给 service_staff_ids 中在职的员工建 inform 交办，退款类或被拒绝不通知。用事件的 subject，全部办完 finish closed。\n"
 	payrollEventPrompt   = "工资锁定前检查：用 payload.payload.month 调 payroll_precheck_facts；已锁定或漏打卡、未关联券、待审批售后三项全 0 时 finish closed；否则给有 payroll.manage 的在职员工和漏打卡员工各建一条 inform 交办，subject_kind 为 payroll_month，subject_id 用事实里的编号，全部办完 finish closed。\n"
