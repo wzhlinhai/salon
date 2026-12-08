@@ -409,7 +409,7 @@ func TestMemoryVersionsStayInTheirOwnTenant(t *testing.T) {
 func TestMemoryVersionOperationsRejectBadPathsCustomersAndAI(t *testing.T) {
 	shop := open(t)
 	r := memoryAdmin(t, shop, shop.Owner, "list_ai_memory_versions", map[string]any{"scope": "store", "path": "../x.md"}, 409)
-	if !strings.Contains(r.Detail(), "路径只能是 instructions.md、index.md、reported.md") {
+	if !strings.Contains(r.Detail(), "路径只能是 instructions.md、core.md、index.md、reported.md") {
 		t.Fatalf("detail = %s", r.Detail())
 	}
 	// 没有收件箱时：列表为空，取和恢复是 404，不建收件箱。

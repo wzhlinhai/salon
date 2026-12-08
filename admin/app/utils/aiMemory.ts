@@ -8,13 +8,22 @@ export function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
-// notes/<名>.md 是「笔记」，progress/<名>.md 是「进行中」，reported.md 是「已经告诉过的」；名字里的横线和下划线换成空格。
+// notes/<名>.md 是「笔记」，progress/<名>.md 是「进行中」，reported.md 是「已经告诉过的」，core.md 是「AI 总结的常驻规矩」；
+// 名字里的横线和下划线换成空格。
 export function memoryFileLabel(path: string): string {
   if (path === 'reported.md') return '已经告诉过的'
+  if (path === 'core.md') return 'AI 总结的常驻规矩'
   const match = /^(notes|progress)\/(.+)\.md$/.exec(path)
   if (!match) return path
   const name = match[2]!.replace(/[-_]+/g, ' ').trim()
   return `${match[1] === 'notes' ? '笔记' : '进行中'} · ${name}`
+}
+
+// core.md 一行一条规矩，格式「- 规矩（topics/<名>.md）」：给人看时去掉开头的减号和末尾的主题页路径，空行不要。
+export function coreRules(content: string): string[] {
+  return content.split('\n')
+    .map(line => line.trim().replace(/^-\s*/, '').replace(/（topics\/[^（）]*\.md）$/, '').trim())
+    .filter(Boolean)
 }
 
 // 记忆的种类在页面上的叫法；instructions.md、index.md、reported.md 没有种类。

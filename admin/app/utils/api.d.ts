@@ -6477,7 +6477,7 @@ export interface components {
             id: string;
         };
         GetAIMemoryFileInput: {
-            /** @description instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md */
+            /** @description instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md */
             path: string;
             /**
              * @description store 是门店的记忆（老板）；me 是本人的记忆
@@ -6877,7 +6877,7 @@ export interface components {
             scope: "store" | "me";
         };
         ListAIMemoryVersionsInput: {
-            /** @description instructions.md、reported.md、notes/<名>.md 或 progress/<名>.md；index.md 由系统维护，没有版本 */
+            /** @description instructions.md、core.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；index.md 由系统维护，没有版本 */
             path: string;
             /**
              * @description store 是门店的记忆（老板）；me 是本人的记忆
@@ -7229,7 +7229,7 @@ export interface components {
             bytes: number;
             /** @description true 永久；false 临时，整理时可以清掉 */
             durable: boolean;
-            /** @description preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、index.md、reported.md 为空 */
+            /** @description preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、core.md、index.md、reported.md 为空 */
             kind: string;
             path: string;
             /**
@@ -7237,7 +7237,7 @@ export interface components {
              * @enum {string}
              */
             source: "chat" | "manual" | "auto";
-            /** @description notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空 */
+            /** @description notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、core.md、index.md、reported.md 为空 */
             title: string;
             /** Format: date-time */
             updated_at: string;

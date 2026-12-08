@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import { memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMORY_SOURCE_LABELS, MEMORY_WRITABLE_KINDS, newNotePath, utf8Bytes } from '~/utils/aiMemory'
+import { coreRules, memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMORY_SOURCE_LABELS, MEMORY_WRITABLE_KINDS, newNotePath, utf8Bytes } from '~/utils/aiMemory'
 
 // AI 记忆：门店 AI 和本人的 AI 每次做事前都会读「给 AI 的规矩」（instructions.md），照着办；
 // 下面是记下的笔记、进行中的事和已经告诉过的。笔记人能写能改（AI 做事时按相关性挑着看），
 // 进行中的事和已经告诉过的由 AI 维护，人只能看和删（记错的删掉）。
+// AI 总结的常驻规矩（core.md）由夜间整理维护，每次做事都会读；人只能看、看以前的样子和恢复。
 // 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
 definePageMeta({ title: 'AI 记忆', width: 'narrow', art: 'roller' })
 
@@ -29,6 +30,9 @@ const files = ref<MemoryFile[]>([])
 // 规矩：saved 是服务端现在的内容，draft 是输入框里的字。
 const saved = ref('')
 const draft = ref('')
+// 常驻规矩的原文；没有时为空，那一节不显示。
+const core = ref('')
+const rules = computed(() => coreRules(core.value))
 const saving = ref(false)
 const guard = useRequestGuard()
 const filesGuard = useRequestGuard()
@@ -39,7 +43,7 @@ const reading = ref<Record<string, boolean>>({})
 // 切到另一套时，没保存的字按范围留着，切回来接着改。
 const unsaved = new Map<Scope, string>()
 
-const noted = computed(() => files.value.filter(f => f.path !== 'instructions.md' && f.path !== 'index.md'))
+const noted = computed(() => files.value.filter(f => !['instructions.md', 'index.md', 'core.md'].includes(f.path)))
 const dirty = computed(() => draft.value !== saved.value)
 const bytes = computed(() => utf8Bytes(draft.value))
 const tooLong = computed(() => bytes.value > MEMORY_MAX_BYTES)
@@ -47,19 +51,21 @@ const tooLong = computed(() => bytes.value > MEMORY_MAX_BYTES)
 async function load() {
   const current = guard.next()
   const body = { scope: scope.value }
-  const [list, instructions] = await Promise.all([
+  const [list, instructions, coreFile] = await Promise.all([
     api.POST('/api/ops/list_ai_memory', { body }),
-    api.POST('/api/ops/get_ai_memory_file', { body: { ...body, path: 'instructions.md' } })
+    api.POST('/api/ops/get_ai_memory_file', { body: { ...body, path: 'instructions.md' } }),
+    api.POST('/api/ops/get_ai_memory_file', { body: { ...body, path: 'core.md' } })
   ])
   if (!current()) return
-  if (!list.data || !instructions.data) {
-    const error = errorText(list.error ?? instructions.error)
+  if (!list.data || !instructions.data || !coreFile.data) {
+    const error = errorText(list.error ?? instructions.error ?? coreFile.error)
     if (loaded.value) toast.add({ title: error, color: 'error' })
     else loadError.value = error
     return
   }
   files.value = list.data.files
   saved.value = instructions.data.content
+  core.value = coreFile.data.content
   draft.value = unsaved.get(scope.value) ?? instructions.data.content
   unsaved.delete(scope.value)
   loadError.value = ''
@@ -88,6 +94,7 @@ watch(scope, (_, previous) => {
   files.value = []
   saved.value = ''
   draft.value = ''
+  core.value = ''
   contents.value = {}
   reading.value = {}
   deleted.value = undefined
@@ -218,6 +225,8 @@ function restored(restoredScope: Scope, path: string, content: string) {
   if (path === 'instructions.md') {
     if (!dirty.value) draft.value = content
     saved.value = content
+  } else if (path === 'core.md') {
+    core.value = content
   } else {
     contents.value[path] = content
   }
@@ -318,6 +327,17 @@ async function remove() {
           <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="给 AI 的规矩以前的样子" data-testid="memory-instructions-history" @click="openHistory('instructions.md', '给 AI 的规矩')">以前的样子</UButton>
           <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">不改了</UButton>
           <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
+        </div>
+      </section>
+
+      <section v-if="rules.length" data-testid="memory-core">
+        <h2 class="sec">AI 总结的常驻规矩</h2>
+        <p class="mb-2 text-meta text-muted">夜里整理时，把好几天都这么做、没人改口的做法放进这里，AI 每次做事都照着办；有人改口后会自动撤下。这里不能直接改，要定规矩就写在上面。</p>
+        <ul class="list-disc space-y-1 ps-5 text-sm text-pretty" data-testid="memory-core-rules">
+          <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
+        </ul>
+        <div class="mt-2 flex">
+          <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="AI 总结的常驻规矩以前的样子" data-testid="memory-core-history" @click="openHistory('core.md', 'AI 总结的常驻规矩')">以前的样子</UButton>
         </div>
       </section>
 

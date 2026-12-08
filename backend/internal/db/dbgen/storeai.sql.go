@@ -1734,7 +1734,7 @@ func (q *Queries) InsertStoreInbox(ctx context.Context, arg InsertStoreInboxPara
 
 const listAlwaysMemoryFiles = `-- name: ListAlwaysMemoryFiles :many
 SELECT path, content FROM ai_memory_files
-WHERE inbox_id = $1 AND path IN ('instructions.md','index.md','reported.md')
+WHERE inbox_id = $1 AND path IN ('instructions.md','core.md','index.md','reported.md')
 ORDER BY path
 `
 

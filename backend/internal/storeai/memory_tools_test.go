@@ -174,7 +174,7 @@ func TestAIMemoryWriteRejectsTooLargeAndBadPath(t *testing.T) {
 		toolTurn("memory_write", map[string]any{"path": "../x.md", "content": "x"}),
 		finishTurn())
 	results := strings.Join(lastToolResults(model), "\n")
-	for _, want := range []string{"内容超过 16384 字节", "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符"} {
+	for _, want := range []string{"内容超过 16384 字节", "路径只能是 instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符"} {
 		if !strings.Contains(results, want) {
 			t.Fatalf("tool results lack %q: %s", want, results)
 		}
@@ -271,12 +271,14 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 	writeMemory(t, shop, staffInbox(t, shop, other).ID, "instructions.md", "别人的规矩不该出现")
 	mine := staffInbox(t, shop, staffID).ID
 	writeMemory(t, shop, mine, "instructions.md", "先问有没有卡")
+	writeMemory(t, shop, mine, "core.md", "- 报价抹零到十位（topics/quote.md）")
+	writeMemory(t, shop, storeInbox(t, shop).ID, "core.md", "门店的常驻规则不该出现")
 	writeMemory(t, shop, mine, "index.md", "notes/a.md — 偏好")
 	writeMemory(t, shop, mine, "reported.md", "已提醒过券 A")
 	mustSend(t, shop, token, "你好", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	prompt := model.systemPrompt()
-	memory := "instructions.md:\n先问有没有卡\n\nindex.md:\nnotes/a.md — 偏好\n\nreported.md:\n已提醒过券 A"
+	memory := "instructions.md:\n先问有没有卡\n\ncore.md:\n- 报价抹零到十位（topics/quote.md）\n\nindex.md:\nnotes/a.md — 偏好\n\nreported.md:\n已提醒过券 A"
 	day, person := strings.Index(prompt, "今天是 "), strings.Index(prompt, "本次提问的员工")
 	at := strings.Index(prompt, memory)
 	if at < 0 || day < 0 || person < 0 || day >= at || at >= person {
@@ -299,7 +301,7 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 
 func TestRunPromptsCarryTheMemoryGuide(t *testing.T) {
 	for _, fixed := range []string{storeai.StoreRunFixedPrompt, storeai.EmployeeRunFixedPrompt} {
-		for _, want := range []string{"progress/", "reported.md", "notes/", "只存编号", "不写顾客姓名和手机号"} {
+		for _, want := range []string{"progress/", "reported.md", "notes/", "只存编号", "不写顾客姓名和手机号", "core.md 是夜间整理出的常驻规则，同样只读、照着办"} {
 			if !strings.Contains(fixed, want) {
 				t.Fatalf("fixed prompt lacks %q: %s", want, fixed)
 			}
@@ -457,7 +459,7 @@ func TestDeleteAIMemoryFileRewritesIndexAndKeepsOtherFiles(t *testing.T) {
 	}
 	for _, path := range []string{"instructions.md", "index.md", "reported.md", "../x.md"} {
 		r := memoryAdmin(t, shop, shop.Owner, "delete_ai_memory_file", map[string]any{"scope": "store", "path": path}, 409)
-		if !strings.Contains(r.Detail(), "只能删除 notes/ 或 progress/ 下的文件；") && !strings.Contains(r.Detail(), "路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符") {
+		if !strings.Contains(r.Detail(), "只能删除 notes/ 或 progress/ 下的文件；") && !strings.Contains(r.Detail(), "路径只能是 instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符") {
 			t.Fatalf("%s detail = %s", path, r.Detail())
 		}
 	}

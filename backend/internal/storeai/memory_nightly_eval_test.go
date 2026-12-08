@@ -46,6 +46,9 @@ func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.
 			t.Errorf("%s: %s topic = %q, want %q", c.ID, path, got, want)
 		}
 	}
+	if c.ExpectCore != "" && out.Core != c.ExpectCore {
+		t.Errorf("%s: core.md = %q, want %q", c.ID, out.Core, c.ExpectCore)
+	}
 	for path, want := range c.ExpectRecall {
 		got := storeai.RecalledMemory([]storeai.MemoryFileContent{{Path: path, Content: out.Topics[path]}})
 		if !strings.HasSuffix(got, want) || strings.Contains(got, "已替代") {

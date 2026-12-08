@@ -1,15 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { memoryFileLabel, memoryVersionLabel, utf8Bytes } from '~/utils/aiMemory'
+import { coreRules, memoryFileLabel, memoryVersionLabel, utf8Bytes } from '~/utils/aiMemory'
 
 describe('memoryFileLabel', () => {
   it('笔记、进行中和已经告诉过的各有叫法', () => {
     expect(memoryFileLabel('notes/coupon_rules.md')).toBe('笔记 · coupon rules')
     expect(memoryFileLabel('progress/coupon-12ab.md')).toBe('进行中 · coupon 12ab')
     expect(memoryFileLabel('reported.md')).toBe('已经告诉过的')
+    expect(memoryFileLabel('core.md')).toBe('AI 总结的常驻规矩')
   })
 
   it('认不出的路径原样显示', () => {
     expect(memoryFileLabel('index.md')).toBe('index.md')
+  })
+})
+
+describe('coreRules', () => {
+  it('去掉减号和末尾的主题页路径，空行不要', () => {
+    expect(coreRules('- 团购券先找核销的人（topics/coupon.md）\n\n- 提醒早上发（topics/remind_time.md）\n')).toEqual(['团购券先找核销的人', '提醒早上发'])
+  })
+
+  it('规矩中间的括号不动，没有路径的行原样留着', () => {
+    expect(coreRules('- 烫染（含护理）先问过敏\n- 先问再做')).toEqual(['烫染（含护理）先问过敏', '先问再做'])
   })
 })
 

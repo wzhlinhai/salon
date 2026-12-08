@@ -69,14 +69,14 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 		fixed    string
 		variable []string
 	}{
-		{"store run", true, storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙"}},
+		{"store run", true, storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "常驻甲", "常驻乙"}},
 		{"employee run", false, employeeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStaff), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "王小明", "李助理", "发型师"}},
 	}
 	rules := defaultRules(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC))
 	for _, c := range cases {
-		a := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆甲"},
+		a := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆甲", Core: "常驻甲"},
 			caller: ops.Caller{Name: "王小明", Roles: []string{"发型师"}}}).systemPrompt()
-		b := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆乙"},
+		b := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆乙", Core: "常驻乙"},
 			caller: ops.Caller{Name: "李助理", Roles: []string{"助理"}}}).systemPrompt()
 		t.Run(c.name, func(t *testing.T) { assertSharedPrefix(t, c.fixed, a, b, c.variable...) })
 	}
@@ -85,9 +85,9 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 // 拼法：固定说明 + 技能目录 + 每天变的 + 记忆 + 每人不同的。三类后台运行的提示都要和它逐字节相同。
 func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 	day := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
-	memory := AlwaysMemory{Instructions: "说明", Index: "目录", Reported: "已报"}
+	memory := AlwaysMemory{Instructions: "说明", Core: "常驻规则", Index: "目录", Reported: "已报"}
 	daily := "今天营业日：2026-11-27\n门店设置：团购券核销后 30 分钟查关联；交办后 30 分钟再提醒、再过同样时间改交；离时限不到 15 分钟直接交店长；回访清单每位员工每天最多 3 位。\n"
-	mem := "instructions.md:\n说明\n\nindex.md:\n目录\n\nreported.md:\n已报"
+	mem := "instructions.md:\n说明\n\ncore.md:\n常驻规则\n\nindex.md:\n目录\n\nreported.md:\n已报"
 	rules := defaultRules(t, day)
 	caller := ops.Caller{Name: " 王小明 ", Roles: []string{"发型师", "助理"}}
 

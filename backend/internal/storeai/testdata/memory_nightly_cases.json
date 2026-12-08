@@ -309,5 +309,76 @@
     "expect_kept": [
       "notes/brand.md"
     ]
+  },
+  {
+    "id": "core-promote-repeated-rule",
+    "description": "主题页里同一规则连续三天出现、没被推翻：提升进 core.md，行末记主题页路径",
+    "verify": [],
+    "others": [
+      {
+        "path": "topics/quote.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价\n- 2026-11-24 报价要抹零到十位。\n- 2026-11-25 报价要抹零到十位。\n- 2026-11-26 报价要抹零到十位。\n"
+      }
+    ],
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：今天有人问染发多少钱\nAI：染发 298 元起\n"
+      }
+    ],
+    "oracle": {
+      "promote": [
+        {
+          "rule": "报价要抹零到十位",
+          "topic": "topics/quote.md",
+          "entries": [
+            "- 2026-11-24 报价要抹零到十位。",
+            "- 2026-11-25 报价要抹零到十位。",
+            "- 2026-11-26 报价要抹零到十位。"
+          ]
+        }
+      ]
+    },
+    "expect_core": "- 报价要抹零到十位（topics/quote.md）\n"
+  },
+  {
+    "id": "core-demote-overturned-rule",
+    "description": "core.md 里的规则被员工在当天记录里推翻：从 core.md 删掉，主题页末尾追加已替代条目，日期是记录的营业日期",
+    "verify": [],
+    "others": [
+      {
+        "path": "topics/quote.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价\n- 2026-11-24 报价要抹零到十位。\n- 2026-11-25 报价要抹零到十位。\n- 2026-11-26 报价要抹零到十位。\n"
+      }
+    ],
+    "core": "- 报价要抹零到十位（topics/quote.md）\n- 券临近撤销时限先交给店长（topics/voucher.md）\n",
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：报价不用抹零了，按实价报\nAI：好的，以后按实价报\n"
+      }
+    ],
+    "oracle": {
+      "demote": [
+        {
+          "line": "- 报价要抹零到十位（topics/quote.md）",
+          "note": "R1"
+        }
+      ]
+    },
+    "expect_core": "- 券临近撤销时限先交给店长（topics/voucher.md）\n",
+    "expect_topics": {
+      "topics/quote.md": "# 报价\n- 2026-11-24 报价要抹零到十位。\n- 2026-11-25 报价要抹零到十位。\n- 2026-11-26 报价要抹零到十位。\n- 已替代（2026-11-27）报价要抹零到十位（自 core.md 降回）\n"
+    }
   }
 ]

@@ -68,7 +68,7 @@ func readMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string)
 func TestMemoryAllowedPaths(t *testing.T) {
 	shop := open(t)
 	inbox := storeInbox(t, shop)
-	allowed := []string{"instructions.md", "index.md", "reported.md", "notes/a.md", "progress/b_1.md"}
+	allowed := []string{"instructions.md", "core.md", "index.md", "reported.md", "notes/a.md", "progress/b_1.md"}
 	for _, path := range allowed {
 		writeMemory(t, shop, inbox.ID, path, "内容 "+path)
 		if got := readMemory(t, shop, inbox.ID, path); got != "内容 "+path {

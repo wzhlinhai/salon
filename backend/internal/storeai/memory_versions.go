@@ -41,7 +41,7 @@ func RegisterMemoryVersions(r *ops.Registry) {
 // ListAIMemoryVersionsInput 选一套 AI 记忆里的一个文件。
 type ListAIMemoryVersionsInput struct {
 	Scope string `json:"scope" enum:"store,me" doc:"store 是门店的记忆（老板）；me 是本人的记忆"`
-	Path  string `json:"path" doc:"instructions.md、reported.md、notes/<名>.md 或 progress/<名>.md；index.md 由系统维护，没有版本"`
+	Path  string `json:"path" doc:"instructions.md、core.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；index.md 由系统维护，没有版本"`
 }
 
 // AIMemoryVersion 是一个记忆版本：改前的内容被哪次改动换掉了。内容另用 get_ai_memory_version 取，列表里没有。
@@ -177,7 +177,7 @@ func listDeletedAIMemoryFiles(ctx context.Context, env ops.Env, in *ListDeletedA
 	return out, nil
 }
 
-// restoreAIMemoryVersion 把文件写回版本记下的内容、种类和耐久度，来源记为手动（所以整理不再动它），主题页保留原来源以便后续继续整理；
+// restoreAIMemoryVersion 把文件写回版本记下的内容、种类和耐久度，来源记为手动（所以整理不再动它），主题页和 core.md 保留原来源以便后续继续整理；
 // 文件还在时，被覆盖掉的当前内容另记一个 restore 版本；文件已删除时没有当前内容，记一个 existed=false、内容为空的 restore 版本，只说明谁在何时恢复了它。
 func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemoryVersionInput) (*MemoryFileContent, error) {
 	row, inboxID, err := memoryVersionInScope(ctx, env, in.Scope, in.ID)
@@ -188,7 +188,7 @@ func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemor
 		return nil, ops.Rule("这一版之前文件还不存在，不能恢复成它；选更早的版本")
 	}
 	meta := MemoryMeta{Kind: stringValue(row.Kind), Source: SourceManual, Durable: row.Durable}
-	if isMemoryTopic(row.Path) {
+	if isMemoryTopic(row.Path) || row.Path == coreMemoryPath {
 		meta.Source = row.FileSource
 	}
 	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: &env.Caller.StaffID}

@@ -319,7 +319,7 @@ SELECT count(*)::bigint AS count FROM ai_memory_files WHERE inbox_id = sqlc.arg(
 
 -- name: ListAlwaysMemoryFiles :many
 SELECT path, content FROM ai_memory_files
-WHERE inbox_id = sqlc.arg(inbox_id) AND path IN ('instructions.md','index.md','reported.md')
+WHERE inbox_id = sqlc.arg(inbox_id) AND path IN ('instructions.md','core.md','index.md','reported.md')
 ORDER BY path;
 
 -- name: LockOutboxSubject :exec
