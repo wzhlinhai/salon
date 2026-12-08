@@ -171,11 +171,45 @@ export default defineAppConfig({
         label: 'font-normal text-default'
       }
     },
+    // 开关（温润）：关着是暖灰槽，开了是墨色；手柄是平放的纸（shadow-paper），不用默认的大黑影；旁边的字常规字重。
+    switch: {
+      slots: {
+        thumb: 'shadow-paper',
+        label: 'font-normal text-default'
+      },
+      defaultVariants: { color: 'neutral' }
+    },
+    // 单选（温润，样稿 C 的分段选择器）：暖灰底槽，选中的一段变白、浮起一点；没有小圆点。
+    // 全站的单选都是两三个短选项横排，一律用这一种；圆点留给以后真有长列表的地方（写 variant="list"）。
+    radioGroup: {
+      slots: { label: 'font-normal text-current' },
+      variants: {
+        variant: {
+          card: {
+            fieldset: 'w-fit gap-0 rounded-full bg-accented p-1',
+            item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-muted hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
+          }
+        }
+      },
+      // 真的单选按钮铺满整段、透明：点胶囊任何地方都能选（默认藏成 1px，只有点到字上才算）。
+      compoundVariants: [
+        { variant: 'card', indicator: 'hidden', class: { item: 'relative', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-full opacity-0' } }
+      ],
+      defaultVariants: { variant: 'card', indicator: 'hidden', color: 'neutral' }
+    },
+    // 警示框（温润）：浅色块底、深色字，不描边；出错用浅红、提醒用浅黄，和提示条、标签同一套色块。
+    alert: {
+      slots: { root: 'rounded-card px-4 py-3', title: 'font-normal' },
+      compoundVariants: [
+        { variant: 'subtle', color: 'error', class: { root: 'bg-tag-red text-highlighted ring-0' } },
+        { variant: 'subtle', color: 'warning', class: { root: 'bg-tag-yellow text-highlighted ring-0' } }
+      ]
+    },
     // 提示条（样稿 25）：墨色底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 照 Notion 的提示：矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
     toast: {
       slots: {
-        root: 'bg-inverted ring-0 shadow-lift rounded-md px-4 py-2 items-center w-fit max-w-full mx-auto',
+        root: 'bg-inverted ring-0 shadow-lift rounded-full px-5 py-2 items-center w-fit max-w-full mx-auto',
         wrapper: 'w-auto flex-initial',
         title: 'text-inverted font-normal',
         description: 'text-inverted/70',
