@@ -108,11 +108,25 @@ async function openFromQuery() {
     openOrderModal.value?.begin(res.data, null, null, itemIDs)
     return true
   }
+  // 预约页点到店占用带 ?order=：直接选中这张挂单；已经结了或撤了就说一声。
+  if (typeof route.query.order === 'string') {
+    const orderID = route.query.order
+    await router.replace({ query: { ...route.query, order: undefined } })
+    // 已经停在收银页时挂单列表可能是旧的，找不到先重读一次。
+    let target = openOrders.value.find(o => o.id === orderID)
+    if (!target) {
+      await loadOrders()
+      target = openOrders.value.find(o => o.id === orderID)
+    }
+    if (target) await selectOrder(target)
+    else toast.add({ title: '这张单已经结了或撤了', color: 'warning' })
+    return true
+  }
   return false
 }
 
-watch(() => route.query.open, (open) => {
-  if (open && businessDate.value) void openFromQuery()
+watch(() => [route.query.open, route.query.order], ([open, order]) => {
+  if ((open || order) && businessDate.value) void openFromQuery()
 })
 
 // —— 挂单列表 ——

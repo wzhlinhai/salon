@@ -680,3 +680,38 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
   await expect(page.locator('[data-booking-grid]')).toBeVisible()
   await expect(error).toHaveCount(0)
 })
+
+// #626：没预约直接到店开了单，预约网格上这位员工那一列画出占用，点开去收银这张单。
+test('到店开的单在做的人那一列画成占用，点开去收银', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const staff = await hire('发型师')
+  const position = await api<{ id: string }>(token, 'create_position', { name: `占用岗位${suffix}` })
+  const item = await api<{ id: string, name: string }>(token, 'create_item', {
+    name: `占用项目${suffix}`,
+    kind: 'service',
+    price: '100.00',
+    discountable: true,
+    labor_fee_amount: null,
+    labor_fee_percent: null,
+    duration_minutes: 60,
+    bookable: true,
+    positions: [{ position_id: position.id, required: true }],
+    level_prices: [],
+    member_prices: []
+  })
+  const customer = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `到店顾客${suffix}`, phone: phone() })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="${order.id}"]`)
+  await expect(walk).toContainText(customer.customer.name)
+  await expect(walk).toContainText('到店 · 正在做')
+  await walk.click()
+  await expect(page).toHaveURL(/\/cashier$/)
+  await expect(page.getByTestId('selected-order')).toContainText(item.name)
+})

@@ -764,6 +764,20 @@ test('没发成的话只能复制，不能撤回和修改', async ({ page }) => 
   await expect(asked.getByTestId('ai-revise')).toHaveCount(0)
 })
 
+// #627：回话里的加粗、列表照样排出来，尖括号和脚本当字显示。
+test('AI 回话的加粗和列表排好版，带脚本的原话当字显示', async ({ page }) => {
+  const reply = '今天实收 **¥1,280**：\n- 现金 ¥300\n- 微信 ¥980\n\n顾客备注：<script>window.__injected = 1</script>'
+  await mockChat(page, () => ({ reply, conversation_id: CONVERSATION }))
+  await login(page, owner.account, owner.password)
+  await sayToAi(page, '今天收了多少')
+  const answer = aiPanel(page).getByTestId('ai-reply')
+  await expect(answer.locator('strong')).toHaveText('¥1,280')
+  await expect(answer.getByRole('listitem')).toHaveText(['现金 ¥300', '微信 ¥980'])
+  await expect(answer).toContainText('顾客备注：<script>window.__injected = 1</script>')
+  await expect(answer).not.toContainText('**')
+  expect(await page.evaluate(() => (window as unknown as { __injected?: number }).__injected)).toBeUndefined()
+})
+
 // #464：AI 边想边说。流里的事件一次给完、不发 done，流结束后面板退回轮询，轮询放行前能看到流式显示的样子。
 function sse(events: [string, object][]) {
   return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')

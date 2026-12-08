@@ -568,6 +568,8 @@ async function checkout() {
   const doneName = headName.value
   const doneTotal = preview.value.net
   const doneCustomer = identified.value && can('customer.view') ? target.customer_id : ''
+  // 「记配方」直接打开这张单第一个服务项目的录入处；只买了卖品的单没有配方可记。
+  const doneService = target.items.find(item => item.item_kind === 'service' && !item.removed_at)?.id
   const current = orderGuard.hold()
   busy.value = true
   try {
@@ -583,9 +585,9 @@ async function checkout() {
     toast.add({
       title: `${doneName}结好了 ${yuanFixed(doneTotal)}`,
       color: 'success',
-      duration: doneCustomer ? 8000 : undefined,
+      duration: doneCustomer && doneService ? 8000 : undefined,
       orientation: 'horizontal',
-      actions: doneCustomer ? [{ label: '记配方', color: 'neutral', variant: 'link', onClick: () => void navigateTo(`/customers/${doneCustomer}`) }] : undefined
+      actions: doneCustomer && doneService ? [{ label: '记配方', color: 'neutral', variant: 'link', onClick: () => void navigateTo(`/customers/${doneCustomer}?record=${doneService}`) }] : undefined
     })
     emit('checked-out', data.items[0]?.checkout_id)
   } finally {
@@ -724,7 +726,7 @@ defineExpose({ select, clear, refresh, voided })
 
       <p v-if="orderGlance?.formula" class="mt-8 text-meta text-muted" data-testid="order-formula">
         配方记在顾客档案里：{{ orderGlance.formula.formula }}（{{ monthDay(orderGlance.formula.date) }} {{ orderGlance.formula.item }}）。
-        <NuxtLink :to="`/customers/${order.customer_id}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
+        <NuxtLink :to="`/customers/${order.customer_id}?record=${orderGlance.formula.orderItemID}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
       </p>
     </template>
   </section>
