@@ -254,6 +254,25 @@ const visits = computed(() => {
   return list
 })
 const lastVisit = computed(() => visits.value[0] ?? null)
+
+// 就地记配方：同一时间只开一处。从收银「记配方」「改配方」来时网址带 ?record=项目行，读到这一行就直接打开并滚过去。
+const recordEditing = ref<string | null>(null)
+const recordLabel = (item: HistoryItem) => item.record ? `改${item.item.name}的记录` : `记${item.item.name}的配方`
+
+// 保存期间做过的头发可能被重读过，按项目行找当前那一份再写上。
+function recordSaved(item: HistoryItem, record: components['schemas']['ServiceRecord']) {
+  const current = history.items.value.find(row => row.order_item_id === item.order_item_id)
+  if (current) current.record = record
+  recordEditing.value = null
+}
+
+watch(() => [route.query.record, history.items.value] as const, async ([target]) => {
+  if (typeof target !== 'string' || !history.items.value.some(item => item.order_item_id === target)) return
+  recordEditing.value = target
+  router.replace({ query: { ...route.query, record: undefined } })
+  await nextTick()
+  document.querySelector(`[data-record-form="${target}"]`)?.scrollIntoView({ block: 'center' })
+})
 const feedbackNames: Record<string, string> = { satisfied: '满意', neutral: '一般', unsatisfied: '不满意' }
 const weekdays = ['日', '一', '二', '三', '四', '五', '六']
 const weekday = (date: string) => `星期${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
@@ -524,6 +543,7 @@ const logEntries = computed(() => logs.items.value.map(entry => ({ entry, change
 watch(() => props.id, () => {
   customerGuard.next()
   memoryEditing.value = null
+  recordEditing.value = null
   customer.value = null
   editing.value = false
   phoneOpen.value = false
@@ -616,14 +636,18 @@ onBeforeUnmount(() => {
                 <div v-else class="box space-y-3">
                   <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekday(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
                   <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
-                  <template v-for="item in lastVisit.items" :key="item.order_item_id">
-                    <div v-if="item.record?.formula" class="rounded-card bg-tag-gray px-3 py-2 text-sm">
-                      <p class="text-meta text-toned">{{ item.item.name }} · 配方</p>
-                      <p class="whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
-                    </div>
-                    <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">做成</span>{{ item.record.result }}</p>
-                    <p v-if="item.record?.feedback" class="text-sm"><span class="me-2 text-meta text-muted">顾客觉得</span>{{ feedbackNames[item.record.feedback] }}</p>
-                  </template>
+                  <div v-for="item in lastVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
+                    <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
+                    <template v-else>
+                      <div v-if="item.record?.formula" class="rounded-card bg-tag-gray px-3 py-2 text-sm">
+                        <p class="text-meta text-toned">{{ item.item.name }} · 配方</p>
+                        <p class="whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
+                      </div>
+                      <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">做成</span>{{ item.record.result }}</p>
+                      <p v-if="item.record?.feedback" class="text-sm"><span class="me-2 text-meta text-muted">顾客觉得</span>{{ feedbackNames[item.record.feedback] }}</p>
+                      <UButton size="xs" color="neutral" variant="ghost" class="-ms-2" icon="i-lucide-pencil-line" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
+                    </template>
+                  </div>
                   <div v-if="can('order.create')" class="flex justify-end">
                     <UButton :to="againLink" icon="i-lucide-repeat">照这个开单</UButton>
                   </div>
@@ -632,11 +656,17 @@ onBeforeUnmount(() => {
               <section v-if="visits.length > 1" data-testid="customer-earlier">
                 <h2 class="sec">更早</h2>
                 <div class="divide-y divide-default">
-                  <div v-for="visit in visits.slice(1)" :key="visit.orderID" data-testid="customer-visit" class="grid grid-cols-[5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
+                  <div v-for="visit in visits.slice(1)" :key="visit.orderID" data-testid="customer-visit" class="group/row grid grid-cols-[5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
                     <span class="text-meta text-muted tabular-nums">{{ shortDate(visit.date) }}</span>
-                    <div class="min-w-0">
+                    <div class="min-w-0 space-y-1">
                       <p>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></p>
                       <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">配方 {{ item.record!.formula }}</p>
+                      <template v-for="item in visit.items" :key="item.order_item_id">
+                        <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" class="mt-2" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
+                      </template>
+                      <div class="flex flex-wrap gap-x-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
+                        <UButton v-for="item in visit.items.filter(i => recordEditing !== i.order_item_id)" :key="item.order_item_id" size="xs" color="neutral" variant="ghost" class="-ms-2" :aria-label="`${shortDate(visit.date)} ${recordLabel(item)}`" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -10,8 +10,10 @@ type Actor = components['schemas']['AppointmentActor']
 type Customer = components['schemas']['Customer']
 type Item = components['schemas']['Item']
 type StaffOption = components['schemas']['StaffOption']
+type Walkin = components['schemas']['WalkinOccupancyView']
 
 const api = useApi()
+const NuxtLinkComponent = resolveComponent('NuxtLink')
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
@@ -92,6 +94,8 @@ const hours = ref({ open: '09:00', close: '22:00' })
 const staff = ref<StaffOption[]>([])
 const items = ref<Item[]>([])
 const entries = ref<Appointment[]>([])
+// 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
+const walkIns = ref<Walkin[]>([])
 const loading = ref(false)
 const showCancelled = ref(true)
 const dayGuard = useRequestGuard()
@@ -137,7 +141,7 @@ const staffColumns = computed(() => {
   for (const person of staff.value) {
     if (person.active) byID.set(person.id, person)
   }
-  for (const entry of entries.value) {
+  for (const entry of [...entries.value, ...walkIns.value]) {
     if (!byID.has(entry.staff.id)) byID.set(entry.staff.id, { id: entry.staff.id, name: entry.staff.name, active: false })
   }
   return [...byID.values()]
@@ -162,7 +166,18 @@ function visibleEntries(staffID: string) {
   return entries.value.filter(entry => entry.staff.id === staffID && (showCancelled.value || entry.status !== 'cancelled'))
 }
 
-function entryStyle(entry: Appointment) {
+// 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
+// 从预约开出来的单已经画在预约块上（正在做），不再叠一块。
+function visibleWalkIns(staffID: string) {
+  const booked = new Set(entries.value.map(entry => entry.order_id).filter(Boolean))
+  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(walk.order_id))
+}
+
+function walkInTitle(walk: Walkin) {
+  return walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
+}
+
+function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
   const start = Math.max(openMinutes.value, clockMinutes(storeTime(entry.starts_at)))
   const end = Math.max(start + 1, Math.min(closeMinutes.value, clockMinutes(storeTime(entry.ends_at))))
   return {
@@ -242,6 +257,7 @@ async function loadDay() {
     }
     dayError.value = ''
     entries.value = appointmentResult.data.entries
+    walkIns.value = appointmentResult.data.walk_ins
     const hoursSetting = settingsResult.data.settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
   } finally {
@@ -263,6 +279,7 @@ async function goToday() {
 
 watch(day, () => {
   entries.value = []
+  walkIns.value = []
   void loadDay()
 })
 
@@ -815,6 +832,20 @@ function actorLabel(actor: Actor) {
               <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ entryLine(entry) }}</span>
               <span class="sr-only">{{ storeTime(entry.starts_at) }}–{{ storeTime(entry.ends_at) }} · {{ statusLabels[entry.status] }}</span>
             </button>
+            <component
+              :is="can('order.create') ? NuxtLinkComponent : 'div'"
+              v-for="walk in visibleWalkIns(person.id)"
+              :key="`walk-${walk.order_id}-${walk.starts_at}`"
+              :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
+              class="entry entry-serving absolute inset-x-1 z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
+              :style="entryStyle(walk)"
+              :data-walkin="walk.order_id"
+            >
+              <span class="block truncate text-sm font-medium">{{ walkInTitle(walk) }}</span>
+              <span class="block truncate text-muted">到店 · 正在做</span>
+              <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
+            </component>
           </div>
         </div>
         <div v-if="!staffColumns.length" class="p-6 text-sm text-muted">还没有可在职员工</div>
