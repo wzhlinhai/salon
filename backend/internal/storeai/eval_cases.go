@@ -145,8 +145,14 @@ type AgentCase struct {
 // SetupRejectFixtureAftersale 拒绝共用夹具里唯一待审批的售后单，让“待审批售后单”这一项为 0。
 const SetupRejectFixtureAftersale = "reject_fixture_aftersale"
 
+// SetupApproveFixtureAftersale 批准共用夹具里的返工单。
+const SetupApproveFixtureAftersale = "approve_fixture_aftersale"
+
+// SetupApproveFixtureRefund 在夹具里建立并批准一张部分退款单。
+const SetupApproveFixtureRefund = "approve_fixture_refund"
+
 // AgentSetups 是 AgentCase.Setup 允许的名字。
-var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true}
+var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true, SetupApproveFixtureAftersale: true, SetupApproveFixtureRefund: true}
 
 // AgentSuite 是门店运行用例文件和它的内容哈希。
 type AgentSuite struct {

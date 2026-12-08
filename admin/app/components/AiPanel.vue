@@ -229,7 +229,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             <!-- AI 的话：复制按钮紧贴正文，和人那边气泡到按钮的距离看着一样（正文行高下面已经留了半行空，按钮不再加间距）；下面有草稿卡时隔 4px。 -->
             <div v-else>
               <div class="space-y-3">
-                <p class="text-sm leading-relaxed whitespace-pre-wrap text-pretty" :class="entry.failed ? 'text-ink-red' : 'text-highlighted'">{{ entry.content }}</p>
+                <AiText :text="entry.content" :class="entry.failed ? 'text-ink-red' : 'text-highlighted'" data-testid="ai-reply" />
                 <template v-if="conversationId">
                   <AiAnalysis v-for="analysis in entry.analyses ?? []" :key="analysis.id" :conversation-id="conversationId" :analysis="analysis" />
                 </template>
@@ -257,7 +257,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             </li>
           </ul>
           <!-- AI 边想边说：流里来的字先显示在这里，存库后换成取回的那条。 -->
-          <p v-if="sending && streaming?.text" class="text-sm leading-relaxed whitespace-pre-wrap text-pretty text-highlighted" data-testid="ai-streaming">{{ streaming.text }}</p>
+          <AiText v-if="sending && streaming?.text" :text="streaming.text" class="text-highlighted" data-testid="ai-streaming" />
           <p v-if="sending" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
             {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}

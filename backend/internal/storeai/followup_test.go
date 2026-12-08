@@ -186,6 +186,33 @@ func TestFollowUpWithoutSubjectSkipsDigestEvents(t *testing.T) {
 	}
 }
 
+func TestStorePromptPicksQueuedEventFlowBeforeDailyBlock(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	inbox := storeInbox(t, shop)
+	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("first"), storeai.Subject{}, "{}")
+	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{finalTurn("先办第一件"), finalTurn("两件都办了")}}}
+	model.before = func(call int) {
+		if call == 0 {
+			emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, source("late"), storeai.Subject{},
+				`{"periodic_key":"payroll_precheck","payload":{"month":"2026-10"}}`)
+		}
+	}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	if model.calls != 2 {
+		t.Fatalf("model calls = %d, want 2", model.calls)
+	}
+	const flow = "工资锁定前检查："
+	first, second := model.messages[0][0].Content, model.messages[1][0].Content
+	if strings.Contains(first, flow) {
+		t.Fatal("initial prompt included a flow before the event arrived")
+	}
+	flowAt, dayAt := strings.Index(second, flow), strings.Index(second, "今天营业日：")
+	if flowAt < 0 || dayAt < 0 || flowAt >= dayAt {
+		t.Fatalf("queued flow at %d, daily block at %d; want the flow before the daily block", flowAt, dayAt)
+	}
+}
+
 func TestDigestRunTakesNoFollowUp(t *testing.T) {
 	shop := open(t)
 	createDigestBusinessDay(t, shop, "2026-11-26", "90.00")

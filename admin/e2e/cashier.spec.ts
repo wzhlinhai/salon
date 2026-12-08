@@ -1005,3 +1005,42 @@ test('今日已结里改做的人：业绩改记给新员工，单上留改人�
   expect(saved.items[0]!.positions[0]!.staff_id).toBe(other.id)
   expect(saved.staff_changes).toHaveLength(1)
 })
+
+// #625：结账提示条的「记配方」直接打开档案里这张单的录入处，记下后「上次」显示；再改一次也跟着变。
+test('结账后点记配方，在顾客档案记下配方和反馈，改了再看', async ({ page }) => {
+  const { token, item, staff, customer } = await seed()
+  const order = await api<{ id: string, items: { id: string }[] }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await page.getByTestId('receipt-paper').getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '记配方', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`))
+
+  const form = page.locator(`[data-record-form="${order.items[0]!.id}"]`)
+  await expect(form.getByLabel('配方')).toBeFocused()
+  await form.getByLabel('配方').fill('7/1 + 6% 双氧 1:1 停 30 分')
+  await form.getByLabel('做成什么样').fill('自然棕，发尾稍亮')
+  await form.getByRole('radio', { name: '满意', exact: true }).check()
+  await form.getByRole('button', { name: '记下' }).click()
+  const last = page.getByTestId('customer-last')
+  await expect(form).toHaveCount(0)
+  await expect(last).toContainText('7/1 + 6% 双氧 1:1 停 30 分')
+  await expect(last).toContainText('自然棕，发尾稍亮')
+  await expect(last).toContainText('满意')
+
+  await last.getByRole('button', { name: `改${item.name}的记录` }).click()
+  await form.getByLabel('配方').fill('7/1 + 9% 双氧 1:1 停 25 分')
+  await form.getByRole('radio', { name: '一般', exact: true }).check()
+  await form.getByRole('button', { name: '记下' }).click()
+  await expect(form).toHaveCount(0)
+  await page.reload()
+  await expect(last).toContainText('7/1 + 9% 双氧 1:1 停 25 分')
+  await expect(last).toContainText('一般')
+  await expect(last).not.toContainText('满意')
+})

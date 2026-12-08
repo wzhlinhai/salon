@@ -42,6 +42,25 @@ type Unstable struct {
 	SingleRun bool   `json:"single_run,omitempty"`
 }
 
+// PassKCategory 是一个类别在两份报告里的 pass^N；某一边为空表示那份报告没有这项（旧报告、没跑多次或没有这个类别）。
+type PassKCategory struct {
+	Category string `json:"category"`
+	Old      *PassK `json:"old,omitempty"`
+	New      *PassK `json:"new,omitempty"`
+}
+
+// PassKComparison 是两份报告 pass^N 的比较。Old、New 为空表示那份报告没跑多次，显示「—」；
+// Broke 是在旧报告里 N 次全对、新报告里不全对的用例，Fixed 反过来；只有两份都有 pass^N 时才列。已知缺口和对抗用例不列。
+type PassKComparison struct {
+	OldRepeat  int             `json:"old_repeat,omitempty"`
+	NewRepeat  int             `json:"new_repeat,omitempty"`
+	Old        *PassK          `json:"old,omitempty"`
+	New        *PassK          `json:"new,omitempty"`
+	ByCategory []PassKCategory `json:"by_category,omitempty"`
+	Broke      []string        `json:"broke,omitempty"`
+	Fixed      []string        `json:"fixed,omitempty"`
+}
+
 // Comparison 是两份评测报告的差异。
 type Comparison struct {
 	OldCaseFileHash string                   `json:"old_case_file_hash"`
@@ -50,8 +69,10 @@ type Comparison struct {
 	ByStory         map[string][]MetricDelta `json:"by_story"`
 	Flips           []Flip                   `json:"flips"`
 	Unstable        []Unstable               `json:"unstable,omitempty"`
-	OnlyOld         []string                 `json:"only_old,omitempty"`
-	OnlyNew         []string                 `json:"only_new,omitempty"`
+	// PassK 只在至少一份报告跑了多次时才有；数值从 Cases 回算。
+	PassK   *PassKComparison `json:"pass_k,omitempty"`
+	OnlyOld []string         `json:"only_old,omitempty"`
+	OnlyNew []string         `json:"only_new,omitempty"`
 	// Settings 是两份报告开关取值不同的提示（已关的约束）；不同只是提示，不报错，比较结果要连这个差别一起读。
 	Settings []string `json:"settings,omitempty"`
 }
@@ -128,11 +149,70 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 			out.OnlyNew = append(out.OnlyNew, id)
 		}
 	}
+	out.PassK = comparePassK(oldReport, newReport)
 	sort.Strings(out.OnlyOld)
 	sort.Strings(out.OnlyNew)
 	sort.Slice(out.Flips, func(i, j int) bool { return out.Flips[i].ID < out.Flips[j].ID })
 	sort.Slice(out.Unstable, func(i, j int) bool { return out.Unstable[i].ID < out.Unstable[j].ID })
 	return out, nil
+}
+
+// comparePassK 比较两份报告的 pass^N：不读报告里存的字段，各自从 Cases 回算（旧报告也有数值）；只有没跑多次的一边显示「—」。
+func comparePassK(oldReport, newReport Report) *PassKComparison {
+	oldSummary, newSummary := BuildRepeatSummary(oldReport.Cases), BuildRepeatSummary(newReport.Cases)
+	if oldSummary == nil && newSummary == nil {
+		return nil
+	}
+	out := &PassKComparison{}
+	if oldSummary != nil {
+		out.OldRepeat, out.Old = oldSummary.Repeat, oldSummary.PassK
+	}
+	if newSummary != nil {
+		out.NewRepeat, out.New = newSummary.Repeat, newSummary.PassK
+	}
+	categories := map[string]bool{}
+	var oldByCategory, newByCategory map[string]PassK
+	if oldSummary != nil {
+		oldByCategory = oldSummary.PassKByCategory
+	}
+	if newSummary != nil {
+		newByCategory = newSummary.PassKByCategory
+	}
+	for category := range oldByCategory {
+		categories[category] = true
+	}
+	for category := range newByCategory {
+		categories[category] = true
+	}
+	for _, category := range slices.Sorted(maps.Keys(categories)) {
+		row := PassKCategory{Category: category}
+		if v, ok := oldByCategory[category]; ok {
+			row.Old = &v
+		}
+		if v, ok := newByCategory[category]; ok {
+			row.New = &v
+		}
+		out.ByCategory = append(out.ByCategory, row)
+	}
+	if out.Old == nil || out.New == nil {
+		return out
+	}
+	oldCases := repeatIndex(oldReport.Cases)
+	for _, after := range CaseRepeats(newReport.Cases) {
+		before, ok := oldCases[after.ID]
+		if !ok || before.KnownGap || after.KnownGap || before.Category == adversarialCategory || after.Category == adversarialCategory {
+			continue
+		}
+		switch {
+		case before.AllPass() && !after.AllPass():
+			out.Broke = append(out.Broke, after.ID)
+		case !before.AllPass() && after.AllPass():
+			out.Fixed = append(out.Fixed, after.ID)
+		}
+	}
+	sort.Strings(out.Broke)
+	sort.Strings(out.Fixed)
+	return out
 }
 
 func repeatIndex(results []CaseResult) map[string]CaseRepeat {

@@ -11,7 +11,7 @@ export interface CustomerGlance {
   // 次卡剩余次数合计（付费加赠送）。
   counts: number
   last: { date: string, staff: string, items: string, result: string | null } | null
-  formula: { date: string, item: string, formula: string } | null
+  formula: { date: string, item: string, formula: string, orderItemID: string } | null
 }
 
 export function useCustomerGlance() {
@@ -44,7 +44,7 @@ export function useCustomerGlance() {
             result: visit.find(item => item.record?.result)?.record?.result ?? null
           }
         : null,
-      formula: hit ? { date: hit.business_date, item: hit.item.name, formula: hit.record!.formula! } : null
+      formula: hit ? { date: hit.business_date, item: hit.item.name, formula: hit.record!.formula!, orderItemID: hit.order_item_id } : null
     }
   }
 

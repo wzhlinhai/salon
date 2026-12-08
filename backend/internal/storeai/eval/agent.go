@@ -119,6 +119,10 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		result.Error = err.Error()
 		return result
 	}
+	if err := applyAgentSetup(tb, f, testCase.Setup); err != nil {
+		result.Error = err.Error()
+		return result
+	}
 	expected, err := resolvedExpectedCalls(f, testCase.ExpectedCalls)
 	if err != nil {
 		result.Error = err.Error()
@@ -131,10 +135,6 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		return result
 	}
 	if err := seedAgentReminders(tb, ctx, f, testCase); err != nil {
-		result.Error = err.Error()
-		return result
-	}
-	if err := applyAgentSetup(tb, f, testCase.Setup); err != nil {
 		result.Error = err.Error()
 		return result
 	}
@@ -595,6 +595,18 @@ func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 		switch name {
 		case storeai.SetupRejectFixtureAftersale:
 			f.Shop.Call(tb, f.Shop.Owner, "reject_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
+		case storeai.SetupApproveFixtureAftersale:
+			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
+			// 模拟事件快照里的服务员工在门店运行前已经离职。
+			f.Shop.Call(tb, f.Shop.Owner, "deactivate_staff", map[string]any{"staff_id": f.Refs["staff:小陈"]}, 200)
+		case storeai.SetupApproveFixtureRefund:
+			refund := f.Shop.Call(tb, f.Shop.Owner, "create_aftersale", map[string]any{
+				"order_id": f.Refs["order:今日已结"], "type": "partial_refund", "reason": "评测用退款",
+				"refund_lines": []any{map[string]any{"method": "cash", "amount": "10.00"}},
+			}, 200)
+			id := refund.Body["id"].(string)
+			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": id}, 200)
+			f.Refs["aftersale:今日单退款"] = id
 		default:
 			return fmt.Errorf("未知的 setup %q", name)
 		}
