@@ -75,6 +75,16 @@ const calendarValue = computed(() => toDate(model.value))
 const minValue = computed(() => toDate(props.min?.slice(0, props.month ? 7 : 10)))
 const maxValue = computed(() => toDate(props.max?.slice(0, props.month ? 7 : 10)))
 
+// 键盘打开月历时焦点落在选中的那天（没选就今天），方向键直接挪日子。弹层默认聚焦第一个按钮「上个月」，UCalendar 的 initial-focus 被它抢先。
+function focusDay(e: Event) {
+  const root = e.target as HTMLElement
+  const cell = root.querySelector<HTMLElement>('[data-reka-calendar-cell-trigger][data-selected]')
+    ?? root.querySelector<HTMLElement>('[data-reka-calendar-cell-trigger][data-today]')
+  if (!cell) return
+  e.preventDefault()
+  cell.focus()
+}
+
 function pick(d: unknown) {
   if (!(d instanceof CalendarDate)) return
   const iso = d.toString()
@@ -103,7 +113,7 @@ function pick(d: unknown) {
     @update:model-value="onInput"
   >
     <template #trailing>
-      <UPopover v-model:open="open" :content="{ align: 'end' }">
+      <UPopover v-model:open="open" :content="{ align: 'end', onOpenAutoFocus: focusDay }">
         <UButton
           icon="i-lucide-calendar"
           color="neutral"

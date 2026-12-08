@@ -318,7 +318,7 @@ async function remove(role: Role) {
       <template #body>
         <div>
           <!-- 标题式输入：不画框，聚焦时字下一道墨线（全站焦点圈在这里会框住整行大字）。 -->
-          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed focus-visible:shadow-[inset_0_-2px_0_var(--ui-primary)]">
+          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-hidden placeholder:text-dimmed focus-visible:shadow-[inset_0_-2px_0_var(--ui-primary)]">
           <p class="mt-2 text-sm text-toned" data-testid="role-sentence">{{ roleSentence(draftGrants, groups) }}</p>
         </div>
         <section v-for="g in groups" :key="g.key">
@@ -361,7 +361,7 @@ async function remove(role: Role) {
                     placeholder="不限天数"
                     :aria-label="`${d.label}的天数`"
                     :disabled="!mine(d.name)"
-                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary"
+                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-hidden placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary"
                   >天内
                 </span>
               </template>
