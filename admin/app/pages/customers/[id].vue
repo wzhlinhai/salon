@@ -61,7 +61,8 @@ async function load(withHistory = true) {
   const id = props.id
   const request = detailGuard.next()
   loadError.value = ''
-  if (can('audit_log.view')) logs.reload()
+  // 修改记录收在侧滑里，开着才读；关着先清掉，下次打开重读，看到的总是最新的。
+  if (can('audit_log.view') && logsOpen.value) logs.reload()
   else logs.clear()
   loadOverview()
   if (withHistory) {
@@ -314,6 +315,10 @@ const moreItems = computed(() => {
 const logsOpen = computed({
   get: () => route.query.tab === 'logs' && can('audit_log.view'),
   set: open => router.replace({ query: { ...route.query, tab: open ? 'logs' : undefined } })
+})
+
+watch(logsOpen, (open) => {
+  if (open) logs.reload()
 })
 
 const createdOn = computed(() => customer.value

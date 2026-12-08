@@ -44,7 +44,7 @@ export default defineAppConfig({
           classGroups: {
             'font-size': [{ text: ['meta', 'figure', 'title'] }],
             'shadow': [{ shadow: ['line', 'paper', 'lift'] }],
-            'rounded': [{ rounded: ['card', 'sheet', 'tick'] }]
+            'rounded': [{ rounded: ['card', 'sheet', 'tick', 'bubble'] }]
           }
         }
       }
@@ -92,7 +92,7 @@ export default defineAppConfig({
       slots: {
         content: 'divide-y-0 sm:max-w-[480px]',
         header: 'min-h-0 px-7 pt-7 pb-0 sm:px-7',
-        title: 'font-serif text-figure font-medium text-highlighted',
+        title: 'font-serif text-figure font-semibold text-highlighted',
         description: 'mt-1 text-meta text-muted',
         body: 'px-7 py-5 sm:px-7 sm:py-5',
         footer: 'justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
@@ -133,7 +133,7 @@ export default defineAppConfig({
         // 标题和正文之间不画线，只有按钮栏上方一道（样稿 22）。
         content: 'divide-y-0 sm:ring-0 sm:shadow-lift',
         header: 'min-h-0 px-6 pt-6 pb-0 sm:px-6',
-        title: 'font-serif text-figure font-medium text-highlighted',
+        title: 'font-serif text-figure font-semibold text-highlighted',
         description: 'mt-1 text-sm text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
         footer: 'justify-end gap-2 border-t border-default px-6 py-3 sm:px-6'
@@ -180,6 +180,7 @@ export default defineAppConfig({
       defaultVariants: { color: 'neutral' }
     },
     // 单选（温润，样稿 C 的分段选择器）：暖灰底槽，选中的一段变白、浮起一点；没有小圆点。
+    // 没选中的字用 text-toned：底槽是 bg-accented，text-muted 在上面只有 4.22:1，不够 AA。
     // 全站的单选都是两三个短选项横排，一律用这一种；圆点留给以后真有长列表的地方（写 variant="list"）。
     radioGroup: {
       slots: { label: 'font-normal text-current' },
@@ -187,7 +188,7 @@ export default defineAppConfig({
         variant: {
           card: {
             fieldset: 'w-fit gap-0 rounded-full bg-accented p-1',
-            item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-muted hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
+            item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-toned hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
           }
         }
       },

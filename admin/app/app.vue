@@ -286,8 +286,9 @@ onBeforeUnmount(() => clearInterval(draftTimer))
       <AiPanel />
       <!-- 问 AI 的常驻入口（照 Notion 右下角的 AI 按钮）：每一页、各种宽度都在右下角，面板打开时收起。
            页面底部都留了比它高的空白（正文 pb-16、面板 pb-16 / sm:pb-24，预约格子内部另留），滚到底时最后一个按钮能露出来。窄屏缩到 44px。 -->
+      <!-- v-show 不用 v-if：面板关上时焦点要回到这颗钮上，卸载了就跌回页面最上面。 -->
       <button
-        v-if="!aiOpen"
+        v-show="!aiOpen"
         type="button"
         aria-label="问 AI"
         title="问 AI"

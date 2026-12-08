@@ -783,17 +783,17 @@ function actorLabel(actor: Actor) {
       <UButton @click="newBooking">新建预约</UButton>
     </PageActions>
     <div class="flex flex-wrap items-center gap-2">
-      <div class="flex items-center">
+      <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
+      <div class="flex items-center gap-1">
+        <UButton color="neutral" variant="outline" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
         <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
         <UButton icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
       </div>
       <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
-      <p class="flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
+      <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
         <template v-if="!dayError">{{ dayBooked ? `约了 ${dayBooked} 位` : '还没有人约' }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位没到</span>
       </p>
-      <span v-if="day && day === businessDate" class="text-meta text-muted">今天</span>
-      <UButton v-else color="neutral" variant="outline" size="sm" @click="goToday">今天</UButton>
       <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />
       <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="ms-auto" />
       <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>

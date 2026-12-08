@@ -23,8 +23,8 @@ function ratio(a: string, b: string) {
   return (hi! + 0.05) / (lo! + 0.05)
 }
 
-// 灰字会落在的底：页面、侧栏、bg-muted、bg-elevated（含 AI 面板）、提醒条、泳道、斜纹格、行悬停。
-const surfaces = ['color-page', 'color-side', 'ui-bg-muted', 'ui-bg-elevated', 'color-ai-soft', 'color-notice', 'color-lane', 'color-hatch', 'color-row-hover']
+// 灰字会落在的底：页面、侧栏、bg-muted、bg-elevated（含 AI 面板）、提醒条、泳道、斜纹格、行悬停、输入框的暖灰填充（占位字）。
+const surfaces = ['color-page', 'color-side', 'ui-bg-muted', 'ui-bg-elevated', 'color-ai-soft', 'color-notice', 'color-lane', 'color-hatch', 'color-row-hover', 'color-field']
 
 describe('灰字对比度', () => {
   for (const text of ['ui-text-toned', 'ui-text-muted', 'ui-text-dimmed']) {
@@ -37,5 +37,10 @@ describe('灰字对比度', () => {
 
   it('bg-tag-gray 上只有 text-toned 够 4.5:1，说明字用它', () => {
     expect(ratio(token('ui-text-toned'), token('color-tag-gray'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // 分段选择器的底槽（URadioGroup、MethodPicker）是 bg-accented：没选中的字用 text-toned，text-muted 在上面不够。
+  it('bg-accented 上 text-toned ≥ 4.5:1', () => {
+    expect(ratio(token('ui-text-toned'), token('ui-bg-accented'))).toBeGreaterThanOrEqual(4.5)
   })
 })
