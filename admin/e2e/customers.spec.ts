@@ -461,14 +461,15 @@ test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async
   })
   await login(page, manager.account, manager.password)
   const startedLog = page.waitForRequest(r => r.url().endsWith('/api/ops/list_audit_log') && r.postDataJSON().target_id === a.id)
-  await page.goto(`/customers/${a.id}`)
+  // 修改记录开着侧滑才读，带 ?tab=logs 打开，迟到的日志和详情一起被挡住。
+  await page.goto(`/customers/${a.id}?tab=logs`)
   await Promise.all([started, startedLog])
   await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}`)
+    window.history.pushState({}, '', `/customers/${id}?tab=logs`)
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, b.id)
   const detail = page.getByTestId('customer-profile')
-  await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
+  await expect(detail.locator('h1')).toHaveText(b.name)
   const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/get_customer') && r.request().postDataJSON().id === a.id)
   const lateLogResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/list_audit_log') && r.request().postDataJSON().target_id === a.id)
   releaseA()
@@ -477,6 +478,8 @@ test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async
   await page.waitForTimeout(500)
   await expect(detail).toContainText(b.name)
   await expect(detail).not.toContainText(a.name)
+  await expect(page.getByRole('dialog', { name: '修改记录', exact: true })).not.toContainText(a.name)
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '修改顾客资料', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue(b.name)
 })
@@ -940,10 +943,17 @@ for (const op of ['get_customer', 'list_audit_log', 'get_settings']) {
       await blocked
       await route.fulfill({ status: 500, json: { detail: '迟到的详情错误' } })
     })
-    await page.goto(`/customers/${customer.id}`)
+    // 修改记录开着侧滑才读；侧滑遮住面包屑，就在页面内跳回顾客列表。
+    const logs = op === 'list_audit_log'
+    await page.goto(`/customers/${customer.id}${logs ? '?tab=logs' : ''}`)
     await pending
     const detail = page.getByTestId('customer-profile')
-    await page.getByTestId('parent-crumb').click()
+    if (logs) {
+      await page.evaluate(() => {
+        window.history.pushState({}, '', '/customers')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+    } else await page.getByTestId('parent-crumb').click()
     await expect(detail).toHaveCount(0)
     const response = page.waitForResponse(r => r.url().endsWith(`/api/ops/${op}`))
     release()

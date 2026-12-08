@@ -184,9 +184,11 @@ test('问 AI 各种宽度都在右下角，滚到底时不压住收银单和预�
   await clearOfFab('main')
   await fab.click()
   await expect(page.getByRole('dialog', { name: '问 AI' })).toBeVisible()
-  await expect(fab).toHaveCount(0)
+  await expect(fab).toBeHidden()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: '问 AI' })).toHaveCount(0)
+  // 按钮开着面板时只是藏起来，关掉面板焦点回到它身上。
+  await expect(fab).toBeFocused()
 
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.goto('/bookings')

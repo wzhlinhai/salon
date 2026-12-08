@@ -34,6 +34,18 @@ watch(open, async (value) => {
   sources.value = res.data?.items.filter(s => s.active) ?? []
 }, { immediate: true })
 
+// 来源多了（真实门店有十几个）不全铺开（DESIGN.md「从长名单里挑几个」）：前排放门店排在前面的 6 个，
+// 其余收进「更多」菜单；从菜单里挑上的也变成胶囊、排在前排末尾。
+const FRONT_SOURCES = 6
+const frontSources = computed(() => {
+  const front = sources.value.slice(0, FRONT_SOURCES)
+  const picked = sources.value.find(s => s.id === source.value)
+  return picked && !front.includes(picked) ? [...front, picked] : front
+})
+const moreSources = computed(() => sources.value
+  .filter(s => !frontSources.value.includes(s))
+  .map(s => ({ label: s.name, onSelect: () => pickSource(s.id) })))
+
 function pickSource(id: string) {
   source.value = source.value === id ? '' : id
 }
@@ -81,7 +93,7 @@ async function save(thenOrder: boolean) {
           <p class="mb-2 text-sm text-muted">怎么来的</p>
           <div class="flex flex-wrap gap-2" role="group" aria-label="怎么来的">
             <button
-              v-for="item in sources"
+              v-for="item in frontSources"
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
@@ -91,6 +103,12 @@ async function save(thenOrder: boolean) {
             >
               {{ item.name }}
             </button>
+            <UDropdownMenu v-if="moreSources.length" :items="moreSources">
+              <button type="button" class="inline-flex h-8 items-center gap-1 rounded-full px-3 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
+                更多 {{ moreSources.length }}
+                <UIcon name="i-lucide-chevron-down" class="size-3.5" aria-hidden="true" />
+              </button>
+            </UDropdownMenu>
           </div>
         </div>
         <button type="submit" class="hidden" aria-hidden="true" tabindex="-1" />

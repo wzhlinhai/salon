@@ -73,9 +73,9 @@ async function init() {
   businessDate.value = s.business_date
   items.value = i.data.items
   staffOptions.value = st.data.staff
-  await loadOrders()
+  // 在做的单和没关联的团购券互不依赖，一起读（团购券列表是子组件，等它渲染出来再读）。
   await nextTick()
-  await loadUnlinked()
+  await Promise.all([loadOrders(), loadUnlinked()])
   if (!await openFromQuery()) focusScan()
 }
 

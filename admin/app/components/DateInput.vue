@@ -39,6 +39,15 @@ const outOfRange = computed(() => {
 // 没写完、写错或超出范围时标红，读屏也读出"无效"。
 const invalid = computed(() => text.value !== '' && (!complete(text.value) || outOfRange.value))
 
+// 放在 UFormField 里时，Nuxt UI 用字段自己的报错状态（没报错就是 false）盖掉这里传下去的 aria-invalid，
+// 读屏就读不出「无效」。渲染完再把真实状态写到输入框上；字段本身报错时照样是 true。
+const field = useTemplateRef<{ inputRef?: HTMLInputElement | null }>('field')
+watch([invalid, () => field.value?.inputRef], ([bad, el]) => {
+  if (!el) return
+  if (bad) el.setAttribute('aria-invalid', 'true')
+  else if (el.getAttribute('aria-invalid') === 'true' && !el.getAttribute('aria-describedby')?.includes('-error')) el.removeAttribute('aria-invalid')
+}, { flush: 'post' })
+
 function onInput(v: string | number) {
   text.value = String(v)
   emitted = complete(text.value) ? text.value : ''
@@ -61,6 +70,7 @@ function pick(d: unknown) {
 
 <template>
   <UInput
+    ref="field"
     :model-value="text"
     :min="min"
     :max="max"
