@@ -58,7 +58,7 @@ type AIMemoryFileList struct {
 // GetAIMemoryFileInput 选一套 AI 记忆里的一个文件。
 type GetAIMemoryFileInput struct {
 	Scope string `json:"scope" enum:"store,me" doc:"store 是门店的记忆（老板）；me 是本人的记忆"`
-	Path  string `json:"path" doc:"instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md"`
+	Path  string `json:"path" doc:"instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md"`
 }
 
 // SetAIInstructionsInput 是 instructions.md 的新内容。

@@ -20,6 +20,10 @@ func topicReadOnly() error {
 	return ops.Rule("主题页只由夜间整理维护")
 }
 
+func coreReadOnly() error {
+	return ops.Rule("core.md 只由夜间整理维护")
+}
+
 // activeTopicContent 给召回层的正文只保留仍有效的条目，后台读取保留完整历史。
 func activeTopicContent(content string) string {
 	lines := strings.Split(content, "\n")

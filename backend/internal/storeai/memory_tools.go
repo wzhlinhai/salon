@@ -26,7 +26,7 @@ const (
 
 // memoryGuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
 const memoryGuidePrompt = "记忆：你有 memory_list、memory_read、memory_write、memory_delete 四个工具管自己的记忆文件。" +
-	"instructions.md 是人写的，你只能读、照着办；index.md 由系统维护，不用写。" +
+	"instructions.md 是人写的，你只能读、照着办；core.md 是夜间整理出的常驻规则，同样只读、照着办；index.md 由系统维护，不用写。" +
 	"业务数据（顾客喜好、发质等）只存编号，不复制进记忆；不写顾客姓名和手机号。" +
 	"进行中的事每件一个 progress/ 文件，写清做了什么、还剩什么、在等谁或等的请求编号，做完就删掉。" +
 	"告诉过谁什么，记进 reported.md，下次不重复说。员工明确让你记住的事（偏好、纠正、门店的做法）才记进 notes/，并标 kind；没让你记的纠正和偏好不用当场写，夜间整理会从当天记录里提炼。\n"
@@ -167,12 +167,14 @@ func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, pa
 	return MemoryFileContent{Path: path, Exists: true, Content: file.Content, Kind: stringValue(file.Kind), Source: file.Source, Durable: file.Durable}, nil
 }
 
-// checkAIWritable 拒绝 AI 写 instructions.md 和 index.md：前者是人写的，后者由代码维护。
+// checkAIWritable 拒绝 AI 写 instructions.md、core.md、index.md 和主题页：instructions.md 是人写的，core.md 和主题页只由夜间整理维护，index.md 由代码维护。
 func checkAIWritable(path string) error {
 	if isMemoryTopic(path) {
 		return topicReadOnly()
 	}
 	switch path {
+	case coreMemoryPath:
+		return coreReadOnly()
 	case "instructions.md":
 		return ops.Rule("instructions.md 是人写的，你只能读；要记的做法或纠正写进 notes/ 下的文件")
 	case "index.md":
@@ -188,6 +190,9 @@ func checkAIWritable(path string) error {
 func checkDeletablePath(path string) error {
 	if isMemoryTopic(path) {
 		return topicReadOnly()
+	}
+	if path == coreMemoryPath {
+		return coreReadOnly()
 	}
 	if !validMemoryPath(path) {
 		return memoryRuleError(ErrInvalidMemoryPath)
@@ -234,7 +239,7 @@ func memoryRuleError(err error) error {
 	case errors.Is(err, ErrMemoryPhone):
 		return ops.Rule("记忆里不写手机号，存顾客编号")
 	case errors.Is(err, ErrInvalidMemoryPath):
-		return ops.Rule("路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
+		return ops.Rule("路径只能是 instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
 	case errors.Is(err, ErrMemoryTooLarge):
 		return ops.Rule(fmt.Sprintf("内容超过 %d 字节，请精简", MaxMemoryFileBytes))
 	case errors.Is(err, ErrMemoryLimit):
@@ -243,7 +248,7 @@ func memoryRuleError(err error) error {
 	return err
 }
 
-// writeIndexed 写一个文件并重写 index.md（改前内容按 by 记版本）：必须在一个租户事务里调用。reported.md 不进索引，只写文件。
+// writeIndexed 写一个文件并重写 index.md（改前内容按 by 记版本）：必须在一个租户事务里调用。reported.md 和 core.md 不进索引，只写文件。
 func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta, by MemoryChange) error {
 	if err := checkMemoryContent(content); err != nil {
 		return err
@@ -251,7 +256,7 @@ func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID 
 	if err := WriteMemory(ctx, q, now, inboxID, path, content, meta, by); err != nil {
 		return err
 	}
-	if path == "reported.md" {
+	if path == "reported.md" || path == coreMemoryPath {
 		return nil
 	}
 	return reindexMemory(ctx, q, now, inboxID)
@@ -304,9 +309,9 @@ func indexTitle(firstLine string) string {
 	return truncateRunes(title, maxIndexLineRunes)
 }
 
-// formatMemory 是放进系统提示的三个常驻文件；后台运行和员工对话共用这一种格式。
+// formatMemory 是放进系统提示的四个常驻文件；后台运行和员工对话共用这一种格式。
 func formatMemory(m AlwaysMemory) string {
-	return fmt.Sprintf("instructions.md:\n%s\n\nindex.md:\n%s\n\nreported.md:\n%s", m.Instructions, m.Index, m.Reported)
+	return fmt.Sprintf("instructions.md:\n%s\n\ncore.md:\n%s\n\nindex.md:\n%s\n\nreported.md:\n%s", m.Instructions, m.Core, m.Index, m.Reported)
 }
 
 // runEventID 是一次运行处理的第一个收件箱事件的编号，记进记忆版本的来源；没有事件时为空。

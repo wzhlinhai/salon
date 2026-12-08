@@ -39,7 +39,7 @@ const (
 	nightlyTimeout = 3 * time.Minute
 )
 
-const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分四部分：\n" +
+const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理一次本收件箱的记忆。输入分五部分：\n" +
 	"一、「待核对」：当天由 AI 自动写下的笔记，每条后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）。" +
 	"如果笔记里的说法和调用过程里的工具结果明确矛盾，就改正它（给出改后的完整正文）；矛盾而且没有可保留的内容就删掉；其余一律不动，不确定时不要改。" +
 	"调用过程里没有提到的事不算矛盾。\n" +
@@ -52,9 +52,15 @@ const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理�
 	"四、「待归并笔记」列出本窗口内的新笔记路径，内容在前面。把持久有用的事实归入 topics/；被判为错误而删除的笔记不要用，改正过的只用改正后的内容。" +
 	"每个条目必须注明来源：窗口内的笔记路径，或当天记录的编号（如 R1），日期由代码写入。新主题页要有标题。员工改口时在 replaces 逐字填写主题页里被替代的整行（包括减号和日期），旧条目由代码保留并标已替代。" +
 	"若是补充新事实就省略 replaces；已替代的条目不再生效。\n" +
+	"五、「常驻规则」：当前 core.md 全文，每行一条「- 规则（主题页路径）」，白天每次运行都会加载。" +
+	"提升（promote）：主题页里多天反复出现、没被推翻的规则才提升进 core.md，给出 rule（一行规则）、topic（主题页路径）和 entries（该主题页里仍有效的条目整行，逐字照抄，至少引用三个不同日期的条目；不到三天的不提升）。" +
+	"降级（demote）：员工推翻了 core.md 里的规则时，给出 line（core.md 里被推翻的整行，逐字）和 note（推翻它的窗口内笔记路径或记录编号）；" +
+	"如果主题页里支撑这条规则的条目也已不成立，在 topics 里用 replaces 一并替代。" +
+	"core.md 有大小上限，只放最常用、最稳定的规则，宁缺毋滥。\n" +
 	"notes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要改删没出现在输入里的旧文件。\n" +
 	"只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/<名>.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}]," +
-	"\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}],\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md 或 R1\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]}。" +
+	"\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}],\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md 或 R1\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]," +
+	"\"promote\":[{\"rule\":\"一行规则\",\"topic\":\"topics/<名>.md\",\"entries\":[\"主题页里仍有效的条目整行\"]}],\"demote\":[{\"line\":\"core.md 里被推翻的整行\",\"note\":\"notes/<名>.md 或 R1\"}]}。" +
 	"没有要做的就把列表留空。"
 
 // memoryNightlyEvent 报告事件是不是夜间整理的周期事件。
@@ -145,6 +151,7 @@ type nightlyLoad struct {
 	verify     []nightlyNote           // 待核对：窗口内自动写下、有调用过程可核对的非人手写笔记
 	candidates []nightlyTopicCandidate // 窗口内自动写下的非人手写笔记路径（含没有调用过程的）
 	records    []nightlyRecord         // 当天有料的记录（#604），已按预算整条保留
+	core       memoryEntry             // core.md（#605）；文件不存在时 Path 为空
 	dropped    int                     // 超过记录预算整条舍掉的条数
 }
 
@@ -166,6 +173,9 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoa
 	}
 	for _, row := range rows {
 		load.entries = append(load.entries, memoryEntry{Path: row.Path, Kind: stringValue(row.Kind), Source: row.Source, Durable: row.Durable, Content: row.Content, Updated: row.UpdatedAt.Time})
+	}
+	if load.core, err = loadCoreMemory(ctx, q, inbox); err != nil {
+		return load, err
 	}
 	if !load.from.Before(load.to) {
 		return load, nil
@@ -377,6 +387,7 @@ func nightlyInput(load nightlyLoad) string {
 	for _, candidate := range load.candidates {
 		b.WriteString(candidate.path + "\n")
 	}
+	b.WriteString("\n常驻规则：\n" + load.core.Content)
 	return b.String()
 }
 
@@ -392,7 +403,9 @@ type nightlyReply struct {
 		From []string         `json:"from"`
 		Into consolidatedFile `json:"into"`
 	} `json:"merge"`
-	Topics []nightlyTopicUpdate `json:"topics"`
+	Topics  []nightlyTopicUpdate `json:"topics"`
+	Promote []nightlyPromotion   `json:"promote"`
+	Demote  []nightlyDemotion    `json:"demote"`
 }
 
 // nightlyMerge 是通过校验的一次合并：into 写入，from 里其余的删掉。
@@ -408,6 +421,9 @@ type nightlyPlan struct {
 	removed   []string
 	merges    []nightlyMerge
 	topics    []nightlyTopicWrite
+	core      *nightlyCore // 整理之后 core.md 应有的样子；没有提升和降级时为空
+	coreOver  int          // 提升后 core.md 会超过 MaxCoreMemoryBytes 时它的字节数（这一晚的提升因此全部不写）
+	notes     []string     // 要记日志但不算丢弃的事（例如降级时主题页不存在，只从 core.md 删了这行）
 	dropped   []string
 	touched   map[string]memoryEntry
 	absent    []string // 加载时尚不存在的目标路径：执行前要确认仍不存在
@@ -419,7 +435,7 @@ type nightlyCorrection struct {
 }
 
 func (p nightlyPlan) empty() bool {
-	return len(p.corrected)+len(p.deleted)+len(p.removed)+len(p.merges)+len(p.topics) == 0
+	return len(p.corrected)+len(p.deleted)+len(p.removed)+len(p.merges)+len(p.topics) == 0 && p.core == nil
 }
 
 // expiredProgress 是超过期限没更新的非人手写 progress/ 文件，夜间整理直接清掉。
@@ -532,6 +548,7 @@ func planNightly(parsed nightlyReply, load nightlyLoad, expired []string) nightl
 			}
 		}
 	}
+	planCore(parsed, load, byPath, candidates, &plan, drop)
 	return plan
 }
 
@@ -592,6 +609,11 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 		for _, row := range rows {
 			current[row.Path] = memoryEntry{Path: row.Path, Kind: stringValue(row.Kind), Source: row.Source, Durable: row.Durable, Content: row.Content, Updated: row.UpdatedAt.Time}
 		}
+		if core, err := loadCoreMemory(ctx, q, dbgen.AiInbox{ID: m.inbox}); err != nil {
+			return err
+		} else if core.Path != "" {
+			current[core.Path] = core
+		}
 		for path, seen := range plan.touched {
 			if c, ok := current[path]; !ok || !c.sameContent(seen) {
 				return errMemoryChanged
@@ -633,6 +655,17 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, until tim
 		}
 		for _, topic := range plan.topics {
 			if err := WriteMemory(ctx, q, m.now, m.inbox, topic.path, topic.content, MemoryMeta{Source: SourceAuto, Durable: true}, by); err != nil {
+				return err
+			}
+		}
+		if plan.core != nil {
+			var err error
+			if plan.core.Content == "" {
+				err = DeleteMemory(ctx, q, m.now, m.inbox, coreMemoryPath, by)
+			} else {
+				err = WriteMemory(ctx, q, m.now, m.inbox, coreMemoryPath, plan.core.Content, MemoryMeta{Source: SourceAuto, Durable: true}, by)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -739,6 +772,12 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if len(plan.dropped) > 0 {
 		log.Info("store ai: memory nightly dropped items", "inbox_id", in.Inbox.ID, "dropped", plan.dropped)
 	}
+	if plan.coreOver > 0 {
+		log.Info("store ai: memory nightly did not promote, core.md would be over the limit", "inbox_id", in.Inbox.ID, "bytes", plan.coreOver, "limit", MaxCoreMemoryBytes)
+	}
+	if len(plan.notes) > 0 {
+		log.Info("store ai: memory nightly core.md notes", "inbox_id", in.Inbox.ID, "notes", plan.notes)
+	}
 	if err := mem.applyNightly(ctx, plan, load.to); err != nil {
 		if errors.Is(err, errMemoryChanged) {
 			log.Info("store ai: memory nightly skipped, memory changed meanwhile", "inbox_id", in.Inbox.ID)
@@ -747,6 +786,6 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		return RunResult{}, err
 	}
 	paths := func(list []string) string { sort.Strings(list); return strings.Join(list, "、") }
-	return nightlyResult(fmt.Sprintf("夜间整理：读当天记录 %d 条（超预算舍掉 %d 条），核对 %d 条，改正 %d 条，删除 %d 条（%s），清理 progress/ %d 份，合并 %d 组，更新主题页 %d 份，丢弃 %d 项不合规的",
-		len(load.records), load.dropped, len(load.verify), len(plan.corrected), len(plan.deleted), paths(slices.Clone(plan.deleted)), len(plan.removed), len(plan.merges), len(plan.topics), len(plan.dropped)))
+	return nightlyResult(fmt.Sprintf("夜间整理：读当天记录 %d 条（超预算舍掉 %d 条），核对 %d 条，改正 %d 条，删除 %d 条（%s），清理 progress/ %d 份，合并 %d 组，更新主题页 %d 份，提升常驻规则 %d 条、降级 %d 条，丢弃 %d 项不合规的",
+		len(load.records), load.dropped, len(load.verify), len(plan.corrected), len(plan.deleted), paths(slices.Clone(plan.deleted)), len(plan.removed), len(plan.merges), len(plan.topics), plan.corePromoted(), plan.coreDemoted(), len(plan.dropped)))
 }

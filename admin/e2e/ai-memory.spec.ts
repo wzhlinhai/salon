@@ -271,3 +271,52 @@ test('夜间整理的主题页保留已替代条目，可看版本和恢复', as
   await expect(content).toContainText('临近撤销先找前台')
   await expect(content).not.toContainText('已替代')
 })
+
+test('夜间整理总结的常驻规矩单独一节，只能看和看以前的样子', async ({ page }, testInfo) => {
+  const updatedAt = '2026-11-30T03:00:00+08:00'
+  const earlier = '- 团购券先找核销的人（topics/coupon.md）\n'
+  const current = '- 团购券先找核销的人（topics/coupon.md）\n- 提醒合成一条早上发（topics/remind.md）\n'
+  const core = { path: 'core.md', title: '', source: 'auto', durable: true, kind: '', bytes: 120, updated_at: updatedAt }
+  const version = { id: 'test-core-version', path: 'core.md', origin: 'consolidate', action: 'consolidate', existed: true, created_at: updatedAt }
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.route('**/api/ops/list_ai_memory', route => route.fulfill({ json: { files: [core] } }))
+  await page.route('**/api/ops/get_ai_memory_file', (route) => {
+    const request = route.request().postDataJSON() as { path: string }
+    return route.fulfill({ json: request.path === 'core.md'
+      ? { ...core, exists: true, content: current }
+      : { path: request.path, exists: false, content: '' } })
+  })
+  await page.route('**/api/ops/list_ai_memory_versions', route => route.fulfill({ json: { versions: [version] } }))
+  await page.route('**/api/ops/get_ai_memory_version', route => route.fulfill({ json: { ...version, content: earlier } }))
+  await page.route('**/api/ops/restore_ai_memory_version', route => route.fulfill({ json: { ...core, exists: true, content: earlier } }))
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/ai-memory')
+  const section = page.getByTestId('memory-core')
+  const rules = section.getByTestId('memory-core-rules')
+  await expect(rules.getByRole('listitem')).toHaveText(['团购券先找核销的人', '提醒合成一条早上发'])
+  await expect(rules).not.toContainText('topics/')
+  await expect(page.locator('[data-memory-file="core.md"]')).toHaveCount(0)
+  await expect(section.getByRole('button', { name: /改|删/ })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('core-1366.png') })
+
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await section.getByTestId('memory-core-history').click()
+  const history = page.getByTestId('memory-versions')
+  await expect(history).toContainText('AI 整理记忆时改写了')
+  await history.locator('summary').click()
+  await history.getByRole('button', { name: '恢复成这一版' }).click()
+  await expect(rules.getByRole('listitem')).toHaveText(['团购券先找核销的人'])
+})
+
+test('没有常驻规矩时不显示那一节', async ({ page }) => {
+  await page.route('**/api/ops/list_ai_memory', route => route.fulfill({ json: { files: [] } }))
+  await page.route('**/api/ops/get_ai_memory_file', (route) => {
+    const request = route.request().postDataJSON() as { path: string }
+    return route.fulfill({ json: { path: request.path, exists: false, content: '' } })
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/ai-memory')
+  await expect(page.getByTestId('memory-instructions')).toBeVisible()
+  await expect(page.getByTestId('memory-core')).toHaveCount(0)
+})

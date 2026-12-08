@@ -18,6 +18,9 @@ const (
 	MaxMemoryFileBytes = 16384
 	// MaxMemoryFiles 是一个收件箱允许的记忆文件数。
 	MaxMemoryFiles = 200
+	// MaxCoreMemoryBytes 是常驻文件 core.md 的字节上限：它每次运行都全文加载，4KB 约一千多个 token，放几十条规则够用，
+	// 又不会明显拖慢每次调用。夜间整理写完会超过它时，这一晚的提升全部不写。
+	MaxCoreMemoryBytes = 4096
 )
 
 var memoryName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -69,7 +72,7 @@ type MemoryChange struct {
 	ActorID *uuid.UUID
 }
 
-// MemoryMeta 是一份记忆文件的种类、来源和耐久度；instructions.md、index.md、reported.md 的 Kind 为空。
+// MemoryMeta 是一份记忆文件的种类、来源和耐久度；instructions.md、core.md、index.md、reported.md 的 Kind 为空。
 type MemoryMeta struct {
 	Kind    string
 	Source  string
@@ -81,15 +84,19 @@ type MemoryFile struct {
 	Path      string    `json:"path"`
 	Bytes     int       `json:"bytes"`
 	UpdatedAt time.Time `json:"updated_at"`
-	Kind      string    `json:"kind" doc:"preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、index.md、reported.md 为空"`
+	Kind      string    `json:"kind" doc:"preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、core.md、index.md、reported.md 为空"`
 	Source    string    `json:"source" enum:"chat,manual,auto" doc:"chat 运行里模型写的、manual 人在后台写的、auto 自动提取写的"`
 	Durable   bool      `json:"durable" doc:"true 永久；false 临时，整理时可以清掉"`
-	Title     string    `json:"title" doc:"notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空"`
+	Title     string    `json:"title" doc:"notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、core.md、index.md、reported.md 为空"`
 }
 
-// AlwaysMemory 是每次运行都要加载的三个常驻文件；缺的文件按空字符串处理。
+// coreMemoryPath 是夜间整理从主题页提升出来的常驻规则文件：每次运行加载，白天只读，只由夜间整理维护。
+const coreMemoryPath = "core.md"
+
+// AlwaysMemory 是每次运行都要加载的四个常驻文件；缺的文件按空字符串处理。
 type AlwaysMemory struct {
 	Instructions string
+	Core         string
 	Index        string
 	Reported     string
 }
@@ -235,7 +242,7 @@ func memoryTitle(path, firstLine string) string {
 	return ""
 }
 
-// LoadAlwaysMemory 加载 instructions.md、index.md、reported.md；缺的按空字符串处理。
+// LoadAlwaysMemory 加载 instructions.md、core.md、index.md、reported.md；缺的按空字符串处理。
 func LoadAlwaysMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) (AlwaysMemory, error) {
 	rows, err := q.ListAlwaysMemoryFiles(ctx, inboxID)
 	if err != nil {
@@ -246,6 +253,8 @@ func LoadAlwaysMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) 
 		switch row.Path {
 		case "instructions.md":
 			out.Instructions = row.Content
+		case coreMemoryPath:
+			out.Core = row.Content
 		case "index.md":
 			out.Index = row.Content
 		case "reported.md":
@@ -257,7 +266,7 @@ func LoadAlwaysMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) 
 
 func validMemoryPath(path string) bool {
 	switch path {
-	case "instructions.md", "index.md", "reported.md":
+	case "instructions.md", coreMemoryPath, "index.md", "reported.md":
 		return true
 	}
 	for _, prefix := range []string{"notes/", "progress/", "topics/"} {
