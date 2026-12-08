@@ -337,7 +337,7 @@ async function submitVoid() {
           </div>
         </div>
         <UFormField label="撤单原因" required><UTextarea v-model="reason" :maxlength="200" placeholder="比如：项目开错了" /></UFormField>
-        <UFormField v-if="needPassword" label="登录密码" required help="撤单要先用你的登录密码开启授权，授权期间再撤单不用重复输入。输错次数和登录共用，错太多会暂时锁定登录">
+        <UFormField v-if="needPassword" label="登录密码" required help="输错太多次会暂时锁定登录">
           <UInput v-model="password" type="password" autocomplete="current-password" class="w-full" />
         </UFormField>
       </div>

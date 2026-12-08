@@ -95,7 +95,7 @@ function cellText(amount: number) {
       <ViewTabs v-model="part" :items="parts" label="看哪部分钱" testid="stored-value-part" />
     </div>
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" hint="检查网络后再试一次" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

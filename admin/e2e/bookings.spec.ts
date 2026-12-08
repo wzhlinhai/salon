@@ -122,7 +122,11 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(seeded.staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
   await booking.getByLabel('结束时间', { exact: true }).fill(end)
+  // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
+  const itemSearch = booking.getByLabel('搜索项目', { exact: true })
+  if (await itemSearch.isVisible()) await itemSearch.fill(seeded.item.name)
   await booking.getByRole('checkbox', { name: seeded.item.name }).click()
+  await expect(booking.getByRole('checkbox', { name: seeded.item.name })).toBeChecked()
   await booking.getByLabel('搜索顾客').fill(seeded.customer.name)
   await booking.getByRole('button', { name: '搜索', exact: true }).click()
   await booking.locator('[data-customer-results]').getByRole('button', { name: new RegExp(seeded.customer.name) }).click()
@@ -130,7 +134,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await booking.getByRole('button', { name: '保存', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
 
@@ -145,7 +149,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await detail.getByRole('button', { name: '改约', exact: true }).click()
   const reschedule = page.getByRole('dialog', { name: '改约预约', exact: true })
   await reschedule.getByLabel('开始时间', { exact: true }).fill(moved)
-  await reschedule.getByRole('button', { name: '保存', exact: true }).click()
+  await reschedule.getByRole('button', { name: '改约', exact: true }).click()
   await expect(reschedule).not.toBeVisible()
   await expect(detail.locator('[data-event-kind="reschedule"]')).toHaveCount(1)
   await expect(detail).toContainText(`${moved}`)
@@ -224,7 +228,7 @@ test('时段冲突时显示后端提示', async ({ page }) => {
   await booking.getByLabel('结束时间', { exact: true }).fill(secondEnd)
   await booking.getByLabel('姓名', { exact: true }).fill(`冲突顾客${seeded.suffix}`)
   await booking.getByLabel('手机号', { exact: true }).fill(phone())
-  await booking.getByRole('button', { name: '保存', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
 
   await expect(page.getByText(`该时段已有预约或占位：${existing.id}`, { exact: true })).toBeVisible()
   await expect(booking).toBeVisible()
@@ -290,7 +294,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await block.getByRole('button', { name: '保存', exact: true }).click()
+  await block.getByRole('button', { name: '占住', exact: true }).click()
   await expect(block).not.toBeVisible()
   await reload
 

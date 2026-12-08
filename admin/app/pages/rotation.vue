@@ -2,7 +2,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', description: '到岗的员工按顺序轮流接客。跳牌、休息、调整顺序都会留下记录。', art: 'chair' })
+definePageMeta({ permission: 'queue.view', title: '轮牌', art: 'chair' })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -561,11 +561,11 @@ function onMembersSaved() {
 
     <ListSkeleton v-if="!queuesLoaded" />
 
-    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌没有加载出来" hint="检查网络后重试">
+    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌没有加载出来">
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
     </EmptyState>
 
-    <EmptyState v-else-if="!activeQueues.length" art="chair" title="还没有轮牌队列" hint="先建一个队列，例如「剪发牌」，再选参加的员工和默认顺序">
+    <EmptyState v-else-if="!activeQueues.length" art="chair" title="还没有轮牌队列">
       <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
     </EmptyState>
 
@@ -650,7 +650,7 @@ function onMembersSaved() {
           </ul>
         </div>
 
-        <EmptyState v-if="!onDuty.length && !offDuty.length" art="chair" title="这个队列还没有成员" hint="选好参加的员工和默认顺序后，员工到店就能上牌">
+        <EmptyState v-if="!onDuty.length && !offDuty.length" art="chair" title="这个队列还没有成员">
           <UButton v-if="canOperate && queue" icon="i-lucide-users" @click="members?.start(queue)">选成员</UButton>
         </EmptyState>
 
@@ -720,7 +720,7 @@ function onMembersSaved() {
       <template #body>
         <UFormField label="休息多久（分钟）">
           <div class="flex flex-wrap items-center gap-2">
-            <UButton v-for="m in REST_PRESETS" :key="m" size="sm" color="neutral" :variant="restMinutes === m ? 'solid' : 'outline'" @click="restMinutes = m">{{ m }}</UButton>
+            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-4 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="restMinutes = m">{{ m }}</button>
             <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" />
           </div>
         </UFormField>
@@ -732,7 +732,7 @@ function onMembersSaved() {
       </template>
     </UModal>
 
-    <UModal v-model:open="moveOpen" :title="`调整 ${moveTarget?.staff.name ?? ''} 的顺序`" description="调整会留下记录，写明原因。">
+    <UModal v-model:open="moveOpen" :title="`调整 ${moveTarget?.staff.name ?? ''} 的顺序`">
       <template #body>
         <div class="space-y-5">
           <UFormField label="移到">
@@ -750,10 +750,10 @@ function onMembersSaved() {
       </template>
     </UModal>
 
-    <UModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'" :description="nameForm.id ? undefined : '例如剪发牌、助理牌。一名员工可以同时在几个队列里。'">
+    <UModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'">
       <template #body>
-        <UFormField label="名称" required>
-          <UInput v-model="nameForm.name" maxlength="20" class="w-full" @keydown.enter="submitName" />
+        <UFormField label="名称">
+          <UInput v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @keydown.enter="submitName" />
         </UFormField>
       </template>
       <template #footer>

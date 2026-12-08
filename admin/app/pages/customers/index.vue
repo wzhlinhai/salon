@@ -243,15 +243,27 @@ const responsibleName = computed(() => staff.value.find(s => s.id === responsibl
 const filterItems = computed(() => [[{
   label: '负责人',
   icon: 'i-lucide-user-round',
-  children: [staff.value.map(s => ({
-    label: s.name + (s.active ? '' : '（已停用）'),
+  // 停用的人收进末尾一个子菜单，不跟在职的排一长串。
+  children: [
+    staff.value.filter(s => s.active).map(responsibleOption),
+    ...(stoppedStaff.value.length
+      ? [[{ label: '已停用', icon: 'i-lucide-user-round-x', children: [stoppedStaff.value.map(responsibleOption)] }]]
+      : [])
+  ]
+}]])
+const stoppedStaff = computed(() => staff.value.filter(s => !s.active))
+
+function responsibleOption(s: { id: string, name: string }) {
+  return {
+    label: s.name,
     type: 'checkbox' as const,
     checked: responsible.value === s.id,
     onUpdateChecked: (checked: boolean) => {
       responsible.value = checked ? s.id : NONE
     }
-  }))]
-}]])
+  }
+}
+
 const moreItems = computed(() => [
   [
     { type: 'label' as const, label: '排序' },
@@ -432,7 +444,7 @@ async function handover() {
       </section>
       <LoadError v-if="loadError && !loading" title="顾客名册没有读出来" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
-        <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客" hint="换个手机号或姓名试试">
+        <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客">
           <UButton color="neutral" variant="outline" @click="clearFilters">清除筛选</UButton>
         </EmptyState>
         <EmptyState v-else v-bind="emptyTexts[segment]" art="chair" />
@@ -464,7 +476,7 @@ async function handover() {
       </template>
       <template #footer>
         <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assigning" @click="assign">确认分配</UButton>
+          <UButton :loading="assigning" @click="assign">交给 TA</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -487,7 +499,7 @@ async function handover() {
             <span v-if="!fromStaff || !toStaff" class="text-meta text-muted">选好交出和接手的员工</span>
             <span v-else-if="fromStaff === toStaff" class="text-meta text-muted">交出和接手不能是同一位员工</span>
           </template>
-          <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">确认交接</UButton>
+          <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">交接</UButton>
         </ModalActions>
       </template>
     </UModal>

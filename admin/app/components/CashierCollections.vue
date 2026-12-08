@@ -75,7 +75,7 @@ async function submitChange() {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="收款记录" description="结账时按收款方式自动登记，撤单时自动撤销。这里的退款、撤销只改收款记录，不改单的实收和业绩；退钱给顾客请走撤单或售后。">
+  <UModal v-model:open="open" title="收款记录" description="这里的退款、撤销只改收款记录，不改实收和业绩；退钱给顾客走撤单或售后。">
     <template #body>
       <div class="space-y-4">
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>

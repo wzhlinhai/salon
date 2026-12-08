@@ -136,8 +136,8 @@ function shiftText(s: Staff) {
       <ListSkeleton v-if="loading && !staff.length" />
       <LoadError v-else-if="loadError && !staff.length" title="员工名册没有读出来" :hint="loadError" @retry="load()" />
       <template v-else-if="!shown.length">
-        <EmptyState v-if="!staff.length" art="chair" title="还没有员工" hint="点右上角新建员工，再开登录账号和角色" />
-        <EmptyState v-else :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" :hint="search.trim() ? '换个姓名或编号试试' : undefined" />
+        <EmptyState v-if="!staff.length" art="chair" title="还没有员工" />
+        <EmptyState v-else :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />
       </template>
     </div>
 

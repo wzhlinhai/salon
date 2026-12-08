@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '团购商品', description: '美团、抖音上卖的团购，以及核销后对应店里哪个项目。', art: 'phone' })
+definePageMeta({ permission: 'settings.manage', title: '团购商品', art: 'phone' })
 
 type Deal = components['schemas']['Deal']
 type Item = components['schemas']['Item']
@@ -76,7 +76,7 @@ async function save() {
     <div class="overflow-x-auto">
       <ListSkeleton v-if="loading && !deals.length" :rows="3" />
       <LoadError v-else-if="loadError && !deals.length" title="团购商品没有读出来" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" hint="把美团、抖音上卖的团购商品录进来，核销和月底对账才对得上" />
+      <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" />
       <div
         v-for="deal in deals"
         :key="deal.id"
@@ -103,9 +103,9 @@ async function save() {
               <USelect v-if="!editing" v-model="platform" :items="platformItems" class="w-full" aria-label="平台" />
               <p v-else class="flex min-h-11 items-center">{{ platformLabel(editing.platform) }}</p>
             </UFormField>
-            <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" /></UFormField>
+            <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" class="w-full" /></UFormField>
           </div>
-          <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" /></UFormField>
+          <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" class="w-full" /></UFormField>
           <UFormField label="对应门店项目"><USelect v-model="itemID" :items="itemItems" class="w-full" aria-label="对应门店项目" placeholder="选择项目" /></UFormField>
           <USwitch v-if="editing" v-model="active" label="启用" />
         </div>

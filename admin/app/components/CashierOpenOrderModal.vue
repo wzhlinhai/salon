@@ -122,7 +122,7 @@ defineExpose({ begin, open })
 
 <!-- 大表单弹窗（样稿 18）：顶上浅底一条写顾客，中间挑项目、选做的人，底栏左边几项多久、右边合计和开单。 -->
 <template>
-  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" description="选好项目和做的人，开单后挂在左边「在做」里，做完再结账" :ui="{ content: 'sm:max-w-[600px]' }">
+  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :ui="{ content: 'sm:max-w-[600px]' }">
     <template #body>
       <div class="space-y-4">
         <div>
@@ -139,7 +139,7 @@ defineExpose({ begin, open })
         </div>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <UCheckbox v-model="designated" label="指定（顾客点名要谁做）" />
+          <UCheckbox v-model="designated" label="顾客点名要谁做" />
           <UCheckbox v-if="!pendingDeal" v-model="backfill" label="补录纸单" />
         </div>
         <UFormField v-if="backfill && !pendingDeal" label="纸单营业日" :help="`最多补录最近 ${backfillMaxDays} 个营业日`">

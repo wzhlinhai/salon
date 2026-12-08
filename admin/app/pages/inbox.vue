@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 待处理（工单 #424）：AI 起草等你确认的草稿和门店 AI 写给你的提醒放在一处，分组规则见 utils/inbox.ts。
-definePageMeta({ title: '待处理', width: 'narrow', description: 'AI 起草等你确认的单子，和门店 AI 发现要你处理的事。', art: 'curl' })
+definePageMeta({ title: '待处理', width: 'narrow', art: 'curl' })
 
 type DraftDetail = components['schemas']['Detail']
 type Draft = components['schemas']['Draft']
@@ -86,7 +86,6 @@ onMounted(() => load())
     <EmptyState
       v-else-if="empty"
       title="没有要处理的事"
-      hint="AI 起草等你确认的单子、门店 AI 发现要你处理的事，都会出现在这里。"
       data-testid="inbox-empty"
     />
     <template v-else>

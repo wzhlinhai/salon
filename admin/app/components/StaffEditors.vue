@@ -163,9 +163,7 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
           <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
           <UFormField label="岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
         </div>
-        <UFormField label="小程序预约">
-          <UCheckbox v-model="profile.self_bookable" label="顾客可在小程序预约" aria-label="顾客可在小程序预约" />
-        </UFormField>
+        <USwitch v-model="profile.self_bookable" label="顾客可在小程序预约" />
         <UFormField v-if="!editing" label="角色">
           <USelectMenu v-model="profile.role_ids" :items="roleItems" value-key="value" multiple class="w-full" />
         </UFormField>
@@ -178,7 +176,7 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
     </template>
   </UModal>
 
-  <UModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`" description="一个员工可以有多个角色，权限取各角色的并集。">
+  <UModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`">
     <template #body>
       <UFormField label="角色">
         <USelectMenu v-model="roleSelection" :items="roleItems" value-key="value" multiple class="w-full" />

@@ -55,7 +55,7 @@ function cell(value: string | number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" hint="检查网络后再试一次" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
@@ -70,7 +70,7 @@ function cell(value: string | number) {
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" art="chart" title="这段时间没有新客" hint="新顾客第一次结账后这里会有数" />
+        <EmptyState v-if="!rows.length" art="chart" title="这段时间没有新客" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="source-table">
             <thead class="border-b border-default text-sm text-muted">

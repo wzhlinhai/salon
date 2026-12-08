@@ -6,7 +6,7 @@ import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runCostText, runEventLa
 // AI 运行记录（工单 #462）：门店 AI 和本人的 AI 每次被事情叫起来做了什么。
 // 列表一行一次运行：为了什么事、现在什么状态、出没出错、计划做到哪；点开从右侧滑出这一次的经过。
 // 范围规则同 AI 记忆：门店的只有老板能看，「我的」只有本人能看。员工和 AI 的对话在对话页看，不在这里。
-definePageMeta({ title: 'AI 运行记录', width: 'narrow', description: 'AI 每次被事情叫起来，做了什么、卡在哪，都在这里。', art: 'bell' })
+definePageMeta({ title: 'AI 运行记录', width: 'narrow', art: 'bell' })
 
 type Schema = components['schemas']
 type Run = Schema['AIRun']
@@ -168,7 +168,7 @@ function prettyPayload(payload: unknown) {
 
     <ListSkeleton v-if="!loaded && !loadError" />
     <LoadError v-else-if="loadError && !items.length" title="运行记录没有读出来" :hint="loadError" @retry="load()" />
-    <EmptyState v-else-if="!items.length" title="还没有运行记录" :hint="scope === 'store' ? '门店里有核销、售后、交办这些事时，门店 AI 会被叫起来。' : '有人交给你事、或你的提醒到点时，你的 AI 会被叫起来。'" />
+    <EmptyState v-else-if="!items.length" title="还没有运行记录" />
 
     <section v-else data-testid="runs-list">
       <ul class="divide-y divide-default border-y border-default">

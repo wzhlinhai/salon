@@ -819,7 +819,7 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   const methods = dialog.getByRole('radiogroup', { name: '收款方式' })
   await expect(methods.getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
   await methods.getByRole('radio', { name: '微信', exact: true }).click()
-  await dialog.getByRole('button', { name: '确认收款' }).click()
+  await dialog.getByRole('button', { name: '收款', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(debts).toContainText('未还 ¥38.00')
   await expect(debts).toContainText('还 ¥50.00 · 微信')

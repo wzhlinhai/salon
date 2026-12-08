@@ -177,7 +177,7 @@ async function saveRevoke() {
       </template>
       <template #footer>
         <ModalActions @cancel="voidOpen = false">
-          <UButton :loading="voidSaving" @click="saveVoid">保存</UButton>
+          <UButton color="error" :loading="voidSaving" @click="saveVoid">作废</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -190,7 +190,7 @@ async function saveRevoke() {
       </template>
       <template #footer>
         <ModalActions @cancel="approvalOpen = false">
-          <UButton :loading="approvalSaving" @click="saveApproval">保存</UButton>
+          <UButton :loading="approvalSaving" @click="saveApproval">核准</UButton>
         </ModalActions>
       </template>
     </UModal>

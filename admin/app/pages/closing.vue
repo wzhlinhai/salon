@@ -386,7 +386,7 @@ function saveUnseal() {
       <h2 class="figure" data-testid="close-date">{{ dayLabel(date) }}</h2>
     </div>
 
-    <LoadError v-if="failed && !figures" title="这天的账没加载出来" hint="检查网络后再试一次" @retry="retry" />
+    <LoadError v-if="failed && !figures" title="这天的账没加载出来" @retry="retry" />
     <ListSkeleton v-else-if="!figures" :rows="5" />
 
     <template v-else>
@@ -465,7 +465,7 @@ function saveUnseal() {
         <p v-if="figures.unrecorded.count" class="mt-2 text-meta text-muted">另有 {{ figures.unrecorded.count }} 笔没记收款方式，共 {{ yuan(figures.unrecorded.amount) }}，单独列出不算进上面</p>
       </section>
 
-      <UFormField v-if="!sealed" label="备注" help="对不上的原因，日结时一起存下">
+      <UFormField v-if="!sealed" label="备注">
         <UTextarea ref="noteBox" v-model="note" :maxlength="200" :rows="2" class="w-full" placeholder="对不上的原因，例如：找零少了 5 元" />
       </UFormField>
       <p v-else-if="saved?.note" class="text-sm text-muted">备注：{{ saved.note }}</p>

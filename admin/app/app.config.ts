@@ -29,6 +29,11 @@ const squares = [
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const], class: 'outline-primary/10 focus-visible:outline-2' }
 
+// 输入类控件（温润）：不画框，填一层暖灰；悬停深一点，聚焦变白、描一道墨线（focusRing 再加一圈淡光晕）。
+// 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
+const filled = 'text-highlighted bg-field ring ring-inset ring-transparent hover:bg-elevated focus-visible:bg-default focus-within:bg-default disabled:bg-field'
+const filledField = { variants: { variant: { outline: filled } } }
+
 export default defineAppConfig({
   ui: {
     // 让 tailwind-merge 认得本站的档位类名（main.css 的 @theme），否则 text-meta 会被当成文字颜色，
@@ -39,7 +44,7 @@ export default defineAppConfig({
           classGroups: {
             'font-size': [{ text: ['meta', 'figure', 'title'] }],
             'shadow': [{ shadow: ['line', 'paper', 'lift'] }],
-            'rounded': [{ rounded: ['card'] }]
+            'rounded': [{ rounded: ['card', 'sheet', 'tick'] }]
           }
         }
       }
@@ -80,25 +85,33 @@ export default defineAppConfig({
       // 横排 link 自带一条底线（组合变体），Notion 的视图页签下面没有线。
       compoundVariants: [{ orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } }]
     },
-    // 弹窗和页面同一个密度（DESIGN.md「弹窗」）：控件、按钮和页面上一样大，不另放大；标题 16/600，标题栏和按钮栏各一道细线。
+    // 弹窗（温润，DESIGN.md「弹窗」）：一张拿起来的大纸，18 圆角、四边留 28；宋体标题 20，标题栏和按钮栏不画线，靠留白分开；
+    // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。
     // 默认宽 480，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
     modal: {
       slots: {
-        content: 'divide-y divide-default sm:max-w-[480px]',
-        header: 'min-h-0 px-6 py-4 sm:px-6',
-        title: 'text-base font-semibold text-highlighted',
-        description: 'mt-1 text-sm text-muted',
-        body: 'px-6 py-5 sm:px-6 sm:py-5',
-        footer: 'justify-end gap-2 px-6 py-3 sm:px-6',
-        close: 'top-4 end-4 text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
+        content: 'divide-y-0 sm:max-w-[480px]',
+        header: 'min-h-0 px-7 pt-7 pb-0 sm:px-7',
+        title: 'font-serif text-figure font-medium text-highlighted',
+        description: 'mt-1 text-meta text-muted',
+        body: 'px-7 py-5 sm:px-7 sm:py-5',
+        footer: 'justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
+        close: 'top-6 end-6 size-7 min-h-0 p-0 justify-center rounded-full bg-elevated text-muted hover:bg-accented hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {
+        // 进场 220ms 减速落定，出场 150ms 加速离开（main.css 的 --ease-enter、--ease-exit）。
+        transition: {
+          true: {
+            overlay: 'data-[state=open]:animate-[fade-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-exit)]',
+            content: 'data-[state=open]:animate-[scale-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[scale-out_150ms_var(--ease-exit)]'
+          }
+        },
         // 后面压一层淡墨（样稿 19、21 的 rgba(15,15,15,.32)），不用 Nuxt UI 默认的乳白雾。
         overlay: {
           true: { overlay: 'bg-scrim' }
         },
         fullscreen: {
-          false: { content: 'rounded-card shadow-lift ring-0' }
+          false: { content: 'rounded-sheet shadow-lift ring-0' }
         }
       }
     },
@@ -119,8 +132,8 @@ export default defineAppConfig({
         overlay: 'bg-transparent',
         // 标题和正文之间不画线，只有按钮栏上方一道（样稿 22）。
         content: 'divide-y-0 sm:ring-0 sm:shadow-lift',
-        header: 'min-h-0 px-6 pt-5 pb-0 sm:px-6',
-        title: 'text-base font-semibold text-highlighted',
+        header: 'min-h-0 px-6 pt-6 pb-0 sm:px-6',
+        title: 'font-serif text-figure font-medium text-highlighted',
         description: 'mt-1 text-sm text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
         footer: 'justify-end gap-2 border-t border-default px-6 py-3 sm:px-6'
@@ -134,20 +147,69 @@ export default defineAppConfig({
     },
     // 菜单和弹出层（样稿 23）：白纸、拿起来的阴影、卡片圆角，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
     // 内边距 8（样稿 .menu padding:8px）：菜单项 6 的圆角加 8 的边，和外面 12 的卡片圆角差不多同心。
+    // 温润：菜单项高 36、左右 12，分组名是 12px 灰字（不加粗）。
     dropdownMenu: {
       slots: {
-        content: 'rounded-card ring-0 shadow-lift p-2',
-        group: 'p-0'
+        // 菜单最高约 11 行，长名单在菜单里滚动，不铺满整屏。
+        content: 'rounded-card ring-0 shadow-lift p-2 max-h-[min(var(--reka-dropdown-menu-content-available-height),26rem)]',
+        group: 'p-0',
+        label: 'font-normal text-muted'
+      },
+      variants: {
+        size: {
+          md: { label: 'px-3 pt-2 pb-1 text-xs gap-2', item: 'px-3 py-2 text-sm gap-2', itemLeadingIcon: 'size-4', itemTrailingIcon: 'size-4' }
+        }
       }
     },
     popover: {
       slots: { content: 'rounded-card ring-0 shadow-lift' }
     },
+    // 勾选框（温润）：暖灰实心小方块，5 圆角，勾上变墨色；旁边的字常规字重，不加粗。
+    checkbox: {
+      slots: {
+        base: 'rounded-tick ring-0 bg-accented',
+        label: 'font-normal text-default'
+      }
+    },
+    // 开关（温润）：关着是暖灰槽，开了是墨色；手柄是平放的纸（shadow-paper），不用默认的大黑影；旁边的字常规字重。
+    switch: {
+      slots: {
+        thumb: 'shadow-paper',
+        label: 'font-normal text-default'
+      },
+      defaultVariants: { color: 'neutral' }
+    },
+    // 单选（温润，样稿 C 的分段选择器）：暖灰底槽，选中的一段变白、浮起一点；没有小圆点。
+    // 全站的单选都是两三个短选项横排，一律用这一种；圆点留给以后真有长列表的地方（写 variant="list"）。
+    radioGroup: {
+      slots: { label: 'font-normal text-current' },
+      variants: {
+        variant: {
+          card: {
+            fieldset: 'w-fit gap-0 rounded-full bg-accented p-1',
+            item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-muted hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
+          }
+        }
+      },
+      // 真的单选按钮铺满整段、透明：点胶囊任何地方都能选（默认藏成 1px，只有点到字上才算）。
+      compoundVariants: [
+        { variant: 'card', indicator: 'hidden', class: { item: 'relative', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-full opacity-0' } }
+      ],
+      defaultVariants: { variant: 'card', indicator: 'hidden', color: 'neutral' }
+    },
+    // 警示框（温润）：浅色块底、深色字，不描边；出错用浅红、提醒用浅黄，和提示条、标签同一套色块。
+    alert: {
+      slots: { root: 'rounded-card px-4 py-3', title: 'font-normal' },
+      compoundVariants: [
+        { variant: 'subtle', color: 'error', class: { root: 'bg-tag-red text-highlighted ring-0' } },
+        { variant: 'subtle', color: 'warning', class: { root: 'bg-tag-yellow text-highlighted ring-0' } }
+      ]
+    },
     // 提示条（样稿 25）：墨色底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 照 Notion 的提示：矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
     toast: {
       slots: {
-        root: 'bg-inverted ring-0 shadow-lift rounded-md px-4 py-2 items-center w-fit max-w-full mx-auto',
+        root: 'bg-inverted ring-0 shadow-lift rounded-full px-5 py-2 items-center w-fit max-w-full mx-auto',
         wrapper: 'w-auto flex-initial',
         title: 'text-inverted font-normal',
         description: 'text-inverted/70',
@@ -171,7 +233,12 @@ export default defineAppConfig({
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-white text-default ring-accented hover:bg-hover active:bg-hover disabled:bg-white aria-disabled:bg-white' },
+        // 温润：有底的按钮都是胶囊，左右多留一点；次要按钮（描边）换成暖灰实心，不画框。纯文字按钮（ghost、link）不变。
+        // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
+        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-full transition-[transform,background-color] duration-100 active:scale-[0.98]' },
+        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: 'md', class: 'px-4' },
+        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['lg', 'xl'], class: 'px-5' },
+        { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-elevated text-default ring-0 hover:bg-accented active:bg-accented disabled:bg-elevated aria-disabled:bg-elevated' },
         { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_0_0_1px_rgba(15,15,15,0.1)]' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-elevated disabled:text-dimmed aria-disabled:bg-elevated aria-disabled:text-dimmed disabled:opacity-100 aria-disabled:opacity-100' },
@@ -179,7 +246,7 @@ export default defineAppConfig({
       ]
     },
     // 输入类控件聚焦时照 Notion：细墨线加一圈很淡的光晕。Nuxt UI 默认是 3px 的主色光晕，主色是墨色，看着像一圈粗黑框。
-    input: { variants: { size: fieldSizes }, compoundVariants: [focusRing] },
+    input: { variants: { size: fieldSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     textarea: {
       variants: {
         size: {
@@ -188,14 +255,15 @@ export default defineAppConfig({
           md: { base: 'px-3 py-2 text-sm gap-2' },
           lg: { base: 'px-4 py-2 text-base gap-2' },
           xl: { base: 'px-4 py-2 text-base gap-2' }
-        }
+        },
+        ...filledField.variants
       },
       compoundVariants: [focusRing]
     },
-    select: { variants: { size: pickerSizes }, compoundVariants: [focusRing] },
-    selectMenu: { variants: { size: pickerSizes }, compoundVariants: [focusRing] },
-    inputNumber: { variants: { size: numberSizes }, compoundVariants: [focusRing] },
-    inputMenu: { variants: { size: pickerSizes }, compoundVariants: [focusRing] },
+    select: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    selectMenu: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    inputNumber: { variants: { size: numberSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    inputMenu: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     card: {
       slots: {
         root: 'rounded-card'

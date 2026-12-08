@@ -141,7 +141,15 @@ onBeforeUnmount(() => clearInterval(draftTimer))
         <template #header="{ collapsed }">
           <div class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 font-semibold" :class="collapsed ? 'justify-center px-0' : ''">
             <span class="grid size-[22px] shrink-0 place-items-center rounded-md bg-inverted text-xs text-white" aria-hidden="true">{{ storeName.slice(0, 1) || '店' }}</span>
-            <span v-if="!collapsed" data-testid="store-name" class="truncate">{{ storeName }}</span>
+            <span v-if="!collapsed" data-testid="store-name" class="min-w-0 flex-1 truncate">{{ storeName }}</span>
+            <UDashboardSidebarCollapse
+              v-if="!collapsed"
+              data-testid="sidebar-collapse"
+              icon="i-lucide-panel-left"
+              aria-label="收起侧栏"
+              size="sm"
+              class="-me-1 shrink-0 font-normal text-muted"
+            />
           </div>
         </template>
 
@@ -232,11 +240,12 @@ onBeforeUnmount(() => clearInterval(draftTimer))
         <template #header>
           <UDashboardNavbar :ui="{ root: 'h-[45px] border-b-0 px-3 sm:px-3' }">
             <template #left>
-              <!-- 收起、展开侧栏的按钮固定在顶栏最左边：两种状态下位置和图标都不变（DESIGN.md 外壳）。 -->
+              <!-- 侧栏展开时收起按钮在门店名右边；收成图标条后放不下，展开按钮回到顶栏最左边（照 Notion，DESIGN.md 外壳）。 -->
               <UDashboardSidebarCollapse
+                v-if="sidebarCollapsed"
                 data-testid="sidebar-collapse"
                 icon="i-lucide-panel-left"
-                :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+                aria-label="展开侧栏"
                 size="sm"
                 class="me-0.5 shrink-0 text-muted"
               />

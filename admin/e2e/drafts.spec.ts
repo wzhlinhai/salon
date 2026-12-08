@@ -369,7 +369,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
   await expect(modal.getByTestId('draft-edit-customer')).toHaveText(customerName)
   await expect(modal.getByLabel('项目1岗位1员工')).toContainText(stylist.name)
   await expect(modal.getByLabel('项目1岗位2员工')).toContainText(assistant.name)
-  await modal.getByRole('switch', { name: '指定' }).click()
+  await modal.getByRole('checkbox', { name: '顾客点名要谁做' }).click()
   await modal.getByTestId('draft-edit-save').click()
   await expect(modal).toHaveCount(0)
   await expect(card(page, draft.id).getByTestId('draft-summary')).toHaveText(`开单：${customerName}，${itemName}，指定`)

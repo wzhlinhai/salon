@@ -264,7 +264,7 @@ function changeSource(o: OverrideForm) {
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案没有读出来" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" hint="点右上角修改方案，按项目、耗卡或销售设置提成" />
+    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
       <div class="overflow-x-auto">
@@ -332,7 +332,7 @@ function changeSource(o: OverrideForm) {
       <template #body>
         <ListSkeleton v-if="loading || categoryLoading" :rows="2" />
         <div v-if="ready" class="space-y-5">
-          <UFormField label="生效日期" help="不能早于今天，也不能早于最新版本；同一天保存多次，取最后保存的。" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
+          <UFormField label="生效日期" help="同一天保存多次，取最后一次。" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
           <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 rounded-card bg-side p-4">
             <USwitch v-model="rule.enabled" :label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
             <template v-if="rule.enabled">
@@ -356,8 +356,8 @@ function changeSource(o: OverrideForm) {
               <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
               <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
               <template v-if="o.target === 'position_category'">
-                <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '请选择岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
-                <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '请选择类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
+                <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '选岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
+                <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '选类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
               </template>
               <template v-else>
                 <UFormField label="员工"><USelect v-model="o.staff_id" :items="[{ label: '全部员工', value: '__all__' }, ...staffOptions]" /></UFormField>

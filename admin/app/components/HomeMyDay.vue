@@ -88,7 +88,7 @@ const orders = computed(() => {
 
     <USlideover v-model:open="showCommissions" :title="`我今天的提成 ${commissions ? yuan(commissions.total) : ''}`" description="每笔按做单那天生效的提成方案算；阶梯提成随当月累计变化，月底锁定后才固定。">
       <template #body>
-        <EmptyState v-if="!commissions?.entries.length" title="今天还没有提成" hint="结账后，你参与的项目和售卡会算出提成" />
+        <EmptyState v-if="!commissions?.entries.length" title="今天还没有提成" />
         <ul v-else class="divide-y divide-default text-sm" data-testid="home-commission-list">
           <li v-for="c in commissions.entries" :key="c.id" class="py-2">
             <p class="flex items-center gap-2">

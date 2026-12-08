@@ -107,11 +107,11 @@ defineExpose({ editHistory })
       <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
     </div>
   </section>
-  <UModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱。登记后和挂账一样在这里收还款。">
+  <UModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱">
     <template #body>
       <div class="space-y-5">
         <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>
-        <UFormField label="欠款日期" required help="不能晚于今天"><DateInput v-model="history.incurredOn" :max="today" /></UFormField>
+        <UFormField label="欠款日期" required><DateInput v-model="history.incurredOn" :max="today" /></UFormField>
         <UFormField label="备注"><UTextarea v-model="history.note" :maxlength="200" class="w-full" placeholder="例如：旧账本第 3 页" /></UFormField>
       </div>
     </template>
@@ -130,7 +130,7 @@ defineExpose({ editHistory })
     </template>
     <template #footer>
       <ModalActions @cancel="repayOpen = false">
-        <UButton :loading="repaying" :disabled="!amount.trim()" @click="repay">确认收款</UButton>
+        <UButton :loading="repaying" :disabled="!amount.trim()" @click="repay">收款</UButton>
       </ModalActions>
     </template>
   </UModal>

@@ -176,7 +176,7 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   await expect(page.getByTestId('parent-crumb')).toHaveText('员工')
   await profileAction(page, '修改档案')
   const dialog = page.getByRole('dialog', { name: '修改档案', exact: true })
-  const checkbox = dialog.getByRole('checkbox', { name: '顾客可在小程序预约', exact: true })
+  const checkbox = dialog.getByRole('switch', { name: '顾客可在小程序预约', exact: true })
   await expect(checkbox).not.toBeChecked()
   await checkbox.check()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()

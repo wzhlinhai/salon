@@ -134,21 +134,26 @@ test('侧栏配置类分组默认收起，当前页所在组展开，点组名�
   await page.getByTestId('sidebar-collapse').click()
 })
 
-test('收起侧栏的按钮在顶栏固定位置，收起和展开时不挪动', async ({ page }) => {
+test('侧栏展开时收起按钮在门店名右边，收起后展开按钮在顶栏最左边', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
   await login(page, owner.account, owner.password)
   const toggle = page.getByTestId('sidebar-collapse')
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
+  // 展开：和门店名同一行，在它右边，整个按钮还在侧栏里。
+  const store = (await page.getByTestId('store-name').boundingBox())!
   const before = (await toggle.boundingBox())!
+  const side = (await page.getByTestId('main-panel').boundingBox())!
+  expect(Math.abs((before.y + before.height / 2) - (store.y + store.height / 2))).toBeLessThan(4)
+  expect(before.x).toBeGreaterThan(store.x)
+  expect(before.x + before.width).toBeLessThanOrEqual(side.x)
   await toggle.click()
+  // 收起：侧栏只剩图标条，展开按钮在顶栏最左边。
   await expect(toggle).toHaveAttribute('aria-label', '展开侧栏')
-  // 侧栏收窄后主区左移，按钮跟着顶栏走；它在顶栏里的位置（离主区左边和顶边的距离）不变。
-  const panel = page.getByTestId('main-panel')
+  const panel = (await page.getByTestId('main-panel').boundingBox())!
   const after = (await toggle.boundingBox())!
-  const panelBox = (await panel.boundingBox())!
-  expect(after.y).toBe(before.y)
+  expect(after.x).toBeGreaterThanOrEqual(panel.x)
+  expect(after.x - panel.x).toBeLessThan(24)
   expect(after.width).toBe(before.width)
-  expect(after.x - panelBox.x).toBeLessThan(24)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
 })

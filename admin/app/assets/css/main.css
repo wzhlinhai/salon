@@ -57,15 +57,26 @@
   --font-serif: "Ledger Serif", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
   --font-hand: "Ledger Hand", "LXGW WenKai", "Kaiti SC", KaiTi, STKaiti, serif;
 
-  /* 圆角三档加胶囊：控件 6（--ui-radius，rounded-md），纸 12（rounded-card），AI 对话里人说的话 20（rounded-bubble，照 Notion AI，单行时看着像胶囊），胶囊和头像 rounded-full。 */
+  /* 圆角（温润，2026-12-07）：控件和菜单项 rounded-md，纸 12（rounded-card，卡片、菜单），拿起来的大纸 18（rounded-sheet，弹窗、侧滑），
+     勾选框 5（rounded-tick），AI 对话里人说的话 20（rounded-bubble），按钮、胶囊、头像 rounded-full。 */
   --radius-card: 12px;
+  --radius-sheet: 18px;
+  --radius-tick: 5px;
   --radius-bubble: 20px;
+
+  /* 进出场缓动（Material 3 的 emphasized-decelerate / accelerate）：进来先快后慢地落定，出去加速离开；出场比进场短。 */
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  /* 输入框不画框，填一层暖灰（温润）：聚焦时变白、描一道墨线。 */
+  --color-field: #f4f3f0;
 
   /* 只有实物是纸，纸有两种：平放的纸 shadow-paper（小票、发型卡、卡面），拿起来的纸 shadow-lift（弹窗、菜单、侧滑、浮条）。
      其余只用细线 shadow-line 或留白分开。 */
   --shadow-line: 0 0 0 1px rgba(42, 28, 0, 0.07);
   --shadow-paper: 0 0 0 1px rgba(42, 28, 0, 0.07), 0 6px 16px rgba(25, 25, 25, 0.04);
-  --shadow-lift: 0 0 0 1px rgba(15, 15, 15, 0.08), 0 12px 40px rgba(15, 15, 15, 0.16);
+  /* 拿起来的纸投暖影（温润）：细边很淡，影子往下、带一点棕。 */
+  --shadow-lift: 0 0 0 1px rgba(60, 45, 20, 0.06), 0 24px 48px -16px rgba(60, 45, 20, 0.28), 0 8px 20px -8px rgba(60, 45, 20, 0.1);
 }
 
 :root {
