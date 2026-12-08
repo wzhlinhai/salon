@@ -155,11 +155,6 @@ func (rc *runContext) draftFeedbackEvents(ctx context.Context, q *dbgen.Queries,
 			return nil, err
 		}
 		rc.feedbackIDs = append(rc.feedbackIDs, row.ID)
-		outcome, err := draftOutcomeFor(ctx, q, row.StoreID, &row.DraftID, row.Outcome, "")
-		if err != nil {
-			return nil, err
-		}
-		rc.draftOutcomes = append(rc.draftOutcomes, outcome)
 		out = append(out, dbgen.AiInboxEvent{
 			TenantID: row.TenantID, StoreID: row.StoreID, ID: row.ID, InboxID: row.InboxID, Kind: EventDraftFeedback,
 			SubjectKind: session.SubjectKind, SubjectID: session.SubjectID, Payload: payload, Status: "running", CreatedAt: row.CreatedAt,

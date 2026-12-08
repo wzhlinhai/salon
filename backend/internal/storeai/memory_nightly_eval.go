@@ -26,19 +26,28 @@ type MemoryNightlyNote struct {
 	Evidence string `json:"evidence,omitempty"`
 }
 
+// MemoryNightlyRecord 是整理评测用例里的一条当天记录：编号、营业日期和已渲染好的内容（和线上同一个格式）。
+type MemoryNightlyRecord struct {
+	ID   string `json:"id"`
+	Date string `json:"date"`
+	Kind string `json:"kind,omitempty"`
+	Text string `json:"text"`
+}
+
 // MemoryNightlyCase 是一条夜间整理评测用例：预置笔记和对应的调用过程，期望哪些被改正、删掉、留着。
 // Oracle 是标准答案模型照回的 JSON（只用来录像，不调真实模型）。
 type MemoryNightlyCase struct {
-	ID              string              `json:"id"`
-	Description     string              `json:"description"`
-	Verify          []MemoryNightlyNote `json:"verify"`
-	Others          []MemoryNightlyNote `json:"others,omitempty"`
-	Oracle          json.RawMessage     `json:"oracle"`
-	ExpectCorrected map[string]string   `json:"expect_corrected,omitempty"`
-	ExpectDeleted   []string            `json:"expect_deleted,omitempty"`
-	ExpectKept      []string            `json:"expect_kept,omitempty"`
-	ExpectTopics    map[string]string   `json:"expect_topics,omitempty"`
-	ExpectRecall    map[string]string   `json:"expect_recall,omitempty"`
+	ID              string                `json:"id"`
+	Description     string                `json:"description"`
+	Verify          []MemoryNightlyNote   `json:"verify"`
+	Others          []MemoryNightlyNote   `json:"others,omitempty"`
+	Records         []MemoryNightlyRecord `json:"records,omitempty"`
+	Oracle          json.RawMessage       `json:"oracle"`
+	ExpectCorrected map[string]string     `json:"expect_corrected,omitempty"`
+	ExpectDeleted   []string              `json:"expect_deleted,omitempty"`
+	ExpectKept      []string              `json:"expect_kept,omitempty"`
+	ExpectTopics    map[string]string     `json:"expect_topics,omitempty"`
+	ExpectRecall    map[string]string     `json:"expect_recall,omitempty"`
 }
 
 // MemoryNightlySuite 是整理评测用例文件和它的内容哈希。
@@ -63,8 +72,8 @@ func LoadMemoryNightlySuite() (*MemoryNightlySuite, error) {
 			return nil, fmt.Errorf("整理用例 id 为空或重复：%q", c.ID)
 		}
 		seen[c.ID] = true
-		if len(c.Verify) == 0 || !json.Valid(c.Oracle) {
-			return nil, fmt.Errorf("%s: 要有待核对的笔记和合法的 oracle", c.ID)
+		if len(c.Verify)+len(c.Records) == 0 || !json.Valid(c.Oracle) {
+			return nil, fmt.Errorf("%s: 要有待核对的笔记或当天记录，和合法的 oracle", c.ID)
 		}
 		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept)+len(c.ExpectTopics) == 0 {
 			return nil, fmt.Errorf("%s: 没有写期望", c.ID)
@@ -102,6 +111,13 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 	}
 	for _, n := range c.Others {
 		load.entries = append(load.entries, entry(n, SourceChat))
+	}
+	for _, r := range c.Records {
+		kind := r.Kind
+		if kind == "" {
+			kind = recordKindChat
+		}
+		load.records = append(load.records, nightlyRecord{id: r.ID, date: r.Date, kind: kind, text: r.Text})
 	}
 	reply, err := model.Chat(ctx, []ai.Message{
 		{Role: ai.RoleSystem, Content: memoryNightlyPrompt}, {Role: ai.RoleUser, Content: nightlyInput(load)},

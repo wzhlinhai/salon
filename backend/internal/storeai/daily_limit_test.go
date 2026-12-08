@@ -377,19 +377,20 @@ func TestDailyLimitGatesTheToolClassifier(t *testing.T) {
 	}
 }
 
-// 记忆的召回和提取也过上限：额度用完后，记忆模型不被调（召回退回关键词，不影响运行本身的失败处理）。
+// 记忆的召回也过上限：额度用完后，记忆模型不被调（召回退回关键词，不影响运行本身的失败处理）。
 func TestDailyLimitGatesTheMemoryModel(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("不该调到")}}
 	shop, now, staffID, token := chatShop(t, model)
 	setDailyLimit(t, shop, 10)
 	spendToday(t, shop, now.Add(-time.Hour), 10)
 	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位"})
+	seedFiller(t, shop, staffInbox(t, shop, staffID).ID) // 笔记超过召回字节上限，才会真去调模型挑选
 	mc := &memoryClassifier{recall: picks("notes/cash.md")}
 	runner := memoryRunner(shop, model, mc)
 	runner.Limit = aiusage.NewLimiter(limitPrices(t), func() time.Time { return now })
 	askOnce(t, shop, now, token, runner.Run, "收银怎么算")
-	if model.calls != 0 || mc.calls["recall"] != 0 || mc.calls["extract"] != 0 {
-		t.Fatalf("model calls = main %d, recall %d, extract %d, want none at the limit", model.calls, mc.calls["recall"], mc.calls["extract"])
+	if model.calls != 0 || mc.calls["recall"] != 0 {
+		t.Fatalf("model calls = main %d, recall %d, want none at the limit", model.calls, mc.calls["recall"])
 	}
 }
 

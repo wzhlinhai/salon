@@ -57,6 +57,53 @@ func (q *Queries) GetStaffChatTraceByRun(ctx context.Context, arg GetStaffChatTr
 	return messages, err
 }
 
+const listNightlyChatTraces = `-- name: ListNightlyChatTraces :many
+SELECT t.created_at, t.messages
+FROM ai_chat_traces t
+JOIN ai_conversations c ON c.tenant_id = t.tenant_id AND c.store_id = t.store_id AND c.id = t.conversation_id
+WHERE t.store_id = $1 AND c.staff_id = $2
+  AND t.created_at >= $3 AND t.created_at < $4
+ORDER BY t.created_at, t.id
+`
+
+type ListNightlyChatTracesParams struct {
+	StoreID uuid.UUID
+	StaffID uuid.UUID
+	FromAt  pgtype.Timestamptz
+	ToAt    pgtype.Timestamptz
+}
+
+type ListNightlyChatTracesRow struct {
+	CreatedAt pgtype.Timestamptz
+	Messages  []byte
+}
+
+// 夜间提炼要读的当天员工对话记录（工单 #604）：这位员工的对话在窗口内每一轮的调用过程；对话必须属于这位员工，别人的读不到。
+func (q *Queries) ListNightlyChatTraces(ctx context.Context, arg ListNightlyChatTracesParams) ([]ListNightlyChatTracesRow, error) {
+	rows, err := q.db.Query(ctx, listNightlyChatTraces,
+		arg.StoreID,
+		arg.StaffID,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNightlyChatTracesRow
+	for rows.Next() {
+		var i ListNightlyChatTracesRow
+		if err := rows.Scan(&i.CreatedAt, &i.Messages); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNightlyMemoryCandidates = `-- name: ListNightlyMemoryCandidates :many
 SELECT path, content, kind, source, durable, updated_at, written_event_id
 FROM ai_memory_files
@@ -100,6 +147,61 @@ func (q *Queries) ListNightlyMemoryCandidates(ctx context.Context, arg ListNight
 			&i.UpdatedAt,
 			&i.WrittenEventID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNightlyRunSessions = `-- name: ListNightlyRunSessions :many
+SELECT s.updated_at, s.messages,
+  (SELECT count(*) FROM ai_run_ends r
+   WHERE r.tenant_id = s.tenant_id AND r.store_id = s.store_id AND r.session_id = s.id
+     AND r.ended_at >= $1 AND r.ended_at < $2)::int AS runs_ended
+FROM ai_sessions s
+WHERE s.store_id = $3 AND s.inbox_id = $4
+  AND s.updated_at >= $1 AND s.updated_at < $2
+  AND NOT EXISTS (
+    SELECT 1 FROM ai_inbox_events e
+    WHERE e.tenant_id = s.tenant_id AND e.store_id = s.store_id AND e.session_id = s.id
+      AND e.kind = 'periodic_due' AND e.payload ->> 'periodic_key' = 'memory_nightly'
+  )
+ORDER BY s.updated_at, s.id
+`
+
+type ListNightlyRunSessionsParams struct {
+	FromAt  pgtype.Timestamptz
+	ToAt    pgtype.Timestamptz
+	StoreID uuid.UUID
+	InboxID uuid.UUID
+}
+
+type ListNightlyRunSessionsRow struct {
+	UpdatedAt pgtype.Timestamptz
+	Messages  []byte
+	RunsEnded int32
+}
+
+// 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，runs_ended 是窗口内结束的运行次数，调用方据此只取窗口内的尾部）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）不算。
+func (q *Queries) ListNightlyRunSessions(ctx context.Context, arg ListNightlyRunSessionsParams) ([]ListNightlyRunSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listNightlyRunSessions,
+		arg.FromAt,
+		arg.ToAt,
+		arg.StoreID,
+		arg.InboxID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNightlyRunSessionsRow
+	for rows.Next() {
+		var i ListNightlyRunSessionsRow
+		if err := rows.Scan(&i.UpdatedAt, &i.Messages, &i.RunsEnded); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

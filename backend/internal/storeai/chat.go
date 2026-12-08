@@ -340,8 +340,6 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		messages []uuid.UUID
 		draftID  *uuid.UUID
 		notes    []string
-		words    []string
-		outcomes []draftOutcome
 		history  aiconversations.History
 		memory   AlwaysMemory
 		skip     bool
@@ -390,11 +388,6 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 					return err
 				}
 				notes = append(notes, note)
-				outcome, err := resolvedOutcome(ctx, q, in.StoreID, event)
-				if err != nil {
-					return err
-				}
-				outcomes = append(outcomes, outcome)
 			}
 		}
 		upTo := int64(0)
@@ -410,9 +403,6 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return nil
 			}
 			for _, row := range rows {
-				if row.Role == ai.RoleUser {
-					words = append(words, row.Content)
-				}
 				if row.Ordinal != nil && *row.Ordinal > upTo {
 					upTo = *row.Ordinal
 				}
@@ -485,8 +475,6 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return RunResult{}, noRetry(err)
 	}
 	staffID := *in.Inbox.StaffID
-	// stored 记下回答是否真的存进了对话：员工撤回了话或会话没了，回答丢弃，也就不从里面提取记忆。
-	stored := false
 	draftIDs := make([]uuid.UUID, len(answer.Drafts))
 	for i, view := range answer.Drafts {
 		draftIDs[i] = view.ID
@@ -525,17 +513,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		if err := recordSkillLoads(ctx, q, message, answer.Skills); err != nil {
 			return err
 		}
-		stored = true
 		return nil
 	}}
-	if memOK {
-		extract := mem.afterSave(roundText(memoryRound{words: words, drafts: outcomes}))
-		result.AfterSave = func(ctx context.Context) {
-			if stored {
-				extract(ctx)
-			}
-		}
-	}
 	return result, nil
 }
 
@@ -677,16 +656,8 @@ func resolvedNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, even
 	return draftNote(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)
 }
 
-// resolvedOutcome 是一条 draft_resolved 事件给记忆提取看的结果（不含草稿摘要和执行结果）。
-func resolvedOutcome(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, event dbgen.AiInboxEvent) (draftOutcome, error) {
-	var payload conversationPayload
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return draftOutcome{}, err
-	}
-	return draftOutcomeFor(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)
-}
-
-// draftNote 是放进对话历史的一句草稿处理结果说明；草稿读不到时只说「草稿」。
+// draftNote 是放进对话历史的一句草稿处理结果说明；被拒绝的措辞要和 draftRejectedMark（memory_records.go）保持一致，夜间提炼靠它认出被拒绝的草稿。
+// 草稿读不到时只说「草稿」。
 // 确认了的草稿带上每一步的操作名、结果编号和状态（组合草稿按步编号，单张草稿只有一步），模型靠它接着做下一步。
 func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID *uuid.UUID, outcome, reason string) (string, error) {
 	summary := "草稿"
@@ -712,9 +683,9 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 		return summary + "已过期，没人处理", nil
 	}
 	if reason = strings.TrimSpace(reason); reason != "" {
-		return summary + "被拒绝，原因：" + reason, nil
+		return summary + draftRejectedMark + "，原因：" + reason, nil
 	}
-	return summary + "被拒绝", nil
+	return summary + draftRejectedMark, nil
 }
 
 // resultFacts 是确认后各步的执行结果说明：「。执行结果：第 1 步 open_order 结果编号 … 状态 …；…」；单张草稿不写步号。

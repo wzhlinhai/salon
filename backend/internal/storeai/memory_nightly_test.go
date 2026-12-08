@@ -82,6 +82,12 @@ func (e *nightlyEnv) writeAuto(t *testing.T, inboxID uuid.UUID, path, content st
 // addTrace 给员工的一个对话存一轮调用过程（run_id 是那一轮的第一个事件编号）。
 func (e *nightlyEnv) addTrace(t *testing.T, staffID uuid.UUID, runID uuid.UUID, messages []ai.Message) {
 	t.Helper()
+	e.addTraceAt(t, staffID, runID, messages, e.day)
+}
+
+// addTraceAt 同 addTrace，调用过程记在 at 这一刻。
+func (e *nightlyEnv) addTraceAt(t *testing.T, staffID uuid.UUID, runID uuid.UUID, messages []ai.Message, at time.Time) {
+	t.Helper()
 	conversation := uuid.New()
 	raw, err := json.Marshal(messages)
 	if err != nil {
@@ -93,13 +99,13 @@ func (e *nightlyEnv) addTrace(t *testing.T, staffID uuid.UUID, runID uuid.UUID, 
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1,$2,$3,$4,true,$5,$6)`,
-		res.TenantID, res.StoreID, conversation, runID.String(), raw, e.day); err != nil {
+		res.TenantID, res.StoreID, conversation, runID.String(), raw, at); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // addRunSession 给一个收件箱存一次运行：事件 eventID 处理完，运行会话里是 messages。
-func (e *nightlyEnv) addRunSession(t *testing.T, inboxID, eventID uuid.UUID, messages []ai.Message) {
+func (e *nightlyEnv) addRunSession(t *testing.T, inboxID, eventID uuid.UUID, messages []ai.Message) uuid.UUID {
 	t.Helper()
 	session := uuid.New()
 	raw, err := json.Marshal(messages)
@@ -117,6 +123,24 @@ func (e *nightlyEnv) addRunSession(t *testing.T, inboxID, eventID uuid.UUID, mes
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO ai_run_ends (tenant_id, store_id, inbox_id, session_id, end_reason, ended_at) VALUES ($1,$2,$3,$4,'natural',$5)`,
 		res.TenantID, res.StoreID, inboxID, session, e.day); err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// extendRunSession 把会话接着跑了一次：消息换成 messages（含之前的历史），更新时间和这次运行的结束都记在 at。
+func (e *nightlyEnv) extendRunSession(t *testing.T, inboxID, session uuid.UUID, messages []ai.Message, at time.Time) {
+	t.Helper()
+	raw, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, res := e.shop.Pool, e.shop.Res
+	if _, err := pool.Exec(t.Context(), `UPDATE ai_sessions SET messages = $1, updated_at = $2 WHERE id = $3`, raw, at, session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO ai_run_ends (tenant_id, store_id, inbox_id, session_id, end_reason, ended_at) VALUES ($1,$2,$3,$4,'natural',$5)`,
+		res.TenantID, res.StoreID, inboxID, session, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -251,6 +275,9 @@ func TestNightlyCorrectsAContradictedAutoNote(t *testing.T) {
 	versions := env.versions(t, env.inbox.ID, "notes/price.md")
 	if len(versions) != 1 || versions[0].content != "洗剪吹 100 元" || versions[0].origin != storeai.OriginConsolidate || versions[0].action != storeai.ActionConsolidate {
 		t.Fatalf("versions = %+v, want the old content with origin consolidate", versions)
+	}
+	if n := countRows(t, env.shop, "SELECT count(*) FROM ai_memory_versions WHERE path = 'notes/price.md' AND event_id IS NOT NULL"); n != 1 {
+		t.Fatalf("versions that name the nightly event = %d, want 1", n)
 	}
 	if got := readMemory(t, env.shop, env.inbox.ID, "index.md"); !strings.Contains(got, "notes/price.md") {
 		t.Fatalf("index.md = %q", got)
@@ -389,8 +416,8 @@ func TestNightlyIsolatesInboxesAndTenants(t *testing.T) {
 	env.runNight(t)
 
 	for _, sent := range env.mc.users["nightly"] {
-		if strings.Contains(sent, "只有员工 A 看得到的结果") {
-			t.Fatalf("a call carried staff A's conversation: %q", sent)
+		if strings.Contains(sent, "只有员工 A 看得到的结果") && (strings.Contains(sent, "notes/store.md") || strings.Contains(sent, "B 的结果")) {
+			t.Fatalf("a call carried staff A's conversation with another inbox's notes: %q", sent)
 		}
 	}
 	for _, sent := range env.mc.users["nightly"] {
@@ -398,8 +425,8 @@ func TestNightlyIsolatesInboxesAndTenants(t *testing.T) {
 			t.Fatalf("a call mixed inboxes: %q", sent)
 		}
 	}
-	if n := env.mc.count("nightly"); n != 2 {
-		t.Fatalf("nightly model calls = %d, want one for the store inbox and one for staff B: %q", n, env.mc.users["nightly"])
+	if n := env.mc.count("nightly"); n != 3 {
+		t.Fatalf("nightly model calls = %d, want one each for the store inbox, staff A (a conversation record) and staff B: %q", n, env.mc.users["nightly"])
 	}
 
 	// 别的租户看不到本店的笔记、调用过程。
