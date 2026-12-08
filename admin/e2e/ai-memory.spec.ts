@@ -227,3 +227,47 @@ test('规矩改过后也能看以前的样子', async ({ page }) => {
   await expect(input).toHaveValue('提醒早上发')
   await expect(save).toBeDisabled()
 })
+
+test('夜间整理的主题页保留已替代条目，可看版本和恢复', async ({ page }, testInfo) => {
+  const path = 'topics/coupon.md'
+  const title = '团购券交办'
+  const updatedAt = '2026-11-29T03:00:00+08:00'
+  const earlier = '# 团购券交办\n- 2026-11-27 临近撤销先找前台'
+  const current = '# 团购券交办\n- 已替代（2026-11-28）2026-11-27 临近撤销先找前台\n- 2026-11-28 临近撤销先找店长'
+  const topic = { path, title, source: 'auto', durable: true, kind: '', bytes: 143, updated_at: updatedAt }
+  const version = { id: 'test-topic-version', path, origin: 'consolidate', action: 'consolidate', existed: true, created_at: updatedAt }
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.route('**/api/ops/list_ai_memory', route => route.fulfill({ json: { files: [topic] } }))
+  await page.route('**/api/ops/get_ai_memory_file', (route) => {
+    const request = route.request().postDataJSON() as { path: string }
+    return route.fulfill({ json: request.path === path
+      ? { ...topic, exists: true, content: current }
+      : { path: request.path, exists: false, content: '' } })
+  })
+  await page.route('**/api/ops/list_ai_memory_versions', route => route.fulfill({ json: { versions: [version] } }))
+  await page.route('**/api/ops/get_ai_memory_version', route => route.fulfill({ json: { ...version, content: earlier } }))
+  await page.route('**/api/ops/restore_ai_memory_version', route => route.fulfill({ json: { ...topic, exists: true, content: earlier } }))
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/ai-memory')
+  const row = page.locator(`[data-memory-file="${path}"]`)
+  await expect(row).toContainText('主题页 · 夜间整理')
+  await row.locator('summary').click()
+  const content = row.getByTestId('memory-file-content')
+  await expect(content).toContainText('已替代（2026-11-28）')
+  await expect(content).toContainText('临近撤销先找店长')
+  await expect(row.getByRole('button', { name: '改这条' })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: '删掉这条' })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('topic-detail-1366.png') })
+
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await row.getByRole('button', { name: '以前的样子' }).click()
+  const history = page.getByTestId('memory-versions')
+  await expect(history).toContainText('AI 整理记忆时改写了')
+  await history.locator('summary').click()
+  await expect(history.getByTestId('memory-version-content')).toContainText('临近撤销先找前台')
+  await page.screenshot({ path: testInfo.outputPath('topic-history-1024.png') })
+  await history.getByRole('button', { name: '恢复成这一版' }).click()
+  await expect(content).toContainText('临近撤销先找前台')
+  await expect(content).not.toContainText('已替代')
+})

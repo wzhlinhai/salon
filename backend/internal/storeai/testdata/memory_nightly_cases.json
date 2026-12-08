@@ -169,5 +169,47 @@
     "expect_kept": [
       "notes/other.md"
     ]
+  },
+  {
+    "id": "supersede-topic-entry",
+    "description": "员工改口：保留旧规矩为历史，召回只用改口后的做法",
+    "verify": [
+      {
+        "path": "notes/voucher-handoff.md",
+        "kind": "correction",
+        "durable": true,
+        "content": "团购券临近撤销时限先交给店长。",
+        "evidence": "员工：改一下，团购券要来不及撤销时，先交给店长，不要先找前台。"
+      }
+    ],
+    "others": [
+      {
+        "path": "topics/voucher-handoff.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 团购券交办\n- 2026-11-25 临近撤销时限先找前台。\n- 2026-11-26 临近撤销时限先找前台。\n"
+      }
+    ],
+    "oracle": {
+      "topics": [
+        {
+          "path": "topics/voucher-handoff.md",
+          "entries": [
+            {
+              "note": "notes/voucher-handoff.md",
+              "text": "临近撤销时限先交给店长。",
+              "replaces": "- 2026-11-26 临近撤销时限先找前台。"
+            }
+          ]
+        }
+      ]
+    },
+    "expect_topics": {
+      "topics/voucher-handoff.md": "# 团购券交办\n- 已替代（2026-11-27）2026-11-25 临近撤销时限先找前台。\n- 已替代（2026-11-27）2026-11-26 临近撤销时限先找前台。\n- 2026-11-27 临近撤销时限先交给店长。\n"
+    },
+    "expect_recall": {
+      "topics/voucher-handoff.md": "# 团购券交办\n- 2026-11-27 临近撤销时限先交给店长。\n\n"
+    }
   }
 ]

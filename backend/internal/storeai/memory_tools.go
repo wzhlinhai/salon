@@ -169,6 +169,9 @@ func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, pa
 
 // checkAIWritable 拒绝 AI 写 instructions.md 和 index.md：前者是人写的，后者由代码维护。
 func checkAIWritable(path string) error {
+	if isMemoryTopic(path) {
+		return topicReadOnly()
+	}
 	switch path {
 	case "instructions.md":
 		return ops.Rule("instructions.md 是人写的，你只能读；要记的做法或纠正写进 notes/ 下的文件")
@@ -183,6 +186,9 @@ func checkAIWritable(path string) error {
 
 // checkDeletablePath 只放行 notes/ 和 progress/ 下的路径：AI 的删除和人的删除都只许删这两处。
 func checkDeletablePath(path string) error {
+	if isMemoryTopic(path) {
+		return topicReadOnly()
+	}
 	if !validMemoryPath(path) {
 		return memoryRuleError(ErrInvalidMemoryPath)
 	}
@@ -228,7 +234,7 @@ func memoryRuleError(err error) error {
 	case errors.Is(err, ErrMemoryPhone):
 		return ops.Rule("记忆里不写手机号，存顾客编号")
 	case errors.Is(err, ErrInvalidMemoryPath):
-		return ops.Rule("路径只能是 instructions.md、index.md、reported.md、notes/<名>.md 或 progress/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
+		return ops.Rule("路径只能是 instructions.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
 	case errors.Is(err, ErrMemoryTooLarge):
 		return ops.Rule(fmt.Sprintf("内容超过 %d 字节，请精简", MaxMemoryFileBytes))
 	case errors.Is(err, ErrMemoryLimit):
@@ -262,7 +268,7 @@ func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 	return reindexMemory(ctx, q, now, inboxID)
 }
 
-// reindexMemory 按 notes/、progress/ 下现有的文件重写 index.md：每个文件一行「路径 [种类] — 首行」，按路径排序；
+// reindexMemory 按 notes/、progress/、topics/ 下现有的文件重写 index.md：每个文件一行「路径 [种类] — 首行」，按路径排序；
 // 一个文件都没有时删掉 index.md。调用方已锁住收件箱行。
 func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID) error {
 	rows, err := q.ListMemoryIndexSources(ctx, inboxID)
@@ -275,7 +281,11 @@ func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	var index strings.Builder
 	for i, row := range rows {
-		line := row.Path + " [" + stringValue(row.Kind) + "] — " + indexTitle(row.FirstLine) + "\n"
+		kind := stringValue(row.Kind)
+		if isMemoryTopic(row.Path) {
+			kind = "topic"
+		}
+		line := row.Path + " [" + kind + "] — " + indexTitle(row.FirstLine) + "\n"
 		if index.Len()+byteLen(line) > MaxMemoryFileBytes-indexTailReserveBytes {
 			fmt.Fprintf(&index, "（另有 %d 个文件未列出，用 memory_list 查看）\n", len(rows)-i)
 			break

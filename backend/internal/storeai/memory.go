@@ -84,7 +84,7 @@ type MemoryFile struct {
 	Kind      string    `json:"kind" doc:"preference 员工偏好、correction 员工纠正、practice 门店做法、progress 进行中的事；instructions.md、index.md、reported.md 为空"`
 	Source    string    `json:"source" enum:"chat,manual,auto" doc:"chat 运行里模型写的、manual 人在后台写的、auto 自动提取写的"`
 	Durable   bool      `json:"durable" doc:"true 永久；false 临时，整理时可以清掉"`
-	Title     string    `json:"title" doc:"notes/ 和 progress/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空"`
+	Title     string    `json:"title" doc:"notes/、progress/ 和 topics/ 文件的标题（正文首行，去掉开头的 # 和空白，最多 60 字）；instructions.md、index.md、reported.md 为空"`
 }
 
 // AlwaysMemory 是每次运行都要加载的三个常驻文件；缺的文件按空字符串处理。
@@ -227,9 +227,9 @@ func ListMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) ([]Mem
 	return files, nil
 }
 
-// memoryTitle 是文件列表里显示的标题：notes/ 和 progress/ 文件取正文首行，其他文件为空。
+// memoryTitle 是文件列表里显示的标题：notes/、progress/ 和 topics/ 文件取正文首行，其他文件为空。
 func memoryTitle(path, firstLine string) string {
-	if strings.HasPrefix(path, "notes/") || strings.HasPrefix(path, "progress/") {
+	if strings.HasPrefix(path, "notes/") || strings.HasPrefix(path, "progress/") || isMemoryTopic(path) {
 		return indexTitleRunes(firstLine, maxIndexLineRunes)
 	}
 	return ""
@@ -260,7 +260,7 @@ func validMemoryPath(path string) bool {
 	case "instructions.md", "index.md", "reported.md":
 		return true
 	}
-	for _, prefix := range []string{"notes/", "progress/"} {
+	for _, prefix := range []string{"notes/", "progress/", "topics/"} {
 		rest, ok := strings.CutPrefix(path, prefix)
 		if !ok || !strings.HasSuffix(rest, ".md") {
 			continue

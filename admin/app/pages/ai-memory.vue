@@ -336,7 +336,8 @@ async function remove() {
                 <span class="min-w-0 flex-1 truncate">{{ fileTitle(file) }}</span>
                 <span v-if="file.kind" class="shrink-0 text-meta text-muted" data-testid="memory-file-kind">{{ MEMORY_KIND_LABELS[file.kind] ?? file.kind }}</span>
                 <span v-if="file.kind && !file.durable" class="shrink-0 text-meta text-muted">· 临时</span>
-                <span v-if="file.kind" class="shrink-0 text-meta text-muted">· {{ MEMORY_SOURCE_LABELS[file.source] ?? file.source }}</span>
+                <span v-if="file.path.startsWith('topics/')" class="shrink-0 text-meta text-muted">主题页 · 夜间整理</span>
+                <span v-else-if="file.kind" class="shrink-0 text-meta text-muted">· {{ MEMORY_SOURCE_LABELS[file.source] ?? file.source }}</span>
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.updated_at) }}</span>
               </summary>
               <div class="mt-2 ps-6">

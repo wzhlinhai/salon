@@ -27,6 +27,7 @@ import (
 type nightlyEnv struct {
 	shop    *optest.Shop
 	staffID uuid.UUID
+	token   string
 	inbox   dbgen.AiInbox
 	mc      *memoryClassifier
 	runner  *storeai.Runner
@@ -55,12 +56,12 @@ func (b *syncBuffer) String() string {
 func newNightlyEnv(t *testing.T) *nightlyEnv {
 	t.Helper()
 	mc := &memoryClassifier{}
-	shop, day, staffID, _ := chatShop(t, nil)
+	shop, day, staffID, token := chatShop(t, nil)
 	inbox := staffInbox(t, shop, staffID)
 	logs := &syncBuffer{}
 	runner := memoryRunner(shop, &scriptedModel{}, mc)
 	runner.Logger = slog.New(slog.NewTextHandler(logs, nil))
-	env := &nightlyEnv{shop: shop, staffID: staffID, inbox: inbox, mc: mc, runner: runner, day: day, night: at("2026-11-28", 3, 30), logs: logs}
+	env := &nightlyEnv{shop: shop, staffID: staffID, token: token, inbox: inbox, mc: mc, runner: runner, day: day, night: at("2026-11-28", 3, 30), logs: logs}
 	// 先跑一轮，让每个收件箱的夜间整理定时器建出来（到点 11-28 03:00）。
 	runOnce(t, shop, day, runner.Run)
 	return env

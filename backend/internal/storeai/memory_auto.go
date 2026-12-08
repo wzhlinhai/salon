@@ -54,7 +54,7 @@ const memoryExtractPrompt = "你是门店 AI 的记忆整理员。下面给你�
 
 const memoryRecallPrompt = "你是门店 AI 的记忆检索员。下面给你本收件箱的记忆目录和这一次员工说的话或收到的事件，" +
 	"挑出对处理这一次最可能有用的记忆，最多 5 份，没有相关的就返回空列表。" +
-	"只输出一个 JSON 对象，不要其他文字：{\"paths\":[\"notes/<名>.md\"]}。"
+	"只输出一个 JSON 对象，不要其他文字：{\"paths\":[\"文件路径\"]}。"
 
 const memoryConsolidatePrompt = "你是门店 AI 的记忆整理员。下面是本收件箱全部 notes/ 和 progress/ 记忆，文件太多了，请整理成新的完整列表：" +
 	"合并重复的、删掉已经过期的临时记忆（durable 为 false 的）。durable 为 true 的记忆不能直接丢，只能把它的内容原文合并进别的文件（合并后的文件也要 durable 为 true）。" +
@@ -122,9 +122,18 @@ func (e memoryEntry) sameContent(o memoryEntry) bool {
 	return e.Path == o.Path && e.Kind == o.Kind && e.Source == o.Source && e.Durable == o.Durable && e.Content == o.Content
 }
 
-func (m memoryRun) entries(ctx context.Context) ([]memoryEntry, error) {
+func (m memoryRun) entries(ctx context.Context, includeTopics bool) ([]memoryEntry, error) {
 	var out []memoryEntry
 	err := m.tx(ctx, func(q *dbgen.Queries) error {
+		if includeTopics {
+			rows, err := q.ListRecallMemoryFiles(ctx, m.inbox)
+			for _, row := range rows {
+				out = append(out, recallEntry(memoryEntry{
+					Path: row.Path, Kind: stringValue(row.Kind), Source: row.Source, Durable: row.Durable, Content: row.Content,
+				}))
+			}
+			return err
+		}
 		rows, err := q.ListMemoryNotes(ctx, m.inbox)
 		if err != nil {
 			return err
@@ -245,10 +254,10 @@ func roundText(round memoryRound) string {
 	return b.String()
 }
 
-// recall 按这次的话或事件从本收件箱的 notes/、progress/ 里挑最多 5 份记忆（全部笔记在字节上限内时不调模型，全放），拼成放进记忆区块的文字；
+// recall 按这次的话或事件从本收件箱的 notes/、progress/、topics/ 里挑最多 5 份记忆（全部笔记在字节上限内时不调模型，全放），拼成放进记忆区块的文字；
 // 没有笔记、没挑中、出错都返回空字符串。模型挑选出错或解析失败时退回关键词匹配；召回从不让运行失败。
 func (m memoryRun) recall(ctx context.Context, query string) string {
-	entries, err := m.entries(ctx)
+	entries, err := m.entries(ctx, true)
 	if err != nil {
 		m.logger.Warn("store ai: recall load memory", "inbox_id", m.inbox, "err", err)
 		return ""
@@ -398,11 +407,19 @@ func renderRecall(picked []memoryEntry) string {
 	return recallHeader + b.String()
 }
 
+func recallEntry(e memoryEntry) memoryEntry {
+	if isMemoryTopic(e.Path) {
+		e.Kind = "topic"
+		e.Content = activeTopicContent(e.Content)
+	}
+	return e
+}
+
 // RecalledMemory 把评测用例预置的几份记忆拼成和线上召回一样的记忆区块文字；只给评测用。
 func RecalledMemory(files []MemoryFileContent) string {
 	picked := make([]memoryEntry, len(files))
 	for i, f := range files {
-		picked[i] = memoryEntry{Path: f.Path, Kind: f.Kind, Source: f.Source, Durable: f.Durable, Content: f.Content}
+		picked[i] = recallEntry(memoryEntry{Path: f.Path, Kind: f.Kind, Source: f.Source, Durable: f.Durable, Content: f.Content})
 	}
 	return renderRecall(picked)
 }
@@ -422,7 +439,7 @@ func (m memoryRun) extract(ctx context.Context, round string) {
 	if strings.TrimSpace(round) == "" {
 		return
 	}
-	entries, err := m.entries(ctx)
+	entries, err := m.entries(ctx, false)
 	if err != nil {
 		m.logger.Warn("store ai: extract load memory", "inbox_id", m.inbox, "err", err)
 		return
@@ -518,7 +535,7 @@ func consolidatable(entries []memoryEntry) []memoryEntry {
 // consolidate 在 notes/ 加 progress/ 的文件数超过 40 时整理一次：模型给出新的完整列表，校验通过才在一个事务里替换。
 // 只整理非人手写的记忆；送给模型的正文总量有上限，超了就跳过。
 func (m memoryRun) consolidate(ctx context.Context) {
-	entries, err := m.entries(ctx)
+	entries, err := m.entries(ctx, false)
 	if err != nil {
 		m.logger.Warn("store ai: consolidate load memory", "inbox_id", m.inbox, "err", err)
 		return
