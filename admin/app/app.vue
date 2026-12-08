@@ -3,7 +3,10 @@ import { zh_cn } from '@nuxt/ui/locale'
 
 const route = useRoute()
 const { me, can } = useMe()
-const isLogin = computed(() => route.path === '/login')
+// 用路由器的实时路由判断，不用 useRoute()：后者要等新页面加载完才变，登录后跳首页那一下，
+// 登录这边的 <NuxtPage> 会先把首页挂一遍、外壳里再挂一遍，首页的请求就各发两次。
+const router = useRouter()
+const isLogin = computed(() => router.currentRoute.value.path === '/login')
 const sidebarCollapsed = ref(false)
 // 详情页（顾客档案）用自己取到的名字做顶栏标题，换页时清掉。
 const pageCrumbTitle = useState('page-crumb-title', () => '')

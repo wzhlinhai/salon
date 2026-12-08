@@ -40,13 +40,30 @@ const outOfRange = computed(() => {
 const invalid = computed(() => text.value !== '' && (!complete(text.value) || outOfRange.value))
 
 // 放在 UFormField 里时，Nuxt UI 用字段自己的报错状态（没报错就是 false）盖掉这里传下去的 aria-invalid，
-// 读屏就读不出「无效」。渲染完再把真实状态写到输入框上；字段本身报错时照样是 true。
+// 读屏就读不出「无效」。把真实状态写到输入框上；字段本身报错时照样是 true。
+// 字段的报错后来清掉时 Nuxt UI 会再写一次 false，而本框的状态没变、watch 不会再跑，所以还要盯着这个属性被改写。
 const field = useTemplateRef<{ inputRef?: HTMLInputElement | null }>('field')
-watch([invalid, () => field.value?.inputRef], ([bad, el]) => {
+
+function syncInvalid() {
+  const el = field.value?.inputRef
   if (!el) return
-  if (bad) el.setAttribute('aria-invalid', 'true')
-  else if (el.getAttribute('aria-invalid') === 'true' && !el.getAttribute('aria-describedby')?.includes('-error')) el.removeAttribute('aria-invalid')
+  const now = el.getAttribute('aria-invalid')
+  if (invalid.value) {
+    if (now !== 'true') el.setAttribute('aria-invalid', 'true')
+  } else if (now === 'true' && !el.getAttribute('aria-describedby')?.includes('-error')) {
+    el.removeAttribute('aria-invalid')
+  }
+}
+
+watch([invalid, () => field.value?.inputRef], syncInvalid, { flush: 'post' })
+let observer: MutationObserver | undefined
+watch(() => field.value?.inputRef, (el) => {
+  observer?.disconnect()
+  if (!el) return
+  observer = new MutationObserver(syncInvalid)
+  observer.observe(el, { attributes: true, attributeFilter: ['aria-invalid', 'aria-describedby'] })
 }, { flush: 'post' })
+onBeforeUnmount(() => observer?.disconnect())
 
 function onInput(v: string | number) {
   text.value = String(v)
@@ -101,6 +118,7 @@ function pick(d: unknown) {
             :max-value="maxValue"
             :type="month ? 'month' : undefined"
             prevent-deselect
+            initial-focus
             class="p-2"
             @update:model-value="pick"
           />

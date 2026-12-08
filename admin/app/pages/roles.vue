@@ -317,7 +317,8 @@ async function remove(role: Role) {
     >
       <template #body>
         <div>
-          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed">
+          <!-- 标题式输入：不画框，聚焦时字下一道墨线（全站焦点圈在这里会框住整行大字）。 -->
+          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed focus-visible:shadow-[inset_0_-2px_0_var(--ui-primary)]">
           <p class="mt-2 text-sm text-toned" data-testid="role-sentence">{{ roleSentence(draftGrants, groups) }}</p>
         </div>
         <section v-for="g in groups" :key="g.key">
