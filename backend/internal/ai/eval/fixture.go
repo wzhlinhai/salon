@@ -53,11 +53,14 @@ func Seed(t testing.TB) *Fixture {
 	otherAssistantID, _ := s.Hire("小陈", "005", "eval-assistant-2", s.Role("助理"))
 	// 阿芳是另一位做大工的发型师，没有登录账号，供口语开单「记阿芳头上」用例用。
 	fangID := callID(t, s, s.Owner, "create_staff", map[string]any{"name": "阿芳", "number": "006", "role_ids": []any{s.Role("发型师")}})
+	// AK 是名字为英文缩写的在职发型师，供「员工名完全一致就直接用」用例用。
+	akID := callID(t, s, s.Owner, "create_staff", map[string]any{"name": "AK", "number": "007", "role_ids": []any{s.Role("发型师")}})
 	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": managerID, "name": "王店长", "number": "002", "level_id": chief, "position_id": nil}, 200)
 	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": stylistID, "name": "阿峰", "number": "003", "level_id": designer, "position_id": big}, 200)
 	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": assistantID, "name": "小李", "number": "004", "level_id": nil, "position_id": assistantPosition}, 200)
 	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": otherAssistantID, "name": "小陈", "number": "005", "level_id": nil, "position_id": assistantPosition}, 200)
 	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": fangID, "name": "阿芳", "number": "006", "level_id": designer, "position_id": big}, 200)
+	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": akID, "name": "AK", "number": "007", "level_id": designer, "position_id": big}, 200)
 
 	storedType := callID(t, s, s.Owner, "create_card_type", map[string]any{"name": "储值卡", "kind": "stored_value", "validity_kind": "none"})
 	wash := createItem(t, s, "洗剪吹", "68.00", 45, true,
@@ -76,6 +79,11 @@ func Seed(t testing.TB) *Fixture {
 		[]any{map[string]any{"position_id": big, "required": true}},
 		[]any{map[string]any{"level_id": designer, "price": "328.00"}},
 		[]any{map[string]any{"card_type_id": storedType, "price": "268.00"}})
+	// 「设计师剪发」和带前缀的「XS-设计师剪发」同价，供「名字完全一致就直接用」用例用。
+	designerCut := createItem(t, s, "设计师剪发", "388.00", 45, true,
+		[]any{map[string]any{"position_id": big, "required": true}}, nil, nil)
+	createItem(t, s, "XS-设计师剪发", "388.00", 45, true,
+		[]any{map[string]any{"position_id": big, "required": true}}, nil, nil)
 	countType := callID(t, s, s.Owner, "create_card_type", map[string]any{
 		"name": "次卡", "kind": "count", "validity_kind": "none",
 		"items": []any{map[string]any{"item_id": wash, "paid_count": 10, "gift_count": 0, "unit_price": "68.00"}},
@@ -154,6 +162,7 @@ func Seed(t testing.TB) *Fixture {
 		"staff:小李":          assistantID.String(),
 		"staff:小陈":          otherAssistantID.String(),
 		"staff:阿芳":          fangID,
+		"staff:AK":          akID,
 		"customer:周先生":      zhou,
 		"customer:孙姐":       sun,
 		"customer:赵女士":      customerOf(zhao),
@@ -161,6 +170,7 @@ func Seed(t testing.TB) *Fixture {
 		"item:染发":           dye,
 		"item:护理":           care,
 		"item:剪发":           cut,
+		"item:设计师剪发":        designerCut,
 		"cardtype:储值卡":      storedType,
 		"cardtype:次卡":       countType,
 		"card:王姐储值卡":        wangStored,
