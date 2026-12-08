@@ -26,7 +26,8 @@ function tabStop(value: T) {
 function move(event: KeyboardEvent, step: number) {
   const list = props.items
   const index = list.findIndex(m => m.value === model.value)
-  const next = list[(index + step + list.length) % list.length]
+  // 还没选时：往后落到第一个，往前落到最后一个。
+  const next = index < 0 ? list.at(step > 0 ? 0 : -1) : list[(index + step + list.length) % list.length]
   if (!next) return
   pick(next.value)
   const group = (event.currentTarget as HTMLElement).parentElement
@@ -59,9 +60,10 @@ function move(event: KeyboardEvent, step: number) {
     </div>
   </div>
   <!-- 表单里：和 URadioGroup 同一种分段选择器（app.config.ts 的 radioGroup）——暖灰底槽，选中的一段变白、浮起一道细线。
+       底槽圆角 18（rounded-sheet）：一行高 36 时就是胶囊；窄弹窗里折成两行时是圆角块，不撑成大椭圆。
        外层占满表单栏（main.css 的 .field-fill 会把直接子元素撑满），底槽本身按内容收窄。 -->
   <div v-else class="flex">
-    <div role="radiogroup" :aria-label="label" class="inline-flex max-w-full flex-wrap rounded-full bg-accented p-1">
+    <div role="radiogroup" :aria-label="label" class="inline-flex max-w-full flex-wrap rounded-sheet bg-accented p-1">
       <button
         v-for="m in items"
         :key="m.value"

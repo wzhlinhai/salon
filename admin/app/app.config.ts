@@ -187,7 +187,7 @@ export default defineAppConfig({
       variants: {
         variant: {
           card: {
-            fieldset: 'w-fit gap-0 rounded-full bg-accented p-1',
+            fieldset: 'w-fit gap-0 rounded-sheet bg-accented p-1',
             item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-toned hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
           }
         }
