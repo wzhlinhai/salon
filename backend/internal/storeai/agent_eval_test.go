@@ -34,6 +34,14 @@ func TestAgentOracleScoresPerfect(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 	cassette := recorder.Cassette(suite.Hash)
+	for _, id := range []string{
+		"aftersale-created-requests-approver", "aftersale-resolved-redo-informs-staff", "aftersale-resolved-refund-finishes",
+		"payroll-precheck-hands-over", "payroll-precheck-nothing",
+	} {
+		if n := len(cassette.Cases[id].Calls); n != 0 {
+			t.Errorf("%s model calls = %d, want 0", id, n)
+		}
+	}
 	if *updateClassifierCassette {
 		if err := storeai.SaveEvalCassette(agentCassettePath, cassette); err != nil {
 			t.Fatal(err)

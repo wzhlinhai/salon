@@ -1,8 +1,10 @@
 package storeai_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -30,6 +32,54 @@ func toolMessages(model *scriptedModel) []string {
 		}
 	}
 	return out
+}
+
+func TestAftersaleApprovalRulePrefersOnDutyNonCreatorWithPermission(t *testing.T) {
+	shop := open(t)
+	day := "2026-11-27"
+	now := at(day, 11, 0)
+	id := newAftersale(t, shop, "2026-11-26")
+	manager := shop.Role("店长")
+	offDuty, _ := shop.Hire("休班店长", "002", "offduty", manager)
+	onDuty, _ := shop.Hire("当班店长", "003", "onduty", manager)
+	noPermission, _ := shop.Hire("发型师", "004", "stylist", shop.Role("发型师"))
+	shop.SetNow(now)
+	for i, staff := range []uuid.UUID{noPermission, shop.Res.OwnerID, onDuty} {
+		shop.Call(t, shop.Owner, "add_punch", map[string]any{
+			"staff_id": staff, "at": at(day, 8+i, 0).Format(time.RFC3339), "reason": "验证当班审批优先顺序",
+		}, 200)
+	}
+
+	model := &scriptedModel{}
+	runner := newRunner(shop, model)
+	runner.Classifier = func() ai.Model { return model }
+	runOnce(t, shop, now, runner.Run)
+	if len(model.messages) != 0 {
+		t.Fatalf("model calls = %d, want 0", len(model.messages))
+	}
+	events := allEvents(t, shop, staffInbox(t, shop, onDuty).ID)
+	if len(events) != 1 || events[0].Kind != storeai.EventRequest || events[0].SubjectID == nil || *events[0].SubjectID != id {
+		t.Fatalf("on-duty approver events = %+v", events)
+	}
+	var payload struct {
+		RequestID uuid.UUID `json:"request_id"`
+	}
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	request := requestByID(t, shop, payload.RequestID)
+	var options []string
+	if err := json.Unmarshal(request.Options, &options); err != nil {
+		t.Fatal(err)
+	}
+	if request.Kind != "review" || request.ToStaffID != onDuty || strings.Join(options, ",") != "approved,rejected" {
+		t.Fatalf("approval request = %+v, options = %v", request, options)
+	}
+	for _, staff := range []uuid.UUID{shop.Res.OwnerID, offDuty, noPermission} {
+		if events := allEvents(t, shop, staffInbox(t, shop, staff).ID); len(events) != 0 {
+			t.Fatalf("ineligible or off-duty staff %s received events: %+v", staff, events)
+		}
+	}
 }
 
 func TestStoreRunAcceptsAftersaleSubject(t *testing.T) {
@@ -166,7 +216,16 @@ func TestRunPromptsDescribeAftersaleFlow(t *testing.T) {
 	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventAftersaleCreated, "aftersale_created:"+id.String(), storeai.Subject{Kind: storeai.SubjectAftersale, ID: id}, "{}")
 	store := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, newRunner(shop, store).Run)
-	for _, want := range []string{"aftersale_created", "aftersale_resolved", "service_staff_ids", "aftersales.manage", "退款类", "为空时直接 finish closed"} {
+	if len(store.messages) != 1 {
+		t.Fatalf("model fallback when no eligible approver: calls = %d, want 1", len(store.messages))
+	}
+	prompt := store.systemPrompt()
+	for _, unwanted := range []string{"工资锁定前检查：", "团购券：收到", "回访清单：调"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Fatalf("aftersale fallback prompt includes unrelated instructions %q", unwanted)
+		}
+	}
+	for _, want := range []string{"aftersale_created", "aftersale_resolved", "service_staff_ids", "aftersales.manage", "退款类", "finish closed"} {
 		if !strings.Contains(store.systemPrompt(), want) {
 			t.Fatalf("store prompt lacks %s", want)
 		}
