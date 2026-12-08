@@ -108,7 +108,7 @@ function cell(value: string) {
 
 <template>
   <div class="space-y-4">
-    <LoadError v-if="failed && !summary" title="欠款没有读出来" hint="检查网络后再试一次" @retry="load" />
+    <LoadError v-if="failed && !summary" title="欠款没有读出来" @retry="load" />
 
     <template v-if="summary">
       <ReportBrief :parts="brief" />

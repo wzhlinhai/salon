@@ -6,7 +6,7 @@ import { memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMORY_SOURCE_LA
 // 下面是记下的笔记、进行中的事和已经告诉过的。笔记人能写能改（AI 做事时按相关性挑着看），
 // 进行中的事和已经告诉过的由 AI 维护，人只能看和删（记错的删掉）。
 // 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
-definePageMeta({ title: 'AI 记忆', width: 'narrow', description: 'AI 每次做事前都会先读这里写的规矩，照着办。', art: 'roller' })
+definePageMeta({ title: 'AI 记忆', width: 'narrow', art: 'roller' })
 
 type MemoryFile = components['schemas']['MemoryFile']
 type DeletedFile = components['schemas']['DeletedAIMemoryFile']
@@ -327,7 +327,7 @@ async function remove() {
           <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">写一条</UButton>
         </div>
         <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
-        <EmptyState v-if="!noted.length" title="还没记下什么" hint="AI 做事时会把进行中的事、你纠正过的做法记在这里。" />
+        <EmptyState v-if="!noted.length" title="还没记下什么" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
             <details @toggle="toggle(file, $event)">
@@ -384,7 +384,7 @@ async function remove() {
       <template #body>
         <div class="space-y-4">
           <UFormField label="哪一种"><USelect v-model="noteKind" aria-label="哪一种" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
-          <UFormField label="内容" help="第一行写一句话标题，列表上显示它。不写手机号，顾客写编号。">
+          <UFormField label="内容" help="不写手机号，顾客写编号">
             <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
           </UFormField>
           <USwitch v-model="noteDurable" label="一直记着" description="关掉就是临时的，记多了整理时可以清掉。" data-testid="memory-note-durable" />

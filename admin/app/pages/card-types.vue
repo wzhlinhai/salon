@@ -135,7 +135,7 @@ async function saveRule() {
       <div class="overflow-x-auto">
         <ListSkeleton v-if="loading && !items.length" :rows="3" />
         <LoadError v-else-if="loadError && !items.length" title="卡类型没有读出来" :hint="loadError" @retry="load()" />
-        <EmptyState v-else-if="!items.length" art="card" title="还没有卡类型" hint="点右上角新建储值卡、次卡或套餐" />
+        <EmptyState v-else-if="!items.length" art="card" title="还没有卡类型" />
         <div
           v-for="item in items"
           :key="item.id"

@@ -178,8 +178,8 @@ function signed(value: string) {
     </PageActions>
 
     <EmptyState v-if="!canPerformance" art="chart" title="要能看全店员工的业绩才能对照" hint="请店长在角色里给「看业绩」选全店、不限天数" />
-    <LoadError v-else-if="failed && !payroll" title="报表没有读出来" hint="检查网络后再试一次" @retry="retry" />
-    <EmptyState v-else-if="today && !months.length" art="chart" title="还没有工资表" hint="有员工结过账以后这里会有数" />
+    <LoadError v-else-if="failed && !payroll" title="报表没有读出来" @retry="retry" />
+    <EmptyState v-else-if="today && !months.length" art="chart" title="还没有工资表" />
 
     <template v-else-if="payroll && perf">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
@@ -191,7 +191,7 @@ function signed(value: string) {
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" art="chart" title="这个月还没有人记业绩、算工资" hint="结账后这里会有数" />
+        <EmptyState v-if="!rows.length" art="chart" title="这个月还没有人记业绩、算工资" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="wages-table">
             <thead class="border-b border-default text-sm text-muted">

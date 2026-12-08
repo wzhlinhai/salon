@@ -178,7 +178,7 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
     </template>
   </UModal>
 
-  <UModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`" description="一个员工可以有多个角色，权限取各角色的并集。">
+  <UModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`">
     <template #body>
       <UFormField label="角色">
         <USelectMenu v-model="roleSelection" :items="roleItems" value-key="value" multiple class="w-full" />

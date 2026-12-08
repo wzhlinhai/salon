@@ -65,26 +65,28 @@ async function save(thenOrder: boolean) {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="新顾客" :description="fromSearch ? '手机号是从搜索框带过来的' : undefined">
+  <UModal v-model:open="open" title="新顾客">
     <template #body>
       <!-- 输完按回车就是主按钮。 -->
       <form class="space-y-4" @submit.prevent="save(canOrder)">
-        <UFormField label="手机号">
-          <UInput v-model="phoneInput" type="tel" class="w-full" :ui="{ base: 'h-12 font-serif text-figure! tabular-nums' }" />
-        </UFormField>
-        <UFormField label="怎么称呼">
-          <UInput v-model="name" placeholder="比如：陈小姐" class="w-full" :autofocus="fromSearch" />
-        </UFormField>
+        <div class="grid grid-cols-2 gap-4">
+          <UFormField label="手机号">
+            <UInput v-model="phoneInput" type="tel" class="w-full" :ui="{ base: 'tabular-nums' }" />
+          </UFormField>
+          <UFormField label="怎么称呼">
+            <UInput v-model="name" placeholder="比如：陈小姐" class="w-full" :autofocus="fromSearch" />
+          </UFormField>
+        </div>
         <div v-if="sources.length">
-          <p class="mb-2 text-sm text-muted">怎么来的 <span class="text-dimmed">选填</span></p>
+          <p class="mb-2 text-sm text-muted">怎么来的</p>
           <div class="flex flex-wrap gap-2" role="group" aria-label="怎么来的">
             <button
               v-for="item in sources"
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
-              class="h-7 rounded-full border px-3 text-sm transition-colors"
-              :class="source === item.id ? 'border-transparent bg-inverted text-inverted' : 'border-default hover:bg-hover'"
+              class="h-8 rounded-full px-4 text-meta transition-colors"
+              :class="source === item.id ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
               @click="pickSource(item.id)"
             >
               {{ item.name }}
@@ -97,9 +99,6 @@ async function save(thenOrder: boolean) {
     <template #footer>
       <!-- 能开单时描边的那个按钮就是「只建档」：不想建就点右上角或按 Esc 关掉。 -->
       <ModalActions :cancel-label="canOrder ? '只建档' : '取消'" @cancel="canOrder ? save(false) : open = false">
-        <template #leading>
-          <span class="text-meta text-muted">发质、喜好进档案再记</span>
-        </template>
         <UButton :loading="saving" @click="save(canOrder)">{{ canOrder ? '建好，开单' : '建档' }}</UButton>
       </ModalActions>
     </template>

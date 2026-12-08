@@ -131,7 +131,7 @@ function moneyText(row: Row) {
     </div>
 
     <EmptyState v-if="!canCustomers" art="chart" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
-    <LoadError v-else-if="failed && !report" title="报表没有读出来" hint="检查网络后再试一次" @retry="load" />
+    <LoadError v-else-if="failed && !report" title="报表没有读出来" @retry="load" />
 
     <template v-else-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

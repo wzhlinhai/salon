@@ -382,7 +382,7 @@ onMounted(async () => {
               <p class="flex items-baseline justify-between gap-4 py-2"><span>原单业绩和提成</span><span>不扣</span></p>
             </div>
           </div>
-          <UFormField label="为什么拒绝" help="选填，会写进这张单的经过">
+          <UFormField label="为什么拒绝" hint="选填">
             <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="比如：已经重做过了" class="w-full" data-testid="reject-note" />
           </UFormField>
         </div>

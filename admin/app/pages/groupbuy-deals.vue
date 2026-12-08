@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '团购商品', description: '美团、抖音上卖的团购，以及核销后对应店里哪个项目。', art: 'phone' })
+definePageMeta({ permission: 'settings.manage', title: '团购商品', art: 'phone' })
 
 type Deal = components['schemas']['Deal']
 type Item = components['schemas']['Item']
@@ -76,7 +76,7 @@ async function save() {
     <div class="overflow-x-auto">
       <ListSkeleton v-if="loading && !deals.length" :rows="3" />
       <LoadError v-else-if="loadError && !deals.length" title="团购商品没有读出来" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" hint="把美团、抖音上卖的团购商品录进来，核销和月底对账才对得上" />
+      <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" />
       <div
         v-for="deal in deals"
         :key="deal.id"

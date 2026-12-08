@@ -80,11 +80,11 @@ async function restore(version: Version) {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="`「${title}」以前的样子`" description="每次改动前的内容都留着，看中了可以恢复成那一版。">
+  <UModal v-model:open="open" :title="`「${title}」以前的样子`">
     <template #body>
       <ListSkeleton v-if="!versions && !loadError" />
       <LoadError v-else-if="!versions" title="以前的版本没有读出来" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!versions.length" title="还没有以前的版本" hint="这份记忆改过、整理过或删过之后，改之前的样子会留在这里。" />
+      <EmptyState v-else-if="!versions.length" title="还没有以前的版本" />
       <ul v-else class="divide-y divide-default border-y border-default" data-testid="memory-versions">
         <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
           <details @toggle="toggle(version, $event)">

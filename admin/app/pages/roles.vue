@@ -313,7 +313,6 @@ async function remove(role: Role) {
     <USlideover
       v-model:open="open"
       :title="editing ? `编辑「${editing.name}」` : '新建角色'"
-      description="打开的开关就是这个角色能做的事"
       :ui="{ content: 'sm:inset-y-4 sm:right-4 sm:h-auto sm:max-w-[540px] sm:rounded-card shadow-lift ring-0', body: 'space-y-7' }"
     >
       <template #body>

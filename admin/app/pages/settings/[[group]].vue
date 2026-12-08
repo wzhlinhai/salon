@@ -452,7 +452,7 @@ onMounted(loadSources)
           <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" /></UFormField>
           <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" /></UFormField>
           <UFormField v-else label="时间"><UInput v-model="form.time" type="time" /></UFormField>
-          <UFormField label="生效日期" help="不能早于今天"><DateInput v-model="form.from" :min="today" /></UFormField>
+          <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
         </div>
       </template>
       <template #footer>
@@ -465,7 +465,7 @@ onMounted(loadSources)
       </template>
     </UModal>
 
-    <UModal v-model:open="ratioOpen" title="修改各支付方式业绩比例" description="只保存改了的几项，每项各记一条修改记录">
+    <UModal v-model:open="ratioOpen" title="修改各支付方式业绩比例">
       <template #body>
         <div class="space-y-5">
           <table class="data-table w-full">
@@ -480,7 +480,7 @@ onMounted(loadSources)
               </tr>
             </tbody>
           </table>
-          <UFormField label="生效日期" help="不能早于今天"><DateInput v-model="ratioFrom" :min="today" /></UFormField>
+          <UFormField label="生效日期"><DateInput v-model="ratioFrom" :min="today" /></UFormField>
         </div>
       </template>
       <template #footer>

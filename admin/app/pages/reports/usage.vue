@@ -100,14 +100,14 @@ function cell(value: number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="使用指标没有读出来" hint="检查网络后再试一次" @retry="retry" />
+    <LoadError v-if="failed && !report" title="使用指标没有读出来" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section>
         <h2 class="sec">AI 草稿的结果<span class="font-normal text-dimmed">按要办的事</span></h2>
-        <EmptyState v-if="!drafts?.rows.length" art="chart" title="这段时间没有草稿" hint="AI 起草开单、预约这些事以后这里会有数" />
+        <EmptyState v-if="!drafts?.rows.length" art="chart" title="这段时间没有草稿" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-drafts">
             <thead class="border-b border-default text-sm text-muted">
@@ -149,7 +149,7 @@ function cell(value: number) {
 
       <section>
         <h2 class="sec">开单到结账<span class="font-normal text-dimmed">每天一般多久、九成在多久以内</span></h2>
-        <EmptyState v-if="!checkoutDays.length" art="chart" title="这段时间没有结账的单" hint="现场开单、结账以后这里会有数" />
+        <EmptyState v-if="!checkoutDays.length" art="chart" title="这段时间没有结账的单" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-checkout">
             <thead class="border-b border-default text-sm text-muted">
@@ -182,7 +182,7 @@ function cell(value: number) {
 
       <section>
         <h2 class="sec">员工问 AI<span class="font-normal text-dimmed">每问一次算一次</span></h2>
-        <EmptyState v-if="!chat?.turns" art="chart" title="这段时间没人问 AI" hint="员工在对话里提问以后这里会有数" />
+        <EmptyState v-if="!chat?.turns" art="chart" title="这段时间没人问 AI" />
         <dl v-else class="grid grid-cols-2 gap-x-12 gap-y-2 text-sm tabular-nums sm:grid-cols-3" data-testid="usage-chat">
           <div><dt class="text-muted">提问</dt><dd>{{ count(chat.turns) }} 次<span v-if="chat.failures" class="text-muted">，{{ count(chat.failures) }} 次没答出来</span></dd></div>
           <div><dt class="text-muted">开始回答（一般 / 九成在内）</dt><dd>{{ seconds(chat.first_reply_median_ms) }} / {{ seconds(chat.first_reply_p90_ms) }}</dd></div>
@@ -193,7 +193,7 @@ function cell(value: number) {
 
       <section>
         <h2 class="sec">模型用量<span class="font-normal text-dimmed">所有 AI 运行，单位 token</span></h2>
-        <EmptyState v-if="!usage?.by_run_kind.length" art="chart" title="这段时间没有调用模型" hint="AI 运行以后这里会有数" />
+        <EmptyState v-if="!usage?.by_run_kind.length" art="chart" title="这段时间没有调用模型" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-model">
             <thead class="border-b border-default text-sm text-muted">

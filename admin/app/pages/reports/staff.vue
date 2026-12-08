@@ -158,7 +158,7 @@ function signed(amount: string, reversal: boolean) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" hint="检查网络后再试一次" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
 
     <template v-if="report">
       <p v-if="self" class="text-meta text-muted">只显示你自己的业绩。</p>
@@ -172,7 +172,7 @@ function signed(amount: string, reversal: boolean) {
 
       <section>
         <h2 class="sec">明细<span class="ms-auto font-normal text-muted">点一行看每笔业绩和提成</span></h2>
-        <EmptyState v-if="!rows.length" art="chart" title="这段时间没有业绩" hint="结账、开卡充值后这里会有数" />
+        <EmptyState v-if="!rows.length" art="chart" title="这段时间没有业绩" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="staff-table">
             <thead class="border-b border-default text-sm text-muted">
@@ -233,7 +233,7 @@ function signed(amount: string, reversal: boolean) {
             <template v-else>提成合计 {{ yuan(picked.commission_total) }}</template>
           </p>
 
-          <LoadError v-if="detailFailed" title="明细没有读出来" hint="检查网络后再试一次" @retry="openDetail(picked)" />
+          <LoadError v-if="detailFailed" title="明细没有读出来" @retry="openDetail(picked)" />
           <template v-else-if="tab === 'performance'">
             <EmptyState v-if="!entries.length && !detailLoading" title="这段时间没有业绩" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-performance-list">

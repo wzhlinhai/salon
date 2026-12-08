@@ -66,7 +66,7 @@ function save() {
 </script>
 
 <template>
-  <UModal v-model:open="form.open.value" :title="`${queue?.name ?? ''}的成员和顺序`" description="勾选参加这个队列的员工，右边的顺序是每天预排时用的默认顺序。" :ui="{ content: 'sm:max-w-2xl' }">
+  <UModal v-model:open="form.open.value" :title="`${queue?.name ?? ''}的成员和顺序`" description="右边的顺序是每天的默认顺序。" :ui="{ content: 'sm:max-w-2xl' }">
     <template #body>
       <ListSkeleton v-if="form.loading.value" :rows="4" />
       <template v-else>

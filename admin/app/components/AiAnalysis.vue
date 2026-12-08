@@ -79,7 +79,7 @@ const zoomOpen = computed({
         <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre-wrap break-words" data-testid="ai-analysis-output">{{ analysis.output || '（没有输出）' }}</pre>
       </div>
     </details>
-    <UModal v-model:open="zoomOpen" :title="zoomed?.title ?? ''" description="AI 分析时画的图" :ui="{ content: 'sm:max-w-4xl' }">
+    <UModal v-model:open="zoomOpen" :title="zoomed?.title ?? ''" :ui="{ content: 'sm:max-w-4xl' }">
       <template #body>
         <img v-if="zoomed && urls[zoomed.id]" :src="urls[zoomed.id]" :alt="zoomed.title" class="mx-auto block max-h-[75vh] max-w-full object-contain" data-testid="ai-analysis-zoomed">
       </template>

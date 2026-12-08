@@ -122,7 +122,11 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(seeded.staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
   await booking.getByLabel('结束时间', { exact: true }).fill(end)
+  // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
+  const itemSearch = booking.getByLabel('搜索项目', { exact: true })
+  if (await itemSearch.isVisible()) await itemSearch.fill(seeded.item.name)
   await booking.getByRole('checkbox', { name: seeded.item.name }).click()
+  await expect(booking.getByRole('checkbox', { name: seeded.item.name })).toBeChecked()
   await booking.getByLabel('搜索顾客').fill(seeded.customer.name)
   await booking.getByRole('button', { name: '搜索', exact: true }).click()
   await booking.locator('[data-customer-results]').getByRole('button', { name: new RegExp(seeded.customer.name) }).click()

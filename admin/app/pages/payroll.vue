@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
       <h2 class="sec">明细<span class="font-normal text-dimmed">点一行看每笔提成从哪来</span></h2>
       <ListSkeleton v-if="loading && !payroll" />
       <LoadError v-else-if="loadError && !payroll" :title="`${month} 的工资表没有读出来`" :hint="loadError" @retry="reload()" />
-      <EmptyState v-else-if="payroll && !payroll.lines.length" art="calendar" title="本月还没有员工工资" hint="点右上角 ··· 设置底薪或保底，开单后的提成会自动算进来" />
+      <EmptyState v-else-if="payroll && !payroll.lines.length" art="calendar" title="本月还没有员工工资" />
       <div v-else-if="payroll" class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead>
