@@ -345,7 +345,7 @@ onBeforeUnmount(() => {
           <UFormField label="员工" :help="kind === 'salary' ? (inForce ? `当前：${inForce.mode === 'base' ? '底薪 + 提成' : '保底'} ${inForce.amount}，自 ${monthLabel(inForce.effective_month)}起` : '当前：未设置') : undefined">
             <USelect v-model="form.staff_id" :items="staffItems" class="w-full" />
           </UFormField>
-          <UFormField v-if="kind === 'salary'" label="计薪方式"><URadioGroup v-model="form.mode" orientation="horizontal" :ui="{ fieldset: 'gap-x-6' }" :items="[{ value: 'base', label: '底薪 + 提成' }, { value: 'guarantee', label: '保底' }]" /></UFormField>
+          <UFormField v-if="kind === 'salary'" label="计薪方式"><URadioGroup v-model="form.mode" orientation="horizontal" :items="[{ value: 'base', label: '底薪 + 提成' }, { value: 'guarantee', label: '保底' }]" /></UFormField>
           <UFormField v-else label="名称"><UInput v-model="form.name" :maxlength="20" class="w-full" /></UFormField>
           <UFormField label="金额" :help="kind === 'adjustment' ? '正数为加，负数为减' : undefined"><UInput v-model="form.amount" type="number" step="0.01" class="w-full" /></UFormField>
           <UFormField v-if="kind === 'adjustment'" label="备注"><UTextarea v-model="form.note" :maxlength="100" class="w-full" /></UFormField>
