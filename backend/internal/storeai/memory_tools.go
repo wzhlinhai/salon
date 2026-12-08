@@ -29,7 +29,7 @@ const memoryGuidePrompt = "记忆：你有 memory_list、memory_read、memory_wr
 	"instructions.md 是人写的，你只能读、照着办；index.md 由系统维护，不用写。" +
 	"业务数据（顾客喜好、发质等）只存编号，不复制进记忆；不写顾客姓名和手机号。" +
 	"进行中的事每件一个 progress/ 文件，写清做了什么、还剩什么、在等谁或等的请求编号，做完就删掉。" +
-	"告诉过谁什么，记进 reported.md，下次不重复说。员工纠正你的做法，记进 notes/ 并标 kind 为 correction。\n"
+	"告诉过谁什么，记进 reported.md，下次不重复说。员工明确让你记住的事（偏好、纠正、门店的做法）才记进 notes/，并标 kind；没让你记的纠正和偏好不用当场写，夜间整理会从当天记录里提炼。\n"
 
 // memoryTools 是后台运行和员工对话给模型的四个记忆工具，作用于本次运行所属的收件箱；顺序固定（405b）。
 var memoryTools = []ops.Tool{

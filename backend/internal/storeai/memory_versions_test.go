@@ -139,67 +139,6 @@ func TestManualChangesLeaveVersionsWithTheActorNewestFirst(t *testing.T) {
 	}
 }
 
-func TestAutoExtractionOverwriteLeavesAnAutoVersion(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	inbox := staffInbox(t, shop, staffID)
-	if err := writeMemoryMeta(shop, inbox.ID, "notes/cash.md", "收银旧做法", testMeta("notes/cash.md"), now); err != nil {
-		t.Fatal(err)
-	}
-	mc := &memoryClassifier{extract: candidates(candidate("notes/cash.md", "practice", "收银新做法"))}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银改成先扫码")
-
-	if got := readMemory(t, shop, inbox.ID, "notes/cash.md"); got != "收银新做法" {
-		t.Fatalf("cash.md = %q", got)
-	}
-	versions := memoryVersions(t, shop, token, "me", "notes/cash.md")
-	if len(versions) != 1 || versions[0]["action"] != "overwrite" || versions[0]["origin"] != "auto" || versions[0]["event_id"] == nil || versions[0]["file_source"] != "chat" {
-		t.Fatalf("versions = %v", versions)
-	}
-	if got := memoryVersionContent(t, shop, token, "me", versions[0]); got != "收银旧做法" {
-		t.Fatalf("version content = %q", got)
-	}
-}
-
-func TestConsolidationLeavesVersionsForRewrittenAndRemovedFiles(t *testing.T) {
-	mc := &memoryClassifier{consolidate: consolidation(
-		cfile("notes/merged.md", "practice", true, "记忆 00\n记忆 01\n记忆 02\n合并说明"),
-		cfile("notes/n05.md", "practice", false, "记忆 05 精简"),
-	)}
-	shop, inboxID, token, model, now := consolidationShop(t, 41, mc)
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "问")
-
-	removed := memoryVersions(t, shop, token, "me", "notes/n00.md")
-	if len(removed) != 1 || removed[0]["action"] != "consolidate" || removed[0]["origin"] != "consolidate" || removed[0]["event_id"] == nil {
-		t.Fatalf("removed file versions = %v", removed)
-	}
-	if got := memoryVersionContent(t, shop, token, "me", removed[0]); got != "记忆 00" {
-		t.Fatalf("removed content = %q", got)
-	}
-	rewritten := memoryVersions(t, shop, token, "me", "notes/n05.md")
-	if len(rewritten) != 1 || rewritten[0]["action"] != "consolidate" || rewritten[0]["origin"] != "consolidate" {
-		t.Fatalf("rewritten file versions = %v", rewritten)
-	}
-	if got := memoryVersionContent(t, shop, token, "me", rewritten[0]); got != "记忆 05" {
-		t.Fatalf("rewritten content = %q", got)
-	}
-	if got := memoryVersions(t, shop, token, "me", "notes/merged.md"); len(got) != 0 {
-		t.Fatalf("a newly created merged file has versions %v", got)
-	}
-
-	deleted := memoryAdmin(t, shop, token, "list_deleted_ai_memory_files", map[string]any{"scope": "me"}, 200)
-	paths := map[string]string{}
-	for _, f := range deleted.Body["files"].([]any) {
-		paths[f.(map[string]any)["path"].(string)] = f.(map[string]any)["last_action"].(string)
-	}
-	if paths["notes/n00.md"] != "consolidate" || paths["notes/n05.md"] != "" {
-		t.Fatalf("deleted files = %v: n00 was consolidated away, n05 still exists", paths)
-	}
-	if got := memoryPaths(t, shop, inboxID); !sameStrings(got, []string{"index.md", "notes/merged.md", "notes/n05.md"}) {
-		t.Fatalf("files = %v", got)
-	}
-}
-
 func TestRestoreBringsBackOldContentAndLeavesAVersion(t *testing.T) {
 	shop := open(t)
 	store := storeInbox(t, shop)

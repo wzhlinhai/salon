@@ -197,56 +197,6 @@ func TestRecalledMemoryWithARealNameSendsOnlyTheCode(t *testing.T) {
 	}
 }
 
-// 记忆提取是分类器模型：员工说的真名和手机号不能发给它，它写回的代号要换回真名再存。
-func TestMemoryExtractionRequestsAreDeidentified(t *testing.T) {
-	for name, withClassifier := range map[string]bool{"configured classifier": true, "main model fallback": false} {
-		t.Run(name, func(t *testing.T) {
-			model := &scriptedModel{turns: []ai.Message{finalTurn("好的，记住了")}}
-			shop, now, staffID, token := chatShop(t, model)
-			inbox := staffInbox(t, shop, staffID)
-			addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
-			utterance := "不对，" + fakeName1 + " " + fakePhone1 + " 要改到周五"
-			extract := candidates(candidate("notes/friday.md", "correction", "顾客A改约要放到周五"))
-			runner := newRunner(shop, model)
-			run := runner.Run
-			var asked func() string
-			if withClassifier {
-				mc := &memoryClassifier{extract: extract}
-				run, asked = memoryRunner(shop, model, mc).Run, func() string { return mc.lastUser("extract") }
-			} else {
-				runner.Classifier = nil
-				asked = func() string { return extractRequest(model) }
-				model.turns = append(model.turns, finalTurn(extract))
-			}
-			askOnce(t, shop, now, token, run, utterance)
-
-			request := asked()
-			if request == "" {
-				t.Fatal("no extraction request was made")
-			}
-			requireNoPersonalData(t, request, fakeName1, fakePhone1)
-			if _, ok := memoryFile(t, shop, inbox.ID, "notes/friday.md"); !ok {
-				t.Fatal("the extracted note was not stored")
-			}
-			if stored := readMemory(t, shop, inbox.ID, "notes/friday.md"); !strings.Contains(stored, fakeName1+"改约要放到周五") {
-				t.Fatalf("stored note = %q, want the real name restored", stored)
-			}
-		})
-	}
-}
-
-// extractRequest 返回主模型收到的记忆提取请求里的用户消息，没有则为空。
-func extractRequest(model *scriptedModel) string {
-	model.mu.Lock()
-	defer model.mu.Unlock()
-	for _, messages := range model.messages {
-		if len(messages) == 2 && messages[0].Content == storeai.MemoryExtractPromptForTest {
-			return messages[1].Content
-		}
-	}
-	return ""
-}
-
 // 姓名只由 ASCII 字母数字组成时，只有整词出现才分配代号；UUID、单号里的片段不算。
 func TestResolveByNameSkipsFragmentsOfIDs(t *testing.T) {
 	model := &scriptedModel{}

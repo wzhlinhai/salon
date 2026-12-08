@@ -44,12 +44,10 @@ const (
 // AssertSharedPrefixForTest 让外部测试包复用同一个前缀断言。
 var AssertSharedPrefixForTest = assertSharedPrefix
 
-// 记忆模型的三条系统提示：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
+// 记忆模型的两条系统提示（召回、夜间整理）：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
 const (
-	MemoryExtractPromptForTest     = memoryExtractPrompt
-	MemoryRecallPromptForTest      = memoryRecallPrompt
-	MemoryConsolidatePromptForTest = memoryConsolidatePrompt
-	MemoryNightlyPromptForTest     = memoryNightlyPrompt
+	MemoryRecallPromptForTest  = memoryRecallPrompt
+	MemoryNightlyPromptForTest = memoryNightlyPrompt
 )
 
 // MCPArgsCheckForTest 返回外部工具参数检查（防护 3），让外部测试包直接断言它拒绝什么。
@@ -88,23 +86,14 @@ func ResolveConversationCodesForTest(ctx context.Context, pool *pgxpool.Pool, te
 	return book.Resolve(ctx, nil, text)
 }
 
-// RoundTextForTest 让外部测试包直接看记忆提取的输入文字：只有员工原话。
-func RoundTextForTest(words []string) string { return roundText(memoryRound{words: words}) }
-
-// DraftOutcomeRoundForTest 返回一轮里有一句员工原话加这张草稿结果时，记忆提取的输入文字。
-func DraftOutcomeRoundForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, draftID uuid.UUID, outcome, reason string) (string, error) {
-	var text string
-	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
-		o, err := draftOutcomeFor(ctx, q, storeID, &draftID, outcome, reason)
-		text = roundText(memoryRound{words: []string{"好的"}, drafts: []draftOutcome{o}})
-		return err
-	})
-	return text, err
-}
-
 // SetChatTracePurgeForTest 换掉对话调用过程的清理函数，返回还原函数；测试用它注入清理失败。
 func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error) (restore func()) {
 	old := chatTracePurge
 	chatTracePurge = f
 	return func() { chatTracePurge = old }
 }
+
+// MaxNightlyRecordBytesForTest 是夜间整理里当天记录部分的字节预算。
+const MaxNightlyRecordBytesForTest = maxNightlyRecordBytes
+
+const MaxRecordBytesForTest = maxRecordBytes

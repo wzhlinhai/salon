@@ -83,8 +83,6 @@ type RunResult struct {
 	DraftFeedback []uuid.UUID
 	// DraftIDs 是员工对话这一轮留下的待确认草稿编号：done 事件据此带 outcome=drafts。
 	DraftIDs []uuid.UUID
-	// AfterSave 在结果保存成功之后、仍在这个收件箱的租约内同步执行；AI 记忆的自动提取用它。它自己吞掉失败，只记日志。
-	AfterSave func(ctx context.Context)
 }
 
 // RunOnce 对全部门店执行一轮：调度器、派发器，然后处理有待处理事件的收件箱。
@@ -394,9 +392,6 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		} else {
 			// 回答已在上面的事务里存库并提交，这时才通知订阅者重新取会话。
 			announceConversationDone(group, result, nil)
-			if result.AfterSave != nil {
-				result.AfterSave(ctx)
-			}
 		}
 		handled = true
 	}

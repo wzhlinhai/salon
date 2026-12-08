@@ -36,7 +36,7 @@ const (
 	SourceChat = "chat"
 	// SourceManual 是人在后台写的。
 	SourceManual = "manual"
-	// SourceAuto 是自动提取写的。
+	// SourceAuto 是自动写的：夜间整理写的主题页，和 #604 之前每轮自动提取写的笔记。
 	SourceAuto = "auto"
 )
 
@@ -50,7 +50,7 @@ const (
 	ActionDelete = "delete"
 	// ActionRestore 是恢复：被恢复覆盖掉的内容记成一个版本。
 	ActionRestore = "restore"
-	// OriginAuto 是自动提取。
+	// OriginAuto 是每轮自动提取（#604 取消，版本历史里还有这类旧记录）。
 	OriginAuto = "auto"
 	// OriginConsolidate 是整理。
 	OriginConsolidate = "consolidate"
@@ -61,7 +61,7 @@ const (
 )
 
 // MemoryChange 说明一次记忆改动是谁、为什么做的，写进版本历史：Origin 必填；EventID 是来源运行处理的收件箱事件，
-// 自动提取、整理、工具有，人工为空；ActorID 只有人工有；Action 为空时按改动推出（整理为 consolidate，其余删除为 delete、覆盖为 overwrite）。
+// 整理、工具有（旧的自动提取也有），人工为空；ActorID 只有人工有；Action 为空时按改动推出（整理为 consolidate，其余删除为 delete、覆盖为 overwrite）。
 type MemoryChange struct {
 	Origin  string
 	Action  string
@@ -158,7 +158,7 @@ func WriteMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID u
 	return err
 }
 
-// writtenEvent 是要记在文件上的「哪一轮写的」：只有自动提取和运行里的记忆工具写的才记（夜间整理凭它找调用过程核对）；
+// writtenEvent 是要记在文件上的「哪一轮写的」：只有运行里的记忆工具（和旧的自动提取）写的才记（夜间整理凭它找调用过程核对）；
 // 人工、整理、恢复写的不记，它们不再被核对，整理改正过的笔记也就不会被反复核对。
 func writtenEvent(by MemoryChange) *uuid.UUID {
 	if by.Action == ActionRestore || (by.Origin != OriginAuto && by.Origin != OriginTool) {

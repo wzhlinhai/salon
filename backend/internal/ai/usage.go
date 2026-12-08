@@ -24,7 +24,7 @@ const (
 	RunKindClassifier = "classifier"
 	// RunKindCompaction 是上下文压缩的摘要调用（所属运行的模型调用之外的另一次调用）。
 	RunKindCompaction = "compaction"
-	// RunKindMemory 是 AI 记忆的提取、召回和整理调用。
+	// RunKindMemory 是 AI 记忆的召回和夜间整理调用。
 	RunKindMemory = "memory"
 	// RunKindDelegate 是 delegate 子运行里的模型调用，挂在父运行的收件箱或会话下，并记子运行的编号（ModelCall.SubRunID）。
 	RunKindDelegate = "delegate"
