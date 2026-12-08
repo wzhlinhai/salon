@@ -352,7 +352,38 @@ function closeLedgers() {
   cardLedgerCard.value = ''
 }
 
-const ledgerKinds: Record<string, string> = { open: '开卡', recharge: '充值', adjust: '调整', upgrade: '升级', transfer_out: '转出', transfer_in: '转入', consume: '消费', void: '撤单退回', refund: '退卡' }
+const ledgerKinds: Record<string, string> = { open: '开卡', recharge: '充值', adjust: '调整', upgrade: '升级', transfer_out: '转出', transfer_in: '转入', consume: '消费', void: '撤单退回', refund: '退卡', import: '从旧系统导入', aftersale_refund: '售后退回' }
+
+// 流水里一项变动写成「前 + 变动 = 后」（DESIGN.md：储值卡流水的算式保持纯数字）；变动为 0 的项不写，全为 0 时留第一项，免得一条只剩标题。
+type ChangeRow = [label: string, before: string | number, delta: string | number, after: string | number]
+
+function changedLines(rows: ChangeRow[]) {
+  const lines = rows.map(([label, before, delta, after]) => ({ label, changed: Number(delta) !== 0, text: `${before} + ${delta} = ${after}` }))
+  const changed = lines.filter(line => line.changed)
+  return changed.length ? changed : lines.slice(0, 1)
+}
+
+// 灰字一行：谁经手；营业日和发生时间不是同一天时写记在哪天（补录）；再接各明细自己的说明和原因。
+function ledgerMeta(entry: { actor: { name: string }, business_date: string, at: string }, extra: { note?: string, reason?: string | null } = {}) {
+  const parts = [`${entry.actor.name} 经手`]
+  if (entry.business_date !== storeCalendarDay(entry.at)) parts.push(`记在 ${entry.business_date}`)
+  if (extra.note) parts.push(extra.note)
+  if (extra.reason) parts.push(`原因：${extra.reason}`)
+  return parts.join(' · ')
+}
+
+// 明细的时间：12月7日 13:37，不是今年的加上年份；不写秒。
+function ledgerWhen(at: string) {
+  const clock = storeClock(at)
+  const year = clock.day.slice(0, 4)
+  return `${year === storeCalendarDay().slice(0, 4) ? '' : `${year}年`}${clock.month}月${clock.date}日 ${clock.time}`
+}
+
+// 转余额的对方卡：卡类型加卡号末 6 位，同一种卡有两张时分得开。
+function otherCardName(id: string) {
+  const name = cardCards.value.find(card => card.id === id)?.card_type_name ?? '另一张卡'
+  return `${name}（${id.slice(-6)}）`
+}
 
 // 所有写操作刷新同一组已展开的明细，避免某个弹窗漏掉积分或升级记录。
 async function refreshCards() {
@@ -445,50 +476,78 @@ onMounted(cardLoad)
   </section>
   <USlideover :open="!!ledgerCard" :title="ledgerTitle" @update:open="v => { if (!v) closeLedgers() }">
     <template #body>
+      <!-- 明细一条一块：上行写发生了什么和时间，中间每项变动一行（变动为 0 的不写），下面一行灰字写谁经手、原因。 -->
       <div data-testid="card-history" class="contents">
-        <div v-if="upgradeCardID" data-testid="card-upgrades" class="space-y-2 text-sm">
+        <div v-if="upgradeCardID" data-testid="card-upgrades" class="ledger">
           <ListSkeleton v-if="upgrades.loading.value && !upgrades.items.value.length" :rows="2" />
-          <p v-for="entry in upgrades.items.value" :key="entry.id" data-testid="card-upgrade-entry">{{ entry.type_before.name }} → {{ entry.type_after.name }} · {{ entry.trigger === 'auto' ? '自动升级' : '手动升级' }} · {{ entry.business_date }} · {{ storeDateTime(entry.at) }} · {{ entry.actor.name }}</p>
+          <div v-for="entry in upgrades.items.value" :key="entry.id" data-testid="card-upgrade-entry" class="ledger-entry">
+            <p class="ledger-head"><span>{{ entry.type_before.name }} → {{ entry.type_after.name }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
+            <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.trigger === 'auto' ? '自动升级' : '手动升级' }) }}</p>
+          </div>
           <p v-if="!upgrades.loading.value && !upgrades.items.value.length" class="text-muted">暂无升级记录</p>
           <UButton v-if="upgrades.hasMore.value" :loading="upgrades.loading.value" size="sm" color="neutral" variant="ghost" @click="upgrades.loadMore">加载更多</UButton>
         </div>
-        <div v-if="pointsCard" data-testid="card-points" class="space-y-2 text-sm">
+        <div v-if="pointsCard" data-testid="card-points" class="ledger">
           <ListSkeleton v-if="cardPoints.loading.value && !cardPoints.items.value.length" :rows="2" />
-          <p v-for="entry in cardPoints.items.value" :key="entry.id" data-testid="card-points-entry">
-            {{ ledgerKinds[entry.kind] || entry.kind }} · {{ entry.business_date }} · {{ storeDateTime(entry.at) }} · {{ entry.actor.name }}
-            积分 {{ entry.before }} + {{ entry.delta }} = {{ entry.after }} <span v-if="entry.reason">· 原因：{{ entry.reason }}</span>
-          </p>
+          <div v-for="entry in cardPoints.items.value" :key="entry.id" data-testid="card-points-entry" class="ledger-entry">
+            <p class="ledger-head"><span>{{ ledgerKinds[entry.kind] || entry.kind }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
+            <dl class="ledger-changes"><dt>积分</dt><dd>{{ entry.before }} + {{ entry.delta }} = {{ entry.after }}</dd></dl>
+            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
+          </div>
           <p v-if="!cardPoints.loading.value && !cardPoints.items.value.length" class="text-muted">暂无积分流水</p>
           <UButton v-if="cardPoints.hasMore.value" :loading="cardPoints.loading.value" size="sm" color="neutral" variant="ghost" @click="cardPoints.loadMore">加载更多</UButton>
         </div>
-        <div v-if="countCard" data-testid="card-counts" class="space-y-2 text-sm">
+        <div v-if="countCard" data-testid="card-counts" class="ledger">
           <ListSkeleton v-if="cardCounts.loading.value && !cardCounts.items.value.length" :rows="2" />
-          <p v-for="entry in cardCounts.items.value" :key="entry.id" data-testid="card-count-entry">
-            {{ entry.item.name }} · {{ ledgerKinds[entry.kind] || entry.kind }} · {{ entry.business_date }} · {{ storeDateTime(entry.at) }} · {{ entry.actor.name }}
-            购买 {{ entry.paid_before }} + {{ entry.paid_delta }} = {{ entry.paid_after }}；赠送 {{ entry.gift_before }} + {{ entry.gift_delta }} = {{ entry.gift_after }}
-            <span v-if="entry.reason">· 原因：{{ entry.reason }}</span>
-          </p>
+          <div v-for="entry in cardCounts.items.value" :key="entry.id" data-testid="card-count-entry" class="ledger-entry">
+            <p class="ledger-head"><span>{{ ledgerKinds[entry.kind] || entry.kind }} · {{ entry.item.name }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
+            <dl class="ledger-changes">
+              <template v-for="line in changedLines([['购买', entry.paid_before, entry.paid_delta, entry.paid_after], ['赠送', entry.gift_before, entry.gift_delta, entry.gift_after]])" :key="line.label">
+                <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
+              </template>
+            </dl>
+            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
+          </div>
+          <p v-if="!cardCounts.loading.value && !cardCounts.items.value.length" class="text-muted">暂无次数流水</p>
           <UButton v-if="cardCounts.hasMore.value" :loading="cardCounts.loading.value" size="sm" color="neutral" variant="ghost" @click="cardCounts.loadMore">加载更多</UButton>
         </div>
-        <div v-if="adjustmentCard" data-testid="card-adjustments" class="space-y-2 text-sm">
+        <div v-if="adjustmentCard" data-testid="card-adjustments" class="ledger">
           <ListSkeleton v-if="adjustments.loading.value && !adjustments.items.value.length" :rows="2" />
-          <p v-for="entry in adjustments.items.value" :key="entry.id" data-testid="card-adjustment-entry">
-            {{ entry.business_date }} · {{ storeDateTime(entry.at) }} · {{ entry.actor.name }} · 原因：{{ entry.reason }}
-            <span v-for="change in entry.counts" :key="change.id">{{ change.item.name }}：购买 {{ change.paid_before }} → {{ change.paid_after }}；赠送 {{ change.gift_before }} → {{ change.gift_after }}</span>
-            <span v-if="entry.balance">本金 {{ entry.balance.principal_before }} + {{ entry.balance.principal_delta }} = {{ entry.balance.principal_after }}；赠送金 {{ entry.balance.bonus_before }} + {{ entry.balance.bonus_delta }} = {{ entry.balance.bonus_after }}</span>
-            <span v-if="entry.expiry_before && entry.expiry_after">有效期 {{ entry.expiry_before.expires_on || '不限' }} → {{ entry.expiry_after.expires_on || '不限' }}</span>
-            <span v-if="entry.card_type_before && entry.card_type_after">卡类型 {{ entry.card_type_before.name }} → {{ entry.card_type_after.name }}</span>
-          </p>
+          <div v-for="entry in adjustments.items.value" :key="entry.id" data-testid="card-adjustment-entry" class="ledger-entry">
+            <p class="ledger-head"><span>调整</span><time>{{ ledgerWhen(entry.at) }}</time></p>
+            <dl class="ledger-changes">
+              <template v-for="change in entry.counts" :key="change.id">
+                <template v-if="change.paid_before !== change.paid_after"><dt>{{ change.item.name }} 购买</dt><dd>{{ change.paid_before }} → {{ change.paid_after }}</dd></template>
+                <template v-if="change.gift_before !== change.gift_after"><dt>{{ change.item.name }} 赠送</dt><dd>{{ change.gift_before }} → {{ change.gift_after }}</dd></template>
+              </template>
+              <template v-if="entry.balance">
+                <template v-for="line in changedLines([['本金', entry.balance.principal_before, entry.balance.principal_delta, entry.balance.principal_after], ['赠送金', entry.balance.bonus_before, entry.balance.bonus_delta, entry.balance.bonus_after]])" :key="line.label">
+                  <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
+                </template>
+              </template>
+              <template v-if="entry.expiry_before && entry.expiry_after"><dt>有效期</dt><dd>{{ entry.expiry_before.expires_on || '不限' }} → {{ entry.expiry_after.expires_on || '不限' }}</dd></template>
+              <template v-if="entry.card_type_before && entry.card_type_after"><dt>卡类型</dt><dd>{{ entry.card_type_before.name }} → {{ entry.card_type_after.name }}</dd></template>
+            </dl>
+            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
+          </div>
+          <p v-if="!adjustments.loading.value && !adjustments.items.value.length" class="text-muted">暂无调整记录</p>
           <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" @click="adjustments.loadMore">加载更多</UButton>
         </div>
-        <div v-if="cardLedgerCard" data-testid="card-ledger" class="space-y-2 text-sm">
-          <p v-for="entry in cardLedger.items.value" :key="entry.id" data-testid="card-ledger-entry">
-            {{ ledgerKinds[entry.kind] || entry.kind }} · {{ entry.business_date }} · {{ storeDateTime(entry.at) }} · {{ entry.actor.name }}
-            本金 {{ entry.principal_before }} + {{ entry.principal_delta }} = {{ entry.principal_after }}；赠送金 {{ entry.bonus_before }} + {{ entry.bonus_delta }} = {{ entry.bonus_after }}
-            <span v-if="entry.reason">· 原因：{{ entry.reason }}</span>
-            <span v-if="entry.other_card_id">· 对方卡：{{ entry.other_card_id }}</span>
-            <span v-if="entry.sales_staff.length">· 业绩归属人：{{ entry.sales_staff.map(s => s.name).join('、') }}</span>
-          </p>
+        <div v-if="cardLedgerCard" data-testid="card-ledger" class="ledger">
+          <ListSkeleton v-if="cardLedger.loading.value && !cardLedger.items.value.length" :rows="2" />
+          <div v-for="entry in cardLedger.items.value" :key="entry.id" data-testid="card-ledger-entry" class="ledger-entry">
+            <p class="ledger-head">
+              <span>{{ ledgerKinds[entry.kind] || entry.kind }}<template v-if="entry.other_card_id">{{ entry.kind === 'transfer_in' ? ' · 从' : ' · 到' }}{{ otherCardName(entry.other_card_id) }}</template></span>
+              <time>{{ ledgerWhen(entry.at) }}</time>
+            </p>
+            <dl class="ledger-changes">
+              <template v-for="line in changedLines([['本金', entry.principal_before, entry.principal_delta, entry.principal_after], ['赠送金', entry.bonus_before, entry.bonus_delta, entry.bonus_after]])" :key="line.label">
+                <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
+              </template>
+            </dl>
+            <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.sales_staff.length ? `业绩算 ${entry.sales_staff.map(s => s.name).join('、')}` : '', reason: entry.reason }) }}</p>
+          </div>
+          <p v-if="!cardLedger.loading.value && !cardLedger.items.value.length" class="text-muted">暂无流水</p>
           <UButton v-if="cardLedger.hasMore.value" :loading="cardLedger.loading.value" size="sm" color="neutral" variant="ghost" @click="cardLedger.loadMore">加载更多</UButton>
         </div>
       </div>
@@ -602,3 +661,59 @@ onMounted(cardLoad)
     </template>
   </UModal>
 </template>
+
+<style scoped>
+/* 卡明细（侧滑）：一条一块，块之间一道细线。上行事由和时间，中间变动两列（名目灰、算式等宽），下行灰字经手和原因。 */
+.ledger {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+}
+.ledger-entry {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ui-border);
+}
+.ledger-entry:first-child {
+  padding-top: 0;
+}
+.ledger-entry:last-of-type {
+  border-bottom: 0;
+}
+.ledger-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 500;
+  color: var(--ui-text);
+}
+.ledger-head time {
+  flex-shrink: 0;
+  font-size: var(--text-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+}
+.ledger-changes {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 2px;
+  margin-top: 4px;
+}
+.ledger-changes > dt {
+  color: var(--ui-text-muted);
+}
+.ledger-changes > dd {
+  font-variant-numeric: tabular-nums;
+}
+.ledger-meta {
+  margin-top: 4px;
+  font-size: var(--text-meta);
+  color: var(--ui-text-muted);
+}
+.ledger > button {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+</style>

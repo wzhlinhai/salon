@@ -519,7 +519,7 @@ test('次卡和套餐：两个项目、开卡、调整赠送次数及记录', as
     await expect(page.getByTestId('card-count-entry').first()).toContainText('3 + -2 = 1')
     await expect(page.getByTestId('card-count-entry').first()).toContainText('核对赠送次数')
     await cardAction(page, shown, '调整记录')
-    await expect(page.getByTestId('card-adjustment-entry')).toContainText('赠送 3 → 1')
+    await expect(page.getByTestId('card-adjustment-entry')).toContainText(`${projects[0].name} 赠送3 → 1`)
     await expect(page.getByTestId('card-adjustment-entry')).toContainText('核对赠送次数')
   }
 })
@@ -652,7 +652,7 @@ test('升级规则累计充值、自动升级、补差价升级及转余额流�
   await cardAction(page, destination, '流水')
   await expect(page.getByTestId('card-ledger-entry').first()).toContainText('转入')
   await expect(page.getByTestId('card-ledger-entry').first()).toContainText('同顾客余额归集')
-  await expect(page.getByTestId('card-ledger-entry').first()).toContainText(card.id)
+  await expect(page.getByTestId('card-ledger-entry').first()).toContainText(`（${card.id.slice(-6)}）`)
 })
 
 test('升级记录 A→B→A 丢弃旧响应', async ({ page }) => {
