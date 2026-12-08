@@ -103,9 +103,9 @@ async function save() {
               <USelect v-if="!editing" v-model="platform" :items="platformItems" class="w-full" aria-label="平台" />
               <p v-else class="flex min-h-11 items-center">{{ platformLabel(editing.platform) }}</p>
             </UFormField>
-            <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" /></UFormField>
+            <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" class="w-full" /></UFormField>
           </div>
-          <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" /></UFormField>
+          <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" class="w-full" /></UFormField>
           <UFormField label="对应门店项目"><USelect v-model="itemID" :items="itemItems" class="w-full" aria-label="对应门店项目" placeholder="选择项目" /></UFormField>
           <USwitch v-if="editing" v-model="active" label="启用" />
         </div>

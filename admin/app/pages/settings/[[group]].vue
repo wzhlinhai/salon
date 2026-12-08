@@ -445,13 +445,13 @@ onMounted(loadSources)
       <template #body>
         <div v-if="editing" class="space-y-5">
           <div v-if="editing.kind === 'time_range'" class="grid grid-cols-2 gap-4">
-            <UFormField label="开门"><UInput v-model="form.open" type="time" /></UFormField>
-            <UFormField label="关门"><UInput v-model="form.close" type="time" /></UFormField>
+            <UFormField label="开门"><UInput v-model="form.open" type="time" class="w-full" /></UFormField>
+            <UFormField label="关门"><UInput v-model="form.close" type="time" class="w-full" /></UFormField>
           </div>
-          <UFormField v-else-if="editing.kind === 'choice'" label="做法"><USelect v-model="form.choice" aria-label="做法" :items="editing.options" value-key="value" label-key="label" /></UFormField>
-          <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" /></UFormField>
-          <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" /></UFormField>
-          <UFormField v-else label="时间"><UInput v-model="form.time" type="time" /></UFormField>
+          <UFormField v-else-if="editing.kind === 'choice'" label="做法"><USelect v-model="form.choice" aria-label="做法" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
+          <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" /></UFormField>
+          <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
+          <UFormField v-else label="时间"><UInput v-model="form.time" type="time" class="w-full" /></UFormField>
           <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
         </div>
       </template>

@@ -894,7 +894,7 @@ function actorLabel(actor: Actor) {
             type="button"
             :aria-label="choice.label"
             :aria-describedby="`chooser-${choice.label}`"
-            class="flex w-full items-center gap-4 rounded-md px-4 py-4 text-left ring-1 ring-accented ring-inset hover:bg-hover focus-visible:outline-0 focus-visible:ring-inverted"
+            class="flex w-full items-center gap-4 rounded-card bg-elevated px-4 py-4 text-left hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
             @click="choice.pick"
           >
             <UIcon :name="choice.icon" class="size-5 shrink-0 text-muted" aria-hidden="true" />
@@ -956,23 +956,26 @@ function actorLabel(actor: Actor) {
             <p v-else class="text-sm text-muted">没有可预约的服务项目</p>
           </UFormField>
           <UFormField label="顾客">
-            <div v-if="selectedCustomer" class="flex items-center gap-2 rounded-card bg-side p-2">
-              <span class="flex-1 text-sm">已选顾客：{{ customerLabel(selectedCustomer) }}{{ selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : '' }}</span>
-              <UButton size="xs" variant="ghost" @click="clearCustomer">更换</UButton>
+            <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
+              <PersonAvatar :name="customerLabel(selectedCustomer)" />
+              <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
+              <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="clearCustomer">换一位</UButton>
             </div>
             <div v-else class="space-y-2">
               <div class="flex gap-2">
                 <UInput v-model="customerQuery" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keyup.enter="searchCustomers" />
-                <UButton :loading="customerSearching" variant="outline" @click="searchCustomers">搜索</UButton>
+                <UButton :loading="customerSearching" color="neutral" variant="soft" @click="searchCustomers">搜索</UButton>
               </div>
-              <div v-if="customerResults.length" class="space-y-1 rounded-card bg-side p-2" data-customer-results>
-                <UButton v-for="customer in customerResults" :key="customer.id" size="xs" variant="ghost" class="w-full justify-start" @click="pickCustomer(customer)">
-                  {{ customerLabel(customer) }}{{ customer.phone ? ` · ${customer.phone}` : '' }}
-                </UButton>
+              <div v-if="customerResults.length" class="-mx-2" data-customer-results>
+                <button v-for="customer in customerResults" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="pickCustomer(customer)">
+                  <PersonAvatar :name="customerLabel(customer)" />
+                  <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
+                  <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
+                </button>
               </div>
               <div class="grid grid-cols-2 gap-2">
-                <UInput v-model="booking.customer_name" aria-label="姓名" placeholder="姓名" />
-                <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="手机号" />
+                <UInput v-model="booking.customer_name" aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
+                <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
               </div>
             </div>
           </UFormField>
@@ -981,7 +984,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="bookingOpen = false">
-          <UButton :loading="bookingSaving" @click="saveBooking">保存</UButton>
+          <UButton :loading="bookingSaving" @click="saveBooking">约上</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -999,7 +1002,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="blockOpen = false">
-          <UButton :loading="blockSaving" @click="saveBlock">保存</UButton>
+          <UButton :loading="blockSaving" @click="saveBlock">占住</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -1093,7 +1096,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="rescheduleOpen = false">
-          <UButton :loading="rescheduleSaving" @click="saveReschedule">保存</UButton>
+          <UButton :loading="rescheduleSaving" @click="saveReschedule">改约</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -1102,7 +1105,7 @@ function actorLabel(actor: Actor) {
       <template #body>
         <div class="space-y-5">
           <UFormField label="取消原因"><USelect v-model="cancel.reason" :items="cancelReasonItems" aria-label="取消原因" class="w-full" /></UFormField>
-          <UFormField label="说明" :help="cancel.reason === '其他' ? '原因选其他时必须填写' : ''"><UInput v-model="cancel.note" :maxlength="200" aria-label="说明" class="w-full" /></UFormField>
+          <UFormField label="说明" :required="cancel.reason === '其他'"><UInput v-model="cancel.note" :maxlength="200" aria-label="说明" class="w-full" /></UFormField>
         </div>
       </template>
       <template #footer>
@@ -1113,8 +1116,8 @@ function actorLabel(actor: Actor) {
     </UModal>
 
     <UModal v-model:open="completeOpen" title="完成预约">
-      <template #body>
-        <div v-if="can('order.create') && detail?.customer" class="space-y-2" data-testid="complete-orders">
+      <template v-if="can('order.create') && detail?.customer" #body>
+        <div class="space-y-2" data-testid="complete-orders">
           <p class="text-sm text-muted">关联这天结的单（可不选）</p>
           <ListSkeleton v-if="completeLoading" :rows="2" />
           <LoadError v-else-if="completeOrdersFailed" title="这天的单没有读出来" :hint="completeOrdersFailed" @retry="detail && loadCompleteOrders(detail)" />
@@ -1137,7 +1140,6 @@ function actorLabel(actor: Actor) {
             </button>
           </div>
         </div>
-        <p v-else class="text-sm text-muted">完成后这条预约记为已完成。</p>
       </template>
       <template #footer>
         <ModalActions @cancel="completeOpen = false">

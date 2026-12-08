@@ -720,7 +720,7 @@ function onMembersSaved() {
       <template #body>
         <UFormField label="休息多久（分钟）">
           <div class="flex flex-wrap items-center gap-2">
-            <UButton v-for="m in REST_PRESETS" :key="m" size="sm" color="neutral" :variant="restMinutes === m ? 'solid' : 'outline'" @click="restMinutes = m">{{ m }}</UButton>
+            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-4 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="restMinutes = m">{{ m }}</button>
             <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" />
           </div>
         </UFormField>

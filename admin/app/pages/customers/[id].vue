@@ -813,31 +813,47 @@ onBeforeUnmount(() => {
         </ModalActions>
       </template>
     </UModal>
-    <UModal :open="!!revokeTarget" title="撤销安全标签" @update:open="setRevokeOpen">
-      <template #body>确认撤销“{{ labelNames[revokeTarget?.kind ?? ''] }}”安全标签？历史记录仍然保留。</template>
+    <UModal :open="!!revokeTarget" :title="`撤销「${labelNames[revokeTarget?.kind ?? ''] ?? ''}」标签？`" description="以前的记录照样留着。" @update:open="setRevokeOpen">
       <template #footer>
         <ModalActions cancel-label="不撤了" @cancel="setRevokeOpen(false)">
           <UButton :loading="saving" color="error" @click="revoke">撤销</UButton>
         </ModalActions>
       </template>
     </UModal>
-    <UModal v-model:open="mergeOpen" title="合并重复顾客" :ui="{ content: 'sm:max-w-2xl' }">
+    <!-- 先挑人、再确认，两步在同一个弹窗里换内容（Apple HIG：一次只开一个弹窗）。 -->
+    <UModal v-model:open="mergeOpen" :title="mergeConfirm ? '合并这两位顾客？' : '合并重复顾客'" :description="mergeConfirm ? '合并后不能撤销，被合并顾客的安全标签等记录都归到保留的顾客名下。' : undefined" :ui="{ content: 'sm:max-w-2xl' }">
       <template #body>
-        <div class="space-y-5">
-          <UFormField label="搜索另一位顾客">
-            <UInput v-model="mergeQuery" placeholder="手机号、后四位或姓名" :loading="searching" class="w-full" @keydown.enter="searchCandidates" />
-          </UFormField>
-          <div class="max-h-48 overflow-y-auto space-y-1">
-            <UButton v-for="c in candidates" :key="c.id" :data-customer-id="c.id" variant="outline" class="w-full justify-start" @click="selectCandidate(c)">{{ customerName(c) }} · {{ c.phone || '未留手机号' }} · {{ storeDateTime(c.created_at) }}</UButton>
+        <div v-if="mergeConfirm && customer && other" class="divide-y divide-default border-y border-default text-sm">
+          <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">保留</span><span class="font-medium">{{ customerName(keepID === id ? customer : other) }}</span></p>
+          <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">被合并</span><span>{{ customerName(keepID === id ? other : customer) }}</span></p>
+        </div>
+        <div v-else class="space-y-5">
+          <UInput v-model="mergeQuery" icon="i-lucide-search" placeholder="手机号、后四位或姓名" aria-label="搜索另一位顾客" :loading="searching" class="w-full" @keydown.enter="searchCandidates" />
+          <div v-if="candidates.length" class="-mx-2 max-h-48 overflow-y-auto" role="group" aria-label="另一位顾客">
+            <button
+              v-for="c in candidates"
+              :key="c.id"
+              type="button"
+              :data-customer-id="c.id"
+              :aria-pressed="other?.id === c.id"
+              class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
+              :class="other?.id === c.id ? 'bg-selected' : ''"
+              @click="selectCandidate(c)"
+            >
+              <PersonAvatar :name="customerName(c)" />
+              <span class="min-w-0 flex-1 truncate">{{ customerName(c) }}</span>
+              <span class="shrink-0 text-muted tabular-nums">{{ c.phone || '未留手机号' }}</span>
+              <span class="shrink-0 text-muted tabular-nums">{{ storeDateTime(c.created_at) }}</span>
+            </button>
           </div>
-          <div class="flex items-center gap-3">
-            <UButton variant="outline" :disabled="mergeOffset === 0 || searching" @click="changeMergePage(-1)">上一页</UButton>
-            <span>第 {{ mergeOffset / 50 + 1 }} 页</span>
-            <UButton variant="outline" :disabled="!mergeHasNext || searching" @click="changeMergePage(1)">下一页</UButton>
+          <p v-else-if="!searching" class="text-sm text-muted">没找到别的顾客</p>
+          <div v-if="mergeOffset > 0 || mergeHasNext" class="flex items-center gap-2 text-sm text-muted">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" aria-label="上一页" :disabled="mergeOffset === 0 || searching" @click="changeMergePage(-1)" />
+            <span class="tabular-nums">第 {{ mergeOffset / 50 + 1 }} 页</span>
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" aria-label="下一页" :disabled="!mergeHasNext || searching" @click="changeMergePage(1)" />
           </div>
-          <p v-if="!searching && !candidates.length" class="text-sm text-muted">未找到其他顾客</p>
           <div v-if="customer && other" class="grid grid-cols-2 gap-3">
-            <div v-for="c in [customer, other]" :key="c.id" class="rounded-md p-4 shadow-line">
+            <div v-for="c in [customer, other]" :key="c.id" class="rounded-card bg-elevated p-4">
               <dl class="space-y-2 text-sm">
                 <dt class="font-medium">{{ customerName(c) }}</dt>
                 <dd>手机号：{{ c.phone || '未填写' }}</dd>
@@ -850,25 +866,17 @@ onBeforeUnmount(() => {
                   <span v-for="l in c.active_safety_labels" :key="l.id" class="tag mr-1 bg-tag-red">{{ labelNames[l.kind] }}</span>
                 </dd>
               </dl>
-              <UButton class="mt-3" :variant="keepID === c.id ? 'solid' : 'outline'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
+              <UButton class="mt-3" color="neutral" :variant="keepID === c.id ? 'solid' : 'outline'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
             </div>
           </div>
         </div>
       </template>
       <template #footer>
-        <ModalActions @cancel="mergeOpen = false">
-          <UButton :disabled="!other" color="error" @click="mergeConfirm = true">继续合并</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal v-model:open="mergeConfirm" title="确认合并顾客">
-      <template #body>
-        <p>合并后不可撤销：被合并顾客的安全标签等记录归到保留的顾客名下</p>
-        <p v-if="customer && other" class="mt-3">保留：{{ customerName(keepID === id ? customer : other) }}；被合并：{{ customerName(keepID === id ? other : customer) }}</p>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="不合并了" @cancel="mergeConfirm = false">
+        <ModalActions v-if="mergeConfirm" cancel-label="返回" @cancel="mergeConfirm = false">
           <UButton :loading="saving" color="error" @click="merge">合并</UButton>
+        </ModalActions>
+        <ModalActions v-else @cancel="mergeOpen = false">
+          <UButton :disabled="!other" color="error" @click="mergeConfirm = true">继续合并</UButton>
         </ModalActions>
       </template>
     </UModal>

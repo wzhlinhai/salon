@@ -133,7 +133,7 @@ defineExpose({ begin })
   <UModal v-model:open="open" :title="isOrder ? '修改开单草稿' : '修改新建顾客草稿'" description="改完回到卡片上核对，再点确认才会执行" :ui="{ content: isOrder ? 'sm:max-w-[600px]' : undefined }">
     <template #body>
       <div v-if="isOrder" class="space-y-5">
-        <div class="space-y-3 rounded-card bg-side p-4 ring-1 ring-default ring-inset">
+        <div class="space-y-3 rounded-card bg-side p-4">
           <div class="flex items-center gap-3">
             <div class="min-w-0 flex-1">
               <p class="text-meta text-muted">顾客</p>
@@ -144,7 +144,7 @@ defineExpose({ begin })
             <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
           </div>
           <div class="border-t border-default pt-3">
-            <USwitch v-model="designated" label="指定" />
+            <UCheckbox v-model="designated" label="顾客点名要谁做" />
           </div>
         </div>
         <ListSkeleton v-if="loading" :rows="2" />

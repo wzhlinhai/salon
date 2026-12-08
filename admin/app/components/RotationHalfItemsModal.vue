@@ -71,14 +71,20 @@ function save() {
       <div v-else class="flex flex-col gap-5" data-testid="half-items">
         <fieldset v-for="g in groups" :key="g.name">
           <legend class="mb-2 text-meta text-muted">{{ g.name }}</legend>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <UCheckbox
+          <!-- 项目多，做成胶囊（和代约选项目一样），不铺几十个勾选框。 -->
+          <div class="flex flex-wrap gap-2">
+            <button
               v-for="it in g.list"
               :key="it.id"
-              :model-value="chosen.has(it.id)"
-              :label="it.name"
-              @update:model-value="v => toggle(it.id, v)"
-            />
+              type="button"
+              role="checkbox"
+              :aria-checked="chosen.has(it.id)"
+              class="h-8 rounded-full px-4 text-meta transition-colors"
+              :class="chosen.has(it.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
+              @click="toggle(it.id, !chosen.has(it.id))"
+            >
+              {{ it.name }}
+            </button>
           </div>
         </fieldset>
       </div>

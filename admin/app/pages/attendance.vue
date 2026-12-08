@@ -383,7 +383,7 @@ onMounted(start)
       </template>
       <template #footer>
         <ModalActions @cancel="addPunchOpen = false">
-          <UButton :loading="addPunchSaving" @click="savePunch">保存</UButton>
+          <UButton :loading="addPunchSaving" @click="savePunch">补卡</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -400,7 +400,7 @@ onMounted(start)
       </template>
       <template #footer>
         <ModalActions @cancel="createShiftOpen = false">
-          <UButton :loading="createShiftSaving" @click="saveShift">保存</UButton>
+          <UButton :loading="createShiftSaving" @click="saveShift">新建</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -425,7 +425,7 @@ onMounted(start)
       </template>
       <template #footer>
         <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assignSaving" :disabled="!assign.shift_id" @click="saveAssign">保存</UButton>
+          <UButton :loading="assignSaving" :disabled="!assign.shift_id" @click="saveAssign">指定</UButton>
         </ModalActions>
       </template>
     </UModal>

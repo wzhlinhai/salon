@@ -356,8 +356,8 @@ function changeSource(o: OverrideForm) {
               <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
               <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
               <template v-if="o.target === 'position_category'">
-                <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '请选择岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
-                <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '请选择类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
+                <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '选岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
+                <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '选类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
               </template>
               <template v-else>
                 <UFormField label="员工"><USelect v-model="o.staff_id" :items="[{ label: '全部员工', value: '__all__' }, ...staffOptions]" /></UFormField>

@@ -130,7 +130,7 @@ defineExpose({ editHistory })
     </template>
     <template #footer>
       <ModalActions @cancel="repayOpen = false">
-        <UButton :loading="repaying" :disabled="!amount.trim()" @click="repay">确认收款</UButton>
+        <UButton :loading="repaying" :disabled="!amount.trim()" @click="repay">收款</UButton>
       </ModalActions>
     </template>
   </UModal>

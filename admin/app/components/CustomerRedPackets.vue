@@ -127,7 +127,7 @@ defineExpose({ editIssue })
     <template #body>
       <div class="space-y-5">
         <div class="grid grid-cols-2 gap-4">
-          <UFormField label="卖或送"><USelect v-model="kind" :items="[{ label: '卖', value: 'sold' }, { label: '送', value: 'gift' }]" class="w-full" /></UFormField>
+          <UFormField label="卖或送"><MethodPicker v-model="kind" label="卖或送" :items="[{ label: '卖', value: 'sold' }, { label: '送', value: 'gift' }]" /></UFormField>
           <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
         </div>
         <div class="grid grid-cols-2 gap-4">
@@ -142,7 +142,7 @@ defineExpose({ editIssue })
     </template>
     <template #footer>
       <ModalActions @cancel="issueOpen = false">
-        <UButton :loading="issuing" :disabled="staffLoading || !faceValue || !expiresOn || (kind === 'sold' && (!price || !sales.length))" @click="issue">保存</UButton>
+        <UButton :loading="issuing" :disabled="staffLoading || !faceValue || !expiresOn || (kind === 'sold' && (!price || !sales.length))" @click="issue">发放</UButton>
       </ModalActions>
     </template>
   </UModal>

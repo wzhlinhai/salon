@@ -515,7 +515,7 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="refundOpen = false">
-        <UButton :loading="refundSaving" :disabled="refundLoading || !refundQuote || !refundMethod" @click="saveRefund">确认退卡</UButton>
+        <UButton :loading="refundSaving" :disabled="refundLoading || !refundQuote || !refundMethod" @click="saveRefund">退卡</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -537,14 +537,14 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="balanceOpen = false">
-        <UButton :loading="balanceSaving" :disabled="balanceLoading || !balanceTo || (balanceMode === 'upgrade' && hasDifference && !balanceSales.length) || (balanceMode === 'transfer' && (!hasDifference || !balanceReason.trim()))" @click="saveBalance">保存</UButton>
+        <UButton :loading="balanceSaving" :disabled="balanceLoading || !balanceTo || (balanceMode === 'upgrade' && hasDifference && !balanceSales.length) || (balanceMode === 'transfer' && (!hasDifference || !balanceReason.trim()))" @click="saveBalance">{{ balanceMode === 'upgrade' ? '升级' : '转过去' }}</UButton>
       </ModalActions>
     </template>
   </UModal>
   <UModal v-model:open="adjustModal" title="调整">
     <template #body>
       <div class="space-y-5">
-        <UFormField label="积分"><UInput v-model="adjustPoints" type="number" :min="0" :max="99999999" :step="1" /></UFormField>
+        <UFormField label="积分"><UInput v-model="adjustPoints" type="number" :min="0" :max="99999999" :step="1" class="w-full" /></UFormField>
         <div class="grid grid-cols-2 gap-4">
           <UFormField label="本金"><UInput v-model="adjustPrincipal" inputmode="decimal" class="w-full" /></UFormField>
           <UFormField label="赠送金"><UInput v-model="adjustBonus" inputmode="decimal" class="w-full" /></UFormField>
@@ -553,7 +553,7 @@ onMounted(cardLoad)
           <UFormField :label="`${row.name}购买次数`"><UInput v-model="row.paid" type="number" :min="0" /></UFormField>
           <UFormField :label="`${row.name}赠送次数`"><UInput v-model="row.gift" type="number" :min="0" /></UFormField>
         </div>
-        <UCheckbox v-model="adjustUnlimited" label="不限" />
+        <USwitch v-model="adjustUnlimited" label="有效期不限" />
         <UFormField v-if="!adjustUnlimited" label="有效期"><DateInput v-model="adjustExpires" class="w-full" /></UFormField>
         <UFormField label="卡类型"><USelect v-model="adjustType" :items="adjustTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
         <UFormField label="原因" required><UTextarea v-model="adjustReason" :maxlength="200" class="w-full" /></UFormField>
@@ -597,7 +597,7 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="cardModal = false">
-        <UButton :loading="cardSaving" :disabled="cardOptionsLoading || !cardSales.length || (!cardTarget && !cardCardType)" @click="cardSave">{{ cardTarget ? `收 ${yuan(cardPrincipal)}` : '保存' }}</UButton>
+        <UButton :loading="cardSaving" :disabled="cardOptionsLoading || !cardSales.length || (!cardTarget && !cardCardType)" @click="cardSave">{{ cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

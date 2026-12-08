@@ -231,14 +231,14 @@ function itemMeta(item: Item) {
     <UModal v-model:open="open" :title="editing ? '编辑项目' : '新建项目'" :ui="{ content: 'sm:max-w-[600px]' }">
       <template #body>
         <div class="space-y-5">
-          <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" /></UFormField>
+          <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-3">
-            <UFormField label="种类"><USelect v-model="kind" aria-label="种类" :items="[{ label: '服务', value: 'service' }, { label: '卖品', value: 'goods' }]" /></UFormField>
-            <UFormField label="类别"><USelect v-model="categoryId" aria-label="类别" :items="categoryOptions" /></UFormField>
+            <UFormField label="种类"><MethodPicker v-model="kind" label="种类" :items="[{ label: '服务', value: 'service' as const }, { label: '卖品', value: 'goods' as const }]" /></UFormField>
+            <UFormField label="类别"><USelect v-model="categoryId" aria-label="类别" :items="categoryOptions" class="w-full" /></UFormField>
           </div>
           <div class="grid grid-cols-2 gap-3">
-            <UFormField label="标准价"><UInput v-model="price" aria-label="标准价" inputmode="decimal" /></UFormField>
-            <UFormField label="服务时长（分钟）"><UInput v-model="durationMinutes" type="number" min="0" max="600" aria-label="服务时长（分钟）" /></UFormField>
+            <UFormField label="标准价"><UInput v-model="price" aria-label="标准价" inputmode="decimal" class="w-full" /></UFormField>
+            <UFormField label="服务时长（分钟）"><UInput v-model="durationMinutes" type="number" min="0" max="600" aria-label="服务时长（分钟）" class="w-full" /></UFormField>
           </div>
           <div class="flex items-center gap-6">
             <USwitch v-model="bookable" label="可以预约" />

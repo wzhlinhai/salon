@@ -55,7 +55,7 @@ async function createShift(page: Page, name: string, start: string, end: string)
   await dialog.getByLabel('名称', { exact: true }).fill(name)
   await dialog.getByLabel('上班时间', { exact: true }).fill(start)
   await dialog.getByLabel('下班时间', { exact: true }).fill(end)
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.getByRole('button', { name: '新建', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 
@@ -67,7 +67,7 @@ async function assignShift(page: Page, staffName: string, shiftName: string, eff
   await expect(date).toHaveAttribute('min', today)
   await expect(date).toHaveValue(today)
   await date.fill(effectiveFrom)
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.getByRole('button', { name: '指定', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 
@@ -80,7 +80,7 @@ async function addPunch(page: Page, staffName: string, date: string, time: strin
   await dialog.getByLabel('时间', { exact: true }).fill(time)
   await expect(dialog.getByLabel('原因', { exact: true })).toHaveAttribute('maxlength', '100')
   await dialog.getByLabel('原因', { exact: true }).fill(reason)
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.getByRole('button', { name: '补卡', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 
@@ -92,7 +92,7 @@ async function addPunchFromDetail(page: Page, staffName: string, date: string, t
   await dialog.getByLabel('日期', { exact: true }).fill(date)
   await dialog.getByLabel('时间', { exact: true }).fill(time)
   await dialog.getByLabel('原因', { exact: true }).fill(reason)
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await dialog.getByRole('button', { name: '补卡', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 
@@ -134,7 +134,7 @@ test('班次可以新建、指定和停用', async ({ page }) => {
   await staffShift.getByRole('button', { name: '指定班次', exact: true }).click()
   const assignDialog = page.getByRole('dialog', { name: `指定班次：${staff.name}`, exact: true })
   const shiftSelect = assignDialog.getByRole('combobox', { name: '班次', exact: true })
-  const assignSave = assignDialog.getByRole('button', { name: '保存', exact: true })
+  const assignSave = assignDialog.getByRole('button', { name: '指定', exact: true })
   await expect(shiftSelect).toContainText('选择班次')
   await expect(assignSave).toBeDisabled()
   await shiftSelect.click()
@@ -178,7 +178,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await expect(approval).toContainText(yesterday)
   await expect(approval).toContainText('缺卡')
   await approval.getByLabel('原因', { exact: true }).fill('确认补卡有效')
-  await approval.getByRole('button', { name: '保存', exact: true }).click()
+  await approval.getByRole('button', { name: '核准', exact: true }).click()
   await expect(approval).toHaveCount(0)
   await expect(row.locator('td').nth(4)).toHaveText('')
   await expect(row.locator('td').nth(5)).toHaveText('1 次')
@@ -207,7 +207,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   const voidDialog = page.getByRole('dialog', { name: '作废补卡', exact: true })
   await expect(voidDialog).toContainText('补下班卡')
   await voidDialog.getByLabel('作废原因', { exact: true }).fill('补错了')
-  await voidDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await voidDialog.getByRole('button', { name: '作废', exact: true }).click()
   await expect(voidDialog).toHaveCount(0)
   await expect(closingPunch).toContainText('已作废 · 补错了')
   await expect(closingPunch.getByRole('button', { name: '作废', exact: true })).toHaveCount(0)

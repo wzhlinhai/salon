@@ -476,7 +476,7 @@ async function handover() {
       </template>
       <template #footer>
         <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assigning" @click="assign">确认分配</UButton>
+          <UButton :loading="assigning" @click="assign">交给 TA</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -499,7 +499,7 @@ async function handover() {
             <span v-if="!fromStaff || !toStaff" class="text-meta text-muted">选好交出和接手的员工</span>
             <span v-else-if="fromStaff === toStaff" class="text-meta text-muted">交出和接手不能是同一位员工</span>
           </template>
-          <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">确认交接</UButton>
+          <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">交接</UButton>
         </ModalActions>
       </template>
     </UModal>

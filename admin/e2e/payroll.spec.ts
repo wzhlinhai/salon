@@ -214,7 +214,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await expect(page.getByText('未锁定', { exact: true })).toBeVisible()
     await earlyLock(page)
     const oldError = await deferOperation(page, 'lock_payroll_month', { failure: '旧锁月失败' })
-    await dialog.getByRole('button', { name: '确认锁定', exact: true }).click()
+    await dialog.getByRole('button', { name: '锁定', exact: true }).click()
     await oldError.pending
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await choose(page, page, '结算月', label(month))
@@ -225,11 +225,11 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await choose(page, page, '结算月', label(previous))
     await earlyLock(page)
     await page.route('**/api/ops/lock_payroll_month', route => route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '锁月暂时拒绝' } }), { times: 1 })
-    await dialog.getByRole('button', { name: '确认锁定', exact: true }).click()
+    await dialog.getByRole('button', { name: '锁定', exact: true }).click()
     await expect(page.getByText('锁月暂时拒绝', { exact: true })).toBeVisible()
-    await expect(dialog.getByRole('button', { name: '确认锁定', exact: true })).toBeEnabled()
+    await expect(dialog.getByRole('button', { name: '锁定', exact: true })).toBeEnabled()
     const oldSuccess = await deferOperation(page, 'lock_payroll_month')
-    await dialog.getByRole('button', { name: '确认锁定', exact: true }).click()
+    await dialog.getByRole('button', { name: '锁定', exact: true }).click()
     await oldSuccess.pending
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await choose(page, page, '结算月', label(month))

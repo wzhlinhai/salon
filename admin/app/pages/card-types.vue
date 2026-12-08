@@ -201,7 +201,7 @@ async function saveRule() {
           <UFormField label="卡类型名称"><UInput v-model="name" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
             <UFormField label="种类"><USelect v-model="kind" :items="kindItems" class="w-full" /></UFormField>
-            <UFormField v-if="kind !== 'count'" label="折扣率" help="以折填写，留空为不打折"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="不打折" class="w-full" /></UFormField>
+            <UFormField v-if="kind !== 'count'" label="折扣率"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="比如 8.8，空着不打折" class="w-full" /></UFormField>
           </div>
           <div v-if="kind !== 'stored_value'" class="space-y-3">
             <div v-for="(row, index) in definition" :key="index" data-testid="card-type-item" class="space-y-2 rounded-card bg-side p-3">
