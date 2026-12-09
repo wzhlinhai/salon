@@ -55,7 +55,7 @@ type Item struct {
 	Kind            string           `json:"kind" enum:"service,goods"`
 	MemberPrices    []MemberPrice    `json:"member_prices"`
 	ID              uuid.UUID        `json:"id"`
-	Name            string           `json:"name"`
+	Name            string           `json:"name" aitext:"staff"`
 	Price           money.Amount     `json:"price"`
 	Discountable    bool             `json:"discountable"`
 	LaborFeeAmount  *money.Amount    `json:"labor_fee_amount" nullable:"true"`

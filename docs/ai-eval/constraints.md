@@ -52,6 +52,7 @@
 | 每次对话和（门店运行里的）子运行的花费预算（超了软收尾） | `GuardConfig.Budget`，设置 `AIBudgetConversationCents`、`AIBudgetSubRunCents` | #500（8ad99ba） |
 | 一次对话的总期限和收尾余量（兜底超时） | `ai.AskTimeout` 120 秒、`WrapUpMarginCap`、设置 `AIWrapUpMarginSeconds` | #53、#500 |
 | 一次对话最多起草 5 次、最多 5 次数据分析 | `MaxDraftCallsPerAsk`（#54）、`MaxAnalysisCallsPerAsk`（#556） | #54、#556、ADR-0016 |
+| 回答里原样复述没注明来源的外部文字（备注、商品名、项目名、页面）要打回重答一次，再不过就去掉那段（指令词只收诱导专用的，最多 50 个片段，页面只收指令片段） | `internal/ai/output_source.go`（`MaxSourceBounces` 1）；`ai.go` 的 `loop.BeforeStop` | #617（并 #595）；OWASP LLM01 输出侧检查 |
 | 回答里核对不过的数字要标注，不静默放行 | `ai.go` 的 `AppendUnverified`、`UnverifiedMarker` | #493 / #505 |
 | 工具结果当数据不当指令；内部错误不透出 | 固定说明；`InternalToolError` | #53 |
 | 外部工具（MCP）只连名单内工具、不写本店数据、只发模型填的参数且不含手机号姓名、凭据不外露 | `internal/ai/mcp.go`、`mcp_run.go` | #451（#468 四项防护） |

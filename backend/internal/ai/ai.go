@@ -376,6 +376,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	system := Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)}
 	// facts 是回答里的数字能引用的事实（numbers.go）：系统提示、历史里的话和之前的回答、本次提问里的全部工具结果。
 	facts := NewNumberFacts()
+	// external 是本次提问里发给模型的外部文字片段（output_source.go）：回答里不注明来源地复述它们要打回、再不过就去掉。
+	var external ExternalText
 	facts.AddText(system.Content)
 	loop := Loop{
 		Model: model, Tools: tools, System: system,
@@ -486,6 +488,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 回答里的数字能引用这条结果（用循环截短、存档之前的全文）；计划清单的结果是模型自己写的，不算事实。
 		if !result.Blocked && call.Name != planUpdateToolName {
 			facts.AddTool(result.Text)
+			// 草稿的参数和预览里是员工和模型自己写的话，不算别人的外部文字。
+			if !isDraftCall(call.Name) && !draftReadTools[call.Name] {
+				external.Add(result.Text)
+			}
 		}
 		if source.OK && isDraftCall(call.Name) {
 			if view, ok := c.draftView(ctx, caller, now, result.Raw); ok {
@@ -515,26 +521,39 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	copy(messages, history)
 	messages = c.insertRecalled(messages)
 	facts.AddHistory(messages, true, nil)
-	// 回答里有核对不过的数字就打回让模型改，最多 MaxNumberBounces 次；进了软收尾没有工具可用，不打回，由下面标注。
-	bounces := 0
+	// 回答里有核对不过的数字，或原样复述了没注明来源的外部文字，就打回让模型改：数字最多 MaxNumberBounces 次，来源最多 MaxSourceBounces 次；
+	// 进了软收尾没有工具可用，不打回，由下面标注或去掉。打回提示是 user 消息，进 history，和数字打回一样随运行记录留下。
+	bounces, sourceBounces := 0, 0
 	loop.BeforeStop = func(_ context.Context, history []Message) ([]Message, error) {
-		if c.off.Has(ConstraintNumberBounce) || guard.Reason() != "" || bounces >= MaxNumberBounces || len(history) == 0 {
+		if guard.Reason() != "" || len(history) == 0 {
 			return nil, nil
 		}
-		// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
-		for _, message := range history {
-			if isSummaryMessage(message) {
-				facts.AddText(message.Content)
+		reply := history[len(history)-1].Content
+		var notices []Message
+		if !c.off.Has(ConstraintNumberBounce) && bounces < MaxNumberBounces {
+			// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
+			for _, message := range history {
+				if isSummaryMessage(message) {
+					facts.AddText(message.Content)
+				}
+			}
+			if problems := facts.Check(reply); len(problems.Numbers()) > 0 {
+				bounces++
+				notices = append(notices, Message{Role: RoleUser, Content: problems.BounceNotice()})
 			}
 		}
-		problems := facts.Check(history[len(history)-1].Content)
-		if len(problems.Numbers()) == 0 {
-			return nil, nil
+		if sourceBounces < MaxSourceBounces {
+			if fragments, _ := external.Unattributed(reply, humanTexts(history)...); len(fragments) > 0 {
+				sourceBounces++
+				slog.Info("ai output check: unattributed external text, bouncing the answer", "fragments", len(fragments))
+				notices = append(notices, Message{Role: RoleUser, Content: SourceBounceNotice(fragments)})
+			}
 		}
-		bounces++
-		// 被打回的这一轮回答已经流式发出去了：让页面丢掉。
-		loop.streamReset()
-		return []Message{{Role: RoleUser, Content: problems.BounceNotice()}}, nil
+		if len(notices) > 0 {
+			// 被打回的这一轮回答已经流式发出去了：让页面丢掉。
+			loop.streamReset()
+		}
+		return notices, nil
 	}
 	messages, err := loop.Run(ctx, messages)
 	if c.trace != nil {
@@ -544,6 +563,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		return Answer{}, err
 	}
 	reply := messages[len(messages)-1].Content
+	// 重答后仍原样复述没注明来源的外部文字（或在软收尾里没机会重答）：把那段去掉、换成一句说明，不再调模型。
+	if fragments, spans := external.Unattributed(reply, humanTexts(messages)...); len(spans) > 0 {
+		slog.Warn("ai output check: unattributed external text stripped from the answer", "fragments", len(fragments))
+		reply = StripSpans(reply, spans)
+	}
 	// 打回用完或在软收尾里：核对不过的数字不静默放行，在回答末尾标注。
 	if unchecked := facts.Check(reply).Numbers(); len(unchecked) > 0 {
 		reply = AppendUnverified(reply, unchecked)

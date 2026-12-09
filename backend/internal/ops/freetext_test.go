@@ -106,6 +106,7 @@ func TestFreeTextFieldInventory(t *testing.T) {
 		"list_customer_debts":       {"items.[].note@staff"},
 		"list_outstanding_debts":    {"items.[].note@staff"},
 		"list_groupbuy_deals":       {"items.[].name@staff"},
+		"list_items":                {"items.[].name@staff"},
 		"get_groupbuy_month":        {"settlement.note@staff", "history.[].note@staff"},
 		"get_order":                 {"void.reason@staff", "groupbuy.[].deal_name@staff", "items.[].reprice_reason@staff"},
 		"list_card_ledger":          {"entries.[].reason@staff"},
