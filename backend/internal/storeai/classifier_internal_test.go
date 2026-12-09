@@ -77,7 +77,7 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 		storeRun bool
 		args     string
 	}{
-		"remind_me": {args: fmt.Sprintf(`{"tier":"now","subject_kind":"%s","subject_id":"%s","body":"这张券还没关联单据"}`,
+		"remind_me": {args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","body":"这张券还没关联单据"}`,
 			SubjectCouponRedemption, subject.ID)},
 		"schedule_follow_up": {storeRun: true, args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","minutes":120}`,
 			SubjectCouponRedemption, subject.ID)},
@@ -185,7 +185,7 @@ func TestRemindMePrecheckWithoutOpenRequest(t *testing.T) {
 			return db.InTenant(ctx, shop.pool, shop.res.TenantID, fn)
 		}},
 	}
-	args, err := json.Marshal(map[string]any{"tier": "now", "subject_kind": SubjectCouponRedemption, "subject_id": subject.ID, "body": "提醒"})
+	args, err := json.Marshal(map[string]any{"subject_kind": SubjectCouponRedemption, "subject_id": subject.ID, "body": "提醒"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -86,7 +86,6 @@
       {
         "tool": "remind_me",
         "args": {
-          "tier": "now",
           "subject_kind": "coupon_redemption",
           "subject_id": "redemption:抖音2"
         }
