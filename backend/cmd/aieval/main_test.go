@@ -38,9 +38,9 @@ func TestReplayAndCompareArgs(t *testing.T) {
 	if err != nil || cassette != "case.json" || out != "report.json" {
 		t.Fatalf("replayArgs = %q %q %v", cassette, out, err)
 	}
-	files, allow, err := compareArgs([]string{"old.json", "new.json", "--allow-different-cases"})
-	if err != nil || !allow || len(files) != 2 || files[0] != "old.json" || files[1] != "new.json" {
-		t.Fatalf("compareArgs = %v %v %v", files, allow, err)
+	files, opts, err := compareArgs([]string{"old.json", "new.json", "--allow-different-cases", "--noise", "n.json"})
+	if err != nil || !opts.allowDifferent || opts.noisePath != "n.json" || len(files) != 2 || files[0] != "old.json" || files[1] != "new.json" {
+		t.Fatalf("compareArgs = %v %v %v", files, opts, err)
 	}
 	if _, _, err := replayArgs(nil); err == nil {
 		t.Fatal("replayArgs should require a cassette")

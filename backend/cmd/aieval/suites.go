@@ -77,6 +77,11 @@ func runClassifierSuite(args []string) error {
 		if err != nil {
 			return err
 		}
+		release, err := lockLiveRun()
+		if err != nil {
+			return err
+		}
+		defer release()
 		factory = func(c storeai.ClassifierCase, _ map[string]string) ai.Model { return model }
 		if opts.record != "" {
 			recorder = storeai.NewEvalRecorder()
@@ -151,6 +156,11 @@ func runAgentSuite(args []string) error {
 		if err != nil {
 			return err
 		}
+		release, err := lockLiveRun()
+		if err != nil {
+			return err
+		}
+		defer release()
 		factory = func(_ storeai.AgentCase, _ *eval.Fixture) ai.Model { return model }
 		if opts.record != "" {
 			recorder = storeai.NewEvalRecorder()
