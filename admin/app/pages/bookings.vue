@@ -274,19 +274,22 @@ async function loadDay() {
   const current = dayGuard.next()
   loading.value = true
   try {
+    // 营业时间按看的那天读（改过营业时间，之前的日子照旧）；看的就是营业日时，打开页面那次 storeToday 已经读过，不再读一遍。
+    const todaySettings = day.value === storeToday.businessDate.value ? storeToday.settings.value : null
     const [appointmentResult, settingsResult] = await Promise.all([
       api.POST('/api/ops/list_appointments', { body: { from: day.value, to: day.value } }),
-      api.POST('/api/ops/get_settings', { body: { date: day.value } })
+      todaySettings ? null : api.POST('/api/ops/get_settings', { body: { date: day.value } })
     ])
     if (!current()) return
-    if (!appointmentResult.data || !settingsResult.data) {
-      dayError.value = errorText(appointmentResult.error ?? settingsResult.error)
+    const settings = todaySettings ?? settingsResult?.data?.settings
+    if (!appointmentResult.data || !settings) {
+      dayError.value = errorText(appointmentResult.error ?? settingsResult?.error)
       return
     }
     dayError.value = ''
     entries.value = appointmentResult.data.entries
     walkIns.value = appointmentResult.data.walk_ins
-    const hoursSetting = settingsResult.data.settings.find(setting => setting.key === 'business_hours')
+    const hoursSetting = settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
   } finally {
     if (current()) loading.value = false
