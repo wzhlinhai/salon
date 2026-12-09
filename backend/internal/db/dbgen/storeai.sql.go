@@ -3388,7 +3388,7 @@ WITH picked AS (
       (e.subject_kind = $6::text AND e.subject_id = $7::uuid)
       OR (
         $6::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
-        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly'))
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly', 'ai_alert_check'))
       )
     )
   ORDER BY e.created_at, e.id

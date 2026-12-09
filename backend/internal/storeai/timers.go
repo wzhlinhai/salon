@@ -271,7 +271,7 @@ func CancelFollowUps(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox,
 
 // SchedulePeriodic 按 periodic_key 建或更新一个周期定时器。
 func SchedulePeriodic(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, key string, firstDue time.Time, repeat string) (dbgen.AiTimer, error) {
-	if key == "" || (repeat != "daily" && repeat != "weekly") {
+	if key == "" || (repeat != "hourly" && repeat != "daily" && repeat != "weekly") {
 		return dbgen.AiTimer{}, ErrInvalidPeriodic
 	}
 	keyCopy, repeatCopy := key, repeat
@@ -328,6 +328,10 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 		if timer.SubjectKind != nil && timer.SubjectID != nil {
 			subject = Subject{Kind: *timer.SubjectKind, ID: *timer.SubjectID}
 		}
+		if kind == EventPeriodicDue && timer.PeriodicKey != nil && *timer.PeriodicKey == AIAlertCheck {
+			// 告警检查事件带门店对象：每个门店固定一个会话，每小时的结果追加进去。
+			subject = Subject{Kind: SubjectAIAlertCheck, ID: storeID}
+		}
 		payload := timerPayload(timer)
 		if _, err := Emit(ctx, q, now, EmitInput{
 			TenantID: timer.TenantID, StoreID: timer.StoreID, InboxID: timer.InboxID,
@@ -362,6 +366,13 @@ func timerPayload(timer dbgen.AiTimer) json.RawMessage {
 func nextPeriodic(dueAt, now time.Time, repeat string) (time.Time, error) {
 	step := 1
 	switch repeat {
+	case "hourly":
+		// 每小时一次：按整小时推，不看本地日期。
+		next := dueAt
+		for !next.After(now) {
+			next = next.Add(time.Hour)
+		}
+		return next, nil
 	case "daily":
 	case "weekly":
 		step = 7

@@ -154,6 +154,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if allMemoryNightlyEvents(in.Events) {
 		return r.runMemoryNightly(ctx, in)
 	}
+	if allAIAlertEvents(in.Events) {
+		return r.runAIAlerts(ctx, in)
+	}
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}

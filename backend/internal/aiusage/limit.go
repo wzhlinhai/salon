@@ -155,46 +155,74 @@ func callTokens(usage *ai.Usage) Tokens {
 	return t
 }
 
+// dayFigures 是一家门店当前营业日的上限设置、起止和已花的估算花费。
+type dayFigures struct {
+	limitYuan  int
+	day        time.Time
+	start, end time.Time
+	// spent 同 dayUsage.spent；上限为 0 时不查，是 0。
+	spent int64
+}
+
+// readDay 读 now 所在营业日的上限设置、起止和已花的钱；上限为 0 时不查用量。
+// 每日上限检查（refresh）和周期告警（SpentToday）读同一份，口径只有一处。
+func readDay(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, prices Prices) (dayFigures, error) {
+	var out dayFigures
+	day, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+	if err != nil {
+		return out, err
+	}
+	out.day, out.limitYuan = day, rules.AIDailyCostLimitYuan()
+	// 营业日 D 从 D-1 的结束时刻起、到 D 的结束时刻止，同用量页。
+	deadlines, err := settings.BusinessDayDeadlines(ctx, q, storeID, []time.Time{day.AddDate(0, 0, -1), day})
+	if err != nil {
+		return out, err
+	}
+	out.start, out.end = deadlines[0], deadlines[1]
+	if out.limitYuan == 0 {
+		return out, nil
+	}
+	out.spent, err = spentBetween(ctx, q, prices, storeID, out.start, out.end)
+	return out, err
+}
+
 // refresh 重新读上限设置、当前营业日起止和已花的钱；上限为 0 时不查用量。出错时缓存保持原样。
 func (u *dayUsage) refresh(ctx context.Context, tx Tx, storeID uuid.UUID, now time.Time, prices Prices) error {
-	var (
-		limit      int
-		day        time.Time
-		start, end time.Time
-		spent      int64
-	)
+	var figures dayFigures
 	err := tx(ctx, func(q *dbgen.Queries) error {
-		var rules settings.Rules
 		var err error
-		if day, rules, err = settings.CurrentRules(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		limit = rules.AIDailyCostLimitYuan()
-		// 营业日 D 从 D-1 的结束时刻起、到 D 的结束时刻止，同用量页。
-		deadlines, err := settings.BusinessDayDeadlines(ctx, q, storeID, []time.Time{day.AddDate(0, 0, -1), day})
-		if err != nil {
-			return err
-		}
-		start, end = deadlines[0], deadlines[1]
-		if limit == 0 {
-			return nil
-		}
-		rows, err := q.AIUsageByModelBetween(ctx, dbgen.AIUsageByModelBetweenParams{
-			StoreID: storeID, Starts: pgtype.Timestamptz{Time: start, Valid: true}, Ends: pgtype.Timestamptz{Time: end, Valid: true},
-		})
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if cost, ok := prices.Cost(row.Model, Tokens{Input: row.InputTokens, Cached: row.CachedInputTokens, Output: row.OutputTokens}); ok {
-				spent += cost
-			}
-		}
-		return nil
+		figures, err = readDay(ctx, q, storeID, now, prices)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	u.loaded, u.refreshedAt, u.limitYuan, u.day, u.start, u.end, u.spent = true, now, limit, day, start, end, spent
+	u.loaded, u.refreshedAt, u.limitYuan, u.day, u.start, u.end, u.spent = true, now, figures.limitYuan, figures.day, figures.start, figures.end, figures.spent
 	return nil
+}
+
+// SpentToday 返回本店 now 所在营业日的每日上限设置（元，0 为不限）和已花的估算花费（1e-10 元），口径同上限检查；
+// 周期告警（storeai 的 AI 告警检查）用它。l 为 nil（没配单价、没有上限检查）时 priced 为 false；上限为 0 时不查用量，spent 是 0。
+func (l *Limiter) SpentToday(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (limitYuan int, spent int64, priced bool, err error) {
+	if l == nil {
+		return 0, 0, false, nil
+	}
+	figures, err := readDay(ctx, q, storeID, now, l.prices)
+	return figures.limitYuan, figures.spent, true, err
+}
+
+func spentBetween(ctx context.Context, q *dbgen.Queries, prices Prices, storeID uuid.UUID, start, end time.Time) (int64, error) {
+	rows, err := q.AIUsageByModelBetween(ctx, dbgen.AIUsageByModelBetweenParams{
+		StoreID: storeID, Starts: pgtype.Timestamptz{Time: start, Valid: true}, Ends: pgtype.Timestamptz{Time: end, Valid: true},
+	})
+	if err != nil {
+		return 0, err
+	}
+	var spent int64
+	for _, row := range rows {
+		if cost, ok := prices.Cost(row.Model, Tokens{Input: row.InputTokens, Cached: row.CachedInputTokens, Output: row.OutputTokens}); ok {
+			spent += cost
+		}
+	}
+	return spent, nil
 }
