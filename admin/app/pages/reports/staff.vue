@@ -219,6 +219,7 @@ function signed(amount: string, reversal: boolean) {
 
     <USlideover
       v-model:open="open"
+      :modal="false"
       :title="picked?.staff ? `${picked.staff.name} 的业绩和提成` : ''"
       :description="`${range.from} 至 ${range.to}；冲回是撤单或售后在那天写的负数。`"
     >

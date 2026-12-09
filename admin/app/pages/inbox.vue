@@ -145,7 +145,7 @@ onMounted(() => load())
       <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
     </details>
 
-    <USlideover v-model:open="detailOpen" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
+    <USlideover v-model:open="detailOpen" :modal="false" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
       <template #body>
         <div v-if="detail" class="space-y-6" data-testid="draft-detail">
           <DraftCard :draft="detail" />

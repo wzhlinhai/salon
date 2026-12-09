@@ -194,7 +194,7 @@ function prettyPayload(payload: unknown) {
       <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
     </section>
 
-    <USlideover v-model:open="detailOpen" side="right" :title="selected ? runTitle(selected) : ''" :ui="{ content: 'max-w-2xl' }">
+    <USlideover v-model:open="detailOpen" :modal="false" side="right" :title="selected ? runTitle(selected) : ''" :ui="{ content: 'max-w-2xl' }">
       <template #body>
         <p v-if="detailError" class="text-sm text-muted" data-testid="run-detail-error">{{ detailError }}</p>
         <ListSkeleton v-else-if="!detail" :rows="4" />
