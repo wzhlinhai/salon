@@ -1109,6 +1109,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_ai_chat_turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取员工对话一轮的调用过程：按顺序的员工的话、模型回复、工具调用（参数、结果、是否失败）；调用过程已过期时返回 expired */
+        post: operations["get_ai_chat_turn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/get_ai_conversation": {
         parameters: {
             query?: never;
@@ -1783,6 +1800,23 @@ export interface paths {
         put?: never;
         /** 按营业日范围、状态或原单查看售后单 */
         post: operations["list_aftersales"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_ai_chat_turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出一段员工对话的各轮调用过程：开始时间、耗时、结果、工具调用次数、有没有失败的工具调用，已过保留期的标出过期 */
+        post: operations["list_ai_chat_turns"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4258,6 +4292,68 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AIChatTraceStep: {
+            /** @description 参数原文 */
+            arguments: string;
+            /** @description 调用出错、被拦下或被中断；失败原因就是 result（模型看到的那段文字） */
+            failed: boolean;
+            /** @description 这次调用有结果；没有说明这一轮在它出结果前就停了 */
+            finished: boolean;
+            /** @enum {string} */
+            kind: "user" | "event" | "notice" | "reply" | "tool_call";
+            result: string;
+            /** @description 结果超长，result 只是预览，原文不在调用过程里 */
+            result_truncated: boolean;
+            text: string;
+            tool_call_id: string;
+            tool_name: string;
+        };
+        AIChatTurn: {
+            /**
+             * Format: int32
+             * @description 整轮耗时（毫秒）
+             */
+            duration_ms: number | null;
+            /** @description 调用过程已过保留期被清掉（对话消息还在）；过期的轮没有工具调用和步骤，只剩延迟记录里的耗时 */
+            expired: boolean;
+            /**
+             * Format: int64
+             * @description 失败（出错、被拦下或被中断）的工具调用次数；过期为空
+             */
+            failed_tool_calls: number | null;
+            /** @description 失败类型（ai.CallErrorText，如 model_http_400）；成功或调用过程已过期为空 */
+            failure: string | null;
+            /**
+             * Format: int32
+             * @description 首个回复文字出现用的毫秒；没有为空
+             */
+            first_reply_ms: number | null;
+            /** @description 这一轮的编号，传给 get_ai_chat_turn */
+            id: string;
+            /**
+             * Format: int32
+             * @description 这一轮调了几次模型
+             */
+            model_calls: number | null;
+            /** @description 这一轮有没有产出回答 */
+            ok: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: int64
+             * @description 工具调用次数；过期为空
+             */
+            tool_calls: number | null;
+        };
+        AIChatTurnDetail: {
+            /** @description 调用过程已过期：steps 为空，turn 里只有延迟记录的内容；不是 404 */
+            expired: boolean;
+            steps: components["schemas"]["AIChatTraceStep"][];
+            turn: components["schemas"]["AIChatTurn"];
+        };
+        AIChatTurnList: {
+            turns: components["schemas"]["AIChatTurn"][];
+        };
         AIMemoryFileList: {
             files: components["schemas"]["MemoryFile"][];
         };
@@ -6476,6 +6572,11 @@ export interface components {
         ExplainCommissionInput: {
             id: string;
         };
+        GetAIChatTurnInput: {
+            conversation_id: string;
+            /** @description list_ai_chat_turns 给的轮编号 */
+            id: string;
+        };
         GetAIMemoryFileInput: {
             /** @description instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md */
             path: string;
@@ -6868,6 +6969,9 @@ export interface components {
         };
         List: {
             drafts: components["schemas"]["Draft"][];
+        };
+        ListAIChatTurnsInput: {
+            conversation_id: string;
         };
         ListAIMemoryInput: {
             /**
@@ -11508,6 +11612,39 @@ export interface operations {
             };
         };
     };
+    get_ai_chat_turn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetAIChatTurnInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIChatTurnDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     get_ai_conversation: {
         parameters: {
             query?: never;
@@ -12815,6 +12952,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AftersaleList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_ai_chat_turns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAIChatTurnsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIChatTurnList"];
                 };
             };
             /** @description Error */

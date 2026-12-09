@@ -130,15 +130,6 @@ const toolCallCount = computed(() => detail.value?.tool_calls?.length ?? 0)
 const eventStatusLabels: Record<string, string> = { pending: '等着办', running: '在办', done: '办完', failed: '失败' }
 const subRunStatusLabels: Record<string, string> = { running: '在查', done: '查完', failed: '失败' }
 
-// 工具名后面跟参数原文；参数是 JSON 时排开显示。
-function prettyArguments(text: string) {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2)
-  } catch {
-    return text
-  }
-}
-
 function prettyPayload(payload: unknown) {
   return typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)
 }
