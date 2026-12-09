@@ -1098,3 +1098,25 @@ test('档案里就地改记住的事，只改这一条', async ({ page }) => {
   const after = await api(token, 'get_customer', { id: customer.id })
   expect([after.preferences, after.hair_texture, after.note, after.name]).toEqual(['自然棕', '细软', '原备注', customer.name])
 })
+
+test('修改资料里加别名，档案页显示「也叫」，按别名能搜到这位顾客（#618）', async ({ page }) => {
+  const manager = await hire('店长')
+  const token = await apiLogin(manager.account, manager.password)
+  const suffix = Date.now()
+  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}` })
+  const alias = `叫法${suffix}`
+  await login(page, manager.account, manager.password)
+  await page.goto(`/customers/${customer.id}`)
+  await page.getByRole('button', { name: '修改资料', exact: true }).click()
+  const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
+  await form.getByLabel('别名', { exact: true }).fill(alias)
+  await form.getByLabel('别名', { exact: true }).press('Enter')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form).toBeHidden()
+  await expect(page.getByTestId('customer-aliases')).toHaveText(`也叫 ${alias}`)
+  expect((await api(token, 'get_customer', { id: customer.id })).aliases).toEqual([alias])
+
+  await page.goto('/customers')
+  const found = await search(page, alias)
+  expect(found.items.map((c: { id: string }) => c.id)).toContain(customer.id)
+})

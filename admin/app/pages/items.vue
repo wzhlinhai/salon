@@ -62,6 +62,7 @@ const durationMinutes = ref('0')
 const bookable = ref(true)
 const active = ref(true)
 const categoryId = ref('none')
+const aliases = ref<string[]>([])
 const positionRows = ref<{ position_id: string, required: boolean, share_percent: string }[]>([])
 const memberRows = ref<{ card_type_id: string, price: string }[]>([])
 const memberOptions = computed(() => cardTypes.value.filter(t => t.active || editing.value?.member_prices.some(p => p.card_type_id === t.id)).map(t => ({ label: t.name + (t.active ? '' : '（停用）'), value: t.id })))
@@ -87,6 +88,7 @@ function openEditor(item: Item | null) {
     bookable.value = item?.bookable ?? true
     active.value = item?.active ?? true
     categoryId.value = item?.category?.id ?? 'none'
+    aliases.value = [...(item?.aliases ?? [])]
     positionRows.value = item?.positions.map(p => ({ position_id: p.position_id, required: p.required, share_percent: p.share_percent == null ? '' : String(p.share_percent) })) ?? []
     memberRows.value = item?.member_prices.map(m => ({ ...m })) ?? []
     levelRows.value = item?.level_prices.map(l => ({ ...l })) ?? []
@@ -118,6 +120,17 @@ async function save() {
       ? await api.POST('/api/ops/update_item', { body: { ...body, id: editing.value.id, active: active.value } })
       : await api.POST('/api/ops/create_item', { body })
     if (!current()) return
+    // 别名单独一个操作（#618）：有变化才改；项目已经存好，别名没改成就提示原因，弹窗留着再改。
+    if (result.data && !sameList(result.data.aliases, aliases.value)) {
+      const named = await api.POST('/api/ops/set_item_aliases', { body: { id: result.data.id, aliases: aliases.value } })
+      if (!current()) return
+      if (!named.data) {
+        editing.value = result.data
+        toast.add({ title: `项目已存好，别名没改成：${errorText(named.error)}`, color: 'error' })
+        await load()
+        return
+      }
+    }
     if (result.data) {
       open.value = false
       toast.add({ title: `${verb}项目「${body.name}」，开单和预约都能选`, color: 'success' })
@@ -131,7 +144,10 @@ const tab = ref('all')
 const search = ref('')
 const showInactive = ref(false)
 const levelNames = computed(() => new Map(levels.value.map(l => [l.id, l.name])))
-const matches = (item: Item) => !search.value.trim() || item.name.includes(search.value.trim())
+const matches = (item: Item) => {
+  const term = search.value.trim()
+  return !term || item.name.includes(term) || item.aliases.some(a => a.includes(term))
+}
 const inactive = computed(() => items.value.filter(i => !i.active && matches(i)))
 
 const groups = computed(() => {
@@ -232,6 +248,7 @@ function itemMeta(item: Item) {
       <template #body>
         <div class="space-y-5">
           <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
+          <AliasField v-model="aliases" placeholder="例如：大波浪" />
           <div class="grid grid-cols-2 gap-3">
             <UFormField label="种类"><MethodPicker v-model="kind" label="种类" :items="[{ label: '服务', value: 'service' as const }, { label: '卖品', value: 'goods' as const }]" /></UFormField>
             <UFormField label="类别"><USelect v-model="categoryId" aria-label="类别" :items="categoryOptions" class="w-full" /></UFormField>

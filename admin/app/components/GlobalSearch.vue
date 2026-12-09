@@ -180,7 +180,7 @@ const groups = computed(() => {
       }))
     })
   }
-  const people = said.value ? staff.value.filter(person => person.name.includes(said.value)).slice(0, 5) : []
+  const people = said.value ? staff.value.filter(person => person.name.includes(said.value) || person.aliases.some(a => a.includes(said.value))).slice(0, 5) : []
   if (people.length) {
     list.push({
       id: 'staff',

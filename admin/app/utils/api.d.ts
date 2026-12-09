@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/add_customer_alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把员工说的叫法记为某位顾客的别名，之后按这个叫法能找到这位顾客；员工原话里的叫法和最终选中的顾客姓名不同、且草稿已确认时，可以起草记为别名 */
+        post: operations["add_customer_alias"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/add_customer_phone": {
         parameters: {
             query?: never;
@@ -49,6 +66,23 @@ export interface paths {
         put?: never;
         /** 给还没有手机号的顾客补上手机号 */
         post: operations["add_customer_phone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/add_item_alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把员工说的叫法记为项目的别名，之后按这个叫法能找到该项目；员工原话里的叫法和最终选中的项目名称不同、且草稿已确认时，可以起草记为别名 */
+        post: operations["add_item_alias"];
         delete?: never;
         options?: never;
         head?: never;
@@ -117,6 +151,23 @@ export interface paths {
         put?: never;
         /** 记录顾客安全提醒及观察营业日 */
         post: operations["add_safety_label"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/add_staff_alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把员工说的叫法记为某位员工的别名，之后按这个叫法能找到这位员工；员工原话里的叫法和最终选中的员工姓名不同、且草稿已确认时，可以起草记为别名 */
+        post: operations["add_staff_alias"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2359,7 +2410,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 列出本店项目及种类、标准价、级别价、会员价和项目岗位 */
+        /** 列出本店项目及种类、标准价、级别价、会员价、项目岗位和别名；可按名称或别名查找 */
         post: operations["list_items"];
         delete?: never;
         options?: never;
@@ -2784,7 +2835,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 列出本店员工名称和在职状态，用于选择负责人 */
+        /** 列出本店员工名称和在职状态，用于选择负责人；可按姓名或别名查找 */
         post: operations["list_staff_options"];
         delete?: never;
         options?: never;
@@ -3651,7 +3702,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按手机号、后四位或姓名查找顾客 */
+        /** 按手机号、后四位、姓名或别名（如「张姐」）查找顾客 */
         post: operations["search_customers"];
         delete?: never;
         options?: never;
@@ -3710,6 +3761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/set_customer_aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置顾客的别名（整组替换），别名按门店在顾客里唯一 */
+        post: operations["set_customer_aliases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/set_half_turn_items": {
         parameters: {
             query?: never;
@@ -3721,6 +3789,23 @@ export interface paths {
         put?: never;
         /** 设置按项目记半轮的项目清单 */
         post: operations["set_half_turn_items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/set_item_aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置项目的别名（整组替换），别名按门店在项目里唯一 */
+        post: operations["set_item_aliases"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3772,6 +3857,23 @@ export interface paths {
         put?: never;
         /** 替换轮牌队列成员及其默认顺序 */
         post: operations["set_queue_members"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/set_staff_aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置员工的别名（整组替换），别名按门店在员工里唯一 */
+        post: operations["set_staff_aliases"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4657,6 +4759,16 @@ export interface components {
             kind: "staff" | "customer";
             name: string;
         };
+        AddCustomerAliasInput: {
+            /** @description 员工说的叫法 */
+            alias: string;
+            id: string;
+        };
+        AddItemAliasInput: {
+            /** @description 员工说的叫法 */
+            alias: string;
+            id: string;
+        };
         AddOrderItemInput: {
             item: components["schemas"]["OrderItemInput"];
             order_id: string;
@@ -4683,6 +4795,11 @@ export interface components {
             observed_on: string;
             /** @enum {string} */
             source: "customer_said" | "staff_observed";
+        };
+        AddStaffAliasInput: {
+            /** @description 员工说的叫法 */
+            alias: string;
+            id: string;
         };
         AdjustCardInput: {
             bonus?: string;
@@ -5979,6 +6096,8 @@ export interface components {
         };
         Customer: {
             active_safety_labels: components["schemas"]["SafetyLabel"][];
+            /** @description 别名：员工平时的叫法，如「张姐」；搜索和 AI 找人时和姓名一样能命中 */
+            aliases: string[];
             /** Format: date-time */
             created_at: string;
             /** @description 忌讳，最多 200 字 */
@@ -6572,6 +6691,14 @@ export interface components {
         ExplainCommissionInput: {
             id: string;
         };
+        FindItemsInput: {
+            /** @description 按名称或别名查找（不分大小写，包含即命中）；不填列出全部 */
+            query?: string;
+        };
+        FindStaffInput: {
+            /** @description 按姓名或别名查找（不分大小写，包含即命中）；不填列出全部 */
+            query?: string;
+        };
         GetAIChatTurnInput: {
             conversation_id: string;
             /** @description list_ai_chat_turns 给的轮编号 */
@@ -6847,6 +6974,8 @@ export interface components {
         };
         Item: {
             active: boolean;
+            /** @description 项目的别名（店里平时的叫法），不含正式名称 */
+            aliases: string[];
             /** @description 项目能否被预约 */
             bookable: boolean;
             category: components["schemas"]["ItemCategoryRef"] | null;
@@ -8746,8 +8875,18 @@ export interface components {
             month: string;
             staff_id: string;
         };
+        SetCustomerAliasesInput: {
+            /** @description 顾客的全部别名（如「张姐」）；和姓名一样的不存，空数组表示清空 */
+            aliases: string[];
+            id: string;
+        };
         SetHalfTurnItemsInput: {
             item_ids: string[];
+        };
+        SetItemAliasesInput: {
+            /** @description 项目的全部别名；和正式名称一样的不存，空数组表示清空 */
+            aliases: string[];
+            id: string;
         };
         SetOrderItemStaffInput: {
             order_id: string;
@@ -8764,6 +8903,11 @@ export interface components {
         SetQueueMembersInput: {
             queue_id: string;
             staff_ids: string[];
+        };
+        SetStaffAliasesInput: {
+            /** @description 员工的全部别名；和正式姓名一样的不存，空数组表示清空 */
+            aliases: string[];
+            id: string;
         };
         SetStaffLoginInput: {
             /** @description 登录账号，全系统唯一 */
@@ -8897,6 +9041,8 @@ export interface components {
         Staff: {
             /** @description 是否在职 */
             active: boolean;
+            /** @description 员工的别名（店里平时的叫法），不含正式姓名 */
+            aliases: string[];
             /** Format: date-time */
             deactivated_at?: string;
             id: string;
@@ -9533,6 +9679,39 @@ export interface operations {
             };
         };
     };
+    add_customer_alias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCustomerAliasInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     add_customer_phone: {
         parameters: {
             query?: never;
@@ -9553,6 +9732,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    add_item_alias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddItemAliasInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Item"];
                 };
             };
             /** @description Error */
@@ -9685,6 +9897,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    add_staff_alias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddStaffAliasInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Staff"];
                 };
             };
             /** @description Error */
@@ -14030,7 +14275,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ListItemsInput"];
+                "application/json": components["schemas"]["FindItemsInput"];
             };
         };
         responses: {
@@ -14855,7 +15100,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ListStaffInput"];
+                "application/json": components["schemas"]["FindStaffInput"];
             };
         };
         responses: {
@@ -16661,6 +16906,39 @@ export interface operations {
             };
         };
     };
+    set_customer_aliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomerAliasesInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     set_half_turn_items: {
         parameters: {
             query?: never;
@@ -16681,6 +16959,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HalfTurnItemList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    set_item_aliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetItemAliasesInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Item"];
                 };
             };
             /** @description Error */
@@ -16780,6 +17091,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Queue"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    set_staff_aliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStaffAliasesInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Staff"];
                 };
             };
             /** @description Error */

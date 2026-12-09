@@ -447,6 +447,18 @@ type AiToolResult struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+type Alias struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+	Kind       string
+	CustomerID *uuid.UUID
+	ItemID     *uuid.UUID
+	StaffID    *uuid.UUID
+	Alias      string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Appointment struct {
 	TenantID          uuid.UUID
 	StoreID           uuid.UUID

@@ -59,7 +59,7 @@ const filterTabs = computed(() => [
 
 const shown = computed(() => {
   const term = search.value.trim()
-  return staff.value.filter(s => s.active === (filterKey.value === 'active') && (!term || s.name.includes(term) || s.number.includes(term)))
+  return staff.value.filter(s => s.active === (filterKey.value === 'active') && (!term || s.name.includes(term) || s.number.includes(term) || s.aliases.some(a => a.includes(term))))
 })
 
 // 按岗位分组，岗位按设置里的顺序，没设岗位的放最后。
