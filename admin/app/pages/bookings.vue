@@ -1113,7 +1113,8 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions cancel-label="不取消了" @cancel="cancelOpen = false">
-          <UButton :disabled="cancelDisabled" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
+          <template v-if="cancelDisabled" #leading><span class="text-meta text-muted">选了「其他」要写一句说明</span></template>
+          <UButton :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
         </ModalActions>
       </template>
     </UModal>

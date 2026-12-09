@@ -373,7 +373,8 @@ function changeSource(o: OverrideForm) {
       </template>
       <template #footer>
         <ModalActions @cancel="open = false">
-          <UButton :loading="saving" :disabled="loading || !ready" @click="save">保存</UButton>
+          <template v-if="!loading && !ready" #leading><span class="text-meta text-muted">方案没读出来，关掉再打开试试</span></template>
+          <UButton :loading="saving" :disabled="loading || !ready" :title="!loading && !ready ? '方案没读出来，关掉再打开试试' : undefined" @click="save">保存</UButton>
         </ModalActions>
       </template>
     </UModal>

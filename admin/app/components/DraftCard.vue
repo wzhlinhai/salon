@@ -229,7 +229,8 @@ async function saveReject() {
       </template>
       <template #footer>
         <ModalActions @cancel="rejectOpen = false">
-          <UButton color="error" :loading="rejecting" :disabled="!rejectReason.trim()" data-testid="reject-submit" @click="saveReject">拒绝</UButton>
+          <template v-if="!rejectReason.trim()" #leading><span class="text-meta text-muted">先写拒绝原因</span></template>
+          <UButton color="error" :loading="rejecting" :disabled="!rejectReason.trim()" :title="rejectReason.trim() ? undefined : '先写拒绝原因'" data-testid="reject-submit" @click="saveReject">拒绝</UButton>
         </ModalActions>
       </template>
     </UModal>

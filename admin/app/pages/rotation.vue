@@ -758,7 +758,8 @@ function onMembersSaved() {
       </template>
       <template #footer>
         <ModalActions @cancel="nameOpen = false">
-          <UButton :loading="nameSaving" :disabled="!nameForm.name.trim()" @click="submitName">{{ nameForm.id ? '保存' : '新建' }}</UButton>
+          <template v-if="!nameForm.name.trim()" #leading><span class="text-meta text-muted">先填名称</span></template>
+          <UButton :loading="nameSaving" :disabled="!nameForm.name.trim()" :title="nameForm.name.trim() ? undefined : '先填名称'" @click="submitName">{{ nameForm.id ? '保存' : '新建' }}</UButton>
         </ModalActions>
       </template>
     </UModal>

@@ -94,6 +94,12 @@ const { open: ruleOpen, saving: ruleSaving } = ruleEditor
 const ruleEditing = ref<components['schemas']['CardUpgradeRule'] | null>(null)
 const ruleFrom = ref('')
 const ruleTo = ref('')
+// 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
+const ruleBlocked = computed(() => {
+  if (!ruleFrom.value) return '先选原卡类型'
+  if (!ruleTo.value) return '先选目标卡类型'
+  return ''
+})
 const ruleCondition = ref<'single_recharge' | 'total_recharge'>('single_recharge')
 const ruleThreshold = ref('0.00')
 const ruleActive = ref(true)
@@ -191,7 +197,8 @@ async function saveRule() {
       </template>
       <template #footer>
         <ModalActions @cancel="ruleOpen = false">
-          <UButton :loading="ruleSaving" :disabled="!ruleFrom || !ruleTo" @click="saveRule">保存</UButton>
+          <template v-if="ruleBlocked" #leading><span class="text-meta text-muted">{{ ruleBlocked }}</span></template>
+          <UButton :loading="ruleSaving" :disabled="!!ruleBlocked" :title="ruleBlocked || undefined" @click="saveRule">保存</UButton>
         </ModalActions>
       </template>
     </UModal>

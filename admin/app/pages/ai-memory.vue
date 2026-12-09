@@ -414,7 +414,8 @@ async function remove() {
       <template #footer>
         <ModalActions cancel-label="不写了" @cancel="writeOpen = false">
           <template v-if="noteTooLong" #leading><span class="text-meta text-error">太长了，删掉一些再保存</span></template>
-          <UButton :disabled="!noteContent.trim() || noteTooLong" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
+          <template v-else-if="!noteContent.trim()" #leading><span class="text-meta text-muted">先写内容</span></template>
+          <UButton :disabled="!noteContent.trim() || noteTooLong" :title="noteTooLong ? '太长了，删掉一些再保存' : (noteContent.trim() ? undefined : '先写内容')" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
         </ModalActions>
       </template>
     </UModal>

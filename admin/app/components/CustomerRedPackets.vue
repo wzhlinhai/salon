@@ -35,6 +35,16 @@ const sales = ref<string[]>([])
 const payments = ref<Payment[]>([])
 const paymentsTouched = ref(false)
 const staff = ref<components['schemas']['StaffOption'][]>([])
+// 按钮为什么点不了（DESIGN.md 按钮）：说第一个没填的，写在按钮栏左边。
+const issueBlocked = computed(() => {
+  if (staffLoading.value) return '正在读取员工'
+  if (!faceValue.value && !expiresOn.value) return '先填面额和有效期'
+  if (!expiresOn.value) return '先填有效期'
+  if (!faceValue.value) return '先填面额'
+  if (kind.value === 'sold' && !price.value) return '填售价'
+  if (kind.value === 'sold' && !sales.value.length) return '选业绩归属人'
+  return ''
+})
 
 async function editIssue() {
   issueForm.begin(() => {
@@ -142,7 +152,8 @@ defineExpose({ editIssue })
     </template>
     <template #footer>
       <ModalActions @cancel="issueOpen = false">
-        <UButton :loading="issuing" :disabled="staffLoading || !faceValue || !expiresOn || (kind === 'sold' && (!price || !sales.length))" @click="issue">发放</UButton>
+        <template v-if="issueBlocked" #leading><span class="text-meta text-muted">{{ issueBlocked }}</span></template>
+        <UButton :loading="issuing" :disabled="!!issueBlocked" :title="issueBlocked || undefined" @click="issue">发放</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -150,7 +161,8 @@ defineExpose({ editIssue })
     <template #body><UFormField label="撤回原因" required><UTextarea v-model="reason" :maxlength="200" class="w-full" /></UFormField></template>
     <template #footer>
       <ModalActions cancel-label="不撤回了" @cancel="revokeOpen = false">
-        <UButton :loading="revoking" :disabled="!reason.trim()" color="error" @click="revoke">撤回</UButton>
+        <template v-if="!reason.trim()" #leading><span class="text-meta text-muted">先写撤回原因</span></template>
+        <UButton :loading="revoking" :disabled="!reason.trim()" :title="reason.trim() ? undefined : '先写撤回原因'" color="error" @click="revoke">撤回</UButton>
       </ModalActions>
     </template>
   </UModal>

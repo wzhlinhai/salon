@@ -881,7 +881,8 @@ onBeforeUnmount(() => {
           <UButton :loading="saving" color="error" @click="merge">合并</UButton>
         </ModalActions>
         <ModalActions v-else @cancel="mergeOpen = false">
-          <UButton :disabled="!other" color="error" @click="mergeConfirm = true">继续合并</UButton>
+          <template v-if="!other" #leading><span class="text-meta text-muted">先选要合并的另一位顾客</span></template>
+          <UButton :disabled="!other" :title="other ? undefined : '先选要合并的另一位顾客'" color="error" @click="mergeConfirm = true">继续合并</UButton>
         </ModalActions>
       </template>
     </UModal>
