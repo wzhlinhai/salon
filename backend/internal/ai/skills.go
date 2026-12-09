@@ -29,8 +29,11 @@ type Skill struct {
 	Summary string
 	// Runs 是适用的运行：RunKindChat（员工对话）、RunKindStaff（员工运行）、RunKindStore（门店运行）。
 	Runs []string
-	// Body 是正文。
+	// Body 是正文，已去掉规则标记（只剩标记里的原文）。
 	Body string
+	// Rules 是正文里用 {{键: 原文}} 标出的规则：键 → 原文（和 Body 里那段字逐字相同）。工具说明的用法要点按键取这里的原文（tooltrim.go），
+	// 规则文字只放在技能文件里一处（#609）。
+	Rules map[string]string
 }
 
 // LoadSkillTool 是员工对话、员工运行和门店运行的工具列表里固定带的 load_skill（汇总运行不带），放在 LoopTools 之前；
@@ -44,6 +47,9 @@ var LoadSkillTool = ops.Tool{
 		"required":   []string{"name"},
 	},
 }
+
+// ruleMarkPattern 是技能正文里的规则标记：{{键: 原文}}，写在一行之内。键是小写字母、数字、下划线和点；原文里不能有花括号。
+var ruleMarkPattern = regexp.MustCompile(`\{\{([a-z][a-z0-9_.]*): ([^{}\n]+)\}\}`)
 
 var skillNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
@@ -145,7 +151,47 @@ func loadSkills(files fs.FS) ([]Skill, error) {
 		list = append(list, skill)
 	}
 	slices.SortFunc(list, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
+	seen := map[string]string{}
+	for _, skill := range list {
+		for key := range skill.Rules {
+			if other, ok := seen[key]; ok {
+				return nil, fmt.Errorf("skill %s: rule key %q is already defined in skill %s", skill.Name, key, other)
+			}
+			seen[key] = skill.Name
+		}
+	}
 	return list, nil
+}
+
+// extractRules 取出正文里的规则标记：返回去掉标记后的正文和 键 → 原文（去掉首尾空白）；同一份技能里键重复、原文为空或以「。」「；」结尾（拼进要点会出现「。；」）、标记没写对（剩下 {{）都报错。
+// 只认 {{，不认 }}，正文里可以写嵌套的 JSON 示例。
+func extractRules(file, body string) (string, map[string]string, error) {
+	var rules map[string]string
+	var dup, bad string
+	plain := ruleMarkPattern.ReplaceAllStringFunc(body, func(mark string) string {
+		parts := ruleMarkPattern.FindStringSubmatch(mark)
+		if _, ok := rules[parts[1]]; ok {
+			dup = parts[1]
+		}
+		if rules == nil {
+			rules = map[string]string{}
+		}
+		text := strings.TrimSpace(parts[2])
+		if text == "" || strings.HasSuffix(text, "。") || strings.HasSuffix(text, "；") {
+			bad = parts[1]
+		}
+		rules[parts[1]] = text
+		return parts[2]
+	})
+	switch {
+	case dup != "":
+		return "", nil, fmt.Errorf("skill %s: rule key %q is marked twice", file, dup)
+	case bad != "":
+		return "", nil, fmt.Errorf("skill %s: rule %q must not be empty or end with 。 or ；", file, bad)
+	case strings.Contains(plain, "{{"):
+		return "", nil, fmt.Errorf("skill %s: malformed rule mark; write {{key: text}} on one line", file)
+	}
+	return plain, rules, nil
 }
 
 // parseSkill 解析一份技能文件：头部是 name、summary、runs 三行「键: 值」（runs 用空格分隔），
@@ -163,7 +209,11 @@ func parseSkill(file, text string) (Skill, error) {
 		}
 		fields[key] = strings.TrimSpace(value)
 	}
-	skill := Skill{Name: fields["name"], Summary: fields["summary"], Runs: strings.Fields(fields["runs"]), Body: strings.TrimSpace(body)}
+	plain, rules, err := extractRules(file, strings.TrimSpace(body))
+	if err != nil {
+		return Skill{}, err
+	}
+	skill := Skill{Name: fields["name"], Summary: fields["summary"], Runs: strings.Fields(fields["runs"]), Body: plain, Rules: rules}
 	switch {
 	case !skillNamePattern.MatchString(skill.Name) || skill.Name+".md" != file:
 		return Skill{}, fmt.Errorf("skill %s: name %q must be lower snake case and match the file name", file, skill.Name)

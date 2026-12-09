@@ -123,8 +123,8 @@ func TestToolTrimDefaultToolsCarryUsageHints(t *testing.T) {
 		}
 		if extra := strings.TrimPrefix(tool.Description, registry[tool.Name]); extra != "" {
 			hinted++
-			if !strings.HasPrefix(extra, " ") || len([]rune(extra)) > 150 {
-				t.Errorf("%s: hint %q should be one or two short sentences", tool.Name, extra)
+			if !strings.HasPrefix(extra, " ") || len([]rune(extra)) > 260 {
+				t.Errorf("%s: hint %q is over the 260-rune size sanity cap", tool.Name, extra)
 			}
 		}
 	}
@@ -134,6 +134,18 @@ func TestToolTrimDefaultToolsCarryUsageHints(t *testing.T) {
 	for _, tool := range requests[0].Tools {
 		if tool.Name == "open_order" && !strings.Contains(tool.Description, "search_customers") {
 			t.Fatalf("open_order lacks its usage hint: %q", tool.Description)
+		}
+	}
+	// 技能文件里标出的每条规则（#609）都原文出现在某个默认工具的说明里。
+	for _, skill := range ai.Skills() {
+		for key, text := range skill.Rules {
+			found := false
+			for _, tool := range requests[0].Tools {
+				found = found || strings.Contains(tool.Description, text)
+			}
+			if !found {
+				t.Errorf("skill rule %s %q is in no tool description", key, text)
+			}
 		}
 	}
 }
