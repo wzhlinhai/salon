@@ -194,7 +194,7 @@ export default defineAppConfig({
       },
       // 真的单选按钮铺满整段、透明：点胶囊任何地方都能选（默认藏成 1px，只有点到字上才算）。
       compoundVariants: [
-        { variant: 'card', indicator: 'hidden', class: { item: 'relative', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-full opacity-0' } }
+        { variant: 'card', indicator: 'hidden', class: { item: 'relative has-data-[state=checked]:bg-default', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-full opacity-0' } }
       ],
       defaultVariants: { variant: 'card', indicator: 'hidden', color: 'neutral' }
     },
