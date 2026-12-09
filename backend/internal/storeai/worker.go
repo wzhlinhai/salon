@@ -169,6 +169,9 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if _, err := alignMemoryNightlyTimers(ctx, q, storeID, now); err != nil {
 			return err
 		}
+		if _, err := alignAIAlertTimer(ctx, q, storeID, now); err != nil {
+			return err
+		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
 		}
@@ -501,6 +504,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		} else if memoryNightlyEvent(event) {
 			// 夜间整理事件单独一组：它只做记忆，不和别的无对象事件混跑。
 			key = "memory/" + event.ID.String()
+		} else if aiAlertEvent(event) {
+			// AI 告警检查也单独一组：纯代码读指标，不和别的无对象事件混跑。
+			key = "alert/" + event.ID.String()
 		}
 		at, ok := index[key]
 		if !ok {
@@ -519,7 +525,11 @@ func followUpGroup(group eventGroup) bool {
 	if conversationGroup(group.subject) {
 		return false
 	}
-	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !memoryNightlyEvent(group.events[0]))
+	// 告警检查事件虽带门店对象，也不接排队输入、不进跟进。
+	if len(group.events) > 0 && aiAlertEvent(group.events[0]) {
+		return false
+	}
+	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !memoryNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
 }
 
 // takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。
@@ -646,8 +656,11 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 			if reason == "" {
 				reason = EndNatural
 			}
-			if err := recordRunEnd(ctx, q, session, reason, now); err != nil {
-				return err
+			// AI 告警检查每小时一次、不是 AI 做事的一次运行，不进每天的结束原因统计。
+			if !allAIAlertEvents(events) {
+				if err := recordRunEnd(ctx, q, session, reason, now); err != nil {
+					return err
+				}
 			}
 			sessionID = &session.ID
 		}
@@ -705,7 +718,7 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 		if err != nil {
 			return err
 		}
-		if session.ID != uuid.Nil && len(rows) > 0 {
+		if session.ID != uuid.Nil && len(rows) > 0 && !allAIAlertEvents(events) {
 			// 失败的运行也记结束原因：期限到了是 deadline，其余是 failed；会话上的结束原因下次运行会覆盖，每次运行的记录不覆盖。
 			reason := failedEndReason(runErr)
 			if err := recordRunEnd(ctx, q, session, reason, now); err != nil {

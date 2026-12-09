@@ -2,6 +2,7 @@ package storeai
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,3 +98,8 @@ func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, stor
 const MaxNightlyRecordBytesForTest = maxNightlyRecordBytes
 
 const MaxRecordBytesForTest = maxRecordBytes
+
+// AlertCheckResultForTest 让外部测试包断言告警检查会话的追加和截断。
+func AlertCheckResultForTest(previous json.RawMessage, summary string) (RunResult, error) {
+	return alertCheckResult(previous, summary)
+}

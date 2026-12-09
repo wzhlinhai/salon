@@ -1027,6 +1027,27 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 - 失败原因：事件失败时 `failGroup` 现在会把会话编号一并写到事件的 `session_id`（以前只有做完的事件才有），列表才能把失败原因挂到那次运行上；崩溃中断后被置失败的事件（`ResetRunningEvents`）不知道会话，不带编号，所以在列表里看不到。
 - 手机号：返回的全部自由文字（消息、工具参数、工具结果、存档、事件载荷和失败原因、子运行任务和结论、计划步骤、打回原因）里，调用者没有 `perm.CustomerFullPhone` 时用 `privacy.MaskPhonesInText`（`privacy.MobilePhone` 匹配，`privacy.MaskPhone` 打码）遮掉；事件载荷里手机号是裸数字、遮完不再是合法 JSON 时，载荷退回成一个字符串。老板有全部权限，所以这条主要保护 `scope=me` 的店员。
 
+### AI 告警（#638）
+
+门店 AI 自己的健康指标有一项越线，老板就收到一条提醒，不用等自己去翻「AI 用量」和「AI 运行记录」。代码在 `internal/storeai/alerts.go`，**纯代码读数据，不调模型，不改业务数据**；每项阈值都是该文件顶部带理由注释的常量，按门店算。
+
+- 频率：门店收件箱每小时一个周期定时器（`periodic_key=ai_alert_check`，`repeat=hourly`，迁移 00103 放宽了 `ai_timers.repeat`；每轮 `alignAIAlertTimer` 对齐到下一个整点，`nextPeriodic` 的 `hourly` 按整小时推）。到点的 `periodic_due` 事件带门店对象（`subject_kind=ai_alert_check`，编号是门店编号，由 `runScheduler` 加），所以每个门店固定落在**同一个会话**里：每小时的结果（一句话，写新增、仍在、恢复了哪些指标）追加进去、会话保持打开，只留最近 48 条；运行记录页每店只多这一条，不是每小时一条。事件仍单独成组（`groupEvents` 按对象分组，组里只有告警检查事件），`followUpGroup` 对它返回 false，不接排队输入（`TakeFollowUpEvents` 的无对象分支也排除 `ai_alert_check`），`Runner.Run` 在查模型之前就转给 `runAIAlerts`，没配模型也照常查。检查不是 AI 做事的一次运行：不进夜间整理的输入（`ListNightlyRunSessions` 排除）、不进技能使用统计（`ListAISkillRuns` 按 `subject_kind` 排除）、不记每天的结束原因（`saveGroup`、`failGroup` 跳过 `recordRunEnd`），失败也不触发「AI 没办成」提醒（`recordFailures` 跳过），也不算进下面的「运行失败」（`AlertFailedEvents` 排除它自己的事件），只在运行记录里看。
+- 去重：状态存 `ai_alert_states(tenant_id, store_id, metric, active, episode, changed_at)`，RLS 同其他业务表，`UNIQUE(store_id, metric)`。指标这次超阈值：没有状态或上次已恢复就记为新一次告警（`episode` 加 1）、给本店每位在职老板写一条 `tier=now` 的提醒（`subject_kind=ai_alert`，对象编号由门店、指标和 `episode` 算出，同一次告警同一位老板只一条）；仍然超阈值不再提醒；这次没超、状态还在告警的置为恢复，之后再超就是下一次告警，再提醒一次。状态和提醒在同一个门店事务里提交。
+- 提醒正文只有指标、数值、阈值和去哪里看（「设置」里的「AI 用量」、「AI 运行记录」、「待处理」的「已处理的草稿」），不带顾客姓名和手机号；工具报错那条里的工具名来自模型，只有以字母开头、只含字母数字和 `_.:-`、不含 7 位以上连续数字的才进正文，其余不告警。
+
+| 指标 | 数据来源 | 阈值与理由 |
+| --- | --- | --- |
+| 花费 `spend_80`、`spend_100` | `aiusage.Limiter.SpentToday`：当前营业日的估算花费（营业日起止、`Prices.Cost`，同每日上限的口径）对每日上限设置 | 80% 是还来得及处理的提前量，100% 是已经被拦下；上限为 0（不限）不查；**100% 只记状态、不发提醒**：到上限那一刻 `notifyQuota` 已给老板发了「额度用完」提醒（每个营业日一次），再发就重复；一次就越过 100% 时 80% 也不发（两项都记为告警中） |
+| 工具报错率 `tool_errors:<工具名>`，每个工具一项 | 近 24 小时被更新过的后台运行会话和员工对话调用过程（`ai_chat_traces`）里的工具调用和工具结果的 `failed` 标记；调用按 (所属, `call_id`) 去重，一行调用过程存的是整段对话历史加本轮，所以对话的调用只取这条对话更早的调用过程里没出现过的，不重复数。会话按「近 24 小时更新过」取，是宽口径：运行会话里更早的调用随会话被更新一起带进来 | 调用不少于 20 次且失败占 50% 以上；规则不符这类错误是模型被纠正的常态，门槛高才抓「基本不能用」，次数下限防一两次报错就告警 |
+| 运行失败 `failed_events` | 近 24 小时创建、现在是 `failed` 的收件箱事件数 | 3 个：单个失败已由「AI 没办成」提醒，这项看成批失败 |
+| 事件一直重试 `retrying_events` | 状态 `pending`、`attempts` 已到 `MaxAttempts-1` 的事件 | 有 1 个：再失败就是终局，提前知道 |
+| 草稿被拒 `draft_rejections` | 近 7 天 `ai_drafts`：起草数和被人拒绝数，AI 自己撤回的（`reject_by_ai`）两个都不算 | 起草不少于 10 张且被拒占 50% 以上：比例高说明起草质量或理解有问题，下限防一两张被拒就告警 |
+| 回答耗时 `answer_latency` | `ai_chat_turns` 里成功回答的总耗时中位数：近 24 小时对前 7 天 | 近期不少于 10 次、对照不少于 30 次回答，中位数不低于对照 2 倍且不低于 5 秒：样本少的中位数不可信，本来就快的不报 |
+
+门店没有在职老板时，告警状态照常记，只是没人收到提醒，之后有老板上任也不补发。
+
+没做：夜间整理连续跳过 2 晚。跳过目前只写在整理会话的一句话里，没有结构化记录，不为它新加记录；`alerts.go` 里留了 TODO，等 #646 记下跳过后在 `judgeAlerts` 的输入里加一项（阈值连续 2 晚）。后台页面要给 `subject_kind=ai_alert` 的提醒配显示名称（和 `ai_failure`、`ai_quota` 同处）。
+
 ## AI 用量（#405）
 
 每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器和收尾核对 `classifier`、上下文压缩的摘要调用 `compaction`、记忆的召回/夜间整理 `memory`、delegate 子运行 `delegate`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`、00079 的 `memory`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。

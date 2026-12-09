@@ -26,7 +26,9 @@ export const RUN_SUBJECT_LABELS: Record<string, string> = {
   aftersale: '售后单',
   payroll_month: '工资月',
   digest: '汇总',
-  ai_failure: 'AI 出错'
+  ai_failure: 'AI 出错',
+  ai_alert_check: 'AI 告警检查',
+  ai_alert: 'AI 告警'
 }
 
 export type RunStatus = 'active' | 'waiting' | 'closed'

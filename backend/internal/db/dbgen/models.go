@@ -54,6 +54,16 @@ type AftersaleRefund struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AiAlertState struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Metric    string
+	Active    bool
+	Episode   int32
+	ChangedAt pgtype.Timestamptz
+}
+
 type AiAnalysis struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID

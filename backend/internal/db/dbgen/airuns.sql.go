@@ -450,7 +450,7 @@ SELECT id, end_reason,
   jsonb_path_query_array(messages, '$[*] ? (@.role == "tool" && @.failed == true).tool_call_id')::jsonb AS failed_calls,
   jsonb_path_query_array(messages, '$[*] ? (@.role == "tool").content ? (@ starts with "{\"id\":\"")')::jsonb AS draft_results
 FROM ai_sessions
-WHERE store_id = $1 AND subject_kind IS DISTINCT FROM 'ai_conversation'
+WHERE store_id = $1 AND subject_kind IS DISTINCT FROM 'ai_conversation' AND subject_kind IS DISTINCT FROM 'ai_alert_check'
   AND updated_at >= $2::timestamptz AND updated_at < $3::timestamptz
 ORDER BY id
 `
@@ -469,7 +469,7 @@ type ListAISkillRunsRow struct {
 	DraftResults []byte
 }
 
-// 技能使用统计用：时间段内（按最近更新时间）门店里的运行，员工对话的会话不算（它的运行在 ai_conversation_messages 里）。
+// 技能使用统计用：时间段内（按最近更新时间）门店里的运行，员工对话的会话和 AI 告警检查的会话（ai_alert_check，不是模型运行）不算（员工对话的运行在 ai_conversation_messages 里）。
 // 只取统计要用的片段，不把整段消息读出来：load_skill 的调用、失败的工具结果的调用编号、以 {"id":" 开头的工具结果（起草工具返回草稿，开头是草稿编号）。
 func (q *Queries) ListAISkillRuns(ctx context.Context, arg ListAISkillRunsParams) ([]ListAISkillRunsRow, error) {
 	rows, err := q.db.Query(ctx, listAISkillRuns, arg.StoreID, arg.Starts, arg.Ends)
