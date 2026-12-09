@@ -150,6 +150,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
       <span class="flex min-w-0 items-center gap-1"><AiMark class="size-7 shrink-0" /><span class="sr-only">问 AI</span><AiHistory /></span>
     </template>
     <template #actions>
+      <AiChatTrace v-if="conversationId" :conversation-id="conversationId" />
       <UButton
         color="neutral"
         variant="ghost"

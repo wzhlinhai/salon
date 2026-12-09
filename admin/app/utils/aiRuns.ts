@@ -89,3 +89,18 @@ export function runUsageText(usage: RunUsage): string {
   const cached = usage.cached_input_tokens ? `（缓存命中 ${tokenFormat.format(usage.cached_input_tokens)}）` : ''
   return `调了 ${usage.calls} 次模型 · ${input}${cached} · 输出 ${tokenFormat.format(usage.output_tokens)} token · ${runCostText(usage)}`
 }
+
+// 工具名后面跟参数原文；参数是 JSON 时排开显示（运行记录和对话调用过程共用）。
+export function prettyArguments(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch {
+    return text
+  }
+}
+
+// 一轮对话的耗时：不到 10 秒写一位小数（「3.2 秒」），再长写整数秒。
+export function turnDurationText(ms: number): string {
+  const seconds = ms / 1000
+  return seconds < 10 ? `${seconds.toFixed(1)} 秒` : `${Math.round(seconds)} 秒`
+}
