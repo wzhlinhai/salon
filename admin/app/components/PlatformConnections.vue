@@ -225,7 +225,8 @@ onBeforeUnmount(() => {
       </template>
       <template #footer>
         <ModalActions @cancel="closeLogin">
-          <UButton :disabled="!login.session || login.busy" :loading="login.finishing" @click="finishLogin">完成连接</UButton>
+          <template v-if="!login.session && !login.starting" #leading><span class="text-meta text-muted">登录页没打开，关掉再连一次</span></template>
+          <UButton :disabled="!login.session || login.busy" :title="login.session ? undefined : (login.starting ? '正在打开登录页' : '登录页没打开，关掉再连一次')" :loading="login.finishing" @click="finishLogin">完成连接</UButton>
         </ModalActions>
       </template>
     </UModal>

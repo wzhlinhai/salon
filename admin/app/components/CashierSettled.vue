@@ -123,6 +123,15 @@ const missingRequired = computed(() => {
   return activeItems(order).some(i => i.positions.some(p => p.required && !draft.value[i.id]?.[p.slot]))
 })
 
+// 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
+const staffBlocked = computed(() => {
+  const order = staffTarget.value
+  if (!order) return '没选要改的单'
+  if (missingRequired.value) return '必填的岗位还没选人'
+  if (!changedItems(order).length) return '还没改任何人'
+  return ''
+})
+
 async function submitStaff() {
   const order = staffTarget.value
   if (!order) return
@@ -168,6 +177,11 @@ const target = ref<Order | null>(null)
 const reason = ref('')
 const password = ref('')
 const needPassword = ref(false)
+const voidBlocked = computed(() => {
+  if (!reason.value.trim()) return '先写撤单原因'
+  if (needPassword.value && !password.value) return '再输一遍登录密码'
+  return ''
+})
 
 function editVoid(order: Order) {
   voidForm.begin(() => {
@@ -316,7 +330,8 @@ async function submitVoid() {
     </template>
     <template #footer>
       <ModalActions @cancel="staffOpen = false">
-        <UButton :loading="staffSaving" :disabled="missingRequired || !staffTarget || !changedItems(staffTarget).length" @click="submitStaff">保存</UButton>
+        <template v-if="staffBlocked" #leading><span class="text-meta text-muted">{{ staffBlocked }}</span></template>
+        <UButton :loading="staffSaving" :disabled="!!staffBlocked" :title="staffBlocked || undefined" @click="submitStaff">保存</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -345,9 +360,9 @@ async function submitVoid() {
     <template #footer>
       <ModalActions cancel-label="不撤了" @cancel="voidOpen = false">
         <template #leading>
-          <span class="text-meta text-muted">撤了不能恢复，操作日志会记下是你撤的</span>
+          <span class="text-meta text-muted">{{ voidBlocked || '撤了不能恢复，操作日志会记下是你撤的' }}</span>
         </template>
-        <UButton color="error" :loading="voiding" :disabled="!reason.trim() || (needPassword && !password)" @click="submitVoid">撤单</UButton>
+        <UButton color="error" :loading="voiding" :disabled="!!voidBlocked" :title="voidBlocked || undefined" @click="submitVoid">撤单</UButton>
       </ModalActions>
     </template>
   </UModal>

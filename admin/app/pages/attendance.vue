@@ -425,7 +425,8 @@ onMounted(start)
       </template>
       <template #footer>
         <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assignSaving" :disabled="!assign.shift_id" @click="saveAssign">指定</UButton>
+          <template v-if="!assign.shift_id" #leading><span class="text-meta text-muted">先选班次</span></template>
+          <UButton :loading="assignSaving" :disabled="!assign.shift_id" :title="assign.shift_id ? undefined : '先选班次'" @click="saveAssign">指定</UButton>
         </ModalActions>
       </template>
     </UModal>

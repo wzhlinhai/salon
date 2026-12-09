@@ -45,6 +45,13 @@ const openingExpected = computed(() => {
   const counts = (openingType.value.items ?? []).reduce((sum, item) => sum + Number(item.unit_price || 0) * Number(item.paid_count || 0), 0)
   return (Number(cardPrincipal.value || 0) + counts).toFixed(2)
 })
+// 按钮为什么点不了（DESIGN.md 按钮）：按表单从上到下说第一个没填的，写在按钮栏左边。
+const cardBlocked = computed(() => {
+  if (cardOptionsLoading.value) return '正在读取卡类型和员工'
+  if (!cardTarget.value && !cardCardType.value) return '先选卡类型'
+  if (!cardSales.value.length) return '选业绩归属人'
+  return ''
+})
 
 async function cardEdit(card: CustomerCard | null) {
   cardForm.begin(() => {
@@ -164,6 +171,12 @@ const adjustType = ref('')
 const adjustReason = ref('')
 const adjustCounts = ref<(components['schemas']['CardCountTarget'] & { name: string })[]>([])
 const adjustTypes = ref<components['schemas']['CardType'][]>([])
+const adjustBlocked = computed(() => {
+  if (adjustLoading.value) return '正在读取卡类型'
+  if (!adjustUnlimited.value && !adjustExpires.value) return '填有效期，或打开「有效期不限」'
+  if (!adjustReason.value.trim()) return '写一句原因'
+  return ''
+})
 
 async function editAdjustment(card: CustomerCard) {
   adjustForm.begin(() => {
@@ -244,6 +257,18 @@ const balanceTypes = ref<components['schemas']['CardType'][]>([])
 const balanceStaff = ref<components['schemas']['StaffOption'][]>([])
 const hasDifference = computed(() => Number(balancePrincipal.value) > 0 || Number(balanceBonus.value) > 0)
 const transferTargets = computed(() => cardCards.value.filter(c => c.status === 'active' && c.id !== balanceCard.value?.id && c.kind !== 'count'))
+const balanceBlocked = computed(() => {
+  if (balanceLoading.value) return '正在读取卡类型和员工'
+  if (balanceMode.value === 'upgrade') {
+    if (!balanceTo.value) return '先选目标卡类型'
+    if (hasDifference.value && !balanceSales.value.length) return '选业绩归属人'
+    return ''
+  }
+  if (!balanceTo.value) return '先选目标卡'
+  if (!hasDifference.value) return '填要转过去的本金或赠送金'
+  if (!balanceReason.value.trim()) return '写一句原因'
+  return ''
+})
 
 async function editBalance(card: CustomerCard, mode: 'upgrade' | 'transfer') {
   balanceForm.begin(() => {
@@ -297,6 +322,12 @@ const { open: refundOpen, loading: refundLoading, saving: refundSaving } = refun
 const refundQuote = ref<components['schemas']['CardRefundQuote'] | null>(null)
 const refundMethod = ref<components['schemas']['RefundCardInput']['method']>()
 const refundError = ref('')
+const refundBlocked = computed(() => {
+  if (refundLoading.value) return '正在计算退款'
+  if (!refundQuote.value) return '没算出退款金额，关掉再试一次'
+  if (!refundMethod.value) return '选退款方式'
+  return ''
+})
 const refundMethods: { label: string, value: NonNullable<typeof refundMethod.value> }[] = [{ label: '现金', value: 'cash' }, { label: '银联', value: 'unionpay' }, { label: '微信', value: 'wechat' }, { label: '支付宝', value: 'alipay' }]
 
 async function editRefund(card: CustomerCard) {
@@ -574,7 +605,8 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="refundOpen = false">
-        <UButton :loading="refundSaving" :disabled="refundLoading || !refundQuote || !refundMethod" @click="saveRefund">退卡</UButton>
+        <template v-if="refundBlocked" #leading><span class="text-meta text-muted">{{ refundBlocked }}</span></template>
+        <UButton :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -596,7 +628,8 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="balanceOpen = false">
-        <UButton :loading="balanceSaving" :disabled="balanceLoading || !balanceTo || (balanceMode === 'upgrade' && hasDifference && !balanceSales.length) || (balanceMode === 'transfer' && (!hasDifference || !balanceReason.trim()))" @click="saveBalance">{{ balanceMode === 'upgrade' ? '升级' : '转过去' }}</UButton>
+        <template v-if="balanceBlocked" #leading><span class="text-meta text-muted">{{ balanceBlocked }}</span></template>
+        <UButton :loading="balanceSaving" :disabled="!!balanceBlocked" :title="balanceBlocked || undefined" @click="saveBalance">{{ balanceMode === 'upgrade' ? '升级' : '转过去' }}</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -620,7 +653,8 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="adjustModal = false">
-        <UButton :loading="adjustSaving" :disabled="adjustLoading || !adjustReason.trim() || (!adjustUnlimited && !adjustExpires)" @click="saveAdjustment">保存</UButton>
+        <template v-if="adjustBlocked" #leading><span class="text-meta text-muted">{{ adjustBlocked }}</span></template>
+        <UButton :loading="adjustSaving" :disabled="!!adjustBlocked" :title="adjustBlocked || undefined" @click="saveAdjustment">保存</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -656,7 +690,8 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="cardModal = false">
-        <UButton :loading="cardSaving" :disabled="cardOptionsLoading || !cardSales.length || (!cardTarget && !cardCardType)" @click="cardSave">{{ cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡' }}</UButton>
+        <template v-if="cardBlocked" #leading><span class="text-meta text-muted">{{ cardBlocked }}</span></template>
+        <UButton :loading="cardSaving" :disabled="!!cardBlocked" :title="cardBlocked || undefined" @click="cardSave">{{ cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡' }}</UButton>
       </ModalActions>
     </template>
   </UModal>
