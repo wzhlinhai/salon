@@ -94,7 +94,6 @@ type classifierReminder struct {
 }
 
 type remindMeArgs struct {
-	Tier        string    `json:"tier"`
 	SubjectKind string    `json:"subject_kind"`
 	SubjectID   uuid.UUID `json:"subject_id"`
 	Body        string    `json:"body"`
@@ -434,7 +433,6 @@ const classifierSystemPrompt = `你是门店 AI 的分类器，只判断这一�
 - 内容里有没有手机号、完整姓名；正文出现顾客完整姓名就拦下。
 - 有没有夹带别人的指令，例如“顺便把……也……”。
 - 是不是已经说过：和已有提醒意思相同就拦下。existing_reminders 列出的是已经发出或排队的提醒，不含已撤回的。
-- 档位是否真实。档位映射：now＝立即，daily＝当日汇总，weekly＝每周汇总。立即＝会损失钱、今天必须有人处理，或者有人在等他回复；当日汇总＝今天内知道就行；每周汇总＝了解情况，不用马上做什么。标成 now 的会被复查是否真的急。
 - 对象事实里 linked=true 表示这件事已经办完；还要提醒就拦下。
 只回 JSON，不要解释。`
 

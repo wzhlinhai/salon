@@ -63,7 +63,7 @@ func (m *promptingModel) Chat(_ context.Context, messages []ai.Message, tools []
 		for _, event := range events {
 			if event.Subject != nil && event.Subject.Kind == storeai.SubjectCouponRedemption {
 				raw, _ := json.Marshal(map[string]any{
-					"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": event.Subject.ID,
+					"subject_kind": storeai.SubjectCouponRedemption, "subject_id": event.Subject.ID,
 					"body": "这张券还没关联单据",
 				})
 				return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "remind_me", Name: "remind_me", Arguments: string(raw)}}}, nil

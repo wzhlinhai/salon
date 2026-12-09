@@ -121,7 +121,7 @@ func classifierInput(shop *optest.Shop, now time.Time, inbox dbgen.AiInbox) stor
 
 func remindArgs(subject uuid.UUID, body string) json.RawMessage {
 	raw, _ := json.Marshal(map[string]any{
-		"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": body,
+		"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": body,
 	})
 	return raw
 }
@@ -424,7 +424,7 @@ func TestClassifiedToolsNeedClassifier(t *testing.T) {
 		staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 		createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 		main := &scriptedModel{turns: []ai.Message{
-			toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
+			toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 			finalTurn("已提醒"),
 		}}
 		classifier := &countingClassifier{}
@@ -492,7 +492,7 @@ func TestClassifierBlockDoesNotWrite(t *testing.T) {
 		createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 		// 手机号也是事实里没有的数字：前两次先被数字核对拒绝（不进分类器），第三次带标注放行，再由分类器拦下。
 		phoneCall := func(body string) ai.Message {
-			return toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": body})
+			return toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": body})
 		}
 		main := &scriptedModel{turns: []ai.Message{phoneCall("打 13800000000"), phoneCall("请打 13800000000"), phoneCall("现在打 13800000000"), finalTurn("结束")}}
 		classifier := &countingClassifier{}
@@ -540,7 +540,7 @@ func TestClassifierModelErrorGoesToMainModel(t *testing.T) {
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 	main := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 		finalTurn("先不发了"),
 	}}
 	classifier := &countingClassifier{err: ai.ErrNotConfigured}
@@ -631,7 +631,7 @@ func TestRemindMeRechecksOpenRequestInWriteTx(t *testing.T) {
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 	main := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 		finalTurn("结束"),
 	}}
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return cancelOnClassify{shop: shop, requestID: request.ID} }, Logger: discardLogger()}
@@ -652,7 +652,7 @@ func TestClassifierFallsBackToRunnerModel(t *testing.T) {
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 	model := &fallbackModel{agent: &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 		finalTurn("已提醒"),
 	}}}
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return model }, Logger: discardLogger()}
