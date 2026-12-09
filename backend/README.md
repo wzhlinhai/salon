@@ -1093,7 +1093,7 @@ go run ./cmd/aieval compare /tmp/ai-eval-before.json /tmp/ai-eval-after.json
 go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored.json
 ```
 
-`run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。
+`run` 与 `salon serve` 使用同一组环境变量：`AI_API_KEY`（必填，缺失时给出明确错误）、`AI_BASE_URL`、`AI_MODEL`、`AI_EXTRA_HEADERS`；报告只记录 base URL 的 host，不记录密钥、完整地址、扩展头的名称或值。`AI_EXTRA_HEADERS` 未设置时不会根据主机名猜测。`--record` 把每次模型响应按用例和调用顺序写入 cassette；cassette 记录提示词指纹、fixture 指纹（`fixture.go` 源码和符号引用名的 sha256）以及每次 system/user 消息。`replay` 离线重放，校验消息数、工具列表名、指纹和 system/user 内容，并把录制时的符号引用 ID 换成本次 fixture 的 ID，不一致时明确失败。`compare` 输出各指标的变化和通过状态翻转的用例；两份报告的用例文件哈希不同时拒绝比较，确认用例一致后加 `--allow-different-cases`。`model_error`（模型调用出错：超时、断网、限流、5xx）的那几次不计入：`compare` 把它们从两边去掉再算通过率、各指标、通过状态翻转和 pass^N，并打印两边的有效次数（「有效 352/355 次（模型不可用 3 次）」）和那几次的用例编号；任一边模型不可用超过总次数的 2%（`eval.MaxModelErrorPercent`）就打印「有效次数不足，重跑这一边」。`run` 的总结里也有这一行。
 
 `run --repeat N`（#553，默认 1，上限 10）让每条用例连续跑 N 次，分清波动和真变化。报告里每次运行各占 `cases` 里一条（带 `run`，从 1 起），`run.repeat` 记 N，`repeat` 一项给通过率汇总：`runs`、`pass_runs`、`pass_rate`（按次数）、`majority_pass_cases`（通过次数过半的用例数）、`unstable_cases`（有过有不过的用例数）和 `per_case`（每条用例的 `runs`、`passes`、`pass_rate`）；`aggregates` 各项也按次数算（`cases` 是运行次数）；已知缺口不计入汇总的总体。N 为 1 时报告和不加 `--repeat` 完全一样（没有 `run`、`repeat`），旧报告照常读。跑之前打印估计：对话次数（用例数 × N）、每次最长 120 秒（`ai.AskTimeout`）和串行最长时间；评测里的对话不设单次花费预算，用量和花费约为单次跑的 N 倍，没有绕过上限的开关。录像回放是确定的、`--record` 只录一次，所以 `--replay` 或 `--record` 与大于 1 的 `--repeat` 同用直接报错；CI 回放不变，仍要求 100%。`classifier` 和 `agent` 暂不支持 `--repeat`。`compare` 把每条用例的多次运行合起来比：通过次数严格过半算“多数通过”，严格不到一半算“多数不过”，只有两边多数方向相反（多数不过 ↔ 多数通过）才算变化，列在“通过状态变化”（带两边通过次数）；其余只要一边有过有不过（含各一半），列在“不稳定”，不算变化。一边只有单次结果（旧报告或没加 `--repeat`）时仍按单次结果比，并在该行标“单次结果，分不清波动”。`rescore` 也按每次运行重打分。
 
@@ -1113,3 +1113,10 @@ go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored
 真实模型用 `cmd/aieval` 的 `classifier` 和 `agent` 子命令，环境变量与 `run` 相同；`--record` 写 cassette，`--replay` 离线重放，`--out` 写 JSON 报告。报告只含模型名、base URL host、用例文件哈希和逐条结果，不含密钥或完整地址。
 
 规则：换模型、改提示词或改工具集前后各跑一次 `run`，再用 `compare` 比较；真实基线报告存档在 `docs/ai-eval/`。CI 用 oracle 模型跑全部用例并断言 100%，再重放提交的 `internal/ai/eval/testdata/baseline.cassette.json`；cassette 过期时测试会提示用 `go test ./internal/ai/eval -run TestEvalOracleScoresPerfect -update-cassette` 重新生成。
+
+改动前后怎么比（#636）：单次差值不能当结论（同一份代码两个时段差过 3 个点，限流还会出一堆 `model_error`），验收按正常波动判。
+- 改动前、改动后在同一时段背靠背各跑 `--repeat 5`，不并行：真调模型的 `run`、`classifier`、`agent` 开跑前先拿一把文件锁（默认 `os.TempDir()/salon-aieval.lock`，环境变量 `AIEVAL_LOCK` 可改；和 heavy.lock 无关），另一路在跑就打印「另一路评测在跑，排队等待」并排队，进程退出锁自动放；`--replay` 不拿锁。
+- 用 `aieval compare 前.json 后.json --noise 波动.json` 判定：每项指标（总体通过率、工具选择、参数、回答、各类别、pass^N、耗时和首字中位数）的差值不超过波动文件里该项的跨度就标「波动内」，超出的标「下降」或「上升」（耗时变长算下降），基线里没有的标「无基线」；最后一行是结论。按波动范围看，不按单次差值看。波动文件的用例文件哈希和报告不同时报错。
+- 任一边有效次数不足（模型不可用超过总次数的 2%）就重跑那一边，不拿它下结论。用例有几次模型不可用时，它的有效次数少于 N，pass^N 会略偏乐观；有效次数不足的那条 2% 线就是用来兜这个的。
+- 波动文件怎么生成：同一提交、不同时段跑至少 3 次 `--repeat 5`，用 `aieval noise 报告1.json 报告2.json 报告3.json --out .dev/metrics/eval-noise.json` 汇总（记各份来源、提交、用例文件哈希和每项指标的最小、最大、跨度；用例文件哈希不同直接报错）。文件放 `.dev/metrics/`（不入库）；提示词或用例大改后重测。
+
