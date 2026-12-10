@@ -303,7 +303,7 @@ func TestUndoNeedsTheInversePermission(t *testing.T) {
 	if views := f.views(t, f.manager); len(views) != 1 || !views[0].Undoable {
 		t.Fatalf("manager views = %+v, want one undoable", views)
 	}
-	if r := f.Call(t, f.assistant, "undo_ai_action", map[string]any{"id": res.Action.ID}, 0); r.Status != 403 {
+	if r := f.Call(t, f.assistant, "undo_ai_action", map[string]any{"id": res.Action.ID}, 0); r.Status != 403 || r.Detail() != "permission denied" {
 		t.Fatalf("assistant undo status = %d %s", r.Status, r.Detail())
 	}
 	if f.status(t) != "resting" {
