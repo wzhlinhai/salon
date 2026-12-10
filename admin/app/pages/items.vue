@@ -69,7 +69,7 @@ const memberOptions = computed(() => cardTypes.value.filter(t => t.active || edi
 const levelRows = ref<{ level_id: string, price: string }[]>([])
 const levelOptions = computed(() => levels.value.filter(l => l.active || editing.value?.level_prices.some(p => p.level_id === l.id)).map(l => ({ label: l.name + (l.active ? '' : '（停用）'), value: l.id })))
 const categoryOptions = computed(() => [
-  { label: '不归类', value: 'none' },
+  { label: '无分类', value: 'none' },
   ...categories.value.filter(c => c.active || c.id === categoryId.value).map(c => ({ label: c.name + (c.active ? '' : '（停用）'), value: c.id }))
 ])
 
@@ -185,7 +185,7 @@ function itemMeta(item: Item) {
     item.kind === 'goods' ? '卖品' : '',
     item.kind === 'service' && !item.bookable ? '不能预约' : '',
     item.discountable ? '' : '不打折',
-    count ? `本月${item.kind === 'goods' ? '卖了' : '做了'} ${count} 次` : ''
+    count ? `本月${item.kind === 'goods' ? '售出' : '服务'} ${count} 次` : ''
   ].filter(Boolean).join(' · ')
 }
 </script>
@@ -200,7 +200,7 @@ function itemMeta(item: Item) {
       <UInput v-model="search" icon="i-lucide-search" variant="ghost" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
     <ListSkeleton v-if="loading && !items.length" />
-    <LoadError v-else-if="loadError && !items.length" title="项目没有读出来" :hint="loadError" @retry="load()" />
+    <LoadError v-else-if="loadError && !items.length" title="项目加载失败" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="!items.length" art="scissors" title="还没有项目" />
     <EmptyState v-else-if="!groups.length && search.trim()" title="没有找到这个项目" />
     <section v-for="group in groups" :key="group.key" :data-category="group.name">
@@ -216,7 +216,7 @@ function itemMeta(item: Item) {
         >
           <span class="block min-w-0 flex-1">
             <span class="block font-medium">{{ item.name }}</span>
-            <span class="block truncate text-meta text-muted">{{ itemMeta(item) || '没设时长' }}</span>
+            <span class="block truncate text-meta text-muted">{{ itemMeta(item) || '未设时长' }}</span>
           </span>
           <span class="block shrink-0 text-right">
             <span class="block tabular-nums">{{ yuan(item.price) }}</span>
@@ -238,7 +238,7 @@ function itemMeta(item: Item) {
         >
           <span class="block min-w-0 flex-1">
             <span class="block">{{ item.name }} <span class="tag bg-tag-gray">停用</span></span>
-            <span class="block truncate text-meta">{{ itemMeta(item) || '没设时长' }}</span>
+            <span class="block truncate text-meta">{{ itemMeta(item) || '未设时长' }}</span>
           </span>
           <span class="block shrink-0 tabular-nums">{{ yuan(item.price) }}</span>
         </button>

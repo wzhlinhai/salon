@@ -134,7 +134,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await booking.getByRole('button', { name: '约上', exact: true }).click()
+  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
 
@@ -228,7 +228,7 @@ test('时段冲突时显示后端提示', async ({ page }) => {
   await booking.getByLabel('结束时间', { exact: true }).fill(secondEnd)
   await booking.getByLabel('姓名', { exact: true }).fill(`冲突顾客${seeded.suffix}`)
   await booking.getByLabel('手机号', { exact: true }).fill(phone())
-  await booking.getByRole('button', { name: '约上', exact: true }).click()
+  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
 
   await expect(page.getByText(`该时段已有预约或占位：${existing.id}`, { exact: true })).toBeVisible()
   await expect(booking).toBeVisible()
@@ -294,7 +294,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await block.getByRole('button', { name: '占住', exact: true }).click()
+  await block.getByRole('button', { name: '确认占位', exact: true }).click()
   await expect(block).not.toBeVisible()
   await reload
 
@@ -425,11 +425,11 @@ test('今天的页头写约了几位、几位没到；过时没到的写打个�
 
   await login(page, owner.account, owner.password)
   await page.goto('/bookings')
-  await expect(page.getByTestId('booking-day-summary')).toHaveText(/约了 4 位\s*1 位没到/)
-  await expect(entry(page, staff.id, '迟到顾客')).toContainText('打个电话')
-  await expect(entry(page, staff.id, '迟到顾客')).toContainText('过了 30 分钟没到')
-  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('打个电话')
-  await expect(entry(page, staff.id, '在做顾客')).toContainText('正在做')
+  await expect(page.getByTestId('booking-day-summary')).toHaveText(/4 个预约\s*1 位未到店/)
+  await expect(entry(page, staff.id, '迟到顾客')).toContainText('需联系')
+  await expect(entry(page, staff.id, '迟到顾客')).toContainText('超时 30 分钟未到店')
+  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('需联系')
+  await expect(entry(page, staff.id, '在做顾客')).toContainText('服务中')
   await expect(page.getByTestId('booking-now')).toHaveText(clockAt(hours, 200))
 })
 
@@ -677,9 +677,9 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
   })
   await page.getByLabel('营业日').fill(tomorrow)
   const error = page.getByTestId('load-error')
-  await expect(error).toContainText('这天的预约没有读出来')
+  await expect(error).toContainText('当日预约加载失败')
   await expect(page.locator('[data-booking-grid]')).toHaveCount(0)
-  await expect(page.getByTestId('booking-day-summary')).not.toContainText('还没有人约')
+  await expect(page.getByTestId('booking-day-summary')).not.toContainText('暂无预约')
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('[data-booking-grid]')).toBeVisible()
   await expect(error).toHaveCount(0)
@@ -714,7 +714,7 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await page.goto('/bookings')
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="${order.id}"]`)
   await expect(walk).toContainText(customer.customer.name)
-  await expect(walk).toContainText('到店 · 正在做')
+  await expect(walk).toContainText('到店 · 服务中')
   await walk.click()
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(item.name)

@@ -53,7 +53,7 @@ const orders = computed(() => {
 </script>
 
 <template>
-  <HomeWidget v-if="today" title="我今天" data-testid="home-my-day" class="@container">
+  <HomeWidget v-if="today" title="今日业绩" data-testid="home-my-day" class="@container">
     <div class="grid grid-cols-2 gap-x-4 gap-y-3 tabular-nums @2xl:grid-cols-4">
       <div>
         <p class="text-xs text-muted">业绩</p>
@@ -86,7 +86,7 @@ const orders = computed(() => {
       </div>
     </div>
 
-    <USlideover v-model:open="showCommissions" :title="`我今天的提成 ${commissions ? yuan(commissions.total) : ''}`" description="每笔按做单那天生效的提成方案算；阶梯提成随当月累计变化，月底锁定后才固定。">
+    <USlideover v-model:open="showCommissions" :title="`今日提成 ${commissions ? yuan(commissions.total) : ''}`" description="每笔按做单那天生效的提成方案算；阶梯提成随当月累计变化，月底锁定后才固定。">
       <template #body>
         <EmptyState v-if="!commissions?.entries.length" title="今天还没有提成" />
         <ul v-else class="divide-y divide-default text-sm" data-testid="home-commission-list">

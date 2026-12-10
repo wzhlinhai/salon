@@ -145,7 +145,7 @@ test('删除角色先弹确认，不删了就留着', async ({ page }) => {
   await column.click()
   await opened.getByRole('button', { name: '删除这个角色', exact: true }).click()
   await expect(ask).toContainText('删了不能恢复')
-  await ask.getByRole('button', { name: '不删了', exact: true }).click()
+  await ask.getByRole('button', { name: '取消', exact: true }).click()
   await expect(ask).toHaveCount(0)
   await expect(column).toBeVisible()
 

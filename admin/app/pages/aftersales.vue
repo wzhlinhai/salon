@@ -240,11 +240,11 @@ onMounted(async () => {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">办售后</UButton>
+      <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">新建售后单</UButton>
     </PageActions>
     <PageDescriptionTail v-if="businessDate">原单结账后 {{ windowDays }} 天内能办{{ approvalByOther ? '，开单和审批要是两个人' : '' }}。</PageDescriptionTail>
 
-    <LoadError v-if="loadError" title="售后单没读出来" :hint="loadError" @retry="load" />
+    <LoadError v-if="loadError" title="售后单加载失败" :hint="loadError" @retry="load" />
     <ListSkeleton v-else-if="loading && !rows.length" :rows="4" />
     <div v-else class="grid items-start gap-3 md:grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,20rem))]" data-testid="aftersale-board">
       <section
@@ -307,7 +307,7 @@ onMounted(async () => {
           <p class="said text-base">{{ selected.reason }}</p>
 
           <section v-if="selected.refund_lines.length">
-            <h2 class="sec">怎么退</h2>
+            <h2 class="sec">退款方式</h2>
             <div class="divide-y divide-default border-b border-default text-sm">
               <p v-for="(line, i) in selected.refund_lines" :key="i" class="flex items-baseline justify-between gap-4 py-2 tabular-nums" data-testid="detail-refund-line">
                 <span>{{ refundMethodLabels[line.method] }}</span><span>{{ yuan(line.amount) }}</span>
@@ -341,7 +341,7 @@ onMounted(async () => {
           </section>
 
           <section>
-            <h2 class="sec">经过</h2>
+            <h2 class="sec">处理记录</h2>
             <ol class="relative">
               <span class="absolute inset-y-2 start-[3px] w-px bg-line" aria-hidden="true" />
               <li v-for="event in selected.events" :key="event.id" class="relative py-1 ps-5 text-sm" data-testid="aftersale-event" :data-kind="event.kind">
@@ -373,7 +373,7 @@ onMounted(async () => {
       <template #body>
         <div v-if="selected" class="space-y-5">
           <div>
-            <p class="mb-1 text-meta text-muted">拒了以后</p>
+            <p class="mb-1 text-meta text-muted">拒绝后</p>
             <div class="divide-y divide-default border-b border-default text-sm">
               <p class="flex items-baseline justify-between gap-4 py-2">
                 <span>{{ isRefundType(selected.type) ? '退款' : aftersaleTypeLabels[selected.type] }}</span>
@@ -382,15 +382,15 @@ onMounted(async () => {
               <p class="flex items-baseline justify-between gap-4 py-2"><span>原单业绩和提成</span><span>不扣</span></p>
             </div>
           </div>
-          <UFormField label="为什么拒绝" hint="选填">
+          <UFormField label="拒绝原因" hint="选填">
             <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="比如：已经重做过了" class="w-full" data-testid="reject-note" />
           </UFormField>
         </div>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不拒绝了" @cancel="rejectOpen = false">
+        <ModalActions cancel-label="取消" @cancel="rejectOpen = false">
           <template #leading>
-            <span class="text-meta text-muted">拒了不能撤回，经过里会记下是你拒的</span>
+            <span class="text-meta text-muted">拒绝后不能撤回，处理记录中会记下操作人</span>
           </template>
           <UButton color="error" :loading="deciding" data-testid="reject-confirm" @click="reject">拒绝</UButton>
         </ModalActions>

@@ -138,13 +138,13 @@ defineExpose({ begin })
             <div class="min-w-0 flex-1">
               <p class="text-meta text-muted">顾客</p>
               <p v-if="customerState === 'missing'" class="font-medium text-ink-orange" data-testid="draft-edit-customer-missing">草稿里的顾客找不到，确认可能会失败</p>
-              <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿里的顾客（没能读取姓名）</p>
+              <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿里的顾客（姓名加载失败）</p>
               <p v-else class="truncate font-medium" :class="customerName ? 'text-default' : 'text-muted'" data-testid="draft-edit-customer">{{ customerState === 'ok' ? customerName || '未留姓名的顾客' : '未识别顾客' }}</p>
             </div>
             <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
           </div>
           <div class="border-t border-default pt-3">
-            <UCheckbox v-model="designated" label="顾客点名要谁做" />
+            <UCheckbox v-model="designated" label="顾客指定" />
           </div>
         </div>
         <ListSkeleton v-if="loading" :rows="2" />

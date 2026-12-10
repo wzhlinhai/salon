@@ -13,7 +13,7 @@ const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 interface Quick { label: string, icon: string, prefix?: string, hint?: string, ask?: string }
 const quick = computed<Quick[]>(() => ([
   can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '说顾客、项目和做的人，比如「陈女士 剪发 小王做」' },
-  can('booking.manage') && { label: '约个时间', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '说顾客、时间和项目，比如「陈女士 明天下午 3 点 剪发」' },
+  can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '说顾客、时间和项目，比如「陈女士 明天下午 3 点 剪发」' },
   can('card.sell') && { label: '会员卡充值', icon: 'i-lucide-credit-card', prefix: '充值：', hint: '说顾客和金额，比如「陈女士 充 1000」' },
   can('report.view') && { label: '今天收了多少', icon: 'i-lucide-chart-column', ask: '今天实收多少？按付款方式分开说' }
 ] as (Quick | false)[]).filter((q): q is Quick => !!q))
@@ -272,7 +272,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
         <div v-if="editing" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-editing">
           <UIcon name="i-lucide-pencil" class="size-3.5 shrink-0" />
           <span class="truncate">修改：{{ editing.summary }}</span>
-          <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="不改了" class="ms-auto" @click="editing = null" />
+          <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="取消修改" class="ms-auto" @click="editing = null" />
         </div>
         <p v-else-if="starter" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-starter">
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" />

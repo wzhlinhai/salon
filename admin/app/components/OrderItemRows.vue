@@ -66,13 +66,13 @@ function remove(row: OrderItemRow) {
           data-testid="item-picker-trigger"
         >
           <UIcon name="i-lucide-scissors" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-          <span>{{ picked.length ? `已选 ${picked.length} 项` : '选项目' }}</span>
+          <span>{{ picked.length ? `已选 ${picked.length} 项` : '选择项目' }}</span>
           <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
         </button>
         <template #content>
           <div class="w-72 p-2 text-sm" data-testid="item-picker">
-            <UInput v-model="query" icon="i-lucide-search" size="sm" placeholder="项目名" aria-label="搜项目" autofocus class="w-full" />
-            <ul class="mt-2 max-h-72 overflow-y-auto" role="group" aria-label="挑项目">
+            <UInput v-model="query" icon="i-lucide-search" size="sm" placeholder="项目名" aria-label="搜索项目" autofocus class="w-full" />
+            <ul class="mt-2 max-h-72 overflow-y-auto" role="group" aria-label="选择项目">
               <li v-for="item in shown" :key="item.id">
                 <button
                   type="button"
@@ -95,13 +95,13 @@ function remove(row: OrderItemRow) {
     </div>
 
     <div v-if="picked.length">
-      <p class="mb-1 text-meta text-muted">谁来做</p>
+      <p class="mb-1 text-meta text-muted">服务人员</p>
       <div class="divide-y divide-default border-b border-default">
         <template v-for="(row, index) in picked" :key="index">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 py-2" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">
             <span class="w-32 truncate font-medium">{{ itemOf(row.item_id)?.name }}</span>
             <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
-              <span v-if="!positionsOf(row.item_id).length" class="text-meta text-dimmed">不用选人</span>
+              <span v-if="!positionsOf(row.item_id).length" class="text-meta text-dimmed">无需指定</span>
               <span v-for="position in positionsOf(row.item_id)" :key="position.slot" class="flex items-center gap-2">
                 <span class="text-meta text-muted">{{ positionLabel(position) }}</span>
                 <USelect
@@ -111,12 +111,12 @@ function remove(row: OrderItemRow) {
                   variant="soft"
                   class="w-28"
                   :aria-label="`项目${index + 1}岗位${position.slot}员工`"
-                  :placeholder="position.required ? '选人（必填）' : '选人'"
+                  :placeholder="position.required ? '选择员工（必填）' : '选择员工'"
                 />
               </span>
             </div>
             <span class="tabular-nums">{{ yuan(itemOf(row.item_id)?.price ?? 0) }}</span>
-            <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-x" :aria-label="`去掉${itemOf(row.item_id)?.name ?? ''}`" @click="remove(row)" />
+            <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-x" :aria-label="`移除${itemOf(row.item_id)?.name ?? ''}`" @click="remove(row)" />
           </div>
         </template>
       </div>

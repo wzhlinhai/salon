@@ -227,7 +227,7 @@ async function removeItem(item: OrderItem) {
       return
     }
     toast.add({
-      title: `去掉了${item.item_name}`,
+      title: `已移除${item.item_name}`,
       color: 'neutral',
       // 带「撤销」的多留一会儿，默认 4 秒来不及点。
       duration: 8000,
@@ -583,11 +583,11 @@ async function checkout() {
     }
     clear()
     toast.add({
-      title: `${doneName}结好了 ${yuanFixed(doneTotal)}`,
+      title: `${doneName}结账完成 ${yuanFixed(doneTotal)}`,
       color: 'success',
       duration: doneCustomer && doneService ? 8000 : undefined,
       orientation: 'horizontal',
-      actions: doneCustomer && doneService ? [{ label: '记配方', color: 'neutral', variant: 'link', onClick: () => void navigateTo(`/customers/${doneCustomer}?record=${doneService}`) }] : undefined
+      actions: doneCustomer && doneService ? [{ label: '记录配方', color: 'neutral', variant: 'link', onClick: () => void navigateTo(`/customers/${doneCustomer}?record=${doneService}`) }] : undefined
     })
     emit('checked-out', data.items[0]?.checkout_id)
   } finally {
@@ -606,7 +606,7 @@ defineExpose({ select, clear, refresh, voided })
     <div v-else-if="!order" class="receipt-drop" data-testid="blank-receipt">
       <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
         <UButton size="xl" class="px-10" @click="emit('open')">开单</UButton>
-        <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或点一张在做的单' : '带团购券的，先在上面扫券' }}</p>
+        <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
       </div>
     </div>
     <template v-else>
@@ -666,7 +666,7 @@ defineExpose({ select, clear, refresh, voided })
                 <span class="ms-auto flex items-center gap-1">
                   <span v-if="canReprice || canOrderEdit" class="flex gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
                     <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
-                    <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">去掉</UButton>
+                    <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
                   </span>
                   <span class="w-14 text-right tabular-nums">{{ yuan(item.price) }}</span>
                 </span>
@@ -707,7 +707,7 @@ defineExpose({ select, clear, refresh, voided })
             </template>
             <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }} · 折后 {{ yuanFixed(preview.net) }}</p>
             <div class="flex items-baseline justify-between pt-2">
-              <span class="text-sm">要收</span>
+              <span class="text-sm">待收</span>
               <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
               <span v-if="preview" class="font-serif text-title font-semibold tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
               <span v-else class="font-serif text-title font-semibold text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
@@ -761,18 +761,18 @@ defineExpose({ select, clear, refresh, voided })
     </template>
   </UModal>
 
-  <UModal v-model:open="repriceOpen" title="改价" :description="repriceItem ? `${repriceItem.item_name} · ${repriceItem.price_source === 'manual' ? '现在' : '原价'} ${yuan(repriceItem.price)}` : undefined">
+  <UModal v-model:open="repriceOpen" title="改价" :description="repriceItem ? `${repriceItem.item_name} · ${repriceItem.price_source === 'manual' ? '现价' : '原价'} ${yuan(repriceItem.price)}` : undefined">
     <template #body>
       <div class="space-y-5">
-        <UFormField label="改成">
+        <UFormField label="新价格">
           <AmountField v-model="repricePrice" label="新价格" :presets="repricePresets" />
         </UFormField>
-        <UFormField label="为什么"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="比如：老顾客，上次颜色掉得快" class="w-full" /></UFormField>
+        <UFormField label="改价原因"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="比如：老顾客，上次颜色掉得快" class="w-full" /></UFormField>
       </div>
     </template>
     <template #footer>
       <ModalActions @cancel="repriceOpen = false">
-        <UButton :loading="repriceSaving" class="tabular-nums" @click="saveReprice">改成 {{ yuan(repricePrice) }}</UButton>
+        <UButton :loading="repriceSaving" class="tabular-nums" @click="saveReprice">改价为 {{ yuan(repricePrice) }}</UButton>
       </ModalActions>
     </template>
   </UModal>

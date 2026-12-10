@@ -22,9 +22,9 @@ const answering = ref<string | null>(null)
 
 const requestPrompt = computed(() => {
   const kind = props.reminder.request?.kind
-  if (kind === 'review') return '要你审批'
-  if (kind === 'ask') return '要你回个话'
-  return '交办给你，办好了点一下'
+  if (kind === 'review') return '待审批'
+  if (kind === 'ask') return '待回复'
+  return '交办事项'
 })
 
 async function answer(choice?: string) {
@@ -70,7 +70,7 @@ const subjectLink = computed(() => {
       <span v-if="reminder.subject_kind === 'digest'" class="tag bg-tag-gray">{{ digestLabel(reminder) }}</span>
       <span v-else-if="reminder.tier === 'now'" class="tag bg-tag-yellow">要马上处理</span>
       <span>门店 AI · {{ formatStamp(reminder.sent_at) }}</span>
-      <span v-if="unread" class="font-semibold text-default">没看过</span>
+      <span v-if="unread" class="font-semibold text-default">未读</span>
     </p>
     <p class="mt-1 text-sm text-pretty" :class="unread ? 'font-semibold' : 'text-muted'">{{ reminder.body }}</p>
     <ol v-if="reminder.replies.length" class="mt-2 space-y-2 border-s-2 border-default ps-3">
@@ -80,7 +80,7 @@ const subjectLink = computed(() => {
       </li>
     </ol>
     <details v-if="reminder.notifications.length" class="mt-2" data-testid="digest-notifications">
-      <summary class="cursor-pointer text-meta text-muted">看原通知（{{ reminder.notifications.length }} 条）</summary>
+      <summary class="cursor-pointer text-meta text-muted">查看原通知（{{ reminder.notifications.length }} 条）</summary>
       <ol class="mt-2 space-y-2 border-s-2 border-default ps-3">
         <li v-for="n in reminder.notifications" :key="n.id" class="text-sm">
           <span class="block text-meta text-muted tabular-nums">{{ formatStamp(n.sent_at) }}</span>
@@ -111,7 +111,7 @@ const subjectLink = computed(() => {
       />
       <div class="flex flex-wrap gap-1">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton size="sm" color="neutral" variant="soft" :loading="answering === ''" :disabled="answering !== null" @click="answer()">办好了</UButton>
+          <UButton size="sm" color="neutral" variant="soft" :loading="answering === ''" :disabled="answering !== null" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
@@ -140,7 +140,7 @@ const subjectLink = computed(() => {
         :loading="marking[reminder.id]"
         @click="markRead(reminder.id)"
       >
-        知道了
+        标为已读
       </UButton>
     </div>
   </article>
