@@ -12,6 +12,8 @@ export interface ChatEntry {
   content: string
   editing?: string
   drafts?: DraftView[]
+  // AI 在这条回答里直接办了的低风险操作（#644）：显示「已改：…」和撤回按钮；没有时不放。
+  actions?: components['schemas']['ActionView'][]
   // AI 这条回答前写代码分析数据的记录（图、代码、输出）；没有时不放。
   analyses?: AiAnalysis[]
   failed?: boolean
@@ -40,6 +42,7 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
     content: m.content,
     editing: m.editing ?? undefined,
     drafts: m.drafts,
+    actions: m.actions?.length ? m.actions : undefined,
     analyses: m.analyses?.length ? m.analyses : undefined,
     failed: m.failed || undefined
   }))

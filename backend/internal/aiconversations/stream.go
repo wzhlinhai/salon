@@ -29,6 +29,9 @@ const (
 	StreamReset = "reset"
 	// StreamPlan 是计划清单的整份最新内容（data: {"items":[{"step":…,"status":…}]}），每次 plan_update 成功后发，不是增量。
 	StreamPlan = "plan"
+	// StreamAction 是 AI 刚直接办了一项低风险操作（ADR-0014）（data: {"action": {id, operation, summary, undoable, undone, undo_deadline}, "run_id": …}），办完提交之后才发；
+	// 前端可以马上显示「已改：…」和撤回按钮，回答存库后重新取会话时同一条记录挂在这条回答的 actions 里。
+	StreamAction = "action"
 	// StreamDone 是这次回答已处理完（存库、失败、被撤回或会话被删都算），前端重新取会话（data: {"outcome":…,"run_id":…}，见 StreamOutcome）。
 	StreamDone = "done"
 )
@@ -51,14 +54,17 @@ type StreamDoneInfo struct {
 	RunID    string
 	Outcome  StreamOutcome
 	DraftIDs []uuid.UUID
-	Reason   string
+	// ActionIDs 是这一轮 AI 直接办了的操作记录编号（data.action_ids）。
+	ActionIDs []uuid.UUID
+	Reason    string
 }
 
 // doneBody 是 done 事件 Text 里的 JSON，也是 SSE data 的主体（run_id 另加）。
 type doneBody struct {
-	Outcome  StreamOutcome `json:"outcome"`
-	DraftIDs []uuid.UUID   `json:"draft_ids,omitempty"`
-	Reason   string        `json:"reason,omitempty"`
+	Outcome   StreamOutcome `json:"outcome"`
+	DraftIDs  []uuid.UUID   `json:"draft_ids,omitempty"`
+	ActionIDs []uuid.UUID   `json:"action_ids,omitempty"`
+	Reason    string        `json:"reason,omitempty"`
 }
 
 const (
@@ -182,11 +188,11 @@ func PublishStreamDone(conversationID uuid.UUID, info StreamDoneInfo) {
 
 func doneText(info StreamDoneInfo) string {
 	if info.Outcome == "" || info.Outcome == OutcomeOK {
-		if len(info.DraftIDs) == 0 && info.Reason == "" {
+		if len(info.DraftIDs) == 0 && len(info.ActionIDs) == 0 && info.Reason == "" {
 			return ""
 		}
 	}
-	body := doneBody{Outcome: info.Outcome, DraftIDs: info.DraftIDs, Reason: info.Reason}
+	body := doneBody{Outcome: info.Outcome, DraftIDs: info.DraftIDs, ActionIDs: info.ActionIDs, Reason: info.Reason}
 	if body.Outcome == "" {
 		body.Outcome = OutcomeOK
 	}
@@ -300,6 +306,12 @@ func writeSSE(w http.ResponseWriter, event StreamEvent) error {
 			Items json.RawMessage `json:"items"`
 			RunID string          `json:"run_id"`
 		}{plan.Items, event.RunID}
+	case StreamAction:
+		action := json.RawMessage(event.Text)
+		data = struct {
+			Action json.RawMessage `json:"action"`
+			RunID  string          `json:"run_id"`
+		}{action, event.RunID}
 	case StreamDone:
 		body := doneBody{Outcome: OutcomeOK}
 		if event.Text != "" {

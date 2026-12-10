@@ -364,6 +364,39 @@ func (q *Queries) InsertRotationTurns(ctx context.Context, arg InsertRotationTur
 	return err
 }
 
+const latestRotationEventForStaff = `-- name: LatestRotationEventForStaff :one
+SELECT id, kind, created_at FROM rotation_events
+WHERE store_id = $1 AND queue_id = $2 AND business_date = $3 AND staff_id = $4
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestRotationEventForStaffParams struct {
+	StoreID      uuid.UUID
+	QueueID      uuid.UUID
+	BusinessDate pgtype.Date
+	StaffID      *uuid.UUID
+}
+
+type LatestRotationEventForStaffRow struct {
+	ID        uuid.UUID
+	Kind      string
+	CreatedAt pgtype.Timestamptz
+}
+
+// 某员工在某队列某营业日最新的一条轮牌事件：直接执行撤回前拿它判断这个人之后有没有被别人动过。
+func (q *Queries) LatestRotationEventForStaff(ctx context.Context, arg LatestRotationEventForStaffParams) (LatestRotationEventForStaffRow, error) {
+	row := q.db.QueryRow(ctx, latestRotationEventForStaff,
+		arg.StoreID,
+		arg.QueueID,
+		arg.BusinessDate,
+		arg.StaffID,
+	)
+	var i LatestRotationEventForStaffRow
+	err := row.Scan(&i.ID, &i.Kind, &i.CreatedAt)
+	return i, err
+}
+
 const listAllRotationMembers = `-- name: ListAllRotationMembers :many
 SELECT m.tenant_id, m.store_id, m.id, m.queue_id, m.staff_id, m.sort_order, m.created_at, s.name AS staff_name, s.number AS staff_number
 FROM rotation_members m JOIN staff s ON s.tenant_id = m.tenant_id AND s.id = m.staff_id

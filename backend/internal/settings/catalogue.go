@@ -29,7 +29,7 @@ const (
 	GroupPerformance SettingGroup = "performance"
 	// GroupReceipt：小票。
 	GroupReceipt SettingGroup = "receipt"
-	// GroupAI：AI 提醒。
+	// GroupAI：AI 提醒和 AI 直接执行（#644）。
 	GroupAI SettingGroup = "ai"
 )
 
@@ -42,7 +42,7 @@ var settingGroups = []SettingGroupInfo{
 	{Key: GroupAftersale, Label: "售后"},
 	{Key: GroupPerformance, Label: "业绩与提成"},
 	{Key: GroupReceipt, Label: "小票"},
-	{Key: GroupAI, Label: "AI 提醒"},
+	{Key: GroupAI, Label: "AI"},
 }
 
 // known 报告 g 是否是设置页的已知分组。

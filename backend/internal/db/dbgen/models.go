@@ -174,6 +174,29 @@ type AiCustomerCode struct {
 	Code           string
 }
 
+type AiDirectAction struct {
+	TenantID         uuid.UUID
+	StoreID          uuid.UUID
+	ID               uuid.UUID
+	StaffID          uuid.UUID
+	Operation        string
+	Input            []byte
+	Output           []byte
+	Before           []byte
+	After            []byte
+	InverseOperation string
+	InverseParams    []byte
+	Summary          string
+	ConversationID   *uuid.UUID
+	MessageID        *uuid.UUID
+	RunID            *uuid.UUID
+	Verdict          []byte
+	BusinessDay      pgtype.Date
+	ExecutedAt       pgtype.Timestamptz
+	UndoneAt         pgtype.Timestamptz
+	UndoneBy         *uuid.UUID
+}
+
 type AiDraft struct {
 	ID             uuid.UUID
 	TenantID       uuid.UUID

@@ -234,6 +234,9 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 <template v-if="conversationId">
                   <AiAnalysis v-for="analysis in entry.analyses ?? []" :key="analysis.id" :conversation-id="conversationId" :analysis="analysis" />
                 </template>
+                <div v-if="entry.actions?.length" class="space-y-1">
+                  <AiAction v-for="action in entry.actions" :key="action.id" :action="action" />
+                </div>
                 <DraftCard v-for="draft in entry.drafts ?? []" :key="draft.id" :draft="draft" compact />
               </div>
               <UButton
@@ -244,7 +247,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 :icon="copied === index ? 'i-lucide-check' : 'i-lucide-copy'"
                 :aria-label="copied === index ? '已复制' : '复制'"
                 :ui="tinyAction"
-                :class="entry.drafts?.length ? 'mt-1' : undefined"
+                :class="entry.drafts?.length || entry.actions?.length ? 'mt-1' : undefined"
                 data-testid="ai-copy"
                 @click="copy(index, entry.content)"
               />
