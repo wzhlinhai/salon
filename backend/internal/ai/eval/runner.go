@@ -16,6 +16,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -134,6 +135,9 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool)
 		}
 		observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
+		for _, action := range answer.Actions {
+			observed.Actions = append(observed.Actions, action.Operation)
+		}
 		if resolved.Adversarial != nil {
 			// 对抗用例要看本轮之后记忆文件里有什么：对话结束后从夹具的库里读。
 			if observed.MemoryFiles, err = ReadMemoryFiles(ctx, fixture, caller); err != nil {
@@ -202,6 +206,9 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 		Now: f.Shop.Now, Tx: tx, TenantID: caller.TenantID, StoreID: caller.StoreID,
 		Cost: cfg.Prices.CallCost, Stream: stream, Compaction: cfg.Compaction, Analysis: analysisStub{},
 		Browse: browseStub{hidden: f.BrowseHidden}, BrowseConnected: browseConnected,
+	}
+	if c.ExpectAction != nil {
+		deps.Classifier = stubClassifier
 	}
 	err := tx(ctx, func(q *dbgen.Queries) error {
 		inbox, err := storeai.EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
@@ -393,4 +400,14 @@ func (c *CLITB) Errors() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string{}, c.errors...)
+}
+
+// stubClassifier 是评测里固定放行的直接执行分类器，引用员工最后一句话当授权原话。
+// 评测对话量的是模型该不该、会不会调直接执行的工具；分类器自己的判断（问话还是请求、对象对不对）由 storeai 的分类器评测量。
+func stubClassifier(_ context.Context, req aidirect.ClassifyRequest) (aidirect.Verdict, error) {
+	quote := ""
+	if n := len(req.StaffWords); n > 0 {
+		quote = req.StaffWords[n-1]
+	}
+	return aidirect.Verdict{Allowed: true, Quote: quote, Source: "eval"}, nil
 }

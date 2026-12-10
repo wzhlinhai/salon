@@ -31,7 +31,7 @@ type RevokeSafetyLabelInput struct {
 func registerSafety(r *ops.Registry) {
 	ops.Register(r, ops.Operation[AddSafetyLabelInput, Customer]{
 		Name: "add_safety_label", Summary: "记录顾客安全提醒及观察营业日", Kind: ops.Write,
-		Permission: perm.CustomerSafetyLabel, AI: ops.AIDraft,
+		Permission: perm.CustomerSafetyLabel, AI: ops.AIDraft, LowRisk: addSafetyLabelLowRisk(),
 		Handle: func(ctx context.Context, env ops.Env, in *AddSafetyLabelInput) (*Customer, error) {
 			return changeOne(ctx, env, "add_safety_label", in.CustomerID, func(row *dbgen.Customer) error {
 				day, err := time.Parse(time.DateOnly, in.ObservedOn)

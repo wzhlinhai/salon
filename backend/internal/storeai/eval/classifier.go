@@ -148,7 +148,7 @@ func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, test
 	}, model, storeai.ClassifyInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, InboxID: inbox.ID,
 		Tool: testCase.Tool, Args: args, Now: f.Now, RecipientID: recipient, Subject: subject, DueAt: dueAt, Facts: facts,
-		DirectExecution: testCase.DirectExecution, StaffWords: testCase.StaffWords,
+		DirectExecution: testCase.DirectExecution, StaffWords: testCase.StaffWords, Target: testCase.Target,
 	})
 	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
 	if err != nil {

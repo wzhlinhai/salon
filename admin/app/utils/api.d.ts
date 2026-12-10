@@ -4033,6 +4033,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/undo_ai_action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤回 AI 在对话里直接改的一项数据（当天营业日内，只能撤一次） */
+        post: operations["undo_ai_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/undo_import": {
         parameters: {
             query?: never;
@@ -4752,6 +4769,18 @@ export interface components {
              * @description 看最近几个营业日（含今天），默认 30
              */
             days?: number;
+        };
+        ActionView: {
+            id: string;
+            /** @description 被直接执行的操作名，例如 rest_staff */
+            operation: string;
+            /** @description 一句话说明改了什么，例如「已改：小王休息 20 分钟（剪发牌）」；不含手机号 */
+            summary: string;
+            /** Format: date-time */
+            undo_deadline: string;
+            /** @description 现在能不能撤回：没撤回过、还在当天营业日内、本人有反向操作的权限 */
+            undoable: boolean;
+            undone: boolean;
         };
         Actor: {
             id: string;
@@ -5899,6 +5928,7 @@ export interface components {
             conversations: components["schemas"]["ConversationSummary"][];
         };
         ConversationMessage: {
+            actions: components["schemas"]["ActionView"][];
             analyses: components["schemas"]["ConversationAnalysis"][];
             content: string;
             /** Format: date-time */
@@ -9293,6 +9323,10 @@ export interface components {
         };
         UndoImportInput: {
             batch_id: string;
+        };
+        UndoInput: {
+            /** @description 对话里那条「已改」的记录 ID */
+            id: string;
         };
         UnlinkCouponOrderInput: {
             redemption_id: string;
@@ -17421,6 +17455,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rotation"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    undo_ai_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionView"];
                 };
             };
             /** @description Error */

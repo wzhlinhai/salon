@@ -46,6 +46,8 @@ type entry struct {
 	call func(ctx context.Context, env Env, args []byte) (any, error)
 	// preview 把 JSON 参数解码为 I 并算只读预览；没有声明预览时为空。
 	preview func(ctx context.Context, env Env, args []byte) (any, error)
+	// lowRisk 是低风险声明（ADR-0014）；不是低风险操作时为空。
+	lowRisk *lowRiskEntry
 }
 
 // Registry 保存所有已声明的操作。
@@ -71,6 +73,12 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	}
 	if err := validateRisk(op.AI, op.HighRisk, op.Preview != nil); err != nil {
 		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
+	if err := validateLowRisk(op.Name, op.Kind, op.AI, op.HighRisk, op.LowRisk != nil && op.LowRisk.Inverse != "" && op.LowRisk.Describe != nil && op.LowRisk.Undo != nil && op.LowRisk.State != nil); op.LowRisk != nil && err != nil {
+		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
+	if op.LowRisk != nil && (op.Phased || op.Locking) {
+		panic(fmt.Sprintf("ops: invalid operation %q: low-risk operations cannot be phased", op.Name))
 	}
 	if op.Self && op.Kind != Read {
 		panic(fmt.Sprintf("ops: invalid operation %q: self operations must be reads", op.Name))
@@ -120,6 +128,9 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 			}
 			return op.Preview(ctx, env, in)
 		}
+	}
+	if lr := op.LowRisk; lr != nil {
+		e.lowRisk = newLowRiskEntry(op.Name, lr)
 	}
 	r.ops[op.Name] = e
 
@@ -345,13 +356,16 @@ type OperationInfo struct {
 	AI         AIMode
 	HighRisk   bool
 	HasPreview bool
+	// LowRisk 和 Inverse 是低风险声明：能让员工自己的对话里 AI 直接执行，撤回时调 Inverse。
+	LowRisk bool
+	Inverse string
 }
 
 // Operations 返回全部已注册操作，按名称排序。
 func (r *Registry) Operations() []OperationInfo {
 	out := make([]OperationInfo, 0, len(r.ops))
 	for _, e := range r.ops {
-		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil})
+		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil, LowRisk: e.lowRisk != nil, Inverse: e.lowRisk.inverseName()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

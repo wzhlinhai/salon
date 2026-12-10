@@ -17,6 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -178,7 +179,7 @@ func announceConversationDone(group eventGroup, result RunResult, runErr error) 
 	if !conversationGroup(group.subject) {
 		return
 	}
-	info := aiconversations.StreamDoneInfo{RunID: conversationRunID(group.events), Outcome: aiconversations.OutcomeOK}
+	info := aiconversations.StreamDoneInfo{RunID: conversationRunID(group.events), Outcome: aiconversations.OutcomeOK, ActionIDs: result.ActionIDs}
 	switch {
 	case runErr != nil:
 		info.Outcome, info.Reason = aiconversations.OutcomeFailed, conversationFailureText(runErr)
@@ -468,6 +469,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
+		Classifier: NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
 	})
 	answer, err := chat.WithTrace(r.chatTrace(in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
@@ -479,7 +481,11 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	for i, view := range answer.Drafts {
 		draftIDs[i] = view.ID
 	}
-	result := RunResult{DraftIDs: draftIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
+	actionIDs := make([]uuid.UUID, len(answer.Actions))
+	for i, view := range answer.Actions {
+		actionIDs[i] = view.ID
+	}
+	result := RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
 		// 和撤回、删除互斥：先锁会话，再确认这批话还在。
 		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: staffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -503,11 +509,14 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 				return nil
 			}
 		}
-		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 {
+		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 && len(answer.Actions) == 0 {
 			return nil
 		}
 		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, *runEventID(in.Events), in.Now, answer)
 		if err != nil {
+			return err
+		}
+		if err := aidirect.AttachToMessage(ctx, q, in.StoreID, conversationID, *runEventID(in.Events), message.ID); err != nil {
 			return err
 		}
 		if err := recordSkillLoads(ctx, q, message, answer.Skills); err != nil {
