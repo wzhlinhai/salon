@@ -31,7 +31,7 @@ test('发放卖和送的红包、两名业绩归属人、撤回原因', async ({
   await expect(section).toContainText(staff.name)
   await expect(section).toContainText(second.name)
   await customerAction(page, '发放红包')
-  await dialog.getByRole('radio', { name: '送', exact: true }).click()
+  await dialog.getByRole('radio', { name: '赠送', exact: true }).click()
   await dialog.getByLabel('面额', { exact: true }).fill('30.00')
   await dialog.getByLabel('有效期', { exact: true }).fill('2999-01-01')
   await expect(dialog.getByLabel('售价', { exact: true })).toHaveCount(0)
@@ -142,7 +142,7 @@ test('同一顾客发放刷新丢弃首次迟到的红包列表', async ({ page 
     const section = page.getByTestId('red-packets')
     await customerAction(page, '发放红包')
     const dialog = page.getByRole('dialog', { name: '发放红包', exact: true })
-    await dialog.getByRole('radio', { name: '送', exact: true }).click()
+    await dialog.getByRole('radio', { name: '赠送', exact: true }).click()
     await dialog.getByLabel('面额', { exact: true }).fill('77.77')
     await dialog.getByLabel('有效期', { exact: true }).fill('2999-01-01')
     await dialog.getByRole('button', { name: '发放', exact: true }).click()
@@ -186,7 +186,7 @@ for (const action of ['issue', 'revoke'] as const) {
       const dialog = page.getByRole('dialog', { name: action === 'issue' ? '发放红包' : '撤回红包', exact: true })
       if (action === 'issue') {
         await customerAction(page, '发放红包')
-        await dialog.getByRole('radio', { name: '送', exact: true }).click()
+        await dialog.getByRole('radio', { name: '赠送', exact: true }).click()
         await dialog.getByLabel('面额', { exact: true }).fill('33')
         await dialog.getByLabel('有效期', { exact: true }).fill('2999-01-01')
         await dialog.getByRole('button', { name: '发放', exact: true }).click()
@@ -233,7 +233,7 @@ for (const action of ['issue', 'revoke'] as const) {
     const dialog = page.getByRole('dialog', { name: action === 'issue' ? '发放红包' : '撤回红包', exact: true })
     if (action === 'issue') {
       await customerAction(page, '发放红包')
-      await dialog.getByRole('radio', { name: '送', exact: true }).click()
+      await dialog.getByRole('radio', { name: '赠送', exact: true }).click()
       await dialog.getByLabel('面额', { exact: true }).fill('33')
       await dialog.getByLabel('有效期', { exact: true }).fill('2999-01-01')
     } else {

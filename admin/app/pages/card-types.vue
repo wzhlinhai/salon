@@ -140,7 +140,7 @@ async function saveRule() {
       <p v-if="items.length" class="sec mt-0!"><span class="font-normal text-muted">{{ items.length }} 种</span></p>
       <div class="overflow-x-auto">
         <ListSkeleton v-if="loading && !items.length" :rows="3" />
-        <LoadError v-else-if="loadError && !items.length" title="卡类型没有读出来" :hint="loadError" @retry="load()" />
+        <LoadError v-else-if="loadError && !items.length" title="卡类型加载失败" :hint="loadError" @retry="load()" />
         <EmptyState v-else-if="!items.length" art="card" title="还没有卡类型" />
         <div
           v-for="item in items"

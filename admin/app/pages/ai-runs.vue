@@ -21,8 +21,8 @@ const { me } = useMe()
 const owner = computed(() => !!me.value?.is_owner)
 const scope = ref<Scope>('me')
 const tabs = [
-  { key: 'store' as const, label: '门店的' },
-  { key: 'me' as const, label: '我的' }
+  { key: 'store' as const, label: '门店' },
+  { key: 'me' as const, label: '个人' }
 ]
 
 // 游标是上一页最后一条的 updated_at 和 id：useCursorList 只给 id，按 id 在已读到的里找回 updated_at。
@@ -73,7 +73,7 @@ const statusTag: Record<string, string> = { waiting: 'bg-tag-yellow', closed: 'b
 
 function runMeta(run: Run) {
   return [
-    run.events.count ? `${run.events.count} 件事` : '',
+    run.events.count ? `${run.events.count} 个事件` : '',
     runPlanText(run.plan),
     run.end_reason && run.end_reason !== 'natural' ? endReasonLabel(run.end_reason) : '',
     runCostText(run.usage)
@@ -122,13 +122,13 @@ async function loadFull(step: Step) {
   }
 }
 
-const stepLabels: Record<Step['role'], string> = { user: '要办的事', assistant: 'AI', tool: '结果', notice: '提醒' }
+const stepLabels: Record<Step['role'], string> = { user: '任务', assistant: 'AI', tool: '工具结果', notice: '提醒' }
 
 // 每次工具调用成没成（工单 #490）：按调用编号找错误文字，失败的在「用了 X」旁标红、展开看得到错误；没失败的不显示什么。
 const failedCalls = computed(() => new Map((detail.value?.tool_calls ?? []).filter(call => call.failed).map(call => [call.tool_call_id, call.error])))
 const toolCallCount = computed(() => detail.value?.tool_calls?.length ?? 0)
-const eventStatusLabels: Record<string, string> = { pending: '等着办', running: '在办', done: '办完', failed: '失败' }
-const subRunStatusLabels: Record<string, string> = { running: '在查', done: '查完', failed: '失败' }
+const eventStatusLabels: Record<string, string> = { pending: '排队中', running: '执行中', done: '已完成', failed: '失败' }
+const subRunStatusLabels: Record<string, string> = { running: '执行中', done: '已完成', failed: '失败' }
 
 function prettyPayload(payload: unknown) {
   return typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)
@@ -137,10 +137,10 @@ function prettyPayload(payload: unknown) {
 
 <template>
   <div class="space-y-6">
-    <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="哪个 AI 的记录" testid="runs-scope" />
+    <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="AI 类型" testid="runs-scope" />
 
     <section v-if="endColumns.length" data-testid="runs-ends">
-      <h2 class="sec">最近 7 天怎么结束的</h2>
+      <h2 class="sec">近 7 天结束方式</h2>
       <table class="data-table">
         <thead class="text-left">
           <tr>
@@ -158,7 +158,7 @@ function prettyPayload(payload: unknown) {
     </section>
 
     <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="loadError && !items.length" title="运行记录没有读出来" :hint="loadError" @retry="load()" />
+    <LoadError v-else-if="loadError && !items.length" title="运行记录加载失败" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="!items.length" title="还没有运行记录" />
 
     <section v-else data-testid="runs-list">
@@ -168,9 +168,9 @@ function prettyPayload(payload: unknown) {
             <span class="min-w-0 flex-1">
               <span class="flex items-center gap-2 text-sm">
                 <span class="min-w-0 truncate" data-testid="run-title">{{ runTitle(run) }}</span>
-                <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">出过错</span>
+                <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">有错误</span>
               </span>
-              <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">在等：{{ run.waiting_for }}</span>
+              <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">等待：{{ run.waiting_for }}</span>
               <span v-else-if="run.last_error" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-error">{{ run.last_error }}</span>
               <span v-if="runMeta(run)" class="mt-0.5 block text-meta text-dimmed tabular-nums" data-testid="run-meta">{{ runMeta(run) }}</span>
             </span>
@@ -191,13 +191,13 @@ function prettyPayload(payload: unknown) {
         <ListSkeleton v-else-if="!detail" :rows="4" />
         <div v-else class="space-y-8" data-testid="run-detail">
           <p class="text-sm">
-            <span v-if="detail.run.status === 'waiting' && detail.run.waiting_for" class="font-medium" data-testid="run-detail-status">在等：{{ detail.run.waiting_for }}</span>
+            <span v-if="detail.run.status === 'waiting' && detail.run.waiting_for" class="font-medium" data-testid="run-detail-status">等待：{{ detail.run.waiting_for }}</span>
             <span v-else class="font-medium" data-testid="run-detail-status">{{ RUN_STATUS_LABELS[detail.run.status] }}</span>
-            <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近一次：{{ endReasonLabel(detail.run.end_reason) }}</span>
-            <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">出过错：{{ detail.run.last_error }}</span>
+            <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近结束方式：{{ endReasonLabel(detail.run.end_reason) }}</span>
+            <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">错误：{{ detail.run.last_error }}</span>
             <span v-if="toolCallCount" class="block text-muted tabular-nums" data-testid="run-detail-tools">用了 {{ toolCallCount }} 次工具<template v-if="failedCalls.size">，<span class="text-error">{{ failedCalls.size }} 次失败</span></template></span>
             <span v-if="runUsageText(detail.run.usage)" class="block text-muted tabular-nums" data-testid="run-detail-usage">{{ runUsageText(detail.run.usage) }}</span>
-            <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾核对打回 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
+            <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾校验未通过 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
           </p>
 
           <section v-if="detail.plan.length" data-testid="run-detail-plan">
@@ -211,7 +211,7 @@ function prettyPayload(payload: unknown) {
           </section>
 
           <section data-testid="run-detail-steps">
-            <h2 class="sec">经过</h2>
+            <h2 class="sec">执行过程</h2>
             <ol class="space-y-3">
               <li v-for="(step, index) in detail.steps" :key="index" class="text-sm" :data-step-role="step.role">
                 <p class="text-meta text-muted">{{ stepLabels[step.role] }}<span v-if="step.role === 'tool' && failedCalls.has(step.tool_call_id)" class="tag bg-tag-red ms-2" data-testid="run-step-failed">失败</span></p>
@@ -225,7 +225,7 @@ function prettyPayload(payload: unknown) {
                   data-testid="run-step-full"
                   @click="loadFull(step)"
                 >
-                  这是开头一段，看全文
+                  仅显示开头，查看全文
                 </UButton>
                 <details v-for="call in step.tool_calls" :key="call.id" class="mt-1">
                   <summary class="cursor-pointer text-muted">用了 <span class="font-mono">{{ call.name }}</span><span v-if="failedCalls.has(call.id)" class="tag bg-tag-red ms-2" data-testid="run-call-failed">失败</span></summary>
@@ -237,7 +237,7 @@ function prettyPayload(payload: unknown) {
           </section>
 
           <section v-if="detail.subruns.length" data-testid="run-detail-subruns">
-            <h2 class="sec">分出去查的</h2>
+            <h2 class="sec">子任务</h2>
             <ul class="divide-y divide-default border-y border-default text-sm">
               <li v-for="sub in detail.subruns" :key="sub.parent_tool_call_id" class="space-y-1 py-2">
                 <p class="flex gap-2"><span class="min-w-0 flex-1">{{ sub.task }}</span><span class="shrink-0 text-meta text-muted">{{ subRunStatusLabels[sub.status] ?? sub.status }}</span></p>
@@ -247,7 +247,7 @@ function prettyPayload(payload: unknown) {
           </section>
 
           <section data-testid="run-detail-events">
-            <h2 class="sec">叫起它的事</h2>
+            <h2 class="sec">触发事件</h2>
             <ul class="divide-y divide-default border-y border-default text-sm">
               <li v-for="event in detail.events" :key="event.id" class="py-2">
                 <details>

@@ -5,26 +5,26 @@ import type { components } from '~/utils/api'
 
 // 收件箱事件的种类（后端 storeai.Event*）。
 export const RUN_EVENT_LABELS: Record<string, string> = {
-  follow_up_due: '跟进到点',
+  follow_up_due: '跟进到期',
   periodic_due: '定时检查',
   request: '交办',
-  request_answered: '交办有了回答',
-  late_answer: '晚到的回答',
+  request_answered: '交办已回复',
+  late_answer: '逾期回复',
   coupon_redeemed: '团购券核销',
   coupon_linked: '团购券关联单据',
   coupon_unlinked: '团购券取消关联',
   coupon_revoked: '团购核销撤销',
   aftersale_created: '新售后单',
-  aftersale_resolved: '售后单审批完',
-  chat_message: '员工发话',
-  draft_resolved: '草稿处理完'
+  aftersale_resolved: '售后单已审批',
+  chat_message: '员工消息',
+  draft_resolved: '草稿已处理'
 }
 
 // 一次运行围绕的业务对象（后端 storeai.Subject* 等）。
 export const RUN_SUBJECT_LABELS: Record<string, string> = {
   coupon_redemption: '团购核销',
   aftersale: '售后单',
-  payroll_month: '工资月',
+  payroll_month: '月度工资',
   digest: '汇总',
   ai_failure: 'AI 出错',
   ai_alert_check: 'AI 告警检查',
@@ -36,8 +36,8 @@ export type RunStatus = 'active' | 'waiting' | 'closed'
 // 运行状态：办完的灰标签，在等的黄标签（要有人回话），进行中的不用标签色（DESIGN.md 标签色一节）。
 export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   active: '进行中',
-  waiting: '在等',
-  closed: '办完'
+  waiting: '等待中',
+  closed: '已完成'
 }
 
 export function runEventLabel(kind: string): string {
@@ -50,7 +50,7 @@ export function runTitle(run: { subject: { kind: string } | null, events: { kind
   if (run.subject) parts.push(RUN_SUBJECT_LABELS[run.subject.kind] ?? run.subject.kind)
   const kinds = run.events.kinds.map(runEventLabel)
   if (kinds.length) parts.push(kinds.join('、'))
-  return parts.join(' · ') || 'AI 自己的一次运行'
+  return parts.join(' · ') || 'AI 自主运行'
 }
 
 // 计划进度：没有清单不显示，有清单写「计划 2/5」。
@@ -63,10 +63,10 @@ export const END_REASONS = ['natural', 'wrap_up_time', 'wrap_up_loop', 'wrap_up_
 
 export const END_REASON_LABELS: Record<string, string> = {
   natural: '自然结束',
-  wrap_up_time: '时间快到收尾',
-  wrap_up_loop: '查询打转收尾',
-  wrap_up_budget: '花费到顶收尾',
-  deadline: '撞上时限',
+  wrap_up_time: '接近时限收尾',
+  wrap_up_loop: '重复查询收尾',
+  wrap_up_budget: '费用达上限收尾',
+  deadline: '到达时限',
   failed: '失败'
 }
 

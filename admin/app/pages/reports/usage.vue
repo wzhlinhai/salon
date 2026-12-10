@@ -59,7 +59,7 @@ const brief = computed(() => {
     bold(count(d.confirmed_modified))
     say(' 张），拒绝 ')
     bold(count(d.rejected))
-    say(' 张，过期没人管的 ')
+    say(' 张，过期未处理 ')
     bold(count(d.expired))
     say(' 张。')
   } else say('这段时间 AI 没有起草草稿。')
@@ -100,19 +100,19 @@ function cell(value: number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="使用指标没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="使用指标加载失败" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section>
-        <h2 class="sec">AI 草稿的结果<span class="font-normal text-dimmed">按要办的事</span></h2>
+        <h2 class="sec">AI 草稿处理结果<span class="font-normal text-dimmed">按任务类型</span></h2>
         <EmptyState v-if="!drafts?.rows.length" art="chart" title="这段时间没有草稿" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-drafts">
             <thead class="border-b border-default text-sm text-muted">
               <tr>
-                <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">要办的事</th>
+                <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">任务类型</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">直接确认</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">改过再确认</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">拒绝</th>
@@ -148,7 +148,7 @@ function cell(value: number) {
       </section>
 
       <section>
-        <h2 class="sec">开单到结账<span class="font-normal text-dimmed">每天一般多久、九成在多久以内</span></h2>
+        <h2 class="sec">开单到结账时长<span class="font-normal text-dimmed">每日中位数和 90% 以内</span></h2>
         <EmptyState v-if="!checkoutDays.length" art="chart" title="这段时间没有结账的单" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-checkout">
@@ -156,8 +156,8 @@ function cell(value: number) {
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">营业日</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">结账单数</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">一般（中位数）</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">九成在内</th>
+                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">中位数</th>
+                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">90% 以内</th>
               </tr>
             </thead>
             <tbody>
@@ -181,12 +181,12 @@ function cell(value: number) {
       </section>
 
       <section>
-        <h2 class="sec">员工问 AI<span class="font-normal text-dimmed">每问一次算一次</span></h2>
+        <h2 class="sec">AI 提问<span class="font-normal text-dimmed">按提问次数统计</span></h2>
         <EmptyState v-if="!chat?.turns" art="chart" title="这段时间没人问 AI" />
         <dl v-else class="grid grid-cols-2 gap-x-12 gap-y-2 text-sm tabular-nums sm:grid-cols-3" data-testid="usage-chat">
           <div><dt class="text-muted">提问</dt><dd>{{ count(chat.turns) }} 次<span v-if="chat.failures" class="text-muted">，{{ count(chat.failures) }} 次没答出来</span></dd></div>
-          <div><dt class="text-muted">开始回答（一般 / 九成在内）</dt><dd>{{ seconds(chat.first_reply_median_ms) }} / {{ seconds(chat.first_reply_p90_ms) }}</dd></div>
-          <div><dt class="text-muted">答完（一般 / 九成在内）</dt><dd>{{ seconds(chat.total_median_ms) }} / {{ seconds(chat.total_p90_ms) }}</dd></div>
+          <div><dt class="text-muted">首次响应（中位数 / 90% 以内）</dt><dd>{{ seconds(chat.first_reply_median_ms) }} / {{ seconds(chat.first_reply_p90_ms) }}</dd></div>
+          <div><dt class="text-muted">完整响应（中位数 / 90% 以内）</dt><dd>{{ seconds(chat.total_median_ms) }} / {{ seconds(chat.total_p90_ms) }}</dd></div>
           <div><dt class="text-muted">每问一次调模型</dt><dd>一般 {{ chat.model_calls_median ?? '—' }} 次，共 {{ count(chat.model_calls) }} 次</dd></div>
         </dl>
       </section>
@@ -198,7 +198,7 @@ function cell(value: number) {
           <table class="w-full text-sm tabular-nums" data-testid="usage-model">
             <thead class="border-b border-default text-sm text-muted">
               <tr>
-                <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">用在哪</th>
+                <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">用途</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">调用</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">失败</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">输入</th>

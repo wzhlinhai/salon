@@ -37,7 +37,7 @@ const paymentsTouched = ref(false)
 const staff = ref<components['schemas']['StaffOption'][]>([])
 // 按钮为什么点不了（DESIGN.md 按钮）：说第一个没填的，写在按钮栏左边。
 const issueBlocked = computed(() => {
-  if (staffLoading.value) return '正在读取员工'
+  if (staffLoading.value) return '员工加载中'
   if (!faceValue.value && !expiresOn.value) return '先填面额和有效期'
   if (!expiresOn.value) return '先填有效期'
   if (!faceValue.value) return '先填面额'
@@ -122,7 +122,7 @@ defineExpose({ editIssue })
     </div>
     <div v-for="packet in packets" :key="packet.id" :data-red-packet="packet.id" class="space-y-1 border-t border-default py-2 text-sm first-of-type:border-t-0" :class="packet.status === 'available' ? '' : 'text-muted'">
       <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span class="tag bg-tag-gray">{{ packet.kind === 'sold' ? '卖' : '送' }}</span>
+        <span class="tag bg-tag-gray">{{ packet.kind === 'sold' ? '售卖' : '赠送' }}</span>
         <span class="font-medium tabular-nums"><span class="font-normal text-muted">面额</span> {{ yuanFixed(packet.face_value) }}</span>
         <span v-if="packet.status !== 'available'" class="tag bg-tag-gray">{{ statusNames[packet.status] }}</span>
         <span class="ms-auto text-meta text-muted">有效期至 {{ packet.expires_on }}</span>
@@ -137,7 +137,7 @@ defineExpose({ editIssue })
     <template #body>
       <div class="space-y-5">
         <div class="grid grid-cols-2 gap-4">
-          <UFormField label="卖或送"><MethodPicker v-model="kind" label="卖或送" :items="[{ label: '卖', value: 'sold' }, { label: '送', value: 'gift' }]" /></UFormField>
+          <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>
           <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
         </div>
         <div class="grid grid-cols-2 gap-4">
@@ -160,7 +160,7 @@ defineExpose({ editIssue })
   <UModal v-model:open="revokeOpen" title="撤回红包">
     <template #body><UFormField label="撤回原因" required><UTextarea v-model="reason" :maxlength="200" class="w-full" /></UFormField></template>
     <template #footer>
-      <ModalActions cancel-label="不撤回了" @cancel="revokeOpen = false">
+      <ModalActions cancel-label="取消" @cancel="revokeOpen = false">
         <template v-if="!reason.trim()" #leading><span class="text-meta text-muted">先写撤回原因</span></template>
         <UButton :loading="revoking" :disabled="!reason.trim()" :title="reason.trim() ? undefined : '先写撤回原因'" color="error" @click="revoke">撤回</UButton>
       </ModalActions>

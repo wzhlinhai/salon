@@ -58,13 +58,13 @@ const zoomOpen = computed({
         :key="image.id"
         type="button"
         class="block overflow-hidden rounded-md border border-default bg-default"
-        :aria-label="urls[image.id] ? `放大看：${image.title}` : failed[image.id] ? `重新读图：${image.title}` : `正在读图：${image.title}`"
+        :aria-label="urls[image.id] ? `查看大图：${image.title}` : failed[image.id] ? `重新加载图片：${image.title}` : `图片加载中：${image.title}`"
         :disabled="!urls[image.id] && !failed[image.id]"
         data-testid="ai-analysis-image"
         @click="pick(image)"
       >
         <img v-if="urls[image.id]" :src="urls[image.id]" :alt="image.title" class="block max-h-48 max-w-full object-contain">
-        <span v-else class="flex h-24 w-40 items-center justify-center px-2 text-center text-meta text-muted">{{ failed[image.id] ? '图没有读出来，点一下再试' : '正在读图…' }}</span>
+        <span v-else class="flex h-24 w-40 items-center justify-center px-2 text-center text-meta text-muted">{{ failed[image.id] ? '图片加载失败，点击重试' : '图片加载中…' }}</span>
       </button>
     </div>
     <details class="group">
@@ -73,9 +73,9 @@ const zoomOpen = computed({
         {{ analysisSummary(analysis) }}
       </summary>
       <div class="mt-2 space-y-2 ps-4.5">
-        <p class="text-meta text-muted">写的代码</p>
+        <p class="text-meta text-muted">分析代码</p>
         <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre" data-testid="ai-analysis-code">{{ analysis.code }}</pre>
-        <p class="text-meta text-muted">跑出来的结果<template v-if="analysis.truncated">（太长，只留了前面一段）</template></p>
+        <p class="text-meta text-muted">运行结果<template v-if="analysis.truncated">（太长，只留了前面一段）</template></p>
         <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre-wrap break-words" data-testid="ai-analysis-output">{{ analysis.output || '（没有输出）' }}</pre>
       </div>
     </details>

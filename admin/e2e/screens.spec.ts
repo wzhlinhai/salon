@@ -141,7 +141,7 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
 
   await page.setViewportSize(sizes[0]!)
   await page.getByTestId('personal-menu').click()
-  await expect(page.getByRole('menuitem', { name: '改密码' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '修改密码' })).toBeVisible()
   await shot('personal-menu')
   await page.keyboard.press('Escape')
 

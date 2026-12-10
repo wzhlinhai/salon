@@ -279,7 +279,7 @@ onMounted(start)
   <div class="space-y-4">
     <UTabs v-model="tab" :items="tabs" :content="false" variant="link" color="neutral" class="w-fit" />
 
-    <LoadError v-if="dayError && !today" title="考勤没有读出来" :hint="dayError" @retry="start()" />
+    <LoadError v-if="dayError && !today" title="考勤加载失败" :hint="dayError" @retry="start()" />
     <section v-else-if="tab === 'monthly'" class="space-y-4">
       <p class="text-sm text-muted">点一行看这个人每天的打卡</p>
       <PageActions>
@@ -410,7 +410,7 @@ onMounted(start)
         <p>已经指定的员工照常执行，直到改指定；停用后不能再指定给员工。</p>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不停用了" @cancel="deactivateOpen = false">
+        <ModalActions cancel-label="取消" @cancel="deactivateOpen = false">
           <UButton color="error" :loading="deactivateSaving" @click="deactivateShift">停用</UButton>
         </ModalActions>
       </template>
