@@ -46,6 +46,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
@@ -92,6 +93,15 @@ func run(ctx context.Context, args []string) error {
 
 	switch {
 	case args[0] == "serve":
+		// AI 追踪（#619）：配了 OTLP 地址才导出，配置有问题只记警告、不阻止服务启动；进程退出时把没发出去的 span 发完。
+		shutdownTrace := aitrace.SetupOrNoop(ctx, os.Getenv)
+		defer func() {
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := shutdownTrace(flushCtx); err != nil {
+				slog.Warn("salon: flush ai traces", "err", err)
+			}
+		}()
 		return serve(ctx, pool)
 	case args[0] == "bootstrap":
 		return bootstrap(ctx, pool, args[1:])

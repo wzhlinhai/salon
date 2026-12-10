@@ -106,11 +106,28 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 			}
 		}()
 	}
+	// 追踪的正文开关打开时，放进 span 的是这里去标识后、真正发给模型的这一份，和模型回复里还没换回真名的那一份（#619）。
+	traceRequest(ctx, out)
 	reply, err := m.inner.Chat(ctx, out, tools)
 	if err != nil {
 		return reply, err
 	}
+	traceReply(ctx, reply)
 	return table.show(reply), nil
+}
+
+// HideForTrace 把一段工具参数（args 为 true，只换姓名）或工具结果（手机号也打码）去标识，给追踪放正文用；
+// 和发给模型时用同一套替换。取代号表失败时 ok 为 false：不放。
+func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, args bool) (string, bool) {
+	codes, err := m.resolve(ctx, []Message{{Role: RoleTool, Content: text}})
+	if err != nil {
+		return "", false
+	}
+	table := newCodeTable(codes)
+	if args {
+		return replaceNames(text, table.hideNames), true
+	}
+	return table.hideText(text, true), true
 }
 
 // resolve 取得发这次请求要用的代号表：每次请求都问一遍账本（请求里的编号和文字里的姓名），
