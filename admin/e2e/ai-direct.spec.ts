@@ -83,7 +83,7 @@ test('设置里每项直接执行一个开关，默认 AI 直接办，可改成�
   await expect(page.locator('[data-setting^=ai_direct_]')).toHaveCount(9)
 
   await toggle.getByRole('button', { name: '修改', exact: true }).click()
-  await page.getByRole('combobox', { name: '做法', exact: true }).click()
+  await page.getByRole('combobox', { name: '选项', exact: true }).click()
   await page.getByRole('option', { name: '只起草，等人确认', exact: true }).click()
   const tomorrow = await page.getByLabel('生效日期').getAttribute('min')
     .then(d => new Date(Date.parse(d! + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10))
