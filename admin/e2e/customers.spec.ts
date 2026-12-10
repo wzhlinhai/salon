@@ -1103,7 +1103,8 @@ test('修改资料里加别名，档案页显示「也叫」，按别名能搜�
   const manager = await hire('店长')
   const token = await apiLogin(manager.account, manager.password)
   const suffix = Date.now()
-  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}` })
+  // 顾客列表只列有手机号的顾客。
+  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}`, phone: phone() })
   const alias = `叫法${suffix}`
   await login(page, manager.account, manager.password)
   await page.goto(`/customers/${customer.id}`)

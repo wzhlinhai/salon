@@ -36,7 +36,7 @@ func TestItemAliasesSearchUniqueAndDraft(t *testing.T) {
 	if list := s.call("list_items", map[string]any{}, 200); len(names(list)) != 2 {
 		t.Fatalf("no query lists all: %v", names(list))
 	}
-	if r := s.call("set_item_aliases", map[string]any{"id": cut["id"], "aliases": []string{"大波浪"}}, 409); !strings.Contains(r["detail"].(string), "已被另一个项目用了") {
+	if r := s.call("set_item_aliases", map[string]any{"id": cut["id"], "aliases": []string{"大波浪"}}, 409); r["detail"] != "别名「大波浪」已被另一个项目用了" {
 		t.Fatal(r)
 	}
 	// 记为别名只起草，确认后才生效。
