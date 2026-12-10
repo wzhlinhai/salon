@@ -86,13 +86,13 @@ function cell(value: string | number) {
       <ViewTabs v-model="kind" :items="kinds" label="项目类型" />
     </div>
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report && totals">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="mix.length > 1">
-        <h2 class="sec">钱从哪来<span class="font-normal text-muted">实收前 {{ MIX_TOP }} 的项目</span></h2>
+        <h2 class="sec">收入构成<span class="font-normal text-muted">项目实收前 {{ MIX_TOP }} 名</span></h2>
         <ReportMix :parts="mix" />
       </section>
 

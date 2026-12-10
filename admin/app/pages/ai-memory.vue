@@ -20,8 +20,8 @@ const { me } = useMe()
 const owner = computed(() => !!me.value?.is_owner)
 const scope = ref<Scope>('me')
 const tabs = computed(() => [
-  { key: 'store' as const, label: '门店的' },
-  { key: 'me' as const, label: '我的' }
+  { key: 'store' as const, label: '门店' },
+  { key: 'me' as const, label: '个人' }
 ])
 
 const loaded = ref(false)
@@ -294,21 +294,21 @@ async function remove() {
     if (deletedOpen.value) void loadDeleted()
     if (!current()) return
     deleteOpen.value = false
-    toast.add({ title: '已删掉，AI 以后不会再按它来' })
+    toast.add({ title: '已删除，AI 不再参考这条记忆' })
   })
 }
 </script>
 
 <template>
   <div class="space-y-8">
-    <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="哪一套记忆" testid="memory-scope" />
+    <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="记忆范围" testid="memory-scope" />
 
     <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="!loaded" title="AI 记忆没有读出来" :hint="loadError" @retry="load()" />
+    <LoadError v-else-if="!loaded" title="AI 记忆加载失败" :hint="loadError" @retry="load()" />
 
     <template v-else>
       <section data-testid="memory-instructions">
-        <h2 class="sec">给 AI 的规矩</h2>
+        <h2 class="sec">AI 规则</h2>
         <p class="mb-2 text-meta text-muted">
           {{ scope === 'store' ? '门店 AI 盯店里的事时照着办，比如「团购券先找核销的人，找不到再找店长」。' : '你的 AI 回答你、给你写提醒时照着办，比如「提醒合成一条，早上别发」。' }}
           不写手机号。
@@ -318,36 +318,36 @@ async function remove() {
           :rows="8"
           autoresize
           class="w-full"
-          aria-label="给 AI 的规矩"
+          aria-label="AI 规则"
           placeholder="一条一行，写你希望 AI 怎么做。"
           data-testid="memory-instructions-input"
         />
         <div class="mt-2 flex items-center justify-end gap-2">
-          <span v-if="tooLong" class="me-auto text-meta text-error">太长了，删掉一些再保存</span>
-          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="给 AI 的规矩以前的样子" data-testid="memory-instructions-history" @click="openHistory('instructions.md', '给 AI 的规矩')">以前的样子</UButton>
-          <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">不改了</UButton>
+          <span v-if="tooLong" class="me-auto text-meta text-error">内容过长，请精简后保存</span>
+          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
+          <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">放弃修改</UButton>
           <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
         </div>
       </section>
 
       <section v-if="rules.length" data-testid="memory-core">
-        <h2 class="sec">AI 总结的常驻规矩</h2>
+        <h2 class="sec">常驻规则（AI 总结）</h2>
         <p class="mb-2 text-meta text-muted">夜里整理时，把好几天都这么做、没人改口的做法放进这里，AI 每次做事都照着办；有人改口后会自动撤下。这里不能直接改，要定规矩就写在上面。</p>
         <ul class="list-disc space-y-1 ps-5 text-sm text-pretty" data-testid="memory-core-rules">
           <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
         </ul>
         <div class="mt-2 flex">
-          <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="AI 总结的常驻规矩以前的样子" data-testid="memory-core-history" @click="openHistory('core.md', 'AI 总结的常驻规矩')">以前的样子</UButton>
+          <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
         </div>
       </section>
 
       <section data-testid="memory-files">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="sec">记下的事</h2>
-          <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">写一条</UButton>
+          <h2 class="sec">记忆条目</h2>
+          <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
         </div>
         <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
-        <EmptyState v-if="!noted.length" title="还没记下什么" />
+        <EmptyState v-if="!noted.length" title="暂无记忆条目" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
             <details @toggle="toggle(file, $event)">
@@ -361,15 +361,15 @@ async function remove() {
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.updated_at) }}</span>
               </summary>
               <div class="mt-2 ps-6">
-                <p v-if="reading[file.path]" class="text-meta text-muted">正在读…</p>
+                <p v-if="reading[file.path]" class="text-meta text-muted">加载中…</p>
                 <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
-                <p v-else class="text-meta text-muted">没读出来，收起再展开试一次。</p>
+                <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
                 <div class="mt-2 flex gap-1">
                   <template v-if="deletable(file)">
-                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">改这条</UButton>
-                    <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删掉这条</UButton>
+                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">编辑</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删除</UButton>
                   </template>
-                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`「${fileTitle(file)}」以前的样子`" @click="openHistory(file.path, fileTitle(file))">以前的样子</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`「${fileTitle(file)}」历史版本`" @click="openHistory(file.path, fileTitle(file))">历史版本</UButton>
                 </div>
               </div>
             </details>
@@ -381,17 +381,17 @@ async function remove() {
         <details class="group" @toggle="toggleDeleted">
           <summary class="flex cursor-pointer items-center gap-1">
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-            <h2 class="sec">删掉的，还能找回</h2>
+            <h2 class="sec">已删除（可恢复）</h2>
           </summary>
           <div class="mt-2">
-            <LoadError v-if="deletedError" title="删掉的没有读出来" :hint="deletedError" @retry="loadDeleted()" />
+            <LoadError v-if="deletedError" title="已删除的记忆加载失败" :hint="deletedError" @retry="loadDeleted()" />
             <ListSkeleton v-else-if="!deleted" />
-            <p v-else-if="!deleted.length" class="text-meta text-muted">没有删掉的。</p>
+            <p v-else-if="!deleted.length" class="text-meta text-muted">没有已删除的记忆。</p>
             <ul v-else class="divide-y divide-default border-y border-default">
               <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
                 <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
-                <UButton size="sm" color="neutral" variant="ghost" :aria-label="`找回「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">找回</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
               </li>
             </ul>
           </div>
@@ -401,29 +401,29 @@ async function remove() {
 
     <AiMemoryHistory v-model:open="historyOpen" :scope="scope" :path="historyPath" :title="historyTitle" @restored="restored" />
 
-    <UModal v-model:open="writeOpen" :title="notePath ? '改这条记忆' : '写一条记忆'" :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'">
+    <UModal v-model:open="writeOpen" :title="notePath ? '编辑记忆' : '新建记忆'" :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'">
       <template #body>
         <div class="space-y-4">
-          <UFormField label="哪一种"><USelect v-model="noteKind" aria-label="哪一种" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
+          <UFormField label="类型"><USelect v-model="noteKind" aria-label="类型" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
           <UFormField label="内容" help="不写手机号，顾客写编号">
             <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
           </UFormField>
-          <USwitch v-model="noteDurable" label="一直记着" description="关掉就是临时的，记多了整理时可以清掉。" data-testid="memory-note-durable" />
+          <USwitch v-model="noteDurable" label="长期保留" description="关闭则为临时记忆，整理时可能被清理。" data-testid="memory-note-durable" />
         </div>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不写了" @cancel="writeOpen = false">
-          <template v-if="noteTooLong" #leading><span class="text-meta text-error">太长了，删掉一些再保存</span></template>
+        <ModalActions cancel-label="取消" @cancel="writeOpen = false">
+          <template v-if="noteTooLong" #leading><span class="text-meta text-error">内容过长，请精简后保存</span></template>
           <template v-else-if="!noteContent.trim()" #leading><span class="text-meta text-muted">先写内容</span></template>
-          <UButton :disabled="!noteContent.trim() || noteTooLong" :title="noteTooLong ? '太长了，删掉一些再保存' : (noteContent.trim() ? undefined : '先写内容')" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
+          <UButton :disabled="!noteContent.trim() || noteTooLong" :title="noteTooLong ? '内容过长，请精简后保存' : (noteContent.trim() ? undefined : '请填写内容')" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
         </ModalActions>
       </template>
     </UModal>
 
-    <UModal v-model:open="deleteOpen" :title="`删掉「${target ? fileTitle(target) : ''}」？`" description="AI 以后不会再按这条来。删了还能在下面「删掉的」里找回。">
+    <UModal v-model:open="deleteOpen" :title="`删除「${target ? fileTitle(target) : ''}」？`" description="AI 将不再参考这条记忆。删除后可在下方「已删除」中恢复。">
       <template #footer>
-        <ModalActions cancel-label="不删了" @cancel="deleteOpen = false">
-          <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删掉</UButton>
+        <ModalActions cancel-label="取消" @cancel="deleteOpen = false">
+          <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删除</UButton>
         </ModalActions>
       </template>
     </UModal>

@@ -5,10 +5,10 @@ const LABELS: Record<string, string> = {
   rejected: '不同意',
   yes: '是',
   no: '否',
-  done: '办好了',
+  done: '已完成',
   confirmed: '确认',
-  declined: '不行',
-  later: '晚点再说'
+  declined: '拒绝',
+  later: '稍后处理'
 }
 
 export function requestOptionLabel(option: string) {

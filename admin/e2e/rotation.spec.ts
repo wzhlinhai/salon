@@ -40,7 +40,7 @@ test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完�
   await expect(page.getByTestId('next-up')).toHaveText(b!.name)
 
   await onDuty(page, c!.name).getByRole('button', { name: '点客' }).click()
-  await expect(onDuty(page, c!.name)).toContainText('在做 · 点客')
+  await expect(onDuty(page, c!.name)).toContainText('服务中 · 点客')
   await onDuty(page, c!.name).getByRole('button', { name: '撤销接客' }).click()
   await expect(onDuty(page, c!.name)).toHaveAttribute('data-status', 'waiting')
 
@@ -79,7 +79,7 @@ test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完�
   await expect(rounds.locator('li')).toHaveCount(1)
   await expect(rounds).toContainText(`${a!.name} 接客`)
   await expect(onDuty(page, a!.name)).toContainText('今天 1 位 · 轮 1')
-  await expect(onDuty(page, c!.name)).toContainText('今天还没接')
+  await expect(onDuty(page, c!.name)).toContainText('今日未接客')
 })
 
 test('调整顺序要写原因，盖牌后不能点客、取消盖牌恢复，离岗回到未到岗', async ({ page }) => {
@@ -211,7 +211,7 @@ test('今天的轮次写出接的是哪位顾客：结账后照样写，点客�
   await expect(rounds).toContainText(`${b!.name} 接 ${customerName}`)
   await expect(rounds).toContainText(item.name)
   await expect(onDuty(page, b!.name)).toContainText('今天 1 位 · 点 1')
-  await expect(onDuty(page, b!.name)).toContainText('等着')
+  await expect(onDuty(page, b!.name)).toContainText('等待中')
   // 点顾客名弹小卡片。
   await rounds.getByRole('button', { name: customerName }).click()
   await expect(page.getByTestId('customer-peek')).toContainText(customerName)
@@ -231,7 +231,7 @@ test('在做的人也能接点他的客：位置不动、记另有几位点客�
   await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'serving')
   await onDuty(page, a!.name).getByRole('button', { name: '点客' }).click()
   await expect(page.getByText(`${a!.name} 又接了一位点客`, { exact: true })).toBeVisible()
-  await expect(onDuty(page, a!.name)).toContainText('在做 · 另有 1 位点客')
+  await expect(onDuty(page, a!.name)).toContainText('服务中 · 另有 1 位点客')
   await expect(onDuty(page, a!.name)).toContainText('今天 2 位 · 轮 1 · 点 1')
   await expect(page.getByTestId('on-duty').locator('li').first()).toHaveAttribute('data-staff', a!.name)
   await expect(page.getByTestId('next-up')).toHaveText(b!.name)
@@ -240,6 +240,6 @@ test('在做的人也能接点他的客：位置不动、记另有几位点客�
   await onDuty(page, a!.name).getByRole('button', { name: '撤销接客' }).click()
   await expect(page.getByText(`已撤销 ${a!.name} 这段服务（含另 1 位点客），不算一轮`, { exact: true })).toBeVisible()
   await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'waiting')
-  await expect(onDuty(page, a!.name)).toContainText('今天还没接')
+  await expect(onDuty(page, a!.name)).toContainText('今日未接客')
   await expect(page.getByTestId('rotation-rounds').locator('li')).toHaveCount(0)
 })

@@ -152,7 +152,7 @@ async function saveReject() {
     </header>
     <header v-else class="flex items-center gap-2 text-xs text-muted">
       <span class="tag shrink-0 bg-ai-soft text-ai">AI 起草</span>
-      <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>说 · <span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
+      <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>发起 · <span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
       <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag ms-auto shrink-0 bg-tag-red">高风险</span>
       <span v-if="!isPending" class="tag shrink-0" :class="[statusBadge.tone, props.draft.high_risk ? '' : 'ms-auto']">{{ statusBadge.label }}</span>
     </header>
@@ -215,8 +215,8 @@ async function saveReject() {
     </p>
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
       <UButton color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
-      <UButton v-if="!isGroup" color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">{{ compact ? '改' : '修改' }}</UButton>
-      <UButton color="neutral" variant="outline" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">{{ compact ? '不要' : '拒绝' }}</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
+      <UButton color="neutral" variant="outline" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
     </footer>
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />

@@ -49,12 +49,12 @@ const next = computed(() => turns.value.find(turn => turn.status === 'waiting')?
 function doing(turn: Turn) {
   if (turn.status === 'waiting') {
     if (turn.staff.id === next.value) return turn.staff.id === props.staffId ? '轮到你' : '轮到'
-    if (turn.staff.id !== props.staffId) return '等着'
+    if (turn.staff.id !== props.staffId) return '等待中'
     return `第 ${turns.value.filter(row => row.status === 'waiting').findIndex(row => row.staff.id === props.staffId) + 1} 位`
   }
   if (turn.status === 'serving') {
     const name = turn.serving_order_id ? props.serving?.[turn.serving_order_id] : undefined
-    return name ? `做${name}` : '在做'
+    return name ? `做${name}` : '服务中'
   }
   if (turn.status === 'resting') return turn.rest_until ? `休息到 ${clockTime(turn.rest_until)}` : '休息'
   return '盖牌'
@@ -64,7 +64,7 @@ function doing(turn: Turn) {
 <template>
   <section v-if="rotation && turns.length" data-testid="home-floor" class="min-w-0">
     <header class="mb-2 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">在店里</h2>
+      <h2 class="text-base font-semibold">在岗</h2>
       <NuxtLink :to="`/rotation?queue=${rotation.queue.id}`" class="tap-area inline-flex items-center text-meta text-muted hover:text-default">轮牌顺序</NuxtLink>
     </header>
     <ul class="divide-y divide-default">

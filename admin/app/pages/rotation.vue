@@ -357,7 +357,7 @@ const tally = computed(() => {
 
 function tallyText(staffId: string) {
   const row = tally.value[staffId]
-  if (!row) return '今天还没接'
+  if (!row) return '今日未接客'
   return [`今天 ${row.round + row.designated} 位`, row.round && `轮 ${row.round}`, row.designated && `点 ${row.designated}`].filter(Boolean).join(' · ')
 }
 
@@ -413,11 +413,11 @@ function doingText(t: Turn) {
   if (t.status === 'serving') {
     const last = rounds.value.find(r => r.staff.id === t.staff.id)
     const name = customerOf(orderOf(last?.orderId ?? null))
-    return [name ? `做${name}` : '在做', t.serving_designated && '点客', t.serving_extra && `另有 ${t.serving_extra} 位点客`].filter(Boolean).join(' · ')
+    return [name ? `做${name}` : '服务中', t.serving_designated && '点客', t.serving_extra && `另有 ${t.serving_extra} 位点客`].filter(Boolean).join(' · ')
   }
   if (t.status === 'resting') return `休息到 ${formatAttendanceTime(t.rest_until)}`
   if (t.status === 'covered') return '盖牌'
-  return '等着'
+  return '等待中'
 }
 
 function eventText(e: RotationEvent): string {
@@ -561,7 +561,7 @@ function onMembersSaved() {
 
     <ListSkeleton v-if="!queuesLoaded" />
 
-    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌没有加载出来">
+    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌加载失败">
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
     </EmptyState>
 
@@ -635,12 +635,12 @@ function onMembersSaved() {
           </ol>
           <ul v-if="offDuty.length" class="contents" role="list" data-testid="off-duty">
             <li v-for="s in offDuty" :key="s.id" class="chair chair-off" :data-staff="s.name">
-              <p class="flex h-7 items-center text-meta text-muted">不在牌上</p>
+              <p class="flex h-7 items-center text-meta text-muted">未上牌</p>
               <div class="mt-2 flex items-center gap-3">
                 <PersonAvatar :name="s.name" size="md" />
                 <div class="min-w-0">
                   <p class="truncate text-base font-semibold text-muted" :title="s.name">{{ who(s) }}</p>
-                  <p class="text-meta text-muted">还没到岗</p>
+                  <p class="text-meta text-muted">未到岗</p>
                 </div>
               </div>
               <div v-if="canOperate" class="mt-auto pt-4">
@@ -657,7 +657,7 @@ function onMembersSaved() {
         <section class="pt-4">
           <h2 class="mb-3 flex items-baseline gap-2">
             <span class="text-base font-semibold">今天的轮次</span>
-            <span class="text-meta text-dimmed">谁接了谁</span>
+            <span class="text-meta text-dimmed">接客记录</span>
           </h2>
           <ol v-if="rounds.length" class="rounds" data-testid="rotation-rounds">
             <li v-for="r in rounds" :key="r.id" class="flex min-h-10 items-center gap-3 text-sm">
@@ -675,7 +675,7 @@ function onMembersSaved() {
                 <template v-else>{{ roundText(r).who }}</template>
                 <span v-if="roundText(r).items" class="ms-2 text-muted">{{ roundText(r).items }}</span>
               </span>
-              <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮到的' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
+              <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮牌' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
             </li>
           </ol>
           <p v-else class="text-meta text-muted">今天还没有人接客。</p>

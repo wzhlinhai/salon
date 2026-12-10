@@ -92,10 +92,10 @@ function cellText(amount: number) {
   <div class="space-y-4">
     <div v-if="today" class="flex flex-wrap items-start justify-between gap-2">
       <ReportRangeBar v-model="range" :today="today" day-only />
-      <ViewTabs v-model="part" :items="parts" label="看哪部分钱" testid="stored-value-part" />
+      <ViewTabs v-model="part" :items="parts" label="统计口径" testid="stored-value-part" />
     </div>
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

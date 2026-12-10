@@ -53,14 +53,14 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   await expect(first.getByTestId('revisit-reactions')).toHaveCount(0)
   expect(marked).toEqual([])
   await first.getByRole('button', { name: '已回访' }).click()
-  await first.getByRole('button', { name: '约了' }).click()
+  await first.getByRole('button', { name: '已预约' }).click()
   await expect(card.locator('[data-revisit]')).toHaveCount(2)
   await expect(card).toContainText('已处理 1')
 
   await card.locator(`[data-revisit="${ids.lapsed}"]`).getByRole('button', { name: '跳过' }).click()
   const stored = card.locator(`[data-revisit="${ids.stored}"]`)
   await stored.getByRole('button', { name: '已回访' }).click()
-  await stored.getByRole('button', { name: '没接' }).click()
+  await stored.getByRole('button', { name: '未接通' }).click()
   await expect(card.getByText('今天的回访都处理完了。')).toBeVisible()
   await expect(card).toContainText('已处理 3')
   expect(marked).toEqual([
