@@ -69,7 +69,7 @@ test('对话里 AI 直接改的显示「已改」，能撤回的撤回一次；�
   await expect(rows.nth(0).getByTestId('ai-action-undo')).toHaveCount(0)
 
   await rows.nth(1).getByTestId('ai-action-undo').click()
-  await expect(page.getByText('撤回不了：这个占位已经有预约用到了（执行之后又有变化用到了它，请手动改）')).toBeVisible()
+  await expect(page.getByText('撤回不了：这个占位已经有预约用到了（执行之后又有变化用到了它，请手动改）', { exact: true })).toBeVisible()
   await expect(rows.nth(1).getByTestId('ai-action-undo')).toBeVisible()
   expect(undoBodies).toEqual([{ id: 'a1' }, { id: 'a2' }])
 })
