@@ -612,12 +612,16 @@ ORDER BY queued_at DESC, id DESC
 LIMIT 1;
 
 -- name: AnyCustomerNameInTexts :one
--- 本店顾客里有没有人的姓名（至少 2 个字）出现在给定的文字里：外部工具的参数不能带顾客姓名。
-SELECT EXISTS (
+-- 本店顾客里有没有人的姓名或别名（至少 2 个字）出现在给定的文字里：外部工具的参数不能带顾客姓名。
+SELECT (EXISTS (
     SELECT 1 FROM customers cu
     WHERE cu.store_id = sqlc.arg(store_id) AND char_length(cu.name) >= 2
       AND EXISTS (SELECT 1 FROM unnest(sqlc.arg(texts)::text[]) AS t(text) WHERE strpos(t.text, cu.name) > 0)
-)::boolean AS found;
+) OR EXISTS (
+    SELECT 1 FROM aliases a
+    WHERE a.store_id = sqlc.arg(store_id) AND a.kind = 'customer' AND char_length(a.alias) >= 2
+      AND EXISTS (SELECT 1 FROM unnest(sqlc.arg(texts)::text[]) AS t(text) WHERE strpos(t.text, a.alias) > 0)
+))::boolean AS found;
 
 -- name: GetOutboxByID :one
 SELECT * FROM ai_outbox WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);

@@ -172,7 +172,7 @@ const itemMatches = computed(() => {
   const query = itemQuery.value.trim()
   if (!query) return []
   const shown = new Set(shownItems.value.map(item => item.id))
-  return bookableItems.value.filter(item => !shown.has(item.id) && item.name.includes(query))
+  return bookableItems.value.filter(item => !shown.has(item.id) && (item.name.includes(query) || item.aliases.some(a => a.includes(query))))
 })
 const activeStaffItems = computed(() => staff.value.filter(person => person.active).map(person => ({ label: person.name, value: person.id })))
 

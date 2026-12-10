@@ -30,7 +30,8 @@ const profile = reactive({
   name: '',
   gender: NONE,
   source: NONE,
-  note: ''
+  note: '',
+  aliases: [] as string[]
 })
 const customerGuard = useRequestGuard()
 const savingIds = ref(new Set<string>())
@@ -122,7 +123,8 @@ function edit() {
     name: c.name ?? '',
     gender: c.gender ?? NONE,
     source: c.source?.id ?? NONE,
-    note: c.note ?? ''
+    note: c.note ?? '',
+    aliases: [...c.aliases]
   })
   editing.value = true
 }
@@ -146,9 +148,13 @@ function profileBody(id: string, patch: Partial<Record<'name' | 'gender' | 'sour
 }
 
 async function saveProfile() {
+  const aliasesChanged = !sameList(customer.value?.aliases ?? [], profile.aliases)
   if (await act(id => api.POST('/api/ops/update_customer_profile', {
     body: profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note })
   }), '资料已保存', () => load(false))) {
+    // 别名单独一个操作（#618）：资料存好后有变化才改；没改成弹窗留着，提示原因。
+    if (aliasesChanged
+      && !await act(id => api.POST('/api/ops/set_customer_aliases', { body: { id, aliases: profile.aliases } }), '别名已保存', () => load(false))) return
     editing.value = false
   }
 }
@@ -596,6 +602,7 @@ onBeforeUnmount(() => {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1">
               <h1 class="truncate text-title">{{ customerName(customer) }}</h1>
+              <span v-if="customer.aliases.length" class="truncate text-sm text-muted" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
               <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改资料" @click="edit" />
             </div>
             <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" data-testid="customer-summary">
@@ -766,6 +773,7 @@ onBeforeUnmount(() => {
               <USelect v-model="profile.source" :items="sourceItems" class="w-full" />
             </UFormField>
           </div>
+          <AliasField v-model="profile.aliases" />
           <UFormField label="备注">
             <UTextarea v-model="profile.note" class="w-full" />
           </UFormField>
