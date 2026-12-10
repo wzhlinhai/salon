@@ -159,3 +159,20 @@ func TestDeidentifyRestoresPlaceholdersAcrossStreamChunks(t *testing.T) {
 		t.Errorf("streamed = %q", shown.String())
 	}
 }
+
+// 追踪里放的工具参数和结果也走称呼占位（#618 合进 #619 的追踪）：「李姐」「老赵」不进追踪正文。
+func TestHideForTraceMasksHonorificNames(t *testing.T) {
+	model := ai.Deidentify(&recordingModel{}, &staffBook{}, nil)
+	hider, ok := model.(interface {
+		HideForTrace(context.Context, string, bool) (string, bool)
+	})
+	if !ok {
+		t.Fatal("de-identified model does not hide for trace")
+	}
+	for _, args := range []bool{true, false} {
+		got, ok := hider.HideForTrace(context.Background(), `{"q":"李姐"} 老赵也来过`, args)
+		if !ok || strings.Contains(got, "李姐") || strings.Contains(got, "老赵") || !strings.Contains(got, "人物A") {
+			t.Errorf("args=%v: HideForTrace = %q, %v", args, got, ok)
+		}
+	}
+}
