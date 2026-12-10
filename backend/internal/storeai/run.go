@@ -14,9 +14,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
@@ -147,7 +149,55 @@ type runContext struct {
 }
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
+// 一次运行（员工对话的一轮、门店或员工收件箱的一次运行）是一个根 span invoke_agent <名>（#619）：
+// 里面的模型调用和工具执行是它的子 span；属性只放编号，不放姓名和手机号。
 func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
+	name, attrs := traceAgent(in)
+	ctx, span := aitrace.StartAgent(ctx, name, attrs...)
+	spanDone := false
+	defer aitrace.EndOnPanic(span, &spanDone) // 运行 panic 时根 span 也要结束；panic 照旧往上走
+	result, err := r.run(ctx, in)
+	errType := ""
+	if err != nil {
+		errType = ai.CallErrorText(err)
+	}
+	aitrace.End(span, errType)
+	spanDone = true
+	return result, err
+}
+
+// traceAgent 是这次运行在追踪里的名字和编号属性：turn id 是这一轮自己的 uuid，run id 是触发它的第一个事件。
+func traceAgent(in RunInput) (string, []attribute.KeyValue) {
+	attrs := []attribute.KeyValue{
+		attribute.String(aitrace.KeyTenantID, in.TenantID.String()),
+		attribute.String(aitrace.KeyStoreID, in.StoreID.String()),
+		attribute.String(aitrace.KeyInboxID, in.Inbox.ID.String()),
+		attribute.String(aitrace.KeyTurnID, uuid.NewString()),
+	}
+	if in.Session.ID != uuid.Nil {
+		attrs = append(attrs, attribute.String(aitrace.KeySessionID, in.Session.ID.String()))
+	}
+	if id := runEventID(in.Events); id != nil {
+		attrs = append(attrs, attribute.String(aitrace.KeyRunID, id.String()))
+	}
+	name := "staff_run"
+	switch {
+	case len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation:
+		name = "staff_conversation"
+		if in.Events[0].SubjectID != nil {
+			attrs = append(attrs, attribute.String(aitrace.KeyConversationID, in.Events[0].SubjectID.String()))
+		}
+	case allMemoryNightlyEvents(in.Events):
+		name = "memory_nightly"
+	case allAIAlertEvents(in.Events):
+		name = "ai_alerts"
+	case in.Inbox.StaffID == nil:
+		name = "store_run"
+	}
+	return name, attrs
+}
+
+func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 	if len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation {
 		return r.runConversation(ctx, in)
 	}

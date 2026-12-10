@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -339,14 +340,24 @@ func (l *Loop) checkpoint(ctx context.Context, history []Message) error {
 
 // execute 执行一次调用并给出初始的结果文字；read_tool_result 和 compact 由循环自己执行（compact 把 compactRequested 置位）。
 func (l *Loop) execute(ctx context.Context, history []Message, call ToolCall, compactRequested *bool) ToolResult {
+	// 工具执行的 span（execute_tool <工具名>，#619）：子运行等嵌套的 span 挂在它下面；没执行的调用（被拦下、被中止）没有 span。
+	ctx, span := aitrace.StartTool(ctx, call.Name, call.ID)
+	spanDone := false
+	defer aitrace.EndOnPanic(span, &spanDone) // 工具 panic 时 span 也要结束；panic 照旧往上走
+	l.traceToolContent(ctx, span, aitrace.KeyToolCallArguments, call.Arguments, true)
 	raw, handled, err := l.builtinTool(ctx, history, call, compactRequested)
 	if !handled {
 		raw, err = l.Execute(ctx, call)
 	}
 	result := ToolResult{Raw: raw, Err: err, Text: string(raw)}
+	errType := ""
 	if err != nil {
 		result.Text = err.Error()
+		errType = toolErrorType(err)
 	}
+	l.traceToolContent(ctx, span, aitrace.KeyToolCallResult, result.Text, false)
+	aitrace.End(span, errType)
+	spanDone = true
 	return result
 }
 

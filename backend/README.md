@@ -1048,6 +1048,23 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 没做：夜间整理连续跳过 2 晚。跳过目前只写在整理会话的一句话里，没有结构化记录，不为它新加记录；`alerts.go` 里留了 TODO，等 #646 记下跳过后在 `judgeAlerts` 的输入里加一项（阈值连续 2 晚）。后台页面要给 `subject_kind=ai_alert` 的提醒配显示名称（和 `ai_failure`、`ai_quota` 同处）。
 
+## AI 追踪（OpenTelemetry，#619）
+
+员工对话的一轮、门店 AI 的一次运行（`storeai.Runner.Run`）是一个根 span，里面每次模型调用、每次工具执行是子 span；现有的运行记录、`chat_trace` 和后台页面不变。代码在 `internal/aitrace`（接线）、`internal/ai/trace.go`（和 ai 类型的转换）。属性名依据 OpenTelemetry GenAI 语义约定，版本 v1.41.0（Development 状态，会演进；Go 的 semconv 包还没有 `gen_ai.*` 常量，所以照官方文档字面写在 `aitrace` 里）。
+
+span 树：
+
+- `invoke_agent <名>`：名是 `staff_conversation`（员工对话）、`staff_run`、`store_run`、`memory_nightly`、`ai_alerts`。属性：`gen_ai.operation.name`、`gen_ai.provider.name`、`gen_ai.agent.name`，以及自有的 `salon.tenant_id`、`salon.store_id`、`salon.inbox_id`、`salon.session_id`、`salon.run_id`（触发它的第一个事件）、`salon.turn_id`（这一轮自己的 uuid）、员工对话再加 `gen_ai.conversation.id`。只放编号，不放姓名和手机号。
+  - `chat <模型>`（模型说不出名字时只叫 `chat`，不放 `gen_ai.request.model` 和 `gen_ai.response.model`、不写 unknown；在 `ai.ChatRecorded` 里，所以主循环、压缩摘要、分类器、记忆等所有模型调用都有；重试的每次尝试各一个）：`gen_ai.operation.name`、`gen_ai.provider.name`（固定 `deepseek`）、`gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`、`gen_ai.usage.cache_read.input_tokens`（服务商没给的项不放，不当 0）、`gen_ai.response.finish_reasons`（`stop`、`tool_calls`、`length`）。
+  - `execute_tool <工具名>`（在 `ai.Loop.execute` 里；被拦下、被中止没有执行的调用没有 span；delegate 子运行的 span 挂在它下面）：`gen_ai.operation.name`、`gen_ai.tool.name`、`gen_ai.tool.call.id`、`gen_ai.tool.type`。
+- 失败时 span 状态为 Error 并带 `error.type`：模型调用用 `CallErrorText` 的类型（`model_http_429`、`timeout` 等），工具用 `tool_http_<状态码>` 或 `tool_error`。状态描述一律留空，错误原文不进 span。模型调用、工具执行、整个运行的 span 都用 defer 结束：panic 时也会结束并标 `error.type=panic`，panic 照旧往上走。
+
+正文开关：默认 span 和事件里没有提示词、回答、工具参数和结果。`AI_OTEL_CAPTURE_CONTENT=on` 时才放，而且只放去标识后真正发给模型的那一份：`gen_ai.input.messages` 和 `gen_ai.output.messages`（模型回复里还没把代号换回真名的那一份）由 `ai.Deidentify` 的模型在发请求处放；`gen_ai.tool.call.arguments` 和 `gen_ai.tool.call.result` 经同一个模型的 `HideForTrace` 去标识后放。模型没有经去标识（评测、测试里的裸模型）时不放任何正文。单个正文属性最多 16000 字，超出截断。额外开销：开关打开时，每个工具的参数和结果各经一次 `HideForTrace`，它要向代号账本查一遍（可能给新出现的顾客分配代号，即写库）；开关默认关，关着没有这笔开销。
+
+导出开关：只有配了 `OTEL_EXPORTER_OTLP_ENDPOINT` 或 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`（OpenTelemetry 标准变量，头、超时、证书也照标准变量）才建 SDK 和 OTLP/HTTP 导出器，`salon serve` 退出时 flush；没配时用 noop tracer，不建 batch processor、不起 goroutine，`AI_OTEL_CAPTURE_CONTENT` 也不生效。配了但配置格式错（`aitrace.SetupOrNoop`）只记一行警告并退回 noop，不阻止服务启动。
+
+开发环境：`OTEL_JAEGER=on scripts/dev.sh up` 起 Jaeger all-in-one 容器（只发布 127.0.0.1：界面 16686、OTLP/HTTP 4318，可用 `DEV_JAEGER_UI_PORT`、`DEV_JAEGER_OTLP_PORT`、`DEV_JAEGER_IMAGE` 改，默认固定 `jaegertracing/all-in-one:1.76.0`）并给后端设 OTLP 地址；界面里服务名选 `salon-backend`。要看去标识后的正文再加 `AI_OTEL_CAPTURE_CONTENT=on`。`dev.sh down` 删掉容器，`status` 显示它；也可单独 `jaeger-up`、`jaeger-down`。默认不起。
+
 ## AI 用量（#405）
 
 每次调模型（员工对话 `chat`、门店运行 `store`、员工运行 `staff`、汇总 `digest`、分类器和收尾核对 `classifier`、上下文压缩的摘要调用 `compaction`、记忆的召回/夜间整理 `memory`、delegate 子运行 `delegate`）都写一行 `ai_model_calls`（迁移 00070，租户隔离 + RLS，只有 SELECT/INSERT），成功失败都写；规则命中不调模型就不写。列：`called_at`（调用方传入的时刻，操作取 `env.Now`，门店 AI 取运行的 `now`）、`model`、`run_kind`（CHECK 六种，加上迁移 00073 的 `compaction`、00079 的 `memory`，由调用方明确给出）、`inbox_id`/`session_id`（员工对话为空）、`input_tokens`、`cached_input_tokens`、`output_tokens`（服务商没返回就是 NULL，不是 0）、`latency_ms`、`ok`、`error`（只写 `timeout`、`model_http_<状态码>`、`malformed_response` 这类类型，最多 200 字，不写正文）。索引 `(store_id, called_at)`。
