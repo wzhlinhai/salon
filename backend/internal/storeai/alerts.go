@@ -352,6 +352,7 @@ func (r *Runner) runAIAlerts(ctx context.Context, in RunInput) (RunResult, error
 	if err != nil {
 		return RunResult{}, err
 	}
+	r.sampleEvalCasesSafely(ctx, in) // 工单 #637：营业日结束后抽样线上记录做待审评测用例，同样不调模型
 	return alertCheckResult(in.Session.Messages, report.summary())
 }
 

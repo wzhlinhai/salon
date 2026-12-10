@@ -236,6 +236,37 @@ type AiDraftStep struct {
 	Result    []byte
 }
 
+type AiEvalSample struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	SourceKind     string
+	SourceID       uuid.UUID
+	Signal         string
+	SampledOn      pgtype.Date
+	Question       string
+	Role           *string
+	ActualCalls    []byte
+	ActualAnswer   string
+	ReviewQuestion *string
+	ExpectedCalls  []byte
+	ExpectedAnswer string
+	AnswerContains []byte
+	Reason         *string
+	Status         string
+	ReviewNote     string
+	OwnerCheck     *string
+	IngestedCaseID *string
+	CreatedAt      pgtype.Timestamptz
+	ReviewedAt     pgtype.Timestamptz
+}
+
+type AiEvalSampleDay struct {
+	TenantID uuid.UUID
+	StoreID  uuid.UUID
+	Day      pgtype.Date
+}
+
 type AiInbox struct {
 	TenantID                uuid.UUID
 	StoreID                 uuid.UUID
