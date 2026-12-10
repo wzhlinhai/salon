@@ -11,7 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
-// 00106：抽样用例表和已抽营业日表都有行级隔离；同一门店同一来源只能存一条；往下迁移两张表一起删。
+// 00105：抽样用例表和已抽营业日表都有行级隔离；同一门店同一来源只能存一条；往下迁移两张表一起删。
 func TestAIEvalSamplesMigrationUpAndDown(t *testing.T) {
 	s := optest.OpenShop(t)
 	exists := func() bool {
@@ -30,7 +30,7 @@ func TestAIEvalSamplesMigrationUpAndDown(t *testing.T) {
 			t.Fatalf("%s row security = %v, err = %v", table, rls, err)
 		}
 	}
-	dbtest.MigrateDownTo(t, s.Pool, 103) // 104、105 号给别的在途工单留着，往下一步就到 103
+	dbtest.MigrateDownTo(t, s.Pool, 104) // 往下一步：只撤本迁移（104 是 #618 的别名表）
 	if exists() {
 		t.Fatal("tables still exist after down")
 	}

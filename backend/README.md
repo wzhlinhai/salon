@@ -1183,7 +1183,7 @@ go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored
 
 **去标识。** 走外发同一条路径：`ai.Deidentify`，但代号账本换成只在内存里的 `sampleCodeBook`（不是线上的 `customerCodeBook`）：读本店顾客档案，按顾客在**这一条样本**里出现的顺序编「顾客A」「顾客B」……，不写 `ai_customer_codes`、不加锁——线上账本是员工对话和运行会话的状态，抽样不能往里添代号，所以同一顾客在不同样本里的代号可能不同。员工姓名另有一本小账本换成「员工A」这样的代号（外发时员工姓名不换，存成用例不能带真名），手机号用 `privacy.MaskPhonesInText` 打码。表里存的问题、实际工具调用、实际回答都是去标识后的文字，长度有上限。只存问题（这一轮的员工话）、工具名、参数和结果摘要、最终回答，不存业务数据的引用。局限：姓名少于两个字（单字名）不换；顾客改过名的话，旧名字不换（只认档案里当前的名字）；这两种情况靠审核时的二次扫描和人眼兜底。
 
-**新表（迁移 00106）。** `ai_eval_samples`：租户、门店、RLS；来源种类和编号、信号、抽样日期、去标识后的问题、角色、实际调用摘要和回答；审核填的角色、改写后的问题、期望工具调用、期望答案、答案关键词、原因（tool_design 工具设计 / prompt 提示词 / rule_too_strict 评测规则太死 / model_capability 模型能力不够）、状态（pending 待审 / ask_owner 待问店主 / ingested 已入库 / dropped 不收）、审核备注、店主过目结果（agree / disagree）、入库后的用例编号。应用角色只能插入，和只改上面的审核列，来源列改不了。`ai_eval_sample_days` 记已抽过的营业日。
+**新表（迁移 00105）。** `ai_eval_samples`：租户、门店、RLS；来源种类和编号、信号、抽样日期、去标识后的问题、角色、实际调用摘要和回答；审核填的角色、改写后的问题、期望工具调用、期望答案、答案关键词、原因（tool_design 工具设计 / prompt 提示词 / rule_too_strict 评测规则太死 / model_capability 模型能力不够）、状态（pending 待审 / ask_owner 待问店主 / ingested 已入库 / dropped 不收）、审核备注、店主过目结果（agree / disagree）、入库后的用例编号。应用角色只能插入，和只改上面的审核列，来源列改不了。`ai_eval_sample_days` 记已抽过的营业日。
 
 **命令行（`cmd/aieval samples`）。** 放在 aieval 里是因为 `internal/ai/eval` 引用了 storeai，storeai 不能反过来引用评测用例格式；命令行只读写这两张表和用例文件，不改业务数据，租户和门店由参数明确给出，数据库连接用 `DATABASE_URL`，行级安全再兜一层。
 ```bash
