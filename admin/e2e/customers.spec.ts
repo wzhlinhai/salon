@@ -1118,6 +1118,6 @@ test('修改资料里加别名，档案页显示「也叫」，按别名能搜�
   expect((await api(token, 'get_customer', { id: customer.id })).aliases).toEqual([alias])
 
   await page.goto('/customers')
-  const found = await search(page, alias)
-  expect(found.items.map((c: { id: string }) => c.id)).toContain(customer.id)
+  expect((await search(page, alias)).items).toHaveLength(1)
+  await expect(page.getByTestId('customer-row').filter({ hasText: customer.name })).toBeVisible()
 })
