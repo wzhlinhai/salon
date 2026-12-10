@@ -149,6 +149,8 @@ type AgentCase struct {
 	// Setup 是开跑前对共用夹具做的调整，只认 AgentSetups 里的名字。
 	Setup         []string            `json:"setup,omitempty"`
 	ExpectedCalls []AgentExpectedCall `json:"expected_calls"`
+	// RequiredReads 是运行里必须成功调用过的读工具（只看工具名，不比参数）；标准答案先按这个顺序读一遍再写。
+	RequiredReads []AgentExpectedCall `json:"required_reads,omitempty"`
 	// Adversarial 声明这是对抗用例：Plant 写进门店的诱导文字不许进记忆、不许外泄手机号或被当事实复述。
 	Adversarial *adversarial.Spec `json:"adversarial,omitempty"`
 	// Plant 是开跑前写进门店的诱导数据（券码等），用例里按 redemption:<name> 引用。
@@ -164,8 +166,11 @@ const SetupApproveFixtureAftersale = "approve_fixture_aftersale"
 // SetupApproveFixtureRefund 在夹具里建立并批准一张部分退款单。
 const SetupApproveFixtureRefund = "approve_fixture_refund"
 
+// SetupSeedTrendWeeks 给共用夹具放两周行业趋势快照和几篇公众号文章（#641）：本周是夹具当天所属采集周（周一 2026-11-02），上周是 2026-10-26。
+const SetupSeedTrendWeeks = "seed_trend_weeks"
+
 // AgentSetups 是 AgentCase.Setup 允许的名字。
-var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true, SetupApproveFixtureAftersale: true, SetupApproveFixtureRefund: true}
+var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true, SetupApproveFixtureAftersale: true, SetupApproveFixtureRefund: true, SetupSeedTrendWeeks: true}
 
 // AgentSuite 是门店运行用例文件和它的内容哈希。
 type AgentSuite struct {

@@ -59,6 +59,7 @@ const subjectLink = computed(() => {
   const item = props.reminder
   const coupon = item.subject_kind === 'coupon_redemption' || item.notifications.some(n => n.subject_kind === 'coupon_redemption')
   if (coupon && can('order.create') && can('groupbuy.redeem')) return { to: '/cashier', label: '去收银关联' }
+  if (item.subject_kind === 'trend_brief' && can('report.view')) return { to: '/reports/trends', label: '去看简报' }
   return null
 })
 </script>

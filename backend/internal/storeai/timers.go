@@ -321,6 +321,22 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 				sourceKey = PayrollPrecheck + ":" + month
 				timer.Payload = json.RawMessage(fmt.Sprintf(`{"month":%q}`, month))
 			}
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == TrendBrief {
+				// 名单还空着就先发一次起草事件（一次性）；简报要等采到数据才有，两件事互不影响。
+				if err := emitTrendDraft(ctx, q, now, timer); err != nil {
+					return err
+				}
+				// 趋势简报由代码判断：本周没有快照或文章、或简报已写过就不发事件；同一周的 source_key 相同，只发一次。
+				week, payload, due, err := trendBriefWeek(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				if !due {
+					continue
+				}
+				sourceKey = TrendBrief + ":" + week
+				timer.Payload = payload
+			}
 		default:
 			return ErrInvalidPeriodic
 		}

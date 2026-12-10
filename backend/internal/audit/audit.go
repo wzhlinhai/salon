@@ -43,6 +43,12 @@ func ItemTarget(id uuid.UUID) Target { return Target{kind: "item", id: id} }
 // ItemCategoryTarget 创建项目类别日志目标。
 func ItemCategoryTarget(id uuid.UUID) Target { return Target{kind: "item_category", id: id} }
 
+// TrendKeywordTarget 创建行业趋势关键词日志目标。
+func TrendKeywordTarget(id uuid.UUID) Target { return Target{kind: "trend_keyword", id: id} }
+
+// TrendAccountTarget 创建行业趋势公众号日志目标。
+func TrendAccountTarget(id uuid.UUID) Target { return Target{kind: "trend_account", id: id} }
+
 // DayCloseTarget 创建日结快照日志目标。
 func DayCloseTarget(id uuid.UUID) Target { return Target{kind: "day_close", id: id} }
 

@@ -168,6 +168,9 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if _, err := alignPayrollPrecheckTimer(ctx, q, storeID, now); err != nil {
 			return err
 		}
+		if _, err := alignTrendBriefTimer(ctx, q, storeID, now); err != nil {
+			return err
+		}
 		if _, err := alignMemoryNightlyTimers(ctx, q, storeID, now); err != nil {
 			return err
 		}

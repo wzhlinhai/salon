@@ -63,6 +63,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/trends"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
 )
@@ -191,11 +192,15 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	trendSvc, err := trends.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	apiConfig := httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
-		PlatformConn: platformConn,
+		PlatformConn: platformConn, Trends: trendSvc,
 	}
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)
@@ -221,6 +226,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 			runner.Limit = aiusage.NewLimiter(prices, now)
 			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
 		})
+	// 行业趋势（#641）：没配来源（trendSvc 为 nil）时不启动；采集在这个后台循环里做，不在任何 AI 运行里。
+	storeai.SetTrendsEnabled(trendSvc.Enabled())
+	if trendSvc.Enabled() {
+		go trends.RunLoop(ctx, trendSvc, pool, now, slog.Default())
+	}
+	slog.Info("trends collection", "enabled", trendSvc.Enabled())
 	slog.Info("store ai agent", "enabled", agentOn)
 	sc := echo.StartConfig{Address: addr, HideBanner: true}
 	return sc.Start(ctx, e)

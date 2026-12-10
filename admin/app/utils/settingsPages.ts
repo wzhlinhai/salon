@@ -14,11 +14,13 @@ export interface SettingSection {
 }
 
 // 门店名排第一，顾客来源和修改记录排在后端分组之后；修改记录只给能看修改记录的人。
-export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean, canBrowse: boolean): SettingSection[] {
+export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean, canBrowse: boolean, canViewTrends = false): SettingSection[] {
   return [
     { key: 'store', label: '门店' },
     ...groups.map(g => ({ key: g.key, label: g.label })),
     { key: 'sources', label: '顾客来源' },
+    // 行业趋势的关键词表和公众号名单（#641）：看得到趋势报表（report.view）的人才看得到名单。
+    ...(canViewTrends ? [{ key: 'trends', label: '行业趋势' }] : []),
     // 连接美团、点评商家后台（#559）：只给有 platform.browse 的人。
     ...(canBrowse ? [{ key: 'platforms', label: '商家后台' }] : []),
     ...(canViewChanges ? [{ key: 'changes', label: '修改记录' }] : [])

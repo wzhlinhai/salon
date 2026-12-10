@@ -109,6 +109,8 @@ type alertCounts struct {
 	drafted, rejected int64
 	// 员工对话耗时：近 24 小时和前 7 天的回答数、中位数（毫秒）。
 	latency dbgen.AlertChatLatencyRow
+	// 行业趋势采集（#641，见 trend_alerts.go）。
+	trend trendAlertCounts
 }
 
 // spendLevels 报告当天花费到没到上限的 80% 和 100%；上限为 0 都没到。
@@ -181,6 +183,7 @@ func judgeAlerts(c alertCounts) []alertBreach {
 		out = append(out, alertBreach{alertMetricLatency, fmt.Sprintf("AI 回答变慢：近 24 小时员工对话的回答耗时中位数 %.1f 秒，前 7 天是 %.1f 秒（超过 %d 倍算慢）。细节看「设置」里的「AI 用量」。",
 			c.latency.RecentMedianMs/1000, c.latency.BaseMedianMs/1000, alertLatencyTimes)})
 	}
+	out = append(out, trendBreaches(c.trend)...)
 	slices.SortFunc(out, func(a, b alertBreach) int { return strings.Compare(a.metric, b.metric) })
 	return out
 }
@@ -213,6 +216,10 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 	c.latency, err = q.AlertChatLatency(ctx, dbgen.AlertChatLatencyParams{
 		StoreID: storeID, BaseFrom: timestamp(recentFrom.Add(-alertLatencyBaseWindow)), RecentFrom: timestamp(recentFrom), Until: timestamp(now),
 	})
+	if err != nil {
+		return c, err
+	}
+	c.trend, err = readTrendAlertCounts(ctx, q, storeID, now)
 	return c, err
 }
 

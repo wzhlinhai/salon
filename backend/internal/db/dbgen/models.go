@@ -1593,6 +1593,81 @@ type Tenant struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type TrendAccount struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendArticle struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	ID          uuid.UUID
+	ArticleKey  string
+	Account     string
+	Title       string
+	Summary     string
+	Url         string
+	PublishedAt pgtype.Timestamptz
+	WeekStart   pgtype.Date
+	CreatedAt   pgtype.Timestamptz
+}
+
+type TrendBrief struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	WeekStart pgtype.Date
+	Body      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendCall struct {
+	TenantID uuid.UUID
+	StoreID  uuid.UUID
+	ID       uuid.UUID
+	Platform string
+	Kind     string
+	Target   string
+	Outcome  string
+	CalledAt pgtype.Timestamptz
+}
+
+type TrendCollection struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+	WeekStart  pgtype.Date
+	StartedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+}
+
+type TrendKeyword struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Keyword   string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendSnapshot struct {
+	TenantID          uuid.UUID
+	StoreID           uuid.UUID
+	ID                uuid.UUID
+	Platform          string
+	Keyword           string
+	WeekStart         pgtype.Date
+	SampleCount       int32
+	InteractionTotal  int64
+	InteractionMedian int64
+	HotCount          int32
+	PlatformIndex     *int64
+	Top               []byte
+	CreatedAt         pgtype.Timestamptz
+}
+
 type VoidWindow struct {
 	TenantID  uuid.UUID
 	StoreID   uuid.UUID
