@@ -172,7 +172,8 @@ async function refreshAfterAIChange() {
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
   if (!current() || orderId.value !== id || !data || busy.value) return
   if (JSON.stringify(data) === JSON.stringify(order.value)) return
-  const filled = paymentsTouched.value || countPayments.value.length > 0
+  // 员工动过收款：分开付、填了次卡抵扣，或者把默认的付款方式换成了别的（只点一下方式不算 touched）。
+  const filled = paymentsTouched.value || countPayments.value.length > 0 || payments.value.some(p => p.method !== initialMethod.value)
   // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账；收款这时就清了，这时就提示。
   invalidatePreview()
   if (filled) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
