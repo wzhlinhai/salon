@@ -531,7 +531,7 @@ test('考勤页营业日没读出来时原地给重试，重试后正常显示',
     else await route.continue()
   })
   await page.goto('/attendance')
-  const error = page.getByText('考勤没有读出来', { exact: true })
+  const error = page.getByText('考勤加载失败', { exact: true })
   await expect(error).toBeVisible()
   await expect(page.getByText('营业日读取失败', { exact: true })).toBeVisible()
   await expect(page.getByTestId('attendance-table')).toHaveCount(0)

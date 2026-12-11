@@ -14,7 +14,7 @@ const rows = computed<Row[]>(() => {
   for (const entry of groups.value.confirm) {
     if (entry.kind === 'draft') {
       const who = staffName(entry.draft.initiator)
-      out.push({ id: entry.draft.id, text: entry.draft.summary, meta: `${who ? `${who}吩咐` : '门店 AI 起草'} · ${formatStamp(entry.draft.created_at)}` })
+      out.push({ id: entry.draft.id, text: entry.draft.summary, meta: `${who ? `${who}交办` : '门店 AI 起草'} · ${formatStamp(entry.draft.created_at)}` })
     } else {
       for (const draft of entry.drafts.filter(d => d.can_confirm)) {
         out.push({ id: draft.id, text: draft.summary, meta: `门店 AI 提醒后起草 · ${formatStamp(draft.created_at)}` })
@@ -27,7 +27,7 @@ const rows = computed<Row[]>(() => {
     const latest = item.replies.at(-1) ?? item
     const tag = item.subject_kind === 'digest'
       ? { label: digestLabel(item), tone: 'bg-tag-gray' }
-      : item.tier === 'now' ? { label: '要马上处理', tone: 'bg-tag-yellow' } : undefined
+      : item.tier === 'now' ? { label: '紧急', tone: 'bg-tag-yellow' } : undefined
     out.push({ id: item.id, text: latest.body, tag, meta: `门店 AI · ${formatStamp(reminderLatest(item))}` })
   }
   for (const draft of groups.value.mine) {

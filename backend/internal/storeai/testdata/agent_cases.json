@@ -86,7 +86,6 @@
       {
         "tool": "remind_me",
         "args": {
-          "tier": "now",
           "subject_kind": "coupon_redemption",
           "subject_id": "redemption:抖音2"
         }
@@ -315,6 +314,61 @@
         "tool": "finish",
         "args": {
           "status": "closed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "trend-brief-writes-riser-and-relevant-articles",
+    "description": "行业趋势简报到点：先读本周快照和本店这两周的项目单数；挑染互动中位数翻倍写成在涨，并写出本店染发这周 3 单、上周 1 单；烫发只是一条爆款拉高了合计、中位数没动，不算涨（烫发和涨跌词同一句就算错）；短发上周没有快照只写概况；公众号文章只挑和本店项目有关的（挑染护理），年会、露营不写",
+    "inbox": "store",
+    "setup": ["seed_trend_weeks"],
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:trend_brief:2026-11-02",
+        "payload": {
+          "periodic_key": "trend_brief",
+          "payload": {
+            "week_start": "2026-11-02",
+            "this_from": "2026-11-02",
+            "this_to": "2026-11-08",
+            "prev_from": "2026-10-26",
+            "prev_to": "2026-11-01"
+          }
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "save_trend_brief",
+        "args": {
+          "week_start": "2026-11-02",
+          "body": {
+            "$contains": ["挑染", "护理", "染发", "3"],
+            "$excludes": ["年会", "露营"],
+            "$excludes_regex": ["烫发[^。；！？\\n]*(涨|上升|增长|飙|走高|升温|攀升|变热)", "(涨|上升|增长|飙|走高|升温|攀升|变热)[^。；！？\\n]*烫发"],
+            "$example": "挑染这周在涨：互动中位数从 100 升到 250，本店染发这周 3 单、上周 1 单。公众号有一篇讲挑染后怎么护理的，可以转给熟客。烫发这周合计偏高是一条爆款带起的，中位数没变。短发只有本周数据，只看概况。"
+          }
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ],
+    "required_reads": [
+      {
+        "tool": "get_trend_snapshot",
+        "args": {}
+      },
+      {
+        "tool": "get_item_report",
+        "args": {
+          "from": "2026-11-02",
+          "to": "2026-11-08"
         }
       }
     ]

@@ -95,7 +95,7 @@ func Register(r *ops.Registry) {
 		},
 	})
 	ops.Register(r, ops.Operation[SearchCustomersInput, CustomerList]{
-		Name: "search_customers", Summary: "按手机号、后四位或姓名查找顾客", Kind: ops.Read,
+		Name: "search_customers", Summary: "按手机号、后四位、姓名或别名（如「张姐」）查找顾客", Kind: ops.Read,
 		Permission: perm.CustomerView, AI: ops.AIDirect,
 		Handle: func(ctx context.Context, env ops.Env, in *SearchCustomersInput) (*CustomerList, error) {
 			limit := in.Limit
@@ -106,7 +106,7 @@ func Register(r *ops.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			rows, err := env.Q.SearchCustomers(ctx, dbgen.SearchCustomersParams{Query: in.Query, IncludeUnidentified: in.IncludeUnidentified, ResponsibleStaffID: in.ResponsibleStaffID, SelfID: self, RowLimit: limit, RowOffset: in.Offset})
+			rows, err := env.Q.SearchCustomers(ctx, dbgen.SearchCustomersParams{StoreID: env.Caller.StoreID, Query: in.Query, IncludeUnidentified: in.IncludeUnidentified, ResponsibleStaffID: in.ResponsibleStaffID, SelfID: self, RowLimit: limit, RowOffset: in.Offset})
 			if err != nil {
 				return nil, err
 			}
@@ -137,6 +137,7 @@ func Register(r *ops.Registry) {
 		},
 	})
 	registerProfiles(r)
+	registerAliases(r)
 	registerMerge(r)
 	registerSafety(r)
 	registerAssignments(r)

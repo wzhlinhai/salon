@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 新顾客（样稿 L6）：只问手机号和怎么称呼，怎么来的点一下（选填），发质、喜好进了档案再补。
-// 按钮直接通往下一步：能开单的人主按钮是「建好，开单」，旁边「只建档」；不能开单的只有「建档」。
+// 按钮直接通往下一步：能开单的人主按钮是「建档并开单」，旁边「仅建档」；不能开单的只有「建档」。
 // 顾客页的「新建顾客」和全局搜索里「用这个号新建」共用；手机号已有档案时打开那位，不重建。
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ phone?: string }>()
@@ -30,7 +30,7 @@ watch(open, async (value) => {
   const current = sourcesGuard.next()
   const res = await api.POST('/api/ops/list_customer_sources', { body: {} })
   if (!current() || !open.value) return
-  if (!res.data) toast.add({ title: '来源没有读出来', description: '先不选来源，进档案再补', color: 'warning' })
+  if (!res.data) toast.add({ title: '来源加载失败', description: '可先不选来源，稍后在档案中补充', color: 'warning' })
   sources.value = res.data?.items.filter(s => s.active) ?? []
 }, { immediate: true })
 
@@ -85,13 +85,13 @@ async function save(thenOrder: boolean) {
           <UFormField label="手机号">
             <UInput v-model="phoneInput" type="tel" class="w-full" :ui="{ base: 'tabular-nums' }" />
           </UFormField>
-          <UFormField label="怎么称呼">
+          <UFormField label="称呼">
             <UInput v-model="name" placeholder="比如：陈小姐" class="w-full" :autofocus="fromSearch" />
           </UFormField>
         </div>
         <div v-if="sources.length">
-          <p class="mb-2 text-sm text-muted">怎么来的</p>
-          <div class="flex flex-wrap gap-2" role="group" aria-label="怎么来的">
+          <p class="mb-2 text-sm text-muted">来源</p>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="来源">
             <button
               v-for="item in frontSources"
               :key="item.id"
@@ -115,9 +115,9 @@ async function save(thenOrder: boolean) {
       </form>
     </template>
     <template #footer>
-      <!-- 能开单时描边的那个按钮就是「只建档」：不想建就点右上角或按 Esc 关掉。 -->
-      <ModalActions :cancel-label="canOrder ? '只建档' : '取消'" @cancel="canOrder ? save(false) : open = false">
-        <UButton :loading="saving" @click="save(canOrder)">{{ canOrder ? '建好，开单' : '建档' }}</UButton>
+      <!-- 能开单时描边的那个按钮就是「仅建档」：不想建就点右上角或按 Esc 关掉。 -->
+      <ModalActions :cancel-label="canOrder ? '仅建档' : '取消'" @cancel="canOrder ? save(false) : open = false">
+        <UButton :loading="saving" @click="save(canOrder)">{{ canOrder ? '建档并开单' : '建档' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aftersales"
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/attendance"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -48,6 +49,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/stores"
+	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
 // Authenticator 从请求中识别调用者。识别不出时返回 false，业务操作会返回 401。
@@ -80,6 +82,8 @@ type Config struct {
 	AIAgent bool
 	// PlatformConn 管门店的商家后台连接（#559）；nil 时这组操作都返回「未配置」。
 	PlatformConn *platformconn.Service
+	// Trends 是行业趋势（#641）的来源配置；nil 表示没配来源（功能「没开」，名单仍可维护）。
+	Trends *trends.Service
 }
 
 func init() {
@@ -126,6 +130,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 		model = func() ai.Model { return nil }
 	}
 	aiconversations.Register(reg)
+	aidirect.Register(reg)
 	aiconversations.RegisterStream(e, pool)
 	aiconversations.RegisterImages(e, pool)
 	groupbuy.Register(reg, cfg.Groupbuy)
@@ -159,6 +164,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	audit.Register(reg)
 	drafts.Register(reg)
 	platformconn.Register(reg, cfg.PlatformConn)
+	trends.Register(reg, cfg.Trends)
 	dataio.RegisterHTTP(e, pool, cfg.Now)
 	return e, reg
 }

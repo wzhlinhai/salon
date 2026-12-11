@@ -80,6 +80,12 @@ func TestRunToolOrderIsStable(t *testing.T) {
 		}
 		if i == 0 {
 			first = names
+			// 趋势简报和名单起草的工具只在带趋势事件的运行里才有（#641）。
+			for _, name := range names {
+				if name == "save_trend_brief" || name == "add_trend_keywords" || name == "add_trend_accounts" {
+					t.Fatalf("trend tool %s in an ordinary store run: %v", name, names)
+				}
+			}
 			read := []string{}
 			for _, name := range names {
 				if !runTools[name] {

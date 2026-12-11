@@ -7,6 +7,7 @@
 //	aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]
 //	aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json
 //	aieval rescore 报告.json [--out 新报告.json]
+//	aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …   线上抽样的待审用例（#637），连 DATABASE_URL 的库
 //
 // run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
 // 数据库使用 dbtest（SALON_TEST_PG_DSN 或 testcontainers），不连接开发库。
@@ -34,7 +35,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -108,6 +109,8 @@ func run(args []string) (err error) {
 			return err
 		}
 		return noiseReports(files, out)
+	case "samples":
+		return samplesCommand(context.Background(), args[1:], os.Stdout)
 	case "rescore":
 		in, out, err := rescoreArgs(args[1:])
 		if err != nil {

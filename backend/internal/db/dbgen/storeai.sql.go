@@ -46,11 +46,15 @@ func (q *Queries) AftersaleRequestFacts(ctx context.Context, arg AftersaleReques
 }
 
 const anyCustomerNameInTexts = `-- name: AnyCustomerNameInTexts :one
-SELECT EXISTS (
+SELECT (EXISTS (
     SELECT 1 FROM customers cu
     WHERE cu.store_id = $1 AND char_length(cu.name) >= 2
       AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS t(text) WHERE strpos(t.text, cu.name) > 0)
-)::boolean AS found
+) OR EXISTS (
+    SELECT 1 FROM aliases a
+    WHERE a.store_id = $1 AND a.kind = 'customer' AND char_length(a.alias) >= 2
+      AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS t(text) WHERE strpos(t.text, a.alias) > 0)
+))::boolean AS found
 `
 
 type AnyCustomerNameInTextsParams struct {
@@ -58,7 +62,7 @@ type AnyCustomerNameInTextsParams struct {
 	Texts   []string
 }
 
-// 本店顾客里有没有人的姓名（至少 2 个字）出现在给定的文字里：外部工具的参数不能带顾客姓名。
+// 本店顾客里有没有人的姓名或别名（至少 2 个字）出现在给定的文字里：外部工具的参数不能带顾客姓名。
 func (q *Queries) AnyCustomerNameInTexts(ctx context.Context, arg AnyCustomerNameInTextsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, anyCustomerNameInTexts, arg.StoreID, arg.Texts)
 	var found bool
@@ -3388,7 +3392,7 @@ WITH picked AS (
       (e.subject_kind = $6::text AND e.subject_id = $7::uuid)
       OR (
         $6::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
-        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly'))
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly', 'ai_alert_check'))
       )
     )
   ORDER BY e.created_at, e.id

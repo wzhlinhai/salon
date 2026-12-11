@@ -10,10 +10,10 @@ type Reaction = NonNullable<components['schemas']['MarkRevisitInput']['reaction'
 
 // 顾客的反应（工单 #421）：标已回访时必须选一个，门店 AI 据此看回访有没有用。
 const reactions: Array<{ value: Reaction, label: string }> = [
-  { value: 'booked', label: '约了' },
+  { value: 'booked', label: '已预约' },
   { value: 'already_booked', label: '已经约过' },
   { value: 'not_needed', label: '不需要' },
-  { value: 'no_answer', label: '没接' }
+  { value: 'no_answer', label: '未接通' }
 ]
 
 // date 是首页读到的营业日，换了就按新的一天重读。
@@ -114,7 +114,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
           </template>
         </div>
         <div v-if="choosing === item.id" class="mt-2 flex flex-wrap items-center gap-1" data-testid="revisit-reactions">
-          <span class="me-1 text-meta text-muted">顾客怎么说</span>
+          <span class="me-1 text-meta text-muted">回访结果</span>
           <UButton
             v-for="r in reactions"
             :key="r.value"

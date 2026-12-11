@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -49,6 +50,7 @@ type Customer struct {
 	HairTexture        *string       `json:"hair_texture" doc:"发质，最多 40 字" aitext:"customer"`
 	Preferences        *string       `json:"preferences" doc:"喜好，最多 200 字" aitext:"customer"`
 	Dislikes           *string       `json:"dislikes" doc:"忌讳，最多 200 字" aitext:"customer"`
+	Aliases            []string      `json:"aliases" doc:"别名：员工平时的叫法，如「张姐」；搜索和 AI 找人时和姓名一样能命中"`
 	Unidentified       bool          `json:"unidentified"`
 	MergedInto         *uuid.UUID    `json:"merged_into"`
 	CreatedAt          time.Time     `json:"created_at"`
@@ -115,12 +117,16 @@ func views(ctx context.Context, env ops.Env, rows []dbgen.Customer) ([]*Customer
 	if err != nil {
 		return nil, err
 	}
+	aliases, err := alias.Load(ctx, env.Q, env.Caller.StoreID, alias.KindCustomer, customerIDs)
+	if err != nil {
+		return nil, err
+	}
 	byCustomer := map[uuid.UUID][]SafetyLabel{}
 	for _, l := range labels {
 		byCustomer[l.CustomerID] = append(byCustomer[l.CustomerID], SafetyLabel{ID: l.ID, Kind: l.Kind, Source: l.Source, Note: l.Note, ObservedOn: l.ObservedOn.Time.Format(time.DateOnly), RecordedBy: l.RecordedBy, CreatedAt: l.CreatedAt.Time})
 	}
 	for _, row := range rows {
-		c := &Customer{ID: row.ID, Name: row.Name, Phone: row.Phone, Gender: row.Gender, Note: row.Note, HairTexture: row.HairTexture, Preferences: row.Preferences, Dislikes: row.Dislikes, Unidentified: row.Phone == nil, MergedInto: row.MergedInto, CreatedAt: row.CreatedAt.Time, ActiveSafetyLabels: []SafetyLabel{}}
+		c := &Customer{ID: row.ID, Name: row.Name, Phone: row.Phone, Gender: row.Gender, Note: row.Note, HairTexture: row.HairTexture, Preferences: row.Preferences, Dislikes: row.Dislikes, Aliases: alias.Of(aliases, row.ID), Unidentified: row.Phone == nil, MergedInto: row.MergedInto, CreatedAt: row.CreatedAt.Time, ActiveSafetyLabels: []SafetyLabel{}}
 		if row.SourceID != nil {
 			c.Source = sources[*row.SourceID]
 		}

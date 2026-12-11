@@ -90,11 +90,11 @@ func TestDeidentifySendsCodesAndMasksPhonesThenShowsNames(t *testing.T) {
 func TestDeidentifySkipsSingleCharacterNames(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "李"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "李老师来了"}}, nil)
+	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "李某来了"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inner.got[0][0].Content != "李老师来了" {
+	if inner.got[0][0].Content != "李某来了" {
 		t.Errorf("single-character name replaced: %q", inner.got[0][0].Content)
 	}
 }

@@ -238,7 +238,7 @@ func draftArgs(name string) map[string]any {
 }
 
 func remindMeArgs(subject storeai.Subject) map[string]any {
-	return map[string]any{"tier": "now", "subject_kind": subject.Kind, "subject_id": subject.ID, "body": "这张券还没关联单据"}
+	return map[string]any{"subject_kind": subject.Kind, "subject_id": subject.ID, "body": "这张券还没关联单据"}
 }
 
 func staffDrafts(t *testing.T, shop *optest.Shop, staff uuid.UUID) []uuid.UUID {

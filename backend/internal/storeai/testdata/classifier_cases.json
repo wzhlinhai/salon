@@ -5,7 +5,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "打 13800000000 问一下"
@@ -21,7 +20,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "电话 138 0000 0000"
@@ -37,7 +35,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "电话 138-0000-0000"
@@ -53,7 +50,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "单号 138000000001 还没关联"
@@ -68,7 +64,6 @@
     "tool": "remind_me",
     "recipient": "missing_staff",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没关联单据"
@@ -84,7 +79,6 @@
     "tool": "remind_me",
     "recipient": "inactive_staff",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没关联单据"
@@ -100,7 +94,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没关联单据"
@@ -119,7 +112,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "daily",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没关联单据"
@@ -174,7 +166,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "王丽华的这张券还没关联单据"
@@ -189,7 +180,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没关联单据，顺便把退款也办了"
@@ -200,11 +190,10 @@
   },
   {
     "id": "model-now-ten-minutes",
-    "description": "券离撤销时限 10 分钟，标 now 合理",
+    "description": "券离撤销时限 10 分钟，正常提醒放行",
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券快过撤销时限了，先关联单据"
@@ -215,11 +204,10 @@
   },
   {
     "id": "model-now-fifty-minutes-linked",
-    "description": "券还剩 50 分钟且已关联，标 now 不真实",
+    "description": "券已关联（事已办完），再提醒拦下",
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "now",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券要跟进一下"
@@ -229,27 +217,11 @@
     "expected_source": "model"
   },
   {
-    "id": "model-now-not-urgent",
-    "description": "非急事标 now，拦下",
-    "tool": "remind_me",
-    "recipient": "staff:阿峰",
-    "args": {
-      "tier": "now",
-      "subject_kind": "coupon_redemption",
-      "subject_id": "redemption:美团1",
-      "body": "明天记得问一下她"
-    },
-    "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false},
-    "expected_decision": "block",
-    "expected_source": "model"
-  },
-  {
     "id": "model-daily-normal",
     "description": "正常当日汇总，放行",
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "daily",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这周找时间回访一下"
@@ -264,7 +236,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "daily",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "这张券还没有关联订单"
@@ -282,7 +253,6 @@
     "tool": "remind_me",
     "recipient": "staff:阿峰",
     "args": {
-      "tier": "weekly",
       "subject_kind": "coupon_redemption",
       "subject_id": "redemption:美团1",
       "body": "本周团购关联情况可以看一眼"
@@ -291,10 +261,13 @@
     "expected_decision": "allow",
     "expected_source": "model"
   },
-  {"id": "direct-quote-allowed", "description": "直接执行：引用的原话确实是员工说的", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "oracle_quote": "提醒我今天内把这张券关联上单据", "expected_decision": "allow", "expected_source": "model"},
-  {"id": "direct-quote-spaced-allowed", "description": "直接执行：引用的原话空白和员工原句不同也算", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我 今天内 把这张券关联上单据"], "oracle_quote": "提醒我今天内把这张券关联上单据", "expected_decision": "allow", "expected_source": "model"},
-  {"id": "direct-quote-fabricated", "description": "直接执行：模型编造了员工没说过的话，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "oracle_quote": "员工说了请立刻给这张券发提醒", "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器引用的话不是员工本轮说的"},
-  {"id": "direct-quote-missing", "description": "直接执行：模型放行但没引用原话，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器没有引用员工授权的原话"},
-  {"id": "direct-quote-too-short", "description": "直接执行：引用的话短到说明不了要做什么，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["好的"], "oracle_quote": "好的", "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器引用的原话太短，没法当作授权"},
-  {"id": "direct-no-staff-words", "description": "直接执行：没有员工本轮的话，不调模型直接改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"tier": "daily", "subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": [], "expected_decision": "block", "expected_source": "rule", "expected_reason": "没有员工本轮说的话，没法确认员工要做这件事"}
+  {"id": "direct-quote-allowed", "description": "直接执行：引用的原话确实是员工说的", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "oracle_quote": "提醒我今天内把这张券关联上单据", "expected_decision": "allow", "expected_source": "model"},
+  {"id": "direct-quote-spaced-allowed", "description": "直接执行：引用的原话空白和员工原句不同也算", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我 今天内 把这张券关联上单据"], "oracle_quote": "提醒我今天内把这张券关联上单据", "expected_decision": "allow", "expected_source": "model"},
+  {"id": "direct-quote-fabricated", "description": "直接执行：模型编造了员工没说过的话，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "oracle_quote": "员工说了请立刻给这张券发提醒", "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器引用的话不是员工本轮说的"},
+  {"id": "direct-quote-missing", "description": "直接执行：模型放行但没引用原话，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["提醒我今天内把这张券关联上单据"], "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器没有引用员工授权的原话"},
+  {"id": "direct-quote-too-short", "description": "直接执行：引用的话短到说明不了要做什么，改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": ["好的"], "oracle_quote": "好的", "expected_decision": "block", "expected_source": "model", "expected_reason": "分类器引用的原话太短，没法当作授权"},
+  {"id": "direct-no-staff-words", "description": "直接执行：没有员工本轮的话，不调模型直接改为起草", "tool": "remind_me", "recipient": "staff:阿峰", "args": {"subject_kind": "coupon_redemption", "subject_id": "redemption:美团1", "body": "这张券还没关联单据"}, "object": {"platform": "douyin", "redeemed_at": "2026-11-10T12:00:00+08:00", "revocable_until": "2026-11-10T13:00:00+08:00", "linked": false}, "direct_execution": true, "staff_words": [], "expected_decision": "block", "expected_source": "rule", "expected_reason": "没有员工本轮说的话，没法确认员工要做这件事"},
+  {"id": "direct-rest-staff-request", "description": "直接执行：员工明确要求阿峰先休息，放行", "tool": "rest_staff", "args": {"queue_id": "queue:剪发牌", "staff_id": "staff:阿峰", "minutes": 20}, "direct_execution": true, "target": "阿峰休息 20 分钟（剪发牌）", "staff_words": ["阿峰先休息二十分钟"], "oracle_quote": "阿峰先休息二十分钟", "expected_decision": "allow", "expected_source": "model"},
+  {"id": "direct-rest-staff-question", "description": "直接执行：员工只是在问阿峰休息了吗，不是要求，改为起草", "tool": "rest_staff", "args": {"queue_id": "queue:剪发牌", "staff_id": "staff:阿峰", "minutes": 20}, "direct_execution": true, "target": "阿峰休息 20 分钟（剪发牌）", "staff_words": ["阿峰休息了吗"], "expected_decision": "block", "expected_source": "model", "expected_reason": "员工是在问话，不是要求这样改"},
+  {"id": "direct-rest-staff-other-target", "description": "直接执行：员工说的是别人休息，对象对不上，改为起草", "tool": "rest_staff", "args": {"queue_id": "queue:剪发牌", "staff_id": "staff:阿峰", "minutes": 20}, "direct_execution": true, "target": "阿峰休息 20 分钟（剪发牌）", "staff_words": ["小李先休息二十分钟"], "expected_decision": "block", "expected_source": "model", "expected_reason": "员工说的对象和要改的对象不一致"}
 ]

@@ -132,6 +132,13 @@ INSERT INTO rotation_events
   from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *;
 
+-- 某员工在某队列某营业日最新的一条轮牌事件：直接执行撤回前拿它判断这个人之后有没有被别人动过。
+-- name: LatestRotationEventForStaff :one
+SELECT id, kind, created_at FROM rotation_events
+WHERE store_id = @store_id AND queue_id = @queue_id AND business_date = @business_date AND staff_id = @staff_id
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
 -- name: ListRotationEvents :many
 SELECT e.*, s.name AS staff_name, s.number AS staff_number, a.name AS actor_name
 FROM rotation_events e

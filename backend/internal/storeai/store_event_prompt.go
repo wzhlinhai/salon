@@ -17,7 +17,7 @@ const (
 
 // storeEventPrompt 只选本轮事件用得到的流程，同类事件的固定段顺序始终相同。
 func storeEventPrompt(events []dbgen.AiInboxEvent) string {
-	var coupon, handover, aftersale, payroll, revisit bool
+	var coupon, handover, aftersale, payroll, revisit, trend, trendDraft bool
 	for _, event := range events {
 		switch event.Kind {
 		case EventCouponRedeemed, EventCouponUnlinked, EventCouponLinked, EventCouponRevoked:
@@ -34,6 +34,8 @@ func storeEventPrompt(events []dbgen.AiInboxEvent) string {
 			if err := json.Unmarshal(event.Payload, &payload); err == nil {
 				payroll = payroll || payload.Key == PayrollPrecheck
 				revisit = revisit || payload.Key == RevisitList
+				trend = trend || payload.Key == TrendBrief
+				trendDraft = trendDraft || payload.Key == TrendDraft
 			}
 		}
 	}
@@ -47,6 +49,8 @@ func storeEventPrompt(events []dbgen.AiInboxEvent) string {
 		{aftersale, aftersaleEventPrompt},
 		{payroll, payrollEventPrompt},
 		{revisit, revisitEventPrompt},
+		{trend, trendEventPrompt},
+		{trendDraft, trendDraftEventPrompt},
 	} {
 		if block.needed {
 			prompt.WriteString(block.text)

@@ -72,7 +72,7 @@ async function restore(version: Version) {
     emit('restored', scope, data.path, data.content)
     if (!current()) return
     open.value = false
-    toast.add({ title: '已恢复成这一版，AI 以后按它来' })
+    toast.add({ title: '已恢复此版本' })
   } finally {
     restoring.value = ''
   }
@@ -80,11 +80,11 @@ async function restore(version: Version) {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="`「${title}」以前的样子`">
+  <UModal v-model:open="open" :title="`「${title}」历史版本`">
     <template #body>
       <ListSkeleton v-if="!versions && !loadError" />
-      <LoadError v-else-if="!versions" title="以前的版本没有读出来" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!versions.length" title="还没有以前的版本" />
+      <LoadError v-else-if="!versions" title="历史版本加载失败" :hint="loadError" @retry="load()" />
+      <EmptyState v-else-if="!versions.length" title="暂无历史版本" />
       <ul v-else class="divide-y divide-default border-y border-default" data-testid="memory-versions">
         <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
           <details @toggle="toggle(version, $event)">
@@ -95,14 +95,14 @@ async function restore(version: Version) {
             </summary>
             <div class="mt-2 ps-6">
               <p v-if="!version.existed" class="text-meta text-muted">那次之前这份文件已经删掉了，没有可恢复的内容。</p>
-              <p v-else-if="reading[version.id]" class="text-meta text-muted">正在读…</p>
+              <p v-else-if="reading[version.id]" class="text-meta text-muted">加载中…</p>
               <template v-else-if="version.id in contents">
                 <p class="mb-1 text-meta text-muted">这是那次改动之前的样子：</p>
                 <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-version-content">{{ contents[version.id] || '（空的）' }}</pre>
               </template>
-              <p v-else class="text-meta text-muted">没读出来，收起再展开试一次。</p>
+              <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
               <div v-if="version.existed && version.id in contents" class="mt-2">
-                <UButton size="sm" color="neutral" variant="outline" :aria-label="`恢复成这一版：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复成这一版</UButton>
+                <UButton size="sm" color="neutral" variant="outline" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
               </div>
             </div>
           </details>

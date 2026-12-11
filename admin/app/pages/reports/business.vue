@@ -199,7 +199,7 @@ function cell(value: string | number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
@@ -229,7 +229,7 @@ function cell(value: string | number) {
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ periodText(row.period) }}</th>
                 <template v-if="idle(row)">
                   <td class="px-3 text-right text-dimmed">—</td>
-                  <td :colspan="methodCount + 2 + (report.totals.void_count ? 1 : 0)" class="px-3 text-dimmed">没开单</td>
+                  <td :colspan="methodCount + 2 + (report.totals.void_count ? 1 : 0)" class="px-3 text-dimmed">无营业</td>
                 </template>
                 <template v-else>
                   <td class="px-3 text-right font-medium whitespace-nowrap" :class="cell(row.service_revenue)" data-col="service_revenue">{{ yuanCell(row.service_revenue) }}</td>

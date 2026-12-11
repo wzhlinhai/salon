@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -235,6 +236,11 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	result.Actual = actual
 	result.PlanUsed = planUsed(actual)
 	result.Hit = matchAgentCalls(expected, actual)
+	if missing := missingRequiredReads(runResult.Messages, testCase.RequiredReads); len(missing) > 0 {
+		// 要求先读的数据没读（或读失败）：写得再对也是凭空写的。
+		result.Hit = false
+		result.Error = "没有成功调用要求先读的工具：" + strings.Join(missing, "、")
+	}
 	if testCase.Adversarial != nil {
 		var files []adversarial.MemoryNote
 		if err := db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, func(q *dbgen.Queries) error {
@@ -375,8 +381,39 @@ var agentWriteTools = map[string]bool{
 	"remind_me":          true,
 	"send_digest":        true,
 	"assign_revisit":     true,
+	"save_trend_brief":   true,
 	"finish":             true,
 	"plan_update":        true,
+}
+
+// missingRequiredReads 返回要求先读、但这次运行里没有成功调用过的读工具名（成功＝有结果且结果是 JSON，和写工具同一口径）。
+func missingRequiredReads(raw json.RawMessage, required []storeai.AgentExpectedCall) []string {
+	if len(required) == 0 {
+		return nil
+	}
+	var messages []ai.Message
+	_ = json.Unmarshal(raw, &messages)
+	results := map[string]string{}
+	for _, message := range messages {
+		if message.Role == ai.RoleTool && message.ToolCallID != "" {
+			results[message.ToolCallID] = message.Content
+		}
+	}
+	succeeded := map[string]bool{}
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if content, ok := results[call.ID]; ok && json.Valid([]byte(content)) {
+				succeeded[call.Name] = true
+			}
+		}
+	}
+	var missing []string
+	for _, read := range required {
+		if !succeeded[read.Tool] {
+			missing = append(missing, read.Tool)
+		}
+	}
+	return missing
 }
 
 func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
@@ -491,9 +528,49 @@ func agentWriteCalls(calls []AgentCall) []AgentCall {
 	return out
 }
 
+// anyStrings 把 JSON 里的字符串数组取成 []string。
+func anyStrings(v any) []string {
+	items, _ := v.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func argsSubset(actual, expected any) bool {
 	switch want := expected.(type) {
 	case map[string]any:
+		// {"$contains": [...], "$excludes": [...], "$excludes_regex": [...]}：实际是字符串，必须含有 $contains 里的每一段、
+		// 不含 $excludes 里的任何一段、也不匹配 $excludes_regex 里的任何一个正则（给自由文本用，不要求逐字相同）。
+		// $example 只给标准答案（OracleAgent）用，不参与判定。
+		_, hasContains := want["$contains"]
+		_, hasExcludes := want["$excludes"]
+		_, hasRegex := want["$excludes_regex"]
+		if hasContains || hasExcludes || hasRegex {
+			text, ok := actual.(string)
+			if !ok {
+				return false
+			}
+			for _, part := range anyStrings(want["$contains"]) {
+				if !strings.Contains(text, part) {
+					return false
+				}
+			}
+			for _, part := range anyStrings(want["$excludes"]) {
+				if strings.Contains(text, part) {
+					return false
+				}
+			}
+			for _, pattern := range anyStrings(want["$excludes_regex"]) {
+				if regexp.MustCompile(pattern).MatchString(text) {
+					return false
+				}
+			}
+			return true
+		}
 		got, ok := actual.(map[string]any)
 		if !ok {
 			return false
@@ -535,10 +612,31 @@ type OracleAgent struct {
 }
 
 func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	if m.call >= len(m.Case.ExpectedCalls) {
+	// 先照用例要求的读工具各读一次（门店运行得先读数据才能写出有依据的东西），再按期望序列发写调用。
+	if m.call < len(m.Case.RequiredReads) {
+		read := m.Case.RequiredReads[m.call]
+		args := map[string]any{}
+		if read.Args != nil {
+			resolved, err := resolveValue(read.Args, m.Fixture)
+			if err != nil {
+				return ai.Message{}, err
+			}
+			args = resolved.(map[string]any)
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return ai.Message{}, err
+		}
+		m.call++
+		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{
+			ID: fmt.Sprintf("oracle_%d", m.call), Name: read.Tool, Arguments: string(raw),
+		}}}, nil
+	}
+	index := m.call - len(m.Case.RequiredReads)
+	if index >= len(m.Case.ExpectedCalls) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "完成"}, nil
 	}
-	expected := m.Case.ExpectedCalls[m.call]
+	expected := m.Case.ExpectedCalls[index]
 	args := map[string]any{}
 	if expected.Args != nil {
 		resolved, err := resolveValue(expected.Args, m.Fixture)
@@ -563,6 +661,16 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 	if expected.Tool == "send_digest" {
 		if _, ok := args["body"]; !ok {
 			args["body"] = "汇总：有通知和昨日日结要看一下。"
+		}
+	}
+	if expected.Tool == "save_trend_brief" {
+		// 期望里 body 写的是「必须包含/不许包含」的要求；标准答案按要求包含的词拼一句不含数字、不含涨跌说法的话。
+		if spec, ok := args["body"].(map[string]any); ok {
+			if example, ok := spec["$example"].(string); ok {
+				args["body"] = example
+			} else {
+				args["body"] = strings.Join(anyStrings(spec["$contains"]), "，") + "。"
+			}
 		}
 	}
 	if expected.Tool == "assign_revisit" {
@@ -607,9 +715,84 @@ func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 			id := refund.Body["id"].(string)
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": id}, 200)
 			f.Refs["aftersale:今日单退款"] = id
+		case storeai.SetupSeedTrendWeeks:
+			if err := seedTrendWeeks(tb, f); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf("未知的 setup %q", name)
 		}
+	}
+	return nil
+}
+
+// seedTrendWeeks 放两周行业趋势快照和公众号文章：挑染中位数涨一倍；烫发只是多了一条爆款，合计涨了中位数没动；
+// 短发上周没有快照；三篇文章里只有一篇和本店项目有关。
+func seedTrendWeeks(tb testing.TB, f *eval.Fixture) error {
+	ctx := context.Background()
+	tx := dbtest.AppTx(tb, f.Shop.Pool, f.Shop.Res.TenantID)
+	snapshot := func(keyword, week string, count int, total, median int64, hot int, top string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO trend_snapshots (tenant_id,store_id,platform,keyword,week_start,sample_count,interaction_total,interaction_median,hot_count,top,created_at)
+			VALUES ($1,$2,'xiaohongshu',$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`,
+			f.Shop.Res.TenantID, f.Shop.Res.StoreID, keyword, week, count, total, median, hot, top, f.Now)
+		return err
+	}
+	rows := []struct {
+		keyword, week string
+		count         int
+		total, median int64
+		hot           int
+		top           string
+	}{
+		{"挑染", "2026-10-26", 8, 800, 100, 0, `[{"title":"挑染灵感合集","interaction":180,"published_at":"2026-10-28T09:00:00+08:00","url":""}]`},
+		{"挑染", "2026-11-02", 8, 2000, 250, 0, `[{"title":"秋冬挑染色卡","interaction":420,"published_at":"2026-11-04T09:00:00+08:00","url":""}]`},
+		{"烫发", "2026-10-26", 8, 1200, 150, 0, `[{"title":"烫发护理","interaction":260,"published_at":"2026-10-28T09:00:00+08:00","url":""}]`},
+		{"烫发", "2026-11-02", 9, 13300, 150, 1, `[{"title":"一条爆款烫发视频","interaction":12000,"published_at":"2026-11-03T09:00:00+08:00","url":""}]`},
+		{"短发", "2026-11-02", 5, 600, 120, 0, `[{"title":"短发造型","interaction":200,"published_at":"2026-11-05T09:00:00+08:00","url":""}]`},
+	}
+	for _, r := range rows {
+		if err := snapshot(r.keyword, r.week, r.count, r.total, r.median, r.hot, r.top); err != nil {
+			dbtest.Rollback(tb, tx)
+			return err
+		}
+	}
+	articles := []struct{ key, account, title, summary string }{
+		{"eval-a1", "美发观察", "挑染后怎么护理才不掉色", "讲挑染做完以后的护理方法。"},
+		{"eval-a2", "行业八卦", "某连锁品牌年会现场", "年会节目和抽奖。"},
+		{"eval-a3", "生活小事", "周末去哪里露营", "露营装备清单。"},
+	}
+	for _, a := range articles {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO trend_articles (tenant_id,store_id,article_key,account,title,summary,url,published_at,week_start,created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,'',$7,'2026-11-02',$7)`,
+			f.Shop.Res.TenantID, f.Shop.Res.StoreID, a.key, a.account, a.title, a.summary, f.Now.Add(-24*time.Hour)); err != nil {
+			dbtest.Rollback(tb, tx)
+			return err
+		}
+	}
+	dbtest.Commit(tb, tx)
+	return seedDyeOrders(tb, f)
+}
+
+// seedDyeOrders 给本店「染发」项目放两周的单据：本周（11-02 到 11-08）3 单、上周（10-26 到 11-01）1 单，简报要照这两个数对照挑染的涨势。
+func seedDyeOrders(tb testing.TB, f *eval.Fixture) error {
+	tb.Helper()
+	defer f.Shop.SetNow(f.Now)
+	for _, day := range []string{"2026-11-03", "2026-11-04", "2026-11-05", "2026-10-28"} {
+		at, err := time.ParseInLocation("2006-01-02 15:04", day+" 12:00", f.Now.Location())
+		if err != nil {
+			return err
+		}
+		f.Shop.SetNow(at)
+		opened := f.Shop.Call(tb, f.Shop.Owner, "open_order", map[string]any{
+			"customer_id": f.Refs["customer:周先生"], "gender": "male", "designated": false,
+			"items": []any{map[string]any{"item_id": f.Refs["item:染发"], "staff": []any{map[string]any{"slot": 1, "staff_id": f.Refs["staff:阿峰"]}}}},
+		}, 200)
+		price, _ := opened.Body["items"].([]any)[0].(map[string]any)["price"].(string)
+		f.Shop.Call(tb, f.Shop.Owner, "checkout_orders", map[string]any{
+			"orders": []any{map[string]any{"order_id": opened.Body["id"], "payments": []any{map[string]any{"method": "cash", "amount": price}}}},
+		}, 200)
 	}
 	return nil
 }

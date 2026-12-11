@@ -35,6 +35,7 @@ type Staff struct {
 	SelfBookable  bool       `json:"self_bookable" doc:"顾客能否在小程序自助预约该员工"`
 	DeactivatedAt *time.Time `json:"deactivated_at,omitempty"`
 	Roles         []Ref      `json:"roles"`
+	Aliases       []string   `json:"aliases" doc:"员工的别名（店里平时的叫法），不含正式姓名"`
 }
 
 // GrantSpec 是角色里的一项权限及其限制。
@@ -58,6 +59,7 @@ func Register(r *ops.Registry) {
 	registerStaff(r)
 	registerRoles(r)
 	registerLevels(r)
+	registerAliases(r)
 }
 
 func specFromGrant(p ops.Permission, g ops.Grant) GrantSpec {

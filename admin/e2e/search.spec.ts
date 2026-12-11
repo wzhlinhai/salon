@@ -114,8 +114,8 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
   const form = page.getByRole('dialog', { name: '新顾客' })
   await expect(form.getByLabel('手机号', { exact: true })).toHaveValue(`${fresh.slice(0, 3)} ${fresh.slice(3, 7)} ${fresh.slice(7)}`)
   // 输完称呼按回车就是「建好，开单」。
-  await form.getByLabel('怎么称呼', { exact: true }).fill(`新客${suffix}`)
-  await form.getByLabel('怎么称呼', { exact: true }).press('Enter')
+  await form.getByLabel('称呼', { exact: true }).fill(`新客${suffix}`)
+  await form.getByLabel('称呼', { exact: true }).press('Enter')
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(`新客${suffix}`)
 })
 
@@ -134,7 +134,7 @@ test('Ctrl K 搜到不止一位顾客时，按 Tab 换「直接做」对着的�
   const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill(suffix)
   const order = dialog.getByRole('option', { name: /^给换人.+开单/ })
-  await expect(order).toContainText('Tab 换人')
+  await expect(order).toContainText('Tab 切换顾客')
   const first = (await order.textContent()) ?? ''
   // 方向键走到「给…开单」，按 Tab 换人：高亮留在这一行，焦点还在搜索框里。
   while (await order.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
@@ -164,7 +164,7 @@ test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的�
     return route.abort()
   })
   await page.keyboard.press('Control+k')
-  await expect(page.getByText('员工没有读出来', { exact: true })).toBeVisible()
+  await expect(page.getByText('员工加载失败', { exact: true })).toBeVisible()
   expect(asked).toBe(1)
   await input.fill('王老板')
   await expect(dialog.getByRole('option', { name: /王老板/ }).first()).toBeVisible()

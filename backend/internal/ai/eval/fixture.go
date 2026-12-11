@@ -148,6 +148,11 @@ func Seed(t testing.TB) *Fixture {
 		"items": []any{map[string]any{"item_id": dye}},
 	}, 200)
 
+	// 剪发牌：阿峰已在当天轮牌里，直接执行类用例让他休息、再撤回。
+	queue := callID(t, s, s.Owner, "create_rotation_queue", map[string]any{"name": "剪发牌"})
+	s.Call(t, s.Owner, "set_queue_members", map[string]any{"queue_id": queue, "staff_ids": []string{stylistID.String()}}, 200)
+	s.Call(t, s.Owner, "join_rotation", map[string]any{"queue_id": queue, "staff_id": stylistID}, 200)
+
 	deal := callID(t, s, s.Owner, "create_groupbuy_deal", map[string]any{"platform": "meituan", "name": "美团剪发券", "purchase_price": "99.00", "item_id": cut})
 	key := "eval-meituan-1"
 	s.Call(t, s.Owner, "redeem_coupon", groupbuy.CouponRequest{Platform: "meituan", CouponCode: "MT20261110001", Key: key}, 200)
@@ -185,6 +190,7 @@ func Seed(t testing.TB) *Fixture {
 		"appointment:王姐预约":  appointment,
 		"redemption:美团1":    redemption,
 		"deal:美团剪发券":        deal,
+		"queue:剪发牌":         queue,
 		"position:大工":       big,
 		"position:助理":       assistantPosition,
 		"level:首席":          chief,

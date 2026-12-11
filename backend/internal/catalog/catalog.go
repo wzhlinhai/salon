@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
@@ -67,6 +68,7 @@ type Item struct {
 	Category        *ItemCategoryRef `json:"category" doc:"项目类别，未归类时为空"`
 	LevelPrices     []LevelPrice     `json:"level_prices"`
 	Positions       []ItemPosition   `json:"positions"`
+	Aliases         []string         `json:"aliases" doc:"项目的别名（店里平时的叫法），不含正式名称"`
 }
 
 // ItemList 是本店项目列表。
@@ -116,6 +118,11 @@ type UpdateItemCategoryInput struct {
 // ListItemsInput 是列出本店项目的参数。
 type ListItemsInput struct{}
 
+// FindItemsInput 列出项目；填了 Query 时只留名称或别名包含它的项目。
+type FindItemsInput struct {
+	Query string `json:"query,omitempty" maxLength:"40" doc:"按名称或别名查找（不分大小写，包含即命中）；不填列出全部"`
+}
+
 // CreateItemInput 是新建项目的完整价格规则。
 type CreateItemInput struct {
 	Kind            string              `json:"kind,omitempty" enum:"service,goods" doc:"项目的种类，不填时为服务"`
@@ -156,12 +163,15 @@ type ItemPrice struct {
 
 // Register 声明项目目录与价格操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListItemsInput, ItemList]{
-		Name: "list_items", Summary: "列出本店项目及种类、标准价、级别价、会员价和项目岗位", Kind: ops.Read,
+	ops.Register(r, ops.Operation[FindItemsInput, ItemList]{
+		Name: "list_items", Summary: "列出本店项目及种类、标准价、级别价、会员价、项目岗位和别名；可按名称或别名查找", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AIDirect,
-		Handle: func(ctx context.Context, env ops.Env, _ *ListItemsInput) (*ItemList, error) {
+		Handle: func(ctx context.Context, env ops.Env, in *FindItemsInput) (*ItemList, error) {
 			rows, err := env.Q.ListItems(ctx, env.Caller.StoreID)
 			if err != nil {
+				return nil, err
+			}
+			if rows, err = onlyMatching(ctx, env, rows, in.Query); err != nil {
 				return nil, err
 			}
 			items, err := views(ctx, env.Q, env.Caller.StoreID, rows)
@@ -203,6 +213,7 @@ func Register(r *ops.Registry) {
 			return out, err
 		},
 	})
+	registerAliases(r)
 	ops.Register(r, ops.Operation[CreateItemCategoryInput, ItemCategory]{
 		Name: "create_item_category", Summary: "新建项目类别并设置业绩比例", Kind: ops.Write,
 		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createItemCategory,
@@ -302,6 +313,10 @@ func views(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, rows []dbge
 			categoryIDs = append(categoryIDs, *r.CategoryID)
 		}
 	}
+	aliases, err := alias.Load(ctx, q, storeID, alias.KindItem, ids)
+	if err != nil {
+		return nil, err
+	}
 	categoryRows, err := q.GetItemCategories(ctx, dbgen.GetItemCategoriesParams{StoreID: storeID, Ids: categoryIDs})
 	if err != nil {
 		return nil, err
@@ -320,7 +335,7 @@ func views(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, rows []dbge
 				category = &c
 			}
 		}
-		out = append(out, Item{ID: r.ID, Name: r.Name, Kind: r.Kind, Price: r.Price, Discountable: r.Discountable, LaborFeeAmount: r.LaborFeeAmount, LaborFeePercent: r.LaborFeePercent, DurationMinutes: int(r.DurationMinutes), Bookable: r.Bookable, Active: r.Active, CreatedAt: r.CreatedAt.Time, Category: category, MemberPrices: []MemberPrice{}, LevelPrices: []LevelPrice{}, Positions: []ItemPosition{}})
+		out = append(out, Item{ID: r.ID, Name: r.Name, Kind: r.Kind, Price: r.Price, Discountable: r.Discountable, LaborFeeAmount: r.LaborFeeAmount, LaborFeePercent: r.LaborFeePercent, DurationMinutes: int(r.DurationMinutes), Bookable: r.Bookable, Active: r.Active, CreatedAt: r.CreatedAt.Time, Category: category, MemberPrices: []MemberPrice{}, LevelPrices: []LevelPrice{}, Positions: []ItemPosition{}, Aliases: alias.Of(aliases, r.ID)})
 	}
 	for _, m := range members {
 		if i, ok := indices[m.ItemID]; ok {
@@ -705,4 +720,20 @@ func PriceFor(item dbgen.Item, levelID *uuid.UUID, levelPrice, memberPrice *mone
 // UseMemberPrice 判断项目是否按会员价规则取会员价。
 func UseMemberPrice(discountable bool, member *money.Amount, current money.Amount, rule string) bool {
 	return discountable && member != nil && (rule == "member_first" || member.Cmp(current) <= 0)
+}
+
+// onlyMatching 在填了 query 时只留名称或别名命中的项目，保持原有顺序。
+func onlyMatching(ctx context.Context, env ops.Env, rows []dbgen.Item, query string) ([]dbgen.Item, error) {
+	if strings.TrimSpace(query) == "" {
+		return rows, nil
+	}
+	hits, err := alias.Resolve(ctx, env.Q, env.Caller.StoreID, alias.KindItem, query)
+	if err != nil {
+		return nil, err
+	}
+	hit := make(map[uuid.UUID]bool, len(hits))
+	for _, m := range hits {
+		hit[m.ID] = true
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r dbgen.Item) bool { return !hit[r.ID] }), nil
 }

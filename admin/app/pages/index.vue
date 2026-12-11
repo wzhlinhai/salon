@@ -69,7 +69,7 @@ onMounted(retrySettings)
             <span data-testid="home-punch-time" class="tag bg-tag-gray tabular-nums">已打卡 {{ clockTime(todayClockIn) }}</span>
           </p>
         </template>
-        <LoadError v-if="settingsError" title="今天的安排没有读出来" :hint="settingsError" @retry="retrySettings()" />
+        <LoadError v-if="settingsError" title="今日安排加载失败" :hint="settingsError" @retry="retrySettings()" />
         <HomeNext
           v-if="businessDate && can('booking.manage')"
           :date="businessDate"

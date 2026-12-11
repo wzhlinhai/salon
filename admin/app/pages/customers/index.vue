@@ -40,7 +40,7 @@ const activeStaffItems = computed(() => staff.value
 )
 const sortItems = [
   { label: '按上次到店', value: 'last_visit' },
-  { label: '按晚了几天', value: 'overdue' },
+  { label: '按逾期天数', value: 'overdue' },
   { label: '按累计消费', value: 'spend' },
   { label: '按建档时间', value: 'created' }
 ]
@@ -57,9 +57,9 @@ const tiles = computed(() => {
   return [
     { key: 'all' as const, label: '全部', count: s?.all.count, hint: s ? `本月到店 ${s.all.visited_this_month} 位` : '' },
     { key: 'today' as const, label: '今天要来', count: s?.today.count, hint: s?.today.count ? `${s.today.arrived} 位已到店` : '' },
-    { key: 'due' as const, label: '该回来了', count: s?.due.count, hint: s?.due.count ? `${s.due.with_balance} 位卡里有余额` : '' },
-    { key: 'balance' as const, label: '卡里有余额', count: s?.balance.count, hint: s?.balance.count ? `合计 ${yuanFixed(s.balance.stored_total)}` : '' },
-    { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位还没来第二次` : '' },
+    { key: 'due' as const, label: '待回访', count: s?.due.count, hint: s?.due.count ? `${s.due.with_balance} 位有储值余额` : '' },
+    { key: 'balance' as const, label: '有储值余额', count: s?.balance.count, hint: s?.balance.count ? `合计 ${yuanFixed(s.balance.stored_total)}` : '' },
+    { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位未复购` : '' },
     { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天没来' }
   ]
 })
@@ -69,8 +69,8 @@ const activeHint = computed(() => tiles.value.find(t => t.key === segment.value)
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
   all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点右上角新建' },
   today: { title: '今天没有预约的顾客', hint: '' },
-  due: { title: '没有该回来的顾客', hint: '按每位顾客自己的到店间隔算，过了间隔还没约的会出现在这里' },
-  balance: { title: '没有卡里有余额的顾客', hint: '' },
+  due: { title: '没有待回访的顾客', hint: '按每位顾客自己的到店间隔算，过了间隔还没约的会出现在这里' },
+  balance: { title: '没有储值余额的顾客', hint: '' },
   new: { title: '最近 30 天没有新客', hint: '' },
   sleeping: { title: '没有沉睡顾客', hint: '超过 90 天没来的顾客会出现在这里' }
 }
@@ -207,7 +207,7 @@ function rowMeta(row: Overview) {
     ? ['上次', monthDay(row.last_visit_date), row.last_visit_items.join('、'), row.last_visit_staff.map(s => s.name).join('、')].filter(Boolean).join(' ')
     : ''
   return [
-    row.cycle_days ? `平时 ${span(row.cycle_days, Math.round)}` : '',
+    row.cycle_days ? `周期 ${span(row.cycle_days, Math.round)}` : '',
     last,
     row.customer.responsible ? `${row.customer.responsible.name}负责` : ''
   ].filter(Boolean).join(' · ')
@@ -233,8 +233,8 @@ function rowCards(row: Overview) {
 // 该回来了按晚了几天排时分两段：晚了一周以上的先打。其余情况不分段。
 const groups = computed(() => segment.value === 'due' && sort.value === 'overdue'
   ? [
-      { title: '晚了 1 周以上', rows: items.value.filter(r => (r.overdue_days ?? 0) >= 7) },
-      { title: '晚了不到 1 周', rows: items.value.filter(r => (r.overdue_days ?? 0) < 7) }
+      { title: '逾期 1 周以上', rows: items.value.filter(r => (r.overdue_days ?? 0) >= 7) },
+      { title: '逾期不足 1 周', rows: items.value.filter(r => (r.overdue_days ?? 0) < 7) }
     ].filter(g => g.rows.length)
   : [{ title: '', rows: items.value }])
 
@@ -386,7 +386,7 @@ async function handover() {
       <div class="flex min-h-7 flex-wrap items-center gap-2">
         <span v-if="responsibleName" class="inline-flex h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
           <span class="text-muted">负责人 是</span>{{ responsibleName }}
-          <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="去掉负责人筛选" @click="responsible = NONE">
+          <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="清除负责人筛选" @click="responsible = NONE">
             <UIcon name="i-lucide-x" class="size-3.5" />
           </button>
         </span>
@@ -434,7 +434,7 @@ async function handover() {
             </div>
             <div class="shrink-0 text-right">
               <p class="flex items-center justify-end gap-2 tabular-nums">
-                <span v-if="row.overdue_days" class="tag bg-tag-yellow">晚了 {{ span(row.overdue_days) }}</span>
+                <span v-if="row.overdue_days" class="tag bg-tag-yellow">逾期 {{ span(row.overdue_days) }}</span>
                 {{ rowSince(row) }}
               </p>
               <p class="text-meta text-muted tabular-nums">{{ rowCards(row) }}</p>
@@ -442,7 +442,7 @@ async function handover() {
           </div>
         </div>
       </section>
-      <LoadError v-if="loadError && !loading" title="顾客名册没有读出来" :hint="loadError" @retry="load()" />
+      <LoadError v-if="loadError && !loading" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
         <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客">
           <UButton color="neutral" variant="outline" @click="clearFilters">清除筛选</UButton>
@@ -461,14 +461,14 @@ async function handover() {
     <div v-if="can('customer.assign') && selected.length" class="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
       <div class="pointer-events-auto flex items-center gap-1 rounded-card bg-inverted p-2 ps-4 text-sm text-white shadow-lift" role="toolbar" aria-label="批量操作" data-testid="bulk-bar">
         <span class="me-2 tabular-nums" aria-live="polite">选了 {{ selected.length }} 位</span>
-        <button type="button" class="h-8 rounded-md bg-white/10 px-3 hover:bg-white/20" @click="openAssign">交给别人负责</button>
+        <button type="button" class="h-8 rounded-md bg-white/10 px-3 hover:bg-white/20" @click="openAssign">更换负责人</button>
         <button type="button" class="grid size-8 place-items-center rounded-md text-white/70 hover:bg-white/10 hover:text-white" aria-label="取消选择" @click="selected = []">
           <UIcon name="i-lucide-x" class="size-4" />
         </button>
       </div>
     </div>
     <NewCustomerModal v-model:open="createOpen" />
-    <UModal v-if="can('customer.assign')" v-model:open="assignOpen" title="交给别人负责" :description="`选中的 ${selected.length} 位顾客交给谁负责。`">
+    <UModal v-if="can('customer.assign')" v-model:open="assignOpen" title="更换负责人" :description="`为选中的 ${selected.length} 位顾客指定新负责人。`">
       <template #body>
         <UFormField label="负责人">
           <USelect v-model="assignStaff" :items="[{ label: '不设负责人', value: NONE }, ...activeStaffItems]" class="w-full" />
@@ -476,7 +476,7 @@ async function handover() {
       </template>
       <template #footer>
         <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assigning" @click="assign">交给 TA</UButton>
+          <UButton :loading="assigning" @click="assign">确认</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -484,10 +484,10 @@ async function handover() {
       <template #body>
         <div class="space-y-5">
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="交出的员工">
+            <UFormField label="原负责人">
               <USelect v-model="fromStaff" :items="staffItems" class="w-full" />
             </UFormField>
-            <UFormField label="接手的员工">
+            <UFormField label="新负责人">
               <USelect v-model="toStaff" :items="activeStaffItems" class="w-full" />
             </UFormField>
           </div>
@@ -496,8 +496,8 @@ async function handover() {
       <template #footer>
         <ModalActions @cancel="handoverOpen = false">
           <template #leading>
-            <span v-if="!fromStaff || !toStaff" class="text-meta text-muted">选好交出和接手的员工</span>
-            <span v-else-if="fromStaff === toStaff" class="text-meta text-muted">交出和接手不能是同一位员工</span>
+            <span v-if="!fromStaff || !toStaff" class="text-meta text-muted">请选择原负责人和新负责人</span>
+            <span v-else-if="fromStaff === toStaff" class="text-meta text-muted">原负责人和新负责人不能相同</span>
           </template>
           <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">交接</UButton>
         </ModalActions>

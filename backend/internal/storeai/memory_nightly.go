@@ -58,7 +58,7 @@ const memoryNightlyPrompt = "你是门店 AI 的记忆整理员，每晚整理�
 	"如果主题页里支撑这条规则的条目也已不成立，在 topics 里用 replaces 一并替代。" +
 	"core.md 有大小上限，只放最常用、最稳定的规则，宁缺毋滥。\n" +
 	"notes/ 下 kind 只能是 preference、correction、practice；不写手机号和顾客姓名（顾客只记编号）；不要改删没出现在输入里的旧文件。\n" +
-	"只输出一个 JSON 对象，不要其他文字：{\"corrections\":[{\"path\":\"notes/<名>.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}]," +
+	"输出一个 JSON 对象：{\"corrections\":[{\"path\":\"notes/<名>.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}]," +
 	"\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}],\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md 或 R1\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]," +
 	"\"promote\":[{\"rule\":\"一行规则\",\"topic\":\"topics/<名>.md\",\"entries\":[\"主题页里仍有效的条目整行\"]}],\"demote\":[{\"line\":\"core.md 里被推翻的整行\",\"note\":\"notes/<名>.md 或 R1\"}]}。" +
 	"没有要做的就把列表留空。"

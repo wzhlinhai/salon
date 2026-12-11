@@ -83,7 +83,7 @@ watch(view, (v) => {
   if (v !== 'line') redLine.value = ''
 })
 const viewItems = computed(() => {
-  const items: { key: View, label: string, count: number }[] = [{ key: 'all', label: '全部权限', count: catalogue.value.length }, { key: 'diff', label: '只看有差别的', count: diffCount.value }]
+  const items: { key: View, label: string, count: number }[] = [{ key: 'all', label: '全部权限', count: catalogue.value.length }, { key: 'diff', label: '仅显示差异', count: diffCount.value }]
   const line = RED_LINES.find(l => l.key === redLine.value)
   if (line) items.push({ key: 'line', label: `只看${line.label}`, count: line.permissions.length })
   return items
@@ -226,7 +226,7 @@ async function remove(role: Role) {
       <UButton @click="openEditor(null)">新建角色</UButton>
     </PageActions>
 
-    <LoadError v-if="loadError && !roles.length" title="角色没有读出来" :hint="loadError" @retry="load()" />
+    <LoadError v-if="loadError && !roles.length" title="角色加载失败" :hint="loadError" @retry="load()" />
     <template v-else-if="catalogue.length">
       <!-- 红线：老板最要盯的三类事，写出除老板以外谁能做；点一条，下面的表只留那几项。 -->
       <div class="grid border-y border-default sm:grid-cols-3 sm:divide-x sm:divide-default" data-testid="red-lines">
@@ -245,7 +245,7 @@ async function remove(role: Role) {
       </div>
 
       <div class="flex flex-wrap items-center gap-3">
-        <ViewTabs v-model="view" label="看哪些权限" :items="viewItems" />
+        <ViewTabs v-model="view" label="权限范围" :items="viewItems" />
         <p v-if="owner" class="ms-auto flex items-center gap-2 text-sm text-muted">
           <PersonAvatar :name="owner.name" size="sm" />{{ owner.name }}<span class="tag bg-tag-gray">内置 · 全部权限</span>
         </p>
@@ -290,7 +290,7 @@ async function remove(role: Role) {
                 <button
                   type="button"
                   class="grid h-9 w-full place-items-center hover:bg-hover"
-                  :aria-label="`${r.name}：${d.label}${grantOf(r, d.name) ? (limitText(grantOf(r, d.name)!) ? `，限${limitText(grantOf(r, d.name)!)}` : '，能做') : '，不能做'}`"
+                  :aria-label="`${r.name}：${d.label}${grantOf(r, d.name) ? (limitText(grantOf(r, d.name)!) ? `，限${limitText(grantOf(r, d.name)!)}` : '，允许') : '，不允许'}`"
                   @click="openEditor(r, d.name)"
                 >
                   <template v-if="grantOf(r, d.name)">
@@ -304,9 +304,9 @@ async function remove(role: Role) {
         </table>
       </div>
       <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
-        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink" aria-hidden="true" />能做</span>
-        <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>能做，但只限本人的、当天的</span>
-        <span>空着是不能做。点格子或角色名修改。</span>
+        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink" aria-hidden="true" />允许</span>
+        <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>允许，仅限本人当天的数据</span>
+        <span>空白表示不允许。点击格子或角色名修改。</span>
       </p>
     </template>
 
@@ -389,7 +389,7 @@ async function remove(role: Role) {
         </ul>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不删了" @cancel="removeOpen = false">
+        <ModalActions cancel-label="取消" @cancel="removeOpen = false">
           <template #leading>
             <span class="text-meta text-muted">删了不能恢复</span>
           </template>

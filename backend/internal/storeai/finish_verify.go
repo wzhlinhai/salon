@@ -62,7 +62,7 @@ func verifyCause(err error) string {
 // verifySystemPrompt 是收尾核对的系统提示：只信工具结果，模型自己的话不算依据。
 const verifySystemPrompt = "你是门店 AI 的收尾核对员。下面给你一次运行要办的事、计划清单、和这次运行里实际发生的工具调用及其结果。" +
 	"请只根据工具结果判断这些事是否真的办完了：清单里的每一步、事件要求的每件事都要有工具结果能证明。工具结果里出错的调用不算办成；模型自己的说法不算依据，也没有提供给你。\n" +
-	"只输出一个 JSON 对象，不要其他文字：{\"done\":true或false,\"reason\":\"没办完时缺什么，不超过 200 字\"}。"
+	"输出一个 JSON 对象：{\"done\":true或false,\"reason\":\"没办完时缺什么，不超过 200 字\"}。"
 
 // verifyVerdict 是收尾核对的回复。
 type verifyVerdict struct {
@@ -178,7 +178,7 @@ func (rc *runContext) handBack(plan []planItem, reason string) error {
 func (rc *runContext) askVerifier(ctx context.Context, input string, timeout time.Duration) (verdict verifyVerdict, ok bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	reply, err := ai.ChatRecorded(ctx, rc.verifyModel, []ai.Message{
+	reply, err := ai.ChatRecorded(ai.WithJSONMode(ctx), rc.verifyModel, []ai.Message{
 		{Role: ai.RoleSystem, Content: verifySystemPrompt}, {Role: ai.RoleUser, Content: input},
 	}, nil, ai.ModelCall{
 		TenantID: rc.in.TenantID, StoreID: rc.in.StoreID, RunKind: ai.RunKindClassifier,
@@ -188,7 +188,7 @@ func (rc *runContext) askVerifier(ctx context.Context, input string, timeout tim
 		rc.logger.Warn("store ai: finish verification model", "inbox_id", rc.in.Inbox.ID, "err", err)
 		return verdict, false, err
 	}
-	if !parseJSONReply(reply.Content, &verdict) || verdict.Done == nil {
+	if !parseJSONReply(reply, &verdict) || verdict.Done == nil {
 		rc.logger.Warn("store ai: finish verification reply unparsable", "inbox_id", rc.in.Inbox.ID)
 		return verdict, false, nil
 	}

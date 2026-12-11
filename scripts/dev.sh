@@ -38,7 +38,7 @@
 # 只读模式放行的非 GET 路径由 DEV_BROWSER_POST_ALLOW 给（假商家后台时默认 /api/query），写操作字样由 DEV_BROWSER_WRITE_WORDS 给（默认用服务里的内置列表）。
 # browser-up 和 browser-down 只动 salon-browser- 开头的容器、网络和镜像。
 #
-# 环境变量：DEV_BROWSER_NAME（实例名，默认 dev，决定容器、网络、镜像和目录名，只允许小写字母、数字和连字符）、BROWSER_FAKE_MERCHANT、DEV_BROWSER_ALLOW、DEV_BROWSER_POST_ALLOW、DEV_BROWSER_WRITE_WORDS、DEV_BROWSER_MAX_SESSIONS（同时会话数上限，默认 4）、DEV_BROWSER_IDLE_SECONDS（会话闲置多久自动关，默认 600）、DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
+# 环境变量：DEV_BROWSER_NAME（实例名，默认 dev，决定容器、网络、镜像和目录名，只允许小写字母、数字和连字符）、BROWSER_FAKE_MERCHANT、DEV_BROWSER_ALLOW、DEV_BROWSER_POST_ALLOW、DEV_BROWSER_WRITE_WORDS、DEV_BROWSER_MAX_SESSIONS（同时会话数上限，默认 4）、DEV_BROWSER_IDLE_SECONDS（会话闲置多久自动关，默认 600）、DEV_ANALYSIS_NAME（执行器实例名，默认 dev，决定容器、卷、镜像和目录名）、DEV_ANALYSIS_WALL（单个任务的墙钟期限，默认 60s）、ANALYSIS_EXEC（on 时 up 起执行器）、DEV_DB_PORT、DEV_BACKEND_ADDR、DEV_ADMIN_PORT、DEV_MCP_PORT（假 MCP 服务发布到本机的端口，默认 55780）、MCP_FAKE（on 时 up 起假 MCP 服务）、OTEL_JAEGER（on 时 up 起 Jaeger 并给后端设 OTLP 地址，见 jaeger_up）、DEV_JAEGER_UI_PORT、DEV_JAEGER_OTLP_PORT、DEV_JAEGER_IMAGE、DEV_WAIT_SECONDS（每一步最多等多少秒，默认 60）、DEV_AI_KEY_FILE（见下）、
 # DEV_ADMIN_MODE（默认 dev 起 nuxt dev；preview 先构建再起构建版，CI 的 e2e 用：页面不用现编译，也没有开发模式的错误遮罩挡住点击）。
 # 开发时钟（营业日彩排用，见 scripts/mgj/README.md）：DEV_CLOCK_START（如 2026-09-19T09:00:00+08:00）和 DEV_CLOCK_SPEED（如 12）原样传给后端，
 # 后端的业务"现在"就从 START 起按 SPEED 倍速走；up 总是给后端设 DEV_MODE=1（开发环境脚本，只有它允许时钟变量）。已有数据库换时钟：down 再 up。
@@ -86,6 +86,14 @@ BROWSER_IMAGE="salon-browser:$BROWSER_NAME"
 BROWSER_PROXY_IMAGE="salon-browser-proxy:$BROWSER_NAME"
 BROWSER_MERCHANT_IMAGE="salon-browser-merchant:$BROWSER_NAME"
 BROWSER_DIR="$ROOT/.dev/browser-$BROWSER_NAME"
+# AI 追踪的本地看板（#619）：OTEL_JAEGER=on scripts/dev.sh up 起一个 Jaeger all-in-one 容器（内存存储、只发布 127.0.0.1 端口），
+# 并给后端设 OTEL_EXPORTER_OTLP_ENDPOINT 指向它；不设时不起、后端也不导出。界面 http://127.0.0.1:$JAEGER_UI_PORT，服务名 salon-backend。
+# 要在 span 里看到去标识后的提示词、回答和工具结果：再设 AI_OTEL_CAPTURE_CONTENT=on（默认关）。镜像可用 DEV_JAEGER_IMAGE 换。
+JAEGER_UI_PORT="${DEV_JAEGER_UI_PORT:-16686}"
+JAEGER_OTLP_PORT="${DEV_JAEGER_OTLP_PORT:-4318}"
+JAEGER_IMAGE="${DEV_JAEGER_IMAGE:-jaegertracing/all-in-one:1.76.0}"
+JAEGER_APP="salon-dev-jaeger-$JAEGER_UI_PORT"
+JAEGER_DIR="$ROOT/.dev/jaeger-$JAEGER_UI_PORT"
 OWNER_ACCOUNT=boss
 OWNER_PASSWORD=owner-password
 
@@ -267,6 +275,23 @@ mcp_down() {
   rm -rf "$MCP_DIR"
 }
 
+# 起 Jaeger（OTLP/HTTP 收 span，界面看 span 树）：只发布到 127.0.0.1；留标记文件，down 只在有标记时才删，免得动到别的 worktree 的同名容器。
+jaeger_up() {
+  jaeger_down
+  mkdir -p "$JAEGER_DIR"
+  touch "$JAEGER_DIR/.up"
+  docker run -d --name "$JAEGER_APP" -e COLLECTOR_OTLP_ENABLED=true \
+    -p "127.0.0.1:$JAEGER_UI_PORT:16686" -p "127.0.0.1:$JAEGER_OTLP_PORT:4318" "$JAEGER_IMAGE" >/dev/null
+  wait_for jaeger curl --max-time 2 -sf "http://127.0.0.1:$JAEGER_UI_PORT/"
+  log "jaeger:  http://127.0.0.1:$JAEGER_UI_PORT  (OTLP http://127.0.0.1:$JAEGER_OTLP_PORT)"
+}
+
+# 删掉 Jaeger 容器；没起就什么都不做。
+jaeger_down() {
+  docker rm -f "$JAEGER_APP" >/dev/null 2>&1 || true
+  rm -rf "$JAEGER_DIR"
+}
+
 # 数据分析执行器容器的隔离参数：只读根文件系统、不能提权、丢掉全部能力再加回六个、限 CPU、内存（含 /work 的 tmpfs）和进程数、共享内存只给 16 MB；不传任何环境变量。
 # 执行器以 root 起，把每个任务的子进程切到 65534（执行器和任务分属两个用户，任务写不了 socket 目录、连不上 socket、碰不了执行器进程）。能力：
 # SETUID、SETGID（切换任务用户并清空附加组）、KILL（杀 65534 的进程）、CHOWN（把任务目录交给 65534，把 socket 交给后端用户）、
@@ -366,6 +391,8 @@ up() {
   local mcp_servers="" analysis_socket=""
   if [ "${ANALYSIS_EXEC:-}" = on ]; then analysis_up; analysis_socket="$ANALYSIS_DIR/sock/analysis.sock"; fi
   if [ "${BROWSER_FAKE_MERCHANT:-}" = on ]; then browser_up; fi
+  local otlp_endpoint=""
+  if [ "${OTEL_JAEGER:-}" = on ]; then jaeger_up; otlp_endpoint="http://127.0.0.1:$JAEGER_OTLP_PORT"; fi
   if [ "${MCP_FAKE:-}" = on ]; then
     mcp_up
     mcp_servers=$("$MCP_DIR/fakemcp" -print-config "http://127.0.0.1:$MCP_PORT/mcp")
@@ -392,6 +419,7 @@ up() {
     PLATFORM_LOGIN_URL_MEITUAN="$platform_login_url" PLATFORM_LOGIN_URL_DIANPING="$platform_login_url" \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
     DEV_MODE=1 DEV_CLOCK_START="${DEV_CLOCK_START:-}" DEV_CLOCK_SPEED="${DEV_CLOCK_SPEED:-}" \
+    OTEL_EXPORTER_OTLP_ENDPOINT="${otlp_endpoint:-${OTEL_EXPORTER_OTLP_ENDPOINT:-}}" \
     AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" ANALYSIS_SOCKET="${analysis_socket:-${ANALYSIS_SOCKET:-}}" \
     start_proc backend "$ROOT/backend" "${BACKEND_ADDR##*:}" "$STATE/salon" serve
   wait_for backend curl --max-time 2 -sf "http://$BACKEND_ADDR/healthz"
@@ -423,6 +451,7 @@ down() {
   if [ -e "$MCP_DIR/.up" ]; then mcp_down; fi
   if [ -e "$ANALYSIS_DIR/.up" ]; then analysis_down; fi
   if [ -e "$BROWSER_DIR/.up" ]; then browser_down; fi
+  if [ -e "$JAEGER_DIR/.up" ]; then jaeger_down; fi
   log "stopped"
 }
 
@@ -463,6 +492,9 @@ status() {
     if proc_running $p; then echo "$p: running (pid $(cat "$STATE/$p.pid"))"; else echo "$p: stopped"; fi
   done
   if db_running; then echo "db: running ($DB_CONTAINER, port $DB_PORT)"; else echo "db: stopped"; fi
+  if [ -e "$JAEGER_DIR/.up" ]; then
+    if [ "$(docker inspect -f '{{.State.Running}}' "$JAEGER_APP" 2>/dev/null)" = "true" ]; then echo "jaeger: running (http://127.0.0.1:$JAEGER_UI_PORT)"; else echo "jaeger: stopped"; fi
+  fi
 }
 
 case "${1:-}" in
@@ -476,5 +508,7 @@ case "${1:-}" in
   analysis-down) analysis_down ;;
   browser-up) browser_up ;;
   browser-down) browser_down ;;
-  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down|analysis-up|analysis-down|browser-up|browser-down"; exit 2 ;;
+  jaeger-up) jaeger_up ;;
+  jaeger-down) jaeger_down ;;
+  *) log "usage: scripts/dev.sh up|down|reset [--real [--visits]]|status|mcp-up|mcp-down|analysis-up|analysis-down|browser-up|browser-down|jaeger-up|jaeger-down"; exit 2 ;;
 esac

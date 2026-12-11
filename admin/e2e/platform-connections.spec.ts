@@ -38,7 +38,7 @@ test('老板远程登录美团商家后台：输验证码连上，断开后清�
 
   await row.getByRole('button', { name: '断开美团' }).click()
   const confirm = page.getByRole('dialog', { name: '断开美团' })
-  await confirm.getByRole('button', { name: '不断开' }).click()
+  await confirm.getByRole('button', { name: '取消' }).click()
   await expect(row.getByTestId('platform-status')).toHaveText('已连接')
   await row.getByRole('button', { name: '断开美团' }).click()
   await confirm.getByRole('button', { name: '断开', exact: true }).click()

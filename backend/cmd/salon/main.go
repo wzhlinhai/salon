@@ -46,6 +46,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
@@ -62,6 +63,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/trends"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
 )
@@ -92,6 +94,15 @@ func run(ctx context.Context, args []string) error {
 
 	switch {
 	case args[0] == "serve":
+		// AI 追踪（#619）：配了 OTLP 地址才导出，配置有问题只记警告、不阻止服务启动；进程退出时把没发出去的 span 发完。
+		shutdownTrace := aitrace.SetupOrNoop(ctx, os.Getenv)
+		defer func() {
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := shutdownTrace(flushCtx); err != nil {
+				slog.Warn("salon: flush ai traces", "err", err)
+			}
+		}()
 		return serve(ctx, pool)
 	case args[0] == "bootstrap":
 		return bootstrap(ctx, pool, args[1:])
@@ -181,11 +192,15 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	trendSvc, err := trends.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
 	apiConfig := httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
-		PlatformConn: platformConn,
+		PlatformConn: platformConn, Trends: trendSvc,
 	}
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)
@@ -211,6 +226,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 			runner.Limit = aiusage.NewLimiter(prices, now)
 			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
 		})
+	// 行业趋势（#641）：没配来源（trendSvc 为 nil）时不启动；采集在这个后台循环里做，不在任何 AI 运行里。
+	storeai.SetTrendsEnabled(trendSvc.Enabled())
+	if trendSvc.Enabled() {
+		go trends.RunLoop(ctx, trendSvc, pool, now, slog.Default())
+	}
+	slog.Info("trends collection", "enabled", trendSvc.Enabled())
 	slog.Info("store ai agent", "enabled", agentOn)
 	sc := echo.StartConfig{Address: addr, HideBanner: true}
 	return sc.Start(ctx, e)

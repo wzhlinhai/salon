@@ -39,7 +39,7 @@ async function submit() {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="改密码">
+  <UModal v-model:open="open" title="修改密码">
     <template #body>
       <form id="change-password" class="space-y-4" @submit.prevent="submit">
         <UFormField label="原密码"><UInput v-model="form.old_password" type="password" autocomplete="current-password" class="w-full" /></UFormField>
@@ -48,7 +48,7 @@ async function submit() {
     </template>
     <template #footer>
       <ModalActions @cancel="open = false">
-        <UButton type="submit" form="change-password" :loading="saving">改密码</UButton>
+        <UButton type="submit" form="change-password" :loading="saving">修改密码</UButton>
       </ModalActions>
     </template>
   </UModal>

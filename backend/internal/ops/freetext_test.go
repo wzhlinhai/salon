@@ -121,7 +121,13 @@ func TestFreeTextFieldInventory(t *testing.T) {
 		"get_staff_attendance":      {"days.[].punches.[].reason@staff", "days.[].punches.[].void_reason@staff", "days.[].approval.reason@staff"},
 		"list_audit_log":            {"entries.[].before@staff", "entries.[].after@staff"},
 		"get_draft":                 {"utterance@staff", "params@staff", "original_params@staff", "reject_reason@staff", "preview@staff", "steps.[].params@staff", "steps.[].preview@staff", "steps.[].result@staff", "events.[].before_params@staff", "events.[].after_params@staff"},
-		"list_drafts":               {"drafts.[].utterance@staff", "drafts.[].params@staff", "drafts.[].original_params@staff", "drafts.[].reject_reason@staff", "drafts.[].steps.[].params@staff", "drafts.[].steps.[].preview@staff", "drafts.[].steps.[].result@staff"},
+		"get_trend_snapshot": {
+			"keywords.[].this_week.top.[].title@trend", "keywords.[].this_week.top.[].url@trend",
+			"keywords.[].previous_week.top.[].title@trend", "keywords.[].previous_week.top.[].url@trend",
+			"articles.[].account@trend", "articles.[].title@trend", "articles.[].summary@trend", "articles.[].url@trend",
+		},
+		"get_trend_series": {"keywords.[].platforms.[].weeks.[].top.[].title@trend", "keywords.[].platforms.[].weeks.[].top.[].url@trend"},
+		"list_drafts":      {"drafts.[].utterance@staff", "drafts.[].params@staff", "drafts.[].original_params@staff", "drafts.[].reject_reason@staff", "drafts.[].steps.[].params@staff", "drafts.[].steps.[].preview@staff", "drafts.[].steps.[].result@staff"},
 	}
 	for name, fields := range want {
 		got := s.Registry.FreeTextFields(name)

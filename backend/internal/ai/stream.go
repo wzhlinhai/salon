@@ -43,6 +43,20 @@ func DeltaFrom(ctx context.Context) func(string) {
 	return f
 }
 
+type jsonModeKey struct{}
+
+// WithJSONMode 返回要求模型只回一个 JSON 对象的 ctx：OpenAI 客户端见到它就在请求体里带 response_format: {"type":"json_object"}。
+// 按调用开启，不是全局开关；不带它的调用请求体里没有这个字段。开启后回复被长度截断（Message.Truncated）要当失败处理，调用方不能解析半截 JSON。
+func WithJSONMode(ctx context.Context) context.Context {
+	return context.WithValue(ctx, jsonModeKey{}, true)
+}
+
+// JSONModeFrom 报告 ctx 是否带了 WithJSONMode；模型实现用它决定请求体里要不要 response_format。
+func JSONModeFrom(ctx context.Context) bool {
+	on, _ := ctx.Value(jsonModeKey{}).(bool)
+	return on
+}
+
 // planUpdateToolName 是计划清单工具的名字（storeai 里定义）：它有自己的 plan 事件，不再另发 tool 事件。
 const planUpdateToolName = "plan_update"
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -157,7 +158,13 @@ type CallRecorder func(ctx context.Context, call ModelCall)
 // meta 提供调用者、种类、收件箱、会话和时刻；用量、耗时、模型名、结果由这里填。
 func ChatRecorded(ctx context.Context, model Model, messages []Message, tools []ops.Tool, meta ModelCall, record CallRecorder) (Message, error) {
 	elapsed := stopwatch()
-	message, err := model.Chat(ctx, messages, tools)
+	// 模型调用的 span（chat <模型>，#619）：ctx 带着它进模型，去标识的模型借它放去标识后的正文。
+	spanCtx, span := aitrace.StartChat(ctx, traceModelName(model))
+	spanDone := false
+	defer aitrace.EndOnPanic(span, &spanDone) // 模型 panic 时 span 也要结束；panic 照旧往上走
+	message, err := model.Chat(spanCtx, messages, tools)
+	finishChatSpan(span, model, message, err)
+	spanDone = true
 	if errors.Is(err, ErrDailyLimit) {
 		// 被每日上限拦下，调用没有发出，不记一行失败的调用。
 		return message, err
