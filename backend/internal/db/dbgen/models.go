@@ -299,6 +299,8 @@ type AiInbox struct {
 	LeaseUntil              pgtype.Timestamptz
 	CreatedAt               pgtype.Timestamptz
 	MemoryConsolidatedUntil pgtype.Timestamptz
+	MemoryConsolidatedDone  []string
+	MemoryNightlySkips      int32
 }
 
 type AiInboxEvent struct {

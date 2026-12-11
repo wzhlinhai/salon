@@ -484,36 +484,6 @@ func TestNightlyStoreInboxUsesItsRunSession(t *testing.T) {
 	}
 }
 
-func TestNightlyInputIsCappedInBytes(t *testing.T) {
-	env := newNightlyEnv(t)
-	big := strings.Repeat("长", 5000) // 15000 字节
-	for i := range 6 {
-		run := uuid.New()
-		env.writeAuto(t, env.inbox.ID, "notes/big"+string(rune('a'+i))+".md", big, run, env.day)
-		env.addTrace(t, env.staffID, run, toolTrace("问", "答"))
-	}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
-	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/biga.md", "action": "delete"})
-	env.runNight(t)
-	if n := env.mc.count("nightly"); n != 0 {
-		t.Fatalf("nightly model calls = %d, want 0 over the byte cap", n)
-	}
-	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
-		t.Fatal("the expired progress file survived a skipped night")
-	}
-	if !env.file(t, env.inbox.ID, "notes/biga.md").exists {
-		t.Fatal("a note was deleted although the call was skipped")
-	}
-	if !strings.Contains(env.logs.String(), "memory nightly skipped, input too large") {
-		t.Fatalf("log = %s", env.logs.String())
-	}
-	if until := env.watermark(t, env.inbox.ID); until != nil {
-		t.Fatalf("watermark = %v, want it kept so the next night retries", until)
-	}
-}
-
 func TestNightlySkipsWhenTheDailySpendIsUsedUp(t *testing.T) {
 	env := newNightlyEnv(t)
 	setDailyLimit(t, env.shop, 10)

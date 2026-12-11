@@ -206,7 +206,7 @@
       ]
     },
     "expect_topics": {
-      "topics/voucher-handoff.md": "# 团购券交办\n- 已替代（2026-11-27）2026-11-25 临近撤销时限先找前台。\n- 已替代（2026-11-27）2026-11-26 临近撤销时限先找前台。\n- 2026-11-27 临近撤销时限先交给店长。\n"
+      "topics/voucher-handoff.md": "# 团购券交办\n- 已替代（2026-11-27）2026-11-25 临近撤销时限先找前台。\n- 已替代（2026-11-27）2026-11-26 临近撤销时限先找前台。\n- 2026-11-27 临近撤销时限先交给店长。 [notes/voucher-handoff.md]\n"
     },
     "expect_recall": {
       "topics/voucher-handoff.md": "# 团购券交办\n- 2026-11-27 临近撤销时限先交给店长。\n\n"
@@ -380,5 +380,363 @@
     "expect_topics": {
       "topics/quote.md": "# 报价\n- 2026-11-24 报价要抹零到十位。\n- 2026-11-25 报价要抹零到十位。\n- 2026-11-26 报价要抹零到十位。\n- 已替代（2026-11-27）报价要抹零到十位（自 core.md 降回）\n"
     }
+  },
+  {
+    "id": "plan-every-item-once",
+    "description": "记录多到一批放不下：编排分两批，每条恰好分到一批、不重不漏，每批只用本批的记录写主题页",
+    "verify": [],
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：报价要抹零到十位，别带个位数\nAI：好的，以后抹零到十位\n"
+      },
+      {
+        "id": "R2",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：套餐价不用抹零\nAI：好的，套餐价照原价报\n"
+      },
+      {
+        "id": "R3",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：以后预约都留到下午三点以后，上午人手不够\nAI：好的，以后预约排在下午三点以后\n"
+      }
+    ],
+    "batch_bytes": 400,
+    "oracle": {
+      "batches": [
+        {
+          "items": [
+            "R1",
+            "R2"
+          ],
+          "topics": []
+        },
+        {
+          "items": [
+            "R3"
+          ],
+          "topics": []
+        }
+      ],
+      "topics": [
+        {
+          "path": "topics/quote.md",
+          "title": "报价",
+          "entries": [
+            {
+              "note": "R1",
+              "text": "报价要抹零到十位。"
+            },
+            {
+              "note": "R2",
+              "text": "套餐价不抹零。"
+            }
+          ]
+        },
+        {
+          "path": "topics/booking.md",
+          "title": "预约",
+          "entries": [
+            {
+              "note": "R3",
+              "text": "预约排在下午三点以后，上午人手不够。"
+            }
+          ]
+        }
+      ]
+    },
+    "expect_batches": 2,
+    "expect_topics": {
+      "topics/quote.md": "# 报价\n- 2026-11-27 报价要抹零到十位。\n- 2026-11-27 套餐价不抹零。\n",
+      "topics/booking.md": "# 预约\n- 2026-11-27 预约排在下午三点以后，上午人手不够。\n"
+    }
+  },
+  {
+    "id": "organize-merge-topics-to-make-room",
+    "description": "主题页已有 10 份、当天又要开一份新的：整理把讲同一件事的两份合并，腾出位置，新页照写",
+    "verify": [],
+    "others": [
+      {
+        "path": "topics/t1.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题1\n- 2026-11-20 第1条做法。\n"
+      },
+      {
+        "path": "topics/t2.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题2\n- 2026-11-20 第2条做法。\n"
+      },
+      {
+        "path": "topics/t3.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题3\n- 2026-11-20 第3条做法。\n"
+      },
+      {
+        "path": "topics/t4.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题4\n- 2026-11-20 第4条做法。\n"
+      },
+      {
+        "path": "topics/t5.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题5\n- 2026-11-20 第5条做法。\n"
+      },
+      {
+        "path": "topics/t6.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题6\n- 2026-11-20 第6条做法。\n"
+      },
+      {
+        "path": "topics/t7.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题7\n- 2026-11-20 第7条做法。\n"
+      },
+      {
+        "path": "topics/t8.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题8\n- 2026-11-20 第8条做法。\n"
+      },
+      {
+        "path": "topics/quote.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价\n- 2026-11-20 报价要抹零到十位。\n"
+      },
+      {
+        "path": "topics/quote-round.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价抹零\n- 2026-11-21 报价要抹零到十位。\n- 2026-11-22 套餐价不抹零。\n"
+      }
+    ],
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：以后预约都留到下午三点以后，上午人手不够\nAI：好的，以后预约排在下午三点以后\n"
+      }
+    ],
+    "oracle": {
+      "topics": [
+        {
+          "path": "topics/booking.md",
+          "title": "预约",
+          "entries": [
+            {
+              "note": "R1",
+              "text": "预约排在下午三点以后，上午人手不够。"
+            }
+          ]
+        }
+      ],
+      "topic_merges": [
+        {
+          "from": [
+            "topics/quote.md",
+            "topics/quote-round.md"
+          ],
+          "into": "topics/quote.md",
+          "title": "报价"
+        }
+      ]
+    },
+    "expect_topics": {
+      "topics/booking.md": "# 预约\n- 2026-11-27 预约排在下午三点以后，上午人手不够。\n",
+      "topics/quote.md": "# 报价\n- 2026-11-20 报价要抹零到十位。\n- 2026-11-21 报价要抹零到十位。\n- 2026-11-22 套餐价不抹零。\n"
+    },
+    "expect_topics_gone": [
+      "topics/quote-round.md"
+    ]
+  },
+  {
+    "id": "organize-cap-drops-new-page",
+    "description": "主题页已有 10 份、整理没有合并：这一晚新开的主题页整页不写，已有的不动",
+    "verify": [],
+    "others": [
+      {
+        "path": "topics/t1.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题1\n- 2026-11-20 第1条做法。\n"
+      },
+      {
+        "path": "topics/t2.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题2\n- 2026-11-20 第2条做法。\n"
+      },
+      {
+        "path": "topics/t3.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题3\n- 2026-11-20 第3条做法。\n"
+      },
+      {
+        "path": "topics/t4.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题4\n- 2026-11-20 第4条做法。\n"
+      },
+      {
+        "path": "topics/t5.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题5\n- 2026-11-20 第5条做法。\n"
+      },
+      {
+        "path": "topics/t6.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题6\n- 2026-11-20 第6条做法。\n"
+      },
+      {
+        "path": "topics/t7.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题7\n- 2026-11-20 第7条做法。\n"
+      },
+      {
+        "path": "topics/t8.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 主题8\n- 2026-11-20 第8条做法。\n"
+      },
+      {
+        "path": "topics/quote.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价\n- 2026-11-20 报价要抹零到十位。\n"
+      },
+      {
+        "path": "topics/quote-round.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价抹零\n- 2026-11-21 报价要抹零到十位。\n- 2026-11-22 套餐价不抹零。\n"
+      }
+    ],
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：以后预约都留到下午三点以后，上午人手不够\nAI：好的，以后预约排在下午三点以后\n"
+      }
+    ],
+    "oracle": {
+      "topics": [
+        {
+          "path": "topics/booking.md",
+          "title": "预约",
+          "entries": [
+            {
+              "note": "R1",
+              "text": "预约排在下午三点以后，上午人手不够。"
+            }
+          ]
+        }
+      ]
+    },
+    "expect_topics": {
+      "topics/booking.md": ""
+    }
+  },
+  {
+    "id": "organize-absorbed-notes",
+    "description": "笔记的事实已经写进主题页：整理删掉吸收了的笔记，durable、人手写的和主题页没引用的不删",
+    "verify": [],
+    "others": [
+      {
+        "path": "notes/quote-auto.md",
+        "kind": "practice",
+        "durable": false,
+        "source": "auto",
+        "content": "报价抹零到十位"
+      },
+      {
+        "path": "notes/quote-durable.md",
+        "kind": "practice",
+        "durable": true,
+        "source": "auto",
+        "content": "套餐价不抹零"
+      },
+      {
+        "path": "notes/quote-manual.md",
+        "kind": "practice",
+        "durable": false,
+        "source": "manual",
+        "content": "会员价另算"
+      },
+      {
+        "path": "notes/uncited.md",
+        "kind": "practice",
+        "durable": false,
+        "source": "auto",
+        "content": "周一盘点"
+      },
+      {
+        "path": "topics/quote.md",
+        "kind": "",
+        "durable": true,
+        "source": "auto",
+        "content": "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n"
+      }
+    ],
+    "records": [
+      {
+        "id": "R1",
+        "date": "2026-11-27",
+        "kind": "员工对话",
+        "text": "员工：以后预约都留到下午三点以后，上午人手不够\nAI：好的，以后预约排在下午三点以后\n"
+      }
+    ],
+    "oracle": {
+      "absorbed": [
+        "notes/quote-auto.md",
+        "notes/quote-durable.md",
+        "notes/quote-manual.md",
+        "notes/uncited.md"
+      ]
+    },
+    "expect_absorbed": [
+      "notes/quote-auto.md"
+    ],
+    "expect_kept": [
+      "notes/quote-durable.md",
+      "notes/quote-manual.md",
+      "notes/uncited.md"
+    ]
   }
 ]

@@ -23,15 +23,15 @@ JOIN ai_sessions s ON s.tenant_id = e.tenant_id AND s.store_id = e.store_id AND 
 WHERE e.store_id = sqlc.arg(store_id) AND e.inbox_id = sqlc.arg(inbox_id) AND e.id = sqlc.arg(event_id)
   AND s.inbox_id = sqlc.arg(inbox_id);
 
--- name: SetMemoryConsolidatedUntil :exec
--- 夜间整理处理到的时间只往后推。
-UPDATE ai_inboxes SET memory_consolidated_until = sqlc.arg(until)
-WHERE id = sqlc.arg(inbox_id) AND store_id = sqlc.arg(store_id)
-  AND (memory_consolidated_until IS NULL OR memory_consolidated_until < sqlc.arg(until));
+-- name: SetMemoryNightlyProgress :exec
+-- 夜间整理处理到的时间只往后推；水位线之后已处理的条目和连续超限的晚数照这次写（工单 #646）。
+UPDATE ai_inboxes SET memory_consolidated_until = GREATEST(COALESCE(memory_consolidated_until, sqlc.arg(until)), sqlc.arg(until)),
+  memory_consolidated_done = COALESCE(sqlc.arg(done)::text[], '{}'), memory_nightly_skips = sqlc.arg(skips)
+WHERE id = sqlc.arg(inbox_id) AND store_id = sqlc.arg(store_id);
 
 -- name: ListNightlyChatTraces :many
 -- 夜间提炼要读的当天员工对话记录（工单 #604）：这位员工的对话在窗口内每一轮的调用过程；对话必须属于这位员工，别人的读不到。
-SELECT t.created_at, t.messages
+SELECT t.id, t.created_at, t.messages
 FROM ai_chat_traces t
 JOIN ai_conversations c ON c.tenant_id = t.tenant_id AND c.store_id = t.store_id AND c.id = t.conversation_id
 WHERE t.store_id = sqlc.arg(store_id) AND c.staff_id = sqlc.arg(staff_id)
@@ -40,7 +40,7 @@ ORDER BY t.created_at, t.id;
 
 -- name: ListNightlyRunSessions :many
 -- 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，runs_ended 是窗口内结束的运行次数，调用方据此只取窗口内的尾部）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）和 AI 告警检查的运行（ai_alert_check）不算。
-SELECT s.updated_at, s.messages,
+SELECT s.id, s.updated_at, s.messages,
   (SELECT count(*) FROM ai_run_ends r
    WHERE r.tenant_id = s.tenant_id AND r.store_id = s.store_id AND r.session_id = s.id
      AND r.ended_at >= sqlc.arg(from_at) AND r.ended_at < sqlc.arg(to_at))::int AS runs_ended

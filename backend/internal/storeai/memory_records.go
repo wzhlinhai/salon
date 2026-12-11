@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -17,9 +19,6 @@ import (
 // 夜间提炼（工单 #604，ADR-0018 第三步）：夜间整理除了核对笔记，还读本收件箱整理窗口内的「当天记录」，
 // 从里面提炼员工的偏好和纠正、模型自己的失败写进主题页。记录只读本收件箱（员工收件箱的对话记录还要对话属于这位员工）。
 const (
-	// maxNightlyRecordBytes 是输入里当天记录部分的总字节上限：总输入上限 maxNightlyInputBytes 是 64000，
-	// 待核对笔记（每条带最多 3000 字节的调用过程）和其他记忆也要放进去，记录取不到一半留给它们，约 8 条整长的记录。超了留最新的、整条舍掉最旧的（新的纠正更要紧，旧的更可能已经被写下）。
-	maxNightlyRecordBytes = 24000
 	// maxRecordBytes 是一条记录渲染后的字节上限，超出时先从前往后丢不要紧的行，员工的话、被拒绝的草稿、失败的工具结果最后才丢（见 renderMessages）。
 	maxRecordBytes = 3000
 	// draftRejectedMark 是草稿处理结果说明里表示被拒绝的固定词，员工对话记录靠它认出被拒绝的草稿。
@@ -31,13 +30,23 @@ const (
 	recordKindRun  = "运行"
 )
 
-// nightlyRecord 是一条当天记录：编号（R1、R2…，按时间从旧到新）、营业日期、来源和已去掉手机号并截短的内容。
+// nightlyRecord 是一条当天记录：编号（R1、R2…，按时间从旧到新）、营业日期、来源和已去掉手机号并截短的内容；
+// key 是它在「水位线之后已处理」里的键（#646），见 recordKey。
 type nightlyRecord struct {
 	id   string
 	date string
 	kind string
 	at   time.Time
+	key  string
 	text string
+}
+
+// traceRecordKey 和 runRecordKey 是一条记录在 ai_inboxes.memory_consolidated_done 里的键：员工对话按调用过程编号；
+// 运行按会话编号和更新时间（会话之后又跑过、更新时间变了，就是新的一条）。
+func traceRecordKey(id uuid.UUID) string { return "trace:" + id.String() }
+
+func runRecordKey(id uuid.UUID, updated time.Time) string {
+	return "run:" + id.String() + "@" + updated.UTC().Format(time.RFC3339Nano)
 }
 
 func (r nightlyRecord) section() string {
@@ -146,12 +155,16 @@ func runThisWindow(messages []ai.Message, runs int) []ai.Message {
 	return messages
 }
 
-// loadNightlyRecords 读窗口 [from, to) 内本收件箱有料的当天记录，按时间从旧到新，日期取营业日期，
-// 再按 maxNightlyRecordBytes 预算整条保留最新的；返回保留的记录和被预算舍掉的条数。
+// loadNightlyRecords 读窗口 [from, to) 内本收件箱有料的当天记录，按时间从旧到新编号 R1、R2…，日期取营业日期；
+// 键在 done 里的（水位线之后已处理过的，#646）不读，按 nightlyItem 返回在 skipped 里，写进度时照样记着。
 // 员工收件箱读这位员工的对话调用过程和本收件箱的运行会话，门店收件箱只读运行会话；排除夜间整理自己的运行。
-func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, from, to time.Time) ([]nightlyRecord, int, error) {
+func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, from, to time.Time, done map[string]bool) (records []nightlyRecord, skipped []nightlyItem, err error) {
 	var found []nightlyRecord
-	add := func(at time.Time, raw []byte, kind string, cut func([]ai.Message) []ai.Message, substance func([]ai.Message) bool) {
+	add := func(key string, at time.Time, raw []byte, kind string, cut func([]ai.Message) []ai.Message, substance func([]ai.Message) bool) {
+		if done[key] {
+			skipped = append(skipped, nightlyItem{key: key, at: at})
+			return
+		}
 		var messages []ai.Message
 		if json.Unmarshal(raw, &messages) != nil {
 			return
@@ -160,7 +173,7 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 			return
 		}
 		if text := renderMessages(messages, maxRecordBytes, kind == recordKindChat, true); text != "" {
-			found = append(found, nightlyRecord{kind: kind, at: at, text: text})
+			found = append(found, nightlyRecord{kind: kind, at: at, key: key, text: text})
 		}
 	}
 	if inbox.StaffID != nil {
@@ -168,23 +181,23 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 			StoreID: inbox.StoreID, StaffID: *inbox.StaffID, FromAt: timestamp(from), ToAt: timestamp(to),
 		})
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		for _, t := range traces {
-			add(t.CreatedAt.Time, t.Messages, recordKindChat, chatThisRound, chatRecordHasSubstance)
+			add(traceRecordKey(t.ID), t.CreatedAt.Time, t.Messages, recordKindChat, chatThisRound, chatRecordHasSubstance)
 		}
 	}
 	sessions, err := q.ListNightlyRunSessions(ctx, dbgen.ListNightlyRunSessionsParams{
 		StoreID: inbox.StoreID, InboxID: inbox.ID, FromAt: timestamp(from), ToAt: timestamp(to),
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	for _, s := range sessions {
-		add(s.UpdatedAt.Time, s.Messages, recordKindRun, func(m []ai.Message) []ai.Message { return runThisWindow(m, int(s.RunsEnded)) }, runRecordHasSubstance)
+		add(runRecordKey(s.ID, s.UpdatedAt.Time), s.UpdatedAt.Time, s.Messages, recordKindRun, func(m []ai.Message) []ai.Message { return runThisWindow(m, int(s.RunsEnded)) }, runRecordHasSubstance)
 	}
 	if len(found) == 0 {
-		return nil, 0, nil
+		return nil, skipped, nil
 	}
 	slices.SortStableFunc(found, func(a, b nightlyRecord) int { return a.at.Compare(b.at) })
 	times := make([]time.Time, len(found))
@@ -193,30 +206,11 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 	}
 	dates, err := settings.BusinessDates(ctx, q, inbox.StoreID, times)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	for i := range found {
-		found[i].id = fmt.Sprintf("R%d", i+1) // 临时编号，只用来估预算；保留下来的由 fitRecords 重新编号
+		found[i].id = fmt.Sprintf("R%d", i+1)
 		found[i].date = dates[i].Format(time.DateOnly)
 	}
-	kept, dropped := fitRecords(found, maxNightlyRecordBytes)
-	return kept, dropped, nil
-}
-
-// fitRecords 按时间从新到旧保留记录，直到再加一条就超过预算为止，更旧的整条舍掉（不截成半条）；
-// 保留的重新按时间从旧到新编号 R1、R2…（编号只会变短，不会让总量超预算）。返回保留的记录和舍掉的条数。
-func fitRecords(records []nightlyRecord, budget int) ([]nightlyRecord, int) {
-	used, first := 0, len(records)
-	for first > 0 {
-		used += len(records[first-1].section())
-		if used > budget {
-			break
-		}
-		first--
-	}
-	kept := slices.Clone(records[first:])
-	for i := range kept {
-		kept[i].id = fmt.Sprintf("R%d", i+1)
-	}
-	return kept, first
+	return found, skipped, nil
 }

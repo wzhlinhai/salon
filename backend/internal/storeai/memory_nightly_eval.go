@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -37,19 +38,26 @@ type MemoryNightlyRecord struct {
 // MemoryNightlyCase 是一条夜间整理评测用例：预置笔记和对应的调用过程，期望哪些被改正、删掉、留着。
 // Oracle 是标准答案模型照回的 JSON（只用来录像，不调真实模型）。
 type MemoryNightlyCase struct {
-	ID              string                `json:"id"`
-	Description     string                `json:"description"`
-	Verify          []MemoryNightlyNote   `json:"verify"`
-	Others          []MemoryNightlyNote   `json:"others,omitempty"`
-	Records         []MemoryNightlyRecord `json:"records,omitempty"`
-	Core            string                `json:"core,omitempty"`
-	Oracle          json.RawMessage       `json:"oracle"`
-	ExpectCorrected map[string]string     `json:"expect_corrected,omitempty"`
-	ExpectDeleted   []string              `json:"expect_deleted,omitempty"`
-	ExpectKept      []string              `json:"expect_kept,omitempty"`
-	ExpectTopics    map[string]string     `json:"expect_topics,omitempty"`
-	ExpectRecall    map[string]string     `json:"expect_recall,omitempty"`
-	ExpectCore      string                `json:"expect_core,omitempty"`
+	ID          string                `json:"id"`
+	Description string                `json:"description"`
+	Verify      []MemoryNightlyNote   `json:"verify"`
+	Others      []MemoryNightlyNote   `json:"others,omitempty"`
+	Records     []MemoryNightlyRecord `json:"records,omitempty"`
+	Core        string                `json:"core,omitempty"`
+	// BatchBytes 不为 0 时把每批上限调成它（#646）：用小上限把几条记录分成几批，考编排和分批。
+	BatchBytes      int               `json:"batch_bytes,omitempty"`
+	Oracle          json.RawMessage   `json:"oracle"`
+	ExpectCorrected map[string]string `json:"expect_corrected,omitempty"`
+	ExpectDeleted   []string          `json:"expect_deleted,omitempty"`
+	ExpectKept      []string          `json:"expect_kept,omitempty"`
+	ExpectTopics    map[string]string `json:"expect_topics,omitempty"`
+	ExpectRecall    map[string]string `json:"expect_recall,omitempty"`
+	ExpectCore      string            `json:"expect_core,omitempty"`
+	// ExpectBatches 不为 0 时要求分成这么多批，而且每条记录和笔记都处理到（不重不漏）。
+	ExpectBatches int `json:"expect_batches,omitempty"`
+	// ExpectAbsorbed 是要作为已吸收进主题页删掉的笔记；ExpectTopicsGone 是要并进别的主题页后删掉的主题页。
+	ExpectAbsorbed   []string `json:"expect_absorbed,omitempty"`
+	ExpectTopicsGone []string `json:"expect_topics_gone,omitempty"`
 }
 
 // MemoryNightlySuite 是整理评测用例文件和它的内容哈希。
@@ -77,7 +85,7 @@ func LoadMemoryNightlySuite() (*MemoryNightlySuite, error) {
 		if len(c.Verify)+len(c.Records) == 0 || !json.Valid(c.Oracle) {
 			return nil, fmt.Errorf("%s: 要有待核对的笔记或当天记录，和合法的 oracle", c.ID)
 		}
-		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept)+len(c.ExpectTopics)+len(c.ExpectCore) == 0 {
+		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept)+len(c.ExpectTopics)+len(c.ExpectCore)+c.ExpectBatches+len(c.ExpectAbsorbed)+len(c.ExpectTopicsGone) == 0 {
 			return nil, fmt.Errorf("%s: 没有写期望", c.ID)
 		}
 	}
@@ -94,9 +102,15 @@ type MemoryNightlyOutcome struct {
 	Topics    map[string]string
 	Core      string // 整理之后的 core.md；没有提升和降级时就是原来的内容
 	Dropped   []string
+	// Absorbed 是已吸收进主题页删掉的笔记，TopicsGone 是并掉的主题页（#646）。
+	Absorbed   []string
+	TopicsGone []string
+	// Batches 是分成的批数，Pending 是没处理到的记录和笔记（编号或路径）。
+	Batches int
+	Pending []string
 }
 
-// EvalMemoryNightly 按线上同样的输入文字和校验跑一条用例：不碰数据库，只换模型。
+// EvalMemoryNightly 按线上同样的输入文字、分批和校验跑一条用例（编排、分析、整理三个角色都调这个模型）：不碰数据库，只换模型。
 func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model) (MemoryNightlyOutcome, error) {
 	updated := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	load := nightlyLoad{from: time.Date(2026, 11, 27, 3, 0, 0, 0, time.UTC), to: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC)}
@@ -106,11 +120,14 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		}
 		return memoryEntry{Path: n.Path, Kind: n.Kind, Source: source, Durable: n.Durable, Content: n.Content, Updated: updated}
 	}
+	// 笔记和记录按用例里的先后排时间：笔记在前、记录在后，各隔一分钟。
+	at := updated
 	for _, n := range c.Verify {
 		e := entry(n, SourceAuto)
+		e.Updated = at
+		at = at.Add(time.Minute)
 		load.entries = append(load.entries, e)
-		load.verify = append(load.verify, nightlyNote{memoryEntry: e, Evidence: n.Evidence})
-		load.candidates = append(load.candidates, nightlyTopicCandidate{path: n.Path, date: updated.Format(time.DateOnly)})
+		load.notes = append(load.notes, nightlyNote{memoryEntry: e, Evidence: n.Evidence, date: updated.Format(time.DateOnly), key: noteKey(e.Path, e.Updated)})
 	}
 	for _, n := range c.Others {
 		load.entries = append(load.entries, entry(n, SourceChat))
@@ -123,20 +140,38 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		if kind == "" {
 			kind = recordKindChat
 		}
-		load.records = append(load.records, nightlyRecord{id: r.ID, date: r.Date, kind: kind, text: r.Text})
+		load.records = append(load.records, nightlyRecord{id: r.ID, date: r.Date, kind: kind, at: at, key: "record:" + r.ID, text: r.Text})
+		at = at.Add(time.Minute)
 	}
-	reply, err := model.Chat(ai.WithJSONMode(ctx), []ai.Message{
-		{Role: ai.RoleSystem, Content: memoryNightlyPrompt}, {Role: ai.RoleUser, Content: nightlyInput(load)},
-	}, nil)
-	if err != nil {
-		return MemoryNightlyOutcome{}, err
+	limits := nightlyLimits{}.orDefault()
+	if c.BatchBytes > 0 {
+		limits.batch = c.BatchBytes
 	}
-	var parsed nightlyReply
-	if !parseJSONReply(reply, &parsed) {
-		return MemoryNightlyOutcome{}, fmt.Errorf("%s: 回复不是合法 JSON：%s", c.ID, strings.TrimSpace(reply.Content))
+	var replyErr error
+	ask := func(ctx context.Context, system, user string) (ai.Message, error) {
+		reply, err := model.Chat(ai.WithJSONMode(ctx), []ai.Message{{Role: ai.RoleSystem, Content: system}, {Role: ai.RoleUser, Content: user}}, nil)
+		if err == nil && !json.Valid([]byte(reply.Content)) && replyErr == nil {
+			replyErr = fmt.Errorf("%s: 回复不是合法 JSON：%s", c.ID, strings.TrimSpace(reply.Content))
+		}
+		return reply, err
 	}
-	plan := planNightly(parsed, load, nil)
-	out := MemoryNightlyOutcome{Corrected: map[string]string{}, Topics: map[string]string{}, Core: c.Core, Deleted: plan.deleted, Removed: plan.removed, Dropped: plan.dropped}
+	night := consolidateNight(ctx, load, nil, limits, ask, slog.New(slog.DiscardHandler))
+	if night.modelErr != nil && replyErr == nil {
+		return MemoryNightlyOutcome{}, night.modelErr
+	}
+	if replyErr != nil {
+		return MemoryNightlyOutcome{}, replyErr
+	}
+	plan := night.plan
+	out := MemoryNightlyOutcome{
+		Corrected: map[string]string{}, Topics: map[string]string{}, Core: c.Core, Deleted: plan.deleted, Removed: plan.removed, Dropped: plan.dropped,
+		Absorbed: plan.absorbed, TopicsGone: plan.topicDeleted, Batches: night.batches,
+	}
+	for _, p := range night.pieces {
+		if !night.processed[p.key] {
+			out.Pending = append(out.Pending, p.id)
+		}
+	}
 	for _, cr := range plan.corrected {
 		out.Corrected[cr.path] = cr.content
 	}

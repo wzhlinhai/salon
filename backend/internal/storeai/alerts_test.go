@@ -403,6 +403,32 @@ func TestAlertEventsStuckRetrying(t *testing.T) {
 	env.requireAlerts(t, 2)
 }
 
+// 夜间整理连着 NightlyBehindAlertNightsForTest 晚没整理完才告警（#635）：一晚没整理完不提醒；整理赶上（计数清零）就恢复。
+func TestAlertMemoryNightlyBehind(t *testing.T) {
+	env := newAlertEnv(t)
+	storeID := env.shop.Res.StoreID
+	inbox := env.inboxID(t, storeID)
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest-1, inbox)
+	env.tick(t, alertDay1, 11)
+	env.requireAlerts(t, 0)
+
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest, inbox)
+	env.tick(t, alertDay1, 12)
+	bodies := env.requireAlerts(t, 1)
+	if !strings.Contains(bodies[0], fmt.Sprintf("连续 %d 晚", storeai.NightlyBehindAlertNightsForTest)) {
+		t.Fatalf("body = %q", bodies[0])
+	}
+	env.tick(t, alertDay1, 13)
+	env.requireAlerts(t, 1)
+
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = 0 WHERE id = $1`, inbox)
+	env.tick(t, alertDay1, 14)
+	if active, ok := env.states(t, storeID)["memory_nightly_behind"]; !ok || active {
+		t.Fatalf("memory_nightly_behind state = %v (found %v), want resolved", active, ok)
+	}
+	env.requireAlerts(t, 1)
+}
+
 func TestAlertDraftRejections(t *testing.T) {
 	env := newAlertEnv(t)
 	storeID := env.shop.Res.StoreID

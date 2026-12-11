@@ -121,8 +121,12 @@ func TestNightlyInputCarriesCoreMd(t *testing.T) {
 	env.seedAuto(t, "core.md", quoteLine+"\n")
 	env.triggerModel(t)
 	env.runNight(t)
-	if sent := env.mc.lastUser("nightly"); !strings.Contains(sent, "常驻规则：\n"+quoteLine+"\n") {
-		t.Fatalf("nightly input lacks core.md: %s", sent)
+	// core.md 只给整理（#646）：提升和降级归整理做，分析每批不需要它。
+	if sent := env.mc.lastUser("organize"); !strings.Contains(sent, "常驻规则：\n"+quoteLine+"\n") {
+		t.Fatalf("organize input lacks core.md: %s", sent)
+	}
+	if sent := env.mc.lastUser("nightly"); strings.Contains(sent, quoteLine) {
+		t.Fatalf("analysis input carries core.md: %s", sent)
 	}
 }
 

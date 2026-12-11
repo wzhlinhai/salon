@@ -37,13 +37,26 @@ func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.
 		}
 	}
 	for _, path := range c.ExpectKept {
-		if _, corrected := out.Corrected[path]; corrected || slices.Contains(out.Deleted, path) || slices.Contains(out.Removed, path) || slices.Contains(out.Merged, path) {
+		if _, corrected := out.Corrected[path]; corrected || slices.Contains(out.Deleted, path) || slices.Contains(out.Removed, path) || slices.Contains(out.Merged, path) || slices.Contains(out.Absorbed, path) {
 			t.Errorf("%s: %s was changed: %+v", c.ID, path, out)
 		}
 	}
 	for path, want := range c.ExpectTopics {
 		if got := out.Topics[path]; got != want {
 			t.Errorf("%s: %s topic = %q, want %q", c.ID, path, got, want)
+		}
+	}
+	if c.ExpectBatches != 0 && (out.Batches != c.ExpectBatches || len(out.Pending) > 0) {
+		t.Errorf("%s: %d batches, pending %v; want %d batches and nothing pending", c.ID, out.Batches, out.Pending, c.ExpectBatches)
+	}
+	for _, path := range c.ExpectAbsorbed {
+		if !slices.Contains(out.Absorbed, path) {
+			t.Errorf("%s: %s not deleted as absorbed: %+v", c.ID, path, out)
+		}
+	}
+	for _, path := range c.ExpectTopicsGone {
+		if !slices.Contains(out.TopicsGone, path) {
+			t.Errorf("%s: topic %s not merged away: %+v", c.ID, path, out)
 		}
 	}
 	if c.ExpectCore != "" && out.Core != c.ExpectCore {

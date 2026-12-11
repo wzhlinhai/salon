@@ -58,7 +58,7 @@ func (q *Queries) GetStaffChatTraceByRun(ctx context.Context, arg GetStaffChatTr
 }
 
 const listNightlyChatTraces = `-- name: ListNightlyChatTraces :many
-SELECT t.created_at, t.messages
+SELECT t.id, t.created_at, t.messages
 FROM ai_chat_traces t
 JOIN ai_conversations c ON c.tenant_id = t.tenant_id AND c.store_id = t.store_id AND c.id = t.conversation_id
 WHERE t.store_id = $1 AND c.staff_id = $2
@@ -74,6 +74,7 @@ type ListNightlyChatTracesParams struct {
 }
 
 type ListNightlyChatTracesRow struct {
+	ID        uuid.UUID
 	CreatedAt pgtype.Timestamptz
 	Messages  []byte
 }
@@ -93,7 +94,7 @@ func (q *Queries) ListNightlyChatTraces(ctx context.Context, arg ListNightlyChat
 	var items []ListNightlyChatTracesRow
 	for rows.Next() {
 		var i ListNightlyChatTracesRow
-		if err := rows.Scan(&i.CreatedAt, &i.Messages); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.Messages); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -158,7 +159,7 @@ func (q *Queries) ListNightlyMemoryCandidates(ctx context.Context, arg ListNight
 }
 
 const listNightlyRunSessions = `-- name: ListNightlyRunSessions :many
-SELECT s.updated_at, s.messages,
+SELECT s.id, s.updated_at, s.messages,
   (SELECT count(*) FROM ai_run_ends r
    WHERE r.tenant_id = s.tenant_id AND r.store_id = s.store_id AND r.session_id = s.id
      AND r.ended_at >= $1 AND r.ended_at < $2)::int AS runs_ended
@@ -181,6 +182,7 @@ type ListNightlyRunSessionsParams struct {
 }
 
 type ListNightlyRunSessionsRow struct {
+	ID        uuid.UUID
 	UpdatedAt pgtype.Timestamptz
 	Messages  []byte
 	RunsEnded int32
@@ -201,7 +203,12 @@ func (q *Queries) ListNightlyRunSessions(ctx context.Context, arg ListNightlyRun
 	var items []ListNightlyRunSessionsRow
 	for rows.Next() {
 		var i ListNightlyRunSessionsRow
-		if err := rows.Scan(&i.UpdatedAt, &i.Messages, &i.RunsEnded); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.UpdatedAt,
+			&i.Messages,
+			&i.RunsEnded,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -212,20 +219,28 @@ func (q *Queries) ListNightlyRunSessions(ctx context.Context, arg ListNightlyRun
 	return items, nil
 }
 
-const setMemoryConsolidatedUntil = `-- name: SetMemoryConsolidatedUntil :exec
-UPDATE ai_inboxes SET memory_consolidated_until = $1
-WHERE id = $2 AND store_id = $3
-  AND (memory_consolidated_until IS NULL OR memory_consolidated_until < $1)
+const setMemoryNightlyProgress = `-- name: SetMemoryNightlyProgress :exec
+UPDATE ai_inboxes SET memory_consolidated_until = GREATEST(COALESCE(memory_consolidated_until, $1), $1),
+  memory_consolidated_done = COALESCE($2::text[], '{}'), memory_nightly_skips = $3
+WHERE id = $4 AND store_id = $5
 `
 
-type SetMemoryConsolidatedUntilParams struct {
+type SetMemoryNightlyProgressParams struct {
 	Until   pgtype.Timestamptz
+	Done    []string
+	Skips   int32
 	InboxID uuid.UUID
 	StoreID uuid.UUID
 }
 
-// 夜间整理处理到的时间只往后推。
-func (q *Queries) SetMemoryConsolidatedUntil(ctx context.Context, arg SetMemoryConsolidatedUntilParams) error {
-	_, err := q.db.Exec(ctx, setMemoryConsolidatedUntil, arg.Until, arg.InboxID, arg.StoreID)
+// 夜间整理处理到的时间只往后推；水位线之后已处理的条目和连续超限的晚数照这次写（工单 #646）。
+func (q *Queries) SetMemoryNightlyProgress(ctx context.Context, arg SetMemoryNightlyProgressParams) error {
+	_, err := q.db.Exec(ctx, setMemoryNightlyProgress,
+		arg.Until,
+		arg.Done,
+		arg.Skips,
+		arg.InboxID,
+		arg.StoreID,
+	)
 	return err
 }

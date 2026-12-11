@@ -77,3 +77,8 @@ SELECT count(*) FILTER (WHERE started_at >= sqlc.arg(recent_from)::timestamptz):
        COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY total_ms) FILTER (WHERE started_at < sqlc.arg(recent_from)::timestamptz), 0)::float8 AS base_median_ms
 FROM ai_chat_turns
 WHERE store_id = sqlc.arg(store_id) AND ok AND started_at >= sqlc.arg(base_from)::timestamptz AND started_at < sqlc.arg(until)::timestamptz;
+
+-- name: AlertMemoryNightlyBehind :one
+-- 夜间整理连续 min_skips 晚以上因超过上限没整理完的收件箱数（工单 #646、#635）。
+SELECT count(*)::bigint FROM ai_inboxes
+WHERE store_id = sqlc.arg(store_id) AND memory_nightly_skips >= sqlc.arg(min_skips)::int;

@@ -98,6 +98,24 @@ func (q *Queries) AlertFailedEvents(ctx context.Context, arg AlertFailedEventsPa
 	return column_1, err
 }
 
+const alertMemoryNightlyBehind = `-- name: AlertMemoryNightlyBehind :one
+SELECT count(*)::bigint FROM ai_inboxes
+WHERE store_id = $1 AND memory_nightly_skips >= $2::int
+`
+
+type AlertMemoryNightlyBehindParams struct {
+	StoreID  uuid.UUID
+	MinSkips int32
+}
+
+// 夜间整理连续 min_skips 晚以上因超过上限没整理完的收件箱数（工单 #646、#635）。
+func (q *Queries) AlertMemoryNightlyBehind(ctx context.Context, arg AlertMemoryNightlyBehindParams) (int64, error) {
+	row := q.db.QueryRow(ctx, alertMemoryNightlyBehind, arg.StoreID, arg.MinSkips)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const alertRetryingEvents = `-- name: AlertRetryingEvents :one
 SELECT count(*)::bigint FROM ai_inbox_events
 WHERE store_id = $1 AND status = 'pending' AND attempts >= $2::int

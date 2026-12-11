@@ -17,12 +17,14 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	const note = "notes/coupon.md"
 	const oldLine = "- 2026-11-27 临近撤销先找前台"
 	const newLine = "- 2026-11-28 临近撤销先找店长"
+	// 条目行尾带来源笔记（#646），召回时去掉。
+	const source = " [notes/coupon.md]"
 	env.writeAuto(t, env.inbox.ID, note, "临近撤销先找前台", uuid.New(), env.day)
 	env.mc.nightly = `{"topics":[{"path":"topics/coupon.md","title":"券的交办","entries":[{"note":"notes/coupon.md","text":"临近撤销先找前台"}]}]}`
 	env.runNight(t)
 
 	first := env.file(t, env.inbox.ID, path)
-	if !first.exists || first.source != storeai.SourceAuto || first.content != "# 券的交办\n"+oldLine+"\n" {
+	if !first.exists || first.source != storeai.SourceAuto || first.content != "# 券的交办\n"+oldLine+source+"\n" {
 		t.Fatalf("first topic = %+v", first)
 	}
 	if index := env.file(t, env.inbox.ID, "index.md"); !strings.Contains(index.content, "topics/coupon.md [topic] — 券的交办") {
@@ -35,7 +37,7 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	env.night = at("2026-11-29", 3, 30)
 	env.runNight(t)
 
-	want := "# 券的交办\n- 已替代（2026-11-28）2026-11-27 临近撤销先找前台\n" + newLine + "\n"
+	want := "# 券的交办\n- 已替代（2026-11-28）2026-11-27 临近撤销先找前台" + source + "\n" + newLine + source + "\n"
 	read := memoryAdmin(t, env.shop, env.token, "get_ai_memory_file", map[string]any{"scope": "me", "path": path}, 200)
 	if got := read.Body["content"]; got != want {
 		t.Fatalf("second topic = %q, want %q", got, want)
@@ -54,7 +56,7 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	runner := memoryRunner(env.shop, model, env.mc)
 	askOnce(t, env.shop, env.night, env.token, runner.Run, "临近撤销先交给谁？")
 	if prompt := allText(model, 0); !strings.Contains(prompt, "--- topics/coupon.md") ||
-		!strings.Contains(prompt, newLine) || strings.Contains(prompt, "临近撤销先找前台") {
+		!strings.Contains(prompt, newLine+"\n") || strings.Contains(prompt, "临近撤销先找前台") || strings.Contains(prompt, "[notes/") {
 		t.Fatalf("recall = %s", prompt)
 	}
 
