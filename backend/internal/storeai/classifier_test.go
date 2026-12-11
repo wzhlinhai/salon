@@ -21,14 +21,17 @@ import (
 )
 
 type countingClassifier struct {
-	mu       sync.Mutex
-	calls    int
-	reply    string
-	err      error
-	messages [][]ai.Message
+	mu    sync.Mutex
+	calls int
+	reply string
+	err   error
+	// truncated 让回复带上「被长度截断」标记；jsonMode 记下每次调用的 ctx 有没有开 JSON 模式。
+	truncated bool
+	jsonMode  []bool
+	messages  [][]ai.Message
 }
 
-func (m *countingClassifier) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+func (m *countingClassifier) Chat(ctx context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 	switch messages[0].Content {
 	case storeai.MemoryRecallPromptForTest, storeai.MemoryNightlyPromptForTest:
 		return ai.Message{Role: ai.RoleAssistant, Content: `{"paths":[],"corrections":[]}`}, nil // 记忆的召回和夜间整理共用这个模型，不算分类调用
@@ -36,6 +39,7 @@ func (m *countingClassifier) Chat(_ context.Context, messages []ai.Message, _ []
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
+	m.jsonMode = append(m.jsonMode, ai.JSONModeFrom(ctx))
 	m.messages = append(m.messages, append([]ai.Message(nil), messages...))
 	if m.err != nil {
 		return ai.Message{}, m.err
@@ -44,7 +48,7 @@ func (m *countingClassifier) Chat(_ context.Context, messages []ai.Message, _ []
 	if reply == "" {
 		reply = `{"decision":"allow"}`
 	}
-	return ai.Message{Role: ai.RoleAssistant, Content: reply}, nil
+	return ai.Message{Role: ai.RoleAssistant, Content: reply, Truncated: m.truncated}, nil
 }
 
 func (m *countingClassifier) Count() int {
@@ -860,5 +864,59 @@ func TestClassifierDirectCancelledContextReturnsError(t *testing.T) {
 	// 返回的必须是模型自己的错误：去掉取消判断时，拦下记录会用已取消的上下文写库，换成另一个错误。
 	if err == nil || !strings.Contains(err.Error(), "classifier down") {
 		t.Fatalf("上下文已取消时模型出错，应原样返回模型的错误而不是拦下；err = %v", err)
+	}
+}
+
+// 分类器开 JSON 模式；回复只要不是严格的 JSON（带前置解释、带代码围栏、被截断），就当没有结论，不放行。
+func TestClassifierJSONModeAndStrictParsing(t *testing.T) {
+	const allow = `{"decision":"allow"}`
+	cases := []struct {
+		name      string
+		reply     string
+		truncated bool
+		allowed   bool
+	}{
+		{"strict JSON allows", allow, false, true},
+		{"explanation before JSON blocks", "我看了一下，可以放行。\n" + allow, false, false},
+		{"code fence blocks", "```json\n" + allow + "\n```", false, false},
+		{"truncated blocks even when the prefix is valid", allow, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			shop := open(t)
+			now := at("2026-11-27", 10, 0)
+			subject := insertCouponRedemption(t, shop, now)
+			model := &countingClassifier{reply: c.reply, truncated: c.truncated}
+			in := classifierInput(shop, now, storeInbox(t, shop))
+			in.Tool = "remind_me"
+			in.RecipientID = shop.Res.OwnerID
+			in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
+			in.Args = remindArgs(subject, "这张券还没关联单据")
+			result, err := classifyOnce(t, shop, model, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := result.Decision == storeai.ClassifierAllow; got != c.allowed {
+				t.Fatalf("result = %+v", result)
+			}
+			if !c.allowed && result.Reason != "分类器没有给出可用结论" {
+				t.Fatalf("reason = %q", result.Reason)
+			}
+			if len(model.jsonMode) != 1 || !model.jsonMode[0] {
+				t.Fatalf("json mode per call = %v", model.jsonMode)
+			}
+		})
+	}
+}
+
+func TestClassifierDirectFencedReplyDoesNotAllow(t *testing.T) {
+	shop := open(t)
+	model := &countingClassifier{reply: "```json\n{\"decision\":\"allow\",\"quote\":\"提醒我今天内把这张券关联上单据\"}\n```"}
+	result, err := classifyOnce(t, shop, model, directInput(t, shop, "提醒我今天内把这张券关联上单据"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Decision != storeai.ClassifierBlock || len(model.jsonMode) != 1 || !model.jsonMode[0] {
+		t.Fatalf("result = %+v json mode = %v", result, model.jsonMode)
 	}
 }

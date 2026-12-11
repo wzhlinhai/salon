@@ -628,6 +628,8 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 `ai.Loop` 的每次模型调用走 `callModel`（`internal/ai/retry.go`），员工对话和后台运行共用。分类器和压缩摘要的调用不重试，它们各有兜底。
 
+**只回一个 JSON 对象的调用走 JSON 模式、严格解析（#612）。** 分类器（两套提示）、收尾核对、记忆召回挑选、夜间整理这几处，调用方用 `ai.WithJSONMode(ctx)` 按调用开启，`ai.OpenAI` 见到就在请求体里带 `response_format: {"type":"json_object"}`（流式和非流式一样），其他调用的请求体里没有这个字段，不是全局开关。提示里不再写「不要其他文字」「不要代码围栏」，只留字段说明（保留一句「回复是一个 JSON 对象」：OpenAI 兼容接口要求提示里出现 JSON 字样）。回复由 `parseJSONReply` 只做严格 `json.Unmarshal`，不去围栏、不截 `{`…`}`；前面带解释、带围栏、被长度截断（`Message.Truncated`，即 `finish_reason=length`）的回复都当解析失败，各走原来的失败路径：分类器不放行（无结论，拦下或改起草）、收尾核对按「回复解析不出来」重试一次、召回退回关键词匹配、夜间整理本次失败。`ai.OpenAI` 不设 `max_tokens`，所以没有小配额吃掉推理 token 的问题；以后要给这几处加 `max_tokens`，必须留足推理的量。
+
 - 重试：`ModelError` 的状态码为 429 或 500–599，或状态码为 0 的连接错误（ctx 取消或超时、`ErrNotConfigured` 除外），以及 `ErrMalformedResponse`（没有 choices、工具参数不是合法 JSON，多半是偶发，#597）；重试前已流式交出的半截文字照 5xx 重试一样先发 `StreamReset` 作废。其余 4xx 不重试。最多重试 3 次（共 4 次），退避 1s、2s、4s 加不超过 20% 的抖动；上游带了 `Retry-After`（秒数，`openai.go` 的 `modelError` 读进 `ModelError.RetryAfter`）就按它等，最多 30 秒。等待会越过 ctx 截止时间时不等，直接返回最后一次的错误。每次尝试都经 `ChatRecorded` 记一条 `ai_model_calls`；每次重试 `slog.Warn` 一行；`ModelDone` 只看最后一次结果。`Loop.Sleep` 可注入，测试不真等。
 - 截断：`finish_reason` 为 `length` 时 `Message.Truncated`（只在内存里，`json:"-"`）为真。没有工具调用的截断回答会续写：半截作为 assistant 消息，加一条 user 提示（`ContinueNotice`）再请求，结果与半截合成一条 assistant 消息，提示不进 history；最多续写 2 次，仍截断就照用并 `slog.Warn`。带工具调用的截断回答一个调用都不执行，每个补一条结果（`TruncatedCallNotice`），进入下一轮。Model 接口没有单次请求的输出上限，所以不做「先提高上限」。
 

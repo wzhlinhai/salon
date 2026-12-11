@@ -26,11 +26,14 @@ type memoryClassifier struct {
 	nightly    string
 	nightlyErr error
 	recallErr  error
-	calls      map[string]int
-	users      map[string][]string
+	// truncated 让召回和夜间整理的回复带上「被长度截断」标记；jsonMode 记下每种调用的 ctx 有没有开 JSON 模式。
+	truncated bool
+	jsonMode  map[string][]bool
+	calls     map[string]int
+	users     map[string][]string
 }
 
-func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+func (c *memoryClassifier) Chat(ctx context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 	system, user := messages[0].Content, messages[len(messages)-1].Content
 	kind := "classifier"
 	switch system {
@@ -41,8 +44,9 @@ func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []op
 	}
 	c.mu.Lock()
 	if c.calls == nil {
-		c.calls, c.users = map[string]int{}, map[string][]string{}
+		c.calls, c.users, c.jsonMode = map[string]int{}, map[string][]string{}, map[string][]bool{}
 	}
+	c.jsonMode[kind] = append(c.jsonMode[kind], ai.JSONModeFrom(ctx))
 	c.calls[kind]++
 	c.users[kind] = append(c.users[kind], user)
 	reply, err := "", error(nil)
@@ -61,7 +65,7 @@ func (c *memoryClassifier) Chat(_ context.Context, messages []ai.Message, _ []op
 		}
 	}
 	c.mu.Unlock()
-	return ai.Message{Role: ai.RoleAssistant, Content: reply}, err
+	return ai.Message{Role: ai.RoleAssistant, Content: reply, Truncated: c.truncated && (kind == "recall" || kind == "nightly")}, err
 }
 
 func (c *memoryClassifier) count(kind string) int {
@@ -159,6 +163,10 @@ func TestRecallFallsBackToKeywordsWhenTheModelFails(t *testing.T) {
 	for name, mc := range map[string]*memoryClassifier{
 		"model error": {recallErr: errors.New("上游 500")},
 		"unparsable":  {recall: "不是 JSON"},
+		// JSON 模式下严格解析：前置解释、代码围栏、被截断的回复都不采用，退回关键词匹配。
+		"explanation first": {recall: "我选这份：\n" + picks("notes/shift.md")},
+		"code fence":        {recall: "```json\n" + picks("notes/shift.md") + "\n```"},
+		"truncated":         {recall: picks("notes/shift.md"), truncated: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
@@ -171,6 +179,18 @@ func TestRecallFallsBackToKeywordsWhenTheModelFails(t *testing.T) {
 				t.Fatalf("prompt = %s", prompt)
 			}
 		})
+	}
+}
+
+func TestRecallAndNightlyAskInJSONMode(t *testing.T) {
+	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
+	shop, now, staffID, token := chatShop(t, model)
+	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位"})
+	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
+	mc := &memoryClassifier{recall: picks("notes/cash.md")}
+	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银怎么算")
+	if got := mc.jsonMode["recall"]; len(got) != 1 || !got[0] {
+		t.Fatalf("recall json mode = %v", got)
 	}
 }
 
