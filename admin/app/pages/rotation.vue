@@ -96,6 +96,9 @@ watch(queueId, () => {
 
 // 别的设备也在操作、休息到点会自动恢复：页面开着时每 30 秒静默刷新一次。
 let timer: ReturnType<typeof setInterval> | undefined
+// AI 排了牌、让人休息（含对话里确认的草稿），牌面跟着重读（#616）。
+onDataChanged(['rotation'], () => void loadRotation(true))
+
 onMounted(async () => {
   loadRules()
   await loadQueues()

@@ -2,6 +2,7 @@ import type { DraftView } from '~/composables/useDrafts'
 import type { components } from '~/utils/api'
 import type { AiAnalysis } from '~/utils/aiAnalysis'
 import type { FillCard } from '~/utils/fillCard'
+import { newActionChanges } from '~/utils/dataChanged'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
 // role 为 event 的是系统转来的草稿处理结果（「草稿「…」已确认」），显示成一行灰字。
@@ -54,6 +55,10 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
 
 function draftIds(list: ChatEntry[]): Set<string> {
   return new Set(list.flatMap(e => e.drafts ?? []).map(d => d.id))
+}
+
+function actionIds(list: ChatEntry[]): Set<string> {
+  return new Set(list.flatMap(e => e.actions ?? []).map(a => a.id))
 }
 
 function sleep(ms: number) {
@@ -131,6 +136,7 @@ export function useAiChat() {
   // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
   async function poll(current: number, target?: DraftEditing | null) {
     const known = draftIds(entries.value)
+    const knownActions = actionIds(entries.value)
     let errors = 0
     for (let round = 0; round < POLL_LIMIT; round++) {
       const id = conversationId.value
@@ -149,6 +155,8 @@ export function useAiChat() {
         const fresh = toEntries(data.messages)
         if (fresh.map(e => e.id).join() !== entries.value.filter(e => e.id).map(e => e.id).join()) entries.value = fresh
         if (!data.pending) {
+          // AI 这一轮直接办了事：让订阅了相关数据的页面重新取数（#616）。
+          notifyDataChanged(newActionChanges(knownActions, fresh.flatMap(e => e.actions ?? [])))
           if ([...draftIds(entries.value)].some(d => !known.has(d)) || target) void loadDrafts()
           if (target && entries.value.at(-1)?.failed && !editing.value) editing.value = target
           return

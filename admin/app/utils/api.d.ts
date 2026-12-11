@@ -4970,6 +4970,8 @@ export interface components {
             limit: number;
         };
         ActionView: {
+            /** @description 这次执行（和撤回）改动的数据域（工单 #616）：前端第一次看到这条记录、或撤回成功后，让订阅这些数据域的页面重新取数 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             id: string;
             /** @description 被直接执行的操作名，例如 rest_staff */
             operation: string;
@@ -6680,6 +6682,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6712,6 +6716,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6831,6 +6837,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

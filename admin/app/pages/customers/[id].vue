@@ -571,6 +571,9 @@ watch(() => props.id, () => {
 
 const businessDateGuard = useRequestGuard()
 
+// AI 改了顾客档案、卡或欠款（含对话里确认的草稿），档案跟着重读（#616）。
+onDataChanged(['customers', 'cards'], () => void load())
+
 onMounted(async () => {
   const current = businessDateGuard.next()
   load()

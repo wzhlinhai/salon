@@ -37,6 +37,7 @@ type ActionView struct {
 	Undone    bool      `json:"undone"`
 	// UndoDeadline 是撤回的截止时刻：执行当天营业日结束的时刻，过了不能再撤回。
 	UndoDeadline time.Time `json:"undo_deadline"`
+	Changes      []string  `json:"changes" enum:"orders,appointments,customers,cards,rotation,attendance,payroll,closing,catalog,staff,settings" doc:"这次执行（和撤回）改动的数据域（工单 #616）：前端第一次看到这条记录、或撤回成功后，让订阅这些数据域的页面重新取数"`
 }
 
 // Verdict 是分类器对一次直接执行的判断。
@@ -208,6 +209,7 @@ func newView(row dbgen.AiDirectAction, today, deadline time.Time, allowed bool) 
 	return ActionView{
 		ID: row.ID, Operation: row.Operation, Summary: "已改：" + strings.TrimPrefix(row.Summary, "已改："),
 		Undoable: !undone && day.Equal(today) && allowed, Undone: undone, UndoDeadline: deadline,
+		Changes: ops.ChangesOf(row.Operation),
 	}
 }
 

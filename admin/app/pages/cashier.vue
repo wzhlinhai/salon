@@ -335,6 +335,8 @@ function closeReceipt() {
 }
 
 onMounted(init)
+// AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）。
+onDataChanged(['orders'], () => void loadOrders())
 </script>
 
 <template>

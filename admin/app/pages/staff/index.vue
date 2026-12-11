@@ -17,6 +17,7 @@ const editors = useTemplateRef('editors')
 
 // 名册还没读到过时原地给一块「重试」，别只弹提示留一片空白；已经有名册时（刷新失败）弹提示就够（usePageLoad）。
 const { loading, error: loadError, load } = usePageLoad({
+  refreshOn: ['staff'],
   fetch: () => [
     api.POST('/api/ops/list_staff', { body: {} }),
     api.POST('/api/ops/list_positions', { body: {} })

@@ -352,6 +352,8 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(clockTimer))
 
 onMounted(loadOptions)
+// AI 改了预约、或员工在对话里确认了预约草稿，看板跟着重读当天（#616）。
+onDataChanged(['appointments'], () => void loadDay())
 
 const chooserOpen = ref(false)
 const chooser = reactive({ staff_id: '', time: '' })
