@@ -82,7 +82,7 @@ onMounted(() => load())
 <template>
   <div class="space-y-10">
     <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="!loaded" title="待处理没有读出来" :hint="loadError" @retry="load()" />
+    <LoadError v-else-if="!loaded" title="待处理加载失败" :hint="loadError" @retry="load()" />
     <EmptyState
       v-else-if="empty"
       title="没有要处理的事"
@@ -91,7 +91,7 @@ onMounted(() => load())
     <template v-else>
       <section v-if="groups.confirm.length" data-testid="inbox-confirm">
         <header class="mb-3 flex items-baseline gap-2">
-          <h2 class="text-base font-semibold">要你确认</h2>
+          <h2 class="text-base font-semibold">待确认</h2>
           <span class="text-meta text-dimmed tabular-nums">{{ groups.confirm.length }}</span>
         </header>
         <ul class="space-y-6">
@@ -116,7 +116,7 @@ onMounted(() => load())
 
       <section v-if="groups.mine.length" data-testid="inbox-mine">
         <header class="mb-1 flex items-baseline gap-2">
-          <h2 class="text-base font-semibold">我起草的</h2>
+          <h2 class="text-base font-semibold">我发起的</h2>
           <span class="text-meta text-dimmed">等店长确认</span>
         </header>
         <div class="grid gap-3 md:grid-cols-2">
@@ -126,7 +126,7 @@ onMounted(() => load())
 
       <details v-if="groups.seen.length" data-testid="inbox-seen">
         <summary class="cursor-pointer text-sm font-semibold">
-          已看过 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span>
+          已读 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span>
         </summary>
         <ul class="mt-1 divide-y divide-default border-y border-default">
           <li v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
@@ -137,7 +137,7 @@ onMounted(() => load())
     </template>
 
     <details v-if="loaded" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
-      <summary class="cursor-pointer text-sm font-semibold">已处理的草稿</summary>
+      <summary class="cursor-pointer text-sm font-semibold">已处理</summary>
       <div v-if="done.items.value.length" class="mt-3 grid gap-3 md:grid-cols-2">
         <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
       </div>
@@ -145,7 +145,7 @@ onMounted(() => load())
       <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
     </details>
 
-    <USlideover v-model:open="detailOpen" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
+    <USlideover v-model:open="detailOpen" :modal="false" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
       <template #body>
         <div v-if="detail" class="space-y-6" data-testid="draft-detail">
           <DraftCard :draft="detail" />

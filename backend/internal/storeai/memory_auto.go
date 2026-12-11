@@ -33,7 +33,7 @@ const (
 
 const memoryRecallPrompt = "你是门店 AI 的记忆检索员。下面给你本收件箱的记忆目录和这一次员工说的话或收到的事件，" +
 	"挑出来的记忆是给这一次办事用的背景，挑对处理这一次最可能有用的，最多 5 份，没有相关的就返回空列表。" +
-	"只输出一个 JSON 对象，不要其他文字：{\"paths\":[\"文件路径\"]}。"
+	"输出一个 JSON 对象：{\"paths\":[\"文件路径\"]}。"
 
 // memoryRun 是一次运行里记忆召回和夜间整理的环境；都只在本收件箱的租约内同步做。
 type memoryRun struct {
@@ -70,14 +70,13 @@ func (r *Runner) classifierModel(in RunInput) ai.Model {
 	return r.deidentify(r.gate(r.Model(), in), in, nil)
 }
 
-// ask 调一次记忆模型（run_kind memory，记用量）。
-func (m memoryRun) ask(ctx context.Context, system, user string) (string, error) {
-	reply, err := ai.ChatRecorded(ctx, m.model, []ai.Message{
+// ask 调一次记忆模型（run_kind memory，记用量），开 JSON 模式：调用者的提示都要求回一个 JSON 对象，回复交给 parseJSONReply。
+func (m memoryRun) ask(ctx context.Context, system, user string) (ai.Message, error) {
+	return ai.ChatRecorded(ai.WithJSONMode(ctx), m.model, []ai.Message{
 		{Role: ai.RoleSystem, Content: system}, {Role: ai.RoleUser, Content: user},
 	}, nil, ai.ModelCall{
 		TenantID: m.tenant, StoreID: m.store, RunKind: ai.RunKindMemory, InboxID: &m.inbox, CalledAt: m.now,
 	}, m.recordC)
-	return reply.Content, err
 }
 
 // memoryEntry 是 notes/、progress/ 或 topics/ 下的一份记忆。
@@ -133,14 +132,9 @@ func indexTitleRunes(line string, limit int) string {
 	return truncateRunes(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "# ")), limit)
 }
 
-// parseJSONReply 把模型回复（可带代码围栏或前后废话）解成 v；解不出返回 false。
-func parseJSONReply(reply string, v any) bool {
-	cleaned := stripJSONFence(reply)
-	if json.Unmarshal([]byte(cleaned), v) == nil {
-		return true
-	}
-	start, end := strings.Index(cleaned, "{"), strings.LastIndex(cleaned, "}")
-	return start >= 0 && end > start && json.Unmarshal([]byte(cleaned[start:end+1]), v) == nil
+// parseJSONReply 把 JSON 模式下模型的回复严格解成 v：被长度截断的回复、带前置解释或代码围栏的回复都解不出，返回 false。
+func parseJSONReply(reply ai.Message, v any) bool {
+	return !reply.Truncated && json.Unmarshal([]byte(reply.Content), v) == nil
 }
 
 // recall 按这次的话或事件从本收件箱的 notes/、progress/、topics/ 里挑最多 5 份记忆（全部笔记在字节上限内时不调模型，全放），拼成放进记忆区块的文字；

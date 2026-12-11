@@ -35,17 +35,21 @@ async function load() {
   }
 }
 
-watch(open, (value) => {
-  if (!value) return
-  items.value = []
-  load()
-})
-
 const changeForm = useModalForm()
 const { open: changeOpen, saving: changing } = changeForm
 const target = ref<Collection | null>(null)
 const action = ref<'refund' | 'cancel'>('refund')
 const reason = ref('')
+const reasonInput = useTemplateRef<{ textareaRef?: HTMLTextAreaElement | null }>('reasonInput')
+
+watch(open, (value) => {
+  if (!value) {
+    changeOpen.value = false
+    return
+  }
+  items.value = []
+  load()
+})
 
 function editChange(collection: Collection, kind: 'refund' | 'cancel') {
   changeForm.begin(() => {
@@ -53,6 +57,8 @@ function editChange(collection: Collection, kind: 'refund' | 'cancel') {
     action.value = kind
     reason.value = ''
   })
+  // 换到第二步时焦点进原因框（打开弹窗时那套自动聚焦只管第一次打开）。
+  void nextTick(() => reasonInput.value?.textareaRef?.focus())
 }
 
 async function submitChange() {
@@ -75,9 +81,17 @@ async function submitChange() {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="收款记录" description="这里的退款、撤销只改收款记录，不改实收和业绩；退钱给顾客走撤单或售后。">
+  <!-- 一次只开一个弹窗（DESIGN.md）：登记退款、撤销是同一个弹窗的第二步，取消写「返回」回到列表。 -->
+  <UModal
+    v-model:open="open"
+    :title="changeOpen ? (action === 'refund' ? '登记退款' : '撤销收款') : '收款记录'"
+    :description="changeOpen ? (target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，改了不能恢复` : undefined) : '这里的退款、撤销只改收款记录，不改实收和业绩；退钱给顾客走撤单或售后。'"
+  >
     <template #body>
-      <div class="space-y-4">
+      <UFormField v-if="changeOpen" :label="action === 'refund' ? '退款原因' : '撤销原因'" :required="action === 'refund'">
+        <UTextarea ref="reasonInput" v-model="reason" :maxlength="200" class="w-full" :placeholder="action === 'refund' ? '例如：通道那边已原路退回' : '可不填'" />
+      </UFormField>
+      <div v-else class="space-y-4">
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
           <ListSkeleton v-if="loading && !items.length" :rows="2" />
@@ -98,16 +112,10 @@ async function submitChange() {
         </div>
       </div>
     </template>
-  </UModal>
-  <UModal v-model:open="changeOpen" :title="action === 'refund' ? '登记退款' : '撤销收款'" :description="target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，改了不能恢复` : undefined">
-    <template #body>
-      <UFormField :label="action === 'refund' ? '退款原因' : '撤销原因'" :required="action === 'refund'">
-        <UTextarea v-model="reason" :maxlength="200" class="w-full" :placeholder="action === 'refund' ? '例如：通道那边已原路退回' : '可不填'" />
-      </UFormField>
-    </template>
-    <template #footer>
-      <ModalActions :cancel-label="action === 'refund' ? '不退了' : '不撤了'" @cancel="changeOpen = false">
-        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
+    <template v-if="changeOpen" #footer>
+      <ModalActions cancel-label="返回" @cancel="changeOpen = false">
+        <template v-if="action === 'refund' && !reason.trim()" #leading><span class="text-meta text-muted">先写退款原因</span></template>
+        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" :title="action === 'refund' && !reason.trim() ? '先写退款原因' : undefined" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

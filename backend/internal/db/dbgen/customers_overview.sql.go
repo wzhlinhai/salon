@@ -39,6 +39,9 @@ base AS (
         WHEN $8::text ~ '^[0-9]{11}$' THEN cu.phone = $8
         WHEN $8::text ~ '^[0-9]{4}$' THEN right(cu.phone, 4) = $8
         ELSE strpos(lower(coalesce(cu.name, '')), lower($8)) > 0
+          OR EXISTS (SELECT 1 FROM aliases a
+            WHERE a.customer_id = cu.id AND a.store_id = cu.store_id AND a.kind = 'customer'
+              AND strpos(lower(a.alias), lower($8)) > 0)
       END)
 ),
 paid_orders AS (

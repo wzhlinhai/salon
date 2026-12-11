@@ -847,3 +847,36 @@ func TestNightlyDoesNotMakeNonDurableNotesDurable(t *testing.T) {
 		t.Fatal("a merge promoted non-durable notes to durable")
 	}
 }
+
+// 夜间整理开 JSON 模式，回复严格解析：前置解释、代码围栏、被截断的回复都当失败，记忆一份不动。
+func TestNightlyStrictJSONReplyOnly(t *testing.T) {
+	good := `{"corrections":[{"path":"notes/price.md","action":"correct","content":"洗剪吹 80 元"}]}`
+	cases := []struct {
+		name      string
+		reply     string
+		truncated bool
+		applied   bool
+	}{
+		{"strict JSON is applied", good, false, true},
+		{"explanation first fails", "我改了一条：\n" + good, false, false},
+		{"code fence fails", "```json\n" + good + "\n```", false, false},
+		{"truncated fails", good, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := newNightlyEnv(t)
+			run := uuid.New()
+			env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
+			env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+			env.mc.nightly, env.mc.truncated = c.reply, c.truncated
+			runOnce(t, env.shop, env.night, env.runner.Run)
+			if got := env.mc.jsonMode["nightly"]; len(got) == 0 || !got[0] {
+				t.Fatalf("nightly json mode = %v", got)
+			}
+			got := env.file(t, env.inbox.ID, "notes/price.md").content
+			if c.applied && got != "洗剪吹 80 元" || !c.applied && got != "洗剪吹 100 元" {
+				t.Fatalf("note = %q, applied = %v", got, c.applied)
+			}
+		})
+	}
+}

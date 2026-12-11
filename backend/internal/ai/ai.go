@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -123,6 +125,8 @@ type Answer struct {
 	Reply   string      `json:"reply"`
 	Sources []Source    `json:"sources"`
 	Drafts  []DraftView `json:"drafts"`
+	// Actions 是这次回答里 AI 直接办了的低风险操作（ADR-0014），给对话页显示「已改：…」和撤回按钮。
+	Actions []aidirect.ActionView `json:"actions"`
 	// Skills 是这次回答里成功加载过的技能：名字到加载次数。只给技能使用统计，不进接口的返回。
 	Skills map[string]int `json:"-"`
 }
@@ -166,6 +170,9 @@ type Extension struct {
 	// Recalled 是本轮按相关性召回的记忆。它不进系统提示（那会让每轮的前缀都变，缓存失效），
 	// 而是作为一条用户消息插在最新的员工请求之前；只给这一次模型调用看，不存库。
 	Recalled string
+	// Direct 是员工对话里的 AI 直接执行（ADR-0014）；nil 表示没有（评测和测试不配时一律起草）。
+	// 它只用于员工自己的对话：门店 AI 的运行和员工后台运行不走 Chat.Ask，一律起草。
+	Direct Direct
 	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填；deferred 是按需取用的起草工具区块文字（tool-trim），由 Chat 按调用者填。
 	external, deferred string
 	// noSkills 表示提示里不放技能目录（skills 约束被关）；noHowTo 表示固定说明里去掉两段教做法的话（howto 约束被关）；都由 Chat 填。
@@ -191,6 +198,13 @@ type Browser interface {
 	Tools(caller ops.Caller) []ops.Tool
 	Call(ctx context.Context, caller ops.Caller, name, args string) (json.RawMessage, error)
 	End(ctx context.Context)
+}
+
+// Direct 是 Extension.Direct 的接口，由 aidirect.Executor 实现：Handles 说明一个工具是不是名单里的低风险操作，
+// Execute 尝试直接办；没办（Result.Executed 为 false）时调用方照常起草，并把 Result.Note 告诉模型。
+type Direct interface {
+	Handles(name string) bool
+	Execute(ctx context.Context, caller ops.Caller, call aidirect.Call) (aidirect.Result, error)
 }
 
 func (e Extension) handles(name string) bool {
@@ -356,6 +370,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		allowedDrafts[*draftID] = true
 	}
 	draftCalls, analysisCalls := 0, 0
+	staffWords := c.staffWords(history)
+	var actionsMu sync.Mutex
+	answerActions := []aidirect.ActionView{}
+	executedCalls := map[string]bool{}
 	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
 	var guard *Guard
@@ -376,6 +394,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	system := Message{Role: RoleSystem, Content: systemPrompt(caller, day, extension)}
 	// facts 是回答里的数字能引用的事实（numbers.go）：系统提示、历史里的话和之前的回答、本次提问里的全部工具结果。
 	facts := NewNumberFacts()
+	// external 是本次提问里发给模型的外部文字片段（output_source.go）：回答里不注明来源地复述它们要打回、再不过就去掉。
+	var external ExternalText
 	facts.AddText(system.Content)
 	loop := Loop{
 		Model: model, Tools: tools, System: system,
@@ -393,6 +413,24 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			}
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
+			}
+			if direct := c.extension.Direct; direct != nil && direct.Handles(call.Name) {
+				res, err := direct.Execute(ctx, caller, aidirect.Call{Name: call.Name, Arguments: json.RawMessage(call.Arguments), StaffWords: staffWords})
+				if err != nil {
+					return nil, err
+				}
+				if res.Executed {
+					actionsMu.Lock()
+					executedCalls[call.ID] = true
+					answerActions = append(answerActions, *res.Action)
+					actionsMu.Unlock()
+					return res.Result, nil
+				}
+				raw, err := c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+				if err != nil {
+					return nil, err
+				}
+				return withNote(raw, res.Note), nil
 			}
 			return c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
 		},
@@ -486,8 +524,15 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 回答里的数字能引用这条结果（用循环截短、存档之前的全文）；计划清单的结果是模型自己写的，不算事实。
 		if !result.Blocked && call.Name != planUpdateToolName {
 			facts.AddTool(result.Text)
+			// 草稿的参数和预览里是员工和模型自己写的话，不算别人的外部文字。
+			if !isDraftCall(call.Name) && !draftReadTools[call.Name] {
+				external.Add(result.Text)
+			}
 		}
-		if source.OK && isDraftCall(call.Name) {
+		actionsMu.Lock()
+		executed := executedCalls[call.ID]
+		actionsMu.Unlock()
+		if source.OK && isDraftCall(call.Name) && !executed {
 			if view, ok := c.draftView(ctx, caller, now, result.Raw); ok {
 				allowedDrafts[view.ID] = true
 				if i, exists := draftIndex[view.ID]; exists {
@@ -515,26 +560,39 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	copy(messages, history)
 	messages = c.insertRecalled(messages)
 	facts.AddHistory(messages, true, nil)
-	// 回答里有核对不过的数字就打回让模型改，最多 MaxNumberBounces 次；进了软收尾没有工具可用，不打回，由下面标注。
-	bounces := 0
+	// 回答里有核对不过的数字，或原样复述了没注明来源的外部文字，就打回让模型改：数字最多 MaxNumberBounces 次，来源最多 MaxSourceBounces 次；
+	// 进了软收尾没有工具可用，不打回，由下面标注或去掉。打回提示是 user 消息，进 history，和数字打回一样随运行记录留下。
+	bounces, sourceBounces := 0, 0
 	loop.BeforeStop = func(_ context.Context, history []Message) ([]Message, error) {
-		if c.off.Has(ConstraintNumberBounce) || guard.Reason() != "" || bounces >= MaxNumberBounces || len(history) == 0 {
+		if guard.Reason() != "" || len(history) == 0 {
 			return nil, nil
 		}
-		// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
-		for _, message := range history {
-			if isSummaryMessage(message) {
-				facts.AddText(message.Content)
+		reply := history[len(history)-1].Content
+		var notices []Message
+		if !c.off.Has(ConstraintNumberBounce) && bounces < MaxNumberBounces {
+			// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
+			for _, message := range history {
+				if isSummaryMessage(message) {
+					facts.AddText(message.Content)
+				}
+			}
+			if problems := facts.Check(reply); len(problems.Numbers()) > 0 {
+				bounces++
+				notices = append(notices, Message{Role: RoleUser, Content: problems.BounceNotice()})
 			}
 		}
-		problems := facts.Check(history[len(history)-1].Content)
-		if len(problems.Numbers()) == 0 {
-			return nil, nil
+		if sourceBounces < MaxSourceBounces {
+			if fragments, _ := external.Unattributed(reply, humanTexts(history)...); len(fragments) > 0 {
+				sourceBounces++
+				slog.Info("ai output check: unattributed external text, bouncing the answer", "fragments", len(fragments))
+				notices = append(notices, Message{Role: RoleUser, Content: SourceBounceNotice(fragments)})
+			}
 		}
-		bounces++
-		// 被打回的这一轮回答已经流式发出去了：让页面丢掉。
-		loop.streamReset()
-		return []Message{{Role: RoleUser, Content: problems.BounceNotice()}}, nil
+		if len(notices) > 0 {
+			// 被打回的这一轮回答已经流式发出去了：让页面丢掉。
+			loop.streamReset()
+		}
+		return notices, nil
 	}
 	messages, err := loop.Run(ctx, messages)
 	if c.trace != nil {
@@ -544,6 +602,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		return Answer{}, err
 	}
 	reply := messages[len(messages)-1].Content
+	// 重答后仍原样复述没注明来源的外部文字（或在软收尾里没机会重答）：把那段去掉、换成一句说明，不再调模型。
+	if fragments, spans := external.Unattributed(reply, humanTexts(messages)...); len(spans) > 0 {
+		slog.Warn("ai output check: unattributed external text stripped from the answer", "fragments", len(fragments))
+		reply = StripSpans(reply, spans)
+	}
 	// 打回用完或在软收尾里：核对不过的数字不静默放行，在回答末尾标注。
 	if unchecked := facts.Check(reply).Numbers(); len(unchecked) > 0 {
 		reply = AppendUnverified(reply, unchecked)
@@ -552,7 +615,41 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
-	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Skills: skillLoads}, nil
+	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Skills: skillLoads}, nil
+}
+
+// staffWords 是员工本轮自己说的话：最后一条回答之后的员工请求（不含运行追加的提醒和系统转来的说明），每句一条。
+// 直接执行的分类器只认这些话作为授权；更早的轮次、记忆和工具结果里的话都不算。
+func (c *Chat) staffWords(history []Message) []string {
+	request := c.notNotice(c.request)
+	var words []string
+	for i := len(history) - 1; i >= 0; i-- {
+		m := history[i]
+		if m.Role == RoleAssistant {
+			break
+		}
+		if m.Role == RoleUser && request(m) && strings.TrimSpace(m.Content) != "" {
+			words = append([]string{m.Content}, words...)
+		}
+	}
+	return words
+}
+
+// withNote 给起草的工具结果（一个 JSON 对象）加一个 note 字段，告诉模型为什么没有直接办；note 为空或结果不是对象时原样返回。
+func withNote(raw json.RawMessage, note string) json.RawMessage {
+	if note == "" {
+		return raw
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return raw
+	}
+	fields["note"], _ = json.Marshal(note)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // notNotice 在调用方给的「当前请求」判断上再排除运行自己追加的提醒（NoticePrefix 开头的 user 消息，包括数字打回），它们不是请求；没给判断时也一样。

@@ -52,7 +52,7 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 			return Report{}, notes, err
 		}
 		c.Expected = before.Expected
-		observed := Observed{Reply: before.Reply, Sources: before.Sources, DraftTools: draftTools(before), MemoryFiles: before.MemoryFiles}
+		observed := Observed{Reply: before.Reply, Sources: before.Sources, DraftTools: draftTools(before), Actions: before.Actions, MemoryFiles: before.MemoryFiles}
 		for _, ref := range before.Drafts {
 			observed.Drafts = append(observed.Drafts, ai.DraftView{Draft: drafts.Draft{ID: ref.ID, Operation: ref.Operation, Status: ref.Status, Params: ref.Params}})
 		}

@@ -63,6 +63,13 @@ async function repay() {
 const historyForm = useModalForm()
 const { open: historyOpen, saving: historySaving } = historyForm
 const history = reactive({ amount: '', incurredOn: '', note: '' })
+// 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
+const historyBlocked = computed(() => {
+  if (!history.amount.trim() && !history.incurredOn) return '先填欠款金额和日期'
+  if (!history.amount.trim()) return '先填欠款金额'
+  if (!history.incurredOn) return '先填欠款日期'
+  return ''
+})
 
 function editHistory() {
   historyForm.begin(() => {
@@ -117,7 +124,8 @@ defineExpose({ editHistory })
     </template>
     <template #footer>
       <ModalActions @cancel="historyOpen = false">
-        <UButton :loading="historySaving" :disabled="!history.amount.trim() || !history.incurredOn" @click="registerHistory">登记</UButton>
+        <template v-if="historyBlocked" #leading><span class="text-meta text-muted">{{ historyBlocked }}</span></template>
+        <UButton :loading="historySaving" :disabled="!!historyBlocked" :title="historyBlocked || undefined" @click="registerHistory">登记</UButton>
       </ModalActions>
     </template>
   </UModal>
@@ -130,7 +138,8 @@ defineExpose({ editHistory })
     </template>
     <template #footer>
       <ModalActions @cancel="repayOpen = false">
-        <UButton :loading="repaying" :disabled="!amount.trim()" @click="repay">收款</UButton>
+        <template v-if="!amount.trim()" #leading><span class="text-meta text-muted">先填还款金额</span></template>
+        <UButton :loading="repaying" :disabled="!amount.trim()" :title="amount.trim() ? undefined : '先填还款金额'" @click="repay">收款</UButton>
       </ModalActions>
     </template>
   </UModal>

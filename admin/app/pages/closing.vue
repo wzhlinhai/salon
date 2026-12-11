@@ -186,17 +186,17 @@ const brief = computed(() => {
   if (!business.value && !f.checkout_count && !systemTotal.value) {
     say('这天没有营业，不用日结。')
   } else {
-    say(`这天现场收了 ${yuan(systemTotal.value)}，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
+    say(`当日现场收款 ${yuan(systemTotal.value)}，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
     const off = onSite.value.filter(l => (difference(l) ?? 0) !== 0)
     const matched = onSite.value.filter(l => difference(l) === 0 && !zeroText(l.amount))
     const blank = onSite.value.filter(l => difference(l) === null)
     off.forEach((l, i) => {
       const d = difference(l)!
-      say(`${i ? '；' : ''}${label(l)}应有 ${yuan(l.amount)}，${l.method === 'cash' ? '你点出来' : '实际到账'} ${yuan(filled(l.method)!)}，`)
+      say(`${i ? '；' : ''}${label(l)}应有 ${yuan(l.amount)}，${l.method === 'cash' ? '实点' : '实际到账'} ${yuan(filled(l.method)!)}，`)
       bold(`${d > 0 ? '多了' : '少了'} ${yuan(Math.abs(d))}`, 'down')
     })
-    if (matched.length) say(`${off.length ? '；' : ''}${matched.map(label).join('和')}跟后台对得上`)
-    if (blank.length) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}还没填`)
+    if (matched.length) say(`${off.length ? '；' : ''}${matched.map(label).join('和')}与系统一致`)
+    if (blank.length) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}未填写`)
     if (off.length || matched.length || blank.length) say('。')
   }
   if (sealed.value) say('已封账，账不能再改。')
@@ -227,7 +227,7 @@ const nextSeal = computed(() => sealedThrough.value ? addDays(sealedThrough.valu
 const needsClose = computed(() => (business.value || !!saved.value) && changed.value)
 const primaryLabel = computed(() => {
   if (sealed.value || !figures.value) return ''
-  if (needsClose.value) return canSeal(date.value) ? '对完了，封账' : '对完了，日结'
+  if (needsClose.value) return canSeal(date.value) ? '确认并封账' : '确认日结'
   return canSeal(date.value) ? '封账' : ''
 })
 
@@ -248,7 +248,7 @@ async function primary() {
 async function saveClose() {
   const missing = onSite.value.find(l => filled(l.method) === null)
   if (missing) {
-    toast.add({ title: `填一下${label(missing)}的实际金额，没有就填 0`, color: 'error' })
+    toast.add({ title: `请填写${label(missing)}的实点金额，没有请填 0`, color: 'error' })
     return false
   }
   const day = date.value
@@ -269,7 +269,7 @@ async function saveClose() {
       return false
     }
     const off = data.differences.filter(d => Number(d.difference) !== 0).length
-    toast.add({ title: `已日结（${dayLabel(day)}，第 ${data.version} 版）${off ? `，有 ${off} 项对不上` : '，都对上了'}`, color: 'success' })
+    toast.add({ title: `已日结（${dayLabel(day)}，第 ${data.version} 版）${off ? `，${off} 项不一致` : '，全部一致'}`, color: 'success' })
     if (date.value !== day) return false
     await load()
     return true
@@ -313,7 +313,7 @@ const history = computed(() => [...(detail.value?.versions ?? [])].sort((a, b) =
 
 function offText(differences: components['schemas']['MethodDifference'][]) {
   const off = differences.filter(d => Number(d.difference) !== 0)
-  return off.length ? off.map(d => `${d.method === 'cash' ? '现金' : d.label} ${signedYuan(Number(d.difference))}`).join('，') : '都对上了'
+  return off.length ? off.map(d => `${d.method === 'cash' ? '现金' : d.label} ${signedYuan(Number(d.difference))}`).join('，') : '全部一致'
 }
 
 // 封账确认。
@@ -335,7 +335,7 @@ function saveSeal() {
       return
     }
     sealForm.open.value = false
-    toast.add({ title: `封好了，${sealDate.value} 及以前的账不能再改`, color: 'success' })
+    toast.add({ title: `已封账，${sealDate.value} 及之前的账目已锁定`, color: 'success' })
     await load()
   })
 }
@@ -353,7 +353,7 @@ function openUnseal() {
 function saveUnseal() {
   const reason = unsealReason.value.trim()
   if (!reason) {
-    toast.add({ title: '写一下为什么要撤销封账', color: 'error' })
+    toast.add({ title: '请填写撤销封账的原因', color: 'error' })
     return
   }
   unsealForm.save(async (current) => {
@@ -379,14 +379,14 @@ function saveUnseal() {
     </PageActions>
 
     <div v-if="date" class="flex flex-wrap items-center gap-2">
-      <div class="flex items-center" role="group" aria-label="换一天">
+      <div class="flex items-center" role="group" aria-label="选择日期">
         <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-left" aria-label="前一天" :disabled="busy" @click="go(addDays(date, -1))" />
         <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-right" aria-label="后一天" :disabled="busy || date >= yesterday" @click="go(addDays(date, 1))" />
       </div>
       <h2 class="figure" data-testid="close-date">{{ dayLabel(date) }}</h2>
     </div>
 
-    <LoadError v-if="failed && !figures" title="这天的账没加载出来" @retry="retry" />
+    <LoadError v-if="failed && !figures" title="当日账目加载失败" @retry="retry" />
     <ListSkeleton v-else-if="!figures" :rows="5" />
 
     <template v-else>
@@ -397,7 +397,7 @@ function saveUnseal() {
         <!-- 默认落在昨天：今天还没营业完，后端也只收昨天及以前；不说一句，收银员会以为今天已经结过了。 -->
         <span v-if="date === yesterday" data-testid="today-later">· 今天（{{ shortDay(today) }}）的账，营业日结束后再来日结</span>
         <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">去 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
-        <button v-if="nextSeal && nextSeal !== date && canSeal(nextSeal)" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(nextSeal)">接着封 {{ nextSeal.slice(5) }}<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
+        <button v-if="nextSeal && nextSeal !== date && canSeal(nextSeal)" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(nextSeal)">继续封账 {{ nextSeal.slice(5) }}<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
         <UButton v-if="canUnseal" size="xs" color="neutral" variant="ghost" @click="openUnseal">撤销封账…</UButton>
         <span v-if="pendingDays.filter(d => d !== date).length" data-testid="pending-days">
           · 还没日结：
@@ -406,15 +406,15 @@ function saveUnseal() {
       </div>
 
       <section>
-        <h2 class="sec">按收款方式对<span class="font-normal text-dimmed">系统记的 · 你点的 · 差</span></h2>
+        <h2 class="sec">按收款方式核对<span class="font-normal text-dimmed">系统金额 · 实点金额 · 差额</span></h2>
         <div class="overflow-x-auto">
           <table class="w-full text-sm" data-testid="close-form">
             <thead>
               <tr class="border-b border-default text-sm whitespace-nowrap text-muted">
                 <th scope="col" class="px-3 py-2 text-start font-normal">方式</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">系统记的</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">实际</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">差</th>
+                <th scope="col" class="px-3 py-2 text-end font-normal">系统金额</th>
+                <th scope="col" class="px-3 py-2 text-end font-normal">实点金额</th>
+                <th scope="col" class="px-3 py-2 text-end font-normal">差额</th>
                 <th v-if="!sealed" scope="col" class="w-28 px-3 py-2"><span class="sr-only">说明</span></th>
               </tr>
             </thead>
@@ -429,7 +429,7 @@ function saveUnseal() {
                       v-else
                       v-model="actual[line.method as Method]"
                       inputmode="decimal"
-                      :aria-label="`${line.label}实际`"
+                      :aria-label="`${line.label}实点金额`"
                       variant="ghost"
                       class="-me-2 w-28"
                       :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums focus:bg-default' }"
@@ -441,8 +441,8 @@ function saveUnseal() {
                   <span v-else class="text-ink-red">{{ signedYuan(difference(line)!) }}</span>
                 </td>
                 <td v-if="!sealed" class="px-3 py-2">
-                  <span v-if="difference(line) === 0 && !zeroText(line.amount)" class="text-ink-green">✓ 对上</span>
-                  <button v-else-if="difference(line)" type="button" class="text-muted whitespace-nowrap hover:underline" @click="writeReason">写个原因</button>
+                  <span v-if="difference(line) === 0 && !zeroText(line.amount)" class="text-ink-green">✓ 一致</span>
+                  <button v-else-if="difference(line)" type="button" class="text-muted whitespace-nowrap hover:underline" @click="writeReason">填写原因</button>
                 </td>
               </tr>
               <tr class="font-semibold" data-testid="close-total">
@@ -477,7 +477,7 @@ function saveUnseal() {
           <li v-for="o in orders" :key="o.id" class="flex items-center gap-3 py-2">
             <span class="w-12 text-meta text-muted tabular-nums">{{ clock(o.opened_at) }}</span>
             <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '没有项目' }}</span>
-            <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤</span>
+            <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
             <span class="text-muted tabular-nums">{{ payText(o) }}</span>
           </li>
           <li v-if="ordersTotal > orders.length" class="py-2 text-meta text-muted">只列了前 {{ orders.length }} 单，共 {{ ordersTotal }} 单</li>
@@ -500,11 +500,11 @@ function saveUnseal() {
         <div class="space-y-2 text-sm">
           <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差，没日结或日结后又变了就写出来。 -->
           <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
-            <p>{{ sealDate }} 现场收了 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
+            <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
             <p v-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
             <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
             <template v-else>
-              <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结对的：{{ offText(saved.differences) }}</p>
+              <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
               <p v-if="changed" class="text-ink-orange">日结之后账有变动或改了数，还没重新日结。</p>
             </template>
           </div>

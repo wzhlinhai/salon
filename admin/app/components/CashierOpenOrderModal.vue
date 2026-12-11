@@ -103,7 +103,7 @@ const picked = computed(() => rows.value.flatMap(r => props.items.find(i => i.id
 const listTotal = computed(() => picked.value.reduce((sum, i) => sum + Number(i.price), 0))
 const summary = computed(() => {
   const list = picked.value
-  if (!list.length) return '还没挑项目'
+  if (!list.length) return '未选择项目'
   const minutes = list.reduce((sum, i) => sum + i.duration_minutes, 0)
   if (!minutes || backfill.value) return `${list.length} 项`
   const end = new Date(Date.now() + minutes * 60_000)
@@ -139,11 +139,11 @@ defineExpose({ begin, open })
         </div>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <UCheckbox v-model="designated" label="顾客点名要谁做" />
-          <UCheckbox v-if="!pendingDeal" v-model="backfill" label="补录纸单" />
+          <UCheckbox v-model="designated" label="顾客指定" />
+          <UCheckbox v-if="!pendingDeal" v-model="backfill" label="补录手工单" />
         </div>
-        <UFormField v-if="backfill && !pendingDeal" label="纸单营业日" :help="`最多补录最近 ${backfillMaxDays} 个营业日`">
-          <DateInput v-model="paperDate" :max="businessDate" :aria-label="'纸单营业日'" />
+        <UFormField v-if="backfill && !pendingDeal" label="原单营业日" :help="`最多补录最近 ${backfillMaxDays} 个营业日`">
+          <DateInput v-model="paperDate" :max="businessDate" :aria-label="'原单营业日'" />
         </UFormField>
       </div>
     </template>

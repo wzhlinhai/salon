@@ -2,6 +2,7 @@ package storeai
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,3 +98,19 @@ func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, stor
 const MaxNightlyRecordBytesForTest = maxNightlyRecordBytes
 
 const MaxRecordBytesForTest = maxRecordBytes
+
+// AlertCheckResultForTest 让外部测试包断言告警检查会话的追加和截断。
+func AlertCheckResultForTest(previous json.RawMessage, summary string) (RunResult, error) {
+	return alertCheckResult(previous, summary)
+}
+
+// StaffNamesForTest 读本店员工的姓名和别名（去标识放行用的名单），让外部测试包断言门店过滤。
+func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID) ([]string, error) {
+	book := customerCodeBook{
+		tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, pool, tenantID, fn)
+		},
+		tenantID: tenantID, storeID: storeID,
+	}
+	return book.StaffNames(ctx)
+}

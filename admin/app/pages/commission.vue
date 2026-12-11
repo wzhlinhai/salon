@@ -263,7 +263,7 @@ function changeSource(o: OverrideForm) {
       <UButton :disabled="!today" @click="edit">修改方案</UButton>
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
-    <LoadError v-if="loadError" title="提成方案没有读出来" :hint="loadError" @retry="reload()" />
+    <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
     <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
@@ -373,7 +373,8 @@ function changeSource(o: OverrideForm) {
       </template>
       <template #footer>
         <ModalActions @cancel="open = false">
-          <UButton :loading="saving" :disabled="loading || !ready" @click="save">保存</UButton>
+          <template v-if="!loading && !ready" #leading><span class="text-meta text-muted">方案加载失败，请关闭后重试</span></template>
+          <UButton :loading="saving" :disabled="loading || !ready" :title="!loading && !ready ? '方案加载失败，请关闭后重试' : undefined" @click="save">保存</UButton>
         </ModalActions>
       </template>
     </UModal>

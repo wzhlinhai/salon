@@ -389,7 +389,7 @@ test('报表读不出来时原地一块红框写哪里没读出来，点「重�
   await login(page, owner.account, owner.password)
   await page.goto('/reports/business')
   const error = page.getByTestId('load-error')
-  await expect(error).toContainText('报表没有读出来')
+  await expect(error).toContainText('报表加载失败')
   fail = false
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(error).toHaveCount(0)

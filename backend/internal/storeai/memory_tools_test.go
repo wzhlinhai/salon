@@ -139,13 +139,13 @@ func TestAIMemoryReadReturnsContentAndMissingFile(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	store := storeInbox(t, shop)
-	writeMemory(t, shop, store.ID, "reported.md", "已告诉小李券 A")
+	writeMemory(t, shop, store.ID, "reported.md", "已告诉前台券 A")
 	_, model := runStoreWith(t, shop, now,
 		toolTurn("memory_read", map[string]any{"path": "reported.md"}),
 		toolTurn("memory_read", map[string]any{"path": "notes/none.md"}),
 		finishTurn())
 	results := strings.Join(lastToolResults(model), "\n")
-	if !strings.Contains(results, "已告诉小李券 A") || !strings.Contains(results, `"exists":false`) {
+	if !strings.Contains(results, "已告诉前台券 A") || !strings.Contains(results, `"exists":false`) {
 		t.Fatalf("tool results = %s", results)
 	}
 }

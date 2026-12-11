@@ -180,7 +180,7 @@ func TestEmployeeRunGetsAftersaleFactsWithoutReason(t *testing.T) {
 		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
 	})
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "回访顾客，约返工"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "回访顾客，约返工"}),
 		finalTurn("已提醒"),
 	}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -274,7 +274,7 @@ func TestEmployeeRunRefusesReminderWithUncheckedNumber(t *testing.T) {
 		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
 	})
 	remind := func(body string) ai.Message {
-		return toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": body})
+		return toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": body})
 	}
 	model := &scriptedModel{turns: []ai.Message{remind("返工补偿 777 元"), remind("返工补偿 555 元"), remind("返工补偿 333 元"), finalTurn("已提醒")}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -300,7 +300,7 @@ func TestEmployeeRunAcceptsReminderNumbersFromTheEvent(t *testing.T) {
 	})
 	// 事件批里有营业日 2026-11-26 和手机号以外的字段；正文引用营业日的月和日是事实，日期写法本身也豁免。
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "11月26日的单要返工"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "11月26日的单要返工"}),
 		finalTurn("已提醒"),
 	}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -322,7 +322,7 @@ func TestEmployeeRunAcceptsReminderNumbersFromToolResults(t *testing.T) {
 	})
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("list_staff", map[string]any{}),
-		toolTurn("remind_me", map[string]any{"tier": "daily", "subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "工号 7351 的同事要回访"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "工号 7351 的同事要回访"}),
 		finalTurn("已提醒"),
 	}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)

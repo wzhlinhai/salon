@@ -3,7 +3,7 @@
 // 一段营业日里：开卡、充值、补差价收进来多少，耗卡、扣次用掉多少，退卡退了多少，以及结束那天的余额和剩余次数。升级过的卡按升级后的卡类型算。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡项报表', description: '每种卡收进来多少、用掉多少；余额和剩余次数是结束那天营业结束时的。' })
+definePageMeta({ permission: 'report.view', title: '卡项报表', description: '各类卡的收入和消耗；余额和剩余次数是结束那天营业结束时的。' })
 
 type CardReport = components['schemas']['CardReport']
 type Row = components['schemas']['CardReportRow']
@@ -127,18 +127,18 @@ function cell(value: string | number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section>
-        <h2 class="sec">每种卡<span class="font-normal text-dimmed">收进 · 用掉 · 还剩</span></h2>
+        <h2 class="sec">按卡类型<span class="font-normal text-dimmed">收入 · 消耗 · 结余</span></h2>
         <EmptyState v-if="!rows.length" art="card" title="还没有卡类型" />
         <EmptyState v-else-if="idle" art="card" title="这段时间没有卡的进出" />
         <template v-else>
           <ul class="mb-2 flex gap-4 text-meta text-muted" aria-hidden="true">
-            <li v-for="l in [{ key: 'in', label: '收进' }, { key: 'used', label: '用掉' }, { key: 'left', label: '还剩' }]" :key="l.key" class="flex items-center gap-2">
+            <li v-for="l in [{ key: 'in', label: '收入' }, { key: 'used', label: '消耗' }, { key: 'left', label: '结余' }]" :key="l.key" class="flex items-center gap-2">
               <i class="size-2 rounded-full" :class="barColor[l.key]" />{{ l.label }}
             </li>
           </ul>

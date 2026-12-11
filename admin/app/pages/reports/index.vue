@@ -119,7 +119,7 @@ onMounted(() => {
 
 <template>
   <div>
-    <LoadError v-if="failed" class="mb-6" title="这个月的数没有读出来" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed" class="mb-6" title="本月数据加载失败" :hint="failed" @retry="load()" />
     <ReportBrief v-if="ready" :parts="brief" />
 
     <ReportSpark
@@ -128,23 +128,23 @@ onMounted(() => {
       :values="days.map(d => d.revenue)"
       :start="shortDay(days[0]!.day)"
       end="今天"
-      caption="每天实收"
+      caption="每日实收"
       :peak-label="i => `${shortDay(days[i]!.day)} ${yuan(days[i]!.revenue)}`"
     />
 
     <div v-if="ready && (mix.length || rank.length > 1)" class="grid gap-x-12 sm:grid-cols-2">
       <section v-if="mix.length">
-        <h2 class="sec">钱从哪来<span class="font-normal text-dimmed">实收前几的项目</span></h2>
+        <h2 class="sec">收入构成<span class="font-normal text-dimmed">项目实收排行</span></h2>
         <ReportMix :parts="mix" />
       </section>
       <section v-if="rank.length > 1">
-        <h2 class="sec">谁做得多<span class="font-normal text-dimmed">项目业绩</span></h2>
+        <h2 class="sec">员工业绩排行<span class="font-normal text-dimmed">项目业绩</span></h2>
         <ReportRank :rows="rank" />
       </section>
     </div>
 
     <section v-if="visible.length">
-      <h2 class="sec">细看</h2>
+      <h2 class="sec">全部报表</h2>
       <nav class="flex flex-col" aria-label="报表" data-testid="report-list">
         <PageLink
           v-for="r in visible"

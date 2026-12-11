@@ -54,6 +54,16 @@ type AftersaleRefund struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AiAlertState struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Metric    string
+	Active    bool
+	Episode   int32
+	ChangedAt pgtype.Timestamptz
+}
+
 type AiAnalysis struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID
@@ -164,6 +174,29 @@ type AiCustomerCode struct {
 	Code           string
 }
 
+type AiDirectAction struct {
+	TenantID         uuid.UUID
+	StoreID          uuid.UUID
+	ID               uuid.UUID
+	StaffID          uuid.UUID
+	Operation        string
+	Input            []byte
+	Output           []byte
+	Before           []byte
+	After            []byte
+	InverseOperation string
+	InverseParams    []byte
+	Summary          string
+	ConversationID   *uuid.UUID
+	MessageID        *uuid.UUID
+	RunID            *uuid.UUID
+	Verdict          []byte
+	BusinessDay      pgtype.Date
+	ExecutedAt       pgtype.Timestamptz
+	UndoneAt         pgtype.Timestamptz
+	UndoneBy         *uuid.UUID
+}
+
 type AiDraft struct {
 	ID             uuid.UUID
 	TenantID       uuid.UUID
@@ -224,6 +257,37 @@ type AiDraftStep struct {
 	Params    []byte
 	Preview   []byte
 	Result    []byte
+}
+
+type AiEvalSample struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	SourceKind     string
+	SourceID       uuid.UUID
+	Signal         string
+	SampledOn      pgtype.Date
+	Question       string
+	Role           *string
+	ActualCalls    []byte
+	ActualAnswer   string
+	ReviewQuestion *string
+	ExpectedCalls  []byte
+	ExpectedAnswer string
+	AnswerContains []byte
+	Reason         *string
+	Status         string
+	ReviewNote     string
+	OwnerCheck     *string
+	IngestedCaseID *string
+	CreatedAt      pgtype.Timestamptz
+	ReviewedAt     pgtype.Timestamptz
+}
+
+type AiEvalSampleDay struct {
+	TenantID uuid.UUID
+	StoreID  uuid.UUID
+	Day      pgtype.Date
 }
 
 type AiInbox struct {
@@ -435,6 +499,18 @@ type AiToolResult struct {
 	ToolCallID     string
 	Content        string
 	CreatedAt      pgtype.Timestamptz
+}
+
+type Alias struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+	Kind       string
+	CustomerID *uuid.UUID
+	ItemID     *uuid.UUID
+	StaffID    *uuid.UUID
+	Alias      string
+	CreatedAt  pgtype.Timestamptz
 }
 
 type Appointment struct {
@@ -1515,6 +1591,81 @@ type Tenant struct {
 	ID        uuid.UUID
 	Name      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type TrendAccount struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendArticle struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	ID          uuid.UUID
+	ArticleKey  string
+	Account     string
+	Title       string
+	Summary     string
+	Url         string
+	PublishedAt pgtype.Timestamptz
+	WeekStart   pgtype.Date
+	CreatedAt   pgtype.Timestamptz
+}
+
+type TrendBrief struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	WeekStart pgtype.Date
+	Body      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendCall struct {
+	TenantID uuid.UUID
+	StoreID  uuid.UUID
+	ID       uuid.UUID
+	Platform string
+	Kind     string
+	Target   string
+	Outcome  string
+	CalledAt pgtype.Timestamptz
+}
+
+type TrendCollection struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+	WeekStart  pgtype.Date
+	StartedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+}
+
+type TrendKeyword struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	Keyword   string
+	CreatedAt pgtype.Timestamptz
+}
+
+type TrendSnapshot struct {
+	TenantID          uuid.UUID
+	StoreID           uuid.UUID
+	ID                uuid.UUID
+	Platform          string
+	Keyword           string
+	WeekStart         pgtype.Date
+	SampleCount       int32
+	InteractionTotal  int64
+	InteractionMedian int64
+	HotCount          int32
+	PlatformIndex     *int64
+	Top               []byte
+	CreatedAt         pgtype.Timestamptz
 }
 
 type VoidWindow struct {

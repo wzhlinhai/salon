@@ -2,12 +2,15 @@ package storeai
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -51,6 +54,9 @@ type ConversationChatDeps struct {
 	BrowseSleep     func(ctx context.Context, d time.Duration) error
 	// Off 是要关掉的可关约束（ai.ConstraintsOff，#577）：线上取自 AI_CONSTRAINTS_OFF，评测取自 --off；nil（默认）全开。
 	Off ai.ConstraintsOff
+	// Classifier 是直接执行（ADR-0014）用的分类器：非 nil 时员工对话里名单内的低风险操作在分类器放行、门店开关开着时直接办，
+	// 其余起草；nil 表示这个对话不直接执行、一律起草（评测和测试默认）。
+	Classifier aidirect.Classifier
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -71,6 +77,16 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	extension := ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
 		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
+	}
+	if d.Classifier != nil {
+		extension.Direct = &aidirect.Executor{
+			Registry: d.Registry, Rules: d.Rules, Classify: d.Classifier, ConversationID: conversationID, RunID: d.EventID,
+			Publish: func(view aidirect.ActionView) {
+				if raw, err := json.Marshal(view); err == nil {
+					aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamAction, Text: string(raw), RunID: d.RunID})
+				}
+			},
+		}
 	}
 	if d.Analysis != nil {
 		extension.Analyzer = analysisdata.New(analysisdata.Config{

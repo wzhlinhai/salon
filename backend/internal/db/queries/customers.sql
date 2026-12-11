@@ -52,18 +52,21 @@ SET name = $2, phone = $3, gender = $4, source_id = $5,
 WHERE id = $1;
 
 -- name: SearchCustomers :many
-SELECT * FROM customers
-WHERE merged_into IS NULL
-    AND (sqlc.arg(include_unidentified)::boolean OR phone IS NOT NULL)
-    AND (sqlc.narg(responsible_staff_id)::uuid IS NULL OR responsible_staff_id = sqlc.narg(responsible_staff_id))
-    AND (sqlc.narg(self_id)::uuid IS NULL OR responsible_staff_id = sqlc.narg(self_id))
+SELECT cu.* FROM customers cu
+WHERE cu.merged_into IS NULL
+    AND (sqlc.arg(include_unidentified)::boolean OR cu.phone IS NOT NULL)
+    AND (sqlc.narg(responsible_staff_id)::uuid IS NULL OR cu.responsible_staff_id = sqlc.narg(responsible_staff_id))
+    AND (sqlc.narg(self_id)::uuid IS NULL OR cu.responsible_staff_id = sqlc.narg(self_id))
     AND (sqlc.arg(query)::text = '' OR
         CASE
-            WHEN sqlc.arg(query)::text ~ '^[0-9]{11}$' THEN phone = sqlc.arg(query)
-            WHEN sqlc.arg(query)::text ~ '^[0-9]{4}$' THEN right(phone, 4) = sqlc.arg(query)
-            ELSE strpos(lower(coalesce(name, '')), lower(sqlc.arg(query))) > 0
+            WHEN sqlc.arg(query)::text ~ '^[0-9]{11}$' THEN cu.phone = sqlc.arg(query)
+            WHEN sqlc.arg(query)::text ~ '^[0-9]{4}$' THEN right(cu.phone, 4) = sqlc.arg(query)
+            ELSE strpos(lower(coalesce(cu.name, '')), lower(sqlc.arg(query))) > 0
+                OR EXISTS (SELECT 1 FROM aliases a
+                    WHERE a.customer_id = cu.id AND a.store_id = sqlc.arg(store_id) AND a.kind = 'customer'
+                        AND strpos(lower(a.alias), lower(sqlc.arg(query))) > 0)
         END)
-ORDER BY created_at DESC, id
+ORDER BY cu.created_at DESC, cu.id
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
 -- name: LockResponsibleCustomers :many

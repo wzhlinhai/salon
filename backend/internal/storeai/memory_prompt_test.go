@@ -42,7 +42,7 @@ func TestMemoryNightlyPromptKeepsTheFormatAndHardRules(t *testing.T) {
 		"不写手机号和顾客姓名（顾客只记编号）",
 		"不抄业务库里查得到的数据",
 		"不要改删没出现在输入里的旧文件",
-		"只输出一个 JSON 对象，不要其他文字",
+		"输出一个 JSON 对象：",
 		"不确定时不要改",
 		"拿不准是不是长期有用就不记",
 		"让白天的 AI 第二天更懂这家店",

@@ -158,7 +158,7 @@ function signed(amount: string, reversal: boolean) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report">
       <p v-if="self" class="text-meta text-muted">只显示你自己的业绩。</p>
@@ -166,7 +166,7 @@ function signed(amount: string, reversal: boolean) {
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="ranked.length > 1">
-        <h2 class="sec">谁做得多<span class="font-normal text-muted">项目业绩前 {{ RANK_TOP }} 名</span></h2>
+        <h2 class="sec">员工业绩排行<span class="font-normal text-muted">项目业绩前 {{ RANK_TOP }} 名</span></h2>
         <ReportRank :rows="ranked.map(r => ({ key: r.staff!.id, name: r.staff!.name, value: Number(r.item_performance), display: yuan(r.item_performance) }))" />
       </section>
 
@@ -219,6 +219,7 @@ function signed(amount: string, reversal: boolean) {
 
     <USlideover
       v-model:open="open"
+      :modal="false"
       :title="picked?.staff ? `${picked.staff.name} 的业绩和提成` : ''"
       :description="`${range.from} 至 ${range.to}；冲回是撤单或售后在那天写的负数。`"
     >
@@ -233,7 +234,7 @@ function signed(amount: string, reversal: boolean) {
             <template v-else>提成合计 {{ yuan(picked.commission_total) }}</template>
           </p>
 
-          <LoadError v-if="detailFailed" title="明细没有读出来" @retry="openDetail(picked)" />
+          <LoadError v-if="detailFailed" title="明细加载失败" @retry="openDetail(picked)" />
           <template v-else-if="tab === 'performance'">
             <EmptyState v-if="!entries.length && !detailLoading" title="这段时间没有业绩" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-performance-list">
@@ -277,7 +278,7 @@ function signed(amount: string, reversal: boolean) {
             :loading="detailLoading"
             @click="loadMore"
           >
-            再看 {{ PAGE }} 笔
+            加载更多 {{ PAGE }} 笔
           </UButton>
         </div>
       </template>

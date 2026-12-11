@@ -25,6 +25,8 @@ type verifyReply struct {
 	reply string
 	err   error
 	block bool
+	// truncated 让回复带上「被长度截断」标记。
+	truncated bool
 }
 
 // verifierModel 是分类器位置上的假模型：核对请求（system 提示以核对员开头）按脚本依次回复并记下输入；
@@ -33,6 +35,8 @@ type verifierModel struct {
 	mu      sync.Mutex
 	replies []verifyReply
 	inputs  []string
+	// jsonMode 记下每次核对调用的 ctx 有没有开 JSON 模式。
+	jsonMode []bool
 }
 
 func (m *verifierModel) Chat(ctx context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
@@ -41,6 +45,7 @@ func (m *verifierModel) Chat(ctx context.Context, messages []ai.Message, _ []ops
 	}
 	m.mu.Lock()
 	m.inputs = append(m.inputs, messages[len(messages)-1].Content)
+	m.jsonMode = append(m.jsonMode, ai.JSONModeFrom(ctx))
 	if len(m.inputs) > len(m.replies) {
 		m.mu.Unlock()
 		return ai.Message{}, errors.New("unexpected verification call")
@@ -51,7 +56,7 @@ func (m *verifierModel) Chat(ctx context.Context, messages []ai.Message, _ []ops
 		<-ctx.Done()
 		return ai.Message{}, ctx.Err()
 	}
-	return ai.Message{Role: ai.RoleAssistant, Content: next.reply}, next.err
+	return ai.Message{Role: ai.RoleAssistant, Content: next.reply, Truncated: next.truncated}, next.err
 }
 
 func (m *verifierModel) calls() int {
@@ -229,6 +234,10 @@ var unknownVerdicts = []struct {
 	{"模型出错", "模型出错", verifyReply{err: errors.New("上游 500")}},
 	{"回复不是 JSON", "回复解析不出来", verifyReply{reply: "办完了"}},
 	{"回复里没有 done", "回复解析不出来", verifyReply{reply: `{"reason":"缺通知"}`}},
+	// JSON 模式下严格解析：前置解释、代码围栏、被截断的回复都不采用，当作解析不出来。
+	{"回复前有解释", "回复解析不出来", verifyReply{reply: "看过了，办完了。\n" + `{"done":true,"reason":""}`}},
+	{"回复带代码围栏", "回复解析不出来", verifyReply{reply: "```json\n" + `{"done":true,"reason":""}` + "\n```"}},
+	{"回复被截断", "回复解析不出来", verifyReply{reply: `{"done":true,"reason":""}`, truncated: true}},
 	{"超时", "超时", verifyReply{block: true}},
 }
 
@@ -692,4 +701,12 @@ func messageContents(messages []ai.Message) []string {
 		}
 	}
 	return out
+}
+
+func TestStoreRunVerificationAsksInJSONMode(t *testing.T) {
+	shop := open(t)
+	_, verifier := verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")}, verdict(true, ""))
+	if len(verifier.jsonMode) != 1 || !verifier.jsonMode[0] {
+		t.Fatalf("json mode per call = %v", verifier.jsonMode)
+	}
 }

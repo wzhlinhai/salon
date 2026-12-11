@@ -75,7 +75,7 @@ async function save() {
     <p class="text-sm text-muted">平台购买价用于和平台月结账对账；门店标价取所对应项目的标准价。平台创建后不能修改。</p>
     <div class="overflow-x-auto">
       <ListSkeleton v-if="loading && !deals.length" :rows="3" />
-      <LoadError v-else-if="loadError && !deals.length" title="团购商品没有读出来" :hint="loadError" @retry="load()" />
+      <LoadError v-else-if="loadError && !deals.length" title="团购商品加载失败" :hint="loadError" @retry="load()" />
       <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" />
       <div
         v-for="deal in deals"

@@ -4,7 +4,7 @@ import { runCostText, runPlanText, runTitle, runUsageText } from '~/utils/aiRuns
 describe('runTitle', () => {
   it('对象在前，事件按出现顺序接在后面', () => {
     expect(runTitle({ subject: { kind: 'aftersale' }, events: { kinds: ['aftersale_created', 'draft_resolved'] } }))
-      .toBe('售后单 · 新售后单、草稿处理完')
+      .toBe('售后单 · 新售后单、草稿已处理')
   })
 
   it('认不出的种类原样显示', () => {
@@ -12,7 +12,7 @@ describe('runTitle', () => {
   })
 
   it('没有对象也没有事件时有个叫法', () => {
-    expect(runTitle({ subject: null, events: { kinds: [] } })).toBe('AI 自己的一次运行')
+    expect(runTitle({ subject: null, events: { kinds: [] } })).toBe('AI 自主运行')
   })
 })
 

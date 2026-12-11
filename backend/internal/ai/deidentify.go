@@ -25,14 +25,17 @@ import (
 const CodePrefix = "顾客"
 
 // CustomerCodeFor 返回第 n 个（从 1 起）顾客的代号：A 到 Z，之后 AA、AB …（二十六进制，无零）。
-func CustomerCodeFor(n int) string {
+func CustomerCodeFor(n int) string { return CodePrefix + letterCode(n) }
+
+// letterCode 把第 n 个（从 1 起）编号写成 A 到 Z、AA、AB … 的字母串。
+func letterCode(n int) string {
 	var letters []byte
 	for n > 0 {
 		n--
 		letters = append([]byte{byte('A' + n%26)}, letters...)
 		n /= 26
 	}
-	return CodePrefix + string(letters)
+	return string(letters)
 }
 
 // minDeidentifiedNameRunes 是会被换成代号的姓名的最短长度：单字的名字（「李」）会误伤正文，不换。
@@ -40,9 +43,10 @@ const minDeidentifiedNameRunes = 2
 
 // CustomerCode 是一位顾客在一个归属（后台会话或员工对话）里的代号和当前真名。只有 ID 和 Code 会落库，Name 每次从顾客档案读。
 type CustomerCode struct {
-	ID   uuid.UUID
-	Code string
-	Name string
+	ID      uuid.UUID
+	Code    string
+	Name    string
+	Aliases []string // 顾客的别名（工单 #618）：和姓名一样换成同一个代号
 }
 
 // CodeBook 是一个归属里「顾客编号 → 代号」的账本；实现自己绑定归属和门店。
@@ -85,6 +89,11 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 		return Message{}, fmt.Errorf("ai: de-identify request: %w", err)
 	}
 	table := newCodeTable(codes)
+	people, err := m.peopleFor(ctx, table, messages)
+	if err != nil {
+		return Message{}, fmt.Errorf("ai: de-identify request: %w", err)
+	}
+	table.people = people
 	out := make([]Message, len(messages))
 	for i, message := range messages {
 		out[i] = message
@@ -106,11 +115,52 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 			}
 		}()
 	}
+	// 追踪的正文开关打开时，放进 span 的是这里去标识后、真正发给模型的这一份，和模型回复里还没换回真名的那一份（#619）。
+	traceRequest(ctx, out)
 	reply, err := m.inner.Chat(ctx, out, tools)
 	if err != nil {
 		return reply, err
 	}
+	traceReply(ctx, reply)
 	return table.show(reply), nil
+}
+
+// HideForTrace 把一段工具参数（args 为 true，只换姓名）或工具结果（手机号也打码）去标识，给追踪放正文用；
+// 和发给模型时用同一套替换（含 #618 的称呼占位；占位字母只在这一段里有效，和发给模型的那次不一定相同）。取代号表失败时 ok 为 false：不放。
+func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, args bool) (string, bool) {
+	codes, err := m.resolve(ctx, []Message{{Role: RoleTool, Content: text}})
+	if err != nil {
+		return "", false
+	}
+	table := newCodeTable(codes)
+	people, err := m.peopleFor(ctx, table, []Message{{Role: RoleTool, Content: text}})
+	if err != nil {
+		return "", false
+	}
+	table.people = people
+	if args {
+		return table.people.hide(replaceNames(text, table.hideNames)), true
+	}
+	return table.hideText(text, true), true
+}
+
+// peopleFor 建这次请求的自由文本人名占位表：只看要去标识的消息（员工自己的话原样发，不看），
+// 且只在换掉顾客姓名和别名之后的文字里确有称呼模式命中时才向账本要员工名单。
+func (m *deidentifiedModel) peopleFor(ctx context.Context, table codeTable, messages []Message) (*peopleMask, error) {
+	var texts []string
+	for _, message := range messages {
+		if m.exempt != nil && m.exempt(message) {
+			continue
+		}
+		for _, text := range messageTexts(message) {
+			texts = append(texts, replaceNames(text, table.hideNames))
+		}
+	}
+	staff, err := staffNamesFor(ctx, m.book, texts)
+	if err != nil {
+		return nil, err
+	}
+	return newPeopleMask(staff), nil
 }
 
 // resolve 取得发这次请求要用的代号表：每次请求都问一遍账本（请求里的编号和文字里的姓名），
@@ -151,6 +201,7 @@ func messageTexts(message Message) []string {
 type codeTable struct {
 	hideNames []namePair        // 已按长度从长到短排好：先换长的
 	names     map[string]string // 代号 → 真名（只含有姓名的）
+	people    *peopleMask       // 自由文本人名占位（工单 #618）；没有时为 nil
 }
 
 // namePair 是一条「姓名写法 → 代号」的替换。
@@ -258,6 +309,7 @@ var codeToken = regexp.MustCompile(`顾客[A-Z]+`)
 
 // showCodes 把文字里的整段代号换回真名。
 func (t codeTable) showCodes(text string) string {
+	text = t.people.show(text)
 	if len(t.names) == 0 {
 		return text
 	}
@@ -275,18 +327,27 @@ func newCodeTable(codes []CustomerCode) codeTable {
 	taken := map[string]bool{}
 	for _, c := range codes {
 		name := strings.TrimSpace(c.Name)
-		if utf8.RuneCountInString(name) >= minDeidentifiedNameRunes && !taken[name] {
-			taken[name] = true
-			hide = append(hide, namePair{name, c.Code})
+		// 姓名和别名都换成同一个代号（别名也按同样的整词规则出现）；还原时代号换回姓名，没有姓名的换回第一个别名。
+		spellings := append([]string{name}, c.Aliases...)
+		for _, spelling := range spellings {
+			spelling = strings.TrimSpace(spelling)
+			if utf8.RuneCountInString(spelling) < minDeidentifiedNameRunes || taken[spelling] {
+				continue
+			}
+			taken[spelling] = true
+			hide = append(hide, namePair{spelling, c.Code})
 			// JSON 文本里的姓名可能带转义（引号、反斜杠）；换掉转义写法的，免得漏。
-			if quoted, err := json.Marshal(name); err == nil {
-				if escaped := string(quoted[1 : len(quoted)-1]); escaped != name {
+			if quoted, err := json.Marshal(spelling); err == nil {
+				if escaped := string(quoted[1 : len(quoted)-1]); escaped != spelling {
 					hide = append(hide, namePair{escaped, c.Code})
 				}
 			}
 		}
-		if name != "" {
+		switch {
+		case name != "":
 			names[c.Code] = name
+		case len(c.Aliases) > 0:
+			names[c.Code] = c.Aliases[0]
 		}
 	}
 	sort.SliceStable(hide, func(i, j int) bool {
@@ -297,6 +358,7 @@ func newCodeTable(codes []CustomerCode) codeTable {
 
 // hide 是一条发出去的消息的去标识：姓名换代号；不是模型自己说的话（assistant 以外）再把文字里的手机号打码。
 func (t codeTable) hide(message Message) Message {
+	// 先换顾客姓名和别名，再换自由文本人名：顾客的叫法已经是代号，轮不到称呼模式。
 	message.Content = t.hideText(message.Content, message.Role != RoleAssistant)
 	message.Summary = t.hideText(message.Summary, true)
 	message.Request = t.hideText(message.Request, true)
@@ -304,7 +366,7 @@ func (t codeTable) hide(message Message) Message {
 		calls := make([]ToolCall, len(message.ToolCalls))
 		copy(calls, message.ToolCalls)
 		for i := range calls {
-			calls[i].Arguments = replaceNames(calls[i].Arguments, t.hideNames)
+			calls[i].Arguments = t.people.hide(replaceNames(calls[i].Arguments, t.hideNames))
 		}
 		message.ToolCalls = calls
 	}
@@ -312,7 +374,7 @@ func (t codeTable) hide(message Message) Message {
 }
 
 func (t codeTable) hideText(text string, maskPhones bool) string {
-	text = replaceNames(text, t.hideNames)
+	text = t.people.hide(replaceNames(text, t.hideNames))
 	if maskPhones {
 		text = privacy.MaskPhonesInText(text)
 	}
@@ -393,8 +455,8 @@ type codeStream struct {
 
 func (t codeTable) restorer() *codeStream { return &codeStream{table: t} }
 
-// partialCode 匹配文字末尾可能是代号开头的一截：「顾」「顾客」「顾客」后跟若干大写字母。
-var partialCode = regexp.MustCompile(`顾(客[A-Z]*)?$`)
+// partialCode 匹配文字末尾可能是代号或占位开头的一截：「顾」「顾客」「顾客」后跟若干大写字母，「人」「人物」「人物」后跟若干大写字母。
+var partialCode = regexp.MustCompile(`(顾(客[A-Z]*)?|人(物[A-Z]*)?)$`)
 
 func (s *codeStream) write(text string) string {
 	buffer := s.held + text

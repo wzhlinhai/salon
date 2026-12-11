@@ -18,7 +18,7 @@ const feedbackItems = [
   { label: '满意', value: 'satisfied' },
   { label: '一般', value: 'neutral' },
   { label: '不满意', value: 'unsatisfied' },
-  { label: '不记', value: NONE }
+  { label: '不评价', value: NONE }
 ]
 
 const form = reactive({
@@ -60,16 +60,16 @@ async function save() {
     <UFormField label="配方">
       <UTextarea v-model="form.formula" autoresize :rows="2" :maxlength="500" autofocus class="w-full" placeholder="色号、比例、双氧、停留时间" />
     </UFormField>
-    <UFormField label="做成什么样">
+    <UFormField label="效果">
       <UTextarea v-model="form.result" autoresize :rows="1" :maxlength="500" class="w-full" />
     </UFormField>
-    <UFormField label="顾客觉得">
+    <UFormField label="顾客评价">
       <URadioGroup v-model="form.feedback" :items="feedbackItems" orientation="horizontal" />
     </UFormField>
     <div class="flex items-center justify-end gap-2">
       <span v-if="empty" class="me-auto text-meta text-muted">三项至少填一项</span>
       <UButton size="sm" color="neutral" variant="ghost" @click="emit('cancel')">取消</UButton>
-      <UButton type="submit" size="sm" :loading="saving" :disabled="empty">记下</UButton>
+      <UButton type="submit" size="sm" :loading="saving" :disabled="empty">保存</UButton>
     </div>
   </form>
 </template>

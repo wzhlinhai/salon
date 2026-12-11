@@ -63,12 +63,15 @@ type PassKComparison struct {
 
 // Comparison 是两份评测报告的差异。
 type Comparison struct {
-	OldCaseFileHash string                   `json:"old_case_file_hash"`
-	NewCaseFileHash string                   `json:"new_case_file_hash"`
-	Metrics         []MetricDelta            `json:"metrics"`
-	ByStory         map[string][]MetricDelta `json:"by_story"`
-	Flips           []Flip                   `json:"flips"`
-	Unstable        []Unstable               `json:"unstable,omitempty"`
+	OldCaseFileHash string `json:"old_case_file_hash"`
+	NewCaseFileHash string `json:"new_case_file_hash"`
+	// OldValidity 和 NewValidity 是两边的有效次数：model_error 的几次不计入下面所有比例、翻转和 pass^N。
+	OldValidity Validity                 `json:"old_validity"`
+	NewValidity Validity                 `json:"new_validity"`
+	Metrics     []MetricDelta            `json:"metrics"`
+	ByStory     map[string][]MetricDelta `json:"by_story"`
+	Flips       []Flip                   `json:"flips"`
+	Unstable    []Unstable               `json:"unstable,omitempty"`
 	// PassK 只在至少一份报告跑了多次时才有；数值从 Cases 回算。
 	PassK   *PassKComparison `json:"pass_k,omitempty"`
 	OnlyOld []string         `json:"only_old,omitempty"`
@@ -100,14 +103,19 @@ func yesNo(v bool) string {
 	return "否"
 }
 
-// Compare 比较两份报告；用例文件不同时要求 allowDifferent 才继续。
+// Compare 比较两份报告；用例文件不同时要求 allowDifferent 才继续。model_error 的几次先去掉再比（见 Effective）。
 func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, error) {
 	if oldReport.Run.CaseFileHash != newReport.Run.CaseFileHash && !allowDifferent {
 		return Comparison{}, fmt.Errorf("两份报告的用例文件哈希不同（%s vs %s），不能直接比较；确认用例一致后加 --allow-different-cases", oldReport.Run.CaseFileHash, newReport.Run.CaseFileHash)
 	}
+	oldErrored, newErrored := modelErrorIDs(oldReport), modelErrorIDs(newReport)
+	oldReport, oldValidity := Effective(oldReport)
+	newReport, newValidity := Effective(newReport)
 	out := Comparison{
 		OldCaseFileHash: oldReport.Run.CaseFileHash,
 		NewCaseFileHash: newReport.Run.CaseFileHash,
+		OldValidity:     oldValidity,
+		NewValidity:     newValidity,
 		ByStory:         map[string][]MetricDelta{},
 		Settings:        SettingDiffs(oldReport.Run, newReport.Run),
 	}
@@ -127,7 +135,9 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 	for id, before := range oldCases {
 		after, ok := newCases[id]
 		if !ok {
-			out.OnlyOld = append(out.OnlyOld, id)
+			if !newErrored[id] { // 新报告里这条的每次都模型不可用：不是「没有这条用例」
+				out.OnlyOld = append(out.OnlyOld, id)
+			}
 			continue
 		}
 		single := (before.Runs == 1) != (after.Runs == 1)
@@ -145,7 +155,7 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 		}
 	}
 	for id := range newCases {
-		if _, ok := oldCases[id]; !ok {
+		if _, ok := oldCases[id]; !ok && !oldErrored[id] {
 			out.OnlyNew = append(out.OnlyNew, id)
 		}
 	}
@@ -155,6 +165,17 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 	sort.Slice(out.Flips, func(i, j int) bool { return out.Flips[i].ID < out.Flips[j].ID })
 	sort.Slice(out.Unstable, func(i, j int) bool { return out.Unstable[i].ID < out.Unstable[j].ID })
 	return out, nil
+}
+
+// modelErrorIDs 是报告里出过模型不可用的用例编号；整条用例都不可用时，去掉后这条在这一边就没了，列「只在某一边」时要排除。
+func modelErrorIDs(report Report) map[string]bool {
+	out := map[string]bool{}
+	for _, result := range report.Cases {
+		if result.ModelError {
+			out[result.ID] = true
+		}
+	}
+	return out
 }
 
 // comparePassK 比较两份报告的 pass^N：不读报告里存的字段，各自从 Cases 回算（旧报告也有数值）；只有没跑多次的一边显示「—」。

@@ -125,14 +125,14 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		}
 		load.records = append(load.records, nightlyRecord{id: r.ID, date: r.Date, kind: kind, text: r.Text})
 	}
-	reply, err := model.Chat(ctx, []ai.Message{
+	reply, err := model.Chat(ai.WithJSONMode(ctx), []ai.Message{
 		{Role: ai.RoleSystem, Content: memoryNightlyPrompt}, {Role: ai.RoleUser, Content: nightlyInput(load)},
 	}, nil)
 	if err != nil {
 		return MemoryNightlyOutcome{}, err
 	}
 	var parsed nightlyReply
-	if !parseJSONReply(reply.Content, &parsed) {
+	if !parseJSONReply(reply, &parsed) {
 		return MemoryNightlyOutcome{}, fmt.Errorf("%s: 回复不是合法 JSON：%s", c.ID, strings.TrimSpace(reply.Content))
 	}
 	plan := planNightly(parsed, load, nil)

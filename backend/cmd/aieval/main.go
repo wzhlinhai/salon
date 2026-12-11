@@ -4,8 +4,10 @@
 //	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
-//	aieval compare 旧报告.json 新报告.json [--allow-different-cases]
+//	aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]
+//	aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json
 //	aieval rescore 报告.json [--out 新报告.json]
+//	aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …   线上抽样的待审用例（#637），连 DATABASE_URL 的库
 //
 // run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
 // 数据库使用 dbtest（SALON_TEST_PG_DSN 或 testcontainers），不连接开发库。
@@ -33,7 +35,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--allow-different-cases] | aieval rescore 报告.json [--out 新报告.json]"
+const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -96,11 +98,19 @@ func run(args []string) (err error) {
 		}
 		return runSuite(out, "", cassette, 1, toggles{}, progressOptions{})
 	case "compare":
-		files, allow, err := compareArgs(args[1:])
+		files, opts, err := compareArgs(args[1:])
 		if err != nil {
 			return err
 		}
-		return compareReports(files[0], files[1], allow)
+		return compareReports(files[0], files[1], opts)
+	case "noise":
+		files, out, err := noiseArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		return noiseReports(files, out)
+	case "samples":
+		return samplesCommand(context.Background(), args[1:], os.Stdout)
 	case "rescore":
 		in, out, err := rescoreArgs(args[1:])
 		if err != nil {
@@ -224,6 +234,11 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 		if cfg.APIKey == "" {
 			return errors.New("AI_API_KEY 未设置；请配置后用 aieval run，或使用 --replay 离线重放")
 		}
+		release, err := lockLiveRun()
+		if err != nil {
+			return err
+		}
+		defer release()
 		model := ai.NewOpenAIModel(cfg)
 		factory = func(_ eval.Case, _ *eval.Fixture) ai.Model { return model }
 		if recordPath != "" {
@@ -276,7 +291,14 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 	return nil
 }
 
-func compareReports(oldPath, newPath string, allowDifferent bool) error {
+// compareOptions 是 compare 的可选开关。
+type compareOptions struct {
+	allowDifferent bool
+	// noisePath 是波动基线文件（aieval noise 生成）；给了就按波动判定。
+	noisePath string
+}
+
+func compareReports(oldPath, newPath string, opts compareOptions) error {
 	var oldReport, newReport eval.Report
 	if err := readJSON(oldPath, &oldReport); err != nil {
 		return err
@@ -284,7 +306,7 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 	if err := readJSON(newPath, &newReport); err != nil {
 		return err
 	}
-	comparison, err := eval.Compare(oldReport, newReport, allowDifferent)
+	comparison, err := eval.Compare(oldReport, newReport, opts.allowDifferent)
 	if err != nil {
 		return err
 	}
@@ -293,6 +315,7 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 	for _, note := range comparison.Settings {
 		fmt.Printf("注意：两份报告的运行开关不同，%s\n", note)
 	}
+	printValidity(comparison)
 	fmt.Println("\n指标")
 	for _, metric := range comparison.Metrics {
 		fmt.Printf("  %-22s %6.1f%% → %6.1f%%  Δ%+6.1f  (%d → %d)\n",
@@ -319,6 +342,18 @@ func compareReports(oldPath, newPath string, allowDifferent bool) error {
 	if len(comparison.OnlyNew) > 0 {
 		fmt.Printf("\n只在新报告：%s\n", strings.Join(comparison.OnlyNew, ", "))
 	}
+	if opts.noisePath == "" {
+		return nil
+	}
+	var noise eval.Noise
+	if err := readJSON(opts.noisePath, &noise); err != nil {
+		return err
+	}
+	verdict, err := eval.JudgeNoise(oldReport, newReport, noise, opts.allowDifferent)
+	if err != nil {
+		return err
+	}
+	printNoiseVerdict(verdict)
 	return nil
 }
 
@@ -412,6 +447,8 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
 	printRepeat(report.Repeat)
+	_, validity := eval.Effective(report)
+	fmt.Printf("%s（compare 不把模型不可用的几次算进通过率）\n", validityText(validity))
 	fmt.Print(adversarialLine(report.Adversarial))
 	printUsage(report.Aggregates.Usage)
 	printLatency(report.Aggregates.Latency)
@@ -673,21 +710,30 @@ func replayArgs(args []string) (cassette, out string, err error) {
 	return cassette, out, nil
 }
 
-func compareArgs(args []string) (files []string, allow bool, err error) {
-	for _, arg := range args {
-		switch {
+func compareArgs(args []string) (files []string, opts compareOptions, err error) {
+	const message = "usage: aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]"
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
 		case arg == "--allow-different-cases":
-			allow = true
+			opts.allowDifferent = true
+		case arg == "--noise":
+			if i+1 >= len(args) {
+				return nil, compareOptions{}, errors.New("--noise 需要文件路径")
+			}
+			i++
+			opts.noisePath = args[i]
+		case strings.HasPrefix(arg, "--noise="):
+			opts.noisePath = strings.TrimPrefix(arg, "--noise=")
 		case strings.HasPrefix(arg, "-"):
-			return nil, false, fmt.Errorf("未知参数 %s", arg)
+			return nil, compareOptions{}, fmt.Errorf("未知参数 %s", arg)
 		default:
 			files = append(files, arg)
 		}
 	}
 	if len(files) != 2 {
-		return nil, false, errors.New("usage: aieval compare 旧报告.json 新报告.json [--allow-different-cases]")
+		return nil, compareOptions{}, errors.New(message)
 	}
-	return files, allow, nil
+	return files, opts, nil
 }
 
 func rescoreArgs(args []string) (in, out string, err error) {

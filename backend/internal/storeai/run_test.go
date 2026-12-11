@@ -303,7 +303,7 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	staff, token := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "这张券还没关联单据"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "这张券还没关联单据"}),
 		finalTurn("已提醒"),
 	}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -458,7 +458,7 @@ func TestEmployeeRunDropsStaleRequestEvents(t *testing.T) {
 			request := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 			tc.stale(t, shop, request)
 			model := &scriptedModel{turns: []ai.Message{
-				toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
+				toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
 				finalTurn("结束"),
 			}}
 			runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -492,7 +492,7 @@ func TestEmployeeRemindMeRequiresOpenRequest(t *testing.T) {
 	}
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, "request:test", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}, string(payload))
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
 		finalTurn("结束"),
 	}}
 	runnerModel := &callbackModel{inner: model, before: func() {

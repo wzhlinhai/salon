@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,7 +78,19 @@ func emitEvent(t *testing.T, shop *optest.Shop, inbox dbgen.AiInbox, now time.Ti
 	return inserted
 }
 
+// allEvents 返回收件箱里的事件，不含每小时的 AI 告警检查事件（用 allEventsWithAlerts 取全部）。
 func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInboxEvent {
+	t.Helper()
+	var events []dbgen.AiInboxEvent
+	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
+		if !strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+			events = append(events, event)
+		}
+	}
+	return events
+}
+
+func allEventsWithAlerts(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInboxEvent {
 	t.Helper()
 	var events []dbgen.AiInboxEvent
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
@@ -90,12 +104,12 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 	return events
 }
 
-// allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单和工资锁定前检查定时器、每个收件箱每天一个的夜间整理定时器；回访清单那个用 revisitTimer 取。
+// allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单和工资锁定前检查定时器、每个收件箱每天一个的夜间整理定时器、门店收件箱每小时一个的 AI 告警检查定时器；回访清单那个用 revisitTimer 取。
 func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTimer {
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeai.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief) {
 			timers = append(timers, timer)
 		}
 	}
@@ -116,7 +130,25 @@ func rawTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 	return timers
 }
 
+// allSessions 返回收件箱里的会话，不含 AI 告警检查留下的运行记录（用 allSessionsWithAlerts 取全部）。
 func allSessions(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiSession {
+	t.Helper()
+	var sessions []dbgen.AiSession
+	alertSessions := map[uuid.UUID]bool{}
+	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
+		if event.SessionID != nil && strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+			alertSessions[*event.SessionID] = true
+		}
+	}
+	for _, session := range allSessionsWithAlerts(t, shop, inboxID) {
+		if !alertSessions[session.ID] {
+			sessions = append(sessions, session)
+		}
+	}
+	return sessions
+}
+
+func allSessionsWithAlerts(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiSession {
 	t.Helper()
 	var sessions []dbgen.AiSession
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
@@ -167,7 +199,7 @@ func runOnce(t *testing.T, shop *optest.Shop, now time.Time, run storeai.RunFunc
 
 func runOnceClock(t *testing.T, shop *optest.Shop, clock func() time.Time, run storeai.RunFunc) {
 	t.Helper()
-	storeai.RunOnce(t.Context(), shop.Pool, clock, run, discardLogger())
+	storeai.RunOnce(t.Context(), shop.Pool, clock, skipAlertChecks(run), discardLogger())
 }
 
 func noRun(context.Context, storeai.RunInput) (storeai.RunResult, error) {
@@ -218,3 +250,17 @@ func uniqueSubject(kind string) storeai.Subject {
 }
 
 func source(prefix string) string { return fmt.Sprintf("%s:%s", prefix, uuid.NewString()) }
+
+// skipAlertChecks 让测试自己的运行函数不接每小时的 AI 告警检查事件：时钟往后拨时它们会到点，
+// 但不是这些测试要看的事；这些事件交给一个什么都不做的运行，告警检查自己的测试直接用 tickAlerts。
+func skipAlertChecks(run storeai.RunFunc) storeai.RunFunc {
+	if run == nil {
+		return nil
+	}
+	return func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		if len(in.Events) > 0 && !slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return !strings.Contains(string(e.Payload), storeai.AIAlertCheck) }) {
+			return storeai.RunResult{Status: "closed"}, nil
+		}
+		return run(ctx, in)
+	}
+}

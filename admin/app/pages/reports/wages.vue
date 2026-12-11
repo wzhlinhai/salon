@@ -178,14 +178,14 @@ function signed(value: string) {
     </PageActions>
 
     <EmptyState v-if="!canPerformance" art="chart" title="要能看全店员工的业绩才能对照" hint="请店长在角色里给「看业绩」选全店、不限天数" />
-    <LoadError v-else-if="failed && !payroll" title="报表没有读出来" @retry="retry" />
+    <LoadError v-else-if="failed && !payroll" title="报表加载失败" @retry="retry" />
     <EmptyState v-else-if="today && !months.length" art="chart" title="还没有工资表" />
 
     <template v-else-if="payroll && perf">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="ranked.length > 1">
-        <h2 class="sec">谁做得多<span class="font-normal text-muted">业绩合计，右边是工资占业绩</span></h2>
+        <h2 class="sec">员工业绩排行<span class="font-normal text-muted">业绩合计及工资占比</span></h2>
         <ReportRank :rows="ranked.map(r => ({ key: r.id, name: r.name, value: r.performance, display: `${yuanCents(r.performance)} · ${ratio(r.pay, r.performance) || '—'}` }))" />
       </section>
 

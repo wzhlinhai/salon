@@ -108,7 +108,7 @@ function cell(value: string) {
 
 <template>
   <div class="space-y-4">
-    <LoadError v-if="failed && !summary" title="欠款没有读出来" @retry="load" />
+    <LoadError v-if="failed && !summary" title="欠款加载失败" @retry="load" />
 
     <template v-if="summary">
       <ReportBrief :parts="brief" />
@@ -125,8 +125,8 @@ function cell(value: string) {
       </div>
 
       <section v-if="debts" data-testid="debt-list">
-        <h2 class="sec">还没还的 <span class="font-normal text-dimmed">按欠的天数</span></h2>
-        <p v-if="!debts.length" class="text-sm text-muted">没有还没还的欠款</p>
+        <h2 class="sec">未还款 <span class="font-normal text-dimmed">按欠款天数</span></h2>
+        <p v-if="!debts.length" class="text-sm text-muted">没有未还款的欠款</p>
         <div v-else class="divide-y divide-default">
           <NuxtLink
             v-for="d in debts"

@@ -3,6 +3,7 @@ package ops_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -52,6 +53,25 @@ func TestInvalidDeclarationsPanicAtRegistration(t *testing.T) {
 		"preview on non-draft op": {func(o *ops.Operation[in, out]) {
 			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
 		}, "preview is only allowed on AIDraft operations"},
+		"low risk on non-draft op": {func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI = ops.Write, ops.AINone
+			o.LowRisk = completeLowRisk()
+		}, "low risk is only allowed on AIDraft write operations"},
+		"low risk and high risk": {func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI, o.HighRisk = ops.Write, ops.AIDraft, true
+			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
+			o.LowRisk = completeLowRisk()
+		}, "a high-risk operation cannot also be low risk"},
+		"low risk without inverse": {func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI = ops.Write, ops.AIDraft
+			o.LowRisk = completeLowRisk()
+			o.LowRisk.Inverse = ""
+		}, "low risk needs Inverse, Describe and Undo"},
+		"low risk without undo": {func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI = ops.Write, ops.AIDraft
+			o.LowRisk = completeLowRisk()
+			o.LowRisk.Undo = nil
+		}, "low risk needs Inverse, Describe and Undo"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -59,6 +79,15 @@ func TestInvalidDeclarationsPanicAtRegistration(t *testing.T) {
 			c.mutate(&op)
 			assertPanics(t, c.want, func() { ops.Register(newRegistry(t), op) })
 		})
+	}
+}
+
+func completeLowRisk() *ops.LowRisk[in, out] {
+	return &ops.LowRisk[in, out]{
+		Inverse:  "undo_thing",
+		Describe: func(context.Context, ops.Env, *in) (string, error) { return "改了", nil },
+		State:    func(context.Context, ops.Env, *in, *out, json.RawMessage) (any, error) { return struct{}{}, nil },
+		Undo:     func(*in, *out, json.RawMessage) (any, error) { return struct{}{}, nil },
 	}
 }
 

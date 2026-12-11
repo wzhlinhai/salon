@@ -70,8 +70,8 @@ function lateMinutes(entry: Appointment) {
 function entryLine(entry: Appointment) {
   if (entry.kind === 'block') return entry.note ?? ''
   let state = ''
-  if (entry.order_id && entry.status !== 'completed') state = '正在做'
-  else if (lateMinutes(entry)) state = '打个电话'
+  if (entry.order_id && entry.status !== 'completed') state = '服务中'
+  else if (lateMinutes(entry)) state = '需联系'
   else if (entry.status === 'completed') state = entry.order_id ? '已结账' : '完成'
   else if (entry.status !== 'confirmed') state = statusLabels[entry.status]
   return [entryItems(entry), state].filter(Boolean).join(' · ')
@@ -172,7 +172,7 @@ const itemMatches = computed(() => {
   const query = itemQuery.value.trim()
   if (!query) return []
   const shown = new Set(shownItems.value.map(item => item.id))
-  return bookableItems.value.filter(item => !shown.has(item.id) && item.name.includes(query))
+  return bookableItems.value.filter(item => !shown.has(item.id) && (item.name.includes(query) || item.aliases.some(a => a.includes(query))))
 })
 const activeStaffItems = computed(() => staff.value.filter(person => person.active).map(person => ({ label: person.name, value: person.id })))
 
@@ -217,7 +217,7 @@ function entryTitle(entry: Appointment) {
   if (entry.kind === 'block') return '私约占位'
   const late = lateMinutes(entry)
   const name = entry.customer?.name || UNNAMED_CUSTOMER
-  return late ? `${name} · 过了 ${late} 分钟没到` : name
+  return late ? `${name} · 超时 ${late} 分钟未到店` : name
 }
 
 function entryItems(entry: Appointment) {
@@ -274,19 +274,22 @@ async function loadDay() {
   const current = dayGuard.next()
   loading.value = true
   try {
+    // 营业时间按看的那天读（改过营业时间，之前的日子照旧）；看的就是营业日时，打开页面那次 storeToday 已经读过，不再读一遍。
+    const todaySettings = day.value === storeToday.businessDate.value ? storeToday.settings.value : null
     const [appointmentResult, settingsResult] = await Promise.all([
       api.POST('/api/ops/list_appointments', { body: { from: day.value, to: day.value } }),
-      api.POST('/api/ops/get_settings', { body: { date: day.value } })
+      todaySettings ? null : api.POST('/api/ops/get_settings', { body: { date: day.value } })
     ])
     if (!current()) return
-    if (!appointmentResult.data || !settingsResult.data) {
-      dayError.value = errorText(appointmentResult.error ?? settingsResult.error)
+    const settings = todaySettings ?? settingsResult?.data?.settings
+    if (!appointmentResult.data || !settings) {
+      dayError.value = errorText(appointmentResult.error ?? settingsResult?.error)
       return
     }
     dayError.value = ''
     entries.value = appointmentResult.data.entries
     walkIns.value = appointmentResult.data.walk_ins
-    const hoursSetting = settingsResult.data.settings.find(setting => setting.key === 'business_hours')
+    const hoursSetting = settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
   } finally {
     if (current()) loading.value = false
@@ -605,7 +608,7 @@ async function markNoShow() {
     void loadDay()
     refreshDetail(id)
     if (!current()) return
-    toast.add({ title: '已记爽约', color: 'success' })
+    toast.add({ title: '已标记爽约', color: 'success' })
   })
 }
 
@@ -791,16 +794,16 @@ function actorLabel(actor: Actor) {
       </div>
       <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
       <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
-        <template v-if="!dayError">{{ dayBooked ? `约了 ${dayBooked} 位` : '还没有人约' }}</template>
-        <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位没到</span>
+        <template v-if="!dayError">{{ dayBooked ? `${dayBooked} 个预约` : '暂无预约' }}</template>
+        <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />
       <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="ms-auto" />
       <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
     </div>
 
-    <LoadError v-if="optionsError" title="预约页没有读出来" :hint="optionsError" @retry="loadOptions()" />
-    <LoadError v-else-if="dayError" title="这天的预约没有读出来" :hint="dayError" @retry="loadDay()" />
+    <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
+    <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
     <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-15.5rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
       <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">这天还没有预约。点空白时段，或右上角「新建预约」</p>
@@ -872,7 +875,7 @@ function actorLabel(actor: Actor) {
               :data-walkin="walk.order_id"
             >
               <span class="block truncate text-sm font-medium">{{ walkInTitle(walk) }}</span>
-              <span class="block truncate text-muted">到店 · 正在做</span>
+              <span class="block truncate text-muted">到店 · 服务中</span>
               <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
             </component>
           </div>
@@ -984,7 +987,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="bookingOpen = false">
-          <UButton :loading="bookingSaving" @click="saveBooking">约上</UButton>
+          <UButton :loading="bookingSaving" @click="saveBooking">确认预约</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -1002,13 +1005,13 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="blockOpen = false">
-          <UButton :loading="blockSaving" @click="saveBlock">占住</UButton>
+          <UButton :loading="blockSaving" @click="saveBlock">确认占位</UButton>
         </ModalActions>
       </template>
     </UModal>
 
     <!-- 预约详情（样稿 22 侧滑）：后面不变暗，能接着点时间轴上的别的预约；顶上是顾客和时间，往下属性、状态变化，按钮在底栏。 -->
-    <USlideover v-model:open="detailOpen" :modal="false" title="预约详情" :description="detail ? `${detail.staff.name} · ${rangeText(detail.starts_at, detail.ends_at)}` : '读取中'">
+    <USlideover v-model:open="detailOpen" :modal="false" title="预约详情" :description="detail ? `${detail.staff.name} · ${rangeText(detail.starts_at, detail.ends_at)}` : '加载中'">
       <template #body>
         <ListSkeleton v-if="detailLoading" :rows="4" />
         <div v-else-if="detail" class="space-y-6" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
@@ -1037,7 +1040,7 @@ function actorLabel(actor: Actor) {
               <dt>项目</dt>
               <dd>{{ detail.items.map(item => item.duration_minutes ? `${item.name} ${item.duration_minutes} 分钟` : item.name).join('、') }}</dd>
             </template>
-            <dt>谁约的</dt>
+            <dt>预约人</dt>
             <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-1 text-muted tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
             <template v-if="detail.order_id">
               <dt>收银单</dt>
@@ -1109,8 +1112,9 @@ function actorLabel(actor: Actor) {
         </div>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不取消了" @cancel="cancelOpen = false">
-          <UButton :disabled="cancelDisabled" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
+        <ModalActions cancel-label="返回" @cancel="cancelOpen = false">
+          <template v-if="cancelDisabled" #leading><span class="text-meta text-muted">选了「其他」要写一句说明</span></template>
+          <UButton :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -1118,9 +1122,9 @@ function actorLabel(actor: Actor) {
     <UModal v-model:open="completeOpen" title="完成预约">
       <template v-if="can('order.create') && detail?.customer" #body>
         <div class="space-y-2" data-testid="complete-orders">
-          <p class="text-sm text-muted">关联这天结的单（可不选）</p>
+          <p class="text-sm text-muted">关联当日订单（选填）</p>
           <ListSkeleton v-if="completeLoading" :rows="2" />
-          <LoadError v-else-if="completeOrdersFailed" title="这天的单没有读出来" :hint="completeOrdersFailed" @retry="detail && loadCompleteOrders(detail)" />
+          <LoadError v-else-if="completeOrdersFailed" title="当日订单加载失败" :hint="completeOrdersFailed" @retry="detail && loadCompleteOrders(detail)" />
           <p v-else-if="!completeOrders.length" class="text-sm text-muted">这位顾客这天还没有结账的单，可以先直接完成。</p>
           <!-- 至多选一张、再点一下取消：用切换按钮（aria-pressed），不用不能取消的单选。 -->
           <div v-else role="group" aria-label="关联的单" class="-mx-2">

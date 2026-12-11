@@ -13,6 +13,7 @@ import (
 	openai "github.com/openai/openai-go/v2"
 	"github.com/openai/openai-go/v2/option"
 	"github.com/openai/openai-go/v2/packages/param"
+	"github.com/openai/openai-go/v2/shared"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -87,6 +88,9 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 				},
 			})
 		}
+	}
+	if JSONModeFrom(ctx) {
+		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{OfJSONObject: &shared.ResponseFormatJSONObjectParam{}}
 	}
 	if onDelta := DeltaFrom(ctx); onDelta != nil {
 		return o.chatStream(ctx, params, onDelta)

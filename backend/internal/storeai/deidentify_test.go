@@ -2,6 +2,7 @@ package storeai_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,5 +224,130 @@ func TestResolveByNameSkipsFragmentsOfIDs(t *testing.T) {
 	codes := resolve("单 1998e469-2db2-4b1d-9354-dd9a7e3d1c7f，dd 今天来了")
 	if len(codes) != 1 || codes[0].ID != id || codes[0].Code != "顾客A" {
 		t.Fatalf("whole word dd got %+v", codes)
+	}
+}
+
+func addFakeAlias(t *testing.T, shop *optest.Shop, customerID uuid.UUID, alias string) {
+	t.Helper()
+	if _, err := shop.Pool.Exec(context.Background(),
+		`INSERT INTO aliases (tenant_id, store_id, kind, customer_id, alias) VALUES ($1,$2,'customer',$3,$4)`,
+		shop.Res.TenantID, shop.Res.StoreID, customerID, alias); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 顾客别名和姓名一样换成代号，回答里换回；备注里不是本店员工的称呼换成占位再还原，本店员工的称呼放行。
+func TestEmployeeConversationHidesAliasesAndHonorificNames(t *testing.T) {
+	model := &scriptedModel{}
+	shop, now, _, token := chatShop(t, model)
+	shop.Hire("刘老师", "902", "liu-teacher", shop.Role("发型师"))
+	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "张姐喜欢冷棕色，介绍人李姐，上次是刘老师做的")
+	addFakeAlias(t, shop, id, "张姐")
+	model.turns = []ai.Message{
+		toolTurn("get_customer", map[string]any{"id": id}),
+		finalTurn("顾客A是人物A介绍来的，刘老师做过"),
+	}
+	conversationID, _ := mustSend(t, shop, token, "看看这位顾客的档案", nil)
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+
+	sent := sentText(model)
+	requireNoPersonalData(t, strings.ReplaceAll(sent, "看看这位顾客的档案", ""), fakeName1, "张姐", "李姐", fakePhone1)
+	if !strings.Contains(sent, "顾客A喜欢冷棕色，介绍人人物A，上次是刘老师做的") {
+		t.Fatalf("the request has no code, placeholder or the staff name left alone:\n%s", sent)
+	}
+	answer := messageSummary(getConversation(t, shop, token, conversationID))
+	if last := answer[len(answer)-1]; last != "assistant:"+fakeName1+"是李姐介绍来的，刘老师做过" {
+		t.Fatalf("the answer shown to people = %q", last)
+	}
+}
+
+// 只用别名提到的顾客也分到代号，并带着别名交给去标识。
+func TestResolveByAliasAssignsCode(t *testing.T) {
+	model := &scriptedModel{}
+	shop, _, _, token := chatShop(t, model)
+	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
+	addFakeAlias(t, shop, id, "张姐")
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "今天张姐来了")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 1 || codes[0].ID != id || codes[0].Code != "顾客A" || len(codes[0].Aliases) != 1 || codes[0].Aliases[0] != "张姐" || codes[0].Name != fakeName1 {
+		t.Fatalf("codes = %+v", codes)
+	}
+	if codes, err = storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "姐姐来了"); err != nil || len(codes) != 1 {
+		t.Fatalf("an unrelated text must not add codes: %+v %v", codes, err)
+	}
+}
+
+func addStaffAlias(t *testing.T, shop *optest.Shop, storeID, staffID uuid.UUID, alias string) {
+	t.Helper()
+	if _, err := shop.Pool.Exec(context.Background(),
+		`INSERT INTO aliases (tenant_id, store_id, kind, staff_id, alias) VALUES ($1,$2,'staff',$3,$4)`,
+		shop.Res.TenantID, storeID, staffID, alias); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 顾客别名和本店员工姓名或员工别名相同（不分大小写）时不进代号字典：员工名放行优先，「小李做的」不能被换成顾客代号。
+func TestCustomerAliasSameAsStaffNameStaysOutOfTheCodeBook(t *testing.T) {
+	model := &scriptedModel{}
+	shop, _, staffID, token := chatShop(t, model) // 本店员工「小李」
+	addStaffAlias(t, shop, shop.Res.StoreID, staffID, "Amy")
+	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
+	for _, alias := range []string{"小李", "AMY", "张姐"} {
+		addFakeAlias(t, shop, id, alias)
+	}
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	resolve := func(text string) []ai.CustomerCode {
+		codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codes
+	}
+	// 只有员工名一样的别名被提到时，这位顾客不分代号（先问这一句：分过代号的顾客会一直留在账本里）。
+	if codes := resolve("小李做的，AMY 也在"); len(codes) != 0 {
+		t.Fatalf("a staff name must not give a customer a code: %+v", codes)
+	}
+	codes := resolve("今天张姐来了，小李做的")
+	if len(codes) != 1 || strings.Join(codes[0].Aliases, "|") != "张姐" {
+		t.Fatalf("aliases in the code book = %+v, want only the one that is not a staff name", codes)
+	}
+}
+
+// 别的门店的员工姓名和别名不算本店员工名单；别的门店给本店顾客记的别名也不进本店的代号字典。
+func TestDeidentifyBooksStayInTheirOwnStore(t *testing.T) {
+	model := &scriptedModel{}
+	shop, _, _, token := chatShop(t, model)
+	var otherStore, otherStaff uuid.UUID
+	if err := shop.Pool.QueryRow(t.Context(), `INSERT INTO stores(tenant_id,name) VALUES($1,'别店') RETURNING id`, shop.Res.TenantID).Scan(&otherStore); err != nil {
+		t.Fatal(err)
+	}
+	if err := shop.Pool.QueryRow(t.Context(), `INSERT INTO staff(tenant_id,store_id,name,number) VALUES($1,$2,'外店员工','999') RETURNING id`, shop.Res.TenantID, otherStore).Scan(&otherStaff); err != nil {
+		t.Fatal(err)
+	}
+	addStaffAlias(t, shop, otherStore, otherStaff, "外店叫法")
+	names, err := storeai.StaffNamesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(names, "小李") || slices.Contains(names, "外店员工") || slices.Contains(names, "外店叫法") {
+		t.Fatalf("staff names = %v", names)
+	}
+	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
+	addFakeAlias(t, shop, id, "张姐")
+	if _, err := shop.Pool.Exec(t.Context(),
+		`INSERT INTO aliases (tenant_id, store_id, kind, customer_id, alias) VALUES ($1,$2,'customer',$3,'外店李姐')`,
+		shop.Res.TenantID, otherStore, id); err != nil {
+		t.Fatal(err)
+	}
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "今天"+fakeName1+"来了")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 1 || strings.Join(codes[0].Aliases, "|") != "张姐" {
+		t.Fatalf("code book aliases = %+v, want only this store's alias", codes)
 	}
 }
