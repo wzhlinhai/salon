@@ -173,13 +173,13 @@ async function refreshAfterAIChange() {
   if (!current() || orderId.value !== id || !data || busy.value) return
   if (JSON.stringify(data) === JSON.stringify(order.value)) return
   const filled = paymentsTouched.value || countPayments.value.length > 0
-  // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账。
+  // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账；收款这时就清了，这时就提示。
   invalidatePreview()
+  if (filled) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
   order.value = data
   await props.resolveNames([data])
   if (!current() || orderId.value !== id) return
   await previewCheckout()
-  if (filled && current()) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
 }
 
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。

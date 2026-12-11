@@ -350,7 +350,13 @@ async function reloadAfterAIChange() {
   }
   reloadWanted = false
   await loadOrders()
+  // 列表或选中的单还在路上时员工点了结账：面板那次重读会被结账挡掉，同样记下来结完再补。
+  if (checkoutSaving.value) {
+    reloadWanted = true
+    return
+  }
   if (selectedOrderID.value) await panel.value?.refreshAfterAIChange()
+  if (checkoutSaving.value) reloadWanted = true
 }
 
 watch(checkoutSaving, (saving) => {

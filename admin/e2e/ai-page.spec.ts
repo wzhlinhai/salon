@@ -109,7 +109,8 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   await page.goto('/cashier')
   await page.locator(`[data-order-id="${order.id}"]`).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
-  const wechat = page.getByTestId('sale-payments').getByRole('radio', { name: '微信', exact: true })
+  // 「问 AI」是模态侧栏，打开时页面其余部分带 aria-hidden，按角色找要算上隐藏的。
+  const wechat = page.getByTestId('sale-payments').getByRole('radio', { name: '微信', exact: true, includeHidden: true })
   await wechat.click()
   await expect(wechat).toHaveAttribute('aria-checked', 'true')
 
@@ -144,7 +145,7 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
 })
 
 test('收银台正在提交结账时 AI 改了单：不重读，结账照常完成、出小票', async ({ page }) => {
-  const { order, customer } = await seedOpenOrder()
+  const { order } = await seedOpenOrder()
   await mockChat(page, () => [action(['orders'])])
   await page.addInitScript(() => {
     window.print = () => {}
@@ -154,8 +155,13 @@ test('收银台正在提交结账时 AI 改了单：不重读，结账照常完�
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
+  let started = () => {}
+  const committed = new Promise<void>((resolve) => {
+    started = resolve
+  })
   await page.route('**/api/ops/checkout_orders', async (route) => {
     const response = await route.fetch()
+    started()
     await held
     await route.fulfill({ response })
   })
@@ -163,13 +169,17 @@ test('收银台正在提交结账时 AI 改了单：不重读，结账照常完�
   await page.goto('/cashier')
   await page.locator(`[data-order-id="${order.id}"]`).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
+  const checkedOut = page.waitForResponse(response => response.url().endsWith('/api/ops/checkout_orders'))
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await committed
 
   const panel = await say(page, '顺便把隔壁那张单改一下')
   await expect(panel.getByTestId('ai-action')).toContainText('已改')
   release()
-  await expect(page.getByText(new RegExp(`${customer.name}.*结账完成`))).toBeVisible()
+  expect((await checkedOut).status()).toBe(200)
+  // 结账的结果没被丢掉：出了小票（结完的回调才会出），这张单也从挂单里没了。
   await expect(page.getByTestId('receipt')).toBeVisible()
+  await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
 })
 
 test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {
