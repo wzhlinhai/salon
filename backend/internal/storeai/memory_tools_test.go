@@ -301,7 +301,7 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 
 func TestRunPromptsCarryTheMemoryGuide(t *testing.T) {
 	for _, fixed := range []string{storeai.StoreRunFixedPrompt, storeai.EmployeeRunFixedPrompt} {
-		for _, want := range []string{"progress/", "reported.md", "notes/", "只存编号", "不写顾客姓名和手机号", "core.md 是夜间整理出的常驻规则，同样只读、照着办"} {
+		for _, want := range []string{"progress/", "reported.md", "notes/", "只存编号", "不写顾客姓名和手机号", "core.md（夜间整理提升的常驻规则）只读、照着办"} {
 			if !strings.Contains(fixed, want) {
 				t.Fatalf("fixed prompt lacks %q: %s", want, fixed)
 			}

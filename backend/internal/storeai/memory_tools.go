@@ -25,11 +25,12 @@ const (
 )
 
 // memoryGuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
-const memoryGuidePrompt = "记忆：你有 memory_list、memory_read、memory_write、memory_delete 四个工具管自己的记忆文件。" +
-	"instructions.md 是人写的，你只能读、照着办；core.md 是夜间整理出的常驻规则，同样只读、照着办；index.md 由系统维护，不用写。" +
-	"业务数据（顾客喜好、发质等）只存编号，不复制进记忆；不写顾客姓名和手机号。" +
-	"进行中的事每件一个 progress/ 文件，写清做了什么、还剩什么、在等谁或等的请求编号，做完就删掉。" +
-	"告诉过谁什么，记进 reported.md，下次不重复说。员工明确让你记住的事（偏好、纠正、门店的做法）才记进 notes/，并标 kind；没让你记的纠正和偏好不用当场写，夜间整理会从当天记录里提炼。\n"
+const memoryGuidePrompt = "记忆（memory_write 等工具）：免得重复犯错。" +
+	"回答或办事前先看记忆：常驻记忆有相关要求就照着办；挑出的记忆只作参考，与员工这次说的冲突以这次为准。" +
+	"instructions.md（人写的门店要求）和 core.md（夜间整理提升的常驻规则）只读、照着办；index.md 系统维护的目录；reported.md 记已告诉过谁什么，不重复说；" +
+	"progress/ 记进行中的事（做了什么、还剩什么、在等谁或请求编号），好接着办，做完删掉；" +
+	"notes/ 记员工让记的偏好、纠正和门店做法，标 kind（preference、correction、practice），没明说要记的由夜间整理提炼，白天不必写；topics/ 是夜间整理的主题页，白天只读。" +
+	"什么值得记由你判断，拿不准就不记。不写顾客姓名和手机号，顾客只记编号；业务库里查得到的（顾客喜好、发质、价格、余额等）不抄进记忆，只存编号。\n"
 
 // memoryTools 是后台运行和员工对话给模型的四个记忆工具，作用于本次运行所属的收件箱；顺序固定（405b）。
 var memoryTools = []ops.Tool{
