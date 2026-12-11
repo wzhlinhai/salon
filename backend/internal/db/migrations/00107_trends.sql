@@ -145,12 +145,12 @@ CREATE POLICY tenant_isolation ON trend_briefs
 GRANT SELECT, INSERT ON trend_briefs TO salon_app;
 
 ALTER TABLE audit_log DROP CONSTRAINT audit_log_target_kind_check,
- ADD CONSTRAINT audit_log_target_kind_check CHECK (target_kind IN ('customer','staff','role','customer_source','item','item_category','card_type','card','card_upgrade_rule','order','red_packet','debt','commission_scheme','base_salary','payroll_adjustment','payroll_month','shift','staff_shift','punch','attendance_approval','collection','coupon_redemption','import_batch','data_export','rotation_queue','groupbuy_deal','groupbuy_settlement','appointment','appointment_block','day_close','closing','aftersale','ai_reminder_rule','trend_keyword','trend_account'));
+ ADD CONSTRAINT audit_log_target_kind_check CHECK (target_kind IN ('customer','staff','role','customer_source','item','item_category','card_type','card','card_upgrade_rule','order','red_packet','debt','commission_scheme','base_salary','payroll_adjustment','payroll_month','shift','staff_shift','punch','attendance_approval','collection','coupon_redemption','import_batch','data_export','rotation_queue','groupbuy_deal','groupbuy_settlement','appointment','appointment_block','day_close','closing','aftersale','ai_reminder_rule','ai_direct_action','trend_keyword','trend_account'));
 
 -- +goose Down
 DELETE FROM audit_log WHERE target_kind IN ('trend_keyword','trend_account');
 ALTER TABLE audit_log DROP CONSTRAINT audit_log_target_kind_check,
- ADD CONSTRAINT audit_log_target_kind_check CHECK (target_kind IN ('customer','staff','role','customer_source','item','item_category','card_type','card','card_upgrade_rule','order','red_packet','debt','commission_scheme','base_salary','payroll_adjustment','payroll_month','shift','staff_shift','punch','attendance_approval','collection','coupon_redemption','import_batch','data_export','rotation_queue','groupbuy_deal','groupbuy_settlement','appointment','appointment_block','day_close','closing','aftersale','ai_reminder_rule'));
+ ADD CONSTRAINT audit_log_target_kind_check CHECK (target_kind IN ('customer','staff','role','customer_source','item','item_category','card_type','card','card_upgrade_rule','order','red_packet','debt','commission_scheme','base_salary','payroll_adjustment','payroll_month','shift','staff_shift','punch','attendance_approval','collection','coupon_redemption','import_batch','data_export','rotation_queue','groupbuy_deal','groupbuy_settlement','appointment','appointment_block','day_close','closing','aftersale','ai_reminder_rule','ai_direct_action'));
 DROP TABLE trend_briefs;
 DROP TABLE trend_collections;
 DROP TABLE trend_calls;
