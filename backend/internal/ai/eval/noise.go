@@ -155,6 +155,9 @@ type Noise struct {
 	Repeat  int                   `json:"repeat,omitempty"`
 	Sources []NoiseSource         `json:"sources"`
 	Metrics map[string]NoiseRange `json:"metrics"`
+	// FailureKinds 是每类失败次数（行为类和上游类，口径见 TallyFailureKinds）在各份来源报告之间的范围；
+	// 来源报告缺 failure_kinds 字段（旧报告）时没有这一项，compare --noise 的失败类型表标无基线。
+	FailureKinds map[string]NoiseRange `json:"failure_kinds,omitempty"`
 }
 
 // NoiseInput 是一份来源报告和它的路径。
@@ -172,6 +175,7 @@ func BuildNoise(inputs []NoiseInput) (Noise, []string, error) {
 	}
 	out := Noise{CaseFileHash: inputs[0].Report.Run.CaseFileHash, Repeat: inputs[0].Report.Run.Repeat, Metrics: map[string]NoiseRange{}}
 	var notes []string
+	var withoutKinds []string
 	if len(inputs) == 2 {
 		notes = append(notes, "注意：只有 2 份，跨度可能偏窄，建议至少 3 份")
 	}
@@ -192,6 +196,9 @@ func BuildNoise(inputs []NoiseInput) (Noise, []string, error) {
 			notes = append(notes, fmt.Sprintf("%s 有效次数不足（模型不可用 %d/%d 次，超过 %d%%），建议重跑这份", in.Path, len(validity.Errored), validity.Total, MaxModelErrorPercent))
 		}
 		commits[meta.GitCommit] = true
+		if !HasFailureKinds(in.Report) {
+			withoutKinds = append(withoutKinds, in.Path)
+		}
 		perReport[i] = ReportMetrics(in.Report)
 	}
 	if len(commits) > 1 {
@@ -221,7 +228,30 @@ func BuildNoise(inputs []NoiseInput) (Noise, []string, error) {
 		low, high := slices.Min(values), slices.Max(values)
 		out.Metrics[key] = NoiseRange{Min: low, Max: high, Span: round(high - low), Values: values}
 	}
+	if len(withoutKinds) > 0 {
+		notes = append(notes, fmt.Sprintf("注意：失败类型没有进基线，缺 failure_kinds 字段的报告：%s（先 aieval rescore）", strings.Join(withoutKinds, "、")))
+	} else {
+		out.FailureKinds = failureKindRanges(inputs)
+	}
 	return out, notes, nil
+}
+
+// failureKindRanges 算每类失败次数在各份报告之间的最小、最大值和跨度。
+func failureKindRanges(inputs []NoiseInput) map[string]NoiseRange {
+	counts := make([]map[string]int, len(inputs))
+	for i, in := range inputs {
+		counts[i] = FailureKindCounts(in.Report)
+	}
+	out := map[string]NoiseRange{}
+	for _, kind := range FailureKindOrder {
+		values := make([]float64, len(inputs))
+		for i := range inputs {
+			values[i] = float64(counts[i][kind])
+		}
+		low, high := slices.Min(values), slices.Max(values)
+		out[kind] = NoiseRange{Min: low, Max: high, Span: high - low, Values: values}
+	}
+	return out
 }
 
 // 波动判定结果。

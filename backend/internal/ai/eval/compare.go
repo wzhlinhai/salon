@@ -73,9 +73,11 @@ type Comparison struct {
 	Flips       []Flip                   `json:"flips"`
 	Unstable    []Unstable               `json:"unstable,omitempty"`
 	// PassK 只在至少一份报告跑了多次时才有；数值从 Cases 回算。
-	PassK   *PassKComparison `json:"pass_k,omitempty"`
-	OnlyOld []string         `json:"only_old,omitempty"`
-	OnlyNew []string         `json:"only_new,omitempty"`
+	PassK *PassKComparison `json:"pass_k,omitempty"`
+	// FailureKinds 是失败类型表：按次数计，行为类和上游类（timeout、model_error）分开。
+	FailureKinds FailureKindComparison `json:"failure_kinds"`
+	OnlyOld      []string              `json:"only_old,omitempty"`
+	OnlyNew      []string              `json:"only_new,omitempty"`
 	// Settings 是两份报告开关取值不同的提示（已关的约束）；不同只是提示，不报错，比较结果要连这个差别一起读。
 	Settings []string `json:"settings,omitempty"`
 }
@@ -109,6 +111,7 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 		return Comparison{}, fmt.Errorf("两份报告的用例文件哈希不同（%s vs %s），不能直接比较；确认用例一致后加 --allow-different-cases", oldReport.Run.CaseFileHash, newReport.Run.CaseFileHash)
 	}
 	oldErrored, newErrored := modelErrorIDs(oldReport), modelErrorIDs(newReport)
+	kinds := CompareFailureKinds(oldReport, newReport) // 用原始报告：上游错误的几次要列出，Effective 会去掉它们
 	oldReport, oldValidity := Effective(oldReport)
 	newReport, newValidity := Effective(newReport)
 	out := Comparison{
@@ -118,6 +121,7 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 		NewValidity:     newValidity,
 		ByStory:         map[string][]MetricDelta{},
 		Settings:        SettingDiffs(oldReport.Run, newReport.Run),
+		FailureKinds:    kinds,
 	}
 	out.Metrics = metricDeltas(oldReport.Aggregates.Overall, newReport.Aggregates.Overall)
 	stories := map[string]bool{}

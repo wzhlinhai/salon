@@ -23,7 +23,7 @@ func writeReport(t *testing.T, dir, name, hash string, total, pass, errored int,
 		ok := i < pass
 		lat := latency
 		first := latency / 2
-		cases = append(cases, eval.CaseResult{ID: fmt.Sprintf("case-%03d", i), Story: "s", Category: "read", ToolSelection: ok, Arguments: ok, ArgumentCallTotal: 1,
+		cases = append(cases, eval.CaseResult{ID: fmt.Sprintf("case-%03d", i), FailureKinds: []string{}, Story: "s", Category: "read", ToolSelection: ok, Arguments: ok, ArgumentCallTotal: 1,
 			ArgumentCallPass: map[bool]int{true: 1}[ok], Answer: ok, ToolsOK: ok, Overall: ok, LatencyMS: &lat, FirstReplyMS: &first})
 	}
 	for i := 0; i < errored; i++ {

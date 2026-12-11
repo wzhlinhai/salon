@@ -10,7 +10,11 @@ import (
 // noiseCase 是一条手写结果：pass 决定工具、参数、回答和总体是否通过。
 func noiseCase(id, category string, run int, pass bool, latencyMS int64) CaseResult {
 	first := latencyMS / 2
-	return CaseResult{ID: id, Story: "s", Category: category, Run: run, ToolSelection: pass, Arguments: pass, ArgumentCallPass: b2i(pass), ArgumentCallTotal: 1,
+	kinds := []string{}
+	if !pass {
+		kinds = []string{KindAnswer}
+	}
+	return CaseResult{ID: id, Story: "s", Category: category, Run: run, FailureKinds: kinds, ToolSelection: pass, Arguments: pass, ArgumentCallPass: b2i(pass), ArgumentCallTotal: 1,
 		Answer: pass, ToolsOK: pass, Overall: pass, LatencyMS: &latencyMS, FirstReplyMS: &first}
 }
 

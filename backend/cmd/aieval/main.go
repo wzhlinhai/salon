@@ -330,6 +330,14 @@ func compareReports(oldPath, newPath string, opts compareOptions) error {
 			runsText(flip.OldRuns, flip.OldPasses, flip.NewRuns, flip.NewPasses, flip.SingleRun))
 	}
 	printPassKComparison(comparison.PassK)
+	var noise eval.Noise
+	if opts.noisePath != "" {
+		if err := readJSON(opts.noisePath, &noise); err != nil {
+			return err
+		}
+		comparison.FailureKinds.ApplyNoise(noise, oldReport.Run.Repeat, newReport.Run.Repeat)
+	}
+	printFailureKinds(comparison.FailureKinds, opts.noisePath != "")
 	if len(comparison.Unstable) > 0 {
 		fmt.Println("\n不稳定（多次运行里有过有不过，没有稳定翻转，不算变化）")
 		for _, item := range comparison.Unstable {
@@ -344,10 +352,6 @@ func compareReports(oldPath, newPath string, opts compareOptions) error {
 	}
 	if opts.noisePath == "" {
 		return nil
-	}
-	var noise eval.Noise
-	if err := readJSON(opts.noisePath, &noise); err != nil {
-		return err
 	}
 	verdict, err := eval.JudgeNoise(oldReport, newReport, noise, opts.allowDifferent)
 	if err != nil {
