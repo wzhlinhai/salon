@@ -125,10 +125,16 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   await say(page, '这张单再加一个剪发')
   await reread
   await expect(page.getByTestId('cash-expected')).toHaveText('120.00')
-  await expect(page.getByText('这张单刚被 AI 改了，收款请重新填')).toBeVisible()
+  await expect(page.getByText('这张单刚有改动，已重新计价，收款请重新填')).toBeVisible()
   await expect(wechat).toHaveAttribute('aria-checked', 'false')
   // 两轮只试算了一次：第一轮单没变，没有试算。
   expect(previews).toBe(1)
+
+  // AI 把这张单结掉了：挂单列表里没有它，右栏回到空白小票。
+  await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: '120.00' }] }] })
+  await say(page, '这张单现金结了')
+  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
 })
 
 test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {

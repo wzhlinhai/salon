@@ -338,10 +338,22 @@ onMounted(init)
 
 // AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）；
 // 选中的单还挂着才重读它（结掉、撤掉、合并走了的，loadOrders 已经把右栏清空）。
+// 正在提交结账时不重读：列表先回来会把正在结的单当成没了、清掉右栏，结账的结果就丢了。记下来，结完再补一次。
+let reloadWanted = false
+
 async function reloadAfterAIChange() {
+  if (checkoutSaving.value) {
+    reloadWanted = true
+    return
+  }
+  reloadWanted = false
   await loadOrders()
   if (selectedOrderID.value) await panel.value?.refreshAfterAIChange()
 }
+
+watch(checkoutSaving, (saving) => {
+  if (!saving && reloadWanted) void reloadAfterAIChange()
+})
 
 onDataChanged(['orders'], () => void reloadAfterAIChange())
 // 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。

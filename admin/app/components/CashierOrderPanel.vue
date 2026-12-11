@@ -158,12 +158,13 @@ async function refresh() {
 }
 
 // AI 改了单（#616）。「单」这个数据域很粗，改的常常是别的单：重读选中的这张，和手上的一样就到此为止，
-// 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。正在提交结账时不打断，结完会自己重读。
+// 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。
+// 这是后台触发的：不作废员工自己发起的读取（用 hold 不用 next），正在读单时直接交给那次读取，正在提交结账时不打断。
 async function refreshAfterAIChange() {
   const id = orderId.value
   const before = order.value
-  if (busy.value || !id || !before) return
-  const current = orderGuard.next()
+  if (busy.value || orderLoading.value || !id || !before) return
+  const current = orderGuard.hold()
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
   if (!current() || orderId.value !== id || !data || busy.value) return
   if (JSON.stringify(data) === JSON.stringify(before)) return
@@ -172,7 +173,7 @@ async function refreshAfterAIChange() {
   await props.resolveNames([data])
   if (!current() || orderId.value !== id) return
   await previewCheckout()
-  if (filled && current()) toast.add({ title: '这张单刚被 AI 改了，收款请重新填', color: 'warning' })
+  if (filled && current()) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
 }
 
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。
