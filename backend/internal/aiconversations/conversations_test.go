@@ -1197,23 +1197,24 @@ func TestGetConversationPendingDraftHasPreview(t *testing.T) {
 	level := uuid.MustParse(call(t, s, s.Owner, "create_level", map[string]any{"name": "首席"}).Body["id"].(string))
 	stylist, _ := s.Hire("王师傅", "002", "preview-stylist")
 	call(t, s, s.Owner, "update_staff", map[string]any{"staff_id": stylist, "name": "王师傅", "number": "002", "level_id": level, "position_id": nil})
-	item := uuid.MustParse(call(t, s, s.Owner, "create_item", map[string]any{
+	call(t, s, s.Owner, "create_item", map[string]any{
 		"name": "剪发", "price": "100.00", "discountable": true, "labor_fee_amount": nil, "labor_fee_percent": nil,
 		"positions":    []any{map[string]any{"position_id": position, "required": true}},
 		"level_prices": []any{map[string]any{"level_id": level, "price": "150.00"}},
-	}).Body["id"].(string))
-	customer := uuid.MustParse(call(t, s, s.Owner, "create_customer", map[string]any{"name": "王姐", "phone": "13800000009"}).Body["customer"].(map[string]any)["id"].(string))
+	})
+	call(t, s, s.Owner, "create_customer", map[string]any{"name": "王姐", "phone": "13800000009"})
+	// 员工对话里开单走 fill_order（#615）：按叫法解析成唯一的顾客、项目、员工后起开单草稿。
 	args, err := json.Marshal(map[string]any{
-		"customer_id": customer, "gender": "female", "designated": true,
-		"items":   []any{map[string]any{"item_id": item, "staff": []any{map[string]any{"slot": 1, "staff_id": stylist}}}},
-		"summary": "给王姐剪发", "utterance": "给王姐开一单剪发",
+		"customer": map[string]any{"text": "王姐"}, "gender": "female",
+		"items":     []any{map[string]any{"item": map[string]any{"text": "剪发"}, "staff": []any{map[string]any{"who": map[string]any{"text": "王师傅"}}}}},
+		"utterance": "给王姐开一单剪发",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	model := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
-			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_1", Name: "open_order", Arguments: string(args)}}}, nil
+			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_1", Name: "fill_order", Arguments: string(args)}}}, nil
 		}
 		return ai.Message{Role: ai.RoleAssistant, Content: "已起草，请确认"}, nil
 	}}
