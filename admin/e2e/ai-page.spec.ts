@@ -1,0 +1,99 @@
+import type { Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { api, apiLogin, login, owner, uniqueSuffix } from './helpers'
+
+// AI 与页面（工单 #616，ADR-0020）：员工发话时带上所在页面和正在看的对象；AI 直接改了数据，看着这类数据的页面自己重新取数。
+// e2e 环境不开 AI：对话用模拟的；上下文按权限重新查、改动的数据域登记由后端测试管。
+
+type SentBody = { content: string, context?: { page?: string, kind?: string, id?: string, date?: string } }
+
+const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+
+// 模拟一轮对话：记下 send_ai_message 的请求体，回答里带 actions（AI 直接办的事）。流不模拟回答，前端退回轮询。
+async function mockChat(page: Page, actions: () => object[]) {
+  const sent: SentBody[] = []
+  const conversationID = crypto.randomUUID()
+  let asked: SentBody | null = null
+  await page.route('**/api/ops/send_ai_message', async (route) => {
+    asked = route.request().postDataJSON() as SentBody
+    sent.push(asked)
+    await route.fulfill({ json: { conversation_id: conversationID, message_id: 'm1', title: asked.content.slice(0, 30) } })
+  })
+  await page.route(`**/api/ai/conversations/${conversationID}/stream`, route => route.fulfill({ status: 404, json: { detail: '没有这个对话' } }))
+  await page.route('**/api/ops/get_ai_conversation', route => route.fulfill({
+    json: {
+      id: conversationID, title: '对话', archived: false, pending: false,
+      messages: asked
+        ? [
+            { id: 'm1', role: 'user', content: asked.content, editing: null, created_at: at(1), drafts: [], failed: false, analyses: [], actions: [], choices: [] },
+            { id: 'm2', role: 'assistant', content: '改好了，今天营业结束前可以撤回。', editing: null, created_at: at(0), drafts: [], failed: false, analyses: [], actions: actions(), choices: [] }
+          ]
+        : []
+    }
+  }))
+  return sent
+}
+
+async function say(page: Page, text: string) {
+  const panel = page.getByRole('dialog', { name: '问 AI' })
+  if (!await panel.isVisible()) await page.getByTestId('ai-fab').click()
+  await panel.getByTestId('ai-input').fill(text)
+  await panel.getByTestId('ai-input').press('Enter')
+  return panel
+}
+
+function action(changes: string[]) {
+  return { id: crypto.randomUUID(), operation: 'cancel_appointment_block', summary: '已改：取消阿峰 15:00–16:00 的占位', undoable: true, undone: false, undo_deadline: at(-60), changes }
+}
+
+test('预约看板上 AI 改了预约，看板自己重新取当天的预约；发话时带上页面和选中的日期', async ({ page }) => {
+  const sent = await mockChat(page, () => [action(['appointments'])])
+  await login(page, owner.account, owner.password)
+  const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_appointments'))
+  await page.goto('/bookings')
+  await loaded
+  await expect(page.getByLabel('营业日')).not.toHaveValue('')
+  const day = await page.getByLabel('营业日').inputValue()
+
+  const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/list_appointments'))
+  const panel = await say(page, '把阿峰下午三点的占位取消')
+  await expect(panel.getByTestId('ai-action')).toContainText('已改：取消阿峰 15:00–16:00 的占位')
+  await reload
+  expect(sent[0]?.context).toEqual({ page: '预约看板', date: day })
+})
+
+test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ page }) => {
+  let done = [action(['rotation'])]
+  await mockChat(page, () => done)
+  const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_open_orders'))
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await loaded
+
+  let reloads = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/list_open_orders')) reloads++
+  })
+  const panel = await say(page, '阿峰先休息二十分钟')
+  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+
+  // 第二轮 AI 改了单：收银台取一次；在这之前改轮牌那轮一次也没取。
+  done = [action(['orders'])]
+  const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/list_open_orders'))
+  await say(page, '把刚才那张单的剪发换成洗剪吹')
+  await reload
+  expect(reloads).toBe(1)
+})
+
+test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `上下文顾客${uniqueSuffix()}` })
+  const sent = await mockChat(page, () => [])
+  await login(page, owner.account, owner.password)
+  await page.goto(`/customers/${customer.id}`)
+  await expect(page.getByText(customer.name).first()).toBeVisible()
+
+  const panel = await say(page, '给她开个剪发')
+  await expect(panel.getByText('改好了，今天营业结束前可以撤回。')).toBeVisible()
+  expect(sent[0]?.context).toEqual({ page: '顾客档案', kind: 'customer', id: customer.id })
+})

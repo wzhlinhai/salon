@@ -163,6 +163,7 @@ type AiConversationMessage struct {
 	Failed           bool
 	FirstKeptOrdinal *int64
 	Choices          []byte
+	PageContext      *string
 }
 
 type AiCustomerCode struct {

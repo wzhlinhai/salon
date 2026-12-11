@@ -337,6 +337,11 @@ function closeReceipt() {
 onMounted(init)
 // AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）。
 onDataChanged(['orders'], () => void loadOrders())
+// 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。
+usePageContext(() => ({
+  page: '收银台',
+  ...(selectedOrderID.value ? { kind: 'order' as const, id: selectedOrderID.value } : {})
+}))
 </script>
 
 <template>

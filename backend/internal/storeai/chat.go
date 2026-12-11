@@ -53,11 +53,12 @@ const (
 
 // SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
 type SendAIMessageInput struct {
-	ConversationID *uuid.UUID `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
-	Content        string     `json:"content" doc:"用户说的这句话，最多 4000 字"`
-	Sent           string     `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
-	Editing        string     `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
-	DraftID        *uuid.UUID `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	ConversationID *uuid.UUID   `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
+	Content        string       `json:"content" doc:"用户说的这句话，最多 4000 字"`
+	Sent           string       `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
+	Editing        string       `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
+	DraftID        *uuid.UUID   `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	Context        *PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
 }
 
 // SendAIMessageResult 是已存下的消息；AI 的回答稍后由 get_ai_conversation 取。
@@ -74,7 +75,7 @@ func RegisterChat(r *ops.Registry, aiConfigured func() bool) {
 		Name: "send_ai_message", Summary: "向 AI 发一句话：存下消息并交给本人的 AI 收件箱，回答稍后在对话里出现",
 		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone,
 		Handle: func(ctx context.Context, env ops.Env, in *SendAIMessageInput) (*SendAIMessageResult, error) {
-			return sendAIMessage(ctx, env, in, aiConfigured)
+			return sendAIMessage(ctx, env, r, in, aiConfigured)
 		},
 	})
 	r.SetDraftResolved(func(ctx context.Context, env ops.Env, id uuid.UUID, outcome, reason string) error {
@@ -87,7 +88,7 @@ func RegisterChat(r *ops.Registry, aiConfigured func() bool) {
 	})
 }
 
-func sendAIMessage(ctx context.Context, env ops.Env, in *SendAIMessageInput, aiConfigured func() bool) (*SendAIMessageResult, error) {
+func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAIMessageInput, aiConfigured func() bool) (*SendAIMessageResult, error) {
 	if err := aiconversations.ValidateContent(in.Content, in.Sent); err != nil {
 		return nil, &ops.ToolError{Messages: []string{err.Error()}}
 	}
@@ -102,7 +103,11 @@ func sendAIMessage(ctx context.Context, env ops.Env, in *SendAIMessageInput, aiC
 	if err != nil {
 		return nil, err
 	}
-	message, err := aiconversations.AddUserMessage(ctx, env.Q, caller, conversation.ID, env.Now, content, sent, editing)
+	pageContext, err := renderPageContext(ctx, env, r, in.Context)
+	if err != nil {
+		return nil, err
+	}
+	message, err := aiconversations.AddUserMessage(ctx, env.Q, caller, conversation.ID, env.Now, content, sent, editing, pageContext)
 	if err != nil {
 		return nil, err
 	}
@@ -620,9 +625,10 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 	return compacted, nil
 }
 
-// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话算，系统转来的草稿结果说明不算。
+// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话算，系统转来的草稿结果说明和页面上下文（#616）不算。
+// 直接执行的分类器只认「当前请求」里的话作授权，所以页面上下文不能算：它不是员工说的。
 func conversationRequest(m ai.Message) bool {
-	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix)
+	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix) && !strings.HasPrefix(m.Content, aiconversations.PagePrefix)
 }
 
 func (r *Runner) conversationModel(in RunInput) ai.Model {

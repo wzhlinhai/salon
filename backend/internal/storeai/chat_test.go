@@ -557,7 +557,7 @@ func conversationForDraft(t *testing.T, shop *optest.Shop, drafter uuid.UUID, at
 			return err
 		}
 		conversationID = conversation.ID
-		if _, err := aiconversations.AddUserMessage(context.Background(), q, caller, conversation.ID, at, "建个顾客", nil, nil); err != nil {
+		if _, err := aiconversations.AddUserMessage(context.Background(), q, caller, conversation.ID, at, "建个顾客", nil, nil, nil); err != nil {
 			return err
 		}
 		_, err = aiconversations.AddAssistantMessage(context.Background(), q, caller, conversation.ID, uuid.New(), at,
@@ -809,7 +809,7 @@ func TestChatEventsStayInTheirOwnTenant(t *testing.T) {
 			return err
 		}
 		conversationB = c.ID
-		message, err := aiconversations.AddUserMessage(context.Background(), q, caller, c.ID, now, "B 店的话", nil, nil)
+		message, err := aiconversations.AddUserMessage(context.Background(), q, caller, c.ID, now, "B 店的话", nil, nil, nil)
 		if err != nil {
 			return err
 		}

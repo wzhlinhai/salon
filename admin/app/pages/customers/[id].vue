@@ -573,6 +573,8 @@ const businessDateGuard = useRequestGuard()
 
 // AI 改了顾客档案、卡或欠款（含对话里确认的草稿），档案跟着重读（#616）。
 onDataChanged(['customers', 'cards'], () => void load())
+// 告诉 AI 员工正在看这位顾客的档案（见 usePageContext.ts）；后端按员工权限重新查。
+usePageContext(() => ({ page: '顾客档案', kind: 'customer', id: id.value }))
 
 onMounted(async () => {
   const current = businessDateGuard.next()

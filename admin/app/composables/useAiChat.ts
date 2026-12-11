@@ -186,7 +186,9 @@ export function useAiChat() {
           content,
           sent: target ? `请修改草稿 ${target.id}（${target.summary}）：${content}`.slice(0, MAX_MESSAGE) : undefined,
           editing: target?.summary,
-          draft_id: target?.id
+          draft_id: target?.id,
+          // 员工在哪个页面、正在看什么，随这句话带给 AI（见 usePageContext.ts）。
+          context: currentPageContext()
         }
       })
       if (current !== generation.value) return

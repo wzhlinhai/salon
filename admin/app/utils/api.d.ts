@@ -8407,6 +8407,22 @@ export interface components {
             source: "item" | "consume" | "labor" | "sale";
             staff_id?: string;
         };
+        PageContext: {
+            /**
+             * Format: date
+             * @description 页面选中的日期（YYYY-MM-DD），例如预约看板正在看的那天
+             */
+            date?: string;
+            /** @description 页面正在看的对象编号；后端按调用者权限重新查，查不到或没权限就不带 */
+            id?: string;
+            /**
+             * @description 页面正在看的对象种类；和 id 一起给
+             * @enum {string}
+             */
+            kind?: "customer" | "order" | "appointment";
+            /** @description 员工所在页面的中文名，例如「顾客档案」「收银台」「预约看板」 */
+            page?: string;
+        };
         Payment: {
             amount: string;
             /** @enum {string} */
@@ -9176,6 +9192,8 @@ export interface components {
         SendAIMessageInput: {
             /** @description 用户说的这句话，最多 4000 字 */
             content: string;
+            /** @description 员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查 */
+            context?: components["schemas"]["PageContext"];
             /**
              * Format: uuid
              * @description 要接着聊的本人历史会话；不填时新建对话

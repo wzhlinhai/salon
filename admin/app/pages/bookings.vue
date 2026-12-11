@@ -354,6 +354,12 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 onMounted(loadOptions)
 // AI 改了预约、或员工在对话里确认了预约草稿，看板跟着重读当天（#616）。
 onDataChanged(['appointments'], () => void loadDay())
+// 告诉 AI 员工在看哪天、打开了哪条预约（见 usePageContext.ts）。
+usePageContext(() => ({
+  page: '预约看板',
+  date: day.value || undefined,
+  ...(detailOpen.value && detailID.value ? { kind: 'appointment' as const, id: detailID.value } : {})
+}))
 
 const chooserOpen = ref(false)
 const chooser = reactive({ staff_id: '', time: '' })
