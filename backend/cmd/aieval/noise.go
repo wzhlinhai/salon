@@ -74,6 +74,66 @@ func printNoise(noise eval.Noise) {
 		}
 		fmt.Printf(" %10s\n", metricText(key, spread.Span))
 	}
+	if len(noise.FailureKinds) > 0 {
+		fmt.Printf("\n%-22s", "失败次数（按类型）")
+		for i := range noise.Sources {
+			fmt.Printf(" %10s", fmt.Sprintf("#%d", i+1))
+		}
+		fmt.Printf(" %10s\n", "跨度")
+		for _, kind := range eval.FailureKindOrder {
+			spread := noise.FailureKinds[kind]
+			fmt.Printf("%-22s", eval.FailureKindLabel(kind))
+			for _, value := range spread.Values {
+				fmt.Printf(" %10.0f", value)
+			}
+			fmt.Printf(" %10.0f\n", spread.Span)
+		}
+	}
+}
+
+// printFailureKinds 打印 compare 的失败类型表：按次数列旧 → 新和涉及的用例；timeout、model_error 单列在表下方。
+// 任一边没有 failure_kinds 字段（旧报告）时不出表，提示先 rescore，不当成 0。withNoise 为真时加判定列。
+func printFailureKinds(kinds eval.FailureKindComparison, withNoise bool) {
+	if !kinds.Available() {
+		for _, side := range []struct {
+			name    string
+			missing bool
+		}{{"旧报告", kinds.MissingOld}, {"新报告", kinds.MissingNew}} {
+			if side.missing {
+				fmt.Printf("\n失败类型：%s没有 failure_kinds 字段（旧报告），先跑 aieval rescore 再比较；不当成 0\n", side.name)
+			}
+		}
+		return
+	}
+	fmt.Println("\n失败类型（按次数，多次运行每次算一次；model_error 的几次不计入；已知缺口不计）")
+	printKindRows(kinds.Behavior, withNoise)
+	fmt.Println("上游状态（不和行为类混比；次数照列）")
+	printKindRows(kinds.Upstream, withNoise)
+	for _, note := range kinds.Notes {
+		fmt.Println(note)
+	}
+}
+
+func printKindRows(rows []eval.KindRow, withNoise bool) {
+	for _, row := range rows {
+		line := fmt.Sprintf("  %-14s %4d → %4d", eval.FailureKindLabel(row.Kind), row.Old, row.New)
+		if withNoise {
+			span := "—"
+			if row.Verdict != eval.VerdictNoBaseline {
+				span = fmt.Sprintf("%.0f", row.Span)
+			}
+			line += fmt.Sprintf("  跨度 %3s  %s", span, row.Verdict)
+		}
+		fmt.Println(line)
+		for _, side := range []struct {
+			name  string
+			cases map[string]int
+		}{{"旧", row.OldCases}, {"新", row.NewCases}} {
+			if len(side.cases) > 0 {
+				fmt.Printf("      %s：%s\n", side.name, strings.Join(eval.SortedCaseCounts(side.cases), ", "))
+			}
+		}
+	}
 }
 
 // noiseKeys 按固定顺序列出指标：总体、三项准确率、pass^N、耗时，最后各类别。

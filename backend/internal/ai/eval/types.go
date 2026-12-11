@@ -130,7 +130,10 @@ type CaseResult struct {
 	Drafts            []DraftRef          `json:"drafts"`
 	Reply             string              `json:"reply,omitempty"`
 	FailureReasons    []string            `json:"failure_reasons,omitempty"`
-	Diffs             []string            `json:"diffs,omitempty"`
+	// FailureKinds 是这次运行失败的类型（FailureKindOrder 里的值，去重、按固定顺序）；通过的运行是空数组。
+	// 没有这个字段的是旧报告，要先 aieval rescore，不能当成 0。
+	FailureKinds []string `json:"failure_kinds"`
+	Diffs        []string `json:"diffs,omitempty"`
 }
 
 // Metrics 是一组用例的准确率。
