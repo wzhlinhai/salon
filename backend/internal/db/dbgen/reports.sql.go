@@ -904,20 +904,23 @@ SELECT c.id AS card_id,c.customer_id,c.opened_at,c.expires_on,
        (COALESCE(n.count_value,0)+COALESCE(m.principal_after,0))::text AS remaining_value
 FROM cards c
 JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
+JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id
 LEFT JOIN money m ON m.card_id=c.id
 LEFT JOIN counts n ON n.card_id=c.id
 WHERE c.store_id=$1 AND c.status='active'
   AND (COALESCE(m.principal_after,0)+COALESCE(m.bonus_after,0) > 0 OR COALESCE(n.remaining_counts,0) > 0)
   AND ($2::text IS NULL OR t.kind=$2::text)
   AND ($3::date IS NULL OR c.expires_on <= $3::date)
+  AND ($4::uuid IS NULL OR cu.responsible_staff_id = $4)
 ORDER BY c.expires_on ASC NULLS LAST,c.opened_at,c.id
-LIMIT $4
+LIMIT $5
 `
 
 type ReportCardBalanceRowsParams struct {
 	StoreID        uuid.UUID
 	Kind           *string
 	ExpiringBefore pgtype.Date
+	SelfID         *uuid.UUID
 	RowLimit       int32
 }
 
@@ -941,6 +944,7 @@ func (q *Queries) ReportCardBalanceRows(ctx context.Context, arg ReportCardBalan
 		arg.StoreID,
 		arg.Kind,
 		arg.ExpiringBefore,
+		arg.SelfID,
 		arg.RowLimit,
 	)
 	if err != nil {
@@ -1002,11 +1006,13 @@ base AS (
          COALESCE(n.count_value,0) AS count_value
   FROM cards c
   JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
+  JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id
   LEFT JOIN money m ON m.card_id=c.id
   LEFT JOIN counts n ON n.card_id=c.id
   WHERE c.store_id=$3 AND c.status='active'
     AND (COALESCE(m.principal_after,0)+COALESCE(m.bonus_after,0) > 0 OR COALESCE(n.remaining_counts,0) > 0)
     AND ($4::text IS NULL OR t.kind=$4::text)
+    AND ($5::uuid IS NULL OR cu.responsible_staff_id = $5)
 )
 SELECT count(*) FILTER (WHERE $1::date IS NULL OR expires_on <= $1::date)::bigint AS cards,
        COALESCE(sum(remaining_counts) FILTER (WHERE $1::date IS NULL OR expires_on <= $1::date),0)::bigint AS remaining_counts,
@@ -1022,6 +1028,7 @@ type ReportCardBalanceTotalsParams struct {
 	Today          pgtype.Date
 	StoreID        uuid.UUID
 	Kind           *string
+	SelfID         *uuid.UUID
 }
 
 type ReportCardBalanceTotalsRow struct {
@@ -1039,6 +1046,7 @@ func (q *Queries) ReportCardBalanceTotals(ctx context.Context, arg ReportCardBal
 		arg.Today,
 		arg.StoreID,
 		arg.Kind,
+		arg.SelfID,
 	)
 	var i ReportCardBalanceTotalsRow
 	err := row.Scan(
