@@ -12,7 +12,7 @@ import (
 
 type balanceShop struct {
 	*fixture
-	customer                            uuid.UUID
+	customer, other                     uuid.UUID
 	month, expired, counted, plain, pkg map[string]any
 }
 
@@ -26,7 +26,7 @@ func balanceCards(t *testing.T) *balanceShop {
 	short := id(f.call("create_card_type", map[string]any{"name": "短期次卡", "kind": "count", "validity_kind": "days_after_open", "validity_days": 20, "items": []any{map[string]any{"item_id": f.item, "paid_count": 10, "gift_count": 0, "unit_price": "30.00"}}}, 200)["id"])
 	pkgType := id(f.call("create_card_type", map[string]any{"name": "套餐", "kind": "package", "validity_kind": "none", "items": []any{map[string]any{"item_id": f.item, "paid_count": 5, "gift_count": 2, "unit_price": "40.00"}}}, 200)["id"])
 	vip := id(f.call("create_card_type", map[string]any{"name": "高级卡", "kind": "stored_value", "validity_kind": "none"}, 200)["id"])
-	s := &balanceShop{fixture: f, customer: customer}
+	s := &balanceShop{fixture: f, customer: customer, other: other}
 
 	f.now("2026-10-10", 12)
 	s.month = f.openCard(customer, monthly, "100.00", "20.00", payment("cash", "100"))
@@ -202,6 +202,7 @@ func TestCardBalanceReportCustomerScope(t *testing.T) {
 	}
 
 	s.call("assign_customer_responsible", map[string]any{"customer_ids": []any{s.customer}, "staff_id": s.Res.OwnerID}, 200)
+	s.call("assign_customer_responsible", map[string]any{"customer_ids": []any{s.other}, "staff_id": s.staffA}, 200)
 	for _, ch := range s.Channels() {
 		got := ch.Call(t, self, "get_card_balance_report", map[string]any{})
 		if got.Status != 200 {
