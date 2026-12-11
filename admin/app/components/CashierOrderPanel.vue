@@ -159,16 +159,22 @@ async function refresh() {
 
 // AI 改了单（#616）。「单」这个数据域很粗，改的常常是别的单：重读选中的这张，和手上的一样就到此为止，
 // 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。
-// 这是后台触发的：不作废员工自己发起的读取（用 hold 不用 next），正在读单时直接交给那次读取，正在提交结账时不打断。
+// 这是后台触发的：不作废员工自己发起的读取（对 orderGuard 用 hold 不用 next），正在读单时直接交给那次读取，
+// 正在提交结账时不打断；几次 AI 重读之间用自己的 aiRefreshGuard，后一次作废前一次。
+const aiRefreshGuard = useRequestGuard()
+
 async function refreshAfterAIChange() {
   const id = orderId.value
-  const before = order.value
-  if (busy.value || orderLoading.value || !id || !before) return
-  const current = orderGuard.hold()
+  if (busy.value || orderLoading.value || !id || !order.value) return
+  const mine = aiRefreshGuard.next()
+  const held = orderGuard.hold()
+  const current = () => mine() && held()
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
   if (!current() || orderId.value !== id || !data || busy.value) return
-  if (JSON.stringify(data) === JSON.stringify(before)) return
+  if (JSON.stringify(data) === JSON.stringify(order.value)) return
   const filled = paymentsTouched.value || countPayments.value.length > 0
+  // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账。
+  invalidatePreview()
   order.value = data
   await props.resolveNames([data])
   if (!current() || orderId.value !== id) return

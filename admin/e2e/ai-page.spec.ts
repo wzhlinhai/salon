@@ -85,7 +85,8 @@ test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ p
   expect(reloads).toBe(1)
 })
 
-test('收银台选着一张单时 AI 改了单：这张没变不动已填的收款，变了才重新试算并提示重填', async ({ page }) => {
+// 一位顾客的一张挂单，一个 60 元的项目。
+async function seedOpenOrder() {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
   const position = await api<{ id: string }>(token, 'create_position', { name: `页面岗位${suffix}` })
@@ -97,6 +98,11 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `页面顾客${suffix}` })
   const line = { item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }
   const order = await api<{ id: string }>(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items: [line] })
+  return { token, line, order, customer }
+}
+
+test('收银台选着一张单时 AI 改了单：这张没变不动已填的收款，变了才重新试算并提示重填', async ({ page }) => {
+  const { token, line, order } = await seedOpenOrder()
 
   await mockChat(page, () => [action(['orders'])])
   await login(page, owner.account, owner.password)
@@ -135,6 +141,35 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   await say(page, '这张单现金结了')
   await expect(page.getByTestId('blank-receipt')).toBeVisible()
   await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
+})
+
+test('收银台正在提交结账时 AI 改了单：不重读，结账照常完成、出小票', async ({ page }) => {
+  const { order, customer } = await seedOpenOrder()
+  await mockChat(page, () => [action(['orders'])])
+  await page.addInitScript(() => {
+    window.print = () => {}
+  })
+  // 结账在后端已经结掉，响应先压住：这时挂单列表里已经没有这张单。
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/ops/checkout_orders', async (route) => {
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
+  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+
+  const panel = await say(page, '顺便把隔壁那张单改一下')
+  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+  release()
+  await expect(page.getByText(new RegExp(`${customer.name}.*结账完成`))).toBeVisible()
+  await expect(page.getByTestId('receipt')).toBeVisible()
 })
 
 test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {
