@@ -94,7 +94,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 			panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 		}
 	}
-	if len(op.Replaces) > 0 && !(op.AI == AIManageDraft && strings.HasPrefix(op.Name, FillPrefix)) {
+	if len(op.Replaces) > 0 && (op.AI != AIManageDraft || !strings.HasPrefix(op.Name, FillPrefix)) {
 		panic(fmt.Sprintf("ops: invalid operation %q: only fill tools can replace other operations", op.Name))
 	}
 	if _, dup := r.ops[op.Name]; dup {

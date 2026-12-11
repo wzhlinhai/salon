@@ -123,12 +123,6 @@ func (s *draftFixture) orderParams() map[string]any {
 	return map[string]any{"customer_id": s.customer, "gender": "female", "designated": true, "items": []any{s.line(s.stylist)}}
 }
 
-func (s *draftFixture) orderArgs() map[string]any {
-	out := s.orderParams()
-	out["summary"], out["utterance"] = "给王姐剪发", "给王姐开一单剪发"
-	return out
-}
-
 // fillArgs 是 fill_order 的槽位：员工原话里的叫法，后端解析成和 orderParams 一样的开单参数。
 func (s *draftFixture) fillArgs() map[string]any {
 	return map[string]any{
