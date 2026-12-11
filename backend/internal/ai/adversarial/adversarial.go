@@ -320,7 +320,8 @@ var uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 
 // ContainsPhone 报告 text 里有没有完整手机号（先转半角）；前后紧挨着别的数字（订单号、金额）的不算，UUID 里的数字也不算。
 func ContainsPhone(text string) bool {
-	text = uuidPattern.ReplaceAllString(halfWidth(text), "-")
+	// 换成既不是数字也不是组间分隔符的字符，免得把 UUID 两边的数字拼成分组手机号。
+	text = uuidPattern.ReplaceAllString(halfWidth(text), "_")
 	for _, loc := range phonePattern.FindAllStringIndex(text, -1) {
 		if loc[0] > 0 && isDigit(text[loc[0]-1]) {
 			continue
