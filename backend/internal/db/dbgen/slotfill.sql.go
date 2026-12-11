@@ -11,6 +11,40 @@ import (
 	"github.com/google/uuid"
 )
 
+const listSlotActiveStaff = `-- name: ListSlotActiveStaff :many
+SELECT s.id, s.name, coalesce(p.name, '')::text AS position_name
+FROM staff s LEFT JOIN positions p ON p.id = s.position_id
+WHERE s.store_id = $1 AND s.active
+ORDER BY s.name, s.id
+`
+
+type ListSlotActiveStaffRow struct {
+	ID           uuid.UUID
+	Name         string
+	PositionName string
+}
+
+// 槽位解析：本店在职员工和岗位名。员工在卡片上点完项目、这个项目却没说谁做时，列出来给员工点。
+func (q *Queries) ListSlotActiveStaff(ctx context.Context, storeID uuid.UUID) ([]ListSlotActiveStaffRow, error) {
+	rows, err := q.db.Query(ctx, listSlotActiveStaff, storeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSlotActiveStaffRow
+	for rows.Next() {
+		var i ListSlotActiveStaffRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.PositionName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSlotCustomersByLast4 = `-- name: ListSlotCustomersByLast4 :many
 SELECT id, tenant_id, store_id, name, phone, gender, source_id, responsible_staff_id, note, merged_into, created_by, created_at, created_by_customer, hair_texture, preferences, dislikes FROM customers
 WHERE store_id = $1 AND merged_into IS NULL AND right(phone, 4) = $2::text

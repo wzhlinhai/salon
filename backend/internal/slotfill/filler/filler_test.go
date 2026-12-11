@@ -329,3 +329,82 @@ func TestOpenOrderReplacedInChatOnly(t *testing.T) {
 	}
 	s.Call(t, s.Owner, "open_order", map[string]any{"customer_id": s.zhang, "gender": "male", "designated": false, "items": []any{}}, 200)
 }
+
+func TestFillOrderOnlyActiveStaff(t *testing.T) {
+	s := newFillShop(t)
+	second, _ := s.Hire("阿峰二号", "007", "feng-two")
+	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": s.feng}, 200)
+	// 名字完全相同的阿峰已离职：不算这一层，往下找到在职的阿峰二号直接起草。
+	_, params := draftParams(t, s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{cutBy("剪发", "阿峰")}}))
+	staff := params["items"].([]any)[0].(map[string]any)["staff"].([]any)[0].(map[string]any)
+	if staff["staff_id"] != second.String() {
+		t.Fatal(params)
+	}
+	// 按编号填离职的阿峰也不认。
+	r := s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{
+		map[string]any{"item": map[string]any{"text": "剪发"}, "staff": []any{map[string]any{"who": map[string]any{"text": "阿峰", "id": s.feng}}}},
+	}})
+	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "不是本店在职员工") {
+		t.Fatal(r)
+	}
+}
+
+// 员工在卡片上点完项目，这个项目却没说谁做：卡片上接着点这个项目岗位的人，不回到对话里问
+// （对话里补的话模型会从原话重填槽位，卡片上点过的编号带不过去，又出同一张卡片）。
+func TestCardAsksWhoOnTheCardAfterTheItemIsChosen(t *testing.T) {
+	s := newFillShop(t)
+	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": s.feng, "name": "阿峰", "number": "002", "position_id": s.senior}, 200)
+	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": s.li, "name": "小李", "number": "003", "position_id": s.junior}, 200)
+	gone, _ := s.Hire("老陈", "005", "laochen")
+	s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": gone, "name": "老陈", "number": "005", "position_id": s.senior}, 200)
+	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": gone}, 200)
+	// 「剪」包含在剪发和洗剪吹里，要点选项目。
+	r := s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{map[string]any{"item": map[string]any{"text": "剪"}}}})
+	if r.Status != http.StatusOK || r.Body["status"] != "choose" {
+		t.Fatal(r)
+	}
+	slots := r.Body["choices"].(map[string]any)["slots"].(map[string]any)
+	slots["items"].([]any)[0].(map[string]any)["item"].(map[string]any)["id"] = s.cut.String()
+	next := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	if next["status"] != "choose" || next["ask"] != nil {
+		t.Fatalf("剪发没说谁做时没在卡片上问: %v", next)
+	}
+	field := next["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)
+	if field["path"] != "items[0].staff[0].who" || field["question"] != "「剪发」谁做？" {
+		t.Fatal(field)
+	}
+	// 只列在职的大工：小李是助理，老板没设岗位，老陈是大工但离职了。
+	cands := field["candidates"].([]any)
+	if len(cands) != 1 || cands[0].(map[string]any)["id"] != s.feng.String() {
+		t.Fatalf("candidates = %v, want only 阿峰", cands)
+	}
+	slots = next["choices"].(map[string]any)["slots"].(map[string]any)
+	slots["items"].([]any)[0].(map[string]any)["staff"].([]any)[0].(map[string]any)["who"].(map[string]any)["id"] = s.feng.String()
+	done := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	_, params := draftParams(t, optest.Result{Status: http.StatusOK, Body: done})
+	staff := params["items"].([]any)[0].(map[string]any)["staff"].([]any)[0].(map[string]any)
+	if params["customer_id"] != s.zhang.String() || staff["staff_id"] != s.feng.String() || staff["slot"] != float64(1) {
+		t.Fatal(params)
+	}
+	// 在对话里（不是卡片上）没说谁做，照旧问一句。
+	if r := s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{map[string]any{"item": map[string]any{"text": "剪发"}}}}); r.Body["status"] != "missing" || r.Body["ask"] != "「剪发」谁做？" {
+		t.Fatal(r)
+	}
+}
+
+// 点完项目后这个岗位没有在职的人：列出全部在职员工。
+func TestCardAsksWhoFromEveryoneWhenThePositionIsEmpty(t *testing.T) {
+	s := newFillShop(t)
+	r := s.fill(s.Owner, map[string]any{"gender": "male", "items": []any{map[string]any{"item": map[string]any{"text": "剪"}}}})
+	slots := r.Body["choices"].(map[string]any)["slots"].(map[string]any)
+	slots["items"].([]any)[0].(map[string]any)["item"].(map[string]any)["id"] = s.cut.String()
+	next := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	field := next["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)
+	var ids []string
+	for _, c := range field["candidates"].([]any) {
+		ids = append(ids, c.(map[string]any)["id"].(string))
+	}
+	if !slices.Contains(ids, s.feng.String()) || !slices.Contains(ids, s.li.String()) {
+		t.Fatalf("candidates = %v", ids)
+	}
+}

@@ -28,6 +28,7 @@ type orderFill struct {
 	itemLabels []string
 	staffIDs   [][]uuid.UUID
 	staffNames [][]string
+	active     []dbgen.ListSlotActiveStaffRow // 在职员工，卡片上补选谁做时才查，一次填槽位只查一次
 }
 
 func (f *orderFill) miss(path, ask string) {
@@ -71,7 +72,7 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 	if err != nil {
 		return nil, err
 	}
-	if err := f.resolveStaff(ctx, env, positions); err != nil {
+	if err := f.resolveStaff(ctx, env, positions, onCard); err != nil {
 		return nil, err
 	}
 	if len(f.missing) > 0 {
@@ -176,15 +177,24 @@ func (f *orderFill) resolveItems(ctx context.Context, env ops.Env) (map[uuid.UUI
 	return out, nil
 }
 
-func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map[uuid.UUID][]dbgen.ListSlotItemPositionsRow) error {
+// onCard 为真时（员工在卡片上点过），有岗位的项目没说谁做，做成卡片上点选这个项目第一个岗位的人，不在对话里问：
+// 对话里补的那句话模型会从员工原话重填槽位，卡片上点过的编号带不过去，又出同一张卡片。
+func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map[uuid.UUID][]dbgen.ListSlotItemPositionsRow, onCard bool) error {
 	f.staffIDs = make([][]uuid.UUID, len(f.slots.Items))
 	f.staffNames = make([][]string, len(f.slots.Items))
 	for i := range f.slots.Items {
 		it := &f.slots.Items[i]
 		itemID := f.itemIDs[i]
 		if len(it.Staff) == 0 {
-			if itemID != uuid.Nil && len(positions[itemID]) > 0 {
+			if itemID == uuid.Nil || len(positions[itemID]) == 0 {
+				continue
+			}
+			if !onCard {
 				f.miss(fmt.Sprintf("items[%d].staff", i), quote(f.itemLabels[i])+"谁做？")
+				continue
+			}
+			if err := f.chooseWho(ctx, env, i, positions[itemID][0].PositionName); err != nil {
+				return err
 			}
 			continue
 		}
@@ -211,6 +221,42 @@ func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map
 			}
 		}
 	}
+	return nil
+}
+
+// chooseWho 给第 i 个项目添一位待点选的员工，岗位填 position，候选是在职的这个岗位的人；这个岗位没有人时列出全部在职员工。
+// 员工点了之后按岗位名排进那个岗位（assign）。
+func (f *orderFill) chooseWho(ctx context.Context, env ops.Env, i int, position string) error {
+	if f.active == nil {
+		rows, err := env.Q.ListSlotActiveStaff(ctx, env.Caller.StoreID)
+		if err != nil {
+			return err
+		}
+		f.active = rows
+	}
+	var same, all []candidate
+	for _, row := range f.active {
+		c := candidate{id: row.ID, label: row.Name, hint: row.PositionName}
+		all = append(all, c)
+		if row.PositionName == position {
+			same = append(same, c)
+		}
+	}
+	if len(same) > 0 {
+		all = same
+	}
+	if len(all) == 0 {
+		f.miss(fmt.Sprintf("items[%d].staff", i), "店里没有在职员工能做"+quote(f.itemLabels[i])+"。")
+		return nil
+	}
+	it := &f.slots.Items[i]
+	it.Staff = []slotfill.FillStaff{{Who: slotfill.FillRef{Text: position}, Role: position}}
+	// 列的是查出来的在职员工，不是按叫法模糊找的，全给：截断后员工只能回对话里说，又会从原话重填。
+	field := cardFieldUpTo(staffPath(i, 0), position, all, len(all))
+	field.Question = quote(f.itemLabels[i]) + "谁做？"
+	f.fields = append(f.fields, field)
+	f.staffIDs[i] = make([]uuid.UUID, 1)
+	f.staffNames[i] = make([]string, 1)
 	return nil
 }
 

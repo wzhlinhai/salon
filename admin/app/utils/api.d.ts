@@ -6963,7 +6963,9 @@ export interface components {
             more?: boolean;
             /** @description 槽位路径，如 customer、gender、items[0].item、items[0].staff[1].who；点选时 gender 填值，其余填进这个引用的 id */
             path: string;
-            /** @description 员工原话里的叫法 */
+            /** @description 卡片上问的话；不填按槽位问「…是哪位」「…是哪个」 */
+            question?: string;
+            /** @description 员工原话里的叫法；点完项目后补选谁做时是岗位名 */
             text: string;
         };
         FillItem: {

@@ -87,6 +87,10 @@ export function useAiChat() {
   const generation = useState<number>('ai-generation', () => 0)
   // 草稿确认或拒绝后正在取一次对话：这时不发新话、不撤回，免得取回的旧记录盖住刚说的话或把撤回的话换回来。
   const syncing = useState<boolean>('ai-syncing', () => false)
+  // 点选卡片提交后要取一次记录，但当时正忙（见 reload）。
+  const reloadWanted = useState<boolean>('ai-reload-wanted', () => false)
+  // 草稿确认或拒绝后要跟 AI 的后续回话，但当时正在取记录（见 refresh）。
+  const refreshWanted = useState<boolean>('ai-refresh-wanted', () => false)
   const streaming = useState<StreamingReply | null>('ai-streaming', () => null)
 
   // 先跟着流把 AI 边想边说的字显示出来，读到 done（回答已存库）就交给下面取一次记录；
@@ -194,12 +198,19 @@ export function useAiChat() {
       await follow(current, target)
     } finally {
       if (current === generation.value) sending.value = false
+      catchUp(current)
     }
   }
 
   // 草稿确认或拒绝后，结果会转进起草它的对话，AI 可能接着说话：面板里有对话时取一次（面板关着也取，下次打开就是最新的），还在办就等它办完。
+  // 正在取记录（syncing）时先记下，取完再跟，免得错过这次确认后 AI 接着说的话。
   async function refresh() {
-    if (!conversationId.value || sending.value || syncing.value || loadingConversation.value || rewinding.value) return
+    if (!conversationId.value || sending.value || loadingConversation.value || rewinding.value) return
+    if (syncing.value) {
+      refreshWanted.value = true
+      return
+    }
+    refreshWanted.value = false
     const current = generation.value
     syncing.value = true
     try {
@@ -209,18 +220,42 @@ export function useAiChat() {
         sending.value = false
         syncing.value = false
       }
+      catchUp(current)
     }
   }
 
   // 点选卡片提交后（#615）卡片和这条回答的草稿在服务端变了，但消息没增减：取一次记录整份换上。
+  // 取的时候占着 syncing，和 refresh、发话互斥，旧结果不会盖住新的；忙着时先记下，忙完再取。
+  // 取的过程中又点了一张卡片，取完再取一次，最后显示的总是最后一次提交之后的记录。
   async function reload() {
     const id = conversationId.value
-    if (!id || sending.value || syncing.value || loadingConversation.value || rewinding.value) return
+    if (!id) return
+    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
+      reloadWanted.value = true
+      return
+    }
     const current = generation.value
-    const { data } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
-    if (!data || current !== generation.value || sending.value) return
-    title.value = data.title
-    entries.value = toEntries(data.messages)
+    syncing.value = true
+    try {
+      do {
+        reloadWanted.value = false
+        const { data } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
+        if (current !== generation.value) return
+        if (!data) break
+        title.value = data.title
+        entries.value = toEntries(data.messages)
+      } while (reloadWanted.value)
+    } finally {
+      if (current === generation.value) syncing.value = false
+      catchUp(current)
+    }
+  }
+
+  // 忙着时没做成的 refresh、reload，忙完补上；refresh 先，它跟完再补 reload。
+  function catchUp(current: number) {
+    if (current !== generation.value) return
+    if (refreshWanted.value) void refresh()
+    else if (reloadWanted.value) void reload()
   }
 
   // 打开面板并说一句话；没有话时只打开面板。AI 还在回上一句、或旧对话还在打开时，这句话放进输入框等人再发。
@@ -252,6 +287,8 @@ export function useAiChat() {
     title.value = ''
     sending.value = false
     syncing.value = false
+    reloadWanted.value = false
+    refreshWanted.value = false
     loadingConversation.value = false
     rewinding.value = false
   }
@@ -288,6 +325,7 @@ export function useAiChat() {
       await follow(current)
     } finally {
       if (current === generation.value) sending.value = false
+      catchUp(current)
     }
   }
 
@@ -305,6 +343,7 @@ export function useAiChat() {
     } finally {
       if (current === generation.value) rewinding.value = false
     }
+    catchUp(current)
     if (current !== generation.value) return false
     const { data, error } = result
     if (!data) {
@@ -350,5 +389,5 @@ export function useAiChat() {
     open.value = false
   }
 
-  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, syncing, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
 }

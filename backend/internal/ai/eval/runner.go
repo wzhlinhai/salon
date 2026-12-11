@@ -132,7 +132,7 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 		}
 		draftTools := map[string]bool{}
 		for _, source := range answer.Sources {
-			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool)
+			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool) || fixture.Shop.Registry.FillTool(source.Tool)
 		}
 		observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
 		for _, action := range answer.Actions {

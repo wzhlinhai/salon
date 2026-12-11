@@ -208,10 +208,11 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 	}
 }
 
-// DraftTool 报告 name 是否是 AIDraft 操作、起草一组的 compose_draft 或填槽位工具，供对话统计起草次数（一组算一次）。
+// DraftTool 报告 name 是否是 AIDraft 操作或起草一组的 compose_draft，供对话统计起草次数（一组算一次），员工后台运行也按它走起草。
+// 不含填槽位工具（FillTool）：填槽位只给员工对话，员工后台运行没有点选卡片，模型写出它的名字也不能执行。
 func (r *Registry) DraftTool(name string) bool {
 	e, ok := r.ops[name]
-	return ok && (e.ai == AIDraft || name == ComposeDraft || e.isFill())
+	return ok && (e.ai == AIDraft || name == ComposeDraft)
 }
 
 // FillTool 报告 name 是不是填槽位的起草工具（FillPrefix 开头的 AIManageDraft 操作）。

@@ -378,7 +378,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	answerActions := []aidirect.ActionView{}
 	executedCalls := map[string]bool{}
 	var answerChoices []json.RawMessage
-	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
+	isDraftCall := func(name string) bool {
+		return name == "update_draft_params" || c.registry.DraftTool(name) || c.registry.FillTool(name)
+	}
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
 	var guard *Guard
 	if c.guardOn {

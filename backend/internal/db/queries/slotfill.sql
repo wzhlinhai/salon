@@ -22,3 +22,10 @@ SELECT ip.item_id, ip.slot, ip.required, p.name AS position_name
 FROM item_positions ip JOIN positions p ON p.id = ip.position_id
 WHERE ip.store_id = sqlc.arg(store_id) AND ip.item_id = ANY(sqlc.arg(item_ids)::uuid[])
 ORDER BY ip.item_id, ip.slot;
+
+-- name: ListSlotActiveStaff :many
+-- 槽位解析：本店在职员工和岗位名。员工在卡片上点完项目、这个项目却没说谁做时，列出来给员工点。
+SELECT s.id, s.name, coalesce(p.name, '')::text AS position_name
+FROM staff s LEFT JOIN positions p ON p.id = s.position_id
+WHERE s.store_id = sqlc.arg(store_id) AND s.active
+ORDER BY s.name, s.id;

@@ -240,9 +240,14 @@ func resolveStaff(ctx context.Context, env ops.Env, ref slotfill.FillRef) ([]can
 
 // cardField 把多个候选做成卡片上的一个槽位：最多 slotfill.MaxCandidates 个，多了标出还有。
 func cardField(path, text string, cands []candidate) slotfill.FillField {
+	return cardFieldUpTo(path, text, cands, slotfill.MaxCandidates)
+}
+
+// cardFieldUpTo 同 cardField，最多给 limit 个候选。
+func cardFieldUpTo(path, text string, cands []candidate, limit int) slotfill.FillField {
 	f := slotfill.FillField{Path: path, Text: text}
 	for i, c := range cands {
-		if i == slotfill.MaxCandidates {
+		if i == limit {
 			f.More = true
 			break
 		}

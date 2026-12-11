@@ -3,7 +3,7 @@ import type { FillCard } from '~/utils/fillCard'
 
 // AI 开单时后端认不准的地方（重名顾客、几个像的项目或员工、新顾客不知男女）画成一张点选卡片（工单 #615）：
 // 每个要选的槽位一行问句，下面列候选；每行都选好就提交（submit_fill），起好的草稿挂到这条回答下面，卡片收成一行。
-// 点完还缺东西（比如没说谁做）时卡片显示缺什么，员工在对话里接着说。
+// 点完项目没说谁做时卡片接着列这个岗位的人；点完还缺别的时卡片显示缺什么，员工在对话里接着说。
 const props = defineProps<{ card: FillCard, messageId: string }>()
 
 const api = useApi()
@@ -37,6 +37,8 @@ async function choose(path: string, id: string) {
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
       picked.value = {}
+      // 可能别处已经选过这张卡片（409），取一次记录换成卡片现在的样子。
+      void reload()
       return
     }
     if (data.status === 'drafted') void loadDrafts()

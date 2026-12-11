@@ -1,5 +1,5 @@
-// Package slotfill 是高频起草的填槽位工具（工单 #615，ADR-0029）的槽位和点选卡片类型，实现在 slotfill/filler。
-// 模型只把员工原话里说到的顾客、项目、员工叫法填进槽位，模型只把员工原话里说到的顾客、项目、员工叫法填进槽位，
+// Package slotfill 是高频起草的填槽位工具（工单 #615，ADR-0019）的槽位和点选卡片类型，实现在 slotfill/filler。
+// 模型只把员工原话里说到的顾客、项目、员工叫法填进槽位，
 // 后端确定性地解析、消歧、组装成现有操作的参数并试跑起草；有重名等歧义时给员工出点选卡片（不再让模型追问），
 // 缺项时返回一句后端拼好的问话，模型照问一次。起草出来的草稿仍是原来的操作（open_order，新顾客时是 compose_draft 组），
 // 确认、预览、撤回和待处理页都不变。
@@ -59,7 +59,8 @@ type FillCandidate struct {
 // FillField 是卡片上一个要点选的槽位。
 type FillField struct {
 	Path       string          `json:"path" doc:"槽位路径，如 customer、gender、items[0].item、items[0].staff[1].who；点选时 gender 填值，其余填进这个引用的 id"`
-	Text       string          `json:"text" doc:"员工原话里的叫法"`
+	Text       string          `json:"text" doc:"员工原话里的叫法；点完项目后补选谁做时是岗位名"`
+	Question   string          `json:"question,omitempty" doc:"卡片上问的话；不填按槽位问「…是哪位」「…是哪个」"`
 	Candidates []FillCandidate `json:"candidates"`
 	More       bool            `json:"more,omitempty" doc:"候选不止这几个，员工可以说得具体点"`
 }

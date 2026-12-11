@@ -42,5 +42,6 @@ describe('fillCardState 和 fieldQuestion', () => {
     expect(fieldQuestion({ path: 'gender', text: '男客还是女客', candidates: [] })).toBe('是男客还是女客？')
     expect(fieldQuestion({ path: 'items[0].item', text: '剪发', candidates: [] })).toBe('「剪发」是哪个？')
     expect(fieldQuestion({ path: 'items[0].staff[0].who', text: '阿峰', candidates: [] })).toBe('「阿峰」是哪位？')
+    expect(fieldQuestion({ path: 'items[0].staff[0].who', text: '大工', question: '「剪发」谁做？', candidates: [] })).toBe('「剪发」谁做？')
   })
 })
