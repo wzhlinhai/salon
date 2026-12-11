@@ -86,6 +86,18 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 	if r := s.HTTPWithToken(t, other, "submit_fill", args); r.Status != 404 {
 		t.Fatal(r)
 	}
+	// 只有助手的回答能挂卡片：拿员工自己那条提问的编号来交也找不到。
+	for _, m := range last {
+		if m["role"] == "user" {
+			args["message_id"] = m["id"]
+		}
+	}
+	if args["message_id"] == answer["id"] {
+		t.Fatal(last)
+	}
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 {
+		t.Fatal(r)
+	}
 	args["message_id"] = uuid.New()
 	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 {
 		t.Fatal(r)

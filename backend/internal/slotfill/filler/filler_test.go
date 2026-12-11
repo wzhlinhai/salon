@@ -253,12 +253,17 @@ func TestFillOrderSkipsMergedAndInactive(t *testing.T) {
 	if params["customer_id"] != s.wangA.String() {
 		t.Fatal(params)
 	}
+	// 按编号填已经并走的那位也不认。
+	r := s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "王姐", "id": s.wangB}, "items": []any{cutBy("剪发", "阿峰")}})
+	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "不是本店能看到的顾客") {
+		t.Fatal(r)
+	}
 	// 停用的项目按名字对不上，按编号也不认。
 	s.Call(t, s.Owner, "update_item", map[string]any{
 		"id": s.cut, "active": false, "name": "剪发", "price": "100.00", "discountable": true, "labor_fee_amount": nil, "labor_fee_percent": nil,
 		"positions": []any{map[string]any{"position_id": s.senior, "required": true}}, "level_prices": []any{}, "member_prices": []any{},
 	}, 200)
-	r := s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{cutBy("剪发", "阿峰")}})
+	r = s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{cutBy("剪发", "阿峰")}})
 	if r.Status != http.StatusOK || r.Body["status"] != "missing" || !strings.Contains(r.Body["ask"].(string), "「剪发」") {
 		t.Fatal(r)
 	}
@@ -293,6 +298,12 @@ func TestSubmitFillNeedsTheUnderlyingPermission(t *testing.T) {
 	_, assistant := s.Hire("助理甲", "006", "assistant", s.Role("助理"))
 	slots := map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{cutBy("剪发", "阿峰")}}
 	r := s.HTTPWithToken(t, assistant, "submit_fill", map[string]any{"op": "fill_order", "slots": slots})
+	// rejection-detail: 权限拒绝统一由 Authorize 返回，没有专门的规则文字。
+	if r.Status != http.StatusForbidden {
+		t.Fatal(r)
+	}
+	// 先查权限再解析：没开单权限的人交一张同名顾客的卡片，也看不到候选顾客。
+	r = s.HTTPWithToken(t, assistant, "submit_fill", map[string]any{"op": "fill_order", "slots": map[string]any{"customer": map[string]any{"text": "王姐"}, "items": []any{cutBy("剪发", "阿峰")}}})
 	// rejection-detail: 权限拒绝统一由 Authorize 返回，没有专门的规则文字。
 	if r.Status != http.StatusForbidden {
 		t.Fatal(r)
