@@ -369,7 +369,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
   await expect(modal.getByTestId('draft-edit-customer')).toHaveText(customerName)
   await expect(modal.getByLabel('项目1岗位1员工')).toContainText(stylist.name)
   await expect(modal.getByLabel('项目1岗位2员工')).toContainText(assistant.name)
-  await modal.getByRole('checkbox', { name: '顾客点名要谁做' }).click()
+  await modal.getByRole('checkbox', { name: '顾客指定' }).click()
   await modal.getByTestId('draft-edit-save').click()
   await expect(modal).toHaveCount(0)
   await expect(card(page, draft.id).getByTestId('draft-summary')).toHaveText(`开单：${customerName}，${itemName}，指定`)
@@ -504,7 +504,7 @@ test('面板空着时列常用的事：开单先填开头和提示，补完再�
   await page.getByTestId('ai-fab').click()
   const panel = aiPanel(page)
   const quick = panel.getByTestId('ai-quick')
-  await expect(quick.getByRole('button')).toHaveText(['开单', '约个时间', '会员卡充值', '今天收了多少'])
+  await expect(quick.getByRole('button')).toHaveText(['开单', '预约', '会员卡充值', '今天收了多少'])
 
   // 输入框里已经打了字：点「开单」不覆盖，把开头加在前面。
   const input = panel.getByTestId('ai-input')
@@ -842,8 +842,8 @@ test('AI 写代码分析过数据：回答下面有图，点开放大；一行�
   await sayToAi(page, '上个月多少单')
   const panel = aiPanel(page)
   const block = panel.getByTestId('ai-analysis')
-  await expect(block.getByTestId('ai-analysis-image')).toHaveText('图没有读出来，点一下再试')
-  await block.getByRole('button', { name: '重新读图：每周收款' }).click()
+  await expect(block.getByTestId('ai-analysis-image')).toHaveText('图片加载失败，点击重试')
+  await block.getByRole('button', { name: '重新加载图片：每周收款' }).click()
   await expect(block.getByRole('img', { name: '每周收款' })).toBeVisible()
   expect(auth).toMatch(/^Bearer /)
 
@@ -853,7 +853,7 @@ test('AI 写代码分析过数据：回答下面有图，点开放大；一行�
   await expect(block.getByTestId('ai-analysis-code')).toContainText('print(len(orders))')
   await expect(block.getByTestId('ai-analysis-output')).toHaveText('共 3 单')
 
-  await block.getByRole('button', { name: '放大看：每周收款' }).click()
+  await block.getByRole('button', { name: '查看大图：每周收款' }).click()
   await expect(page.getByTestId('ai-analysis-zoomed')).toBeVisible()
 })
 

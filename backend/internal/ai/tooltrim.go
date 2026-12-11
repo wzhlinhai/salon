@@ -113,7 +113,7 @@ func deferredPromptText(deferred []ops.Tool) string {
 	var out strings.Builder
 	out.WriteString("可按需取用的起草工具：下面这些起草工具没有放进工具列表，要用时先用 " + ToolSearchName + " 取它的说明和参数，取到后才能调用；调用同样只创建草稿。\n")
 	for _, tool := range deferred {
-		out.WriteString("- " + tool.Name + "：" + strings.TrimSuffix(tool.Description, ops.DraftNote) + "\n")
+		out.WriteString("- " + tool.Name + "：" + strings.TrimSuffix(strings.TrimSuffix(tool.Description, ops.DraftNote), ops.DirectNote) + "\n")
 	}
 	return out.String()
 }

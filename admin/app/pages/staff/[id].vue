@@ -98,12 +98,12 @@ const fields = computed(() => {
   const s = staff.value
   if (!s) return []
   return [
-    { label: '岗位', value: [s.position?.name ?? '没设岗位', s.level ? `级别 ${s.level.name}` : ''].filter(Boolean).join(' · ') },
-    { label: '编号', value: s.number || '没填' },
-    { label: '角色', value: s.roles.map(r => r.name).join('、') || '没设角色' },
-    { label: '登录', value: s.login_account || '没开登录账号' },
-    { label: '预约', value: s.self_bookable ? '顾客可以在小程序约' : '小程序不能约' },
-    ...(shift.value !== undefined && s.active ? [{ label: '班次', value: shift.value ? `${shift.value.name} ${shift.value.start_time.slice(0, 5)}–${shift.value.end_time.slice(0, 5)}` : '没排班' }] : [])
+    { label: '岗位', value: [s.position?.name ?? '未设岗位', s.level ? `级别 ${s.level.name}` : ''].filter(Boolean).join(' · ') },
+    { label: '编号', value: s.number || '未填写' },
+    { label: '角色', value: s.roles.map(r => r.name).join('、') || '未设角色' },
+    { label: '登录', value: s.login_account || '未开通账号' },
+    { label: '预约', value: s.self_bookable ? '开放小程序预约' : '不开放小程序预约' },
+    ...(shift.value !== undefined && s.active ? [{ label: '班次', value: shift.value ? `${shift.value.name} ${shift.value.start_time.slice(0, 5)}–${shift.value.end_time.slice(0, 5)}` : '未排班' }] : [])
   ]
 })
 
@@ -114,8 +114,8 @@ const monthSentence = computed(() => {
   const designated = Number(r.guest_designated)
   return [
     `项目业绩 ${yuan(r.item_performance)}`,
-    guests ? `，做了 ${guests} 位` : '，这个月还没做',
-    designated ? `，其中点名 ${designated} 位` : '',
+    guests ? `，服务 ${guests} 位` : '，本月暂无服务',
+    designated ? `，其中指定 ${designated} 位` : '',
     '。',
     Number(r.commission_total) ? `提成预计 ${yuan(r.commission_total)}。` : ''
   ].join('')
@@ -181,7 +181,7 @@ const moreItems = computed(() => {
 
             <section v-if="report" data-testid="staff-month">
               <div class="flex items-center">
-                <h2 class="sec mt-0!">这个月</h2>
+                <h2 class="sec mt-0!">本月</h2>
                 <NuxtLink :to="`/reports/staff?from=${monthFrom}&to=${today}`" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:underline">业绩明细<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
               </div>
               <p class="text-base tabular-nums">{{ monthSentence }}</p>
@@ -196,8 +196,8 @@ const moreItems = computed(() => {
             </section>
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
-              <h2 class="sec">最近做的</h2>
-              <p v-if="!recent.length" class="text-sm text-muted">这个月还没有做过的项目</p>
+              <h2 class="sec">最近服务</h2>
+              <p v-if="!recent.length" class="text-sm text-muted">本月暂无服务记录</p>
               <div v-else class="divide-y divide-default text-sm">
                 <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">
                   <span class="text-meta text-muted tabular-nums">{{ dayText(entry.business_date) }}</span>
@@ -209,7 +209,7 @@ const moreItems = computed(() => {
           </div>
         </div>
       </template>
-      <LoadError v-else-if="loadError" title="员工档案没有读出来" :hint="loadError" @retry="load()" />
+      <LoadError v-else-if="loadError" title="员工档案加载失败" :hint="loadError" @retry="load()" />
       <ListSkeleton v-else :rows="6" />
     </div>
 

@@ -4,7 +4,7 @@
 // 要看顾客（customer.view）才列得出是谁的卡；可以只看一种卡、只看 30 天或 90 天内到期的（已过期的也在里面）。点一行进顾客档案。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '到今天还有余额或次数的卡，到期近的在上；价值按购买的次数和本金算，赠送的不算。' })
+definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '截至今天有余额或次数的卡，按到期日排序；价值按购买的次数和本金算，赠送的不算。' })
 
 type Report = components['schemas']['CardBalanceReport']
 type Row = components['schemas']['CardBalanceRow']
@@ -131,13 +131,13 @@ function moneyText(row: Row) {
     </div>
 
     <EmptyState v-if="!canCustomers" art="chart" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
-    <LoadError v-else-if="failed && !report" title="报表没有读出来" @retry="load" />
+    <LoadError v-else-if="failed && !report" title="报表加载失败" @retry="load" />
 
     <template v-else-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="report.rows.length" data-testid="balance-list" :class="loading && 'opacity-60'">
-        <h2 class="sec">还有余额或次数的卡 <span class="font-normal text-dimmed">到期近的在上</span></h2>
+        <h2 class="sec">有余额或次数的卡 <span class="font-normal text-dimmed">按到期日排序</span></h2>
         <div class="divide-y divide-default">
           <NuxtLink
             v-for="row in report.rows"

@@ -55,7 +55,7 @@ function cell(value: string | number) {
   <div class="space-y-4">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
-    <LoadError v-if="failed && !report" title="报表没有读出来" @retry="retry" />
+    <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
@@ -64,7 +64,7 @@ function cell(value: string | number) {
       </p>
 
       <section v-if="ranked.length > 1">
-        <h2 class="sec">新客从哪来</h2>
+        <h2 class="sec">新客来源分布</h2>
         <ReportRank :avatar="false" :rows="ranked.map(r => ({ key: r.source_id ?? '', name: nameOf(r), value: r.new_customers, display: `${r.new_customers} 人` }))" />
       </section>
 

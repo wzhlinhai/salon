@@ -255,3 +255,44 @@ func TestOpenAIOutboundMessages(t *testing.T) {
 		t.Fatalf("tool message carries the failed flag to the model: %v", tool)
 	}
 }
+
+// JSON 模式按调用开启：开的请求体带 response_format（非流式、流式都一样），不开的没有这个字段。
+func TestOpenAIJSONModeIsPerCall(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		bodies = append(bodies, request)
+		if request["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}]}`))
+	}))
+	defer server.Close()
+	model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+	messages := []ai.Message{{Role: ai.RoleUser, Content: "x"}}
+	ctx := context.Background()
+	for _, c := range []context.Context{ctx, ai.WithJSONMode(ctx), ai.WithJSONMode(ai.WithDelta(ctx, func(string) {})), ai.WithDelta(ctx, func(string) {})} {
+		if _, err := model.Chat(c, messages, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []bool{false, true, true, false}
+	if len(bodies) != len(want) {
+		t.Fatalf("requests = %d", len(bodies))
+	}
+	for i, on := range want {
+		format, has := bodies[i]["response_format"]
+		if has != on {
+			t.Fatalf("request %d: response_format = %v, want present=%v", i, format, on)
+		}
+		if on && format.(map[string]any)["type"] != "json_object" {
+			t.Fatalf("request %d: response_format = %v", i, format)
+		}
+	}
+}

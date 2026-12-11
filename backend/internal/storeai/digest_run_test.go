@@ -697,7 +697,7 @@ func TestRemindAfterDigestBecomesNewTopLevel(t *testing.T) {
 	later := now.Add(time.Minute)
 	shop.SetNow(later)
 	remindModel := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "现在要处理"}),
+		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "现在要处理"}),
 		finalTurn("已提醒"),
 	}}
 	runOnce(t, shop, later, newRunner(shop, remindModel).Run)

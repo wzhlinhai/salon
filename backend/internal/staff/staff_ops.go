@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -20,6 +22,11 @@ type StaffList struct {
 }
 
 type ListStaffInput struct{}
+
+// FindStaffInput 列出员工选项；填了 Query 时只留姓名或别名包含它的员工。
+type FindStaffInput struct {
+	Query string `json:"query,omitempty" maxLength:"40" doc:"按姓名或别名查找（不分大小写，包含即命中）；不填列出全部"`
+}
 
 type CreateStaffInput struct {
 	Name         string      `json:"name" minLength:"1" maxLength:"50" doc:"姓名"`
@@ -67,13 +74,24 @@ type StaffOptionList struct {
 }
 
 func registerStaff(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListStaffInput, StaffOptionList]{
-		Name: "list_staff_options", Summary: "列出本店员工名称和在职状态，用于选择负责人", Kind: ops.Read,
+	ops.Register(r, ops.Operation[FindStaffInput, StaffOptionList]{
+		Name: "list_staff_options", Summary: "列出本店员工名称和在职状态，用于选择负责人；可按姓名或别名查找", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AIDirect,
-		Handle: func(ctx context.Context, env ops.Env, _ *ListStaffInput) (*StaffOptionList, error) {
+		Handle: func(ctx context.Context, env ops.Env, in *FindStaffInput) (*StaffOptionList, error) {
 			rows, err := env.Q.ListStaff(ctx, env.Caller.StoreID)
 			if err != nil {
 				return nil, err
+			}
+			if strings.TrimSpace(in.Query) != "" {
+				hits, err := alias.Resolve(ctx, env.Q, env.Caller.StoreID, alias.KindStaff, in.Query)
+				if err != nil {
+					return nil, err
+				}
+				hit := make(map[uuid.UUID]bool, len(hits))
+				for _, m := range hits {
+					hit[m.ID] = true
+				}
+				rows = slices.DeleteFunc(rows, func(r dbgen.Staff) bool { return !hit[r.ID] })
 			}
 			out := &StaffOptionList{Staff: make([]StaffOption, 0, len(rows))}
 			for _, row := range rows {
@@ -343,6 +361,14 @@ func views(ctx context.Context, env ops.Env, rows []dbgen.Staff) ([]Staff, error
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, st := range rows {
+		ids[i] = st.ID
+	}
+	aliases, err := alias.Load(ctx, env.Q, store, alias.KindStaff, ids)
+	if err != nil {
+		return nil, err
+	}
 	names := map[uuid.UUID]string{}
 	for _, l := range levels {
 		names[l.ID] = l.Name
@@ -361,7 +387,7 @@ func views(ctx context.Context, env ops.Env, rows []dbgen.Staff) ([]Staff, error
 		s := Staff{
 			ID: st.ID, Name: st.Name, Number: st.Number,
 			Level: ref(st.LevelID), Position: ref(st.PositionID),
-			LoginAccount: st.LoginAccount, Active: st.Active, SelfBookable: st.SelfBookable, Roles: []Ref{},
+			LoginAccount: st.LoginAccount, Active: st.Active, SelfBookable: st.SelfBookable, Roles: []Ref{}, Aliases: alias.Of(aliases, st.ID),
 		}
 		if st.DeactivatedAt.Valid {
 			s.DeactivatedAt = &st.DeactivatedAt.Time

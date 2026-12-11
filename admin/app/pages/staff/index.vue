@@ -59,7 +59,7 @@ const filterTabs = computed(() => [
 
 const shown = computed(() => {
   const term = search.value.trim()
-  return staff.value.filter(s => s.active === (filterKey.value === 'active') && (!term || s.name.includes(term) || s.number.includes(term)))
+  return staff.value.filter(s => s.active === (filterKey.value === 'active') && (!term || s.name.includes(term) || s.number.includes(term) || s.aliases.some(a => a.includes(term))))
 })
 
 // 按岗位分组，岗位按设置里的顺序，没设岗位的放最后。
@@ -68,7 +68,7 @@ const groups = computed(() => {
   const map = new Map<string, { key: string, title: string, rank: number, rows: Staff[] }>()
   for (const s of shown.value) {
     const key = s.position?.id ?? 'none'
-    if (!map.has(key)) map.set(key, { key, title: s.position?.name ?? '没设岗位', rank: order.get(key) ?? Number.MAX_SAFE_INTEGER, rows: [] })
+    if (!map.has(key)) map.set(key, { key, title: s.position?.name ?? '未设岗位', rank: order.get(key) ?? Number.MAX_SAFE_INTEGER, rows: [] })
     map.get(key)!.rows.push(s)
   }
   return [...map.values()].sort((a, b) => a.rank - b.rank)
@@ -79,7 +79,7 @@ function rowMeta(s: Staff) {
     s.level?.name,
     s.roles.map(r => r.name).join('、'),
     s.number ? `编号 ${s.number}` : '',
-    s.login_account ? '' : '没开登录账号',
+    s.login_account ? '' : '未开通账号',
     s.self_bookable ? '小程序可约' : ''
   ].filter(Boolean).join(' · ')
 }
@@ -90,7 +90,7 @@ const labelledId = computed(() => groups.value[0]?.rows[0]?.id)
 function shiftText(s: Staff) {
   if (!s.active || !shifts.value.has(s.id)) return ''
   const shift = shifts.value.get(s.id)
-  return shift ? `今天${shift.name}` : '没排班'
+  return shift ? `今天${shift.name}` : '未排班'
 }
 </script>
 
@@ -124,7 +124,7 @@ function shiftText(s: Staff) {
                 <span class="font-medium" data-staff-name>{{ s.name }}</span>
                 <span v-if="!s.active" class="tag bg-tag-gray">已停用</span>
               </p>
-              <p class="truncate text-meta text-muted">{{ rowMeta(s) || '没设级别和角色' }}</p>
+              <p class="truncate text-meta text-muted">{{ rowMeta(s) || '未设级别和角色' }}</p>
             </div>
             <div class="shrink-0 text-right">
               <p v-if="performance && s.active" class="tabular-nums" :class="zeroText(performance.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ yuan(performance.get(s.id) ?? 0) }}</p>
@@ -134,7 +134,7 @@ function shiftText(s: Staff) {
         </div>
       </section>
       <ListSkeleton v-if="loading && !staff.length" />
-      <LoadError v-else-if="loadError && !staff.length" title="员工名册没有读出来" :hint="loadError" @retry="load()" />
+      <LoadError v-else-if="loadError && !staff.length" title="员工名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!shown.length">
         <EmptyState v-if="!staff.length" art="chair" title="还没有员工" />
         <EmptyState v-else :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />

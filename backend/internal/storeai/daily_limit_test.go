@@ -362,7 +362,7 @@ func TestDailyLimitGatesTheToolClassifier(t *testing.T) {
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
 	main := &scriptedModel{turns: []ai.Message{
-		withUsage(toolTurn("remind_me", map[string]any{"tier": "now", "subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}), 1_000_000, 0, 0),
+		withUsage(toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}), 1_000_000, 0, 0),
 		finalTurn("不该调到"),
 	}}
 	classifier := &countingClassifier{}

@@ -21,7 +21,7 @@ const month = computed(() => range.value.granularity === 'month')
 const span = computed(() => {
   const { from, to } = range.value
   const short = (v: string) => (!month.value && v.slice(0, 4) === props.today.slice(0, 4) ? v.slice(5) : v)
-  if (!from || !to) return '自己填起止'
+  if (!from || !to) return '自定义'
   return from === to ? short(from) : `${short(from)} 至 ${short(to)}`
 })
 
@@ -48,12 +48,12 @@ function setTo(value: string) {
       <ViewTabs v-if="!dayOnly" v-model="granularity" :items="granularityItems" label="按日或按月" />
       <!-- 范围按钮两边「‹ ›」：本月、上月这类整月一下翻一个月，不用点开弹层。 -->
       <div class="flex min-w-0 items-center gap-1">
-        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" class="size-8 justify-center" aria-label="往前一段" data-testid="range-earlier" :disabled="!earlier" @click="earlier && choose(earlier)" />
+        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" class="size-8 justify-center" aria-label="上一期" data-testid="range-earlier" :disabled="!earlier" @click="earlier && choose(earlier)" />
         <UPopover v-model:open="open" :content="{ align: 'start', sideOffset: 4 }">
           <button
             type="button"
             class="inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-default px-3 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-            aria-label="查哪段时间"
+            aria-label="统计区间"
             data-testid="range-trigger"
           >
             <UIcon name="i-lucide-calendar" class="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -78,7 +78,7 @@ function setTo(value: string) {
                 </li>
               </ul>
               <div class="mt-2 border-t border-default px-2 pt-3 pb-1">
-                <p class="mb-2 text-meta text-muted">自己填</p>
+                <p class="mb-2 text-meta text-muted">自定义</p>
                 <div class="flex items-center gap-2">
                   <DateInput :key="`from-${range.granularity}`" :model-value="range.from" :month="month" :max="today" size="sm" class="min-w-0 flex-1" aria-label="开始" @update:model-value="setFrom" />
                   <span class="text-meta text-muted">至</span>
@@ -88,7 +88,7 @@ function setTo(value: string) {
             </div>
           </template>
         </UPopover>
-        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" class="size-8 justify-center" aria-label="往后一段" data-testid="range-later" :disabled="!later" @click="later && choose(later)" />
+        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" class="size-8 justify-center" aria-label="下一期" data-testid="range-later" :disabled="!later" @click="later && choose(later)" />
       </div>
     </div>
     <p v-if="problem" class="text-meta text-ink-orange" data-testid="range-problem">{{ problem }}</p>

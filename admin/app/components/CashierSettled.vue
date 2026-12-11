@@ -48,13 +48,13 @@ watch(() => props.refreshKey, load)
 const expanded = ref(false)
 // 列表只取了最近一批时不知道全天合计，只写单数。
 const summary = computed(() => {
-  if (loading.value && !orders.value.length) return '今天结了…'
+  if (loading.value && !orders.value.length) return '今日已结订单…'
   const paid = orders.value.filter(order => order.status === 'paid')
-  if (failed.value && !orders.value.length) return '取不到今天结的单'
-  if (!total.value) return '今天还没结账'
+  if (failed.value && !orders.value.length) return '今日已结订单加载失败'
+  if (!total.value) return '今日暂无结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
   if (total.value > orders.value.length) return `今天 ${total.value} 张单`
-  return `今天结了 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
+  return `今日已结 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
 })
 onMounted(load)
 
@@ -123,6 +123,15 @@ const missingRequired = computed(() => {
   return activeItems(order).some(i => i.positions.some(p => p.required && !draft.value[i.id]?.[p.slot]))
 })
 
+// 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
+const staffBlocked = computed(() => {
+  const order = staffTarget.value
+  if (!order) return '请选择订单'
+  if (missingRequired.value) return '请为必填岗位选择员工'
+  if (!changedItems(order).length) return '未做修改'
+  return ''
+})
+
 async function submitStaff() {
   const order = staffTarget.value
   if (!order) return
@@ -148,7 +157,7 @@ async function submitStaff() {
       changed = true
     }
     staffOpen.value = false
-    toast.add({ title: '已改做的人，业绩和提成已改记', color: 'success' })
+    toast.add({ title: '已更换服务人员，业绩和提成已重算', color: 'success' })
     await load()
   })
 }
@@ -168,6 +177,11 @@ const target = ref<Order | null>(null)
 const reason = ref('')
 const password = ref('')
 const needPassword = ref(false)
+const voidBlocked = computed(() => {
+  if (!reason.value.trim()) return '先写撤单原因'
+  if (needPassword.value && !password.value) return '请输入登录密码确认'
+  return ''
+})
 
 function editVoid(order: Order) {
   voidForm.begin(() => {
@@ -242,7 +256,7 @@ async function submitVoid() {
           <span class="font-medium tabular-nums" :class="order.status === 'voided' ? 'line-through' : ''">{{ yuanFixed(order.net) }}</span>
         </div>
         <div class="mt-0.5 flex items-center gap-2 text-meta text-muted">
-          <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤</span>
+          <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
           <span class="me-auto truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
           <UButton
             v-if="can('payment.collect')"
@@ -261,10 +275,10 @@ async function submitVoid() {
             color="neutral"
             variant="ghost"
             class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
-            :aria-label="`改做的人 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`"
+            :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`"
             @click="editStaff(order)"
           >
-            改做的人
+            更换服务人员
           </UButton>
           <UButton
             v-if="order.status === 'paid' && canVoid(order)"
@@ -291,7 +305,7 @@ async function submitVoid() {
     :order-id="collectionsOrder?.id ?? null"
     :summary="collectionsOrder ? `${customerName(collectionsOrder.customer_id)} · ${itemNames(collectionsOrder)} · 实收 ${yuanFixed(collectionsOrder.net)}` : ''"
   />
-  <UModal v-model:open="staffOpen" title="改做的人" description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。">
+  <UModal v-model:open="staffOpen" title="更换服务人员" description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。">
     <template #body>
       <div v-if="staffTarget" class="space-y-5">
         <p class="rounded-card bg-side px-3 py-2 text-sm">
@@ -316,19 +330,20 @@ async function submitVoid() {
     </template>
     <template #footer>
       <ModalActions @cancel="staffOpen = false">
-        <UButton :loading="staffSaving" :disabled="missingRequired || !staffTarget || !changedItems(staffTarget).length" @click="submitStaff">保存</UButton>
+        <template v-if="staffBlocked" #leading><span class="text-meta text-muted">{{ staffBlocked }}</span></template>
+        <UButton :loading="staffSaving" :disabled="!!staffBlocked" :title="staffBlocked || undefined" @click="submitStaff">保存</UButton>
       </ModalActions>
     </template>
   </UModal>
   <UModal
     v-model:open="voidOpen"
-    :title="target ? `撤掉${customerName(target.customer_id)}这一单？` : '撤单'"
+    :title="target ? `确认撤销${customerName(target.customer_id)}的订单？` : '撤单'"
     :description="target ? `${itemNames(target)} · 实收 ${yuanFixed(target.net)}` : undefined"
   >
     <template #body>
       <div v-if="target" class="space-y-5">
         <div v-if="voidEffects(target).length" data-testid="void-effects">
-          <p class="mb-1 text-meta text-muted">撤了以后</p>
+          <p class="mb-1 text-meta text-muted">撤单后</p>
           <div class="divide-y divide-default border-b border-default text-sm">
             <div v-for="row in voidEffects(target)" :key="row.label" class="flex items-baseline justify-between gap-4 py-2">
               <span class="shrink-0">{{ row.label }}</span>
@@ -343,11 +358,11 @@ async function submitVoid() {
       </div>
     </template>
     <template #footer>
-      <ModalActions cancel-label="不撤了" @cancel="voidOpen = false">
+      <ModalActions cancel-label="取消" @cancel="voidOpen = false">
         <template #leading>
-          <span class="text-meta text-muted">撤了不能恢复，操作日志会记下是你撤的</span>
+          <span class="text-meta text-muted">{{ voidBlocked || '撤了不能恢复，操作日志会记下是你撤的' }}</span>
         </template>
-        <UButton color="error" :loading="voiding" :disabled="!reason.trim() || (needPassword && !password)" @click="submitVoid">撤单</UButton>
+        <UButton color="error" :loading="voiding" :disabled="!!voidBlocked" :title="voidBlocked || undefined" @click="submitVoid">撤单</UButton>
       </ModalActions>
     </template>
   </UModal>

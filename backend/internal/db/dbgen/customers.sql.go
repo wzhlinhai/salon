@@ -820,19 +820,22 @@ func (q *Queries) SaveCustomer(ctx context.Context, arg SaveCustomerParams) erro
 }
 
 const searchCustomers = `-- name: SearchCustomers :many
-SELECT id, tenant_id, store_id, name, phone, gender, source_id, responsible_staff_id, note, merged_into, created_by, created_at, created_by_customer, hair_texture, preferences, dislikes FROM customers
-WHERE merged_into IS NULL
-    AND ($1::boolean OR phone IS NOT NULL)
-    AND ($2::uuid IS NULL OR responsible_staff_id = $2)
-    AND ($3::uuid IS NULL OR responsible_staff_id = $3)
+SELECT cu.id, cu.tenant_id, cu.store_id, cu.name, cu.phone, cu.gender, cu.source_id, cu.responsible_staff_id, cu.note, cu.merged_into, cu.created_by, cu.created_at, cu.created_by_customer, cu.hair_texture, cu.preferences, cu.dislikes FROM customers cu
+WHERE cu.merged_into IS NULL
+    AND ($1::boolean OR cu.phone IS NOT NULL)
+    AND ($2::uuid IS NULL OR cu.responsible_staff_id = $2)
+    AND ($3::uuid IS NULL OR cu.responsible_staff_id = $3)
     AND ($4::text = '' OR
         CASE
-            WHEN $4::text ~ '^[0-9]{11}$' THEN phone = $4
-            WHEN $4::text ~ '^[0-9]{4}$' THEN right(phone, 4) = $4
-            ELSE strpos(lower(coalesce(name, '')), lower($4)) > 0
+            WHEN $4::text ~ '^[0-9]{11}$' THEN cu.phone = $4
+            WHEN $4::text ~ '^[0-9]{4}$' THEN right(cu.phone, 4) = $4
+            ELSE strpos(lower(coalesce(cu.name, '')), lower($4)) > 0
+                OR EXISTS (SELECT 1 FROM aliases a
+                    WHERE a.customer_id = cu.id AND a.store_id = $5 AND a.kind = 'customer'
+                        AND strpos(lower(a.alias), lower($4)) > 0)
         END)
-ORDER BY created_at DESC, id
-LIMIT $6 OFFSET $5
+ORDER BY cu.created_at DESC, cu.id
+LIMIT $7 OFFSET $6
 `
 
 type SearchCustomersParams struct {
@@ -840,6 +843,7 @@ type SearchCustomersParams struct {
 	ResponsibleStaffID  *uuid.UUID
 	SelfID              *uuid.UUID
 	Query               string
+	StoreID             uuid.UUID
 	RowOffset           int32
 	RowLimit            int32
 }
@@ -850,6 +854,7 @@ func (q *Queries) SearchCustomers(ctx context.Context, arg SearchCustomersParams
 		arg.ResponsibleStaffID,
 		arg.SelfID,
 		arg.Query,
+		arg.StoreID,
 		arg.RowOffset,
 		arg.RowLimit,
 	)

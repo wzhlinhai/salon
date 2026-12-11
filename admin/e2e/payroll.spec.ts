@@ -478,7 +478,7 @@ for (const fails of [false, true]) {
     const delayed = await deferOperation(page, 'delete_payroll_adjustment', { failure: fails ? '旧删除失败' : undefined })
     await a.getByRole('button', { name: '删除', exact: true }).click()
     await delayed.pending
-    await a.getByRole('button', { name: '不删了', exact: true }).click()
+    await a.getByRole('button', { name: '取消', exact: true }).click()
     await entry('删除乙').getByRole('button', { name: '删除', exact: true }).click()
     const b = page.getByRole('dialog', { name: '删除加减项「删除乙」？', exact: true })
     await delayed.finish()

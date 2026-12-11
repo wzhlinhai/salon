@@ -52,7 +52,7 @@ const backfillMaxDays = computed(() => Number(storeToday.value('backfill_max_day
 const staffItems = computed(() => staffOptions.value.map(s => ({ label: s.name, value: s.id })))
 const activeItems = computed(() => items.value.filter(i => i.active))
 
-// 读失败原地给「重试」：不然页面空着，在做列表写「还没有在做的单」，前台以为没人在做。
+// 读失败原地给「重试」：不然页面空着，在做列表写「暂无进行中的订单」，前台以为没人在做。
 const initError = ref('')
 const ordersError = ref('')
 
@@ -93,7 +93,7 @@ async function openFromQuery() {
     // 手上这张还没开完时不盖掉它，说一声。
     if (openOrderModal.value?.open) {
       await router.replace({ query: { ...route.query, open: undefined, customer: undefined, items: undefined } })
-      toast.add({ title: '手上这张还没开完', description: '先开好或取消，再给下一位开', color: 'warning' })
+      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
       return true
     }
     const customerID = route.query.customer
@@ -345,7 +345,7 @@ onMounted(init)
       <UButton v-if="selectedOrderID" color="neutral" variant="outline" @click="openOrderBegin(pickedCustomer)">开单</UButton>
     </PageActions>
 
-    <LoadError v-if="initError" title="收银台没有读出来" :hint="initError" @retry="init()" />
+    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
 
     <section v-if="canCustomer || canGroupbuy" class="space-y-3">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
@@ -402,11 +402,11 @@ onMounted(init)
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section class="min-w-0 lg:col-start-1 lg:row-start-1">
-        <h2 class="sec">在做<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
+        <h2 class="sec">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
-          <LoadError v-else-if="ordersError && !openOrders.length" title="在做的单没有读出来" :hint="ordersError" @retry="loadOrders()" />
-          <p v-else-if="!openOrders.length && !initError" class="py-2 text-sm text-muted">还没有在做的单</p>
+          <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
+          <p v-else-if="!openOrders.length && !initError" class="py-2 text-sm text-muted">暂无进行中的订单</p>
           <!-- 一行一位：头像字点开顾客小卡片（样稿 26），其余整行点了选这张单；两个按钮并排，不嵌套。 -->
           <div
             v-for="order in openOrders"
@@ -416,7 +416,7 @@ onMounted(init)
             :class="order.id === selectedOrderID ? 'bg-selected' : 'hover:bg-hover'"
           >
             <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
-              <button type="button" class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`看看${customerName(order.customer_id)}`">
+              <button type="button" class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
                 {{ customerName(order.customer_id).slice(0, 1) }}
               </button>
             </CustomerPeek>

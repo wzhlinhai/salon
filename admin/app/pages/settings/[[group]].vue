@@ -41,7 +41,7 @@ onMounted(load)
 
 // 分组目录（照 Notion 设置）：左边一列分组，右边一次只看一组；地址带组，`/settings/ai` 能直接链过去。
 // 分组和顺序由后端目录给；门店名在最前，顾客来源和修改记录在后（修改记录只给能看的人）。
-const sections = computed(() => settingSections(groups.value, can('audit_log.view'), can('platform.browse')))
+const sections = computed(() => settingSections(groups.value, can('audit_log.view'), can('platform.browse'), can('report.view')))
 const wanted = computed(() => {
   const group = route.params.group
   return typeof group === 'string' && group ? group : undefined
@@ -309,7 +309,7 @@ onMounted(loadSources)
       </aside>
 
       <div class="min-w-0">
-        <LoadError v-if="loadError && !settings.length" title="门店设置没有读出来" :hint="loadError" @retry="load()" />
+        <LoadError v-if="loadError && !settings.length" title="门店设置加载失败" :hint="loadError" @retry="load()" />
 
         <section v-else-if="searching" data-testid="settings-results">
           <h2 class="sec">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
@@ -355,6 +355,8 @@ onMounted(loadSources)
             </form>
           </div>
         </section>
+
+        <TrendLists v-else-if="section?.key === 'trends'" />
 
         <PlatformConnections v-else-if="section?.key === 'platforms'" />
 
@@ -402,7 +404,7 @@ onMounted(loadSources)
                   </div>
                   <table class="data-table mt-2 w-full" data-testid="ratio-table">
                     <thead class="text-left">
-                      <tr><th>支付方式</th><th class="text-right">比例</th><th>从哪天起</th></tr>
+                      <tr><th>支付方式</th><th class="text-right">比例</th><th>生效日期</th></tr>
                     </thead>
                     <tbody>
                       <tr v-for="s in ratios" :key="s.key" :data-setting="s.key" :class="flashKey === s.key ? 'bg-hover' : ''">
@@ -448,7 +450,7 @@ onMounted(loadSources)
             <UFormField label="开门"><UInput v-model="form.open" type="time" class="w-full" /></UFormField>
             <UFormField label="关门"><UInput v-model="form.close" type="time" class="w-full" /></UFormField>
           </div>
-          <UFormField v-else-if="editing.kind === 'choice'" label="做法"><USelect v-model="form.choice" aria-label="做法" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
+          <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
           <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" /></UFormField>
           <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
           <UFormField v-else label="时间"><UInput v-model="form.time" type="time" class="w-full" /></UFormField>
@@ -486,7 +488,7 @@ onMounted(loadSources)
       <template #footer>
         <ModalActions @cancel="ratioOpen = false">
           <template #leading>
-            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioBlank ? '有比例没填' : ratioChanges.length ? `改了 ${ratioChanges.length} 项` : '还没有改动' }}</span>
+            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioBlank ? '有比例未填写' : ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '暂无修改' }}</span>
           </template>
           <UButton :loading="ratioSaving" :disabled="ratioBlank || !ratioChanges.length" @click="saveRatios">保存</UButton>
         </ModalActions>

@@ -43,6 +43,12 @@ func ItemTarget(id uuid.UUID) Target { return Target{kind: "item", id: id} }
 // ItemCategoryTarget 创建项目类别日志目标。
 func ItemCategoryTarget(id uuid.UUID) Target { return Target{kind: "item_category", id: id} }
 
+// TrendKeywordTarget 创建行业趋势关键词日志目标。
+func TrendKeywordTarget(id uuid.UUID) Target { return Target{kind: "trend_keyword", id: id} }
+
+// TrendAccountTarget 创建行业趋势公众号日志目标。
+func TrendAccountTarget(id uuid.UUID) Target { return Target{kind: "trend_account", id: id} }
+
 // DayCloseTarget 创建日结快照日志目标。
 func DayCloseTarget(id uuid.UUID) Target { return Target{kind: "day_close", id: id} }
 
@@ -298,6 +304,9 @@ func OrderTarget(id, customerID uuid.UUID) Target {
 func RedPacketTarget(id, customerID uuid.UUID) Target {
 	return Target{kind: "red_packet", id: id, customerID: &customerID}
 }
+
+// AIDirectActionTarget 创建 AI 直接执行记录的日志目标：执行和撤回都记在这条记录上，不关联顾客。
+func AIDirectActionTarget(id uuid.UUID) Target { return Target{kind: "ai_direct_action", id: id} }
 
 // AftersaleTarget 创建不关联顾客的售后单日志目标。
 func AftersaleTarget(id uuid.UUID) Target { return Target{kind: "aftersale", id: id} }

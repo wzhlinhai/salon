@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -98,6 +99,8 @@ type ConversationMessage struct {
 	Drafts    []drafts.DraftView `json:"drafts"`
 	// Analyses 是这条回答前 AI 跑的数据分析（#557），按运行顺序；没有时是空数组。
 	Analyses []ConversationAnalysis `json:"analyses"`
+	// Actions 是这条回答里 AI 直接办了的低风险操作（ADR-0014），按执行顺序；没有时是空数组。undoable 为 true 时可调 undo_ai_action 撤回。
+	Actions []aidirect.ActionView `json:"actions"`
 }
 
 // ConversationAnalysis 是一次 AI 数据分析：用了哪些数据集、AI 写的代码、文字输出和执行结果，以及画出的图。
@@ -297,6 +300,15 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
+	actionRows, err := env.Q.ListAIDirectActionsByConversation(ctx, dbgen.ListAIDirectActionsByConversationParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
+	if err != nil {
+		return nil, err
+	}
+	actionViews, err := aidirect.Views(ctx, env.Q, s.registry, env.Caller, env.Now, actionRows)
+	if err != nil {
+		return nil, err
+	}
+	actionsOf := actionsByMessage(rows, actionRows, actionViews, pending)
 	imagesOf := map[uuid.UUID][]ConversationImage{}
 	for _, image := range images {
 		if image.AnalysisID != nil { // 没有分析记录的旧图只能用读图接口取
@@ -319,7 +331,10 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	}
 	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
 	for _, m := range rows {
-		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}, Analyses: byMessage[m.ID]}
+		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}, Analyses: byMessage[m.ID], Actions: actionsOf[m.ID]}
+		if item.Actions == nil {
+			item.Actions = []aidirect.ActionView{}
+		}
 		if item.Analyses == nil {
 			item.Analyses = []ConversationAnalysis{}
 		}
@@ -478,4 +493,34 @@ func truncateRunes(s string, n int) string {
 func likePattern(q string) string {
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 	return "%" + escaped + "%"
+}
+
+// actionsByMessage 把直接执行的记录按回答分组。记录没有挂上回答（那一轮失败了、回答没存下来，或挂的回答已被回退删掉）时，
+// 数据照样改了，员工需要撤回入口：挂到最后一条 assistant 消息上，没有 assistant 消息就挂最后一条消息。
+// 这一轮还在跑时记录是刚办的、回答还没存，先不挂：流里已经推给前端了。
+func actionsByMessage(messages []dbgen.AiConversationMessage, rows []dbgen.AiDirectAction, views []aidirect.ActionView, pending bool) map[uuid.UUID][]aidirect.ActionView {
+	out := map[uuid.UUID][]aidirect.ActionView{}
+	if len(messages) == 0 {
+		return out
+	}
+	known := make(map[uuid.UUID]bool, len(messages))
+	host := messages[len(messages)-1].ID
+	for _, m := range messages {
+		known[m.ID] = true
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == ai.RoleAssistant {
+			host = messages[i].ID
+			break
+		}
+	}
+	for i, row := range rows {
+		switch {
+		case row.MessageID != nil && known[*row.MessageID]:
+			out[*row.MessageID] = append(out[*row.MessageID], views[i])
+		case !pending:
+			out[host] = append(out[host], views[i])
+		}
+	}
+	return out
 }

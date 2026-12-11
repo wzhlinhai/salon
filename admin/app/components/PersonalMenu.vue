@@ -59,7 +59,7 @@ const menuItems = computed(() => {
     items.push({ label: '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
     items.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
   }
-  items.push({ label: '改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
+  items.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
   items.push({ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout })
   return items
 })

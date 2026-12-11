@@ -203,6 +203,10 @@ func checkStructuredExpectations(c Case) error {
 		if !hasKeywords {
 			return fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空", c.ID)
 		}
+	case c.ExpectAction != nil:
+		if !hasKeywords {
+			return fmt.Errorf("%s: 填了 expect_action 的用例 answer_contains 和 answer_any 不能同时为空", c.ID)
+		}
 	case !hasKeywords:
 		return fmt.Errorf("%s: answer_contains 和 answer_any 不能同时为空（起草类填 expect_draft，拒绝类用 refusal）", c.ID)
 	}

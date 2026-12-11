@@ -114,7 +114,8 @@ async function submitChange() {
     </template>
     <template v-if="changeOpen" #footer>
       <ModalActions cancel-label="返回" @cancel="changeOpen = false">
-        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
+        <template v-if="action === 'refund' && !reason.trim()" #leading><span class="text-meta text-muted">先写退款原因</span></template>
+        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" :title="action === 'refund' && !reason.trim() ? '先写退款原因' : undefined" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

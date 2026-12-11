@@ -271,7 +271,7 @@ func CancelFollowUps(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox,
 
 // SchedulePeriodic 按 periodic_key 建或更新一个周期定时器。
 func SchedulePeriodic(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, key string, firstDue time.Time, repeat string) (dbgen.AiTimer, error) {
-	if key == "" || (repeat != "daily" && repeat != "weekly") {
+	if key == "" || (repeat != "hourly" && repeat != "daily" && repeat != "weekly") {
 		return dbgen.AiTimer{}, ErrInvalidPeriodic
 	}
 	keyCopy, repeatCopy := key, repeat
@@ -321,12 +321,32 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 				sourceKey = PayrollPrecheck + ":" + month
 				timer.Payload = json.RawMessage(fmt.Sprintf(`{"month":%q}`, month))
 			}
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == TrendBrief {
+				// 名单还空着就先发一次起草事件（一次性）；简报要等采到数据才有，两件事互不影响。
+				if err := emitTrendDraft(ctx, q, now, timer); err != nil {
+					return err
+				}
+				// 趋势简报由代码判断：本周没有快照或文章、或简报已写过就不发事件；同一周的 source_key 相同，只发一次。
+				week, payload, due, err := trendBriefWeek(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				if !due {
+					continue
+				}
+				sourceKey = TrendBrief + ":" + week
+				timer.Payload = payload
+			}
 		default:
 			return ErrInvalidPeriodic
 		}
 		subject := Subject{}
 		if timer.SubjectKind != nil && timer.SubjectID != nil {
 			subject = Subject{Kind: *timer.SubjectKind, ID: *timer.SubjectID}
+		}
+		if kind == EventPeriodicDue && timer.PeriodicKey != nil && *timer.PeriodicKey == AIAlertCheck {
+			// 告警检查事件带门店对象：每个门店固定一个会话，每小时的结果追加进去。
+			subject = Subject{Kind: SubjectAIAlertCheck, ID: storeID}
 		}
 		payload := timerPayload(timer)
 		if _, err := Emit(ctx, q, now, EmitInput{
@@ -362,6 +382,13 @@ func timerPayload(timer dbgen.AiTimer) json.RawMessage {
 func nextPeriodic(dueAt, now time.Time, repeat string) (time.Time, error) {
 	step := 1
 	switch repeat {
+	case "hourly":
+		// 每小时一次：按整小时推，不看本地日期。
+		next := dueAt
+		for !next.After(now) {
+			next = next.Add(time.Hour)
+		}
+		return next, nil
 	case "daily":
 	case "weekly":
 		step = 7

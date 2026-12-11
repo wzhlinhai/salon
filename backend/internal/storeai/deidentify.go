@@ -61,6 +61,21 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 				missing = append(missing, row.ID)
 			}
 		}
+		// 只用别名提到的顾客（「张姐」）同样分配代号；和姓名一样，SQL 只是粗筛，整词规则交给 ai.NameInText。
+		staff, err := b.staffNameSet(ctx, q)
+		if err != nil {
+			return err
+		}
+		aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: b.storeID, Body: text})
+		if err != nil {
+			return err
+		}
+		for _, row := range aliased {
+			if !have[row.CustomerID] && !staff[strings.ToLower(row.Alias)] && ai.NameInText(text, row.Alias) {
+				have[row.CustomerID] = true
+				missing = append(missing, row.CustomerID)
+			}
+		}
 		known := make([]uuid.UUID, 0, len(rows)+len(missing))
 		for _, row := range rows {
 			known = append(known, row.CustomerID)
@@ -82,13 +97,64 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 			}
 			rows = append(rows, dbgen.ListAICustomerCodesRow{CustomerID: id, Code: code})
 		}
+		aliases, err := b.aliases(ctx, q, names, staff)
+		if err != nil {
+			return err
+		}
 		out = make([]ai.CustomerCode, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, ai.CustomerCode{ID: row.CustomerID, Code: row.Code, Name: names[row.CustomerID]})
+			out = append(out, ai.CustomerCode{ID: row.CustomerID, Code: row.Code, Name: names[row.CustomerID], Aliases: aliases[row.CustomerID]})
 		}
 		return nil
 	})
 	return out, err
+}
+
+// staffNameSet 是本店员工姓名和别名（小写）的集合：员工名放行优先，顾客别名和它们相同时不进代号字典。
+func (b customerCodeBook) staffNameSet(ctx context.Context, q *dbgen.Queries) (map[string]bool, error) {
+	names, err := q.ListStaffNames(ctx, b.storeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	return out, nil
+}
+
+// aliases 读这些顾客的别名（names 的键就是已确认是本店顾客的编号）；和本店员工姓名或别名相同的（不分大小写）不要。
+func (b customerCodeBook) aliases(ctx context.Context, q *dbgen.Queries, names map[uuid.UUID]string, staff map[string]bool) (map[uuid.UUID][]string, error) {
+	out := map[uuid.UUID][]string{}
+	ids := make([]uuid.UUID, 0, len(names))
+	for id := range names {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: b.storeID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if staff[strings.ToLower(row.Alias)] {
+			continue
+		}
+		out[row.CustomerID] = append(out[row.CustomerID], row.Alias)
+	}
+	return out, nil
+}
+
+// StaffNames 实现 ai.StaffNameBook：本店全部员工的姓名和别名（含已停用），自由文本人名识别对它们放行。
+func (b customerCodeBook) StaffNames(ctx context.Context) ([]string, error) {
+	var names []string
+	err := b.tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		names, err = q.ListStaffNames(ctx, b.storeID)
+		return err
+	})
+	return names, err
 }
 
 func (b customerCodeBook) ownerID() uuid.UUID {

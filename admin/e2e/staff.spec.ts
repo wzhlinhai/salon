@@ -150,7 +150,7 @@ test('员工名册第一次没读出来时原地给重试，点了就出来', as
   })
   await page.goto('/staff')
   const failed = page.getByTestId('load-error')
-  await expect(failed).toContainText('员工名册没有读出来')
+  await expect(failed).toContainText('员工名册加载失败')
   await failed.getByRole('button', { name: '重试', exact: true }).click()
   await expect(failed).toHaveCount(0)
   await expect(page.getByTestId('staff-row').first()).toBeVisible()
@@ -181,7 +181,7 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   await checkbox.check()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator('[data-field="预约"]')).toHaveText('顾客可以在小程序约')
+  await expect(page.locator('[data-field="预约"]')).toHaveText('开放小程序预约')
   await page.getByTestId('parent-crumb').click()
   await expect(staffRow(page, created.name)).toContainText('小程序可约')
 })
@@ -197,7 +197,7 @@ test('员工名册默认只列在职，停用的在「已停用」里，可以�
 
   await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
   await expect(staffRow(page, kept.name)).toBeVisible()
-  await expect(staffRow(page, kept.name)).toContainText('没开登录账号')
+  await expect(staffRow(page, kept.name)).toContainText('未开通账号')
   await expect(staffRow(page, gone.name)).toHaveCount(0)
 
   await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)

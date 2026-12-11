@@ -39,7 +39,7 @@ WHERE t.store_id = sqlc.arg(store_id) AND c.staff_id = sqlc.arg(staff_id)
 ORDER BY t.created_at, t.id;
 
 -- name: ListNightlyRunSessions :many
--- 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，runs_ended 是窗口内结束的运行次数，调用方据此只取窗口内的尾部）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）不算。
+-- 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，runs_ended 是窗口内结束的运行次数，调用方据此只取窗口内的尾部）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）和 AI 告警检查的运行（ai_alert_check）不算。
 SELECT s.updated_at, s.messages,
   (SELECT count(*) FROM ai_run_ends r
    WHERE r.tenant_id = s.tenant_id AND r.store_id = s.store_id AND r.session_id = s.id
@@ -50,6 +50,6 @@ WHERE s.store_id = sqlc.arg(store_id) AND s.inbox_id = sqlc.arg(inbox_id)
   AND NOT EXISTS (
     SELECT 1 FROM ai_inbox_events e
     WHERE e.tenant_id = s.tenant_id AND e.store_id = s.store_id AND e.session_id = s.id
-      AND e.kind = 'periodic_due' AND e.payload ->> 'periodic_key' = 'memory_nightly'
+      AND e.kind = 'periodic_due' AND e.payload ->> 'periodic_key' IN ('memory_nightly', 'ai_alert_check')
   )
 ORDER BY s.updated_at, s.id;

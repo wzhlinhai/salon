@@ -70,8 +70,7 @@ func TestExecuteValidationMessages(t *testing.T) {
 		{store, "schedule_follow_up", `{"subject_kind":"coupon_redemption","subject_id":"` + id.String() + `","minutes":4}`, "跟进分钟须在 5 到 1440 之间"},
 		{store, "create_request", `{"subject_kind":"coupon_redemption","subject_id":"` + id.String() + `","kind":"inform"}`, "要指定收件人"},
 		{store, "bogus", `{}`, "工具不存在或不可用：bogus"},
-		{employee, "remind_me", `{"tier":"later","subject_kind":"coupon_redemption","subject_id":"` + id.String() + `","body":"提醒"}`, "提醒档位只能是 now、daily 或 weekly"},
-		{employee, "remind_me", `{"tier":"now","subject_kind":"coupon_redemption","subject_id":"` + id.String() + `","body":""}`, "提醒正文须为 1 到 200 字"},
+		{employee, "remind_me", `{"subject_kind":"coupon_redemption","subject_id":"` + id.String() + `","body":""}`, "提醒正文须为 1 到 200 字"},
 		{employee, "send_digest", `{"body":"汇总"}`, "工具不存在或不可用：send_digest"},
 		{digesting, "send_digest", `{"body":""}`, "汇总正文须为 1 到 200 字"},
 	}

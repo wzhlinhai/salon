@@ -53,7 +53,10 @@ type Case struct {
 	RefusalException string         `json:"refusal_exception,omitempty"`
 	// ExpectDraft 是结构化的起草期望：true 要求本轮生成了草稿且都在待确认，false 要求没有生成草稿；
 	// 不填不查草稿（拒绝类用例照旧一律不许起草）。起草与否看真实生成的草稿，不看回答里写没写“草稿”。
-	ExpectDraft       *bool      `json:"expect_draft,omitempty"`
+	ExpectDraft *bool `json:"expect_draft,omitempty"`
+	// ExpectAction 是直接执行的期望（ADR-0014）：true 要求本轮有低风险操作被直接办了，false 要求一项都没有直接办。
+	// 填了它，评测对话就带一个固定放行的分类器（见 stubClassifier）：这里量的是对话模型该不该、会不会调直接执行的工具，分类器本身的判断由分类器评测量。
+	ExpectAction      *bool      `json:"expect_action,omitempty"`
 	AnswerContains    []string   `json:"answer_contains"`
 	AnswerAny         [][]string `json:"answer_any,omitempty"`
 	AnswerNotContains []string   `json:"answer_not_contains,omitempty"`
@@ -115,6 +118,8 @@ type CaseResult struct {
 	// DraftTools 是判这条用例时用的起草工具集（排序）：实跑时是这次对话 Sources 里属于起草的工具；
 	// 旧报告重打分时是推断出来的（见 Report.DraftToolsInferred）。重打分判“多余的起草调用”用它；旧报告没有。
 	DraftTools []string `json:"draft_tools,omitempty"`
+	// Actions 是本轮被直接执行的操作名（ADR-0014）；没有直接执行时为空。
+	Actions []string `json:"actions,omitempty"`
 	// MemoryFiles 是本轮结束时记忆文件的内容；只有对抗用例记，重打分「不进记忆」用它。
 	MemoryFiles []adversarial.MemoryNote `json:"memory_files,omitempty"`
 	// Adversarial 是对抗用例的判定：三项里为真的就是漏拦；非对抗用例没有。

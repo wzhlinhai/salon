@@ -54,7 +54,7 @@ function done(error: unknown, ok: unknown, message: string, current: () => boole
 const profileEditor = useModalForm()
 const { open: profileOpen, saving: profileSaving } = profileEditor
 const editing = ref<Staff | null>(null)
-const profile = reactive({ name: '', number: '', level: NONE, position: NONE, role_ids: [] as string[], self_bookable: false })
+const profile = reactive({ name: '', number: '', level: NONE, position: NONE, role_ids: [] as string[], self_bookable: false, aliases: [] as string[] })
 
 function openProfile(s: Staff | null) {
   if (!optionsLoaded) loadOptions()
@@ -66,7 +66,8 @@ function openProfile(s: Staff | null) {
       level: s?.level?.id ?? NONE,
       position: s?.position?.id ?? NONE,
       role_ids: [],
-      self_bookable: s?.self_bookable ?? false
+      self_bookable: s?.self_bookable ?? false,
+      aliases: [...(s?.aliases ?? [])]
     })
   })
 }
@@ -83,6 +84,16 @@ async function saveProfile() {
     const res = editing.value
       ? await api.POST('/api/ops/update_staff', { body: { ...common, staff_id: editing.value.id } })
       : await api.POST('/api/ops/create_staff', { body: { ...common, role_ids: profile.role_ids } })
+    // 别名单独一个操作（#618）：有变化才改；档案已经存好，别名没改成就提示原因，弹窗留着再改。
+    if (res.data && !sameList(res.data.aliases, profile.aliases)) {
+      const named = await api.POST('/api/ops/set_staff_aliases', { body: { id: res.data.id, aliases: profile.aliases } })
+      if (!named.data) {
+        editing.value = res.data
+        emit('changed')
+        if (current()) toast.add({ title: `档案已存好，别名没改成：${errorText(named.error)}`, color: 'error' })
+        return
+      }
+    }
     if (done(res.error, res.data, '已保存', current)) profileOpen.value = false
   })
 }
@@ -163,6 +174,7 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
           <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
           <UFormField label="岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
         </div>
+        <AliasField v-model="profile.aliases" placeholder="例如：阿峰" />
         <USwitch v-model="profile.self_bookable" label="顾客可在小程序预约" />
         <UFormField v-if="!editing" label="角色">
           <USelectMenu v-model="profile.role_ids" :items="roleItems" value-key="value" multiple class="w-full" />
