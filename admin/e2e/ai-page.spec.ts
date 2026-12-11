@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
-import { api, apiLogin, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
 
 // AI 与页面（工单 #616，ADR-0020）：员工发话时带上所在页面和正在看的对象；AI 直接改了数据，看着这类数据的页面自己重新取数。
 // e2e 环境不开 AI：对话用模拟的；上下文按权限重新查、改动的数据域登记由后端测试管。
@@ -83,6 +83,32 @@ test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ p
   await say(page, '把刚才那张单的剪发换成洗剪吹')
   await reload
   expect(reloads).toBe(1)
+})
+
+test('收银台选着一张单时 AI 改了单，右边这张单也重新取', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const position = await api<{ id: string }>(token, 'create_position', { name: `页面岗位${suffix}` })
+  const staff = await hire('发型师')
+  const item = await api<{ id: string }>(token, 'create_item', {
+    name: `页面项目${suffix}`, price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
+    positions: [{ position_id: position.id, required: true }], level_prices: []
+  })
+  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `页面顾客${suffix}` })
+  await api(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }] })
+
+  await mockChat(page, () => [action(['orders'])])
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  const opened = page.waitForResponse(response => response.url().endsWith('/api/ops/get_order'))
+  await page.getByTestId('open-order').filter({ hasText: customer.name }).click()
+  await opened
+  await expect(page.getByTestId('order-receipt')).toBeVisible()
+
+  const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/get_order'))
+  const panel = await say(page, '把这张单的剪发换成洗剪吹')
+  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+  await reload
 })
 
 test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {

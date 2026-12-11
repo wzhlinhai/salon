@@ -157,6 +157,12 @@ async function refresh() {
   }
 }
 
+// AI 改了单（#616）：选中的单重新读项目和试算；正在收款时不打断，收完会自己重读。
+async function refreshUnlessCheckingOut() {
+  if (busy.value) return
+  await refresh()
+}
+
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。
 async function voided(target: Order) {
   if (order.value?.customer_id !== target.customer_id) return
@@ -595,7 +601,7 @@ async function checkout() {
   }
 }
 
-defineExpose({ select, clear, refresh, voided })
+defineExpose({ select, clear, refresh, refreshUnlessCheckingOut, voided })
 </script>
 
 <template>

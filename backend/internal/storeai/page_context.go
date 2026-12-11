@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
 // 页面上下文的对象种类。
@@ -59,6 +60,9 @@ func renderPageContext(ctx context.Context, env ops.Env, r *ops.Registry, in *Pa
 	return &line, nil
 }
 
+// maxPageName 是页面上下文里顾客姓名最多留几个字。
+const maxPageName = 40
+
 // pageFocus 按调用者权限查页面正在看的对象；不在本店、看不到、已合并的顾客，或没有查看权限时返回空串。
 func pageFocus(ctx context.Context, env ops.Env, r *ops.Registry, kind string, id uuid.UUID) (string, error) {
 	store := env.Caller.StoreID
@@ -75,6 +79,10 @@ func pageFocus(ctx context.Context, env ops.Env, r *ops.Registry, kind string, i
 		if rows[0].Name != nil && strings.TrimSpace(*rows[0].Name) != "" {
 			name = strings.TrimSpace(*rows[0].Name)
 		}
+		// 姓名没有长度上限，存进消息的这一行有（≤500 字）：过长的截断，不能让员工这句话发不出去。
+		if r := []rune(name); len(r) > maxPageName {
+			name = string(r[:maxPageName]) + "…"
+		}
 		return "正在看的顾客：" + name + "（顾客编号 " + id.String() + "）", nil
 	case PageOrder:
 		if r.Authorize(env.Caller, "get_order") != nil {
@@ -88,8 +96,13 @@ func pageFocus(ctx context.Context, env ops.Env, r *ops.Registry, kind string, i
 		if r.Authorize(env.Caller, "get_appointment") != nil {
 			return "", nil
 		}
-		if _, err := env.Q.GetAppointment(ctx, dbgen.GetAppointmentParams{StoreID: store, ID: id}); err != nil {
+		row, err := env.Q.GetAppointment(ctx, dbgen.GetAppointmentParams{StoreID: store, ID: id})
+		if err != nil {
 			return "", ignoreNoRows(err)
+		}
+		// 和 get_appointment 一样：预约权限只到本人的，别人的预约当作查不到。
+		if _, self := env.Caller.ScopeFilter(perm.BookingManage); self != nil && row.StaffID != *self {
+			return "", nil
 		}
 		return "正在看的预约：预约编号 " + id.String(), nil
 	}

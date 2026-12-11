@@ -26,11 +26,12 @@ func TestDraftViewCarriesChanges(t *testing.T) {
 		t.Fatalf("open_order changes = %v", got)
 	}
 	group := s.draft(t, s.Owner, customerStep("新顾客"), s.open(), s.checkout("$2.id", "100.00"))
-	if got := changesOf(t, group); !reflect.DeepEqual(got, []string{"orders", "customers", "cards"}) {
+	// 结账推进当天的轮牌，轮牌页也要重新取。
+	if got := changesOf(t, group); !reflect.DeepEqual(got, []string{"orders", "customers", "cards", "rotation"}) {
 		t.Fatalf("compose changes = %v", got)
 	}
 	done := call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(group)).Body
-	if got := changesOf(t, done); !reflect.DeepEqual(got, []string{"orders", "customers", "cards"}) {
+	if got := changesOf(t, done); !reflect.DeepEqual(got, []string{"orders", "customers", "cards", "rotation"}) {
 		t.Fatalf("confirmed compose changes = %v", got)
 	}
 }

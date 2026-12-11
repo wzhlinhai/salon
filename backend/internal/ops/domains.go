@@ -33,7 +33,7 @@ var changes = map[string][]string{
 	"set_paid_item_staff":      {DomainOrders},
 	"merge_orders":             {DomainOrders},
 	"void_order":               {DomainOrders, DomainCards},
-	"checkout_orders":          {DomainOrders, DomainCards, DomainCustomers},
+	"checkout_orders":          {DomainOrders, DomainCards, DomainCustomers, DomainRotation}, // 结账推进当天轮牌
 	"link_coupon_order":        {DomainOrders},
 	"unlink_coupon_order":      {DomainOrders},
 	"open_groupbuy_order":      {DomainOrders},
