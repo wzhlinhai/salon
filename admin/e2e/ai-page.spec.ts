@@ -132,7 +132,7 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   await say(page, '这张单再加一个剪发')
   await reread
   await expect(page.getByTestId('cash-expected')).toHaveText('120.00')
-  await expect(page.getByText('这张单刚有改动，已重新计价，收款请重新填')).toBeVisible()
+  await expect(page.getByText('这张单刚有改动，已重新计价，收款请重新填', { exact: true })).toBeVisible()
   await expect(wechat).toHaveAttribute('aria-checked', 'false')
   // 两轮只试算了一次：第一轮单没变，没有试算。
   expect(previews).toBe(1)
