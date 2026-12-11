@@ -841,3 +841,18 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 	}
 	return s.viewOne(ctx, env, d, steps)
 }
+
+// Create 起草一张单张草稿，和 AI 起草工具走同一条路（参数校验、试跑、落库）；供填槽位的起草工具（internal/slotfill，工单 #615）组好参数后调用。
+// env 是调用方操作自己的事务。
+func Create(ctx context.Context, registry *ops.Registry, env ops.Env, operation string, params json.RawMessage, utterance, summary string) (*Draft, error) {
+	out, err := service{registry: registry}.create(ctx, env, operation, params, utterance, summary)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*Draft), nil
+}
+
+// Compose 起草一组草稿，和 compose_draft 走同一条路；供填槽位的起草工具调用（新顾客先建档再开单）。
+func Compose(ctx context.Context, registry *ops.Registry, env ops.Env, in *ComposeInput) (*Draft, error) {
+	return service{registry: registry}.compose(ctx, env, in)
+}

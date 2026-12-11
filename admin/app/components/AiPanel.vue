@@ -237,6 +237,9 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 <div v-if="entry.actions?.length" class="space-y-1">
                   <AiAction v-for="action in entry.actions" :key="action.id" :action="action" />
                 </div>
+                <template v-if="entry.id">
+                  <AiChoiceCard v-for="card in entry.choices ?? []" :key="card.tool_call_id" :card="card" :message-id="entry.id" />
+                </template>
                 <DraftCard v-for="draft in entry.drafts ?? []" :key="draft.id" :draft="draft" compact />
               </div>
               <UButton

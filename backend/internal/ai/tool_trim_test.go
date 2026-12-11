@@ -132,8 +132,8 @@ func TestToolTrimDefaultToolsCarryUsageHints(t *testing.T) {
 		t.Fatalf("only %d tools carry a usage hint", hinted)
 	}
 	for _, tool := range requests[0].Tools {
-		if tool.Name == "open_order" && !strings.Contains(tool.Description, "search_customers") {
-			t.Fatalf("open_order lacks its usage hint: %q", tool.Description)
+		if tool.Name == "fill_order" && !strings.Contains(tool.Description, "原样填进槽位") {
+			t.Fatalf("fill_order lacks its usage hint: %q", tool.Description)
 		}
 	}
 	// 技能文件里标出的每条规则（#609）都原文出现在某个默认工具的说明里。

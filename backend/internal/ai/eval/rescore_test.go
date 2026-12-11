@@ -261,3 +261,30 @@ func TestRescoreMarksInferredDraftToolsAndKeepsMarking(t *testing.T) {
 		t.Fatal("recorded draft tools must not be flagged as inferred")
 	}
 }
+
+// 填槽调用不比参数原话，比它起出的草稿：草稿参数对不上、没有那种草稿都算参数错（#615）。
+func TestEvalScorerExpectedDraftParams(t *testing.T) {
+	c := structuredCase("x", "draft")
+	c.ExpectDraft = boolPtr(true)
+	c.Expected = []ExpectedCall{{Tool: "fill_order", OracleArgs: map[string]any{"customer": map[string]any{"text": "王姐"}},
+		Draft: &ExpectedDraft{Operation: "open_order", Params: map[string]any{"customer_id": "c1", "gender": "female"}}}}
+	sources := []ai.Source{{Tool: "fill_order", OK: true, Arguments: map[string]any{"customer": map[string]any{"text": "王姐姐"}}}}
+	tools := map[string]bool{"fill_order": true}
+	withParams := func(op, params string) ai.DraftView {
+		d := draftView(op, "pending")
+		d.Params = []byte(params)
+		return d
+	}
+	ok := ScoreCase(c, Observed{Reply: "草稿", Sources: sources, Drafts: []ai.DraftView{withParams("open_order", `{"customer_id":"c1","gender":"female","designated":true}`)}, DraftTools: tools}, nil)
+	if !ok.Overall || ok.ArgumentCallPass != 1 {
+		t.Fatalf("matching draft should pass whatever the slot text: %+v", ok)
+	}
+	wrong := ScoreCase(c, Observed{Reply: "草稿", Sources: sources, Drafts: []ai.DraftView{withParams("open_order", `{"customer_id":"c2","gender":"female"}`)}, DraftTools: tools}, nil)
+	if wrong.Overall || wrong.Arguments || !strings.Contains(strings.Join(wrong.FailureReasons, "\n"), "草稿参数不匹配：open_order 的 draft.params.customer_id") {
+		t.Fatalf("wrong customer in the draft should fail: %+v", wrong)
+	}
+	other := ScoreCase(c, Observed{Reply: "草稿", Sources: sources, Drafts: []ai.DraftView{withParams("compose", `{}`)}, DraftTools: tools}, nil)
+	if other.Overall || !strings.Contains(strings.Join(other.FailureReasons, "\n"), "缺少草稿：open_order") {
+		t.Fatalf("missing open_order draft should fail: %+v", other)
+	}
+}

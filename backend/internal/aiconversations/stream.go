@@ -32,6 +32,9 @@ const (
 	// StreamAction 是 AI 刚直接办了一项低风险操作（ADR-0014）（data: {"action": {id, operation, summary, undoable, undone, undo_deadline}, "run_id": …}），办完提交之后才发；
 	// 前端可以马上显示「已改：…」和撤回按钮，回答存库后重新取会话时同一条记录挂在这条回答的 actions 里。
 	StreamAction = "action"
+	// StreamChoices 是填槽位工具（工单 #615）给员工出了一张点选卡片（data: {"card": {tool_call_id, op, slots, fields, …}, "run_id": …}）；
+	// 回答存库后重新取会话时同一张卡片挂在这条回答的 choices 里，员工点选后调 submit_fill（带 message_id 和 tool_call_id）。
+	StreamChoices = "choices"
 	// StreamDone 是这次回答已处理完（存库、失败、被撤回或会话被删都算），前端重新取会话（data: {"outcome":…,"run_id":…}，见 StreamOutcome）。
 	StreamDone = "done"
 )
@@ -312,6 +315,12 @@ func writeSSE(w http.ResponseWriter, event StreamEvent) error {
 			Action json.RawMessage `json:"action"`
 			RunID  string          `json:"run_id"`
 		}{action, event.RunID}
+	case StreamChoices:
+		card := json.RawMessage(event.Text)
+		data = struct {
+			Card  json.RawMessage `json:"card"`
+			RunID string          `json:"run_id"`
+		}{card, event.RunID}
 	case StreamDone:
 		body := doneBody{Outcome: OutcomeOK}
 		if event.Text != "" {

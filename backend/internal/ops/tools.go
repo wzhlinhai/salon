@@ -95,18 +95,49 @@ func (r *Registry) callMarked(ctx context.Context, caller Caller, e *entry, args
 	return markFreeText(e.freeText, out)
 }
 
-// ChatTools 返回 AI 对话可用的工具：Read + AIDirect 的读操作、调用者有权限的 AIDraft 操作，以及修改草稿参数的 update_draft_params。
+// FillPrefix 是填槽位的起草工具名的前缀（工单 #615）：模型一次填好槽位，后端解析、消歧、试算后起草，有歧义时给员工出点选卡片。
+// 它们是 AIManageDraft 操作，只进员工对话（ChatTools），按起草算次数；员工后台运行不用。
+const FillPrefix = "fill_"
+
+// FillNote 是填槽位工具说明末尾固定追加的一句。
+const FillNote = "（只填员工原话里说到的；全部确定才起草，须由人确认后执行）"
+
+// isFill 报告 e 是不是填槽位的起草工具。
+func (e *entry) isFill() bool { return e.ai == AIManageDraft && strings.HasPrefix(e.name, FillPrefix) }
+
+// replacedFor 返回调用者能用的填槽位工具代替掉的 AIDraft 操作：操作名 → 代替它的工具名。
+func (r *Registry) replacedFor(caller Caller) map[string]string {
+	out := map[string]string{}
+	for _, e := range r.ops {
+		if !e.isFill() || !r.allowed(caller, e) {
+			continue
+		}
+		for _, name := range e.replaces {
+			out[name] = e.name
+		}
+	}
+	return out
+}
+
+// ChatTools 返回 AI 对话可用的工具：Read + AIDirect 的读操作、调用者有权限的 AIDraft 操作（被填槽位工具代替的除外）、
+// 调用者有权限的填槽位工具，以及修改草稿参数的 update_draft_params。
 func (r *Registry) ChatTools(caller Caller) []Tool {
 	var tools []Tool
+	replaced := r.replacedFor(caller)
 	for _, e := range r.ops {
 		switch {
+		case e.isFill():
+			if !r.allowed(caller, e) {
+				continue
+			}
+			tools = append(tools, Tool{Name: e.name, Description: e.summary + FillNote, Parameters: r.toolSchema(e), Draft: true})
 		case e.kind == Read && e.ai == AIDirect:
 			if (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
 				continue
 			}
 			tools = append(tools, Tool{Name: e.name, Description: e.summary, Parameters: r.toolSchema(e)})
 		case e.ai == AIDraft:
-			if !r.allowed(caller, e) {
+			if !r.allowed(caller, e) || replaced[e.name] != "" {
 				continue
 			}
 			note := DraftNote
@@ -161,6 +192,14 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation
 		}
+		if by := r.replacedFor(caller)[name]; by != "" {
+			return nil, &ToolError{Messages: []string{"对话里不再直接起草 " + name + "，改用 " + by + "：把员工原话里的顾客、项目、员工叫法填进槽位，一次调用即可"}}
+		}
+		return r.CallTool(ctx, caller, name, args)
+	case e.isFill():
+		if !r.allowed(caller, e) {
+			return nil, ErrUnknownOperation
+		}
 		return r.CallTool(ctx, caller, name, args)
 	case name == "update_draft_params", name == ComposeDraft:
 		return r.CallTool(ctx, caller, name, args)
@@ -169,10 +208,16 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 	}
 }
 
-// DraftTool 报告 name 是否是 AIDraft 操作或起草一组的 compose_draft，供对话统计起草次数（一组算一次）。
+// DraftTool 报告 name 是否是 AIDraft 操作、起草一组的 compose_draft 或填槽位工具，供对话统计起草次数（一组算一次）。
 func (r *Registry) DraftTool(name string) bool {
 	e, ok := r.ops[name]
-	return ok && (e.ai == AIDraft || name == ComposeDraft)
+	return ok && (e.ai == AIDraft || name == ComposeDraft || e.isFill())
+}
+
+// FillTool 报告 name 是不是填槽位的起草工具（FillPrefix 开头的 AIManageDraft 操作）。
+func (r *Registry) FillTool(name string) bool {
+	e, ok := r.ops[name]
+	return ok && e.isFill()
 }
 
 // CallTool 以 caller 本人的权限执行 AI 的一次工具调用。args 是模型给出的 JSON 参数。

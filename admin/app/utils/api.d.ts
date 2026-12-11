@@ -1194,6 +1194,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/fill_order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 开单：只把员工原话里的顾客、项目、员工叫法填进槽位，后端查清楚后起草开单草稿；有重名等要员工选的，后端给员工出点选卡片，缺项时返回一句问话照问 */
+        post: operations["fill_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/finish_platform_login": {
         parameters: {
             query?: never;
@@ -4118,6 +4135,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/submit_fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 员工在 AI 给的点选卡片上选好后提交：按选中的顾客、项目、员工起草，和对话里起草的草稿一样待人确认 */
+        post: operations["submit_fill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/transfer_card_balance": {
         parameters: {
             query?: never;
@@ -6103,6 +6137,7 @@ export interface components {
         ConversationMessage: {
             actions: components["schemas"]["ActionView"][];
             analyses: components["schemas"]["ConversationAnalysis"][];
+            choices: components["schemas"]["FillCard"][];
             content: string;
             /** Format: date-time */
             created_at: string;
@@ -6899,6 +6934,71 @@ export interface components {
         };
         ExplainCommissionInput: {
             id: string;
+        };
+        FillCandidate: {
+            /** @description 一句补充：命中的叫法、岗位等 */
+            hint?: string;
+            /** @description 顾客、项目、员工的编号；性别槽位是 male 或 female */
+            id: string;
+            /** @description 给员工看的名字，顾客带打码的手机号 */
+            label: string;
+        };
+        FillCard: {
+            /** @description 点选后还缺的项，要在对话里补 */
+            ask?: string;
+            /** @description 点选后建成的草稿；有它就是已经选过 */
+            draft_id?: string;
+            /** @description 还要点选的槽位；点选完建成草稿后为空 */
+            fields: components["schemas"]["FillField"][];
+            /** @enum {string} */
+            op: "fill_order";
+            /** @description 槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交 */
+            slots: components["schemas"]["OrderSlots"];
+            /** @description 出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片 */
+            tool_call_id?: string;
+        };
+        FillField: {
+            candidates: components["schemas"]["FillCandidate"][];
+            /** @description 候选不止这几个，员工可以说得具体点 */
+            more?: boolean;
+            /** @description 槽位路径，如 customer、gender、items[0].item、items[0].staff[1].who；点选时 gender 填值，其余填进这个引用的 id */
+            path: string;
+            /** @description 员工原话里的叫法 */
+            text: string;
+        };
+        FillItem: {
+            item: components["schemas"]["FillRef"];
+            /** @description 员工原话里说到的做这个项目的人；没说到的岗位不填 */
+            staff?: components["schemas"]["FillStaff"][];
+        };
+        FillNewCustomer: {
+            name: string;
+            /** @description 11 位手机号；没给可以不填（建成未识别顾客） */
+            phone?: string;
+        };
+        FillRef: {
+            /** @description 已经确定是哪一个时的编号；不确定不要填，后端会按叫法查 */
+            id?: string;
+            /** @description 员工原话里的叫法：名字、昵称、手机号、手机后四位或项目叫法；员工说「我」就填「我」 */
+            text: string;
+        };
+        FillResult: {
+            /** @description missing 时后端按缺的槽位拼好的一句问话，照问、一次问齐 */
+            ask?: string;
+            /** @description status 为 choose 时的点选卡片；只给人看 */
+            choices?: components["schemas"]["FillCard"];
+            /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
+            draft?: components["schemas"]["Draft"];
+            /** @description choose：要员工点选的槽位；missing：缺的槽位 */
+            fields?: string[];
+            note?: string;
+            /** @enum {string} */
+            status: "drafted" | "choose" | "missing";
+        };
+        FillStaff: {
+            /** @description 岗位名（如 大工、助理）；员工没说就不填，按给出的顺序填岗位 1、2… */
+            role?: string;
+            who: components["schemas"]["FillRef"];
         };
         FindItemsInput: {
             /** @description 按名称或别名查找（不分大小写，包含即命中）；不填列出全部 */
@@ -8215,6 +8315,29 @@ export interface components {
         OrderRefundableInput: {
             order_id: string;
         };
+        OrderSlots: {
+            /** @description 员工说的顾客叫法；散客不填；和 new_customer 只填一个 */
+            customer?: components["schemas"]["FillRef"];
+            /** @description 员工说了是否指定才填；说了员工没说指定就不填（按指定开） */
+            designated?: boolean;
+            /**
+             * @description 员工说了男客、女客才填；没说不填，老顾客按档案
+             * @enum {string}
+             */
+            gender?: "male" | "female";
+            items?: components["schemas"]["FillItem"][];
+            /** @description 员工给了新客的姓名（和手机号）、说是新客时才填 */
+            new_customer?: components["schemas"]["FillNewCustomer"];
+            /**
+             * Format: date
+             * @description 断网后补纸单时纸单上的营业日；正常开单不填
+             */
+            paper_date?: string;
+            /** @description 面向人的草稿摘要；不填按顾客和项目生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
+        };
         OrderStaffChange: {
             /** @description 改后各岗位员工，空岗位的员工为 null */
             after: components["schemas"]["OrderStaffChangeSlot"][];
@@ -9462,6 +9585,19 @@ export interface components {
             refunded_principal: string;
             upgrade_bonus: string;
             upgrade_principal: string;
+        };
+        SubmitFillInput: {
+            /** @description 卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到 */
+            message_id?: string;
+            /**
+             * @description 卡片上的填槽位工具
+             * @enum {string}
+             */
+            op: "fill_order";
+            /** @description 卡片上的槽位，选中的编号已经填进对应路径 */
+            slots: components["schemas"]["OrderSlots"];
+            /** @description 卡片的 tool_call_id，和 message_id 一起给 */
+            tool_call_id?: string;
         };
         Summary: {
             amount: string;
@@ -12281,6 +12417,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Commission"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
                 };
             };
             /** @description Error */
@@ -17957,6 +18126,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    submit_fill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitFillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
                 };
             };
             /** @description Error */

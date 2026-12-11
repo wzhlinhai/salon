@@ -162,6 +162,7 @@ type AiConversationMessage struct {
 	CreatedAt        pgtype.Timestamptz
 	Failed           bool
 	FirstKeptOrdinal *int64
+	Choices          []byte
 }
 
 type AiCustomerCode struct {

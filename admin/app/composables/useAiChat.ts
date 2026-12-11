@@ -1,6 +1,7 @@
 import type { DraftView } from '~/composables/useDrafts'
 import type { components } from '~/utils/api'
 import type { AiAnalysis } from '~/utils/aiAnalysis'
+import type { FillCard } from '~/utils/fillCard'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
 // role 为 event 的是系统转来的草稿处理结果（「草稿「…」已确认」），显示成一行灰字。
@@ -16,6 +17,8 @@ export interface ChatEntry {
   actions?: components['schemas']['ActionView'][]
   // AI 这条回答前写代码分析数据的记录（图、代码、输出）；没有时不放。
   analyses?: AiAnalysis[]
+  // AI 开单时后端认不准（重名顾客等）给的点选卡片（#615）；员工点一下补全，起好的草稿挂到这条回答的 drafts。没有时不放。
+  choices?: FillCard[]
   failed?: boolean
 }
 
@@ -44,6 +47,7 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
     drafts: m.drafts,
     actions: m.actions?.length ? m.actions : undefined,
     analyses: m.analyses?.length ? m.analyses : undefined,
+    choices: m.choices?.length ? m.choices : undefined,
     failed: m.failed || undefined
   }))
 }
@@ -208,6 +212,17 @@ export function useAiChat() {
     }
   }
 
+  // 点选卡片提交后（#615）卡片和这条回答的草稿在服务端变了，但消息没增减：取一次记录整份换上。
+  async function reload() {
+    const id = conversationId.value
+    if (!id || sending.value || syncing.value || loadingConversation.value || rewinding.value) return
+    const current = generation.value
+    const { data } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
+    if (!data || current !== generation.value || sending.value) return
+    title.value = data.title
+    entries.value = toEntries(data.messages)
+  }
+
   // 打开面板并说一句话；没有话时只打开面板。AI 还在回上一句、或旧对话还在打开时，这句话放进输入框等人再发。
   function ask(text = '') {
     open.value = true
@@ -335,5 +350,5 @@ export function useAiChat() {
     open.value = false
   }
 
-  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
 }
