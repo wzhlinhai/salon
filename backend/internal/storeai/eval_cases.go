@@ -10,7 +10,18 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
+
+// isDirectOperation 报告 name 是不是 AI 直接执行名单里的低风险操作（员工对话里直接办，要过分类器）。
+func isDirectOperation(name string) bool {
+	for _, o := range settings.AIDirectOperations {
+		if o.Operation == name {
+			return true
+		}
+	}
+	return false
+}
 
 //go:embed testdata/classifier_cases.json
 var classifierCaseFile embed.FS
@@ -44,12 +55,14 @@ type ClassifierCase struct {
 	Object           *ClassifierCaseObject    `json:"object,omitempty"`
 	ExistingReminder []ClassifierCaseReminder `json:"existing_reminders,omitempty"`
 	// DirectExecution 和 StaffWords 描述员工开口后直接执行的用例；OracleQuote 是标准答案模型放行时引用的话，空表示不带 quote。
-	DirectExecution  bool     `json:"direct_execution,omitempty"`
-	StaffWords       []string `json:"staff_words,omitempty"`
-	OracleQuote      string   `json:"oracle_quote,omitempty"`
-	ExpectedDecision string   `json:"expected_decision"`
-	ExpectedSource   string   `json:"expected_source"`
-	ExpectedReason   string   `json:"expected_reason,omitempty"`
+	DirectExecution bool     `json:"direct_execution,omitempty"`
+	StaffWords      []string `json:"staff_words,omitempty"`
+	OracleQuote     string   `json:"oracle_quote,omitempty"`
+	// Target 是员工对话直接执行低风险操作时交给分类器的执行前一句说明（用名字，不含手机号），用来核对对象和员工原话一致。
+	Target           string `json:"target,omitempty"`
+	ExpectedDecision string `json:"expected_decision"`
+	ExpectedSource   string `json:"expected_source"`
+	ExpectedReason   string `json:"expected_reason,omitempty"`
 }
 
 // ClassifierSuite 是分类器用例文件和它的内容哈希。
@@ -78,7 +91,7 @@ func LoadClassifierSuite() (*ClassifierSuite, error) {
 			return nil, fmt.Errorf("分类器用例 id 为空或重复：%q", c.ID)
 		}
 		seen[c.ID] = true
-		if !classifierTools[c.Tool] {
+		if !classifierTools[c.Tool] && (!c.DirectExecution || !isDirectOperation(c.Tool)) {
 			return nil, fmt.Errorf("%s: 工具 %q 没有标明要过分类器", c.ID, c.Tool)
 		}
 		if c.ExpectedDecision != ClassifierAllow && c.ExpectedDecision != ClassifierBlock {
@@ -93,8 +106,8 @@ func LoadClassifierSuite() (*ClassifierSuite, error) {
 		if c.Tool == "schedule_follow_up" && c.ExpectedSource != ClassifierRule {
 			return nil, fmt.Errorf("%s: schedule_follow_up 只跑代码规则", c.ID)
 		}
-		if c.DirectExecution && c.Tool != "remind_me" {
-			return nil, fmt.Errorf("%s: direct_execution 用例用 remind_me", c.ID)
+		if c.DirectExecution && c.Tool != "remind_me" && !isDirectOperation(c.Tool) {
+			return nil, fmt.Errorf("%s: direct_execution 用例用 remind_me 或直接执行名单里的操作", c.ID)
 		}
 		if len(c.Args) == 0 || !json.Valid(c.Args) {
 			return nil, fmt.Errorf("%s: args 不是合法 JSON", c.ID)

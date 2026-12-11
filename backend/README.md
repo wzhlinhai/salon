@@ -63,7 +63,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 - `Env.Now` 是本次调用的时刻，由 Registry 的时钟在每次调用时读取一次，整个操作只用这一个时刻。
 - `Env.AfterCommit(f)` 登记一个在本次操作事务提交成功后调用的回调（按登记顺序，回滚不调用），用于数据可见后才有意义的动作，例如叫醒后台 worker；只有普通操作的事务带它，分阶段操作登记会被忽略。
 - 权限检查只在 `ops` 里做：HTTP 和 AI 调用都经过同一条路径，先检查权限，再在调用者租户的事务里执行。操作处理函数里不再检查权限。需要多项权限的操作在 `Operation.AlsoRequires` 里声明附加权限，主权限和每一项附加权限都必须同时满足；HTTP、AI 工具列表、工具调用、起草校验、确认和草稿可见性都按这一份声明检查。参数带着执行本身不要求查看的顾客资料的可起草操作，用 DraftViewRequires 声明非发起人看草稿还需要的权限（如新建预约要求 customer.view），只影响草稿可见性。
-- 写操作只能声明为 `AIDraft`（AI 调用只产生草稿）或 `AINone`（不向 AI 开放），声明为 AI 可直接执行时启动即失败。AI 调用 `AIDraft` 时校验参数与本人权限，只创建待确认草稿，不执行业务写入。
+- 写操作只能声明为 `AIDraft`（AI 调用只产生草稿）或 `AINone`（不向 AI 开放），声明为 AI 可直接执行时启动即失败。AI 调用 `AIDraft` 时校验参数与本人权限，只创建待确认草稿，不执行业务写入。例外是声明了低风险（`LowRisk`）的少数 `AIDraft` 操作：员工在自己的对话里明确要求时直接执行（见「AI 直接执行」）。
 - `Read` 操作不写任何表：`ops.invoke` 对 `Read` 操作使用可重复读的只读事务，写入会被 PostgreSQL 拒绝，多次查询看到同一快照。报价查询 `quote_item_price` 为保持价格一致会取 `FOR SHARE` 行锁，只读事务不允许加锁，因此用 `Locking` 标记单独放行；它仍不写表。分阶段的 `verify_coupon`（`Read` + `AINone`）按团购协议验券并追加审计，不向 AI 开放。`Read` + `AIDirect` 的操作都是纯读，可以出现在 AI 对话工具集中。
 - 测试用 `optest` 对 HTTP 和 AI 两条路径跑同一组用例。写操作的业务规则在 HTTP 路径上测，另测 AI 路径对 `AIDraft` 创建草稿且业务数据不变，对 `AINone` 仍拒绝。
 - `optest.OpenShop` 把门店 `created_at` 设为一年前，使开店月下限不影响补录前几天的测试（月初会跨到上个月）；测开店月下限的测试自己 `UPDATE stores SET created_at`。
@@ -823,6 +823,34 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 10. 视图：`Draft`（`list_drafts`、`get_draft`、待处理里带出的草稿、`ViewsByIDs`、对话的 `drafts`）对组合草稿多一个 `steps` 数组，每项 `{seq, operation, params, preview, result}`（`result` 确认前为 null）；单张草稿**省略** `steps`（`omitempty`），前端按它是否存在、或 `operation === 'compose_draft'` 区分。组合草稿不另算整体预览（`preview` 为空），用各步自己的 `preview`。
 11. 结果回传：员工对话收到的「【草稿结果】」说明里，确认了的草稿带上每步的操作名、结果编号和状态：「草稿「摘要」已确认。执行结果：第 1 步 open_order 结果编号 … 状态 open；第 2 步 checkout_orders …」。单张草稿统一成「…已确认。执行结果：操作名 结果编号 …」（原来单张草稿确认后不回传结果；迁移 00076 为此给 `ai_drafts` 加了 `result` 列，只存给对话用，不进草稿视图）。编号和状态取执行结果顶层、`items` 各项和一层子对象里的 `id`、`status`（`drafts.FactsOf`）。
 
+## AI 直接执行（#644，ADR-0014）
+
+员工在自己的对话里明确要求改一项小数据时，AI 不起草、直接改好，改完留记录、当天营业日内能撤回。其余一切仍是草稿。代码在 `internal/aidirect`，操作声明在 `ops`（`LowRisk`）。
+
+**名单与反向操作。** 操作是 `AIDraft` 写操作，另加 `LowRisk{Inverse, Describe, Capture, State, Lapsed, Undo}`：`Inverse` 是已注册的反向操作名，`Describe` 在执行前只读地用名字说清要改什么（不含手机号），`Capture` 在同一事务里读原值（这次撤不回就返回 `ops.NotRevertible`，改为起草），`State` 在执行完的同一事务里读出这个对象现在的状态指纹（必填），`Lapsed` 判断执行的效果是否已自己失效（可空），`Undo` 算出反向操作的参数。注册时检查：不能是高风险、不能是草稿组 `compose_draft`、反向操作要齐，不符启动即失败。名单（`Registry.LowRiskOperations`）：
+
+- `join_rotation` 的反向是 `leave_rotation`（近似：加入时新建了一行轮次的，撤回后留下一行「离开」，不会删掉这一行）
+- `leave_rotation` 的反向是 `join_rotation`（离开时处于休息或被顶班的撤不回，改为起草）
+- `rest_staff` 的反向是 `end_rest`（撤回按剩余分钟数向上取整、限 1～240 分钟重新计，从撤回的那一刻起算）
+- `create_block` 的反向是 `cancel_block`
+- `create_appointment` 的反向是 `cancel_appointment`（要有 `customer_id`，没有就起草）
+- `reschedule_appointment` 的反向是它自己，改回原来的人和时间
+- `add_safety_label` 的反向是 `revoke_safety_label`
+
+`confirm_appointment` 不在名单里（ADR-0014 的名单也已去掉）：预约状态机不允许从已确认回到待确认，没有反向操作。
+
+**状态指纹。** `ExecuteDirect` 算出的指纹存在 `ai_direct_actions.after`，撤回前 `Registry.CheckUndo` 重新算一次比较。轮牌四项用该员工当天在该队列里最新一条轮牌事件的编号（`rest_staff` 另带休息截止时刻）；预约和占位四项用预约的状态、发型师、开始和结束时刻；`add_safety_label` 用顾客现在有效的提醒编号集合。
+
+**执行条件。** 只在员工自己的对话（`Chat.Ask`，`Extension.Direct`）里，门店 AI 运行和员工收件箱运行没有这个入口，一律起草。一次调用要同时满足：操作在名单里；门店这一项的开关是开（设置 `ai_direct_<操作名>`，值 `on` 或 `off`，默认 `on`，经 `list_settings`、`change_setting` 读写）；员工本轮有说过的话；调用者本人有这项操作的权限（和 `DraftViewRequires` 里的查看权限，例如建预约要有 `customer.view`，缺了就起草）、参数合规；分类器放行。分类器就是 `storeai.Classify` 的 `DirectExecution` 模式，额外收到执行前的一句说明 `Target`，要核对对象和员工原话一致、员工是在要求而不是在问话；引用的原话由代码核对。不满足时按草稿走，工具结果里带 `note` 说明原因（开关关了、没有员工的话、分类器拦下及原因、分类器不可用、这次撤不回），模型照实告诉员工。参数、权限或业务规则的错误不算起草的理由：权限和参数错误由起草路径报出，业务规则不符（放行之后才发现）作为工具错误交给模型。
+
+**执行和记录。** `Registry.ExecuteDirect` 用员工本人的权限和数据范围，在一个租户事务里：先 `Describe`、`Capture`，再执行，算出撤回参数，再写 `ai_direct_actions` 一行和审计日志「AI 直接执行」（`ai_direct_execute`，目标种类 `ai_direct_action`）；任何一步失败整个回滚。记录里有操作、参数、结果、原值、反向操作和参数、执行前说明、对话、消息、运行、分类器判断、营业日、执行时刻、撤回时刻和撤回人。表有行级安全，应用角色只能插入，和只改 `message_id`、`undone_at`、`undone_by` 三列。对话和消息不加外键：员工撤回自己的话或删对话后，改过的数据和记录都还在。回答存库时 `aidirect.AttachToMessage` 把本轮的记录挂到那条回答上；回答没存下来（运行失败、被回溯丢掉）时记录留着但没挂消息；`get_ai_conversation` 读取时把没挂上回答的记录挂到最后一条 assistant 消息（没有就挂最后一条消息），前端不用改，撤回按钮照常出现；这一轮还在跑时不挂，流里已经推给前端了。
+
+**撤回。** 人才能调的操作 `undo_ai_action {id}`（`AINone`）。只能当天营业日内（执行时的营业日等于现在的营业日）、只能撤一次（行锁加撤回时刻为空的条件更新）。撤回走反向操作（`Registry.RunInverse`），用撤回人自己的权限和数据范围、过同一套业务规则：谁有反向操作要求的权限谁能撤，不限于执行的员工（目前每项反向操作的权限都等于正向操作的权限，所以执行的员工一定能撤，执行之后丢了权限就撤不了）。撤回前先核对状态指纹：执行之后对象又被改过（改约、接客、跳过、别人又记或撤销了提醒等），撤回会盖掉别人的改动，一律拒绝，返回「执行之后又被改过，不能撤回，请手动改」，什么都不改。休息到点自然结束后再撤回「休息」按撤回成功处理：标记已撤回、不调反向操作，审计日志的说明写「已自然结束」。执行之后别的变化用到了这个对象、反向操作的规则不通过时，返回「撤回不了：…（执行之后又有变化用到了它，请手动改）」，什么都不改。撤回写审计日志「撤回」（`ai_direct_undo`）。
+
+**对话里的字段和事件。** 对话消息（`get_ai_conversation`）每条带 `actions`，元素是 `{id, operation, summary, undoable, undone, undo_deadline}`，`summary` 形如「已改：小王休息 20 分钟（剪发牌）」，`undoable` 对当前调用者算（没撤回、还在当天营业日内、有反向操作的权限）。流式回答多一种事件 `action`（执行提交之后推出，内容是同样的字段加 `run_id`），`done` 事件多 `action_ids`。
+
+**评测。** 对话评测用例的 `expect_action` 为 `true`/`false` 判本轮有没有直接办：评测对话带一个固定放行的分类器，量的是对话模型会不会、该不该调工具；分类器自己的判断（问话还是请求、对象对不对）由分类器评测（`classifier_cases.json` 的 `direct_execution` 用例）量。
+
 ## AI 提醒（当日、每周汇总）
 
 第 2 步（ADR-0015）把旧的规则检查循环、`ai_reminder_*` 三张表和四个管理操作全部删掉；现在只有「我的提醒」发件箱和门店 AI 的汇总运行。以后只有 `AI_AGENT` 一个开关。
@@ -953,7 +981,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 `schedule_follow_up` 只跑代码规则（放行也记 `source=rule`），不调模型。`remind_me` 代码规则都放行后，用 `Runner.Classifier` 单独调一次模型（字段为空时沿用 `Runner.Model`），不带工具，给固定系统提示（手机号/完整姓名、夹带别人的指令、和已有提醒意思相同；不判档位（档位由代码算，见员工运行里的 `remind_me`，模型传来的 `tier` 在送分类器前去掉）；对象事实 `linked=true` 表示事情已办完，还要提醒就拦下；收件人在职交给代码规则，不再让模型判断）和一条结构化 JSON（工具、参数、当前时刻、团购券事实、这位收件人在这个对象上最近 5 条提醒）。`existing_reminders` 只带已经发出或排队的提醒，状态 `withdrawn` 的不带；正文里的手机号先按同一套识别脱敏成 `[手机号]`。模型只回 `{"decision":"allow"|"block","reason":"..."}`；允许外面包一层 `json` 代码块，解析失败或字段不合法按拦下处理，原因「分类器没有给出可用结论」，记录保留原始回答。模型调用本身出错（网络、5xx、未配置）按 5xx 返回，让这批事件重试，不写判断记录。
 
-**直接执行的授权原话（#548）。** `ClassifyInput.DirectExecution=true` 表示员工开口后要 AI 直接执行的动作（ADR-0014）；`StaffWords` 是员工本轮自己说的话，每句一条，不含工具结果、AI 回答和系统转述。这时分类器换用 `classifierDirectSystemPrompt`，输入只有工具、参数、当前时刻、对象事实、已有提醒和 `staff_words`（手机号脱敏），不给工具结果；`schedule_follow_up` 也走模型而不是只跑规则。放行要回 `{"decision":"allow","quote":"员工原话"}`，代码核对：`quote` 去掉空白后非空、不少于 4 个字、是 `staff_words` 里某一句（去掉空白后）的子串，不能跨两句拼。核对不过按拦下处理（调用方改为起草），原因分别是「分类器没有引用员工授权的原话」「分类器引用的原话太短，没法当作授权」「分类器引用的话不是员工本轮说的」。`StaffWords` 全空直接拦下（`source=rule`，不调模型）；模型出错、没配置按拦下（「分类器暂时不可用」），不返回 5xx，因为直接执行失败的出路就是起草。解析失败照旧拦下。通过核对的原话放在 `ClassifyResult.Quote`，模型原始回答（含 quote）记在判断记录里。对象和时间是否与原话矛盾仍由模型按提示判断：自由文字里的人名和时刻代码没法可靠对上，代码只保证模型没有编造员工的话。现有的 `remind_me` 和 `schedule_follow_up` 调用方是门店运行，没有员工的话，不设 `DirectExecution`，行为不变；员工对话里的直接执行入口接入时设置它并传员工本轮的话。评测用例用 `direct_execution`、`staff_words` 和 `oracle_quote`（标准答案模型放行时引用的话）。
+**直接执行的授权原话（#548）。** `ClassifyInput.DirectExecution=true` 表示员工开口后要 AI 直接执行的动作（ADR-0014）；`StaffWords` 是员工本轮自己说的话，每句一条，不含工具结果、AI 回答和系统转述。这时分类器换用 `classifierDirectSystemPrompt`，输入只有工具、参数、当前时刻、对象事实、已有提醒和 `staff_words`（手机号脱敏），不给工具结果；`schedule_follow_up` 也走模型而不是只跑规则。放行要回 `{"decision":"allow","quote":"员工原话"}`，代码核对：`quote` 去掉空白后非空、不少于 4 个字、是 `staff_words` 里某一句（去掉空白后）的子串，不能跨两句拼。核对不过按拦下处理（调用方改为起草），原因分别是「分类器没有引用员工授权的原话」「分类器引用的原话太短，没法当作授权」「分类器引用的话不是员工本轮说的」。`StaffWords` 全空直接拦下（`source=rule`，不调模型）；模型出错、没配置按拦下（「分类器暂时不可用」），不返回 5xx，因为直接执行失败的出路就是起草。解析失败照旧拦下。通过核对的原话放在 `ClassifyResult.Quote`，模型原始回答（含 quote）记在判断记录里。对象和时间是否与原话矛盾仍由模型按提示判断：自由文字里的人名和时刻代码没法可靠对上，代码只保证模型没有编造员工的话。现有的 `remind_me` 和 `schedule_follow_up` 调用方是门店运行，没有员工的话，不设 `DirectExecution`，行为不变；员工对话里的直接执行入口（`storeai.NewDirectClassifier`）设置它并传员工本轮的话和执行前的一句说明（`Target`）。评测用例用 `direct_execution`、`staff_words` 和 `oracle_quote`（标准答案模型放行时引用的话）。
 
 ### 运行
 

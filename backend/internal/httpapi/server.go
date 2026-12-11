@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aftersales"
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/attendance"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -126,6 +127,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 		model = func() ai.Model { return nil }
 	}
 	aiconversations.Register(reg)
+	aidirect.Register(reg)
 	aiconversations.RegisterStream(e, pool)
 	aiconversations.RegisterImages(e, pool)
 	groupbuy.Register(reg, cfg.Groupbuy)

@@ -129,7 +129,7 @@ test('转余额成功后即使弹窗已关闭也刷新两张卡', async ({ page 
   await page.getByRole('option').filter({ hasText: second.id }).click()
   await modal.getByLabel('本金', { exact: true }).fill('10.00')
   await modal.getByLabel('原因', { exact: true }).fill('刷新测试')
-  await modal.getByRole('button', { name: '转过去', exact: true }).click()
+  await modal.getByRole('button', { name: '确认转出', exact: true }).click()
   await blocked.pending
   await page.keyboard.press('Escape')
   await expect(modal).not.toBeVisible()
@@ -640,7 +640,7 @@ test('升级规则累计充值、自动升级、补差价升级及转余额流�
   await transfer.getByLabel('本金', { exact: true }).fill('10.00')
   await transfer.getByLabel('赠送金', { exact: true }).fill('1.00')
   await transfer.getByLabel('原因', { exact: true }).fill('同顾客余额归集')
-  await transfer.getByRole('button', { name: '转过去', exact: true }).click()
+  await transfer.getByRole('button', { name: '确认转出', exact: true }).click()
   await expect(transfer).not.toBeVisible()
   await expect(shown).toContainText('本金 ¥160.00')
   await cardAction(page, shown, '流水')

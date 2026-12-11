@@ -7,6 +7,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -248,5 +249,39 @@ type Operation[I, O any] struct {
 	// 返回值按 JSON 给人看，高风险操作的预览必须含 title 和 rows（用 NewPreview 生成）。
 	// 高风险草稿确认前、草稿组每个高风险步执行前都会先算一遍：预览失败就不执行，草稿保持待确认。
 	Preview func(ctx context.Context, env Env, in *I) (any, error)
+	// LowRisk 标出员工在自己的对话里让 AI 直接执行的低风险操作（ADR-0014）；不标就一律起草。
+	// 只有 AIDraft 操作能标，不能同时标 HighRisk；必须声明反向操作和还原办法。
+	LowRisk *LowRisk[I, O]
 	Handle  func(ctx context.Context, env Env, in *I) (*O, error)
+}
+
+// ErrNotRevertible 由 LowRisk.Capture 返回：这一次的数据撤回不了（例如没有满足反向操作的前提），不直接执行、改为起草。
+// 带原因的写法见 NotRevertible。
+var ErrNotRevertible = errors.New("not revertible")
+
+// NotRevertible 返回一个 ErrNotRevertible，reason 告诉模型和员工为什么这次改成起草。
+func NotRevertible(reason string) error { return &notRevertible{reason: reason} }
+
+type notRevertible struct{ reason string }
+
+func (e *notRevertible) Error() string        { return e.reason }
+func (e *notRevertible) Is(target error) bool { return target == ErrNotRevertible }
+
+// LowRisk 声明一个低风险操作怎么描述、怎么还原：执行时存下还原要用的原值，撤回时用反向操作还原。
+type LowRisk[I, O any] struct {
+	// Inverse 是反向操作的名字，必须是已注册的写操作；撤回就是用撤回人自己的权限去调它。
+	Inverse string
+	// Describe 在执行前严格只读地用一句中文说清这次要改什么（例如「小王休息 20 分钟」），用名字不用编号、不含手机号；
+	// 分类器据它核对对象，对话里「已改：…」也用它。
+	Describe func(ctx context.Context, env Env, in *I) (string, error)
+	// Capture 在执行的同一个事务里、执行前读出撤回要用的原值；这次撤不回就返回 NotRevertible(原因)，改为起草。可为空（不需要原值）。
+	Capture func(ctx context.Context, env Env, in *I) (json.RawMessage, error)
+	// Undo 由参数、执行结果和 Capture 存下的原值算出反向操作的参数（JSON 对象）。
+	Undo func(in *I, out *O, before json.RawMessage) (any, error)
+	// State 读出对象现在的状态指纹（JSON 对象，只放能说明「后来有没有被别人动过」的值，例如最新一条轮牌事件的编号、预约现在的人和时间）。
+	// 执行完马上算一次存下；撤回前再算一次，不一致说明执行之后又被改过，撤回会盖掉别人的改动，所以拒绝。before 是 Capture 存下的原值。
+	State func(ctx context.Context, env Env, in *I, out *O, before json.RawMessage) (any, error)
+	// Lapsed 可为空：撤回前指纹不一致（或一致）时先问它，执行的效果是不是已经自己失效了（例如休息到点自然结束）。
+	// 返回 true 时撤回按成功处理：标已撤回、不再调反向操作、审计写明已自然失效。after 是执行完存下的指纹。
+	Lapsed func(ctx context.Context, env Env, in *I, out *O, before, after json.RawMessage) (bool, error)
 }

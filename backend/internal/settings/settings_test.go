@@ -634,7 +634,7 @@ func TestGetSettingsReturnsGroupsInDisplayOrder(t *testing.T) {
 		{"key": "aftersale", "label": "售后"},
 		{"key": "performance", "label": "业绩与提成"},
 		{"key": "receipt", "label": "小票"},
-		{"key": "ai", "label": "AI 提醒"},
+		{"key": "ai", "label": "AI"},
 	}
 	for _, ch := range s.Channels() {
 		t.Run(ch.Name, func(t *testing.T) {

@@ -83,6 +83,8 @@ type RunResult struct {
 	DraftFeedback []uuid.UUID
 	// DraftIDs 是员工对话这一轮留下的待确认草稿编号：done 事件据此带 outcome=drafts。
 	DraftIDs []uuid.UUID
+	// ActionIDs 是这一轮 AI 直接办了的操作记录编号（ADR-0014）：done 事件的 action_ids。
+	ActionIDs []uuid.UUID
 }
 
 // RunOnce 对全部门店执行一轮：调度器、派发器，然后处理有待处理事件的收件箱。

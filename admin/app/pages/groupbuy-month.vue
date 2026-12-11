@@ -84,7 +84,7 @@ async function saveSettlement() {
     </PageActions>
     <ViewTabs v-model="platform" :items="platformTabs" label="平台" />
 
-    <LoadError v-if="loadError" :title="`${month} 的对账没有读出来`" :hint="loadError" @retry="load()" />
+    <LoadError v-if="loadError" :title="`${month} 的对账加载失败`" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="empty" :title="`这个月${platformTabs.find(p => p.key === platform)?.label}没有核销的券`" hint="也还没录入结算" />
     <template v-else-if="data">
       <!-- 照 Notion 的页面属性：左边灰字属性名，右边值，一行 34px。 -->

@@ -74,7 +74,7 @@ watch(open, async (value) => {
   const { data } = await api.POST('/api/ops/list_staff', { body: {} })
   if (!open.value) return
   if (!data) {
-    toast.add({ title: '员工没有读出来', description: '先找顾客和页面，关掉再打开会重读', color: 'warning' })
+    toast.add({ title: '员工加载失败', description: '可先搜索顾客和页面，关闭后重新打开将重新加载', color: 'warning' })
     return
   }
   staff.value = data.staff
@@ -175,7 +175,7 @@ const groups = computed(() => {
         label: customerName(row),
         description: customerLine(row),
         slot: 'person',
-        hint: '打开档案',
+        hint: '查看档案',
         onSelect: () => go(`/customers/${row.customer.id}`)
       }))
     })
@@ -220,7 +220,7 @@ const groups = computed(() => {
     if (can('booking.manage')) actions.push({ label: `给${name}约时间`, icon: 'i-lucide-clock', onSelect: () => go({ path: '/bookings', query: { book: chosen.customer.id } }) })
     // 搜到不止一位时，第一行动作的行尾写「Tab 换人」。
     const head = actions[0]
-    if (head && customers.value.length > 1) Object.assign(head, { slot: 'action', hint: 'Tab 换人' })
+    if (head && customers.value.length > 1) Object.assign(head, { slot: 'action', hint: 'Tab 切换顾客' })
   }
   const nobody = searchedFor.value === phoneDigits.value && !searching.value && !customers.value.length
   if (looksLikePhone.value && nobody && can('customer.edit')) {
@@ -236,7 +236,7 @@ const groups = computed(() => {
       }
     })
   }
-  if (actions.length) list.push({ id: 'actions', label: '直接做', ignoreFilter: true, items: actions })
+  if (actions.length) list.push({ id: 'actions', label: '快捷操作', ignoreFilter: true, items: actions })
   if (said.value) {
     // 放在最后：输入页面名或顾客名时回车仍然打开搜索结果，说一整句话时只剩这一项。
     list.push({
@@ -271,7 +271,7 @@ const groups = computed(() => {
     :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta' }"
   >
     <template #close>
-      <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false">Esc 关掉</button>
+      <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false">Esc 关闭</button>
     </template>
     <template #person-leading="{ item }">
       <PersonAvatar :name="item.label ?? ''" />

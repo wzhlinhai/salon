@@ -24,7 +24,7 @@ ADR-0013 担心的是改错了要人去追。本 ADR 不靠"AI 足够准"，而�
 - **初始名单**：
   - 轮牌：到岗加入、离岗、临时休息、提前结束休息（`join_rotation`、`leave_rotation`、`rest_staff`、`end_rest`）；
   - 私约占位：登记、取消（`create_block`、`cancel_block`）；
-  - 预约：代顾客预约、改约、确认（`create_appointment`、`reschedule_appointment`、`confirm_appointment`）；
+  - 预约：代顾客预约、改约（`create_appointment`、`reschedule_appointment`）；确认预约（`confirm_appointment`）不进名单，因为预约状态机不允许从已确认退回待确认，没有反向操作；
   - 顾客安全提醒：记录（`add_safety_label`），撤销仍走草稿。
 
   接客、跳过、拖动位置会改变谁接到客人，不进名单。取消预约、爽约、完成预约改不回原样，也不进名单。名单以后要增减，改操作声明，不用另写 ADR。

@@ -165,7 +165,7 @@ onBeforeUnmount(() => {
   <section data-setting="platform_connections" data-testid="platform-connections">
     <h2 class="sec">商家后台</h2>
     <p class="-mt-1 mb-2 text-meta text-muted text-pretty">连接后，AI 可以替你翻美团、点评商家后台（只看不改：不回复、不核销、不改价）。登录在这里由你自己完成，登录信息加密存在本店。</p>
-    <LoadError v-if="error" title="商家后台连接没有读出来" :hint="error" @retry="load()" />
+    <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
     <template v-else>
       <p v-if="!state.enabled" class="mb-2 text-sm text-muted" data-testid="platform-disabled">{{ state.disabled_reason || '连接商家后台暂不可用' }}</p>
@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
       <template #body>
         <div class="space-y-3" data-testid="platform-login">
           <p v-if="login.error" class="text-sm text-error" data-testid="platform-login-error">{{ login.error }}</p>
-          <p v-if="login.shotError" class="text-sm text-error" data-testid="platform-shot-error">画面没有取到：{{ login.shotError }}</p>
+          <p v-if="login.shotError" class="text-sm text-error" data-testid="platform-shot-error">画面获取失败：{{ login.shotError }}</p>
           <p v-if="login.starting" class="text-sm text-muted">正在打开登录页…</p>
           <!-- 限高按比例缩：不能用 object-contain，留白会让点击坐标换算错。 -->
           <img
@@ -225,8 +225,8 @@ onBeforeUnmount(() => {
       </template>
       <template #footer>
         <ModalActions @cancel="closeLogin">
-          <template v-if="!login.session && !login.starting" #leading><span class="text-meta text-muted">登录页没打开，关掉再连一次</span></template>
-          <UButton :disabled="!login.session || login.busy" :title="login.session ? undefined : (login.starting ? '正在打开登录页' : '登录页没打开，关掉再连一次')" :loading="login.finishing" @click="finishLogin">完成连接</UButton>
+          <template v-if="!login.session && !login.starting" #leading><span class="text-meta text-muted">登录页打开失败，请关闭后重新连接</span></template>
+          <UButton :disabled="!login.session || login.busy" :title="login.session ? undefined : (login.starting ? '正在打开登录页' : '登录页打开失败，请关闭后重新连接')" :loading="login.finishing" @click="finishLogin">完成连接</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
         <p class="text-sm">断开后 AI 读不了{{ confirming?.label }}商家后台，本店存的登录信息会删掉；要再用得重新扫码或收短信登录。</p>
       </template>
       <template #footer>
-        <ModalActions cancel-label="不断开" @cancel="confirming = null">
+        <ModalActions cancel-label="取消" @cancel="confirming = null">
           <UButton color="error" :loading="disconnecting" @click="disconnect">断开</UButton>
         </ModalActions>
       </template>

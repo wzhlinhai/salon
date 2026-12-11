@@ -146,7 +146,7 @@ function appointmentRow(entry: Appointment): Row {
   }
   // 到点没来的口径在 utils/storeClock.ts，和预约页共用；多半不来了的已在 rows 里滤掉。
   const late = minutesLate(entry.starts_at, now.value)
-  if (late) return { ...base, title, state: 'late', tag: `过了 ${late} 分钟没到 · 打个电话` }
+  if (late) return { ...base, title, state: 'late', tag: `超时 ${late} 分钟未到店 · 需联系` }
   return { ...base, title, state: 'waiting', tag: entry.status === 'pending' ? '待确认' : '' }
 }
 
@@ -202,10 +202,10 @@ const done = computed(() => {
   if (totals.value) {
     const guests = Number(totals.value.guest_total)
     if (!guests) return ''
-    return `做完 ${formatGuest(totals.value.guest_total)} 位 · ${yuan(totals.value.service_revenue)}`
+    return `已完成 ${formatGuest(totals.value.guest_total)} 位 · ${yuan(totals.value.service_revenue)}`
   }
   const count = entries.value.filter(entry => entry.kind === 'appointment' && entry.status === 'completed').length
-  return count ? `做完 ${count} 位` : ''
+  return count ? `已完成 ${count} 位` : ''
 })
 
 // 两小时以后的也收成一行：还有几位，下一位几点、是谁。
@@ -242,14 +242,14 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 <template>
   <section data-testid="home-next" class="min-w-0">
     <header class="mb-3 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">接下来</h2>
+      <h2 class="text-base font-semibold">今日预约</h2>
       <span class="text-meta text-muted tabular-nums">{{ dateLabel }}</span>
       <NuxtLink v-if="can('booking.manage')" to="/bookings" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
         打开预约<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
       </NuxtLink>
     </header>
 
-    <LoadError v-if="failed" title="今天的预约没有读出来" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed" title="今日预约加载失败" :hint="failed" @retry="load()" />
     <p v-else-if="empty" class="py-2 text-sm text-muted">今天还没有预约。</p>
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
@@ -272,7 +272,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
             <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" :class="row.state === 'hold' && 'text-muted'">
               <span v-if="!props.staffId" class="grid size-5 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" :title="row.who" aria-hidden="true">{{ row.who.slice(0, 1) }}</span>
               <span v-if="!props.staffId" class="sr-only">{{ row.who }}：</span>
-              <span v-if="row.state === 'serving'" class="sr-only">正在做：</span>
+              <span v-if="row.state === 'serving'" class="sr-only">服务中：</span>
               <span class="font-medium">{{ row.title }}</span>
               <span v-if="row.items">{{ row.items }}</span>
               <span v-if="row.tag" class="tag bg-tag-yellow">{{ row.tag }}</span>
@@ -295,7 +295,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
       <li v-if="!rows.length" class="row" data-testid="next-none">
         <span class="time" />
         <span class="rail"><i class="dot" /></span>
-        <span class="body text-sm text-muted">两小时内没有预约，也没有在做的</span>
+        <span class="body text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
       </li>
       <li v-if="later" class="row" data-testid="next-later">
         <span class="time">之后</span>

@@ -40,7 +40,7 @@ const lines = ref<Line[]>([])
 
 const minDate = computed(() => addDays(props.businessDate, -props.windowDays))
 const orderItems = computed(() => [
-  { label: ordersLoading.value ? '读取中…' : (orders.value.length ? '选一单' : '这天没有结了账的单'), value: NONE },
+  { label: ordersLoading.value ? '加载中…' : (orders.value.length ? '选择原单' : '当日没有已结账订单'), value: NONE },
   ...orders.value.map(o => ({ label: `${props.customerName(o.customer_id)} · ${orderItemNames(o)} · 应收 ${o.receivable}`, value: o.id }))
 ])
 const typeItems = (Object.keys(aftersaleTypeLabels) as Aftersale['type'][]).map(value => ({ value, label: aftersaleTypeLabels[value] }))
@@ -66,11 +66,11 @@ const status = computed(() => {
 const blocked = computed(() => {
   if (orderID.value === NONE || !refundable.value) return '先选原单'
   if (!refundable.value.within_window) return `已过售后期限（到 ${shortDate(refundable.value.window_ends_on)}）`
-  if (!reason.value.trim()) return '写一句原因'
+  if (!reason.value.trim()) return '请填写原因'
   if (refund.value) {
-    if (!limit.value) return '这单没有可退的钱'
-    if (!lines.value.length || lines.value.some(l => cents(l.amount) <= 0 || (l.method === 'card_principal' && !l.card_id))) return '把每一笔退款填完整'
-    if (total.value > limit.value) return '退的比可退的多'
+    if (!limit.value) return '该订单无可退金额'
+    if (!lines.value.length || lines.value.some(l => cents(l.amount) <= 0 || (l.method === 'card_principal' && !l.card_id))) return '请完整填写每笔退款'
+    if (total.value > limit.value) return '退款金额超过可退金额'
     if (type.value === 'full_refund' && total.value !== limit.value) return '全额退款要正好退完可退的钱'
   }
   return ''
@@ -205,7 +205,7 @@ async function save() {
 <template>
   <UModal
     v-model:open="open"
-    title="办售后"
+    title="新建售后单"
     description="提交后等审批，批准了才退钱。"
     :ui="{ content: 'sm:max-w-[600px]' }"
   >
@@ -220,7 +220,7 @@ async function save() {
             </p>
             <p class="truncate text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
           </div>
-          <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">换一单</UButton>
+          <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
         </div>
         <div v-else class="grid grid-cols-[10rem_minmax(0,1fr)] gap-4">
           <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>
@@ -232,16 +232,16 @@ async function save() {
           这单的售后期限到 {{ shortDate(refundable.window_ends_on) }}，已经过了。
         </p>
         <p v-else-if="refundable && refundable.pending_count" class="text-meta text-muted">这单已有 {{ refundable.pending_count }} 张售后单在等审批。</p>
-        <UFormField label="怎么处理">
+        <UFormField label="处理方式">
           <MethodPicker v-model="type" :items="typeItems" label="售后类型" />
         </UFormField>
         <UFormField label="原因">
           <UTextarea v-model="reason" :maxlength="200" :rows="2" placeholder="比如：烫后卷度不满意" class="w-full" aria-label="原因" data-testid="aftersale-reason" />
         </UFormField>
-        <FieldGroup v-if="refund" label="怎么退">
+        <FieldGroup v-if="refund" label="退款方式">
           <div v-for="(line, i) in lines" :key="i" class="flex items-center gap-2" data-testid="refund-line">
             <USelect :model-value="line.method" :items="methodItems" class="w-32" aria-label="退款方式" @update:model-value="pickMethod(line, $event as Method)" />
-            <USelect v-if="line.method === 'card_principal'" v-model="line.card_id" :items="cardItems" class="min-w-0 flex-1" aria-label="退回哪张卡" />
+            <USelect v-if="line.method === 'card_principal'" v-model="line.card_id" :items="cardItems" class="min-w-0 flex-1" aria-label="退款至卡" />
             <UInput v-model="line.amount" inputmode="decimal" placeholder="金额" class="w-32" :class="line.method === 'card_principal' ? '' : 'ms-auto'" aria-label="退款金额" />
             <UButton color="error" variant="ghost" icon="i-lucide-x" :aria-label="`去掉第 ${i + 1} 笔`" @click="lines.splice(i, 1)" />
           </div>
