@@ -553,3 +553,28 @@ func TestEmployeeRunDraftToolsFollowPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestEmployeeRunCannotCallFillOrder(t *testing.T) {
+	// 填槽位开单（#615）只给员工对话：员工后台运行没有点选卡片，工具单上没有它；模型自己写出这个名字也只得到工具错误，不产生草稿，候选也不会进模型。
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn("fill_order", map[string]any{"new_customer": map[string]any{"name": "戊", "gender": "female"}, "items": []any{}}),
+		finalTurn("好"),
+	}}
+	shop, _, _, runner, now := draftRunSetup(t, model)
+	runOnce(t, shop, now, runner.Run)
+	if names := model.toolNames(0); contains(names, "fill_order") {
+		t.Fatalf("employee run tools = %v", names)
+	}
+	if n := draftCount(t, shop); n != 0 {
+		t.Fatalf("employee run created %d drafts via fill_order", n)
+	}
+	var toolResult string
+	for _, message := range model.messages[len(model.messages)-1] {
+		if message.Role == ai.RoleTool {
+			toolResult = message.Content
+		}
+	}
+	if !strings.Contains(toolResult, "工具不存在或不可用：fill_order") {
+		t.Fatalf("tool result = %q", toolResult)
+	}
+}

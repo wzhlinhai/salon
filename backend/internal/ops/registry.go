@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -48,6 +49,8 @@ type entry struct {
 	preview func(ctx context.Context, env Env, args []byte) (any, error)
 	// lowRisk 是低风险声明（ADR-0014）；不是低风险操作时为空。
 	lowRisk *lowRiskEntry
+	// replaces 是填槽位的起草工具在员工对话里代替的 AIDraft 操作（Operation.Replaces）。
+	replaces []string
 }
 
 // Registry 保存所有已声明的操作。
@@ -91,6 +94,9 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 			panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 		}
 	}
+	if len(op.Replaces) > 0 && (op.AI != AIManageDraft || !strings.HasPrefix(op.Name, FillPrefix)) {
+		panic(fmt.Sprintf("ops: invalid operation %q: only fill tools can replace other operations", op.Name))
+	}
 	if _, dup := r.ops[op.Name]; dup {
 		panic(fmt.Sprintf("ops: duplicate operation %q", op.Name))
 	}
@@ -112,6 +118,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		phased:            op.Phased,
 		locking:           op.Locking,
 		self:              op.Self,
+		replaces:          append([]string{}, op.Replaces...),
 		call: func(ctx context.Context, env Env, args []byte) (any, error) {
 			in, err := decodeArgs[I](op.Name, args)
 			if err != nil {
@@ -200,8 +207,8 @@ func validate(name string, kind Kind, perm Permission, ai AIMode, draftView []Pe
 		return errors.New("AI mode is required")
 	case kind == Write && ai == AIDirect:
 		return errors.New("write operations cannot be executed by AI directly; use AIDraft or AINone (ADR-0004)")
-	case ai == AIManageDraft && (kind != Write || (name != "create_draft" && name != "update_draft_params" && name != "reject_draft" && name != ComposeDraft)):
-		return errors.New("draft control mode is reserved for draft metadata operations")
+	case ai == AIManageDraft && (kind != Write || (name != "create_draft" && name != "update_draft_params" && name != "reject_draft" && name != ComposeDraft && !strings.HasPrefix(name, FillPrefix))):
+		return errors.New("draft control mode is reserved for draft metadata operations and fill tools")
 	case len(draftView) > 0 && ai != AIDraft:
 		return errors.New("draft view requirements are only allowed on AIDraft operations")
 	case !hasHandler:

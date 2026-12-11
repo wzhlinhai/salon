@@ -827,6 +827,18 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 10. 视图：`Draft`（`list_drafts`、`get_draft`、待处理里带出的草稿、`ViewsByIDs`、对话的 `drafts`）对组合草稿多一个 `steps` 数组，每项 `{seq, operation, params, preview, result}`（`result` 确认前为 null）；单张草稿**省略** `steps`（`omitempty`），前端按它是否存在、或 `operation === 'compose_draft'` 区分。组合草稿不另算整体预览（`preview` 为空），用各步自己的 `preview`。
 11. 结果回传：员工对话收到的「【草稿结果】」说明里，确认了的草稿带上每步的操作名、结果编号和状态：「草稿「摘要」已确认。执行结果：第 1 步 open_order 结果编号 … 状态 open；第 2 步 checkout_orders …」。单张草稿统一成「…已确认。执行结果：操作名 结果编号 …」（原来单张草稿确认后不回传结果；迁移 00076 为此给 `ai_drafts` 加了 `result` 列，只存给对话用，不进草稿视图）。编号和状态取执行结果顶层、`items` 各项和一层子对象里的 `id`、`status`（`drafts.FactsOf`）。
 
+### 开单填槽位（`fill_order`，#615，ADR-0019）
+
+员工对话里开单不再让模型查顾客、项目、员工再拼 `open_order`，改为一次调用 `fill_order`：模型只把员工原话填进槽位，后端认人、认项目、分岗位、起草。代码在 `internal/slotfill`（槽位和卡片的类型，叶子包）和 `internal/slotfill/filler`（解析和两个操作）。
+
+1. 操作：`fill_order`（Write，`perm.OrderCreate`，`AIManageDraft`，`Replaces: ["open_order"]`）只进员工对话；`ChatTools` 里有它就不再列 `open_order`，模型直接调 `open_order` 被 `CallChatTool` 拒绝，错误指向 `fill_order`。`Replaces` 只能声明在 `fill_` 开头的 `AIManageDraft` 操作上（注册时检查）。员工后台运行（`storeai` 的提醒、例行任务）没有点选卡片，不认填槽位工具：`Registry.DraftTool` 不含它们，工具单里没有，模型写出名字也不执行；员工对话按 `DraftTool || FillTool` 当起草工具算。人工页面和草稿组照常用 `open_order`。`submit_fill`（Write，`ops.LoggedIn`，`AINone`）给前端点选卡片用，按 `op` 对应操作的权限再授权。
+2. 槽位 `OrderSlots`：`customer {text, id?}` 或 `new_customer {name, phone?}`（只填一个，都填是工具错误）、`gender`、`designated`、`items[] {item {text, id?}, staff[] {who {text, id?}, role?}}`、`paper_date`、`utterance`、`summary`。
+3. 解析（`resolve.go`）：顾客按 `id`（看得到、没合并才算），否则 11 位按手机号、4 位按后四位，其余走 `alias.Resolve`，只留 `customers.CanView` 看得到、没合并的；项目只认在售的；员工只认在职的，「我、我自己、自己、本人」是调用者。名字类都按「名字完全相同 → 别名完全相同 → 包含」逐层找。性别：说了的为准，其次顾客档案。员工按 `role` 对岗位名（先全等再包含），没说岗位按顺序填岗位 1、2…；说的人比项目岗位多、项目不要人做却说了人，都是工具错误，列出项目的岗位。
+4. 结果：`drafted`（`draft` 是建成的草稿，和起草工具一样；新客是 `create_customer` 加 `open_order` 的草稿组，开单步引用 `$1.customer.id`）；`choose`（`fields` 是要点选的槽位路径，`choices` 是卡片：`{op, slots, fields [{path, text, question?, candidates [{id, label, hint?}], more?}]}`，按叫法找到的每个槽位最多 5 个候选（`more` 表示还有），顾客的 `label` 是名字加打码手机号，`hint` 是员工岗位或「别名」）；`missing`（`fields` 是缺的槽位，`ask` 是拼好的一句问话）。缺项先于点选。指定默认：有人做就按指定开。摘要不填时生成「开单：王姐，剪发（阿峰）」。
+5. 卡片只给人看：`ai.Chat.Ask` 在填槽工具的结果里取出 `choices`（`takeChoices`），带上 `tool_call_id`，发给模型的结果里没有候选，回答存库时写进 `ai_conversation_messages.choices`（迁移 00108，jsonb 数组；应用角色只能改 `choices` 和 `draft_ids` 两列）。对话消息（`get_ai_conversation`）每条带 `choices`（没有是空数组）。流里另推一种事件 `choices`（`{"card": …, "run_id"}`），前端暂不处理。
+6. 点选：前端把选中的编号填进槽位（`gender` 填值，其余填进路径指的 `id`），调 `submit_fill {op, slots, message_id?, tool_call_id}`。带 `message_id` 时在一个事务里锁住这条回答（只能是自己对话里的 assistant 消息，否则 404），按 `tool_call_id` 找卡片（找不到 409「这条回答里没有这张点选卡片」，已起草 409「这张卡片已经选过、起好草稿了」），重新解析：起草了就把草稿编号写进卡片的 `draft_id` 和这条回答的 `draft_ids`，`fields` 清空；还要点选就换上新的槽位和候选；缺东西就清空 `fields`、写上 `ask`，员工在对话里接着说。点选时缺性别也出成卡片上的点选，不问；点完项目、这个项目要人做却没说谁做时也在卡片上接着点（对话里补的话模型会从原话重填，点过的编号带不过去）：槽位里添一位 `{who {text: 岗位名}, role: 岗位名}`，`fields` 里是 `items[i].staff[0].who`，`question` 是「「剪发」谁做？」，候选是这个项目第一个岗位的在职员工，这个岗位没人时是全部在职员工，不截断。
+7. 评测：`fill_order` 的期望调用写 `oracle_args` 和 `draft`，按起出的草稿打分（见 `docs/ai-eval/README.md`）。
+
 ## AI 直接执行（#644，ADR-0014）
 
 员工在自己的对话里明确要求改一项小数据时，AI 不起草、直接改好，改完留记录、当天营业日内能撤回。其余一切仍是草稿。代码在 `internal/aidirect`，操作声明在 `ops`（`LowRisk`）。

@@ -252,7 +252,10 @@ type Operation[I, O any] struct {
 	// LowRisk 标出员工在自己的对话里让 AI 直接执行的低风险操作（ADR-0014）；不标就一律起草。
 	// 只有 AIDraft 操作能标，不能同时标 HighRisk；必须声明反向操作和还原办法。
 	LowRisk *LowRisk[I, O]
-	Handle  func(ctx context.Context, env Env, in *I) (*O, error)
+	// Replaces 只给填槽位的起草工具（FillPrefix 开头的 AIManageDraft 操作，工单 #615）：员工对话里由它代替这些 AIDraft 操作，
+	// 调用者能用它时，这些操作不进对话工具、tool_search 也取不到，模型直接调会被拒绝；草稿组的步骤、人工页面和员工后台运行照常用它们。
+	Replaces []string
+	Handle   func(ctx context.Context, env Env, in *I) (*O, error)
 }
 
 // ErrNotRevertible 由 LowRisk.Capture 返回：这一次的数据撤回不了（例如没有满足反向操作的前提），不直接执行、改为起草。

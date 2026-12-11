@@ -3,7 +3,7 @@ import { MAX_MESSAGE } from '~/composables/useAiChat'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待处理"里由人确认。
-const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
+const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
@@ -40,8 +40,8 @@ watch(text, (value) => {
   if (starter.value && !value.startsWith(starter.value.prefix ?? '')) starter.value = null
 })
 
-// AI 在回话、旧对话在打开、正在撤回时，不发新话也不撤回。
-const busy = computed(() => sending.value || loadingConversation.value || rewinding.value)
+// AI 在回话、旧对话在打开、正在撤回、正在取记录（点卡片后、确认草稿后）时，不发新话也不撤回：这时发的话会被丢下。
+const busy = computed(() => sending.value || loadingConversation.value || rewinding.value || syncing.value)
 
 // 撤回、修改后点的按钮跟着那句话没了，焦点放回输入框；修改的光标放在末尾接着改。
 async function focusEnd() {
@@ -237,6 +237,9 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 <div v-if="entry.actions?.length" class="space-y-1">
                   <AiAction v-for="action in entry.actions" :key="action.id" :action="action" />
                 </div>
+                <template v-if="entry.id">
+                  <AiChoiceCard v-for="card in entry.choices ?? []" :key="card.tool_call_id" :card="card" :message-id="entry.id" />
+                </template>
                 <DraftCard v-for="draft in entry.drafts ?? []" :key="draft.id" :draft="draft" compact />
               </div>
               <UButton

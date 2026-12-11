@@ -25,11 +25,21 @@ type CaseMessage struct {
 
 // ExpectedCall 是一条期望的工具调用；Tool 与 AnyOf 二选一，Args 是参数子集。
 // AnyOfArgs 与 AnyOf 平行，可为每个备选工具给出不同的参数子集。
+// OracleArgs 只给 oracle 发调用用，不参与打分：填槽工具（fill_order）的参数是员工原话，
+// 模型怎么转述都算对，所以这类调用改由 Draft 判它最后起出的草稿（#615）。
 type ExpectedCall struct {
-	Tool      string           `json:"tool,omitempty"`
-	AnyOf     []string         `json:"any_of,omitempty"`
-	Args      map[string]any   `json:"args,omitempty"`
-	AnyOfArgs []map[string]any `json:"any_of_args,omitempty"`
+	Tool       string           `json:"tool,omitempty"`
+	AnyOf      []string         `json:"any_of,omitempty"`
+	Args       map[string]any   `json:"args,omitempty"`
+	AnyOfArgs  []map[string]any `json:"any_of_args,omitempty"`
+	OracleArgs map[string]any   `json:"oracle_args,omitempty"`
+	Draft      *ExpectedDraft   `json:"draft,omitempty"`
+}
+
+// ExpectedDraft 是这条调用应当起出的草稿：按操作名取还没对上的第一张草稿，Params 是参数子集。
+type ExpectedDraft struct {
+	Operation string         `json:"operation"`
+	Params    map[string]any `json:"params,omitempty"`
 }
 
 // CaseMemory 是用例预置的一份已召回的记忆：这一轮对话开始前，员工之前留下的做法或纠正。

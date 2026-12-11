@@ -190,7 +190,8 @@ func TestMovedLinesLiveInSkillBodies(t *testing.T) {
 	for _, skill := range Skills() {
 		body[skill.Name] = skill.Body
 	}
-	for _, want := range []string{"`search_customers`", "`list_items`", "`quote_item_price`", "`list_customer_cards`", "先问员工"} {
+	// 工单 #615 起开单用填槽位的 fill_order：顾客、项目、员工由后端查，技能里不再教先查。
+	for _, want := range []string{"`fill_order`", "`quote_item_price`", "`list_customer_cards`", "在卡片上点选"} {
 		if !strings.Contains(body["order_checkout"], want) {
 			t.Fatalf("order_checkout lacks %q", want)
 		}

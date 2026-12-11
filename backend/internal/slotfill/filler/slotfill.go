@@ -1,0 +1,112 @@
+package filler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/slotfill"
+)
+
+// SubmitFillInput 是员工在点选卡片上选好后提交的槽位。
+type SubmitFillInput struct {
+	Op         string              `json:"op" enum:"fill_order" doc:"卡片上的填槽位工具"`
+	Slots      slotfill.OrderSlots `json:"slots" doc:"卡片上的槽位，选中的编号已经填进对应路径"`
+	MessageID  *uuid.UUID          `json:"message_id,omitempty" doc:"卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到"`
+	ToolCallID string              `json:"tool_call_id,omitempty" maxLength:"100" doc:"卡片的 tool_call_id，和 message_id 一起给"`
+}
+
+// Register 声明开单的填槽位工具 fill_order 和员工点选后提交的 submit_fill。
+func Register(r *ops.Registry) {
+	ops.Register(r, ops.Operation[slotfill.OrderSlots, FillResult]{
+		Name:       slotfill.OpFillOrder,
+		Summary:    "开单：只把员工原话里的顾客、项目、员工叫法填进槽位，后端查清楚后起草开单草稿；有重名等要员工选的，后端给员工出点选卡片，缺项时返回一句问话照问",
+		Kind:       ops.Write,
+		Permission: perm.OrderCreate,
+		AI:         ops.AIManageDraft,
+		Replaces:   []string{"open_order"},
+		Handle: func(ctx context.Context, env ops.Env, in *slotfill.OrderSlots) (*FillResult, error) {
+			return fillOrder(ctx, env, r, *in, false)
+		},
+	})
+	ops.Register(r, ops.Operation[SubmitFillInput, FillResult]{
+		Name:       "submit_fill",
+		Summary:    "员工在 AI 给的点选卡片上选好后提交：按选中的顾客、项目、员工起草，和对话里起草的草稿一样待人确认",
+		Kind:       ops.Write,
+		Permission: ops.LoggedIn,
+		AI:         ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *SubmitFillInput) (*FillResult, error) {
+			return submit(ctx, env, r, in)
+		},
+	})
+}
+
+// submit 按卡片带回来的槽位重新解析起草；权限按底下的填槽位工具算。给了 message_id 就把结果记回那张卡片。
+func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInput) (*FillResult, error) {
+	if err := r.Authorize(env.Caller, in.Op); err != nil {
+		return nil, err
+	}
+	var msg *dbgen.AiConversationMessage
+	var cards []slotfill.FillCard
+	at := -1
+	if in.MessageID != nil {
+		row, err := env.Q.LockOwnAIConversationMessage(ctx, dbgen.LockOwnAIConversationMessageParams{StoreID: env.Caller.StoreID, ID: *in.MessageID, StaffID: env.Caller.StaffID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ops.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		msg = &row
+		if err := json.Unmarshal(row.Choices, &cards); err != nil {
+			return nil, err
+		}
+		at = slices.IndexFunc(cards, func(c slotfill.FillCard) bool { return c.ToolCallID == in.ToolCallID })
+		if at < 0 {
+			return nil, ops.Rule("这条回答里没有这张点选卡片")
+		}
+		if cards[at].DraftID != nil {
+			return nil, ops.Rule("这张卡片已经选过、起好草稿了")
+		}
+	}
+	out, err := fillOrder(ctx, env, r, in.Slots, true)
+	if err != nil {
+		return nil, err
+	}
+	if out.Choices != nil {
+		out.Choices.ToolCallID = in.ToolCallID
+	}
+	if msg == nil {
+		return out, nil
+	}
+	card := &cards[at]
+	card.Ask = out.Ask
+	card.Fields = []slotfill.FillField{}
+	draftIDs := msg.DraftIds
+	switch out.Status {
+	case StatusDrafted:
+		card.Slots = in.Slots
+		card.DraftID = idPtr(out.Draft.ID)
+		draftIDs = append(draftIDs, out.Draft.ID)
+	case StatusChoose:
+		card.Slots = out.Choices.Slots
+		card.Fields = out.Choices.Fields
+	default:
+		card.Slots = in.Slots
+	}
+	raw, err := json.Marshal(cards)
+	if err != nil {
+		return nil, err
+	}
+	if err := env.Q.SetAIConversationMessageChoices(ctx, dbgen.SetAIConversationMessageChoicesParams{Choices: raw, DraftIds: draftIDs, StoreID: env.Caller.StoreID, ID: msg.ID}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
