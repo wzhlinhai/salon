@@ -335,7 +335,8 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 		rc.mcp = r.MCP.Open(ctx, rc.runKind(), mcpArgsCheck(in.Tx, in.StoreID))
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
-	if rc.digest == nil && !rc.storeRun {
+	// 员工运行核对提醒正文的数字；趋势简报的门店运行核对简报正文的数字（#641）。
+	if rc.digest == nil && (!rc.storeRun || hasTrendEvent(rc.events)) {
 		rc.seedNumberFacts(system.Content, history)
 	}
 	tools := rc.tools()
@@ -543,7 +544,9 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		tools = append(append(append(append(tools, memoryTools...), storeRunTools...), ai.DelegateTool), ai.LoadSkillTool)
+		tools = append(append(tools, memoryTools...), storeRunTools...)
+		tools = append(tools, rc.trendTools()...)
+		tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
 		return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
 	}
 	if rc.digest != nil {
@@ -616,6 +619,19 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 	case "assign_revisit":
 		if rc.storeRun {
 			return rc.assignRevisit(ctx, args)
+		}
+	case "save_trend_brief":
+		// 只在带趋势简报事件的门店运行里能用：别的运行里这个工具不在工具表，模型凭空调也不行。
+		if !rc.storeRun || !hasTrendEvent(rc.events) {
+			return nil, ops.Rule("工具不存在或不可用：" + name)
+		}
+		return rc.saveTrendBrief(ctx, args)
+	case "add_trend_keywords", "add_trend_accounts":
+		if rc.storeRun {
+			if !hasTrendDraftEvent(rc.events) {
+				return nil, ops.Rule("工具不存在或不可用：" + name)
+			}
+			return rc.draftTrendList(ctx, name, args)
 		}
 	case "remind_me":
 		if !rc.storeRun && rc.digest == nil {
@@ -1258,7 +1274,7 @@ func mixedDigestEvents(events []dbgen.AiInboxEvent) bool {
 
 func isWriteTool(name string) bool {
 	switch name {
-	case "schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "assign_revisit":
+	case "schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "assign_revisit", "save_trend_brief", "add_trend_keywords", "add_trend_accounts":
 		return true
 	default:
 		return false

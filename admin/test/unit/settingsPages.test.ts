@@ -15,6 +15,10 @@ describe('settingSections', () => {
   it('有连接商家后台权限的人多一组商家后台，在顾客来源和修改记录之间', () => {
     expect(settingSections(groups, true, true).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'platforms', 'changes'])
   })
+
+  it('能看趋势报表的人多一组行业趋势，在顾客来源之后', () => {
+    expect(settingSections(groups, true, true, true).map(s => s.key)).toEqual(['store', 'business', 'ai', 'sources', 'trends', 'platforms', 'changes'])
+  })
 })
 
 describe('currentSection', () => {

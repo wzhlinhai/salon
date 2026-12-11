@@ -109,7 +109,7 @@ func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeai.AIAlertCheck) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeai.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief) {
 			timers = append(timers, timer)
 		}
 	}

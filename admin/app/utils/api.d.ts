@@ -174,6 +174,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/add_trend_accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 往行业趋势追踪的公众号名单里加公众号（最多 20 个） */
+        post: operations["add_trend_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/add_trend_keywords": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 往行业趋势追踪的关键词名单里加词（最多 20 个） */
+        post: operations["add_trend_keywords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/adjust_card": {
         parameters: {
             query?: never;
@@ -1058,6 +1092,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/delete_trend_account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从行业趋势追踪的公众号名单里删一个公众号 */
+        post: operations["delete_trend_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/delete_trend_keyword": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从行业趋势追踪的关键词名单里删一个词 */
+        post: operations["delete_trend_keyword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/disconnect_platform": {
         parameters: {
             query?: never;
@@ -1732,6 +1800,57 @@ export interface paths {
         put?: never;
         /** 查看卡内余额逐日变动 */
         post: operations["get_stored_value_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_trend_overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看行业趋势功能是否开启、各来源的状态、本月调用量和最近一期周简报 */
+        post: operations["get_trend_overview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_trend_series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看各关键词近几周的行业热度趋势 */
+        post: operations["get_trend_series"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_trend_snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看最近一周各关键词的行业热度快照（对照上一周）和本周收到的公众号文章；内容是外部来源的参考数据 */
+        post: operations["get_trend_snapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2854,6 +2973,40 @@ export interface paths {
         put?: never;
         /** 查看营业日每位员工执行的班次 */
         post: operations["list_staff_shifts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_trend_accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出行业趋势追踪的公众号名单 */
+        post: operations["list_trend_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_trend_keywords": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出行业趋势追踪的关键词名单 */
+        post: operations["list_trend_keywords"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4770,6 +4923,18 @@ export interface components {
              */
             days?: number;
         };
+        AccountItem: {
+            id: string;
+            name: string;
+        };
+        AccountList: {
+            items: components["schemas"]["AccountItem"][];
+            /**
+             * Format: int64
+             * @description 名单上限
+             */
+            limit: number;
+        };
         ActionView: {
             id: string;
             /** @description 被直接执行的操作名，例如 rest_staff */
@@ -4788,6 +4953,10 @@ export interface components {
             kind: "staff" | "customer";
             name: string;
         };
+        AddAccountsInput: {
+            /** @description 要加的公众号名字，每个 1 到 40 字；已在名单里的跳过。名单最多 20 个 */
+            names: string[];
+        };
         AddCustomerAliasInput: {
             /** @description 员工说的叫法 */
             alias: string;
@@ -4797,6 +4966,10 @@ export interface components {
             /** @description 员工说的叫法 */
             alias: string;
             id: string;
+        };
+        AddKeywordsInput: {
+            /** @description 要加的关键词，每个 1 到 20 字；已在名单里的跳过。名单最多 20 个 */
+            keywords: string[];
         };
         AddOrderItemInput: {
             item: components["schemas"]["OrderItemInput"];
@@ -6440,6 +6613,12 @@ export interface components {
         DeleteAIMemoryFileResult: {
             path: string;
         };
+        DeleteAccountInput: {
+            id: string;
+        };
+        DeleteKeywordInput: {
+            id: string;
+        };
         DeletePayrollAdjustmentInput: {
             id: string;
         };
@@ -7104,6 +7283,45 @@ export interface components {
         JoinRotationInput: {
             queue_id: string;
             staff_id: string;
+        };
+        KeywordItem: {
+            id: string;
+            keyword: string;
+        };
+        KeywordList: {
+            items: components["schemas"]["KeywordItem"][];
+            /**
+             * Format: int64
+             * @description 名单上限
+             */
+            limit: number;
+        };
+        KeywordSeries: {
+            keyword: string;
+            platforms: components["schemas"]["SeriesPlatform"][];
+        };
+        KeywordTrend: {
+            keyword: string;
+            /**
+             * Format: int64
+             * @description 互动中位数比上周变化的百分比，上周中位数为 0 或没有上周时为空
+             */
+            median_change_percent?: number | null;
+            /** @enum {string} */
+            platform: "xiaohongshu" | "douyin";
+            /** @description 上一周的快照；没有就为空 */
+            previous_week?: components["schemas"]["TrendWeek"];
+            /**
+             * @description 涨跌信号，按互动中位数比上周变化 20% 判断；new 是没有上周快照，insufficient 是样本太少，这两种不写涨跌
+             * @enum {string}
+             */
+            signal: "new" | "insufficient" | "rising" | "falling" | "flat";
+            this_week: components["schemas"]["TrendWeek"];
+            /**
+             * Format: int64
+             * @description 互动最高的一条占互动合计的百分比；很高说明是一条爆款带起的
+             */
+            top_share_percent: number;
         };
         LeaveRotationInput: {
             queue_id: string;
@@ -8842,6 +9060,11 @@ export interface components {
             message_id: string;
             title: string;
         };
+        SeriesPlatform: {
+            /** @enum {string} */
+            platform: "xiaohongshu" | "douyin";
+            weeks: components["schemas"]["TrendWeek"][];
+        };
         ServiceHistory: {
             items: components["schemas"]["ServiceHistoryItem"][];
             /** Format: int64 */
@@ -9274,6 +9497,14 @@ export interface components {
             close: string;
             open: string;
         };
+        TopPost: {
+            /** Format: int64 */
+            interaction: number;
+            /** Format: date-time */
+            published_at: string;
+            title: string;
+            url: string;
+        };
         Totals: {
             amount: string;
             outstanding: string;
@@ -9285,6 +9516,112 @@ export interface components {
             principal: string;
             reason: string;
             to_card_id: string;
+        };
+        TrendArticle: {
+            account: string;
+            /** Format: date-time */
+            published_at: string;
+            summary: string;
+            title: string;
+            url: string;
+        };
+        TrendBrief: {
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            week_start: string;
+        };
+        TrendListInput: Record<string, never>;
+        TrendOverview: {
+            /** @description 最近一期简报，还没有就为空 */
+            brief?: components["schemas"]["TrendBrief"];
+            /** @description 本月请求数已到上限：采集已停，下个月才恢复；页面要提示，免得以为是来源出了问题 */
+            capped: boolean;
+            /** @description 有没有配置来源；false 是「没开」 */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description 本月已向来源发的请求数
+             */
+            month_calls: number;
+            /**
+             * Format: int64
+             * @description 每月请求数上限
+             */
+            monthly_limit: number;
+            sources: components["schemas"]["TrendSourceStatus"][];
+        };
+        TrendOverviewInput: Record<string, never>;
+        TrendSeries: {
+            keywords: components["schemas"]["KeywordSeries"][];
+        };
+        TrendSeriesInput: {
+            /**
+             * Format: int64
+             * @description 最近几周，不填为 8
+             */
+            weeks?: number;
+        };
+        TrendSnapshot: {
+            /** @description 本周收到的公众号文章，最多 50 篇 */
+            articles: components["schemas"]["TrendArticle"][];
+            /** @description 按互动中位数涨幅从高到低；没有涨幅的按词排在后面 */
+            keywords: components["schemas"]["KeywordTrend"][];
+            /** @description 最近一次采集的那一周的周一；还没采过就为空 */
+            week_start?: string;
+        };
+        TrendSnapshotInput: Record<string, never>;
+        TrendSourceStatus: {
+            /** @description 平台中文名 */
+            label: string;
+            /**
+             * Format: date-time
+             * @description 最近一次调用的时间
+             */
+            last_called_at?: string | null;
+            /** @enum {string} */
+            platform: "xiaohongshu" | "douyin" | "wechat";
+            /**
+             * Format: int64
+             * @description 近 7 天的其他错误次数
+             */
+            recent_errors: number;
+            /**
+             * @description 没开、正常、要重新登录
+             * @enum {string}
+             */
+            status: "disabled" | "ok" | "login_expired";
+        };
+        TrendWeek: {
+            /**
+             * Format: int64
+             * @description 高互动（互动数不低于 1000）的条数
+             */
+            hot_count: number;
+            /**
+             * Format: int64
+             * @description 来源给的热度指数，没有就为空
+             */
+            index?: number | null;
+            /**
+             * Format: int64
+             * @description 每条互动数的中位数
+             */
+            interaction_median: number;
+            /**
+             * Format: int64
+             * @description 点赞、收藏、评论合计
+             */
+            interaction_total: number;
+            /**
+             * Format: int64
+             * @description 采到的内容条数
+             */
+            sample_count: number;
+            /** @description 互动最高的几条 */
+            top: components["schemas"]["TopPost"][];
+            /** @description 这一周的周一，YYYY-MM-DD */
+            week_start: string;
         };
         Turn: {
             /** @description 已经记过一次半轮，下一次半轮排到队尾 */
@@ -9964,6 +10301,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Staff"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    add_trend_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAccountsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    add_trend_keywords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddKeywordsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeywordList"];
                 };
             };
             /** @description Error */
@@ -11693,6 +12096,72 @@ export interface operations {
             };
         };
     };
+    delete_trend_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    delete_trend_keyword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteKeywordInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeywordList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     disconnect_platform: {
         parameters: {
             query?: never;
@@ -13000,6 +13469,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoredValueReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_trend_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendOverviewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendOverview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_trend_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendSeriesInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendSeries"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_trend_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendSnapshotInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendSnapshot"];
                 };
             };
             /** @description Error */
@@ -15178,6 +15746,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffShiftList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_trend_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendListInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_trend_keywords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrendListInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeywordList"];
                 };
             };
             /** @description Error */

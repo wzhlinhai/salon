@@ -23,6 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
+	"github.com/wzhlinhai/salon/backend/internal/trends"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
 )
@@ -41,6 +42,7 @@ type App struct {
 	aiModel      ai.Model
 	prices       aiusage.Prices
 	platformConn *platformconn.Service
+	trends       *trends.Service
 	build        func(aiAgent bool)
 }
 
@@ -66,7 +68,7 @@ func newApp(t testing.TB, pool *pgxpool.Pool, provider wechat.Provider) *App {
 		a.Handler, a.Registry = httpapi.New(pool, httpapi.Config{
 			Groupbuy: a.Groupbuy, Authenticate: a.authenticate, AuthenticateCustomer: svc.AuthenticateCustomer,
 			Login: svc.Login, CustomerLogin: customerLogin.Login, Now: a.Now, AIModel: a.currentAIModel,
-			AIAgent: aiAgent, AIPrices: a.currentAIPrices(), PlatformConn: a.currentPlatformConn(),
+			AIAgent: aiAgent, AIPrices: a.currentAIPrices(), PlatformConn: a.currentPlatformConn(), Trends: a.currentTrends(),
 		})
 	}
 	a.build(true)
@@ -97,6 +99,20 @@ func (a *App) SetPlatformConn(s *platformconn.Service) {
 	a.platformConn = s
 	a.mu.Unlock()
 	a.build(true)
+}
+
+// SetTrends 换上行业趋势的来源配置（默认没配置：功能「没开」）并重建后端；测试用假来源。
+func (a *App) SetTrends(s *trends.Service) {
+	a.mu.Lock()
+	a.trends = s
+	a.mu.Unlock()
+	a.build(true)
+}
+
+func (a *App) currentTrends() *trends.Service {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.trends
 }
 
 func (a *App) currentPlatformConn() *platformconn.Service {

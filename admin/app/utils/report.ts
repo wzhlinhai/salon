@@ -17,6 +17,7 @@ export const reportCatalog: { key: string, label: string, description: string, p
   { key: 'stored-value', label: '储值余额', description: '卡里的钱每天进多少、用多少、还剩多少，本金和赠送分开', permission: 'report.view' },
   { key: 'card-balances', label: '卡结余和到期', description: '谁的卡还剩多少次、多少钱，什么时候到期；按到期日排序', permission: 'report.view' },
   { key: 'sources', label: '新客来源', description: '新客从哪来、几个回头、花了多少；只有人数，不列顾客', permission: 'report.view' },
+  { key: 'trends', label: '行业趋势', description: '小红书、抖音上本店关键词的热度在不在涨，每周一份简报', permission: 'report.view' },
   { key: 'usage', label: '使用指标', description: 'AI 草稿几成被确认、开单到结账多久、问 AI 多快有回答', permission: 'report.view' }
 ]
 
