@@ -1,17 +1,23 @@
 package ai
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
-// defaultDraftTool 是默认发的一个起草工具和它的用法要点（可为空）。
-type defaultDraftTool struct{ Name, Hint string }
+// defaultDraftTool 是默认发的一个起草工具和它的用法要点（可为空）：Rules 是技能文件里规则标记的键（skills.go 的 {{键: 原文}}），不是文字。
+type defaultDraftTool struct {
+	Name  string
+	Rules []string
+}
 
-// defaultDraftToolList 是 tool-trim 约束开着（默认）时员工对话默认就发的起草工具，Hint 是压进工具说明的最常用的一两条要点（取自
-// skills/ 下的技能文件，技能本身照旧可用）。compose_draft 和 update_draft_params 不在表里：它们总是发。表里没有的起草工具不进工具列表，
+// defaultDraftToolList 是 tool-trim 约束开着（默认）时员工对话默认就发的起草工具，Rules 指向压进工具说明的最常用的一两条要点：
+// 要点的文字只在 skills/ 下的技能文件里写一处，这里只记键，拼进工具说明时按键取技能文件的原文（#609）。技能本身照旧可用。
+// 标记写法 {{键: 原文}}（键是小写字母、数字、下划线和点，原文一行、不含花括号），见 backend/README.md「技能按需加载」。
+// 键在技能文件里找不到时程序启动就 panic。compose_draft 和 update_draft_params 不在表里：它们总是发。表里没有的起草工具不进工具列表，
 // 只在提示里列名字，模型用 tool_search 取到定义后才能调（#568）。
 //
 // 出处（2026-12-06 统计）：
@@ -24,19 +30,52 @@ type defaultDraftTool struct{ Name, Hint string }
 //
 // 表里的 13 个就是上面两处出现过的全部起草工具：两处没有出现的都按需取。次序按调用次数从多到少。
 var defaultDraftToolList = []defaultDraftTool{
-	{"open_order", "先 search_customers 找顾客，重名先问不猜；手机号查不到就 compose_draft 先 create_customer 再开单。要带男客或女客、员工；说了员工没说指定就按指定开并说明，没提的岗位留空，缺几项一次问齐。"},
-	{"checkout_orders", "结账前先用 preview_checkout 试算；每张单的支付合计必须等于它的实收，挂账的支付方式是 debt。"},
-	{"open_groupbuy_order", "先用 list_redemptions（unlinked_only=true）找已核销、未关联的券，再用 list_groupbuy_deals 找团购商品；开单项目必须包含团购商品对应的项目。"},
-	{"add_order_item", "先用 list_open_orders 找到要加项目的那张挂单。"},
-	{"set_order_item_staff", ""},
-	{"adjust_card", ""},
-	{"create_appointment", "起草前先用 list_appointments 查那位员工那个时段有没有冲突，有冲突先问员工换时间或换人；时间带 +08:00，开始不能早于当前时刻。"},
-	{"reschedule_appointment", "起草前先用 list_appointments 查新时段有没有冲突。"},
-	{"cancel_appointment", "必须选原因（顾客取消、门店取消、改约或其他），选其他要写说明；员工没说就问。"},
-	{"open_card", ""},
-	{"recharge_card", ""},
-	{"remove_order_item", "先用 list_open_orders 找到那张挂单。"},
-	{"reprice_order_item", "改价必须有原因，员工没说就问。"},
+	{"open_order", []string{"open_order.customer", "open_order.new_customer", "open_order.gender_staff", "open_order.designated", "open_order.blank_posts", "open_order.ask_once"}},
+	{"checkout_orders", []string{"checkout.preview", "checkout.pay_total", "checkout.debt"}},
+	{"open_groupbuy_order", []string{"groupbuy.unlinked", "groupbuy.deals", "groupbuy.items"}},
+	{"add_order_item", []string{"order.add_find"}},
+	{"set_order_item_staff", nil},
+	{"adjust_card", nil},
+	{"create_appointment", []string{"appt.conflict_check", "appt.conflict_ask", "appt.timezone", "appt.start_time"}},
+	{"reschedule_appointment", []string{"appt.conflict_check"}},
+	{"cancel_appointment", []string{"appt.cancel_reason"}},
+	{"open_card", nil},
+	{"recharge_card", nil},
+	{"remove_order_item", []string{"order.remove_find"}},
+	{"reprice_order_item", []string{"reprice.reason"}},
+}
+
+// defaultDraftHints 是每个默认起草工具拼好的用法要点（工具名 → 文字，没有要点的不在里面），启动时按技能文件算好。
+var defaultDraftHints = mustDraftHints(defaultDraftToolList, skills)
+
+// mustDraftHints 按键从技能文件取每个工具的要点原文，用「；」连起来、句末补「。」；键找不到，或技能文件里标了规则却没有工具用它，就 panic。
+func mustDraftHints(list []defaultDraftTool, from []Skill) map[string]string {
+	rules := map[string]string{}
+	for _, skill := range from {
+		maps.Copy(rules, skill.Rules)
+	}
+	used := map[string]bool{}
+	hints := map[string]string{}
+	for _, d := range list {
+		texts := make([]string, len(d.Rules))
+		for i, key := range d.Rules {
+			text, ok := rules[key]
+			if !ok {
+				panic("ai: tool " + d.Name + " hint key " + key + " is not marked in any skill file")
+			}
+			texts[i] = text
+			used[key] = true
+		}
+		if len(texts) > 0 {
+			hints[d.Name] = strings.Join(texts, "；") + "。"
+		}
+	}
+	for key := range rules {
+		if !used[key] {
+			panic("ai: skill rule " + key + " is marked but no default draft tool uses it")
+		}
+	}
+	return hints
 }
 
 // SplitChatTools 把员工对话里调用者可用的工具分成默认发的 loaded 和按需取用的 deferred（都按名字排序）：
@@ -53,12 +92,11 @@ func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOf
 			loaded = append(loaded, tool)
 			continue
 		}
-		i := slices.IndexFunc(defaultDraftToolList, func(d defaultDraftTool) bool { return d.Name == tool.Name })
-		if i < 0 {
+		if !slices.ContainsFunc(defaultDraftToolList, func(d defaultDraftTool) bool { return d.Name == tool.Name }) {
 			deferred = append(deferred, tool)
 			continue
 		}
-		if hint := defaultDraftToolList[i].Hint; hint != "" {
+		if hint := defaultDraftHints[tool.Name]; hint != "" {
 			tool.Description += " " + hint
 		}
 		loaded = append(loaded, tool)
