@@ -213,10 +213,10 @@ export function useAiChat() {
   }
 
   // 草稿确认或拒绝后，结果会转进起草它的对话，AI 可能接着说话：面板里有对话时取一次（面板关着也取，下次打开就是最新的），还在办就等它办完。
-  // 正在取记录（syncing）时先记下，取完再跟，免得错过这次确认后 AI 接着说的话。
+  // 正忙（在回话、取记录、打开对话、撤回）时先记下，忙完再跟，免得错过这次确认后 AI 接着说的话。
   async function refresh() {
-    if (!conversationId.value || sending.value || loadingConversation.value || rewinding.value) return
-    if (syncing.value) {
+    if (!conversationId.value) return
+    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
       refreshWanted.value = true
       return
     }
@@ -313,6 +313,7 @@ export function useAiChat() {
     clear()
     conversationId.value = id
     const current = generation.value
+    let pending: boolean
     loadingConversation.value = true
     try {
       const { data, error } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
@@ -324,12 +325,16 @@ export function useAiChat() {
       }
       title.value = data.title
       entries.value = toEntries(data.messages)
-      if (!data.pending) return
+      pending = data.pending
     } finally {
       if (current === generation.value) loadingConversation.value = false
     }
-    // 上一句还在办：像刚发出一样等它办完。
     if (current !== generation.value) return
+    if (!pending) {
+      catchUp(current)
+      return
+    }
+    // 上一句还在办：像刚发出一样等它办完。
     sending.value = true
     try {
       await follow(current)
