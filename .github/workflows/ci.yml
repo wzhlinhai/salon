@@ -77,10 +77,18 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      # 各包的测试进程同时启动 PostgreSQL 容器，镜像没拉好时会并发拉取，偶发 "No such image"。先拉一次（与 dbtest.Image 一致）。
+      - name: Pull test PostgreSQL image
+        run: docker pull postgres:18-alpine
       - name: go test
         # CI 是全量测试的最终结果：恢复的 Go 缓存里存有旧的测试结果，-count=1 强制每个包真跑。
         # ai/eval 每个测试回放整套评测，整包已到 590 秒，默认 10 分钟单包超时会偶发打断。
         run: go test -count=1 -timeout 20m ./...
+        env:
+          # 同一次 go test 的各包共用一个 Ryuk 清理容器。所有包都断开超过默认 10 秒（例如在编译下一批包）时它开始退出，
+          # 这时新启动的包连上它会握手失败（日志 "Reaper handshake failed"），刚起的 PostgreSQL 随后被它一起删掉。
+          # 等待调长到超过整个测试步骤，运行机用完即弃，不靠 Ryuk 中途清理。
+          RYUK_RECONNECTION_TIMEOUT: 30m
 
   admin:
     timeout-minutes: 15
