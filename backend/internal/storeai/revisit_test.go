@@ -543,17 +543,19 @@ func TestRevisitCandidatesFollowCustomerViewScope(t *testing.T) {
 	mine := s.customer("本人负责", "13800000001")
 	others := s.customer("别人负责", "13800000002")
 	nobody := s.customer("没有负责人", "13800000003")
+	servedByA := s.customer("阿峰做的单、别人负责", "13800000004")
 	for _, c := range []uuid.UUID{mine, others, nobody} {
 		s.visit(c, s.b, 70)
 	}
+	s.visit(servedByA, s.a, 70)
 	s.responsible(s.a, mine)
-	s.responsible(s.b, others)
+	s.responsible(s.b, others, servedByA)
 	cases := []struct {
 		scope ops.Scope
 		want  []uuid.UUID
 	}{
 		{ops.ScopeSelf, []uuid.UUID{mine}},
-		{ops.ScopeStore, []uuid.UUID{mine, others, nobody}},
+		{ops.ScopeStore, []uuid.UUID{mine, others, nobody, servedByA}},
 	}
 	for _, tc := range cases {
 		caller := s.assignerA(tc.scope)
