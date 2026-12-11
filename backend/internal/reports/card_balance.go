@@ -9,13 +9,18 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-// cardBalanceRowLimit 是套餐结余报表最多返回的行数，合计仍按全部符合条件的卡算。
+// cardBalanceRowLimit 是套餐结余报表最多返回的行数，合计仍按调用者看得到的全部符合条件的卡算。
 var cardBalanceRowLimit int32 = 1000
 
+// getCardBalanceReport 只列调用者看得到的顾客的卡：查看顾客的范围是"本人"时只含本人负责的顾客，
+// 合计也只算这些卡，和明细同一口径。
 func getCardBalanceReport(ctx context.Context, env ops.Env, in *CardBalanceReportInput) (*CardBalanceReport, error) {
+	// 操作已用 AlsoRequires 要求 customer.view，这里只取范围。
+	_, self := env.Caller.ScopeFilter(perm.CustomerView)
 	today, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
 		return nil, err
@@ -24,7 +29,7 @@ func getCardBalanceReport(ctx context.Context, env ops.Env, in *CardBalanceRepor
 	if in.ExpiringWithinDays != nil {
 		expiringBefore = pgDate(today.AddDate(0, 0, *in.ExpiringWithinDays))
 	}
-	totals, err := env.Q.ReportCardBalanceTotals(ctx, dbgen.ReportCardBalanceTotalsParams{StoreID: env.Caller.StoreID, Kind: in.Kind, ExpiringBefore: expiringBefore, Today: pgDate(today)})
+	totals, err := env.Q.ReportCardBalanceTotals(ctx, dbgen.ReportCardBalanceTotalsParams{StoreID: env.Caller.StoreID, Kind: in.Kind, ExpiringBefore: expiringBefore, Today: pgDate(today), SelfID: self})
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +47,7 @@ func getCardBalanceReport(ctx context.Context, env ops.Env, in *CardBalanceRepor
 	out.Totals.RemainingCounts = totals.RemainingCounts
 	out.Totals.ExpiringIn30Days = totals.ExpiringIn30Days
 
-	rows, err := env.Q.ReportCardBalanceRows(ctx, dbgen.ReportCardBalanceRowsParams{StoreID: env.Caller.StoreID, Kind: in.Kind, ExpiringBefore: expiringBefore, RowLimit: cardBalanceRowLimit})
+	rows, err := env.Q.ReportCardBalanceRows(ctx, dbgen.ReportCardBalanceRowsParams{StoreID: env.Caller.StoreID, Kind: in.Kind, ExpiringBefore: expiringBefore, RowLimit: cardBalanceRowLimit, SelfID: self})
 	if err != nil {
 		return nil, err
 	}

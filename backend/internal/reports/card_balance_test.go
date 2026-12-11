@@ -5,11 +5,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/reports"
 )
 
 type balanceShop struct {
 	*fixture
+	customer                            uuid.UUID
 	month, expired, counted, plain, pkg map[string]any
 }
 
@@ -23,7 +26,7 @@ func balanceCards(t *testing.T) *balanceShop {
 	short := id(f.call("create_card_type", map[string]any{"name": "短期次卡", "kind": "count", "validity_kind": "days_after_open", "validity_days": 20, "items": []any{map[string]any{"item_id": f.item, "paid_count": 10, "gift_count": 0, "unit_price": "30.00"}}}, 200)["id"])
 	pkgType := id(f.call("create_card_type", map[string]any{"name": "套餐", "kind": "package", "validity_kind": "none", "items": []any{map[string]any{"item_id": f.item, "paid_count": 5, "gift_count": 2, "unit_price": "40.00"}}}, 200)["id"])
 	vip := id(f.call("create_card_type", map[string]any{"name": "高级卡", "kind": "stored_value", "validity_kind": "none"}, 200)["id"])
-	s := &balanceShop{fixture: f}
+	s := &balanceShop{fixture: f, customer: customer}
 
 	f.now("2026-10-10", 12)
 	s.month = f.openCard(customer, monthly, "100.00", "20.00", payment("cash", "100"))
@@ -182,5 +185,52 @@ func TestCardBalanceReportNeedsCustomerView(t *testing.T) {
 				t.Fatalf("%s without %s: %d %q", ch.Name, missing, got.Status, got.Detail())
 			}
 		}
+	}
+}
+
+// TestCardBalanceReportCustomerScope 查看顾客的范围是"本人"时，只列本人负责的顾客的卡，合计也只算这些卡。
+func TestCardBalanceReportCustomerScope(t *testing.T) {
+	s := balanceCards(t)
+	self := s.MustCaller(s.Owner)
+	self.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
+	for _, ch := range s.Channels() {
+		got := ch.Call(t, self, "get_card_balance_report", map[string]any{})
+		totals := got.Body["totals"].(map[string]any)
+		if got.Status != 200 || len(got.Body["rows"].([]any)) != 0 || totals["cards"].(float64) != 0 || totals["remaining_value"] != "0.00" {
+			t.Fatalf("%s: nobody assigned yet = %d %v", ch.Name, got.Status, got.Body)
+		}
+	}
+
+	s.call("assign_customer_responsible", map[string]any{"customer_ids": []any{s.customer}, "staff_id": s.Res.OwnerID}, 200)
+	for _, ch := range s.Channels() {
+		got := ch.Call(t, self, "get_card_balance_report", map[string]any{})
+		if got.Status != 200 {
+			t.Fatalf("%s: %d %v", ch.Name, got.Status, got.Body)
+		}
+		ids := cardIDs(t, got.Body)
+		want := []string{s.month["id"].(string), s.counted["id"].(string), s.pkg["id"].(string)}
+		if len(ids) != len(want) {
+			t.Fatalf("%s: rows = %v", ch.Name, got.Body["rows"])
+		}
+		for i := range want {
+			if ids[i] != want[i] {
+				t.Fatalf("%s: row %d = %s, want %s (cards of customers assigned to others must be absent)", ch.Name, i, ids[i], want[i])
+			}
+		}
+		for _, raw := range got.Body["rows"].([]any) {
+			if c := raw.(map[string]any)["customer"].(map[string]any); c["id"] != s.customer.String() {
+				t.Fatalf("%s: row of another customer %v", ch.Name, c)
+			}
+		}
+		totals := got.Body["totals"].(map[string]any)
+		if totals["cards"].(float64) != 3 || totals["remaining_counts"].(float64) != 16 || totals["remaining_value"] != "570.00" ||
+			totals["principal"] != "100.00" || totals["bonus"] != "20.00" || totals["expiring_in_30_days"].(float64) != 1 || got.Body["truncated"] != false {
+			t.Fatalf("%s: totals = %v", ch.Name, totals)
+		}
+	}
+
+	whole := s.read("get_card_balance_report", map[string]any{})
+	if totals := whole["totals"].(map[string]any); len(whole["rows"].([]any)) != 5 || totals["cards"].(float64) != 5 || totals["remaining_value"] != "930.00" {
+		t.Fatalf("store scope = %v", whole)
 	}
 }

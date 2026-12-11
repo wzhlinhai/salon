@@ -265,7 +265,7 @@ type CardBalanceRow struct {
 	RemainingValue  money.Change        `json:"remaining_value" doc:"剩余购买次数按开卡单价折算加本金，赠送次数和赠送金不计"`
 }
 
-// CardBalanceTotals 是全部符合条件的卡的合计，不受行数上限影响。
+// CardBalanceTotals 是调用者看得到的全部符合条件的卡的合计，不受行数上限影响；查看顾客的范围是"本人"时只算本人负责的顾客的卡。
 type CardBalanceTotals struct {
 	Cards            int64        `json:"cards"`
 	RemainingCounts  int64        `json:"remaining_counts"`
