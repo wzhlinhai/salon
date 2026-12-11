@@ -335,11 +335,15 @@ function closeReceipt() {
 }
 
 onMounted(init)
-// AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表和右边选中的那张单跟着重读（#616）。
-onDataChanged(['orders'], () => {
-  void loadOrders()
-  void panel.value?.refreshUnlessCheckingOut()
-})
+
+// AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）；
+// 选中的单还挂着才重读它（结掉、撤掉、合并走了的，loadOrders 已经把右栏清空）。
+async function reloadAfterAIChange() {
+  await loadOrders()
+  if (selectedOrderID.value) await panel.value?.refreshAfterAIChange()
+}
+
+onDataChanged(['orders'], () => void reloadAfterAIChange())
 // 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。
 usePageContext(() => ({
   page: '收银台',

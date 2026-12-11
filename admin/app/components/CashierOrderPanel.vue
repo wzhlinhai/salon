@@ -157,10 +157,22 @@ async function refresh() {
   }
 }
 
-// AI 改了单（#616）：选中的单重新读项目和试算；正在收款时不打断，收完会自己重读。
-async function refreshUnlessCheckingOut() {
-  if (busy.value) return
-  await refresh()
+// AI 改了单（#616）。「单」这个数据域很粗，改的常常是别的单：重读选中的这张，和手上的一样就到此为止，
+// 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。正在提交结账时不打断，结完会自己重读。
+async function refreshAfterAIChange() {
+  const id = orderId.value
+  const before = order.value
+  if (busy.value || !id || !before) return
+  const current = orderGuard.next()
+  const { data } = await api.POST('/api/ops/get_order', { body: { id } })
+  if (!current() || orderId.value !== id || !data || busy.value) return
+  if (JSON.stringify(data) === JSON.stringify(before)) return
+  const filled = paymentsTouched.value || countPayments.value.length > 0
+  order.value = data
+  await props.resolveNames([data])
+  if (!current() || orderId.value !== id) return
+  await previewCheckout()
+  if (filled && current()) toast.add({ title: '这张单刚被 AI 改了，收款请重新填', color: 'warning' })
 }
 
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。
@@ -601,7 +613,7 @@ async function checkout() {
   }
 }
 
-defineExpose({ select, clear, refresh, refreshUnlessCheckingOut, voided })
+defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
 </script>
 
 <template>

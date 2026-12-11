@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -60,7 +61,7 @@ func renderPageContext(ctx context.Context, env ops.Env, r *ops.Registry, in *Pa
 	return &line, nil
 }
 
-// maxPageName 是页面上下文里顾客姓名最多留几个字。
+// maxPageName 是页面上下文里顾客姓名最长几个字，再长就只写编号。
 const maxPageName = 40
 
 // pageFocus 按调用者权限查页面正在看的对象；不在本店、看不到、已合并的顾客，或没有查看权限时返回空串。
@@ -79,9 +80,10 @@ func pageFocus(ctx context.Context, env ops.Env, r *ops.Registry, kind string, i
 		if rows[0].Name != nil && strings.TrimSpace(*rows[0].Name) != "" {
 			name = strings.TrimSpace(*rows[0].Name)
 		}
-		// 姓名没有长度上限，存进消息的这一行有（≤500 字）：过长的截断，不能让员工这句话发不出去。
-		if r := []rune(name); len(r) > maxPageName {
-			name = string(r[:maxPageName]) + "…"
+		// 姓名没有长度上限，存进消息的这一行有（≤500 字）。过长的不写名字只写编号：
+		// 去标识只认完整的姓名，截一半的名字换不成代号，会原样发给模型。
+		if utf8.RuneCountInString(name) > maxPageName {
+			return "正在看的顾客：顾客编号 " + id.String(), nil
 		}
 		return "正在看的顾客：" + name + "（顾客编号 " + id.String() + "）", nil
 	case PageOrder:

@@ -85,7 +85,7 @@ test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ p
   expect(reloads).toBe(1)
 })
 
-test('收银台选着一张单时 AI 改了单，右边这张单也重新取', async ({ page }) => {
+test('收银台选着一张单时 AI 改了单：这张没变不动已填的收款，变了才重新试算并提示重填', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
   const position = await api<{ id: string }>(token, 'create_position', { name: `页面岗位${suffix}` })
@@ -95,20 +95,40 @@ test('收银台选着一张单时 AI 改了单，右边这张单也重新取', a
     positions: [{ position_id: position.id, required: true }], level_prices: []
   })
   const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `页面顾客${suffix}` })
-  await api(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }] })
+  const line = { item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }
+  const order = await api<{ id: string }>(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items: [line] })
 
   await mockChat(page, () => [action(['orders'])])
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
-  const opened = page.waitForResponse(response => response.url().endsWith('/api/ops/get_order'))
-  await page.getByTestId('open-order').filter({ hasText: customer.name }).click()
-  await opened
-  await expect(page.getByTestId('order-receipt')).toBeVisible()
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
+  const wechat = page.getByTestId('sale-payments').getByRole('radio', { name: '微信', exact: true })
+  await wechat.click()
+  await expect(wechat).toHaveAttribute('aria-checked', 'true')
 
-  const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/get_order'))
-  const panel = await say(page, '把这张单的剪发换成洗剪吹')
+  let previews = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/preview_checkout')) previews++
+  })
+  // AI 改的是别的单：选中的这张重新取了一次，内容没变，不重新试算，员工选好的微信还在。
+  let reread = page.waitForResponse(response => response.url().endsWith('/api/ops/get_order'))
+  const panel = await say(page, '给隔壁那位开个剪发')
   await expect(panel.getByTestId('ai-action')).toContainText('已改')
-  await reload
+  await reread
+  await expect(wechat).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
+
+  // AI 改了这张单：重新试算，收款回到默认，提示重填。
+  await api(token, 'add_order_item', { order_id: order.id, item: line })
+  reread = page.waitForResponse(response => response.url().endsWith('/api/ops/get_order'))
+  await say(page, '这张单再加一个剪发')
+  await reread
+  await expect(page.getByTestId('cash-expected')).toHaveText('120.00')
+  await expect(page.getByText('这张单刚被 AI 改了，收款请重新填')).toBeVisible()
+  await expect(wechat).toHaveAttribute('aria-checked', 'false')
+  // 两轮只试算了一次：第一轮单没变，没有试算。
+  expect(previews).toBe(1)
 })
 
 test('顾客档案页发话带上正在看的顾客；编号由后端按权限重新查', async ({ page }) => {

@@ -3,6 +3,7 @@ package aiconversations_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,10 +12,11 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
 // pageMessage 返回发给模型的这一轮里，紧跟员工那句话的页面上下文；没有时为空串。
@@ -174,26 +176,31 @@ func TestPageContextNeedsTheReadPermission(t *testing.T) {
 	}
 }
 
-// pageFixtures 在店里建好顾客、单和下周的一条预约（给 staffID 做），返回它们的编号。
-func pageFixtures(t *testing.T, s *optest.Shop, staffID uuid.UUID) (customer, order, appointment string) {
+// pageFixtures 在店里建好顾客、单和下周的一条预约（给 staffID 做），返回它们的编号。do 用谁、在哪家店调接口。
+func pageFixtures(t *testing.T, do func(op string, args map[string]any) map[string]any, staffID uuid.UUID) (customer, order, appointment string) {
 	t.Helper()
-	order = call(t, s, s.Owner, "open_order", map[string]any{"gender": "female", "designated": false, "items": []any{}}).Body["id"].(string)
-	customer = call(t, s, s.Owner, "create_customer", map[string]any{"name": "王姐", "phone": "13800000001"}).Body["customer"].(map[string]any)["id"].(string)
-	pos := call(t, s, s.Owner, "create_position", map[string]any{"name": "大工"}).Body["id"]
-	item := call(t, s, s.Owner, "create_item", map[string]any{
+	order = do("open_order", map[string]any{"gender": "female", "designated": false, "items": []any{}})["id"].(string)
+	customer = do("create_customer", map[string]any{"name": "王姐"})["customer"].(map[string]any)["id"].(string)
+	pos := do("create_position", map[string]any{"name": "大工"})["id"]
+	item := do("create_item", map[string]any{
 		"name": "剪发", "price": "100", "discountable": true, "duration_minutes": 45, "bookable": true,
 		"labor_fee_amount": nil, "labor_fee_percent": nil, "positions": []any{map[string]any{"position_id": pos, "required": true}}, "level_prices": []any{}, "member_prices": []any{},
-	}).Body["id"].(string)
+	})["id"].(string)
 	cst := time.FixedZone("CST", 8*3600)
 	week := time.Now().In(cst).AddDate(0, 0, 7)
 	starts := time.Date(week.Year(), week.Month(), week.Day(), 15, 0, 0, 0, cst)
-	appointment = call(t, s, s.Owner, "create_appointment", map[string]any{
+	appointment = do("create_appointment", map[string]any{
 		"customer_id": customer, "staff_id": staffID, "starts_at": starts, "items": []any{map[string]any{"item_id": item}},
-	}).Body["id"].(string)
+	})["id"].(string)
 	return customer, order, appointment
 }
 
-// 别的店的顾客、单、预约编号带进来查不到：页面上下文按调用者自己的门店查，不带、也不报错。
+// asOwner 用本店老板调接口。
+func asOwner(t *testing.T, s *optest.Shop) func(op string, args map[string]any) map[string]any {
+	return func(op string, args map[string]any) map[string]any { return call(t, s, s.Owner, op, args).Body }
+}
+
+// 同一租户另一家店的顾客、单、预约编号带进来查不到：行级安全只按租户隔离，页面上下文要按调用者自己的门店查，不带、也不报错。
 func TestPageContextStaysInItsOwnStore(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
@@ -201,23 +208,34 @@ func TestPageContextStaysInItsOwnStore(t *testing.T) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}})
-	customer, order, appointment := pageFixtures(t, s, s.MustCaller(s.Owner).StaffID)
-	if _, err := staff.Bootstrap(context.Background(), s.Pool, staff.BootstrapInput{
-		TenantName: "别家", StoreName: "别家", OwnerName: "李老板", OwnerNumber: "001", OwnerAccount: "other-boss", OwnerPassword: optest.OwnerPassword,
-	}); err != nil {
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	store, err := dbgen.New(tx).CreateStore(context.Background(), dbgen.CreateStoreParams{TenantID: s.Res.TenantID, Name: "别店"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	other := s.MustLogin("other-boss", optest.OwnerPassword)
+	dbtest.Commit(t, tx)
+	there := s.MustCaller(s.Owner)
+	there.StoreID = store.ID
+	inOtherStore := func(op string, args map[string]any) map[string]any {
+		r := s.HTTP(t, &there, op, args)
+		if r.Status != http.StatusOK {
+			t.Fatalf("%s in the other store: %d %v", op, r.Status, r.Body)
+		}
+		return r.Body
+	}
+	stylist := uuid.MustParse(inOtherStore("create_staff", map[string]any{"name": "别店员工", "number": "006", "role_ids": []uuid.UUID{}})["id"].(string))
+	customer, order, appointment := pageFixtures(t, inOtherStore, stylist)
 	for _, focus := range []struct{ kind, id string }{{"customer", customer}, {"order", order}, {"appointment", appointment}} {
-		words := "别家看" + focus.kind
-		send(t, s, other, words, map[string]any{"context": map[string]any{"kind": focus.kind, "id": focus.id}})
+		words := "本店看别店的" + focus.kind
+		send(t, s, s.Owner, words, map[string]any{"context": map[string]any{"kind": focus.kind, "id": focus.id}})
 		if page := pageMessage(t, asked, words); strings.Contains(page, focus.id) || strings.Contains(page, "王姐") {
-			t.Fatalf("%s from another store leaked: %q", focus.kind, page)
+			t.Fatalf("%s from the other store leaked: %q", focus.kind, page)
 		}
 	}
-	// 同一个编号，本店老板照常带上。
-	send(t, s, s.Owner, "本店看预约", map[string]any{"context": map[string]any{"kind": "appointment", "id": appointment}})
-	if page := pageMessage(t, asked, "本店看预约"); !strings.Contains(page, "预约编号 "+appointment) {
+	// 本店自己的预约照常带上（对照）。
+	_, _, mine := pageFixtures(t, asOwner(t, s), s.MustCaller(s.Owner).StaffID)
+	send(t, s, s.Owner, "本店看预约", map[string]any{"context": map[string]any{"kind": "appointment", "id": mine}})
+	if page := pageMessage(t, asked, "本店看预约"); !strings.Contains(page, "预约编号 "+mine) {
 		t.Fatalf("page = %q", page)
 	}
 }
@@ -234,7 +252,7 @@ func TestPageContextKeepsTheSelfScopeOfAppointments(t *testing.T) {
 		map[string]any{"permission": "booking.manage", "scope": "self"},
 	}}).Body
 	selfID, token := s.Hire("小陈", "005", "chen", uuid.MustParse(role["id"].(string)))
-	customer, _, theirs := pageFixtures(t, s, s.MustCaller(s.Owner).StaffID)
+	customer, _, theirs := pageFixtures(t, asOwner(t, s), s.MustCaller(s.Owner).StaffID)
 	cst := time.FixedZone("CST", 8*3600)
 	week := time.Now().In(cst).AddDate(0, 0, 8)
 	item := call(t, s, s.Owner, "list_items", map[string]any{}).Body["items"].([]any)[0].(map[string]any)["id"]
@@ -247,6 +265,23 @@ func TestPageContextKeepsTheSelfScopeOfAppointments(t *testing.T) {
 	}
 	send(t, s, token, "看自己的预约", map[string]any{"context": map[string]any{"kind": "appointment", "id": mine}})
 	if page := pageMessage(t, asked, "看自己的预约"); !strings.Contains(page, "预约编号 "+mine) {
+		t.Fatalf("page = %q", page)
+	}
+}
+
+// 姓名超长的顾客只带编号：去标识只认完整的姓名，半截名字换不成代号，会原样发给模型。
+func TestPageContextLeavesOutAnOverlongName(t *testing.T) {
+	s := optest.OpenShop(t)
+	var asked []ai.Message
+	s.SetAIModel(&fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		asked = messages
+		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
+	}})
+	name := strings.Repeat("长名字", 14) // 42 个字
+	customer := call(t, s, s.Owner, "create_customer", map[string]any{"name": name}).Body["customer"].(map[string]any)["id"].(string)
+	send(t, s, s.Owner, "看长名字的顾客", map[string]any{"context": map[string]any{"page": "顾客档案", "kind": "customer", "id": customer}})
+	page := pageMessage(t, asked, "看长名字的顾客")
+	if !strings.Contains(page, "顾客编号 "+customer) || strings.Contains(page, "长名字") {
 		t.Fatalf("page = %q", page)
 	}
 }
