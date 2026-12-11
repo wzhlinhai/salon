@@ -274,6 +274,25 @@ func NameInText(text, name string) bool {
 	return false
 }
 
+// ReplaceNames 把文字里按 NameInText 规则出现的写法（键，至少两个字）换成对应的值：同一位置长的先换，标准 UUID 文本整段跳过，
+// 换进去的文字不再参与匹配。记忆落库前去掉顾客姓名（工单 #602）用它，和去标识共用一套「出现」规则。
+func ReplaceNames(text string, to map[string]string) string {
+	pairs := make([]namePair, 0, len(to))
+	for from, replacement := range to {
+		if utf8.RuneCountInString(strings.TrimSpace(from)) >= minDeidentifiedNameRunes {
+			pairs = append(pairs, namePair{from, replacement})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		li, lj := utf8.RuneCountInString(pairs[i].from), utf8.RuneCountInString(pairs[j].from)
+		if li != lj {
+			return li > lj
+		}
+		return pairs[i].from < pairs[j].from
+	})
+	return replaceNames(text, pairs)
+}
+
 // replaceNames 把文字里按 nameAt 规则出现的姓名换成代号；同一位置先试排在前面的（最长优先）。
 func replaceNames(text string, pairs []namePair) string {
 	if len(pairs) == 0 {

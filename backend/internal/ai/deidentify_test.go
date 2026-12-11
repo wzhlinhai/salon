@@ -355,3 +355,14 @@ func TestNameInTextFollowsTheSameRules(t *testing.T) {
 		}
 	}
 }
+
+// ReplaceNames：长的先换，标准 UUID 文本里的片段不换，ASCII 姓名只按整词换，单字不换，换进去的文字不再参与匹配。
+func TestReplaceNames(t *testing.T) {
+	id := "0193aaaa-bbbb-7ccc-8ddd-0123456789ab"
+	text := "张小明和张小、" + id + "、Tom、Tommy、李"
+	got := ai.ReplaceNames(text, map[string]string{"张小明": "甲（张小）", "张小": "乙", "7ccc": "丙", "Tom": "丁", "李": "戊"})
+	want := "甲（张小）和乙、" + id + "、丁、Tommy、李"
+	if got != want {
+		t.Fatalf("ReplaceNames = %q, want %q", got, want)
+	}
+}
