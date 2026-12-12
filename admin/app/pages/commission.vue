@@ -131,7 +131,12 @@ function toggleRule(rule: RuleForm) {
   if (!rule.enabled) overrides.value = overrides.value.filter(o => o.source !== rule.source)
 }
 
+// 打开时记下是新建还是修改：保存后列表会先清空再读，弹窗关闭那一下标题不跟着闪。
+const creating = ref(false)
+const noScheme = computed(() => !versions.loading.value && !loadError.value && !versions.items.value.length)
+
 async function edit() {
+  creating.value = noScheme.value
   editor.begin(() => {
     ready.value = false
     rules.value = []
@@ -261,7 +266,7 @@ function changeSource(o: OverrideForm) {
   <div class="space-y-4">
     <PageActions>
       <!-- 还没有方案时按钮写「新建方案」，和下面的空状态说的对得上（设计审查 A）。 -->
-      <UButton :disabled="!today" @click="edit">{{ !versions.loading.value && !loadError && !versions.items.value.length ? '新建方案' : '修改方案' }}</UButton>
+      <UButton :disabled="!today" @click="edit">{{ noScheme ? '新建方案' : '修改方案' }}</UButton>
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
@@ -329,7 +334,7 @@ function changeSource(o: OverrideForm) {
         </div>
       </div>
     </section>
-    <UModal v-model:open="open" :title="versions.items.value.length ? '修改提成方案' : '新建提成方案'" :ui="{ content: 'sm:max-w-5xl' }">
+    <UModal v-model:open="open" :title="creating ? '新建提成方案' : '修改提成方案'" :ui="{ content: 'sm:max-w-5xl' }">
       <template #body>
         <ListSkeleton v-if="loading || categoryLoading" :rows="2" />
         <div v-if="ready" class="space-y-5">

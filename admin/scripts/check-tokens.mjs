@@ -36,7 +36,7 @@ const PAPER_PAGES = new Set(['pages/login.vue', 'pages/forbidden.vue'])
 // 属性值里可能有 =>（:class="x => ..."），所以引号里的内容整段跳过；文字可以直接写，也可以写在 {{ a ? '没有找到' : … }} 里。
 const EMPTY_TEXT = /<(p|div|span|li)\b(?:[^>"]|"[^"]*")*?\bclass="[^"]*\btext-(muted|dimmed)\b[^"]*"(?:[^>"]|"[^"]*")*>\s*(?:\{\{[^}]*?['`])?[^<{'`，。；]{0,6}?(还没有|没有|暂无)/g
 // 表格、下拉自己的空插槽也用 EmptyState，不直接写字。
-const SLOT_EMPTY = /<template (?:#empty|v-slot:empty)(?:="[^"]*")?>\s*[^<\s]/g
+const SLOT_EMPTY = /<template\b(?:[^>"]|"[^"]*")*?\s(?:#empty|v-slot:empty)(?:="[^"]*")?(?:\s(?:[^>"]|"[^"]*")*)?>\s*[^<\s]/g
 
 // 整个文件一起看的规则（标签可能跨行）。path 是相对 app/ 的路径。
 function fileRules(path, text) {

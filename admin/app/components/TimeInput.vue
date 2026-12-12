@@ -11,12 +11,13 @@ const text = ref(normalizeTime(model.value ?? '') || model.value || '')
 // 最近一次由本框写出去的值；外部改了 v-model（不是本框写的）才覆盖框里的字，免得打到一半被冲掉。
 let emitted = model.value
 watch(model, (v) => {
-  if (v !== emitted) text.value = normalizeTime(v ?? '') || v || ''
+  if (v === emitted) return
+  text.value = normalizeTime(v ?? '') || v || ''
   emitted = v
   tidy()
 })
 
-// 外面给的值认得出但写法不规范（带秒的 09:30:00），照框里显示的写回去，免得框里看着对、保存却被 timeError 挡住。
+// 外面给的值（不是本框打的字）认得出但写法不规范（带秒的 09:30:00），照框里显示的写回去，免得框里看着对、保存却被 timeError 挡住。
 function tidy() {
   const n = normalizeTime(model.value ?? '')
   if (n && n !== model.value) send(n)

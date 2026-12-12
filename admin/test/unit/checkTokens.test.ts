@@ -52,6 +52,7 @@ describe('全站一种空状态', () => {
     expect(why('components/A.vue', '<p :class="x => x > 1" class="text-muted">还没有卡</p>')).toContain('空状态用 EmptyState')
     expect(why('pages/a.vue', '<UTable :data="rows">\n  <template #empty>还没有班次</template>\n</UTable>')).toContain('空插槽用 EmptyState')
     expect(why('pages/a.vue', '<USelectMenu>\n  <template v-slot:empty="{ searchTerm }">没有找到</template>\n</USelectMenu>')).toContain('空插槽用 EmptyState')
+    expect(why('pages/a.vue', '<template\n  v-if="ready"\n  #empty\n>没有找到</template>')).toContain('空插槽用 EmptyState')
     expect(why('pages/a.vue', '<!-- empty-state-exempt: 下拉里的一句提示 -->\n<template #empty>先选门店</template>')).toEqual([])
     expect(why('pages/a.vue', '<template #empty><EmptyState title="还没有班次" /></template>')).toEqual([])
   })

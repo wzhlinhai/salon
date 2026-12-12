@@ -126,16 +126,14 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await endInput.fill('25:00')
   await expect(booking.getByText('写成 14:30 这样的钟点')).toBeVisible()
   await expect(endInput).toHaveAttribute('aria-invalid', 'true')
-  let created = false
-  const watchCreate = (request: { url: () => string }) => {
-    if (request.url().endsWith('/api/ops/create_appointment')) created = true
-  }
-  page.on('request', watchCreate)
+  // 从这里一直数到下面保存成功：挡住时一次都不发，改对之后只发一次。
+  let creates = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/create_appointment')) creates++
+  })
   await booking.getByRole('button', { name: '确认预约', exact: true }).click()
   await expect(booking).toBeVisible()
   await expect(endInput).toHaveValue('25:00')
-  page.off('request', watchCreate)
-  expect(created).toBe(false)
   await endInput.fill(end)
   await expect(booking.getByText('写成 14:30 这样的钟点')).toBeHidden()
   // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
@@ -153,6 +151,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await booking.getByRole('button', { name: '确认预约', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
+  expect(creates).toBe(1)
 
   const confirmedEntry = entry(page, seeded.staff.id, seeded.customer.name)
   await expect(confirmedEntry).toHaveAttribute('data-entry-status', 'confirmed')
