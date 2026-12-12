@@ -1,8 +1,11 @@
 // 档位守门（DESIGN.md「档位」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
 // 档位：字号 xs 12 · meta 13 · sm 14 · base 16 · figure 20 · title 32；圆角 md · tick 5 · card 12 · sheet 18 · bubble 20 · full · none；
 // 阴影 line · paper · lift · none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；间距用 Tailwind 的整数档（4 的倍数）和 0.5（2px 细缝）。
+// 再加三条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件不另设 variant、钟点不用原生 type="time"；宽度只有铺满和 narrow 两档，页面不自己写 mx-auto、max-w；
+// 「还没有……」这类空状态不手写灰字，一律用 EmptyState。
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const root = new URL('../app/', import.meta.url).pathname
 const B = String.raw`(?<=^|[\s"'\`:!(])`
@@ -27,23 +30,56 @@ function* files(dir) {
   }
 }
 
-let bad = 0
-for (const path of files(root)) {
-  readFileSync(path, 'utf8').split('\n').forEach((line, i) => {
+const FIELD_TAG = /<(UInput|UTextarea|USelect|USelectMenu|UInputNumber|UInputMenu)\b[^>]*?\svariant="/g
+// 一张纸的页面自己居中一窄栏（DESIGN.md 内容模式「登录」），不归宽度两档管。
+const PAPER_PAGES = new Set(['pages/login.vue', 'pages/forbidden.vue'])
+const EMPTY_TEXT = /<(p|div|span|li)\b[^>]*\bclass="[^"]*\btext-(muted|dimmed)\b[^"]*"[^>]*>\s*[^<{，。；]{0,6}?(还没有|没有)/g
+
+// 整个文件一起看的规则（标签可能跨行）。path 是相对 app/ 的路径。
+function fileRules(path, text) {
+  const out = []
+  const lineOf = index => text.slice(0, index).split('\n').length
+  for (const m of text.matchAll(FIELD_TAG)) out.push({ line: lineOf(m.index), match: m[1], why: '全站一种输入框：输入类控件不写 variant' })
+  for (const m of text.matchAll(/\btype="time"/g)) out.push({ line: lineOf(m.index), match: m[0], why: '钟点用 TimeInput，不用原生 type="time"' })
+  for (const m of text.matchAll(/\bwidth:\s*'wide'/g)) out.push({ line: lineOf(m.index), match: m[0], why: "宽度只有两档：铺满，或 width: 'narrow'" })
+  if (path.startsWith('pages/') && !PAPER_PAGES.has(path)) {
+    for (const m of text.matchAll(/\bclass="[^"]*\b(max-w-(\[\d+px\]|[2-7]xl|screen-\w+))[^"]*"/g)) {
+      out.push({ line: lineOf(m.index), match: m[1], why: '页面不自己定宽度，用 definePageMeta 的 width' })
+    }
+  }
+  for (const m of text.matchAll(EMPTY_TEXT)) out.push({ line: lineOf(m.index), match: m[3], why: '空状态用 EmptyState' })
+  return out
+}
+
+// 一个文件里所有档外的写法：[{ line, match, why }]。
+export function checkSource(path, text) {
+  const out = []
+  text.split('\n').forEach((line, i) => {
     if (/^\s*(\/\/|\/\*|\*)/.test(line)) return
     for (const [re, why, ok] of rules) {
       for (const m of line.matchAll(re)) {
         if (ok && ok(m[1].trim())) continue
         // 对象键（例如 twMergeConfig 里的 'rounded':）不是类名。
         if (/^['"]?:/.test(line.slice(m.index + m[0].length))) continue
-        bad++
-        console.log(`${relative(root, path)}:${i + 1}  ${m[0]}  ${why}`)
+        out.push({ line: i + 1, match: m[0], why })
       }
     }
   })
+  if (path.endsWith('.vue')) out.push(...fileRules(path, text))
+  return out
 }
-if (bad) {
-  console.log(`\n${bad} 处档外的值。档位见 DESIGN.md「档位」。`)
-  process.exit(1)
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  let bad = 0
+  for (const path of files(root)) {
+    for (const v of checkSource(relative(root, path), readFileSync(path, 'utf8'))) {
+      bad++
+      console.log(`${relative(root, path)}:${v.line}  ${v.match}  ${v.why}`)
+    }
+  }
+  if (bad) {
+    console.log(`\n${bad} 处档外的值。档位见 DESIGN.md「档位」。`)
+    process.exit(1)
+  }
+  console.log('档位检查通过')
 }
-console.log('档位检查通过')
