@@ -4,13 +4,15 @@ import type { components } from '~/utils/api'
 // 新顾客（样稿 L6）：只问手机号和怎么称呼，怎么来的点一下（选填），发质、喜好进了档案再补。
 // 按钮直接通往下一步：能开单的人主按钮是「建档并开单」，旁边「仅建档」；不能开单的只有「建档」。
 // 顾客页的「新建顾客」和全局搜索里「用这个号新建」共用；手机号已有档案时打开那位，不重建。
+// pick：开单弹窗里「认出顾客」当场建档，只有一个「建档」按钮，建完把这位交回去（created），不跳页面。
 const open = defineModel<boolean>('open', { required: true })
-const props = defineProps<{ phone?: string }>()
+const props = defineProps<{ phone?: string, pick?: boolean }>()
+const emit = defineEmits<{ created: [customer: components['schemas']['Customer']] }>()
 
 const api = useApi()
 const toast = useToast()
 const { can } = useMe()
-const canOrder = computed(() => can('order.create'))
+const canOrder = computed(() => !props.pick && can('order.create'))
 
 const phoneInput = ref('')
 const name = ref('')
@@ -68,6 +70,10 @@ async function save(thenOrder: boolean) {
     // 已有档案时后端不改原档案，填的称呼、来源没用上，要说清楚。
     if (res.data.existed) toast.add({ title: '这个手机号已有档案', description: '打开的是原来那位，称呼、来源没有改', color: 'info' })
     open.value = false
+    if (props.pick) {
+      emit('created', res.data.customer)
+      return
+    }
     const id = res.data.customer.id
     await navigateTo(thenOrder ? { path: '/cashier', query: { open: 'customer', customer: id } } : `/customers/${id}`)
   } finally {

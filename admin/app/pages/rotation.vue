@@ -2,7 +2,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', art: 'chair' })
+definePageMeta({ permission: 'queue.view', title: '轮牌', art: 'chair', workbench: true })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -111,7 +111,22 @@ onBeforeUnmount(() => clearInterval(timer))
 const turns = computed(() => [...(rotation.value?.entries ?? [])].sort((a, b) => a.position - b.position))
 const onDuty = computed(() => turns.value.filter(t => t.status !== 'off'))
 const waiting = computed(() => onDuty.value.filter(t => t.status === 'waiting'))
-const nextUp = computed(() => waiting.value[0] ?? null)
+// 轮到谁只认后端：get_rotation 和每个写操作返回的视图都带 next_staff_id（和「接散客」派的是同一人，有约占着的会被跳过），
+// 前端不自己推。在岗状态（手上的单、几点有约）另读一份，牌面一变就重读；它只管那句话，不管轮到谁。
+const staffFloor = useStaffFloor()
+watch(rotation, () => void staffFloor.load())
+const nextUp = computed(() => {
+  const id = rotation.value?.next_staff_id
+  return id ? waiting.value.find(t => t.staff.id === id) ?? null : null
+})
+
+// 在等的人用在岗状态那句话：轮到 / 轮到·在忙 / 服务中·做谁·至几点 / 几点有约 / 在等。在岗状态没读到时轮到的人照样写轮到。
+function chairStatus(t: Turn) {
+  if (t.status !== 'waiting') return null
+  const next = rotation.value?.next_staff_id ?? null
+  return staffFloor.statusOf(t.staff.id, { queueID: queueId.value, next }) ?? (t === nextUp.value ? { text: '轮到', strong: true } : null)
+}
+
 // 未到岗：当天名单里还没上牌的，加上「先到先排」时还没出现在名单里的成员。
 const offDuty = computed(() => {
   const listed = new Set(turns.value.map(t => t.staff.id))
@@ -581,7 +596,8 @@ function onMembersSaved() {
         @update:model-value="pickQueue"
       />
 
-      <p v-if="rotation && !nextUp" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
+      <p v-if="rotation && !waiting.length" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
+      <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都轮不到，散客可以点客，或等有人空下来</p>
 
       <ListSkeleton v-if="rotationLoading && !rotation" />
 
@@ -619,7 +635,7 @@ function onMembersSaved() {
                 </div>
               </div>
               <p class="mt-3 text-sm" :class="t.status === 'serving' ? 'text-default' : 'text-muted'">
-                {{ doingText(t) }}<span v-if="t.half_pending" class="text-muted"> · 已记半轮</span>
+                <StaffStatusLabel v-if="chairStatus(t)" :status="chairStatus(t)" /><template v-else>{{ doingText(t) }}</template><span v-if="t.half_pending" class="text-muted"> · 已记半轮</span>
               </p>
               <div v-if="canOperate" class="mt-auto flex items-center gap-2 pt-4">
                 <template v-if="t === nextUp">

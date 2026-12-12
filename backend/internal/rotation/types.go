@@ -74,9 +74,10 @@ type QueueList struct {
 
 // Rotation 是某个队列在一个营业日的有序轮牌。
 type Rotation struct {
-	Queue        Queue  `json:"queue"`
-	BusinessDate string `json:"business_date" format:"date"`
-	Entries      []Turn `json:"entries"`
+	NextStaffID  *uuid.UUID `json:"next_staff_id" nullable:"true" doc:"今天这个队列此刻轮到谁：和接散客自动取的是同一人（跳过被预约或私约占位占着的人）；没人可接、队列已停用、或看的不是今天时为空"`
+	Queue        Queue      `json:"queue"`
+	BusinessDate string     `json:"business_date" format:"date"`
+	Entries      []Turn     `json:"entries"`
 }
 
 // CreateRotationQueueInput 是新建轮牌队列的参数。

@@ -446,6 +446,109 @@ func (q *Queries) ListAllRotationMembers(ctx context.Context, storeID uuid.UUID)
 	return items, nil
 }
 
+const listDayRotationTurns = `-- name: ListDayRotationTurns :many
+SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
+WHERE t.store_id = $1 AND t.queue_id = ANY($2::uuid[]) AND t.business_date = $3
+ORDER BY t.queue_id, t.position, t.staff_id
+`
+
+type ListDayRotationTurnsParams struct {
+	StoreID      uuid.UUID
+	QueueIds     []uuid.UUID
+	BusinessDate pgtype.Date
+}
+
+// 本店几个队列某营业日的轮牌行（在岗状态一次读出，按队列分组）；按队列和营业日查，用得上 rotation_turns_day 索引。
+func (q *Queries) ListDayRotationTurns(ctx context.Context, arg ListDayRotationTurnsParams) ([]RotationTurn, error) {
+	rows, err := q.db.Query(ctx, listDayRotationTurns, arg.StoreID, arg.QueueIds, arg.BusinessDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RotationTurn
+	for rows.Next() {
+		var i RotationTurn
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.QueueID,
+			&i.BusinessDate,
+			&i.StaffID,
+			&i.Position,
+			&i.Status,
+			&i.HalfPending,
+			&i.RestUntil,
+			&i.ServingOrderID,
+			&i.ServingDesignated,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ServingSince,
+			&i.ServingExtra,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFloorStaff = `-- name: ListFloorStaff :many
+SELECT s.id, s.name, s.position_id, p.name AS position_name,
+       (SELECT min(a.starts_at) FROM appointments a
+        WHERE a.store_id = s.store_id AND a.staff_id = s.id
+          AND a.status IN ('pending','confirmed')
+          AND a.ends_at > $1 AND a.starts_at < $2)::timestamptz AS next_appointment_at
+FROM staff s
+LEFT JOIN positions p ON p.store_id = s.store_id AND p.id = s.position_id
+WHERE s.store_id = $3 AND s.active
+ORDER BY s.created_at, s.id
+`
+
+type ListFloorStaffParams struct {
+	Now     pgtype.Timestamptz
+	DayEnd  pgtype.Timestamptz
+	StoreID uuid.UUID
+}
+
+type ListFloorStaffRow struct {
+	ID                uuid.UUID
+	Name              string
+	PositionID        *uuid.UUID
+	PositionName      *string
+	NextAppointmentAt pgtype.Timestamptz
+}
+
+// 在岗状态：本店在职员工、岗位，和今天还没结束的下一个预约或私约占位的开始时刻（到店开单后预约就完成了，不再算）。
+func (q *Queries) ListFloorStaff(ctx context.Context, arg ListFloorStaffParams) ([]ListFloorStaffRow, error) {
+	rows, err := q.db.Query(ctx, listFloorStaff, arg.Now, arg.DayEnd, arg.StoreID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFloorStaffRow
+	for rows.Next() {
+		var i ListFloorStaffRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.PositionID,
+			&i.PositionName,
+			&i.NextAppointmentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPreviousRotationTurns = `-- name: ListPreviousRotationTurns :many
 SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 WHERE t.store_id = $1 AND t.queue_id = $2

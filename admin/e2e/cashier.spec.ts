@@ -66,11 +66,22 @@ async function pickItem(page: Page, dialog: Locator, itemName: string) {
   await expect(dialog.locator(`[data-testid="order-item-row"][data-item="${itemName}"]`)).toBeVisible()
 }
 
+// 开单弹窗的派人下拉：名字后面跟着此刻的状态（轮到、服务中·至几点、几点有约…），按名字开头找。
+function staffOption(page: Page, staffName: string) {
+  return page.getByRole('option', { name: new RegExp(`^${staffName}(，|$)`) })
+}
+
+// 核销后选团购商品：平台上有两个及以上启用的商品时不替前台选（设计审查 P0-3）；别的用例也建了美团商品，按名字挑。
+async function pickDeal(page: Page, dealName: string, label = '团购商品') {
+  await page.getByRole('combobox', { name: label, exact: true }).click()
+  await page.getByRole('option', { name: new RegExp(`^${dealName}（`) }).click()
+}
+
 async function chooseItem(page: Page, dialogRole: 'dialog', itemName: string, staffName: string) {
   const dialog = page.getByRole(dialogRole, { name: '开单' })
   await pickItem(page, dialog, itemName)
   await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
-  await page.getByRole('option', { name: staffName, exact: true }).click()
+  await staffOption(page, staffName).click()
   return dialog
 }
 
@@ -93,9 +104,8 @@ test('扫码开单、现金结账并按设置打印小票', async ({ page }) => 
   const scan = page.getByLabel('扫码或输入手机号、券码')
   await scan.fill(phoneNumber)
   await scan.press('Enter')
-  await expect(page.getByTestId('scan-kind')).toHaveText('识别为手机号')
-  await page.getByRole('button', { name: new RegExp(customer.name) }).click()
-  // 选好顾客，扫码框清空，「识别为手机号」也跟着去掉。
+  // 只找到一位就直接选上（设计审查 P0-1）：扫码框清空，「识别为手机号」也跟着去掉。
+  await expect(page.getByTestId('picked-customer')).toContainText(customer.name)
   await expect(scan).toHaveValue('')
   await expect(page.getByTestId('scan-kind')).toHaveCount(0)
   await page.getByRole('button', { name: '为这位顾客开单' }).click()
@@ -147,7 +157,7 @@ test('补录单有标记且超出补录天数被拒绝', async ({ page }) => {
   await dialog.getByLabel('原单营业日').fill(yesterday)
   await pickItem(page, dialog, item.name)
   await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
-  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await staffOption(page, staff.name).click()
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.getByTestId('backfill-badge')).toBeVisible()
@@ -165,7 +175,7 @@ test('补录单有标记且超出补录天数被拒绝', async ({ page }) => {
   await dialog.getByLabel('原单营业日').fill(tooOld)
   await pickItem(page, dialog, item.name)
   await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
-  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await staffOption(page, staff.name).click()
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   await expect(page.getByText(/只能补录最近 \d+ 个营业日的单/).first()).toBeVisible()
 })
@@ -177,6 +187,10 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   })
   const deal = await api<{ id: string }>(token, 'create_groupbuy_deal', {
     platform: 'meituan', name: `团购商品${suffix}`, purchase_price: '59.00', item_id: item.id
+  })
+  // 同平台再有一个启用的商品：两个以上时不替前台选（设计审查 P0-3）。
+  await api(token, 'create_groupbuy_deal', {
+    platform: 'meituan', name: `另一团购${suffix}`, purchase_price: '39.00', item_id: item.id
   })
   await api(token, 'open_order', {
     customer_id: customer.id,
@@ -198,12 +212,16 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   await page.getByRole('button', { name: '核销', exact: true }).click()
   await expect(page.getByRole('button', { name: '立即开单', exact: true })).toBeVisible()
   await expect(scan).toBeFocused()
+  await expect(page.getByTestId('coupon-deal-hint')).toBeVisible()
+  await expect(page.getByRole('button', { name: '立即开单', exact: true })).toBeDisabled()
+  await pickDeal(page, `团购商品${suffix}`)
+  await expect(page.getByTestId('coupon-deal-hint')).toHaveCount(0)
   await page.getByRole('button', { name: '立即开单', exact: true }).click()
   const groupbuyDialog = page.getByRole('dialog', { name: '团购立即开单' })
   // 团购开单走 open_groupbuy_order 一步完成，不能补录。
   await expect(groupbuyDialog.getByRole('checkbox', { name: '补录手工单' })).toHaveCount(0)
   await groupbuyDialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
-  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await staffOption(page, staff.name).click()
   const openedGroupbuy = page.waitForResponse(r => r.url().endsWith('/api/ops/open_groupbuy_order'))
   await groupbuyDialog.getByRole('button', { name: '开单', exact: true }).click()
   expect((await openedGroupbuy).status()).toBe(200)
@@ -227,6 +245,9 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   const linkDialog = page.getByRole('dialog', { name: '关联团购券到挂单' })
   await linkDialog.getByRole('combobox', { name: '关联到挂单' }).click()
   await page.getByRole('option', { name: new RegExp(customer.name) }).click()
+  // 挂单选了、商品还没选：不能关联。
+  await expect(linkDialog.getByRole('button', { name: '关联', exact: true })).toBeDisabled()
+  await pickDeal(page, `团购商品${suffix}`, '关联团购商品')
   await linkDialog.getByRole('button', { name: '关联', exact: true }).click()
   await expect(page.getByText('已关联挂单').first()).toBeVisible()
   await page.locator('[data-order-id]').filter({ hasText: customer.name }).first().click()
@@ -750,6 +771,7 @@ test('暂不开单后不保留上次关联的挂单', async ({ page }) => {
   await scan.fill(`reset-${suffix}-1`)
   await scan.press('Enter')
   await page.getByRole('button', { name: '核销', exact: true }).click()
+  await pickDeal(page, `重置券${suffix}`)
   const orderSelect = page.getByRole('combobox', { name: '关联挂单' })
   await orderSelect.click()
   await page.getByRole('option', { name: new RegExp(customer.name) }).click()
@@ -758,6 +780,8 @@ test('暂不开单后不保留上次关联的挂单', async ({ page }) => {
   await scan.fill(`reset-${suffix}-2`)
   await scan.press('Enter')
   await page.getByRole('button', { name: '核销', exact: true }).click()
+  // 商品选上了，只差挂单：上一张券选的挂单没留下，「关联挂单」还点不了。
+  await pickDeal(page, `重置券${suffix}`)
   await expect(page.getByTestId('coupon-panel').getByRole('button', { name: '关联挂单', exact: true })).toBeDisabled()
 })
 
@@ -793,14 +817,18 @@ test('券码扫描丢弃未完成的手机号搜索', async ({ page }) => {
   release()
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('customer-matches')).toHaveCount(0)
-  expect(searchCalls).toBe(1)
+  await expect(page.getByTestId('picked-customer')).toHaveCount(0)
+  // 券码也顺带按名字找一次人（找不到），手机号那次的迟到结果被丢掉。
+  expect(searchCalls).toBe(2)
 })
 
 test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着清掉；核销过的券留着接着处理', async ({ page }) => {
-  const { token, suffix, phone: phoneNumber, item } = await seed()
+  const { token, suffix, item, customer } = await seed()
   await api(token, 'create_groupbuy_deal', {
     platform: 'meituan', name: `残留券${suffix}`, purchase_price: '59.00', item_id: item.id
   })
+  // 同名的第二位：按名字找出两位，要点选。
+  await api(token, 'create_customer', { name: customer.name, phone: `138${String(Date.now()).slice(-8)}` })
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
   const scan = page.getByLabel('扫码或输入手机号、券码')
@@ -817,12 +845,15 @@ test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着�
   await scan.press('Enter')
   await expect(panel).toContainText(`券码 stale-${suffix}-2`)
 
-  // 换成手机号：券面板清掉，回车只出找到的顾客。
-  await scan.fill(phoneNumber)
+  // 换成名字：券面板清掉，回车只找人、不验券；同名两位不替店员选。
+  await scan.fill(customer.name)
   await expect(panel).toHaveCount(0)
   await scan.press('Enter')
-  await expect(page.getByTestId('customer-matches')).toBeVisible()
-  // 再改字：上一个号码找到的顾客也清掉。
+  await expect(page.getByTestId('scan-kind')).toHaveText('识别为姓名')
+  await expect(page.getByTestId('customer-matches').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('picked-customer')).toHaveCount(0)
+  await expect(panel).toHaveCount(0)
+  // 再改字：上一次找到的顾客也清掉。
   await scan.fill(`stale-${suffix}-3`)
   await expect(page.getByTestId('customer-matches')).toHaveCount(0)
 
@@ -833,6 +864,116 @@ test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着�
   await scan.fill(`stale-${suffix}-4`)
   await expect(panel.getByRole('button', { name: '立即开单', exact: true })).toBeVisible()
   await expect(panel).toContainText(`券码 stale-${suffix}-3`)
+})
+
+test('收银框按输入认人：名字、尾号、手机号只找顾客不验券；没建档的号当场建档开单；其余当券码验', async ({ page }) => {
+  const { customer, phone: phoneNumber } = await seed()
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  let verifyCalls = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/verify_coupon')) verifyCalls++
+  })
+  const scan = page.getByLabel('扫码或输入手机号、券码')
+  const found = page.getByTestId('picked-customer').or(page.getByTestId('customer-matches'))
+
+  // 名字、尾号、手机号都是认人（设计审查 P0-1）：不再当券码去验。
+  await scan.fill(customer.name)
+  await scan.press('Enter')
+  await expect(page.getByTestId('picked-customer')).toContainText(customer.name)
+  // 等这一次的搜索回来再看，免得靠上一步选中的顾客蒙混过关。
+  const search = () => page.waitForResponse(r => r.url().endsWith('/api/ops/search_customers'))
+  await scan.fill(phoneNumber.slice(-4))
+  let searched = search()
+  await scan.press('Enter')
+  await searched
+  await expect(found).toContainText(customer.name)
+  await scan.fill(phoneNumber)
+  searched = search()
+  await scan.press('Enter')
+  await searched
+  await expect(page.getByTestId('picked-customer')).toContainText(customer.name)
+  expect(verifyCalls).toBe(0)
+
+  // 没建档的手机号：给「用这个号新建顾客」，不验券；建档并开单直接为这位开单。
+  const newcomer = `137${String(Date.now()).slice(-8)}`
+  await scan.fill(newcomer)
+  await scan.press('Enter')
+  const create = page.getByTestId('customer-new-phone')
+  await expect(create).toBeVisible()
+  expect(verifyCalls).toBe(0)
+  await create.getByRole('button', { name: '用这个号新建顾客' }).click()
+  const form = page.getByRole('dialog', { name: '新顾客' })
+  await expect(form.getByLabel('手机号')).toHaveValue(newcomer)
+  const newName = `新客${uniqueSuffix()}`.slice(0, 12)
+  await form.getByLabel('称呼').fill(newName)
+  await form.getByRole('button', { name: '建档并开单' }).click()
+  await expect(page.getByRole('dialog', { name: '开单' }).getByTestId('open-order-customer')).toContainText(newName)
+  await page.keyboard.press('Escape')
+
+  // 别的（这里是 10 位数字）当券码验。
+  await scan.fill(String(Date.now()).slice(-10))
+  await scan.press('Enter')
+  await expect(page.getByTestId('coupon-panel')).toBeVisible()
+  expect(verifyCalls).toBe(1)
+})
+
+test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这位，开出来的单记在这位名下', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier?open=walkin')
+  const dialog = page.getByRole('dialog', { name: '开单' })
+  const who = dialog.getByTestId('open-order-customer')
+  await expect(who).toContainText('未识别顾客')
+
+  await dialog.getByTestId('open-order-find-customer').click()
+  const finder = dialog.getByLabel('认出顾客')
+  const newcomer = `136${String(Date.now()).slice(-8)}`
+  await finder.fill(newcomer)
+  await finder.press('Enter')
+  await dialog.getByTestId('customer-picker-create').click()
+  const form = page.getByRole('dialog', { name: '新顾客' })
+  await expect(form.getByLabel('手机号')).toHaveValue(newcomer)
+  const newName = `弹窗客${suffix}`.slice(0, 12)
+  await form.getByLabel('称呼').fill(newName)
+  await form.getByRole('button', { name: '建档', exact: true }).click()
+  await expect(form).toBeHidden()
+  await expect(who).toContainText(newName)
+
+  // 认错了换人：搜名字，只有一位就直接换上。
+  await dialog.getByTestId('open-order-find-customer').click()
+  await finder.fill(customer.name)
+  await finder.press('Enter')
+  await expect(who).toContainText(customer.name)
+
+  await chooseItem(page, 'dialog', item.name, staff.name)
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const open = await api<{ items: { customer_id: string | null, items: { item_id: string }[] }[] }>(token, 'list_open_orders', {})
+  expect(open.items.some(o => o.customer_id === customer.id && o.items.some(i => i.item_id === item.id))).toBe(true)
+})
+
+test('前台开单派人：做这个岗位的人按轮牌顺序排在前面，名字后写此刻状态，其他人放在后面', async ({ page }) => {
+  const { token, position, staff: other, item } = await seed()
+  const fit = await hire('发型师')
+  await api(token, 'update_staff', { staff_id: fit.id, name: fit.name, number: fit.name.slice('发型师'.length), position_id: position.id })
+  const queue = await api<{ id: string }>(token, 'create_rotation_queue', { name: `派人牌${uniqueSuffix()}`.slice(0, 20) })
+  await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: [fit.id] })
+  await api(token, 'join_rotation', { queue_id: queue.id, staff_id: fit.id })
+
+  const desk = await hire('前台')
+  await login(page, desk.account, desk.password)
+  await page.goto('/cashier?open=walkin')
+  const dialog = page.getByRole('dialog', { name: '开单' })
+  await pickItem(page, dialog, item.name)
+  await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
+  const options = page.getByRole('option')
+  await expect(options.first()).toContainText(fit.name)
+  await expect(options.first().getByTestId('staff-status')).toHaveText('轮到')
+  await expect(page.getByRole('listbox').getByText('其他人', { exact: true })).toBeVisible()
+  await expect(staffOption(page, other.name)).toBeVisible()
+  await staffOption(page, fit.name).click()
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).toContainText(fit.name)
 })
 
 test('发型师能开单加项，看不到结账和团购券，也没有 403 或错误提示', async ({ page }) => {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { SCAN_INTENT_LABEL, scanIntent, scanQuery } from '~/utils/scanInput'
 
 // 收银工作台：扫码框、挂单列表、今日结账在这里；当前单、团购券面板、未关联券、开单弹窗各是一个组件，
 // 页面只管它们之间的联动（开了单就选中、关联了券就刷新挂单等）。
@@ -203,48 +204,74 @@ watch(scanValue, () => {
   scanGuard.invalidate()
   scanLoading.value = false
   customerMatches.value = []
+  customerMissed.value = ''
+  newPhone.value = ''
   coupon.value?.dropUnredeemed()
 })
 const pickedCustomer = ref<Customer | null>(null)
 const platform = ref<Platform>('meituan')
 // 扫码框旁的下拉单看「美团」不知道在选什么，写成「美团券」。
 const couponPlatformItems = platformItems.map(p => ({ ...p, label: `${p.label}券` }))
+// 找人没找到时写一句（名字、尾号）；手机号没找到时首行给「用这个号新建顾客」，「当券码验」退到次要。
+const customerMissed = ref('')
+const newPhone = ref('')
+const createOpen = ref(false)
 
-function looksLikePhone(value: string) {
-  return /^1\d{10}$/.test(value.replace(/\s/g, ''))
-}
-
+// 回车：先看框里是什么（设计审查 P0-1）。名字、尾号、手机号只找人，不去验券；只找到一位就直接选上，同名的要点。
+// 其余数字和字母可能是券码也可能是名字的拼写：验券和找人一起做，结果分「顾客」「券」两组。平台照旧手选。
+// 框是空的、已经选了顾客时，回车就为这位开单。
 async function submitScan() {
   const value = scanValue.value.trim()
-  if (!value) return
-  scanGuard.next()
-  scanLoading.value = false
-  scanKind.value = looksLikePhone(value) ? '手机号' : '券码'
-  if (scanKind.value === '手机号') {
-    if (!canCustomer.value) return
-    await searchCustomers(value.replace(/\s/g, ''))
+  if (!value) {
+    if (pickedCustomer.value) openOrderBegin(pickedCustomer.value)
     return
   }
+  scanGuard.next()
+  scanLoading.value = false
   customerMatches.value = []
-  if (!canGroupbuy.value) return
+  customerMissed.value = ''
+  newPhone.value = ''
+  const intent = scanIntent(value)
+  const findPerson = intent !== 'code' && canCustomer.value
+  scanKind.value = SCAN_INTENT_LABEL[findPerson || !canGroupbuy.value ? intent : 'code']
+  if (findPerson) {
+    const found = await searchCustomers(scanQuery(value))
+    if (!found) return
+    const only = found.length === 1 ? found[0] : undefined
+    if (only) pickCustomer(only)
+    else if (!found.length && intent === 'phone') newPhone.value = scanQuery(value)
+    else if (!found.length) customerMissed.value = value
+    return
+  }
+  await Promise.all([
+    canCustomer.value ? searchCustomers(scanQuery(value)) : undefined,
+    canGroupbuy.value ? coupon.value?.verify(value) : undefined
+  ])
+}
+
+// 手机号没找到人，店员说这其实是券码：照券码验。
+async function verifyAsCoupon() {
+  const value = scanValue.value.trim()
+  newPhone.value = ''
+  scanKind.value = SCAN_INTENT_LABEL.code
   await coupon.value?.verify(value)
 }
 
 async function searchCustomers(query: string) {
-  if (!canCustomer.value) return
+  if (!canCustomer.value) return null
   const current = scanGuard.hold()
   scanLoading.value = true
   pickedCustomer.value = null
   customerMatches.value = []
   try {
     const { data, error } = await api.POST('/api/ops/search_customers', { body: { query, include_unidentified: false, limit: 20 } })
-    if (!current()) return
+    if (!current()) return null
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
-      return
+      return null
     }
     customerMatches.value = data.items
-    if (!data.items.length) toast.add({ title: '没有找到顾客', color: 'warning' })
+    return data.items
   } finally {
     if (current()) scanLoading.value = false
   }
@@ -394,7 +421,7 @@ usePageContext(() => ({
           autocomplete="off"
           size="lg"
           icon="i-lucide-scan-line"
-          :placeholder="canGroupbuy ? '扫码枪扫券，或输入手机号、券码' : '输入手机号'"
+          :placeholder="canGroupbuy ? '扫码枪扫券，或输入姓名、手机号、券码' : '输入姓名、手机号或尾号'"
           aria-label="扫码或输入手机号、券码"
           data-testid="scan-input"
           class="min-w-64 flex-1"
@@ -405,14 +432,21 @@ usePageContext(() => ({
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
       </form>
 
+      <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
       <div v-if="customerMatches.length" class="box space-y-2" data-testid="customer-matches">
-        <p class="text-meta text-muted">找到 {{ customerMatches.length }} 位顾客，选择一位：</p>
+        <p class="text-meta text-muted">顾客 · 找到 {{ customerMatches.length }} 位，选择一位：</p>
         <div class="flex flex-wrap gap-2">
           <UButton v-for="customer in customerMatches" :key="customer.id" color="neutral" variant="outline" @click="pickCustomer(customer)">
             {{ customerLabel(customer) }} · {{ customer.phone || '无手机号' }}
           </UButton>
         </div>
       </div>
+      <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
+        <span class="text-meta text-muted">顾客 · 这个号还没有档案</span>
+        <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
+        <UButton v-if="canGroupbuy" color="neutral" variant="ghost" @click="verifyAsCoupon">当券码验</UButton>
+      </div>
+      <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
 
       <div v-if="pickedCustomer" class="box flex flex-wrap items-center gap-2" data-testid="picked-customer">
         <span class="text-meta text-muted">已选顾客</span>
@@ -523,6 +557,7 @@ usePageContext(() => ({
       @linked="loadOrders"
       @revoked="row => coupon?.forget(row.id)"
     />
+    <NewCustomerModal v-model:open="createOpen" :phone="newPhone" />
     <CashierOpenOrderModal ref="openOrderModal" :items="activeItems" :staff-items="staffItems" :business-date="businessDate" :backfill-max-days="backfillMaxDays" @opened="onOpened" />
 
     <Receipt v-if="receipt" :receipt="receipt" @close="closeReceipt" />

@@ -74,8 +74,28 @@ func finish(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day tim
 	}
 	view := rotationView(queue, day, turns, refs)
 	view.Queue.Members = make([]Member, 0, len(members))
+	// 停用员工在同一事务里移出队列成员，成员就都是在职的。
+	active := make(map[uuid.UUID]bool, len(members))
 	for _, member := range members {
 		view.Queue.Members = append(view.Queue.Members, Member{Staff: refs[member.StaffID], SortOrder: int(member.SortOrder)})
+		active[member.StaffID] = true
+	}
+	// 轮到谁和 assign_turn 用同一个 nextUp；轮牌页直接用这个，不必等另一个请求。停用的队列接不了散客，没有轮到谁。
+	if !queue.Active {
+		return &view, nil
+	}
+	waiting := []uuid.UUID{}
+	for _, t := range turns {
+		if t.turn.Status == StatusWaiting {
+			waiting = append(waiting, t.turn.StaffID)
+		}
+	}
+	occupied, err := booking.OccupiedStaff(ctx, env.Q, env.Caller.StoreID, waiting, env.Now)
+	if err != nil {
+		return nil, err
+	}
+	if next, _ := nextUp(turns, active, occupied); next >= 0 {
+		view.NextStaffID = &turns[next].turn.StaffID
 	}
 	return &view, nil
 }
@@ -212,19 +232,12 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if err != nil {
 			return nil, err
 		}
-		candidate := -1
-		for i := range turns {
-			if turns[i].turn.Status == StatusWaiting && activeMembers[turns[i].turn.StaffID] {
-				if occupied[turns[i].turn.StaffID] {
-					reason := BookingOccupiedReason
-					pos := position(turns[i].turn.Position)
-					if err := recordEvent(ctx, env, queue.ID, day, &turns[i].turn.StaffID, "auto_skip", &reason, nil, pos, pos, nil, nil, nil); err != nil {
-						return nil, err
-					}
-					continue
-				}
-				candidate = i
-				break
+		candidate, booked := nextUp(turns, activeMembers, occupied)
+		for _, i := range booked {
+			reason := BookingOccupiedReason
+			pos := position(turns[i].turn.Position)
+			if err := recordEvent(ctx, env, queue.ID, day, &turns[i].turn.StaffID, "auto_skip", &reason, nil, pos, pos, nil, nil, nil); err != nil {
+				return nil, err
 			}
 		}
 		if candidate < 0 {
