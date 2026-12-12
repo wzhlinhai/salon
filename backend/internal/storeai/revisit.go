@@ -65,7 +65,8 @@ func onlyRevisitEvents(events []dbgen.AiInboxEvent) bool {
 func registerRevisitOps(r *ops.Registry) {
 	ops.Register(r, ops.Operation[struct{}, RevisitCandidateList]{
 		Name: "list_revisit_candidates", Summary: "按门店设置算出今天可以回访的顾客候选，按负责员工分组；不含姓名和手机号",
-		Kind: ops.Read, Permission: perm.CustomerAssign, AI: ops.AIDirect, Handle: listRevisitCandidates,
+		Kind: ops.Read, Permission: perm.CustomerAssign, AlsoRequires: []ops.Permission{perm.CustomerView},
+		AI: ops.AIDirect, Handle: listRevisitCandidates,
 	})
 	ops.Register(r, ops.Operation[struct{}, MyRevisitList]{
 		Name: "list_my_revisits", Summary: "查看本人今天营业日的回访清单", Kind: ops.Read, Self: true,
@@ -94,7 +95,11 @@ type RevisitCandidateList struct {
 	More     bool               `json:"more" doc:"还有没列出来的候选；写完这一批再调一次，直到为 false"`
 }
 
+// listRevisitCandidates 只列调用者看得到的顾客：查看顾客的范围是"本人"时只含本人负责的顾客。
+// 门店 AI 运行用 storeCaller，查看顾客是全店范围，清单不收窄。
 func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*RevisitCandidateList, error) {
+	// 操作已用 AlsoRequires 要求 customer.view，这里只取范围。
+	_, self := env.Caller.ScopeFilter(perm.CustomerView)
 	storeID := env.Caller.StoreID
 	day, rules, err := settings.CurrentRules(ctx, env.Q, storeID, env.Now)
 	if err != nil {
@@ -106,7 +111,7 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 	rows, err := env.Q.ListRevisitCandidates(ctx, dbgen.ListRevisitCandidatesParams{
 		PerStaff: int32(out.PerStaff), CardIdleDays: int32(rules.AIRevisitCardIdleDays()), MaxRows: maxRevisitCandidates + 1, StoreID: storeID, Today: pgtype.Date{Time: day, Valid: true},
 		LapsedDays: int32(rules.AIRevisitLapsedDays()), CooldownDays: int32(rules.AIRevisitCooldownDays()),
-		TodayStart: timestamp(dayStart), TodayEnd: timestamp(dayStart.AddDate(0, 0, 1)),
+		TodayStart: timestamp(dayStart), TodayEnd: timestamp(dayStart.AddDate(0, 0, 1)), SelfID: self,
 	})
 	if err != nil {
 		return nil, err

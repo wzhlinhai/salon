@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -504,6 +506,124 @@ func TestRevisitCandidatesPageWithMore(t *testing.T) {
 	for _, it := range rest {
 		if seen[it.(map[string]any)["customer_id"].(string)] {
 			t.Fatalf("second page repeats an assigned customer: %v", it)
+		}
+	}
+}
+
+// assignerA 是阿峰：加上分配顾客负责人的权限，查看顾客的范围是 scope。
+func (s *revisitShop) assignerA(scope ops.Scope) ops.Caller {
+	s.t.Helper()
+	caller := s.MustCaller(s.aToken)
+	caller.Permissions[perm.CustomerAssign] = ops.Grant{}
+	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: scope}
+	return caller
+}
+
+func (s *revisitShop) responsible(staff uuid.UUID, customers ...uuid.UUID) {
+	s.t.Helper()
+	ids := []any{}
+	for _, c := range customers {
+		ids = append(ids, c)
+	}
+	s.Call(s.t, s.Owner, "assign_customer_responsible", map[string]any{"customer_ids": ids, "staff_id": staff}, 200)
+}
+
+func candidateIDs(t *testing.T, body map[string]any) map[string]bool {
+	t.Helper()
+	ids := map[string]bool{}
+	for _, item := range body["items"].([]any) {
+		ids[item.(map[string]any)["customer_id"].(string)] = true
+	}
+	return ids
+}
+
+// TestRevisitCandidatesFollowCustomerViewScope 查看顾客是"本人"范围时只列本人负责的顾客（不看谁做的单），全店范围照旧列全店。
+func TestRevisitCandidatesFollowCustomerViewScope(t *testing.T) {
+	s := openRevisit(t)
+	mine := s.customer("本人负责", "13800000001")
+	others := s.customer("别人负责", "13800000002")
+	nobody := s.customer("没有负责人", "13800000003")
+	servedByA := s.customer("阿峰做的单、别人负责", "13800000004")
+	for _, c := range []uuid.UUID{mine, others, nobody} {
+		s.visit(c, s.b, 70)
+	}
+	s.visit(servedByA, s.a, 70)
+	s.responsible(s.a, mine)
+	s.responsible(s.b, others, servedByA)
+	cases := []struct {
+		scope ops.Scope
+		want  []uuid.UUID
+	}{
+		{ops.ScopeSelf, []uuid.UUID{mine}},
+		{ops.ScopeStore, []uuid.UUID{mine, others, nobody, servedByA}},
+	}
+	for _, tc := range cases {
+		caller := s.assignerA(tc.scope)
+		for _, ch := range s.Channels() {
+			got := ch.Call(t, caller, "list_revisit_candidates", map[string]any{})
+			if got.Status != 200 || got.Body["more"] != false {
+				t.Fatalf("%s %s: %d %v", ch.Name, tc.scope, got.Status, got.Body)
+			}
+			ids := candidateIDs(t, got.Body)
+			if len(ids) != len(tc.want) {
+				t.Fatalf("%s %s: candidates = %v, want %v", ch.Name, tc.scope, got.Body["items"], tc.want)
+			}
+			for _, id := range tc.want {
+				if !ids[id.String()] {
+					t.Fatalf("%s %s: missing %s in %v", ch.Name, tc.scope, id, got.Body["items"])
+				}
+			}
+		}
+	}
+}
+
+// TestRevisitCandidatesNeedCustomerView 有分配顾客负责人、没有查看顾客权限的调用者拿不到回访候选。
+func TestRevisitCandidatesNeedCustomerView(t *testing.T) {
+	s := openRevisit(t)
+	customer := s.customer("张先生", "13800000001")
+	s.visit(customer, s.a, 70)
+	caller := s.assignerA(ops.ScopeStore)
+	delete(caller.Permissions, perm.CustomerView)
+	for _, ch := range s.Channels() {
+		got := ch.Call(t, caller, "list_revisit_candidates", map[string]any{})
+		if got.Status != 403 || got.Detail() != "permission denied" {
+			t.Fatalf("%s: %d %q", ch.Name, got.Status, got.Detail())
+		}
+	}
+}
+
+// TestRevisitCandidatesSelfScopeFiltersBeforePaging 本人范围的收窄在分页之前：全店第一页之外的本人顾客照样列出，more 只看收窄后的行。
+func TestRevisitCandidatesSelfScopeFiltersBeforePaging(t *testing.T) {
+	s := openRevisit(t)
+	c, _ := s.Hire("丙", "005", "bing", s.Role("发型师"))
+	d, _ := s.Hire("丁", "006", "ding", s.Role("发型师"))
+	staff := []uuid.UUID{s.a, s.b, c, d}
+	all := []uuid.UUID{}
+	for i := 0; i < 68; i++ {
+		customer := s.customer("顾客"+itoa(i), "139"+strings.Repeat("0", 8-len(itoa(i)))+itoa(i))
+		s.visit(customer, staff[i%4], 100+i)
+		all = append(all, customer)
+	}
+	s.setSetting(settings.KeyAIRevisitPerStaff, 20)
+	first := s.Call(t, s.Owner, "list_revisit_candidates", map[string]any{}, 200)
+	onFirst := candidateIDs(t, first.Body)
+	if len(onFirst) != 60 || first.Body["more"] != true {
+		t.Fatalf("store first page = %d, more=%v", len(onFirst), first.Body["more"])
+	}
+	var later uuid.UUID
+	for _, id := range all {
+		if !onFirst[id.String()] {
+			later = id
+			break
+		}
+	}
+	s.responsible(s.a, later)
+	caller := s.assignerA(ops.ScopeSelf)
+	for _, ch := range s.Channels() {
+		got := ch.Call(t, caller, "list_revisit_candidates", map[string]any{})
+		ids := candidateIDs(t, got.Body)
+		if got.Status != 200 || len(ids) != 1 || !ids[later.String()] || got.Body["more"] != false {
+			t.Fatalf("%s: %d %v", ch.Name, got.Status, got.Body)
 		}
 	}
 }

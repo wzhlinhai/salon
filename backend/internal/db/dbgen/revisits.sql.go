@@ -249,6 +249,7 @@ WITH last_paid AS (
   LEFT JOIN checkouts c ON c.tenant_id = o.tenant_id AND c.id = o.checkout_id
   WHERE o.store_id = $2 AND o.status = 'paid'
     AND cu.merged_into IS NULL AND cu.phone IS NOT NULL
+    AND ($3::uuid IS NULL OR cu.responsible_staff_id = $3)
   ORDER BY o.customer_id, o.business_date DESC, COALESCE(c.at, o.opened_at) DESC, o.id DESC
 ),
 owner AS (
@@ -270,7 +271,7 @@ valid_cards AS (
   FROM cards c
   JOIN LATERAL (SELECT principal_after, bonus_after FROM card_ledger WHERE card_id = c.id AND store_id = $2 ORDER BY at DESC, id DESC LIMIT 1) l ON true
   WHERE c.store_id = $2 AND c.status = 'active'
-    AND (c.expires_on IS NULL OR c.expires_on >= $3::date)
+    AND (c.expires_on IS NULL OR c.expires_on >= $4::date)
 ),
 balances AS (
   SELECT customer_id, sum(principal_after + bonus_after) AS stored_balance
@@ -285,7 +286,7 @@ card_counts AS (
 ),
 facts AS (
   SELECT ow.customer_id, ow.staff_id,
-         ($3::date - ow.business_date)::int AS days_since_last_visit,
+         ($4::date - ow.business_date)::int AS days_since_last_visit,
          COALESCE(cc.count_remaining, 0)::bigint AS remaining_count,
          COALESCE(ba.stored_balance, 0)::text AS remaining_amount,
          (COALESCE(cc.count_remaining, 0) > 0 OR COALESCE(ba.stored_balance, 0) > 0) AS has_balance
@@ -295,32 +296,32 @@ facts AS (
 ),
 eligible AS (
   SELECT f.customer_id, f.staff_id, f.days_since_last_visit, f.remaining_count, f.remaining_amount, f.has_balance,
-         CASE WHEN f.has_balance AND f.days_since_last_visit >= $4::int
+         CASE WHEN f.has_balance AND f.days_since_last_visit >= $5::int
               THEN 'card_balance' ELSE 'lapsed' END::text AS reason
   FROM facts f
-  WHERE ((f.has_balance AND f.days_since_last_visit >= $4::int)
-         OR f.days_since_last_visit > $5::int)
+  WHERE ((f.has_balance AND f.days_since_last_visit >= $5::int)
+         OR f.days_since_last_visit > $6::int)
     AND NOT EXISTS (
       SELECT 1 FROM ai_revisits r
       WHERE r.store_id = $2 AND r.customer_id = f.customer_id
-        AND ($3::date - r.business_date) < GREATEST($6::int, 1))
+        AND ($4::date - r.business_date) < GREATEST($7::int, 1))
     AND NOT EXISTS (
       SELECT 1 FROM appointments a
       WHERE a.store_id = $2 AND a.kind = 'appointment'
         AND a.status IN ('pending','confirmed','completed')
         AND a.customer_id = f.customer_id
-        AND a.starts_at >= $7::timestamptz AND a.starts_at < $8::timestamptz)
+        AND a.starts_at >= $8::timestamptz AND a.starts_at < $9::timestamptz)
 ),
 assigned AS (
   SELECT staff_id, count(*)::int AS n FROM ai_revisits
-  WHERE store_id = $2 AND business_date = $3::date
+  WHERE store_id = $2 AND business_date = $4::date
   GROUP BY staff_id
 ),
 ranked AS (
   SELECT e.customer_id, e.staff_id, e.days_since_last_visit, e.remaining_count, e.remaining_amount, e.has_balance, e.reason, row_number() OVER (
     PARTITION BY e.staff_id
     ORDER BY e.has_balance DESC, e.days_since_last_visit DESC, e.customer_id) AS rn,
-    ($9::int - COALESCE(a.n, 0)) AS room
+    ($10::int - COALESCE(a.n, 0)) AS room
   FROM eligible e
   LEFT JOIN assigned a ON a.staff_id = e.staff_id
 )
@@ -334,6 +335,7 @@ LIMIT $1::int
 type ListRevisitCandidatesParams struct {
 	MaxRows      int32
 	StoreID      uuid.UUID
+	SelfID       *uuid.UUID
 	Today        pgtype.Date
 	CardIdleDays int32
 	LapsedDays   int32
@@ -355,10 +357,13 @@ type ListRevisitCandidatesRow struct {
 // 回访候选：每位顾客的负责员工是最近一次已结账单里第一位在职的服务员工；
 // 同一员工按优先级（有余量在前，其次没来天数长）取前 (per_staff - 今天已分配) 的两倍条；今天已满额的员工不出。
 // 卡里有余量的顾客要距上次到店至少 card_idle_days 天才列；总行数不超过 max_rows。不含姓名、手机号和备注。
+// self_id 不为空时（调用者查看顾客是"本人"范围）只列 customers.responsible_staff_id 是本人的顾客，
+// 在排名和 max_rows 之前过滤，more 的判断和收窄后的行一致。
 func (q *Queries) ListRevisitCandidates(ctx context.Context, arg ListRevisitCandidatesParams) ([]ListRevisitCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listRevisitCandidates,
 		arg.MaxRows,
 		arg.StoreID,
+		arg.SelfID,
 		arg.Today,
 		arg.CardIdleDays,
 		arg.LapsedDays,

@@ -457,3 +457,29 @@ func TestMarkRevisitOtherStaffRowIsNotLocked(t *testing.T) {
 		t.Fatalf("detail = %q", r.Detail())
 	}
 }
+
+// TestRevisitRunListsWholeStore 门店 AI 跑回访清单时看全店候选：负责人是谁都列出来，不按员工收窄。
+func TestRevisitRunListsWholeStore(t *testing.T) {
+	s := openRevisit(t)
+	customers := []uuid.UUID{s.customer("阿峰负责", "13800000001"), s.customer("小李负责", "13800000002"), s.customer("没有负责人", "13800000003")}
+	for _, c := range customers {
+		s.visit(c, s.a, 70)
+	}
+	s.responsible(s.a, customers[0])
+	s.responsible(s.b, customers[1])
+	s.emitRevisitEvent()
+	model := s.runStore(toolTurn("list_revisit_candidates", map[string]any{}), finalTurn("清单已出"))
+	if model.calls != 2 {
+		t.Fatalf("model calls = %d", model.calls)
+	}
+	sent := model.messages[1]
+	result := sent[len(sent)-1]
+	if result.Role != ai.RoleTool {
+		t.Fatalf("last message = %+v", result)
+	}
+	for _, c := range customers {
+		if !strings.Contains(result.Content, c.String()) {
+			t.Fatalf("store run must see every candidate, missing %s in %s", c, result.Content)
+		}
+	}
+}
