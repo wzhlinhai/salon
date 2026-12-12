@@ -811,11 +811,10 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
   const alone = entry(page, staff.id, '李一')
   await expect(walk).toContainText(walkName)
-  // 量块到它定位用的那一格的内沿（不含列的左边框）：左右留白各 4px，并排的块之间也是 4px。
+  // 量块到它定位用的那一格（不含列的左边框）：左右留白各 4px，并排的块之间也是 4px。
   const gaps = (box: Locator) => box.evaluate((el) => {
-    const parent = el.offsetParent as HTMLElement
-    const outer = parent.getBoundingClientRect()
-    const inner = { left: outer.left + parent.clientLeft, right: outer.left + parent.clientLeft + parent.clientWidth }
+    // 定位用的格子自己没有边框，直接量它的外框；clientWidth 会取整到整数像素，列宽带 .5 时右边会量成 4.5。
+    const inner = (el.offsetParent as HTMLElement).getBoundingClientRect()
     const rect = el.getBoundingClientRect()
     return { left: rect.left - inner.left, right: inner.right - rect.right, x: rect.left, end: rect.right, width: rect.width }
   })
