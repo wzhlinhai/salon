@@ -836,3 +836,42 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
     expect(got.lines).toBeGreaterThanOrEqual(1.9)
   }
 })
+
+// 设计审查 P1-8：平板横放（1024×768）时预约页收起侧栏，这天有约、有单的人排在前面，首屏至少看到其中四位；
+// 取消了的约不算有约。离开工作台页侧栏放回展开。
+test('平板横放：预约页收起侧栏，有约的人排前面，一屏看得到四位', async ({ page }) => {
+  const seeded = await seed()
+  while ((await api<{ staff: { active: boolean }[] }>(seeded.token, 'list_staff_options', {})).staff.filter(person => person.active).length < 7) await hire('发型师')
+  const { staff } = await api<{ staff: { id: string, name: string, active: boolean }[] }>(seeded.token, 'list_staff_options', {})
+  const active = staff.filter(person => person.active)
+  // 编号排在最后的四位有约：照原来的顺序它们在最右边，平板上一屏看不到。
+  const booked = active.slice(-4)
+  const { businessDate: today, hours } = await settings(seeded.token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const booking = (id: string, person: { id: string, name: string }, status = 'confirmed') => ({
+    id, kind: 'appointment', status, customer: { id: `c-${id}`, name: `顾客${id}`, phone: null, phone_masked: true }, staff: { id: person.id, name: person.name },
+    items: [], starts_at: at(60), ends_at: at(120), order_id: null, note: null, events: [],
+    created_at: at(0), created_by: { id: person.id, kind: 'staff', name: person.name }
+  })
+  await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
+    entries: [...booked.slice(0, 3).map((person, index) => booking(`b${index}`, person)), booking('gone', active[0]!, 'cancelled')],
+    walk_ins: [{ order_id: 'order-1', staff: { id: booked[3]!.id, name: booked[3]!.name }, starts_at: at(30), ends_at: at(90), customer: null, conflicts: [] }]
+  } }))
+
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible()
+  const columns = page.locator('[data-staff-column]')
+  await expect(columns.first()).toHaveAttribute('data-staff-column', booked[0]!.id)
+  const ids = await columns.evaluateAll(els => els.map(el => el.getAttribute('data-staff-column')))
+  expect(ids.slice(0, 4)).toEqual(booked.map(person => person.id))
+  for (let index = 0; index < 4; index++) {
+    const box = await columns.nth(index).boundingBox()
+    expect(box!.x + box!.width).toBeLessThanOrEqual(1024)
+  }
+
+  await page.goto('/customers')
+  await expect(page.getByRole('button', { name: '收起侧栏' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '展开侧栏' })).toHaveCount(0)
+})
