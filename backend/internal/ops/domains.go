@@ -7,14 +7,14 @@ package ops
 
 // 页面关心的数据域。
 const (
-	DomainOrders       = "orders"       // 开单、收银、挂账、团购核销：收银台、日结
+	DomainOrders       = "orders"       // 开单、收银、挂账、团购核销：收银台、日结、单据
 	DomainAppointments = "appointments" // 预约和占用时段：预约看板
 	DomainCustomers    = "customers"    // 顾客档案
 	DomainCards        = "cards"        // 储值卡、次卡、红包：顾客档案、卡项报表
 	DomainRotation     = "rotation"     // 轮牌、休息：轮牌页
 	DomainAttendance   = "attendance"   // 打卡、班次、排班：考勤页
 	DomainPayroll      = "payroll"      // 工资调整、底薪、提成方案、锁月：工资页、提成页
-	DomainClosing      = "closing"      // 日结、封账：日结页
+	DomainClosing      = "closing"      // 日结、封账：日结页、单据页
 	DomainCatalog      = "catalog"      // 项目、卡种、升级规则、团购项目、顾客来源：项目页、卡种页、团购页
 	DomainStaff        = "staff"        // 员工、岗位、级别、角色：员工页
 	DomainSettings     = "settings"     // 门店设置、店名、趋势关注：设置页

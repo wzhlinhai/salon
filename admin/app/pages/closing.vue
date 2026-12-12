@@ -174,6 +174,12 @@ function label(line: Line) {
   return line.method === 'cash' ? '现金' : line.label
 }
 
+// 差额一栏的颜色：对上绿、对不上红，没填或系统和实点都是 0 灰。
+function tallyClass(d: number | null, system: string | number) {
+  if (d === null || (d === 0 && zeroText(system))) return 'text-dimmed font-normal'
+  return d === 0 ? 'text-ink-green' : 'text-ink-red'
+}
+
 function signedYuan(n: number) {
   return `${n > 0 ? '+' : '−'}${yuan(Math.abs(n))}`
 }
@@ -436,20 +442,18 @@ function saveUnseal() {
                     />
                   </div>
                 </td>
-                <td class="px-3 py-2 text-end tabular-nums">
-                  <span v-if="!difference(line)" class="text-dimmed">—</span>
-                  <span v-else class="text-ink-red">{{ signedYuan(difference(line)!) }}</span>
+                <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(difference(line), line.amount)">
+                  {{ difference(line) === 0 && zeroText(line.amount) ? '—' : tallyText(difference(line)) }}
                 </td>
                 <td v-if="!sealed" class="px-3 py-2">
-                  <span v-if="difference(line) === 0 && !zeroText(line.amount)" class="text-ink-green">✓ 一致</span>
-                  <button v-else-if="difference(line)" type="button" class="text-muted whitespace-nowrap hover:underline" @click="writeReason">填写原因</button>
+                  <button v-if="difference(line)" type="button" class="text-muted whitespace-nowrap hover:underline" @click="writeReason">填写原因</button>
                 </td>
               </tr>
               <tr class="font-semibold" data-testid="close-total">
                 <td class="px-3 py-2 whitespace-nowrap">现场合计</td>
                 <td class="px-3 py-2 text-end tabular-nums">{{ yuan(systemTotal) }}</td>
                 <td class="px-3 py-2 text-end tabular-nums">{{ actualTotal === null ? '' : yuan(actualTotal) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="totalDifference ? 'text-ink-red' : 'text-dimmed font-normal'">{{ totalDifference ? signedYuan(totalDifference) : '—' }}</td>
+                <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(totalDifference, systemTotal)">{{ totalDifference === 0 && !systemTotal ? '—' : tallyText(totalDifference) }}</td>
                 <td v-if="!sealed" />
               </tr>
               <tr v-for="line in nonSite" :key="line.method" class="text-muted" :data-method="line.method">

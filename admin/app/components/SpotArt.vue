@@ -27,7 +27,8 @@ const tones: Record<SpotArtName, { tone: string, x: number, y: number }> = {
   tag: { tone: 'purple', x: 50, y: 56 },
   key: { tone: 'blue', x: 50, y: 52 },
   sign: { tone: 'orange', x: 36, y: 74 },
-  bell: { tone: 'blue', x: 48, y: 58 }
+  bell: { tone: 'blue', x: 48, y: 58 },
+  spike: { tone: 'brown', x: 46, y: 60 }
 }
 
 // 不规则色块：绕中心一圈 9 个点，半径随种子起伏，再用二次曲线连圆。种子取名字，每次画出来一样。
@@ -108,6 +109,18 @@ const id = useId()
         <path d="M46 26 h28 M46 36 h18 M46 46 h22" />
         <path d="M46 60 h28" stroke-dasharray="2 3" />
         <path d="M62 68 h12" stroke-width="2.6" />
+      </template>
+
+      <template v-else-if="name === 'spike'">
+        <!-- 单据钉：底座上一根钉子，插着三张错开的小票。 -->
+        <ellipse cx="60" cy="82" rx="26" ry="5" fill="#fff" />
+        <path d="M34 58 L80 52 L84 70 L38 76 Z" fill="#fff" />
+        <path d="M42 64 h20 M44 70 h28" />
+        <path d="M40 36 L86 40 L84 56 L38 52 Z" fill="#fff" />
+        <path d="M46 44 h14 M66 46 h12" />
+        <path d="M44 18 L82 22 L80 36 L42 32 Z" fill="#fff" />
+        <path d="M50 26 h8 M66 28 h8" />
+        <path d="M60 10 V80" stroke-width="2.4" />
       </template>
 
       <template v-else-if="name === 'chart'">

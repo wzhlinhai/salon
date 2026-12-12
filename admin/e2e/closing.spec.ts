@@ -65,12 +65,16 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   for (const line of preview.on_site) {
     await form.getByLabel(`${line.label}实点金额`, { exact: true }).fill(line.method === 'cash' ? plus(line.amount, 5) : line.amount)
   }
-  await expect(form.locator('tr[data-method="cash"]')).toContainText(`+${yuan(5)}`)
+  // 差额一栏直接写结论：多 ¥5 / 少 ¥5 / 对上了（设计审查 P1-11）。
+  await expect(form.locator('tr[data-method="cash"]')).toContainText(`多 ${yuan(5)}`)
+  await expect(form.getByTestId('close-total')).toContainText(`多 ${yuan(5)}`)
   await expect(form.locator('tr[data-method="cash"]')).toContainText('填写原因')
   // 系统记 ¥0、也填了 0 的方式没有差，不挂「写个原因」（昨天只有一笔现金，别的方式都是 0）。
   const zeroLine = preview.on_site.find(l => l.method !== 'cash' && Number(l.amount) === 0)
   expect(zeroLine).toBeTruthy()
   await expect(form.locator(`tr[data-method="${zeroLine!.method}"]`)).not.toContainText('填写原因')
+  // 两边都是 0 的方式差额写淡色「—」，不写「对上了」。
+  await expect(form.locator(`tr[data-method="${zeroLine!.method}"] td`).nth(3)).toHaveText('—')
   await expect(page.getByTestId('close-brief')).toContainText(`多了 ${yuan(5)}`)
   await page.getByPlaceholder('对不上的原因，例如：找零少了 5 元').fill('多收了一张五元')
   await closeWithoutSealing(page)
@@ -82,7 +86,8 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   await expect(page.getByTestId('close-brief')).toContainText('记得重新日结')
   await closeWithoutSealing(page)
   await expect(page.getByText(/^已日结（.+，第 \d+ 版），全部一致$/)).toBeVisible()
-  await expect(form.locator('tr[data-method="cash"]')).toContainText('一致')
+  await expect(form.locator('tr[data-method="cash"]')).toContainText('对上了')
+  await expect(form.getByTestId('close-total')).toContainText('对上了')
   await expect(page.getByTestId('close-brief')).not.toContainText('记得重新日结')
 
   const versions = page.getByTestId('close-versions')

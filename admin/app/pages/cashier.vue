@@ -29,17 +29,9 @@ const unlinkedList = useTemplateRef('unlinkedList')
 const rowEls = shallowReactive<Record<string, HTMLElement | null>>({})
 const openOrderModal = useTemplateRef('openOrderModal')
 
-// 去掉项目、换员工、改价按权限的数据范围和时间窗口判断，和后端 checkEdit 一致：
-// 本人范围只能改自己开的或自己在岗位上的单；时间窗口按营业日算。
+// 去掉项目、换员工、改价按权限的数据范围和时间窗口判断，和后端 checkEdit 一致（utils/orderGrant.ts）。
 function mayChange(permission: string, order: Order | null) {
-  const g = grant(permission)
-  if (!g || !order) return false
-  if (g.windowDays !== null && businessDate.value && order.business_date < addDays(businessDate.value, -g.windowDays)) return false
-  if (g.scope === 'self') {
-    const id = me.value?.staff.id
-    return order.opened_by === id || order.items.some(item => item.positions.some(p => p.staff_id === id))
-  }
-  return true
+  return mayChangeOrder(grant(permission), order, businessDate.value, me.value?.staff.id)
 }
 
 // —— 设置、项目、员工 ——
