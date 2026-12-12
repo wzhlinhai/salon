@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { Lane } from '~/utils/lanes'
 
 definePageMeta({ permission: 'booking.manage', title: '预约', workbench: true, art: 'calendar' })
 
@@ -204,12 +205,50 @@ function walkInTitle(walk: Walkin) {
   return walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
 }
 
-function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
+// 块在网格上从第几分钟画到第几分钟（夹在营业时间里）。
+function entrySpan(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
   const start = Math.max(openMinutes.value, clockMinutes(storeTime(entry.starts_at)))
   const end = Math.max(start + 1, Math.min(closeMinutes.value, clockMinutes(storeTime(entry.ends_at))))
+  return { start, end }
+}
+
+function walkInKey(walk: Walkin) {
+  return `walk-${walk.order_id}-${walk.starts_at}`
+}
+
+// 一列里时间重叠的块并排画，名字都露出来（设计审查 P1-7）：到店的单压住了后面的约、看已取消的时候最常见。
+// 画的高度至少 18px，短块的下沿会比它的结束时间长出一截，按画出来的高度算重叠，免得上下两块叠住字。
+const lanesByStaff = computed(() => {
+  const minSpan = Math.ceil((18 / SLOT_HEIGHT) * SLOT_MINUTES)
+  const out = new Map<string, Map<string, Lane>>()
+  for (const person of staffColumns.value) {
+    const spans = [
+      ...visibleEntries(person.id).map(entry => ({ key: entry.id, ...entrySpan(entry) })),
+      ...visibleWalkIns(person.id).map(walk => ({ key: walkInKey(walk), ...entrySpan(walk) }))
+    ].map(span => ({ ...span, end: Math.max(span.end, span.start + minSpan) }))
+    out.set(person.id, laneLayout(spans))
+  }
+  return out
+})
+
+function laneOf(staffID: string, key: string): Lane {
+  return lanesByStaff.value.get(staffID)?.get(key) ?? { lane: 0, lanes: 1 }
+}
+
+// 并排时块窄，名字换行写全，不截成「欧阳…」；整列宽的照旧一行。
+function nameClass(staffID: string, key: string) {
+  return laneOf(staffID, key).lanes > 1 ? 'break-all' : 'truncate'
+}
+
+function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>, staffID: string, key: string) {
+  const { start, end } = entrySpan(entry)
+  const { lane, lanes } = laneOf(staffID, key)
   return {
     top: `${((start - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT}px`,
-    height: `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`
+    height: `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`,
+    // 左右各留 4px，并排的块之间也是 4px：先扣掉最右那 4px，剩下的按道平分，每道再在左边空 4px。
+    left: `calc((100% - 4px) * ${lane} / ${lanes} + 4px)`,
+    width: `calc((100% - 4px) / ${lanes} - 4px)`
   }
 }
 
@@ -871,30 +910,30 @@ function actorLabel(actor: Actor) {
               v-for="entry in visibleEntries(person.id)"
               :key="entry.id"
               type="button"
-              class="grid-cell absolute inset-x-1 z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              class="grid-cell absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
               :class="entryClass(entry)"
-              :style="entryStyle(entry)"
+              :style="entryStyle(entry, person.id, entry.id)"
               :data-entry="entry.id"
               :data-entry-status="entry.status"
               :data-entry-kind="entry.kind"
               @click.stop="openDetail(entry)"
             >
-              <span class="block truncate text-sm font-medium">{{ entryTitle(entry) }}</span>
+              <span class="block text-sm font-medium" :class="nameClass(person.id, entry.id)">{{ entryTitle(entry) }}</span>
               <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ entryLine(entry) }}</span>
               <span class="sr-only">{{ storeTime(entry.starts_at) }}–{{ storeTime(entry.ends_at) }} · {{ statusLabels[entry.status] }}</span>
             </button>
             <component
               :is="can('order.create') ? NuxtLinkComponent : 'div'"
               v-for="walk in visibleWalkIns(person.id)"
-              :key="`walk-${walk.order_id}-${walk.starts_at}`"
+              :key="walkInKey(walk)"
               :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
-              class="entry entry-serving absolute inset-x-1 z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
-              :style="entryStyle(walk)"
+              :style="entryStyle(walk, person.id, walkInKey(walk))"
               :data-walkin="walk.order_id"
             >
-              <span class="block truncate text-sm font-medium">{{ walkInTitle(walk) }}</span>
+              <span class="block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>
               <span class="block truncate text-muted">到店 · 服务中</span>
               <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
             </component>

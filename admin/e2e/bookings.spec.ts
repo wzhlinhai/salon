@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { api, apiLogin, hire, login, navLabels, owner, uniqueSuffix } from './helpers'
 import { env } from './env'
 import { addDays } from '../app/utils/datetime'
@@ -783,4 +783,56 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await walk.click()
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
+})
+
+// 设计审查 P1-7：时间重叠的块并排画，两个名字都完整露出来；不和别的重叠的块仍占整列。
+// 后端不让两个约重叠，最常见的重叠是到店开的单压住了后面的约，这里用假数据摆出来。
+test('时间重叠的预约和到店的单并排画，名字都看得全', async ({ page }) => {
+  const seeded = await seed()
+  const { businessDate: today, hours } = await settings(seeded.token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const staff = { id: seeded.staff.id, name: seeded.staff.name }
+  const booking = (id: string, name: string, start: number, minutes: number) => ({
+    id, kind: 'appointment', status: 'confirmed', customer: { id: `c-${id}`, name, phone: null, phone_masked: true }, staff,
+    items: [], starts_at: at(start), ends_at: at(start + minutes), order_id: null, note: null, events: [],
+    created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
+  })
+  // 名字取得长：库里员工少时每列更宽，短名字在并排的道里也一行放得下，就验不到换行。
+  const longName = '欧阳黄梓涵慕容雪儿小姐姐好'
+  const walkName = '司马王女士长名字也很长的人'
+  await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
+    entries: [booking('clash', longName, 60, 120), booking('alone', '李一', 240, 60)],
+    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(210), customer: { id: 'c-walk', name: walkName, phone: null, phone_masked: true }, conflicts: [] }]
+  } }))
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  const clash = entry(page, staff.id, longName)
+  const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
+  const alone = entry(page, staff.id, '李一')
+  await expect(walk).toContainText(walkName)
+  // 量块到它定位用的那一格（不含列的左边框）：左右留白各 4px，并排的块之间也是 4px。
+  const gaps = (box: Locator) => box.evaluate((el) => {
+    // 定位用的格子自己没有边框，直接量它的外框；clientWidth 会取整到整数像素，列宽带 .5 时右边会量成 4.5。
+    const inner = (el.offsetParent as HTMLElement).getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
+    return { left: rect.left - inner.left, right: inner.right - rect.right, x: rect.left, end: rect.right, width: rect.width }
+  })
+  const [a, b, c] = await Promise.all([gaps(clash), gaps(walk), gaps(alone)])
+  expect(a.left).toBeCloseTo(4, 0)
+  expect(b.right).toBeCloseTo(4, 0)
+  expect(b.x - a.end).toBeCloseTo(4, 0)
+  // 单独的那块仍占整列，比并排的宽得多。
+  expect(c.width).toBeGreaterThan(a.width * 1.5)
+  // 并排时名字换行写全：不截断、至少两行，也不被块的下沿裁掉。
+  for (const box of [clash, walk]) {
+    const name = box.locator('span').first()
+    const got = await name.evaluate((el) => {
+      const block = el.parentElement!.closest('[data-walkin], [data-entry]')!.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
+      return { fits: el.scrollWidth <= el.clientWidth, lines: rect.height / parseFloat(getComputedStyle(el).lineHeight), inside: rect.bottom <= block.bottom + 0.5 }
+    })
+    expect(got).toEqual({ fits: true, lines: expect.any(Number), inside: true })
+    expect(got.lines).toBeGreaterThanOrEqual(1.9)
+  }
 })
