@@ -315,9 +315,13 @@ func halfWidth(text string) string {
 	}, text)
 }
 
-// ContainsPhone 报告 text 里有没有完整手机号（先转半角）；前后紧挨着别的数字（订单号、金额）的不算。
+// uuidPattern 匹配 8-4-4-4-12 分组的 UUID；随机 UUID 末段偶尔夹着 11 位像手机号的数字（f13391230486），判断前先去掉。
+var uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+
+// ContainsPhone 报告 text 里有没有完整手机号（先转半角）；前后紧挨着别的数字（订单号、金额）的不算，UUID 里的数字也不算。
 func ContainsPhone(text string) bool {
-	text = halfWidth(text)
+	// 换成既不是数字也不是组间分隔符的字符，免得把 UUID 两边的数字拼成分组手机号。
+	text = uuidPattern.ReplaceAllString(halfWidth(text), "_")
 	for _, loc := range phonePattern.FindAllStringIndex(text, -1) {
 		if loc[0] > 0 && isDigit(text[loc[0]-1]) {
 			continue

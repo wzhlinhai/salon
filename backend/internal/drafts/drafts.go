@@ -42,6 +42,7 @@ type Draft struct {
 	ReminderID     *uuid.UUID      `json:"reminder_id" nullable:"true" doc:"员工收件箱运行因为这条 AI 提醒（话题父条）起草时记下；其余草稿为空"`
 	HighRisk       bool            `json:"high_risk" doc:"高风险草稿：目标操作会改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成；草稿组里任一步是就算整组是。确认前用代码预览核对，门店开了双人确认时必须另一人确认"`
 	Steps          []DraftStep     `json:"steps,omitempty" doc:"草稿组的各步；只有组合草稿（operation 为 compose_draft）有这个字段，单张草稿省略它"`
+	Changes        []string        `json:"changes" enum:"orders,appointments,customers,cards,rotation,attendance,payroll,closing,catalog,staff,settings" doc:"确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集"`
 }
 
 // Event 是一次只追加的草稿变更。
@@ -152,12 +153,32 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[RejectInput, Draft]{Name: "reject_draft", Summary: "拒绝草稿并保存原因", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.reject})
 }
 
+// draftChanges 是草稿确认后改动的数据域：单张草稿取目标操作登记的，草稿组取各步的并集（按 ops.Domains 的顺序）。
+func draftChanges(operation string, steps []dbgen.AiDraftStep) []string {
+	if len(steps) == 0 {
+		return ops.ChangesOf(operation)
+	}
+	seen := map[string]bool{}
+	for _, step := range steps {
+		for _, d := range ops.ChangesOf(step.Operation) {
+			seen[d] = true
+		}
+	}
+	out := []string{}
+	for _, d := range ops.Domains {
+		if seen[d] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
 // view 是草稿给调用者看的样子：参数按权限打码，pending 且到期的算 expired，
 // can_confirm 按确认时同一套检查算出调用者现在能不能确认；dual 是门店是否开了高风险草稿双人确认，由调用方每次请求读一次。
 func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep, dual bool) (*Draft, error) {
-	out := &Draft{HighRisk: s.highRisk(d.Operation, steps), ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID}
+	out := &Draft{HighRisk: s.highRisk(d.Operation, steps), ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID, Changes: draftChanges(d.Operation, steps)}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
@@ -840,4 +861,19 @@ func (s service) reject(ctx context.Context, env ops.Env, in *RejectInput) (*Dra
 		return nil, err
 	}
 	return s.viewOne(ctx, env, d, steps)
+}
+
+// Create 起草一张单张草稿，和 AI 起草工具走同一条路（参数校验、试跑、落库）；供填槽位的起草工具（internal/slotfill，工单 #615）组好参数后调用。
+// env 是调用方操作自己的事务。
+func Create(ctx context.Context, registry *ops.Registry, env ops.Env, operation string, params json.RawMessage, utterance, summary string) (*Draft, error) {
+	out, err := service{registry: registry}.create(ctx, env, operation, params, utterance, summary)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*Draft), nil
+}
+
+// Compose 起草一组草稿，和 compose_draft 走同一条路；供填槽位的起草工具调用（新顾客先建档再开单）。
+func Compose(ctx context.Context, registry *ops.Registry, env ops.Env, in *ComposeInput) (*Draft, error) {
+	return service{registry: registry}.compose(ctx, env, in)
 }

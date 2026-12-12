@@ -82,7 +82,7 @@ func saveAnswerIn(t *testing.T, s *optest.Shop, caller ops.Caller, conversation,
 func sayUser(t *testing.T, s *optest.Shop, caller ops.Caller, conversation uuid.UUID, at time.Time, content string) {
 	t.Helper()
 	tx := dbtest.AppTx(t, s.Pool, caller.TenantID)
-	if _, err := aiconversations.AddUserMessage(context.Background(), dbgen.New(tx), caller, conversation, at, content, nil, nil); err != nil {
+	if _, err := aiconversations.AddUserMessage(context.Background(), dbgen.New(tx), caller, conversation, at, content, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	dbtest.Commit(t, tx)

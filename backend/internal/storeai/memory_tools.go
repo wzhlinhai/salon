@@ -114,12 +114,27 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 		if err != nil {
 			return nil, err
 		}
+		content := in.Content
 		if err := m.tx(ctx, func(q *dbgen.Queries) error {
-			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, in.Content, meta, MemoryChange{Origin: OriginTool, EventID: m.eventID})
+			if err := checkMemoryContent(in.Content); err != nil {
+				return err
+			}
+			inbox, err := q.LockInbox(ctx, m.inboxID)
+			if err != nil {
+				return err
+			}
+			if content, err = scrubCustomers(ctx, q, inbox.StoreID, in.Content); err != nil {
+				return err
+			}
+			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, content, meta, MemoryChange{Origin: OriginTool, EventID: m.eventID})
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
-		return json.Marshal(map[string]any{"path": in.Path, "bytes": byteLen(in.Content)})
+		out := map[string]any{"path": in.Path, "bytes": byteLen(content)}
+		if content != in.Content {
+			out["note"] = "顾客姓名已换成顾客编号，手机号没有记"
+		}
+		return json.Marshal(out)
 	case "memory_delete":
 		if err := checkDeletablePath(in.Path); err != nil {
 			return nil, err

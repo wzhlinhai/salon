@@ -135,6 +135,8 @@ const ordersLoading = ref(false)
 const ordersGuard = useRequestGuard()
 const selectedOrderID = ref('')
 const checkoutSaving = ref(false)
+// AI 改了单、正赶上提交结账：结完要补读一次（见 reloadAfterAIChange）。
+let reloadWanted = false
 // 顾客名在名册里批量取（没有 customer.view 就不取，只写「顾客」）。
 const roster = useCustomerRoster()
 // 已识别顾客才能挂账，和结账规则一致；要靠名册得知，所以没有 customer.view 时不显示挂账。
@@ -173,7 +175,8 @@ async function loadOrders() {
     openOrders.value = data.items
     await resolveNames(data.items)
     if (!current()) return
-    if (selectedOrderID.value && !data.items.some(o => o.id === selectedOrderID.value)) panel.value?.clear()
+    // 正在提交结账时不清右栏：正在结的单可能已经不在列表里了，清掉会丢掉结账的结果；结完 onCheckedOut 会再读列表。
+    if (!checkoutSaving.value && selectedOrderID.value && !data.items.some(o => o.id === selectedOrderID.value)) panel.value?.clear()
   } finally {
     if (current()) ordersLoading.value = false
   }
@@ -295,6 +298,7 @@ async function onCouponUnlinked() {
 
 async function onCheckedOut(checkoutID: string | null | undefined) {
   settledKey.value++
+  reloadWanted = false // 下面这次就是补的那次
   await loadOrders()
   await loadUnlinked()
   if (checkoutID) await showReceipt(checkoutID)
@@ -335,6 +339,36 @@ function closeReceipt() {
 }
 
 onMounted(init)
+
+// AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）；
+// 选中的单还挂着才重读它（结掉、撤掉、合并走了的，loadOrders 已经把右栏清空）。
+// 正在提交结账时不重读：列表先回来会把正在结的单当成没了、清掉右栏，结账的结果就丢了。记下来（reloadWanted），结完再补一次。
+async function reloadAfterAIChange() {
+  if (checkoutSaving.value) {
+    reloadWanted = true
+    return
+  }
+  reloadWanted = false
+  await loadOrders()
+  // 列表或选中的单还在路上时员工点了结账：面板那次重读会被结账挡掉，同样记下来结完再补。
+  if (checkoutSaving.value) {
+    reloadWanted = true
+    return
+  }
+  if (selectedOrderID.value) await panel.value?.refreshAfterAIChange()
+  if (checkoutSaving.value) reloadWanted = true
+}
+
+watch(checkoutSaving, (saving) => {
+  if (!saving && reloadWanted) void reloadAfterAIChange()
+})
+
+onDataChanged(['orders'], () => void reloadAfterAIChange())
+// 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。
+usePageContext(() => ({
+  page: '收银台',
+  ...(selectedOrderID.value ? { kind: 'order' as const, id: selectedOrderID.value } : {})
+}))
 </script>
 
 <template>

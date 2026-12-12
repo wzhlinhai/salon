@@ -17,6 +17,7 @@ const countsPrice = computed(() => definition.value.reduce((sum, x) => sum + Mat
 // 项目和升级规则是可选的：读不到照样列卡类型，各弹一条提示（以前项目没读到什么都不说）。
 // 卡类型本身没读到时整页原地重试，这次读到的项目和规则也不写（重试会一起再读）。
 const { loading, error: loadError, load } = usePageLoad({
+  refreshOn: ['catalog'],
   fetch: () => [
     api.POST('/api/ops/list_card_types', { body: {} }),
     api.POST('/api/ops/list_items', { body: {} }),

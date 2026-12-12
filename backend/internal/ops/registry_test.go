@@ -389,3 +389,20 @@ func TestPermissionsIncludesAlsoRequires(t *testing.T) {
 		t.Fatalf("Permissions() = %v, want [a.view b.edit]", got)
 	}
 }
+
+// 只有填槽位的起草工具（fill_ 开头的 AIManageDraft）能声明代替别的操作（#615）。
+func TestOnlyFillToolsReplaceOperations(t *testing.T) {
+	op := valid()
+	op.Kind = ops.Write
+	op.AI = ops.AIDraft
+	op.Replaces = []string{"open_thing"}
+	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
+	op.Name = "fill_thing"
+	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
+	// 管草稿的工具（AIManageDraft）不是 fill_ 开头的也不行。
+	op.Name = "update_draft_params"
+	op.AI = ops.AIManageDraft
+	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
+	op.Name = "fill_thing"
+	ops.Register(newRegistry(t), op)
+}

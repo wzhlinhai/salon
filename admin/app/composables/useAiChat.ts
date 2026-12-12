@@ -1,6 +1,8 @@
 import type { DraftView } from '~/composables/useDrafts'
 import type { components } from '~/utils/api'
 import type { AiAnalysis } from '~/utils/aiAnalysis'
+import type { FillCard } from '~/utils/fillCard'
+import { newActionChanges } from '~/utils/dataChanged'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
 // role 为 event 的是系统转来的草稿处理结果（「草稿「…」已确认」），显示成一行灰字。
@@ -16,6 +18,8 @@ export interface ChatEntry {
   actions?: components['schemas']['ActionView'][]
   // AI 这条回答前写代码分析数据的记录（图、代码、输出）；没有时不放。
   analyses?: AiAnalysis[]
+  // AI 开单时后端认不准（重名顾客等）给的点选卡片（#615）；员工点一下补全，起好的草稿挂到这条回答的 drafts。没有时不放。
+  choices?: FillCard[]
   failed?: boolean
 }
 
@@ -44,12 +48,17 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
     drafts: m.drafts,
     actions: m.actions?.length ? m.actions : undefined,
     analyses: m.analyses?.length ? m.analyses : undefined,
+    choices: m.choices?.length ? m.choices : undefined,
     failed: m.failed || undefined
   }))
 }
 
 function draftIds(list: ChatEntry[]): Set<string> {
   return new Set(list.flatMap(e => e.drafts ?? []).map(d => d.id))
+}
+
+function actionIds(list: ChatEntry[]): Set<string> {
+  return new Set(list.flatMap(e => e.actions ?? []).map(a => a.id))
 }
 
 function sleep(ms: number) {
@@ -83,6 +92,10 @@ export function useAiChat() {
   const generation = useState<number>('ai-generation', () => 0)
   // 草稿确认或拒绝后正在取一次对话：这时不发新话、不撤回，免得取回的旧记录盖住刚说的话或把撤回的话换回来。
   const syncing = useState<boolean>('ai-syncing', () => false)
+  // 点选卡片提交后要取一次记录，但当时正忙（见 reload）。
+  const reloadWanted = useState<boolean>('ai-reload-wanted', () => false)
+  // 草稿确认或拒绝后要跟 AI 的后续回话，但当时正在取记录（见 refresh）。
+  const refreshWanted = useState<boolean>('ai-refresh-wanted', () => false)
   const streaming = useState<StreamingReply | null>('ai-streaming', () => null)
 
   // 先跟着流把 AI 边想边说的字显示出来，读到 done（回答已存库）就交给下面取一次记录；
@@ -123,6 +136,7 @@ export function useAiChat() {
   // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
   async function poll(current: number, target?: DraftEditing | null) {
     const known = draftIds(entries.value)
+    const knownActions = actionIds(entries.value)
     let errors = 0
     for (let round = 0; round < POLL_LIMIT; round++) {
       const id = conversationId.value
@@ -141,6 +155,8 @@ export function useAiChat() {
         const fresh = toEntries(data.messages)
         if (fresh.map(e => e.id).join() !== entries.value.filter(e => e.id).map(e => e.id).join()) entries.value = fresh
         if (!data.pending) {
+          // AI 这一轮直接办了事：让订阅了相关数据的页面重新取数（#616）。
+          notifyDataChanged(newActionChanges(knownActions, fresh.flatMap(e => e.actions ?? [])))
           if ([...draftIds(entries.value)].some(d => !known.has(d)) || target) void loadDrafts()
           if (target && entries.value.at(-1)?.failed && !editing.value) editing.value = target
           return
@@ -170,7 +186,9 @@ export function useAiChat() {
           content,
           sent: target ? `请修改草稿 ${target.id}（${target.summary}）：${content}`.slice(0, MAX_MESSAGE) : undefined,
           editing: target?.summary,
-          draft_id: target?.id
+          draft_id: target?.id,
+          // 员工在哪个页面、正在看什么，随这句话带给 AI（见 usePageContext.ts）。
+          context: currentPageContext()
         }
       })
       if (current !== generation.value) return
@@ -190,12 +208,19 @@ export function useAiChat() {
       await follow(current, target)
     } finally {
       if (current === generation.value) sending.value = false
+      catchUp(current)
     }
   }
 
   // 草稿确认或拒绝后，结果会转进起草它的对话，AI 可能接着说话：面板里有对话时取一次（面板关着也取，下次打开就是最新的），还在办就等它办完。
+  // 正忙（在回话、取记录、打开对话、撤回）时先记下，忙完再跟，免得错过这次确认后 AI 接着说的话。
   async function refresh() {
-    if (!conversationId.value || sending.value || syncing.value || loadingConversation.value || rewinding.value) return
+    if (!conversationId.value) return
+    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
+      refreshWanted.value = true
+      return
+    }
+    refreshWanted.value = false
     const current = generation.value
     syncing.value = true
     try {
@@ -205,7 +230,42 @@ export function useAiChat() {
         sending.value = false
         syncing.value = false
       }
+      catchUp(current)
     }
+  }
+
+  // 点选卡片提交后（#615）卡片和这条回答的草稿在服务端变了，但消息没增减：取一次记录整份换上。
+  // 取的时候占着 syncing，和 refresh、发话互斥，旧结果不会盖住新的；忙着时先记下，忙完再取。
+  // 取的过程中又点了一张卡片，取完再取一次，最后显示的总是最后一次提交之后的记录。
+  async function reload() {
+    const id = conversationId.value
+    if (!id) return
+    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
+      reloadWanted.value = true
+      return
+    }
+    const current = generation.value
+    syncing.value = true
+    try {
+      do {
+        reloadWanted.value = false
+        const { data } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
+        if (current !== generation.value) return
+        if (!data) break
+        title.value = data.title
+        entries.value = toEntries(data.messages)
+      } while (reloadWanted.value)
+    } finally {
+      if (current === generation.value) syncing.value = false
+      catchUp(current)
+    }
+  }
+
+  // 忙着时没做成的 refresh、reload，忙完补上；refresh 先，它跟完再补 reload。
+  function catchUp(current: number) {
+    if (current !== generation.value) return
+    if (refreshWanted.value) void refresh()
+    else if (reloadWanted.value) void reload()
   }
 
   // 打开面板并说一句话；没有话时只打开面板。AI 还在回上一句、或旧对话还在打开时，这句话放进输入框等人再发。
@@ -237,6 +297,8 @@ export function useAiChat() {
     title.value = ''
     sending.value = false
     syncing.value = false
+    reloadWanted.value = false
+    refreshWanted.value = false
     loadingConversation.value = false
     rewinding.value = false
   }
@@ -251,6 +313,7 @@ export function useAiChat() {
     clear()
     conversationId.value = id
     const current = generation.value
+    let pending: boolean
     loadingConversation.value = true
     try {
       const { data, error } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
@@ -262,17 +325,22 @@ export function useAiChat() {
       }
       title.value = data.title
       entries.value = toEntries(data.messages)
-      if (!data.pending) return
+      pending = data.pending
     } finally {
       if (current === generation.value) loadingConversation.value = false
     }
-    // 上一句还在办：像刚发出一样等它办完。
     if (current !== generation.value) return
+    if (!pending) {
+      catchUp(current)
+      return
+    }
+    // 上一句还在办：像刚发出一样等它办完。
     sending.value = true
     try {
       await follow(current)
     } finally {
       if (current === generation.value) sending.value = false
+      catchUp(current)
     }
   }
 
@@ -290,6 +358,7 @@ export function useAiChat() {
     } finally {
       if (current === generation.value) rewinding.value = false
     }
+    catchUp(current)
     if (current !== generation.value) return false
     const { data, error } = result
     if (!data) {
@@ -335,5 +404,5 @@ export function useAiChat() {
     open.value = false
   }
 
-  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, expanded, send, ask, editDraft, startNew, openConversation, refresh, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, syncing, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
 }

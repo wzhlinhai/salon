@@ -71,6 +71,7 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	}
 
 	matched := make([]bool, len(observed.Sources))
+	usedDrafts := make([]bool, len(observed.Drafts))
 	cursor := 0
 	for i, expected := range c.Expected {
 		result.ArgumentCallTotal++
@@ -111,6 +112,11 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 			result.Arguments = false
 			result.addKind(KindArguments)
 			reason := fmt.Sprintf("参数不匹配：%s 的 %s 期望 %s，实际 %s", source.Tool, mismatch.path, describe(mismatch.want), describe(mismatch.got))
+			result.FailureReasons = append(result.FailureReasons, reason)
+			result.Diffs = append(result.Diffs, reason)
+		} else if reason := expectedDraftFailure(expected.Draft, observed.Drafts, usedDrafts); reason != "" {
+			result.Arguments = false
+			result.addKind(KindArguments)
 			result.FailureReasons = append(result.FailureReasons, reason)
 			result.Diffs = append(result.Diffs, reason)
 		} else {
@@ -333,6 +339,28 @@ func expectedArgsFor(call ExpectedCall, tool string) map[string]any {
 		return call.Args
 	}
 	return call.Args
+}
+
+// expectedDraftFailure 按操作名找还没对上的第一张草稿，比对参数子集；对上的草稿记进 used。
+func expectedDraftFailure(want *ExpectedDraft, drafts []ai.DraftView, used []bool) string {
+	if want == nil {
+		return ""
+	}
+	for i, draft := range drafts {
+		if used[i] || draft.Operation != want.Operation {
+			continue
+		}
+		used[i] = true
+		var params any
+		if err := json.Unmarshal(draft.Params, &params); err != nil {
+			return fmt.Sprintf("草稿参数读不出：%s（%v）", want.Operation, err)
+		}
+		if m := matchSubset(want.Params, params, drafts, "draft.params"); m != nil {
+			return fmt.Sprintf("草稿参数不匹配：%s 的 %s 期望 %s，实际 %s", want.Operation, m.path, describe(m.want), describe(m.got))
+		}
+		return ""
+	}
+	return fmt.Sprintf("缺少草稿：%s", want.Operation)
 }
 
 func firstMatchingBefore(sources []ai.Source, cursor int, call ExpectedCall) int {

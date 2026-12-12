@@ -533,7 +533,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 		for _, c := range plan.corrected {
 			old := current[c.path]
 			meta := MemoryMeta{Kind: old.Kind, Source: old.Source, Durable: old.Durable}
-			if err := WriteMemory(ctx, q, m.now, m.inbox, c.path, c.content, meta, by); err != nil {
+			if err := m.write(ctx, q, c.path, c.content, meta, by); err != nil {
 				return err
 			}
 		}
@@ -547,7 +547,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			if err != nil {
 				return err
 			}
-			if err := WriteMemory(ctx, q, m.now, m.inbox, merge.into.Path, merge.into.Content, meta, by); err != nil {
+			if err := m.write(ctx, q, merge.into.Path, merge.into.Content, meta, by); err != nil {
 				return err
 			}
 			for _, path := range merge.from {
@@ -559,7 +559,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			}
 		}
 		for _, topic := range plan.topics {
-			if err := WriteMemory(ctx, q, m.now, m.inbox, topic.path, topic.content, MemoryMeta{Source: SourceAuto, Durable: true}, by); err != nil {
+			if err := m.write(ctx, q, topic.path, topic.content, MemoryMeta{Source: SourceAuto, Durable: true}, by); err != nil {
 				return err
 			}
 		}
@@ -568,13 +568,20 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			if plan.core.Content == "" {
 				err = DeleteMemory(ctx, q, m.now, m.inbox, coreMemoryPath, by)
 			} else {
-				err = WriteMemory(ctx, q, m.now, m.inbox, coreMemoryPath, plan.core.Content, MemoryMeta{Source: SourceAuto, Durable: true}, by)
+				err = m.write(ctx, q, coreMemoryPath, plan.core.Content, MemoryMeta{Source: SourceAuto, Durable: true}, by)
 			}
 			if err != nil {
 				return err
 			}
 		}
-		if !plan.empty() {
+		scrubbed, err := scrubInboxMemory(ctx, q, m.now, m.store, m.inbox, by)
+		if err != nil {
+			return err
+		}
+		if scrubbed > 0 {
+			m.logger.Info("store ai: memory nightly removed customer names or phone numbers left in memory", "inbox_id", m.inbox, "files", scrubbed)
+		}
+		if !plan.empty() || scrubbed > 0 {
 			if err := reindexMemory(ctx, q, m.now, m.inbox); err != nil {
 				return err
 			}
@@ -586,6 +593,15 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			Until: timestamp(progress.until), Done: progress.done, Skips: progress.skips, InboxID: m.inbox, StoreID: m.store,
 		})
 	})
+}
+
+// write 是夜间整理的一次写入：内容先按 scrubCustomers 去掉顾客姓名和手机尾号再落库，版本里也不留。
+func (m memoryRun) write(ctx context.Context, q *dbgen.Queries, path, content string, meta MemoryMeta, by MemoryChange) error {
+	clean, err := scrubCustomers(ctx, q, m.store, content)
+	if err != nil {
+		return err
+	}
+	return WriteMemory(ctx, q, m.now, m.inbox, path, clean, meta, by)
 }
 
 // nightlyResult 是夜间整理运行留在会话里的一句话：运行记录里点开能看到这晚做了什么或为什么没做。

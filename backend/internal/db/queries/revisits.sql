@@ -2,6 +2,8 @@
 -- 回访候选：每位顾客的负责员工是最近一次已结账单里第一位在职的服务员工；
 -- 同一员工按优先级（有余量在前，其次没来天数长）取前 (per_staff - 今天已分配) 的两倍条；今天已满额的员工不出。
 -- 卡里有余量的顾客要距上次到店至少 card_idle_days 天才列；总行数不超过 max_rows。不含姓名、手机号和备注。
+-- self_id 不为空时（调用者查看顾客是"本人"范围）只列 customers.responsible_staff_id 是本人的顾客，
+-- 在排名和 max_rows 之前过滤，more 的判断和收窄后的行一致。
 WITH last_paid AS (
   SELECT DISTINCT ON (o.customer_id) o.customer_id, o.id AS order_id, o.business_date
   FROM orders o
@@ -9,6 +11,7 @@ WITH last_paid AS (
   LEFT JOIN checkouts c ON c.tenant_id = o.tenant_id AND c.id = o.checkout_id
   WHERE o.store_id = sqlc.arg(store_id) AND o.status = 'paid'
     AND cu.merged_into IS NULL AND cu.phone IS NOT NULL
+    AND (sqlc.narg(self_id)::uuid IS NULL OR cu.responsible_staff_id = sqlc.narg(self_id))
   ORDER BY o.customer_id, o.business_date DESC, COALESCE(c.at, o.opened_at) DESC, o.id DESC
 ),
 owner AS (

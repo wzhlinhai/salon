@@ -434,11 +434,13 @@ base AS (
          COALESCE(n.count_value,0) AS count_value
   FROM cards c
   JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
+  JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id
   LEFT JOIN money m ON m.card_id=c.id
   LEFT JOIN counts n ON n.card_id=c.id
   WHERE c.store_id=sqlc.arg(store_id) AND c.status='active'
     AND (COALESCE(m.principal_after,0)+COALESCE(m.bonus_after,0) > 0 OR COALESCE(n.remaining_counts,0) > 0)
     AND (sqlc.narg(kind)::text IS NULL OR t.kind=sqlc.narg(kind)::text)
+    AND (sqlc.narg(self_id)::uuid IS NULL OR cu.responsible_staff_id = sqlc.narg(self_id))
 )
 SELECT count(*) FILTER (WHERE sqlc.narg(expiring_before)::date IS NULL OR expires_on <= sqlc.narg(expiring_before)::date)::bigint AS cards,
        COALESCE(sum(remaining_counts) FILTER (WHERE sqlc.narg(expiring_before)::date IS NULL OR expires_on <= sqlc.narg(expiring_before)::date),0)::bigint AS remaining_counts,
@@ -477,12 +479,14 @@ SELECT c.id AS card_id,c.customer_id,c.opened_at,c.expires_on,
        (COALESCE(n.count_value,0)+COALESCE(m.principal_after,0))::text AS remaining_value
 FROM cards c
 JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
+JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id
 LEFT JOIN money m ON m.card_id=c.id
 LEFT JOIN counts n ON n.card_id=c.id
 WHERE c.store_id=sqlc.arg(store_id) AND c.status='active'
   AND (COALESCE(m.principal_after,0)+COALESCE(m.bonus_after,0) > 0 OR COALESCE(n.remaining_counts,0) > 0)
   AND (sqlc.narg(kind)::text IS NULL OR t.kind=sqlc.narg(kind)::text)
   AND (sqlc.narg(expiring_before)::date IS NULL OR c.expires_on <= sqlc.narg(expiring_before)::date)
+  AND (sqlc.narg(self_id)::uuid IS NULL OR cu.responsible_staff_id = sqlc.narg(self_id))
 ORDER BY c.expires_on ASC NULLS LAST,c.opened_at,c.id
 LIMIT sqlc.arg(row_limit);
 

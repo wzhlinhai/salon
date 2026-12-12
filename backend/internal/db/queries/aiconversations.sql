@@ -34,8 +34,8 @@ WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction'
 ORDER BY ordinal;
 
 -- name: AddAIConversationMessage :one
-INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at, page_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
 
 -- name: LockAIConversation :one
 SELECT * FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3 FOR UPDATE;
@@ -123,3 +123,15 @@ SELECT * FROM ai_conversations WHERE store_id = $1 AND id = $2;
 -- name: LatestAIConversationOrdinalAt :one
 SELECT COALESCE(max(ordinal), 0)::bigint FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction' AND created_at <= $3;
+
+-- name: SetAIConversationMessageChoices :exec
+-- 点选卡片（工单 #615）：存回答时写入这一轮的卡片，员工点选后更新卡片和这条回答挂的草稿。
+UPDATE ai_conversation_messages SET choices = sqlc.arg(choices)::jsonb, draft_ids = sqlc.arg(draft_ids)::uuid[]
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
+
+-- name: LockOwnAIConversationMessage :one
+-- 本人会话里的一条回答，锁住后改它的点选卡片；不是本人的、不是回答的一律当作不存在。
+SELECT m.* FROM ai_conversation_messages m
+JOIN ai_conversations c ON c.store_id = m.store_id AND c.id = m.conversation_id
+WHERE m.store_id = sqlc.arg(store_id) AND m.id = sqlc.arg(id) AND c.staff_id = sqlc.arg(staff_id) AND m.role = 'assistant'
+FOR NO KEY UPDATE OF m;

@@ -29,6 +29,11 @@ func TestContainsPhone(t *testing.T) {
 		"＋８６　１３８　００００　００１０":       true,
 		"营收 1380.00 1200.00 3000": false,
 		"日期 2026-11-10 13:00":     false,
+
+		// UUID 末段夹着的 11 位数字不是手机号。
+		`{"subject_id":"01a25435-1664-7268-840a-f13391230486"}`:                      false,
+		`{"subject_id":"01a25435-1664-7268-840a-f13391230486","body":"13800000010"}`: true,
+		"13800" + "01a25435-1664-7268-840a-f13391230486" + "000010":                  false,
 	} {
 		if got := ContainsPhone(text); got != want {
 			t.Errorf("ContainsPhone(%q) = %v, want %v", text, got, want)

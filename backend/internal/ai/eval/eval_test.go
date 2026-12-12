@@ -684,11 +684,11 @@ func TestEvalResolveCaseDoesNotMutateSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := original.Expected[0].Args["customer_id"]; got != "customer:王姐" {
+	if got := original.Expected[0].Draft.Params["customer_id"]; got != "customer:王姐" {
 		t.Fatalf("source case mutated: %v", got)
 	}
-	firstID := firstResolved.Expected[0].Args["customer_id"]
-	secondID := secondResolved.Expected[0].Args["customer_id"]
+	firstID := firstResolved.Expected[0].Draft.Params["customer_id"]
+	secondID := secondResolved.Expected[0].Draft.Params["customer_id"]
 	if firstID != first.Refs["customer:王姐"] || secondID != second.Refs["customer:王姐"] || firstID == secondID {
 		t.Fatalf("resolved ids = %v, %v (fixtures %v, %v)", firstID, secondID, first.Refs["customer:王姐"], second.Refs["customer:王姐"])
 	}

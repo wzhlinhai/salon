@@ -157,6 +157,32 @@ async function refresh() {
   }
 }
 
+// AI 改了单（#616）。「单」这个数据域很粗，改的常常是别的单：重读选中的这张，和手上的一样就到此为止，
+// 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。
+// 这是后台触发的：不作废员工自己发起的读取（对 orderGuard 用 hold 不用 next），正在读单时直接交给那次读取，
+// 正在提交结账时不打断；几次 AI 重读之间用自己的 aiRefreshGuard，后一次作废前一次。
+const aiRefreshGuard = useRequestGuard()
+
+async function refreshAfterAIChange() {
+  const id = orderId.value
+  if (busy.value || orderLoading.value || !id || !order.value) return
+  const mine = aiRefreshGuard.next()
+  const held = orderGuard.hold()
+  const current = () => mine() && held()
+  const { data } = await api.POST('/api/ops/get_order', { body: { id } })
+  if (!current() || orderId.value !== id || !data || busy.value) return
+  if (JSON.stringify(data) === JSON.stringify(order.value)) return
+  // 员工动过收款：分开付、填了次卡抵扣，或者把默认的付款方式换成了别的（只点一下方式不算 touched）。
+  const filled = paymentsTouched.value || countPayments.value.length > 0 || payments.value.some(p => p.method !== initialMethod.value)
+  // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账；收款这时就清了，这时就提示。
+  invalidatePreview()
+  if (filled) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
+  order.value = data
+  await props.resolveNames([data])
+  if (!current() || orderId.value !== id) return
+  await previewCheckout()
+}
+
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。
 async function voided(target: Order) {
   if (order.value?.customer_id !== target.customer_id) return
@@ -595,7 +621,7 @@ async function checkout() {
   }
 }
 
-defineExpose({ select, clear, refresh, voided })
+defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
 </script>
 
 <template>

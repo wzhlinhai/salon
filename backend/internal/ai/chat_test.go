@@ -268,8 +268,8 @@ func TestChatToolListFollowsRole(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{"owner", s.Owner, s.MustCaller(s.Owner), []string{"get_me", "list_commissions", "explain_commission", "list_payroll_commissions", "list_drafts", "get_draft", "get_redemption", "get_rotation", "open_order", "adjust_card", "checkout_orders", "update_draft_params", "compose_draft"}, []string{"create_draft", "reject_draft", "confirm_draft", "redeem_coupon", "verify_coupon", "revoke_coupon"}},
-		{"stylist", token, s.MustCaller(token), []string{"get_me", "list_performance", "list_commissions", "explain_commission", "list_drafts", "get_draft", "get_rotation", "update_draft_params", "open_order", "set_order_item_staff", "compose_draft"}, []string{"list_payroll_commissions", "create_draft", "reject_draft", "confirm_draft", "get_redemption", "adjust_card"}},
+		{"owner", s.Owner, s.MustCaller(s.Owner), []string{"get_me", "list_commissions", "explain_commission", "list_payroll_commissions", "list_drafts", "get_draft", "get_redemption", "get_rotation", "fill_order", "adjust_card", "checkout_orders", "update_draft_params", "compose_draft"}, []string{"open_order", "submit_fill", "create_draft", "reject_draft", "confirm_draft", "redeem_coupon", "verify_coupon", "revoke_coupon"}},
+		{"stylist", token, s.MustCaller(token), []string{"get_me", "list_performance", "list_commissions", "explain_commission", "list_drafts", "get_draft", "get_rotation", "update_draft_params", "fill_order", "set_order_item_staff", "compose_draft"}, []string{"open_order", "submit_fill", "list_payroll_commissions", "create_draft", "reject_draft", "confirm_draft", "get_redemption", "adjust_card"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) { return assistant("好。"), nil }}

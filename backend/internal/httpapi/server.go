@@ -46,6 +46,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/rotation"
 	"github.com/wzhlinhai/salon/backend/internal/servicerecords"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/slotfill/filler"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/stores"
@@ -163,6 +164,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	settings.Register(reg)
 	audit.Register(reg)
 	drafts.Register(reg)
+	filler.Register(reg)
 	platformconn.Register(reg, cfg.PlatformConn)
 	trends.Register(reg, cfg.Trends)
 	dataio.RegisterHTTP(e, pool, cfg.Now)

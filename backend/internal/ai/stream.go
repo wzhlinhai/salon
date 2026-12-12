@@ -18,6 +18,8 @@ const (
 	StreamTool StreamKind = "tool"
 	// StreamReset 是这一轮模型调用要重试：前面已经交出的文字作废。
 	StreamReset StreamKind = "reset"
+	// StreamChoices 是填槽位工具（工单 #615）给员工出了一张点选卡片，Text 是卡片的 JSON（slotfill.Card，带 tool_call_id）。
+	StreamChoices StreamKind = "choices"
 )
 
 // StreamEvent 是员工对话在运行中往外送的一个增量事件。

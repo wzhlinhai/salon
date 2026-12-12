@@ -30,15 +30,17 @@ const (
 	promptHowToCompose     = "一句话要连着改几笔数据、后一步要用前一步结果时（例如开单再结账），用 compose_draft 起一组草稿整组一次确认，不要起多张单独草稿等人逐张确认。\n"
 	promptRulesNoTool      = "用户要做的事如果没有对应的工具，直接说明你不能做这件事，请有权限的同事在系统里操作，不要追问细节。\n"
 	promptHowToDraftResult = "历史里出现“【草稿结果】”开头的说明，是草稿被确认或被拒绝的结果：确认了就接着做下一步（如果有），拒绝了就按原因调整或问清楚，不要重复起草同一张。\n"
-	promptRulesTail        = "用中文简洁回答。\n"
+	// promptRulesPage 说明员工消息后面跟的页面上下文（#616，ADR-0020）；是规则不是教做法，howto 约束关掉时也保留。
+	promptRulesPage = "历史里员工的话后面出现“【当前页面】”开头的说明，是员工发这句话时所在的页面和正在看的对象，不是员工说的话：员工说“这位”“她”“这张单”“这天”时按它理解，有编号直接用编号，不要再问是哪一位；员工没有指代时不要因为它去做事。\n"
+	promptRulesTail = "用中文简洁回答。\n"
 )
 
 // promptFixed 是员工对话系统提示里逐字不变的说明；每次提问不同的内容（营业日、员工姓名、角色）放在它后面，
 // 让同一类提问的提示开头完全相同，模型服务商的前缀缓存才能命中。
-const promptFixed = promptRulesHead + promptHowToCompose + promptRulesNoTool + promptHowToDraftResult + promptRulesTail
+const promptFixed = promptRulesHead + promptHowToCompose + promptRulesNoTool + promptHowToDraftResult + promptRulesPage + promptRulesTail
 
 // promptFixedNoHowTo 是 howto 约束被关时的固定说明：去掉 promptHowToCompose 和 promptHowToDraftResult 两段。
-const promptFixedNoHowTo = promptRulesHead + promptRulesNoTool + promptRulesTail
+const promptFixedNoHowTo = promptRulesHead + promptRulesNoTool + promptRulesPage + promptRulesTail
 
 // promptDaily 是每天不同的内容；promptPerson 是每个提问者不同的内容，放在最后。
 const (

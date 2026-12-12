@@ -29,8 +29,9 @@ type defaultDraftTool struct {
 //   - 评测录像 baseline.cassette.json 是 oracle 按期望录的，调用次数等于用例期望，不另给信息。
 //
 // 表里的 13 个就是上面两处出现过的全部起草工具：两处没有出现的都按需取。次序按调用次数从多到少。
+// 工单 #615 起员工对话里开单改用填槽位的 fill_order（open_order 被它代替、不进对话工具），表里第一个换成它。
 var defaultDraftToolList = []defaultDraftTool{
-	{"open_order", []string{"open_order.customer", "open_order.new_customer", "open_order.gender_staff", "open_order.designated", "open_order.blank_posts", "open_order.ask_once"}},
+	{"fill_order", []string{"fill_order.slots", "fill_order.choose", "fill_order.missing", "fill_order.new_customer", "fill_order.designated", "fill_order.blank_posts"}},
 	{"checkout_orders", []string{"checkout.preview", "checkout.pay_total", "checkout.debt"}},
 	{"open_groupbuy_order", []string{"groupbuy.unlinked", "groupbuy.deals", "groupbuy.items"}},
 	{"add_order_item", []string{"order.add_find"}},

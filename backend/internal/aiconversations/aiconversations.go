@@ -3,6 +3,7 @@ package aiconversations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
 const (
@@ -31,6 +33,9 @@ const (
 	RoleEvent = "event"
 	// EventPrefix 是草稿处理结果放进模型历史时的固定开头，系统提示里引用同一个文字。
 	EventPrefix = "【草稿结果】"
+	// PagePrefix 是页面上下文（工单 #616）放进模型历史时的固定开头：员工说那句话时停在哪一页、看着谁。
+	// 它紧跟在员工那句话后面另起一条 user 消息，不算员工说的话（不进直接执行的授权、不当「当前请求」），按顾客代号去标识。
+	PagePrefix = "【当前页面】"
 )
 
 var (
@@ -101,6 +106,9 @@ type ConversationMessage struct {
 	Analyses []ConversationAnalysis `json:"analyses"`
 	// Actions 是这条回答里 AI 直接办了的低风险操作（ADR-0014），按执行顺序；没有时是空数组。undoable 为 true 时可调 undo_ai_action 撤回。
 	Actions []aidirect.ActionView `json:"actions"`
+	// Choices 是这条回答里填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；没有时是空数组。
+	// 卡片的 draft_id 不为空表示已经点选过、起好了草稿（草稿在 drafts 里）；为空时员工点选后调 submit_fill。
+	Choices []slotfill.FillCard `json:"choices"`
 }
 
 // ConversationAnalysis 是一次 AI 数据分析：用了哪些数据集、AI 写的代码、文字输出和执行结果，以及画出的图。
@@ -140,10 +148,11 @@ func OpenConversation(ctx context.Context, q *dbgen.Queries, caller ops.Caller, 
 }
 
 // AddUserMessage 把员工说的一句话存进会话。sent 是实际发给模型的话，editing 是正在修改的草稿摘要，没有时传 nil。
-func AddUserMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID uuid.UUID, now time.Time, content string, sent, editing *string) (dbgen.AiConversationMessage, error) {
+// pageContext 是发话时按调用者权限渲染好的页面上下文一行（PagePrefix 之后的部分），没有时为空。
+func AddUserMessage(ctx context.Context, q *dbgen.Queries, caller ops.Caller, conversationID uuid.UUID, now time.Time, content string, sent, editing, pageContext *string) (dbgen.AiConversationMessage, error) {
 	return q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
 		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
-		Role: ai.RoleUser, Content: content, Sent: sent, Editing: editing, DraftIds: []uuid.UUID{}, CreatedAt: stamp(now),
+		Role: ai.RoleUser, Content: content, Sent: sent, Editing: editing, DraftIds: []uuid.UUID{}, CreatedAt: stamp(now), PageContext: pageContext,
 	})
 }
 
@@ -159,6 +168,16 @@ func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Calle
 	})
 	if err != nil {
 		return dbgen.AiConversationMessage{}, err
+	}
+	if len(answer.Choices) > 0 {
+		raw, err := json.Marshal(answer.Choices)
+		if err != nil {
+			return dbgen.AiConversationMessage{}, err
+		}
+		if err := q.SetAIConversationMessageChoices(ctx, dbgen.SetAIConversationMessageChoicesParams{Choices: raw, DraftIds: ids, StoreID: caller.StoreID, ID: message.ID}); err != nil {
+			return dbgen.AiConversationMessage{}, err
+		}
+		message.Choices = raw
 	}
 	return message, AttachAnalyses(ctx, q, caller.StoreID, conversationID, runID, message.ID)
 }
@@ -338,6 +357,12 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 		if item.Analyses == nil {
 			item.Analyses = []ConversationAnalysis{}
 		}
+		item.Choices = []slotfill.FillCard{}
+		if len(m.Choices) > 0 {
+			if err := json.Unmarshal(m.Choices, &item.Choices); err != nil {
+				return nil, err
+			}
+		}
 		for _, id := range m.DraftIds {
 			if view, ok := views[id]; ok {
 				item.Drafts = append(item.Drafts, view)
@@ -448,7 +473,8 @@ func conversationTitle(content string) string {
 }
 
 // historyFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；
-// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix。ordinals 和 messages 一一对应。
+// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix；员工的话带页面上下文时，紧跟一条 PagePrefix 开头的 user 消息。
+// ordinals 和 messages 一一对应。
 func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message, ordinals []int64) {
 	for _, row := range rows {
 		if row.Failed {
@@ -472,6 +498,11 @@ func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message,
 			ordinal = *row.Ordinal
 		}
 		ordinals = append(ordinals, ordinal)
+		// 页面上下文紧跟员工这句话另起一条，和它同一个序号：压缩时两条一起留或一起进摘要。
+		if row.Role == ai.RoleUser && row.PageContext != nil && *row.PageContext != "" {
+			messages = append(messages, ai.Message{Role: ai.RoleUser, Content: PagePrefix + *row.PageContext})
+			ordinals = append(ordinals, ordinal)
+		}
 	}
 	return messages, ordinals
 }

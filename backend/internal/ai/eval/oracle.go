@@ -48,7 +48,11 @@ func (m *oracleModel) Chat(_ context.Context, messages []ai.Message, tools []ops
 		}
 		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: fmt.Sprintf("oracle_search_%d", m.call+1), Name: ai.ToolSearchName, Arguments: string(raw)}}}, nil
 	}
-	args, err := oracleArgs(tool, expectedArgsFor(expected, tool), messages, m.fixture)
+	want := expectedArgsFor(expected, tool)
+	if expected.OracleArgs != nil {
+		want = expected.OracleArgs
+	}
+	args, err := oracleArgs(tool, want, messages, m.fixture)
 	if err != nil {
 		return ai.Message{}, fmt.Errorf("oracle %s: %w", m.caseID, err)
 	}
@@ -157,6 +161,10 @@ func lastDraft(messages []ai.Message) map[string]any {
 		var draft map[string]any
 		if json.Unmarshal([]byte(messages[i].Content), &draft) != nil {
 			continue
+		}
+		// fill_order 起好的草稿包在 {"status":"drafted","draft":{…}} 里。
+		if inner, ok := draft["draft"].(map[string]any); ok {
+			draft = inner
 		}
 		if draft["id"] != nil && draft["params"] != nil {
 			return draft

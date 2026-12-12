@@ -115,6 +115,20 @@ func ResolveCase(c Case, f *Fixture) (Case, error) {
 			}
 			out.Expected[i].Args = resolved.(map[string]any)
 		}
+		if c.Expected[i].Draft != nil {
+			draft := *c.Expected[i].Draft
+			if draft.Operation == "" {
+				return Case{}, fmt.Errorf("%s 第 %d 条期望调用：draft 缺少 operation", c.ID, i+1)
+			}
+			if draft.Params != nil {
+				resolved, err := resolveValue(draft.Params, f)
+				if err != nil {
+					return Case{}, fmt.Errorf("%s 第 %d 条期望调用的草稿：%w", c.ID, i+1, err)
+				}
+				draft.Params = resolved.(map[string]any)
+			}
+			out.Expected[i].Draft = &draft
+		}
 		out.Expected[i].AnyOfArgs = make([]map[string]any, len(c.Expected[i].AnyOfArgs))
 		for j, args := range c.Expected[i].AnyOfArgs {
 			if args == nil {

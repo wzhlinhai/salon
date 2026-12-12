@@ -127,6 +127,9 @@ type Answer struct {
 	Drafts  []DraftView `json:"drafts"`
 	// Actions 是这次回答里 AI 直接办了的低风险操作（ADR-0014），给对话页显示「已改：…」和撤回按钮。
 	Actions []aidirect.ActionView `json:"actions"`
+	// Choices 是填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；每张是 slotfill.Card 的 JSON，带出卡的 tool_call_id。
+	// 卡片里有候选顾客的姓名，只给人看：发给模型的工具结果里已经去掉。
+	Choices []json.RawMessage `json:"choices,omitempty"`
 	// Skills 是这次回答里成功加载过的技能：名字到加载次数。只给技能使用统计，不进接口的返回。
 	Skills map[string]int `json:"-"`
 }
@@ -374,7 +377,10 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	var actionsMu sync.Mutex
 	answerActions := []aidirect.ActionView{}
 	executedCalls := map[string]bool{}
-	isDraftCall := func(name string) bool { return name == "update_draft_params" || c.registry.DraftTool(name) }
+	var answerChoices []json.RawMessage
+	isDraftCall := func(name string) bool {
+		return name == "update_draft_params" || c.registry.DraftTool(name) || c.registry.FillTool(name)
+	}
 	// 一次提问内的工具循环只在内存里压缩，不写库：工具调用本来就不进会话消息表（Loop.OnCompact 为 nil）。
 	var guard *Guard
 	if c.guardOn {
@@ -432,7 +438,20 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				}
 				return withNote(raw, res.Note), nil
 			}
-			return c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+			raw, err := c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+			if err != nil || !c.registry.FillTool(call.Name) {
+				return raw, err
+			}
+			raw, card := takeChoices(raw, call.ID)
+			if card != nil {
+				actionsMu.Lock()
+				answerChoices = append(answerChoices, card)
+				actionsMu.Unlock()
+				if c.stream != nil {
+					c.stream(StreamEvent{Kind: StreamChoices, Text: string(card)})
+				}
+			}
+			return raw, nil
 		},
 		OnCompacted: guard.Reset,
 		ModelDone: func(ctx context.Context, err error) *Stop {
@@ -615,7 +634,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
-	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Skills: skillLoads}, nil
+	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Choices: answerChoices, Skills: skillLoads}, nil
 }
 
 // staffWords 是员工本轮自己说的话：最后一条回答之后的员工请求（不含运行追加的提醒和系统转来的说明），每句一条。
@@ -704,7 +723,16 @@ func draftIDFromArguments(raw string) (uuid.UUID, bool) {
 // result.Raw 是 AI 通道执行的结果，里面的手机号已经打码，只用它认出是哪张草稿，参数和预览都重读、重算。
 func (c *Chat) draftView(ctx context.Context, caller ops.Caller, now time.Time, raw json.RawMessage) (DraftView, bool) {
 	var d drafts.Draft
-	if json.Unmarshal(raw, &d) != nil {
+	// 填槽位工具的结果把草稿包在 draft 里（{"status":"drafted","draft":{…}}）；没起草（要点选、缺项）时没有草稿。
+	var wrapped struct {
+		Draft *drafts.Draft `json:"draft"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil && wrapped.Draft != nil {
+		d = *wrapped.Draft
+	} else if json.Unmarshal(raw, &d) != nil {
+		return DraftView{}, false
+	}
+	if d.ID == uuid.Nil {
 		return DraftView{}, false
 	}
 	human := caller

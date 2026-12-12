@@ -16,6 +16,7 @@ const positions = ref<Position[]>([])
 const categories = ref<ItemCategory[]>([])
 // 一次都没读到过时原地给「重试」，别写成「还没有…」让人以为要重新建；已经有数据（刷新失败）时弹提示就够（usePageLoad）。
 const { loading, error: loadError, load } = usePageLoad({
+  refreshOn: ['catalog'],
   fetch: () => [
     api.POST('/api/ops/list_items', { body: {} }),
     api.POST('/api/ops/list_levels', { body: {} }),

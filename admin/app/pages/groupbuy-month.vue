@@ -21,6 +21,7 @@ function currentMonth() {
 
 // 读失败时丢掉上一个平台或月份的对账，原地给「重试」：不然看着的是别的月份的数，却以为是这个月的（hasData 恒为否）。
 const { loading, error: loadError, load } = usePageLoad({
+  refreshOn: ['orders', 'catalog'],
   fetch: () => [api.POST('/api/ops/get_groupbuy_month', { body: { platform: platform.value, month: month.value } })],
   apply: ([r]) => {
     data.value = r.data!

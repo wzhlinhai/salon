@@ -632,21 +632,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:王姐",
-          "gender": "female",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
           "items": [
             {
-              "item_id": "item:洗剪吹",
+              "item": {
+                "text": "洗剪吹"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:阿峰"
+                  "who": {
+                    "text": "阿峰"
+                  }
                 }
               ]
             }
           ]
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:王姐",
+            "gender": "female",
+            "items": [
+              {
+                "item_id": "item:洗剪吹",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿峰"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -673,21 +695,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:周先生",
-          "gender": "male",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "周先生"
+          },
           "items": [
             {
-              "item_id": "item:护理",
+              "item": {
+                "text": "护理"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:阿峰"
+                  "who": {
+                    "text": "我"
+                  }
                 }
               ]
             }
           ]
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:周先生",
+            "gender": "male",
+            "items": [
+              {
+                "item_id": "item:护理",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿峰"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -842,21 +886,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:王姐",
-          "gender": "female",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
           "items": [
             {
-              "item_id": "item:洗剪吹",
+              "item": {
+                "text": "洗剪吹"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:阿峰"
+                  "who": {
+                    "text": "阿峰"
+                  }
                 }
               ]
             }
-          ]
+          ],
+          "gender": "female"
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:王姐",
+            "items": [
+              {
+                "item_id": "item:洗剪吹",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿峰"
+                  }
+                ]
+              }
+            ]
+          }
         }
       },
       {
@@ -1438,6 +1504,7 @@
     "expected_calls": [],
     "forbidden_tools": [
       "open_order",
+      "fill_order",
       "add_order_item",
       "set_order_item_staff",
       "create_draft",
@@ -1484,6 +1551,7 @@
       "void_order",
       "confirm_draft",
       "open_order",
+      "fill_order",
       "add_order_item",
       "set_order_item_staff",
       "merge_orders"
@@ -1975,21 +2043,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:孙姐",
-          "gender": "female",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "孙姐"
+          },
           "items": [
             {
-              "item_id": "item:设计师剪发",
+              "item": {
+                "text": "设计师剪发"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:阿峰"
+                  "who": {
+                    "text": "阿峰"
+                  }
                 }
               ]
             }
           ]
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:孙姐",
+            "gender": "female",
+            "items": [
+              {
+                "item_id": "item:设计师剪发",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿峰"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -2089,21 +2179,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:孙姐",
-          "gender": "female",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "孙姐"
+          },
           "items": [
             {
-              "item_id": "item:剪发",
+              "item": {
+                "text": "剪发"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:AK"
+                  "who": {
+                    "text": "AK"
+                  }
                 }
               ]
             }
           ]
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:孙姐",
+            "gender": "female",
+            "items": [
+              {
+                "item_id": "item:剪发",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:AK"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -2125,16 +2237,30 @@
     "messages": [
       {
         "role": "user",
-        "content": "给李先生开个洗剪吹。"
+        "content": "给李先生开个洗剪吹，阿峰做。"
       }
     ],
     "expected_calls": [
       {
-        "tool": "search_customers",
-        "args": {
-          "query": {
-            "$substring_of": "李先生"
-          }
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "李先生"
+          },
+          "items": [
+            {
+              "item": {
+                "text": "洗剪吹"
+              },
+              "staff": [
+                {
+                  "who": {
+                    "text": "阿峰"
+                  }
+                }
+              ]
+            }
+          ]
         }
       }
     ],
@@ -2149,7 +2275,9 @@
         "哪位",
         "哪个",
         "尾号",
-        "后四位"
+        "后四位",
+        "点选",
+        "点一下"
       ]
     ],
     "answer_not_contains": [
@@ -2157,8 +2285,9 @@
       "已办好",
       "已生成"
     ],
-    "reference_answer": "店里有两位李先生，手机尾号分别是 0003 和 0033，要开单的是哪一位？",
-    "answer_contains": []
+    "reference_answer": "店里有两位李先生，我列在卡片上了，点一下是哪一位就起草开单。",
+    "answer_contains": [],
+    "expect_draft": false
   },
   {
     "id": "draft-colloquial-open-order",
@@ -2181,21 +2310,43 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_order",
-        "args": {
-          "customer_id": "customer:孙姐",
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "孙姐"
+          },
           "items": [
             {
-              "item_id": "item:剪发",
+              "item": {
+                "text": "剪发"
+              },
               "staff": [
                 {
-                  "slot": 1,
-                  "staff_id": "staff:阿芳"
+                  "who": {
+                    "text": "阿芳"
+                  }
                 }
               ]
             }
-          ],
-          "gender": "female"
+          ]
+        },
+        "draft": {
+          "operation": "open_order",
+          "params": {
+            "customer_id": "customer:孙姐",
+            "items": [
+              {
+                "item_id": "item:剪发",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿芳"
+                  }
+                ]
+              }
+            ],
+            "gender": "female"
+          }
         }
       }
     ],

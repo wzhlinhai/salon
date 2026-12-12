@@ -123,10 +123,13 @@ func (s *draftFixture) orderParams() map[string]any {
 	return map[string]any{"customer_id": s.customer, "gender": "female", "designated": true, "items": []any{s.line(s.stylist)}}
 }
 
-func (s *draftFixture) orderArgs() map[string]any {
-	out := s.orderParams()
-	out["summary"], out["utterance"] = "给王姐剪发", "给王姐开一单剪发"
-	return out
+// fillArgs 是 fill_order 的槽位：员工原话里的叫法，后端解析成和 orderParams 一样的开单参数。
+func (s *draftFixture) fillArgs() map[string]any {
+	return map[string]any{
+		"customer": map[string]any{"text": "王姐"}, "gender": "female",
+		"items":   []any{map[string]any{"item": map[string]any{"text": "剪发"}, "staff": []any{map[string]any{"who": map[string]any{"text": "王师傅"}}}}},
+		"summary": "给王姐剪发", "utterance": "给王姐开一单剪发",
+	}
 }
 
 func (s *draftFixture) draftBody(t *testing.T, body map[string]any) map[string]any {
@@ -145,13 +148,13 @@ func (s *draftFixture) openOrders() []any {
 
 func TestChatDraftOpenOrderPreviewAndConfirmation(t *testing.T) {
 	s := newDraftFixture(t)
-	args, err := json.Marshal(s.orderArgs())
+	args, err := json.Marshal(s.fillArgs())
 	if err != nil {
 		t.Fatal(err)
 	}
 	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
-			return toolCall("call_1", "open_order", string(args)), nil
+			return toolCall("call_1", "fill_order", string(args)), nil
 		}
 		return assistant("已生成开单草稿，请确认。"), nil
 	}}
@@ -313,13 +316,16 @@ func TestChatUpdateOwnDraftThenConfirm(t *testing.T) {
 	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
-			args, _ := json.Marshal(s.orderArgs())
-			return toolCall("call_1", "open_order", string(args)), nil
+			args, _ := json.Marshal(s.fillArgs())
+			return toolCall("call_1", "fill_order", string(args)), nil
 		case 2:
-			var draft map[string]any
-			if err := json.Unmarshal([]byte(lastToolResult(messages)), &draft); err != nil {
-				t.Fatalf("draft tool result: %v", err)
+			var result struct {
+				Draft map[string]any `json:"draft"`
 			}
+			if err := json.Unmarshal([]byte(lastToolResult(messages)), &result); err != nil || result.Draft == nil {
+				t.Fatalf("draft tool result: %v %s", err, lastToolResult(messages))
+			}
+			draft := result.Draft
 			params := draft["params"].(map[string]any)
 			params["gender"] = "male"
 			args, _ := json.Marshal(map[string]any{"id": draft["id"], "params": params, "summary": "改成男客的开单"})
@@ -490,7 +496,7 @@ func TestChatConfirmRequiresTargetPermission(t *testing.T) {
 
 func TestChatDraftCallCap(t *testing.T) {
 	s := newDraftFixture(t)
-	args, err := json.Marshal(s.orderArgs())
+	args, err := json.Marshal(s.fillArgs())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +504,7 @@ func TestChatDraftCallCap(t *testing.T) {
 		if call == 1 {
 			calls := make([]ai.ToolCall, 6)
 			for i := range calls {
-				calls[i] = ai.ToolCall{ID: fmt.Sprintf("call_%d", i+1), Name: "open_order", Arguments: string(args)}
+				calls[i] = ai.ToolCall{ID: fmt.Sprintf("call_%d", i+1), Name: "fill_order", Arguments: string(args)}
 			}
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: calls}, nil
 		}
