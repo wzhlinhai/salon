@@ -205,12 +205,11 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 		return out, nil
 	}
 	appt := f.appt
-	staffID := appt.StaffID
-	if f.staffID != uuid.Nil {
-		staffID = f.staffID
-	} else if name, err := f.staffNameOf(ctx, env, staffID); err != nil {
-		return nil, err
-	} else {
+	if f.staffID == uuid.Nil {
+		name, err := f.staffNameOf(ctx, env, appt.StaffID)
+		if err != nil {
+			return nil, err
+		}
 		f.staffName = name
 	}
 	startsAt, endsAt := appt.StartsAt.Time, appt.EndsAt.Time
