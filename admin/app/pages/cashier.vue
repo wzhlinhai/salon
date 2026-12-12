@@ -193,13 +193,18 @@ async function loadUnlinked() {
 // —— 扫码框 ——
 const scanValue = ref('')
 const scanKind = ref('')
-// 框清空了（选好顾客、开好单，或手动删掉），「识别为…」也跟着去掉。
-watch(scanValue, (value) => {
-  if (!value.trim()) scanKind.value = ''
-})
 const scanGuard = useRequestGuard()
 const scanLoading = ref(false)
 const customerMatches = ref<Customer[]>([])
+// 框里的字一改（清空、换一张券、换个号码），上一次的结果就不算数了：「识别为…」、找到的顾客、
+// 还在查的号码、还没核销的验券结果都清掉，免得点到上一张券的「核销」或上一个号码的顾客。核销过的券面板留着。
+watch(scanValue, () => {
+  scanKind.value = ''
+  scanGuard.invalidate()
+  scanLoading.value = false
+  customerMatches.value = []
+  coupon.value?.dropUnredeemed()
+})
 const pickedCustomer = ref<Customer | null>(null)
 const platform = ref<Platform>('meituan')
 // 扫码框旁的下拉单看「美团」不知道在选什么，写成「美团券」。

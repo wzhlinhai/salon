@@ -350,6 +350,12 @@ input[type="time"] {
   button:not([role="switch"]):not([role="checkbox"]) {
     min-width: 44px;
   }
+  /* 预约表的时间格（15 分钟 24px）和预约块按时长画高：撑到 44px 会盖住下一格，点下一格空档打开的是上一张预约。
+     这两种按钮保持画出来的尺寸，整格就是点击区。选择器比上面那条多一个类，才压得过它。 */
+  button.grid-cell:not([role="switch"]):not([role="checkbox"]) {
+    min-height: 0;
+    min-width: 0;
+  }
   /* 开关、复选框和正文里的小链接撑大会变形、挤乱排版，改用一层看不见的点击区补到 44px，外观不变。 */
   button[role="switch"],
   button[role="checkbox"],

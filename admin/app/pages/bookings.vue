@@ -462,6 +462,13 @@ async function searchCustomers() {
   }
 }
 
+// 改了搜索词：上一个词搜出来的人不算数了，还在搜的也作废，免得点到不是这个词的人。
+watch(customerQuery, () => {
+  customerGuard.invalidate()
+  customerSearching.value = false
+  customerResults.value = []
+})
+
 function pickCustomer(customer: Customer) {
   selectedCustomer.value = customer
   customerResults.value = []
@@ -849,7 +856,7 @@ function actorLabel(actor: Actor) {
                 v-for="slot in slots"
                 :key="slot.minutes"
                 type="button"
-                class="absolute inset-x-0 border-t hover:bg-hover"
+                class="grid-cell absolute inset-x-0 border-t hover:bg-hover"
                 :class="slot.minutes % 60 === 0 ? 'border-default' : 'border-default/40'"
                 :style="{ top: `${slot.top}px`, height: `${SLOT_HEIGHT}px` }"
                 :data-slot-staff="person.id"
@@ -863,7 +870,7 @@ function actorLabel(actor: Actor) {
               v-for="entry in visibleEntries(person.id)"
               :key="entry.id"
               type="button"
-              class="absolute inset-x-1 z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              class="grid-cell absolute inset-x-1 z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
               :class="entryClass(entry)"
               :style="entryStyle(entry)"
