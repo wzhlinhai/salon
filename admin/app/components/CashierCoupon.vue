@@ -40,7 +40,8 @@ const linkOrderID = ref(NONE)
 const actionSaving = ref(false)
 const actionGuard = useRequestGuard()
 const activeDeals = computed(() => deals.value.filter(d => d.active))
-const dealItems = computed(() => activeDeals.value.map(d => ({ label: `${d.name}（购买价 ${d.purchase_price}）`, value: d.id })))
+const dealItems = computed(() => dealChoice(deals.value, NONE).items)
+const dealPicked = computed(() => activeDeals.value.some(d => d.id === selectedDealID.value))
 const linkOrderItems = computed(() => props.openOrders.map(o => openOrderOption(o, props.customerName)))
 const shown = computed(() => !!verifyResult.value || !!redemption.value || couponUnknown.value)
 const locked = computed(() => couponBusy.value !== '' || !!verifyResult.value || !!redemption.value || couponUnknown.value)
@@ -133,11 +134,11 @@ async function loadDeals(couponPlatform: string) {
     return
   }
   deals.value = data.items.filter(d => d.platform === couponPlatform)
-  selectedDealID.value = deals.value.find(d => d.active)?.id ?? NONE
+  selectedDealID.value = dealChoice(deals.value, NONE).initial
 }
 
 async function linkRedeemed() {
-  if (!canGroupbuy.value || !redemption.value || selectedDealID.value === NONE || linkOrderID.value === NONE) return
+  if (!canGroupbuy.value || !redemption.value || !dealPicked.value || linkOrderID.value === NONE) return
   const current = couponGuard.hold()
   couponBusy.value = 'link'
   try {
@@ -259,16 +260,17 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
     <template v-if="redemption && redemption.status === 'redeemed' && !redemption.order_id">
       <div class="grid gap-2 md:grid-cols-2">
         <UFormField label="团购商品">
-          <USelect v-model="selectedDealID" :items="dealItems" class="w-full" aria-label="团购商品" />
+          <USelect v-model="selectedDealID" :items="dealItems" class="w-full" aria-label="团购商品" data-testid="coupon-deal" />
         </UFormField>
         <UFormField label="关联挂单">
           <USelect v-model="linkOrderID" :items="[{ label: '选择挂单', value: NONE }, ...linkOrderItems]" class="w-full" aria-label="关联挂单" />
         </UFormField>
       </div>
       <p v-if="!activeDeals.length" class="text-sm text-ink-orange">这个平台还没有启用的团购商品，请先到“团购商品”登记。</p>
+      <p v-else-if="!dealPicked" class="text-sm text-ink-orange" data-testid="coupon-deal-hint">这个平台有 {{ activeDeals.length }} 个团购商品，先选顾客买的是哪个。</p>
       <div class="flex flex-wrap gap-2">
-        <UButton size="sm" color="neutral" :disabled="!activeDeals.length" @click="openOrderFromCoupon">立即开单</UButton>
-        <UButton size="sm" color="neutral" variant="outline" :disabled="!activeDeals.length || linkOrderID === NONE" :loading="couponBusy === 'link'" @click="linkRedeemed">关联挂单</UButton>
+        <UButton size="sm" color="neutral" :disabled="!dealPicked" @click="openOrderFromCoupon">立即开单</UButton>
+        <UButton size="sm" color="neutral" variant="outline" :disabled="!dealPicked || linkOrderID === NONE" :loading="couponBusy === 'link'" @click="linkRedeemed">关联挂单</UButton>
         <UButton size="sm" color="neutral" variant="ghost" @click="clear">暂不开单</UButton>
         <UButton size="sm" color="error" variant="ghost" class="ms-auto" :loading="actionSaving" @click="revokeCoupon(redemption)">撤销核销</UButton>
       </div>

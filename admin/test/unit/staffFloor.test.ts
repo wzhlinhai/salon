@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import type { components } from '~/utils/api'
+import { staffCandidates, staffStatus } from '~/utils/staffFloor'
+
+type StaffFloor = components['schemas']['StaffFloor']
+type FloorStaff = components['schemas']['FloorStaff']
+
+const DESIGNER = 'pos-designer'
+const ASSISTANT = 'pos-assistant'
+
+function person(id: string, position: string | null, extra: Partial<FloorStaff> = {}): FloorStaff {
+  return { staff: { id, name: id }, position_id: position, position_name: position, next_appointment_at: null, serving: [], ...extra }
+}
+
+function floor(overrides: Partial<StaffFloor> = {}): StaffFloor {
+  return {
+    staff: [
+      person('甲', DESIGNER),
+      person('乙', DESIGNER, { serving: [{ order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' }] }),
+      person('丙', DESIGNER, { next_appointment_at: '2026-12-12T07:00:00Z' }),
+      person('丁', ASSISTANT),
+      person('店长', null)
+    ],
+    queues: [{
+      id: 'q1',
+      name: '剪发牌',
+      next_staff_id: '甲',
+      entries: [
+        { staff_id: '丙', status: 'waiting', rest_until: null },
+        { staff_id: '甲', status: 'waiting', rest_until: null },
+        { staff_id: '乙', status: 'serving', rest_until: null },
+        { staff_id: '丁', status: 'resting', rest_until: '2026-12-12T07:30:00Z' }
+      ]
+    }],
+    ...overrides
+  }
+}
+
+describe('staffStatus', () => {
+  it('轮到只认后端给的下一位', () => {
+    expect(staffStatus(floor(), '甲')).toEqual({ text: '轮到', strong: true })
+    expect(staffStatus(floor(), '丙')).toEqual({ text: '15:00 有约', strong: false })
+  })
+
+  it('有挂单写服务中、做谁、至几点（门店钟点）', () => {
+    expect(staffStatus(floor(), '乙', { customerName: () => '黄梓涵' })).toEqual({ text: '服务中·做黄梓涵·至 15:15', strong: true })
+    expect(staffStatus(floor(), '乙')).toEqual({ text: '服务中·至 15:15', strong: true })
+  })
+
+  it('轮到的人手上有单时写「轮到·在忙」，不替前台换人', () => {
+    const f = floor()
+    f.queues[0]!.next_staff_id = '乙'
+    expect(staffStatus(f, '乙')).toEqual({ text: '轮到·在忙', strong: true })
+  })
+
+  it('休息写到几点，没在牌上也没事的人不写', () => {
+    expect(staffStatus(floor(), '丁')).toEqual({ text: '休息到 15:30', strong: false })
+    expect(staffStatus(floor(), '店长')).toBeNull()
+    expect(staffStatus(null, '甲')).toBeNull()
+  })
+
+  it('只看指定的轮牌', () => {
+    expect(staffStatus(floor(), '甲', { queueID: 'other' })).toBeNull()
+  })
+})
+
+describe('staffCandidates', () => {
+  const options = ['店长', '丁', '乙', '甲', '丙', '离职的'].map(id => ({ id, name: id }))
+
+  it('能做这个岗位的人按轮牌顺序在前，其他人在后', () => {
+    const got = staffCandidates(floor(), DESIGNER, options)
+    expect(got.fit.map(c => c.id)).toEqual(['丙', '甲', '乙'])
+    expect(got.others.map(c => c.id)).toEqual(['丁', '店长', '离职的'])
+  })
+
+  it('在岗状态还没读到时全部按原顺序放在其他人里', () => {
+    expect(staffCandidates(null, DESIGNER, options)).toEqual({ fit: [], others: options })
+  })
+})

@@ -18,6 +18,11 @@ const props = defineProps<{
 const emit = defineEmits<{ opened: [order: Order, viaCoupon: boolean] }>()
 const api = useApi()
 const toast = useToast()
+const { can } = useMe()
+// 派人下拉要的在岗状态：每次打开弹窗读一次，谁在做、几点有约是此刻的（设计审查 P0-4）。
+const staffFloor = useStaffFloor()
+// 顶上顾客条里「认出顾客」：散客开着开着认出来了，或扫券开单时顾客报了手机号（设计审查 P0-2）。
+const finding = ref(false)
 
 const form = useModalForm()
 const { open, saving } = form
@@ -33,6 +38,7 @@ const pendingDeal = ref<Deal | null>(null)
 // itemIDs：从顾客档案「照这个开单」带来的上次项目，只预填项目，做的人照常选。
 function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = []) {
   form.begin(() => {
+    finding.value = false
     customer.value = who
     gender.value = who?.gender === 'male' ? 'male' : 'female'
     designated.value = false
@@ -45,6 +51,13 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
       ? [{ item_id: deal.item_id, staff: {} }]
       : preset.map(id => ({ item_id: id, staff: {} }))
   })
+  void staffFloor.load()
+}
+
+function pickCustomer(who: Customer) {
+  customer.value = who
+  if (who.gender === 'male' || who.gender === 'female') gender.value = who.gender
+  finding.value = false
 }
 
 async function save() {
@@ -134,10 +147,12 @@ defineExpose({ begin, open })
               <p v-if="customerLine" class="truncate text-meta text-muted">{{ customerLine }}</p>
             </div>
             <span v-if="customer?.active_safety_labels.length" class="tag shrink-0 bg-tag-red">有安全提醒</span>
+            <UButton v-if="can('customer.view') && !finding" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '认出顾客' }}</UButton>
             <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
           </div>
+          <CustomerPicker v-if="finding" class="mt-2" @picked="pickCustomer" @cancel="finding = false" />
         </div>
-        <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" />
+        <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" :floor="staffFloor.floor.value" :status-of="staffFloor.statusOf" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <UCheckbox v-model="designated" label="顾客指定" />
           <UCheckbox v-if="!pendingDeal" v-model="backfill" label="补录手工单" />

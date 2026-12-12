@@ -23,3 +23,16 @@ const couponStatusLabels: Record<string, string> = {
 export function couponStatusLabel(value: string) {
   return couponStatusLabels[value] ?? value
 }
+
+// 核销后选团购商品（设计审查 P0-3）：这个平台只有一个启用的商品时替前台选上；两个及以上不默认，
+// 下拉第一行是「选择团购商品」，选了才能开单或关联，免得默认第一个开错价。收银团购面板和「关联团购券到挂单」共用。
+export function dealChoice<D extends { id: string, name: string, purchase_price: string, active: boolean }>(deals: D[], none: string) {
+  const active = deals.filter(d => d.active)
+  return {
+    initial: active.length === 1 ? (active[0]?.id ?? none) : none,
+    items: [
+      ...(active.length > 1 ? [{ label: '选择团购商品', value: none }] : []),
+      ...active.map(d => ({ label: `${d.name}（购买价 ${d.purchase_price}）`, value: d.id }))
+    ]
+  }
+}
