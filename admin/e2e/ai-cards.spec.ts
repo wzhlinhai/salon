@@ -40,7 +40,7 @@ async function say(page: Page, text: string) {
   return panel
 }
 
-// 一位顾客结掉一张 60 元的单，让今天的营业额不是零。
+// 一位留了手机号的顾客（没留号的是「未识别顾客」，名单默认不列）结掉一张 60 元的单，让今天的营业额不是零。
 async function seedCheckedOutOrder() {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
@@ -50,7 +50,7 @@ async function seedCheckedOutOrder() {
     name: `卡片项目${suffix}`, price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
     positions: [{ position_id: position.id, required: true }], level_prices: []
   })
-  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `卡片顾客${suffix}` })
+  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `卡片顾客${suffix}`, phone: `136${String(Math.floor(Math.random() * 100_000_000)).padStart(8, '0')}` })
   const order = await api<{ id: string }>(token, 'open_order', {
     customer_id: customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
   })
