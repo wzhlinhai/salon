@@ -798,23 +798,31 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
     created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
   })
   await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
-    entries: [booking('clash', '黄梓涵', 60), booking('alone', '李一', 240)],
-    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(150), customer: { id: 'c-walk', name: '王女士', phone: null, phone_masked: true }, conflicts: [] }]
+    entries: [booking('clash', '欧阳黄梓涵慕容', 60), booking('alone', '李一', 240)],
+    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(150), customer: { id: 'c-walk', name: '司马王女士长名', phone: null, phone_masked: true }, conflicts: [] }]
   } }))
 
   await login(page, owner.account, owner.password)
   await page.goto('/bookings')
-  const clash = entry(page, staff.id, '黄梓涵')
+  const clash = entry(page, staff.id, '欧阳黄梓涵慕容')
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
   const alone = entry(page, staff.id, '李一')
-  await expect(walk).toContainText('王女士')
-  const [a, b, c] = await Promise.all([clash.boundingBox(), walk.boundingBox(), alone.boundingBox()])
-  expect(a && b && c).toBeTruthy()
+  await expect(walk).toContainText('司马王女士长名')
+  const column = page.locator(`[data-staff-column="${staff.id}"]`)
+  const [a, b, c, col] = await Promise.all([clash.boundingBox(), walk.boundingBox(), alone.boundingBox(), column.boundingBox()])
+  expect(a && b && c && col).toBeTruthy()
+  // 左右留白一样宽（各 4px），并排的块之间也是 4px。
+  expect(Math.abs((a!.x - col!.x) - (col!.x + col!.width - (b!.x + b!.width)))).toBeLessThanOrEqual(1)
+  expect(Math.abs(b!.x - (a!.x + a!.width) - (a!.x - col!.x))).toBeLessThanOrEqual(1)
   // 并排：左右不交叠；单独的那块比并排的宽。
   expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x)
   expect(c!.width).toBeGreaterThan(a!.width * 1.5)
+  // 名字七个字，并排的窄道一行放不下：换行写全，不截断，也不被块的下沿裁掉。
   for (const box of [clash, walk]) {
     const name = box.locator('span').first()
     expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const [nameBox, blockBox] = await Promise.all([name.boundingBox(), box.boundingBox()])
+    expect(nameBox!.height).toBeGreaterThan(30)
+    expect(nameBox!.y + nameBox!.height).toBeLessThanOrEqual(blockBox!.y + blockBox!.height)
   }
 })

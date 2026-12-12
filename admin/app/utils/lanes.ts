@@ -24,6 +24,7 @@ export function laneLayout(spans: Span[]) {
     for (const item of group) out.set(item.key, { lane: item.lane, lanes: laneEnds.length })
     group = []
     laneEnds = []
+    groupEnd = -Infinity
   }
   for (const span of sorted) {
     if (span.start >= groupEnd) close()
@@ -31,7 +32,7 @@ export function laneLayout(spans: Span[]) {
     if (lane < 0) lane = laneEnds.push(span.end) - 1
     else laneEnds[lane] = span.end
     group.push({ key: span.key, lane })
-    groupEnd = group.length === 1 ? span.end : Math.max(groupEnd, span.end)
+    groupEnd = Math.max(groupEnd, span.end)
   }
   close()
   return out

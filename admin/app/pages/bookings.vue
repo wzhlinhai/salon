@@ -246,9 +246,9 @@ function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>, staffID: 
   return {
     top: `${((start - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT}px`,
     height: `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`,
-    // 左右各留 4px，并排的块之间也是 4px。
-    left: `calc(${(lane * 100) / lanes}% + 4px)`,
-    width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`
+    // 左右各留 4px，并排的块之间也是 4px：先扣掉最右那 4px，剩下的按道平分，每道再在左边空 4px。
+    left: `calc((100% - 4px) * ${lane} / ${lanes} + 4px)`,
+    width: `calc((100% - 4px) / ${lanes} - 4px)`
   }
 }
 
