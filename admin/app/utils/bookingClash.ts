@@ -5,15 +5,17 @@ import { storeTime } from './storeClock'
 export interface Clash {
   startsAt: string
   until: string
-  // 预约的顾客名；私约占位写「私约」。
+  // 预约的顾客名（看不到时写「顾客」）；私约占位写「私约」。
   who: string
 }
 
 export function lateText(clashes: Clash[]) {
-  if (!clashes.length) return ''
-  // 最早开始的那条晚得最多，写它；其余只报个数。
-  const first = clashes.reduce((a, b) => (Date.parse(b.startsAt) < Date.parse(a.startsAt) ? b : a))
-  const minutes = Math.max(1, Math.ceil((Date.parse(first.until) - Date.parse(first.startsAt)) / 60_000))
-  const more = clashes.length > 1 ? `，还有 ${clashes.length - 1} 条` : ''
+  // 后端只给真重叠的（预约开始早于 until），晚不出来的这里也不写，免得把算错的数写成「会晚 1 分」。
+  const late = clashes.filter(c => Date.parse(c.until) > Date.parse(c.startsAt))
+  if (!late.length) return ''
+  // 写最早开始的那条，其余只报个数。
+  const first = late.reduce((a, b) => (Date.parse(b.startsAt) < Date.parse(a.startsAt) ? b : a))
+  const minutes = Math.ceil((Date.parse(first.until) - Date.parse(first.startsAt)) / 60_000)
+  const more = late.length > 1 ? `，还有 ${late.length - 1} 条` : ''
   return `会晚 ${minutes} 分（${storeTime(first.startsAt)} ${first.who}${more}）`
 }

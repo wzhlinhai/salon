@@ -23,4 +23,12 @@ describe('lateText', () => {
       { startsAt: at('15:45'), until: at('16:00'), who: '李一' }
     ])).toBe('会晚 60 分（15:00 黄梓涵，还有 2 条）')
   })
+
+  it('晚不出来的不写，也不算进还有几条', () => {
+    expect(lateText([{ startsAt: at('15:00'), until: at('15:00'), who: '黄梓涵' }])).toBe('')
+    expect(lateText([
+      { startsAt: at('14:00'), until: at('13:50'), who: '李一' },
+      { startsAt: at('15:00'), until: at('15:10'), who: '黄梓涵' }
+    ])).toBe('会晚 10 分（15:00 黄梓涵）')
+  })
 })

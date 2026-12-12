@@ -287,15 +287,19 @@ func loadWalkinViews(ctx context.Context, env ops.Env, staffID *uuid.UUID, from,
 	if err != nil {
 		return nil, err
 	}
-	type occupancyKey struct{ orderID, staffID uuid.UUID }
+	// 中途加的项目可能把同一张单同一个人分成几段占用，撞单按段归：段的结束时间就是 OccupiedUntil。
+	type occupancyKey struct {
+		orderID, staffID uuid.UUID
+		endsAt           int64
+	}
 	conflicts := map[occupancyKey][]WalkinConflictRef{}
 	for _, c := range found {
-		key := occupancyKey{c.OrderID, c.StaffID}
+		key := occupancyKey{c.OrderID, c.StaffID, c.OccupiedUntil.UnixNano()}
 		conflicts[key] = append(conflicts[key], WalkinConflictRef{AppointmentID: c.AppointmentID, Kind: c.Kind, StartsAt: c.StartsAt})
 	}
 	out := make([]WalkinOccupancyView, 0, len(filtered))
 	for _, row := range filtered {
-		refs := conflicts[occupancyKey{row.OrderID, row.StaffID}]
+		refs := conflicts[occupancyKey{row.OrderID, row.StaffID, row.EndsAt.UnixNano()}]
 		if refs == nil {
 			refs = []WalkinConflictRef{}
 		}

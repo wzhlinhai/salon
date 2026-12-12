@@ -168,10 +168,12 @@ const rows = computed<Row[]>(() => {
     const clash = lateText(walk.conflicts.map(c => ({
       startsAt: c.starts_at,
       until: walk.ends_at,
-      who: c.kind === 'block' ? '私约' : byID.get(c.appointment_id)?.customer?.name || UNNAMED_CUSTOMER
+      // 看不到这位顾客时和收银一样写「顾客」：不是没留姓名，是这里看不到。
+      who: c.kind === 'block' ? '私约' : byID.get(c.appointment_id)?.customer?.name || '顾客'
     })))
     list.push({
-      key: `walk-${walk.order_id}`,
+      // 同一张单可能几个人做、中途加项分几段，一段一行。
+      key: `walk-${walk.order_id}-${walk.staff.id}-${walk.starts_at}`,
       at: new Date(walk.starts_at).getTime(),
       iso: walk.starts_at,
       time: clock(walk.starts_at),

@@ -1348,10 +1348,12 @@ test('结账后点记配方，在顾客档案记下配方和反馈，改了再�
 test('进行中的单撞上后面的预约时，那一行写会晚几分和约的是谁', async ({ page }) => {
   const s = await seed()
   const booked = await api<{ customer: { id: string, name: string } }>(s.token, 'create_customer', { name: `约好的顾客${s.suffix}`, phone: `138${String(Date.now()).slice(-8)}` })
-  const order = await api<{ id: string }>(s.token, 'open_order', {
+  const opening = {
     customer_id: s.customer.id, gender: 'female', designated: false,
     items: [{ item_id: s.item.id, staff: [{ slot: 1, staff_id: s.staff.id }] }]
-  })
+  }
+  const order = await api<{ id: string }>(s.token, 'open_order', opening)
+  const held = await api<{ id: string }>(s.token, 'open_order', opening)
   await page.route('**/api/ops/list_open_orders', async (route) => {
     const response = await route.fetch()
     const body = await response.json() as { items: { id: string, booking_conflicts: unknown[] }[] }
@@ -1359,15 +1361,21 @@ test('进行中的单撞上后面的预约时，那一行写会晚几分和约�
     if (mine) {
       const staff = { id: s.staff.id, name: s.staff.name }
       mine.booking_conflicts = [
-        { appointment_id: crypto.randomUUID(), kind: 'block', staff, customer_id: null, starts_at: '2026-12-12T15:30:00+08:00', ends_at: '2026-12-12T16:00:00+08:00', occupied_until: '2026-12-12T15:15:00+08:00' },
+        { appointment_id: crypto.randomUUID(), kind: 'block', staff, customer_id: null, starts_at: '2026-12-12T15:10:00+08:00', ends_at: '2026-12-12T15:40:00+08:00', occupied_until: '2026-12-12T15:15:00+08:00' },
         { appointment_id: crypto.randomUUID(), kind: 'appointment', staff, customer_id: booked.customer.id, starts_at: '2026-12-12T15:00:00+08:00', ends_at: '2026-12-12T15:45:00+08:00', occupied_until: '2026-12-12T15:15:00+08:00' }
       ]
+    }
+    // 第二张单只撞上一段私约占位，写「私约」。
+    const other = body.items.find(item => item.id === held.id)
+    if (other) {
+      other.booking_conflicts = [{ appointment_id: crypto.randomUUID(), kind: 'block', staff: { id: s.staff.id, name: s.staff.name }, customer_id: null, starts_at: '2026-12-12T16:00:00+08:00', ends_at: '2026-12-12T16:30:00+08:00', occupied_until: '2026-12-12T16:20:00+08:00' }]
     }
     await route.fulfill({ response, json: body })
   })
 
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
-  const row = page.getByTestId('open-orders').locator(`[data-order-id="${order.id}"]`)
-  await expect(row.getByTestId('clash')).toHaveText(`会晚 15 分（15:00 ${booked.customer.name}，还有 1 条）`)
+  const rows = page.getByTestId('open-orders')
+  await expect(rows.locator(`[data-order-id="${order.id}"]`).getByTestId('clash')).toHaveText(`会晚 15 分（15:00 ${booked.customer.name}，还有 1 条）`)
+  await expect(rows.locator(`[data-order-id="${held.id}"]`).getByTestId('clash')).toHaveText('会晚 20 分（16:00 私约）')
 })

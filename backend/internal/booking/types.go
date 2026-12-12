@@ -129,7 +129,7 @@ type WalkinOccupancyView struct {
 	EndsAt   time.Time            `json:"ends_at"`
 	Customer *AppointmentCustomer `json:"customer" doc:"单上已认出的顾客；未识别顾客（散客）为空"`
 	// Conflicts 是这段占用撞上的预约和私约占位，按开始时间排；比 ends_at 早开始的就会晚。
-	Conflicts []WalkinConflictRef `json:"conflicts"`
+	Conflicts []WalkinConflictRef `json:"conflicts" doc:"这段占用撞上的预约和私约占位，按开始时间排；会晚多少是 ends_at 减它的 starts_at"`
 }
 
 // WalkinConflictRef 指向和挂单占用撞上的一条预约或私约占位；名字等详情在同一次返回的 entries 里。

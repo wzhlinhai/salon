@@ -10263,6 +10263,7 @@ export interface components {
             starts_at: string;
         };
         WalkinOccupancyView: {
+            /** @description 这段占用撞上的预约和私约占位，按开始时间排；会晚多少是 ends_at 减它的 starts_at */
             conflicts: components["schemas"]["WalkinConflictRef"][];
             customer: components["schemas"]["AppointmentCustomer"] | null;
             /** Format: date-time */
