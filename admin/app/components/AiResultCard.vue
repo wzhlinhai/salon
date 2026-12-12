@@ -4,7 +4,7 @@ import type { CustomerGlance } from '~/composables/useCustomerGlance'
 import { businessReportLink, periodText, resultCardRequest, type ResultCard } from '~/utils/resultCard'
 
 // AI 查到的东西另画一张结果卡片（工单 #616 第三部分，ADR-0020）：营业报表画走势、写合计，顾客画成档案小卡，查找顾客列名单。
-// 卡片只带操作名和参数：这里按本人权限用同样的参数再取一次，显示真名和全部数字，和报表页、档案页同一个接口；
+// 卡片只带操作名和参数：这里按本人权限用同样的参数再取一次，显示真名和卡片上的几项数，和报表页、档案页同一个接口；
 // 取不到（没权限、顾客已不可见、认不得的卡片）就整张不出现。图不单独承载数字（DESIGN.md 图表），合计写在图上面，点开报表页看明细。
 type BusinessReport = components['schemas']['BusinessReport']
 type Customer = components['schemas']['Customer']
@@ -22,6 +22,9 @@ const glance = ref<CustomerGlance | null>(null)
 const customers = ref<Customer[] | null>(null)
 const loading = ref(true)
 const guard = useRequestGuard()
+
+// 卡片换了内容（另一个操作或另一组参数）才重新取；对话每轮重建条目时同一张卡片不重取，已显示的数不闪。
+const cardKey = computed(() => `${props.card.op} ${JSON.stringify(props.card.params)}`)
 
 async function load() {
   const current = guard.next()
@@ -42,22 +45,25 @@ async function load() {
         break
       }
       case 'get_customer': {
-        const data = await loadGlance(asked.body.id).catch(() => null)
+        const data = await loadGlance(asked.body.id)
         if (current()) glance.value = data
         break
       }
       case 'search_customers': {
-        const { data } = await api.POST('/api/ops/search_customers', { body: asked.body })
+        // 多取一位，才知道是不是不止 LIST_ROWS 位；模型给的条数是它自己翻页用的，卡片不照搬。
+        const { data } = await api.POST('/api/ops/search_customers', { body: { ...asked.body, limit: LIST_ROWS + 1 } })
         if (current()) customers.value = data?.items ?? null
         break
       }
     }
+  } catch {
+    // 断网等异常：卡片整张不出现，和取不到一样。
   } finally {
     if (current()) loading.value = false
   }
 }
 
-watch(() => props.card, () => void load(), { immediate: true })
+watch(cardKey, () => void load(), { immediate: true })
 
 const reportBody = computed(() => request.value?.op === 'get_business_report' ? request.value.body : null)
 const chart = computed(() => {
@@ -100,7 +106,7 @@ const chart = computed(() => {
     <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center hover:underline">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
   <section v-else-if="customers" class="space-y-1 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer_list">
-    <p class="text-xs text-muted">找到 {{ customers.length }} 位顾客<template v-if="customers.length > LIST_ROWS">，先列 {{ LIST_ROWS }} 位</template></p>
+    <p class="text-xs text-muted"><template v-if="customers.length > LIST_ROWS">找到的不止 {{ LIST_ROWS }} 位顾客，先列 {{ LIST_ROWS }} 位，其余去顾客页查</template><template v-else>找到 {{ customers.length }} 位顾客</template></p>
     <ul v-if="customers.length">
       <li v-for="customer in customers.slice(0, LIST_ROWS)" :key="customer.id">
         <NuxtLink :to="`/customers/${customer.id}`" class="flex items-center justify-between gap-3 rounded-card px-2 py-2 hover:bg-hover">

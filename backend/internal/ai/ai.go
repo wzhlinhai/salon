@@ -698,10 +698,10 @@ func withCardNote(raw json.RawMessage) json.RawMessage {
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return raw
 	}
-	if _, taken := fields[CardNoteField]; taken {
+	if _, taken := fields[ResultCardNoteField]; taken {
 		return raw
 	}
-	fields[CardNoteField], _ = json.Marshal(CardNote)
+	fields[ResultCardNoteField], _ = json.Marshal(ResultCardNote)
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return raw

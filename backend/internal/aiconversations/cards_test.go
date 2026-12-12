@@ -31,7 +31,7 @@ func TestReadToolsLeaveResultCards(t *testing.T) {
 				{ID: "call_staff", Name: "list_staff", Arguments: `{}`},
 			}}, nil
 		}
-		// 起草让之前查过的结果作废，再查同样的报表会真的执行一次，卡片仍只挂一张。
+		// 起草让之前查过的结果作废，再查同样的报表（参数换了顺序）会真的执行一次，卡片仍只挂一张。
 		if n == 2 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_search_tool", Name: ai.ToolSearchName, Arguments: `{"names":["create_customer"]}`}}}, nil
 		}
@@ -39,7 +39,7 @@ func TestReadToolsLeaveResultCards(t *testing.T) {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_draft", Name: "create_customer", Arguments: `{"name":"新顾客","summary":"建顾客"}`}}}, nil
 		}
 		if n == 4 {
-			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_report_again", Name: "get_business_report", Arguments: report}}}, nil
+			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_report_again", Name: "get_business_report", Arguments: `{"granularity":"day","to":"` + day + `","from":"` + day + `"}`}}}, nil
 		}
 		for _, m := range messages {
 			if m.Role == ai.RoleTool {
@@ -75,7 +75,7 @@ func TestReadToolsLeaveResultCards(t *testing.T) {
 	}
 	noted, kept := 0, false
 	for _, r := range results {
-		if strings.Contains(r, ai.CardNote) {
+		if strings.Contains(r, ai.ResultCardNote) {
 			noted++
 		}
 		kept = kept || strings.Contains(r, "怕烫头皮")

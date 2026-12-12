@@ -1,7 +1,7 @@
 import type { components } from '~/utils/api'
 
 // AI 对话里的结果卡片（工单 #616 第三部分，ADR-0020）：AI 调成功一个只读工具，回答下面另显示一张卡片。
-// 卡片只带操作名和参数，不带结果：这里按本人权限用同样的参数再调一次，显示真名和全部数字，和报表页、档案页取的是同一个接口。
+// 卡片只带操作名和参数，不带结果：这里按本人权限用同样的参数再调一次，显示真名和卡片上的几项数，和报表页、档案页取的是同一个接口。
 // 只认下面这几个操作，参数也只取认得的字段；认不得的卡片不显示（后端以后加了种类，旧页面不报错）。
 export type ResultCard = components['schemas']['ResultCard']
 type BusinessReportInput = components['schemas']['BusinessReportInput']

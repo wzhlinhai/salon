@@ -64,21 +64,44 @@ async function businessDay(page: Page) {
   return page.getByLabel('营业日').inputValue()
 }
 
-test('问营业额：回答下面出现报表卡片，卡片上的实收和营业报表页合计行的一样', async ({ page }) => {
+type ReportBody = { granularity: string, from: string, to: string }
+
+// 等一次用这组粒度和起止查营业报表的返回（报表页还会另查一段对比期，用参数分开）。
+function reportResponse(page: Page, body: ReportBody) {
+  return page.waitForResponse((response) => {
+    if (!response.url().endsWith('/api/ops/get_business_report')) return false
+    const sent = response.request().postDataJSON() as ReportBody
+    return sent.granularity === body.granularity && sent.from === body.from && sent.to === body.to
+  })
+}
+
+// 和前端 yuan() 同一个写法：整数不带小数。
+function yuanText(value: string) {
+  const n = Number(value)
+  return `¥${n.toLocaleString('zh-CN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`
+}
+
+// 卡片和报表页各取各的（别的用例可能同时结账），所以比的是：两边用同一组参数查同一个接口，各自显示的就是查到的合计。
+test('问营业额：回答下面出现报表卡片，和营业报表页用同一组参数取数，实收显示得一样', async ({ page }) => {
   await seedCheckedOutOrder()
   await login(page, owner.account, owner.password)
   const day = await businessDay(page)
-  await mockChat(page, [{ tool_call_id: 'c1', kind: 'report', op: 'get_business_report', params: { granularity: 'day', from: day, to: day } }])
+  const body = { granularity: 'day', from: day, to: day }
+  await mockChat(page, [{ tool_call_id: 'c1', kind: 'report', op: 'get_business_report', params: body }])
 
+  const cardData = reportResponse(page, body)
   const panel = await say(page, '今天营业额多少')
+  const cardRevenue = ((await (await cardData).json()) as { totals: { service_revenue: string } }).totals.service_revenue
+  expect(Number(cardRevenue)).toBeGreaterThan(0)
   const card = panel.locator('[data-testid="ai-result-card"][data-kind="report"]')
   await expect(card).toContainText(`营业报表 · ${day}`)
-  const revenue = (await card.getByTestId('ai-card-service-revenue').innerText()).trim()
-  expect(revenue).not.toBe('0.00')
+  await expect(card.getByTestId('ai-card-service-revenue')).toHaveText(yuanText(cardRevenue))
 
+  const pageData = reportResponse(page, body)
   await card.getByRole('link', { name: '打开营业报表' }).click()
   await expect(page).toHaveURL(new RegExp(`/reports/business\\?g=day&from=${day}&to=${day}$`))
-  await expect(page.getByTestId('business-totals').locator('[data-col="service_revenue"]')).toHaveText(revenue)
+  const pageRevenue = ((await (await pageData).json()) as { totals: { service_revenue: string } }).totals.service_revenue
+  await expect(page.getByTestId('business-totals').locator('[data-col="service_revenue"]')).toHaveText(yuanText(pageRevenue))
 })
 
 test('问顾客：顾客卡片显示真名并能打开档案；前端不认识的卡片不画', async ({ page }) => {
