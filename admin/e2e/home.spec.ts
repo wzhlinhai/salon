@@ -214,3 +214,48 @@ test('打卡还没回来就切到别的页，回来后打卡按钮还能按', as
   await nav.locator('a[href="/"]').click()
   await expect(page.getByTestId('home-punch')).toBeEnabled()
 })
+
+// 设计审查 P1-6：首页时间线上，正在做的那一行也写「会晚 N 分（15:00 某某）」，和收银同一句。
+// 后端不让约已经过去的时段，这里把撞上的预约塞进真的列表，只测首页怎么写。
+test('正在做的单撞上后面的预约时，时间线那一行写会晚几分和约的是谁', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const position = await api<{ id: string }>(token, 'create_position', { name: `撞单岗位${suffix}` })
+  const stylist = await hire('发型师')
+  const item = await api<{ id: string }>(token, 'create_item', {
+    name: `撞单项目${suffix}`,
+    price: '88.00',
+    discountable: true,
+    labor_fee_amount: null,
+    labor_fee_percent: null,
+    positions: [{ position_id: position.id, required: true }],
+    level_prices: []
+  })
+  const created = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `撞单顾客${suffix}`, phone: `135${String(Date.now()).slice(-8)}` })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: created.customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
+  })
+  const appointmentID = crypto.randomUUID()
+  await page.route('**/api/ops/list_appointments', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json() as { entries: unknown[], walk_ins: { order_id: string, ends_at: string, conflicts: unknown[] }[] }
+    const walk = body.walk_ins.find(row => row.order_id === order.id)
+    if (walk) {
+      // 约在这张单做完前 20 分钟，会晚 20 分。
+      const startsAt = new Date(Date.parse(walk.ends_at) - 20 * 60_000).toISOString()
+      walk.conflicts = [{ appointment_id: appointmentID, kind: 'appointment', starts_at: startsAt }]
+      const entry: Schema['Appointment'] = {
+        id: appointmentID, kind: 'appointment', status: 'confirmed', starts_at: startsAt, ends_at: walk.ends_at,
+        note: null, order_id: null, customer: { id: crypto.randomUUID(), name: `约好的${suffix}`, phone: null, phone_masked: false },
+        staff: { id: stylist.id, name: stylist.name }, created_by: { id: stylist.id, kind: 'staff', name: stylist.name }, created_at: new Date().toISOString(), items: [], events: []
+      }
+      body.entries.push(entry)
+    }
+    await route.fulfill({ response, json: body })
+  })
+
+  await login(page, stylist.account, stylist.password)
+  const row = page.getByTestId('home-next').getByTestId('next-row').filter({ hasText: `撞单顾客${suffix}` })
+  await expect(row.getByTestId('clash')).toHaveText(new RegExp(`^会晚 20 分（\\d\\d:\\d\\d 约好的${suffix}）$`))
+})

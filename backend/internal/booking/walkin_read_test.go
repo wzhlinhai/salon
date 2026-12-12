@@ -1,8 +1,10 @@
 package booking_test
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -175,6 +177,88 @@ func TestListAppointmentsWalkInCustomer(t *testing.T) {
 		phone, _ := got["phone"].(string)
 		if got["name"] != "顾客甲" || got["phone_masked"] != true || phone == "13800000001" || phone == "" {
 			t.Fatalf("%s in-scope customer must be named with masked phone: %v", ch.Name, got)
+		}
+	}
+}
+
+// 首页时间线在服务中的那一行写「会晚 N 分（15:00 某某）」：挂单占用带上和它撞的预约、私约占位。
+func TestListAppointmentsWalkInConflicts(t *testing.T) {
+	s := openBooking(t)
+	item := s.positionedItem("主做烫发", 60)
+	other := id(s.call("create_customer", map[string]any{"name": "顾客乙", "phone": "13800000002"}, 200)["customer"].(map[string]any)["id"])
+	s.SetNow(s.at(0, "14:00"))
+	clash := id(s.booked(map[string]any{"customer_id": other, "staff_id": s.staff, "starts_at": s.at(0, "14:45"), "ends_at": s.at(0, "14:50")})["id"])
+	hold := id(s.bookedBlock(s.staff, s.at(0, "14:50"), s.at(0, "15:00"))["id"])
+	s.booked(map[string]any{"customer_id": other, "staff_id": s.staff, "starts_at": s.at(0, "15:00")})
+	s.booked(map[string]any{"customer_id": other, "staff_id": s.other, "starts_at": s.at(0, "14:30")})
+	own := s.walkinOrder(s.customer, s.staff, item)
+	free := s.walkinOrder(s.customer, s.other, s.positionedItem("洗吹", 15))
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	for _, ch := range s.Channels() {
+		r := ch.Call(t, s.MustCaller(s.Owner), "list_appointments", map[string]any{"from": day, "to": day})
+		if r.Status != 200 {
+			t.Fatal(ch.Name, r)
+		}
+		byOrder := map[string]map[string]any{}
+		for _, raw := range r.Body["walk_ins"].([]any) {
+			row := raw.(map[string]any)
+			byOrder[row["order_id"].(string)] = row
+		}
+		got := byOrder[own["id"].(string)]["conflicts"].([]any)
+		if len(got) != 2 {
+			t.Fatalf("%s conflicts = %v", ch.Name, got)
+		}
+		first, second := got[0].(map[string]any), got[1].(map[string]any)
+		if first["appointment_id"] != clash.String() || first["kind"] != "appointment" || first["starts_at"] != s.at(0, "14:45").Format(time.RFC3339) {
+			t.Fatalf("%s first conflict = %v", ch.Name, first)
+		}
+		if second["appointment_id"] != hold.String() || second["kind"] != "block" || second["starts_at"] != s.at(0, "14:50").Format(time.RFC3339) {
+			t.Fatalf("%s second conflict = %v", ch.Name, second)
+		}
+		if none := byOrder[free["id"].(string)]["conflicts"].([]any); len(none) != 0 {
+			t.Fatalf("%s the 14:00–14:15 order ends before the 14:30 booking starts: %v", ch.Name, none)
+		}
+	}
+}
+
+// 中途加的项目晚于前一段结束时，同一张单同一个人分成两段占用、首页画两行：撞单只挂在真撞上的那一段上，
+// 否则另一行会拿自己那段的结束时间算出错的「会晚 N 分」。
+func TestListAppointmentsWalkInConflictsPerSegment(t *testing.T) {
+	s := openBooking(t)
+	wash := s.positionedItem("洗吹", 30)
+	perm := s.positionedItem("烫发", 60)
+	s.SetNow(s.at(0, "14:00"))
+	hold := id(s.bookedBlock(s.staff, s.at(0, "15:30"), s.at(0, "15:40"))["id"])
+	order := s.call("open_order", map[string]any{
+		"customer_id": s.customer, "gender": "female", "designated": true,
+		"items": []any{
+			map[string]any{"item_id": wash, "staff": []any{map[string]any{"slot": 1, "staff_id": s.staff}}},
+			map[string]any{"item_id": perm, "staff": []any{map[string]any{"slot": 1, "staff_id": s.staff}}},
+		},
+	}, 200)
+	s.fixWalkinOrder(order, s.Now())
+	if _, err := s.Pool.Exec(context.Background(), "UPDATE order_items SET added_at=$1 WHERE order_id=$2 AND item_id=$3", s.at(0, "14:45"), order["id"], perm); err != nil {
+		t.Fatal(err)
+	}
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	for _, ch := range s.Channels() {
+		r := ch.Call(t, s.MustCaller(s.Owner), "list_appointments", map[string]any{"from": day, "to": day})
+		if r.Status != 200 {
+			t.Fatal(ch.Name, r)
+		}
+		byEnd := map[string][]any{}
+		for _, raw := range r.Body["walk_ins"].([]any) {
+			row := raw.(map[string]any)
+			if row["order_id"] == order["id"] {
+				byEnd[row["ends_at"].(string)] = row["conflicts"].([]any)
+			}
+		}
+		first, second := byEnd[s.at(0, "14:30").Format(time.RFC3339)], byEnd[s.at(0, "15:45").Format(time.RFC3339)]
+		if first == nil || len(first) != 0 {
+			t.Fatalf("%s first segment must not carry the later clash: %v", ch.Name, byEnd)
+		}
+		if len(second) != 1 || second[0].(map[string]any)["appointment_id"] != hold.String() {
+			t.Fatalf("%s second segment conflicts = %v", ch.Name, byEnd)
 		}
 	}
 }

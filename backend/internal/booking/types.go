@@ -128,6 +128,15 @@ type WalkinOccupancyView struct {
 	StartsAt time.Time            `json:"starts_at"`
 	EndsAt   time.Time            `json:"ends_at"`
 	Customer *AppointmentCustomer `json:"customer" doc:"单上已认出的顾客；未识别顾客（散客）为空"`
+	// Conflicts 是这段占用撞上的预约和私约占位，按开始时间排；会晚多少是 ends_at 减它的 starts_at。
+	Conflicts []WalkinConflictRef `json:"conflicts" doc:"这段占用撞上的预约和私约占位，按开始时间排；会晚多少是 ends_at 减它的 starts_at"`
+}
+
+// WalkinConflictRef 指向和挂单占用撞上的一条预约或私约占位；名字等详情在同一次返回的 entries 里。
+type WalkinConflictRef struct {
+	AppointmentID uuid.UUID `json:"appointment_id"`
+	Kind          string    `json:"kind" enum:"appointment,block"`
+	StartsAt      time.Time `json:"starts_at"`
 }
 
 // AppointmentItemInput 是预约选择的一个项目。

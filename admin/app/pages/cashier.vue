@@ -149,8 +149,14 @@ function staffName(id: string | null | undefined) {
   return staffOptions.value.find(s => s.id === id)?.name || '未填'
 }
 
+// 撞上的预约是谁也一起取，进行中那一行要写「会晚 15 分（15:00 黄梓涵）」。
 async function resolveNames(orders: Order[]) {
-  await roster.resolve(orders.map(o => o.customer_id))
+  await roster.resolve(orders.flatMap(o => [o.customer_id, ...o.booking_conflicts.flatMap(c => (c.customer_id ? [c.customer_id] : []))]))
+}
+
+// 设计审查 P1-6：撞单只标在这一行上（和首页时间线同一句），不进待处理。
+function clashText(order: Order) {
+  return lateText(order.booking_conflicts.map(c => ({ startsAt: c.starts_at, until: c.occupied_until, who: c.customer_id ? customerName(c.customer_id) : '私约' })))
 }
 
 async function loadOrders() {
@@ -501,6 +507,9 @@ usePageContext(() => ({
                 <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
                   <span class="truncate" :title="orderItemNames(order)">{{ orderLine(order) }}</span>
+                </span>
+                <span v-if="clashText(order)" class="mt-1 flex">
+                  <span class="tag max-w-full bg-tag-yellow" :title="clashText(order)"><span data-testid="clash" class="min-w-0 truncate">{{ clashText(order) }}</span></span>
                 </span>
               </span>
               <span class="shrink-0 text-right">

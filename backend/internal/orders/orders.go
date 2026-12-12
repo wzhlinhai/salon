@@ -371,7 +371,7 @@ func views(ctx context.Context, env ops.Env, rows []dbgen.Order) ([]Order, error
 		for _, c := range found {
 			conflicts[c.OrderID] = append(conflicts[c.OrderID], BookingConflict{
 				AppointmentID: c.AppointmentID, Kind: c.Kind, Staff: staff.Ref{ID: c.StaffID, Name: c.StaffName},
-				StartsAt: c.StartsAt, EndsAt: c.EndsAt,
+				StartsAt: c.StartsAt, EndsAt: c.EndsAt, CustomerID: c.CustomerID, OccupiedUntil: c.OccupiedUntil,
 			})
 		}
 	}

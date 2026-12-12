@@ -5366,10 +5366,17 @@ export interface components {
         };
         BookingConflict: {
             appointment_id: string;
+            /** @description 预约的顾客；私约占位为空 */
+            customer_id: string | null;
             /** Format: date-time */
             ends_at: string;
             /** @enum {string} */
             kind: "appointment" | "block";
+            /**
+             * Format: date-time
+             * @description 这张单占这位员工到几点；比 starts_at 晚出来的就是预约会晚多少
+             */
+            occupied_until: string;
             staff: components["schemas"]["Ref"];
             /** Format: date-time */
             starts_at: string;
@@ -10248,7 +10255,16 @@ export interface components {
             opened_at: string;
             staff_id: string;
         };
+        WalkinConflictRef: {
+            appointment_id: string;
+            /** @enum {string} */
+            kind: "appointment" | "block";
+            /** Format: date-time */
+            starts_at: string;
+        };
         WalkinOccupancyView: {
+            /** @description 这段占用撞上的预约和私约占位，按开始时间排；会晚多少是 ends_at 减它的 starts_at */
+            conflicts: components["schemas"]["WalkinConflictRef"][];
             customer: components["schemas"]["AppointmentCustomer"] | null;
             /** Format: date-time */
             ends_at: string;
