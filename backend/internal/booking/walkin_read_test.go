@@ -3,6 +3,7 @@ package booking_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -175,6 +176,46 @@ func TestListAppointmentsWalkInCustomer(t *testing.T) {
 		phone, _ := got["phone"].(string)
 		if got["name"] != "顾客甲" || got["phone_masked"] != true || phone == "13800000001" || phone == "" {
 			t.Fatalf("%s in-scope customer must be named with masked phone: %v", ch.Name, got)
+		}
+	}
+}
+
+// 首页时间线在服务中的那一行写「会晚 N 分（15:00 某某）」：挂单占用带上和它撞的预约、私约占位。
+func TestListAppointmentsWalkInConflicts(t *testing.T) {
+	s := openBooking(t)
+	item := s.positionedItem("主做烫发", 60)
+	other := id(s.call("create_customer", map[string]any{"name": "顾客乙", "phone": "13800000002"}, 200)["customer"].(map[string]any)["id"])
+	s.SetNow(s.at(0, "14:00"))
+	clash := id(s.booked(map[string]any{"customer_id": other, "staff_id": s.staff, "starts_at": s.at(0, "14:45"), "ends_at": s.at(0, "14:50")})["id"])
+	hold := id(s.bookedBlock(s.staff, s.at(0, "14:50"), s.at(0, "15:00"))["id"])
+	s.booked(map[string]any{"customer_id": other, "staff_id": s.staff, "starts_at": s.at(0, "15:00")})
+	s.booked(map[string]any{"customer_id": other, "staff_id": s.other, "starts_at": s.at(0, "14:30")})
+	own := s.walkinOrder(s.customer, s.staff, item)
+	free := s.walkinOrder(s.customer, s.other, s.positionedItem("洗吹", 15))
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	for _, ch := range s.Channels() {
+		r := ch.Call(t, s.MustCaller(s.Owner), "list_appointments", map[string]any{"from": day, "to": day})
+		if r.Status != 200 {
+			t.Fatal(ch.Name, r)
+		}
+		byOrder := map[string]map[string]any{}
+		for _, raw := range r.Body["walk_ins"].([]any) {
+			row := raw.(map[string]any)
+			byOrder[row["order_id"].(string)] = row
+		}
+		got := byOrder[own["id"].(string)]["conflicts"].([]any)
+		if len(got) != 2 {
+			t.Fatalf("%s conflicts = %v", ch.Name, got)
+		}
+		first, second := got[0].(map[string]any), got[1].(map[string]any)
+		if first["appointment_id"] != clash.String() || first["kind"] != "appointment" || first["starts_at"] != s.at(0, "14:45").Format(time.RFC3339) {
+			t.Fatalf("%s first conflict = %v", ch.Name, first)
+		}
+		if second["appointment_id"] != hold.String() || second["kind"] != "block" || second["starts_at"] != s.at(0, "14:50").Format(time.RFC3339) {
+			t.Fatalf("%s second conflict = %v", ch.Name, second)
+		}
+		if none := byOrder[free["id"].(string)]["conflicts"].([]any); len(none) != 0 {
+			t.Fatalf("%s 15-minute order must not clash with the 14:30 booking ending before it: %v", ch.Name, none)
 		}
 	}
 }

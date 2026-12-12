@@ -93,11 +93,12 @@ func TestOrderBookingConflicts(t *testing.T) {
 			byID[row["appointment_id"].(string)] = row
 		}
 		appointment := byID[otherAppointment.String()]
-		if appointment == nil || appointment["kind"] != "appointment" || appointment["staff"].(map[string]any)["id"] != s.employee.String() || appointment["starts_at"] != at("15:00").Format(time.RFC3339) || appointment["ends_at"] != at("15:30").Format(time.RFC3339) {
+		// 前台照 occupied_until 减预约开始算「会晚 N 分」，照 customer_id 写预约的是谁。
+		if appointment == nil || appointment["kind"] != "appointment" || appointment["staff"].(map[string]any)["id"] != s.employee.String() || appointment["starts_at"] != at("15:00").Format(time.RFC3339) || appointment["ends_at"] != at("15:30").Format(time.RFC3339) || appointment["customer_id"] != other.String() || appointment["occupied_until"] != at("16:00").Format(time.RFC3339) {
 			t.Fatalf("%s appointment conflict = %v", ch.Name, appointment)
 		}
 		privateBlock := byID[block.String()]
-		if privateBlock == nil || privateBlock["kind"] != "block" || privateBlock["staff"].(map[string]any)["id"] != s.employee.String() || privateBlock["starts_at"] != at("15:30").Format(time.RFC3339) || privateBlock["ends_at"] != at("16:00").Format(time.RFC3339) {
+		if privateBlock == nil || privateBlock["kind"] != "block" || privateBlock["staff"].(map[string]any)["id"] != s.employee.String() || privateBlock["starts_at"] != at("15:30").Format(time.RFC3339) || privateBlock["ends_at"] != at("16:00").Format(time.RFC3339) || privateBlock["customer_id"] != nil || privateBlock["occupied_until"] != at("16:00").Format(time.RFC3339) {
 			t.Fatalf("%s block conflict = %v", ch.Name, privateBlock)
 		}
 		for _, id := range []uuid.UUID{ownAppointment, linked, cancelled, completed, noShow, cancelledBlock} {
