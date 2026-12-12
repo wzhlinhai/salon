@@ -688,7 +688,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
     <!-- 没选单时右栏是一张空白小票，正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
     <div v-else-if="!order" class="receipt-drop" data-testid="blank-receipt">
       <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
-        <UButton size="xl" class="px-10" @click="emit('open')">开单</UButton>
+        <UButton size="lg" @click="emit('open')">开单</UButton>
         <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
       </div>
     </div>
@@ -729,7 +729,6 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
                     :model-value="position.staff_id ?? NONE"
                     :items="[{ label: '未填', value: NONE }, ...staffItems]"
                     size="sm"
-                    variant="ghost"
                     class="text-muted"
                     :aria-label="`${item.item_name} 岗位${position.slot}员工`"
                     @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
@@ -773,7 +772,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
           <div v-else class="space-y-3 pt-3">
             <div class="flex items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
-              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
+              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
@@ -800,7 +799,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" />
               <div class="flex gap-2">
-                <UButton size="lg" color="neutral" variant="outline" class="px-5" :disabled="busy" @click="hold">挂起</UButton>
+                <UButton size="lg" color="neutral" variant="outline" :disabled="busy" @click="hold">挂起</UButton>
                 <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy" @click="checkout">结账 {{ yuanFixed(expectedCash) }}</UButton>
               </div>
             </template>

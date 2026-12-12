@@ -126,7 +126,7 @@ function cell(value: string) {
 
       <section v-if="debts" data-testid="debt-list">
         <h2 class="sec">未还款 <span class="font-normal text-dimmed">按欠款天数</span></h2>
-        <p v-if="!debts.length" class="text-sm text-muted">没有未还款的欠款</p>
+        <EmptyState v-if="!debts.length" title="没有未还款的欠款" />
         <div v-else class="divide-y divide-default">
           <NuxtLink
             v-for="d in debts"

@@ -95,7 +95,7 @@ async function submitChange() {
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
           <ListSkeleton v-if="loading && !items.length" :rows="2" />
-          <p v-else-if="!items.length" class="px-3 py-2 text-sm text-muted">这张单没有收款记录（卡扣、团购和红包不登记收款）</p>
+          <EmptyState v-else-if="!items.length" class="px-3" title="这张单没有收款记录（卡扣、团购和红包不登记收款）" />
           <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>{{ channelNames[c.channel] ?? c.channel }}</span>

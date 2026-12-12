@@ -290,8 +290,7 @@ h1 {
 input[inputmode="decimal"],
 input[inputmode="numeric"],
 input[type="number"],
-input[type="tel"],
-input[type="time"] {
+input[type="tel"] {
   font-variant-numeric: tabular-nums;
 }
 

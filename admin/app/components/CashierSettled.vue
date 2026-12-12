@@ -51,7 +51,7 @@ const summary = computed(() => {
   if (loading.value && !orders.value.length) return '今日已结订单…'
   const paid = orders.value.filter(order => order.status === 'paid')
   if (failed.value && !orders.value.length) return '今日已结订单加载失败'
-  if (!total.value) return '今日暂无结账'
+  if (!total.value) return '今天还没有结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
   if (total.value > orders.value.length) return `今天 ${total.value} 张单`
   return `今日已结 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
@@ -232,7 +232,7 @@ async function submitVoid() {
     <!-- 收成一行（样稿 02）：结了几单、收了多少；点开才列明细，撤单、改做的人、收款记录都在明细里。 -->
     <button
       type="button"
-      class="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-hover"
+      class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-hover"
       :aria-expanded="expanded"
       aria-controls="settled-list"
       data-testid="settled-toggle"
@@ -243,7 +243,7 @@ async function submitVoid() {
     </button>
     <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
       <ListSkeleton v-if="loading && !orders.length" :rows="3" />
-      <p v-else-if="!orders.length" class="px-3 py-2 text-sm text-muted">今天还没有结账的单。结过账的单会列在这里，结错了可以撤单。</p>
+      <EmptyState v-else-if="!orders.length" class="px-3" title="今天还没有结账的单。" hint="结过账的单会列在这里，结错了可以撤单。" />
       <div
         v-for="order in orders"
         :key="order.id"

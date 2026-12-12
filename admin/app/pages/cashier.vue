@@ -53,7 +53,7 @@ const backfillMaxDays = computed(() => Number(storeToday.value('backfill_max_day
 const staffItems = computed(() => staffOptions.value.map(s => ({ label: s.name, value: s.id })))
 const activeItems = computed(() => items.value.filter(i => i.active))
 
-// 读失败原地给「重试」：不然页面空着，在做列表写「暂无进行中的订单」，前台以为没人在做。
+// 读失败原地给「重试」：不然页面空着，在做列表写「没有进行中的订单」，前台以为没人在做。
 const initError = ref('')
 const ordersError = ref('')
 
@@ -446,6 +446,7 @@ usePageContext(() => ({
         <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
         <UButton v-if="canGroupbuy" color="neutral" variant="ghost" @click="verifyAsCoupon">当券码验</UButton>
       </div>
+      <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
 
       <div v-if="pickedCustomer" class="box flex flex-wrap items-center gap-2" data-testid="picked-customer">
@@ -479,7 +480,7 @@ usePageContext(() => ({
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
-          <p v-else-if="!openOrders.length && !initError" class="py-2 text-sm text-muted">暂无进行中的订单</p>
+          <EmptyState v-else-if="!openOrders.length && !initError" title="没有进行中的订单" />
           <!-- 一行一位：头像字点开顾客小卡片（样稿 26），其余整行点了选这张单；两个按钮并排，不嵌套。 -->
           <div
             v-for="order in openOrders"

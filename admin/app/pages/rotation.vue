@@ -2,7 +2,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', art: 'chair', workbench: true })
+definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true, art: 'chair' })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -583,7 +583,7 @@ function onMembersSaved() {
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
     </EmptyState>
 
-    <EmptyState v-else-if="!activeQueues.length" art="chair" title="还没有轮牌队列">
+    <EmptyState v-else-if="!activeQueues.length" title="还没有轮牌队列">
       <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
     </EmptyState>
 
@@ -596,6 +596,7 @@ function onMembersSaved() {
         @update:model-value="pickQueue"
       />
 
+      <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
       <p v-if="rotation && !waiting.length" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
       <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都轮不到，散客可以点客，或等有人空下来</p>
 
@@ -669,7 +670,7 @@ function onMembersSaved() {
           </ul>
         </div>
 
-        <EmptyState v-if="!onDuty.length && !offDuty.length" art="chair" title="这个队列还没有成员">
+        <EmptyState v-if="!onDuty.length && !offDuty.length" title="这个队列还没有成员">
           <UButton v-if="canOperate && queue" icon="i-lucide-users" @click="members?.start(queue)">选成员</UButton>
         </EmptyState>
 
@@ -697,7 +698,7 @@ function onMembersSaved() {
               <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮牌' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
             </li>
           </ol>
-          <p v-else class="text-meta text-muted">今天还没有人接客。</p>
+          <EmptyState v-else title="今天还没有人接客。" />
 
           <!-- 跳过、休息、调顺序这些也都记着，收在下面，要查再展开。 -->
           <details v-if="events.length" class="mt-4 text-meta">

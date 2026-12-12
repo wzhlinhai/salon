@@ -84,7 +84,7 @@ async function restore(version: Version) {
     <template #body>
       <ListSkeleton v-if="!versions && !loadError" />
       <LoadError v-else-if="!versions" title="历史版本加载失败" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!versions.length" title="暂无历史版本" />
+      <EmptyState v-else-if="!versions.length" title="还没有历史版本" />
       <ul v-else class="divide-y divide-default border-y border-default" data-testid="memory-versions">
         <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
           <details @toggle="toggle(version, $event)">

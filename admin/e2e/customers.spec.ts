@@ -1061,7 +1061,7 @@ test('从列表点开整页档案：一句话写到店节奏，修改记录从�
   await expect(detail.getByTestId('customer-rail')).toContainText(`详情备注${name}`)
   await expect(page).toHaveURL(/\/customers\/[0-9a-f-]+$/)
   await expect(detail.getByTestId('customer-summary')).toContainText('还没来过')
-  await expect(detail.getByTestId('customer-last')).toContainText('暂无服务记录')
+  await expect(detail.getByTestId('customer-last')).toContainText('还没有服务记录')
   await detail.getByRole('button', { name: '修改记录', exact: true }).click()
   await expect(page.getByTestId('customer-logs')).toBeVisible()
   await expect(page).toHaveURL(/[?&]tab=logs/)

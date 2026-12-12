@@ -110,6 +110,7 @@ async function saveSettlement() {
           <dt>未关联</dt>
           <dd>
             <span data-testid="unlinked">{{ data.unlinked.count }} 张 · 购买价 {{ yuan(data.unlinked.purchase_total) }}</span>
+            <!-- empty-state-exempt: 数字后面的半句说明 -->
             <span class="ms-3 text-muted" data-testid="unlinked-no-deal">其中没有团购商品快照 {{ data.unlinked_no_deal }} 张</span>
           </dd>
         </dl>
@@ -117,11 +118,11 @@ async function saveSettlement() {
 
       <section>
         <h2 class="sec">结算录入历史</h2>
-        <p v-if="!data.history.length" class="text-muted">还没有录入结算</p>
+        <EmptyState v-if="!data.history.length" title="还没有录入结算" />
         <div v-else class="overflow-x-auto">
           <UTable :data="data.history" :columns="historyColumns" data-testid="settlement-history">
             <template #created_at-cell="{ row }">
-              <span class="text-muted tabular-nums">{{ storeDateTime(row.original.created_at) }}</span>
+              <span class="text-muted tabular-nums">{{ storeDateTimeCell(row.original.created_at) }}</span>
             </template>
             <template #amount-cell="{ row }">
               <span class="font-medium tabular-nums">{{ yuanFixed(row.original.amount) }}</span>

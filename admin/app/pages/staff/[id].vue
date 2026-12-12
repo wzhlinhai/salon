@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 
 // 员工详情（样稿 09）：和顾客档案同一副骨架。页头头像和名字，下面一张资料表；下面一栏写「这个月」「考勤」「最近做的」，不分右栏。
 // 外壳只在顶栏写「员工 / 名字」。业绩要 performance.view，班次和考勤要 attendance.manage，没权限的那块不出现。
-definePageMeta({ permission: 'staff.manage', title: '员工', bare: true })
+definePageMeta({ permission: 'staff.manage', title: '员工', bare: true, width: 'narrow' })
 
 type Staff = components['schemas']['Staff']
 type Entry = components['schemas']['PerformanceEntry']
@@ -114,7 +114,7 @@ const monthSentence = computed(() => {
   const designated = Number(r.guest_designated)
   return [
     `项目业绩 ${yuan(r.item_performance)}`,
-    guests ? `，服务 ${guests} 位` : '，本月暂无服务',
+    guests ? `，服务 ${guests} 位` : '，本月还没有服务',
     designated ? `，其中指定 ${designated} 位` : '',
     '。',
     Number(r.commission_total) ? `提成预计 ${yuan(r.commission_total)}。` : ''
@@ -152,7 +152,7 @@ const moreItems = computed(() => {
 
 <template>
   <div>
-    <div class="mx-auto max-w-[1100px] pb-10" data-testid="staff-profile">
+    <div class="pb-10" data-testid="staff-profile">
       <template v-if="staff">
         <header class="flex flex-wrap items-start gap-4">
           <PersonAvatar :name="staff.name" size="lg" />
@@ -170,7 +170,7 @@ const moreItems = computed(() => {
           </div>
         </header>
 
-        <div class="mt-8 max-w-3xl">
+        <div class="mt-8">
           <div class="min-w-0 space-y-8">
             <dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-3 text-sm" data-testid="staff-fields">
               <template v-for="field in fields" :key="field.label">
@@ -197,7 +197,7 @@ const moreItems = computed(() => {
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
               <h2 class="sec">最近服务</h2>
-              <p v-if="!recent.length" class="text-sm text-muted">本月暂无服务记录</p>
+              <EmptyState v-if="!recent.length" title="本月还没有服务记录" />
               <div v-else class="divide-y divide-default text-sm">
                 <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">
                   <span class="text-meta text-muted tabular-nums">{{ dayText(entry.business_date) }}</span>

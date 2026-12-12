@@ -131,7 +131,12 @@ function toggleRule(rule: RuleForm) {
   if (!rule.enabled) overrides.value = overrides.value.filter(o => o.source !== rule.source)
 }
 
+// 打开时记下是新建还是修改：保存后列表会先清空再读，弹窗关闭那一下标题不跟着闪。
+const creating = ref(false)
+const noScheme = computed(() => !versions.loading.value && !loadError.value && !versions.items.value.length)
+
 async function edit() {
+  creating.value = noScheme.value
   editor.begin(() => {
     ready.value = false
     rules.value = []
@@ -260,11 +265,12 @@ function changeSource(o: OverrideForm) {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton :disabled="!today" @click="edit">修改方案</UButton>
+      <!-- 还没有方案时按钮写「新建方案」，和下面的空状态说的对得上（设计审查 A）。 -->
+      <UButton :disabled="!today" @click="edit">{{ noScheme ? '新建方案' : '修改方案' }}</UButton>
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" />
+    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" hint="点右上角「新建方案」。" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
       <div class="overflow-x-auto">
@@ -284,7 +290,7 @@ function changeSource(o: OverrideForm) {
               <td><button type="button" class="text-start font-medium whitespace-nowrap hover:underline" @click.stop="selectVersion(v.version)">版本 {{ v.version }}</button></td>
               <td class="tabular-nums">{{ v.effective_from }}</td>
               <td>{{ v.saved_by.name }}</td>
-              <td class="text-muted tabular-nums">{{ storeDateTime(v.saved_at) }}</td>
+              <td class="text-muted tabular-nums">{{ storeDateTimeCell(v.saved_at) }}</td>
               <td><span v-if="inForce === v.version" class="tag bg-tag-gray">执行中</span><span v-else-if="v.effective_from > today" class="tag bg-tag-yellow">已安排</span></td>
             </tr>
           </tbody>
@@ -313,7 +319,7 @@ function changeSource(o: OverrideForm) {
         <div class="grid gap-x-6 gap-y-2 border-t border-default px-4 py-4 md:grid-cols-[10rem_minmax(0,1fr)]">
           <div class="text-sm font-medium">覆盖比例</div>
           <div class="space-y-1 text-sm">
-            <p v-if="!detail.scheme.overrides.length" class="text-dimmed">无</p>
+            <EmptyState v-if="!detail.scheme.overrides.length" title="没有单独设的比例" />
             <p v-for="(o, index) in detail.scheme.overrides" :key="index">
               {{ sources.find(s => s.value === o.source)?.label }} ·
               <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
@@ -328,7 +334,7 @@ function changeSource(o: OverrideForm) {
         </div>
       </div>
     </section>
-    <UModal v-model:open="open" title="修改提成方案" :ui="{ content: 'sm:max-w-5xl' }">
+    <UModal v-model:open="open" :title="creating ? '新建提成方案' : '修改提成方案'" :ui="{ content: 'sm:max-w-5xl' }">
       <template #body>
         <ListSkeleton v-if="loading || categoryLoading" :rows="2" />
         <div v-if="ready" class="space-y-5">

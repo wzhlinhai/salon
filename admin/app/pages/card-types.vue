@@ -167,7 +167,7 @@ async function saveRule() {
         <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="editRule(null)">新建升级规则</UButton>
       </div>
       <div class="overflow-x-auto">
-        <p v-if="!loading && !upgradeRules.length" class="px-3 py-2 text-sm text-muted">还没有升级规则。储值卡累计充值或消费到门槛后，可以自动升到更高的卡。</p>
+        <EmptyState v-if="!loading && !upgradeRules.length" class="px-3" title="还没有升级规则。" hint="储值卡累计充值或消费到门槛后，可以自动升到更高的卡。" />
         <div
           v-for="rule in upgradeRules"
           :key="rule.id"

@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
 })
 
 function clock(value: string | number) {
-  return storeTimeShort(value)
+  return storeTime(value)
 }
 
 function monthDay(date: string) {
@@ -250,7 +250,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
     </header>
 
     <LoadError v-if="failed" title="今日预约加载失败" :hint="failed" @retry="load()" />
-    <p v-else-if="empty" class="py-2 text-sm text-muted">今天还没有预约。</p>
+    <EmptyState v-else-if="empty" title="今天还没有预约。" />
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
         <span class="time">之前</span>
@@ -295,6 +295,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
       <li v-if="!rows.length" class="row" data-testid="next-none">
         <span class="time" />
         <span class="rail"><i class="dot" /></span>
+        <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
         <span class="body text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
       </li>
       <li v-if="later" class="row" data-testid="next-later">

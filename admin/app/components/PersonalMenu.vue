@@ -86,7 +86,7 @@ const menuItems = computed(() => {
   <UModal v-model:open="attendanceOpen" title="我的考勤">
     <template #body>
       <ListSkeleton v-if="attendanceLoading" :rows="3" />
-      <p v-else-if="!attendanceDays.length" class="text-sm text-muted">这个月还没有考勤记录。</p>
+      <EmptyState v-else-if="!attendanceDays.length" title="这个月还没有考勤记录。" />
       <div v-else class="space-y-1">
         <div
           v-for="day in attendanceDays"

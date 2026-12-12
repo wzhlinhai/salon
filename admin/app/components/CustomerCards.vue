@@ -463,7 +463,7 @@ onMounted(cardLoad)
       <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
     </div>
     <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
-    <p v-else-if="!cardCards.length" class="text-sm text-dimmed">暂无卡</p>
+    <EmptyState v-else-if="!cardCards.length" title="还没有卡" />
     <div class="space-y-3">
       <div
         v-for="card in cardCards"
@@ -515,7 +515,7 @@ onMounted(cardLoad)
             <p class="ledger-head"><span>{{ entry.type_before.name }} → {{ entry.type_after.name }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
             <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.trigger === 'auto' ? '自动升级' : '手动升级' }) }}</p>
           </div>
-          <p v-if="!upgrades.loading.value && !upgrades.items.value.length" class="text-muted">暂无升级记录</p>
+          <EmptyState v-if="!upgrades.loading.value && !upgrades.items.value.length" title="还没有升级记录" />
           <UButton v-if="upgrades.hasMore.value" :loading="upgrades.loading.value" size="sm" color="neutral" variant="ghost" @click="upgrades.loadMore">加载更多</UButton>
         </div>
         <div v-if="pointsCard" data-testid="card-points" class="ledger">
@@ -525,7 +525,7 @@ onMounted(cardLoad)
             <dl class="ledger-changes"><dt>积分</dt><dd>{{ entry.before }} + {{ entry.delta }} = {{ entry.after }}</dd></dl>
             <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
           </div>
-          <p v-if="!cardPoints.loading.value && !cardPoints.items.value.length" class="text-muted">暂无积分流水</p>
+          <EmptyState v-if="!cardPoints.loading.value && !cardPoints.items.value.length" title="还没有积分流水" />
           <UButton v-if="cardPoints.hasMore.value" :loading="cardPoints.loading.value" size="sm" color="neutral" variant="ghost" @click="cardPoints.loadMore">加载更多</UButton>
         </div>
         <div v-if="countCard" data-testid="card-counts" class="ledger">
@@ -539,7 +539,7 @@ onMounted(cardLoad)
             </dl>
             <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
           </div>
-          <p v-if="!cardCounts.loading.value && !cardCounts.items.value.length" class="text-muted">暂无次数流水</p>
+          <EmptyState v-if="!cardCounts.loading.value && !cardCounts.items.value.length" title="还没有次数流水" />
           <UButton v-if="cardCounts.hasMore.value" :loading="cardCounts.loading.value" size="sm" color="neutral" variant="ghost" @click="cardCounts.loadMore">加载更多</UButton>
         </div>
         <div v-if="adjustmentCard" data-testid="card-adjustments" class="ledger">
@@ -561,7 +561,7 @@ onMounted(cardLoad)
             </dl>
             <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
           </div>
-          <p v-if="!adjustments.loading.value && !adjustments.items.value.length" class="text-muted">暂无调整记录</p>
+          <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" title="还没有调整记录" />
           <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" @click="adjustments.loadMore">加载更多</UButton>
         </div>
         <div v-if="cardLedgerCard" data-testid="card-ledger" class="ledger">
@@ -578,7 +578,7 @@ onMounted(cardLoad)
             </dl>
             <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.sales_staff.length ? `业绩归属 ${entry.sales_staff.map(s => s.name).join('、')}` : '', reason: entry.reason }) }}</p>
           </div>
-          <p v-if="!cardLedger.loading.value && !cardLedger.items.value.length" class="text-muted">暂无流水</p>
+          <EmptyState v-if="!cardLedger.loading.value && !cardLedger.items.value.length" title="还没有流水" />
           <UButton v-if="cardLedger.hasMore.value" :loading="cardLedger.loading.value" size="sm" color="neutral" variant="ghost" @click="cardLedger.loadMore">加载更多</UButton>
         </div>
       </div>

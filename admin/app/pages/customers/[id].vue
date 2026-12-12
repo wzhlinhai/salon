@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <div class="mx-auto max-w-[1100px] pb-10" data-testid="customer-profile">
+    <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
         <header class="flex flex-wrap items-start gap-4">
           <span class="grid size-14 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerName(customer).slice(0, 1) }}</span>
@@ -649,7 +649,7 @@ onBeforeUnmount(() => {
               <section data-testid="customer-last">
                 <h2 class="sec mt-0!">最近服务</h2>
                 <ListSkeleton v-if="history.loading.value && !visits.length" :rows="2" />
-                <div v-else-if="!lastVisit" class="box text-sm text-muted">暂无服务记录</div>
+                <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
                 <div v-else class="box space-y-3">
                   <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekday(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
                   <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
     <USlideover v-model:open="logsOpen" title="修改记录">
       <template #body>
         <div data-testid="customer-logs" class="text-sm">
-          <p v-if="!logs.items.value.length" class="text-muted">暂无修改记录</p>
+          <EmptyState v-if="!logs.items.value.length" title="还没有修改记录" />
           <div v-for="{ entry, changes } in logEntries" :key="entry.id" data-testid="customer-log-entry" class="space-y-1 border-t border-default py-2 first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
               <span class="font-medium text-default">{{ actions[entry.action] || entry.action }}</span>
@@ -758,6 +758,7 @@ onBeforeUnmount(() => {
               </template>
               <span data-testid="log-after">{{ change.after }}</span>
             </p>
+            <!-- empty-state-exempt: 一条修改记录里的说明，不是列表空了 -->
             <p v-if="!changes.length" class="text-muted">资料没有变化</p>
           </div>
           <UButton v-if="logs.hasMore.value" :loading="logs.loading.value" size="xs" color="neutral" variant="ghost" class="mt-2" @click="logs.loadMore">加载更多</UButton>

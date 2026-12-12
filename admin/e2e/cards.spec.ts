@@ -238,13 +238,13 @@ test('切换顾客后丢弃迟到的卡列表', async ({ page }) => {
   }, b.id)
   const detail = page.getByTestId('customer-profile')
   await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
-  await expect(detail).toContainText('暂无卡')
+  await expect(detail).toContainText('还没有卡')
   const late = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_cards') && r.request().postDataJSON().customer_id === a.id)
   release()
   await (await late).finished()
   // eslint-disable-next-line no-restricted-syntax -- 被丢弃的响应没有状态变化，等待组件回调执行后断言。
   await page.waitForTimeout(500)
-  await expect(detail).toContainText('暂无卡')
+  await expect(detail).toContainText('还没有卡')
   await expect(detail).not.toContainText(ct.name)
 })
 
@@ -303,7 +303,7 @@ test('切回同一顾客后丢弃第一次卡列表，保留第二次响应', as
     }, b.id)
     const detail = page.getByTestId('customer-profile')
     await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
-    await expect(detail).toContainText('暂无卡')
+    await expect(detail).toContainText('还没有卡')
     await api(token, 'recharge_card', { card_id: card.id, principal: '24.56', bonus: '0.50', sales_staff_ids: [me.staff.id], payments: cash('24.56') })
     await page.evaluate((id) => {
       window.history.pushState({}, '', `/customers/${id}`)
@@ -371,7 +371,7 @@ test('同一顾客开卡刷新后丢弃迟到的首次卡列表', async ({ page 
     // eslint-disable-next-line no-restricted-syntax -- 丢弃旧响应没有 DOM 变化，等待回调执行后确认新卡仍在。
     await page.waitForTimeout(500)
     await expect(shown).toContainText('本金 ¥123.45')
-    await expect(detail).not.toContainText('暂无卡')
+    await expect(detail).not.toContainText('还没有卡')
   } finally {
     release()
   }

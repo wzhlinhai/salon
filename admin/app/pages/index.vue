@@ -52,7 +52,7 @@ onMounted(retrySettings)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-[1100px]">
+  <div class="w-full">
     <SpotArt name="curl" class="mb-1 -ml-1 w-[60px]" />
     <h1 data-testid="home-greeting" class="mb-8 text-title text-balance">
       {{ greeting }}，{{ me?.staff.name }}
@@ -63,7 +63,7 @@ onMounted(retrySettings)
         <template v-if="can('attendance.clock') && (punchKnown || attendanceTried)">
           <div v-if="!todayClockIn" class="flex items-center gap-4 rounded-card bg-notice px-4 py-4">
             <p class="text-sm font-semibold">今天还没打卡<small class="block text-meta font-normal text-muted">上班先打卡，迟到、早退按门店的班次算</small></p>
-            <UButton data-testid="home-punch" size="lg" class="ms-auto shrink-0 px-8" :loading="punching" @click="punch">打卡</UButton>
+            <UButton data-testid="home-punch" color="neutral" variant="outline" class="ms-auto shrink-0" :loading="punching" @click="punch">打卡</UButton>
           </div>
           <p v-else class="-mt-4 text-meta text-muted">
             <span data-testid="home-punch-time" class="tag bg-tag-gray tabular-nums">已打卡 {{ clockTime(todayClockIn) }}</span>

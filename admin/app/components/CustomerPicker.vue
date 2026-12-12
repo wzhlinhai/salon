@@ -68,6 +68,7 @@ function create() {
       </UButton>
     </div>
     <div v-else-if="searched && !matches.length" class="flex flex-wrap items-center gap-2">
+      <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新建顾客 -->
       <span class="text-meta text-muted">没有找到「{{ searched }}」</span>
       <UButton v-if="can('customer.edit')" size="sm" color="neutral" variant="outline" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
     </div>

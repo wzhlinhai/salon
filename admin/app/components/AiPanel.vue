@@ -286,6 +286,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
         <!-- 输入卡（照 Notion AI）：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->
+        <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
         <div class="rounded-card bg-default shadow-paper transition-shadow focus-within:shadow-lift" data-testid="ai-composer">
           <UTextarea
             ref="input"

@@ -78,7 +78,7 @@ function remove(row: OrderItemRow) {
   <div class="space-y-4">
     <div>
       <p class="mb-2 text-meta text-muted">项目</p>
-      <p v-if="!items.length" class="text-meta text-muted">还没有项目，先到「项目与价格」新建</p>
+      <EmptyState v-if="!items.length" title="还没有项目，先到「项目与价格」新建" />
       <UPopover v-else v-model:open="pickerOpen" :content="{ align: 'start', sideOffset: 4 }">
         <button
           type="button"
@@ -108,7 +108,7 @@ function remove(row: OrderItemRow) {
                 </button>
               </li>
             </ul>
-            <p v-if="!shown.length" class="px-2 py-2 text-muted">没有找到</p>
+            <EmptyState v-if="!shown.length" class="px-2" title="没有找到" />
           </div>
         </template>
       </UPopover>
@@ -128,7 +128,6 @@ function remove(row: OrderItemRow) {
                   v-model="row.staff[position.slot]"
                   :items="slotItems(position)"
                   size="sm"
-                  variant="soft"
                   class="w-28"
                   :ui="{ content: 'min-w-60' }"
                   :aria-label="`项目${index + 1}岗位${position.slot}员工`"

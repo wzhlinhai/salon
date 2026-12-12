@@ -430,9 +430,9 @@ function saveUnseal() {
                       v-model="actual[line.method as Method]"
                       inputmode="decimal"
                       :aria-label="`${line.label}实点金额`"
-                      variant="ghost"
-                      class="-me-2 w-28"
-                      :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums focus:bg-default' }"
+                      placeholder="未填"
+                      class="w-28"
+                      :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
                     />
                   </div>
                 </td>
@@ -501,6 +501,7 @@ function saveUnseal() {
           <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差，没日结或日结后又变了就写出来。 -->
           <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
             <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
+            <!-- empty-state-exempt: 日结结论里的一句，跟上下两句并列 -->
             <p v-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
             <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
             <template v-else>
