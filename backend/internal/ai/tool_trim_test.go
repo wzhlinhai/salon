@@ -123,7 +123,7 @@ func TestToolTrimDeferredBlockSaysTheDraftToolsAreComplete(t *testing.T) {
 		t.Fatalf("test setup: the stylist prompt has no on-demand block:\n%s", prompt)
 	}
 	block := prompt[head:]
-	rule := "你能用的起草工具只有工具列表里的和下面列出的这些；要做的事两处都没有对应的工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ai.ToolSearchName + " 找没列出的工具。\n"
+	rule := "你能用的起草工具只有工具列表里的和下面列出的这些；要做的写操作在两处都没有对应的起草工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ai.ToolSearchName + " 找这里没列出的起草工具。\n"
 	at := strings.Index(block, rule)
 	if at < 0 {
 		t.Fatalf("the on-demand block must say the listed draft tools are all there are:\n%s", block)
