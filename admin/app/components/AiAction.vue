@@ -25,6 +25,7 @@ async function undo() {
     }
     current.value = data
     toast.add({ title: '已撤回', color: 'success' })
+    notifyDataChanged(data.changes)
   } finally {
     undoing.value = false
   }

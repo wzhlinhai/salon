@@ -219,7 +219,7 @@ func (refusingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message
 func employeeWords(history []ai.Message) func(ai.Message) bool {
 	words := map[string]bool{}
 	for _, message := range history {
-		if message.Role == ai.RoleUser && !strings.HasPrefix(message.Content, aiconversations.EventPrefix) && !strings.HasPrefix(message.Content, ai.SummaryPrefix) {
+		if message.Role == ai.RoleUser && !strings.HasPrefix(message.Content, aiconversations.EventPrefix) && !strings.HasPrefix(message.Content, aiconversations.PagePrefix) && !strings.HasPrefix(message.Content, ai.SummaryPrefix) {
 			words[message.Content] = true
 		}
 	}

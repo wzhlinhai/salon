@@ -2,6 +2,7 @@ package aidirect_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -113,7 +115,15 @@ func TestEveryListedOperationUndoesBackToTheOriginalState(t *testing.T) {
 			if f.snapshot(t) == before {
 				t.Fatal("the execution changed nothing")
 			}
-			f.undo(t, res.Action.ID, 200)
+			// 执行和撤回的记录都带改动的数据域（#616）：前端按它让页面重新取数。
+			want := ops.ChangesOf(tc.name)
+			if len(want) == 0 || !slices.Equal(res.Action.Changes, want) {
+				t.Fatalf("action changes = %v, want %v", res.Action.Changes, want)
+			}
+			undone := f.Call(t, f.manager, "undo_ai_action", map[string]any{"id": res.Action.ID}, 200).Body
+			if got := fmt.Sprint(undone["changes"]); got != fmt.Sprint(toAny(want)) {
+				t.Fatalf("undo changes = %s, want %v", got, want)
+			}
 			if got := f.snapshot(t); got != before {
 				t.Fatalf("state after undo differs\nbefore:\n%s\nafter:\n%s", before, got)
 			}
@@ -263,4 +273,12 @@ func TestUndoDeadlineIsTheBusinessDayDeadline(t *testing.T) {
 	if err != nil || len(views) != 1 || !views[0].UndoDeadline.Equal(want) {
 		t.Fatalf("deadline %v, want %v (err %v)", views, want, err)
 	}
+}
+
+func toAny(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }

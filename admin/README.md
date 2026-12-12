@@ -20,6 +20,8 @@ npm run test:unit      # 单元测试（vitest，test/unit/）
 - 门店墙上的日子和钟点、按门店日子拼时刻、「到点没来」的口径都用 `utils/storeClock.ts`（`storeClock`、`storeCalendarDay`、`storeTime`、`storeDateTime`、`storeInstant`、`minutesLate`、`probablyNotComing`），页面不写时区和 `+08:00`。
 - 单元测试只测不依赖 Nuxt 自动导入的模块：逻辑放在 `app/utils/` 里显式 import 的文件，composable 只做接线（例如 `utils/storeToday.ts` 和 `composables/useStoreToday.ts`）。页面和组件靠 e2e。
 - 页面一进来几路一起读的用 `usePageLoad({ fetch, apply, hasData, onFail?, optional? })`：`fetch` 返回各路请求（不用写 `Promise.all`），必须的几路都读到才 `apply`；读不到时页面还没有数据（`hasData` 为否）就给 `error` 原地重试并调 `onFail`，已有数据就留着、只弹提示；`optional` 里的几路读不到照样 `apply`，各弹一条提示；只有最后一次 `load` 能改页面，卸载时作废。逻辑在 `utils/pageLoad.ts`。
+- AI 或草稿确认改了数据，页面要自己重新取数（#616，ADR-0020）：用 `usePageLoad` 的页面给 `refreshOn`（数据域数组，如 `['catalog']`），其余页面调 `onDataChanged(['appointments'], reload)`，卸载时自动退订。域名见后端 `ops/domains.go`；新页面显示哪类数据就订阅哪个域。
+- 页面告诉 AI 自己在看什么：`usePageContext(() => ({ page: '顾客档案', kind: 'customer', id }))`，`kind` 为 `customer`/`order`/`appointment`，还可给选中的 `date`；员工发话时随话带上，后端按权限重新查。没登记的页面不带。
 - 其余单次请求用 `useRequestGuard` 判断结果是否过期（加载用 `next`，编辑窗口里的写操作用 `hold`，打开窗口或换对象时 `next`），卸载时自动作废；游标分页用 `useCursorList`。
 
 - 弹窗表单用 `useModalForm`：`begin` 复位并开启一次有效期，`load` 和 `save` 管理加载、保存及 finally 复位；回调写页面状态前检查传入的 `current()`。关闭、重开或卸载使旧请求失效。

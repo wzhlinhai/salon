@@ -34,8 +34,8 @@ WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction'
 ORDER BY ordinal;
 
 -- name: AddAIConversationMessage :one
-INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at, page_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
 
 -- name: LockAIConversation :one
 SELECT * FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3 FOR UPDATE;

@@ -14,7 +14,7 @@ import (
 
 const addAIConversationCompaction = `-- name: AddAIConversationCompaction :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, first_kept_ordinal, draft_ids, created_at)
-VALUES ($1, $2, $3, 'compaction', $4, $5, '{}', $6) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices
+VALUES ($1, $2, $3, 'compaction', $4, $5, '{}', $6) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context
 `
 
 type AddAIConversationCompactionParams struct {
@@ -51,13 +51,14 @@ func (q *Queries) AddAIConversationCompaction(ctx context.Context, arg AddAIConv
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
 
 const addAIConversationEvent = `-- name: AddAIConversationEvent :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, draft_ids, created_at)
-VALUES ($1, $2, $3, 'event', $4, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices
+VALUES ($1, $2, $3, 'event', $4, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context
 `
 
 type AddAIConversationEventParams struct {
@@ -92,13 +93,14 @@ func (q *Queries) AddAIConversationEvent(ctx context.Context, arg AddAIConversat
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
 
 const addAIConversationFailure = `-- name: AddAIConversationFailure :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, failed, draft_ids, created_at)
-VALUES ($1, $2, $3, 'assistant', $4, true, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices
+VALUES ($1, $2, $3, 'assistant', $4, true, '{}', $5) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context
 `
 
 type AddAIConversationFailureParams struct {
@@ -133,13 +135,14 @@ func (q *Queries) AddAIConversationFailure(ctx context.Context, arg AddAIConvers
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
 
 const addAIConversationMessage = `-- name: AddAIConversationMessage :one
-INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices
+INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, sent, editing, draft_ids, created_at, page_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context
 `
 
 type AddAIConversationMessageParams struct {
@@ -152,6 +155,7 @@ type AddAIConversationMessageParams struct {
 	Editing        *string
 	DraftIds       []uuid.UUID
 	CreatedAt      pgtype.Timestamptz
+	PageContext    *string
 }
 
 func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConversationMessageParams) (AiConversationMessage, error) {
@@ -165,6 +169,7 @@ func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConvers
 		arg.Editing,
 		arg.DraftIds,
 		arg.CreatedAt,
+		arg.PageContext,
 	)
 	var i AiConversationMessage
 	err := row.Scan(
@@ -182,6 +187,7 @@ func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConvers
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
@@ -394,7 +400,7 @@ func (q *Queries) GetAIConversationByID(ctx context.Context, arg GetAIConversati
 }
 
 const getAIConversationMessage = `-- name: GetAIConversationMessage :one
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context FROM ai_conversation_messages WHERE store_id = $1 AND conversation_id = $2 AND id = $3
 `
 
 type GetAIConversationMessageParams struct {
@@ -421,12 +427,13 @@ func (q *Queries) GetAIConversationMessage(ctx context.Context, arg GetAIConvers
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
 
 const latestAIConversationCompaction = `-- name: LatestAIConversationCompaction :one
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2 AND role = 'compaction'
   AND first_kept_ordinal <= $3::bigint
 ORDER BY ordinal DESC
@@ -458,6 +465,7 @@ func (q *Queries) LatestAIConversationCompaction(ctx context.Context, arg Latest
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }
@@ -482,7 +490,7 @@ func (q *Queries) LatestAIConversationOrdinalAt(ctx context.Context, arg LatestA
 }
 
 const listAIConversationHistory = `-- name: ListAIConversationHistory :many
-SELECT m.tenant_id, m.store_id, m.id, m.conversation_id, m.ordinal, m.role, m.content, m.sent, m.editing, m.draft_ids, m.created_at, m.failed, m.first_kept_ordinal, m.choices FROM ai_conversation_messages m
+SELECT m.tenant_id, m.store_id, m.id, m.conversation_id, m.ordinal, m.role, m.content, m.sent, m.editing, m.draft_ids, m.created_at, m.failed, m.first_kept_ordinal, m.choices, m.page_context FROM ai_conversation_messages m
 WHERE m.store_id = $1 AND m.conversation_id = $2
   AND m.role <> 'compaction' AND NOT (m.role = 'user' AND m.ordinal > $3::bigint)
   AND ($4::bigint = 0 OR (m.created_at, m.ordinal) >= (
@@ -534,6 +542,7 @@ func (q *Queries) ListAIConversationHistory(ctx context.Context, arg ListAIConve
 			&i.Failed,
 			&i.FirstKeptOrdinal,
 			&i.Choices,
+			&i.PageContext,
 		); err != nil {
 			return nil, err
 		}
@@ -546,7 +555,7 @@ func (q *Queries) ListAIConversationHistory(ctx context.Context, arg ListAIConve
 }
 
 const listAIConversationMessages = `-- name: ListAIConversationMessages :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2 AND role <> 'compaction'
 ORDER BY ordinal
 `
@@ -580,6 +589,7 @@ func (q *Queries) ListAIConversationMessages(ctx context.Context, arg ListAIConv
 			&i.Failed,
 			&i.FirstKeptOrdinal,
 			&i.Choices,
+			&i.PageContext,
 		); err != nil {
 			return nil, err
 		}
@@ -592,7 +602,7 @@ func (q *Queries) ListAIConversationMessages(ctx context.Context, arg ListAIConv
 }
 
 const listAIConversationMessagesByIDs = `-- name: ListAIConversationMessagesByIDs :many
-SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices FROM ai_conversation_messages
+SELECT tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context FROM ai_conversation_messages
 WHERE store_id = $1 AND conversation_id = $2 AND id = ANY($3::uuid[])
 ORDER BY ordinal
 `
@@ -627,6 +637,7 @@ func (q *Queries) ListAIConversationMessagesByIDs(ctx context.Context, arg ListA
 			&i.Failed,
 			&i.FirstKeptOrdinal,
 			&i.Choices,
+			&i.PageContext,
 		); err != nil {
 			return nil, err
 		}
@@ -720,7 +731,7 @@ func (q *Queries) LockAIConversation(ctx context.Context, arg LockAIConversation
 }
 
 const lockOwnAIConversationMessage = `-- name: LockOwnAIConversationMessage :one
-SELECT m.tenant_id, m.store_id, m.id, m.conversation_id, m.ordinal, m.role, m.content, m.sent, m.editing, m.draft_ids, m.created_at, m.failed, m.first_kept_ordinal, m.choices FROM ai_conversation_messages m
+SELECT m.tenant_id, m.store_id, m.id, m.conversation_id, m.ordinal, m.role, m.content, m.sent, m.editing, m.draft_ids, m.created_at, m.failed, m.first_kept_ordinal, m.choices, m.page_context FROM ai_conversation_messages m
 JOIN ai_conversations c ON c.store_id = m.store_id AND c.id = m.conversation_id
 WHERE m.store_id = $1 AND m.id = $2 AND c.staff_id = $3 AND m.role = 'assistant'
 FOR NO KEY UPDATE OF m
@@ -751,6 +762,7 @@ func (q *Queries) LockOwnAIConversationMessage(ctx context.Context, arg LockOwnA
 		&i.Failed,
 		&i.FirstKeptOrdinal,
 		&i.Choices,
+		&i.PageContext,
 	)
 	return i, err
 }

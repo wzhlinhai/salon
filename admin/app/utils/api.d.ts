@@ -4970,6 +4970,8 @@ export interface components {
             limit: number;
         };
         ActionView: {
+            /** @description 这次执行（和撤回）改动的数据域（工单 #616）：前端第一次看到这条记录、或撤回成功后，让订阅这些数据域的页面重新取数 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             id: string;
             /** @description 被直接执行的操作名，例如 rest_staff */
             operation: string;
@@ -6680,6 +6682,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6712,6 +6716,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6831,6 +6837,8 @@ export interface components {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
             can_confirm: boolean;
+            /** @description 确认后会改动的数据域（工单 #616）：前端确认成功后让订阅这些数据域的页面重新取数；草稿组是各步的并集 */
+            changes: ("orders" | "appointments" | "customers" | "cards" | "rotation" | "attendance" | "payroll" | "closing" | "catalog" | "staff" | "settings")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -8399,6 +8407,22 @@ export interface components {
             source: "item" | "consume" | "labor" | "sale";
             staff_id?: string;
         };
+        PageContext: {
+            /**
+             * Format: date
+             * @description 页面选中的日期（YYYY-MM-DD），例如预约看板正在看的那天
+             */
+            date?: string;
+            /** @description 页面正在看的对象编号；后端按调用者权限重新查，查不到或没权限就不带 */
+            id?: string;
+            /**
+             * @description 页面正在看的对象种类；和 id 一起给
+             * @enum {string}
+             */
+            kind?: "customer" | "order" | "appointment";
+            /** @description 员工所在页面的中文名，例如「顾客档案」「收银台」「预约看板」 */
+            page?: string;
+        };
         Payment: {
             amount: string;
             /** @enum {string} */
@@ -9168,6 +9192,8 @@ export interface components {
         SendAIMessageInput: {
             /** @description 用户说的这句话，最多 4000 字 */
             content: string;
+            /** @description 员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查 */
+            context?: components["schemas"]["PageContext"];
             /**
              * Format: uuid
              * @description 要接着聊的本人历史会话；不填时新建对话

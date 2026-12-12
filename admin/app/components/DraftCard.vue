@@ -98,6 +98,8 @@ async function confirm() {
       return
     }
     toast.add({ title: '已确认', color: 'success' })
+    // 确认后让收银台、预约看板这类订阅了相关数据的页面重新取数（#616）。
+    notifyDataChanged(data.changes)
     void refreshChat()
   } finally {
     confirming.value = false
