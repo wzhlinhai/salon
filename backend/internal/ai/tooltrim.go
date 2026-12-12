@@ -106,13 +106,15 @@ func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOf
 }
 
 // deferredPromptText 是系统提示里「可按需取用的起草工具」区块：列名字和一句话说明（deferred 已按名字排序）；没有时为空。
-// 文字只由调用者的权限决定，不随对话变。
+// 文字只由调用者的权限决定，不随对话变。区块第二句说清工具列表加这里就是全部起草工具（#624）：裁剪后「工具列表里没有」
+// 不再等于「做不了」，不说清时模型对没有对应工具的事先追问细节，不按固定说明（promptRulesNoTool）直接说明不能做。
 func deferredPromptText(deferred []ops.Tool) string {
 	if len(deferred) == 0 {
 		return ""
 	}
 	var out strings.Builder
 	out.WriteString("可按需取用的起草工具：下面这些起草工具没有放进工具列表，要用时先用 " + ToolSearchName + " 取它的说明和参数，取到后才能调用；调用同样只创建草稿。\n")
+	out.WriteString("你能用的起草工具只有工具列表里的和下面列出的这些；要做的写操作在两处都没有对应的起草工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ToolSearchName + " 找这里没列出的起草工具。\n")
 	for _, tool := range deferred {
 		out.WriteString("- " + tool.Name + "：" + strings.TrimSuffix(strings.TrimSuffix(tool.Description, ops.DraftNote), ops.DirectNote) + "\n")
 	}
