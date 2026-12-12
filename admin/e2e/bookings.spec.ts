@@ -866,12 +866,33 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
   await expect(columns.first()).toHaveAttribute('data-staff-column', booked[0]!.id)
   const ids = await columns.evaluateAll(els => els.map(el => el.getAttribute('data-staff-column')))
   expect(ids.slice(0, 4)).toEqual(booked.map(person => person.id))
+  // 首屏看得到：四列的右边都在预约格子看得见的范围里。
+  const gridRight = await page.locator('[data-booking-grid]').evaluate(el => el.getBoundingClientRect().left + el.clientWidth)
   for (let index = 0; index < 4; index++) {
     const box = await columns.nth(index).boundingBox()
-    expect(box!.x + box!.width).toBeLessThanOrEqual(1024)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(gridRight)
   }
 
+  // 离开工作台页放回展开：站内换页、刷新、退出再登录三条路都一样。
+  const expanded = page.getByRole('button', { name: '收起侧栏' })
+  const collapsed = page.getByRole('button', { name: '展开侧栏' })
+  await page.locator('[data-testid="sidebar-nav"] a[href="/customers"]').click()
+  await expect(page).toHaveURL(/\/customers$/)
+  await expect(expanded).toBeVisible()
+  await page.goto('/bookings')
+  await expect(collapsed).toBeVisible()
   await page.goto('/customers')
-  await expect(page.getByRole('button', { name: '收起侧栏' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '展开侧栏' })).toHaveCount(0)
+  await expect(expanded).toBeVisible()
+  await page.goto('/bookings')
+  await expect(collapsed).toBeVisible()
+  await login(page, owner.account, owner.password)
+  await expect(expanded).toBeVisible()
+  await expect(collapsed).toHaveCount(0)
+
+  // 自己手动收起的，进出工作台页都不去展开。
+  await expanded.click()
+  await expect(collapsed).toBeVisible()
+  await page.goto('/bookings')
+  await page.goto('/customers')
+  await expect(collapsed).toBeVisible()
 })
