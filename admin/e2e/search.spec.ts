@@ -159,7 +159,10 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   await dialog.getByRole('option', { name: '返回搜索结果' }).click()
   await expect(box).toHaveValue(suffix)
   await expect(order).toBeVisible()
-  await order.click()
+  // 再用键盘进去，选第二位回车（先点一下搜索框：鼠标停在列表上会把高亮抢走）。
+  await box.click()
+  while (await order.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
   await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
   while (await pick.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
