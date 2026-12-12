@@ -69,7 +69,7 @@ type PerformanceList struct {
 func Register(r *ops.Registry) {
 	registerGuestVisits(r)
 	ops.Register(r, ops.Operation[ListPerformanceInput, PerformanceList]{
-		Name: "list_performance", Summary: "按营业日查询业绩及冲回记录", Kind: ops.Read, Permission: perm.PerformanceView, AI: ops.AIDirect, Handle: listPerformance,
+		Name: "list_performance", Summary: "按营业日查询业绩及冲回记录", Kind: ops.Read, Permission: perm.PerformanceView, ScopedBy: perm.PerformanceView, AI: ops.AIDirect, Handle: listPerformance,
 	})
 }
 

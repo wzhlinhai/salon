@@ -209,7 +209,7 @@ type LogList struct {
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListAuditLogInput, LogList]{
 		Name: "list_audit_log", Summary: "查看业务操作的修改记录：谁、何时、改了什么、改前改后", Kind: ops.Read,
-		Permission: perm.AuditLogView, AI: ops.AIDirect,
+		Permission: perm.AuditLogView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
 		Handle: func(ctx context.Context, env ops.Env, in *ListAuditLogInput) (*LogList, error) {
 			customerView, self := env.Caller.ScopeFilter(perm.CustomerView)
 			limit := in.Limit

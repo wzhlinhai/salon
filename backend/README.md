@@ -626,6 +626,16 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 已知边界：标记是提醒，不是隔离（伪造的完整标记串会被中和，但换种写法的仿冒模型仍可能分辨不出）；草稿创建操作自己的返回（里面有口述原话）不包，只有 `get_draft`、`list_drafts` 的读出口包。改了标记的字段后，对话和门店运行的评测录像要重录（见「AI 评测」）。
 
+### 读工具结果写明数据范围（#664）
+
+结果被权限范围悄悄收窄的 AI 读工具，在操作声明里写 `ScopedBy: <权限>`（只有 Read + AIDirect 能标，且 `ops/scope.go` 的 `scopeNotes` 里要有这项权限的说明，否则注册时 panic）：`list_performance`、`list_guest_visits`、`list_commissions`、`get_staff_report`（performance.view），`list_appointments`（booking.manage），`get_customers`、`search_customers`、`list_customer_overview`、`get_customer_segments`、`list_audit_log`、`list_outstanding_debts`、`get_card_balance_report`、`list_revisit_candidates`（customer.view）。调用者在该权限上是本人范围时，`Registry.CallReadTool`、`CallChatTool` 给结果顶层最前面加 `"scope":"self"` 和 `"scope_note"`；说明是按权限各一句的固定文字（业绩、提成、客数只含当前员工本人的；预约只含当前员工本人的；涉及顾客的部分只含当前员工负责的顾客），不含个人信息，用「当前员工」不用「你」（对话里「你」是模型）。全店范围不带这两个字段（结果还可能受员工、日期参数限制，写 `store` 会让模型以为一定是全店）。这类工具的说明末尾多一句 `ops.ScopeToolNote`；子运行提示（门店运行、员工运行派出的子运行）里也写了 scope 为 self 时结论要写明数据只是本人范围；员工对话的系统提示没改，靠工具说明末尾的 `ScopeToolNote` 和结果里的 `scope_note`。只改 AI 看到的结果，HTTP 接口和权限判断不变。
+
+`list_audit_log` 的收窄只针对顾客相关记录：没有看顾客档案权限时这一类记录整类去掉，结果不带范围标记（已知边界）。
+
+**清单对账**：`TestEveryScopeNarrowedReadIsDeclaredOrExempt` 取 `perm.Catalogue` 里能设本人范围的权限，凡 Read + AIDirect 操作的权限或 AlsoRequires 含这些权限的，必须声明 `ScopedBy`，或写进测试里的 `scopeExempt`（每条带理由，如按 ID 查、范围外按「不存在」处理）。新增这类读工具忘了处理，测试就红。声明的 `ScopedBy` 也必须是能设本人范围的权限。
+
+对账的盲区：测试只看声明的 Permission 和 AlsoRequires。在 handler 里按另一项权限收窄的读工具（如 `list_audit_log` 按 customer.view 去掉顾客相关记录）对账抓不到，新增这类工具要自己声明 `ScopedBy`。`list_drafts`、`get_draft` 的权限是 LoggedIn，但 `DraftVisible` 会按本人范围藏掉别人的草稿；`list_drafts` 的说明已写「可见草稿」，`get_draft` 按 ID 查，两个都不标范围。
+
 ### 模型调用错误恢复（#449）
 
 `ai.Loop` 的每次模型调用走 `callModel`（`internal/ai/retry.go`），员工对话和后台运行共用。分类器和压缩摘要的调用不重试，它们各有兜底。

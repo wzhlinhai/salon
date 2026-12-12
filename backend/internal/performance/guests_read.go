@@ -54,7 +54,7 @@ type GuestVisitList struct {
 }
 
 func registerGuestVisits(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListGuestVisitsInput, GuestVisitList]{Name: "list_guest_visits", Summary: "按营业日查询客数及冲回记录", Kind: ops.Read, Permission: perm.PerformanceView, AI: ops.AIDirect, Handle: listGuestVisits})
+	ops.Register(r, ops.Operation[ListGuestVisitsInput, GuestVisitList]{Name: "list_guest_visits", Summary: "按营业日查询客数及冲回记录", Kind: ops.Read, Permission: perm.PerformanceView, ScopedBy: perm.PerformanceView, AI: ops.AIDirect, Handle: listGuestVisits})
 }
 
 func listGuestVisits(ctx context.Context, env ops.Env, in *ListGuestVisitsInput) (*GuestVisitList, error) {
