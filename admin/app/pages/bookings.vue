@@ -387,7 +387,7 @@ const booking = reactive({
   customer_phone: '',
   note: ''
 })
-const bookingEndError = computed(() => timeError(booking.end_time) ?? (booking.end_time && booking.start_time && booking.end_time <= booking.start_time ? '结束时间要晚于开始时间' : undefined))
+const bookingEndError = computed(() => timeError(booking.end_time) ?? (booking.end_time && booking.start_time && !timeError(booking.start_time) && booking.end_time <= booking.start_time ? '结束时间要晚于开始时间' : undefined))
 const selectedCustomer = ref<Customer | null>(null)
 const customerQuery = ref('')
 const customerResults = ref<Customer[]>([])
@@ -511,7 +511,7 @@ async function saveBooking() {
 const blockEditor = useModalForm()
 const { open: blockOpen, saving: blockSaving } = blockEditor
 const blockForm = reactive({ staff_id: '', start_time: '', end_time: '', note: '' })
-const blockEndError = computed(() => timeError(blockForm.end_time) ?? (blockForm.end_time && blockForm.start_time && blockForm.end_time <= blockForm.start_time ? '结束时间要晚于开始时间' : undefined))
+const blockEndError = computed(() => timeError(blockForm.end_time) ?? (blockForm.end_time && blockForm.start_time && !timeError(blockForm.start_time) && blockForm.end_time <= blockForm.start_time ? '结束时间要晚于开始时间' : undefined))
 const blockDay = ref('')
 
 function openBlock(staffID: string, time: string) {
@@ -813,7 +813,7 @@ function actorLabel(actor: Actor) {
       </div>
       <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
       <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
-        <template v-if="!dayError">{{ dayBooked ? `${dayBooked} 个预约` : '暂无预约' }}</template>
+        <template v-if="!dayError">{{ dayBooked ? `${dayBooked} 个预约` : '没有预约' }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />

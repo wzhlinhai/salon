@@ -13,22 +13,30 @@ let emitted = model.value
 watch(model, (v) => {
   if (v !== emitted) text.value = normalizeTime(v ?? '') || v || ''
   emitted = v
+  tidy()
 })
+
+// 外面给的值认得出但写法不规范（带秒的 09:30:00），照框里显示的写回去，免得框里看着对、保存却被 timeError 挡住。
+function tidy() {
+  const n = normalizeTime(model.value ?? '')
+  if (n && n !== model.value) send(n)
+}
+
+onMounted(tidy)
 
 const invalid = computed(() => text.value.trim() !== '' && !normalizeTime(text.value))
 const slots = timeSlots(15)
 // 当前值对应的档（v-model 可能带秒，如 09:30:00），下拉里高亮它、打开时滚到它。
 const current = computed(() => normalizeTime(model.value ?? ''))
 
-// 认得出就马上交出 09:30 这种写法，清空就交出空；打到一半的（14:、143）先不交，离开框时再说。
-// 离开框时还认不出，就把原样的字交出去，由表单用 timeError 挡住保存——不能交空字符串：
-// 选填的结束时间会被当成没填，打错的字悄悄丢掉。点保存按钮时框先失焦，所以保存前一定已经交过。
-// 只有 3 位数字（930）也等离开框再认：打 1430 打到 143 时不先写出 01:43。
+// 框里的字随时交出去：认得出就交 09:30 这种写法，认不出（打到一半、打错）就交原样的字，空着交空；
+// 表单用 timeError 标红并挡住保存。不能交空字符串，也不能等离开框再交：
+// 选填的结束时间会被当成没填，平板上点保存按钮时框不一定先失焦，改到一半的字会被旧值顶掉。
+// 只有 3 位数字（930）先原样交、离开框再补成 09:30：打 1430 打到 143 时不先写出 01:43。
 function onInput(v: string | number) {
   text.value = String(v)
   const raw = text.value.trim()
-  const n = /^\d{3}$/.test(raw) ? '' : normalizeTime(raw)
-  if (raw === '' || n) send(raw === '' ? '' : n)
+  send(/^\d{3}$/.test(raw) ? raw : normalizeTime(raw) || raw)
 }
 
 function send(v: string) {
@@ -37,12 +45,12 @@ function send(v: string) {
   model.value = v
 }
 
-// 离开框时把认出来的写法补齐（9:30 → 09:30、930 → 09:30），认不出的留着、标红，原样交出去。
+// 离开框时把认出来的写法补齐（9:30 → 09:30、930 → 09:30），认不出的留着、标红。
 function onBlur() {
-  const raw = text.value.trim()
-  const n = normalizeTime(raw)
-  if (n) text.value = n
-  send(n || raw)
+  const n = normalizeTime(text.value)
+  if (!n) return
+  text.value = n
+  send(n)
 }
 
 // 放在 UFormField 里时，Nuxt UI 用字段自己的报错状态盖掉这里传下去的 aria-invalid，读屏就读不出「无效」。
@@ -124,7 +132,7 @@ function step(e: KeyboardEvent) {
               role="option"
               :data-time="slot"
               :aria-selected="slot === current"
-              :tabindex="slot === (current || '09:00') ? 0 : -1"
+              :tabindex="slot === (slots.includes(current) ? current : '09:00') ? 0 : -1"
               class="block w-full rounded-md px-3 py-1 text-left text-sm tabular-nums hover:bg-hover focus-visible:bg-hover"
               :class="slot === current ? 'bg-selected font-medium' : ''"
               @click="pick(slot)"

@@ -53,6 +53,8 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
 })
 
 test('页面骨架：后台页顶上插画加标题，工作台页不放插画和大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
+  // 要把侧栏每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
+  test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
   await login(page, owner.account, owner.password)
   await expect(page.getByTestId('page-header')).toBeHidden()

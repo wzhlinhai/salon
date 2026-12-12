@@ -568,7 +568,7 @@ function onMembersSaved() {
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
     </EmptyState>
 
-    <EmptyState v-else-if="!activeQueues.length" art="chair" title="还没有轮牌队列">
+    <EmptyState v-else-if="!activeQueues.length" title="还没有轮牌队列">
       <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
     </EmptyState>
 
@@ -654,7 +654,7 @@ function onMembersSaved() {
           </ul>
         </div>
 
-        <EmptyState v-if="!onDuty.length && !offDuty.length" art="chair" title="这个队列还没有成员">
+        <EmptyState v-if="!onDuty.length && !offDuty.length" title="这个队列还没有成员">
           <UButton v-if="canOperate && queue" icon="i-lucide-users" @click="members?.start(queue)">选成员</UButton>
         </EmptyState>
 

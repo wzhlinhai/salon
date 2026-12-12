@@ -249,7 +249,7 @@ test('业绩比例一次改几项：只交改了的，同一天起执行', async
   await page.goto('/settings/performance')
   await page.getByRole('button', { name: '修改各支付方式业绩比例', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '修改各支付方式业绩比例', exact: true })
-  await expect(dialog.getByTestId('ratio-dirty')).toHaveText('暂无修改')
+  await expect(dialog.getByTestId('ratio-dirty')).toHaveText('没有修改')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   const tomorrow = await dialog.getByLabel('生效日期').getAttribute('min')
     .then(d => new Date(Date.parse(d! + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10))

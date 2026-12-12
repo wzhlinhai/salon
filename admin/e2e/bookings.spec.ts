@@ -121,12 +121,21 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(seeded.staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
-  // 选填的结束时间打错了不能悄悄当成没填：离开框就标红报错，保存挡住。
+  // 选填的结束时间打错了不能悄悄当成没填：不用等离开框就标红报错，点保存也不发请求。
   const endInput = booking.getByLabel('结束时间', { exact: true })
   await endInput.fill('25:00')
-  await endInput.blur()
   await expect(booking.getByText('写成 14:30 这样的钟点')).toBeVisible()
   await expect(endInput).toHaveAttribute('aria-invalid', 'true')
+  let created = false
+  const watchCreate = (request: { url: () => string }) => {
+    if (request.url().endsWith('/api/ops/create_appointment')) created = true
+  }
+  page.on('request', watchCreate)
+  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await expect(booking).toBeVisible()
+  await expect(endInput).toHaveValue('25:00')
+  page.off('request', watchCreate)
+  expect(created).toBe(false)
   await endInput.fill(end)
   await expect(booking.getByText('写成 14:30 这样的钟点')).toBeHidden()
   // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
@@ -736,7 +745,7 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('当日预约加载失败')
   await expect(page.locator('[data-booking-grid]')).toHaveCount(0)
-  await expect(page.getByTestId('booking-day-summary')).not.toContainText('暂无预约')
+  await expect(page.getByTestId('booking-day-summary')).not.toContainText('没有预约')
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('[data-booking-grid]')).toBeVisible()
   await expect(error).toHaveCount(0)

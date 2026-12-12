@@ -35,8 +35,8 @@ const FIELD_TAG = /<(UInput|UTextarea|USelect|USelectMenu|UInputNumber|UInputMen
 const PAPER_PAGES = new Set(['pages/login.vue', 'pages/forbidden.vue'])
 // 属性值里可能有 =>（:class="x => ..."），所以引号里的内容整段跳过；文字可以直接写，也可以写在 {{ a ? '没有找到' : … }} 里。
 const EMPTY_TEXT = /<(p|div|span|li)\b(?:[^>"]|"[^"]*")*?\bclass="[^"]*\btext-(muted|dimmed)\b[^"]*"(?:[^>"]|"[^"]*")*>\s*(?:\{\{[^}]*?['`])?[^<{'`，。；]{0,6}?(还没有|没有|暂无)/g
-// 表格自己的空插槽也用 EmptyState，不直接写字。
-const TABLE_EMPTY = /<template #empty>\s*[^<\s]/g
+// 表格、下拉自己的空插槽也用 EmptyState，不直接写字。
+const SLOT_EMPTY = /<template (?:#empty|v-slot:empty)(?:="[^"]*")?>\s*[^<\s]/g
 
 // 整个文件一起看的规则（标签可能跨行）。path 是相对 app/ 的路径。
 function fileRules(path, text) {
@@ -54,7 +54,7 @@ function fileRules(path, text) {
     }
   }
   for (const m of text.matchAll(EMPTY_TEXT)) if (!exempt(m.index, 'empty-state-exempt')) out.push({ line: lineOf(m.index), match: m[3], why: '空状态用 EmptyState' })
-  for (const m of text.matchAll(TABLE_EMPTY)) out.push({ line: lineOf(m.index), match: m[0], why: '表格空状态用 EmptyState' })
+  for (const m of text.matchAll(SLOT_EMPTY)) if (!exempt(m.index, 'empty-state-exempt')) out.push({ line: lineOf(m.index), match: m[0], why: '空插槽用 EmptyState' })
   return out
 }
 

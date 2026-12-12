@@ -51,7 +51,7 @@ const summary = computed(() => {
   if (loading.value && !orders.value.length) return '今日已结订单…'
   const paid = orders.value.filter(order => order.status === 'paid')
   if (failed.value && !orders.value.length) return '今日已结订单加载失败'
-  if (!total.value) return '今日暂无结账'
+  if (!total.value) return '今天还没有结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
   if (total.value > orders.value.length) return `今天 ${total.value} 张单`
   return `今日已结 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`

@@ -114,7 +114,7 @@ const monthSentence = computed(() => {
   const designated = Number(r.guest_designated)
   return [
     `项目业绩 ${yuan(r.item_performance)}`,
-    guests ? `，服务 ${guests} 位` : '，本月暂无服务',
+    guests ? `，服务 ${guests} 位` : '，本月还没有服务',
     designated ? `，其中指定 ${designated} 位` : '',
     '。',
     Number(r.commission_total) ? `提成预计 ${yuan(r.commission_total)}。` : ''

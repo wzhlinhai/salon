@@ -489,7 +489,7 @@ onMounted(loadSources)
       <template #footer>
         <ModalActions @cancel="ratioOpen = false">
           <template #leading>
-            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioBlank ? '有比例未填写' : ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '暂无修改' }}</span>
+            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioBlank ? '有比例未填写' : ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改' }}</span>
           </template>
           <UButton :loading="ratioSaving" :disabled="ratioBlank || !ratioChanges.length" @click="saveRatios">保存</UButton>
         </ModalActions>

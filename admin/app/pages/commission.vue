@@ -329,7 +329,7 @@ function changeSource(o: OverrideForm) {
         </div>
       </div>
     </section>
-    <UModal v-model:open="open" title="修改提成方案" :ui="{ content: 'sm:max-w-5xl' }">
+    <UModal v-model:open="open" :title="versions.items.value.length ? '修改提成方案' : '新建提成方案'" :ui="{ content: 'sm:max-w-5xl' }">
       <template #body>
         <ListSkeleton v-if="loading || categoryLoading" :rows="2" />
         <div v-if="ready" class="space-y-5">
