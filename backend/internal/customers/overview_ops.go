@@ -123,12 +123,12 @@ type CustomerSegments struct {
 func registerOverview(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CustomerOverviewInput, CustomerOverviewList]{
 		Name: "list_customer_overview", Summary: "按分组查看顾客的到店、消费、卡余额和下一次预约", Kind: ops.Read,
-		Permission: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.CustomerView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
 		Handle: listCustomerOverview,
 	})
 	ops.Register(r, ops.Operation[CustomerSegmentsInput, CustomerSegments]{
 		Name: "get_customer_segments", Summary: "统计顾客概览六个分组的人数和提示数字", Kind: ops.Read,
-		Permission: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.CustomerView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
 		Handle: getCustomerSegments,
 	})
 }

@@ -28,7 +28,7 @@ func Register(r *ops.Registry) {
 		return RegisterHistoricalDebt(ctx, env, in)
 	}})
 	ops.Register(r, ops.Operation[DebtSummaryInput, Summary]{Name: "debt_summary", Summary: "本店挂账、历史欠款、已还及未还对账", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: debtSummary})
-	ops.Register(r, ops.Operation[OutstandingDebtsInput, OutstandingDebtList]{Name: "list_outstanding_debts", Summary: "列出本店还没还清的欠款，按欠款日期从早到晚", Kind: ops.Read, Permission: perm.ReportView, AlsoRequires: []ops.Permission{perm.CustomerView}, AI: ops.AIDirect, Handle: listOutstandingDebts})
+	ops.Register(r, ops.Operation[OutstandingDebtsInput, OutstandingDebtList]{Name: "list_outstanding_debts", Summary: "列出本店还没还清的欠款，按欠款日期从早到晚", Kind: ops.Read, Permission: perm.ReportView, AlsoRequires: []ops.Permission{perm.CustomerView}, ScopedBy: perm.CustomerView, AI: ops.AIDirect, Handle: listOutstandingDebts})
 }
 
 // RecordOrderDebt 在调用者事务中为单上的一笔挂账登记欠款。

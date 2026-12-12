@@ -238,6 +238,9 @@ type Operation[I, O any] struct {
 	Permission Permission
 	// AlsoRequires 是除 Permission 之外还必须同时拥有的权限。
 	AlsoRequires []Permission
+	// ScopedBy 声明这个读操作的结果按哪项权限的数据范围收窄（本人或全店）；只有 Read + AIDirect 能标。
+	// 调用者在该权限上是本人范围时，AI 看到的结果顶层带 scope 和 scope_note（scope.go），避免模型把本人的数据当成全店。
+	ScopedBy Permission
 	// DraftViewRequires 是非发起人查看这项操作的草稿还需要的权限，用于参数带着执行本身不要求查看的资料的操作。
 	DraftViewRequires []Permission
 	AI                AIMode

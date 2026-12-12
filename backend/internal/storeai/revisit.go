@@ -65,7 +65,7 @@ func onlyRevisitEvents(events []dbgen.AiInboxEvent) bool {
 func registerRevisitOps(r *ops.Registry) {
 	ops.Register(r, ops.Operation[struct{}, RevisitCandidateList]{
 		Name: "list_revisit_candidates", Summary: "按门店设置算出今天可以回访的顾客候选，按负责员工分组；不含姓名和手机号",
-		Kind: ops.Read, Permission: perm.CustomerAssign, AlsoRequires: []ops.Permission{perm.CustomerView},
+		Kind: ops.Read, Permission: perm.CustomerAssign, AlsoRequires: []ops.Permission{perm.CustomerView}, ScopedBy: perm.CustomerView,
 		AI: ops.AIDirect, Handle: listRevisitCandidates,
 	})
 	ops.Register(r, ops.Operation[struct{}, MyRevisitList]{

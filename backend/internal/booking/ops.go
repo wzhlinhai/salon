@@ -29,7 +29,7 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[AppointmentStatusInput, Appointment]{Name: "mark_no_show", Summary: "开始时间之后把已确认预约记为爽约", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: markNoShow})
 	ops.Register(r, ops.Operation[CreateBlockInput, Appointment]{Name: "create_block", LowRisk: createBlockLowRisk(), Summary: "员工登记私约占位，该时段不参与轮牌分配", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: createBlock})
 	ops.Register(r, ops.Operation[CancelBlockInput, Appointment]{Name: "cancel_block", LowRisk: cancelBlockLowRisk(), Summary: "取消私约占位", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: cancelBlock})
-	ops.Register(r, ops.Operation[ListAppointmentsInput, AppointmentList]{Name: "list_appointments", Summary: "按营业日范围查看预约和私约占位", Kind: ops.Read, Permission: perm.BookingManage, AI: ops.AIDirect, Handle: listAppointments})
+	ops.Register(r, ops.Operation[ListAppointmentsInput, AppointmentList]{Name: "list_appointments", Summary: "按营业日范围查看预约和私约占位", Kind: ops.Read, Permission: perm.BookingManage, ScopedBy: perm.BookingManage, AI: ops.AIDirect, Handle: listAppointments})
 	ops.Register(r, ops.Operation[GetAppointmentInput, Appointment]{Name: "get_appointment", Summary: "查看预约或私约占位的项目与全部变化记录", Kind: ops.Read, Permission: perm.BookingManage, AI: ops.AIDirect, Handle: getAppointment})
 }
 

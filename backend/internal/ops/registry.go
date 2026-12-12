@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ type entry struct {
 	kind              Kind
 	permission        Permission
 	alsoRequires      []Permission
+	scopedBy          Permission
 	draftViewRequires []Permission
 	ai                AIMode
 	highRisk          bool
@@ -83,6 +85,12 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if op.LowRisk != nil && (op.Phased || op.Locking) {
 		panic(fmt.Sprintf("ops: invalid operation %q: low-risk operations cannot be phased", op.Name))
 	}
+	if op.ScopedBy != "" && (op.Kind != Read || op.AI != AIDirect) {
+		panic(fmt.Sprintf("ops: invalid operation %q: only AI direct reads can declare the permission scope that narrows their result", op.Name))
+	}
+	if _, ok := scopeNotes[op.ScopedBy]; op.ScopedBy != "" && !ok {
+		panic(fmt.Sprintf("ops: invalid operation %q: no scope note for permission %q (add it to scopeNotes)", op.Name, op.ScopedBy))
+	}
 	if op.Self && op.Kind != Read {
 		panic(fmt.Sprintf("ops: invalid operation %q: self operations must be reads", op.Name))
 	}
@@ -112,6 +120,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		kind:              op.Kind,
 		permission:        op.Permission,
 		alsoRequires:      append([]Permission{}, op.AlsoRequires...),
+		scopedBy:          op.ScopedBy,
 		draftViewRequires: append([]Permission{}, op.DraftViewRequires...),
 		ai:                op.AI,
 		highRisk:          op.HighRisk,
@@ -360,9 +369,12 @@ type OperationInfo struct {
 	Name       string
 	Kind       Kind
 	Permission Permission
-	AI         AIMode
-	HighRisk   bool
-	HasPreview bool
+	// AlsoRequires 和 ScopedBy 是操作声明的同名字段，供清单测试核对按范围收窄的读工具有没有声明。
+	AlsoRequires []Permission
+	ScopedBy     Permission
+	AI           AIMode
+	HighRisk     bool
+	HasPreview   bool
 	// LowRisk 和 Inverse 是低风险声明：能让员工自己的对话里 AI 直接执行，撤回时调 Inverse。
 	LowRisk bool
 	Inverse string
@@ -372,7 +384,7 @@ type OperationInfo struct {
 func (r *Registry) Operations() []OperationInfo {
 	out := make([]OperationInfo, 0, len(r.ops))
 	for _, e := range r.ops {
-		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil, LowRisk: e.lowRisk != nil, Inverse: e.lowRisk.inverseName()})
+		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AlsoRequires: slices.Clone(e.alsoRequires), ScopedBy: e.scopedBy, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil, LowRisk: e.lowRisk != nil, Inverse: e.lowRisk.inverseName()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

@@ -132,6 +132,32 @@ func TestInputDefaultsPanicAtRegistration(t *testing.T) {
 	}
 }
 
+// TestScopedByOnlyOnDirectReadsWithANote 证明 ScopedBy 只能标在 Read + AIDirect 上，且标的权限要有范围说明，否则注册时 panic（#664）。
+func TestScopedByOnlyOnDirectReadsWithANote(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*ops.Operation[in, out])
+		want   string
+	}{
+		"write": {func(o *ops.Operation[in, out]) {
+			o.Kind = ops.Write
+			o.AI = ops.AIDraft
+			o.ScopedBy = "performance.view"
+		}, "only AI direct reads can declare"},
+		"read not for AI": {func(o *ops.Operation[in, out]) { o.AI = ops.AINone; o.ScopedBy = "performance.view" }, "only AI direct reads can declare"},
+		"no scope note":   {func(o *ops.Operation[in, out]) { o.ScopedBy = "thing.view" }, `no scope note for permission "thing.view"`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			op := valid()
+			c.mutate(&op)
+			assertPanics(t, c.want, func() { ops.Register(newRegistry(t), op) })
+		})
+	}
+	ok := valid()
+	ok.ScopedBy = "performance.view"
+	ops.Register(newRegistry(t), ok)
+}
+
 func TestDuplicateNamePanics(t *testing.T) {
 	r := newRegistry(t)
 	ops.Register(r, valid())

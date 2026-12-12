@@ -41,7 +41,7 @@ type ExplainCommissionInput struct {
 }
 
 func registerCommissions(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListCommissionsInput, CommissionList]{Name: "list_commissions", Summary: "按营业日查询提成与解释", Kind: ops.Read, Permission: perm.PerformanceView, AI: ops.AIDirect, Handle: listCommissions})
+	ops.Register(r, ops.Operation[ListCommissionsInput, CommissionList]{Name: "list_commissions", Summary: "按营业日查询提成与解释", Kind: ops.Read, Permission: perm.PerformanceView, ScopedBy: perm.PerformanceView, AI: ops.AIDirect, Handle: listCommissions})
 	ops.Register(r, ops.Operation[ExplainCommissionInput, Commission]{Name: "explain_commission", Summary: "按 ID 查看一笔提成的来源、基数、命中规则和方案版本", Kind: ops.Read, Permission: perm.PerformanceView, AI: ops.AIDirect, Handle: explainCommission})
 }
 
