@@ -138,7 +138,11 @@ func TestScopedByOnlyOnDirectReadsWithANote(t *testing.T) {
 		mutate func(*ops.Operation[in, out])
 		want   string
 	}{
-		"write":           {func(o *ops.Operation[in, out]) { o.Kind = ops.Write; o.AI = ops.AIDraft; o.ScopedBy = "performance.view" }, "only AI direct reads can declare"},
+		"write": {func(o *ops.Operation[in, out]) {
+			o.Kind = ops.Write
+			o.AI = ops.AIDraft
+			o.ScopedBy = "performance.view"
+		}, "only AI direct reads can declare"},
 		"read not for AI": {func(o *ops.Operation[in, out]) { o.AI = ops.AINone; o.ScopedBy = "performance.view" }, "only AI direct reads can declare"},
 		"no scope note":   {func(o *ops.Operation[in, out]) { o.ScopedBy = "thing.view" }, `no scope note for permission "thing.view"`},
 	}
