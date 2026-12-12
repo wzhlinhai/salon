@@ -35,6 +35,9 @@ const (
 	// StreamChoices 是填槽位工具（工单 #615）给员工出了一张点选卡片（data: {"card": {tool_call_id, op, slots, fields, …}, "run_id": …}）；
 	// 回答存库后重新取会话时同一张卡片挂在这条回答的 choices 里，员工点选后调 submit_fill（带 message_id 和 tool_call_id）。
 	StreamChoices = "choices"
+	// StreamCard 是一次只读工具调成功、出了一张结果卡片（工单 #616 第三部分）（data: {"card": {tool_call_id, kind, op, params}, "run_id": …}）；
+	// 卡片不带结果，前端按 op 和 params 用本人权限再取数。回答存库后重新取会话时同一张卡片挂在这条回答的 cards 里。
+	StreamCard = "card"
 	// StreamDone 是这次回答已处理完（存库、失败、被撤回或会话被删都算），前端重新取会话（data: {"outcome":…,"run_id":…}，见 StreamOutcome）。
 	StreamDone = "done"
 )
@@ -315,7 +318,7 @@ func writeSSE(w http.ResponseWriter, event StreamEvent) error {
 			Action json.RawMessage `json:"action"`
 			RunID  string          `json:"run_id"`
 		}{action, event.RunID}
-	case StreamChoices:
+	case StreamChoices, StreamCard:
 		card := json.RawMessage(event.Text)
 		data = struct {
 			Card  json.RawMessage `json:"card"`

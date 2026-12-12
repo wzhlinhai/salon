@@ -130,6 +130,8 @@ type Answer struct {
 	// Choices 是填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；每张是 slotfill.Card 的 JSON，带出卡的 tool_call_id。
 	// 卡片里有候选顾客的姓名，只给人看：发给模型的工具结果里已经去掉。
 	Choices []json.RawMessage `json:"choices,omitempty"`
+	// Cards 是这次回答里只读工具出的结果卡片（工单 #616），按调用顺序；卡片只带操作名和参数，前端按本人权限再取数。
+	Cards []ResultCard `json:"cards,omitempty"`
 	// Skills 是这次回答里成功加载过的技能：名字到加载次数。只给技能使用统计，不进接口的返回。
 	Skills map[string]int `json:"-"`
 }
@@ -378,6 +380,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	answerActions := []aidirect.ActionView{}
 	executedCalls := map[string]bool{}
 	var answerChoices []json.RawMessage
+	var answerCards []ResultCard
 	isDraftCall := func(name string) bool {
 		return name == "update_draft_params" || c.registry.DraftTool(name) || c.registry.FillTool(name)
 	}
@@ -439,8 +442,25 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				return withNote(raw, res.Note), nil
 			}
 			raw, err := c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
-			if err != nil || !c.registry.FillTool(call.Name) {
+			if err != nil {
 				return raw, err
+			}
+			if card := resultCard(call.Name, call.ID, call.Arguments); card != nil {
+				actionsMu.Lock()
+				repeated := sameCard(answerCards, *card)
+				if !repeated {
+					answerCards = append(answerCards, *card)
+				}
+				actionsMu.Unlock()
+				if !repeated && c.stream != nil {
+					if text, err := json.Marshal(card); err == nil {
+						c.stream(StreamEvent{Kind: StreamCard, Text: string(text)})
+					}
+				}
+				return withCardNote(raw), nil
+			}
+			if !c.registry.FillTool(call.Name) {
+				return raw, nil
 			}
 			raw, card := takeChoices(raw, call.ID)
 			if card != nil {
@@ -634,7 +654,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
-	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Choices: answerChoices, Skills: skillLoads}, nil
+	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Choices: answerChoices, Cards: answerCards, Skills: skillLoads}, nil
 }
 
 // staffWords 是员工本轮自己说的话：最后一条回答之后的员工请求（不含运行追加的提醒和系统转来的说明），每句一条。
@@ -664,6 +684,24 @@ func withNote(raw json.RawMessage, note string) json.RawMessage {
 		return raw
 	}
 	fields["note"], _ = json.Marshal(note)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// withCardNote 在留了结果卡片的只读结果上加 card_note，告诉模型员工已经看到卡片。
+// 不用 note：顾客档案等结果自带 note 字段（员工写的备注），盖掉就丢了数据；结果里已有 card_note 或不是对象时原样返回。
+func withCardNote(raw json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return raw
+	}
+	if _, taken := fields[CardNoteField]; taken {
+		return raw
+	}
+	fields[CardNoteField], _ = json.Marshal(CardNote)
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return raw

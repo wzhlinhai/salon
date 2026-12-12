@@ -164,6 +164,7 @@ type AiConversationMessage struct {
 	FirstKeptOrdinal *int64
 	Choices          []byte
 	PageContext      *string
+	Cards            []byte
 }
 
 type AiCustomerCode struct {

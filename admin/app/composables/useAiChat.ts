@@ -2,6 +2,7 @@ import type { DraftView } from '~/composables/useDrafts'
 import type { components } from '~/utils/api'
 import type { AiAnalysis } from '~/utils/aiAnalysis'
 import type { FillCard } from '~/utils/fillCard'
+import type { ResultCard } from '~/utils/resultCard'
 import { newActionChanges } from '~/utils/dataChanged'
 
 // 一条对话记录。content 是显示给人看的话；修改草稿时发给 AI 的话另带草稿编号，由服务端存成 sent。
@@ -20,6 +21,8 @@ export interface ChatEntry {
   analyses?: AiAnalysis[]
   // AI 开单时后端认不准（重名顾客等）给的点选卡片（#615）；员工点一下补全，起好的草稿挂到这条回答的 drafts。没有时不放。
   choices?: FillCard[]
+  // AI 查到的报表、顾客、名单另画的结果卡片（#616）：只带操作和参数，卡片按本人权限再取数。没有时不放。
+  cards?: ResultCard[]
   failed?: boolean
 }
 
@@ -49,6 +52,7 @@ function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
     actions: m.actions?.length ? m.actions : undefined,
     analyses: m.analyses?.length ? m.analyses : undefined,
     choices: m.choices?.length ? m.choices : undefined,
+    cards: m.cards?.length ? m.cards : undefined,
     failed: m.failed || undefined
   }))
 }
