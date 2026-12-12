@@ -46,9 +46,11 @@ const (
 var AssertSharedPrefixForTest = assertSharedPrefix
 
 // 记忆模型的两条系统提示（召回、夜间整理）：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
-const (
-	MemoryRecallPromptForTest  = memoryRecallPrompt
-	MemoryNightlyPromptForTest = memoryNightlyPrompt
+var (
+	MemoryRecallPromptForTest          = memoryRecallPrompt
+	MemoryNightlyPromptForTest         = memoryNightlyPrompt
+	MemoryNightlyOrganizePromptForTest = memoryNightlyOrganizePrompt
+	MemoryNightlyPlanPromptForTest     = memoryNightlyPlanPrompt
 )
 
 // MCPArgsCheckForTest 返回外部工具参数检查（防护 3），让外部测试包直接断言它拒绝什么。
@@ -94,8 +96,19 @@ func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, stor
 	return func() { chatTracePurge = old }
 }
 
-// MaxNightlyRecordBytesForTest 是夜间整理里当天记录部分的字节预算。
-const MaxNightlyRecordBytesForTest = maxNightlyRecordBytes
+// 夜间整理的字节上限（#646）。
+const (
+	MaxNightlyBatchBytesForTest     = maxBatchBytes
+	MaxNightlyOrganizeBytesForTest  = maxOrganizeBytes
+	MaxNightlyBytesForTest          = maxNightlyBytes
+	MaxEvidenceBytesForTest         = maxEvidenceBytes
+	NightlyBehindAlertNightsForTest = nightlyBehindAlertNights
+)
+
+// SetNightlyLimitsForTest 调小一个 Runner 的夜间整理字节上限（每批、整理一次、一晚合计），让测试不用造几十万字节的记录。
+func SetNightlyLimitsForTest(r *Runner, batch, organize, total int) {
+	r.nightly = nightlyLimits{batch: batch, organize: organize, total: total}
+}
 
 const MaxRecordBytesForTest = maxRecordBytes
 

@@ -77,12 +77,14 @@ const (
 	alertMetricRetrying     = "retrying_events"
 	alertMetricDrafts       = "draft_rejections"
 	alertMetricLatency      = "answer_latency"
+	alertMetricMemoryBehind = "memory_nightly_behind"
 
 	alertToolMetricPrefix = "tool_errors:"
 )
 
-// TODO(#646)：夜间整理连续跳过 2 晚的告警。现在代码里没有结构化的「某晚整理被跳过」记录（跳过只写在整理会话的一句话里），
-// 不为它新加记录；#646 记下跳过后在 collectAlerts 里加一项，阈值是连续 2 晚。
+// nightlyBehindAlertNights 是夜间整理连续几晚没整理完就告警（#635）：一晚没整理完可能只是那天记录特别多，余下的下一晚接着做；
+// 连着两晚说明每天的量已经超过一晚能整理的上限、或模型连着出错，积压只会越来越多，要让店主知道。某批失败、整理失败算没整理完；只是花费用完不算（下一晚照常补）。
+const nightlyBehindAlertNights = 2
 
 // alertToolName 是能进提醒正文的工具名：以字母开头、只有字母数字和几个符号、不超过 64 字（纯数字的名字可能是手机号，不进正文）。工具名是模型写的，不合规的不进正文也不单独告警。
 var (
@@ -109,6 +111,8 @@ type alertCounts struct {
 	drafted, rejected int64
 	// 员工对话耗时：近 24 小时和前 7 天的回答数、中位数（毫秒）。
 	latency dbgen.AlertChatLatencyRow
+	// 夜间整理连续 nightlyBehindAlertNights 晚以上没整理完的收件箱数（#635）。
+	memoryBehind int64
 	// 行业趋势采集（#641，见 trend_alerts.go）。
 	trend trendAlertCounts
 }
@@ -183,6 +187,10 @@ func judgeAlerts(c alertCounts) []alertBreach {
 		out = append(out, alertBreach{alertMetricLatency, fmt.Sprintf("AI 回答变慢：近 24 小时员工对话的回答耗时中位数 %.1f 秒，前 7 天是 %.1f 秒（超过 %d 倍算慢）。细节看「设置」里的「AI 用量」。",
 			c.latency.RecentMedianMs/1000, c.latency.BaseMedianMs/1000, alertLatencyTimes)})
 	}
+	if c.memoryBehind > 0 {
+		out = append(out, alertBreach{alertMetricMemoryBehind, fmt.Sprintf("AI 记忆整理跟不上：有 %d 份 AI 记忆（门店的或员工的）的夜间整理连续 %d 晚以上没整理完，当天的记录超过了一晚能整理的上限，或者模型连着出错。没整理到的会留到下一晚接着做，但每天都这么多就会越积越多。每晚整理了什么看「AI 运行记录」里的夜间整理。",
+			c.memoryBehind, nightlyBehindAlertNights)})
+	}
 	out = append(out, trendBreaches(c.trend)...)
 	slices.SortFunc(out, func(a, b alertBreach) int { return strings.Compare(a.metric, b.metric) })
 	return out
@@ -217,6 +225,9 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 		StoreID: storeID, BaseFrom: timestamp(recentFrom.Add(-alertLatencyBaseWindow)), RecentFrom: timestamp(recentFrom), Until: timestamp(now),
 	})
 	if err != nil {
+		return c, err
+	}
+	if c.memoryBehind, err = q.AlertMemoryNightlyBehind(ctx, dbgen.AlertMemoryNightlyBehindParams{StoreID: storeID, MinSkips: nightlyBehindAlertNights}); err != nil {
 		return c, err
 	}
 	c.trend, err = readTrendAlertCounts(ctx, q, storeID, now)
