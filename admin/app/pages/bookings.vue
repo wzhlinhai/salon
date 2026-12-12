@@ -387,7 +387,7 @@ const booking = reactive({
   customer_phone: '',
   note: ''
 })
-const bookingEndError = computed(() => booking.end_time && booking.start_time && booking.end_time <= booking.start_time ? '结束时间要晚于开始时间' : undefined)
+const bookingEndError = computed(() => timeError(booking.end_time) ?? (booking.end_time && booking.start_time && booking.end_time <= booking.start_time ? '结束时间要晚于开始时间' : undefined))
 const selectedCustomer = ref<Customer | null>(null)
 const customerQuery = ref('')
 const customerResults = ref<Customer[]>([])
@@ -481,7 +481,7 @@ function clearCustomer() {
 }
 
 async function saveBooking() {
-  if (bookingEndError.value) return
+  if (timeError(booking.start_time) || bookingEndError.value) return
   await bookingEditor.save(async (current) => {
     const body: components['schemas']['CreateAppointmentInput'] = {
       staff_id: booking.staff_id,
@@ -511,7 +511,7 @@ async function saveBooking() {
 const blockEditor = useModalForm()
 const { open: blockOpen, saving: blockSaving } = blockEditor
 const blockForm = reactive({ staff_id: '', start_time: '', end_time: '', note: '' })
-const blockEndError = computed(() => blockForm.end_time && blockForm.start_time && blockForm.end_time <= blockForm.start_time ? '结束时间要晚于开始时间' : undefined)
+const blockEndError = computed(() => timeError(blockForm.end_time) ?? (blockForm.end_time && blockForm.start_time && blockForm.end_time <= blockForm.start_time ? '结束时间要晚于开始时间' : undefined))
 const blockDay = ref('')
 
 function openBlock(staffID: string, time: string) {
@@ -529,7 +529,7 @@ function chooseBlock() {
 }
 
 async function saveBlock() {
-  if (blockEndError.value) return
+  if (timeError(blockForm.start_time) || blockEndError.value) return
   await blockEditor.save(async (current) => {
     const body: components['schemas']['CreateBlockInput'] = {
       staff_id: blockForm.staff_id,
@@ -666,7 +666,7 @@ function askReschedule() {
 
 async function saveReschedule() {
   const id = detail.value?.id
-  if (!id) return
+  if (!id || timeError(reschedule.start_time) || timeError(reschedule.end_time)) return
   await rescheduleEditor.save(async (current) => {
     const body: components['schemas']['RescheduleAppointmentInput'] = {
       id,
@@ -936,7 +936,7 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="项目">
@@ -1017,7 +1017,7 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
@@ -1110,8 +1110,8 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
           <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>

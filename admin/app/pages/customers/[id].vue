@@ -649,7 +649,7 @@ onBeforeUnmount(() => {
               <section data-testid="customer-last">
                 <h2 class="sec mt-0!">最近服务</h2>
                 <ListSkeleton v-if="history.loading.value && !visits.length" :rows="2" />
-                <div v-else-if="!lastVisit" class="box text-sm text-muted">暂无服务记录</div>
+                <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
                 <div v-else class="box space-y-3">
                   <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekday(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
                   <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
     <USlideover v-model:open="logsOpen" title="修改记录">
       <template #body>
         <div data-testid="customer-logs" class="text-sm">
-          <p v-if="!logs.items.value.length" class="text-muted">暂无修改记录</p>
+          <EmptyState v-if="!logs.items.value.length" title="还没有修改记录" />
           <div v-for="{ entry, changes } in logEntries" :key="entry.id" data-testid="customer-log-entry" class="space-y-1 border-t border-default py-2 first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
               <span class="font-medium text-default">{{ actions[entry.action] || entry.action }}</span>

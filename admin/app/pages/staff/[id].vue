@@ -197,7 +197,7 @@ const moreItems = computed(() => {
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
               <h2 class="sec">最近服务</h2>
-              <p v-if="!recent.length" class="text-sm text-muted">本月暂无服务记录</p>
+              <EmptyState v-if="!recent.length" title="本月还没有服务记录" />
               <div v-else class="divide-y divide-default text-sm">
                 <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">
                   <span class="text-meta text-muted tabular-nums">{{ dayText(entry.business_date) }}</span>

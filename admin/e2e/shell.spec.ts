@@ -59,9 +59,10 @@ test('页面骨架：后台页顶上插画加标题，工作台页不放插画�
   const main = page.locator('#main')
   const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
   const left = () => main.evaluate(element => Math.round(element.getBoundingClientRect().left))
-  // 首页不再自己居中收窄：左边缘和其他页一样。
-  const homeLeft = await left()
-  const homeRight = await right()
+  // 首页不再自己居中收窄：内容的左右边缘和其他页一样（量首页内容本身，不量外面的 #main）。
+  const homeBox = await page.getByTestId('home-greeting').evaluate(element => element.parentElement!.getBoundingClientRect())
+  const homeLeft = Math.round(homeBox.left)
+  const homeRight = Math.round(homeBox.right)
 
   await page.goto('/staff')
   const header = page.getByTestId('page-header')

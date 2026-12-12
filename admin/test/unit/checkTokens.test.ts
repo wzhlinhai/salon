@@ -47,6 +47,11 @@ describe('全站一种空状态', () => {
     expect(why('pages/inbox.vue', '<p v-else class="mt-3 text-sm text-muted">还没有处理过的草稿。</p>')).toContain('空状态用 EmptyState')
     expect(why('components/A.vue', '<p v-if="!rows.length" class="px-3 py-2 text-sm text-muted">本月还没有提成</p>')).toContain('空状态用 EmptyState')
     expect(why('components/A.vue', '<div v-if="!cols.length" class="p-6 text-sm text-muted">没有可在职员工</div>')).toContain('空状态用 EmptyState')
+    expect(why('components/A.vue', '<p v-if="!logs.length" class="text-muted">暂无修改记录</p>')).toContain('空状态用 EmptyState')
+    expect(why('components/A.vue', '<p v-else-if="!items.length" class="px-2 text-muted">{{ q ? \'没有找到\' : \'还没有对话\' }}</p>')).toContain('空状态用 EmptyState')
+    expect(why('components/A.vue', '<p :class="x => x > 1" class="text-muted">还没有卡</p>')).toContain('空状态用 EmptyState')
+    expect(why('pages/a.vue', '<UTable :data="rows">\n  <template #empty>还没有班次</template>\n</UTable>')).toContain('表格空状态用 EmptyState')
+    expect(why('pages/a.vue', '<template #empty><EmptyState title="还没有班次" /></template>')).toEqual([])
   })
 
   it('写了理由的一行状态不拦，理由不能空', () => {

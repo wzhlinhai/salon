@@ -133,7 +133,7 @@ async function setArchived(item: Summary, value: boolean) {
         <div class="max-h-96 overflow-y-auto">
           <ListSkeleton v-if="loading && !items.length" :rows="3" />
           <LoadError v-else-if="loadError" title="历史对话加载失败" :hint="loadError" @retry="load()" />
-          <p v-else-if="!items.length" class="px-2 py-2 text-muted">{{ query.trim() ? '没有找到' : archived ? '没有归档的对话' : '还没有对话' }}</p>
+          <EmptyState v-else-if="!items.length" :title="query.trim() ? '没有找到' : archived ? '没有归档的对话' : '还没有对话'" class="px-2" />
           <section v-for="g in groups" v-else :key="g.key" class="mb-1">
             <p class="px-2 pt-2 pb-1 text-xs text-dimmed">{{ g.label }}</p>
             <ul>

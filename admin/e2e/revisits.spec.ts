@@ -61,7 +61,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   const stored = card.locator(`[data-revisit="${ids.stored}"]`)
   await stored.getByRole('button', { name: '已回访' }).click()
   await stored.getByRole('button', { name: '未接通' }).click()
-  await expect(card.getByText('今天的回访都处理完了。')).toBeVisible()
+  await expect(card.getByText('今天的回访都处理完了')).toBeVisible()
   await expect(card).toContainText('已处理 3')
   expect(marked).toEqual([
     { id: ids.card, status: 'done', reaction: 'booked' },

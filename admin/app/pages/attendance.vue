@@ -107,6 +107,7 @@ function openAddPunch(staff?: Schema['AttendanceSummary']) {
 }
 
 async function savePunch() {
+  if (timeError(punchForm.time)) return
   await addPunchForm.save(async (current) => {
     const staffId = punchForm.staff_id
     const { error } = await api.POST('/api/ops/add_punch', {
@@ -169,6 +170,7 @@ function openCreateShift() {
 }
 
 async function saveShift() {
+  if (timeError(newShift.start_time) || timeError(newShift.end_time)) return
   await createShiftForm.save(async (current) => {
     const { error } = await api.POST('/api/ops/create_shift', { body: { ...newShift } })
     if (error) {
@@ -339,7 +341,7 @@ onMounted(start)
             <template #actions-cell="{ row }">
               <UButton v-if="row.original.active" size="sm" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDeactivate(row.original)">停用</UButton>
             </template>
-            <template #empty>还没有班次</template>
+            <template #empty><EmptyState title="还没有班次" /></template>
             <template #loading>
               <ListSkeleton />
             </template>
@@ -361,7 +363,7 @@ onMounted(start)
             <template #actions-cell="{ row }">
               <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" @click="askAssign(row.original)">指定班次</UButton>
             </template>
-            <template #empty>还没有员工</template>
+            <template #empty><EmptyState title="还没有员工" /></template>
             <template #loading>
               <ListSkeleton />
             </template>
@@ -376,7 +378,7 @@ onMounted(start)
           <UFormField label="员工"><USelect v-model="punchForm.staff_id" :items="addPunchStaffItems" :disabled="!!addPunchTarget" aria-label="员工" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
             <UFormField label="日期"><DateInput v-model="punchForm.date" :max="calendarToday" class="w-full" /></UFormField>
-            <UFormField label="时间"><TimeInput v-model="punchForm.time" class="w-full" /></UFormField>
+            <UFormField label="时间" :error="timeError(punchForm.time)"><TimeInput v-model="punchForm.time" class="w-full" /></UFormField>
           </div>
           <UFormField label="原因"><UInput v-model="punchForm.reason" :maxlength="100" class="w-full" /></UFormField>
         </div>
@@ -393,8 +395,8 @@ onMounted(start)
         <div class="space-y-5">
           <UFormField label="名称"><UInput v-model="newShift.name" :maxlength="20" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="上班时间"><TimeInput v-model="newShift.start_time" class="w-full" /></UFormField>
-            <UFormField label="下班时间"><TimeInput v-model="newShift.end_time" class="w-full" /></UFormField>
+            <UFormField label="上班时间" :error="timeError(newShift.start_time)"><TimeInput v-model="newShift.start_time" class="w-full" /></UFormField>
+            <UFormField label="下班时间" :error="timeError(newShift.end_time)"><TimeInput v-model="newShift.end_time" class="w-full" /></UFormField>
           </div>
         </div>
       </template>

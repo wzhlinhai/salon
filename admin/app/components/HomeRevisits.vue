@@ -87,7 +87,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
       <span v-if="open.length" class="text-meta text-dimmed tabular-nums">{{ open.length }}</span>
       <span v-if="handled" class="ms-auto text-meta text-dimmed tabular-nums">已处理 {{ handled }}</span>
     </header>
-    <p v-if="!open.length" class="text-meta text-muted">今天的回访都处理完了。</p>
+    <EmptyState v-if="!open.length" title="今天的回访都处理完了" />
     <ul v-else class="flex flex-col gap-2">
       <li v-for="item in open" :key="item.id" class="rounded-card bg-elevated px-4 py-3" :data-revisit="item.id">
         <p class="flex flex-wrap items-baseline gap-x-2 text-sm">

@@ -1,6 +1,6 @@
 // 控件高两档（DESIGN.md「档位」）：xs、sm 紧凑 28，md、lg、xl 常规 36。电脑上用鼠标点，36 够了；收银、开单这类站着点的地方在平板上
 // 由 main.css 的 pointer: coarse 撑到 44，不靠在电脑上也画成 44（2026-12-12 店主嫌按钮大，把前台档并进常规档）。
-// lg、xl 只是比 md 字大一号、左右多留一点，高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
+// 按钮的 md、lg、xl 完全一样；输入框和下拉的 lg、xl 只是字大一号（text-base），高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
 const compact = 'min-h-7 py-0.5 px-2 text-meta gap-1'
 const regular = 'min-h-9 py-1 px-3 text-sm gap-2'
 const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: regular }, xl: { base: regular } }

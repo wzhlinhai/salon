@@ -347,7 +347,7 @@ async function remove() {
           <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
         </div>
         <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
-        <EmptyState v-if="!noted.length" title="暂无记忆条目" />
+        <EmptyState v-if="!noted.length" title="还没有记忆条目" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
             <details @toggle="toggle(file, $event)">

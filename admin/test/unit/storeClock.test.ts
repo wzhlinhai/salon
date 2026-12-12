@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { minutesLate, probablyNotComing, storeCalendarDay, storeClock, storeDateTime, storeDateTimeCell, storeInstant, storeMonth, storeTime } from '~/utils/storeClock'
-import { formatDate, formatStamp, normalizeTime, recencyOf, timeSlots } from '~/utils/datetime'
+import { formatDate, formatStamp, normalizeTime, recencyOf, timeError, timeSlots } from '~/utils/datetime'
 
 const start = '2026-11-27T14:00:00+08:00'
 const after = (minutes: number, seconds = 0) => new Date(start).getTime() + minutes * 60_000 + seconds * 1000
@@ -78,6 +78,15 @@ describe('钟点框认得的写法', () => {
     expect(normalizeTime('1430')).toBe('14:30')
     expect(normalizeTime('14：30')).toBe('14:30')
     expect(normalizeTime('09:30:00')).toBe('09:30')
+  })
+
+  it('钟点框交出的认不出的字挡住保存，空着和写对了不挡', () => {
+    expect(timeError('')).toBeUndefined()
+    expect(timeError(undefined)).toBeUndefined()
+    expect(timeError('14:30')).toBeUndefined()
+    expect(timeError('25:00')).toBe('写成 14:30 这样的钟点')
+    expect(timeError('下午三点')).toBe('写成 14:30 这样的钟点')
+    expect(timeError('930')).toBe('写成 14:30 这样的钟点')
   })
 
   it('不是钟点的写成空', () => {

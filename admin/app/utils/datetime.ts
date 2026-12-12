@@ -56,6 +56,11 @@ export function normalizeTime(text: string) {
   return `${String(hour).padStart(2, '0')}:${m[2]}`
 }
 
+// 钟点框里写了认不出的字（25:00、下午三点）时，框把原样的字交出来，表单用这句挡住保存，不悄悄当成没填。
+export function timeError(value: string | null | undefined) {
+  return value && normalizeTime(value) !== value ? '写成 14:30 这样的钟点' : undefined
+}
+
 // 钟点框下拉里的档：从 00:00 起每 step 分钟一档。
 export function timeSlots(step: number) {
   const out: string[] = []

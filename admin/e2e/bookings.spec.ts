@@ -121,7 +121,14 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(seeded.staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
-  await booking.getByLabel('结束时间', { exact: true }).fill(end)
+  // 选填的结束时间打错了不能悄悄当成没填：离开框就标红报错，保存挡住。
+  const endInput = booking.getByLabel('结束时间', { exact: true })
+  await endInput.fill('25:00')
+  await endInput.blur()
+  await expect(booking.getByText('写成 14:30 这样的钟点')).toBeVisible()
+  await expect(endInput).toHaveAttribute('aria-invalid', 'true')
+  await endInput.fill(end)
+  await expect(booking.getByText('写成 14:30 这样的钟点')).toBeHidden()
   // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
   const itemSearch = booking.getByLabel('搜索项目', { exact: true })
   if (await itemSearch.isVisible()) await itemSearch.fill(seeded.item.name)
