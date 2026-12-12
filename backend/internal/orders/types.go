@@ -53,11 +53,13 @@ type OrderStaffChangeSlot struct {
 
 // BookingConflict 是挂单占用与已有预约或私约占位的冲突，供前台改约或换人。
 type BookingConflict struct {
-	AppointmentID uuid.UUID `json:"appointment_id"`
-	Kind          string    `json:"kind" enum:"appointment,block"`
-	Staff         staff.Ref `json:"staff"`
-	StartsAt      time.Time `json:"starts_at"`
-	EndsAt        time.Time `json:"ends_at"`
+	AppointmentID uuid.UUID  `json:"appointment_id"`
+	Kind          string     `json:"kind" enum:"appointment,block"`
+	Staff         staff.Ref  `json:"staff"`
+	StartsAt      time.Time  `json:"starts_at"`
+	EndsAt        time.Time  `json:"ends_at"`
+	CustomerID    *uuid.UUID `json:"customer_id" nullable:"true" doc:"预约的顾客；私约占位为空"`
+	OccupiedUntil time.Time  `json:"occupied_until" doc:"这张单占这位员工到几点；比 starts_at 晚出来的就是预约会晚多少"`
 }
 
 // OrderGroupbuy 是一张单上关联的团购券及其平台购买价、门店标价和抵扣金额。

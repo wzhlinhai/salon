@@ -31,6 +31,10 @@ type WalkinBookingConflict struct {
 	StaffName     string
 	StartsAt      time.Time
 	EndsAt        time.Time
+	// CustomerID 是预约的顾客；私约占位为空。
+	CustomerID *uuid.UUID
+	// OccupiedUntil 是这张挂单占这位员工到几点，比预约开始晚出来的就是预约会晚多少。
+	OccupiedUntil time.Time
 }
 
 type walkinLine struct {
@@ -148,6 +152,7 @@ func WalkinConflicts(ctx context.Context, env ops.Env, occupancies []WalkinOccup
 			out = append(out, WalkinBookingConflict{
 				OrderID: occ.OrderID, AppointmentID: row.AppointmentID, Kind: row.Kind,
 				StaffID: row.StaffID, StaffName: row.StaffName, StartsAt: row.StartsAt.Time, EndsAt: row.EndsAt.Time,
+				CustomerID: row.CustomerID, OccupiedUntil: occ.EndsAt,
 			})
 		}
 	}

@@ -113,6 +113,8 @@ interface Row {
   // serving 实心点，late 黄签，hold 私约占位。
   state: 'serving' | 'late' | 'waiting' | 'hold'
   tag: string
+  // 撞单：会晚几分、撞的是哪一条；只有到店开的单有。
+  clash?: string
   remain: string
   customerId: string | null
   note: string
@@ -159,8 +161,15 @@ const rows = computed<Row[]>(() => {
       return new Date(entry.starts_at).getTime() <= now.value + WINDOW && !probablyNotComing(entry.starts_at, now.value)
     })
     .map(appointmentRow)
+  const byID = new Map(entries.value.map(entry => [entry.id, entry]))
   for (const walk of walkIns.value) {
     const left = -minutesFrom(walk.ends_at)
+    // 设计审查 P1-6：手上这单撞上后面的预约，和收银那一行写同一句「会晚 15 分（15:00 黄梓涵）」。
+    const clash = lateText(walk.conflicts.map(c => ({
+      startsAt: c.starts_at,
+      until: walk.ends_at,
+      who: c.kind === 'block' ? '私约' : byID.get(c.appointment_id)?.customer?.name || UNNAMED_CUSTOMER
+    })))
     list.push({
       key: `walk-${walk.order_id}`,
       at: new Date(walk.starts_at).getTime(),
@@ -172,6 +181,7 @@ const rows = computed<Row[]>(() => {
       items: '',
       state: 'serving',
       tag: '',
+      clash,
       remain: left > 0 ? `还要 ${left} 分钟` : '',
       customerId: walk.customer?.id ?? null,
       note: '',
@@ -276,6 +286,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
               <span class="font-medium">{{ row.title }}</span>
               <span v-if="row.items">{{ row.items }}</span>
               <span v-if="row.tag" class="tag bg-tag-yellow">{{ row.tag }}</span>
+              <span v-if="row.clash" class="tag max-w-full bg-tag-yellow" :title="row.clash"><span data-testid="clash" class="min-w-0 truncate">{{ row.clash }}</span></span>
               <!-- 没有第二行（散客、占位）时，还要多久跟在名字后面，一位只占一行。 -->
               <span v-if="row.remain && !detail(row)" class="text-meta text-muted">{{ row.remain }}</span>
             </p>

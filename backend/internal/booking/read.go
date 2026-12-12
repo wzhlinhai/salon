@@ -282,9 +282,24 @@ func loadWalkinViews(ctx context.Context, env ops.Env, staffID *uuid.UUID, from,
 	for _, row := range customerRows {
 		customersByID[row.ID] = row
 	}
+	// WalkinConflicts 按候选的开始时间逐条比，同一段占用的冲突已经按开始时间排好。
+	found, err := WalkinConflicts(ctx, env, filtered)
+	if err != nil {
+		return nil, err
+	}
+	type occupancyKey struct{ orderID, staffID uuid.UUID }
+	conflicts := map[occupancyKey][]WalkinConflictRef{}
+	for _, c := range found {
+		key := occupancyKey{c.OrderID, c.StaffID}
+		conflicts[key] = append(conflicts[key], WalkinConflictRef{AppointmentID: c.AppointmentID, Kind: c.Kind, StartsAt: c.StartsAt})
+	}
 	out := make([]WalkinOccupancyView, 0, len(filtered))
 	for _, row := range filtered {
-		view := WalkinOccupancyView{OrderID: row.OrderID, Staff: names[row.StaffID], StartsAt: row.StartsAt, EndsAt: row.EndsAt}
+		refs := conflicts[occupancyKey{row.OrderID, row.StaffID}]
+		if refs == nil {
+			refs = []WalkinConflictRef{}
+		}
+		view := WalkinOccupancyView{OrderID: row.OrderID, Staff: names[row.StaffID], StartsAt: row.StartsAt, EndsAt: row.EndsAt, Conflicts: refs}
 		// 没有手机号的是未识别顾客（散客），不给顾客。
 		if customer, ok := customersByID[row.CustomerID]; ok && customer.Phone != nil {
 			view.Customer = customerRef(env, row.CustomerID, customer)
