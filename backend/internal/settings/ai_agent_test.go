@@ -20,18 +20,18 @@ func TestAIAgentSettingDefaultsAndRanges(t *testing.T) {
 		max   float64
 		label string
 	}{
-		{settings.KeyAICouponLinkWaitMinutes, 30, 5, 240, "团购券核销后多久查关联"},
-		{settings.KeyAIHandoverRemindMinutes, 30, 5, 240, "交办多久没处理再提醒"},
-		{settings.KeyAIHandoverManagerMarginMinutes, 15, 0, 120, "交办离时限多久交店长"},
-		{settings.KeyAIHandoverMaxReminders, 3, 1, 20, "交办没处理最多提醒几次"},
-		{settings.KeyAIDailyCostLimitYuan, 100, 0, 1000000, "AI 每天最多花多少钱"},
-		{settings.KeyAIWrapUpMarginSeconds, 60, 10, 60, "AI 运行离期限多久开始收尾"},
-		{settings.KeyAIBudgetStoreRunCents, 300, 0, 100000, "门店 AI 一次运行最多花多少钱"},
-		{settings.KeyAIBudgetStaffRunCents, 200, 0, 100000, "员工 AI 一次运行最多花多少钱"},
-		{settings.KeyAIBudgetConversationCents, 300, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
-		{settings.KeyAIBudgetSubRunCents, 100, 0, 100000, "AI 一个子运行最多花多少钱"},
-		{settings.KeyAIDelegateHintReads, 5, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
-		{settings.KeyAIBrowseDailyPages, 200, 1, 5000, "AI 每天最多翻多少页商家后台"},
+		{settings.KeyAICouponLinkWaitMinutes, 30, 5, 240, "团购券关联检查等待时间"},
+		{settings.KeyAIHandoverRemindMinutes, 30, 5, 240, "交办再提醒间隔"},
+		{settings.KeyAIHandoverManagerMarginMinutes, 15, 0, 120, "交办转店长提前时间"},
+		{settings.KeyAIHandoverMaxReminders, 3, 1, 20, "交办最多提醒次数"},
+		{settings.KeyAIDailyCostLimitYuan, 100, 0, 1000000, "AI 每日费用上限"},
+		{settings.KeyAIWrapUpMarginSeconds, 60, 10, 60, "AI 运行收尾提前秒数"},
+		{settings.KeyAIBudgetStoreRunCents, 300, 0, 100000, "门店 AI 单次运行费用上限"},
+		{settings.KeyAIBudgetStaffRunCents, 200, 0, 100000, "员工 AI 单次运行费用上限"},
+		{settings.KeyAIBudgetConversationCents, 300, 0, 100000, "员工 AI 单次回答费用上限"},
+		{settings.KeyAIBudgetSubRunCents, 100, 0, 100000, "AI 子运行费用上限"},
+		{settings.KeyAIDelegateHintReads, 5, 1, 50, "子运行提醒的直接查询次数"},
+		{settings.KeyAIBrowseDailyPages, 200, 1, 5000, "AI 每日商家后台浏览页数上限"},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)
@@ -48,11 +48,11 @@ func TestAIDigestSettings(t *testing.T) {
 	s := open(t)
 	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
 	daily := setting(t, r, settings.KeyAIDailyDigestAt)
-	if daily["group"] != "ai" || daily["kind"] != "time" || daily["label"] != "当日汇总几点发" || daily["value"] != "09:30" || daily["default"] != "09:30" || daily["is_default"] != true {
+	if daily["group"] != "ai" || daily["kind"] != "time" || daily["label"] != "当日汇总发送时间" || daily["value"] != "09:30" || daily["default"] != "09:30" || daily["is_default"] != true {
 		t.Fatalf("daily digest = %v", daily)
 	}
 	weekday := setting(t, r, settings.KeyAIWeeklyDigestWeekday)
-	if weekday["group"] != "ai" || weekday["kind"] != "choice" || weekday["label"] != "每周汇总星期几发" || weekday["value"] != "mon" || weekday["default"] != "mon" || weekday["is_default"] != true {
+	if weekday["group"] != "ai" || weekday["kind"] != "choice" || weekday["label"] != "每周汇总发送日" || weekday["value"] != "mon" || weekday["default"] != "mon" || weekday["is_default"] != true {
 		t.Fatalf("weekly weekday = %v", weekday)
 	}
 	options := weekday["options"].([]any)
@@ -60,7 +60,7 @@ func TestAIDigestSettings(t *testing.T) {
 		t.Fatalf("weekday options = %v", options)
 	}
 	weekly := setting(t, r, settings.KeyAIWeeklyDigestAt)
-	if weekly["group"] != "ai" || weekly["kind"] != "time" || weekly["label"] != "每周汇总几点发" || weekly["value"] != "09:30" || weekly["default"] != "09:30" || weekly["is_default"] != true {
+	if weekly["group"] != "ai" || weekly["kind"] != "time" || weekly["label"] != "每周汇总发送时间" || weekly["value"] != "09:30" || weekly["default"] != "09:30" || weekly["is_default"] != true {
 		t.Fatalf("weekly digest = %v", weekly)
 	}
 }
@@ -69,7 +69,7 @@ func TestAIOffDutyNowRedirectSetting(t *testing.T) {
 	s := open(t)
 	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
 	got := setting(t, r, settings.KeyAIOffDutyNowRedirect)
-	if got["group"] != "ai" || got["kind"] != "choice" || got["label"] != "不在班的人收到立即通知" {
+	if got["group"] != "ai" || got["kind"] != "choice" || got["label"] != "不在班收件人的立即通知" {
 		t.Fatalf("off-duty redirect = %v", got)
 	}
 	if got["value"] != "same_position_then_manager" || got["default"] != "same_position_then_manager" || got["is_default"] != true {
@@ -79,9 +79,9 @@ func TestAIOffDutyNowRedirectSetting(t *testing.T) {
 		value string
 		label string
 	}{
-		{"same_position_then_manager", "当班同岗位，没有就交店长"},
-		{"manager", "只交当班店长"},
-		{"off", "不改送"},
+		{"same_position_then_manager", "转当班同岗位，无则转店长"},
+		{"manager", "转当班店长"},
+		{"off", "不转送"},
 	}
 	options := got["options"].([]any)
 	if len(options) != len(want) {
@@ -93,7 +93,7 @@ func TestAIOffDutyNowRedirectSetting(t *testing.T) {
 			t.Fatalf("option %d = %v, want %s/%s", i, option, tc.value, tc.label)
 		}
 	}
-	if bad := s.change(s.owner, settings.KeyAIOffDutyNowRedirect, "invalid", day(0), 409); bad.Detail() != "不在班的人收到立即通知的做法无效" {
+	if bad := s.change(s.owner, settings.KeyAIOffDutyNowRedirect, "invalid", day(0), 409); bad.Detail() != "不在班收件人的立即通知的做法无效" {
 		t.Fatal(bad)
 	}
 	for _, tc := range want {
@@ -115,7 +115,7 @@ func TestAIRevisitSettings(t *testing.T) {
 	s := open(t)
 	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
 	at := setting(t, r, settings.KeyAIRevisitListAt)
-	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "回访清单几点出" || at["value"] != "09:30" || at["is_default"] != true {
+	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "回访清单生成时间" || at["value"] != "09:30" || at["is_default"] != true {
 		t.Fatalf("revisit list at = %v", at)
 	}
 	cases := []struct {
@@ -125,10 +125,10 @@ func TestAIRevisitSettings(t *testing.T) {
 		label    string
 		badAbove int
 	}{
-		{settings.KeyAIRevisitLapsedDays, 60, 1, 3650, "多少天没来算好久没来", 3651},
-		{settings.KeyAIRevisitCardIdleDays, 14, 0, 365, "卡里有余量的顾客多少天没来才列", 366},
-		{settings.KeyAIRevisitCooldownDays, 30, 0, 365, "回访过的顾客多久不再列", 366},
-		{settings.KeyAIRevisitPerStaff, 3, 0, 20, "每位员工每天回访几位", 21},
+		{settings.KeyAIRevisitLapsedDays, 60, 1, 3650, "流失判定天数", 3651},
+		{settings.KeyAIRevisitCardIdleDays, 14, 0, 365, "有余量卡顾客未到店天数", 366},
+		{settings.KeyAIRevisitCooldownDays, 30, 0, 365, "回访冷却天数", 366},
+		{settings.KeyAIRevisitPerStaff, 3, 0, 20, "每员工每日回访人数", 21},
 	}
 	for _, tc := range cases {
 		got := setting(t, r, tc.key)
@@ -142,7 +142,7 @@ func TestAIRevisitSettings(t *testing.T) {
 			t.Fatal(bad)
 		}
 	}
-	if bad := s.change(s.owner, settings.KeyAIRevisitListAt, "9点半", day(0), 409); bad.Detail() != "回访清单几点出的格式是 \"HH:MM\"" {
+	if bad := s.change(s.owner, settings.KeyAIRevisitListAt, "9点半", day(0), 409); bad.Detail() != "回访清单生成时间的格式是 \"HH:MM\"" {
 		t.Fatal(bad)
 	}
 	s.change(s.owner, settings.KeyAIRevisitListAt, "10:15", day(0), 200)
@@ -166,11 +166,11 @@ func TestAIPayrollPrecheckSettings(t *testing.T) {
 	s := open(t)
 	r := s.Call(t, s.Owner, "get_settings", map[string]any{}, 200)
 	at := setting(t, r, settings.KeyAIPayrollPrecheckAt)
-	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "工资锁定前检查几点做" || at["value"] != "10:00" || at["is_default"] != true {
+	if at["group"] != "ai" || at["kind"] != "time" || at["label"] != "工资锁定前检查时间" || at["value"] != "10:00" || at["is_default"] != true {
 		t.Fatalf("precheck at = %v", at)
 	}
 	days := setting(t, r, settings.KeyAIPayrollPrecheckDays)
-	if days["group"] != "ai" || days["kind"] != "integer" || days["label"] != "工资自动锁定前几天提醒检查" || days["hint"] == "" {
+	if days["group"] != "ai" || days["kind"] != "integer" || days["label"] != "工资锁定前提醒提前天数" || days["hint"] == "" {
 		t.Fatalf("precheck days = %v", days)
 	}
 	if days["value"] != float64(2) || days["default"] != float64(2) || days["min"] != float64(0) || days["max"] != float64(10) || days["is_default"] != true {
@@ -182,7 +182,7 @@ func TestAIPayrollPrecheckSettings(t *testing.T) {
 	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckDays, -1, day(0), 409); bad.Detail() == "" {
 		t.Fatal(bad)
 	}
-	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "10点", day(0), 409); bad.Detail() != "工资锁定前检查几点做的格式是 \"HH:MM\"" {
+	if bad := s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "10点", day(0), 409); bad.Detail() != "工资锁定前检查时间的格式是 \"HH:MM\"" {
 		t.Fatal(bad)
 	}
 	s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "08:45", day(0), 200)
@@ -203,7 +203,7 @@ func TestAIDailyCostLimitRejectsOutOfRange(t *testing.T) {
 	s := open(t)
 	for _, value := range []int{-1, 1000001} {
 		r := s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": value, "effective_from": "2026-12-31"}, 409)
-		if want := "AI 每天最多花多少钱须为 0 到 1000000 的整数"; r.Detail() != want {
+		if want := "AI 每日费用上限须为 0 到 1000000 的整数"; r.Detail() != want {
 			t.Fatalf("value %d: detail = %q, want %q", value, r.Detail(), want)
 		}
 	}
@@ -218,13 +218,13 @@ func TestAIRunGuardSettingsRejectOutOfRangeValues(t *testing.T) {
 		min, max int
 		label    string
 	}{
-		{settings.KeyAIWrapUpMarginSeconds, 10, 60, "AI 运行离期限多久开始收尾"},
-		{settings.KeyAIBudgetStoreRunCents, 0, 100000, "门店 AI 一次运行最多花多少钱"},
-		{settings.KeyAIBudgetStaffRunCents, 0, 100000, "员工 AI 一次运行最多花多少钱"},
-		{settings.KeyAIBudgetConversationCents, 0, 100000, "员工 AI 对话一次回答最多花多少钱"},
-		{settings.KeyAIBudgetSubRunCents, 0, 100000, "AI 一个子运行最多花多少钱"},
-		{settings.KeyAIDelegateHintReads, 1, 50, "门店 AI 直接查几次后提醒派子运行"},
-		{settings.KeyAIBrowseDailyPages, 1, 5000, "AI 每天最多翻多少页商家后台"},
+		{settings.KeyAIWrapUpMarginSeconds, 10, 60, "AI 运行收尾提前秒数"},
+		{settings.KeyAIBudgetStoreRunCents, 0, 100000, "门店 AI 单次运行费用上限"},
+		{settings.KeyAIBudgetStaffRunCents, 0, 100000, "员工 AI 单次运行费用上限"},
+		{settings.KeyAIBudgetConversationCents, 0, 100000, "员工 AI 单次回答费用上限"},
+		{settings.KeyAIBudgetSubRunCents, 0, 100000, "AI 子运行费用上限"},
+		{settings.KeyAIDelegateHintReads, 1, 50, "子运行提醒的直接查询次数"},
+		{settings.KeyAIBrowseDailyPages, 1, 5000, "AI 每日商家后台浏览页数上限"},
 	}
 	for _, tc := range cases {
 		want := fmt.Sprintf("%s须为 %d 到 %d 的整数", tc.label, tc.min, tc.max)

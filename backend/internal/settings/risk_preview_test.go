@@ -14,12 +14,12 @@ func TestChangeSettingPreview(t *testing.T) {
 	today := settings.Date(s.Now()).Format(time.DateOnly)
 	p, perr := s.DraftPreview(t, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": today})
 	if perr != nil || p["title"] != "修改门店设置「高风险草稿双人确认」，"+today+" 起执行" ||
-		optest.PreviewRow(p, "高风险草稿双人确认") != "不强制（默认） → 必须另一人确认" || optest.PreviewRow(p, "生效日") != today {
+		optest.PreviewRow(p, "高风险草稿双人确认") != "不强制（默认） → 另一人确认" || optest.PreviewRow(p, "生效日") != today {
 		t.Fatal(p, perr)
 	}
 	s.Call(t, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": today}, 200)
 	p, perr = s.DraftPreview(t, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": nil, "effective_from": today})
-	if perr != nil || optest.PreviewRow(p, "高风险草稿双人确认") != "必须另一人确认 → 不强制（默认）" {
+	if perr != nil || optest.PreviewRow(p, "高风险草稿双人确认") != "另一人确认 → 不强制（默认）" {
 		t.Fatal(p, perr)
 	}
 	yesterday := settings.Date(s.Now()).AddDate(0, 0, -1).Format(time.DateOnly)
@@ -38,7 +38,7 @@ func TestChangeSettingsPreview(t *testing.T) {
 	today := settings.Date(s.Now()).Format(time.DateOnly)
 	changes := []any{map[string]any{"key": "draft_dual_confirm", "value": "on"}, map[string]any{"key": settings.KeyPointsPerRechargeYuan, "value": 2}}
 	p, perr := s.DraftPreview(t, s.Owner, "change_settings", map[string]any{"effective_from": today, "changes": changes})
-	if perr != nil || p["title"] != "一次修改 2 项门店设置，"+today+" 起执行" || optest.PreviewRow(p, "高风险草稿双人确认") != "不强制（默认） → 必须另一人确认" ||
+	if perr != nil || p["title"] != "一次修改 2 项门店设置，"+today+" 起执行" || optest.PreviewRow(p, "高风险草稿双人确认") != "不强制（默认） → 另一人确认" ||
 		!strings.HasSuffix(optest.PreviewRow(p, "充值积分"), " → 2") {
 		t.Fatal(p, perr)
 	}

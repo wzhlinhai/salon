@@ -23,7 +23,7 @@ func init() {
 	for _, o := range AIDirectOperations {
 		Declare(Def{
 			Group: GroupAI, Key: AIDirectKeyPrefix + o.Operation, Label: "AI 直接执行：" + o.Label, Kind: KindChoice, Default: "on",
-			Options: []ChoiceOption{{Value: "on", Label: "AI 直接办"}, {Value: "off", Label: "只起草，等人确认"}},
+			Options: []ChoiceOption{{Value: "on", Label: "AI 直接执行"}, {Value: "off", Label: "仅起草待确认"}},
 			Hint:    o.Hint + "。只在员工自己的对话里生效，办完 AI 会告诉员工可以撤回；关闭后 AI 只起草，由人确认。",
 		})
 	}

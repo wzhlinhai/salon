@@ -133,7 +133,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 ## 门店设置（ADR-0002）
 
-- 设置值支持 time（时刻）、time_range（时段）、choice（Options 中的字符串）、integer（Min/Max 内的非负整数）和 text（单行文字，可为空，最多 Max 个字符）。`member_price_rule` 默认会员价优先，也可取较低价；`points_per_recharge_yuan` 为每积一分所需充值本金元数，默认 0（不积分），范围 0–100000。开卡、充值和升级补差价按当日规则积分，赠送金、转余额和调整余额不积分。`guest_count_split` 默认将客次记给第一个岗位的员工，也可选择单上员工均分，当天可生效。`performance_split` 默认按岗位比例分多人业绩，也可选择均分，项目没设岗位比例时均分；还可选择“每人各记全额”，一个项目几个人做时每个岗位上的员工都记全额，全店业绩合计会大于实收；`commission_split` 默认“跟业绩分法一样”，也可选择均分或按岗位比例，只在 `performance_split` 为“每人各记全额”时起作用，其他分法下提成总跟业绩一样，项目没设岗位比例时按均分；结账时随业绩一起按快照留存，之后改设置不影响已结账的单。`performance_ratio_*` 为九种支付方式各自的 0–100 业绩比例，本金、现金、银联、微信、支付宝、团购和挂账默认 100%，赠送金和红包默认 0%；购买次数、赠送次数的耗卡业绩比例默认分别为 100%、0%，均可当天生效。退卡赠送金 `card_refund_bonus` 默认不退、作废，可选择扣回未被撤单退回的消费赠送金；`card_refund_fee_percent` 为 0–100 的退款手续费百分比，默认 0，当天可生效。撤单授权窗口 `void_window_minutes` 为 0（默认关闭）或 1–60 分钟，当天可生效。
+- 设置值支持 time（时刻）、time_range（时段）、choice（Options 中的字符串）、integer（Min/Max 内的非负整数）和 text（单行文字，可为空，最多 Max 个字符）。`member_price_rule` 默认会员价优先，也可取较低价；`points_per_recharge_yuan` 为每积一分所需充值本金元数，默认 0（不积分），范围 0–100000。开卡、充值和升级补差价按当日规则积分，赠送金、转余额和调整余额不积分。`guest_count_split` 默认将客次记给第一个岗位的员工，也可选择单上员工均分，当天可生效。`performance_split` 默认按岗位比例分多人业绩，也可选择均分，项目没设岗位比例时均分；还可选择“每人各记全额”，一个项目几个人做时每个岗位上的员工都记全额，全店业绩合计会大于实收；`commission_split` 默认“与业绩一致”，也可选择均分或按岗位比例，只在 `performance_split` 为“每人各记全额”时起作用，其他分法下提成总跟业绩一样，项目没设岗位比例时按均分；结账时随业绩一起按快照留存，之后改设置不影响已结账的单。`performance_ratio_*` 为九种支付方式各自的 0–100 业绩比例，本金、现金、银联、微信、支付宝、团购和挂账默认 100%，赠送金和红包默认 0%；购买次数、赠送次数的耗卡业绩比例默认分别为 100%、0%，均可当天生效。退卡赠送金 `card_refund_bonus` 默认不退、作废，可选择扣回未被撤单退回的消费赠送金；`card_refund_fee_percent` 为 0–100 的退款手续费百分比，默认 0，当天可生效。撤单授权窗口 `void_window_minutes` 为 0（默认关闭）或 1–60 分钟，当天可生效。
 - 项目类别是门店数据，不是设置项：门店自行维护类别名称、0–100 的类别比例和启用状态，名称在门店内唯一。项目可以归一个类别，也可以不归类；停用的类别不能再新设到项目上，已经设了的项目保留。加项目行时把项目当时的类别和该类别比例复制到项目行，之后改项目的类别或类别的比例都不影响已经加的行。
 - 工资自动锁定日 `payroll_auto_lock_day` 为每月几号自动锁定上个月的工资，1–28，默认 15，当天可生效。
 - 考勤宽限分钟 `attendance_grace_minutes` 默认 0，范围 0–60，当天可生效，仅决定迟到、早退是否计异常。
@@ -358,7 +358,7 @@ performance_entries.member 在非 sale 时必填，既有非销售行迁移为 f
 
 耗卡业绩（consume）按扣次支付所关联次数流水的购买次数或赠送次数，取 card_items 随卡留存的单次金额，乘单的快照比例、再乘项目行留存的类别比例，分给岗位员工；单次金额为零时不记。项目业绩同样乘支付方式比例和类别比例，两者一起只四舍五入一次到分；手工费和销售业绩的类别比例固定为 100。手工费（labor）对所有有效项目行按次计，包括扣次行，取加项目时留存的固定金额，或结账项目行价格（折扣前，含会员价）的百分比，四舍五入到分后按相同岗位规则分配；无人或已填岗位权重和为零时不记门店手工费。零手工费不记。`performance_split` 为 full 时，项目业绩和耗卡业绩的每个已填岗位各记整格，手工费仍和 by_position 一样只分一次，避免重复支付手工费。
 
-每条 item、consume 业绩同时留存提成份额 `commission_paid_amount` 和提成业绩 `commission_amount`。`commission_split` 为跟业绩分法一样（默认）、`performance_split` 不是 full，或其他分法时，两者等于 paid_amount、amount；只在 `performance_split` 为 full 且 `commission_split` 为均分或按岗位比例时，提成份额按该分法重新分格子（与业绩分配同样先向下取整、余数给最前岗位，按岗位比例在缺少比例时回退均分），提成业绩由提成份额乘支付方式比例和类别比例一次四舍五入得到。门店未分配记录、手工费和销售业绩的 commission_* 总等于 paid_amount、amount。业绩本身仍用 paid_amount、amount 计算和展示。
+每条 item、consume 业绩同时留存提成份额 `commission_paid_amount` 和提成业绩 `commission_amount`。`commission_split` 为与业绩一致（默认）、`performance_split` 不是 full，或其他分法时，两者等于 paid_amount、amount；只在 `performance_split` 为 full 且 `commission_split` 为均分或按岗位比例时，提成份额按该分法重新分格子（与业绩分配同样先向下取整、余数给最前岗位，按岗位比例在缺少比例时回退均分），提成业绩由提成份额乘支付方式比例和类别比例一次四舍五入得到。门店未分配记录、手工费和销售业绩的 commission_* 总等于 paid_amount、amount。业绩本身仍用 paid_amount、amount 计算和展示。
 
 销售业绩（sale）与其他业绩共用 performance_entries，在来源事务中追加。开卡（card_open）计本金加随卡 card_items 的 unit_price × paid_count_opened 之和，次卡本金为零，套餐计本金加购买次数折算额；赠送金、赠送次数不计。充值（card_recharge）和手动升级补差价（card_upgrade）只计本金；充值触发的自动升级不另记。卖红包（red_packet_sold）计售价，送红包不计。多人按输入的业绩归属人顺序均分，先向下取整到分，余数全给第一人；零值和零份额不写。销售没有支付方式，不应用门店支付比例，ratio 固定 100、amount 等于 paid_amount。营业日取卡流水或红包的营业日。来源分别以租户组合外键关联 card_ledger_id 或 red_packet_id；销售的单、项目行、结账、设置快照和岗位均为空，purchase 保留 first 或 repeat。
 
@@ -370,7 +370,7 @@ performance_entries.member 在非 sale 时必填，既有非销售行迁移为 f
 
 `internal/commission` 保存提成方案与版本，并从 performance 提供的业绩单位计算提成，支持整笔跳档和超额累进。整体方案含 rules、overrides、excluded_staff。每种来源 item、consume、labor、sale 至多一条规则；项目业绩可选 line_price（原价）、paid（折后价）、performance、cash_performance、card_performance，其他来源只允许 performance。规则按岗位、指定或非指定、会员或散客的开关决定格子键，每个键恰在相应开关开启时出现，格子键不重复；销售业绩不允许这些区分。格子可为空表，未填格子不计提成；每格恰有比例（0–100）、非负固定金额或阶梯之一，使用 money 的精确字符串类型。
 
-项目提成和耗卡提成的计提基数改为 `commission_paid_amount` / `commission_amount`：paid、performance、cash_performance、card_performance、line_price 都按提成份额汇总，line_price 的分母也用提成份额（保留 price - discount 上限和只计 item 过滤）。这样“每人各记全额”的业绩与按份额计提的提成可以同时成立。`commission_split` 默认跟业绩分法一样，所以行为不变；固定金额提成按每笔提成单位计，不随提成份额缩放（每人每次 3.00 仍是 3.00）。提成份额在结账时固定；售后按原提成份额的比例冲回，撤单原样复制。阶梯的当月累计也使用同一提成基数。
+项目提成和耗卡提成的计提基数改为 `commission_paid_amount` / `commission_amount`：paid、performance、cash_performance、card_performance、line_price 都按提成份额汇总，line_price 的分母也用提成份额（保留 price - discount 上限和只计 item 过滤）。这样“每人各记全额”的业绩与按份额计提的提成可以同时成立。`commission_split` 默认与业绩一致，所以行为不变；固定金额提成按每笔提成单位计，不随提成份额缩放（每人每次 3.00 仍是 3.00）。提成份额在结账时固定；售后按原提成份额的比例冲回，撤单原样复制。阶梯的当月累计也使用同一提成基数。
 
 覆盖比例的目标只能是员工、项目、员工 × 项目或岗位 × 类别；岗位 × 类别必须同时给岗位和类别，且不填员工、项目。每个来源、员工、项目、岗位、类别组合不能重复，来源必须在同一方案内有规则；销售业绩不能有项目覆盖或岗位 × 类别覆盖。覆盖值也是比例或固定金额之一。不计提成员工不能重复。所有岗位、类别、项目、员工引用由所属包一类一次批量查询校验本店归属，允许离职或停用，不加行锁：这些表无 DELETE 权限，状态也不影响合法性。会员含义为结账时顾客名下有有效卡，结账时留存会员判断，不在查询时重新判断。
 
@@ -883,8 +883,8 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 | Key | 默认 | 用途 |
 | --- | --- | --- |
 | `ai_daily_digest_at` | 09:30 | 当日汇总每天几点发；和昨日日结合成一条 |
-| `ai_weekly_digest_weekday` | `mon` | 每周汇总星期几发，`mon` 到 `sun` |
-| `ai_weekly_digest_at` | 09:30 | 每周汇总几点发 |
+| `ai_weekly_digest_weekday` | `mon` | 每周汇总发送日，`mon` 到 `sun` |
+| `ai_weekly_digest_at` | 09:30 | 每周汇总发送时间 |
 | `ai_revisit_list_at` | 09:30 | 回访清单每天几点出 |
 | `ai_revisit_lapsed_days` | 60 | 超过几天没来算「好久没来」 |
 | `ai_revisit_card_idle_days` | 14 | 卡里有余量的顾客至少几天没来才列 |
@@ -915,7 +915,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 流转：业务代码调用 `Emit` 写事件（或由调度器到点写 `follow_up_due`/`periodic_due`）；`RunOnce` 接受可注入时钟，每家门店先按这一轮开始时刻跑调度器和派发器，再挑出有待处理事件的收件箱。worker 用 `UPDATE ... WHERE lease_until IS NULL OR lease_until < now` 认领收件箱，重置上一个 worker 残留的 `running` 事件（`attempts` 到 3 的直接置 `failed`，`last_error` 写「多次运行中断」），再取最多 50 条 `pending`、到时间且 `attempts<3` 的事件置为 `running`、`attempts+1`。认领、续租、保存和失败退避都在各自时刻重新取时钟，续租不会用一轮开始时的旧时间。事件按对象分组，组内按 `created_at, id` 排序；有未关闭会话就接回，否则新建。运行成功在一个事务里校验租约、保存会话、把事件置 `done`；失败或 panic 时 `attempts<3` 的改回 `pending`，`not_before=失败时刻+attempts 分钟`，到 3 次置 `failed`，`last_error` 截到 200 字；置 failed 时同一事务里通知在职老板。不同收件箱并行度上限 4，每次运行 4 分钟，租约 5 分钟。`run` 为空时只跑调度器和派发器，不动收件箱。`RunLoop` 每 5 秒一轮，`Wake` 会提前叫醒；`main.go` 在 `AI_AGENT=on` 且配置了模型时启动它。
 
-派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。不在班（营业日里没有处于上班状态的打卡，口径同转交）的收件人收到「立即」通知时，派发器先按 `ai_off_duty_now_redirect` 另插一条同对象的 `tier=now` 抄送：默认「当班同岗位，没有就交店长」，`manager` 只交当班店长，`off` 不改送；不兜底老板。原条不撤回、不改正文，和副本在同一事务里置为 `sent`；副本正文「替{原收件人姓名}收：{原正文}」按 rune 截到 200 字，话题父条按目标的既有话题接；目标已有同对象 `queued` `tier=now` 行、或同一轮已给同一目标同一对象插过副本时不再重复；目标只有 `queued` 的当日/每周同类提醒时照样插「立即」抄送（立即的事不因对方有一条不急的同类提醒而跳过）。原收件人已停用时按不在班处理。插副本前先拿该对象的发件箱咨询锁并重读原条，和撤回、写入串行，原条已撤回或改成别的档就不抄送。没有待送的「立即」行时不读设置和打卡。`daily`/`weekly` 和 `subject_kind=digest` 不抄送。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
+派发器只把 `tier=now` 的 `queued` 行置为 `sent`；`daily`/`weekly` 只经员工的当日/每周汇总运行合成一条发出。不在班（营业日里没有处于上班状态的打卡，口径同转交）的收件人收到「立即」通知时，派发器先按 `ai_off_duty_now_redirect` 另插一条同对象的 `tier=now` 抄送：默认「转当班同岗位，无则转店长」，`manager` 转当班店长，`off` 不转送；不兜底老板。原条不撤回、不改正文，和副本在同一事务里置为 `sent`；副本正文「替{原收件人姓名}收：{原正文}」按 rune 截到 200 字，话题父条按目标的既有话题接；目标已有同对象 `queued` `tier=now` 行、或同一轮已给同一目标同一对象插过副本时不再重复；目标只有 `queued` 的当日/每周同类提醒时照样插「立即」抄送（立即的事不因对方有一条不急的同类提醒而跳过）。原收件人已停用时按不在班处理。插副本前先拿该对象的发件箱咨询锁并重读原条，和撤回、写入串行，原条已撤回或改成别的档就不抄送。没有待送的「立即」行时不读设置和打卡。`daily`/`weekly` 和 `subject_kind=digest` 不抄送。记忆的路径、字节数和文件数在 Go 里先校验，数据库 CHECK 兜底；写新文件前锁住收件箱行再数，避免并发超过 200 个。发件箱对 `(store, recipient, subject)` 拿事务咨询锁，保证同一件事的并发写入只留一条。交办的收件人用 `FOR SHARE` 校验本店在职员工；回答和改交都先锁交办行、再锁员工行。
 
 「我的提醒」（前端在「待处理」页和草稿合在一起显示）有两个操作，都是 `ops.LoggedIn` + `AINone`（不向 AI 开放）：
 

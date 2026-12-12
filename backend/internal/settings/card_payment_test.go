@@ -13,7 +13,7 @@ func TestCardPaymentSettings(t *testing.T) {
 	s := open(t)
 	for _, tc := range []struct{ key, def, value, wantDetail string }{
 		{settings.KeyCardDeductionOrder, "principal_first", "bonus_first", "扣款顺序的做法无效"},
-		{settings.KeyOthersCardPayment, "not_allowed", "allowed", "用别人的卡的做法无效"},
+		{settings.KeyOthersCardPayment, "not_allowed", "allowed", "他人卡代付的做法无效"},
 	} {
 		for _, ch := range s.Channels() {
 			got := setting(t, ch.Call(t, s.owner, "get_settings", map[string]any{}), tc.key)
