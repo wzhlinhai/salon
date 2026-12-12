@@ -25,6 +25,7 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[SetQueueMembersInput, Queue]{Name: "set_queue_members", Summary: "替换轮牌队列成员及其默认顺序", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: setQueueMembers})
 	ops.Register(r, ops.Operation[ListRotationQueuesInput, QueueList]{Name: "list_rotation_queues", Summary: "列出本店轮牌队列和成员", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Handle: listQueues})
 	ops.Register(r, ops.Operation[GetRotationInput, Rotation]{Name: "get_rotation", Summary: "查看一个轮牌队列在某个营业日的有序名单", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Handle: getRotation})
+	ops.Register(r, ops.Operation[GetStaffFloorInput, StaffFloor]{Name: "get_staff_floor", Summary: "在岗状态：每位员工的岗位、手上没结账的单、今天下一个预约，以及各轮牌此刻轮到谁", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AINone, Handle: getStaffFloor})
 	ops.Register(r, ops.Operation[JoinRotationInput, Rotation]{Name: "join_rotation", LowRisk: joinLowRisk(), Summary: "员工到岗加入轮牌，保留预排的位置", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: joinRotation})
 	ops.Register(r, ops.Operation[LeaveRotationInput, Rotation]{Name: "leave_rotation", LowRisk: leaveLowRisk(), Summary: "员工离岗，保留当天位置但不再接客", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: leaveRotation})
 	ops.Register(r, ops.Operation[AssignTurnInput, Rotation]{Name: "assign_turn", Summary: "轮牌自动取下一人，或点客指定员工，开始服务", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: assignTurn})

@@ -192,3 +192,21 @@ ORDER BY oi.id;
 
 -- name: LockRotationHalfItems :exec
 SELECT pg_advisory_xact_lock(hashtextextended((@store_id::uuid)::text || '/rotation_half_items', 0));
+
+-- name: ListFloorStaff :many
+-- 在岗状态：本店在职员工、岗位，和今天还没结束的下一个预约或私约占位的开始时刻（到店开单后预约就完成了，不再算）。
+SELECT s.id, s.name, s.position_id, p.name AS position_name,
+       (SELECT min(a.starts_at) FROM appointments a
+        WHERE a.store_id = s.store_id AND a.staff_id = s.id
+          AND a.status IN ('pending','confirmed')
+          AND a.ends_at > sqlc.arg(now) AND a.starts_at < sqlc.arg(day_end))::timestamptz AS next_appointment_at
+FROM staff s
+LEFT JOIN positions p ON p.store_id = s.store_id AND p.id = s.position_id
+WHERE s.store_id = sqlc.arg(store_id) AND s.active
+ORDER BY s.created_at, s.id;
+
+-- name: ListDayRotationTurns :many
+-- 本店几个队列某营业日的轮牌行（在岗状态一次读出，按队列分组）；按队列和营业日查，用得上 rotation_turns_day 索引。
+SELECT t.* FROM rotation_turns t
+WHERE t.store_id = @store_id AND t.queue_id = ANY(@queue_ids::uuid[]) AND t.business_date = @business_date
+ORDER BY t.queue_id, t.position, t.staff_id;

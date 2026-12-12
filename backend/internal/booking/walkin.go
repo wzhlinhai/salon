@@ -73,6 +73,30 @@ func WalkinOccupancies(ctx context.Context, env ops.Env, staffID *uuid.UUID) ([]
 	return walkinIntervals(lines, rules.BookingDefaultMinutes()), nil
 }
 
+// OpenOrderSpans 返回当前营业日挂单上每位员工的服务时段，给在岗状态用。和 WalkinOccupancies 的区别只在于
+// 挂单占用只算主做（第一个岗位）的人，这里算项目行上的每一个岗位（助理、洗护也算手上有单）；时长算法相同。
+func OpenOrderSpans(ctx context.Context, env ops.Env) ([]WalkinOccupancy, error) {
+	day, rules, err := settings.CurrentRules(ctx, env.Q, env.Caller.StoreID, env.Now)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := env.Q.ListOpenOrderStaffLines(ctx, dbgen.ListOpenOrderStaffLinesParams{
+		StoreID: env.Caller.StoreID, BusinessDate: pgtype.Date{Time: day, Valid: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]walkinLine, 0, len(rows))
+	for _, row := range rows {
+		lines = append(lines, walkinLine{
+			OrderID: row.OrderID, CustomerID: row.CustomerID, OpenedAt: row.OpenedAt.Time,
+			LineID: row.LineID, AddedAt: row.AddedAt.Time, RemovedAt: timePtr(row.RemovedAt),
+			ItemKind: row.ItemKind, DurationMinutes: int(row.DurationMinutes), StaffID: row.StaffID,
+		})
+	}
+	return walkinIntervals(lines, rules.BookingDefaultMinutes()), nil
+}
+
 // WalkinConflicts 返回给定挂单占用与已有预约、私约占位的冲突，排除同一顾客和关联本单的记录。
 func WalkinConflicts(ctx context.Context, env ops.Env, occupancies []WalkinOccupancy) ([]WalkinBookingConflict, error) {
 	if len(occupancies) == 0 {

@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { staffCandidates, type StaffStatus } from '~/utils/staffFloor'
 
 // 开单的「项目」和「谁来做」（样稿 18）：点「选项目」弹出全部项目，上面可以打字搜，点一下挑上、再点一下去掉，弹层不关可以连着挑。
 // 下面一项一行：项目名、按岗位选做的人、标价。收银开单和修改开单草稿共用。
+// 给了在岗状态（floor）时，下拉先列能做这个岗位的人、按轮牌顺序，每人后面写此刻在干什么，其他人放在最后；
+// 只是排顺序、标状态，不推举谁、不替前台选（设计审查 P0-4）。
 type Item = components['schemas']['Item']
 export interface OrderItemRow { item_id: string, staff: Record<number, string> }
 
 const rows = defineModel<OrderItemRow[]>({ required: true })
-const props = defineProps<{ items: Item[], staffItems: { label: string, value: string }[] }>()
+const props = defineProps<{
+  items: Item[]
+  staffItems: { label: string, value: string }[]
+  floor?: components['schemas']['StaffFloor'] | null
+  statusOf?: (staffID: string) => StaffStatus | null
+}>()
 
 const api = useApi()
 const positionNames = ref(new Map<string, string>())
@@ -47,6 +55,18 @@ function positionsOf(itemID: string) {
 
 function positionLabel(position: components['schemas']['ItemPosition']) {
   return positionNames.value.get(position.position_id) ?? `岗位 ${position.slot}`
+}
+
+type StaffSelectItem = { label: string, value: string } | { type: 'label' | 'separator', label?: string }
+
+function slotItems(position: components['schemas']['ItemPosition']): StaffSelectItem[] {
+  const { fit, others } = staffCandidates(props.floor, position.position_id, props.staffItems.map(s => ({ id: s.value, name: s.label })))
+  if (!fit.length) return props.staffItems
+  const toItem = (c: { id: string, name: string }) => ({ label: c.name, value: c.id })
+  return [
+    ...fit.map(toItem),
+    ...(others.length ? [{ type: 'separator' as const }, { type: 'label' as const, label: '其他人' }, ...others.map(toItem)] : [])
+  ]
 }
 
 function remove(row: OrderItemRow) {
@@ -106,12 +126,21 @@ function remove(row: OrderItemRow) {
                 <span class="text-meta text-muted">{{ positionLabel(position) }}</span>
                 <USelect
                   v-model="row.staff[position.slot]"
-                  :items="staffItems"
+                  :items="slotItems(position)"
                   size="sm"
                   class="w-28"
+                  :ui="{ content: 'min-w-60' }"
                   :aria-label="`项目${index + 1}岗位${position.slot}员工`"
                   :placeholder="position.required ? '选择员工（必填）' : '选择员工'"
-                />
+                >
+                  <template v-if="statusOf" #item-trailing="{ item }">
+                    <template v-if="typeof item === 'object' && 'value' in item && item.value && statusOf(String(item.value))">
+                      <!-- 读屏时名字和状态之间停一下。 -->
+                      <span class="sr-only">，</span>
+                      <StaffStatusLabel :status="statusOf(String(item.value))" />
+                    </template>
+                  </template>
+                </USelect>
               </span>
             </div>
             <span class="tabular-nums">{{ yuan(itemOf(row.item_id)?.price ?? 0) }}</span>

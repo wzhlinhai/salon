@@ -211,7 +211,7 @@ test('今天的轮次写出接的是哪位顾客：结账后照样写，点客�
   await expect(rounds).toContainText(`${b!.name} 接 ${customerName}`)
   await expect(rounds).toContainText(item.name)
   await expect(onDuty(page, b!.name)).toContainText('今天 1 位 · 点 1')
-  await expect(onDuty(page, b!.name)).toContainText('等待中')
+  await expect(onDuty(page, b!.name)).toContainText('在等')
   // 点顾客名弹小卡片。
   await rounds.getByRole('button', { name: customerName }).click()
   await expect(page.getByTestId('customer-peek')).toContainText(customerName)
@@ -242,4 +242,30 @@ test('在做的人也能接点他的客：位置不动、记另有几位点客�
   await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'waiting')
   await expect(onDuty(page, a!.name)).toContainText('今日未接客')
   await expect(page.getByTestId('rotation-rounds').locator('li')).toHaveCount(0)
+})
+
+test('轮到谁听后端的：有约占着的人跳过；在忙也轮到的写「轮到·在忙」，有约的写几点有约', async ({ page }) => {
+  const { token, queue, staff: [a, b] } = await makeQueue(2)
+  for (const s of [a!, b!]) await api(token, 'join_rotation', { queue_id: queue.id, staff_id: s.id })
+  // 甲此刻有私约占位：接散客会跳过他，轮到乙。
+  const now = Date.now()
+  await api(token, 'create_block', { staff_id: a!.id, starts_at: new Date(now).toISOString(), ends_at: new Date(now + 60 * 60_000).toISOString() })
+  // 乙手上有一张没结账的单（没上牌接客）：照样轮到他，由前台决定。
+  const positions = await api<{ items: { id: string }[] }>(token, 'list_positions', {})
+  const position = positions.items[0] ?? await api<{ id: string }>(token, 'create_position', { name: '发型师' })
+  const item = await api<{ id: string }>(token, 'create_item', { name: `在忙剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true }], level_prices: [] })
+  await api(token, 'open_order', { gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: b!.id }] }] })
+
+  const desk = await hire('前台')
+  await login(page, desk.account, desk.password)
+  await page.goto(`/rotation?queue=${queue.id}`)
+  await expect(page.getByTestId('next-up')).toHaveText(b!.name)
+  await expect(onDuty(page, b!.name).getByTestId('staff-status')).toHaveText('轮到·在忙')
+  await expect(onDuty(page, a!.name).getByTestId('staff-status')).toHaveText(/^\d{2}:\d{2} 有约$/)
+  await page.getByTestId('assign-next').click()
+  await expect(page.getByText(`轮到${b!.name}接客`, { exact: true })).toBeVisible()
+  await expect(onDuty(page, b!.name)).toHaveAttribute('data-status', 'serving')
+  // 只剩甲在等、又有约：不标轮到，也不给接散客。
+  await expect(page.getByTestId('all-booked')).toBeVisible()
+  await expect(page.getByTestId('assign-next')).toHaveCount(0)
 })

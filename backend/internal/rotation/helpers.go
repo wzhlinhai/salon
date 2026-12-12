@@ -461,3 +461,20 @@ func rotationView(queue dbgen.RotationQueue, day time.Time, turns []turnState, r
 	}
 	return out
 }
+
+// nextUp 返回接散客自动取的人在 turns 里的下标（没有人可接为 -1），以及排在他前面、因被预约或私约占位占住而跳过的下标。
+// 取法：按位置第一个在等、是在职队员、现在没被占住的人；有挂单的人照样会取到。assign_turn 和在岗状态共用它，保证「轮到」只有一个说法。
+func nextUp(turns []turnState, active, occupied map[uuid.UUID]bool) (int, []int) {
+	booked := []int{}
+	for i := range turns {
+		if turns[i].turn.Status != StatusWaiting || !active[turns[i].turn.StaffID] {
+			continue
+		}
+		if occupied[turns[i].turn.StaffID] {
+			booked = append(booked, i)
+			continue
+		}
+		return i, booked
+	}
+	return -1, booked
+}

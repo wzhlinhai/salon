@@ -63,7 +63,8 @@ const linkTarget = ref<Redemption | null>(null)
 const deals = ref<Deal[]>([])
 const linkDealID = ref(NONE)
 const linkTargetOrderID = ref(NONE)
-const dealItems = computed(() => deals.value.filter(d => d.active).map(d => ({ label: `${d.name}（购买价 ${d.purchase_price}）`, value: d.id })))
+const dealItems = computed(() => dealChoice(deals.value, NONE).items)
+const dealPicked = computed(() => deals.value.some(d => d.active && d.id === linkDealID.value))
 
 async function linkBegin(row: Redemption) {
   if (!canGroupbuy.value) return
@@ -80,13 +81,13 @@ async function linkBegin(row: Redemption) {
       return
     }
     deals.value = data.items.filter(d => d.platform === row.platform)
-    linkDealID.value = deals.value.find(d => d.active)?.id ?? NONE
+    linkDealID.value = dealChoice(deals.value, NONE).initial
   })
 }
 
 async function saveLink() {
   const row = linkTarget.value
-  if (!canGroupbuy.value || !row || linkDealID.value === NONE || linkTargetOrderID.value === NONE) return
+  if (!canGroupbuy.value || !row || !dealPicked.value || linkTargetOrderID.value === NONE) return
   await linkForm.save(async (current) => {
     const { data, error } = await api.POST('/api/ops/link_coupon_order', {
       body: { redemption_id: row.id, deal_id: linkDealID.value, order_id: linkTargetOrderID.value }
@@ -130,7 +131,7 @@ defineExpose({ load })
       </template>
       <template #footer>
         <ModalActions @cancel="linkOpen = false">
-          <UButton :loading="linkSaving" @click="saveLink">关联</UButton>
+          <UButton :loading="linkSaving" :disabled="!dealPicked || linkTargetOrderID === NONE" @click="saveLink">关联</UButton>
         </ModalActions>
       </template>
     </UModal>
