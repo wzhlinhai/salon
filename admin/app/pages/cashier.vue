@@ -446,6 +446,7 @@ usePageContext(() => ({
         <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
         <UButton v-if="canGroupbuy" color="neutral" variant="ghost" @click="verifyAsCoupon">当券码验</UButton>
       </div>
+      <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
 
       <div v-if="pickedCustomer" class="box flex flex-wrap items-center gap-2" data-testid="picked-customer">
