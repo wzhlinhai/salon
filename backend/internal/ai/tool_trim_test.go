@@ -108,6 +108,31 @@ func TestToolTrimDefaultToolSetIsFixedAndTrimmed(t *testing.T) {
 	}
 }
 
+// 按需取用的区块要说清工具列表加区块里的就是全部起草工具（#624）：裁剪后「工具列表里没有」不再等于「做不了」，
+// 不说清时模型对没有对应工具的事（发型师撤单）先追问细节，不按固定说明直接说明不能做。
+func TestToolTrimDeferredBlockSaysTheDraftToolsAreComplete(t *testing.T) {
+	s := optest.OpenShop(t)
+	_, stylist := s.Hire("发型师", "102", "trim-stylist", s.Role("发型师"))
+	if slices.ContainsFunc(s.Registry.ChatTools(s.MustCaller(stylist)), func(t ops.Tool) bool { return t.Name == "void_order" }) {
+		t.Fatal("test setup: the stylist must not be allowed void_order")
+	}
+	_, requests := askTrim(t, s, stylist, nil, replyDone)
+	prompt := requests[0].Messages[0].Content
+	head := strings.Index(prompt, "可按需取用的起草工具：")
+	if head < 0 {
+		t.Fatalf("test setup: the stylist prompt has no on-demand block:\n%s", prompt)
+	}
+	block := prompt[head:]
+	rule := "你能用的起草工具只有工具列表里的和下面列出的这些；要做的写操作在两处都没有对应的起草工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ai.ToolSearchName + " 找这里没列出的起草工具。\n"
+	at := strings.Index(block, rule)
+	if at < 0 {
+		t.Fatalf("the on-demand block must say the listed draft tools are all there are:\n%s", block)
+	}
+	if first := strings.Index(block, "\n- "); first < 0 || at > first {
+		t.Fatalf("the completeness rule must come before the list:\n%s", block)
+	}
+}
+
 // 默认工具的说明里压了最常用的用法要点，没有改注册表（HTTP 的 OpenAPI 不受影响）。
 func TestToolTrimDefaultToolsCarryUsageHints(t *testing.T) {
 	s := optest.OpenShop(t)
