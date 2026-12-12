@@ -242,7 +242,22 @@ func TestRotationNextMatchesStaffFloor(t *testing.T) {
 		s.join(member)
 	}
 	s.call("create_block", map[string]any{"staff_id": s.members[0], "starts_at": s.Now(), "ends_at": s.Now().Add(time.Hour)}, 200)
-	view := s.call("get_rotation", map[string]any{"queue_id": s.queue}, 200)
+	rotation := func(args map[string]any) map[string]any {
+		t.Helper()
+		var body map[string]any
+		for _, ch := range s.Channels() {
+			r := ch.Call(t, s.MustCaller(s.Owner), "get_rotation", args)
+			if r.Status != 200 {
+				t.Fatal(ch.Name, r)
+			}
+			if body != nil && r.Body["next_staff_id"] != body["next_staff_id"] {
+				t.Fatalf("%s next = %v, other channel %v", ch.Name, r.Body["next_staff_id"], body["next_staff_id"])
+			}
+			body = r.Body
+		}
+		return body
+	}
+	view := rotation(map[string]any{"queue_id": s.queue})
 	if view["next_staff_id"] != s.members[1].String() || floorQueue(t, s.floor(), s.queue)["next_staff_id"] != view["next_staff_id"] {
 		t.Fatalf("next = %v, want 乙 (甲 is booked)", view["next_staff_id"])
 	}
@@ -251,12 +266,18 @@ func TestRotationNextMatchesStaffFloor(t *testing.T) {
 	if after["next_staff_id"] != s.members[2].String() {
 		t.Fatalf("next after assign = %v, want 丙", after["next_staff_id"])
 	}
-	today := s.call("get_rotation", map[string]any{"queue_id": s.queue, "date": view["business_date"]}, 200)
+	today := rotation(map[string]any{"queue_id": s.queue, "date": view["business_date"]})
 	if today["next_staff_id"] != s.members[2].String() {
 		t.Fatalf("today by date: next = %v", today["next_staff_id"])
 	}
+	// 停用的队列接不了散客，也就没有轮到谁。
+	s.call("update_rotation_queue", map[string]any{"id": s.queue, "active": false}, 200)
+	if got := rotation(map[string]any{"queue_id": s.queue})["next_staff_id"]; got != nil {
+		t.Fatalf("inactive queue: next = %v, want none", got)
+	}
+	s.call("update_rotation_queue", map[string]any{"id": s.queue, "active": true}, 200)
 	s.Advance(26 * time.Hour)
-	past := s.call("get_rotation", map[string]any{"queue_id": s.queue, "date": view["business_date"]}, 200)
+	past := rotation(map[string]any{"queue_id": s.queue, "date": view["business_date"]})
 	if past["next_staff_id"] != nil {
 		t.Fatalf("past day: next = %v, want none", past["next_staff_id"])
 	}

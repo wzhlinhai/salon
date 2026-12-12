@@ -104,7 +104,13 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 		activeMembers[m.QueueID][m.StaffID] = true
 	}
 	// 全部队列今天的牌一次读出。还没人到岗的队列没有牌行，大家都是未到岗、没人轮到，不必像轮牌页那样按顺序规则预排。
-	turnRows, err := env.Q.ListDayRotationTurns(ctx, dbgen.ListDayRotationTurnsParams{StoreID: env.Caller.StoreID, BusinessDate: dateValue(day)})
+	activeQueues := []uuid.UUID{}
+	for _, queue := range queues {
+		if queue.Active {
+			activeQueues = append(activeQueues, queue.ID)
+		}
+	}
+	turnRows, err := env.Q.ListDayRotationTurns(ctx, dbgen.ListDayRotationTurnsParams{StoreID: env.Caller.StoreID, QueueIds: activeQueues, BusinessDate: dateValue(day)})
 	if err != nil {
 		return nil, err
 	}

@@ -448,18 +448,19 @@ func (q *Queries) ListAllRotationMembers(ctx context.Context, storeID uuid.UUID)
 
 const listDayRotationTurns = `-- name: ListDayRotationTurns :many
 SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
-WHERE t.store_id = $1 AND t.business_date = $2
+WHERE t.store_id = $1 AND t.queue_id = ANY($2::uuid[]) AND t.business_date = $3
 ORDER BY t.queue_id, t.position, t.staff_id
 `
 
 type ListDayRotationTurnsParams struct {
 	StoreID      uuid.UUID
+	QueueIds     []uuid.UUID
 	BusinessDate pgtype.Date
 }
 
-// 本店某营业日全部队列的轮牌行（在岗状态一次读出，按队列分组）。
+// 本店几个队列某营业日的轮牌行（在岗状态一次读出，按队列分组）；按队列和营业日查，用得上 rotation_turns_day 索引。
 func (q *Queries) ListDayRotationTurns(ctx context.Context, arg ListDayRotationTurnsParams) ([]RotationTurn, error) {
-	rows, err := q.db.Query(ctx, listDayRotationTurns, arg.StoreID, arg.BusinessDate)
+	rows, err := q.db.Query(ctx, listDayRotationTurns, arg.StoreID, arg.QueueIds, arg.BusinessDate)
 	if err != nil {
 		return nil, err
 	}

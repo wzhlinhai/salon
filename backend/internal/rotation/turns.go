@@ -80,7 +80,10 @@ func finish(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day tim
 		view.Queue.Members = append(view.Queue.Members, Member{Staff: refs[member.StaffID], SortOrder: int(member.SortOrder)})
 		active[member.StaffID] = true
 	}
-	// 轮到谁和 assign_turn 用同一个 nextUp；轮牌页直接用这个，不必等另一个请求。
+	// 轮到谁和 assign_turn 用同一个 nextUp；轮牌页直接用这个，不必等另一个请求。停用的队列接不了散客，没有轮到谁。
+	if !queue.Active {
+		return &view, nil
+	}
 	waiting := []uuid.UUID{}
 	for _, t := range turns {
 		if t.turn.Status == StatusWaiting {
