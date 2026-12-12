@@ -119,34 +119,46 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(`新客${suffix}`)
 })
 
-test('Ctrl K 搜到不止一位顾客时，按 Tab 换「直接做」对着的人，回车就给换到的那位开单', async ({ page }) => {
+test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人让你点名，给点到的那位开单、约时间', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix().slice(-6)
-  const people: { id: string, name: string }[] = []
-  for (const [index, name] of [`换人甲${suffix}`, `换人乙${suffix}`].entries()) {
-    const res = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name, phone: `135${String(Date.now() + index).slice(-8)}` })
+  const people: { id: string, name: string, phone: string }[] = []
+  for (const [index, name] of [`点名甲${suffix}`, `点名乙${suffix}`].entries()) {
+    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: `135${String(Date.now() + index).slice(-8)}` })
     people.push(res.customer)
   }
+  const chosen = people[1]!
   await login(page, owner.account, owner.password)
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await input.fill(suffix)
-  const order = dialog.getByRole('option', { name: /^给换人.+开单/ })
-  await expect(order).toContainText('Tab 切换顾客')
-  const first = (await order.textContent()) ?? ''
-  // 方向键走到「给…开单」，按 Tab 换人：高亮留在这一行，焦点还在搜索框里。
+  for (const person of people) await expect(dialog.getByRole('option').filter({ hasText: person.phone })).toBeVisible()
+  // 动作行不写某一位的名字：写了名字，高亮停在另一位那行时就对不上（外部审查报的问题）。
+  await expect(dialog.getByRole('option', { name: /^给点名.+开单/ })).toHaveCount(0)
+  await expect(dialog.getByText('Tab 切换顾客')).toHaveCount(0)
+
+  // 方向键走到「选一位顾客开单」，回车列出搜到的人（带手机号），再选第二位回车。
+  const order = dialog.getByRole('option', { name: /^选一位顾客开单/ })
   while (await order.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Tab')
-  await expect(order).not.toHaveText(first)
-  await expect(order).toHaveAttribute('data-highlighted', '')
-  await expect(input).toBeFocused()
-  const chosen = people.find(person => !first.includes(person.name))!
-  await expect(order).toContainText(chosen.name)
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(new RegExp(`/cashier`))
+  const pick = dialog.getByRole('option').filter({ hasText: chosen.phone })
+  await expect(pick).toBeVisible()
+  await expect(dialog.getByRole('option').filter({ hasText: people[0]!.phone })).toBeVisible()
+  while (await pick.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/cashier/)
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(chosen.name)
+  await page.getByRole('dialog', { name: '开单' }).getByRole('button', { name: '取消', exact: true }).click()
+
+  // 约时间同样先点名。
+  await page.keyboard.press('Control+k')
+  await input.fill(suffix)
+  await dialog.getByRole('option', { name: /^选一位顾客约时间/ }).click()
+  await dialog.getByRole('option').filter({ hasText: chosen.phone }).click()
+  await expect(page).toHaveURL(/\/bookings/)
+  await expect(page.getByRole('dialog', { name: '代约', exact: true })).toContainText(chosen.phone)
 })
 
 test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的名单照样能找', async ({ page }) => {

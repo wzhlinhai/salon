@@ -388,6 +388,56 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
   await expect(second.locator('[data-customer-results]')).toHaveCount(0)
 })
 
+test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async ({ page }) => {
+  const seeded = await seed()
+  const today = await settings(seeded.token)
+  const tomorrow = addDays(today.businessDate, 1)
+  const { hours } = await settings(seeded.token, tomorrow)
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  await expect(page.getByLabel('营业日')).toHaveValue(today.businessDate)
+  await fillDay(page, tomorrow)
+
+  await openSlot(page, seeded.staff.id, clockAt(hours, 60), '代约')
+  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await booking.getByLabel('搜索顾客').fill(seeded.customer.name)
+  await booking.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(booking.locator('[data-customer-results]')).toContainText(seeded.customer.name)
+  // 改了搜索词还没搜：旧结果不留着，免得点到上一个词搜出来的人（外部审查报的问题）。
+  await booking.getByLabel('搜索顾客').fill(`别人${seeded.suffix}`)
+  await expect(booking.locator('[data-customer-results]')).toHaveCount(0)
+})
+
+test.describe('触屏', () => {
+  test.use({ hasTouch: true })
+
+  test('触屏上点短预约下面那格空档是新增预约，不会打开上一张', async ({ page }) => {
+    const seeded = await seed()
+    const today = await settings(seeded.token)
+    const tomorrow = addDays(today.businessDate, 1)
+    const { hours } = await settings(seeded.token, tomorrow)
+    const start = clockAt(hours, 60)
+    const end = clockAt(hours, 75)
+    await apiBook(seeded.token, seeded.staff.id, seeded.customer.id, tomorrow, start, end)
+
+    await login(page, owner.account, owner.password)
+    await page.goto('/bookings')
+    // 这条测的是触屏样式（按钮至少 44px 高）下的预约表。
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    await expect(page.getByLabel('营业日')).toHaveValue(today.businessDate)
+    await fillDay(page, tomorrow)
+
+    // 15 分钟的预约块只占一格（24px），不被撑高盖住下一格（外部审查报的问题）。
+    const block = entry(page, seeded.staff.id, seeded.customer.name)
+    await expect(block).toBeVisible()
+    expect((await block.boundingBox())!.height).toBeLessThan(24)
+    await page.locator(`[data-slot-staff="${seeded.staff.id}"][data-slot-time="${end}"]`).tap()
+    await expect(page.getByRole('dialog', { name: '新增预约', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '预约详情', exact: true })).toHaveCount(0)
+  })
+})
+
 // 过时没到要过去的时间，后端不让约过去的时段：固定浏览器时钟，预约列表用假数据，只测页头怎么数、块怎么写。
 test('今天的页头写约了几位、几位没到；过时没到的写打个电话，过了 90 分钟不再提醒；现在的时间标在左栏', async ({ page }) => {
   const seeded = await seed()
