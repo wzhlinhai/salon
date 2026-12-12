@@ -3,6 +3,7 @@ package storeai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -192,12 +193,12 @@ func TestFailedBatchHoldsTheWatermarkAtItsItems(t *testing.T) {
 		},
 	}
 	out := runRoles(t.Context(), load, nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
-	if out.failed != 1 || out.analyzed() != 2 || out.behind {
+	if out.failed != 1 || out.analyzed() != 2 || !out.behind {
 		t.Fatalf("failed = %d, analyzed = %d, behind = %v", out.failed, out.analyzed(), out.behind)
 	}
 	p := out.progress(load)
-	if !p.until.Equal(load.records[1].at) || !slices.Equal(p.done, []string{"record:R3"}) || p.skips != 0 {
-		t.Fatalf("progress = %+v, want until R2 with R3 done and no skip", p)
+	if !p.until.Equal(load.records[1].at) || !slices.Equal(p.done, []string{"record:R3"}) || p.skips != 1 {
+		t.Fatalf("progress = %+v, want until R2 with R3 done and one skip", p)
 	}
 }
 
@@ -321,6 +322,7 @@ func TestAbsorbedNotesNeedACitingTopicAndAreNeverProtectedOnes(t *testing.T) {
 		noteFile("notes/merged.md", "壬", SourceAuto, false),
 		noteFile("notes/merged-into.md", "癸", SourceAuto, false),
 		noteFile("notes/deleted.md", "子", SourceAuto, false),
+		noteFile("notes/old-cited.md", "寅", SourceAuto, false),
 		{Path: "progress/p.md", Kind: KindProgress, Source: SourceAuto, Content: "辛", Updated: rolesDay},
 	}
 	for _, n := range notes {
@@ -337,17 +339,55 @@ func TestAbsorbedNotesNeedACitingTopicAndAreNeverProtectedOnes(t *testing.T) {
 	plan.corrected = []nightlyCorrection{{path: "notes/corrected.md", content: "庚二"}}
 	plan.merges = []nightlyMerge{{from: []string{"notes/merged.md", "notes/merged-into.md"}, into: consolidatedFile{Path: "notes/merged-into.md"}}}
 	plan.deleted = []string{"notes/deleted.md"}
+	// chat.md 没分析过、但这一晚在主题页里新增了引用；old-cited.md 只有旧引用、这一晚也没分析；其余都是这一晚分析过的，各自只被自己的规则挡下。
+	plan.topics = []nightlyTopicWrite{{path: "topics/quote.md", content: cited + "- 2026-11-27 新条目" + topicSourceSuffix("notes/chat.md") + "\n"}}
+	plan.touched["topics/quote.md"] = byPath["topics/quote.md"]
 	var reply nightlyOrganizeReply
-	reply.Absorbed = []string{"notes/ok.md", "notes/chat.md", "notes/durable.md", "notes/manual.md", "notes/uncited.md", "notes/pending.md", "notes/corrected.md", "notes/merged.md", "notes/merged-into.md", "notes/deleted.md", "progress/p.md", "notes/missing.md"}
+	reply.Absorbed = []string{"notes/ok.md", "notes/chat.md", "notes/durable.md", "notes/manual.md", "notes/uncited.md", "notes/pending.md", "notes/corrected.md", "notes/merged.md", "notes/merged-into.md", "notes/deleted.md", "progress/p.md", "notes/missing.md", "notes/old-cited.md"}
 	var dropped []string
-	planOrganize(reply, load, byPath, nil, map[string]bool{"notes/pending.md": true}, &plan, func(format string, args ...any) {
+	analyzed := map[string]string{}
+	for _, name := range []string{"ok", "durable", "manual", "uncited", "pending", "corrected", "merged", "merged-into", "deleted"} {
+		analyzed["notes/"+name+".md"] = "2026-11-26"
+	}
+	planOrganize(reply, load, byPath, analyzed, map[string]bool{"notes/pending.md": true}, &plan, func(format string, args ...any) {
 		dropped = append(dropped, fmt.Sprintf(format, args...))
 	})
 	if want := []string{"notes/ok.md", "notes/chat.md"}; !slices.Equal(plan.absorbed, want) {
 		t.Fatalf("absorbed = %v, want %v (dropped %v)", plan.absorbed, want, dropped)
 	}
-	if len(dropped) != 10 {
-		t.Fatalf("dropped = %v, want the other 10", dropped)
+	if len(dropped) != 11 {
+		t.Fatalf("dropped = %v, want the other 11", dropped)
+	}
+}
+
+// 合并的来源不能是这一晚还没处理完的笔记：它的内容还没核对，合并会把没核对的并进别的文件、删掉原文件。
+func TestMergeNeverTakesANoteThatIsNotProcessedYet(t *testing.T) {
+	load := nightlyLoad{entries: []memoryEntry{
+		noteFile("notes/a.md", "甲", SourceAuto, false), noteFile("notes/b.md", "乙", SourceAuto, false),
+		noteFile("notes/c.md", "丙", SourceAuto, false), noteFile("notes/d.md", "丁", SourceAuto, false),
+	}}
+	byPath := map[string]memoryEntry{}
+	for _, e := range load.entries {
+		byPath[e.Path] = e
+	}
+	merge := func(from []string, into string) struct {
+		From []string         `json:"from"`
+		Into consolidatedFile `json:"into"`
+	} {
+		return struct {
+			From []string         `json:"from"`
+			Into consolidatedFile `json:"into"`
+		}{from, consolidatedFile{Path: into, Kind: KindPractice, Content: "合并后"}}
+	}
+	var reply nightlyOrganizeReply
+	reply.Merge = append(reply.Merge, merge([]string{"notes/a.md", "notes/b.md"}, "notes/ab.md"), merge([]string{"notes/c.md", "notes/d.md"}, "notes/cd.md"))
+	plan := nightlyPlan{touched: map[string]memoryEntry{}}
+	var dropped []string
+	planOrganize(reply, load, byPath, nil, map[string]bool{"notes/a.md": true}, &plan, func(format string, args ...any) {
+		dropped = append(dropped, fmt.Sprintf(format, args...))
+	})
+	if len(plan.merges) != 1 || plan.merges[0].into.Path != "notes/cd.md" || len(dropped) != 1 {
+		t.Fatalf("merges = %+v, dropped = %v, want only the merge without the unprocessed note", plan.merges, dropped)
 	}
 }
 
@@ -375,7 +415,39 @@ func TestNightlyProgress(t *testing.T) {
 	out.processed = map[string]bool{"record:R1": true, "record:R3": true}
 	out.behind = false
 	if p := out.progress(load); p.skips != 1 {
-		t.Fatalf("failed batch: skips = %d, want unchanged", p.skips)
+		t.Fatalf("only the spend ran out: skips = %d, want unchanged", p.skips)
+	}
+}
+
+// 某一批分析失败、整理失败（模型出错、超时、回复解不出）都算这一晚没整理完，连续晚数加一；只是花费用完不算。
+func TestAFailedBatchOrAFailedOrganizeCountsTheNightAsNotFinished(t *testing.T) {
+	load := rolesLoad(2, 30)
+	load.skips = 1
+	limits := nightlyLimits{batch: 5000, organize: 100000, total: 400000}
+	cases := []struct {
+		name   string
+		model  *rolesModel
+		behind bool
+	}{
+		{"all good", &rolesModel{}, false},
+		{"a batch fails", &rolesModel{analyze: func(string) (string, error) { return "", errors.New("boom") }}, true},
+		{"a batch reply is not json", &rolesModel{analyze: func(string) (string, error) { return "not json", nil }}, true},
+		{"organizing fails", &rolesModel{organize: "not json"}, true},
+	}
+	for _, c := range cases {
+		out := runRoles(t.Context(), load, limits, c.model)
+		if out.behind != c.behind {
+			t.Errorf("%s: behind = %v, want %v", c.name, out.behind, c.behind)
+		}
+		if got := out.progress(load).skips; c.behind && got != 2 {
+			t.Errorf("%s: skips = %d, want 2", c.name, got)
+		}
+	}
+	spent := func(context.Context, string, string) (ai.Message, error) {
+		return ai.Message{}, &ai.DailyLimitError{LimitYuan: 1}
+	}
+	if out := consolidateNight(t.Context(), load, nil, limits, spent, slog.New(slog.DiscardHandler)); out.behind {
+		t.Fatal("an exhausted daily spend must not count as not finished")
 	}
 }
 
@@ -430,6 +502,30 @@ func TestAnalysisDropsTopicTextWhenAnEarlierBatchGrewItOverTheLimit(t *testing.T
 	}
 	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "topics/a.md A") || len(second) > limits.batch {
 		t.Fatalf("the second batch is %d bytes, want the topic listed without its text under %d: %s", len(second), limits.batch, second)
+	}
+}
+
+// 一批相关的主题页放不下：一页一页往里带，放不下的那一页不带、其余照带，按执行到这一批时的实际大小算。
+func TestAnalysisKeepsEachRelatedTopicPageThatStillFits(t *testing.T) {
+	long := strings.Repeat("长", 200)
+	m := &rolesModel{
+		plan: `{"batches":[{"items":["R1"],"topics":["topics/a.md","topics/b.md","topics/c.md"]},{"items":["R2"],"topics":["topics/a.md","topics/b.md","topics/c.md"]}]}`,
+		analyze: func(user string) (string, error) {
+			if strings.Contains(user, "第R1条") {
+				return `{"topics":[{"path":"topics/a.md","title":"A","entries":[{"note":"R1","text":"` + long + `"}]}]}`, nil
+			}
+			return "{}", nil
+		},
+	}
+	limits := nightlyLimits{batch: 760, organize: 100000, total: 400000}
+	load := rolesLoad(2, 300, topicFile("topics/a.md", "# A\n"), topicFile("topics/b.md", "# B\n- 2026-11-20 小页\n"), topicFile("topics/c.md", "# C\n- 2026-11-20 又一个小页\n"))
+	runRoles(t.Context(), load, limits, m)
+	if len(m.calls["analyze"]) != 2 {
+		t.Fatalf("analyze calls = %d, plan calls = %d", len(m.calls["analyze"]), len(m.calls["plan"]))
+	}
+	second := m.calls["analyze"][1]
+	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "=== topics/b.md") || !strings.Contains(second, "=== topics/c.md") || len(second) > limits.batch {
+		t.Fatalf("the second batch is %d bytes, want the grown page a left out and the small pages b and c kept under %d: %s", len(second), limits.batch, second)
 	}
 }
 
@@ -543,10 +639,54 @@ func TestPlanTopicMergeRejectsAnUnusableResult(t *testing.T) {
 
 // 提示词里写的主题页份数上限和代码里的一致。
 func TestPromptsStateTheTopicPageLimit(t *testing.T) {
-	want := fmt.Sprintf("主题页最多 %d 份", MaxTopicPages)
+	want := "主题页最多 10 份" // 产品规定的份数；提示里的数字取自 MaxTopicPages，两边一起核对
 	for name, prompt := range map[string]string{"analyze": memoryNightlyPrompt, "organize": memoryNightlyOrganizePrompt} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the %s prompt does not say %q", name, want)
 		}
+	}
+}
+
+// 已有主题页超过份数上限、全文又超过整理的输入上限：不能一直因为放不下而跳过整理，改成只给标题和字数，让整理把份数并下来。
+func TestOrganizeListsTitlesWhenTheTopicPagesAreTooBigAndMergesThemDown(t *testing.T) {
+	var topics []memoryEntry
+	for i := 1; i <= MaxTopicPages+2; i++ {
+		var body strings.Builder
+		fmt.Fprintf(&body, "# 主题%02d\n", i)
+		for j := 1; j <= 40+i*8; j++ {
+			fmt.Fprintf(&body, "- 2026-11-20 第%d页第%d条做法。\n", i, j)
+		}
+		topics = append(topics, topicFile(fmt.Sprintf("topics/t%02d.md", i), body.String()))
+	}
+	limits := nightlyLimits{batch: 5000, organize: 100000, total: 400000}
+	full := &rolesModel{}
+	runRoles(t.Context(), rolesLoad(1, 30, topics...), limits, full)
+	fullSize := len(full.calls["organize"][0])
+
+	limits.organize = fullSize / 2
+	m := &rolesModel{organize: `{"topic_merges":[{"from":["topics/t01.md","topics/t02.md"],"into":"topics/t01.md"},{"from":["topics/t03.md","topics/t04.md"],"into":"topics/t03.md"}]}`}
+	out := runRoles(t.Context(), rolesLoad(1, 30, topics...), limits, m)
+	if len(m.calls["organize"]) != 1 || len(m.calls["organize"][0]) > limits.organize {
+		t.Fatalf("organize calls = %d, want one call under %d bytes", len(m.calls["organize"]), limits.organize)
+	}
+	sent := m.calls["organize"][0]
+	for i := 1; i <= MaxTopicPages+2; i++ {
+		if !strings.Contains(sent, fmt.Sprintf("主题%02d", i)) {
+			t.Fatalf("topic page %d is not even listed: %s", i, sent)
+		}
+	}
+	if !strings.Contains(sent, "=== topics/t12.md（正文略") || !strings.Contains(sent, "第1页第1条做法") {
+		t.Fatalf("want the largest page without text and the smallest page with it: %s", sent)
+	}
+	if !strings.Contains(sent, "正文略") || !strings.Contains(sent, "topic_merges") {
+		t.Fatalf("the input does not say which pages come without text and to merge first: %s", sent)
+	}
+	if !out.organized || out.behind {
+		t.Fatalf("organized = %v, behind = %v, want the night finished", out.organized, out.behind)
+	}
+	if got := len(out.plan.topicPaths(map[string]memoryEntry{"topics/t01.md": topics[0], "topics/t02.md": topics[1], "topics/t03.md": topics[2], "topics/t04.md": topics[3],
+		"topics/t05.md": topics[4], "topics/t06.md": topics[5], "topics/t07.md": topics[6], "topics/t08.md": topics[7], "topics/t09.md": topics[8], "topics/t10.md": topics[9],
+		"topics/t11.md": topics[10], "topics/t12.md": topics[11]})); got != MaxTopicPages {
+		t.Fatalf("topic pages after the night = %d, want %d", got, MaxTopicPages)
 	}
 }

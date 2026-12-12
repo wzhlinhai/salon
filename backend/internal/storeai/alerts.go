@@ -83,7 +83,7 @@ const (
 )
 
 // nightlyBehindAlertNights 是夜间整理连续几晚没整理完就告警（#635）：一晚没整理完可能只是那天记录特别多，余下的下一晚接着做；
-// 连着两晚说明每天的量已经超过一晚能整理的上限，积压只会越来越多，要让店主知道。只是某批模型出错、花费用完不算（下一晚照常补）。
+// 连着两晚说明每天的量已经超过一晚能整理的上限、或模型连着出错，积压只会越来越多，要让店主知道。某批失败、整理失败算没整理完；只是花费用完不算（下一晚照常补）。
 const nightlyBehindAlertNights = 2
 
 // alertToolName 是能进提醒正文的工具名：以字母开头、只有字母数字和几个符号、不超过 64 字（纯数字的名字可能是手机号，不进正文）。工具名是模型写的，不合规的不进正文也不单独告警。
@@ -188,7 +188,7 @@ func judgeAlerts(c alertCounts) []alertBreach {
 			c.latency.RecentMedianMs/1000, c.latency.BaseMedianMs/1000, alertLatencyTimes)})
 	}
 	if c.memoryBehind > 0 {
-		out = append(out, alertBreach{alertMetricMemoryBehind, fmt.Sprintf("AI 记忆整理跟不上：有 %d 份 AI 记忆（门店的或员工的）的夜间整理连续 %d 晚以上没整理完，当天的记录超过了一晚能整理的上限。没整理到的会留到下一晚接着做，但每天都这么多就会越积越多。每晚整理了什么看「AI 运行记录」里的夜间整理。",
+		out = append(out, alertBreach{alertMetricMemoryBehind, fmt.Sprintf("AI 记忆整理跟不上：有 %d 份 AI 记忆（门店的或员工的）的夜间整理连续 %d 晚以上没整理完，当天的记录超过了一晚能整理的上限，或者模型连着出错。没整理到的会留到下一晚接着做，但每天都这么多就会越积越多。每晚整理了什么看「AI 运行记录」里的夜间整理。",
 			c.memoryBehind, nightlyBehindAlertNights)})
 	}
 	out = append(out, trendBreaches(c.trend)...)

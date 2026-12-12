@@ -99,8 +99,10 @@ func (q *Queries) AlertFailedEvents(ctx context.Context, arg AlertFailedEventsPa
 }
 
 const alertMemoryNightlyBehind = `-- name: AlertMemoryNightlyBehind :one
-SELECT count(*)::bigint FROM ai_inboxes
-WHERE store_id = $1 AND memory_nightly_skips >= $2::int
+SELECT count(*)::bigint FROM ai_inboxes i
+LEFT JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
+WHERE i.store_id = $1 AND i.memory_nightly_skips >= $2::int
+  AND (i.staff_id IS NULL OR (s.active AND s.store_id = i.store_id))
 `
 
 type AlertMemoryNightlyBehindParams struct {
@@ -108,7 +110,8 @@ type AlertMemoryNightlyBehindParams struct {
 	MinSkips int32
 }
 
-// 夜间整理连续 min_skips 晚以上因超过上限没整理完的收件箱数（工单 #646、#635）。
+// 夜间整理连续 min_skips 晚以上没整理完的收件箱数（工单 #646、#635）：只数门店收件箱和仍在职、仍属本店的员工收件箱，
+// 离职或调走的员工收件箱夜间定时器已撤掉、晚数不会再清零，不能一直算告警。
 func (q *Queries) AlertMemoryNightlyBehind(ctx context.Context, arg AlertMemoryNightlyBehindParams) (int64, error) {
 	row := q.db.QueryRow(ctx, alertMemoryNightlyBehind, arg.StoreID, arg.MinSkips)
 	var column_1 int64

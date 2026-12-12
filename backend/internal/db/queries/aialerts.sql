@@ -79,6 +79,9 @@ FROM ai_chat_turns
 WHERE store_id = sqlc.arg(store_id) AND ok AND started_at >= sqlc.arg(base_from)::timestamptz AND started_at < sqlc.arg(until)::timestamptz;
 
 -- name: AlertMemoryNightlyBehind :one
--- 夜间整理连续 min_skips 晚以上因超过上限没整理完的收件箱数（工单 #646、#635）。
-SELECT count(*)::bigint FROM ai_inboxes
-WHERE store_id = sqlc.arg(store_id) AND memory_nightly_skips >= sqlc.arg(min_skips)::int;
+-- 夜间整理连续 min_skips 晚以上没整理完的收件箱数（工单 #646、#635）：只数门店收件箱和仍在职、仍属本店的员工收件箱，
+-- 离职或调走的员工收件箱夜间定时器已撤掉、晚数不会再清零，不能一直算告警。
+SELECT count(*)::bigint FROM ai_inboxes i
+LEFT JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
+WHERE i.store_id = sqlc.arg(store_id) AND i.memory_nightly_skips >= sqlc.arg(min_skips)::int
+  AND (i.staff_id IS NULL OR (s.active AND s.store_id = i.store_id));

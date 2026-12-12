@@ -160,9 +160,9 @@ func (q *Queries) ListNightlyMemoryCandidates(ctx context.Context, arg ListNight
 
 const listNightlyRunSessions = `-- name: ListNightlyRunSessions :many
 SELECT s.id, s.updated_at, s.messages,
-  (SELECT count(*) FROM ai_run_ends r
+  COALESCE((SELECT array_agg(r.ended_at ORDER BY r.ended_at) FROM ai_run_ends r
    WHERE r.tenant_id = s.tenant_id AND r.store_id = s.store_id AND r.session_id = s.id
-     AND r.ended_at >= $1 AND r.ended_at < $2)::int AS runs_ended
+     AND r.ended_at >= $1 AND r.ended_at < $2), '{}')::timestamptz[] AS run_ends
 FROM ai_sessions s
 WHERE s.store_id = $3 AND s.inbox_id = $4
   AND s.updated_at >= $1 AND s.updated_at < $2
@@ -185,10 +185,11 @@ type ListNightlyRunSessionsRow struct {
 	ID        uuid.UUID
 	UpdatedAt pgtype.Timestamptz
 	Messages  []byte
-	RunsEnded int32
+	RunEnds   []pgtype.Timestamptz
 }
 
-// 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，runs_ended 是窗口内结束的运行次数，调用方据此只取窗口内的尾部）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）和 AI 告警检查的运行（ai_alert_check）不算。
+// 夜间提炼要读的当天运行记录（工单 #604）：本收件箱在窗口内更新过的运行会话（会话消息只增不减，run_ends 是窗口内每次运行的结束时刻、从早到晚，
+// 调用方据此只取窗口内的尾部，并跳过前几晚已经处理过的运行）；夜间整理自己的运行（会话里有 memory_nightly 周期事件）和 AI 告警检查的运行（ai_alert_check）不算。
 func (q *Queries) ListNightlyRunSessions(ctx context.Context, arg ListNightlyRunSessionsParams) ([]ListNightlyRunSessionsRow, error) {
 	rows, err := q.db.Query(ctx, listNightlyRunSessions,
 		arg.FromAt,
@@ -207,7 +208,7 @@ func (q *Queries) ListNightlyRunSessions(ctx context.Context, arg ListNightlyRun
 			&i.ID,
 			&i.UpdatedAt,
 			&i.Messages,
-			&i.RunsEnded,
+			&i.RunEnds,
 		); err != nil {
 			return nil, err
 		}

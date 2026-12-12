@@ -46,7 +46,7 @@ const (
 var AssertSharedPrefixForTest = assertSharedPrefix
 
 // 记忆模型的两条系统提示（召回、夜间整理）：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
-const (
+var (
 	MemoryRecallPromptForTest          = memoryRecallPrompt
 	MemoryNightlyPromptForTest         = memoryNightlyPrompt
 	MemoryNightlyOrganizePromptForTest = memoryNightlyOrganizePrompt

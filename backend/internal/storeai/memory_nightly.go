@@ -466,7 +466,7 @@ type nightlyProgress struct {
 
 // progress 算这一晚之后的整理进度：全部处理完，水位线推到窗口末尾、清空已处理的键、连续晚数归零；
 // 有没处理成的（某批失败、停在了上限、单条过大），水位线推到其中最早的那条，它之后已处理的键记下，下次不再看。
-// 因为一晚的上限或单条过大没整理完，连续晚数加一；只是某批失败或花费用完，连续晚数不变（下一晚照常补）。
+// 一晚的上限或单条过大没整理完、某批分析或整理失败（模型出错、超时、回复解不出）都算这一晚没整理完，连续晚数加一；花费用完不算（下一晚照常补）。
 func (o nightlyOutcome) progress(load nightlyLoad) nightlyProgress {
 	var pending []time.Time
 	for _, p := range o.pieces {
@@ -661,6 +661,14 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		return nightlyResult(fmt.Sprintf("夜间整理：今天的 AI 花费已用完，今晚跳过；清掉过期 progress/ %d 份", len(out.plan.removed)))
 	}
 	if len(out.processed) == 0 && out.modelErr != nil {
+		// 事件会按 MaxAttempts 重试，最后一次仍然一批都没成才算这一晚没整理完：连续晚数加一（重试的几次不重复加），否则一直失败的记录永远不会告警。
+		if slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return int(e.Attempts) >= MaxAttempts }) {
+			out.behind = true
+			progress := out.progress(load)
+			if err := mem.applyNightly(ctx, out.plan, &progress); err != nil && !errors.Is(err, errMemoryChanged) {
+				return RunResult{}, err
+			}
+		}
 		return RunResult{}, fmt.Errorf("store ai: memory nightly model: %w", out.modelErr)
 	}
 	plan := out.plan

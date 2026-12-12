@@ -42,11 +42,30 @@ type nightlyRecord struct {
 }
 
 // traceRecordKey 和 runRecordKey 是一条记录在 ai_inboxes.memory_consolidated_done 里的键：员工对话按调用过程编号；
-// 运行按会话编号和更新时间（会话之后又跑过、更新时间变了，就是新的一条）。
+// 运行按会话编号和已处理到的最后一次运行的结束时刻（会话之后又跑过，只有结束时刻在它之后的运行才是新的一条，前面已处理的部分不再送）。
 func traceRecordKey(id uuid.UUID) string { return "trace:" + id.String() }
 
-func runRecordKey(id uuid.UUID, updated time.Time) string {
-	return "run:" + id.String() + "@" + updated.UTC().Format(time.RFC3339Nano)
+func runRecordKey(id uuid.UUID, lastEnded time.Time) string {
+	return "run:" + id.String() + "@" + lastEnded.UTC().Format(time.RFC3339Nano)
+}
+
+// runMarks 从已处理的键里取每个运行会话已处理到的最后一次运行的结束时刻（键是会话编号）。
+func runMarks(done map[string]bool) map[string]time.Time {
+	marks := map[string]time.Time{}
+	for key := range done {
+		rest, ok := strings.CutPrefix(key, "run:")
+		if !ok {
+			continue
+		}
+		id, stamp, ok := strings.Cut(rest, "@")
+		if !ok {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil && at.After(marks[id]) {
+			marks[id] = at
+		}
+	}
+	return marks
 }
 
 func (r nightlyRecord) section() string {
@@ -193,8 +212,27 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 	if err != nil {
 		return nil, nil, err
 	}
+	marks := runMarks(done)
 	for _, s := range sessions {
-		add(runRecordKey(s.ID, s.UpdatedAt.Time), s.UpdatedAt.Time, s.Messages, recordKindRun, func(m []ai.Message) []ai.Message { return runThisWindow(m, int(s.RunsEnded)) }, runRecordHasSubstance)
+		// 没有结束记录的会话按更新时间算一次运行。
+		ends := make([]time.Time, 0, len(s.RunEnds))
+		for _, e := range s.RunEnds {
+			ends = append(ends, e.Time)
+		}
+		if len(ends) == 0 {
+			ends = append(ends, s.UpdatedAt.Time)
+		}
+		// 前几晚已经处理过的运行（结束时刻不晚于上次处理到的）不再读，只把那一晚的键留着；只取之后新结束的运行。
+		mark, marked := marks[s.ID.String()]
+		if marked {
+			skipped = append(skipped, nightlyItem{key: runRecordKey(s.ID, mark), at: s.UpdatedAt.Time})
+			ends = slices.DeleteFunc(ends, func(e time.Time) bool { return !e.After(mark) })
+			if len(ends) == 0 {
+				continue
+			}
+		}
+		runs := len(ends)
+		add(runRecordKey(s.ID, ends[len(ends)-1]), s.UpdatedAt.Time, s.Messages, recordKindRun, func(m []ai.Message) []ai.Message { return runThisWindow(m, runs) }, runRecordHasSubstance)
 	}
 	if len(found) == 0 {
 		return nil, skipped, nil

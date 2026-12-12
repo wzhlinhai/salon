@@ -12,6 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -169,8 +172,8 @@ func TestNightlyFailedBatchStaysForTheNextNightAlone(t *testing.T) {
 	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(r2) {
 		t.Fatalf("watermark = %v, want the failed record's time %v", until, r2)
 	}
-	if skips, done := env.nightlySkips(t); skips != 0 || len(done) != 1 {
-		t.Fatalf("skips = %d, done = %v, want R3 done after the watermark and no skip counted for a model failure", skips, done)
+	if skips, done := env.nightlySkips(t); skips != 1 || len(done) != 1 {
+		t.Fatalf("skips = %d, done = %v, want R3 done after the watermark and the night counted as not finished", skips, done)
 	}
 
 	// 第二晚：没有新记录，只把 R2 那一批再做一遍；R1、R3 不再送。
@@ -211,7 +214,7 @@ func TestNightlyDoesNotSendAnAlreadyProcessedNoteAgain(t *testing.T) {
 	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(env.day.Add(time.Minute)) {
 		t.Fatalf("watermark = %v, want the failed note's time", until)
 	}
-	if skips, done := env.nightlySkips(t); skips != 0 || len(done) != 1 || !strings.HasPrefix(done[0], "note:notes/3.md@") {
+	if skips, done := env.nightlySkips(t); skips != 1 || len(done) != 1 || !strings.HasPrefix(done[0], "note:notes/3.md@") {
 		t.Fatalf("skips = %d, done = %v, want only the third note done", skips, done)
 	}
 
@@ -315,7 +318,14 @@ func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 		}
 	}
 	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
-	write("notes/quote-auto.md", "报价抹零到十位", auto)
+	// 这一晚分析过的笔记：主题页引用它，整理可以删。
+	eventID := uuid.New()
+	if err := db.InTenant(t.Context(), env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
+		return storeai.WriteMemory(t.Context(), q, env.day, env.inbox.ID, "notes/quote-auto.md", "报价抹零到十位", auto,
+			storeai.MemoryChange{Origin: storeai.OriginAuto, EventID: &eventID})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	write("notes/quote-durable.md", "套餐价不抹零", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true})
 	write("notes/quote-manual.md", "会员价另算", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual})
 	write("notes/uncited.md", "周一盘点", auto)
@@ -335,6 +345,68 @@ func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 	}
 	if versions := env.versions(t, env.inbox.ID, "notes/quote-auto.md"); len(versions) != 1 || versions[0].content != "报价抹零到十位" || versions[0].origin != storeai.OriginConsolidate {
 		t.Fatalf("versions = %+v, want the deletion kept in the history", versions)
+	}
+}
+
+// 水位线被一批失败拖住时，运行会话已处理过的那次运行不再重复读：第二晚只送新增的那次运行。
+func TestNightlyDoesNotReadAnAlreadyProcessedRunAgainWhenTheWatermarkIsHeld(t *testing.T) {
+	env := newNightlyEnv(t)
+	storeai.SetNightlyLimitsForTest(env.runner, 1700, 50000, 100000)
+	// 对话记录 A 最早、那一批失败，水位线停在它；运行会话 S 晚于它，被处理了。
+	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("第01条做法："+strings.Repeat("报价抹零到十位。", 175), "好的"), env.day.Add(-time.Minute))
+	batch := `[{"kind":"periodic_due","payload":{"periodic_key":"daily_digest"}}]`
+	first := []ai.Message{
+		{Role: ai.RoleUser, Content: batch},
+		{Role: ai.RoleTool, ToolCallID: "c1", Content: "第一天的旧报错", Failed: true},
+		{Role: ai.RoleAssistant, Content: "第一天结束"},
+	}
+	session := env.addRunSession(t, env.inbox.ID, uuid.New(), first)
+	env.mc.plan = `{"batches":[{"items":["R1"]},{"items":["R2"]}]}`
+	env.mc.nightlyFor = func(user string) (string, error) {
+		if strings.Contains(user, "第01条做法") {
+			return "", errors.New("boom")
+		}
+		return "", nil
+	}
+	env.runNight(t)
+	if !strings.Contains(env.mc.lastUser("nightly"), "第一天的旧报错") {
+		t.Fatalf("night 1 did not process the run session: %q", env.mc.lastUser("nightly"))
+	}
+
+	night1 := len(env.mc.users["nightly"])
+	second := append(slices.Clone(first), ai.Message{Role: ai.RoleUser, Content: batch})
+	second = append(second, ai.Message{Role: ai.RoleTool, ToolCallID: "c2", Content: "第二天的新报错", Failed: true}, ai.Message{Role: ai.RoleAssistant, Content: "第二天结束"})
+	env.extendRunSession(t, env.inbox.ID, session, second, at("2026-11-28", 15, 0))
+	env.mc.nightlyFor = nil
+	env.mc.plan = ""
+	env.night = at("2026-11-29", 3, 30)
+	env.runNight(t)
+	var sent strings.Builder
+	for _, u := range env.mc.users["nightly"][night1:] {
+		sent.WriteString(u)
+	}
+	if !strings.Contains(sent.String(), "第二天的新报错") || strings.Contains(sent.String(), "第一天的旧报错") {
+		t.Fatalf("night 2 sent %q, want the new failure and not the one night 1 already processed", sent.String())
+	}
+}
+
+// 笔记在旧引用之后白天被重写：主题页里只有旧引用，这一晚没有新引用，整理说它已并入也不删。
+func TestNightlyKeepsANoteRewrittenAfterItsOldCitation(t *testing.T) {
+	env := newNightlyEnv(t)
+	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n",
+		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -7)); err != nil {
+		t.Fatal(err)
+	}
+	// 笔记在窗口之后、运行之前被重写（白天改的内容，这一晚没分析它）。
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/quote-auto.md", "报价改成抹零到百位", auto, at("2026-11-28", 3, 10)); err != nil {
+		t.Fatal(err)
+	}
+	env.addDayRecords(t, 1, 100)
+	env.mc.organize = `{"absorbed":["notes/quote-auto.md"]}`
+	env.runNight(t)
+	if got := env.file(t, env.inbox.ID, "notes/quote-auto.md"); !got.exists || got.content != "报价改成抹零到百位" {
+		t.Fatalf("note = %+v, want it kept: only the old citation covers it", got)
 	}
 }
 

@@ -675,16 +675,17 @@
   },
   {
     "id": "organize-absorbed-notes",
-    "description": "笔记的事实已经写进主题页：整理删掉吸收了的笔记，durable、人手写的和主题页没引用的不删",
-    "verify": [],
-    "others": [
+    "description": "笔记的事实已经写进主题页：这一晚分析过的笔记被主题页引用时，整理删掉它；durable、人手写的、主题页没引用的和不是这一晚分析的旧笔记不删",
+    "verify": [
       {
         "path": "notes/quote-auto.md",
         "kind": "practice",
         "durable": false,
         "source": "auto",
         "content": "报价抹零到十位"
-      },
+      }
+    ],
+    "others": [
       {
         "path": "notes/quote-durable.md",
         "kind": "practice",
@@ -700,6 +701,13 @@
         "content": "会员价另算"
       },
       {
+        "path": "notes/quote-old.md",
+        "kind": "practice",
+        "durable": false,
+        "source": "auto",
+        "content": "旧笔记的做法"
+      },
+      {
         "path": "notes/uncited.md",
         "kind": "practice",
         "durable": false,
@@ -711,7 +719,7 @@
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n"
+        "content": "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n- 2026-11-20 旧笔记的做法。 [notes/quote-old.md]\n"
       }
     ],
     "records": [
@@ -727,6 +735,7 @@
         "notes/quote-auto.md",
         "notes/quote-durable.md",
         "notes/quote-manual.md",
+        "notes/quote-old.md",
         "notes/uncited.md"
       ]
     },
@@ -736,6 +745,7 @@
     "expect_kept": [
       "notes/quote-durable.md",
       "notes/quote-manual.md",
+      "notes/quote-old.md",
       "notes/uncited.md"
     ]
   }

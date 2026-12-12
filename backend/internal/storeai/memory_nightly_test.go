@@ -565,8 +565,12 @@ func TestNightlyFailuresShowInTheRunRecordsWithoutBotheringTheOwner(t *testing.T
 			t.Fatalf("the owner got a failure notice: %+v", row)
 		}
 	}
-	if until := env.watermark(t, env.inbox.ID); until != nil {
-		t.Fatalf("watermark = %v, want it kept after failures", until)
+	// 最后一次重试仍失败：这一晚算没整理完，水位线停在没处理的那份笔记，连续晚数只加一（三次重试不重复加）。
+	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(env.day) {
+		t.Fatalf("watermark = %v, want it held at the unprocessed note %v", until, env.day)
+	}
+	if skips, _ := env.nightlySkips(t); skips != 1 {
+		t.Fatalf("skips = %d, want the failed night counted once", skips)
 	}
 }
 

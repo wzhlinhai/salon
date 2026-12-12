@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ const memoryNightlyPlanPrompt = "你是门店 AI 夜间记忆整理的编排员�
 	"代码会校验：每条恰好分到一批，每批（本批内容加带上的主题页全文）不超过每批上限；不合规就整个作废，由代码按时间顺序分批。\n" +
 	"输出一个 JSON 对象：{\"batches\":[{\"items\":[\"R1\",\"notes/<名>.md\"],\"topics\":[\"topics/<名>.md\"]}]}。"
 
-const memoryNightlyPrompt = "你是门店 AI 的记忆分析员。每晚整理时，当天的记录和新笔记分成几批，你只看其中一批。整理的目的：让白天的 AI 第二天更懂这家店，少犯同样的错。" +
+var memoryNightlyPrompt = "你是门店 AI 的记忆分析员。每晚整理时，当天的记录和新笔记分成几批，你只看其中一批。整理的目的：让白天的 AI 第二天更懂这家店，少犯同样的错。" +
 	"记忆要少而精：只记推理出来、以后用得上的东西，比如做法、踩过的坑、验证过的规则；每次都能从业务库或当前状态查到的不记，比如余额、今天谁在班、当前排队，" +
 	"白天的 AI 随时查得到最新的，记下来只会过时、占地方。输入分三部分，各有各的用途，怎么判断由你决定：\n" +
 	"一、「本批笔记」：当天由 AI 自动写下的笔记。后面附着写下它那一轮的调用过程（员工的话、AI 的工具调用、工具结果）的，用来核对笔记写得对不对：" +
@@ -36,7 +37,7 @@ const memoryNightlyPrompt = "你是门店 AI 的记忆分析员。每晚整理�
 	"三、「主题页」：topics/ 是按主题整理的长期记忆。输入列出全部主题页的路径和标题，再附上和本批相关的主题页全文。" +
 	"把本批笔记和记录里持久有用的事实归入 topics/；被判为错误而删除的笔记不要用，改正过的只用改正后的内容。" +
 	"每个条目必须注明来源：本批的笔记路径，或当天记录的编号（如 R1），日期由代码写入。" +
-	"主题页最多 10 份，优先追加到意思相近的已有主题页，确实没有合适的才开新页，新主题页要有标题。" +
+	"主题页最多 " + topicLimit + " 份，优先追加到意思相近的已有主题页，确实没有合适的才开新页，新主题页要有标题。" +
 	"条目只追加，别的批写下的不改；员工改口时在 replaces 逐字填写主题页里被替代的整行（包括减号和日期），旧条目由代码保留并标已替代。" +
 	"若是补充新事实就省略 replaces；已替代的条目不再生效。\n" +
 	"不写手机号和顾客姓名（顾客只记编号）；不要改删没出现在输入里的旧文件。\n" +
@@ -44,14 +45,14 @@ const memoryNightlyPrompt = "你是门店 AI 的记忆分析员。每晚整理�
 	"\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md 或 R1\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]}。" +
 	"没有要做的就把列表留空。"
 
-const memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天的记录和新笔记已经由分析员逐批看过、往主题页追加了条目，你在最后通读全部记忆，让记忆保持少而精。" +
+var memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天的记录和新笔记已经由分析员逐批看过、往主题页追加了条目，你在最后通读全部记忆，让记忆保持少而精。" +
 	"整理的目的：让白天的 AI 第二天更懂这家店，少犯同样的错；只留推理出来、以后用得上的东西，每次都能从业务库或当前状态查到的不留。" +
 	"输入有：本晚分析过的笔记和记录、分析的结果、全部主题页（分析之后的样子）、常驻规则、索引和其他记忆。要做的：\n" +
 	"一、清理和合并：progress/ 里已经做完的、不再需要的列进 remove；notes/ 里内容重复的，合并成一份（merge，into 是合并后的完整文件，from 是被合并的路径，至少两份）。" +
 	"durable 为 true 的内容不能丢，只能原文并进合并后的文件，合并后也要 durable 为 true。notes/ 下 kind 只能是 preference、correction、practice。\n" +
 	"二、已吸收的笔记：notes/ 里的事实已经写进主题页的（主题页条目行尾的 [notes/<名>.md] 是它的来源），列进 absorbed，由代码删掉这份笔记；" +
 	"durable 为 true 的和人手写的不会删。\n" +
-	"三、主题页份数：主题页最多 10 份，宁少勿多。讲同一件事的主题页合并成一份（topic_merges：from 是要合并的主题页路径，至少两份；into 是其中要保留的那份；title 可选，是合并后的新标题），" +
+	"三、主题页份数：主题页最多 " + topicLimit + " 份，宁少勿多。输入里的主题页超过上限，或放不下时，只给标题和字数、不附正文的主题页是为了省地方，照样可以并；超过上限时先用 topic_merges 把份数降下来。讲同一件事的主题页合并成一份（topic_merges：from 是要合并的主题页路径，至少两份；into 是其中要保留的那份；title 可选，是合并后的新标题），" +
 	"条目由代码原样搬过去。core.md 里引用的主题页不能被并掉，可以作 into。整理完仍超过上限，这一晚新开的主题页整页不写。\n" +
 	"四、常驻规则：当前 core.md 全文，每行一条「- 规则（主题页路径）」，白天每次运行都会加载，所以只该放最常用、最稳定的规则。" +
 	"提升（promote）：主题页里多天反复出现、没被推翻的规则才提升进 core.md，给出 rule（一行规则）、topic（主题页路径）和 entries（该主题页里仍有效的条目整行，逐字照抄，至少引用三个不同日期的条目；不到三天的不提升）。" +
@@ -62,6 +63,9 @@ const memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天
 	"\"absorbed\":[\"notes/<名>.md\"],\"topic_merges\":[{\"from\":[\"topics/a.md\",\"topics/b.md\"],\"into\":\"topics/a.md\",\"title\":\"可选的新标题\"}]," +
 	"\"promote\":[{\"rule\":\"一行规则\",\"topic\":\"topics/<名>.md\",\"entries\":[\"主题页里仍有效的条目整行\"]}],\"demote\":[{\"line\":\"core.md 里被推翻的整行\",\"note\":\"notes/<名>.md 或 R1\"}]}。" +
 	"没有要做的就把列表留空。"
+
+// topicLimit 是提示里写的主题页份数上限，和代码校验用的 MaxTopicPages 同一个数。
+var topicLimit = strconv.Itoa(MaxTopicPages)
 
 // nightlyLimits 是一晚整理的字节上限；Runner 上的零值用默认值，测试经 export_test 调小。
 type nightlyLimits struct {
@@ -144,8 +148,8 @@ func topicTitleOf(content string) string {
 	return strings.TrimSpace(strings.TrimLeft(first, "#"))
 }
 
-// analyzeInput 组成分析一批的正文；withTopics 为假时不附相关主题页的全文（只留清单），用于全文放不下的时候。
-func analyzeInput(load nightlyLoad, pieces []nightlyPiece, b nightlyBatch, plan nightlyPlan, byPath map[string]memoryEntry, withTopics bool) string {
+// analyzeInput 组成分析一批的正文；fullTopics 是附全文的相关主题页（其余主题页只在清单里）。
+func analyzeInput(load nightlyLoad, pieces []nightlyPiece, b nightlyBatch, plan nightlyPlan, byPath map[string]memoryEntry, fullTopics []string) string {
 	var notes, records strings.Builder
 	for _, i := range b.items {
 		if pieces[i].note {
@@ -162,13 +166,29 @@ func analyzeInput(load nightlyLoad, pieces []nightlyPiece, b nightlyBatch, plan 
 	for _, path := range plan.topicPaths(byPath) {
 		fmt.Fprintf(&s, "%s %s\n", path, topicTitleOf(plan.topicNow(path, byPath)))
 	}
-	if withTopics {
-		s.WriteString("\n相关主题页：\n")
-		for _, path := range b.topics {
-			fmt.Fprintf(&s, "=== %s\n%s\n", path, plan.topicNow(path, byPath))
-		}
+	s.WriteString("\n相关主题页：\n")
+	for _, path := range fullTopics {
+		fmt.Fprintf(&s, "=== %s\n%s\n", path, plan.topicNow(path, byPath))
 	}
 	return s.String()
+}
+
+// fitAnalyzeInput 组成分析一批实际送出的正文：先带上这批全部相关主题页的全文，超出上限就一页一页往里加、放不下的那一页不加（其余照带），
+// 只是没附全文的页仍在清单里。主题页的当前样子取自 plan（前面几批已追加的），所以执行到这一批时按实际大小重新算。
+func fitAnalyzeInput(load nightlyLoad, pieces []nightlyPiece, b nightlyBatch, plan nightlyPlan, byPath map[string]memoryEntry, limit int) string {
+	input := analyzeInput(load, pieces, b, plan, byPath, b.topics)
+	if len(input) <= limit {
+		return input
+	}
+	var kept []string
+	input = analyzeInput(load, pieces, b, plan, byPath, nil)
+	for _, path := range b.topics {
+		if next := analyzeInput(load, pieces, b, plan, byPath, append(slices.Clone(kept), path)); len(next) <= limit {
+			kept = append(kept, path)
+			input = next
+		}
+	}
+	return input
 }
 
 // planInput 组成编排的清单：只有编号、类型、日期和字节数，不给原文。
@@ -271,7 +291,7 @@ type nightlyOutcome struct {
 	processed map[string]bool // 本晚分析成功的条目（键）
 	batches   int             // 分成几批
 	failed    int             // 失败的批数
-	// behind 为真表示因为一晚的上限或单条过大没整理完：算进「连续没整理完」的告警（#635）。
+	// behind 为真表示这一晚没整理完：一晚的上限或单条过大、某批分析或整理失败（模型出错、超时、回复解不出），算进「连续没整理完」的告警（#635）；花费用完不算。
 	behind    bool
 	organized bool
 	quota     *ai.DailyLimitError
@@ -319,11 +339,11 @@ func consolidateNight(ctx context.Context, load nightlyLoad, expired []string, l
 // analyze 分批并逐批分析；编排遇到当天花费用完时返回 false（这一晚什么都不做）。
 func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits nightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) bool {
 	pieces := out.pieces
-	size := func(b nightlyBatch) int { return len(analyzeInput(load, pieces, b, nightlyPlan{}, byPath, true)) }
+	size := func(b nightlyBatch) int { return len(analyzeInput(load, pieces, b, nightlyPlan{}, byPath, b.topics)) }
 	base := size(nightlyBatch{})
 	var todo []int
 	for i := range pieces {
-		// 单条本身就超过每批上限（照现有的单条上限不会出现）：它和它之后的都留到下次，算没整理完。
+		// 单条本身就超过每批上限（照现有的单条上限不会出现）：这一条留到下次（别的条目照常分批），算没整理完。
 		if size(nightlyBatch{items: []int{i}}) > limits.batch {
 			log.Info("store ai: memory nightly item over the batch limit", "item", pieces[i].id, "bytes", len(pieces[i].text), "limit", limits.batch)
 			out.behind = true
@@ -369,10 +389,7 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 	slices.SortStableFunc(batches, func(a, b nightlyBatch) int { return earliest(a).Compare(earliest(b)) })
 	out.batches = len(batches)
 	for n, b := range batches {
-		input := analyzeInput(load, pieces, b, out.plan, byPath, true)
-		if len(input) > limits.batch {
-			input = analyzeInput(load, pieces, b, out.plan, byPath, false)
-		}
+		input := fitAnalyzeInput(load, pieces, b, out.plan, byPath, limits.batch)
 		if used+len(input) > limits.total-limits.organize {
 			log.Info("store ai: memory nightly stopped at the nightly byte limit", "batch", n+1, "batches", len(batches), "used", used, "limit", limits.total)
 			out.behind = true
@@ -398,6 +415,7 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 		}
 		if err != nil {
 			out.failed++
+			out.behind = true
 			out.modelErr = err
 			log.Info("store ai: memory nightly batch failed, its items stay for the next night", "batch", n+1, "error", err)
 			continue
@@ -412,13 +430,28 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 	return true
 }
 
-// organize 在分析之后调一次整理；输入超上限时先舍掉最旧的其他记忆，仍超就不整理（算没整理完）。整理失败只记日志，分析的结果照常落盘。
+// organize 在分析之后调一次整理；输入超上限时先舍掉最旧的其他记忆，再把最大的主题页换成只列标题和字数（正文不附，整理照样能并掉它），
+// 还超就不整理（算没整理完）。整理失败只记日志，分析的结果照常落盘。
 func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits nightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) {
 	others := organizeOthers(load, out.plan)
-	input := organizeInput(load, out, byPath, others)
+	titleOnly := map[string]bool{}
+	input := organizeInput(load, out, byPath, others, titleOnly)
 	for len(input) > limits.organize && len(others) > 0 {
 		others = others[1:]
-		input = organizeInput(load, out, byPath, others)
+		input = organizeInput(load, out, byPath, others, titleOnly)
+	}
+	for len(input) > limits.organize {
+		largest := ""
+		for _, path := range out.plan.topicPaths(byPath) {
+			if !titleOnly[path] && (largest == "" || len(out.plan.topicNow(path, byPath)) > len(out.plan.topicNow(largest, byPath))) {
+				largest = path
+			}
+		}
+		if largest == "" {
+			break
+		}
+		titleOnly[largest] = true
+		input = organizeInput(load, out, byPath, others, titleOnly)
 	}
 	if len(input) > limits.organize {
 		log.Info("store ai: memory nightly skipped organizing, input too large", "bytes", len(input), "limit", limits.organize)
@@ -428,6 +461,9 @@ func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPat
 	}
 	if skipped := len(organizeOthers(load, out.plan)) - len(others); skipped > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("整理时舍掉最旧的其他记忆 %d 份没看", skipped))
+	}
+	if len(titleOnly) > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("整理时 %d 份主题页放不下正文，只给了标题和字数", len(titleOnly)))
 	}
 	reply, err := ask(ctx, memoryNightlyOrganizePrompt, input)
 	var quota *ai.DailyLimitError
@@ -441,6 +477,7 @@ func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPat
 	}
 	if err != nil {
 		out.modelErr = err
+		out.behind = true
 		log.Info("store ai: memory nightly organizing failed, analyses are kept", "error", err)
 		out.notes = append(out.notes, "整理失败，只落了分析的结果")
 		return
@@ -484,7 +521,8 @@ func organizeOthers(load nightlyLoad, plan nightlyPlan) []memoryEntry {
 	return out
 }
 
-func organizeInput(load nightlyLoad, out *nightlyOutcome, byPath map[string]memoryEntry, others []memoryEntry) string {
+// organizeInput 组成整理的输入；titleOnly 里的主题页只列路径、标题和字节数，不附正文。
+func organizeInput(load nightlyLoad, out *nightlyOutcome, byPath map[string]memoryEntry, others []memoryEntry, titleOnly map[string]bool) string {
 	plan := out.plan
 	var s strings.Builder
 	s.WriteString(windowLine(load))
@@ -519,8 +557,16 @@ func organizeInput(load nightlyLoad, out *nightlyOutcome, byPath map[string]memo
 	}
 	paths := plan.topicPaths(byPath)
 	fmt.Fprintf(&s, "\n主题页（共 %d 份，上限 %d 份）：\n", len(paths), MaxTopicPages)
+	if len(paths) > MaxTopicPages {
+		fmt.Fprintf(&s, "已经超过上限 %d 份，请优先用 topic_merges 并掉讲同一件事的主题页，把份数降到上限以内。\n", MaxTopicPages)
+	}
 	for _, path := range paths {
-		fmt.Fprintf(&s, "=== %s\n%s\n", path, plan.topicNow(path, byPath))
+		content := plan.topicNow(path, byPath)
+		if titleOnly[path] {
+			fmt.Fprintf(&s, "=== %s（正文略，共 %d 字节）\n%s\n", path, len(content), topicTitleOf(content))
+			continue
+		}
+		fmt.Fprintf(&s, "=== %s\n%s\n", path, content)
 	}
 	s.WriteString("\n常驻规则：\n" + load.core.Content)
 	s.WriteString("\n索引：\n" + load.index)
@@ -637,11 +683,16 @@ func planRemovals(paths []string, byPath map[string]memoryEntry, plan *nightlyPl
 }
 
 // planOrganize 把整理的回复校验进计划：清理 progress/、合并 notes/（同 planMerge）、合并主题页、提升和降级 core.md（planCore），
-// 最后删已吸收的笔记：只删非人手写、非 durable、这一晚没被改正删除合并、也不在没处理完的条目里的 notes/，而且整理完的主题页里要有引用它的条目（条目行尾的来源只认 notes/ 路径，有引用就一定是 notes/，不必再查前缀）。
+// 最后删已吸收的笔记：只删非人手写、非 durable、这一晚没被改正删除合并、也不在没处理完的条目里的 notes/，而且整理完的主题页里要有引用它的条目（条目行尾的来源只认 notes/ 路径，有引用就一定是 notes/，不必再查前缀），
+// 引用要是这一晚新写的，或这份笔记是这一晚分析过的：只有旧引用、笔记白天又被改写过的不删。
 // dates 是本晚分析过的笔记路径和记录编号到营业日期的对应；pending 是本晚没处理成的笔记路径。
 func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[string]memoryEntry, dates map[string]string, pending map[string]bool, plan *nightlyPlan, drop func(string, ...any)) {
 	planRemovals(parsed.Remove, byPath, plan, drop)
 	for _, m := range parsed.Merge {
+		if i := slices.IndexFunc(m.From, func(path string) bool { return pending[path] }); i >= 0 {
+			drop("merge into %q: source %q is not processed yet", m.Into.Path, m.From[i])
+			continue
+		}
 		merge, err := planMerge(m.From, m.Into, byPath, plan.touched, plan.absent)
 		if err != nil {
 			drop("merge into %q: %v", m.Into.Path, err)
@@ -677,6 +728,10 @@ func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[stri
 		}
 		merged[m.into.Path] = true
 	}
+	analyzed := map[string]bool{}
+	for path := range dates {
+		analyzed[path] = true
+	}
 	for _, path := range parsed.Absorbed {
 		e, ok := byPath[path]
 		switch {
@@ -687,11 +742,37 @@ func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[stri
 			drop("absorbed %q was changed tonight or is not processed yet", path)
 		case !slices.ContainsFunc(plan.topicPaths(byPath), func(topic string) bool { return topicCitesNote(plan.topicNow(topic, byPath), path) }):
 			drop("absorbed %q: no topic page cites it", path)
+		case !analyzed[path] && !newlyCited(path, byPath, plan):
+			drop("absorbed %q: only an old citation, and it was not analyzed tonight", path)
 		default:
 			plan.absorbed = append(plan.absorbed, path)
 			plan.touched[path] = e
 		}
 	}
+}
+
+// newlyCited 报告这一晚写进主题页的条目里有没有引用这份笔记的：只看读到的所有主题页里原来没有的行（并页搬过去的旧行不算）。
+func newlyCited(path string, byPath map[string]memoryEntry, plan *nightlyPlan) bool {
+	old := map[string]bool{}
+	for _, e := range byPath {
+		if isMemoryTopic(e.Path) {
+			for _, line := range strings.Split(e.Content, "\n") {
+				old[line] = true
+			}
+		}
+	}
+	for _, t := range plan.topics {
+		var fresh []string
+		for _, line := range strings.Split(t.content, "\n") {
+			if !old[line] {
+				fresh = append(fresh, line)
+			}
+		}
+		if topicCitesNote(strings.Join(fresh, "\n"), path) {
+			return true
+		}
+	}
+	return false
 }
 
 // planTopicMerge 校验并计划一次主题页合并：至少两页、into 是其中读到的、非人手写的一页；被并掉的页不能是 core.md 引用的、也不能是人手写的。

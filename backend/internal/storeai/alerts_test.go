@@ -429,6 +429,30 @@ func TestAlertMemoryNightlyBehind(t *testing.T) {
 	env.requireAlerts(t, 1)
 }
 
+// 员工离职后夜间定时器撤掉、晚数不会再清零，它的收件箱不再算进「夜间整理落后」的告警。
+func TestAlertMemoryNightlyBehindIgnoresDeactivatedStaffInbox(t *testing.T) {
+	env := newAlertEnv(t)
+	storeID := env.shop.Res.StoreID
+	var staffInbox dbgen.AiInbox
+	err := db.InTenant(t.Context(), env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		staffInbox, err = storeai.EnsureInbox(t.Context(), q, storeID, &env.owner)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest, staffInbox.ID)
+	env.tick(t, alertDay1, 11)
+	env.requireAlerts(t, 1)
+
+	env.exec(t, `UPDATE staff SET active = false, deactivated_at = now() WHERE id = $1`, env.owner)
+	env.tick(t, alertDay1, 12)
+	if active, ok := env.states(t, storeID)["memory_nightly_behind"]; !ok || active {
+		t.Fatalf("memory_nightly_behind state = %v (found %v), want resolved after the staff left", active, ok)
+	}
+}
+
 func TestAlertDraftRejections(t *testing.T) {
 	env := newAlertEnv(t)
 	storeID := env.shop.Res.StoreID
