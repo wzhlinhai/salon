@@ -212,19 +212,12 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if err != nil {
 			return nil, err
 		}
-		candidate := -1
-		for i := range turns {
-			if turns[i].turn.Status == StatusWaiting && activeMembers[turns[i].turn.StaffID] {
-				if occupied[turns[i].turn.StaffID] {
-					reason := BookingOccupiedReason
-					pos := position(turns[i].turn.Position)
-					if err := recordEvent(ctx, env, queue.ID, day, &turns[i].turn.StaffID, "auto_skip", &reason, nil, pos, pos, nil, nil, nil); err != nil {
-						return nil, err
-					}
-					continue
-				}
-				candidate = i
-				break
+		candidate, booked := nextUp(turns, activeMembers, occupied)
+		for _, i := range booked {
+			reason := BookingOccupiedReason
+			pos := position(turns[i].turn.Position)
+			if err := recordEvent(ctx, env, queue.ID, day, &turns[i].turn.StaffID, "auto_skip", &reason, nil, pos, pos, nil, nil, nil); err != nil {
+				return nil, err
 			}
 		}
 		if candidate < 0 {

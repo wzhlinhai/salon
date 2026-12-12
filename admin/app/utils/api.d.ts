@@ -1789,6 +1789,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_staff_floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在岗状态：每位员工的岗位、手上没结账的单、今天下一个预约，以及各轮牌此刻轮到谁 */
+        post: operations["get_staff_floor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/get_staff_report": {
         parameters: {
             query?: never;
@@ -7081,6 +7098,42 @@ export interface components {
             /** @description 按姓名或别名查找（不分大小写，包含即命中）；不填列出全部 */
             query?: string;
         };
+        FloorQueue: {
+            /** @description 今天的牌，按位置 */
+            entries: components["schemas"]["FloorTurn"][];
+            id: string;
+            name: string;
+            /** @description 现在按接散客会接到的人：跳过离岗、休息、盖牌、服务中和被预约占住的人；没人可接为空 */
+            next_staff_id: string | null;
+        };
+        FloorServing: {
+            customer_id: string;
+            /** Format: date-time */
+            ends_at: string;
+            order_id: string;
+            /** Format: date-time */
+            starts_at: string;
+        };
+        FloorStaff: {
+            /**
+             * Format: date-time
+             * @description 今天还没结束的下一个预约或私约占位的开始时刻
+             */
+            next_appointment_at: string | null;
+            /** @description 岗位，见 list_positions */
+            position_id: string | null;
+            position_name: string | null;
+            /** @description 今天还没结账的单在他身上的占用，按开始时刻 */
+            serving: components["schemas"]["FloorServing"][];
+            staff: components["schemas"]["Ref"];
+        };
+        FloorTurn: {
+            /** Format: date-time */
+            rest_until: string | null;
+            staff_id: string;
+            /** @enum {string} */
+            status: "off" | "waiting" | "serving" | "resting" | "covered";
+        };
         GetAIChatTurnInput: {
             conversation_id: string;
             /** @description list_ai_chat_turns 给的轮编号 */
@@ -7174,6 +7227,7 @@ export interface components {
             month: string;
             staff_id: string;
         };
+        GetStaffFloorInput: Record<string, never>;
         GetStoreInput: Record<string, never>;
         GrantSpec: {
             /** @description 权限名，见 list_permissions */
@@ -9545,6 +9599,12 @@ export interface components {
             active: boolean;
             base_salary: components["schemas"]["BaseSalary"];
             staff: components["schemas"]["Ref"];
+        };
+        StaffFloor: {
+            /** @description 在用的轮牌队列 */
+            queues: components["schemas"]["FloorQueue"][];
+            /** @description 本店在职员工，按建档顺序 */
+            staff: components["schemas"]["FloorStaff"][];
         };
         StaffIDInput: {
             staff_id: string;
@@ -13674,6 +13734,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffAttendance"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_staff_floor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStaffFloorInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffFloor"];
                 };
             };
             /** @description Error */

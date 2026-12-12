@@ -446,6 +446,59 @@ func (q *Queries) ListAllRotationMembers(ctx context.Context, storeID uuid.UUID)
 	return items, nil
 }
 
+const listFloorStaff = `-- name: ListFloorStaff :many
+SELECT s.id, s.name, s.position_id, p.name AS position_name,
+       (SELECT min(a.starts_at) FROM appointments a
+        WHERE a.store_id = s.store_id AND a.staff_id = s.id
+          AND a.status IN ('pending','confirmed')
+          AND a.ends_at > $1 AND a.starts_at < $2)::timestamptz AS next_appointment_at
+FROM staff s
+LEFT JOIN positions p ON p.store_id = s.store_id AND p.id = s.position_id
+WHERE s.store_id = $3 AND s.active
+ORDER BY s.created_at, s.id
+`
+
+type ListFloorStaffParams struct {
+	Now     pgtype.Timestamptz
+	DayEnd  pgtype.Timestamptz
+	StoreID uuid.UUID
+}
+
+type ListFloorStaffRow struct {
+	ID                uuid.UUID
+	Name              string
+	PositionID        *uuid.UUID
+	PositionName      *string
+	NextAppointmentAt pgtype.Timestamptz
+}
+
+// 在岗状态：本店在职员工、岗位，和今天还没结束的下一个预约或私约占位的开始时刻（到店开单后预约就完成了，不再算）。
+func (q *Queries) ListFloorStaff(ctx context.Context, arg ListFloorStaffParams) ([]ListFloorStaffRow, error) {
+	rows, err := q.db.Query(ctx, listFloorStaff, arg.Now, arg.DayEnd, arg.StoreID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFloorStaffRow
+	for rows.Next() {
+		var i ListFloorStaffRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.PositionID,
+			&i.PositionName,
+			&i.NextAppointmentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPreviousRotationTurns = `-- name: ListPreviousRotationTurns :many
 SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 WHERE t.store_id = $1 AND t.queue_id = $2
