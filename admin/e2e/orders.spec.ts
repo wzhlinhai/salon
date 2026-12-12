@@ -40,11 +40,12 @@ async function seed(): Promise<Seeded> {
   return { token, today: settings.business_date, yesterday, todayOrder: ids[0]!, yesterdayOrder: ids[1]!, customer: customer.customer.name }
 }
 
+// 换营业日；今天不写进网址，看框里的日子。
 async function showDay(page: Page, day: string) {
   const date = page.getByLabel('营业日')
   await date.fill(day)
   await date.press('Enter')
-  await expect(page).toHaveURL(new RegExp(`date=${day}`))
+  await expect(date).toHaveValue(day)
 }
 
 test('前台：当天的单能换人、不能撤单，昨天的单只能看', async ({ page }) => {
