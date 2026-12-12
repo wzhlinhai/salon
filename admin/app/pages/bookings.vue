@@ -145,7 +145,10 @@ const staffColumns = computed(() => {
   for (const entry of [...entries.value, ...walkIns.value]) {
     if (!byID.has(entry.staff.id)) byID.set(entry.staff.id, { id: entry.staff.id, name: entry.staff.name, active: false })
   }
-  return [...byID.values()]
+  // 这天有约、有占位或手上有单的人排前面，其余照员工编号（设计审查 P1-8）：十个人的店在平板上一屏放不下，先看到有事的。
+  const busy = new Set([...entries.value.filter(entry => entry.status !== 'cancelled').map(entry => entry.staff.id), ...walkIns.value.map(walk => walk.staff.id)])
+  const people = [...byID.values()]
+  return [...people.filter(person => busy.has(person.id)), ...people.filter(person => !busy.has(person.id))]
 })
 const bookableItems = computed(() => items.value.filter(item => item.active && item.kind === 'service' && item.bookable))
 
@@ -884,7 +887,7 @@ function actorLabel(actor: Actor) {
             </div>
           </div>
         </div>
-        <div v-for="(person, index) in staffColumns" :key="person.id" class="min-w-40 flex-1 border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
+        <div v-for="(person, index) in staffColumns" :key="person.id" class="w-40 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
           <div class="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-default bg-white px-2" :title="person.name" data-testid="booking-column-head">
             <PersonAvatar :name="person.name" size="sm" />
             <span class="min-w-0 truncate text-sm font-medium">{{ person.name }}{{ person.active ? '' : '（已停用）' }}</span>

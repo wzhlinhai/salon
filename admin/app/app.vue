@@ -8,6 +8,21 @@ const { me, can } = useMe()
 const router = useRouter()
 const isLogin = computed(() => router.currentRoute.value.path === '/login')
 const sidebarCollapsed = ref(false)
+// 工作台页（收银、预约、轮牌）在窄于 1280 的屏（平板横放）上自动收起侧栏，宽度让给列和单（设计审查 P1-8）。
+// 手动展开照旧能展开；离开工作台页、或屏变宽时放回展开。
+const narrowScreen = ref(false)
+onMounted(() => {
+  const query = window.matchMedia('(max-width: 1279.98px)')
+  narrowScreen.value = query.matches
+  // 侧栏收没收会记下来（Nuxt UI 存在 cookie 里）；窄屏刷新时按这一页重新定，免得在工作台收起后到别的页刷新还收着。
+  if (query.matches) sidebarCollapsed.value = Boolean(route.meta.workbench)
+  query.addEventListener('change', (event) => {
+    narrowScreen.value = event.matches
+  })
+})
+watch(() => narrowScreen.value && Boolean(route.meta.workbench), (collapse) => {
+  sidebarCollapsed.value = collapse
+})
 // 详情页（顾客档案）用自己取到的名字做顶栏标题，换页时清掉。
 const pageCrumbTitle = useState('page-crumb-title', () => '')
 watch(() => route.path, () => {
