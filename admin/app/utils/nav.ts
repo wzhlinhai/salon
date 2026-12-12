@@ -5,6 +5,7 @@ export const REPORT_PERMISSIONS = ['report.view', 'performance.view']
 export const navItems: { label: string, icon: string, to: string, permission: string | string[], group: string }[] = [
   { label: '首页', icon: 'i-lucide-house', to: '/', permission: '', group: '门店' },
   { label: '收银', icon: 'i-lucide-receipt', to: '/cashier', permission: 'order.create', group: '门店' },
+  { label: '单据', icon: 'i-lucide-scroll-text', to: '/orders', permission: 'order.create', group: '门店' },
   { label: '预约', icon: 'i-lucide-calendar', to: '/bookings', permission: 'booking.manage', group: '门店' },
   { label: '轮牌', icon: 'i-lucide-list-ordered', to: '/rotation', permission: 'queue.view', group: '门店' },
   { label: '顾客', icon: 'i-lucide-user', to: '/customers', permission: 'customer.view', group: '门店' },
