@@ -10,14 +10,12 @@ interface SearchItem {
   icon?: string
   slot?: string
   hint?: string
-  placeholder?: string
   ui?: { itemLeadingIcon: string }
-  children?: SearchItem[]
-  onSelect?: () => void
+  onSelect?: (event: Event) => void
 }
 
 // 全局搜索（样稿 L5）：输一个字同时找顾客、员工、设置、页面，最下面是能直接做的事。
-// 顾客那行先写「上次做了什么」，不写编号；搜到的顾客可以直接开单、约时间：只有一位时动作写着名字，几位时先列出来点名；搜不到的手机号，最后一行就是「用这个号新建」（样稿 L6）。
+// 顾客那行先写「上次做了什么」，不写编号；搜到的顾客可以直接开单、约时间：只有一位时动作写着名字，几位时先列出来点名，退回来还是刚才的词和结果；搜不到的手机号，最后一行就是「用这个号新建」（样稿 L6）。
 // 设置项按名字和说明找，选中跳到对应的组和行。页面来自用户看得到的导航；顾客、员工、各个动作都只在有对应权限时出现。
 const open = defineModel<boolean>('open', { required: true })
 
@@ -35,6 +33,36 @@ const staff = ref<Staff[]>([])
 const storeSettings = useStoreToday()
 const guard = useRequestGuard()
 let timer: ReturnType<typeof setTimeout> | undefined
+
+// 点名（「选一位顾客开单」点进去）时输入框改绑 pickTerm，只筛点名列表；term 和搜到的顾客原样留着，退回来不用重输。
+// 不用 Nuxt UI 的子菜单：它进出都清空搜索词，组件外接不住。
+interface Picking { label: string, placeholder: string, items: SearchItem[] }
+const picking = ref<Picking | null>(null)
+const pickTerm = ref('')
+const inputTerm = computed({
+  get: () => picking.value ? pickTerm.value : term.value,
+  set: (value: string) => {
+    if (picking.value) pickTerm.value = value
+    else term.value = value
+  }
+})
+
+function stopPicking() {
+  picking.value = null
+  pickTerm.value = ''
+}
+
+// 点名框空着按退格就退回，和组件自带的子菜单一样。
+function onKeydown(event: KeyboardEvent) {
+  if (!open.value || !picking.value || pickTerm.value || event.key !== 'Backspace') return
+  const input = event.target
+  if (!(input instanceof HTMLInputElement) || !input.closest('[role="dialog"]')) return
+  event.preventDefault()
+  stopPicking()
+}
+
+onMounted(() => document.addEventListener('keydown', onKeydown, true))
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
 
 const said = computed(() => term.value.trim())
 const phoneDigits = computed(() => said.value.replace(/[\s-]/g, ''))
@@ -84,12 +112,14 @@ watch(open, async (value) => {
 
 watch(open, (value) => {
   if (value) void storeSettings.load()
+  else stopPicking()
 })
 
 // 换人登录时清掉上一个人的搜索词、结果和员工名单。
 watch(() => me.value?.staff.id, () => {
   clearTimeout(timer)
   guard.invalidate()
+  stopPicking()
   term.value = ''
   customers.value = []
   searchedFor.value = ''
@@ -100,6 +130,7 @@ watch(() => me.value?.staff.id, () => {
 onBeforeUnmount(() => clearTimeout(timer))
 
 function go(to: Parameters<typeof navigateTo>[0]) {
+  stopPicking()
   open.value = false
   term.value = ''
   void navigateTo(to)
@@ -125,29 +156,58 @@ const createOpen = ref(false)
 const createPhone = ref('')
 
 // 「直接做」：只搜到一位时动作直接写名字（「给王姐开单」）；搜到几位时不替人挑，
-// 动作写「选一位顾客开单」，回车列出搜到的人（带手机号、上次做了什么）再点名。
+// 动作写「选一位顾客开单」，回车在同一个框里列出搜到的人（带手机号、上次做了什么）再点名。
 // 不让动作跟着高亮或 Tab 换人：高亮停在一位、动作写着另一位，同名或没填姓名时分不清给谁开。
 function customerAction(verb: string, icon: string, to: (row: Overview) => Parameters<typeof navigateTo>[0]): SearchItem {
   const [only] = customers.value
   if (only && customers.value.length === 1) return { label: `给${customerName(only)}${verb}`, icon, onSelect: () => go(to(only)) }
+  const label = `选一位顾客${verb}`
+  const items = customers.value.map(row => ({
+    label: customerName(row),
+    description: customerLine(row),
+    slot: 'person',
+    hint: verb,
+    onSelect: () => go(to(row))
+  }))
   return {
-    label: `选一位顾客${verb}`,
+    label,
     icon,
-    placeholder: `选给哪位${verb}`,
-    children: customers.value.map(row => ({
-      label: customerName(row),
-      description: customerLine(row),
-      slot: 'person',
-      hint: verb,
-      onSelect: () => go(to(row))
-    }))
+    onSelect: (event) => {
+      // 拦下选中：不然搜索框当成选完了，会关掉。
+      event.preventDefault()
+      picking.value = { label, placeholder: `选给哪位${verb}`, items }
+    }
   }
 }
 
 const visiblePages = computed(() => [{ label: '待处理', icon: INBOX_ICON, to: '/inbox' }, ...navItems.filter(item => !item.permission || can(item.permission))])
 
-const groups = computed(() => {
-  const list: { id: string, label: string, ignoreFilter?: boolean, items: SearchItem[] }[] = []
+type Group = { id: string, label?: string, ignoreFilter?: boolean, items: SearchItem[] }
+
+const groups = computed<Group[]>(() => picking.value ? pickGroups(picking.value) : searchGroups())
+
+// 点名时只列搜到的人（按名字、手机号筛），最底下一行退回。
+function pickGroups(pick: Picking): Group[] {
+  return [
+    { id: 'pick', label: pick.label, items: pick.items },
+    {
+      id: 'pick-back',
+      ignoreFilter: true,
+      items: [{
+        label: '返回搜索结果',
+        icon: 'i-lucide-arrow-left',
+        ui: { itemLeadingIcon: 'text-muted' },
+        onSelect: (event) => {
+          event.preventDefault()
+          stopPicking()
+        }
+      }]
+    }
+  ]
+}
+
+function searchGroups(): Group[] {
+  const list: Group[] = []
   const pages = {
     id: 'pages',
     label: '页面',
@@ -247,18 +307,18 @@ const groups = computed(() => {
     })
   }
   return list
-})
+}
 </script>
 
 <template>
   <UDashboardSearch
     v-model:open="open"
-    v-model:search-term="term"
+    v-model:search-term="inputTerm"
     :groups="groups"
     :color-mode="false"
-    :loading="searching"
+    :loading="searching && !picking"
     title="搜索"
-    placeholder="找顾客、员工、设置、页面，或说一句话交给 AI"
+    :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
     :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta' }"
   >
     <template #close>
