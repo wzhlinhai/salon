@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { api, apiLogin, hire, login, navLabels, owner, uniqueSuffix } from './helpers'
 import { env } from './env'
 import { addDays } from '../app/utils/datetime'
@@ -792,37 +792,48 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
   const { businessDate: today, hours } = await settings(seeded.token)
   const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
   const staff = { id: seeded.staff.id, name: seeded.staff.name }
-  const booking = (id: string, name: string, start: number) => ({
+  const booking = (id: string, name: string, start: number, minutes: number) => ({
     id, kind: 'appointment', status: 'confirmed', customer: { id: `c-${id}`, name, phone: null, phone_masked: true }, staff,
-    items: [], starts_at: at(start), ends_at: at(start + 60), order_id: null, note: null, events: [],
+    items: [], starts_at: at(start), ends_at: at(start + minutes), order_id: null, note: null, events: [],
     created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
   })
+  // 名字取得长：库里员工少时每列更宽，短名字在并排的道里也一行放得下，就验不到换行。
+  const longName = '欧阳黄梓涵慕容雪儿小姐姐好'
+  const walkName = '司马王女士长名字也很长的人'
   await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
-    entries: [booking('clash', '欧阳黄梓涵慕容', 60), booking('alone', '李一', 240)],
-    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(150), customer: { id: 'c-walk', name: '司马王女士长名', phone: null, phone_masked: true }, conflicts: [] }]
+    entries: [booking('clash', longName, 60, 120), booking('alone', '李一', 240, 60)],
+    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(210), customer: { id: 'c-walk', name: walkName, phone: null, phone_masked: true }, conflicts: [] }]
   } }))
 
   await login(page, owner.account, owner.password)
   await page.goto('/bookings')
-  const clash = entry(page, staff.id, '欧阳黄梓涵慕容')
+  const clash = entry(page, staff.id, longName)
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
   const alone = entry(page, staff.id, '李一')
-  await expect(walk).toContainText('司马王女士长名')
-  const column = page.locator(`[data-staff-column="${staff.id}"]`)
-  const [a, b, c, col] = await Promise.all([clash.boundingBox(), walk.boundingBox(), alone.boundingBox(), column.boundingBox()])
-  expect(a && b && c && col).toBeTruthy()
-  // 左右留白一样宽（各 4px），并排的块之间也是 4px。
-  expect(Math.abs((a!.x - col!.x) - (col!.x + col!.width - (b!.x + b!.width)))).toBeLessThanOrEqual(1)
-  expect(Math.abs(b!.x - (a!.x + a!.width) - (a!.x - col!.x))).toBeLessThanOrEqual(1)
-  // 并排：左右不交叠；单独的那块比并排的宽。
-  expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x)
-  expect(c!.width).toBeGreaterThan(a!.width * 1.5)
-  // 名字七个字，并排的窄道一行放不下：换行写全，不截断，也不被块的下沿裁掉。
+  await expect(walk).toContainText(walkName)
+  // 量块到它定位用的那一格的内沿（不含列的左边框）：左右留白各 4px，并排的块之间也是 4px。
+  const gaps = (box: Locator) => box.evaluate((el) => {
+    const parent = el.offsetParent as HTMLElement
+    const outer = parent.getBoundingClientRect()
+    const inner = { left: outer.left + parent.clientLeft, right: outer.left + parent.clientLeft + parent.clientWidth }
+    const rect = el.getBoundingClientRect()
+    return { left: rect.left - inner.left, right: inner.right - rect.right, x: rect.left, end: rect.right, width: rect.width }
+  })
+  const [a, b, c] = await Promise.all([gaps(clash), gaps(walk), gaps(alone)])
+  expect(a.left).toBeCloseTo(4, 0)
+  expect(b.right).toBeCloseTo(4, 0)
+  expect(b.x - a.end).toBeCloseTo(4, 0)
+  // 单独的那块仍占整列，比并排的宽得多。
+  expect(c.width).toBeGreaterThan(a.width * 1.5)
+  // 并排时名字换行写全：不截断、至少两行，也不被块的下沿裁掉。
   for (const box of [clash, walk]) {
     const name = box.locator('span').first()
-    expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    const [nameBox, blockBox] = await Promise.all([name.boundingBox(), box.boundingBox()])
-    expect(nameBox!.height).toBeGreaterThan(30)
-    expect(nameBox!.y + nameBox!.height).toBeLessThanOrEqual(blockBox!.y + blockBox!.height)
+    const got = await name.evaluate((el) => {
+      const block = el.parentElement!.closest('[data-walkin], [data-entry]')!.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
+      return { fits: el.scrollWidth <= el.clientWidth, lines: rect.height / parseFloat(getComputedStyle(el).lineHeight), inside: rect.bottom <= block.bottom + 0.5 }
+    })
+    expect(got).toEqual({ fits: true, lines: expect.any(Number), inside: true })
+    expect(got.lines).toBeGreaterThanOrEqual(1.9)
   }
 })
