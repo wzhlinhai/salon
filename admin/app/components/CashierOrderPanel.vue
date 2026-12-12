@@ -425,6 +425,9 @@ const paymentsTouched = ref(false)
 const paymentResetKey = ref(0)
 const countPayments = ref<CountPayment[]>([])
 const selectedCardID = ref(NONE)
+// 按计价卡试算时次卡、团购已经抵完（待收 0）：卡余额没有可付的，后端也就不按卡价算。
+// 记下来后收款方式里不出卡余额，免得按原价补差时默认点上卡余额、又切回卡价，来回试算。
+const cardCoversAll = ref(false)
 const cards = ref<CustomerCard[]>([])
 const cardsGuard = useRequestGuard()
 const cardItems = computed(() => cards.value.filter(c => cents(c.principal) + cents(c.bonus) > 0).map(c => ({
@@ -436,7 +439,7 @@ const paymentMethods = computed(() => [
   { label: '银联', value: 'unionpay' },
   { label: '微信', value: 'wechat' },
   { label: '支付宝', value: 'alipay' },
-  ...(can('customer.view') && cardItems.value.length ? [{ label: '卡余额', value: 'card' }] : []),
+  ...(can('customer.view') && cardItems.value.length && !cardCoversAll.value ? [{ label: '卡余额', value: 'card' }] : []),
   ...(order.value && props.identifiedCustomers[order.value.customer_id] ? [{ label: '挂账', value: 'debt' }] : [])
 ])
 const groupbuyTotal = computed(() => (preview.value?.payments ?? []).filter(p => p.method === 'groupbuy').reduce((sum, p) => sum + cents(p.amount), 0))
@@ -456,6 +459,7 @@ const initialMethod = computed(() => {
 
 function resetCheckout() {
   previewGuard.invalidate()
+  cardCoversAll.value = false
   cardsGuard.invalidate()
   preview.value = null
   payments.value = []
@@ -468,6 +472,7 @@ function resetCheckout() {
 
 function invalidatePreview() {
   previewGuard.invalidate()
+  cardCoversAll.value = false
   preview.value = null
   payments.value = []
   paymentsTouched.value = false
@@ -539,7 +544,19 @@ function addCountPayment() {
 }
 
 function removeCountPayment(orderItemID: string) {
+  cardCoversAll.value = false
   countPayments.value = countPayments.value.filter(payment => payment.order_item_id !== orderItemID)
+}
+
+// 次卡抵扣按试算回来的每行折后价重算；行没了或折后为 0 的去掉。
+function repriceCountPayments(data: components['schemas']['PreviewCheckout']) {
+  countPayments.value = countPayments.value.flatMap((payment) => {
+    const line = data.items.find(item => item.id === payment.order_item_id && !item.removed_at)
+    if (!line) return []
+    const amount = money(Math.max(0, cents(line.price) - cents(line.discount)))
+    if (cents(amount) === 0) return []
+    return [{ ...payment, amount }]
+  })
 }
 
 async function previewCheckout() {
@@ -547,6 +564,7 @@ async function previewCheckout() {
   if (!target || !canCollect.value) return
   const current = previewGuard.next()
   previewLoading.value = true
+  cardCoversAll.value = false
   try {
     const { data, error } = await api.POST('/api/ops/preview_checkout', {
       body: { order_id: target.id, card_id: selectedCardID.value === NONE ? undefined : selectedCardID.value }
@@ -560,22 +578,61 @@ async function previewCheckout() {
     paymentsTouched.value = false
     payments.value = []
     paymentResetKey.value++
-    countPayments.value = countPayments.value.flatMap((payment) => {
-      const line = data.items.find(item => item.id === payment.order_item_id && !item.removed_at)
-      if (!line) return []
-      const amount = money(Math.max(0, cents(line.price) - cents(line.discount)))
-      if (cents(amount) === 0) return []
-      return [{ ...payment, amount }]
-    })
+    repriceCountPayments(data)
   } finally {
     if (current()) previewLoading.value = false
   }
 }
 
+// 后端只在有卡余额付款时按计价卡打折（第一笔卡余额付款定计价卡）：选了计价卡却改用微信、现金付，
+// 或次卡、团购按卡价已经抵完、没有卡余额付款，都该按原价算。试算按哪张卡算的和眼下的收款对不上时，按收款重新试算一次。
+// 只换价钱，不动已经点好的付款方式：没分开付的按新待收收全额，分开付填过金额的留着，付清那句话会写还差多少。
+// 待收大于 0 却还没有收款行，是刚试算完、收款区还没填上默认方式的一瞬间，不算对不上。
+const usesCardBalance = computed(() => payments.value.some(p => p.method === 'card'))
+const pricingCardID = computed(() => usesCardBalance.value && !cardCoversAll.value ? selectedCardID.value : null)
+const pricingMismatch = computed(() => !!preview.value && selectedCardID.value !== NONE
+  && (payments.value.length > 0 || cents(expectedCash.value) === 0)
+  && (preview.value.pricing_card_id ?? null) !== pricingCardID.value)
+
+watch([preview, countTotal], () => {
+  if (preview.value?.pricing_card_id && cents(expectedCash.value) === 0) cardCoversAll.value = true
+})
+
+async function repriceForPayments() {
+  const target = order.value
+  if (!target || !canCollect.value || !pricingMismatch.value) return
+  const current = previewGuard.next()
+  previewLoading.value = true
+  try {
+    const { data, error } = await api.POST('/api/ops/preview_checkout', {
+      body: { order_id: target.id, card_id: pricingCardID.value ?? undefined }
+    })
+    if (!current()) return
+    if (!data) {
+      toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    preview.value = data
+    repriceCountPayments(data)
+  } finally {
+    if (current()) previewLoading.value = false
+  }
+}
+
+watch(pricingMismatch, (mismatch) => {
+  if (mismatch) void repriceForPayments()
+})
+
 async function checkout() {
   if (busy.value || !canCollect.value) return
   const target = order.value
   if (!target || !preview.value) return
+  // 价钱和收款方式对不上：平时监听已经在重新试算、结账按钮也灰着；走到这里多半是上次重新试算失败了，再算一次，这次不结。
+  if (pricingMismatch.value) {
+    toast.add({ title: '按收款方式重新计价，算好后再结账', color: 'warning' })
+    if (!previewLoading.value) void repriceForPayments()
+    return
+  }
   if (paidTotal.value !== cents(expectedCash.value)) {
     toast.add({ title: '收款合计必须等于现场补差', color: 'error' })
     return
@@ -716,8 +773,9 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
           <div v-else class="space-y-3 pt-3">
             <div class="flex items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
-              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="previewCheckout" />
+              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
+              <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
             </div>

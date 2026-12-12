@@ -331,6 +331,9 @@ test('团购核销结果未知时查询状态沿用同一个幂等键', async ({
   await scan.press('Enter')
   await page.getByRole('button', { name: '核销', exact: true }).click()
   await expect(page.getByText('核销结果未知，请先查询状态，不要再次核销。')).toBeVisible()
+  // 扫码框改了字也不清掉结果未知的券：那张券还要查。
+  await scan.fill(`next-${suffix}`)
+  await expect(page.getByText('核销结果未知，请先查询状态，不要再次核销。')).toBeVisible()
   await page.getByRole('button', { name: '查询状态', exact: true }).click()
   await expect.poll(() => queryKey).toBe(redeemKey)
   expect(queryKey).toBe(redeemKey)
@@ -440,6 +443,121 @@ test('几张储值卡时不替人选卡，提示选一张，收款默认现金',
   await expect(page.getByLabel('计价卡')).toContainText('不使用卡')
   await expect(page.getByTestId('pick-card-hint')).toHaveText('有 2 张卡，选一张计价')
   await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('计价卡打折时按付款方式计价：不用卡余额付就按原价收，用了卡余额才打折', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  // 八五折储值卡，余额 100 够付 88 打折后的 74.80：计价卡默认选它，收款默认卡余额。
+  const cardType = await api<{ id: string }>(token, 'create_card_type', {
+    name: `八五折${suffix}`, kind: 'stored_value', validity_kind: 'none', discount_percent: '85'
+  })
+  await api(token, 'open_card', {
+    customer_id: customer.id, card_type_id: cardType.id, principal: '100.00', bonus: '0.00',
+    sales_staff_ids: [staff.id], payments: [{ method: 'cash', amount: '100.00' }]
+  })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await page.addInitScript(() => {
+    window.print = () => {}
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  const due = page.getByTestId('cash-expected')
+  const paid = page.getByTestId('payment-status')
+  const pay = page.getByTestId('sale-payments')
+  await expect(due).toHaveText('74.80')
+  await expect(pay.getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('card-price-hint')).toHaveCount(0)
+
+  // 改用微信：后端只在用卡余额付时打折，待收要回到原价，不能还写 74.80「正好付清」（外部审查报的问题）。
+  // 这次重新试算先失败一回：价钱还是卡价，点结账不提交，而是再算一次。
+  let failNoCardPreview = true
+  let checkoutCalls = 0
+  await page.route('**/api/ops/preview_checkout', async (route) => {
+    const noCard = !(route.request().postDataJSON() as { card_id?: string }).card_id
+    if (failNoCardPreview && noCard) {
+      failNoCardPreview = false
+      await route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ detail: '试算失败' }) })
+      return
+    }
+    await route.continue()
+  })
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/checkout_orders')) checkoutCalls++
+  })
+  const failed = page.waitForResponse(r => r.url().endsWith('/api/ops/preview_checkout') && r.status() === 500)
+  await pay.getByRole('radio', { name: '微信', exact: true }).click()
+  await failed
+  await expect(due).toHaveText('74.80')
+  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await expect(due).toHaveText('88.00')
+  expect(checkoutCalls).toBe(0)
+  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(page.getByTestId('card-price-hint')).toBeVisible()
+  // 换回卡余额：又按八五折。
+  await pay.getByRole('radio', { name: '卡余额', exact: true }).click()
+  await expect(due).toHaveText('74.80')
+  await expect(page.getByTestId('card-price-hint')).toHaveCount(0)
+
+  // 卡余额付一部分、其余微信：仍按卡价；删掉卡余额那行，剩下的微信按原价收全额。
+  await pay.getByRole('button', { name: '分开付', exact: true }).click()
+  const rows = pay.getByTestId('payment-row')
+  await rows.nth(0).getByLabel('金额').fill('20.00')
+  await rows.nth(1).getByRole('radio', { name: '微信', exact: true }).click()
+  await rows.nth(1).getByLabel('金额').fill('54.80')
+  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(due).toHaveText('74.80')
+  await rows.nth(0).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(due).toHaveText('88.00')
+  await expect(pay.getByRole('radio', { name: '微信', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(paid).toHaveText('✓ 正好付清')
+
+  // 纯微信按原价结账，后端收下。
+  await page.unroute('**/api/ops/preview_checkout')
+  const checkout = page.waitForResponse(r => r.url().endsWith('/api/ops/checkout_orders'))
+  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  const res = await checkout
+  expect(res.status()).toBe(200)
+  const body = res.request().postDataJSON() as { orders: { payments: { method: string, amount: string }[] }[] }
+  expect(body.orders[0]!.payments).toEqual([{ method: 'wechat', amount: '88.00' }])
+})
+
+test('有打折计价卡时次卡抵满整单：没有卡余额付款，按原价扣次，结账后端收下', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const discount = await api<{ id: string }>(token, 'create_card_type', {
+    name: `八五折${suffix}`, kind: 'stored_value', validity_kind: 'none', discount_percent: '85'
+  })
+  await api(token, 'open_card', {
+    customer_id: customer.id, card_type_id: discount.id, principal: '100.00', bonus: '0.00',
+    sales_staff_ids: [staff.id], payments: [{ method: 'cash', amount: '100.00' }]
+  })
+  await seedCountCard(token, suffix, customer.id, staff.id, item.id)
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await page.addInitScript(() => {
+    window.print = () => {}
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('74.80')
+  await page.getByRole('button', { name: '用次卡', exact: true }).click()
+  await page.getByRole('dialog', { name: '用次卡', exact: true }).getByRole('button', { name: '用这张卡', exact: true }).click()
+  // 次卡抵满后没有卡余额付款，后端按原价扣次：抵扣写原价 88，待收 0，卡余额不再是收款方式。
+  await expect(page.getByTestId('count-payments')).toContainText('88.00')
+  await expect(page.getByTestId('cash-expected')).toHaveText('0.00')
+  await expect(page.getByTestId('card-price-hint')).toHaveText('卡价下已经抵完，按原价收')
+  const checkout = page.waitForResponse(r => r.url().endsWith('/api/ops/checkout_orders'))
+  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  const res = await checkout
+  expect(res.status()).toBe(200)
+  const body = res.request().postDataJSON() as { orders: { payments: { method: string, amount: string }[] }[] }
+  expect(body.orders[0]!.payments).toEqual([expect.objectContaining({ method: 'count', amount: '88.00' })])
 })
 
 test('结账进行中不能重复结账或切换挂单', async ({ page }) => {
@@ -676,6 +794,45 @@ test('券码扫描丢弃未完成的手机号搜索', async ({ page }) => {
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('customer-matches')).toHaveCount(0)
   expect(searchCalls).toBe(1)
+})
+
+test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着清掉；核销过的券留着接着处理', async ({ page }) => {
+  const { token, suffix, phone: phoneNumber, item } = await seed()
+  await api(token, 'create_groupbuy_deal', {
+    platform: 'meituan', name: `残留券${suffix}`, purchase_price: '59.00', item_id: item.id
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  const scan = page.getByLabel('扫码或输入手机号、券码')
+  const panel = page.getByTestId('coupon-panel')
+  await scan.fill(`stale-${suffix}-1`)
+  await scan.press('Enter')
+  await expect(panel).toContainText(`券码 stale-${suffix}-1`)
+  await expect(panel.getByRole('button', { name: '核销', exact: true })).toBeVisible()
+
+  // 改成另一张券、还没按回车：上一张的验券结果和「核销」不能留着，免得点下去核掉旧券（外部审查报的问题）。
+  await scan.fill(`stale-${suffix}-2`)
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByTestId('scan-kind')).toHaveCount(0)
+  await scan.press('Enter')
+  await expect(panel).toContainText(`券码 stale-${suffix}-2`)
+
+  // 换成手机号：券面板清掉，回车只出找到的顾客。
+  await scan.fill(phoneNumber)
+  await expect(panel).toHaveCount(0)
+  await scan.press('Enter')
+  await expect(page.getByTestId('customer-matches')).toBeVisible()
+  // 再改字：上一个号码找到的顾客也清掉。
+  await scan.fill(`stale-${suffix}-3`)
+  await expect(page.getByTestId('customer-matches')).toHaveCount(0)
+
+  // 已经核销、还没开单的券：改字不清，等店员选立即开单或暂不开单。
+  await scan.press('Enter')
+  await panel.getByRole('button', { name: '核销', exact: true }).click()
+  await expect(panel.getByRole('button', { name: '立即开单', exact: true })).toBeVisible()
+  await scan.fill(`stale-${suffix}-4`)
+  await expect(panel.getByRole('button', { name: '立即开单', exact: true })).toBeVisible()
+  await expect(panel).toContainText(`券码 stale-${suffix}-3`)
 })
 
 test('发型师能开单加项，看不到结账和团购券，也没有 403 或错误提示', async ({ page }) => {

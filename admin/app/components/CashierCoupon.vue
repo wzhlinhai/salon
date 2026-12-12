@@ -215,12 +215,26 @@ function clear() {
   emit('cleared')
 }
 
+// 扫码框改了字：还没核销的验券结果作废，免得面板留着上一张券的「核销」被点到（正在验的也作废）。
+// 已经核销、正在核销或查询、结果未知的不动：那张券还要接着开单、关联或查询，清掉就找不回来。
+// 不发 cleared：框里是店员正在打的字，不能清。
+function dropUnredeemed() {
+  if (redemption.value || couponUnknown.value || couponBusy.value === 'redeem' || couponBusy.value === 'query') return
+  if (!verifyResult.value && couponBusy.value !== 'verify') return
+  couponGuard.invalidate()
+  verifyResult.value = null
+  couponCode.value = ''
+  couponKey.value = ''
+  couponPlatform.value = ''
+  couponBusy.value = ''
+}
+
 // 未关联列表里撤销了同一张券：面板跟着关掉。
 function forget(redemptionID: string) {
   if (redemption.value?.id === redemptionID) clear()
 }
 
-defineExpose({ verify, clear, forget, locked })
+defineExpose({ verify, clear, forget, dropUnredeemed, locked })
 </script>
 
 <template>
