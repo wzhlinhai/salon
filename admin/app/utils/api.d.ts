@@ -1194,6 +1194,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/fill_appointment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 新建预约或改约：只把员工原话里的顾客、项目、员工叫法和时间填进槽位，后端查清楚、查过员工那段时间有没有被占后起草；有重名等要员工选的出点选卡片，缺项或时段被占时返回一句问话照问 */
+        post: operations["fill_appointment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/fill_order": {
         parameters: {
             query?: never;
@@ -5193,6 +5210,47 @@ export interface components {
             entries: components["schemas"]["Appointment"][];
             walk_ins: components["schemas"]["WalkinOccupancyView"][];
         };
+        AppointmentRef: {
+            /** @description 已经确定是哪个预约时的编号；不确定不要填，后端按顾客和日子找 */
+            id?: string;
+            /**
+             * Format: date
+             * @description 原来那个预约在哪一天（营业日）；员工说了才填
+             */
+            on?: string;
+            /** @description 员工原话里指这个预约的说法，如「王姐明天那个」 */
+            text: string;
+        };
+        AppointmentSlots: {
+            /** @description 改约时填：要改的那个预约；新建预约不填 */
+            appointment?: components["schemas"]["AppointmentRef"];
+            /** @description 员工说的顾客叫法；改约时是谁的预约；和 new_customer 只填一个 */
+            customer?: components["schemas"]["FillRef"];
+            /**
+             * Format: date-time
+             * @description 员工说了结束时刻才填；不填按项目时长或原来的时长。门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00
+             */
+            ends_at?: string;
+            /** @description 新建预约时员工说的项目叫法；没说不填 */
+            items?: components["schemas"]["FillRef"][];
+            /** @description 新建预约时员工给了新客的姓名（和手机号）才填 */
+            new_customer?: components["schemas"]["FillNewCustomer"];
+            /** @description 新建预约的备注；员工说了才填 */
+            note?: string;
+            /** @description 改约原因；员工说了才填 */
+            reason?: string;
+            /** @description 新建预约：约哪位员工；改约：换成哪位，不换不填 */
+            staff?: components["schemas"]["FillRef"];
+            /**
+             * Format: date-time
+             * @description 新建预约：开始时刻；改约：改到的开始时刻，不改时间不填。门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00
+             */
+            starts_at?: string;
+            /** @description 面向人的草稿摘要；不填按顾客、时间和员工生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
+        };
         AppointmentStatusInput: {
             id: string;
         };
@@ -6955,13 +7013,15 @@ export interface components {
         FillCard: {
             /** @description 点选后还缺的项，要在对话里补 */
             ask?: string;
+            /** @description 预约卡片（op 为 fill_appointment）的槽位，用法和 slots 一样 */
+            booking?: components["schemas"]["AppointmentSlots"];
             /** @description 点选后建成的草稿；有它就是已经选过 */
             draft_id?: string;
             /** @description 还要点选的槽位；点选完建成草稿后为空 */
             fields: components["schemas"]["FillField"][];
             /** @enum {string} */
-            op: "fill_order";
-            /** @description 槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交 */
+            op: "fill_order" | "fill_appointment";
+            /** @description 开单的槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交。预约卡片上为空 */
             slots: components["schemas"]["OrderSlots"];
             /** @description 出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片 */
             tool_call_id?: string;
@@ -6970,7 +7030,7 @@ export interface components {
             candidates: components["schemas"]["FillCandidate"][];
             /** @description 候选不止这几个，员工可以说得具体点 */
             more?: boolean;
-            /** @description 槽位路径，如 customer、gender、items[0].item、items[0].staff[1].who；点选时 gender 填值，其余填进这个引用的 id */
+            /** @description 槽位路径：开单如 customer、gender、items[0].item、items[0].staff[1].who，预约如 customer、items[0]、staff、appointment；点选时 gender 填值，其余填进这个引用的 id */
             path: string;
             /** @description 卡片上问的话；不填按槽位问「…是哪位」「…是哪个」 */
             question?: string;
@@ -6994,17 +7054,19 @@ export interface components {
             text: string;
         };
         FillResult: {
-            /** @description missing 时后端按缺的槽位拼好的一句问话，照问、一次问齐 */
+            /** @description missing、conflict 时后端拼好的一句问话，照问、一次问齐 */
             ask?: string;
             /** @description status 为 choose 时的点选卡片；只给人看 */
             choices?: components["schemas"]["FillCard"];
+            /** @description conflict 时员工那段时间被什么占了 */
+            detail?: string;
             /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
             draft?: components["schemas"]["Draft"];
-            /** @description choose：要员工点选的槽位；missing：缺的槽位 */
+            /** @description choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位 */
             fields?: string[];
             note?: string;
             /** @enum {string} */
-            status: "drafted" | "choose" | "missing";
+            status: "drafted" | "choose" | "missing" | "conflict";
         };
         FillStaff: {
             /** @description 岗位名（如 大工、助理）；员工没说就不填，按给出的顺序填岗位 1、2… */
@@ -9625,15 +9687,17 @@ export interface components {
             upgrade_principal: string;
         };
         SubmitFillInput: {
+            /** @description 预约卡片上的槽位，用法同 slots；op 为 fill_appointment 时必填 */
+            booking?: components["schemas"]["AppointmentSlots"];
             /** @description 卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到 */
             message_id?: string;
             /**
              * @description 卡片上的填槽位工具
              * @enum {string}
              */
-            op: "fill_order";
-            /** @description 卡片上的槽位，选中的编号已经填进对应路径 */
-            slots: components["schemas"]["OrderSlots"];
+            op: "fill_order" | "fill_appointment";
+            /** @description 开单卡片上的槽位，选中的编号已经填进对应路径；op 为 fill_order 时必填 */
+            slots?: components["schemas"]["OrderSlots"];
             /** @description 卡片的 tool_call_id，和 message_id 一起给 */
             tool_call_id?: string;
         };
@@ -12455,6 +12519,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Commission"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_appointment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppointmentSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
                 };
             };
             /** @description Error */

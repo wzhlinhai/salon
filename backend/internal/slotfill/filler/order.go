@@ -16,24 +16,16 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
-// orderFill 是一次开单填槽位的进行中状态：解析好的编号写回 slots，要点选的进 fields，缺的进 missing 和 asks。
+// orderFill 是一次开单填槽位的进行中状态：解析好的编号写回 slots，要点选的和缺的记在 outcome。
 type orderFill struct {
-	slots   slotfill.OrderSlots
-	fields  []slotfill.FillField
-	missing []string
-	asks    []string
+	outcome
+	slots slotfill.OrderSlots
 
 	customer   *dbgen.Customer
 	itemIDs    []uuid.UUID
 	itemLabels []string
 	staffIDs   [][]uuid.UUID
 	staffNames [][]string
-	active     []dbgen.ListSlotActiveStaffRow // 在职员工，卡片上补选谁做时才查，一次填槽位只查一次
-}
-
-func (f *orderFill) miss(path, ask string) {
-	f.missing = append(f.missing, path)
-	f.asks = append(f.asks, ask)
 }
 
 // cloneSlots 深拷贝槽位：解析时把编号写进拷贝，不动调用方的输入。
@@ -75,15 +67,8 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 	if err := f.resolveStaff(ctx, env, positions, onCard); err != nil {
 		return nil, err
 	}
-	if len(f.missing) > 0 {
-		return &FillResult{Status: StatusMissing, Fields: f.missing, Ask: strings.Join(f.asks, "")}, nil
-	}
-	if len(f.fields) > 0 {
-		paths := make([]string, len(f.fields))
-		for i, field := range f.fields {
-			paths[i] = field.Path
-		}
-		return &FillResult{Status: StatusChoose, Fields: paths, Note: chooseNote, Choices: &slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots, Fields: f.fields}}, nil
+	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
+		return out, nil
 	}
 	items, err := f.assign(positions)
 	if err != nil {
@@ -97,31 +82,12 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 }
 
 func (f *orderFill) resolveCustomer(ctx context.Context, env ops.Env) error {
-	ref := f.slots.Customer
-	if ref == nil {
+	if f.slots.Customer == nil {
 		return nil
 	}
-	rows, hints, err := resolveCustomer(ctx, env, *ref)
-	if err != nil {
-		return err
-	}
-	switch len(rows) {
-	case 0:
-		f.miss("customer", "没找到"+quote(ref.Text)+"这位顾客，是哪位？可以说手机号，或者说是新客。")
-	case 1:
-		f.customer = &rows[0]
-		ref.ID = idPtr(rows[0].ID)
-	default:
-		cands := make([]candidate, len(rows))
-		for i, row := range rows {
-			cands[i] = candidate{id: row.ID, label: customerLabel(row)}
-			if hints != nil {
-				cands[i].hint = hints[i]
-			}
-		}
-		f.fields = append(f.fields, cardField("customer", ref.Text, cands))
-	}
-	return nil
+	customer, err := f.customerSlot(ctx, env, f.slots.Customer)
+	f.customer = customer
+	return err
 }
 
 // resolveGender 定男客女客：员工说了的为准，其次是顾客档案；顾客还没定（要点选）时先不问。
@@ -150,20 +116,14 @@ func (f *orderFill) resolveItems(ctx context.Context, env ops.Env) (map[uuid.UUI
 	for i := range f.slots.Items {
 		ref := &f.slots.Items[i].Item
 		f.itemLabels[i] = ref.Text
-		cands, err := resolveItem(ctx, env, *ref)
+		got, err := f.itemSlot(ctx, env, ref, itemPath(i))
 		if err != nil {
 			return nil, err
 		}
-		switch len(cands) {
-		case 0:
-			f.miss(itemPath(i), "没找到项目"+quote(ref.Text)+"，是哪个项目？")
-		case 1:
-			ref.ID = idPtr(cands[0].id)
-			f.itemIDs[i] = cands[0].id
-			f.itemLabels[i] = cands[0].label
-			resolved = append(resolved, cands[0].id)
-		default:
-			f.fields = append(f.fields, cardField(itemPath(i), ref.Text, cands))
+		if got != nil {
+			f.itemIDs[i] = got.id
+			f.itemLabels[i] = got.label
+			resolved = append(resolved, got.id)
 		}
 	}
 	rows, err := env.Q.ListSlotItemPositions(ctx, dbgen.ListSlotItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: resolved})
@@ -204,20 +164,13 @@ func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map
 		f.staffIDs[i] = make([]uuid.UUID, len(it.Staff))
 		f.staffNames[i] = make([]string, len(it.Staff))
 		for j := range it.Staff {
-			ref := &it.Staff[j].Who
-			cands, err := resolveStaff(ctx, env, *ref)
+			got, err := f.staffSlot(ctx, env, &it.Staff[j].Who, staffPath(i, j))
 			if err != nil {
 				return err
 			}
-			switch len(cands) {
-			case 0:
-				f.miss(staffPath(i, j), "没找到员工"+quote(ref.Text)+"，是哪位？")
-			case 1:
-				ref.ID = idPtr(cands[0].id)
-				f.staffIDs[i][j] = cands[0].id
-				f.staffNames[i][j] = cands[0].label
-			default:
-				f.fields = append(f.fields, cardField(staffPath(i, j), ref.Text, cands))
+			if got != nil {
+				f.staffIDs[i][j] = got.id
+				f.staffNames[i][j] = got.label
 			}
 		}
 	}
@@ -227,15 +180,12 @@ func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map
 // chooseWho 给第 i 个项目添一位待点选的员工，岗位填 position，候选是在职的这个岗位的人；这个岗位没有人时列出全部在职员工。
 // 员工点了之后按岗位名排进那个岗位（assign）。
 func (f *orderFill) chooseWho(ctx context.Context, env ops.Env, i int, position string) error {
-	if f.active == nil {
-		rows, err := env.Q.ListSlotActiveStaff(ctx, env.Caller.StoreID)
-		if err != nil {
-			return err
-		}
-		f.active = rows
+	active, err := f.activeStaff(ctx, env)
+	if err != nil {
+		return err
 	}
 	var same, all []candidate
-	for _, row := range f.active {
+	for _, row := range active {
 		c := candidate{id: row.ID, label: row.Name, hint: row.PositionName}
 		all = append(all, c)
 		if row.PositionName == position {

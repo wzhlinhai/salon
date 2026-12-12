@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { login, owner } from './helpers'
 
-// AI 开单一次调用（工单 #615）：后端认不准（店里两位王姐）时，回答下面出一张点选卡片，点一下就起草，不用再跟 AI 说一轮。
+// AI 开单、约人、改约一次调用（工单 #615）：后端认不准（店里两位王姐、王姐有两个预约）时，回答下面出一张点选卡片，点一下就起草，不用再跟 AI 说一轮。
 // e2e 环境不开 AI，卡片造不出来：对话用模拟的；解析、点选提交和起草的规则由后端测试管。
 
 const conversationID = '00000000-0000-4000-8000-00000000c615'
@@ -78,4 +78,61 @@ test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡�
   await expect(panel.getByTestId('draft-card')).toContainText('开单：王姐，剪发（阿峰）')
   const want = { op: 'fill_order', message_id: 'm2', tool_call_id: 'call_fill', slots: { ...slots, customer: { text: '王姐', id: 'cust-2' } } }
   expect(bodies).toEqual([want, want])
+})
+
+const apptConversationID = '00000000-0000-4000-8000-0000000a0615'
+const booking = { appointment: { text: '王姐的预约' }, customer: { text: '王姐', id: 'cust-1' }, starts_at: '2026-12-14T15:00:00+08:00' }
+const apptField = {
+  path: 'appointment', text: '王姐的预约', question: '改哪一个预约？',
+  candidates: [{ id: 'appt-1', label: '12月13日 10:00 阿峰', hint: '剪发' }, { id: 'appt-2', label: '12月13日 16:00 小李' }]
+}
+const conflictAsk = '小李 12月14日 15:00–16:00 已有预约，换个时间还是换人？'
+
+function apptConversation(submitted: boolean) {
+  return {
+    id: apptConversationID, title: '王姐改约', archived: false, pending: false,
+    messages: [
+      { id: 'a1', role: 'user', content: '王姐的预约改到后天下午三点', editing: null, created_at: at(2), drafts: [], failed: false, analyses: [], actions: [], choices: [] },
+      {
+        id: 'a2', role: 'assistant', content: '王姐有两个预约，在卡片上点一下要改哪一个。', editing: null, created_at: at(1), failed: false, analyses: [], actions: [], drafts: [],
+        choices: [{
+          tool_call_id: 'call_appt', op: 'fill_appointment', slots: {},
+          booking: submitted ? { ...booking, appointment: { text: '王姐的预约', id: 'appt-2' } } : booking,
+          fields: submitted ? [] : [apptField], ...(submitted ? { ask: conflictAsk } : {})
+        }]
+      }
+    ]
+  }
+}
+
+test('改约时顾客有几个预约，点选哪一个后带着预约编号交 booking；改到的时段被占时卡片照问换时间还是换人', async ({ page }) => {
+  let submitted = false
+  const bodies: unknown[] = []
+  await page.route('**/api/ops/list_ai_conversations', route => route.fulfill({
+    json: { conversations: [{ id: apptConversationID, title: '王姐改约', archived: false, updated_at: at(1) }] }
+  }))
+  await page.route('**/api/ops/get_ai_conversation', route => route.fulfill({ json: apptConversation(submitted) }))
+  await page.route('**/api/ops/submit_fill', (route) => {
+    bodies.push(route.request().postDataJSON())
+    submitted = true
+    return route.fulfill({ json: { status: 'conflict', fields: ['starts_at', 'staff'], detail: '小李 12月14日 15:00–16:00 已有预约', ask: conflictAsk } })
+  })
+  await login(page, owner.account, owner.password)
+  await page.getByTestId('ai-fab').click()
+  const panel = page.getByRole('dialog', { name: '问 AI' })
+  await panel.getByTestId('ai-history-trigger').click()
+  await page.getByTestId('ai-history-item').filter({ hasText: '王姐改约' }).locator('button').first().click()
+
+  const card = panel.getByTestId('ai-choice-card')
+  await expect(card).toHaveAttribute('data-state', 'choose')
+  await expect(card).toContainText('改哪一个预约？')
+  const options = card.getByTestId('ai-choice-option')
+  await expect(options).toHaveCount(2)
+  await expect(options.first()).toContainText('12月13日 10:00 阿峰')
+  await expect(options.first()).toContainText('剪发')
+
+  await options.nth(1).click()
+  await expect(card).toHaveAttribute('data-state', 'ask')
+  await expect(card.getByTestId('ai-choice-ask')).toContainText(conflictAsk)
+  expect(bodies).toEqual([{ op: 'fill_appointment', message_id: 'a2', tool_call_id: 'call_appt', booking: { ...booking, appointment: { text: '王姐的预约', id: 'appt-2' } } }])
 })
