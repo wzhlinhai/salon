@@ -39,15 +39,18 @@ func (o *outcome) unresolved(card slotfill.FillCard) *FillResult {
 	return &FillResult{Status: StatusChoose, Fields: paths, Note: chooseNote, Choices: &card}
 }
 
-// customerSlot 解析一个顾客槽位：唯一就把编号写回 ref 并返回，没有记缺项，多个出卡片。
-func (o *outcome) customerSlot(ctx context.Context, env ops.Env, ref *slotfill.FillRef) (*dbgen.Customer, error) {
+// newCustomerHint 是开单、新建预约找不到顾客时问话的后半句；改约不能建新客，不提新客。
+const newCustomerHint = "可以说手机号，或者说是新客。"
+
+// customerSlot 解析一个顾客槽位：唯一就把编号写回 ref 并返回，没有记缺项（问话后接 hint），多个出卡片。
+func (o *outcome) customerSlot(ctx context.Context, env ops.Env, ref *slotfill.FillRef, hint string) (*dbgen.Customer, error) {
 	rows, hints, err := resolveCustomer(ctx, env, *ref)
 	if err != nil {
 		return nil, err
 	}
 	switch len(rows) {
 	case 0:
-		o.miss("customer", "没找到"+quote(ref.Text)+"这位顾客，是哪位？可以说手机号，或者说是新客。")
+		o.miss("customer", "没找到"+quote(ref.Text)+"这位顾客，是哪位？"+hint)
 	case 1:
 		ref.ID = idPtr(rows[0].ID)
 		return &rows[0], nil

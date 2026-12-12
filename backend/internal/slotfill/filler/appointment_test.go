@@ -1,6 +1,7 @@
 package filler_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -267,4 +268,65 @@ func TestAppointmentDraftsReplacedInChatOnly(t *testing.T) {
 		}
 	}
 	s.book(s.zhang, s.feng, s.at(1, 15, 0))
+}
+
+// on 是营业日：营业日到凌晨 2 点结束的店，后天凌晨 0:30 的预约算明天。
+func TestFillAppointmentOnIsBusinessDay(t *testing.T) {
+	s := newFillShop(t)
+	tomorrow := settings.Date(s.at(1, 12, 0)).Format(settings.DateLayout)
+	s.Call(t, s.Owner, "change_setting", map[string]any{"key": "business_day_end", "value": "02:00", "effective_from": tomorrow}, 200)
+	late := s.book(s.zhang, s.feng, s.at(1, 10, 0))
+	if _, err := s.Pool.Exec(t.Context(), "UPDATE appointments SET starts_at=$1, ends_at=$2 WHERE id=$3", s.at(2, 0, 30), s.at(2, 1, 0), late); err != nil {
+		t.Fatal(err)
+	}
+	s.book(s.zhang, s.li, s.at(2, 15, 0))
+	body := s.fillAppt(s.Owner, map[string]any{"appointment": map[string]any{"text": "明天夜里那个", "on": tomorrow}, "customer": ref("张先生"), "starts_at": s.at(1, 20, 0)})
+	if params := drafted(t, body, "reschedule_appointment")["params"].(map[string]any); params["id"] != late.String() {
+		t.Fatal(params)
+	}
+}
+
+// 按编号改约只认本店顾客待确认、已确认的预约：取消了的、私约占位都是工具错误。
+func TestFillAppointmentRescheduleByIDOnlyChangeable(t *testing.T) {
+	s := newFillShop(t)
+	cancelled := s.book(s.zhang, s.feng, s.at(1, 10, 0))
+	s.Call(t, s.Owner, "cancel_appointment", map[string]any{"id": cancelled, "reason": "顾客取消"}, 200)
+	block := s.id(s.Call(t, s.Owner, "create_block", map[string]any{"staff_id": s.li, "starts_at": s.at(1, 15, 0), "ends_at": s.at(1, 16, 0)}, 200).Body)
+	for _, id := range []uuid.UUID{cancelled, block, uuid.New()} {
+		r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", map[string]any{"appointment": map[string]any{"text": "那个", "id": id}, "starts_at": s.at(1, 17, 0)})
+		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "不是本店能改约的预约") {
+			t.Fatalf("%s: %v %v", id, r.Status, r.Err)
+		}
+	}
+}
+
+// 改约到顾客自己正在做的挂单时段不算冲突。
+func TestFillAppointmentRescheduleIgnoresOwnWalkin(t *testing.T) {
+	s := newFillShop(t)
+	appt := s.book(s.wangA, s.feng, s.Now().Add(time.Hour))
+	order := s.Call(t, s.Owner, "open_order", map[string]any{
+		"customer_id": s.wangA, "gender": "female", "designated": true,
+		"items": []any{map[string]any{"item_id": s.cut, "staff": []any{map[string]any{"slot": 1, "staff_id": s.feng}}}},
+	}, 200).Body
+	for _, q := range []string{"UPDATE orders SET opened_at=$1 WHERE id=$2", "UPDATE order_items SET added_at=$1 WHERE order_id=$2"} {
+		if _, err := s.Pool.Exec(t.Context(), q, s.Now(), order["id"]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := s.fillAppt(s.Owner, map[string]any{"appointment": map[string]any{"text": "王姐今天那个", "id": appt}, "starts_at": s.Now().Add(10 * time.Minute)})
+	if params := drafted(t, body, "reschedule_appointment")["params"].(map[string]any); params["id"] != appt.String() {
+		t.Fatal(params)
+	}
+}
+
+// 发型师替别人约：不预查别人的日程，回给模型的话里不带别人哪段被占。
+func TestFillAppointmentStylistNotToldOthersSchedule(t *testing.T) {
+	s := newFillShop(t)
+	_, token := s.Hire("阿美", "008", "amei", s.Role("发型师"))
+	s.book(s.wangA, s.feng, s.at(1, 15, 0))
+	r := s.AI(t, s.MustCaller(token), "fill_appointment", map[string]any{"customer": ref("张先生"), "staff": ref("阿峰"), "starts_at": s.at(1, 15, 0)})
+	text := fmt.Sprint(r.Status, r.Body, r.Err)
+	if r.Body["status"] == "conflict" || strings.Contains(text, "15:00–16:00") || strings.Contains(text, "已有预约") {
+		t.Fatal(text)
+	}
 }

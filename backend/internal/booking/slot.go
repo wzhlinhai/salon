@@ -18,7 +18,7 @@ import (
 // SlotConflict 是一位员工某段时间已经被占：和另一个预约或私约占位重叠，或者正在服务到店顾客。
 type SlotConflict struct {
 	Kind     string    // KindAppointment、KindBlock，或 ConflictWalkin
-	StartsAt time.Time // 占用的开始；到店顾客的占用是挂单开单时刻
+	StartsAt time.Time // 占用的开始；到店顾客的占用记成要约的开始时刻（只用 EndsAt 说预计几点结束）
 	EndsAt   time.Time // 占用的结束；到店顾客是预计结束
 }
 

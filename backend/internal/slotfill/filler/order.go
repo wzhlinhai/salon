@@ -85,7 +85,7 @@ func (f *orderFill) resolveCustomer(ctx context.Context, env ops.Env) error {
 	if f.slots.Customer == nil {
 		return nil
 	}
-	customer, err := f.customerSlot(ctx, env, f.slots.Customer)
+	customer, err := f.customerSlot(ctx, env, f.slots.Customer, newCustomerHint)
 	f.customer = customer
 	return err
 }

@@ -87,6 +87,9 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 		if cards[at].DraftID != nil {
 			return nil, ops.Rule("这张卡片已经选过、起好草稿了")
 		}
+		if cards[at].Op != in.Op {
+			return nil, ops.Rule("这张点选卡片不是这个工具出的")
+		}
 	}
 	out, err := fillCard(ctx, env, r, in)
 	if err != nil {
@@ -99,9 +102,6 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 		return out, nil
 	}
 	card := &cards[at]
-	if card.Op != in.Op {
-		return nil, ops.Rule("这张点选卡片不是这个工具出的")
-	}
 	card.Ask = out.Ask
 	card.Fields = []slotfill.FillField{}
 	draftIDs := msg.DraftIds

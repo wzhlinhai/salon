@@ -85,7 +85,7 @@ func (f *apptFill) card() slotfill.FillCard {
 func (f *apptFill) create(ctx context.Context, env ops.Env, registry *ops.Registry, onCard bool) (*FillResult, error) {
 	switch {
 	case f.slots.Customer != nil:
-		customer, err := f.customerSlot(ctx, env, f.slots.Customer)
+		customer, err := f.customerSlot(ctx, env, f.slots.Customer, newCustomerHint)
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +261,7 @@ func (f *apptFill) resolveAppointment(ctx context.Context, env ops.Env) error {
 		f.miss("customer", "改哪位顾客的预约？")
 		return nil
 	}
-	customer, err := f.customerSlot(ctx, env, f.slots.Customer)
+	customer, err := f.customerSlot(ctx, env, f.slots.Customer, "可以说手机号。")
 	if err != nil || customer == nil {
 		return err
 	}
@@ -272,9 +272,20 @@ func (f *apptFill) resolveAppointment(ctx context.Context, env ops.Env) error {
 	if err != nil {
 		return err
 	}
+	// on 是营业日：营业日过了午夜才结束的店，凌晨的预约算前一天。
+	var days []time.Time
+	if ref.On != nil {
+		starts := make([]time.Time, len(rows))
+		for i, row := range rows {
+			starts[i] = row.StartsAt.Time
+		}
+		if days, err = settings.BusinessDates(ctx, env.Q, env.Caller.StoreID, starts); err != nil {
+			return err
+		}
+	}
 	var found []dbgen.Appointment
-	for _, row := range rows {
-		if changeable(env, row) && (ref.On == nil || settings.Date(row.StartsAt.Time).Format(settings.DateLayout) == *ref.On) {
+	for i, row := range rows {
+		if changeable(env, row) && (ref.On == nil || days[i].Format(settings.DateLayout) == *ref.On) {
 			found = append(found, row)
 		}
 	}
