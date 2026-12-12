@@ -617,7 +617,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 对话提供 `Registry.ChatTools`：所有 Read + AIDirect 且调用者有权限的读操作、所有调用者有权限的 AIDraft 操作，以及 `update_draft_params` 和 `compose_draft`（草稿组）。AINone 操作（verify_coupon、redeem_coupon、revoke_coupon、confirm_draft 等）、`create_draft` 和 `reject_draft` 既不提供，`CallChatTool` 也按未知工具拒绝；起草工具只在调用者本人有目标操作权限时出现。`CallChatTool` 把 AIDraft 调用仍交给 `Registry.CallTool`，只创建待确认草稿，不执行业务写入；读操作仍走同一调用路径。`update_draft_params` 只能修改本次 Ask 创建的草稿，其他草稿返回工具错误「只能修改本次对话起草的草稿」。一次 Ask 最多起草或修改 5 张草稿（包括失败或参数错误的起草/修改调用，用来限制模型反复试错），第 6 次返回工具错误「一次对话最多起草 5 张草稿」，不返回 5xx。所有 Read + AIDirect 操作都是纯读，包括 `list_drafts`、`get_draft`、`get_redemption` 和 `get_rotation`。数据范围仍由各操作自己的 `env.Grant` 执行：例如发型师只能查询本人的业绩与提成，店长/老板可查全店；两人的租户和门店不会互相看到数据。模型未配置返回 503「AI 未启用」，模型不可达或响应不可用时返回 502，错误正文不含密钥或上游地址。
 
-系统提示要求模型：写操作只会生成草稿，必须由有权限的人确认后才生效，不得说「已办好/已开单」；开单前先用 search_customers、list_items、quote_item_price、list_customer_cards 查清顾客、项目和价格，查不到或有歧义时先问员工；团购开单只针对已核销且未关联单据的核销记录（list_redemptions 的 unlinked_only），AI 不能核销。一次对话最多 6 次模型调用、每次响应最多 8 个 `tool_calls`，超过都返回 502；工具结果仍按 16000 字截断，整个请求仍有 120 秒期限。
+系统提示要求模型：写操作只会生成草稿，必须由有权限的人确认后才生效，不得说「已办好/已开单」；开单、团购等具体业务做法已移入按需加载的技能（见「技能按需加载」）。
 
 ### 读工具返回的自由文本（#550）
 
@@ -808,7 +808,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 除撤回时锁住会话行外，并发时没有额外的串行化：两句同时发到同一个新对话会各建一个会话；同一会话同时续聊时，两次运行各自读到同一份旧历史，互相看不到对方这次的消息。撤回先以 `FOR UPDATE` 锁住会话行，收件箱运行提交回答时同样先锁会话行并排队；会话在运行期间被删除或消息被撤回，提交时找不到会话或消息，回答静默不存、事件照常完成，否则接在剩余消息后面。运行失败只存一条失败说明，不存回答；工具循环里已经起草的草稿照常留在「待确认」里。列表搜索对标题和消息内容做包含匹配，没有专门的搜索索引，按一家店的对话量够用。
 
-本接口不做流式输出；评测集见 `internal/ai/eval`（P0-32），管理端已有右侧 AI 面板（标题处是历史对话下拉），小程序未做。历史会话保存在 `ai_conversations` 和 `ai_conversation_messages`，实现在 `internal/aiconversations`；`internal/ai` 只负责模型和工具循环，不碰会话表。`explain_commission` 专门支持「解释一笔提成的来源」（用户故事 130）。
+流式输出见「员工对话进收件箱」一节；评测集见 `internal/ai/eval`（P0-32），管理端已有右侧 AI 面板（标题处是历史对话下拉），小程序未做。历史会话保存在 `ai_conversations` 和 `ai_conversation_messages`，实现在 `internal/aiconversations`；`internal/ai` 只负责模型和工具循环，不碰会话表。`explain_commission` 专门支持「解释一笔提成的来源」（用户故事 130）。
 
 ### 草稿与提醒的关联（`reminder_id`）
 
@@ -820,9 +820,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 边界：运行失败（含触达上限）不走 Commit，这时已起的草稿不关联提醒，单独出现在待处理里；提醒后来被折进汇总（`digest_id` 非空）的草稿，其 `reminder_id` 指向的行不再作为顶层条目列出，前端当作独立草稿处理。
 
-每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。
-
-`Draft.can_confirm`：草稿为 pending、未过期，且调用者现在通过确认时同一道权限检查（`Registry.CheckDraft`，不执行）。所有返回 Draft 的地方都带。「高风险草稿须另一人确认」的设置不计入（要查设置）：起草人看到 true，确认时才拦。
+每次员工运行（含 followUp 续跑）起草次数上限同员工对话（`ai.MaxDraftCallsPerAsk`，失败的调用也算），超出的调用以工具错误返回给模型、不执行。当日/每周档提醒被折进汇总后，它带出的草稿在列表里没有对应的顶层提醒，前端当独立草稿显示。`Draft.can_confirm` 口径见「AI 草稿」一节（含 `draft_dual_confirm` 双人确认判断）。
 
 ### 草稿组（`compose_draft`，#422，ADR-0013 第二档）
 
@@ -1033,7 +1031,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 **团购券的确定步骤不叫醒模型（工单 #478）。** `storeai/coupon_rules.go` 的 `settleCoupon` 在 `Run` 里先于模型：整批事件都是券对象上的 `coupon_redeemed`/`coupon_unlinked` 时，按门店设置 `ai_coupon_link_wait_minutes` 经 `schedule_follow_up` 同一条路径定跟进（会话保持 `active`）；整批都是 `coupon_linked`/`coupon_revoked`，或跟进到点而券已关联、已撤销，经 `finish` 同一条路径关会话（`closed`）。办过的事件、工具调用和结果照常记进会话消息，运行记录页和模型运行一样能看到，结束原因 `natural`。跟进到点而券仍未关联、批里混着别的事件、定跟进被规则拒绝（`ops.RuleError`，如晚于撤销时限）、会话在续跑，都照旧跑模型；定跟进遇到其他错误（数据库、超时）照常返回错误，事件按失败重试。
 
-还没接：前端、草稿发起人为空。
+还没接：草稿发起人为空（目前只有员工侧带起草工具）。
 
 **员工处理交办（工单 #421）。** `answer_my_request {id, choice?, note?}`（`ops.LoggedIn`，Write，`AINone`，不向 AI 开放）调 `AnswerRequest`，只能处理发给本人的交办：别人的、不存在的、已不在店的都报「没有这条交办」，`answered`/`cancelled` 报「这条交办已经处理过了」。`ask`/`review` 的 `choice` 必须是 `options` 之一，否则报「请选择交办给出的选项」；`inform` 不能带 `choice`（报「这条交办只是通知，不用选答案」），处理后同样置 `answered`、`answer` 留空，事件 payload 里没有 `choice`；`note` 最多 200 字，超出报「说明最多 200 字」。含控制字符（含 NUL、换行）报「说明里不能有特殊控制字符」。`open` 的处理置 `answered` 并给门店收件箱发 `request_answered`；`reassigned` 的晚到回答不改状态、发 `late_answer`，`note` 照样写进原交办行；payload 保持原有字段，不含 `note`。同一事务里把本人在这个对象上未读、未撤回的提醒（话题父条和后续）标为已读，别人的不动。业务办完自动关（`ResolveSubject`）和门店 AI 的 `cancel_request` 不留说明。所有新表都按 `tenant_id` + `store_id` 隔离，`TestEveryTableIsTenantIsolated` 和 `TestBusinessForeignKeysIncludeTenant` 覆盖。
 
@@ -1197,7 +1195,7 @@ span 树：
 
 区分办法：失败提醒的 `subject_kind` 固定为 `ai_failure`（`SubjectAIFailure`），`subject_id` 用失败事件的对象编号，事件没有对象时用事件自己的编号。这样它不会被同一对象上的写提醒替换、也不会被「撤回对象的提醒」撤掉，不用加列、不用迁移。同一对象只发一条：老板在这个 `ai_failure` 对象上已有 queued 或 sent 的提醒（不管哪天）就不再写，判断前先拿对象的 `LockOutboxSubject` 咨询锁，并发的两组同对象失败只有一条。
 
-**运行内计划清单和收尾核对（#450）。** 门店运行和员工运行的工具列表里，`finish` 前面有 `plan_update`（汇总运行、delegate 子运行没有；员工对话的 `plan_update` 另由 `conversationTools` 给，不是这一个），由 `runContext` 执行。参数 `items` 1–12 项，每项 `step`（1–60 字）和 `status`（pending / in_progress / done），整份替换；同时最多一个 in_progress，违反任何一条返回规则错误、清单不变。清单不另存：它就是会话消息里 `plan_update` 的调用参数，续跑时 `planFromHistory` 取最后一次成功的调用恢复。清单还有没 done 的步骤时，连续 3 轮工具调用都没调 `plan_update`，`BeforeModel` 追加一条「【提醒】…」user 消息（`Loop` 没有改上一轮最后一个工具结果的点），之后再隔 3 轮再提醒；没有清单或全 done 不提醒。提醒和下面的打回消息不是请求，压缩时不当作「当前请求」（`isRunNotice`）。
+**运行内计划清单和收尾核对（#450）。** 门店运行和员工运行的工具列表里，`finish` 前面有 `plan_update`（员工对话也带 `plan_update`，见「员工对话流式输出」，但不做下面的 3 轮提醒和收尾核对；汇总运行和 delegate 子运行没有），由 `runContext` 执行。参数 `items` 1–12 项，每项 `step`（1–60 字）和 `status`（pending / in_progress / done），整份替换；同时最多一个 in_progress，违反任何一条返回规则错误、清单不变。清单不另存：它就是会话消息里 `plan_update` 的调用参数，续跑时 `planFromHistory` 取最后一次成功的调用恢复。清单还有没 done 的步骤时，连续 3 轮工具调用都没调 `plan_update`，`BeforeModel` 追加一条「【提醒】…」user 消息（`Loop` 没有改上一轮最后一个工具结果的点），之后再隔 3 轮再提醒；没有清单或全 done 不提醒。提醒和下面的打回消息不是请求，压缩时不当作「当前请求」（`isRunNotice`）。
 
 模型调 `finish(closed)` 要结束运行时，`BeforeStop` 先做一次收尾核对：用 `classifierModel` 调一次、不给工具，输入是本次运行的 user 消息、当前清单和本次运行的工具调用与工具结果（每条结果截 1500 字，总量超过 24000 字节从最早的整条丢起；`plan_update` 和 `finish` 不算依据），模型自己的文字不给；用量记 `run_kind=classifier`，挂本运行的收件箱和会话。回复 `{"done": bool, "reason": …}`，`done` 必须有。`done=true` 照常结束；`done=false` 把「收尾核对没通过：…」作为 user 消息交回循环，清掉运行状态，每次运行最多 2 次，不跨续跑保留。第 3 次仍没通过按未完成交还：返回 `*RunLimitError`，事件失败、不重试、提醒老板，运行状态不是 closed。模型出错、回复解析失败或超过 `VerifyTimeout`（90 秒，核对的 ctx 是运行 ctx 的子 ctx，所以不会超过运行剩余期限）算「没法判断」：同一次运行里再核对一次，第二次有结论就照结论走；两次都没法判断返回普通错误 `收尾核对暂时没法判断：<超时|模型出错|回复解析不出来>`（不是 `*RunLimitError`），`failGroup` 走 `FailOrRetryEvents`：未到 `MaxAttempts` 排队重试、会话检查点保留、不提醒老板，到次数上限才置 failed，提醒原因就是这段文字。`finish(waiting)`、没被打回过就不调 `finish` 直接停、汇总运行、员工对话都不核对。被打回后模型不再 `finish` 就停下，同样按未完成交还（原因取最后一次打回的）；运行期限在核对途中到了，按运行超时处理。清单提醒只数本次运行的轮次，清单本身照旧从整段会话取。
 
