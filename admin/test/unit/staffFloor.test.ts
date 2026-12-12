@@ -9,14 +9,14 @@ const DESIGNER = 'pos-designer'
 const ASSISTANT = 'pos-assistant'
 
 function person(id: string, position: string | null, extra: Partial<FloorStaff> = {}): FloorStaff {
-  return { staff: { id, name: id }, position_id: position, position_name: position, next_appointment_at: null, serving: [], ...extra }
+  return { staff: { id, name: id }, position_id: position, position_name: position, next_appointment_at: null, open_orders: [], ...extra }
 }
 
 function floor(overrides: Partial<StaffFloor> = {}): StaffFloor {
   return {
     staff: [
       person('甲', DESIGNER),
-      person('乙', DESIGNER, { serving: [{ order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' }] }),
+      person('乙', DESIGNER, { open_orders: [{ order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' }] }),
       person('丙', DESIGNER, { next_appointment_at: '2026-12-12T07:00:00Z' }),
       person('丁', ASSISTANT),
       person('店长', null)
@@ -57,6 +57,12 @@ describe('staffStatus', () => {
     expect(staffStatus(floor(), '丁')).toEqual({ text: '休息到 15:30', strong: false })
     expect(staffStatus(floor(), '店长')).toBeNull()
     expect(staffStatus(null, '甲')).toBeNull()
+  })
+
+  it('给了轮牌视图的下一位就用它，不用在岗状态里旧的那份', () => {
+    expect(staffStatus(floor(), '甲', { next: '丙' })).toEqual({ text: '在等', strong: false })
+    expect(staffStatus(floor(), '丙', { next: '丙' })).toEqual({ text: '轮到', strong: true })
+    expect(staffStatus(floor(), '甲', { next: null })).toEqual({ text: '在等', strong: false })
   })
 
   it('只看指定的轮牌', () => {

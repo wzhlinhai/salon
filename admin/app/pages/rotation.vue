@@ -111,19 +111,20 @@ onBeforeUnmount(() => clearInterval(timer))
 const turns = computed(() => [...(rotation.value?.entries ?? [])].sort((a, b) => a.position - b.position))
 const onDuty = computed(() => turns.value.filter(t => t.status !== 'off'))
 const waiting = computed(() => onDuty.value.filter(t => t.status === 'waiting'))
-// 轮到谁只认后端（get_staff_floor 的 next_staff_id，和「接散客」派的是同一个人）：有约占着的人会被跳过，前端不自己推。
-// 牌面一变就重读在岗状态；重读回来之前旧的那位如果已经不在等，先不标轮到。
+// 轮到谁只认后端：get_rotation 和每个写操作返回的视图都带 next_staff_id（和「接散客」派的是同一人，有约占着的会被跳过），
+// 前端不自己推。在岗状态（手上的单、几点有约）另读一份，牌面一变就重读；它只管那句话，不管轮到谁。
 const staffFloor = useStaffFloor()
 watch(rotation, () => void staffFloor.load())
-const floorQueue = computed(() => staffFloor.floor.value?.queues.find(q => q.id === queueId.value) ?? null)
 const nextUp = computed(() => {
-  const id = floorQueue.value?.next_staff_id
+  const id = rotation.value?.next_staff_id
   return id ? waiting.value.find(t => t.staff.id === id) ?? null : null
 })
 
-// 在等的人用在岗状态那句话：轮到 / 轮到·在忙 / 服务中·做谁·至几点 / 几点有约 / 在等。
+// 在等的人用在岗状态那句话：轮到 / 轮到·在忙 / 服务中·做谁·至几点 / 几点有约 / 在等。在岗状态没读到时轮到的人照样写轮到。
 function chairStatus(t: Turn) {
-  return t.status === 'waiting' ? staffFloor.statusOf(t.staff.id, { queueID: queueId.value }) : null
+  if (t.status !== 'waiting') return null
+  const next = rotation.value?.next_staff_id ?? null
+  return staffFloor.statusOf(t.staff.id, { queueID: queueId.value, next }) ?? (t === nextUp.value ? { text: '轮到', strong: true } : null)
 }
 
 // 未到岗：当天名单里还没上牌的，加上「先到先排」时还没出现在名单里的成员。
@@ -596,7 +597,7 @@ function onMembersSaved() {
       />
 
       <p v-if="rotation && !waiting.length" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
-      <p v-else-if="floorQueue && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都有约，散客可以点客，或等有人空下来</p>
+      <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都轮不到，散客可以点客，或等有人空下来</p>
 
       <ListSkeleton v-if="rotationLoading && !rotation" />
 

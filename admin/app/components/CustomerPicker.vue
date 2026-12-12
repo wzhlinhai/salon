@@ -8,6 +8,7 @@ type Customer = components['schemas']['Customer']
 const emit = defineEmits<{ picked: [customer: Customer], cancel: [] }>()
 
 const api = useApi()
+const { can } = useMe()
 const toast = useToast()
 const query = ref('')
 const matches = ref<Customer[]>([])
@@ -68,7 +69,7 @@ function create() {
     </div>
     <div v-else-if="searched && !matches.length" class="flex flex-wrap items-center gap-2">
       <span class="text-meta text-muted">没有找到「{{ searched }}」</span>
-      <UButton size="sm" color="neutral" variant="outline" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
+      <UButton v-if="can('customer.edit')" size="sm" color="neutral" variant="outline" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
     </div>
     <NewCustomerModal v-model:open="createOpen" :phone="createPhone" pick @created="c => emit('picked', c)" />
   </div>

@@ -204,3 +204,9 @@ FROM staff s
 LEFT JOIN positions p ON p.store_id = s.store_id AND p.id = s.position_id
 WHERE s.store_id = sqlc.arg(store_id) AND s.active
 ORDER BY s.created_at, s.id;
+
+-- name: ListDayRotationTurns :many
+-- 本店某营业日全部队列的轮牌行（在岗状态一次读出，按队列分组）。
+SELECT t.* FROM rotation_turns t
+WHERE t.store_id = @store_id AND t.business_date = @business_date
+ORDER BY t.queue_id, t.position, t.staff_id;

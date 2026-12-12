@@ -41,7 +41,7 @@ func floorQueue(t *testing.T, view map[string]any, queueID uuid.UUID) map[string
 	return nil
 }
 
-func TestStaffFloorShowsPositionServingAndNextAppointment(t *testing.T) {
+func TestStaffFloorShowsPositionOpenOrdersAndNextAppointment(t *testing.T) {
 	s := openRotation(t)
 	for _, member := range s.members[:3] {
 		s.join(member)
@@ -54,11 +54,11 @@ func TestStaffFloorShowsPositionServingAndNextAppointment(t *testing.T) {
 
 	view := s.floor()
 	first := floorStaff(t, view, s.members[0])
-	if first["position_id"] != s.position.String() || first["position_name"] != "大工" || len(first["serving"].([]any)) != 0 || first["next_appointment_at"] != nil {
+	if first["position_id"] != s.position.String() || first["position_name"] != "大工" || len(first["open_orders"].([]any)) != 0 || first["next_appointment_at"] != nil {
 		t.Fatal(first)
 	}
 	second := floorStaff(t, view, s.members[1])
-	serving := second["serving"].([]any)
+	serving := second["open_orders"].([]any)
 	if len(serving) != 1 {
 		t.Fatal(second)
 	}
@@ -200,5 +200,76 @@ func TestStaffFloorQueryCount(t *testing.T) {
 	}
 	if many := count(); many != one {
 		t.Fatalf("get_staff_floor query count grew with staff: %d -> %d", one, many)
+	}
+	// 多几个在用的队列、各有人上牌，查询数也不涨。
+	for i, member := range s.members[3:5] {
+		queue := s.call("create_rotation_queue", map[string]any{"name": []string{"二号牌", "三号牌"}[i]}, 200)["id"]
+		s.call("set_queue_members", map[string]any{"queue_id": queue, "staff_ids": []any{member}}, 200)
+		s.call("join_rotation", map[string]any{"queue_id": queue, "staff_id": member}, 200)
+	}
+	if many := count(); many != one {
+		t.Fatalf("get_staff_floor query count grew with queues: %d -> %d", one, many)
+	}
+}
+
+// 助理、洗护在挂单的第二个岗位上也算手上有单（挂单占用只算主做的人，在岗状态不一样）。
+func TestStaffFloorCountsEveryPositionOnOpenOrders(t *testing.T) {
+	s := openRotation(t)
+	assistant := s.call("create_position", map[string]any{"name": "助理"}, 200)["id"]
+	perm := s.call("create_item", map[string]any{
+		"name": "烫发", "price": "300.00", "discountable": true, "labor_fee_amount": nil, "labor_fee_percent": nil, "level_prices": []any{},
+		"positions": []any{map[string]any{"position_id": s.position, "required": true}, map[string]any{"position_id": assistant, "required": true}},
+	}, 200)["id"]
+	order := s.call("open_order", map[string]any{"gender": "female", "designated": false, "items": []any{map[string]any{
+		"item_id": perm, "staff": []any{map[string]any{"slot": 1, "staff_id": s.members[0]}, map[string]any{"slot": 2, "staff_id": s.members[1]}},
+	}}}, 200)["id"]
+	view := s.floor()
+	for _, member := range s.members[:2] {
+		got := floorStaff(t, view, member)["open_orders"].([]any)
+		if len(got) != 1 || got[0].(map[string]any)["order_id"] != order {
+			t.Fatalf("%s open orders = %v", member, got)
+		}
+	}
+	if got := floorStaff(t, view, s.members[2])["open_orders"].([]any); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// 轮牌视图自带「此刻轮到谁」，和在岗状态、接散客取的是同一人；看以前的日子时为空。
+func TestRotationNextMatchesStaffFloor(t *testing.T) {
+	s := openRotation(t)
+	for _, member := range s.members[:3] {
+		s.join(member)
+	}
+	s.call("create_block", map[string]any{"staff_id": s.members[0], "starts_at": s.Now(), "ends_at": s.Now().Add(time.Hour)}, 200)
+	view := s.call("get_rotation", map[string]any{"queue_id": s.queue}, 200)
+	if view["next_staff_id"] != s.members[1].String() || floorQueue(t, s.floor(), s.queue)["next_staff_id"] != view["next_staff_id"] {
+		t.Fatalf("next = %v, want 乙 (甲 is booked)", view["next_staff_id"])
+	}
+	// 写操作返回的视图也带着新的轮到谁。
+	after := s.call("assign_turn", map[string]any{"queue_id": s.queue}, 200)
+	if after["next_staff_id"] != s.members[2].String() {
+		t.Fatalf("next after assign = %v, want 丙", after["next_staff_id"])
+	}
+	today := s.call("get_rotation", map[string]any{"queue_id": s.queue, "date": view["business_date"]}, 200)
+	if today["next_staff_id"] != s.members[2].String() {
+		t.Fatalf("today by date: next = %v", today["next_staff_id"])
+	}
+	s.Advance(26 * time.Hour)
+	past := s.call("get_rotation", map[string]any{"queue_id": s.queue, "date": view["business_date"]}, 200)
+	if past["next_staff_id"] != nil {
+		t.Fatalf("past day: next = %v, want none", past["next_staff_id"])
+	}
+}
+
+// 停用的队列不列在在岗状态里。
+func TestStaffFloorSkipsInactiveQueues(t *testing.T) {
+	s := openRotation(t)
+	s.join(s.members[0])
+	s.call("update_rotation_queue", map[string]any{"id": s.queue, "active": false}, 200)
+	for _, raw := range s.floor()["queues"].([]any) {
+		if raw.(map[string]any)["id"] == s.queue.String() {
+			t.Fatal("inactive queue still listed")
+		}
 	}
 }

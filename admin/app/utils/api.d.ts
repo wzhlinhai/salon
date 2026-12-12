@@ -7098,6 +7098,14 @@ export interface components {
             /** @description 按姓名或别名查找（不分大小写，包含即命中）；不填列出全部 */
             query?: string;
         };
+        FloorOpenOrder: {
+            customer_id: string;
+            /** Format: date-time */
+            ends_at: string;
+            order_id: string;
+            /** Format: date-time */
+            starts_at: string;
+        };
         FloorQueue: {
             /** @description 今天的牌，按位置 */
             entries: components["schemas"]["FloorTurn"][];
@@ -7106,25 +7114,17 @@ export interface components {
             /** @description 现在按接散客会接到的人：跳过离岗、休息、盖牌、服务中和被预约占住的人；没人可接为空 */
             next_staff_id: string | null;
         };
-        FloorServing: {
-            customer_id: string;
-            /** Format: date-time */
-            ends_at: string;
-            order_id: string;
-            /** Format: date-time */
-            starts_at: string;
-        };
         FloorStaff: {
             /**
              * Format: date-time
              * @description 今天还没结束的下一个预约或私约占位的开始时刻
              */
             next_appointment_at: string | null;
+            /** @description 今天还没结账、他在上面（任何岗位）的挂单，按开始时刻 */
+            open_orders: components["schemas"]["FloorOpenOrder"][];
             /** @description 岗位，见 list_positions */
             position_id: string | null;
             position_name: string | null;
-            /** @description 今天还没结账的单在他身上的占用，按开始时刻 */
-            serving: components["schemas"]["FloorServing"][];
             staff: components["schemas"]["Ref"];
         };
         FloorTurn: {
@@ -9202,6 +9202,8 @@ export interface components {
             /** Format: date */
             business_date: string;
             entries: components["schemas"]["Turn"][];
+            /** @description 今天这个队列此刻轮到谁：和接散客自动取的是同一人（跳过被预约或私约占位占着的人）；没人可接、或看的不是今天时为空 */
+            next_staff_id: string | null;
             queue: components["schemas"]["Queue"];
         };
         RotationEvent: {

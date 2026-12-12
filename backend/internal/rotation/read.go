@@ -29,7 +29,21 @@ func getRotation(ctx context.Context, env ops.Env, in *GetRotationInput) (*Rotat
 	if err != nil {
 		return nil, err
 	}
-	return finish(ctx, env, queue, day, turns)
+	view, err := finish(ctx, env, queue, day, turns)
+	if err != nil {
+		return nil, err
+	}
+	// 看以前的日子时没有「此刻轮到谁」。
+	if in.Date != "" {
+		today, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
+		if err != nil {
+			return nil, err
+		}
+		if !today.Equal(day) {
+			view.NextStaffID = nil
+		}
+	}
+	return view, nil
 }
 
 func rotationRange(ctx context.Context, env ops.Env, from, to string) (daterange.Query, error) {

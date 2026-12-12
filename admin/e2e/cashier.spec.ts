@@ -188,6 +188,10 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   const deal = await api<{ id: string }>(token, 'create_groupbuy_deal', {
     platform: 'meituan', name: `团购商品${suffix}`, purchase_price: '59.00', item_id: item.id
   })
+  // 同平台再有一个启用的商品：两个以上时不替前台选（设计审查 P0-3）。
+  await api(token, 'create_groupbuy_deal', {
+    platform: 'meituan', name: `另一团购${suffix}`, purchase_price: '39.00', item_id: item.id
+  })
   await api(token, 'open_order', {
     customer_id: customer.id,
     gender: 'female',
@@ -208,7 +212,10 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   await page.getByRole('button', { name: '核销', exact: true }).click()
   await expect(page.getByRole('button', { name: '立即开单', exact: true })).toBeVisible()
   await expect(scan).toBeFocused()
+  await expect(page.getByTestId('coupon-deal-hint')).toBeVisible()
+  await expect(page.getByRole('button', { name: '立即开单', exact: true })).toBeDisabled()
   await pickDeal(page, `团购商品${suffix}`)
+  await expect(page.getByTestId('coupon-deal-hint')).toHaveCount(0)
   await page.getByRole('button', { name: '立即开单', exact: true }).click()
   const groupbuyDialog = page.getByRole('dialog', { name: '团购立即开单' })
   // 团购开单走 open_groupbuy_order 一步完成，不能补录。
@@ -236,9 +243,11 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
   const row2 = page.getByTestId('unlinked-coupons').locator('div').filter({ hasText: code2 }).last()
   await row2.getByRole('button', { name: '关联挂单' }).click()
   const linkDialog = page.getByRole('dialog', { name: '关联团购券到挂单' })
-  await pickDeal(page, `团购商品${suffix}`, '关联团购商品')
   await linkDialog.getByRole('combobox', { name: '关联到挂单' }).click()
   await page.getByRole('option', { name: new RegExp(customer.name) }).click()
+  // 挂单选了、商品还没选：不能关联。
+  await expect(linkDialog.getByRole('button', { name: '关联', exact: true })).toBeDisabled()
+  await pickDeal(page, `团购商品${suffix}`, '关联团购商品')
   await linkDialog.getByRole('button', { name: '关联', exact: true }).click()
   await expect(page.getByText('已关联挂单').first()).toBeVisible()
   await page.locator('[data-order-id]').filter({ hasText: customer.name }).first().click()
@@ -872,11 +881,17 @@ test('收银框按输入认人：名字、尾号、手机号只找顾客不验�
   await scan.fill(customer.name)
   await scan.press('Enter')
   await expect(page.getByTestId('picked-customer')).toContainText(customer.name)
+  // 等这一次的搜索回来再看，免得靠上一步选中的顾客蒙混过关。
+  const search = () => page.waitForResponse(r => r.url().endsWith('/api/ops/search_customers'))
   await scan.fill(phoneNumber.slice(-4))
+  let searched = search()
   await scan.press('Enter')
+  await searched
   await expect(found).toContainText(customer.name)
   await scan.fill(phoneNumber)
+  searched = search()
   await scan.press('Enter')
+  await searched
   await expect(page.getByTestId('picked-customer')).toContainText(customer.name)
   expect(verifyCalls).toBe(0)
 

@@ -130,3 +130,22 @@ WHERE a.store_id=sqlc.arg(store_id)
  AND a.staff_id=ANY(sqlc.arg(staff_ids)::uuid[])
  AND a.starts_at < sqlc.arg(to_at) AND a.ends_at > sqlc.arg(from_at)
 ORDER BY a.starts_at, a.id;
+
+-- name: ListOpenOrderStaffLines :many
+-- 在岗状态用：当前营业日挂单上每个服务项目行的每一位员工（任何岗位，不只主做），时长算法同挂单占用。
+SELECT o.id AS order_id, o.customer_id, o.opened_at,
+       oi.id AS line_id, oi.added_at, oi.removed_at, oi.item_kind,
+       i.duration_minutes, p.staff_id
+FROM orders o
+JOIN order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
+JOIN items i ON i.tenant_id=oi.tenant_id AND i.id=oi.item_id
+JOIN LATERAL (
+ SELECT DISTINCT pos.staff_id
+ FROM order_item_positions pos
+ WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id AND pos.staff_id IS NOT NULL
+) p ON true
+WHERE o.store_id=sqlc.arg(store_id)
+ AND o.status='open'
+ AND NOT o.backfill
+ AND o.business_date=sqlc.arg(business_date)::date
+ORDER BY o.id, oi.added_at, oi.id;

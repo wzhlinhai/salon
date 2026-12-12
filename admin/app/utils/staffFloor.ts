@@ -15,6 +15,9 @@ export interface StaffStatus {
 export interface StaffStatusOptions {
   // 只看这一个轮牌（轮牌页）；不填看所有在用的轮牌。
   queueID?: string
+  // 这个轮牌此刻轮到谁，取自同一次读回来的轮牌视图（get_rotation 和各写操作返回的 next_staff_id）。
+  // 给了就用它，不用在岗状态里可能还没重读的那份，免得接散客、跳过之后标错人。
+  next?: string | null
   // 顾客名：没有 customer.view 或没认出来时返回空串，状态里就不写做谁。
   customerName?: (customerID: string) => string
 }
@@ -24,15 +27,17 @@ export function staffStatus(floor: StaffFloor | null | undefined, staffID: strin
   const person = floor.staff.find(s => s.staff.id === staffID)
   const queues = options.queueID ? floor.queues.filter(q => q.id === options.queueID) : floor.queues
   const turns = queues.flatMap(q => q.entries.filter(e => e.staff_id === staffID))
-  const next = queues.some(q => q.next_staff_id === staffID)
-  const serving = person?.serving ?? []
-  if (next && serving.length) return { text: '轮到·在忙', strong: true }
+  const next = options.next !== undefined ? options.next === staffID : queues.some(q => q.next_staff_id === staffID)
+  // 手上的挂单：任何岗位都算（助理、洗护也是在忙）。
+  const busy = person?.open_orders ?? []
+  if (next && busy.length) return { text: '轮到·在忙', strong: true }
   if (next) return { text: '轮到', strong: true }
-  if (serving.length) {
-    const names = [...new Set(serving.map(s => options.customerName?.(s.customer_id) ?? '').filter(Boolean))]
-    const end = serving.reduce((latest, s) => (Date.parse(s.ends_at) > Date.parse(latest) ? s.ends_at : latest), serving[0]?.ends_at ?? '')
+  if (busy.length) {
+    const names = [...new Set(busy.map(s => options.customerName?.(s.customer_id) ?? '').filter(Boolean))]
+    const end = busy.reduce((latest, s) => (Date.parse(s.ends_at) > Date.parse(latest) ? s.ends_at : latest), busy[0]?.ends_at ?? '')
     return { text: ['服务中', names.length ? `做${names.join('、')}` : '', `至 ${storeTime(end)}`].filter(Boolean).join('·'), strong: true }
   }
+  // 牌上是服务中、但没有挂单（接了散客还没开单）。
   if (turns.some(t => t.status === 'serving')) return { text: '服务中', strong: true }
   const resting = turns.find(t => t.status === 'resting')
   if (resting) return { text: resting.rest_until ? `休息到 ${storeTime(resting.rest_until)}` : '休息', strong: false }

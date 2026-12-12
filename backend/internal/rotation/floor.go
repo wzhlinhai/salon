@@ -25,15 +25,15 @@ type StaffFloor struct {
 
 // FloorStaff 是一位员工此刻的状态。
 type FloorStaff struct {
-	PositionID        *uuid.UUID     `json:"position_id" nullable:"true" doc:"岗位，见 list_positions"`
-	PositionName      *string        `json:"position_name" nullable:"true"`
-	NextAppointmentAt *time.Time     `json:"next_appointment_at" nullable:"true" doc:"今天还没结束的下一个预约或私约占位的开始时刻"`
-	Staff             staff.Ref      `json:"staff"`
-	Serving           []FloorServing `json:"serving" doc:"今天还没结账的单在他身上的占用，按开始时刻"`
+	PositionID        *uuid.UUID       `json:"position_id" nullable:"true" doc:"岗位，见 list_positions"`
+	PositionName      *string          `json:"position_name" nullable:"true"`
+	NextAppointmentAt *time.Time       `json:"next_appointment_at" nullable:"true" doc:"今天还没结束的下一个预约或私约占位的开始时刻"`
+	Staff             staff.Ref        `json:"staff"`
+	OpenOrders        []FloorOpenOrder `json:"open_orders" doc:"今天还没结账、他在上面（任何岗位）的挂单，按开始时刻"`
 }
 
-// FloorServing 是一张没结账的单在这位员工身上的一段占用，至几点按项目时长推算。
-type FloorServing struct {
+// FloorOpenOrder 是一张挂单在这位员工身上的一段时间：从开单或加项目起，按项目时长推算做到几点。
+type FloorOpenOrder struct {
 	StartsAt   time.Time `json:"starts_at"`
 	EndsAt     time.Time `json:"ends_at"`
 	OrderID    uuid.UUID `json:"order_id"`
@@ -68,22 +68,22 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 	if err != nil {
 		return nil, err
 	}
-	occupancies, err := booking.WalkinOccupancies(ctx, env, nil)
+	spans, err := booking.OpenOrderSpans(ctx, env)
 	if err != nil {
 		return nil, err
 	}
-	serving := map[uuid.UUID][]FloorServing{}
-	for _, o := range occupancies {
-		serving[o.StaffID] = append(serving[o.StaffID], FloorServing{OrderID: o.OrderID, CustomerID: o.CustomerID, StartsAt: o.StartsAt, EndsAt: o.EndsAt})
+	open := map[uuid.UUID][]FloorOpenOrder{}
+	for _, o := range spans {
+		open[o.StaffID] = append(open[o.StaffID], FloorOpenOrder{OrderID: o.OrderID, CustomerID: o.CustomerID, StartsAt: o.StartsAt, EndsAt: o.EndsAt})
 	}
 	out := &StaffFloor{Staff: make([]FloorStaff, 0, len(rows)), Queues: []FloorQueue{}}
 	for _, row := range rows {
 		entry := FloorStaff{
 			Staff: staff.Ref{ID: row.ID, Name: row.Name}, PositionID: row.PositionID, PositionName: row.PositionName,
-			NextAppointmentAt: timePtr(row.NextAppointmentAt), Serving: serving[row.ID],
+			NextAppointmentAt: timePtr(row.NextAppointmentAt), OpenOrders: open[row.ID],
 		}
-		if entry.Serving == nil {
-			entry.Serving = []FloorServing{}
+		if entry.OpenOrders == nil {
+			entry.OpenOrders = []FloorOpenOrder{}
 		}
 		out.Staff = append(out.Staff, entry)
 	}
@@ -103,22 +103,19 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 		}
 		activeMembers[m.QueueID][m.StaffID] = true
 	}
-	rules, err := settings.Effective(ctx, env.Q, env.Caller.StoreID, day)
+	// 全部队列今天的牌一次读出。还没人到岗的队列没有牌行，大家都是未到岗、没人轮到，不必像轮牌页那样按顺序规则预排。
+	turnRows, err := env.Q.ListDayRotationTurns(ctx, dbgen.ListDayRotationTurnsParams{StoreID: env.Caller.StoreID, BusinessDate: dateValue(day)})
 	if err != nil {
 		return nil, err
 	}
-	perQueue := make([][]turnState, 0, len(queues))
+	byQueue := map[uuid.UUID][]turnState{}
 	waiting := []uuid.UUID{}
-	for _, queue := range queues {
-		if !queue.Active {
-			continue
-		}
-		turns, err := prepareTurnsRead(ctx, env, queue, day, rules)
-		if err != nil {
-			return nil, err
-		}
-		perQueue = append(perQueue, turns)
-		for _, t := range turns {
+	for _, row := range turnRows {
+		byQueue[row.QueueID] = append(byQueue[row.QueueID], turnState{turn: row})
+	}
+	for id := range byQueue {
+		expireRestsRead(env.Now, byQueue[id])
+		for _, t := range byQueue[id] {
 			if t.turn.Status == StatusWaiting {
 				waiting = append(waiting, t.turn.StaffID)
 			}
@@ -128,13 +125,11 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 	if err != nil {
 		return nil, err
 	}
-	i := 0
 	for _, queue := range queues {
 		if !queue.Active {
 			continue
 		}
-		turns := perQueue[i]
-		i++
+		turns := byQueue[queue.ID]
 		view := FloorQueue{ID: queue.ID, Name: queue.Name, Entries: make([]FloorTurn, 0, len(turns))}
 		for _, t := range turns {
 			view.Entries = append(view.Entries, FloorTurn{StaffID: t.turn.StaffID, Status: t.turn.Status, RestUntil: timePtr(t.turn.RestUntil)})

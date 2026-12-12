@@ -13,11 +13,15 @@ export function useStaffFloor() {
   async function load() {
     if (!can('queue.view')) return
     const current = guard.next()
-    const { data } = await api.POST('/api/ops/get_staff_floor', { body: {} })
-    if (!current() || !data) return
-    await roster.resolve(data.staff.flatMap(s => s.serving.map(o => o.customer_id)))
-    if (!current()) return
-    floor.value = data
+    try {
+      const { data } = await api.POST('/api/ops/get_staff_floor', { body: {} })
+      if (!current() || !data) return
+      await roster.resolve(data.staff.flatMap(s => s.open_orders.map(o => o.customer_id)))
+      if (!current()) return
+      floor.value = data
+    } catch {
+      // 断网等：留着上一份，下次轮询或牌面变了再读。
+    }
   }
 
   // 做谁只写认出来的顾客；没认出来或没有 customer.view 时只写服务中、至几点。
