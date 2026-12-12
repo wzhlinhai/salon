@@ -73,6 +73,8 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   const zeroLine = preview.on_site.find(l => l.method !== 'cash' && Number(l.amount) === 0)
   expect(zeroLine).toBeTruthy()
   await expect(form.locator(`tr[data-method="${zeroLine!.method}"]`)).not.toContainText('填写原因')
+  // 两边都是 0 的方式差额写淡色「—」，不写「对上了」。
+  await expect(form.locator(`tr[data-method="${zeroLine!.method}"] td`).nth(3)).toHaveText('—')
   await expect(page.getByTestId('close-brief')).toContainText(`多了 ${yuan(5)}`)
   await page.getByPlaceholder('对不上的原因，例如：找零少了 5 元').fill('多收了一张五元')
   await closeWithoutSealing(page)

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { api, apiLogin, hire, login, navLabels, owner, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
-// 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单按角色的时间窗口，封了账谁都不能动。
+// 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单按角色的时间窗口，封了账的日子不能撤单。
 
 interface Seeded {
   token: string
@@ -66,11 +66,24 @@ test('前台：当天的单能换人、不能撤单，昨天的单只能看', as
   await expect(yesterdayRow.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(0)
   await expect(yesterdayRow.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
   await expect(yesterdayRow.getByRole('button', { name: /^收款记录/ })).toHaveCount(1)
+
+  // 在日期框里一个字一个字地打：打到一半不跳回今天。
+  const earlier = addDays(seeded.yesterday, -1)
+  const box = page.getByLabel('营业日')
+  await box.click()
+  await box.press('ControlOrMeta+a')
+  await box.pressSequentially(earlier)
+  await box.press('Enter')
+  await expect(box).toHaveValue(earlier)
+  await expect(page).toHaveURL(new RegExp(`date=${earlier}`))
+  await expect(page.getByTestId('orders-day')).toContainText(`${Number(earlier.slice(5, 7))}月${Number(earlier.slice(8))}日`)
 })
 
 test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', async ({ page }) => {
   const seeded = await seed()
   const manager = await hire('店长')
+  // 收银的撤单测试会临时打开整店的撤单授权窗口；先替店长开好，免得撞上时弹出密码框。
+  await api(await apiLogin(manager.account, manager.password), 'open_void_window', { password: manager.password }).catch(() => {})
   await login(page, manager.account, manager.password)
   await page.goto(`/orders?date=${seeded.yesterday}`)
   const row = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
@@ -87,11 +100,13 @@ test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', as
   await page.getByRole('button', { name: '已撤', exact: true }).click()
   await expect(page).toHaveURL(/status=voided/)
   await expect(row).toContainText('已撤单')
+  // 只看已撤时，列出来的每一张都是撤掉的。
+  await expect(page.locator('[data-settled-order]').filter({ hasNotText: '已撤单' })).toHaveCount(0)
   await page.getByRole('button', { name: '已结', exact: true }).click()
   await expect(row).toHaveCount(0)
 })
 
-test('封了账的营业日，老板也不能换人、撤单', async ({ page }) => {
+test('封了账的营业日不能撤单，换服务人员照样能换', async ({ page }) => {
   const seeded = await seed()
   // 真封账会挡住别的测试往前补录，这里只让页面读到「封账到昨天」；后端的封账护栏另有测试。
   await page.route('**/api/ops/list_day_closes', async (route) => {
@@ -104,8 +119,9 @@ test('封了账的营业日，老板也不能换人、撤单', async ({ page }) 
   const row = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
   await expect(row).toContainText(seeded.customer)
   await expect(page.getByTestId('orders-sealed')).toContainText('这天已封账')
-  await expect(row.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(0)
   await expect(row.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
+  // 换人的冲回和改记都记在今天，不动封了账的那天，后端照样允许。
+  await expect(row.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
 
   await showDay(page, seeded.today)
   const todayRow = page.locator(`[data-settled-order="${seeded.todayOrder}"]`)
@@ -119,8 +135,10 @@ test('一天超过 50 张单可以翻页；收银页的「今日已结」能点�
   const asked: { offset?: number, limit?: number }[] = []
   // 测试库里一天凑不出 50 张，把总数改大，看翻页按什么去取。
   await page.route('**/api/ops/list_orders', async (route) => {
-    asked.push(route.request().postDataJSON())
-    const response = await route.fetch()
+    const asking = route.request().postDataJSON()
+    asked.push(asking)
+    // 后面几页真去取是空的，借第一页的单充数。
+    const response = await route.fetch({ postData: JSON.stringify({ ...asking, offset: 0 }) })
     const body = await response.json()
     await route.fulfill({ response, json: { ...body, total: 120 } })
   })
@@ -131,7 +149,7 @@ test('一天超过 50 张单可以翻页；收银页的「今日已结」能点�
   await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled()
   await pager.getByRole('button', { name: '下一页' }).click()
   await expect(pager).toContainText('第 51 – 100 张，共 120 张')
-  expect(asked.at(-1)).toMatchObject({ offset: 50, limit: 50 })
+  await expect.poll(() => asked.at(-1)).toMatchObject({ offset: 50, limit: 50 })
   await pager.getByRole('button', { name: '下一页' }).click()
   await expect(pager).toContainText('第 101 – 120 张，共 120 张')
   await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled()
