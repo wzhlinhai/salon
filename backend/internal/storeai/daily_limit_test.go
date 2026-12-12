@@ -107,7 +107,7 @@ func requireOnlyQuotaReminders(t *testing.T, shop *optest.Shop, want int) {
 		t.Fatalf("quota reminders = %d, want %d", len(rows), want)
 	}
 	if want > 0 {
-		if body := "AI 今天的额度用完了（上限 10 元）：后台运行已暂停、员工对话暂时不能用，新的营业日自动恢复。要现在继续用，请在设置里调高「AI 每天最多花多少钱」。"; rows[0].Body != body || rows[0].Tier != "now" {
+		if body := "AI 今天的额度用完了（上限 10 元）：后台运行已暂停、员工对话暂时不能用，新的营业日自动恢复。要现在继续用，请在设置里调高「AI 每日费用上限」。"; rows[0].Body != body || rows[0].Tier != "now" {
 			t.Fatalf("reminder = %q (%s)", rows[0].Body, rows[0].Tier)
 		}
 	}

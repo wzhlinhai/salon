@@ -27,7 +27,7 @@ export function groupPermissions(defs: Def[]): PermGroup[] {
 // 红线：老板最要盯的三类事，页面顶上写出除老板以外谁能做。
 export const RED_LINES: { key: string, label: string, hint: string, permissions: string[] }[] = [
   { key: 'money', label: '资金操作', hint: '改价、撤单、退卡和售后', permissions: ['order.reprice', 'order.void', 'card.adjust', 'aftersales.manage'] },
-  { key: 'privacy', label: '顾客隐私', hint: '看完整手机号、导出数据', permissions: ['customer.full_phone', 'data.export'] },
+  { key: 'privacy', label: '顾客隐私', hint: '查看完整手机号、导出数据', permissions: ['customer.full_phone', 'data.export'] },
   { key: 'books', label: '账目', hint: '封账、撤销封账和工资', permissions: ['closing.seal', 'closing.unseal', 'payroll.manage'] }
 ]
 

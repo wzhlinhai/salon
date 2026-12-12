@@ -156,7 +156,7 @@ const (
 
 // Catalogue 是全部门店设置，顺序即设置页面的显示顺序。后续模块的业务规则在这里添加。
 var Catalogue = []Def{
-	{Group: GroupBusiness, Key: KeyDraftDualConfirm, Label: "高风险草稿双人确认", Kind: KindChoice, Default: "off", Options: []ChoiceOption{{Value: "off", Label: "不强制"}, {Value: "on", Label: "必须另一人确认"}}},
+	{Group: GroupBusiness, Key: KeyDraftDualConfirm, Label: "高风险草稿双人确认", Kind: KindChoice, Default: "off", Options: []ChoiceOption{{Value: "off", Label: "不强制"}, {Value: "on", Label: "另一人确认"}}},
 	{
 		Group: GroupCashier,
 		Key:   KeyMemberPriceRule, Label: "会员价取价", Kind: KindChoice,
@@ -169,12 +169,12 @@ var Catalogue = []Def{
 		Hint: "每充值多少元本金积 1 分，0 为不积分，不足一分的部分不计", Default: 0,
 	},
 	{Group: GroupCashier, Key: KeyCardDeductionOrder, Label: "扣款顺序", Hint: "用卡余额付钱时先扣本金、先扣赠送金，先扣的不够再扣另一部分；按余额比例时按扣前本金和赠送金余额的比例同时扣", Kind: KindChoice, Default: "principal_first", Options: []ChoiceOption{{Value: "principal_first", Label: "先扣本金"}, {Value: "bonus_first", Label: "先扣赠送金"}, {Value: "proportional", Label: "按余额比例"}}},
-	{Group: GroupCashier, Key: KeyOthersCardPayment, Label: "用别人的卡", Hint: "顾客能否用别人（例如家人）的卡余额付自己的单", Kind: KindChoice, Default: "not_allowed", Options: []ChoiceOption{{Value: "not_allowed", Label: "不允许"}, {Value: "allowed", Label: "允许"}}},
+	{Group: GroupCashier, Key: KeyOthersCardPayment, Label: "他人卡代付", Hint: "顾客能否用别人（例如家人）的卡余额付自己的单", Kind: KindChoice, Default: "not_allowed", Options: []ChoiceOption{{Value: "not_allowed", Label: "不允许"}, {Value: "allowed", Label: "允许"}}},
 	{Group: GroupCashier, Key: KeyCardCountOrder, Label: "扣次顺序", Hint: "扣次时先扣购买次数还是赠送次数，先扣的用完再扣另一种", Kind: KindChoice, Default: "paid_first", Options: []ChoiceOption{{Value: "paid_first", Label: "先扣购买次数"}, {Value: "gift_first", Label: "先扣赠送次数"}}},
 	{Group: GroupCashier, Key: KeyCardSelection, Label: "选卡规则", Hint: "结账只说用卡余额付、不指定哪张卡时怎么挑卡：手动选卡必须指定；按折扣率先扣这单实收最低的卡；按余额先扣余额少的卡，一张不够接着扣下一张", Kind: KindChoice, Default: "manual", Options: []ChoiceOption{{Value: "manual", Label: "手动选卡"}, {Value: "by_discount", Label: "按折扣率"}, {Value: "by_balance", Label: "按余额"}}},
 	{Group: GroupPerformance, Key: KeyGuestCountSplit, Label: "客数归属", Kind: KindChoice, Default: "first_slot", Options: []ChoiceOption{{Value: "first_slot", Label: "第一个岗位的员工"}, {Value: "equal", Label: "单上员工均分"}}, Hint: "每张结账单的客次记给谁"},
 	{Group: GroupPerformance, Key: KeyPerformanceSplit, Label: "多人分业绩", Kind: KindChoice, Default: "by_position", Options: []ChoiceOption{{Value: "by_position", Label: "按岗位比例"}, {Value: "equal", Label: "均分"}, {Value: "full", Label: "每人各记全额"}}, Hint: "一个项目几个人做时业绩怎么分；项目没设岗位比例时均分；选每人各记全额时每个岗位上的员工都记全额，全店业绩合计会大于实收"},
-	{Group: GroupPerformance, Key: KeyCommissionSplit, Label: "提成按什么分", Kind: KindChoice, Default: "same", Options: []ChoiceOption{{Value: "same", Label: "跟业绩分法一样"}, {Value: "equal", Label: "均分"}, {Value: "by_position", Label: "按岗位比例"}}, Hint: "只在多人分业绩选「每人各记全额」时起作用；其他分法下提成跟业绩一样；结账时固定，之后改设置不影响已结账的单；固定金额提成按人计，不分摊"},
+	{Group: GroupPerformance, Key: KeyCommissionSplit, Label: "提成分配方式", Kind: KindChoice, Default: "same", Options: []ChoiceOption{{Value: "same", Label: "与业绩一致"}, {Value: "equal", Label: "均分"}, {Value: "by_position", Label: "按岗位比例"}}, Hint: "只在多人分业绩选「每人各记全额」时起作用；其他分法下提成跟业绩一样；结账时固定，之后改设置不影响已结账的单；固定金额提成按人计，不分摊"},
 	{Group: GroupPerformance, Key: KeyPerformanceRatioCash, Label: "现金业绩比例", Kind: KindInteger, Min: 0, Max: 100, Default: 100, Hint: "这种支付方式付的钱按百分之几计入业绩"},
 	{Group: GroupPerformance, Key: KeyPerformanceRatioUnionpay, Label: "银联业绩比例", Kind: KindInteger, Min: 0, Max: 100, Default: 100, Hint: "这种支付方式付的钱按百分之几计入业绩"},
 	{Group: GroupPerformance, Key: KeyPerformanceRatioWechat, Label: "微信业绩比例", Kind: KindInteger, Min: 0, Max: 100, Default: 100, Hint: "这种支付方式付的钱按百分之几计入业绩"},
@@ -220,7 +220,7 @@ var Catalogue = []Def{
 	{
 		Group: GroupAftersale,
 		Key:   KeyAftersaleApprovalMode, Label: "售后审批方式", Kind: KindChoice, Default: "self",
-		Options: []ChoiceOption{{Value: "self", Label: "本人可以审批"}, {Value: "other", Label: "须另一名员工审批"}},
+		Options: []ChoiceOption{{Value: "self", Label: "本人审批"}, {Value: "other", Label: "另一名员工审批"}},
 		Hint:    "开售后单的人和审批的人是否可以相同",
 	},
 	{Group: GroupAftersale, Key: KeyAftersaleDeductPerformance, Label: "退款默认扣业绩", Kind: KindChoice, Default: "off", Options: []ChoiceOption{{Value: "off", Label: "不扣"}, {Value: "on", Label: "扣"}}, Hint: "审批退款售后单时默认是否扣原单项目业绩，审批时可以逐单改"},

@@ -2,11 +2,9 @@ package storeai_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -322,45 +320,6 @@ func TestNightlyRecordsStayInTheirInbox(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// 记录部分超预算时按时间保留最新的，更旧的整条舍掉，不截成半条；保留的重新编号 R1…；舍掉几条记日志。
-func TestNightlyRecordsOverTheBudgetKeepTheNewestWholeAndDropTheOldest(t *testing.T) {
-	env := newNightlyEnv(t)
-	const total = 14
-	long := strings.Repeat("甲", 480)
-	for i := 1; i <= total; i++ {
-		env.addTraceAt(t, env.staffID, uuid.New(), []ai.Message{
-			{Role: ai.RoleUser, Content: fmt.Sprintf("第%d条员工的话", i)},
-			{Role: ai.RoleAssistant, Content: long},
-			{Role: ai.RoleAssistant, Content: long},
-			{Role: ai.RoleAssistant, Content: fmt.Sprintf("第%d条的结尾", i)},
-		}, env.day.Add(time.Duration(i)*time.Minute))
-	}
-	env.runNight(t)
-	sent := env.mc.lastUser("nightly")
-	_, section, _ := strings.Cut(sent, "当天记录：\n")
-	section, _, _ = strings.Cut(section, "\n待归并笔记：")
-	if len(section) > storeai.MaxNightlyRecordBytesForTest {
-		t.Fatalf("the record section is %d bytes, over the %d budget", len(section), storeai.MaxNightlyRecordBytesForTest)
-	}
-	kept := strings.Count(section, "=== R")
-	if kept == 0 || kept >= total {
-		t.Fatalf("kept %d of %d records, want some but not all: %s", kept, total, section)
-	}
-	first := total - kept + 1
-	for i := 1; i <= kept; i++ {
-		n := first + i - 1
-		if !strings.Contains(section, fmt.Sprintf("=== R%d ", i)) || !strings.Contains(section, fmt.Sprintf("第%d条员工的话", n)) || !strings.Contains(section, fmt.Sprintf("第%d条的结尾", n)) {
-			t.Fatalf("record R%d (message %d) is missing or cut in half: %s", i, n, section)
-		}
-	}
-	if strings.Contains(section, fmt.Sprintf("第%d条的结尾", first-1)) {
-		t.Fatalf("a record older than the kept ones is in the input: %s", section)
-	}
-	if want := fmt.Sprintf("dropped=%d", total-kept); !strings.Contains(env.logs.String(), want) {
-		t.Fatalf("the logs lack %q: %s", want, env.logs.String())
 	}
 }
 

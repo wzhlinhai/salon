@@ -103,3 +103,66 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// 「明天下午三点给王姐约阿峰」：两位王姐，fill_appointment 的卡片带 booking 存在回答上；点选后阿峰那时被占，
+// 卡片写上照问的话、不起草；腾出时段后再交一次就起草，卡片记下草稿。卡片只认出它的工具。
+func TestFillAppointmentCardOnAnswerThenSubmit(t *testing.T) {
+	s := optest.OpenShop(t)
+	s.SetNow(settings.Date(time.Now()).Add(12 * time.Hour))
+	feng, _ := s.Hire("阿峰", "002", "feng")
+	var picked, other string
+	for _, phone := range []string{"13800000001", "13900000002"} {
+		other = picked
+		picked = call(t, s, s.Owner, "create_customer", map[string]any{"name": "王姐", "phone": phone, "gender": "female"}).Body["customer"].(map[string]any)["id"].(string)
+	}
+	day := settings.Date(s.Now()).AddDate(0, 0, 1)
+	start := time.Date(day.Year(), day.Month(), day.Day(), 15, 0, 0, 0, settings.Location).Format(time.RFC3339)
+	model := &fakeModel{reply: func(n int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if n == 1 {
+			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_appt", Name: "fill_appointment",
+				Arguments: `{"customer":{"text":"王姐"},"staff":{"text":"阿峰"},"starts_at":"` + start + `"}`}}}, nil
+		}
+		return ai.Message{Role: ai.RoleAssistant, Content: "有两位王姐，请在卡片上点选。"}, nil
+	}}
+	s.SetAIModel(model)
+	body := send(t, s, s.Owner, "明天下午三点给王姐约阿峰", nil)
+	answer := lastAnswer(t, s, body["conversation_id"])
+	card := answer["choices"].([]any)[0].(map[string]any)
+	if card["op"] != "fill_appointment" || len(card["fields"].([]any)) != 1 {
+		t.Fatal(card)
+	}
+	booked := card["booking"].(map[string]any)
+	booked["customer"].(map[string]any)["id"] = picked
+	args := map[string]any{"op": "fill_appointment", "booking": booked, "message_id": answer["id"], "tool_call_id": "call_appt"}
+	// 拿开单的工具交这张预约卡片：不是它出的。
+	wrong := map[string]any{"op": "fill_order", "slots": map[string]any{}, "message_id": answer["id"], "tool_call_id": "call_appt"}
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", wrong); r.Status != 409 || r.Body["detail"] != "这张点选卡片不是这个工具出的" {
+		t.Fatal(r)
+	}
+
+	blocking := call(t, s, s.Owner, "create_appointment", map[string]any{"customer_id": other, "staff_id": feng, "starts_at": start}).Body["id"]
+	if done := call(t, s, s.Owner, "submit_fill", args).Body; done["status"] != "conflict" || done["draft"] != nil {
+		t.Fatal(done)
+	}
+	card = lastAnswer(t, s, body["conversation_id"])["choices"].([]any)[0].(map[string]any)
+	if card["draft_id"] != nil || len(card["fields"].([]any)) != 0 || !strings.HasSuffix(card["ask"].(string), "已有预约，换个时间还是换人？") {
+		t.Fatal(card)
+	}
+
+	call(t, s, s.Owner, "cancel_appointment", map[string]any{"id": blocking, "reason": "顾客取消"})
+	done := call(t, s, s.Owner, "submit_fill", args).Body
+	if done["status"] != "drafted" || done["draft"].(map[string]any)["operation"] != "create_appointment" {
+		t.Fatal(done)
+	}
+	answer = lastAnswer(t, s, body["conversation_id"])
+	card = answer["choices"].([]any)[0].(map[string]any)
+	if card["draft_id"] != done["draft"].(map[string]any)["id"] || card["booking"].(map[string]any)["customer"].(map[string]any)["id"] != picked {
+		t.Fatal(card)
+	}
+}
+
+func lastAnswer(t *testing.T, s *optest.Shop, conversationID any) map[string]any {
+	t.Helper()
+	messages := conversationMessages(t, s, conversationID)
+	return messages[len(messages)-1]
+}

@@ -20,6 +20,8 @@ const (
 	StreamReset StreamKind = "reset"
 	// StreamChoices 是填槽位工具（工单 #615）给员工出了一张点选卡片，Text 是卡片的 JSON（slotfill.Card，带 tool_call_id）。
 	StreamChoices StreamKind = "choices"
+	// StreamCard 是一次只读工具调成功、出了一张结果卡片（工单 #616），Text 是卡片的 JSON（ResultCard）。
+	StreamCard StreamKind = "card"
 )
 
 // StreamEvent 是员工对话在运行中往外送的一个增量事件。

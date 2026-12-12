@@ -192,7 +192,7 @@ UPDATE ai_inboxes
 SET lease_token = $1, lease_until = $2
 WHERE id = $3 AND store_id = $4
   AND (lease_until IS NULL OR lease_until < $5)
-RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until
+RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips
 `
 
 type ClaimInboxLeaseParams struct {
@@ -221,6 +221,8 @@ func (q *Queries) ClaimInboxLease(ctx context.Context, arg ClaimInboxLeaseParams
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }
@@ -693,7 +695,7 @@ func (q *Queries) GetActiveStaffForShare(ctx context.Context, arg GetActiveStaff
 }
 
 const getInbox = `-- name: GetInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes WHERE id = $1
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips FROM ai_inboxes WHERE id = $1
 `
 
 func (q *Queries) GetInbox(ctx context.Context, id uuid.UUID) (AiInbox, error) {
@@ -708,6 +710,8 @@ func (q *Queries) GetInbox(ctx context.Context, id uuid.UUID) (AiInbox, error) {
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }
@@ -1144,7 +1148,7 @@ func (q *Queries) GetStaffInStoreForShare(ctx context.Context, arg GetStaffInSto
 }
 
 const getStaffInbox = `-- name: GetStaffInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips FROM ai_inboxes
 WHERE tenant_id = $1 AND store_id = $2 AND staff_id = $3
 `
 
@@ -1166,12 +1170,14 @@ func (q *Queries) GetStaffInbox(ctx context.Context, arg GetStaffInboxParams) (A
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }
 
 const getStoreInbox = `-- name: GetStoreInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips FROM ai_inboxes
 WHERE tenant_id = $1 AND store_id = $2 AND staff_id IS NULL
 `
 
@@ -1192,6 +1198,8 @@ func (q *Queries) GetStoreInbox(ctx context.Context, arg GetStoreInboxParams) (A
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }
@@ -1916,7 +1924,7 @@ func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiI
 }
 
 const listInboxesWithPending = `-- name: ListInboxesWithPending :many
-SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until FROM ai_inboxes i
+SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until, i.memory_consolidated_done, i.memory_nightly_skips FROM ai_inboxes i
 WHERE i.store_id = $1
   AND (
     EXISTS (
@@ -1960,6 +1968,8 @@ func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWit
 			&i.LeaseUntil,
 			&i.CreatedAt,
 			&i.MemoryConsolidatedUntil,
+			&i.MemoryConsolidatedDone,
+			&i.MemoryNightlySkips,
 		); err != nil {
 			return nil, err
 		}
@@ -2845,7 +2855,7 @@ func (q *Queries) LockCouponRedemptionSubject(ctx context.Context, arg LockCoupo
 }
 
 const lockInbox = `-- name: LockInbox :one
-SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until FROM ai_inboxes WHERE id = $1 FOR NO KEY UPDATE
+SELECT tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips FROM ai_inboxes WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockInbox(ctx context.Context, inboxID uuid.UUID) (AiInbox, error) {
@@ -2860,6 +2870,8 @@ func (q *Queries) LockInbox(ctx context.Context, inboxID uuid.UUID) (AiInbox, er
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }
@@ -2978,7 +2990,7 @@ func (q *Queries) ReleaseInboxLease(ctx context.Context, arg ReleaseInboxLeasePa
 const renewInboxLease = `-- name: RenewInboxLease :one
 UPDATE ai_inboxes SET lease_until = $1
 WHERE id = $2 AND store_id = $3 AND lease_token = $4
-RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until
+RETURNING tenant_id, store_id, id, staff_id, lease_token, lease_until, created_at, memory_consolidated_until, memory_consolidated_done, memory_nightly_skips
 `
 
 type RenewInboxLeaseParams struct {
@@ -3005,6 +3017,8 @@ func (q *Queries) RenewInboxLease(ctx context.Context, arg RenewInboxLeaseParams
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.MemoryConsolidatedUntil,
+		&i.MemoryConsolidatedDone,
+		&i.MemoryNightlySkips,
 	)
 	return i, err
 }

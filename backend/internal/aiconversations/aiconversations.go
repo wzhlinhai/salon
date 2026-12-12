@@ -109,6 +109,9 @@ type ConversationMessage struct {
 	// Choices 是这条回答里填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；没有时是空数组。
 	// 卡片的 draft_id 不为空表示已经点选过、起好了草稿（草稿在 drafts 里）；为空时员工点选后调 submit_fill。
 	Choices []slotfill.FillCard `json:"choices"`
+	// Cards 是这条回答里只读工具出的结果卡片（工单 #616 第三部分），按调用顺序；没有时是空数组。
+	// 卡片只有操作名和参数，前端按本人权限再取数显示；没有权限的人取不到，卡片就不显示内容。
+	Cards []ai.ResultCard `json:"cards"`
 }
 
 // ConversationAnalysis 是一次 AI 数据分析：用了哪些数据集、AI 写的代码、文字输出和执行结果，以及画出的图。
@@ -162,9 +165,17 @@ func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Calle
 	for i, view := range answer.Drafts {
 		ids[i] = view.ID
 	}
+	var cards []byte
+	if len(answer.Cards) > 0 {
+		raw, err := json.Marshal(answer.Cards)
+		if err != nil {
+			return dbgen.AiConversationMessage{}, err
+		}
+		cards = raw
+	}
 	message, err := q.AddAIConversationMessage(ctx, dbgen.AddAIConversationMessageParams{
 		TenantID: caller.TenantID, StoreID: caller.StoreID, ConversationID: conversationID,
-		Role: ai.RoleAssistant, Content: answer.Reply, DraftIds: ids, CreatedAt: stamp(now),
+		Role: ai.RoleAssistant, Content: answer.Reply, DraftIds: ids, CreatedAt: stamp(now), Cards: cards,
 	})
 	if err != nil {
 		return dbgen.AiConversationMessage{}, err
@@ -360,6 +371,12 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 		item.Choices = []slotfill.FillCard{}
 		if len(m.Choices) > 0 {
 			if err := json.Unmarshal(m.Choices, &item.Choices); err != nil {
+				return nil, err
+			}
+		}
+		item.Cards = []ai.ResultCard{}
+		if len(m.Cards) > 0 {
+			if err := json.Unmarshal(m.Cards, &item.Cards); err != nil {
 				return nil, err
 			}
 		}

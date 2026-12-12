@@ -83,6 +83,8 @@ type Runner struct {
 	ConstraintsOff ai.ConstraintsOff
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
+	// nightly 是夜间整理的字节上限（#646）；零值用默认值，测试经 export_test 调小。
+	nightly nightlyLimits
 }
 
 type runContext struct {

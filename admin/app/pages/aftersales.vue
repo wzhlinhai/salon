@@ -137,7 +137,7 @@ watch(deductPerformance, (value) => {
   if (!value) deductCommission.value = false
 })
 
-// 审批方式是「须另一名员工审批」时，开单的人自己不能批也不能拒。
+// 审批方式是「另一名员工审批」时，开单的人自己不能批也不能拒。
 const ownPending = computed(() => !!selected.value && approvalByOther.value && selected.value.created_by.id === me.value?.staff.id)
 
 const eventLabels: Record<Schema['AftersaleEvent']['kind'], string> = { created: '开单', approved: '批准', rejected: '拒绝' }

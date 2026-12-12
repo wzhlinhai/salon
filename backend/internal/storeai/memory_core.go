@@ -102,18 +102,6 @@ func (p nightlyPlan) topicNow(path string, byPath map[string]memoryEntry) string
 	return byPath[path].Content
 }
 
-// setTopic 把一个已有主题页的新正文记进计划（本晚已计划写它就改那一项），并记下它读到时的样子供执行前核对。
-func (p *nightlyPlan) setTopic(path, content string, byPath map[string]memoryEntry) {
-	for i := range p.topics {
-		if p.topics[i].path == path {
-			p.topics[i].content = content
-			return
-		}
-	}
-	p.topics = append(p.topics, nightlyTopicWrite{path: path, content: content})
-	p.touched[path] = byPath[path]
-}
-
 // demotedAt 返回主题页里这条规则最近一次从 core.md 降回的营业日期（降级留痕行「已替代（日期）规则（自 core.md 降回）」），没有留痕返回空串。
 func demotedAt(topicContent, rule string) string {
 	latest := ""
@@ -154,20 +142,20 @@ func topicEntryDays(topicContent string, entries []string) (map[string]bool, boo
 // planCore 校验模型的提升和降级，把可执行的部分记进 plan：降级先做（从 core.md 删掉这行，在它记下的主题页末尾追加一行已替代条目），
 // 再做提升（至少引用 minPromoteDays 个不同营业日的有效条目，规则不重复），不合规的单项记进 dropped。
 // 写完的 core.md 超过 MaxCoreMemoryBytes 时这一晚的提升全部不写（字节数记在 coreOver），降级照常。core.md 被人恢复成手写来源时整个不动。
-// candidates 是窗口内笔记路径和本次输入里的记录编号到营业日期的对应；调用方要在主题页的计划做完之后调用，提升引用的条目按写完之后的主题页核对。
-func planCore(parsed nightlyReply, load nightlyLoad, byPath map[string]memoryEntry, candidates map[string]string, plan *nightlyPlan, drop func(string, ...any)) {
-	if len(parsed.Promote)+len(parsed.Demote) == 0 {
+// candidates 是本晚分析过的笔记路径和记录编号到营业日期的对应；调用方要在主题页的计划（分析和主题页合并）做完之后调用，提升引用的条目按写完之后的主题页核对。
+func planCore(promote []nightlyPromotion, demote []nightlyDemotion, core memoryEntry, byPath map[string]memoryEntry, candidates map[string]string, plan *nightlyPlan, drop func(string, ...any)) {
+	if len(promote)+len(demote) == 0 {
 		return
 	}
-	if load.core.Source == SourceManual {
-		drop("core.md was restored by a person: %d promotions and %d demotions ignored", len(parsed.Promote), len(parsed.Demote))
+	if core.Source == SourceManual {
+		drop("core.md was restored by a person: %d promotions and %d demotions ignored", len(promote), len(demote))
 		return
 	}
-	lines := nonEmptyLines(load.core.Content)
+	lines := nonEmptyLines(core.Content)
 	rules := map[string]bool{}
 	demotedRules := map[string]bool{}
 	demoted := 0
-	for _, d := range parsed.Demote {
+	for _, d := range demote {
 		date, noted := candidates[d.Note]
 		i := slices.Index(lines, d.Line)
 		if i < 0 || !noted {
@@ -193,17 +181,17 @@ func planCore(parsed nightlyReply, load nightlyLoad, byPath map[string]memoryEnt
 			plan.notes = append(plan.notes, fmt.Sprintf("core.md line %q removed without a topic entry: topic %q cannot take it", d.Line, topic))
 			continue
 		}
-		plan.setTopic(topic, next, byPath)
+		plan.writeTopic(topic, next, byPath)
 	}
 	for _, line := range lines {
 		rule, _ := parseCoreLine(line)
 		rules[rule] = true
 	}
 	var promoted, promotedTopics []string
-	for _, p := range parsed.Promote {
+	for _, p := range promote {
 		rule := strings.TrimSpace(p.Rule)
 		topic, exists := byPath[p.Topic]
-		if !isMemoryTopic(p.Topic) || !exists || topic.Source == SourceManual {
+		if !isMemoryTopic(p.Topic) || !exists || topic.Source == SourceManual || slices.Contains(plan.topicDeleted, p.Topic) {
 			drop("promote %q: %q is not an existing topic written by consolidation", rule, p.Topic)
 			continue
 		}
@@ -265,9 +253,9 @@ func planCore(parsed nightlyReply, load nightlyLoad, byPath map[string]memoryEnt
 		return
 	}
 	plan.core = &nightlyCore{Content: content(), Promoted: len(promoted), Demoted: demoted}
-	if load.core.Path == "" {
+	if core.Path == "" {
 		plan.absent = append(plan.absent, coreMemoryPath)
 	} else {
-		plan.touched[coreMemoryPath] = load.core
+		plan.touched[coreMemoryPath] = core
 	}
 }

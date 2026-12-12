@@ -10,17 +10,20 @@ const (
 	StatusDrafted = "drafted"
 	StatusChoose  = "choose"
 	StatusMissing = "missing"
+	// StatusConflict 是预约的员工那段时间已经被占（工单 #615 设计里的 conflict）。
+	StatusConflict = "conflict"
 )
 
 // chooseNote 是 choose 结果里给模型的话：卡片已经出了，等员工点。
 const chooseNote = "已给员工出点选卡片，等员工点选；回复一句请员工在卡片上点选，不要再问是哪一位、哪一个"
 
-// FillResult 是 fill_order 和 submit_fill 的结果。给模型的结果由对话去掉 choices（internal/ai），模型看不到候选人的姓名。
+// FillResult 是 fill_order、fill_appointment 和 submit_fill 的结果。给模型的结果由对话去掉 choices（internal/ai），模型看不到候选人的姓名。
 type FillResult struct {
-	Status  string             `json:"status" enum:"drafted,choose,missing"`
+	Status  string             `json:"status" enum:"drafted,choose,missing,conflict"`
 	Draft   *drafts.Draft      `json:"draft,omitempty" doc:"status 为 drafted 时是建成的草稿，和起草工具的结果相同"`
-	Fields  []string           `json:"fields,omitempty" doc:"choose：要员工点选的槽位；missing：缺的槽位"`
-	Ask     string             `json:"ask,omitempty" doc:"missing 时后端按缺的槽位拼好的一句问话，照问、一次问齐"`
+	Fields  []string           `json:"fields,omitempty" doc:"choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位"`
+	Ask     string             `json:"ask,omitempty" doc:"missing、conflict 时后端拼好的一句问话，照问、一次问齐"`
+	Detail  string             `json:"detail,omitempty" doc:"conflict 时员工那段时间被什么占了"`
 	Note    string             `json:"note,omitempty"`
 	Choices *slotfill.FillCard `json:"choices,omitempty" doc:"status 为 choose 时的点选卡片；只给人看"`
 }

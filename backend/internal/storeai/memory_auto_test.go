@@ -18,14 +18,21 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-// memoryClassifier 是测试里的记忆模型：按系统提示认出这次是召回还是夜间整理，回预先给的回复，并记下每种调用的次数和输入。
-// 其他调用（分类器复查）一律放行。
+// memoryClassifier 是测试里的记忆模型：按系统提示认出这次是召回，还是夜间整理的分析（nightly）、整理（organize）、编排（nightly_plan），
+// 回预先给的回复，并记下每种调用的次数和输入。整理没有单独给回复时用分析的回复（JSON 里各角色只读自己的字段）。其他调用（分类器复查）一律放行。
 type memoryClassifier struct {
 	mu         sync.Mutex
 	recall     string
 	nightly    string
 	nightlyErr error
 	recallErr  error
+	// organize、plan 是整理和编排的回复；organizeErr、planErr 是它们的错误。
+	organize    string
+	organizeErr error
+	plan        string
+	planErr     error
+	// nightlyFor 不为空时按这一批的输入决定分析的回复（考分批、某一批失败）。
+	nightlyFor func(user string) (string, error)
 	// truncated 让召回和夜间整理的回复带上「被长度截断」标记；jsonMode 记下每种调用的 ctx 有没有开 JSON 模式。
 	truncated bool
 	jsonMode  map[string][]bool
@@ -41,6 +48,10 @@ func (c *memoryClassifier) Chat(ctx context.Context, messages []ai.Message, _ []
 		kind = "recall"
 	case storeai.MemoryNightlyPromptForTest:
 		kind = "nightly"
+	case storeai.MemoryNightlyOrganizePromptForTest:
+		kind = "organize"
+	case storeai.MemoryNightlyPlanPromptForTest:
+		kind = "nightly_plan"
 	}
 	c.mu.Lock()
 	if c.calls == nil {
@@ -60,12 +71,28 @@ func (c *memoryClassifier) Chat(ctx context.Context, messages []ai.Message, _ []
 		}
 	case "nightly":
 		reply, err = c.nightly, c.nightlyErr
+		if c.nightlyFor != nil {
+			reply, err = c.nightlyFor(user)
+		}
 		if reply == "" {
 			reply = `{"corrections":[],"remove":[],"merge":[]}`
 		}
+	case "organize":
+		reply, err = c.organize, c.organizeErr
+		if reply == "" {
+			reply = c.nightly
+		}
+		if reply == "" {
+			reply = `{"remove":[],"merge":[]}`
+		}
+	case "nightly_plan":
+		reply, err = c.plan, c.planErr
+		if reply == "" {
+			reply = `{"batches":[]}`
+		}
 	}
 	c.mu.Unlock()
-	return ai.Message{Role: ai.RoleAssistant, Content: reply, Truncated: c.truncated && (kind == "recall" || kind == "nightly")}, err
+	return ai.Message{Role: ai.RoleAssistant, Content: reply, Truncated: c.truncated && kind != "classifier"}, err
 }
 
 func (c *memoryClassifier) count(kind string) int {
