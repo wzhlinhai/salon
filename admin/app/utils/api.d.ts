@@ -9028,7 +9028,7 @@ export interface components {
             more: boolean;
             /**
              * Format: int64
-             * @description 门店设置每位员工每天回访几位；0 表示今天不出回访清单
+             * @description 门店设置每员工每日回访人数；0 表示今天不出回访清单
              */
             per_staff: number;
         };

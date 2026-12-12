@@ -74,20 +74,20 @@ test('对话里 AI 直接改的显示「已改」，能撤回的撤回一次；�
   expect(undoBodies).toEqual([{ id: 'a1' }, { id: 'a2' }])
 })
 
-test('设置里每项直接执行一个开关，默认 AI 直接办，可改成只起草', async ({ page }) => {
+test('设置里每项直接执行一个开关，默认 AI 直接执行，可改成仅起草', async ({ page }) => {
   await login(page, owner.account, owner.password)
   await page.goto('/settings/ai')
   const toggle = page.locator('[data-setting=ai_direct_rest_staff]')
   await expect(toggle).toContainText('AI 直接执行：让员工休息')
-  await expect(toggle).toContainText('AI 直接办')
+  await expect(toggle).toContainText('AI 直接执行')
   await expect(page.locator('[data-setting^=ai_direct_]')).toHaveCount(9)
 
   await toggle.getByRole('button', { name: '修改', exact: true }).click()
   await page.getByRole('combobox', { name: '选项', exact: true }).click()
-  await page.getByRole('option', { name: '只起草，等人确认', exact: true }).click()
+  await page.getByRole('option', { name: '仅起草待确认', exact: true }).click()
   const tomorrow = await page.getByLabel('生效日期').getAttribute('min')
     .then(d => new Date(Date.parse(d! + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10))
   await page.getByLabel('生效日期', { exact: true }).fill(tomorrow)
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(toggle).toContainText(`${tomorrow} 起改为 只起草，等人确认`)
+  await expect(toggle).toContainText(`${tomorrow} 起改为 仅起草待确认`)
 })

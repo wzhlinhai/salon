@@ -129,7 +129,7 @@ func quotaSubject(storeID uuid.UUID, day time.Time) Subject {
 // quotaBody 是额度提醒的正文。
 func quotaBody(limit *ai.DailyLimitError) string {
 	return truncateRunes(fmt.Sprintf("AI 今天的额度用完了（上限 %d 元）：后台运行已暂停、员工对话暂时不能用，新的营业日自动恢复。"+
-		"要现在继续用，请在设置里调高「AI 每天最多花多少钱」。", limit.LimitYuan), maxFailureBodyRunes)
+		"要现在继续用，请在设置里调高「AI 每日费用上限」。", limit.LimitYuan), maxFailureBodyRunes)
 }
 
 // notifyQuota 在本营业日第一次撞上每日花费上限时，给本店每位在职老板写一条 tier=now 的提醒；

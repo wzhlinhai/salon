@@ -90,7 +90,7 @@ type RevisitCandidate struct {
 
 // RevisitCandidateList 是今天的回访候选，按员工分组，每人最多 per_staff 的两倍条，有余量的在前，其次没来天数长的在前。
 type RevisitCandidateList struct {
-	PerStaff int                `json:"per_staff" doc:"门店设置每位员工每天回访几位；0 表示今天不出回访清单"`
+	PerStaff int                `json:"per_staff" doc:"门店设置每员工每日回访人数；0 表示今天不出回访清单"`
 	Items    []RevisitCandidate `json:"items"`
 	More     bool               `json:"more" doc:"还有没列出来的候选；写完这一批再调一次，直到为 false"`
 }
