@@ -93,3 +93,4 @@ async function onVoided(order: Order) {
       </p>
     </div>
   </section>
+</template>
