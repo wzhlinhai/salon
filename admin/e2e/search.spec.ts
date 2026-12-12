@@ -119,7 +119,7 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(`新客${suffix}`)
 })
 
-test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人让你点名，给点到的那位开单、约时间', async ({ page }) => {
+test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人让你点名，给点到的那位开单、约时间，退回来搜索词还在', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix().slice(-6)
   const people: { id: string, name: string, phone: string }[] = []
@@ -146,6 +146,21 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   const pick = dialog.getByRole('option').filter({ hasText: chosen.phone })
   await expect(pick).toBeVisible()
   await expect(dialog.getByRole('option').filter({ hasText: people[0]!.phone })).toBeVisible()
+  // 点名的框里不带原来的搜索词；退回来（空框按退格，或点「返回搜索结果」）还是刚才的词和结果，不用重新输。
+  const box = dialog.locator('input').first()
+  await expect(box).toHaveValue('')
+  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
+  await box.press('Backspace')
+  await expect(box).toHaveValue(suffix)
+  await expect(order).toBeVisible()
+  for (const person of people) await expect(dialog.getByRole('option').filter({ hasText: person.phone }).first()).toBeVisible()
+  await order.click()
+  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
+  await dialog.getByRole('option', { name: '返回搜索结果' }).click()
+  await expect(box).toHaveValue(suffix)
+  await expect(order).toBeVisible()
+  await order.click()
+  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
   while (await pick.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/cashier/)
@@ -156,6 +171,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   await page.keyboard.press('Control+k')
   await input.fill(suffix)
   await dialog.getByRole('option', { name: /^选一位顾客约时间/ }).click()
+  await expect(box).toHaveAttribute('placeholder', '选给哪位约时间')
   await dialog.getByRole('option').filter({ hasText: chosen.phone }).click()
   await expect(page).toHaveURL(/\/bookings/)
   await expect(page.getByRole('dialog', { name: '代约', exact: true })).toContainText(chosen.phone)
