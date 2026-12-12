@@ -40,7 +40,7 @@ func (r *Registry) Tools(caller Caller) []Tool {
 		if e.ai == AINone || (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
 			continue
 		}
-		desc := e.summary
+		desc := e.toolSummary()
 		if e.ai == AIDraft {
 			// 工具调用只创建草稿。
 			desc += DraftNote
@@ -92,7 +92,11 @@ func (r *Registry) callMarked(ctx context.Context, caller Caller, e *entry, args
 	if err != nil {
 		return nil, err
 	}
-	return markFreeText(e.freeText, out)
+	out, err = markFreeText(e.freeText, out)
+	if err != nil {
+		return nil, err
+	}
+	return e.withScope(caller, out)
 }
 
 // FillPrefix 是填槽位的起草工具名的前缀（工单 #615）：模型一次填好槽位，后端解析、消歧、试算后起草，有歧义时给员工出点选卡片。
@@ -135,7 +139,7 @@ func (r *Registry) ChatTools(caller Caller) []Tool {
 			if (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
 				continue
 			}
-			tools = append(tools, Tool{Name: e.name, Description: e.summary, Parameters: r.toolSchema(e)})
+			tools = append(tools, Tool{Name: e.name, Description: e.toolSummary(), Parameters: r.toolSchema(e)})
 		case e.ai == AIDraft:
 			if !r.allowed(caller, e) || replaced[e.name] != "" {
 				continue

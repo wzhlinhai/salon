@@ -64,7 +64,7 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[GetCustomersInput, CustomerList]{
 		Name: "get_customers", Summary: "按 ID 批量查看顾客档案", Kind: ops.Read,
-		Permission: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.CustomerView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
 		Handle: func(ctx context.Context, env ops.Env, in *GetCustomersInput) (*CustomerList, error) {
 			rows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: env.Caller.StoreID, Ids: in.IDs})
 			if err != nil {
@@ -96,7 +96,7 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[SearchCustomersInput, CustomerList]{
 		Name: "search_customers", Summary: "按手机号、后四位、姓名或别名（如「张姐」）查找顾客", Kind: ops.Read,
-		Permission: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.CustomerView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
 		Handle: func(ctx context.Context, env ops.Env, in *SearchCustomersInput) (*CustomerList, error) {
 			limit := in.Limit
 			if limit == 0 {
