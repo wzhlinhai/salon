@@ -784,3 +784,37 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
 })
+
+// 设计审查 P1-7：时间重叠的块并排画，两个名字都完整露出来；不和别的重叠的块仍占整列。
+// 后端不让两个约重叠，最常见的重叠是到店开的单压住了后面的约，这里用假数据摆出来。
+test('时间重叠的预约和到店的单并排画，名字都看得全', async ({ page }) => {
+  const seeded = await seed()
+  const { businessDate: today, hours } = await settings(seeded.token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const staff = { id: seeded.staff.id, name: seeded.staff.name }
+  const booking = (id: string, name: string, start: number) => ({
+    id, kind: 'appointment', status: 'confirmed', customer: { id: `c-${id}`, name, phone: null, phone_masked: true }, staff,
+    items: [], starts_at: at(start), ends_at: at(start + 60), order_id: null, note: null, events: [],
+    created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
+  })
+  await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
+    entries: [booking('clash', '黄梓涵', 60), booking('alone', '李一', 240)],
+    walk_ins: [{ order_id: 'order-1', staff, starts_at: at(90), ends_at: at(150), customer: { id: 'c-walk', name: '王女士', phone: null, phone_masked: true }, conflicts: [] }]
+  } }))
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  const clash = entry(page, staff.id, '黄梓涵')
+  const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
+  const alone = entry(page, staff.id, '李一')
+  await expect(walk).toContainText('王女士')
+  const [a, b, c] = await Promise.all([clash.boundingBox(), walk.boundingBox(), alone.boundingBox()])
+  expect(a && b && c).toBeTruthy()
+  // 并排：左右不交叠；单独的那块比并排的宽。
+  expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x)
+  expect(c!.width).toBeGreaterThan(a!.width * 1.5)
+  for (const box of [clash, walk]) {
+    const name = box.locator('span').first()
+    expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+})
