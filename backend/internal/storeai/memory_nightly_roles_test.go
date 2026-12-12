@@ -287,7 +287,7 @@ func TestNightlyKeepsTopicPagesUnderTheCap(t *testing.T) {
 	if env.file(t, env.inbox.ID, "topics/new.md").exists {
 		t.Fatal("a new topic page was written over the page limit")
 	}
-	if !strings.Contains(env.logs.String(), "page limit") {
+	if !strings.Contains(env.logs.String(), "dropped new topic pages, over the page limit") {
 		t.Fatalf("logs = %s", env.logs.String())
 	}
 

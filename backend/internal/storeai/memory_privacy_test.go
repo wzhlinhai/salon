@@ -136,3 +136,18 @@ func TestNightlyPromotedRuleKeepsNoCustomerNames(t *testing.T) {
 	}
 	requireVersionsWithoutName(t, env, "core.md")
 }
+
+// 整理合并主题页（#646）时给的新标题里的顾客姓名换成编号，版本里也没有姓名。
+func TestNightlyMergedTopicPageKeepsNoCustomerNames(t *testing.T) {
+	env := newNightlyEnv(t)
+	id1 := addFakeCustomer(t, env.shop, fakeName1, fakePhone1, "")
+	env.seedTopics(t, 2)
+	env.addDayRecords(t, 1, 100)
+	env.mc.organize = `{"topic_merges":[{"from":["topics/t1.md","topics/t2.md"],"into":"topics/t1.md","title":"` + fakeName1 + `的做法"}]}`
+	env.runNight(t)
+	got := env.file(t, env.inbox.ID, "topics/t1.md")
+	if !strings.HasPrefix(got.content, "# 顾客（"+id1.String()+"）的做法\n") || env.file(t, env.inbox.ID, "topics/t2.md").exists {
+		t.Fatalf("merged topic = %+v, want the merge applied with the name replaced", got)
+	}
+	requireVersionsWithoutName(t, env, "topics/t1.md")
+}

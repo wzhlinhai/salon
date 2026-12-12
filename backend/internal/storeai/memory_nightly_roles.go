@@ -326,10 +326,13 @@ func consolidateNight(ctx context.Context, load nightlyLoad, expired []string, l
 			return out
 		}
 	}
-	if len(out.processed) > 0 {
+	// 分析中途当天花费用完：整理必然也超额，不再调。
+	if len(out.processed) > 0 && out.quota == nil {
 		out.organize(ctx, load, byPath, limits, ask, log, drop)
 	}
-	if over := enforceTopicCap(plan, byPath); len(over) > 0 {
+	// 整理里已经按上限丢过一次（之后才核对提升和删笔记）；这里兜整理没跑的情况，再统一记日志和摘要。
+	enforceTopicCap(plan, byPath)
+	if over := plan.overCap; len(over) > 0 {
 		log.Info("store ai: memory nightly dropped new topic pages, over the page limit", "inbox_topics_limit", MaxTopicPages, "dropped", over)
 		out.notes = append(out.notes, fmt.Sprintf("主题页超过 %d 份，这一晚新开的 %d 份没写", MaxTopicPages, len(over)))
 	}
@@ -717,9 +720,7 @@ func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[stri
 			drop("merge topics into %q: %v", m.Into, err)
 		}
 	}
-	if over := enforceTopicCap(plan, byPath); len(over) > 0 {
-		drop("new topic pages %v: over the %d page limit after organizing", over, MaxTopicPages)
-	}
+	enforceTopicCap(plan, byPath)
 	planCore(parsed.Promote, parsed.Demote, load.core, byPath, dates, plan, drop)
 	merged := map[string]bool{}
 	for _, m := range plan.merges {
@@ -824,7 +825,7 @@ func planTopicMerge(m nightlyTopicMerge, byPath map[string]memoryEntry, coreTopi
 	return nil
 }
 
-// enforceTopicCap 在主题页份数超过 MaxTopicPages 时丢掉这一晚新开的主题页（整页不写），返回丢掉的路径。
+// enforceTopicCap 在主题页份数超过 MaxTopicPages 时丢掉这一晚新开的主题页（整页不写），返回丢掉的路径，也记进 plan.overCap。
 func enforceTopicCap(plan *nightlyPlan, byPath map[string]memoryEntry) []string {
 	if len(plan.topicPaths(byPath)) <= MaxTopicPages {
 		return nil
@@ -838,6 +839,7 @@ func enforceTopicCap(plan *nightlyPlan, byPath map[string]memoryEntry) []string 
 		return true
 	})
 	plan.absent = slices.DeleteFunc(plan.absent, func(path string) bool { return slices.Contains(dropped, path) })
+	plan.overCap = append(plan.overCap, dropped...)
 	return dropped
 }
 

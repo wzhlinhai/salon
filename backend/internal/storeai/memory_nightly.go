@@ -391,6 +391,7 @@ type nightlyPlan struct {
 	coreOver     int          // 提升后 core.md 会超过 MaxCoreMemoryBytes 时它的字节数（这一晚的提升因此全部不写）
 	notes        []string     // 要记日志但不算丢弃的事（例如降级时主题页不存在，只从 core.md 删了这行）
 	dropped      []string
+	overCap      []string // 主题页超过 MaxTopicPages、这一晚没写的新开主题页（#646）
 	touched      map[string]memoryEntry
 	absent       []string // 加载时尚不存在的目标路径：执行前要确认仍不存在
 }

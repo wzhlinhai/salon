@@ -234,6 +234,45 @@ func TestRolesStopWhenTheDailySpendIsUsedUp(t *testing.T) {
 	if out.quota == nil || len(m.calls["analyze"])+len(m.calls["organize"]) != 0 {
 		t.Fatalf("quota = %v, calls = %v", out.quota, m.calls)
 	}
+
+	// 分析到第二批才用完：第一批的结果照留，不再调整理（它必然也超额）。
+	m = &rolesModel{
+		plan: `{"batches":[{"items":["R1"],"topics":[]},{"items":["R2"],"topics":[]}]}`,
+		analyze: func(user string) (string, error) {
+			if strings.Contains(user, "第R2条") {
+				return "", quota
+			}
+			return "{}", nil
+		},
+	}
+	out = runRoles(t.Context(), rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
+	if out.quota == nil || out.analyzed() != 1 || len(m.calls["organize"]) != 0 {
+		t.Fatalf("quota = %v, analyzed = %d, organize calls = %d, want no organize after the spend ran out", out.quota, out.analyzed(), len(m.calls["organize"]))
+	}
+}
+
+// 整理正常跑完、主题页仍超上限：这一晚新开的页不写，日志和运行摘要里都说清楚。
+func TestTopicCapIsReportedWhenOrganizingSucceeds(t *testing.T) {
+	var topics []memoryEntry
+	for i := range MaxTopicPages {
+		path := fmt.Sprintf("topics/t%d.md", i)
+		topics = append(topics, topicFile(path, "# T\n"))
+	}
+	m := &rolesModel{
+		analyze: func(string) (string, error) {
+			return `{"topics":[{"path":"topics/new.md","title":"新","entries":[{"note":"R1","text":"新做法"}]}]}`, nil
+		},
+		organize: `{"remove":[]}`,
+	}
+	var logs strings.Builder
+	out := consolidateNight(t.Context(), rolesLoad(1, 30, topics...), nil, nightlyLimits{}.orDefault(), m.ask, slog.New(slog.NewTextHandler(&logs, nil)))
+	if len(m.calls["organize"]) != 1 || len(out.plan.topics) != 0 {
+		t.Fatalf("organize calls = %d, topics = %+v", len(m.calls["organize"]), out.plan.topics)
+	}
+	if !slices.ContainsFunc(out.notes, func(n string) bool { return strings.Contains(n, "新开的 1 份没写") }) ||
+		!strings.Contains(logs.String(), "dropped new topic pages, over the page limit") {
+		t.Fatalf("notes = %v, logs = %s", out.notes, logs.String())
+	}
 }
 
 // 主题页份数超上限：这一晚新开的页整页不写，已有的照写。
