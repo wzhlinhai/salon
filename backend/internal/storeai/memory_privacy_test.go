@@ -85,3 +85,54 @@ func TestNightlyRemovesCustomerNamesLeftInMemory(t *testing.T) {
 		t.Fatalf("versions = %+v, want the cleanup recorded as consolidate", versions)
 	}
 }
+
+// 记忆的每一份历史版本里都不能有顾客姓名：整理写的内容当场去掉姓名再落库，不能靠事后清理（事后清理会把带姓名的先写版本留在历史里）。
+func requireVersionsWithoutName(t *testing.T, env *nightlyEnv, path string) {
+	t.Helper()
+	for _, v := range env.versions(t, env.inbox.ID, path) {
+		requireNoPersonalData(t, v.content, fakeName1)
+	}
+}
+
+// 核对改正的笔记正文里的顾客姓名换成编号，版本里也没有姓名。
+func TestNightlyCorrectedNoteKeepsNoCustomerNames(t *testing.T) {
+	env := newNightlyEnv(t)
+	id1 := addFakeCustomer(t, env.shop, fakeName1, fakePhone1, "")
+	run := uuid.New()
+	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
+	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/price.md", "action": "correct", "content": fakeName1 + " 洗剪吹 80 元"})
+	env.runNight(t)
+	if got := env.file(t, env.inbox.ID, "notes/price.md"); got.content != "顾客（"+id1.String()+"） 洗剪吹 80 元" {
+		t.Fatalf("corrected note = %q", got.content)
+	}
+	requireVersionsWithoutName(t, env, "notes/price.md")
+}
+
+// 合并出来的新笔记正文里的顾客姓名换成编号，版本里也没有姓名。
+func TestNightlyMergedNoteKeepsNoCustomerNames(t *testing.T) {
+	env := newNightlyEnv(t)
+	id1 := addFakeCustomer(t, env.shop, fakeName1, fakePhone1, "")
+	seedNightlyNotes(t, env, true)
+	env.mc.nightly = mergeReply(mergeOf([]string{"notes/a.md", "notes/b.md"}, "notes/m.md", "内容 notes/a.md\n内容 notes/b.md\n"+fakeName1+" 不要推卡", true))
+	env.runNight(t)
+	got := env.file(t, env.inbox.ID, "notes/m.md")
+	if !got.exists || !strings.Contains(got.content, "顾客（"+id1.String()+"） 不要推卡") || env.file(t, env.inbox.ID, "notes/a.md").exists {
+		t.Fatalf("merged note = %+v, want the merge applied with the name replaced", got)
+	}
+	requireVersionsWithoutName(t, env, "notes/m.md")
+}
+
+// 提升进 core.md 的规则里的顾客姓名换成编号，版本里也没有姓名。
+func TestNightlyPromotedRuleKeepsNoCustomerNames(t *testing.T) {
+	env := newNightlyEnv(t)
+	id1 := addFakeCustomer(t, env.shop, fakeName1, fakePhone1, "")
+	env.seedAuto(t, quoteTopic, quoteThreeDays)
+	env.triggerModel(t)
+	env.mc.nightly = promoteReply(promotion(fakeName1+" 报价要抹零到十位", quoteTopic, quoteDay1, quoteDay2, quoteDay3))
+	env.runNight(t)
+	if got := env.file(t, env.inbox.ID, "core.md"); got.content != "- 顾客（"+id1.String()+"） 报价要抹零到十位（"+quoteTopic+"）\n" {
+		t.Fatalf("core.md = %q", got.content)
+	}
+	requireVersionsWithoutName(t, env, "core.md")
+}

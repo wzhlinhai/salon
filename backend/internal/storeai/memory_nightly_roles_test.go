@@ -192,6 +192,41 @@ func TestNightlyFailedBatchStaysForTheNextNightAlone(t *testing.T) {
 	}
 }
 
+// 中间一份笔记那一批失败：水位线停在它，它之后处理过的笔记记在已处理里，下一晚只重做失败的那份，不再送已处理的。
+func TestNightlyDoesNotSendAnAlreadyProcessedNoteAgain(t *testing.T) {
+	env := newNightlyEnv(t)
+	storeai.SetNightlyLimitsForTest(env.runner, 800, 50000, 100000)
+	filler := strings.Repeat("细节", 100)
+	for i, name := range []string{"甲", "乙", "丙"} {
+		env.writeAuto(t, env.inbox.ID, fmt.Sprintf("notes/%d.md", i+1), name+"笔记"+filler, uuid.New(), env.day.Add(time.Duration(i)*time.Minute))
+	}
+	env.mc.plan = `{"batches":[{"items":["notes/1.md"],"topics":[]},{"items":["notes/2.md"],"topics":[]},{"items":["notes/3.md"],"topics":[]}]}`
+	env.mc.nightlyFor = func(user string) (string, error) {
+		if strings.Contains(user, "乙笔记") {
+			return "", errors.New("boom")
+		}
+		return "", nil
+	}
+	env.runNight(t)
+	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(env.day.Add(time.Minute)) {
+		t.Fatalf("watermark = %v, want the failed note's time", until)
+	}
+	if skips, done := env.nightlySkips(t); skips != 0 || len(done) != 1 || !strings.HasPrefix(done[0], "note:notes/3.md@") {
+		t.Fatalf("skips = %d, done = %v, want only the third note done", skips, done)
+	}
+
+	before := env.mc.count("nightly")
+	env.mc.nightlyFor = nil
+	env.night = at("2026-11-29", 3, 30)
+	env.runNight(t)
+	if n := env.mc.count("nightly") - before; n != 1 {
+		t.Fatalf("nightly calls on night 2 = %d, want 1 (only the failed note)", n)
+	}
+	if user := env.mc.lastUser("nightly"); !strings.Contains(user, "乙笔记") || strings.Contains(user, "丙笔记") || strings.Contains(user, "甲笔记") {
+		t.Fatalf("night 2 sent: %s, want only the failed note", user)
+	}
+}
+
 // 一晚的字节上限只够一批：停在当前批，处理到的落盘，水位线只推到处理到的地方，连续没整理完的晚数加一；
 // 之后每晚接着做，做完了计数清零。
 func TestNightlyStopsAtTheNightlyCapAndCountsTheNightsBehind(t *testing.T) {

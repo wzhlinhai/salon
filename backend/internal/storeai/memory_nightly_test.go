@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -487,6 +488,9 @@ func TestNightlyStoreInboxUsesItsRunSession(t *testing.T) {
 func TestNightlySkipsWhenTheDailySpendIsUsedUp(t *testing.T) {
 	env := newNightlyEnv(t)
 	setDailyLimit(t, env.shop, 10)
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
+		t.Fatal(err)
+	}
 	spendToday(t, env.shop, env.night.Add(-10*time.Minute), 10)
 	run := uuid.New()
 	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
@@ -512,6 +516,9 @@ func TestNightlySkipsWhenTheDailySpendIsUsedUp(t *testing.T) {
 	}
 	if until := env.watermark(t, env.inbox.ID); until != nil {
 		t.Fatalf("watermark = %v, want it kept so the next night retries", until)
+	}
+	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
+		t.Fatal("the expired progress file is still there: a skipped night must still clear it")
 	}
 }
 
@@ -647,6 +654,26 @@ func TestNightlyExpiresOldProgressWithoutCallingTheModel(t *testing.T) {
 	}
 	if n := env.mc.count("nightly"); n != 0 {
 		t.Fatalf("nightly model calls = %d, want 0", n)
+	}
+}
+
+// 没有新写入的一晚不需要模型：模型没配置也照样清过期的 progress/、推水位线，事件算做完。
+func TestNightlyWithoutNewWritesNeedsNoModel(t *testing.T) {
+	env := newNightlyEnv(t)
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
+		t.Fatal(err)
+	}
+	env.runner.Model, env.runner.Classifier = nil, nil
+	env.runNight(t)
+	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
+		t.Fatal("the expired progress file is still there")
+	}
+	events := nightlyEventsOf(t, env.shop, env.inbox.ID)
+	if len(events) != 1 || events[0].Status != "done" {
+		t.Fatalf("events = %+v, want the idle night done without a model", events)
+	}
+	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(at("2026-11-28", 3, 0)) {
+		t.Fatalf("watermark = %v, want 11-28 03:00", until)
 	}
 }
 
@@ -848,5 +875,30 @@ func TestNightlyStrictJSONReplyOnly(t *testing.T) {
 				t.Fatalf("note = %q, applied = %v", got, c.applied)
 			}
 		})
+	}
+}
+
+// 整理进度的水位线只往后推：旧一点的时间写进来不会把它拉回去，没有水位线时直接写。
+func TestNightlyProgressNeverMovesTheWatermarkBack(t *testing.T) {
+	env := newNightlyEnv(t)
+	save := func(until time.Time) {
+		t.Helper()
+		err := db.InTenant(t.Context(), env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
+			return q.SetMemoryNightlyProgress(t.Context(), dbgen.SetMemoryNightlyProgressParams{
+				Until: pgtype.Timestamptz{Time: until, Valid: true}, InboxID: env.inbox.ID, StoreID: env.shop.Res.StoreID,
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := at("2026-11-29", 3, 0), at("2026-11-30", 3, 0)
+	save(second)
+	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(second) {
+		t.Fatalf("watermark = %v, want %v", until, second)
+	}
+	save(first)
+	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(second) {
+		t.Fatalf("watermark = %v after an older save, want it kept at %v", until, second)
 	}
 }

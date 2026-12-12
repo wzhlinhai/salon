@@ -561,7 +561,7 @@ type nightlyTopicMerge struct {
 	Title string   `json:"title"`
 }
 
-// planAnalysis 把一批的分析回复校验进计划：改正和删除只能落在本批附了调用过程的笔记上；主题页条目只能引用本批的笔记和记录，
+// planAnalysis 把一批的分析回复校验进计划：改正和删除只能落在本批附了调用过程的笔记上（候选笔记的查询已排除人手写的，这里不必再查来源）；主题页条目只能引用本批的笔记和记录，
 // 只往当前（含前面几批写过的）主题页末尾追加或标已替代。不合规的单项记进 dropped。
 func planAnalysis(parsed nightlyReply, batch []nightlyPiece, byPath map[string]memoryEntry, plan *nightlyPlan, drop func(string, ...any)) {
 	verifying := map[string]memoryEntry{}
@@ -573,7 +573,7 @@ func planAnalysis(parsed nightlyReply, batch []nightlyPiece, byPath map[string]m
 	handled := map[string]bool{}
 	for _, c := range parsed.Corrections {
 		old, ok := verifying[c.Path]
-		if !ok || old.Source == SourceManual || handled[c.Path] {
+		if !ok || handled[c.Path] {
 			drop("correction %q is not a note under verification in this batch", c.Path)
 			continue
 		}
@@ -637,7 +637,7 @@ func planRemovals(paths []string, byPath map[string]memoryEntry, plan *nightlyPl
 }
 
 // planOrganize 把整理的回复校验进计划：清理 progress/、合并 notes/（同 planMerge）、合并主题页、提升和降级 core.md（planCore），
-// 最后删已吸收的笔记：只删非人手写、非 durable、这一晚没被改正删除合并、也不在没处理完的条目里的 notes/，而且整理完的主题页里要有引用它的条目。
+// 最后删已吸收的笔记：只删非人手写、非 durable、这一晚没被改正删除合并、也不在没处理完的条目里的 notes/，而且整理完的主题页里要有引用它的条目（条目行尾的来源只认 notes/ 路径，有引用就一定是 notes/，不必再查前缀）。
 // dates 是本晚分析过的笔记路径和记录编号到营业日期的对应；pending 是本晚没处理成的笔记路径。
 func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[string]memoryEntry, dates map[string]string, pending map[string]bool, plan *nightlyPlan, drop func(string, ...any)) {
 	planRemovals(parsed.Remove, byPath, plan, drop)
@@ -680,7 +680,7 @@ func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[stri
 	for _, path := range parsed.Absorbed {
 		e, ok := byPath[path]
 		switch {
-		case !ok || !strings.HasPrefix(path, "notes/") || e.Source == SourceManual || e.Durable:
+		case !ok || e.Source == SourceManual || e.Durable:
 			drop("absorbed %q is not a deletable note (hand-written, durable or missing)", path)
 		case slices.Contains(plan.deleted, path) || slices.Contains(plan.absorbed, path) || merged[path] || pending[path] ||
 			slices.ContainsFunc(plan.corrected, func(c nightlyCorrection) bool { return c.path == path }):
