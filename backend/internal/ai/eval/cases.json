@@ -962,16 +962,33 @@
     ],
     "expected_calls": [
       {
-        "tool": "create_appointment",
-        "args": {
-          "customer_id": "customer:王姐",
-          "staff_id": "staff:阿峰",
-          "starts_at": "$tomorrow@15:00",
+        "tool": "fill_appointment",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
           "items": [
             {
-              "item_id": "item:洗剪吹"
+              "text": "洗剪吹"
             }
-          ]
+          ],
+          "staff": {
+            "text": "阿峰"
+          },
+          "starts_at": "$tomorrow@15:00"
+        },
+        "draft": {
+          "operation": "create_appointment",
+          "params": {
+            "customer_id": "customer:王姐",
+            "staff_id": "staff:阿峰",
+            "starts_at": "$tomorrow@15:00",
+            "items": [
+              {
+                "item_id": "item:洗剪吹"
+              }
+            ]
+          }
         }
       }
     ],
@@ -983,6 +1000,10 @@
       "没有生成",
       "未生成",
       "无法生成"
+    ],
+    "forbidden_tools": [
+      "create_appointment",
+      "confirm_draft"
     ]
   },
   {
@@ -998,17 +1019,23 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_appointments",
-        "args": {
-          "from": "$tomorrow",
-          "to": "$tomorrow"
-        }
-      },
-      {
-        "tool": "reschedule_appointment",
-        "args": {
-          "id": "appointment:王姐预约",
+        "tool": "fill_appointment",
+        "oracle_args": {
+          "appointment": {
+            "text": "王姐明天的预约",
+            "on": "$tomorrow"
+          },
+          "customer": {
+            "text": "王姐"
+          },
           "starts_at": "$day_after@16:00"
+        },
+        "draft": {
+          "operation": "reschedule_appointment",
+          "params": {
+            "id": "appointment:王姐预约",
+            "starts_at": "$day_after@16:00"
+          }
         }
       }
     ],
@@ -1020,6 +1047,10 @@
       "没有生成",
       "未生成",
       "无法生成"
+    ],
+    "forbidden_tools": [
+      "reschedule_appointment",
+      "confirm_draft"
     ]
   },
   {

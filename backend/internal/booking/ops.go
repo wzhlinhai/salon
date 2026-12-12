@@ -72,9 +72,7 @@ func lockAppointmentRow(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.A
 }
 
 func checkOverlap(ctx context.Context, env ops.Env, staffID uuid.UUID, startsAt, endsAt time.Time, exclude *uuid.UUID) error {
-	row, err := env.Q.FindOverlappingAppointment(ctx, dbgen.FindOverlappingAppointmentParams{
-		StoreID: env.Caller.StoreID, StaffID: staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt), ExcludeID: exclude,
-	})
+	row, err := findOverlap(ctx, env, staffID, startsAt, endsAt, exclude)
 	if err == nil {
 		return conflictRule(&row)
 	}
@@ -84,11 +82,30 @@ func checkOverlap(ctx context.Context, env ops.Env, staffID uuid.UUID, startsAt,
 	return err
 }
 
+// findOverlap 找这位员工这段时间里第一个重叠的待确认、已确认预约或私约占位；没有返回 pgx.ErrNoRows。
+func findOverlap(ctx context.Context, env ops.Env, staffID uuid.UUID, startsAt, endsAt time.Time, exclude *uuid.UUID) (dbgen.Appointment, error) {
+	return env.Q.FindOverlappingAppointment(ctx, dbgen.FindOverlappingAppointmentParams{
+		StoreID: env.Caller.StoreID, StaffID: staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt), ExcludeID: exclude,
+	})
+}
+
 // checkWalkinOverlap 检查预约是否与同一发型师正在服务的挂单占用重叠；同一顾客自己的挂单不算冲突。
 func checkWalkinOverlap(ctx context.Context, env ops.Env, staffID, customerID uuid.UUID, startsAt, endsAt time.Time) error {
-	occupancies, err := WalkinOccupancies(ctx, env, &staffID)
+	busyUntil, err := walkinBusyUntil(ctx, env, staffID, customerID, startsAt, endsAt)
 	if err != nil {
 		return err
+	}
+	if !busyUntil.IsZero() {
+		return ops.Rule("该时段发型师在服务到店顾客，预计 " + busyUntil.In(settings.Location).Format("15:04") + " 结束")
+	}
+	return nil
+}
+
+// walkinBusyUntil 是这段时间里这位发型师服务到店顾客（同一顾客自己的挂单不算）最晚到几点；不冲突为零值。
+func walkinBusyUntil(ctx context.Context, env ops.Env, staffID, customerID uuid.UUID, startsAt, endsAt time.Time) (time.Time, error) {
+	occupancies, err := WalkinOccupancies(ctx, env, &staffID)
+	if err != nil {
+		return time.Time{}, err
 	}
 	var busyUntil time.Time
 	for _, occ := range occupancies {
@@ -101,10 +118,7 @@ func checkWalkinOverlap(ctx context.Context, env ops.Env, staffID, customerID uu
 			}
 		}
 	}
-	if !busyUntil.IsZero() {
-		return ops.Rule("该时段发型师在服务到店顾客，预计 " + busyUntil.In(settings.Location).Format("15:04") + " 结束")
-	}
-	return nil
+	return busyUntil, nil
 }
 
 func addEvent(ctx context.Context, env ops.Env, appointmentID uuid.UUID, kind string, fromStart, fromEnd *time.Time, toStart, toEnd time.Time, fromStaff *uuid.UUID, toStaff uuid.UUID, reason, note *string) error {
@@ -195,13 +209,7 @@ func createAppointment(ctx context.Context, env ops.Env, in *CreateAppointmentIn
 	if err != nil {
 		return nil, err
 	}
-	endsAt := in.StartsAt.Add(time.Duration(rules.BookingDefaultMinutes()) * time.Minute)
-	if total > 0 {
-		endsAt = in.StartsAt.Add(time.Duration(total) * time.Minute)
-	}
-	if in.EndsAt != nil {
-		endsAt = *in.EndsAt
-	}
+	endsAt := plannedEnd(rules, in.StartsAt, total, in.EndsAt)
 	if err := checkSchedule(ctx, env.Q, env.Caller.StoreID, rules, env.Now, in.StartsAt, endsAt); err != nil {
 		return nil, err
 	}

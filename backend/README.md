@@ -837,7 +837,17 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 4. 结果：`drafted`（`draft` 是建成的草稿，和起草工具一样；新客是 `create_customer` 加 `open_order` 的草稿组，开单步引用 `$1.customer.id`）；`choose`（`fields` 是要点选的槽位路径，`choices` 是卡片：`{op, slots, fields [{path, text, question?, candidates [{id, label, hint?}], more?}]}`，按叫法找到的每个槽位最多 5 个候选（`more` 表示还有），顾客的 `label` 是名字加打码手机号，`hint` 是员工岗位或「别名」）；`missing`（`fields` 是缺的槽位，`ask` 是拼好的一句问话）。缺项先于点选。指定默认：有人做就按指定开。摘要不填时生成「开单：王姐，剪发（阿峰）」。
 5. 卡片只给人看：`ai.Chat.Ask` 在填槽工具的结果里取出 `choices`（`takeChoices`），带上 `tool_call_id`，发给模型的结果里没有候选，回答存库时写进 `ai_conversation_messages.choices`（迁移 00108，jsonb 数组；应用角色只能改 `choices` 和 `draft_ids` 两列）。对话消息（`get_ai_conversation`）每条带 `choices`（没有是空数组）。流里另推一种事件 `choices`（`{"card": …, "run_id"}`），前端暂不处理。
 6. 点选：前端把选中的编号填进槽位（`gender` 填值，其余填进路径指的 `id`），调 `submit_fill {op, slots, message_id?, tool_call_id}`。带 `message_id` 时在一个事务里锁住这条回答（只能是自己对话里的 assistant 消息，否则 404），按 `tool_call_id` 找卡片（找不到 409「这条回答里没有这张点选卡片」，已起草 409「这张卡片已经选过、起好草稿了」），重新解析：起草了就把草稿编号写进卡片的 `draft_id` 和这条回答的 `draft_ids`，`fields` 清空；还要点选就换上新的槽位和候选；缺东西就清空 `fields`、写上 `ask`，员工在对话里接着说。点选时缺性别也出成卡片上的点选，不问；点完项目、这个项目要人做却没说谁做时也在卡片上接着点（对话里补的话模型会从原话重填，点过的编号带不过去）：槽位里添一位 `{who {text: 岗位名}, role: 岗位名}`，`fields` 里是 `items[i].staff[0].who`，`question` 是「「剪发」谁做？」，候选是这个项目第一个岗位的在职员工，这个岗位没人时是全部在职员工，不截断。
-7. 评测：`fill_order` 的期望调用写 `oracle_args` 和 `draft`，按起出的草稿打分（见 `docs/ai-eval/README.md`）。
+7. 评测：`fill_order` 和 `fill_appointment` 的期望调用写 `oracle_args` 和 `draft`，按起出的草稿打分（见 `docs/ai-eval/README.md`）；`oracle_args` 里的日期宏（`$tomorrow@15:00`）和期望参数一样先替换。
+
+### 预约填槽位（`fill_appointment`，#615，ADR-0019）
+
+代约和改约同样一次调用：`fill_appointment`（Write，`perm.BookingManage`，`AIManageDraft`，`Replaces: ["create_appointment", "reschedule_appointment"]`），代码在 `internal/slotfill/filler/appointment.go`，和开单共用解析和缺项、卡片的拼法（`outcome.go`）。
+
+1. 槽位 `AppointmentSlots`：`appointment {text, on?, id?}`（填了是改约）、`customer` 或 `new_customer`、`items[] {text, id?}`、`staff`、`starts_at`、`ends_at`、`note`、`reason`、`utterance`、`summary`。改约带 `new_customer`、`items`、`note`，或 `customer` 和 `new_customer` 都填，是工具错误。
+2. 新建：顾客、项目、员工按开单的规则解析（项目的路径是 `items[i]`）；缺顾客问「给哪位顾客约？」、缺员工「约哪位员工？」、缺时刻「约几点？」，一次问齐。结束时刻没给时按项目时长之和或门店默认时长（`booking.PlannedEnd`）。草稿是 `create_appointment`，摘要「预约：王姐，12月13日 15:00，阿峰，剪发」。
+3. 改约：给了 `appointment.id` 就按编号取（不是本店能改的预约是工具错误）；否则要有顾客，取这位顾客还没结束（结束时刻不早于现在）的待确认、已确认预约（`ListCustomerAppointments`，先按时间取最多 50 个，再给发型师只留自己的），`on` 再按营业日筛。一个就用；几个出卡片，路径 `appointment`，问「改哪一个预约？」，候选是「12月13日 15:00 阿峰」带项目；没有就问「没找到王姐还没到的预约，是哪一天的？」。只能改时间和员工，什么都没说要改成什么时问「改到什么时候？」；没给结束时刻时保持原时长。草稿是 `reschedule_appointment`，摘要「改约：王姐 12月13日 15:00 改到 12月14日 16:00（阿峰）」。
+4. 冲突：起草前用 `booking.FindSlotConflict` 查那位员工那段时间（待确认、已确认的预约和私约占位、正在服务的到店顾客；相切可以；改约排除自己）。被占返回 `{"status": "conflict", "fields": ["starts_at", "staff"], "detail": "阿峰 12月13日 15:00–16:00 已有预约", "ask": "…，换个时间还是换人？"}`，不起草；占位说「已有私约占位」，到店顾客说「阿峰那时在服务到店顾客，预计 16:30 结束」。发型师约别人时不预查（看不到别人的日程），起草时的试算照原来的规则报错。
+5. 卡片：预约卡片的 `op` 是 `fill_appointment`，槽位在 `booking`（`slots` 为空）；点选时前端把编号填进 `customer`、`staff`、`appointment`、`items[i]` 的 `id`，调 `submit_fill {op: "fill_appointment", booking, …}`。`op` 和交的槽位要对上（开单交 `slots`、预约交 `booking`，只交一个），否则是工具错误；卡片的 `op` 和提交的不同是 409。点选后被占时卡片清空 `fields`、写上 `ask`。员工没说约哪位、在卡片上点过东西时，卡片接着列调用者能约的在职员工（发型师只有自己）。`submit_fill` 本身只要登录，重新解析时的数据范围按卡片那个工具的权限算（开单 `order.create`、预约 `booking.manage`），发型师在卡片上也只看得到、改得了自己的预约。已知限制：点选后若被占或还缺项，卡片写上问话，员工改在对话里回答时，模型拿不到卡片上点过的编号，要按名字重新填一次（同名顾客会再出卡片）。
 
 ## AI 直接执行（#644，ADR-0014）
 

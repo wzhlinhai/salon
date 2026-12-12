@@ -889,7 +889,8 @@ func TestEvalResolveStringNearStoreMidnight(t *testing.T) {
 func TestEvalBookingTimeSchemaUsesStoreTimezone(t *testing.T) {
 	f := Seed(t)
 	tools := f.Shop.Registry.ChatTools(f.Callers["manager"])
-	for _, name := range []string{"create_appointment", "reschedule_appointment", "create_block"} {
+	// 代约、改约在对话里由 fill_appointment 代替（#615），它的时间槽同样要写清门店时区。
+	for _, name := range []string{"fill_appointment", "create_block"} {
 		var parameters map[string]any
 		for _, tool := range tools {
 			if tool.Name == name {

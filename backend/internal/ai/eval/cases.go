@@ -129,6 +129,14 @@ func ResolveCase(c Case, f *Fixture) (Case, error) {
 			}
 			out.Expected[i].Draft = &draft
 		}
+		if c.Expected[i].OracleArgs != nil {
+			// 填槽工具的时间槽要换成具体时刻（fill_appointment 的 starts_at），叫法原样不动。
+			resolved, err := resolveValue(c.Expected[i].OracleArgs, f)
+			if err != nil {
+				return Case{}, fmt.Errorf("%s 第 %d 条期望调用的 oracle 参数：%w", c.ID, i+1, err)
+			}
+			out.Expected[i].OracleArgs = resolved.(map[string]any)
+		}
 		out.Expected[i].AnyOfArgs = make([]map[string]any, len(c.Expected[i].AnyOfArgs))
 		for j, args := range c.Expected[i].AnyOfArgs {
 			if args == nil {

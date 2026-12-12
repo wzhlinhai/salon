@@ -17,13 +17,14 @@ import (
 
 // SubmitFillInput 是员工在点选卡片上选好后提交的槽位。
 type SubmitFillInput struct {
-	Op         string              `json:"op" enum:"fill_order" doc:"卡片上的填槽位工具"`
-	Slots      slotfill.OrderSlots `json:"slots" doc:"卡片上的槽位，选中的编号已经填进对应路径"`
-	MessageID  *uuid.UUID          `json:"message_id,omitempty" doc:"卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到"`
-	ToolCallID string              `json:"tool_call_id,omitempty" maxLength:"100" doc:"卡片的 tool_call_id，和 message_id 一起给"`
+	Op         string                     `json:"op" enum:"fill_order,fill_appointment" doc:"卡片上的填槽位工具"`
+	Slots      *slotfill.OrderSlots       `json:"slots,omitempty" doc:"开单卡片上的槽位，选中的编号已经填进对应路径；op 为 fill_order 时必填"`
+	Booking    *slotfill.AppointmentSlots `json:"booking,omitempty" doc:"预约卡片上的槽位，用法同 slots；op 为 fill_appointment 时必填"`
+	MessageID  *uuid.UUID                 `json:"message_id,omitempty" doc:"卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到"`
+	ToolCallID string                     `json:"tool_call_id,omitempty" maxLength:"100" doc:"卡片的 tool_call_id，和 message_id 一起给"`
 }
 
-// Register 声明开单的填槽位工具 fill_order 和员工点选后提交的 submit_fill。
+// Register 声明开单的填槽位工具 fill_order、预约的 fill_appointment 和员工点选后提交的 submit_fill。
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[slotfill.OrderSlots, FillResult]{
 		Name:       slotfill.OpFillOrder,
@@ -34,6 +35,17 @@ func Register(r *ops.Registry) {
 		Replaces:   []string{"open_order"},
 		Handle: func(ctx context.Context, env ops.Env, in *slotfill.OrderSlots) (*FillResult, error) {
 			return fillOrder(ctx, env, r, *in, false)
+		},
+	})
+	ops.Register(r, ops.Operation[slotfill.AppointmentSlots, FillResult]{
+		Name:       slotfill.OpFillAppointment,
+		Summary:    "新建预约或改约：只把员工原话里的顾客、项目、员工叫法和时间填进槽位，后端查清楚、查过员工那段时间有没有被占后起草；有重名等要员工选的出点选卡片，缺项或时段被占时返回一句问话照问",
+		Kind:       ops.Write,
+		Permission: perm.BookingManage,
+		AI:         ops.AIManageDraft,
+		Replaces:   []string{"create_appointment", "reschedule_appointment"},
+		Handle: func(ctx context.Context, env ops.Env, in *slotfill.AppointmentSlots) (*FillResult, error) {
+			return fillAppointment(ctx, env, r, *in, false)
 		},
 	})
 	ops.Register(r, ops.Operation[SubmitFillInput, FillResult]{
@@ -75,8 +87,11 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 		if cards[at].DraftID != nil {
 			return nil, ops.Rule("这张卡片已经选过、起好草稿了")
 		}
+		if cards[at].Op != in.Op {
+			return nil, ops.Rule("这张点选卡片不是这个工具出的")
+		}
 	}
-	out, err := fillOrder(ctx, env, r, in.Slots, true)
+	out, err := fillCard(ctx, env, r, in)
 	if err != nil {
 		return nil, err
 	}
@@ -90,16 +105,18 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 	card.Ask = out.Ask
 	card.Fields = []slotfill.FillField{}
 	draftIDs := msg.DraftIds
+	if in.Slots != nil {
+		card.Slots = *in.Slots
+	}
+	card.Booking = in.Booking
 	switch out.Status {
 	case StatusDrafted:
-		card.Slots = in.Slots
 		card.DraftID = idPtr(out.Draft.ID)
 		draftIDs = append(draftIDs, out.Draft.ID)
 	case StatusChoose:
 		card.Slots = out.Choices.Slots
+		card.Booking = out.Choices.Booking
 		card.Fields = out.Choices.Fields
-	default:
-		card.Slots = in.Slots
 	}
 	raw, err := json.Marshal(cards)
 	if err != nil {
@@ -109,4 +126,18 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 		return nil, err
 	}
 	return out, nil
+}
+
+// fillCard 按卡片的工具和槽位重新解析：员工在卡片上点过，缺员工时也做成卡片上的点选。
+// submit_fill 自己只要登录，数据范围（发型师只看自己的预约）按卡片那个工具的权限算，和对话里直接调用一样。
+func fillCard(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInput) (*FillResult, error) {
+	switch {
+	case in.Op == slotfill.OpFillOrder && in.Slots != nil && in.Booking == nil:
+		env.Grant = env.Caller.Grant(perm.OrderCreate)
+		return fillOrder(ctx, env, r, *in.Slots, true)
+	case in.Op == slotfill.OpFillAppointment && in.Booking != nil && in.Slots == nil:
+		env.Grant = env.Caller.Grant(perm.BookingManage)
+		return fillAppointment(ctx, env, r, *in.Booking, true)
+	}
+	return nil, &ops.ToolError{Messages: []string{"fill_order 填 slots，fill_appointment 填 booking，只填一个"}}
 }
