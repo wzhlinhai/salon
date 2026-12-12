@@ -53,10 +53,17 @@ const staffItems = ref<{ label: string, value: string }[]>([])
 const loadedKey = ref('')
 const todayFailed = ref('')
 
+// 顾客名和单一起出来，不先写「顾客」再换。
+async function fetchOrders() {
+  const result = await api.POST('/api/ops/list_orders', { body: { business_date: date.value, status: status.value, limit: PAGE, offset: (page.value - 1) * PAGE } })
+  if (result.data) await roster.resolve(result.data.items.map(o => o.customer_id))
+  return result
+}
+
 // 没有日结权限读不到封账日；这种角色（发型师）的窗口只有当天，当天不会已经封账，撤单后端也会拦。
 const pageLoad = usePageLoad({
   fetch: () => [
-    api.POST('/api/ops/list_orders', { body: { business_date: date.value, status: status.value, limit: PAGE, offset: (page.value - 1) * PAGE } }),
+    fetchOrders(),
     api.POST('/api/ops/list_staff_options', { body: {} }),
     can('closing.daily') ? api.POST('/api/ops/list_day_closes', { body: { date_from: date.value, date_to: date.value } }) : null
   ],
@@ -72,7 +79,6 @@ const pageLoad = usePageLoad({
     staffItems.value = staff.data.staff.map(s => ({ label: s.name, value: s.id }))
     sealedThrough.value = closes?.data?.sealed_through ?? null
     loadedKey.value = queryKey.value
-    void roster.resolve(list.data.items.map(o => o.customer_id))
   },
   hasData: () => loadedKey.value === queryKey.value,
   onFail: () => {
@@ -85,11 +91,13 @@ const pageLoad = usePageLoad({
 
 async function start() {
   todayFailed.value = ''
+  const before = queryKey.value
   if (!today.value && !await loadToday()) {
     todayFailed.value = todayError.value || '营业日没读出来'
     return
   }
-  await pageLoad.load()
+  // 读到营业日后日期变了的话，下面的 watch 已经去读了，这里不再读一遍。
+  if (queryKey.value === before) await pageLoad.load()
 }
 
 onMounted(start)
