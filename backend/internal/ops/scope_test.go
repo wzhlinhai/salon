@@ -147,11 +147,11 @@ func TestScopedReadToolsMatchInventory(t *testing.T) {
 var scopeExempt = map[string]string{
 	"get_customer":              "按 ID 查单个顾客，本人范围外按「不存在」处理，不返回被收窄的集合",
 	"list_customer_cards":       "按顾客 ID 查，范围外的顾客按「不存在」处理",
-	"list_card_points":          "按顾客 ID 查，范围外的顾客按「不存在」处理",
-	"list_card_counts":          "按顾客 ID 查，范围外的顾客按「不存在」处理",
-	"list_card_adjustments":     "按顾客 ID 查，范围外的顾客按「不存在」处理",
-	"list_card_ledger":          "按顾客 ID 查，范围外的顾客按「不存在」处理",
-	"list_card_upgrades":        "按顾客 ID 查，范围外的顾客按「不存在」处理",
+	"list_card_points":          "按卡 ID 查，卡主在范围外按「不存在」处理",
+	"list_card_counts":          "按卡 ID 查，卡主在范围外按「不存在」处理",
+	"list_card_adjustments":     "按卡 ID 查，卡主在范围外按「不存在」处理",
+	"list_card_ledger":          "按卡 ID 查，卡主在范围外按「不存在」处理",
+	"list_card_upgrades":        "按卡 ID 查，卡主在范围外按「不存在」处理",
 	"list_customer_debts":       "按顾客 ID 查，范围外的顾客按「不存在」处理",
 	"list_customer_red_packets": "按顾客 ID 查，范围外的顾客按「不存在」处理",
 	"list_service_history":      "按顾客 ID 查，范围外的顾客按「不存在」处理",
@@ -183,8 +183,8 @@ func TestEveryScopeNarrowedReadIsDeclaredOrExempt(t *testing.T) {
 		switch {
 		case !narrowed && !scoped[info.ScopedBy] && (info.ScopedBy != "" || exempt):
 			t.Errorf("%s is not behind a scoped permission but is declared or exempt", info.Name)
-		case !narrowed && exempt:
-			t.Errorf("%s is not behind a scoped permission but is declared or exempt", info.Name)
+		case info.ScopedBy != "" && !scoped[info.ScopedBy]:
+			t.Errorf("%s declares ScopedBy %s, which cannot be set to the caller's own scope", info.Name, info.ScopedBy)
 		case narrowed && info.ScopedBy == "" && !exempt:
 			t.Errorf("%s reads behind a scoped permission: declare ScopedBy or add it to scopeExempt with a reason", info.Name)
 		case info.ScopedBy != "" && exempt:
