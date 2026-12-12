@@ -71,9 +71,9 @@ const pageWidth = computed(() => [
   route.meta.width === 'narrow' ? 'w-full max-w-[800px]' : 'w-full',
   route.meta.workbench ? '' : 'pb-16'
 ])
-// 大屏左边一律留 96px，各页标题对齐；宽表和工作台（预约日历、收银）右边只留 48px，把宽度让给列。
-// 工作台页顶距收到 16：首屏要留给排班列和收银单。
-const panelBody = computed(() => `px-4 pt-5 pb-16 sm:px-12 sm:pb-24 xl:ps-24 ${route.meta.workbench ? 'sm:pt-4' : 'sm:pt-10'} ${route.meta.workbench || route.meta.width === 'wide' ? '' : 'xl:pe-24'}`)
+// 宽度只有两档（DESIGN.md）：铺满，或 width: 'narrow' 的 800 窄栏。大屏左边一律留 96px、右边一律留 48px，
+// 各页标题对齐、右边缘也对齐，不再给宽表单开一档。工作台页顶距收到 16：首屏要留给排班列和收银单。
+const panelBody = computed(() => `px-4 pt-5 pb-16 sm:px-12 sm:pb-24 xl:ps-24 ${route.meta.workbench ? 'sm:pt-4' : 'sm:pt-10'}`)
 const pageDescription = computed(() => String(route.meta.description || ''))
 
 const pageIcon = computed(() => {
@@ -168,7 +168,8 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             <UIcon name="i-lucide-search" class="side-icon" aria-hidden="true" />
             <template v-if="!collapsed">
               <span class="truncate">搜索</span>
-              <kbd class="ms-auto font-mono text-xs text-muted">Ctrl K</kbd>
+              <!-- 手机、平板上没有键盘，不提快捷键。 -->
+              <kbd class="ms-auto font-mono text-xs text-muted pointer-coarse:hidden">Ctrl K</kbd>
             </template>
           </button>
           <NuxtLink
@@ -265,17 +266,17 @@ onBeforeUnmount(() => clearInterval(draftTimer))
         </template>
         <template #body>
           <main id="main" tabindex="-1" class="outline-none" :class="pageWidth">
-            <!-- 页头：阅读页上画下字；工作台页（收银、预约）插画和标题并排一行，省出约 80px 给下面的列。 -->
+            <!-- 页头：后台页上画下字；工作台页（收银、预约、轮牌）站着用，不放插画，大标题只留给读屏（侧栏和面包屑已经写了是哪页），首屏让给下面的列（设计审查 P2-19）。 -->
             <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右，有没有说明都一样高；窄屏折到标题下面。 -->
             <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
-            <header v-show="showPageHeader" class="mb-5" data-testid="page-header">
+            <header v-show="showPageHeader" :class="route.meta.workbench ? 'mb-3' : 'mb-5'" data-testid="page-header">
               <SpotArt v-if="route.meta.art && !route.meta.workbench" :name="route.meta.art" class="-ml-1 mb-1 w-[60px]" data-testid="page-art" />
               <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-                <div class="flex min-w-0 flex-1 basis-80 items-center gap-2">
-                  <SpotArt v-if="route.meta.art && route.meta.workbench" :name="route.meta.art" class="-ml-1 w-[60px] shrink-0" data-testid="page-art" />
+                <h1 v-if="route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>
+                <div v-else class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                   <h1 class="text-title font-semibold text-balance">{{ pageTitle }}</h1>
                 </div>
-                <div id="title-actions" class="flex items-center gap-2 empty:hidden" />
+                <div id="title-actions" class="ms-auto flex items-center gap-2 empty:hidden" />
               </div>
               <p id="page-description" class="mt-2 text-muted text-pretty empty:hidden" data-testid="page-description"><span v-if="pageDescription">{{ pageDescription }}</span></p>
             </header>

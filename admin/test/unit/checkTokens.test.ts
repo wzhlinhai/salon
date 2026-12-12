@@ -11,6 +11,11 @@ describe('全站一种输入框', () => {
     expect(why('components/A.vue', '<UTextarea v-model="x" variant="none" />')).toContain('全站一种输入框：输入类控件不写 variant')
   })
 
+  it('写明理由的组合控件可以豁免（外面那层才是输入框）', () => {
+    expect(why('components/AiPanel.vue', '<!-- one-input-exempt: 指令框外面那张纸就是输入框 -->\n<div>\n  <UTextarea v-model="t" variant="none" />')).toEqual([])
+    expect(why('components/AiPanel.vue', '<!-- one-input-exempt: -->\n<UTextarea v-model="t" variant="none" />')).toContain('全站一种输入框：输入类控件不写 variant')
+  })
+
   it('按钮的 variant 不归这条管', () => {
     expect(why('components/A.vue', '<UButton variant="ghost" />')).toEqual([])
     expect(why('components/A.vue', '<UInput v-model="x" size="sm" />')).toEqual([])
@@ -23,7 +28,7 @@ describe('全站一种输入框', () => {
 
 describe('宽度只有两档', () => {
   it('不再有 wide', () => {
-    expect(why('pages/reports/business.vue', "definePageMeta({ title: '营业报表', width: 'wide' })")).toContain('宽度只有两档：铺满，或 width: \'narrow\'')
+    expect(why('pages/reports/business.vue', 'definePageMeta({ title: \'营业报表\', width: \'wide\' })')).toContain('宽度只有两档：铺满，或 width: \'narrow\'')
   })
 
   it('页面不自己定宽度', () => {
@@ -42,6 +47,11 @@ describe('全站一种空状态', () => {
     expect(why('pages/inbox.vue', '<p v-else class="mt-3 text-sm text-muted">还没有处理过的草稿。</p>')).toContain('空状态用 EmptyState')
     expect(why('components/A.vue', '<p v-if="!rows.length" class="px-3 py-2 text-sm text-muted">本月还没有提成</p>')).toContain('空状态用 EmptyState')
     expect(why('components/A.vue', '<div v-if="!cols.length" class="p-6 text-sm text-muted">没有可在职员工</div>')).toContain('空状态用 EmptyState')
+  })
+
+  it('写了理由的一行状态不拦，理由不能空', () => {
+    expect(why('components/HomeNext.vue', '<!-- empty-state-exempt: 时间轴上的一行，不是列表空了 -->\n<li>\n  <span class="body text-sm text-muted">两小时内没有预约</span>')).toEqual([])
+    expect(why('components/HomeNext.vue', '<!-- empty-state-exempt: -->\n<span class="text-muted">没有预约</span>')).toContain('空状态用 EmptyState')
   })
 
   it('不是空状态的灰字不拦', () => {

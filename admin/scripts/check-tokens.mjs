@@ -39,15 +39,18 @@ const EMPTY_TEXT = /<(p|div|span|li)\b[^>]*\bclass="[^"]*\btext-(muted|dimmed)\b
 function fileRules(path, text) {
   const out = []
   const lineOf = index => text.slice(0, index).split('\n').length
-  for (const m of text.matchAll(FIELD_TAG)) out.push({ line: lineOf(m.index), match: m[1], why: '全站一种输入框：输入类控件不写 variant' })
+  // 组合控件（AI 指令框）外面那层才是输入框：前三行写「one-input-exempt: 理由」就不拦，理由不能空。
+  // 时间轴里「两小时内没有预约」这种是一行状态、不是列表空了：前三行写「empty-state-exempt: 理由」就不拦。
+  const exempt = (index, mark) => new RegExp(`${mark}:\\s*[^\\s-]`).test(text.slice(0, index).split('\n').slice(-4).join('\n'))
+  for (const m of text.matchAll(FIELD_TAG)) if (!exempt(m.index, 'one-input-exempt')) out.push({ line: lineOf(m.index), match: m[1], why: '全站一种输入框：输入类控件不写 variant' })
   for (const m of text.matchAll(/\btype="time"/g)) out.push({ line: lineOf(m.index), match: m[0], why: '钟点用 TimeInput，不用原生 type="time"' })
-  for (const m of text.matchAll(/\bwidth:\s*'wide'/g)) out.push({ line: lineOf(m.index), match: m[0], why: "宽度只有两档：铺满，或 width: 'narrow'" })
+  for (const m of text.matchAll(/\bwidth:\s*'wide'/g)) out.push({ line: lineOf(m.index), match: m[0], why: '宽度只有两档：铺满，或 width: \'narrow\'' })
   if (path.startsWith('pages/') && !PAPER_PAGES.has(path)) {
     for (const m of text.matchAll(/\bclass="[^"]*\b(max-w-(\[\d+px\]|[2-7]xl|screen-\w+))[^"]*"/g)) {
       out.push({ line: lineOf(m.index), match: m[1], why: '页面不自己定宽度，用 definePageMeta 的 width' })
     }
   }
-  for (const m of text.matchAll(EMPTY_TEXT)) out.push({ line: lineOf(m.index), match: m[3], why: '空状态用 EmptyState' })
+  for (const m of text.matchAll(EMPTY_TEXT)) if (!exempt(m.index, 'empty-state-exempt')) out.push({ line: lineOf(m.index), match: m[3], why: '空状态用 EmptyState' })
   return out
 }
 

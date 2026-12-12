@@ -367,7 +367,6 @@ async function handover() {
           <UInput
             v-model="query"
             icon="i-lucide-search"
-            variant="ghost"
             aria-label="搜索顾客"
             :placeholder="query || searchFocused ? '手机号、后四位或姓名' : '搜索'"
             :class="query ? 'w-56' : 'w-24 focus-within:w-56'"

@@ -386,7 +386,7 @@ async function remove() {
           <div class="mt-2">
             <LoadError v-if="deletedError" title="已删除的记忆加载失败" :hint="deletedError" @retry="loadDeleted()" />
             <ListSkeleton v-else-if="!deleted" />
-            <p v-else-if="!deleted.length" class="text-meta text-muted">没有已删除的记忆。</p>
+            <EmptyState v-else-if="!deleted.length" title="没有已删除的记忆。" />
             <ul v-else class="divide-y divide-default border-y border-default">
               <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
                 <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>

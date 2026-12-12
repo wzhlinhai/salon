@@ -1,13 +1,13 @@
-import { storeCalendarDay, storeClock } from '~/utils/storeClock'
+import { storeCalendarDay, storeClock, storeDateTime } from '~/utils/storeClock'
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
-// 时间点的显示：今天只写时分，其他日子写"11 月 20 日 周五 14:30"。按门店时钟（utils/storeClock.ts），不随浏览器所在时区变。
+// 时间点的显示：今天只写钟点「14:30」，其他日子和 storeDateTime 一样写「11月20日 14:30」。按门店时钟（utils/storeClock.ts），不随浏览器所在时区变。
 
 export function formatStamp(value: string, now = new Date()) {
   const at = storeClock(new Date(value))
   if (at.day === storeClock(now).day) return at.time
-  return `${at.month}月${at.date}日 ${WEEKDAYS[at.weekday]} ${at.time}`
+  return storeDateTime(value, now)
 }
 
 // 列表里的短时间（AI 历史对话）：今天写时分，其他日子写"11月20日"，按门店时区。
@@ -43,4 +43,22 @@ export function addDays(value: string, delta: number) {
 export function weekdayOf(value: string) {
   const [year, month, day] = value.split('-').map(Number)
   return WEEKDAYS[new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1)).getUTCDay()]!
+}
+
+// 钟点框（TimeInput）里键入的字认成 09:30：9:30、930、1430、全角冒号、后端给的 09:30:00 都认；不是真实钟点的是空。
+export function normalizeTime(text: string) {
+  const v = text.trim().replace('：', ':')
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(v) ?? /^(\d{1,2})(\d{2})$/.exec(v)
+  if (!m) return ''
+  const hour = Number(m[1])
+  const minute = Number(m[2])
+  if (hour > 23 || minute > 59) return ''
+  return `${String(hour).padStart(2, '0')}:${m[2]}`
+}
+
+// 钟点框下拉里的档：从 00:00 起每 step 分钟一档。
+export function timeSlots(step: number) {
+  const out: string[] = []
+  for (let m = 0; m < 24 * 60; m += step) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)
+  return out
 }

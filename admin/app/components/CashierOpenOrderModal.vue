@@ -108,7 +108,7 @@ const summary = computed(() => {
   if (!minutes || backfill.value) return `${list.length} 项`
   const end = new Date(Date.now() + minutes * 60_000)
   const hours = minutes >= 60 ? `${Math.round(minutes / 30) / 2} 小时` : `${minutes} 分钟`
-  return `${list.length} 项 · 约 ${hours} · 到 ${storeTimeShort(end)}`
+  return `${list.length} 项 · 约 ${hours} · 到 ${storeTime(end)}`
 })
 
 const customerLine = computed(() => {

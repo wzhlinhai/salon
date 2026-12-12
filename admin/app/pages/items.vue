@@ -198,7 +198,7 @@ function itemMeta(item: Item) {
     </PageActions>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
-      <UInput v-model="search" icon="i-lucide-search" variant="ghost" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
+      <UInput v-model="search" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
     <ListSkeleton v-if="loading && !items.length" />
     <LoadError v-else-if="loadError && !items.length" title="项目加载失败" :hint="loadError" @retry="load()" />
@@ -219,10 +219,8 @@ function itemMeta(item: Item) {
             <span class="block font-medium">{{ item.name }}</span>
             <span class="block truncate text-meta text-muted">{{ itemMeta(item) || '未设时长' }}</span>
           </span>
-          <span class="block shrink-0 text-right">
-            <span class="block tabular-nums">{{ yuan(item.price) }}</span>
-            <span class="block text-meta text-muted">标准价</span>
-          </span>
+          <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
+          <span class="block shrink-0 text-right tabular-nums">{{ yuan(item.price) }}</span>
         </button>
       </div>
     </section>

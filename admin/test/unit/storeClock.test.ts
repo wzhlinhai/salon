@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { minutesLate, probablyNotComing, storeCalendarDay, storeClock, storeDateTime, storeDateTimeCell, storeInstant, storeMonth, storeTime } from '~/utils/storeClock'
-import { formatDate, formatStamp, recencyOf } from '~/utils/datetime'
+import { formatDate, formatStamp, normalizeTime, recencyOf, timeSlots } from '~/utils/datetime'
 
 const start = '2026-11-27T14:00:00+08:00'
 const after = (minutes: number, seconds = 0) => new Date(start).getTime() + minutes * 60_000 + seconds * 1000
@@ -67,5 +67,32 @@ describe('到点没来', () => {
     expect(probablyNotComing(start, after(90, 59))).toBe(false)
     expect(minutesLate(start, after(91))).toBe(0)
     expect(probablyNotComing(start, after(91))).toBe(true)
+  })
+})
+
+describe('钟点框认得的写法', () => {
+  it('补齐成两位小时、两位分钟', () => {
+    expect(normalizeTime('9:30')).toBe('09:30')
+    expect(normalizeTime('09:30')).toBe('09:30')
+    expect(normalizeTime('930')).toBe('09:30')
+    expect(normalizeTime('1430')).toBe('14:30')
+    expect(normalizeTime('14：30')).toBe('14:30')
+    expect(normalizeTime('09:30:00')).toBe('09:30')
+  })
+
+  it('不是钟点的写成空', () => {
+    expect(normalizeTime('')).toBe('')
+    expect(normalizeTime('24:00')).toBe('')
+    expect(normalizeTime('9:60')).toBe('')
+    expect(normalizeTime('abc')).toBe('')
+    expect(normalizeTime('9:3')).toBe('')
+  })
+
+  it('下拉里每 15 分钟一档', () => {
+    const slots = timeSlots(15)
+    expect(slots[0]).toBe('00:00')
+    expect(slots[1]).toBe('00:15')
+    expect(slots.at(-1)).toBe('23:45')
+    expect(slots).toHaveLength(96)
   })
 })

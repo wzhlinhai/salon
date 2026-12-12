@@ -125,7 +125,7 @@ async function setArchived(item: Summary, value: boolean) {
     <template #content>
       <div class="relative w-80 p-2 text-sm" data-testid="ai-history">
         <div v-if="searching" class="mb-1 flex items-center gap-1">
-          <UInput v-model="query" icon="i-lucide-search" size="sm" variant="ghost" placeholder="搜索对话" aria-label="搜索对话" autofocus class="min-w-0 flex-1" data-testid="ai-history-search" @update:model-value="search" @keydown.esc.stop.prevent="closeSearch" />
+          <UInput v-model="query" icon="i-lucide-search" size="sm" placeholder="搜索对话" aria-label="搜索对话" autofocus class="min-w-0 flex-1" data-testid="ai-history-search" @update:model-value="search" @keydown.esc.stop.prevent="closeSearch" />
           <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="关闭搜索" @click="closeSearch" />
         </div>
         <UButton v-else color="neutral" variant="ghost" size="xs" icon="i-lucide-search" aria-label="搜索对话" class="absolute top-2 right-2 z-10" data-testid="ai-history-search-open" @click="searching = true" />

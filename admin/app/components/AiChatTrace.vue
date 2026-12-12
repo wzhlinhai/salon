@@ -96,7 +96,7 @@ function turnFacts(turn: Turn): string {
     <template #body>
       <p v-if="loadError" class="text-sm text-muted" data-testid="ai-trace-error">{{ loadError }}</p>
       <ListSkeleton v-else-if="loading" :rows="3" />
-      <p v-else-if="!turns.length" class="text-sm text-muted" data-testid="ai-trace-empty">这段对话还没有调用过程。</p>
+      <EmptyState v-else-if="!turns.length" title="这段对话还没有调用过程。" data-testid="ai-trace-empty" />
       <ol v-else class="divide-y divide-default border-y border-default text-sm" data-testid="ai-trace-turns">
         <li v-for="turn in turns" :key="turn.id" class="py-2" data-testid="ai-trace-turn">
           <details @toggle="onToggle($event, turn)">

@@ -17,16 +17,6 @@ const clockParts = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
   hourCycle: 'h23'
 })
-const dateTimeText = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: STORE_TIME_ZONE,
-  year: 'numeric',
-  month: 'numeric',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23'
-})
 
 export type StoreClock = {
   // 2026-11-27
@@ -62,15 +52,9 @@ export function storeCalendarDay(at: Date | string | number = new Date()) {
   return storeClock(at).day
 }
 
-// 门店墙上的钟点，09:05。
+// 门店墙上的钟点，09:05。全站只有这一种钟点写法（DESIGN.md 日期和金额）：两位小时、两位分钟，不写秒。
 export function storeTime(at: Date | string | number) {
   return storeClock(at).time
-}
-
-// 不写前面的 0 的钟点，9:05（首页时间线、开单时估的结束时间）。
-export function storeTimeShort(at: Date | string | number) {
-  const time = storeTime(at)
-  return time.startsWith('0') ? time.slice(1) : time
 }
 
 // 门店墙上的月份，2026-11。
@@ -78,9 +62,18 @@ export function storeMonth(at: Date | string | number = new Date()) {
   return storeCalendarDay(at).slice(0, 7)
 }
 
-// 完整的日期和时间，2026/3/5 09:05:00（流水、日志里一条一条的时刻）。
-export function storeDateTime(at: Date | string | number) {
-  return dateTimeText.format(new Date(at))
+// 带日子的时刻，12月7日 13:37（流水、日志、说明里一条一条的时刻）；不是今年的才加年份，不写秒。
+export function storeDateTime(at: Date | string | number, now: Date | string | number = new Date()) {
+  const clock = storeClock(at)
+  const year = clock.day.slice(0, 4)
+  const prefix = year === storeClock(now).day.slice(0, 4) ? '' : `${year}年`
+  return `${prefix}${clock.month}月${clock.date}日 ${clock.time}`
+}
+
+// 表格和小票里的时刻，2026-03-05 09:05：和表格里的日期 2026-03-05 同一种写法。
+export function storeDateTimeCell(at: Date | string | number) {
+  const clock = storeClock(at)
+  return `${clock.day} ${clock.time}`
 }
 
 // 门店那天的几点几分对应的时刻，交给后端（预约起止、补卡）。time 是 09:05。

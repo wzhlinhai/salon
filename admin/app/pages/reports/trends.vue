@@ -81,7 +81,7 @@ function weeksOf(keyword: string, platform: Platform) {
       <section data-testid="trend-brief">
         <h2 class="sec">本周简报<span v-if="overview.brief" class="ml-2 text-meta font-normal text-dimmed">{{ overview.brief.week_start }} 那一周</span></h2>
         <p v-if="overview.brief" class="max-w-prose whitespace-pre-line text-pretty">{{ overview.brief.body }}</p>
-        <p v-else class="text-muted">还没有简报。第一份简报会在下周一早上出。</p>
+        <EmptyState v-else title="还没有简报。" hint="第一份简报会在下周一早上出。" />
       </section>
 
       <p v-if="overview.capped" class="text-meta text-muted" data-testid="trend-capped">
@@ -160,7 +160,7 @@ function weeksOf(keyword: string, platform: Platform) {
 
       <section data-testid="trend-articles">
         <h2 class="sec">公众号新文章</h2>
-        <p v-if="!snapshot?.articles.length" class="text-muted">这周没有读到新文章。</p>
+        <EmptyState v-if="!snapshot?.articles.length" title="这周没有读到新文章。" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="a in snapshot.articles" :key="a.url" class="px-3 py-2">
             <div class="flex items-baseline gap-3">

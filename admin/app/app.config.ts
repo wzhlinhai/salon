@@ -1,30 +1,29 @@
-// 控件高只有三档（DESIGN.md「档位」）：xs、sm 紧凑 28，md 常规 36，lg、xl 前台 44。按钮和下拉用 min-h，内容折行时能撑高；
-// 输入框单行，直接定高。
+// 控件高两档（DESIGN.md「档位」）：xs、sm 紧凑 28，md、lg、xl 常规 36。电脑上用鼠标点，36 够了；收银、开单这类站着点的地方在平板上
+// 由 main.css 的 pointer: coarse 撑到 44，不靠在电脑上也画成 44（2026-12-12 店主嫌按钮大，把前台档并进常规档）。
+// lg、xl 只是比 md 字大一号、左右多留一点，高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
 const compact = 'min-h-7 py-0.5 px-2 text-meta gap-1'
 const regular = 'min-h-9 py-1 px-3 text-sm gap-2'
-const front = 'min-h-11 py-2 px-4 text-base gap-2'
-const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: front }, xl: { base: front } }
+const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: regular }, xl: { base: regular } }
 const fieldSizes = {
   xs: { base: 'h-7 py-0 px-2 text-meta gap-1' },
   sm: { base: 'h-7 py-0 px-2 text-meta gap-1' },
   md: { base: 'h-9 py-0 px-3 text-sm gap-2' },
-  lg: { base: 'h-11 py-0 px-4 text-base gap-2' },
-  xl: { base: 'h-11 py-0 px-4 text-base gap-2' }
+  lg: { base: 'h-9 py-0 px-3 text-base gap-2' },
+  xl: { base: 'h-9 py-0 px-3 text-base gap-2' }
 }
 const pickerSizes = {
   xs: { base: 'min-h-7 py-0.5 px-2 text-meta gap-1' },
   sm: { base: 'min-h-7 py-0.5 px-2 text-meta gap-1' },
   md: { base: 'min-h-9 py-1 px-3 text-sm gap-2' },
-  lg: { base: 'min-h-11 py-2 px-4 text-base gap-2' },
-  xl: { base: 'min-h-11 py-2 px-4 text-base gap-2' }
+  lg: { base: 'min-h-9 py-1 px-3 text-base gap-2' },
+  xl: { base: 'min-h-9 py-1 px-3 text-base gap-2' }
 }
 
 const numberSizes = Object.fromEntries(Object.entries(fieldSizes).map(([k, v]) => [k, v.base]))
 // 只放图标的方形按钮：宽高相等，跟着三档走。
 const squares = [
   { size: ['xs', 'sm'], square: true, class: 'size-7 min-h-0 p-0 justify-center' },
-  { size: 'md', square: true, class: 'size-9 min-h-0 p-0 justify-center' },
-  { size: ['lg', 'xl'], square: true, class: 'size-11 min-h-0 p-0 justify-center' }
+  { size: ['md', 'lg', 'xl'], square: true, class: 'size-9 min-h-0 p-0 justify-center' }
 ]
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const], class: 'outline-primary/10 focus-visible:outline-2' }
@@ -234,11 +233,11 @@ export default defineAppConfig({
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        // 温润：有底的按钮都是胶囊，左右多留一点；次要按钮（描边）换成暖灰实心，不画框。纯文字按钮（ghost、link）不变。
+        // 按钮和输入框同一个 6 圆角（2026-12-12 店主嫌胶囊又大又重，改回小圆角，照 Linear、Notion）；有底的左右多留一点；
+        // 次要按钮（描边）换成暖灰实心，不画框。纯文字按钮（ghost、link）不变。
         // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
-        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-full transition-[transform,background-color] duration-100 active:scale-[0.98]' },
-        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: 'md', class: 'px-4' },
-        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['lg', 'xl'], class: 'px-5' },
+        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98]' },
+        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
         { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-elevated text-default ring-0 hover:bg-accented active:bg-accented disabled:bg-elevated aria-disabled:bg-elevated' },
         { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_0_0_1px_rgba(15,15,15,0.1)]' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
@@ -259,6 +258,8 @@ export default defineAppConfig({
         },
         ...filledField.variants
       },
+      // 多行输入不留右下角的拖拽把手：全站一种输入框，高度由 rows 或 autoresize 定。
+      slots: { base: 'resize-none' },
       compoundVariants: [focusRing]
     },
     select: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },

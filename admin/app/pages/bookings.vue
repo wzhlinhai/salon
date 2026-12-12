@@ -825,6 +825,7 @@ function actorLabel(actor: Actor) {
     <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
     <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-15.5rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
       <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
+        <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">这天还没有预约。点空白时段，或右上角「新建预约」</p>
       </div>
       <div class="flex min-w-max">
@@ -899,7 +900,7 @@ function actorLabel(actor: Actor) {
             </component>
           </div>
         </div>
-        <div v-if="!staffColumns.length" class="p-6 text-sm text-muted">还没有可在职员工</div>
+        <EmptyState v-if="!staffColumns.length" class="px-6" title="还没有在职员工" />
       </div>
     </div>
 
@@ -935,8 +936,8 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><UInput v-model="booking.start_time" type="time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间" hint="选填" :error="bookingEndError"><UInput v-model="booking.end_time" type="time" aria-label="结束时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="项目">
             <div v-if="bookableItems.length" class="space-y-3">
@@ -972,10 +973,10 @@ function actorLabel(actor: Actor) {
                     {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums opacity-60">{{ item.duration_minutes }} 分钟</span>
                   </button>
                 </div>
-                <p v-else-if="itemQuery.trim()" class="text-sm text-muted">没有这个项目</p>
+                <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
               </template>
             </div>
-            <p v-else class="text-sm text-muted">没有可预约的服务项目</p>
+            <EmptyState v-else title="没有可预约的服务项目" />
           </UFormField>
           <UFormField label="顾客">
             <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
@@ -1016,8 +1017,8 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><UInput v-model="blockForm.start_time" type="time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间" :error="blockEndError"><UInput v-model="blockForm.end_time" type="time" aria-label="结束时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
         </div>
@@ -1109,8 +1110,8 @@ function actorLabel(actor: Actor) {
         <div class="space-y-5">
           <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
-            <UFormField label="开始时间"><UInput v-model="reschedule.start_time" type="time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间"><UInput v-model="reschedule.end_time" type="time" aria-label="结束时间" class="w-full" /></UFormField>
+            <UFormField label="开始时间"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+            <UFormField label="结束时间"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
           <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>
@@ -1144,7 +1145,7 @@ function actorLabel(actor: Actor) {
           <p class="text-sm text-muted">关联当日订单（选填）</p>
           <ListSkeleton v-if="completeLoading" :rows="2" />
           <LoadError v-else-if="completeOrdersFailed" title="当日订单加载失败" :hint="completeOrdersFailed" @retry="detail && loadCompleteOrders(detail)" />
-          <p v-else-if="!completeOrders.length" class="text-sm text-muted">这位顾客这天还没有结账的单，可以先直接完成。</p>
+          <EmptyState v-else-if="!completeOrders.length" title="这位顾客这天还没有结账的单，可以先直接完成。" />
           <!-- 至多选一张、再点一下取消：用切换按钮（aria-pressed），不用不能取消的单选。 -->
           <div v-else role="group" aria-label="关联的单" class="-mx-2">
             <button

@@ -313,7 +313,7 @@ onMounted(loadSources)
 
         <section v-else-if="searching" data-testid="settings-results">
           <h2 class="sec">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
-          <p v-if="!hits.length" class="text-sm text-muted">没有找到和「{{ term.trim() }}」有关的设置</p>
+          <EmptyState v-if="!hits.length" :title="`没有找到和「${term.trim()}」有关的设置`" />
           <div v-else class="divide-y divide-default border-y border-default">
             <SettingRow v-for="s in hits" :key="s.key" :setting="s" :group-label="groupLabel(s.group)" :editable="can('settings.manage')" @edit="openEditor(s)" />
           </div>
@@ -341,8 +341,8 @@ onMounted(loadSources)
           <div class="divide-y divide-default border-y border-default">
             <div v-for="source in sources" :key="source.id" class="flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover">
               <template v-if="can('settings.manage')">
-                <UInput v-model="source.name" variant="ghost" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: source.active ? '' : 'text-muted' }" @change="saveSource(source)" />
-                <USwitch v-model="source.active" size="sm" :label="source.active ? '启用' : '停用'" @update:model-value="saveSource(source)" />
+                <UInput v-model="source.name" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: source.active ? '' : 'text-muted' }" @change="saveSource(source)" />
+                <USwitch v-model="source.active" size="sm" :label="source.active ? '启用' : '停用'" :ui="{ label: source.active ? 'sr-only' : 'text-muted' }" @update:model-value="saveSource(source)" />
               </template>
               <template v-else>
                 <span class="px-3">{{ source.name }}</span>
@@ -350,7 +350,7 @@ onMounted(loadSources)
               </template>
             </div>
             <form v-if="can('settings.manage')" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="addSource">
-              <UInput v-model="sourceName" variant="ghost" icon="i-lucide-plus" aria-label="新顾客来源" placeholder="新顾客来源" class="min-w-0 flex-1" />
+              <UInput v-model="sourceName" icon="i-lucide-plus" aria-label="新顾客来源" placeholder="新顾客来源" class="min-w-0 flex-1" />
               <UButton v-if="sourceName || sourceSaving" type="submit" size="sm" color="neutral" variant="ghost" :loading="sourceSaving">添加</UButton>
             </form>
           </div>
@@ -363,14 +363,14 @@ onMounted(loadSources)
         <section v-else-if="section?.key === 'changes'" data-testid="settings-changes">
           <h2 class="sec">修改记录</h2>
           <div class="overflow-x-auto">
-            <p v-if="!changes.items.value.length" class="text-sm text-muted">还没有修改过设置</p>
+            <EmptyState v-if="!changes.items.value.length" title="还没有修改过设置" />
             <table v-else class="data-table">
               <thead class="text-left">
                 <tr><th>时间</th><th>修改人</th><th>设置</th><th>改前</th><th>改后</th><th>生效日期</th></tr>
               </thead>
               <tbody>
                 <tr v-for="c in changes.items.value" :key="c.id">
-                  <td class="tabular-nums whitespace-nowrap">{{ storeDateTime(c.changed_at) }}</td>
+                  <td class="tabular-nums whitespace-nowrap">{{ storeDateTimeCell(c.changed_at) }}</td>
                   <td>{{ c.changed_by.name }}</td>
                   <td>{{ c.label }}</td>
                   <td>{{ settingValueText(settingOf(c.key), c.old_value) }}{{ c.old_is_default ? '（默认）' : '' }}</td>
@@ -447,13 +447,13 @@ onMounted(loadSources)
       <template #body>
         <div v-if="editing" class="space-y-5">
           <div v-if="editing.kind === 'time_range'" class="grid grid-cols-2 gap-4">
-            <UFormField label="开门"><UInput v-model="form.open" type="time" class="w-full" /></UFormField>
-            <UFormField label="关门"><UInput v-model="form.close" type="time" class="w-full" /></UFormField>
+            <UFormField label="开门"><TimeInput v-model="form.open" class="w-full" /></UFormField>
+            <UFormField label="关门"><TimeInput v-model="form.close" class="w-full" /></UFormField>
           </div>
           <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
           <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" /></UFormField>
           <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
-          <UFormField v-else label="时间"><UInput v-model="form.time" type="time" class="w-full" /></UFormField>
+          <UFormField v-else label="时间"><TimeInput v-model="form.time" class="w-full" /></UFormField>
           <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
         </div>
       </template>

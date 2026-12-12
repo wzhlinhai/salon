@@ -37,7 +37,7 @@ useHead(() => ({
 }))
 
 function timeText(iso: string) {
-  return storeDateTime(iso)
+  return storeDateTimeCell(iso)
 }
 
 function print() {

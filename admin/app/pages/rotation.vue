@@ -2,7 +2,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', art: 'chair' })
+definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true, art: 'chair' })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -581,6 +581,7 @@ function onMembersSaved() {
         @update:model-value="pickQueue"
       />
 
+      <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
       <p v-if="rotation && !nextUp" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
 
       <ListSkeleton v-if="rotationLoading && !rotation" />
@@ -681,7 +682,7 @@ function onMembersSaved() {
               <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮牌' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
             </li>
           </ol>
-          <p v-else class="text-meta text-muted">今天还没有人接客。</p>
+          <EmptyState v-else title="今天还没有人接客。" />
 
           <!-- 跳过、休息、调顺序这些也都记着，收在下面，要查再展开。 -->
           <details v-if="events.length" class="mt-4 text-meta">

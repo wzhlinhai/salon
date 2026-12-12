@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <div class="mx-auto max-w-[1100px] pb-10" data-testid="customer-profile">
+    <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
         <header class="flex flex-wrap items-start gap-4">
           <span class="grid size-14 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerName(customer).slice(0, 1) }}</span>
@@ -758,6 +758,7 @@ onBeforeUnmount(() => {
               </template>
               <span data-testid="log-after">{{ change.after }}</span>
             </p>
+            <!-- empty-state-exempt: 一条修改记录里的说明，不是列表空了 -->
             <p v-if="!changes.length" class="text-muted">资料没有变化</p>
           </div>
           <UButton v-if="logs.hasMore.value" :loading="logs.loading.value" size="xs" color="neutral" variant="ghost" class="mt-2" @click="logs.loadMore">加载更多</UButton>

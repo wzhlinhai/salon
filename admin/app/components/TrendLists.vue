@@ -90,7 +90,7 @@ async function remove(kind: Kind, row: Row) {
       </h2>
       <p class="-mt-1 mb-2 text-meta text-muted text-pretty">{{ list.hint }}</p>
       <div class="divide-y divide-default border-y border-default">
-        <p v-if="!rows[list.kind].length" class="px-3 py-3 text-sm text-muted">还没有。门店 AI 会按本店项目起草第一版，确认后出现在这里{{ canEdit ? '；也可以直接在下面添加' : '' }}。</p>
+        <EmptyState v-if="!rows[list.kind].length" class="px-3" title="还没有。" :hint="`门店 AI 会按本店项目起草第一版，确认后出现在这里${canEdit ? '；也可以直接在下面添加' : ''}。`" />
         <div v-for="row in rows[list.kind]" :key="row.id" class="group flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover" data-testid="trend-list-row">
           <span class="min-w-0 flex-1 px-3">{{ row.name }}</span>
           <UButton
@@ -106,7 +106,7 @@ async function remove(kind: Kind, row: Row) {
           />
         </div>
         <form v-if="canEdit && rows[list.kind].length < limits[list.kind]" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="add(list.kind)">
-          <UInput v-model="drafts[list.kind]" variant="ghost" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
+          <UInput v-model="drafts[list.kind]" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
           <UButton v-if="drafts[list.kind] || saving[list.kind]" type="submit" size="sm" color="neutral" variant="ghost" :loading="saving[list.kind]">添加</UButton>
         </form>
         <p v-else-if="canEdit" class="px-3 py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删掉一个才能再加。</p>

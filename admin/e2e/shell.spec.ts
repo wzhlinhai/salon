@@ -52,10 +52,16 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：正文顶上统一插画加标题，待处理这类页面居中收窄，首页用问候不用标题', async ({ page }) => {
+test('页面骨架：后台页顶上插画加标题，工作台页不放插画和大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
   await login(page, owner.account, owner.password)
   await expect(page.getByTestId('page-header')).toBeHidden()
+  const main = page.locator('#main')
+  const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
+  const left = () => main.evaluate(element => Math.round(element.getBoundingClientRect().left))
+  // 首页不再自己居中收窄：左边缘和其他页一样。
+  const homeLeft = await left()
+  const homeRight = await right()
 
   await page.goto('/staff')
   const header = page.getByTestId('page-header')
@@ -64,6 +70,9 @@ test('页面骨架：正文顶上统一插画加标题，待处理这类页面�
   // 说明只写标题说不清的事；员工页没有说明，那一行不占位置。
   await expect(page.getByTestId('page-description')).toBeHidden()
   const wide = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
+  const fullRight = await right()
+  expect(await left()).toBe(homeLeft)
+  expect(homeRight).toBe(fullRight)
 
   await page.goto('/inbox')
   await expect(header.getByRole('heading', { level: 1, name: '待处理', exact: true })).toBeVisible()
@@ -76,26 +85,40 @@ test('页面骨架：正文顶上统一插画加标题，待处理这类页面�
   expect(await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)).toBe(wide)
   // 随数据变的半句接在说明末尾，不另起一行。
   await expect(page.getByTestId('page-description')).toHaveText(/^修改从选定的日期开始执行，之前的业务和已经下的单不受影响。今天是营业日 \d{4}-\d{2}-\d{2}。$/)
+  // 宽表、工作台和别的铺满页右边缘一样（不再有单独的 wide 档）。
+  for (const to of ['/reports/business', '/cashier', '/bookings', '/rotation', '/customers']) {
+    await page.goto(to)
+    await expect(main).toBeVisible()
+    expect(await right(), to).toBe(fullRight)
+  }
 
-  // 侧栏每一页（首页除外）顶上都是插画加标题，工作台也一样，插画各不相同。
+  // 侧栏每一页（首页除外）都有标题；后台页顶上是插画加标题，插画各不相同。
+  // 工作台页（收银、预约、轮牌）站着用：不放插画，大标题只留给读屏，面包屑已经写了是哪页（设计审查 P2-19）。
   // 日结、工资表打开在某一天、某个月时标题带上日子（「11 月 24 日日结」「11 月工资」），
   // 打开哪天看库里有没有没结的日子、有没有算过的月份，所以这两页两种写法都认。
   const dataTitles: Record<string, RegExp> = {
     '/closing': /^(日结|\d{1,2} 月 \d{1,2} 日日结)$/,
     '/payroll': /^(工资表|\d{1,2} 月工资)$/
   }
+  const workbench = new Set(['/cashier', '/bookings', '/rotation'])
   const arts = new Set<string>()
   const pages = [{ label: '待处理', to: '/inbox' }, ...navItems.filter(n => n.to !== '/')]
   for (const item of pages) {
     await page.goto(item.to)
-    await expect(header.getByRole('heading', { level: 1, name: dataTitles[item.to] ?? item.label, exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+    const heading = page.getByRole('heading', { level: 1, name: dataTitles[item.to] ?? item.label, exact: true })
+    await expect(heading).toHaveCount(1)
+    if (workbench.has(item.to)) {
+      await expect(header.getByTestId('page-art')).toHaveCount(0)
+      expect(await heading.evaluate(h => h.getBoundingClientRect().height), item.to).toBeLessThanOrEqual(1)
+      continue
+    }
+    await expect(heading).toBeVisible()
     await expect(header.getByTestId('page-art')).toBeVisible()
     // 插画背后的色块要真有颜色：标签色变量没输出时 fill 落空，只剩网点。
     expect(await header.getByTestId('page-art').evaluate(svg => getComputedStyle(svg.querySelector('path')!).fill)).not.toBe('none')
     arts.add((await header.getByTestId('page-art').getAttribute('data-art'))!)
   }
-  expect(arts.size).toBe(pages.length)
+  expect(arts.size).toBe(pages.length - workbench.size)
 })
 
 test('侧栏配置类分组默认收起，当前页所在组展开，点组名切换并记住', async ({ page }) => {
