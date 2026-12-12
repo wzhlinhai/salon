@@ -238,6 +238,8 @@ func TestStreamKindsMatchBetweenTheModelAndTheHub(t *testing.T) {
 		{string(ai.StreamDelta), aiconversations.StreamDelta},
 		{string(ai.StreamTool), aiconversations.StreamTool},
 		{string(ai.StreamReset), aiconversations.StreamReset},
+		{string(ai.StreamChoices), aiconversations.StreamChoices},
+		{string(ai.StreamCard), aiconversations.StreamCard},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("ai kind %q != hub kind %q", pair[0], pair[1])

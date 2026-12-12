@@ -560,7 +560,7 @@ func TestStoreRunPromptTellsWhenToDelegateAndWhatToKeep(t *testing.T) {
 
 func TestStoreRunRemindsAboutAStalePlanOnceEveryThreeRounds(t *testing.T) {
 	f := newLimitFixture(t)
-	// 这里连查 9 次：调高「直接查几次后提醒派子运行」，免得那条提醒占掉计划提醒的轮次。
+	// 这里连查 9 次：调高「子运行提醒的直接查询次数」，免得那条提醒占掉计划提醒的轮次。
 	setRunSetting(t, f.shop, "ai_delegate_hint_reads", 50)
 	turns := []ai.Message{planTurn("p1", planStep("查券", "in_progress"))}
 	for _, key := range []string{"a", "b", "c", "d", "e", "f"} {

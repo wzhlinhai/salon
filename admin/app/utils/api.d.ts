@@ -6139,6 +6139,7 @@ export interface components {
         ConversationMessage: {
             actions: components["schemas"]["ActionView"][];
             analyses: components["schemas"]["ConversationAnalysis"][];
+            cards: components["schemas"]["ResultCard"][];
             choices: components["schemas"]["FillCard"][];
             content: string;
             /** Format: date-time */
@@ -9003,6 +9004,15 @@ export interface components {
              */
             scope: "store" | "me";
         };
+        ResultCard: {
+            /** @enum {string} */
+            kind: "report" | "customer" | "customer_list";
+            /** @description 出卡片的只读操作名，前端按它决定怎么取数、怎么显示 */
+            op: string;
+            /** @description 调这个操作的参数（JSON 对象），前端原样再调一次 */
+            params: unknown;
+            tool_call_id: string;
+        };
         RevisitCandidate: {
             customer_id: string;
             /** Format: int64 */
@@ -9028,7 +9038,7 @@ export interface components {
             more: boolean;
             /**
              * Format: int64
-             * @description 门店设置每位员工每天回访几位；0 表示今天不出回访清单
+             * @description 门店设置每员工每日回访人数；0 表示今天不出回访清单
              */
             per_staff: number;
         };
