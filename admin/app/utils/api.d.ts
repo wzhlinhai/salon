@@ -9202,7 +9202,7 @@ export interface components {
             /** Format: date */
             business_date: string;
             entries: components["schemas"]["Turn"][];
-            /** @description 今天这个队列此刻轮到谁：和接散客自动取的是同一人（跳过被预约或私约占位占着的人）；没人可接、或看的不是今天时为空 */
+            /** @description 今天这个队列此刻轮到谁：和接散客自动取的是同一人（跳过被预约或私约占位占着的人）；没人可接、队列已停用、或看的不是今天时为空 */
             next_staff_id: string | null;
             queue: components["schemas"]["Queue"];
         };
