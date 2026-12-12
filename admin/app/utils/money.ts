@@ -21,3 +21,10 @@ export function zeroText(value: string | number | null | undefined) {
 export function yuanCell(value: string | number | null | undefined) {
   return zeroText(value) ? '—' : yuan(value)
 }
+
+// 日结一行的结论（设计审查 P1-11）：实点减系统，对上写「对上了」，多了少了写方向和金额；没填写一道横。
+export function tallyText(difference: number | null) {
+  if (difference === null) return '—'
+  if (difference === 0) return '对上了'
+  return `${difference > 0 ? '多' : '少'} ${yuan(Math.abs(difference))}`
+}
