@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { api, apiLogin, login, owner, uniqueSuffix } from './helpers'
+
+// 用方向键把高亮挪到这一行，停稳了才返回：列表换了内容（进出点名、搜索结果回来）会在下一两帧把高亮放回第一行，
+// 看到高亮立刻按回车，CI 慢的时候会选中第一行（2026-12-12 PR #685 的 CI 碰到过一次）。
+async function highlightByKeys(page: Page, option: Locator) {
+  await expect(async () => {
+    if (await option.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+    // eslint-disable-next-line no-restricted-syntax -- 列表要不要再把高亮放回第一行，事先看不出来；停一下再看高亮还在不在。
+    await page.waitForTimeout(100)
+    expect(await option.getAttribute('data-highlighted')).not.toBeNull()
+  }).toPass()
+}
 
 test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
@@ -141,7 +153,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
 
   // 方向键走到「选一位顾客开单」，回车列出搜到的人（带手机号），再选第二位回车。
   const order = dialog.getByRole('option', { name: /^选一位顾客开单/ })
-  while (await order.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+  await highlightByKeys(page, order)
   await page.keyboard.press('Enter')
   const pick = dialog.getByRole('option').filter({ hasText: chosen.phone })
   await expect(pick).toBeVisible()
@@ -161,10 +173,10 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   await expect(order).toBeVisible()
   // 再用键盘进去，选第二位回车（先点一下搜索框：鼠标停在列表上会把高亮抢走）。
   await box.click()
-  while (await order.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+  await highlightByKeys(page, order)
   await page.keyboard.press('Enter')
   await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
-  while (await pick.getAttribute('data-highlighted') === null) await page.keyboard.press('ArrowDown')
+  await highlightByKeys(page, pick)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/cashier/)
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(chosen.name)
