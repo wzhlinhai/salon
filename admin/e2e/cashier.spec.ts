@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { api, apiLogin, customerAction, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
 // 「今天结了」默认收成一行，要看结过的单先点开。
@@ -18,10 +18,6 @@ interface Seed {
   item: { id: string, name: string, price: string }
   customer: { id: string, name: string }
   phone: string
-}
-
-function phone() {
-  return `139${String(Date.now()).slice(-8)}`
 }
 
 async function seedItem(token: string, suffix: string, price = '88.00') {
@@ -43,7 +39,7 @@ async function seed(): Promise<Seed> {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
   const { position, staff, item } = await seedItem(token, suffix)
-  const phoneNumber = phone()
+  const phoneNumber = uniquePhone()
   const result = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `收银顾客${suffix}`, phone: phoneNumber })
   return { token, suffix, position, staff, item, customer: result.customer, phone: phoneNumber }
 }
@@ -268,8 +264,8 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
 test('切换挂单丢弃旧单的迟到响应', async ({ page }) => {
   const { token, suffix, staff, item } = await seed()
   const other = await seedItem(token, `${suffix}b`)
-  const first = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `先开${suffix}`, phone: phone() })
-  const second = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `后开${suffix}`, phone: phone() })
+  const first = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `先开${suffix}`, phone: uniquePhone() })
+  const second = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `后开${suffix}`, phone: uniquePhone() })
   const orderA = await api<{ id: string }>(token, 'open_order', {
     customer_id: first.customer.id, gender: 'female', designated: false,
     items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
@@ -461,6 +457,13 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
   for (let i = 0; i < 7; i++) await api(token, 'open_order', { gender: 'female', designated: false, items: [{ item_id: item.id, staff: [] }] })
   await page.setViewportSize({ width: 320, height: 640 })
   await login(page, owner.account, owner.password)
+  // 开完单后页面还要读一遍没关联的团购券，读完才把光标放回扫码框。CI 慢的时候这一步落在开单框关掉之后：
+  // 框子关掉时会把光标还给扫码框，这一下曾把刚滚到的当前单又拉回页面顶上（时好时坏）。这里故意放慢这一步，让它每次都落在后面。
+  let slowUnlinked = false
+  await page.route('**/api/ops/list_redemptions', async (route) => {
+    if (slowUnlinked) await new Promise(resolve => setTimeout(resolve, 1500))
+    await route.continue()
+  })
   await page.goto('/cashier?open=walkin')
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
   await expect(dialog.getByTestId('open-order-customer')).toContainText('未识别顾客')
@@ -480,8 +483,14 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
     expect(top).toBeGreaterThanOrEqual(0)
     expect(top).toBeLessThan(320)
   }).toPass()
+  slowUnlinked = true
+  const unlinkedRead = page.waitForResponse('**/api/ops/list_redemptions')
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   await expect(dialog).toBeHidden()
+  await panelOnScreen()
+  // 团购券读完、光标回到扫码框之后，当前单还在眼前。
+  await unlinkedRead
+  await expect(page.getByLabel('扫码或输入手机号、券码')).toBeFocused()
   await panelOnScreen()
 
   await page.locator(`[data-order-id="${order.id}"]`).click()
@@ -493,6 +502,7 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
     return (overflow === 'auto' || overflow === 'scroll') && el.scrollWidth > el.clientWidth
   }).length)
   expect(sideways).toBe(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 // 设计审查 P1-14：结账时卡里钱不够，原地给这张卡充值，充完回到这张单按卡余额收。
@@ -1096,7 +1106,7 @@ test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着�
     platform: 'meituan', name: `残留券${suffix}`, purchase_price: '59.00', item_id: item.id
   })
   // 同名的第二位：按名字找出两位，要点选。
-  await api(token, 'create_customer', { name: customer.name, phone: `138${String(Date.now()).slice(-8)}` })
+  await api(token, 'create_customer', { name: customer.name, phone: uniquePhone() })
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
   const scan = page.getByLabel('扫码或输入手机号、券码')
@@ -1307,7 +1317,7 @@ test('收银框按输入认人：名字、尾号、手机号只找顾客不验�
   expect(verifyCalls).toBe(0)
 
   // 没建档的手机号：给「用这个号新建顾客」，不验券；建档并开单直接为这位开单。
-  const newcomer = `137${String(Date.now()).slice(-8)}`
+  const newcomer = uniquePhone()
   await scan.fill(newcomer)
   await scan.press('Enter')
   const create = page.getByTestId('customer-new-phone')
@@ -1339,7 +1349,7 @@ test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这�
 
   await dialog.getByTestId('open-order-find-customer').click()
   const finder = dialog.getByLabel('认出顾客')
-  const newcomer = `136${String(Date.now()).slice(-8)}`
+  const newcomer = uniquePhone()
   await finder.fill(newcomer)
   await finder.press('Enter')
   await dialog.getByTestId('customer-picker-create').click()
@@ -1497,7 +1507,7 @@ test('同一顾客的两张同日挂单合并成一张', async ({ page }) => {
   const opening = { customer_id: customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }] }
   const first = await api<{ id: string }>(token, 'open_order', opening)
   const second = await api<{ id: string }>(token, 'open_order', opening)
-  const other = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `合并别人${Date.now().toString(36)}`, phone: phone() })
+  const other = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `合并别人${Date.now().toString(36)}`, phone: uniquePhone() })
   const otherOrder = await api<{ id: string }>(token, 'open_order', { ...opening, customer_id: other.customer.id })
   const settings = await businessDate(token)
   const backfill = await api<{ id: string }>(token, 'open_order', { ...opening, paper_date: addDays(settings.business_date, -1) })
@@ -1805,7 +1815,7 @@ test('结账后点记配方，在顾客档案记下配方和反馈，改了再�
 // 后端不让约已经过去的时段，跑测试的钟点又不固定，这里把撞上的两条塞进真的进行中列表，只测收银怎么写。
 test('进行中的单撞上后面的预约时，那一行写会晚几分和约的是谁', async ({ page }) => {
   const s = await seed()
-  const booked = await api<{ customer: { id: string, name: string } }>(s.token, 'create_customer', { name: `约好的顾客${s.suffix}`, phone: `138${String(Date.now()).slice(-8)}` })
+  const booked = await api<{ customer: { id: string, name: string } }>(s.token, 'create_customer', { name: `约好的顾客${s.suffix}`, phone: uniquePhone() })
   const opening = {
     customer_id: s.customer.id, gender: 'female', designated: false,
     items: [{ item_id: s.item.id, staff: [{ slot: 1, staff_id: s.staff.id }] }]

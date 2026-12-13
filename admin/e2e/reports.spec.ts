@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { api, apiLogin, cash, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { yuan } from '../app/utils/money'
 
 async function seedCheckout() {
@@ -18,7 +18,7 @@ async function seedCheckout() {
   })
   const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
     name: `报表顾客${suffix}`,
-    phone: `137${String(Date.now()).slice(-8)}`
+    phone: uniquePhone()
   })
   const order = await api<{ id: string, net: string }>(token, 'open_order', {
     customer_id: created.customer.id,

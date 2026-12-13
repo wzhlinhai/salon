@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, navLabels, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, navLabels, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
 // 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单按角色的时间窗口，封了账的日子不能撤单。
@@ -27,7 +27,7 @@ async function seed(): Promise<Seeded> {
     positions: [{ position_id: position.id, required: true }],
     level_prices: []
   })
-  const customer = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `单据顾客${suffix}`, phone: `137${String(Date.now()).slice(-8)}` })
+  const customer = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `单据顾客${suffix}`, phone: uniquePhone() })
   const settings = await api<{ business_date: string }>(token, 'get_settings', {})
   const opening = { customer_id: customer.customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }] }
   const yesterday = addDays(settings.business_date, -1)
@@ -159,4 +159,6 @@ test('一天超过 50 张单可以翻页；收银页的「今日已结」能点�
   await toggle.click()
   await page.getByTestId('settled-orders').getByRole('link', { name: '看全部单据' }).click()
   await expect(page).toHaveURL(/\/orders/)
+  // 单据页一打开又会读单，用例到这里就结束了：拦截还在借第一页的回包时浏览器已经关了，读回包就报错（曾让这条时好时坏）。先撤掉拦截再收尾。
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

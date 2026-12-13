@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, cash, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 interface Draft { id: string, status: string, summary: string, version: number }
 
@@ -310,7 +310,7 @@ test('修改新建顾客草稿：直接弹表单改，卡片标题跟着改，�
   const token = await apiLogin(owner.account, owner.password)
   const before = `顾客${uniqueSuffix()}`
   const after = `顾客${uniqueSuffix()}`
-  const phone = `15${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`
+  const phone = uniquePhone()
   const draft = await api<Draft>(token, 'create_draft', {
     operation: 'create_customer',
     params: { name: before, phone, gender: 'female' },
@@ -354,7 +354,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
     level_prices: []
   })
   const customerName = `草稿顾客${suffix}`
-  const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customerName, phone: `137${String(Date.now()).slice(-8)}` })
+  const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customerName, phone: uniquePhone() })
   const items = [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }, { slot: 2, staff_id: assistant.id }] }]
   const draft = await api<Draft>(token, 'create_draft', {
     operation: 'open_order',

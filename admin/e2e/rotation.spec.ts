@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 // 轮牌用例各建自己的队列和员工，只在自己的队列里操作，放在默认项目运行。
 
@@ -199,7 +199,7 @@ test('今天的轮次写出接的是哪位顾客：结账后照样写，点客�
   const position = positions.items[0] ?? await api<{ id: string }>(token, 'create_position', { name: '发型师' })
   const item = await api<{ id: string, name: string }>(token, 'create_item', { name: `轮次剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true }], level_prices: [] })
   const customerName = `轮次客${uniqueSuffix()}`.slice(0, 12)
-  const customer = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customerName, phone: `13${String(Date.now()).slice(-9)}` })
+  const customer = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customerName, phone: uniquePhone() })
   const order = await api<{ id: string, net: string }>(token, 'open_order', { customer_id: customer.customer.id, gender: 'female', designated: true, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: b!.id }] }] })
   await api(token, 'assign_turn', { queue_id: queue.id, staff_id: b!.id, designated: true, order_id: order.id })
   await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }] })

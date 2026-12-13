@@ -26,6 +26,16 @@ export async function api<T = any>(token: string, op: string, body: object): Pro
   return r.json()
 }
 
+// 新顾客的手机号。建顾客按手机号查重：撞上别的用例的号，拿回来的就是那位顾客，用例就跟着时好时坏。
+// 两个 worker 同一毫秒取 `137${Date.now()}` 会撞号，所以都从这里取：199 段只给这里用；第 4 位是并行序号，
+// 同时跑的 worker 各用各的；后 7 位是毫秒时钟且只增不减，同一进程连取不重，worker 重启后也从更晚的时刻接着取。
+const phoneWorker = Number(process.env.TEST_PARALLEL_INDEX ?? 0) % 10
+let lastPhone = 0
+export function uniquePhone(): string {
+  lastPhone = Math.max(lastPhone + 1, Date.now())
+  return `199${phoneWorker}${String(lastPhone % 10_000_000).padStart(7, '0')}`
+}
+
 // 岗位等名称限 20 字，后缀用短的 base36 时间和随机数。
 export function uniqueSuffix(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
