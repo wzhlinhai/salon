@@ -480,6 +480,38 @@ function invalidatePreview() {
   countPayments.value = []
 }
 
+// 结账时原地办卡、充值（设计审查 P1-14）：选着储值卡就给它充值，没选卡或选的是次卡就办卡；
+// 存好后重读卡、选上这张储值卡，按卡价重新试算，回到这张单接着收；已经点过的收款方式不留，次卡抵扣留着。
+const sell = useTemplateRef<{ begin: (customer: string, card: CustomerCard | null) => Promise<void> }>('sell')
+// 只给认出来的顾客办卡、充值：散客单上挂的是没留电话的占位顾客，卡办上去以后找不到人（和挂账、记配方同一个口径）。
+const canSell = computed(() => can('card.sell') && can('customer.view') && !!order.value && props.identifiedCustomers[order.value.customer_id] === true)
+const selectedCard = computed(() => cards.value.find(c => c.id === selectedCardID.value) ?? null)
+// 选着储值卡就给它充值；没选卡、或选的是次卡就办新卡。按钮上的字和打开的弹窗都按这一个算。
+const rechargeCard = computed(() => selectedCard.value?.kind === 'count' ? null : selectedCard.value)
+// 选着的卡付不完要收的钱：按钮旁写「余额不够」，免得收到一半才发现。
+const balanceShort = computed(() => !!preview.value && !!selectedCard.value
+  && cents(selectedCard.value.principal) + cents(selectedCard.value.bonus) < cents(expectedCash.value))
+
+function sellBegin() {
+  const customer = order.value?.customer_id
+  if (!customer) return
+  void sell.value?.begin(customer, rechargeCard.value)
+}
+
+// stillOpen：弹窗中途关了就只重读卡，不替前台换计价卡、不重建收款区，关窗后她自己点的不动。
+async function sellSaved(card: CustomerCard, stillOpen: boolean) {
+  if (order.value?.customer_id !== card.customer_id) return
+  await loadCards()
+  if (!stillOpen || order.value?.customer_id !== card.customer_id) return
+  if (cardItems.value.some(item => item.value === card.id)) selectedCardID.value = card.id
+  // 收款区重建一次，默认方式重新按卡余额够不够来定（充之前是现金，充完该是卡余额）；
+  // 已经点好的次卡抵扣留着，试算后按新价重算。
+  const kept = countPayments.value
+  invalidatePreview()
+  countPayments.value = kept
+  await previewCheckout()
+}
+
 async function loadCards() {
   const id = order.value?.customer_id
   if (!id || !can('customer.view')) return
@@ -770,11 +802,13 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
           <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }} · 实收 {{ yuanFixed(order.net) }}</p>
 
           <div v-else class="space-y-3 pt-3">
-            <div class="flex items-center gap-2 text-sm">
+            <div class="flex flex-wrap items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
+              <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不够</span>
+              <UButton v-if="canSell" size="sm" color="neutral" variant="outline" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
             </div>
@@ -813,6 +847,8 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
       </p>
     </template>
   </section>
+
+  <CardSellModal ref="sell" @saved="sellSaved" />
 
   <UModal v-model:open="addItemOpen" title="加项目">
     <template #body>

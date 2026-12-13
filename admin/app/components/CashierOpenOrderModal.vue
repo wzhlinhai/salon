@@ -37,6 +37,10 @@ const pendingRedemption = ref<Redemption | null>(null)
 const pendingDeal = ref<Deal | null>(null)
 // 预约到店开单（设计审查 P1-9）：项目和发型师从预约带过来，开好单接着把预约标完成并关联这张单（两次请求，挂不上会提示去预约页手动完成）。
 const pendingAppointment = ref<Appointment | null>(null)
+// 照上次预填（设计审查 P1-15）：认出的老顾客，按她最近一张结了的单上的服务项目先填好，做的人照常选；记下是哪天的，写在项目上面。
+const lastVisit = ref('')
+let prefillSeq = 0
+let prefilled = ''
 
 // itemIDs：从顾客档案「照这个开单」带来的上次项目，只预填项目，做的人照常选。
 // appointment：从预约详情「到店开单」来，项目按预约的顺序预填；staffID 是预约的发型师（停用了就由调用方给空），
@@ -56,11 +60,15 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
     pendingDeal.value = deal
     pendingRedemption.value = redemption
     pendingAppointment.value = appointment
+    lastVisit.value = ''
+    // 重开弹窗：上一次还没回来的预填作废。
+    prefillSeq++
     const preset = itemIDs.filter(id => props.items.some(item => item.id === id))
     rows.value = deal
       ? [{ item_id: deal.item_id, staff: {} }]
       : preset.map(id => ({ item_id: id, staff: {} }))
   })
+  if (who && !deal && !appointment && !itemIDs.length) void prefillLast(who.id)
   // 只填预约带来的那几行；等在岗状态的时候前台自己加的行不动。
   const presetRows = [...rows.value]
   void staffFloor.load().then(() => {
@@ -83,10 +91,46 @@ function placeStaff(staffID: string, targets: OrderItemRow[]) {
   }
 }
 
+// 读这位顾客最近一张结了的单；读回来时弹窗关了、换了人、或者前台已经自己选了项目，就不填。
+async function prefillLast(customerID: string) {
+  if (!can('customer.view')) return
+  const seq = ++prefillSeq
+  const { data } = await api.POST('/api/ops/list_service_history', { body: { customer_id: customerID, limit: 20 } })
+  if (seq !== prefillSeq || !open.value || customer.value?.id !== customerID || rows.value.length || pendingDeal.value || pendingAppointment.value) return
+  const last = data?.items[0]
+  if (!last) return
+  const ids = data!.items.filter(row => row.order_id === last.order_id).map(row => row.item.id).filter(id => props.items.some(item => item.id === id))
+  if (!ids.length) return
+  rows.value = ids.map(id => ({ item_id: id, staff: {} }))
+  prefilled = ids.join(',')
+  lastVisit.value = monthDay(last.business_date)
+}
+
+// 预填的项目前台全删了：那句「照上次填好了」不再成立，之后自己挑的不再算照上次。
+watch(() => rows.value.length, (count) => {
+  if (!count) lastVisit.value = ''
+})
+
+function untouchedPrefill() {
+  return rows.value.map(row => row.item_id).join(',') === prefilled && rows.value.every(row => !Object.values(row.staff).some(Boolean))
+}
+
+function monthDay(date: string) {
+  const [, month, day] = date.split('-').map(Number)
+  return `${month}/${day}`
+}
+
 function pickCustomer(who: Customer) {
+  const changed = customer.value?.id !== who.id
   customer.value = who
   if (who.gender === 'male' || who.gender === 'female') gender.value = who.gender
   finding.value = false
+  // 散客开着认出了人：还没选项目就照她上次的填。换了别人时，上一位的预填前台没动过就作废；动过的留着。
+  if (changed && lastVisit.value) {
+    if (untouchedPrefill()) rows.value = []
+    lastVisit.value = ''
+  }
+  if (changed && !rows.value.length && !pendingDeal.value && !pendingAppointment.value) void prefillLast(who.id)
 }
 
 async function save() {
@@ -200,6 +244,7 @@ defineExpose({ begin, open })
           </div>
           <CustomerPicker v-if="finding" class="mt-2" @picked="pickCustomer" @cancel="finding = false" />
         </div>
+        <p v-if="lastVisit && rows.length" class="-mb-2 text-meta text-muted" data-testid="open-order-last">照上次（{{ lastVisit }}）的项目填好了，可以改</p>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" :floor="staffFloor.floor.value" :status-of="staffFloor.statusOf" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <UCheckbox v-model="designated" label="顾客指定" />
