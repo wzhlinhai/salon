@@ -37,6 +37,12 @@ export function changedCount(items: SettingLike[]): number {
   return items.filter(s => !s.is_default).length
 }
 
+// 数字框清空时交出空字符串，不能用 Number 把它转为 0；非有限数转成 JSON 的 null 又会被当成恢复默认。
+export function settingIntegerError(setting: { min: number, max: number }, value: unknown) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '请填写数字'
+  if (!Number.isInteger(value) || value < setting.min || value > setting.max) return `请填写 ${setting.min} 到 ${setting.max} 的整数`
+}
+
 // 各支付方式业绩比例：「业绩与提成」组里这些项合成一行小表，一次改完。
 export const RATIO_PREFIX = 'performance_ratio_'
 

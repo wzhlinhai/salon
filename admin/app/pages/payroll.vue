@@ -118,6 +118,8 @@ async function reloadMonths() {
 
 async function reload() {
   if (!month.value) return
+  // 刷新期间仍能看旧表，但不能沿用它的锁定确认。
+  lockOpen.value = false
   const current = guard.next()
   const targetMonth = month.value
   loading.value = true
@@ -130,16 +132,21 @@ async function reload() {
     void loadAttendance(targetMonth)
     void loadPrevious(targetMonth)
     // 这个月的工资表读不出来时原地给「重试」，别只弹提示留一片空白。
-    if (p.data) {
+    if (p.data?.month === targetMonth) {
       loadError.value = ''
       payroll.value = p.data
-    } else if (payroll.value) toast.add({ title: errorText(p.error), color: 'error' })
-    else loadError.value = errorText(p.error)
+    } else failPayrollRead(p.error)
     if (s.data) salaries.value = s.data.entries
     else toast.add({ title: errorText(s.error), color: 'error' })
   } finally {
     if (current()) loading.value = false
   }
+}
+
+function failPayrollRead(error: unknown) {
+  payroll.value = undefined
+  detailOpen.value = false
+  loadError.value = error ? errorText(error) : '工资表月份不符，请重新加载'
 }
 
 const editor = useModalForm()
@@ -162,7 +169,7 @@ function edit(target: 'salary' | 'adjustment') {
 const moreItems = computed(() => [[
   { label: '设置底薪', icon: 'i-lucide-wallet', onSelect: () => edit('salary') },
   { label: '添加加减项', icon: 'i-lucide-plus-minus', onSelect: () => edit('adjustment') }
-], ...(status.value?.lockable ? [[{ label: '提前锁定', icon: 'i-lucide-lock', onSelect: askLock }]] : [])])
+], ...(status.value?.lockable ? [[{ label: '提前锁定', icon: 'i-lucide-lock', disabled: !canLock.value, onSelect: askLock }]] : [])])
 
 // 「2026-12-15」写成「12 月 15 日」。
 function dayLabel(value: string) {
@@ -201,31 +208,49 @@ async function save() {
     void reload()
     if (editingKind === 'adjustment' && month.value === targetMonth && selected.value?.id === staffId) void detail.value?.reloadAdjustments()
     if (!current()) return
-    toast.add({ title: editingKind === 'salary' ? '底薪已改，工资表已重算' : '已加上这笔调整，工资表已重算', color: 'success' })
+    toast.add({ title: editingKind === 'salary' ? '底薪已保存' : '加减项已保存', color: 'success' })
     open.value = false
   })
 }
 
 const lockForm = useModalForm()
 const { open: lockOpen, saving: lockSaving } = lockForm
-const lockMonth = ref('')
-const lockTotal = ref('')
+const canLock = computed(() => !loading.value && !loadError.value && status.value?.lockable && !status.value.locked && payroll.value?.month === month.value && !payroll.value.locked)
+const lockPreview = shallowRef<Schema['Payroll']>()
+const lockReady = computed(() => canLock.value && lockPreview.value === payroll.value)
 // 锁定时还缺卡的人（「小王缺卡 2 次」）；没有考勤权限时取不到，就不提。
 const lockMissing = computed(() => (payroll.value?.lines ?? [])
   .filter(l => attendance.value.has(l.staff.id))
   .map(l => `${l.staff.name}缺卡 ${attendance.value.get(l.staff.id)} 次`))
 
 function askLock() {
+  if (!canLock.value) return
   lockForm.begin(() => {
-    lockMonth.value = month.value
-    lockTotal.value = payroll.value?.totals.total ?? ''
+    lockPreview.value = payroll.value
   })
 }
 
 async function lock() {
   await lockForm.save(async (current) => {
-    const target = lockMonth.value
-    const { data, error } = await api.POST('/api/ops/lock_payroll_month', { body: { month: target } })
+    const preview = lockPreview.value
+    if (!preview || !lockReady.value) return
+    const body = { month: preview.month }
+    // 锁月接口只收月份。提交前重读，哪怕合计没变、只改了某个人的明细，也要退回工资表重新核对。
+    const fresh = await api.POST('/api/ops/get_payroll', { body })
+    if (!current() || !lockReady.value) return
+    if (fresh.data?.month !== preview.month) {
+      lockOpen.value = false
+      failPayrollRead(fresh.error)
+      return
+    }
+    if (JSON.stringify(fresh.data) !== JSON.stringify(preview)) {
+      lockOpen.value = false
+      payroll.value = fresh.data
+      if (fresh.data.locked) void reloadMonths()
+      toast.add({ title: fresh.data.locked ? '本月工资已锁定' : '工资表已变化，请重新核对后再锁定', color: 'warning' })
+      return
+    }
+    const { data, error } = await api.POST('/api/ops/lock_payroll_month', { body })
     if (error) {
       if (current()) toast.add({ title: errorText(error), color: 'error' })
       return
@@ -253,9 +278,9 @@ watch(month, (value) => {
   detailOpen.value = false
   selected.value = undefined
   open.value = false
-  lockOpen.value = false
   void reload()
 })
+onDataChanged(['payroll'], reload)
 onMounted(reloadMonths)
 onBeforeUnmount(() => {
   crumbTitle.value = ''
@@ -279,6 +304,7 @@ onBeforeUnmount(() => {
       </template>
       <template v-else-if="payroll">
         <span>未锁定</span>
+        <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后才能提前锁定。</span>
         <span v-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，之后不能再改</span>
       </template>
     </div>
@@ -357,16 +383,16 @@ onBeforeUnmount(() => {
         </ModalActions>
       </template>
     </UModal>
-    <UModal v-model:open="lockOpen" :title="`提前锁定 ${monthLabel(lockMonth)}`">
+    <UModal v-if="lockPreview" v-model:open="lockOpen" :title="`提前锁定 ${monthLabel(lockPreview.month)}`">
       <template #body>
         <p>不提前锁也会在设定的日子自动锁定。锁定后本月的提成和工资表不再变化，也不能再设置底薪或增删加减项。锁定不能撤销，之后发现错误只能在以后的月份用加减项更正。</p>
-        <p class="mt-3">全店应发 {{ yuan(lockTotal) }}</p>
+        <p class="mt-3">全店应发 {{ yuan(lockPreview.totals.total) }}</p>
         <!-- 还有人缺卡时锁前再提一次：锁上以后考勤不再改得进这个月的工资。 -->
         <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡没处理：{{ lockMissing.join('，') }}。锁定后再补卡也改不了这个月的工资。</p>
       </template>
       <template #footer>
         <ModalActions @cancel="lockOpen = false">
-          <UButton :loading="lockSaving" @click="lock">锁定</UButton>
+          <UButton :disabled="!lockReady" :loading="lockSaving" @click="lock">锁定</UButton>
         </ModalActions>
       </template>
     </UModal>
