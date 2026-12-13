@@ -559,7 +559,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   await expect(booking.getByRole('combobox', { name: '发型师' })).toHaveCount(0)
   const name = `本人预约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
-  await booking.getByLabel('手机号', { exact: true }).fill(phone())
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
   await booking.getByRole('button', { name: '确认预约' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
   await expect(page.getByTestId('booking-day-summary')).toHaveText('我有 1 个预约')
@@ -596,7 +596,7 @@ test('前台仍能在预约看板上给其他员工代约', async ({ page }) => 
   await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
   const name = `前台代约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
-  await booking.getByLabel('手机号', { exact: true }).fill(phone())
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
   await booking.getByRole('button', { name: '确认预约' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
 })
