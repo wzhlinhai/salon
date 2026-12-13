@@ -115,6 +115,7 @@ interface Row {
   tag: string
   // 撞单：会晚几分、撞的是哪一条；只有到店开的单有。
   clash?: string
+  // 谁做、到几点（设计审查 P1-13）：正在做的写「阿杰做到 15:50 · 还要 50 分钟」，等着的写「约了阿杰」；自己的首页不写人。
   remain: string
   customerId: string | null
   note: string
@@ -124,6 +125,13 @@ interface Row {
 
 function minutesFrom(value: string) {
   return Math.floor((now.value - new Date(value).getTime()) / 60_000)
+}
+
+// 正在做的这一行：谁做、做到几点、还要多久；过了预计结束只写做到几点。
+function servingText(who: string, endsAt: string) {
+  const left = -minutesFrom(endsAt)
+  const head = `${props.staffId ? '' : who}做到 ${clock(endsAt)}`
+  return left > 0 ? `${head} · 还要 ${left} 分钟` : head
 }
 
 function appointmentRow(entry: Appointment): Row {
@@ -136,16 +144,13 @@ function appointmentRow(entry: Appointment): Row {
     items: entry.items.map(item => item.name).join(' · '),
     customerId: entry.customer?.id ?? null,
     note: entry.note ?? '',
-    remain: '',
+    remain: props.staffId ? '' : `约了${entry.staff.name}`,
     tag: '',
     near: false
   }
-  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold' }
+  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', remain: props.staffId ? '' : entry.staff.name }
   const title = entry.customer?.name || UNNAMED_CUSTOMER
-  if (entry.order_id) {
-    const left = -minutesFrom(entry.ends_at)
-    return { ...base, title, state: 'serving', remain: left > 0 ? `还要 ${left} 分钟` : '' }
-  }
+  if (entry.order_id) return { ...base, title, state: 'serving', remain: servingText(entry.staff.name, entry.ends_at) }
   // 到点没来的口径在 utils/storeClock.ts，和预约页共用；多半不来了的已在 rows 里滤掉。
   const late = minutesLate(entry.starts_at, now.value)
   if (late) return { ...base, title, state: 'late', tag: `超时 ${late} 分钟未到店 · 需联系` }
@@ -163,7 +168,6 @@ const rows = computed<Row[]>(() => {
     .map(appointmentRow)
   const byID = new Map(entries.value.map(entry => [entry.id, entry]))
   for (const walk of walkIns.value) {
-    const left = -minutesFrom(walk.ends_at)
     // 设计审查 P1-6：手上这单撞上后面的预约，和收银那一行写同一句「会晚 15 分（15:00 黄梓涵）」。
     const clash = lateText(walk.conflicts.map(c => ({
       startsAt: c.starts_at,
@@ -184,7 +188,7 @@ const rows = computed<Row[]>(() => {
       state: 'serving',
       tag: '',
       clash,
-      remain: left > 0 ? `还要 ${left} 分钟` : '',
+      remain: servingText(walk.staff.name, walk.ends_at),
       customerId: walk.customer?.id ?? null,
       note: '',
       near: false
@@ -283,13 +287,12 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
           <div class="body min-w-0">
             <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" :class="row.state === 'hold' && 'text-muted'">
               <span v-if="!props.staffId" class="grid size-5 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" :title="row.who" aria-hidden="true">{{ row.who.slice(0, 1) }}</span>
-              <span v-if="!props.staffId" class="sr-only">{{ row.who }}：</span>
               <span v-if="row.state === 'serving'" class="sr-only">服务中：</span>
               <span class="font-medium">{{ row.title }}</span>
               <span v-if="row.items">{{ row.items }}</span>
               <span v-if="row.tag" class="tag bg-tag-yellow">{{ row.tag }}</span>
               <span v-if="row.clash" class="tag max-w-full bg-tag-yellow" :title="row.clash"><span data-testid="clash" class="min-w-0 truncate">{{ row.clash }}</span></span>
-              <!-- 没有第二行（散客、占位）时，还要多久跟在名字后面，一位只占一行。 -->
+              <!-- 没有第二行（散客、占位）时，谁做、到几点跟在名字后面，一位只占一行。 -->
               <span v-if="row.remain && !detail(row)" class="text-meta text-muted">{{ row.remain }}</span>
             </p>
             <p v-if="detail(row)" class="mt-1 flex flex-wrap gap-x-4 text-meta text-muted">

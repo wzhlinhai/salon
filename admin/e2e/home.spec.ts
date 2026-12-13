@@ -112,10 +112,13 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await expect(rows.filter({ hasText: `挂单顾客${suffix}` })).toHaveCount(1)
   await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
   for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
+  // 自己的首页写做到几点，不写自己的名字。
+  await expect(rows.filter({ hasText: '散客' })).toContainText(/做到 \d{2}:\d{2}/)
+  await expect(rows.filter({ hasText: '散客' })).not.toContainText(stylist.name)
 })
 
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
-test('前台首页的接下来按时间排：正在做的写配方和还要多久，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
+test('前台首页的接下来按时间排：正在做的写配方、谁做到几点，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
   const front = await hire('前台')
   const { business_date: today } = await api<{ business_date: string }>(await apiLogin(owner.account, owner.password), 'get_settings', {})
   const at = (clock: string) => `${today}T${clock}:00+08:00`
@@ -163,8 +166,10 @@ test('前台首页的接下来按时间排：正在做的写配方和还要多�
   await expect(rows.nth(0)).toHaveAttribute('data-state', 'serving')
   await expect(rows.nth(0)).toContainText('王女士')
   await expect(rows.nth(0)).toContainText('上次 9/12 染发，配方 7/1 + 6% 双氧 1:1.5')
-  await expect(rows.nth(0)).toContainText(/还要 \d+ 分钟/)
+  // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
+  await expect(rows.nth(0)).toContainText('阿杰做到 15:50 · 还要 50 分钟')
   await expect(rows.nth(1)).toContainText('林小姐')
+  await expect(rows.nth(1)).toContainText('约了阿杰')
   await expect(rows.nth(1)).toContainText('超时 30 分钟未到店 · 需联系')
   await expect(rows.nth(2)).toContainText('新客')
   await expect(rows.nth(2)).toContainText('待确认')
