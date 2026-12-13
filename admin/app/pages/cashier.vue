@@ -178,12 +178,20 @@ function customerName(id: string) {
 
 const staffFloor = useStaffFloor()
 
+function orderStaffIDs(order: Order) {
+  return [...new Set(order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))]
+}
+
+// 关联券时只认人和开单时间，不把随排班变化的预计结束时间当作单号的替代。
+function orderStaffNames(order: Order) {
+  return orderStaffIDs(order).map(staffName).join('、')
+}
+
 // 在做列表第三行：谁做到几点（和首页时间线同一句、同样单起一行，设计审查视觉统一）；手机宽度第二行的项目截断了也看得到。
 // 做到几点取在岗状态里的挂单；没有 queue.view 或还没读到时只写名字。做的人去重，没填的不写。
 const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   const ends = orderServing(staffFloor.floor.value, order.id)
-  const ids = [...new Set(order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))]
-  return [order.id, ids.map((id) => {
+  return [order.id, orderStaffIDs(order).map((id) => {
     const endsAt = ends.get(id)
     return endsAt ? servingText(staffName(id), endsAt) : staffName(id)
   }).join(' · ')]
@@ -423,7 +431,7 @@ const orderHints = computed(() => {
     const name = customerName(order.customer_id)
     if (names.has(name) && names.get(name) !== order.customer_id) namesakes.add(name)
     names.set(name, order.customer_id)
-    const key = JSON.stringify([name, phoneTail(order.customer_id), orderItemNames(order), clockTime(order.opened_at), servingLines.value.get(order.id), order.receivable])
+    const key = JSON.stringify([name, phoneTail(order.customer_id), orderItemNames(order), clockTime(order.opened_at), orderStaffNames(order), order.receivable])
     const other = rows.get(key)
     if (other) {
       showID.add(order.id)
@@ -433,6 +441,12 @@ const orderHints = computed(() => {
   }
   return { namesakes, showID }
 })
+
+const couponOrders = computed(() => openOrders.value.map((order) => {
+  const name = customerName(order.customer_id)
+  const tail = orderHints.value.namesakes.has(name) && phoneTail(order.customer_id)
+  return openOrderOption(order, tail ? `${name} · 尾号 ${tail}` : name, orderStaffNames(order), orderHints.value.showID.has(order.id))
+}))
 
 function resumeOrder(order: Order) {
   if (checkoutSaving.value || checkingOriginal.value || !ordersReady.value || order.customer_id !== pickedCustomer.value?.id) return
@@ -471,6 +485,11 @@ async function onCouponLinked(orderID: string) {
   if (order) await selectOrder(order)
   await loadUnlinked()
   focusScan()
+}
+
+function onDeferredLinked(redemptionID: string) {
+  coupon.value?.forget(redemptionID)
+  void loadOrders()
 }
 
 async function onCouponUnlinked() {
@@ -653,8 +672,7 @@ usePageContext(() => ({
       <CashierCoupon
         ref="coupon"
         :platform="platform"
-        :open-orders="openOrders"
-        :customer-name="customerName"
+        :order-options="couponOrders"
         @open-order="(deal, redemption) => openOrderBegin(pickedCustomer, deal, redemption)"
         @linked="onCouponLinked"
         @unlinked="onCouponUnlinked"
@@ -753,9 +771,8 @@ usePageContext(() => ({
     <CashierUnlinkedCoupons
       ref="unlinkedList"
       :business-date="businessDate"
-      :open-orders="openOrders"
-      :customer-name="customerName"
-      @linked="loadOrders"
+      :order-options="couponOrders"
+      @linked="onDeferredLinked"
       @revoked="row => coupon?.forget(row.id)"
     />
     <NewCustomerModal v-model:open="createOpen" :phone="newPhone" />
