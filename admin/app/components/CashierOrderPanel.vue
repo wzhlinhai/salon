@@ -480,8 +480,8 @@ function invalidatePreview() {
   countPayments.value = []
 }
 
-// 结账时原地办卡、充值（设计审查 P1-14）：选着的卡就给它充值，没有能计价的卡就办卡；
-// 存好后重读卡、选上这张储值卡，按卡价重新试算，回到这张单接着收；已经点过的收款方式不留。
+// 结账时原地办卡、充值（设计审查 P1-14）：选着储值卡就给它充值，没选卡或选的是次卡就办卡；
+// 存好后重读卡、选上这张储值卡，按卡价重新试算，回到这张单接着收；已经点过的收款方式不留，次卡抵扣留着。
 const sell = useTemplateRef<{ begin: (customer: string, card: CustomerCard | null) => Promise<void> }>('sell')
 // 只给认出来的顾客办卡、充值：散客单上挂的是没留电话的占位顾客，卡办上去以后找不到人（和挂账、记配方同一个口径）。
 const canSell = computed(() => can('card.sell') && can('customer.view') && !!order.value && props.identifiedCustomers[order.value.customer_id] === true)
@@ -807,7 +807,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
-              <span v-if="balanceShort" class="text-meta text-muted" data-testid="card-short">余额不够</span>
+              <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不够</span>
               <UButton v-if="canSell" size="sm" color="neutral" variant="outline" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
