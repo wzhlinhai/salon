@@ -898,3 +898,92 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
   await page.goto('/customers')
   await expect(collapsed).toBeVisible()
 })
+
+// 设计审查 P1-9：顾客到店，预约详情里点「到店开单」，顾客、项目、发型师带进开单弹窗，开好单这条预约就标完成并挂上这张单；
+// 回到预约页，这条预约画成正在做，详情里能直接去收银。后端不让约过去的时段，今天的预约用假数据摆，开单是真的。
+test('预约到店开单：顾客、项目和发型师带过去，开好单挂回预约，预约页写服务中', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const staff = await hire('发型师')
+  const [assist, stylist, other] = await Promise.all(['助理', '主剪', '洗护'].map(name => api<{ id: string }>(token, 'create_position', { name: `${name}${suffix}` })))
+  await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: stylist!.id })
+  const item = (name: string, positions: { position_id: string, required: boolean }[]) => api<{ id: string, name: string }>(token, 'create_item', {
+    name: `${name}${suffix}`, kind: 'service', price: '100.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
+    duration_minutes: 60, bookable: true, positions, level_prices: [], member_prices: []
+  })
+  // 剪发：第一格是助理、第二格是主剪，都不必填，发型师是主剪，应该放进第二格而不是第一格；护理只有一格洗护，对不上岗位就放这个必填格。
+  const cut = await item('到店剪发', [{ position_id: assist!.id, required: false }, { position_id: stylist!.id, required: false }])
+  const care = await item('到店护理', [{ position_id: other!.id, required: true }])
+  const created = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name: `到店预约顾客${suffix}`, phone: phone() })
+  const customer = created.customer
+  const { businessDate: today, hours } = await settings(token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const appointment = (id: string, status: string, orderID: string | null = null) => ({
+    id, kind: 'appointment', status, customer: { id: customer.id, name: customer.name, phone: null, phone_masked: true },
+    staff: { id: staff.id, name: staff.name },
+    items: [{ item_id: cut.id, name: cut.name, duration_minutes: 60, position: 1 }, { item_id: care.id, name: care.name, duration_minutes: 60, position: 2 }],
+    starts_at: at(60), ends_at: at(180), order_id: orderID, note: null, events: [],
+    created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
+  })
+  let current = appointment('arrive-1', 'confirmed')
+  const waiting = { ...appointment('arrive-2', 'pending'), items: [], starts_at: at(200), ends_at: at(260) }
+  // 日历的到店占用照真的读，预约换成假的。
+  await page.route('**/api/ops/list_appointments', async (route) => {
+    const real = await (await route.fetch()).json() as { walk_ins: unknown[] }
+    await route.fulfill({ json: { entries: [current, waiting], walk_ins: real.walk_ins } })
+  })
+  await page.route('**/api/ops/get_appointment', async (route) => {
+    const { id } = route.request().postDataJSON() as { id: string }
+    await route.fulfill({ json: id === waiting.id ? waiting : current })
+  })
+  const completes: unknown[] = []
+  await page.route('**/api/ops/complete_appointment', async (route) => {
+    const body = route.request().postDataJSON() as { id: string, order_id: string }
+    completes.push(body)
+    current = appointment(current.id, 'completed', body.order_id)
+    await route.fulfill({ json: current })
+  })
+
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  // 待确认的先确认，不给到店开单。
+  const pendingDetail = await openEntry(page, staff.id, '待确认')
+  await expect(pendingDetail.getByTestId('booking-arrive')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(pendingDetail).toBeHidden()
+
+  const detail = await openEntry(page, staff.id, cut.name)
+  await detail.getByTestId('booking-arrive').click()
+  await expect(page).toHaveURL(/\/cashier$/)
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+  await expect(dialog.getByTestId('open-order-customer')).toContainText(customer.name)
+  await expect(dialog.getByTestId('open-order-appointment')).toContainText(staff.name)
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位2员工' })).toContainText(staff.name)
+  await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(staff.name)
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).not.toContainText(staff.name)
+  await expect(dialog.getByText('补录手工单')).toHaveCount(0)
+  const opened = page.waitForResponse(r => r.url().endsWith('/api/ops/open_order'))
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
+  const response = await opened
+  expect(response.request().postDataJSON()).toMatchObject({
+    customer_id: customer.id,
+    items: [
+      { item_id: cut.id, staff: [{ slot: 2, staff_id: staff.id }] },
+      { item_id: care.id, staff: [{ slot: 1, staff_id: staff.id }] }
+    ]
+  })
+  const order = await response.json() as { id: string }
+  await expect(page.getByText('已开单，预约已挂上这张单').first()).toBeVisible()
+  expect(completes).toEqual([{ id: 'arrive-1', order_id: order.id }])
+  await expect(page.getByTestId('selected-order')).toContainText(cut.name)
+
+  // 回预约页：这条预约在做，旁边不再叠一块到店占用；详情里一点去收银这张单。
+  await page.goto('/bookings')
+  await expect(entry(page, staff.id, cut.name)).toContainText('服务中')
+  await expect(page.locator(`[data-walkin="${order.id}"]`)).toHaveCount(0)
+  const after = await openEntry(page, staff.id, cut.name)
+  await expect(after.getByTestId('booking-arrive')).toHaveCount(0)
+  await after.getByTestId('booking-order-link').click()
+  await expect(page).toHaveURL(/\/cashier$/)
+  await expect(page.getByTestId('selected-order')).toContainText(cut.name)
+})
