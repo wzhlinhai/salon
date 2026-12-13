@@ -410,6 +410,65 @@ test('用次卡结账并在小票显示剩余次数', async ({ page }) => {
   await expect(page.getByTestId('receipt-cards')).toContainText('1 次')
 })
 
+// 设计审查视觉统一：进行中那一行写「谁做到几点」，和首页时间线同一句；看不到在岗状态的人只写名字。
+test('进行中列表写谁做到几点，没有看轮牌权限时只写名字', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  const row = page.locator(`[data-order-id="${order.id}"]`)
+  await expect(row).toContainText(item.name)
+  await expect(row.getByTestId('open-order-serving')).toHaveText(new RegExp(`^${staff.name}做到 \\d{2}:\\d{2}$`))
+
+  const role = await api<{ id: string }>(token, 'create_role', {
+    name: `不看轮牌${suffix}`,
+    permissions: [{ permission: 'order.create' }, { permission: 'payment.collect' }, { permission: 'customer.view', scope: 'store' }]
+  })
+  const cashier = await api<{ id: string }>(token, 'create_staff', { name: `不看轮牌${suffix}`, number: suffix, role_ids: [role.id] })
+  const account = `floorless-${suffix}`
+  const password = `password-${suffix}`
+  await api(token, 'set_staff_login', { staff_id: cashier.id, login_account: account, password })
+  await login(page, account, password)
+  await page.goto('/cashier')
+  await expect(row.getByTestId('open-order-serving')).toHaveText(staff.name)
+})
+
+// 设计审查 P2-20：手机宽度也能开单、收银——顾客那条不挤成一个字，项目行不出框，点了单滚到当前单。
+test('手机宽度开单不出框，点进行中的单滚到当前单', async ({ page }) => {
+  const { token, staff, item, customer } = await seed()
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  // 店里同时挂着 8 张单：当前单排在列表下面，不滚就看不见。
+  for (let i = 0; i < 7; i++) await api(token, 'open_order', { gender: 'female', designated: false, items: [{ item_id: item.id, staff: [] }] })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier?open=walkin')
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+  await expect(dialog.getByTestId('open-order-customer')).toContainText('未识别顾客')
+  await pickItem(page, dialog, item.name)
+  const row = dialog.getByTestId('order-item-row')
+  await expect(row.getByRole('combobox', { name: '项目1岗位1员工' })).toBeVisible()
+  const box = await dialog.boundingBox()
+  for (const part of [dialog.getByTestId('open-order-customer'), row, row.getByRole('combobox', { name: '项目1岗位1员工' }), dialog.getByRole('button', { name: '开单', exact: true })]) {
+    const b = (await part.boundingBox())!
+    expect(b.x + b.width).toBeLessThanOrEqual(box!.x + box!.width)
+  }
+  // 按钮上的字一行写完：高度和桌面一样，不竖着排。
+  expect((await dialog.getByRole('button', { name: '取消', exact: true }).boundingBox())!.height).toBeLessThan(48)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('selected-order')).toContainText(item.name)
+  await expect(page.getByTestId('selected-order')).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
 // 设计审查 P1-14：结账时卡里钱不够，原地给这张卡充值，充完回到这张单按卡余额收。
 test('结账时卡余额不够原地充值，充完按卡余额收', async ({ page }) => {
   const { token, suffix, staff, item, customer } = await seed()

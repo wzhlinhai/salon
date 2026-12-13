@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '~/utils/api'
-import { staffCandidates, staffStatus } from '~/utils/staffFloor'
+import { orderServing, servingText, staffCandidates, staffStatus } from '~/utils/staffFloor'
 
 type StaffFloor = components['schemas']['StaffFloor']
 type FloorStaff = components['schemas']['FloorStaff']
@@ -81,5 +81,35 @@ describe('staffCandidates', () => {
 
   it('在岗状态还没读到时全部按原顺序放在其他人里', () => {
     expect(staffCandidates(null, DESIGNER, options)).toEqual({ fit: [], others: options })
+  })
+})
+
+describe('servingText', () => {
+  const ends = '2026-12-12T07:50:00Z' // 店里 15:50
+  it('不走钟时只写谁做到几点', () => {
+    expect(servingText('阿杰', ends)).toBe('阿杰做到 15:50')
+  })
+  it('走钟时写还要多久、超出几分钟，正好到点不写', () => {
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰做到 15:50 · 还要 50 分钟')
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('阿杰做到 15:50 · 超出 10 分钟')
+    expect(servingText('', ends, Date.parse('2026-12-12T07:50:20Z'))).toBe('做到 15:50')
+  })
+})
+
+describe('orderServing', () => {
+  it('只取这张单，一人几段取最晚的', () => {
+    const data = floor({
+      staff: [
+        person('乙', DESIGNER, { open_orders: [
+          { order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' },
+          { order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T07:15:00Z', ends_at: '2026-12-12T07:45:00Z' },
+          { order_id: 'o2', customer_id: 'c2', starts_at: '2026-12-12T08:00:00Z', ends_at: '2026-12-12T09:00:00Z' }
+        ] }),
+        person('丁', ASSISTANT, { open_orders: [{ order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:00:00Z' }] }),
+        person('甲', DESIGNER)
+      ]
+    })
+    expect([...orderServing(data, 'o1')]).toEqual([['乙', '2026-12-12T07:45:00Z'], ['丁', '2026-12-12T07:00:00Z']])
+    expect(orderServing(null, 'o1').size).toBe(0)
   })
 })

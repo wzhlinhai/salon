@@ -7,12 +7,15 @@ const emit = defineEmits<{ cancel: [] }>()
 </script>
 
 <template>
-  <div class="flex w-full items-center justify-end gap-2">
+  <div class="flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-3">
     <div v-if="$slots.leading" class="me-auto min-w-0">
       <slot name="leading" />
     </div>
-    <slot name="before" />
-    <UButton color="neutral" variant="outline" @click="emit('cancel')">{{ cancelLabel }}</UButton>
-    <slot />
+    <!-- 按钮不让左边那句挤窄：放不下一行时按钮整组折到下一行靠右，按钮上的字不竖着排。 -->
+    <div class="flex shrink-0 items-center gap-2">
+      <slot name="before" />
+      <UButton color="neutral" variant="outline" @click="emit('cancel')">{{ cancelLabel }}</UButton>
+      <slot />
+    </div>
   </div>
 </template>

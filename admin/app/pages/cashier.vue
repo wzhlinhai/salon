@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import { SCAN_INTENT_LABEL, scanIntent, scanQuery } from '~/utils/scanInput'
+import { orderServing, servingText } from '~/utils/staffFloor'
 
 // 收银工作台：扫码框、挂单列表、今日结账在这里；当前单、团购券面板、未关联券、开单弹窗各是一个组件，
 // 页面只管它们之间的联动（开了单就选中、关联了券就刷新挂单等）。
@@ -175,10 +176,17 @@ function customerName(id: string) {
   return roster.label(id, '顾客')
 }
 
-// 在做列表的第二行：项目 · 做的人（去重，没填的不写）。
-function orderLine(order: Order) {
-  const staff = [...new Set(order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id)).filter(Boolean).map(id => staffName(id)))]
-  return [orderItemNames(order), ...staff].join(' · ')
+const staffFloor = useStaffFloor()
+
+// 在做列表第三行：谁做到几点（和首页时间线同一句、同样单起一行，设计审查视觉统一）；手机宽度第二行的项目截断了也看得到。
+// 做到几点取在岗状态里的挂单；没有 queue.view 或还没读到时只写名字。做的人去重，没填的不写。
+function servingLine(order: Order) {
+  const ends = orderServing(staffFloor.floor.value, order.id)
+  const ids = [...new Set(order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))]
+  return ids.map((id) => {
+    const endsAt = ends.get(id)
+    return endsAt ? servingText(staffName(id), endsAt) : staffName(id)
+  }).join(' · ')
 }
 
 function staffName(id: string | null | undefined) {
@@ -208,6 +216,8 @@ async function loadOrders() {
     }
     ordersError.value = ''
     openOrders.value = data.items
+    // 做到几点跟着列表一起重读：开单、加项、结账之后挂单的时段都变了。
+    void staffFloor.load()
     await resolveNames(data.items)
     if (!current()) return
     // 正在提交结账时不清右栏：正在结的单可能已经不在列表里了，清掉会丢掉结账的结果；结完 onCheckedOut 会再读列表。
@@ -217,8 +227,12 @@ async function loadOrders() {
   }
 }
 
+// 窄屏一栏时当前单排在整张进行中列表下面（设计审查 P2-20 手机宽度）：点了一张单就把它滚到眼前，不用往下找。
+const panelBox = useTemplateRef<HTMLElement>('panelBox')
+
 async function selectOrder(order: Order) {
   await panel.value?.select(order)
+  if (!window.matchMedia('(min-width: 1024px)').matches) panelBox.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
 }
 
 async function loadUnlinked() {
@@ -542,8 +556,9 @@ usePageContext(() => ({
                 <span class="block truncate text-sm" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
                 <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
-                  <span class="truncate" :title="orderItemNames(order)">{{ orderLine(order) }}</span>
+                  <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
                 </span>
+                <span v-if="servingLine(order)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLine(order)" data-testid="open-order-serving">{{ servingLine(order) }}</span>
                 <span v-if="clashText(order)" class="mt-1 flex">
                   <span class="tag max-w-full bg-tag-yellow" :title="clashText(order)"><span data-testid="clash" class="min-w-0 truncate">{{ clashText(order) }}</span></span>
                 </span>
@@ -561,7 +576,7 @@ usePageContext(() => ({
         </div>
       </section>
 
-      <div class="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <div ref="panelBox" class="min-w-0 scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <CashierOrderPanel
           ref="panel"
           v-model:order-id="selectedOrderID"
