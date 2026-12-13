@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 一张单的收款记录：结账时按收款方式自动登记，撤单时自动撤销。
-// 这里的退款、撤销只改收款记录本身（对账用），不改单的实收和业绩。
+// 这里的退款、撤销只改收款记录本身（对账用），不改结账金额和业绩。
 type Collection = components['schemas']['Collection']
 type Status = Collection['status']
 const open = defineModel<boolean>('open', { required: true })
@@ -12,6 +12,7 @@ const toast = useToast()
 const { can } = useMe()
 const items = ref<Collection[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const listGuard = useRequestGuard()
 
 const channelNames: Record<string, string> = { cash: '现金', unionpay_register: '银联登记' }
@@ -22,14 +23,19 @@ const canCancel = (c: Collection) => ['pending', 'processing', 'succeeded'].incl
 const canRefund = (c: Collection) => c.status === 'succeeded'
 
 async function load() {
+  if (!open.value || !props.orderId) return
   const current = listGuard.next()
-  if (!props.orderId) return
   loading.value = true
+  loadError.value = ''
+  // 登记退款或撤销后，旧行上的操作已经失效，重读失败也不能再让人点一次。
+  items.value = []
   try {
     const { data, error } = await api.POST('/api/ops/list_collections', { body: { order_id: props.orderId } })
     if (!current()) return
     if (data) items.value = data.items
-    else toast.add({ title: errorText(error), color: 'error' })
+    else loadError.value = errorText(error)
+  } catch (error) {
+    if (current()) loadError.value = errorText(error)
   } finally {
     if (current()) loading.value = false
   }
@@ -42,13 +48,14 @@ const action = ref<'refund' | 'cancel'>('refund')
 const reason = ref('')
 const reasonInput = useTemplateRef<{ textareaRef?: HTMLTextAreaElement | null }>('reasonInput')
 
-watch(open, (value) => {
-  if (!value) {
-    changeOpen.value = false
+watch([open, () => props.orderId], ([visible, orderId]) => {
+  changeOpen.value = false
+  if (!visible || !orderId) {
+    listGuard.invalidate()
+    loading.value = false
     return
   }
-  items.value = []
-  load()
+  void load()
 })
 
 function editChange(collection: Collection, kind: 'refund' | 'cancel') {
@@ -85,7 +92,7 @@ async function submitChange() {
   <UModal
     v-model:open="open"
     :title="changeOpen ? (action === 'refund' ? '登记退款' : '撤销收款') : '收款记录'"
-    :description="changeOpen ? (target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，改了不能恢复` : undefined) : '这里的退款、撤销只改收款记录，不改实收和业绩；退钱给顾客走撤单或售后。'"
+    :description="changeOpen ? (target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，改了不能恢复` : undefined) : '这里的退款、撤销只改收款记录，不改结账金额和业绩；退钱给顾客走撤单或售后。'"
   >
     <template #body>
       <UFormField v-if="changeOpen" :label="action === 'refund' ? '退款原因' : '撤销原因'" :required="action === 'refund'">
@@ -94,8 +101,9 @@ async function submitChange() {
       <div v-else class="space-y-4">
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
-          <ListSkeleton v-if="loading && !items.length" :rows="2" />
-          <EmptyState v-else-if="!items.length" class="px-3" title="这张单没有收款记录（卡扣、团购和红包不登记收款）" />
+          <ListSkeleton v-if="loading" :rows="2" />
+          <LoadError v-else-if="loadError" title="收款记录没读出来" :hint="loadError" @retry="load()" />
+          <EmptyState v-else-if="!items.length" class="px-3" title="这张单没有现金或银联收款记录" />
           <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>{{ channelNames[c.channel] ?? c.channel }}</span>

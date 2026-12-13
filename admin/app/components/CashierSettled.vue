@@ -17,23 +17,27 @@ const toast = useToast()
 const orders = ref<Order[]>([])
 const total = ref(0)
 const loading = ref(false)
-const failed = ref(false)
+const loadError = ref('')
 const listGuard = useRequestGuard()
+
+function failed(error: unknown) {
+  if (orders.value.length) toast.add({ title: errorText(error), color: 'error' })
+  else loadError.value = errorText(error)
+}
 
 async function load() {
   const current = listGuard.next()
   loading.value = true
+  loadError.value = ''
   try {
     const { data, error } = await api.POST('/api/ops/list_orders', { body: {} })
     if (!current()) return
-    failed.value = !data
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
+    if (!data) return failed(error)
     orders.value = data.items
     total.value = data.total
     await props.resolveNames(data.items)
+  } catch (error) {
+    if (current()) failed(error)
   } finally {
     if (current()) loading.value = false
   }
@@ -46,7 +50,7 @@ const expanded = ref(false)
 const summary = computed(() => {
   if (loading.value && !orders.value.length) return '今日已结订单…'
   const paid = orders.value.filter(order => order.status === 'paid')
-  if (failed.value && !orders.value.length) return '今日已结订单加载失败'
+  if (loadError.value) return '今日已结订单加载失败'
   if (!total.value) return '今天还没有结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
   if (total.value > orders.value.length) return `今天 ${total.value} 张单`
@@ -76,6 +80,7 @@ async function onVoided(order: Order) {
     </button>
     <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
       <ListSkeleton v-if="loading && !orders.length" :rows="3" />
+      <LoadError v-else-if="loadError" title="今日已结订单没读出来" :hint="loadError" @retry="load()" />
       <EmptyState v-else-if="!orders.length" class="px-3" title="今天还没有结账的单。" hint="结过账的单会列在这里，结错了可以撤单。" />
       <SettledOrders
         :orders="orders"

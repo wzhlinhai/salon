@@ -1377,6 +1377,16 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   await expect(dialog).toHaveCount(0)
   await expect(debts).toContainText('未还 ¥38.00')
   await expect(debts).toContainText('还 ¥50.00 · 微信')
+
+  // 已还了一部分，原单仍应写结账时挂的 88，不拿未还余额替代，也不当成已收款。
+  await page.goto('/orders')
+  const row = page.locator(`[data-settled-order="${order.id}"]`)
+  await row.hover()
+  await row.getByRole('button', { name: /^收款记录/ }).click()
+  const collections = page.getByRole('dialog', { name: '收款记录' })
+  await expect(collections).toContainText('结账金额 ¥88.00 · 结账时挂账 ¥88.00')
+  await expect(collections).not.toContainText('实收')
+  await expect(collections.getByTestId('empty-state')).toHaveText('这张单没有现金或银联收款记录')
 })
 
 test('收款平时只露付款方式，点「分开付」才填各自金额', async ({ page }) => {
@@ -1634,4 +1644,58 @@ test('进行中的单撞上后面的预约时，那一行写会晚几分和约�
   const rows = page.getByTestId('open-orders')
   await expect(rows.locator(`[data-order-id="${order.id}"]`).getByTestId('clash')).toHaveText(`会晚 15 分（15:00 ${booked.customer.name}，还有 1 条）`)
   await expect(rows.locator(`[data-order-id="${held.id}"]`).getByTestId('clash')).toHaveText('会晚 20 分（16:00 私约）')
+})
+
+test('今日已结和收款记录断网时原地重试，挂账和现金分别列出，不重提结账或退款', async ({ page }) => {
+  const { token, staff, item, customer } = await seed()
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await api(token, 'checkout_orders', { orders: [{
+    order_id: order.id, payments: [{ method: 'cash', amount: '50.00' }, { method: 'debt', amount: '38.00' }]
+  }] })
+  await login(page, owner.account, owner.password)
+  await page.route('**/api/ops/list_orders', route => route.abort(), { times: 1 })
+  await page.goto('/cashier')
+  await showSettled(page)
+  const settled = page.getByTestId('settled-orders')
+  await expect(settled.getByRole('alert')).toContainText('今日已结订单没读出来')
+  await expect(settled.getByTestId('empty-state')).toHaveCount(0)
+  await settled.getByRole('button', { name: '重试' }).click()
+  const row = settled.locator(`[data-settled-order="${order.id}"]`)
+  await row.hover()
+
+  const writes: string[] = []
+  page.on('request', (request) => {
+    const op = request.url().split('/').pop()!
+    if (['checkout_orders', 'refund_collection', 'cancel_collection'].includes(op)) writes.push(op)
+  })
+  const reads: string[] = []
+  await page.route('**/api/ops/list_collections', (route) => {
+    reads.push(route.request().postDataJSON().order_id)
+    // 首次打开、登记退款后的首次重读都断网；重试走真实接口。
+    return reads.length === 1 || reads.length === 3 ? route.abort() : route.continue()
+  })
+  await row.getByRole('button', { name: /^收款记录/ }).click()
+  const dialog = page.getByRole('dialog', { name: '收款记录' })
+  const list = dialog.getByTestId('collections')
+  await expect(dialog).toContainText('结账金额 ¥88.00 · 结账时挂账 ¥38.00')
+  await expect(dialog).not.toContainText('实收')
+  await expect(list.getByRole('alert')).toContainText('收款记录没读出来')
+  await expect(list.getByTestId('empty-state')).toHaveCount(0)
+  await list.getByRole('button', { name: '重试' }).click()
+  await expect(list).toContainText('现金')
+  await expect(list).toContainText('已收')
+  expect(writes).toEqual([])
+  await list.getByRole('button', { name: '登记退款 ¥50.00' }).click()
+  const refund = page.getByRole('dialog', { name: '登记退款' })
+  await refund.getByLabel('退款原因').fill('现金已退')
+  await refund.getByRole('button', { name: '退款', exact: true }).click()
+  await expect(list.getByRole('alert')).toContainText('收款记录没读出来')
+  await expect(list.getByRole('button', { name: /^登记退款/ })).toHaveCount(0)
+  await list.getByRole('button', { name: '重试' }).click()
+  await expect(list).toContainText('已退款')
+  expect(reads).toEqual([order.id, order.id, order.id, order.id])
+  expect(writes).toEqual(['refund_collection'])
 })
