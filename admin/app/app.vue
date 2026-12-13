@@ -8,6 +8,49 @@ const { me, can } = useMe()
 const router = useRouter()
 const isLogin = computed(() => router.currentRoute.value.path === '/login')
 const sidebarCollapsed = ref(false)
+// 工作台页（收银、预约、轮牌）在窄于 1280 的屏（平板横放）上自动收起侧栏，宽度让给列和单（设计审查 P1-8）。
+// 只放回自己收起的：收起时记一笔（侧栏收没收 Nuxt UI 记在 cookie 里，要跨刷新、跨登录，这一笔也记在本机），
+// 离开工作台页、屏变宽时有这一笔才展开；本来就收着的（手动收的）不记，也就不去展开。手动展开照旧能展开。
+const AUTO_COLLAPSED_KEY = 'sidebar-auto-collapsed'
+const narrowScreen = ref(false)
+const autoCollapse = computed(() => narrowScreen.value && Boolean(route.meta.workbench))
+
+function syncSidebar() {
+  // 登录页上没有侧栏，改了也记不进 cookie；回到外壳时再定。
+  if (isLogin.value) return
+  if (autoCollapse.value) {
+    if (sidebarCollapsed.value) return
+    sidebarCollapsed.value = true
+    localStorage.setItem(AUTO_COLLAPSED_KEY, '1')
+  } else if (localStorage.getItem(AUTO_COLLAPSED_KEY)) {
+    localStorage.removeItem(AUTO_COLLAPSED_KEY)
+    sidebarCollapsed.value = false
+  }
+}
+
+let narrowQuery: MediaQueryList | undefined
+
+function onNarrowChange(event: MediaQueryListEvent) {
+  narrowScreen.value = event.matches
+}
+
+onMounted(() => {
+  narrowQuery = window.matchMedia('(max-width: 1279.98px)')
+  narrowScreen.value = narrowQuery.matches
+  narrowQuery.addEventListener('change', onNarrowChange)
+  // 侧栏挂上、从 cookie 读完收没收以后再定。
+  nextTick(syncSidebar)
+})
+onBeforeUnmount(() => narrowQuery?.removeEventListener('change', onNarrowChange))
+watch(autoCollapse, syncSidebar)
+// 展开过（手动展开也算）就当自动收起已经撤销，之后再手动收起的，离开工作台页也不去展开。
+watch(sidebarCollapsed, (collapsed) => {
+  if (!collapsed) localStorage.removeItem(AUTO_COLLAPSED_KEY)
+})
+// 退出、登录过期后回到外壳（侧栏重新挂上）时也定一次。
+watch(isLogin, (login) => {
+  if (!login) nextTick(syncSidebar)
+})
 // 详情页（顾客档案）用自己取到的名字做顶栏标题，换页时清掉。
 const pageCrumbTitle = useState('page-crumb-title', () => '')
 watch(() => route.path, () => {
