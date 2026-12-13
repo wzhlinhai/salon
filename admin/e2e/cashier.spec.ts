@@ -114,6 +114,7 @@ test('扫码开单、现金结账并按设置打印小票', async ({ page }) => 
   await expect(dialog).not.toBeVisible()
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByTestId('payment-status')).toHaveText('待结账')
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   const receipt = page.getByTestId('receipt')
   await expect(receipt).toBeVisible()
@@ -404,6 +405,7 @@ test('用次卡结账并在小票显示剩余次数', async ({ page }) => {
   await expect(dialog.getByRole('combobox', { name: '次卡' })).toContainText('剩 2 次')
   await dialog.getByRole('button', { name: '用这张卡', exact: true }).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('0.00')
+  await expect(page.getByTestId('payment-status')).toHaveText('无需补款，待结账')
   await expect(page.getByTestId('count-payments')).toContainText(item.name)
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   await expect(page.getByTestId('receipt-cards')).toContainText(item.name)
@@ -526,7 +528,7 @@ test('结账时卡余额不够原地充值，充完按卡余额收', async ({ pa
   await expect(page.getByTestId('card-short')).toHaveCount(0)
   await expect(page.getByLabel('计价卡')).toContainText('余额 150.00')
   await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByTestId('payment-status')).toHaveText('✓ 正好付清')
+  await expect(page.getByTestId('payment-status')).toHaveText('待结账')
 })
 
 test('结账时没卡的顾客原地办卡，办好的储值卡选上计价', async ({ page }) => {
@@ -680,29 +682,37 @@ test('只有一张储值卡时默认按卡计价、卡余额收款；改回不�
   // 一张卡、余额 100 够付 88：计价卡默认选它，收款默认卡余额（工单 #539）。
   await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
   await expect(page.getByTestId('pick-card-hint')).toHaveCount(0)
-  // 收款平时收起：一种方式按应收全额收，金额框不露，只写一句付没付清。
-  const paid = page.getByTestId('payment-status')
+  // 金额自动填满不等于已经付款。
+  const status = page.getByTestId('payment-status')
   await expect(page.getByTestId('sale-payments').getByLabel('金额')).toHaveCount(0)
-  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(status).toHaveText('待结账')
   const cardBalance = page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })
   await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
 
-  // 改回不使用卡：重新试算不把付款方式悄悄改回现金，结账时拦下「先选计价卡」。
+  // 改回不使用卡：保留点好的方式，在付款区直接提示，不能用空卡结账。
+  let checkoutCalls = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/checkout_orders')) checkoutCalls++
+  })
   const preview = page.waitForResponse(r => r.url().endsWith('/api/ops/preview_checkout'))
   await page.getByLabel('计价卡').click()
   await page.getByRole('option', { name: '不使用卡', exact: true }).click()
   await preview
-  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(status).toHaveText('卡余额支付请先选择计价卡')
   await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
-
-  let checkoutCalls = 0
-  await page.route('**/api/ops/checkout_orders', async (route) => {
-    checkoutCalls++
-    await route.fulfill({ status: 422, contentType: 'application/problem+json', body: JSON.stringify({ detail: 'blocked' }) })
-  })
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
-  await expect(page.getByText('卡余额支付请先选择计价卡', { exact: true })).toBeVisible()
+  const checkout = page.getByTestId('checkout')
+  await expect(checkout).toBeDisabled()
   expect(checkoutCalls).toBe(0)
+
+  // 纠正付款方式后一次点击即可收款，真实回执才代表结账成功。
+  await page.evaluate(() => {
+    window.print = () => {}
+  })
+  await page.getByTestId('sale-payments').getByRole('radio', { name: '现金', exact: true }).click()
+  await expect(status).toHaveText('待结账')
+  await checkout.click()
+  await expect(page.getByTestId('receipt-payments')).toContainText('现金')
+  expect(checkoutCalls).toBe(1)
 })
 
 test('几张储值卡时不替人选卡，提示选一张，收款默认现金', async ({ page }) => {
@@ -743,13 +753,13 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await page.goto('/cashier')
   await page.locator(`[data-order-id="${order.id}"]`).click()
   const due = page.getByTestId('cash-expected')
-  const paid = page.getByTestId('payment-status')
+  const status = page.getByTestId('payment-status')
   const pay = page.getByTestId('sale-payments')
   await expect(due).toHaveText('74.80')
   await expect(pay.getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('card-price-hint')).toHaveCount(0)
 
-  // 改用微信：后端只在用卡余额付时打折，待收要回到原价，不能还写 74.80「正好付清」（外部审查报的问题）。
+  // 改用微信：后端只在用卡余额付时打折，待收要回到原价，不能还按 74.80 结账（外部审查报的问题）。
   // 这次重新试算先失败一回：价钱还是卡价，点结账不提交，而是再算一次。
   let failNoCardPreview = true
   let checkoutCalls = 0
@@ -769,10 +779,11 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await pay.getByRole('radio', { name: '微信', exact: true }).click()
   await failed
   await expect(due).toHaveText('74.80')
+  await expect(status).toHaveText('计价未更新，点结账重新试算')
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   await expect(due).toHaveText('88.00')
   expect(checkoutCalls).toBe(0)
-  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(status).toHaveText('待结账')
   await expect(page.getByTestId('card-price-hint')).toBeVisible()
   // 换回卡余额：又按八五折。
   await pay.getByRole('radio', { name: '卡余额', exact: true }).click()
@@ -785,12 +796,12 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await rows.nth(0).getByLabel('金额').fill('20.00')
   await rows.nth(1).getByRole('radio', { name: '微信', exact: true }).click()
   await rows.nth(1).getByLabel('金额').fill('54.80')
-  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(status).toHaveText('金额已配齐，待结账')
   await expect(due).toHaveText('74.80')
   await rows.nth(0).getByRole('button', { name: '删除', exact: true }).click()
   await expect(due).toHaveText('88.00')
   await expect(pay.getByRole('radio', { name: '微信', exact: true })).toHaveAttribute('aria-checked', 'true')
-  await expect(paid).toHaveText('✓ 正好付清')
+  await expect(status).toHaveText('待结账')
 
   // 纯微信按原价结账，后端收下。
   await page.unroute('**/api/ops/preview_checkout')
@@ -873,6 +884,7 @@ test('结账进行中不能重复结账或切换挂单', async ({ page }) => {
   })
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   await pending
+  await expect(page.getByTestId('payment-status')).toHaveText('结账中…')
   await expect(page.getByRole('button', { name: /^结账 ¥/ })).toBeDisabled()
   await expect(page.locator(`[data-order-id="${first.id}"]`)).toBeDisabled()
   await expect(page.locator(`[data-order-id="${second.id}"]`)).toBeDisabled()
@@ -1254,6 +1266,8 @@ test('发型师能开单加项，看不到结账和团购券，也没有 403 或
   await page.locator(`[data-order-id="${order.id}"]`).click()
   const itemRows = page.locator(`[data-order-item="${item.name}"]`)
   await expect(itemRows).toHaveCount(1)
+  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00 · 未结账')
+  await expect(page.getByTestId('order-receipt')).not.toContainText('实收')
   await expect(page.getByText('结账', { exact: true })).toHaveCount(0)
   await expect(page.getByTestId('unlinked-coupons')).toBeHidden()
   await expect(page.getByTestId('coupon-panel')).toHaveCount(0)
@@ -1403,16 +1417,24 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   await expect(pay.getByLabel('金额')).toHaveCount(0)
   const rows = pay.getByTestId('payment-row')
 
-  // 默认现金时点「分开付」：新加的一行换一种方式，不出两行现金。
+  // 默认现金时点「分开付」：新行换一种方式，88 + 0 虽然合计相符，仍不能结账。
+  let checkoutCalls = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/checkout_orders')) checkoutCalls++
+  })
   await pay.getByRole('button', { name: '分开付', exact: true }).click()
   await expect(rows).toHaveCount(2)
+  await expect(rows.nth(1).getByLabel('金额')).toHaveValue('0.00')
+  await expect(page.getByTestId('payment-status')).toHaveText('请填写第 2 笔金额，或删除这行')
+  await expect(page.getByTestId('checkout')).toBeDisabled()
+  expect(checkoutCalls).toBe(0)
   await expect(rows.nth(0).getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(rows.nth(1).getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'false')
   await rows.nth(1).getByRole('button', { name: '删除', exact: true }).click()
   await expect(pay.getByLabel('金额')).toHaveCount(0)
 
   await pay.getByRole('radio', { name: '微信', exact: true }).click()
-  await expect(page.getByTestId('payment-status')).toHaveText('✓ 正好付清')
+  await expect(page.getByTestId('payment-status')).toHaveText('待结账')
 
   // 分开付后删到只剩一行：收回一排，按剩下的方式收全额。
   await pay.getByRole('button', { name: '分开付', exact: true }).click()
@@ -1420,7 +1442,7 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   await rows.nth(1).getByRole('button', { name: '删除', exact: true }).click()
   await expect(pay.getByLabel('金额')).toHaveCount(0)
   await expect(pay.getByRole('radio', { name: '微信', exact: true })).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByTestId('payment-status')).toHaveText('✓ 正好付清')
+  await expect(page.getByTestId('payment-status')).toHaveText('待结账')
 
   await pay.getByRole('button', { name: '分开付', exact: true }).click()
   await expect(rows).toHaveCount(2)
@@ -1428,14 +1450,17 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   await expect(rows.nth(0).getByLabel('金额')).toHaveValue('88.00')
   await rows.nth(0).getByLabel('金额').fill('50.00')
   await expect(page.getByTestId('payment-status')).toContainText('还差 ¥38.00')
+  await expect(page.getByTestId('checkout')).toBeDisabled()
   await rows.nth(1).getByLabel('金额').fill('38.00')
-  await expect(page.getByTestId('payment-status')).toHaveText('✓ 正好付清')
+  await expect(page.getByTestId('payment-status')).toHaveText('金额已配齐，待结账')
 
   const checkout = page.waitForRequest(r => r.url().endsWith('/api/ops/checkout_orders'))
   await page.getByRole('button', { name: /^结账 ¥/ }).click()
   const body = (await checkout).postDataJSON() as { orders: { payments: { method: string, amount: string }[] }[] }
   expect(body.orders[0]!.payments).toEqual([{ method: 'wechat', amount: '50.00' }, { method: 'cash', amount: '38.00' }])
   await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
+  await expect(page.getByTestId('receipt')).toBeVisible()
+  expect(checkoutCalls).toBe(1)
 })
 
 test('今日已结的收款记录：现金登记退款要填原因', async ({ page }) => {

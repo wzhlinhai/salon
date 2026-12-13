@@ -4,6 +4,8 @@ const props = defineProps<{
   expected: string
   methods?: { label: string, value: string }[]
   resetKey?: number
+  issue?: string
+  submitting?: boolean
   // 收银台用：方式按钮和金额框都放大到 44 高，应收已经在上面用大字写了，这里不再重复；平时收起金额框（见下面 collapsed）。
   counter?: boolean
   // 建起来时默认点哪种方式（收银台有够付的计价卡时是卡余额），不给就是现金。之后变了不跟着改。
@@ -14,15 +16,7 @@ const touched = defineModel<boolean>('touched', { default: false })
 const defaultMethods = [{ label: '现金', value: 'cash' }, { label: '银联', value: 'unionpay' }, { label: '微信', value: 'wechat' }, { label: '支付宝', value: 'alipay' }]
 const methods = computed(() => props.methods ?? defaultMethods)
 const total = computed(() => payments.value.reduce((sum, p) => sum + cents(p.amount), 0))
-
-function cents(value: string) {
-  const n = Number(value || '0')
-  return Number.isFinite(n) ? Math.round(n * 100) : 0
-}
-
-function money(value: number) {
-  return `${Math.trunc(value / 100)}.${String(Math.abs(value % 100)).padStart(2, '0')}`
-}
+const paymentIssue = computed(() => props.issue ?? paymentAmountIssue(payments.value, props.expected))
 
 // 收银台平时只露一排付款方式（绝大多数单是一种方式付清）：点哪种就按应收全额收，金额框收起来；
 // 点「分开付」才展开成一行一种方式、各填金额。换单、改项目时收银台先清掉试算，本组件重建，回到收起、默认方式；
@@ -112,11 +106,15 @@ function remove(index: number) {
       </div>
       <UButton color="neutral" variant="ghost" class="-ms-2 text-muted hover:text-default" @click="add">添加收款方式</UButton>
     </template>
-    <!-- 付没付清一句话（样稿 19）：正好付清写绿勾，差多少、多了多少写橙字。 -->
-    <!-- 「分开付」跟在付清那句话的行尾：平时一排付款方式就够，一单分两种付时才点开。 -->
+    <!-- 金额是预填的。这里只说录入情况，结账成功由收银台收到回执后提示。 -->
     <div class="flex items-center justify-between gap-2">
-      <p v-if="total === cents(expected)" class="text-meta text-ink-green" data-testid="payment-status">✓ 正好付清</p>
-      <p v-else class="text-meta text-ink-orange tabular-nums" data-testid="payment-status">已录入 {{ yuanFixed(money(total)) }}，{{ total < cents(expected) ? '还差' : '多了' }} {{ yuanFixed(money(Math.abs(cents(expected) - total))) }}</p>
+      <p role="status" class="text-meta tabular-nums" :class="paymentIssue ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
+        <template v-if="submitting">结账中…</template>
+        <template v-else-if="paymentIssue">{{ paymentIssue }}</template>
+        <template v-else-if="!counter">已录入 {{ yuanFixed(money(total)) }}</template>
+        <template v-else-if="!total">无需补款，待结账</template>
+        <template v-else>{{ collapsed ? '待结账' : '金额已配齐，待结账' }}</template>
+      </p>
       <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" size="sm" class="-me-2 shrink-0 text-muted hover:text-default" @click="split">分开付</UButton>
     </div>
   </div>

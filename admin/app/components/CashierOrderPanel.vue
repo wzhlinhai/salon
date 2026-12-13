@@ -448,7 +448,6 @@ const expectedCash = computed(() => {
   if (!preview.value) return '0.00'
   return money(Math.max(0, cents(preview.value.net) - groupbuyTotal.value - countTotal.value))
 })
-const paidTotal = computed(() => payments.value.reduce((sum, p) => sum + cents(p.amount), 0))
 // 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则现金。只在收款区建起来时读一次，之后换卡不改已点的方式。
 const initialMethod = computed(() => {
   const card = cards.value.find(c => c.id === selectedCardID.value)
@@ -618,7 +617,7 @@ async function previewCheckout() {
 
 // 后端只在有卡余额付款时按计价卡打折（第一笔卡余额付款定计价卡）：选了计价卡却改用微信、现金付，
 // 或次卡、团购按卡价已经抵完、没有卡余额付款，都该按原价算。试算按哪张卡算的和眼下的收款对不上时，按收款重新试算一次。
-// 只换价钱，不动已经点好的付款方式：没分开付的按新待收收全额，分开付填过金额的留着，付清那句话会写还差多少。
+// 只换价钱，不动已经点好的付款方式：没分开付的按新待收收全额，分开付填过金额的留着，收款区会写还差多少。
 // 待收大于 0 却还没有收款行，是刚试算完、收款区还没填上默认方式的一瞬间，不算对不上。
 const usesCardBalance = computed(() => payments.value.some(p => p.method === 'card'))
 const pricingCardID = computed(() => usesCardBalance.value && !cardCoversAll.value ? selectedCardID.value : null)
@@ -655,6 +654,13 @@ watch(pricingMismatch, (mismatch) => {
   if (mismatch) void repriceForPayments()
 })
 
+// 提交校验和付款区的提示用同一个结果。计价未更新时保留点击结账重新试算的入口。
+const paymentIssue = computed(() => {
+  if (pricingMismatch.value) return '计价未更新，点结账重新试算'
+  if (usesCardBalance.value && !selectedCard.value) return '卡余额支付请先选择计价卡'
+  return paymentAmountIssue(payments.value, expectedCash.value)
+})
+
 async function checkout() {
   if (busy.value || !canCollect.value) return
   const target = order.value
@@ -665,14 +671,7 @@ async function checkout() {
     if (!previewLoading.value) void repriceForPayments()
     return
   }
-  if (paidTotal.value !== cents(expectedCash.value)) {
-    toast.add({ title: '收款合计必须等于现场补差', color: 'error' })
-    return
-  }
-  if (payments.value.some(p => p.method === 'card') && selectedCardID.value === NONE) {
-    toast.add({ title: '卡余额支付请先选择计价卡', color: 'error' })
-    return
-  }
+  if (paymentIssue.value) return
   const cashPayments: components['schemas']['PaymentInput'][] = payments.value.map(p => p.method === 'card'
     ? { method: 'card' as const, card_id: selectedCardID.value, amount: p.amount }
     : { method: p.method as components['schemas']['PaymentInput']['method'], amount: p.amount })
@@ -799,7 +798,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
             </div>
           </div>
 
-          <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }} · 实收 {{ yuanFixed(order.net) }}</p>
+          <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }} · 未结账</p>
 
           <div v-else class="space-y-3 pt-3">
             <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -831,10 +830,10 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
             </div>
             <template v-if="preview">
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
-              <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" />
+              <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <div class="flex gap-2">
                 <UButton size="lg" color="neutral" variant="outline" :disabled="busy" @click="hold">挂起</UButton>
-                <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy" @click="checkout">结账 {{ yuanFixed(expectedCash) }}</UButton>
+                <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账 {{ yuanFixed(expectedCash) }}</UButton>
               </div>
             </template>
           </div>
