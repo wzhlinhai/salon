@@ -51,13 +51,23 @@ const eventLabels: Record<AppointmentEvent['kind'], string> = {
 // 状态同时写在块里的文字上，不只靠颜色（DESIGN.md「颜色只留给有事的东西」）。
 function entryClass(entry: Appointment) {
   if (entry.kind === 'block') return 'hatch text-muted shadow-line'
-  if (entry.order_id && entry.status !== 'completed') return 'entry entry-serving'
+  if (serving(entry)) return 'entry entry-serving'
   if (lateMinutes(entry)) return 'entry entry-late'
   if (entry.status === 'pending') return 'entry bg-white ring-pending'
   if (entry.status === 'no_show') return 'entry bg-white ring-alert'
   if (entry.status === 'cancelled') return 'entry bg-white text-dimmed line-through'
   if (entry.status === 'completed') return 'entry bg-white text-muted'
   return 'entry bg-white'
+}
+
+// 预约挂着的单还开着就是在做：到店开单时预约就标完成并挂上这张单（设计审查 P1-9），单的状态后端带在 order 上
+// （并单时跟到最后并入的那张），还开着就画成正在做，结了写已结账，撤了写单已撤。
+function serving(entry: Appointment) {
+  return Boolean(entry.order_id) && (entry.status !== 'completed' || entry.order?.status === 'open')
+}
+
+function linkedOrderText(entry: Appointment) {
+  return entry.order?.status === 'voided' ? '单已撤' : '已结账'
 }
 
 // 到点没来的（只看今天），口径在 utils/storeClock.ts，和首页「接下来」共用。
@@ -71,9 +81,9 @@ function lateMinutes(entry: Appointment) {
 function entryLine(entry: Appointment) {
   if (entry.kind === 'block') return entry.note ?? ''
   let state = ''
-  if (entry.order_id && entry.status !== 'completed') state = '服务中'
+  if (serving(entry)) state = '服务中'
   else if (lateMinutes(entry)) state = '需联系'
-  else if (entry.status === 'completed') state = entry.order_id ? '已结账' : '完成'
+  else if (entry.status === 'completed') state = entry.order_id ? linkedOrderText(entry) : '完成'
   else if (entry.status !== 'confirmed') state = statusLabels[entry.status]
   return [entryItems(entry), state].filter(Boolean).join(' · ')
 }
@@ -198,10 +208,11 @@ function visibleEntries(staffID: string) {
 }
 
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
-// 从预约开出来的单已经画在预约块上（正在做），不再叠一块。
+// 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
+// 同一张单上的其他人（助理、改派的发型师）那一列照样画到店占用，免得看着空着被约进去。
 function visibleWalkIns(staffID: string) {
-  const booked = new Set(entries.value.map(entry => entry.order_id).filter(Boolean))
-  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(walk.order_id))
+  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id].filter(Boolean).map(orderID => `${entry.staff.id}:${orderID}`)))
+  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(`${staffID}:${walk.order_id}`))
 }
 
 function walkInTitle(walk: Walkin) {
@@ -632,6 +643,11 @@ onBeforeUnmount(() => {
 
 // 还能操作的预约才有底栏：完成、取消、爽约以后只剩查看。
 const detailActionable = computed(() => detail.value?.status === 'pending' || detail.value?.status === 'confirmed')
+// 到店开单：今天、已确认、还没挂单的预约，能开单、能看顾客的人才有（收银页要读这位顾客，设计审查 P1-9）。待确认的先点确认。
+const arrivalAllowed = computed(() => {
+  const entry = detail.value
+  return Boolean(entry?.customer && entry.kind === 'appointment' && entry.status === 'confirmed' && !entry.order_id && day.value === businessDate.value && can('order.create') && can('customer.view'))
+})
 const noShowAllowed = computed(() => {
   if (detail.value?.kind !== 'appointment' || detail.value.status !== 'confirmed') return false
   return now.value >= new Date(detail.value.starts_at).getTime()
@@ -1088,7 +1104,8 @@ function actorLabel(actor: Actor) {
               </p>
               <p v-if="detail.customer?.phone" class="text-meta text-muted tabular-nums">{{ detail.customer.phone }}</p>
             </div>
-            <span class="tag" :class="statusTag[detail.status]">{{ statusLabels[detail.status] }}</span>
+            <span v-if="serving(detail)" class="tag bg-tag-gray" data-testid="detail-serving">服务中</span>
+            <span v-else class="tag" :class="statusTag[detail.status]">{{ statusLabels[detail.status] }}</span>
           </div>
 
           <dl class="props -mx-2">
@@ -1106,7 +1123,11 @@ function actorLabel(actor: Actor) {
             <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-1 text-muted tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
             <template v-if="detail.order_id">
               <dt>收银单</dt>
-              <dd>已关联收银单</dd>
+              <dd>
+                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '在做' : linkedOrderText(detail) }}</template>
+                <template v-else>已关联收银单</template>
+              </dd>
             </template>
             <template v-if="detail.note">
               <dt>备注</dt>
@@ -1141,7 +1162,8 @@ function actorLabel(actor: Actor) {
           <div class="ms-auto flex gap-2">
             <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="outline" @click="askReschedule">改约</UButton>
             <UButton v-if="detail.kind === 'appointment' && detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :loading="detailSaving" @click="askComplete">完成</UButton>
+            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'outline' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
+            <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
           </div>
         </div>
       </template>

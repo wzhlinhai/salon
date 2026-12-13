@@ -43,9 +43,16 @@ func countingPool(t *testing.T, base *pgxpool.Pool, counter *queryCounter) *pgxp
 func TestListAppointmentsQueryCount(t *testing.T) {
 	s := openBooking(t)
 	oneDay := settings.Date(s.Now()).AddDate(0, 0, 1)
-	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "10:00")})
+	// 每条预约都挂一张单，挂单现状那一查也在算的里头（设计审查 P1-9）。
+	items := []any{map[string]any{"item_id": s.item, "staff": []any{}}}
+	linked := func(starts time.Time) {
+		appointment := s.booked(map[string]any{"staff_id": s.staff, "starts_at": starts})
+		order := s.call("open_order", map[string]any{"customer_id": s.customer, "gender": "female", "designated": false, "items": items}, 200)
+		s.call("complete_appointment", map[string]any{"id": appointment["id"], "order_id": order["id"]}, 200)
+	}
+	linked(s.at(1, "10:00"))
 	for _, clock := range []string{"12:00", "14:00", "16:00"} {
-		s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(2, clock)})
+		linked(s.at(2, clock))
 	}
 	counter := &queryCounter{}
 	pool := countingPool(t, s.Pool, counter)

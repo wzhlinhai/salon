@@ -5169,6 +5169,7 @@ export interface components {
             /** @enum {string} */
             kind: "appointment" | "block";
             note: string | null;
+            order: components["schemas"]["AppointmentOrder"] | null;
             order_id: string | null;
             staff: components["schemas"]["Ref"];
             /** Format: date-time */
@@ -5226,6 +5227,11 @@ export interface components {
         AppointmentList: {
             entries: components["schemas"]["Appointment"][];
             walk_ins: components["schemas"]["WalkinOccupancyView"][];
+        };
+        AppointmentOrder: {
+            id: string;
+            /** @enum {string} */
+            status: "open" | "paid" | "voided" | "merged";
         };
         AppointmentRef: {
             /** @description 已经确定是哪个预约时的编号；不确定不要填，后端按顾客和日子找 */

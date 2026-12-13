@@ -86,9 +86,10 @@ type AppointmentEvent struct {
 	CreatedAt    time.Time        `json:"created_at"`
 }
 
-// TransformSchema 声明私约占位没有关联顾客。
+// TransformSchema 声明私约占位没有关联顾客、没挂单的预约没有单。
 func (Appointment) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 	s.Properties["customer"] = &huma.Schema{AnyOf: []*huma.Schema{s.Properties["customer"], {Type: "null"}}}
+	s.Properties["order"] = &huma.Schema{AnyOf: []*huma.Schema{s.Properties["order"], {Type: "null"}}}
 	return s
 }
 
@@ -96,6 +97,7 @@ func (Appointment) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema
 type Appointment struct {
 	Customer  *AppointmentCustomer `json:"customer" doc:"私约占位不关联顾客"`
 	OrderID   *uuid.UUID           `json:"order_id" nullable:"true"`
+	Order     *AppointmentOrder    `json:"order" doc:"挂着的单现在怎样；没挂单为空"`
 	Note      *string              `json:"note" nullable:"true" aitext:"customer"`
 	ID        uuid.UUID            `json:"id"`
 	Kind      string               `json:"kind" enum:"appointment,block"`
@@ -107,6 +109,13 @@ type Appointment struct {
 	CreatedAt time.Time            `json:"created_at"`
 	Items     []AppointmentItem    `json:"items"`
 	Events    []AppointmentEvent   `json:"events"`
+}
+
+// AppointmentOrder 是预约挂着的单现在的样子。单被并进另一张时 ID 是最后并入的那张，状态也取那张的，
+// 预约页靠它分清单还开着（服务中、能去收银）、已结还是已撤（设计审查 P1-9：到店开单时预约就完成并挂上单）。
+type AppointmentOrder struct {
+	ID     uuid.UUID `json:"id"`
+	Status string    `json:"status" enum:"open,paid,voided,merged"`
 }
 
 // AppointmentList 是某个日期范围内的预约和占位。
