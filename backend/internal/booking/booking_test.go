@@ -288,28 +288,48 @@ func TestAppointmentShowsLinkedOrderState(t *testing.T) {
 	}
 	expectOrder("complete", completed["order"], first["id"], "open")
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
-	listed := func() any {
-		list := s.call("list_appointments", map[string]any{"from": day, "to": day}, 200)
-		for _, entry := range list["entries"].([]any) {
-			if row := entry.(map[string]any); row["id"] == appointment["id"] {
-				return row["order"]
+	owner := s.MustCaller(s.Owner)
+	// 读的两条（列表、单条）HTTP 和 AI 两个通道都看一遍。
+	reads := func(where string, orderID any, status string) {
+		t.Helper()
+		for _, ch := range s.Channels() {
+			list := ch.Call(t, owner, "list_appointments", map[string]any{"from": day, "to": day})
+			if list.Status != 200 {
+				t.Fatal(ch.Name, list)
 			}
+			found := false
+			for _, entry := range list.Body["entries"].([]any) {
+				if row := entry.(map[string]any); row["id"] == appointment["id"] {
+					found = true
+					expectOrder(ch.Name+" list "+where, row["order"], orderID, status)
+				}
+			}
+			if !found {
+				t.Fatalf("%s: appointment not listed", ch.Name)
+			}
+			got := ch.Call(t, owner, "get_appointment", map[string]any{"id": appointmentID})
+			if got.Status != 200 {
+				t.Fatal(ch.Name, got)
+			}
+			expectOrder(ch.Name+" get "+where, got.Body["order"], orderID, status)
 		}
-		t.Fatal("appointment not listed")
-		return nil
 	}
-	expectOrder("list open", listed(), first["id"], "open")
+	reads("open", first["id"], "open")
 
+	// 并进第二张，第二张再并进第三张：顺着并单链找到最后那张。
 	second := s.call("open_order", map[string]any{"customer_id": s.customer, "gender": "female", "designated": false, "items": items}, 200)
-	merged := s.call("merge_orders", map[string]any{"order_id": second["id"], "merged_order_ids": []any{first["id"]}}, 200)
-	expectOrder("get merged", s.call("get_appointment", map[string]any{"id": appointmentID}, 200)["order"], second["id"], "open")
+	s.call("merge_orders", map[string]any{"order_id": second["id"], "merged_order_ids": []any{first["id"]}}, 200)
+	reads("merged once", second["id"], "open")
+	third := s.call("open_order", map[string]any{"customer_id": s.customer, "gender": "female", "designated": false, "items": items}, 200)
+	merged := s.call("merge_orders", map[string]any{"order_id": third["id"], "merged_order_ids": []any{second["id"]}}, 200)
+	reads("merged twice", third["id"], "open")
 
 	s.call("checkout_orders", map[string]any{"orders": []any{map[string]any{
-		"order_id": second["id"], "payments": []any{map[string]any{"method": "cash", "amount": merged["receivable"]}},
+		"order_id": third["id"], "payments": []any{map[string]any{"method": "cash", "amount": merged["receivable"]}},
 	}}}, 200)
-	expectOrder("list paid", listed(), second["id"], "paid")
-	s.call("void_order", map[string]any{"order_id": second["id"], "reason": "录入错误"}, 200)
-	expectOrder("get voided", s.call("get_appointment", map[string]any{"id": appointmentID}, 200)["order"], second["id"], "voided")
+	reads("paid", third["id"], "paid")
+	s.call("void_order", map[string]any{"order_id": third["id"], "reason": "录入错误"}, 200)
+	reads("voided", third["id"], "voided")
 }
 
 func TestStylistSelfScope(t *testing.T) {
