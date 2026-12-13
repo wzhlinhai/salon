@@ -1,5 +1,6 @@
 import type { components } from '~/utils/api'
-import { yuanFixed } from './money'
+import { formatStamp } from './datetime'
+import { yuan, yuanFixed } from './money'
 
 type Order = components['schemas']['Order']
 
@@ -32,10 +33,22 @@ export function orderItemNames(order: Order) {
   return order.items.filter(i => !i.removed_at).map(i => i.item_name).join('、') || '无项目'
 }
 
-// 挂单下拉的一行：顾客 · 项目 · 应收。
-export function openOrderOption(order: Order, customerName: (id: string) => string) {
-  return { label: `${customerName(order.customer_id)} · ${orderItemNames(order)} · 应收 ${order.receivable}`, value: order.id }
+// 团购券的两个关联入口共用「进行中」的辨认线索。短单号仅用于核对，关联始终用完整 ID。
+export function openOrderOption(order: Order, customer: string, staff: string, showID: boolean) {
+  return {
+    value: order.id,
+    label: `${customer} · ${orderItemNames(order)}`,
+    detail: [
+      `${formatStamp(order.opened_at)} 开单`,
+      staff,
+      `应收 ${yuan(order.receivable)}`,
+      order.backfill ? `补录 ${order.business_date}` : '',
+      showID ? `单号 ${order.id.slice(0, 8)}` : ''
+    ].filter(Boolean)
+  }
 }
+
+export type CouponOrderOption = ReturnType<typeof openOrderOption>
 
 // 每做完一步把光标放回扫码框，扫码枪接着就能扫下一张。手机宽度（设计审查 P2-20）
 // 单子在扫码框下面，光标回去时不把页面拉回顶上，免得刚滚到的当前单又跑走。

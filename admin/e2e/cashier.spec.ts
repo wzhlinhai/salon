@@ -1024,14 +1024,114 @@ test('项目写成功后先清空旧试算', async ({ page }) => {
   await expect(page.getByTestId('cash-expected')).toHaveCount(0)
 })
 
-test('暂不开单后不保留上次关联的挂单', async ({ page }) => {
-  const { token, suffix, staff, item, customer } = await seed()
+test('同名同项目的团购券：当场关联和事后补关联都只认手选的那张单', async ({ page }) => {
+  const { token, suffix, staff, item, customer, phone: number } = await seed()
+  const front = await hire('前台')
+  const otherNumber = `138${number.slice(3, 7)}${(Number(number[7]) + 1) % 10}${number.slice(-3)}`
+  const other = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customer.name, phone: otherNumber })
+  const deal = await api<{ id: string, name: string }>(token, 'create_groupbuy_deal', {
+    platform: 'meituan', name: `选单券${suffix}`, purchase_price: '59.00', item_id: item.id
+  })
+  const open = (customerID: string) => api<{ id: string, opened_at: string }>(token, 'open_order', {
+    customer_id: customerID, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  const first = await open(customer.id)
+  const target = await open(customer.id)
+  // 刚好跨整分时补一张，让同一位顾客总有两张看起来完全一样的单。
+  const twin = first.opened_at.slice(0, 16) === target.opened_at.slice(0, 16) ? first : await open(customer.id)
+  const later = await open(other.customer.id)
+  await login(page, front.account, front.password)
+  await page.goto('/cashier')
+  const scan = page.getByLabel('扫码或输入手机号、券码')
+  const panel = page.getByTestId('coupon-panel')
+  const redeem = async (code: string) => {
+    await scan.fill(code)
+    await scan.press('Enter')
+    const redeemed = page.waitForResponse(r => r.url().endsWith('/api/ops/redeem_coupon'))
+    await panel.getByRole('button', { name: '核销', exact: true }).click()
+    const row = await (await redeemed).json()
+    expect(row.coupon_code).toBe(code)
+    return row.id
+  }
+  const links: { order_id: string, redemption_id: string, deal_id: string }[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/link_coupon_order')) links.push(request.postDataJSON())
+  })
+  const inlineID = await redeem(`now-${suffix}`)
+  await pickDeal(page, deal.name)
+  const select = panel.getByRole('combobox', { name: '关联挂单' })
+  const submit = panel.getByRole('button', { name: '关联挂单', exact: true })
+  await expect(submit).toBeDisabled()
+  await select.click()
+  const options = page.getByRole('option').filter({ hasText: customer.name })
+  const chosen = options.filter({ hasText: target.id.slice(0, 8) })
+  await expect(options.filter({ hasText: twin.id.slice(0, 8) })).toHaveCount(1)
+  for (const text of [`尾号 ${number.slice(-4)}`, item.name, staff.name, '开单', '应收 ¥88']) await expect(chosen).toContainText(text)
+  await expect(chosen).not.toContainText(number)
+  await chosen.press('Enter')
+  await expect(select).toContainText(`单号 ${target.id.slice(0, 8)}`)
+  expect(links).toHaveLength(0)
+
+  // 真实写入测试库，只拦住返回。等待时不能把选择换成别的单，收到结果后打开提交的单。
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/ops/link_coupon_order', async (route) => {
+    const response = await route.fetch()
+    await gate
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await submit.click()
+    await expect(select).toBeDisabled()
+    await expect(panel.getByTestId('coupon-deal')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(page.locator(`[data-order-id="${target.id}"]`)).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByTestId('order-groupbuy')).toContainText(deal.name)
+  const code = `later-${suffix}`
+  const laterID = await redeem(code)
+  await panel.getByRole('button', { name: '暂不开单' }).click()
+  const row = page.getByTestId('unlinked-coupons').locator('div').filter({ hasText: code }).last()
+  await row.getByRole('button', { name: '关联挂单' }).click()
+  const dialog = page.getByRole('dialog', { name: '关联团购券到挂单' })
+  await pickDeal(page, deal.name, '关联团购商品')
+  const deferred = dialog.getByRole('combobox', { name: '关联到挂单' })
+  const save = dialog.getByRole('button', { name: '关联', exact: true })
+  await expect(save).toBeDisabled()
+  await deferred.click()
+  const tail = `尾号 ${otherNumber.slice(-4)}`
+  await options.filter({ hasText: tail }).click()
+  await expect(deferred).toContainText(tail)
+  await expect(deferred).not.toContainText(otherNumber)
+  expect(links).toHaveLength(1)
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  expect(links).toEqual([
+    { order_id: target.id, redemption_id: inlineID, deal_id: deal.id },
+    { order_id: later.id, redemption_id: laterID, deal_id: deal.id }
+  ])
+  const groupbuy = async (id: string) => (await api<{ groupbuy: { redemption_id: string }[] }>(token, 'get_order', { id })).groupbuy.map(row => row.redemption_id)
+  expect(await groupbuy(twin.id)).toEqual([])
+  expect(await groupbuy(target.id)).toEqual([inlineID])
+  expect(await groupbuy(later.id)).toEqual([laterID])
+})
+
+test('暂不开单、直接换券和原挂单已结都不保留旧的关联选择', async ({ page }) => {
+  const { token, suffix, staff, item, customer, phone: number } = await seed()
   await api(token, 'create_groupbuy_deal', {
     platform: 'meituan', name: `重置券${suffix}`, purchase_price: '59.00', item_id: item.id
   })
-  await api(token, 'open_order', {
+  const order = await api<{ id: string }>(token, 'open_order', {
     customer_id: customer.id, gender: 'female', designated: false,
     items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  const linkRequests: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/ops/link_coupon_order')) linkRequests.push(r.url())
   })
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
@@ -1051,6 +1151,32 @@ test('暂不开单后不保留上次关联的挂单', async ({ page }) => {
   // 商品选上了，只差挂单：上一张券选的挂单没留下，「关联挂单」还点不了。
   await pickDeal(page, `重置券${suffix}`)
   await expect(page.getByTestId('coupon-panel').getByRole('button', { name: '关联挂单', exact: true })).toBeDisabled()
+  // 不点「暂不开单」就直接扫码换券，也要重新选择。仅改输入框文字则保留原券。
+  const submit = page.getByTestId('coupon-panel').getByRole('button', { name: '关联挂单', exact: true })
+  const choose = async () => {
+    await orderSelect.click()
+    await page.getByRole('option', { name: new RegExp(customer.name) }).click()
+    await expect(submit).toBeEnabled()
+  }
+  await choose()
+  await scan.fill(`reset-${suffix}-3`)
+  await expect(orderSelect).toContainText(customer.name)
+  await scan.press('Enter')
+  await page.getByRole('button', { name: '核销', exact: true }).click()
+  await pickDeal(page, `重置券${suffix}`)
+  await expect(orderSelect).toHaveText('选择挂单')
+  await expect(submit).toBeDisabled()
+
+  // 同事结掉原单，查人重读列表后不露出完整 ID，不自动换单，也不允许提交。
+  await choose()
+  await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: '88.00' }] }] })
+  const refreshed = page.waitForResponse(r => r.url().endsWith('/api/ops/list_open_orders'))
+  await scan.fill(number)
+  await scan.press('Enter')
+  await refreshed
+  await expect(orderSelect).toHaveText('选择挂单')
+  await expect(submit).toBeDisabled()
+  expect(linkRequests).toHaveLength(0)
 })
 
 test('券码扫描丢弃未完成的手机号搜索', async ({ page }) => {
