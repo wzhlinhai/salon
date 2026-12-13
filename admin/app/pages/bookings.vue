@@ -51,13 +51,18 @@ const eventLabels: Record<AppointmentEvent['kind'], string> = {
 // 状态同时写在块里的文字上，不只靠颜色（DESIGN.md「颜色只留给有事的东西」）。
 function entryClass(entry: Appointment) {
   if (entry.kind === 'block') return 'hatch text-muted shadow-line'
-  if (entry.order_id && entry.status !== 'completed') return 'entry entry-serving'
+  if (serving(entry)) return 'entry entry-serving'
   if (lateMinutes(entry)) return 'entry entry-late'
   if (entry.status === 'pending') return 'entry bg-white ring-pending'
   if (entry.status === 'no_show') return 'entry bg-white ring-alert'
   if (entry.status === 'cancelled') return 'entry bg-white text-dimmed line-through'
   if (entry.status === 'completed') return 'entry bg-white text-muted'
   return 'entry bg-white'
+}
+
+// 预约挂着的单还开着就是在做：到店开单时预约就标完成并挂上这张单（设计审查 P1-9），单还在挂单里（日历上有它的到店占用）就画成正在做，结了才写已结账。
+function serving(entry: Appointment) {
+  return Boolean(entry.order_id) && (entry.status !== 'completed' || openOrderIDs.value.has(entry.order_id!))
 }
 
 // 到点没来的（只看今天），口径在 utils/storeClock.ts，和首页「接下来」共用。
@@ -71,7 +76,7 @@ function lateMinutes(entry: Appointment) {
 function entryLine(entry: Appointment) {
   if (entry.kind === 'block') return entry.note ?? ''
   let state = ''
-  if (entry.order_id && entry.status !== 'completed') state = '服务中'
+  if (serving(entry)) state = '服务中'
   else if (lateMinutes(entry)) state = '需联系'
   else if (entry.status === 'completed') state = entry.order_id ? '已结账' : '完成'
   else if (entry.status !== 'confirmed') state = statusLabels[entry.status]
@@ -97,6 +102,7 @@ const items = ref<Item[]>([])
 const entries = ref<Appointment[]>([])
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
 const walkIns = ref<Walkin[]>([])
+const openOrderIDs = computed(() => new Set(walkIns.value.map(walk => walk.order_id)))
 const loading = ref(false)
 const showCancelled = ref(true)
 const dayGuard = useRequestGuard()
@@ -632,6 +638,11 @@ onBeforeUnmount(() => {
 
 // 还能操作的预约才有底栏：完成、取消、爽约以后只剩查看。
 const detailActionable = computed(() => detail.value?.status === 'pending' || detail.value?.status === 'confirmed')
+// 到店开单：今天、已确认、还没挂单的预约，能开单的人才有（设计审查 P1-9）。待确认的先点确认。
+const arrivalAllowed = computed(() => {
+  const entry = detail.value
+  return Boolean(entry && entry.kind === 'appointment' && entry.status === 'confirmed' && !entry.order_id && day.value === businessDate.value && can('order.create'))
+})
 const noShowAllowed = computed(() => {
   if (detail.value?.kind !== 'appointment' || detail.value.status !== 'confirmed') return false
   return now.value >= new Date(detail.value.starts_at).getTime()
@@ -1106,7 +1117,10 @@ function actorLabel(actor: Actor) {
             <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-1 text-muted tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
             <template v-if="detail.order_id">
               <dt>收银单</dt>
-              <dd>已关联收银单</dd>
+              <dd>
+                <NuxtLink v-if="can('order.create') && openOrderIDs.has(detail.order_id)" :to="`/cashier?order=${detail.order_id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <template v-else>已关联收银单</template>
+              </dd>
             </template>
             <template v-if="detail.note">
               <dt>备注</dt>
@@ -1141,7 +1155,8 @@ function actorLabel(actor: Actor) {
           <div class="ms-auto flex gap-2">
             <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="outline" @click="askReschedule">改约</UButton>
             <UButton v-if="detail.kind === 'appointment' && detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :loading="detailSaving" @click="askComplete">完成</UButton>
+            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'outline' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
+            <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
           </div>
         </div>
       </template>

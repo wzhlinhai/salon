@@ -8,6 +8,7 @@ type Customer = components['schemas']['Customer']
 type Item = components['schemas']['Item']
 type Deal = components['schemas']['Deal']
 type Redemption = components['schemas']['Redemption']
+type Appointment = components['schemas']['Appointment']
 
 const props = defineProps<{
   items: Item[]
@@ -34,9 +35,13 @@ const paperDate = ref('')
 const rows = ref<OrderItemRow[]>([])
 const pendingRedemption = ref<Redemption | null>(null)
 const pendingDeal = ref<Deal | null>(null)
+// 预约到店开单（设计审查 P1-9）：项目和发型师从预约带过来，开好单接着把预约标完成并关联这张单（两次请求，挂不上会提示去预约页手动完成）。
+const pendingAppointment = ref<Appointment | null>(null)
 
 // itemIDs：从顾客档案「照这个开单」带来的上次项目，只预填项目，做的人照常选。
-function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = []) {
+// appointment：从预约详情「到店开单」来，项目按预约的顺序预填，发型师等在岗状态读到后填进他那个岗位。
+function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null) {
+  if (appointment) itemIDs = [...appointment.items].sort((a, b) => a.position - b.position).map(item => item.item_id)
   form.begin(() => {
     finding.value = false
     customer.value = who
@@ -46,12 +51,28 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
     paperDate.value = props.businessDate ? addDays(props.businessDate, -1) : ''
     pendingDeal.value = deal
     pendingRedemption.value = redemption
+    pendingAppointment.value = appointment
     const preset = itemIDs.filter(id => props.items.some(item => item.id === id))
     rows.value = deal
       ? [{ item_id: deal.item_id, staff: {} }]
       : preset.map(id => ({ item_id: id, staff: {} }))
   })
-  void staffFloor.load()
+  void staffFloor.load().then(() => {
+    if (appointment && open.value && pendingAppointment.value?.id === appointment.id) placeStaff(appointment.staff.id)
+  })
+}
+
+// 预约的发型师放进每个项目里和他岗位一样的那一格；对不上就放第一个必填岗位，再没有就放第一格。
+// 没有 queue.view 读不到岗位时也按必填、第一格放。已经有人选了的项目不动；停用了的发型师不填。
+function placeStaff(staffID: string) {
+  if (!props.staffItems.some(option => option.value === staffID)) return
+  const positionID = staffFloor.floor.value?.staff.find(person => person.staff.id === staffID)?.position_id
+  for (const row of rows.value) {
+    if (Object.values(row.staff).some(Boolean)) continue
+    const positions = [...(props.items.find(item => item.id === row.item_id)?.positions ?? [])].sort((a, b) => a.slot - b.slot)
+    const slot = positions.find(p => p.position_id === positionID) ?? positions.find(p => p.required) ?? positions[0]
+    if (slot) row.staff[slot.slot] = staffID
+  }
 }
 
 function pickCustomer(who: Customer) {
@@ -96,7 +117,7 @@ async function save() {
         customer_id: customer.value?.id,
         gender: gender.value,
         designated: designated.value,
-        paper_date: backfill.value ? paperDate.value : undefined,
+        paper_date: backfill.value && !pendingAppointment.value ? paperDate.value : undefined,
         items: inputItems
       }
     })
@@ -105,7 +126,19 @@ async function save() {
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
-    toast.add({ title: '已开单', color: 'success' })
+    const appointment = pendingAppointment.value
+    if (appointment) {
+      const linked = await api.POST('/api/ops/complete_appointment', { body: { id: appointment.id, order_id: data.id } })
+      if (!current()) return
+      if (linked.error) {
+        // 单已经开好了，只是没挂上预约：说清楚，让人去预约页手动完成。
+        toast.add({ title: '已开单，但没能挂回预约', description: `${errorText(linked.error)}。可以在预约页点「完成」选这张单。`, color: 'warning' })
+      } else {
+        toast.add({ title: '已开单，预约已挂上这张单', color: 'success' })
+      }
+    } else {
+      toast.add({ title: '已开单', color: 'success' })
+    }
     open.value = false
     emit('opened', data, false)
   })
@@ -152,12 +185,13 @@ defineExpose({ begin, open })
           </div>
           <CustomerPicker v-if="finding" class="mt-2" @picked="pickCustomer" @cancel="finding = false" />
         </div>
+        <p v-if="pendingAppointment" class="text-meta text-muted" data-testid="open-order-appointment">按 {{ storeTime(pendingAppointment.starts_at) }} 找{{ pendingAppointment.staff.name }}的预约开单，开好后这条预约就算到店。</p>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" :floor="staffFloor.floor.value" :status-of="staffFloor.statusOf" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <UCheckbox v-model="designated" label="顾客指定" />
-          <UCheckbox v-if="!pendingDeal" v-model="backfill" label="补录手工单" />
+          <UCheckbox v-if="!pendingDeal && !pendingAppointment" v-model="backfill" label="补录手工单" />
         </div>
-        <UFormField v-if="backfill && !pendingDeal" label="原单营业日" :help="`最多补录最近 ${backfillMaxDays} 个营业日`">
+        <UFormField v-if="backfill && !pendingDeal && !pendingAppointment" label="原单营业日" :help="`最多补录最近 ${backfillMaxDays} 个营业日`">
           <DateInput v-model="paperDate" :max="businessDate" :aria-label="'原单营业日'" />
         </UFormField>
       </div>

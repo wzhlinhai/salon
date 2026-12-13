@@ -72,7 +72,8 @@ async function init() {
   if (!await openFromQuery()) focusScan()
 }
 
-// 网址带 ?open= 时直接开单：walkin 是散客；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目。
+// 网址带 ?open= 时直接开单：walkin 是散客；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目；
+// appointment 是从预约详情「到店开单」来，顾客、项目、发型师照预约带过来，开好单挂回这条预约。
 // 已经在收银页时从全局搜索再来一次，页面不重新挂载，所以也盯着网址。开了单返回 true。
 async function openFromQuery() {
   const current = initGuard.hold()
@@ -99,6 +100,34 @@ async function openFromQuery() {
       return true
     }
     openOrderModal.value?.begin(res.data, null, null, itemIDs)
+    return true
+  }
+  if (route.query.open === 'appointment' && typeof route.query.appointment === 'string') {
+    const appointmentID = route.query.appointment
+    await router.replace({ query: { ...route.query, open: undefined, appointment: undefined } })
+    if (openOrderModal.value?.open) {
+      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
+      return true
+    }
+    const found = await api.POST('/api/ops/get_appointment', { body: { id: appointmentID } })
+    if (!current()) return true
+    const appointment = found.data
+    if (!appointment) {
+      toast.add({ title: errorText(found.error), color: 'error' })
+      return true
+    }
+    // 别人刚在预约页点了完成、取消或者已经开过单：不再开第二张。
+    if (appointment.kind !== 'appointment' || appointment.status !== 'confirmed' || appointment.order_id || !appointment.customer) {
+      toast.add({ title: '这条预约已经不能到店开单了', description: '可能刚被完成、取消或已经开过单', color: 'warning' })
+      return true
+    }
+    const res = await api.POST('/api/ops/get_customer', { body: { id: appointment.customer.id } })
+    if (!current()) return true
+    if (!res.data) {
+      toast.add({ title: errorText(res.error), color: 'error' })
+      return true
+    }
+    openOrderModal.value?.begin(res.data, null, null, [], appointment)
     return true
   }
   // 预约页点到店占用带 ?order=：直接选中这张挂单；已经结了或撤了就说一声。
