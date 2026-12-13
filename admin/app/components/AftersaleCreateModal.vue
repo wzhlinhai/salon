@@ -27,6 +27,7 @@ const { open: formOpen, saving } = form
 const NONE = '__none__'
 const date = ref('')
 const orders = ref<Order[]>([])
+const staffNames = shallowRef(new Map<string, string>())
 const ordersLoading = ref(false)
 const ordersGuard = useRequestGuard()
 const orderID = ref(NONE)
@@ -39,9 +40,25 @@ const reason = ref('')
 const lines = ref<Line[]>([])
 
 const minDate = computed(() => addDays(props.businessDate, -props.windowDays))
+
+// 同名、未识别顾客可能点了同一个项目。选单和选中后都跟小票核对前八位，查询、提交仍用完整 ID。
+function orderIdentity(order: Order) {
+  const ids = order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id))
+  const staff = [...new Set(ids)].map(id => id && staffNames.value.get(id)).filter(Boolean)
+  return [
+    `单号 ${order.id.slice(0, 8)}`,
+    Number.isFinite(Date.parse(order.opened_at)) ? `${formatStamp(order.opened_at)} 开单` : '',
+    staff.join('、')
+  ].filter(Boolean).join(' · ')
+}
+
 const orderItems = computed(() => [
-  { label: ordersLoading.value ? '加载中…' : (orders.value.length ? '选择原单' : '当日没有已结账订单'), value: NONE },
-  ...orders.value.map(o => ({ label: `${props.customerName(o.customer_id)} · ${orderItemNames(o)} · 应收 ${o.receivable}`, value: o.id }))
+  { label: ordersLoading.value ? '加载中…' : (orders.value.length ? '选择原单' : '当日没有已结账订单'), value: NONE, detail: '' },
+  ...orders.value.map(o => ({
+    label: `${props.customerName(o.customer_id)} · ${orderItemNames(o)} · 应收 ${yuan(o.receivable)}`,
+    detail: orderIdentity(o),
+    value: o.id
+  }))
 ])
 const typeItems = (Object.keys(aftersaleTypeLabels) as Aftersale['type'][]).map(value => ({ value, label: aftersaleTypeLabels[value] }))
 const refund = computed(() => isRefundType(type.value))
@@ -64,7 +81,7 @@ const status = computed(() => {
 })
 
 const blocked = computed(() => {
-  if (orderID.value === NONE || !refundable.value) return '先选原单'
+  if (!picked.value || picked.value.business_date !== date.value || !refundable.value) return '先选原单'
   if (!refundable.value.within_window) return `已过售后期限（到 ${shortDate(refundable.value.window_ends_on)}）`
   if (!reason.value.trim()) return '请填写原因'
   if (refund.value) {
@@ -78,16 +95,26 @@ const blocked = computed(() => {
 
 async function loadOrders(day: string) {
   const current = ordersGuard.next()
+  orders.value = []
+  if (!day) {
+    ordersLoading.value = false
+    return
+  }
   ordersLoading.value = true
   try {
-    const { data, error } = await api.POST('/api/ops/list_orders', { body: { business_date: day, status: 'paid', limit: 100 } })
+    const [{ data, error }, staff] = await Promise.all([
+      api.POST('/api/ops/list_orders', { body: { business_date: day, status: 'paid', limit: 100 } }),
+      api.POST('/api/ops/list_staff_options', { body: {} })
+    ])
     if (!current()) return
+    staffNames.value = new Map(staff.data?.staff.map(s => [s.id, s.name]))
     if (!data) {
-      orders.value = []
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
-    await props.resolveNames(data.items.map(o => o.customer_id))
+    const ids = data.items.map(o => o.customer_id)
+    if (pinned.value?.business_date === day) ids.push(pinned.value.customer_id)
+    await props.resolveNames(ids)
     if (!current()) return
     orders.value = data.items
   } finally {
@@ -142,7 +169,7 @@ function pickMethod(line: Line, method: Method) {
 }
 
 watch(date, (day) => {
-  if (!formOpen.value || !day) return
+  if (!formOpen.value) return
   if (orderID.value !== NONE && orders.value.every(o => o.id !== orderID.value || o.business_date !== day)) orderID.value = NONE
   void loadOrders(day)
 })
@@ -153,10 +180,13 @@ watch(type, fillLines)
 watch(open, async (value) => {
   if (!value) {
     formOpen.value = false
+    ordersGuard.invalidate()
+    refundableGuard.invalidate()
     return
   }
   form.begin(() => {
     orders.value = []
+    staffNames.value = new Map()
     pinned.value = undefined
     orderID.value = NONE
     refundable.value = undefined
@@ -213,19 +243,25 @@ async function save() {
       <div class="space-y-5" data-testid="aftersale-form">
         <div v-if="picked" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2" data-testid="aftersale-order-strip">
           <PersonAvatar :name="customerName(picked.customer_id)" />
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-sm">
+          <div class="min-w-0 flex-1 wrap-anywhere">
+            <p class="text-sm">
               <span class="font-semibold">{{ customerName(picked.customer_id) }}</span>
               <span class="text-muted tabular-nums"> · {{ shortDate(picked.business_date) }} · 应收 {{ yuan(picked.receivable) }}</span>
             </p>
-            <p class="truncate text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
+            <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
+            <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
           </div>
           <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
         </div>
-        <div v-else class="grid grid-cols-[10rem_minmax(0,1fr)] gap-4">
+        <div v-else class="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
           <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>
           <UFormField label="原单">
-            <USelect v-model="orderID" :items="orderItems" class="w-full" aria-label="原单" data-testid="aftersale-order" />
+            <USelect v-model="orderID" :items="orderItems" :disabled="ordersLoading || !date" class="w-full" aria-label="原单" data-testid="aftersale-order" :ui="{ itemLabel: 'whitespace-normal wrap-anywhere' }">
+              <template #item-label="{ item }">
+                {{ item.label }}
+                <span v-if="item.detail" class="block text-meta text-muted tabular-nums">{{ item.detail }}</span>
+              </template>
+            </USelect>
           </UFormField>
         </div>
         <p v-if="refundable && !refundable.within_window" class="text-sm text-ink-red" data-testid="aftersale-expired">

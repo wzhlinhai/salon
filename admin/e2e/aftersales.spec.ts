@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 // 售后页：看板三列，办售后从原单开始，批准、拒绝在详情侧滑里做。
-type Order = { id: string, net: string, business_date: string }
+type Order = { id: string, net: string, business_date: string, opened_at: string }
 
 async function seed(payments: (order: Order, card: { id: string }) => object[]) {
   const token = await apiLogin(owner.account, owner.password)
@@ -21,7 +21,7 @@ async function seed(payments: (order: Order, card: { id: string }) => object[]) 
     items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
   })
   await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: payments(order, card) }] })
-  return { token, customer, item, card, type, order }
+  return { token, customer, item, card, type, order, staff }
 }
 
 function lane(page: Page, status: string) {
@@ -30,6 +30,56 @@ function lane(page: Page, status: string) {
 
 function cardOf(page: Page, status: string, customer: string) {
   return lane(page, status).getByTestId('aftersale-card').filter({ hasText: customer })
+}
+
+for (const role of ['老板', '店长']) {
+  test(`${role}按小票选售后原单：同名和未识别顾客的同价项目，换单前后都能核对`, async ({ page }) => {
+    const { token, customer, item, order, staff } = await seed(o => cash(o.net))
+    const colleague = await hire('发型师')
+    const rows = [{ order, name: customer.name, staff }]
+    for (const [name, worker, phone] of [
+      [customer.name, colleague, `136${String(Date.now()).slice(-8)}`],
+      ['未识别顾客', staff, undefined],
+      ['未识别顾客', colleague, undefined]
+    ] as const) {
+      const c = await api<{ customer: { id: string } }>(token, 'create_customer', phone ? { name, phone } : {})
+      const other = await api<Order>(token, 'open_order', {
+        customer_id: c.customer.id, gender: 'female', designated: false,
+        items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: worker.id }] }]
+      })
+      await api(token, 'checkout_orders', { orders: [{ order_id: other.id, payments: cash(other.net) }] })
+      rows.push({ order: other, name, staff: worker })
+    }
+    const user = role === '老板' ? owner : await hire('店长')
+    if (role === '店长') await page.setViewportSize({ width: 390, height: 844 })
+    await login(page, user.account, user.password)
+    await page.goto('/aftersales')
+    await page.getByTestId('aftersale-new').click()
+    const dialog = page.getByRole('dialog', { name: '新建售后单' })
+    const strip = dialog.getByTestId('aftersale-order-strip')
+    for (const row of rows) {
+      await dialog.getByRole('combobox', { name: '原单' }).click()
+      const receipt = `单号 ${row.order.id.slice(0, 8)}`
+      const clock = new Date(row.order.opened_at).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      const pair = page.getByRole('option').filter({ hasText: `${row.name} · ${item.name}` })
+      await expect(pair).toHaveCount(2)
+      const option = pair.filter({ hasText: receipt })
+      await expect(option).toHaveAccessibleName(new RegExp(receipt))
+      await expect(option).toContainText(row.staff.name)
+      await expect(option).toContainText(`${clock} 开单`)
+      expect(await option.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      const [lookup] = await Promise.all([
+        page.waitForRequest(r => r.url().endsWith('/api/ops/get_order_refundable')),
+        option.click()
+      ])
+      expect(lookup.postDataJSON().order_id).toBe(row.order.id)
+      for (const text of [receipt, row.staff.name, `${clock} 开单`, '现金 ¥88']) await expect(strip).toContainText(text)
+      expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      await strip.getByRole('button', { name: '更换原单' }).click()
+    }
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toBeHidden()
+  })
 }
 
 test('部分退款：从原单办起，批准后挪到已批准', async ({ page }) => {
