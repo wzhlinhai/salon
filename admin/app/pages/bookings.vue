@@ -60,9 +60,14 @@ function entryClass(entry: Appointment) {
   return 'entry bg-white'
 }
 
-// 预约挂着的单还开着就是在做：到店开单时预约就标完成并挂上这张单（设计审查 P1-9），单还在挂单里（日历上有它的到店占用）就画成正在做，结了才写已结账。
+// 预约挂着的单还开着就是在做：到店开单时预约就标完成并挂上这张单（设计审查 P1-9），单的状态后端带在 order 上
+// （并单时跟到最后并入的那张），还开着就画成正在做，结了写已结账，撤了写单已撤。
 function serving(entry: Appointment) {
-  return Boolean(entry.order_id) && (entry.status !== 'completed' || openOrderIDs.value.has(entry.order_id!))
+  return Boolean(entry.order_id) && (entry.status !== 'completed' || entry.order?.status === 'open')
+}
+
+function linkedOrderText(entry: Appointment) {
+  return entry.order?.status === 'voided' ? '单已撤' : '已结账'
 }
 
 // 到点没来的（只看今天），口径在 utils/storeClock.ts，和首页「接下来」共用。
@@ -78,7 +83,7 @@ function entryLine(entry: Appointment) {
   let state = ''
   if (serving(entry)) state = '服务中'
   else if (lateMinutes(entry)) state = '需联系'
-  else if (entry.status === 'completed') state = entry.order_id ? '已结账' : '完成'
+  else if (entry.status === 'completed') state = entry.order_id ? linkedOrderText(entry) : '完成'
   else if (entry.status !== 'confirmed') state = statusLabels[entry.status]
   return [entryItems(entry), state].filter(Boolean).join(' · ')
 }
@@ -102,7 +107,6 @@ const items = ref<Item[]>([])
 const entries = ref<Appointment[]>([])
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
 const walkIns = ref<Walkin[]>([])
-const openOrderIDs = computed(() => new Set(walkIns.value.map(walk => walk.order_id)))
 const loading = ref(false)
 const showCancelled = ref(true)
 const dayGuard = useRequestGuard()
@@ -206,7 +210,7 @@ function visibleEntries(staffID: string) {
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
 // 从预约开出来的单已经画在预约块上（正在做），不再叠一块。
 function visibleWalkIns(staffID: string) {
-  const booked = new Set(entries.value.map(entry => entry.order_id).filter(Boolean))
+  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id]).filter(Boolean))
   return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(walk.order_id))
 }
 
@@ -638,10 +642,10 @@ onBeforeUnmount(() => {
 
 // 还能操作的预约才有底栏：完成、取消、爽约以后只剩查看。
 const detailActionable = computed(() => detail.value?.status === 'pending' || detail.value?.status === 'confirmed')
-// 到店开单：今天、已确认、还没挂单的预约，能开单的人才有（设计审查 P1-9）。待确认的先点确认。
+// 到店开单：今天、已确认、还没挂单的预约，能开单、能看顾客的人才有（收银页要读这位顾客，设计审查 P1-9）。待确认的先点确认。
 const arrivalAllowed = computed(() => {
   const entry = detail.value
-  return Boolean(entry && entry.kind === 'appointment' && entry.status === 'confirmed' && !entry.order_id && day.value === businessDate.value && can('order.create'))
+  return Boolean(entry?.customer && entry.kind === 'appointment' && entry.status === 'confirmed' && !entry.order_id && day.value === businessDate.value && can('order.create') && can('customer.view'))
 })
 const noShowAllowed = computed(() => {
   if (detail.value?.kind !== 'appointment' || detail.value.status !== 'confirmed') return false
@@ -1099,7 +1103,8 @@ function actorLabel(actor: Actor) {
               </p>
               <p v-if="detail.customer?.phone" class="text-meta text-muted tabular-nums">{{ detail.customer.phone }}</p>
             </div>
-            <span class="tag" :class="statusTag[detail.status]">{{ statusLabels[detail.status] }}</span>
+            <span v-if="serving(detail)" class="tag bg-tag-gray" data-testid="detail-serving">服务中</span>
+            <span v-else class="tag" :class="statusTag[detail.status]">{{ statusLabels[detail.status] }}</span>
           </div>
 
           <dl class="props -mx-2">
@@ -1118,7 +1123,8 @@ function actorLabel(actor: Actor) {
             <template v-if="detail.order_id">
               <dt>收银单</dt>
               <dd>
-                <NuxtLink v-if="can('order.create') && openOrderIDs.has(detail.order_id)" :to="`/cashier?order=${detail.order_id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '在做' : linkedOrderText(detail) }}</template>
                 <template v-else>已关联收银单</template>
               </dd>
             </template>

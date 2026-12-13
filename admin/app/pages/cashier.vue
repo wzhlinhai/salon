@@ -127,7 +127,14 @@ async function openFromQuery() {
       toast.add({ title: errorText(res.error), color: 'error' })
       return true
     }
-    openOrderModal.value?.begin(res.data, null, null, [], appointment)
+    // 等这两次读取的时候前台可能自己点开了开单，不盖掉它。
+    if (openOrderModal.value?.open) {
+      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
+      return true
+    }
+    // 预约的发型师停用了就不替他派。
+    const stylist = staffOptions.value.find(person => person.id === appointment.staff.id && person.active)
+    openOrderModal.value?.begin(res.data, null, null, [], appointment, stylist?.id ?? null)
     return true
   }
   // 预约页点到店占用带 ?order=：直接选中这张挂单；已经结了或撤了就说一声。
