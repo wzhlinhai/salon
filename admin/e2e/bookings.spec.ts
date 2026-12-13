@@ -893,6 +893,8 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
   await expanded.click()
   await expect(collapsed).toBeVisible()
   await page.goto('/bookings')
+  await expect(page.locator('[data-booking-grid]')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('sidebar-auto-collapsed'))).toBeNull()
   await page.goto('/customers')
   await expect(collapsed).toBeVisible()
 })

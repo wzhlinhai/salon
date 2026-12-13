@@ -43,6 +43,10 @@ onMounted(() => {
 })
 onBeforeUnmount(() => narrowQuery?.removeEventListener('change', onNarrowChange))
 watch(autoCollapse, syncSidebar)
+// 展开过（手动展开也算）就当自动收起已经撤销，之后再手动收起的，离开工作台页也不去展开。
+watch(sidebarCollapsed, (collapsed) => {
+  if (!collapsed) localStorage.removeItem(AUTO_COLLAPSED_KEY)
+})
 // 退出、登录过期后回到外壳（侧栏重新挂上）时也定一次。
 watch(isLogin, (login) => {
   if (!login) nextTick(syncSidebar)
