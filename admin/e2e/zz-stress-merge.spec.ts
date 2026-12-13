@@ -32,7 +32,8 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test.afterEach(async (_, info) => {
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, info) => {
   if (info.status !== info.expectedStatus) console.log(`---- ${info.title} #${info.repeatEachIndex}\n${log.join('\n')}`)
 })
 
