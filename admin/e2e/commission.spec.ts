@@ -54,6 +54,17 @@ function inputScheme(view: View): Schema['CommissionScheme'] {
   }
 }
 
+test('手机提成空态按按钮名指引新建方案', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, owner.account, owner.password)
+  await page.route('**/api/ops/list_commission_scheme_versions', route => route.fulfill({ json: { versions: [] } }))
+  await page.route('**/api/ops/get_commission_scheme', route => route.fulfill({ status: 404, json: { detail: '没有提成方案' } }))
+  await page.goto('/commission')
+  await expect(page.getByText('点「新建方案」。', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '新建方案', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '新建提成方案', exact: true })).toBeVisible()
+})
+
 test('老板新建方案', async ({ page }) => {
   const { token, today } = await seed()
   const suffix = uniqueSuffix()

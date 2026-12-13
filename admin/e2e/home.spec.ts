@@ -74,13 +74,14 @@ test('从个人菜单打卡后，首页的打卡按钮随即消失', async ({ pa
   await expect(page.getByTestId('home-punch-time')).toContainText('已打卡')
 })
 
-test('店长首页的接下来把今天做完的收成一行，写营业额，点开是营业报表', async ({ page }) => {
+test('店长首页的今日门店进度分清营业报表和预约入口', async ({ page }) => {
   await seedCheckout()
   const manager = await hire('店长')
   await login(page, manager.account, manager.password)
-  const done = page.getByTestId('next-done')
-  await expect(done).toHaveText(/已完成 \d+ 位 · ¥[\d,]+/)
-  await done.getByRole('link').click()
+  const next = page.getByTestId('home-next')
+  await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
+  await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
+  await next.getByRole('link', { name: /营业报表 · 客数 [\d.]+ · ¥[\d,]+/ }).click()
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 
@@ -107,7 +108,9 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await api(token, 'open_order', { gender: 'male', designated: false, items })
 
   await login(page, stylist.account, stylist.password)
-  const rows = page.getByTestId('home-next').getByTestId('next-row')
+  const next = page.getByTestId('home-next')
+  await expect(next.getByRole('heading', { name: '今日服务' })).toBeVisible()
+  const rows = next.getByTestId('next-row')
   await expect(rows).toHaveCount(2)
   await expect(rows.filter({ hasText: `挂单顾客${suffix}` })).toHaveCount(1)
   await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
@@ -159,6 +162,9 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
       walkIn('w1', helper, '14:20', '14:50')
     ]
   } }))
+  await page.route('**/api/ops/list_customer_overview', route => route.fulfill({ json: {
+    items: [{ customer: { id: 'c-late' }, visit_count: 2, stored_balance: '0.00' }], total: 1
+  } }))
   await page.route('**/api/ops/list_service_history', async (route) => {
     const { customer_id: id } = route.request().postDataJSON() as { customer_id: string }
     const items = id === 'c-serving'
@@ -169,7 +175,7 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
 
   await login(page, front.account, front.password)
   const next = page.getByTestId('home-next')
-  await expect(next.getByTestId('next-done')).toHaveText('之前已完成 1 位')
+  await expect(next.getByTestId('next-done')).toHaveText('之前已完成 1 个预约')
   const rows = next.getByTestId('next-row')
   // 到店的单两段、私约占位各一行。
   await expect(rows).toHaveCount(6)
@@ -183,6 +189,7 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
   // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
   await expect(served).toContainText('阿杰做到 15:50 · 还要 50 分钟')
   const late = rows.filter({ hasText: '林小姐' })
+  await expect(late).toContainText('已结 2 单')
   await expect(late).toContainText('约了阿杰')
   await expect(late).toContainText('超时 30 分钟未到店 · 需联系')
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')

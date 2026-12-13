@@ -1,13 +1,12 @@
 import type { components } from '~/utils/api'
 import { storeCalendarDay, storeClock } from '~/utils/storeClock'
 
-// 顾客列表和顾客详情共用的显示规则：到店时间的说法、下次预约的说法。
+// 名册、档案、搜索和首页共用的顾客概况。
 export type CustomerOverview = components['schemas']['CustomerOverview']
 
-export function sinceText(days: number) {
-  if (days === 0) return '今天'
-  if (days === 1) return '昨天'
-  return `${days} 天前`
+// visit_count 数的是已结订单：同日两单也算两单，不能据此推断到店次数。
+export function settledOrderCount(row: CustomerOverview) {
+  return row.visit_count ? `已结 ${row.visit_count} 单` : '暂无已结订单'
 }
 
 export function shortDate(value: string) {
@@ -15,14 +14,12 @@ export function shortDate(value: string) {
   return `${Number(m)}月${Number(d)}日`
 }
 
-// 上次到店的补充一行：日期（昨天以前才写）· 项目 · 员工。
-export function lastVisitMeta(row: CustomerOverview) {
-  const parts = [
-    row.days_since_last_visit && row.days_since_last_visit > 1 && row.last_visit_date ? shortDate(row.last_visit_date) : '',
-    row.last_visit_items.join('、'),
-    row.last_visit_staff.map(s => s.name).join('、')
-  ]
-  return parts.filter(Boolean).join(' · ')
+// 最近有结账记录的营业日，合并展示当天的项目和员工。
+export function lastOrderMeta(row: CustomerOverview) {
+  if (!row.last_visit_date) return ''
+  const days = row.days_since_last_visit
+  const when = days === 0 ? '今天' : days === 1 ? '昨天' : shortDate(row.last_visit_date)
+  return [when, row.last_visit_items.join('、'), row.last_visit_staff.map(s => s.name).join('、')].filter(Boolean).join(' ')
 }
 
 const DAY = 24 * 60 * 60 * 1000

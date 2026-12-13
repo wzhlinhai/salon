@@ -35,8 +35,8 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   await expect(dialog).toBeVisible()
   await input.fill(created.customer.name)
   const found = dialog.getByRole('option').filter({ hasText: phoneNumber })
-  // 顾客那行先写手机号和上次做了什么（样稿 L5），没来过的写「还没来过」。
-  await expect(found).toContainText(`${phoneNumber} · 还没来过`)
+  // 没有已结订单不代表顾客还没到店。
+  await expect(found).toContainText(`${phoneNumber} · 暂无已结订单`)
   await found.click()
   await expect(page).toHaveURL(new RegExp(`/customers/${created.customer.id}$`))
   await expect(page.getByTestId('customer-profile').getByRole('heading', { name: created.customer.name, exact: true })).toBeVisible()

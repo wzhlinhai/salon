@@ -205,15 +205,15 @@ const nowIndex = computed(() => {
   return index < 0 ? rows.value.length : index
 })
 
-// 做完的收成一行：能看报表的写营业额（和营业报表同一口径），否则只数做完的预约。
+// 能看报表的写营业报表中的客数和金额，否则只数已完成的预约。
 const done = computed(() => {
   if (totals.value) {
     const guests = Number(totals.value.guest_total)
     if (!guests) return ''
-    return `已完成 ${formatGuest(totals.value.guest_total)} 位 · ${yuan(totals.value.service_revenue)}`
+    return `营业报表 · 客数 ${formatGuest(totals.value.guest_total)} · ${yuan(totals.value.service_revenue)}`
   }
   const count = entries.value.filter(entry => entry.kind === 'appointment' && entry.status === 'completed').length
-  return count ? `已完成 ${count} 位` : ''
+  return count ? `已完成 ${count} 个预约` : ''
 })
 
 // 两小时以后的也收成一行：还有几位，下一位几点、是谁。
@@ -226,18 +226,18 @@ const later = computed(() => {
   return `还有 ${rest.length} 位 · ${clock(first.starts_at)} ${first.customer?.name || UNNAMED_CUSTOMER}`
 })
 
-// 第二行：正在做和快到的写上次的配方；其余写是第几次来、卡里还有多少。
+// 第二行：正在做和快到的写上次的配方；其余写已结订单数、卡里还有多少。
 function detail(row: Row) {
   if (!row.customerId) return ''
   const formula = row.near ? formulas.value[row.customerId] : null
   if (formula) return `上次 ${monthDay(formula.date)} ${formula.item}，配方 ${formula.formula}`
   const overview = overviews.value[row.customerId]
   if (!overview) return ''
-  if (!overview.visit_count) return '新客'
   const balance = Number(overview.stored_balance) > 0 ? ` · 卡余 ${yuan(overview.stored_balance)}` : ''
-  return `老顾客 · 第 ${overview.visit_count + 1} 次来${balance}`
+  return `${settledOrderCount(overview)}${balance}`
 }
 
+const timelineTitle = computed(() => props.staffId ? '今日服务' : '今日门店进度')
 const dateLabel = computed(() => {
   const [year, month, day] = props.date.split('-').map(Number)
   const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1)).getUTCDay()]
@@ -250,15 +250,15 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 <template>
   <section data-testid="home-next" class="min-w-0">
     <header class="mb-3 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">今日预约</h2>
+      <h2 class="text-base font-semibold">{{ timelineTitle }}</h2>
       <span class="text-meta text-muted tabular-nums">{{ dateLabel }}</span>
       <NuxtLink v-if="can('booking.manage')" to="/bookings" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
         打开预约<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
       </NuxtLink>
     </header>
 
-    <LoadError v-if="failed" title="今日预约加载失败" :hint="failed" @retry="load()" />
-    <EmptyState v-else-if="empty" title="今天还没有预约。" />
+    <LoadError v-if="failed" :title="`${timelineTitle}加载失败`" :hint="failed" @retry="load()" />
+    <EmptyState v-else-if="empty" title="今天暂无预约或进行中的服务。" />
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
         <span class="time">之前</span>

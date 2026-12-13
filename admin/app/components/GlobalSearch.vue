@@ -136,17 +136,8 @@ function go(to: Parameters<typeof navigateTo>[0]) {
   void navigateTo(to)
 }
 
-function span(days: number) {
-  if (days <= 1) return `${sinceText(days)}来过`
-  return days < 14 ? `${days} 天前来过` : `${Math.floor(days / 7)} 周没来`
-}
-
 function customerLine(row: Overview) {
-  const days = row.days_since_last_visit
-  const last = row.last_visit_items.length
-    ? `上次${row.last_visit_items.join('、')}${row.last_visit_staff.length ? ` ${row.last_visit_staff.map(s => s.name).join('、')}` : ''}`
-    : ''
-  return [row.customer.phone, days === null ? '还没来过' : span(days), last].filter(Boolean).join(' · ')
+  return [row.customer.phone, settledOrderCount(row), lastOrderMeta(row)].filter(Boolean).join(' · ')
 }
 
 const customerName = (row: Overview) => row.customer.name || '未填写姓名'

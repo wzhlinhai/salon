@@ -196,7 +196,7 @@ async function assignResponsible(staffID: string | null) {
   }), '负责人已改', () => load(false))
 }
 
-// 到店概况（列表同一份数据，按这一位取）：来过几次、多久一次、多久没来、下次预约。
+// 与列表共用顾客概况：已结订单、消费间隔、下次预约。
 const overview = ref<Overview | null>(null)
 const overviewGuard = useRequestGuard()
 
@@ -287,18 +287,17 @@ const againLink = computed(() => lastVisit.value
   ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(lastVisit.value.items.map(item => item.item.id))].join(',')}`
   : '')
 
-// 一句话里的到店节奏：来过几次、平时多久一次；比平时晚了就加一张黄签。
+// 已结订单按单计数，平均间隔按不同营业日算。
 const rhythm = computed(() => {
   const o = overview.value
   if (!o) return ''
-  if (!o.visit_count) return '还没来过'
-  const cycle = o.cycle_days ? (o.cycle_days >= 14 ? `到店周期 ${Math.round(o.cycle_days / 7)} 周` : `到店周期 ${o.cycle_days} 天`) : ''
-  return [`来过 ${o.visit_count} 次`, cycle].filter(Boolean).join('、')
+  const cycle = o.cycle_days ? (o.cycle_days >= 14 ? `平均间隔 ${Math.round(o.cycle_days / 7)} 周` : `平均间隔 ${o.cycle_days} 天`) : ''
+  return [settledOrderCount(o), cycle].filter(Boolean).join('，')
 })
 const overdueText = computed(() => {
   const days = overview.value?.overdue_days ? overview.value.days_since_last_visit : null
   if (!days) return ''
-  return days >= 14 ? `已经 ${Math.floor(days / 7)} 周没来` : `已经 ${days} 天没来`
+  return days >= 14 ? `距上次结账 ${Math.floor(days / 7)} 周` : `距上次结账 ${days} 天`
 })
 
 // 页头 ··· 菜单：发红包、登记历史欠款、手机号、安全标签、合并。
@@ -602,12 +601,12 @@ onBeforeUnmount(() => {
   <div>
     <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
-        <header class="flex flex-wrap items-start gap-4">
+        <header class="flex flex-wrap items-start gap-x-4 gap-y-2">
           <span class="grid size-14 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerName(customer).slice(0, 1) }}</span>
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 max-sm:flex-wrap">
               <h1 class="truncate text-title">{{ customerName(customer) }}</h1>
-              <span v-if="customer.aliases.length" class="truncate text-sm text-muted" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
+              <span v-if="customer.aliases.length" class="truncate text-sm text-muted max-sm:order-last max-sm:basis-full" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
               <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改资料" @click="edit" />
             </div>
             <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" data-testid="customer-summary">
@@ -629,7 +628,7 @@ onBeforeUnmount(() => {
               </template>
             </p>
           </div>
-          <div v-if="!customer.merged_into" class="flex items-center gap-2">
+          <div v-if="!customer.merged_into" class="flex items-center gap-2 max-sm:basis-full max-sm:justify-end">
             <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" color="neutral" variant="outline" icon="i-lucide-receipt">开单</UButton>
             <UDropdownMenu v-if="moreItems.length" :items="moreItems" :content="{ align: 'end' }">
               <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="顾客操作" />
