@@ -1104,6 +1104,66 @@ test('顾客档案只数已结订单：挂单不算，同日两单也不推断�
   await expect(dialog.getByRole('option').filter({ hasText: number })).toContainText('已结 2 单')
 })
 
+test.describe('手机顾客名册', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('搜索栏聚焦不跳位，能按尾号区分同名顾客', async ({ page }) => {
+    const token = await apiLogin(owner.account, owner.password)
+    const name = `同名${uniqueSuffix()}`
+    const first = phone()
+    const second = phone()
+    await api(token, 'create_customer', { name, phone: first })
+    const { customer } = await api(token, 'create_customer', { name, phone: second })
+    await login(page, owner.account, owner.password)
+    await page.goto('/customers')
+    const input = page.getByLabel('搜索顾客', { exact: true })
+    const filter = page.getByRole('button', { name: '筛选', exact: true })
+    const more = page.getByRole('button', { name: '更多操作', exact: true })
+    const create = page.getByRole('button', { name: '新建顾客', exact: true })
+    const all = page.getByTestId('segment-all')
+    await expect(all.getByTestId('segment-count')).not.toBeEmpty()
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const width of [320, 375, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await input.blur()
+      const before = await input.boundingBox()
+      await input.tap()
+      expect(await input.boundingBox()).toEqual(before)
+      expect(before!.y + before!.height).toBeLessThanOrEqual((await all.boundingBox())!.y)
+      for (const action of [filter, more, create]) {
+        await expect(action).toBeInViewport({ ratio: 1 })
+        const box = (await action.boundingBox())!
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+      }
+      // 只查文档宽度会漏掉面板内部的横向滚动。
+      const overflow = await page.getByTestId('main-panel').evaluate(panel =>
+        [panel, ...panel.querySelectorAll('*')].some(el => /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1)
+      )
+      expect(overflow).toBe(false)
+    }
+    for (const next of [filter, more, create, all]) {
+      await page.keyboard.press('Tab')
+      await expect(next).toBeFocused()
+    }
+    await search(page, name)
+    const total = page.getByTestId('customer-total')
+    await expect(total).toHaveText('2 位')
+    await expect(page.getByTestId('customer-row')).toHaveCount(2)
+    await page.getByTestId('segment-sleeping').tap()
+    await expect(total).toHaveText('0 位')
+    await expect(input).toHaveValue(name)
+    await all.tap()
+    await expect(total).toHaveText('2 位')
+    await search(page, second.slice(-4))
+    const match = page.getByTestId('customer-row').filter({ hasText: name })
+    await expect(match).toHaveCount(1)
+    await expect(match.getByTestId('customer-phone')).toHaveText(second)
+    await match.getByRole('button', { name, exact: true }).tap()
+    await expect(page).toHaveURL(`/customers/${customer.id}`)
+  })
+})
+
 test.describe('手机顾客档案', () => {
   test.use({ hasTouch: true })
 

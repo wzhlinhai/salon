@@ -30,6 +30,15 @@ const searchGuard = useRequestGuard()
 const segmentGuard = useRequestGuard()
 const searchFocused = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
+
+// 手机先查人，再切分组。让键盘和读屏走的顺序也和屏幕一致。
+const compact = ref(false)
+let compactScreen: MediaQueryList | undefined
+
+function syncLayout() {
+  compact.value = compactScreen?.matches ?? false
+}
+
 const staffItems = computed(() => staff.value.map(s => ({
   label: s.name + (s.active ? '' : '（已停用）'),
   value: s.id
@@ -63,8 +72,8 @@ const tiles = computed(() => {
     { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天未结新单' }
   ]
 })
-// 分组的补充数字（本月有结账记录、余额合计……）跟在「共 N 位」后面。
-const activeHint = computed(() => tiles.value.find(t => t.key === segment.value)?.hint ?? '')
+// 补充数字是整组的，不是搜索命中的子集。
+const activeHint = computed(() => query.value.trim() ? '' : tiles.value.find(t => t.key === segment.value)?.hint ?? '')
 
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
   all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点「新建顾客」' },
@@ -186,10 +195,14 @@ watch(responsible, () => {
 })
 
 onBeforeUnmount(() => {
+  compactScreen?.removeEventListener('change', syncLayout)
   clearTimeout(timer)
 })
 
 onMounted(async () => {
+  compactScreen = window.matchMedia('(width < 40rem)')
+  syncLayout()
+  compactScreen.addEventListener('change', syncLayout)
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
@@ -350,32 +363,35 @@ async function handover() {
 
 <template>
   <div class="space-y-4">
-    <PageActions>
+    <PageActions v-if="!compact">
       <UButton v-if="can('customer.edit')" @click="createOpen = true">新建顾客</UButton>
     </PageActions>
 
     <!-- 样稿 05、L3：页签就是常用分组；右边只放「搜索 筛选 ···」；用了的筛选写成一行能删的小签，人数跟在后面。 -->
     <div class="space-y-2">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <ViewTabs v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
-        <div class="ms-auto flex items-center gap-1">
+        <ViewTabs v-if="!compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
+        <div class="ms-auto flex items-center gap-1 max-sm:w-full max-sm:gap-0.5">
           <UInput
             v-model="query"
             icon="i-lucide-search"
             aria-label="搜索顾客"
-            :placeholder="query || searchFocused ? '手机号、后四位或姓名' : '搜索'"
-            :class="query ? 'w-56' : 'w-24 focus-within:w-56'"
+            aria-description="可输入姓名、手机号或后四位"
+            :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索'"
+            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56' : 'w-24 focus-within:w-56'"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
             @keydown.enter="search"
           />
           <UDropdownMenu :items="filterItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" class="text-muted">筛选</UButton>
+            <UButton color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
           </UDropdownMenu>
           <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
             <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
           </UDropdownMenu>
+          <UButton v-if="compact && can('customer.edit')" class="px-2" aria-label="新建顾客" @click="createOpen = true">新建</UButton>
         </div>
+        <ViewTabs v-if="compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       </div>
       <div class="flex min-h-7 flex-wrap items-center gap-2">
         <span v-if="responsibleName" class="inline-flex h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">

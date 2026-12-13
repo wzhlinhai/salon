@@ -2,9 +2,11 @@
 import { MAX_MESSAGE } from '~/composables/useAiChat'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
-// 写操作只生成草稿，画成能拿在手里的小卡片，在这里或"待处理"里由人确认。
+// 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
+const intro = '查询和分析不用确认。部分更改直接执行，草稿需确认。'
+const rewindLabel = '撤回这条及之后的消息，不撤销更改'
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 
@@ -181,14 +183,14 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             <span class="grid size-20 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-14" /></span>
             <div class="space-y-2">
               <p class="text-title font-semibold text-highlighted">店里的事，跟我说。</p>
-              <p class="text-sm text-muted text-pretty">要改数据时 AI 先起草，由你确认。</p>
+              <p class="text-sm text-muted text-balance">{{ intro }}</p>
             </div>
           </div>
           <!-- 侧栏还没说话时照 Notion 的 AI 面板：形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
             <span class="grid size-16 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-11" /></span>
             <p class="text-base font-semibold text-highlighted">店里的事，跟我说。</p>
-            <p class="text-sm text-muted text-pretty">要改数据时 AI 先起草，由你确认。</p>
+            <p class="text-sm text-muted text-balance">{{ intro }}</p>
             <!-- 正在改一张草稿时不列：这时发的话都算在改那张草稿上。 -->
             <ul v-if="quick.length && !editing" class="-mx-2" data-testid="ai-quick">
               <li v-for="q in quick" :key="q.label">
@@ -218,7 +220,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 />
                 <template v-if="entry.id && !entry.failed">
                   <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-pencil" aria-label="修改" :ui="tinyAction" :disabled="busy" data-testid="ai-revise" @click="reviseAt(index)" />
-                  <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-undo-2" aria-label="撤回" :ui="tinyAction" :disabled="busy" data-testid="ai-rewind" @click="rewindAt(index)" />
+                  <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-undo-2" :aria-label="rewindLabel" :title="rewindLabel" :ui="tinyAction" :disabled="busy" data-testid="ai-rewind" @click="rewindAt(index)" />
                 </template>
               </div>
             </div>
@@ -228,9 +230,10 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
               {{ entry.content }}
             </p>
             <!-- AI 的话：复制按钮紧贴正文，和人那边气泡到按钮的距离看着一样（正文行高下面已经留了半行空，按钮不再加间距）；下面有草稿卡时隔 4px。 -->
-            <div v-else>
+            <!-- 回答没存下来时，服务端会把执行回执挂在最后一条消息上，不一定是 AI 的话。 -->
+            <div v-if="entry.role === 'assistant' || entry.actions?.length" :class="entry.role === 'assistant' ? '' : 'mt-2'">
               <div class="space-y-3">
-                <AiText :text="entry.content" :class="entry.failed ? 'text-ink-red' : 'text-highlighted'" data-testid="ai-reply" />
+                <AiText v-if="entry.role === 'assistant'" :text="entry.content" :class="entry.failed ? 'text-ink-red' : 'text-highlighted'" data-testid="ai-reply" />
                 <template v-if="conversationId">
                   <AiAnalysis v-for="analysis in entry.analyses ?? []" :key="analysis.id" :conversation-id="conversationId" :analysis="analysis" />
                 </template>
@@ -244,7 +247,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 <DraftCard v-for="draft in entry.drafts ?? []" :key="draft.id" :draft="draft" compact />
               </div>
               <UButton
-                v-if="!entry.failed"
+                v-if="entry.role === 'assistant' && !entry.failed"
                 color="neutral"
                 variant="ghost"
                 size="xs"

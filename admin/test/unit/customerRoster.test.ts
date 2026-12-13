@@ -42,6 +42,19 @@ describe('customerRosterState', () => {
     expect(roster.identified('c')).toBeUndefined()
   })
 
+  it('名册只保留已经可见的四位尾号，隐藏号码、未识别顾客不补猜', async () => {
+    const roster = customerRosterState(async () => [
+      { ...customer('a', '林女士'), phone: '15000001234' },
+      { ...customer('b', '林女士'), phone: '151****5678' },
+      { ...customer('c', '林女士'), phone: '***********' },
+      { ...customer('d', null, true), phone: '15000001234' },
+      { ...customer('e', '林女士'), phone: null }
+    ], () => true)
+    await roster.resolve(['a', 'b', 'c', 'd', 'e'])
+    expect(Object.values(roster.entries.value).map(v => v.phoneTail)).toEqual(['1234', '5678', '', '', ''])
+    expect(JSON.stringify(roster.entries.value)).not.toContain('15000001234')
+  })
+
   it('没有看顾客的权限就不取', async () => {
     const calls: string[][] = []
     const roster = customerRosterState(async (ids) => {

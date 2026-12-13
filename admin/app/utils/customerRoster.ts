@@ -17,7 +17,12 @@ export function customerLabel(customer: { name?: string | null, unidentified?: b
 // 后端一次最多收 200 个 id。
 const BATCH = 200
 
-export type RosterEntry = { label: string, identified: boolean }
+// 只从接口已经允许看见的号码取尾号；名册不留完整号码，也不拿尾号认人。
+export function visiblePhoneTail(customer: Pick<Customer, 'phone' | 'unidentified'>) {
+  return customer.unidentified ? '' : customer.phone?.match(/\d{4}$/)?.[0] ?? ''
+}
+
+export type RosterEntry = { label: string, identified: boolean, phoneTail: string }
 
 // fetch 取一批顾客，读失败返回 null；allowed 是有没有看顾客的权限，没有就不取，页面显示调用方给的默认称呼。
 // 每次 resolve 都重新取这一批（一次请求），顾客改了名、补了手机号，下次刷新列表就看得到；正在取的 id 不重复取。
@@ -39,7 +44,7 @@ export function customerRosterState(fetch: (ids: string[]) => Promise<Customer[]
         if (!found) return
         const asked = new Set(batches[i])
         const next = Object.fromEntries(Object.entries(entries.value).filter(([id]) => !asked.has(id)))
-        for (const customer of found) next[customer.id] = { label: customerLabel(customer), identified: !customer.unidentified }
+        for (const customer of found) next[customer.id] = { label: customerLabel(customer), identified: !customer.unidentified, phoneTail: visiblePhoneTail(customer) }
         entries.value = next
       })
     } finally {

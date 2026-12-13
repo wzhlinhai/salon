@@ -210,8 +210,8 @@ async function loadOrders() {
     const { data, error } = await api.POST('/api/ops/list_open_orders', { body: {} })
     if (!current()) return
     if (!data) {
-      if (openOrders.value.length) toast.add({ title: errorText(error), color: 'error' })
-      else ordersError.value = errorText(error)
+      ordersError.value = errorText(error)
+      if (openOrders.value.length && !pickedCustomer.value) toast.add({ title: ordersError.value, color: 'error' })
       return
     }
     ordersError.value = ''
@@ -227,12 +227,38 @@ async function loadOrders() {
   }
 }
 
+// 选单或从查人返回时，详情可能已经改过价、换过人。只更新列表里还在的这张，不另发请求。
+function syncOpenOrder(order: Order) {
+  const index = openOrders.value.findIndex(o => o.id === order.id)
+  if (index !== -1) openOrders.value[index] = order
+}
+
 // 窄屏一栏时当前单排在整张进行中列表下面（设计审查 P2-20 手机宽度）：点了一张单就把它滚到眼前，不用往下找。
 const panelBox = useTemplateRef<HTMLElement>('panelBox')
 
-async function selectOrder(order: Order) {
+async function selectOrder(order: Order, fromPicker = false) {
+  if (checkoutSaving.value) return
+  // 扫码查人时也能从预约、验券点到一张单；迟到的查人结果不能再盖上来。
+  const current = scanGuard.next()
+  scanLoading.value = false
+  paused.value = false
+  pickedCustomer.value = null
+  customerMatches.value = []
   await panel.value?.select(order)
+  if (!current() || picking.value || (selectedOrderID.value && selectedOrderID.value !== order.id)) return
+  if (fromPicker) focusPickedOrder()
+  else scrollToOrder()
+}
+
+function scrollToOrder() {
   if (!window.matchMedia('(min-width: 1024px)').matches) panelBox.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
+function focusPickedOrder() {
+  const heading = panelBox.value?.querySelector('h2')
+  if (!heading || !selectedOrderID.value) return focusScan()
+  heading.focus({ preventScroll: true })
+  scrollToOrder()
 }
 
 async function loadUnlinked() {
@@ -247,7 +273,8 @@ const scanLoading = ref(false)
 const customerMatches = ref<Customer[]>([])
 // 框里的字一改（清空、换一张券、换个号码），上一次的结果就不算数了：「识别为…」、找到的顾客、
 // 还在查的号码、还没核销的验券结果都清掉，免得点到上一张券的「核销」或上一个号码的顾客。核销过的券面板留着。
-watch(scanValue, () => {
+watch(scanValue, (value) => {
+  if (value) pickedCustomer.value = null
   scanKind.value = ''
   scanGuard.invalidate()
   scanLoading.value = false
@@ -267,11 +294,12 @@ const createOpen = ref(false)
 
 // 回车：先看框里是什么（设计审查 P0-1）。名字、尾号、手机号只找人，不去验券；只找到一位就直接选上，同名的要点。
 // 其余数字和字母可能是券码也可能是名字的拼写：验券和找人一起做，结果分「顾客」「券」两组。平台照旧手选。
-// 框是空的、已经选了顾客时，回车就为这位开单。
+// 空回车把焦点交给可选的动作；不能替前台决定继续哪张单或另开新单。
 async function submitScan() {
+  if (checkoutSaving.value) return
   const value = scanValue.value.trim()
   if (!value) {
-    if (pickedCustomer.value) openOrderBegin(pickedCustomer.value)
+    pickedBox.value?.querySelector<HTMLButtonElement>('[data-pick-action]:enabled')?.focus()
     return
   }
   scanGuard.next()
@@ -313,12 +341,13 @@ async function searchCustomers(query: string) {
   customerMatches.value = []
   try {
     const { data, error } = await api.POST('/api/ops/search_customers', { body: { query, include_unidentified: false, limit: 20 } })
-    if (!current()) return null
+    if (!current() || checkoutSaving.value) return null
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
       return null
     }
     customerMatches.value = data.items
+    if (data.items.length && selectedOrderID.value) paused.value = true
     return data.items
   } finally {
     if (current()) scanLoading.value = false
@@ -326,15 +355,90 @@ async function searchCustomers(query: string) {
 }
 
 function pickCustomer(customer: Customer) {
+  if (checkoutSaving.value) return
   pickedCustomer.value = customer
   customerMatches.value = []
   scanValue.value = ''
   focusScan()
+  // 收银页可能已经开了很久。同事刚开的单也要列出；只在认出人时刷新，不随每次输入刷新。
+  if (businessDate.value) void loadOrders()
 }
 
 const pickedOpenOrders = computed(() => pickedCustomer.value
   ? openOrders.value.filter(o => o.customer_id === pickedCustomer.value?.id)
   : [])
+
+// 找人时收起手上的小票（不卸载，已填的分开付还在），只让前台操作明确选中的那一张。
+// 改字可以换人，但不能因此重新露出未经确认的原单。
+const paused = ref(false)
+const checkingOriginal = ref(false)
+const picking = computed(() => canCustomer.value && (!!pickedCustomer.value || !!customerMatches.value.length || (paused.value && !!selectedOrderID.value)))
+const pickedBox = useTemplateRef<HTMLElement>('pickedBox')
+const ordersReady = computed(() => !!businessDate.value && !ordersLoading.value && !ordersError.value && !initError.value)
+
+function phoneTail(id: string) {
+  return canCustomer.value ? roster.entries.value[id]?.phoneTail : ''
+}
+
+const returnLabel = computed(() => {
+  if (!selectedOrderID.value) return '返回全部'
+  const current = openOrders.value.find(o => o.id === selectedOrderID.value)
+  const tail = current && phoneTail(current.customer_id)
+  return tail ? `返回原单 · 尾号 ${tail}` : '返回原单'
+})
+
+async function returnToCounter() {
+  if (checkoutSaving.value || checkingOriginal.value) return
+  const id = selectedOrderID.value
+  if (id) {
+    const current = scanGuard.hold()
+    checkingOriginal.value = true
+    try {
+      const ready = await panel.value?.refreshIfChanged()
+      if (!current() || (selectedOrderID.value && selectedOrderID.value !== id)) return
+      if (!ready && selectedOrderID.value) {
+        toast.add({ title: '没能确认原单，请重试', color: 'error' })
+        focusScan()
+        return
+      }
+    } finally {
+      checkingOriginal.value = false
+    }
+  }
+  paused.value = false
+  pickedCustomer.value = null
+  customerMatches.value = []
+  scanValue.value = ''
+  await nextTick()
+  focusPickedOrder()
+}
+
+// 同名不同人才加尾号。连项目、时间、做的人和应收都一样时，用小票上的短单号区分。
+const orderHints = computed(() => {
+  const names = new Map<string, string>()
+  const namesakes = new Set<string>()
+  const rows = new Map<string, string>()
+  const showID = new Set<string>()
+  for (const order of openOrders.value) {
+    const name = customerName(order.customer_id)
+    if (names.has(name) && names.get(name) !== order.customer_id) namesakes.add(name)
+    names.set(name, order.customer_id)
+    const key = JSON.stringify([name, phoneTail(order.customer_id), orderItemNames(order), clockTime(order.opened_at), servingLines.value.get(order.id), order.receivable])
+    const other = rows.get(key)
+    if (other) {
+      showID.add(order.id)
+      showID.add(other)
+    }
+    rows.set(key, order.id)
+  }
+  return { namesakes, showID }
+})
+
+function resumeOrder(order: Order) {
+  if (checkoutSaving.value || checkingOriginal.value || !ordersReady.value || order.customer_id !== pickedCustomer.value?.id) return
+  if (order.id === selectedOrderID.value) void returnToCounter()
+  else void selectOrder(order, true)
+}
 
 // —— 各块之间的联动 ——
 function openOrderBegin(customer: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null) {
@@ -435,7 +539,7 @@ async function reloadAfterAIChange() {
     reloadWanted = true
     return
   }
-  if (selectedOrderID.value) await panel.value?.refreshAfterAIChange()
+  if (selectedOrderID.value) await panel.value?.refreshIfChanged()
   if (checkoutSaving.value) reloadWanted = true
 }
 
@@ -447,7 +551,7 @@ onDataChanged(['orders'], () => void reloadAfterAIChange())
 // 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。
 usePageContext(() => ({
   page: '收银台',
-  ...(selectedOrderID.value ? { kind: 'order' as const, id: selectedOrderID.value } : {})
+  ...(!picking.value && selectedOrderID.value ? { kind: 'order' as const, id: selectedOrderID.value } : {})
 }))
 </script>
 
@@ -456,7 +560,7 @@ usePageContext(() => ({
     <PageActions>
       <span v-if="businessDate" class="text-meta text-muted">营业日 {{ businessDate }}</span>
       <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」才回到顶栏、退成描边。 -->
-      <UButton v-if="selectedOrderID" color="neutral" variant="outline" @click="openOrderBegin(pickedCustomer)">开单</UButton>
+      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
     </PageActions>
 
     <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
@@ -465,6 +569,7 @@ usePageContext(() => ({
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
         <UInput
           v-model="scanValue"
+          :disabled="checkoutSaving"
           autofocus
           autocomplete="off"
           size="lg"
@@ -481,9 +586,12 @@ usePageContext(() => ({
       </form>
 
       <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
-      <div v-if="customerMatches.length" class="box space-y-2" data-testid="customer-matches">
-        <p class="text-meta text-muted">顾客 · 找到 {{ customerMatches.length }} 位，选择一位：</p>
-        <div class="flex flex-wrap gap-2">
+      <div v-if="customerMatches.length && canCustomer" class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-meta text-muted">顾客 · 找到 {{ customerMatches.length }} 位，选择一位：</p>
+          <UButton size="sm" color="neutral" variant="ghost" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
+        </div>
+        <div class="flex flex-wrap gap-2" data-testid="customer-matches">
           <UButton v-for="customer in customerMatches" :key="customer.id" color="neutral" variant="outline" @click="pickCustomer(customer)">
             {{ customerLabel(customer) }} · {{ customer.phone || '无手机号' }}
           </UButton>
@@ -497,15 +605,50 @@ usePageContext(() => ({
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
 
-      <div v-if="pickedCustomer" class="box flex flex-wrap items-center gap-2" data-testid="picked-customer">
-        <span class="text-meta text-muted">已选顾客</span>
-        <span class="font-medium">{{ customerLabel(pickedCustomer) }}</span>
-        <UButton size="sm" color="neutral" variant="outline" @click="openOrderBegin(pickedCustomer)">为这位顾客开单</UButton>
-        <template v-if="pickedOpenOrders.length">
-          <span class="text-meta text-muted">还有 {{ pickedOpenOrders.length }} 张挂单：</span>
-          <UButton v-for="order in pickedOpenOrders" :key="order.id" size="sm" color="neutral" variant="ghost" @click="selectOrder(order)">选择挂单</UButton>
-        </template>
-      </div>
+      <section v-if="pickedCustomer && canCustomer" ref="pickedBox" class="space-y-2 lg:w-3/4" data-testid="picked-customer" aria-label="选择挂单或开单">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-elevated px-3 py-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 class="break-all text-base font-semibold">{{ customerLabel(pickedCustomer) }}</h2>
+            <span v-if="visiblePhoneTail(pickedCustomer)" class="text-meta text-muted tabular-nums">尾号 {{ visiblePhoneTail(pickedCustomer) }}</span>
+            <span v-if="ordersReady && pickedOpenOrders.length" class="text-meta text-muted">{{ pickedOpenOrders.length }} 张挂单</span>
+          </div>
+          <UButton color="neutral" variant="ghost" size="sm" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
+        </div>
+        <LoadError v-if="ordersError && !ordersLoading" title="挂单没读出来" :hint="ordersError" @retry="loadOrders()" />
+        <ListSkeleton v-else-if="!ordersReady && !initError" :rows="2" />
+        <div v-else-if="ordersReady && pickedOpenOrders.length" class="divide-y divide-default">
+          <button
+            v-for="order in pickedOpenOrders"
+            :key="order.id"
+            type="button"
+            class="flex min-h-14 w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-hover"
+            :data-resume-order="order.id"
+            data-pick-action
+            :disabled="checkoutSaving || checkingOriginal"
+            @click="resumeOrder(order)"
+          >
+            <span class="grid min-w-0 flex-1 sm:grid-cols-[2fr_3fr] sm:items-baseline sm:gap-4">
+              <span class="break-all text-sm font-medium">{{ orderItemNames(order) }}</span>
+              <span class="text-meta text-muted tabular-nums">
+                <span v-if="order.backfill" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
+                <span class="inline-block">{{ formatStamp(order.opened_at) }} 开单</span>
+                <template v-if="servingLines.get(order.id)"> · {{ servingLines.get(order.id) }}</template>
+                <span v-if="orderHints.showID.has(order.id)" class="inline-block"> · 单号 {{ order.id.slice(0, 8) }}</span>
+              </span>
+            </span>
+            <span class="shrink-0 text-right text-sm sm:flex sm:items-center sm:gap-4">
+              <span class="block font-medium tabular-nums">{{ yuan(order.receivable) }}</span>
+              <span class="block text-meta">{{ order.id === selectedOrderID ? '当前单' : '继续此单' }}</span>
+            </span>
+            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+          </button>
+        </div>
+        <UButton v-if="ordersReady" data-pick-action color="neutral" :variant="pickedOpenOrders.length ? 'ghost' : 'outline'" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
+          {{ pickedOpenOrders.length ? '另开一单' : '为这位顾客开单' }}
+        </UButton>
+      </section>
+
+      <UButton v-if="picking && !pickedCustomer && !customerMatches.length" color="neutral" variant="ghost" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
 
       <CashierCoupon
         ref="coupon"
@@ -522,7 +665,7 @@ usePageContext(() => ({
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：挂单 → 当前单 → 今日结账，先选挂单、紧接着就是这张单。
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
-    <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+    <div v-show="!picking" class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section class="min-w-0 lg:col-start-1 lg:row-start-1">
         <h2 class="sec">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
@@ -553,12 +696,16 @@ usePageContext(() => ({
               @click="selectOrder(order)"
             >
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
+                <span class="flex items-baseline gap-2">
+                  <span class="truncate text-sm" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
+                  <span v-if="orderHints.namesakes.has(customerName(order.customer_id)) && phoneTail(order.customer_id)" class="shrink-0 text-xs text-muted tabular-nums">尾号 {{ phoneTail(order.customer_id) }}</span>
+                </span>
                 <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
                   <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
                 </span>
                 <span v-if="servingLines.get(order.id)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
+                <span v-if="orderHints.showID.has(order.id)" class="block text-xs text-muted tabular-nums">单号 {{ order.id.slice(0, 8) }}</span>
                 <span v-if="clashText(order)" class="mt-1 flex">
                   <span class="tag max-w-full bg-tag-yellow" :title="clashText(order)"><span data-testid="clash" class="min-w-0 truncate">{{ clashText(order) }}</span></span>
                 </span>
@@ -591,9 +738,10 @@ usePageContext(() => ({
           :resolve-names="resolveNames"
           :may-change="mayChange"
           @changed="loadOrders"
+          @order-read="syncOpenOrder"
           @coupons-changed="loadUnlinked"
           @checked-out="onCheckedOut"
-          @open="openOrderBegin(pickedCustomer)"
+          @open="openOrderBegin(null)"
         />
       </div>
 

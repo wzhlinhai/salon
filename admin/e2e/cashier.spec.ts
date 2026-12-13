@@ -1134,6 +1134,149 @@ test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着�
   await expect(panel).toContainText(`券码 stale-${suffix}-3`)
 })
 
+test('同名顾客分开选单：空回车不另开，返回原单保留分开付，继续此单按 ID 走', async ({ page }) => {
+  const { token, customer, item, staff, phone: number } = await seed()
+  const front = await hire('前台')
+  const other = await seedItem(token, uniqueSuffix(), '268.00')
+  const secondNumber = `138${number.slice(3, 7)}${(Number(number[7]) + 1) % 10}${number.slice(-3)}`
+  const second = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customer.name, phone: secondNumber })
+  const open = (customerID: string, service = item, stylist = staff) => api<{ id: string, items: { id: string }[] }>(token, 'open_order', {
+    customer_id: customerID, gender: 'female', designated: false,
+    items: [{ item_id: service.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
+  })
+  const first = await open(customer.id)
+  const old = await open(second.customer.id)
+  const writes: string[] = []
+  page.on('request', (request) => {
+    const op = request.url().split('/').pop()!
+    if (['open_order', 'merge_orders', 'checkout_orders'].includes(op)) writes.push(op)
+  })
+  await login(page, front.account, front.password)
+  await page.goto('/cashier')
+  const row = (id: string) => page.locator(`[data-order-id="${id}"]`)
+  await expect(row(first.id)).toContainText(`尾号 ${number.slice(-4)}`)
+  await expect(row(old.id)).toContainText(`尾号 ${secondNumber.slice(-4)}`)
+  await row(old.id).click()
+  await page.getByRole('button', { name: '分开付' }).click()
+  const amounts = page.getByLabel('金额', { exact: true })
+  await amounts.first().fill('42.00')
+  await amounts.last().fill('46.00')
+
+  // 另一台刚开了第二张：点名时要重读，而不是用进入收银页时的快照。
+  const dye = await open(customer.id, other.item, other.staff)
+  const scan = page.getByLabel('扫码或输入手机号、券码')
+  const picked = page.getByTestId('picked-customer')
+  const choice = (id: string) => picked.locator(`[data-resume-order="${id}"]`)
+  await scan.fill(customer.name)
+  await scan.press('Enter')
+  const matches = page.getByTestId('customer-matches')
+  await expect(matches.getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('checkout')).toBeHidden()
+  await matches.getByRole('button', { name: new RegExp(number) }).click()
+  await expect(picked).toContainText(`尾号 ${number.slice(-4)}`)
+  await expect(picked.locator('[data-resume-order]')).toHaveCount(2)
+  await expect(choice(first.id)).toContainText(item.name)
+  await expect(choice(dye.id)).toContainText(other.item.name)
+  await expect(choice(dye.id)).toContainText(other.staff.name)
+  await expect(choice(dye.id)).toContainText('¥268')
+  await expect(choice(dye.id)).toContainText(/\d\d:\d\d 开单/)
+  await expect(choice(old.id)).toHaveCount(0)
+  await expect(page.getByTestId('order-receipt')).toBeHidden()
+  await scan.press('Enter')
+  await expect(picked.locator('[data-resume-order]').first()).toBeFocused()
+  await expect(page.getByRole('dialog', { name: '开单', exact: true })).toHaveCount(0)
+  await picked.getByRole('button', { name: '另开一单' }).click()
+  await expect(page.getByRole('dialog', { name: '开单' })).toContainText(number)
+  await page.keyboard.press('Escape')
+  await picked.getByRole('button', { name: `返回原单 · 尾号 ${secondNumber.slice(-4)}` }).click()
+  await expect(page.getByTestId('checkout')).toBeVisible()
+  await expect(amounts.first()).toHaveValue('42.00')
+  await expect(amounts.last()).toHaveValue('46.00')
+
+  await scan.fill(secondNumber)
+  await scan.press('Enter')
+  await choice(old.id).click()
+  await expect(page.getByTestId('checkout')).toBeVisible()
+  await expect(amounts.last()).toHaveValue('46.00')
+
+  // 查人时同事改了原单：右边的试算、左边的挂单都得跟着改，不能一边 70 一边 88。
+  await scan.fill(number)
+  await scan.press('Enter')
+  await expect(choice(dye.id)).toBeVisible()
+  await api(token, 'reprice_order_item', { order_id: old.id, order_item_id: old.items[0]!.id, price: '70.00', reason: '老顾客' })
+  await picked.getByRole('button', { name: /返回原单/ }).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('70.00')
+  await expect(row(old.id)).toContainText('¥70')
+
+  await scan.fill(number)
+  await scan.press('Enter')
+  await choice(dye.id).click()
+  await expect(row(dye.id)).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByTestId('cash-expected')).toHaveText('268.00')
+  await expect(page.getByTestId('order-receipt').getByRole('heading')).toBeFocused()
+  await expect(page.getByTestId('order-receipt')).toContainText(number)
+
+  // 查人途中同事结了手上这单。返回第一次断网，不能放出旧小票；重试确认已结，不再收一次。
+  await scan.fill(number)
+  await scan.press('Enter')
+  await expect(choice(dye.id)).toBeVisible()
+  await api(token, 'checkout_orders', { orders: [{ order_id: dye.id, payments: [{ method: 'cash', amount: '268.00' }] }] })
+  await page.route('**/api/ops/get_order', route => route.abort(), { times: 1 })
+  await picked.getByRole('button', { name: /返回原单/ }).click()
+  await expect(page.getByText('没能确认原单，请重试', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('checkout')).toBeHidden()
+  await choice(dye.id).click()
+  await expect(page.getByText('这张单已结账', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(scan).toBeFocused()
+  await expect(row(dye.id)).toHaveCount(0)
+  await expect(page.getByTestId('receipt')).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('查人时挂单尚未读完或断网，空回车不弹开单；重试后发型师只能看本人权限内的资料', async ({ page }) => {
+  const { token, customer, item, staff, phone: number } = await seed()
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, staff.account, staff.password)
+  await page.goto('/cashier')
+  await expect(page.locator(`[data-order-id="${order.id}"]`)).toBeVisible()
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/ops/list_open_orders', async (route) => {
+    await blocked
+    await route.abort()
+  }, { times: 1 })
+  const scan = page.getByLabel('扫码或输入手机号、券码')
+  const picked = page.getByTestId('picked-customer')
+  await scan.fill(number)
+  await scan.press('Enter')
+  await expect(picked).toContainText(customer.name)
+  await scan.press('Enter')
+  await expect(page.getByRole('dialog', { name: '开单', exact: true })).toHaveCount(0)
+  await expect(picked.getByRole('button', { name: /开单/ })).toHaveCount(0)
+  release()
+  await expect(picked.getByRole('alert')).toContainText('挂单没读出来')
+  await scan.press('Enter')
+  await expect(page.getByRole('dialog', { name: '开单', exact: true })).toHaveCount(0)
+  await picked.getByRole('button', { name: '重试' }).click()
+  const choice = picked.locator(`[data-resume-order="${order.id}"]`)
+  await expect(choice).toContainText(item.name)
+  await expect(picked).toContainText(`尾号 ${number.slice(-4)}`)
+  await expect(picked).not.toContainText(number)
+  await scan.fill('另一位')
+  await expect(picked).toHaveCount(0)
+  await scan.fill(number)
+  await scan.press('Enter')
+  await choice.click()
+  await expect(page.getByTestId('order-receipt')).toContainText(`${number.slice(0, 3)}****${number.slice(-4)}`)
+  await expect(page.getByTestId('checkout')).toHaveCount(0)
+})
+
 test('收银框按输入认人：名字、尾号、手机号只找顾客不验券；没建档的号当场建档开单；其余当券码验', async ({ page }) => {
   const { customer, phone: phoneNumber } = await seed()
   await login(page, owner.account, owner.password)
