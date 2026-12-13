@@ -57,7 +57,7 @@ test('预约看板上 AI 改了预约，看板自己重新取当天的预约；�
 
   const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/list_appointments'))
   const panel = await say(page, '把阿峰下午三点的占位取消')
-  await expect(panel.getByTestId('ai-action')).toContainText('已改：取消阿峰 15:00–16:00 的占位')
+  await expect(panel.getByTestId('ai-action')).toContainText('取消阿峰 15:00–16:00 的占位')
   await reload
   expect(sent[0]?.context).toEqual({ page: '预约看板', date: day })
 })
@@ -75,7 +75,7 @@ test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ p
     if (request.url().endsWith('/api/ops/list_open_orders')) reloads++
   })
   const panel = await say(page, '阿峰先休息二十分钟')
-  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+  await expect(panel.getByTestId('ai-action')).toContainText('已执行')
 
   // 第二轮 AI 改了单：收银台取一次；在这之前改轮牌那轮一次也没取。
   done = [action(['orders'])]
@@ -121,7 +121,7 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   // AI 改的是别的单：选中的这张重新取了一次，内容没变，不重新试算，员工选好的微信还在。
   let reread = page.waitForResponse(response => response.url().endsWith('/api/ops/get_order'))
   const panel = await say(page, '给隔壁那位开个剪发')
-  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+  await expect(panel.getByTestId('ai-action')).toContainText('已执行')
   await reread
   await expect(wechat).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
@@ -174,7 +174,7 @@ test('收银台正在提交结账时 AI 改了单：不重读，结账照常完�
   await committed
 
   const panel = await say(page, '顺便把隔壁那张单改一下')
-  await expect(panel.getByTestId('ai-action')).toContainText('已改')
+  await expect(panel.getByTestId('ai-action')).toContainText('已执行')
   release()
   expect((await checkedOut).status()).toBe(200)
   // 结账的结果没被丢掉：出了小票（结完的回调才会出），这张单也从挂单里没了。

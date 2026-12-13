@@ -42,14 +42,19 @@ const POLL_MS = 1000
 const POLL_LIMIT = 300
 const POLL_ERRORS = 3
 
-function toEntries(messages: ConversationDetail['messages']): ChatEntry[] {
+function toEntries(messages: ConversationDetail['messages'], undone: Set<string>): ChatEntry[] {
   return messages.map(m => ({
     id: m.id,
     role: m.role,
     content: m.content,
     editing: m.editing ?? undefined,
     drafts: m.drafts,
-    actions: m.actions?.length ? m.actions : undefined,
+    actions: m.actions?.length
+      ? m.actions.map((action) => {
+          if (action.undone) undone.add(action.id)
+          return undone.has(action.id) ? { ...action, undone: true, undoable: false } : action
+        })
+      : undefined,
     analyses: m.analyses?.length ? m.analyses : undefined,
     choices: m.choices?.length ? m.choices : undefined,
     cards: m.cards?.length ? m.cards : undefined,
@@ -101,6 +106,36 @@ export function useAiChat() {
   // 草稿确认或拒绝后要跟 AI 的后续回话，但当时正在取记录（见 refresh）。
   const refreshWanted = useState<boolean>('ai-refresh-wanted', () => false)
   const streaming = useState<StreamingReply | null>('ai-streaming', () => null)
+  const undoingActions = useState<string[]>('ai-undoing-actions', () => [])
+  // 同一笔更改只能撤回一次。仅在本次登录记住服务端已证实的撤回，不能让迟到的旧快照重新给出按钮。
+  const undoneActions = useState('ai-undone-actions', () => new Set<string>())
+
+  // 回执属于对话，不属于开关侧栏时会卸载的组件。只按服务端返回的结果更新原来那一笔。
+  async function undoAction(action: components['schemas']['ActionView']) {
+    const { id } = action
+    const session = undoneActions.value
+    if (!action.undoable || action.undone || session.has(id) || undoingActions.value.includes(id)) return
+    const conversation = conversationId.value
+    undoingActions.value.push(id)
+    try {
+      const { data, error } = await api.POST('/api/ops/undo_ai_action', { body: { id } })
+      if (session !== undoneActions.value) return
+      if (!data) {
+        if (conversation === conversationId.value) useToast().add({ title: errorText(error), color: 'error' })
+        return
+      }
+      if (data.id !== id || !data.undone) return
+      session.add(id)
+      notifyDataChanged(data.changes)
+      if (conversation !== conversationId.value) return
+      const receipt = entries.value.flatMap(entry => entry.actions ?? []).find(row => row.id === id)
+      if (!receipt) return
+      Object.assign(receipt, data)
+      useToast().add({ title: '已撤回', color: 'success' })
+    } finally {
+      if (session === undoneActions.value) undoingActions.value = undoingActions.value.filter(item => item !== id)
+    }
+  }
 
   // 先跟着流把 AI 边想边说的字显示出来，读到 done（回答已存库）就交给下面取一次记录；
   // 连不上或中途断了也交给下面，照旧每秒取一次。流最多跟到轮询的时限。
@@ -156,8 +191,16 @@ export function useAiChat() {
         errors = 0
         title.value = data.title
         // 服务端记录没变时不替换，本页显示的发送失败（服务端没存）留着，还能复制重发。
-        const fresh = toEntries(data.messages)
-        if (fresh.map(e => e.id).join() !== entries.value.filter(e => e.id).map(e => e.id).join()) entries.value = fresh
+        const fresh = toEntries(data.messages, undoneActions.value)
+        const saved = entries.value.filter(e => e.id)
+        if (fresh.length !== saved.length || fresh.some((e, i) => e.id !== saved[i]?.id)) {
+          entries.value = fresh
+        } else {
+          // 消息不变也可能新增回执、在别处撤回或失去撤回资格。只更新回执，保留本地没发成的话。
+          saved.forEach((entry, i) => {
+            entry.actions = fresh[i]?.actions
+          })
+        }
         if (!data.pending) {
           // AI 这一轮直接办了事：让订阅了相关数据的页面重新取数（#616）。
           notifyDataChanged(newActionChanges(knownActions, fresh.flatMap(e => e.actions ?? [])))
@@ -257,7 +300,7 @@ export function useAiChat() {
         if (current !== generation.value) return
         if (!data) break
         title.value = data.title
-        entries.value = toEntries(data.messages)
+        entries.value = toEntries(data.messages, undoneActions.value)
       } while (reloadWanted.value)
     } finally {
       if (current === generation.value) syncing.value = false
@@ -328,7 +371,7 @@ export function useAiChat() {
         return
       }
       title.value = data.title
-      entries.value = toEntries(data.messages)
+      entries.value = toEntries(data.messages, undoneActions.value)
       pending = data.pending
     } finally {
       if (current === generation.value) loadingConversation.value = false
@@ -404,9 +447,11 @@ export function useAiChat() {
   // 换人登录或退出：清空对话、关上面板。
   function reset() {
     clear()
+    undoneActions.value = new Set<string>()
+    undoingActions.value = []
     input.value = ''
     open.value = false
   }
 
-  return { open, entries, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, syncing, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
+  return { open, entries, undoingActions, undoAction, sending, streaming, editing, input, conversationId, title, loadingConversation, rewinding, syncing, expanded, send, ask, editDraft, startNew, openConversation, refresh, reload, rewind, revise, setExpanded, restoreExpanded, reset }
 }

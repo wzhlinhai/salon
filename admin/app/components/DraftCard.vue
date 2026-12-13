@@ -26,6 +26,7 @@ function modify() {
 const current = computed<Draft>(() => drafts.value.find(row => row.id === props.draft.id) ?? props.draft)
 const isPending = computed(() => current.value.status === 'pending')
 const stale = computed(() => isPending.value && current.value.version !== props.draft.version)
+const canConfirm = computed(() => isPending.value && !stale.value && current.value.can_confirm !== false)
 
 interface PreviewLine { item_name: string, price: string, staff: { staff_name: string }[] }
 
@@ -89,7 +90,7 @@ const confirmLabel = computed(() => {
 const confirming = ref(false)
 
 async function confirm() {
-  if (confirming.value || stale.value) return
+  if (confirming.value || !canConfirm.value) return
   confirming.value = true
   try {
     const { data, error } = await api.POST('/api/ops/confirm_draft', { body: { id: props.draft.id, version: props.draft.version } })
@@ -150,7 +151,7 @@ async function saveReject() {
         {{ heading }}
       </button>
       <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
-      <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿' : statusBadge.label }}</span>
+      <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿 · 待确认' : statusBadge.label }}</span>
     </header>
     <header v-else class="flex items-center gap-2 text-xs text-muted">
       <span class="tag shrink-0 bg-ai-soft text-ai">AI 起草</span>
@@ -213,10 +214,11 @@ async function saveReject() {
     </p>
 
     <p v-if="stale" class="mt-auto text-meta text-ink-yellow" data-testid="draft-stale">
-      这张草稿已经改过，<ULink to="/inbox" class="underline">到待处理里看最新内容</ULink>再确认。
+      这张草稿已经改过，<ULink to="/inbox" class="underline">到待处理里看最新内容</ULink>。
     </p>
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
-      <UButton color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
+      <UButton v-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
+      <span v-else class="flex-1 text-meta text-muted text-pretty">你目前不能确认这张草稿。</span>
       <UButton v-if="!isGroup" color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
       <UButton color="neutral" variant="outline" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
     </footer>

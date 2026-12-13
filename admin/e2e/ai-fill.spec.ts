@@ -44,6 +44,23 @@ async function mockConversation(page: Page, submitted: () => boolean) {
   await page.route('**/api/ops/get_ai_conversation', route => route.fulfill({ json: conversation(submitted()) }))
 }
 
+test('最新草稿明确本人不能确认时，对话里保留待确认状态，不给确认按钮', async ({ page }) => {
+  // 对话里的这份是旧快照，最新收件箱说当前员工不能确认。
+  await mockConversation(page, () => true)
+  await page.route('**/api/ops/list_drafts', route => route.fulfill({ json: { drafts: [{ ...draft(), can_confirm: false }] } }))
+  await login(page, owner.account, owner.password)
+  await page.getByTestId('ai-fab').click()
+  const panel = page.getByRole('dialog', { name: '问 AI' })
+  await panel.getByTestId('ai-history-trigger').click()
+  await page.getByTestId('ai-history-item').locator('button').first().click()
+  const card = panel.getByTestId('draft-card')
+  await expect(card).toContainText('草稿 · 待确认')
+  await expect(card).toContainText('你目前不能确认这张草稿')
+  await expect(card.getByTestId('draft-confirm')).toHaveCount(0)
+  await expect(card.getByTestId('draft-modify')).toBeVisible()
+  await expect(card.getByTestId('draft-reject')).toBeVisible()
+})
+
 test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡片收起、草稿挂在回答下面；提交被拒时说原因', async ({ page }) => {
   let submitted = false
   const bodies: unknown[] = []
@@ -76,6 +93,9 @@ test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡�
   await expect(card).toHaveAttribute('data-state', 'drafted')
   await expect(card).toContainText('已选好，草稿在下面')
   await expect(panel.getByTestId('draft-card')).toContainText('开单：王姐，剪发（阿峰）')
+  await expect(panel.getByTestId('draft-card')).toContainText('草稿 · 待确认')
+  await expect(panel.getByTestId('draft-confirm')).toHaveText('确认开单')
+  await expect(panel.getByTestId('ai-action')).toHaveCount(0)
   const want = { op: 'fill_order', message_id: 'm2', tool_call_id: 'call_fill', slots: { ...slots, customer: { text: '王姐', id: 'cust-2' } } }
   expect(bodies).toEqual([want, want])
 })

@@ -29,6 +29,7 @@ const orderId = defineModel<string>('orderId', { default: '' })
 const busy = defineModel<boolean>('busy', { default: false })
 const emit = defineEmits<{
   'changed': []
+  'order-read': [order: Order]
   'coupons-changed': []
   'checked-out': [checkoutId: string | null | undefined]
   'open': []
@@ -119,6 +120,12 @@ function discardClosedOrder(data: Order) {
   return true
 }
 
+function acceptOpenOrder(data: Order) {
+  order.value = data
+  emit('order-read', data)
+  return props.resolveNames([data])
+}
+
 async function select(target: Order) {
   if (busy.value) return
   const current = orderGuard.next()
@@ -136,8 +143,7 @@ async function select(target: Order) {
       return
     }
     if (discardClosedOrder(data)) return
-    order.value = data
-    await props.resolveNames([data])
+    await acceptOpenOrder(data)
     if (!current() || orderId.value !== target.id) return
     await loadCards()
     if (!current()) return
@@ -163,8 +169,7 @@ async function refresh() {
       return
     }
     if (discardClosedOrder(data)) return
-    order.value = data
-    await props.resolveNames([data])
+    await acceptOpenOrder(data)
     if (!current() || orderId.value !== id) return
     await previewCheckout()
   } finally {
@@ -172,31 +177,31 @@ async function refresh() {
   }
 }
 
-// AI 改了单（#616）。「单」这个数据域很粗，改的常常是别的单：重读选中的这张，和手上的一样就到此为止，
+// AI 改了单（#616）或查人后返回原单：重读选中的这张，和手上的一样就到此为止，
 // 员工已经填的收款不动；确实变了才重新试算，收款要重填，提示一句。
-// 这是后台触发的：不作废员工自己发起的读取（对 orderGuard 用 hold 不用 next），正在读单时直接交给那次读取，
-// 正在提交结账时不打断；几次 AI 重读之间用自己的 aiRefreshGuard，后一次作废前一次。
-const aiRefreshGuard = useRequestGuard()
+// 不作废员工自己发起的读取（对 orderGuard 用 hold 不用 next）；几次重读中只认最后一次。
+// 只有确认还是这张挂单才返回 true，让前台恢复原单；读不到要保留草稿，但不能露出旧的结账按钮。
+const refreshGuard = useRequestGuard()
 
-async function refreshAfterAIChange() {
+async function refreshIfChanged() {
   const id = orderId.value
-  if (busy.value || orderLoading.value || !id || !order.value) return
-  const mine = aiRefreshGuard.next()
+  if (busy.value || orderLoading.value || !id || !order.value) return false
+  const mine = refreshGuard.next()
   const held = orderGuard.hold()
   const current = () => mine() && held()
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
-  if (!current() || orderId.value !== id || !data || busy.value) return
-  if (discardClosedOrder(data)) return
-  if (JSON.stringify(data) === JSON.stringify(order.value)) return
+  if (!current() || orderId.value !== id || !data || busy.value) return false
+  if (discardClosedOrder(data)) return false
+  if (JSON.stringify(data) === JSON.stringify(order.value)) return true
   // 员工动过收款：分开付、填了次卡抵扣，或者把默认的付款方式换成了别的（只点一下方式不算 touched）。
   const filled = paymentsTouched.value || countPayments.value.length > 0 || payments.value.some(p => p.method !== initialMethod.value)
   // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账；收款这时就清了，这时就提示。
   invalidatePreview()
   if (filled) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
-  order.value = data
-  await props.resolveNames([data])
-  if (!current() || orderId.value !== id) return
+  await acceptOpenOrder(data)
+  if (!current() || orderId.value !== id) return false
   await previewCheckout()
+  return current() && orderId.value === id
 }
 
 // 撤单退回了卡余额、次数和红包：同一顾客的当前单重新读卡并试算。
@@ -725,7 +730,7 @@ async function checkout() {
   }
 }
 
-defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
+defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 </script>
 
 <template>
@@ -746,7 +751,7 @@ defineExpose({ select, clear, refresh, refreshAfterAIChange, voided })
           <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
             <span class="grid size-16 shrink-0 place-items-center rounded-full bg-tag-gray font-serif text-figure" aria-hidden="true">{{ initial }}</span>
             <div class="min-w-0 flex-1">
-              <h2 class="flex flex-wrap items-center gap-2 text-figure font-semibold">
+              <h2 tabindex="-1" class="flex flex-wrap items-center gap-2 text-figure font-semibold">
                 <span class="truncate">{{ headName }}</span>
                 <span v-if="order.designated" class="tag bg-tag-gray text-xs font-normal">指定</span>
                 <span v-if="order.backfill" data-testid="selected-backfill" class="tag bg-tag-yellow text-xs font-normal">补录 {{ order.business_date }}</span>

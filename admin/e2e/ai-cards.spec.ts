@@ -132,6 +132,8 @@ test('找顾客：名单卡片列出找到的顾客，点一位打开档案', as
   const panel = await say(page, `找一下${customer.name}`)
   const card = panel.locator('[data-testid="ai-result-card"][data-kind="customer_list"]')
   await expect(card).toContainText('找到 1 位顾客')
+  await expect(panel.getByTestId('draft-confirm')).toHaveCount(0)
+  await expect(panel.getByTestId('ai-action')).toHaveCount(0)
   await card.getByRole('link', { name: new RegExp(customer.name) }).click()
   await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`))
 })
