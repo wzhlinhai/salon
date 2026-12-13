@@ -410,6 +410,109 @@ test('用次卡结账并在小票显示剩余次数', async ({ page }) => {
   await expect(page.getByTestId('receipt-cards')).toContainText('1 次')
 })
 
+// 设计审查 P1-14：结账时卡里钱不够，原地给这张卡充值，充完回到这张单按卡余额收。
+test('结账时卡余额不够原地充值，充完按卡余额收', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const cardType = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `少余额${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  await api(token, 'open_card', {
+    customer_id: customer.id, card_type_id: cardType.id, principal: '50.00', bonus: '0.00',
+    sales_staff_ids: [staff.id], payments: [{ method: 'cash', amount: '50.00' }]
+  })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await expect(page.getByTestId('card-short')).toHaveText('余额不够')
+  const cardBalance = page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })
+  await expect(cardBalance).toHaveAttribute('aria-checked', 'false')
+
+  await page.getByTestId('cashier-sell-card').click()
+  const recharge = page.getByRole('dialog', { name: `充值 · ${cardType.name}` })
+  await recharge.getByLabel('本金', { exact: true }).fill('100.00')
+  await recharge.getByRole('combobox', { name: '业绩归属人', exact: true }).click()
+  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await recharge.getByRole('button', { name: /^收 ¥/ }).click()
+  await expect(recharge).not.toBeVisible()
+  // 回到这张单：余额 150 够付，收款默认卡余额。
+  await expect(page.getByTestId('card-short')).toHaveCount(0)
+  await expect(page.getByLabel('计价卡')).toContainText('余额 150.00')
+  await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('payment-status')).toHaveText('✓ 正好付清')
+})
+
+test('结账时没卡的顾客原地办卡，办好的储值卡选上计价', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const cardType = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `原地办卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  const bare = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${bare.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByTestId('cashier-sell-card')).toHaveText('办卡')
+  await page.getByTestId('cashier-sell-card').click()
+  const opening = page.getByRole('dialog', { name: '开卡', exact: true })
+  await opening.getByRole('combobox', { name: '卡类型', exact: true }).click()
+  await page.getByRole('option', { name: cardType.name, exact: true }).click()
+  await opening.getByLabel('本金', { exact: true }).fill('200.00')
+  await opening.getByRole('combobox', { name: '业绩归属人', exact: true }).click()
+  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await opening.getByRole('button', { name: '开卡', exact: true }).click()
+  await expect(opening).not.toBeVisible()
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await expect(page.getByTestId('cashier-sell-card')).toHaveText('充值')
+  await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
+})
+
+// 设计审查 P1-15：认出的老顾客，开单弹窗照她最近一张结了的单先填好项目，做的人照常选；散客开着认出人也照填。
+test('老顾客开单照上次的项目预填，可以改；散客开着认出人也照上次填', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const second = await api<{ id: string, name: string }>(token, 'create_item', {
+    name: `上次护理${suffix}`, price: '30.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: []
+  })
+  const paid = async (items: { item_id: string, staff: { slot: number, staff_id: string }[] }[]) => {
+    const order = await api<{ id: string, receivable: string }>(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items })
+    await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.receivable }] }] })
+  }
+  // 更早一张只做了护理，最近一张做了剪和护理：照最近那张填。
+  await paid([{ item_id: second.id, staff: [] }])
+  await paid([{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }, { item_id: second.id, staff: [] }])
+  const { business_date: today } = await businessDate(token)
+  const [, month, day] = today.split('-').map(Number)
+  await login(page, owner.account, owner.password)
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+  const rows = dialog.getByTestId('order-item-row')
+
+  await page.goto(`/cashier?open=customer&customer=${customer.id}`)
+  await expect(dialog.getByTestId('open-order-last')).toHaveText(`照上次（${month}/${day}）的项目填好了，可以改`)
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toHaveAttribute('data-item', item.name)
+  await expect(rows.nth(1)).toHaveAttribute('data-item', second.name)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  // 散客开着，认出是她：还没选项目，照上次填。
+  await page.goto('/cashier?open=walkin')
+  await expect(dialog).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await dialog.getByTestId('open-order-find-customer').click()
+  // 名字带随机后缀，只认出她一位，直接选上。
+  await dialog.getByRole('textbox', { name: '认出顾客' }).fill(customer.name)
+  await dialog.getByRole('button', { name: '查找', exact: true }).click()
+  await expect(dialog.getByTestId('open-order-customer')).toContainText(customer.name)
+  await expect(rows).toHaveCount(2)
+  await expect(dialog.getByTestId('open-order-last')).toBeVisible()
+})
+
 test('只有一张储值卡时默认按卡计价、卡余额收款；改回不使用卡后卡余额支付要选卡', async ({ page }) => {
   const { token, suffix, staff, item, customer } = await seed()
   const cardType = await seedValueCard(token, suffix, customer.id, staff.id)

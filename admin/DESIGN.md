@@ -404,7 +404,7 @@ AI 只出现在下面四处，都用文字标明是 AI，不用专门的颜色�
 | 右下角 AI 按钮、前台首页指令框、Ctrl K | `ai_chat`；各写操作的 AI 起草 | 已有 |
 | 首页 | 只读汇总：reports、performance、rotation、orders、booking、drafts | 已有 |
 | 轮牌 | rotation 全部；队列设置（`create_rotation_queue`、`set_queue_members`、`set_half_turn_items`、`update_rotation_queue`）放在本页 ··· 菜单里 | 已有 |
-| 收银（`order.create` 可进；结账等按各自权限显示） | orders（开单、加减项、换人、改价、结账、小票），groupbuy 的验券、核销、撤销、关联和 `open_groupbuy_order`，结账可选挂账；当前单上方提示并入同顾客同日挂单 `merge_orders`；进行中那一行撞上后面的预约（`booking_conflicts`）时第三行挂黄签「会晚 N 分（HH:MM 谁）」，写法同首页「接下来」；撞单和挂单一样是全店前台信息，预约的顾客名照名册的顾客查看范围给；左栏「今日结账」`list_orders` 里撤单（`open_void_window`、`void_order`，补录单和更早的单不在这里） | 已有 |
+| 收银（`order.create` 可进；结账等按各自权限显示） | orders（开单、加减项、换人、改价、结账、小票），groupbuy 的验券、核销、撤销、关联和 `open_groupbuy_order`，结账可选挂账；当前单上方提示并入同顾客同日挂单 `merge_orders`；进行中那一行撞上后面的预约（`booking_conflicts`）时第三行挂黄签「会晚 N 分（HH:MM 谁）」，写法同首页「接下来」；撞单和挂单一样是全店前台信息，预约的顾客名照名册的顾客查看范围给；左栏「今日结账」`list_orders` 里撤单（`open_void_window`、`void_order`，补录单和更早的单不在这里）；结账区「计价卡」那一行，能卖卡的人（`card.sell`）原地充值或办卡（设计审查 P1-14）：选着卡写「充值」，选着的卡付不完待收时旁边写「余额不够」，没选卡写「办卡」，弹窗和顾客档案同一个（`CardSellModal`），存好后选上这张储值卡、收款区重建、按卡价重算；开单弹窗给认出的老顾客照她最近一张结了的单先填好服务项目，做的人不填，项目上面一行灰字「照上次（M/D）的项目填好了，可以改」（设计审查 P1-15），散客开着认出人且还没选项目时也照填，换了人而预填没动过就清掉 | 已有 |
 | 预约 | booking 全部 | 已有 |
 | 顾客 | customers 全部；详情里放 cards、redpackets，欠款 `list_customer_debts` 和收还款 `repay_debt`，消费记录、`list_audit_log` | 已有 |
 | 日结 | closing 全部（样稿 14）：一页一天，默认昨天，页头「‹ 日期 ›」换日子；顶上一句结论（收了多少、哪项少了多少、哪些对得上）；「按收款方式对」表里直接填实际，对不上的行 `bg-notice`、旁边「写个原因」跳到备注；不进钱箱的方式灰字列在合计下面；页头主按钮「对完了，封账」先存日结再弹封账确认（不能封时叫「对完了，日结」）；状态行写封到哪天、还没日结的日子（点了跳过去）、撤销封账；这天的单和日结记录折叠在下面。collections（收款列表、退款、撤销）按单查询，放到收银的单据详情里，不放这里 | 已有；collections 待做 |
