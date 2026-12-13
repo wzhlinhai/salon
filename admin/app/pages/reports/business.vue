@@ -169,9 +169,12 @@ const extraColumns = computed(() => {
 })
 const methodCount = computed(() => onSiteColumns.value.length + nonSiteColumns.value.length + extraColumns.value.length + 1)
 
-// 一整天什么都没有（没收款、没办卡、没客人）：这一行只写「没开单」。
+// 退卡只冲减收款方式，即使没有结账和售后退款，也要显示这笔负数。
 function idle(row: Row) {
-  return !row.checkout_count && !row.void_count && zeroText(row.service_revenue) && zeroText(row.sales_revenue) && zeroText(row.debt_repayment) && zeroText(row.aftersale_refund) && zeroText(row.guest_total)
+  return !row.checkout_count && !row.void_count && zeroText(row.guest_total)
+    && zeroText(row.service_revenue) && zeroText(row.sales_revenue)
+    && zeroText(row.debt_repayment) && zeroText(row.aftersale_refund)
+    && [...row.on_site, ...row.non_site].every(m => zeroText(m.amount))
 }
 
 function periodText(period: string) {

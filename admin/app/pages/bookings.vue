@@ -18,7 +18,18 @@ const NuxtLinkComponent = resolveComponent('NuxtLink')
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
-const { can } = useMe()
+const { can, grant, me } = useMe()
+const bookingScope = computed(() => grant('booking.manage')?.scope)
+const selfOnly = computed(() => bookingScope.value === 'self')
+
+// 员工选项给的是全店名单，不代表能查看或代约全店。列、计数和三个表单都按预约权限取人。
+function inBookingScope(staffID: string) {
+  return bookingScope.value === 'store' || (selfOnly.value && staffID === me.value?.staff.id)
+}
+
+function formDescription(date: string) {
+  return selfOnly.value ? `${me.value?.staff.name}（本人） · ${date}` : `日期 ${date}`
+}
 
 const SLOT_MINUTES = 15
 const SLOT_HEIGHT = 24
@@ -102,11 +113,13 @@ const storeToday = useStoreToday()
 const todayStore = useStoreToday()
 const day = ref('')
 const hours = ref({ open: '09:00', close: '22:00' })
-const staff = ref<StaffOption[]>([])
+const staffOptions = ref<StaffOption[]>([])
+const staff = computed(() => staffOptions.value.filter(person => inBookingScope(person.id)))
 const items = ref<Item[]>([])
-const entries = ref<Appointment[]>([])
+const appointments = ref<components['schemas']['AppointmentList'] | null>(null)
+const entries = computed(() => appointments.value?.entries.filter(entry => inBookingScope(entry.staff.id)) ?? [])
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
-const walkIns = ref<Walkin[]>([])
+const walkIns = computed(() => appointments.value?.walk_ins.filter(walk => inBookingScope(walk.staff.id)) ?? [])
 const loading = ref(false)
 const showCancelled = ref(true)
 const dayGuard = useRequestGuard()
@@ -193,6 +206,10 @@ const activeStaffItems = computed(() => staff.value.filter(person => person.acti
 // 页头的「约了 N 位 · N 位没到」：没取消的预约，私约占位不算。
 const dayBooked = computed(() => [...bookedCount.value.values()].reduce((sum, n) => sum + n, 0))
 const dayLate = computed(() => entries.value.filter(entry => lateMinutes(entry)).length)
+const daySummary = computed(() => {
+  if (selfOnly.value) return dayBooked.value ? `我有 ${dayBooked.value} 个预约` : '我这天没有预约'
+  return dayBooked.value ? `${dayBooked.value} 个预约` : '没有预约'
+})
 
 // 列头的「N 约」：这位员工当天没取消的预约数，私约占位不算。
 const bookedCount = computed(() => {
@@ -295,7 +312,7 @@ async function loadOptions() {
   }
   optionsError.value = ''
   businessDate.value = todayResult.business_date
-  staff.value = staffResult.data.staff
+  staffOptions.value = staffResult.data.staff
   items.value = itemsResult.data.items
   loadItemTimes(todayResult.business_date)
   // 读的时候人已经换了日期就不拉回今天。
@@ -340,8 +357,7 @@ async function loadDay() {
       return
     }
     dayError.value = ''
-    entries.value = appointmentResult.data.entries
-    walkIns.value = appointmentResult.data.walk_ins
+    appointments.value = appointmentResult.data
     const hoursSetting = settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
   } finally {
@@ -362,8 +378,7 @@ async function goToday() {
 }
 
 watch(day, () => {
-  entries.value = []
-  walkIns.value = []
+  appointments.value = null
   void loadDay()
 })
 
@@ -871,7 +886,7 @@ function actorLabel(actor: Actor) {
       </div>
       <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
       <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
-        <template v-if="!dayError">{{ dayBooked ? `${dayBooked} 个预约` : '没有预约' }}</template>
+        <template v-if="!dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />
@@ -884,7 +899,9 @@ function actorLabel(actor: Actor) {
     <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-15.5rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
       <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
-        <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">这天还没有预约。点空白时段，或右上角「新建预约」</p>
+        <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">
+          {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或右上角「新建预约」' }}
+        </p>
       </div>
       <div class="flex min-w-max">
         <!-- 时间栏横滚时钉在左边，压在员工列（含列头）上面；右边框归时间栏，第一列员工不再画左框。 -->
@@ -989,10 +1006,10 @@ function actorLabel(actor: Actor) {
       </template>
     </UModal>
 
-    <UModal v-model:open="bookingOpen" title="代约" :description="`日期 ${bookingDay}`">
+    <UModal v-model:open="bookingOpen" title="代约" :description="formDescription(bookingDay)">
       <template #body>
         <div class="space-y-5">
-          <UFormField label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
+          <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
             <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
@@ -1070,10 +1087,10 @@ function actorLabel(actor: Actor) {
       </template>
     </UModal>
 
-    <UModal v-model:open="blockOpen" title="私约占位" :description="`日期 ${blockDay}`">
+    <UModal v-model:open="blockOpen" title="私约占位" :description="formDescription(blockDay)">
       <template #body>
         <div class="space-y-5">
-          <UFormField label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
+          <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
           <div class="grid grid-cols-2 gap-4">
             <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
@@ -1169,7 +1186,7 @@ function actorLabel(actor: Actor) {
       </template>
     </USlideover>
 
-    <UModal v-model:open="rescheduleOpen" title="改约预约">
+    <UModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined">
       <template #body>
         <div class="space-y-5">
           <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
@@ -1177,7 +1194,7 @@ function actorLabel(actor: Actor) {
             <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
-          <UFormField label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
+          <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
           <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>
         </div>
       </template>
