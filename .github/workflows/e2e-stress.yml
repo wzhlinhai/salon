@@ -33,7 +33,36 @@ jobs:
       - run: npx playwright test --project=default e2e/cashier.spec.ts -g "手机宽度开单不出框" --repeat-each=10 --workers=1 --reporter=line
         working-directory: admin
       - if: failure()
-        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; head -c 3000 "$f"; done
+        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
+  merge:
+    name: merge 合并顾客搜索
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: npm ci
+        working-directory: admin
+      - working-directory: admin
+        run: |
+          for attempt in 1 2 3; do npx playwright install chromium && exit 0; sleep 30; done; exit 1
+      - run: scripts/dev.sh up
+        env:
+          DEV_ADMIN_MODE: preview
+          DEV_WAIT_SECONDS: 180
+          BROWSER_FAKE_MERCHANT: on
+      - run: npx playwright test --project=default e2e/customers.spec.ts -g "合并" --repeat-each=15 --reporter=line
+        working-directory: admin
+      - if: failure()
+        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
   full:
     name: full ${{ matrix.round }} (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
@@ -67,4 +96,4 @@ jobs:
       - run: npx playwright test --project=default --shard=${{ matrix.shard }}/3 --reporter=line
         working-directory: admin
       - if: failure()
-        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; head -c 3000 "$f"; done
+        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
