@@ -121,7 +121,8 @@ test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾�
   await page.goto(`/customers/${keep.id}`)
   await customerAction(page, '合并重复顾客')
   // 菜单收起后光标还在搜索框里：不被拿回「顾客操作」、再被弹窗拦到关闭钮上（不然接着按回车就把弹窗关了）。
-  await expect(page.getByRole('menu')).toHaveCount(0)
+  // 弹窗一开菜单就被标成对读屏隐藏，按角色找会提前找不到；这里等它真从页面上拿掉。
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
   await page.evaluate(() => new Promise(resolve => setTimeout(() => setTimeout(resolve))))
   await expect(page.getByLabel('搜索另一位顾客', { exact: true })).toBeFocused()
   await page.getByLabel('搜索另一位顾客', { exact: true }).fill(mergedName)

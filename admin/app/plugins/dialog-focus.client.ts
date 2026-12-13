@@ -16,20 +16,14 @@ export default defineNuxtPlugin(() => {
     if (!dialog || seen.has(dialog)) return
     seen.add(dialog)
     if (event.relatedTarget instanceof Node && dialog.contains(event.relatedTarget)) return
-    dialog.querySelector<HTMLElement>(`[data-slot="body"] :is(${FIELD})`)?.focus()
+    // 等这次 focusin 派发完再挪：reka 的焦点圈也在听 focusin，记下「最后在弹窗里的焦点」。在这里同步挪，它会在挪完之后
+    // 才处理关闭钮这次，记成关闭钮；之后焦点一被拿出弹窗（比如打开它的菜单收起时把焦点还给菜单按钮），就被拦回关闭钮上，
+    // 填写项里的光标丢了，再按回车等于点关闭（合并顾客曾因此时好时坏）。
+    const field = dialog.querySelector<HTMLElement>(`[data-slot="body"] :is(${FIELD})`)
+    if (field) {
+      queueMicrotask(() => {
+        if (document.activeElement === target) field.focus()
+      })
+    }
   })
-
-  // 从「···」菜单里点一项打开弹窗：菜单的收起动画比弹窗打开慢，收完后 reka 会把光标还给菜单按钮。按钮在弹窗外，
-  // 弹窗又把光标拦回来，落到标题栏的关闭钮上：刚放进搜索框的光标就丢了，接着按回车等于点关闭（合并顾客曾因此时好时坏）。
-  // 所以光标已经在别的弹窗里时，收起的菜单、浮层不再把它往回拿。关的是弹窗自己，或光标还在收起的那层里，都照旧还光标。
-  document.addEventListener('focusScope.autoFocusOnUnmount', (event) => {
-    const closing = event.target
-    const active = document.activeElement
-    if (!(closing instanceof Element) || !active || closing.contains(active)) return
-    const dialog = active.closest('[role="dialog"]')
-    if (!dialog || dialog === closing || dialog.contains(closing)) return
-    const trigger = document.getElementById(closing.getAttribute('aria-labelledby') ?? '')
-    if (trigger && dialog.contains(trigger)) return
-    event.preventDefault()
-  }, true)
 })
