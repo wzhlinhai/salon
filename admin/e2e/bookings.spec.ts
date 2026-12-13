@@ -219,7 +219,8 @@ test('完成预约时列出这位顾客当天已结的单，只有一张时先�
   await complete.getByRole('button', { name: '完成预约', exact: true }).click()
   expect((await saved).postDataJSON()).toMatchObject({ order_id: order.id })
   await expect(complete).not.toBeVisible()
-  await expect(detail).toContainText('已关联收银单')
+  // 关联的单已经结了，收银单一行写已结账（设计审查 P1-9 起按单现在的状态写）。
+  await expect(detail.locator('dd').filter({ hasText: '已结账' })).toBeVisible()
 })
 
 test('时段冲突时显示后端提示', async ({ page }) => {
@@ -922,12 +923,12 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
     id, kind: 'appointment', status, customer: { id: customer.id, name: customer.name, phone: null, phone_masked: true },
     staff: { id: staff.id, name: staff.name },
     items: [{ item_id: cut.id, name: cut.name, duration_minutes: 60, position: 1 }, { item_id: care.id, name: care.name, duration_minutes: 60, position: 2 }],
-    starts_at: at(60), ends_at: at(180), order_id: orderID, note: null, events: [],
+    starts_at: at(60), ends_at: at(180), order_id: orderID, order: orderID ? { id: orderID, status: 'open' } : null, note: null, events: [],
     created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
   })
   let current = appointment('arrive-1', 'confirmed')
   const waiting = { ...appointment('arrive-2', 'pending'), items: [], starts_at: at(200), ends_at: at(260) }
-  // 日历的到店占用照真的读，预约换成假的。
+  // 日历的到店占用照真的读，预约换成假的；单开着还是结了由后端带在预约的 order 上（后端测试管它对不对）。
   await page.route('**/api/ops/list_appointments', async (route) => {
     const real = await (await route.fetch()).json() as { walk_ins: unknown[] }
     await route.fulfill({ json: { entries: [current, waiting], walk_ins: real.walk_ins } })
@@ -957,7 +958,8 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(page).toHaveURL(/\/cashier$/)
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
   await expect(dialog.getByTestId('open-order-customer')).toContainText(customer.name)
-  await expect(dialog.getByTestId('open-order-appointment')).toContainText(staff.name)
+  await expect(dialog).toContainText(`约了${staff.name}，开好单这条预约记为完成`)
+  await expect(dialog.getByTestId('open-order-find-customer')).toHaveCount(0)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位2员工' })).toContainText(staff.name)
   await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(staff.name)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).not.toContainText(staff.name)
@@ -982,8 +984,74 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(entry(page, staff.id, cut.name)).toContainText('服务中')
   await expect(page.locator(`[data-walkin="${order.id}"]`)).toHaveCount(0)
   const after = await openEntry(page, staff.id, cut.name)
+  await expect(after.getByTestId('detail-serving')).toHaveText('服务中')
   await expect(after.getByTestId('booking-arrive')).toHaveCount(0)
   await after.getByTestId('booking-order-link').click()
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(cut.name)
+})
+
+// 到店开单时预约就完成了：挂着的单还开着写服务中，结了写已结账，撤了写单已撤（单的状态后端带在 order 上）。
+test('完成的预约按挂着的单现在怎样写服务中、已结账或单已撤', async ({ page }) => {
+  const seeded = await seed()
+  const { businessDate: today, hours } = await settings(seeded.token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const staff = { id: seeded.staff.id, name: seeded.staff.name }
+  const booking = (id: string, name: string, start: number, orderStatus: string) => ({
+    id, kind: 'appointment', status: 'completed', customer: { id: `c-${id}`, name, phone: null, phone_masked: true }, staff,
+    items: [], starts_at: at(start), ends_at: at(start + 60), order_id: `order-${id}`, order: { id: `order-${id}`, status: orderStatus },
+    note: null, events: [], created_at: at(0), created_by: { id: staff.id, kind: 'staff', name: staff.name }
+  })
+  await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
+    entries: [booking('open', '在做顾客', 60, 'open'), booking('paid', '结了顾客', 150, 'paid'), booking('voided', '撤了顾客', 240, 'voided')],
+    walk_ins: []
+  } }))
+  await login(page, owner.account, owner.password)
+  await page.goto('/bookings')
+  await expect(entry(page, staff.id, '在做顾客')).toContainText('服务中')
+  await expect(entry(page, staff.id, '结了顾客')).toContainText('已结账')
+  await expect(entry(page, staff.id, '撤了顾客')).toContainText('单已撤')
+  await expect(entry(page, staff.id, '结了顾客')).not.toContainText('服务中')
+})
+
+// 预约的发型师停用了、或者读不到在岗状态（没有轮牌查看权限）时不替他派人；只有一格的项目没读到岗位也照放。
+test('预约到店开单：停用的发型师不填，读不到岗位时几格的项目不猜', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const [gone, here] = [await hire('发型师'), await hire('发型师')]
+  await api(token, 'deactivate_staff', { staff_id: gone.id })
+  const [first, second] = await Promise.all(['甲格', '乙格'].map(name => api<{ id: string }>(token, 'create_position', { name: `${name}${suffix}` })))
+  const item = (name: string, positions: { position_id: string, required: boolean }[]) => api<{ id: string, name: string }>(token, 'create_item', {
+    name: `${name}${suffix}`, kind: 'service', price: '100.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
+    duration_minutes: 60, bookable: true, positions, level_prices: [], member_prices: []
+  })
+  const two = await item('两格项目', [{ position_id: first!.id, required: false }, { position_id: second!.id, required: false }])
+  const one = await item('一格项目', [{ position_id: first!.id, required: false }])
+  const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `停用预约顾客${suffix}`, phone: phone() })
+  const { businessDate: today, hours } = await settings(token)
+  const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
+  const appointment = (id: string, person: { id: string, name: string }) => ({
+    id, kind: 'appointment', status: 'confirmed', customer: { id: created.customer.id, name: created.customer.name, phone: null, phone_masked: true },
+    staff: { id: person.id, name: person.name },
+    items: [{ item_id: two.id, name: two.name, duration_minutes: 60, position: 1 }, { item_id: one.id, name: one.name, duration_minutes: 60, position: 2 }],
+    starts_at: at(60), ends_at: at(180), order_id: null, order: null, note: null, events: [],
+    created_at: at(0), created_by: { id: person.id, kind: 'staff', name: person.name }
+  })
+  const byID: Record<string, unknown> = { 'gone-1': appointment('gone-1', gone), 'here-1': appointment('here-1', here) }
+  await page.route('**/api/ops/get_appointment', route => route.fulfill({ json: byID[(route.request().postDataJSON() as { id: string }).id] }))
+  // 读不到在岗状态：和没有轮牌查看权限一样。
+  await page.route('**/api/ops/get_staff_floor', route => route.fulfill({ status: 500, json: { title: 'down' } }))
+  await login(page, owner.account, owner.password)
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+
+  await page.goto('/cashier?open=appointment&appointment=gone-1')
+  await expect(dialog.getByText(one.name)).toBeVisible()
+  for (const name of ['项目1岗位1员工', '项目1岗位2员工', '项目2岗位1员工']) await expect(dialog.getByRole('combobox', { name })).not.toContainText(gone.name)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await page.goto('/cashier?open=appointment&appointment=here-1')
+  await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(here.name)
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).not.toContainText(here.name)
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位2员工' })).not.toContainText(here.name)
 })
