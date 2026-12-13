@@ -232,15 +232,18 @@ defineExpose({ begin, open })
       <div class="space-y-4">
         <div>
           <p class="mb-2 text-meta text-muted">顾客</p>
-          <div class="flex items-center gap-3 rounded-card bg-side px-4 py-3" data-testid="open-order-customer">
+          <!-- 手机宽度（设计审查 P2-20）放不下一行时，「认出顾客」和女客 / 男客折到第二行靠右，名字不被挤成一个字。 -->
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card bg-side px-4 py-3" data-testid="open-order-customer">
             <PersonAvatar :name="customer ? customerLabel(customer) : '未'" />
-            <div class="min-w-0 flex-1">
+            <div class="min-w-0 grow basis-32">
               <p class="truncate font-medium" :class="customer ? '' : 'text-muted'">{{ customer ? customerLabel(customer) : UNIDENTIFIED_CUSTOMER }}</p>
               <p v-if="customerLine" class="truncate text-meta text-muted">{{ customerLine }}</p>
             </div>
             <span v-if="customer?.active_safety_labels.length" class="tag shrink-0 bg-tag-red">有安全提醒</span>
-            <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '认出顾客' }}</UButton>
-            <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
+            <div class="ms-auto flex shrink-0 items-center gap-3">
+              <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '认出顾客' }}</UButton>
+              <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
+            </div>
           </div>
           <CustomerPicker v-if="finding" class="mt-2" @picked="pickCustomer" @cancel="finding = false" />
         </div>

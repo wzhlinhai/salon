@@ -118,17 +118,18 @@ function remove(row: OrderItemRow) {
       <p class="mb-1 text-meta text-muted">服务人员</p>
       <div class="divide-y divide-default border-b border-default">
         <template v-for="(row, index) in picked" :key="index">
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 py-2" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">
-            <span class="w-32 truncate font-medium">{{ itemOf(row.item_id)?.name }}</span>
-            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+          <!-- 宽屏一行：项目名 · 各岗位选人 · 标价 · ×；手机宽度（设计审查 P2-20）项目名、标价、× 一行，选人折到第二行占满。 -->
+          <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto_auto]" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">
+            <span class="truncate font-medium">{{ itemOf(row.item_id)?.name }}</span>
+            <div class="order-last col-span-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:order-none sm:col-span-1">
               <span v-if="!positionsOf(row.item_id).length" class="text-meta text-dimmed">无需指定</span>
-              <span v-for="position in positionsOf(row.item_id)" :key="position.slot" class="flex items-center gap-2">
-                <span class="text-meta text-muted">{{ positionLabel(position) }}</span>
+              <span v-for="position in positionsOf(row.item_id)" :key="position.slot" class="flex max-w-full min-w-0 items-center gap-2">
+                <span class="max-w-32 min-w-0 truncate whitespace-nowrap text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
                 <USelect
                   v-model="row.staff[position.slot]"
                   :items="slotItems(position)"
                   size="sm"
-                  class="w-28"
+                  class="w-28 shrink-0"
                   :ui="{ content: 'min-w-60' }"
                   :aria-label="`项目${index + 1}岗位${position.slot}员工`"
                   :placeholder="position.required ? '选择员工（必填）' : '选择员工'"

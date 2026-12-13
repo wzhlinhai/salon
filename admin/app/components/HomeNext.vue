@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { servingText } from '~/utils/staffFloor'
 
 // 首页的「接下来」（样稿 01）：一条竖着的时间线，只回答接下来两个小时。
 // 做完的收成一行，正在做的实心点，现在一条红线，两小时以后的也收成一行。
@@ -122,16 +123,9 @@ interface Row {
   near: boolean
 }
 
-function minutesFrom(value: string) {
-  return Math.floor((now.value - new Date(value).getTime()) / 60_000)
-}
-
-// 正在做的这一行：谁做、做到几点、还要多久；过了预计结束写超出几分钟。
-function servingText(who: string, endsAt: string) {
-  const left = -minutesFrom(endsAt)
-  const head = `${props.staffId ? '' : who}做到 ${clock(endsAt)}`
-  if (left > 0) return `${head} · 还要 ${left} 分钟`
-  return left < 0 ? `${head} · 超出 ${-left} 分钟` : head
+// 正在做的这一行：谁做、做到几点、还要多久；过了预计结束写超出几分钟（说法在 utils/staffFloor.ts，和收银进行中列表同一句）。
+function serving(who: string, endsAt: string) {
+  return servingText(props.staffId ? '' : who, endsAt, now.value)
 }
 
 function appointmentRow(entry: Appointment): Row {
@@ -149,7 +143,7 @@ function appointmentRow(entry: Appointment): Row {
   }
   if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', byline: props.staffId ? '' : `${entry.staff.name}占着` }
   const title = entry.customer?.name || UNNAMED_CUSTOMER
-  if (entry.order_id) return { ...base, title, state: 'serving', byline: servingText(entry.staff.name, entry.ends_at) }
+  if (entry.order_id) return { ...base, title, state: 'serving', byline: serving(entry.staff.name, entry.ends_at) }
   // 到点没来的口径在 utils/storeClock.ts，和预约页共用；多半不来了的已在 rows 里滤掉。
   const late = minutesLate(entry.starts_at, now.value)
   if (late) return { ...base, title, state: 'late', tag: `超时 ${late} 分钟未到店 · 需联系` }
@@ -186,7 +180,7 @@ const rows = computed<Row[]>(() => {
       state: 'serving',
       tag: '',
       clash,
-      byline: servingText(walk.staff.name, walk.ends_at),
+      byline: serving(walk.staff.name, walk.ends_at),
       customerId: walk.customer?.id ?? null,
       note: '',
       near: false

@@ -23,9 +23,11 @@ export function openOrderOption(order: Order, customerName: (id: string) => stri
   return { label: `${customerName(order.customer_id)} · ${orderItemNames(order)} · 应收 ${order.receivable}`, value: order.id }
 }
 
-// 每做完一步把光标放回扫码框，扫码枪接着就能扫下一张。
+// 每做完一步把光标放回扫码框，扫码枪接着就能扫下一张。手机宽度（设计审查 P2-20）
+// 单子在扫码框下面，光标回去时不把页面拉回顶上，免得刚滚到的当前单又跑走。
 export function focusScan() {
-  document.querySelector<HTMLInputElement>('input[aria-label="扫码或输入手机号、券码"]')?.focus()
+  const preventScroll = !window.matchMedia('(min-width: 1024px)').matches
+  document.querySelector<HTMLInputElement>('input[aria-label="扫码或输入手机号、券码"]')?.focus({ preventScroll })
 }
 
 // 开单表单的项目行转成 open_order 的 items：只带选了人的岗位。
