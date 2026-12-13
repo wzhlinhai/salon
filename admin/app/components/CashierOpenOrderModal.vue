@@ -47,9 +47,19 @@ let prefilled = ''
 // 等在岗状态读到后填进他那个岗位。每次打开记一个序号，读回来时弹窗已经关了或重开过就不填。
 let beginSeq = 0
 
+// 开好单关框时光标交给收银页：它把当前单滚到眼前（手机宽度）后自己把光标放回扫码框、不滚页面。弹窗自带的还光标
+// 要是落在这次滚动之后，会把页面拉回扫码框所在的顶上，刚滚到的当前单又跑走了（e2e 手机宽度那条曾因此时好时坏）。
+// 取消、Esc 关框照旧由弹窗还光标。
+let handOffFocus = false
+
+function onCloseAutoFocus(event: Event) {
+  if (handOffFocus) event.preventDefault()
+}
+
 function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null, staffID: string | null = null) {
   if (appointment) itemIDs = [...appointment.items].sort((a, b) => a.position - b.position).map(item => item.item_id)
   const seq = ++beginSeq
+  handOffFocus = false
   form.begin(() => {
     finding.value = false
     customer.value = who
@@ -160,6 +170,7 @@ async function save() {
         return
       }
       toast.add({ title: '已开单并关联团购券', color: 'success' })
+      handOffFocus = true
       open.value = false
       emit('opened', data.order, true)
       return
@@ -192,7 +203,10 @@ async function save() {
       toast.add({ title: '已开单', color: 'success' })
     }
     // 中途关了又打开了别的开单，不把新开的那个关掉。
-    if (current()) open.value = false
+    if (current()) {
+      handOffFocus = true
+      open.value = false
+    }
     emit('opened', data, false)
   })
 }
@@ -227,7 +241,7 @@ defineExpose({ begin, open })
 
 <!-- 大表单弹窗（样稿 18）：顶上浅底一条写顾客，中间挑项目、选做的人，底栏左边几项多久、右边合计和开单。 -->
 <template>
-  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :description="appointmentLine" :ui="{ content: 'sm:max-w-[600px]' }">
+  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :description="appointmentLine" :ui="{ content: 'sm:max-w-[600px]' }" :content="{ onCloseAutoFocus }">
     <template #body>
       <div class="space-y-4">
         <div>
