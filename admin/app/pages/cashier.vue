@@ -180,14 +180,14 @@ const staffFloor = useStaffFloor()
 
 // 在做列表第三行：谁做到几点（和首页时间线同一句、同样单起一行，设计审查视觉统一）；手机宽度第二行的项目截断了也看得到。
 // 做到几点取在岗状态里的挂单；没有 queue.view 或还没读到时只写名字。做的人去重，没填的不写。
-function servingLine(order: Order) {
+const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   const ends = orderServing(staffFloor.floor.value, order.id)
   const ids = [...new Set(order.items.filter(i => !i.removed_at).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))]
-  return ids.map((id) => {
+  return [order.id, ids.map((id) => {
     const endsAt = ends.get(id)
     return endsAt ? servingText(staffName(id), endsAt) : staffName(id)
-  }).join(' · ')
-}
+  }).join(' · ')]
+})))
 
 function staffName(id: string | null | undefined) {
   return staffOptions.value.find(s => s.id === id)?.name || '未填'
@@ -558,7 +558,7 @@ usePageContext(() => ({
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
                   <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
                 </span>
-                <span v-if="servingLine(order)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLine(order)" data-testid="open-order-serving">{{ servingLine(order) }}</span>
+                <span v-if="servingLines.get(order.id)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
                 <span v-if="clashText(order)" class="mt-1 flex">
                   <span class="tag max-w-full bg-tag-yellow" :title="clashText(order)"><span data-testid="clash" class="min-w-0 truncate">{{ clashText(order) }}</span></span>
                 </span>

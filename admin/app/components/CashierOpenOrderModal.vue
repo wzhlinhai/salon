@@ -235,7 +235,7 @@ defineExpose({ begin, open })
           <!-- 手机宽度（设计审查 P2-20）放不下一行时，「认出顾客」和女客 / 男客折到第二行靠右，名字不被挤成一个字。 -->
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card bg-side px-4 py-3" data-testid="open-order-customer">
             <PersonAvatar :name="customer ? customerLabel(customer) : '未'" />
-            <div class="min-w-32 flex-1">
+            <div class="min-w-0 grow basis-32">
               <p class="truncate font-medium" :class="customer ? '' : 'text-muted'">{{ customer ? customerLabel(customer) : UNIDENTIFIED_CUSTOMER }}</p>
               <p v-if="customerLine" class="truncate text-meta text-muted">{{ customerLine }}</p>
             </div>

@@ -124,7 +124,7 @@ function remove(row: OrderItemRow) {
             <div class="order-last col-span-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:order-none sm:col-span-1">
               <span v-if="!positionsOf(row.item_id).length" class="text-meta text-dimmed">无需指定</span>
               <span v-for="position in positionsOf(row.item_id)" :key="position.slot" class="flex max-w-full min-w-0 items-center gap-2">
-                <span class="max-w-32 min-w-0 truncate whitespace-nowrap text-meta text-muted">{{ positionLabel(position) }}</span>
+                <span class="max-w-32 min-w-0 truncate whitespace-nowrap text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
                 <USelect
                   v-model="row.staff[position.slot]"
                   :items="slotItems(position)"

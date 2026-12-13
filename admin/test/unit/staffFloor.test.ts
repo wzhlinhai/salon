@@ -101,8 +101,8 @@ describe('orderServing', () => {
     const data = floor({
       staff: [
         person('乙', DESIGNER, { open_orders: [
-          { order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' },
           { order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T07:15:00Z', ends_at: '2026-12-12T07:45:00Z' },
+          { order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:15:00Z' },
           { order_id: 'o2', customer_id: 'c2', starts_at: '2026-12-12T08:00:00Z', ends_at: '2026-12-12T09:00:00Z' }
         ] }),
         person('丁', ASSISTANT, { open_orders: [{ order_id: 'o1', customer_id: 'c1', starts_at: '2026-12-12T06:30:00Z', ends_at: '2026-12-12T07:00:00Z' }] }),

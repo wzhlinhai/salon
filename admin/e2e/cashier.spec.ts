@@ -421,7 +421,11 @@ test('进行中列表写谁做到几点，没有看轮牌权限时只写名字',
   await page.goto('/cashier')
   const row = page.locator(`[data-order-id="${order.id}"]`)
   await expect(row).toContainText(item.name)
-  await expect(row.getByTestId('open-order-serving')).toHaveText(new RegExp(`^${staff.name}做到 \\d{2}:\\d{2}$`))
+  // 时间照在岗状态里这张单、这个人最晚的一段，按门店时间写。
+  const floor = await api<{ staff: { staff: { id: string }, open_orders: { order_id: string, ends_at: string }[] }[] }>(token, 'get_staff_floor', {})
+  const endsAt = floor.staff.find(s => s.staff.id === staff.id)!.open_orders.filter(o => o.order_id === order.id).map(o => o.ends_at).sort().at(-1)!
+  const until = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(endsAt))
+  await expect(row.getByTestId('open-order-serving')).toHaveText(`${staff.name}做到 ${until}`)
 
   const role = await api<{ id: string }>(token, 'create_role', {
     name: `不看轮牌${suffix}`,
@@ -432,8 +436,16 @@ test('进行中列表写谁做到几点，没有看轮牌权限时只写名字',
   const password = `password-${suffix}`
   await api(token, 'set_staff_login', { staff_id: cashier.id, login_account: account, password })
   await login(page, account, password)
+  const floorCalls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/api/ops/get_staff_floor')) floorCalls.push(r.url())
+  })
   await page.goto('/cashier')
   await expect(row.getByTestId('open-order-serving')).toHaveText(staff.name)
+  // 列表读完、请求都停了还只写名字：前台没去读在岗状态，不是没赶上。
+  await page.waitForLoadState('networkidle')
+  await expect(row.getByTestId('open-order-serving')).toHaveText(staff.name)
+  expect(floorCalls).toEqual([])
 })
 
 // 设计审查 P2-20：手机宽度也能开单、收银——顾客那条不挤成一个字，项目行不出框，点了单滚到当前单。
@@ -460,13 +472,25 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
   }
   // 按钮上的字一行写完：高度和桌面一样，不竖着排。
   expect((await dialog.getByRole('button', { name: '取消', exact: true }).boundingBox())!.height).toBeLessThan(48)
-  await page.keyboard.press('Escape')
+  // 滚到了：当前单顶在屏幕上半截，不是露个边；光标回扫码框也不把页面拉回顶上。
+  const panelOnScreen = () => expect(async () => {
+    const top = (await page.getByTestId('selected-order').boundingBox())!.y
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(top).toBeLessThan(320)
+  }).toPass()
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
   await expect(dialog).toBeHidden()
+  await panelOnScreen()
 
   await page.locator(`[data-order-id="${order.id}"]`).click()
-  await expect(page.getByTestId('selected-order')).toContainText(item.name)
-  await expect(page.getByTestId('selected-order')).toBeInViewport()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveAttribute('aria-current', 'true')
+  await panelOnScreen()
+  // 页面不横着滚：外壳本身不滚，量里面会滚的那层。
+  const sideways = await page.getByTestId('main-panel').evaluate(panel => [panel, ...panel.querySelectorAll('*')].filter((el) => {
+    const overflow = getComputedStyle(el).overflowX
+    return (overflow === 'auto' || overflow === 'scroll') && el.scrollWidth > el.clientWidth
+  }).length)
+  expect(sideways).toBe(0)
 })
 
 // 设计审查 P1-14：结账时卡里钱不够，原地给这张卡充值，充完回到这张单按卡余额收。
