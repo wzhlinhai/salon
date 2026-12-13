@@ -449,12 +449,15 @@ test('结账时卡余额不够原地充值，充完按卡余额收', async ({ pa
 test('结账时没卡的顾客原地办卡，办好的储值卡选上计价', async ({ page }) => {
   const { token, suffix, staff, item, customer } = await seed()
   const cardType = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `原地办卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
-  const bare = await api<{ id: string }>(token, 'open_order', {
-    customer_id: customer.id, gender: 'female', designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
-  })
+  const items = [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  const bare = await api<{ id: string }>(token, 'open_order', { customer_id: customer.id, gender: 'female', designated: false, items })
+  const walkin = await api<{ id: string }>(token, 'open_order', { gender: 'male', designated: false, items })
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
+  // 散客单挂的是没留电话的占位顾客：不给它办卡。
+  await page.locator(`[data-order-id="${walkin.id}"]`).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByTestId('cashier-sell-card')).toHaveCount(0)
   await page.locator(`[data-order-id="${bare.id}"]`).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   await expect(page.getByTestId('cashier-sell-card')).toHaveText('办卡')
@@ -471,6 +474,73 @@ test('结账时没卡的顾客原地办卡，办好的储值卡选上计价', as
   await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
   await expect(page.getByTestId('cashier-sell-card')).toHaveText('充值')
   await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('结账时充值回来，已经点好的次卡抵扣还在', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const second = await api<{ id: string, name: string }>(token, 'create_item', {
+    name: `充值加项${suffix}`, price: '30.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: []
+  })
+  await seedCountCard(token, suffix, customer.id, staff.id, item.id)
+  const cardType = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `少一点${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  await api(token, 'open_card', {
+    customer_id: customer.id, card_type_id: cardType.id, principal: '10.00', bonus: '0.00',
+    sales_staff_ids: [staff.id], payments: [{ method: 'cash', amount: '10.00' }]
+  })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }, { item_id: second.id, staff: [] }]
+  })
+  await login(page, owner.account, owner.password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await page.getByRole('button', { name: '用次卡', exact: true }).first().click()
+  await page.getByRole('dialog', { name: '用次卡', exact: true }).getByRole('button', { name: '用这张卡', exact: true }).click()
+  await expect(page.getByTestId('count-payments')).toContainText(item.name)
+  await expect(page.getByTestId('cash-expected')).toHaveText('30.00')
+  await expect(page.getByTestId('card-short')).toHaveText('余额不够')
+
+  await page.getByTestId('cashier-sell-card').click()
+  const recharge = page.getByRole('dialog', { name: `充值 · ${cardType.name}` })
+  await recharge.getByLabel('本金', { exact: true }).fill('100.00')
+  await recharge.getByRole('combobox', { name: '业绩归属人', exact: true }).click()
+  await page.getByRole('option', { name: staff.name, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await recharge.getByRole('button', { name: /^收 ¥/ }).click()
+  await expect(recharge).not.toBeVisible()
+  await expect(page.getByLabel('计价卡')).toContainText('余额 110.00')
+  await expect(page.getByTestId('count-payments')).toContainText(item.name)
+  await expect(page.getByTestId('cash-expected')).toHaveText('30.00')
+  await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('没有开卡权限的收银员，结账时不显示办卡、充值', async ({ page }) => {
+  const { token, suffix, staff, item, customer } = await seed()
+  const cardType = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `只收银${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  await api(token, 'open_card', {
+    customer_id: customer.id, card_type_id: cardType.id, principal: '10.00', bonus: '0.00',
+    sales_staff_ids: [staff.id], payments: [{ method: 'cash', amount: '10.00' }]
+  })
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  const role = await api<{ id: string }>(token, 'create_role', {
+    name: `只收银${suffix}`,
+    permissions: [{ permission: 'order.create' }, { permission: 'payment.collect' }, { permission: 'customer.view', scope: 'store' }]
+  })
+  const cashier = await api<{ id: string }>(token, 'create_staff', { name: `只收银${suffix}`, number: suffix, role_ids: [role.id] })
+  const account = `collect-${suffix}`
+  const password = `password-${suffix}`
+  await api(token, 'set_staff_login', { staff_id: cashier.id, login_account: account, password })
+  await login(page, account, password)
+  await page.goto('/cashier')
+  await page.locator(`[data-order-id="${order.id}"]`).click()
+  // 计价卡照常能选、余额不够照常写，只是没有办卡、充值。
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await expect(page.getByTestId('card-short')).toHaveText('余额不够')
+  await expect(page.getByTestId('cashier-sell-card')).toHaveCount(0)
 })
 
 // 设计审查 P1-15：认出的老顾客，开单弹窗照她最近一张结了的单先填好项目，做的人照常选；散客开着认出人也照填。

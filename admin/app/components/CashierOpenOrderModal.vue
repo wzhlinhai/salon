@@ -61,6 +61,8 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
     pendingRedemption.value = redemption
     pendingAppointment.value = appointment
     lastVisit.value = ''
+    // 重开弹窗：上一次还没回来的预填作废。
+    prefillSeq++
     const preset = itemIDs.filter(id => props.items.some(item => item.id === id))
     rows.value = deal
       ? [{ item_id: deal.item_id, staff: {} }]
@@ -103,6 +105,11 @@ async function prefillLast(customerID: string) {
   prefilled = ids.join(',')
   lastVisit.value = monthDay(last.business_date)
 }
+
+// 预填的项目前台全删了：那句「照上次填好了」不再成立，之后自己挑的不再算照上次。
+watch(() => rows.value.length, (count) => {
+  if (!count) lastVisit.value = ''
+})
 
 function untouchedPrefill() {
   return rows.value.map(row => row.item_id).join(',') === prefilled && rows.value.every(row => !Object.values(row.staff).some(Boolean))

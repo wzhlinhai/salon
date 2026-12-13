@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 开卡、充值弹窗：顾客档案的卡片区和收银结账时（设计审查 P1-14「差 ¥X → 充值」）共用。
-// begin(顾客, 卡, 预填本金)：卡为空是开卡；存好后发 saved，带上这张卡，调用方自己重读卡。
-const emit = defineEmits<{ saved: [card: components['schemas']['Card']] }>()
+// 开卡、充值弹窗：顾客档案的卡片区和收银结账时（设计审查 P1-14）共用。
+// begin(顾客, 卡)：卡为空是开卡；存好后发 saved，带上这张卡和存好时弹窗还开没开，调用方自己重读卡。
+const emit = defineEmits<{ saved: [card: components['schemas']['Card'], stillOpen: boolean] }>()
 const api = useApi()
 const toast = useToast()
 
@@ -36,11 +36,11 @@ const cardBlocked = computed(() => {
   return ''
 })
 
-async function begin(customer: string, card: CustomerCard | null, principal = '0.00') {
+async function begin(customer: string, card: CustomerCard | null) {
   cardForm.begin(() => {
     customerID.value = customer
     cardTarget.value = card
-    cardPrincipal.value = principal
+    cardPrincipal.value = '0.00'
     cardBonus.value = '0.00'
     cardSales.value = []
     cardPayments.value = []
@@ -88,8 +88,9 @@ async function cardSave() {
     const upgradedTo = (data as components['schemas']['RechargeResult']).upgraded_to
     if (upgradedTo) toast.add({ title: `已充值，自动升级为 ${upgradedTo.name}`, color: 'success' })
     else toast.add({ title: target ? '已充值' : '已开卡', color: 'success' })
-    if (current()) cardModal.value = false
-    emit('saved', data)
+    const stillOpen = current()
+    if (stillOpen) cardModal.value = false
+    emit('saved', data, stillOpen)
   })
 }
 </script>
