@@ -112,10 +112,13 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await expect(rows.filter({ hasText: `挂单顾客${suffix}` })).toHaveCount(1)
   await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
   for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
+  // 自己的首页写做到几点，不写自己的名字。
+  await expect(rows.filter({ hasText: '散客' })).toContainText(/做到 \d{2}:\d{2}/)
+  await expect(rows.filter({ hasText: '散客' })).not.toContainText(stylist.name)
 })
 
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
-test('前台首页的接下来按时间排：正在做的写配方和还要多久，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
+test('前台首页的接下来按时间排：正在做的写配方、谁做到几点，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
   const front = await hire('前台')
   const { business_date: today } = await api<{ business_date: string }>(await apiLogin(owner.account, owner.password), 'get_settings', {})
   const at = (clock: string) => `${today}T${clock}:00+08:00`
@@ -137,15 +140,24 @@ test('前台首页的接下来按时间排：正在做的写配方和还要多�
     created_by: { id: staff.id, kind: 'staff', name: staff.name },
     ...extra
   })
+  const helper = { id: '00000000-0000-0000-0000-0000000000a2', name: '小美' }
+  const walkIn = (order: string, person: typeof staff, starts: string, ends: string) => ({
+    order_id: order, staff: person, customer: null, starts_at: at(starts), ends_at: at(ends), conflicts: []
+  })
   await page.route('**/api/ops/list_appointments', route => route.fulfill({ json: {
     entries: [
       entry('done', '周女士', '剪发', '11:00', '12:00', { status: 'completed' }),
       entry('serving', '王女士', '染发', '14:00', '15:50', { order_id: 'order-1' }),
       entry('late', '林小姐', '护理', '14:30', '15:30'),
       entry('soon', '新客', '洗剪吹', '16:00', '17:00', { status: 'pending' }),
-      entry('later', '张女士', '烫发', '18:30', '20:00')
+      entry('later', '张女士', '烫发', '18:30', '20:00'),
+      { ...entry('hold', '', '', '15:20', '15:40'), kind: 'block', customer: null, items: [], note: '午休', staff: helper }
     ],
-    walk_ins: []
+    walk_ins: [
+      // 同一张到店的单两个人做，一人一段；小美那段已经过了预计结束。
+      walkIn('w1', staff, '14:20', '15:40'),
+      walkIn('w1', helper, '14:20', '14:50')
+    ]
   } }))
   await page.route('**/api/ops/list_service_history', async (route) => {
     const { customer_id: id } = route.request().postDataJSON() as { customer_id: string }
@@ -159,15 +171,21 @@ test('前台首页的接下来按时间排：正在做的写配方和还要多�
   const next = page.getByTestId('home-next')
   await expect(next.getByTestId('next-done')).toHaveText('之前已完成 1 位')
   const rows = next.getByTestId('next-row')
-  await expect(rows).toHaveCount(3)
-  await expect(rows.nth(0)).toHaveAttribute('data-state', 'serving')
-  await expect(rows.nth(0)).toContainText('王女士')
-  await expect(rows.nth(0)).toContainText('上次 9/12 染发，配方 7/1 + 6% 双氧 1:1.5')
-  await expect(rows.nth(0)).toContainText(/还要 \d+ 分钟/)
-  await expect(rows.nth(1)).toContainText('林小姐')
-  await expect(rows.nth(1)).toContainText('超时 30 分钟未到店 · 需联系')
-  await expect(rows.nth(2)).toContainText('新客')
-  await expect(rows.nth(2)).toContainText('待确认')
+  // 到店的单两段、私约占位各一行。
+  await expect(rows).toHaveCount(6)
+  const walkRows = rows.filter({ hasText: '散客' })
+  await expect(walkRows.filter({ hasText: '阿杰做到 15:40 · 还要 40 分钟' })).toHaveCount(1)
+  await expect(walkRows.filter({ hasText: '小美做到 14:50 · 超出 10 分钟' })).toHaveCount(1)
+  await expect(rows.filter({ hasText: '午休' })).toContainText('小美占着')
+  const served = rows.filter({ hasText: '王女士' })
+  await expect(served).toHaveAttribute('data-state', 'serving')
+  await expect(served).toContainText('上次 9/12 染发，配方 7/1 + 6% 双氧 1:1.5')
+  // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
+  await expect(served).toContainText('阿杰做到 15:50 · 还要 50 分钟')
+  const late = rows.filter({ hasText: '林小姐' })
+  await expect(late).toContainText('约了阿杰')
+  await expect(late).toContainText('超时 30 分钟未到店 · 需联系')
+  await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
   await expect(next.getByTestId('next-later')).toHaveText('之后还有 1 位 · 18:30 张女士')
 })
 
