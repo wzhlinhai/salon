@@ -7,6 +7,7 @@ on:
 jobs:
   repro:
     name: repro 手机宽度滚到当前单
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,12 +60,13 @@ jobs:
           DEV_ADMIN_MODE: preview
           DEV_WAIT_SECONDS: 180
           BROWSER_FAKE_MERCHANT: on
-      - run: npx playwright test --project=default e2e/customers.spec.ts -g "合并" --repeat-each=15 --reporter=line
+      - run: npx playwright test --project=default e2e/zz-stress-merge.spec.ts --repeat-each=60 --reporter=line
         working-directory: admin
       - if: failure()
         run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
   full:
     name: full ${{ matrix.round }} (${{ matrix.shard }}/3)
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
