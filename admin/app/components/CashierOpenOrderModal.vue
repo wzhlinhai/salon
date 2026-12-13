@@ -61,20 +61,22 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
       ? [{ item_id: deal.item_id, staff: {} }]
       : preset.map(id => ({ item_id: id, staff: {} }))
   })
+  // 只填预约带来的那几行；等在岗状态的时候前台自己加的行不动。
+  const presetRows = [...rows.value]
   void staffFloor.load().then(() => {
-    if (staffID && seq === beginSeq && open.value) placeStaff(staffID)
+    if (staffID && seq === beginSeq && open.value) placeStaff(staffID, presetRows.filter(row => rows.value.includes(row)))
   })
 }
 
 // 预约的发型师放进每个项目里和他岗位一样的那一格；读到了岗位但对不上，放第一个必填岗位，再没有放第一格。
-// 读不到岗位（没有 queue.view 或读失败）时只给只有一格的项目填，几格的不猜，免得把主剪放进助理格。已经有人选了的项目不动。
-function placeStaff(staffID: string) {
-  const floor = staffFloor.floor.value
-  const positionID = floor?.staff.find(person => person.staff.id === staffID)?.position_id
-  for (const row of rows.value) {
+// 读不到他的岗位（没有 queue.view、读失败或他没设岗位）时只给只有一格的项目填，几格的不猜，免得把主剪放进助理格。
+// 已经有人选了的项目不动。
+function placeStaff(staffID: string, targets: OrderItemRow[]) {
+  const positionID = staffFloor.floor.value?.staff.find(person => person.staff.id === staffID)?.position_id
+  for (const row of targets) {
     if (Object.values(row.staff).some(Boolean)) continue
     const positions = [...(props.items.find(item => item.id === row.item_id)?.positions ?? [])].sort((a, b) => a.slot - b.slot)
-    const slot = floor
+    const slot = positionID
       ? positions.find(p => p.position_id === positionID) ?? positions.find(p => p.required) ?? positions[0]
       : positions.length === 1 ? positions[0] : undefined
     if (slot) row.staff[slot.slot] = staffID

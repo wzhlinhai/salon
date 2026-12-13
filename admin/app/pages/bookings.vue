@@ -208,10 +208,11 @@ function visibleEntries(staffID: string) {
 }
 
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
-// 从预约开出来的单已经画在预约块上（正在做），不再叠一块。
+// 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
+// 同一张单上的其他人（助理、改派的发型师）那一列照样画到店占用，免得看着空着被约进去。
 function visibleWalkIns(staffID: string) {
-  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id]).filter(Boolean))
-  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(walk.order_id))
+  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id].filter(Boolean).map(orderID => `${entry.staff.id}:${orderID}`)))
+  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(`${staffID}:${walk.order_id}`))
 }
 
 function walkInTitle(walk: Walkin) {

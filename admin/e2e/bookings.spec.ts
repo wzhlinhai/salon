@@ -905,7 +905,7 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
 test('预约到店开单：顾客、项目和发型师带过去，开好单挂回预约，预约页写服务中', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
-  const staff = await hire('发型师')
+  const [staff, helper] = [await hire('发型师'), await hire('助理')]
   const [assist, stylist, other] = await Promise.all(['助理', '主剪', '洗护'].map(name => api<{ id: string }>(token, 'create_position', { name: `${name}${suffix}` })))
   await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: stylist!.id })
   const item = (name: string, positions: { position_id: string, required: boolean }[]) => api<{ id: string, name: string }>(token, 'create_item', {
@@ -964,13 +964,16 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(staff.name)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).not.toContainText(staff.name)
   await expect(dialog.getByText('补录手工单')).toHaveCount(0)
+  // 前台再派一位助理进剪发的助理格：她在同一张单上，预约页她那一列照样画到店占用。
+  await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
+  await page.getByRole('option', { name: new RegExp(`^${helper.name}(，|$)`) }).click()
   const opened = page.waitForResponse(r => r.url().endsWith('/api/ops/open_order'))
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   const response = await opened
   expect(response.request().postDataJSON()).toMatchObject({
     customer_id: customer.id,
     items: [
-      { item_id: cut.id, staff: [{ slot: 2, staff_id: staff.id }] },
+      { item_id: cut.id, staff: [{ slot: 1, staff_id: helper.id }, { slot: 2, staff_id: staff.id }] },
       { item_id: care.id, staff: [{ slot: 1, staff_id: staff.id }] }
     ]
   })
@@ -982,7 +985,8 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   // 回预约页：这条预约在做，旁边不再叠一块到店占用；详情里一点去收银这张单。
   await page.goto('/bookings')
   await expect(entry(page, staff.id, cut.name)).toContainText('服务中')
-  await expect(page.locator(`[data-walkin="${order.id}"]`)).toHaveCount(0)
+  await expect(page.locator(`[data-staff-column="${staff.id}"] [data-walkin="${order.id}"]`)).toHaveCount(0)
+  await expect(page.locator(`[data-staff-column="${helper.id}"] [data-walkin="${order.id}"]`)).toBeVisible()
   const after = await openEntry(page, staff.id, cut.name)
   await expect(after.getByTestId('detail-serving')).toHaveText('服务中')
   await expect(after.getByTestId('booking-arrive')).toHaveCount(0)
@@ -1044,8 +1048,11 @@ test('预约到店开单：停用的发型师不填，读不到岗位时几格�
   await login(page, owner.account, owner.password)
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
 
+  // 等在岗状态读完（填人在它之后），再看停用的人没被填进去。
+  const floorRead = page.waitForResponse(r => r.url().endsWith('/api/ops/get_staff_floor'))
   await page.goto('/cashier?open=appointment&appointment=gone-1')
   await expect(dialog.getByText(one.name)).toBeVisible()
+  await floorRead
   for (const name of ['项目1岗位1员工', '项目1岗位2员工', '项目2岗位1员工']) await expect(dialog.getByRole('combobox', { name })).not.toContainText(gone.name)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
