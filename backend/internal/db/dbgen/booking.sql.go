@@ -78,6 +78,54 @@ func (q *Queries) AddAppointmentItem(ctx context.Context, arg AddAppointmentItem
 	return err
 }
 
+const appointmentOrderStates = `-- name: AppointmentOrderStates :many
+WITH RECURSIVE chain AS (
+ SELECT o.id AS origin, o.id, o.status, o.merged_into, 0 AS depth
+ FROM orders o
+ WHERE o.store_id=$1 AND o.id=ANY($2::uuid[])
+ UNION ALL
+ SELECT c.origin, m.id, m.status, m.merged_into, c.depth+1
+ FROM chain c
+ JOIN orders m ON m.store_id=$1 AND m.id=c.merged_into
+ WHERE c.depth < 20
+)
+SELECT DISTINCT ON (origin) origin::uuid AS id, id::uuid AS current_id, status::text AS status
+FROM chain
+ORDER BY origin, depth DESC
+`
+
+type AppointmentOrderStatesParams struct {
+	StoreID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+type AppointmentOrderStatesRow struct {
+	ID        uuid.UUID
+	CurrentID uuid.UUID
+	Status    string
+}
+
+// 预约挂着的单现在怎样：被并进另一张的顺着 merged_into 找到最后并入的那张（并入的单之后还能再被并）。
+func (q *Queries) AppointmentOrderStates(ctx context.Context, arg AppointmentOrderStatesParams) ([]AppointmentOrderStatesRow, error) {
+	rows, err := q.db.Query(ctx, appointmentOrderStates, arg.StoreID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AppointmentOrderStatesRow
+	for rows.Next() {
+		var i AppointmentOrderStatesRow
+		if err := rows.Scan(&i.ID, &i.CurrentID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const completeAppointment = `-- name: CompleteAppointment :one
 UPDATE appointments SET status='completed', order_id=$3
 WHERE store_id=$1 AND id=$2

@@ -149,3 +149,19 @@ WHERE o.store_id=sqlc.arg(store_id)
  AND NOT o.backfill
  AND o.business_date=sqlc.arg(business_date)::date
 ORDER BY o.id, oi.added_at, oi.id;
+
+-- name: AppointmentOrderStates :many
+-- 预约挂着的单现在怎样：被并进另一张的顺着 merged_into 找到最后并入的那张（并入的单之后还能再被并）。
+WITH RECURSIVE chain AS (
+ SELECT o.id AS origin, o.id, o.status, o.merged_into, 0 AS depth
+ FROM orders o
+ WHERE o.store_id=sqlc.arg(store_id) AND o.id=ANY(sqlc.arg(ids)::uuid[])
+ UNION ALL
+ SELECT c.origin, m.id, m.status, m.merged_into, c.depth+1
+ FROM chain c
+ JOIN orders m ON m.store_id=sqlc.arg(store_id) AND m.id=c.merged_into
+ WHERE c.depth < 20
+)
+SELECT DISTINCT ON (origin) origin::uuid AS id, id::uuid AS current_id, status::text AS status
+FROM chain
+ORDER BY origin, depth DESC;

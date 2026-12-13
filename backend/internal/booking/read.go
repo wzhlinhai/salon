@@ -106,6 +106,22 @@ func loadAppointments(ctx context.Context, env ops.Env, rows []dbgen.Appointment
 	for _, row := range itemRows {
 		items[row.AppointmentID] = append(items[row.AppointmentID], AppointmentItem{ItemID: row.ItemID, Name: row.Name, Position: int(row.Position), DurationMinutes: int(row.DurationMinutes)})
 	}
+	orderIDs := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		if row.OrderID != nil {
+			orderIDs = append(orderIDs, *row.OrderID)
+		}
+	}
+	orderStates := map[uuid.UUID]AppointmentOrder{}
+	if len(orderIDs) > 0 {
+		stateRows, err := env.Q.AppointmentOrderStates(ctx, dbgen.AppointmentOrderStatesParams{StoreID: env.Caller.StoreID, Ids: orderIDs})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range stateRows {
+			orderStates[row.ID] = AppointmentOrder{ID: row.CurrentID, Status: row.Status}
+		}
+	}
 	events := map[uuid.UUID][]AppointmentEvent{}
 	for _, row := range eventRows {
 		event := AppointmentEvent{
@@ -138,6 +154,11 @@ func loadAppointments(ctx context.Context, env ops.Env, rows []dbgen.Appointment
 		}
 		if row.CustomerID != nil {
 			view.Customer = customerRef(env, *row.CustomerID, customersByID[*row.CustomerID])
+		}
+		if row.OrderID != nil {
+			if state, ok := orderStates[*row.OrderID]; ok {
+				view.Order = &state
+			}
 		}
 		out = append(out, view)
 	}
