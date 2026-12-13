@@ -1,0 +1,50 @@
+# 临时：压测时好时坏的 e2e 用例（合并前删掉）。
+name: e2e-stress
+
+on:
+  push:
+    branches: [claude/project-thread-ue2zs3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    name: stress ${{ matrix.spec }}
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: [customers.spec.ts, cashier.spec.ts, orders.spec.ts, bookings.spec.ts]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: npm ci
+        working-directory: admin
+      - name: Install Playwright browser
+        working-directory: admin
+        run: |
+          for attempt in 1 2 3; do npx playwright install chromium && exit 0; sleep 30; done; exit 1
+      - run: scripts/dev.sh up
+        env:
+          DEV_ADMIN_MODE: preview
+          DEV_WAIT_SECONDS: 180
+          BROWSER_FAKE_MERCHANT: on
+      - name: repeat
+        working-directory: admin
+        run: npx playwright test --project=default e2e/${{ matrix.spec }} --repeat-each=${{ vars.STRESS_REPEAT || 5 }} --reporter=line
+      - name: failure details
+        if: failure()
+        run: |
+          for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
+          tail -n 200 .dev/backend.log || true
