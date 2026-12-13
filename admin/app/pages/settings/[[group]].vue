@@ -292,7 +292,7 @@ onMounted(loadSources)
     <div class="md:grid md:grid-cols-[192px_minmax(0,720px)] md:gap-12">
       <aside class="mb-6 space-y-3 md:sticky md:top-4 md:mb-0 md:self-start">
         <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" size="sm" class="w-full" data-testid="settings-search" />
-        <nav ref="nav" aria-label="设置分组" class="-mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:flex-col md:overflow-visible md:px-0" data-testid="settings-sections">
+        <nav ref="nav" aria-label="设置分组" class="-mx-4 flex scroll-px-4 gap-1 overflow-x-auto px-4 md:mx-0 md:flex-col md:scroll-px-0 md:overflow-visible md:px-0" data-testid="settings-sections">
           <button
             v-for="s in sections"
             :key="s.key"
