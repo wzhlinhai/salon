@@ -1291,6 +1291,30 @@ test('发型师能开单加项，看不到结账和团购券，也没有 403 或
   await expect(page.locator('[data-slot="title"]')).toHaveCount(0)
 })
 
+test('发型师点开旧挂单时前台已结账：刷新列表，不再显示未结账', async ({ page }) => {
+  const { token, staff, item, customer } = await seed()
+  const body = {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  }
+  const closed = await api<{ id: string }>(token, 'open_order', body)
+  const other = await api<{ id: string }>(token, 'open_order', body)
+  await login(page, staff.account, staff.password)
+  await page.goto('/cashier')
+  const row = page.locator(`[data-order-id="${closed.id}"]`)
+  await expect(row).toBeVisible()
+  await api(token, 'checkout_orders', { orders: [{ order_id: closed.id, payments: [{ method: 'cash', amount: '88.00' }] }] })
+  await row.click()
+  await expect(page.getByText('这张单已结账', { exact: true })).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(page.getByTestId('receipt')).toHaveCount(0)
+  await showSettled(page)
+  await expect(page.locator(`[data-settled-order="${closed.id}"]`)).toBeVisible()
+  await page.locator(`[data-order-id="${other.id}"]`).click()
+  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00 · 未结账')
+})
+
 test('发型师打开别人的单，看不到去掉和换员工', async ({ page }) => {
   const { token, staff, item, customer } = await seed()
   const other = await hire('发型师')

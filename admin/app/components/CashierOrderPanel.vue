@@ -101,9 +101,22 @@ function positionsOf(itemID: string) {
 
 function clear() {
   orderGuard.invalidate()
+  orderLoading.value = false
   orderId.value = ''
   order.value = null
   resetCheckout()
+}
+
+// 列表还没刷新时另一位同事可能已经结账。只接受仍在进行中的详情，不把旧列表当成未结账的证明。
+function discardClosedOrder(data: Order) {
+  if (data.status === 'open') return false
+  clear()
+  const status = { paid: '已结账', voided: '已撤单', merged: '已合并' }[data.status]
+  toast.add({ title: `这张单${status}`, color: 'warning' })
+  // 已结或已撤同时刷新今日已结；不传小票号，不补打他人结账的小票。
+  if (data.status === 'merged') emit('changed')
+  else emit('checked-out', null)
+  return true
 }
 
 async function select(target: Order) {
@@ -122,6 +135,7 @@ async function select(target: Order) {
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
+    if (discardClosedOrder(data)) return
     order.value = data
     await props.resolveNames([data])
     if (!current() || orderId.value !== target.id) return
@@ -148,6 +162,7 @@ async function refresh() {
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
+    if (discardClosedOrder(data)) return
     order.value = data
     await props.resolveNames([data])
     if (!current() || orderId.value !== id) return
@@ -171,6 +186,7 @@ async function refreshAfterAIChange() {
   const current = () => mine() && held()
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
   if (!current() || orderId.value !== id || !data || busy.value) return
+  if (discardClosedOrder(data)) return
   if (JSON.stringify(data) === JSON.stringify(order.value)) return
   // 员工动过收款：分开付、填了次卡抵扣，或者把默认的付款方式换成了别的（只点一下方式不算 touched）。
   const filled = paymentsTouched.value || countPayments.value.length > 0 || payments.value.some(p => p.method !== initialMethod.value)
