@@ -3,6 +3,7 @@ package trends_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,6 +20,8 @@ type fixture struct {
 	dy  *trends.FakeKeywordSource
 	wx  *trends.FakeArticleSource
 	svc *trends.Service
+	// lastCollect 是最近一次采集的时刻：看总览时把业务时钟拨到这里，「近 7 天」「本月」才不随真实日期漂走。
+	lastCollect time.Time
 }
 
 func open(t *testing.T, monthly int) *fixture {
