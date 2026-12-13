@@ -377,7 +377,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
   expect(drafts.find(d => d.id === draft.id)!.params).toEqual({ customer_id: customer.id, gender: 'female', designated: true, items })
 })
 
-test('Ctrl K：输入页面名回车仍打开页面，说一句话回车交给 AI', async ({ page }) => {
+test('Ctrl K：输入页面名回车仍打开页面，点「问 AI」才交给 AI', async ({ page }) => {
   await mockChat(page, () => ({ reply: '收到。' }))
   await login(page, owner.account, owner.password)
   const input = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
@@ -393,11 +393,8 @@ test('Ctrl K：输入页面名回车仍打开页面，说一句话回车交给 A
 
   await page.keyboard.press('Control+k')
   await input.fill('明天下午谁有空')
-  await expect(page.locator('[role=option][data-highlighted]')).toHaveText('问 AI：明天下午谁有空')
-  await expect(async () => {
-    if (await input.isVisible()) await input.press('Enter')
-    await expect(aiPanel(page).getByText('收到。')).toBeVisible({ timeout: 1000 })
-  }).toPass()
+  await page.getByRole('button', { name: /^问 AI：明天下午谁有空/ }).click()
+  await expect(aiPanel(page).getByText('收到。')).toBeVisible()
 })
 
 test('换人登录后看不到上一个人的 AI 对话', async ({ page }) => {
@@ -474,11 +471,8 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
   await page.keyboard.press('Control+k')
   const search = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await search.fill('第二句')
-  await expect(page.locator('[role=option][data-highlighted]')).toHaveText('问 AI：第二句')
-  await expect(async () => {
-    if (await search.isVisible()) await search.press('Enter')
-    await expect(panel.getByTestId('ai-input')).toHaveValue('第二句', { timeout: 1000 })
-  }).toPass()
+  await page.getByRole('button', { name: /^问 AI：第二句/ }).click()
+  await expect(panel.getByTestId('ai-input')).toHaveValue('第二句')
 
   // 开新对话，再放出上一句的回复：不能出现在新对话里，也不能把新对话接到旧对话上。
   await panel.getByRole('button', { name: '新对话' }).click()

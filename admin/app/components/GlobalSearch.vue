@@ -279,26 +279,34 @@ function searchGroups(): Group[] {
     })
   }
   if (actions.length) list.push({ id: 'actions', label: '快捷操作', ignoreFilter: true, items: actions })
-  if (said.value) {
-    // 放在最后：输入页面名或顾客名时回车仍然打开搜索结果，说一整句话时只剩这一项。
-    list.push({
-      id: 'ai',
-      label: 'AI',
-      ignoreFilter: true,
-      items: [{
-        label: `问 AI：${said.value}`,
-        icon: 'i-lucide-corner-down-left',
-        onSelect: () => {
-          const words = said.value
-          open.value = false
-          term.value = ''
-          askAi(words)
-        }
-      }]
-    })
-  }
   return list
 }
+
+// 命令列表会自动选中第一项，查顾客还没回来时也一样。问 AI 放到列表外，只有主动按下按钮才发送。
+function askFromSearch() {
+  const words = said.value
+  if (!open.value || picking.value || !words) return
+  open.value = false
+  term.value = ''
+  askAi(words)
+}
+
+// 列表变空时，组件可能还让读屏指向已移除的上一项；有结果时仍由组件跟着方向键更新。
+const searchId = useId()
+
+function clearRemovedOption() {
+  const input = document.getElementById(searchId)
+  const active = input?.getAttribute('aria-activedescendant')
+  if (active && !document.getElementById(active)) input?.removeAttribute('aria-activedescendant')
+}
+
+const emptyTitle = computed(() => {
+  if (!picking.value && said.value && can('customer.view')) {
+    if (searching.value) return '正在查找顾客…'
+    if (!searchedFor.value) return '顾客没查出来，请检查网络后再搜'
+  }
+  return '没有匹配结果'
+})
 </script>
 
 <template>
@@ -306,12 +314,23 @@ function searchGroups(): Group[] {
     v-model:open="open"
     v-model:search-term="inputTerm"
     :groups="groups"
+    :input="{ id: searchId }"
     :color-mode="false"
+    :search-delay="0"
     :loading="searching && !picking"
     title="搜索"
     :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
-    :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta' }"
+    :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
+    <template #empty>
+      <EmptyState :title="emptyTitle" role="status" @vue:mounted="clearRemovedOption" />
+    </template>
+    <template v-if="said && !picking" #footer>
+      <button type="button" class="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-sm hover:bg-hover" @click="askFromSearch">
+        <UIcon name="i-lucide-message-circle" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+        <span class="truncate" :title="said">问 AI：{{ said }}</span>
+      </button>
+    </template>
     <template #close>
       <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false">Esc 关闭</button>
     </template>

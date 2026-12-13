@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { CouponOrderOption } from '~/utils/cashier'
 
 // 近 90 天核销了但还没关联挂单的团购券：可以补关联到一张挂单，或撤销核销。
-type Order = components['schemas']['Order']
 type Deal = components['schemas']['Deal']
 type Redemption = components['schemas']['Redemption']
 
 const NONE = '__none__'
 const props = defineProps<{
   businessDate: string
-  openOrders: Order[]
-  customerName: (id: string) => string
+  orderOptions: CouponOrderOption[]
 }>()
-const emit = defineEmits<{ linked: [], revoked: [row: Redemption] }>()
+const emit = defineEmits<{ linked: [redemptionID: string], revoked: [row: Redemption] }>()
 const api = useApi()
 const toast = useToast()
 const { can } = useMe()
@@ -21,7 +20,6 @@ const unlinked = ref<Redemption[]>([])
 const unlinkedGuard = useRequestGuard()
 const revoking = ref(false)
 const revokeGuard = useRequestGuard()
-const linkOrderItems = computed(() => props.openOrders.map(o => openOrderOption(o, props.customerName)))
 
 async function load() {
   if (!canGroupbuy.value || !props.businessDate) return
@@ -63,6 +61,7 @@ const linkTarget = ref<Redemption | null>(null)
 const deals = ref<Deal[]>([])
 const linkDealID = ref(NONE)
 const linkTargetOrderID = ref(NONE)
+const orderPicked = computed(() => props.orderOptions.some(o => o.value === linkTargetOrderID.value))
 const dealItems = computed(() => dealChoice(deals.value, NONE).items)
 const dealPicked = computed(() => deals.value.some(d => d.active && d.id === linkDealID.value))
 
@@ -70,6 +69,7 @@ async function linkBegin(row: Redemption) {
   if (!canGroupbuy.value) return
   linkForm.begin(() => {
     linkTarget.value = row
+    deals.value = []
     linkDealID.value = NONE
     linkTargetOrderID.value = NONE
   })
@@ -87,7 +87,7 @@ async function linkBegin(row: Redemption) {
 
 async function saveLink() {
   const row = linkTarget.value
-  if (!canGroupbuy.value || !row || !dealPicked.value || linkTargetOrderID.value === NONE) return
+  if (!canGroupbuy.value || !row || !dealPicked.value || !orderPicked.value) return
   await linkForm.save(async (current) => {
     const { data, error } = await api.POST('/api/ops/link_coupon_order', {
       body: { redemption_id: row.id, deal_id: linkDealID.value, order_id: linkTargetOrderID.value }
@@ -99,7 +99,7 @@ async function saveLink() {
     }
     linkOpen.value = false
     toast.add({ title: '已关联挂单', color: 'success' })
-    emit('linked')
+    emit('linked', row.id)
     await load()
     focusScan()
   })
@@ -125,13 +125,13 @@ defineExpose({ load })
     <UModal v-model:open="linkOpen" title="关联团购券到挂单" :description="`券码 ${linkTarget?.coupon_code ?? ''}（${linkTarget ? platformLabel(linkTarget.platform) : ''}）`">
       <template #body>
         <div class="space-y-5">
-          <UFormField label="团购商品"><USelect v-model="linkDealID" :items="dealItems" class="w-full" aria-label="关联团购商品" /></UFormField>
-          <UFormField label="挂单"><USelect v-model="linkTargetOrderID" :items="[{ label: '选择挂单', value: NONE }, ...linkOrderItems]" class="w-full" aria-label="关联到挂单" /></UFormField>
+          <UFormField label="团购商品"><USelect v-model="linkDealID" :items="dealItems" :disabled="linkSaving" class="w-full" aria-label="关联团购商品" /></UFormField>
+          <UFormField label="挂单"><CashierCouponOrderSelect v-model="linkTargetOrderID" :options="orderOptions" :disabled="linkSaving" aria-label="关联到挂单" /></UFormField>
         </div>
       </template>
       <template #footer>
         <ModalActions @cancel="linkOpen = false">
-          <UButton :loading="linkSaving" :disabled="!dealPicked || linkTargetOrderID === NONE" @click="saveLink">关联</UButton>
+          <UButton :loading="linkSaving" :disabled="!dealPicked || !orderPicked" @click="saveLink">关联</UButton>
         </ModalActions>
       </template>
     </UModal>

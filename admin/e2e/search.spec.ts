@@ -42,6 +42,90 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   await expect(page.getByTestId('customer-profile').getByRole('heading', { name: created.customer.name, exact: true })).toBeVisible()
 })
 
+async function interceptAi(page: Page) {
+  const sent: string[] = []
+  await page.route('**/api/ops/send_ai_message', async (route) => {
+    sent.push(route.request().postDataJSON().content)
+    await route.abort()
+  })
+  return sent
+}
+
+test.describe('手机菜单里的搜索', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('查顾客还没回来时回车不交给 AI，回来后回车打开档案', async ({ page }) => {
+    const token = await apiLogin(owner.account, owner.password)
+    const phone = uniquePhone()
+    const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: '搜索慢回包', phone })
+    await login(page, owner.account, owner.password)
+    const sent = await interceptAi(page)
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route('**/api/ops/list_customer_overview', async (route) => {
+      if (route.request().postDataJSON().query === phone) await blocked
+      await route.continue()
+    })
+    await page.getByRole('button', { name: '打开侧边栏' }).tap()
+    await page.getByTestId('search-button').filter({ visible: true }).tap()
+    const search = page.getByRole('dialog', { name: '搜索', exact: true })
+    const input = search.locator('input')
+    const lookup = page.waitForRequest(r => r.url().endsWith('/list_customer_overview') && r.postDataJSON().query === phone)
+    await input.fill(phone)
+    await lookup
+    try {
+      await expect(search.getByRole('status')).toHaveText('正在查找顾客…')
+      await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/)
+      await input.press('Enter')
+      await expect(input).toHaveValue(phone)
+      await expect(input).toBeFocused()
+    } finally {
+      release()
+    }
+    const result = search.getByRole('option').filter({ hasText: phone })
+    await expect(result).toHaveAttribute('data-highlighted', '')
+    await expect(input).toHaveAttribute('aria-activedescendant', (await result.getAttribute('id'))!)
+    await input.press('Enter')
+    await expect(page).toHaveURL(`/customers/${customer.id}`)
+    expect(sent).toEqual([])
+  })
+})
+
+test('搜索失败、查无匹配和改词后回车不发消息，Tab 到问 AI 后回车才发送', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  const sent = await interceptAi(page)
+  await page.route('**/api/ops/list_customer_overview', route => route.request().postDataJSON().query === '查找失败甲'
+    ? route.fulfill({ status: 503, json: { detail: '查找失败' } })
+    : route.fulfill({ json: { items: [] } }))
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('dialog', { name: '搜索', exact: true })
+  const input = search.locator('input')
+  const ai = search.getByRole('button', { name: /^问 AI：/ })
+  await input.fill('查找失败甲')
+  await expect(search.getByRole('status')).toContainText('顾客没查出来')
+  await input.press('Enter')
+  await expect(input).toBeFocused()
+
+  for (const words of ['未匹配乙', '明天下午谁有空']) {
+    const lookup = page.waitForResponse(r => r.url().endsWith('/list_customer_overview') && r.request().postDataJSON().query === words)
+    await input.fill(words)
+    await lookup
+    await expect(search.getByRole('status')).toHaveText('没有匹配结果')
+    await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/)
+    await input.press('Enter')
+    await expect(input).toBeFocused()
+    expect(sent).toEqual([])
+    await input.press('Tab')
+    await expect(search.getByRole('button', { name: 'Esc 关闭' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(ai).toBeFocused()
+  }
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent).toEqual(['明天下午谁有空'])
+})
+
 test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
@@ -94,7 +178,7 @@ test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) =>
   await expect(option).toBeVisible()
   slow = true
   await input.fill('明天下午谁有空')
-  await expect(dialog.getByRole('option', { name: '问 AI：明天下午谁有空' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '问 AI：明天下午谁有空' })).toBeVisible()
   await expect(option).toHaveCount(0, { timeout: 1000 })
 })
 
