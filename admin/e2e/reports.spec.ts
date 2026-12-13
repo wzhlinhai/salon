@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { api, apiLogin, cash, hire, login, owner, uniqueSuffix } from './helpers'
+import type { components } from '../app/utils/api'
 import { yuan } from '../app/utils/money'
 
 async function seedCheckout() {
@@ -113,6 +114,39 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
   await page.getByTestId('range-trigger').click()
   await page.getByLabel('开始').fill('2020-01-01')
   await expect(page.getByTestId('range-problem')).toHaveText('按日最多查 92 天，长了请切到按月')
+})
+
+test('营业报表：只退卡的日子和月份显示负数，跨期抵消也不藏收款列', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  // 二月底现金开卡，三月先空一天再退卡。退卡只冲减收款方式，不算售后退款。
+  const row = (period: string, amount = '0.00', sales = '0.00'): components['schemas']['BusinessReportRow'] => ({
+    period, on_site: [{ method: 'cash', label: '现金', amount }], non_site: [],
+    service_revenue: '0.00', sales_revenue: sales, card_principal: '0.00', card_bonus: '0.00',
+    count_amount: '0.00', groupbuy_deduct: '0.00', new_debt: '0.00', debt_repayment: '0.00',
+    aftersale_refund: '0.00', checkout_count: 0, void_count: 0, guest_total: '0.0000',
+    guest_designated: '0.0000', guest_not_designated: '0.0000', guest_male: '0.0000', guest_female: '0.0000'
+  })
+  await page.route('**/api/ops/get_business_report', (route) => {
+    const { granularity, from } = route.request().postDataJSON() as components['schemas']['BusinessReportInput']
+    if (from !== '2025-02-28' && from !== '2025-02') return route.continue()
+    const rows = granularity === 'day'
+      ? [row('2025-02-28', '100.00', '100.00'), row('2025-03-01'), row('2025-03-02', '-100.00')]
+      : [row('2025-02', '100.00', '100.00'), row('2025-03', '-100.00')]
+    return route.fulfill({ json: { granularity, rows, totals: row('total', '0.00', '100.00') } })
+  })
+
+  await page.goto('/reports/business?g=day&from=2025-02-28&to=2025-03-02')
+  const table = page.getByTestId('business-table')
+  const cashCell = (period: string) => table.locator(`tr[data-period="${period}"] td[data-col="cash"]`)
+  await expect(table.locator('tr[data-period="2025-03-01"]')).toContainText('无营业')
+  await expect(cashCell('2025-02-28')).toHaveText('¥100')
+  await expect(cashCell('2025-03-02')).toHaveText('¥-100')
+  await expect(table.getByTestId('business-totals').locator('td[data-col="cash"]')).toHaveText('¥0')
+
+  await page.getByRole('button', { name: '按月', exact: true }).click()
+  await expect(cashCell('2025-02')).toHaveText('¥100')
+  await expect(cashCell('2025-03')).toHaveText('¥-100')
+  await expectTotalsAreSums(table, 'business-totals', 5)
 })
 
 test('店长看员工业绩：每人一行、合计等于各行之和，点一个人看每笔业绩，撤单的冲回记负数', async ({ page }) => {

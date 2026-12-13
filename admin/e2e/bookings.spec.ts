@@ -540,6 +540,71 @@ test('未来已确认预约不显示记爽约', async ({ page }) => {
   await expect(detail.getByRole('button', { name: '记爽约', exact: true })).toHaveCount(0)
 })
 
+test('只管本人预约时不显示同事的空档，新建预约直接约给自己', async ({ page }) => {
+  const { token, staff, customer, suffix } = await seed()
+  const other = await hire('发型师')
+  const tomorrow = addDays((await settings(token)).businessDate, 1)
+  const { hours } = await settings(token, tomorrow)
+  await apiBook(token, other.id, customer.id, tomorrow, clockAt(hours, 60), clockAt(hours, 120))
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await login(page, staff.account, staff.password)
+  await page.goto('/bookings')
+  await fillDay(page, tomorrow)
+  const column = page.locator('[data-staff-column]')
+  await expect(column).toHaveCount(1)
+  await expect(column).toHaveAttribute('data-staff-column', staff.id)
+  await expect(page.getByTestId('booking-day-summary')).toHaveText('我这天没有预约')
+  await expect(page.getByTestId('booking-day-empty')).toContainText('我这天还没有预约')
+
+  await page.getByRole('button', { name: '新建预约' }).click()
+  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await expect(booking).toContainText(staff.name)
+  await expect(booking.getByRole('combobox', { name: '发型师' })).toHaveCount(0)
+  const name = `本人预约${suffix}`
+  await booking.getByLabel('姓名', { exact: true }).fill(name)
+  await booking.getByLabel('手机号', { exact: true }).fill(phone())
+  await booking.getByRole('button', { name: '确认预约' }).click()
+  await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
+  await expect(page.getByTestId('booking-day-summary')).toHaveText('我有 1 个预约')
+
+  await openSlot(page, staff.id, clockAt(hours, 180), '私约占位')
+  const block = page.getByRole('dialog', { name: '私约占位', exact: true })
+  await expect(block).toContainText(staff.name)
+  await expect(block.getByRole('combobox', { name: '员工' })).toHaveCount(0)
+  await block.getByRole('button', { name: '确认占位' }).click()
+  await expect(entry(page, staff.id, '私约占位')).toHaveAttribute('data-entry-status', 'confirmed')
+
+  const detail = await openEntry(page, staff.id, name)
+  await detail.getByRole('button', { name: '改约', exact: true }).click()
+  const move = page.getByRole('dialog', { name: '改约预约', exact: true })
+  await expect(move).toContainText(staff.name)
+  await expect(move.getByRole('combobox', { name: '发型师' })).toHaveCount(0)
+  await move.getByLabel('开始时间', { exact: true }).fill(clockAt(hours, 300))
+  await move.getByRole('button', { name: '改约', exact: true }).click()
+  await expect(detail.locator('[data-event-kind="reschedule"]')).toHaveCount(1)
+})
+
+test('前台仍能在预约看板上给其他员工代约', async ({ page }) => {
+  const front = await hire('前台')
+  const { token, staff, suffix } = await seed()
+  const tomorrow = addDays((await settings(token)).businessDate, 1)
+  const { hours } = await settings(token, tomorrow)
+
+  await login(page, front.account, front.password)
+  await page.goto('/bookings')
+  await fillDay(page, tomorrow)
+  await expect(page.locator(`[data-staff-column="${front.id}"]`)).toHaveCount(1)
+  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
+  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
+  const name = `前台代约${suffix}`
+  await booking.getByLabel('姓名', { exact: true }).fill(name)
+  await booking.getByLabel('手机号', { exact: true }).fill(phone())
+  await booking.getByRole('button', { name: '确认预约' }).click()
+  await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
+})
+
 test('没有预约管理权限的员工看不到入口并进入无权限页', async ({ page }) => {
   const assistant = await hire('助理')
   await login(page, assistant.account, assistant.password)
