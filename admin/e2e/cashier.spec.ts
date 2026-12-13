@@ -1148,7 +1148,7 @@ test('同名顾客分开选单：空回车不另开，返回原单保留分开�
   const { token, customer, item, staff, phone: number } = await seed()
   const front = await hire('前台')
   const other = await seedItem(token, uniqueSuffix(), '268.00')
-  const secondNumber = `138${number.slice(3, 7)}${(Number(number[7]) + 1) % 10}${number.slice(-3)}`
+  const secondNumber = uniquePhone()
   const second = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customer.name, phone: secondNumber })
   const open = (customerID: string, service = item, stylist = staff) => api<{ id: string, items: { id: string }[] }>(token, 'open_order', {
     customer_id: customerID, gender: 'female', designated: false,

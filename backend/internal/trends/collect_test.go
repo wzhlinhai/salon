@@ -71,6 +71,7 @@ func targets(calls []trends.FakeCall) []string {
 	return out
 }
 
+// overview 看总览时把业务时钟拨到最近一次采集，看完恢复真实时钟（用例自己 SetNow 过的时刻也会被清掉）。
 func (f *fixture) overview() map[string]any {
 	f.t.Helper()
 	if !f.lastCollect.IsZero() {

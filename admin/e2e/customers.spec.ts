@@ -123,6 +123,7 @@ test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾�
   // 菜单收起后光标还在搜索框里：不被拿回「顾客操作」、再被弹窗拦到关闭钮上（不然接着按回车就把弹窗关了）。
   // 弹窗一开菜单就被标成对读屏隐藏，按角色找会提前找不到；这里等它真从页面上拿掉。
   await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  // 菜单卸载时 reka 用 setTimeout(0) 把焦点还给菜单按钮（DropdownMenuContent 的 handleCloseAutoFocus）；排在它后面再看焦点。
   await page.evaluate(() => new Promise(resolve => setTimeout(() => setTimeout(resolve))))
   await expect(page.getByLabel('搜索另一位顾客', { exact: true })).toBeFocused()
   await page.getByLabel('搜索另一位顾客', { exact: true }).fill(mergedName)

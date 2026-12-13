@@ -135,8 +135,8 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix().slice(-6)
   const people: { id: string, name: string, phone: string }[] = []
-  for (const [index, name] of [`点名甲${suffix}`, `点名乙${suffix}`].entries()) {
-    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: `135${String(Date.now() + index).slice(-8)}` })
+  for (const name of [`点名甲${suffix}`, `点名乙${suffix}`]) {
+    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: uniquePhone() })
     people.push(res.customer)
   }
   const chosen = people[1]!

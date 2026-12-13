@@ -59,39 +59,7 @@ jobs:
           DEV_ADMIN_MODE: preview
           DEV_WAIT_SECONDS: 180
           BROWSER_FAKE_MERCHANT: on
-      - run: npx playwright test --project=default e2e/zz-stress-merge.spec.ts --repeat-each=60 --reporter=line && npx playwright test --project=default e2e/customers.spec.ts -g "合并" --repeat-each=10 --reporter=line
-        working-directory: admin
-      - if: failure()
-        run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
-  negative:
-    name: negative 不带菜单焦点修复
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: admin/package-lock.json
-      - run: npm ci
-        working-directory: admin
-      - working-directory: admin
-        run: |
-          for attempt in 1 2 3; do npx playwright install chromium && exit 0; sleep 30; done; exit 1
-      - run: git checkout aaaa427 -- admin/app/plugins/dialog-focus.client.ts
-      - run: scripts/dev.sh up
-        env:
-          DEV_ADMIN_MODE: preview
-          DEV_WAIT_SECONDS: 180
-          BROWSER_FAKE_MERCHANT: on
-      - run: npx playwright test --project=default e2e/customers.spec.ts -g "店长合并顾客时迁移" --repeat-each=5 --reporter=line
+      - run: npx playwright test --project=default e2e/customers.spec.ts -g "合并" --repeat-each=20 --reporter=line
         working-directory: admin
       - if: failure()
         run: for f in admin/test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done
