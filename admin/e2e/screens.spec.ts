@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, apiLogin, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 const output = process.env.SCREENSHOTS_DIR
 test.skip(!output, 'SCREENSHOTS_DIR not set')
@@ -62,7 +62,7 @@ async function ensureCustomer(token: string, name: string) {
   if (existing) return existing
   const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', {
     name,
-    phone: `15${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`
+    phone: uniquePhone()
   })
   return created.customer
 }

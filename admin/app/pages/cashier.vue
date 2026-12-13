@@ -459,14 +459,18 @@ function openOrderBegin(customer: Customer | null, deal: Deal | null = null, red
   openOrderModal.value?.begin(customer, deal, redemption)
 }
 
+// 开好单关框时弹窗不还光标（见 CashierOpenOrderModal），由这里放回扫码框；中途读单出错也要放回去。
 async function onOpened(order: Order, viaCoupon: boolean) {
   if (viaCoupon) coupon.value?.clear()
   pickedCustomer.value = null
   scanValue.value = ''
-  await loadOrders()
-  await selectOrder(order)
-  await loadUnlinked()
-  focusScan()
+  try {
+    await loadOrders()
+    await selectOrder(order)
+    await loadUnlinked()
+  } finally {
+    focusScan()
+  }
 }
 
 function onCouponCleared() {

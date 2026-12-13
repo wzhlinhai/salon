@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, cash, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 // 售后页：看板三列，办售后从原单开始，批准、拒绝在详情侧滑里做。
 type Order = { id: string, net: string, business_date: string }
@@ -13,7 +13,7 @@ async function seed(payments: (order: Order, card: { id: string }) => object[]) 
     name: `售后项目${suffix}`, price: '88.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
     positions: [{ position_id: position.id, required: true }], level_prices: []
   })
-  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `售后顾客${suffix}`, phone: `137${String(Date.now()).slice(-8)}` })
+  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `售后顾客${suffix}`, phone: uniquePhone() })
   const type = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `售后卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
   const card = await api<{ id: string }>(token, 'open_card', { customer_id: customer.id, card_type_id: type.id, principal: '100.00', bonus: '0.00', sales_staff_ids: [staff.id], payments: cash('100.00') })
   const order = await api<Order>(token, 'open_order', {

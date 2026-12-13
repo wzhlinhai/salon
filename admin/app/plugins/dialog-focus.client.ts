@@ -16,6 +16,15 @@ export default defineNuxtPlugin(() => {
     if (!dialog || seen.has(dialog)) return
     seen.add(dialog)
     if (event.relatedTarget instanceof Node && dialog.contains(event.relatedTarget)) return
-    dialog.querySelector<HTMLElement>(`[data-slot="body"] :is(${FIELD})`)?.focus()
+    // 等这次 focusin 派发完再挪：reka 的焦点圈也在听 focusin，记下「最后在弹窗里的焦点」。在这里同步挪，它会在挪完之后
+    // 才处理关闭钮这次，记成关闭钮；之后焦点一被拿出弹窗（比如打开它的菜单收起时把焦点还给菜单按钮），就被拦回关闭钮上，
+    // 填写项里的光标丢了，再按回车等于点关闭（合并顾客曾因此时好时坏）。这里的第一次落到关闭钮总是 reka 打开时用脚本聚焦的，
+    // 微任务要等整次派发结束才跑；用户自己 Tab 过来时上面已经返回了。
+    const field = dialog.querySelector<HTMLElement>(`[data-slot="body"] :is(${FIELD})`)
+    if (field) {
+      queueMicrotask(() => {
+        if (document.activeElement === target) field.focus()
+      })
+    }
   })
 })
