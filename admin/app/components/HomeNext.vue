@@ -107,7 +107,6 @@ interface Row {
   at: number
   iso: string
   time: string
-  who: string
   title: string
   items: string
   // serving 实心点，late 黄签，hold 私约占位。
@@ -116,7 +115,7 @@ interface Row {
   // 撞单：会晚几分、撞的是哪一条；只有到店开的单有。
   clash?: string
   // 谁做、到几点（设计审查 P1-13）：正在做的写「阿杰做到 15:50 · 还要 50 分钟」，等着的写「约了阿杰」；自己的首页不写人。
-  remain: string
+  byline: string
   customerId: string | null
   note: string
   // 正在做的和接下来最先到的几位：去取上次的配方。
@@ -127,11 +126,12 @@ function minutesFrom(value: string) {
   return Math.floor((now.value - new Date(value).getTime()) / 60_000)
 }
 
-// 正在做的这一行：谁做、做到几点、还要多久；过了预计结束只写做到几点。
+// 正在做的这一行：谁做、做到几点、还要多久；过了预计结束写超出几分钟。
 function servingText(who: string, endsAt: string) {
   const left = -minutesFrom(endsAt)
   const head = `${props.staffId ? '' : who}做到 ${clock(endsAt)}`
-  return left > 0 ? `${head} · 还要 ${left} 分钟` : head
+  if (left > 0) return `${head} · 还要 ${left} 分钟`
+  return left < 0 ? `${head} · 超出 ${-left} 分钟` : head
 }
 
 function appointmentRow(entry: Appointment): Row {
@@ -140,17 +140,16 @@ function appointmentRow(entry: Appointment): Row {
     at: new Date(entry.starts_at).getTime(),
     iso: entry.starts_at,
     time: clock(entry.starts_at),
-    who: entry.staff.name,
     items: entry.items.map(item => item.name).join(' · '),
     customerId: entry.customer?.id ?? null,
     note: entry.note ?? '',
-    remain: props.staffId ? '' : `约了${entry.staff.name}`,
+    byline: props.staffId ? '' : `约了${entry.staff.name}`,
     tag: '',
     near: false
   }
-  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', remain: props.staffId ? '' : entry.staff.name }
+  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', byline: props.staffId ? '' : `${entry.staff.name}占着` }
   const title = entry.customer?.name || UNNAMED_CUSTOMER
-  if (entry.order_id) return { ...base, title, state: 'serving', remain: servingText(entry.staff.name, entry.ends_at) }
+  if (entry.order_id) return { ...base, title, state: 'serving', byline: servingText(entry.staff.name, entry.ends_at) }
   // 到点没来的口径在 utils/storeClock.ts，和预约页共用；多半不来了的已在 rows 里滤掉。
   const late = minutesLate(entry.starts_at, now.value)
   if (late) return { ...base, title, state: 'late', tag: `超时 ${late} 分钟未到店 · 需联系` }
@@ -181,14 +180,13 @@ const rows = computed<Row[]>(() => {
       at: new Date(walk.starts_at).getTime(),
       iso: walk.starts_at,
       time: clock(walk.starts_at),
-      who: walk.staff.name,
       // 单上认出了老顾客就写名字、取配方；没认出的才是散客。
       title: walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客',
       items: '',
       state: 'serving',
       tag: '',
       clash,
-      remain: servingText(walk.staff.name, walk.ends_at),
+      byline: servingText(walk.staff.name, walk.ends_at),
       customerId: walk.customer?.id ?? null,
       note: '',
       near: false
@@ -286,18 +284,17 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
           <span class="rail"><i class="dot" :class="row.state === 'serving' && 'dot-on'" /></span>
           <div class="body min-w-0">
             <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" :class="row.state === 'hold' && 'text-muted'">
-              <span v-if="!props.staffId" class="grid size-5 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" :title="row.who" aria-hidden="true">{{ row.who.slice(0, 1) }}</span>
               <span v-if="row.state === 'serving'" class="sr-only">服务中：</span>
               <span class="font-medium">{{ row.title }}</span>
               <span v-if="row.items">{{ row.items }}</span>
               <span v-if="row.tag" class="tag bg-tag-yellow">{{ row.tag }}</span>
               <span v-if="row.clash" class="tag max-w-full bg-tag-yellow" :title="row.clash"><span data-testid="clash" class="min-w-0 truncate">{{ row.clash }}</span></span>
               <!-- 没有第二行（散客、占位）时，谁做、到几点跟在名字后面，一位只占一行。 -->
-              <span v-if="row.remain && !detail(row)" class="text-meta text-muted">{{ row.remain }}</span>
+              <span v-if="row.byline && !detail(row)" class="text-meta text-muted">{{ row.byline }}</span>
             </p>
             <p v-if="detail(row)" class="mt-1 flex flex-wrap gap-x-4 text-meta text-muted">
               <span>{{ detail(row) }}</span>
-              <span v-if="row.remain">{{ row.remain }}</span>
+              <span v-if="row.byline">{{ row.byline }}</span>
             </p>
             <p v-if="row.note" class="said mt-1 text-sm text-toned">{{ row.note }}</p>
           </div>
