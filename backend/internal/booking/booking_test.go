@@ -267,6 +267,51 @@ func TestCompleteLinksSameCustomerOrder(t *testing.T) {
 	reject(t, s.fail("complete_appointment", map[string]any{"id": otherAppointment["id"], "order_id": uuid.New()}), http.StatusNotFound, "not found")
 }
 
+// 到店开单（设计审查 P1-9）：预约在开单时就完成并挂上单，预约页要分得清单还开着、结了还是撤了；
+// 单被并进另一张时跟着并入后那张走。
+func TestAppointmentShowsLinkedOrderState(t *testing.T) {
+	s := openBooking(t)
+	appointment := s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "ends_at": s.at(0, "14:00")})
+	appointmentID := id(appointment["id"])
+	if appointment["order"] != nil {
+		t.Fatalf("no order yet: %v", appointment["order"])
+	}
+	items := []any{map[string]any{"item_id": s.item, "staff": []any{}}}
+	first := s.call("open_order", map[string]any{"customer_id": s.customer, "gender": "female", "designated": false, "items": items}, 200)
+	completed := s.call("complete_appointment", map[string]any{"id": appointmentID, "order_id": first["id"]}, 200)
+	expectOrder := func(where string, got any, orderID any, status string) {
+		t.Helper()
+		ref, ok := got.(map[string]any)
+		if !ok || ref["id"] != orderID || ref["status"] != status {
+			t.Fatalf("%s: order = %v, want %v %s", where, got, orderID, status)
+		}
+	}
+	expectOrder("complete", completed["order"], first["id"], "open")
+	day := settings.Date(s.Now()).Format(settings.DateLayout)
+	listed := func() any {
+		list := s.call("list_appointments", map[string]any{"from": day, "to": day}, 200)
+		for _, entry := range list["entries"].([]any) {
+			if row := entry.(map[string]any); row["id"] == appointment["id"] {
+				return row["order"]
+			}
+		}
+		t.Fatal("appointment not listed")
+		return nil
+	}
+	expectOrder("list open", listed(), first["id"], "open")
+
+	second := s.call("open_order", map[string]any{"customer_id": s.customer, "gender": "female", "designated": false, "items": items}, 200)
+	merged := s.call("merge_orders", map[string]any{"order_id": second["id"], "merged_order_ids": []any{first["id"]}}, 200)
+	expectOrder("get merged", s.call("get_appointment", map[string]any{"id": appointmentID}, 200)["order"], second["id"], "open")
+
+	s.call("checkout_orders", map[string]any{"orders": []any{map[string]any{
+		"order_id": second["id"], "payments": []any{map[string]any{"method": "cash", "amount": merged["receivable"]}},
+	}}}, 200)
+	expectOrder("list paid", listed(), second["id"], "paid")
+	s.call("void_order", map[string]any{"order_id": second["id"], "reason": "录入错误"}, 200)
+	expectOrder("get voided", s.call("get_appointment", map[string]any{"id": appointmentID}, 200)["order"], second["id"], "voided")
+}
+
 func TestStylistSelfScope(t *testing.T) {
 	s := openBooking(t)
 	stylist := s.MustCaller(s.MustLogin("stylist-a", "password-stylist-a"))
