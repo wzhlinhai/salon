@@ -109,10 +109,10 @@ function isActive(to: string) {
 
 // 页面骨架（DESIGN.md）：首页有自己的问候，其余页面正文顶上统一一个大标题；宽度按页面元数据分档，但左边缘各页一样，换页时标题不跳。
 const showPageHeader = computed(() => route.path !== '/' && !route.meta.bare)
-// 底部留出右下角 AI 按钮的位置，页面滚到底时最后一行不被压住；工作台页不另留：收银靠面板本身的底部留白，预约格子在自己的滚动区里留。
+// 大屏底部留出右下角 AI 按钮的位置；工作台页靠面板和预约格子自己的底部留白。
 const pageWidth = computed(() => [
   route.meta.width === 'narrow' ? 'w-full max-w-[800px]' : 'w-full',
-  route.meta.workbench ? '' : 'pb-16'
+  route.meta.workbench ? '' : 'lg:pb-16'
 ])
 // 宽度只有两档（DESIGN.md）：铺满，或 width: 'narrow' 的 800 窄栏。大屏左边一律留 96px、右边一律留 48px，
 // 各页标题对齐、右边缘也对齐，不再给宽表单开一档。工作台页顶距收到 16：首屏要留给排班列和收银单。
@@ -305,6 +305,21 @@ onBeforeUnmount(() => clearInterval(draftTimer))
                 <span class="truncate">{{ pageTitle }}</span>
               </p>
             </template>
+            <template #right>
+              <!-- 窄屏放在顶栏：滚动时也不会挡住设置、权限等靠右的操作。大屏仍在右下角。
+                   同一颗按钮只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
+              <button
+                v-show="!aiOpen"
+                type="button"
+                aria-label="问 AI"
+                title="问 AI"
+                data-testid="ai-fab"
+                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-5 lg:bottom-5 lg:z-40 lg:size-12 lg:bg-white lg:shadow-lift"
+                @click="aiOpen = true"
+              >
+                <AiMark class="size-7 lg:size-8" />
+              </button>
+            </template>
           </UDashboardNavbar>
         </template>
         <template #body>
@@ -331,20 +346,6 @@ onBeforeUnmount(() => clearInterval(draftTimer))
       <GlobalSearch v-model:open="searchOpen" />
 
       <AiPanel />
-      <!-- 问 AI 的常驻入口（照 Notion 右下角的 AI 按钮）：每一页、各种宽度都在右下角，面板打开时收起。
-           页面底部都留了比它高的空白（正文 pb-16、面板 pb-16 / sm:pb-24，预约格子内部另留），滚到底时最后一个按钮能露出来。窄屏缩到 44px。 -->
-      <!-- v-show 不用 v-if：面板关上时焦点要回到这颗钮上，卸载了就跌回页面最上面。 -->
-      <button
-        v-show="!aiOpen"
-        type="button"
-        aria-label="问 AI"
-        title="问 AI"
-        data-testid="ai-fab"
-        class="fixed right-4 bottom-4 z-40 grid size-11 place-items-center rounded-full bg-white text-default shadow-lift transition-colors hover:bg-side sm:right-5 sm:bottom-5 sm:size-12"
-        @click="aiOpen = true"
-      >
-        <AiMark class="size-7 sm:size-8" />
-      </button>
     </UDashboardGroup>
   </UApp>
 </template>

@@ -1,4 +1,5 @@
 import type { components } from '~/utils/api'
+import { yuanFixed } from './money'
 
 type Order = components['schemas']['Order']
 
@@ -12,6 +13,19 @@ export function money(value: number) {
   const sign = value < 0 ? '-' : ''
   const absolute = Math.abs(value)
   return `${sign}${Math.trunc(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
+}
+
+// 校验正在填写的收款，不代表已经收到钱。次卡、团购抵完时可以没有现场付款行；有行就要逐笔大于零。
+export function paymentAmountIssue(payments: { amount: string }[], expected: string) {
+  // 按接口的 money.Amount 校验原文，不能先四舍五入后误把 1.001 当成 1.00。
+  const invalid = payments.findIndex(p => p.amount && !/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(p.amount))
+  if (invalid !== -1) return `第 ${invalid + 1} 笔金额格式不对，请填写正数，最多两位小数`
+  const total = payments.reduce((sum, p) => sum + cents(p.amount), 0)
+  const difference = cents(expected) - total
+  if (difference) return `已录入 ${yuanFixed(money(total))}，${difference > 0 ? '还差' : '多了'} ${yuanFixed(money(Math.abs(difference)))}`
+  const empty = payments.findIndex(p => cents(p.amount) === 0)
+  if (empty !== -1) return `请填写第 ${empty + 1} 笔金额，或删除这行`
+  return ''
 }
 
 export function orderItemNames(order: Order) {

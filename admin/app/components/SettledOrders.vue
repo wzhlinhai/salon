@@ -127,6 +127,17 @@ async function submitStaff() {
 // 收款记录弹窗：结过账、撤过单的都能看。
 const collectionsOpen = ref(false)
 const collectionsOrder = ref<Order | null>(null)
+const collectionsSummary = computed(() => {
+  const order = collectionsOrder.value
+  if (!order) return ''
+  // 支付明细里是结账当时挂的金额，不是扣掉后来还款后的未还余额。
+  const debt = order.payments.reduce((sum, p) => p.method === 'debt' ? sum + cents(p.amount) : sum, 0)
+  const parts = [props.customerName(order.customer_id), itemNames(order)]
+  if (order.status === 'voided') parts.push('已撤单')
+  parts.push(`结账金额 ${yuanFixed(order.net)}`)
+  if (debt) parts.push(`结账时挂账 ${yuanFixed(money(debt))}`)
+  return parts.join(' · ')
+})
 
 function showCollections(order: Order) {
   collectionsOrder.value = order
@@ -245,13 +256,13 @@ async function submitVoid() {
   <CashierCollections
     v-model:open="collectionsOpen"
     :order-id="collectionsOrder?.id ?? null"
-    :summary="collectionsOrder ? `${customerName(collectionsOrder.customer_id)} · ${itemNames(collectionsOrder)} · 实收 ${yuanFixed(collectionsOrder.net)}` : ''"
+    :summary="collectionsSummary"
   />
   <UModal v-model:open="staffOpen" title="更换服务人员" description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。">
     <template #body>
       <div v-if="staffTarget" class="space-y-5">
         <p class="rounded-card bg-side px-3 py-2 text-sm">
-          {{ customerName(staffTarget.customer_id) }} · {{ staffTarget.business_date }} · 实收 {{ yuanFixed(staffTarget.net) }}
+          {{ customerName(staffTarget.customer_id) }} · {{ staffTarget.business_date }} · 结账金额 {{ yuanFixed(staffTarget.net) }}
         </p>
         <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
           <p class="text-sm font-medium">{{ item.item_name }}</p>
@@ -280,7 +291,7 @@ async function submitVoid() {
   <UModal
     v-model:open="voidOpen"
     :title="target ? `确认撤销${customerName(target.customer_id)}的订单？` : '撤单'"
-    :description="target ? `${itemNames(target)} · 实收 ${yuanFixed(target.net)}` : undefined"
+    :description="target ? `${itemNames(target)} · 结账金额 ${yuanFixed(target.net)}` : undefined"
   >
     <template #body>
       <div v-if="target" class="space-y-5">

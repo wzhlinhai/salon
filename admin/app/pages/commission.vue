@@ -270,7 +270,7 @@ function changeSource(o: OverrideForm) {
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" hint="点右上角「新建方案」。" />
+    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" hint="点「新建方案」。" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
       <div class="overflow-x-auto">

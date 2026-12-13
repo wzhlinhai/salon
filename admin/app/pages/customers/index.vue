@@ -39,7 +39,7 @@ const activeStaffItems = computed(() => staff.value
   .map(s => ({ label: s.name, value: s.id }))
 )
 const sortItems = [
-  { label: '按上次到店', value: 'last_visit' },
+  { label: '按上次结账', value: 'last_visit' },
   { label: '按逾期天数', value: 'overdue' },
   { label: '按累计消费', value: 'spend' },
   { label: '按建档时间', value: 'created' }
@@ -55,24 +55,24 @@ const responsibleID = computed(() => responsible.value === NONE ? undefined : re
 const tiles = computed(() => {
   const s = segments.value
   return [
-    { key: 'all' as const, label: '全部', count: s?.all.count, hint: s ? `本月到店 ${s.all.visited_this_month} 位` : '' },
-    { key: 'today' as const, label: '今天要来', count: s?.today.count, hint: s?.today.count ? `${s.today.arrived} 位已到店` : '' },
+    { key: 'all' as const, label: '全部', count: s?.all.count, hint: s ? `本月有结账记录 ${s.all.visited_this_month} 位` : '' },
+    { key: 'today' as const, label: '今天要来', count: s?.today.count, hint: s?.today.count ? `${s.today.arrived} 位已开单` : '' },
     { key: 'due' as const, label: '待回访', count: s?.due.count, hint: s?.due.count ? `${s.due.with_balance} 位有储值余额` : '' },
     { key: 'balance' as const, label: '有储值余额', count: s?.balance.count, hint: s?.balance.count ? `合计 ${yuanFixed(s.balance.stored_total)}` : '' },
-    { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位未复购` : '' },
-    { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天没来' }
+    { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位仅结 1 单` : '' },
+    { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天未结新单' }
   ]
 })
-// 分组的补充数字（本月到店、余额合计……）跟在「共 N 位」后面。
+// 分组的补充数字（本月有结账记录、余额合计……）跟在「共 N 位」后面。
 const activeHint = computed(() => tiles.value.find(t => t.key === segment.value)?.hint ?? '')
 
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
-  all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点右上角新建' },
+  all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点「新建顾客」' },
   today: { title: '今天没有预约的顾客', hint: '' },
-  due: { title: '没有待回访的顾客', hint: '按每位顾客自己的到店间隔算，过了间隔还没约的会出现在这里' },
+  due: { title: '没有待回访的顾客', hint: '按每位顾客的平均消费间隔算，过了间隔还没约的会出现在这里' },
   balance: { title: '没有储值余额的顾客', hint: '' },
   new: { title: '最近 30 天没有新客', hint: '' },
-  sleeping: { title: '没有沉睡顾客', hint: '超过 90 天没来的顾客会出现在这里' }
+  sleeping: { title: '没有沉睡顾客', hint: '上次结账超过 90 天的顾客会出现在这里' }
 }
 
 // 读失败原地给「重试」，别写成「还没有顾客」让人以为名册空了。
@@ -148,7 +148,7 @@ function clearFilters() {
   responsible.value = NONE
 }
 
-// 排序跟着分组：该回来了默认按晚了几天，其余按上次到店；换分组就回到那个分组的默认。
+// 排序跟着分组：该回来了默认按晚了几天，其余按上次结账；换分组就回到那个分组的默认。
 const defaultSort = computed<SortKey>(() => segment.value === 'due' ? 'overdue' : 'last_visit')
 const sortName = computed(() => sortItems.find(s => s.value === sort.value)?.label.replace(/^按/, '') ?? '')
 
@@ -193,7 +193,7 @@ onMounted(async () => {
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
-// 行内显示（样稿 05）：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写多久没来，小字写卡里还有什么。
+// 行内显示（样稿 05）：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写下次预约或已结订单数，小字写卡里还有什么。
 function displayName(c: Overview['customer']) {
   return c.name || '未填写姓名'
 }
@@ -203,22 +203,17 @@ function span(days: number, round = Math.floor) {
 }
 
 function rowMeta(row: Overview) {
-  const last = row.last_visit_date
-    ? ['上次', monthDay(row.last_visit_date), row.last_visit_items.join('、'), row.last_visit_staff.map(s => s.name).join('、')].filter(Boolean).join(' ')
-    : ''
   return [
-    row.cycle_days ? `周期 ${span(row.cycle_days, Math.round)}` : '',
-    last,
+    row.next_appointment ? settledOrderCount(row) : '',
+    row.cycle_days ? `平均间隔 ${span(row.cycle_days, Math.round)}` : '',
+    lastOrderMeta(row),
     row.customer.responsible ? `${row.customer.responsible.name}负责` : ''
   ].filter(Boolean).join(' · ')
 }
 
-function rowSince(row: Overview) {
+function rowStatus(row: Overview) {
   if (row.next_appointment) return [`下次 ${nextText(row.next_appointment.starts_at)}`, row.next_appointment.staff.name].filter(Boolean).join(' ')
-  const days = row.days_since_last_visit
-  if (days === null || days === undefined) return '还没来过'
-  if (row.overdue_days) return `${span(days)}没来`
-  return days <= 1 ? `${sinceText(days)}来过` : `${span(days)}前来过`
+  return settledOrderCount(row)
 }
 
 function rowCards(row: Overview) {
@@ -434,7 +429,7 @@ async function handover() {
             <div class="shrink-0 text-right">
               <p class="flex items-center justify-end gap-2 tabular-nums">
                 <span v-if="row.overdue_days" class="tag bg-tag-yellow">逾期 {{ span(row.overdue_days) }}</span>
-                {{ rowSince(row) }}
+                {{ rowStatus(row) }}
               </p>
               <p class="text-meta text-muted tabular-nums">{{ rowCards(row) }}</p>
             </div>

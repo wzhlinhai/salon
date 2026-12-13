@@ -248,7 +248,7 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
   await expect(log.getByTestId('log-after')).toHaveText(toMe.name)
 })
 
-test('点分组只列这一组的顾客，没来过的新建顾客只在全部里', async ({ page }) => {
+test('点分组只列这一组的顾客，没有已结订单的新建顾客只在全部里', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const name = `分组顾客${Date.now()}`
   await api(token, 'create_customer', { name, phone: phone() })
@@ -256,7 +256,7 @@ test('点分组只列这一组的顾客，没来过的新建顾客只在全部�
   await page.goto('/customers')
   await search(page, name)
   const row = page.getByTestId('customer-row').filter({ hasText: name })
-  await expect(row).toContainText('还没来过')
+  await expect(row).toContainText('暂无已结订单')
   await expect(page.getByTestId('segment-all')).toHaveAttribute('aria-pressed', 'true')
   const response = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && r.request().postDataJSON().segment === 'sleeping')
   await page.getByTestId('segment-sleeping').click()
@@ -318,7 +318,7 @@ test('发型师没有合并重复顾客和负责人交接入口', async ({ page 
   await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
   // ··· 里人人有排序，负责人交接只给能分配负责人的人
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
-  await expect(page.getByRole('menuitemcheckbox', { name: '按上次到店', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitemcheckbox', { name: '按上次结账', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '负责人交接', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await search(page, customer.name)
@@ -1049,7 +1049,7 @@ test('切回同一顾客后旧保存断网仍提示错误且新窗口不关', as
   await expect(dialog.getByLabel('姓名', { exact: true })).toHaveValue(a.name)
 })
 
-test('从列表点开整页档案：一句话写到店节奏，修改记录从右侧滑出', async ({ page }) => {
+test('从列表点开整页档案：一句话写已结订单，修改记录从右侧滑出', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const name = `详情顾客${Date.now().toString(36)}`
   await api(token, 'create_customer', { name, phone: phone(), note: `详情备注${name}` })
@@ -1060,11 +1060,74 @@ test('从列表点开整页档案：一句话写到店节奏，修改记录从�
   const detail = page.getByTestId('customer-profile')
   await expect(detail.getByTestId('customer-rail')).toContainText(`详情备注${name}`)
   await expect(page).toHaveURL(/\/customers\/[0-9a-f-]+$/)
-  await expect(detail.getByTestId('customer-summary')).toContainText('还没来过')
+  await expect(detail.getByTestId('customer-summary')).toContainText('暂无已结订单')
   await expect(detail.getByTestId('customer-last')).toContainText('还没有服务记录')
   await detail.getByRole('button', { name: '修改记录', exact: true }).click()
   await expect(page.getByTestId('customer-logs')).toBeVisible()
   await expect(page).toHaveURL(/[?&]tab=logs/)
+})
+
+test('顾客档案只数已结订单：挂单不算，同日两单也不推断到店次数', async ({ page }) => {
+  const token = await apiLogin(owner.account, owner.password)
+  const suffix = uniqueSuffix()
+  const number = phone()
+  const { customer } = await api(token, 'create_customer', { name: `结单顾客${suffix}`, phone: number })
+  const staff = await hire('发型师')
+  const position = await api<{ id: string }>(token, 'create_position', { name: `结单岗位${suffix}` })
+  const item = await api<{ id: string }>(token, 'create_item', {
+    name: `结单项目${suffix}`, price: '88.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
+    positions: [{ position_id: position.id, required: true }], level_prices: []
+  })
+  const open = () => api<{ id: string, net: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  const first = await open()
+  await login(page, owner.account, owner.password)
+  await page.goto(`/customers/${customer.id}`)
+  const summary = page.getByTestId('customer-summary')
+  await expect(summary).toContainText('暂无已结订单')
+  const settle = (order: { id: string, net: string }) => api(token, 'checkout_orders', {
+    orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }]
+  })
+  await settle(first)
+  await settle(await open())
+  await page.reload()
+  await expect(summary).toContainText('已结 2 单')
+  await expect(summary).not.toContainText('平均间隔')
+  await page.goto('/customers')
+  await search(page, number)
+  await expect(page.getByTestId('customer-row').filter({ hasText: number })).toContainText('已结 2 单')
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: '搜索' })
+  await dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI').fill(customer.name)
+  await expect(dialog.getByRole('option').filter({ hasText: number })).toContainText('已结 2 单')
+})
+
+test.describe('手机顾客档案', () => {
+  test.use({ hasTouch: true })
+
+  test('窄屏保留三字姓名和可点击的操作', async ({ page }) => {
+    const token = await apiLogin(owner.account, owner.password)
+    const { customer } = await api(token, 'create_customer', { name: '陈女士', phone: phone() })
+    await login(page, owner.account, owner.password)
+    await page.goto(`/customers/${customer.id}`)
+    const profile = page.getByTestId('customer-profile')
+    const heading = profile.getByRole('heading', { name: '陈女士', exact: true })
+    const more = profile.getByRole('button', { name: '顾客操作', exact: true })
+    for (const width of [375, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect(heading).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(await more.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+      await expect(profile.getByRole('link', { name: '开单', exact: true })).toBeInViewport()
+      await more.tap()
+      await expect(page.getByRole('menuitem', { name: '合并重复顾客' })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).not.toBeVisible()
+    }
+  })
 })
 
 test('改资料时保留发质、喜好和忌讳', async ({ page }) => {

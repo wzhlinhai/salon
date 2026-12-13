@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
 import { api, apiLogin, hire, login, owner } from './helpers'
 
@@ -184,7 +184,7 @@ test('侧栏展开时收起按钮在门店名右边，收起后展开按钮在�
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
 })
 
-test('问 AI 各种宽度都在右下角，滚到底时不压住收银单和预约格子；正文是 main 地标', async ({ page }) => {
+test('问 AI 窄屏在顶栏、大屏在右下角，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page, owner.account, owner.password)
   await page.goto('/cashier')
@@ -207,8 +207,11 @@ test('问 AI 各种宽度都在右下角，滚到底时不压住收银单和预�
     expect(box.y + box.height).toBeLessThanOrEqual(fabBox.y)
   }
 
-  await clearOfFab('main')
-  await fab.click()
+  const mobile = (await fab.boundingBox())!
+  expect(mobile.y + mobile.height).toBeLessThanOrEqual((await page.getByRole('main').boundingBox())!.y)
+  expect(mobile.width).toBeGreaterThanOrEqual(44)
+  expect(mobile.height).toBeGreaterThanOrEqual(44)
+  await fab.press('Enter')
   await expect(page.getByRole('dialog', { name: '问 AI' })).toBeVisible()
   await expect(fab).toBeHidden()
   await page.keyboard.press('Escape')
@@ -217,6 +220,11 @@ test('问 AI 各种宽度都在右下角，滚到底时不压住收银单和预�
   await expect(fab).toBeFocused()
 
   await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(fab).toBeVisible()
+  const desktop = (await fab.boundingBox())!
+  expect(desktop.x + desktop.width).toBeGreaterThan(1024 - 48)
+  expect(desktop.y + desktop.height).toBeGreaterThan(768 - 48)
+  await clearOfFab('main')
   await page.goto('/bookings')
   await expect(fab).toBeVisible()
   await expect(page.locator('[data-booking-grid] > div.min-w-max')).toBeVisible()
@@ -224,6 +232,35 @@ test('问 AI 各种宽度都在右下角，滚到底时不压住收银单和预�
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()
+})
+
+test.describe('窄屏触控', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('问 AI 不截走小票设置、AI 设置和角色权限右侧的点按', async ({ page }) => {
+    await login(page, owner.account, owner.password)
+
+    async function tapEditor(button: Locator, title: string) {
+      await expect(button).toBeVisible()
+      // 只滚到能看见，不让自动重试把被遮挡的按钮挪到屏幕中央。按实际坐标点一次。
+      await button.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'end' }))
+      const box = (await button.boundingBox())!
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+      const editor = page.getByRole('dialog', { name: title, exact: true })
+      await expect(editor).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(editor).toHaveCount(0)
+    }
+
+    const edit = (key: string) => page.locator(`[data-setting="${key}"]`).getByRole('button', { name: '修改', exact: true })
+    await page.goto('/settings/receipt')
+    await tapEditor(edit('receipt_show_customer_name'), '修改小票显示顾客姓名')
+    await tapEditor(edit('receipt_show_card_balance'), '修改小票显示卡余额')
+    await page.goto('/settings/ai')
+    await tapEditor(edit('ai_handover_max_reminders'), '修改交办最多提醒次数')
+    await page.goto('/roles')
+    await tapEditor(page.getByRole('button', { name: /^发型师：改单/ }), '编辑「发型师」')
+  })
 })
 
 test('首页和带页头按钮的页面之间来回切，不出未处理的错误', async ({ page }) => {
