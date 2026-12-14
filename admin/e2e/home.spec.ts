@@ -200,11 +200,30 @@ test('发型师首页的在店里按轮牌顺序列人，写出自己排第几',
   const token = await apiLogin(owner.account, owner.password)
   const first = await hire('发型师')
   const me = await hire('发型师')
-  const queue = await api<{ id: string }>(token, 'create_rotation_queue', { name: `首页牌${uniqueSuffix()}`.slice(0, 20) })
-  await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: [first.id, me.id] })
-  for (const s of [first, me]) await api(token, 'join_rotation', { queue_id: queue.id, staff_id: s.id })
+  async function seedFloor() {
+    const queue = await api<{ id: string }>(token, 'create_rotation_queue', { name: `首页牌${uniqueSuffix()}`.slice(0, 20) })
+    await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: [first.id, me.id] })
+    const joined = await api<Schema['Rotation']>(token, 'join_rotation', { queue_id: queue.id, staff_id: first.id })
+    await api(token, 'join_rotation', { queue_id: queue.id, staff_id: me.id })
+    return { id: queue.id, date: joined.business_date }
+  }
 
+  function readFloor(id: string) {
+    return page.waitForResponse(r => r.url().endsWith('/api/ops/get_rotation') && r.request().postDataJSON().queue_id === id)
+  }
+
+  const floor = await seedFloor()
+  const read = readFloor(floor.id)
   await login(page, me.account, me.password)
+  const shown: Schema['Rotation'] = await (await read).json()
+  if (shown.business_date !== floor.date) {
+    // 跑到营业日切换时，新日还没有这一对轮牌。用新队列按原顺序重新到岗，不重试当日的真实断言。
+    await api(token, 'update_rotation_queue', { id: floor.id, active: false })
+    const newFloor = await seedFloor()
+    const reload = readFloor(newFloor.id)
+    await page.reload()
+    expect((await (await reload).json()).business_date).toBe(newFloor.date)
+  }
   const rows = page.getByTestId('home-floor').getByTestId('floor-row')
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(0)).toContainText(first.name)
