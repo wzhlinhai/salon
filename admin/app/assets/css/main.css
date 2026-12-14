@@ -457,6 +457,22 @@ input[type="tel"] {
   }
 }
 
+/* 侧栏收起后，鼠标移到窗口最左边缘时临时浮出的纸（照 Notion，DESIGN.md 外壳）。 */
+@keyframes side-peek-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.side-peek {
+  width: 15rem;
+  animation: side-peek-in 180ms var(--ease-enter);
+}
+
 /* 报表明细的悬停行（DESIGN.md 报表）：整行一层不透明的浅暖灰，横向滚动时固定在左边的首列跟着变。 */
 .row-hover:hover,
 .row-hover:hover > .sticky {

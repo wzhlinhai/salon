@@ -2,7 +2,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
 import { api, apiLogin, hire, login, owner } from './helpers'
 
-test('侧栏每项都有图标、不请求 Iconify，折叠后仍可用', async ({ page }) => {
+test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移到左边缘临时浮出', async ({ page }) => {
   const iconifyRequests: string[] = []
   page.on('request', (request) => {
     if (/iconify/.test(new URL(request.url()).hostname)) iconifyRequests.push(request.url())
@@ -20,11 +20,22 @@ test('侧栏每项都有图标、不请求 Iconify，折叠后仍可用', async 
   const label = search.getByText('搜索', { exact: true })
   expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
+  // 收起后彻底隐藏，主区铺满整屏（左边缘贴到 0）。
   await page.getByTestId('sidebar-collapse').click()
   await expect(page.getByTestId('sidebar-collapse')).toHaveAttribute('aria-label', '展开侧栏')
   await expect(page.getByTestId('sidebar-collapse')).toBeVisible()
+  await expect(navLinks.first()).toBeHidden()
+  await expect(page.getByTestId('personal-menu')).toBeHidden()
+  const panelBox = (await page.getByTestId('main-panel').boundingBox())!
+  expect(panelBox.x).toBe(0)
+
+  // 鼠标移到窗口最左边缘，侧栏临时浮出且不挤动主区；移回右侧后收回。
+  await page.mouse.move(4, 200)
   await expect(navLinks.first().locator('.side-icon')).toBeVisible()
   await expect(page.getByTestId('personal-menu')).toBeVisible()
+  expect((await page.getByTestId('main-panel').boundingBox())!.x).toBe(0)
+  await page.mouse.move(600, 200)
+  await expect(navLinks.first()).toBeHidden()
   expect(iconifyRequests).toEqual([])
 })
 
@@ -148,38 +159,46 @@ test('侧栏配置类分组默认收起，当前页所在组展开，点组名�
   await expect(itemsGroup).toHaveAttribute('aria-expanded', 'true')
   await expect(nav.getByRole('link', { name: '卡类型' })).toBeVisible()
 
-  // 收成窄条后收起的组照样收着：只留一个按钮，点开列出组里的页面。
+  // 收起侧栏后鼠标移到左边缘浮出，收起的组照样收着；点开进入页面后自动收回浮出。
   await page.goto('/staff')
   await page.getByTestId('sidebar-collapse').click()
+  await page.mouse.move(4, 200)
   await expect(nav.getByRole('link', { name: '卡类型' })).toBeHidden()
   await expect(nav.getByRole('link', { name: '员工' })).toBeVisible()
-  await nav.getByRole('button', { name: '项目与卡（已收起）' }).click()
-  await page.getByRole('menuitem', { name: '卡类型' }).click()
+  await nav.getByRole('button', { name: '项目与卡', exact: true }).click()
+  await nav.getByRole('link', { name: '卡类型' }).click()
   await expect(page).toHaveURL(/\/card-types$/)
-  await expect(nav.getByRole('link', { name: '卡类型' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: '卡类型' })).toBeHidden()
   await page.getByTestId('sidebar-collapse').click()
 })
 
-test('侧栏展开时收起按钮在门店名右边，收起后展开按钮在顶栏最左边', async ({ page }) => {
+test('侧栏头部和顶栏在同一条水平线上，收起后彻底隐藏且展开按钮在顶栏最左边', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
   await login(page, owner.account, owner.password)
   const toggle = page.getByTestId('sidebar-collapse')
+  const crumb = page.getByTestId('main-panel').locator('p').first()
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
-  // 展开：和门店名同一行，在它右边，整个按钮还在侧栏里。
+  // 展开：门店名、收起按钮、顶栏面包屑三者垂直中线对齐；收起按钮在门店名右边、侧栏内。
   const store = (await page.getByTestId('store-name').boundingBox())!
   const before = (await toggle.boundingBox())!
+  const crumbBefore = (await crumb.boundingBox())!
   const side = (await page.getByTestId('main-panel').boundingBox())!
-  expect(Math.abs((before.y + before.height / 2) - (store.y + store.height / 2))).toBeLessThan(4)
+  const centerY = (box: { y: number, height: number }) => box.y + box.height / 2
+  expect(Math.abs(centerY(before) - centerY(store))).toBeLessThan(2)
+  expect(Math.abs(centerY(crumbBefore) - centerY(store))).toBeLessThan(2)
   expect(before.x).toBeGreaterThan(store.x)
   expect(before.x + before.width).toBeLessThanOrEqual(side.x)
   await toggle.click()
-  // 收起：侧栏只剩图标条，展开按钮在顶栏最左边。
+  // 收起：侧栏彻底隐藏（主区左边缘贴到 0），展开按钮和面包屑在顶栏同一条水平线上。
   await expect(toggle).toHaveAttribute('aria-label', '展开侧栏')
   const panel = (await page.getByTestId('main-panel').boundingBox())!
   const after = (await toggle.boundingBox())!
+  const crumbAfter = (await crumb.boundingBox())!
+  expect(panel.x).toBe(0)
   expect(after.x).toBeGreaterThanOrEqual(panel.x)
   expect(after.x - panel.x).toBeLessThan(24)
   expect(after.width).toBe(before.width)
+  expect(Math.abs(centerY(after) - centerY(crumbAfter))).toBeLessThan(2)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
 })

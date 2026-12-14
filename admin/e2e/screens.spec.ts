@@ -88,10 +88,12 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   mkdirSync(output, { recursive: true })
 
   async function waitForSidebarIcons() {
+    const toggle = page.getByTestId('sidebar-collapse')
+    await expect(toggle).toBeVisible()
+    if ((await toggle.getAttribute('aria-label')) === '展开侧栏') return
     const links = page.locator('[data-testid="sidebar-nav"] a')
     await expect(links.first().locator('svg')).toBeVisible()
     await expect.poll(() => links.evaluateAll(rows => rows.every(row => !!row.querySelector('svg')))).toBe(true)
-    await expect(page.getByTestId('sidebar-collapse')).toBeVisible()
   }
 
   async function shot(name: string) {
