@@ -2,16 +2,24 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/labstack/echo/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -52,50 +60,239 @@ func TestFakeGroupbuyRegistry(t *testing.T) {
 	}
 }
 
+func TestDevOnlyFlagsRefusedOutsideDevMode(t *testing.T) {
+	if err := checkDevOnlyFlags(devEnv(nil)); err != nil {
+		t.Fatalf("unset flags should pass, got %v", err)
+	}
+	if err := checkDevOnlyFlags(devEnv(map[string]string{wechatFakeEnv: "1"})); err == nil || !strings.Contains(err.Error(), "WECHAT_FAKE") || !strings.Contains(err.Error(), "DEV_MODE=1") {
+		t.Fatalf("WECHAT_FAKE outside DEV_MODE: err = %v", err)
+	}
+	if err := checkDevOnlyFlags(devEnv(map[string]string{groupbuyFakePlatformsEnv: "meituan"})); err == nil || !strings.Contains(err.Error(), "GROUPBUY_FAKE_PLATFORMS") || !strings.Contains(err.Error(), "DEV_MODE=1") {
+		t.Fatalf("GROUPBUY_FAKE_PLATFORMS outside DEV_MODE: err = %v", err)
+	}
+	if _, _, err := fakeGroupbuyFromEnv(devEnv(map[string]string{groupbuyFakePlatformsEnv: "meituan"}), time.Now()); err == nil || !strings.Contains(err.Error(), "DEV_MODE=1") {
+		t.Fatalf("fakeGroupbuyFromEnv outside DEV_MODE: err = %v", err)
+	}
+	if err := checkDevOnlyFlags(devEnv(map[string]string{devModeEnv: "1", wechatFakeEnv: "1", groupbuyFakePlatformsEnv: "meituan"})); err != nil {
+		t.Fatalf("flags inside DEV_MODE=1 should pass, got %v", err)
+	}
+	providers, platforms, err := fakeGroupbuyFromEnv(devEnv(map[string]string{devModeEnv: "1", groupbuyFakePlatformsEnv: "meituan"}), time.Now())
+	if err != nil || len(platforms) != 1 || providers.Get("meituan") == nil {
+		t.Fatalf("fakeGroupbuyFromEnv in DEV_MODE=1: err=%v platforms=%v", err, platforms)
+	}
+}
+
 func TestWechatLoginProviderSelection(t *testing.T) {
 	t.Run("unconfigured", func(t *testing.T) {
-		t.Setenv("WECHAT_APPID", "")
-		t.Setenv("WECHAT_SECRET", "")
-		t.Setenv("WECHAT_FAKE", "")
-		provider, err := wechatLoginProvider()
+		provider, err := wechatLoginProvider(devEnv(nil))
 		if err != nil || provider != nil {
 			t.Fatalf("provider = %v, err = %v", provider, err)
 		}
 	})
-	t.Run("fake", func(t *testing.T) {
-		t.Setenv("WECHAT_APPID", "")
-		t.Setenv("WECHAT_SECRET", "")
-		t.Setenv("WECHAT_FAKE", "1")
-		provider, err := wechatLoginProvider()
+	t.Run("fake in dev mode", func(t *testing.T) {
+		provider, err := wechatLoginProvider(devEnv(map[string]string{devModeEnv: "1", wechatFakeEnv: "1"}))
 		if err != nil || provider == nil {
 			t.Fatalf("provider = %v, err = %v", provider, err)
 		}
 	})
+	t.Run("fake outside dev mode refused", func(t *testing.T) {
+		_, err := wechatLoginProvider(devEnv(map[string]string{wechatFakeEnv: "1"}))
+		if err == nil || !strings.Contains(err.Error(), "DEV_MODE=1") {
+			t.Fatalf("want DEV_MODE refusal, got %v", err)
+		}
+	})
 	t.Run("real", func(t *testing.T) {
-		t.Setenv("WECHAT_APPID", "app")
-		t.Setenv("WECHAT_SECRET", "secret")
-		t.Setenv("WECHAT_FAKE", "")
-		provider, err := wechatLoginProvider()
+		provider, err := wechatLoginProvider(devEnv(map[string]string{"WECHAT_APPID": "app", "WECHAT_SECRET": "secret"}))
 		if err != nil || provider == nil {
 			t.Fatalf("provider = %v, err = %v", provider, err)
 		}
 	})
 	t.Run("both", func(t *testing.T) {
-		t.Setenv("WECHAT_APPID", "app")
-		t.Setenv("WECHAT_SECRET", "secret")
-		t.Setenv("WECHAT_FAKE", "1")
-		if _, err := wechatLoginProvider(); err == nil {
+		if _, err := wechatLoginProvider(devEnv(map[string]string{devModeEnv: "1", "WECHAT_APPID": "app", "WECHAT_SECRET": "secret", wechatFakeEnv: "1"})); err == nil {
 			t.Fatal("want refusal with both fake and real")
 		}
 	})
 	t.Run("incomplete real", func(t *testing.T) {
-		t.Setenv("WECHAT_APPID", "app")
-		t.Setenv("WECHAT_SECRET", "")
-		t.Setenv("WECHAT_FAKE", "")
-		if _, err := wechatLoginProvider(); err == nil {
+		if _, err := wechatLoginProvider(devEnv(map[string]string{"WECHAT_APPID": "app"})); err == nil {
 			t.Fatal("want refusal with only appid")
 		}
 	})
+}
+
+func TestShutdownConfigFromEnv(t *testing.T) {
+	prod, err := shutdownConfigFromEnv(devEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prod.Timeout != 45*time.Second || prod.DrainDelay != 2*time.Second {
+		t.Fatalf("prod defaults = %+v, want 45s / 2s", prod)
+	}
+
+	dev, err := shutdownConfigFromEnv(devEnv(map[string]string{devModeEnv: "1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dev.Timeout != 45*time.Second || dev.DrainDelay != 0 {
+		t.Fatalf("dev defaults = %+v, want 45s / 0s", dev)
+	}
+
+	custom, err := shutdownConfigFromEnv(devEnv(map[string]string{shutdownTimeoutEnv: "15s", shutdownDrainDelayEnv: "500ms"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.Timeout != 15*time.Second || custom.DrainDelay != 500*time.Millisecond {
+		t.Fatalf("custom = %+v", custom)
+	}
+
+	if _, err := shutdownConfigFromEnv(devEnv(map[string]string{shutdownTimeoutEnv: "0s"})); err == nil || !strings.Contains(err.Error(), shutdownTimeoutEnv) {
+		t.Fatalf("zero timeout err = %v", err)
+	}
+	if _, err := shutdownConfigFromEnv(devEnv(map[string]string{shutdownDrainDelayEnv: "-1s"})); err == nil || !strings.Contains(err.Error(), shutdownDrainDelayEnv) {
+		t.Fatalf("negative drain delay err = %v", err)
+	}
+}
+
+func TestSchemaParityCheck(t *testing.T) {
+	emptyPool := dbtest.NewEmptyPool(t)
+	if err := checkSchemaParity(context.Background(), emptyPool, false); err == nil || !strings.Contains(err.Error(), "pending migration") {
+		t.Fatalf("unmigrated db without allowDrift: err = %v, want pending migration error", err)
+	}
+	if err := checkSchemaParity(context.Background(), emptyPool, true); err != nil {
+		t.Fatalf("unmigrated db with allowDrift: err = %v, want nil", err)
+	}
+
+	migratedPool := dbtest.NewPool(t)
+	if err := checkSchemaParity(context.Background(), migratedPool, false); err != nil {
+		t.Fatalf("migrated db: err = %v, want nil", err)
+	}
+}
+
+// TestGracefulShutdownFlipsReadyzAndWaitsForInFlightWorkerBeforePoolClose 验证优雅停机顺序：
+// 收到停机信号后 /readyz 立即变为 503 draining，HTTP 排空后后台 worker 在 pool.Close 之前完成数据库写入。
+func TestGracefulShutdownFlipsReadyzAndWaitsForInFlightWorkerBeforePoolClose(t *testing.T) {
+	pool := dbtest.NewPool(t)
+	var ready atomic.Bool
+	e, _ := httpapi.New(pool, httpapi.Config{
+		Authenticate: func(*http.Request) (ops.Caller, bool) { return ops.Caller{}, false },
+		Login:        func(context.Context, string, string) (string, error) { return "", errors.New("no login") },
+		Ready:        ready.Load,
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+
+	workerStarted := make(chan struct{})
+	workerFinished := make(chan error, 1)
+	var poolClosed atomic.Bool
+	var traceFlushed atomic.Bool
+	var order []string
+	record := func(step string) { order = append(order, step) }
+
+	sigCtx, cancelSig := context.WithCancel(context.Background())
+	lifecycleDone := make(chan error, 1)
+	go func() {
+		lifecycleDone <- runServerLifecycle(sigCtx, lifecycleConfig{
+			StartConfig: echo.StartConfig{
+				Listener:        ln,
+				HideBanner:      true,
+				HidePort:        true,
+				GracefulTimeout: 5 * time.Second,
+			},
+			Handler:         e,
+			Ready:           &ready,
+			DrainDelay:      200 * time.Millisecond,
+			ShutdownTimeout: 5 * time.Second,
+			Loops: []func(context.Context){
+				func(loopCtx context.Context) {
+					close(workerStarted)
+					<-loopCtx.Done()
+					// 模拟在途后台 AI 运行收到取消信号后收尾写库，此时连接池必须仍可用。
+					time.Sleep(80 * time.Millisecond)
+					if poolClosed.Load() {
+						workerFinished <- errors.New("pool closed before background worker finished")
+						return
+					}
+					var one int
+					err := pool.QueryRow(context.Background(), "SELECT 1").Scan(&one)
+					if err == nil && one != 1 {
+						err = errors.New("unexpected SELECT 1 result")
+					}
+					record("worker_done")
+					workerFinished <- err
+				},
+			},
+			FlushTrace: func(context.Context) error {
+				traceFlushed.Store(true)
+				record("trace_flushed")
+				return nil
+			},
+			ClosePool: func() {
+				poolClosed.Store(true)
+				record("pool_closed")
+				pool.Close()
+			},
+		})
+	}()
+
+	<-workerStarted
+
+	// 1. 启动完成时 /readyz 返回 200。
+	client := &http.Client{Timeout: 2 * time.Second}
+	var resp *http.Response
+	for range 40 {
+		resp, err = client.Get("http://" + addr + "/readyz")
+		if err == nil && resp.StatusCode == http.StatusOK {
+			_ = resp.Body.Close()
+			break
+		}
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		cancelSig()
+		t.Fatalf("initial /readyz failed: err=%v resp=%v", err, resp)
+	}
+
+	// 2. 触发停机信号：在 DrainDelay 窗口内 /readyz 必须立刻返回 503 draining。
+	cancelSig()
+	deadline := time.Now().Add(150 * time.Millisecond)
+	sawDraining := false
+	for time.Now().Before(deadline) {
+		r, getErr := client.Get("http://" + addr + "/readyz")
+		if getErr == nil {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = r.Body.Close()
+			if r.StatusCode == http.StatusServiceUnavailable && body["status"] == "draining" {
+				sawDraining = true
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawDraining {
+		t.Fatal("expected /readyz to return 503 status=draining immediately after shutdown signal")
+	}
+
+	// 3. 等待整个停机流程结束：后台任务在 pool.Close 前成功写库，随后刷新 trace，最后关闭 pool。
+	if err := <-lifecycleDone; err != nil {
+		t.Fatalf("runServerLifecycle returned error: %v", err)
+	}
+	if err := <-workerFinished; err != nil {
+		t.Fatalf("background worker failed during shutdown: %v", err)
+	}
+	if !traceFlushed.Load() || !poolClosed.Load() {
+		t.Fatalf("expected trace flushed (%v) and pool closed (%v)", traceFlushed.Load(), poolClosed.Load())
+	}
+	wantOrder := []string{"worker_done", "trace_flushed", "pool_closed"}
+	if !reflect.DeepEqual(order, wantOrder) {
+		t.Fatalf("shutdown order = %v, want %v", order, wantOrder)
+	}
 }
 
 func TestAIAgentEnabled(t *testing.T) {

@@ -1,20 +1,22 @@
 // salon 是后端服务的入口。
 //
-//	salon serve            启动 HTTP 服务
-//	salon migrate up       执行全部未执行的迁移
-//	salon migrate down     回滚最近一次迁移
-//	salon migrate status   显示当前迁移版本
-//	salon openapi          输出 OpenAPI 文档（JSON），供前端生成类型，不需要数据库
+//	salon serve [--allow-schema-drift] 启动 HTTP 服务
+//	salon check                        校验生产配置、数据库连接、迁移一致性和边车健康（脱敏输出）
+//	salon migrate up                   执行全部未执行的迁移
+//	salon migrate down                 回滚最近一次迁移
+//	salon migrate status               显示当前迁移版本
+//	salon openapi                      输出 OpenAPI 文档（JSON），供前端生成类型，不需要数据库
 //	salon bootstrap -tenant 名称 -store 名称 -owner-name 姓名 -owner-number 编号 -owner-account 账号
-//	                       开店：建门店、老板和默认角色。老板密码从 BOOTSTRAP_PASSWORD 读取
+//	                                   开店：建门店、老板和默认角色。老板密码从 BOOTSTRAP_PASSWORD 读取
 //
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
-// 可选 HTTP_ADDR（默认 :8080）、TOKEN_TTL（默认 12h）。
+// 可选 HTTP_ADDR（默认 :8080）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
+// SHUTDOWN_TIMEOUT（默认 45s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
+// DB_MAX_CONNS、DB_MIN_CONNS、DB_MAX_CONN_LIFETIME、DB_MAX_CONN_IDLE_TIME、DB_HEALTH_CHECK_PERIOD。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
 // AI_MODEL（默认 deepseek-flash）、AI_CONTEXT_WINDOW（上下文窗口 token 数，默认 1000000）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）、
 // AI_MODEL_PRICES（按模型的每百万 token 单价，用于用量汇总的花费估算；格式见 backend/README.md）。
-// GROUPBUY_FAKE_PLATFORMS=meituan,douyin 只在开发环境
-// 注册内存假团购平台，生产必须不设置。
+// GROUPBUY_FAKE_PLATFORMS=meituan,douyin 和 WECHAT_FAKE=1 仅在 DEV_MODE=1 下允许，未设 DEV_MODE=1 时拒绝启动。
 // 顾客小程序登录用 WECHAT_APPID 和 WECHAT_SECRET 启用微信官方接口；WECHAT_FAKE=1 只在
 // 开发环境启用假登录，二者不能同时设置。
 // PAYROLL_AUTO_LOCK=off 关闭后台自动锁月循环（开发环境和端到端测试使用）。
@@ -38,6 +40,8 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -57,6 +61,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
+	"github.com/wzhlinhai/salon/backend/internal/logging"
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payroll"
@@ -68,7 +73,20 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
 )
 
-const usage = "usage: salon serve | salon openapi | salon migrate up|down|status | salon bootstrap -tenant <名称> -store <名称> -owner-name <姓名> -owner-number <编号> -owner-account <账号>"
+const (
+	usage = "usage: salon serve [--allow-schema-drift] | salon check | salon openapi | salon migrate up|down|status | salon bootstrap -tenant <名称> -store <名称> -owner-name <姓名> -owner-number <编号> -owner-account <账号>"
+
+	defaultShutdownTimeout   = 45 * time.Second
+	defaultProdDrainDelay    = 2 * time.Second
+	defaultHTTPGraceTimeout  = 30 * time.Second
+	traceFlushTimeout        = 5 * time.Second
+	shutdownTimeoutEnv       = "SHUTDOWN_TIMEOUT"
+	shutdownDrainDelayEnv    = "SHUTDOWN_DRAIN_DELAY"
+	devModeEnv               = "DEV_MODE"
+	wechatFakeEnv            = "WECHAT_FAKE"
+	groupbuyFakePlatformsEnv = "GROUPBUY_FAKE_PLATFORMS"
+	browserSocketEnv         = "BROWSER_SOCKET"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,24 +104,43 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "openapi" {
 		return printOpenAPI()
 	}
+	if args[0] == "check" {
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return runCheck(ctx, os.Getenv, os.Stdout)
+	}
+	if _, err := logging.Setup(os.Getenv); err != nil {
+		return err
+	}
 	pool, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	var closePoolOnce sync.Once
+	closePool := func() { closePoolOnce.Do(pool.Close) }
+	defer closePool()
 
 	switch {
 	case args[0] == "serve":
 		// AI 追踪（#619）：配了 OTLP 地址才导出，配置有问题只记警告、不阻止服务启动；进程退出时把没发出去的 span 发完。
 		shutdownTrace := aitrace.SetupOrNoop(ctx, os.Getenv)
+		var flushTraceOnce sync.Once
+		flushTrace := func(flushCtx context.Context) error {
+			var err error
+			flushTraceOnce.Do(func() {
+				err = shutdownTrace(flushCtx)
+			})
+			return err
+		}
 		defer func() {
-			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), traceFlushTimeout)
 			defer cancel()
-			if err := shutdownTrace(flushCtx); err != nil {
+			if err := flushTrace(flushCtx); err != nil {
 				slog.Warn("salon: flush ai traces", "err", err)
 			}
 		}()
-		return serve(ctx, pool)
+		return serve(ctx, pool, args[1:], flushTrace, closePool)
 	case args[0] == "bootstrap":
 		return bootstrap(ctx, pool, args[1:])
 	case args[0] == "migrate" && len(args) == 2:
@@ -136,12 +173,116 @@ func openDatabase(ctx context.Context) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func serve(ctx context.Context, pool *pgxpool.Pool) error {
+// shutdownConfig 保存优雅停机的等待和排空时长。
+type shutdownConfig struct {
+	Timeout    time.Duration
+	DrainDelay time.Duration
+}
+
+// shutdownConfigFromEnv 解析 SHUTDOWN_TIMEOUT（默认 45s）和 SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）。
+func shutdownConfigFromEnv(getenv func(string) string) (shutdownConfig, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	cfg := shutdownConfig{
+		Timeout:    defaultShutdownTimeout,
+		DrainDelay: defaultProdDrainDelay,
+	}
+	if getenv(devModeEnv) == "1" {
+		cfg.DrainDelay = 0
+	}
+	if raw := strings.TrimSpace(getenv(shutdownTimeoutEnv)); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return shutdownConfig{}, fmt.Errorf("%s: invalid duration %q (must be > 0)", shutdownTimeoutEnv, raw)
+		}
+		cfg.Timeout = d
+	}
+	if raw := strings.TrimSpace(getenv(shutdownDrainDelayEnv)); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < 0 {
+			return shutdownConfig{}, fmt.Errorf("%s: invalid duration %q (must be >= 0)", shutdownDrainDelayEnv, raw)
+		}
+		cfg.DrainDelay = d
+	}
+	return cfg, nil
+}
+
+// checkDevOnlyFlags 拦截在非开发配置（未设 DEV_MODE=1）下开启假微信登录或假团购平台，避免生产误开。
+func checkDevOnlyFlags(getenv func(string) string) error {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	if getenv(devModeEnv) == "1" {
+		return nil
+	}
+	if strings.TrimSpace(getenv(wechatFakeEnv)) == "1" {
+		return errors.New("WECHAT_FAKE=1 requires DEV_MODE=1; never enable fake WeChat login in production")
+	}
+	if strings.TrimSpace(getenv(groupbuyFakePlatformsEnv)) != "" {
+		return errors.New("GROUPBUY_FAKE_PLATFORMS requires DEV_MODE=1; never enable fake groupbuy platforms in production")
+	}
+	return nil
+}
+
+// checkSchemaParity 检查数据库迁移版本是否落后于当前二进制；allowDrift 为真时仅记警告。
+func checkSchemaParity(ctx context.Context, pool *pgxpool.Pool, allowDrift bool) error {
+	pending, err := db.PendingMigrations(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("check migrations: %w", err)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	if allowDrift {
+		slog.Warn("salon: database schema has pending migrations (--allow-schema-drift)", "pending_count", len(pending), "first_pending", pending[0])
+		return nil
+	}
+	return fmt.Errorf("database schema has %d pending migration(s) (first pending: %d); run 'salon migrate up' first or pass --allow-schema-drift", len(pending), pending[0])
+}
+
+func sidecarSocketsFromEnv(getenv func(string) string) map[string]string {
+	if getenv == nil {
+		return nil
+	}
+	out := map[string]string{}
+	if sock := strings.TrimSpace(getenv(analysisSocketEnv)); sock != "" {
+		out["analysis"] = sock
+	}
+	if sock := strings.TrimSpace(getenv(browserSocketEnv)); sock != "" {
+		out["browser"] = sock
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace func(context.Context) error, closePool func()) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	allowSchemaDrift := fs.Bool("allow-schema-drift", false, "允许数据库迁移落后于二进制版本时启动")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New(usage)
+	}
+	if err := checkDevOnlyFlags(os.Getenv); err != nil {
+		return err
+	}
+	shutdownCfg, err := shutdownConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := checkSchemaParity(ctx, pool, *allowSchemaDrift); err != nil {
+		return err
+	}
+
 	ttl := 12 * time.Hour
 	if v := os.Getenv("TOKEN_TTL"); v != "" {
 		d, err := time.ParseDuration(v)
-		if err != nil {
-			return fmt.Errorf("TOKEN_TTL: %w", err)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("TOKEN_TTL: invalid duration %q", v)
 		}
 		ttl = d
 	}
@@ -179,11 +320,14 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	now := wiring.Now
-	providers, fakes := fakeGroupbuy(os.Getenv("GROUPBUY_FAKE_PLATFORMS"), now())
+	providers, fakes, err := fakeGroupbuyFromEnv(os.Getenv, now())
+	if err != nil {
+		return err
+	}
 	if len(fakes) > 0 {
 		slog.Warn("dev-only fake groupbuy platforms enabled; never set GROUPBUY_FAKE_PLATFORMS in production", "platforms", fakes)
 	}
-	wechatProvider, err := wechatLoginProvider()
+	wechatProvider, err := wechatLoginProvider(os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -197,10 +341,27 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	agentOn := aiAgentEnabled(os.Getenv("AI_AGENT"), model != nil)
+
+	var ready atomic.Bool
 	apiConfig := httpapi.Config{
 		Authenticate: authn.Authenticate, AuthenticateCustomer: authn.AuthenticateCustomer,
 		Login: authn.Login, CustomerLogin: customerLogin.Login, AIModel: model, AIPrices: prices, Groupbuy: providers, AIAgent: agentOn,
 		PlatformConn: platformConn, Trends: trendSvc,
+		Ready:          ready.Load,
+		SidecarSockets: sidecarSocketsFromEnv(os.Getenv),
+		Logger:         slog.Default(),
+	}
+	if !*allowSchemaDrift {
+		apiConfig.CheckSchema = func(checkCtx context.Context) error {
+			pending, err := db.PendingMigrations(checkCtx, pool)
+			if err != nil {
+				return err
+			}
+			if len(pending) > 0 {
+				return fmt.Errorf("%d pending migration(s)", len(pending))
+			}
+			return nil
+		}
 	}
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)
@@ -219,22 +380,130 @@ func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	// 员工对话里 AI 只读浏览商家后台（#560）：没连接任何平台、或连接功能没配置时对话里没有浏览工具。
 	runner.Browse = aibrowse.FromService(platformConn)
 	runner.BrowseGap = aibrowse.NewGap()
-	go drafts.RunExpiry(ctx, pool, registry, now, slog.Default())
+
+	var loops []func(context.Context)
+	loops = append(loops, func(loopCtx context.Context) {
+		drafts.RunExpiry(loopCtx, pool, registry, now, slog.Default())
+	})
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
-		func(now func() time.Time) { go payroll.RunAutoLock(ctx, pool, now, slog.Default()) },
-		func(now func() time.Time) {
-			runner.Limit = aiusage.NewLimiter(prices, now)
-			go storeai.RunLoop(ctx, pool, now, runner.Run, slog.Default())
+		func(clock func() time.Time) {
+			loops = append(loops, func(loopCtx context.Context) {
+				payroll.RunAutoLock(loopCtx, pool, clock, slog.Default())
+			})
+		},
+		func(clock func() time.Time) {
+			runner.Limit = aiusage.NewLimiter(prices, clock)
+			loops = append(loops, func(loopCtx context.Context) {
+				storeai.RunLoop(loopCtx, pool, clock, runner.Run, slog.Default())
+			})
 		})
 	// 行业趋势（#641）：没配来源（trendSvc 为 nil）时不启动；采集在这个后台循环里做，不在任何 AI 运行里。
 	storeai.SetTrendsEnabled(trendSvc.Enabled())
 	if trendSvc.Enabled() {
-		go trends.RunLoop(ctx, trendSvc, pool, now, slog.Default())
+		loops = append(loops, func(loopCtx context.Context) {
+			trends.RunLoop(loopCtx, trendSvc, pool, now, slog.Default())
+		})
 	}
 	slog.Info("trends collection", "enabled", trendSvc.Enabled())
 	slog.Info("store ai agent", "enabled", agentOn)
-	sc := echo.StartConfig{Address: addr, HideBanner: true}
-	return sc.Start(ctx, e)
+
+	sc := echo.StartConfig{
+		Address:         addr,
+		HideBanner:      true,
+		GracefulTimeout: defaultHTTPGraceTimeout,
+	}
+	return runServerLifecycle(ctx, lifecycleConfig{
+		StartConfig:     sc,
+		Handler:         e,
+		Ready:           &ready,
+		DrainDelay:      shutdownCfg.DrainDelay,
+		ShutdownTimeout: shutdownCfg.Timeout,
+		Loops:           loops,
+		FlushTrace:      flushTrace,
+		ClosePool:       closePool,
+	})
+}
+
+// lifecycleConfig 描述 HTTP 服务和后台循环的协调启停配置。
+type lifecycleConfig struct {
+	StartConfig     echo.StartConfig
+	Handler         http.Handler
+	Ready           *atomic.Bool
+	DrainDelay      time.Duration
+	ShutdownTimeout time.Duration
+	Loops           []func(ctx context.Context)
+	FlushTrace      func(ctx context.Context) error
+	ClosePool       func()
+}
+
+// runServerLifecycle 按严格顺序协调服务关闭：
+// 1) 置 ready=false（/readyz 立即 503）；2) 等待排空延迟；3) 优雅排空 HTTP/SSE；
+// 4) 取消后台循环 context 并等待全部后台任务退出（受 ShutdownTimeout 限制）；
+// 5) 刷新 AI 追踪 span；6) 最后关闭数据库连接池。
+func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
+	if cfg.Ready == nil {
+		cfg.Ready = &atomic.Bool{}
+	}
+	if cfg.ShutdownTimeout <= 0 {
+		cfg.ShutdownTimeout = defaultShutdownTimeout
+	}
+
+	loopCtx, cancelLoops := context.WithCancel(context.Background())
+	var loopWG sync.WaitGroup
+	for _, fn := range cfg.Loops {
+		loopWG.Go(func() { fn(loopCtx) })
+	}
+
+	httpCtx, cancelHTTP := context.WithCancel(context.Background())
+	httpDone := make(chan struct{})
+	cfg.Ready.Store(true)
+
+	var triggerWG sync.WaitGroup
+	triggerWG.Go(func() {
+		select {
+		case <-sigCtx.Done():
+			cfg.Ready.Store(false)
+			if cfg.DrainDelay > 0 {
+				timer := time.NewTimer(cfg.DrainDelay)
+				<-timer.C
+			}
+			cancelHTTP()
+		case <-httpDone:
+		}
+	})
+
+	httpErr := cfg.StartConfig.Start(httpCtx, cfg.Handler)
+	cfg.Ready.Store(false)
+	close(httpDone)
+	cancelHTTP()
+	triggerWG.Wait()
+
+	cancelLoops()
+	loopsDone := make(chan struct{})
+	go func() {
+		loopWG.Wait()
+		close(loopsDone)
+	}()
+	timer := time.NewTimer(cfg.ShutdownTimeout)
+	select {
+	case <-loopsDone:
+		timer.Stop()
+		slog.Info("salon: background loops stopped cleanly")
+	case <-timer.C:
+		slog.Warn("salon: timed out waiting for background loops to stop", "timeout", cfg.ShutdownTimeout)
+	}
+
+	if cfg.FlushTrace != nil {
+		flushCtx, cancel := context.WithTimeout(context.Background(), traceFlushTimeout)
+		defer cancel()
+		if err := cfg.FlushTrace(flushCtx); err != nil {
+			slog.Warn("salon: flush ai traces", "err", err)
+		}
+	}
+	if cfg.ClosePool != nil {
+		cfg.ClosePool()
+	}
+	return httpErr
 }
 
 // clockWiring 是服务里所有业务「现在」的唯一来源：真实时间，或开发时钟。
@@ -291,15 +560,21 @@ func aiAgentEnabled(value string, modelConfigured bool) bool {
 	return value == "on" && modelConfigured
 }
 
-// wechatLoginProvider 按环境变量选择真实或开发假微信登录；二者同时配置时拒绝启动。
-func wechatLoginProvider() (wechat.Provider, error) {
-	appID, secret := os.Getenv("WECHAT_APPID"), os.Getenv("WECHAT_SECRET")
+// wechatLoginProvider 按环境变量选择真实或开发假微信登录；二者同时配置或非 DEV_MODE 下开假登录时拒绝启动。
+func wechatLoginProvider(getenv func(string) string) (wechat.Provider, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	appID, secret := getenv("WECHAT_APPID"), getenv("WECHAT_SECRET")
 	real := appID != "" || secret != ""
-	fake := os.Getenv("WECHAT_FAKE") == "1"
+	fake := strings.TrimSpace(getenv(wechatFakeEnv)) == "1"
 	if fake && real {
 		return nil, errors.New("WECHAT_FAKE and WECHAT_APPID/WECHAT_SECRET cannot both be set")
 	}
 	if fake {
+		if getenv(devModeEnv) != "1" {
+			return nil, errors.New("WECHAT_FAKE=1 requires DEV_MODE=1; never enable fake WeChat login in production")
+		}
 		slog.Warn("dev-only fake WeChat login enabled; never set WECHAT_FAKE in production")
 		return fakewechat.New(), nil
 	}
@@ -310,6 +585,19 @@ func wechatLoginProvider() (wechat.Provider, error) {
 		return wechat.NewClient(wechat.Config{AppID: appID, Secret: secret, Now: time.Now})
 	}
 	return nil, nil
+}
+
+// fakeGroupbuyFromEnv 校验 DEV_MODE 并按 GROUPBUY_FAKE_PLATFORMS 注册内存假适配器。
+func fakeGroupbuyFromEnv(getenv func(string) string, now time.Time) (*groupbuy.Providers, []string, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	raw := strings.TrimSpace(getenv(groupbuyFakePlatformsEnv))
+	if raw != "" && getenv(devModeEnv) != "1" {
+		return nil, nil, errors.New("GROUPBUY_FAKE_PLATFORMS requires DEV_MODE=1; never enable fake groupbuy platforms in production")
+	}
+	providers, platforms := fakeGroupbuy(raw, now)
+	return providers, platforms, nil
 }
 
 // fakeGroupbuy 按逗号分隔的平台名注册内存假适配器；空值不注册任何平台。

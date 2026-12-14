@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -109,5 +111,150 @@ func TestMigrateReset(t *testing.T) {
 	}
 	if v := version(t, pool); v != 0 {
 		t.Fatalf("version after reset = %d, want 0", v)
+	}
+}
+
+func TestMigrateUpConcurrentSafe(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewEmptyPool(t)
+
+	const workers = 4
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			errs <- db.MigrateUp(ctx, pool)
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent MigrateUp failed: %v", err)
+		}
+	}
+	if v := version(t, pool); v != latest {
+		t.Fatalf("version after concurrent up = %d, want %d", v, latest)
+	}
+}
+
+func TestPendingMigrations(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewEmptyPool(t)
+
+	pending, err := db.PendingMigrations(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pending, versions) {
+		t.Fatalf("empty db pending = %d items, want %d", len(pending), len(versions))
+	}
+	if tableExists(t, pool, "goose_db_version") {
+		t.Fatal("PendingMigrations must not create goose_db_version on an empty database")
+	}
+
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = db.PendingMigrations(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("migrated db pending = %v, want empty", pending)
+	}
+
+	if err := db.MigrateDown(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = db.PendingMigrations(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pending, []int64{latest}) {
+		t.Fatalf("after one down, pending = %v, want [%d]", pending, latest)
+	}
+}
+
+func TestPoolConfigFromEnv(t *testing.T) {
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+
+	def, err := db.PoolConfigFromEnv(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.MaxConns != db.DefaultMaxConns() || def.MaxConns < 20 || def.MinConns != 2 ||
+		def.MaxConnLifetime != 30*time.Minute || def.MaxConnIdleTime != 5*time.Minute || def.HealthCheckPeriod != 30*time.Second {
+		t.Fatalf("unexpected defaults: %+v", def)
+	}
+
+	custom, err := db.PoolConfigFromEnv(env(map[string]string{
+		db.MaxConnsEnv:          "32",
+		db.MinConnsEnv:          "4",
+		db.MaxConnLifetimeEnv:   "1h",
+		db.MaxConnIdleTimeEnv:   "10m",
+		db.HealthCheckPeriodEnv: "15s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.MaxConns != 32 || custom.MinConns != 4 || custom.MaxConnLifetime != time.Hour ||
+		custom.MaxConnIdleTime != 10*time.Minute || custom.HealthCheckPeriod != 15*time.Second {
+		t.Fatalf("unexpected custom config: %+v", custom)
+	}
+
+	clamped, err := db.PoolConfigFromEnv(env(map[string]string{db.MaxConnsEnv: "1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clamped.MaxConns != 1 || clamped.MinConns != 1 {
+		t.Fatalf("expected MinConns clamped to 1 when DB_MIN_CONNS unset, got %+v", clamped)
+	}
+
+	for _, tc := range []struct {
+		name string
+		vars map[string]string
+		want string
+	}{
+		{"bad max conns", map[string]string{db.MaxConnsEnv: "0"}, db.MaxConnsEnv},
+		{"non-int max conns", map[string]string{db.MaxConnsEnv: "abc"}, db.MaxConnsEnv},
+		{"negative min conns", map[string]string{db.MinConnsEnv: "-1"}, db.MinConnsEnv},
+		{"min > max", map[string]string{db.MaxConnsEnv: "4", db.MinConnsEnv: "5"}, db.MinConnsEnv},
+		{"bad lifetime", map[string]string{db.MaxConnLifetimeEnv: "0s"}, db.MaxConnLifetimeEnv},
+		{"bad idle time", map[string]string{db.MaxConnIdleTimeEnv: "nope"}, db.MaxConnIdleTimeEnv},
+		{"bad health check", map[string]string{db.HealthCheckPeriodEnv: "-5s"}, db.HealthCheckPeriodEnv},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.PoolConfigFromEnv(env(tc.vars))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewPoolFromEnvAppliesConfig(t *testing.T) {
+	pool, err := db.NewPoolFromEnv(context.Background(), dbtest.DSN(t), func(k string) string {
+		if k == db.MaxConnsEnv {
+			return "24"
+		}
+		if k == db.MinConnsEnv {
+			return "3"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cfg := pool.Config()
+	if cfg.MaxConns != 24 || cfg.MinConns != 3 || cfg.MaxConnLifetime != 30*time.Minute {
+		t.Fatalf("applied pool config = max:%d min:%d lifetime:%s", cfg.MaxConns, cfg.MinConns, cfg.MaxConnLifetime)
 	}
 }

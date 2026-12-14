@@ -4,6 +4,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -85,6 +88,14 @@ type Config struct {
 	PlatformConn *platformconn.Service
 	// Trends 是行业趋势（#641）的来源配置；nil 表示没配来源（功能「没开」，名单仍可维护）。
 	Trends *trends.Service
+	// Ready 返回服务是否处于可接收流量状态；返回 false 时 /readyz 与 /healthz 立即返回 503（draining）。nil 视为始终就绪。
+	Ready func() bool
+	// CheckSchema 是可选的数据库迁移一致性检查；返回非 nil 错误时 /readyz 与 /healthz 返回 503。
+	CheckSchema func(ctx context.Context) error
+	// SidecarSockets 是可选的边车 Unix socket 路径（如 analysis、browser）；非空路径会在 /readyz 中探测 /healthz。
+	SidecarSockets map[string]string
+	// Logger 是访问日志使用的 logger；nil 时使用 slog.Default()。
+	Logger *slog.Logger
 }
 
 func init() {
@@ -96,7 +107,11 @@ func init() {
 func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	e := echo.New()
 	e.Use(middleware.Recover())
-	e.GET("/healthz", healthz(pool))
+	e.Use(accessLogMiddleware(cfg.Logger))
+	e.GET("/livez", livez())
+	readyHandler := readyz(pool, cfg.Ready, cfg.CheckSchema, cfg.SidecarSockets)
+	e.GET("/readyz", readyHandler)
+	e.GET("/healthz", readyHandler)
 	registerDevClock(e, cfg.DevClock)
 
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -248,18 +263,96 @@ func registerCustomerLogin(api huma.API, login CustomerLoginFunc) {
 	})
 }
 
-type healthResponse struct {
-	Status   string `json:"status"`
-	Database string `json:"database"`
+type liveResponse struct {
+	Status string `json:"status"`
 }
 
-func healthz(pool *pgxpool.Pool) echo.HandlerFunc {
+type healthResponse struct {
+	Status   string            `json:"status"`
+	Database string            `json:"database,omitempty"`
+	Schema   string            `json:"schema,omitempty"`
+	Sidecars map[string]string `json:"sidecars,omitempty"`
+}
+
+func livez() echo.HandlerFunc {
 	return func(c *echo.Context) error {
+		return c.JSON(http.StatusOK, liveResponse{Status: "ok"})
+	}
+}
+
+func readyz(pool *pgxpool.Pool, ready func() bool, checkSchema func(context.Context) error, sidecars map[string]string) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if ready != nil && !ready() {
+			return c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "draining"})
+		}
 		ctx, cancel := context.WithTimeout(c.Request().Context(), 2*time.Second)
 		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
+		if pool == nil || pool.Ping(ctx) != nil {
 			return c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "unavailable", Database: "unreachable"})
 		}
-		return c.JSON(http.StatusOK, healthResponse{Status: "ok", Database: "ok"})
+
+		resp := healthResponse{Status: "ok", Database: "ok"}
+		healthy := true
+
+		if checkSchema != nil {
+			if err := checkSchema(ctx); err != nil {
+				resp.Schema = "out_of_date"
+				healthy = false
+			} else {
+				resp.Schema = "ok"
+			}
+		}
+
+		if len(sidecars) > 0 {
+			results := make(map[string]string, len(sidecars))
+			for name, sock := range sidecars {
+				trimmed := strings.TrimSpace(sock)
+				if trimmed == "" {
+					continue
+				}
+				if err := CheckUnixSocketHealth(ctx, trimmed); err != nil {
+					results[name] = "unreachable"
+					healthy = false
+				} else {
+					results[name] = "ok"
+				}
+			}
+			if len(results) > 0 {
+				resp.Sidecars = results
+			}
+		}
+
+		if !healthy {
+			resp.Status = "unavailable"
+			return c.JSON(http.StatusServiceUnavailable, resp)
+		}
+		return c.JSON(http.StatusOK, resp)
 	}
+}
+
+// CheckUnixSocketHealth 通过 Unix domain socket 访问边车服务的 GET /healthz，状态码为 200 时返回 nil。
+func CheckUnixSocketHealth(ctx context.Context, socketPath string) error {
+	dialer := &net.Dialer{Timeout: 1500 * time.Millisecond}
+	transport := &http.Transport{
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(dialCtx, "unix", socketPath)
+		},
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{Transport: transport, Timeout: 1500 * time.Millisecond}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sidecar/healthz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("sidecar healthz returned status %d", resp.StatusCode)
+	}
+	return nil
 }
