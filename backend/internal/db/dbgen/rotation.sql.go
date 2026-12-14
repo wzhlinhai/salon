@@ -876,6 +876,72 @@ func (q *Queries) ListRotationTurns(ctx context.Context, arg ListRotationTurnsPa
 	return items, nil
 }
 
+const listServingRotationLinks = `-- name: ListServingRotationLinks :many
+WITH RECURSIVE links AS (
+ SELECT t.id AS turn_id, e.id AS event_id, e.kind, e.order_id
+ FROM rotation_turns t
+ JOIN LATERAL (
+  SELECT a.id FROM rotation_events a
+  WHERE a.store_id = t.store_id AND a.queue_id = t.queue_id AND a.business_date = t.business_date
+   AND a.staff_id = t.staff_id AND a.kind = 'assign' AND a.created_at = t.serving_since
+  ORDER BY a.id DESC LIMIT 1
+ ) start_event ON true
+ JOIN rotation_events e ON e.store_id = t.store_id AND e.queue_id = t.queue_id AND e.business_date = t.business_date
+  AND e.staff_id = t.staff_id AND e.id >= start_event.id
+  AND e.kind IN ('assign','assign_parallel','advance_parallel')
+ WHERE t.store_id = $1 AND t.status = 'serving'
+  AND ($2::uuid IS NULL OR t.id = $2::uuid)
+ UNION ALL
+ SELECT l.turn_id, l.event_id, l.kind, m.merged_into
+ FROM links l JOIN orders m ON m.store_id = $1 AND m.id = l.order_id
+ WHERE m.merged_into IS NOT NULL
+)
+SELECT l.turn_id, l.kind, l.order_id, COALESCE(o.status, '')::text AS order_status
+FROM links l LEFT JOIN orders o ON o.store_id = $1 AND o.id = l.order_id
+WHERE o.merged_into IS NULL
+ORDER BY l.turn_id, l.event_id
+`
+
+type ListServingRotationLinksParams struct {
+	StoreID uuid.UUID
+	TurnID  *uuid.UUID
+}
+
+type ListServingRotationLinksRow struct {
+	TurnID      uuid.UUID
+	Kind        string
+	OrderID     *uuid.UUID
+	OrderStatus string
+}
+
+// 轮牌行只存首单和人数；穿插单从本段接客事件取。事件 ID 为 uuidv7，
+// 同一队在锁下逐次追加；按首单事件分段，同一时刻撤销、重接也不会混到上一段。
+// 追到最后保留的单，不改历史事件。同一段有多个穿插单，或多队都在服务时一次取完。
+func (q *Queries) ListServingRotationLinks(ctx context.Context, arg ListServingRotationLinksParams) ([]ListServingRotationLinksRow, error) {
+	rows, err := q.db.Query(ctx, listServingRotationLinks, arg.StoreID, arg.TurnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServingRotationLinksRow
+	for rows.Next() {
+		var i ListServingRotationLinksRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.Kind,
+			&i.OrderID,
+			&i.OrderStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServingRotationTurns = `-- name: ListServingRotationTurns :many
 SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
 WHERE t.store_id = $1 AND t.business_date = $2
@@ -965,8 +1031,9 @@ WHERE t.store_id = $2
  AND t.status = 'serving'
  AND (
   t.serving_order_id = $1::uuid
+  OR t.id = ANY($3::uuid[])
   OR (
-   t.staff_id = ANY($3::uuid[])
+   t.staff_id = ANY($4::uuid[])
    AND o.opened_at >= t.serving_since
    AND (t.serving_order_id IS NULL OR t.serving_extra > 0)
   )
@@ -976,13 +1043,19 @@ FOR UPDATE OF t
 `
 
 type LockCheckoutRotationTurnsParams struct {
-	OrderID  uuid.UUID
-	StoreID  uuid.UUID
-	StaffIds []uuid.UUID
+	OrderID       uuid.UUID
+	StoreID       uuid.UUID
+	LinkedTurnIds []uuid.UUID
+	StaffIds      []uuid.UUID
 }
 
 func (q *Queries) LockCheckoutRotationTurns(ctx context.Context, arg LockCheckoutRotationTurnsParams) ([]RotationTurn, error) {
-	rows, err := q.db.Query(ctx, lockCheckoutRotationTurns, arg.OrderID, arg.StoreID, arg.StaffIds)
+	rows, err := q.db.Query(ctx, lockCheckoutRotationTurns,
+		arg.OrderID,
+		arg.StoreID,
+		arg.LinkedTurnIds,
+		arg.StaffIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1165,6 +1238,32 @@ func (q *Queries) MaxRotationPosition(ctx context.Context, arg MaxRotationPositi
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const moveMergedRotationTurns = `-- name: MoveMergedRotationTurns :exec
+UPDATE rotation_turns t
+SET serving_order_id = CASE WHEN serving_order_id = ANY($1::uuid[]) THEN $2::uuid ELSE serving_order_id END,
+ serving_extra = GREATEST(0, serving_extra - (SELECT count(*)::int FROM unnest($3::uuid[]) d(id) WHERE d.id = t.id)),
+ updated_at = clock_timestamp()
+WHERE t.store_id = $4 AND t.status = 'serving'
+ AND (serving_order_id = ANY($1::uuid[]) OR t.id = ANY($3::uuid[]))
+`
+
+type MoveMergedRotationTurnsParams struct {
+	MergedOrderIds []uuid.UUID
+	KeptID         uuid.UUID
+	Duplicates     []uuid.UUID
+	StoreID        uuid.UUID
+}
+
+func (q *Queries) MoveMergedRotationTurns(ctx context.Context, arg MoveMergedRotationTurnsParams) error {
+	_, err := q.db.Exec(ctx, moveMergedRotationTurns,
+		arg.MergedOrderIds,
+		arg.KeptID,
+		arg.Duplicates,
+		arg.StoreID,
+	)
+	return err
 }
 
 const orderServiceItems = `-- name: OrderServiceItems :many

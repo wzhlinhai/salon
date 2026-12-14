@@ -493,7 +493,7 @@ function eventText(e: RotationEvent): string {
     case 'advance_whole': return '结账，算一轮排到队尾'
     case 'advance_half': return '结账，记半轮'
     case 'advance_designated_no_turn': return '点客结账，不占轮'
-    case 'advance_parallel': return '点客结账，手上还有客，位置不动'
+    case 'advance_parallel': return '这单已结，手上还有客，位置不动'
   }
   return e.kind
 }
