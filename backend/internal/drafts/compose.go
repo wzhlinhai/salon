@@ -187,8 +187,9 @@ var hintKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // refHint 是引用取不到值时接在错误文字后面的提示：第 n 步的结果里能引用的路径（只列路径，不列值，手机号之类不会进提示）。
 // 只列叶子值（字符串、数字、布尔），最多 maxHintDepth 层，按路径排序后取前 maxHintPaths 条，超出时末尾写「等」。
-// 数组只展开第 0 个元素（路径里写 0），其余元素的形状相同，不重复列。结果里没有可列的路径时返回空串。
-func refHint(n int, result any) string {
+// 数组只展开第 0 个元素（路径里写 0），其余元素的形状相同，不重复列。若能找到最接近 missedPath 的路径（如 $1.id → $1.customer.id），附在末尾提示。
+// 结果里没有可列的路径时返回空串。
+func refHint(n int, missedPath string, result any) string {
 	var paths []string
 	var walk func(v any, path []string)
 	walk = func(v any, path []string) {
@@ -217,11 +218,108 @@ func refHint(n int, result any) string {
 		return ""
 	}
 	sort.Strings(paths)
+	closest := closestRefPath(n, missedPath, paths)
 	more := ""
-	if len(paths) > maxHintPaths {
-		paths, more = paths[:maxHintPaths], " 等"
+	shown := paths
+	if len(shown) > maxHintPaths {
+		shown, more = shown[:maxHintPaths], " 等"
 	}
-	return fmt.Sprintf("；第 %d 步的结果里能引用的有：%s%s", n, strings.Join(paths, "、"), more)
+	hint := fmt.Sprintf("；第 %d 步的结果里能引用的有：%s%s", n, strings.Join(shown, "、"), more)
+	if closest != "" {
+		hint += fmt.Sprintf("（最接近的路径可能是 %s）", closest)
+	}
+	return hint
+}
+
+// closestRefPath 在可用路径里找最接近 missedPath 的一条（如 $1.id 匹配 $1.customer.id、$1.statu 匹配 $1.status）。
+func closestRefPath(n int, missedPath string, paths []string) string {
+	missedPath = strings.TrimSpace(missedPath)
+	if missedPath == "" {
+		return ""
+	}
+	prefix := fmt.Sprintf("$%d.", n)
+	// 1. 完整后缀段匹配（如 id -> $1.customer.id，items.id -> $1.order.items.id）。
+	suffix := "." + missedPath
+	best := ""
+	for _, p := range paths {
+		if strings.HasSuffix(p, suffix) {
+			if best == "" || len(p) < len(best) {
+				best = p
+			}
+		}
+	}
+	if best != "" {
+		return best
+	}
+	// 2. 末段完全一致（如 order.id -> $1.customer.id 或 items.0.id）。
+	lastSeg := missedPath
+	if dot := strings.LastIndexByte(missedPath, '.'); dot >= 0 {
+		lastSeg = missedPath[dot+1:]
+	}
+	if lastSeg != missedPath && lastSeg != "" {
+		lastSuffix := "." + lastSeg
+		for _, p := range paths {
+			if strings.HasSuffix(p, lastSuffix) {
+				if best == "" || len(p) < len(best) {
+					best = p
+				}
+			}
+		}
+		if best != "" {
+			return best
+		}
+	}
+	// 3. 末段编辑距离兜底（最多差 2 个字符且不超过较长串长度的一半，避免短词误配）。
+	if len(lastSeg) < 3 {
+		return ""
+	}
+	bestDist := 3
+	for _, p := range paths {
+		rel := strings.TrimPrefix(p, prefix)
+		candLast := rel
+		if dot := strings.LastIndexByte(rel, '.'); dot >= 0 {
+			candLast = rel[dot+1:]
+		}
+		if len(candLast) < 3 {
+			continue
+		}
+		d := editDistance(strings.ToLower(lastSeg), strings.ToLower(candLast))
+		maxLen := max(len(lastSeg), len(candLast))
+		if d > 0 && d <= 2 && d*2 <= maxLen {
+			if d < bestDist || (d == bestDist && (best == "" || len(p) < len(best))) {
+				bestDist = d
+				best = p
+			}
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) == 0 {
+		return len(rb)
+	}
+	if len(rb) == 0 {
+		return len(ra)
+	}
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rb)]
 }
 
 // resolveParams 在执行第 seq 步（从 1 起）前，把参数里的引用换成前面各步执行结果里的值；换完的参数才做 schema 校验。
@@ -236,7 +334,7 @@ func resolveParams(seq int, params json.RawMessage, results []any) (json.RawMess
 		}
 		value, ok := lookup(results[n-1], path)
 		if !ok {
-			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 在第 %d 步的结果里取不到值%s", ref, n, refHint(n, results[n-1]))}}
+			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("引用 %s 在第 %d 步的结果里取不到值%s", ref, n, refHint(n, path, results[n-1]))}}
 		}
 		return value, nil
 	})

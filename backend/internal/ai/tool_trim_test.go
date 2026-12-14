@@ -61,13 +61,18 @@ func TestToolTrimDefaultToolSetIsFixedAndTrimmed(t *testing.T) {
 			var wantDrafts, deferred []string
 			for _, tool := range s.Registry.ChatTools(caller) {
 				switch {
+				case !tool.Draft && ai.IsDeferredReadTool(tool.Name):
+					deferred = append(deferred, tool.Name)
 				case !tool.Draft:
 					if !slices.Contains(offered, tool.Name) {
-						t.Errorf("tool %s (read or update_draft_params) must always be offered", tool.Name)
+						t.Errorf("tool %s (active read or update_draft_params) must always be offered", tool.Name)
 					}
-				case tool.Name == ops.ComposeDraft:
+				case tool.Name == ops.ComposeDraft || strings.HasPrefix(tool.Name, ops.FillPrefix):
 					if !slices.Contains(offered, tool.Name) {
-						t.Error("compose_draft must always be offered")
+						t.Errorf("%s must always be offered", tool.Name)
+					}
+					if strings.HasPrefix(tool.Name, ops.FillPrefix) {
+						wantDrafts = append(wantDrafts, tool.Name)
 					}
 				case slices.Contains(ai.DefaultDraftToolNames(), tool.Name):
 					wantDrafts = append(wantDrafts, tool.Name)
@@ -97,8 +102,8 @@ func TestToolTrimDefaultToolSetIsFixedAndTrimmed(t *testing.T) {
 			if !slices.Contains(offered, ai.ToolSearchName) || !strings.Contains(prompt, "可按需取用的起草工具") {
 				t.Errorf("deferred tools need tool_search and a prompt block: %v", offered)
 			}
-			// 内部起草工具不是外部来源：不套「只是参考数据」那句。
-			if strings.Contains(prompt, "外部工具") || strings.Contains(prompt, "参考数据") {
+			// 内部工具不是外部来源：不套「只是参考数据」那句。
+			if strings.Contains(prompt, "外部工具") || strings.Contains(prompt, "只是参考数据") {
 				t.Errorf("the deferred block must not carry the external-tool wording:\n%s", prompt)
 			}
 			if !slices.IsSorted(deferred) {

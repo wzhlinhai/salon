@@ -214,6 +214,7 @@ func Register(r *ops.Registry) {
 		},
 	})
 	registerAliases(r)
+	registerQuotePrice(r)
 	ops.Register(r, ops.Operation[CreateItemCategoryInput, ItemCategory]{
 		Name: "create_item_category", Summary: "新建项目类别并设置业绩比例", Kind: ops.Write,
 		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createItemCategory,

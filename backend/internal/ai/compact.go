@@ -42,6 +42,8 @@ const (
 	KeepRecentToolResults = 3
 	// elideTargetPercent 是旧工具结果占位把估算降到阈值的这个百分比就停。
 	elideTargetPercent = 80
+	// elideArgMinRunes 是旧轮次工具调用参数超过这个字数时才换成紧凑占位（例如 analyze_data.code、memory_write.content）。
+	elideArgMinRunes = 1000
 )
 
 var (
@@ -197,38 +199,96 @@ func elidedNotice(toolCallID string) string {
 	return elidedPrefix + toolCallID + "，可用 " + ReadToolResultName + " 重读）"
 }
 
-// elideOldResults 在估算 total 超过 limit 后，从最早的工具结果起把内容换成占位，估算降到 limit 的 80% 就停。
+func elidedArgStub(toolCallID string) string {
+	raw, _ := json.Marshal(struct {
+		ArchivedCallID string `json:"archived_call_id"`
+		Elided         bool   `json:"elided"`
+	}{ArchivedCallID: toolCallID, Elided: true})
+	return string(raw)
+}
+
+// elideOldResults 在估算 total 超过 limit 后，从最早的工具结果起把内容换成占位，估算降到 limit 的 80% 就停；
+// 换完仍超过目标时，再把更早已完成轮次里超过 elideArgMinRunes 字的笨重工具调用参数（例如 analyze_data.code、memory_write.content）
+// 换成紧凑占位，免得过早触发昂贵的 LLM 摘要。
 // 不换：最近 KeepRecentToolResults 条工具结果、模型还没看过的（最后一条 assistant 之后的）、已经是占位的、
-// 换了也省不下字的；工具列表里没有 read_tool_result 时模型没法重读，一条也不换。返回换过的消息副本和新的估算，原切片不改。
+// 换了也省不下字的；工具列表里没有 read_tool_result 时工具结果一条也不换。返回换过的消息副本和新的估算，原切片不改。
 func elideOldResults(messages []Message, tools []ops.Tool, total, limit int) ([]Message, int) {
-	if !slices.ContainsFunc(tools, func(t ops.Tool) bool { return t.Name == ReadToolResultName }) {
-		return messages, total
-	}
+	hasReadTool := slices.ContainsFunc(tools, func(t ops.Tool) bool { return t.Name == ReadToolResultName })
 	lastAssistant := -1
+	lastTurnBoundary := -1
 	var results []int
 	for i, m := range messages {
 		switch m.Role {
 		case RoleAssistant:
 			lastAssistant = i
+			lastTurnBoundary = i
+		case RoleUser:
+			lastTurnBoundary = i
 		case RoleTool:
 			results = append(results, i)
 		}
 	}
-	if len(results) <= KeepRecentToolResults {
-		return messages, total
-	}
-	out := slices.Clone(messages)
 	target := limit * elideTargetPercent / 100
-	for _, i := range results[:len(results)-KeepRecentToolResults] {
-		if total <= target || i > lastAssistant {
-			break
+	var out []Message
+	clone := func() {
+		if out == nil {
+			out = slices.Clone(messages)
 		}
-		replaced := out[i]
-		replaced.Content = elidedNotice(replaced.ToolCallID)
-		if saved := estimateMessage(out[i]) - estimateMessage(replaced); saved > 0 {
+	}
+	if hasReadTool && len(results) > KeepRecentToolResults {
+		for _, i := range results[:len(results)-KeepRecentToolResults] {
+			if total <= target || i > lastAssistant {
+				break
+			}
+			cur := messages[i]
+			if out != nil {
+				cur = out[i]
+			}
+			replaced := cur
+			replaced.Content = elidedNotice(replaced.ToolCallID)
+			if saved := estimateMessage(cur) - estimateMessage(replaced); saved > 0 {
+				clone()
+				total -= saved
+				out[i] = replaced
+			}
+		}
+	}
+	// Tier-2 输入卸载：更早已完成轮次（位于最后一条 user/assistant 之前）里的大段工具参数换成紧凑占位。
+	for i := 0; i < lastTurnBoundary && total > target; i++ {
+		m := messages[i]
+		if out != nil {
+			m = out[i]
+		}
+		if m.Role != RoleAssistant || len(m.ToolCalls) == 0 {
+			continue
+		}
+		var calls []ToolCall
+		for j, call := range m.ToolCalls {
+			if total <= target {
+				break
+			}
+			before := utf8.RuneCountInString(call.Arguments)
+			if before <= elideArgMinRunes {
+				continue
+			}
+			stub := elidedArgStub(call.ID)
+			saved := before - utf8.RuneCountInString(stub)
+			if saved <= 0 {
+				continue
+			}
+			if calls == nil {
+				calls = slices.Clone(m.ToolCalls)
+			}
+			calls[j].Arguments = stub
 			total -= saved
-			out[i] = replaced
 		}
+		if calls != nil {
+			clone()
+			out[i].ToolCalls = calls
+		}
+	}
+	if out == nil {
+		return messages, total
 	}
 	return out, total
 }

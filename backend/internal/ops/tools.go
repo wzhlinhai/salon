@@ -298,8 +298,46 @@ func (r *Registry) requestSchema(e *entry) *huma.Schema {
 	return item.Post.RequestBody.Content["application/json"].Schema
 }
 
+// validPropertiesAt 沿 schema 找到 parent 路径对应对象允许的字段名列表（已排序）。
+func validPropertiesAt(schema map[string]any, parent string) []string {
+	cur := schema
+	if parent != "" {
+		for _, part := range strings.Split(parent, ".") {
+			if cur == nil {
+				return nil
+			}
+			// 处理数组下标形式，如 items[0]。
+			name, hasIdx := strings.CutSuffix(part, "]")
+			if hasIdx {
+				if idx := strings.IndexByte(name, '['); idx >= 0 {
+					name = name[:idx]
+				}
+			}
+			props, _ := cur["properties"].(map[string]any)
+			next, _ := props[name].(map[string]any)
+			if hasIdx && next != nil {
+				next, _ = next["items"].(map[string]any)
+			}
+			cur = next
+		}
+	}
+	if cur == nil {
+		return nil
+	}
+	props, _ := cur["properties"].(map[string]any)
+	if len(props) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(props))
+	for k := range props {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // readableSchemaError 把一条 schema 校验错误写成中文：哪个字段、怎么改。不带出错的值（原文里是 Go 的 map 格式）。
-func readableSchemaError(err error) string {
+func readableSchemaError(err error, schema map[string]any) string {
 	detail, ok := err.(*huma.ErrorDetail)
 	if !ok {
 		return "参数不合要求"
@@ -320,7 +358,16 @@ func readableSchemaError(err error) string {
 	}
 	names := map[string]string{"expected string": "字符串", "expected number": "数字", "expected integer": "整数", "expected boolean": "布尔值", "expected array": "数组", "expected object": "对象"}
 	if detail.Message == "unexpected property" && field != "" {
-		return "多了字段 " + field + "，这个操作的参数里没有它，去掉它"
+		parent := ""
+		if dot := strings.LastIndexByte(field, '.'); dot >= 0 {
+			parent = field[:dot]
+		}
+		valid := validPropertiesAt(schema, parent)
+		base := "多了字段 " + field + "，这个操作的参数里没有它，去掉它"
+		if len(valid) == 0 {
+			return base + "；这个操作不需要参数，传 {} 即可"
+		}
+		return base + "；可用字段：" + strings.Join(valid, "、")
 	}
 	if name, ok := names[detail.Message]; ok {
 		return label + " 的类型不对，应为" + name
@@ -338,6 +385,7 @@ func (r *Registry) validateArgs(e *entry, args json.RawMessage) error {
 	if len(res.Errors) == 0 {
 		return nil
 	}
+	schema := r.parametersSchema(e)
 	msgs := make([]string, len(res.Errors))
 	for i, err := range res.Errors {
 		// 日志只记位置和消息：huma 原文带出错的值（整个参数，可能有手机号、姓名），不写进日志。
@@ -346,7 +394,7 @@ func (r *Registry) validateArgs(e *entry, args json.RawMessage) error {
 		} else {
 			slog.Warn("operation arguments rejected by schema", "operation", e.name)
 		}
-		msgs[i] = readableSchemaError(err)
+		msgs[i] = readableSchemaError(err, schema)
 	}
 	return &ToolError{Messages: msgs}
 }

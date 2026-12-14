@@ -28,6 +28,7 @@ func scopedReads() map[string]map[string]any {
 		"list_audit_log":          {},
 		"get_customers":           {"ids": []string{uuid.NewString()}},
 		"search_customers":        {},
+		"lookup_customer_context": {"query": "不存在"},
 		"list_customer_overview":  {},
 		"get_customer_segments":   {},
 		"list_outstanding_debts":  {},

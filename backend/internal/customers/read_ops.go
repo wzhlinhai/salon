@@ -143,4 +143,5 @@ func Register(r *ops.Registry) {
 	registerAssignments(r)
 	registerSources(r)
 	registerOverview(r)
+	registerContext(r)
 }
