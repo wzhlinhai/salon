@@ -200,6 +200,7 @@ test('发型师首页的在店里按轮牌顺序列人，写出自己排第几',
   const token = await apiLogin(owner.account, owner.password)
   const first = await hire('发型师')
   const me = await hire('发型师')
+
   async function seedFloor() {
     const queue = await api<{ id: string }>(token, 'create_rotation_queue', { name: `首页牌${uniqueSuffix()}`.slice(0, 20) })
     await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: [first.id, me.id] })
