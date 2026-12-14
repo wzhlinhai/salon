@@ -27,6 +27,9 @@ func previewMerge(ctx context.Context, env ops.Env, in *MergeCustomersInput) (an
 	if err != nil {
 		return nil, err
 	}
+	if err := checkMergeAliases(ctx, env, in); err != nil {
+		return nil, err
+	}
 	merged, keep := rows[0], rows[1]
 	fromKeep, err := env.Q.CustomerMergeFootprint(ctx, keep.ID)
 	if err != nil {

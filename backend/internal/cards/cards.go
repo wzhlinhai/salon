@@ -131,7 +131,12 @@ func checkOpening(ct dbgen.CardType, in *OpenCardInput) error {
 	if !ct.Active {
 		return ops.Rule("卡类型已停用")
 	}
-	if ct.Kind == CountCard && (in.Principal.Cmp(money.Amount{}) != 0 || in.Bonus.Cmp(money.Amount{}) != 0) {
+	return checkCountBalance(ct.Kind, in.Principal, in.Bonus)
+}
+
+// checkCountBalance 次卡只存次数。开卡、调整和退卡都校验，历史异常余额须先核对更正。
+func checkCountBalance(kind string, principal, bonus money.Amount) error {
+	if kind == CountCard && (principal.Cmp(money.Amount{}) != 0 || bonus.Cmp(money.Amount{}) != 0) {
 		return ops.Rule("次卡本金和赠送金必须为零")
 	}
 	return nil

@@ -14,6 +14,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -548,6 +549,41 @@ func TestCustomerMergeMovesAppointments(t *testing.T) {
 	view := s.call("get_appointment", map[string]any{"id": appointment["id"]}, 200)
 	if view["customer"].(map[string]any)["id"] != s.customer.String() {
 		t.Fatal(view)
+	}
+}
+
+func TestBookByPhoneSerializesWithCustomerChanges(t *testing.T) {
+	for _, action := range []string{"merge_customers", "change_customer_phone"} {
+		t.Run(action, func(t *testing.T) {
+			s := openBooking(t)
+			kept := s.customer.String()
+			change := map[string]any{"id": s.customer, "phone": "13800000003"}
+			if action == "merge_customers" {
+				kept = s.call("create_customer", map[string]any{"name": "顾客乙", "phone": "13800000003"}, 200)["customer"].(map[string]any)["id"].(string)
+				change = map[string]any{"keep_id": kept, "merged_id": s.customer}
+			}
+			// 预约已按手机找到甲，正在等发型师；合并或换号不能先提交。
+			held := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+			if _, err := dbgen.New(held).LockStaff(context.Background(), s.staff); err != nil {
+				t.Fatal(err)
+			}
+			booked := make(chan optest.Result, 1)
+			book := map[string]any{"customer_phone": "13800000001", "staff_id": s.staff, "starts_at": s.at(0, "13:00")}
+			go func() { booked <- s.HTTPWithToken(t, s.Owner, "create_appointment", book) }()
+			optest.AssertWaiting(t, s.Pool, booked, 1)
+			changed := make(chan optest.Result, 1)
+			go func() { changed <- s.HTTPWithToken(t, s.Owner, action, change) }()
+			optest.AssertWaiting(t, s.Pool, changed, 2)
+			dbtest.Rollback(t, held)
+			r := optest.WaitResult(t, booked, 200)
+			optest.WaitResult(t, changed, 200)
+			for _, ch := range s.Channels() {
+				view := ch.Call(t, s.MustCaller(s.Owner), "get_appointment", map[string]any{"id": r.Body["id"]})
+				if view.Status != 200 || view.Body["customer"].(map[string]any)["id"] != kept {
+					t.Fatal(ch.Name, view)
+				}
+			}
+		})
 	}
 }
 

@@ -3,6 +3,8 @@ package cards_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
 // preview 直接放一张草稿（起草会试跑，规则不成立的建不出来）再读 get_draft，返回代码预览和预览错误。
@@ -47,6 +49,37 @@ func TestOpenCardPreview(t *testing.T) {
 	bad["payments"] = cashPayment("1")
 	if p, perr = s.preview("open_card", bad); p != nil || perr == nil {
 		t.Fatal(p, perr)
+	}
+}
+
+func TestOpenPackageDraftMatchesConfirmedCard(t *testing.T) {
+	s := open(t)
+	item := s.item("剪发")
+	ct := s.call("create_card_type", countType("星光", "package", countItem(item)), 200)
+	in := s.opening()
+	in["card_type_id"], in["principal"], in["bonus"], in["payments"] = ct["id"], "88.00", "22.00", cashPayment("211.40")
+	before := snapshot(t, s)
+	r := s.AI(t, s.MustCaller(s.Owner), "open_card", in)
+	d := optest.RequireDraftCreated(t, r, before == snapshot(t, s))
+	got := s.call("get_draft", map[string]any{"id": d["id"]}, 200)
+	p := got["preview"].(map[string]any)
+	titleHas(t, p, "「星光」套餐", "收款 ¥211.40")
+	if previewRow(p, "本金") != "¥0.00 → ¥88.00" || previewRow(p, "赠送金") != "¥0.00 → ¥22.00" ||
+		previewRow(p, "剪发") != "0 → 购买 10 次，赠送 3 次" || previewRow(p, "应收") != "¥211.40" {
+		t.Fatal(p)
+	}
+	s.call("confirm_draft", map[string]any{"id": got["id"], "version": got["version"]}, 200)
+	cards := s.call("list_customer_cards", map[string]any{"customer_id": s.customer}, 200)["items"].([]any)
+	if len(cards) != 1 {
+		t.Fatal(cards)
+	}
+	card := cards[0].(map[string]any)
+	items := card["items"].([]any)
+	if card["kind"] != "package" || card["principal"] != "88.00" || card["bonus"] != "22.00" || len(items) != 1 {
+		t.Fatal(card)
+	}
+	if row := items[0].(map[string]any); row["item_id"] != item || row["paid_remaining"] != float64(10) || row["gift_remaining"] != float64(3) {
+		t.Fatal(row)
 	}
 }
 
