@@ -56,7 +56,6 @@ const glanceGuard = useRequestGuard()
 // 称呼和左栏一样从名册来（未识别顾客、未留姓名的顾客）；还没查清的先算认出了。
 const identified = computed(() => !!order.value && props.identifiedCustomers[order.value.customer_id] !== false)
 const headName = computed(() => order.value ? props.customerName(order.value.customer_id) : '')
-const initial = computed(() => identified.value ? headName.value.slice(0, 1) : '未')
 // 只用这张单顾客的那份：换单后新顾客的还没取回来时，不拿上一位的配方和余额顶着。
 const orderGlance = computed(() => order.value && glance.value?.customer.id === order.value.customer_id ? glance.value : null)
 const headMeta = computed(() => {
@@ -749,7 +748,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
       <div class="receipt-drop">
         <div class="receipt" data-testid="order-receipt">
           <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
-            <PersonAvatar :name="initial" size="lg" />
+            <PersonAvatar :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
               <h2 tabindex="-1" class="flex flex-wrap items-center gap-2 text-figure font-semibold">
                 <span class="truncate">{{ headName }}</span>
