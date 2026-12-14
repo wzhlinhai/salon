@@ -897,8 +897,8 @@ func TestEvalResolveStringNearStoreMidnight(t *testing.T) {
 func TestEvalBookingTimeSchemaUsesStoreTimezone(t *testing.T) {
 	f := Seed(t)
 	tools := f.Shop.Registry.ChatTools(f.Callers["manager"])
-	// 代约、改约在对话里由 fill_appointment 代替（#615），它的时间槽同样要写清门店时区。
-	for _, name := range []string{"fill_appointment", "create_block"} {
+	// 代约、改约、私约占位在对话里由 fill_appointment 和 fill_block 代替，它们的时间槽同样要写清门店时区。
+	for _, name := range []string{"fill_appointment", "fill_block"} {
 		var parameters map[string]any
 		for _, tool := range tools {
 			if tool.Name == name {
@@ -944,25 +944,25 @@ func TestEvalPreviewCheckoutOrderIDDoc(t *testing.T) {
 
 func TestEvalSetOrderItemStaffFullReplacementDoc(t *testing.T) {
 	f := Seed(t)
-	const want = "这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；第一个岗位换人或没填时，未手工改价的项目重新计价"
+	const want = "set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工"
 	for _, tool := range f.Shop.Registry.ChatTools(f.Callers["owner"]) {
-		if tool.Name != "set_order_item_staff" {
+		if tool.Name != "fill_order_edit" {
 			continue
 		}
 		properties, ok := tool.Parameters["properties"].(map[string]any)
 		if !ok {
-			t.Fatalf("set_order_item_staff properties = %v", tool.Parameters["properties"])
+			t.Fatalf("fill_order_edit properties = %v", tool.Parameters["properties"])
 		}
 		staff, ok := properties["staff"].(map[string]any)
 		if !ok {
-			t.Fatalf("set_order_item_staff staff = %v", properties["staff"])
+			t.Fatalf("fill_order_edit staff = %v", properties["staff"])
 		}
 		if got, _ := staff["description"].(string); got != want {
-			t.Fatalf("set_order_item_staff staff description = %q, want %q", got, want)
+			t.Fatalf("fill_order_edit staff description = %q, want %q", got, want)
 		}
 		return
 	}
-	t.Fatal("set_order_item_staff is not offered")
+	t.Fatal("fill_order_edit is not offered")
 }
 
 func TestEvalFixtureFingerprintChangesWithSource(t *testing.T) {

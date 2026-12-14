@@ -20,6 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
 // Role 是对话消息的角色。
@@ -454,7 +455,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				}
 				return withNote(raw, res.Note), nil
 			}
-			raw, err := c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
+			fillCtx := ctx
+			if c.registry.FillTool(call.Name) && c.extension.Direct != nil {
+				fillCtx = aidirect.WithChatDirect(ctx)
+			}
+			raw, err := c.registry.CallChatTool(fillCtx, caller, call.Name, []byte(call.Arguments))
 			if err != nil {
 				return raw, err
 			}
@@ -474,6 +479,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			}
 			if !c.registry.FillTool(call.Name) {
 				return raw, nil
+			}
+			if target, ok := takeDirectTarget(raw); ok {
+				return c.executeFillDirect(ctx, caller, now, call.ID, staffWords, target, &actionsMu, executedCalls, &answerActions)
 			}
 			raw, card := takeChoices(raw, call.ID)
 			if card != nil {
@@ -744,10 +752,10 @@ func withCardNote(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-// notNotice 在调用方给的「当前请求」判断上再排除运行自己追加的提醒（NoticePrefix 开头的 user 消息，包括数字打回），它们不是请求；没给判断时也一样。
+// notNotice 在调用方给的「当前请求」判断上再排除运行自己追加的提醒（NoticePrefix 开头的 user 消息，包括数字打回）和已选槽位上下文，它们不是请求；没给判断时也一样。
 func (c *Chat) notNotice(request func(Message) bool) func(Message) bool {
 	return func(m Message) bool {
-		if strings.HasPrefix(m.Content, NoticePrefix) {
+		if strings.HasPrefix(m.Content, NoticePrefix) || strings.HasPrefix(m.Content, "【已选槽位】") {
 			return false
 		}
 		return request == nil || request(m)
@@ -871,4 +879,73 @@ func AnalysisLimitError() error {
 // DraftLimitError 是起草次数超过 MaxDraftCallsPerAsk 时返回给模型的工具错误；员工对话和员工收件箱运行共用。
 func DraftLimitError() error {
 	return ops.Rule(fmt.Sprintf("一次对话最多起草 %d 张草稿", MaxDraftCallsPerAsk))
+}
+
+// takeDirectTarget 从填槽位工具的结果里取出交由员工对话直接执行的低风险目标操作；没有时返回 false。
+func takeDirectTarget(raw json.RawMessage) (slotfill.DirectTarget, bool) {
+	var top struct {
+		Status       string                 `json:"status"`
+		DirectTarget *slotfill.DirectTarget `json:"direct_target"`
+	}
+	if json.Unmarshal(raw, &top) != nil || top.Status != "direct" || top.DirectTarget == nil || top.DirectTarget.Operation == "" {
+		return slotfill.DirectTarget{}, false
+	}
+	return *top.DirectTarget, true
+}
+
+// executeFillDirect 把填槽位工具解析好的低风险目标操作交给员工对话的 Direct 执行器；
+// 只有注册表声明为低风险（Handles）的操作才尝试直办，未放行、设置关闭或不可撤回时自动退回创建草稿并附带 note。
+func (c *Chat) executeFillDirect(
+	ctx context.Context,
+	caller ops.Caller,
+	now time.Time,
+	callID string,
+	staffWords []string,
+	target slotfill.DirectTarget,
+	actionsMu *sync.Mutex,
+	executedCalls map[string]bool,
+	answerActions *[]aidirect.ActionView,
+) (json.RawMessage, error) {
+	var fallbackNote string
+	if direct := c.extension.Direct; direct != nil && direct.Handles(target.Operation) {
+		res, err := direct.Execute(ctx, caller, aidirect.Call{Name: target.Operation, Arguments: target.Params, StaffWords: staffWords})
+		if err != nil {
+			return nil, err
+		}
+		if res.Executed {
+			actionsMu.Lock()
+			executedCalls[callID] = true
+			*answerActions = append(*answerActions, *res.Action)
+			actionsMu.Unlock()
+			return withStatus(res.Result, "direct"), nil
+		}
+		fallbackNote = res.Note
+	}
+	var d *drafts.Draft
+	if err := c.registry.RunCommitted(ctx, caller, now, func(txCtx context.Context, env ops.Env) error {
+		var err error
+		d, err = drafts.Create(txCtx, c.registry, env, target.Operation, target.Params, target.Utterance, target.Summary)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Status string        `json:"status"`
+		Draft  *drafts.Draft `json:"draft"`
+		Note   string        `json:"note,omitempty"`
+	}{Status: "drafted", Draft: d, Note: fallbackNote})
+}
+
+// withStatus 给直接执行返回的对象补上 status 字段，供填槽位遥测（ClassifyToolOutcome）识别为 outcome="direct"。
+func withStatus(raw json.RawMessage, status string) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return raw
+	}
+	fields["status"], _ = json.Marshal(status)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return out
 }

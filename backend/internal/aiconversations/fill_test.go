@@ -8,6 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -147,6 +150,28 @@ func TestFillAppointmentCardOnAnswerThenSubmit(t *testing.T) {
 	card = lastAnswer(t, s, body["conversation_id"])["choices"].([]any)[0].(map[string]any)
 	if card["draft_id"] != nil || len(card["fields"].([]any)) != 0 || !strings.HasSuffix(card["ask"].(string), "已有预约，换个时间还是换人？") {
 		t.Fatal(card)
+	}
+	// 点选后遇到冲突，LoadHistory 应带出零 PII 的【已选槽位】上下文（只含编号，不含顾客姓名和手机号）。
+	convID := uuid.MustParse(body["conversation_id"].(string))
+	var hist aiconversations.History
+	if err := db.InTenant(t.Context(), s.Pool, s.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		hist, err = aiconversations.LoadHistory(t.Context(), q, s.Res.StoreID, convID, 999)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	foundSlots := false
+	for _, m := range hist.Messages {
+		if strings.HasPrefix(m.Content, aiconversations.SelectedSlotsPrefix) {
+			foundSlots = true
+			if !strings.Contains(m.Content, picked) || strings.Contains(m.Content, "王姐") || strings.Contains(m.Content, "13900000002") {
+				t.Fatalf("selected slots context must carry UUID only (zero PII): %s", m.Content)
+			}
+		}
+	}
+	if !foundSlots {
+		t.Fatalf("expected %s in history after conflict, got %+v", aiconversations.SelectedSlotsPrefix, hist.Messages)
 	}
 
 	call(t, s, s.Owner, "cancel_appointment", map[string]any{"id": blocking, "reason": "顾客取消"})

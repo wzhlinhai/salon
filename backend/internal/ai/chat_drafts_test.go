@@ -194,24 +194,27 @@ func TestChatDraftOpenOrderPreviewAndConfirmation(t *testing.T) {
 func TestChatDraftChangeOrderStaff(t *testing.T) {
 	s := newDraftFixture(t)
 	order := s.Call(t, s.Owner, "open_order", s.orderParams(), 200).Body
-	itemID := order["items"].([]any)[0].(map[string]any)["id"]
 	assistantID, _ := s.Hire("小李", "003", "draft-assistant")
-	args, err := json.Marshal(map[string]any{"order_id": order["id"], "order_item_id": itemID, "staff": []any{map[string]any{"slot": 1, "staff_id": assistantID}}, "summary": "助理改成小李", "utterance": "刚才王姐那单，助理改成小李"})
+	args, err := json.Marshal(map[string]any{
+		"action":    "set_staff",
+		"customer":  map[string]any{"text": "王姐"},
+		"staff":     []any{map[string]any{"who": map[string]any{"text": "小李"}}},
+		"summary":   "助理改成小李",
+		"utterance": "刚才王姐那单，助理改成小李",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		switch call {
-		case 1:
-			return toolCall("call_1", "list_open_orders", "{}"), nil
-		case 2:
-			if !strings.Contains(lastToolResult(messages), order["id"].(string)) {
-				t.Fatalf("list_open_orders did not return the order: %s", lastToolResult(messages))
+	called := false
+	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if !called {
+			if !hasTool(tools, "fill_order_edit") {
+				return toolCall("call_search", "tool_search", `{"names":["fill_order_edit"]}`), nil
 			}
-			return toolCall("call_2", "set_order_item_staff", string(args)), nil
-		default:
-			return assistant("已起草补人修改，请确认。"), nil
+			called = true
+			return toolCall("call_2", "fill_order_edit", string(args)), nil
 		}
+		return assistant("已起草补人修改，请确认。"), nil
 	}}
 	s.SetAIModel(fake)
 	r := chatCall(t, s.Shop, s.Owner, []map[string]any{user("刚才王姐那单，助理改成小李")})
@@ -233,30 +236,29 @@ func TestChatDraftChangeOrderStaff(t *testing.T) {
 func TestChatDraftGroupbuyOrder(t *testing.T) {
 	s := newDraftFixture(t)
 	s.Groupbuy.Register("douyin", fakeprovider.New("douyin", s.Now()))
-	deal := s.Call(t, s.Owner, "create_groupbuy_deal", map[string]any{"platform": "douyin", "name": "剪发团购", "purchase_price": "99.00", "item_id": s.item}, 200).Body
+	s.Call(t, s.Owner, "create_groupbuy_deal", map[string]any{"platform": "douyin", "name": "剪发团购", "purchase_price": "99.00", "item_id": s.item}, 200)
 	s.Call(t, s.Owner, "redeem_coupon", groupbuy.CouponRequest{Platform: "douyin", CouponCode: "chat-groupbuy", Key: "chat-groupbuy"}, 200)
-	redemption := s.Call(t, s.Owner, "get_redemption", map[string]any{"key": "chat-groupbuy"}, 200).Body
-	today := settings.Date(s.Now()).Format(settings.DateLayout)
-	listArgs, err := json.Marshal(map[string]any{"from": today, "to": today, "unlinked_only": true})
+	args, err := json.Marshal(map[string]any{
+		"platform":  "douyin",
+		"customer":  map[string]any{"text": "王姐"},
+		"gender":    "female",
+		"staff":     []any{map[string]any{"who": map[string]any{"text": "王师傅"}}},
+		"summary":   "团购核销后开单",
+		"utterance": "这单团购核销了，帮我开单",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := json.Marshal(map[string]any{"redemption_id": redemption["id"], "deal_id": deal["id"], "customer_id": s.customer, "gender": "female", "designated": true, "items": []any{s.line(s.stylist)}, "summary": "团购核销后开单", "utterance": "这单团购核销了，帮我开单"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		switch call {
-		case 1:
-			return toolCall("call_1", "list_redemptions", string(listArgs)), nil
-		case 2:
-			if !strings.Contains(lastToolResult(messages), redemption["id"].(string)) {
-				t.Fatalf("list_redemptions did not return the redemption: %s", lastToolResult(messages))
+	called := false
+	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if !called {
+			if !hasTool(tools, "fill_groupbuy_order") {
+				return toolCall("call_search", "tool_search", `{"names":["fill_groupbuy_order"]}`), nil
 			}
-			return toolCall("call_2", "open_groupbuy_order", string(args)), nil
-		default:
-			return assistant("已起草团购开单，请确认。"), nil
+			called = true
+			return toolCall("call_2", "fill_groupbuy_order", string(args)), nil
 		}
+		return assistant("已起草团购开单，请确认。"), nil
 	}}
 	s.SetAIModel(fake)
 	r := chatCall(t, s.Shop, s.Owner, []map[string]any{user("这单团购核销了，帮我开单")})
@@ -279,13 +281,25 @@ func TestChatDraftAdjustCardDualConfirm(t *testing.T) {
 	s := newDraftFixture(t)
 	today := settings.Date(s.Now()).Format(settings.DateLayout)
 	s.Call(t, s.Owner, "change_setting", map[string]any{"key": "draft_dual_confirm", "value": "on", "effective_from": today}, 200)
-	args, err := json.Marshal(map[string]any{"card_id": s.card, "principal": "600.00", "reason": "核对余额", "summary": "调整余额", "utterance": "把王姐卡余额改成六百"})
+	args, err := json.Marshal(map[string]any{
+		"action":    "adjust",
+		"customer":  map[string]any{"text": "王姐"},
+		"principal": "600.00",
+		"reason":    "核对余额",
+		"summary":   "调整余额",
+		"utterance": "把王姐卡余额改成六百",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		if call == 1 {
-			return toolCall("call_1", "adjust_card", string(args)), nil
+	called := false
+	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if !called {
+			if !hasTool(tools, "fill_card") {
+				return toolCall("call_search", "tool_search", `{"names":["fill_card"]}`), nil
+			}
+			called = true
+			return toolCall("call_1", "fill_card", string(args)), nil
 		}
 		return assistant("已起草调整单，请有权限的人确认。"), nil
 	}}
@@ -309,6 +323,15 @@ func TestChatDraftAdjustCardDualConfirm(t *testing.T) {
 	if card["principal"] != "600.00" {
 		t.Fatal(card)
 	}
+}
+
+func hasTool(tools []ops.Tool, name string) bool {
+	for _, tool := range tools {
+		if tool.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func TestChatUpdateOwnDraftThenConfirm(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
@@ -43,6 +45,9 @@ func cloneSlots(in slotfill.OrderSlots) slotfill.OrderSlots {
 	for i, it := range in.Items {
 		out.Items[i] = slotfill.FillItem{Item: it.Item, Staff: append([]slotfill.FillStaff(nil), it.Staff...)}
 	}
+	if in.Checkout != nil {
+		out.Checkout = &slotfill.OrderCheckoutSlots{Payments: cloneFillPayments(in.Checkout.Payments)}
+	}
 	return out
 }
 
@@ -67,12 +72,23 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 	if err := f.resolveStaff(ctx, env, positions, onCard); err != nil {
 		return nil, err
 	}
+	if f.slots.Checkout != nil {
+		if err := registry.Authorize(env.Caller, "checkout_orders"); err != nil {
+			return nil, err
+		}
+		if len(f.slots.Checkout.Payments) == 0 {
+			f.miss("checkout.payments", "怎么结账（现金、微信、支付宝、银联、扣卡还是挂账）？")
+		}
+	}
 	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
 		return out, nil
 	}
 	items, err := f.assign(positions)
 	if err != nil {
 		return nil, err
+	}
+	if f.slots.Checkout != nil {
+		return f.draftWithCheckout(ctx, env, registry, items)
 	}
 	d, err := f.draft(ctx, env, registry, items)
 	if err != nil {
@@ -320,6 +336,180 @@ func (f *orderFill) draft(ctx context.Context, env ops.Env, registry *ops.Regist
 		return nil, err
 	}
 	return drafts.Create(ctx, registry, env, "open_order", raw, f.slots.Utterance, summary)
+}
+
+// draftWithCheckout 在回滚事务里试跑建档（如有）→ 开单 → 结账试算，算出精确到分的实收与支付金额，
+// 再组装成经真实试跑验证的 compose_draft（[create_customer?, open_order, checkout_orders]）。
+func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput) (*FillResult, error) {
+	designated := false
+	for _, it := range items {
+		if len(it.Staff) > 0 {
+			designated = true
+		}
+	}
+	if f.slots.Designated != nil {
+		designated = *f.slots.Designated
+	}
+	open := orders.OpenOrderInput{PaperDate: f.slots.PaperDate, Gender: f.slots.Gender, Designated: designated, Items: items}
+	if f.customer != nil {
+		open.CustomerID = idPtr(f.customer.ID)
+	}
+	var createParams map[string]any
+	if nc := f.slots.NewCustomer; nc != nil {
+		createParams = map[string]any{"name": nc.Name, "gender": f.slots.Gender}
+		if nc.Phone != "" {
+			createParams["phone"] = nc.Phone
+		}
+	}
+	var builtPayments []orders.PaymentInput
+	var resolvedSet resolvedPaymentSet
+	var pricedNet string
+	err := registry.RunRolledBack(ctx, env.Caller, env.Now, func(txCtx context.Context, txEnv ops.Env) error {
+		trialOpen := open
+		if createParams != nil {
+			createRaw, err := json.Marshal(createParams)
+			if err != nil {
+				return err
+			}
+			runCreate, err := registry.PrepareDraft(txEnv.Caller, "create_customer", createRaw)
+			if err != nil {
+				return err
+			}
+			createdOut, err := runCreate(txCtx, txEnv)
+			if err != nil {
+				return err
+			}
+			rawOut, err := json.Marshal(createdOut)
+			if err != nil {
+				return err
+			}
+			var created struct {
+				Customer struct {
+					ID uuid.UUID `json:"id"`
+				} `json:"customer"`
+			}
+			if err := json.Unmarshal(rawOut, &created); err != nil {
+				return err
+			}
+			trialOpen.CustomerID = &created.Customer.ID
+		}
+		openRaw, err := json.Marshal(trialOpen)
+		if err != nil {
+			return err
+		}
+		runOpen, err := registry.PrepareDraft(txEnv.Caller, "open_order", openRaw)
+		if err != nil {
+			return err
+		}
+		openedOut, err := runOpen(txCtx, txEnv)
+		if err != nil {
+			return err
+		}
+		rawOrder, err := json.Marshal(openedOut)
+		if err != nil {
+			return err
+		}
+		var opened orders.Order
+		if err := json.Unmarshal(rawOrder, &opened); err != nil {
+			return err
+		}
+		day, err := settings.BusinessDate(txCtx, txEnv.Q, txEnv.Caller.StoreID, txEnv.Now)
+		if err != nil {
+			return err
+		}
+		if opened.Backfill {
+			if parsed, perr := time.ParseInLocation(settings.DateLayout, opened.BusinessDate, settings.Location); perr == nil {
+				day = parsed
+			}
+		}
+		rules, err := settings.Effective(txCtx, txEnv.Q, txEnv.Caller.StoreID, day)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolvePaymentRefs(txCtx, txEnv, &f.outcome, opened.CustomerID, &opened, day, rules, f.slots.Checkout.Payments, "checkout.payments")
+		if err != nil {
+			return err
+		}
+		if len(f.missing) > 0 || len(f.fields) > 0 {
+			return nil
+		}
+		priced, err := priceTrialOrder(txCtx, txEnv, opened, day, rules, resolved.pricingCardID, resolved.autoCard)
+		if err != nil {
+			return err
+		}
+		ps, err := buildCheckoutPayments(priced, resolved)
+		if err != nil {
+			return err
+		}
+		builtPayments = ps
+		resolvedSet = resolved
+		pricedNet = priced.Net
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
+		return out, nil
+	}
+	var openParams map[string]any
+	openRaw, err := json.Marshal(open)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(openRaw, &openParams); err != nil {
+		return nil, err
+	}
+	var steps []drafts.ComposeStepInput
+	openStep := 1
+	if createParams != nil {
+		openParams["customer_id"] = "$1.customer.id"
+		steps = append(steps, drafts.ComposeStepInput{Operation: "create_customer", Params: createParams})
+		openStep = 2
+	}
+	steps = append(steps, drafts.ComposeStepInput{Operation: "open_order", Params: openParams})
+
+	payMaps := make([]any, len(builtPayments))
+	for i, p := range builtPayments {
+		pm := map[string]any{"method": p.Method, "amount": p.Amount.Format()}
+		if p.CardID != nil {
+			pm["card_id"] = p.CardID.String()
+		}
+		if p.RedPacketID != nil {
+			pm["red_packet_id"] = p.RedPacketID.String()
+		}
+		if p.ExternalRef != nil {
+			pm["external_ref"] = *p.ExternalRef
+		}
+		if p.Method == "count" && i < len(resolvedSet.items) && resolvedSet.items[i].orderItemIdx >= 0 {
+			pm["order_item_id"] = fmt.Sprintf("$%d.items.%d.id", openStep, resolvedSet.items[i].orderItemIdx)
+		}
+		payMaps[i] = pm
+	}
+	checkoutParams := map[string]any{
+		"orders": []any{map[string]any{
+			"order_id": fmt.Sprintf("$%d.id", openStep),
+			"payments": payMaps,
+		}},
+	}
+	steps = append(steps, drafts.ComposeStepInput{Operation: "checkout_orders", Params: checkoutParams})
+
+	summary := f.slots.Summary
+	if summary == "" {
+		summary = f.summary() + "并结账（实收 " + pricedNet + " 元）"
+		if utf8.RuneCountInString(summary) > 200 {
+			summary = string([]rune(summary)[:199]) + "…"
+		}
+	}
+	d, err := drafts.Compose(ctx, registry, env, &drafts.ComposeInput{
+		Steps:     steps,
+		Summary:   summary,
+		Utterance: f.slots.Utterance,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &FillResult{Status: StatusDrafted, Draft: d}, nil
 }
 
 // summary 是员工没给摘要时按顾客和项目生成的一句：「开单：王姐，剪发（阿峰）」。

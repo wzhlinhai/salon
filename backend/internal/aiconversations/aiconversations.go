@@ -36,6 +36,8 @@ const (
 	// PagePrefix 是页面上下文（工单 #616）放进模型历史时的固定开头：员工说那句话时停在哪一页、看着谁。
 	// 它紧跟在员工那句话后面另起一条 user 消息，不算员工说的话（不进直接执行的授权、不当「当前请求」），按顾客代号去标识。
 	PagePrefix = "【当前页面】"
+	// SelectedSlotsPrefix 是点选卡片返回缺项/冲突后留给下一轮的已选编号上下文：只含工具名和已确定的 UUID，绝不含顾客姓名或手机号。
+	SelectedSlotsPrefix = "【已选槽位】"
 )
 
 var (
@@ -520,8 +522,104 @@ func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message,
 			messages = append(messages, ai.Message{Role: ai.RoleUser, Content: PagePrefix + *row.PageContext})
 			ordinals = append(ordinals, ordinal)
 		}
+		// 员工在卡片上点选过但遇到缺项/冲突时，把已确定的编号（零 PII）带进下一轮，免得重出点选卡片。
+		if row.Role == ai.RoleAssistant && len(row.Choices) > 0 {
+			if summary := selectedSlotsContext(row.Choices); summary != "" {
+				messages = append(messages, ai.Message{Role: ai.RoleUser, Content: SelectedSlotsPrefix + summary})
+				ordinals = append(ordinals, ordinal)
+			}
+		}
 	}
 	return messages, ordinals
+}
+
+// selectedSlotsContext 从助手消息的点选卡片里提取已选定但尚未起草（缺项/冲突）的去标识编号，绝不带顾客姓名或手机号。
+func selectedSlotsContext(raw []byte) string {
+	var cards []slotfill.FillCard
+	if json.Unmarshal(raw, &cards) != nil {
+		return ""
+	}
+	var parts []string
+	for _, c := range cards {
+		if c.DraftID != nil || c.Ask == "" {
+			continue
+		}
+		ids := map[string]string{}
+		switch c.Op {
+		case slotfill.OpFillOrder:
+			if c.Slots.Customer != nil && c.Slots.Customer.ID != nil {
+				ids["customer_id"] = c.Slots.Customer.ID.String()
+			}
+			if c.Slots.Gender != "" {
+				ids["gender"] = c.Slots.Gender
+			}
+		case slotfill.OpFillAppointment:
+			if c.Booking != nil {
+				if c.Booking.Customer != nil && c.Booking.Customer.ID != nil {
+					ids["customer_id"] = c.Booking.Customer.ID.String()
+				}
+				if c.Booking.Staff != nil && c.Booking.Staff.ID != nil {
+					ids["staff_id"] = c.Booking.Staff.ID.String()
+				}
+				if c.Booking.Appointment != nil && c.Booking.Appointment.ID != nil {
+					ids["appointment_id"] = c.Booking.Appointment.ID.String()
+				}
+			}
+		case slotfill.OpFillCheckout:
+			if c.Checkout != nil {
+				if c.Checkout.OrderID != nil {
+					ids["order_id"] = c.Checkout.OrderID.String()
+				}
+				if c.Checkout.Customer != nil && c.Checkout.Customer.ID != nil {
+					ids["customer_id"] = c.Checkout.Customer.ID.String()
+				}
+			}
+		case slotfill.OpFillOrderEdit:
+			if c.OrderEdit != nil {
+				if c.OrderEdit.OrderID != nil {
+					ids["order_id"] = c.OrderEdit.OrderID.String()
+				}
+				if c.OrderEdit.OrderItem != nil && c.OrderEdit.OrderItem.ID != nil {
+					ids["order_item_id"] = c.OrderEdit.OrderItem.ID.String()
+				}
+			}
+		case slotfill.OpFillCard:
+			if c.Card != nil {
+				if c.Card.Customer != nil && c.Card.Customer.ID != nil {
+					ids["customer_id"] = c.Card.Customer.ID.String()
+				}
+				if c.Card.Card != nil && c.Card.Card.ID != nil {
+					ids["card_id"] = c.Card.Card.ID.String()
+				}
+				if c.Card.CardType != nil && c.Card.CardType.ID != nil {
+					ids["card_type_id"] = c.Card.CardType.ID.String()
+				}
+			}
+		case slotfill.OpFillGroupbuyOrder:
+			if c.Groupbuy != nil {
+				if c.Groupbuy.Redemption != nil && c.Groupbuy.Redemption.ID != nil {
+					ids["redemption_id"] = c.Groupbuy.Redemption.ID.String()
+				}
+				if c.Groupbuy.Deal != nil && c.Groupbuy.Deal.ID != nil {
+					ids["deal_id"] = c.Groupbuy.Deal.ID.String()
+				}
+				if c.Groupbuy.Customer != nil && c.Groupbuy.Customer.ID != nil {
+					ids["customer_id"] = c.Groupbuy.Customer.ID.String()
+				}
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		encoded, err := json.Marshal(struct {
+			Op  string            `json:"op"`
+			IDs map[string]string `json:"ids"`
+		}{Op: c.Op, IDs: ids})
+		if err == nil {
+			parts = append(parts, string(encoded))
+		}
+	}
+	return strings.Join(parts, "；")
 }
 
 func trimLeadingHistory(h History) History {

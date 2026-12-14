@@ -228,13 +228,13 @@ func TestScriptedDirectExecutionAndUndo(t *testing.T) {
 		t: t,
 		steps: []scriptedStep{
 			{
-				// rest_staff 属于按需起草/直接执行工具，先用 tool_search 取出定义。
+				// fill_rotation 属于轮牌填槽位工具，若未默认加载先用 tool_search 取出定义。
 				reply: ai.Message{
 					Role: ai.RoleAssistant,
 					ToolCalls: []ai.ToolCall{{
 						ID:        "call_search_1",
 						Name:      "tool_search",
-						Arguments: `{"names":["rest_staff"]}`,
+						Arguments: `{"names":["fill_rotation"]}`,
 					}},
 				},
 			},
@@ -243,11 +243,11 @@ func TestScriptedDirectExecutionAndUndo(t *testing.T) {
 					Role: ai.RoleAssistant,
 					ToolCalls: []ai.ToolCall{{
 						ID:   "call_rest_2",
-						Name: "rest_staff",
+						Name: "fill_rotation",
 						Arguments: mustArgsJSON(t, map[string]any{
-							"queue_id": f.Refs["queue:剪发牌"],
-							"staff_id": f.Refs["staff:阿峰"],
-							"minutes":  20,
+							"action":  "rest",
+							"staff":   map[string]any{"text": "阿峰"},
+							"minutes": 20,
 						}),
 					}},
 				},
