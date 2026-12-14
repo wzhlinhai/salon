@@ -1,0 +1,40 @@
+# Version control and local dev state
+.git
+.gitignore
+.dev
+.dev/**
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Node / Nuxt artifacts
+node_modules
+**/node_modules
+admin/.nuxt
+admin/.output
+admin/.nitro
+admin/.cache
+admin/dist
+admin/test-results
+admin/playwright-report
+admin/blob-report
+
+# Go build artifacts and coverage
+backend/salon
+backend/aieval
+backend/bin
+**/coverage.out
+**/coverage.html
+
+# Ad-hoc local scripts and logs
+eval-*.sh
+*.log
+tmp
+.DS_Store
+
+# Docs and deployment configs not needed in image builds
+docs
+deploy
+.github

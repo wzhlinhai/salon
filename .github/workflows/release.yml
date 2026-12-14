@@ -1,0 +1,236 @@
+name: Release Images
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag override (defaults to git ref/short SHA)'
+        required: false
+        default: ''
+      push:
+        description: 'Push built images to GHCR (false = dry-run build)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  preflight:
+    name: Release Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+      should_push: ${{ steps.meta.outputs.should_push }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compute release metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --short=12 HEAD)"
+          build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            version="${GITHUB_REF_NAME}"
+            should_push="true"
+          else
+            version="${{ inputs.tag }}"
+            if [ -z "${version}" ]; then
+              version="sha-${commit}"
+            fi
+            should_push="${{ inputs.push }}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${build_time}" >> "$GITHUB_OUTPUT"
+          echo "should_push=${should_push}" >> "$GITHUB_OUTPUT"
+      - name: Check migrations policy
+        run: |
+          python3 -m unittest scripts/test_check_migrations.py
+          python3 scripts/check_migrations.py
+      - name: Validate deployment scripts and Compose files
+        run: |
+          bash -n deploy/deploy.sh
+          docker compose --env-file deploy/.env.example -f deploy/compose.prod.yml config --quiet
+          docker compose --env-file deploy/.env.example -f deploy/compose.prod.yml -f deploy/compose.langfuse.yml config --quiet
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: salon-backend
+            context: backend
+            file: backend/Dockerfile
+            target: salon
+            pass_buildinfo: true
+          - name: salon-admin
+            context: admin
+            file: admin/Dockerfile
+            target: runtime
+            pass_buildinfo: false
+          - name: salon-analysisexec
+            context: backend
+            file: backend/cmd/analysisexec/Dockerfile
+            target: ''
+            pass_buildinfo: false
+          - name: salon-browser
+            context: backend/cmd/browser
+            file: backend/cmd/browser/Dockerfile
+            target: ''
+            pass_buildinfo: false
+          - name: salon-browserproxy
+            context: backend
+            file: backend/cmd/browserproxy/Dockerfile
+            target: ''
+            pass_buildinfo: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: needs.preflight.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve image repository
+        id: repo
+        run: |
+          owner_lc="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "image=${{ env.REGISTRY }}/${owner_lc}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+      - name: Extract Docker metadata and OCI labels
+        id: docker-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=raw,value=${{ needs.preflight.outputs.version }}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.title=${{ matrix.name }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.preflight.outputs.version }}
+            org.opencontainers.image.created=${{ needs.preflight.outputs.build_time }}
+      - name: Build and push multi-arch image
+        id: build-push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.preflight.outputs.should_push == 'true' }}
+          tags: ${{ steps.docker-meta.outputs.tags }}
+          labels: ${{ steps.docker-meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.preflight.outputs.version }}
+            COMMIT=${{ needs.preflight.outputs.commit }}
+            BUILD_TIME=${{ needs.preflight.outputs.build_time }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          sbom: ${{ needs.preflight.outputs.should_push == 'true' }}
+          provenance: ${{ needs.preflight.outputs.should_push == 'true' && 'mode=max' || 'false' }}
+      - name: Record image digest entry
+        run: |
+          mkdir -p digests
+          python3 - <<'PY' > "digests/${{ matrix.name }}.json"
+          import json, os
+          name = "${{ matrix.name }}"
+          image = "${{ steps.repo.outputs.image }}"
+          digest = "${{ steps.build-push.outputs.digest }}"
+          tags = [line.strip() for line in """${{ steps.docker-meta.outputs.tags }}""".splitlines() if line.strip()]
+          entry = {
+              "name": name,
+              "image": image,
+              "tags": tags,
+              "digest": digest,
+              "ref": f"{image}@{digest}" if digest else f"{image}:${{ needs.preflight.outputs.version }}",
+          }
+          print(json.dumps(entry, indent=2))
+          PY
+      - name: Upload image digest entry
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.name }}
+          path: digests/${{ matrix.name }}.json
+          retention-days: 14
+
+  manifest:
+    name: Emit release-manifest.json
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download image digest entries
+        uses: actions/download-artifact@v7
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - name: Assemble release-manifest.json
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+
+          images = {}
+          for path in sorted(glob.glob("digests/*.json")):
+              with open(path, "r", encoding="utf-8") as fh:
+                  entry = json.load(fh)
+              images[entry["name"]] = entry
+
+          manifest = {
+              "schema_version": 1,
+              "version": "${{ needs.preflight.outputs.version }}",
+              "commit": "${{ needs.preflight.outputs.commit }}",
+              "sha": "${{ github.sha }}",
+              "build_time": "${{ needs.preflight.outputs.build_time }}",
+              "repository": "${{ github.repository }}",
+              "pushed": "${{ needs.preflight.outputs.should_push }}" == "true",
+              "images": images,
+          }
+          with open("release-manifest.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2, sort_keys=False)
+              fh.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+      - name: Upload release-manifest.json
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-manifest-${{ needs.preflight.outputs.version }}
+          path: release-manifest.json
+          retention-days: 90
+      - name: Publish job summary
+        run: |
+          {
+            echo "### Release Manifest (${{ needs.preflight.outputs.version }})"
+            echo ""
+            echo '```json'
+            cat release-manifest.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

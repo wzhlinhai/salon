@@ -6,6 +6,12 @@ const env = (globalThis as unknown as {
 const devApiTarget = env?.NUXT_DEV_API_TARGET || 'http://127.0.0.1:8080/api'
 // 构建版（scripts/dev.sh 的 DEV_ADMIN_MODE=preview，CI 的 e2e 用）没有 devProxy，构建时写进这条代理规则；平时构建不设，不带代理。
 const previewApiTarget = env?.NUXT_PREVIEW_API_TARGET
+// 端到端测试钩子（window.__salonE2E）通过显式 NUXT_PUBLIC_E2E_HOOKS=1 开关控制，与 NUXT_PREVIEW_API_TARGET 解耦；
+// 未显式设置时仅在设置了 NUXT_PREVIEW_API_TARGET 的旧版 dev/e2e preview 脚本里保持兼容，生产构建默认关闭。
+const rawE2eHooks = env?.NUXT_PUBLIC_E2E_HOOKS?.trim()
+const e2eHooks = rawE2eHooks !== undefined && rawE2eHooks !== ''
+  ? rawE2eHooks === '1' || rawE2eHooks === 'true'
+  : !!previewApiTarget
 
 export default defineNuxtConfig({
   modules: ['@nuxt/ui', '@nuxt/eslint'],
@@ -32,7 +38,7 @@ export default defineNuxtConfig({
     }
   },
   runtimeConfig: {
-    public: { apiBase: '', e2eHooks: !!previewApiTarget }
+    public: { apiBase: '', e2eHooks }
   },
   routeRules: previewApiTarget ? { '/api/**': { proxy: `${previewApiTarget}/**` } } : {},
   compatibilityDate: '2026-10-01',

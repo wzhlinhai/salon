@@ -1,0 +1,105 @@
+# Salon 生产部署与运维手册
+
+本目录提供 Salon 的生产容器编排、TLS/SSE 反向代理、可选自托管 Langfuse 追踪叠加层、自动回滚发布脚本以及 Prometheus / OpenTelemetry 观测参考配置。
+
+## 目录结构
+
+| 文件 | 用途 |
+| :--- | :--- |
+| `compose.prod.yml` | 生产核心栈：`postgres:18-alpine`、`migrate`（一次性迁移）、`backend`（非 root 只读）、`admin`（静态 SPA）、`caddy`（TLS + SSE 零缓冲）、隔离沙箱 `analysisexec` / `browser` / `browserproxy` |
+| `compose.langfuse.yml` | **严格可选**的自托管 Langfuse v3 叠加层（独立 Postgres/ClickHouse/Redis/MinIO，仅绑定 `127.0.0.1:3000`） |
+| `Caddyfile` | 边缘 TLS 与反向代理配置（`/api/*` 设置 `flush_interval -1` 与 `X-Accel-Buffering: no`，封禁 `/metrics*`） |
+| `.env.example` | 环境变量模板（含必填安全项与可选 Langfuse 配置段） |
+| `deploy.sh` | 自动化发布脚本：`pg_dump` 快照 → `salon check` → `salon migrate up` → 滚动替换 → `/readyz` 冒烟校验 → 失败自动回滚 |
+| `observability/prometheus.yml` | Prometheus 内部指标抓取配置（对应 `METRICS_ADDR=127.0.0.1:9090`） |
+| `observability/otel-collector.yaml` | OpenTelemetry Collector OTLP/HTTP 转发配置 |
+
+---
+
+## 1. 首次初始化
+
+1. 复制环境模板并填写生产密钥：
+   ```bash
+   cp deploy/.env.example deploy/.env
+   chmod 600 deploy/.env
+   # 生成 JWT_SECRET（>=32 字节）与数据库强密码
+   openssl rand -base64 48
+   ```
+   - 生产务必填写真实域名 `SITE_ADDRESS=salon.example.com` 和 `ACME_EMAIL=ops@example.com` 以启用自动 HTTPS。
+   - **严禁**在生产设置 `DEV_MODE=1`、`WECHAT_FAKE=1`、`GROUPBUY_FAKE_PLATFORMS` 或 `DEV_CLOCK_*`（后端启动和 `salon check` 会强制拦截）。
+
+2. 执行迁移并初始化首家门店与老板账号：
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d postgres
+   docker compose --env-file deploy/.env -f deploy/compose.prod.yml run --rm migrate
+   docker compose --env-file deploy/.env -f deploy/compose.prod.yml run --rm --no-deps \
+     -e BOOTSTRAP_PASSWORD='CHANGE_ME_OWNER_PASSWORD' backend \
+     bootstrap -tenant 我的门店 -store 总店 -owner-name 王老板 -owner-number 001 -owner-account boss
+   ```
+
+3. 启动完整生产栈：
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d
+   ```
+
+---
+
+## 2. 零停机发布与自动回滚
+
+推荐使用 CI 产出的 `release-manifest.json`（包含全部 5 个镜像的不可变 `@sha256:` 摘要）进行发布：
+
+```bash
+deploy/deploy.sh --env-file deploy/.env --manifest release-manifest.json
+```
+
+也可显式指定单个镜像摘要：
+
+```bash
+deploy/deploy.sh --env-file deploy/.env \
+  --backend-image ghcr.io/wzhlinhai/salon-backend@sha256:... \
+  --admin-image ghcr.io/wzhlinhai/salon-admin@sha256:...
+```
+
+发布流程：
+1. 记录当前运行中容器的不可变摘要至 `deploy/.last-good-release.env`。
+2. 对核心数据库执行 `pg_dump -Fc` 快照并保存到 `deploy/backups/pre-deploy-<timestamp>.dump`。
+3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、JWT 熵、数据库可达性、AI/OTLP/Langfuse 密钥配对与边车 socket；仅允许存在待执行迁移）。
+4. 运行一次性 `salon migrate up`（由 `pg_advisory_lock` 保证并发安全），随后再次运行 `salon check` 确认全项 `PASS`。
+5. 滚动重建 `backend` 并轮询 `/readyz`（通过容器内 `/healthcheck` 探针），健康后再切换 `admin` 和 `caddy`。
+6. 若替换或 `/readyz` 冒烟超时失败，脚本自动切回 `.last-good-release.env` 中的上一版镜像摘要并复验 `/readyz`。
+
+> **数据库迁移策略**：所有新迁移受 `scripts/check_migrations.py` Expand-Contract 策略保护（禁止未经 `-- allow-destructive` 声明的破坏性 DDL），确保老版本二进制可直接无损回滚。若需从部署前快照恢复：
+> ```bash
+> docker compose --env-file deploy/.env -f deploy/compose.prod.yml exec -T postgres \
+>   pg_restore --clean --if-exists -U salon -d salon < deploy/backups/pre-deploy-<timestamp>.dump
+> ```
+
+---
+
+## 3. 可选自托管 Langfuse 追踪（Opt-In）
+
+> **资源与隐私警告**：
+> - 自托管 Langfuse v3 会额外拉起 6 个容器（Web、Worker、ClickHouse、独立 Postgres、Redis、MinIO），建议仅在 **>= 8–16 GiB 内存** 的主机启用，避免 4–8 GiB 小内存 VPS 触发 OOM 影响核心业务库。
+> - Langfuse Web 仅绑定 `127.0.0.1:3000`，请通过 SSH 隧道（`ssh -L 3000:127.0.0.1:3000 user@host`）或内网零信任代理访问，**绝不公网暴露**，也**绝不指向 Langfuse Cloud**。
+> - `AI_OTEL_CAPTURE_CONTENT` 默认保持 `off`（仅采集去标识后的调用拓扑、延迟与 token 指标，不落库正文）。
+
+启用方式：
+1. 在 `deploy/.env` 中补全 `LANGFUSE_*` 配置段（尤其是 64 位十六进制 `LANGFUSE_ENCRYPTION_KEY` 与 `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY`）。
+2. 叠加启动：
+   ```bash
+   docker compose --env-file deploy/.env \
+     -f deploy/compose.prod.yml \
+     -f deploy/compose.langfuse.yml up -d
+   ```
+   或随发布脚本一起部署：
+   ```bash
+   deploy/deploy.sh --env-file deploy/.env --manifest release-manifest.json --with-langfuse
+   ```
+
+---
+
+## 4. 指标与日志观测
+
+- **结构化 JSON 日志**：默认 `LOG_FORMAT=json`，自动注入 `trace_id` / `span_id` 与请求 `request_id`，不包含姓名、手机号或令牌。
+- **内部 Prometheus 指标**：`METRICS_ADDR=127.0.0.1:9090` 仅在独立内部端口暴露 `/metrics`（不会挂在公网 `:8080` 上，且 `Caddyfile` 对 `/metrics*` 返回 404）。参考 `deploy/observability/prometheus.yml`。
+- **外部告警 Webhook**：配置 `ALERT_WEBHOOK_URL`（及可选 `ALERT_WEBHOOK_SECRET` 用于 HMAC-SHA256 `X-Salon-Signature` 验签）后，异常触发与恢复将发送零 PII 告警载荷。

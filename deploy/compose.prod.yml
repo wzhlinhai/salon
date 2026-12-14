@@ -1,0 +1,328 @@
+# Salon 生产部署编排（不包含 Langfuse；需要 Langfuse 追踪时请显式叠加 deploy/compose.langfuse.yml）。
+# 用法：
+#   docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d
+# 叠加可选自托管 Langfuse（仅限 >= 8–16 GiB 内存主机）：
+#   docker compose --env-file deploy/.env -f deploy/compose.prod.yml -f deploy/compose.langfuse.yml up -d
+
+name: salon-prod
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-salon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-salon}
+      TZ: Asia/Shanghai
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-8MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-100}
+      - -c
+      - log_min_duration_statement=500
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks:
+      - backend_net
+    mem_limit: ${PG_MEM_LIMIT:-1g}
+    cpus: "${PG_CPUS:-1.0}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-salon} -d ${POSTGRES_DB:-salon} && psql -U ${POSTGRES_USER:-salon} -d ${POSTGRES_DB:-salon} -tAc 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  migrate:
+    image: ${SALON_BACKEND_IMAGE:-ghcr.io/wzhlinhai/salon-backend:latest}
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-salon}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-salon}?sslmode=disable
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TZ: Asia/Shanghai
+    command: ["migrate", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend_net
+    mem_limit: 256m
+    cpus: "0.5"
+
+  backend:
+    image: ${SALON_BACKEND_IMAGE:-ghcr.io/wzhlinhai/salon-backend:latest}
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-salon}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-salon}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET (at least 32 bytes) is required}
+      HTTP_ADDR: ":8080"
+      METRICS_ADDR: ${METRICS_ADDR:-127.0.0.1:9090}
+      TOKEN_TTL: ${TOKEN_TTL:-12h}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-45s}
+      SHUTDOWN_DRAIN_DELAY: ${SHUTDOWN_DRAIN_DELAY:-2s}
+      DB_MAX_CONNS: ${DB_MAX_CONNS:-20}
+      DB_MIN_CONNS: ${DB_MIN_CONNS:-2}
+      DB_MAX_CONN_LIFETIME: ${DB_MAX_CONN_LIFETIME:-30m}
+      DB_MAX_CONN_IDLE_TIME: ${DB_MAX_CONN_IDLE_TIME:-5m}
+      DB_HEALTH_CHECK_PERIOD: ${DB_HEALTH_CHECK_PERIOD:-30s}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_CONTEXT_WINDOW: ${AI_CONTEXT_WINDOW:-1000000}
+      AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
+      AI_MODEL_PRICES: ${AI_MODEL_PRICES:-}
+      AI_AGENT: ${AI_AGENT:-off}
+      AI_CONSTRAINTS_OFF: ${AI_CONSTRAINTS_OFF:-}
+      AI_MCP_SERVERS: ${AI_MCP_SERVERS:-}
+      AI_OTEL_CAPTURE_CONTENT: ${AI_OTEL_CAPTURE_CONTENT:-off}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+      WECHAT_APPID: ${WECHAT_APPID:-}
+      WECHAT_SECRET: ${WECHAT_SECRET:-}
+      PLATFORM_CONN_KEY: ${PLATFORM_CONN_KEY:-}
+      PLATFORM_LOGIN_URL_MEITUAN: ${PLATFORM_LOGIN_URL_MEITUAN:-}
+      PLATFORM_LOGIN_URL_DIANPING: ${PLATFORM_LOGIN_URL_DIANPING:-}
+      ANALYSIS_SOCKET: /run/salon/analysis/analysis.sock
+      BROWSER_SOCKET: /run/salon/browser/browser.sock
+      TZ: Asia/Shanghai
+    volumes:
+      - analysis_sock:/run/salon/analysis
+      - browser_sock:/run/salon/browser
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      analysisexec:
+        condition: service_started
+      browser:
+        condition: service_started
+    networks:
+      - backend_net
+      - edge_net
+    mem_limit: ${BACKEND_MEM_LIMIT:-512m}
+    cpus: "${BACKEND_CPUS:-1.0}"
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "/healthcheck", "127.0.0.1:8080", "/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
+
+  admin:
+    image: ${SALON_ADMIN_IMAGE:-ghcr.io/wzhlinhai/salon-admin:latest}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      API_UPSTREAM: backend:8080
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - edge_net
+    mem_limit: 128m
+    cpus: "0.5"
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      backend:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    networks:
+      - edge_net
+    mem_limit: 128m
+    cpus: "0.5"
+    pids_limit: 64
+
+  # 数据分析沙箱（ADR-0016）：与 scripts/dev.sh 保持一致的零网络、只读根、6 项最小能力、SysV IPC 归零隔离。
+  analysisexec:
+    image: ${SALON_ANALYSISEXEC_IMAGE:-ghcr.io/wzhlinhai/salon-analysisexec:latest}
+    restart: unless-stopped
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      kernel.shmmax: "0"
+      kernel.shmall: "0"
+      kernel.msgmni: "0"
+      kernel.sem: "0 0 0 0"
+    tmpfs:
+      - /work:rw,noexec,nosuid,size=256m,mode=0755
+    volumes:
+      - analysis_sock:/sock
+    command:
+      - -listen
+      - unix:/sock/analysis.sock
+      - -socket-mode
+      - "0600"
+      - -socket-uid
+      - "65532"
+      - -socket-gid
+      - "65532"
+      - -wall
+      - ${ANALYSIS_WALL:-60s}
+    cpus: "1.0"
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 128
+    shm_size: 16m
+
+  # AI 浏览器出站代理（ADR-0017）：scratch 镜像、65534 非 root、仅允许白名单域名出站。
+  browserproxy:
+    image: ${SALON_BROWSERPROXY_IMAGE:-ghcr.io/wzhlinhai/salon-browserproxy:latest}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - -listen
+      - ":3128"
+      - -allow
+      - ${BROWSER_ALLOW_DOMAINS:-}
+    networks:
+      - browser_internal
+      - browser_egress
+    cpus: "0.5"
+    mem_limit: 64m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "/browserproxy", "-probe", "127.0.0.1:3128"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # AI 浏览器沙箱（ADR-0017）：只接入无网桥 IPv4 的内部网络，唯一出站路径为 browserproxy，通过 Unix socket 与后端通信。
+  browser:
+    image: ${SALON_BROWSER_IMAGE:-ghcr.io/wzhlinhai/salon-browser:latest}
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    volumes:
+      - browser_sock:/sock
+    command:
+      - --listen
+      - /sock/browser.sock
+      - --proxy
+      - http://browserproxy:3128
+      - --write-words
+      - ${BROWSER_WRITE_WORDS:-}
+      - --post-allow
+      - ${BROWSER_POST_ALLOW:-}
+      - --max-sessions
+      - ${BROWSER_MAX_SESSIONS:-4}
+      - --idle-seconds
+      - ${BROWSER_IDLE_SECONDS:-600}
+    depends_on:
+      browserproxy:
+        condition: service_healthy
+    networks:
+      - browser_internal
+    cpus: "1.0"
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 512
+    shm_size: 256m
+
+networks:
+  backend_net:
+    internal: true
+  edge_net:
+    driver: bridge
+  browser_internal:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  browser_egress:
+    driver: bridge
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  analysis_sock:
+  browser_sock:
