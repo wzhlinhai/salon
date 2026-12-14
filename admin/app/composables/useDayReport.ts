@@ -31,7 +31,9 @@ export function useDayReport<T>(fetch: (from: string, to: string) => Promise<{ d
     loading.value = true
     failed.value = false
     try {
+      // 响应正文损坏时，解析也会抛错。沿用读取失败分支，不能把上期数据留在新日期下。
       const { data, error } = await fetch(range.value.from, range.value.to)
+        .catch((error: unknown) => ({ data: undefined, error }))
       if (!current()) return
       if (!data) {
         failed.value = true

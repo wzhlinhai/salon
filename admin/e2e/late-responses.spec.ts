@@ -126,6 +126,17 @@ test('切换业绩区间后，不能用旧表的员工行打开新期间的明�
   await expect(detail).toContainText('项目 ¥120')
   await expect(detail.getByTestId('staff-performance-list')).toContainText('2025-02-01')
   await expect(detail.getByTestId('staff-performance-list')).toContainText('¥120.00')
+
+  // 换回原来区间时，即使服务返回 200 但正文损坏，也不能恢复上期的表格。
+  await page.route('**/api/ops/get_staff_report', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{'
+  }), { times: 1 })
+  await page.getByTestId('range-later').click()
+  const error = page.getByTestId('load-error')
+  await expect(error).toContainText('报表加载失败')
+  await expect(row).toHaveCount(0)
+  await error.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(row).toContainText('¥300')
 })
 
 test('交错添加关键词和公众号，迟到的旧名单不删新行，提交后输入的下一项还在', async ({ page }) => {
