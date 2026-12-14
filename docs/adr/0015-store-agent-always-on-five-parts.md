@@ -4,7 +4,7 @@ status: accepted
 
 # 门店 AI 照 Anthropic always-on 的五个组件搭：事件系统、定时器、记忆、权限、通知
 
-店主 2026-11-27 认可了这套架构，要求照 Anthropic《[Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)》做，尽量不改原文，只在两种情况下改：不改就会在我们这里出问题，或者原文没说到。依据见[五篇资料调研](../research/2026-11-27-agent-architecture-readings.md)和[企业 agent 架构调研](../research/2026-11-27-enterprise-agent-architecture.md)。
+店主 2026-11-27 认可了这套架构，要求照 Anthropic《[Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)》做，尽量不改原文，只在两种情况下改：不改就会在我们这里出问题，或者原文没说到。
 
 本 ADR 取代 [ADR-0012](0012-ai-reminders-rule-triggered-observe-first.md) 的"要不要提醒由规则决定，不由 AI 决定"：以后由门店 AI 在运行里判断要不要说、说给谁。ADR-0012 的规则引擎、冷却、每日上限和观察档随旧代码删除（#401）：去重由通知的替换、接话题和撤回承担，条数由每次汇总合成一条承担。
 

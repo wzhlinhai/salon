@@ -8,8 +8,8 @@ status: superseded by ADR-0015
 
 店主要的是工作上的 personal agent：不等人来问，AI 自己盯着店里的事，到点提醒该管的人，能起草的先起草好，人点头就行（2026-11-27）。本 ADR 定下它怎么被触发、提醒谁、能做到哪一步。依据见两篇调研：
 
-- [主动 agent 调研](../research/2026-11-20-proactive-agents.md)：规则决定触发、先观察后放权、打扰的代价大于漏帮一次；
-- [开源 personal agent 调研](../research/2026-11-27-open-source-personal-agents.md)：模型之前有一道确定的门、确定性去重键、冷却、次数和过期参数、失败不静默也不刷屏。
+- 主动 agent 调研（2026-11-20，已随本 ADR 归档）：规则决定触发、先观察后放权、打扰的代价大于漏帮一次；
+- 开源 personal agent 调研（2026-11-27，已随本 ADR 归档）：模型之前有一道确定的门、确定性去重键、冷却、次数和过期参数、失败不静默也不刷屏。
 
 店主已于 2026-11-27 确认以下做法；标注"可设置"的是门店设置（[ADR-0002](0002-business-rules-are-per-store-settings.md)）。
 

@@ -64,14 +64,14 @@
 
 - **Node / TypeScript 全栈**：考虑过。Node 的一个优势是支付宝官方支持 Node.js SDK。但微信 V2 付款码和收钱吧无论哪种语言都要自写或用社区库，这个优势不足以抵消。账务需要显式 SQL、强类型和精确小数，单店部署一个二进制也更简单。mms 在同一领域验证过 Go + sqlc + RLS 的组合。
 - **Java / Spring（fuint 的技术栈）**：体量大，单店不需要。
-- **复用 mms 或 fuint 的代码**：两者都是 AGPL-3.0，闭源 SaaS 不能用。只借鉴设计思路，与 [早前决定](../research/2026-10-18-early-discussion.md) 一致。
+- **复用 mms 或 fuint 的代码**：两者都是 AGPL-3.0，闭源 SaaS 不能用，只借鉴设计思路。
 
 ## 小程序的配套条件
 
 - 顾客端类目：生活服务 > 丽人服务 > 美发（无资质要求）。员工端：商业服务 > 企业管理（无资质要求）。
 - P0 的顾客端只查余额、看明细，不做在线充值或购卡，因此不需要预付卡类目。这一点如果改变，要重新评估。
 - 提交审核时要给审核员一个员工测试账号。
-- 小程序备案、ICP 备案、HTTPS 是上线前的平台门槛，见 `research/miniprogram-launch` 分支的调研。
+- 小程序备案、ICP 备案、HTTPS 是上线前的平台门槛，见 [小程序认证、备案与部署条件](../research/2026-10-18-miniprogram-launch.md)。
 
 ## 部署与开发环境
 
@@ -90,4 +90,4 @@
 - 团购已定无限聚核（过渡），AI 已定 DeepSeek V4.1 Flash，托管定为阿里云。收款通道做成可选，门店设置里启用哪些不需要现在定。乐刷和银联的接入方式还需要调研。
 - 调研中的版本号和许可证是 2026-10-19 查询的结果。实现时要锁定版本，并在 `go.mod`、`package.json` 中记录。
 - 复用原则：能用 MIT、Apache-2.0、BSD 许可的开源库就直接用，不重复造轮子。业务规则（账务、业绩、提成、轮牌、开单、草稿）自己写。AGPL 项目（mms、fuint、OCA commission）只借鉴思路，不引入代码。
-- 来源：`research/open-source-salon-systems`、`research/payments-and-hardware`、`research/shouqianba-integration`、`research/group-buy-aggregators`、`research/llm-selection`、`research/miniprogram-launch` 分支上 `docs/research/` 下的 2026-10-18 调研文档。
+- 来源：`docs/research/` 下 2026-10-18 的开源美业系统、收款与硬件、收钱吧、团购聚合和小程序上线调研文档。
