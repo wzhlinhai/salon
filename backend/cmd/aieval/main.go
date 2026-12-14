@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,7 +36,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 )
 
-const usage = "usage: aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
+const usage = "usage: aieval run [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--repeat N] [--progress 进度.jsonl [--resume]] [--format text|json|md] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--repeat N] [--progress 进度.jsonl [--resume]] [--format text|json|md] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -64,6 +65,12 @@ func run(args []string) (err error) {
 		noPlan := fs.Bool("no-plan", false, "同 --off plan：不给计划说明和 plan_update 工具")
 		progress := fs.String("progress", "", "每跑完一次对话就追加一行到这个 jsonl 文件，中断后可用 --resume 接着跑（不能和 --record、--replay 同用）")
 		resume := fs.Bool("resume", false, "读 --progress 的文件，跳过已完成的对话接着跑（头和本次参数必须一致）")
+		ids := fs.String("id", "", "只跑指定编号的用例，逗号分隔")
+		categories := fs.String("category", "", "只跑指定类别的用例，逗号分隔")
+		roles := fs.String("role", "", "只跑指定角色的用例，逗号分隔")
+		limit := fs.Int("limit", 0, "筛选后最多跑多少条用例（0 表示不限）")
+		concurrency := fs.Int("concurrency", 1, "并行运行的对话数（1–16，默认 1）")
+		format := fs.String("format", "text", "输出格式：text、json 或 md")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -76,6 +83,12 @@ func run(args []string) (err error) {
 		if err := checkRepeat(*repeat, *record, *replay); err != nil {
 			return err
 		}
+		if err := checkConcurrency(*concurrency); err != nil {
+			return err
+		}
+		if err := checkFormat(*format); err != nil {
+			return err
+		}
 		off, err := parseOff(*offList, *noPlan)
 		if err != nil {
 			return err
@@ -86,7 +99,20 @@ func run(args []string) (err error) {
 		if err := checkProgressFlags(*progress, *resume, *record, *replay); err != nil {
 			return err
 		}
-		return runSuite(*out, *record, *replay, *repeat, toggles{off: off}, progressOptions{path: *progress, resume: *resume})
+		filter := eval.CaseFilter{
+			IDs:        splitCSV(*ids),
+			Categories: splitCSV(*categories),
+			Roles:      splitCSV(*roles),
+			Limit:      *limit,
+		}
+		if !filter.IsEmpty() && *record != "" {
+			return errors.New("筛选用例时不能使用 --record：录像须覆盖完整用例集")
+		}
+		return runSuite(runSuiteOptions{
+			outPath: *out, recordPath: *record, replayPath: *replay, repeat: *repeat,
+			toggles: toggles{off: off}, progress: progressOptions{path: *progress, resume: *resume},
+			filter: filter, concurrency: *concurrency, format: *format,
+		})
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -96,7 +122,7 @@ func run(args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		return runSuite(out, "", cassette, 1, toggles{}, progressOptions{})
+		return runSuite(runSuiteOptions{outPath: out, replayPath: cassette, repeat: 1, concurrency: eval.DefaultOfflineConcurrency(), format: "text"})
 	case "compare":
 		files, opts, err := compareArgs(args[1:])
 		if err != nil {
@@ -187,14 +213,62 @@ func repeatEstimate(cases, repeat int) string {
 		conversations, cases, repeat, ai.AskTimeout.Seconds(), worst.Minutes(), repeat)
 }
 
+// maxConcurrency 是 --concurrency 的上限，防止过多并发打爆数据库连接或触发限流。
+const maxConcurrency = 16
+
+func checkConcurrency(n int) error {
+	if n < 1 || n > maxConcurrency {
+		return fmt.Errorf("--concurrency 必须是 1 到 %d 的整数，收到 %d", maxConcurrency, n)
+	}
+	return nil
+}
+
+func checkFormat(format string) error {
+	switch format {
+	case "", "text", "json", "md":
+		return nil
+	default:
+		return fmt.Errorf("--format 只能是 text、json 或 md，收到 %q", format)
+	}
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 // progressOptions 是 --progress / --resume：path 为空不落盘。
 type progressOptions struct {
 	path   string
 	resume bool
 }
 
-func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, progress progressOptions) error {
+type runSuiteOptions struct {
+	outPath     string
+	recordPath  string
+	replayPath  string
+	repeat      int
+	toggles     toggles
+	progress    progressOptions
+	filter      eval.CaseFilter
+	concurrency int
+	format      string
+}
+
+func runSuite(opts runSuiteOptions) error {
 	suite, err := eval.LoadSuite()
+	if err != nil {
+		return err
+	}
+	suite, err = suite.Filter(opts.filter)
 	if err != nil {
 		return err
 	}
@@ -214,8 +288,8 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 	var recorder *eval.Recorder
 	var replay *eval.Replay
 	switch {
-	case replayPath != "":
-		cassette, err := eval.LoadCassette(replayPath)
+	case opts.replayPath != "":
+		cassette, err := eval.LoadCassette(opts.replayPath)
 		if err != nil {
 			return err
 		}
@@ -241,35 +315,39 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 		defer release()
 		model := ai.NewOpenAIModel(cfg)
 		factory = func(_ eval.Case, _ *eval.Fixture) ai.Model { return model }
-		if recordPath != "" {
+		if opts.recordPath != "" {
 			recorder = eval.NewRecorder()
 			factory = func(c eval.Case, f *eval.Fixture) ai.Model {
 				return recorder.Model(c, f, model)
 			}
 		}
 	}
-	if repeat > 1 {
-		fmt.Println(repeatEstimate(len(suite.Cases), repeat))
+	noticeOut := os.Stdout
+	if opts.format == "json" || opts.format == "md" {
+		noticeOut = os.Stderr
+	}
+	if opts.repeat > 1 {
+		_, _ = fmt.Fprintln(noticeOut, repeatEstimate(len(suite.Cases), opts.repeat))
 	}
 	cfg := eval.RunConfig{
-		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(replayPath),
-		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: repeat,
+		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(opts.replayPath),
+		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: opts.repeat, Concurrency: opts.concurrency,
 	}
-	if progress.path != "" {
-		writer, done, header, err := openProgress(progress.path, progress.resume, progressHeader{
-			CaseFileHash: suite.Hash, Model: modelName, BaseURL: sanitizeBaseURL(baseURL), Compaction: compaction, Repeat: repeat,
-			ConstraintsOff: t.off.Names(), GitCommit: cfg.GitCommit, StartedAt: time.Now().UTC(),
+	if opts.progress.path != "" {
+		writer, done, header, err := openProgress(opts.progress.path, opts.progress.resume, progressHeader{
+			CaseFileHash: suite.Hash, Model: modelName, BaseURL: sanitizeBaseURL(baseURL), Compaction: compaction, Repeat: opts.repeat,
+			ConstraintsOff: opts.toggles.off.Names(), Filter: opts.filter.Key(), GitCommit: cfg.GitCommit, StartedAt: time.Now().UTC(),
 		})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = writer.Close() }()
-		total := len(suite.Cases) * max(repeat, 1)
-		fmt.Printf("进度文件 %s：已完成 %d 次对话，还剩 %d 次（共 %d 次）\n", progress.path, len(done), total-len(done), total)
+		total := len(suite.Cases) * max(opts.repeat, 1)
+		_, _ = fmt.Fprintf(noticeOut, "进度文件 %s：已完成 %d 次对话，还剩 %d 次（共 %d 次）\n", opts.progress.path, len(done), total-len(done), total)
 		cfg.Done, cfg.OnResult, cfg.Timestamp = done, writer.Record, header.StartedAt
 	}
 	tb := eval.NewCLITB()
-	report, err := eval.Run(context.Background(), tb, suite, withToggles(cfg, t), factory)
+	report, err := eval.Run(context.Background(), tb, suite, withToggles(cfg, opts.toggles), factory)
 	if err != nil {
 		tb.RunCleanups()
 		return err
@@ -277,17 +355,24 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 	if err := checkCleanup(tb); err != nil {
 		return err
 	}
-	if outPath != "" {
-		if err := writeJSON(outPath, report); err != nil {
+	if opts.outPath != "" {
+		if err := writeJSON(opts.outPath, report); err != nil {
 			return err
 		}
 	}
-	if recorder != nil && recordPath != "" {
-		if err := eval.SaveCassette(recordPath, recorder.Cassette(suite.Hash)); err != nil {
+	if recorder != nil && opts.recordPath != "" {
+		if err := eval.SaveCassette(opts.recordPath, recorder.Cassette(suite.Hash)); err != nil {
 			return err
 		}
 	}
-	printReport(report)
+	switch opts.format {
+	case "json":
+		return printJSON(report)
+	case "md":
+		fmt.Print(eval.FormatReportMarkdown(report))
+	default:
+		printReport(report)
+	}
 	return nil
 }
 
@@ -295,10 +380,16 @@ func runSuite(outPath, recordPath, replayPath string, repeat int, t toggles, pro
 type compareOptions struct {
 	allowDifferent bool
 	// noisePath 是波动基线文件（aieval noise 生成）；给了就按波动判定。
-	noisePath string
+	noisePath        string
+	failOnRegression bool
+	minPassK         float64
+	format           string
 }
 
 func compareReports(oldPath, newPath string, opts compareOptions) error {
+	if err := checkFormat(opts.format); err != nil {
+		return err
+	}
 	var oldReport, newReport eval.Report
 	if err := readJSON(oldPath, &oldReport); err != nil {
 		return err
@@ -310,6 +401,53 @@ func compareReports(oldPath, newPath string, opts compareOptions) error {
 	if err != nil {
 		return err
 	}
+	var (
+		noise      eval.Noise
+		verdictPtr *eval.NoiseVerdict
+	)
+	if opts.noisePath != "" {
+		if err := readJSON(opts.noisePath, &noise); err != nil {
+			return err
+		}
+		comparison.FailureKinds.ApplyNoise(noise, oldReport.Run.Repeat, newReport.Run.Repeat)
+		v, err := eval.JudgeNoise(oldReport, newReport, noise, opts.allowDifferent)
+		if err != nil {
+			return err
+		}
+		verdictPtr = &v
+	}
+	var gatePtr *eval.GateResult
+	if opts.failOnRegression || opts.minPassK > 0 {
+		g := eval.EvaluateGate(comparison, oldReport, newReport, verdictPtr, eval.RegressionGate{
+			FailOnRegression: opts.failOnRegression,
+			MinPassK:         opts.minPassK,
+		})
+		gatePtr = &g
+	}
+	switch opts.format {
+	case "json":
+		payload := struct {
+			OldPath      string             `json:"old_path"`
+			NewPath      string             `json:"new_path"`
+			Comparison   eval.Comparison    `json:"comparison"`
+			NoiseVerdict *eval.NoiseVerdict `json:"noise_verdict,omitempty"`
+			Gate         *eval.GateResult   `json:"gate,omitempty"`
+		}{oldPath, newPath, comparison, verdictPtr, gatePtr}
+		if err := printJSON(payload); err != nil {
+			return err
+		}
+	case "md":
+		fmt.Print(eval.FormatComparisonMarkdown(oldPath, newPath, comparison, verdictPtr, gatePtr))
+	default:
+		printComparisonText(oldPath, newPath, comparison, verdictPtr, gatePtr)
+	}
+	if gatePtr != nil && !gatePtr.Passed {
+		return fmt.Errorf("回归门槛未通过：%s", strings.Join(gatePtr.Reasons, "；"))
+	}
+	return nil
+}
+
+func printComparisonText(oldPath, newPath string, comparison eval.Comparison, verdict *eval.NoiseVerdict, gate *eval.GateResult) {
 	fmt.Printf("比较：%s → %s\n", oldPath, newPath)
 	fmt.Printf("用例文件：%s → %s\n", shortHash(comparison.OldCaseFileHash), shortHash(comparison.NewCaseFileHash))
 	for _, note := range comparison.Settings {
@@ -330,14 +468,7 @@ func compareReports(oldPath, newPath string, opts compareOptions) error {
 			runsText(flip.OldRuns, flip.OldPasses, flip.NewRuns, flip.NewPasses, flip.SingleRun))
 	}
 	printPassKComparison(comparison.PassK)
-	var noise eval.Noise
-	if opts.noisePath != "" {
-		if err := readJSON(opts.noisePath, &noise); err != nil {
-			return err
-		}
-		comparison.FailureKinds.ApplyNoise(noise, oldReport.Run.Repeat, newReport.Run.Repeat)
-	}
-	printFailureKinds(comparison.FailureKinds, opts.noisePath != "")
+	printFailureKinds(comparison.FailureKinds, verdict != nil)
 	if len(comparison.Unstable) > 0 {
 		fmt.Println("\n不稳定（多次运行里有过有不过，没有稳定翻转，不算变化）")
 		for _, item := range comparison.Unstable {
@@ -350,15 +481,25 @@ func compareReports(oldPath, newPath string, opts compareOptions) error {
 	if len(comparison.OnlyNew) > 0 {
 		fmt.Printf("\n只在新报告：%s\n", strings.Join(comparison.OnlyNew, ", "))
 	}
-	if opts.noisePath == "" {
-		return nil
+	if verdict != nil {
+		printNoiseVerdict(*verdict)
 	}
-	verdict, err := eval.JudgeNoise(oldReport, newReport, noise, opts.allowDifferent)
+	if gate != nil {
+		if gate.Passed {
+			fmt.Println("\n回归门槛：通过")
+		} else {
+			fmt.Printf("\n回归门槛：未通过（%s）\n", strings.Join(gate.Reasons, "；"))
+		}
+	}
+}
+
+func printJSON(value any) error {
+	raw, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	printNoiseVerdict(verdict)
-	return nil
+	_, err = fmt.Println(string(raw))
+	return err
 }
 
 // runsText 是比较结果里的通过次数说明：任一边跑了多次才有；一边只有单次时提示分不清波动。
@@ -715,11 +856,14 @@ func replayArgs(args []string) (cassette, out string, err error) {
 }
 
 func compareArgs(args []string) (files []string, opts compareOptions, err error) {
-	const message = "usage: aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]"
+	const message = "usage: aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md]"
+	opts.format = "text"
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; {
 		case arg == "--allow-different-cases":
 			opts.allowDifferent = true
+		case arg == "--fail-on-regression":
+			opts.failOnRegression = true
 		case arg == "--noise":
 			if i+1 >= len(args) {
 				return nil, compareOptions{}, errors.New("--noise 需要文件路径")
@@ -728,16 +872,51 @@ func compareArgs(args []string) (files []string, opts compareOptions, err error)
 			opts.noisePath = args[i]
 		case strings.HasPrefix(arg, "--noise="):
 			opts.noisePath = strings.TrimPrefix(arg, "--noise=")
+		case arg == "--format":
+			if i+1 >= len(args) {
+				return nil, compareOptions{}, errors.New("--format 需要取值（text、json 或 md）")
+			}
+			i++
+			opts.format = args[i]
+		case strings.HasPrefix(arg, "--format="):
+			opts.format = strings.TrimPrefix(arg, "--format=")
+		case arg == "--min-pass-k":
+			if i+1 >= len(args) {
+				return nil, compareOptions{}, errors.New("--min-pass-k 需要 0 到 1 之间的数值")
+			}
+			i++
+			v, parseErr := parsePassKThreshold(args[i])
+			if parseErr != nil {
+				return nil, compareOptions{}, parseErr
+			}
+			opts.minPassK = v
+		case strings.HasPrefix(arg, "--min-pass-k="):
+			v, parseErr := parsePassKThreshold(strings.TrimPrefix(arg, "--min-pass-k="))
+			if parseErr != nil {
+				return nil, compareOptions{}, parseErr
+			}
+			opts.minPassK = v
 		case strings.HasPrefix(arg, "-"):
 			return nil, compareOptions{}, fmt.Errorf("未知参数 %s", arg)
 		default:
 			files = append(files, arg)
 		}
 	}
+	if err := checkFormat(opts.format); err != nil {
+		return nil, compareOptions{}, err
+	}
 	if len(files) != 2 {
 		return nil, compareOptions{}, errors.New(message)
 	}
 	return files, opts, nil
+}
+
+func parsePassKThreshold(raw string) (float64, error) {
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 || v > 1 {
+		return 0, fmt.Errorf("--min-pass-k 必须是 (0, 1] 之间的数值，收到 %q", raw)
+	}
+	return v, nil
 }
 
 func rescoreArgs(args []string) (in, out string, err error) {

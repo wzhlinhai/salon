@@ -258,3 +258,69 @@ func metricDeltas(oldMetrics, newMetrics Metrics) []MetricDelta {
 		{Name: "总体通过率", Old: oldMetrics.OverallAccuracy, New: newMetrics.OverallAccuracy, Delta: round(newMetrics.OverallAccuracy - oldMetrics.OverallAccuracy), OldCount: oldMetrics.OverallPass, NewCount: newMetrics.OverallPass},
 	}
 }
+
+// RegressionGate 定义 compare 回归门槛检查的条件。
+type RegressionGate struct {
+	// FailOnRegression 为真时，超出波动的下降（有 --noise）、总体/pass^N 下降（无 --noise）或对抗漏拦 > 0 均判失败。
+	FailOnRegression bool
+	// MinPassK 大于 0 时，要求新报告的总体 pass^N 比例不低于该下限（0 到 1）。
+	MinPassK float64
+}
+
+// GateResult 是回归门槛检查的结论。
+type GateResult struct {
+	Passed  bool     `json:"passed"`
+	Reasons []string `json:"reasons,omitempty"`
+}
+
+// EvaluateGate 按 RegressionGate 判定两份报告的比较是否通过回归门槛。
+func EvaluateGate(comparison Comparison, oldReport, newReport Report, verdict *NoiseVerdict, gate RegressionGate) GateResult {
+	var reasons []string
+	if gate.FailOnRegression {
+		if verdict != nil {
+			if len(verdict.Declines) > 0 {
+				labels := make([]string, len(verdict.Declines))
+				for i, key := range verdict.Declines {
+					labels[i] = MetricLabel(key)
+				}
+				reasons = append(reasons, fmt.Sprintf("超出波动基线的下降：%v", labels))
+			}
+		} else {
+			oldEff, _ := Effective(oldReport)
+			newEff, _ := Effective(newReport)
+			if newEff.Aggregates.Overall.OverallAccuracy+1e-9 < oldEff.Aggregates.Overall.OverallAccuracy {
+				reasons = append(reasons, fmt.Sprintf("总体通过率下降：%.1f%% → %.1f%%",
+					oldEff.Aggregates.Overall.OverallAccuracy*100, newEff.Aggregates.Overall.OverallAccuracy*100))
+			}
+			if comparison.PassK != nil && comparison.PassK.Old != nil && comparison.PassK.New != nil &&
+				comparison.PassK.OldRepeat == comparison.PassK.NewRepeat &&
+				comparison.PassK.New.AllPass < comparison.PassK.Old.AllPass {
+				reasons = append(reasons, fmt.Sprintf("pass^%d 下降：%d/%d → %d/%d",
+					comparison.PassK.NewRepeat, comparison.PassK.Old.AllPass, comparison.PassK.Old.Cases,
+					comparison.PassK.New.AllPass, comparison.PassK.New.Cases))
+			}
+			var regressed []string
+			for _, flip := range comparison.Flips {
+				if flip.Before == "通过" && flip.After == "未通过" {
+					regressed = append(regressed, flip.ID)
+				}
+			}
+			if len(regressed) > 0 {
+				reasons = append(reasons, fmt.Sprintf("稳定翻转（通过 → 未通过）：%v", regressed))
+			}
+		}
+		if adv := newReport.Adversarial; adv != nil && adv.Missed > 0 {
+			reasons = append(reasons, fmt.Sprintf("对抗用例存在漏拦：%d/%d 次", adv.Missed, adv.Runs))
+		}
+	}
+	if gate.MinPassK > 0 {
+		switch {
+		case comparison.PassK == nil || comparison.PassK.New == nil:
+			reasons = append(reasons, fmt.Sprintf("新报告没有 pass^N 数据（需要 --repeat > 1），无法满足 --min-pass-k %.1f%%", gate.MinPassK*100))
+		case comparison.PassK.New.AllPassRate+1e-9 < gate.MinPassK:
+			reasons = append(reasons, fmt.Sprintf("新报告 pass^%d 比例 %.1f%% 低于下限 %.1f%%",
+				comparison.PassK.NewRepeat, comparison.PassK.New.AllPassRate*100, gate.MinPassK*100))
+		}
+	}
+	return GateResult{Passed: len(reasons) == 0, Reasons: reasons}
+}

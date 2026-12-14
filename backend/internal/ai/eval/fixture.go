@@ -34,8 +34,14 @@ var fixtureSource embed.FS
 
 var fixtureNow = time.Date(2026, 11, 10, 12, 0, 0, 0, settings.Location)
 
-// Seed 新建一个隔离的门店并写入评测数据。
+// Seed 新建一个隔离的门店并写入评测数据（进程内首次初始化模板后按库克隆，互不影响）。
 func Seed(t testing.TB) *Fixture {
+	t.Helper()
+	return seedFromTemplate(t)
+}
+
+// seedFresh 从空库通过真实业务操作写入完整评测门店数据，用于构造模板库。
+func seedFresh(t testing.TB) *Fixture {
 	t.Helper()
 	s := optest.OpenShop(t)
 	s.SetNow(fixtureNow)
