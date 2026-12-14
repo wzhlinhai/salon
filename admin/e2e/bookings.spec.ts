@@ -127,7 +127,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   page.on('request', (request) => {
     if (request.url().endsWith('/api/ops/create_appointment')) creates++
   })
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
   await expect(booking).toBeVisible()
   await expect(endInput).toHaveValue('25:00')
   await endInput.fill(end)
@@ -144,7 +144,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
   expect(creates).toBe(1)
@@ -240,7 +240,7 @@ test('时段冲突时显示后端提示', async ({ page }) => {
   await booking.getByLabel('结束时间', { exact: true }).fill(secondEnd)
   await booking.getByLabel('姓名', { exact: true }).fill(`冲突顾客${seeded.suffix}`)
   await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
 
   await expect(page.getByText(`该时段已有预约或占位：${existing.id}`, { exact: true })).toBeVisible()
   await expect(booking).toBeVisible()
@@ -306,7 +306,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await block.getByRole('button', { name: '确认占位', exact: true }).click()
+  await block.getByRole('button', { name: '占住', exact: true }).click()
   await expect(block).not.toBeVisible()
   await reload
 
@@ -560,7 +560,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const name = `本人预约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
   await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
-  await booking.getByRole('button', { name: '确认预约' }).click()
+  await booking.getByRole('button', { name: '约上' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
   await expect(page.getByTestId('booking-day-summary')).toHaveText('我有 1 个预约')
 
@@ -568,7 +568,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const block = page.getByRole('dialog', { name: '私约占位', exact: true })
   await expect(block).toContainText(staff.name)
   await expect(block.getByRole('combobox', { name: '员工' })).toHaveCount(0)
-  await block.getByRole('button', { name: '确认占位' }).click()
+  await block.getByRole('button', { name: '占住' }).click()
   await expect(entry(page, staff.id, '私约占位')).toHaveAttribute('data-entry-status', 'confirmed')
 
   const detail = await openEntry(page, staff.id, name)
@@ -597,7 +597,7 @@ test('前台仍能在预约看板上给其他员工代约', async ({ page }) => 
   const name = `前台代约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
   await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
-  await booking.getByRole('button', { name: '确认预约' }).click()
+  await booking.getByRole('button', { name: '约上' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
 })
 

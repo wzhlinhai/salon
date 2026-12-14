@@ -28,7 +28,8 @@ const tones: Record<SpotArtName, { tone: string, x: number, y: number }> = {
   key: { tone: 'blue', x: 50, y: 52 },
   sign: { tone: 'orange', x: 36, y: 74 },
   bell: { tone: 'blue', x: 48, y: 58 },
-  spike: { tone: 'brown', x: 46, y: 60 }
+  spike: { tone: 'brown', x: 46, y: 60 },
+  tray: { tone: 'yellow', x: 52, y: 58 }
 }
 
 // 不规则色块：绕中心一圈 9 个点，半径随种子起伏，再用二次曲线连圆。种子取名字，每次画出来一样。
@@ -257,6 +258,13 @@ const id = useId()
         <circle cx="60" cy="77" r="5" fill="#fff" />
         <path d="M26 38 l-7 -5 M24 50 h-9 M94 38 l7 -5 M96 50 h9" />
         <path d="M50 34 C47 40 46 48 46 54" stroke-width="1.6" />
+      </template>
+
+      <template v-else-if="name === 'tray'">
+        <path d="M26 48 L36 30 H84 L94 48 V74 C94 77 91 80 88 80 H32 C29 80 26 77 26 74 Z" fill="#fff" />
+        <path d="M26 48 H44 C46 56 52 60 60 60 C68 60 74 56 76 48 H94" />
+        <path d="M44 22 H76 V38 H44 Z" fill="#fff" />
+        <path d="M51 30 H69" />
       </template>
 
       <template v-else>

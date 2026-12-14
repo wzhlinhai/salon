@@ -320,7 +320,7 @@ const emptyTitle = computed(() => {
     :loading="searching && !picking"
     title="搜索"
     :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
-    :ui="{ label: 'text-meta font-normal text-muted', viewport: 'divide-y-0', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
+    :ui="{ modal: 'sm:h-auto sm:max-h-[404px]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
     <template #empty>
       <EmptyState :title="emptyTitle" role="status" @vue:mounted="clearRemovedOption" />

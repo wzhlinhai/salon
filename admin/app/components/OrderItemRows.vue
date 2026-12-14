@@ -82,7 +82,7 @@ function remove(row: OrderItemRow) {
       <UPopover v-else v-model:open="pickerOpen" :content="{ align: 'start', sideOffset: 4 }">
         <button
           type="button"
-          class="inline-flex h-8 items-center gap-2 rounded-full border border-default px-3 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
+          class="inline-flex h-9 items-center gap-2 rounded-md bg-elevated px-3 text-sm text-default transition-colors hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
           data-testid="item-picker-trigger"
         >
           <UIcon name="i-lucide-scissors" class="size-4 shrink-0 text-muted" aria-hidden="true" />

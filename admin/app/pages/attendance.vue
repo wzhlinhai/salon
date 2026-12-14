@@ -298,7 +298,13 @@ onMounted(start)
           @select="selectSummary"
         >
           <!-- 整行可点；名字做成按钮，键盘也能打开这个人的打卡明细。 -->
-          <template #staff-cell="{ row }"><button type="button" class="inline-flex min-h-6 items-center font-medium hover:underline" @click.stop="openSummary(row.original)">{{ row.original.staff.name }}</button><span v-if="!row.original.active" class="text-muted">（离职）</span></template>
+          <template #staff-cell="{ row }">
+            <span class="inline-flex items-center gap-2">
+              <PersonAvatar :name="row.original.staff.name" size="sm" />
+              <button type="button" class="inline-flex min-h-6 items-center font-medium hover:underline" @click.stop="openSummary(row.original)">{{ row.original.staff.name }}</button>
+              <span v-if="!row.original.active" class="text-muted">（离职）</span>
+            </span>
+          </template>
           <!-- 0 次留空，照 Notion 空属性；外层 span 要一直在，插槽空了表格会改显示原始数字。 -->
           <template #attendance_days-cell="{ row }"><span><template v-if="row.original.attendance_days">{{ row.original.attendance_days }}</template></span></template>
           <template #late_count-cell="{ row }"><span class="text-ink-red"><template v-if="row.original.late_count">{{ row.original.late_count }} 次 / {{ row.original.late_minutes }} 分钟</template></span></template>
@@ -353,7 +359,12 @@ onMounted(start)
         <h2 class="sec">员工班次</h2>
         <div class="overflow-x-auto">
           <UTable :data="staffShifts" :columns="staffShiftColumns" :loading="staffShiftsLoading" :aria-busy="staffShiftsLoading" data-testid="staff-shifts-table">
-            <template #staff-cell="{ row }">{{ row.original.staff.name }}{{ row.original.active ? '' : '（离职）' }}</template>
+            <template #staff-cell="{ row }">
+              <span class="inline-flex items-center gap-2">
+                <PersonAvatar :name="row.original.staff.name" size="sm" />
+                <span>{{ row.original.staff.name }}{{ row.original.active ? '' : '（离职）' }}</span>
+              </span>
+            </template>
             <template #current-cell="{ row }">{{ row.original.current ? shiftText(row.original.current.shift) : '未指定' }}</template>
             <template #upcoming-cell="{ row }">
               <div v-for="upcoming in row.original.upcoming" :key="`${upcoming.effective_from}:${upcoming.shift?.id ?? 'none'}`" class="text-sm">

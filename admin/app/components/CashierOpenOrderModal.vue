@@ -280,7 +280,7 @@ defineExpose({ begin, open })
         <template #leading>
           <span class="text-meta text-muted tabular-nums" data-testid="open-order-summary">{{ summary }}</span>
         </template>
-        <UButton :loading="saving" @click="save">开单</UButton>
+        <UButton :disabled="!picked.length" :loading="saving" @click="save">开单</UButton>
       </ModalActions>
     </template>
   </UModal>
