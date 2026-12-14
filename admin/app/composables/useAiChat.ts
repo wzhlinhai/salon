@@ -129,6 +129,7 @@ export function useAiChat() {
       notifyDataChanged(data.changes)
       if (conversation !== conversationId.value) return
       const receipt = entries.value.flatMap(entry => entry.actions ?? []).find(row => row.id === id)
+        ?? streaming.value?.actions?.find(row => row.id === id)
       if (!receipt) return
       Object.assign(receipt, data)
       useToast().add({ title: '已撤回', color: 'success' })
@@ -137,9 +138,9 @@ export function useAiChat() {
     }
   }
 
-  // 先跟着流把 AI 边想边说的字显示出来，读到 done（回答已存库）就交给下面取一次记录；
+  // 先跟着流把 AI 边想边说的字、直接执行的操作和卡片实时显示出来，读到 done（回答已存库）就交给下面取一次记录；
   // 连不上或中途断了也交给下面，照旧每秒取一次。流最多跟到轮询的时限。
-  async function stream(current: number) {
+  async function stream(current: number, notifiedActions: Set<string>) {
     const id = conversationId.value
     if (!id) return
     streamAbort?.abort()
@@ -151,6 +152,10 @@ export function useAiChat() {
         if (current !== generation.value) return
         // 流里来了事件说明还在办：和轮询看到 pending 一样，算 AI 在回话。
         sending.value = true
+        if (event.kind === 'action' && !notifiedActions.has(event.action.id)) {
+          notifiedActions.add(event.action.id)
+          if (event.action.changes?.length) notifyDataChanged(event.action.changes)
+        }
         streaming.value = applyStreamEvent(streaming.value, event)
       })
     } finally {
@@ -161,10 +166,11 @@ export function useAiChat() {
 
   // 等后台的 AI 把这个对话在收件箱里的事办完：先跟流，再照服务端的记录显示。
   async function follow(current: number, target?: DraftEditing | null) {
+    const notifiedActions = new Set<string>()
     try {
-      await stream(current)
+      await stream(current, notifiedActions)
       if (current !== generation.value) return
-      await poll(current, target)
+      await poll(current, target, notifiedActions)
     } finally {
       // 取回的记录和清掉流式文字在同一轮里改，页面不会同时显示两份回答。
       if (current === generation.value) streaming.value = null
@@ -173,9 +179,9 @@ export function useAiChat() {
 
   // 取服务端的记录，还在排队或正在跑（pending）就隔一秒再取。
   // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
-  async function poll(current: number, target?: DraftEditing | null) {
+  async function poll(current: number, target?: DraftEditing | null, alreadyNotified?: ReadonlySet<string>) {
     const known = draftIds(entries.value)
-    const knownActions = actionIds(entries.value)
+    const knownActions = new Set([...actionIds(entries.value), ...(alreadyNotified ?? [])])
     let errors = 0
     for (let round = 0; round < POLL_LIMIT; round++) {
       const id = conversationId.value

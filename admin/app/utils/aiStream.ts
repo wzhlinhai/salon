@@ -3,6 +3,12 @@
 // 工单 #489 起每个事件带 run（这一次发话的运行编号，同一轮相同、下一轮不同；后端没带就是 undefined），
 // done 带结果：ok、drafts（附草稿编号）、failed（附给人看的原因）。字段见 backend/README.md「事件字段」。
 
+import type { components } from '~/utils/api'
+import type { FillCard } from '~/utils/fillCard'
+import type { ResultCard } from '~/utils/resultCard'
+
+export type StreamActionView = components['schemas']['ActionView']
+
 export interface PlanStep {
   step: string
   status: 'pending' | 'in_progress' | 'done'
@@ -18,12 +24,15 @@ export interface StreamDone {
   reason?: string
 }
 
-// AI 正在回的这句：流里来的文字、正在做的事（工具的中文名）和计划清单。存库后由取回的记录替换。
+// AI 正在回的这句：流里来的文字、正在做的事（工具的中文名）、计划清单，以及实时收到的已执行操作、点选卡片和结果卡片。存库后由取回的记录替换。
 // run 是正在显示的这一轮的运行编号（工单 #489）：别的轮的 reset 不清它，新一轮的字从空白开始。
 export interface StreamingReply {
   text: string
   tool: string
   plan: PlanStep[]
+  actions?: StreamActionView[]
+  choices?: FillCard[]
+  cards?: ResultCard[]
   run?: string
 }
 
@@ -31,6 +40,9 @@ export type StreamEvent
   = | { kind: 'delta', text: string, run?: string }
     | { kind: 'tool', label: string, run?: string }
     | { kind: 'plan', items: PlanStep[], run?: string }
+    | { kind: 'action', action: StreamActionView, run?: string }
+    | { kind: 'choices', card: FillCard, run?: string }
+    | { kind: 'card', card: ResultCard, run?: string }
     | { kind: 'reset', run?: string }
     | StreamDone
 
@@ -58,6 +70,10 @@ export function parseSSE(buffer: string): { events: StreamEvent[], rest: string 
   return { events, rest }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
 function toEvent(name: string, raw: string): StreamEvent | null {
   let data: Record<string, unknown>
   try {
@@ -69,6 +85,15 @@ function toEvent(name: string, raw: string): StreamEvent | null {
   if (name === 'delta' && typeof data.text === 'string') return { kind: 'delta', text: data.text, ...run }
   if (name === 'tool' && typeof data.label === 'string') return { kind: 'tool', label: data.label, ...run }
   if (name === 'plan' && Array.isArray(data.items)) return { kind: 'plan', items: (data.items as PlanStep[]).filter(i => typeof i?.step === 'string' && ['pending', 'in_progress', 'done'].includes(i.status)), ...run }
+  if (name === 'action' && isRecord(data.action) && typeof data.action.id === 'string' && typeof data.action.summary === 'string') {
+    return { kind: 'action', action: data.action as unknown as StreamActionView, ...run }
+  }
+  if (name === 'choices' && isRecord(data.card) && typeof data.card.op === 'string') {
+    return { kind: 'choices', card: data.card as unknown as FillCard, ...run }
+  }
+  if (name === 'card' && isRecord(data.card) && typeof data.card.op === 'string' && typeof data.card.kind === 'string') {
+    return { kind: 'card', card: data.card as unknown as ResultCard, ...run }
+  }
   if (name === 'reset') return { kind: 'reset', ...run }
   if (name === 'done') return toDone(data, run)
   return null
@@ -113,6 +138,18 @@ export async function followStream(url: string, token: string | null, signal: Ab
   }
 }
 
+function upsertByKey<T>(list: readonly T[] | undefined, item: T, keyOf: (v: T) => string | undefined): T[] {
+  const prev = list ? [...list] : []
+  const key = keyOf(item)
+  if (!key) return [...prev, item]
+  const index = prev.findIndex(existing => keyOf(existing) === key)
+  if (index >= 0) {
+    prev[index] = item
+    return prev
+  }
+  return [...prev, item]
+}
+
 // 把流里的一条事件叠到正在显示的回答上。没带 run 的（老后端）都当作同一轮。
 // done 不改显示：读到 done 后由调用方取回存库的记录替换。
 export function applyStreamEvent(last: StreamingReply | null, event: StreamEvent): StreamingReply | null {
@@ -120,11 +157,14 @@ export function applyStreamEvent(last: StreamingReply | null, event: StreamEvent
   // reset 只清它指的那一轮；别的轮（比如上一句晚到的重试）不动正在显示的这轮。
   if (event.kind === 'reset') return sameRun ? { text: '', tool: '', plan: [], run: event.run ?? last?.run } : last
   if (event.kind === 'done') return last
-  // 换了一轮：上一轮的字和清单不接着拼，从空白开始。
-  const shown = last && sameRun ? last : { text: '', tool: '', plan: [] }
+  // 换了一轮：上一轮的字、清单和实时卡片不接着拼，从空白开始。
+  const shown: StreamingReply = last && sameRun ? last : { text: '', tool: '', plan: [] }
   const run = event.run ?? shown.run
   if (event.kind === 'delta') return { ...shown, text: shown.text + event.text, tool: '', run }
   // 调工具前说的是过渡话（「我先查一下」），不是回答：换成正在用的工具，回答从工具之后重新显示。
   if (event.kind === 'tool') return { ...shown, text: '', tool: event.label, run }
+  if (event.kind === 'action') return { ...shown, actions: upsertByKey(shown.actions, event.action, a => a.id), run }
+  if (event.kind === 'choices') return { ...shown, choices: upsertByKey(shown.choices, event.card, c => c.tool_call_id), run }
+  if (event.kind === 'card') return { ...shown, cards: upsertByKey(shown.cards, event.card, c => c.tool_call_id), run }
   return { ...shown, plan: event.items, run }
 }

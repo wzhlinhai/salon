@@ -1,27 +1,24 @@
 <script setup lang="ts">
 import { MAX_MESSAGE } from '~/composables/useAiChat'
+import { fieldQuestion } from '~/utils/fillCard'
+import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 
 // 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
+const route = useRoute()
 const intro = '查询和分析不用确认。部分更改直接执行，草稿需确认。'
 const rewindLabel = '撤回这条及之后的消息，不撤销更改'
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 
-// 还没说话时列几件常用的事（照 Notion AI 面板的入口列表），按本人权限出。
+// 还没说话时按当前页面上下文和本人权限出快捷入口（照 Notion AI 面板的入口列表）。
 // 要起草的（开单、预约、充值）点了先把开头填进输入框，上面一行提示要说什么，人补完再发；只是问数的直接发。
-interface Quick { label: string, icon: string, prefix?: string, hint?: string, ask?: string }
-const quick = computed<Quick[]>(() => ([
-  can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '说顾客、项目和做的人，比如「陈女士 剪发 小王做」' },
-  can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '说顾客、时间和项目，比如「陈女士 明天下午 3 点 剪发」' },
-  can('card.sell') && { label: '会员卡充值', icon: 'i-lucide-credit-card', prefix: '充值：', hint: '说顾客和金额，比如「陈女士 充 1000」' },
-  can('report.view') && { label: '今天收了多少', icon: 'i-lucide-chart-column', ask: '今天实收多少？按付款方式分开说' }
-] as (Quick | false)[]).filter((q): q is Quick => !!q))
-const starter = ref<Quick | null>(null)
+const quick = computed<QuickStarter[]>(() => contextualStarters(currentPageContext(), route.path, can))
+const starter = ref<QuickStarter | null>(null)
 
-async function pick(q: Quick) {
+async function pick(q: QuickStarter) {
   if (q.ask) {
     await send(q.ask)
     return
@@ -161,7 +158,16 @@ async function copy(key: string, content: string) {
 
 onBeforeUnmount(clearCopyTimer)
 
-watch(() => [entries.value.length, sending.value, streaming.value?.text.length, streaming.value?.tool, streaming.value?.plan.length], async () => {
+watch(() => [
+  entries.value.length,
+  sending.value,
+  streaming.value?.text.length,
+  streaming.value?.tool,
+  streaming.value?.plan.length,
+  streaming.value?.actions?.length,
+  streaming.value?.cards?.length,
+  streaming.value?.choices?.length
+], async () => {
   await nextTick()
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
 })
@@ -323,8 +329,27 @@ watch(sending, (now, prev) => {
               <span :class="item.status === 'in_progress' ? 'text-highlighted' : item.status === 'done' ? 'text-muted line-through' : 'text-muted'">{{ item.step }}</span>
             </li>
           </ul>
-          <!-- AI 边想边说：流里来的字先显示在这里，存库后换成取回的那条。 -->
+          <!-- AI 边想边说：流里来的字、实时执行回执、结果卡片和待选卡片先显示在这里，存库后换成取回的那条。 -->
           <AiText v-if="sending && streaming?.text" :text="streaming.text" class="text-highlighted" data-testid="ai-streaming" />
+          <div v-if="sending && streaming?.actions?.length" class="space-y-1" data-testid="ai-streaming-actions">
+            <AiAction v-for="action in streaming.actions" :key="action.id" :action="action" />
+          </div>
+          <template v-if="sending && streaming?.cards?.length">
+            <AiResultCard v-for="card in streaming.cards" :key="card.tool_call_id" :card="card" />
+          </template>
+          <section
+            v-for="card in (sending ? streaming?.choices ?? [] : [])"
+            :key="card.tool_call_id"
+            class="box flex flex-col gap-2"
+            data-testid="ai-streaming-choice"
+          >
+            <p v-for="field in card.fields" :key="field.path" class="text-sm text-muted">
+              {{ fieldQuestion(field) }}
+            </p>
+            <p v-if="!card.fields.length && card.ask" class="text-sm text-muted text-pretty">
+              {{ card.ask }}
+            </p>
+          </section>
           <p v-if="sending" role="status" aria-live="polite" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
             {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}
