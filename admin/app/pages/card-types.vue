@@ -86,6 +86,21 @@ async function save() {
   })
 }
 
+const kindFilter = ref<'all' | 'stored_value' | 'count' | 'package'>('all')
+const search = ref('')
+const filterTabs = computed(() => [
+  { key: 'all' as const, label: '全部', count: items.value.length || undefined },
+  ...kindItems.map(k => ({
+    key: k.value as 'stored_value' | 'count' | 'package',
+    label: k.label,
+    count: items.value.filter(i => i.kind === k.value).length || undefined
+  }))
+])
+const shownItems = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return items.value.filter(i => (kindFilter.value === 'all' || i.kind === kindFilter.value) && (!term || i.name.toLowerCase().includes(term)))
+})
+
 function validityText(item: CardType) {
   return item.validity_kind === 'fixed_date' ? item.validity_date : item.validity_kind === 'days_after_open' ? `开卡后 ${item.validity_days} 天` : '不限'
 }
@@ -137,28 +152,42 @@ async function saveRule() {
     <PageActions>
       <UButton @click="edit(null)">新建卡类型</UButton>
     </PageActions>
-    <section aria-label="卡类型">
-      <p v-if="items.length" class="sec mt-0!"><span class="font-normal text-muted">{{ items.length }} 种</span></p>
+    <section aria-label="卡类型" class="space-y-3">
+      <div v-if="items.length" class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <ViewTabs v-model="kindFilter" :items="filterTabs" label="卡类型" />
+        <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
+      </div>
       <div class="overflow-x-auto">
         <ListSkeleton v-if="loading && !items.length" :rows="3" />
         <LoadError v-else-if="loadError && !items.length" title="卡类型加载失败" :hint="loadError" @retry="load()" />
         <EmptyState v-else-if="!items.length" art="card" title="还没有卡类型" />
-        <div
-          v-for="item in items"
-          :key="item.id"
-          :data-card-type="item.name"
-          class="group/row flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0 hover:bg-hover"
-          :class="item.active ? '' : 'text-dimmed'"
-        >
-          <div class="flex min-w-40 flex-1 items-center gap-2">
-            <span class="font-medium">{{ item.name }}</span>
-            <span class="tag bg-tag-gray">{{ kindItems.find(k => k.value === item.kind)?.label }}</span>
-            <span v-if="!item.active" class="tag bg-tag-gray">停用</span>
+        <EmptyState v-else-if="!shownItems.length" title="没有符合条件的卡类型" />
+        <template v-else>
+          <div class="hidden items-center gap-x-4 border-b border-default px-3 py-2 text-sm text-muted sm:flex">
+            <span class="min-w-40 flex-1">名称</span>
+            <span class="w-24">折扣</span>
+            <span class="w-36">有效期</span>
+            <span class="w-12" />
           </div>
-          <span class="w-24 text-muted">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '不打折' }}</span>
-          <span class="w-44 text-muted">有效期：{{ validityText(item) }}</span>
-          <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="edit(item)">编辑</UButton>
-        </div>
+          <div
+            v-for="item in shownItems"
+            :key="item.id"
+            :data-card-type="item.name"
+            class="group/row flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-default px-3 py-2 text-sm hover:bg-hover"
+            :class="item.active ? '' : 'text-dimmed'"
+          >
+            <div class="flex min-w-40 flex-1 items-center gap-2">
+              <span class="font-medium">{{ item.name }}</span>
+              <span class="tag bg-tag-gray">{{ kindItems.find(k => k.value === item.kind)?.label }}</span>
+              <span v-if="!item.active" class="tag bg-tag-gray">停用</span>
+            </div>
+            <span class="w-24" :class="item.discount_percent ? 'text-muted' : 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '不打折' }}</span>
+            <span class="w-36" :class="item.validity_kind === 'none' ? 'text-dimmed' : 'text-muted'">{{ validityText(item) }}</span>
+            <div class="flex w-12 justify-end">
+              <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="edit(item)">编辑</UButton>
+            </div>
+          </div>
+        </template>
       </div>
     </section>
     <section aria-label="升级规则">

@@ -282,7 +282,7 @@ watch(() => [route.query.record, history.items.value] as const, async ([target])
 })
 const feedbackNames: Record<string, string> = { satisfied: '满意', neutral: '一般', unsatisfied: '不满意' }
 const weekdays = ['日', '一', '二', '三', '四', '五', '六']
-const weekday = (date: string) => `星期${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
+const weekday = (date: string) => `周${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
 const againLink = computed(() => lastVisit.value
   ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(lastVisit.value.items.map(item => item.item.id))].join(',')}`
   : '')

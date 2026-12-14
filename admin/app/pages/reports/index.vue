@@ -133,7 +133,7 @@ onMounted(() => {
       :peak-label="i => `${shortDay(days[i]!.day)} ${yuan(days[i]!.revenue)}`"
     />
 
-    <div v-if="ready && (mix.length || rank.length > 1)" class="grid gap-x-12 sm:grid-cols-2">
+    <div v-if="ready && (mix.length || rank.length > 1)" class="grid gap-x-12" :class="mix.length && rank.length > 1 ? 'sm:grid-cols-2' : ''">
       <section v-if="mix.length">
         <h2 class="sec">收入构成<span class="font-normal text-dimmed">项目实收排行</span></h2>
         <ReportMix :parts="mix" />

@@ -32,6 +32,9 @@ const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'su
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
 const filled = 'text-highlighted bg-field ring ring-inset ring-transparent hover:bg-elevated focus-visible:bg-default focus-within:bg-default disabled:bg-field'
 const filledField = { variants: { variant: { outline: filled } } }
+// 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
+const filledSelect = 'text-highlighted bg-field ring ring-inset ring-transparent hover:bg-elevated focus-visible:bg-default data-[state=open]:bg-default data-[state=open]:ring-primary disabled:bg-field'
+const filledSelectField = { variants: { variant: { outline: filledSelect } } }
 
 export default defineAppConfig({
   ui: {
@@ -262,8 +265,8 @@ export default defineAppConfig({
       slots: { base: 'resize-none' },
       compoundVariants: [focusRing]
     },
-    select: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
-    selectMenu: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    select: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
+    selectMenu: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     inputNumber: { variants: { size: numberSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     inputMenu: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     card: {

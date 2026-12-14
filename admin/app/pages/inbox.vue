@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 待处理（工单 #424）：AI 起草等你确认的草稿和门店 AI 写给你的提醒放在一处，分组规则见 utils/inbox.ts。
-definePageMeta({ title: '待处理', width: 'narrow', art: 'curl' })
+definePageMeta({ title: '待处理', width: 'narrow', art: 'tray' })
 
 type DraftDetail = components['schemas']['Detail']
 type Draft = components['schemas']['Draft']
@@ -124,9 +124,10 @@ onMounted(() => load())
         </div>
       </section>
 
-      <details v-if="groups.seen.length" data-testid="inbox-seen">
-        <summary class="cursor-pointer text-sm font-semibold">
-          已读 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span>
+      <details v-if="groups.seen.length" class="group" data-testid="inbox-seen">
+        <summary class="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+          <span>已读 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span></span>
         </summary>
         <ul class="mt-1 divide-y divide-default border-y border-default">
           <li v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
@@ -136,8 +137,11 @@ onMounted(() => load())
       </details>
     </template>
 
-    <details v-if="loaded" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
-      <summary class="cursor-pointer text-sm font-semibold">已处理</summary>
+    <details v-if="loaded" class="group" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+        <span>已处理</span>
+      </summary>
       <div v-if="done.items.value.length" class="mt-3 grid gap-3 md:grid-cols-2">
         <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
       </div>

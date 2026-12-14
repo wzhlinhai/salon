@@ -874,7 +874,7 @@ function actorLabel(actor: Actor) {
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
         <UButton color="neutral" variant="outline" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
@@ -886,11 +886,13 @@ function actorLabel(actor: Actor) {
         <template v-if="!dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
-      <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />
-      <div class="ms-auto flex items-center gap-3">
-        <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
-        <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
-        <UButton @click="newBooking">新建预约</UButton>
+      <div class="flex w-full items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
+        <DateInput v-model="day" size="sm" aria-label="营业日" class="w-32 sm:w-36" />
+        <div class="ms-auto flex items-center gap-3 sm:ms-0">
+          <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
+          <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
+          <UButton @click="newBooking">新建预约</UButton>
+        </div>
       </div>
     </div>
 
@@ -908,12 +910,12 @@ function actorLabel(actor: Actor) {
         <div class="sticky left-0 z-30 w-14 shrink-0 border-e border-default bg-white" data-testid="booking-time-axis">
           <div class="sticky top-0 z-20 h-11 border-b border-default bg-white" />
           <div class="relative" :style="{ height: `${gridHeight}px` }">
-            <div v-if="nowTop !== null" class="absolute right-2 z-10 -translate-y-1/2 bg-white text-xs font-medium text-ink-red tabular-nums" :style="{ top: `${nowTop}px` }" data-testid="booking-now">{{ nowText }}</div>
+            <div v-if="nowTop !== null" class="absolute right-2 z-10 -translate-y-1/2 bg-white px-0.5 text-xs font-medium text-ink-red tabular-nums" :style="{ top: `${nowTop}px` }" data-testid="booking-now">{{ nowText }}</div>
             <div
               v-for="slot in hourSlots"
               :key="slot.minutes"
               class="absolute right-2 text-xs text-muted tabular-nums"
-              :class="slot.top === 0 ? 'translate-y-0.5' : '-translate-y-1/2'"
+              :class="[slot.top === 0 ? 'translate-y-0.5' : '-translate-y-1/2', nowTop !== null && Math.abs(slot.top - nowTop) < 16 && 'invisible']"
               :style="{ top: `${slot.top}px` }"
             >
               {{ slot.label }}
@@ -1082,7 +1084,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="bookingOpen = false">
-          <UButton :loading="bookingSaving" @click="saveBooking">确认预约</UButton>
+          <UButton :loading="bookingSaving" @click="saveBooking">约上</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -1100,7 +1102,7 @@ function actorLabel(actor: Actor) {
       </template>
       <template #footer>
         <ModalActions @cancel="blockOpen = false">
-          <UButton :loading="blockSaving" @click="saveBlock">确认占位</UButton>
+          <UButton :loading="blockSaving" @click="saveBlock">占住</UButton>
         </ModalActions>
       </template>
     </UModal>

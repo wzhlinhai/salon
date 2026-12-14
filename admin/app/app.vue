@@ -185,6 +185,7 @@ const pageDescription = computed(() => String(route.meta.description || ''))
 
 const pageIcon = computed(() => {
   if (route.path === '/inbox') return INBOX_ICON
+  if (route.path === '/forbidden') return 'i-lucide-shield-alert'
   return navItems.find(item => isActive(item.to))?.icon ?? ''
 })
 // 二级页（各张报表、顾客档案、员工详情）在顶栏前面放上一级的链接，点了回入口。
@@ -391,7 +392,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
                 aria-label="问 AI"
                 title="问 AI"
                 data-testid="ai-fab"
-                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-4 lg:bottom-4 lg:z-40 lg:size-11 lg:bg-white lg:shadow-lift"
+                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-4 lg:bottom-4 lg:z-30 lg:size-11 lg:bg-white lg:shadow-lift"
                 @click="aiOpen = true"
               >
                 <AiMark class="size-7 lg:size-8" />

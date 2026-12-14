@@ -324,7 +324,7 @@ async function remove() {
         />
         <div class="mt-2 flex items-center justify-end gap-2">
           <span v-if="tooLong" class="me-auto text-meta text-error">内容过长，请精简后保存</span>
-          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
+          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
           <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">放弃修改</UButton>
           <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
         </div>
@@ -342,9 +342,9 @@ async function remove() {
       </section>
 
       <section data-testid="memory-files">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="sec">记忆条目</h2>
-          <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
+        <div class="mt-7 mb-2 flex items-center justify-between gap-2">
+          <h2 class="sec my-0!">记忆条目</h2>
+          <UButton size="sm" color="neutral" variant="outline" data-testid="memory-note-new" @click="openNew">新建</UButton>
         </div>
         <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
         <EmptyState v-if="!noted.length" title="还没有记忆条目" />
@@ -379,9 +379,9 @@ async function remove() {
 
       <section data-testid="memory-deleted">
         <details class="group" @toggle="toggleDeleted">
-          <summary class="flex cursor-pointer items-center gap-1">
+          <summary class="mt-7 mb-2 flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-            <h2 class="sec">已删除（可恢复）</h2>
+            <h2 class="sec my-0!">已删除（可恢复）</h2>
           </summary>
           <div class="mt-2">
             <LoadError v-if="deletedError" title="已删除的记忆加载失败" :hint="deletedError" @retry="loadDeleted()" />

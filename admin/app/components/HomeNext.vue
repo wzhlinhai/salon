@@ -241,7 +241,7 @@ const timelineTitle = computed(() => props.staffId ? '今日服务' : '今日门
 const dateLabel = computed(() => {
   const [year, month, day] = props.date.split('-').map(Number)
   const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1)).getUTCDay()]
-  return `${month} 月 ${day} 日 ${weekday}`
+  return `${month}月${day}日 ${weekday}`
 })
 
 const empty = computed(() => loaded.value && !rows.value.length && !done.value && !later.value)
