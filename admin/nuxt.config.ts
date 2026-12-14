@@ -12,10 +12,15 @@ export default defineNuxtConfig({
   ssr: false,
   devtools: { enabled: false },
   // 宋体第一包是数字、字母和标点，页面标题和大数字几乎都会用到；预加载免得首屏先闪一下黑体。
+  // 字体声明表拆成静态文件独立缓存，不再打进入口 CSS。
   app: {
     head: {
       htmlAttrs: { lang: 'zh-CN' },
-      link: [{ rel: 'preload', href: '/fonts/serif-0.woff2', as: 'font', type: 'font/woff2', crossorigin: 'anonymous' }]
+      link: [
+        { rel: 'preload', href: '/fonts/serif-0.woff2', as: 'font', type: 'font/woff2', crossorigin: 'anonymous' },
+        { rel: 'stylesheet', href: '/fonts/fonts-serif.css' },
+        { rel: 'stylesheet', href: '/fonts/fonts-hand.css', fetchpriority: 'low' }
+      ]
     }
   },
   css: ['~/assets/css/main.css'],

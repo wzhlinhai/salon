@@ -104,8 +104,8 @@ export default defineAppConfig({
         // 进场 220ms 减速落定，出场 150ms 加速离开（main.css 的 --ease-enter、--ease-exit）。
         transition: {
           true: {
-            overlay: 'data-[state=open]:animate-[fade-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-exit)]',
-            content: 'data-[state=open]:animate-[scale-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[scale-out_150ms_var(--ease-exit)]'
+            overlay: 'data-[state=open]:animate-[fade-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-in]',
+            content: 'data-[state=open]:animate-[scale-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[scale-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-in]'
           }
         },
         // 后面压一层淡墨（样稿 19、21 的 rgba(15,15,15,.32)），不用 Nuxt UI 默认的乳白雾。
@@ -239,10 +239,10 @@ export default defineAppConfig({
         // 按钮和输入框同一个 6 圆角（2026-12-12 店主嫌胶囊又大又重，改回小圆角，照 Linear、Notion）；有底的左右多留一点；
         // 次要按钮（描边）换成暖灰实心，不画框。纯文字按钮（ghost、link）不变。
         // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
-        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98]' },
+        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
         { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
         { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-elevated text-default ring-0 hover:bg-accented active:bg-accented disabled:bg-elevated aria-disabled:bg-elevated' },
-        { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_0_0_1px_rgba(15,15,15,0.1)]' },
+        { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_0_0_1px_var(--color-line)]' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },
         { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' }

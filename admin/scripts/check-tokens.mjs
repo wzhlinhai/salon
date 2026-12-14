@@ -58,10 +58,32 @@ function fileRules(path, text) {
   return out
 }
 
+// 颜色守门：components/ 和 pages/ 里不写裸十六进制色值或 Tailwind 默认色板/纯黑类，统一用设计令牌；
+// 确需例外（如打印样式强制纯黑）在前三行写「color-token-exempt: 理由」。
+const COLOR_HEX = /(?<=[:\s"'([,=])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z_-])/g
+const COLOR_PALETTE = new RegExp(
+  B + String.raw`(?:bg|text|border|ring|fill|stroke|outline|divide|decoration|accent|caret|from|via|to)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)|black)` + E,
+  'g'
+)
+
+function stripInlineComments(line) {
+  return line
+    .replace(/<!--.*?-->/g, '')
+    .replace(/\/\*.*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/, '$1')
+}
+
+function hasColorExempt(lines, lineIndex) {
+  const window = lines.slice(Math.max(0, lineIndex - 3), lineIndex + 1).join('\n')
+  return /color-token-exempt:\s*[^\s*-]/.test(window)
+}
+
 // 一个文件里所有档外的写法：[{ line, match, why }]。
 export function checkSource(path, text) {
   const out = []
-  text.split('\n').forEach((line, i) => {
+  const checkColors = path.startsWith('components/') || path.startsWith('pages/')
+  const lines = text.split('\n')
+  lines.forEach((line, i) => {
     if (/^\s*(\/\/|\/\*|\*)/.test(line)) return
     for (const [re, why, ok] of rules) {
       for (const m of line.matchAll(re)) {
@@ -69,6 +91,17 @@ export function checkSource(path, text) {
         // 对象键（例如 twMergeConfig 里的 'rounded':）不是类名。
         if (/^['"]?:/.test(line.slice(m.index + m[0].length))) continue
         out.push({ line: i + 1, match: m[0], why })
+      }
+    }
+    if (checkColors && !hasColorExempt(lines, i)) {
+      const code = stripInlineComments(line)
+      if (!/^\s*<template\b/.test(code)) {
+        for (const m of code.matchAll(COLOR_HEX)) {
+          out.push({ line: i + 1, match: m[0], why: '不写裸色值，用 DESIGN.md 颜色令牌（如 var(--color-*)）' })
+        }
+      }
+      for (const m of code.matchAll(COLOR_PALETTE)) {
+        out.push({ line: i + 1, match: m[0], why: '不用 Tailwind 默认色板或纯黑，用语义令牌（如 text-default、border-inverted、bg-elevated）' })
       }
     }
   })

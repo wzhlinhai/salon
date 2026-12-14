@@ -121,6 +121,13 @@ const { load: loadReminders, reset: resetReminders } = useMyReminders()
 // 待处理的数：能确认的草稿加没看过的提醒，和首页「待处理」卡同一口径（utils/inbox.ts）。
 const { groups: inboxGroups } = useInbox()
 const { reset: resetAi, open: aiOpen } = useAiChat()
+const { toasts } = useToast()
+// 出错提示默认留 8 秒，让人有时间读清原因；调用方明确设了 duration 的不动。
+watch(toasts, (list) => {
+  for (const item of list) {
+    if (item.color === 'error' && item.duration == null) item.duration = 8000
+  }
+}, { flush: 'sync' })
 
 const visibleNav = computed(() => navItems.filter(item => !item.permission || can(item.permission)))
 
@@ -218,8 +225,69 @@ async function loadStore() {
   storeName.value = data?.name ?? ''
 }
 
-// 全局搜索（GlobalSearch）：侧栏「搜索」和 Ctrl K 打开。
+// 全局搜索（GlobalSearch）和问 AI 面板（AiPanel）：首次打开前不挂载，减少首屏包体与初始化开销；
+// 挂载后留在 DOM 里，确保状态与关闭后的回焦完整。
 const searchOpen = ref(false)
+const searchMounted = ref(false)
+const searchReady = ref(false)
+const searchRef = useTemplateRef('searchRef')
+let openSearchOnReady = false
+
+function openSearch() {
+  if (searchReady.value) {
+    searchOpen.value = true
+    return
+  }
+  openSearchOnReady = true
+  searchMounted.value = true
+}
+
+watch(searchOpen, (open) => {
+  if (open) searchMounted.value = true
+})
+watch(searchRef, (instance) => {
+  searchReady.value = Boolean(instance)
+  if (instance && openSearchOnReady) {
+    openSearchOnReady = false
+    searchOpen.value = true
+  }
+})
+
+// 首次打开前 GlobalSearch 尚未挂载，外壳先接住 Ctrl+K / Cmd+K；就绪后交回 UDashboardSearch 自己的快捷键切换。
+defineShortcuts({
+  meta_k: {
+    usingInput: true,
+    handler: () => {
+      if (isLogin.value || searchReady.value) return
+      openSearch()
+    }
+  }
+})
+
+const aiMounted = ref(false)
+const aiReady = ref(false)
+const aiRef = useTemplateRef('aiRef')
+let openAiOnReady = false
+
+function openAi() {
+  if (aiReady.value) {
+    aiOpen.value = true
+    return
+  }
+  openAiOnReady = true
+  aiMounted.value = true
+}
+
+watch(aiOpen, (open) => {
+  if (open) aiMounted.value = true
+}, { immediate: true })
+watch(aiRef, (instance) => {
+  aiReady.value = Boolean(instance)
+  if (instance && openAiOnReady) {
+    openAiOnReady = false
+    aiOpen.value = true
+  }
+})
 
 // 换人登录时清掉上一个人的 AI 对话和草稿，再取新登录者的草稿；搜索框自己清。
 watch(() => me.value?.staff.id, (staffId) => {
@@ -304,7 +372,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             type="button"
             class="side-item text-default"
             data-testid="search-button"
-            @click="searchOpen = true"
+            @click="openSearch"
           >
             <UIcon name="i-lucide-search" class="side-icon" aria-hidden="true" />
             <span class="truncate">搜索</span>
@@ -392,13 +460,13 @@ onBeforeUnmount(() => clearInterval(draftTimer))
               <!-- 窄屏放在顶栏：滚动时也不会挡住设置、权限等靠右的操作。大屏仍在右下角。
                    同一颗按钮只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
               <button
-                v-show="!aiOpen"
+                v-show="!(aiOpen && aiReady)"
                 type="button"
                 aria-label="问 AI"
                 title="问 AI"
                 data-testid="ai-fab"
                 class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-4 lg:bottom-4 lg:z-30 lg:size-11 lg:bg-white lg:shadow-lift"
-                @click="aiOpen = true"
+                @click="openAi"
               >
                 <AiMark class="size-7 lg:size-8" />
               </button>
@@ -430,9 +498,9 @@ onBeforeUnmount(() => clearInterval(draftTimer))
         </template>
       </UDashboardPanel>
 
-      <GlobalSearch v-model:open="searchOpen" />
+      <LazyGlobalSearch v-if="searchMounted" ref="searchRef" v-model:open="searchOpen" />
 
-      <AiPanel />
+      <LazyAiPanel v-if="aiMounted" ref="aiRef" />
     </UDashboardGroup>
   </UApp>
 </template>

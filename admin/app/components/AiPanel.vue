@@ -94,6 +94,8 @@ onMounted(() => {
   } catch {
     // 本机存不了就用侧栏。
   }
+  // 首次通过懒加载打开面板时 open 已为 true，补一次聚焦输入框。
+  if (open.value) nextTick(focusInput)
 })
 
 function toggleExpanded() {
@@ -119,20 +121,45 @@ const ui = computed(() => ({
 // 对话里的小操作（复制、修改、撤回）：图标 14px、按钮 24px，比正文字还小一点，颜色再淡一档，不压过对话本身。
 const tinyAction = { leadingIcon: 'size-3.5', base: 'size-6 text-dimmed hover:text-muted' }
 
-// AI 回话下面的复制按钮（照 Notion AI）：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
-const copied = ref<number | null>(null)
+// 给每条消息一个稳定的本地键：撤回/修改删掉后面的消息后，复用的节点与复制态不会串位。
+const entryUids = new WeakMap<object, string>()
+let nextEntryUid = 0
 
-async function copy(index: number, content: string) {
+function entryKey(entry: (typeof entries.value)[number]) {
+  let uid = entryUids.get(entry)
+  if (!uid) {
+    uid = entry.id ? `id:${entry.id}` : `local:${++nextEntryUid}`
+    entryUids.set(entry, uid)
+  }
+  return uid
+}
+
+// AI 回话下面的复制按钮（照 Notion AI）：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
+const copied = ref<string | null>(null)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearCopyTimer() {
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+    copyTimer = undefined
+  }
+}
+
+async function copy(key: string, content: string) {
   try {
     await navigator.clipboard.writeText(content)
   } catch {
     return
   }
-  copied.value = index
-  setTimeout(() => {
-    if (copied.value === index) copied.value = null
+  clearCopyTimer()
+  copied.value = key
+  copyTimer = setTimeout(() => {
+    if (copied.value === key) copied.value = null
+    copyTimer = undefined
   }, 1500)
 }
+
+onBeforeUnmount(clearCopyTimer)
 
 watch(() => [entries.value.length, sending.value, streaming.value?.text.length, streaming.value?.tool, streaming.value?.plan.length], async () => {
   await nextTick()
@@ -230,7 +257,7 @@ watch(sending, (now, prev) => {
               </li>
             </ul>
           </div>
-          <div v-for="(entry, index) in entries" :key="index" :data-role="entry.role" data-testid="ai-entry">
+          <div v-for="(entry, index) in entries" :key="entryKey(entry)" :data-role="entry.role" data-testid="ai-entry">
             <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回（照 Notion AI），平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
             <div v-if="entry.role === 'user'" class="group flex flex-col items-end gap-1">
               <div class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
@@ -242,10 +269,10 @@ watch(sending, (now, prev) => {
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  :icon="copied === index ? 'i-lucide-check' : 'i-lucide-copy'"
-                  :aria-label="copied === index ? '已复制' : '复制'"
+                  :icon="copied === entryKey(entry) ? 'i-lucide-check' : 'i-lucide-copy'"
+                  :aria-label="copied === entryKey(entry) ? '已复制' : '复制'"
                   :ui="tinyAction"
-                  @click="copy(index, entry.content)"
+                  @click="copy(entryKey(entry), entry.content)"
                 />
                 <template v-if="entry.id && !entry.failed">
                   <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-pencil" aria-label="修改" :ui="tinyAction" :disabled="busy" data-testid="ai-revise" @click="reviseAt(index)" />
@@ -280,12 +307,12 @@ watch(sending, (now, prev) => {
                 color="neutral"
                 variant="ghost"
                 size="xs"
-                :icon="copied === index ? 'i-lucide-check' : 'i-lucide-copy'"
-                :aria-label="copied === index ? '已复制' : '复制'"
+                :icon="copied === entryKey(entry) ? 'i-lucide-check' : 'i-lucide-copy'"
+                :aria-label="copied === entryKey(entry) ? '已复制' : '复制'"
                 :ui="tinyAction"
                 :class="entry.drafts?.length || entry.actions?.length ? 'mt-1' : undefined"
                 data-testid="ai-copy"
-                @click="copy(index, entry.content)"
+                @click="copy(entryKey(entry), entry.content)"
               />
             </div>
           </div>
