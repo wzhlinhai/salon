@@ -43,11 +43,69 @@ function timeText(iso: string) {
 function print() {
   window.print()
 }
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const dialog = ref<HTMLElement | null>(null)
+let previousFocus: HTMLElement | null = null
+let active = true
+
+function focusables() {
+  return dialog.value ? Array.from(dialog.value.querySelectorAll<HTMLElement>(FOCUSABLE)) : []
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+    return
+  }
+  if (event.key !== 'Tab') return
+  const list = focusables()
+  if (!list.length) {
+    event.preventDefault()
+    return
+  }
+  const first = list[0]!
+  const last = list[list.length - 1]!
+  const current = document.activeElement as HTMLElement | null
+  if (event.shiftKey) {
+    if (!current || current === first || !dialog.value?.contains(current)) {
+      event.preventDefault()
+      last.focus()
+    }
+  } else if (!current || current === last || !dialog.value?.contains(current)) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+onMounted(async () => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  document.addEventListener('keydown', onKeydown)
+  await nextTick()
+  if (!active) return
+  ;(focusables()[0] ?? dialog.value)?.focus()
+})
+
+onBeforeUnmount(() => {
+  active = false
+  document.removeEventListener('keydown', onKeydown)
+  if (previousFocus?.isConnected) previousFocus.focus()
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="receipt-print-root fixed inset-0 z-50 overflow-auto bg-scrim p-4" data-testid="receipt">
+    <div
+      ref="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="小票预览"
+      tabindex="-1"
+      class="receipt-print-root fixed inset-0 z-50 overflow-auto bg-scrim p-4"
+      data-testid="receipt"
+    >
       <!-- 屏幕上预览时底边打一排齿孔，像刚撕下来的小票；打印时去掉。 -->
       <div class="receipt-drop mx-auto" :style="{ width }">
         <div class="receipt-paper perforated bg-white pb-4 text-black" :style="{ width }" data-testid="receipt-paper">

@@ -138,6 +138,20 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
   await nextTick()
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
 })
+
+// 整条回复结束后播报一次，避免流式逐字播报打断读屏。
+const replyStatus = ref('')
+watch(sending, (now, prev) => {
+  if (now) {
+    replyStatus.value = ''
+    return
+  }
+  if (!prev) return
+  const last = entries.value.at(-1)
+  if (last?.role === 'assistant') {
+    replyStatus.value = last.failed ? `AI 回复失败：${last.content}` : 'AI 已回复'
+  }
+})
 </script>
 
 <template>
@@ -160,6 +174,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
         size="sm"
         icon="i-lucide-message-circle-plus"
         aria-label="新对话"
+        title="新对话"
         data-testid="ai-new"
         @click="startNew"
       />
@@ -169,9 +184,22 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
         size="sm"
         :icon="expanded ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
         :aria-label="expanded ? '退出全屏' : '全屏'"
+        :title="expanded ? '退出全屏' : '全屏'"
         :aria-pressed="expanded"
         data-testid="ai-expand"
         @click="toggleExpanded"
+      />
+    </template>
+    <template #close="{ ui: slideUi }">
+      <UButton
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        icon="i-lucide-x"
+        aria-label="关闭"
+        title="关闭"
+        data-slot="close"
+        :class="slideUi.close({ class: ui.close })"
       />
     </template>
 
@@ -209,7 +237,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
                 {{ entry.content }}
               </div>
-              <div class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100" data-testid="ai-user-actions">
+              <div class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100" data-testid="ai-user-actions">
                 <UButton
                   color="neutral"
                   variant="ghost"
@@ -227,7 +255,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             </div>
             <!-- 草稿处理结果：系统转来的一行灰字，不是谁说的话。 -->
             <p v-else-if="entry.role === 'event'" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-event">
-              <UIcon name="i-lucide-info" class="size-3.5 shrink-0" />
+              <UIcon name="i-lucide-info" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ entry.content }}
             </p>
             <!-- AI 的话：复制按钮紧贴正文，和人那边气泡到按钮的距离看着一样（正文行高下面已经留了半行空，按钮不再加间距）；下面有草稿卡时隔 4px。 -->
@@ -264,16 +292,17 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
           <!-- AI 分几步办的事：计划清单，做完的打勾、正在做的加深；回答存库后收起，回看去 AI 运行记录。 -->
           <ul v-if="sending && streaming?.plan.length" class="space-y-1 text-sm" data-testid="ai-plan">
             <li v-for="(item, i) in streaming.plan" :key="i" class="flex items-start gap-2" :data-status="item.status">
-              <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" />
+              <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" aria-hidden="true" />
               <span :class="item.status === 'in_progress' ? 'text-highlighted' : item.status === 'done' ? 'text-muted line-through' : 'text-muted'">{{ item.step }}</span>
             </li>
           </ul>
           <!-- AI 边想边说：流里来的字先显示在这里，存库后换成取回的那条。 -->
           <AiText v-if="sending && streaming?.text" :text="streaming.text" class="text-highlighted" data-testid="ai-streaming" />
-          <p v-if="sending" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+          <p v-if="sending" role="status" aria-live="polite" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
+            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
             {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}
           </p>
+          <p role="status" aria-live="polite" class="sr-only">{{ replyStatus }}</p>
         </div>
       </div>
     </template>
@@ -281,12 +310,12 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
     <template #footer>
       <div class="w-full space-y-2" :class="column">
         <div v-if="editing" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-editing">
-          <UIcon name="i-lucide-pencil" class="size-3.5 shrink-0" />
+          <UIcon name="i-lucide-pencil" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="truncate">修改：{{ editing.summary }}</span>
           <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="取消修改" class="ms-auto" @click="editing = null" />
         </div>
         <p v-else-if="starter" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-starter">
-          <UIcon :name="starter.icon" class="size-3.5 shrink-0" />
+          <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
         <!-- 输入卡（照 Notion AI）：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->

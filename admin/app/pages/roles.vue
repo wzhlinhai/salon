@@ -295,7 +295,7 @@ async function remove(role: Role) {
                 >
                   <template v-if="grantOf(r, d.name)">
                     <span v-if="limitText(grantOf(r, d.name)!)" class="tag bg-tag-yellow">{{ limitText(grantOf(r, d.name)!) }}</span>
-                    <span v-else class="size-2 rounded-full bg-ink" aria-hidden="true" />
+                    <span v-else class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />
                   </template>
                 </button>
               </td>
@@ -304,7 +304,7 @@ async function remove(role: Role) {
         </table>
       </div>
       <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
-        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink" aria-hidden="true" />允许</span>
+        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />允许</span>
         <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>允许，仅限本人当天的数据</span>
         <span>空白表示不允许。点击格子或角色名修改。</span>
       </p>
@@ -318,7 +318,7 @@ async function remove(role: Role) {
       <template #body>
         <div>
           <!-- 标题式输入：不画框，聚焦时字下一道墨线（全站焦点圈在这里会框住整行大字）。 -->
-          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-none focus-visible:outline-hidden placeholder:text-dimmed focus-visible:shadow-[inset_0_-2px_0_var(--ui-primary)]">
+          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full border-b-2 border-transparent bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed focus-visible:border-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2">
           <p class="mt-2 text-sm text-toned" data-testid="role-sentence">{{ roleSentence(draftGrants, groups) }}</p>
         </div>
         <section v-for="g in groups" :key="g.key">
@@ -361,7 +361,7 @@ async function remove(role: Role) {
                     placeholder="不限天数"
                     :aria-label="`${d.label}的天数`"
                     :disabled="!mine(d.name)"
-                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none focus-visible:outline-hidden placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary"
+                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
                   >天内
                 </span>
               </template>

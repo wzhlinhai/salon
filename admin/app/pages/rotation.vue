@@ -26,7 +26,7 @@ function who(s: { id: string, name: string } | null | undefined) {
 const QUEUE_KEY = 'salon-rotation-queue'
 const queues = ref<Queue[]>([])
 const queuesLoaded = ref(false)
-const queuesFailed = ref(false)
+const queuesError = ref('')
 const queueId = ref('')
 const activeQueues = computed(() => queues.value.filter(q => q.active))
 const inactiveQueues = computed(() => queues.value.filter(q => !q.active))
@@ -36,15 +36,17 @@ const queuesGuard = useRequestGuard()
 
 async function loadQueues() {
   const request = queuesGuard.next()
+  queuesError.value = ''
   try {
     const { data, error } = await api.POST('/api/ops/list_rotation_queues', { body: {} })
     if (!request()) return
     if (!data) {
-      queuesFailed.value = !queues.value.length
-      toast.add({ title: errorText(error), color: 'error' })
+      const msg = errorText(error)
+      if (!queues.value.length) queuesError.value = msg
+      else toast.add({ title: msg, color: 'error' })
       return
     }
-    queuesFailed.value = false
+    queuesError.value = ''
     queues.value = data.entries
     if (!activeQueues.value.some(q => q.id === queueId.value)) {
       // 链接里带 ?queue= 的先用它（例如从首页轮牌点进来），其次是这台电脑上次看的队列。
@@ -96,17 +98,22 @@ watch(queueId, () => {
 
 // 别的设备也在操作、休息到点会自动恢复：页面开着时每 30 秒静默刷新一次。
 let timer: ReturnType<typeof setInterval> | undefined
+let active = true
 // AI 排了牌、让人休息（含对话里确认的草稿），牌面跟着重读（#616）。
 onDataChanged(['rotation'], () => void loadRotation(true))
 
 onMounted(async () => {
   loadRules()
   await loadQueues()
+  if (!active) return
   timer = setInterval(() => {
     if (document.visibilityState === 'visible' && !busy.value) loadRotation(true)
   }, 30_000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  active = false
+  clearInterval(timer)
+})
 
 const turns = computed(() => [...(rotation.value?.entries ?? [])].sort((a, b) => a.position - b.position))
 const onDuty = computed(() => turns.value.filter(t => t.status !== 'off'))
@@ -585,9 +592,7 @@ function onMembersSaved() {
 
     <ListSkeleton v-if="!queuesLoaded" />
 
-    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌加载失败">
-      <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
-    </EmptyState>
+    <LoadError v-else-if="queuesError" title="轮牌加载失败" :hint="queuesError" @retry="loadQueues()" />
 
     <EmptyState v-else-if="!activeQueues.length" title="还没有轮牌队列">
       <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
