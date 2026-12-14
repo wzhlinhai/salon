@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
 	"github.com/wzhlinhai/salon/backend/internal/logging"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
+	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
@@ -176,9 +177,15 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 		add("trends", "PASS", "configured")
 	}
 
-	// 11. OTLP 追踪地址校验（只输出 scheme://host，不输出凭据和路径参数）
+	// 11. OTLP 追踪地址、Langfuse 密钥对与外部告警 Webhook 校验（全部脱敏，绝不输出密钥原文）
 	if status, detail := checkOTLPEndpoint(getenv); status != "" {
 		add("otel", status, detail)
+	}
+	if status, detail := checkLangfuseKeys(getenv); status != "" {
+		add("langfuse", status, detail)
+	}
+	if status, detail := checkAlertWebhook(getenv); status != "" {
+		add("alert_webhook", status, detail)
 	}
 
 	// 12. 可选边车 Unix socket 探测
@@ -245,6 +252,27 @@ func checkOTLPEndpoint(getenv func(string) string) (status, detail string) {
 		return "FAIL", fmt.Sprintf("%s must be a valid http(s) URL", envName)
 	}
 	return "PASS", fmt.Sprintf("%s://%s", u.Scheme, u.Host)
+}
+
+func checkLangfuseKeys(getenv func(string) string) (status, detail string) {
+	if err := aitrace.ValidateLangfuseKeys(getenv); err != nil {
+		return "FAIL", err.Error()
+	}
+	if strings.TrimSpace(getenv(aitrace.LangfusePublicKeyEnv)) == "" {
+		return "SKIP", "unconfigured"
+	}
+	return "PASS", "configured (keys redacted)"
+}
+
+func checkAlertWebhook(getenv func(string) string) (status, detail string) {
+	wh, err := storeai.NewAlertWebhookFromEnv(getenv, nil)
+	if err != nil {
+		return "FAIL", err.Error()
+	}
+	if wh == nil {
+		return "SKIP", "unconfigured"
+	}
+	return "PASS", wh.RedactedURL()
 }
 
 // redactDatabaseURL 只保留 host 与库名，绝不暴露用户名、密码或查询参数。

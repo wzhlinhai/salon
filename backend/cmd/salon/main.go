@@ -1,6 +1,7 @@
 // salon 是后端服务的入口。
 //
 //	salon serve [--allow-schema-drift] 启动 HTTP 服务
+//	salon version                      输出二进制版本、提交与构建信息，不需要数据库
 //	salon check                        校验生产配置、数据库连接、迁移一致性和边车健康（脱敏输出）
 //	salon migrate up                   执行全部未执行的迁移
 //	salon migrate down                 回滚最近一次迁移
@@ -10,7 +11,7 @@
 //	                                   开店：建门店、老板和默认角色。老板密码从 BOOTSTRAP_PASSWORD 读取
 //
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
-// 可选 HTTP_ADDR（默认 :8080）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
+// 可选 HTTP_ADDR（默认 :8080）、METRICS_ADDR（内部 Prometheus /metrics 地址，例如 127.0.0.1:9090，绝不挂在公网端口）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
 // SHUTDOWN_TIMEOUT（默认 45s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
 // DB_MAX_CONNS、DB_MIN_CONNS、DB_MAX_CONN_LIFETIME、DB_MAX_CONN_IDLE_TIME、DB_HEALTH_CHECK_PERIOD。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
@@ -34,7 +35,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,6 +58,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
+	"github.com/wzhlinhai/salon/backend/internal/buildinfo"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
@@ -62,6 +66,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
 	"github.com/wzhlinhai/salon/backend/internal/logging"
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/miniprogram"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payroll"
@@ -74,12 +79,13 @@ import (
 )
 
 const (
-	usage = "usage: salon serve [--allow-schema-drift] | salon check | salon openapi | salon migrate up|down|status | salon bootstrap -tenant <名称> -store <名称> -owner-name <姓名> -owner-number <编号> -owner-account <账号>"
+	usage = "usage: salon serve [--allow-schema-drift] | salon version | salon check | salon openapi | salon migrate up|down|status | salon bootstrap -tenant <名称> -store <名称> -owner-name <姓名> -owner-number <编号> -owner-account <账号>"
 
 	defaultShutdownTimeout   = 45 * time.Second
 	defaultProdDrainDelay    = 2 * time.Second
 	defaultHTTPGraceTimeout  = 30 * time.Second
 	traceFlushTimeout        = 5 * time.Second
+	metricsAddrEnv           = "METRICS_ADDR"
 	shutdownTimeoutEnv       = "SHUTDOWN_TIMEOUT"
 	shutdownDrainDelayEnv    = "SHUTDOWN_DRAIN_DELAY"
 	devModeEnv               = "DEV_MODE"
@@ -103,6 +109,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "openapi" {
 		return printOpenAPI()
+	}
+	if args[0] == "version" {
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		return printVersion(os.Stdout)
 	}
 	if args[0] == "check" {
 		if len(args) != 1 {
@@ -277,6 +289,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	if err := checkSchemaParity(ctx, pool, *allowSchemaDrift); err != nil {
 		return err
 	}
+	bi := buildinfo.Info()
+	slog.Info("salon: starting", "version", bi.Version, "commit", bi.Commit, "build_time", bi.BuildTime, "go_version", bi.GoVersion)
+	metrics.Default().SetDBPool(pool)
+	defer metrics.Default().SetDBPool(nil)
+	storeai.SetOnInboxNotify(storeai.NotifyDefaultInbox)
+	defer storeai.SetOnInboxNotify(nil)
 
 	ttl := 12 * time.Hour
 	if v := os.Getenv("TOKEN_TTL"); v != "" {
@@ -407,6 +425,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	slog.Info("trends collection", "enabled", trendSvc.Enabled())
 	slog.Info("store ai agent", "enabled", agentOn)
 
+	var metricsSrv *http.Server
+	if metricsAddr := strings.TrimSpace(os.Getenv(metricsAddrEnv)); metricsAddr != "" {
+		metricsSrv = newMetricsServer(metricsAddr, metrics.Default())
+		slog.Info("salon: internal metrics endpoint enabled", "addr", metricsAddr)
+	}
+
 	sc := echo.StartConfig{
 		Address:         addr,
 		HideBanner:      true,
@@ -415,6 +439,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	return runServerLifecycle(ctx, lifecycleConfig{
 		StartConfig:     sc,
 		Handler:         e,
+		MetricsServer:   metricsSrv,
 		Ready:           &ready,
 		DrainDelay:      shutdownCfg.DrainDelay,
 		ShutdownTimeout: shutdownCfg.Timeout,
@@ -428,6 +453,8 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 type lifecycleConfig struct {
 	StartConfig     echo.StartConfig
 	Handler         http.Handler
+	MetricsServer   *http.Server
+	MetricsListener net.Listener
 	Ready           *atomic.Bool
 	DrainDelay      time.Duration
 	ShutdownTimeout time.Duration
@@ -436,8 +463,19 @@ type lifecycleConfig struct {
 	ClosePool       func()
 }
 
+// newMetricsServer 构造只挂载内部 GET /metrics 的独立 HTTP 服务，绝不复用公网 Echo 路由。
+func newMetricsServer(addr string, reg *metrics.Registry) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", reg.Handler())
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+}
+
 // runServerLifecycle 按严格顺序协调服务关闭：
-// 1) 置 ready=false（/readyz 立即 503）；2) 等待排空延迟；3) 优雅排空 HTTP/SSE；
+// 1) 置 ready=false（/readyz 立即 503）；2) 等待排空延迟；3) 优雅排空 HTTP/SSE 与内部 /metrics；
 // 4) 取消后台循环 context 并等待全部后台任务退出（受 ShutdownTimeout 限制）；
 // 5) 刷新 AI 追踪 span；6) 最后关闭数据库连接池。
 func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
@@ -452,6 +490,21 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 	var loopWG sync.WaitGroup
 	for _, fn := range cfg.Loops {
 		loopWG.Go(func() { fn(loopCtx) })
+	}
+
+	var metricsWG sync.WaitGroup
+	if cfg.MetricsServer != nil {
+		metricsWG.Go(func() {
+			var err error
+			if cfg.MetricsListener != nil {
+				err = cfg.MetricsServer.Serve(cfg.MetricsListener)
+			} else {
+				err = cfg.MetricsServer.ListenAndServe()
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("salon: internal metrics server stopped unexpectedly", "addr", cfg.MetricsServer.Addr, "err", err)
+			}
+		})
 	}
 
 	httpCtx, cancelHTTP := context.WithCancel(context.Background())
@@ -477,6 +530,15 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 	close(httpDone)
 	cancelHTTP()
 	triggerWG.Wait()
+
+	if cfg.MetricsServer != nil {
+		mCtx, mCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := cfg.MetricsServer.Shutdown(mCtx); err != nil {
+			slog.Warn("salon: shutdown metrics server", "err", err)
+		}
+		mCancel()
+		metricsWG.Wait()
+	}
 
 	cancelLoops()
 	loopsDone := make(chan struct{})
@@ -522,7 +584,15 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	if names := constraintsOff.Names(); len(names) > 0 {
 		slog.Info("ai constraints turned off for this model", "constraints", names)
 	}
-	return &storeai.Runner{Registry: registry, Model: model, Logger: slog.Default(), Compaction: compaction, MCP: mcp, Analysis: analysisExecutor(getenv), ConstraintsOff: constraintsOff}, nil
+	alertWebhook, err := storeai.NewAlertWebhookFromEnv(getenv, slog.Default())
+	if err != nil {
+		return nil, err
+	}
+	return &storeai.Runner{
+		Registry: registry, Model: model, Logger: slog.Default(),
+		Compaction: compaction, MCP: mcp, Analysis: analysisExecutor(getenv),
+		ConstraintsOff: constraintsOff, AlertWebhook: alertWebhook,
+	}, nil
 }
 
 // newClockWiring 按环境变量装配时钟；开发时钟下同时把门店 AI 的租约按倍速放大。
@@ -643,6 +713,11 @@ func bootstrap(ctx context.Context, pool *pgxpool.Pool, args []string) error {
 	}
 	fmt.Printf("tenant: %s\nstore: %s\nowner: %s\n", res.TenantID, res.StoreID, res.OwnerID)
 	return nil
+}
+
+func printVersion(out io.Writer) error {
+	_, err := fmt.Fprintln(out, buildinfo.Info().String())
+	return err
 }
 
 func printOpenAPI() error {

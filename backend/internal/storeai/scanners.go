@@ -653,7 +653,7 @@ func (r *Runner) executePreDrafts(ctx context.Context, in RunInput, tasks []preD
 		}
 		created++
 		notified = append(notified, inboxNotification{
-			storeID: in.StoreID, staffID: task.caller.StaffID, kind: "draft_created", reminderID: task.reminderID, tier: "now",
+			tenantID: in.TenantID, storeID: in.StoreID, staffID: task.caller.StaffID, kind: InboxEventDraftCreated, reminderID: task.reminderID, tier: "now",
 		})
 	}
 	return notified, created, nil

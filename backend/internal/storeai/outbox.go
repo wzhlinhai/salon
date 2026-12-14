@@ -118,8 +118,8 @@ func WithdrawRemindersFor(ctx context.Context, q *dbgen.Queries, now time.Time, 
 	})
 }
 
-// InboxNotifyFunc 是提醒派发或草稿挂载后向实时推送（例如 SSE Hub）发送事件的可选回调。
-type InboxNotifyFunc func(storeID, staffID uuid.UUID, kind string, reminderID uuid.UUID, tier string)
+// InboxNotifyFunc 是提醒派发或草稿挂载后向实时推送（例如 SSE Hub）发送事件的可选回调，严格携带租户、门店和员工三元组。
+type InboxNotifyFunc func(tenantID, storeID, staffID uuid.UUID, kind string, reminderID uuid.UUID, tier string)
 
 var (
 	inboxNotifyMu sync.RWMutex
@@ -133,7 +133,22 @@ func SetOnInboxNotify(fn InboxNotifyFunc) {
 	inboxNotifyMu.Unlock()
 }
 
+// NotifyDefaultInbox 是把收件箱回调接到 DefaultInboxHub 的标准适配器，按 (tenantID, storeID, staffID) 严格隔离推送。
+func NotifyDefaultInbox(tenantID, storeID, staffID uuid.UUID, kind string, reminderID uuid.UUID, tier string) {
+	var remID *uuid.UUID
+	if reminderID != uuid.Nil {
+		id := reminderID
+		remID = &id
+	}
+	DefaultInboxHub.Notify(tenantID, storeID, staffID, InboxEvent{
+		Kind:       kind,
+		ReminderID: remID,
+		Tier:       tier,
+	})
+}
+
 type inboxNotification struct {
+	tenantID   uuid.UUID
 	storeID    uuid.UUID
 	staffID    uuid.UUID
 	kind       string
@@ -152,14 +167,14 @@ func notifyInboxBatch(items []inboxNotification) {
 		return
 	}
 	for _, item := range items {
-		fn(item.storeID, item.staffID, item.kind, item.reminderID, item.tier)
+		fn(item.tenantID, item.storeID, item.staffID, item.kind, item.reminderID, item.tier)
 	}
 }
 
 // runDispatcher 送 tier=now 的 queued 提醒；当日和每周档由员工的汇总运行合并成一条发出。
 // 派发前按门店设置给不在班收件人的「立即」通知另抄送一条给当班同岗位或店长，原条保留。
 // 没有待送的「立即」行时不读设置和打卡；返回本次派发的提醒列表，供调用方在事务提交后推送实时通知。
-func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) ([]inboxNotification, error) {
+func runDispatcher(ctx context.Context, q *dbgen.Queries, tenantID, storeID uuid.UUID, now time.Time) ([]inboxNotification, error) {
 	rows, err := q.ListQueuedNowOutbox(ctx, storeID)
 	if err != nil {
 		return nil, err
@@ -183,7 +198,7 @@ func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now
 		dispatched = make([]inboxNotification, 0, len(finalRows))
 		for _, row := range finalRows {
 			dispatched = append(dispatched, inboxNotification{
-				storeID: storeID, staffID: row.RecipientID, kind: "urgent_reminder", reminderID: row.ID, tier: row.Tier,
+				tenantID: tenantID, storeID: storeID, staffID: row.RecipientID, kind: InboxEventUrgentReminder, reminderID: row.ID, tier: row.Tier,
 			})
 		}
 	}

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"reflect"
@@ -19,6 +21,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -415,5 +418,93 @@ func TestNewStoreRunnerReadsTheConstraintsVariable(t *testing.T) {
 	runner, err = newStoreRunner(devEnv(nil), nil, nil, ai.CompactConfig{}, nil)
 	if err != nil || len(runner.ConstraintsOff.Names()) != 0 {
 		t.Fatalf("unset: %v, %v, want everything on", runner.ConstraintsOff, err)
+	}
+}
+
+func TestPrintVersionOutputsBuildInfo(t *testing.T) {
+	var buf bytes.Buffer
+	if err := printVersion(&buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "salon ") || !strings.Contains(out, "commit=") || !strings.Contains(out, "go=") {
+		t.Fatalf("unexpected version output: %q", out)
+	}
+}
+
+func TestRunServerLifecycleServesAndShutsDownSeparateMetricsServer(t *testing.T) {
+	publicLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicAddr := publicLn.Addr().String()
+	_ = publicLn.Close()
+
+	metricsLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsAddr := metricsLn.Addr().String()
+
+	reg := metrics.New()
+	reg.ObserveHTTP("GET", "/livez", 200, 10*time.Millisecond)
+	metricsSrv := newMetricsServer(metricsAddr, reg)
+
+	e := echo.New()
+	e.GET("/livez", func(c *echo.Context) error { return c.String(http.StatusOK, "ok") })
+
+	sigCtx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServerLifecycle(sigCtx, lifecycleConfig{
+			StartConfig: echo.StartConfig{
+				Address:         publicAddr,
+				HideBanner:      true,
+				GracefulTimeout: 2 * time.Second,
+			},
+			Handler:         e,
+			MetricsServer:   metricsSrv,
+			MetricsListener: metricsLn,
+			DrainDelay:      0,
+			ShutdownTimeout: 2 * time.Second,
+		})
+	}()
+
+	// 等待内部 metrics 端口就绪并校验 Prometheus 输出。
+	var body string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get("http://" + metricsAddr + "/metrics")
+		if err == nil {
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				body = string(raw)
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(body, "# TYPE salon_http_requests_total counter") || !strings.Contains(body, `route="/livez"`) {
+		t.Fatalf("unexpected /metrics body: %q", body)
+	}
+
+	// 公网端口绝不暴露 /metrics。
+	pubResp, err := http.Get("http://" + publicAddr + "/metrics")
+	if err == nil {
+		_ = pubResp.Body.Close()
+		if pubResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("public /metrics status = %d, want 404", pubResp.StatusCode)
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServerLifecycle returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runServerLifecycle did not shut down cleanly")
 	}
 }

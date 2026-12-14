@@ -8,7 +8,9 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 const (
@@ -28,12 +30,20 @@ func accessLogMiddleware(logger *slog.Logger) echo.MiddlewareFunc {
 			}
 			c.Response().Header().Set(requestIDHeader, reqID)
 
+			path := req.URL.Path
+			sseStream := sseStreamKind(path)
+			if sseStream != "" {
+				metrics.Default().IncSSEStream(sseStream)
+				defer metrics.Default().DecSSEStream(sseStream)
+			}
+
 			elapsed := ai.Stopwatch()
 			err := next(c)
-			latencyMs := elapsed().Milliseconds()
+			dur := elapsed()
+			latencyMs := dur.Milliseconds()
 
 			_, status := echo.ResolveResponseStatus(c.Response(), err)
-			path := req.URL.Path
+			metrics.Default().ObserveHTTP(req.Method, path, status, dur)
 			op := ""
 			if strings.HasPrefix(path, ops.PathPrefix) {
 				op = strings.TrimPrefix(path, ops.PathPrefix)
@@ -91,4 +101,14 @@ func sanitizeRequestID(raw string) string {
 		}
 	}
 	return s
+}
+
+func sseStreamKind(path string) string {
+	if path == storeai.InboxStreamPath {
+		return "inbox"
+	}
+	if strings.HasPrefix(path, "/api/ai/conversations/") && strings.HasSuffix(path, "/stream") {
+		return "chat"
+	}
+	return ""
 }
