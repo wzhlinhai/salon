@@ -529,8 +529,10 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="refundOpen = false">
-        <template v-if="refundBlocked" #leading><span class="text-meta text-muted">{{ refundBlocked }}</span></template>
-        <UButton :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
+        <template v-if="refundBlocked || refundQuote" #leading>
+          <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuanFixed(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
+        </template>
+        <UButton color="error" :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
       </ModalActions>
     </template>
   </UModal>

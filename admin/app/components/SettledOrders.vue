@@ -54,6 +54,16 @@ function changeText(order: Order, change: Order['staff_changes'][number]) {
 }
 
 const NONE = '__none__'
+const positionNames = ref(new Map<string, string>())
+onMounted(async () => {
+  const { data } = await api.POST('/api/ops/list_positions', { body: {} })
+  if (data) positionNames.value = new Map(data.items.map(p => [p.id, p.name]))
+})
+
+function positionLabel(position: components['schemas']['OrderItemPosition']) {
+  return positionNames.value.get(position.position_id) ?? `岗位 ${position.slot}`
+}
+
 const staffForm = useModalForm()
 const { open: staffOpen, saving: staffSaving } = staffForm
 const staffTarget = ref<Order | null>(null)
@@ -267,7 +277,7 @@ async function submitVoid() {
         <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
           <p class="text-sm font-medium">{{ item.item_name }}</p>
           <div v-for="position in sortedPositions(item)" :key="position.slot" class="flex items-center gap-2">
-            <span class="w-12 text-meta text-muted">岗位 {{ position.slot }}</span>
+            <span class="min-w-12 max-w-28 truncate text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
             <USelect
               :model-value="draft[item.id]?.[position.slot] || NONE"
               :items="[...(position.required ? [] : [{ label: '未填', value: NONE }]), ...staffItems]"

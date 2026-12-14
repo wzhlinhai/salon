@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
       </template>
       <template #footer>
         <ModalActions @cancel="lockOpen = false">
-          <UButton :loading="lockSaving" @click="lock">锁定</UButton>
+          <UButton color="error" :loading="lockSaving" @click="lock">锁定</UButton>
         </ModalActions>
       </template>
     </UModal>

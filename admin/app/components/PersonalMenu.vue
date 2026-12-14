@@ -15,6 +15,7 @@ const { open: attendanceOpen, loading: attendanceLoading } = attendance
 const attendanceMonth = ref('')
 const attendanceDays = ref<AttendanceDay[]>([])
 const passwordOpen = ref(false)
+const helpOpen = ref(false)
 
 function currentMonth() {
   return storeMonth()
@@ -40,6 +41,10 @@ function openPassword() {
   passwordOpen.value = true
 }
 
+function openHelp() {
+  helpOpen.value = true
+}
+
 function logout() {
   setToken(null)
   me.value = null
@@ -60,6 +65,7 @@ const menuItems = computed(() => {
     main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
   }
   main.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
+  main.push({ label: '使用说明与快捷键', icon: 'i-lucide-help-circle', onSelect: openHelp })
   return [main, [{ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout }]]
 })
 </script>
@@ -102,4 +108,5 @@ const menuItems = computed(() => {
   </UModal>
 
   <ChangePassword v-model:open="passwordOpen" />
+  <HelpShortcutsModal v-model:open="helpOpen" />
 </template>

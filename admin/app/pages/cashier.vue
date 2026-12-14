@@ -550,7 +550,26 @@ function closeReceipt() {
   receipt.value = null
 }
 
-onMounted(init)
+// 收银工作台快捷键：Alt + N 快速开单。输入中或有弹窗打开时不触发；桌面端自动聚焦的空扫码框除外。
+function onCashierKeydown(event: KeyboardEvent) {
+  if (event.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.code !== 'KeyN' && event.key.toLowerCase() !== 'n') return
+  if (!can('order.create') || checkoutSaving.value || openOrderModal.value?.open) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+  const input = target?.closest('input')
+  const isEmptyScan = input && (input.getAttribute('data-testid') === 'scan-input' || input.getAttribute('aria-label') === '扫码或输入手机号、券码') && !scanValue.value && !input.value
+  if (input && !isEmptyScan) return
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+  event.preventDefault()
+  openOrderBegin(null)
+}
+
+onMounted(() => {
+  void init()
+  window.addEventListener('keydown', onCashierKeydown)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onCashierKeydown))
 
 // AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）；
 // 选中的单还挂着才重读它（结掉、撤掉、合并走了的，loadOrders 已经把右栏清空）。

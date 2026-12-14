@@ -234,9 +234,24 @@ function visibleEntries(staffID: string) {
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
 // 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
 // 同一张单上的其他人（助理、改派的发型师）那一列照样画到店占用，免得看着空着被约进去。
+const walkInsByStaff = computed(() => {
+  const booked = new Set<string>()
+  for (const entry of entries.value) {
+    if (entry.order_id) booked.add(`${entry.staff.id}:${entry.order_id}`)
+    if (entry.order?.id) booked.add(`${entry.staff.id}:${entry.order.id}`)
+  }
+  const map = new Map<string, Walkin[]>()
+  for (const walk of walkIns.value) {
+    if (booked.has(`${walk.staff.id}:${walk.order_id}`)) continue
+    const list = map.get(walk.staff.id)
+    if (list) list.push(walk)
+    else map.set(walk.staff.id, [walk])
+  }
+  return map
+})
+
 function visibleWalkIns(staffID: string) {
-  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id].filter(Boolean).map(orderID => `${entry.staff.id}:${orderID}`)))
-  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(`${staffID}:${walk.order_id}`))
+  return walkInsByStaff.value.get(staffID) ?? []
 }
 
 function walkInTitle(walk: Walkin) {
@@ -418,18 +433,48 @@ watch(loading, async (busy) => {
   const target = nowTop.value ?? (first === undefined ? 0 : ((first - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT)
   el.scrollTop = Math.max(0, target - SLOT_HEIGHT * 4)
 })
+
+function onVisible() {
+  if (document.visibilityState === 'visible') nowClock.value = Date.now()
+}
+
+// 预约工作台快捷键：[ 前一天、] 后一天、T 回到今天；输入中或有弹窗/侧滑打开时不触发。
+function onBookingKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+  if (event.key === '[' && !event.shiftKey) {
+    if (!day.value) return
+    event.preventDefault()
+    moveDay(-1)
+  } else if (event.key === ']' && !event.shiftKey) {
+    if (!day.value) return
+    event.preventDefault()
+    moveDay(1)
+  } else if (event.key === 't' || event.key === 'T') {
+    if (!day.value || day.value === businessDate.value) return
+    event.preventDefault()
+    void goToday()
+  }
+}
+
 let clockTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   compactScreen = window.matchMedia('(width < 40rem)')
   syncLayout()
   compactScreen.addEventListener('change', syncLayout)
   clockTimer = setInterval(() => {
-    nowClock.value = Date.now()
+    if (document.visibilityState === 'visible') nowClock.value = Date.now()
   }, 60_000)
+  document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('keydown', onBookingKeydown)
 })
 onBeforeUnmount(() => {
   compactScreen?.removeEventListener('change', syncLayout)
   clearInterval(clockTimer)
+  document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('keydown', onBookingKeydown)
 })
 
 onMounted(loadOptions)
@@ -904,7 +949,12 @@ function actorLabel(actor: Actor) {
         <DateInput v-model="day" size="sm" aria-label="营业日" class="w-32 sm:w-36" />
         <div class="ms-auto flex items-center gap-3 sm:ms-0">
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
-          <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
+          <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">
+            <template v-if="loading">
+              <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+              <span class="sr-only">加载中</span>
+            </template>
+          </span>
           <UButton @click="newBooking">新建预约</UButton>
         </div>
       </div>
@@ -1160,7 +1210,7 @@ function actorLabel(actor: Actor) {
             <template v-if="detail.order_id">
               <dt>收银单</dt>
               <dd>
-                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="tap-area inline-flex items-center underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
                 <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '在做' : linkedOrderText(detail) }}</template>
                 <template v-else>已关联收银单</template>
               </dd>
@@ -1234,7 +1284,7 @@ function actorLabel(actor: Actor) {
       <template #footer>
         <ModalActions cancel-label="返回" @cancel="cancelOpen = false">
           <template v-if="cancelDisabled" #leading><span class="text-meta text-muted">选了「其他」要写一句说明</span></template>
-          <UButton :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
+          <UButton color="error" :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
         </ModalActions>
       </template>
     </UModal>

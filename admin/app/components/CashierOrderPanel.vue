@@ -94,9 +94,19 @@ function hold() {
   focusScan()
 }
 
+const positionNames = ref(new Map<string, string>())
+onMounted(async () => {
+  const { data } = await api.POST('/api/ops/list_positions', { body: {} })
+  if (data) positionNames.value = new Map(data.items.map(p => [p.id, p.name]))
+})
+
 function positionsOf(itemID: string) {
   const item = props.items.find(i => i.id === itemID)
   return [...(item?.positions ?? [])].sort((a, b) => a.slot - b.slot)
+}
+
+function positionLabel(position: components['schemas']['ItemPosition']) {
+  return positionNames.value.get(position.position_id) ?? `岗位 ${position.slot}`
 }
 
 function clear() {
@@ -737,10 +747,12 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
   <section data-testid="selected-order" class="max-w-120">
     <ListSkeleton v-if="orderLoading && !order" :rows="3" />
     <!-- 没选单时右栏是一张空白小票，正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
-    <div v-else-if="!order" class="receipt-drop" data-testid="blank-receipt">
-      <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
-        <UButton size="lg" @click="emit('open')">开单</UButton>
-        <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
+    <div v-else-if="!order" class="rounded-card bg-side/60 p-4" data-testid="blank-receipt">
+      <div class="receipt-drop">
+        <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
+          <UButton size="lg" @click="emit('open')">开单</UButton>
+          <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
+        </div>
       </div>
     </div>
     <template v-else>
@@ -886,7 +898,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           />
         </UFormField>
         <div v-if="positionsOf(addItemID).length" class="grid grid-cols-2 gap-4">
-          <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="`岗位 ${position.slot}`">
+          <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="positionLabel(position)" :required="position.required">
             <USelect v-model="addItemStaff[position.slot]" :items="staffItems" class="w-full" :aria-label="`加项目岗位${position.slot}员工`" placeholder="选择员工" />
           </UFormField>
         </div>
