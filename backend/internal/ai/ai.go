@@ -138,22 +138,24 @@ type Answer struct {
 
 // Chat 执行工具循环（读、起草和修改草稿参数）。模型由 provider 提供，未配置时返回 ErrNotConfigured。
 type Chat struct {
-	registry     *ops.Registry
-	model        func() Model
-	now          func() time.Time
-	businessDate BusinessDateFunc
-	timeout      time.Duration
-	record       CallRecorder
-	extension    Extension
-	compaction   CompactConfig
-	archive      Archive
-	request      func(Message) bool
-	sleep        func(ctx context.Context, d time.Duration) error
-	off          ConstraintsOff
-	mcp          *MCP
-	mcpCheck     func(ctx context.Context, texts []string) error
-	stream       StreamFunc
-	trace        TraceFunc
+	registry       *ops.Registry
+	model          func() Model
+	now            func() time.Time
+	businessDate   BusinessDateFunc
+	timeout        time.Duration
+	record         CallRecorder
+	toolRecord     ToolCallRecorder
+	conversationID *uuid.UUID
+	extension      Extension
+	compaction     CompactConfig
+	archive        Archive
+	request        func(Message) bool
+	sleep          func(ctx context.Context, d time.Duration) error
+	off            ConstraintsOff
+	mcp            *MCP
+	mcpCheck       func(ctx context.Context, texts []string) error
+	stream         StreamFunc
+	trace          TraceFunc
 	// guard 是员工对话的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
 	guard   GuardConfig
 	guardOn bool
@@ -232,6 +234,13 @@ func NewChat(registry *ops.Registry, model func() Model, now func() time.Time, b
 // WithCallRecorder 设置模型调用记录器；不设置时不记录。返回自身，便于链式构造。
 func (c *Chat) WithCallRecorder(record CallRecorder) *Chat {
 	c.record = record
+	return c
+}
+
+// WithToolRecorder 设置工具调用零隐私遥测记录器和所属对话编号；不设置时不记录。返回自身，便于链式构造。
+func (c *Chat) WithToolRecorder(record ToolCallRecorder, conversationID *uuid.UUID) *Chat {
+	c.toolRecord = record
+	c.conversationID = conversationID
 	return c
 }
 
@@ -408,8 +417,12 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	facts.AddText(system.Content)
 	loop := Loop{
 		Model: model, Tools: tools, System: system,
-		Meta:   ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
-		Record: guard.Recorder(c.record), Compaction: c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
+		Meta:           ModelCall{TenantID: caller.TenantID, StoreID: caller.StoreID, RunKind: RunKindChat, CalledAt: now},
+		Record:         guard.Recorder(c.record),
+		ToolRecord:     c.toolRecord,
+		ToolChannel:    ToolChannelChat,
+		ConversationID: c.conversationID,
+		Compaction:     c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if call.Name == AnalyzeDataName {
 				if c.extension.Analyzer == nil {
@@ -502,6 +515,28 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	loop.MCP, loop.Deferred = mcp, deferred
 	replayed := map[string]bool{}
+	loop.ToolSkipRecord = func(call ToolCall) bool { return replayed[call.ID] }
+	loop.ToolOutcome = func(call ToolCall, result ToolResult) string {
+		if result.Failed() {
+			return ToolOutcomeError
+		}
+		actionsMu.Lock()
+		executed := executedCalls[call.ID]
+		actionsMu.Unlock()
+		if executed {
+			return ToolOutcomeDirect
+		}
+		if c.registry.FillTool(call.Name) {
+			return ClassifyToolOutcome(call.Name, result.Raw, result.Err, result.Blocked, "")
+		}
+		if isDraftCall(call.Name) {
+			return ToolOutcomeDraft
+		}
+		if call.Name == "memory_write" || call.Name == "memory_delete" || call.Name == planUpdateToolName || call.Name == CompactToolName {
+			return ToolOutcomeDirect
+		}
+		return ToolOutcomeRead
+	}
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "已中止：" + ErrTimeout.Error(), true

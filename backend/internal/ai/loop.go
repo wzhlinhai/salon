@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -83,6 +85,17 @@ type Loop struct {
 	System     Message
 	Meta       ModelCall
 	Record     CallRecorder
+	// ToolRecord 记下每次工具调用的零隐私指标；nil 表示不记录。
+	ToolRecord ToolCallRecorder
+	// ToolChannel 是工具调用指标里的渠道名（ai_chat 或 storeai）；为空时按 Meta.RunKind 推断。
+	ToolChannel string
+	// ConversationID 是员工对话编号，写进工具调用指标；后台运行为空。
+	ConversationID *uuid.UUID
+	// ToolOutcome 由调用方按工具调用和结果给出非填槽位工具的 outcome（如 direct、draft、read）；
+	// nil 时填槽位工具按结果 status 分类，其余成功调用记为 read。
+	ToolOutcome func(call ToolCall, result ToolResult) string
+	// ToolSkipRecord 报告某次被 BeforeTool 拦截的调用是不是缓存回放（不是失败、不重复记入指标）；nil 表示所有拦截都记。
+	ToolSkipRecord func(call ToolCall) bool
 	// Compaction 是压缩的窗口和阈值，全零值按模型名取配置（CompactConfigFor）。
 	Compaction CompactConfig
 	// Archive 存放超长工具结果的完整原文；nil 表示不存档，超长结果退回 TruncateToolResult 截断（评测、测试）。
@@ -202,6 +215,7 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 			notice = TruncatedCallNotice
 		}
 		for _, call := range message.ToolCalls {
+			elapsed := stopwatch()
 			result := ToolResult{Blocked: true, Text: notice}
 			if !stopBatch && !truncatedCalls {
 				reason := ""
@@ -222,6 +236,7 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 			if l.AfterTool != nil {
 				l.AfterTool(ctx, call, &result)
 			}
+			l.recordToolCall(ctx, call, result, elapsed())
 			text, archiveID := l.shrinkResult(ctx, call, result.Text)
 			history = append(history, Message{Role: RoleTool, Content: text, ToolCallID: call.ID, ArchiveID: archiveID, Failed: result.Failed()})
 			if err := l.checkpoint(ctx, history); err != nil {
@@ -359,6 +374,45 @@ func (l *Loop) execute(ctx context.Context, history []Message, call ToolCall, co
 	aitrace.End(span, errType)
 	spanDone = true
 	return result
+}
+
+// recordToolCall 把一次工具调用的零隐私指标交给 ToolRecord；缓存回放不重复记。
+func (l *Loop) recordToolCall(ctx context.Context, call ToolCall, result ToolResult, latency time.Duration) {
+	if l.ToolRecord == nil {
+		return
+	}
+	if result.Blocked && l.ToolSkipRecord != nil && l.ToolSkipRecord(call) {
+		return
+	}
+	errForClassify := result.Err
+	if result.Blocked && errForClassify == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		errForClassify = context.DeadlineExceeded
+	}
+	ok := !result.Failed()
+	errorKind := ClassifyToolError(errForClassify, result.Blocked)
+	hint := ""
+	if l.ToolOutcome != nil {
+		hint = l.ToolOutcome(call, result)
+	}
+	outcome := ClassifyToolOutcome(call.Name, result.Raw, errForClassify, result.Blocked, hint)
+	runKind := l.Meta.RunKind
+	if runKind == "" {
+		runKind = RunKindChat
+	}
+	l.ToolRecord.RecordToolCall(ctx, ToolCallEvent{
+		TenantID:       l.Meta.TenantID,
+		StoreID:        l.Meta.StoreID,
+		CalledAt:       l.Meta.CalledAt,
+		RunKind:        runKind,
+		ConversationID: l.ConversationID,
+		SessionID:      l.Meta.SessionID,
+		ToolName:       call.Name,
+		Channel:        normalizeToolChannel(l.ToolChannel, runKind),
+		OK:             ok,
+		ErrorKind:      errorKind,
+		Latency:        latency,
+		Outcome:        outcome,
+	})
 }
 
 // settle 在循环要结束时问 BeforeStop：返回要追加的消息（空表示结束）；连续要求继续超过上限返回 ErrStopLimit。

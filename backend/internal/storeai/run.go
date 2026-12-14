@@ -364,7 +364,25 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 	loop := ai.Loop{
 		MCP:   rc.mcp,
 		Model: model, Tools: tools, System: system, Meta: meta,
-		Record: rc.record, Compaction: r.Compaction, Sleep: r.Sleep,
+		Record:      rc.record,
+		ToolRecord:  ai.NewTxToolCallRecorder(in.Tx, logger),
+		ToolChannel: ai.ToolChannelStoreAI,
+		ToolOutcome: func(call ai.ToolCall, result ai.ToolResult) string {
+			if result.Failed() {
+				return ai.ToolOutcomeError
+			}
+			if r.Registry.FillTool(call.Name) {
+				return ai.ClassifyToolOutcome(call.Name, result.Raw, result.Err, result.Blocked, "")
+			}
+			if r.Registry.DraftTool(call.Name) || call.Name == "compose_draft" || call.Name == "update_draft_params" {
+				return ai.ToolOutcomeDraft
+			}
+			if rc.readOnly(call.Name) {
+				return ai.ToolOutcomeRead
+			}
+			return ai.ToolOutcomeDirect
+		},
+		Compaction: r.Compaction, Sleep: r.Sleep,
 		Context: modelContext, OnCompact: rc.recordCompaction,
 		Execute: func(ctx context.Context, call ai.ToolCall) (json.RawMessage, error) {
 			return rc.execute(ctx, call.Name, call.Arguments)

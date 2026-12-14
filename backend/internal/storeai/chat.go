@@ -471,7 +471,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
 		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
-		Record: record, Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
+		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
 		Classifier: NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
