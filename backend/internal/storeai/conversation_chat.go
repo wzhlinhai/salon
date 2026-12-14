@@ -58,6 +58,8 @@ type ConversationChatDeps struct {
 	// Classifier 是直接执行（ADR-0014）用的分类器：非 nil 时员工对话里名单内的低风险操作在分类器放行、门店开关开着时直接办，
 	// 其余起草；nil 表示这个对话不直接执行、一律起草（评测和测试默认）。
 	Classifier aidirect.Classifier
+	// EscalateStaffID 非空时开放零自由文字的 escalate_to_store 工具（仅线上员工对话设置，不影响离线评测指纹）。
+	EscalateStaffID uuid.UUID
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -75,9 +77,24 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	if d.EventID != nil {
 		runID = *d.EventID
 	}
+	toolCall := conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call)
+	if d.EscalateStaffID != uuid.Nil && d.Tx != nil {
+		tools = append(append([]ops.Tool(nil), tools...), escalateToStoreTool)
+		esc := escalationTool{
+			tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID,
+			staffID: d.EscalateStaffID, conversationID: conversationID, now: d.Now(),
+		}
+		baseCall := toolCall
+		toolCall = func(ctx context.Context, name, args string) (json.RawMessage, error) {
+			if name == escalateToStoreName {
+				return esc.call(ctx, args)
+			}
+			return baseCall(ctx, name, args)
+		}
+	}
 	extension := ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call),
+		Call: toolCall,
 	}
 	if d.Classifier != nil {
 		extension.Direct = &aidirect.Executor{

@@ -41,6 +41,14 @@ const (
 	EventAftersaleCreated = "aftersale_created"
 	// EventAftersaleResolved 是售后单审批通过或被拒绝。
 	EventAftersaleResolved = "aftersale_resolved"
+	// EventAppointmentSelfBooked 是顾客自助提交了待确认预约。
+	EventAppointmentSelfBooked = "appointment_self_booked"
+	// EventBookingClashDetected 是开单或加项目导致与已有预约或私约占位冲突。
+	EventBookingClashDetected = "booking_clash_detected"
+	// EventStaffEscalation 是员工个人 AI 向门店 AI 发起的结构化升级请求（不含自由文字）。
+	EventStaffEscalation = "staff_escalation"
+	// EventEscalationResolved 是门店处理完升级请求后发回原员工对话的结构化回调。
+	EventEscalationResolved = "escalation_resolved"
 )
 
 // SubjectCouponRedemption 是团购核销记录的对象类别。
@@ -48,6 +56,25 @@ const SubjectCouponRedemption = "coupon_redemption"
 
 // SubjectAftersale 是售后单的对象类别。
 const SubjectAftersale = "aftersale"
+
+// SubjectAppointment 是预约或私约占位的对象类别。
+const SubjectAppointment = "appointment"
+
+// SubjectOrder 是单据的对象类别。
+const SubjectOrder = "order"
+
+// SubjectClosingDay 是日结营业日的对象类别。
+const SubjectClosingDay = "closing_day"
+
+// SubjectCard 是会员卡的对象类别。
+const SubjectCard = "card"
+
+var closingDayNamespace = uuid.MustParse("c2b7b1f0-8a5c-4b84-9f31-1e6c3f4c82d1")
+
+// ClosingDaySubjectID 按门店与营业日生成稳定的日结对象编号，同一营业日的提醒和交办共用这一个编号。
+func ClosingDaySubjectID(storeID uuid.UUID, businessDate time.Time) uuid.UUID {
+	return uuid.NewSHA1(closingDayNamespace, []byte(storeID.String()+":"+businessDate.Format("2006-01-02")))
+}
 
 // DouyinRevokeWindow 是抖音核销后允许撤销的时间；核销事件和分类器共用这一份。
 const DouyinRevokeWindow = time.Hour

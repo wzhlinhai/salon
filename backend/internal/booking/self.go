@@ -243,6 +243,9 @@ func CreateSelfAppointment(ctx context.Context, env ops.Env, customerID, staffID
 	if err := audit.Record(ctx, env, "book_appointment", target(row), nil, out); err != nil {
 		return nil, err
 	}
+	if err := emitAppointmentSelfBooked(ctx, env, row); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -285,6 +288,9 @@ func CancelSelfAppointment(ctx context.Context, env ops.Env, customerID, id uuid
 		return nil, err
 	}
 	if err := audit.Record(ctx, env, "cancel_my_appointment", target(row), before, out); err != nil {
+		return nil, err
+	}
+	if err := resolveAppointmentSubject(ctx, env, row.ID); err != nil {
 		return nil, err
 	}
 	return out, nil

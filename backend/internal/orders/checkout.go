@@ -283,6 +283,9 @@ func checkoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersInput) (
 			}
 			rows[i].Status = "paid"
 			rows[i].CheckoutID = &checkout.ID
+			if err := resolveOrderSubject(ctx, env, rows[i].ID); err != nil {
+				return err
+			}
 		}
 		return prepared.pay.Finish(ctx)
 	}, env.Now)

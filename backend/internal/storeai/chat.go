@@ -214,7 +214,7 @@ func conversationRunID(events []dbgen.AiInboxEvent) string {
 
 // isConversationEvent 报告事件是不是员工对话的事件：它们失败时只在对话里告诉员工，不通知老板。
 func isConversationEvent(event dbgen.AiInboxEvent) bool {
-	return event.Kind == EventChatMessage || event.Kind == EventDraftResolved
+	return event.Kind == EventChatMessage || event.Kind == EventDraftResolved || event.Kind == EventEscalationResolved
 }
 
 // conversationGroup 报告一组事件是不是同一个员工对话的事件。
@@ -394,6 +394,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 					return err
 				}
 				notes = append(notes, note)
+			case EventEscalationResolved:
+				notes = append(notes, escalationResolvedNote(event))
 			}
 		}
 		upTo := int64(0)
@@ -474,7 +476,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
-		Classifier: NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
+		Classifier:      NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
+		EscalateStaffID: caller.StaffID,
 	})
 	answer, err := chat.WithTrace(r.chatTrace(in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})

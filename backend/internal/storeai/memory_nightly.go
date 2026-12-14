@@ -634,17 +634,22 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events), logger: log,
 		recordC: aiusage.TxRecorder(aiusage.Tx(in.Tx), log),
 	}
-	expired := expiredProgress(load.entries, in.Now)
+	hygiene := nightlyHygienePrePass(load.entries, in.Now)
+	expired := hygiene.expired
 	if !load.from.Before(load.to) {
 		return nightlyResult("夜间整理：这段时间已经整理过")
+	}
+	if len(hygiene.dupSet) > 0 {
+		load.notes = slices.DeleteFunc(load.notes, func(n nightlyNote) bool { return hygiene.dupSet[n.Path] })
 	}
 	limits := r.nightly.orDefault()
 	if len(load.notes) == 0 && len(load.records) == 0 {
 		out := consolidateNight(ctx, load, expired, limits, nil, log)
+		applyHygieneDuplicates(&out.plan, load.entries, hygiene.dupNotes)
 		if err := mem.applyNightly(ctx, out.plan, &nightlyProgress{until: load.to}); err != nil {
 			return RunResult{}, err
 		}
-		return nightlyResult(fmt.Sprintf("夜间整理：没有新写入的记忆，也没有有料的当天记录，没有调用模型；清掉过期 progress/ %d 份", len(out.plan.removed)))
+		return nightlyResult(fmt.Sprintf("夜间整理：没有新写入的记忆，也没有有料的当天记录，没有调用模型；清掉过期 progress/ %d 份，去重重复笔记 %d 份", len(out.plan.removed), len(hygiene.dupNotes)))
 	}
 	model := r.classifierModel(in)
 	if model == nil {
@@ -654,6 +659,7 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	callCtx, cancel := context.WithTimeout(ctx, nightlyTimeout)
 	defer cancel()
 	out := consolidateNight(callCtx, load, expired, limits, mem.ask, log)
+	applyHygieneDuplicates(&out.plan, load.entries, hygiene.dupNotes)
 	if len(out.processed) == 0 && out.quota != nil {
 		log.Info("store ai: memory nightly skipped, daily spend limit reached", "limit_yuan", out.quota.LimitYuan)
 		if err := mem.applyNightly(ctx, out.plan, nil); err != nil && !errors.Is(err, errMemoryChanged) {
@@ -708,4 +714,73 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		summary += "。" + strings.Join(out.notes, "；")
 	}
 	return nightlyResult(summary)
+}
+
+type nightlyHygiene struct {
+	expired  []string
+	dupNotes []string
+	dupSet   map[string]bool
+}
+
+// nightlyHygienePrePass 是夜间整理的零模型确定性清理预通道：
+// 1) 标记超过 progressExpiry 的 progress/ 文件；
+// 2) 对非人工手写的 notes/ 文件按归一化正文去重（保留最新更新的一份，其余标为待删）。
+func nightlyHygienePrePass(entries []memoryEntry, now time.Time) nightlyHygiene {
+	out := nightlyHygiene{
+		expired: expiredProgress(entries, now),
+		dupSet:  map[string]bool{},
+	}
+	var autoNotes []memoryEntry
+	for _, e := range entries {
+		if strings.HasPrefix(e.Path, "notes/") && e.Source != SourceManual {
+			autoNotes = append(autoNotes, e)
+		}
+	}
+	// 最新更新的在前（同时间按路径升序），保留第一份，其余正文完全相同的标为重复。
+	slices.SortFunc(autoNotes, func(a, b memoryEntry) int {
+		if a.Updated.After(b.Updated) {
+			return -1
+		}
+		if b.Updated.After(a.Updated) {
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	seen := map[string]bool{}
+	for _, e := range autoNotes {
+		norm := strings.TrimSpace(e.Content)
+		if norm == "" {
+			continue
+		}
+		if seen[norm] {
+			out.dupNotes = append(out.dupNotes, e.Path)
+			out.dupSet[e.Path] = true
+			continue
+		}
+		seen[norm] = true
+	}
+	sort.Strings(out.dupNotes)
+	return out
+}
+
+func applyHygieneDuplicates(plan *nightlyPlan, entries []memoryEntry, dupNotes []string) {
+	if len(dupNotes) == 0 {
+		return
+	}
+	byPath := make(map[string]memoryEntry, len(entries))
+	for _, e := range entries {
+		byPath[e.Path] = e
+	}
+	if plan.touched == nil {
+		plan.touched = map[string]memoryEntry{}
+	}
+	for _, path := range dupNotes {
+		if slices.Contains(plan.deleted, path) || slices.Contains(plan.removed, path) || slices.Contains(plan.absorbed, path) {
+			continue
+		}
+		plan.deleted = append(plan.deleted, path)
+		if e, ok := byPath[path]; ok {
+			plan.touched[path] = e
+		}
+	}
 }

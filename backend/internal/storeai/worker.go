@@ -158,6 +158,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
+	var dispatched []inboxNotification
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
 		if _, err := alignDigestTimers(ctx, q, storeID, now); err != nil {
 			return err
@@ -177,11 +178,19 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if _, err := alignAIAlertTimer(ctx, q, storeID, now); err != nil {
 			return err
 		}
+		if _, err := alignLateArrivalTimer(ctx, q, storeID, now); err != nil {
+			return err
+		}
+		if _, err := alignEndOfDaySweepTimer(ctx, q, storeID, now); err != nil {
+			return err
+		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
 		}
-		if err := runDispatcher(ctx, q, storeID, now); err != nil {
-			return err
+		var dispatchErr error
+		dispatched, dispatchErr = runDispatcher(ctx, q, storeID, now)
+		if dispatchErr != nil {
+			return dispatchErr
 		}
 		if !listInboxes {
 			return nil
@@ -192,6 +201,9 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		})
 		return err
 	})
+	if err == nil {
+		notifyInboxBatch(dispatched)
+	}
 	if err == nil && len(inboxes) > 0 {
 		purgeChatTracesAfter(ctx, pool, tenantID, storeID, now, logger)
 	}

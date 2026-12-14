@@ -103,6 +103,9 @@ func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, er
 	if err := audit.Record(ctx, env, "open_order", audit.OrderTarget(row.ID, customerID), nil, out); err != nil {
 		return nil, err
 	}
+	if err := emitBookingClashes(ctx, env, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -147,13 +150,20 @@ func backfillDay(ctx context.Context, env ops.Env, paperDate string) (time.Time,
 }
 
 func addOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput) (*Order, error) {
-	return changeOne(ctx, env, "add_order_item", in.OrderID, func(row *dbgen.Order) error {
+	out, err := changeOne(ctx, env, "add_order_item", in.OrderID, func(row *dbgen.Order) error {
 		rules, err := settings.LoadSnapshot(ctx, env.Q, env.Caller.StoreID, row.SettingsSnapshotID)
 		if err != nil {
 			return err
 		}
 		return addItem(ctx, env, row.ID, in.Item, rules, env.Now)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := emitBookingClashes(ctx, env, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemInput, rules settings.Rules, addedAt time.Time) error {

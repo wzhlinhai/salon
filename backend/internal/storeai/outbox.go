@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -117,26 +118,79 @@ func WithdrawRemindersFor(ctx context.Context, q *dbgen.Queries, now time.Time, 
 	})
 }
 
+// InboxNotifyFunc 是提醒派发或草稿挂载后向实时推送（例如 SSE Hub）发送事件的可选回调。
+type InboxNotifyFunc func(storeID, staffID uuid.UUID, kind string, reminderID uuid.UUID, tier string)
+
+var (
+	inboxNotifyMu sync.RWMutex
+	onInboxNotify InboxNotifyFunc
+)
+
+// SetOnInboxNotify 注册收件箱实时通知回调（线程安全）；传 nil 清除回调。
+func SetOnInboxNotify(fn InboxNotifyFunc) {
+	inboxNotifyMu.Lock()
+	onInboxNotify = fn
+	inboxNotifyMu.Unlock()
+}
+
+type inboxNotification struct {
+	storeID    uuid.UUID
+	staffID    uuid.UUID
+	kind       string
+	reminderID uuid.UUID
+	tier       string
+}
+
+func notifyInboxBatch(items []inboxNotification) {
+	if len(items) == 0 {
+		return
+	}
+	inboxNotifyMu.RLock()
+	fn := onInboxNotify
+	inboxNotifyMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	for _, item := range items {
+		fn(item.storeID, item.staffID, item.kind, item.reminderID, item.tier)
+	}
+}
+
 // runDispatcher 送 tier=now 的 queued 提醒；当日和每周档由员工的汇总运行合并成一条发出。
 // 派发前按门店设置给不在班收件人的「立即」通知另抄送一条给当班同岗位或店长，原条保留。
-// 没有待送的「立即」行时不读设置和打卡。
-func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error {
+// 没有待送的「立即」行时不读设置和打卡；返回本次派发的提醒列表，供调用方在事务提交后推送实时通知。
+func runDispatcher(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) ([]inboxNotification, error) {
 	rows, err := q.ListQueuedNowOutbox(ctx, storeID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var dispatched []inboxNotification
 	if len(rows) > 0 {
 		day, rules, err := settings.CurrentRules(ctx, q, storeID, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if mode := rules.AIOffDutyNowRedirect(); mode != "off" {
 			if err := redirectOffDutyNow(ctx, q, now, storeID, day, mode, rows); err != nil {
-				return err
+				return nil, err
 			}
 		}
+		// 重读待派发的 now 行（含刚插入的抄送行），事务提交后逐条推送实时通知。
+		finalRows, err := q.ListQueuedNowOutbox(ctx, storeID)
+		if err != nil {
+			return nil, err
+		}
+		dispatched = make([]inboxNotification, 0, len(finalRows))
+		for _, row := range finalRows {
+			dispatched = append(dispatched, inboxNotification{
+				storeID: storeID, staffID: row.RecipientID, kind: "urgent_reminder", reminderID: row.ID, tier: row.Tier,
+			})
+		}
 	}
-	return q.DispatchNowOutbox(ctx, dbgen.DispatchNowOutboxParams{Now: timestamp(now), StoreID: storeID})
+	if err := q.DispatchNowOutbox(ctx, dbgen.DispatchNowOutboxParams{Now: timestamp(now), StoreID: storeID}); err != nil {
+		return nil, err
+	}
+	return dispatched, nil
 }
 
 type queuedNowTarget struct {

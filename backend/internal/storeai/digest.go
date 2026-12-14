@@ -42,7 +42,8 @@ type DigestNotification struct {
 	SubjectID   uuid.UUID `json:"subject_id"`
 }
 
-// DigestContent 是一次汇总运行预先算好的内容。Closing 只在当日汇总且本人有日结权限时存在。
+// DigestContent 是一次汇总运行预先算好的内容。Closing 只在当日汇总且本人有日结权限时存在；
+// Briefing 在当日汇总时按员工角色与权限汇总今日班前事实。
 type DigestContent struct {
 	Key           string
 	Tier          string
@@ -50,11 +51,12 @@ type DigestContent struct {
 	EventCreated  time.Time
 	Notifications []DigestNotification
 	Closing       *ClosingBriefFacts
+	Briefing      *ShiftBriefingFacts
 }
 
-// Empty 报告汇总没有内容：既没有攒下的通知，也没有值得说的昨日日结。
+// Empty 报告汇总没有内容：既没有攒下的通知，也没有值得说的昨日日结或今日班前简报。
 func (c *DigestContent) Empty() bool {
-	return len(c.Notifications) == 0 && c.Closing == nil
+	return len(c.Notifications) == 0 && c.Closing == nil && c.Briefing == nil
 }
 
 func digestPeriodicKey(event dbgen.AiInboxEvent) string {
@@ -103,6 +105,13 @@ func loadDigestContent(ctx context.Context, q *dbgen.Queries, storeID, staffID u
 		}
 		content.Closing = facts
 	}
+	if key == DigestDaily {
+		briefing, err := BuildShiftBriefingFacts(ctx, q, storeID, businessDate, event.CreatedAt.Time, caller)
+		if err != nil {
+			return nil, err
+		}
+		content.Briefing = briefing
+	}
 	return content, nil
 }
 
@@ -119,6 +128,9 @@ func digestUserPayload(content *DigestContent) (json.RawMessage, error) {
 	if content.Closing != nil {
 		body["closing_yesterday"] = content.Closing
 	}
+	if content.Briefing != nil {
+		body["shift_briefing"] = content.Briefing
+	}
 	return json.Marshal(body)
 }
 
@@ -132,8 +144,13 @@ func digestSystemPrompt(content *DigestContent, name string) string {
 		period = "本周"
 	}
 	scope := fmt.Sprintf("本次汇总：%s收到的通知；这里没有日结事实，不要提日结，只用给出的通知事实。", period)
-	if content.Closing != nil {
+	switch {
+	case content.Closing != nil && content.Briefing != nil:
+		scope = fmt.Sprintf("本次汇总：%s收到的通知、昨日日结和今日班前简报合并成一条，只用给出的通知、日结和班前事实。", period)
+	case content.Closing != nil:
 		scope = fmt.Sprintf("本次汇总：%s收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。", period)
+	case content.Briefing != nil:
+		scope = fmt.Sprintf("本次汇总：%s收到的通知和今日班前简报合并成一条；这里没有日结事实，不要提日结，只用给出的通知和班前事实。", period)
 	}
 	return ai.AssemblePrompt([]ai.PromptBlock{
 		ai.FixedBlock("digest", digestFixedPrompt),
@@ -181,6 +198,16 @@ func digestFactNumbers(content *DigestContent) map[string]bool {
 			}
 		}
 		addDateNumbers(content.Closing.BusinessDate, out)
+	}
+	if content.Briefing != nil {
+		if raw, err := json.Marshal(content.Briefing); err == nil {
+			if values, ok := ai.FactNumbers(raw); ok {
+				for number := range values {
+					out[number] = true
+				}
+			}
+		}
+		addDateNumbers(content.Briefing.BusinessDate, out)
 	}
 	addTimeNumbers(content.EventCreated, out)
 	return out

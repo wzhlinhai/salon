@@ -194,7 +194,7 @@ func TestRevisitAssignRejects(t *testing.T) {
 		cust   uuid.UUID
 	}{
 		{"missing ids", s.args(uuid.Nil, customer, nil), "要指定员工和顾客", customer},
-		{"bad reason", s.args(s.a, customer, func(m map[string]any) { m["reason"] = "vip" }), "回访原因只能是 card_balance 或 lapsed", customer},
+		{"bad reason", s.args(s.a, customer, func(m map[string]any) { m["reason"] = "vip" }), "回访原因只能是 card_expiring、card_balance 或 lapsed", customer},
 		{"empty script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "  " }), "话术须在 1 到 120 字之间", customer},
 		{"long script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "{称呼}" + long }), "话术须在 1 到 120 字之间", customer},
 		{"phone in script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "{称呼}，打 13800138000 约一下" }), "话术里不能写手机号", customer},
