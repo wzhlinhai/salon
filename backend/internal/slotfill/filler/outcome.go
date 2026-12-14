@@ -2,9 +2,13 @@ package filler
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
@@ -108,4 +112,34 @@ func (o *outcome) activeStaff(ctx context.Context, env ops.Env) ([]dbgen.ListSlo
 		o.active = rows
 	}
 	return o.active, nil
+}
+
+// finishDraftOrDirect 把解析好的目标操作变成结果：
+// 只有在员工对话（aidirect.IsChatDirect(ctx)）且目标操作在注册表里声明为低风险（IsLowRisk）时，
+// 才返回 StatusDirect + DirectTarget 交由员工对话直接执行器核对授权并执行；
+// 门店后台运行、卡片提交（submit_fill）或非低风险操作一律走 drafts.Create 创建待确认草稿。
+func finishDraftOrDirect(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, utterance, summary string) (*FillResult, error) {
+	if utf8.RuneCountInString(summary) > 200 {
+		summary = string([]rune(summary)[:199]) + "…"
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	if aidirect.IsChatDirect(ctx) && registry.IsLowRisk(operation) {
+		return &FillResult{
+			Status: StatusDirect,
+			DirectTarget: &slotfill.DirectTarget{
+				Operation: operation,
+				Params:    raw,
+				Summary:   summary,
+				Utterance: utterance,
+			},
+		}, nil
+	}
+	d, err := drafts.Create(ctx, registry, env, operation, raw, utterance, summary)
+	if err != nil {
+		return nil, err
+	}
+	return &FillResult{Status: StatusDrafted, Draft: d}, nil
 }

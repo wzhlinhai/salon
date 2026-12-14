@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -197,6 +198,7 @@ type Match struct {
 
 // Resolve 按员工口中的叫法找本店的顾客、项目或员工，同时匹配名称和别名（不分大小写，包含匹配），
 // 每个实体只出现一次，取最好的命中：整个一样的在前，同样好时名称命中在别名命中前，其余按名称排。
+// 原词查不到时，先去掉空白和标点重试；项目叫法仍查不到时，再按常见口语动词/量词去噪后重试（如「剪个发」→「剪发」）。
 // 它不看调用者的查看范围：顾客要按自己的可见规则再过滤；已合并的顾客不会返回。
 // 工单 #615 的槽位解析直接用它，不另做一套名字匹配。
 func Resolve(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind, term string) ([]Match, error) {
@@ -204,6 +206,23 @@ func Resolve(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind
 	if term == "" {
 		return nil, nil
 	}
+	found, err := resolveRaw(ctx, q, storeID, kind, term)
+	if err != nil || len(found) > 0 {
+		return bestPerEntity(found), err
+	}
+	for _, candidate := range fallbackTerms(kind, term) {
+		found, err = resolveRaw(ctx, q, storeID, kind, candidate)
+		if err != nil {
+			return nil, err
+		}
+		if len(found) > 0 {
+			return bestPerEntity(found), nil
+		}
+	}
+	return nil, nil
+}
+
+func resolveRaw(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind, term string) ([]Match, error) {
 	var found []Match
 	switch kind {
 	case KindCustomer:
@@ -231,7 +250,76 @@ func Resolve(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind
 			found = append(found, Match{ID: r.ID, Name: r.Name, Alias: r.Alias, Exact: r.Exact, Active: r.Active})
 		}
 	}
-	return bestPerEntity(found), nil
+	return found, nil
+}
+
+// NormalizeTerm 去掉口述词里的空白和标点，便于容错匹配（如「剪 发！」「王 姐」→「剪发」「王姐」）。
+func NormalizeTerm(term string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return -1
+		}
+		return r
+	}, term)
+}
+
+var (
+	itemLeadingVerbs = []string{"做一个", "做一下", "做个", "来一个", "来个", "弄一下", "弄个", "整一下", "整个", "做", "弄", "整"}
+	itemFillers      = []string{"一下", "一点", "一个", "个", "下", "次"}
+)
+
+// ItemFallbackTerms 返回项目口语叫法的兜底候选词（不含原词本身），用于原词未命中时的回退匹配。
+func ItemFallbackTerms(term string) []string {
+	return fallbackTerms(KindItem, term)
+}
+
+func fallbackTerms(kind Kind, raw string) []string {
+	raw = strings.TrimSpace(raw)
+	seen := map[string]bool{strings.ToLower(raw): true}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if utf8.RuneCountInString(s) < MinRunes {
+			return
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, s)
+	}
+	norm := NormalizeTerm(raw)
+	add(norm)
+	if kind != KindItem || norm == "" {
+		return out
+	}
+	// 先去句中/句尾常见口语填充词（如「剪个发」→「剪发」、「洗剪吹一下」→「洗剪吹」）。
+	noFiller := norm
+	for _, f := range itemFillers {
+		noFiller = strings.ReplaceAll(noFiller, f, "")
+	}
+	add(noFiller)
+	// 再试去掉句首常见口语动词（如「做个护理」→「护理」、「来个洗剪吹」→「洗剪吹」）。
+	for _, base := range []string{norm, noFiller} {
+		for _, v := range itemLeadingVerbs {
+			if rest, ok := strings.CutPrefix(base, v); ok {
+				add(rest)
+				for _, f := range itemFillers {
+					rest = strings.ReplaceAll(rest, f, "")
+				}
+				add(rest)
+			}
+		}
+	}
+	// 「剪头发」/「烫头发」/「染头发」等口语收窄为「剪发」/「烫发」/「染发」。
+	snapshot := append([]string{norm, noFiller}, out...)
+	for _, cand := range snapshot {
+		if strings.Contains(cand, "头发") {
+			add(strings.ReplaceAll(cand, "头发", "发"))
+		}
+	}
+	return out
 }
 
 // bestPerEntity 每个实体只留最好的一条命中，并排好序。

@@ -2,12 +2,10 @@ package filler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,7 +13,6 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
@@ -60,21 +57,40 @@ func cloneAppointmentSlots(in slotfill.AppointmentSlots) slotfill.AppointmentSlo
 	return out
 }
 
-// fillAppointment 解析预约槽位：填了 appointment 是改约，否则是新建预约。都确定了先查员工那段时间有没有被占，
-// 被占返回 conflict（一句后端拼好的话，模型照问），没被占就起草 create_appointment 或 reschedule_appointment。
+// fillAppointment 解析预约槽位：action 为 cancel 是取消预约；否则填了 appointment 是改约，没填是新建预约。
+// 新建和改约先查员工那段时间有没有被占，被占返回 conflict（一句后端拼好的话，模型照问），
+// 没被占时在员工对话里交由直接执行器处理（ADR-0014），否则起草；取消预约一律起草 cancel_appointment。
 // onCard 为真时是员工在卡片上点选后提交：没说约哪位员工时做成卡片上的点选，不在对话里问。
 func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.AppointmentSlots, onCard bool) (*FillResult, error) {
 	if in.Customer != nil && in.NewCustomer != nil {
 		return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
 	}
-	if in.Appointment != nil && (in.NewCustomer != nil || len(in.Items) > 0 || in.Note != "") {
+	action := in.Action
+	if action == "" {
+		if in.Appointment != nil {
+			action = "reschedule"
+		} else {
+			action = "create"
+		}
+	}
+	if action == "reschedule" && (in.NewCustomer != nil || len(in.Items) > 0 || in.Note != "") {
 		return nil, &ops.ToolError{Messages: []string{"改约只能改时间和员工：填了 appointment 就不填 new_customer、items 和 note"}}
 	}
-	f := &apptFill{slots: cloneAppointmentSlots(in)}
-	if in.Appointment != nil {
-		return f.reschedule(ctx, env, registry)
+	if action == "cancel" && (in.NewCustomer != nil || len(in.Items) > 0 || in.StartsAt != nil || in.EndsAt != nil || in.Staff != nil) {
+		return nil, &ops.ToolError{Messages: []string{"取消预约只需指明顾客/预约和取消原因，不填 new_customer、items、staff 和时间"}}
 	}
-	return f.create(ctx, env, registry, onCard)
+	f := &apptFill{slots: cloneAppointmentSlots(in)}
+	switch action {
+	case "cancel":
+		return f.cancel(ctx, env, registry)
+	case "reschedule":
+		if f.slots.Appointment == nil {
+			f.slots.Appointment = &slotfill.AppointmentRef{Text: "预约"}
+		}
+		return f.reschedule(ctx, env, registry)
+	default:
+		return f.create(ctx, env, registry, onCard)
+	}
 }
 
 func (f *apptFill) card() slotfill.FillCard {
@@ -379,23 +395,46 @@ func (f *apptFill) conflict(ctx context.Context, env ops.Env, customerID uuid.UU
 	return &FillResult{Status: StatusConflict, Fields: []string{"starts_at", "staff"}, Detail: detail, Ask: detail + "，换个时间还是换人？"}, nil
 }
 
-// draft 用解析好的参数起草；摘要员工给了就用员工的。
+// cancel 解析取消预约槽位：找要取消的预约并校验取消原因枚举，起草 cancel_appointment。
+func (f *apptFill) cancel(ctx context.Context, env ops.Env, registry *ops.Registry) (*FillResult, error) {
+	if f.slots.Appointment == nil {
+		f.slots.Appointment = &slotfill.AppointmentRef{Text: "预约"}
+	}
+	if err := f.resolveAppointment(ctx, env); err != nil {
+		return nil, err
+	}
+	reason := strings.TrimSpace(f.slots.CancelReason)
+	if reason == "" {
+		reason = strings.TrimSpace(f.slots.Reason)
+	}
+	switch reason {
+	case booking.CancelReasonCustomer, booking.CancelReasonStore, booking.CancelReasonReschedule, booking.CancelReasonOther:
+	case "":
+		f.miss("cancel_reason", "取消原因是什么（顾客取消、门店取消、改约还是其他）？")
+	default:
+		return nil, &ops.ToolError{Messages: []string{"取消原因只能是：顾客取消、门店取消、改约、其他"}}
+	}
+	note := strings.TrimSpace(f.slots.Note)
+	if reason == booking.CancelReasonOther && note == "" {
+		f.miss("note", "取消原因选了其他，请补充一句说明。")
+	}
+	if out := f.unresolved(f.card()); out != nil {
+		return out, nil
+	}
+	params := booking.CancelAppointmentInput{ID: f.appt.ID, Reason: reason}
+	if note != "" {
+		params.Note = &note
+	}
+	summary := "取消预约：" + f.customerName() + " " + clock(f.appt.StartsAt.Time) + "（" + reason + "）"
+	return f.draft(ctx, env, registry, "cancel_appointment", params, summary)
+}
+
+// draft 用解析好的参数起草或交由直接执行器处理；摘要员工给了就用员工的。
 func (f *apptFill) draft(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, summary string) (*FillResult, error) {
 	if f.slots.Summary != "" {
 		summary = f.slots.Summary
 	}
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-	d, err := drafts.Create(ctx, registry, env, operation, raw, f.slots.Utterance, summary)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	return finishDraftOrDirect(ctx, env, registry, operation, params, f.slots.Utterance, summary)
 }
 
 // customerName 是摘要和问话里的顾客：新客、档案上的名字，没留名的写「未留名顾客」。
