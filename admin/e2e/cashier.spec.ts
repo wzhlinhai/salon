@@ -1681,6 +1681,8 @@ test('同一顾客的两张同日挂单合并成一张', async ({ page }) => {
   await expect(page.locator(`[data-order-item="${item.name}"]`)).toHaveCount(2)
   await expect(page.locator(`[data-order-id="${otherOrder.id}"]`)).toHaveCount(1)
   await expect(page.locator(`[data-order-id="${backfill.id}"]`)).toHaveCount(1)
+  // 每月 1 日的「昨天」是上月，不能留下补录挂单阻塞后续工资锁月用例。
+  await api(token, 'checkout_orders', { orders: [{ order_id: backfill.id, payments: [{ method: 'cash', amount: '88.00' }] }] })
 })
 
 test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', async ({ page }) => {

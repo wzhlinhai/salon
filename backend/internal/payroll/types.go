@@ -121,13 +121,14 @@ type Payroll struct {
 
 // PayrollMonth 是一个结算月的锁定状态及当前是否允许锁定。
 type PayrollMonth struct {
-	Month        string     `json:"month"`
-	Locked       bool       `json:"locked"`
-	LockedBy     *staff.Ref `json:"locked_by"`
-	LockedAt     *time.Time `json:"locked_at"`
-	AutoLocked   bool       `json:"auto_locked"`
-	AutoLockDate *string    `json:"auto_lock_date" format:"date"`
-	Lockable     bool       `json:"lockable"`
+	Month           string     `json:"month"`
+	Locked          bool       `json:"locked"`
+	LockedBy        *staff.Ref `json:"locked_by"`
+	LockedAt        *time.Time `json:"locked_at"`
+	AutoLocked      bool       `json:"auto_locked"`
+	AutoLockDate    *string    `json:"auto_lock_date" format:"date"`
+	Lockable        bool       `json:"lockable"`
+	HasOpenBackfill bool       `json:"has_open_backfill,omitempty" doc:"本月有尚未结账的补录单，结清后才能锁定"`
 }
 
 // PayrollMonthList 是从当前营业月倒序到开店月的结算状态。

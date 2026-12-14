@@ -17,7 +17,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/salepayments"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -71,10 +70,14 @@ func cardView(ctx context.Context, env ops.Env, id uuid.UUID) (*Card, error) {
 }
 func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error) {
 	now := env.Now
+	day, err := cardPostingDay(ctx, env, now)
+	if err != nil {
+		return nil, err
+	}
 	if err := staff.LockSalesStaff(ctx, env, in.SalesStaffIDs); err != nil {
 		return nil, err
 	}
-	_, err := customers.LockCardOpening(ctx, env, in.CustomerID)
+	_, err = customers.LockCardOpening(ctx, env, in.CustomerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ops.Rule("没有本店顾客")
 	}
@@ -93,10 +96,6 @@ func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error
 		return nil, err
 	}
 	if err := salepayments.Validate(in.Payments, expected); err != nil {
-		return nil, err
-	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
-	if err != nil {
 		return nil, err
 	}
 	expires := ct.ValidityDate

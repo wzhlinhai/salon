@@ -10,10 +10,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
+	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -22,9 +24,29 @@ type cardChange struct {
 	before *Card
 }
 
-// change 先按 UUID 锁住所有卡，再检查查看范围、读改前、执行修改并逐卡记日志。
+// cardPostingDay 在锁顾客或卡之前，按封账、锁月的顺序保护本次记账。
+// 不能假设请求开始时的营业日在拿到行锁后仍未封账。
+func cardPostingDay(ctx context.Context, env ops.Env, now time.Time) (time.Time, error) {
+	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
+		return time.Time{}, err
+	}
+	if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, true); err != nil {
+		return time.Time{}, err
+	}
+	return day, nil
+}
+
+// change 先取记账护栏，再按 UUID 锁住所有卡，再检查查看范围、读改前、执行修改并逐卡记日志。
 // 业绩员工由调用方在卡之前锁住；营业日对整次修改只计算一次。
 func change(ctx context.Context, env ops.Env, action string, ids []uuid.UUID, edit func([]cardChange, time.Time) error, now time.Time) ([]*Card, error) {
+	day, err := cardPostingDay(ctx, env, now)
+	if err != nil {
+		return nil, err
+	}
 	locked, err := lockCards(ctx, env, ids)
 	if err != nil {
 		return nil, err
@@ -40,10 +62,6 @@ func change(ctx context.Context, env ops.Env, action string, ids []uuid.UUID, ed
 		}
 		before := locked[id].before
 		changes[i] = cardChange{row: row, before: before}
-	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
-	if err != nil {
-		return nil, err
 	}
 	if err := edit(changes, day); err != nil {
 		return nil, err
