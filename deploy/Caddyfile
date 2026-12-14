@@ -1,0 +1,49 @@
+# Salon 生产边缘反向代理配置（Caddy 2）。
+# - 设 SITE_ADDRESS=salon.example.com 并提供 ACME_EMAIL 即自动签发与续期 HTTPS 证书。
+# - 本地或内网无公网域名测试时设 SITE_ADDRESS=:80。
+{
+	admin off
+	email {$ACME_EMAIL:}
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# 纵深防御：/metrics 仅绑定后端内部回环地址（METRICS_ADDR=127.0.0.1:9090），边缘代理同样拒绝任何访问。
+	handle /metrics* {
+		respond 404
+	}
+
+	# 后端 API 与 SSE 长连接（AI 对话流 / 实时收件箱推送）：禁用缓冲确保首字与事件即时到达浏览器。
+	handle /api/* {
+		reverse_proxy backend:8080 {
+			flush_interval -1
+			header_down X-Accel-Buffering no
+			transport http {
+				dial_timeout 5s
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# 探针转发（供外部负载均衡或拨测使用）。
+	handle /livez {
+		reverse_proxy backend:8080
+	}
+	handle /readyz {
+		reverse_proxy backend:8080
+	}
+
+	# 管理后台静态 SPA。
+	handle {
+		reverse_proxy admin:8080
+	}
+}
