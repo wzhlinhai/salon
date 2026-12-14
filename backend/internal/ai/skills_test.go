@@ -88,7 +88,7 @@ func TestChatLoadSkill(t *testing.T) {
 	if got["a"] != body {
 		t.Fatalf("load_skill result = %q, want the groupbuy body", got["a"])
 	}
-	if want := "没有名为 没有这份 的技能；可用的技能：" + "aftersale、daily_close、groupbuy、order_checkout、payroll_explain、revisit、schedule"; got["b"] != want {
+	if want := "没有名为 没有这份 的技能；可用的技能：" + "aftersale、daily_close、groupbuy、order_checkout、payroll_explain、revenue_diagnosis、revisit、schedule"; got["b"] != want {
 		t.Fatalf("unknown skill result = %q, want %q", got["b"], want)
 	}
 }

@@ -345,3 +345,70 @@ type panicFree struct{}
 func (panicFree) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 	return ai.Message{Content: "x"}, nil
 }
+
+// captureModel 记录收到的请求消息，并返回固定回复。
+type captureModel struct {
+	received [][]ai.Message
+	reply    ai.Message
+}
+
+func (m *captureModel) ModelName() string { return "capture-model" }
+
+func (m *captureModel) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	cp := make([]ai.Message, len(messages))
+	copy(cp, messages)
+	m.received = append(m.received, cp)
+	return m.reply, nil
+}
+
+// 员工原话（exempt）发给模型时原样保留，但写进 OTel span 的 gen_ai.input.messages 必须去标识：
+// 顾客姓名和手机号都不能漏进 span 属性。
+func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
+	recorder := installRecorder(t, true)
+	id := uuid.New()
+	book := &fakeBook{codes: []ai.CustomerCode{{ID: id, Code: "顾客A", Name: traceName}}}
+	inner := &captureModel{reply: ai.Message{Content: traceAnswer + "，顾客A"}}
+	exempt := func(m ai.Message) bool { return m.Role == ai.RoleUser }
+	loop := ai.Loop{
+		Model:  ai.Deidentify(inner, book, exempt),
+		System: ai.Message{Role: ai.RoleSystem, Content: "系统提示：" + traceName},
+	}
+	userMsg := "给" + traceName + " " + tracePhone + " 开剪发单"
+	ctx, root := aitrace.StartAgent(context.Background(), "staff_conversation", aitrace.Attr(aitrace.KeyStoreID, "store-1"))
+	if _, err := loop.Run(ctx, []ai.Message{{Role: ai.RoleUser, Content: userMsg}}); err != nil {
+		t.Fatal(err)
+	}
+	aitrace.End(root, "")
+
+	// 1. 模型仍收到正常的 out：exempt 的员工消息原样发送，非 exempt 的系统消息已去标识。
+	if len(inner.received) != 1 || len(inner.received[0]) != 2 {
+		t.Fatalf("model received = %#v", inner.received)
+	}
+	if got := inner.received[0][0].Content; strings.Contains(got, traceName) || !strings.Contains(got, "顾客A") {
+		t.Errorf("non-exempt system message to model = %q, want de-identified", got)
+	}
+	if got := inner.received[0][1].Content; got != userMsg {
+		t.Errorf("exempt user message to model = %q, want %q", got, userMsg)
+	}
+
+	// 2. 导出的 span 属性中绝不能出现真实顾客姓名或完整手机号。
+	spans := recorder.Ended()
+	text := allText(spans)
+	if strings.Contains(text, traceName) {
+		t.Fatalf("real customer name leaked into spans:\n%s", text)
+	}
+	if strings.Contains(text, tracePhone) {
+		t.Fatalf("real customer phone leaked into spans:\n%s", text)
+	}
+	chats := spanNamed(t, spans, "chat capture-model")
+	if len(chats) != 1 {
+		t.Fatalf("chat spans = %d, want 1", len(chats))
+	}
+	inputAttr, ok := attrOf(chats[0], aitrace.KeyInputMessages)
+	if !ok {
+		t.Fatalf("missing %s attribute on chat span", aitrace.KeyInputMessages)
+	}
+	if got := inputAttr.AsString(); !strings.Contains(got, "顾客A") || !strings.Contains(got, "138****5678") {
+		t.Errorf("gen_ai.input.messages = %q, want de-identified code and masked phone", got)
+	}
+}

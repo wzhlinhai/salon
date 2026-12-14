@@ -61,13 +61,14 @@ func TestLoadSkillsSortsByNameAndFailsOnBadFile(t *testing.T) {
 }
 
 var wantSkillRuns = map[string][]string{
-	"order_checkout":  {RunKindChat},
-	"groupbuy":        {RunKindChat, RunKindStaff},
-	"aftersale":       {RunKindChat},
-	"payroll_explain": {RunKindChat, RunKindStaff},
-	"revisit":         {RunKindChat, RunKindStore},
-	"daily_close":     {RunKindChat},
-	"schedule":        {RunKindChat},
+	"order_checkout":    {RunKindChat},
+	"groupbuy":          {RunKindChat, RunKindStaff},
+	"aftersale":         {RunKindChat},
+	"payroll_explain":   {RunKindChat, RunKindStaff},
+	"revisit":           {RunKindChat, RunKindStore},
+	"daily_close":       {RunKindChat},
+	"revenue_diagnosis": {RunKindChat},
+	"schedule":          {RunKindChat},
 }
 
 func TestEmbeddedSkills(t *testing.T) {
@@ -101,7 +102,7 @@ func TestSkillBodiesCarryNoPersonalData(t *testing.T) {
 
 func TestSkillCatalogListsOnlyThisRunsSkills(t *testing.T) {
 	for run, names := range map[string][]string{
-		RunKindChat:  {"aftersale", "daily_close", "groupbuy", "order_checkout", "payroll_explain", "revisit", "schedule"},
+		RunKindChat:  {"aftersale", "daily_close", "groupbuy", "order_checkout", "payroll_explain", "revenue_diagnosis", "revisit", "schedule"},
 		RunKindStore: {"revisit"},
 		RunKindStaff: {"groupbuy", "payroll_explain"},
 	} {
@@ -150,7 +151,7 @@ func TestLoadSkillReturnsBody(t *testing.T) {
 
 func TestLoadSkillRejectsUnknownAndInapplicableNames(t *testing.T) {
 	for _, c := range []struct{ run, name, available string }{
-		{RunKindChat, "no_such_skill", "aftersale、daily_close、groupbuy、order_checkout、payroll_explain、revisit、schedule"},
+		{RunKindChat, "no_such_skill", "aftersale、daily_close、groupbuy、order_checkout、payroll_explain、revenue_diagnosis、revisit、schedule"},
 		{RunKindStore, "order_checkout", "revisit"},
 		{RunKindStaff, "revisit", "groupbuy、payroll_explain"},
 	} {

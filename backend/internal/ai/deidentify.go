@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
@@ -115,8 +117,27 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 			}
 		}()
 	}
-	// 追踪的正文开关打开时，放进 span 的是这里去标识后、真正发给模型的这一份，和模型回复里还没换回真名的那一份（#619）。
-	traceRequest(ctx, out)
+	// 追踪的正文开关打开时，发给模型的 out 仍按 exempt 保留员工原话，
+	// 但放进 span 的 traced 对每条消息都去标识（不豁免），避免员工输入的顾客姓名和手机号写进追踪存储（#619）。
+	if aitrace.CaptureContent() {
+		traced := make([]Message, len(messages))
+		traceTable := table
+		if table.people != nil {
+			traceTable.people = &peopleMask{
+				staff: table.people.staff,
+				code:  maps.Clone(table.people.code),
+				back:  maps.Clone(table.people.back),
+			}
+		}
+		for i, message := range messages {
+			if m.exempt != nil && m.exempt(message) {
+				traced[i] = traceTable.hide(message)
+				continue
+			}
+			traced[i] = out[i]
+		}
+		traceRequest(ctx, traced)
+	}
 	reply, err := m.inner.Chat(ctx, out, tools)
 	if err != nil {
 		return reply, err
