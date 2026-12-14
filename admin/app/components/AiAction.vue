@@ -9,7 +9,7 @@ const summary = computed(() => props.action.summary.replace(/^已改：/, ''))
 
 <template>
   <div class="flex items-center gap-2 text-sm" data-testid="ai-action" :data-undone="action.undone || undefined">
-    <span class="tag shrink-0 bg-tag-gray" :class="action.undone ? 'text-muted' : 'text-default'">{{ action.undone ? '已撤回' : '已执行' }}</span>
+    <span class="tag shrink-0 bg-tag-gray" :class="action.undone ? 'text-toned' : 'text-default'">{{ action.undone ? '已撤回' : '已执行' }}</span>
     <span class="min-w-0 flex-1 wrap-anywhere" :class="action.undone ? 'text-muted line-through' : 'text-highlighted'">{{ summary }}</span>
     <UButton
       v-if="!action.undone && action.undoable"

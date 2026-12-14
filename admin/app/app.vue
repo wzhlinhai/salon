@@ -209,6 +209,9 @@ onMounted(revealActiveNav)
 watch(() => route.path, revealActiveNav)
 // 侧栏顶上的门店名，第一个字做标志；设置页改名后同一份状态跟着变。
 const storeName = useState('store-name', () => '')
+useHead({
+  title: computed(() => storeName.value ? `${pageTitle.value} - ${storeName.value}` : pageTitle.value)
+})
 
 async function loadStore() {
   const { data } = await useApi().POST('/api/ops/get_store', { body: {} })
@@ -313,10 +316,11 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             data-testid="inbox-nav"
             class="side-item"
             :class="isActive('/inbox') ? 'side-on' : ''"
+            :aria-current="isActive('/inbox') ? 'page' : undefined"
           >
             <UIcon :name="INBOX_ICON" class="side-icon" aria-hidden="true" />
             <span>待处理</span>
-            <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto text-xs text-muted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto text-xs tabular-nums" :class="isActive('/inbox') ? 'text-toned' : 'text-muted'">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
           </NuxtLink>
 
           <nav ref="sidebarNav" data-testid="sidebar-nav" aria-label="主导航" class="flex flex-col gap-px">
@@ -346,6 +350,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
                 :to="item.to"
                 class="side-item"
                 :class="isActive(item.to) ? 'side-on' : ''"
+                :aria-current="isActive(item.to) ? 'page' : undefined"
               >
                 <UIcon :name="item.icon" class="side-icon" aria-hidden="true" />
                 <span data-nav-label>{{ item.label }}</span>
@@ -410,10 +415,10 @@ onBeforeUnmount(() => clearInterval(draftTimer))
               :class="route.meta.workbench ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-5'"
               data-testid="page-header"
             >
-              <SpotArt v-if="route.meta.art && !route.meta.workbench" :name="route.meta.art" class="-ml-1 mb-1 w-[60px]" data-testid="page-art" />
+              <SpotArt v-if="showPageHeader && route.meta.art && !route.meta.workbench" :name="route.meta.art" class="-ml-1 mb-1 w-[60px]" data-testid="page-art" />
               <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-                <h1 v-if="route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>
-                <div v-else class="flex min-w-0 flex-1 basis-80 items-center gap-2">
+                <h1 v-if="showPageHeader && route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>
+                <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                   <h1 class="text-title font-semibold text-balance">{{ pageTitle }}</h1>
                 </div>
                 <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="route.meta.workbench && 'ms-auto'" />

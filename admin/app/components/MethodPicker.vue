@@ -73,7 +73,7 @@ function move(event: KeyboardEvent, step: number) {
         role="radio"
         :aria-checked="model === m.value"
         :tabindex="tabStop(m.value)"
-        class="h-7 cursor-pointer rounded-full px-4 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+        class="inline-flex min-h-7 cursor-pointer items-center justify-center rounded-full px-4 py-0.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary"
         :class="model === m.value ? 'bg-default text-highlighted shadow-line' : 'text-toned hover:text-default'"
         @click="pick(m.value)"
         @keydown.left.prevent="move($event, -1)"

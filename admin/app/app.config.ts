@@ -80,7 +80,7 @@ export default defineAppConfig({
           link: {
             list: 'gap-0.5 border-0',
             indicator: 'hidden',
-            trigger: 'h-8 rounded-full font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-selected data-[state=active]:text-default'
+            trigger: 'min-h-8 py-1 rounded-full font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-selected data-[state=active]:text-default'
           }
         }
       },
@@ -166,10 +166,10 @@ export default defineAppConfig({
     popover: {
       slots: { content: 'rounded-card ring-0 shadow-lift' }
     },
-    // 勾选框（温润）：暖灰实心小方块，5 圆角，勾上变墨色；旁边的字常规字重，不加粗。
+    // 勾选框（温润）：暖灰实心小方块，5 圆角，补一道淡暖内描边防亮灯下隐形，勾上变墨色；旁边的字常规字重，不加粗。
     checkbox: {
       slots: {
-        base: 'rounded-tick ring-0 bg-accented',
+        base: 'rounded-tick ring-0 bg-accented shadow-[inset_0_0_0_1px_rgba(44,44,43,0.28)]',
         label: 'font-normal text-default'
       }
     },
@@ -190,7 +190,7 @@ export default defineAppConfig({
         variant: {
           card: {
             fieldset: 'w-fit gap-0 rounded-sheet bg-accented p-1',
-            item: 'h-7 cursor-pointer items-center rounded-full border-0 px-4 text-toned hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
+            item: 'min-h-7 py-0.5 cursor-pointer items-center rounded-full border-0 px-4 text-toned hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
           }
         }
       },
@@ -228,7 +228,7 @@ export default defineAppConfig({
         }
       }
     },
-    // 禁用的实心按钮变成灰底灰字，而不是半透明的主色：半透明看着像"能点但没反应"。
+    // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的暖灰次要按钮（bg-elevated）一眼区分。
     // 描边按钮照 Notion 的次要按钮：白底深色字、一圈淡灰框，不出现主色框和主色字（没写 color 时默认是 primary）。
     // 实心主按钮（墨色）照 Notion 按钮的做法：一道内描边加 1px 阴影，看着压得住。
     // 行内的删除类文字按钮（去掉、撤销、删除）平时是灰字，悬停才变红，免得列表里一排红字。
@@ -244,8 +244,8 @@ export default defineAppConfig({
         { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-elevated text-default ring-0 hover:bg-accented active:bg-accented disabled:bg-elevated aria-disabled:bg-elevated' },
         { color: 'primary', variant: 'solid', class: 'shadow-[inset_0_0_0_1px_rgba(15,15,15,0.1)]' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
-        { color: 'primary', variant: 'solid', class: 'disabled:bg-elevated disabled:text-dimmed aria-disabled:bg-elevated aria-disabled:text-dimmed disabled:opacity-100 aria-disabled:opacity-100' },
-        { color: 'ai', variant: 'solid', class: 'disabled:bg-elevated disabled:text-dimmed aria-disabled:bg-elevated aria-disabled:text-dimmed disabled:opacity-100 aria-disabled:opacity-100' }
+        { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },
+        { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' }
       ]
     },
     // 输入类控件聚焦时照 Notion：细墨线加一圈很淡的光晕。Nuxt UI 默认是 3px 的主色光晕，主色是墨色，看着像一圈粗黑框。

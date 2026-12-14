@@ -47,10 +47,10 @@
 
   /* 档位锁死（.dev/taste/tokens.md，DESIGN.md「档位」）：档外的值不许出现，scripts/check-tokens.mjs 在 CI 里拦。
      字号 6 档：标题 32 text-title · 数字 20 text-figure · 区块 16 text-base · 正文 14 text-sm · 次要 13 text-meta · 注 12 text-xs。 */
-  --text-meta: 13px;
-  --text-figure: 20px;
+  --text-meta: 0.8125rem;
+  --text-figure: 1.25rem;
   --text-figure--line-height: 1.3;
-  --text-title: 32px;
+  --text-title: 2rem;
   --text-title--line-height: 1.2;
 
   /* 三种字体各管一件事：宋体给标题和大数字（印出来的账本），文楷给手写的东西（顾客说的话、店员手记），其余全是系统黑体。 */
@@ -109,7 +109,7 @@
    宋体和文楷是自托管的切片字体（public/fonts，按 unicode-range 只下载用到的字），见 fonts.css。 */
 body {
   color: #2c2c2b;
-  font: 14px/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font: 0.875rem/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 /* 键盘焦点：全站同一圈 2px 墨线，鼠标点击不出现。写在 base 层，组件自己定了焦点样式的（Nuxt UI 控件、分段选择器）照旧以自己的为准；
@@ -204,14 +204,14 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.4;
   color: var(--color-ink);
   font-weight: 600;
   margin: 28px 0 8px;
   /* 标题后面的灰色说明（写 font-normal）用正文字号。 */
   & > .font-normal {
-    font-size: 14px;
+    font-size: 0.875rem;
   }
 }
 
@@ -241,7 +241,7 @@ h1 {
   display: grid;
   grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
   column-gap: 8px;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
   & > dt {
     display: flex;
@@ -288,14 +288,15 @@ h1 {
   }
 }
 
-/* 标签：20px 高，控件圆角。 */
+/* 标签：最小 20px 高，控件圆角；字号放大时随内容撑高。 */
 @utility tag {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  min-height: 1.25rem;
+  padding: 0.125rem 8px;
   border-radius: var(--ui-radius);
-  font-size: 12px;
+  font-size: 0.75rem;
+  line-height: 1.3333;
   white-space: nowrap;
   color: #2c2c2b;
 }
@@ -403,6 +404,7 @@ input[type="tel"] {
   [aria-selected="true"]:not(:focus-visible),
   [aria-current="true"]:not(:focus-visible),
   [aria-current="page"]:not(:focus-visible),
+  .side-on:not(:focus-visible),
   .bg-selected:not(:focus-visible) {
     outline: 2px solid Highlight;
     outline-offset: -2px;

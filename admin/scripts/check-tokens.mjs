@@ -18,7 +18,7 @@ const rules = [
     v => v.startsWith('inset_') && !v.replace(/\([^)]*\)/g, '').includes(',') && !/_\d+px_\d+px_[1-9]/.test(v.replace(/\([^)]*\)/g, ''))],
   [new RegExp(B + String.raw`-?(p|px|py|pt|pb|ps|pe|pl|pr|m|mx|my|mt|mb|ms|me|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(1\.5|2\.5|3\.5)` + E, 'g'), '间距要是 4 的倍数（x.5 档是 6、10、14px）'],
   [new RegExp(B + String.raw`font-(thin|extralight|light|bold|extrabold|black)` + E, 'g'), '字重只用 400、500、600'],
-  [/font-size:\s*([^;}'"]+)/g, '字号不在 6 档里', v => /^(12|13|14|16|20|32)px$|^var\(--text-(xs|meta|sm|base|figure|title)\)$/.test(v)],
+  [/font-size:\s*([^;}'"]+)/g, '字号不在 6 档里', v => /^(0\.75|0\.8125|0\.875|1|1\.25|2)rem$|^var\(--text-(xs|meta|sm|base|figure|title)\)$/.test(v)],
   [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|5px|6px|12px|18px|20px|999px|50%|var\(--(ui-radius|radius-(tick|card|sheet|bubble))\))$/.test(v)]
 ]
 
