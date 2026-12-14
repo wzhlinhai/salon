@@ -302,9 +302,22 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 			if timer.Repeat == nil {
 				return ErrInvalidPeriodic
 			}
-			next, err := nextPeriodic(dueAt, now, *timer.Repeat)
-			if err != nil {
-				return err
+			var next time.Time
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == LateArrivalScan {
+				_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				next, err = nextLateArrivalDue(now, rules)
+				if err != nil {
+					return err
+				}
+			} else {
+				var err error
+				next, err = nextPeriodic(dueAt, now, *timer.Repeat)
+				if err != nil {
+					return err
+				}
 			}
 			if err := q.RescheduleTimer(ctx, dbgen.RescheduleTimerParams{ID: timer.ID, StoreID: storeID, DueAt: timestamp(next)}); err != nil {
 				return err
@@ -337,6 +350,26 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 				sourceKey = TrendBrief + ":" + week
 				timer.Payload = payload
 			}
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == LateArrivalScan {
+				// 迟到扫描由代码判断：当前没有超过 15 分钟未开单的已确认预约时不发事件，避免空跑会话。
+				due, err := hasLateArrivalCandidates(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				if !due {
+					continue
+				}
+			}
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == EndOfDaySweep {
+				// 打烊清扫由代码判断：无未结挂单、无未关联团购券且昨日已日结时不发事件。
+				due, err := hasEndOfDayIssues(ctx, q, storeID, now)
+				if err != nil {
+					return err
+				}
+				if !due {
+					continue
+				}
+			}
 		default:
 			return ErrInvalidPeriodic
 		}
@@ -347,6 +380,10 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 		if kind == EventPeriodicDue && timer.PeriodicKey != nil && *timer.PeriodicKey == AIAlertCheck {
 			// 告警检查事件带门店对象：每个门店固定一个会话，每小时的结果追加进去。
 			subject = Subject{Kind: SubjectAIAlertCheck, ID: storeID}
+		}
+		if kind == EventPeriodicDue && timer.PeriodicKey != nil && (*timer.PeriodicKey == LateArrivalScan || *timer.PeriodicKey == EndOfDaySweep) {
+			// 确定性扫描固定落在门店对象的会话里，避免每 10 分钟或每天多出一条运行记录。
+			subject = Subject{Kind: *timer.PeriodicKey, ID: storeID}
 		}
 		payload := timerPayload(timer)
 		if _, err := Emit(ctx, q, now, EmitInput{

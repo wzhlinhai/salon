@@ -139,3 +139,24 @@ func closingActionCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	}
 	return out, nil
 }
+
+// closingDayBySubject 按门店和对象编号反查近 31 个营业日内的日结状态；对不上返回 found=false。
+func closingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, subjectID uuid.UUID) (day time.Time, closed bool, found bool, err error) {
+	today, err := settings.BusinessDate(ctx, q, storeID, now)
+	if err != nil {
+		return time.Time{}, false, false, err
+	}
+	for offset := 0; offset <= 31; offset++ {
+		cand := today.AddDate(0, 0, -offset)
+		if ClosingDaySubjectID(storeID, cand) != subjectID {
+			continue
+		}
+		env := ops.Env{Now: now, Caller: ops.Caller{StoreID: storeID}, Q: q}
+		_, isClosed, err := closing.CurrentDayClose(ctx, env, cand)
+		if err != nil {
+			return time.Time{}, false, false, err
+		}
+		return cand, isClosed, true, nil
+	}
+	return time.Time{}, false, false, nil
+}

@@ -193,6 +193,8 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 		name = "memory_nightly"
 	case allAIAlertEvents(in.Events):
 		name = "ai_alerts"
+	case allProactiveScannerEvents(in.Events):
+		name = "proactive_scanners"
 	case in.Inbox.StaffID == nil:
 		name = "store_run"
 	}
@@ -208,6 +210,9 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 	}
 	if allAIAlertEvents(in.Events) {
 		return r.runAIAlerts(ctx, in)
+	}
+	if in.Inbox.StaffID == nil && allProactiveScannerEvents(in.Events) {
+		return r.runProactiveScanners(ctx, in)
 	}
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
@@ -281,6 +286,12 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 	}
 
 	if result, handled, err := rc.settleRequests(ctx); err != nil {
+		return RunResult{}, err
+	} else if handled {
+		return result, nil
+	}
+
+	if result, handled, err := rc.settleEmployeeRequest(ctx); err != nil {
 		return RunResult{}, err
 	} else if handled {
 		return result, nil
@@ -1049,6 +1060,49 @@ func lockSubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now t
 			return "locked", nil
 		}
 		return "open", nil
+	case SubjectAppointment:
+		// 锁预约行（与确认/取消/完成/爽约的 LockAppointment 同序：预约行在前，交办行、员工行、发件箱咨询锁在后）。
+		row, err := q.LockAppointment(ctx, dbgen.LockAppointmentParams{StoreID: storeID, ID: subject.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ops.Rule("对象不在本店")
+		}
+		if err != nil {
+			return "", err
+		}
+		return row.Status, nil
+	case SubjectOrder:
+		// 锁单据行 FOR SHARE，与结账/改单的 FOR NO KEY UPDATE 互斥；锁序：单据行在前，交办行、员工行在后。
+		row, err := q.ShareServiceOrder(ctx, subject.ID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.StoreID != storeID) {
+			return "", ops.Rule("对象不在本店")
+		}
+		if err != nil {
+			return "", err
+		}
+		return row.Status, nil
+	case SubjectClosingDay:
+		// 日结营业日没有固定单行：编号对不上本店近 31 天任何营业日就是不在本店；状态 closed 或 open。
+		_, closed, found, err := closingDayBySubject(ctx, q, storeID, now, subject.ID)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", ops.Rule("对象不在本店")
+		}
+		if closed {
+			return "closed", nil
+		}
+		return "open", nil
+	case SubjectCard:
+		// 锁会员卡行，与退卡/改卡的 LockCard 同序：卡行在前，交办行、员工行在后。
+		row, err := q.LockCard(ctx, dbgen.LockCardParams{StoreID: storeID, ID: subject.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ops.Rule("对象不在本店")
+		}
+		if err != nil {
+			return "", err
+		}
+		return row.Status, nil
 	default:
 		return "", ops.Rule("不认识的对象")
 	}
@@ -1185,12 +1239,27 @@ func collectStrings(out []string, v any) []string {
 	return out
 }
 
-// loadRequestFacts 为交办事件里的售后单取结构化事实：售后单号、原单号、类型、状态和原单营业日。
-// 员工多半没有售后单读权限，所以由代码取，不含顾客、原因原文和金额；只用于已经确认是交给本人的事件。
+// loadRequestFacts 为交办事件里的对象取结构化事实（不含顾客姓名、手机号和自由文字），
+// 供员工 AI 和确定性规则使用；只用于已经确认是交给本人的事件。
 func loadRequestFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, events []dbgen.AiInboxEvent) (map[uuid.UUID]json.RawMessage, error) {
 	var out map[uuid.UUID]json.RawMessage
+	setFact := func(eventID uuid.UUID, data map[string]any) error {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		if out == nil {
+			out = map[uuid.UUID]json.RawMessage{}
+		}
+		out[eventID] = raw
+		return nil
+	}
 	for _, event := range events {
-		if event.Kind == EventRequest && event.SubjectKind != nil && *event.SubjectKind == SubjectPayrollMonth && event.SubjectID != nil {
+		if event.Kind != EventRequest || event.SubjectKind == nil || event.SubjectID == nil {
+			continue
+		}
+		switch *event.SubjectKind {
+		case SubjectPayrollMonth:
 			status, found, err := payrollMonthBySubject(ctx, q, storeID, now, *event.SubjectID)
 			if err != nil {
 				return nil, err
@@ -1198,37 +1267,91 @@ func loadRequestFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 			if !found {
 				continue
 			}
-			raw, err := json.Marshal(map[string]any{"month": status.Month.String()})
+			if err := setFact(event.ID, map[string]any{"month": status.Month.String()}); err != nil {
+				return nil, err
+			}
+		case SubjectAftersale:
+			row, err := q.AftersaleRequestFacts(ctx, dbgen.AftersaleRequestFactsParams{StoreID: storeID, ID: *event.SubjectID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
-			if out == nil {
-				out = map[uuid.UUID]json.RawMessage{}
+			if err := setFact(event.ID, map[string]any{
+				"aftersale_id": row.ID, "order_id": row.OrderID, "type": row.Type, "status": row.Status,
+				"order_business_date": row.OrderBusinessDate.Time.Format(settings.DateLayout),
+			}); err != nil {
+				return nil, err
 			}
-			out[event.ID] = raw
-			continue
+		case SubjectAppointment:
+			row, err := q.GetAppointment(ctx, dbgen.GetAppointmentParams{StoreID: storeID, ID: *event.SubjectID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			facts := map[string]any{
+				"appointment_id": row.ID, "staff_id": row.StaffID, "kind": row.Kind, "status": row.Status,
+				"starts_at":   row.StartsAt.Time.In(settings.Location).Format("15:04"),
+				"ends_at":     row.EndsAt.Time.In(settings.Location).Format("15:04"),
+				"date":        row.StartsAt.Time.In(settings.Location).Format(settings.DateLayout),
+				"self_booked": row.CreatedByCustomer != nil,
+				"has_order":   row.OrderID != nil,
+			}
+			if row.CustomerID != nil {
+				facts["customer_id"] = *row.CustomerID
+			}
+			if err := setFact(event.ID, facts); err != nil {
+				return nil, err
+			}
+		case SubjectOrder:
+			row, err := q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: storeID, ID: *event.SubjectID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if err := setFact(event.ID, map[string]any{
+				"order_id": row.ID, "status": row.Status,
+				"business_date": row.BusinessDate.Time.Format(settings.DateLayout),
+				"opened_at":     row.OpenedAt.Time.In(settings.Location).Format("15:04"),
+			}); err != nil {
+				return nil, err
+			}
+		case SubjectClosingDay:
+			day, closed, found, err := closingDayBySubject(ctx, q, storeID, now, *event.SubjectID)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				continue
+			}
+			if err := setFact(event.ID, map[string]any{
+				"business_date": day.Format(settings.DateLayout), "closed": closed,
+			}); err != nil {
+				return nil, err
+			}
+		case SubjectCard:
+			row, err := q.GetCard(ctx, dbgen.GetCardParams{StoreID: storeID, ID: *event.SubjectID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			facts := map[string]any{
+				"card_id": row.ID, "customer_id": row.CustomerID, "status": row.Status,
+			}
+			if row.ExpiresOn.Valid {
+				facts["expires_on"] = row.ExpiresOn.Time.Format(settings.DateLayout)
+			}
+			if err := setFact(event.ID, facts); err != nil {
+				return nil, err
+			}
 		}
-		if event.Kind != EventRequest || event.SubjectKind == nil || *event.SubjectKind != SubjectAftersale || event.SubjectID == nil {
-			continue
-		}
-		row, err := q.AftersaleRequestFacts(ctx, dbgen.AftersaleRequestFactsParams{StoreID: storeID, ID: *event.SubjectID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(map[string]any{
-			"aftersale_id": row.ID, "order_id": row.OrderID, "type": row.Type, "status": row.Status,
-			"order_business_date": row.OrderBusinessDate.Time.Format(settings.DateLayout),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if out == nil {
-			out = map[uuid.UUID]json.RawMessage{}
-		}
-		out[event.ID] = raw
 	}
 	return out, nil
 }

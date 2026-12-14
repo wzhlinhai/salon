@@ -364,6 +364,9 @@ func cancelAppointment(ctx context.Context, env ops.Env, in *CancelAppointmentIn
 	if err := audit.Record(ctx, env, "cancel_appointment", target(row), before, out); err != nil {
 		return nil, err
 	}
+	if err := resolveAppointmentSubject(ctx, env, row.ID); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -394,6 +397,9 @@ func confirmAppointment(ctx context.Context, env ops.Env, in *AppointmentStatusI
 		return nil, err
 	}
 	if err := audit.Record(ctx, env, "confirm_appointment", target(row), before, out); err != nil {
+		return nil, err
+	}
+	if err := resolveAppointmentSubject(ctx, env, row.ID); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -440,6 +446,9 @@ func completeAppointment(ctx context.Context, env ops.Env, in *CompleteAppointme
 	if err := audit.Record(ctx, env, "complete_appointment", target(row), before, out); err != nil {
 		return nil, err
 	}
+	if err := resolveAppointmentSubject(ctx, env, row.ID); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -473,6 +482,9 @@ func markNoShow(ctx context.Context, env ops.Env, in *AppointmentStatusInput) (*
 		return nil, err
 	}
 	if err := audit.Record(ctx, env, "mark_no_show", target(row), before, out); err != nil {
+		return nil, err
+	}
+	if err := resolveAppointmentSubject(ctx, env, row.ID); err != nil {
 		return nil, err
 	}
 	return out, nil
