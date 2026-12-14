@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { api, apiLogin, hire, login, owner } from './helpers'
 
 test('各设置使用自己的选项标签', async ({ page }) => {
@@ -218,6 +218,59 @@ test('退卡手续费编辑使用自己的标签', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: '修改退卡手续费', exact: true }).getByLabel('退卡手续费', { exact: true })).toBeVisible()
 })
 
+// 只核对页面实际交出的修改，不改共用门店的售后期限和业绩比例。
+async function captureSettingWrites(page: Page) {
+  const writes: unknown[] = []
+  await page.route('**/api/ops/change_setting*', async (route) => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    await route.fulfill({ json: body })
+  })
+  return writes
+}
+
+test('售后期限清空不提交，明确填 0 才按当天售后保存', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  const writes = await captureSettingWrites(page)
+  await page.goto('/settings/aftersale')
+  await page.locator('[data-setting=aftersale_window_days]').getByRole('button', { name: '修改' }).click()
+  const dialog = page.getByRole('dialog', { name: '修改售后期限' })
+  const days = dialog.getByLabel('售后期限', { exact: true })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  const date = await dialog.getByLabel('生效日期').inputValue()
+  await expect(days).toHaveValue('30')
+  await days.fill('')
+  await expect(save).toBeDisabled()
+  await expect(days).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByText('请填写数字')).toBeVisible()
+  await save.dispatchEvent('click')
+  await days.fill('0')
+  await expect(dialog).toContainText('只能当天售后')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([{ key: 'aftersale_window_days', value: 0, effective_from: date }])
+})
+
+test('搜索结果里的业绩比例也不能留空，恢复默认仍单独提交 null', async ({ page }) => {
+  await login(page, owner.account, owner.password)
+  const writes = await captureSettingWrites(page)
+  await page.goto('/settings')
+  await page.getByTestId('settings-search').fill('现金业绩比例')
+  await page.getByTestId('settings-results').getByRole('button', { name: '修改', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '修改现金业绩比例' })
+  const input = dialog.getByLabel('现金业绩比例', { exact: true })
+  const date = await dialog.getByLabel('生效日期').inputValue()
+  await input.fill('')
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeDisabled()
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByText('请填写数字')).toBeVisible()
+  await save.dispatchEvent('click')
+  await dialog.getByRole('button', { name: '恢复系统默认' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([{ key: 'performance_ratio_cash', value: null, effective_from: date }])
+})
+
 // #425：多人分业绩照常一行；各支付方式业绩比例合成一行小表，表里每项一行、整张表一个「修改」。
 test('业绩比例合成一张小表', async ({ page }) => {
   await login(page, owner.account, owner.password)
@@ -257,6 +310,12 @@ test('业绩比例一次改几项：只交改了的，同一天起执行', async
   await dialog.getByLabel('现金比例', { exact: true }).fill('')
   await expect(dialog.getByTestId('ratio-dirty')).toHaveText('有比例未填写')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await expect(dialog.getByLabel('现金比例', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+  await dialog.getByLabel('现金比例', { exact: true }).fill('101')
+  await expect(dialog).toContainText('请填写 0 到 100 的整数')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await dialog.getByLabel('现金比例', { exact: true }).fill('0')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
   await dialog.getByLabel('现金比例', { exact: true }).fill('90')
   await dialog.getByLabel('银联比例', { exact: true }).fill('80')
   await dialog.getByLabel('生效日期', { exact: true }).fill(tomorrow)

@@ -205,6 +205,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await page.keyboard.press('Escape')
     await choose(page, page, '结算月', label(previous))
     await adjustment(page, staff.name, '上月更正', '123')
+    await expect(page.getByTestId('payroll-table')).toHaveAttribute('aria-busy', 'false')
     const total = await page.getByTestId('payroll-totals').locator('td[data-col="total"]').innerText()
     await earlyLock(page)
     const dialog = page.getByRole('dialog', { name: `提前锁定 ${label(previous)}`, exact: true })
@@ -300,7 +301,7 @@ async function salaryEditor(page: Page, staffName: string, amount = '77.77') {
   return dialog
 }
 
-async function deferOperation(page: Page, op: string, options: { failure?: string, beforeSend?: boolean } = {}) {
+async function deferOperation(page: Page, op: string, options: { failure?: string, beforeSend?: boolean, fallback?: boolean } = {}) {
   let release!: () => void
   let started!: () => void
   const blocked = new Promise<void>((resolve) => {
@@ -310,11 +311,14 @@ async function deferOperation(page: Page, op: string, options: { failure?: strin
     started = resolve
   })
   await page.route(`**/api/ops/${op}`, async (route) => {
-    const response = options.failure || options.beforeSend ? undefined : await route.fetch()
+    const response = options.failure || options.beforeSend || options.fallback ? undefined : await route.fetch()
     started()
     await blocked
     if (options.failure) {
       await route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: options.failure } })
+    } else if (options.fallback) {
+      // 交给先装好的工资表桩，不能从真实接口读取。
+      await route.fallback()
     } else await route.fulfill({ response: response ?? await route.fetch() })
   }, { times: 1 })
   return {
@@ -375,7 +379,7 @@ for (const fails of [false, true]) {
     await expect(dialog).toBeVisible()
     await expect(dialog.getByLabel('金额', { exact: true })).toHaveValue('88.88')
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-    expect(await page.getByText(fails ? '旧底薪保存失败' : '底薪已改，工资表已重算', { exact: true }).count()).toBe(0)
+    expect(await page.getByText(fails ? '旧底薪保存失败' : '底薪已保存', { exact: true }).count()).toBe(0)
   })
 }
 
@@ -530,3 +534,128 @@ async function earlyLock(page: Page) {
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '提前锁定' }).click()
 }
+
+// 用固定的可锁月份，所有工资读写都在浏览器里拦下，不改全店的底薪或锁月状态。
+async function lockScenario(page: Page) {
+  await login(page, owner.account, owner.password)
+  const staff = { id: 'synthetic-staff', name: '小林' }
+  const period = { month: '2026-11', locked: false, auto_lock_date: '2026-12-15', locked_at: null, locked_by: null, auto_locked: false }
+  const totals = {
+    applied_amount: '3000.00', base_pay: '3000.00', item_commission: '0.00', consume_commission: '0.00',
+    labor_commission: '0.00', sale_commission: '0.00', commission_total: '0.00', guarantee_top_up: '0.00',
+    adjustments_total: '0.00', total: '3000.00'
+  }
+  const locks: string[] = []
+  const next = { ...period, month: '2026-12', auto_lock_date: '2027-01-15' }
+  await page.route('**/api/ops/list_payroll_months', route => route.fulfill({ json: { entries: [
+    { ...period, lockable: true }, { ...next, lockable: false }
+  ] } }))
+  await page.route('**/api/ops/list_base_salaries', route => route.fulfill({ json: { entries: [{ staff, active: true, base_salary: null }] } }))
+  await page.route('**/api/ops/list_attendance_summary', route => route.fulfill({ json: { entries: [] } }))
+  await page.route('**/api/ops/get_payroll', (route) => {
+    const isNext = route.request().postDataJSON().month === next.month
+    const amounts = isNext ? { ...totals, applied_amount: '4000.00', base_pay: '4000.00', total: '4000.00' } : totals
+    return route.fulfill({ json: {
+      ...(isNext ? next : period), totals: amounts, lines: [{ ...amounts, staff, active: true, mode: 'base' }]
+    } })
+  })
+  await page.route('**/api/ops/add_payroll_adjustment', async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ month: period.month, staff_id: staff.id, amount: '200' })
+    totals.adjustments_total = '200.00'
+    totals.total = '3200.00'
+    await route.fulfill({ json: {} })
+  })
+  await page.route('**/api/ops/lock_payroll_month', (route) => {
+    locks.push(route.request().postDataJSON().month)
+    return route.fulfill({ status: 409, json: { detail: '测试拦截锁定' } })
+  })
+  await page.goto('/payroll')
+  await expect(pay(page, staff.name)).toHaveText('¥3,000')
+  const dialog = page.getByRole('dialog', { name: '提前锁定 2026年11月', exact: true })
+  return { staff, totals, locks, dialog, lock: dialog.getByRole('button', { name: '锁定', exact: true }) }
+}
+
+test('工资锁定核对：加项后的工资表未返回时不能确认旧金额', async ({ page }) => {
+  const { staff, dialog, locks } = await lockScenario(page)
+  const delayed = await deferOperation(page, 'get_payroll', { fallback: true })
+  await adjustment(page, staff.name, '奖励', '200')
+  await delayed.pending
+  await expect(page.getByTestId('payroll-table')).toHaveAttribute('aria-busy', 'true')
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  const action = page.getByRole('menuitem', { name: '提前锁定', exact: true })
+  try {
+    await expect(action).toBeDisabled()
+  } finally {
+    await delayed.finish()
+  }
+  await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  await action.click()
+  await expect(dialog).toContainText('全店应发 ¥3,200')
+  expect(locks).toEqual([])
+})
+
+test('工资锁定核对：确认前金额变动先回到新表，重新确认才提交锁定', async ({ page }) => {
+  const { staff, totals, locks, dialog, lock } = await lockScenario(page)
+  await earlyLock(page)
+  await expect(dialog).toContainText('全店应发 ¥3,000')
+  totals.adjustments_total = '200.00'
+  totals.total = '3200.00'
+  await lock.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  await expect(page.getByText('工资表已变化，请重新核对后再锁定', { exact: true })).toBeVisible()
+  expect(locks).toEqual([])
+  await earlyLock(page)
+  await expect(dialog).toContainText('全店应发 ¥3,200')
+  await lock.click()
+  await expect(page.getByText('测试拦截锁定', { exact: true })).toBeVisible()
+  expect(locks).toEqual(['2026-11'])
+})
+
+test('工资锁定核对：合计不变但明细有改动也要重新确认', async ({ page }) => {
+  const { staff, totals, locks, dialog, lock } = await lockScenario(page)
+  await earlyLock(page)
+  await expect(dialog).toContainText('全店应发 ¥3,000')
+  totals.applied_amount = totals.base_pay = '2800.00'
+  totals.adjustments_total = '200.00'
+  await lock.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row(page, staff.name).locator('td[data-col="base_pay"]')).toHaveText('¥2,800')
+  await expect(pay(page, staff.name)).toHaveText('¥3,000')
+  expect(locks).toEqual([])
+})
+
+test('工资锁定核对：核对中取消并换月，旧响应不锁月也不覆盖新表', async ({ page }) => {
+  const { staff, locks, dialog, lock } = await lockScenario(page)
+  await earlyLock(page)
+  const delayed = await deferOperation(page, 'get_payroll', { fallback: true })
+  await lock.click()
+  await delayed.pending
+  await expect(lock).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await choose(page, page, '结算月', label('2026-12'))
+  await expect(pay(page, staff.name)).toHaveText('¥4,000')
+  await delayed.finish()
+  await discardedResponse(page)
+  await expect(pay(page, staff.name)).toHaveText('¥4,000')
+  await expect(dialog).toHaveCount(0)
+  expect(locks).toEqual([])
+})
+
+test('工资锁定核对：加项后刷新失败或锁定前复读断网，都不能沿用旧工资', async ({ page }) => {
+  const { staff, locks, lock } = await lockScenario(page)
+  for (const step of ['调整', '确认']) {
+    await page.route('**/api/ops/get_payroll', route => route.abort(), { times: 1 })
+    if (step === '调整') await adjustment(page, staff.name, '奖励', '200')
+    else {
+      await earlyLock(page)
+      await lock.click()
+    }
+    const retry = page.getByTestId('load-error')
+    await expect(retry).toContainText('工资表加载失败')
+    await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
+    expect(locks).toEqual([])
+    await retry.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  }
+})

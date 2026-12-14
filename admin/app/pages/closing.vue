@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 
 // 日结（样稿 14）：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
 // 顶上一句结论，下面按收款方式对：系统记的、你点的、差，格子就在表里填；对不上的那行标出来，旁边「写个原因」跳到备注。
-// 主按钮「对完了，封账」先保存日结，能封账时接着弹封账确认；不能封（没权限、前面还有日子没封）就只日结。
+// 有营业的日子「确认并封账」先存日结，再核对封账；没营业但填了实点或备注，先单独保存。
 definePageMeta({ permission: 'closing.daily', title: '日结', art: 'receipt' })
 
 type SystemFigures = components['schemas']['SystemFigures']
@@ -28,6 +28,8 @@ const preview = ref<SystemFigures | null>(null)
 const detail = ref<DayCloseDetail | null>(null)
 const loading = ref(false)
 const failed = ref(false)
+// 列表或保存回执已经证实有日结，重读时不能再把它当成没日结。
+const knownVersion = ref(0)
 
 // 四个现场方式各自对应 close_day 的一个字段。
 const FIELDS = { cash: 'cash_counted', unionpay: 'unionpay_actual', wechat: 'wechat_actual', alipay: 'alipay_actual' } as const
@@ -87,6 +89,18 @@ async function load() {
       toast.add({ title: errorText(recent.error ?? one.error ?? live.error), color: 'error' })
       return
     }
+    knownVersion.value = Math.max(knownVersion.value, one.data.items[0]?.version ?? 0)
+    let verified: DayCloseDetail | null = null
+    if (knownVersion.value) {
+      const { data } = await api.POST('/api/ops/get_day_close', { body: { date: day } })
+      if (!current()) return
+      if (!data?.current || data.current.business_date !== day || data.current.version < knownVersion.value) {
+        failed.value = true
+        return
+      }
+      verified = data
+      knownVersion.value = data.current.version
+    }
     sealedThrough.value = one.data.sealed_through
     const closedRecently = new Set(recent.data.items.map(c => c.business_date))
     pendingDays.value = recent.data.business_days
@@ -94,14 +108,9 @@ async function load() {
       .sort()
     business.value = one.data.business_days.includes(day)
     preview.value = live.data
-    detail.value = null
-    if (one.data.items.length) {
-      const got = await api.POST('/api/ops/get_day_close', { body: { date: day } })
-      if (!current()) return
-      if (got.data) detail.value = got.data
-      else toast.add({ title: errorText(got.error), color: 'error' })
-    }
+    detail.value = verified
     fillForm()
+    return true
   } finally {
     if (current()) loading.value = false
   }
@@ -137,6 +146,7 @@ function go(day: string) {
   // 先清掉上一天的数，新一天没取到之前不显示也不能存。
   preview.value = null
   detail.value = null
+  knownVersion.value = 0
   fillForm()
   void load()
 }
@@ -147,7 +157,7 @@ function pickDate(value: string) {
 }
 
 // 封了账的日子看快照，其余看系统此刻的数（日结后有人补录、撤单，差会跟着变，提醒重新日结）。
-const figures = computed(() => sealed.value && saved.value ? saved.value.system : preview.value)
+const figures = computed(() => loading.value || failed.value ? null : sealed.value && saved.value ? saved.value.system : preview.value)
 const onSite = computed(() => figures.value?.on_site ?? [])
 const nonSite = computed(() => (figures.value?.non_site ?? []).filter(l => !zeroText(l.amount)))
 
@@ -166,6 +176,8 @@ const systemTotal = computed(() => onSite.value.reduce((s, l) => s + cents(l.amo
 const allFilled = computed(() => onSite.value.every(l => filled(l.method) !== null))
 const actualTotal = computed(() => allFilled.value ? onSite.value.reduce((s, l) => s + cents(filled(l.method)!), 0) / 100 : null)
 const totalDifference = computed(() => actualTotal.value === null ? null : Math.round((actualTotal.value - systemTotal.value) * 100) / 100)
+// 实点只能是非负金额。总数为 null 表示还有空格或无效金额，也不能直接封账。
+const emptyDayDraft = computed(() => !business.value && !saved.value && !sealed.value && (actualTotal.value !== 0 || !!note.value.trim()))
 const idleDay = computed(() => !!figures.value && !business.value && !figures.value.checkout_count && !systemTotal.value && !saved.value)
 const hasAnyDifference = computed(() => onSite.value.some(l => (difference(l) ?? 0) !== 0))
 
@@ -188,7 +200,9 @@ const brief = computed(() => {
   const f = figures.value
   if (!f) return []
   const { parts, say, bold } = briefWriter()
-  if (!business.value && !f.checkout_count && !systemTotal.value) {
+  if (emptyDayDraft.value) {
+    say('这天没有营业，实点或备注还没保存。请保存日结，或把实点改回 0 并清空备注。')
+  } else if (!business.value && !saved.value && !f.checkout_count && !systemTotal.value) {
     say(sealed.value ? '这天没有营业，不用日结。' : canSeal(date.value) ? '这天没有营业，不用日结，可直接封账。' : '这天没有营业，不用日结。')
   } else {
     say(`当日现场收款 ${yuan(systemTotal.value)}，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
@@ -228,10 +242,11 @@ function canSeal(day: string) {
 const canUnseal = computed(() => can('closing.unseal') && !!sealedThrough.value && date.value === sealedThrough.value)
 const nextSeal = computed(() => sealedThrough.value ? addDays(sealedThrough.value, 1) : '')
 
-// 主按钮：要存日结就存，存完能封就弹封账确认。没营业的日子不用日结，只封账。
-const needsClose = computed(() => (business.value || !!saved.value) && changed.value)
+// 没营业、没填东西的日子才跳过日结；填了就明确让店长选保存，不能借封账顺手写入。
+const needsClose = computed(() => emptyDayDraft.value || ((business.value || !!saved.value) && changed.value))
 const primaryLabel = computed(() => {
   if (sealed.value || !figures.value) return ''
+  if (emptyDayDraft.value) return '保存日结'
   if (needsClose.value) return canSeal(date.value) ? '确认并封账' : '确认日结'
   return canSeal(date.value) ? '封账' : ''
 })
@@ -244,10 +259,12 @@ const closing = ref(false)
 const busy = computed(() => loading.value || closing.value)
 
 async function primary() {
+  if (busy.value || !primaryLabel.value) return
   const day = date.value
+  const saveOnly = emptyDayDraft.value
   if (needsClose.value && !(await saveClose())) return
   // 存日结时换了日子，就不弹封账了，免得封错天。
-  if (date.value === day && canSeal(day)) openSeal()
+  if (!saveOnly && date.value === day && canSeal(day)) openSeal()
 }
 
 async function saveClose() {
@@ -267,6 +284,7 @@ async function saveClose() {
     return false
   }
   const day = date.value
+  const current = guard.hold()
   closing.value = true
   try {
     const { data, error } = await api.POST('/api/ops/close_day', {
@@ -279,15 +297,15 @@ async function saveClose() {
         note: note.value.trim() || undefined
       }
     })
+    if (!current() || date.value !== day) return false
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
       return false
     }
     const off = data.differences.filter(d => Number(d.difference) !== 0).length
     toast.add({ title: `已日结（${dayLabel(day)}，第 ${data.version} 版）${off ? `，${off} 项不一致` : '，全部一致'}`, color: 'success' })
-    if (date.value !== day) return false
-    await load()
-    return true
+    knownVersion.value = data.version
+    return await load() && saved.value?.id === data.id && !needsClose.value
   } finally {
     closing.value = false
   }
@@ -342,6 +360,7 @@ function openSeal() {
 }
 
 function saveSeal() {
+  if (busy.value || !figures.value || needsClose.value || sealDate.value !== date.value || !canSeal(date.value)) return
   sealForm.save(async (current) => {
     const { error } = await api.POST('/api/ops/seal_day', { body: { date: sealDate.value } })
     if (!current()) return
@@ -407,7 +426,12 @@ function saveUnseal() {
       <DateInput :model-value="date" :max="yesterday" size="sm" aria-label="日结日期" class="w-36 sm:ms-2" @update:model-value="pickDate" />
     </div>
 
-    <LoadError v-if="failed && !figures" title="当日账目加载失败" @retry="retry" />
+    <LoadError
+      v-if="failed"
+      :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目暂时没读全` : '当日账目加载失败'"
+      :hint="knownVersion ? '请重试核对后再封账，不用重复保存。' : undefined"
+      @retry="retry"
+    />
     <ListSkeleton v-else-if="!figures" :rows="5" />
 
     <template v-else>
@@ -452,6 +476,7 @@ function saveUnseal() {
                     <template v-else>
                       <UInput
                         v-model="actual[line.method as Method]"
+                        :disabled="busy"
                         inputmode="decimal"
                         :aria-label="`${line.label}实点金额`"
                         :aria-invalid="actualErrors[line.method as Method] ? 'true' : undefined"
@@ -495,7 +520,7 @@ function saveUnseal() {
       </section>
 
       <UFormField v-if="!sealed && (!idleDay || hasAnyDifference || note.trim())" label="备注">
-        <UTextarea ref="noteBox" v-model="note" :maxlength="200" :rows="2" class="w-full" placeholder="对不上的原因，例如：找零少了 5 元" />
+        <UTextarea ref="noteBox" v-model="note" :disabled="busy" :maxlength="200" :rows="2" class="w-full" placeholder="对不上的原因，例如：找零少了 5 元" />
       </UFormField>
       <p v-else-if="sealed && saved?.note" class="text-sm text-muted">备注：{{ saved.note }}</p>
 
@@ -535,6 +560,7 @@ function saveUnseal() {
             <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
             <template v-else>
               <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
+              <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>
               <p v-if="changed" class="text-ink-orange">日结之后账有变动或改了数，还没重新日结。</p>
             </template>
           </div>

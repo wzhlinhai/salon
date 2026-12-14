@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections, settingValueText } from '~/utils/settingsPages'
+import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingIntegerError, settingSections, settingValueText } from '~/utils/settingsPages'
 
 definePageMeta({ title: '门店设置', description: '修改从选定的日期开始执行，之前的业务和已经下的单不受影响。', art: 'sign' })
 
@@ -143,7 +143,8 @@ onBeforeUnmount(() => clearTimeout(flashTimer))
 // 编辑中的设置。改的时候要挑生效日期，所以在弹窗里改，行上只写现在的值和「修改」。值按形式分开存，保存时再组装。
 const editorGuard = useRequestGuard()
 const editing = ref<Setting | null>(null)
-const form = reactive({ choice: '', integer: 0, time: '', text: '', open: '', close: '', from: '' })
+const form = reactive({ choice: '', integer: 0 as number | '', time: '', text: '', open: '', close: '', from: '' })
+const integerError = computed(() => editing.value?.kind === 'integer' ? settingIntegerError(editing.value, form.integer) : undefined)
 
 const editingDefaultText = computed(() => {
   const s = editing.value
@@ -172,7 +173,7 @@ function openEditor(s: Setting) {
   } else if (s.kind === 'choice') {
     form.choice = s.value as string
   } else if (s.kind === 'integer') {
-    form.integer = Number(s.value)
+    form.integer = typeof s.value === 'number' ? s.value : ''
   } else if (s.kind === 'text') {
     form.text = String(s.value ?? '')
   } else {
@@ -196,9 +197,10 @@ async function save(reset: boolean) {
 
 async function saveSetting(reset: boolean) {
   const s = editing.value!
+  if (!reset && integerError.value) return
   if (!reset && (s.kind === 'time_range' ? timeError(form.open) || timeError(form.close) : !['choice', 'integer', 'text'].includes(s.kind) && timeError(form.time))) return
   const current = editorGuard.hold()
-  const value = reset ? null : s.kind === 'time_range' ? { open: form.open, close: form.close } : s.kind === 'choice' ? form.choice : s.kind === 'integer' ? Number(form.integer) : s.kind === 'text' ? form.text : form.time
+  const value = reset ? null : s.kind === 'time_range' ? { open: form.open, close: form.close } : s.kind === 'choice' ? form.choice : s.kind === 'integer' ? form.integer : s.kind === 'text' ? form.text : form.time
   const { data, error } = await api.POST('/api/ops/change_setting', { body: { key: s.key, value, effective_from: form.from } })
   if (!current()) {
     if (data) load()
@@ -216,26 +218,32 @@ async function saveSetting(reset: boolean) {
 
 // 业绩比例一起改：一个弹窗、一个生效日期、一次保存，只交改了的那几项（每项各记一条修改记录）。
 const ratioOpen = ref(false)
-const ratioForm = reactive<Record<string, number>>({})
+const ratioForm = reactive<Record<string, number | ''>>({})
 const ratioFrom = ref('')
 const ratioSaving = ref(false)
 const ratioGuard = useRequestGuard()
-// 输入框清空时 v-model.number 给的是 ''，不能当成 0 交上去：有空着的就不让保存。
-const ratioFilled = (key: string) => typeof ratioForm[key] === 'number' && Number.isFinite(ratioForm[key])
-const ratioBlank = computed(() => ratios.value.some(s => !ratioFilled(s.key)))
-const ratioChanges = computed(() => ratios.value
-  .filter(s => ratioFilled(s.key) && ratioForm[s.key] !== Number(s.value))
-  .map(s => ({ key: s.key, value: ratioForm[s.key] })))
+// 一格不合规就不交整批，不能默默跳过这一格。
+const ratioError = computed(() => {
+  const invalid = ratios.value.find(s => settingIntegerError(s, ratioForm[s.key]))
+  if (!invalid) return ''
+  return Number.isFinite(ratioForm[invalid.key]) ? '请检查标出的比例' : '有比例未填写'
+})
+const ratioChanges = computed(() => {
+  if (ratioError.value) return []
+  return ratios.value
+    .filter(s => ratioForm[s.key] !== s.value)
+    .map(s => ({ key: s.key, value: ratioForm[s.key] }))
+})
 
 function openRatios() {
   ratioGuard.next()
-  for (const s of ratios.value) ratioForm[s.key] = Number(s.value)
+  for (const s of ratios.value) ratioForm[s.key] = typeof s.value === 'number' ? s.value : ''
   ratioFrom.value = today.value
   ratioOpen.value = true
 }
 
 async function saveRatios() {
-  if (ratioSaving.value || ratioBlank.value || !ratioChanges.value.length) return
+  if (ratioSaving.value || !ratioChanges.value.length) return
   ratioSaving.value = true
   const current = ratioGuard.hold()
   try {
@@ -552,7 +560,9 @@ onMounted(loadSources)
             <UFormField label="关门" :error="timeError(form.close)"><TimeInput v-model="form.close" class="w-full" /></UFormField>
           </div>
           <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
-          <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :help="editingIntegerHelp"><UInput v-model="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" /></UFormField>
+          <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :error="integerError" :help="editingIntegerHelp ?? (form.integer === 0 ? editing.hint : undefined)">
+            <UInput v-model.number="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" />
+          </UFormField>
           <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
           <UFormField v-else label="时间" :error="timeError(form.time)"><TimeInput v-model="form.time" class="w-full" /></UFormField>
           <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
@@ -563,7 +573,7 @@ onMounted(loadSources)
           <template #leading>
             <UButton color="neutral" variant="ghost" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
           </template>
-          <UButton :loading="settingSaving" @click="save(false)">保存</UButton>
+          <UButton :loading="settingSaving" :disabled="!!integerError" @click="save(false)">保存</UButton>
         </ModalActions>
       </template>
     </UModal>
@@ -579,7 +589,11 @@ onMounted(loadSources)
               <tbody>
                 <tr v-for="s in ratios" :key="s.key" :data-ratio="s.key">
                   <td>{{ ratioName(s.label) }}</td>
-                  <td class="text-right"><UInput v-model.number="ratioForm[s.key]" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" /></td>
+                  <td class="text-right">
+                    <UFormField :error="settingIntegerError(s, ratioForm[s.key])">
+                      <UInput v-model.number="ratioForm[s.key]" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" />
+                    </UFormField>
+                  </td>
                   <td class="text-muted tabular-nums">{{ s.default }}%</td>
                 </tr>
               </tbody>
@@ -591,9 +605,9 @@ onMounted(loadSources)
       <template #footer>
         <ModalActions @cancel="ratioOpen = false">
           <template #leading>
-            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioBlank ? '有比例未填写' : ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改' }}</span>
+            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioError || (ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改') }}</span>
           </template>
-          <UButton :loading="ratioSaving" :disabled="ratioBlank || !ratioChanges.length" @click="saveRatios">保存</UButton>
+          <UButton :loading="ratioSaving" :disabled="!ratioChanges.length" @click="saveRatios">保存</UButton>
         </ModalActions>
       </template>
     </UModal>

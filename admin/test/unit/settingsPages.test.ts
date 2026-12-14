@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections } from '~/utils/settingsPages'
+import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingIntegerError, settingSections } from '~/utils/settingsPages'
 
 const groups = [{ key: 'business', label: '营业' }, { key: 'ai', label: 'AI 提醒' }]
 
@@ -43,6 +43,21 @@ describe('业绩比例', () => {
     expect(isRatio('performance_ratio_cash')).toBe(true)
     expect(isRatio('performance_split')).toBe(false)
     expect(ratioName('卡余额赠送金业绩比例')).toBe('卡余额赠送金')
+  })
+})
+
+describe('整数设置', () => {
+  const range = { min: 0, max: 100 }
+
+  it.each(['', '  ', null, undefined, NaN, Infinity, -Infinity])('空值和非有限数 %s 不能作为 0 或恢复默认提交', (value) => {
+    expect(settingIntegerError(range, value)).toBe('请填写数字')
+  })
+
+  it('按目录校验整数范围，包括允许和不允许填 0 的项', () => {
+    expect(settingIntegerError(range, 0)).toBeUndefined()
+    expect(settingIntegerError(range, 100)).toBeUndefined()
+    for (const value of [-1, 0.5, 101]) expect(settingIntegerError(range, value)).toBe('请填写 0 到 100 的整数')
+    expect(settingIntegerError({ min: 1, max: 28 }, 0)).toBe('请填写 1 到 28 的整数')
   })
 })
 
