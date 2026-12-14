@@ -602,7 +602,7 @@ onBeforeUnmount(() => {
     <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
         <header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <span class="grid size-14 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerName(customer).slice(0, 1) }}</span>
+          <PersonAvatar :name="customerName(customer)" size="lg" />
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1 max-sm:flex-wrap">
               <h1 class="truncate text-title">{{ customerName(customer) }}</h1>

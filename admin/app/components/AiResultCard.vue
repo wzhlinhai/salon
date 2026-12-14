@@ -93,7 +93,7 @@ const chart = computed(() => {
   </section>
   <section v-else-if="glance" class="space-y-2 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer">
     <div class="flex items-center gap-3">
-      <span class="grid size-10 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerLabel(glance.customer).slice(0, 1) }}</span>
+      <PersonAvatar :name="customerLabel(glance.customer)" size="md" />
       <div class="min-w-0">
         <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
         <p class="truncate text-meta text-muted tabular-nums">
