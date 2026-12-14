@@ -48,8 +48,8 @@ func TestToolTrimReadDeferralAndDirectNotePreservation(t *testing.T) {
 	if !strings.Contains(prompt, "可按需取用的只读工具：") {
 		t.Fatalf("prompt missing deferred read section:\n%s", prompt)
 	}
-	// 低风险按需操作（如 rest_staff、join_rotation）在提示中保留 DirectNote。
-	if !strings.Contains(prompt, "- rest_staff：") || !strings.Contains(prompt, ops.DirectNote) {
+	// 低风险按需操作（如 add_safety_label）在提示中保留 DirectNote。
+	if !strings.Contains(prompt, "- add_safety_label：") || !strings.Contains(prompt, ops.DirectNote) {
 		t.Fatalf("deferred LowRisk op must preserve ops.DirectNote in prompt:\n%s", prompt)
 	}
 	if strings.Contains(prompt, "调用同样只创建草稿") {

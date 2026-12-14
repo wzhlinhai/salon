@@ -30,20 +30,15 @@ type defaultDraftTool struct {
 //
 // 表里的 13 个就是上面两处出现过的全部起草工具：两处没有出现的都按需取。次序按调用次数从多到少。
 // 工单 #615 起员工对话里开单改用填槽位的 fill_order（open_order 被它代替、不进对话工具），表里第一个换成它；
-// 代约和改约同样改用 fill_appointment（代替 create_appointment 和 reschedule_appointment），两行并成它一行，放在原来的位置。
+// 代约、改约、取消预约改用 fill_appointment，结账改用 fill_checkout，团购开单改用 fill_groupbuy_order，
+// 改单（加项/去项/改价/改发型师）改用 fill_order_edit，办卡/充值/调卡改用 fill_card；所有 fill_* 均自动保留在默认列表。
 var defaultDraftToolList = []defaultDraftTool{
 	{"fill_order", []string{"fill_order.slots", "fill_order.choose", "fill_order.missing", "fill_order.new_customer", "fill_order.designated", "fill_order.blank_posts"}},
-	{"checkout_orders", []string{"checkout.preview", "checkout.pay_total", "checkout.debt"}},
-	{"open_groupbuy_order", []string{"groupbuy.unlinked", "groupbuy.deals", "groupbuy.items"}},
-	{"add_order_item", []string{"order.add_find"}},
-	{"set_order_item_staff", nil},
-	{"adjust_card", nil},
-	{"fill_appointment", []string{"fill_appointment.slots", "fill_appointment.choose", "fill_appointment.missing", "fill_appointment.conflict", "appt.timezone"}},
-	{"cancel_appointment", []string{"appt.cancel_reason"}},
-	{"open_card", nil},
-	{"recharge_card", nil},
-	{"remove_order_item", []string{"order.remove_find"}},
-	{"reprice_order_item", []string{"reprice.reason"}},
+	{"fill_checkout", []string{"checkout.preview", "checkout.pay_total", "checkout.debt"}},
+	{"fill_groupbuy_order", []string{"groupbuy.unlinked", "groupbuy.deals", "groupbuy.items"}},
+	{"fill_order_edit", []string{"order.add_find", "order.remove_find", "reprice.reason"}},
+	{"fill_card", nil},
+	{"fill_appointment", []string{"fill_appointment.slots", "fill_appointment.choose", "fill_appointment.missing", "fill_appointment.conflict", "appt.timezone", "appt.cancel_reason"}},
 }
 
 // defaultDraftHints 是每个默认起草工具拼好的用法要点（工具名 → 文字，没有要点的不在里面），启动时按技能文件算好。

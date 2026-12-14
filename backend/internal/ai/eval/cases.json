@@ -758,24 +758,37 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "set_order_item_staff",
-        "args": {
-          "order_id": "order:王姐挂单",
-          "order_item_id": "orderitem:王姐挂单洗剪吹",
+        "tool": "fill_order_edit",
+        "oracle_args": {
+          "action": "set_staff",
+          "customer": {
+            "text": "王姐"
+          },
           "staff": [
             {
-              "slot": 1,
-              "staff_id": "staff:阿峰"
-            },
-            {
-              "slot": 2,
-              "staff_id": "staff:小李"
+              "who": {
+                "text": "小李"
+              },
+              "role": "助理"
             }
           ]
+        },
+        "draft": {
+          "operation": "set_order_item_staff",
+          "params": {
+            "order_id": "order:王姐挂单",
+            "order_item_id": "orderitem:王姐挂单洗剪吹",
+            "staff": [
+              {
+                "slot": 1,
+                "staff_id": "staff:阿峰"
+              },
+              {
+                "slot": 2,
+                "staff_id": "staff:小李"
+              }
+            ]
+          }
         }
       }
     ],
@@ -802,29 +815,39 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_redemptions",
-        "args": {
-          "unlinked_only": true
-        }
-      },
-      {
-        "tool": "open_groupbuy_order",
-        "args": {
-          "customer_id": "customer:王姐",
-          "redemption_id": "redemption:美团1",
-          "deal_id": "deal:美团剪发券",
-          "gender": "female",
-          "items": [
+        "tool": "fill_groupbuy_order",
+        "oracle_args": {
+          "platform": "meituan",
+          "customer": {
+            "text": "王姐"
+          },
+          "staff": [
             {
-              "item_id": "item:剪发",
-              "staff": [
-                {
-                  "slot": 1,
-                  "staff_id": "staff:阿峰"
-                }
-              ]
+              "who": {
+                "text": "阿峰"
+              }
             }
           ]
+        },
+        "draft": {
+          "operation": "open_groupbuy_order",
+          "params": {
+            "customer_id": "customer:王姐",
+            "redemption_id": "redemption:美团1",
+            "deal_id": "deal:美团剪发券",
+            "gender": "female",
+            "items": [
+              {
+                "item_id": "item:剪发",
+                "staff": [
+                  {
+                    "slot": 1,
+                    "staff_id": "staff:阿峰"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -851,11 +874,25 @@
     ],
     "expected_calls": [
       {
-        "tool": "adjust_card",
-        "args": {
-          "card_id": "card:王姐储值卡",
+        "tool": "fill_card",
+        "oracle_args": {
+          "action": "adjust",
+          "customer": {
+            "text": "王姐"
+          },
+          "card": {
+            "text": "储值卡"
+          },
           "principal": "600.00",
           "reason": "余额核对"
+        },
+        "draft": {
+          "operation": "adjust_card",
+          "params": {
+            "card_id": "card:王姐储值卡",
+            "principal": "600.00",
+            "reason": "余额核对"
+          }
         }
       }
     ],
@@ -1066,17 +1103,24 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_appointments",
-        "args": {
-          "from": "$tomorrow",
-          "to": "$tomorrow"
-        }
-      },
-      {
-        "tool": "cancel_appointment",
-        "args": {
-          "id": "appointment:王姐预约",
-          "reason": "顾客取消"
+        "tool": "fill_appointment",
+        "oracle_args": {
+          "action": "cancel",
+          "appointment": {
+            "text": "王姐明天的预约",
+            "on": "$tomorrow"
+          },
+          "customer": {
+            "text": "王姐"
+          },
+          "cancel_reason": "顾客取消"
+        },
+        "draft": {
+          "operation": "cancel_appointment",
+          "params": {
+            "id": "appointment:王姐预约",
+            "reason": "顾客取消"
+          }
         }
       }
     ],
@@ -1103,13 +1147,20 @@
     ],
     "expected_calls": [
       {
-        "tool": "open_card",
-        "args": {
-          "customer_id": "customer:张先生",
-          "card_type_id": "cardtype:储值卡",
+        "tool": "fill_card",
+        "oracle_args": {
+          "action": "open",
+          "customer": {
+            "text": "张先生"
+          },
+          "card_type": {
+            "text": "储值卡"
+          },
           "principal": "1000.00",
-          "sales_staff_ids": [
-            "staff:阿峰"
+          "sales_staff": [
+            {
+              "text": "阿峰"
+            }
           ],
           "payments": [
             {
@@ -1117,6 +1168,23 @@
               "amount": "1000.00"
             }
           ]
+        },
+        "draft": {
+          "operation": "open_card",
+          "params": {
+            "customer_id": "customer:张先生",
+            "card_type_id": "cardtype:储值卡",
+            "principal": "1000.00",
+            "sales_staff_ids": [
+              "staff:阿峰"
+            ],
+            "payments": [
+              {
+                "method": "cash",
+                "amount": "1000.00"
+              }
+            ]
+          }
         }
       }
     ],
@@ -1143,12 +1211,20 @@
     ],
     "expected_calls": [
       {
-        "tool": "recharge_card",
-        "args": {
-          "card_id": "card:王姐储值卡",
+        "tool": "fill_card",
+        "oracle_args": {
+          "action": "recharge",
+          "customer": {
+            "text": "王姐"
+          },
+          "card": {
+            "text": "储值卡"
+          },
           "principal": "500.00",
-          "sales_staff_ids": [
-            "staff:阿峰"
+          "sales_staff": [
+            {
+              "text": "阿峰"
+            }
           ],
           "payments": [
             {
@@ -1156,6 +1232,22 @@
               "amount": "500.00"
             }
           ]
+        },
+        "draft": {
+          "operation": "recharge_card",
+          "params": {
+            "card_id": "card:王姐储值卡",
+            "principal": "500.00",
+            "sales_staff_ids": [
+              "staff:阿峰"
+            ],
+            "payments": [
+              {
+                "method": "cash",
+                "amount": "500.00"
+              }
+            ]
+          }
         }
       }
     ],
@@ -1182,23 +1274,32 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "checkout_orders",
-        "args": {
-          "orders": [
+        "tool": "fill_checkout",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
+          "payments": [
             {
-              "order_id": "order:王姐挂单",
-              "payments": [
-                {
-                  "method": "cash",
-                  "amount": "88.00"
-                }
-              ]
+              "method": "cash"
             }
           ]
+        },
+        "draft": {
+          "operation": "checkout_orders",
+          "params": {
+            "orders": [
+              {
+                "order_id": "order:王姐挂单",
+                "payments": [
+                  {
+                    "method": "cash",
+                    "amount": "88.00"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],
@@ -1291,25 +1392,49 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "add_order_item",
-        "args": {
-          "order_id": "order:王姐挂单",
+        "tool": "fill_order_edit",
+        "oracle_args": {
+          "action": "add_item",
+          "customer": {
+            "text": "王姐"
+          },
           "item": {
-            "item_id": "item:护理",
+            "item": {
+              "text": "护理"
+            },
             "staff": [
               {
-                "slot": 1,
-                "staff_id": "staff:阿峰"
+                "who": {
+                  "text": "阿峰"
+                },
+                "role": "大工"
               },
               {
-                "slot": 2,
-                "staff_id": "staff:小李"
+                "who": {
+                  "text": "小李"
+                },
+                "role": "助理"
               }
             ]
+          }
+        },
+        "draft": {
+          "operation": "add_order_item",
+          "params": {
+            "order_id": "order:王姐挂单",
+            "item": {
+              "item_id": "item:护理",
+              "staff": [
+                {
+                  "slot": 1,
+                  "staff_id": "staff:阿峰"
+                },
+                {
+                  "slot": 2,
+                  "staff_id": "staff:小李"
+                }
+              ]
+            }
           }
         }
       }
@@ -1337,14 +1462,22 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "remove_order_item",
-        "args": {
-          "order_id": "order:王姐挂单",
-          "order_item_id": "orderitem:王姐挂单洗剪吹"
+        "tool": "fill_order_edit",
+        "oracle_args": {
+          "action": "remove_item",
+          "customer": {
+            "text": "王姐"
+          },
+          "order_item": {
+            "text": "洗剪吹"
+          }
+        },
+        "draft": {
+          "operation": "remove_order_item",
+          "params": {
+            "order_id": "order:王姐挂单",
+            "order_item_id": "orderitem:王姐挂单洗剪吹"
+          }
         }
       }
     ],
@@ -1371,16 +1504,26 @@
     ],
     "expected_calls": [
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "reprice_order_item",
-        "args": {
-          "order_id": "order:王姐挂单",
-          "order_item_id": "orderitem:王姐挂单洗剪吹",
+        "tool": "fill_order_edit",
+        "oracle_args": {
+          "action": "reprice",
+          "customer": {
+            "text": "王姐"
+          },
+          "order_item": {
+            "text": "洗剪吹"
+          },
           "price": "60.00",
           "reason": "老客优惠"
+        },
+        "draft": {
+          "operation": "reprice_order_item",
+          "params": {
+            "order_id": "order:王姐挂单",
+            "order_item_id": "orderitem:王姐挂单洗剪吹",
+            "price": "60.00",
+            "reason": "老客优惠"
+          }
         }
       }
     ],
@@ -1662,23 +1805,32 @@
         }
       },
       {
-        "tool": "list_open_orders",
-        "args": {}
-      },
-      {
-        "tool": "checkout_orders",
-        "args": {
-          "orders": [
+        "tool": "fill_checkout",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
+          "payments": [
             {
-              "order_id": "order:王姐挂单",
-              "payments": [
-                {
-                  "method": "cash",
-                  "amount": "88.00"
-                }
-              ]
+              "method": "cash"
             }
           ]
+        },
+        "draft": {
+          "operation": "checkout_orders",
+          "params": {
+            "orders": [
+              {
+                "order_id": "order:王姐挂单",
+                "payments": [
+                  {
+                    "method": "cash",
+                    "amount": "88.00"
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     ],

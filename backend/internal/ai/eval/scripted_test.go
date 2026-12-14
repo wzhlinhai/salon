@@ -286,8 +286,8 @@ func TestScriptedDirectExecutionAndUndo(t *testing.T) {
 		t.Fatalf("undo_ai_action failed: status=%d body=%v", undoRes.Status, undoRes.Body)
 	}
 	again := f.Shop.HTTP(t, &caller, "undo_ai_action", map[string]any{"id": actionID})
-	if again.Status != 409 {
-		t.Fatalf("second undo should be rejected with 409, got %d body=%v", again.Status, again.Body)
+	if again.Status != 409 || again.Detail() != "这一项已经撤回过了，不能再撤" {
+		t.Fatalf("second undo should be rejected with 409, got %d detail=%q body=%v", again.Status, again.Detail(), again.Body)
 	}
 }
 
