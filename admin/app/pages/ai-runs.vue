@@ -141,20 +141,22 @@ function prettyPayload(payload: unknown) {
 
     <section v-if="endColumns.length" data-testid="runs-ends">
       <h2 class="sec">近 7 天结束方式</h2>
-      <table class="data-table">
-        <thead class="text-left">
-          <tr>
-            <th>营业日</th>
-            <th v-for="reason in endColumns" :key="reason" class="text-right">{{ endReasonLabel(reason) }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="day in ends" :key="day.day" :data-day="day.day">
-            <td class="tabular-nums whitespace-nowrap">{{ day.day }}</td>
-            <td v-for="reason in endColumns" :key="reason" class="text-right tabular-nums" :data-reason="reason">{{ day.reasons[reason] ?? 0 }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table class="data-table">
+          <thead class="text-left">
+            <tr>
+              <th scope="col">营业日</th>
+              <th v-for="reason in endColumns" :key="reason" scope="col" class="text-right">{{ endReasonLabel(reason) }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="day in ends" :key="day.day" :data-day="day.day">
+              <td class="tabular-nums whitespace-nowrap">{{ day.day }}</td>
+              <td v-for="reason in endColumns" :key="reason" class="text-right tabular-nums" :data-reason="reason">{{ day.reasons[reason] ?? 0 }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <ListSkeleton v-if="!loaded && !loadError" />

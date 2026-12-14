@@ -121,10 +121,17 @@ const entries = computed(() => appointments.value?.entries.filter(entry => inBoo
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
 const walkIns = computed(() => appointments.value?.walk_ins.filter(walk => inBookingScope(walk.staff.id)) ?? [])
 const loading = ref(false)
-const showCancelled = ref(true)
+const showCancelled = ref(false)
 const dayGuard = useRequestGuard()
 const initGuard = useRequestGuard()
 const todayGuard = useRequestGuard()
+// 手机宽度（< sm）把空日提示放到工具条下方，不浮在下午的时间格上。
+const compact = ref(false)
+let compactScreen: MediaQueryList | undefined
+
+function syncLayout() {
+  compact.value = compactScreen?.matches ?? false
+}
 
 function clockText(total: number) {
   const hour = Math.floor(total / 60) % 24
@@ -227,9 +234,24 @@ function visibleEntries(staffID: string) {
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
 // 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
 // 同一张单上的其他人（助理、改派的发型师）那一列照样画到店占用，免得看着空着被约进去。
+const walkInsByStaff = computed(() => {
+  const booked = new Set<string>()
+  for (const entry of entries.value) {
+    if (entry.order_id) booked.add(`${entry.staff.id}:${entry.order_id}`)
+    if (entry.order?.id) booked.add(`${entry.staff.id}:${entry.order.id}`)
+  }
+  const map = new Map<string, Walkin[]>()
+  for (const walk of walkIns.value) {
+    if (booked.has(`${walk.staff.id}:${walk.order_id}`)) continue
+    const list = map.get(walk.staff.id)
+    if (list) list.push(walk)
+    else map.set(walk.staff.id, [walk])
+  }
+  return map
+})
+
 function visibleWalkIns(staffID: string) {
-  const booked = new Set(entries.value.flatMap(entry => [entry.order_id, entry.order?.id].filter(Boolean).map(orderID => `${entry.staff.id}:${orderID}`)))
-  return walkIns.value.filter(walk => walk.staff.id === staffID && !booked.has(`${staffID}:${walk.order_id}`))
+  return walkInsByStaff.value.get(staffID) ?? []
 }
 
 function walkInTitle(walk: Walkin) {
@@ -411,13 +433,49 @@ watch(loading, async (busy) => {
   const target = nowTop.value ?? (first === undefined ? 0 : ((first - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT)
   el.scrollTop = Math.max(0, target - SLOT_HEIGHT * 4)
 })
+
+function onVisible() {
+  if (document.visibilityState === 'visible') nowClock.value = Date.now()
+}
+
+// 预约工作台快捷键：[ 前一天、] 后一天、T 回到今天；输入中或有弹窗/侧滑打开时不触发。
+function onBookingKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+  if (event.key === '[' && !event.shiftKey) {
+    if (!day.value) return
+    event.preventDefault()
+    moveDay(-1)
+  } else if (event.key === ']' && !event.shiftKey) {
+    if (!day.value) return
+    event.preventDefault()
+    moveDay(1)
+  } else if (event.key === 't' || event.key === 'T') {
+    if (!day.value || day.value === businessDate.value) return
+    event.preventDefault()
+    void goToday()
+  }
+}
+
 let clockTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  compactScreen = window.matchMedia('(width < 40rem)')
+  syncLayout()
+  compactScreen.addEventListener('change', syncLayout)
   clockTimer = setInterval(() => {
-    nowClock.value = Date.now()
+    if (document.visibilityState === 'visible') nowClock.value = Date.now()
   }, 60_000)
+  document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('keydown', onBookingKeydown)
 })
-onBeforeUnmount(() => clearInterval(clockTimer))
+onBeforeUnmount(() => {
+  compactScreen?.removeEventListener('change', syncLayout)
+  clearInterval(clockTimer)
+  document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('keydown', onBookingKeydown)
+})
 
 onMounted(loadOptions)
 // AI 改了预约、或员工在对话里确认了预约草稿，看板跟着重读当天，打开着的预约详情也重读（#616）。
@@ -873,8 +931,8 @@ function actorLabel(actor: Actor) {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
+  <div class="flex h-[calc(100dvh-5.5rem)] min-h-96 flex-col gap-4">
+    <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
         <UButton color="neutral" variant="outline" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
@@ -886,20 +944,31 @@ function actorLabel(actor: Actor) {
         <template v-if="!dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
+      <span v-if="!dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
       <div class="flex w-full items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
         <DateInput v-model="day" size="sm" aria-label="营业日" class="w-32 sm:w-36" />
         <div class="ms-auto flex items-center gap-3 sm:ms-0">
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
-          <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
+          <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">
+            <template v-if="loading">
+              <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+              <span class="sr-only">加载中</span>
+            </template>
+          </span>
           <UButton @click="newBooking">新建预约</UButton>
         </div>
       </div>
     </div>
 
+    <!-- empty-state-exempt: 手机宽度下排班空日提示放在工具条下方，不浮在时间格上 -->
+    <p v-if="dayEmpty && compact && businessDate && !optionsError && !dayError" class="shrink-0 rounded-md bg-elevated px-3 py-2 text-meta text-muted" data-testid="booking-day-empty">
+      {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或点「新建预约」' }}
+    </p>
+
     <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
     <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
-    <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-10rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
-      <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
+    <div v-else-if="businessDate" ref="grid" class="box min-h-0 flex-1 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
+      <div v-if="dayEmpty && !compact" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">
           {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或右上角「新建预约」' }}
@@ -1012,42 +1081,40 @@ function actorLabel(actor: Actor) {
       <template #body>
         <div class="space-y-5">
           <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
           <UFormField label="项目">
             <div v-if="bookableItems.length" class="space-y-3">
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
                 <button
                   v-for="item in shownItems"
                   :key="item.id"
                   type="button"
                   role="checkbox"
                   :aria-checked="itemChecked(item.id)"
-                  :aria-label="item.name"
-                  class="h-8 rounded-full px-4 text-meta transition-colors"
+                  class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11"
                   :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
                   @click="toggleItem(item.id, !itemChecked(item.id))"
                 >
-                  {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums opacity-60">{{ item.duration_minutes }} 分钟</span>
+                  {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
                 </button>
               </div>
               <template v-if="bookableItems.length > shownItems.length || itemQuery">
                 <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-                <div v-if="itemMatches.length" class="flex flex-wrap gap-2">
+                <div v-if="itemMatches.length" class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
                   <button
                     v-for="item in itemMatches"
                     :key="item.id"
                     type="button"
                     role="checkbox"
                     :aria-checked="itemChecked(item.id)"
-                    :aria-label="item.name"
-                    class="h-8 rounded-full px-4 text-meta transition-colors"
+                    class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11"
                     :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
                     @click="toggleItem(item.id, !itemChecked(item.id))"
                   >
-                    {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums opacity-60">{{ item.duration_minutes }} 分钟</span>
+                    {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
                   </button>
                 </div>
                 <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
@@ -1093,7 +1160,7 @@ function actorLabel(actor: Actor) {
       <template #body>
         <div class="space-y-5">
           <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
@@ -1143,7 +1210,7 @@ function actorLabel(actor: Actor) {
             <template v-if="detail.order_id">
               <dt>收银单</dt>
               <dd>
-                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
+                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="tap-area inline-flex items-center underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
                 <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '在做' : linkedOrderText(detail) }}</template>
                 <template v-else>已关联收银单</template>
               </dd>
@@ -1192,7 +1259,7 @@ function actorLabel(actor: Actor) {
       <template #body>
         <div class="space-y-5">
           <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
             <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
           </div>
@@ -1217,7 +1284,7 @@ function actorLabel(actor: Actor) {
       <template #footer>
         <ModalActions cancel-label="返回" @cancel="cancelOpen = false">
           <template v-if="cancelDisabled" #leading><span class="text-meta text-muted">选了「其他」要写一句说明</span></template>
-          <UButton :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
+          <UButton color="error" :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
         </ModalActions>
       </template>
     </UModal>

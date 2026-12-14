@@ -81,7 +81,7 @@ test('店长首页的今日门店进度分清营业报表和预约入口', async
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
-  await next.getByRole('link', { name: /营业报表 · 客数 [\d.]+ · ¥[\d,]+/ }).click()
+  await next.getByRole('link', { name: /做完 [\d.]+ 位 · ¥[\d,]+/ }).click()
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 

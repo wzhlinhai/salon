@@ -96,7 +96,7 @@ async function onVoided(order: Order) {
       />
       <p class="flex items-center gap-2 border-t border-default px-3 py-2 text-meta text-muted">
         <span v-if="total > orders.length">只显示最近 {{ orders.length }} 张</span>
-        <NuxtLink to="/orders" class="ms-auto underline-offset-2 hover:text-default hover:underline">看全部单据</NuxtLink>
+        <NuxtLink to="/orders" class="tap-area ms-auto inline-flex items-center underline-offset-2 hover:text-default hover:underline">看全部单据</NuxtLink>
       </p>
     </div>
   </section>

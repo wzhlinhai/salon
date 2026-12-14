@@ -47,7 +47,7 @@ const greeting = (() => {
       <form class="space-y-4" @submit.prevent="submit">
         <UInput v-model="form.account" size="lg" class="w-full" placeholder="账号" aria-label="账号" autocomplete="username" autofocus />
         <UInput v-model="form.password" size="lg" type="password" class="w-full" placeholder="密码" aria-label="密码" autocomplete="current-password" />
-        <UAlert v-if="error" color="error" variant="subtle" :title="error" />
+        <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
         <UButton type="submit" size="lg" block :loading="loading" class="mt-2">登录</UButton>
       </form>
       <p class="mt-6 text-center text-meta text-pretty text-muted">用店里给你开的账号登录，忘了密码请找店长重置</p>

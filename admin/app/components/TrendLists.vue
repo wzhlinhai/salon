@@ -101,7 +101,7 @@ async function remove(kind: Kind, row: Row) {
             icon="i-lucide-x"
             :aria-label="`删除 ${row.name}`"
             :loading="removing === row.id"
-            class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
             @click="remove(list.kind, row)"
           />
         </div>

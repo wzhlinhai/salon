@@ -164,8 +164,9 @@ onMounted(() => load())
             </ul>
           </section>
         </div>
-        <div v-else class="flex justify-center py-8">
-          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" />
+        <div v-else role="status" aria-live="polite" class="flex justify-center py-8">
+          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
+          <span class="sr-only">加载中</span>
         </div>
       </template>
     </USlideover>

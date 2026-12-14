@@ -14,7 +14,7 @@ interface SearchItem {
   onSelect?: (event: Event) => void
 }
 
-// 全局搜索（样稿 L5）：输一个字同时找顾客、员工、设置、页面，最下面是能直接做的事。
+// 全局搜索（样稿 L5）：输一个字同时找顾客、员工、设置、页面；搜到顾客时把「直接做」紧跟在顾客后面，不必滚到最底。
 // 顾客那行先写「上次做了什么」，不写编号；搜到的顾客可以直接开单、约时间：只有一位时动作写着名字，几位时先列出来点名，退回来还是刚才的词和结果；搜不到的手机号，最后一行就是「用这个号新建」（样稿 L6）。
 // 设置项按名字和说明找，选中跳到对应的组和行。页面来自用户看得到的导航；顾客、员工、各个动作都只在有对应权限时出现。
 const open = defineModel<boolean>('open', { required: true })
@@ -226,6 +226,10 @@ function searchGroups(): Group[] {
         onSelect: () => go(`/customers/${row.customer.id}`)
       }))
     })
+    const quickActions: SearchItem[] = []
+    if (can('order.create')) quickActions.push(customerAction('开单', 'i-lucide-receipt-text', row => ({ path: '/cashier', query: { open: 'customer', customer: row.customer.id } })))
+    if (can('booking.manage')) quickActions.push(customerAction('约时间', 'i-lucide-clock', row => ({ path: '/bookings', query: { book: row.customer.id } })))
+    if (quickActions.length) list.push({ id: 'actions', label: '快捷操作', ignoreFilter: true, items: quickActions })
   }
   const people = said.value ? staff.value.filter(person => person.name.includes(said.value) || person.aliases.some(a => a.includes(said.value))).slice(0, 5) : []
   if (people.length) {
@@ -259,26 +263,25 @@ function searchGroups(): Group[] {
     })
   }
   if (!pageFirst) list.push(pages)
-  const actions: SearchItem[] = []
-  if (said.value && customers.value.length) {
-    if (can('order.create')) actions.push(customerAction('开单', 'i-lucide-receipt-text', row => ({ path: '/cashier', query: { open: 'customer', customer: row.customer.id } })))
-    if (can('booking.manage')) actions.push(customerAction('约时间', 'i-lucide-clock', row => ({ path: '/bookings', query: { book: row.customer.id } })))
-  }
   const nobody = searchedFor.value === phoneDigits.value && !searching.value && !customers.value.length
   if (looksLikePhone.value && nobody && can('customer.edit')) {
     const phone = phoneDigits.value.replace(/^(\d{3})(\d{4})(\d{4})$/, '$1 $2 $3')
-    actions.push({
-      label: `用 ${phone} 新建顾客`,
-      icon: 'i-lucide-user-plus',
-      onSelect: () => {
-        createPhone.value = phone
-        open.value = false
-        term.value = ''
-        createOpen.value = true
-      }
+    list.push({
+      id: 'actions',
+      label: '快捷操作',
+      ignoreFilter: true,
+      items: [{
+        label: `用 ${phone} 新建顾客`,
+        icon: 'i-lucide-user-plus',
+        onSelect: () => {
+          createPhone.value = phone
+          open.value = false
+          term.value = ''
+          createOpen.value = true
+        }
+      }]
     })
   }
-  if (actions.length) list.push({ id: 'actions', label: '快捷操作', ignoreFilter: true, items: actions })
   return list
 }
 
@@ -320,7 +323,7 @@ const emptyTitle = computed(() => {
     :loading="searching && !picking"
     title="搜索"
     :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
-    :ui="{ modal: 'sm:h-auto sm:max-h-[404px]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
+    :ui="{ modal: 'sm:h-auto sm:max-h-[min(70dvh,520px)]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
     <template #empty>
       <EmptyState :title="emptyTitle" role="status" @vue:mounted="clearRemovedOption" />

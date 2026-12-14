@@ -26,7 +26,7 @@ function who(s: { id: string, name: string } | null | undefined) {
 const QUEUE_KEY = 'salon-rotation-queue'
 const queues = ref<Queue[]>([])
 const queuesLoaded = ref(false)
-const queuesFailed = ref(false)
+const queuesError = ref('')
 const queueId = ref('')
 const activeQueues = computed(() => queues.value.filter(q => q.active))
 const inactiveQueues = computed(() => queues.value.filter(q => !q.active))
@@ -36,15 +36,17 @@ const queuesGuard = useRequestGuard()
 
 async function loadQueues() {
   const request = queuesGuard.next()
+  queuesError.value = ''
   try {
     const { data, error } = await api.POST('/api/ops/list_rotation_queues', { body: {} })
     if (!request()) return
     if (!data) {
-      queuesFailed.value = !queues.value.length
-      toast.add({ title: errorText(error), color: 'error' })
+      const msg = errorText(error)
+      if (!queues.value.length) queuesError.value = msg
+      else toast.add({ title: msg, color: 'error' })
       return
     }
-    queuesFailed.value = false
+    queuesError.value = ''
     queues.value = data.entries
     if (!activeQueues.value.some(q => q.id === queueId.value)) {
       // 链接里带 ?queue= 的先用它（例如从首页轮牌点进来），其次是这台电脑上次看的队列。
@@ -96,17 +98,22 @@ watch(queueId, () => {
 
 // 别的设备也在操作、休息到点会自动恢复：页面开着时每 30 秒静默刷新一次。
 let timer: ReturnType<typeof setInterval> | undefined
+let active = true
 // AI 排了牌、让人休息（含对话里确认的草稿），牌面跟着重读（#616）。
 onDataChanged(['rotation'], () => void loadRotation(true))
 
 onMounted(async () => {
   loadRules()
   await loadQueues()
+  if (!active) return
   timer = setInterval(() => {
     if (document.visibilityState === 'visible' && !busy.value) loadRotation(true)
   }, 30_000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  active = false
+  clearInterval(timer)
+})
 
 const turns = computed(() => [...(rotation.value?.entries ?? [])].sort((a, b) => a.position - b.position))
 const onDuty = computed(() => turns.value.filter(t => t.status !== 'off'))
@@ -215,11 +222,18 @@ const SKIP_REASONS: SkipReason[] = ['迟到', '休息', '服务中', '顾客指�
 const skipOpen = ref(false)
 const skipTarget = ref<Turn | null>(null)
 const skipForm = reactive({ reason: '迟到' as SkipReason, note: '' })
+const skipErrors = reactive({ note: '' })
+const skipNoteInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('skipNoteInput')
+
+watch(() => skipForm.reason, () => {
+  skipErrors.note = ''
+})
 
 function askSkip(t: Turn) {
   skipTarget.value = t
   skipForm.reason = '迟到'
   skipForm.note = ''
+  skipErrors.note = ''
   skipOpen.value = true
 }
 
@@ -228,9 +242,11 @@ async function submitSkip() {
   if (!t) return
   const note = skipForm.note.trim()
   if (skipForm.reason === '其他' && !note) {
-    toast.add({ title: '原因选「其他」时要写说明', color: 'error' })
+    skipErrors.note = '原因选「其他」时要写说明'
+    void nextTick(() => skipNoteInput.value?.inputRef?.focus())
     return
   }
+  skipErrors.note = ''
   const ok = await act(q => api.POST('/api/ops/skip_staff', { body: { queue_id: q, staff_id: t.staff.id, reason: skipForm.reason, note: note || undefined } }), () => `已跳过 ${t.staff.name}`)
   if (ok) skipOpen.value = false
 }
@@ -240,17 +256,32 @@ const REST_PRESETS = [15, 30, 60]
 const restOpen = ref(false)
 const restTarget = ref<Turn | null>(null)
 const restMinutes = ref(30)
+const restErrors = reactive({ minutes: '' })
+const restInputEl = useTemplateRef<HTMLElement>('restInputEl')
+
+function pickRestMinutes(m: number) {
+  restMinutes.value = m
+  restErrors.minutes = ''
+}
 
 function askRest(t: Turn) {
   restTarget.value = t
   restMinutes.value = 30
+  restErrors.minutes = ''
   restOpen.value = true
 }
 
 async function submitRest() {
   const t = restTarget.value
   if (!t) return
-  const ok = await act(q => api.POST('/api/ops/rest_staff', { body: { queue_id: q, staff_id: t.staff.id, minutes: restMinutes.value } }), () => `${t.staff.name} 休息 ${restMinutes.value} 分钟，到点自动回到等待`)
+  const mins = Number(restMinutes.value)
+  if (!Number.isInteger(mins) || mins < 1 || mins > 240) {
+    restErrors.minutes = '休息时长须为 1–240 分钟的整数'
+    void nextTick(() => restInputEl.value?.querySelector<HTMLInputElement>('input')?.focus())
+    return
+  }
+  restErrors.minutes = ''
+  const ok = await act(q => api.POST('/api/ops/rest_staff', { body: { queue_id: q, staff_id: t.staff.id, minutes: mins } }), () => `${t.staff.name} 休息 ${mins} 分钟，到点自动回到等待`)
   if (ok) restOpen.value = false
 }
 
@@ -258,6 +289,8 @@ async function submitRest() {
 const moveOpen = ref(false)
 const moveTarget = ref<Turn | null>(null)
 const moveForm = reactive({ to: 1, reason: '' })
+const moveErrors = reactive({ reason: '' })
+const moveReasonInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('moveReasonInput')
 // 序号和在岗列表一致（只数在岗的人）；提交的是后端位置，后端位置还包括未到岗的人。
 const moveOptions = computed(() => onDuty.value.map((t, i) => ({ label: `第 ${i + 1} 位${t.staff.id === moveTarget.value?.staff.id ? '（现在）' : `（${t.staff.name} 的位置）`}`, value: t.position })))
 
@@ -265,6 +298,7 @@ function askMove(t: Turn) {
   moveTarget.value = t
   moveForm.to = t.position
   moveForm.reason = ''
+  moveErrors.reason = ''
   moveOpen.value = true
 }
 
@@ -273,9 +307,11 @@ async function submitMove() {
   if (!t) return
   const reason = moveForm.reason.trim()
   if (!reason) {
-    toast.add({ title: '写一下为什么调整顺序', color: 'error' })
+    moveErrors.reason = '写一下为什么调整顺序'
+    void nextTick(() => moveReasonInput.value?.inputRef?.focus())
     return
   }
+  moveErrors.reason = ''
   const place = onDuty.value.findIndex(x => x.position === moveForm.to) + 1
   const ok = await act(q => api.POST('/api/ops/drag_turn', { body: { queue_id: q, staff_id: t.staff.id, to_position: moveForm.to, reason } }), () => `${t.staff.name} 已移到第 ${place} 位`)
   if (ok) moveOpen.value = false
@@ -481,6 +517,8 @@ const members = ref<{ start: (q: Queue) => void } | null>(null)
 const halfItems = ref<{ start: () => void } | null>(null)
 const nameOpen = ref(false)
 const nameForm = reactive({ id: '', name: '' })
+const nameErrors = reactive({ name: '' })
+const nameInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('nameInput')
 const nameSaving = ref(false)
 const nameGuard = useRequestGuard()
 
@@ -489,13 +527,20 @@ function askName(q: Queue | null) {
   nameSaving.value = false
   nameForm.id = q?.id ?? ''
   nameForm.name = q?.name ?? ''
+  nameErrors.name = ''
   nameOpen.value = true
 }
 
 async function submitName() {
   const name = nameForm.name.trim()
   const id = nameForm.id
-  if (!name || nameSaving.value) return
+  if (!name) {
+    nameErrors.name = '请填写队列名称'
+    void nextTick(() => nameInput.value?.inputRef?.focus())
+    return
+  }
+  if (nameSaving.value) return
+  nameErrors.name = ''
   const request = nameGuard.next()
   nameSaving.value = true
   try {
@@ -585,9 +630,7 @@ function onMembersSaved() {
 
     <ListSkeleton v-if="!queuesLoaded" />
 
-    <EmptyState v-else-if="queuesFailed" icon="i-lucide-cloud-off" title="轮牌加载失败">
-      <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadQueues">重试</UButton>
-    </EmptyState>
+    <LoadError v-else-if="queuesError" title="轮牌加载失败" :hint="queuesError" @retry="loadQueues()" />
 
     <EmptyState v-else-if="!activeQueues.length" title="还没有轮牌队列">
       <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
@@ -723,8 +766,8 @@ function onMembersSaved() {
         <UFormField label="原因">
           <URadioGroup v-model="skipForm.reason" :items="SKIP_REASONS" orientation="horizontal" />
         </UFormField>
-        <UFormField v-if="skipForm.reason === '其他'" label="说明" class="mt-4" required>
-          <UInput v-model="skipForm.note" maxlength="100" class="w-full" />
+        <UFormField v-if="skipForm.reason === '其他'" label="说明" class="mt-4" required :error="skipErrors.note || undefined">
+          <UInput ref="skipNoteInput" v-model="skipForm.note" maxlength="100" class="w-full" @update:model-value="skipErrors.note = ''" />
         </UFormField>
       </template>
       <template #footer>
@@ -736,10 +779,10 @@ function onMembersSaved() {
 
     <UModal v-model:open="restOpen" :title="`${restTarget?.staff.name ?? ''} 临时休息`" description="休息期间不接客，到点自动回到等待，位置不变。">
       <template #body>
-        <UFormField label="休息多久（分钟）">
-          <div class="flex flex-wrap items-center gap-2">
-            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-4 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="restMinutes = m">{{ m }}</button>
-            <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" />
+        <UFormField label="休息多久（分钟）" :error="restErrors.minutes || undefined">
+          <div ref="restInputEl" class="flex flex-wrap items-center gap-2">
+            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-4 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="pickRestMinutes(m)">{{ m }}</button>
+            <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" @update:model-value="restErrors.minutes = ''" />
           </div>
         </UFormField>
       </template>
@@ -756,8 +799,8 @@ function onMembersSaved() {
           <UFormField label="移到">
             <USelect v-model="moveForm.to" :items="moveOptions" class="w-full" />
           </UFormField>
-          <UFormField label="原因" required>
-            <UInput v-model="moveForm.reason" maxlength="200" placeholder="例如：顾客等了很久，先安排" class="w-full" />
+          <UFormField label="原因" required :error="moveErrors.reason || undefined">
+            <UInput ref="moveReasonInput" v-model="moveForm.reason" maxlength="200" placeholder="例如：顾客等了很久，先安排" class="w-full" @update:model-value="moveErrors.reason = ''" />
           </UFormField>
         </div>
       </template>
@@ -770,8 +813,8 @@ function onMembersSaved() {
 
     <UModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'">
       <template #body>
-        <UFormField label="名称">
-          <UInput v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @keydown.enter="submitName" />
+        <UFormField label="名称" required :error="nameErrors.name || undefined">
+          <UInput ref="nameInput" v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @update:model-value="nameErrors.name = ''" @keydown.enter="submitName" />
         </UFormField>
       </template>
       <template #footer>

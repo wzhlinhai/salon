@@ -69,6 +69,19 @@ function slotItems(position: components['schemas']['ItemPosition']): StaffSelect
   ]
 }
 
+let nextRowKey = 1
+const rowKeys = new WeakMap<object, number>()
+
+function keyOf(row: OrderItemRow) {
+  const raw = toRaw(row)
+  let key = rowKeys.get(raw)
+  if (key === undefined) {
+    key = nextRowKey++
+    rowKeys.set(raw, key)
+  }
+  return key
+}
+
 function remove(row: OrderItemRow) {
   rows.value = rows.value.filter(r => r !== row)
 }
@@ -117,7 +130,7 @@ function remove(row: OrderItemRow) {
     <div v-if="picked.length">
       <p class="mb-1 text-meta text-muted">服务人员</p>
       <div class="divide-y divide-default border-b border-default">
-        <template v-for="(row, index) in picked" :key="index">
+        <template v-for="(row, index) in picked" :key="keyOf(row)">
           <!-- 宽屏一行：项目名 · 各岗位选人 · 标价 · ×；手机宽度（设计审查 P2-20）项目名、标价、× 一行，选人折到第二行占满。 -->
           <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto_auto]" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">
             <span class="truncate font-medium">{{ itemOf(row.item_id)?.name }}</span>

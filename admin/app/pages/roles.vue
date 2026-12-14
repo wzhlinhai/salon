@@ -107,14 +107,33 @@ const editor = useModalForm()
 const { open, saving } = editor
 const editing = ref<Role | null>(null)
 const name = ref('')
+const nameError = ref('')
+const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 const rows = reactive<Record<string, Row>>({})
+const daysErrors = reactive<Record<string, string>>({})
 const focused = ref('')
+let focusScrollTimer: ReturnType<typeof setTimeout> | undefined
+let focusClearTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearDaysErrors() {
+  for (const key of Object.keys(daysErrors)) Reflect.deleteProperty(daysErrors, key)
+}
+
+function clearFocusTimers() {
+  clearTimeout(focusScrollTimer)
+  clearTimeout(focusClearTimer)
+}
+
+onBeforeUnmount(clearFocusTimers)
 
 // focus：从格子点进来时，打开后滚到那一项并闪一下底色。
 function openEditor(role: Role | null, focus = '') {
+  clearFocusTimers()
   editor.begin(() => {
     editing.value = role
     name.value = role?.name ?? ''
+    nameError.value = ''
+    clearDaysErrors()
     for (const d of catalogue.value) {
       const g = role?.permissions.find(p => p.permission === d.name)
       rows[d.name] = {
@@ -127,8 +146,8 @@ function openEditor(role: Role | null, focus = '') {
   })
   if (focus) {
     // 侧滑出来有动画，等它停下再滚，不然滚动位置会被动画盖掉。
-    setTimeout(() => document.querySelector(`[data-perm="${focus}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250)
-    setTimeout(() => {
+    focusScrollTimer = setTimeout(() => document.querySelector(`[data-perm="${focus}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250)
+    focusClearTimer = setTimeout(() => {
       if (focused.value === focus) focused.value = ''
     }, 1800)
   }
@@ -156,14 +175,35 @@ function toggleGroup(defs: Def[]) {
 const scopeItems = [{ label: '全店', value: 'store' }, { label: '本人', value: 'self' }] as const
 
 async function save() {
-  if (catalogue.value.some(d => d.windowed && rows[d.name]?.on && rows[d.name]!.days !== '' && !/^\d+$/.test(rows[d.name]!.days))) {
-    toast.add({ title: '天数须为非负整数或留空', color: 'error' })
+  nameError.value = ''
+  clearDaysErrors()
+  const saved = name.value.trim()
+  if (!saved) {
+    nameError.value = '请填写角色名称'
+  }
+  let firstBadDays = ''
+  for (const d of catalogue.value) {
+    if (d.windowed && rows[d.name]?.on && rows[d.name]!.days !== '' && !/^\d+$/.test(rows[d.name]!.days)) {
+      daysErrors[d.name] = '天数须为非负整数或留空'
+      if (!firstBadDays) firstBadDays = d.name
+    }
+  }
+  if (nameError.value) {
+    void nextTick(() => nameInput.value?.focus())
+    return
+  }
+  if (firstBadDays) {
+    const perm = firstBadDays
+    void nextTick(() => {
+      const input = document.querySelector<HTMLInputElement>(`[data-perm="${perm}"] input`)
+      input?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      input?.focus()
+    })
     return
   }
   await editor.save(async (current) => {
     const permissions = draftGrants.value
     const verb = editing.value ? '已改好' : '已新建'
-    const saved = name.value
     const res = editing.value
       ? await api.POST('/api/ops/update_role', { body: { role_id: editing.value.id, name: saved, permissions } })
       : await api.POST('/api/ops/create_role', { body: { name: saved, permissions } })
@@ -255,8 +295,8 @@ async function remove(role: Role) {
         <table class="w-full min-w-[560px] border-collapse text-sm" data-testid="role-matrix">
           <thead>
             <tr class="border-b border-default">
-              <th class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
-              <th v-for="r in columns" :key="r.id" class="px-1 pb-2 align-bottom font-normal">
+              <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
+              <th v-for="r in columns" :key="r.id" scope="col" class="px-1 pb-2 align-bottom font-normal">
                 <button
                   type="button"
                   class="group/h flex w-full flex-col items-center gap-1 rounded-md px-2 py-2 hover:bg-hover"
@@ -285,7 +325,7 @@ async function remove(role: Role) {
               </td>
             </tr>
             <tr v-for="d in g.defs" :key="d.name" class="row-hover border-t border-default" :data-perm-row="d.name">
-              <td class="sticky left-0 bg-page py-2 pe-3">{{ d.label }}</td>
+              <th scope="row" class="sticky left-0 bg-page py-2 pe-3 text-start font-normal">{{ d.label }}</th>
               <td v-for="r in columns" :key="r.id" class="p-0 text-center">
                 <button
                   type="button"
@@ -295,7 +335,7 @@ async function remove(role: Role) {
                 >
                   <template v-if="grantOf(r, d.name)">
                     <span v-if="limitText(grantOf(r, d.name)!)" class="tag bg-tag-yellow">{{ limitText(grantOf(r, d.name)!) }}</span>
-                    <span v-else class="size-2 rounded-full bg-ink" aria-hidden="true" />
+                    <span v-else class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />
                   </template>
                 </button>
               </td>
@@ -304,7 +344,7 @@ async function remove(role: Role) {
         </table>
       </div>
       <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
-        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink" aria-hidden="true" />允许</span>
+        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />允许</span>
         <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>允许，仅限本人当天的数据</span>
         <span>空白表示不允许。点击格子或角色名修改。</span>
       </p>
@@ -318,7 +358,18 @@ async function remove(role: Role) {
       <template #body>
         <div>
           <!-- 标题式输入：不画框，聚焦时字下一道墨线（全站焦点圈在这里会框住整行大字）。 -->
-          <input v-model="name" placeholder="角色名称" aria-label="角色名称" class="w-full bg-transparent font-serif text-title font-semibold outline-none focus-visible:outline-hidden placeholder:text-dimmed focus-visible:shadow-[inset_0_-2px_0_var(--ui-primary)]">
+          <input
+            ref="nameInput"
+            v-model="name"
+            placeholder="角色名称"
+            aria-label="角色名称"
+            :aria-invalid="nameError ? 'true' : undefined"
+            :aria-describedby="nameError ? 'role-name-error' : undefined"
+            class="w-full border-b-2 bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
+            :class="nameError ? 'border-error focus-visible:border-error' : 'border-transparent focus-visible:border-primary'"
+            @input="nameError = ''"
+          >
+          <p v-if="nameError" id="role-name-error" role="alert" class="mt-1 text-meta text-error">{{ nameError }}</p>
           <p class="mt-2 text-sm text-toned" data-testid="role-sentence">{{ roleSentence(draftGrants, groups) }}</p>
         </div>
         <section v-for="g in groups" :key="g.key">
@@ -360,12 +411,17 @@ async function remove(role: Role) {
                     inputmode="numeric"
                     placeholder="不限天数"
                     :aria-label="`${d.label}的天数`"
+                    :aria-invalid="daysErrors[d.name] ? 'true' : undefined"
+                    :aria-describedby="daysErrors[d.name] ? `perm-days-err-${d.name}` : undefined"
                     :disabled="!mine(d.name)"
-                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none focus-visible:outline-hidden placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary"
+                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
+                    :class="daysErrors[d.name] ? 'ring-1 ring-error' : ''"
+                    @input="daysErrors[d.name] = ''"
                   >天内
                 </span>
               </template>
-              <USwitch :id="`perm-${d.name}`" v-model="rows[d.name]!.on" size="sm" :disabled="!mine(d.name)" :aria-label="d.label" />
+              <USwitch :id="`perm-${d.name}`" v-model="rows[d.name]!.on" size="sm" :disabled="!mine(d.name)" :aria-label="d.label" @update:model-value="daysErrors[d.name] = ''" />
+              <p v-if="daysErrors[d.name]" :id="`perm-days-err-${d.name}`" role="alert" class="w-full text-end text-xs text-error">{{ daysErrors[d.name] }}</p>
             </li>
           </ul>
         </section>

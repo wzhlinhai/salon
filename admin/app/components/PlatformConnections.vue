@@ -110,13 +110,20 @@ async function act(run: () => Promise<{ error?: unknown }>) {
   if (!e) await refreshShot()
 }
 
+const shotImg = ref<HTMLImageElement | null>(null)
+
 // 截图显示时可能被缩放：点击位置按图片原始尺寸换算回浏览器里的坐标，夹在视口里（点到边上也不越界）。
 function clickShot(event: MouseEvent) {
-  const img = event.currentTarget as HTMLImageElement
-  if (!img.naturalWidth || !img.clientWidth) return
+  const img = shotImg.value
+  if (!img || !img.naturalWidth) return
+  const rect = img.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  // 键盘回车/空格触发时 event.detail 为 0，默认落在画面中心；键盘用户也可用下方按键与输入框操作。
+  const relX = event.detail === 0 ? rect.width / 2 : event.clientX - rect.left
+  const relY = event.detail === 0 ? rect.height / 2 : event.clientY - rect.top
   const clamp = (v: number, max: number) => Math.min(Math.max(v, 0), max - 1)
-  const x = clamp(Math.floor(event.offsetX * img.naturalWidth / img.clientWidth), Math.min(img.naturalWidth, VIEWPORT.width))
-  const y = clamp(Math.floor(event.offsetY * img.naturalHeight / img.clientHeight), Math.min(img.naturalHeight, VIEWPORT.height))
+  const x = clamp(Math.floor(relX * img.naturalWidth / rect.width), Math.min(img.naturalWidth, VIEWPORT.width))
+  const y = clamp(Math.floor(relY * img.naturalHeight / rect.height), Math.min(img.naturalHeight, VIEWPORT.height))
   void act(() => api.POST('/api/ops/click_platform_login', { body: { session_id: login.session, x, y } }))
 }
 
@@ -205,15 +212,22 @@ onBeforeUnmount(() => {
           <p v-if="login.shotError" class="text-sm text-error" data-testid="platform-shot-error">画面获取失败：{{ login.shotError }}</p>
           <p v-if="login.starting" class="text-sm text-muted">正在打开登录页…</p>
           <!-- 限高按比例缩：不能用 object-contain，留白会让点击坐标换算错。 -->
-          <img
+          <button
             v-else-if="login.shot"
-            :src="login.shot"
-            alt="商家后台的实时画面，点击转发到登录页"
-            class="mx-auto max-h-[60vh] w-auto max-w-full cursor-pointer rounded-md border border-default"
+            type="button"
+            aria-label="远程商家后台画面，点击定位操作；键盘用户可使用下方按键和输入框操作"
+            class="mx-auto block cursor-pointer overflow-hidden rounded-md border border-default p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             :class="login.busy ? 'opacity-70' : ''"
-            data-testid="platform-shot"
             @click="clickShot"
           >
+            <img
+              ref="shotImg"
+              :src="login.shot"
+              alt=""
+              class="block max-h-[60vh] w-auto max-w-full"
+              data-testid="platform-shot"
+            >
+          </button>
           <form v-if="login.session" class="flex flex-wrap items-center gap-2" @submit.prevent="sendText">
             <UInput v-model="login.text" placeholder="要输入的文字，例如短信验证码" aria-label="输入到登录页" :maxlength="200" class="min-w-0 flex-1" autocomplete="off" />
             <UButton type="submit" size="sm" color="neutral" variant="outline" :disabled="!login.text || login.busy" :loading="login.busy">输入</UButton>

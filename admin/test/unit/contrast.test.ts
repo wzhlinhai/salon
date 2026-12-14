@@ -10,6 +10,23 @@ function token(name: string) {
   return match[1]!
 }
 
+function rgbaToken(name: string) {
+  const match = css.match(new RegExp(`--${name}:\\s*rgba\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*([\\d.]+)\\s*\\)`))
+  if (!match) throw new Error(`main.css 里没有 --${name}`)
+  return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])] as const
+}
+
+function composite(rgba: readonly [number, number, number, number], bgHex: string) {
+  const [r, g, b, a] = rgba
+  const [br, bg, bb] = [1, 3, 5].map(i => parseInt(bgHex.slice(i, i + 2), 16))
+  const hex = [
+    Math.round(r * a + br! * (1 - a)),
+    Math.round(g * a + bg! * (1 - a)),
+    Math.round(b * a + bb! * (1 - a))
+  ].map(v => v.toString(16).padStart(2, '0')).join('')
+  return `#${hex}`
+}
+
 function luminance(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255
@@ -42,5 +59,18 @@ describe('灰字对比度', () => {
   // 分段选择器的底槽（URadioGroup、MethodPicker）是 bg-accented：没选中的字用 text-toned，text-muted 在上面不够。
   it('bg-accented 上 text-toned ≥ 4.5:1', () => {
     expect(ratio(token('ui-text-toned'), token('ui-bg-accented'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // bg-selected 是半透明暖灰：叠加在白纸底（视图页签、弹层选中项）上 text-muted 和 text-toned 都够；
+  // 叠加在侧栏暖灰底（.side-on）上 text-muted 只有 ~4.38:1，计数等次要文字用 text-toned（~5.21:1）。
+  it('bg-selected 叠在 color-page 上 text-muted / text-toned ≥ 4.5:1', () => {
+    const onPage = composite(rgbaToken('color-selected'), token('color-page'))
+    expect(ratio(token('ui-text-muted'), onPage)).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(token('ui-text-toned'), onPage)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('bg-selected 叠在 color-side 上 text-toned ≥ 4.5:1', () => {
+    const onSide = composite(rgbaToken('color-selected'), token('color-side'))
+    expect(ratio(token('ui-text-toned'), onSide)).toBeGreaterThanOrEqual(4.5)
   })
 })

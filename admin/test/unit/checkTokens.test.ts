@@ -72,3 +72,24 @@ describe('原有档位', () => {
     expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在 6 档里（xs meta sm base figure title）')
   })
 })
+
+describe('颜色令牌守门', () => {
+  it('components/ 和 pages/ 里拦裸色值和默认色板/纯黑', () => {
+    expect(why('components/SpotArt.vue', '<path fill="#fff" />')).toContain('不写裸色值，用 DESIGN.md 颜色令牌（如 var(--color-*)）')
+    expect(why('pages/items.vue', '<div class="bg-[#f4f4f2]">x</div>')).toContain('不写裸色值，用 DESIGN.md 颜色令牌（如 var(--color-*)）')
+    expect(why('components/A.vue', '<span class="text-red-500 bg-gray-100 border-zinc-300">x</span>')).toHaveLength(3)
+    expect(why('components/Receipt.vue', '<div class="text-black border-black">x</div>')).toHaveLength(2)
+  })
+
+  it('语义令牌、注释里的工单号和带理由的豁免放行', () => {
+    expect(why('components/SpotArt.vue', '<path fill="var(--color-page)" />')).toEqual([])
+    expect(why('components/Receipt.vue', '<div class="bg-white text-default border-inverted">x</div>')).toEqual([])
+    expect(why('pages/cashier.vue', 'const ok = true // 工单 #616')).toEqual([])
+    expect(why('components/Receipt.vue', '/* color-token-exempt: 热敏打印强制纯黑 */\n.receipt-paper { color: #000 !important; }')).toEqual([])
+    expect(why('components/Receipt.vue', '/* color-token-exempt: */\n.receipt-paper { color: #000 !important; }')).toContain('不写裸色值，用 DESIGN.md 颜色令牌（如 var(--color-*)）')
+  })
+
+  it('main.css 等令牌定义文件不归这条管', () => {
+    expect(why('assets/css/main.css', '--color-ink: #2c2c2b;')).toEqual([])
+  })
+})

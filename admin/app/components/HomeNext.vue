@@ -205,12 +205,12 @@ const nowIndex = computed(() => {
   return index < 0 ? rows.value.length : index
 })
 
-// 能看报表的写营业报表中的客数和金额，否则只数已完成的预约。
+// 能看报表的写今日做完几位和营业额（DESIGN.md 首页），否则只数已完成的预约。
 const done = computed(() => {
   if (totals.value) {
     const guests = Number(totals.value.guest_total)
     if (!guests) return ''
-    return `营业报表 · 客数 ${formatGuest(totals.value.guest_total)} · ${yuan(totals.value.service_revenue)}`
+    return `做完 ${formatGuest(totals.value.guest_total)} 位 · ${yuan(totals.value.service_revenue)}`
   }
   const count = entries.value.filter(entry => entry.kind === 'appointment' && entry.status === 'completed').length
   return count ? `已完成 ${count} 个预约` : ''
@@ -258,7 +258,10 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
     </header>
 
     <LoadError v-if="failed" :title="`${timelineTitle}加载失败`" :hint="failed" @retry="load()" />
-    <EmptyState v-else-if="empty" title="今天暂无预约或进行中的服务。" />
+    <EmptyState v-else-if="empty" title="今天还没有预约或进行中的服务。">
+      <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="outline">去开单</UButton>
+      <UButton v-if="can('booking.manage')" to="/bookings" size="sm" color="neutral" variant="outline">新建预约</UButton>
+    </EmptyState>
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
         <span class="time">之前</span>
@@ -298,12 +301,18 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
         <span class="time"><span class="sr-only">现在 </span><time :datetime="new Date(now).toISOString()">{{ clock(now) }}</time></span>
         <i aria-hidden="true" />
       </li>
-      <!-- 只剩「之前」「之后」时，现在这条红线下面明说两小时内是空的，不让人对着一行「之前」猜。 -->
+      <!-- 只剩「之前」「之后」时，现在这条红线下面明说两小时内是空的，并给轻量快捷入口，不让人对着一行「之前」猜。 -->
       <li v-if="!rows.length" class="row" data-testid="next-none">
         <span class="time" />
         <span class="rail"><i class="dot" /></span>
-        <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
-        <span class="body text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
+        <div class="body flex flex-wrap items-center gap-x-3 gap-y-2">
+          <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
+          <span class="text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
+          <span v-if="can('order.create') || can('booking.manage')" class="inline-flex flex-wrap items-center gap-2">
+            <UButton v-if="can('order.create')" to="/cashier" size="xs" color="neutral" variant="outline">去开单</UButton>
+            <UButton v-if="can('booking.manage')" to="/bookings" size="xs" color="neutral" variant="outline">新建预约</UButton>
+          </span>
+        </div>
       </li>
       <li v-if="later" class="row" data-testid="next-later">
         <span class="time">之后</span>
