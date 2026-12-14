@@ -98,6 +98,10 @@ function cell(value: number) {
 
 <template>
   <div class="space-y-4">
+    <PageActions>
+      <UButton to="/reports/ai-health" color="neutral" variant="outline" size="sm" data-testid="link-ai-health">AI 健康度</UButton>
+    </PageActions>
+
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="使用指标加载失败" @retry="retry" />
