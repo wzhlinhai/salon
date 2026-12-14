@@ -28,6 +28,15 @@ WHERE store_id = sqlc.arg(store_id)
   AND coalesce(customer_id, item_id, staff_id) = sqlc.arg(entity_id)::uuid
   AND alias = ANY(sqlc.arg(removed)::text[]);
 
+-- name: MergedCustomerAliasesExceedLimit :one
+-- 合并顾客会改挂租户内所有门店的别名，按门店分别检查上限，不读取别名内容。
+SELECT EXISTS (
+    SELECT 1 FROM aliases
+    WHERE kind = 'customer' AND customer_id = ANY(sqlc.arg(customer_ids)::uuid[])
+    GROUP BY store_id
+    HAVING count(*) > sqlc.arg(max_aliases)::int
+);
+
 -- name: MergeCustomerAliases :exec
 -- 合并顾客：被合并顾客的别名归到保留顾客（别名在门店里本来就唯一，不会撞）。
 UPDATE aliases SET customer_id = sqlc.arg(keep_id) WHERE kind = 'customer' AND customer_id = sqlc.arg(merged_id);

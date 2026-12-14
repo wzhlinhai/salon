@@ -89,13 +89,20 @@ const adjustTarget = ref<CustomerCard | null>(null)
 const adjustPoints = ref(0)
 const adjustPrincipal = ref('')
 const adjustBonus = ref('')
+const clearCountBalance = ref(false)
 const adjustExpires = ref('')
 const adjustUnlimited = ref(false)
 const adjustType = ref('')
 const adjustReason = ref('')
 const adjustCounts = ref<(components['schemas']['CardCountTarget'] & { name: string })[]>([])
 const adjustTypes = ref<components['schemas']['CardType'][]>([])
+
+function hasInvalidCountBalance(card: CustomerCard) {
+  return card.kind === 'count' && (cents(card.principal) !== 0 || cents(card.bonus) !== 0)
+}
+
 const adjustBlocked = computed(() => {
+  if (adjustTarget.value && hasInvalidCountBalance(adjustTarget.value) && !clearCountBalance.value) return '请先核对次卡余额'
   if (adjustLoading.value) return '卡类型加载中'
   if (!adjustUnlimited.value && !adjustExpires.value) return '填有效期，或打开「有效期不限」'
   if (!adjustReason.value.trim()) return '请填写原因'
@@ -109,6 +116,7 @@ async function editAdjustment(card: CustomerCard) {
     adjustPoints.value = card.points
     adjustPrincipal.value = card.principal
     adjustBonus.value = card.bonus
+    clearCountBalance.value = false
     adjustExpires.value = card.expires_on || ''
     adjustUnlimited.value = !card.expires_on
     adjustType.value = card.card_type_id
@@ -127,7 +135,7 @@ async function editAdjustment(card: CustomerCard) {
 
 async function saveAdjustment() {
   const card = adjustTarget.value
-  if (!card) return
+  if (!card || adjustBlocked.value) return
   const body: components['schemas']['AdjustCardInput'] = { card_id: card.id, reason: adjustReason.value.trim() }
   const changedCounts = adjustCounts.value.filter((x) => {
     const old = card.items.find(i => i.item_id === x.item_id)!
@@ -135,8 +143,13 @@ async function saveAdjustment() {
   }).map(x => ({ item_id: x.item_id, paid: Number(x.paid), gift: Number(x.gift) }))
   if (changedCounts.length) body.counts = changedCounts
   if (Number(adjustPoints.value) !== card.points) body.points = Number(adjustPoints.value)
-  if (adjustPrincipal.value !== card.principal) body.principal = adjustPrincipal.value
-  if (adjustBonus.value !== card.bonus) body.bonus = adjustBonus.value
+  if (card.kind !== 'count') {
+    if (adjustPrincipal.value !== card.principal) body.principal = adjustPrincipal.value
+    if (adjustBonus.value !== card.bonus) body.bonus = adjustBonus.value
+  } else if (hasInvalidCountBalance(card) && clearCountBalance.value) {
+    body.principal = '0.00'
+    body.bonus = '0.00'
+  }
   const expires = adjustUnlimited.value ? null : adjustExpires.value
   if (expires !== (card.expires_on || null)) body.expiry = { expires_on: expires }
   if (adjustType.value !== card.card_type_id) body.card_type_id = adjustType.value
@@ -363,7 +376,7 @@ function cardMenu(card: CustomerCard) {
   const change = [
     ...(active && can('card.adjust') ? [{ label: '调整', icon: 'i-lucide-sliders-horizontal', onSelect: () => editAdjustment(card) }] : []),
     ...(active && can('card.sell') && card.kind === 'stored_value' ? [{ label: '升级', icon: 'i-lucide-arrow-up-circle', onSelect: () => editBalance(card, 'upgrade') }] : []),
-    ...(active && can('card.adjust') ? [{ label: '转余额', icon: 'i-lucide-arrow-right-left', onSelect: () => editBalance(card, 'transfer') }] : [])
+    ...(active && can('card.adjust') && card.kind !== 'count' ? [{ label: '转余额', icon: 'i-lucide-arrow-right-left', onSelect: () => editBalance(card, 'transfer') }] : [])
   ]
   const records = [
     { label: '流水', icon: 'i-lucide-receipt-text', onSelect: () => cardShowLedger(card.id) },
@@ -408,6 +421,10 @@ onMounted(cardLoad)
             <p class="figure tabular-nums">{{ yuan((cents(card.principal) + cents(card.bonus)) / 100) }}</p>
             <p class="text-meta text-toned tabular-nums">本金 {{ yuanFixed(card.principal) }} · 赠送金 {{ yuanFixed(card.bonus) }} · 积分 {{ card.points }}</p>
           </template>
+          <p v-else-if="hasInvalidCountBalance(card)" class="mt-3 text-meta text-error">
+            次卡余额异常：本金 {{ yuanFixed(card.principal) }} · 赠送金 {{ yuanFixed(card.bonus) }}。
+            {{ can('card.adjust') ? '请在「调整」中核对并更正。' : '请联系有调卡权限的同事核对。' }}
+          </p>
           <div v-if="card.items.length" class="mt-3 space-y-0.5">
             <p v-for="item in card.items" :key="item.item_id" data-testid="remaining-counts" class="tabular-nums">
               {{ item.item_name }} 剩 <span class="figure">{{ item.paid_remaining + item.gift_remaining }}</span> 次<span class="text-meta text-toned"> · 购买 {{ item.paid_remaining }} · 赠送 {{ item.gift_remaining }}</span>
@@ -563,9 +580,13 @@ onMounted(cardLoad)
     <template #body>
       <div class="space-y-5">
         <UFormField label="积分"><UInput v-model="adjustPoints" type="number" :min="0" :max="99999999" :step="1" class="w-full" /></UFormField>
-        <div class="grid grid-cols-2 gap-4">
+        <div v-if="adjustTarget && adjustTarget.kind !== 'count'" class="grid grid-cols-2 gap-4">
           <UFormField label="本金"><UInput v-model="adjustPrincipal" inputmode="decimal" class="w-full" /></UFormField>
           <UFormField label="赠送金"><UInput v-model="adjustBonus" inputmode="decimal" class="w-full" /></UFormField>
+        </div>
+        <div v-else-if="adjustTarget && hasInvalidCountBalance(adjustTarget)" class="space-y-2">
+          <p class="text-sm text-error">次卡不应有余额。请先核对原始单据，确认本金 {{ yuanFixed(adjustTarget.principal) }} 和赠送金 {{ yuanFixed(adjustTarget.bonus) }} 是误记的。</p>
+          <UCheckbox v-model="clearCountBalance" label="已核对，保存时将本金和赠送金清零" />
         </div>
         <div v-for="row in adjustCounts" :key="row.item_id" class="grid grid-cols-2 gap-4" data-testid="adjust-count-item">
           <UFormField :label="`${row.name}购买次数`"><UInput v-model="row.paid" type="number" :min="0" /></UFormField>

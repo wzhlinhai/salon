@@ -536,7 +536,7 @@ async function earlyLock(page: Page) {
 }
 
 // 用固定的可锁月份，所有工资读写都在浏览器里拦下，不改全店的底薪或锁月状态。
-async function lockScenario(page: Page) {
+async function lockScenario(page: Page, hasOpenBackfill = false) {
   await login(page, owner.account, owner.password)
   const staff = { id: 'synthetic-staff', name: '小林' }
   const period = { month: '2026-11', locked: false, auto_lock_date: '2026-12-15', locked_at: null, locked_by: null, auto_locked: false }
@@ -548,7 +548,7 @@ async function lockScenario(page: Page) {
   const locks: string[] = []
   const next = { ...period, month: '2026-12', auto_lock_date: '2027-01-15' }
   await page.route('**/api/ops/list_payroll_months', route => route.fulfill({ json: { entries: [
-    { ...period, lockable: true }, { ...next, lockable: false }
+    { ...period, lockable: !hasOpenBackfill, has_open_backfill: hasOpenBackfill }, { ...next, lockable: false }
   ] } }))
   await page.route('**/api/ops/list_base_salaries', route => route.fulfill({ json: { entries: [{ staff, active: true, base_salary: null }] } }))
   await page.route('**/api/ops/list_attendance_summary', route => route.fulfill({ json: { entries: [] } }))
@@ -574,6 +574,16 @@ async function lockScenario(page: Page) {
   const dialog = page.getByRole('dialog', { name: '提前锁定 2026年11月', exact: true })
   return { staff, totals, locks, dialog, lock: dialog.getByRole('button', { name: '锁定', exact: true }) }
 }
+
+test('工资锁定核对：有未结补录单时说明原因，不能提前锁定', async ({ page }) => {
+  const { locks } = await lockScenario(page, true)
+  await expect(page.getByText('本月还有补录单未结账，结清后才能锁定工资。', { exact: true })).toBeVisible()
+  await expect(page.getByText('自动锁定，之后不能再改')).toHaveCount(0)
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '设置底薪', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '提前锁定', exact: true })).toHaveCount(0)
+  expect(locks).toEqual([])
+})
 
 test('工资锁定核对：加项后的工资表未返回时不能确认旧金额', async ({ page }) => {
   const { staff, dialog, locks } = await lockScenario(page)

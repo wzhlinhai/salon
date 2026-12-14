@@ -17,7 +17,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/salepayments"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -71,10 +70,14 @@ func cardView(ctx context.Context, env ops.Env, id uuid.UUID) (*Card, error) {
 }
 func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error) {
 	now := env.Now
+	day, err := cardPostingDay(ctx, env, now)
+	if err != nil {
+		return nil, err
+	}
 	if err := staff.LockSalesStaff(ctx, env, in.SalesStaffIDs); err != nil {
 		return nil, err
 	}
-	_, err := customers.LockCardOpening(ctx, env, in.CustomerID)
+	_, err = customers.LockCardOpening(ctx, env, in.CustomerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ops.Rule("没有本店顾客")
 	}
@@ -93,10 +96,6 @@ func openCard(ctx context.Context, env ops.Env, in *OpenCardInput) (*Card, error
 		return nil, err
 	}
 	if err := salepayments.Validate(in.Payments, expected); err != nil {
-		return nil, err
-	}
-	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
-	if err != nil {
 		return nil, err
 	}
 	expires := ct.ValidityDate
@@ -131,7 +130,12 @@ func checkOpening(ct dbgen.CardType, in *OpenCardInput) error {
 	if !ct.Active {
 		return ops.Rule("卡类型已停用")
 	}
-	if ct.Kind == CountCard && (in.Principal.Cmp(money.Amount{}) != 0 || in.Bonus.Cmp(money.Amount{}) != 0) {
+	return checkCountBalance(ct.Kind, in.Principal, in.Bonus)
+}
+
+// checkCountBalance 次卡只存次数。开卡、调整和退卡都校验，历史异常余额须先核对更正。
+func checkCountBalance(kind string, principal, bonus money.Amount) error {
+	if kind == CountCard && (principal.Cmp(money.Amount{}) != 0 || bonus.Cmp(money.Amount{}) != 0) {
 		return ops.Rule("次卡本金和赠送金必须为零")
 	}
 	return nil

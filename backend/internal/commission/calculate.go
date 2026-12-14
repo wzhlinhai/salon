@@ -88,14 +88,18 @@ func calculateOriginal(u, baseUnit performance.Unit, versions []dbgen.Commission
 		if err != nil {
 			return nil, err
 		}
-		amount := money.Amount{}
+		amount := money.Change{}
 		if value.FixedAmount != nil {
-			amount = *value.FixedAmount
+			fixed := *value.FixedAmount
+			amount = fixed.Sub(money.Amount{})
 			if baseUnit.Reverses != nil && baseUnit.AftersaleID != nil {
-				amount = prorateFixedFloor(amount, baseUnit.Base.Paid, u.Base.Paid)
+				// 按人冲固定额，不受该岗位的提成分法影响。用累计目标之差承接前次舍入的尾分。
+				before := baseUnit.Base.PriorFixedRefund
+				after := before + baseUnit.Base.FixedPaid
+				amount = prorateFixedFloor(fixed, after, u.Base.FixedPaid).Sub(prorateFixedFloor(fixed, before, u.Base.FixedPaid))
 			}
 		} else if value.Percent != nil {
-			amount = base.Amount.Share(*value.Percent)
+			amount = base.Amount.Share(*value.Percent).Sub(money.Amount{})
 		}
 		origin := CommissionOrigin{OrderID: e.OrderID, OrderItemID: e.OrderItemID, Slot: e.Slot, CardLedgerID: e.CardLedgerID, RedPacketID: e.RedPacketID, CheckoutID: e.CheckoutID}
 		var designated *bool
@@ -107,7 +111,7 @@ func calculateOriginal(u, baseUnit performance.Unit, versions []dbgen.Commission
 			origin.Position = &staff.Ref{ID: optional(e.PositionID)}
 			designated = &e.Designated
 		}
-		return &Commission{ID: e.ID, Source: e.Kind, Staff: staff.Ref{ID: e.StaffID}, Amount: amount.Sub(money.Amount{}), Explanation: CommissionExplanation{Origin: origin, Entries: entryViews(u.Entries), Designated: designated, Member: e.Member, Base: base, Match: match, Version: CommissionVersion{ID: v.ID, Version: v.Version, EffectiveFrom: v.EffectiveFrom.Time.Format(time.DateOnly)}}}, nil
+		return &Commission{ID: e.ID, Source: e.Kind, Staff: staff.Ref{ID: e.StaffID}, Amount: amount, Explanation: CommissionExplanation{Origin: origin, Entries: entryViews(u.Entries), Designated: designated, Member: e.Member, Base: base, Match: match, Version: CommissionVersion{ID: v.ID, Version: v.Version, EffectiveFrom: v.EffectiveFrom.Time.Format(time.DateOnly)}}}, nil
 	}
 	return nil, nil
 }

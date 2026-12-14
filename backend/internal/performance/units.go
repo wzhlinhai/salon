@@ -47,13 +47,15 @@ type UnitEntry struct {
 // UnitBase 留存各类基数的分值、原价事实及按需报告的原价计算错误。
 type UnitBase struct {
 	Paid, Performance, CashPerformance, CardPerformance int64
-	LinePrice                                           money.Amount
-	LinePaid                                            string
-	ProratedLinePrice                                   int64
-	LinePriceError                                      error
+	// 固定提成按人计，使用业绩实收而非可能为零的提成份额；冲回时还需此前累计实收。
+	FixedPaid, PriorFixedRefund int64
+	LinePrice                   money.Amount
+	LinePaid                    string
+	ProratedLinePrice           int64
+	LinePriceError              error
 }
 
-type lineKey struct{ item, checkout uuid.UUID }
+type lineKey struct{ item, checkout, staffChange uuid.UUID }
 type lineFact struct {
 	itemID     uuid.UUID
 	categoryID *uuid.UUID
@@ -132,11 +134,13 @@ func Units(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, from, to ti
 			lines = append(lines, *e.OrderItemID)
 		}
 	}
-	originals, err := q.PerformanceOriginalEntries(ctx, dbgen.PerformanceOriginalEntriesParams{StoreID: storeID, Ids: ids})
+	related, err := q.PerformanceReversalContext(ctx, dbgen.PerformanceReversalContextParams{
+		StoreID: storeID, Ids: ids, DateTo: pgtype.Date{Time: to, Valid: true},
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range originals {
+	for _, e := range related {
 		if e.OrderItemID != nil {
 			lines = append(lines, *e.OrderItemID)
 		}
@@ -147,9 +151,9 @@ func Units(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, from, to ti
 	}
 	facts := map[lineKey]lineFact{}
 	for _, r := range rows {
-		facts[lineKey{r.ID, optional(r.CheckoutID)}] = lineFact{itemID: r.ItemID, categoryID: r.CategoryID, price: r.Price, paid: r.LinePaid, designated: r.Designated}
+		facts[lineKey{r.ID, optional(r.CheckoutID), optional(r.StaffChangeID)}] = lineFact{itemID: r.ItemID, categoryID: r.CategoryID, price: r.Price, paid: r.LinePaid, designated: r.Designated}
 	}
-	return composeUnits(entries, originals, facts), nil
+	return composeUnits(entries, related, facts), nil
 }
 
 func compose(u unit, f lineFact) Unit {
@@ -161,6 +165,7 @@ func compose(u unit, f lineFact) Unit {
 	for _, row := range u.entries {
 		out.Entries = append(out.Entries, UnitEntry{ID: row.ID, Method: row.Method, PaidAmount: row.PaidAmount, CommissionPaidAmount: row.CommissionPaidAmount, Ratio: row.Ratio, CategoryRatio: row.CategoryRatio, Amount: row.Amount, CommissionAmount: row.CommissionAmount})
 		out.Base.Paid += row.CommissionPaidAmount.Fen()
+		out.Base.FixedPaid += row.PaidAmount.Fen()
 		out.Base.Performance += row.CommissionAmount.Fen()
 		for _, method := range paymentMethods {
 			if method.name != row.Method {
@@ -189,28 +194,63 @@ func compose(u unit, f lineFact) Unit {
 	return out
 }
 
-func composeUnits(entries, originals []dbgen.PerformanceEntry, facts map[lineKey]lineFact) []Unit {
-	all := groupEntries(append(slices.Clone(originals), entries...))
+func composeUnits(entries, related []dbgen.PerformanceEntry, facts map[lineKey]lineFact) []Unit {
+	all := groupEntries(append(slices.Clone(related), entries...))
 	byEntry := map[uuid.UUID]*Unit{}
+	refunds := []unit{}
 	for _, raw := range all {
 		if raw.first.ReversesID != nil {
+			if raw.first.AftersaleID != nil {
+				refunds = append(refunds, raw)
+			}
 			continue
 		}
-		u := compose(raw, facts[lineKey{optional(raw.first.OrderItemID), optional(raw.first.CheckoutID)}])
+		e := raw.first
+		u := compose(raw, facts[lineKey{optional(e.OrderItemID), optional(e.CheckoutID), optional(e.StaffChangeID)}])
 		for _, e := range raw.entries {
 			byEntry[e.ID] = &u
 		}
 	}
+	prior := priorFixedRefunds(refunds, byEntry)
 	out := make([]Unit, 0)
 	for _, raw := range groupEntries(entries) {
-		u := compose(raw, facts[lineKey{optional(raw.first.OrderItemID), optional(raw.first.CheckoutID)}])
-		if raw.first.ReversesID != nil {
-			u.Reverses = byEntry[*raw.first.ReversesID]
-			if u.Reverses == nil {
-				continue
-			}
+		e := raw.first
+		if e.ReversesID == nil {
+			out = append(out, *byEntry[e.ID])
+			continue
 		}
+		original := byEntry[*e.ReversesID]
+		if original == nil {
+			continue
+		}
+		// 改人冲回记录上的 staff_change_id 是这次变更，分母要取被冲回的那一次分配。
+		u := compose(raw, facts[lineKey{optional(e.OrderItemID), optional(e.CheckoutID), optional(original.StaffChangeID)}])
+		u.Reverses = original
+		u.Base.PriorFixedRefund = prior[e.ID]
 		out = append(out, u)
 	}
 	return out
+}
+
+// priorFixedRefunds 按同一原笔的实际冲回顺序累计，只计入审批时勾选了扣提成的退款。
+func priorFixedRefunds(refunds []unit, byEntry map[uuid.UUID]*Unit) map[uuid.UUID]int64 {
+	slices.SortFunc(refunds, func(a, b unit) int {
+		if n := a.createdAt.Compare(b.createdAt); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.first.ID.String(), b.first.ID.String())
+	})
+	totals := map[uuid.UUID]int64{}
+	prior := map[uuid.UUID]int64{}
+	for _, r := range refunds {
+		original := byEntry[*r.first.ReversesID]
+		if original == nil {
+			continue
+		}
+		prior[r.first.ID] = totals[original.ID]
+		for _, entry := range r.entries {
+			totals[original.ID] += entry.PaidAmount.Fen()
+		}
+	}
+	return prior
 }

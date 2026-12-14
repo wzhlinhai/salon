@@ -3,6 +3,7 @@ package customers
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -115,8 +116,16 @@ func updatePhone(ctx context.Context, env ops.Env, in *CustomerPhoneInput, add b
 		if err != nil {
 			return err
 		}
-		if err := env.Q.LockCustomerPhone(ctx, *phone); err != nil {
-			return err
+		// 换号不能让后续合并绕过旧号码上尚未写完的预约；与导入一样先锁顾客，再按号码排序。
+		phones := []string{*phone}
+		if row.Phone != nil && *row.Phone != *phone {
+			phones = append(phones, *row.Phone)
+			slices.Sort(phones)
+		}
+		for _, number := range phones {
+			if err := env.Q.LockCustomerPhone(ctx, number); err != nil {
+				return err
+			}
 		}
 		found, err := env.Q.FindCustomerByPhone(ctx, phone)
 		if err == nil && found.ID != row.ID {

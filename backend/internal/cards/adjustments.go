@@ -45,6 +45,9 @@ func planAdjust(ctx context.Context, env ops.Env, in *AdjustCardInput, card dbge
 	if in.Bonus != nil {
 		plan.bonus = *in.Bonus
 	}
+	if err := checkCountBalance(before.Kind, plan.principal, plan.bonus); err != nil {
+		return nil, err
+	}
 	plan.balanceChanged = plan.principal.Cmp(before.Principal) != 0 || plan.bonus.Cmp(before.Bonus) != 0
 	plan.expires = card.ExpiresOn
 	if in.Expiry != nil {

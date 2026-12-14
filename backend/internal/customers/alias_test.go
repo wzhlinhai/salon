@@ -139,6 +139,59 @@ func TestMergeMovesAliasesToTheKeptCustomer(t *testing.T) {
 	assertEqual(t, s.searchIDs("http", "张姐"), []any{keep["id"]})
 }
 
+func TestMergeAliasLimitPreservesBothProfiles(t *testing.T) {
+	s := open(t)
+	keep := s.create(map[string]any{"phone": "13800131234", "name": "顾客甲"})
+	merged := s.create(map[string]any{"phone": "13900135678", "name": "顾客乙"})
+	left := []string{"甲一", "甲二", "甲三", "甲四", "甲五", "甲六"}
+	right := []string{"乙一", "乙二", "乙三", "乙四", "乙五", "乙六"}
+	s.setAliases(keep["id"], left...)
+	in := map[string]any{"keep_id": keep["id"], "merged_id": merged["id"]}
+	for _, n := range []int{6, 5} {
+		s.setAliases(merged["id"], right[:n]...)
+		beforeLeft, beforeRight := s.get(keep["id"]), s.get(merged["id"])
+		const detail = "合并后别名超过 10 个，请先整理别名"
+		if got := s.call("merge_customers", in, 409); got["detail"] != detail {
+			t.Fatal(got)
+		}
+		if p, err := s.DraftPreview(t, s.Owner, "merge_customers", in); p != nil || err == nil || !strings.Contains(err.(string), detail) {
+			t.Fatal(p, err)
+		}
+		assertEqual(t, s.get(keep["id"]), beforeLeft)
+		assertEqual(t, s.get(merged["id"]), beforeRight)
+	}
+	// 本店正好 10 个时可以合并，其他门店的叫法不占本店名额。
+	s.setAliases(merged["id"], right[:4]...)
+	foreign := foreignCustomer(t, s)
+	if _, err := s.Pool.Exec(context.Background(),
+		"INSERT INTO aliases (tenant_id, store_id, kind, customer_id, alias) VALUES ($1,$2,'customer',$3,'外店称呼')",
+		s.Res.TenantID, foreign.StoreID, merged["id"]); err != nil {
+		t.Fatal(err)
+	}
+	s.call("merge_customers", in, 200)
+	assertEqual(t, len(s.get(keep["id"])["aliases"].([]any)), 10)
+	assertEqual(t, s.searchIDs("http", "乙四"), []any{keep["id"]})
+}
+
+func TestMergeEnforcesLimitInOtherStoresWithoutExposingAliases(t *testing.T) {
+	s := open(t)
+	keep := s.create(map[string]any{"name": "顾客甲"})
+	merged := s.create(map[string]any{"name": "顾客乙"})
+	foreign := foreignCustomer(t, s)
+	if _, err := s.Pool.Exec(context.Background(), `INSERT INTO aliases (tenant_id, store_id, kind, customer_id, alias)
+        SELECT $1, $2, 'customer', CASE WHEN n <= 6 THEN $3::uuid ELSE $4::uuid END, '外店称呼' || n
+        FROM generate_series(1, 11) AS n`,
+		s.Res.TenantID, foreign.StoreID, keep["id"], merged["id"]); err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"keep_id": keep["id"], "merged_id": merged["id"]}
+	if got := s.call("merge_customers", in, 409); got["detail"] != "合并后别名超过 10 个，请先整理别名" {
+		t.Fatal(got)
+	}
+	assertEqual(t, s.get(keep["id"])["aliases"], []any{})
+	assertEqual(t, s.get(merged["id"])["aliases"], []any{})
+}
+
 func TestResolveRanksExactThenNameThenAlias(t *testing.T) {
 	s := open(t)
 	byName := s.create(map[string]any{"phone": "13800131234", "name": "张姐发型"})

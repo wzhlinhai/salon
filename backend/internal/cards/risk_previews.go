@@ -43,10 +43,14 @@ func addAmounts(a, b money.Amount) (money.Amount, error) { return a.Add(b) }
 func cardName(c *Card) string { return "「" + c.CardTypeName + "」" + kindName(c.Kind) }
 
 func kindName(kind string) string {
-	if kind == CountCard {
+	switch kind {
+	case CountCard:
 		return "次卡"
+	case Package:
+		return "套餐"
+	default:
+		return "储值卡"
 	}
-	return "储值卡"
 }
 
 func holderName(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) {
@@ -255,9 +259,10 @@ func previewOpenCard(ctx context.Context, env ops.Env, in *OpenCardInput) (any, 
 		return nil, err
 	}
 	rows := []ops.PreviewRow{}
-	if ct.Kind == StoredValue {
+	if ct.Kind != CountCard {
 		rows = append(rows, ops.Row("本金", moveYuan(money.Amount{}, in.Principal)), ops.Row("赠送金", moveYuan(money.Amount{}, in.Bonus)))
-	} else {
+	}
+	if ct.Kind != StoredValue {
 		items, err := env.Q.ListCardTypeItems(ctx, []uuid.UUID{ct.ID})
 		if err != nil {
 			return nil, err

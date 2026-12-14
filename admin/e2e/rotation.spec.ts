@@ -217,6 +217,44 @@ test('今天的轮次写出接的是哪位顾客：结账后照样写，点客�
   await expect(page.getByTestId('customer-peek')).toContainText(customerName)
 })
 
+test('首单换人后只数仍在做的点客，撤销这段服务不抹掉上一轮', async ({ page }) => {
+  const { token, queue, staff: [a, b] } = await makeQueue(2)
+  const turn = { queue_id: queue.id, staff_id: a!.id }
+  await api(token, 'join_rotation', turn)
+  const position = await api<{ id: string }>(token, 'create_position', { name: `换人岗位${uniqueSuffix()}` })
+  const item = await api<{ id: string }>(token, 'create_item', {
+    name: `换人剪${uniqueSuffix()}`, kind: 'service', price: '60.00', discountable: true,
+    labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true, share_percent: 100 }], level_prices: [], member_prices: []
+  })
+  const assign = async (designated: boolean) => {
+    const order = await api<{ id: string, net: string, items: { id: string }[] }>(token, 'open_order', {
+      gender: 'female', designated, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: a!.id }] }]
+    })
+    await api(token, 'assign_turn', { ...turn, designated, order_id: order.id })
+    return order
+  }
+  const pay = (order: { id: string, net: string }) => api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }] })
+  await pay(await assign(false))
+  const main = await assign(false)
+  const extra = await assign(true)
+  await api(token, 'set_order_item_staff', { order_id: main.id, order_item_id: main.items[0]!.id, staff: [{ slot: 1, staff_id: b!.id }] })
+  await pay(main)
+
+  await login(page, owner.account, owner.password)
+  await page.goto(`/rotation?queue=${queue.id}`)
+  const row = onDuty(page, a!.name)
+  const rounds = page.getByTestId('rotation-rounds').locator('li')
+  await expect(row).toHaveAttribute('data-status', 'serving')
+  await expect(row).toContainText('今天 2 位 · 轮 1 · 点 1')
+  await expect(row).not.toContainText('另有')
+  await expect(rounds).toHaveCount(2)
+  await row.getByRole('button', { name: '撤销接客' }).click()
+  await expect(row).toHaveAttribute('data-status', 'waiting')
+  await expect(rounds).toHaveCount(1)
+  await expect(row).toContainText('今天 1 位 · 轮 1')
+  await pay(extra)
+})
+
 test('在做的人也能接点他的客：位置不动、记另有几位点客，撤销时整段服务一起撤', async ({ page }) => {
   const { queue, staff: [a, b] } = await makeQueue(2)
   const desk = await hire('前台')

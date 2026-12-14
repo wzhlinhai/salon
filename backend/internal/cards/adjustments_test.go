@@ -74,6 +74,61 @@ func TestAdjustmentBalance(t *testing.T) {
 	s.call("adjust_card", in, 422)
 	adjustmentCount(t, s, card["id"], 2)
 }
+
+func TestCountCardAdjustmentCannotAddRefundableBalance(t *testing.T) {
+	s := open(t)
+	card, item, _ := s.countCard("count")
+	before := s.refundSnapshot()
+	for _, field := range []string{"principal", "bonus"} {
+		in := map[string]any{"card_id": card["id"], field: "71.50", "reason": "核对次卡", "counts": []any{target(item, 8, 3)}}
+		if r := s.call("adjust_card", in, 409); r["detail"] != "次卡本金和赠送金必须为零" {
+			t.Fatal(r)
+		}
+		if p, err := s.preview("adjust_card", in); p != nil || err == nil || !strings.Contains(err.(string), "次卡本金和赠送金必须为零") {
+			t.Fatal(p, err)
+		}
+	}
+	adjustmentCount(t, s, card["id"], 0)
+	if s.refundSnapshot() != before {
+		t.Fatal("rejected adjustment changed count or balance")
+	}
+	for _, ch := range s.Channels() {
+		quote := ch.Call(t, s.MustCaller(s.Owner), "preview_card_refund", map[string]any{"card_id": card["id"]})
+		if quote.Status != 200 || quote.Body["amount"] != "123.40" {
+			t.Fatal(ch.Name, quote)
+		}
+	}
+	s.call("adjust_card", map[string]any{"card_id": card["id"], "principal": "0", "bonus": "0", "counts": []any{target(item, 8, 3)}, "reason": "更正次数"}, 200)
+	s.refund(card["id"], "98.72")
+}
+
+func TestCountCardLegacyBalanceMustBeReconciledBeforeRefund(t *testing.T) {
+	s := open(t)
+	card, _, _ := s.countCard("count")
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	dbtest.Exec(t, tx, `INSERT INTO card_ledger
+        (tenant_id, store_id, card_id, kind, principal_before, principal_delta, principal_after,
+         bonus_before, bonus_delta, bonus_after, business_date, actor_id)
+        VALUES ($1,$2,$3,'adjust',0,71.50,71.50,0,16,16,current_date,$4)`,
+		s.Res.TenantID, s.Res.StoreID, card["id"], s.Res.OwnerID)
+	dbtest.Commit(t, tx)
+	before := s.refundSnapshot()
+	for _, ch := range s.Channels() {
+		quote := ch.Call(t, s.MustCaller(s.Owner), "preview_card_refund", map[string]any{"card_id": card["id"]})
+		if quote.Status != 409 || quote.Detail() != "次卡本金和赠送金必须为零" {
+			t.Fatal(ch.Name, quote)
+		}
+	}
+	if r := s.call("refund_card", map[string]any{"card_id": card["id"], "amount": "194.90", "method": "cash"}, 409); r["detail"] != "次卡本金和赠送金必须为零" {
+		t.Fatal(r)
+	}
+	if before != s.refundSnapshot() {
+		t.Fatal("rejected refund changed the ledger")
+	}
+	s.call("adjust_card", map[string]any{"card_id": card["id"], "principal": "0", "bonus": "0", "reason": "核对后更正历史错误余额"}, 200)
+	s.refund(card["id"], "123.40")
+}
+
 func TestAdjustmentFields(t *testing.T) {
 	s := open(t)
 	card := s.call("open_card", s.opening(), 200)

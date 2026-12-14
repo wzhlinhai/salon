@@ -19,31 +19,34 @@ const rows = reactive<Record<Kind, Row[]>>({ keywords: [], accounts: [] })
 const limits = reactive<Record<Kind, number>>({ keywords: 0, accounts: 0 })
 const drafts = reactive<Record<Kind, string>>({ keywords: '', accounts: '' })
 const saving = reactive<Record<Kind, boolean>>({ keywords: false, accounts: false })
-const error = ref('')
 const loaded = ref(false)
 
-async function load() {
-  const [k, a] = await Promise.all([
+// 两份名单共用一次刷新；先写完的那份可能更晚返回，不能盖掉另一份刚添加的项。
+const { error, load } = usePageLoad({
+  fetch: () => [
     api.POST('/api/ops/list_trend_keywords', { body: {} }),
     api.POST('/api/ops/list_trend_accounts', { body: {} })
-  ])
-  if (!k.data || !a.data) {
-    error.value = errorText(k.error ?? a.error)
-    return
+  ],
+  apply: ([k, a]) => {
+    rows.keywords = k.data!.items.map(i => ({ id: i.id, name: i.keyword }))
+    rows.accounts = a.data!.items.map(i => ({ id: i.id, name: i.name }))
+    limits.keywords = k.data!.limit
+    limits.accounts = a.data!.limit
+    loaded.value = true
+  },
+  // 增删后旧名单已经不可信，刷新失败要留在原地重试。
+  hasData: () => false,
+  onFail: () => {
+    loaded.value = false
   }
-  error.value = ''
-  rows.keywords = k.data.items.map(i => ({ id: i.id, name: i.keyword }))
-  rows.accounts = a.data.items.map(i => ({ id: i.id, name: i.name }))
-  limits.keywords = k.data.limit
-  limits.accounts = a.data.limit
-  loaded.value = true
-}
+})
 
 onMounted(load)
 
 async function add(kind: Kind) {
-  const name = drafts[kind].trim()
-  if (!name) return
+  const draft = drafts[kind]
+  const name = draft.trim()
+  if (!name || saving[kind]) return
   saving[kind] = true
   try {
     const { error: e } = kind === 'keywords'
@@ -53,17 +56,18 @@ async function add(kind: Kind) {
       toast.add({ title: errorText(e), color: 'error' })
       return
     }
-    drafts[kind] = ''
+    if (drafts[kind] === draft) drafts[kind] = ''
     await load()
   } finally {
     saving[kind] = false
   }
 }
 
-const removing = ref('')
+const removing = reactive(new Set<string>())
 
 async function remove(kind: Kind, row: Row) {
-  removing.value = row.id
+  if (removing.has(row.id)) return
+  removing.add(row.id)
   try {
     const { error: e } = kind === 'keywords'
       ? await api.POST('/api/ops/delete_trend_keyword', { body: { id: row.id } })
@@ -74,7 +78,7 @@ async function remove(kind: Kind, row: Row) {
     }
     await load()
   } finally {
-    removing.value = ''
+    removing.delete(row.id)
   }
 }
 </script>
@@ -100,7 +104,7 @@ async function remove(kind: Kind, row: Row) {
             size="xs"
             icon="i-lucide-x"
             :aria-label="`删除 ${row.name}`"
-            :loading="removing === row.id"
+            :loading="removing.has(row.id)"
             class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
             @click="remove(list.kind, row)"
           />

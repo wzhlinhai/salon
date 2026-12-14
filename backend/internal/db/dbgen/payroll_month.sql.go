@@ -105,3 +105,40 @@ func (q *Queries) LockPayroll(ctx context.Context, storeID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockPayroll, storeID)
 	return err
 }
+
+const lockPayrollShared = `-- name: LockPayrollShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(CAST($1::uuid AS text) || '/payroll', 0))
+`
+
+// 账务写入之间不排队；锁月取同一把锁的排他模式。
+func (q *Queries) LockPayrollShared(ctx context.Context, storeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockPayrollShared, storeID)
+	return err
+}
+
+const openBackfillMonths = `-- name: OpenBackfillMonths :many
+SELECT DISTINCT date_trunc('month', business_date::timestamp)::date AS month
+FROM orders
+WHERE store_id=$1 AND status='open' AND backfill
+`
+
+// 普通挂单能在新月结账；补录单必须按纸单营业日结账。
+func (q *Queries) OpenBackfillMonths(ctx context.Context, storeID uuid.UUID) ([]pgtype.Date, error) {
+	rows, err := q.db.Query(ctx, openBackfillMonths, storeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Date
+	for rows.Next() {
+		var month pgtype.Date
+		if err := rows.Scan(&month); err != nil {
+			return nil, err
+		}
+		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

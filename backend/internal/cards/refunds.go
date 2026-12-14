@@ -88,6 +88,9 @@ func previewCardRefund(ctx context.Context, env ops.Env, in *PreviewCardRefundIn
 }
 
 func refundQuote(ctx context.Context, env ops.Env, card *Card, day time.Time) (*CardRefundQuote, error) {
+	if err := checkCountBalance(card.Kind, card.Principal, card.Bonus); err != nil {
+		return nil, err
+	}
 	rules, err := settings.Effective(ctx, env.Q, env.Caller.StoreID, day)
 	if err != nil {
 		return nil, err

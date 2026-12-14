@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -71,6 +72,20 @@ func checkMergeIDs(in *MergeCustomersInput) error {
 	return nil
 }
 
+// checkMergeAliases 预览与执行共用；执行时两位顾客都已锁住，改别名也先锁对应顾客。
+func checkMergeAliases(ctx context.Context, env ops.Env, in *MergeCustomersInput) error {
+	over, err := env.Q.MergedCustomerAliasesExceedLimit(ctx, dbgen.MergedCustomerAliasesExceedLimitParams{
+		CustomerIds: []uuid.UUID{in.KeepID, in.MergedID}, MaxAliases: alias.MaxPerEntity,
+	})
+	if err != nil {
+		return err
+	}
+	if over {
+		return ops.Rule("合并后别名超过 10 个，请先整理别名")
+	}
+	return nil
+}
+
 func registerMerge(r *ops.Registry) {
 	ops.Register(r, ops.Operation[MergeCustomersInput, MergeCustomersResult]{
 		Name: "merge_customers", Summary: "不可撤销地合并重复顾客及其关联记录", Kind: ops.Write,
@@ -80,16 +95,23 @@ func registerMerge(r *ops.Registry) {
 				return nil, err
 			}
 			items, err := change(ctx, env, "merge_customers", byIDs(in.MergedID, in.KeepID), func(rows []dbgen.Customer) error {
+				if err := checkMergeAliases(ctx, env, in); err != nil {
+					return err
+				}
 				merged, keep := &rows[0], &rows[1]
 				if keep.Name == nil || *keep.Name == "" {
 					keep.Name = merged.Name
 				}
-				if keep.Phone == nil && merged.Phone != nil {
+				// 按手机号预约会持有号码锁直到写完预约。即使保留方已有号码，
+				// 也等并入方号码上的写入先完成，再统一改挂，不能反过来在号码锁内等顾客行锁。
+				if merged.Phone != nil {
 					if err := env.Q.LockCustomerPhone(ctx, *merged.Phone); err != nil {
 						return err
 					}
-					keep.Phone = merged.Phone
-					merged.Phone = nil
+					if keep.Phone == nil {
+						keep.Phone = merged.Phone
+						merged.Phone = nil
+					}
 				}
 				if keep.Gender == nil {
 					keep.Gender = merged.Gender

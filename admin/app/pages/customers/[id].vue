@@ -25,7 +25,8 @@ const NONE = 'none'
 const customer = ref<Customer | null>(null)
 const loadError = ref('')
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
-const editing = ref(false)
+const profileEditor = useModalForm()
+const { open: editing } = profileEditor
 const profile = reactive({
   name: '',
   gender: NONE,
@@ -97,7 +98,8 @@ async function act<R>(
   message: string,
   onDone: (data: R) => void = () => {
     load()
-  }
+  },
+  notify: () => boolean = () => true
 ): Promise<boolean> {
   const id = props.id
   if (savingIds.value.has(id)) return false
@@ -109,7 +111,7 @@ async function act<R>(
       if (!data) toast.add({ title: errorText(error), color: 'error' })
       return false
     }
-    toast.add({ title: data ? message : errorText(error), color: data ? 'success' : 'error' })
+    if (notify()) toast.add({ title: data ? message : errorText(error), color: data ? 'success' : 'error' })
     if (data) onDone(data)
     return !!data
   } finally {
@@ -119,14 +121,13 @@ async function act<R>(
 
 function edit() {
   const c = customer.value!
-  Object.assign(profile, {
+  profileEditor.begin(() => Object.assign(profile, {
     name: c.name ?? '',
     gender: c.gender ?? NONE,
     source: c.source?.id ?? NONE,
     note: c.note ?? '',
     aliases: [...c.aliases]
-  })
-  editing.value = true
+  }))
 }
 
 // 资料是整体替换：没在改的字段原样带回去，免得被清空。
@@ -148,15 +149,19 @@ function profileBody(id: string, patch: Partial<Record<'name' | 'gender' | 'sour
 }
 
 async function saveProfile() {
-  const aliasesChanged = !sameList(customer.value?.aliases ?? [], profile.aliases)
-  if (await act(id => api.POST('/api/ops/update_customer_profile', {
-    body: profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note })
-  }), '资料已保存', () => load(false))) {
-    // 别名单独一个操作（#618）：资料存好后有变化才改；没改成弹窗留着，提示原因。
-    if (aliasesChanged
-      && !await act(id => api.POST('/api/ops/set_customer_aliases', { body: { id, aliases: profile.aliases } }), '别名已保存', () => load(false))) return
-    editing.value = false
-  }
+  await profileEditor.save(async (current) => {
+    // 资料和别名分两步写。重开同一位顾客时，写完原来的内容，不能借用新表单或关掉它。
+    const aliases = [...profile.aliases]
+    const aliasesChanged = !sameList(customer.value?.aliases ?? [], aliases)
+    const saved = await act(id => api.POST('/api/ops/update_customer_profile', {
+      body: profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note })
+    }), '资料已保存', () => load(false), current)
+    if (!saved) return
+    if (aliasesChanged && !await act(id => api.POST('/api/ops/set_customer_aliases', {
+      body: { id, aliases }
+    }), '别名已保存', () => load(false), current)) return
+    if (current()) editing.value = false
+  })
 }
 
 // 记住的事：点一条就地改，保存只改这一条。

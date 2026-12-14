@@ -10,6 +10,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/rotation"
 )
 
 func registerMerge(r *ops.Registry) {
@@ -57,6 +58,11 @@ func mergeOrders(ctx context.Context, env ops.Env, in *MergeOrdersInput) (*Order
 			row.OrderID = &kept.ID
 			after := mergeRedemptionView(row)
 			if err := audit.Record(ctx, env, "merge_orders", audit.CouponRedemptionTarget(row.ID), before, after); err != nil {
+				return err
+			}
+		}
+		if !kept.Backfill {
+			if err := rotation.MergeServingOrders(ctx, env, kept.ID, in.MergedOrderIDs); err != nil {
 				return err
 			}
 		}

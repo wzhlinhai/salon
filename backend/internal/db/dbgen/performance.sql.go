@@ -285,7 +285,7 @@ func (q *Queries) OrderPerformanceMember(ctx context.Context, arg OrderPerforman
 }
 
 const performanceLineFacts = `-- name: PerformanceLineFacts :many
-SELECT i.id, i.item_id, i.category_id, i.price, o.designated, e.checkout_id,
+SELECT i.id, i.item_id, i.category_id, i.price, o.designated, e.checkout_id, e.staff_change_id,
 CASE
   WHEN COALESCE(sum(e.commission_paid_amount) FILTER (WHERE e.kind = 'item' AND e.staff_id IS NOT NULL),0) > (i.price - i.discount)
   THEN (i.price - i.discount)::text
@@ -293,7 +293,7 @@ CASE
 END AS line_paid
 FROM performance_entries e JOIN order_items i ON i.id = e.order_item_id JOIN orders o ON o.id = e.order_id
 WHERE e.store_id = $1 AND e.order_item_id = ANY($2::uuid[]) AND e.reverses_id IS NULL
-GROUP BY i.id, i.item_id, i.category_id, i.price, i.discount, o.designated, e.checkout_id
+GROUP BY i.id, i.item_id, i.category_id, i.price, i.discount, o.designated, e.checkout_id, e.staff_change_id
 `
 
 type PerformanceLineFactsParams struct {
@@ -302,15 +302,17 @@ type PerformanceLineFactsParams struct {
 }
 
 type PerformanceLineFactsRow struct {
-	ID         uuid.UUID
-	ItemID     uuid.UUID
-	CategoryID *uuid.UUID
-	Price      money.Amount
-	Designated bool
-	CheckoutID *uuid.UUID
-	LinePaid   string
+	ID            uuid.UUID
+	ItemID        uuid.UUID
+	CategoryID    *uuid.UUID
+	Price         money.Amount
+	Designated    bool
+	CheckoutID    *uuid.UUID
+	StaffChangeID *uuid.UUID
+	LinePaid      string
 }
 
+// 每次改人都是一套完整的重新分配，行实收只在同一套分配内求和。
 func (q *Queries) PerformanceLineFacts(ctx context.Context, arg PerformanceLineFactsParams) ([]PerformanceLineFactsRow, error) {
 	rows, err := q.db.Query(ctx, performanceLineFacts, arg.StoreID, arg.Ids)
 	if err != nil {
@@ -327,6 +329,7 @@ func (q *Queries) PerformanceLineFacts(ctx context.Context, arg PerformanceLineF
 			&i.Price,
 			&i.Designated,
 			&i.CheckoutID,
+			&i.StaffChangeID,
 			&i.LinePaid,
 		); err != nil {
 			return nil, err
@@ -350,6 +353,88 @@ type PerformanceOriginalEntriesParams struct {
 
 func (q *Queries) PerformanceOriginalEntries(ctx context.Context, arg PerformanceOriginalEntriesParams) ([]PerformanceEntry, error) {
 	rows, err := q.db.Query(ctx, performanceOriginalEntries, arg.StoreID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PerformanceEntry
+	for rows.Next() {
+		var i PerformanceEntry
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.Kind,
+			&i.BusinessDate,
+			&i.OrderID,
+			&i.OrderItemID,
+			&i.CheckoutID,
+			&i.SettingsSnapshotID,
+			&i.Slot,
+			&i.PositionID,
+			&i.StaffID,
+			&i.Method,
+			&i.PaidAmount,
+			&i.Ratio,
+			&i.Amount,
+			&i.VoidID,
+			&i.ReversesID,
+			&i.CreatedAt,
+			&i.CardLedgerID,
+			&i.RedPacketID,
+			&i.Purchase,
+			&i.Member,
+			&i.AftersaleID,
+			&i.CategoryRatio,
+			&i.CommissionPaidAmount,
+			&i.CommissionAmount,
+			&i.StaffChangeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const performanceReversalContext = `-- name: PerformanceReversalContext :many
+WITH originals AS (
+  SELECT p.id FROM performance_entries p
+  WHERE p.store_id = $1 AND p.id = ANY($2::uuid[])
+  UNION
+  SELECT e.id FROM performance_entries p
+  JOIN performance_entries e ON e.tenant_id = p.tenant_id AND e.store_id = p.store_id
+    AND e.business_date = p.business_date AND e.staff_id = p.staff_id
+    AND e.checkout_id = p.checkout_id AND e.order_item_id = p.order_item_id AND e.slot = p.slot
+    AND e.staff_change_id IS NOT DISTINCT FROM p.staff_change_id
+    AND e.kind = 'item' AND e.reverses_id IS NULL
+  WHERE p.store_id = $1 AND p.id = ANY($2::uuid[]) AND p.kind = 'item'
+), context_ids AS (
+  SELECT id FROM originals
+  UNION ALL
+  SELECT r.id FROM performance_entries r
+  JOIN originals o ON o.id = r.reverses_id
+  JOIN aftersales a ON a.tenant_id = r.tenant_id AND a.store_id = r.store_id AND a.id = r.aftersale_id
+  WHERE r.store_id = $1 AND r.business_date <= $3::date
+    AND a.status = 'approved' AND a.deduct_commission
+)
+SELECT e.tenant_id, e.store_id, e.id, e.kind, e.business_date, e.order_id, e.order_item_id, e.checkout_id, e.settings_snapshot_id, e.slot, e.position_id, e.staff_id, e.method, e.paid_amount, e.ratio, e.amount, e.void_id, e.reverses_id, e.created_at, e.card_ledger_id, e.red_packet_id, e.purchase, e.member, e.aftersale_id, e.category_ratio, e.commission_paid_amount, e.commission_amount, e.staff_change_id FROM performance_entries e JOIN context_ids c ON c.id = e.id
+WHERE e.store_id = $1
+`
+
+type PerformanceReversalContextParams struct {
+	StoreID uuid.UUID
+	Ids     []uuid.UUID
+	DateTo  pgtype.Date
+}
+
+// 部分退款可能只冲回同一岗位的部分支付方式。取齐原笔，并带回此前参与提成的冲回，
+// 让原笔 ID、版本、分母和累计取整都不随查询日期范围变化；不混入别次改人。
+func (q *Queries) PerformanceReversalContext(ctx context.Context, arg PerformanceReversalContextParams) ([]PerformanceEntry, error) {
+	rows, err := q.db.Query(ctx, performanceReversalContext, arg.StoreID, arg.Ids, arg.DateTo)
 	if err != nil {
 		return nil, err
 	}

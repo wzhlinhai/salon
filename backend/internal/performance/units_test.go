@@ -25,7 +25,7 @@ func unitFixture() ([]dbgen.PerformanceEntry, map[lineKey]lineFact) {
 			entries = append(entries, dbgen.PerformanceEntry{ID: uuid.New(), Kind: "item", BusinessDate: pgtype.Date{Time: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Valid: true}, CheckoutID: &checkout, OrderItemID: &line, StaffID: &staff, PositionID: &position, Slot: new(slot), Member: new(true), Method: method, PaidAmount: amount(paid), CommissionPaidAmount: amount(paid), Amount: amount(value), CommissionAmount: amount(value), Ratio: []int16{100, 50, 25, 10}[i], CreatedAt: pgtype.Timestamptz{Time: time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC), Valid: true}})
 		}
 	}
-	return entries, map[lineKey]lineFact{{line, checkout}: {itemID: item, categoryID: &category, price: amount("123.45"), paid: "100.00", designated: true}}
+	return entries, map[lineKey]lineFact{{item: line, checkout: checkout}: {itemID: item, categoryID: &category, price: amount("123.45"), paid: "100.00", designated: true}}
 }
 
 func TestUnitComposition(t *testing.T) {
@@ -164,7 +164,7 @@ func TestUnitGroupingKeys(t *testing.T) {
 func TestUnitLinePriceErrors(t *testing.T) {
 	e, f := unitFixture()
 	e = e[:1]
-	key := lineKey{*e[0].OrderItemID, *e[0].CheckoutID}
+	key := lineKey{item: *e[0].OrderItemID, checkout: *e[0].CheckoutID}
 	fact := f[key]
 	fact.paid = "bad"
 	f[key] = fact
