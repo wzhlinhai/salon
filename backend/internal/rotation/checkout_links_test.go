@@ -95,10 +95,13 @@ func TestParallelOrderReassignment(t *testing.T) {
 				first, second = second, first
 			}
 			s.pay(first, "100")
-			if got := s.entry(a); got["status"] != "serving" {
+			if got := s.entry(a); got["status"] != "serving" || got["serving_extra"] != float64(0) {
 				t.Fatal(got)
 			}
 			s.pay(second, "100")
+			if removed := s.eventsOf("release_on_checkout"); len(removed) != 1 || removed[0]["order_id"] != changed.String() {
+				t.Errorf("轮次明细应只抵掉换人的单: %v", removed)
+			}
 			if got := s.entry(a); got["status"] != "waiting" || got["serving_order_id"] != nil || got["serving_extra"] != float64(0) {
 				t.Fatal(got)
 			}

@@ -113,15 +113,26 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 				left = group.pending - 1
 			}
 			worked := staffIDs[staffID]
+			// 有明确的穿插单时，轮次明细能逐单抵掉改派的接客；没选单的穿插仍沿用 #476。
+			linkedParallel := group != nil && group.linkedParallel
+			if !worked && (left <= 0 || linkedParallel) {
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
+					return err
+				}
+			}
 			if left > 0 {
 				// 仍有客人未结账。换人只去掉本单，不能清掉还在做的另一张。
 				if linked {
 					turn.turn.ServingOrderID = nil
 				}
 				turn.turn.ServingExtra = left - 1
-				// 首单换人，剩下的全是穿插客（#476）。
+				// 首单换人，剩下的全是穿插客。已选单时把一位点客作为当前客，不重复算进「另有」。
 				if !worked && linked {
-					turn.turn.ServingExtra = left
+					if linkedParallel {
+						turn.turn.ServingDesignated = true
+					} else {
+						turn.turn.ServingExtra = left
+					}
 				}
 				turn.dirty = true
 				changed = true
@@ -158,9 +169,6 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 			case !worked:
 				setWaiting(turn)
 				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
-					return err
-				}
 			case takesDesignatedRule && rules.RotationDesignatedTakesTurn() == "no":
 				setWaiting(turn)
 				clearServing(turn)

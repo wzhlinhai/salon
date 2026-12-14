@@ -12,12 +12,13 @@ import (
 // 一个员工在一个队列的一段服务。点客时没选单的名额才能按开单时间认领；
 // 选了单的即使开得早、后来换了员工或并了单，也只由对应的单结清。
 type servingLinks struct {
-	orders      map[uuid.UUID]bool // 已关联的单；值为 true 表示还在等这单结账
-	firstOrder  *uuid.UUID
-	lastServed  *uuid.UUID
-	firstServed bool
-	unlinked    int32
-	pending     int32
+	orders         map[uuid.UUID]bool // 已关联的单；值为 true 表示还在等这单结账
+	firstOrder     *uuid.UUID
+	lastServed     *uuid.UUID
+	firstServed    bool
+	linkedParallel bool
+	unlinked       int32
+	pending        int32
 }
 
 // 调用者已先锁队列。结账先把当前单标成 paid，处理本次轮牌时仍要算上它。
@@ -54,6 +55,9 @@ func loadServingLinks(ctx context.Context, env ops.Env, turnID *uuid.UUID, check
 			links.unlinked++
 			links.pending++
 			continue
+		}
+		if row.Kind == "assign_parallel" {
+			links.linkedParallel = true
 		}
 		id := *row.OrderID
 		if _, known := links.orders[id]; known {

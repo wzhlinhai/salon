@@ -364,6 +364,8 @@ const rounds = computed<Round[]>(() => {
     const stack = (stacks[e.staff.id] ??= [])
     if (e.kind === 'assign' || e.kind === 'assign_parallel') {
       const parallel = e.kind === 'assign_parallel'
+      // 撤销只影响这段服务；首单换人后不能连上一段已结清的接客一起撤掉。
+      if (!parallel) stack.length = 0
       const round = { id: e.id, at: e.created_at, staff: e.staff, designated: parallel || !!e.designated, orderId: e.order_id, parallel }
       stack.push(round)
       kept.push(round)
@@ -381,7 +383,7 @@ const rounds = computed<Round[]>(() => {
       if (at < 0) at = stack.findLastIndex(r => !r.orderId && !r.parallel)
       const dropped = at >= 0 ? stack.splice(at, 1)[0] : undefined
       if (dropped) kept.splice(kept.indexOf(dropped), 1)
-    } else if (e.order_id && e.kind.startsWith('advance')) {
+    } else if (e.order_id && e.kind.startsWith('advance') && !stack.some(r => r.orderId === e.order_id)) {
       const open = stack.findLast(r => !r.orderId)
       if (open) open.orderId = e.order_id
     }
@@ -482,7 +484,7 @@ function eventText(e: RotationEvent): string {
     case 'assign': return e.designated ? '点客接客' : '轮牌接客'
     case 'assign_parallel': return '服务中又接了一位点客'
     case 'release': return '撤销接客，不算一轮'
-    case 'release_on_checkout': return '单上换了人，回到等待，不算一轮'
+    case 'release_on_checkout': return '这单换了人，不计本次接客'
     case 'skip': return `被跳过${reason}`
     case 'auto_skip': return `自动跳过${reason}`
     case 'cover': return '盖牌'
