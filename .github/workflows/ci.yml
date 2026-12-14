@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   # 只改了管理后台和文档的 PR 不跑后端两项（后端代码、脚本、CI 配置一改就跑）；推到 main 总是全跑。
+  # backend/internal/ai/skills/*.md 由 go:embed 编进后端，不能按普通文档跳过。
   # PR 检出的是合并提交，和第一个父提交（目标分支）比就是这个 PR 的改动。
   changes:
     runs-on: ubuntu-latest
@@ -26,7 +27,8 @@ jobs:
       - id: diff
         run: |
           if [ "${{ github.event_name }}" != pull_request ] \
-            || git diff --name-only HEAD^1 HEAD | grep -qvE '^admin/|^docs/|\.md$'; then
+            || ! git diff --quiet HEAD^1 HEAD -- 'backend/internal/ai/skills/*.md' \
+            || ! git diff --quiet HEAD^1 HEAD -- ':!admin/' ':!docs/' ':!*.md'; then
             echo backend=true >> "$GITHUB_OUTPUT"
           else
             echo backend=false >> "$GITHUB_OUTPUT"
