@@ -280,6 +280,8 @@ test('取消原因选其他必须填写说明，取消后保留记录并隐藏�
 
   await page.keyboard.press('Escape')
   await expect(detail).not.toBeVisible()
+  await expect(entry(page, seeded.staff.id, seeded.customer.name)).toHaveCount(0)
+  await page.getByRole('switch', { name: '显示已取消' }).click()
   await expect(entry(page, seeded.staff.id, seeded.customer.name)).toHaveAttribute('data-entry-status', 'cancelled')
 })
 
@@ -321,6 +323,8 @@ test('私约占位可以新增和取消', async ({ page }) => {
 
   await page.keyboard.press('Escape')
   await expect(detail).not.toBeVisible()
+  await expect(entry(page, seeded.staff.id, '私约占位')).toHaveCount(0)
+  await page.getByRole('switch', { name: '显示已取消' }).click()
   await expect(entry(page, seeded.staff.id, '私约占位')).toHaveAttribute('data-entry-status', 'cancelled')
 })
 

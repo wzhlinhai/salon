@@ -136,7 +136,7 @@ defineExpose({ editIssue })
   <UModal v-model:open="issueOpen" title="发放红包">
     <template #body>
       <div class="space-y-5">
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>
           <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
         </div>
