@@ -11,20 +11,17 @@ const api = useApi()
 const toast = useToast()
 
 const state = ref<Connections | null>(null)
-const error = ref('')
-const loading = ref(false)
-
-async function load() {
-  loading.value = true
-  const { data, error: e } = await api.POST('/api/ops/list_platform_connections', { body: {} })
-  loading.value = false
-  if (e || !data) {
-    error.value = errorText(e)
-    return
+const { error, load } = usePageLoad({
+  fetch: () => [api.POST('/api/ops/list_platform_connections', { body: {} })],
+  apply: ([result]) => {
+    state.value = result.data!
+  },
+  // 连接或断开后，旧状态不能再用来发起操作。
+  hasData: () => false,
+  onFail: () => {
+    state.value = null
   }
-  error.value = ''
-  state.value = data
-}
+})
 
 onMounted(load)
 
@@ -99,15 +96,23 @@ async function refreshShot() {
 }
 
 // 转发一个动作，做完马上刷新截图，不等下一次轮询。
-async function act(run: () => Promise<{ error?: unknown }>) {
-  if (login.busy) return
+async function act(run: () => Promise<{ error?: unknown }>, onSuccess?: () => void) {
+  if (!login.open || !login.session || login.busy || login.finishing) return
   login.busy = true
   const mine = generation
-  const { error: e } = await run()
-  if (mine !== generation) return
-  login.busy = false
-  login.error = e ? errorText(e) : ''
-  if (!e) await refreshShot()
+  try {
+    const { error: e } = await run()
+    if (mine !== generation) return
+    login.error = e ? errorText(e) : ''
+    if (!e) {
+      onSuccess?.()
+      void refreshShot()
+    }
+  } catch (e) {
+    if (mine === generation) login.error = errorText(e)
+  } finally {
+    if (mine === generation) login.busy = false
+  }
 }
 
 const shotImg = ref<HTMLImageElement | null>(null)
@@ -130,10 +135,9 @@ function clickShot(event: MouseEvent) {
 function sendText() {
   const text = login.text
   if (!text) return
-  void act(async () => {
-    const r = await api.POST('/api/ops/type_platform_login', { body: { session_id: login.session, text } })
-    if (!r.error) login.text = ''
-    return r
+  void act(() => api.POST('/api/ops/type_platform_login', { body: { session_id: login.session, text } }), () => {
+    // act 已核对会话；同一会话里也可能已经开始填下一项。
+    if (login.text === text) login.text = ''
   })
 }
 

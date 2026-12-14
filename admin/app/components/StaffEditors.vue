@@ -46,7 +46,7 @@ function done(error: unknown, ok: unknown, message: string, current: () => boole
     emit('changed')
     return current()
   }
-  toast.add({ title: errorText(error), color: 'error' })
+  if (current()) toast.add({ title: errorText(error), color: 'error' })
   return false
 }
 
@@ -74,6 +74,8 @@ function openProfile(s: Staff | null) {
 
 async function saveProfile() {
   await profileEditor.save(async (current) => {
+    // 第二次请求也只用按下保存时的值。等档案返回时，弹窗可能已在填下一位员工。
+    const aliases = [...profile.aliases]
     const common = {
       name: profile.name,
       number: profile.number,
@@ -83,12 +85,12 @@ async function saveProfile() {
     }
     const res = editing.value
       ? await api.POST('/api/ops/update_staff', { body: { ...common, staff_id: editing.value.id } })
-      : await api.POST('/api/ops/create_staff', { body: { ...common, role_ids: profile.role_ids } })
+      : await api.POST('/api/ops/create_staff', { body: { ...common, role_ids: [...profile.role_ids] } })
     // 别名单独一个操作（#618）：有变化才改；档案已经存好，别名没改成就提示原因，弹窗留着再改。
-    if (res.data && !sameList(res.data.aliases, profile.aliases)) {
-      const named = await api.POST('/api/ops/set_staff_aliases', { body: { id: res.data.id, aliases: profile.aliases } })
+    if (res.data && !sameList(res.data.aliases, aliases)) {
+      const named = await api.POST('/api/ops/set_staff_aliases', { body: { id: res.data.id, aliases } })
       if (!named.data) {
-        editing.value = res.data
+        if (current()) editing.value = res.data
         emit('changed')
         if (current()) toast.add({ title: `档案已存好，别名没改成：${errorText(named.error)}`, color: 'error' })
         return

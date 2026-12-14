@@ -8,20 +8,13 @@ type Figures = components['schemas']['UsageFigures']
 
 const api = useApi()
 const summary = ref<Summary | null>(null)
-const error = ref('')
-const loading = ref(false)
-
-async function load() {
-  loading.value = true
-  const { data, error: e } = await api.POST('/api/ops/ai_usage_summary', { body: {} })
-  loading.value = false
-  if (e || !data) {
-    error.value = errorText(e)
-    return
-  }
-  error.value = ''
-  summary.value = data
-}
+const { loading, error, load } = usePageLoad({
+  fetch: () => [api.POST('/api/ops/ai_usage_summary', { body: {} })],
+  apply: ([result]) => {
+    summary.value = result.data!
+  },
+  hasData: () => !!summary.value
+})
 
 onMounted(load)
 
@@ -46,10 +39,8 @@ function cost(f: Figures): string {
   <section data-setting="ai_usage">
     <h2 class="sec">AI 用量</h2>
     <p class="mb-2 text-meta text-muted text-pretty">近 7 个营业日 AI 调用模型的次数和 token；没返回用量的调用只计次数。</p>
-    <div v-if="error" class="flex items-center gap-2 text-sm">
-      <span class="text-error">{{ error }}</span>
-      <UButton size="sm" color="neutral" variant="ghost" :loading="loading" @click="load">重试</UButton>
-    </div>
+    <LoadError v-if="error" title="AI 用量没有读出来" :hint="error" @retry="load()" />
+    <ListSkeleton v-else-if="loading" :rows="3" />
     <div v-else-if="summary" class="overflow-x-auto">
       <table class="data-table">
         <thead class="text-left">
