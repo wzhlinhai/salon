@@ -434,7 +434,7 @@ onMounted(loadSources)
             <EmptyState v-if="!changes.items.value.length" title="还没有修改过设置" />
             <table v-else class="data-table">
               <thead class="text-left">
-                <tr><th>时间</th><th>修改人</th><th>设置</th><th>改前</th><th>改后</th><th>生效日期</th></tr>
+                <tr><th scope="col">时间</th><th scope="col">修改人</th><th scope="col">设置</th><th scope="col">改前</th><th scope="col">改后</th><th scope="col">生效日期</th></tr>
               </thead>
               <tbody>
                 <tr v-for="c in changes.items.value" :key="c.id">
@@ -504,7 +504,7 @@ onMounted(loadSources)
                   <div class="mt-2 overflow-x-auto">
                     <table class="data-table w-full" data-testid="ratio-table">
                       <thead class="text-left">
-                        <tr><th>支付方式</th><th class="text-right">比例</th><th>生效日期</th></tr>
+                        <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例</th><th scope="col">生效日期</th></tr>
                       </thead>
                       <tbody>
                         <tr v-for="s in ratios" :key="s.key" :data-setting="s.key" :class="flashKey === s.key ? 'bg-hover' : ''">
@@ -574,7 +574,7 @@ onMounted(loadSources)
           <div class="overflow-x-auto">
             <table class="data-table w-full">
               <thead class="text-left">
-                <tr><th>支付方式</th><th class="text-right">比例（%）</th><th>系统默认</th></tr>
+                <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例（%）</th><th scope="col">系统默认</th></tr>
               </thead>
               <tbody>
                 <tr v-for="s in ratios" :key="s.key" :data-ratio="s.key">

@@ -33,6 +33,8 @@ const failed = ref(false)
 const FIELDS = { cash: 'cash_counted', unionpay: 'unionpay_actual', wechat: 'wechat_actual', alipay: 'alipay_actual' } as const
 type Method = keyof typeof FIELDS
 const actual = reactive<Record<Method, string>>({ cash: '', unionpay: '', wechat: '', alipay: '' })
+const actualErrors = reactive<Record<Method, string>>({ cash: '', unionpay: '', wechat: '', alipay: '' })
+const closeTable = useTemplateRef<HTMLTableElement>('closeTable')
 const note = ref('')
 const noteBox = useTemplateRef('noteBox')
 const MONEY = /^\d{1,9}(\.\d{1,2})?$/
@@ -113,6 +115,7 @@ function fillForm() {
     const line = preview.value?.on_site.find(l => l.method === m)
     const before = c?.differences.find(d => d.method === m)?.actual
     actual[m] = before !== undefined ? String(Number(before)) : !c && line && zeroText(line.amount) ? '0' : ''
+    actualErrors[m] = ''
   }
 }
 
@@ -248,9 +251,19 @@ async function primary() {
 }
 
 async function saveClose() {
-  const missing = onSite.value.find(l => filled(l.method) === null)
-  if (missing) {
-    toast.add({ title: `请填写${label(missing)}的实点金额，没有请填 0`, color: 'error' })
+  let firstInvalid: Method | '' = ''
+  for (const line of onSite.value) {
+    const method = line.method as Method
+    if (filled(method) === null) {
+      actualErrors[method] = actual[method].trim() ? '金额格式不正确' : '请填写实点金额，没有请填 0'
+      if (!firstInvalid) firstInvalid = method
+    } else {
+      actualErrors[method] = ''
+    }
+  }
+  if (firstInvalid) {
+    const target = firstInvalid
+    void nextTick(() => closeTable.value?.querySelector<HTMLInputElement>(`tr[data-method="${target}"] input`)?.focus())
     return false
   }
   const day = date.value
@@ -345,19 +358,24 @@ function saveSeal() {
 // 撤销封账：只撤最后封的那天，要写原因。
 const unsealForm = useModalForm()
 const unsealReason = ref('')
+const unsealError = ref('')
+const unsealBox = useTemplateRef('unsealBox')
 
 function openUnseal() {
   unsealForm.begin(() => {
     unsealReason.value = ''
+    unsealError.value = ''
   })
 }
 
 function saveUnseal() {
   const reason = unsealReason.value.trim()
   if (!reason) {
-    toast.add({ title: '请填写撤销封账的原因', color: 'error' })
+    unsealError.value = '请填写撤销封账的原因'
+    void nextTick(() => unsealBox.value?.textareaRef?.focus())
     return
   }
+  unsealError.value = ''
   unsealForm.save(async (current) => {
     const day = sealedThrough.value
     const { error } = await api.POST('/api/ops/unseal_day', { body: { reason } })
@@ -414,7 +432,7 @@ function saveUnseal() {
           <span class="font-normal text-dimmed">{{ idleDay ? '无营业收款，已自动填 0，不用核对' : '系统金额 · 实点金额 · 差额' }}</span>
         </h2>
         <div class="overflow-x-auto">
-          <table class="w-full text-sm" data-testid="close-form">
+          <table ref="closeTable" class="w-full text-sm" data-testid="close-form">
             <thead>
               <tr class="border-b border-default text-sm whitespace-nowrap text-muted">
                 <th scope="col" class="px-3 py-2 text-start font-normal">方式</th>
@@ -429,17 +447,24 @@ function saveUnseal() {
                 <td class="px-3 py-2 whitespace-nowrap">{{ label(line) }}</td>
                 <td class="px-3 py-2 text-end tabular-nums" :class="zeroText(line.amount) ? 'text-dimmed' : ''">{{ yuan(line.amount) }}</td>
                 <td class="px-3 py-1">
-                  <div class="flex justify-end">
+                  <div class="flex flex-col items-end">
                     <span v-if="sealed" class="tabular-nums">{{ filled(line.method) === null ? '—' : yuan(filled(line.method)) }}</span>
-                    <UInput
-                      v-else
-                      v-model="actual[line.method as Method]"
-                      inputmode="decimal"
-                      :aria-label="`${line.label}实点金额`"
-                      placeholder="未填"
-                      class="w-28"
-                      :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
-                    />
+                    <template v-else>
+                      <UInput
+                        v-model="actual[line.method as Method]"
+                        inputmode="decimal"
+                        :aria-label="`${line.label}实点金额`"
+                        :aria-invalid="actualErrors[line.method as Method] ? 'true' : undefined"
+                        :aria-describedby="actualErrors[line.method as Method] ? `actual-err-${line.method}` : undefined"
+                        :color="actualErrors[line.method as Method] ? 'error' : undefined"
+                        :highlight="!!actualErrors[line.method as Method]"
+                        placeholder="未填"
+                        class="w-28"
+                        :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
+                        @update:model-value="actualErrors[line.method as Method] = ''"
+                      />
+                      <p v-if="actualErrors[line.method as Method]" :id="`actual-err-${line.method}`" role="alert" class="mt-1 text-end text-xs text-error">{{ actualErrors[line.method as Method] }}</p>
+                    </template>
                   </div>
                 </td>
                 <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(difference(line), line.amount)">
@@ -527,8 +552,8 @@ function saveUnseal() {
 
     <UModal v-model:open="unsealForm.open.value" :title="`撤销 ${sealedThrough ?? ''} 的封账`" description="撤销后这天的账又能改了，改完记得重新日结、再封账。">
       <template #body>
-        <UFormField label="原因">
-          <UTextarea v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录了一单现金" />
+        <UFormField label="原因" required :error="unsealError || undefined">
+          <UTextarea ref="unsealBox" v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录了一单现金" @update:model-value="unsealError = ''" />
         </UFormField>
       </template>
       <template #footer>

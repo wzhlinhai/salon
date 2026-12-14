@@ -8,7 +8,8 @@ type Schema = components['schemas']
 type Aftersale = Schema['Aftersale']
 type Order = Schema['Order']
 type Method = Schema['RefundLine']['method']
-type Line = { method: Method, card_id: string, amount: string }
+type Line = { _key: number, method: Method, card_id: string, amount: string }
+let nextLineKey = 1
 
 const props = defineProps<{
   businessDate: string
@@ -142,15 +143,15 @@ function fillLines() {
     lines.value = []
     return
   }
-  const cardLines = cards.value.map(c => ({ method: 'card_principal' as const, card_id: c.card_id, amount: c.remaining }))
+  const cardLines: Line[] = cards.value.map(c => ({ _key: nextLineKey++, method: 'card_principal' as const, card_id: c.card_id, amount: c.remaining }))
   const rest = limit.value - cardLines.reduce((sum, l) => sum + cents(l.amount), 0)
   const next: Line[] = type.value === 'full_refund' ? cardLines : []
-  if (type.value === 'partial_refund' || rest > 0) next.push({ method: 'cash', card_id: '', amount: type.value === 'full_refund' ? money(rest) : '' })
+  if (type.value === 'partial_refund' || rest > 0) next.push({ _key: nextLineKey++, method: 'cash', card_id: '', amount: type.value === 'full_refund' ? money(rest) : '' })
   lines.value = next
 }
 
 function addLine() {
-  lines.value.push({ method: 'cash', card_id: '', amount: '' })
+  lines.value.push({ _key: nextLineKey++, method: 'cash', card_id: '', amount: '' })
 }
 
 // 换营业日：同一天再选一次时值没变、监听不触发，这里直接读一遍。
@@ -275,7 +276,7 @@ async function save() {
           <UTextarea v-model="reason" :maxlength="200" :rows="2" placeholder="比如：烫后卷度不满意" class="w-full" aria-label="原因" data-testid="aftersale-reason" />
         </UFormField>
         <FieldGroup v-if="refund" label="退款方式">
-          <div v-for="(line, i) in lines" :key="i" class="flex items-center gap-2" data-testid="refund-line">
+          <div v-for="(line, i) in lines" :key="line._key" class="flex items-center gap-2" data-testid="refund-line">
             <USelect :model-value="line.method" :items="methodItems" class="w-32" aria-label="退款方式" @update:model-value="pickMethod(line, $event as Method)" />
             <USelect v-if="line.method === 'card_principal'" v-model="line.card_id" :items="cardItems" class="min-w-0 flex-1" aria-label="退款至卡" />
             <UInput v-model="line.amount" inputmode="decimal" placeholder="金额" class="w-32" :class="line.method === 'card_principal' ? '' : 'ms-auto'" aria-label="退款金额" />

@@ -145,8 +145,8 @@ function prettyPayload(payload: unknown) {
         <table class="data-table">
           <thead class="text-left">
             <tr>
-              <th>营业日</th>
-              <th v-for="reason in endColumns" :key="reason" class="text-right">{{ endReasonLabel(reason) }}</th>
+              <th scope="col">营业日</th>
+              <th v-for="reason in endColumns" :key="reason" scope="col" class="text-right">{{ endReasonLabel(reason) }}</th>
             </tr>
           </thead>
           <tbody>
