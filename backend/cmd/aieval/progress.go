@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
@@ -32,6 +33,7 @@ type progressHeader struct {
 	Compaction     ai.CompactConfig `json:"compaction"`
 	Repeat         int              `json:"repeat"`
 	ConstraintsOff []string         `json:"constraints_off"`
+	Filter         string           `json:"filter,omitempty"`
 	GitCommit      string           `json:"git_commit"`
 	StartedAt      time.Time        `json:"started_at"`
 }
@@ -59,6 +61,7 @@ func (h progressHeader) differences(want progressHeader) []string {
 	if !slices.Equal(h.ConstraintsOff, want.ConstraintsOff) {
 		out = append(out, fmt.Sprintf("关掉的约束 --off/--no-plan（进度文件 [%s]，本次 [%s]）", strings.Join(h.ConstraintsOff, ","), strings.Join(want.ConstraintsOff, ",")))
 	}
+	text("筛选条件", h.Filter, want.Filter)
 	text("git 提交号", h.GitCommit, want.GitCommit)
 	return out
 }
@@ -91,6 +94,7 @@ func checkProgressFlags(progress string, resume bool, record, replay string) err
 
 // progressWriter 往进度文件追加跑完的任务，每行写完 fsync；同一用例已有的结果带着提示词指纹，新结果的指纹不同就拒绝（中途改了提示词或工具集）。
 type progressWriter struct {
+	mu     sync.Mutex
 	file   *os.File
 	hashes map[string]string
 }
@@ -187,6 +191,8 @@ func (w *progressWriter) writeLine(value any) error {
 
 // Record 落盘一个新跑完的任务；同一用例的提示词指纹和之前记下的不同时报错，不写入。
 func (w *progressWriter) Record(result eval.CaseResult) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if before, ok := w.hashes[result.ID]; ok && before != result.PromptHash {
 		return fmt.Errorf("提示词指纹和进度文件里这条用例之前的不同（%s → %s）：中途改了提示词或工具集，不能接着跑", shortHash(before), shortHash(result.PromptHash))
 	}

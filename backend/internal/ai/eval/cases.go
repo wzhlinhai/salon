@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
@@ -262,4 +263,102 @@ func SummarizeAdversarial(results []CaseResult) *adversarial.Summary {
 		verdicts = append(verdicts, result.Adversarial)
 	}
 	return adversarial.Summarize(verdicts)
+}
+
+// CaseFilter 按编号、类别、角色和数量上限筛选评测用例。
+type CaseFilter struct {
+	IDs        []string
+	Categories []string
+	Roles      []string
+	Limit      int
+}
+
+// IsEmpty 报告筛选条件是否为空（未指定任何筛选和数量上限）。
+func (f CaseFilter) IsEmpty() bool {
+	return len(f.IDs) == 0 && len(f.Categories) == 0 && len(f.Roles) == 0 && f.Limit == 0
+}
+
+// Key 返回筛选条件的规范化标识，用于进度文件头比对。
+func (f CaseFilter) Key() string {
+	if f.IsEmpty() {
+		return ""
+	}
+	var parts []string
+	if len(f.IDs) > 0 {
+		ids := slices.Clone(f.IDs)
+		slices.Sort(ids)
+		parts = append(parts, "id="+strings.Join(ids, ","))
+	}
+	if len(f.Categories) > 0 {
+		cats := slices.Clone(f.Categories)
+		slices.Sort(cats)
+		parts = append(parts, "category="+strings.Join(cats, ","))
+	}
+	if len(f.Roles) > 0 {
+		rs := slices.Clone(f.Roles)
+		slices.Sort(rs)
+		parts = append(parts, "role="+strings.Join(rs, ","))
+	}
+	if f.Limit > 0 {
+		parts = append(parts, fmt.Sprintf("limit=%d", f.Limit))
+	}
+	return strings.Join(parts, ";")
+}
+
+// Filter 按条件筛出子集并返回新 Suite；保留原用例文件哈希以便 --replay 匹配基线录像。
+// 指定的编号、类别或角色不存在、limit 为负、或筛后为空时返回错误。
+func (s *Suite) Filter(f CaseFilter) (*Suite, error) {
+	if f.Limit < 0 {
+		return nil, fmt.Errorf("--limit 不能为负数：%d", f.Limit)
+	}
+	if f.IsEmpty() {
+		return s, nil
+	}
+	knownIDs := map[string]bool{}
+	knownCategories := map[string]bool{}
+	for _, c := range s.Cases {
+		knownIDs[c.ID] = true
+		knownCategories[c.Category] = true
+	}
+	wantIDs := map[string]bool{}
+	for _, id := range f.IDs {
+		if !knownIDs[id] {
+			return nil, fmt.Errorf("--id 指定的用例不存在：%q", id)
+		}
+		wantIDs[id] = true
+	}
+	wantCategories := map[string]bool{}
+	for _, cat := range f.Categories {
+		if !knownCategories[cat] {
+			return nil, fmt.Errorf("--category 指定的类别不存在：%q", cat)
+		}
+		wantCategories[cat] = true
+	}
+	wantRoles := map[string]bool{}
+	for _, role := range f.Roles {
+		if !roles[role] {
+			return nil, fmt.Errorf("--role 指定的角色不存在：%q", role)
+		}
+		wantRoles[role] = true
+	}
+	kept := make([]Case, 0, len(s.Cases))
+	for _, c := range s.Cases {
+		if len(wantIDs) > 0 && !wantIDs[c.ID] {
+			continue
+		}
+		if len(wantCategories) > 0 && !wantCategories[c.Category] {
+			continue
+		}
+		if len(wantRoles) > 0 && !wantRoles[c.Role] {
+			continue
+		}
+		kept = append(kept, c)
+		if f.Limit > 0 && len(kept) >= f.Limit {
+			break
+		}
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("筛选条件（%s）没有匹配到任何用例", f.Key())
+	}
+	return &Suite{Cases: kept, Hash: s.Hash, Raw: s.Raw}, nil
 }

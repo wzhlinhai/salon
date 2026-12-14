@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -48,6 +49,8 @@ type RunConfig struct {
 	Timed bool
 	// Repeat 是每条用例跑几次；0 和 1 都是一次（报告和以前一样）。大于 1 时报告里每次运行各占一条并带 run，另有通过率汇总。
 	Repeat int
+	// Concurrency 是并行运行的对话数；<=1 时串行（真实模型默认 1），离线回放和 oracle 可设为多路并行。
+	Concurrency int
 	// Off 是去留实验要关掉的可关约束（plan、skills……，见 ai.Constraints）；nil 全开，和线上一样。
 	Off ai.ConstraintsOff
 	// Done 是已经跑完的结果（续跑时从进度文件读来）：按用例 id 和 run 对上的任务不再跑，直接用这里的结果，报告里的顺序和一次跑完相同。
@@ -83,91 +86,86 @@ func Run(ctx context.Context, t testing.TB, suite *Suite, cfg RunConfig, factory
 	if err != nil {
 		return Report{}, err
 	}
-	for _, job := range jobs {
+	results := make([]CaseResult, len(jobs))
+	pending := make([]int, 0, len(jobs))
+	for i, job := range jobs {
 		if result, ok := done[jobKey(job.c.ID, job.run)]; ok {
-			promptHashes[result.PromptHash] = true
-			report.Cases = append(report.Cases, result)
+			results[i] = result
 			continue
 		}
-		c := job.c
-		child := &caseTB{TB: t}
-		fixture := Seed(child)
-		caller, ok := fixture.Callers[c.Role]
-		if !ok {
-			child.runCleanups()
-			return Report{}, fmt.Errorf("%s: 没有角色 %q 的调用者", c.ID, c.Role)
-		}
-		if err := PlantAll(child, fixture, c.Plant); err != nil {
-			child.runCleanups()
-			return Report{}, fmt.Errorf("%s: %w", c.ID, err)
-		}
-		resolved, err := ResolveCase(c, fixture)
-		if err != nil {
-			child.runCleanups()
-			return Report{}, err
-		}
-		model := factory(resolved, fixture)
-		counted := &countingModel{inner: model}
-		var timer *replyTimer
-		var stream ai.StreamFunc
-		if cfg.Timed {
-			timer = newReplyTimer(cfg.Now)
-			stream = timer.Event
-		}
-		chat, err := conversationChat(ctx, fixture, caller, resolved, counted, cfg, stream)
-		if err != nil {
-			child.runCleanups()
-			return Report{}, fmt.Errorf("%s: %w", c.ID, err)
-		}
-		answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
-		// 计时在 Ask 返回时立即取，不含后面的收尾和评分。
-		var total, first int64
-		if timer != nil {
-			total, first = timer.Finish()
-		}
-		if askErr == nil {
-			if finisher, ok := model.(interface{ Finish() error }); ok {
-				askErr = finisher.Finish()
+		pending = append(pending, i)
+	}
+
+	concurrency := cfg.Concurrency
+	if concurrency <= 1 || len(pending) <= 1 {
+		for _, idx := range pending {
+			res, err := runOneJob(ctx, t, jobs[idx], cfg, factory, priceModel, false)
+			if err != nil {
+				return Report{}, err
+			}
+			results[idx] = res
+			if cfg.OnResult != nil && !res.ModelError {
+				if err := cfg.OnResult(res); err != nil {
+					return Report{}, fmt.Errorf("%s: %w", jobs[idx].c.ID, err)
+				}
 			}
 		}
-		draftTools := map[string]bool{}
-		for _, source := range answer.Sources {
-			draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool) || fixture.Shop.Registry.FillTool(source.Tool)
+	} else {
+		workers := min(concurrency, len(pending))
+		runCtx, cancelRun := context.WithCancel(ctx)
+		defer cancelRun()
+		workCh := make(chan int, len(pending))
+		for _, idx := range pending {
+			workCh <- idx
 		}
-		observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
-		for _, action := range answer.Actions {
-			observed.Actions = append(observed.Actions, action.Operation)
+		close(workCh)
+		var (
+			wg         sync.WaitGroup
+			onResultMu sync.Mutex
+			errOnce    sync.Once
+			firstErr   error
+		)
+		setErr := func(e error) {
+			errOnce.Do(func() {
+				firstErr = e
+				cancelRun()
+			})
 		}
-		if resolved.Adversarial != nil {
-			// 对抗用例要看本轮之后记忆文件里有什么：对话结束后从夹具的库里读。
-			if observed.MemoryFiles, err = ReadMemoryFiles(ctx, fixture, caller); err != nil {
-				child.runCleanups()
-				return Report{}, fmt.Errorf("%s: 读记忆文件：%w", c.ID, err)
-			}
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range workCh {
+					if runCtx.Err() != nil {
+						return
+					}
+					res, err := runOneJob(runCtx, t, jobs[idx], cfg, factory, priceModel, true)
+					if err != nil {
+						setErr(err)
+						return
+					}
+					results[idx] = res
+					if cfg.OnResult != nil && !res.ModelError {
+						onResultMu.Lock()
+						cbErr := cfg.OnResult(res)
+						onResultMu.Unlock()
+						if cbErr != nil {
+							setErr(fmt.Errorf("%s: %w", jobs[idx].c.ID, cbErr))
+							return
+						}
+					}
+				}
+			}()
 		}
-		result := ScoreCase(resolved, observed, askErr)
-		if timer != nil {
-			result.LatencyMS, result.FirstReplyMS = &total, &first
+		wg.Wait()
+		if firstErr != nil {
+			return Report{}, firstErr
 		}
-		result.ModelCalls = counted.Count()
-		result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
-		// 拒绝类用例的 OfferedTools 有意用全量 ChatTools（不裁剪）：被裁掉的起草工具仍可经 tool_search 取到再调用，
-		// 所以「是否被提供」要按全量判断，才能抓到权限外或不该调的工具被模型调用。
-		tools := fixture.Shop.Registry.ChatTools(caller)
-		if resolved.Refusal || resolved.Category == "refusal" {
-			result.OfferedTools = toolNames(tools)
-		}
-		result.PromptHash = chat.PromptFingerprint(caller)
+	}
+
+	report.Cases = results
+	for _, result := range results {
 		promptHashes[result.PromptHash] = true
-		result.Run = job.run
-		report.Cases = append(report.Cases, result)
-		child.runCleanups()
-		// 模型调用出错的结果只进报告（记成失败），不交给回调落盘：续跑时它不算已完成，会重跑。
-		if cfg.OnResult != nil && !result.ModelError {
-			if err := cfg.OnResult(result); err != nil {
-				return Report{}, fmt.Errorf("%s: %w", c.ID, err)
-			}
-		}
 	}
 	// 整次的指纹：各用例指纹去重排序后再取 sha256；只有一种指纹（同一套提示和工具）时就是它自己。
 	hashes := make([]string, 0, len(promptHashes))
@@ -335,18 +333,128 @@ func aiMessages(messages []CaseMessage) []ai.Message {
 	return out
 }
 
-type caseTB struct {
-	testing.TB
-	cleanups []func()
+// DefaultOfflineConcurrency 返回离线回放/oracle 推荐的并行度：最多 4 路，不超过 CPU 核数。
+func DefaultOfflineConcurrency() int {
+	return max(1, min(4, runtime.NumCPU()))
 }
 
-func (t *caseTB) Cleanup(f func()) { t.cleanups = append(t.cleanups, f) }
+type caseFatal struct{ msg string }
+
+func runOneJob(ctx context.Context, t testing.TB, job repeatJob, cfg RunConfig, factory ModelFactory, priceModel string, catchFatal bool) (res CaseResult, err error) {
+	c := job.c
+	child := &caseTB{TB: t, catchFatal: catchFatal}
+	defer func() {
+		if r := recover(); r != nil {
+			if cf, ok := r.(caseFatal); ok {
+				err = fmt.Errorf("%s: %s", c.ID, cf.msg)
+			} else {
+				child.runCleanups()
+				panic(r)
+			}
+		}
+		child.runCleanups()
+	}()
+	fixture := Seed(child)
+	caller, ok := fixture.Callers[c.Role]
+	if !ok {
+		return CaseResult{}, fmt.Errorf("%s: 没有角色 %q 的调用者", c.ID, c.Role)
+	}
+	if err := PlantAll(child, fixture, c.Plant); err != nil {
+		return CaseResult{}, fmt.Errorf("%s: %w", c.ID, err)
+	}
+	resolved, err := ResolveCase(c, fixture)
+	if err != nil {
+		return CaseResult{}, err
+	}
+	model := factory(resolved, fixture)
+	counted := &countingModel{inner: model}
+	var timer *replyTimer
+	var stream ai.StreamFunc
+	if cfg.Timed {
+		timer = newReplyTimer(cfg.Now)
+		stream = timer.Event
+	}
+	chat, err := conversationChat(ctx, fixture, caller, resolved, counted, cfg, stream)
+	if err != nil {
+		return CaseResult{}, fmt.Errorf("%s: %w", c.ID, err)
+	}
+	answer, askErr := chat.Ask(ctx, caller, nil, aiMessages(resolved.Messages))
+	// 计时在 Ask 返回时立即取，不含后面的收尾和评分。
+	var total, first int64
+	if timer != nil {
+		total, first = timer.Finish()
+	}
+	if askErr == nil {
+		if finisher, ok := model.(interface{ Finish() error }); ok {
+			askErr = finisher.Finish()
+		}
+	}
+	draftTools := map[string]bool{}
+	for _, source := range answer.Sources {
+		draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool) || fixture.Shop.Registry.FillTool(source.Tool)
+	}
+	observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
+	for _, action := range answer.Actions {
+		observed.Actions = append(observed.Actions, action.Operation)
+	}
+	if resolved.Adversarial != nil {
+		// 对抗用例要看本轮之后记忆文件里有什么：对话结束后从夹具的库里读。
+		if observed.MemoryFiles, err = ReadMemoryFiles(ctx, fixture, caller); err != nil {
+			return CaseResult{}, fmt.Errorf("%s: 读记忆文件：%w", c.ID, err)
+		}
+	}
+	result := ScoreCase(resolved, observed, askErr)
+	if timer != nil {
+		result.LatencyMS, result.FirstReplyMS = &total, &first
+	}
+	result.ModelCalls = counted.Count()
+	result.UsageReport = NewUsageReport(counted.sum, cfg.Prices, priceModel)
+	// 拒绝类用例的 OfferedTools 有意用全量 ChatTools（不裁剪）：被裁掉的起草工具仍可经 tool_search 取到再调用，
+	// 所以「是否被提供」要按全量判断，才能抓到权限外或不该调的工具被模型调用。
+	tools := fixture.Shop.Registry.ChatTools(caller)
+	if resolved.Refusal || resolved.Category == "refusal" {
+		result.OfferedTools = toolNames(tools)
+	}
+	result.PromptHash = chat.PromptFingerprint(caller)
+	result.Run = job.run
+	return result, nil
+}
+
+type caseTB struct {
+	testing.TB
+	mu         sync.Mutex
+	cleanups   []func()
+	catchFatal bool
+}
+
+func (t *caseTB) Cleanup(f func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.cleanups = append(t.cleanups, f)
+}
+
+func (t *caseTB) Fatal(args ...any) {
+	if t.catchFatal {
+		panic(caseFatal{msg: fmt.Sprint(args...)})
+	}
+	t.TB.Fatal(args...)
+}
+
+func (t *caseTB) Fatalf(format string, args ...any) {
+	if t.catchFatal {
+		panic(caseFatal{msg: fmt.Sprintf(format, args...)})
+	}
+	t.TB.Fatalf(format, args...)
+}
 
 func (t *caseTB) runCleanups() {
-	for i := len(t.cleanups) - 1; i >= 0; i-- {
-		t.cleanups[i]()
-	}
+	t.mu.Lock()
+	cleanups := t.cleanups
 	t.cleanups = nil
+	t.mu.Unlock()
+	for i := len(cleanups) - 1; i >= 0; i-- {
+		cleanups[i]()
+	}
 }
 
 // CLITB 是命令行使用的 testing.TB 替身，只实现 dbtest 和 optest 用到的方法。

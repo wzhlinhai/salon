@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"math/big"
 	"reflect"
 	"strings"
@@ -56,13 +57,16 @@ func TestEvalCasesValid(t *testing.T) {
 func TestEvalOracleScoresPerfect(t *testing.T) {
 	suite := mustSuite(t)
 	recorder := NewRecorder()
+	var resultsMu sync.Mutex
 	toolResults := map[string]*toolResultModel{}
 	factory := func(c Case, f *Fixture) ai.Model {
 		model := &toolResultModel{inner: NewOracle(c, f)}
+		resultsMu.Lock()
 		toolResults[c.ID] = model
+		resultsMu.Unlock()
 		return recorder.Model(c, f, model)
 	}
-	report, err := Run(context.Background(), t, suite, RunConfig{ModelName: "oracle", BaseURLHost: "offline"}, factory)
+	report, err := Run(context.Background(), t, suite, RunConfig{ModelName: "oracle", BaseURLHost: "offline", Concurrency: DefaultOfflineConcurrency()}, factory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +161,9 @@ func replayRun(t testing.TB, suite *Suite, cassette *Cassette, cfg RunConfig) (R
 	replay := NewReplay(cassette)
 	factory := func(c Case, f *Fixture) ai.Model { return replay.Model(c, f) }
 	cfg.ModelName, cfg.BaseURLHost = "replay", "offline"
+	if cfg.Concurrency == 0 {
+		cfg.Concurrency = DefaultOfflineConcurrency()
+	}
 	return Run(context.Background(), t, suite, cfg, factory)
 }
 
@@ -358,8 +365,8 @@ func TestEvalReplayMismatch(t *testing.T) {
 func TestEvalFixturesAreIsolated(t *testing.T) {
 	first := Seed(t)
 	second := Seed(t)
-	if first.Shop.Res.TenantID == second.Shop.Res.TenantID {
-		t.Fatal("fixtures share a tenant")
+	if first.Shop.Pool.Config().ConnConfig.Database == second.Shop.Pool.Config().ConnConfig.Database {
+		t.Fatal("fixtures share a database")
 	}
 	params := map[string]any{
 		"customer_id": first.Refs["customer:王姐"], "gender": "female", "designated": true,
@@ -675,7 +682,8 @@ func TestEvalResolveCaseDoesNotMutateSuite(t *testing.T) {
 		t.Fatal("case not found")
 	}
 	first := Seed(t)
-	second := Seed(t)
+	second := &Fixture{Now: first.Now, Refs: maps.Clone(first.Refs)}
+	second.Refs["customer:王姐"] = uuid.NewString()
 	firstResolved, err := ResolveCase(original, first)
 	if err != nil {
 		t.Fatal(err)
