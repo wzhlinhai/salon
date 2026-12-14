@@ -261,8 +261,8 @@ function itemMeta(item: Item) {
             <USwitch v-model="discountable" label="可以打折" />
           </div>
           <FieldGroup label="项目岗位">
-            <div v-for="(row, index) in positionRows" :key="index" class="flex items-center gap-2" data-testid="position-row">
-              <USelect v-model="row.position_id" :aria-label="`岗位${index + 1}`" :items="positionOptions(index)" placeholder="选择岗位" class="min-w-0 flex-1" />
+            <div v-for="(row, index) in positionRows" :key="index" class="flex flex-wrap items-center gap-2" data-testid="position-row">
+              <USelect v-model="row.position_id" :aria-label="`岗位${index + 1}`" :items="positionOptions(index)" placeholder="选择岗位" class="min-w-36 flex-1" />
               <UCheckbox v-model="row.required" label="必填" />
               <UInput v-model="row.share_percent" type="number" min="0" max="100" placeholder="比例 %" class="w-24" :aria-label="`岗位${index + 1}比例`" />
               <UButton :disabled="index === 0" icon="i-lucide-arrow-up" color="neutral" variant="ghost" aria-label="上移" @click="move(index, -1)" />

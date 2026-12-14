@@ -9,6 +9,28 @@ const api = useApi()
 const { can } = useMe()
 const visible = computed(() => reportCatalog.filter(r => can(r.permission)))
 
+const REPORT_GROUPS: { key: string, label: string, keys: string[] }[] = [
+  { key: 'revenue', label: '营收与欠款', keys: ['business', 'items', 'debts'] },
+  { key: 'cards', label: '卡项与储值', keys: ['cards', 'stored-value', 'card-balances'] },
+  { key: 'people', label: '员工与客源', keys: ['staff', 'wages', 'sources', 'trends', 'usage'] }
+]
+
+const reportGroups = computed(() => {
+  const byKey = new Map(visible.value.map(r => [r.key, r]))
+  const used = new Set<string>()
+  const out: { key: string, label: string, items: typeof visible.value }[] = []
+  for (const group of REPORT_GROUPS) {
+    const items = group.keys.map(k => byKey.get(k)).filter((r): r is NonNullable<typeof r> => !!r)
+    if (items.length) {
+      for (const item of items) used.add(item.key)
+      out.push({ key: group.key, label: group.label, items })
+    }
+  }
+  const rest = visible.value.filter(r => !used.has(r.key))
+  if (rest.length) out.push({ key: 'other', label: '其他', items: rest })
+  return out
+})
+
 const figures = ref<Partial<MonthFigures>>({})
 const linkFigures = ref<Record<string, string>>({})
 const days = ref<{ day: string, revenue: number }[]>([])
@@ -146,15 +168,20 @@ onMounted(() => {
 
     <section v-if="visible.length">
       <h2 class="sec">全部报表</h2>
-      <nav class="flex flex-col" aria-label="报表" data-testid="report-list">
-        <PageLink
-          v-for="r in visible"
-          :key="r.key"
-          :to="`/reports/${r.key}`"
-          :label="r.label"
-          :description="r.description"
-          :figure="linkFigures[r.key]"
-        />
+      <nav class="space-y-4" aria-label="报表" data-testid="report-list">
+        <div v-for="group in reportGroups" :key="group.key" :data-report-group="group.key">
+          <h3 v-if="reportGroups.length > 1" class="mb-1 text-meta font-medium text-muted">{{ group.label }}</h3>
+          <div class="flex flex-col">
+            <PageLink
+              v-for="r in group.items"
+              :key="r.key"
+              :to="`/reports/${r.key}`"
+              :label="r.label"
+              :description="r.description"
+              :figure="linkFigures[r.key]"
+            />
+          </div>
+        </div>
       </nav>
     </section>
     <EmptyState v-else title="没有可看的报表" hint="看报表要相应的权限，找老板开通" />
