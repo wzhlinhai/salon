@@ -176,10 +176,12 @@ test('无营业日的实点和备注要单独保存，清零可以直接进入�
   await cash.fill('50')
   await expect(save).toBeVisible()
   await expect(seal).toHaveCount(0)
-  await cash.fill('0.00')
+  // 无营业又没差额时备注框收起；先在有差额时写下备注，实点改回 0 后备注仍在、仍要先保存。
   await note.fill('有一笔待核对')
+  await cash.fill('0.00')
   await expect(save).toBeVisible()
   await note.fill('  ')
+  await expect(note).toHaveCount(0)
   await seal.click()
   await confirm.getByRole('button', { name: '取消' }).click()
   await expect(confirm).toHaveCount(0)
