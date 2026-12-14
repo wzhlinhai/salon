@@ -174,7 +174,13 @@ const pageWidth = computed(() => [
 ])
 // 宽度只有两档（DESIGN.md）：铺满，或 width: 'narrow' 的 800 窄栏。大屏左边一律留 96px、右边一律留 48px，
 // 各页标题对齐、右边缘也对齐，不再给宽表单开一档。工作台页顶距收到 16：首屏要留给排班列和收银单。
-const panelBody = computed(() => `px-4 pt-5 pb-16 sm:px-12 sm:pb-24 xl:ps-24 ${route.meta.workbench ? 'sm:pt-4' : 'sm:pt-10'}`)
+const panelBody = computed(() => {
+  const top = route.meta.workbench ? 'sm:pt-4' : 'sm:pt-10'
+  // 预约页的网格自带底部留白并占满视口高度，外层不再叠 96px 底距，避免出现内外双滚动条。
+  const bottom = route.path === '/bookings' ? 'pb-4 sm:pb-6' : 'pb-16 sm:pb-24'
+  // 桌面端右侧留 80px 给右下角「问 AI」浮钮让道，表格/列表最右列不再被圆钮压住。
+  return `px-4 pt-5 ${bottom} sm:px-12 lg:pe-20 xl:ps-24 ${top}`
+})
 const pageDescription = computed(() => String(route.meta.description || ''))
 
 const pageIcon = computed(() => {
@@ -189,6 +195,17 @@ const parentCrumb = computed(() => {
   return null
 })
 
+// 侧栏滚动区：进入或切换页面后，把高亮项滚进可视区，免得底部的「设置」被固定个人栏挡住。
+const sidebarNav = useTemplateRef<HTMLElement>('sidebarNav')
+
+function revealActiveNav() {
+  nextTick(() => {
+    sidebarNav.value?.querySelector('.side-on')?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+onMounted(revealActiveNav)
+watch(() => route.path, revealActiveNav)
 // 侧栏顶上的门店名，第一个字做标志；设置页改名后同一份状态跟着变。
 const storeName = useState('store-name', () => '')
 
@@ -301,7 +318,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto text-xs text-muted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
           </NuxtLink>
 
-          <nav data-testid="sidebar-nav" aria-label="主导航" class="flex flex-col gap-px">
+          <nav ref="sidebarNav" data-testid="sidebar-nav" aria-label="主导航" class="flex flex-col gap-px">
             <template v-for="group in navGroups" :key="group.label">
               <button
                 type="button"
@@ -374,7 +391,7 @@ onBeforeUnmount(() => clearInterval(draftTimer))
                 aria-label="问 AI"
                 title="问 AI"
                 data-testid="ai-fab"
-                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-5 lg:bottom-5 lg:z-40 lg:size-12 lg:bg-white lg:shadow-lift"
+                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-4 lg:bottom-4 lg:z-40 lg:size-11 lg:bg-white lg:shadow-lift"
                 @click="aiOpen = true"
               >
                 <AiMark class="size-7 lg:size-8" />
@@ -387,7 +404,11 @@ onBeforeUnmount(() => clearInterval(draftTimer))
             <!-- 页头：后台页上画下字；工作台页（收银、预约、轮牌）站着用，不放插画，大标题只留给读屏（侧栏和面包屑已经写了是哪页），首屏让给下面的列（设计审查 P2-19）。 -->
             <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右，有没有说明都一样高；窄屏折到标题下面。工作台页的大标题只给读屏，这里用 ms-auto 把它推到右边。 -->
             <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
-            <header v-show="showPageHeader" :class="route.meta.workbench ? 'mb-3' : 'mb-5'" data-testid="page-header">
+            <header
+              v-show="showPageHeader"
+              :class="route.meta.workbench ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-5'"
+              data-testid="page-header"
+            >
               <SpotArt v-if="route.meta.art && !route.meta.workbench" :name="route.meta.art" class="-ml-1 mb-1 w-[60px]" data-testid="page-art" />
               <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
                 <h1 v-if="route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>

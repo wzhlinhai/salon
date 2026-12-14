@@ -374,20 +374,21 @@ async function handover() {
         <div class="ms-auto flex items-center gap-1 max-sm:w-full max-sm:gap-0.5">
           <UInput
             v-model="query"
+            :size="compact ? undefined : 'sm'"
             icon="i-lucide-search"
             aria-label="搜索顾客"
             aria-description="可输入姓名、手机号或后四位"
-            :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索'"
-            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56' : 'w-24 focus-within:w-56'"
+            :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索顾客'"
+            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56 transition-[width]' : 'w-40 transition-[width] focus-within:w-56'"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
             @keydown.enter="search"
           />
           <UDropdownMenu :items="filterItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
+            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
           </UDropdownMenu>
           <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
+            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
           </UDropdownMenu>
           <UButton v-if="compact && can('customer.edit')" class="px-2" aria-label="新建顾客" @click="createOpen = true">新建</UButton>
         </div>
@@ -406,7 +407,7 @@ async function handover() {
             <UIcon name="i-lucide-x" class="size-3.5" />
           </button>
         </span>
-        <span class="ms-auto text-meta text-muted tabular-nums" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
+        <span class="text-meta text-muted tabular-nums" :class="(responsibleName || sort !== defaultSort) && 'ms-auto'" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
       </div>
     </div>
 

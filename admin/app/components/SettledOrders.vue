@@ -204,7 +204,7 @@ async function submitVoid() {
     v-for="order in orders"
     :key="order.id"
     :data-settled-order="order.id"
-    class="group/row border-t border-default px-3 py-2 first:border-t-0"
+    class="group/row border-t border-default px-3 py-2 transition-colors first:border-t-0 hover:bg-hover"
     :class="order.status === 'voided' ? 'text-muted' : ''"
   >
     <div class="flex items-center justify-between gap-2 text-sm">

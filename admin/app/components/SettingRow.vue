@@ -16,8 +16,8 @@ defineEmits<{ edit: [] }>()
       <p class="text-meta text-pretty text-muted">{{ setting.hint }}</p>
     </div>
     <div class="flex-1 md:w-64 md:flex-none md:text-right">
-      <p>{{ settingValueText(setting, setting.value) }}</p>
-      <p class="text-meta text-muted">{{ setting.is_default ? '系统默认' : `${setting.effective_from} 起` }}</p>
+      <p :class="setting.is_default ? 'text-muted' : 'font-medium text-default'">{{ settingValueText(setting, setting.value) }}</p>
+      <p class="text-meta" :class="setting.is_default ? 'text-dimmed' : 'text-muted'">{{ setting.is_default ? '系统默认' : `${setting.effective_from} 起` }}</p>
       <p v-for="u in setting.upcoming" :key="u.effective_from" class="mt-1 text-meta text-muted">
         <span class="tag bg-tag-yellow">已安排</span>
         {{ u.effective_from }} 起改为 {{ settingValueText(setting, u.value) }}{{ u.is_default ? '（系统默认）' : '' }}

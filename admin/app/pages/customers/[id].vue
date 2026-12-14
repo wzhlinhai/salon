@@ -613,7 +613,10 @@ onBeforeUnmount(() => {
               <span class="tabular-nums">{{ customer.phone || '未留手机号' }}</span>
               <span aria-hidden="true">·</span>
               <UDropdownMenu v-if="can('customer.assign') && !customer.merged_into" :items="responsibleItems">
-                <button type="button" class="hover:underline focus-visible:underline" data-testid="customer-responsible">{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</button>
+                <button type="button" class="-mx-1 inline-flex items-center gap-0.5 rounded-md px-1 hover:bg-hover hover:text-default focus-visible:underline" data-testid="customer-responsible">
+                  <span>{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</span>
+                  <UIcon name="i-lucide-chevron-down" class="size-3.5 text-dimmed" aria-hidden="true" />
+                </button>
               </UDropdownMenu>
               <span v-else>{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</span>
               <template v-if="rhythm">
@@ -699,7 +702,7 @@ onBeforeUnmount(() => {
               <CustomerRedPackets :id="customer.id" ref="redPackets" />
             </template>
             <section data-testid="customer-memory">
-              <h2 class="flex h-7 items-center text-meta text-muted">顾客偏好</h2>
+              <h2 class="mb-2 flex h-7 items-center text-base font-semibold text-default">顾客偏好</h2>
               <div class="divide-y divide-default text-sm">
                 <div v-for="field in memoryFields" :key="field.key" :data-memory="field.key" class="py-2">
                   <template v-if="memoryEditing === field.key">
@@ -717,7 +720,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
             <section v-if="customer.active_safety_labels.length" data-testid="customer-labels">
-              <h2 class="flex h-7 items-center text-meta text-muted">安全标签</h2>
+              <h2 class="mb-2 flex h-7 items-center text-base font-semibold text-default">安全标签</h2>
               <div v-for="l in customer.active_safety_labels" :key="l.id" class="group/row flex items-start gap-3 border-t border-default py-2 text-sm first-of-type:border-t-0">
                 <span class="tag bg-tag-red shrink-0">{{ labelNames[l.kind] }}</span>
                 <div class="min-w-0 flex-1 space-y-0.5">

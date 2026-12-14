@@ -874,15 +874,12 @@ function actorLabel(actor: Actor) {
 
 <template>
   <div class="space-y-4">
-    <PageActions>
-      <UButton @click="newBooking">新建预约</UButton>
-    </PageActions>
     <div class="flex flex-wrap items-center gap-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
         <UButton color="neutral" variant="outline" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
-        <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
-        <UButton icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
+        <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
+        <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
       </div>
       <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
       <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
@@ -890,13 +887,16 @@ function actorLabel(actor: Actor) {
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <DateInput v-model="day" size="sm" aria-label="营业日" class="ms-2 w-36" />
-      <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="ms-auto" />
-      <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
+      <div class="ms-auto flex items-center gap-3">
+        <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
+        <span v-if="loading" class="inline-flex items-center text-muted" role="status" aria-live="polite"><UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" /><span class="sr-only">加载中</span></span>
+        <UButton @click="newBooking">新建预约</UButton>
+      </div>
     </div>
 
     <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
     <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
-    <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-15.5rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
+    <div v-else-if="businessDate" ref="grid" class="box h-[calc(100dvh-10rem)] min-h-96 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
       <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">

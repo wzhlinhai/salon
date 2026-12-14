@@ -67,17 +67,19 @@ async function onVoided(order: Order) {
 <template>
   <section data-testid="settled-orders">
     <!-- 收成一行（样稿 02）：结了几单、收了多少；点开才列明细，撤单、改做的人、收款记录都在明细里。 -->
-    <button
-      type="button"
-      class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-hover"
-      :aria-expanded="expanded"
-      aria-controls="settled-list"
-      data-testid="settled-toggle"
-      @click="expanded = !expanded"
-    >
-      <span class="tabular-nums">{{ summary }}</span>
-      <UIcon name="i-lucide-chevron-right" class="ms-auto size-4 transition-transform" :class="expanded && 'rotate-90'" aria-hidden="true" />
-    </button>
+    <div class="-mx-2">
+      <button
+        type="button"
+        class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-hover"
+        :aria-expanded="expanded"
+        aria-controls="settled-list"
+        data-testid="settled-toggle"
+        @click="expanded = !expanded"
+      >
+        <span class="tabular-nums">{{ summary }}</span>
+        <UIcon name="i-lucide-chevron-right" class="ms-auto size-4 transition-transform" :class="expanded && 'rotate-90'" aria-hidden="true" />
+      </button>
+    </div>
     <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
       <ListSkeleton v-if="loading && !orders.length" :rows="3" />
       <LoadError v-else-if="loadError" title="今日已结订单没读出来" :hint="loadError" @retry="load()" />
