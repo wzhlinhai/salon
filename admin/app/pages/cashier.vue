@@ -246,7 +246,7 @@ function syncOpenOrder(order: Order) {
   if (index !== -1) openOrders.value[index] = order
 }
 
-// 窄屏一栏时当前单排在整张进行中列表下面（设计审查 P2-20 手机宽度）：点了一张单就把它滚到眼前，不用往下找。
+// 窄屏小票排在挂单之后；宽屏长列表也可能把右侧小票滚到屏幕外。
 const panelBox = useTemplateRef<HTMLElement>('panelBox')
 
 async function selectOrder(order: Order, fromPicker = false) {
@@ -264,7 +264,15 @@ async function selectOrder(order: Order, fromPicker = false) {
 }
 
 function scrollToOrder() {
-  if (!window.matchMedia('(min-width: 1024px)').matches) panelBox.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  const box = panelBox.value
+  if (!box) return
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+  if (window.matchMedia('(min-width: 1024px)').matches) {
+    // 宽屏只有标题出视区时才移动，不打断两栏同时可见时的操作。
+    box.querySelector('h2')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior })
+  } else {
+    box.scrollIntoView({ block: 'start', inline: 'nearest', behavior })
+  }
 }
 
 function focusPickedOrder() {
