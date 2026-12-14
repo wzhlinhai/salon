@@ -62,26 +62,29 @@ for (const failAlias of [false, true]) {
 
 test('同一顾客关窗重开：只写提交的别名，不关闭新表单', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `顾客${uniqueSuffix()}`, phone: uniquePhone() })
+  const suffix = uniqueSuffix()
+  const saved = `已提交${suffix}`
+  const draft = `新草稿${suffix}`
+  const { customer } = await api(token, 'create_customer', { name: `顾客${suffix}`, phone: uniquePhone() })
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${customer.id}`)
   const edit = page.getByRole('button', { name: '修改资料', exact: true })
   const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   const held = await holdResponse(page, 'update_customer_profile')
   await edit.click()
-  await addAlias(dialog, '已提交的称呼')
+  await addAlias(dialog, saved)
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await held.ready
   await dialog.getByRole('button', { name: '取消' }).click()
   await expect(dialog).toHaveCount(0)
   await edit.click()
-  await addAlias(dialog, '新草稿的称呼')
+  await addAlias(dialog, draft)
   held.release()
-  await expect(page.getByTestId('customer-aliases')).toHaveText('也叫 已提交的称呼')
+  await expect(page.getByTestId('customer-aliases')).toHaveText(`也叫 ${saved}`)
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('新草稿的称呼')
+  await expect(dialog).toContainText(draft)
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-  expect((await api(token, 'get_customer', { id: customer.id })).aliases).toEqual(['已提交的称呼'])
+  expect((await api(token, 'get_customer', { id: customer.id })).aliases).toEqual([saved])
 })
 
 test('切换业绩区间后，不能用旧表的员工行打开新期间的明细', async ({ page }) => {
