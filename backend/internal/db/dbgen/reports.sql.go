@@ -1061,9 +1061,16 @@ func (q *Queries) ReportCardBalanceTotals(ctx context.Context, arg ReportCardBal
 }
 
 const reportCardBalances = `-- name: ReportCardBalances :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 latest AS (
@@ -1078,7 +1085,7 @@ typed AS (
          row_number() OVER (PARTITION BY latest.card_id ORDER BY u.business_date DESC,u.at DESC,u.id DESC) AS rn
   FROM cards c
   JOIN latest ON latest.card_id=c.id
-  LEFT JOIN card_upgrades u ON u.tenant_id=c.tenant_id AND u.card_id=c.id AND u.business_date <= $2::date
+  LEFT JOIN type_changes u ON u.tenant_id=c.tenant_id AND u.card_id=c.id AND u.business_date <= $2::date
   LEFT JOIN first_types ft ON ft.card_id=c.id
   WHERE c.store_id=$1
 )
@@ -1118,9 +1125,16 @@ func (q *Queries) ReportCardBalances(ctx context.Context, arg ReportCardBalances
 }
 
 const reportCardConsumption = `-- name: ReportCardConsumption :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 typed AS (
@@ -1129,7 +1143,7 @@ typed AS (
          row_number() OVER (PARTITION BY l.id ORDER BY u.at DESC,u.id DESC) AS rn
   FROM card_ledger l
   JOIN cards c ON c.tenant_id=l.tenant_id AND c.id=l.card_id
-  LEFT JOIN card_upgrades u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
+  LEFT JOIN type_changes u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
   LEFT JOIN first_types ft ON ft.card_id=l.card_id
   WHERE l.store_id=$1 AND l.business_date BETWEEN $2::date AND $3::date
     AND l.kind IN ('consume','void','aftersale_refund')
@@ -1174,9 +1188,16 @@ func (q *Queries) ReportCardConsumption(ctx context.Context, arg ReportCardConsu
 }
 
 const reportCardCounts = `-- name: ReportCardCounts :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 typed AS (
@@ -1185,7 +1206,7 @@ typed AS (
          row_number() OVER (PARTITION BY l.id ORDER BY u.at DESC,u.id DESC) AS rn
   FROM card_count_ledger l
   JOIN cards c ON c.tenant_id=l.tenant_id AND c.id=l.card_id
-  LEFT JOIN card_upgrades u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
+  LEFT JOIN type_changes u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
   LEFT JOIN first_types ft ON ft.card_id=l.card_id
   WHERE l.store_id=$1 AND l.business_date BETWEEN $2::date AND $3::date
     AND l.kind IN ('consume','void')
@@ -1233,9 +1254,16 @@ func (q *Queries) ReportCardCounts(ctx context.Context, arg ReportCardCountsPara
 }
 
 const reportCardRefunds = `-- name: ReportCardRefunds :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 typed AS (
@@ -1244,7 +1272,7 @@ typed AS (
          row_number() OVER (PARTITION BY r.id ORDER BY u.at DESC,u.id DESC) AS rn
   FROM card_refunds r
   JOIN cards c ON c.tenant_id=r.tenant_id AND c.id=r.card_id
-  LEFT JOIN card_upgrades u ON u.tenant_id=r.tenant_id AND u.card_id=r.card_id AND u.at <= r.at
+  LEFT JOIN type_changes u ON u.tenant_id=r.tenant_id AND u.card_id=r.card_id AND u.at <= r.at
   LEFT JOIN first_types ft ON ft.card_id=r.card_id
   WHERE r.store_id=$1 AND r.business_date BETWEEN $2::date AND $3::date
 )
@@ -1286,9 +1314,16 @@ func (q *Queries) ReportCardRefunds(ctx context.Context, arg ReportCardRefundsPa
 }
 
 const reportCardRemainingCounts = `-- name: ReportCardRemainingCounts :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 latest AS (
@@ -1303,7 +1338,7 @@ typed AS (
          row_number() OVER (PARTITION BY latest.card_id,latest.item_id ORDER BY u.business_date DESC,u.at DESC,u.id DESC) AS rn
   FROM cards c
   JOIN latest ON latest.card_id=c.id
-  LEFT JOIN card_upgrades u ON u.tenant_id=c.tenant_id AND u.card_id=c.id AND u.business_date <= $2::date
+  LEFT JOIN type_changes u ON u.tenant_id=c.tenant_id AND u.card_id=c.id AND u.business_date <= $2::date
   LEFT JOIN first_types ft ON ft.card_id=c.id
   WHERE c.store_id=$1
 )
@@ -1343,9 +1378,16 @@ func (q *Queries) ReportCardRemainingCounts(ctx context.Context, arg ReportCardR
 }
 
 const reportCardSales = `-- name: ReportCardSales :many
-WITH first_types AS (
+WITH type_changes AS (
+  SELECT u.tenant_id,u.card_id,u.at,u.id,u.business_date,u.type_before,u.type_after
+  FROM card_upgrades u WHERE u.store_id=$1
+  UNION ALL
+  SELECT a.tenant_id,a.card_id,a.at,a.id,a.business_date,a.card_type_before,a.card_type_after
+  FROM card_adjustments a WHERE a.store_id=$1 AND a.card_type_before IS NOT NULL AND a.card_type_after IS NOT NULL
+),
+first_types AS (
   SELECT DISTINCT ON (u.card_id) u.card_id,u.type_before
-  FROM card_upgrades u
+  FROM type_changes u
   ORDER BY u.card_id,u.at,u.id
 ),
 typed AS (
@@ -1354,7 +1396,7 @@ typed AS (
          row_number() OVER (PARTITION BY l.id ORDER BY u.at DESC,u.id DESC) AS rn
   FROM card_ledger l
   JOIN cards c ON c.tenant_id=l.tenant_id AND c.id=l.card_id
-  LEFT JOIN card_upgrades u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
+  LEFT JOIN type_changes u ON u.tenant_id=l.tenant_id AND u.card_id=l.card_id AND u.at <= l.at
   LEFT JOIN first_types ft ON ft.card_id=l.card_id
   WHERE l.store_id=$1 AND l.business_date BETWEEN $2::date AND $3::date
     AND l.kind IN ('open','recharge','upgrade')
@@ -1386,6 +1428,7 @@ type ReportCardSalesRow struct {
 	Upgrade           string
 }
 
+// 升级和改卡类型的调整单共同组成历史。流水按发生时刻归属，余额、次数按期末营业日归属。
 func (q *Queries) ReportCardSales(ctx context.Context, arg ReportCardSalesParams) ([]ReportCardSalesRow, error) {
 	rows, err := q.db.Query(ctx, reportCardSales, arg.StoreID, arg.DateFrom, arg.DateTo)
 	if err != nil {
