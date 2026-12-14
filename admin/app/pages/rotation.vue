@@ -569,13 +569,19 @@ function onMembersSaved() {
 
 <template>
   <div class="space-y-4">
-    <PageDescriptionTail v-if="rulesText">今天的规则：{{ rulesText }}。</PageDescriptionTail>
-
-    <PageActions>
+    <div v-if="activeQueues.length > 1 || rulesText || canOperate" class="flex flex-wrap items-center gap-3">
+      <ViewTabs
+        v-if="activeQueues.length > 1"
+        :model-value="queueId"
+        :items="activeQueues.map(q => ({ key: q.id, label: q.name, count: q.members.length }))"
+        label="轮牌队列"
+        @update:model-value="pickQueue"
+      />
+      <p v-if="rulesText" class="text-meta text-muted">今天的规则：{{ rulesText }}。</p>
       <UDropdownMenu v-if="canOperate" :items="settingsMenu" :content="{ align: 'end' }">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="队列设置" />
+        <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="ms-auto" aria-label="队列设置" />
       </UDropdownMenu>
-    </PageActions>
+    </div>
 
     <ListSkeleton v-if="!queuesLoaded" />
 
@@ -588,14 +594,6 @@ function onMembersSaved() {
     </EmptyState>
 
     <template v-else>
-      <ViewTabs
-        v-if="activeQueues.length > 1"
-        :model-value="queueId"
-        :items="activeQueues.map(q => ({ key: q.id, label: q.name, count: q.members.length }))"
-        label="轮牌队列"
-        @update:model-value="pickQueue"
-      />
-
       <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
       <p v-if="rotation && !waiting.length" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
       <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都轮不到，散客可以点客，或等有人空下来</p>

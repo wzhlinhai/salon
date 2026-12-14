@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import { changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections, settingValueText } from '~/utils/settingsPages'
+import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections, settingValueText } from '~/utils/settingsPages'
 
 definePageMeta({ title: '门店设置', description: '修改从选定的日期开始执行，之前的业务和已经下的单不受影响。', art: 'sign' })
 
@@ -81,6 +81,7 @@ const rows = computed<Row[]>(() => {
   return out
 })
 const ratios = computed(() => settings.value.filter(s => isRatio(s.key)))
+const aiSubgroups = computed(() => section.value?.key === 'ai' ? aiSettingSubgroups(groupItems('ai')) : [])
 
 // 搜索：按名字和说明跨组找；有输入时右边换成结果，清空回到当前组。
 const term = ref('')
@@ -313,7 +314,7 @@ onMounted(loadSources)
         <LoadError v-if="loadError && !settings.length" title="门店设置加载失败" :hint="loadError" @retry="load()" />
 
         <section v-else-if="searching" data-testid="settings-results">
-          <h2 class="sec">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
+          <h2 class="sec mt-0! min-h-7">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
           <EmptyState v-if="!hits.length" :title="`没有找到和「${term.trim()}」有关的设置`" />
           <div v-else class="divide-y divide-default border-y border-default">
             <SettingRow v-for="s in hits" :key="s.key" :setting="s" :group-label="groupLabel(s.group)" :editable="can('settings.manage')" @edit="openEditor(s)" />
@@ -321,7 +322,7 @@ onMounted(loadSources)
         </section>
 
         <section v-else-if="section?.key === 'store'" data-setting="store_name">
-          <h2 class="sec">门店</h2>
+          <h2 class="sec mt-0! min-h-7">门店</h2>
           <div class="border-y border-default">
             <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
               <div class="min-w-0 flex-1 basis-full md:basis-0">
@@ -337,7 +338,7 @@ onMounted(loadSources)
         </section>
 
         <section v-else-if="section?.key === 'sources'" data-setting="customer_sources">
-          <h2 class="sec">顾客来源</h2>
+          <h2 class="sec mt-0! min-h-7">顾客来源</h2>
           <p class="-mt-1 mb-2 text-meta text-muted">新建顾客时选的「从哪儿来」</p>
           <div class="divide-y divide-default border-y border-default">
             <div v-for="source in sources" :key="source.id" class="flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover">
@@ -362,7 +363,7 @@ onMounted(loadSources)
         <PlatformConnections v-else-if="section?.key === 'platforms'" />
 
         <section v-else-if="section?.key === 'changes'" data-testid="settings-changes">
-          <h2 class="sec">修改记录</h2>
+          <h2 class="sec mt-0! min-h-7">修改记录</h2>
           <div class="overflow-x-auto">
             <EmptyState v-if="!changes.items.value.length" title="还没有修改过设置" />
             <table v-else class="data-table">
@@ -386,11 +387,19 @@ onMounted(loadSources)
 
         <template v-else-if="section">
           <section :data-setting-group="section.label">
-            <h2 class="sec">
+            <h2 class="sec mt-0! min-h-7">
               {{ section.label }}
               <span class="ms-auto font-normal text-dimmed tabular-nums" data-testid="settings-changed">{{ changedBySection[section.key] ? `改过 ${changedBySection[section.key]} 项` : '都是系统默认' }}</span>
             </h2>
-            <div class="divide-y divide-default border-y border-default">
+            <div v-if="section.key === 'ai'" class="space-y-6">
+              <div v-for="sub in aiSubgroups" :key="sub.key" :data-ai-subgroup="sub.key">
+                <h3 class="mb-2 text-meta font-medium text-muted">{{ sub.label }}</h3>
+                <div class="divide-y divide-default border-y border-default">
+                  <SettingRow v-for="s in sub.items" :key="s.key" :setting="s" :editable="can('settings.manage')" :class="flashKey === s.key ? 'bg-hover' : ''" @edit="openEditor(s)" />
+                </div>
+              </div>
+            </div>
+            <div v-else class="divide-y divide-default border-y border-default">
               <template v-for="row in rows" :key="row.kind === 'setting' ? row.setting.key : 'ratios'">
                 <SettingRow v-if="row.kind === 'setting'" :setting="row.setting" :editable="can('settings.manage')" :class="flashKey === row.setting.key ? 'bg-hover' : ''" @edit="openEditor(row.setting)" />
                 <div v-else data-setting="performance_ratios" class="py-3 text-sm">

@@ -162,8 +162,8 @@ const emptyTitle = computed(() => {
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex items-center gap-1">
           <UButton color="neutral" variant="outline" size="sm" :disabled="date === today" @click="date = today">今天</UButton>
-          <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
-          <UButton icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" :disabled="date >= today" @click="moveDay(1)" />
+          <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
+          <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" :disabled="date >= today" @click="moveDay(1)" />
         </div>
         <h2 class="figure" data-testid="orders-day">{{ dayTitle(date) }}</h2>
         <span v-if="summary" class="ms-1 text-meta text-muted tabular-nums" data-testid="orders-summary">{{ summary }}</span>

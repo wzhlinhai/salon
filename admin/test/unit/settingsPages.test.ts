@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections } from '~/utils/settingsPages'
+import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingSections } from '~/utils/settingsPages'
 
 const groups = [{ key: 'business', label: '营业' }, { key: 'ai', label: 'AI 提醒' }]
 
@@ -53,5 +53,26 @@ describe('matchSettings', () => {
     expect(matchSettings(items, '结束').map(s => s.key)).toEqual(['a'])
     expect(matchSettings(items, '支付方式').map(s => s.key)).toEqual(['b'])
     expect(matchSettings(items, '  ')).toEqual([])
+  })
+})
+
+describe('aiSettingSubgroups', () => {
+  it('按主题归入小节，未识别的键落到末尾「其他」不漏项', () => {
+    const sample = [
+      row('ai_daily_digest_at', '当日汇总', '', true),
+      row('ai_coupon_link_wait_minutes', '团购券检查', '', true),
+      row('ai_revisit_list_at', '回访时间', '', true),
+      row('ai_direct_rest_staff', '直接休息', '', true),
+      row('ai_daily_cost_limit_yuan', '每日上限', '', true),
+      row('ai_future_unknown_flag', '未来新项', '', true)
+    ]
+    expect(aiSettingSubgroups(sample).map(g => [g.label, g.items.map(i => i.key)])).toEqual([
+      ['通知与汇总', ['ai_daily_digest_at']],
+      ['团购与交办', ['ai_coupon_link_wait_minutes']],
+      ['回访与工资检查', ['ai_revisit_list_at']],
+      ['AI 直接执行', ['ai_direct_rest_staff']],
+      ['预算与运行限制', ['ai_daily_cost_limit_yuan']],
+      ['其他', ['ai_future_unknown_flag']]
+    ])
   })
 })

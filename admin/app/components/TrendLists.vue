@@ -83,8 +83,8 @@ async function remove(kind: Kind, row: Row) {
   <div class="space-y-8" data-testid="trend-lists">
     <LoadError v-if="error" title="行业趋势名单没有读出来" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
-    <section v-for="list in LISTS" v-else :key="list.kind" :data-setting="`trend_${list.kind}`">
-      <h2 class="sec flex items-baseline gap-2">
+    <section v-for="(list, index) in LISTS" v-else :key="list.kind" :data-setting="`trend_${list.kind}`">
+      <h2 class="sec flex items-baseline gap-2" :class="index === 0 ? 'mt-0! min-h-7' : ''">
         {{ list.title }}
         <span class="text-meta font-normal text-dimmed tabular-nums">{{ rows[list.kind].length }} / {{ limits[list.kind] }}</span>
       </h2>

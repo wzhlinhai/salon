@@ -120,6 +120,7 @@ onMounted(() => {
 <template>
   <div>
     <LoadError v-if="failed" class="mb-6" title="本月数据加载失败" :hint="failed" @retry="load()" />
+    <ListSkeleton v-else-if="!ready" :rows="4" class="mb-6" />
     <ReportBrief v-if="ready" :parts="brief" />
 
     <ReportSpark

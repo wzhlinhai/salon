@@ -580,14 +580,6 @@ usePageContext(() => ({
 
 <template>
   <div class="space-y-4">
-    <PageActions>
-      <span v-if="businessDate" class="text-meta text-muted">营业日 {{ businessDate }}</span>
-      <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」才回到顶栏、退成描边。 -->
-      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
-    </PageActions>
-
-    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
-
     <section v-if="canCustomer || canGroupbuy" class="space-y-3">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
         <UInput
@@ -606,6 +598,11 @@ usePageContext(() => ({
         <UButton type="submit" size="lg" color="neutral" variant="outline">确认</UButton>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
+        <div class="ms-auto flex items-center gap-2">
+          <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
+          <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」回到工具条、退成描边。 -->
+          <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+        </div>
       </form>
 
       <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
@@ -687,9 +684,15 @@ usePageContext(() => ({
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：挂单 → 当前单 → 今日结账，先选挂单、紧接着就是这张单。
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
+    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
+    <div v-if="!canCustomer && !canGroupbuy && (businessDate || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
+      <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
+      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+    </div>
+
     <div v-show="!picking" class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section class="min-w-0 lg:col-start-1 lg:row-start-1">
-        <h2 class="sec">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
+        <h2 class="sec mt-0!">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />

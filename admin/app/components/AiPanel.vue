@@ -104,9 +104,10 @@ function toggleExpanded() {
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
 // 全屏又还没说话时照 Notion AI 首页：形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
-// 输入卡和对话之间不画线（Notion 的输入卡自己浮在页面上）；居中时下面一半留给输入卡和常用的事。
+// 输入卡和对话之间不画线（Notion 的输入卡自己浮在页面上）；非全屏时用带柔暗遮罩的浮起白纸，避免无边直压切开正文。
 const ui = computed(() => ({
-  content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md'} divide-y-0`,
+  overlay: expanded.value ? 'bg-scrim' : 'bg-scrim/40',
+  content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md sm:inset-y-3 sm:right-3 sm:h-auto sm:rounded-card shadow-lift ring-0'} divide-y-0`,
   wrapper: 'flex-1 min-w-0',
   close: 'static',
   // 顶栏左右和内容区一样留 16：形象和正文首字、关闭按钮的悬停底色和输入卡右边对齐（默认 sm 是 24）。

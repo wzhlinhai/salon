@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section data-setting="platform_connections" data-testid="platform-connections">
-    <h2 class="sec">商家后台</h2>
+    <h2 class="sec mt-0! min-h-7">商家后台</h2>
     <p class="-mt-1 mb-2 text-meta text-muted text-pretty">连接后，AI 可以替你翻美团、点评商家后台（只看不改：不回复、不核销、不改价）。登录在这里由你自己完成，登录信息加密存在本店。</p>
     <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
