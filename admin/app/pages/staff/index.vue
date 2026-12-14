@@ -104,20 +104,20 @@ function shiftText(s: Staff) {
     <div class="space-y-2">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <ViewTabs v-model="filterKey" :items="filterTabs" label="筛选员工" />
-        <UInput v-model="search" icon="i-lucide-search" :placeholder="search ? '' : '姓名或编号'" aria-label="搜索姓名或编号" class="ms-auto w-40" />
+        <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '姓名或编号'" aria-label="搜索姓名或编号" class="ms-auto w-40" />
       </div>
     </div>
 
     <div data-testid="staff-list" :aria-busy="loading">
       <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
         <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>
-        <div class="divide-y divide-default">
+        <div class="row-list">
           <NuxtLink
             v-for="s in group.rows"
             :key="s.id"
             :to="`/staff/${s.id}`"
             data-testid="staff-row"
-            class="flex items-center gap-3 rounded-card py-3 hover:bg-hover sm:-mx-3 sm:px-3"
+            class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
           >
             <PersonAvatar :name="s.name" />
             <div class="min-w-0 flex-1">

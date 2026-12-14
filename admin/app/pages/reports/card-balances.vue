@@ -138,7 +138,7 @@ function moneyText(row: Row) {
 
       <section v-if="report.rows.length" data-testid="balance-list" :class="loading && 'opacity-60'">
         <h2 class="sec">有余额或次数的卡 <span class="font-normal text-dimmed">按到期日排序</span></h2>
-        <div class="divide-y divide-default">
+        <div class="row-list">
           <NuxtLink
             v-for="row in report.rows"
             :key="row.card_id"

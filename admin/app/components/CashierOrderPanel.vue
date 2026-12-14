@@ -56,7 +56,6 @@ const glanceGuard = useRequestGuard()
 // 称呼和左栏一样从名册来（未识别顾客、未留姓名的顾客）；还没查清的先算认出了。
 const identified = computed(() => !!order.value && props.identifiedCustomers[order.value.customer_id] !== false)
 const headName = computed(() => order.value ? props.customerName(order.value.customer_id) : '')
-const initial = computed(() => identified.value ? headName.value.slice(0, 1) : '未')
 // 只用这张单顾客的那份：换单后新顾客的还没取回来时，不拿上一位的配方和余额顶着。
 const orderGlance = computed(() => order.value && glance.value?.customer.id === order.value.customer_id ? glance.value : null)
 const headMeta = computed(() => {
@@ -95,9 +94,19 @@ function hold() {
   focusScan()
 }
 
+const positionNames = ref(new Map<string, string>())
+onMounted(async () => {
+  const { data } = await api.POST('/api/ops/list_positions', { body: {} })
+  if (data) positionNames.value = new Map(data.items.map(p => [p.id, p.name]))
+})
+
 function positionsOf(itemID: string) {
   const item = props.items.find(i => i.id === itemID)
   return [...(item?.positions ?? [])].sort((a, b) => a.slot - b.slot)
+}
+
+function positionLabel(position: components['schemas']['ItemPosition']) {
+  return positionNames.value.get(position.position_id) ?? `岗位 ${position.slot}`
 }
 
 function clear() {
@@ -738,10 +747,12 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
   <section data-testid="selected-order" class="max-w-120">
     <ListSkeleton v-if="orderLoading && !order" :rows="3" />
     <!-- 没选单时右栏是一张空白小票，正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
-    <div v-else-if="!order" class="receipt-drop" data-testid="blank-receipt">
-      <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
-        <UButton size="lg" @click="emit('open')">开单</UButton>
-        <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
+    <div v-else-if="!order" class="rounded-card bg-side/60 p-4" data-testid="blank-receipt">
+      <div class="receipt-drop">
+        <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
+          <UButton size="lg" @click="emit('open')">开单</UButton>
+          <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
+        </div>
       </div>
     </div>
     <template v-else>
@@ -749,7 +760,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
       <div class="receipt-drop">
         <div class="receipt" data-testid="order-receipt">
           <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
-            <span class="grid size-16 shrink-0 place-items-center rounded-full bg-tag-gray font-serif text-figure" aria-hidden="true">{{ initial }}</span>
+            <PersonAvatar :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
               <h2 tabindex="-1" class="flex flex-wrap items-center gap-2 text-figure font-semibold">
                 <span class="truncate">{{ headName }}</span>
@@ -887,7 +898,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           />
         </UFormField>
         <div v-if="positionsOf(addItemID).length" class="grid grid-cols-2 gap-4">
-          <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="`岗位 ${position.slot}`">
+          <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="positionLabel(position)" :required="position.required">
             <USelect v-model="addItemStaff[position.slot]" :items="staffItems" class="w-full" :aria-label="`加项目岗位${position.slot}员工`" placeholder="选择员工" />
           </UFormField>
         </div>

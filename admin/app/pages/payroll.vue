@@ -290,7 +290,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-6">
     <PageActions>
-      <USelect v-model="month" aria-label="结算月" :items="monthItems" class="min-w-36" />
+      <USelect v-model="month" icon="i-lucide-calendar" aria-label="结算月" :items="monthItems" class="min-w-36" />
       <UDropdownMenu v-if="payroll && !payroll.locked" :items="moreItems" :content="{ align: 'end' }">
         <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="更多操作" />
       </UDropdownMenu>
@@ -334,7 +334,7 @@ onBeforeUnmount(() => {
               <td class="px-3 py-2">
                 <div class="flex items-center gap-2">
                   <PersonAvatar :name="line.staff.name" size="sm" />
-                  <button type="button" class="font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
+                  <button type="button" class="text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
                   <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
                   <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
                 </div>
@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
       </template>
       <template #footer>
         <ModalActions @cancel="lockOpen = false">
-          <UButton :disabled="!lockReady" :loading="lockSaving" @click="lock">锁定</UButton>
+          <UButton color="error" :disabled="!lockReady" :loading="lockSaving" @click="lock">锁定</UButton>
         </ModalActions>
       </template>
     </UModal>

@@ -107,7 +107,7 @@ function cell(value: number) {
 
       <section>
         <h2 class="sec">AI 草稿处理结果<span class="font-normal text-dimmed">按任务类型</span></h2>
-        <EmptyState v-if="!drafts?.rows.length" art="chart" title="这段时间没有草稿" />
+        <EmptyState v-if="!drafts?.rows.length" title="这段时间没有草稿" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-drafts">
             <thead class="border-b border-default text-sm text-muted">
@@ -182,7 +182,7 @@ function cell(value: number) {
 
       <section>
         <h2 class="sec">AI 提问<span class="font-normal text-dimmed">按提问次数统计</span></h2>
-        <EmptyState v-if="!chat?.turns" art="chart" title="这段时间没人问 AI" />
+        <EmptyState v-if="!chat?.turns" title="这段时间没人问 AI" />
         <dl v-else class="grid grid-cols-2 gap-x-12 gap-y-2 text-sm tabular-nums sm:grid-cols-3" data-testid="usage-chat">
           <div><dt class="text-muted">提问</dt><dd>{{ count(chat.turns) }} 次<span v-if="chat.failures" class="text-muted">，{{ count(chat.failures) }} 次没答出来</span></dd></div>
           <div><dt class="text-muted">首次响应（中位数 / 90% 以内）</dt><dd>{{ seconds(chat.first_reply_median_ms) }} / {{ seconds(chat.first_reply_p90_ms) }}</dd></div>

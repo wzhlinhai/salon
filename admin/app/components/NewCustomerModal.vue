@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 新顾客（样稿 L6）：只问手机号和怎么称呼，怎么来的点一下（选填），发质、喜好进了档案再补。
-// 按钮直接通往下一步：能开单的人主按钮是「建档并开单」，旁边「仅建档」；不能开单的只有「建档」。
+// 按钮直接通往下一步：底部「取消」始终在左，能开单的人右排「仅建档」「建档并开单」；不能开单的只有「建档」。
 // 顾客页的「新建顾客」和全局搜索里「用这个号新建」共用；手机号已有档案时打开那位，不重建。
 // pick：开单弹窗里「认出顾客」当场建档，只有一个「建档」按钮，建完把这位交回去（created），不跳页面。
 const open = defineModel<boolean>('open', { required: true })
@@ -18,7 +18,8 @@ const phoneInput = ref('')
 const name = ref('')
 const source = ref('')
 const sources = ref<components['schemas']['CustomerSource'][]>([])
-const saving = ref(false)
+const savingMode = ref<'only' | 'order' | null>(null)
+const saving = computed(() => savingMode.value !== null)
 const fromSearch = computed(() => !!props.phone)
 
 // 关了又马上打开时，上一次读来源的回包晚到也不该再弹提示、改列表。
@@ -54,7 +55,7 @@ function pickSource(id: string) {
 
 async function save(thenOrder: boolean) {
   if (saving.value) return
-  saving.value = true
+  savingMode.value = thenOrder ? 'order' : 'only'
   try {
     const res = await api.POST('/api/ops/create_customer', {
       body: {
@@ -77,7 +78,7 @@ async function save(thenOrder: boolean) {
     const id = res.data.customer.id
     await navigateTo(thenOrder ? { path: '/cashier', query: { open: 'customer', customer: id } } : `/customers/${id}`)
   } finally {
-    saving.value = false
+    savingMode.value = null
   }
 }
 </script>
@@ -103,14 +104,14 @@ async function save(thenOrder: boolean) {
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
-              class="h-8 rounded-full px-4 text-meta transition-colors"
+              class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors"
               :class="source === item.id ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
               @click="pickSource(item.id)"
             >
               {{ item.name }}
             </button>
             <UDropdownMenu v-if="moreSources.length" :items="moreSources">
-              <button type="button" class="inline-flex h-8 items-center gap-1 rounded-full px-3 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
+              <button type="button" class="inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
                 更多 {{ moreSources.length }}
                 <UIcon name="i-lucide-chevron-down" class="size-3.5" aria-hidden="true" />
               </button>
@@ -121,9 +122,10 @@ async function save(thenOrder: boolean) {
       </form>
     </template>
     <template #footer>
-      <!-- 能开单时描边的那个按钮就是「仅建档」：不想建就点右上角或按 Esc 关掉。 -->
-      <ModalActions :cancel-label="canOrder ? '仅建档' : '取消'" @cancel="canOrder ? save(false) : open = false">
-        <UButton :loading="saving" @click="save(canOrder)">{{ canOrder ? '建档并开单' : '建档' }}</UButton>
+      <!-- 保留真正的「取消」在左，能开单时依次排「取消」「仅建档」「建档并开单」。 -->
+      <ModalActions @cancel="open = false">
+        <UButton v-if="canOrder" color="neutral" variant="outline" :loading="savingMode === 'only'" :disabled="saving" @click="save(false)">仅建档</UButton>
+        <UButton :loading="savingMode === (canOrder ? 'order' : 'only')" :disabled="saving" @click="save(canOrder)">{{ canOrder ? '建档并开单' : '建档' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

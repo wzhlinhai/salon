@@ -51,6 +51,10 @@ function fact(item: MyRevisit) {
   return left.length ? left.join('，') : '卡里还有余量'
 }
 
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+onBeforeUnmount(() => clearTimeout(copyTimer))
+
 async function copy(item: MyRevisit) {
   try {
     await navigator.clipboard.writeText(item.script)
@@ -59,7 +63,8 @@ async function copy(item: MyRevisit) {
     return
   }
   copied.value = item.id
-  setTimeout(() => {
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
     if (copied.value === item.id) copied.value = null
   }, 1500)
 }

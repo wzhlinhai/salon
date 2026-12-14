@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { components } from '../app/utils/api'
 import { commissionExplanation } from '../app/utils/commission'
 import { yuan } from '../app/utils/money'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 type Schema = components['schemas']
 
@@ -22,7 +22,7 @@ async function seedCheckout() {
   })
   const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
     name: `首页顾客${suffix}`,
-    phone: `136${String(Date.now()).slice(-8)}`
+    phone: uniquePhone()
   })
   const order = await api<{ id: string, net: string }>(token, 'open_order', {
     customer_id: created.customer.id,
@@ -81,7 +81,7 @@ test('店长首页的今日门店进度分清营业报表和预约入口', async
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
-  await next.getByRole('link', { name: /营业报表 · 客数 [\d.]+ · ¥[\d,]+/ }).click()
+  await next.getByRole('link', { name: /做完 [\d.]+ 位 · ¥[\d,]+/ }).click()
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 
@@ -101,7 +101,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   })
   const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
     name: `挂单顾客${suffix}`,
-    phone: `137${String(Date.now()).slice(-8)}`
+    phone: uniquePhone()
   })
   const items = [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
   await api(token, 'open_order', { customer_id: created.customer.id, gender: 'female', designated: false, items })
@@ -256,7 +256,7 @@ test('正在做的单撞上后面的预约时，时间线那一行写会晚几�
     positions: [{ position_id: position.id, required: true }],
     level_prices: []
   })
-  const created = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `撞单顾客${suffix}`, phone: `135${String(Date.now()).slice(-8)}` })
+  const created = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `撞单顾客${suffix}`, phone: uniquePhone() })
   const order = await api<{ id: string }>(token, 'open_order', {
     customer_id: created.customer.id, gender: 'female', designated: false,
     items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]

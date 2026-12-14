@@ -94,6 +94,8 @@ onMounted(() => {
   } catch {
     // 本机存不了就用侧栏。
   }
+  // 首次通过懒加载打开面板时 open 已为 true，补一次聚焦输入框。
+  if (open.value) nextTick(focusInput)
 })
 
 function toggleExpanded() {
@@ -104,9 +106,10 @@ function toggleExpanded() {
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
 // 全屏又还没说话时照 Notion AI 首页：形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
-// 输入卡和对话之间不画线（Notion 的输入卡自己浮在页面上）；居中时下面一半留给输入卡和常用的事。
+// 输入卡和对话之间不画线（Notion 的输入卡自己浮在页面上）；非全屏时用带柔暗遮罩的浮起白纸，避免无边直压切开正文。
 const ui = computed(() => ({
-  content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md'} divide-y-0`,
+  overlay: expanded.value ? 'bg-scrim' : 'bg-scrim/40',
+  content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md sm:inset-y-3 sm:right-3 sm:h-auto sm:rounded-card shadow-lift ring-0'} divide-y-0`,
   wrapper: 'flex-1 min-w-0',
   close: 'static',
   // 顶栏左右和内容区一样留 16：形象和正文首字、关闭按钮的悬停底色和输入卡右边对齐（默认 sm 是 24）。
@@ -118,24 +121,63 @@ const ui = computed(() => ({
 // 对话里的小操作（复制、修改、撤回）：图标 14px、按钮 24px，比正文字还小一点，颜色再淡一档，不压过对话本身。
 const tinyAction = { leadingIcon: 'size-3.5', base: 'size-6 text-dimmed hover:text-muted' }
 
-// AI 回话下面的复制按钮（照 Notion AI）：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
-const copied = ref<number | null>(null)
+// 给每条消息一个稳定的本地键：撤回/修改删掉后面的消息后，复用的节点与复制态不会串位。
+const entryUids = new WeakMap<object, string>()
+let nextEntryUid = 0
 
-async function copy(index: number, content: string) {
+function entryKey(entry: (typeof entries.value)[number]) {
+  let uid = entryUids.get(entry)
+  if (!uid) {
+    uid = entry.id ? `id:${entry.id}` : `local:${++nextEntryUid}`
+    entryUids.set(entry, uid)
+  }
+  return uid
+}
+
+// AI 回话下面的复制按钮（照 Notion AI）：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
+const copied = ref<string | null>(null)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearCopyTimer() {
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+    copyTimer = undefined
+  }
+}
+
+async function copy(key: string, content: string) {
   try {
     await navigator.clipboard.writeText(content)
   } catch {
     return
   }
-  copied.value = index
-  setTimeout(() => {
-    if (copied.value === index) copied.value = null
+  clearCopyTimer()
+  copied.value = key
+  copyTimer = setTimeout(() => {
+    if (copied.value === key) copied.value = null
+    copyTimer = undefined
   }, 1500)
 }
+
+onBeforeUnmount(clearCopyTimer)
 
 watch(() => [entries.value.length, sending.value, streaming.value?.text.length, streaming.value?.tool, streaming.value?.plan.length], async () => {
   await nextTick()
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
+})
+
+// 整条回复结束后播报一次，避免流式逐字播报打断读屏。
+const replyStatus = ref('')
+watch(sending, (now, prev) => {
+  if (now) {
+    replyStatus.value = ''
+    return
+  }
+  if (!prev) return
+  const last = entries.value.at(-1)
+  if (last?.role === 'assistant') {
+    replyStatus.value = last.failed ? 'AI 回复失败' : 'AI 已回复'
+  }
 })
 </script>
 
@@ -159,6 +201,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
         size="sm"
         icon="i-lucide-message-circle-plus"
         aria-label="新对话"
+        title="新对话"
         data-testid="ai-new"
         @click="startNew"
       />
@@ -168,9 +211,22 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
         size="sm"
         :icon="expanded ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
         :aria-label="expanded ? '退出全屏' : '全屏'"
+        :title="expanded ? '退出全屏' : '全屏'"
         :aria-pressed="expanded"
         data-testid="ai-expand"
         @click="toggleExpanded"
+      />
+    </template>
+    <template #close="{ ui: slideUi }">
+      <UButton
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        icon="i-lucide-x"
+        aria-label="关闭"
+        title="关闭"
+        data-slot="close"
+        :class="slideUi.close({ class: ui.close })"
       />
     </template>
 
@@ -201,22 +257,22 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
               </li>
             </ul>
           </div>
-          <div v-for="(entry, index) in entries" :key="index" :data-role="entry.role" data-testid="ai-entry">
+          <div v-for="(entry, index) in entries" :key="entryKey(entry)" :data-role="entry.role" data-testid="ai-entry">
             <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回（照 Notion AI），平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
             <div v-if="entry.role === 'user'" class="group flex flex-col items-end gap-1">
               <div class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
                 <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
                 {{ entry.content }}
               </div>
-              <div class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100" data-testid="ai-user-actions">
+              <div class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100" data-testid="ai-user-actions">
                 <UButton
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  :icon="copied === index ? 'i-lucide-check' : 'i-lucide-copy'"
-                  :aria-label="copied === index ? '已复制' : '复制'"
+                  :icon="copied === entryKey(entry) ? 'i-lucide-check' : 'i-lucide-copy'"
+                  :aria-label="copied === entryKey(entry) ? '已复制' : '复制'"
                   :ui="tinyAction"
-                  @click="copy(index, entry.content)"
+                  @click="copy(entryKey(entry), entry.content)"
                 />
                 <template v-if="entry.id && !entry.failed">
                   <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-pencil" aria-label="修改" :ui="tinyAction" :disabled="busy" data-testid="ai-revise" @click="reviseAt(index)" />
@@ -226,7 +282,7 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
             </div>
             <!-- 草稿处理结果：系统转来的一行灰字，不是谁说的话。 -->
             <p v-else-if="entry.role === 'event'" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-event">
-              <UIcon name="i-lucide-info" class="size-3.5 shrink-0" />
+              <UIcon name="i-lucide-info" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ entry.content }}
             </p>
             <!-- AI 的话：复制按钮紧贴正文，和人那边气泡到按钮的距离看着一样（正文行高下面已经留了半行空，按钮不再加间距）；下面有草稿卡时隔 4px。 -->
@@ -251,28 +307,29 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
                 color="neutral"
                 variant="ghost"
                 size="xs"
-                :icon="copied === index ? 'i-lucide-check' : 'i-lucide-copy'"
-                :aria-label="copied === index ? '已复制' : '复制'"
+                :icon="copied === entryKey(entry) ? 'i-lucide-check' : 'i-lucide-copy'"
+                :aria-label="copied === entryKey(entry) ? '已复制' : '复制'"
                 :ui="tinyAction"
                 :class="entry.drafts?.length || entry.actions?.length ? 'mt-1' : undefined"
                 data-testid="ai-copy"
-                @click="copy(index, entry.content)"
+                @click="copy(entryKey(entry), entry.content)"
               />
             </div>
           </div>
           <!-- AI 分几步办的事：计划清单，做完的打勾、正在做的加深；回答存库后收起，回看去 AI 运行记录。 -->
           <ul v-if="sending && streaming?.plan.length" class="space-y-1 text-sm" data-testid="ai-plan">
             <li v-for="(item, i) in streaming.plan" :key="i" class="flex items-start gap-2" :data-status="item.status">
-              <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" />
+              <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" aria-hidden="true" />
               <span :class="item.status === 'in_progress' ? 'text-highlighted' : item.status === 'done' ? 'text-muted line-through' : 'text-muted'">{{ item.step }}</span>
             </li>
           </ul>
           <!-- AI 边想边说：流里来的字先显示在这里，存库后换成取回的那条。 -->
           <AiText v-if="sending && streaming?.text" :text="streaming.text" class="text-highlighted" data-testid="ai-streaming" />
-          <p v-if="sending" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+          <p v-if="sending" role="status" aria-live="polite" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
+            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
             {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}
           </p>
+          <p role="status" aria-live="polite" class="sr-only">{{ replyStatus }}</p>
         </div>
       </div>
     </template>
@@ -280,12 +337,12 @@ watch(() => [entries.value.length, sending.value, streaming.value?.text.length, 
     <template #footer>
       <div class="w-full space-y-2" :class="column">
         <div v-if="editing" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-editing">
-          <UIcon name="i-lucide-pencil" class="size-3.5 shrink-0" />
+          <UIcon name="i-lucide-pencil" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="truncate">修改：{{ editing.summary }}</span>
           <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="取消修改" class="ms-auto" @click="editing = null" />
         </div>
         <p v-else-if="starter" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-starter">
-          <UIcon :name="starter.icon" class="size-3.5 shrink-0" />
+          <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
         <!-- 输入卡（照 Notion AI）：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->

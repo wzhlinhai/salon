@@ -154,7 +154,7 @@ const moreItems = computed(() => {
   <div>
     <div class="pb-10" data-testid="staff-profile">
       <template v-if="staff">
-        <header class="flex flex-wrap items-start gap-4">
+        <header class="flex flex-wrap items-center gap-4">
           <PersonAvatar :name="staff.name" size="lg" />
           <div class="min-w-0 flex-1">
             <h1 class="flex items-center gap-2 truncate text-title">
@@ -163,7 +163,7 @@ const moreItems = computed(() => {
             </h1>
           </div>
           <div class="flex items-center gap-2">
-            <UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="editors?.openProfile(staff)">修改档案</UButton>
+            <UButton color="neutral" variant="outline" @click="editors?.openProfile(staff)">修改档案</UButton>
             <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
               <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="员工操作" :loading="editors?.activeSaving[staff.id]" />
             </UDropdownMenu>

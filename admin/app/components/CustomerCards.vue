@@ -382,8 +382,8 @@ onMounted(cardLoad)
 <template>
   <!-- 档案右栏的卡（layout.md）：每张有效的卡画成一张卡面，储值卡写余额、次卡写剩几次；退了的收成一行灰字。流水类明细从右侧滑出。 -->
   <section data-testid="customer-cards">
-    <div class="flex h-7 items-center gap-2">
-      <h2 class="text-meta text-muted">卡</h2>
+    <div class="mb-2 flex h-7 items-center gap-2">
+      <h2 class="text-base font-semibold text-default">卡</h2>
       <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
     </div>
     <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
@@ -529,8 +529,10 @@ onMounted(cardLoad)
     </template>
     <template #footer>
       <ModalActions @cancel="refundOpen = false">
-        <template v-if="refundBlocked" #leading><span class="text-meta text-muted">{{ refundBlocked }}</span></template>
-        <UButton :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
+        <template v-if="refundBlocked || refundQuote" #leading>
+          <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuanFixed(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
+        </template>
+        <UButton color="error" :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
       </ModalActions>
     </template>
   </UModal>

@@ -50,6 +50,11 @@ const activeItems = computed(() => items.value.filter(i => i.active))
 const initError = ref('')
 const ordersError = ref('')
 
+// 仅桌面端（精细指针）自动聚焦扫码框，避免平板/手机一进来或完成操作后弹出软键盘盖住「开单」等主按钮。
+function focusScanIfFinePointer() {
+  if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) focusScan()
+}
+
 async function init() {
   const current = initGuard.next()
   initError.value = ''
@@ -70,7 +75,7 @@ async function init() {
   // 在做的单和没关联的团购券互不依赖，一起读（团购券列表是子组件，等它渲染出来再读）。
   await nextTick()
   await Promise.all([loadOrders(), loadUnlinked()])
-  if (!await openFromQuery()) focusScan()
+  if (!await openFromQuery()) focusScanIfFinePointer()
 }
 
 // 网址带 ?open= 时直接开单：walkin 是散客；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目；
@@ -264,7 +269,7 @@ function scrollToOrder() {
 
 function focusPickedOrder() {
   const heading = panelBox.value?.querySelector('h2')
-  if (!heading || !selectedOrderID.value) return focusScan()
+  if (!heading || !selectedOrderID.value) return focusScanIfFinePointer()
   heading.focus({ preventScroll: true })
   scrollToOrder()
 }
@@ -367,7 +372,7 @@ function pickCustomer(customer: Customer) {
   pickedCustomer.value = customer
   customerMatches.value = []
   scanValue.value = ''
-  focusScan()
+  focusScanIfFinePointer()
   // 收银页可能已经开了很久。同事刚开的单也要列出；只在认出人时刷新，不随每次输入刷新。
   if (businessDate.value) void loadOrders()
 }
@@ -406,7 +411,7 @@ async function returnToCounter() {
       if (!current() || (selectedOrderID.value && selectedOrderID.value !== id)) return
       if (!ready && selectedOrderID.value) {
         toast.add({ title: '没能确认原单，请重试', color: 'error' })
-        focusScan()
+        focusScanIfFinePointer()
         return
       }
     } finally {
@@ -459,24 +464,28 @@ function openOrderBegin(customer: Customer | null, deal: Deal | null = null, red
   openOrderModal.value?.begin(customer, deal, redemption)
 }
 
+// 开好单关框时弹窗不还光标（见 CashierOpenOrderModal），由这里放回扫码框；中途读单出错也要放回去。
 async function onOpened(order: Order, viaCoupon: boolean) {
   if (viaCoupon) coupon.value?.clear()
   pickedCustomer.value = null
   scanValue.value = ''
-  await loadOrders()
-  await selectOrder(order)
-  await loadUnlinked()
-  focusScan()
+  try {
+    await loadOrders()
+    await selectOrder(order)
+    await loadUnlinked()
+  } finally {
+    focusScanIfFinePointer()
+  }
 }
 
 function onCouponCleared() {
   scanValue.value = ''
-  focusScan()
+  focusScanIfFinePointer()
 }
 
 async function onCouponChanged() {
   await loadUnlinked()
-  focusScan()
+  focusScanIfFinePointer()
 }
 
 async function onCouponLinked(orderID: string) {
@@ -484,7 +493,7 @@ async function onCouponLinked(orderID: string) {
   const order = openOrders.value.find(o => o.id === orderID)
   if (order) await selectOrder(order)
   await loadUnlinked()
-  focusScan()
+  focusScanIfFinePointer()
 }
 
 function onDeferredLinked(redemptionID: string) {
@@ -496,7 +505,7 @@ async function onCouponUnlinked() {
   await panel.value?.refresh()
   await loadOrders()
   await loadUnlinked()
-  focusScan()
+  focusScanIfFinePointer()
 }
 
 async function onCheckedOut(checkoutID: string | null | undefined) {
@@ -505,7 +514,7 @@ async function onCheckedOut(checkoutID: string | null | undefined) {
   await loadOrders()
   await loadUnlinked()
   if (checkoutID) await showReceipt(checkoutID)
-  focusScan()
+  focusScanIfFinePointer()
 }
 
 const settledKey = ref(0)
@@ -541,7 +550,26 @@ function closeReceipt() {
   receipt.value = null
 }
 
-onMounted(init)
+// 收银工作台快捷键：Alt + N 快速开单。输入中或有弹窗打开时不触发；桌面端自动聚焦的空扫码框除外。
+function onCashierKeydown(event: KeyboardEvent) {
+  if (event.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.code !== 'KeyN' && event.key.toLowerCase() !== 'n') return
+  if (!can('order.create') || checkoutSaving.value || openOrderModal.value?.open) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+  const input = target?.closest('input')
+  const isEmptyScan = input && (input.getAttribute('data-testid') === 'scan-input' || input.getAttribute('aria-label') === '扫码或输入手机号、券码') && !scanValue.value && !input.value
+  if (input && !isEmptyScan) return
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+  event.preventDefault()
+  openOrderBegin(null)
+}
+
+onMounted(() => {
+  void init()
+  window.addEventListener('keydown', onCashierKeydown)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onCashierKeydown))
 
 // AI 开了单、改了单或结了账（含对话里确认的草稿），挂单列表跟着重读（#616）；
 // 选中的单还挂着才重读它（结掉、撤掉、合并走了的，loadOrders 已经把右栏清空）。
@@ -576,20 +604,11 @@ usePageContext(() => ({
 
 <template>
   <div class="space-y-4">
-    <PageActions>
-      <span v-if="businessDate" class="text-meta text-muted">营业日 {{ businessDate }}</span>
-      <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」才回到顶栏、退成描边。 -->
-      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
-    </PageActions>
-
-    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
-
     <section v-if="canCustomer || canGroupbuy" class="space-y-3">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
         <UInput
           v-model="scanValue"
           :disabled="checkoutSaving"
-          autofocus
           autocomplete="off"
           size="lg"
           icon="i-lucide-scan-line"
@@ -602,6 +621,11 @@ usePageContext(() => ({
         <UButton type="submit" size="lg" color="neutral" variant="outline">确认</UButton>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
+        <div class="ms-auto flex items-center gap-2">
+          <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
+          <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」回到工具条、退成描边。 -->
+          <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+        </div>
       </form>
 
       <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
@@ -683,9 +707,15 @@ usePageContext(() => ({
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：挂单 → 当前单 → 今日结账，先选挂单、紧接着就是这张单。
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
+    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
+    <div v-if="!canCustomer && !canGroupbuy && (businessDate || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
+      <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
+      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+    </div>
+
     <div v-show="!picking" class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section class="min-w-0 lg:col-start-1 lg:row-start-1">
-        <h2 class="sec">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
+        <h2 class="sec mt-0!">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
@@ -699,11 +729,11 @@ usePageContext(() => ({
             :class="order.id === selectedOrderID ? 'bg-selected' : 'hover:bg-hover'"
           >
             <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
-              <button type="button" class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
-                {{ customerName(order.customer_id).slice(0, 1) }}
+              <button type="button" class="shrink-0 rounded-full hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
+                <PersonAvatar :name="customerName(order.customer_id)" />
               </button>
             </CustomerPeek>
-            <span v-else class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" aria-hidden="true">{{ identifiedCustomers[order.customer_id] === false ? '未' : customerName(order.customer_id).slice(0, 1) }}</span>
+            <PersonAvatar v-else :name="identifiedCustomers[order.customer_id] === false ? '未' : customerName(order.customer_id)" />
             <button
               type="button"
               class="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2 pe-3 ps-1 text-left"

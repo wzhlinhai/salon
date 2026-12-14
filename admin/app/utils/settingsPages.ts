@@ -67,6 +67,35 @@ interface ValueShape {
   options?: { value: string, label: string }[]
 }
 
+// AI 分组有 30+ 项，前端按主题拆成几个安静的小节，避免一整面墙平铺难找；未归类的未来新项落到末尾「其他」，不漏项。
+const AI_SUBGROUPS: { key: string, label: string, match: (key: string) => boolean }[] = [
+  { key: 'digest', label: '通知与汇总', match: k => k.includes('digest') || k === 'ai_off_duty_now_redirect' },
+  { key: 'handover', label: '团购与交办', match: k => k.startsWith('ai_coupon_') || k.startsWith('ai_handover_') },
+  { key: 'proactive', label: '回访与工资检查', match: k => k.startsWith('ai_revisit_') || k.startsWith('ai_payroll_') },
+  { key: 'direct', label: 'AI 直接执行', match: k => k.startsWith('ai_direct_') },
+  { key: 'budget', label: '预算与运行限制', match: k => k.startsWith('ai_budget_') || k.startsWith('ai_daily_cost') || k.startsWith('ai_wrap_up') || k.startsWith('ai_delegate_') || k.startsWith('ai_browse_') }
+]
+
+export function aiSettingSubgroups<T extends SettingLike>(items: T[]): { key: string, label: string, items: T[] }[] {
+  const buckets = new Map<string, T[]>()
+  const rest: T[] = []
+  for (const item of items) {
+    const group = AI_SUBGROUPS.find(g => g.match(item.key))
+    if (group) {
+      const list = buckets.get(group.key) ?? []
+      list.push(item)
+      buckets.set(group.key, list)
+    } else {
+      rest.push(item)
+    }
+  }
+  const out = AI_SUBGROUPS
+    .filter(g => buckets.has(g.key))
+    .map(g => ({ key: g.key, label: g.label, items: buckets.get(g.key)! }))
+  if (rest.length) out.push({ key: 'other', label: '其他', items: rest })
+  return out
+}
+
 // 设置值在页面上的写法：时段写「开–关」，选项写选项名，其余原样。
 export function settingValueText(setting: ValueShape | undefined, value: unknown): string {
   if (setting?.kind === 'time_range') {

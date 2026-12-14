@@ -71,6 +71,19 @@ function add() {
   payments.value = [...payments.value, { method, amount: left > 0 ? money(left) : '0.00' }]
 }
 
+let nextPaymentKey = 1
+const paymentKeys = new WeakMap<object, number>()
+
+function keyOf(payment: Payment) {
+  const raw = toRaw(payment)
+  let key = paymentKeys.get(raw)
+  if (key === undefined) {
+    key = nextPaymentKey++
+    paymentKeys.set(raw, key)
+  }
+  return key
+}
+
 function remove(index: number) {
   touched.value = true
   // payments、touched 是父组件的 v-model，赋值后要等父组件更新才读得到，这里用本地的 next 判断。
@@ -97,7 +110,7 @@ function remove(index: number) {
       <MethodPicker v-if="cents(expected) > 0" v-model="single" :items="methods" counter @pick="pickSingle" />
     </div>
     <template v-else>
-      <div v-for="(payment, index) in payments" :key="index" class="flex flex-wrap items-center gap-2" :class="index ? 'border-t border-default pt-2' : ''" data-testid="payment-row">
+      <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex flex-wrap items-center gap-2" :class="index ? 'border-t border-default pt-2' : ''" data-testid="payment-row">
         <MethodPicker v-model="payment.method" :items="methods" :counter="counter" @pick="change" />
         <UInput v-model="payment.amount" aria-label="金额" inputmode="decimal" :size="counter ? 'lg' : 'md'" class="min-w-32 flex-1 tabular-nums" @update:model-value="change">
           <template #leading><span class="text-meta text-muted">¥</span></template>

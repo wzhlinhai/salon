@@ -65,6 +65,8 @@ const brief = computed(() => {
   if (used) bits.push(`耗卡 ${yuan(money(used))}`)
   const refunded = cents(t.refunded_principal) + cents(t.refunded_bonus)
   if (refunded) bits.push(`退卡清掉 ${yuan(money(refunded))}`)
+  const adjusted = cents(t.adjusted_principal) + cents(t.adjusted_bonus)
+  if (adjusted) bits.push(`调整 ${cellText(adjusted)}`)
   say(bits.length ? `；这段时间${bits.join('，')}。` : '，这段时间没有进出。')
   return out
 })

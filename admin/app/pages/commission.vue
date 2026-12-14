@@ -11,7 +11,8 @@ type View = Schema['CommissionSchemeVersionView']
 interface GridCell { key: string, dimensions: Cell, value: CommissionValue }
 interface RuleForm extends Omit<Schema['Rule'], 'cells'> { enabled: boolean, cells: GridCell[] }
 type OverrideTarget = 'staff_item' | 'position_category'
-interface OverrideForm { source: Source, target: OverrideTarget, staff_id: string, item_id: string, position_id: string, category_id: string, value: CommissionValue }
+interface OverrideForm { _key: number, source: Source, target: OverrideTarget, staff_id: string, item_id: string, position_id: string, category_id: string, value: CommissionValue }
+let nextOverrideKey = 1
 const sources: { value: Source, label: string }[] = [
   { value: 'item', label: '项目业绩' }, { value: 'consume', label: '耗卡业绩' },
   { value: 'labor', label: '手工费' }, { value: 'sale', label: '销售业绩' }
@@ -189,6 +190,7 @@ async function edit() {
     })
     laborInUse.value = rules.value.some(r => r.source === 'labor' && r.enabled)
     overrides.value = scheme?.overrides.map(o => ({
+      _key: nextOverrideKey++,
       source: o.source,
       target: o.position_id ? 'position_category' : 'staff_item',
       staff_id: o.staff_id ?? '__all__', item_id: o.item_id ?? '__all__',
@@ -256,6 +258,20 @@ function changeTarget(o: OverrideForm) {
   }
 }
 
+function addOverride() {
+  if (!enabledSources.value.length) return
+  overrides.value.push({
+    _key: nextOverrideKey++,
+    source: enabledSources.value[0]!.value,
+    target: 'staff_item',
+    staff_id: '__all__',
+    item_id: '__all__',
+    position_id: '__all__',
+    category_id: '__all__',
+    value: formValue({ percent: '' })
+  })
+}
+
 function changeSource(o: OverrideForm) {
   if (o.target === 'position_category' && o.source === 'sale') o.source = enabledSources.value.find(s => s.value !== 'sale')?.value ?? 'item'
   if (o.source === 'sale') o.item_id = '__all__'
@@ -276,7 +292,7 @@ function changeSource(o: OverrideForm) {
       <div class="overflow-x-auto">
         <table class="data-table">
           <thead class="text-left">
-            <tr><th>版本</th><th>生效日期</th><th>修改人</th><th>保存时间</th><th>状态</th></tr>
+            <tr><th scope="col">版本</th><th scope="col">生效日期</th><th scope="col">修改人</th><th scope="col">保存时间</th><th scope="col">状态</th></tr>
           </thead>
           <tbody>
             <tr
@@ -291,7 +307,7 @@ function changeSource(o: OverrideForm) {
               <td class="tabular-nums">{{ v.effective_from }}</td>
               <td>{{ v.saved_by.name }}</td>
               <td class="text-muted tabular-nums">{{ storeDateTimeCell(v.saved_at) }}</td>
-              <td><span v-if="inForce === v.version" class="tag bg-tag-gray">执行中</span><span v-else-if="v.effective_from > today" class="tag bg-tag-yellow">已安排</span></td>
+              <td><span v-if="inForce === v.version" class="tag" :class="selected === v.version ? 'bg-white shadow-line' : 'bg-tag-gray'">执行中</span><span v-else-if="v.effective_from > today" class="tag bg-tag-yellow">已安排</span></td>
             </tr>
           </tbody>
         </table>
@@ -307,10 +323,12 @@ function changeSource(o: OverrideForm) {
           <div class="text-sm">
             <template v-for="rule in detail.scheme.rules.filter(r => r.source === source.value)" :key="rule.source">
               <p class="text-muted">计提基数：{{ bases.find(b => b.value === rule.base)?.label }} · 区分：{{ [rule.by_position ? '岗位' : '', rule.by_designated ? '指定或非指定' : '', rule.by_member ? '会员或散客' : ''].filter(Boolean).join('、') || '不区分' }}</p>
-              <table class="mt-2 w-full max-w-xl">
-                <thead class="text-left text-sm text-muted"><tr><th v-if="rule.by_position" class="py-1 font-normal">岗位</th><th v-if="rule.by_designated" class="font-normal">指定或非指定</th><th v-if="rule.by_member" class="font-normal">会员或散客</th><th class="font-normal">提成规则</th></tr></thead>
-                <tbody><tr v-for="(cell, index) in rule.cells" :key="index" class="border-t border-default"><td v-if="rule.by_position" class="py-2">{{ cell.position?.name }}</td><td v-if="rule.by_designated">{{ cell.designated ? '指定' : '非指定' }}</td><td v-if="rule.by_member">{{ cell.member ? '会员' : '散客' }}</td><td class="py-2 font-medium tabular-nums">{{ valueText(cell) }}</td></tr></tbody>
-              </table>
+              <div class="mt-2 overflow-x-auto">
+                <table class="w-full max-w-xl">
+                  <thead class="text-left text-sm text-muted"><tr><th v-if="rule.by_position" scope="col" class="py-1 font-normal">岗位</th><th v-if="rule.by_designated" scope="col" class="font-normal">指定或非指定</th><th v-if="rule.by_member" scope="col" class="font-normal">会员或散客</th><th scope="col" class="font-normal">提成规则</th></tr></thead>
+                  <tbody><tr v-for="cell in rule.cells" :key="key(cell)" class="border-t border-default"><td v-if="rule.by_position" class="py-2">{{ cell.position?.name }}</td><td v-if="rule.by_designated">{{ cell.designated ? '指定' : '非指定' }}</td><td v-if="rule.by_member">{{ cell.member ? '会员' : '散客' }}</td><td class="py-2 font-medium tabular-nums">{{ valueText(cell) }}</td></tr></tbody>
+                </table>
+              </div>
               <p class="mt-1 text-xs text-muted">未填的格子不计提成。</p>
             </template>
             <p v-if="!detail.scheme.rules.some(r => r.source === source.value)" class="text-dimmed">不计提成</p>
@@ -358,7 +376,7 @@ function changeSource(o: OverrideForm) {
           <section class="space-y-3">
             <h3 class="font-medium">覆盖比例</h3>
             <p class="text-sm text-muted">覆盖比例是比例或固定金额，不带阶梯；项目覆盖和岗位 × 类别覆盖只作用于项目业绩和耗卡业绩。</p>
-            <div v-for="(o, index) in overrides" :key="index" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
+            <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
               <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
               <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
               <template v-if="o.target === 'position_category'">
@@ -372,7 +390,7 @@ function changeSource(o: OverrideForm) {
               <CommissionValueEditor v-model="o.value" />
               <UButton variant="ghost" @click="overrides.splice(index, 1)">删除覆盖</UButton>
             </div>
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="overrides.push({ source: enabledSources[0]!.value, target: 'staff_item', staff_id: '__all__', item_id: '__all__', position_id: '__all__', category_id: '__all__', value: formValue({ percent: '' }) })">添加覆盖</UButton>
+            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="addOverride">添加覆盖</UButton>
           </section>
           <UFormField label="不计提成的员工"><USelect v-model="excludedStaff" multiple :items="staffOptions" class="w-full" /></UFormField>
         </div>

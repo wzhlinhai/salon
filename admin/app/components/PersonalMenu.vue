@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-defineProps<{ collapsed?: boolean }>()
+const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 
 type AttendanceDay = components['schemas']['AttendanceDay']
 
@@ -15,6 +15,7 @@ const { open: attendanceOpen, loading: attendanceLoading } = attendance
 const attendanceMonth = ref('')
 const attendanceDays = ref<AttendanceDay[]>([])
 const passwordOpen = ref(false)
+const helpOpen = ref(false)
 
 function currentMonth() {
   return storeMonth()
@@ -40,6 +41,10 @@ function openPassword() {
   passwordOpen.value = true
 }
 
+function openHelp() {
+  helpOpen.value = true
+}
+
 function logout() {
   setToken(null)
   me.value = null
@@ -54,32 +59,31 @@ const roleLine = computed(() => {
 })
 
 const menuItems = computed(() => {
-  const items = []
+  const main = []
   if (can('attendance.clock')) {
-    items.push({ label: '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
-    items.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
+    main.push({ label: '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
+    main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
   }
-  items.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
-  items.push({ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout })
-  return items
+  main.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
+  main.push({ label: '使用说明与快捷键', icon: 'i-lucide-help-circle', onSelect: openHelp })
+  return [main, [{ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout }]]
 })
 </script>
 
 <template>
-  <UDropdownMenu :items="menuItems" :content="{ align: 'start', side: 'top' }">
+  <UDropdownMenu v-model:open="menuOpen" :items="menuItems" :content="{ align: 'start', side: 'top' }">
     <button
       type="button"
       data-testid="personal-menu"
       class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-default hover:bg-hover"
-      :class="collapsed ? 'justify-center px-0' : ''"
       :aria-label="me?.staff.name || '个人菜单'"
     >
       <span class="grid size-[26px] shrink-0 place-items-center rounded-full bg-tag-gray text-xs font-semibold" aria-hidden="true">{{ me?.staff.name.slice(0, 1) }}</span>
-      <span v-if="!collapsed" class="min-w-0 leading-tight">
+      <span class="min-w-0 leading-tight">
         <span class="block truncate">{{ me?.staff.name }}</span>
         <small v-if="roleLine" class="block truncate text-xs text-muted">{{ roleLine }}</small>
       </span>
-      <UIcon v-if="!collapsed" name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
+      <UIcon name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
     </button>
   </UDropdownMenu>
 
@@ -104,4 +108,5 @@ const menuItems = computed(() => {
   </UModal>
 
   <ChangePassword v-model:open="passwordOpen" />
+  <HelpShortcutsModal v-model:open="helpOpen" />
 </template>

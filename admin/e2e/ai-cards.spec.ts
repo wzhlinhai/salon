@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 // AI 的结果卡片（工单 #616，ADR-0020）：AI 查了报表或顾客，回答里只带「查了什么」（op 和参数），
 // 卡片由前端用员工自己的权限重新取数来画，所以卡片上的数和报表页上的数是同一份。
@@ -50,7 +50,7 @@ async function seedCheckedOutOrder() {
     name: `卡片项目${suffix}`, price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
     positions: [{ position_id: position.id, required: true }], level_prices: []
   })
-  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `卡片顾客${suffix}`, phone: `136${String(Math.floor(Math.random() * 100_000_000)).padStart(8, '0')}` })
+  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `卡片顾客${suffix}`, phone: uniquePhone() })
   const order = await api<{ id: string }>(token, 'open_order', {
     customer_id: customer.id, gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
   })

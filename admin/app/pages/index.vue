@@ -17,6 +17,27 @@ const { clockIn: todayClockIn, known: punchKnown, punching, punch, remember: rem
 const attendanceTried = ref(false)
 // 「在店里」写「做王女士」用：正在做的单是哪位顾客，由时间线报上来。
 const serving = ref<Record<string, string>>({})
+// 有轮牌操作权限但还没启用队列或今天还没人到岗时，右栏给一句安静的引导，避免 1280 宽屏右侧完全留空。
+const rotationGuard = useRequestGuard()
+const rotationState = ref<'unknown' | 'active' | 'empty' | 'none'>('unknown')
+
+async function loadRotationHint() {
+  if (!can('queue.operate')) {
+    rotationState.value = 'unknown'
+    return
+  }
+  const current = rotationGuard.next()
+  const queues = await api.POST('/api/ops/list_rotation_queues', { body: {} })
+  if (!current() || !queues.data) return
+  const queue = queues.data.entries.find(row => row.active)
+  if (!queue) {
+    rotationState.value = 'none'
+    return
+  }
+  const { data } = await api.POST('/api/ops/get_rotation', { body: { queue_id: queue.id } })
+  if (!current() || !data) return
+  rotationState.value = data.entries.some(turn => turn.status !== 'off') ? 'active' : 'empty'
+}
 
 const greeting = computed(() => {
   const hour = Math.floor(storeClock(new Date()).minutes / 60)
@@ -44,6 +65,7 @@ async function loadAttendance() {
 }
 
 async function retrySettings() {
+  void loadRotationHint()
   await loadSettings()
   await loadAttendance()
 }
@@ -82,8 +104,30 @@ onMounted(retrySettings)
         <HomeInbox />
         <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
         <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="serving" />
+        <section
+          v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
+          data-testid="home-rotation-hint"
+          class="min-w-0"
+        >
+          <header class="mb-2 flex items-baseline gap-2">
+            <h2 class="text-base font-semibold">在岗</h2>
+            <NuxtLink to="/rotation" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
+              打开轮牌<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
+            </NuxtLink>
+          </header>
+          <EmptyState
+            :title="rotationState === 'empty' ? '今天还没有人到岗' : '轮牌未开启'"
+            :hint="rotationState === 'empty' ? '在轮牌页为上班员工点「到岗」' : '在轮牌页建好队列，这里会显示在岗顺序'"
+          />
+        </section>
         <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
       </aside>
     </div>
   </div>
 </template>
+
+<style scoped>
+aside:has([data-testid="home-floor"]) [data-testid="home-rotation-hint"] {
+  display: none;
+}
+</style>

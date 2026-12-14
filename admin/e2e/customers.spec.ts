@@ -1,8 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, customerAction, hire, login, owner, uniqueSuffix } from './helpers'
-
-let phoneSequence = Date.now() % 100000000
-const phone = () => `138${String(++phoneSequence).padStart(8, '0')}`
+import { api, apiLogin, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 async function search(page: Page, query: string) {
   const response = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && r.request().postDataJSON().query === query)
@@ -27,7 +24,7 @@ async function select(page: Page, label: string, name: string) {
 
 test('前台重复手机号打开同一位顾客，不再新建', async ({ page }) => {
   const receptionist = await hire('前台')
-  const number = phone()
+  const number = uniquePhone()
   const name = `前台顾客${Date.now()}`
   await login(page, receptionist.account, receptionist.password)
   await page.goto('/customers')
@@ -51,18 +48,18 @@ test('只看自己负责顾客的员工新建顾客后能打开档案、直接�
   const account = `scoped-${suffix}`
   const password = `password-${suffix}`
   await api(token, 'set_staff_login', { staff_id: staff.id, login_account: account, password })
-  const others = phone()
+  const others = uniquePhone()
   await api(token, 'create_customer', { name: `别人的顾客${suffix}`, phone: others })
   await login(page, account, password)
 
   // 顾客页「新建顾客」→「只建档」：建完就是自己负责的，档案打得开。
   await page.goto('/customers')
-  await create(page, `自己建的${suffix}`, phone())
+  await create(page, `自己建的${suffix}`, uniquePhone())
   await expect(page.getByTestId('customer-profile').getByRole('heading', { name: `自己建的${suffix}`, exact: true })).toBeVisible()
   await expect(page.getByTestId('customer-profile')).toContainText(`负责人 ${staff.name}`)
 
   // Ctrl K「用这个号新建」→ 回车「建好，开单」：开单弹窗带着这位顾客。
-  const fresh = phone()
+  const fresh = uniquePhone()
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI').fill(fresh)
@@ -90,7 +87,7 @@ test('前台看到完整手机号，发型师看到打码号码', async ({ page 
   const receptionist = await hire('前台')
   const stylist = await hire('发型师')
   const token = await apiLogin(receptionist.account, receptionist.password)
-  const number = phone()
+  const number = uniquePhone()
   const name = `手机号顾客${Date.now()}`
   const { customer } = await api(token, 'create_customer', { name, phone: number })
   await login(page, receptionist.account, receptionist.password)
@@ -102,7 +99,7 @@ test('前台看到完整手机号，发型师看到打码号码', async ({ page 
   await login(page, stylist.account, stylist.password)
   await page.goto('/customers')
   await search(page, name)
-  const masked = `138****${number.slice(-4)}`
+  const masked = `${number.slice(0, 3)}****${number.slice(-4)}`
   await expect(page.getByTestId('customer-row').filter({ hasText: name })).toContainText(masked)
   await expect(page.getByTestId('customer-row').filter({ hasText: name })).not.toContainText(number)
   await page.goto(`/customers/${customer.id}`)
@@ -116,13 +113,19 @@ test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾�
   const suffix = Date.now()
   const keepName = `保留顾客${suffix}`
   const mergedName = `并入顾客${suffix}`
-  const keep = (await api(token, 'create_customer', { name: keepName, phone: phone() })).customer
-  const merged = (await api(token, 'create_customer', { name: mergedName, phone: phone() })).customer
+  const keep = (await api(token, 'create_customer', { name: keepName, phone: uniquePhone() })).customer
+  const merged = (await api(token, 'create_customer', { name: mergedName, phone: uniquePhone() })).customer
   const { business_date } = await api(token, 'get_settings', {})
   await api(token, 'add_safety_label', { customer_id: merged.id, kind: 'allergy', source: 'customer_said', observed_on: business_date, note: `染发过敏${suffix}` })
   await login(page, manager.account, manager.password)
   await page.goto(`/customers/${keep.id}`)
   await customerAction(page, '合并重复顾客')
+  // 菜单收起后光标还在搜索框里：不被拿回「顾客操作」、再被弹窗拦到关闭钮上（不然接着按回车就把弹窗关了）。
+  // 弹窗一开菜单就被标成对读屏隐藏，按角色找会提前找不到；这里等它真从页面上拿掉。
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  // 菜单卸载时 reka 用 setTimeout(0) 把焦点还给菜单按钮（DropdownMenuContent 的 handleCloseAutoFocus）；排在它后面再看焦点。
+  await page.evaluate(() => new Promise(resolve => setTimeout(() => setTimeout(resolve))))
+  await expect(page.getByLabel('搜索另一位顾客', { exact: true })).toBeFocused()
   await page.getByLabel('搜索另一位顾客', { exact: true }).fill(mergedName)
   await page.getByLabel('搜索另一位顾客', { exact: true }).press('Enter')
   await page.getByRole('button', { name: new RegExp(mergedName) }).click()
@@ -160,7 +163,7 @@ test('店长从空查询分页找到全空未识别顾客，并选择保留另�
   const manager = await hire('店长')
   const token = await apiLogin(manager.account, manager.password)
   const name = `识别顾客${Date.now()}`
-  const keep = (await api(token, 'create_customer', { name, phone: phone() })).customer
+  const keep = (await api(token, 'create_customer', { name, phone: uniquePhone() })).customer
   const blank = (await api(token, 'create_customer', {})).customer
   expect(blank.name).toBeNull()
   expect(blank.phone).toBeNull()
@@ -210,8 +213,8 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
   const { staff: toMe } = await api(await apiLogin(to.account, to.password), 'get_me', {})
   const suffix = Date.now()
   const names = [`交接甲${suffix}`, `交接乙${suffix}`]
-  const a = (await api(token, 'create_customer', { name: names[0], phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: names[1], phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: names[0], phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: names[1], phone: uniquePhone() })).customer
   await api(token, 'assign_customer_responsible', { customer_ids: [a.id, b.id], staff_id: fromMe.id })
   await api(token, 'deactivate_staff', { staff_id: fromMe.id })
   await login(page, manager.account, manager.password)
@@ -251,7 +254,7 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
 test('点分组只列这一组的顾客，没有已结订单的新建顾客只在全部里', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const name = `分组顾客${Date.now()}`
-  await api(token, 'create_customer', { name, phone: phone() })
+  await api(token, 'create_customer', { name, phone: uniquePhone() })
   await login(page, owner.account, owner.password)
   await page.goto('/customers')
   await search(page, name)
@@ -312,7 +315,7 @@ test('翻到第二页后切分组、改排序都从第一页开始', async ({ pa
 test('发型师没有合并重复顾客和负责人交接入口', async ({ page }) => {
   const stylist = await hire('发型师')
   const token = await apiLogin(stylist.account, stylist.password)
-  const { customer } = await api(token, 'create_customer', { name: `权限顾客${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `权限顾客${Date.now()}`, phone: uniquePhone() })
   await login(page, stylist.account, stylist.password)
   await page.goto('/customers')
   await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
@@ -338,7 +341,7 @@ test('修改顾客资料保留已有字段，补改手机号及安全标签可�
   const suffix = Date.now()
   const name = `资料顾客${suffix}`
   const { customer } = await api(token, 'create_customer', { name, gender: 'female', note: `原备注${suffix}` })
-  const number = phone()
+  const number = uniquePhone()
   await login(page, manager.account, manager.password)
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
@@ -353,7 +356,7 @@ test('修改顾客资料保留已有字段，补改手机号及安全标签可�
   await page.getByRole('dialog', { name: '添加手机号', exact: true }).getByRole('button', { name: '保存', exact: true }).click()
   await expect(detail).toContainText(number)
   await customerAction(page, '修改手机号')
-  const newNumber = phone()
+  const newNumber = uniquePhone()
   await page.getByRole('dialog', { name: '修改手机号', exact: true }).getByLabel('手机号', { exact: true }).fill(newNumber)
   await page.getByRole('dialog', { name: '修改手机号', exact: true }).getByRole('button', { name: '保存', exact: true }).click()
   await expect(detail).toContainText(newNumber)
@@ -380,8 +383,8 @@ test('店长多选分配负责人，可清空负责人', async ({ page }) => {
   const token = await apiLogin(manager.account, manager.password)
   const { staff } = await api(token, 'get_me', {})
   const prefix = `分配顾客${Date.now()}`
-  const a = (await api(token, 'create_customer', { name: `${prefix}甲`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `${prefix}乙`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `${prefix}甲`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `${prefix}乙`, phone: uniquePhone() })).customer
   await login(page, manager.account, manager.password)
   await page.goto('/customers')
   await search(page, prefix)
@@ -436,8 +439,8 @@ test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async
   const manager = await hire('店长')
   const token = await apiLogin(manager.account, manager.password)
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `竞态甲${suffix}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `竞态乙${suffix}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `竞态甲${suffix}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `竞态乙${suffix}`, phone: uniquePhone() })).customer
   let releaseA!: () => void
   const blocked = new Promise<void>((resolve) => {
     releaseA = resolve
@@ -487,8 +490,8 @@ test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async
 test('切回同一顾客后丢弃旧详情，编辑预填最新姓名', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `回切甲${suffix}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `回切乙${suffix}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `回切甲${suffix}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `回切乙${suffix}`, phone: uniquePhone() })).customer
   let releaseA!: () => void
   const blocked = new Promise<void>((resolve) => {
     releaseA = resolve
@@ -544,8 +547,8 @@ test('切换顾客后迟到的资料保存不关闭当前编辑弹窗或提示�
   const manager = await hire('店长')
   const token = await apiLogin(manager.account, manager.password)
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `保存竞态甲${suffix}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `保存竞态乙${suffix}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `保存竞态甲${suffix}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `保存竞态乙${suffix}`, phone: uniquePhone() })).customer
   let releaseA!: () => void
   const blocked = new Promise<void>((resolve) => {
     releaseA = resolve
@@ -596,9 +599,9 @@ test('切换顾客后迟到的合并不跳转详情或提示成功', async ({ pa
   const manager = await hire('店长')
   const token = await apiLogin(manager.account, manager.password)
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `合并竞态甲${suffix}`, phone: phone() })).customer
-  const c = (await api(token, 'create_customer', { name: `合并竞态丙${suffix}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `合并竞态乙${suffix}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `合并竞态甲${suffix}`, phone: uniquePhone() })).customer
+  const c = (await api(token, 'create_customer', { name: `合并竞态丙${suffix}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `合并竞态乙${suffix}`, phone: uniquePhone() })).customer
   let releaseA!: () => void
   const blocked = new Promise<void>((resolve) => {
     releaseA = resolve
@@ -651,7 +654,7 @@ test('切换顾客后迟到的合并不跳转详情或提示成功', async ({ pa
 
 test('顾客日志按游标加载更多，不重不漏', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志分页${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `日志分页${Date.now()}`, phone: uniquePhone() })
   for (let i = 0; i < 51; i++) {
     await api(token, 'update_customer_profile', { id: customer.id, note: `分页记录${i}` })
   }
@@ -678,7 +681,7 @@ test('顾客日志按游标加载更多，不重不漏', async ({ page }) => {
 
 test('资料保存但没改动时日志写明没有变化', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志无变化${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `日志无变化${Date.now()}`, phone: uniquePhone() })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '同一条备注' })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '同一条备注' })
   await login(page, owner.account, owner.password)
@@ -693,7 +696,7 @@ test('资料保存但没改动时日志写明没有变化', async ({ page }) => 
 
 test('顾客日志加载更多断网后可重试', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志重试${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `日志重试${Date.now()}`, phone: uniquePhone() })
   for (let i = 0; i < 50; i++) {
     await api(token, 'update_customer_profile', { id: customer.id, note: `重试记录${i}` })
   }
@@ -726,8 +729,8 @@ test('顾客日志加载更多断网后可重试', async ({ page }) => {
 
 test('切换顾客后丢弃迟到的加载更多日志', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const a = (await api(token, 'create_customer', { name: `日志竞态甲${Date.now()}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `日志竞态乙${Date.now()}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `日志竞态甲${Date.now()}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `日志竞态乙${Date.now()}`, phone: uniquePhone() })).customer
   for (let i = 0; i < 50; i++) {
     await api(token, 'update_customer_profile', { id: a.id, note: `旧顾客${i}` })
   }
@@ -771,7 +774,7 @@ test('切换顾客后丢弃迟到的加载更多日志', async ({ page }) => {
 test('顾客列表断网后结束加载并可重新搜索', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const name = `列表重试${Date.now()}`
-  await api(token, 'create_customer', { name, phone: phone() })
+  await api(token, 'create_customer', { name, phone: uniquePhone() })
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
   await login(page, owner.account, owner.password)
@@ -800,8 +803,8 @@ test('顾客列表断网后结束加载并可重新搜索', async ({ page }) => 
 
 test('合并搜索断网后结束搜索并可重试', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `合并重试${Date.now()}`, phone: phone() })
-  const candidate = (await api(token, 'create_customer', { name: `重试候选${Date.now()}`, phone: phone() })).customer
+  const { customer } = await api(token, 'create_customer', { name: `合并重试${Date.now()}`, phone: uniquePhone() })
+  const candidate = (await api(token, 'create_customer', { name: `重试候选${Date.now()}`, phone: uniquePhone() })).customer
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${customer.id}`)
   const detail = page.getByTestId('customer-profile')
@@ -834,8 +837,8 @@ for (const duringDebounce of [false, true]) {
   test(`搜索关键词变化${duringDebounce ? '防抖期间立即作废旧响应' : '后旧响应不覆盖第二次结果'}`, async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
     const suffix = Date.now()
-    const a = (await api(token, 'create_customer', { name: `搜索甲${suffix}`, phone: phone() })).customer
-    const b = (await api(token, 'create_customer', { name: `搜索乙${suffix}`, phone: phone() })).customer
+    const a = (await api(token, 'create_customer', { name: `搜索甲${suffix}`, phone: uniquePhone() })).customer
+    const b = (await api(token, 'create_customer', { name: `搜索乙${suffix}`, phone: uniquePhone() })).customer
     await login(page, owner.account, owner.password)
     await page.goto('/customers')
     await search(page, '没有这位顾客')
@@ -879,8 +882,8 @@ for (const duringDebounce of [false, true]) {
 for (const fails of [false, true]) {
   test(`切回同一顾客后旧保存${fails ? '失败仍提示错误' : '成功只落库'}且新窗口不关`, async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
-    const a = (await api(token, 'create_customer', { name: `保存回切甲${Date.now()}`, phone: phone() })).customer
-    const b = (await api(token, 'create_customer', { name: `保存回切乙${Date.now()}`, phone: phone() })).customer
+    const a = (await api(token, 'create_customer', { name: `保存回切甲${Date.now()}`, phone: uniquePhone() })).customer
+    const b = (await api(token, 'create_customer', { name: `保存回切乙${Date.now()}`, phone: uniquePhone() })).customer
     await login(page, owner.account, owner.password)
     await page.goto(`/customers/${a.id}`)
     const detail = page.getByTestId('customer-profile')
@@ -928,7 +931,7 @@ for (const fails of [false, true]) {
 for (const op of ['get_customer', 'list_audit_log', 'get_settings']) {
   test(`关闭顾客详情后丢弃迟到的${op}错误`, async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
-    const { customer } = await api(token, 'create_customer', { name: `卸载顾客${Date.now()}`, phone: phone() })
+    const { customer } = await api(token, 'create_customer', { name: `卸载顾客${Date.now()}`, phone: uniquePhone() })
     await login(page, owner.account, owner.password)
     let release!: () => void
     const blocked = new Promise<void>((resolve) => {
@@ -966,7 +969,7 @@ for (const op of ['get_customer', 'list_audit_log', 'get_settings']) {
 
 test('关闭顾客详情后旧保存成功不再加载详情或提示', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `卸载保存${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `卸载保存${Date.now()}`, phone: uniquePhone() })
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${customer.id}`)
   const detail = page.getByTestId('customer-profile')
@@ -1009,8 +1012,8 @@ test('关闭顾客详情后旧保存成功不再加载详情或提示', async ({
 
 test('切回同一顾客后旧保存断网仍提示错误且新窗口不关', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const a = (await api(token, 'create_customer', { name: `断网回切甲${Date.now()}`, phone: phone() })).customer
-  const b = (await api(token, 'create_customer', { name: `断网回切乙${Date.now()}`, phone: phone() })).customer
+  const a = (await api(token, 'create_customer', { name: `断网回切甲${Date.now()}`, phone: uniquePhone() })).customer
+  const b = (await api(token, 'create_customer', { name: `断网回切乙${Date.now()}`, phone: uniquePhone() })).customer
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${a.id}`)
   const detail = page.getByTestId('customer-profile')
@@ -1052,7 +1055,7 @@ test('切回同一顾客后旧保存断网仍提示错误且新窗口不关', as
 test('从列表点开整页档案：一句话写已结订单，修改记录从右侧滑出', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const name = `详情顾客${Date.now().toString(36)}`
-  await api(token, 'create_customer', { name, phone: phone(), note: `详情备注${name}` })
+  await api(token, 'create_customer', { name, phone: uniquePhone(), note: `详情备注${name}` })
   await login(page, owner.account, owner.password)
   await page.goto('/customers')
   await search(page, name)
@@ -1070,7 +1073,7 @@ test('从列表点开整页档案：一句话写已结订单，修改记录从�
 test('顾客档案只数已结订单：挂单不算，同日两单也不推断到店次数', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
-  const number = phone()
+  const number = uniquePhone()
   const { customer } = await api(token, 'create_customer', { name: `结单顾客${suffix}`, phone: number })
   const staff = await hire('发型师')
   const position = await api<{ id: string }>(token, 'create_position', { name: `结单岗位${suffix}` })
@@ -1110,8 +1113,8 @@ test.describe('手机顾客名册', () => {
   test('搜索栏聚焦不跳位，能按尾号区分同名顾客', async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
     const name = `同名${uniqueSuffix()}`
-    const first = phone()
-    const second = phone()
+    const first = uniquePhone()
+    const second = uniquePhone()
     await api(token, 'create_customer', { name, phone: first })
     const { customer } = await api(token, 'create_customer', { name, phone: second })
     await login(page, owner.account, owner.password)
@@ -1169,7 +1172,7 @@ test.describe('手机顾客档案', () => {
 
   test('窄屏保留三字姓名和可点击的操作', async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
-    const { customer } = await api(token, 'create_customer', { name: '陈女士', phone: phone() })
+    const { customer } = await api(token, 'create_customer', { name: '陈女士', phone: uniquePhone() })
     await login(page, owner.account, owner.password)
     await page.goto(`/customers/${customer.id}`)
     const profile = page.getByTestId('customer-profile')
@@ -1192,7 +1195,7 @@ test.describe('手机顾客档案', () => {
 
 test('改资料时保留发质、喜好和忌讳', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `发质顾客${Date.now()}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `发质顾客${Date.now()}`, phone: uniquePhone() })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, hair_texture: '细软', preferences: '短发', dislikes: '烫发' })
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${customer.id}`)
@@ -1209,7 +1212,7 @@ test('改资料时保留发质、喜好和忌讳', async ({ page }) => {
 
 test('档案里就地改记住的事，只改这一条', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `就地改${Date.now()}`, phone: phone(), note: '原备注' })
+  const { customer } = await api(token, 'create_customer', { name: `就地改${Date.now()}`, phone: uniquePhone(), note: '原备注' })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '原备注', hair_texture: '细软' })
   await login(page, owner.account, owner.password)
   await page.goto(`/customers/${customer.id}`)
@@ -1227,7 +1230,7 @@ test('修改资料里加别名，档案页显示「也叫」，按别名能搜�
   const token = await apiLogin(manager.account, manager.password)
   const suffix = Date.now()
   // 顾客列表只列有手机号的顾客。
-  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}`, phone: phone() })
+  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}`, phone: uniquePhone() })
   const alias = `叫法${suffix}`
   await login(page, manager.account, manager.password)
   await page.goto(`/customers/${customer.id}`)

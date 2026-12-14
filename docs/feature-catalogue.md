@@ -8,10 +8,10 @@ v2（2026-10-19）根据两份完整功能清单重写。v1 只参考了各家�
 
 ## 依据
 
-- [美管加完整功能清单](https://github.com/wzhlinhai/salon/blob/research/meiguanjia-full-features/docs/research/2026-10-19-meiguanjia-full-feature-inventory.md)：依据接口目录、权限树和**本店近 12 个月（2025-10-15 至 2026-10-15）的使用数据**。
-- [博卡完整功能清单](https://github.com/wzhlinhai/salon/blob/research/boka-full-features/docs/research/2026-10-19-boka-full-feature-inventory.md)：依据管理中心 8 和智慧前台 8 公开下发的前端代码。
-- [国内主流美发 SaaS 功能调研](https://github.com/wzhlinhai/salon/blob/research/china-salon-saas-features/docs/research/2026-10-19-china-salon-saas-features.md)
-- [开源美业系统功能调研](https://github.com/wzhlinhai/salon/blob/research/open-source-salon-systems/docs/research/2026-10-18-open-source-salon-systems.md)
+- [美管加完整功能清单](research/2026-10-19-meiguanjia-full-feature-inventory.md)：依据接口目录、权限树和**本店近 12 个月（2025-10-15 至 2026-10-15）的使用数据**。
+- [博卡完整功能清单](research/2026-10-19-boka-full-feature-inventory.md)：依据管理中心 8 和智慧前台 8 公开下发的前端代码。
+- [国内主流美发 SaaS 功能调研](research/2026-10-19-china-salon-saas-features.md)
+- [开源美业系统功能调研](research/2026-10-18-open-source-salon-systems.md)
 
 ## 阶段的含义
 
@@ -233,7 +233,7 @@ v2（2026-10-19）根据两份完整功能清单重写。v1 只参考了各家�
 
 ## 13. AI
 
-按 ADR-0004：P0 的 AI 可以起草写操作，必须由人确认后生效，AI 不直接执行。每个操作都保留普通页面。
+> 本节的初始阶段划分（2026-10-19）已由 [ADR-0013](adr/0013-ai-actions-tiered-by-what-they-change.md)、[ADR-0014](adr/0014-ai-executes-low-risk-writes-directly.md)、[ADR-0015](adr/0015-store-agent-always-on-five-parts.md)、[ADR-0016](adr/0016-ai-analyzes-deidentified-data-in-a-sandbox.md)、[ADR-0017](adr/0017-ai-reads-platform-merchant-backends-in-a-browser.md) 更新：草稿组、低风险直接执行、常驻门店 AI（每日/每周汇总、回访清单、工资锁定前检查）、沙箱数据分析和商家后台只读浏览均已提前到双轨营业日之前，详细设计以这些 ADR 与 `backend/README.md` 为准。
 
 以下第一行是接口要求，适用于 P0 的每个业务操作；其余各行是面向用户的 AI 功能，在这些接口之上实现。
 

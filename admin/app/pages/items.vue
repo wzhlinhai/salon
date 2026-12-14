@@ -64,10 +64,11 @@ const bookable = ref(true)
 const active = ref(true)
 const categoryId = ref('none')
 const aliases = ref<string[]>([])
-const positionRows = ref<{ position_id: string, required: boolean, share_percent: string }[]>([])
-const memberRows = ref<{ card_type_id: string, price: string }[]>([])
+let nextRowKey = 1
+const positionRows = ref<{ _key: number, position_id: string, required: boolean, share_percent: string }[]>([])
+const memberRows = ref<{ _key: number, card_type_id: string, price: string }[]>([])
 const memberOptions = computed(() => cardTypes.value.filter(t => t.active || editing.value?.member_prices.some(p => p.card_type_id === t.id)).map(t => ({ label: t.name + (t.active ? '' : '（停用）'), value: t.id })))
-const levelRows = ref<{ level_id: string, price: string }[]>([])
+const levelRows = ref<{ _key: number, level_id: string, price: string }[]>([])
 const levelOptions = computed(() => levels.value.filter(l => l.active || editing.value?.level_prices.some(p => p.level_id === l.id)).map(l => ({ label: l.name + (l.active ? '' : '（停用）'), value: l.id })))
 const categoryOptions = computed(() => [
   { label: '无分类', value: 'none' },
@@ -90,10 +91,22 @@ function openEditor(item: Item | null) {
     active.value = item?.active ?? true
     categoryId.value = item?.category?.id ?? 'none'
     aliases.value = [...(item?.aliases ?? [])]
-    positionRows.value = item?.positions.map(p => ({ position_id: p.position_id, required: p.required, share_percent: p.share_percent == null ? '' : String(p.share_percent) })) ?? []
-    memberRows.value = item?.member_prices.map(m => ({ ...m })) ?? []
-    levelRows.value = item?.level_prices.map(l => ({ ...l })) ?? []
+    positionRows.value = item?.positions.map(p => ({ _key: nextRowKey++, position_id: p.position_id, required: p.required, share_percent: p.share_percent == null ? '' : String(p.share_percent) })) ?? []
+    memberRows.value = item?.member_prices.map(m => ({ _key: nextRowKey++, ...m })) ?? []
+    levelRows.value = item?.level_prices.map(l => ({ _key: nextRowKey++, ...l })) ?? []
   })
+}
+
+function addPositionRow() {
+  positionRows.value.push({ _key: nextRowKey++, position_id: positions.value.find(p => p.active)?.id ?? '', required: false, share_percent: '' })
+}
+
+function addLevelRow() {
+  levelRows.value.push({ _key: nextRowKey++, level_id: levels.value.find(l => l.active)?.id ?? '', price: '0.00' })
+}
+
+function addMemberRow() {
+  memberRows.value.push({ _key: nextRowKey++, card_type_id: cardTypes.value.find(t => t.active)?.id ?? '', price: '0.00' })
 }
 
 function move(index: number, offset: number) {
@@ -111,9 +124,9 @@ async function save() {
     // 手工费本店不用（美管加里也没有），界面不显示；编辑时原样带回已有的值，新建为无。
     labor_fee_amount: editing.value?.labor_fee_amount ?? null,
     labor_fee_percent: editing.value?.labor_fee_percent ?? null,
-    positions: positionRows.value.map(p => ({ ...p, share_percent: p.share_percent === '' ? null : Number(p.share_percent) })),
-    member_prices: memberRows.value.map(m => ({ ...m })),
-    level_prices: levelRows.value.map(l => ({ ...l }))
+    positions: positionRows.value.map(p => ({ position_id: p.position_id, required: p.required, share_percent: p.share_percent === '' ? null : Number(p.share_percent) })),
+    member_prices: memberRows.value.map(m => ({ card_type_id: m.card_type_id, price: m.price })),
+    level_prices: levelRows.value.map(l => ({ level_id: l.level_id, price: l.price }))
   }
   await editor.save(async (current) => {
     const verb = editing.value ? '已改好' : '已新建'
@@ -198,7 +211,7 @@ function itemMeta(item: Item) {
     </PageActions>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
-      <UInput v-model="search" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
+      <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
     <ListSkeleton v-if="loading && !items.length" />
     <LoadError v-else-if="loadError && !items.length" title="项目加载失败" :hint="loadError" @retry="load()" />
@@ -206,7 +219,7 @@ function itemMeta(item: Item) {
     <EmptyState v-else-if="!groups.length && search.trim()" title="没有找到这个项目" />
     <section v-for="group in groups" :key="group.key" :data-category="group.name">
       <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>
-      <div class="divide-y divide-default">
+      <div class="row-list">
         <button
           v-for="item in group.items"
           :key="item.id"
@@ -217,16 +230,16 @@ function itemMeta(item: Item) {
         >
           <span class="block min-w-0 flex-1">
             <span class="block font-medium">{{ item.name }}</span>
-            <span class="block truncate text-meta text-muted">{{ itemMeta(item) || '未设时长' }}</span>
+            <span v-if="itemMeta(item)" class="block truncate text-meta text-muted">{{ itemMeta(item) }}</span>
           </span>
           <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
-          <span class="block shrink-0 text-right tabular-nums">{{ yuan(item.price) }}</span>
+          <span class="block shrink-0 text-right tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
         </button>
       </div>
     </section>
     <section v-if="inactive.length" data-testid="inactive-items">
       <UButton color="neutral" variant="ghost" size="sm" class="-mx-2 text-muted" :trailing-icon="showInactive ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" :aria-expanded="showInactive" @click="showInactive = !showInactive">已停用 {{ inactive.length }} 个</UButton>
-      <div v-if="showInactive" class="divide-y divide-default">
+      <div v-if="showInactive" class="row-list">
         <button
           v-for="item in inactive"
           :key="item.id"
@@ -237,9 +250,9 @@ function itemMeta(item: Item) {
         >
           <span class="block min-w-0 flex-1">
             <span class="block">{{ item.name }} <span class="tag bg-tag-gray">停用</span></span>
-            <span class="block truncate text-meta">{{ itemMeta(item) || '未设时长' }}</span>
+            <span v-if="itemMeta(item)" class="block truncate text-meta">{{ itemMeta(item) }}</span>
           </span>
-          <span class="block shrink-0 tabular-nums">{{ yuan(item.price) }}</span>
+          <span class="block shrink-0 tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
         </button>
       </div>
     </section>
@@ -261,31 +274,31 @@ function itemMeta(item: Item) {
             <USwitch v-model="discountable" label="可以打折" />
           </div>
           <FieldGroup label="项目岗位">
-            <div v-for="(row, index) in positionRows" :key="index" class="flex items-center gap-2" data-testid="position-row">
-              <USelect v-model="row.position_id" :aria-label="`岗位${index + 1}`" :items="positionOptions(index)" placeholder="选择岗位" class="min-w-0 flex-1" />
+            <div v-for="(row, index) in positionRows" :key="row._key" class="flex flex-wrap items-center gap-2" data-testid="position-row">
+              <USelect v-model="row.position_id" :aria-label="`岗位${index + 1}`" :items="positionOptions(index)" placeholder="选择岗位" class="min-w-36 flex-1" />
               <UCheckbox v-model="row.required" label="必填" />
               <UInput v-model="row.share_percent" type="number" min="0" max="100" placeholder="比例 %" class="w-24" :aria-label="`岗位${index + 1}比例`" />
               <UButton :disabled="index === 0" icon="i-lucide-arrow-up" color="neutral" variant="ghost" aria-label="上移" @click="move(index, -1)" />
               <UButton :disabled="index === positionRows.length - 1" icon="i-lucide-arrow-down" color="neutral" variant="ghost" aria-label="下移" @click="move(index, 1)" />
               <UButton color="error" variant="ghost" icon="i-lucide-x" aria-label="移除岗位" @click="positionRows.splice(index, 1)" />
             </div>
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="positionRows.push({ position_id: positions.find(p => p.active)?.id ?? '', required: false, share_percent: '' })">添加岗位</UButton>
+            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="addPositionRow">添加岗位</UButton>
           </FieldGroup>
           <FieldGroup label="级别价">
-            <div v-for="(row, index) in levelRows" :key="index" class="flex items-center gap-2" data-testid="level-row">
+            <div v-for="(row, index) in levelRows" :key="row._key" class="flex items-center gap-2" data-testid="level-row">
               <USelect v-model="row.level_id" :aria-label="`级别${index + 1}`" :items="levelOptions" placeholder="选择级别" class="min-w-0 flex-1" />
               <UInput v-model="row.price" :aria-label="`级别价${index + 1}`" inputmode="decimal" class="w-32" />
               <UButton color="error" variant="ghost" icon="i-lucide-x" aria-label="移除级别价" @click="levelRows.splice(index, 1)" />
             </div>
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="levelRows.push({ level_id: levels.find(l => l.active)?.id ?? '', price: '0.00' })">添加级别价</UButton>
+            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="addLevelRow">添加级别价</UButton>
           </FieldGroup>
           <FieldGroup label="会员价">
-            <div v-for="(row, index) in memberRows" :key="index" class="flex items-center gap-2" data-testid="member-row">
+            <div v-for="(row, index) in memberRows" :key="row._key" class="flex items-center gap-2" data-testid="member-row">
               <USelect v-model="row.card_type_id" :aria-label="`卡类型${index + 1}`" :items="memberOptions" placeholder="选择卡类型" class="min-w-0 flex-1" />
               <UInput v-model="row.price" :aria-label="`会员价${index + 1}`" inputmode="decimal" class="w-32" />
               <UButton color="error" variant="ghost" icon="i-lucide-x" aria-label="移除会员价" @click="memberRows.splice(index, 1)" />
             </div>
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="memberRows.push({ card_type_id: cardTypes.find(t => t.active)?.id ?? '', price: '0.00' })">添加会员价</UButton>
+            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="addMemberRow">添加会员价</UButton>
           </FieldGroup>
           <USwitch v-if="editing" v-model="active" label="启用项目" />
         </div>

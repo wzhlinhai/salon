@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { api, apiLogin, login, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 // 用方向键把高亮挪到这一行，停稳了才返回：列表换了内容（进出点名、搜索结果回来）会在下一两帧把高亮放回第一行，
 // 看到高亮立刻按回车，CI 慢的时候会选中第一行（2026-12-12 PR #685 的 CI 碰到过一次）。
@@ -16,7 +16,7 @@ async function highlightByKeys(page: Page, option: Locator) {
 test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
-  const phoneNumber = `138${String(Date.now()).slice(-8)}`
+  const phoneNumber = uniquePhone()
   const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', {
     name: `搜索顾客${suffix}`,
     phone: phoneNumber
@@ -56,7 +56,7 @@ test.describe('手机菜单里的搜索', () => {
 
   test('查顾客还没回来时回车不交给 AI，回来后回车打开档案', async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
-    const phone = `138${String(Date.now()).slice(-8)}`
+    const phone = uniquePhone()
     const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: '搜索慢回包', phone })
     await login(page, owner.account, owner.password)
     const sent = await interceptAi(page)
@@ -161,7 +161,7 @@ test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
 test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
-  const phoneNumber = `139${String(Date.now()).slice(-8)}`
+  const phoneNumber = uniquePhone()
   const created = await api<{ customer: { name: string } }>(token, 'create_customer', { name: `换词顾客${suffix}`, phone: phoneNumber })
   // 第二个词的顾客查询故意拖慢，旧结果若没清掉就会留在列表里。
   let slow = false
@@ -185,7 +185,7 @@ test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) =>
 test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地新建，建好接着开单', async ({ page }) => {
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix()
-  const number = `137${String(Date.now()).slice(-8)}`
+  const number = uniquePhone()
   const created = await api<{ customer: { name: string } }>(token, 'create_customer', { name: `直做顾客${suffix}`, phone: number })
   await login(page, owner.account, owner.password)
 
@@ -203,7 +203,7 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
   await order.getByRole('button', { name: '取消', exact: true }).click()
 
   // 没见过的手机号：最后一行「用这个号新建」，弹窗带着号码，只问怎么称呼。
-  const fresh = `136${String(Date.now()).slice(-8)}`
+  const fresh = uniquePhone()
   await page.keyboard.press('Control+k')
   await input.fill(fresh)
   await dialog.getByRole('option', { name: `用 ${fresh.slice(0, 3)} ${fresh.slice(3, 7)} ${fresh.slice(7)} 新建顾客` }).click()
@@ -219,8 +219,8 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   const token = await apiLogin(owner.account, owner.password)
   const suffix = uniqueSuffix().slice(-6)
   const people: { id: string, name: string, phone: string }[] = []
-  for (const [index, name] of [`点名甲${suffix}`, `点名乙${suffix}`].entries()) {
-    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: `135${String(Date.now() + index).slice(-8)}` })
+  for (const name of [`点名甲${suffix}`, `点名乙${suffix}`]) {
+    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: uniquePhone() })
     people.push(res.customer)
   }
   const chosen = people[1]!

@@ -54,13 +54,13 @@ function cost(f: Figures): string {
       <table class="data-table">
         <thead class="text-left">
           <tr>
-            <th>营业日</th>
-            <th class="text-right">调用</th>
-            <th class="text-right">失败</th>
-            <th class="text-right">输入 token</th>
-            <th class="text-right">缓存命中</th>
-            <th class="text-right">输出 token</th>
-            <th v-if="showCost" class="text-right">估算花费</th>
+            <th scope="col" class="whitespace-nowrap">营业日</th>
+            <th scope="col" class="text-right whitespace-nowrap">调用</th>
+            <th scope="col" class="text-right whitespace-nowrap">失败</th>
+            <th scope="col" class="text-right whitespace-nowrap">输入 token</th>
+            <th scope="col" class="text-right whitespace-nowrap">缓存命中</th>
+            <th scope="col" class="text-right whitespace-nowrap">输出 token</th>
+            <th v-if="showCost" scope="col" class="text-right whitespace-nowrap">估算花费</th>
           </tr>
         </thead>
         <tbody>

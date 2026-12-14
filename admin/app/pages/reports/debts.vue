@@ -124,10 +124,10 @@ function cell(value: string) {
         </div>
       </div>
 
-      <section v-if="debts" data-testid="debt-list">
+      <section v-if="debts && Number(summary.amount)" data-testid="debt-list">
         <h2 class="sec">未还款 <span class="font-normal text-dimmed">按欠款天数</span></h2>
         <EmptyState v-if="!debts.length" title="没有未还款的欠款" />
-        <div v-else class="divide-y divide-default">
+        <div v-else class="row-list">
           <NuxtLink
             v-for="d in debts"
             :key="d.id"
@@ -149,8 +149,11 @@ function cell(value: string) {
         </div>
       </section>
 
-      <details class="border-t border-default pt-3" data-testid="debt-details">
-        <summary class="cursor-pointer text-sm text-muted">按来源合计：结账挂账 {{ yuan(summary.order.amount) }} / 已还 {{ yuan(summary.order.repaid) }}；历史欠款 {{ yuan(summary.historical.amount) }} / 已还 {{ yuan(summary.historical.repaid) }}</summary>
+      <details v-if="Number(summary.amount)" class="group border-t border-default pt-3" data-testid="debt-details">
+        <summary class="flex cursor-pointer list-none items-center gap-1 text-sm text-muted [&::-webkit-details-marker]:hidden">
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+          <span>按来源合计：结账挂账 {{ yuan(summary.order.amount) }} / 已还 {{ yuan(summary.order.repaid) }}；历史欠款 {{ yuan(summary.historical.amount) }} / 已还 {{ yuan(summary.historical.repaid) }}</span>
+        </summary>
         <div class="mt-3 overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="debt-table">
             <thead class="border-b border-default text-sm text-muted">

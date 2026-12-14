@@ -151,7 +151,7 @@ function weeksOf(keyword: string, platform: Platform) {
           <template v-for="k in snapshot.keywords" :key="`${k.keyword}-${k.platform}`">
             <li v-for="post in k.this_week.top.slice(0, 1)" :key="post.url" class="flex min-h-12 items-center gap-3 px-3 py-2">
               <span class="w-28 shrink-0 truncate text-meta text-muted">{{ k.keyword }} · {{ platformNames[k.platform as Platform] ?? k.platform }}</span>
-              <a :href="post.url" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 truncate hover:underline">{{ post.title }}</a>
+              <a :href="post.url" target="_blank" rel="noopener noreferrer" class="tap-area inline-flex min-w-0 flex-1 items-center hover:underline"><span class="truncate">{{ post.title }}</span></a>
               <span class="shrink-0 text-meta text-muted tabular-nums">{{ count(post.interaction) }} 互动</span>
             </li>
           </template>
@@ -163,8 +163,8 @@ function weeksOf(keyword: string, platform: Platform) {
         <EmptyState v-if="!snapshot?.articles.length" title="这周没有读到新文章。" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="a in snapshot.articles" :key="a.url" class="px-3 py-2">
-            <div class="flex items-baseline gap-3">
-              <a :href="a.url" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 truncate hover:underline">{{ a.title }}</a>
+            <div class="flex items-center gap-3">
+              <a :href="a.url" target="_blank" rel="noopener noreferrer" class="tap-area inline-flex min-w-0 flex-1 items-center hover:underline"><span class="truncate">{{ a.title }}</span></a>
               <span class="shrink-0 text-meta text-muted">{{ a.account }} · {{ md(a.published_at.slice(0, 10)) }}</span>
             </div>
             <p v-if="a.summary" class="mt-0.5 line-clamp-2 text-meta text-muted">{{ a.summary }}</p>
@@ -173,7 +173,7 @@ function weeksOf(keyword: string, platform: Platform) {
       </section>
 
       <p class="text-meta text-muted">
-        关键词和公众号名单在<NuxtLink to="/settings/trends" class="underline">门店设置 · 行业趋势</NuxtLink>里改。
+        关键词和公众号名单在<NuxtLink to="/settings/trends" class="tap-area inline-flex items-center underline">门店设置 · 行业趋势</NuxtLink>里改。
       </p>
     </template>
   </div>

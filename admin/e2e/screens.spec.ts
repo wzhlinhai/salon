@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, apiLogin, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 const output = process.env.SCREENSHOTS_DIR
 test.skip(!output, 'SCREENSHOTS_DIR not set')
@@ -62,7 +62,7 @@ async function ensureCustomer(token: string, name: string) {
   if (existing) return existing
   const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', {
     name,
-    phone: `15${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`
+    phone: uniquePhone()
   })
   return created.customer
 }
@@ -88,10 +88,12 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   mkdirSync(output, { recursive: true })
 
   async function waitForSidebarIcons() {
+    const toggle = page.getByTestId('sidebar-collapse')
+    await expect(toggle).toBeVisible()
+    if ((await toggle.getAttribute('aria-label')) === '展开侧栏') return
     const links = page.locator('[data-testid="sidebar-nav"] a')
     await expect(links.first().locator('svg')).toBeVisible()
     await expect.poll(() => links.evaluateAll(rows => rows.every(row => !!row.querySelector('svg')))).toBe(true)
-    await expect(page.getByTestId('sidebar-collapse')).toBeVisible()
   }
 
   async function shot(name: string) {

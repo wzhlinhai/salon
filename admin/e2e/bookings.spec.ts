@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, navLabels, owner, uniqueSuffix } from './helpers'
+import { api, apiLogin, hire, login, navLabels, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { env } from './env'
 import { addDays } from '../app/utils/datetime'
 
@@ -30,10 +30,6 @@ function clockAt(hours: Hours, offset: number) {
   return clockText(open + Math.max(0, Math.min(offset, close - open - 15)))
 }
 
-function phone() {
-  return `139${String(Math.floor(Math.random() * 100_000_000)).padStart(8, '0')}`
-}
-
 async function settings(token: string, date?: string) {
   const body = date ? { date } : {}
   const data = await api<{ business_date: string, settings: { key: string, value: unknown }[] }>(token, 'get_settings', body)
@@ -58,7 +54,7 @@ async function seed(): Promise<Seeded> {
     level_prices: [],
     member_prices: []
   })
-  const created = await api<{ customer: Customer }>(token, 'create_customer', { name: `预约顾客${suffix}`, phone: phone() })
+  const created = await api<{ customer: Customer }>(token, 'create_customer', { name: `预约顾客${suffix}`, phone: uniquePhone() })
   return { token, staff, item, customer: created.customer, suffix }
 }
 
@@ -131,7 +127,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   page.on('request', (request) => {
     if (request.url().endsWith('/api/ops/create_appointment')) creates++
   })
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
   await expect(booking).toBeVisible()
   await expect(endInput).toHaveValue('25:00')
   await endInput.fill(end)
@@ -148,7 +144,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
   expect(creates).toBe(1)
@@ -243,8 +239,8 @@ test('时段冲突时显示后端提示', async ({ page }) => {
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   await booking.getByLabel('结束时间', { exact: true }).fill(secondEnd)
   await booking.getByLabel('姓名', { exact: true }).fill(`冲突顾客${seeded.suffix}`)
-  await booking.getByLabel('手机号', { exact: true }).fill(phone())
-  await booking.getByRole('button', { name: '确认预约', exact: true }).click()
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
+  await booking.getByRole('button', { name: '约上', exact: true }).click()
 
   await expect(page.getByText(`该时段已有预约或占位：${existing.id}`, { exact: true })).toBeVisible()
   await expect(booking).toBeVisible()
@@ -284,6 +280,8 @@ test('取消原因选其他必须填写说明，取消后保留记录并隐藏�
 
   await page.keyboard.press('Escape')
   await expect(detail).not.toBeVisible()
+  await expect(entry(page, seeded.staff.id, seeded.customer.name)).toHaveCount(0)
+  await page.getByRole('switch', { name: '显示已取消' }).click()
   await expect(entry(page, seeded.staff.id, seeded.customer.name)).toHaveAttribute('data-entry-status', 'cancelled')
 })
 
@@ -310,7 +308,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
     if (!response.url().endsWith('/api/ops/list_appointments')) return false
     return (response.request().postDataJSON() as { from?: string }).from === tomorrow
   })
-  await block.getByRole('button', { name: '确认占位', exact: true }).click()
+  await block.getByRole('button', { name: '占住', exact: true }).click()
   await expect(block).not.toBeVisible()
   await reload
 
@@ -325,6 +323,8 @@ test('私约占位可以新增和取消', async ({ page }) => {
 
   await page.keyboard.press('Escape')
   await expect(detail).not.toBeVisible()
+  await expect(entry(page, seeded.staff.id, '私约占位')).toHaveCount(0)
+  await page.getByRole('switch', { name: '显示已取消' }).click()
   await expect(entry(page, seeded.staff.id, '私约占位')).toHaveAttribute('data-entry-status', 'cancelled')
 })
 
@@ -563,8 +563,8 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   await expect(booking.getByRole('combobox', { name: '发型师' })).toHaveCount(0)
   const name = `本人预约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
-  await booking.getByLabel('手机号', { exact: true }).fill(phone())
-  await booking.getByRole('button', { name: '确认预约' }).click()
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
+  await booking.getByRole('button', { name: '约上' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
   await expect(page.getByTestId('booking-day-summary')).toHaveText('我有 1 个预约')
 
@@ -572,7 +572,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const block = page.getByRole('dialog', { name: '私约占位', exact: true })
   await expect(block).toContainText(staff.name)
   await expect(block.getByRole('combobox', { name: '员工' })).toHaveCount(0)
-  await block.getByRole('button', { name: '确认占位' }).click()
+  await block.getByRole('button', { name: '占住' }).click()
   await expect(entry(page, staff.id, '私约占位')).toHaveAttribute('data-entry-status', 'confirmed')
 
   const detail = await openEntry(page, staff.id, name)
@@ -600,8 +600,8 @@ test('前台仍能在预约看板上给其他员工代约', async ({ page }) => 
   await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
   const name = `前台代约${suffix}`
   await booking.getByLabel('姓名', { exact: true }).fill(name)
-  await booking.getByLabel('手机号', { exact: true }).fill(phone())
-  await booking.getByRole('button', { name: '确认预约' }).click()
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
+  await booking.getByRole('button', { name: '约上' }).click()
   await expect(entry(page, staff.id, name)).toHaveAttribute('data-entry-status', 'confirmed')
 })
 
@@ -623,7 +623,7 @@ test('切换营业日丢弃过期的预约列表', async ({ page }) => {
   const firstStart = clockAt(tomorrowHours, 60)
   const secondStart = clockAt(dayAfterHours, 120)
   const firstCustomer = { name: `过期顾客${seeded.suffix}`, id: seeded.customer.id }
-  const second = await api<{ customer: Customer }>(seeded.token, 'create_customer', { name: `当日顾客${seeded.suffix}`, phone: phone() })
+  const second = await api<{ customer: Customer }>(seeded.token, 'create_customer', { name: `当日顾客${seeded.suffix}`, phone: uniquePhone() })
   await apiBook(seeded.token, seeded.staff.id, firstCustomer.id, tomorrow, firstStart, clockAt(tomorrowHours, 120))
   await apiBook(seeded.token, seeded.staff.id, second.customer.id, dayAfter, secondStart, clockAt(dayAfterHours, 150))
 
@@ -677,7 +677,7 @@ test('详情窗口丢弃切换到另一条预约后的旧响应', async ({ page 
   const firstStart = clockAt(hours, 60)
   const secondStart = clockAt(hours, 180)
   const first = await apiBook(seeded.token, seeded.staff.id, seeded.customer.id, tomorrow, firstStart, clockAt(hours, 120))
-  const secondCustomer = await api<{ customer: Customer }>(seeded.token, 'create_customer', { name: `另一顾客${seeded.suffix}`, phone: phone() })
+  const secondCustomer = await api<{ customer: Customer }>(seeded.token, 'create_customer', { name: `另一顾客${seeded.suffix}`, phone: uniquePhone() })
   const second = await apiBook(seeded.token, seeded.staff.id, secondCustomer.customer.id, tomorrow, secondStart, clockAt(hours, 240))
 
   await login(page, owner.account, owner.password)
@@ -835,7 +835,7 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
     level_prices: [],
     member_prices: []
   })
-  const customer = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `到店顾客${suffix}`, phone: phone() })
+  const customer = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `到店顾客${suffix}`, phone: uniquePhone() })
   const order = await api<{ id: string }>(token, 'open_order', {
     customer_id: customer.customer.id, gender: 'female', designated: false,
     items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
@@ -942,6 +942,7 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
   // 离开工作台页放回展开：站内换页、刷新、退出再登录三条路都一样。
   const expanded = page.getByRole('button', { name: '收起侧栏' })
   const collapsed = page.getByRole('button', { name: '展开侧栏' })
+  await page.mouse.move(4, 200)
   await page.locator('[data-testid="sidebar-nav"] a[href="/customers"]').click()
   await expect(page).toHaveURL(/\/customers$/)
   await expect(expanded).toBeVisible()
@@ -980,7 +981,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   // 剪发：第一格是助理、第二格是主剪，都不必填，发型师是主剪，应该放进第二格而不是第一格；护理只有一格洗护，对不上岗位就放这个必填格。
   const cut = await item('到店剪发', [{ position_id: assist!.id, required: false }, { position_id: stylist!.id, required: false }])
   const care = await item('到店护理', [{ position_id: other!.id, required: true }])
-  const created = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name: `到店预约顾客${suffix}`, phone: phone() })
+  const created = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name: `到店预约顾客${suffix}`, phone: uniquePhone() })
   const customer = created.customer
   const { businessDate: today, hours } = await settings(token)
   const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
@@ -1096,7 +1097,7 @@ test('预约到店开单：停用的发型师不填，读不到岗位时几格�
   })
   const two = await item('两格项目', [{ position_id: first!.id, required: false }, { position_id: second!.id, required: false }])
   const one = await item('一格项目', [{ position_id: first!.id, required: false }])
-  const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `停用预约顾客${suffix}`, phone: phone() })
+  const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `停用预约顾客${suffix}`, phone: uniquePhone() })
   const { businessDate: today, hours } = await settings(token)
   const at = (offset: number) => `${today}T${clockAt(hours, offset)}:00+08:00`
   const appointment = (id: string, person: { id: string, name: string }) => ({

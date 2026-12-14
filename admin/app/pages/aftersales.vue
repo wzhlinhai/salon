@@ -250,7 +250,7 @@ onMounted(async () => {
       <section
         v-for="lane in lanes"
         :key="lane.status"
-        class="min-w-0 rounded-card bg-lane p-2"
+        class="min-h-40 min-w-0 rounded-card bg-lane p-2"
         :aria-label="aftersaleStatusLabels[lane.status]"
         :data-testid="`aftersale-lane-${lane.status}`"
       >
@@ -281,6 +281,7 @@ onMounted(async () => {
             </button>
           </li>
         </ul>
+        <EmptyState v-else class="px-2 py-6" :title="`没有${aftersaleStatusLabels[lane.status]}的售后单`" />
       </section>
     </div>
 

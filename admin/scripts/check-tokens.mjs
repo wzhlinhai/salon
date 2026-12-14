@@ -18,7 +18,7 @@ const rules = [
     v => v.startsWith('inset_') && !v.replace(/\([^)]*\)/g, '').includes(',') && !/_\d+px_\d+px_[1-9]/.test(v.replace(/\([^)]*\)/g, ''))],
   [new RegExp(B + String.raw`-?(p|px|py|pt|pb|ps|pe|pl|pr|m|mx|my|mt|mb|ms|me|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(1\.5|2\.5|3\.5)` + E, 'g'), '间距要是 4 的倍数（x.5 档是 6、10、14px）'],
   [new RegExp(B + String.raw`font-(thin|extralight|light|bold|extrabold|black)` + E, 'g'), '字重只用 400、500、600'],
-  [/font-size:\s*([^;}'"]+)/g, '字号不在 6 档里', v => /^(12|13|14|16|20|32)px$|^var\(--text-(xs|meta|sm|base|figure|title)\)$/.test(v)],
+  [/font-size:\s*([^;}'"]+)/g, '字号不在 6 档里', v => /^(0\.75|0\.8125|0\.875|1|1\.25|2)rem$|^var\(--text-(xs|meta|sm|base|figure|title)\)$/.test(v)],
   [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|5px|6px|12px|18px|20px|999px|50%|var\(--(ui-radius|radius-(tick|card|sheet|bubble))\))$/.test(v)]
 ]
 
@@ -58,10 +58,32 @@ function fileRules(path, text) {
   return out
 }
 
+// 颜色守门：components/ 和 pages/ 里不写裸十六进制色值或 Tailwind 默认色板/纯黑类，统一用设计令牌；
+// 确需例外（如打印样式强制纯黑）在前三行写「color-token-exempt: 理由」。
+const COLOR_HEX = /(?<=[:\s"'([,=])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z_-])/g
+const COLOR_PALETTE = new RegExp(
+  B + String.raw`(?:bg|text|border|ring|fill|stroke|outline|divide|decoration|accent|caret|from|via|to)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)|black)` + E,
+  'g'
+)
+
+function stripInlineComments(line) {
+  return line
+    .replace(/<!--.*?-->/g, '')
+    .replace(/\/\*.*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/, '$1')
+}
+
+function hasColorExempt(lines, lineIndex) {
+  const window = lines.slice(Math.max(0, lineIndex - 3), lineIndex + 1).join('\n')
+  return /color-token-exempt:\s*[^\s*-]/.test(window)
+}
+
 // 一个文件里所有档外的写法：[{ line, match, why }]。
 export function checkSource(path, text) {
   const out = []
-  text.split('\n').forEach((line, i) => {
+  const checkColors = path.startsWith('components/') || path.startsWith('pages/')
+  const lines = text.split('\n')
+  lines.forEach((line, i) => {
     if (/^\s*(\/\/|\/\*|\*)/.test(line)) return
     for (const [re, why, ok] of rules) {
       for (const m of line.matchAll(re)) {
@@ -69,6 +91,17 @@ export function checkSource(path, text) {
         // 对象键（例如 twMergeConfig 里的 'rounded':）不是类名。
         if (/^['"]?:/.test(line.slice(m.index + m[0].length))) continue
         out.push({ line: i + 1, match: m[0], why })
+      }
+    }
+    if (checkColors && !hasColorExempt(lines, i)) {
+      const code = stripInlineComments(line)
+      if (!/^\s*<template\b/.test(code)) {
+        for (const m of code.matchAll(COLOR_HEX)) {
+          out.push({ line: i + 1, match: m[0], why: '不写裸色值，用 DESIGN.md 颜色令牌（如 var(--color-*)）' })
+        }
+      }
+      for (const m of code.matchAll(COLOR_PALETTE)) {
+        out.push({ line: i + 1, match: m[0], why: '不用 Tailwind 默认色板或纯黑，用语义令牌（如 text-default、border-inverted、bg-elevated）' })
       }
     }
   })

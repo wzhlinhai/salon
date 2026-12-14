@@ -117,7 +117,7 @@ defineExpose({ editIssue })
   <!-- 档案右栏：有红包才出现；发放红包在页头 ··· 菜单里（defineExpose）。 -->
   <section v-if="packets.length" data-testid="red-packets">
     <div class="flex h-7 items-center gap-2">
-      <h2 class="text-meta text-muted">红包</h2>
+      <h2 class="text-base font-semibold text-default">红包</h2>
       <span class="ms-auto text-meta text-dimmed">{{ packets.length }} 个</span>
     </div>
     <div v-for="packet in packets" :key="packet.id" :data-red-packet="packet.id" class="space-y-1 border-t border-default py-2 text-sm first-of-type:border-t-0" :class="packet.status === 'available' ? '' : 'text-muted'">
@@ -136,7 +136,7 @@ defineExpose({ editIssue })
   <UModal v-model:open="issueOpen" title="发放红包">
     <template #body>
       <div class="space-y-5">
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>
           <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
         </div>

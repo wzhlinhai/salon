@@ -174,7 +174,7 @@ function signed(value: string) {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <USelect v-if="monthItems.length" v-model="month" aria-label="月份" :items="monthItems" class="min-w-36" data-testid="wages-month" />
+      <USelect v-if="monthItems.length" v-model="month" icon="i-lucide-calendar" aria-label="月份" :items="monthItems" class="min-w-36" data-testid="wages-month" />
     </PageActions>
 
     <EmptyState v-if="!canPerformance" art="chart" title="要能看全店员工的业绩才能对照" hint="请店长在角色里给「看业绩」选全店、不限天数" />

@@ -25,6 +25,9 @@ const sort = ref<SortKey>('last_visit')
 const responsible = ref(NONE)
 const offset = ref(0)
 const selected = ref<string[]>([])
+// 触屏默认保留头像，从 ··· 进入批量选择后才显示勾选框；桌面端仍保留悬停头像切勾选框。
+const selecting = ref(false)
+const inSelectionMode = computed(() => selecting.value || selected.value.length > 0)
 const loading = ref(false)
 const searchGuard = useRequestGuard()
 const segmentGuard = useRequestGuard()
@@ -113,7 +116,7 @@ async function load() {
       loadError.value = ''
       items.value = res.data.items
       total.value = res.data.total
-      selected.value = []
+      clearSelection()
     } else {
       items.value = []
       total.value = 0
@@ -170,6 +173,16 @@ function toggle(id: string, value: boolean | 'indeterminate') {
   selected.value = value === true ? [...selected.value, id] : selected.value.filter(v => v !== id)
 }
 
+function clearSelection() {
+  selected.value = []
+  selecting.value = false
+}
+
+function toggleSelecting() {
+  if (inSelectionMode.value) clearSelection()
+  else selecting.value = true
+}
+
 function done(error: unknown, ok: unknown, message: string) {
   toast.add({ title: ok ? message : errorText(error), color: ok ? 'success' : 'error' })
   if (ok) {
@@ -215,13 +228,16 @@ function span(days: number, round = Math.floor) {
   return days >= 14 ? `${round(days / 7)} 周` : `${days} 天`
 }
 
-function rowMeta(row: Overview) {
+function rowSecondaryMeta(row: Overview) {
   return [
     row.next_appointment ? settledOrderCount(row) : '',
     row.cycle_days ? `平均间隔 ${span(row.cycle_days, Math.round)}` : '',
-    lastOrderMeta(row),
     row.customer.responsible ? `${row.customer.responsible.name}负责` : ''
   ].filter(Boolean).join(' · ')
+}
+
+function rowTitle(row: Overview) {
+  return [lastOrderMeta(row), row.customer.phone, rowSecondaryMeta(row)].filter(Boolean).join(' · ')
 }
 
 function rowStatus(row: Overview) {
@@ -285,15 +301,18 @@ const moreItems = computed(() => [
     }))
   ],
   ...(can('customer.assign')
-    ? [[{ label: '负责人交接', icon: 'i-lucide-arrow-left-right', onSelect: () => {
-        handoverOpen.value = true
-      } }]]
+    ? [[
+        { label: inSelectionMode.value ? '退出批量选择' : '批量选择', icon: 'i-lucide-list-checks', onSelect: toggleSelecting },
+        { label: '负责人交接', icon: 'i-lucide-arrow-left-right', onSelect: () => {
+          handoverOpen.value = true
+        } }
+      ]]
     : [])
 ])
 
 // Esc 取消批量选择；弹窗开着时 Esc 只关弹窗。不用 defineShortcuts：它命中就 preventDefault，下拉菜单就收不起来了。
 function clearSelectionOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !event.defaultPrevented && selected.value.length && !assignOpen.value && !handoverOpen.value) selected.value = []
+  if (event.key === 'Escape' && !event.defaultPrevented && inSelectionMode.value && !assignOpen.value && !handoverOpen.value) clearSelection()
 }
 
 onMounted(() => document.addEventListener('keydown', clearSelectionOnEscape))
@@ -367,53 +386,69 @@ async function handover() {
       <UButton v-if="can('customer.edit')" @click="createOpen = true">新建顾客</UButton>
     </PageActions>
 
-    <!-- 样稿 05、L3：页签就是常用分组；右边只放「搜索 筛选 ···」；用了的筛选写成一行能删的小签，人数跟在后面。 -->
+    <!-- 样稿 05、L3：桌面两行（上行分组页签，下行左人数+筛选小签、右搜索/筛选/更多）；手机先搜人再切分组。 -->
     <div class="space-y-2">
+      <ViewTabs v-if="!compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <ViewTabs v-if="!compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
+        <div v-if="!compact" class="flex min-h-7 flex-wrap items-center gap-2">
+          <span class="text-meta text-muted tabular-nums" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
+          <span v-if="responsibleName" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
+            <span class="text-muted">负责人 是</span>{{ responsibleName }}
+            <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="清除负责人筛选" @click="responsible = NONE">
+              <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+            </button>
+          </span>
+          <span v-if="sort !== defaultSort" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="sort-chip">
+            <span class="text-muted">排序</span>{{ sortName }}
+            <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="恢复默认排序" @click="sort = defaultSort">
+              <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+            </button>
+          </span>
+        </div>
         <div class="ms-auto flex items-center gap-1 max-sm:w-full max-sm:gap-0.5">
           <UInput
             v-model="query"
+            :size="compact ? undefined : 'sm'"
             icon="i-lucide-search"
             aria-label="搜索顾客"
             aria-description="可输入姓名、手机号或后四位"
-            :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索'"
-            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56' : 'w-24 focus-within:w-56'"
+            :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索顾客'"
+            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56 transition-[width]' : 'w-40 transition-[width] focus-within:w-56'"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
             @keydown.enter="search"
           />
           <UDropdownMenu :items="filterItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
+            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
           </UDropdownMenu>
           <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
+            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
           </UDropdownMenu>
           <UButton v-if="compact && can('customer.edit')" class="px-2" aria-label="新建顾客" @click="createOpen = true">新建</UButton>
         </div>
         <ViewTabs v-if="compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       </div>
-      <div class="flex min-h-7 flex-wrap items-center gap-2">
-        <span v-if="responsibleName" class="inline-flex h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
+      <div v-if="compact" class="flex min-h-7 flex-wrap items-center gap-2">
+        <span v-if="responsibleName" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
           <span class="text-muted">负责人 是</span>{{ responsibleName }}
           <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="清除负责人筛选" @click="responsible = NONE">
-            <UIcon name="i-lucide-x" class="size-3.5" />
+            <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
           </button>
         </span>
-        <span v-if="sort !== defaultSort" class="inline-flex h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="sort-chip">
+        <span v-if="sort !== defaultSort" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="sort-chip">
           <span class="text-muted">排序</span>{{ sortName }}
           <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="恢复默认排序" @click="sort = defaultSort">
-            <UIcon name="i-lucide-x" class="size-3.5" />
+            <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
           </button>
         </span>
-        <span class="ms-auto text-meta text-muted tabular-nums" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
+        <span class="text-meta text-muted tabular-nums" :class="(responsibleName || sort !== defaultSort) && 'ms-auto'" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
       </div>
     </div>
 
-    <div data-testid="customer-list" :aria-busy="loading" :class="{ 'pb-20': selected.length }">
+    <div data-testid="customer-list" :aria-busy="loading" :class="{ 'pb-20': inSelectionMode }">
       <section v-for="group in groups" :key="group.title" class="mb-4">
         <h2 v-if="group.title" class="mb-1 text-meta text-muted">{{ group.title }}</h2>
-        <div class="divide-y divide-default">
+        <div class="row-list">
           <div
             v-for="row in group.rows"
             :key="row.customer.id"
@@ -422,25 +457,37 @@ async function handover() {
             :class="selected.includes(row.customer.id) && 'bg-hover'"
             @click="openDetail(row.customer.id)"
           >
-            <span v-if="can('customer.assign')" class="relative size-8 shrink-0" @click.stop>
-              <span class="absolute inset-0 grid place-items-center rounded-full bg-tag-gray text-sm transition-opacity" :class="[selected.length || selected.includes(row.customer.id) ? 'opacity-0' : 'group-hover/row:opacity-0 group-focus-within/row:opacity-0 any-pointer-coarse:opacity-0']" aria-hidden="true">{{ displayName(row.customer).slice(0, 1) }}</span>
-              <UCheckbox
-                class="absolute inset-0 grid place-items-center transition-opacity"
-                :class="selected.length ? '' : 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100'"
-                :aria-label="`选择顾客 ${displayName(row.customer)}`"
-                :model-value="selected.includes(row.customer.id)"
-                @update:model-value="v => toggle(row.customer.id, v)"
+            <span v-if="can('customer.assign')" class="relative size-8 shrink-0">
+              <PersonAvatar
+                :name="displayName(row.customer)"
+                class="absolute inset-0 transition-opacity"
+                :class="inSelectionMode ? 'opacity-0' : 'pointer-fine:group-hover/row:opacity-0 pointer-fine:group-focus-within/row:opacity-0'"
               />
+              <span
+                class="absolute inset-0 grid place-items-center transition-opacity"
+                :class="inSelectionMode ? '' : 'opacity-0 pointer-coarse:hidden pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-within:opacity-100'"
+                @click.stop
+              >
+                <UCheckbox
+                  :aria-label="`选择顾客 ${displayName(row.customer)}`"
+                  :model-value="selected.includes(row.customer.id)"
+                  @update:model-value="v => toggle(row.customer.id, v)"
+                />
+              </span>
             </span>
-            <span v-else class="grid size-8 shrink-0 place-items-center rounded-full bg-tag-gray text-sm" aria-hidden="true">{{ displayName(row.customer).slice(0, 1) }}</span>
+            <PersonAvatar v-else :name="displayName(row.customer)" />
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-2">
                 <button type="button" class="min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
                 <span v-for="label in row.customer.active_safety_labels" :key="label.id" class="tag bg-tag-red">{{ labelNames[label.kind] || '安全标签' }}</span>
               </p>
-              <p class="truncate text-meta text-muted" :title="rowMeta(row)">
-                <span class="tabular-nums" data-testid="customer-phone">{{ row.customer.phone }}</span><template v-if="rowMeta(row)"> · {{ rowMeta(row) }}</template>
-              </p>
+              <div class="mt-0.5 flex flex-col gap-0.5 text-meta text-muted sm:block sm:truncate" :title="rowTitle(row)">
+                <span v-if="lastOrderMeta(row)" class="truncate sm:inline">{{ lastOrderMeta(row) }}</span>
+                <span class="truncate sm:inline">
+                  <span v-if="lastOrderMeta(row)" class="hidden sm:inline" aria-hidden="true"> · </span>
+                  <span class="tabular-nums" data-testid="customer-phone">{{ row.customer.phone }}</span><template v-if="rowSecondaryMeta(row)"><template v-if="row.customer.phone"> · </template>{{ rowSecondaryMeta(row) }}</template>
+                </span>
+              </div>
             </div>
             <div class="shrink-0 text-right">
               <p class="flex items-center justify-end gap-2 tabular-nums">
@@ -467,13 +514,14 @@ async function handover() {
       <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-right" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>
     </div>
 
-    <!-- 批量（样稿 L4）：勾了才从底下浮出一条墨色操作栏，平时不放「批量」按钮。 -->
-    <div v-if="can('customer.assign') && selected.length" class="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
+    <!-- 批量（样稿 L4）：勾了或从 ··· 进入批量选择后从底下浮出一条墨色操作栏，平时不放「批量」按钮。 -->
+    <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
+    <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
       <div class="pointer-events-auto flex items-center gap-1 rounded-card bg-inverted p-2 ps-4 text-sm text-white shadow-lift" role="toolbar" aria-label="批量操作" data-testid="bulk-bar">
-        <span class="me-2 tabular-nums" aria-live="polite">选了 {{ selected.length }} 位</span>
-        <button type="button" class="h-8 rounded-md bg-white/10 px-3 hover:bg-white/20" @click="openAssign">更换负责人</button>
-        <button type="button" class="grid size-8 place-items-center rounded-md text-white/70 hover:bg-white/10 hover:text-white" aria-label="取消选择" @click="selected = []">
-          <UIcon name="i-lucide-x" class="size-4" />
+        <span class="me-2 tabular-nums">选了 {{ selected.length }} 位</span>
+        <button type="button" class="min-h-8 rounded-md bg-white/10 px-3 hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50" :disabled="!selected.length" @click="openAssign">更换负责人</button>
+        <button type="button" class="grid min-h-8 min-w-8 place-items-center rounded-md text-white/70 hover:bg-white/10 hover:text-white" aria-label="取消选择" @click="clearSelection">
+          <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />
         </button>
       </div>
     </div>

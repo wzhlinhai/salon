@@ -34,7 +34,7 @@ watch(open, async (value) => {
         <p v-else-if="failed || !glance" class="text-muted">顾客资料加载失败</p>
         <template v-else>
           <div class="flex items-center gap-3">
-            <span class="grid size-10 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerLabel(glance.customer).slice(0, 1) }}</span>
+            <PersonAvatar :name="customerLabel(glance.customer)" size="md" />
             <div class="min-w-0">
               <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
               <p class="truncate text-meta text-muted tabular-nums">

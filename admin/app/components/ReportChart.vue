@@ -1,15 +1,8 @@
 <script setup lang="ts">
-// 报表走势图（DESIGN.md 图表）：折线看走势。比大小、看构成用 ReportRank、ReportMix，不用柱状图。echarts/core 按需引入，只带折线和用到的组件。
+// 报表走势图（DESIGN.md 图表）：原生 SVG 折线看走势，零图表库依赖。比大小、看构成用 ReportRank、ReportMix。
 // 规则照 dataviz：一根数值轴；系列色按染发色卡 --color-dye-1… 顺序取；两个以上系列才有图例；线 2px；
-// 网格细实线；悬停一条竖线，提示框列出这一格所有系列，数在前、名在后。
+// 网格细实线；悬停/轻触一条竖线，提示框列出这一格所有系列，数在前、名在后。
 // 图只是看个走势，每张图下面都有明细表，数字以表为准，读屏也读表。
-import { use, init, type ECharts } from 'echarts/core'
-import { LineChart } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
-import { SVGRenderer } from 'echarts/renderers'
-
-use([LineChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
-
 const props = withDefaults(defineProps<{
   label: string
   categories: string[]
@@ -17,123 +10,302 @@ const props = withDefaults(defineProps<{
   money?: boolean
 }>(), { money: true })
 
-const el = ref<HTMLDivElement | null>(null)
-let chart: ECharts | null = null
+const plotRef = ref<HTMLDivElement | null>(null)
+const size = ref({ width: 640, height: 224 })
+const activeIndex = ref<number | null>(null)
 let observer: ResizeObserver | null = null
 
-function cssVar(name: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-}
+const DYE_VARS = [1, 2, 3, 4, 5].map(i => `var(--color-dye-${i})`)
+const seriesColor = (index: number) => DYE_VARS[index % DYE_VARS.length]!
 
-function escapeHTML(text: string) {
-  return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[c]!)
+function textWidth(text: string) {
+  let width = 0
+  for (const ch of text) width += ch.charCodeAt(0) > 127 ? 12 : 7
+  return width
 }
 
 // 坐标轴上的金额：整数，一万以上写"1.2万"。
 function axisMoney(value: number) {
   if (!props.money) return value.toLocaleString('zh-CN')
-  if (Math.abs(value) >= 10_000) return `¥${(value / 10_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万`
-  return `¥${value.toLocaleString('zh-CN')}`
+  const sign = value < 0 ? '−' : ''
+  const abs = Math.abs(value)
+  if (abs >= 10_000) return `${sign}¥${(abs / 10_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万`
+  return `${sign}¥${abs.toLocaleString('zh-CN')}`
 }
 
 function tipValue(value: number) {
   return props.money ? yuanFixed(value) : value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })
 }
 
-function option() {
-  const ink = cssVar('--ui-text')
-  const muted = cssVar('--ui-text-muted')
-  const dimmed = cssVar('--ui-text-dimmed')
-  const grid = cssVar('--chart-grid')
-  const colors = [1, 2, 3, 4, 5].map(i => cssVar(`--color-dye-${i}`))
-  const font = getComputedStyle(document.body).fontFamily
-  const single = props.categories.length === 1
-  const legend = props.series.length > 1
-  const allZero = props.series.every(s => s.values.every(v => v === 0))
-  const categoryAxis = {
-    type: 'category' as const,
-    data: props.categories,
-    axisTick: { show: false },
-    axisLine: { lineStyle: { color: grid } },
-    axisLabel: { color: muted, fontSize: 12, hideOverlap: true }
-  }
-  const valueAxis = {
-    type: 'value' as const,
-    minInterval: 1,
-    ...(allZero ? { min: 0, max: 100 } : {}),
-    splitLine: { lineStyle: { color: grid, width: 1, type: 'solid' as const } },
-    axisLabel: { color: muted, fontSize: 12, formatter: axisMoney }
-  }
-  return {
-    color: colors,
-    animation: false,
-    textStyle: { fontFamily: font },
-    grid: { left: 8, right: 16, top: legend ? 36 : 12, bottom: 4, containLabel: true },
-    legend: legend
-      ? { show: true, left: 0, top: 0, itemWidth: 14, itemHeight: 3, icon: 'path://M0,0H14V3H0Z', itemGap: 16, textStyle: { color: muted, fontSize: 12 } }
-      : { show: false },
-    tooltip: {
-      trigger: 'axis' as const,
-      axisPointer: { type: 'line' as const, lineStyle: { color: dimmed, width: 1 } },
-      // 提示框和菜单、弹出层同一张拿起来的纸（DESIGN.md 菜单）：卡片圆角、shadow-lift，不要 ECharts 自带的 4px 圆角和灰阴影；
-      // 不出图表边界，跟手快一点。
-      backgroundColor: cssVar('--color-page'),
-      borderWidth: 0,
-      padding: [8, 12],
-      confine: true,
-      transitionDuration: 0.08,
-      extraCssText: `border-radius:12px;box-shadow:${cssVar('--shadow-lift')};`,
-      textStyle: { color: ink, fontSize: 12 },
-      formatter: (params: unknown) => {
-        const list = (Array.isArray(params) ? params : [params]) as { axisValueLabel: string, seriesName: string, value: number, color: string }[]
-        const head = `<div style="color:${dimmed};margin-bottom:4px">${escapeHTML(list[0]?.axisValueLabel ?? '')}</div>`
-        const rows = list.map(p => `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:10px;height:2px;background:${p.color}"></span><b style="font-weight:600;font-variant-numeric:tabular-nums">${tipValue(p.value)}</b><span style="color:${muted}">${escapeHTML(p.seriesName)}</span></div>`)
-        return head + rows.join('')
-      }
-    },
-    xAxis: categoryAxis,
-    yAxis: valueAxis,
-    series: props.series.map(s => ({ type: 'line' as const, name: s.name, data: s.values, clip: false, lineStyle: { width: 2, cap: 'round' as const, join: 'round' as const }, showSymbol: single, symbol: 'circle', symbolSize: 8, itemStyle: { borderColor: cssVar('--color-page'), borderWidth: 2 }, emphasis: { focus: 'none' as const, scale: false } }))
-  }
+function niceStep(rough: number) {
+  if (rough <= 0 || !Number.isFinite(rough)) return 1
+  const base = 10 ** Math.floor(Math.log10(rough))
+  const frac = rough / base
+  const nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10
+  return Math.max(1, nice * base)
 }
 
-// 图的内容由外层 role="img" 的 aria-label 说，里面画出来的 svg 不让读屏再逐个读。
-function render() {
-  chart?.setOption(option(), true)
-  el.value?.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+const scale = computed(() => {
+  const values = props.series.flatMap(s => s.values.filter(v => Number.isFinite(v)))
+  if (!values.length || values.every(v => v === 0)) {
+    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] }
+  }
+  const rawMin = Math.min(...values)
+  const rawMax = Math.max(...values)
+  const low = rawMin >= 0 ? 0 : rawMin
+  const high = rawMax <= 0 ? 0 : rawMax
+  const step = niceStep((high - low) / 4)
+  const min = rawMin >= 0 ? 0 : Math.floor(low / step) * step
+  const max = rawMax <= 0 ? 0 : Math.ceil(high / step) * step
+  const ticks: number[] = []
+  for (let v = min; v <= max + step * 0.001; v += step) {
+    ticks.push(Math.round(v * 1e6) / 1e6)
+  }
+  return { min, max: max === min ? min + step : max, ticks }
+})
+
+const yTicks = computed(() => scale.value.ticks.map(value => ({ value, text: axisMoney(value) })))
+
+const layout = computed(() => {
+  const maxYWidth = Math.max(...yTicks.value.map(t => textWidth(t.text)), 28)
+  const left = Math.max(44, Math.ceil(maxYWidth) + 12)
+  const right = 16
+  const top = 10
+  const bottom = 24
+  const width = Math.max(size.value.width, left + right + 40)
+  const height = Math.max(size.value.height, top + bottom + 40)
+  return {
+    width,
+    height,
+    left,
+    right,
+    top,
+    bottom,
+    plotW: width - left - right,
+    plotH: height - top - bottom
+  }
+})
+
+function xOf(index: number) {
+  const { left, plotW } = layout.value
+  const n = props.categories.length
+  if (n <= 1) return left + plotW / 2
+  return left + (index / (n - 1)) * plotW
+}
+
+function yOf(value: number) {
+  const { top, plotH } = layout.value
+  const { min, max } = scale.value
+  const safe = Number.isFinite(value) ? value : 0
+  return top + (1 - (safe - min) / (max - min)) * plotH
+}
+
+const xTicks = computed(() => {
+  const list = props.categories
+  const n = list.length
+  if (!n) return []
+  const maxLabelW = Math.max(...list.map(textWidth), 32) + 12
+  const maxVisible = Math.max(2, Math.floor(layout.value.plotW / maxLabelW))
+  const indices: number[] = []
+  if (n <= maxVisible) {
+    for (let i = 0; i < n; i++) indices.push(i)
+  } else {
+    const step = Math.ceil((n - 1) / (maxVisible - 1))
+    for (let i = 0; i < n; i += step) indices.push(i)
+    const last = indices.at(-1) ?? 0
+    if (last !== n - 1 && xOf(n - 1) - xOf(last) >= maxLabelW) indices.push(n - 1)
+  }
+  return indices.map(i => ({
+    index: i,
+    x: xOf(i),
+    label: list[i]!,
+    anchor: n === 1 ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'
+  }))
+})
+
+const lines = computed(() => props.series.map((s, si) => {
+  const points = props.categories.map((_, i) => ({ x: xOf(i), y: yOf(s.values[i] ?? 0) }))
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
+  return { name: s.name, color: seriesColor(si), points, d }
+}))
+
+const singlePoint = computed(() => props.categories.length === 1)
+
+const active = computed(() => {
+  const idx = activeIndex.value
+  if (idx === null || idx < 0 || idx >= props.categories.length) return null
+  const x = xOf(idx)
+  const flipLeft = x > layout.value.left + layout.value.plotW * 0.55
+  return {
+    index: idx,
+    x,
+    category: props.categories[idx]!,
+    rows: props.series.map((s, si) => ({
+      name: s.name,
+      color: seriesColor(si),
+      value: tipValue(s.values[idx] ?? 0),
+      y: yOf(s.values[idx] ?? 0)
+    })),
+    style: flipLeft
+      ? { right: `${Math.max(8, layout.value.width - x + 12)}px`, top: `${layout.value.top}px` }
+      : { left: `${Math.min(layout.value.width - 140, x + 12)}px`, top: `${layout.value.top}px` }
+  }
+})
+
+function updatePointer(event: PointerEvent) {
+  const el = plotRef.value
+  const n = props.categories.length
+  if (!el || !n) return
+  const rect = el.getBoundingClientRect()
+  if (!rect.width) return
+  const relX = event.clientX - rect.left
+  if (n === 1) {
+    activeIndex.value = 0
+    return
+  }
+  const ratio = Math.min(1, Math.max(0, (relX - layout.value.left) / layout.value.plotW))
+  activeIndex.value = Math.round(ratio * (n - 1))
+}
+
+function clearPointer() {
+  activeIndex.value = null
 }
 
 onMounted(() => {
-  if (!el.value) return
-  chart = init(el.value, undefined, { renderer: 'svg' })
-  render()
-  // 拖侧栏时一帧只缩放一次；被收起（宽度 0）时不缩，免得 ECharts 按 0 宽重排。
+  const el = plotRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width && rect.height) size.value = { width: rect.width, height: rect.height }
   let frame = 0
   observer = new ResizeObserver((entries) => {
-    if (!entries[0]?.contentRect.width) return
+    const box = entries[0]?.contentRect
+    if (!box?.width || !box.height) return
     cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => chart?.resize())
+    frame = requestAnimationFrame(() => {
+      size.value = { width: box.width, height: box.height }
+    })
   })
-  observer.observe(el.value)
+  observer.observe(el)
 })
 
-// 父组件每次取数都换新数组，不改原数组里的值：比引用就够，不用逐层比对。
-watch(() => [props.categories, props.series], render)
+watch(() => props.categories, () => {
+  activeIndex.value = null
+})
 
 onBeforeUnmount(() => {
   observer?.disconnect()
-  chart?.dispose()
-  chart = null
+  observer = null
 })
 </script>
 
 <template>
-  <div ref="el" role="img" :aria-label="label" class="h-64 w-full" data-testid="report-chart" />
-</template>
+  <div role="img" :aria-label="label" class="flex h-64 w-full flex-col select-none" data-testid="report-chart">
+    <ul v-if="series.length > 1" class="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted" aria-hidden="true">
+      <li v-for="(s, i) in series" :key="s.name" class="flex items-center gap-2">
+        <span class="inline-block h-[3px] w-3.5" :style="{ background: seriesColor(i) }" />
+        <span>{{ s.name }}</span>
+      </li>
+    </ul>
 
-<style scoped>
-/* 坐标轴数字等宽，一列金额上下对齐。 */
-:deep(svg text) {
-  font-variant-numeric: tabular-nums;
-}
-</style>
+    <div
+      ref="plotRef"
+      class="relative min-h-0 flex-1 touch-pan-y"
+      @pointermove="updatePointer"
+      @pointerdown="updatePointer"
+      @pointerleave="clearPointer"
+    >
+      <svg
+        :viewBox="`0 0 ${layout.width} ${layout.height}`"
+        class="block size-full overflow-visible"
+        aria-hidden="true"
+      >
+        <g v-for="tick in yTicks" :key="tick.value">
+          <line
+            :x1="layout.left"
+            :x2="layout.width - layout.right"
+            :y1="yOf(tick.value)"
+            :y2="yOf(tick.value)"
+            stroke="var(--chart-grid)"
+            stroke-width="1"
+          />
+          <text
+            :x="layout.left - 8"
+            :y="yOf(tick.value)"
+            text-anchor="end"
+            dominant-baseline="middle"
+            fill="var(--ui-text-muted)"
+            class="text-xs tabular-nums"
+          >{{ tick.text }}</text>
+        </g>
+
+        <text
+          v-for="tick in xTicks"
+          :key="tick.index"
+          :x="tick.x"
+          :y="layout.height - 6"
+          :text-anchor="tick.anchor"
+          fill="var(--ui-text-muted)"
+          class="text-xs tabular-nums"
+        >{{ tick.label }}</text>
+
+        <line
+          v-if="active"
+          :x1="active.x"
+          :x2="active.x"
+          :y1="layout.top"
+          :y2="layout.top + layout.plotH"
+          stroke="var(--ui-text-dimmed)"
+          stroke-width="1"
+        />
+
+        <template v-for="line in lines" :key="line.name">
+          <path
+            v-if="line.points.length > 1"
+            :d="line.d"
+            fill="none"
+            :stroke="line.color"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <circle
+            v-if="singlePoint && line.points[0]"
+            :cx="line.points[0].x"
+            :cy="line.points[0].y"
+            r="4"
+            :fill="line.color"
+            stroke="var(--color-page)"
+            stroke-width="2"
+          />
+        </template>
+
+        <template v-if="active">
+          <circle
+            v-for="row in active.rows"
+            :key="row.name"
+            :cx="active.x"
+            :cy="row.y"
+            r="4"
+            :fill="row.color"
+            stroke="var(--color-page)"
+            stroke-width="2"
+          />
+        </template>
+      </svg>
+
+      <div
+        v-if="active"
+        class="pointer-events-none absolute z-10 rounded-card bg-page px-3 py-2 text-xs whitespace-nowrap shadow-lift"
+        :style="active.style"
+        aria-hidden="true"
+      >
+        <div class="mb-1 text-dimmed tabular-nums">{{ active.category }}</div>
+        <div v-for="row in active.rows" :key="row.name" class="flex items-center gap-2">
+          <span class="inline-block h-[2px] w-2.5 shrink-0" :style="{ background: row.color }" />
+          <span class="font-semibold text-default tabular-nums">{{ row.value }}</span>
+          <span class="text-muted">{{ row.name }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

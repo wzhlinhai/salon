@@ -264,7 +264,12 @@ const lastVisit = computed(() => visits.value[0] ?? null)
 
 // 就地记配方：同一时间只开一处。从收银「记配方」「改配方」来时网址带 ?record=项目行，读到这一行就直接打开并滚过去。
 const recordEditing = ref<string | null>(null)
-const recordLabel = (item: HistoryItem) => item.record ? `编辑${item.item.name}的记录` : `记录${item.item.name}的配方`
+const FORMULA_SERVICES = /[染烫漂拉焗色护]/
+const isFormulaService = (item: HistoryItem) => FORMULA_SERVICES.test(`${item.category?.name ?? ''} ${item.item.name}`)
+const recordLabel = (item: HistoryItem) => {
+  if (item.record) return `编辑${item.item.name}的记录`
+  return isFormulaService(item) ? `记录${item.item.name}的配方` : `记录${item.item.name}的发型/记录`
+}
 
 // 保存期间做过的头发可能被重读过，按项目行找当前那一份再写上。
 function recordSaved(item: HistoryItem, record: components['schemas']['ServiceRecord']) {
@@ -282,7 +287,7 @@ watch(() => [route.query.record, history.items.value] as const, async ([target])
 })
 const feedbackNames: Record<string, string> = { satisfied: '满意', neutral: '一般', unsatisfied: '不满意' }
 const weekdays = ['日', '一', '二', '三', '四', '五', '六']
-const weekday = (date: string) => `星期${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
+const weekday = (date: string) => `周${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
 const againLink = computed(() => lastVisit.value
   ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(lastVisit.value.items.map(item => item.item.id))].join(',')}`
   : '')
@@ -602,7 +607,7 @@ onBeforeUnmount(() => {
     <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
         <header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <span class="grid size-14 shrink-0 place-items-center rounded-full bg-tag-gray text-figure" aria-hidden="true">{{ customerName(customer).slice(0, 1) }}</span>
+          <PersonAvatar :name="customerName(customer)" size="lg" />
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1 max-sm:flex-wrap">
               <h1 class="truncate text-title">{{ customerName(customer) }}</h1>
@@ -613,7 +618,10 @@ onBeforeUnmount(() => {
               <span class="tabular-nums">{{ customer.phone || '未留手机号' }}</span>
               <span aria-hidden="true">·</span>
               <UDropdownMenu v-if="can('customer.assign') && !customer.merged_into" :items="responsibleItems">
-                <button type="button" class="hover:underline focus-visible:underline" data-testid="customer-responsible">{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</button>
+                <button type="button" class="-mx-1 inline-flex items-center gap-0.5 rounded-md px-1 hover:bg-hover hover:text-default focus-visible:underline" data-testid="customer-responsible">
+                  <span>{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</span>
+                  <UIcon name="i-lucide-chevron-down" class="size-3.5 text-dimmed" aria-hidden="true" />
+                </button>
               </UDropdownMenu>
               <span v-else>{{ customer.responsible ? `负责人 ${customer.responsible.name}` : '不设负责人' }}</span>
               <template v-if="rhythm">
@@ -629,7 +637,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div v-if="!customer.merged_into" class="flex items-center gap-2 max-sm:basis-full max-sm:justify-end">
-            <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" color="neutral" variant="outline" icon="i-lucide-receipt">开单</UButton>
+            <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit ? 'neutral' : 'primary'" :variant="lastVisit ? 'outline' : 'solid'">开单</UButton>
             <UDropdownMenu v-if="moreItems.length" :items="moreItems" :content="{ align: 'end' }">
               <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="顾客操作" />
             </UDropdownMenu>
@@ -656,16 +664,16 @@ onBeforeUnmount(() => {
                     <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
                     <template v-else>
                       <div v-if="item.record?.formula" class="rounded-card bg-tag-gray px-3 py-2 text-sm">
-                        <p class="text-meta text-toned">{{ item.item.name }} · 配方</p>
+                        <p class="text-meta text-toned">{{ item.item.name }} · {{ isFormulaService(item) ? '配方' : '发型/记录' }}</p>
                         <p class="whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
                       </div>
                       <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">效果</span>{{ item.record.result }}</p>
                       <p v-if="item.record?.feedback" class="text-sm"><span class="me-2 text-meta text-muted">顾客评价</span>{{ feedbackNames[item.record.feedback] }}</p>
-                      <UButton size="xs" color="neutral" variant="ghost" class="-ms-2" icon="i-lucide-pencil-line" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
+                      <UButton size="xs" color="neutral" variant="ghost" class="-ms-2" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
                     </template>
                   </div>
                   <div v-if="can('order.create')" class="flex justify-end">
-                    <UButton :to="againLink" icon="i-lucide-repeat">按此开单</UButton>
+                    <UButton :to="againLink">按此开单</UButton>
                   </div>
                 </div>
               </section>
@@ -676,7 +684,7 @@ onBeforeUnmount(() => {
                     <span class="text-meta text-muted tabular-nums">{{ shortDate(visit.date) }}</span>
                     <div class="min-w-0 space-y-1">
                       <p>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></p>
-                      <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">配方 {{ item.record!.formula }}</p>
+                      <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">{{ isFormulaService(item) ? '配方' : '记录' }} {{ item.record!.formula }}</p>
                       <template v-for="item in visit.items" :key="item.order_item_id">
                         <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" class="mt-2" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
                       </template>
@@ -699,25 +707,40 @@ onBeforeUnmount(() => {
               <CustomerRedPackets :id="customer.id" ref="redPackets" />
             </template>
             <section data-testid="customer-memory">
-              <h2 class="flex h-7 items-center text-meta text-muted">顾客偏好</h2>
+              <h2 class="mb-2 flex h-7 items-center text-base font-semibold text-default">顾客偏好</h2>
               <div class="divide-y divide-default text-sm">
-                <div v-for="field in memoryFields" :key="field.key" :data-memory="field.key" class="py-2">
+                <div v-for="field in memoryFields" :key="field.key" :data-memory="field.key" class="py-1">
                   <template v-if="memoryEditing === field.key">
-                    <UTextarea v-model="memoryDraft" :aria-label="field.label" autoresize :rows="2" autofocus class="w-full" @keydown.esc.stop="memoryEditing = null" />
-                    <div class="mt-2 flex justify-end gap-2">
-                      <UButton size="sm" color="neutral" variant="ghost" @click="memoryEditing = null">取消</UButton>
-                      <UButton size="sm" :loading="saving" @click="saveMemory">保存</UButton>
+                    <div class="py-1">
+                      <UTextarea v-model="memoryDraft" :aria-label="field.label" autoresize :rows="2" autofocus class="w-full" @keydown.esc.stop="memoryEditing = null" />
+                      <div class="mt-2 flex justify-end gap-2">
+                        <UButton size="sm" color="neutral" variant="ghost" @click="memoryEditing = null">取消</UButton>
+                        <UButton size="sm" :loading="saving" @click="saveMemory">保存</UButton>
+                      </div>
                     </div>
                   </template>
-                  <button v-else type="button" class="flex w-full gap-3 rounded-card text-start enabled:hover:bg-elevated disabled:cursor-default" :disabled="!can('customer.edit') || !!customer.merged_into" :aria-label="`编辑${field.label}：${customer[field.key] || field.empty}`" @click="editMemory(field.key)">
+                  <button
+                    v-else
+                    type="button"
+                    class="group/mem -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-2 text-start transition-colors enabled:cursor-pointer enabled:hover:bg-hover disabled:cursor-default"
+                    :disabled="!can('customer.edit') || !!customer.merged_into"
+                    :aria-label="`编辑${field.label}：${customer[field.key] || field.empty}`"
+                    @click="editMemory(field.key)"
+                  >
                     <span class="w-8 shrink-0 text-meta text-muted">{{ field.label }}</span>
-                    <span class="min-w-0 flex-1 whitespace-pre-wrap break-words" :class="customer[field.key] ? 'said' : 'text-dimmed'">{{ customer[field.key] || field.empty }}</span>
+                    <span class="min-w-0 flex-1 whitespace-pre-wrap break-words" :class="customer[field.key] ? 'said' : 'text-dimmed group-hover/mem:text-muted'">{{ customer[field.key] || (can('customer.edit') && !customer.merged_into ? '点击记录' : field.empty) }}</span>
+                    <UIcon
+                      v-if="can('customer.edit') && !customer.merged_into"
+                      name="i-lucide-pencil"
+                      class="size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover/mem:opacity-100 group-focus-visible/mem:opacity-100 any-pointer-coarse:opacity-100"
+                      aria-hidden="true"
+                    />
                   </button>
                 </div>
               </div>
             </section>
             <section v-if="customer.active_safety_labels.length" data-testid="customer-labels">
-              <h2 class="flex h-7 items-center text-meta text-muted">安全标签</h2>
+              <h2 class="mb-2 flex h-7 items-center text-base font-semibold text-default">安全标签</h2>
               <div v-for="l in customer.active_safety_labels" :key="l.id" class="group/row flex items-start gap-3 border-t border-default py-2 text-sm first-of-type:border-t-0">
                 <span class="tag bg-tag-red shrink-0">{{ labelNames[l.kind] }}</span>
                 <div class="min-w-0 flex-1 space-y-0.5">
@@ -870,7 +893,7 @@ onBeforeUnmount(() => {
             <span class="tabular-nums">第 {{ mergeOffset / 50 + 1 }} 页</span>
             <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" aria-label="下一页" :disabled="!mergeHasNext || searching" @click="changeMergePage(1)" />
           </div>
-          <div v-if="customer && other" class="grid grid-cols-2 gap-3">
+          <div v-if="customer && other" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div v-for="c in [customer, other]" :key="c.id" class="rounded-card bg-elevated p-4">
               <dl class="space-y-2 text-sm">
                 <dt class="font-medium">{{ customerName(c) }}</dt>
