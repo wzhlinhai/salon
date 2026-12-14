@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -61,7 +64,29 @@ func Register(r *ops.Registry) {
 }
 
 // submit 按卡片带回来的槽位重新解析起草；权限按底下的填槽位工具算。给了 message_id 就把结果记回那张卡片。
-func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInput) (*FillResult, error) {
+func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInput) (out *FillResult, err error) {
+	elapsed := ai.Stopwatch()
+	var convID *uuid.UUID
+	defer func() {
+		event := ai.ToolCallEvent{
+			TenantID:       env.Caller.TenantID,
+			StoreID:        env.Caller.StoreID,
+			CalledAt:       env.Now,
+			RunKind:        ai.RunKindChat,
+			ConversationID: convID,
+			ToolName:       "submit_fill",
+			Channel:        ai.ToolChannelChat,
+			OK:             err == nil,
+			ErrorKind:      ai.ClassifyToolError(err, false),
+			Latency:        elapsed(),
+			Outcome:        classifySubmitOutcome(out, err),
+		}
+		if err == nil {
+			env.AfterCommit(func() { recordSubmitTelemetry(ctx, r, env, event) })
+			return
+		}
+		recordSubmitTelemetry(ctx, r, env, event)
+	}()
 	if err := r.Authorize(env.Caller, in.Op); err != nil {
 		return nil, err
 	}
@@ -77,6 +102,8 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 			return nil, err
 		}
 		msg = &row
+		id := row.ConversationID
+		convID = &id
 		if err := json.Unmarshal(row.Choices, &cards); err != nil {
 			return nil, err
 		}
@@ -91,7 +118,7 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 			return nil, ops.Rule("这张点选卡片不是这个工具出的")
 		}
 	}
-	out, err := fillCard(ctx, env, r, in)
+	out, err = fillCard(ctx, env, r, in)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +153,28 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, in *SubmitFillInp
 		return nil, err
 	}
 	return out, nil
+}
+
+const submitTelemetryTimeout = 5 * time.Second
+
+func classifySubmitOutcome(out *FillResult, err error) string {
+	if err != nil || out == nil {
+		return ai.ToolOutcomeError
+	}
+	if outcome, ok := ai.ClassifySlotfillStatus(out.Status); ok {
+		return outcome
+	}
+	return ai.ToolOutcomeError
+}
+
+func recordSubmitTelemetry(ctx context.Context, r *ops.Registry, env ops.Env, event ai.ToolCallEvent) {
+	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submitTelemetryTimeout)
+	defer cancel()
+	if err := r.RunCommitted(recCtx, env.Caller, env.Now, func(txCtx context.Context, txEnv ops.Env) error {
+		return ai.InsertToolCall(txCtx, txEnv.Q, event)
+	}); err != nil {
+		slog.Error("slotfill telemetry: record submit_fill failed", "err", err, "store_id", event.StoreID)
+	}
 }
 
 // fillCard 按卡片的工具和槽位重新解析：员工在卡片上点过，缺员工时也做成卡片上的点选。

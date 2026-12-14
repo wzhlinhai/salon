@@ -495,6 +495,22 @@ type AiTimer struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AiToolCall struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	CalledAt       pgtype.Timestamptz
+	RunKind        string
+	ConversationID *uuid.UUID
+	SessionID      *uuid.UUID
+	ToolName       string
+	Channel        string
+	Ok             bool
+	ErrorKind      string
+	LatencyMs      int32
+	Outcome        string
+}
+
 type AiToolResult struct {
 	TenantID       uuid.UUID
 	StoreID        uuid.UUID

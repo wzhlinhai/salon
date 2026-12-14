@@ -53,15 +53,19 @@ func (e *alertEnv) count(t *testing.T, sql string, args ...any) int {
 	return n
 }
 
-// addTrace 给某店放一行员工对话的调用过程。
-func (e *alertEnv) addTrace(t *testing.T, storeID, conversation uuid.UUID, messages []ai.Message, createdAt time.Time) {
+// addChatToolCalls 给某店写一批来自员工对话的 ai_tool_calls 记录。
+func (e *alertEnv) addChatToolCalls(t *testing.T, storeID, conversation uuid.UUID, tool string, n, failures int, calledAt time.Time) {
 	t.Helper()
-	raw, err := json.Marshal(messages)
-	if err != nil {
-		t.Fatal(err)
+	for i := range n {
+		ok := i >= failures
+		errorKind, outcome := ai.ToolErrorNone, ai.ToolOutcomeRead
+		if !ok {
+			errorKind, outcome = ai.ToolErrorRule, ai.ToolOutcomeError
+		}
+		e.exec(t, `INSERT INTO ai_tool_calls (tenant_id, store_id, called_at, run_kind, conversation_id, tool_name, channel, ok, error_kind, latency_ms, outcome)
+			VALUES ($1,$2,$3,'chat',$4,$5,'ai_chat',$6,$7,15,$8)`,
+			e.shop.Res.TenantID, storeID, calledAt, conversation, tool, ok, errorKind, outcome)
 	}
-	e.exec(t, `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1,$2,$3,$4,true,$5,$6)`,
-		e.shop.Res.TenantID, storeID, conversation, uuid.NewString(), raw, createdAt)
 }
 
 func (e *alertEnv) conversation(t *testing.T, storeID uuid.UUID) uuid.UUID {
@@ -70,18 +74,6 @@ func (e *alertEnv) conversation(t *testing.T, storeID uuid.UUID) uuid.UUID {
 	e.exec(t, `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'对话',$5,$5)`,
 		id, e.shop.Res.TenantID, storeID, e.owner, at(alertDay1, 8, 0))
 	return id
-}
-
-// toolMessages 造 n 次调用：编号 prefix-0…，前 failures 个失败。
-func alertToolMessages(tool, prefix string, from, n, failures int) []ai.Message {
-	var messages []ai.Message
-	for i := from; i < from+n; i++ {
-		id := fmt.Sprintf("%s-%d", prefix, i)
-		messages = append(messages,
-			ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: id, Name: tool, Arguments: "{}"}}},
-			ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: "结果", Failed: i < failures})
-	}
-	return messages
 }
 
 // 每家门店的检查固定落在同一个会话里：连着三个小时只有一行告警检查会话，三次结果都追加在里面，事件都挂在它上面。
@@ -284,13 +276,15 @@ func TestSkillStatsDoNotCountTheAlertCheckSession(t *testing.T) {
 	}
 }
 
-// 同一个会话里重复的 call_id 只算一次调用。
-func TestAlertToolCallsCountEachCallIdOnce(t *testing.T) {
+// 旧 JSONB 会话里的消息不再被 AlertToolCalls 扫描：告警只按 ai_tool_calls 遥测表计。
+func TestAlertToolCallsIgnoresLegacySessionJSONB(t *testing.T) {
 	env := newAlertEnv(t)
 	storeID := env.shop.Res.StoreID
 	var messages []ai.Message
 	for range 25 {
-		messages = append(messages, alertToolMessages("create_member", "same", 0, 1, 1)...)
+		messages = append(messages,
+			ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "same", Name: "create_member", Arguments: "{}"}}},
+			ai.Message{Role: ai.RoleTool, ToolCallID: "same", Content: "结果", Failed: true})
 	}
 	raw, err := json.Marshal(messages)
 	if err != nil {
@@ -302,22 +296,19 @@ func TestAlertToolCallsCountEachCallIdOnce(t *testing.T) {
 	env.requireAlerts(t, 0)
 }
 
-// 员工对话的调用过程一行存整段历史加本轮：时间段前就出现过的历史调用，在段内的后几轮里重复出现也不算；
-// 只数本轮新增的调用（在这条对话更早的调用过程里没出现过的）。
-func TestAlertToolCallsFromConversationTracesCountOnlyNewCalls(t *testing.T) {
+// 员工对话的工具调用按时间窗口严格只算窗口内的新增调用（时间段外的旧调用不计入）。
+func TestAlertToolCallsFromConversationCountOnlyInWindow(t *testing.T) {
 	env := newAlertEnv(t)
 	storeID := env.shop.Res.StoreID
 	conversation := env.conversation(t, storeID)
-	// 3 天前（时间段外）已有 30 次失败的调用；段内第二轮带着这段历史再加 3 次成功：段内新增只有 3 次，不到线。
-	history := alertToolMessages("create_member", "c", 0, 30, 30)
-	env.addTrace(t, storeID, conversation, history, at("2026-11-24", 10, 0))
-	second := append(append([]ai.Message{}, history...), alertToolMessages("create_member", "c", 30, 3, 0)...)
-	env.addTrace(t, storeID, conversation, second, at(alertDay1, 10, 20))
+	// 3 天前（时间段外）已有 30 次失败的调用；段内第二轮加 3 次成功：段内只有 3 次，不到线。
+	env.addChatToolCalls(t, storeID, conversation, "create_member", 30, 30, at("2026-11-24", 10, 0))
+	env.addChatToolCalls(t, storeID, conversation, "create_member", 3, 0, at(alertDay1, 10, 20))
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 0)
 
-	// 第三轮再新增 20 次失败：段内新增共 23 次、失败 20 次，到线了。
-	env.addTrace(t, storeID, conversation, append(second, alertToolMessages("create_member", "c", 33, 20, 100)...), at(alertDay1, 11, 20))
+	// 第三轮再新增 20 次失败：段内共 23 次、失败 20 次，到线了。
+	env.addChatToolCalls(t, storeID, conversation, "create_member", 20, 20, at(alertDay1, 11, 20))
 	env.tick(t, alertDay1, 12)
 	bodies := env.requireAlerts(t, 1)
 	if want := "23 次、失败 20 次"; !strings.Contains(bodies[0], want) {
@@ -325,12 +316,12 @@ func TestAlertToolCallsFromConversationTracesCountOnlyNewCalls(t *testing.T) {
 	}
 }
 
-// 别家门店的对话调用过程出错不算进本店。
-func TestAlertToolCallsFromConversationTracesAreStoreScoped(t *testing.T) {
+// 别家门店的工具调用出错不算进本店。
+func TestAlertToolCallsFromConversationAreStoreScoped(t *testing.T) {
 	env := newAlertEnv(t)
 	other := env.otherStore(t)
 	conversation := env.conversation(t, other)
-	env.addTrace(t, other, conversation, alertToolMessages("create_member", "o", 0, 40, 40), at(alertDay1, 10, 20))
+	env.addChatToolCalls(t, other, conversation, "create_member", 40, 40, at(alertDay1, 10, 20))
 	env.tick(t, alertDay1, 11) // 别店的定时器这一轮才建出来
 	env.tick(t, alertDay1, 12)
 	env.requireAlerts(t, 0)

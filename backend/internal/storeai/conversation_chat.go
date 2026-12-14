@@ -36,6 +36,7 @@ type ConversationChatDeps struct {
 	Cost       func(model string, usage *ai.Usage) (int64, bool)
 	Clock      func() time.Time
 	Record     ai.CallRecorder
+	ToolRecord ai.ToolCallRecorder
 	Stream     ai.StreamFunc
 	Compaction ai.CompactConfig
 	Sleep      func(ctx context.Context, d time.Duration) error
@@ -99,6 +100,11 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}); run != nil {
 		extension.Browser = run
 	}
+	var convID *uuid.UUID
+	if conversationID != uuid.Nil {
+		id := conversationID
+		convID = &id
+	}
 	chat := ai.NewChat(d.Registry, func() ai.Model { return d.Model }, d.Now,
 		func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error) {
 			var day time.Time
@@ -108,7 +114,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(d.Record).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
+		}).WithCallRecorder(d.Record).WithToolRecorder(d.ToolRecord, convID).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
 	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -144,24 +145,32 @@ func (e *alertEnv) retryingEvent(t *testing.T, storeID uuid.UUID) {
 		e.shop.Res.TenantID, storeID, e.inboxID(t, storeID), uuid.NewString(), storeai.MaxAttempts-1, at("2027-01-01", 0, 0), at(alertDay1, 9, 0))
 }
 
-// toolSession 放一个运行会话：tool 被调用 calls 次、其中 failures 次失败。
-func (e *alertEnv) toolSession(t *testing.T, storeID uuid.UUID, tool string, calls, failures int, updatedAt time.Time) uuid.UUID {
+// toolSession 放一个运行会话并同步写入 ai_tool_calls（与真实运行一致）：tool 被调用 calls 次、其中 failures 次失败。
+func (e *alertEnv) toolSession(t *testing.T, storeID uuid.UUID, tool string, calls, failures int, calledAt time.Time) uuid.UUID {
 	t.Helper()
 	var messages []ai.Message
+	sessionID := uuid.New()
 	for i := range calls {
 		id := fmt.Sprintf("call-%d", i)
+		ok := i >= failures
 		messages = append(messages,
 			ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: id, Name: tool, Arguments: "{}"}}},
-			ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: "结果", Failed: i < failures})
+			ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: "结果", Failed: !ok})
+		errorKind, outcome := ai.ToolErrorNone, ai.ToolOutcomeRead
+		if !ok {
+			errorKind, outcome = ai.ToolErrorRule, ai.ToolOutcomeError
+		}
+		e.exec(t, `INSERT INTO ai_tool_calls (tenant_id, store_id, called_at, run_kind, session_id, tool_name, channel, ok, error_kind, latency_ms, outcome)
+			VALUES ($1,$2,$3,'store',$4,$5,'storeai',$6,$7,12,$8)`,
+			e.shop.Res.TenantID, storeID, calledAt, sessionID, tool, ok, errorKind, outcome)
 	}
 	raw, err := json.Marshal(messages)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := uuid.New()
 	e.exec(t, `INSERT INTO ai_sessions (tenant_id,store_id,id,inbox_id,status,messages,created_at,updated_at) VALUES ($1,$2,$3,$4,'closed',$5,$6,$6)`,
-		e.shop.Res.TenantID, storeID, id, e.inboxID(t, storeID), raw, updatedAt)
-	return id
+		e.shop.Res.TenantID, storeID, sessionID, e.inboxID(t, storeID), raw, calledAt)
+	return sessionID
 }
 
 func (e *alertEnv) drafts(t *testing.T, storeID uuid.UUID, total, rejected, rejectedByAI int, createdAt time.Time) {
@@ -338,8 +347,8 @@ func TestAlertToolErrorRate(t *testing.T) {
 	env.tick(t, alertDay1, 13)
 	env.requireAlerts(t, 1)
 
-	// 工具好了（这个会话的调用不再算）后恢复；再坏一次再提醒。
-	env.exec(t, `UPDATE ai_sessions SET updated_at = $2 WHERE id = $1`, sessionID, at("2026-11-20", 10, 0))
+	// 工具好了（这组调用落在 24 小时窗口之外）后恢复；再坏一次再提醒。
+	env.exec(t, `UPDATE ai_tool_calls SET called_at = $2 WHERE session_id = $1`, sessionID, at("2026-11-20", 10, 0))
 	env.tick(t, alertDay1, 14)
 	if env.states(t, storeID)["tool_errors:create_member"] {
 		t.Fatal("tool alert must recover")
@@ -607,5 +616,132 @@ func TestAlertCheckRunsWithoutAModel(t *testing.T) {
 		if event.Status != "done" {
 			t.Fatalf("event = %+v", event)
 		}
+	}
+}
+
+// 验证重写后的 AlertToolCalls 在行级安全事务下走 ai_tool_calls_tenant_store_called 复合索引，不再扫描 JSONB。
+func TestAlertToolCallsUsesCompositeIndex(t *testing.T) {
+	env := newAlertEnv(t)
+	storeID := env.shop.Res.StoreID
+	env.toolSession(t, storeID, "list_items", 25, 2, at(alertDay1, 10, 30))
+	env.exec(t, `ANALYZE ai_tool_calls`)
+
+	ctx := context.Background()
+	tx, err := env.shop.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE salon_app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", env.shop.Res.TenantID.String()); err != nil {
+		t.Fatal(err)
+	}
+	// 样本只有 25 行时规划器可能偏好 Seq Scan，关闭 seqscan 验证复合索引可直接命中该查询与 RLS 条件。
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(ctx, `EXPLAIN (FORMAT TEXT)
+		SELECT tool_name::text AS tool, count(*)::bigint AS calls, (count(*) FILTER (WHERE NOT ok))::bigint AS failures
+		FROM ai_tool_calls
+		WHERE store_id = $1 AND called_at >= $2::timestamptz AND called_at < $3::timestamptz
+		GROUP BY tool_name ORDER BY tool_name`,
+		storeID, at(alertDay1, 0, 0), at(alertDay1, 12, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	planText := plan.String()
+	if !strings.Contains(planText, "Index Scan") || (!strings.Contains(planText, "ai_tool_calls_tenant_store_called") && !strings.Contains(planText, "ai_tool_calls_tenant_store_tool_called")) {
+		t.Fatalf("expected EXPLAIN plan to use composite index on ai_tool_calls, got:\n%s", planText)
+	}
+}
+
+// 端到端验证：员工对话（只读工具、失败工具、一次起草 fill_order、重名点选 fill_order）写入 ai_tool_calls，
+// 聚合查询与 AlertToolCalls 均可直接命中。
+func TestAIToolCallsEndToEndChatTelemetry(t *testing.T) {
+	shop := open(t)
+	now := at(alertDay1, 10, 30)
+	shop.SetNow(now)
+
+	// 准备开单所需基础资料：大工岗位、阿峰、剪发、王姐与两位重名的李先生。
+	pos := shop.Call(t, shop.Owner, "create_position", map[string]any{"name": "大工"}, 200).Body["id"].(string)
+	stylistID, _ := shop.Hire("阿峰", "002", "telemetry-stylist", shop.Role("发型师"))
+	shop.Call(t, shop.Owner, "update_staff", map[string]any{"staff_id": stylistID, "name": "阿峰", "number": "002", "position_id": pos}, 200)
+	shop.Call(t, shop.Owner, "create_item", map[string]any{
+		"name": "剪发", "price": "68.00", "discountable": true,
+		"labor_fee_amount": nil, "labor_fee_percent": nil,
+		"positions":    []any{map[string]any{"position_id": pos, "required": true}},
+		"level_prices": []any{}, "member_prices": []any{},
+	}, 200)
+	shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "王姐", "phone": "13800000101", "gender": "female"}, 200)
+	shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "李先生", "phone": "13800000102", "gender": "male"}, 200)
+	shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "李先生", "phone": "13800000103", "gender": "male"}, 200)
+
+	model := &scriptedModel{
+		turns: []ai.Message{
+			{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
+				{ID: "t1", Name: "list_items", Arguments: `{}`},
+				{ID: "t2", Name: "fill_order", Arguments: `{"customer":{"text":"王姐"},"items":[{"item":{"text":"剪发"},"staff":[{"who":{"text":"阿峰"}}]}]}`},
+				{ID: "t3", Name: "fill_order", Arguments: `{"customer":{"text":"李先生"},"items":[{"item":{"text":"剪发"},"staff":[{"who":{"text":"阿峰"}}]}]}`},
+				{ID: "t4", Name: "get_order", Arguments: `{"order_id":"not-a-uuid"}`},
+			}},
+			{Role: ai.RoleAssistant, Content: "已为您起草王姐的开单草稿，李先生有重名请在卡片上点选。"},
+		},
+	}
+	shop.SetAIModel(model)
+	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return model }, Logger: discardLogger()}
+	shop.Call(t, shop.Owner, "send_ai_message", map[string]any{"content": "给王姐和李先生开单"}, 200)
+	storeai.RunOnce(t.Context(), shop.Pool, func() time.Time { return now }, runner.Run, discardLogger())
+
+	ctx := context.Background()
+	since := pgtype.Timestamptz{Time: now.Add(-time.Minute), Valid: true}
+	until := pgtype.Timestamptz{Time: now.Add(time.Minute), Valid: true}
+	err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		slots, err := q.AISlotfillOutcomeSummary(ctx, dbgen.AISlotfillOutcomeSummaryParams{StoreID: shop.Res.StoreID, Since: since, Until: until})
+		if err != nil {
+			return err
+		}
+		if len(slots) != 1 || slots[0].ToolName != "fill_order" || slots[0].Calls != 2 || slots[0].DraftCount != 1 || slots[0].ChoiceCount != 1 {
+			t.Fatalf("slotfill summary = %+v, want 1 draft + 1 choice", slots)
+		}
+		byTool, err := q.AIToolCallSummaryByTool(ctx, dbgen.AIToolCallSummaryByToolParams{StoreID: shop.Res.StoreID, Since: since, Until: until})
+		if err != nil {
+			return err
+		}
+		got := map[string]dbgen.AIToolCallSummaryByToolRow{}
+		for _, row := range byTool {
+			got[row.ToolName] = row
+		}
+		if got["list_items"].OkCalls != 1 {
+			t.Fatalf("list_items = %+v", got["list_items"])
+		}
+		if got["get_order"].ErrorCalls != 1 || got["get_order"].ValidationErrors != 1 {
+			t.Fatalf("get_order = %+v", got["get_order"])
+		}
+		alertRows, err := q.AlertToolCalls(ctx, dbgen.AlertToolCallsParams{StoreID: shop.Res.StoreID, Since: since, Until: until})
+		if err != nil {
+			return err
+		}
+		if len(alertRows) != 3 {
+			t.Fatalf("alertRows = %+v, want 3 tools", alertRows)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

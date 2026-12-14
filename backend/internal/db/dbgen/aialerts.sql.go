@@ -138,40 +138,15 @@ func (q *Queries) AlertRetryingEvents(ctx context.Context, arg AlertRetryingEven
 }
 
 const alertToolCalls = `-- name: AlertToolCalls :many
-WITH sess AS (
-  SELECT s.id, s.messages FROM ai_sessions s
-  WHERE s.store_id = $1 AND s.subject_kind IS DISTINCT FROM 'ai_conversation' AND s.subject_kind IS DISTINCT FROM 'ai_alert_check'
-    AND s.updated_at >= $2::timestamptz AND s.updated_at < $3::timestamptz
-),
-trc AS (
-  SELECT t.id, t.store_id, t.conversation_id, t.created_at, t.messages FROM ai_chat_traces t
-  WHERE t.store_id = $1 AND t.created_at >= $2::timestamptz AND t.created_at < $3::timestamptz
-),
-calls_raw AS (
-  SELECT s.id AS owner_id, c ->> 'id' AS call_id, c ->> 'name' AS tool
-  FROM sess s CROSS JOIN LATERAL jsonb_path_query(s.messages, '$[*] ? (@.role == "assistant").tool_calls[*]') AS c
-  UNION ALL
-  SELECT t.conversation_id, c ->> 'id', c ->> 'name'
-  FROM trc t CROSS JOIN LATERAL jsonb_path_query(t.messages, '$[*] ? (@.role == "assistant").tool_calls[*]') AS c
-  WHERE NOT EXISTS (
-    SELECT 1 FROM ai_chat_traces e
-    WHERE e.store_id = t.store_id AND e.conversation_id = t.conversation_id AND (e.created_at, e.id) < (t.created_at, t.id)
-      AND e.messages @> jsonb_build_array(jsonb_build_object('tool_calls', jsonb_build_array(jsonb_build_object('id', c ->> 'id')))))
-),
-calls AS (
-  SELECT DISTINCT owner_id, call_id, tool FROM calls_raw WHERE tool IS NOT NULL
-),
-failed AS (
-  SELECT DISTINCT s.id AS owner_id, f #>> '{}' AS call_id
-  FROM sess s CROSS JOIN LATERAL jsonb_path_query(s.messages, '$[*] ? (@.role == "tool" && @.failed == true).tool_call_id') AS f
-  UNION
-  SELECT t.conversation_id, f #>> '{}'
-  FROM trc t CROSS JOIN LATERAL jsonb_path_query(t.messages, '$[*] ? (@.role == "tool" && @.failed == true).tool_call_id') AS f
-)
-SELECT calls.tool::text AS tool, count(*)::bigint AS calls, count(failed.call_id)::bigint AS failures
-FROM calls LEFT JOIN failed ON failed.owner_id = calls.owner_id AND failed.call_id = calls.call_id
-GROUP BY calls.tool
-ORDER BY calls.tool
+SELECT tool_name::text AS tool,
+       count(*)::bigint AS calls,
+       (count(*) FILTER (WHERE NOT ok))::bigint AS failures
+FROM ai_tool_calls
+WHERE store_id = $1
+  AND called_at >= $2::timestamptz
+  AND called_at < $3::timestamptz
+GROUP BY tool_name
+ORDER BY tool_name
 `
 
 type AlertToolCallsParams struct {
@@ -186,10 +161,7 @@ type AlertToolCallsRow struct {
 	Failures int64
 }
 
-// 时间段内每个工具被调用的次数和其中失败的次数：门店运行、员工运行的会话（按最近更新时间算）和员工对话的调用过程（按存的时间算），
-// 失败看工具结果消息的 failed 标记（只给运行记录看的那个）。会话里的旧调用随会话被更新带进来，所以是「这段时间动过的运行」的口径。
-// 同一次调用按 (所属, call_id) 只算一次：调用过程一行存的是整段对话历史加本轮（历史每轮重复带上），
-// 所以对话的调用按对话算、且只取没在这条对话更早的调用过程里出现过的，即本轮新增的调用。
+// 时间段内每个工具被调用的次数和其中失败的次数，直接走 ai_tool_calls 复合索引聚合，不再扫描 JSONB 历史。
 func (q *Queries) AlertToolCalls(ctx context.Context, arg AlertToolCallsParams) ([]AlertToolCallsRow, error) {
 	rows, err := q.db.Query(ctx, alertToolCalls, arg.StoreID, arg.Since, arg.Until)
 	if err != nil {
