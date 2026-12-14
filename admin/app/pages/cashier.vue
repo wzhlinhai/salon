@@ -706,11 +706,11 @@ usePageContext(() => ({
             :class="order.id === selectedOrderID ? 'bg-selected' : 'hover:bg-hover'"
           >
             <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
-              <button type="button" class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
-                {{ customerName(order.customer_id).slice(0, 1) }}
+              <button type="button" class="shrink-0 rounded-full hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
+                <PersonAvatar :name="customerName(order.customer_id)" />
               </button>
             </CustomerPeek>
-            <span v-else class="grid size-7 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" aria-hidden="true">{{ identifiedCustomers[order.customer_id] === false ? '未' : customerName(order.customer_id).slice(0, 1) }}</span>
+            <PersonAvatar v-else :name="identifiedCustomers[order.customer_id] === false ? '未' : customerName(order.customer_id)" />
             <button
               type="button"
               class="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2 pe-3 ps-1 text-left"

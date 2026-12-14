@@ -414,7 +414,7 @@ async function handover() {
     <div data-testid="customer-list" :aria-busy="loading" :class="{ 'pb-20': selected.length }">
       <section v-for="group in groups" :key="group.title" class="mb-4">
         <h2 v-if="group.title" class="mb-1 text-meta text-muted">{{ group.title }}</h2>
-        <div class="divide-y divide-default">
+        <div class="row-list">
           <div
             v-for="row in group.rows"
             :key="row.customer.id"
@@ -424,7 +424,7 @@ async function handover() {
             @click="openDetail(row.customer.id)"
           >
             <span v-if="can('customer.assign')" class="relative size-8 shrink-0" @click.stop>
-              <span class="absolute inset-0 grid place-items-center rounded-full bg-tag-gray text-sm transition-opacity" :class="[selected.length || selected.includes(row.customer.id) ? 'opacity-0' : 'group-hover/row:opacity-0 group-focus-within/row:opacity-0 any-pointer-coarse:opacity-0']" aria-hidden="true">{{ displayName(row.customer).slice(0, 1) }}</span>
+              <PersonAvatar :name="displayName(row.customer)" class="absolute inset-0 transition-opacity" :class="[selected.length || selected.includes(row.customer.id) ? 'opacity-0' : 'group-hover/row:opacity-0 group-focus-within/row:opacity-0 any-pointer-coarse:opacity-0']" />
               <UCheckbox
                 class="absolute inset-0 grid place-items-center transition-opacity"
                 :class="selected.length ? '' : 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100'"
@@ -433,7 +433,7 @@ async function handover() {
                 @update:model-value="v => toggle(row.customer.id, v)"
               />
             </span>
-            <span v-else class="grid size-8 shrink-0 place-items-center rounded-full bg-tag-gray text-sm" aria-hidden="true">{{ displayName(row.customer).slice(0, 1) }}</span>
+            <PersonAvatar v-else :name="displayName(row.customer)" />
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-2">
                 <button type="button" class="min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>

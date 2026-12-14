@@ -749,7 +749,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
       <div class="receipt-drop">
         <div class="receipt" data-testid="order-receipt">
           <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
-            <span class="grid size-16 shrink-0 place-items-center rounded-full bg-tag-gray font-serif text-figure" aria-hidden="true">{{ initial }}</span>
+            <PersonAvatar :name="initial" size="lg" />
             <div class="min-w-0 flex-1">
               <h2 tabindex="-1" class="flex flex-wrap items-center gap-2 text-figure font-semibold">
                 <span class="truncate">{{ headName }}</span>

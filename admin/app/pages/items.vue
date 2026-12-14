@@ -206,7 +206,7 @@ function itemMeta(item: Item) {
     <EmptyState v-else-if="!groups.length && search.trim()" title="没有找到这个项目" />
     <section v-for="group in groups" :key="group.key" :data-category="group.name">
       <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>
-      <div class="divide-y divide-default">
+      <div class="row-list">
         <button
           v-for="item in group.items"
           :key="item.id"
@@ -226,7 +226,7 @@ function itemMeta(item: Item) {
     </section>
     <section v-if="inactive.length" data-testid="inactive-items">
       <UButton color="neutral" variant="ghost" size="sm" class="-mx-2 text-muted" :trailing-icon="showInactive ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" :aria-expanded="showInactive" @click="showInactive = !showInactive">已停用 {{ inactive.length }} 个</UButton>
-      <div v-if="showInactive" class="divide-y divide-default">
+      <div v-if="showInactive" class="row-list">
         <button
           v-for="item in inactive"
           :key="item.id"

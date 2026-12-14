@@ -84,7 +84,7 @@ function status(turn: Turn): StaffStatus {
         data-testid="floor-row"
         class="flex min-h-11 items-center gap-2 text-sm"
       >
-        <span class="grid size-6 shrink-0 place-items-center rounded-full bg-tag-gray text-xs" aria-hidden="true">{{ turn.staff.name.slice(0, 1) }}</span>
+        <PersonAvatar :name="turn.staff.name" size="sm" />
         <span class="min-w-0 truncate" :class="turn.staff.id === props.staffId && 'font-semibold'">{{ turn.staff.name }}<template v-if="turn.staff.id === props.staffId">（我）</template></span>
         <span class="ms-auto shrink-0 tabular-nums"><StaffStatusLabel :status="status(turn)" /></span>
       </li>

@@ -215,6 +215,27 @@ h1 {
   }
 }
 
+/* 一行一条的列表（顾客、员工、项目、欠款、卡余额）：行本身往两边各伸 12px（-mx-3 px-3），悬停底色才不贴着字。
+   分隔线不能画在行上（divide-y），否则线跟着行伸出正文 12px、两头还被圆角弯掉；这里改成在行里缩进 12px 画，线和标题、搜索框左右对齐。
+   悬停的那行上下两条线收掉，底色不被线切开。 */
+@utility row-list {
+  & > * {
+    position: relative;
+  }
+  & > * + *::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    inset-inline: 12px;
+    border-top: 1px solid var(--ui-border);
+    pointer-events: none;
+  }
+  & > *:hover::before,
+  & > *:hover + *::before {
+    border-color: transparent;
+  }
+}
+
 /* 照 Notion 页面属性：左列灰字属性名 160px，右列值，每行 36px，没有分隔线。 */
 @utility props {
   display: grid;
