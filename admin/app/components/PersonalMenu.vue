@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-defineProps<{ collapsed?: boolean }>()
+const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 
 type AttendanceDay = components['schemas']['AttendanceDay']
 
@@ -66,20 +66,19 @@ const menuItems = computed(() => {
 </script>
 
 <template>
-  <UDropdownMenu :items="menuItems" :content="{ align: 'start', side: 'top' }">
+  <UDropdownMenu v-model:open="menuOpen" :items="menuItems" :content="{ align: 'start', side: 'top' }">
     <button
       type="button"
       data-testid="personal-menu"
       class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-default hover:bg-hover"
-      :class="collapsed ? 'justify-center px-0' : ''"
       :aria-label="me?.staff.name || '个人菜单'"
     >
       <span class="grid size-[26px] shrink-0 place-items-center rounded-full bg-tag-gray text-xs font-semibold" aria-hidden="true">{{ me?.staff.name.slice(0, 1) }}</span>
-      <span v-if="!collapsed" class="min-w-0 leading-tight">
+      <span class="min-w-0 leading-tight">
         <span class="block truncate">{{ me?.staff.name }}</span>
         <small v-if="roleLine" class="block truncate text-xs text-muted">{{ roleLine }}</small>
       </span>
-      <UIcon v-if="!collapsed" name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
+      <UIcon name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
     </button>
   </UDropdownMenu>
 

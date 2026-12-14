@@ -938,6 +938,7 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
   // 离开工作台页放回展开：站内换页、刷新、退出再登录三条路都一样。
   const expanded = page.getByRole('button', { name: '收起侧栏' })
   const collapsed = page.getByRole('button', { name: '展开侧栏' })
+  await page.mouse.move(4, 200)
   await page.locator('[data-testid="sidebar-nav"] a[href="/customers"]').click()
   await expect(page).toHaveURL(/\/customers$/)
   await expect(expanded).toBeVisible()
