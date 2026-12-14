@@ -17,6 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 )
 
 const (
@@ -61,6 +62,8 @@ type RunInput struct {
 	Now      time.Time
 	// Tx 在本租户的 db.InTenant 事务里执行，运行里的工具用它读写业务数据。
 	Tx func(ctx context.Context, fn func(q *dbgen.Queries) error) error
+	// ReadTx 在本租户的只读隔离事务（SET LOCAL ROLE salon_app + app.tenant_id）里执行自定义聚合查询。
+	ReadTx func(ctx context.Context, fn func(tx pgx.Tx) error) error
 	// FollowUp 取排队输入（照 pi 的 followUp）：运行自然结束前，取本组运行期间到达的同分组键新事件，
 	// 接到当前会话继续跑；返回空就照常结束。nil 表示不做排队输入（汇总、员工对话、测试和评测）。
 	FollowUp func(ctx context.Context) ([]dbgen.AiInboxEvent, error)
@@ -111,6 +114,7 @@ func runRound(ctx context.Context, pool *pgxpool.Pool, clock func() time.Time, r
 		}
 		return
 	}
+	var pendingInboxes int64
 	for _, store := range stores {
 		if ctx.Err() != nil {
 			return
@@ -122,11 +126,13 @@ func runRound(ctx context.Context, pool *pgxpool.Pool, clock func() time.Time, r
 			}
 			continue
 		}
+		pendingInboxes += int64(len(inboxes))
 		if !process {
 			continue
 		}
 		processInboxes(ctx, pool, store.TenantID, store.ID, inboxes, clock, run, logger, tracker)
 	}
+	metrics.Default().SetStoreAIInboxQueueDepth(pendingInboxes)
 }
 
 // RunLoop 立即执行一轮，之后每 RunInterval 一轮；Wake 会提前触发一轮，直到 ctx 结束。
@@ -188,7 +194,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 			return err
 		}
 		var dispatchErr error
-		dispatched, dispatchErr = runDispatcher(ctx, q, storeID, now)
+		dispatched, dispatchErr = runDispatcher(ctx, q, tenantID, storeID, now)
 		if dispatchErr != nil {
 			return dispatchErr
 		}
@@ -359,6 +365,7 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 			return false, err
 		}
 		if !renewed {
+			metrics.Default().IncStoreAILeaseLoss()
 			return false, ErrLeaseLost
 		}
 		// 员工对话的事件不用会话：消息在对话表里，回答由 RunResult.Commit 存。
@@ -398,6 +405,7 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		}
 		if err := saveGroup(ctx, pool, tenantID, storeID, inbox.ID, token, session, group.events, result, clock()); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
+				metrics.Default().IncStoreAILeaseLoss()
 				// 租约丢了，别的 worker 会接手重跑这组事件，回答不会丢：按「没有结果」发 ok（run_id 保留），前端重新取会话看到仍在处理会再订阅，不显示失败。
 				announceConversationDone(group, RunResult{}, nil)
 				return false, err
@@ -613,6 +621,17 @@ func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UU
 		TenantID: tenantID, StoreID: storeID, Inbox: inbox, Session: session, Events: events, Now: now, FollowUp: followUp, Checkpoint: checkpoint,
 		Tx: func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 			return db.InTenant(ctx, pool, tenantID, fn)
+		},
+		ReadTx: func(ctx context.Context, fn func(tx pgx.Tx) error) error {
+			return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, "SET LOCAL ROLE salon_app"); err != nil {
+					return fmt.Errorf("set role: %w", err)
+				}
+				if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID.String()); err != nil {
+					return fmt.Errorf("set tenant: %w", err)
+				}
+				return fn(tx)
+			})
 		},
 	})
 }

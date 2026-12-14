@@ -53,6 +53,12 @@ const (
 	KeyTurnID    = "salon.turn_id"
 )
 
+// 标准 OpenTelemetry 关联属性（供 Langfuse 等后端按会话与脱敏用户聚合；绝不放姓名和手机号）。
+const (
+	KeyOTelSessionID = "session.id"
+	KeyOTelUserID    = "user.id"
+)
+
 // 操作名（gen_ai.operation.name 的取值）。
 const (
 	OpInvokeAgent = "invoke_agent"
@@ -67,8 +73,9 @@ const Provider = "deepseek"
 const MaxContentRunes = 16000
 
 type state struct {
-	tracer  trace.Tracer
-	capture bool
+	tracer         trace.Tracer
+	capture        bool
+	exclusiveInput bool
 }
 
 var current atomic.Pointer[state]
@@ -87,10 +94,25 @@ func CaptureContent() bool {
 	return s != nil && s.capture
 }
 
+// ExclusiveInput 报告是否在 span 里只上报未命中缓存的输入 token（避免 Langfuse 对 DeepSeek 重复计数）。
+func ExclusiveInput() bool {
+	s := current.Load()
+	return s != nil && s.exclusiveInput
+}
+
 // Install 安装 tracer provider 和正文开关，返回恢复原状的函数（测试用）。
 func Install(tp trace.TracerProvider, capture bool) (restore func()) {
+	return InstallWithOptions(tp, capture, false)
+}
+
+// InstallWithOptions 安装 tracer provider、正文开关以及输入 token 排他模式开关，返回恢复原状的函数。
+func InstallWithOptions(tp trace.TracerProvider, capture, exclusiveInput bool) (restore func()) {
 	prev := current.Load()
-	current.Store(&state{tracer: tp.Tracer("github.com/wzhlinhai/salon/backend/internal/aitrace"), capture: capture})
+	current.Store(&state{
+		tracer:         tp.Tracer("github.com/wzhlinhai/salon/backend/internal/aitrace"),
+		capture:        capture,
+		exclusiveInput: exclusiveInput,
+	})
 	return func() { current.Store(prev) }
 }
 
@@ -147,7 +169,12 @@ func ChatDone(span trace.Span, responseModel string, usage *Usage, finish string
 			span.SetAttributes(attribute.StringSlice(KeyFinishReasons, []string{finish}))
 		}
 		if usage != nil {
-			setTokens(span, KeyInputTokens, usage.Input)
+			input := usage.Input
+			if ExclusiveInput() && input != nil && usage.CacheRead != nil {
+				nonCached := max(int64(0), *input-*usage.CacheRead)
+				input = &nonCached
+			}
+			setTokens(span, KeyInputTokens, input)
 			// 约定里有缓存读取的属性名（v1.41.0 gen_ai.usage.cache_read.input_tokens），直接用。
 			setTokens(span, KeyCacheReadTokens, usage.CacheRead)
 			setTokens(span, KeyOutputTokens, usage.Output)

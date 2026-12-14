@@ -27,6 +27,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/booking"
+	"github.com/wzhlinhai/salon/backend/internal/buildinfo"
 	"github.com/wzhlinhai/salon/backend/internal/cards"
 	"github.com/wzhlinhai/salon/backend/internal/catalog"
 	"github.com/wzhlinhai/salon/backend/internal/closing"
@@ -158,7 +159,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	collections.Register(reg)
 	closing.Register(reg)
 	performance.Register(reg)
-	reports.Register(reg)
+	reports.Register(reg, pool, cfg.AIPrices)
 	commission.Register(reg)
 	payroll.Register(reg)
 	attendance.Register(reg)
@@ -265,7 +266,9 @@ func registerCustomerLogin(api huma.API, login CustomerLoginFunc) {
 }
 
 type liveResponse struct {
-	Status string `json:"status"`
+	Status  string `json:"status"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
 }
 
 type healthResponse struct {
@@ -277,7 +280,12 @@ type healthResponse struct {
 
 func livez() echo.HandlerFunc {
 	return func(c *echo.Context) error {
-		return c.JSON(http.StatusOK, liveResponse{Status: "ok"})
+		bi := buildinfo.Info()
+		return c.JSON(http.StatusOK, liveResponse{
+			Status:  "ok",
+			Version: bi.Version,
+			Commit:  bi.Commit,
+		})
 	}
 }
 

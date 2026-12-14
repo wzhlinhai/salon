@@ -9,8 +9,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -140,7 +143,10 @@ func TestLateArrivalScannerPreDraftsNoShowAndNotifiesHook(t *testing.T) {
 
 	var mu sync.Mutex
 	var events []string
-	storeai.SetOnInboxNotify(func(_ uuid.UUID, _ uuid.UUID, kind string, _ uuid.UUID, _ string) {
+	storeai.SetOnInboxNotify(func(tenantID, storeID, staffID uuid.UUID, kind string, _ uuid.UUID, _ string) {
+		if tenantID != shop.Res.TenantID || storeID != shop.Res.StoreID || staffID != shop.Res.OwnerID {
+			return
+		}
 		mu.Lock()
 		events = append(events, kind)
 		mu.Unlock()
@@ -475,4 +481,133 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// 验证 runDispatcher 与 executePreDrafts 接到 DefaultInboxHub 后按 (tenantID, storeID, staffID) 严格隔离推送。
+func TestProactiveInboxNotifyTenantIsolation(t *testing.T) {
+	shop := optest.OpenShop(t)
+	ctx := context.Background()
+	start := time.Date(2026, 6, 12, 10, 0, 0, 0, settings.Location)
+	now := start.Add(35 * time.Minute)
+	shop.SetNow(now)
+
+	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "隔离客", "phone": "13800001099"}, 200).Body["customer"].(map[string]any)["id"].(string))
+	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		_, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
+			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: shop.Res.OwnerID, CustomerID: &custID,
+			Kind: "appointment", StartsAt: testTS(start), EndsAt: testTS(start.Add(time.Hour)), Status: "confirmed", CreatedBy: &shop.Res.OwnerID,
+		})
+		if err != nil {
+			return err
+		}
+		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
+		if err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.LateArrivalScan})
+		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
+			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
+			Kind: storeai.EventPeriodicDue, SourceKey: "late_scan:iso",
+			Subject: storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID}, Payload: payload,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 订阅 4 个通道：目标本人、同店同人但跨租户、同租户同人但跨门店、同租户同店但其他员工。
+	ownerCh, cancelOwner := storeai.DefaultInboxHub.Subscribe(shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
+	defer cancelOwner()
+	otherTenantCh, cancelOtherTenant := storeai.DefaultInboxHub.Subscribe(uuid.New(), shop.Res.StoreID, shop.Res.OwnerID)
+	defer cancelOtherTenant()
+	otherStoreCh, cancelOtherStore := storeai.DefaultInboxHub.Subscribe(shop.Res.TenantID, uuid.New(), shop.Res.OwnerID)
+	defer cancelOtherStore()
+	otherStaffCh, cancelOtherStaff := storeai.DefaultInboxHub.Subscribe(shop.Res.TenantID, shop.Res.StoreID, uuid.New())
+	defer cancelOtherStaff()
+
+	storeai.SetOnInboxNotify(storeai.NotifyDefaultInbox)
+	defer storeai.SetOnInboxNotify(nil)
+
+	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
+	// 第一轮 executePreDrafts 推送 draft_created，第二轮 runDispatcher 推送 urgent_reminder。
+	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
+	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now.Add(time.Second) }, runner.Run, nil)
+
+	gotKinds := map[string]bool{}
+	for range 2 {
+		select {
+		case ev := <-ownerCh:
+			gotKinds[ev.Kind] = true
+			if ev.ReminderID == nil || *ev.ReminderID == uuid.Nil {
+				t.Fatalf("expected non-nil reminder_id in event %+v", ev)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for owner inbox events, got %v", gotKinds)
+		}
+	}
+	if !gotKinds[storeai.InboxEventDraftCreated] || !gotKinds[storeai.InboxEventUrgentReminder] {
+		t.Fatalf("got kinds = %v, want both %s and %s", gotKinds, storeai.InboxEventDraftCreated, storeai.InboxEventUrgentReminder)
+	}
+	for name, ch := range map[string]<-chan storeai.InboxEvent{
+		"other_tenant": otherTenantCh,
+		"other_store":  otherStoreCh,
+		"other_staff":  otherStaffCh,
+	} {
+		select {
+		case ev := <-ch:
+			t.Fatalf("%s received leaked inbox event: %+v", name, ev)
+		default:
+		}
+	}
+}
+
+func TestRunEmitsStandardOTelSessionAndZeroPIIUserID(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	t.Cleanup(aitrace.Install(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)), false))
+
+	shop := optest.OpenShop(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 12, 11, 0, 0, 0, settings.Location)
+	shop.SetNow(now)
+
+	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
+		if err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.LateArrivalScan})
+		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
+			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
+			Kind: storeai.EventPeriodicDue, SourceKey: "late_scan:otel",
+			Subject: storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID}, Payload: payload,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
+	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
+
+	var found bool
+	for _, span := range recorder.Ended() {
+		if span.Name() != "invoke_agent proactive_scanners" {
+			continue
+		}
+		found = true
+		attrs := map[string]string{}
+		for _, kv := range span.Attributes() {
+			attrs[string(kv.Key)] = kv.Value.String()
+		}
+		if attrs[aitrace.KeyOTelSessionID] == "" {
+			t.Fatalf("missing standard OTel session.id on span: %v", attrs)
+		}
+		wantUser := "store:" + shop.Res.StoreID.String()
+		if attrs[aitrace.KeyOTelUserID] != wantUser {
+			t.Fatalf("user.id = %q, want %q", attrs[aitrace.KeyOTelUserID], wantUser)
+		}
+	}
+	if !found {
+		t.Fatal("expected invoke_agent proactive_scanners span")
+	}
 }

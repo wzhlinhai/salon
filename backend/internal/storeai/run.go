@@ -23,6 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -83,6 +84,8 @@ type Runner struct {
 	ConstraintsOff ai.ConstraintsOff
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
+	// AlertWebhook 是可选的外部运维告警 Webhook 推送器（ALERT_WEBHOOK_URL）；nil 表示不推送。
+	AlertWebhook *AlertWebhook
 	// nightly 是夜间整理的字节上限（#646）；零值用默认值，测试经 export_test 调小。
 	nightly nightlyLimits
 }
@@ -169,6 +172,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 }
 
 // traceAgent 是这次运行在追踪里的名字和编号属性：turn id 是这一轮自己的 uuid，run id 是触发它的第一个事件。
+// 同时上报标准 OTel session.id 与零隐私 user.id（仅 UUID 前缀，绝不放姓名和手机号）供 Langfuse 关联。
 func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 	attrs := []attribute.KeyValue{
 		attribute.String(aitrace.KeyTenantID, in.TenantID.String()),
@@ -176,6 +180,12 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 		attribute.String(aitrace.KeyInboxID, in.Inbox.ID.String()),
 		attribute.String(aitrace.KeyTurnID, uuid.NewString()),
 	}
+	userID := "store:" + in.StoreID.String()
+	if in.Inbox.StaffID != nil && *in.Inbox.StaffID != uuid.Nil {
+		userID = "staff:" + in.Inbox.StaffID.String()
+	}
+	attrs = append(attrs, attribute.String(aitrace.KeyOTelUserID, userID))
+
 	if in.Session.ID != uuid.Nil {
 		attrs = append(attrs, attribute.String(aitrace.KeySessionID, in.Session.ID.String()))
 	}
@@ -183,11 +193,14 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 		attrs = append(attrs, attribute.String(aitrace.KeyRunID, id.String()))
 	}
 	name := "staff_run"
+	otelSessionID := ""
 	switch {
 	case len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation:
 		name = "staff_conversation"
 		if in.Events[0].SubjectID != nil {
-			attrs = append(attrs, attribute.String(aitrace.KeyConversationID, in.Events[0].SubjectID.String()))
+			convID := in.Events[0].SubjectID.String()
+			attrs = append(attrs, attribute.String(aitrace.KeyConversationID, convID))
+			otelSessionID = convID
 		}
 	case allMemoryNightlyEvents(in.Events):
 		name = "memory_nightly"
@@ -197,6 +210,16 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 		name = "proactive_scanners"
 	case in.Inbox.StaffID == nil:
 		name = "store_run"
+	}
+	if otelSessionID == "" {
+		if in.Session.ID != uuid.Nil {
+			otelSessionID = in.Session.ID.String()
+		} else if in.Inbox.ID != uuid.Nil {
+			otelSessionID = in.Inbox.ID.String()
+		}
+	}
+	if otelSessionID != "" {
+		attrs = append(attrs, attribute.String(aitrace.KeyOTelSessionID, otelSessionID))
 	}
 	return name, attrs
 }
@@ -376,7 +399,7 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 		MCP:   rc.mcp,
 		Model: model, Tools: tools, System: system, Meta: meta,
 		Record:      rc.record,
-		ToolRecord:  ai.NewTxToolCallRecorder(in.Tx, logger),
+		ToolRecord:  withMetricsToolRecorder(ai.NewTxToolCallRecorder(in.Tx, logger)),
 		ToolChannel: ai.ToolChannelStoreAI,
 		ToolOutcome: func(call ai.ToolCall, result ai.ToolResult) string {
 			if result.Failed() {
@@ -1584,4 +1607,14 @@ var digestRunTools = []ops.Tool{
 			"required": []string{"status"},
 		},
 	},
+}
+
+// withMetricsToolRecorder 在保留入库遥测的同时，把每次工具调用同步计入内部 Prometheus 计数器。
+func withMetricsToolRecorder(inner ai.ToolCallRecorder) ai.ToolCallRecorder {
+	return ai.ToolCallRecorderFunc(func(ctx context.Context, event ai.ToolCallEvent) {
+		metrics.Default().ObserveToolCall(event.ToolName, event.Channel, event.OK, event.ErrorKind)
+		if inner != nil {
+			inner.RecordToolCall(ctx, event)
+		}
+	})
 }

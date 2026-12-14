@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
@@ -67,17 +68,29 @@ const (
 	alertLatencyBaseMin    = 30
 	alertLatencyTimes      = 2
 	alertLatencyFloorMS    = 5000
+
+	// 填槽一次命中率下降：近 24 小时填槽位调用不少于 10 次且一次命中率（direct+draft）低于 50%。
+	alertSlotfillWindow    = 24 * time.Hour
+	alertSlotfillMinCalls  = 10
+	alertSlotfillMinHitPct = 50
+
+	// 低风险直接执行撤回飙升：近 24 小时直接执行不少于 5 次且被撤回比例不低于 30%。
+	alertDirectActionWindow   = 24 * time.Hour
+	alertDirectActionMinCount = 5
+	alertDirectUndoPct        = 30
 )
 
 // 指标名（ai_alert_states.metric）；工具报错率每个工具一项，名字是 alertToolMetricPrefix 加工具名。
 const (
-	alertMetricSpendWarn    = "spend_80"
-	alertMetricSpendFull    = "spend_100"
-	alertMetricFailedEvents = "failed_events"
-	alertMetricRetrying     = "retrying_events"
-	alertMetricDrafts       = "draft_rejections"
-	alertMetricLatency      = "answer_latency"
-	alertMetricMemoryBehind = "memory_nightly_behind"
+	alertMetricSpendWarn       = "spend_80"
+	alertMetricSpendFull       = "spend_100"
+	alertMetricFailedEvents    = "failed_events"
+	alertMetricRetrying        = "retrying_events"
+	alertMetricDrafts          = "draft_rejections"
+	alertMetricLatency         = "answer_latency"
+	alertMetricMemoryBehind    = "memory_nightly_behind"
+	alertMetricSlotfillHitRate = "slotfill_hit_rate"
+	alertMetricDirectUndo      = "direct_action_undo"
 
 	alertToolMetricPrefix = "tool_errors:"
 )
@@ -115,6 +128,10 @@ type alertCounts struct {
 	memoryBehind int64
 	// 行业趋势采集（#641，见 trend_alerts.go）。
 	trend trendAlertCounts
+	// 填槽位一次命中统计（近 24 小时）：总调用数与一次命中数（direct + draft）。
+	slotfillCalls, slotfillOneShot int64
+	// 低风险直接执行统计（近 24 小时）：执行总数与被撤回数。
+	directActions, directUndone int64
 }
 
 // spendLevels 报告当天花费到没到上限的 80% 和 100%；上限为 0 都没到。
@@ -144,6 +161,16 @@ func draftRejectionsBreached(drafted, rejected int64) bool {
 func latencyBreached(l dbgen.AlertChatLatencyRow) bool {
 	return l.RecentTurns >= alertLatencyRecentMin && l.BaseTurns >= alertLatencyBaseMin &&
 		l.RecentMedianMs >= alertLatencyFloorMS && l.RecentMedianMs >= l.BaseMedianMs*alertLatencyTimes
+}
+
+// slotfillHitRateBreached 报告近 24 小时填槽调用达到下限且一次命中率低于 50%。
+func slotfillHitRateBreached(calls, oneShot int64) bool {
+	return calls >= alertSlotfillMinCalls && oneShot*100 < calls*alertSlotfillMinHitPct
+}
+
+// directUndoBreached 报告近 24 小时低风险直接执行达到下限且撤回比例不低于 30%。
+func directUndoBreached(actions, undone int64) bool {
+	return actions >= alertDirectActionMinCount && undone*100 >= actions*alertDirectUndoPct
 }
 
 // judgeAlerts 把读到的数据按阈值判断成超阈值的指标，按指标名排序；正文只有指标名、数字和去哪里看，没有顾客姓名、手机号。
@@ -191,6 +218,14 @@ func judgeAlerts(c alertCounts) []alertBreach {
 		out = append(out, alertBreach{alertMetricMemoryBehind, fmt.Sprintf("AI 记忆整理跟不上：有 %d 份 AI 记忆（门店的或员工的）的夜间整理连续 %d 晚以上没整理完，当天的记录超过了一晚能整理的上限，或者模型连着出错。没整理到的会留到下一晚接着做，但每天都这么多就会越积越多。每晚整理了什么看「AI 运行记录」里的夜间整理。",
 			c.memoryBehind, nightlyBehindAlertNights)})
 	}
+	if slotfillHitRateBreached(c.slotfillCalls, c.slotfillOneShot) {
+		out = append(out, alertBreach{alertMetricSlotfillHitRate, fmt.Sprintf("AI 填槽命中率下降：近 24 小时填槽调用 %d 次、一次命中 %d 次（%d%%，阈值 %d%%）。具体看「AI 健康观测」。",
+			c.slotfillCalls, c.slotfillOneShot, c.slotfillOneShot*100/c.slotfillCalls, alertSlotfillMinHitPct)})
+	}
+	if directUndoBreached(c.directActions, c.directUndone) {
+		out = append(out, alertBreach{alertMetricDirectUndo, fmt.Sprintf("AI 直接执行撤回率偏高：近 24 小时直接执行 %d 次、被撤回 %d 次（%d%%，阈值 %d%%）。具体看「AI 健康观测」。",
+			c.directActions, c.directUndone, c.directUndone*100/c.directActions, alertDirectUndoPct)})
+	}
 	out = append(out, trendBreaches(c.trend)...)
 	slices.SortFunc(out, func(a, b alertBreach) int { return strings.Compare(a.metric, b.metric) })
 	return out
@@ -230,13 +265,49 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 	if c.memoryBehind, err = q.AlertMemoryNightlyBehind(ctx, dbgen.AlertMemoryNightlyBehindParams{StoreID: storeID, MinSkips: nightlyBehindAlertNights}); err != nil {
 		return c, err
 	}
+	slotfillRows, err := q.AISlotfillOutcomeSummary(ctx, dbgen.AISlotfillOutcomeSummaryParams{
+		StoreID: storeID, Since: timestamp(now.Add(-alertSlotfillWindow)), Until: timestamp(now),
+	})
+	if err != nil {
+		return c, err
+	}
+	for _, row := range slotfillRows {
+		c.slotfillCalls += row.Calls
+		c.slotfillOneShot += row.DirectCount + row.DraftCount
+	}
 	c.trend, err = readTrendAlertCounts(ctx, q, storeID, now)
 	return c, err
+}
+
+// readDirectActionAlertCounts 在租户隔离的只读事务中读取近 24 小时直接执行与撤回次数。
+func readDirectActionAlertCounts(ctx context.Context, readTx func(context.Context, func(pgx.Tx) error) error, storeID uuid.UUID, now time.Time) (actions, undone int64, err error) {
+	if readTx == nil {
+		return 0, 0, nil
+	}
+	err = readTx(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)::bigint,
+			       (count(*) FILTER (WHERE undone_at IS NOT NULL))::bigint
+			FROM ai_direct_actions
+			WHERE store_id = $1 AND executed_at >= $2 AND executed_at < $3`,
+			storeID, now.Add(-alertDirectActionWindow), now,
+		).Scan(&actions, &undone)
+	})
+	return actions, undone, err
+}
+
+// alertTransition 记录一次告警状态变更（触发或恢复），事务提交后推送给外部运维 Webhook。
+type alertTransition struct {
+	event   string
+	metric  string
+	episode int32
+	active  bool
 }
 
 // alertReport 是一次检查对告警状态的改动，写进运行记录那一句话。
 type alertReport struct {
 	opened, ongoing, resolved []string
+	transitions               []alertTransition
 }
 
 func (r alertReport) summary() string {
@@ -279,6 +350,12 @@ func applyAlerts(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 			return report, err
 		}
 		report.opened = append(report.opened, breach.metric)
+		report.transitions = append(report.transitions, alertTransition{
+			event:   "alert.opened",
+			metric:  breach.metric,
+			episode: episode,
+			active:  true,
+		})
 		if breach.text != "" {
 			if err := notifyAlert(ctx, q, now, tenantID, storeID, alertSubject(storeID, breach.metric, episode), breach.text); err != nil {
 				return report, err
@@ -293,6 +370,12 @@ func applyAlerts(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 			return report, err
 		}
 		report.resolved = append(report.resolved, state.Metric)
+		report.transitions = append(report.transitions, alertTransition{
+			event:   "alert.resolved",
+			metric:  state.Metric,
+			episode: state.Episode,
+			active:  false,
+		})
 	}
 	return report, nil
 }
@@ -359,17 +442,23 @@ func (r *Runner) runAIAlerts(ctx context.Context, in RunInput) (RunResult, error
 		return RunResult{}, fmt.Errorf("store ai: alert check and other events must run separately")
 	}
 	var report alertReport
-	err := in.Tx(ctx, func(q *dbgen.Queries) error {
+	directActions, directUndone, err := readDirectActionAlertCounts(ctx, in.ReadTx, in.StoreID, in.Now)
+	if err != nil {
+		return RunResult{}, err
+	}
+	err = in.Tx(ctx, func(q *dbgen.Queries) error {
 		counts, err := readAlertCounts(ctx, q, r.Limit, in.StoreID, in.Now)
 		if err != nil {
 			return err
 		}
+		counts.directActions, counts.directUndone = directActions, directUndone
 		report, err = applyAlerts(ctx, q, in.Now, in.TenantID, in.StoreID, judgeAlerts(counts))
 		return err
 	})
 	if err != nil {
 		return RunResult{}, err
 	}
+	r.AlertWebhook.deliverTransitions(ctx, in.Now, in.TenantID, in.StoreID, report.transitions)
 	r.sampleEvalCasesSafely(ctx, in) // 工单 #637：营业日结束后抽样线上记录做待审评测用例，同样不调模型
 	return alertCheckResult(in.Session.Messages, report.summary())
 }

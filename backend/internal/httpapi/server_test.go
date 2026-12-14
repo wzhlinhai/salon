@@ -50,6 +50,12 @@ func TestLivezReturnsOKWithoutDatabase(t *testing.T) {
 	if code != http.StatusOK || body["status"] != "ok" {
 		t.Fatalf("livez = %d %v, want 200 status=ok", code, body)
 	}
+	if ver, _ := body["version"].(string); ver == "" {
+		t.Fatalf("livez missing non-empty version: %v", body)
+	}
+	if commit, _ := body["commit"].(string); commit == "" {
+		t.Fatalf("livez missing non-empty commit: %v", body)
+	}
 }
 
 func TestHealthzOK(t *testing.T) {
@@ -243,5 +249,14 @@ func TestEveryOperationPermissionIsInCatalogue(t *testing.T) {
 		if _, ok := perm.Lookup(p); !ok {
 			t.Errorf("operation permission %q is not in perm.Catalogue", p)
 		}
+	}
+}
+
+func TestMetricsNotMountedOnPublicRouter(t *testing.T) {
+	pool := dbtest.NewPool(t)
+	rec := httptest.NewRecorder()
+	newServer(pool).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("public GET /metrics status = %d, want 404 (metrics must never mount on public router)", rec.Code)
 	}
 }
