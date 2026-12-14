@@ -60,8 +60,35 @@ AND (e.aftersale_id IS NULL OR EXISTS (SELECT 1 FROM aftersales a WHERE a.tenant
 -- name: PerformanceOriginalEntries :many
 SELECT * FROM performance_entries WHERE store_id = @store_id AND id = ANY(@ids::uuid[]);
 
+-- name: PerformanceReversalContext :many
+-- 部分退款可能只冲回同一岗位的部分支付方式。取齐原笔，并带回此前参与提成的冲回，
+-- 让原笔 ID、版本、分母和累计取整都不随查询日期范围变化；不混入别次改人。
+WITH originals AS (
+  SELECT p.id FROM performance_entries p
+  WHERE p.store_id = @store_id AND p.id = ANY(@ids::uuid[])
+  UNION
+  SELECT e.id FROM performance_entries p
+  JOIN performance_entries e ON e.tenant_id = p.tenant_id AND e.store_id = p.store_id
+    AND e.business_date = p.business_date AND e.staff_id = p.staff_id
+    AND e.checkout_id = p.checkout_id AND e.order_item_id = p.order_item_id AND e.slot = p.slot
+    AND e.staff_change_id IS NOT DISTINCT FROM p.staff_change_id
+    AND e.kind = 'item' AND e.reverses_id IS NULL
+  WHERE p.store_id = @store_id AND p.id = ANY(@ids::uuid[]) AND p.kind = 'item'
+), context_ids AS (
+  SELECT id FROM originals
+  UNION ALL
+  SELECT r.id FROM performance_entries r
+  JOIN originals o ON o.id = r.reverses_id
+  JOIN aftersales a ON a.tenant_id = r.tenant_id AND a.store_id = r.store_id AND a.id = r.aftersale_id
+  WHERE r.store_id = @store_id AND r.business_date <= @date_to::date
+    AND a.status = 'approved' AND a.deduct_commission
+)
+SELECT e.* FROM performance_entries e JOIN context_ids c ON c.id = e.id
+WHERE e.store_id = @store_id;
+
 -- name: PerformanceLineFacts :many
-SELECT i.id, i.item_id, i.category_id, i.price, o.designated, e.checkout_id,
+-- 每次改人都是一套完整的重新分配，行实收只在同一套分配内求和。
+SELECT i.id, i.item_id, i.category_id, i.price, o.designated, e.checkout_id, e.staff_change_id,
 CASE
   WHEN COALESCE(sum(e.commission_paid_amount) FILTER (WHERE e.kind = 'item' AND e.staff_id IS NOT NULL),0) > (i.price - i.discount)
   THEN (i.price - i.discount)::text
@@ -69,4 +96,4 @@ CASE
 END AS line_paid
 FROM performance_entries e JOIN order_items i ON i.id = e.order_item_id JOIN orders o ON o.id = e.order_id
 WHERE e.store_id = @store_id AND e.order_item_id = ANY(@ids::uuid[]) AND e.reverses_id IS NULL
-GROUP BY i.id, i.item_id, i.category_id, i.price, i.discount, o.designated, e.checkout_id;
+GROUP BY i.id, i.item_id, i.category_id, i.price, i.discount, o.designated, e.checkout_id, e.staff_change_id;
