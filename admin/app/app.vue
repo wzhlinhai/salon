@@ -301,9 +301,11 @@ watch(() => me.value?.staff.id, (staffId) => {
   }
 }, { immediate: true })
 
-// 别人起草的、门店 AI 新写的提醒也要让我看到：页面开着时每分钟刷新一次待处理的计数。
+// 别人起草的、门店 AI 新写的提醒也要让我看到：已登录且标签页可见时走实时 SSE 推送（<1s），每分钟轮询继续兜底。
+const { urgentNotice, dismissNotice, start: startInboxStream, stop: stopInboxStream } = useInboxStream()
 let draftTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  startInboxStream()
   draftTimer = setInterval(() => {
     if (me.value && document.visibilityState === 'visible') {
       void loadDrafts({ quiet: true })
@@ -311,7 +313,10 @@ onMounted(() => {
     }
   }, 60_000)
 })
-onBeforeUnmount(() => clearInterval(draftTimer))
+onBeforeUnmount(() => {
+  stopInboxStream()
+  clearInterval(draftTimer)
+})
 </script>
 
 <template>
@@ -475,6 +480,36 @@ onBeforeUnmount(() => clearInterval(draftTimer))
         </template>
         <template #body>
           <main id="main" tabindex="-1" class="outline-none" :class="pageWidth">
+            <div
+              v-if="urgentNotice"
+              role="status"
+              aria-live="polite"
+              data-testid="urgent-inbox-notice"
+              class="mb-4 flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default"
+            >
+              <AiMark class="size-4 shrink-0" />
+              <span class="tag shrink-0 bg-tag-yellow">要马上处理</span>
+              <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
+              <UButton
+                :to="urgentNotice.to"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                data-testid="urgent-inbox-action"
+                @click="dismissNotice"
+              >
+                {{ urgentNotice.actionLabel }}
+              </UButton>
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                icon="i-lucide-x"
+                aria-label="关闭提醒"
+                data-testid="urgent-inbox-dismiss"
+                @click="dismissNotice"
+              />
+            </div>
             <!-- 页头：后台页上画下字；工作台页（收银、预约、轮牌）站着用，不放插画，大标题只留给读屏（侧栏和面包屑已经写了是哪页），首屏让给下面的列（设计审查 P2-19）。 -->
             <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右，有没有说明都一样高；窄屏折到标题下面。工作台页的大标题只给读屏，这里用 ms-auto 把它推到右边。 -->
             <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->

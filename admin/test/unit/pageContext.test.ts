@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanPageContext } from '~/utils/pageContext'
+import { cleanPageContext, contextualStarters } from '~/utils/pageContext'
 
 const id = '0b6f3c1e-5d1a-4c47-9a8e-2f1d3b4c5a6e'
 
@@ -18,5 +18,26 @@ describe('cleanPageContext', () => {
   it('没有内容就不带', () => {
     expect(cleanPageContext(undefined)).toBeUndefined()
     expect(cleanPageContext({})).toBeUndefined()
+  })
+})
+
+describe('contextualStarters', () => {
+  const allowAll = () => true
+
+  it('顾客详情页给出配方偏好、帮预约、查卡余额', () => {
+    const labels = contextualStarters({ page: '顾客档案', kind: 'customer', id }, `/customers/${id}`, allowAll).map(s => s.label)
+    expect(labels).toEqual(['总结她上次配方和偏好', '帮她预约', '查看卡余额'])
+  })
+
+  it('收银、预约、日结、报表页各自给出对应上下文建议', () => {
+    expect(contextualStarters({ page: '收银台' }, '/cashier', allowAll)[0]?.label).toBe('帮这张单选最优结账方式')
+    expect(contextualStarters({ page: '预约看板' }, '/bookings', allowAll)[0]?.label).toBe('查今天冲突和空档')
+    expect(contextualStarters(undefined, '/closing', allowAll)[0]?.label).toBe('核对今日异常单据')
+    expect(contextualStarters(undefined, '/reports/business', allowAll)[0]?.label).toBe('对比本周和上周营收')
+  })
+
+  it('无专属上下文或无对应权限时退回常用入口', () => {
+    const labels = contextualStarters(undefined, '/', p => p === 'order.create').map(s => s.label)
+    expect(labels).toEqual(['开单'])
   })
 })

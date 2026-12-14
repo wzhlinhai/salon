@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Draft } from '~/composables/useDrafts'
 import { digestLabel, type MyReminder } from '~/composables/useMyReminders'
-import { reminderUnread } from '~/utils/inbox'
+import { reminderAiPrompt, reminderSubjectLink, reminderUnread } from '~/utils/inbox'
 import { requestOptionLabel } from '~/utils/requestOptions'
 
 // 待处理里的一条 AI 提醒：一件事一条，后续接在下面一道竖线里；汇总带上的原通知折叠。
@@ -13,6 +13,7 @@ const emit = defineEmits<{ open: [id: string] }>()
 
 const { can } = useMe()
 const { marking, markRead, load } = useMyReminders()
+const { ask: askAi } = useAiChat()
 const api = useApi()
 const toast = useToast()
 
@@ -54,14 +55,12 @@ const unread = computed(() => reminderUnread(props.reminder))
 const confirmable = computed(() => (props.drafts ?? []).filter(draft => draft.can_confirm))
 const waiting = computed(() => (props.drafts ?? []).filter(draft => !draft.can_confirm))
 
-// 这件事在哪个页面办：团购券在收银页关联单据。汇总带上的通知里有团购券时同样给这个入口。
-const subjectLink = computed(() => {
-  const item = props.reminder
-  const coupon = item.subject_kind === 'coupon_redemption' || item.notifications.some(n => n.subject_kind === 'coupon_redemption')
-  if (coupon && can('order.create') && can('groupbuy.redeem')) return { to: '/cashier', label: '去收银关联' }
-  if (item.subject_kind === 'trend_brief' && can('report.view')) return { to: '/reports/trends', label: '去看简报' }
-  return null
-})
+// 这件事在哪个页面办：按主题种类和本人权限返回深链；汇总带上的通知里匹配时同样给入口。
+const subjectLink = computed(() => reminderSubjectLink(props.reminder, can))
+
+function askAiToHandle() {
+  askAi(reminderAiPrompt(props.reminder))
+}
 </script>
 
 <template>
@@ -130,8 +129,17 @@ const subjectLink = computed(() => {
         </template>
       </div>
     </div>
-    <div v-if="subjectLink || unread" class="mt-2 flex gap-1">
+    <div class="mt-2 flex flex-wrap gap-1">
       <UButton v-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="outline">{{ subjectLink.label }}</UButton>
+      <UButton
+        size="sm"
+        color="neutral"
+        variant="ghost"
+        data-testid="reminder-ask-ai"
+        @click="askAiToHandle"
+      >
+        问 AI 处理
+      </UButton>
       <UButton
         v-if="unread"
         size="sm"

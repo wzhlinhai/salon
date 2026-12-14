@@ -21,6 +21,8 @@ const props = defineProps<{ date: string }>()
 
 const api = useApi()
 const toast = useToast()
+const { can } = useMe()
+const { open: aiOpen, input: aiInput } = useAiChat()
 const items = ref<MyRevisit[]>([])
 // 正在标的那一条和标成什么：两个按钮都不能再点，只有点的那个转圈。
 const marking = ref<Record<string, Mark | undefined>>({})
@@ -38,6 +40,15 @@ async function load() {
 }
 
 watch(() => props.date, load, { immediate: true })
+// 预约变动后（比如用 AI 帮这位顾客约好了）自动重读，已约好的回访随之收起。
+onDataChanged(['appointments'], () => {
+  void load()
+})
+
+function helpBook(item: MyRevisit) {
+  aiInput.value = `预约：${item.customer_name} `
+  aiOpen.value = true
+}
 
 const open = computed(() => items.value.filter(item => item.status === 'open'))
 const handled = computed(() => items.value.length - open.value.length)
@@ -112,6 +123,17 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
             @click="copy(item)"
           >
             {{ copied === item.id ? '已复制' : '复制话术' }}
+          </UButton>
+          <UButton
+            v-if="can('booking.manage')"
+            size="sm"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-calendar-plus"
+            data-testid="revisit-book"
+            @click="helpBook(item)"
+          >
+            帮约
           </UButton>
           <template v-if="choosing !== item.id">
             <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" :loading="marking[item.id] === 'skipped'" @click="mark(item, 'skipped')">跳过</UButton>

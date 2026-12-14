@@ -46,6 +46,20 @@ describe('parseSSE', () => {
       { kind: 'done', outcome: 'ok' }
     ])
   })
+
+  it('认 action、choices、card 实时事件并丢弃缺关键字段的坏数据', () => {
+    const { events } = parseSSE([
+      'event: action\ndata: {"action":{"id":"a1","operation":"update_note","summary":"已改：备注","undoable":true,"undone":false,"changes":["customers"]},"run_id":"r1"}\n\n',
+      'event: choices\ndata: {"card":{"tool_call_id":"tc1","op":"fill_order","fields":[]},"run_id":"r1"}\n\n',
+      'event: card\ndata: {"card":{"tool_call_id":"tc2","kind":"customer","op":"get_customer","params":{"id":"c1"}},"run_id":"r1"}\n\n',
+      'event: action\ndata: {"action":{"id":123}}\n\n',
+      'event: card\ndata: {"card":{"op":"get_customer"}}\n\n'
+    ].join(''))
+    expect(events).toHaveLength(3)
+    expect(events[0]).toMatchObject({ kind: 'action', run: 'r1', action: { id: 'a1', summary: '已改：备注' } })
+    expect(events[1]).toMatchObject({ kind: 'choices', run: 'r1', card: { tool_call_id: 'tc1', op: 'fill_order' } })
+    expect(events[2]).toMatchObject({ kind: 'card', run: 'r1', card: { tool_call_id: 'tc2', kind: 'customer', op: 'get_customer' } })
+  })
 })
 
 describe('applyStreamEvent', () => {
@@ -65,5 +79,22 @@ describe('applyStreamEvent', () => {
     const old = { text: '一', tool: '', plan: [] }
     expect(applyStreamEvent(old, { kind: 'delta', text: '二' })).toEqual({ text: '一二', tool: '', plan: [] })
     expect(applyStreamEvent(old, { kind: 'reset' })).toEqual({ text: '', tool: '', plan: [] })
+  })
+
+  it('实时累加并去重 action、choices、card，reset 或换轮时清空', () => {
+    const action1 = { id: 'a1', operation: 'op', summary: '改备注', undoable: true, undone: false, changes: ['customers'], undo_deadline: null } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'action', action: infer A } ? A : never : never
+    const choice1 = { tool_call_id: 'tc1', op: 'fill_order', fields: [], slots: null } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'choices', card: infer C } ? C : never : never
+    const card1 = { tool_call_id: 'tc2', kind: 'customer', op: 'get_customer', params: { id: 'c1' } } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'card', card: infer R } ? R : never : never
+
+    let state = applyStreamEvent(null, { kind: 'action', action: action1, run: 'r1' })
+    state = applyStreamEvent(state, { kind: 'action', action: action1, run: 'r1' })
+    state = applyStreamEvent(state, { kind: 'choices', card: choice1, run: 'r1' })
+    state = applyStreamEvent(state, { kind: 'card', card: card1, run: 'r1' })
+    expect(state?.actions).toHaveLength(1)
+    expect(state?.choices).toHaveLength(1)
+    expect(state?.cards).toHaveLength(1)
+
+    const cleared = applyStreamEvent(state, { kind: 'reset', run: 'r1' })
+    expect(cleared).toEqual({ text: '', tool: '', plan: [], run: 'r1' })
   })
 })
