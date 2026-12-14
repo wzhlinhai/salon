@@ -153,3 +153,18 @@ func TestResolveRefHintSkipsKeysThatAreNotFieldNames(t *testing.T) {
 		t.Fatalf("hint = %s", msg)
 	}
 }
+
+func TestResolveRefHintSuggestsClosestPath(t *testing.T) {
+	// $1.id 缺失时应提示最接近的路径 $1.customer.id。
+	if msg := resolveError(t, "$1.id", customerResult); !strings.Contains(msg, "（最接近的路径可能是 $1.customer.id）") {
+		t.Fatalf("expected closest path $1.customer.id, got: %s", msg)
+	}
+	// 拼写接近时提示编辑距离最近的字段。
+	if msg := resolveError(t, "$1.statu", `{"status":"open","other":"x"}`); !strings.Contains(msg, "（最接近的路径可能是 $1.status）") {
+		t.Fatalf("expected closest path $1.status, got: %s", msg)
+	}
+	// 完全不相关的字段不强行猜测。
+	if msg := resolveError(t, "$1.zzz", `{"status":"open","name":"a"}`); strings.Contains(msg, "最接近的路径") {
+		t.Fatalf("unexpected closest path suggestion: %s", msg)
+	}
+}

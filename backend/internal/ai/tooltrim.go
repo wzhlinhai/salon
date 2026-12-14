@@ -79,9 +79,60 @@ func mustDraftHints(list []defaultDraftTool, from []Skill) map[string]string {
 	return hints
 }
 
+// deferredReadTools 是 tool-trim 开着时移到按需取用（tool_search）的不常用管理配置与历史明细只读工具；
+// 名单固定、按调用者权限过滤后按名字排序，保持前缀缓存稳定。核心日常读工具（lookup_customer_context、quote_price、
+// find_orders、search_customers、list_items、list_staff_options、list_open_orders、list_appointments 等）留在默认列表；
+// list_staff 移出默认列表以避免与 list_staff_options 冲突。
+var deferredReadTools = map[string]bool{
+	"get_aftersale":                   true,
+	"get_collection":                  true,
+	"get_commission_scheme":           true,
+	"get_import_batch":                true,
+	"get_order_refundable":            true,
+	"get_payroll":                     true,
+	"get_staff_attendance":            true,
+	"get_trend_series":                true,
+	"get_trend_snapshot":              true,
+	"list_aftersales":                 true,
+	"list_attendance_summary":         true,
+	"list_audit_log":                  true,
+	"list_base_salaries":              true,
+	"list_card_adjustments":           true,
+	"list_card_counts":                true,
+	"list_card_ledger":                true,
+	"list_card_points":                true,
+	"list_card_upgrade_rules":         true,
+	"list_card_upgrades":              true,
+	"list_collections":                true,
+	"list_commission_scheme_versions": true,
+	"list_half_turn_items":            true,
+	"list_import_batches":             true,
+	"list_my_attendance":              true,
+	"list_payroll_adjustments":        true,
+	"list_payroll_months":             true,
+	"list_permissions":                true,
+	"list_role_options":               true,
+	"list_roles":                      true,
+	"list_rotation_events":            true,
+	"list_setting_changes":            true,
+	"list_shifts":                     true,
+	"list_staff":                      true,
+	"list_staff_shifts":               true,
+	"list_trend_accounts":             true,
+	"list_trend_keywords":             true,
+	"payroll_precheck_facts":          true,
+	"preview_card_refund":             true,
+}
+
+// IsDeferredReadTool 报告 name 是否在按需取用的不常用只读工具名单里。
+func IsDeferredReadTool(name string) bool { return deferredReadTools[name] }
+
 // SplitChatTools 把员工对话里调用者可用的工具分成默认发的 loaded 和按需取用的 deferred（都按名字排序）：
-// tool-trim 约束开着时，起草工具里只有 defaultDraftToolList 和 compose_draft 留在 loaded（加上各自的用法要点），其余进 deferred；
-// 只读工具和 update_draft_params 总是在 loaded。tool-trim 被关掉时 loaded 就是 registry 给的全部工具，deferred 为空，和以前逐字节相同。
+// tool-trim 约束开着时：
+//   - 起草工具里只有 defaultDraftToolList、所有 fill_* 槽位填充工具和 compose_draft 留在 loaded（加上各自的用法要点），其余进 deferred；
+//   - 只读工具里 deferredReadTools 中的不常用管理配置查询进 deferred，其余和 update_draft_params 留在 loaded。
+//
+// tool-trim 被关掉时 loaded 就是 registry 给的全部工具，deferred 为空，和以前逐字节相同。
 // 同一调用者（同一权限）的结果固定，不随对话变化，前缀缓存才稳。
 func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOff) (loaded, deferred []ops.Tool) {
 	all := registry.ChatTools(caller)
@@ -89,11 +140,21 @@ func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOf
 		return all, nil
 	}
 	for _, tool := range all {
-		if !tool.Draft || tool.Name == ops.ComposeDraft {
+		if !tool.Draft {
+			if deferredReadTools[tool.Name] {
+				deferred = append(deferred, tool)
+			} else {
+				loaded = append(loaded, tool)
+			}
+			continue
+		}
+		if tool.Name == ops.ComposeDraft {
 			loaded = append(loaded, tool)
 			continue
 		}
-		if !slices.ContainsFunc(defaultDraftToolList, func(d defaultDraftTool) bool { return d.Name == tool.Name }) {
+		isFill := strings.HasPrefix(tool.Name, ops.FillPrefix)
+		inDefault := slices.ContainsFunc(defaultDraftToolList, func(d defaultDraftTool) bool { return d.Name == tool.Name })
+		if !isFill && !inDefault {
 			deferred = append(deferred, tool)
 			continue
 		}
@@ -105,18 +166,41 @@ func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOf
 	return loaded, deferred
 }
 
-// deferredPromptText 是系统提示里「可按需取用的起草工具」区块：列名字和一句话说明（deferred 已按名字排序）；没有时为空。
-// 文字只由调用者的权限决定，不随对话变。区块第二句说清工具列表加这里就是全部起草工具（#624）：裁剪后「工具列表里没有」
-// 不再等于「做不了」，不说清时模型对没有对应工具的事先追问细节，不按固定说明（promptRulesNoTool）直接说明不能做。
+// deferredPromptText 是系统提示里按需取用工具的区块：列名字和一句话说明（deferred 已按名字排序）；没有时为空。
+// 文字只由调用者的权限决定，不随对话变。低风险操作（带 ops.DirectNote）保留其直接执行说明，不再误写为只创建草稿。
+// 起草工具区块第二句说清工具列表加这里就是全部起草工具（#624）。
 func deferredPromptText(deferred []ops.Tool) string {
 	if len(deferred) == 0 {
 		return ""
 	}
-	var out strings.Builder
-	out.WriteString("可按需取用的起草工具：下面这些起草工具没有放进工具列表，要用时先用 " + ToolSearchName + " 取它的说明和参数，取到后才能调用；调用同样只创建草稿。\n")
-	out.WriteString("你能用的起草工具只有工具列表里的和下面列出的这些；要做的写操作在两处都没有对应的起草工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ToolSearchName + " 找这里没列出的起草工具。\n")
+	var drafts, reads []ops.Tool
 	for _, tool := range deferred {
-		out.WriteString("- " + tool.Name + "：" + strings.TrimSuffix(strings.TrimSuffix(tool.Description, ops.DraftNote), ops.DirectNote) + "\n")
+		if tool.Draft {
+			drafts = append(drafts, tool)
+		} else {
+			reads = append(reads, tool)
+		}
+	}
+	var out strings.Builder
+	if len(drafts) > 0 {
+		out.WriteString("可按需取用的起草工具：下面这些写操作没有放进工具列表，要用时先用 " + ToolSearchName + " 取它的说明和参数，取到后才能调用；标明直接改好的低风险操作在员工明确要求时直接执行，其余调用只创建草稿。\n")
+		out.WriteString("你能用的起草工具只有工具列表里的和下面列出的这些；要做的写操作在两处都没有对应的起草工具，就是没有对应的工具：直接说明你不能做，请有权限的同事在系统里操作，不要先追问细节，也不要用 " + ToolSearchName + " 找这里没列出的起草工具。\n")
+		for _, tool := range drafts {
+			desc := tool.Description
+			if !strings.HasSuffix(desc, ops.DirectNote) {
+				desc = strings.TrimSuffix(desc, ops.DraftNote)
+			}
+			out.WriteString("- " + tool.Name + "：" + desc + "\n")
+		}
+	}
+	if len(reads) > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n")
+		}
+		out.WriteString("可按需取用的只读工具：下面这些不常用的查询工具没有放进工具列表，要用时先用 " + ToolSearchName + " 取它的说明和参数，取到后即可调用。\n")
+		for _, tool := range reads {
+			out.WriteString("- " + tool.Name + "：" + tool.Description + "\n")
+		}
 	}
 	return out.String()
 }

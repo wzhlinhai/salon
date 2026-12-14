@@ -322,7 +322,7 @@ func TestDraftToolSchemaErrorsAreReadable(t *testing.T) {
 	}})
 	c := ops.Caller{Permissions: map[ops.Permission]ops.Grant{"thing.edit": {}}}
 	for _, tc := range []struct{ args, want string }{
-		{`{"name":"a","nickname":"x"}`, "多了字段 nickname，这个操作的参数里没有它，去掉它"},
+		{`{"name":"a","nickname":"x"}`, "多了字段 nickname，这个操作的参数里没有它，去掉它；可用字段：name、qty"},
 		{`{"summary":"草稿"}`, "缺少字段 name"},
 		{`{"name":"a","qty":"三"}`, "字段 qty 的类型不对，应为整数"},
 	} {
@@ -330,6 +330,13 @@ func TestDraftToolSchemaErrorsAreReadable(t *testing.T) {
 		if ops.StatusOf(err) != 422 || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "map[") {
 			t.Fatalf("%s: %v", tc.args, err)
 		}
+	}
+	// 无参数操作传了多余字段时，提示直接传 {}。
+	type emptyIn struct{}
+	ops.Register(r, ops.Operation[emptyIn, out]{Name: "empty_thing", Summary: "空参", Kind: ops.Read, Permission: "thing.edit", AI: ops.AIDirect, Handle: func(context.Context, ops.Env, *emptyIn) (*out, error) { return &out{}, nil }})
+	_, err := r.CallTool(context.Background(), c, "empty_thing", []byte(`{"foo":1}`))
+	if ops.StatusOf(err) != 422 || err == nil || !strings.Contains(err.Error(), "这个操作不需要参数，传 {} 即可") {
+		t.Fatalf("empty_thing: %v", err)
 	}
 }
 

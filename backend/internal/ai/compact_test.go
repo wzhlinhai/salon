@@ -406,3 +406,50 @@ func compact(c *ai.Compactor, messages []ai.Message, tools []ops.Tool) ([]ai.Mes
 	out, compaction, _ := c.Compact(context.Background(), messages, tools)
 	return out, compaction
 }
+
+// Tier-2 输入卸载：旧完成轮次里超过 1000 字的工具调用参数（如 analyze_data.code、memory_write.content）
+// 在触发 LLM 摘要前先换成紧凑占位，不改原消息，也不动当前未完成轮次和短参数。
+func TestCompactOffloadsBulkyToolCallArgumentsBeforeSummarizing(t *testing.T) {
+	bigCode := `{"code":"` + strings.Repeat("a", 1200) + `"}`
+	bigMemo := `{"path":"notes/x.md","content":"` + strings.Repeat("记", 1100) + `"}`
+	shortArgs := `{"query":"王姐"}`
+	messages := []ai.Message{
+		{Role: ai.RoleSystem, Content: "系"},
+		{Role: ai.RoleUser, Content: "分析一下"},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
+			{ID: "c1", Name: "analyze_data", Arguments: bigCode},
+			{ID: "c2", Name: "search_customers", Arguments: shortArgs},
+		}},
+		{Role: ai.RoleTool, ToolCallID: "c1", Content: "ok"},
+		{Role: ai.RoleTool, ToolCallID: "c2", Content: "ok"},
+		{Role: ai.RoleAssistant, Content: "已完成分析"},
+		{Role: ai.RoleUser, Content: "再写个备忘"},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
+			{ID: "c3", Name: "memory_write", Arguments: bigMemo},
+		}},
+		{Role: ai.RoleTool, ToolCallID: "c3", Content: "saved"},
+	}
+	model := &summaryModel{}
+	// 窗口 2000，预留 200（阈值 1800）：总估算约 2400，只卸载已完成轮次的 c1（1200 字）就能降到阈值以下，不触发摘要。
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 2000, Reserve: 200, KeepRecent: 300}, Model: model}
+	out, compaction, err := c.Compact(context.Background(), messages, nil)
+	if err != nil || compaction != nil || len(model.requests) != 0 {
+		t.Fatalf("expected Tier-2 arg offloading without summary: compaction=%v err=%v summaries=%d", compaction, err, len(model.requests))
+	}
+	// c1（已完成轮次的大参数）被卸载为紧凑 JSON 占位。
+	if got := out[2].ToolCalls[0].Arguments; !strings.Contains(got, `"archived_call_id":"c1"`) || !strings.Contains(got, `"elided":true`) {
+		t.Fatalf("c1 args = %q, want archived_call_id stub", got)
+	}
+	// c2（短参数）保持原样。
+	if got := out[2].ToolCalls[1].Arguments; got != shortArgs {
+		t.Fatalf("c2 short args modified: %q", got)
+	}
+	// c3（当前最新一轮，模型尚未看到结果）不能被卸载。
+	if got := out[7].ToolCalls[0].Arguments; got != bigMemo {
+		t.Fatalf("in-progress turn c3 args were offloaded: %q", got)
+	}
+	// 输入消息切片未被修改。
+	if messages[2].ToolCalls[0].Arguments != bigCode {
+		t.Fatal("original messages slice was mutated")
+	}
+}
