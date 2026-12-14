@@ -176,7 +176,7 @@ watch(sending, (now, prev) => {
   if (!prev) return
   const last = entries.value.at(-1)
   if (last?.role === 'assistant') {
-    replyStatus.value = last.failed ? `AI 回复失败：${last.content}` : 'AI 已回复'
+    replyStatus.value = last.failed ? 'AI 回复失败' : 'AI 已回复'
   }
 })
 </script>

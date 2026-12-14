@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
           <button
             v-else-if="login.shot"
             type="button"
-            aria-label="远程商家后台画面，点击定位操作；键盘用户可使用下方 Tab、回车与输入框操作"
+            aria-label="远程商家后台画面，点击定位操作；键盘用户可使用下方按键和输入框操作"
             class="mx-auto block cursor-pointer overflow-hidden rounded-md border border-default p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             :class="login.busy ? 'opacity-70' : ''"
             @click="clickShot"
