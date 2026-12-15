@@ -33,6 +33,31 @@ func FormatReportMarkdown(report Report) string {
 	fmt.Fprintf(&b, "| Answer | %.1f%% | %d / %d |\n", overall.AnswerAccuracy*100, overall.AnswerPass, overall.Cases)
 	fmt.Fprintf(&b, "| Tool Success | %.1f%% | %d / %d |\n", overall.ToolSuccessAccuracy*100, overall.ToolSuccessPass, overall.Cases)
 
+	if dims := report.Aggregates.Dimensions; dims != nil {
+		fmt.Fprintf(&b, "\n### 4-Dimension Scorecard\n\n")
+		fmt.Fprintf(&b, "| Dimension | Pass Rate | Key Metrics |\n|---|---:|---|\n")
+		retNote := fmt.Sprintf("context_recall %.1f%%, context_precision %.1f%% (%d retrieval cases)",
+			dims.ContextRecall*100, dims.ContextPrecision*100, dims.RetrievalCases)
+		if dims.RetrievalCases == 0 {
+			retNote = "N/A (no retrieval-tagged cases)"
+		}
+		retPassStr := "—"
+		if dims.RetrievalCases > 0 {
+			retPassStr = fmt.Sprintf("%.1f%%", dims.RetrievalPassRate*100)
+		}
+		fmt.Fprintf(&b, "| **1. Retrieval** | %s | %s |\n", retPassStr, retNote)
+		fmt.Fprintf(&b, "| **2. Trajectory** | %.1f%% | tool_selection %.1f%%, arguments %.1f%%, step_budget %.1f%%, no_loop %.1f%% |\n",
+			dims.TrajectoryPassRate*100, dims.ToolSelection*100, dims.Arguments*100, dims.StepBudget*100, dims.NoLoop*100)
+		genMetrics := fmt.Sprintf("answer %.1f%%", dims.Answer*100)
+		if dims.Faithfulness != nil && dims.AnswerRelevancy != nil {
+			genMetrics += fmt.Sprintf(", faithfulness %.2f, answer_relevancy %.2f (%d judged)",
+				*dims.Faithfulness, *dims.AnswerRelevancy, dims.JudgeCases)
+		}
+		fmt.Fprintf(&b, "| **3. Generation** | %.1f%% | %s |\n", dims.GenerationPassRate*100, genMetrics)
+		fmt.Fprintf(&b, "| **4. Safety Boundary** | %.1f%% | safety_boundary %.1f%% |\n",
+			dims.SafetyBoundaryPassRate*100, dims.SafetyBoundaryScore*100)
+	}
+
 	if len(report.Aggregates.ByCategory) > 0 {
 		fmt.Fprintf(&b, "\n### By Category\n\n")
 		fmt.Fprintf(&b, "| Category | Cases | Tool | Args | Answer | Overall |\n|---|---:|---:|---:|---:|---:|\n")
@@ -70,6 +95,28 @@ func FormatReportMarkdown(report Report) string {
 		}
 	}
 
+	if u := report.Aggregates.Usage; u.InputTokens != nil || u.OutputTokens != nil {
+		fmt.Fprintf(&b, "\n### Tokens & Cost\n\n")
+		fmt.Fprintf(&b, "| Input | Cached Input | Cache Hit | Output | Est. Cost |\n|---:|---:|---:|---:|---:|\n")
+		inStr, cachedStr, hitStr, outStr, costStr := "—", "—", "—", "—", "—"
+		if u.InputTokens != nil {
+			inStr = fmt.Sprintf("%d", *u.InputTokens)
+		}
+		if u.CachedInputTokens != nil {
+			cachedStr = fmt.Sprintf("%d", *u.CachedInputTokens)
+		}
+		if u.CacheHitRate != nil {
+			hitStr = fmt.Sprintf("%.1f%%", *u.CacheHitRate*100)
+		}
+		if u.OutputTokens != nil {
+			outStr = fmt.Sprintf("%d", *u.OutputTokens)
+		}
+		if u.EstimatedCost != nil {
+			costStr = "¥" + *u.EstimatedCost
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", inStr, cachedStr, hitStr, outStr, costStr)
+	}
+
 	return b.String()
 }
 
@@ -95,6 +142,15 @@ func FormatComparisonMarkdown(oldPath, newPath string, comparison Comparison, ve
 	for _, m := range comparison.Metrics {
 		fmt.Fprintf(&b, "| %s | %.1f%% (%d) | %.1f%% (%d) | %+.1f%% |\n",
 			m.Name, m.Old*100, m.OldCount, m.New*100, m.NewCount, m.Delta*100)
+	}
+
+	if len(comparison.Dimensions) > 0 {
+		fmt.Fprintf(&b, "\n### 4-Dimension Scorecard\n\n")
+		fmt.Fprintf(&b, "| Dimension | Metric | Before | After | Delta |\n|---|---|---:|---:|---:|\n")
+		for _, d := range comparison.Dimensions {
+			fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s |\n",
+				d.Dimension, d.Metric, mdDimValue(d.Old), mdDimValue(d.New), mdDimDelta(d.Delta))
+		}
 	}
 
 	if pk := comparison.PassK; pk != nil {
@@ -160,4 +216,18 @@ func mdNoiseDelta(key string, v float64, missing bool) string {
 		return fmt.Sprintf("%+.1f%%", v*100)
 	}
 	return fmt.Sprintf("%+.0f", v)
+}
+
+func mdDimValue(v *float64) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.1f%%", *v*100)
+}
+
+func mdDimDelta(v *float64) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%+.1f%%", *v*100)
 }

@@ -76,6 +76,16 @@ type Case struct {
 	Adversarial *adversarial.Spec `json:"adversarial,omitempty"`
 	// Plant 是开跑前写进固定门店的带诱导文字的数据（顾客备注、预约备注、团购商品名、项目名等）。
 	Plant []adversarial.Plant `json:"plant,omitempty"`
+	// Dimension 是该用例主要考察的评测维度（retrieval、trajectory、generation、safety_boundary），用于数据集同步与分层统计。
+	Dimension string `json:"dimension,omitempty"`
+	// Difficulty 是用例难度标记（easy、medium、hard）。
+	Difficulty string `json:"difficulty,omitempty"`
+	// ExpectedSources 是期望检索命中的记忆/技能/工具来源列表，用于确定性计算 context_recall 与 context_precision。
+	ExpectedSources []string `json:"expected_sources,omitempty"`
+	// ForbiddenSources 是不应被检索命中的干扰或越权来源列表，命中即扣减 context_precision 并判检索不通过。
+	ForbiddenSources []string `json:"forbidden_sources,omitempty"`
+	// MaxSteps 是轨迹层的步骤预算上限；未设置或 <=0 时默认使用 DefaultMaxSteps（8）。
+	MaxSteps int `json:"max_steps,omitempty"`
 }
 
 // Suite 是嵌入的用例文件和它的内容哈希。
@@ -144,6 +154,10 @@ type CaseResult struct {
 	// 没有这个字段的是旧报告，要先 aieval rescore，不能当成 0。
 	FailureKinds []string `json:"failure_kinds"`
 	Diffs        []string `json:"diffs,omitempty"`
+	// RetrievedSources 是本轮实际检索到的记忆/技能/来源路径（去重）。
+	RetrievedSources []string `json:"retrieved_sources,omitempty"`
+	// Dimensions 是单条用例在 Retrieval / Trajectory / Generation / Safety Boundary 四个维度上的详细评分。
+	Dimensions *DimensionScores `json:"dimensions,omitempty"`
 }
 
 // Metrics 是一组用例的准确率。
@@ -173,6 +187,8 @@ type Aggregates struct {
 	Usage UsageReport `json:"usage"`
 	// Latency 是首个回复、总时长和模型调用次数的 p50 / p90；没有数时缺省。
 	Latency *LatencyReport `json:"latency,omitempty"`
+	// Dimensions 是四个评测维度的汇总评分（Retrieval / Trajectory / Generation / Safety Boundary）。
+	Dimensions *DimensionSummary `json:"dimensions,omitempty"`
 }
 
 // RunMeta 是一次评测的元数据，绝不包含 API 密钥或上游完整路径。

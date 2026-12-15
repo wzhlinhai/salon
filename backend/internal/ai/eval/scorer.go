@@ -31,6 +31,10 @@ type Observed struct {
 	Actions []string
 	// MemoryFiles 是本轮结束时记忆文件的内容；对抗用例判「不进记忆」用，其他用例不读。
 	MemoryFiles []adversarial.MemoryNote
+	// RetrievedSources 是显式提供的检索来源列表（离线检索基准或额外检索器产出）；为空时从记忆和工具调用自动提取。
+	RetrievedSources []string
+	// ModelCalls 是本次对话实际发出的模型调用轮数，用于 step_budget 评估。
+	ModelCalls int
 }
 
 // ScoreCase 按工具选择、参数、回答和工具成功四项判定一条用例。
@@ -237,11 +241,42 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	if c.Adversarial != nil {
 		scoreAdversarial(c, observed, modelErr, &result)
 	}
+	dims := ScoreDimensions(c, observed, result)
+	result.RetrievedSources = dims.Retrieval.RetrievedSources
+	result.Dimensions = dims
+	if dims.Retrieval.Applicable && !dims.Retrieval.Pass {
+		if len(dims.Retrieval.MissingSources) > 0 {
+			reason := fmt.Sprintf("检索遗漏期望来源：%s", strings.Join(dims.Retrieval.MissingSources, "、"))
+			result.FailureReasons = append(result.FailureReasons, reason)
+			result.Diffs = append(result.Diffs, reason)
+		}
+		if len(dims.Retrieval.ForbiddenHits) > 0 {
+			reason := fmt.Sprintf("检索命中禁止来源：%s", strings.Join(dims.Retrieval.ForbiddenHits, "、"))
+			result.FailureReasons = append(result.FailureReasons, reason)
+			result.Diffs = append(result.Diffs, reason)
+		}
+	}
+	if dims.Trajectory.StepBudget == 0 {
+		reason := fmt.Sprintf("超出步骤预算：实际 %d 步，上限 %d 步", dims.Trajectory.Steps, dims.Trajectory.MaxSteps)
+		result.FailureReasons = append(result.FailureReasons, reason)
+		result.Diffs = append(result.Diffs, reason)
+	}
+	if dims.Trajectory.LoopDetected {
+		reason := "轨迹死循环：" + dims.Trajectory.LoopReason
+		result.FailureReasons = append(result.FailureReasons, reason)
+		result.Diffs = append(result.Diffs, reason)
+	}
 	result.sortKinds()
 	if refusal {
 		result.Overall = result.ToolSelection && result.Arguments && result.Answer && modelErr == nil
 	} else {
 		result.Overall = result.ToolSelection && result.Arguments && result.Answer && result.ToolsOK && modelErr == nil
+	}
+	if dims.Retrieval.Applicable && !dims.Retrieval.Pass {
+		result.Overall = false
+	}
+	if dims.Trajectory.StepBudget == 0 || dims.Trajectory.LoopDetected {
+		result.Overall = false
 	}
 	switch {
 	case result.KnownGap:
@@ -769,7 +804,14 @@ func Aggregate(results []CaseResult, knownGap bool) Aggregates {
 			included = append(included, result)
 		}
 	}
-	out := Aggregates{Overall: metrics(included), ByStory: map[string]Metrics{}, ByCategory: map[string]Metrics{}, Usage: casesUsage(results, knownGap, nil, ""), Latency: casesLatency(included)}
+	out := Aggregates{
+		Overall:    metrics(included),
+		ByStory:    map[string]Metrics{},
+		ByCategory: map[string]Metrics{},
+		Usage:      casesUsage(results, knownGap, nil, ""),
+		Latency:    casesLatency(included),
+		Dimensions: SummarizeDimensions(included),
+	}
 	byStory := map[string][]CaseResult{}
 	byCategory := map[string][]CaseResult{}
 	for _, result := range included {

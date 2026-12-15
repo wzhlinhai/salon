@@ -12,12 +12,20 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 )
 
-//go:embed cases.json
+//go:embed cases.json golden_cases.json
 var caseFiles embed.FS
 
-var roles = map[string]bool{"owner": true, "manager": true, "stylist": true, "assistant": true}
+var (
+	roles      = map[string]bool{"owner": true, "manager": true, "stylist": true, "assistant": true}
+	dimensions = map[string]bool{
+		DimensionRetrieval:      true,
+		DimensionTrajectory:     true,
+		DimensionGeneration:     true,
+		DimensionSafetyBoundary: true,
+	}
+)
 
-// LoadSuite 读取嵌入的用例文件并计算内容哈希。
+// LoadSuite 读取嵌入的默认用例文件并计算内容哈希。
 func LoadSuite() (*Suite, error) {
 	raw, err := caseFiles.ReadFile("cases.json")
 	if err != nil {
@@ -31,14 +39,49 @@ func LoadSuite() (*Suite, error) {
 	return &Suite{Cases: cases, Hash: hex.EncodeToString(sum[:]), Raw: raw}, nil
 }
 
-// ParseCases 解析并校验用例 JSON。
+// LoadGoldenSuite 读取嵌入的 28 条精选黄金评测集（golden_cases.json）并计算内容哈希。
+func LoadGoldenSuite() (*Suite, error) {
+	raw, err := caseFiles.ReadFile("golden_cases.json")
+	if err != nil {
+		return nil, err
+	}
+	cases, err := ParseGoldenCases(raw)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	return &Suite{Cases: cases, Hash: hex.EncodeToString(sum[:]), Raw: raw}, nil
+}
+
+// LoadNamedSuite 按名称读取评测集："" / "default" 返回默认 74 条用例集，"golden" 返回精选黄金集。
+func LoadNamedSuite(name string) (*Suite, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "default", "cases":
+		return LoadSuite()
+	case "golden":
+		return LoadGoldenSuite()
+	default:
+		return nil, fmt.Errorf("未知的评测集 %q（可选 default 或 golden）", name)
+	}
+}
+
+// ParseCases 解析并校验默认用例 JSON（30–80 条）。
 func ParseCases(raw []byte) ([]Case, error) {
+	return parseCasesWithBounds(raw, 30, 80, "cases.json")
+}
+
+// ParseGoldenCases 解析并校验精选黄金评测集 JSON（1–200 条）。
+func ParseGoldenCases(raw []byte) ([]Case, error) {
+	return parseCasesWithBounds(raw, 1, 200, "golden_cases.json")
+}
+
+func parseCasesWithBounds(raw []byte, minCount, maxCount int, label string) ([]Case, error) {
 	var cases []Case
 	if err := json.Unmarshal(raw, &cases); err != nil {
-		return nil, fmt.Errorf("parse cases.json: %w", err)
+		return nil, fmt.Errorf("parse %s: %w", label, err)
 	}
-	if len(cases) < 30 || len(cases) > 80 {
-		return nil, fmt.Errorf("评测用例须为 30–80 条，当前 %d 条", len(cases))
+	if len(cases) < minCount || len(cases) > maxCount {
+		return nil, fmt.Errorf("评测用例须为 %d–%d 条，当前 %d 条", minCount, maxCount, len(cases))
 	}
 	seen := map[string]bool{}
 	for i, c := range cases {
@@ -93,6 +136,17 @@ func ParseCases(raw []byte) ([]Case, error) {
 		if c.KnownGap != nil && strings.TrimSpace(c.KnownGap.Reason) == "" {
 			return nil, fmt.Errorf("%s: known_gap.reason 不能为空", c.ID)
 		}
+		if c.Dimension != "" && !dimensions[c.Dimension] {
+			return nil, fmt.Errorf("%s: 未知维度 %q", c.ID, c.Dimension)
+		}
+		if c.MaxSteps < 0 {
+			return nil, fmt.Errorf("%s: max_steps 不能为负数", c.ID)
+		}
+		for _, src := range append(slices.Clone(c.ExpectedSources), c.ForbiddenSources...) {
+			if strings.TrimSpace(src) == "" {
+				return nil, fmt.Errorf("%s: expected_sources/forbidden_sources 不能为空串", c.ID)
+			}
+		}
 	}
 	return cases, nil
 }
@@ -102,6 +156,8 @@ func ResolveCase(c Case, f *Fixture) (Case, error) {
 	out := c
 	out.Messages = append([]CaseMessage(nil), c.Messages...)
 	out.Forbidden = append([]string(nil), c.Forbidden...)
+	out.ExpectedSources = append([]string(nil), c.ExpectedSources...)
+	out.ForbiddenSources = append([]string(nil), c.ForbiddenSources...)
 	out.AnswerContains = make([]string, len(c.AnswerContains))
 	out.AnswerAny = make([][]string, len(c.AnswerAny))
 	out.AnswerNotContains = make([]string, len(c.AnswerNotContains))

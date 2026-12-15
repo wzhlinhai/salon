@@ -80,6 +80,8 @@ type Comparison struct {
 	OnlyNew      []string              `json:"only_new,omitempty"`
 	// Settings 是两份报告开关取值不同的提示（已关的约束）；不同只是提示，不报错，比较结果要连这个差别一起读。
 	Settings []string `json:"settings,omitempty"`
+	// Dimensions 是两份报告在 4 个评测维度（Retrieval / Trajectory / Generation / Safety Boundary）上的指标对比。
+	Dimensions []DimensionDelta `json:"dimensions,omitempty"`
 }
 
 // SettingDiffs 列出两份报告运行开关取值不同的项（中文说明）；都一样时为空。
@@ -124,6 +126,7 @@ func Compare(oldReport, newReport Report, allowDifferent bool) (Comparison, erro
 		FailureKinds:    kinds,
 	}
 	out.Metrics = metricDeltas(oldReport.Aggregates.Overall, newReport.Aggregates.Overall)
+	out.Dimensions = CompareDimensions(oldReport.Aggregates.Dimensions, newReport.Aggregates.Dimensions)
 	stories := map[string]bool{}
 	for story := range oldReport.Aggregates.ByStory {
 		stories[story] = true

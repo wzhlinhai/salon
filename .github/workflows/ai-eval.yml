@@ -1,0 +1,131 @@
+name: AI Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Evaluation suite to run (golden or default)"
+        required: false
+        default: "golden"
+        type: choice
+        options:
+          - golden
+          - default
+      repeat:
+        description: "Number of repeats per case for pass^K (1-10)"
+        required: false
+        default: "5"
+        type: string
+      judge:
+        description: "Enable opt-in LLM-as-a-Judge (G-Eval faithfulness & answer_relevancy)"
+        required: false
+        default: false
+        type: boolean
+      langfuse_run_name:
+        description: "Optional Langfuse experiment run name (auto-generated when Langfuse secrets are configured)"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    # Weekly Monday 02:00 UTC (10:00 CST) scheduled golden eval regression check
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ai-eval:
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: salon
+          POSTGRES_PASSWORD: salon
+          POSTGRES_DB: salon
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd="pg_isready -U salon -d salon"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build aieval CLI
+        run: go build -o /tmp/aieval ./cmd/aieval
+
+      - name: Run 4-Dimension AI Evaluation
+        id: run_eval
+        env:
+          SALON_TEST_PG_DSN: postgres://salon:salon@localhost:5432/salon?sslmode=disable
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_JUDGE_API_KEY: ${{ secrets.AI_JUDGE_API_KEY }}
+          AI_JUDGE_BASE_URL: ${{ secrets.AI_JUDGE_BASE_URL }}
+          AI_JUDGE_MODEL: ${{ secrets.AI_JUDGE_MODEL }}
+          LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          EVAL_SUITE: ${{ inputs.suite || 'golden' }}
+          EVAL_REPEAT: ${{ inputs.repeat || '5' }}
+          EVAL_JUDGE: ${{ inputs.judge || 'false' }}
+          EVAL_LANGFUSE_RUN: ${{ inputs.langfuse_run_name || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ai-eval-out
+          REPORT_JSON="/tmp/ai-eval-out/report.json"
+          SCORECARD_MD="/tmp/ai-eval-out/scorecard.md"
+
+          ARGS=(run --suite "$EVAL_SUITE" --format md --out "$REPORT_JSON" --fail-on-regression)
+
+          if [ -z "${AI_API_KEY:-}" ]; then
+            echo "::notice::AI_API_KEY is not set; falling back to offline baseline cassette replay for deterministic CI verification."
+            ARGS=(run --suite default --replay internal/ai/eval/testdata/baseline.cassette.json --format md --out "$REPORT_JSON" --fail-on-regression)
+          else
+            ARGS+=(--repeat "$EVAL_REPEAT" --concurrency 2)
+            if [ "$EVAL_JUDGE" = "true" ]; then
+              ARGS+=(--judge)
+            fi
+          fi
+
+          if [ -n "${LANGFUSE_HOST:-}" ] && [ -n "${LANGFUSE_PUBLIC_KEY:-}" ] && [ -n "${LANGFUSE_SECRET_KEY:-}" ]; then
+            RUN_NAME="$EVAL_LANGFUSE_RUN"
+            if [ -z "$RUN_NAME" ]; then
+              RUN_NAME="ci-${EVAL_SUITE}-${GITHUB_RUN_ID}-${GITHUB_SHA::7}"
+            fi
+            ARGS+=(--langfuse-run "$RUN_NAME")
+          fi
+
+          STATUS=0
+          /tmp/aieval "${ARGS[@]}" > "$SCORECARD_MD" || STATUS=$?
+
+          if [ -s "$SCORECARD_MD" ]; then
+            cat "$SCORECARD_MD" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$STATUS"
+
+      - name: Upload Eval Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-eval-${{ inputs.suite || 'golden' }}-${{ github.run_id }}
+          path: |
+            /tmp/ai-eval-out/report.json
+            /tmp/ai-eval-out/scorecard.md
+          retention-days: 30
