@@ -106,12 +106,45 @@ func (f *orderFill) resolveCustomer(ctx context.Context, env ops.Env) error {
 	return err
 }
 
-// resolveGender 定男客女客：员工说了的为准，其次是顾客档案；顾客还没定（要点选）时先不问。
+// inferGenderFromName 从顾客姓名/称呼末尾的明确中文敬称推断性别；不明确时返回空串。
+func inferGenderFromName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	for _, suffix := range []string{"小姐", "女士", "阿姨", "太太", "奶奶", "姑娘", "姐"} {
+		if strings.HasSuffix(name, suffix) {
+			return "female"
+		}
+	}
+	for _, suffix := range []string{"先生", "男士", "大爷", "哥", "叔"} {
+		if strings.HasSuffix(name, suffix) {
+			return "male"
+		}
+	}
+	return ""
+}
+
+// resolveGender 定男客女客：员工说了的为准，其次是顾客档案，再次是新客/未留性别顾客称呼里的明确中文敬称；顾客还没定（要点选）时先不问。
 func (f *orderFill) resolveGender(onCard bool) {
 	if f.slots.Gender == "" && f.customer != nil && f.customer.Gender != nil {
 		f.slots.Gender = *f.customer.Gender
 	}
 	if f.slots.Gender != "" || (f.slots.Customer != nil && f.customer == nil) {
+		return
+	}
+	switch {
+	case f.slots.NewCustomer != nil:
+		f.slots.Gender = inferGenderFromName(f.slots.NewCustomer.Name)
+	case f.customer != nil:
+		if f.customer.Name != nil {
+			f.slots.Gender = inferGenderFromName(*f.customer.Name)
+		}
+		if f.slots.Gender == "" && f.slots.Customer != nil {
+			f.slots.Gender = inferGenderFromName(f.slots.Customer.Text)
+		}
+	}
+	if f.slots.Gender != "" {
 		return
 	}
 	if onCard {

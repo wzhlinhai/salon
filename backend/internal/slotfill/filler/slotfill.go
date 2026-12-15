@@ -92,7 +92,7 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[slotfill.OrderEditSlots, FillResult]{
 		Name:       slotfill.OpFillOrderEdit,
-		Summary:    "修改挂单（加项目 add_item、去掉项目 remove_item、换员工 set_staff、改价 reprice）：填顾客和项目叫法，后端自动找挂单与项目行；换员工支持局部岗位更新并自动保留未改动岗位",
+		Summary:    "修改挂单（加项目 add_item、去掉项目 remove_item、换员工 set_staff、改价 reprice）：填顾客和项目叫法，后端自动找挂单与项目行；只有 reprice 改价需要原因，remove_item 去掉项目不需要原因；换员工支持局部岗位更新并自动保留未改动岗位",
 		Kind:       ops.Write,
 		Permission: perm.OrderEdit,
 		AI:         ops.AIManageDraft,

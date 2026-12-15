@@ -152,14 +152,13 @@ type BlockSlots struct {
 
 // OrderEditSlots 是 fill_order_edit 的槽位，涵盖挂单加项、去掉项目、更换岗位员工（局部合并保留未改动岗位）和改价。
 type OrderEditSlots struct {
-	Action    string        `json:"action" enum:"add_item,remove_item,set_staff,reprice" doc:"动作：add_item 加项目、remove_item 去掉项目、set_staff 换员工、reprice 改价"`
+	Action    string        `json:"action" enum:"add_item,remove_item,set_staff,reprice" doc:"动作：add_item 加项目、remove_item 去掉项目（不需要原因）、set_staff 换员工、reprice 改价（必须填原因）"`
 	OrderID   *uuid.UUID    `json:"order_id,omitempty" doc:"已确定的挂单编号；不确定不要填，填 customer 让后端查"`
 	Customer  *FillRef      `json:"customer,omitempty" doc:"挂单的顾客叫法或手机号；不填且本店只有一张挂单时自动选中"`
-	OrderItem *FillRef      `json:"order_item,omitempty" doc:"remove_item、set_staff、reprice 时指代挂单上的哪个项目行；单上只有一个有效项目时可不填"`
-	Item      *FillItem     `json:"item,omitempty" doc:"add_item 时要加的项目和员工"`
-	Staff     []FillStaff   `json:"staff,omitempty" maxItems:"5" doc:"set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工"`
+	Item      *FillRef      `json:"item,omitempty" doc:"项目叫法（或编号）：add_item 时是要加的新项目；remove_item、set_staff、reprice 时是挂单上要改的项目行（单上只有一个有效项目时可不填）"`
+	Staff     []FillStaff   `json:"staff,omitempty" maxItems:"5" doc:"add_item 时做该项目的员工和岗位，或 set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工"`
 	Price     *money.Amount `json:"price,omitempty" doc:"reprice 时的目标价格"`
-	Reason    string        `json:"reason,omitempty" maxLength:"200" doc:"reprice 时的改价原因"`
+	Reason    string        `json:"reason,omitempty" maxLength:"200" doc:"仅 reprice 时必填的改价原因；remove_item、add_item、set_staff 不需要原因"`
 	Utterance string        `json:"utterance,omitempty" maxLength:"500" doc:"员工原话；没有可以不填"`
 	Summary   string        `json:"summary,omitempty" maxLength:"200" doc:"面向人的草稿摘要；不填自动生成"`
 }
@@ -175,7 +174,7 @@ type CardSlots struct {
 	Action     string            `json:"action" enum:"open,recharge,adjust" doc:"动作：open 开卡、recharge 充值、adjust 调卡"`
 	Customer   *FillRef          `json:"customer,omitempty" doc:"顾客叫法或手机号"`
 	CardType   *FillRef          `json:"card_type,omitempty" doc:"开卡时的卡类型名称，或调卡时要改成的目标卡类型"`
-	Card       *FillRef          `json:"card,omitempty" doc:"充值或调卡时顾客的哪张卡；只有一张有效卡时可不填"`
+	Card       *FillRef          `json:"card,omitempty" doc:"充值或调卡时顾客的哪张卡；只有一张符合条件的有效卡时可不填"`
 	Principal  *money.Amount     `json:"principal,omitempty" doc:"开卡/充值的本金，或调卡时的目标本金"`
 	Bonus      *money.Amount     `json:"bonus,omitempty" doc:"开卡/充值的赠送金（不填按 0.00），或调卡时的目标赠送金"`
 	SalesStaff []FillRef         `json:"sales_staff,omitempty" maxItems:"10" doc:"开卡/充值的业绩归属员工叫法或「我」"`

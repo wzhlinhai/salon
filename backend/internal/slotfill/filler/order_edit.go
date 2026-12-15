@@ -36,12 +36,8 @@ func cloneOrderEditSlots(in slotfill.OrderEditSlots) slotfill.OrderEditSlots {
 		c := *in.Customer
 		out.Customer = &c
 	}
-	if in.OrderItem != nil {
-		oi := *in.OrderItem
-		out.OrderItem = &oi
-	}
 	if in.Item != nil {
-		it := slotfill.FillItem{Item: in.Item.Item, Staff: append([]slotfill.FillStaff(nil), in.Item.Staff...)}
+		it := *in.Item
 		out.Item = &it
 	}
 	if len(in.Staff) > 0 {
@@ -102,7 +98,7 @@ func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.
 		f.miss("item", "要加什么项目？")
 		return f.unresolved(f.card()), nil
 	}
-	itemCand, err := f.itemSlot(ctx, env, &f.slots.Item.Item, "item.item")
+	itemCand, err := f.itemSlot(ctx, env, f.slots.Item, "item")
 	if err != nil {
 		return nil, err
 	}
@@ -114,13 +110,13 @@ func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.
 		}
 		positions = rows
 	}
-	staffIDs := make([]uuid.UUID, len(f.slots.Item.Staff))
-	staffNames := make([]string, len(f.slots.Item.Staff))
-	if itemCand != nil && len(f.slots.Item.Staff) > 0 && len(positions) == 0 {
+	staffIDs := make([]uuid.UUID, len(f.slots.Staff))
+	staffNames := make([]string, len(f.slots.Staff))
+	if itemCand != nil && len(f.slots.Staff) > 0 && len(positions) == 0 {
 		return nil, &ops.ToolError{Messages: []string{"项目" + quote(itemCand.label) + "没有岗位，不用填员工"}}
 	}
-	for j := range f.slots.Item.Staff {
-		got, err := f.staffSlot(ctx, env, &f.slots.Item.Staff[j].Who, fmt.Sprintf("item.staff[%d].who", j))
+	for j := range f.slots.Staff {
+		got, err := f.staffSlot(ctx, env, &f.slots.Staff[j].Who, fmt.Sprintf("staff[%d].who", j))
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +127,7 @@ func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.
 	if out := f.unresolved(f.card()); out != nil {
 		return out, nil
 	}
-	assigned, err := assignItemStaff(itemCand.label, positions, f.slots.Item.Staff, staffIDs)
+	assigned, err := assignItemStaff(itemCand.label, positions, f.slots.Staff, staffIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -252,19 +248,28 @@ func (f *orderEditFill) resolveLine(ctx context.Context, env ops.Env) (*dbgen.Or
 		}
 	}
 	if len(active) == 0 {
-		f.miss("order_item", "这张挂单上没有有效的项目行。")
+		f.miss("item", "这张挂单上没有有效的项目行。")
 		return nil, nil
 	}
-	if ref := f.slots.OrderItem; ref != nil && ref.ID != nil {
+	matched := active
+	if ref := f.slots.Item; ref != nil && ref.ID != nil {
 		for i := range active {
 			if active[i].ID == *ref.ID {
 				return &active[i], nil
 			}
 		}
-		return nil, &ops.ToolError{Messages: []string{"order_item.id 不是这张挂单上的有效项目行；不确定就不要填编号，只填项目名"}}
-	}
-	matched := active
-	if ref := f.slots.OrderItem; ref != nil && strings.TrimSpace(ref.Text) != "" {
+		// 模型有时把目录项目编号（item_id）填进 item.id；若挂单上能匹配到该目录项目的有效行，按它收窄。
+		var byItemID []dbgen.OrderItem
+		for _, row := range active {
+			if row.ItemID == *ref.ID {
+				byItemID = append(byItemID, row)
+			}
+		}
+		if len(byItemID) == 0 {
+			return nil, &ops.ToolError{Messages: []string{"item.id 不是这张挂单上的有效项目行；不确定就不要填编号，只填项目名"}}
+		}
+		matched = byItemID
+	} else if ref := f.slots.Item; ref != nil && strings.TrimSpace(ref.Text) != "" {
 		term := strings.TrimSpace(ref.Text)
 		var exact, contains []dbgen.OrderItem
 		for _, row := range active {
@@ -296,24 +301,24 @@ func (f *orderEditFill) resolveLine(ctx context.Context, env ops.Env) (*dbgen.Or
 				}
 			}
 			if len(byAlias) == 0 {
-				f.miss("order_item", "这张挂单上没找到项目"+quote(term)+"，要改哪一个项目？")
+				f.miss("item", "这张挂单上没找到项目"+quote(term)+"，要改哪一个项目？")
 				return nil, nil
 			}
 			matched = byAlias
 		}
 	}
 	if len(matched) == 1 {
-		f.slots.OrderItem = &slotfill.FillRef{Text: matched[0].ItemName, ID: idPtr(matched[0].ID)}
+		f.slots.Item = &slotfill.FillRef{Text: matched[0].ItemName, ID: idPtr(matched[0].ID)}
 		return &matched[0], nil
 	}
 	cands := make([]candidate, len(matched))
 	for i, row := range matched {
 		cands[i] = candidate{id: row.ID, label: row.ItemName, hint: row.Price.Format() + " 元"}
 	}
-	if f.slots.OrderItem == nil {
-		f.slots.OrderItem = &slotfill.FillRef{Text: "项目"}
+	if f.slots.Item == nil {
+		f.slots.Item = &slotfill.FillRef{Text: "项目"}
 	}
-	field := cardField("order_item", f.slots.OrderItem.Text, cands)
+	field := cardField("item", f.slots.Item.Text, cands)
 	field.Question = "要改哪一个项目？"
 	f.fields = append(f.fields, field)
 	return nil, nil

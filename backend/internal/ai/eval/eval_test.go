@@ -944,7 +944,7 @@ func TestEvalPreviewCheckoutOrderIDDoc(t *testing.T) {
 
 func TestEvalSetOrderItemStaffFullReplacementDoc(t *testing.T) {
 	f := Seed(t)
-	const want = "set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工"
+	const want = "add_item 时做该项目的员工和岗位，或 set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工"
 	for _, tool := range f.Shop.Registry.ChatTools(f.Callers["owner"]) {
 		if tool.Name != "fill_order_edit" {
 			continue

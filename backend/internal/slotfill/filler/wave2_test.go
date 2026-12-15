@@ -322,10 +322,10 @@ func TestFillOrderEditPartialStaffMergeAndPermissions(t *testing.T) {
 
 	// 只传 role="助理", who="小周"：后端必须自动保留岗位 1 大工阿峰！
 	editRes := callFillTool(t, s, s.Owner, "fill_order_edit", map[string]any{
-		"action":     "set_staff",
-		"customer":   map[string]any{"text": "张先生"},
-		"order_item": map[string]any{"text": "烫发"},
-		"staff":      []any{map[string]any{"who": map[string]any{"text": "小周"}, "role": "助理"}},
+		"action":   "set_staff",
+		"customer": map[string]any{"text": "张先生"},
+		"item":     map[string]any{"text": "烫发"},
+		"staff":    []any{map[string]any{"who": map[string]any{"text": "小周"}, "role": "助理"}},
 	})
 	if editRes["status"] != "drafted" {
 		t.Fatalf("fill_order_edit set_staff = %+v", editRes)
@@ -350,6 +350,149 @@ func TestFillOrderEditPartialStaffMergeAndPermissions(t *testing.T) {
 	})
 	if _, err := s.Registry.CallChatTool(context.Background(), s.MustCaller(stylist), "fill_order_edit", raw); !errors.Is(err, ops.ErrForbidden) {
 		t.Fatalf("stylist without order.reprice: err = %v, want ErrForbidden", err)
+	}
+
+	// 扁平槽位：add_item 用 item + staff；remove_item 不需要 reason；reprice 用 item: {text} 或目录 item_id 均可定位。
+	addRes := callFillTool(t, s, s.Owner, "fill_order_edit", map[string]any{
+		"action":   "add_item",
+		"customer": map[string]any{"text": "张先生"},
+		"item":     map[string]any{"text": "剪发"},
+		"staff":    []any{map[string]any{"who": map[string]any{"text": "阿峰"}}},
+	})
+	if addRes["status"] != "drafted" || addRes["draft"].(map[string]any)["operation"] != "add_order_item" {
+		t.Fatalf("fill_order_edit add_item = %+v", addRes)
+	}
+	ad := addRes["draft"].(map[string]any)
+	s.Call(t, s.Owner, "confirm_draft", map[string]any{"id": ad["id"], "version": ad["version"]}, 200)
+
+	repriceRes := callFillTool(t, s, s.Owner, "fill_order_edit", map[string]any{
+		"action":   "reprice",
+		"customer": map[string]any{"text": "张先生"},
+		"item":     map[string]any{"text": "剪发"},
+		"price":    "60.00",
+		"reason":   "老客优惠",
+	})
+	if repriceRes["status"] != "drafted" || repriceRes["draft"].(map[string]any)["operation"] != "reprice_order_item" {
+		t.Fatalf("fill_order_edit reprice = %+v", repriceRes)
+	}
+	// remove_item 不需要 reason，直接起草。
+	remRes := callFillTool(t, s, s.Owner, "fill_order_edit", map[string]any{
+		"action":   "remove_item",
+		"customer": map[string]any{"text": "张先生"},
+		"item":     map[string]any{"text": "剪发"},
+	})
+	if remRes["status"] != "drafted" || remRes["draft"].(map[string]any)["operation"] != "remove_order_item" {
+		t.Fatalf("fill_order_edit remove_item without reason = %+v", remRes)
+	}
+	// 无效的 item.id 仍必须报错拒绝。
+	badItemRaw, _ := json.Marshal(map[string]any{
+		"action": "remove_item", "customer": map[string]any{"text": "张先生"},
+		"item": map[string]any{"id": uuid.New().String(), "text": "剪发"},
+	})
+	if _, err := s.Registry.CallChatTool(context.Background(), s.MustCaller(s.Owner), "fill_order_edit", badItemRaw); err == nil || !strings.Contains(err.Error(), "不是这张挂单上的有效项目行") {
+		t.Fatalf("invalid item.id: err = %v", err)
+	}
+}
+
+// 验证 fill_card 在充值/调卡时的智能选卡：
+// 1. 顾客有 1 张储值卡 + 1 张次卡时，recharge 省略 card 或把「储值卡」填进 card_type 都能唯一选中储值卡起草；
+// 2. 已过期的储值卡不参与 recharge 候选，存在 1 张有效未过期储值卡时仍唯一选中；
+// 3. 顾客有 >=2 张有效未过期储值卡时，recharge 必须返回 choose 卡片不猜测；
+// 4. adjust 时带 card_type 匹配现有卡可定位卡，而指明不同目标卡类型时正常修改 card_type_id。
+func TestFillCardRechargeAutoSelectAndDisambiguation(t *testing.T) {
+	s := newFillShop(t)
+	s.SetNow(time.Date(2026, 12, 10, 14, 0, 0, 0, settings.Location))
+
+	cutID := s.Call(t, s.Owner, "list_items", map[string]any{"query": "剪发"}, 200).Body["items"].([]any)[0].(map[string]any)["id"].(string)
+	vipTypeID := s.Call(t, s.Owner, "create_card_type", map[string]any{"name": "尊享卡", "kind": "stored_value", "validity_kind": "none"}, 200).Body["id"].(string)
+	goldTypeID := s.Call(t, s.Owner, "create_card_type", map[string]any{"name": "金卡", "kind": "stored_value", "validity_kind": "none"}, 200).Body["id"].(string)
+	expTypeID := s.Call(t, s.Owner, "create_card_type", map[string]any{"name": "体验储值卡", "kind": "stored_value", "validity_kind": "days_after_open", "validity_days": 1}, 200).Body["id"].(string)
+	countTypeID := s.Call(t, s.Owner, "create_card_type", map[string]any{
+		"name": "洗剪次卡", "kind": "count", "validity_kind": "none",
+		"items": []any{map[string]any{"item_id": cutID, "paid_count": 5, "gift_count": 0, "unit_price": "50.00"}},
+	}, 200).Body["id"].(string)
+
+	// 先在 12-01 给张先生开一张 1 天有效期的体验储值卡（到 12-10 已过期），再切回 12-10 开一张尊享卡和一张洗剪次卡。
+	s.SetNow(time.Date(2026, 12, 1, 10, 0, 0, 0, settings.Location))
+	s.Call(t, s.Owner, "open_card", map[string]any{
+		"customer_id": s.zhang, "card_type_id": expTypeID, "principal": "100.00", "bonus": "0.00",
+		"sales_staff_ids": []any{s.feng}, "payments": []any{map[string]any{"method": "cash", "amount": "100.00"}},
+	}, 200)
+	s.SetNow(time.Date(2026, 12, 10, 14, 0, 0, 0, settings.Location))
+	vipCardID := s.Call(t, s.Owner, "open_card", map[string]any{
+		"customer_id": s.zhang, "card_type_id": vipTypeID, "principal": "500.00", "bonus": "0.00",
+		"sales_staff_ids": []any{s.feng}, "payments": []any{map[string]any{"method": "cash", "amount": "500.00"}},
+	}, 200).Body["id"].(string)
+	s.Call(t, s.Owner, "open_card", map[string]any{
+		"customer_id": s.zhang, "card_type_id": countTypeID, "principal": "0.00", "bonus": "0.00",
+		"sales_staff_ids": []any{s.feng}, "payments": []any{map[string]any{"method": "cash", "amount": "250.00"}},
+	}, 200)
+
+	// 1. 省略 card：次卡不可充值、体验储值卡已过期，仅剩 1 张有效未过期可充值卡「尊享卡」，自动选中并起草。
+	autoRes := callFillTool(t, s, s.Owner, "fill_card", map[string]any{
+		"action":      "recharge",
+		"customer":    map[string]any{"text": "张先生"},
+		"principal":   "500.00",
+		"sales_staff": []any{map[string]any{"text": "阿峰"}},
+		"payments":    []any{map[string]any{"method": "cash"}},
+	})
+	if autoRes["status"] != "drafted" {
+		t.Fatalf("recharge auto-select unique active stored_value card = %+v", autoRes)
+	}
+	if gotID := autoRes["draft"].(map[string]any)["params"].(map[string]any)["card_id"]; gotID != vipCardID {
+		t.Fatalf("auto-selected card_id = %v, want %s", gotID, vipCardID)
+	}
+
+	// 2. 把泛称「储值卡」填进 card_type（省略 card）：按 kind=stored_value 回退匹配到「尊享卡」并起草。
+	fallbackRes := callFillTool(t, s, s.Owner, "fill_card", map[string]any{
+		"action":      "recharge",
+		"customer":    map[string]any{"text": "张先生"},
+		"card_type":   map[string]any{"text": "储值卡"},
+		"principal":   "300.00",
+		"sales_staff": []any{map[string]any{"text": "阿峰"}},
+		"payments":    []any{map[string]any{"method": "wechat"}},
+	})
+	if fallbackRes["status"] != "drafted" {
+		t.Fatalf("recharge card_type=储值卡 fallback = %+v", fallbackRes)
+	}
+	if gotID := fallbackRes["draft"].(map[string]any)["params"].(map[string]any)["card_id"]; gotID != vipCardID {
+		t.Fatalf("card_type fallback card_id = %v, want %s", gotID, vipCardID)
+	}
+
+	// 3. adjust 带 card_type="储值卡" + principal（省略 card）：定位到「尊享卡」且不篡改 card_type_id。
+	adjByKind := callFillTool(t, s, s.Owner, "fill_card", map[string]any{
+		"action":    "adjust",
+		"customer":  map[string]any{"text": "张先生"},
+		"card_type": map[string]any{"text": "储值卡"},
+		"principal": "600.00",
+		"reason":    "余额核对",
+	})
+	if adjByKind["status"] != "drafted" {
+		t.Fatalf("adjust with card_type=储值卡 = %+v", adjByKind)
+	}
+	adjParams := adjByKind["draft"].(map[string]any)["params"].(map[string]any)
+	if adjParams["card_id"] != vipCardID || adjParams["card_type_id"] != nil {
+		t.Fatalf("adjust params = %+v, want card_id=%s and no card_type_id", adjParams, vipCardID)
+	}
+
+	// 4. 再给张先生开一张有效未过期储值卡「金卡」：此时有 2 张可充值有效卡，recharge 必须返回 choose 卡片。
+	s.Call(t, s.Owner, "open_card", map[string]any{
+		"customer_id": s.zhang, "card_type_id": goldTypeID, "principal": "800.00", "bonus": "0.00",
+		"sales_staff_ids": []any{s.feng}, "payments": []any{map[string]any{"method": "cash", "amount": "800.00"}},
+	}, 200)
+	chooseRes := callFillTool(t, s, s.Owner, "fill_card", map[string]any{
+		"action":      "recharge",
+		"customer":    map[string]any{"text": "张先生"},
+		"principal":   "500.00",
+		"sales_staff": []any{map[string]any{"text": "阿峰"}},
+		"payments":    []any{map[string]any{"method": "cash"}},
+	})
+	if chooseRes["status"] != "choose" {
+		t.Fatalf("expected choose for 2 active stored_value cards, got %+v", chooseRes)
+	}
+	cands := chooseRes["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)["candidates"].([]any)
+	if len(cands) != 2 {
+		t.Fatalf("expected 2 rechargeable card candidates, got %d: %+v", len(cands), cands)
 	}
 }
 

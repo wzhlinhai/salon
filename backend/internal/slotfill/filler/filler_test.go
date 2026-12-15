@@ -286,10 +286,44 @@ func TestFillOrderNewCustomerComposesGroup(t *testing.T) {
 	if len(steps) != 2 || steps[0].(map[string]any)["operation"] != "create_customer" || steps[1].(map[string]any)["params"].(map[string]any)["customer_id"] != "$1.customer.id" {
 		t.Fatal(steps)
 	}
-	// 新客也要说男女。
-	r = s.fill(s.Owner, map[string]any{"new_customer": map[string]any{"name": "刘女士"}, "items": []any{cutBy("剪发", "阿峰")}})
+	// 新客无性别且称呼不含明确敬称时，仍须追问男客还是女客。
+	r = s.fill(s.Owner, map[string]any{"new_customer": map[string]any{"name": "刘明"}, "items": []any{cutBy("剪发", "阿峰")}})
 	if r.Body["status"] != "missing" || !strings.Contains(r.Body["ask"].(string), "男客还是女客") {
 		t.Fatal(r.Body)
+	}
+	// 新客称呼带明确中文敬称且未显式填 gender 时，自动推断性别并起草。
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"李小姐", "female"},
+		{"刘女士", "female"},
+		{"王姐", "female"},
+		{"赵阿姨", "female"},
+		{"周太太", "female"},
+		{"孙奶奶", "female"},
+		{"小姑娘", "female"},
+		{"张先生", "male"},
+		{"陈男士", "male"},
+		{"李哥", "male"},
+		{"吴叔", "male"},
+		{"钱大爷", "male"},
+	} {
+		got := s.fill(s.Owner, map[string]any{"new_customer": map[string]any{"name": tc.name}, "items": []any{cutBy("剪发", "阿峰")}})
+		d, _ := draftParams(t, got)
+		st := d["steps"].([]any)
+		if g := st[0].(map[string]any)["params"].(map[string]any)["gender"]; g != tc.want {
+			t.Fatalf("%s create_customer gender = %v, want %s", tc.name, g, tc.want)
+		}
+		if g := st[1].(map[string]any)["params"].(map[string]any)["gender"]; g != tc.want {
+			t.Fatalf("%s open_order gender = %v, want %s", tc.name, g, tc.want)
+		}
+	}
+	// 显式 gender 始终优先于称呼推断。
+	explicit := s.fill(s.Owner, map[string]any{"new_customer": map[string]any{"name": "李小姐"}, "gender": "male", "items": []any{cutBy("剪发", "阿峰")}})
+	ed, _ := draftParams(t, explicit)
+	if g := ed["steps"].([]any)[0].(map[string]any)["params"].(map[string]any)["gender"]; g != "male" {
+		t.Fatalf("explicit gender overridden: got %v, want male", g)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/salepayments"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
@@ -308,6 +309,70 @@ func (f *cardFill) resolveCardType(ctx context.Context, env ops.Env, required bo
 	return nil
 }
 
+// matchCardKindTerm 把常见卡种泛称映射到 cards.Kind；非泛称返回空串。
+func matchCardKindTerm(term string) string {
+	switch {
+	case strings.Contains(term, "储值"):
+		return cards.StoredValue
+	case strings.Contains(term, "次卡"):
+		return cards.CountCard
+	case strings.Contains(term, "套餐"):
+		return cards.Package
+	default:
+		return ""
+	}
+}
+
+// filterCustomerCards 按编号、卡类型名称（精确/包含）或卡种泛称（储值卡/次卡/套餐卡）在候选卡里收窄。
+func filterCustomerCards(candidates []dbgen.ListCustomerCardsRow, ref *slotfill.FillRef) []dbgen.ListCustomerCardsRow {
+	if ref == nil {
+		return candidates
+	}
+	if ref.ID != nil {
+		var byCardID, byTypeID []dbgen.ListCustomerCardsRow
+		for _, row := range candidates {
+			if row.Card.ID == *ref.ID {
+				byCardID = append(byCardID, row)
+			} else if row.Card.CardTypeID == *ref.ID {
+				byTypeID = append(byTypeID, row)
+			}
+		}
+		if len(byCardID) > 0 {
+			return byCardID
+		}
+		return byTypeID
+	}
+	term := strings.TrimSpace(ref.Text)
+	if term == "" {
+		return candidates
+	}
+	var exact, contains []dbgen.ListCustomerCardsRow
+	for _, row := range candidates {
+		switch {
+		case strings.EqualFold(row.CardTypeName, term):
+			exact = append(exact, row)
+		case strings.Contains(strings.ToLower(row.CardTypeName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(row.CardTypeName)):
+			contains = append(contains, row)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	if len(contains) > 0 {
+		return contains
+	}
+	if kind := matchCardKindTerm(term); kind != "" {
+		var byKind []dbgen.ListCustomerCardsRow
+		for _, row := range candidates {
+			if row.Kind == kind {
+				byKind = append(byKind, row)
+			}
+		}
+		return byKind
+	}
+	return nil
+}
+
 func (f *cardFill) resolveCustomerCard(ctx context.Context, env ops.Env) error {
 	if f.customer == nil {
 		return nil
@@ -316,45 +381,77 @@ func (f *cardFill) resolveCustomerCard(ctx context.Context, env ops.Env) error {
 	if err != nil {
 		return err
 	}
-	var active []dbgen.ListCustomerCardsRow
+	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
+	if err != nil {
+		return err
+	}
+	var allActive, nonExpired []dbgen.ListCustomerCardsRow
 	for _, row := range rows {
-		if row.Card.Status == "active" {
-			active = append(active, row)
+		if row.Card.Status != "active" {
+			continue
+		}
+		allActive = append(allActive, row)
+		if cardActiveOn(row.Card, day) {
+			nonExpired = append(nonExpired, row)
 		}
 	}
 	if ref := f.slots.Card; ref != nil && ref.ID != nil {
-		for i := range active {
-			if active[i].Card.ID == *ref.ID {
-				f.customerCard = &active[i]
+		for i := range allActive {
+			if allActive[i].Card.ID == *ref.ID {
+				f.customerCard = &allActive[i]
 				return nil
 			}
 		}
 		return &ops.ToolError{Messages: []string{"card.id 不是这位顾客的有效卡；不确定就不要填编号"}}
 	}
-	matched := active
-	if ref := f.slots.Card; ref != nil && strings.TrimSpace(ref.Text) != "" {
-		term := strings.TrimSpace(ref.Text)
-		var exact, contains []dbgen.ListCustomerCardsRow
-		for _, row := range active {
-			switch {
-			case strings.EqualFold(row.CardTypeName, term):
-				exact = append(exact, row)
-			case strings.Contains(strings.ToLower(row.CardTypeName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(row.CardTypeName)):
-				contains = append(contains, row)
+	eligible := nonExpired
+	if f.slots.Action == "adjust" && len(eligible) == 0 {
+		eligible = allActive
+	}
+	if f.slots.Action == "recharge" {
+		var rechargeable []dbgen.ListCustomerCardsRow
+		for _, row := range eligible {
+			if row.Kind != cards.CountCard {
+				rechargeable = append(rechargeable, row)
 			}
 		}
-		if len(exact) > 0 {
-			matched = exact
-		} else if len(contains) > 0 {
-			matched = contains
-		} else {
-			f.miss("card", customerDisplayName(f.customer)+"没有匹配"+quote(term)+"的有效卡。")
+		eligible = rechargeable
+	}
+	matched := eligible
+	var filterRef *slotfill.FillRef
+	switch {
+	case f.slots.Card != nil && strings.TrimSpace(f.slots.Card.Text) != "":
+		filterRef = f.slots.Card
+	case f.slots.Action == "recharge" && f.slots.CardType != nil && (f.slots.CardType.ID != nil || strings.TrimSpace(f.slots.CardType.Text) != ""):
+		filterRef = f.slots.CardType
+		f.slots.CardType = nil
+	case f.slots.Action == "adjust" && f.slots.Card == nil && f.slots.CardType != nil && (f.slots.Principal != nil || f.slots.Bonus != nil || f.slots.Points != nil || f.slots.ExpiresOn != nil):
+		// 调卡时带了余额/积分/有效期修改且省略了 card，若 card_type 匹配顾客名下已有卡，视作指代要调的那张卡而不是改卡类型。
+		if byType := filterCustomerCards(eligible, f.slots.CardType); len(byType) > 0 {
+			matched = byType
+			f.slots.Card = f.slots.CardType
+			f.slots.CardType = nil
+		}
+	}
+	if filterRef != nil {
+		byRef := filterCustomerCards(eligible, filterRef)
+		if len(byRef) == 0 {
+			label := strings.TrimSpace(filterRef.Text)
+			if label == "" {
+				label = "指定类型"
+			}
+			f.miss("card", customerDisplayName(f.customer)+"没有匹配"+quote(label)+"的有效卡。")
 			return nil
 		}
+		matched = byRef
 	}
 	switch len(matched) {
 	case 0:
-		f.miss("card", customerDisplayName(f.customer)+"名下没有有效卡。")
+		if f.slots.Action == "recharge" && len(nonExpired) > 0 {
+			f.miss("card", customerDisplayName(f.customer)+"名下没有可充值的有效卡（次卡不能充值）。")
+		} else {
+			f.miss("card", customerDisplayName(f.customer)+"名下没有有效卡。")
+		}
 	case 1:
 		row := matched[0]
 		f.customerCard = &row
@@ -366,7 +463,11 @@ func (f *cardFill) resolveCustomerCard(ctx context.Context, env ops.Env) error {
 			cands[i] = candidate{id: row.Card.ID, label: row.CardTypeName, hint: "余额 " + bal.Format() + " 元"}
 		}
 		if f.slots.Card == nil {
-			f.slots.Card = &slotfill.FillRef{Text: "会员卡"}
+			text := "会员卡"
+			if filterRef != nil && strings.TrimSpace(filterRef.Text) != "" {
+				text = strings.TrimSpace(filterRef.Text)
+			}
+			f.slots.Card = &slotfill.FillRef{Text: text}
 		}
 		field := cardField("card", f.slots.Card.Text, cands)
 		field.Question = customerDisplayName(f.customer) + "有多张卡，操作哪一张？"

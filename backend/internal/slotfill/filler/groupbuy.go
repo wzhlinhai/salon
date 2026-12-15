@@ -305,6 +305,17 @@ func (f *groupbuyFill) resolveGender(onCard bool) {
 	if f.slots.Gender != "" || (f.slots.Customer != nil && f.customer == nil) {
 		return
 	}
+	if f.customer != nil {
+		if f.customer.Name != nil {
+			f.slots.Gender = inferGenderFromName(*f.customer.Name)
+		}
+		if f.slots.Gender == "" && f.slots.Customer != nil {
+			f.slots.Gender = inferGenderFromName(f.slots.Customer.Text)
+		}
+	}
+	if f.slots.Gender != "" {
+		return
+	}
 	if onCard {
 		f.fields = append(f.fields, slotfill.FillField{Path: "gender", Text: "男客还是女客", Candidates: []slotfill.FillCandidate{{ID: "female", Label: "女客"}, {ID: "male", Label: "男客"}}})
 		return

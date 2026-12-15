@@ -355,6 +355,22 @@ func expectedDraftFailure(want *ExpectedDraft, drafts []ai.DraftView, used []boo
 		if err := json.Unmarshal(draft.Params, &params); err != nil {
 			return fmt.Sprintf("草稿参数读不出：%s（%v）", want.Operation, err)
 		}
+		if len(draft.Steps) > 0 {
+			// compose_draft 的各步保存在 draft.Steps 里（draft.Params 为 {}），这里拼出 steps 视图以便按同一套子集匹配规则核对每一步。
+			if m, ok := params.(map[string]any); ok {
+				if _, has := m["steps"]; !has {
+					rawSteps, err := json.Marshal(draft.Steps)
+					if err != nil {
+						return fmt.Sprintf("草稿步骤读不出：%s（%v）", want.Operation, err)
+					}
+					var stepsAny any
+					if err := json.Unmarshal(rawSteps, &stepsAny); err != nil {
+						return fmt.Sprintf("草稿步骤读不出：%s（%v）", want.Operation, err)
+					}
+					m["steps"] = stepsAny
+				}
+			}
+		}
 		if m := matchSubset(want.Params, params, drafts, "draft.params"); m != nil {
 			return fmt.Sprintf("草稿参数不匹配：%s 的 %s 期望 %s，实际 %s", want.Operation, m.path, describe(m.want), describe(m.got))
 		}

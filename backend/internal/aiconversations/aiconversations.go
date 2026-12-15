@@ -579,8 +579,12 @@ func selectedSlotsContext(raw []byte) string {
 				if c.OrderEdit.OrderID != nil {
 					ids["order_id"] = c.OrderEdit.OrderID.String()
 				}
-				if c.OrderEdit.OrderItem != nil && c.OrderEdit.OrderItem.ID != nil {
-					ids["order_item_id"] = c.OrderEdit.OrderItem.ID.String()
+				if c.OrderEdit.Item != nil && c.OrderEdit.Item.ID != nil {
+					if c.OrderEdit.Action == "add_item" {
+						ids["item_id"] = c.OrderEdit.Item.ID.String()
+					} else {
+						ids["order_item_id"] = c.OrderEdit.Item.ID.String()
+					}
 				}
 			}
 		case slotfill.OpFillCard:

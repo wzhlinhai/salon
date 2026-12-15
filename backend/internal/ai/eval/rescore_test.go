@@ -287,4 +287,33 @@ func TestEvalScorerExpectedDraftParams(t *testing.T) {
 	if other.Overall || !strings.Contains(strings.Join(other.FailureReasons, "\n"), "缺少草稿：open_order") {
 		t.Fatalf("missing open_order draft should fail: %+v", other)
 	}
+
+	// compose_draft 的各步保存在 draft.Steps（draft.Params 为 {}），按 steps 核对每一步参数。
+	composeCase := structuredCase("compose", "draft")
+	composeCase.ExpectDraft = boolPtr(true)
+	composeCase.Expected = []ExpectedCall{{
+		Tool: "fill_order",
+		Draft: &ExpectedDraft{
+			Operation: "compose_draft",
+			Params: map[string]any{
+				"steps": []any{
+					map[string]any{"operation": "open_order", "params": map[string]any{"customer_id": "c1", "gender": "female"}},
+					map[string]any{"operation": "checkout_orders", "params": map[string]any{"orders": []any{map[string]any{"order_id": "$1.id", "payments": []any{map[string]any{"method": "card", "amount": "58.00"}}}}}},
+				},
+			},
+		},
+	}}
+	composed := draftView("compose_draft", "pending")
+	composed.Params = []byte(`{}`)
+	composed.Steps = []drafts.DraftStep{
+		{Seq: 1, Operation: "open_order", Params: []byte(`{"customer_id":"c1","gender":"female","designated":true}`)},
+		{Seq: 2, Operation: "checkout_orders", Params: []byte(`{"orders":[{"order_id":"$1.id","payments":[{"method":"card","amount":"58.00"}]}]}`)},
+	}
+	if res := ScoreCase(composeCase, Observed{Reply: "草稿", Sources: sources, Drafts: []ai.DraftView{composed}, DraftTools: tools}, nil); !res.Overall {
+		t.Fatalf("matching compose_draft steps should pass: %+v", res)
+	}
+	composed.Steps[1].Params = []byte(`{"orders":[{"order_id":"$1.id","payments":[{"method":"cash","amount":"58.00"}]}]}`)
+	if res := ScoreCase(composeCase, Observed{Reply: "草稿", Sources: sources, Drafts: []ai.DraftView{composed}, DraftTools: tools}, nil); res.Overall || res.Arguments {
+		t.Fatalf("mismatched compose_draft step payment method should fail: %+v", res)
+	}
 }

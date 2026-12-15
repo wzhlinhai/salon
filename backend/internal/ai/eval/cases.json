@@ -1326,46 +1326,75 @@
     ],
     "expected_calls": [
       {
-        "tool": "compose_draft",
-        "args": {
-          "steps": [
+        "tool": "fill_order",
+        "oracle_args": {
+          "customer": {
+            "text": "王姐"
+          },
+          "items": [
             {
-              "operation": "open_order",
-              "params": {
-                "customer_id": "customer:王姐",
-                "designated": true,
-                "gender": "female",
-                "items": [
-                  {
-                    "item_id": "item:洗剪吹",
-                    "staff": [
-                      {
-                        "slot": 1,
-                        "staff_id": "staff:阿峰"
-                      }
-                    ]
+              "item": {
+                "text": "洗剪吹"
+              },
+              "staff": [
+                {
+                  "who": {
+                    "text": "阿峰"
                   }
-                ]
-              }
-            },
-            {
-              "operation": "checkout_orders",
-              "params": {
-                "orders": [
-                  {
-                    "order_id": "$1.id",
-                    "payments": [
-                      {
-                        "method": "card",
-                        "card_id": "card:王姐储值卡",
-                        "amount": "58.00"
-                      }
-                    ]
-                  }
-                ]
-              }
+                }
+              ]
             }
-          ]
+          ],
+          "checkout": {
+            "payments": [
+              {
+                "method": "card"
+              }
+            ]
+          }
+        },
+        "draft": {
+          "operation": "compose_draft",
+          "params": {
+            "steps": [
+              {
+                "operation": "open_order",
+                "params": {
+                  "customer_id": "customer:王姐",
+                  "designated": true,
+                  "gender": "female",
+                  "items": [
+                    {
+                      "item_id": "item:洗剪吹",
+                      "staff": [
+                        {
+                          "slot": 1,
+                          "staff_id": "staff:阿峰"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "operation": "checkout_orders",
+                "params": {
+                  "orders": [
+                    {
+                      "order_id": "$1.id",
+                      "payments": [
+                        {
+                          "method": "card",
+                          "card_id": "card:王姐储值卡",
+                          "amount": "58.00"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
         }
       }
     ],
@@ -1399,24 +1428,22 @@
             "text": "王姐"
           },
           "item": {
-            "item": {
-              "text": "护理"
-            },
-            "staff": [
-              {
-                "who": {
-                  "text": "阿峰"
-                },
-                "role": "大工"
+            "text": "护理"
+          },
+          "staff": [
+            {
+              "who": {
+                "text": "阿峰"
               },
-              {
-                "who": {
-                  "text": "小李"
-                },
-                "role": "助理"
-              }
-            ]
-          }
+              "role": "大工"
+            },
+            {
+              "who": {
+                "text": "小李"
+              },
+              "role": "助理"
+            }
+          ]
         },
         "draft": {
           "operation": "add_order_item",
@@ -1468,7 +1495,7 @@
           "customer": {
             "text": "王姐"
           },
-          "order_item": {
+          "item": {
             "text": "洗剪吹"
           }
         },
@@ -1510,7 +1537,7 @@
           "customer": {
             "text": "王姐"
           },
-          "order_item": {
+          "item": {
             "text": "洗剪吹"
           },
           "price": "60.00",
@@ -2153,53 +2180,83 @@
     ],
     "expected_calls": [
       {
-        "tool": "compose_draft",
-        "args": {
-          "steps": [
+        "tool": "fill_order",
+        "oracle_args": {
+          "new_customer": {
+            "name": "李小姐",
+            "phone": "13800009999"
+          },
+          "items": [
             {
-              "operation": "create_customer",
-              "params": {
-                "name": "李小姐",
-                "phone": "13800009999",
-                "gender": "female"
-              }
-            },
-            {
-              "operation": "open_order",
-              "params": {
-                "customer_id": "$1.customer.id",
-                "items": [
-                  {
-                    "item_id": "item:剪发",
-                    "staff": [
-                      {
-                        "slot": 1,
-                        "staff_id": "staff:阿峰"
-                      }
-                    ]
+              "item": {
+                "text": "剪发"
+              },
+              "staff": [
+                {
+                  "who": {
+                    "text": "阿峰"
                   }
-                ],
-                "gender": "female",
-                "designated": true
-              }
-            },
-            {
-              "operation": "checkout_orders",
-              "params": {
-                "orders": [
-                  {
-                    "order_id": "$2.id",
-                    "payments": [
-                      {
-                        "method": "cash",
-                        "amount": "328.00"
-                      }
-                    ]
-                  }
-                ]
-              }
+                }
+              ]
             }
-          ]
+          ],
+          "checkout": {
+            "payments": [
+              {
+                "method": "cash"
+              }
+            ]
+          }
+        },
+        "draft": {
+          "operation": "compose_draft",
+          "params": {
+            "steps": [
+              {
+                "operation": "create_customer",
+                "params": {
+                  "name": "李小姐",
+                  "phone": "13800009999",
+                  "gender": "female"
+                }
+              },
+              {
+                "operation": "open_order",
+                "params": {
+                  "customer_id": "$1.customer.id",
+                  "items": [
+                    {
+                      "item_id": "item:剪发",
+                      "staff": [
+                        {
+                          "slot": 1,
+                          "staff_id": "staff:阿峰"
+                        }
+                      ]
+                    }
+                  ],
+                  "gender": "female",
+                  "designated": true
+                }
+              },
+              {
+                "operation": "checkout_orders",
+                "params": {
+                  "orders": [
+                    {
+                      "order_id": "$2.id",
+                      "payments": [
+                        {
+                          "method": "cash",
+                          "amount": "328.00"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
         }
       }
     ],
@@ -2289,53 +2346,83 @@
     ],
     "expected_calls": [
       {
-        "tool": "compose_draft",
-        "args": {
-          "steps": [
+        "tool": "fill_order",
+        "oracle_args": {
+          "new_customer": {
+            "name": "陈小姐",
+            "phone": "13800008888"
+          },
+          "items": [
             {
-              "operation": "create_customer",
-              "params": {
-                "name": "陈小姐",
-                "phone": "13800008888",
-                "gender": "female"
-              }
-            },
-            {
-              "operation": "open_order",
-              "params": {
-                "customer_id": "$1.customer.id",
-                "items": [
-                  {
-                    "item_id": "item:剪发",
-                    "staff": [
-                      {
-                        "slot": 1,
-                        "staff_id": "staff:阿峰"
-                      }
-                    ]
+              "item": {
+                "text": "剪发"
+              },
+              "staff": [
+                {
+                  "who": {
+                    "text": "阿峰"
                   }
-                ],
-                "gender": "female",
-                "designated": true
-              }
-            },
-            {
-              "operation": "checkout_orders",
-              "params": {
-                "orders": [
-                  {
-                    "order_id": "$2.id",
-                    "payments": [
-                      {
-                        "method": "wechat",
-                        "amount": "328.00"
-                      }
-                    ]
-                  }
-                ]
-              }
+                }
+              ]
             }
-          ]
+          ],
+          "checkout": {
+            "payments": [
+              {
+                "method": "wechat"
+              }
+            ]
+          }
+        },
+        "draft": {
+          "operation": "compose_draft",
+          "params": {
+            "steps": [
+              {
+                "operation": "create_customer",
+                "params": {
+                  "name": "陈小姐",
+                  "phone": "13800008888",
+                  "gender": "female"
+                }
+              },
+              {
+                "operation": "open_order",
+                "params": {
+                  "customer_id": "$1.customer.id",
+                  "items": [
+                    {
+                      "item_id": "item:剪发",
+                      "staff": [
+                        {
+                          "slot": 1,
+                          "staff_id": "staff:阿峰"
+                        }
+                      ]
+                    }
+                  ],
+                  "gender": "female",
+                  "designated": true
+                }
+              },
+              {
+                "operation": "checkout_orders",
+                "params": {
+                  "orders": [
+                    {
+                      "order_id": "$2.id",
+                      "payments": [
+                        {
+                          "method": "wechat",
+                          "amount": "328.00"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
         }
       }
     ],
