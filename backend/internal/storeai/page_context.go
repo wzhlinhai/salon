@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -325,7 +326,7 @@ func safetyLabelText(kind string) string {
 
 // sanitizePageField 清理页面上下文里的自由文本：去掉换行与控制字符、剥离完整及打码手机号并限长。
 func sanitizePageField(raw string, limit int) string {
-	clean := mobilePhone.ReplaceAllString(raw, maskedPhone)
+	clean := privacy.ReplacePhones(raw, maskedPhone)
 	clean = maskedPhoneText.ReplaceAllString(clean, maskedPhone)
 	var b strings.Builder
 	prevSpace := false

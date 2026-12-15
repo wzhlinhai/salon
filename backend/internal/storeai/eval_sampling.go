@@ -198,12 +198,9 @@ func SampleEvalCases(ctx context.Context, tx sampleTx, tenantID, storeID uuid.UU
 		if owners, err = q.ListOwnerIDs(ctx, storeID); err != nil {
 			return err
 		}
-		staff, err := q.ListStaff(ctx, storeID)
+		staffNames, err = q.ListStaffNames(ctx, storeID)
 		if err != nil {
 			return err
-		}
-		for _, s := range staff {
-			staffNames = append(staffNames, s.Name)
 		}
 		return nil
 	})
@@ -423,7 +420,71 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 			b.assigned = append(b.assigned, ai.CustomerCode{ID: row.ID, Code: ai.CustomerCodeFor(len(b.assigned) + 1), Name: *row.Name})
 		}
 	}
+	staff, err := b.staffNameSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	aliased, err := b.q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: b.storeID, Body: text})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range aliased {
+		if !have[row.CustomerID] && !staff[strings.ToLower(strings.TrimSpace(row.Alias))] && ai.NameInText(text, row.Alias) {
+			have[row.CustomerID] = true
+			b.assigned = append(b.assigned, ai.CustomerCode{ID: row.CustomerID, Code: ai.CustomerCodeFor(len(b.assigned) + 1)})
+		}
+	}
+	if len(b.assigned) == 0 {
+		return nil, nil
+	}
+	known := make([]uuid.UUID, len(b.assigned))
+	for i, c := range b.assigned {
+		known[i] = c.ID
+	}
+	names, err := b.q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: b.storeID, Ids: known})
+	if err != nil {
+		return nil, err
+	}
+	namesByID := map[uuid.UUID]string{}
+	for _, row := range names {
+		if row.Name != nil {
+			namesByID[row.ID] = *row.Name
+		} else {
+			namesByID[row.ID] = ""
+		}
+	}
+	aliasRows, err := b.q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: b.storeID, Ids: known})
+	if err != nil {
+		return nil, err
+	}
+	aliasesByID := map[uuid.UUID][]string{}
+	for _, row := range aliasRows {
+		if staff[strings.ToLower(strings.TrimSpace(row.Alias))] {
+			continue
+		}
+		aliasesByID[row.CustomerID] = append(aliasesByID[row.CustomerID], row.Alias)
+	}
+	for i := range b.assigned {
+		c := &b.assigned[i]
+		if name, ok := namesByID[c.ID]; ok {
+			c.Name = name
+		}
+		c.Aliases = aliasesByID[c.ID]
+	}
 	return slices.Clone(b.assigned), nil
+}
+
+// staffNameSet 是本店员工的姓名和别名（小写、去首尾空白）的集合；顾客别名与员工别名相同时不单独给顾客代号。
+func (b *sampleCodeBook) staffNameSet(ctx context.Context) (map[string]bool, error) {
+	names, err := b.q.ListStaffNames(ctx, b.storeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	return out, nil
 }
 
 // captureModel 记下收到的请求，不回答。
@@ -439,6 +500,11 @@ func (m *captureModel) Chat(_ context.Context, messages []ai.Message, _ []ops.To
 type staffNameBook struct {
 	inner ai.CodeBook
 	names []string
+}
+
+// StaffNames 实现 ai.StaffNameBook：让自由文本人名识别放行本店员工的姓名和别名。
+func (b staffNameBook) StaffNames(context.Context) ([]string, error) {
+	return slices.Clone(b.names), nil
 }
 
 func (b staffNameBook) Resolve(ctx context.Context, ids []uuid.UUID, text string) ([]ai.CustomerCode, error) {

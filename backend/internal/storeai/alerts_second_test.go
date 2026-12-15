@@ -283,7 +283,7 @@ func TestAlertToolCallsIgnoresLegacySessionJSONB(t *testing.T) {
 	var messages []ai.Message
 	for range 25 {
 		messages = append(messages,
-			ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "same", Name: "create_member", Arguments: "{}"}}},
+			ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "same", Name: "create_customer", Arguments: "{}"}}},
 			ai.Message{Role: ai.RoleTool, ToolCallID: "same", Content: "结果", Failed: true})
 	}
 	raw, err := json.Marshal(messages)
@@ -302,13 +302,13 @@ func TestAlertToolCallsFromConversationCountOnlyInWindow(t *testing.T) {
 	storeID := env.shop.Res.StoreID
 	conversation := env.conversation(t, storeID)
 	// 3 天前（时间段外）已有 30 次失败的调用；段内第二轮加 3 次成功：段内只有 3 次，不到线。
-	env.addChatToolCalls(t, storeID, conversation, "create_member", 30, 30, at("2026-11-24", 10, 0))
-	env.addChatToolCalls(t, storeID, conversation, "create_member", 3, 0, at(alertDay1, 10, 20))
+	env.addChatToolCalls(t, storeID, conversation, "create_customer", 30, 30, at("2026-11-24", 10, 0))
+	env.addChatToolCalls(t, storeID, conversation, "create_customer", 3, 0, at(alertDay1, 10, 20))
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 0)
 
 	// 第三轮再新增 20 次失败：段内共 23 次、失败 20 次，到线了。
-	env.addChatToolCalls(t, storeID, conversation, "create_member", 20, 20, at(alertDay1, 11, 20))
+	env.addChatToolCalls(t, storeID, conversation, "create_customer", 20, 20, at(alertDay1, 11, 20))
 	env.tick(t, alertDay1, 12)
 	bodies := env.requireAlerts(t, 1)
 	if want := "23 次、失败 20 次"; !strings.Contains(bodies[0], want) {
@@ -321,14 +321,14 @@ func TestAlertToolCallsFromConversationAreStoreScoped(t *testing.T) {
 	env := newAlertEnv(t)
 	other := env.otherStore(t)
 	conversation := env.conversation(t, other)
-	env.addChatToolCalls(t, other, conversation, "create_member", 40, 40, at(alertDay1, 10, 20))
+	env.addChatToolCalls(t, other, conversation, "create_customer", 40, 40, at(alertDay1, 10, 20))
 	env.tick(t, alertDay1, 11) // 别店的定时器这一轮才建出来
 	env.tick(t, alertDay1, 12)
 	env.requireAlerts(t, 0)
 	if states := env.states(t, env.shop.Res.StoreID); len(states) != 0 {
 		t.Fatalf("main store states = %v", states)
 	}
-	if !env.states(t, other)["tool_errors:create_member"] {
+	if !env.states(t, other)["tool_errors:create_customer"] {
 		t.Fatalf("other store states = %v, want its own tool alert", env.states(t, other))
 	}
 }

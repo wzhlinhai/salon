@@ -43,24 +43,35 @@ jobs:
       - uses: actions/checkout@v7
       - name: Compute release metadata
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUSH: ${{ inputs.push }}
         run: |
           set -euo pipefail
           commit="$(git rev-parse --short=12 HEAD)"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          if [ "${{ github.event_name }}" = "push" ]; then
-            version="${GITHUB_REF_NAME}"
+          if [ "$EVENT_NAME" = "push" ]; then
+            version="$REF_NAME"
             should_push="true"
           else
-            version="${{ inputs.tag }}"
-            if [ -z "${version}" ]; then
+            version="$INPUT_TAG"
+            if [ -z "$version" ]; then
               version="sha-${commit}"
             fi
-            should_push="${{ inputs.push }}"
+            should_push="$INPUT_PUSH"
           fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
-          echo "build_time=${build_time}" >> "$GITHUB_OUTPUT"
-          echo "should_push=${should_push}" >> "$GITHUB_OUTPUT"
+          # 版本号会进入镜像标签和后续脚本的环境，只接受 Docker tag 允许的安全字符，绝不把输入当代码执行。
+          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "release tag must be 1-128 characters and contain only ASCII letters, digits, '.', '_' or '-'" >&2
+            exit 1
+          fi
+          case "$should_push" in
+            true|false) ;;
+            *) echo "push input must be a boolean" >&2; exit 1 ;;
+          esac
+          printf 'version=%s\ncommit=%s\nbuild_time=%s\nshould_push=%s\n' "$version" "$commit" "$build_time" "$should_push" >> "$GITHUB_OUTPUT"
       - name: Check migrations policy
         run: |
           python3 -m unittest scripts/test_check_migrations.py
@@ -120,9 +131,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Resolve image repository
         id: repo
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REGISTRY: ${{ env.REGISTRY }}
+          NAME: ${{ matrix.name }}
         run: |
-          owner_lc="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
-          echo "image=${{ env.REGISTRY }}/${owner_lc}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+          owner_lc="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          printf 'image=%s/%s/%s\n' "$REGISTRY" "$owner_lc" "$NAME" >> "$GITHUB_OUTPUT"
       - name: Extract Docker metadata and OCI labels
         id: docker-meta
         uses: docker/metadata-action@v5
@@ -157,20 +172,28 @@ jobs:
           sbom: ${{ needs.preflight.outputs.should_push == 'true' }}
           provenance: ${{ needs.preflight.outputs.should_push == 'true' && 'mode=max' || 'false' }}
       - name: Record image digest entry
+        env:
+          IMAGE_NAME: ${{ matrix.name }}
+          IMAGE_REPOSITORY: ${{ steps.repo.outputs.image }}
+          IMAGE_DIGEST: ${{ steps.build-push.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.docker-meta.outputs.tags }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           mkdir -p digests
-          python3 - <<'PY' > "digests/${{ matrix.name }}.json"
+          python3 - <<'PY' > "digests/${IMAGE_NAME}.json"
           import json, os
-          name = "${{ matrix.name }}"
-          image = "${{ steps.repo.outputs.image }}"
-          digest = "${{ steps.build-push.outputs.digest }}"
-          tags = [line.strip() for line in """${{ steps.docker-meta.outputs.tags }}""".splitlines() if line.strip()]
+
+          name = os.environ["IMAGE_NAME"]
+          image = os.environ["IMAGE_REPOSITORY"]
+          digest = os.environ["IMAGE_DIGEST"]
+          tags = [line.strip() for line in os.environ["IMAGE_TAGS"].splitlines() if line.strip()]
+          version = os.environ["RELEASE_VERSION"]
           entry = {
               "name": name,
               "image": image,
               "tags": tags,
               "digest": digest,
-              "ref": f"{image}@{digest}" if digest else f"{image}:${{ needs.preflight.outputs.version }}",
+              "ref": f"{image}@{digest}" if digest else f"{image}:{version}",
           }
           print(json.dumps(entry, indent=2))
           PY
@@ -194,6 +217,13 @@ jobs:
           merge-multiple: true
           path: digests
       - name: Assemble release-manifest.json
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.preflight.outputs.commit }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_BUILD_TIME: ${{ needs.preflight.outputs.build_time }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          RELEASE_PUSHED: ${{ needs.preflight.outputs.should_push }}
         run: |
           python3 - <<'PY'
           import glob, json, os
@@ -206,12 +236,12 @@ jobs:
 
           manifest = {
               "schema_version": 1,
-              "version": "${{ needs.preflight.outputs.version }}",
-              "commit": "${{ needs.preflight.outputs.commit }}",
-              "sha": "${{ github.sha }}",
-              "build_time": "${{ needs.preflight.outputs.build_time }}",
-              "repository": "${{ github.repository }}",
-              "pushed": "${{ needs.preflight.outputs.should_push }}" == "true",
+              "version": os.environ["RELEASE_VERSION"],
+              "commit": os.environ["RELEASE_COMMIT"],
+              "sha": os.environ["RELEASE_SHA"],
+              "build_time": os.environ["RELEASE_BUILD_TIME"],
+              "repository": os.environ["RELEASE_REPOSITORY"],
+              "pushed": os.environ["RELEASE_PUSHED"] == "true",
               "images": images,
           }
           with open("release-manifest.json", "w", encoding="utf-8") as fh:
@@ -226,10 +256,11 @@ jobs:
           path: release-manifest.json
           retention-days: 90
       - name: Publish job summary
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           {
-            echo "### Release Manifest (${{ needs.preflight.outputs.version }})"
-            echo ""
+            printf '### Release Manifest (%s)\n\n' "$RELEASE_VERSION"
             echo '```json'
             cat release-manifest.json
             echo '```'

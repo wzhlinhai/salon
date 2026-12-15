@@ -29,6 +29,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -329,6 +330,7 @@ type OnlineEvaluator struct {
 	cfg        OnlineEvalConfig
 	tx         OnlineEvalTxFunc
 	judgeModel func() ai.Model
+	limit      *aiusage.Limiter
 	sink       OnlineScoreSink
 	logger     *slog.Logger
 	randFloat  func() float64
@@ -376,6 +378,13 @@ func NewOnlineEvaluatorWithTx(cfg OnlineEvalConfig, tx OnlineEvalTxFunc, judgeMo
 		logger:     logger,
 		randFloat:  rand.Float64,
 		queue:      make(chan OnlineEvalJob, cfg.QueueSize),
+	}
+}
+
+// SetLimiter 设置裁判模型使用的每日 AI 花费限制器；应与主模型共用同一实例，必须在 Start 之前调用。
+func (e *OnlineEvaluator) SetLimiter(limit *aiusage.Limiter) {
+	if e != nil {
+		e.limit = limit
 	}
 }
 
@@ -518,8 +527,12 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 			}
 			scores, err := e.runJudge(ctx, job, rawModel)
 			if err != nil {
-				judgeStatus = OnlineEvalJudgeError
-				e.logger.Warn("store ai: online eval judge failed", "store_id", job.StoreID, "source", job.Source, "err", err)
+				if errors.Is(err, ai.ErrDailyLimit) {
+					judgeStatus = OnlineEvalJudgeSkipped
+				} else {
+					judgeStatus = OnlineEvalJudgeError
+					e.logger.Warn("store ai: online eval judge failed", "store_id", job.StoreID, "source", job.Source, "err", err)
+				}
 			} else {
 				judgeStatus = OnlineEvalJudgeOK
 				faithfulness = &scores.Faithfulness
@@ -576,15 +589,25 @@ func (e *OnlineEvaluator) runJudge(ctx context.Context, job OnlineEvalJob, rawMo
 	}
 	// 硬护栏：exempt 必须为 nil，所有进入裁判模型的消息（含用户提问、工具结果与最终回复）一律强制去标识与手机号打码。
 	safeModel := ai.Deidentify(rawModel, book, nil)
+	tx := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
+		return e.tx(ctx, job.TenantID, fn)
+	}
+	judge := safeModel
+	if e.limit != nil {
+		judge = e.limit.Model(judge, tx, job.StoreID)
+	}
+	recorder := aiusage.TxRecorder(tx, e.logger)
 
 	prompt := buildOnlineJudgePrompt(job.Messages)
 	judgeCtx, cancel := context.WithTimeout(ai.WithJSONMode(ctx), defaultOnlineEvalJudgeTimeout)
 	defer cancel()
 
-	reply, err := safeModel.Chat(judgeCtx, []ai.Message{
+	reply, err := ai.ChatRecorded(judgeCtx, judge, []ai.Message{
 		{Role: ai.RoleSystem, Content: onlineJudgeSystemPrompt},
 		{Role: ai.RoleUser, Content: prompt},
-	}, nil)
+	}, nil, ai.ModelCall{
+		TenantID: job.TenantID, StoreID: job.StoreID, RunKind: ai.RunKindOnlineEval, CalledAt: job.Now,
+	}, recorder)
 	if err != nil {
 		return onlineJudgeScores{}, err
 	}

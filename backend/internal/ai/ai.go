@@ -725,7 +725,7 @@ func (c *Chat) staffWords(history []Message) []string {
 		if m.Role == RoleAssistant {
 			break
 		}
-		if m.Role == RoleUser && request(m) && strings.TrimSpace(m.Content) != "" {
+		if m.Role == RoleUser && request(m) && !isSummaryMessage(m) && strings.TrimSpace(m.Content) != "" {
 			words = append([]string{m.Content}, words...)
 		}
 	}

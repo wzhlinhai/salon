@@ -29,6 +29,8 @@ const (
 	RunKindMemory = "memory"
 	// RunKindDelegate 是 delegate 子运行里的模型调用，挂在父运行的收件箱或会话下，并记子运行的编号（ModelCall.SubRunID）。
 	RunKindDelegate = "delegate"
+	// RunKindOnlineEval 是在线抽样评测的裁判模型调用，计入每日 AI 花费和用量页。
+	RunKindOnlineEval = "online_eval"
 )
 
 // ErrDailyLimit 表示本店今天的 AI 花费已到每日上限，这次模型调用没有发出；ChatRecorded 不记账（没有调用发生）。

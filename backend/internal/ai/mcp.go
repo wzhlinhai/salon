@@ -348,6 +348,21 @@ func (m *MCP) serverTools(ctx context.Context, s *mcpServer) ([]mcpTool, error) 
 	return tools, nil
 }
 
+// Names 返回配置里允许的所有外部工具名；不连接服务，供告警统计识别已经登记过的工具名。
+func (m *MCP) Names() []string {
+	if m == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range m.servers {
+		for name := range s.allowed {
+			out = append(out, mcpFullName(s.Name, name))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Open 为一次运行（run 是 RunKindChat、RunKindStaff 或 RunKindStore）取可用的外部工具：只含配置了这类运行的服务；
 // 某个服务连不上、超时、出错时，这次它的工具全都不出现、记 warn 日志，其他服务不受影响。没有配置 MCP 或没有可用工具时返回 nil。
 // check 在每次外部调用发出前检查参数里的全部字符串，返回非空错误就拒绝这次调用。

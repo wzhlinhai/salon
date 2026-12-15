@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -270,7 +271,7 @@ func renderMessages(messages []ai.Message, limit int, labelStaff, keepUrgent boo
 	var lines []string
 	var urgent []bool
 	line := func(prefix, text string, important bool) {
-		text = strings.TrimSpace(mobilePhone.ReplaceAllString(text, maskedPhone))
+		text = strings.TrimSpace(privacy.ReplacePhones(text, maskedPhone))
 		if text != "" {
 			lines = append(lines, prefix+truncateRunes(text, maxEvidenceLineRunes))
 			urgent = append(urgent, important)

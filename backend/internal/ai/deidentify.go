@@ -119,22 +119,13 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 	}
 	// 追踪的正文开关打开时，发给模型的 out 仍按 exempt 保留员工原话，
 	// 但放进 span 的 traced 对每条消息都去标识（不豁免），避免员工输入的顾客姓名和手机号写进追踪存储（#619）。
+	var traceTable codeTable
 	if aitrace.CaptureContent() {
+		traceTable = table.forTrace()
 		traced := make([]Message, len(messages))
-		traceTable := table
-		if table.people != nil {
-			traceTable.people = &peopleMask{
-				staff: table.people.staff,
-				code:  maps.Clone(table.people.code),
-				back:  maps.Clone(table.people.back),
-			}
-		}
 		for i, message := range messages {
-			if m.exempt != nil && m.exempt(message) {
-				traced[i] = traceTable.hide(message)
-				continue
-			}
-			traced[i] = out[i]
+			// 追踪正文不沿用发送时的豁免：员工原话里的姓名、手机号和工具参数也要去标识。
+			traced[i] = traceTable.hide(message)
 		}
 		traceRequest(ctx, traced)
 	}
@@ -142,13 +133,28 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 	if err != nil {
 		return reply, err
 	}
-	traceReply(ctx, reply)
+	if aitrace.CaptureContent() {
+		// 模型可能复述员工原话里的姓名和手机号，输出正文及工具参数同样按去标识后的副本入 span。
+		traceReply(ctx, traceTable.hide(reply))
+	}
 	return table.show(reply), nil
 }
 
-// HideForTrace 把一段工具参数（args 为 true，只换姓名）或工具结果（手机号也打码）去标识，给追踪放正文用；
+// forTrace 复制一份代号映射供追踪使用，避免追踪写入新占位后改变真正外发/还原时的映射。
+func (t codeTable) forTrace() codeTable {
+	if t.people != nil {
+		t.people = &peopleMask{
+			staff: t.people.staff,
+			code:  maps.Clone(t.people.code),
+			back:  maps.Clone(t.people.back),
+		}
+	}
+	return t
+}
+
+// HideForTrace 把一段工具参数或工具结果去标识（姓名换代号、手机号打码），给追踪放正文用；
 // 和发给模型时用同一套替换（含 #618 的称呼占位；占位字母只在这一段里有效，和发给模型的那次不一定相同）。取代号表失败时 ok 为 false：不放。
-func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, args bool) (string, bool) {
+func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, _ bool) (string, bool) {
 	codes, err := m.resolve(ctx, []Message{{Role: RoleTool, Content: text}})
 	if err != nil {
 		return "", false
@@ -159,9 +165,6 @@ func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, args 
 		return "", false
 	}
 	table.people = people
-	if args {
-		return table.people.hide(replaceNames(text, table.hideNames)), true
-	}
 	return table.hideText(text, true), true
 }
 
@@ -470,17 +473,18 @@ func newCodeTable(codes []CustomerCode) codeTable {
 	return codeTable{hideNames: hide, names: names}
 }
 
-// hide 是一条发出去的消息的去标识：姓名换代号；不是模型自己说的话（assistant 以外）再把文字里的手机号打码。
+// hide 是一条发出去的消息的去标识：姓名换代号，文字和工具参数里的手机号一律打码。
+// 模型回复可能复述员工原话里的完整手机号，assistant 历史再次发给模型或写进追踪前同样不能漏。
 func (t codeTable) hide(message Message) Message {
 	// 先换顾客姓名和别名，再换自由文本人名：顾客的叫法已经是代号，轮不到称呼模式。
-	message.Content = t.hideText(message.Content, message.Role != RoleAssistant)
+	message.Content = t.hideText(message.Content, true)
 	message.Summary = t.hideText(message.Summary, true)
 	message.Request = t.hideText(message.Request, true)
 	if len(message.ToolCalls) > 0 {
 		calls := make([]ToolCall, len(message.ToolCalls))
 		copy(calls, message.ToolCalls)
 		for i := range calls {
-			calls[i].Arguments = t.people.hide(replaceNames(calls[i].Arguments, t.hideNames))
+			calls[i].Arguments = t.hideText(calls[i].Arguments, true)
 		}
 		message.ToolCalls = calls
 	}

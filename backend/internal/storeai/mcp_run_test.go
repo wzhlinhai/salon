@@ -240,7 +240,9 @@ func TestMCPArgsCheckRejectsPhonesAndThisStoresCustomerNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'王小红','13800000077',$4)`, uuid.New(), shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
+	customer := uuid.New()
+	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'王小红','13800000077',$4)`, customer, shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
+	exec(`INSERT INTO aliases (tenant_id,store_id,kind,customer_id,alias) VALUES ($1,$2,'customer',$3,'小红')`, shop.Res.TenantID, shop.Res.StoreID, customer)
 	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'李',  '13800000078',$4)`, uuid.New(), shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
 	exec(`INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'别店',now())`, otherStore, shop.Res.TenantID)
 	exec(`INSERT INTO staff (id,tenant_id,store_id,name,number) VALUES ($1,$2,$3,'别店员工','901')`, otherStaff, shop.Res.TenantID, otherStore)
@@ -253,8 +255,14 @@ func TestMCPArgsCheckRejectsPhonesAndThisStoresCustomerNames(t *testing.T) {
 		"clean":                     {[]string{"烫发", "冷棕色"}, ""},
 		"phone":                     {[]string{"烫发", "联系 13912345678 了解"}, "外部工具的参数里不能有手机号"},
 		"phone with separators":     {[]string{"139 1234 5678"}, "外部工具的参数里不能有手机号"},
+		"full-width phone":          {[]string{"电话 １３８００００００７７"}, "外部工具的参数里不能有手机号"},
+		"dotted phone":              {[]string{"138.0000.0077"}, "外部工具的参数里不能有手机号"},
+		"3-8 phone":                 {[]string{"138 00000077"}, "外部工具的参数里不能有手机号"},
+		"underscore phone":          {[]string{"138_0000_0077"}, "外部工具的参数里不能有手机号"},
 		"name inside a longer text": {[]string{"给王小红推荐的发型"}, "外部工具的参数里不能有顾客姓名"},
 		"name as exact text":        {[]string{"王小红"}, "外部工具的参数里不能有顾客姓名"},
+		"name with spaces":          {[]string{"给王 小 红推荐的发型"}, "外部工具的参数里不能有顾客姓名"},
+		"alias with spaces":         {[]string{"找小 红"}, "外部工具的参数里不能有顾客姓名"},
 		"one character name":        {[]string{"李"}, ""},
 		"another stores customer":   {[]string{"别店顾客"}, ""},
 	} {

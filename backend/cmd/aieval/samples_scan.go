@@ -32,9 +32,22 @@ func reviewTextProblems(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	staff, err := q.ListStaff(ctx, storeID)
+	aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: storeID, Body: body})
 	if err != nil {
 		return nil, err
+	}
+	staff, err := q.ListStaffNames(ctx, storeID)
+	if err != nil {
+		return nil, err
+	}
+	customerSpellings := make([]string, 0, len(customers)+len(aliased))
+	for _, c := range customers {
+		if c.Name != nil {
+			customerSpellings = append(customerSpellings, *c.Name)
+		}
+	}
+	for _, a := range aliased {
+		customerSpellings = append(customerSpellings, a.Alias)
 	}
 	var problems []string
 	for _, f := range fields {
@@ -47,15 +60,15 @@ func reviewTextProblems(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID
 		if uuidInText.MatchString(f.text) {
 			problems = append(problems, fmt.Sprintf("%s含线上的编号（UUID）：不要把顾客、员工等编号带进用例", f.name))
 		}
-		for _, c := range customers {
-			if c.Name != nil && ai.NameInText(f.text, *c.Name) {
+		for _, spelling := range customerSpellings {
+			if ai.NameInText(f.text, spelling) {
 				problems = append(problems, fmt.Sprintf("%s含本店顾客姓名：换成「顾客A」这样的代号", f.name))
 				break
 			}
 		}
-		for _, s := range staff {
-			if ai.NameInText(f.text, s.Name) {
-				problems = append(problems, fmt.Sprintf("%s含本店员工姓名：换成「员工A」这样的代号", f.name))
+		for _, spelling := range staff {
+			if ai.NameInText(f.text, spelling) {
+				problems = append(problems, fmt.Sprintf("%s含本店员工姓名或别名：换成「员工A」这样的代号", f.name))
 				break
 			}
 		}

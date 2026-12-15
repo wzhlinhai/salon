@@ -102,9 +102,6 @@ type remindMeArgs struct {
 	Body        string    `json:"body"`
 }
 
-// mobilePhone 匹配手机号，规则见 privacy.MobilePhone：宁可误杀，避免把真实手机号发给外部模型。
-var mobilePhone = privacy.MobilePhone
-
 // Classify 先跑代码规则，提醒再让模型复查；每次判断都单独提交一条记录。
 // 模型不可用时返回错误，不写记录，让这批事件按 A 步规则重试。
 func Classify(ctx context.Context, tx ClassifyTx, model ai.Model, in ClassifyInput) (ClassifyResult, error) {
@@ -318,40 +315,10 @@ func classifierArgs(raw json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(trimmed), nil
 }
 
-func containsMobilePhone(text string) bool {
-	for _, loc := range mobilePhone.FindAllStringIndex(text, -1) {
-		beforeDigit := loc[0] > 0 && isASCIIDigit(text[loc[0]-1])
-		afterDigit := loc[1] < len(text) && isASCIIDigit(text[loc[1]])
-		if !beforeDigit && !afterDigit {
-			return true
-		}
-	}
-	return false
-}
+func containsMobilePhone(text string) bool { return privacy.ContainsPhone(text) }
 
 // maskMobilePhones 把识别到的手机号换成占位符，发给模型前使用。
-func maskMobilePhones(text string) string {
-	matches := mobilePhone.FindAllStringIndex(text, -1)
-	if len(matches) == 0 {
-		return text
-	}
-	var out strings.Builder
-	last := 0
-	for _, loc := range matches {
-		beforeDigit := loc[0] > 0 && isASCIIDigit(text[loc[0]-1])
-		afterDigit := loc[1] < len(text) && isASCIIDigit(text[loc[1]])
-		if beforeDigit || afterDigit {
-			continue
-		}
-		out.WriteString(text[last:loc[0]])
-		out.WriteString("[手机号]")
-		last = loc[1]
-	}
-	out.WriteString(text[last:])
-	return out.String()
-}
-
-func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+func maskMobilePhones(text string) string { return privacy.ReplacePhones(text, "[手机号]") }
 
 func loadClassifierFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, subject Subject) (*ClassifyFacts, error) {
 	if subject.Kind != SubjectCouponRedemption || subject.ID == uuid.Nil {

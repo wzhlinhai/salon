@@ -29,6 +29,9 @@ const (
 	alertWebhookTimeout     = 5 * time.Second
 	alertWebhookMaxFailures = 3
 	alertWebhookCooldown    = 5 * time.Minute
+
+	// 单次检查最多推送的告警变更数；防止历史遗留或异常批量状态一次产生无界的外部请求。
+	maxAlertWebhookDeliveriesPerCheck = 20
 )
 
 // ErrAlertWebhookCircuitOpen 表示告警 Webhook 连续失败触发熔断，暂时跳过外发。
@@ -150,6 +153,9 @@ func (w *AlertWebhook) Send(ctx context.Context, now time.Time, payload AlertWeb
 func (w *AlertWebhook) deliverTransitions(ctx context.Context, now time.Time, tenantID, storeID uuid.UUID, transitions []alertTransition) {
 	if w == nil || len(transitions) == 0 {
 		return
+	}
+	if len(transitions) > maxAlertWebhookDeliveriesPerCheck {
+		transitions = transitions[:maxAlertWebhookDeliveriesPerCheck]
 	}
 	for _, tr := range transitions {
 		err := w.Send(ctx, now, AlertWebhookPayload{

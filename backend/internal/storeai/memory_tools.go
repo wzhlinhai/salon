@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -393,13 +392,9 @@ func memoryMetaFor(path, kind string, durable *bool, source string) (MemoryMeta,
 // ErrMemoryPhone：记忆内容里有手机号。
 var ErrMemoryPhone = errors.New("memory content has a phone number")
 
-// uuidText 匹配标准 UUID 文本（8-4-4-4-12 十六进制，大小写都算）。顾客编号末段 12 位可能含 11 位连续数字，
-// 查手机号前先去掉，否则按提示存顾客编号反而被拒。
-var uuidText = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-
-// checkMemoryContent 拒绝含手机号的记忆内容（先去掉标准 UUID 文本）；字节数上限由 WriteMemory 检查。
+// checkMemoryContent 拒绝含手机号的记忆内容；字节数上限由 WriteMemory 检查。
 func checkMemoryContent(content string) error {
-	if containsMobilePhone(uuidText.ReplaceAllString(content, "")) {
+	if containsMobilePhone(content) {
 		return ErrMemoryPhone
 	}
 	return nil

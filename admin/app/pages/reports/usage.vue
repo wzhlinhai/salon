@@ -12,7 +12,7 @@ const api = useApi()
 const { today, range, report, loading, failed, retry } = useDayReport<Metrics>((from, to) => api.POST('/api/ops/get_usage_metrics', { body: { from, to } }))
 
 const runKindNames: Record<RunKind, string> = {
-  chat: '员工对话', store: '门店运行', staff: '员工运行', digest: '简报', classifier: '分类', compaction: '压缩历史', memory: '记忆', delegate: '子任务'
+  chat: '员工对话', store: '门店运行', staff: '员工运行', digest: '简报', classifier: '分类', compaction: '压缩历史', memory: '记忆', delegate: '子任务', online_eval: '在线评测'
 }
 
 // 秒数写成「x 分 y 秒」；不到一分钟只写秒。

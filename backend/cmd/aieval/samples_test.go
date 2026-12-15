@@ -217,11 +217,20 @@ func mustLine(l map[string]any) string {
 func (c sampleCLI) names(t *testing.T) (customer, staffName string) {
 	t.Helper()
 	customer = "测试顾客甲"
+	customerID := uuid.New()
 	if _, err := c.shop.Pool.Exec(t.Context(), `INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,$4,'13800138003',$5)`,
-		uuid.New(), c.shop.Res.TenantID, c.shop.Res.StoreID, customer, c.shop.Res.OwnerID); err != nil {
+		customerID, c.shop.Res.TenantID, c.shop.Res.StoreID, customer, c.shop.Res.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.shop.Pool.Exec(t.Context(), `INSERT INTO aliases (tenant_id,store_id,kind,customer_id,alias) VALUES ($1,$2,'customer',$3,'小红')`,
+		c.shop.Res.TenantID, c.shop.Res.StoreID, customerID); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.shop.Pool.QueryRow(t.Context(), `SELECT name FROM staff WHERE id = $1`, c.shop.Res.OwnerID).Scan(&staffName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.shop.Pool.Exec(t.Context(), `INSERT INTO aliases (tenant_id,store_id,kind,staff_id,alias) VALUES ($1,$2,'staff',$3,'阿美')`,
+		c.shop.Res.TenantID, c.shop.Res.StoreID, c.shop.Res.OwnerID); err != nil {
 		t.Fatal(err)
 	}
 	return customer, staffName
@@ -240,6 +249,8 @@ func TestApplyRejectsPrivateTextInReviewFields(t *testing.T) {
 		{"phone", map[string]any{"expected_answer": "请打 13800138009 联系"}, []string{"期望答案（expected_answer）含手机号"}},
 		{"customer", map[string]any{"answer_contains": []string{customer}}, []string{"答案关键词（answer_contains）含本店顾客姓名"}},
 		{"staff", map[string]any{"note": "找" + staffName + "做"}, []string{"审核备注（note）含本店员工姓名"}},
+		{"customer alias", map[string]any{"expected_answer": "找小红做"}, []string{"期望答案（expected_answer）含本店顾客姓名"}},
+		{"staff alias", map[string]any{"note": "找阿美做"}, []string{"审核备注（note）含本店员工姓名"}},
 		{"uuid", map[string]any{"review_question": "查 " + uuid.NewString() + " 的卡"}, []string{"改写后的问题（review_question）含线上的编号"}},
 		{"call args", map[string]any{"expected_calls": []map[string]any{{"tool": "find_customer", "args": map[string]any{"name": customer}}}}, []string{"期望工具调用（expected_calls）含本店顾客姓名"}},
 	} {

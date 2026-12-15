@@ -9035,7 +9035,7 @@ export interface components {
              */
             output_tokens: number;
             /** @enum {string} */
-            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate";
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate" | "online_eval";
         };
         MonthInput: {
             month: string;
@@ -11422,7 +11422,7 @@ export interface components {
              */
             output_tokens: number;
             /** @enum {string} */
-            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate";
+            run_kind: "chat" | "store" | "staff" | "digest" | "classifier" | "compaction" | "memory" | "delegate" | "online_eval";
         };
         UsageMetrics: {
             ai: components["schemas"]["AIMetrics"];

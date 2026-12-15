@@ -23,6 +23,9 @@ const contentTypePrometheus = "text/plain; version=0.0.4; charset=utf-8"
 
 var safeToolPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
 
+// maxToolLabelSeries 是进程内工具调用计数器的标签序列上限；超过后退化到 other，不能随模型输出无限增长。
+const maxToolLabelSeries = 256
+
 // PoolStats 表示数据库连接池的一组实时统计快照。
 type PoolStats struct {
 	AcquiredConns int32
@@ -170,7 +173,15 @@ func (r *Registry) ObserveToolCall(tool, channel string, ok bool, errorKind stri
 		ek = "none"
 	}
 	r.mu.Lock()
-	r.toolCalls[toolCallKey{tool: t, channel: ch, ok: okStr, errorKind: ek}]++
+	key := toolCallKey{tool: t, channel: ch, ok: okStr, errorKind: ek}
+	if _, exists := r.toolCalls[key]; !exists && len(r.toolCalls) >= maxToolLabelSeries {
+		key = toolCallKey{tool: "other", channel: ch, ok: okStr, errorKind: ek}
+		if _, exists := r.toolCalls[key]; !exists && len(r.toolCalls) >= maxToolLabelSeries {
+			r.mu.Unlock()
+			return
+		}
+	}
+	r.toolCalls[key]++
 	r.mu.Unlock()
 }
 

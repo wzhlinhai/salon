@@ -281,21 +281,23 @@ func TestSampledCasesHaveNoNamesOrPhones(t *testing.T) {
 		customer, env.shop.Res.TenantID, env.shop.Res.StoreID, env.shop.Res.OwnerID); err != nil {
 		t.Fatal(err)
 	}
-	// 员工小李的话里带顾客姓名、手机号和自己的名字；工具参数按编号和姓名查；结果里有姓名和手机号；回答里也有。
+	// 员工阿美的话里带顾客姓名、别名、手机号；工具参数和结果也带别名；员工别名同样不能进样本。
+	addFakeAlias(t, env.shop, customer, "小红")
+	addStaffAlias(t, env.shop, env.shop.Res.StoreID, env.staffID, "阿美")
 	codesBefore := env.codeRows(t)
 	env.addTrace(t, env.staffID, uuid.New(), []ai.Message{
 		{Role: ai.RoleSystem, Content: "系统提示"},
-		{Role: ai.RoleUser, Content: "我是小李，帮我查测试顾客甲的卡，电话 13800138002"},
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "find_customer", Arguments: fmt.Sprintf(`{"customer_id":"%s","name":"测试顾客甲","phone":"13800138002","by":"小李"}`, customer)}}},
-		{Role: ai.RoleTool, ToolCallID: "c1", Content: `{"name":"测试顾客甲","phone":"13800138002","note":"找小李做"}`, Failed: true},
-		{Role: ai.RoleAssistant, Content: "测试顾客甲的电话 13800138002，没查到卡，已通知小李"},
+		{Role: ai.RoleUser, Content: "我是阿美，帮我查小红的卡，电话 13800138002"},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "find_customer", Arguments: fmt.Sprintf(`{"customer_id":"%s","name":"小红","phone":"13800138002","by":"阿美"}`, customer)}}},
+		{Role: ai.RoleTool, ToolCallID: "c1", Content: `{"name":"小红","phone":"13800138002","note":"找阿美做"}`, Failed: true},
+		{Role: ai.RoleAssistant, Content: "小红的电话 13800138002，没查到卡，已通知阿美"},
 	})
 	if n := env.sample(t, afterDay); n != 1 {
 		t.Fatalf("sampled %d, want 1", n)
 	}
 	row := env.rows(t)[0]
 	text := row.question + "\n" + row.calls + "\n" + row.answer
-	for _, secret := range []string{"测试顾客甲", "13800138002", "小李"} {
+	for _, secret := range []string{"测试顾客甲", "小红", "13800138002", "阿美"} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("sample still contains %q: %s", secret, text)
 		}

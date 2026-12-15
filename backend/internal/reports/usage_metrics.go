@@ -86,7 +86,7 @@ type ModelUsageFigures struct {
 
 // ModelUsageKind 是一种运行的模型调用用量。
 type ModelUsageKind struct {
-	RunKind string `json:"run_kind" enum:"chat,store,staff,digest,classifier,compaction,memory,delegate"`
+	RunKind string `json:"run_kind" enum:"chat,store,staff,digest,classifier,compaction,memory,delegate,online_eval"`
 	ModelUsageFigures
 }
 

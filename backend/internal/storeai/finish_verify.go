@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 const (
@@ -220,7 +221,7 @@ func (rc *runContext) verifyInput(history []ai.Message, plan []planItem) string 
 
 // verifyText 是核对输入里的一段文字：遮掉手机号，限长。
 func verifyText(text string) string {
-	return truncateRunes(mobilePhone.ReplaceAllString(strings.TrimSpace(text), maskedPhone), maxVerifyResultRunes)
+	return truncateRunes(privacy.ReplacePhones(strings.TrimSpace(text), maskedPhone), maxVerifyResultRunes)
 }
 
 // verifyToolLines 把本次运行的工具调用（工具名、参数、结果文字）按顺序列出，不含 plan_update 和 finish（清单单独给，finish 是模型自己的结论）；

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -728,7 +729,7 @@ func truncateSectionPreservingTables(content string, maxBytes int) (string, bool
 // FormatKnowledgeXML 把检索结果格式化为带全局统计和来源元数据的 XML 信封；
 // query 属性里的手机号会被脱敏，避免 PII 泄露。
 func FormatKnowledgeXML(res KnowledgeSearchResult) string {
-	safeQuery := mobilePhone.ReplaceAllString(res.Query, maskedPhone)
+	safeQuery := privacy.ReplacePhones(res.Query, maskedPhone)
 	cat := normalizeKnowledgeCategory(res.Category)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<knowledge_results query="%s" category="%s" total_hits="%d" returned="%d" truncated="%t">`,

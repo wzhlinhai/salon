@@ -857,3 +857,50 @@ func TestSSTPhoneticRunIgnored(t *testing.T) {
 		t.Fatalf("phonetic run = %d %v", r.Status, r.Body)
 	}
 }
+
+func addOversizedXMLComment(t *testing.T, content []byte, closing string, size int) []byte {
+	t.Helper()
+	if !bytes.Contains(content, []byte(closing)) {
+		t.Fatalf("XML part lacks closing tag %q", closing)
+	}
+	return bytes.Replace(content, []byte(closing), []byte("<!--"+strings.Repeat("x", size)+"-->"+closing), 1)
+}
+
+func TestPrescanRejectsOversizedDecompressedPartsHTTP(t *testing.T) {
+	f := open(t)
+	base := defaultWorkbook(t)
+	customerPart := partForSheet(t, base, "顾客")
+	for _, tc := range []struct {
+		name, part, closing string
+	}{
+		{"root relationships", "_rels/.rels", "</Relationships>"},
+		{"workbook", "xl/workbook.xml", "</workbook>"},
+		{"workbook relationships", "xl/_rels/workbook.xml.rels", "</Relationships>"},
+		{"business worksheet", customerPart, "</worksheet>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := addOversizedXMLComment(t, partData(t, base, tc.part), tc.closing, dataio.MaxUnzipBytes+1)
+			data := rewriteParts(t, base, map[string][]byte{tc.part: content}, nil)
+			r := f.upload(f.Owner, data, "oversized.xlsx")
+			if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "Excel 文件解压后过大" {
+				t.Fatalf("oversized %s = %d %v", tc.name, r.Status, r.Body)
+			}
+		})
+	}
+}
+
+// 单个部件都不超过总上限，但两个部件合计超过时，共享预算仍然拒绝。
+func TestPrescanSharedDecompressionBudget(t *testing.T) {
+	f := open(t)
+	base := defaultWorkbook(t)
+	size := dataio.MaxUnzipBytes/2 + 1
+	parts := map[string][]byte{
+		"_rels/.rels":     addOversizedXMLComment(t, partData(t, base, "_rels/.rels"), "</Relationships>", size),
+		"xl/workbook.xml": addOversizedXMLComment(t, partData(t, base, "xl/workbook.xml"), "</workbook>", size),
+	}
+	data := rewriteParts(t, base, parts, nil)
+	r := f.upload(f.Owner, data, "shared-budget.xlsx")
+	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "Excel 文件解压后过大" {
+		t.Fatalf("shared budget = %d %v", r.Status, r.Body)
+	}
+}

@@ -18,7 +18,7 @@ import (
 )
 
 func TestDatasetSyncDryRunAndLivePush(t *testing.T) {
-	t.Run("dry-run outputs 28 golden items with metadata", func(t *testing.T) {
+	t.Run("dry-run outputs 29 golden items with metadata", func(t *testing.T) {
 		var buf bytes.Buffer
 		if err := datasetCommand(context.Background(), []string{"sync", "--suite", "golden", "--dry-run"}, &buf); err != nil {
 			t.Fatalf("dataset sync --dry-run: %v", err)
@@ -31,7 +31,7 @@ func TestDatasetSyncDryRunAndLivePush(t *testing.T) {
 		if err := json.Unmarshal(buf.Bytes(), &payload); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
-		if payload.Dataset != "salon-golden-v1" || payload.ItemCount != 28 || len(payload.Items) != 28 {
+		if payload.Dataset != "salon-golden-v1" || payload.ItemCount != 29 || len(payload.Items) != 29 {
 			t.Fatalf("payload = dataset=%q count=%d len=%d", payload.Dataset, payload.ItemCount, len(payload.Items))
 		}
 		first := payload.Items[0]
@@ -122,7 +122,7 @@ func TestDatasetSyncDryRunAndLivePush(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pushReportToLangfuse: %v", err)
 		}
-		if pushed != 1 || datasets != 1 || items != 28 || runItems != 1 {
+		if pushed != 1 || datasets != 1 || items != len(suite.Cases) || runItems != 1 {
 			t.Fatalf("counts: pushed=%d datasets=%d items=%d runItems=%d", pushed, datasets, items, runItems)
 		}
 		for _, wantScore := range []string{

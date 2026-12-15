@@ -101,6 +101,7 @@ func TestLoopRecordsToolCallsAndSkipsCachedReplays(t *testing.T) {
 	}
 	loop := ai.Loop{
 		Model:          model,
+		Tools:          []ops.Tool{{Name: "list_items"}, {Name: "fill_order"}, {Name: "bad_tool"}, {Name: "blocked_tool"}},
 		System:         ai.Message{Role: ai.RoleSystem, Content: "sys"},
 		Meta:           ai.ModelCall{TenantID: tenantID, StoreID: storeID, RunKind: ai.RunKindChat, CalledAt: now},
 		ConversationID: &convID,
@@ -153,6 +154,30 @@ func TestLoopRecordsToolCallsAndSkipsCachedReplays(t *testing.T) {
 	}
 	if events[3].ToolName != "blocked_tool" || events[3].OK || events[3].Outcome != ai.ToolOutcomeError || events[3].ErrorKind != ai.ToolErrorRule {
 		t.Fatalf("event[3] = %+v", events[3])
+	}
+}
+
+func TestLoopFoldsUnknownModelChosenToolNamesIntoOther(t *testing.T) {
+	var events []ai.ToolCallEvent
+	model := &scriptedModel{replies: []ai.Message{
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "made_up_one", Arguments: `{}`}, {ID: "c2", Name: "made_up_two", Arguments: `{}`}}},
+		{Role: ai.RoleAssistant, Content: "完成"},
+	}}
+	loop := ai.Loop{
+		Model:      model,
+		Tools:      []ops.Tool{{Name: "list_items"}},
+		System:     ai.Message{Role: ai.RoleSystem, Content: "sys"},
+		Meta:       ai.ModelCall{TenantID: uuid.New(), StoreID: uuid.New(), RunKind: ai.RunKindChat, CalledAt: time.Now()},
+		ToolRecord: ai.ToolCallRecorderFunc(func(_ context.Context, e ai.ToolCallEvent) { events = append(events, e) }),
+		Execute: func(context.Context, ai.ToolCall) (json.RawMessage, error) {
+			return nil, ops.ErrUnknownOperation
+		},
+	}
+	if _, err := loop.Run(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "试试"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].ToolName != "other" || events[1].ToolName != "other" {
+		t.Fatalf("unknown model-chosen tool names must fold into other: %+v", events)
 	}
 }
 

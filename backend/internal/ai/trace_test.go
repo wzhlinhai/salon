@@ -412,3 +412,43 @@ func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
 		t.Errorf("gen_ai.input.messages = %q, want de-identified code and masked phone", got)
 	}
 }
+
+// 模型复述员工原话里的顾客姓名和手机号时，输出正文和工具调用参数写进 span 前也必须去标识。
+func TestTraceCaptureDeidentifiesModelEchoInReplyAndToolArguments(t *testing.T) {
+	recorder := installRecorder(t, true)
+	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: traceName}}}
+	inner := &scriptedModel{replies: []ai.Message{
+		{Role: ai.RoleAssistant, Content: "复述 " + traceName + " " + tracePhone, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "lookup", Arguments: `{"name":"` + traceName + `","phone":"` + tracePhone + `"}`}}},
+		{Role: ai.RoleAssistant, Content: "最终回复：" + traceName + " " + tracePhone},
+	}}
+	loop := ai.Loop{
+		Model:  ai.Deidentify(inner, book, nil),
+		System: ai.Message{Role: ai.RoleSystem, Content: "系统提示"},
+		Execute: func(context.Context, ai.ToolCall) (json.RawMessage, error) {
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	}
+	ctx, root := aitrace.StartAgent(context.Background(), "staff_conversation", aitrace.Attr(aitrace.KeyStoreID, "store-1"))
+	if _, err := loop.Run(ctx, []ai.Message{{Role: ai.RoleUser, Content: "查 " + traceName}}); err != nil {
+		t.Fatal(err)
+	}
+	aitrace.End(root, "")
+	spans := recorder.Ended()
+	text := allText(spans)
+	if strings.Contains(text, traceName) || strings.Contains(text, tracePhone) {
+		t.Fatalf("echoed customer name or phone leaked into spans:\n%s", text)
+	}
+	chats := spanNamed(t, spans, "chat test-model")
+	if len(chats) != 2 {
+		t.Fatalf("chat spans = %d, want 2", len(chats))
+	}
+	for _, chat := range chats {
+		out, ok := attrOf(chat, aitrace.KeyOutputMessages)
+		if !ok {
+			t.Fatalf("missing %s on chat span", aitrace.KeyOutputMessages)
+		}
+		if got := out.AsString(); !strings.Contains(got, "顾客A") || !strings.Contains(got, "138****5678") {
+			t.Errorf("gen_ai.output.messages = %q, want customer code and masked phone", got)
+		}
+	}
+}

@@ -85,6 +85,21 @@ func TestStaffWordsAreOnlyThisTurnsStaffMessages(t *testing.T) {
 	}
 }
 
+func TestStaffWordsDoNotTreatACompactionSummaryAsTheEmployeesWords(t *testing.T) {
+	direct := &fakeDirect{}
+	_, _, _ = askDirect(t, direct, []Message{
+		{Role: RoleUser, Content: SummaryPrefix + "小王先休息二十分钟"},
+		{Role: RoleUser, Content: "小王先休息二十分钟"},
+	})
+	if len(direct.calls) != 1 {
+		t.Fatalf("calls = %+v", direct.calls)
+	}
+	got := direct.calls[0].StaffWords
+	if len(got) != 1 || got[0] != "小王先休息二十分钟" {
+		t.Fatalf("staff words = %v, want only the employee's own message", got)
+	}
+}
+
 func TestWithNoteAddsTheReasonToTheDraftResult(t *testing.T) {
 	got := string(withNote(json.RawMessage(`{"draft_id":"d1"}`), "不能直接办，已改为起草：这是在问话"))
 	if !strings.Contains(got, `"draft_id":"d1"`) || !strings.Contains(got, `"note":"不能直接办，已改为起草：这是在问话"`) {

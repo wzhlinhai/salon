@@ -338,6 +338,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 		return err
 	}
 	now := wiring.Now
+	aiLimit := aiusage.NewLimiter(prices, now)
 	providers, fakes, err := fakeGroupbuyFromEnv(os.Getenv, now())
 	if err != nil {
 		return err
@@ -399,7 +400,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	runner.Browse = aibrowse.FromService(platformConn)
 	runner.BrowseGap = aibrowse.NewGap()
 
-	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, model, slog.Default())
+	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, model, aiLimit, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -420,7 +421,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 			})
 		},
 		func(clock func() time.Time) {
-			runner.Limit = aiusage.NewLimiter(prices, clock)
+			runner.Limit = aiLimit
 			loops = append(loops, func(loopCtx context.Context) {
 				storeai.RunLoop(loopCtx, pool, clock, runner.Run, slog.Default())
 			})
@@ -616,7 +617,7 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 }
 
 // newOnlineEvaluator 按环境变量装配可选的异步在线抽样评测器与 Langfuse 评分推送器；采样率为 0 时返回 (nil, nil)。
-func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, mainModel func() ai.Model, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
+func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
 	evalCfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
 	if err != nil {
 		return nil, err
@@ -639,7 +640,11 @@ func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai
 	if sink != nil {
 		scoreSink = sink
 	}
-	return storeai.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger), nil
+	evaluator := storeai.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger)
+	if evaluator != nil {
+		evaluator.SetLimiter(limit)
+	}
+	return evaluator, nil
 }
 
 // newClockWiring 按环境变量装配时钟；开发时钟下同时把门店 AI 的租约按倍速放大。

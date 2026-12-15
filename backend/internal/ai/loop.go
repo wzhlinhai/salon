@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -396,6 +397,23 @@ func (l *Loop) execute(ctx context.Context, history []Message, call ToolCall, co
 	return result
 }
 
+// knownToolName 报告 name 是否是本次运行实际提供给模型的工具（含按需取用的起草工具和配置的外部工具）。
+func (l *Loop) knownToolName(name string) bool {
+	if slices.ContainsFunc(l.Tools, func(tool ops.Tool) bool { return tool.Name == name }) ||
+		slices.ContainsFunc(l.Deferred, func(tool ops.Tool) bool { return tool.Name == name }) {
+		return true
+	}
+	return l.MCP != nil && slices.Contains(l.MCP.Names(), name)
+}
+
+// telemetryToolName 把模型自己编出来的工具名并入一个 other 桶，不把任意字符串写成指标标签或遥测行里的新名字。
+func (l *Loop) telemetryToolName(name string) string {
+	if l.knownToolName(name) {
+		return name
+	}
+	return "other"
+}
+
 // recordToolCall 把一次工具调用的零隐私指标交给 ToolRecord；缓存回放不重复记。
 func (l *Loop) recordToolCall(ctx context.Context, call ToolCall, result ToolResult, latency time.Duration) {
 	if l.ToolRecord == nil {
@@ -426,7 +444,7 @@ func (l *Loop) recordToolCall(ctx context.Context, call ToolCall, result ToolRes
 		RunKind:        runKind,
 		ConversationID: l.ConversationID,
 		SessionID:      l.Meta.SessionID,
-		ToolName:       call.Name,
+		ToolName:       l.telemetryToolName(call.Name),
 		Channel:        normalizeToolChannel(l.ToolChannel, runKind),
 		OK:             ok,
 		ErrorKind:      errorKind,

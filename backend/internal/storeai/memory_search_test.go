@@ -108,7 +108,7 @@ func TestSearchKnowledgeRankingAuthorityRecencyAndXML(t *testing.T) {
 		t.Fatalf("XML leaked raw phone number: %s", xml)
 	}
 	for _, want := range []string{
-		`<knowledge_results query="储值卡折扣规则[手机号]" category="all" total_hits="4" returned="3" truncated="true">`,
+		`<knowledge_results query="储值卡折扣规则 [手机号]" category="all" total_hits="4" returned="3" truncated="true">`,
 		`source="instructions.md" category="policy"`,
 		`source="topics/vip-rules.md" category="topic"`,
 		`section="储值卡折扣规则"`,

@@ -338,10 +338,10 @@ func TestAlertToolErrorRate(t *testing.T) {
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 0)
 
-	sessionID := env.toolSession(t, storeID, "create_member", 20, 10, at(alertDay1, 11, 30)) // 刚好 20 次、50%
+	sessionID := env.toolSession(t, storeID, "create_customer", 20, 10, at(alertDay1, 11, 30)) // 刚好 20 次、50%
 	env.tick(t, alertDay1, 12)
 	bodies := env.requireAlerts(t, 1)
-	if !strings.Contains(bodies[0], "create_member") || !strings.Contains(bodies[0], "20 次") || !strings.Contains(bodies[0], "AI 运行记录") {
+	if !strings.Contains(bodies[0], "create_customer") || !strings.Contains(bodies[0], "20 次") || !strings.Contains(bodies[0], "AI 运行记录") {
 		t.Fatalf("body = %q", bodies[0])
 	}
 	env.tick(t, alertDay1, 13)
@@ -350,10 +350,10 @@ func TestAlertToolErrorRate(t *testing.T) {
 	// 工具好了（这组调用落在 24 小时窗口之外）后恢复；再坏一次再提醒。
 	env.exec(t, `UPDATE ai_tool_calls SET called_at = $2 WHERE session_id = $1`, sessionID, at("2026-11-20", 10, 0))
 	env.tick(t, alertDay1, 14)
-	if env.states(t, storeID)["tool_errors:create_member"] {
+	if env.states(t, storeID)["tool_errors:create_customer"] {
 		t.Fatal("tool alert must recover")
 	}
-	env.toolSession(t, storeID, "create_member", 30, 30, at(alertDay1, 14, 30))
+	env.toolSession(t, storeID, "create_customer", 30, 30, at(alertDay1, 14, 30))
 	env.tick(t, alertDay1, 15)
 	env.requireAlerts(t, 2)
 }
@@ -364,8 +364,13 @@ func TestAlertToolNamesThatCouldCarryPersonalDataAreNotReported(t *testing.T) {
 	env.toolSession(t, storeID, "13800000001", 30, 30, at(alertDay1, 10, 30))
 	env.toolSession(t, storeID, "张先生查询", 30, 30, at(alertDay1, 10, 30))
 	env.toolSession(t, storeID, "a13800000001", 30, 30, at(alertDay1, 10, 30))
+	// 语法完全合法但不在本次运行工具目录里的模型自选名字，同样不能变成告警状态。
+	env.toolSession(t, storeID, "made_up_tool", 30, 30, at(alertDay1, 10, 30))
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 0)
+	if states := env.states(t, storeID); len(states) != 0 {
+		t.Fatalf("unknown tool name created alert states: %v", states)
+	}
 }
 
 func TestAlertFailedEvents(t *testing.T) {
@@ -552,7 +557,7 @@ func TestAlertsOfOneStoreDoNotAffectAnother(t *testing.T) {
 	other := env.otherStore(t)
 	env.failedEvents(t, other, 6, at(alertDay1, 9, 0))
 	env.drafts(t, other, 12, 12, 0, at("2026-11-24", 10, 0))
-	env.toolSession(t, other, "create_member", 40, 40, at(alertDay1, 10, 30))
+	env.toolSession(t, other, "create_customer", 40, 40, at(alertDay1, 10, 30))
 	env.retryingEvent(t, other)
 	env.chatTurns(t, other, 30, 2000, at("2026-11-23", 10, 0))
 	env.chatTurns(t, other, 12, 9000, at(alertDay1, 10, 30))
@@ -563,7 +568,7 @@ func TestAlertsOfOneStoreDoNotAffectAnother(t *testing.T) {
 		t.Fatalf("main store states = %v", states)
 	}
 	otherStates := env.states(t, other)
-	for _, metric := range []string{"failed_events", "draft_rejections", "tool_errors:create_member", "retrying_events", "answer_latency"} {
+	for _, metric := range []string{"failed_events", "draft_rejections", "tool_errors:create_customer", "retrying_events", "answer_latency"} {
 		if !otherStates[metric] {
 			t.Fatalf("other store states = %v, want %s active", otherStates, metric)
 		}
@@ -586,7 +591,7 @@ func TestAlertTextHasNoCustomerNameOrPhone(t *testing.T) {
 	env.failedEvents(t, storeID, 4, at(alertDay1, 9, 0))
 	env.retryingEvent(t, storeID)
 	env.drafts(t, storeID, 12, 12, 0, at("2026-11-24", 10, 0))
-	env.toolSession(t, storeID, "create_member", 30, 30, at(alertDay1, 10, 30))
+	env.toolSession(t, storeID, "create_customer", 30, 30, at(alertDay1, 10, 30))
 	env.chatTurns(t, storeID, 30, 2000, at("2026-11-23", 10, 0))
 	env.chatTurns(t, storeID, 12, 9000, at(alertDay1, 10, 30))
 	env.tick(t, alertDay1, 11)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -191,10 +192,11 @@ func (r *MCPRun) call(ctx context.Context, call ToolCall) (json.RawMessage, erro
 	if err := decoder.Decode(&arguments); err != nil || arguments == nil || decoder.More() {
 		return nil, ops.Rule("工具参数不是 JSON 对象")
 	}
-	// 逐个字符串检查，再把全部字符串连起来检查一次，拆开传的手机号和姓名也拦得住。
-	texts := argumentStrings(nil, arguments)
-	if len(texts) > 1 {
-		texts = append(texts, strings.Join(texts, ""))
+	// 键名和值分开收集：值按原顺序串起来再检查一次，拆进多个字段的姓名、手机号也不会被键名隔断。
+	keys, values := argumentStrings(nil, nil, arguments)
+	texts := append(append([]string(nil), keys...), values...)
+	if len(values) > 1 {
+		texts = append(texts, strings.Join(values, ""))
 	}
 	if err := r.check(ctx, texts); err != nil {
 		return nil, err
@@ -233,22 +235,28 @@ func (r *MCPRun) send(ctx context.Context, tool mcpTool, arguments map[string]an
 	return session.CallTool(ctx, &mcpsdk.CallToolParams{Name: tool.remote, Arguments: arguments})
 }
 
-// argumentStrings 收集参数里的全部字符串（含对象的键和数字的文字，数字手机号也要拦）。
-func argumentStrings(out []string, value any) []string {
+// argumentStrings 分别收集参数里的全部键名和全部值（含对象值里的键名和数字的文字，数字手机号也要拦）。
+func argumentStrings(keys, values []string, value any) ([]string, []string) {
 	switch v := value.(type) {
 	case string:
-		out = append(out, v)
+		values = append(values, v)
 	case json.Number:
-		out = append(out, v.String())
+		values = append(values, v.String())
 	case []any:
 		for _, item := range v {
-			out = argumentStrings(out, item)
+			keys, values = argumentStrings(keys, values, item)
 		}
 	case map[string]any:
-		for key, item := range v {
-			out = append(out, key)
-			out = argumentStrings(out, item)
+		// 固定按字段名排序，值拼接的顺序不随 Go map 遍历随机变化；跨字段拆开的姓名、号码才能稳定重建。
+		names := make([]string, 0, len(v))
+		for key := range v {
+			names = append(names, key)
+		}
+		slices.Sort(names)
+		for _, key := range names {
+			keys = append(keys, key)
+			keys, values = argumentStrings(keys, values, v[key])
 		}
 	}
-	return out
+	return keys, values
 }

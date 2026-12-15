@@ -1,6 +1,7 @@
 package metrics_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,4 +96,24 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestToolCallMetricSeriesAreBounded(t *testing.T) {
+	reg := metrics.New()
+	for i := range 400 {
+		reg.ObserveToolCall(fmt.Sprintf("model_chosen_%d", i), "ai_chat", true, "none")
+	}
+	var out strings.Builder
+	if err := reg.WritePrometheus(&out); err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "salon_ai_tool_calls_total{") {
+			lines++
+		}
+	}
+	if lines > 256 {
+		t.Fatalf("tool call metric series = %d, want at most 256", lines)
+	}
 }

@@ -287,6 +287,10 @@ func repayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (*Debt, err
 	if err != nil {
 		return nil, err
 	}
+	// 等待欠款行锁期间可能已经跨日并封账，拿到共享封账锁后再查一次。
+	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
+		return nil, err
+	}
 	if err := env.Q.CreateDebtRepayment(ctx, dbgen.CreateDebtRepaymentParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, DebtID: row.ID, Amount: in.Amount, Method: in.Method, BusinessDate: pgtype.Date{Time: day, Valid: true}, RepaidBy: env.Caller.StaffID}); err != nil {
 		return nil, err
 	}

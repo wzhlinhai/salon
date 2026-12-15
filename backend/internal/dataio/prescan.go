@@ -13,6 +13,11 @@ import (
 
 const (
 	errUnsupportedStructure = "Excel 文件结构不受支持"
+	errPrescanTooLarge      = "Excel 文件解压后过大"
+
+	// 关系和工作表的元数据只用于定位业务表；这些表本身也有明确上限，避免先把一个巨型 XML 读进内存。
+	maxRelationships  = 4096
+	maxWorkbookSheets = 4096
 
 	sourceRelationshipOfficeDocument       = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 	strictSourceRelationshipOfficeDocument = "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"
@@ -42,8 +47,9 @@ func readUpload(r io.Reader) ([]byte, error) {
 }
 
 type countingReader struct {
-	r io.Reader
-	n int64
+	r       io.Reader
+	n       int64
+	charged int64
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
@@ -53,6 +59,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // prescanWorkbook 在 excelize 解析前扫描规范布局中的共享字符串和四张业务表。
+// 所有 prescan 打开的 zip 部件共用一个解压字节预算，不能只限制共享字符串、把其他 XML 留到 excelize 的大小限制生效前。
 func prescanWorkbook(data []byte) error {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -62,16 +69,17 @@ func prescanWorkbook(data []byte) error {
 	if err != nil {
 		return err
 	}
-	workbook, err := canonicalWorkbook(parts)
+	budget := &prescanBudget{left: MaxUnzipBytes}
+	workbook, err := canonicalWorkbook(parts, budget)
 	if err != nil {
 		return err
 	}
 	if sst := parts["xl/sharedStrings.xml"]; sst != nil {
-		if err := scanSharedStrings(sst); err != nil {
+		if err := scanSharedStrings(sst, budget); err != nil {
 			return err
 		}
 	}
-	sheets, err := businessSheetParts(parts, workbook)
+	sheets, err := businessSheetParts(parts, workbook, budget)
 	if err != nil {
 		return err
 	}
@@ -84,10 +92,38 @@ func prescanWorkbook(data []byte) error {
 		if f == nil {
 			continue
 		}
-		if err := scanWorksheet(f, name); err != nil {
+		if err := scanWorksheet(f, name, budget); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// prescanBudget 是所有 prescan 解压操作共享的字节预算；读取时按已消费字节扣减，超限时在继续积累前拒绝。
+type prescanBudget struct{ left int64 }
+
+func (b *prescanBudget) openPart(f *zip.File) (io.ReadCloser, *countingReader, error) {
+	if b.left <= 0 {
+		return nil, nil, badFile(errPrescanTooLarge)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, nil, badFile("无法读取 Excel 文件")
+	}
+	return rc, &countingReader{r: io.LimitReader(rc, b.left+1)}, nil
+}
+
+// charge 把这次读取新增的字节从共享预算里扣掉；mc.charged 让同一部件可以按 XML token 增量记账。
+func (b *prescanBudget) charge(c *countingReader) error {
+	delta := c.n - c.charged
+	if delta < 0 {
+		delta = 0
+	}
+	if delta > b.left {
+		return badFile(errPrescanTooLarge)
+	}
+	b.left -= delta
+	c.charged = c.n
 	return nil
 }
 
@@ -111,12 +147,12 @@ func canonicalNameConflict(name string, seen map[string]string) bool {
 	return strings.Contains(name, `\`) || seen[strings.ToLower(name)] != ""
 }
 
-func canonicalWorkbook(parts map[string]*zip.File) (*zip.File, error) {
+func canonicalWorkbook(parts map[string]*zip.File, budget *prescanBudget) (*zip.File, error) {
 	rels, ok := parts["_rels/.rels"]
 	if !ok {
 		return nil, badFile(errUnsupportedStructure)
 	}
-	relationships, err := readRelationships(rels)
+	relationships, err := readRelationships(rels, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -141,16 +177,19 @@ func canonicalWorkbook(parts map[string]*zip.File) (*zip.File, error) {
 	return workbook, nil
 }
 
-func readRelationships(f *zip.File) ([]relationship, error) {
-	rc, err := f.Open()
+func readRelationships(f *zip.File, budget *prescanBudget) ([]relationship, error) {
+	rc, counter, err := budget.openPart(f)
 	if err != nil {
-		return nil, badFile("无法读取 Excel 文件")
+		return nil, err
 	}
 	defer func() { _ = rc.Close() }()
 	out := []relationship{}
-	decoder := xml.NewDecoder(rc)
+	decoder := xml.NewDecoder(counter)
 	for {
 		token, err := decoder.Token()
+		if err := budget.charge(counter); err != nil {
+			return nil, err
+		}
 		if err == io.EOF {
 			break
 		}
@@ -161,6 +200,9 @@ func readRelationships(f *zip.File) ([]relationship, error) {
 		if !ok || start.Name.Local != "Relationship" {
 			continue
 		}
+		if len(out) >= maxRelationships {
+			return nil, badFile(errUnsupportedStructure)
+		}
 		out = append(out, relationship{
 			id:     attrValue(start.Attr, "Id"),
 			kind:   attrValue(start.Attr, "Type"),
@@ -170,16 +212,19 @@ func readRelationships(f *zip.File) ([]relationship, error) {
 	return out, nil
 }
 
-func readWorkbookSheets(workbook *zip.File) ([]sheetRef, error) {
-	rc, err := workbook.Open()
+func readWorkbookSheets(workbook *zip.File, budget *prescanBudget) ([]sheetRef, error) {
+	rc, counter, err := budget.openPart(workbook)
 	if err != nil {
-		return nil, badFile("无法读取 Excel 文件")
+		return nil, err
 	}
 	defer func() { _ = rc.Close() }()
 	out := []sheetRef{}
-	decoder := xml.NewDecoder(rc)
+	decoder := xml.NewDecoder(counter)
 	for {
 		token, err := decoder.Token()
+		if err := budget.charge(counter); err != nil {
+			return nil, err
+		}
 		if err == io.EOF {
 			break
 		}
@@ -192,14 +237,17 @@ func readWorkbookSheets(workbook *zip.File) ([]sheetRef, error) {
 		}
 		name := attrValue(start.Attr, "name")
 		if name != "" {
+			if len(out) >= maxWorkbookSheets {
+				return nil, badFile(errUnsupportedStructure)
+			}
 			out = append(out, sheetRef{name: name, rid: attrValue(start.Attr, "id")})
 		}
 	}
 	return out, nil
 }
 
-func businessSheetParts(parts map[string]*zip.File, workbook *zip.File) (map[string]string, error) {
-	refs, err := readWorkbookSheets(workbook)
+func businessSheetParts(parts map[string]*zip.File, workbook *zip.File, budget *prescanBudget) (map[string]string, error) {
+	refs, err := readWorkbookSheets(workbook, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +275,7 @@ func businessSheetParts(parts map[string]*zip.File, workbook *zip.File) (map[str
 	if !ok {
 		return nil, badFile(errUnsupportedStructure)
 	}
-	rels, err := readRelationships(relsFile)
+	rels, err := readRelationships(relsFile, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -277,18 +325,20 @@ func attrValue(attrs []xml.Attr, name string) string {
 	return ""
 }
 
-func scanSharedStrings(f *zip.File) error {
-	rc, err := f.Open()
+func scanSharedStrings(f *zip.File, budget *prescanBudget) error {
+	rc, counter, err := budget.openPart(f)
 	if err != nil {
-		return badFile("无法读取 Excel 文件")
+		return err
 	}
 	defer func() { _ = rc.Close() }()
-	counter := &countingReader{r: rc}
 	decoder := xml.NewDecoder(io.LimitReader(counter, MaxSharedStringsBytes+1))
 	inSI, inText := false, false
 	phonetic, length := 0, 0
 	for {
 		token, err := decoder.Token()
+		if err := budget.charge(counter); err != nil {
+			return err
+		}
 		if err == io.EOF {
 			break
 		}
@@ -342,13 +392,13 @@ func checkSharedStringsBytes(n int64) error {
 	return nil
 }
 
-func scanWorksheet(f *zip.File, sheet string) error {
-	rc, err := f.Open()
+func scanWorksheet(f *zip.File, sheet string, budget *prescanBudget) error {
+	rc, counter, err := budget.openPart(f)
 	if err != nil {
-		return badFile("无法读取 Excel 文件")
+		return err
 	}
 	defer func() { _ = rc.Close() }()
-	decoder := xml.NewDecoder(rc)
+	decoder := xml.NewDecoder(counter)
 	var (
 		row, cellRow                      int64
 		previousColumn, cellColumn        int
@@ -358,6 +408,9 @@ func scanWorksheet(f *zip.File, sheet string) error {
 	)
 	for {
 		token, err := decoder.Token()
+		if err := budget.charge(counter); err != nil {
+			return err
+		}
 		if err == io.EOF {
 			break
 		}

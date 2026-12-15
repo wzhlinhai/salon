@@ -190,12 +190,12 @@ func mustJSON(t *testing.T, v any) []byte {
 	return out
 }
 
-func TestDeidentifyMasksPhonesOnlyOutsideAssistantMessages(t *testing.T) {
+func TestDeidentifyMasksPhonesInAssistantMessagesAndToolArguments(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "测试顾客甲"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
 	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleUser, Content: "号码 13812345678"},
-		{Role: ai.RoleAssistant, Content: "测试顾客甲 的号码 13812345678"},
+		{Role: ai.RoleAssistant, Content: "测试顾客甲 的号码 13812345678", ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"phone":"13812345678"}`}}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -204,8 +204,11 @@ func TestDeidentifyMasksPhonesOnlyOutsideAssistantMessages(t *testing.T) {
 	if sent[0].Content != "号码 138****5678" {
 		t.Errorf("user phone = %q", sent[0].Content)
 	}
-	if sent[1].Content != "顾客A 的号码 13812345678" {
+	if sent[1].Content != "顾客A 的号码 138****5678" {
 		t.Errorf("assistant message = %q", sent[1].Content)
+	}
+	if sent[1].ToolCalls[0].Arguments != `{"phone":"138****5678"}` {
+		t.Errorf("assistant tool arguments = %q", sent[1].ToolCalls[0].Arguments)
 	}
 }
 
@@ -482,6 +485,21 @@ func TestDeidentifyPureDigitNamesStillMaskInStringsAndProse(t *testing.T) {
 		sent, _ := chatWith(t, "dd", []ai.Message{{Role: ai.RoleUser, Content: in}})
 		if sent[0].Content != want {
 			t.Errorf("non-digit ASCII %q -> %q, want %q", in, sent[0].Content, want)
+		}
+	}
+}
+
+func TestDeidentifyMasksAlternatePhoneFormats(t *testing.T) {
+	book := &fakeBook{}
+	for _, phone := range []string{"１３８００１３８０００", "138.0013.8000", "138 00138000", "138_0013_8000"} {
+		inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
+		_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "备注 电话 " + phone + " 到店"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := inner.got[0][0].Content
+		if strings.Contains(got, phone) || !strings.Contains(got, "****") {
+			t.Errorf("phone %q reached the model unmasked: %q", phone, got)
 		}
 	}
 }

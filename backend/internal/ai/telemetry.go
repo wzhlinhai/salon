@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,6 +44,19 @@ const (
 	ToolOutcomeConflict = "conflict"
 	ToolOutcomeError    = "error"
 )
+
+var toolCallNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
+
+func normalizeToolCallName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "unknown"
+	}
+	if !toolCallNamePattern.MatchString(name) {
+		return "other"
+	}
+	return name
+}
 
 // ToolCallEvent 是一次 AI 工具调用的零隐私遥测记录，不携带顾客姓名、手机号、提示词或参数原文。
 type ToolCallEvent struct {
@@ -84,10 +98,7 @@ func InsertToolCall(ctx context.Context, q *dbgen.Queries, event ToolCallEvent) 
 	if runKind == "" {
 		runKind = RunKindChat
 	}
-	toolName := strings.TrimSpace(event.ToolName)
-	if toolName == "" {
-		toolName = "unknown"
-	}
+	toolName := normalizeToolCallName(event.ToolName)
 	channel := normalizeToolChannel(event.Channel, runKind)
 	errorKind := normalizeToolErrorKind(event.ErrorKind, event.OK)
 	outcome := normalizeToolOutcome(event.Outcome, event.OK)

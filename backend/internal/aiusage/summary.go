@@ -43,7 +43,7 @@ type UsageFigures struct {
 
 // UsageKindFigures 是一种运行的用量。
 type UsageKindFigures struct {
-	RunKind string `json:"run_kind" enum:"chat,store,staff,digest,classifier,compaction,memory,delegate"`
+	RunKind string `json:"run_kind" enum:"chat,store,staff,digest,classifier,compaction,memory,delegate,online_eval"`
 	UsageFigures
 }
 

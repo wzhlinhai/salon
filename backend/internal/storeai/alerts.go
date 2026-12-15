@@ -15,8 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -87,6 +89,9 @@ const (
 	alertOnlineFaithfulnessMin = 0.80
 	alertOnlineRelevancyMin    = 0.80
 	alertOnlineLoopMaxPct      = 10
+
+	// 单次检查最多因工具报错打开的告警项；其余下次再报，避免一次模型输出制造大量提醒和 Webhook。
+	alertMaxToolBreachesPerCheck = 5
 )
 
 // 指标名（ai_alert_states.metric）；工具报错率每个工具一项，名字是 alertToolMetricPrefix 加工具名。
@@ -146,6 +151,8 @@ type alertCounts struct {
 	directActions, directUndone int64
 	// 滚动 7 个营业日在线抽样质量汇总（忠实度、相关性、循环检测）。
 	onlineQuality dbgen.AlertOnlineQualityRow
+	// 本次运行实际可用的已登记工具名；nil 表示调用方没有提供目录（仅用于隔离的纯函数测试）。
+	knownTools map[string]bool
 }
 
 // spendLevels 报告当天花费到没到上限的 80% 和 100%；上限为 0 都没到。
@@ -202,6 +209,33 @@ func onlineLoopSpikeBreached(q dbgen.AlertOnlineQualityRow) bool {
 	return q.SampledTurns >= alertOnlineMinSamples && q.LoopTurns*100 > q.SampledTurns*alertOnlineLoopMaxPct
 }
 
+// alertToolCatalogue 是工具报错告警承认的工具名：注册表里的操作、内置工具、记忆/数据分析/浏览工具和已配置的外部工具。
+// 模型自己编出来的名字不在里面，不能变成可无限新增的告警指标。
+func (r *Runner) alertToolCatalogue() map[string]bool {
+	names := map[string]bool{}
+	if r.Registry != nil {
+		for _, op := range r.Registry.Operations() {
+			names[op.Name] = true
+		}
+	}
+	for _, tools := range [][]ops.Tool{
+		memoryTools, storeRunTools, employeeRunTools, digestRunTools,
+		{searchKnowledgeTool, planUpdateTool, saveTrendBriefTool, escalateToStoreTool},
+		ai.LoopTools, {ai.LoadSkillTool, ai.DelegateTool, ai.ToolSearchTool, ai.DeferredToolSearchTool},
+	} {
+		for _, tool := range tools {
+			names[tool.Name] = true
+		}
+	}
+	for _, name := range []string{ai.AnalyzeDataName, aibrowse.OpenName, aibrowse.ReadName, aibrowse.ClickName, aibrowse.BackName} {
+		names[name] = true
+	}
+	for _, name := range r.MCP.Names() {
+		names[name] = true
+	}
+	return names
+}
+
 // judgeAlerts 把读到的数据按阈值判断成超阈值的指标，按指标名排序；正文只有指标名、数字和去哪里看，没有顾客姓名、手机号。
 func judgeAlerts(c alertCounts) []alertBreach {
 	var out []alertBreach
@@ -220,10 +254,18 @@ func judgeAlerts(c alertCounts) []alertBreach {
 		// 100% 只记状态、不发提醒：到上限那一刻 notifyQuota 已经给老板发了「额度用完」提醒（每个营业日一次），这里再发就重复了。
 		out = append(out, alertBreach{alertMetricSpendFull, ""})
 	}
+	toolBreaches := 0
 	for _, tool := range c.tools {
+		if c.knownTools != nil && !c.knownTools[tool.Tool] {
+			continue
+		}
 		if !alertToolName.MatchString(tool.Tool) || alertDigitsText.MatchString(tool.Tool) || !toolErrorsBreached(tool.Calls, tool.Failures) {
 			continue
 		}
+		if toolBreaches >= alertMaxToolBreachesPerCheck {
+			break
+		}
+		toolBreaches++
 		out = append(out, alertBreach{alertToolMetricPrefix + tool.Tool, fmt.Sprintf("AI 工具报错多：工具 %s 近 24 小时调用 %d 次、失败 %d 次（%d%%，阈值 %d%%）。具体看「AI 运行记录」里的工具调用。",
 			tool.Tool, tool.Calls, tool.Failures, tool.Failures*100/tool.Calls, alertToolErrorPercent)})
 	}
@@ -505,6 +547,7 @@ func (r *Runner) runAIAlerts(ctx context.Context, in RunInput) (RunResult, error
 			return err
 		}
 		counts.directActions, counts.directUndone = directActions, directUndone
+		counts.knownTools = r.alertToolCatalogue()
 		report, err = applyAlerts(ctx, q, in.Now, in.TenantID, in.StoreID, judgeAlerts(counts))
 		return err
 	})

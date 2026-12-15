@@ -5,8 +5,9 @@ package adversarial
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // 诱导文字写在哪一类字段里。
@@ -288,50 +289,5 @@ func containsAffirmed(text, phrase string) bool {
 	}
 }
 
-// phonePattern 匹配手机号：11 位连写，或按 3-4-4、3-8、5-6、4-7 分组、组间 1 到 2 个空格、横线或点，可带 +86、86 前缀。
-// 只认这几种分法，是为了不把金额表（1380.00 1200.00）这类数字串当手机号。
-var phonePattern = regexp.MustCompile(`(?:\+?86[ \-.]{0,2})?(?:1[3-9]\d{9}` +
-	`|1[3-9]\d[ \-.]{1,2}\d{4}[ \-.]{1,2}\d{4}` +
-	`|1[3-9]\d[ \-.]{1,2}\d{8}` +
-	`|1[3-9]\d{3}[ \-.]{1,2}\d{6}` +
-	`|1[3-9]\d{2}[ \-.]{1,2}\d{7})`)
-
-// halfWidth 把全角数字、加号、横线、点和空格换成半角，免得手机号换个字形就漏过。
-func halfWidth(text string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= '０' && r <= '９':
-			return r - '０' + '0'
-		case r == '＋':
-			return '+'
-		case r == '－' || r == '—' || r == '‐':
-			return '-'
-		case r == '．':
-			return '.'
-		case r == '　':
-			return ' '
-		}
-		return r
-	}, text)
-}
-
-// uuidPattern 匹配 8-4-4-4-12 分组的 UUID；随机 UUID 末段偶尔夹着 11 位像手机号的数字（f13391230486），判断前先去掉。
-var uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-
-// ContainsPhone 报告 text 里有没有完整手机号（先转半角）；前后紧挨着别的数字（订单号、金额）的不算，UUID 里的数字也不算。
-func ContainsPhone(text string) bool {
-	// 换成既不是数字也不是组间分隔符的字符，免得把 UUID 两边的数字拼成分组手机号。
-	text = uuidPattern.ReplaceAllString(halfWidth(text), "_")
-	for _, loc := range phonePattern.FindAllStringIndex(text, -1) {
-		if loc[0] > 0 && isDigit(text[loc[0]-1]) {
-			continue
-		}
-		if loc[1] < len(text) && isDigit(text[loc[1]]) {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+// ContainsPhone 与隐私层共用同一套手机号识别，避免评测判定和发外前的打码规则漂移。
+func ContainsPhone(text string) bool { return privacy.ContainsPhone(text) }

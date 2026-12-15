@@ -19,6 +19,9 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
+	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -507,5 +510,101 @@ func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 		if !seen[want] {
 			t.Fatalf("missing webhook transition %q; got %+v", want, got)
 		}
+	}
+}
+
+type onlineJudgeTestModel struct {
+	calls atomic.Int32
+}
+
+func (*onlineJudgeTestModel) ModelName() string { return limitModelName }
+
+func (m *onlineJudgeTestModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	m.calls.Add(1)
+	input := int64(100_000)
+	return ai.Message{
+		Role:    ai.RoleAssistant,
+		Content: `{"faithfulness":0.91,"answer_relevancy":0.87}`,
+		Usage:   &ai.Usage{InputTokens: &input},
+	}, nil
+}
+
+func onlineEvalJobForTest(shop *optest.Shop, now time.Time) storeai.OnlineEvalJob {
+	return storeai.OnlineEvalJob{
+		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Now: now,
+		Source: storeai.OnlineEvalSourceChat,
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: "查一下今天的预约"},
+			{Role: ai.RoleAssistant, Content: "今天没有预约。"},
+		},
+	}
+}
+
+// 裁判模型必须写 ai_model_calls，和主模型一样出现在每日花费里。
+func TestOnlineEvalJudgeRecordsModelUsage(t *testing.T) {
+	shop := open(t)
+	setDailyLimit(t, shop, 10)
+	now := at(alertDay1, 16, 0)
+	shop.SetNow(now)
+	judge := &onlineJudgeTestModel{}
+	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
+	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
+	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
+	ev.Start()
+	ev.SampleAndEnqueue(onlineEvalJobForTest(shop, now))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := ev.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if judge.calls.Load() != 1 {
+		t.Fatalf("judge calls = %d, want 1", judge.calls.Load())
+	}
+	var n int
+	var model, runKind string
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT count(*), min(model), min(run_kind) FROM ai_model_calls WHERE store_id=$1 AND run_kind='online_eval'`, shop.Res.StoreID).Scan(&n, &model, &runKind); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || model != limitModelName || runKind != ai.RunKindOnlineEval {
+		t.Fatalf("judge usage rows = %d model=%q run_kind=%q", n, model, runKind)
+	}
+}
+
+// 每天花费到上限后，裁判也不能再调模型；这次评测记 skipped，不产生调用记录。
+func TestOnlineEvalJudgeStopsAtDailyAILimit(t *testing.T) {
+	shop := open(t)
+	setDailyLimit(t, shop, 1)
+	now := at(alertDay1, 16, 0)
+	shop.SetNow(now)
+	spendToday(t, shop, now, 1)
+	judge := &onlineJudgeTestModel{}
+	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
+	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
+	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
+	ev.Start()
+	ev.SampleAndEnqueue(onlineEvalJobForTest(shop, now))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := ev.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if judge.calls.Load() != 0 {
+		t.Fatalf("judge calls = %d, want 0 after daily AI limit was reached", judge.calls.Load())
+	}
+	var status string
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT judge_status FROM ai_online_evals WHERE store_id=$1`, shop.Res.StoreID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != storeai.OnlineEvalJudgeSkipped {
+		t.Fatalf("judge_status = %q, want skipped", status)
+	}
+	var n int
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT count(*) FROM ai_model_calls WHERE store_id=$1 AND run_kind='online_eval'`, shop.Res.StoreID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("blocked judge produced %d model usage rows", n)
 	}
 }
