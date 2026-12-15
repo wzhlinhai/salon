@@ -453,3 +453,61 @@ func TestCompactOffloadsBulkyToolCallArgumentsBeforeSummarizing(t *testing.T) {
 		t.Fatal("original messages slice was mutated")
 	}
 }
+
+// 60%–80% 预算控制：
+// 1) 超过软预算（65%）但未超过硬预算（80%）时，主动裁剪旧工具输出并保留最近 KeepRecentToolResults 条，不触发摘要；
+// 2) 超过硬预算（80%）且裁剪后仍超限时，触发 Tier-3 旧轮次摘要；
+// 3) 大上下文模型（如 1M）按 EffectiveWindow 封顶预算窗口，防止长上下文注意力稀释。
+func TestCompactSoftAndHardBudgetControl(t *testing.T) {
+	cfg := ai.CompactConfig{
+		Window:            1_000_000,
+		EffectiveWindow:   2000,
+		Reserve:           200,
+		KeepRecent:        300,
+		SoftBudgetPercent: 65, // 1300
+		HardBudgetPercent: 80, // 1600
+	}
+	if cfg.BudgetWindow() != 2000 || cfg.SoftLimit() != 1300 || cfg.HardLimit() != 1600 {
+		t.Fatalf("limits = window:%d soft:%d hard:%d, want 2000/1300/1600", cfg.BudgetWindow(), cfg.SoftLimit(), cfg.HardLimit())
+	}
+
+	// 场景 A：总估算约 1460（73% > 65% 软预算，<= 80% 硬预算）→ 只做旧工具结果裁剪，不调用摘要模型。
+	softMsgs := []ai.Message{
+		{Role: ai.RoleSystem, Content: "系"}, userN(10),
+		callsN("c1", "c2"), toolResultN("c1", 600), toolResultN("c2", 600),
+		callsN("c3", "c4", "c5"), toolResultN("c3", 60), toolResultN("c4", 60), toolResultN("c5", 60),
+	}
+	model := &summaryModel{}
+	c := &ai.Compactor{Config: cfg, Model: model}
+	out, compaction, err := c.Compact(context.Background(), softMsgs, readTool)
+	if err != nil || compaction != nil || len(model.requests) != 0 {
+		t.Fatalf("soft budget triggered summary unexpectedly: compaction=%v err=%v calls=%d", compaction, err, len(model.requests))
+	}
+	if !strings.HasPrefix(toolMessage(out, "c1").Content, "（已省略") {
+		t.Fatalf("c1 was not elided at soft budget (73%%): %q", toolMessage(out, "c1").Content)
+	}
+	for _, kept := range []string{"c3", "c4", "c5"} {
+		if len([]rune(toolMessage(out, kept).Content)) != 60 {
+			t.Fatalf("recent tool result %s was modified: %q", kept, toolMessage(out, kept).Content)
+		}
+	}
+
+	// 场景 B：总估算超过 80% 硬预算（1600）且无法靠旧结果裁剪降到硬预算以下 → 触发 Tier-3 摘要。
+	hardMsgs := []ai.Message{
+		{Role: ai.RoleSystem, Content: "系"},
+		userN(500), answerN(500), userN(500), answerN(300),
+	}
+	out, compaction, err = c.Compact(context.Background(), hardMsgs, nil)
+	if err != nil || compaction == nil || len(model.requests) != 1 {
+		t.Fatalf("hard budget did not trigger summary: compaction=%v err=%v calls=%d", compaction, err, len(model.requests))
+	}
+	if !strings.HasPrefix(out[1].Content, ai.SummaryPrefix) {
+		t.Fatalf("expected summary message after hard budget, got %+v", out[1])
+	}
+
+	// 默认 1M 窗口配置必须开启 65%/80% 软硬预算和 EffectiveWindow 封顶。
+	def := ai.DefaultCompactConfig()
+	if def.EffectiveWindow <= 0 || def.EffectiveWindow >= def.Window || def.SoftBudgetPercent != 65 || def.HardBudgetPercent != 80 {
+		t.Fatalf("DefaultCompactConfig = %+v", def)
+	}
+}

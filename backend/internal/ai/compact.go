@@ -25,6 +25,12 @@ const (
 	// DeepSeek 官方定价页 https://api-docs.deepseek.com/quick_start/pricing 写的上下文长度是 1M，
 	// 2026-11-29 核对；取较小的十进制值 1000000，宁早不晚。
 	DefaultContextWindow = 1_000_000
+	// DefaultEffectiveContextWindow 是超大窗口模型（如 1M）默认的有效预算窗口，防止长上下文注意力稀释。
+	DefaultEffectiveContextWindow = 128_000
+	// DefaultSoftBudgetPercent 是默认软预算占比（%）：超过它先主动裁剪旧工具输出并卸载旧笨重参数。
+	DefaultSoftBudgetPercent = 65
+	// DefaultHardBudgetPercent 是默认硬预算占比（%）：超过它触发旧轮次结构化摘要。
+	DefaultHardBudgetPercent = 80
 	// ReserveTokens 是给下一次回复和估算误差留的空位：上下文超过「窗口 − 它」就压缩（照 pi 的 reserveTokens）。
 	ReserveTokens = 16384
 	// KeepRecentTokens 是压缩时保留不动的最近原文量，估算值不少于它（照 pi 的 keepRecentTokens）。
@@ -55,8 +61,8 @@ var (
 
 // modelCompactConfigs 是按模型名覆盖的压缩参数；没列出的模型用 DefaultCompactConfig。只放今天用得到的条目。
 var modelCompactConfigs = map[string]CompactConfig{
-	// 默认模型 deepseek-flash：窗口 1M（见 DefaultContextWindow 的出处）。
-	DefaultModel: {Window: DefaultContextWindow, Reserve: ReserveTokens, KeepRecent: KeepRecentTokens},
+	// 默认模型 deepseek-flash：窗口 1M，有效预算窗口 128K，65% 软预算 / 80% 硬预算防注意力稀释。
+	DefaultModel: DefaultCompactConfig(),
 }
 
 // CompactConfigFor 返回模型名对应的压缩配置：表里有就用表里的，没有用 DefaultCompactConfig。
@@ -67,16 +73,62 @@ func CompactConfigFor(model string) CompactConfig {
 	return DefaultCompactConfig()
 }
 
-// CompactConfig 是上下文压缩的三个数：窗口、预留量、保留的最近原文量。全零值表示用默认值。
+// CompactConfig 是上下文压缩和预算控制参数。全零值表示按模型名取默认配置。
+// SoftBudgetPercent / HardBudgetPercent / EffectiveWindow 为 0 时沿用传统的「Window − Reserve」单阈值，保持调用方显式小窗口配置兼容。
 type CompactConfig struct {
 	Window     int
 	Reserve    int
 	KeepRecent int
+	// EffectiveWindow 是用于防止超大窗口模型注意力稀释的有效窗口上限（token）；0 表示直接使用 Window。
+	EffectiveWindow int
+	// SoftBudgetPercent 是软预算百分比（例如 65）：超过后主动裁剪旧工具结果和旧笨重参数；0 表示与硬阈值一致。
+	SoftBudgetPercent int
+	// HardBudgetPercent 是硬预算百分比（例如 80）：超过后触发旧轮次摘要；0 表示沿用 BudgetWindow - Reserve。
+	HardBudgetPercent int
 }
 
-// DefaultCompactConfig 返回默认的压缩配置：1M 窗口、预留 16384、保留 20000。
+// DefaultCompactConfig 返回默认的压缩配置：1M 物理窗口、128K 有效预算窗口、65% 软预算 / 80% 硬预算、预留 16384、保留 20000。
 func DefaultCompactConfig() CompactConfig {
-	return CompactConfig{Window: DefaultContextWindow, Reserve: ReserveTokens, KeepRecent: KeepRecentTokens}
+	return CompactConfig{
+		Window:            DefaultContextWindow,
+		Reserve:           ReserveTokens,
+		KeepRecent:        KeepRecentTokens,
+		EffectiveWindow:   DefaultEffectiveContextWindow,
+		SoftBudgetPercent: DefaultSoftBudgetPercent,
+		HardBudgetPercent: DefaultHardBudgetPercent,
+	}
+}
+
+// BudgetWindow 返回用于计算预算比例和软硬阈值的有效窗口大小（token）。
+func (c CompactConfig) BudgetWindow() int {
+	w := c.Window
+	if c.EffectiveWindow > 0 && (w <= 0 || c.EffectiveWindow < w) {
+		w = c.EffectiveWindow
+	}
+	return w
+}
+
+// HardLimit 返回触发旧轮次结构化摘要（Tier-3）的 token 上限。
+func (c CompactConfig) HardLimit() int {
+	w := c.BudgetWindow()
+	base := w - c.Reserve
+	if c.HardBudgetPercent > 0 && c.HardBudgetPercent <= 100 {
+		if pct := w * c.HardBudgetPercent / 100; pct < base {
+			return pct
+		}
+	}
+	return base
+}
+
+// SoftLimit 返回触发主动裁剪旧工具输出与卸载旧参数（Tier-1/Tier-2）的 token 上限。
+func (c CompactConfig) SoftLimit() int {
+	hard := c.HardLimit()
+	if c.SoftBudgetPercent > 0 && c.SoftBudgetPercent < 100 {
+		if soft := c.BudgetWindow() * c.SoftBudgetPercent / 100; soft < hard {
+			return soft
+		}
+	}
+	return hard
 }
 
 // resolved 把全零值换成按模型名查到的配置（查不到用默认配置）；显式设过的配置原样用。
@@ -116,13 +168,14 @@ type Compactor struct {
 // tools 的定义计入估算。返回的保留消息清掉了 Usage：它们记的是压缩前的上下文用量，不再适用。
 func (c *Compactor) Compact(ctx context.Context, messages []Message, tools []ops.Tool) ([]Message, *Compaction, error) {
 	cfg := c.Config.resolved(c.Model)
-	limit := cfg.Window - cfg.Reserve
+	softLimit := cfg.SoftLimit()
+	hardLimit := cfg.HardLimit()
 	total := estimateContext(messages, tools)
 	elided := messages
-	if total > limit {
-		elided, total = elideOldResults(messages, tools, total, limit)
+	if total > softLimit {
+		elided, total = elideOldResults(messages, tools, total, softLimit)
 	}
-	if total <= limit {
+	if total <= hardLimit {
 		return elided, nil, nil
 	}
 	// 切点、摘要和保留段都按占位前的原文：摘要要拿到旧结果的数据，保留段也不能把占位写进 history。

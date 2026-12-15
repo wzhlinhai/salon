@@ -53,13 +53,14 @@ type GuardConfig struct {
 type Guard struct {
 	cfg GuardConfig
 
-	mu      sync.Mutex
-	reason  string
-	noticed bool
-	spent   int64
-	cache   map[string]string
-	counts  map[string]int
-	recent  []string
+	mu           sync.Mutex
+	reason       string
+	noticed      bool
+	loopDetected bool
+	spent        int64
+	cache        map[string]string
+	counts       map[string]int
+	recent       []string
 }
 
 // NewGuard 按 cfg 新建一个护栏。
@@ -75,6 +76,16 @@ func (g *Guard) Reason() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.reason
+}
+
+// LoopDetected 报告本次运行期间是否触发过来回打转或重复只读调用上限。
+func (g *Guard) LoopDetected() bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.loopDetected || g.reason == WrapUpLoop
 }
 
 // Enter 进软收尾；已经进了就保持第一个原因。
@@ -187,15 +198,21 @@ func (g *Guard) BeforeCall(call ToolCall) (text string, replay bool) {
 	if len(g.recent) > CycleWindow {
 		g.recent = g.recent[len(g.recent)-CycleWindow:]
 	}
-	if cyclic(g.recent) && g.reason == "" {
-		g.reason = WrapUpLoop
+	if cyclic(g.recent) {
+		g.loopDetected = true
+		if g.reason == "" {
+			g.reason = WrapUpLoop
+		}
 	}
 	if !g.readOnly(call.Name) {
 		return "", false
 	}
 	g.counts[key]++
-	if g.counts[key] >= MaxReadRepeats && g.reason == "" {
-		g.reason = WrapUpLoop
+	if g.counts[key] >= MaxReadRepeats {
+		g.loopDetected = true
+		if g.reason == "" {
+			g.reason = WrapUpLoop
+		}
 	}
 	if g.counts[key] >= 2 {
 		if previous, ok := g.cache[key]; ok {

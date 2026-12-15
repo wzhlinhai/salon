@@ -12,6 +12,142 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const aggregateNightlyDraftFeedback = `-- name: AggregateNightlyDraftFeedback :many
+SELECT
+  operation,
+  status,
+  (params IS DISTINCT FROM original_params)::boolean AS edited,
+  CASE
+    WHEN status <> 'rejected' THEN ''
+    WHEN COALESCE(trim(reject_reason), '') = '' THEN 'unspecified'
+    WHEN reject_reason ~ '(价格|金额|算错|贵|便宜|折扣|抹零)' THEN 'price_or_amount'
+    WHEN reject_reason ~ '(时间|日期|冲突|改期|约满|排班)' THEN 'schedule_or_time'
+    WHEN reject_reason ~ '(人|顾客|错人|发型师|员工|岗位)' THEN 'person_mismatch'
+    WHEN reject_reason ~ '(重复|已有|多开|已经)' THEN 'duplicate'
+    WHEN reject_reason ~ '(取消|不用|不需要|不做|听错|误解)' THEN 'not_needed_or_misunderstood'
+    WHEN reject_reason ~ '(权限|规则|不允许|超限|封账)' THEN 'policy_or_permission'
+    ELSE 'other'
+  END::text AS reason_category,
+  count(*)::bigint AS total
+FROM ai_drafts
+WHERE store_id = $1
+  AND ($2::uuid IS NULL OR initiator = $2)
+  AND status IN ('confirmed', 'rejected')
+  AND decided_at IS NOT NULL
+  AND decided_at >= $3 AND decided_at < $4
+GROUP BY operation, status, edited, reason_category
+ORDER BY operation, status, edited, reason_category
+`
+
+type AggregateNightlyDraftFeedbackParams struct {
+	StoreID uuid.UUID
+	StaffID *uuid.UUID
+	FromAt  pgtype.Timestamptz
+	ToAt    pgtype.Timestamptz
+}
+
+type AggregateNightlyDraftFeedbackRow struct {
+	Operation      string
+	Status         string
+	Edited         bool
+	ReasonCategory string
+	Total          int64
+}
+
+// 夜间业务反馈聚合（零隐私）：按操作名、决定状态、是否被员工改过参数以及归类后的拒绝原因类别汇总草稿结果；
+// 绝不返回 reject_reason 原文、utterance 或 params，杜绝顾客姓名和手机号进入夜间记忆。
+func (q *Queries) AggregateNightlyDraftFeedback(ctx context.Context, arg AggregateNightlyDraftFeedbackParams) ([]AggregateNightlyDraftFeedbackRow, error) {
+	rows, err := q.db.Query(ctx, aggregateNightlyDraftFeedback,
+		arg.StoreID,
+		arg.StaffID,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AggregateNightlyDraftFeedbackRow
+	for rows.Next() {
+		var i AggregateNightlyDraftFeedbackRow
+		if err := rows.Scan(
+			&i.Operation,
+			&i.Status,
+			&i.Edited,
+			&i.ReasonCategory,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const aggregateNightlyRevisitFeedback = `-- name: AggregateNightlyRevisitFeedback :many
+SELECT
+  reason,
+  status,
+  COALESCE(reaction, CASE WHEN status = 'done' THEN 'handled' ELSE 'skipped' END)::text AS reaction_bucket,
+  count(*)::bigint AS total
+FROM ai_revisits
+WHERE store_id = $1
+  AND ($2::uuid IS NULL OR staff_id = $2)
+  AND handled_at IS NOT NULL
+  AND handled_at >= $3 AND handled_at < $4
+GROUP BY reason, status, reaction_bucket
+ORDER BY reason, status, reaction_bucket
+`
+
+type AggregateNightlyRevisitFeedbackParams struct {
+	StoreID uuid.UUID
+	StaffID *uuid.UUID
+	FromAt  pgtype.Timestamptz
+	ToAt    pgtype.Timestamptz
+}
+
+type AggregateNightlyRevisitFeedbackRow struct {
+	Reason         string
+	Status         string
+	ReactionBucket string
+	Total          int64
+}
+
+// 夜间业务反馈聚合（零隐私）：按回访原因、状态和反应类别汇总窗口内已处理的回访条数；
+// 员工收件箱按本人过滤，门店收件箱传 NULL 汇总全店；不返回顾客编号、姓名、手机号或话术正文。
+func (q *Queries) AggregateNightlyRevisitFeedback(ctx context.Context, arg AggregateNightlyRevisitFeedbackParams) ([]AggregateNightlyRevisitFeedbackRow, error) {
+	rows, err := q.db.Query(ctx, aggregateNightlyRevisitFeedback,
+		arg.StoreID,
+		arg.StaffID,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AggregateNightlyRevisitFeedbackRow
+	for rows.Next() {
+		var i AggregateNightlyRevisitFeedbackRow
+		if err := rows.Scan(
+			&i.Reason,
+			&i.Status,
+			&i.ReactionBucket,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getInboxEventSessionMessages = `-- name: GetInboxEventSessionMessages :one
 SELECT s.messages
 FROM ai_inbox_events e

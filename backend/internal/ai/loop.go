@@ -129,11 +129,24 @@ type Loop struct {
 	// Stream 接收这次运行的增量事件：模型文字、开始调工具（只有中文名）、模型调用重试；nil 表示不流式（模型客户端照旧一次返回完整回复）。
 	Stream StreamFunc
 	Hooks
+
+	stats LoopStats
 }
+
+// LoopStats 是一次工具循环的只读运行遥测信号（零隐私，供在线评测与监控消费）。
+type LoopStats struct {
+	PeakContextRatio float64
+	ToolSteps        int
+	Compactions      int
+}
+
+// Stats 返回最近一次 Run 的只读运行遥测统计。
+func (l *Loop) Stats() LoopStats { return l.stats }
 
 // Run 跑循环直到结束，返回最终的 history（调用方交来的 history 加上本次新增的消息）。出错时 history 同样返回，
 // 每条 assistant 工具调用后面都已补齐工具结果，调用方可以照常保存（检查点出错时除外：这一批可能只补了一部分）。
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
+	l.stats = LoopStats{}
 	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
 	continues := 0
 	// 续跑：取过定义的外部工具和按需起草工具从 history 里的 tool_search 调用恢复。
@@ -215,6 +228,7 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 			notice = TruncatedCallNotice
 		}
 		for _, call := range message.ToolCalls {
+			l.stats.ToolSteps++
 			elapsed := stopwatch()
 			result := ToolResult{Blocked: true, Text: notice}
 			if !stopBatch && !truncatedCalls {
@@ -273,6 +287,11 @@ func (l *Loop) compactNow(ctx context.Context, c *Compactor, history []Message, 
 		modelMessages, origin = l.Context(history)
 	}
 	input := append([]Message{l.System}, modelMessages...)
+	if budget := c.Config.resolved(c.Model).BudgetWindow(); budget > 0 {
+		if ratio := float64(estimateContext(input, l.Tools)) / float64(budget); ratio > l.stats.PeakContextRatio {
+			l.stats.PeakContextRatio = ratio
+		}
+	}
 	var compaction *Compaction
 	if force {
 		sent, compaction, err = c.Force(ctx, input)
@@ -286,6 +305,7 @@ func (l *Loop) compactNow(ctx context.Context, c *Compactor, history []Message, 
 		// 没压缩：history 不变，但发给模型的是 Compact 给的消息（可能已把旧工具结果换成占位）。
 		return sent, history, false, nil
 	}
+	l.stats.Compactions++
 	if l.OnCompact != nil {
 		history = l.OnCompact(history, compaction, origin)
 	} else {

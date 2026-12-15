@@ -26,8 +26,9 @@ const (
 )
 
 const (
-	recordKindChat = "员工对话"
-	recordKindRun  = "运行"
+	recordKindChat     = "员工对话"
+	recordKindRun      = "运行"
+	recordKindFeedback = "业务反馈汇总"
 )
 
 // nightlyRecord 是一条当天记录：编号（R1、R2…，按时间从旧到新）、营业日期、来源和已去掉手机号并截短的内容；
@@ -47,6 +48,10 @@ func traceRecordKey(id uuid.UUID) string { return "trace:" + id.String() }
 
 func runRecordKey(id uuid.UUID, lastEnded time.Time) string {
 	return "run:" + id.String() + "@" + lastEnded.UTC().Format(time.RFC3339Nano)
+}
+
+func feedbackRecordKey(from, to time.Time) string {
+	return "feedback:" + from.UTC().Format(time.RFC3339Nano) + ".." + to.UTC().Format(time.RFC3339Nano)
 }
 
 // runMarks 从已处理的键里取每个运行会话已处理到的最后一次运行的结束时刻（键是会话编号）。
@@ -234,6 +239,22 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 		runs := len(ends)
 		add(runRecordKey(s.ID, ends[len(ends)-1]), s.UpdatedAt.Time, s.Messages, recordKindRun, func(m []ai.Message) []ai.Message { return runThisWindow(m, runs) }, runRecordHasSubstance)
 	}
+	fbText, err := loadNightlyBusinessFeedback(ctx, q, inbox, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fbText != "" {
+		fbAt := to.Add(-time.Second)
+		if fbAt.Before(from) {
+			fbAt = from
+		}
+		fbKey := feedbackRecordKey(from, to)
+		if done[fbKey] {
+			skipped = append(skipped, nightlyItem{key: fbKey, at: fbAt})
+		} else {
+			found = append(found, nightlyRecord{kind: recordKindFeedback, at: fbAt, key: fbKey, text: fbText})
+		}
+	}
 	if len(found) == 0 {
 		return nil, skipped, nil
 	}
@@ -251,4 +272,50 @@ func loadNightlyRecords(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInb
 		found[i].date = dates[i].Format(time.DateOnly)
 	}
 	return found, skipped, nil
+}
+
+// loadNightlyBusinessFeedback 汇总窗口内的回访结果和草稿采纳/修改/拒绝统计（严格零隐私：只含操作名、原因类别与条数）。
+func loadNightlyBusinessFeedback(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, from, to time.Time) (string, error) {
+	revisits, err := q.AggregateNightlyRevisitFeedback(ctx, dbgen.AggregateNightlyRevisitFeedbackParams{
+		StoreID: inbox.StoreID, StaffID: inbox.StaffID, FromAt: timestamp(from), ToAt: timestamp(to),
+	})
+	if err != nil {
+		return "", err
+	}
+	drafts, err := q.AggregateNightlyDraftFeedback(ctx, dbgen.AggregateNightlyDraftFeedbackParams{
+		StoreID: inbox.StoreID, StaffID: inbox.StaffID, FromAt: timestamp(from), ToAt: timestamp(to),
+	})
+	if err != nil {
+		return "", err
+	}
+	return formatNightlyBusinessFeedback(revisits, drafts), nil
+}
+
+func formatNightlyBusinessFeedback(revisits []dbgen.AggregateNightlyRevisitFeedbackRow, drafts []dbgen.AggregateNightlyDraftFeedbackRow) string {
+	if len(revisits) == 0 && len(drafts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	if len(revisits) > 0 {
+		b.WriteString("回访结果汇总（零隐私统计）：\n")
+		for _, r := range revisits {
+			fmt.Fprintf(&b, "- 回访原因=%s 状态=%s 反馈=%s 次数=%d\n", r.Reason, r.Status, r.ReactionBucket, r.Total)
+		}
+	}
+	if len(drafts) > 0 {
+		b.WriteString("草稿采纳与拒绝汇总（零隐私统计）：\n")
+		for _, d := range drafts {
+			switch d.Status {
+			case "confirmed":
+				mode := "原样确认"
+				if d.Edited {
+					mode = "改后确认"
+				}
+				fmt.Fprintf(&b, "- 操作=%s %s 次数=%d\n", d.Operation, mode, d.Total)
+			case "rejected":
+				fmt.Fprintf(&b, "- 操作=%s 被拒绝 原因类别=%s 次数=%d\n", d.Operation, d.ReasonCategory, d.Total)
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

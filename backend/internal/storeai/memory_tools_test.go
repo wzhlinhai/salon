@@ -292,8 +292,8 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 	}
 	names := model.toolNames(0)
 	names = names[:len(names)-len(ai.LoopTools)-2] // 去掉 load_skill、tool_search（tool-trim）和 LoopTools
-	// 员工对话在记忆工具后多给计划清单。
-	want := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "plan_update"}
+	// 员工对话在记忆工具后多给计划清单、按需知识检索和门店升级工具。
+	want := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "plan_update", storeai.SearchKnowledgeName, "escalate_to_store"}
 	if len(names) < len(want) || !sameStrings(names[len(names)-len(want):], want) {
 		t.Fatalf("tools = %v", names)
 	}

@@ -55,7 +55,7 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	env.shop.SetAIModel(model)
 	runner := memoryRunner(env.shop, model, env.mc)
 	askOnce(t, env.shop, env.night, env.token, runner.Run, "临近撤销先交给谁？")
-	if prompt := allText(model, 0); !strings.Contains(prompt, "--- topics/coupon.md") ||
+	if prompt := allText(model, 0); !strings.Contains(prompt, `source="topics/coupon.md"`) ||
 		!strings.Contains(prompt, newLine+"\n") || strings.Contains(prompt, "临近撤销先找前台") || strings.Contains(prompt, "[notes/") {
 		t.Fatalf("recall = %s", prompt)
 	}

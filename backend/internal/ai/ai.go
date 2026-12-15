@@ -135,6 +135,14 @@ type Answer struct {
 	Cards []ResultCard `json:"cards,omitempty"`
 	// Skills 是这次回答里成功加载过的技能：名字到加载次数。只给技能使用统计，不进接口的返回。
 	Skills map[string]int `json:"-"`
+	// PeakContextRatio 是本次回答期间估算上下文占有效预算窗口的峰值比例；不进接口 JSON。
+	PeakContextRatio float64 `json:"-"`
+	// ToolSteps 是本次回答期间发起的工具调用总步数；不进接口 JSON。
+	ToolSteps int `json:"-"`
+	// LoopDetected 表示本次回答是否触发了打转/重复调用护栏；不进接口 JSON。
+	LoopDetected bool `json:"-"`
+	// Compactions 是本次回答期间旧轮次摘要压缩的次数；不进接口 JSON。
+	Compactions int `json:"-"`
 }
 
 // Chat 执行工具循环（读、起草和修改草稿参数）。模型由 provider 提供，未配置时返回 ErrNotConfigured。
@@ -697,7 +705,14 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
 		reply = ConversationIncompletePrefix + reply
 	}
-	return Answer{Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Choices: answerChoices, Cards: answerCards, Skills: skillLoads}, nil
+	stats := loop.Stats()
+	return Answer{
+		Reply: reply, Sources: sources, Drafts: answerDrafts, Actions: answerActions, Choices: answerChoices, Cards: answerCards, Skills: skillLoads,
+		PeakContextRatio: stats.PeakContextRatio,
+		ToolSteps:        stats.ToolSteps,
+		LoopDetected:     guard.LoopDetected(),
+		Compactions:      stats.Compactions,
+	}, nil
 }
 
 // staffWords 是员工本轮自己说的话：最后一条回答之后的员工请求（不含运行追加的提醒和系统转来的说明），每句一条。

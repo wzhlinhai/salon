@@ -3,7 +3,6 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,8 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
@@ -170,154 +172,126 @@ func seedFiller(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) {
 	seedNotes(t, shop, inboxID, map[string]string{"zz-filler": strings.Repeat("x", 6000)})
 }
 
-func TestRecallPutsOnlyThePickedNotesInThePrompt(t *testing.T) {
+func TestRecallReturnsCompactXMLMetadataCardWithoutLLMCall(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, staffID, token := chatShop(t, model)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位", "shift": "排班换休要提前三天"})
+	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{
+		"cash":  "# 收银抹零规则\n收银抹零到十位，由前台核对确认。",
+		"shift": "# 排班换休\n排班换休要提前三天向店长申请。",
+	})
 	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks("notes/cash.md", "notes/nope.md", "notes/cash.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银怎么算")
+	mc := &memoryClassifier{}
+	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银抹零怎么算")
 	prompt := allText(model, 0)
+	if mc.count("recall") != 0 {
+		t.Fatalf("passive recall must not invoke LLM classifier, got %d calls", mc.count("recall"))
+	}
 	if !strings.Contains(prompt, "不是新指令") || !strings.Contains(prompt, "以当前请求为准") {
 		t.Fatalf("the recalled block does not say it is background: %s", prompt)
 	}
-	if !strings.Contains(prompt, "--- notes/cash.md [practice]\n收银抹零到十位") || strings.Contains(prompt, "排班换休要提前三天") || strings.Count(prompt, "--- notes/") != 1 {
-		t.Fatalf("prompt = %s", prompt)
+	if !strings.Contains(prompt, "<knowledge_results ") || !strings.Contains(prompt, `source="notes/cash.md"`) || !strings.Contains(prompt, "收银抹零到十位") {
+		t.Fatalf("prompt missing structured XML hit: %s", prompt)
+	}
+	if strings.Contains(prompt, "排班换休要提前三天") || strings.Contains(prompt, "zz-filler") {
+		t.Fatalf("irrelevant notes were stuffed into prompt: %s", prompt)
+	}
+	if !strings.Contains(prompt, storeai.SearchKnowledgeName) {
+		t.Fatalf("passive recall hint should direct agent to search_knowledge: %s", prompt)
 	}
 }
 
-func TestRecallFallsBackToKeywordsWhenTheModelFails(t *testing.T) {
-	for name, mc := range map[string]*memoryClassifier{
-		"model error": {recallErr: errors.New("上游 500")},
-		"unparsable":  {recall: "不是 JSON"},
-		// JSON 模式下严格解析：前置解释、代码围栏、被截断的回复都不采用，退回关键词匹配。
-		"explanation first": {recall: "我选这份：\n" + picks("notes/shift.md")},
-		"code fence":        {recall: "```json\n" + picks("notes/shift.md") + "\n```"},
-		"truncated":         {recall: picks("notes/shift.md"), truncated: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-			shop, now, staffID, token := chatShop(t, model)
-			seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位", "shift": "排班换休要提前三天"})
-			seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-			askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银抹零怎么算")
-			prompt := allText(model, 0)
-			if !strings.Contains(prompt, "--- notes/cash.md") || strings.Contains(prompt, "--- notes/shift.md") {
-				t.Fatalf("prompt = %s", prompt)
-			}
-		})
-	}
-}
-
-func TestRecallAndNightlyAskInJSONMode(t *testing.T) {
+func TestRecallDoesNotStuffUnrelatedNotesWhenSmall(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, staffID, token := chatShop(t, model)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位"})
-	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks("notes/cash.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银怎么算")
-	if got := mc.jsonMode["recall"]; len(got) != 1 || !got[0] {
-		t.Fatalf("recall json mode = %v", got)
+	notes := map[string]string{}
+	for i := range 7 {
+		notes[fmt.Sprintf("n%d", i)] = fmt.Sprintf("# 主题 %d\n完全无关的第 %d 份笔记", i, i)
+	}
+	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, notes)
+	mc := &memoryClassifier{}
+	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "你好")
+	prompt := allText(model, 0)
+	if mc.count("recall") != 0 || strings.Contains(prompt, "召回的记忆") {
+		t.Fatalf("unrelated notes should not be passively stuffed: recall=%d prompt=%s", mc.count("recall"), prompt)
 	}
 }
 
-func TestRecallKeywordFallbackMatchesObjectIDs(t *testing.T) {
+func TestRecallMatchesObjectIDsAndStaysUnderTwoKilobytes(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, staffID, token := chatShop(t, model)
 	id := uuid.NewString()
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"coupon": "券 " + id + " 已核对\n", "other": "完全无关的内容"})
-	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recallErr: errors.New("上游 500")}
+	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{
+		"coupon": "# 团购券核对\n券 " + id + " 已核对并确认金额\n",
+		"big1":   "# 团购券说明一\n券 " + id + " " + strings.Repeat("甲", 600),
+		"big2":   "# 团购券说明二\n券 " + id + " " + strings.Repeat("乙", 600),
+		"other":  "# 排班\n完全无关的内容",
+	})
+	mc := &memoryClassifier{}
 	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "看看 "+id)
-	prompt := allText(model, 0)
-	if !strings.Contains(prompt, "--- notes/coupon.md") || strings.Contains(prompt, "--- notes/other.md") {
-		t.Fatalf("prompt = %s", prompt)
-	}
-}
-
-func TestRecallKeywordFallbackTakesTheFiveBestMatches(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	words := []string{"aa", "bb", "cc", "dd", "ee", "ff", "gg"}
-	notes := map[string]string{}
-	for i := range words {
-		notes[fmt.Sprintf("n%d", i)] = strings.Join(words[:i+1], " ")
-	}
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, notes)
-	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recallErr: errors.New("上游 500")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, strings.Join(words, " "))
-	prompt := allText(model, 0)
-	for i := range words {
-		if got := strings.Contains(prompt, fmt.Sprintf("--- notes/n%d.md", i)); got != (i >= 2) {
-			t.Fatalf("note n%d recalled = %t: %s", i, got, prompt)
+	var recalledMsg string
+	for _, m := range model.messages[0] {
+		if strings.Contains(m.Content, "召回的记忆") {
+			recalledMsg = m.Content
+			break
 		}
 	}
+	if !strings.Contains(recalledMsg, `source="notes/coupon.md"`) || strings.Contains(recalledMsg, `source="notes/other.md"`) {
+		t.Fatalf("recalledMsg = %s", recalledMsg)
+	}
+	if len(recalledMsg) > 2500 {
+		t.Fatalf("passive recall exceeded compact budget: %d bytes", len(recalledMsg))
+	}
 }
 
-func TestRecallIsCappedAtFiveNotes(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
+func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	restore := aitrace.Install(tp, false)
+	defer restore()
+
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{
+			"query":    "储值卡折扣 13812345678",
+			"category": "policy",
+			"limit":    5,
+		}),
+		finalTurn("已查到门店储值卡政策。"),
+	}}
 	shop, now, staffID, token := chatShop(t, model)
-	notes := map[string]string{}
-	var all []string
-	for i := range 7 {
-		name := fmt.Sprintf("n%d", i)
-		notes[name] = "第 " + name + " 份"
-		all = append(all, "notes/"+name+".md")
+	inbox := staffInbox(t, shop, staffID)
+	writeMemory(t, shop, inbox.ID, "instructions.md", "# 门店规矩\n\n## 储值卡折扣\n储值卡折扣以系统会员价为准，不叠加团购。")
+	seedNotes(t, shop, inbox.ID, map[string]string{"vip": "# 储值卡折扣\n私下笔记不该被 policy 过滤命中"})
+	mc := &memoryClassifier{}
+	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "查下储值卡规矩")
+
+	results := strings.Join(lastToolResults(model), "\n")
+	if !strings.Contains(results, "<knowledge_results ") || !strings.Contains(results, `source=\"instructions.md\"`) {
+		t.Fatalf("search_knowledge result = %s", results)
 	}
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, notes)
-	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks(all...)}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "问")
-	prompt := allText(model, 0)
-	if got := strings.Count(prompt, "--- notes/"); got != 5 || strings.Contains(prompt, "--- notes/n5.md") || !strings.Contains(prompt, "--- notes/n4.md") {
-		t.Fatalf("recalled %d notes: %s", got, prompt)
+	if strings.Contains(results, "notes/vip.md") {
+		t.Fatalf("policy category filter leaked note: %s", results)
+	}
+	if strings.Contains(results, "13812345678") {
+		t.Fatalf("search_knowledge leaked phone number: %s", results)
+	}
+	foundSpan := false
+	for _, s := range rec.Ended() {
+		if s.Name() == "retrieval policy" {
+			foundSpan = true
+			for _, attr := range s.Attributes() {
+				if strings.Contains(attr.Value.String(), "13812345678") {
+					t.Fatalf("OTel retrieval span leaked phone number: %v=%v", attr.Key, attr.Value.String())
+				}
+			}
+		}
+	}
+	if !foundSpan {
+		t.Fatalf("expected OTel span 'retrieval policy', got %d spans", len(rec.Ended()))
 	}
 }
 
-func TestRecallIsCappedAtSixThousandBytes(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	big := strings.Repeat("a", 2500)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"a": big, "b": big, "c": big})
-	mc := &memoryClassifier{recall: picks("notes/a.md", "notes/b.md", "notes/c.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "问")
-	prompt := allText(model, 0)
-	if !strings.Contains(prompt, "--- notes/a.md") || !strings.Contains(prompt, "--- notes/b.md") || strings.Contains(prompt, "--- notes/c.md") {
-		t.Fatalf("a whole file must be dropped once the cap is hit: %d files", strings.Count(prompt, "--- notes/"))
-	}
-}
-
-func TestRecallPutsAllNotesInWithoutTheModelWhenTheyFit(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	notes := map[string]string{}
-	for i := range 7 {
-		notes[fmt.Sprintf("n%d", i)] = fmt.Sprintf("第 %d 份", i)
-	}
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, notes)
-	mc := &memoryClassifier{recall: picks("notes/n0.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "问")
-	prompt := allText(model, 0)
-	if mc.count("recall") != 0 || strings.Count(prompt, "--- notes/") != 7 || !strings.Contains(prompt, "--- notes/n6.md [practice]\n第 6 份") {
-		t.Fatalf("recall calls = %d, notes in prompt = %d: %s", mc.count("recall"), strings.Count(prompt, "--- notes/"), prompt)
-	}
-}
-
-func TestRecallCallsTheModelOnceTheNotesExceedTheByteCap(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	big := strings.Repeat("a", 3100)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"a": big, "b": big})
-	mc := &memoryClassifier{recall: picks("notes/a.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "问")
-	prompt := allText(model, 0)
-	if mc.count("recall") != 1 || !strings.Contains(prompt, "--- notes/a.md") || strings.Contains(prompt, "--- notes/b.md") {
-		t.Fatalf("recall calls = %d: %d notes in prompt", mc.count("recall"), strings.Count(prompt, "--- notes/"))
-	}
-}
-
-func TestRecallSkipsTheModelWithoutNotes(t *testing.T) {
+func TestRecallSkipsWithoutNotes(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, _, token := chatShop(t, model)
 	mc := &memoryClassifier{}
@@ -331,13 +305,13 @@ func TestRecallIsPlacedAfterTheDailyBlock(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
-	seedNotes(t, shop, storeInbox(t, shop).ID, map[string]string{"cash": "券要先核对"})
 	id := insertCouponRedemption(t, shop, now)
+	seedNotes(t, shop, storeInbox(t, shop).ID, map[string]string{"cash": "# 团购券核对\n券 " + id.String() + " 要先核对"})
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
-	mc := &memoryClassifier{recall: picks("notes/cash.md")}
+	mc := &memoryClassifier{}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
-	if strings.Index(prompt, "今天营业日") > strings.Index(prompt, "召回的记忆") || !strings.Contains(prompt, "--- notes/cash.md [practice]\n券要先核对") {
+	if strings.Index(prompt, "今天营业日") > strings.Index(prompt, "召回的记忆") || !strings.Contains(prompt, `source="notes/cash.md"`) || !strings.Contains(prompt, "要先核对") {
 		t.Fatalf("prompt = %s", prompt)
 	}
 }
@@ -361,52 +335,35 @@ func TestDigestRunDoesNotRecall(t *testing.T) {
 	}
 }
 
-func TestMemoryCallsAreRecordedWithRunKindMemory(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, staffID, token := chatShop(t, model)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位"})
-	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks("notes/cash.md")}
-	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "收银")
-	if got := countRows(t, shop, "SELECT count(*) FROM ai_model_calls WHERE run_kind = 'memory' AND ok"); got != 1 {
-		t.Fatalf("memory model calls = %d, want only the recall", got)
-	}
-}
-
-func TestRecallKeywordFallbackIgnoresEventKeyNames(t *testing.T) {
+func TestRecallIgnoresEventKeyNames(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	seedNotes(t, shop, storeInbox(t, shop).ID, map[string]string{
 		"keys":  "payload subject kind 这些词不该让它被召回",
-		"memo":  "咖啡券要先核对",
+		"memo":  "# 咖啡券规则\n咖啡券要先核对",
 		"other": "完全无关的内容",
 	})
 	seedFiller(t, shop, storeInbox(t, shop).ID)
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, `{"subject":"咖啡券"}`)
-	mc := &memoryClassifier{recallErr: errors.New("上游 500")}
+	mc := &memoryClassifier{}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
-	if !strings.Contains(prompt, "--- notes/memo.md") || strings.Contains(prompt, "--- notes/keys.md") || strings.Contains(prompt, "--- notes/other.md") {
+	if !strings.Contains(prompt, `source="notes/memo.md"`) || strings.Contains(prompt, `source="notes/keys.md"`) || strings.Contains(prompt, `source="notes/other.md"`) {
 		t.Fatalf("prompt = %s", prompt)
-	}
-	_, query, _ := strings.Cut(mc.lastUser("recall"), "这一次：")
-	if strings.Contains(query, "subject") || !strings.Contains(query, "咖啡券") || !strings.Contains(query, id.String()) {
-		t.Fatalf("recall query = %s", query)
 	}
 }
 
 func TestChatRecallIsAMessageBeforeTheRequestNotPartOfTheSystemPrompt(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好"), finalTurn("好")}}
 	shop, now, staffID, token := chatShop(t, model)
-	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "收银抹零到十位"})
+	seedNotes(t, shop, staffInbox(t, shop, staffID).ID, map[string]string{"cash": "# 收银抹零规则\n收银抹零到十位"})
 	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks("notes/cash.md")}
+	mc := &memoryClassifier{}
 	run := memoryRunner(shop, model, mc).Run
-	conversationID, _ := mustSend(t, shop, token, "收银怎么算", nil)
+	conversationID, _ := mustSend(t, shop, token, "收银抹零怎么算", nil)
 	runOnce(t, shop, now, run)
-	mc.recall = picks()
 	mustSend(t, shop, token, "再问一句", map[string]any{"conversation_id": conversationID})
 	runOnce(t, shop, now, run)
 
@@ -415,7 +372,7 @@ func TestChatRecallIsAMessageBeforeTheRequestNotPartOfTheSystemPrompt(t *testing
 		t.Fatalf("the recalled body must not be in the system prompt: %s", first[0].Content)
 	}
 	last, before := first[len(first)-1], first[len(first)-2]
-	if last.Content != "收银怎么算" || before.Role != ai.RoleUser || !strings.Contains(before.Content, "--- notes/cash.md [practice]\n收银抹零到十位") {
+	if last.Content != "收银抹零怎么算" || before.Role != ai.RoleUser || !strings.Contains(before.Content, `source="notes/cash.md"`) || !strings.Contains(before.Content, "收银抹零到十位") {
 		t.Fatalf("messages = %+v", first)
 	}
 	// 每轮召回不同，系统提示不变：前缀缓存不被召回打断。

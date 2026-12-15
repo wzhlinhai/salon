@@ -54,3 +54,47 @@ WHERE s.store_id = sqlc.arg(store_id) AND s.inbox_id = sqlc.arg(inbox_id)
       AND e.kind = 'periodic_due' AND e.payload ->> 'periodic_key' IN ('memory_nightly', 'ai_alert_check')
   )
 ORDER BY s.updated_at, s.id;
+
+-- name: AggregateNightlyRevisitFeedback :many
+-- 夜间业务反馈聚合（零隐私）：按回访原因、状态和反应类别汇总窗口内已处理的回访条数；
+-- 员工收件箱按本人过滤，门店收件箱传 NULL 汇总全店；不返回顾客编号、姓名、手机号或话术正文。
+SELECT
+  reason,
+  status,
+  COALESCE(reaction, CASE WHEN status = 'done' THEN 'handled' ELSE 'skipped' END)::text AS reaction_bucket,
+  count(*)::bigint AS total
+FROM ai_revisits
+WHERE store_id = sqlc.arg(store_id)
+  AND (sqlc.narg(staff_id)::uuid IS NULL OR staff_id = sqlc.narg(staff_id))
+  AND handled_at IS NOT NULL
+  AND handled_at >= sqlc.arg(from_at) AND handled_at < sqlc.arg(to_at)
+GROUP BY reason, status, reaction_bucket
+ORDER BY reason, status, reaction_bucket;
+
+-- name: AggregateNightlyDraftFeedback :many
+-- 夜间业务反馈聚合（零隐私）：按操作名、决定状态、是否被员工改过参数以及归类后的拒绝原因类别汇总草稿结果；
+-- 绝不返回 reject_reason 原文、utterance 或 params，杜绝顾客姓名和手机号进入夜间记忆。
+SELECT
+  operation,
+  status,
+  (params IS DISTINCT FROM original_params)::boolean AS edited,
+  CASE
+    WHEN status <> 'rejected' THEN ''
+    WHEN COALESCE(trim(reject_reason), '') = '' THEN 'unspecified'
+    WHEN reject_reason ~ '(价格|金额|算错|贵|便宜|折扣|抹零)' THEN 'price_or_amount'
+    WHEN reject_reason ~ '(时间|日期|冲突|改期|约满|排班)' THEN 'schedule_or_time'
+    WHEN reject_reason ~ '(人|顾客|错人|发型师|员工|岗位)' THEN 'person_mismatch'
+    WHEN reject_reason ~ '(重复|已有|多开|已经)' THEN 'duplicate'
+    WHEN reject_reason ~ '(取消|不用|不需要|不做|听错|误解)' THEN 'not_needed_or_misunderstood'
+    WHEN reject_reason ~ '(权限|规则|不允许|超限|封账)' THEN 'policy_or_permission'
+    ELSE 'other'
+  END::text AS reason_category,
+  count(*)::bigint AS total
+FROM ai_drafts
+WHERE store_id = sqlc.arg(store_id)
+  AND (sqlc.narg(staff_id)::uuid IS NULL OR initiator = sqlc.narg(staff_id))
+  AND status IN ('confirmed', 'rejected')
+  AND decided_at IS NOT NULL
+  AND decided_at >= sqlc.arg(from_at) AND decided_at < sqlc.arg(to_at)
+GROUP BY operation, status, edited, reason_category
+ORDER BY operation, status, edited, reason_category;

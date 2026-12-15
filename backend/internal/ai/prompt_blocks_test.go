@@ -134,3 +134,40 @@ func TestSystemPromptPrefixCoversFixedBlocks(t *testing.T) {
 		}
 	}
 }
+
+// 动态上下文（日期、常驻记忆、召回知识、当前聚焦页面/槽位状态、提问员工与角色）变化时，
+// 静态前缀层（LayerFixed：固定说明 + 附加说明 + 技能目录 + 外部/延迟工具静态声明）必须逐字节不变，以最大化前缀缓存命中率。
+func TestStaticPrefixUnaffectedByDynamicContextChanges(t *testing.T) {
+	extA := Extension{
+		Guide:    "【固定记忆说明】\n",
+		Memory:   "instructions.md:\n门店规矩 A\ncore.md:\n- 规则 A",
+		Recalled: "<knowledge_results query=\"折扣\" category=\"all\" total_hits=\"2\" returned=\"1\" truncated=\"true\"/>",
+		deferred: "按需工具：tool_a",
+	}
+	extB := Extension{
+		Guide:    "【固定记忆说明】\n",
+		Memory:   "instructions.md:\n门店规矩 B（刚更新）\ncore.md:\n- 规则 B\n- 规则 C",
+		Recalled: "<knowledge_results query=\"排班\" category=\"topic\" total_hits=\"5\" returned=\"2\" truncated=\"true\"/>",
+		deferred: "按需工具：tool_a",
+	}
+	blocksA := promptBlocks("今天是 2026-11-10。", "本次提问的员工：王老板；角色：老板。", extA)
+	blocksB := promptBlocks("今天是 2026-12-25。", "本次提问的员工：李助理；角色：助理、收银。", extB)
+	prefixA := StaticPrefix(blocksA)
+	prefixB := StaticPrefix(blocksB)
+	if prefixA != prefixB {
+		t.Fatalf("static prefix diverged across dynamic context changes:\nA=%q\nB=%q", prefixA, prefixB)
+	}
+	fullA := AssemblePrompt(blocksA)
+	fullB := AssemblePrompt(blocksB)
+	if !strings.HasPrefix(fullA, prefixA) || !strings.HasPrefix(fullB, prefixB) {
+		t.Fatal("assembled prompts do not start with the exact static prefix")
+	}
+	if fullA == fullB {
+		t.Fatal("dynamic context changes did not reflect in the dynamic tail")
+	}
+	for _, dynamic := range []string{"2026-11-10", "2026-12-25", "门店规矩 A", "门店规矩 B", "王老板", "李助理", "knowledge_results"} {
+		if strings.Contains(prefixA, dynamic) {
+			t.Fatalf("dynamic token %q leaked into static prefix", dynamic)
+		}
+	}
+}

@@ -573,6 +573,9 @@ func organizeInput(load nightlyLoad, out *nightlyOutcome, byPath map[string]memo
 	}
 	s.WriteString("\n常驻规则：\n" + load.core.Content)
 	s.WriteString("\n索引：\n" + load.index)
+	if summary := load.hygiene.FormatSummary(); summary != "" {
+		s.WriteString(summary)
+	}
 	s.WriteString("\n其他记忆：\n")
 	for _, e := range others {
 		fmt.Fprintf(&s, "=== %s kind=%s durable=%t 更新于 %s\n%s\n", e.Path, e.Kind, e.Durable, e.Updated.In(settings.Location).Format("2006-01-02"), e.Content)

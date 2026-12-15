@@ -80,6 +80,18 @@ func TestAskCompactsInsideTheToolLoop(t *testing.T) {
 	if len(answer.Sources) != 8 {
 		t.Fatalf("sources = %d, want all 8 tool calls kept in the answer", len(answer.Sources))
 	}
+	if answer.ToolSteps != 8 || answer.Compactions == 0 || answer.PeakContextRatio <= 0 || answer.LoopDetected {
+		t.Fatalf("answer telemetry = steps:%d compactions:%d peakRatio:%.3f loop:%v", answer.ToolSteps, answer.Compactions, answer.PeakContextRatio, answer.LoopDetected)
+	}
+	wire, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"PeakContextRatio", "ToolSteps", "LoopDetected", "Compactions"} {
+		if strings.Contains(string(wire), secret) {
+			t.Fatalf("telemetry field %q leaked into Answer wire JSON: %s", secret, wire)
+		}
+	}
 }
 
 // 上下文超过阈值、摘要又失败：这次提问不带超窗的上下文硬发，以 ErrCompactionFailed 结束。

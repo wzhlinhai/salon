@@ -476,8 +476,9 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
-		Classifier:      NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
-		EscalateStaffID: caller.StaffID,
+		Classifier:            NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
+		EscalateStaffID:       caller.StaffID,
+		EnableKnowledgeSearch: true,
 	})
 	answer, err := chat.WithTrace(r.chatTrace(in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})

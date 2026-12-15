@@ -64,6 +64,18 @@ const (
 	OpInvokeAgent = "invoke_agent"
 	OpChat        = "chat"
 	OpExecuteTool = "execute_tool"
+	OpRetrieval   = "retrieval"
+)
+
+// 检索 span 属性名（严格去标识：只记查询长度、脱敏后查询、类别、命中统计和文件路径列表，绝不放顾客姓名或手机号）。
+const (
+	KeyRetrievalCategory      = "retrieval.category"
+	KeyRetrievalQueryLength   = "retrieval.query_length"
+	KeyRetrievalQueryRedacted = "retrieval.query_redacted"
+	KeyRetrievalTotalHits     = "retrieval.total_hits"
+	KeyRetrievalReturned      = "retrieval.returned"
+	KeyRetrievalTruncated     = "retrieval.truncated"
+	KeyRetrievalSources       = "retrieval.sources"
 )
 
 // Provider 是模型服务商名：线上只用 DeepSeek 的 OpenAI 兼容接口。
@@ -152,6 +164,49 @@ func StartTool(ctx context.Context, name, callID string) (context.Context, trace
 		attribute.String(KeyToolCallID, callID),
 		attribute.String(KeyToolType, "function"),
 	))
+}
+
+// RetrievalResult 是一次知识检索结束时的脱敏统计：sources 只允许填记忆文件路径，绝不放顾客资料。
+type RetrievalResult struct {
+	TotalHits     int
+	Returned      int
+	Truncated     bool
+	Sources       []string
+	QueryRedacted string
+}
+
+// StartRetrieval 开一次知识检索的 span（名称 retrieval <类别>），供 Langfuse 等后端展示检索链路。
+// 调用方只传类别和查询字数；原始查询绝不直接写入 span。
+func StartRetrieval(ctx context.Context, category string, queryLength int) (context.Context, trace.Span) {
+	name := OpRetrieval
+	attrs := []attribute.KeyValue{
+		attribute.String(KeyOperationName, OpRetrieval),
+		attribute.Int(KeyRetrievalQueryLength, max(0, queryLength)),
+	}
+	if category != "" {
+		name += " " + category
+		attrs = append(attrs, attribute.String(KeyRetrievalCategory, category))
+	}
+	return Tracer().Start(ctx, name, trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(attrs...))
+}
+
+// RetrievalDone 把检索结果统计记进 span 并结束它；query_redacted 只在显式开启正文采集且非空时记录。
+func RetrievalDone(span trace.Span, res RetrievalResult, errType string) {
+	if errType == "" {
+		attrs := []attribute.KeyValue{
+			attribute.Int(KeyRetrievalTotalHits, res.TotalHits),
+			attribute.Int(KeyRetrievalReturned, res.Returned),
+			attribute.Bool(KeyRetrievalTruncated, res.Truncated),
+		}
+		if len(res.Sources) > 0 {
+			attrs = append(attrs, attribute.StringSlice(KeyRetrievalSources, res.Sources))
+		}
+		span.SetAttributes(attrs...)
+		if res.QueryRedacted != "" {
+			SetContent(span, KeyRetrievalQueryRedacted, res.QueryRedacted)
+		}
+	}
+	End(span, errType)
 }
 
 // Usage 是一次模型调用的用量；nil 表示服务商没给。

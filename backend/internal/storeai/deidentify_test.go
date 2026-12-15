@@ -174,23 +174,23 @@ func TestNoDeidentifyOwnerSendsNothing(t *testing.T) {
 	}
 }
 
-// 记忆里存的是真名（没有顾客编号）。另一个对话召回它时，请求里只能有代号。
+// 记忆里存的是真名（没有顾客编号）。另一个对话召回或检索它时，请求里只能有代号。
 func TestRecalledMemoryWithARealNameSendsOnlyTheCode(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{toolTurn("memory_read", map[string]any{"path": "notes/pref.md"}), finalTurn("好的，顾客A喜欢冷棕色")}}
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "冷棕色"}),
+		toolTurn("memory_read", map[string]any{"path": "notes/pref.md"}),
+		finalTurn("好的，顾客A喜欢冷棕色"),
+	}}
 	shop, now, staffID, token := chatShop(t, model)
 	addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
 	writeMemory(t, shop, staffInbox(t, shop, staffID).ID, "notes/pref.md", fakeName1+"喜欢冷棕色")
 	seedFiller(t, shop, staffInbox(t, shop, staffID).ID)
-	mc := &memoryClassifier{recall: picks("notes/pref.md")}
-	conversationID := askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "给我报个价")
+	mc := &memoryClassifier{}
+	conversationID := askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "冷棕色偏好是什么")
 
 	requireNoPersonalData(t, sentText(model), fakeName1, fakePhone1)
 	if !strings.Contains(sentText(model), "顾客A喜欢冷棕色") {
 		t.Fatalf("the recalled note and the tool result carry no code:\n%s", sentText(model))
-	}
-	// 召回用的分类器模型同样只看到代号。
-	if recall := mc.lastUser("recall"); strings.Contains(recall, fakeName1) || !strings.Contains(recall, "顾客A") {
-		t.Fatalf("recall input = %s", recall)
 	}
 	answer := messageSummary(getConversation(t, shop, token, conversationID))
 	if last := answer[len(answer)-1]; last != "assistant:好的，"+fakeName1+"喜欢冷棕色" {

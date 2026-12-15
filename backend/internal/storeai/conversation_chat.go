@@ -60,6 +60,9 @@ type ConversationChatDeps struct {
 	Classifier aidirect.Classifier
 	// EscalateStaffID 非空时开放零自由文字的 escalate_to_store 工具（仅线上员工对话设置，不影响离线评测指纹）。
 	EscalateStaffID uuid.UUID
+	// EnableKnowledgeSearch 为 true 时附加只读的 search_knowledge 工具（仅线上员工对话或显式测试开启，
+	// 保持 ai/eval 的基础 PromptFingerprint 和 baseline.cassette.json 100% 兼容）。
+	EnableKnowledgeSearch bool
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -68,8 +71,10 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	conversationGuard := ai.GuardConfig{
 		Margin: time.Duration(d.Rules.AIWrapUpMarginSeconds()) * time.Second,
 		Budget: int64(d.Rules.AIBudgetConversationCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock,
-		ReadOnly: func(name string) bool { return name == "memory_list" || name == "memory_read" },
-		Mutates:  func(name string) bool { return name == "memory_write" || name == "memory_delete" },
+		ReadOnly: func(name string) bool {
+			return name == "memory_list" || name == "memory_read" || name == SearchKnowledgeName
+		},
+		Mutates: func(name string) bool { return name == "memory_write" || name == "memory_delete" },
 	}
 	conversationID := d.ConversationID
 	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
@@ -78,6 +83,9 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		runID = *d.EventID
 	}
 	toolCall := conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call)
+	if d.EnableKnowledgeSearch && d.Tx != nil {
+		tools = append(append([]ops.Tool(nil), tools...), searchKnowledgeTool)
+	}
 	if d.EscalateStaffID != uuid.Nil && d.Tx != nil {
 		tools = append(append([]ops.Tool(nil), tools...), escalateToStoreTool)
 		esc := escalationTool{

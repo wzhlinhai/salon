@@ -598,7 +598,8 @@ func (rc *runContext) runKind() string {
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
 	if rc.storeRun {
-		tools = append(append(tools, memoryTools...), storeRunTools...)
+		tools = append(append(tools, memoryTools...), searchKnowledgeTool)
+		tools = append(tools, storeRunTools...)
 		tools = append(tools, rc.trendTools()...)
 		tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
 		return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
@@ -606,7 +607,8 @@ func (rc *runContext) tools() []ops.Tool {
 	if rc.digest != nil {
 		return digestRunTools
 	}
-	tools = append(append(tools, memoryTools...), employeeRunTools...)
+	tools = append(append(tools, memoryTools...), searchKnowledgeTool)
+	tools = append(tools, employeeRunTools...)
 	for _, tool := range rc.runner.Registry.Tools(rc.caller) {
 		if tool.Draft {
 			tools = append(tools, tool)
@@ -695,7 +697,7 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 		if !rc.storeRun && rc.digest != nil {
 			return rc.sendDigest(ctx, args)
 		}
-	case "memory_list", "memory_read", "memory_write", "memory_delete":
+	case "memory_list", "memory_read", "memory_write", "memory_delete", SearchKnowledgeName:
 		if rc.digest == nil {
 			return memoryTool{tx: rc.in.Tx, inboxID: rc.in.Inbox.ID, now: rc.in.Now, eventID: runEventID(rc.in.Events)}.call(ctx, name, args)
 		}

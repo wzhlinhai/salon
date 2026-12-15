@@ -27,6 +27,30 @@ func FixedBlock(name, text string) PromptBlock {
 	return PromptBlock{Name: name, Layer: LayerFixed, Text: text, Template: text}
 }
 
+// IsStatic 报告这个区块是否属于字节稳定的静态前缀层（LayerFixed）。
+func (b PromptBlock) IsStatic() bool { return b.Layer == LayerFixed }
+
+// StaticPrefix 返回区块列表里位于静态前缀层（LayerFixed）的全部文字，供前缀缓存验证：
+// 任何非空的静态区块若出现在动态区块之后同样 panic。
+func StaticPrefix(blocks []PromptBlock) string {
+	var out strings.Builder
+	seenDynamic := false
+	for _, block := range blocks {
+		if block.Text == "" {
+			continue
+		}
+		if block.IsStatic() {
+			if seenDynamic {
+				panic("ai: static prompt block " + block.Name + " appears after dynamic layer")
+			}
+			out.WriteString(block.Text)
+			continue
+		}
+		seenDynamic = true
+	}
+	return out.String()
+}
+
 // AssemblePrompt 按层的顺序把区块文字拼成系统提示，空文字的区块不放（也不参与层序检查）；放进去的区块层序倒置时 panic（调用方写错）。
 func AssemblePrompt(blocks []PromptBlock) string {
 	return assemble(blocks, func(b PromptBlock) string { return b.Text })

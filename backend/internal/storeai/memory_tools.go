@@ -1,6 +1,7 @@
 package storeai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -71,6 +74,31 @@ var memoryTools = []ops.Tool{
 	},
 }
 
+// SearchKnowledgeName 是按需检索知识库与记忆的只读工具名。
+const SearchKnowledgeName = "search_knowledge"
+
+// searchKnowledgeTool 是按关键词和类别按需检索本收件箱知识的只读工具，返回结构化 XML 元数据段落。
+var searchKnowledgeTool = ops.Tool{
+	Name: SearchKnowledgeName,
+	Description: "按关键词和业务类别按需检索本收件箱的知识与记忆（instructions.md、core.md、topics/、notes/、progress/），" +
+		"返回带来源、更新日期、相关度和截断标记的结构化 XML 段落；需要门店政策、历史经验或专项笔记时调用。",
+	Parameters: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query": map[string]any{"type": "string", "description": "检索关键词或问题"},
+			"category": map[string]any{
+				"type":        "string",
+				"enum":        []string{KnowledgeCategoryAll, KnowledgeCategoryTopic, KnowledgeCategoryNote, KnowledgeCategoryProgress, KnowledgeCategoryCore, KnowledgeCategoryPolicy},
+				"default":     KnowledgeCategoryAll,
+				"description": "按知识类别过滤：all 全部、policy 门店规矩、core 常驻规则、topic 主题页、note 笔记、progress 进行中",
+			},
+			"since_days": map[string]any{"type": "integer", "minimum": 1, "description": "可选：只检索最近 N 天内更新的文档"},
+			"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxKnowledgeLimit, "default": defaultKnowledgeLimit, "description": "最多返回段落数（默认 5，最大 10）"},
+		},
+		"required": []string{"query"},
+	},
+}
+
 // memoryTool 是一次运行里记忆工具的执行环境：每个工具各自一个短事务，作用于 inboxID 这一个收件箱。
 type memoryTool struct {
 	tx      func(context.Context, func(*dbgen.Queries) error) error
@@ -80,6 +108,9 @@ type memoryTool struct {
 }
 
 func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessage, error) {
+	if name == SearchKnowledgeName {
+		return m.searchKnowledge(ctx, args)
+	}
 	var in struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -167,6 +198,136 @@ func (m memoryTool) read(ctx context.Context, path string) (MemoryFileContent, e
 		return err
 	})
 	return out, memoryRuleError(err)
+}
+
+func (m memoryTool) searchKnowledge(ctx context.Context, args string) (json.RawMessage, error) {
+	var in struct {
+		Query     string `json:"query"`
+		Category  string `json:"category"`
+		SinceDays int    `json:"since_days"`
+		Limit     int    `json:"limit"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return nil, err
+	}
+	query := strings.TrimSpace(in.Query)
+	if query == "" {
+		return nil, ops.Rule("搜索词不能为空")
+	}
+	if !ValidKnowledgeCategory(in.Category) {
+		return nil, ops.Rule("category 只能是 all、topic、note、progress、core 或 policy")
+	}
+	if in.SinceDays < 0 {
+		return nil, ops.Rule("since_days 不能为负数")
+	}
+	cat := normalizeKnowledgeCategory(in.Category)
+	ctx, span := aitrace.StartRetrieval(ctx, cat, utf8.RuneCountInString(query))
+	spanDone := false
+	defer aitrace.EndOnPanic(span, &spanDone)
+
+	var docs []KnowledgeDoc
+	err := m.tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		docs, err = loadSearchableKnowledgeDocs(ctx, q, m.inboxID, true)
+		return err
+	})
+	if err != nil {
+		aitrace.RetrievalDone(span, aitrace.RetrievalResult{}, "db_error")
+		spanDone = true
+		return nil, err
+	}
+	res := SearchKnowledge(docs, query, KnowledgeSearchOptions{
+		Category:  cat,
+		SinceDays: in.SinceDays,
+		Limit:     in.Limit,
+		MaxBytes:  defaultKnowledgeMaxBytes,
+		Now:       m.now,
+	})
+	sources := uniqueHitSources(res.Chunks)
+	aitrace.RetrievalDone(span, aitrace.RetrievalResult{
+		TotalHits:     res.TotalHits,
+		Returned:      res.Returned,
+		Truncated:     res.Truncated,
+		Sources:       sources,
+		QueryRedacted: redactRetrievalQuery(query),
+	}, "")
+	spanDone = true
+	payload := struct {
+		Results   string   `json:"results"`
+		TotalHits int      `json:"total_hits"`
+		Returned  int      `json:"returned"`
+		Truncated bool     `json:"truncated"`
+		Sources   []string `json:"sources"`
+	}{
+		Results:   FormatKnowledgeXML(res),
+		TotalHits: res.TotalHits,
+		Returned:  res.Returned,
+		Truncated: res.Truncated,
+		Sources:   sources,
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+func loadSearchableKnowledgeDocs(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, includeAlways bool) ([]KnowledgeDoc, error) {
+	rows, err := q.ListRecallMemoryFiles(ctx, inboxID)
+	if err != nil {
+		return nil, err
+	}
+	docs := make([]KnowledgeDoc, 0, len(rows)+2)
+	for _, row := range rows {
+		docs = append(docs, KnowledgeDoc{
+			Path:      row.Path,
+			Kind:      stringValue(row.Kind),
+			Source:    row.Source,
+			Durable:   row.Durable,
+			Content:   row.Content,
+			UpdatedAt: row.UpdatedAt.Time,
+		})
+	}
+	if includeAlways {
+		for _, p := range []string{"instructions.md", coreMemoryPath} {
+			file, err := q.GetMemoryFile(ctx, dbgen.GetMemoryFileParams{InboxID: inboxID, Path: p})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			docs = append(docs, KnowledgeDoc{
+				Path:      file.Path,
+				Kind:      stringValue(file.Kind),
+				Source:    file.Source,
+				Durable:   file.Durable,
+				Content:   file.Content,
+				UpdatedAt: file.UpdatedAt.Time,
+			})
+		}
+	}
+	return docs, nil
+}
+
+func uniqueHitSources(chunks []KnowledgeChunkHit) []string {
+	seen := make(map[string]bool, len(chunks))
+	out := make([]string, 0, len(chunks))
+	for _, c := range chunks {
+		if !seen[c.Source] {
+			seen[c.Source] = true
+			out = append(out, c.Source)
+		}
+	}
+	return out
+}
+
+func redactRetrievalQuery(query string) string {
+	clean := mobilePhone.ReplaceAllString(query, maskedPhone)
+	clean = maskedPhoneText.ReplaceAllString(clean, maskedPhone)
+	return truncateRunes(strings.TrimSpace(clean), 120)
 }
 
 func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, path string) (MemoryFileContent, error) {
