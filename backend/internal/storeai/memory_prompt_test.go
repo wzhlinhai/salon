@@ -11,7 +11,8 @@ import (
 func TestMemoryGuideKeepsTheHardRules(t *testing.T) {
 	for _, fixed := range []string{storeai.StoreRunFixedPrompt, storeai.EmployeeRunFixedPrompt} {
 		for _, want := range []string{
-			"回答或办事前先看记忆：常驻记忆有相关要求就照着办",
+			"常驻记忆（instructions.md、core.md、reported.md）和目录（index.md）有内容时已直接放在本提示末尾：有相关要求就照着办",
+			"不要在每次对话开头主动调用 memory_list",
 			"挑出的记忆只作参考，与员工这次说的冲突以这次为准",
 			"不写顾客姓名和手机号，顾客只记编号",
 			"业务库里查得到的（顾客喜好、发质、价格、余额等）不抄进记忆，只存编号",

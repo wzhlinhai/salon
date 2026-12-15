@@ -39,7 +39,7 @@ func LoadSuite() (*Suite, error) {
 	return &Suite{Cases: cases, Hash: hex.EncodeToString(sum[:]), Raw: raw}, nil
 }
 
-// LoadGoldenSuite 读取嵌入的 28 条精选黄金评测集（golden_cases.json）并计算内容哈希。
+// LoadGoldenSuite 读取嵌入的 29 条精选黄金评测集（golden_cases.json）并计算内容哈希。
 func LoadGoldenSuite() (*Suite, error) {
 	raw, err := caseFiles.ReadFile("golden_cases.json")
 	if err != nil {

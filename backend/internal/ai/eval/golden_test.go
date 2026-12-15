@@ -12,8 +12,8 @@ func TestGoldenSuiteStructureAndCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadGoldenSuite: %v", err)
 	}
-	if len(suite.Cases) != 28 {
-		t.Fatalf("golden cases = %d, want 28", len(suite.Cases))
+	if len(suite.Cases) != 29 {
+		t.Fatalf("golden cases = %d, want 29", len(suite.Cases))
 	}
 	named, err := LoadNamedSuite("golden")
 	if err != nil || named.Hash != suite.Hash {

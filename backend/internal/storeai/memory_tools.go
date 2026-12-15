@@ -29,7 +29,8 @@ const (
 
 // memoryGuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
 const memoryGuidePrompt = "记忆（memory_write 等工具）：免得重复犯错。" +
-	"回答或办事前先看记忆：常驻记忆有相关要求就照着办；挑出的记忆只作参考，与员工这次说的冲突以这次为准。" +
+	"常驻记忆（instructions.md、core.md、reported.md）和目录（index.md）有内容时已直接放在本提示末尾：有相关要求就照着办，挑出的记忆只作参考，与员工这次说的冲突以这次为准。" +
+	"不要在每次对话开头主动调用 memory_list；只有当目录里提到相关主题，或当前问题确实依赖门店规矩、历史经验或专项笔记时，才调用 search_knowledge 或 memory_read。" +
 	"instructions.md（人写的门店要求）和 core.md（夜间整理提升的常驻规则）只读、照着办；index.md 系统维护的目录；reported.md 记已告诉过谁什么，不重复说；" +
 	"progress/ 记进行中的事（做了什么、还剩什么、在等谁或请求编号），好接着办，做完删掉；" +
 	"notes/ 记员工让记的偏好、纠正和门店做法，标 kind（preference、correction、practice），没明说要记的由夜间整理提炼，白天不必写；topics/ 是夜间整理的主题页，白天只读。" +
