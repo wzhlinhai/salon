@@ -1110,6 +1110,43 @@ test('顾客档案只数已结订单：挂单不算，同日两单也不推断�
 test.describe('手机顾客名册', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
+  test('320 宽有长发型师名时，预约不挤掉顾客姓名', async ({ page }) => {
+    const token = await apiLogin(owner.account, owner.password)
+    const name = `同名${uniqueSuffix().slice(-6)}`
+    const { customer } = await api(token, 'create_customer', { name, phone: uniquePhone() })
+    const staffName = '很长的发型师名字用来检查顾客名册的排版'
+    await page.route('**/api/ops/list_customer_overview', async (route) => {
+      const response = await route.fetch()
+      const body = await response.json()
+      for (const row of body.items) {
+        if (row.customer.id === customer.id) {
+          row.next_appointment = { starts_at: new Date().toISOString(), staff: { name: staffName } }
+        }
+      }
+      await route.fulfill({ response, json: body })
+    })
+    await page.setViewportSize({ width: 320, height: 844 })
+    await login(page, owner.account, owner.password)
+    await page.goto('/customers')
+    await search(page, name)
+    const row = page.getByTestId('customer-row').filter({ hasText: name })
+    const customerButton = row.getByRole('button', { name, exact: true })
+    const appointment = row.getByText(staffName, { exact: false })
+    await expect(customerButton).toBeInViewport()
+    await expect(appointment).toBeVisible()
+    const a = (await customerButton.boundingBox())!
+    const b = (await appointment.boundingBox())!
+    const r = (await row.boundingBox())!
+    const nameLines = await customerButton.evaluate((button) => {
+      const text = document.createRange()
+      text.selectNodeContents(button)
+      return text.getClientRects().length
+    })
+    expect(nameLines).toBe(1)
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
+    expect(b.x + b.width).toBeLessThanOrEqual(r.x + r.width)
+  })
+
   test('搜索栏聚焦不跳位，能按尾号区分同名顾客', async ({ page }) => {
     const token = await apiLogin(owner.account, owner.password)
     const name = `同名${uniqueSuffix()}`

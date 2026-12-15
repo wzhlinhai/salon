@@ -258,6 +258,28 @@ func (q *Queries) MergeCustomerAliases(ctx context.Context, arg MergeCustomerAli
 	return err
 }
 
+const mergedCustomerAliasesExceedLimit = `-- name: MergedCustomerAliasesExceedLimit :one
+SELECT EXISTS (
+    SELECT 1 FROM aliases
+    WHERE kind = 'customer' AND customer_id = ANY($1::uuid[])
+    GROUP BY store_id
+    HAVING count(*) > $2::int
+)
+`
+
+type MergedCustomerAliasesExceedLimitParams struct {
+	CustomerIds []uuid.UUID
+	MaxAliases  int32
+}
+
+// 合并顾客会改挂租户内所有门店的别名，按门店分别检查上限，不读取别名内容。
+func (q *Queries) MergedCustomerAliasesExceedLimit(ctx context.Context, arg MergedCustomerAliasesExceedLimitParams) (bool, error) {
+	row := q.db.QueryRow(ctx, mergedCustomerAliasesExceedLimit, arg.CustomerIds, arg.MaxAliases)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const resolveCustomerByName = `-- name: ResolveCustomerByName :many
 SELECT c.id, coalesce(c.name, '')::text AS name, ''::text AS alias, lower(c.name) = lower($1::text) AS exact
 FROM customers c

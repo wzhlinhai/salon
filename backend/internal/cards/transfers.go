@@ -49,10 +49,13 @@ func checkTransferRequest(in *TransferCardBalanceInput) (string, error) {
 	return reason, nil
 }
 
-// checkTransferCards 检查转出卡余额够不够、转入卡是不是储值卡。
+// checkTransferCards 检查卡种和可用余额；异常次卡的余额只能核对更正，不能转出。
 func checkTransferCards(from, to *Card, in *TransferCardBalanceInput) error {
 	if to.Kind == CountCard {
 		return ops.Rule("次卡不能接收余额")
+	}
+	if err := checkCountBalance(from.Kind, from.Principal, from.Bonus); err != nil {
+		return err
 	}
 	if from.Principal.Cmp(in.Principal) < 0 || from.Bonus.Cmp(in.Bonus) < 0 {
 		return ops.Rule("余额不足")

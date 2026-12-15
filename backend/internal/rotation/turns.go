@@ -213,10 +213,17 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if turns[index].turn.Status != StatusWaiting && !parallel {
 			return nil, ops.Rule("员工当前不能接客")
 		}
-		if parallel && in.OrderID != nil && turns[index].turn.ServingOrderID != nil && *turns[index].turn.ServingOrderID == *in.OrderID {
-			return nil, ops.Rule("这张单已经在他手上，不用再点客")
-		}
 		chosen = &turns[index]
+		if parallel && in.OrderID != nil {
+			groups, err := loadServingLinks(ctx, env, &chosen.turn.ID, uuid.Nil)
+			if err != nil {
+				return nil, err
+			}
+			links := groups[chosen.turn.ID]
+			if (chosen.turn.ServingOrderID != nil && *chosen.turn.ServingOrderID == *in.OrderID) || (links != nil && links.orders[*in.OrderID]) {
+				return nil, ops.Rule("这张单已经在他手上，不用再点客")
+			}
+		}
 	} else {
 		activeMembers, err := queueActiveMembers(ctx, env, queue.ID)
 		if err != nil {

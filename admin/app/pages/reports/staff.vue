@@ -85,6 +85,14 @@ const detailLoading = ref(false)
 const detailFailed = ref(false)
 const detailGuard = useRequestGuard()
 
+// 换区间时同步撤下旧明细。新表返回前不能再从旧行拿合计、用新区间查流水。
+watch(range, () => {
+  detailGuard.invalidate()
+  detailLoading.value = false
+  open.value = false
+  picked.value = null
+})
+
 async function fetchEntries(staffId: string, before?: string) {
   return api.POST('/api/ops/list_performance', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: staffId, limit: PAGE, before_id: before } })
 }
@@ -160,10 +168,11 @@ function signed(amount: string, reversal: boolean) {
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
-    <template v-if="report">
+    <ListSkeleton v-if="loading" :rows="5" />
+    <template v-else-if="report && !rangeProblem(range, true)">
       <p v-if="self" class="text-meta text-muted">只显示你自己的业绩。</p>
 
-      <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
+      <ReportBrief :parts="brief" />
 
       <section v-if="ranked.length > 1">
         <h2 class="sec">员工业绩排行<span class="font-normal text-muted">项目业绩前 {{ RANK_TOP }} 名</span></h2>

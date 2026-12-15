@@ -8612,6 +8612,8 @@ export interface components {
         PayrollMonth: {
             auto_lock_date: string | null;
             auto_locked: boolean;
+            /** @description 本月有尚未结账的补录单，结清后才能锁定 */
+            has_open_backfill?: boolean;
             lockable: boolean;
             locked: boolean;
             /** Format: date-time */

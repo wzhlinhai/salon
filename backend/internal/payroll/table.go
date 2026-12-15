@@ -242,7 +242,7 @@ func listPayrollMonths(ctx context.Context, env ops.Env, _ *ListPayrollMonthsInp
 	}
 	out := &PayrollMonthList{Entries: []PayrollMonth{}}
 	for _, row := range rows {
-		entry := PayrollMonth{Month: row.Month.String(), Locked: row.Settlement != nil, Lockable: row.Lockable}
+		entry := PayrollMonth{Month: row.Month.String(), Locked: row.Settlement != nil, Lockable: row.Lockable, HasOpenBackfill: row.HasOpenBackfill}
 		if row.Settlement != nil {
 			entry.AutoLocked = row.Settlement.SettledBy == uuid.Nil
 			if !entry.AutoLocked {

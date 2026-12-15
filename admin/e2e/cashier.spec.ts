@@ -505,6 +505,38 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+// 桌面长挂单列表：点最后一张时右边小票在屏幕上方，先把它带回眼前再收款。
+test('桌面滚到 52 张挂单末尾，点单仍能看到当前小票', async ({ page }) => {
+  const { token, staff, item, customer } = await seed()
+  const order = await api<{ id: string }>(token, 'open_order', {
+    customer_id: customer.id, gender: 'female', designated: false,
+    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  // 只补足列表行；被点击的最后一单仍由真实接口读取。不要把 51 张挂单留给其他用例。
+  await page.route('**/api/ops/list_open_orders', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    const target = body.items.find((row: { id: string }) => row.id === order.id)
+    if (!target) throw new Error('测试挂单不在列表里')
+    const items = Array.from({ length: 51 }, (_, i) => ({ ...target, id: `fixture-${i}` }))
+    await route.fulfill({ response, json: { ...body, items: [...items, target] } })
+  })
+  await login(page, owner.account, owner.password)
+  for (const width of [1024, 1366]) {
+    await page.setViewportSize({ width, height: 768 })
+    await page.goto('/cashier')
+    const openOrders = page.getByTestId('open-order')
+    await expect(openOrders).toHaveCount(52)
+    const last = openOrders.last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('blank-receipt')).not.toBeInViewport()
+    await last.click()
+    await expect(last).toHaveAttribute('aria-current', 'true')
+    const heading = page.getByTestId('order-receipt').getByRole('heading', { name: customer.name })
+    await expect(heading).toBeInViewport({ ratio: 1 })
+  }
+})
+
 // 设计审查 P1-14：结账时卡里钱不够，原地给这张卡充值，充完回到这张单按卡余额收。
 test('结账时卡余额不够原地充值，充完按卡余额收', async ({ page }) => {
   const { token, suffix, staff, item, customer } = await seed()
@@ -1649,6 +1681,8 @@ test('同一顾客的两张同日挂单合并成一张', async ({ page }) => {
   await expect(page.locator(`[data-order-item="${item.name}"]`)).toHaveCount(2)
   await expect(page.locator(`[data-order-id="${otherOrder.id}"]`)).toHaveCount(1)
   await expect(page.locator(`[data-order-id="${backfill.id}"]`)).toHaveCount(1)
+  // 每月 1 日的「昨天」是上月，不能留下补录挂单阻塞后续工资锁月用例。
+  await api(token, 'checkout_orders', { orders: [{ order_id: backfill.id, payments: [{ method: 'cash', amount: '88.00' }] }] })
 })
 
 test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', async ({ page }) => {

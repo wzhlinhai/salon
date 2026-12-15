@@ -91,6 +91,42 @@ WHERE t.store_id = @store_id AND t.business_date = @business_date
  AND t.status = 'serving' AND t.staff_id = ANY(sqlc.arg(staff_ids)::uuid[])
 ORDER BY t.queue_id, t.position;
 
+-- 轮牌行只存首单和人数；穿插单从本段接客事件取。事件 ID 为 uuidv7，
+-- 同一队在锁下逐次追加；按首单事件分段，同一时刻撤销、重接也不会混到上一段。
+-- 追到最后保留的单，不改历史事件。同一段有多个穿插单，或多队都在服务时一次取完。
+-- name: ListServingRotationLinks :many
+WITH RECURSIVE links AS (
+ SELECT t.id AS turn_id, e.id AS event_id, e.kind, e.order_id
+ FROM rotation_turns t
+ JOIN LATERAL (
+  SELECT a.id FROM rotation_events a
+  WHERE a.store_id = t.store_id AND a.queue_id = t.queue_id AND a.business_date = t.business_date
+   AND a.staff_id = t.staff_id AND a.kind = 'assign' AND a.created_at = t.serving_since
+  ORDER BY a.id DESC LIMIT 1
+ ) start_event ON true
+ JOIN rotation_events e ON e.store_id = t.store_id AND e.queue_id = t.queue_id AND e.business_date = t.business_date
+  AND e.staff_id = t.staff_id AND e.id >= start_event.id
+  AND e.kind IN ('assign','assign_parallel','advance_parallel')
+ WHERE t.store_id = @store_id AND t.status = 'serving'
+  AND (sqlc.narg(turn_id)::uuid IS NULL OR t.id = sqlc.narg(turn_id)::uuid)
+ UNION ALL
+ SELECT l.turn_id, l.event_id, l.kind, m.merged_into
+ FROM links l JOIN orders m ON m.store_id = @store_id AND m.id = l.order_id
+ WHERE m.merged_into IS NOT NULL
+)
+SELECT l.turn_id, l.kind, l.order_id, COALESCE(o.status, '')::text AS order_status
+FROM links l LEFT JOIN orders o ON o.store_id = @store_id AND o.id = l.order_id
+WHERE o.merged_into IS NULL
+ORDER BY l.turn_id, l.event_id;
+
+-- name: MoveMergedRotationTurns :exec
+UPDATE rotation_turns t
+SET serving_order_id = CASE WHEN serving_order_id = ANY(@merged_order_ids::uuid[]) THEN @kept_id::uuid ELSE serving_order_id END,
+ serving_extra = GREATEST(0, serving_extra - (SELECT count(*)::int FROM unnest(@duplicates::uuid[]) d(id) WHERE d.id = t.id)),
+ updated_at = clock_timestamp()
+WHERE t.store_id = @store_id AND t.status = 'serving'
+ AND (serving_order_id = ANY(@merged_order_ids::uuid[]) OR t.id = ANY(@duplicates::uuid[]));
+
 -- name: LockCheckoutRotationTurns :many
 SELECT t.* FROM rotation_turns t
 JOIN orders o ON o.tenant_id = t.tenant_id AND o.store_id = t.store_id AND o.id = sqlc.arg(order_id)::uuid
@@ -98,6 +134,7 @@ WHERE t.store_id = @store_id
  AND t.status = 'serving'
  AND (
   t.serving_order_id = sqlc.arg(order_id)::uuid
+  OR t.id = ANY(@linked_turn_ids::uuid[])
   OR (
    t.staff_id = ANY(sqlc.arg(staff_ids)::uuid[])
    AND o.opened_at >= t.serving_since

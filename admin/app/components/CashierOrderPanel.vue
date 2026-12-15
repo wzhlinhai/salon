@@ -762,7 +762,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
             <PersonAvatar :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
-              <h2 tabindex="-1" class="flex flex-wrap items-center gap-2 text-figure font-semibold">
+              <h2 tabindex="-1" class="flex scroll-mt-4 flex-wrap items-center gap-2 text-figure font-semibold">
                 <span class="truncate">{{ headName }}</span>
                 <span v-if="order.designated" class="tag bg-tag-gray text-xs font-normal">指定</span>
                 <span v-if="order.backfill" data-testid="selected-backfill" class="tag bg-tag-yellow text-xs font-normal">补录 {{ order.business_date }}</span>

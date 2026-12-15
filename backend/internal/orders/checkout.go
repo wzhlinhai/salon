@@ -84,9 +84,15 @@ func prepareCheckout(ctx context.Context, env ops.Env, in *CheckoutOrdersInput, 
 		}
 	}
 	if backfill {
-		if err := payrollmonth.Guard(ctx, env.Q, env.Caller.StoreID, payrollmonth.Of(day), "补录"); err != nil {
+		guard := payrollmonth.Guard
+		if !lock {
+			guard = payrollmonth.PeekGuard
+		}
+		if err := guard(ctx, env.Q, env.Caller.StoreID, payrollmonth.Of(day), "补录"); err != nil {
 			return nil, err
 		}
+	} else if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, lock); err != nil {
+		return nil, err
 	}
 	for i, row := range rows {
 		for _, payment := range in.Orders[i].Payments {

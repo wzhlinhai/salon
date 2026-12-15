@@ -489,12 +489,13 @@ async function handover() {
                 </span>
               </div>
             </div>
-            <div class="shrink-0 text-right">
-              <p class="flex items-center justify-end gap-2 tabular-nums">
+            <!-- 长预约在右边换行，不能挤掉左侧用来认人的姓名和手机号。 -->
+            <div class="max-w-1/2 min-w-0 shrink-0 text-right">
+              <p class="flex flex-wrap items-center justify-end gap-2 tabular-nums">
                 <span v-if="row.overdue_days" class="tag bg-tag-yellow">逾期 {{ span(row.overdue_days) }}</span>
-                {{ rowStatus(row) }}
+                <span class="min-w-0 wrap-anywhere">{{ rowStatus(row) }}</span>
               </p>
-              <p class="text-meta text-muted tabular-nums">{{ rowCards(row) }}</p>
+              <p class="text-meta text-muted tabular-nums wrap-anywhere">{{ rowCards(row) }}</p>
             </div>
           </div>
         </div>

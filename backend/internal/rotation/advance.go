@@ -28,9 +28,6 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 			staffList = append(staffList, *id)
 		}
 	}
-	if len(staffIDs) == 0 {
-		return nil
-	}
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
 		return err
@@ -39,18 +36,7 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 	if err != nil {
 		return err
 	}
-	items, err := env.Q.OrderServiceItems(ctx, dbgen.OrderServiceItemsParams{StoreID: env.Caller.StoreID, OrderID: orderID})
-	if err != nil {
-		return err
-	}
-	byAppointment := false
-	if rules.RotationHalfRule() == "by_appointment" {
-		byAppointment, err = booking.OrderHasCompletedAppointment(ctx, env.Q, env.Caller.StoreID, orderID)
-		if err != nil {
-			return err
-		}
-	}
-	half, err := halfTurn(items, rules, byAppointment)
+	half, err := checkoutHalf(ctx, env, orderID, rules)
 	if err != nil {
 		return err
 	}
@@ -58,11 +44,24 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 	if err != nil {
 		return err
 	}
+	if len(queues) == 0 {
+		return nil
+	}
 	queueByID := make(map[uuid.UUID]dbgen.RotationQueue, len(queues))
 	for _, queue := range queues {
 		queueByID[queue.ID] = queue
 	}
-	serving, err := env.Q.LockCheckoutRotationTurns(ctx, dbgen.LockCheckoutRotationTurnsParams{StoreID: env.Caller.StoreID, OrderID: orderID, StaffIds: staffList})
+	groups, err := loadServingLinks(ctx, env, nil, orderID)
+	if err != nil {
+		return err
+	}
+	var linkedTurns []uuid.UUID
+	for id, group := range groups {
+		if group.orders[orderID] {
+			linkedTurns = append(linkedTurns, id)
+		}
+	}
+	serving, err := env.Q.LockCheckoutRotationTurns(ctx, dbgen.LockCheckoutRotationTurnsParams{StoreID: env.Caller.StoreID, OrderID: orderID, StaffIds: staffList, LinkedTurnIds: linkedTurns})
 	if err != nil {
 		return err
 	}
@@ -74,6 +73,11 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 	targets := map[turnDay][]uuid.UUID{}
 	seen := map[turnDay]map[uuid.UUID]bool{}
 	for _, row := range serving {
+		// 开单时间和员工相符，只能认领这一段里确实没选单的名额。
+		group := groups[row.ID]
+		if group != nil && !group.orders[orderID] && group.unlinked <= 0 && (row.ServingOrderID == nil || *row.ServingOrderID != orderID) {
+			continue
+		}
 		key := turnDay{queueID: row.QueueID, day: row.BusinessDate.Time}
 		if seen[key] == nil {
 			seen[key] = map[uuid.UUID]bool{}
@@ -102,39 +106,76 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 			}
 			from := turn.turn.Position
 			to := from
-			designated := turn.turn.ServingDesignated
+			group := groups[turn.turn.ID]
 			linked := turn.turn.ServingOrderID != nil && *turn.turn.ServingOrderID == orderID
-			switch {
-			case !staffIDs[staffID]:
-				// 轮牌挂在这张单上、单上服务员工却没有他（#476）：有穿插点客时只清掉关联，保持服务中；否则回到等待、原位、不占轮。认领查询只会选出单上有他的未关联行，所以走到这里的都挂在这张单上。
-				if turn.turn.ServingExtra > 0 {
-					turn.turn.ServingOrderID = nil
-					turn.dirty = true
-				} else {
-					setWaiting(turn)
-					clearServing(turn)
-					if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
-						return err
-					}
+			left := turn.turn.ServingExtra
+			if group != nil {
+				left = group.pending - 1
+			}
+			worked := staffIDs[staffID]
+			// 有明确的穿插单时，轮次明细能逐单抵掉改派的接客；没选单的穿插仍沿用 #476。
+			linkedParallel := group != nil && group.linkedParallel
+			if !worked && (left <= 0 || linkedParallel) {
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
+					return err
 				}
-			case turn.turn.ServingExtra > 0:
-				// 这段服务里还有没结账的穿插点客：先扣一，员工保持服务中，整段服务最后一张单才推进轮牌。
-				turn.turn.ServingExtra--
+			}
+			if left > 0 {
+				// 仍有客人未结账。换人只去掉本单，不能清掉还在做的另一张。
 				if linked {
 					turn.turn.ServingOrderID = nil
 				}
+				turn.turn.ServingExtra = left - 1
+				// 首单换人，剩下的全是穿插客。已选单时把一位点客作为当前客，不重复算进「另有」。
+				if !worked && linked {
+					if linkedParallel {
+						turn.turn.ServingDesignated = true
+					} else {
+						turn.turn.ServingExtra = left
+					}
+				}
 				turn.dirty = true
-				parallelDesignated := true
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_parallel", nil, nil, position(from), position(to), nil, &orderID, &parallelDesignated); err != nil {
+				changed = true
+				if worked {
+					// 有明确首单时按实际单记点客/轮牌；没选单时保留先结算穿插、最后再记首客的规则。
+					parallelDesignated := !linked || turn.turn.ServingDesignated
+					if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_parallel", nil, nil, position(from), position(to), nil, &orderID, &parallelDesignated); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+
+			// 最后一张换人了，按本段最后实际服务的单推进，不给改派单计次。
+			// advance_parallel 和最终推进指向同一单时，统计仍按员工和订单去重。
+			creditID, creditHalf := orderID, half
+			if !worked && group != nil && group.lastServed != nil {
+				creditID = *group.lastServed
+				creditHalf, err = checkoutHalf(ctx, env, creditID, rules)
+				if err != nil {
 					return err
 				}
-			case designated && rules.RotationDesignatedTakesTurn() == "no":
+				worked = true
+			}
+			designated := turn.turn.ServingDesignated
+			takesDesignatedRule := designated
+			if group != nil && group.firstOrder != nil && *group.firstOrder != creditID {
+				designated = true // 记这一位点客，但整段是否占轮仍看实际做没做首单。
+				if !group.firstServed {
+					takesDesignatedRule = true
+				}
+			}
+			switch {
+			case !worked:
 				setWaiting(turn)
 				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_designated_no_turn", nil, nil, position(from), position(to), nil, &orderID, &designated); err != nil {
+			case takesDesignatedRule && rules.RotationDesignatedTakesTurn() == "no":
+				setWaiting(turn)
+				clearServing(turn)
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_designated_no_turn", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
 					return err
 				}
-			case half:
+			case creditHalf:
 				if turn.turn.HalfPending {
 					from, to, _ = moveToTail(turns, staffID)
 					turn = &turns[indexOf(turns, staffID)]
@@ -144,7 +185,7 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 				}
 				setWaiting(turn)
 				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_half", nil, nil, position(from), position(to), nil, &orderID, &designated); err != nil {
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_half", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
 					return err
 				}
 			default:
@@ -153,7 +194,7 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 				turn.turn.HalfPending = false
 				setWaiting(turn)
 				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_whole", nil, nil, position(from), position(to), nil, &orderID, &designated); err != nil {
+				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_whole", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
 					return err
 				}
 			}
@@ -166,6 +207,22 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 		}
 	}
 	return nil
+}
+
+// 只有实际做过的服务单才能决定半轮。最后结的是改派走的单时，改用这段里上一张实际做过的单。
+func checkoutHalf(ctx context.Context, env ops.Env, orderID uuid.UUID, rules settings.Rules) (bool, error) {
+	items, err := env.Q.OrderServiceItems(ctx, dbgen.OrderServiceItemsParams{StoreID: env.Caller.StoreID, OrderID: orderID})
+	if err != nil {
+		return false, err
+	}
+	byAppointment := false
+	if rules.RotationHalfRule() == "by_appointment" {
+		byAppointment, err = booking.OrderHasCompletedAppointment(ctx, env.Q, env.Caller.StoreID, orderID)
+		if err != nil {
+			return false, err
+		}
+	}
+	return halfTurn(items, rules, byAppointment)
 }
 
 func halfTurn(items []dbgen.OrderServiceItemsRow, rules settings.Rules, byAppointment bool) (bool, error) {

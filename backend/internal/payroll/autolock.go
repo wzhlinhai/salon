@@ -103,7 +103,8 @@ func AutoLockStore(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uu
 			if status.Settlement != nil {
 				continue
 			}
-			if autoLockDate(status.Month, rules.PayrollAutoLockDay()).After(today) {
+			// 纸单尚未结清时不能越过这个月；结清后下一轮再锁。
+			if status.HasOpenBackfill || autoLockDate(status.Month, rules.PayrollAutoLockDay()).After(today) {
 				break
 			}
 			months = append(months, status.Month)

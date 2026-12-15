@@ -165,7 +165,7 @@ function edit(target: 'salary' | 'adjustment') {
   })
 }
 
-// 工资到每月设定的那天自动锁定（设置里「每月几号自动锁定上个月的工资」），平时不用人管；月份过完、前面的月份都锁了，才在菜单里给「提前锁定」。
+// 工资到每月设定的那天自动锁定（设置里「每月几号自动锁定上个月的工资」），平时不用人管；月份过完、前面的月份都锁了、补录单已结清，才在菜单里给「提前锁定」。
 const moreItems = computed(() => [[
   { label: '设置底薪', icon: 'i-lucide-wallet', onSelect: () => edit('salary') },
   { label: '添加加减项', icon: 'i-lucide-plus-minus', onSelect: () => edit('adjustment') }
@@ -281,6 +281,10 @@ watch(month, (value) => {
   void reload()
 })
 onDataChanged(['payroll'], reload)
+onDataChanged(['orders'], () => {
+  void reloadMonths()
+  void reload()
+})
 onMounted(reloadMonths)
 onBeforeUnmount(() => {
   crumbTitle.value = ''
@@ -305,7 +309,8 @@ onBeforeUnmount(() => {
       <template v-else-if="payroll">
         <span>未锁定</span>
         <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后才能提前锁定。</span>
-        <span v-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，之后不能再改</span>
+        <span v-if="status?.has_open_backfill" role="status" class="text-ink-yellow">本月还有补录单未结账，结清后才能锁定工资。</span>
+        <span v-else-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，之后不能再改</span>
       </template>
     </div>
 
