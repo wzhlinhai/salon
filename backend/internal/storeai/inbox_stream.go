@@ -123,11 +123,6 @@ func (h *InboxHub) removeLocked(key inboxSubKey, sub *inboxSub) {
 	close(sub.events)
 }
 
-// NotifyInbox 通过进程内默认分发中心向指定员工推送待处理收件箱事件。
-func NotifyInbox(tenantID, storeID, staffID uuid.UUID, ev InboxEvent) {
-	DefaultInboxHub.Notify(tenantID, storeID, staffID, ev)
-}
-
 // RegisterInboxStream 在 Echo 实例上挂载本人待处理收件箱的 SSE 接口（GET /api/ai/inbox/stream）。
 func RegisterInboxStream(e *echo.Echo) {
 	DefaultInboxHub.Register(e)

@@ -37,53 +37,17 @@ const (
 )
 
 // alignLateArrivalTimer 每轮把本店的迟到/爽约扫描定时器对齐到营业时段内下一个 10 分钟整点。
+// ai_timers.repeat 约束仅允许 hourly/daily/weekly；runScheduler 识别 LateArrivalScan 按 10 分钟重排。
 func alignLateArrivalTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	due, err := nextLateArrivalDue(now, rules)
-	if err != nil {
-		return 0, err
-	}
-	// ai_timers.repeat 约束仅允许 hourly/daily/weekly；runScheduler 识别 LateArrivalScan 按 10 分钟重排。
-	key, repeat := LateArrivalScan, "hourly"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStoreRuleTimer(ctx, q, storeID, now, LateArrivalScan, "hourly", func(rules settings.Rules) (time.Time, error) {
+		return nextLateArrivalDue(now, rules)
 	})
 }
 
 // alignEndOfDaySweepTimer 每轮把本店的打烊清扫定时器对齐到营业结束前 15 分钟。
 func alignEndOfDaySweepTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	due, err := nextEndOfDaySweepDue(now, rules)
-	if err != nil {
-		return 0, err
-	}
-	key, repeat := EndOfDaySweep, "daily"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStoreRuleTimer(ctx, q, storeID, now, EndOfDaySweep, "daily", func(rules settings.Rules) (time.Time, error) {
+		return nextEndOfDaySweepDue(now, rules)
 	})
 }
 

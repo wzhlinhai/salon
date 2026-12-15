@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/unixhttp"
 )
 
 // CallTimeout 是调用者没给期限时一次 Run 最长等多久：含排队，执行器自己的墙钟期限在里面。
@@ -20,18 +20,12 @@ const maxResponseBytes = 16 << 20
 
 // Client 是执行器的后端客户端，经 unix socket 说话；零值不可用，用 NewClient。
 type Client struct {
-	http *http.Client
+	rpc *unixhttp.Client
 }
 
 // NewClient 建一个连 socketPath 上的执行器的客户端。
 func NewClient(socketPath string) *Client {
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	return &Client{http: &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socketPath)
-		},
-		DisableKeepAlives: true,
-	}}}
+	return &Client{rpc: unixhttp.New(socketPath, "analysis", maxResponseBytes, ErrUnavailable)}
 }
 
 // Run 在执行器里跑一段 Python：files 是放进工作目录的文件（文件名和大小有上限），code 是要跑的代码。
@@ -41,40 +35,17 @@ func (c *Client) Run(ctx context.Context, files map[string][]byte, code string) 
 	if err := ValidateInput(files, code); err != nil {
 		return Result{}, err
 	}
-	body, err := json.Marshal(Request{Files: files, Code: code})
-	if err != nil {
-		return Result{}, fmt.Errorf("编码请求: %w", err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://analysis/run", bytes.NewReader(body))
+	status, raw, err := c.rpc.PostJSON(ctx, "run", Request{Files: files, Code: code})
 	if err != nil {
-		return Result{}, fmt.Errorf("建请求: %w", err)
+		return Result{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return Result{}, ctx.Err()
-		}
-		return Result{}, fmt.Errorf("%w：%v", ErrUnavailable, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return Result{}, ctx.Err()
-		}
-		return Result{}, fmt.Errorf("%w：读应答: %v", ErrUnavailable, err)
-	}
-	if resp.StatusCode == http.StatusBadRequest {
+	if status == http.StatusBadRequest {
 		return Result{}, fmt.Errorf("%w：执行器拒绝了请求：%s", ErrInvalidInput, firstLine(raw))
 	}
-	if resp.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("%w：状态 %d %s", ErrUnavailable, resp.StatusCode, firstLine(raw))
-	}
-	if len(raw) > maxResponseBytes {
-		return Result{}, fmt.Errorf("%w：应答超过 %d 字节", ErrUnavailable, maxResponseBytes)
+	if status != http.StatusOK {
+		return Result{}, fmt.Errorf("%w：状态 %d %s", ErrUnavailable, status, firstLine(raw))
 	}
 	var result Result
 	if err := json.Unmarshal(raw, &result); err != nil {

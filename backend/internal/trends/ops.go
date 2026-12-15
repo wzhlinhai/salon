@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -284,7 +285,7 @@ func addKeywords(ctx context.Context, env ops.Env, in *AddKeywordsInput) (*Keywo
 		if err != nil {
 			return nil, err
 		}
-		row, err := env.Q.InsertTrendKeyword(ctx, dbgen.InsertTrendKeywordParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Keyword: name, CreatedAt: pgTime(env.Now)})
+		row, err := env.Q.InsertTrendKeyword(ctx, dbgen.InsertTrendKeywordParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Keyword: name, CreatedAt: db.Timestamptz(env.Now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // 已在名单里
 		}
@@ -328,7 +329,7 @@ func addAccounts(ctx context.Context, env ops.Env, in *AddAccountsInput) (*Accou
 		if err != nil {
 			return nil, err
 		}
-		row, err := env.Q.InsertTrendAccount(ctx, dbgen.InsertTrendAccountParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Name: name, CreatedAt: pgTime(env.Now)})
+		row, err := env.Q.InsertTrendAccount(ctx, dbgen.InsertTrendAccountParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Name: name, CreatedAt: db.Timestamptz(env.Now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -420,7 +421,7 @@ func getSnapshot(ctx context.Context, env ops.Env, _ *TrendSnapshotInput) (*Tren
 	} else {
 		out.WeekStart = DateString(week)
 	}
-	rows, err := env.Q.ListTrendSnapshotsSince(ctx, dbgen.ListTrendSnapshotsSinceParams{StoreID: storeID, FromWeek: PgDate(PreviousWeek(week))})
+	rows, err := env.Q.ListTrendSnapshotsSince(ctx, dbgen.ListTrendSnapshotsSinceParams{StoreID: storeID, FromWeek: db.Date(PreviousWeek(week))})
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +468,7 @@ func getSnapshot(ctx context.Context, env ops.Env, _ *TrendSnapshotInput) (*Tren
 		}
 		return strings.Compare(string(a.Platform), string(b.Platform))
 	})
-	articles, err := env.Q.ListTrendArticles(ctx, dbgen.ListTrendArticlesParams{StoreID: storeID, WeekStart: PgDate(week)})
+	articles, err := env.Q.ListTrendArticles(ctx, dbgen.ListTrendArticlesParams{StoreID: storeID, WeekStart: db.Date(week)})
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +488,7 @@ func getSeries(ctx context.Context, env ops.Env, in *TrendSeriesInput) (*TrendSe
 	if err != nil || !latest.Valid {
 		return out, err
 	}
-	rows, err := env.Q.ListTrendSnapshotsSince(ctx, dbgen.ListTrendSnapshotsSinceParams{StoreID: env.Caller.StoreID, FromWeek: PgDate(latest.Time.AddDate(0, 0, -7*(weeks-1)))})
+	rows, err := env.Q.ListTrendSnapshotsSince(ctx, dbgen.ListTrendSnapshotsSinceParams{StoreID: env.Caller.StoreID, FromWeek: db.Date(latest.Time.AddDate(0, 0, -7*(weeks-1)))})
 	if err != nil {
 		return nil, err
 	}
@@ -514,13 +515,13 @@ func getOverview(ctx context.Context, env ops.Env, svc *Service) (*TrendOverview
 	storeID := env.Caller.StoreID
 	out := &TrendOverview{Enabled: svc.Enabled(), Sources: []TrendSourceStatus{}, MonthlyLimit: svc.Limit()}
 	from, to := MonthRange(env.Now)
-	calls, err := env.Q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: pgTime(from), ToAt: pgTime(to)})
+	calls, err := env.Q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: db.Timestamptz(from), ToAt: db.Timestamptz(to)})
 	if err != nil {
 		return nil, err
 	}
 	out.MonthCalls = int(calls)
 	out.Capped = out.Enabled && out.MonthCalls >= out.MonthlyLimit
-	statuses, err := env.Q.TrendPlatformStatus(ctx, dbgen.TrendPlatformStatusParams{StoreID: storeID, Since: pgTime(env.Now.AddDate(0, 0, -7))})
+	statuses, err := env.Q.TrendPlatformStatus(ctx, dbgen.TrendPlatformStatusParams{StoreID: storeID, Since: db.Timestamptz(env.Now.AddDate(0, 0, -7))})
 	if err != nil {
 		return nil, err
 	}

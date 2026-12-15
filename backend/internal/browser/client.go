@@ -3,15 +3,14 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/unixhttp"
 )
 
 // Mode 是会话模式：只读模式只能浏览，登录模式额外能截图、点坐标、打字、按键，也不拦请求。
@@ -79,18 +78,12 @@ type Content struct {
 
 // Client 是浏览器服务的客户端，经 unix socket 说话；零值不可用，用 NewClient。
 type Client struct {
-	http *http.Client
+	rpc *unixhttp.Client
 }
 
 // NewClient 建一个连 socketPath 上的浏览器服务的客户端。
 func NewClient(socketPath string) *Client {
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	return &Client{http: &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socketPath)
-		},
-		DisableKeepAlives: true,
-	}}}
+	return &Client{rpc: unixhttp.New(socketPath, "browser", maxResponseBytes, ErrUnavailable)}
 }
 
 // Start 开一个会话（一个浏览器上下文）；storageState 非空时装进它（登录态）。
@@ -176,46 +169,23 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 }
 
 func (c *Client) raw(ctx context.Context, endpoint string, body map[string]any) ([]byte, error) {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("编码请求: %w", err)
-	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, CallTimeout)
 		defer cancel()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://browser/"+endpoint, bytes.NewReader(payload))
+	status, raw, err := c.rpc.PostJSON(ctx, endpoint, body)
 	if err != nil {
-		return nil, fmt.Errorf("建请求: %w", err)
+		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("%w：%v", ErrUnavailable, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("%w：读应答: %v", ErrUnavailable, err)
-	}
-	if len(raw) > maxResponseBytes {
-		return nil, fmt.Errorf("%w：应答超过 %d 字节", ErrUnavailable, maxResponseBytes)
-	}
-	if resp.StatusCode != http.StatusOK {
+	if status != http.StatusOK {
 		var e struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &e) != nil || e.Error == "" {
-			return nil, fmt.Errorf("%w：状态 %d", ErrUnavailable, resp.StatusCode)
+			return nil, fmt.Errorf("%w：状态 %d", ErrUnavailable, status)
 		}
-		return nil, &Error{Status: resp.StatusCode, Message: e.Error}
+		return nil, &Error{Status: status, Message: e.Error}
 	}
 	return raw, nil
 }

@@ -102,7 +102,7 @@ func Register(r *ops.Registry) {
 func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*ServiceRecord, error) {
 	order, err := env.Q.GetServiceOrder(ctx, in.OrderID)
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if order.StoreID != env.Caller.StoreID {
 		return nil, ops.ErrNotFound
@@ -116,7 +116,7 @@ func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*S
 	}
 	order, err = env.Q.ShareServiceOrder(ctx, in.OrderID)
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if order.CustomerID != customer.ID {
 		return nil, ops.ErrNotFound
@@ -126,7 +126,7 @@ func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*S
 	}
 	item, err := env.Q.GetServiceOrderItem(ctx, dbgen.GetServiceOrderItemParams{StoreID: order.StoreID, ID: in.OrderItemID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if item.OrderID != order.ID {
 		return nil, ops.ErrNotFound
@@ -260,12 +260,4 @@ func text(v *string) *string {
 		return nil
 	}
 	return v
-}
-
-// rowError 把不存在转换成业务错误。
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
 }

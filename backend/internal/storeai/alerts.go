@@ -515,18 +515,8 @@ func allAIAlertEvents(events []dbgen.AiInboxEvent) bool {
 
 // alignAIAlertTimer 每轮把门店收件箱的 AI 告警检查定时器对齐到每小时整点：due_at 是严格晚于现在的下一个整点。
 func alignAIAlertTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	key, repeat := AIAlertCheck, "hourly"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(now.Truncate(time.Hour).Add(time.Hour)), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStorePeriodicTimer(ctx, q, storeID, now, AIAlertCheck, "hourly", func() (time.Time, error) {
+		return now.Truncate(time.Hour).Add(time.Hour), nil
 	})
 }
 

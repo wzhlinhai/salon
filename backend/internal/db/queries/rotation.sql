@@ -85,12 +85,6 @@ WHERE t.store_id = @store_id AND t.queue_id = @queue_id
  )
 ORDER BY t.position, t.staff_id;
 
--- name: ListServingRotationTurns :many
-SELECT t.* FROM rotation_turns t
-WHERE t.store_id = @store_id AND t.business_date = @business_date
- AND t.status = 'serving' AND t.staff_id = ANY(sqlc.arg(staff_ids)::uuid[])
-ORDER BY t.queue_id, t.position;
-
 -- 轮牌行只存首单和人数；穿插单从本段接客事件取。事件 ID 为 uuidv7，
 -- 同一队在锁下逐次追加；按首单事件分段，同一时刻撤销、重接也不会混到上一段。
 -- 追到最后保留的单，不改历史事件。同一段有多个穿插单，或多队都在服务时一次取完。

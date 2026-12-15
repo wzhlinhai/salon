@@ -24,33 +24,16 @@ type AddStaffAliasInput struct {
 }
 
 func registerAliases(r *ops.Registry) {
-	ops.Register(r, ops.Operation[SetStaffAliasesInput, Staff]{
-		Name: "set_staff_aliases", Summary: "设置员工的别名（整组替换），别名按门店在员工里唯一", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AINone,
-		Handle: func(ctx context.Context, env ops.Env, in *SetStaffAliasesInput) (*Staff, error) {
-			return changeAliases(ctx, env, "set_staff_aliases", in.ID, func(e alias.Entity) error {
-				_, _, err := alias.Replace(ctx, env, e, in.Aliases)
-				return err
+	alias.RegisterOps(r, alias.OpsConfig[SetStaffAliasesInput, AddStaffAliasInput, Staff]{
+		Kind: alias.KindStaff, SetName: "set_staff_aliases", AddName: "add_staff_alias",
+		Permission: perm.StaffManage,
+		SetArgs:    func(in *SetStaffAliasesInput) (uuid.UUID, []string) { return in.ID, in.Aliases },
+		AddArgs:    func(in *AddStaffAliasInput) (uuid.UUID, string) { return in.ID, in.Alias },
+		Change: func(ctx context.Context, env ops.Env, action string, id uuid.UUID, edit func(alias.Entity) error) (*Staff, error) {
+			// 走员工的统一修改流程（锁老板角色、锁员工行、检查可管理、记录日志），只改别名。
+			return change(ctx, env, action, id, plainColumns, func(current dbgen.Staff) error {
+				return edit(alias.Entity{Kind: alias.KindStaff, ID: id, Name: current.Name})
 			})
 		},
-	})
-	ops.Register(r, ops.Operation[AddStaffAliasInput, Staff]{
-		Name: "add_staff_alias", Kind: ops.Write,
-		Summary: "把员工说的叫法记为某位员工的别名，之后按这个叫法能找到这位员工；" +
-			"员工原话里的叫法和最终选中的员工姓名不同、且草稿已确认时，可以起草记为别名",
-		Permission: perm.StaffManage, AI: ops.AIDraft,
-		Handle: func(ctx context.Context, env ops.Env, in *AddStaffAliasInput) (*Staff, error) {
-			return changeAliases(ctx, env, "add_staff_alias", in.ID, func(e alias.Entity) error {
-				_, _, err := alias.Add(ctx, env, e, in.Alias)
-				return err
-			})
-		},
-	})
-}
-
-// changeAliases 走员工的统一修改流程（锁老板角色、锁员工行、检查可管理、记录日志），只改别名。
-func changeAliases(ctx context.Context, env ops.Env, action string, id uuid.UUID, edit func(alias.Entity) error) (*Staff, error) {
-	return change(ctx, env, action, id, plainColumns, func(current dbgen.Staff) error {
-		return edit(alias.Entity{Kind: alias.KindStaff, ID: id, Name: current.Name})
 	})
 }

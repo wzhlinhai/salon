@@ -29,7 +29,7 @@ func changeWithDay(ctx context.Context, env ops.Env, action, requiredStatus stri
 	for _, id := range ordered {
 		row, err := env.Q.LockOrder(ctx, dbgen.LockOrderParams{StoreID: env.Caller.StoreID, ID: id})
 		if err != nil {
-			return nil, rowError(err)
+			return nil, ops.RowError(err)
 		}
 		if err := checkOrderState(row, requiredStatus); err != nil {
 			return nil, err
@@ -158,7 +158,7 @@ func changeItem(ctx context.Context, env ops.Env, action string, orderID, itemID
 	return changeOne(ctx, env, action, orderID, func(row *dbgen.Order) error {
 		item, err := env.Q.GetOrderItem(ctx, dbgen.GetOrderItemParams{StoreID: env.Caller.StoreID, OrderID: row.ID, ID: itemID})
 		if err != nil {
-			return rowError(err)
+			return ops.RowError(err)
 		}
 		if item.RemovedAt.Valid {
 			return ops.Rule("项目已去掉")

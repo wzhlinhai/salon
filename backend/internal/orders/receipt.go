@@ -151,7 +151,7 @@ func getReceipt(ctx context.Context, env ops.Env, in *GetReceiptInput) (*Receipt
 	}
 	store, err := env.Q.GetStore(ctx, env.Caller.StoreID)
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	today, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {

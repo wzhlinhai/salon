@@ -154,24 +154,6 @@ func (q *Queries) DeleteStaffRoles(ctx context.Context, staffID uuid.UUID) error
 	return err
 }
 
-const getRole = `-- name: GetRole :one
-SELECT id, tenant_id, store_id, name, is_owner, created_at FROM roles WHERE id = $1
-`
-
-func (q *Queries) GetRole(ctx context.Context, id uuid.UUID) (Role, error) {
-	row := q.db.QueryRow(ctx, getRole, id)
-	var i Role
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Name,
-		&i.IsOwner,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const listAllStaffRoles = `-- name: ListAllStaffRoles :many
 SELECT sr.staff_id, sr.role_id FROM staff_roles sr WHERE sr.store_id = $1
 `

@@ -21,7 +21,7 @@ func pricingData(ctx context.Context, env ops.Env, orders []Order, typeIDs []uui
 		for _, id := range slices.Compact(ordered) {
 			ct, err := env.Q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: env.Caller.StoreID, ID: id})
 			if err != nil {
-				return nil, nil, nil, rowError(err)
+				return nil, nil, nil, ops.RowError(err)
 			}
 			types[id] = ct
 		}
@@ -52,7 +52,7 @@ func pricingData(ctx context.Context, env ops.Env, orders []Order, typeIDs []uui
 		var err error
 		items, err = catalog.LockItems(ctx, env.Q, env.Caller.StoreID, ids...)
 		if err != nil {
-			return nil, nil, nil, rowError(err)
+			return nil, nil, nil, ops.RowError(err)
 		}
 	} else {
 		items = map[uuid.UUID]dbgen.Item{}

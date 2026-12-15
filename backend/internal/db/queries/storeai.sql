@@ -64,12 +64,6 @@ RETURNING *;
 UPDATE ai_inboxes SET lease_until = NULL
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token);
 
--- name: InboxLeaseHeld :one
-SELECT EXISTS (
-  SELECT 1 FROM ai_inboxes
-  WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
-) AS held;
-
 -- name: ResetRunningEvents :many
 UPDATE ai_inbox_events
 SET status = CASE WHEN attempts >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
@@ -174,9 +168,6 @@ WHERE store_id = sqlc.arg(store_id) AND inbox_id = sqlc.arg(inbox_id)
   AND status <> 'closed'
 ORDER BY updated_at DESC, id DESC
 LIMIT 1;
-
--- name: GetSession :one
-SELECT * FROM ai_sessions WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
 
 -- name: ListSessions :many
 SELECT * FROM ai_sessions WHERE inbox_id = sqlc.arg(inbox_id) ORDER BY created_at, id;

@@ -28,7 +28,7 @@ var (
 func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBatchDetail, error) {
 	batch, err := env.Q.LockImportBatch(ctx, dbgen.LockImportBatchParams{StoreID: env.Caller.StoreID, ID: in.BatchID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if batch.Status != "previewed" {
 		return nil, ops.Rule("只能提交预览状态的导入批次")

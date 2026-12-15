@@ -82,9 +82,6 @@ SELECT * FROM item_categories WHERE store_id = $1 AND id = $2 FOR SHARE;
 INSERT INTO item_categories (tenant_id, store_id, name, performance_ratio, active)
 VALUES ($1, $2, $3, $4, $5) RETURNING *;
 
--- name: GetItemCategory :one
-SELECT * FROM item_categories WHERE store_id = $1 AND id = $2;
-
 -- name: LockItemCategory :one
 SELECT * FROM item_categories WHERE store_id = $1 AND id = $2 FOR NO KEY UPDATE;
 

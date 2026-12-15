@@ -128,8 +128,6 @@ func loginSessionName(id uuid.UUID) string { return "login-" + id.String() }
 
 func readSessionName(id uuid.UUID) string { return "read-" + id.String() }
 
-func timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
-
 // closeSession 尽力关浏览器里的会话：已经没了、服务不可用都不算错；调用者的 ctx 取消了也要关。
 func (s *Service) closeSession(ctx context.Context, name string) {
 	if s.cfg.Browser == nil {
@@ -269,7 +267,7 @@ func (r *ReadSession) End(ctx context.Context, now time.Time, loginExpired bool)
 	}
 	return db.InTenant(ctx, s.pool, r.tenantID, func(q *dbgen.Queries) error {
 		_, err := q.RefreshPlatformConnection(ctx, dbgen.RefreshPlatformConnectionParams{
-			StorageState: &sealed, Now: timestamp(now), StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt,
+			StorageState: &sealed, Now: db.Timestamptz(now), StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt,
 		})
 		return err
 	})

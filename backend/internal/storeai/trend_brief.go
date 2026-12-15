@@ -15,6 +15,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -43,22 +44,8 @@ const trendBriefMaxRunes = 1200
 // alignTrendBriefTimer 每轮把门店收件箱的趋势简报定时器对齐到每天 09:45。
 // 要不要真的发事件由 runScheduler 到点时用代码判断（本周有快照或文章、还没写过简报）：没配来源、没采集过的门店永远判断为不用发。
 func alignTrendBriefTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	due, err := nextDailyDigestDue(now, trendBriefAt, false)
-	if err != nil {
-		return 0, err
-	}
-	key, repeat := TrendBrief, "daily"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStorePeriodicTimer(ctx, q, storeID, now, TrendBrief, "daily", func() (time.Time, error) {
+		return nextDailyDigestDue(now, trendBriefAt, false)
 	})
 }
 
@@ -66,7 +53,7 @@ func alignTrendBriefTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 // 返回事件载荷（周一日期和本周、上周的起止日，让模型照抄去查本店数据，不自己算日期）。
 func trendBriefWeek(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (week string, payload json.RawMessage, due bool, err error) {
 	monday, _ := trends.CollectionWeek(now)
-	day := trends.PgDate(monday)
+	day := db.Date(monday)
 	snapshots, err := q.HasTrendSnapshotsOn(ctx, dbgen.HasTrendSnapshotsOnParams{StoreID: storeID, WeekStart: day})
 	if err != nil {
 		return "", nil, false, err
@@ -168,7 +155,7 @@ func (rc *runContext) saveTrendBrief(ctx context.Context, args string) (json.Raw
 	if n := utf8.RuneCountInString(body); n < 1 || n > trendBriefMaxRunes {
 		return nil, ops.Rule(fmt.Sprintf("简报须在 1 到 %d 字之间", trendBriefMaxRunes))
 	}
-	day := trends.PgDate(monday)
+	day := db.Date(monday)
 	var saved bool
 	err = rc.in.Tx(ctx, func(q *dbgen.Queries) error {
 		snapshots, err := q.HasTrendSnapshotsOn(ctx, dbgen.HasTrendSnapshotsOnParams{StoreID: rc.in.StoreID, WeekStart: day})
@@ -182,7 +169,7 @@ func (rc *runContext) saveTrendBrief(ctx context.Context, args string) (json.Raw
 		if !snapshots && !articles {
 			return ops.Rule("这一周没有采集到快照或文章，不写简报")
 		}
-		prev, err := q.HasTrendSnapshotsOn(ctx, dbgen.HasTrendSnapshotsOnParams{StoreID: rc.in.StoreID, WeekStart: trends.PgDate(trends.PreviousWeek(monday))})
+		prev, err := q.HasTrendSnapshotsOn(ctx, dbgen.HasTrendSnapshotsOnParams{StoreID: rc.in.StoreID, WeekStart: db.Date(trends.PreviousWeek(monday))})
 		if err != nil {
 			return err
 		}

@@ -23,7 +23,7 @@ func previewCheckout(ctx context.Context, env ops.Env, in *PreviewCheckoutInput)
 	}
 	row, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: in.OrderID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if row.Status == "voided" {
 		return nil, ops.Rule("单已撤")

@@ -2,9 +2,6 @@
 INSERT INTO roles (tenant_id, store_id, name, is_owner) VALUES ($1, $2, $3, $4)
 RETURNING *;
 
--- name: GetRole :one
-SELECT * FROM roles WHERE id = $1;
-
 -- name: LockRole :one
 SELECT id FROM roles WHERE id = $1 AND store_id = $2 FOR UPDATE;
 

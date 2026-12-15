@@ -33,7 +33,7 @@ func setPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemStaffInpu
 		}
 		item, err := env.Q.GetOrderItem(ctx, dbgen.GetOrderItemParams{StoreID: env.Caller.StoreID, OrderID: row.ID, ID: in.OrderItemID})
 		if err != nil {
-			return rowError(err)
+			return ops.RowError(err)
 		}
 		if item.RemovedAt.Valid {
 			return ops.Rule("项目已去掉")

@@ -388,14 +388,6 @@ func (e *OnlineEvaluator) SetLimiter(limit *aiusage.Limiter) {
 	}
 }
 
-// SetRandFloat 注入采样随机数源（测试用，必须在 Start 之前调用）。
-func (e *OnlineEvaluator) SetRandFloat(fn func() float64) {
-	if e == nil || fn == nil {
-		return
-	}
-	e.randFloat = fn
-}
-
 // Start 启动后台评测协程（幂等）。
 func (e *OnlineEvaluator) Start() {
 	if e == nil {

@@ -88,16 +88,12 @@ func alignMemoryNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uui
 		}
 	}
 	var writes int64
-	key, repeat := MemoryNightly, "daily"
 	for _, owner := range owners {
 		inbox, err := EnsureInbox(ctx, q, storeID, owner)
 		if err != nil {
 			return writes, err
 		}
-		n, err := q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-			TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-			PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
-		})
+		n, err := ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, MemoryNightly, "daily", due, now)
 		if err != nil {
 			return writes, err
 		}

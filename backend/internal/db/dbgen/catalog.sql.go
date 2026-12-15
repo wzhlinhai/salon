@@ -282,30 +282,6 @@ func (q *Queries) GetItemCategories(ctx context.Context, arg GetItemCategoriesPa
 	return items, nil
 }
 
-const getItemCategory = `-- name: GetItemCategory :one
-SELECT id, tenant_id, store_id, name, performance_ratio, active, created_at FROM item_categories WHERE store_id = $1 AND id = $2
-`
-
-type GetItemCategoryParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) GetItemCategory(ctx context.Context, arg GetItemCategoryParams) (ItemCategory, error) {
-	row := q.db.QueryRow(ctx, getItemCategory, arg.StoreID, arg.ID)
-	var i ItemCategory
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Name,
-		&i.PerformanceRatio,
-		&i.Active,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const getItemLevelPrice = `-- name: GetItemLevelPrice :one
 SELECT tenant_id, store_id, item_id, level_id, price FROM item_level_prices WHERE item_id=$1 AND level_id=$2
 `

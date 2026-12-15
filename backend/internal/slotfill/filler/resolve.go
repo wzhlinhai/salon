@@ -3,7 +3,6 @@ package filler
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -25,60 +24,16 @@ type candidate struct {
 	hint  string
 }
 
-// selfWords 是员工说自己时的叫法：「我来做」就填「我」。
-var selfWords = []string{"我", "我自己", "自己", "本人"}
-
-// layered 按「完整名称 → 完整别名 → 包含」分层，取第一个有命中的层（工单 #615 的解析顺序）。
-// 只留 keep 认可的命中（项目、员工要启用或在职）。
-func layered(found []alias.Match, keep func(alias.Match) bool) []alias.Match {
-	var name, nick, contains []alias.Match
-	for _, m := range found {
-		if !keep(m) {
-			continue
-		}
-		switch {
-		case m.Exact && m.Alias == "":
-			name = append(name, m)
-		case m.Exact:
-			nick = append(nick, m)
-		default:
-			contains = append(contains, m)
-		}
-	}
-	for _, layer := range [][]alias.Match{name, nick, contains} {
-		if len(layer) > 0 {
-			return layer
-		}
-	}
-	return nil
-}
-
 // matchHint 是候选上的补充：命中的是别名时说出那个别名。
 func matchHint(m alias.Match) string {
-	if m.Alias != "" {
-		return "也叫" + m.Alias
-	}
-	return ""
+	return aliasHint(m.Alias)
 }
 
-// digitsOnly 去掉空白和短横线后，全是数字时返回数字串。
-func digitsOnly(text string) (string, bool) {
-	cleaned := strings.Map(func(r rune) rune {
-		switch r {
-		case '-', ' ', '\t':
-			return -1
-		}
-		return r
-	}, text)
-	if cleaned == "" {
-		return "", false
+func aliasHint(nick string) string {
+	if nick != "" {
+		return "也叫" + nick
 	}
-	for _, r := range cleaned {
-		if r < '0' || r > '9' {
-			return "", false
-		}
-	}
-	return cleaned, true
+	return ""
 }
 
 // customerLabel 是卡片上顾客的名字：姓名加打码的手机号，没留名的写「未留名」。
@@ -119,44 +74,18 @@ func resolveCustomer(ctx context.Context, env ops.Env, ref slotfill.FillRef) ([]
 		}
 		return rows, nil, nil
 	}
-	text := strings.TrimSpace(ref.Text)
-	if digits, ok := digitsOnly(text); ok && (len(digits) == 11 || len(digits) == 4) {
-		var rows []dbgen.Customer
-		var err error
-		if len(digits) == 11 {
-			rows, err = env.Q.ListSlotCustomersByPhone(ctx, dbgen.ListSlotCustomersByPhoneParams{StoreID: store, Phone: digits})
-		} else {
-			rows, err = env.Q.ListSlotCustomersByLast4(ctx, dbgen.ListSlotCustomersByLast4Params{StoreID: store, Last4: digits})
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		return visibleCustomers(env.Caller, rows), nil, nil
-	}
-	found, err := alias.Resolve(ctx, env.Q, store, alias.KindCustomer, text)
+	out, matchAliases, err := alias.ResolveCustomers(ctx, env, strings.TrimSpace(ref.Text), func(r dbgen.Customer) bool {
+		return r.MergedInto == nil && customers.CanView(env.Caller, r)
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	byID := map[uuid.UUID]alias.Match{}
-	ids := make([]uuid.UUID, 0, len(found))
-	for _, m := range found {
-		byID[m.ID] = m
-		ids = append(ids, m.ID)
+	if len(matchAliases) == 0 {
+		return out, nil, nil
 	}
-	rows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: store, Ids: ids})
-	if err != nil {
-		return nil, nil, err
-	}
-	visible := map[uuid.UUID]dbgen.Customer{}
-	for _, row := range visibleCustomers(env.Caller, rows) {
-		visible[row.ID] = row
-	}
-	layer := layered(found, func(m alias.Match) bool { _, ok := visible[m.ID]; return ok })
-	out := make([]dbgen.Customer, 0, len(layer))
-	hints := make([]string, 0, len(layer))
-	for _, m := range layer {
-		out = append(out, visible[m.ID])
-		hints = append(hints, matchHint(byID[m.ID]))
+	hints := make([]string, len(out))
+	for i, row := range out {
+		hints[i] = aliasHint(matchAliases[row.ID])
 	}
 	return out, hints, nil
 }
@@ -179,7 +108,7 @@ func resolveItem(ctx context.Context, env ops.Env, ref slotfill.FillRef) ([]cand
 		return nil, err
 	}
 	var out []candidate
-	for _, m := range layered(found, func(m alias.Match) bool { return m.Active }) {
+	for _, m := range alias.Layered(found, func(m alias.Match) bool { return m.Active }) {
 		out = append(out, candidate{id: m.ID, label: m.Name, hint: matchHint(m)})
 	}
 	return out, nil
@@ -194,7 +123,7 @@ func resolveStaff(ctx context.Context, env ops.Env, ref slotfill.FillRef) ([]can
 	switch {
 	case ref.ID != nil:
 		ids = []uuid.UUID{*ref.ID}
-	case slices.Contains(selfWords, strings.TrimSpace(ref.Text)):
+	case alias.IsSelfWord(ref.Text):
 		if env.Caller.StaffID == uuid.Nil {
 			return nil, &ops.ToolError{Messages: []string{"这里没有员工本人，不能填「我」"}}
 		}
@@ -204,7 +133,7 @@ func resolveStaff(ctx context.Context, env ops.Env, ref slotfill.FillRef) ([]can
 		if err != nil {
 			return nil, err
 		}
-		for _, m := range layered(found, func(m alias.Match) bool { return m.Active }) {
+		for _, m := range alias.Layered(found, func(m alias.Match) bool { return m.Active }) {
 			ids = append(ids, m.ID)
 			hints[m.ID] = matchHint(m)
 		}

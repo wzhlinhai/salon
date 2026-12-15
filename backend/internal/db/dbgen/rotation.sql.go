@@ -942,56 +942,6 @@ func (q *Queries) ListServingRotationLinks(ctx context.Context, arg ListServingR
 	return items, nil
 }
 
-const listServingRotationTurns = `-- name: ListServingRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
-WHERE t.store_id = $1 AND t.business_date = $2
- AND t.status = 'serving' AND t.staff_id = ANY($3::uuid[])
-ORDER BY t.queue_id, t.position
-`
-
-type ListServingRotationTurnsParams struct {
-	StoreID      uuid.UUID
-	BusinessDate pgtype.Date
-	StaffIds     []uuid.UUID
-}
-
-func (q *Queries) ListServingRotationTurns(ctx context.Context, arg ListServingRotationTurnsParams) ([]RotationTurn, error) {
-	rows, err := q.db.Query(ctx, listServingRotationTurns, arg.StoreID, arg.BusinessDate, arg.StaffIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RotationTurn
-	for rows.Next() {
-		var i RotationTurn
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.QueueID,
-			&i.BusinessDate,
-			&i.StaffID,
-			&i.Position,
-			&i.Status,
-			&i.HalfPending,
-			&i.RestUntil,
-			&i.ServingOrderID,
-			&i.ServingDesignated,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ServingSince,
-			&i.ServingExtra,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const lockAllRotationQueues = `-- name: LockAllRotationQueues :many
 SELECT tenant_id, store_id, id, name, active, created_by, created_at FROM rotation_queues WHERE store_id = $1 ORDER BY id FOR NO KEY UPDATE
 `

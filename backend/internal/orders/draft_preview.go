@@ -156,7 +156,7 @@ func draftRows(lines []DraftPreviewLine, base *money.Total) []ops.PreviewRow {
 func previewAddOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput) (any, error) {
 	order, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: in.OrderID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := checkOrderState(order, "open"); err != nil {
 		return nil, err

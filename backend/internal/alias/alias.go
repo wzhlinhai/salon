@@ -356,3 +356,169 @@ func better(a, b Match) bool {
 	}
 	return a.Alias == "" && b.Alias != ""
 }
+
+// selfWords 是员工说自己时的叫法。
+var selfWords = []string{"我", "我自己", "自己", "本人"}
+
+// IsSelfWord 报告 term 是否为员工指代本人的常用说法（如「我」「本人」）。
+func IsSelfWord(term string) bool {
+	return slices.Contains(selfWords, strings.TrimSpace(term))
+}
+
+// DigitsOnly 去掉空白和短横线后，全为 ASCII 数字时返回纯数字串。
+func DigitsOnly(text string) (string, bool) {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '-', ' ', '\t':
+			return -1
+		}
+		return r
+	}, text)
+	if cleaned == "" {
+		return "", false
+	}
+	for _, r := range cleaned {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
+// Layered 按「完整名称 → 完整别名 → 包含」分层，只留 keep 认可的命中，返回第一个有命中的层。
+func Layered(found []Match, keep func(Match) bool) []Match {
+	var exactName, exactAlias, contains []Match
+	for _, m := range found {
+		if keep != nil && !keep(m) {
+			continue
+		}
+		switch {
+		case m.Exact && m.Alias == "":
+			exactName = append(exactName, m)
+		case m.Exact:
+			exactAlias = append(exactAlias, m)
+		default:
+			contains = append(contains, m)
+		}
+	}
+	for _, layer := range [][]Match{exactName, exactAlias, contains} {
+		if len(layer) > 0 {
+			return layer
+		}
+	}
+	return nil
+}
+
+// ResolveCustomers 按「完整手机号 → 后四位 → 全名 → 别名 → 包含」解析本店顾客，按 visible 过滤并返回第一个有命中的层及命中的别名。
+func ResolveCustomers(ctx context.Context, env ops.Env, term string, visible func(dbgen.Customer) bool) ([]dbgen.Customer, map[uuid.UUID]string, error) {
+	store := env.Caller.StoreID
+	matchAliases := map[uuid.UUID]string{}
+	if digits, ok := DigitsOnly(term); ok && (len(digits) == 11 || len(digits) == 4) {
+		var rows []dbgen.Customer
+		var err error
+		if len(digits) == 11 {
+			rows, err = env.Q.ListSlotCustomersByPhone(ctx, dbgen.ListSlotCustomersByPhoneParams{StoreID: store, Phone: digits})
+		} else {
+			rows, err = env.Q.ListSlotCustomersByLast4(ctx, dbgen.ListSlotCustomersByLast4Params{StoreID: store, Last4: digits})
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		out := make([]dbgen.Customer, 0, len(rows))
+		for _, r := range rows {
+			if visible(r) {
+				out = append(out, r)
+			}
+		}
+		return out, matchAliases, nil
+	}
+	found, err := Resolve(ctx, env.Q, store, KindCustomer, term)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(found) == 0 {
+		return nil, matchAliases, nil
+	}
+	ids := make([]uuid.UUID, 0, len(found))
+	for _, m := range found {
+		ids = append(ids, m.ID)
+		if m.Alias != "" {
+			matchAliases[m.ID] = m.Alias
+		}
+	}
+	rows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: store, Ids: ids})
+	if err != nil {
+		return nil, nil, err
+	}
+	vis := make(map[uuid.UUID]dbgen.Customer, len(rows))
+	for _, r := range rows {
+		if visible(r) {
+			vis[r.ID] = r
+		}
+	}
+	layer := Layered(found, func(m Match) bool { _, ok := vis[m.ID]; return ok })
+	out := make([]dbgen.Customer, 0, len(layer))
+	for _, m := range layer {
+		out = append(out, vis[m.ID])
+	}
+	return out, matchAliases, nil
+}
+
+// OpsConfig 描述某种实体的整组替换与追加别名操作的注册参数。
+type OpsConfig[SetIn, AddIn, Out any] struct {
+	Kind         Kind
+	SetName      string
+	AddName      string
+	Permission   ops.Permission
+	AlsoRequires []ops.Permission
+	SetArgs      func(*SetIn) (uuid.UUID, []string)
+	AddArgs      func(*AddIn) (uuid.UUID, string)
+	Change       func(ctx context.Context, env ops.Env, action string, id uuid.UUID, edit func(Entity) error) (*Out, error)
+}
+
+func (k Kind) addSummary() string {
+	target, ref, field := "某位员工", "这位员工", "员工姓名"
+	switch k {
+	case KindItem:
+		target, ref, field = "项目", "该项目", "项目名称"
+	case KindCustomer:
+		target, ref, field = "某位顾客", "这位顾客", "顾客姓名"
+	}
+	return "把员工说的叫法记为" + target + "的别名，之后按这个叫法能找到" + ref + "；" +
+		"员工原话里的叫法和最终选中的" + field + "不同、且草稿已确认时，可以起草记为别名"
+}
+
+// RegisterOps 注册某种实体的整组替换（AINone）和追加（AIDraft）别名操作，保持各自的锁与权限。
+func RegisterOps[SetIn, AddIn, Out any](r *ops.Registry, cfg OpsConfig[SetIn, AddIn, Out]) {
+	noun := cfg.Kind.noun()
+	ops.Register(r, ops.Operation[SetIn, Out]{
+		Name:         cfg.SetName,
+		Summary:      "设置" + noun + "的别名（整组替换），别名按门店在" + noun + "里唯一",
+		Kind:         ops.Write,
+		Permission:   cfg.Permission,
+		AlsoRequires: cfg.AlsoRequires,
+		AI:           ops.AINone,
+		Handle: func(ctx context.Context, env ops.Env, in *SetIn) (*Out, error) {
+			id, aliases := cfg.SetArgs(in)
+			return cfg.Change(ctx, env, cfg.SetName, id, func(e Entity) error {
+				_, _, err := Replace(ctx, env, e, aliases)
+				return err
+			})
+		},
+	})
+	ops.Register(r, ops.Operation[AddIn, Out]{
+		Name:         cfg.AddName,
+		Summary:      cfg.Kind.addSummary(),
+		Kind:         ops.Write,
+		Permission:   cfg.Permission,
+		AlsoRequires: cfg.AlsoRequires,
+		AI:           ops.AIDraft,
+		Handle: func(ctx context.Context, env ops.Env, in *AddIn) (*Out, error) {
+			id, nick := cfg.AddArgs(in)
+			return cfg.Change(ctx, env, cfg.AddName, id, func(e Entity) error {
+				_, _, err := Add(ctx, env, e, nick)
+				return err
+			})
+		},
+	})
+}

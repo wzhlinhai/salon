@@ -3,8 +3,6 @@ package trends
 import (
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -17,9 +15,6 @@ func civilDate(y int, m time.Month, d int) time.Time { return time.Date(y, m, d,
 
 // DateString 是日期的 YYYY-MM-DD 写法。
 func DateString(d time.Time) string { return d.Format("2006-01-02") }
-
-// PgDate 是 pgtype 日期。
-func PgDate(d time.Time) pgtype.Date { return pgtype.Date{Time: d, Valid: true} }
 
 // CollectionWeek 返回 now 之前（含）最近一次采集时刻所属的那一周：周一的日期，和那一周周一零点的时刻（门店时区，给来源当时间下限）。
 // 一直有值：从来没采过的门店启用后，下一轮就补采最近这一周。

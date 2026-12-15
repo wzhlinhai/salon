@@ -60,7 +60,7 @@ func previewRevokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacke
 	}
 	row, err := env.Q.GetRedPacket(ctx, dbgen.GetRedPacketParams{StoreID: env.Caller.StoreID, ID: in.RedPacketID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := checkRevocable(ctx, env, row); err != nil {
 		return nil, err

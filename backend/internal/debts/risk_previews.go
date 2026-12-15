@@ -39,7 +39,7 @@ func previewRepayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (any
 	}
 	row, err := env.Q.GetDebt(ctx, dbgen.GetDebtParams{StoreID: env.Caller.StoreID, ID: in.DebtID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := customers.CheckViewable(ctx, env, row.CustomerID); err != nil {
 		return nil, err

@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -15,8 +14,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
-
-var selfStaffWords = []string{"我", "我自己", "自己", "本人"}
 
 const maxQuoteCandidates = 10
 
@@ -363,29 +360,6 @@ func quotePrice(ctx context.Context, env ops.Env, in *QuotePriceInput) (*QuotePr
 	return out, nil
 }
 
-func layeredMatches(found []alias.Match, keep func(alias.Match) bool) []alias.Match {
-	var exactName, exactAlias, contains []alias.Match
-	for _, m := range found {
-		if !keep(m) {
-			continue
-		}
-		switch {
-		case m.Exact && m.Alias == "":
-			exactName = append(exactName, m)
-		case m.Exact:
-			exactAlias = append(exactAlias, m)
-		default:
-			contains = append(contains, m)
-		}
-	}
-	for _, layer := range [][]alias.Match{exactName, exactAlias, contains} {
-		if len(layer) > 0 {
-			return layer
-		}
-	}
-	return nil
-}
-
 func resolveQuoteItem(ctx context.Context, env ops.Env, id *uuid.UUID, term string) (*dbgen.Item, []QuoteCandidate, error) {
 	store := env.Caller.StoreID
 	if id != nil {
@@ -405,7 +379,7 @@ func resolveQuoteItem(ctx context.Context, env ops.Env, id *uuid.UUID, term stri
 	if err != nil {
 		return nil, nil, err
 	}
-	layer := layeredMatches(found, func(m alias.Match) bool { return m.Active })
+	layer := alias.Layered(found, func(m alias.Match) bool { return m.Active })
 	if len(layer) == 0 {
 		return nil, nil, nil
 	}
@@ -436,7 +410,7 @@ func resolveQuoteStaff(ctx context.Context, env ops.Env, id *uuid.UUID, term str
 	switch {
 	case id != nil:
 		ids = []uuid.UUID{*id}
-	case slices.Contains(selfStaffWords, term):
+	case alias.IsSelfWord(term):
 		if env.Caller.StaffID == uuid.Nil {
 			// rule-untested: quote_price 要求 ops.LoggedIn，调用方必有员工身份
 			return nil, nil, ops.Rule("当前调用没有员工身份，不能使用「我」")
@@ -447,7 +421,7 @@ func resolveQuoteStaff(ctx context.Context, env ops.Env, id *uuid.UUID, term str
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, m := range layeredMatches(found, func(m alias.Match) bool { return m.Active }) {
+		for _, m := range alias.Layered(found, func(m alias.Match) bool { return m.Active }) {
 			ids = append(ids, m.ID)
 			matchAlias[m.ID] = m.Alias
 		}
@@ -490,25 +464,6 @@ func resolveQuoteStaff(ctx context.Context, env ops.Env, id *uuid.UUID, term str
 	return &active[0], nil, nil
 }
 
-func quoteDigitsOnly(text string) (string, bool) {
-	cleaned := strings.Map(func(r rune) rune {
-		switch r {
-		case '-', ' ', '\t':
-			return -1
-		}
-		return r
-	}, text)
-	if cleaned == "" {
-		return "", false
-	}
-	for _, r := range cleaned {
-		if r < '0' || r > '9' {
-			return "", false
-		}
-	}
-	return cleaned, true
-}
-
 func resolveQuoteCustomer(ctx context.Context, env ops.Env, id *uuid.UUID, term string) (*dbgen.Customer, []QuoteCandidate, error) {
 	ok, selfID := env.Caller.ScopeFilter(perm.CustomerView)
 	if !ok {
@@ -528,50 +483,9 @@ func resolveQuoteCustomer(ctx context.Context, env ops.Env, id *uuid.UUID, term 
 		}
 		return &rows[0], nil, nil
 	}
-	var matched []dbgen.Customer
-	matchAlias := map[uuid.UUID]string{}
-	if digits, ok := quoteDigitsOnly(term); ok && (len(digits) == 11 || len(digits) == 4) {
-		var rows []dbgen.Customer
-		var err error
-		if len(digits) == 11 {
-			rows, err = env.Q.ListSlotCustomersByPhone(ctx, dbgen.ListSlotCustomersByPhoneParams{StoreID: store, Phone: digits})
-		} else {
-			rows, err = env.Q.ListSlotCustomersByLast4(ctx, dbgen.ListSlotCustomersByLast4Params{StoreID: store, Last4: digits})
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, r := range rows {
-			if canSee(r) {
-				matched = append(matched, r)
-			}
-		}
-	} else {
-		found, err := alias.Resolve(ctx, env.Q, store, alias.KindCustomer, term)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(found) == 0 {
-			return nil, nil, nil
-		}
-		ids := make([]uuid.UUID, 0, len(found))
-		for _, m := range found {
-			ids = append(ids, m.ID)
-			matchAlias[m.ID] = m.Alias
-		}
-		rows, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: store, Ids: ids})
-		if err != nil {
-			return nil, nil, err
-		}
-		visible := map[uuid.UUID]dbgen.Customer{}
-		for _, r := range rows {
-			if canSee(r) {
-				visible[r.ID] = r
-			}
-		}
-		for _, m := range layeredMatches(found, func(m alias.Match) bool { _, ok := visible[m.ID]; return ok }) {
-			matched = append(matched, visible[m.ID])
-		}
+	matched, matchAlias, err := alias.ResolveCustomers(ctx, env, term, canSee)
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(matched) == 0 {
 		return nil, nil, nil

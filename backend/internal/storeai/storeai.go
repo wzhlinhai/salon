@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
 
@@ -204,9 +206,7 @@ func objectPayload(raw json.RawMessage) ([]byte, error) {
 	return trimmed, nil
 }
 
-func timestamp(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: true}
-}
+func timestamp(t time.Time) pgtype.Timestamptz { return db.Timestamptz(t) }
 
 func optionalTimestamp(t *time.Time) pgtype.Timestamptz {
 	if t == nil {
@@ -224,11 +224,7 @@ func timePointer(t pgtype.Timestamptz) *time.Time {
 }
 
 func truncateRunes(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit])
+	return aiconversations.TruncateRunes(text, limit)
 }
 
 func byteLen(text string) int { return len([]byte(text)) }

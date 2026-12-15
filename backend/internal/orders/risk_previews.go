@@ -20,7 +20,7 @@ import (
 func previewOrderChange(ctx context.Context, env ops.Env, id uuid.UUID, requiredStatus string) (dbgen.Order, error) {
 	row, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: id})
 	if err != nil {
-		return row, rowError(err)
+		return row, ops.RowError(err)
 	}
 	if err := checkOrderState(row, requiredStatus); err != nil {
 		return row, err
@@ -39,7 +39,7 @@ func previewOrderItem(ctx context.Context, env ops.Env, orderID, itemID uuid.UUI
 	}
 	item, err := env.Q.GetOrderItem(ctx, dbgen.GetOrderItemParams{StoreID: env.Caller.StoreID, OrderID: row.ID, ID: itemID})
 	if err != nil {
-		return row, item, rowError(err)
+		return row, item, ops.RowError(err)
 	}
 	if item.RemovedAt.Valid {
 		return row, item, ops.Rule("项目已去掉")
@@ -212,7 +212,7 @@ func staffMoveRows(ctx context.Context, env ops.Env, staffing *lineStaffing, ass
 func previewSetPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemStaffInput) (any, error) {
 	row, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: in.OrderID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := checkOrderState(row, "paid"); err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func previewSetPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemSt
 	}
 	item, err := env.Q.GetOrderItem(ctx, dbgen.GetOrderItemParams{StoreID: env.Caller.StoreID, OrderID: row.ID, ID: in.OrderItemID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if item.RemovedAt.Valid {
 		return nil, ops.Rule("项目已去掉")

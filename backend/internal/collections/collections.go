@@ -2,13 +2,11 @@ package collections
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/closingguard"
@@ -73,12 +71,6 @@ func Register(r *ops.Registry) {
 func view(row dbgen.Collection) *Collection {
 	return &Collection{ID: row.ID, OrderID: row.OrderID, OrderPaymentID: row.OrderPaymentID, Channel: row.Channel, Amount: row.Amount, Status: row.Status, ExternalRef: row.ExternalRef, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
 }
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
-}
 func list(ctx context.Context, env ops.Env, in *ListCollectionsInput) (*CollectionList, error) {
 	rows, err := env.Q.ListCollections(ctx, dbgen.ListCollectionsParams{StoreID: env.Caller.StoreID, OrderID: in.OrderID})
 	if err != nil {
@@ -93,7 +85,7 @@ func list(ctx context.Context, env ops.Env, in *ListCollectionsInput) (*Collecti
 func get(ctx context.Context, env ops.Env, in *GetCollectionInput) (*Collection, error) {
 	row, err := env.Q.GetCollection(ctx, dbgen.GetCollectionParams{StoreID: env.Caller.StoreID, ID: in.ID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	return view(row), nil
 }
@@ -126,7 +118,7 @@ func Initiate(ctx context.Context, env ops.Env, code string, orderID uuid.UUID, 
 func Query(ctx context.Context, env ops.Env, id uuid.UUID) (Result, error) {
 	row, err := env.Q.GetCollection(ctx, dbgen.GetCollectionParams{StoreID: env.Caller.StoreID, ID: id})
 	if err != nil {
-		return Result{}, rowError(err)
+		return Result{}, ops.RowError(err)
 	}
 	r, err := Lookup(row.Channel)
 	if err != nil {
@@ -149,7 +141,7 @@ func checkChange(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to
 		row, err = env.Q.GetCollection(ctx, dbgen.GetCollectionParams{StoreID: env.Caller.StoreID, ID: in.ID})
 	}
 	if err != nil {
-		return row, rowError(err)
+		return row, ops.RowError(err)
 	}
 	day := row.CreatedAt.Time
 	if row.BusinessDate.Valid {

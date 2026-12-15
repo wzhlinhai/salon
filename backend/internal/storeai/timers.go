@@ -13,6 +13,39 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
+func ensurePeriodicTimer(ctx context.Context, q *dbgen.Queries, tenantID, storeID, inboxID uuid.UUID, key, repeat string, due, now time.Time) (int64, error) {
+	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+		TenantID: tenantID, StoreID: storeID, InboxID: inboxID,
+		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	})
+}
+
+func ensureStorePeriodicTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, key, repeat string, dueFn func() (time.Time, error)) (int64, error) {
+	tenantID, err := q.StoreTenant(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	inbox, err := EnsureInbox(ctx, q, storeID, nil)
+	if err != nil {
+		return 0, err
+	}
+	due, err := dueFn()
+	if err != nil {
+		return 0, err
+	}
+	return ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, key, repeat, due, now)
+}
+
+func ensureStoreRuleTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, key, repeat string, dueFn func(settings.Rules) (time.Time, error)) (int64, error) {
+	return ensureStorePeriodicTimer(ctx, q, storeID, now, key, repeat, func() (time.Time, error) {
+		_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return dueFn(rules)
+	})
+}
+
 // alignDigestTimers 每轮把本店每位在职员工的当日、每周汇总定时器对齐到当前设置。
 // due_at 已经是应有值时 EnsurePeriodicTimer 不写；停用或离开本店的员工，定时器置 cancelled。
 func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
@@ -49,11 +82,7 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 		if err != nil {
 			return writes, err
 		}
-		dailyKey, dailyRepeat := DigestDaily, "daily"
-		n, err := q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-			TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-			PeriodicKey: &dailyKey, Repeat: &dailyRepeat, DueAt: timestamp(dailyDue), CreatedAt: timestamp(now), Now: timestamp(now),
-		})
+		n, err := ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestDaily, "daily", dailyDue, now)
 		if err != nil {
 			return writes, err
 		}
@@ -73,11 +102,7 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 		if err != nil {
 			return writes, err
 		}
-		weeklyKey, weeklyRepeat := DigestWeekly, "weekly"
-		n, err = q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-			TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-			PeriodicKey: &weeklyKey, Repeat: &weeklyRepeat, DueAt: timestamp(weeklyDue), CreatedAt: timestamp(now), Now: timestamp(now),
-		})
+		n, err = ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestWeekly, "weekly", weeklyDue, now)
 		if err != nil {
 			return writes, err
 		}
@@ -93,59 +118,24 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 // alignRevisitTimer 每轮把门店收件箱的回访清单定时器对齐到 ai_revisit_list_at。
 // 今天回访表里已经有行（清单已出过）时，落在今天的下一次推到明天，避免同一天出两次。
 func alignRevisitTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	dayStart, dayEnd := digestDayRange(now)
-	listed, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
-		StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
-	})
-	if err != nil {
-		return 0, err
-	}
-	due, err := nextDailyDigestDue(now, rules.AIRevisitListAt(), listed)
-	if err != nil {
-		return 0, err
-	}
-	key, repeat := RevisitList, "daily"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStoreRuleTimer(ctx, q, storeID, now, RevisitList, "daily", func(rules settings.Rules) (time.Time, error) {
+		dayStart, dayEnd := digestDayRange(now)
+		listed, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
+			StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
+		})
+		if err != nil {
+			return time.Time{}, err
+		}
+		due, err := nextDailyDigestDue(now, rules.AIRevisitListAt(), listed)
+		return due, err
 	})
 }
 
 // alignPayrollPrecheckTimer 每轮把门店收件箱的工资锁定前检查定时器对齐到 ai_payroll_precheck_at。
 // 要不要真的发事件由 runScheduler 到点时用代码判断。
 func alignPayrollPrecheckTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	due, err := nextDailyDigestDue(now, rules.AIPayrollPrecheckAt(), false)
-	if err != nil {
-		return 0, err
-	}
-	key, repeat := PayrollPrecheck, "daily"
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	return ensureStoreRuleTimer(ctx, q, storeID, now, PayrollPrecheck, "daily", func(rules settings.Rules) (time.Time, error) {
+		return nextDailyDigestDue(now, rules.AIPayrollPrecheckAt(), false)
 	})
 }
 

@@ -2,13 +2,11 @@ package redpackets
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/closingguard"
@@ -29,13 +27,6 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[IssueRedPacketInput, RedPacket]{Name: "issue_red_packet", Summary: "卖或送红包给顾客", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewIssueRedPacket, Handle: issueRedPacket})
 	ops.Register(r, ops.Operation[RevokeRedPacketInput, RedPacket]{Name: "revoke_red_packet", Summary: "撤回未用的红包", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRevokeRedPacket, Handle: revokeRedPacket})
 	ops.Register(r, ops.Operation[ListCustomerRedPacketsInput, RedPacketList]{Name: "list_customer_red_packets", Summary: "查看顾客红包", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerRedPackets})
-}
-
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
 }
 
 // checkIssue 做发放前所有只看参数和营业日的校验，返回营业日和到期日；执行和预览共用。
@@ -93,7 +84,7 @@ func issueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (
 	}
 	// 发放先共享锁顾客再共享锁员工；不在持有红包锁后回锁顾客。
 	if _, err := customers.LockReference(ctx, env, in.CustomerID); err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if in.Kind == "sold" {
 		if err := staff.LockSalesStaff(ctx, env, in.SalesStaffIDs); err != nil {
@@ -157,7 +148,7 @@ func revokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacketInput)
 	}
 	row, err := env.Q.LockRedPacket(ctx, dbgen.LockRedPacketParams{StoreID: env.Caller.StoreID, ID: in.RedPacketID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := checkRevocable(ctx, env, row); err != nil {
 		return nil, err
@@ -263,7 +254,7 @@ func LockPayments(ctx context.Context, env ops.Env, ids []uuid.UUID) (map[uuid.U
 	for _, id := range slices.Compact(ordered) {
 		row, err := env.Q.LockRedPacket(ctx, dbgen.LockRedPacketParams{StoreID: env.Caller.StoreID, ID: id})
 		if err != nil {
-			return nil, rowError(err)
+			return nil, ops.RowError(err)
 		}
 		out[id] = row
 	}
@@ -278,7 +269,7 @@ func PeekPayments(ctx context.Context, env ops.Env, ids []uuid.UUID) (map[uuid.U
 	for _, id := range slices.Compact(ordered) {
 		row, err := env.Q.GetRedPacket(ctx, dbgen.GetRedPacketParams{StoreID: env.Caller.StoreID, ID: id})
 		if err != nil {
-			return nil, rowError(err)
+			return nil, ops.RowError(err)
 		}
 		out[id] = row
 	}

@@ -67,11 +67,6 @@ type HygieneReport struct {
 	Findings        []HygieneFinding `json:"findings,omitempty"`
 }
 
-// HasIssues 报告本次卫生检查是否发现了任何可清理或需治理的问题。
-func (r HygieneReport) HasIssues() bool {
-	return len(r.Findings) > 0
-}
-
 // FormatSummary 把卫生检查报告渲染成简洁的中文治理提示（不含顾客隐私），放进夜间整理的输入里。
 func (r HygieneReport) FormatSummary() string {
 	if len(r.StaleFiles) == 0 && len(r.ConflictingDefs) == 0 && len(r.BrokenTables) == 0 && len(r.OversizedBlobs) == 0 {

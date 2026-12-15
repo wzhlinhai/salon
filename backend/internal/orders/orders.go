@@ -3,12 +3,10 @@ package orders
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -52,13 +50,6 @@ func GetOrder(ctx context.Context, env ops.Env, in *GetOrderInput) (*Order, erro
 	return getOrder(ctx, env, in)
 }
 
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
-}
-
 func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, error) {
 	now := env.Now
 	backfill := in.PaperDate != nil
@@ -76,7 +67,7 @@ func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, er
 	if in.CustomerID != nil {
 		row, err := customers.LockReference(ctx, env, *in.CustomerID)
 		if err != nil {
-			return nil, rowError(err)
+			return nil, ops.RowError(err)
 		}
 		customerID = row.ID
 	} else {
@@ -169,7 +160,7 @@ func addOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput) (*Ord
 func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemInput, rules settings.Rules, addedAt time.Time) error {
 	item, err := catalog.LockReference(ctx, env.Q, env.Caller.StoreID, in.ItemID)
 	if err != nil {
-		return rowError(err)
+		return ops.RowError(err)
 	}
 	positions, err := env.Q.ListItemPositions(ctx, dbgen.ListItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: []uuid.UUID{item.ID}})
 	if err != nil {
@@ -187,7 +178,7 @@ func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemIn
 	if item.CategoryID != nil {
 		category, err := env.Q.ShareItemCategory(ctx, dbgen.ShareItemCategoryParams{StoreID: env.Caller.StoreID, ID: *item.CategoryID})
 		if err != nil {
-			return rowError(err)
+			return ops.RowError(err)
 		}
 		categoryRatio = category.PerformanceRatio
 	}
@@ -206,7 +197,7 @@ func addItem(ctx context.Context, env ops.Env, orderID uuid.UUID, in OrderItemIn
 func getOrder(ctx context.Context, env ops.Env, in *GetOrderInput) (*Order, error) {
 	row, err := env.Q.GetOrder(ctx, dbgen.GetOrderParams{StoreID: env.Caller.StoreID, ID: in.ID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	return view(ctx, env, row)
 }

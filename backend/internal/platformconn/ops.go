@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/browser"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -202,7 +203,7 @@ func (s *Service) list(ctx context.Context, env ops.Env, _ *ListConnectionsInput
 
 // expiredSessions 是清理本店过期登录会话的参数：闲置超过 LoginIdle，或开始超过 LoginMaxAge。
 func expiredSessions(storeID uuid.UUID, now time.Time) dbgen.DeleteIdlePlatformLoginSessionsParams {
-	return dbgen.DeleteIdlePlatformLoginSessionsParams{StoreID: storeID, Cutoff: timestamp(now.Add(-LoginIdle)), CreatedCutoff: timestamp(now.Add(-LoginMaxAge))}
+	return dbgen.DeleteIdlePlatformLoginSessionsParams{StoreID: storeID, Cutoff: db.Timestamptz(now.Add(-LoginIdle)), CreatedCutoff: db.Timestamptz(now.Add(-LoginMaxAge))}
 }
 
 // closeAll 关掉一批登录会话在浏览器里的那一份。
@@ -239,7 +240,7 @@ func (s *Service) start(ctx context.Context, env ops.Env, in *PlatformInput) (*L
 		}
 		stale = append(expired, same...)
 		return q.InsertPlatformLoginSession(ctx, dbgen.InsertPlatformLoginSessionParams{
-			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ID: id, Platform: string(in.Platform), StaffID: env.Caller.StaffID, Now: timestamp(env.Now),
+			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ID: id, Platform: string(in.Platform), StaffID: env.Caller.StaffID, Now: db.Timestamptz(env.Now),
 		})
 	})
 	if err != nil {
@@ -310,7 +311,7 @@ func (s *Service) useSession(ctx context.Context, env ops.Env, id uuid.UUID) (Pl
 			return nil
 		}
 		platform = Platform(row.Platform)
-		return q.TouchPlatformLoginSession(ctx, dbgen.TouchPlatformLoginSessionParams{StoreID: env.Caller.StoreID, ID: id, Now: timestamp(env.Now)})
+		return q.TouchPlatformLoginSession(ctx, dbgen.TouchPlatformLoginSessionParams{StoreID: env.Caller.StoreID, ID: id, Now: db.Timestamptz(env.Now)})
 	})
 	if err != nil {
 		return "", err
@@ -390,7 +391,7 @@ func (s *Service) finish(ctx context.Context, env ops.Env, in *SessionInput) (*P
 			return ErrSessionExpired
 		}
 		row, err := q.UpsertPlatformConnection(ctx, dbgen.UpsertPlatformConnectionParams{
-			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Platform: string(platform), StorageState: &sealed, Now: timestamp(env.Now),
+			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Platform: string(platform), StorageState: &sealed, Now: db.Timestamptz(env.Now),
 		})
 		out = connectionView(row.Platform, row.Status, row.ConnectedAt, row.LastOkAt)
 		return err

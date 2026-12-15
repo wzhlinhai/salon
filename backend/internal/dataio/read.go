@@ -2,11 +2,9 @@ package dataio
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/money"
@@ -54,7 +52,7 @@ func rowView(env ops.Env, row dbgen.ImportBatchRow) ImportBatchRow {
 func loadDetail(ctx context.Context, env ops.Env, q *dbgen.Queries, storeID, batchID uuid.UUID) (*ImportBatchDetail, error) {
 	row, err := q.GetImportBatch(ctx, dbgen.GetImportBatchParams{StoreID: storeID, ID: batchID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	rows, err := q.ListImportBatchRows(ctx, dbgen.ListImportBatchRowsParams{StoreID: storeID, BatchID: batchID})
 	if err != nil {
@@ -69,16 +67,6 @@ func loadDetail(ctx context.Context, env ops.Env, q *dbgen.Queries, storeID, bat
 	}
 	out.RowCount = int32(len(rows))
 	return out, nil
-}
-
-func rowError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
 }
 
 func listBatches(ctx context.Context, env ops.Env, _ *ListImportBatchesInput) (*ImportBatchList, error) {

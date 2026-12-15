@@ -633,12 +633,15 @@ func trimLeadingHistory(h History) History {
 	return h
 }
 
-func truncateRunes(s string, n int) string {
+// TruncateRunes 按字符数把 s 截短到最多 n 个字。
+func TruncateRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
 	return string([]rune(s)[:n])
 }
+
+func truncateRunes(s string, n int) string { return TruncateRunes(s, n) }
 
 func likePattern(q string) string {
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)

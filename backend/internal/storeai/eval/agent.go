@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
@@ -203,7 +202,7 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 		}
 		session, err = q.CreateSession(ctx, dbgen.CreateSessionParams{
 			TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, InboxID: inbox.ID,
-			SubjectKind: subjectKind, SubjectID: subjectID, Now: timestamp(f.Now),
+			SubjectKind: subjectKind, SubjectID: subjectID, Now: db.Timestamptz(f.Now),
 		})
 		return err
 	}); err != nil {
@@ -826,8 +825,4 @@ func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, tes
 		dbtest.Commit(tb, tx)
 	}
 	return nil
-}
-
-func timestamp(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: true}
 }

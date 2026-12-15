@@ -20,7 +20,7 @@ import (
 func undo(ctx context.Context, env ops.Env, in *UndoImportInput) (*ImportBatchDetail, error) {
 	batch, err := env.Q.LockImportBatch(ctx, dbgen.LockImportBatchParams{StoreID: env.Caller.StoreID, ID: in.BatchID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if batch.Status != "committed" {
 		return nil, ops.Rule("只能撤销已提交的导入批次")

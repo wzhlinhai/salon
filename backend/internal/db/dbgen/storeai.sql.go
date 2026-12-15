@@ -1098,36 +1098,6 @@ func (q *Queries) GetSentOutboxParent(ctx context.Context, arg GetSentOutboxPare
 	return i, err
 }
 
-const getSession = `-- name: GetSession :one
-SELECT tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at, run_event_ids, end_reason FROM ai_sessions WHERE store_id = $1 AND id = $2
-`
-
-type GetSessionParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (AiSession, error) {
-	row := q.db.QueryRow(ctx, getSession, arg.StoreID, arg.ID)
-	var i AiSession
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.InboxID,
-		&i.SubjectKind,
-		&i.SubjectID,
-		&i.Status,
-		&i.WaitingFor,
-		&i.Messages,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.RunEventIds,
-		&i.EndReason,
-	)
-	return i, err
-}
-
 const getStaffInStoreForShare = `-- name: GetStaffInStoreForShare :one
 SELECT id FROM staff
 WHERE tenant_id = $1 AND store_id = $2 AND id = $3
@@ -1290,26 +1260,6 @@ func (q *Queries) HasSentDigestBetween(ctx context.Context, arg HasSentDigestBet
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
-}
-
-const inboxLeaseHeld = `-- name: InboxLeaseHeld :one
-SELECT EXISTS (
-  SELECT 1 FROM ai_inboxes
-  WHERE id = $1 AND store_id = $2 AND lease_token = $3
-) AS held
-`
-
-type InboxLeaseHeldParams struct {
-	ID         uuid.UUID
-	StoreID    uuid.UUID
-	LeaseToken *uuid.UUID
-}
-
-func (q *Queries) InboxLeaseHeld(ctx context.Context, arg InboxLeaseHeldParams) (bool, error) {
-	row := q.db.QueryRow(ctx, inboxLeaseHeld, arg.ID, arg.StoreID, arg.LeaseToken)
-	var held bool
-	err := row.Scan(&held)
-	return held, err
 }
 
 const incrementRequestAttempt = `-- name: IncrementRequestAttempt :one

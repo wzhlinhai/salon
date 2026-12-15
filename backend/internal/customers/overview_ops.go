@@ -6,8 +6,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -144,10 +144,6 @@ func overviewWindow(ctx context.Context, env ops.Env) (time.Time, time.Time, tim
 	return today, start, start.AddDate(0, 0, 1), nil
 }
 
-func pgDate(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: true} }
-
-func pgTime(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
-
 func moneyFromText(value string) (money.Amount, error) {
 	var out money.Amount
 	err := out.Scan(value)
@@ -178,8 +174,8 @@ func listCustomerOverview(ctx context.Context, env ops.Env, in *CustomerOverview
 	params := dbgen.ListCustomerOverviewParams{
 		Sort: sort, RowOffset: in.Offset, RowLimit: limit, StoreID: env.Caller.StoreID,
 		CustomerID: in.CustomerID, ResponsibleStaffID: in.ResponsibleStaffID, SelfID: self, Query: in.Query,
-		Today: pgDate(today), Now: pgTime(env.Now), Segment: segment,
-		TodayStart: pgTime(start), TodayEnd: pgTime(end),
+		Today: db.Date(today), Now: db.Timestamptz(env.Now), Segment: segment,
+		TodayStart: db.Timestamptz(start), TodayEnd: db.Timestamptz(end),
 		StaleDays: customerOverviewStaleDays, NewDays: customerOverviewNewDays,
 	}
 	// 同一连接第 6 次起通用计划会让「全部」分组从约 55 毫秒退到约 205 毫秒（工单 #535）。
@@ -315,7 +311,7 @@ func getCustomerSegments(ctx context.Context, env ops.Env, in *CustomerSegmentsI
 	}
 	row, err := env.Q.CustomerOverviewSegments(ctx, dbgen.CustomerOverviewSegmentsParams{
 		StoreID: env.Caller.StoreID, ResponsibleStaffID: in.ResponsibleStaffID, SelfID: self, Query: "",
-		Today: pgDate(today), Now: pgTime(env.Now), TodayStart: pgTime(start), TodayEnd: pgTime(end),
+		Today: db.Date(today), Now: db.Timestamptz(env.Now), TodayStart: db.Timestamptz(start), TodayEnd: db.Timestamptz(end),
 		StaleDays: customerOverviewStaleDays, NewDays: customerOverviewNewDays,
 	})
 	if err != nil {

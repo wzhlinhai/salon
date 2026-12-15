@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -130,7 +129,7 @@ func (s *Service) CollectStore(ctx context.Context, pool *pgxpool.Pool, tenantID
 			return nil
 		}
 		from, to := MonthRange(now)
-		if r.used, err = q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: pgTime(from), ToAt: pgTime(to)}); err != nil {
+		if r.used, err = q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: db.Timestamptz(from), ToAt: db.Timestamptz(to)}); err != nil {
 			return err
 		}
 		if r.used >= r.limit {
@@ -139,12 +138,12 @@ func (s *Service) CollectStore(ctx context.Context, pool *pgxpool.Pool, tenantID
 			return nil
 		}
 		// 没占过就新占；占过但没采完、占位已超过一轮的总期限（进程中途退出）就重新接手，已调过的词不再调。
-		claimed, err := q.ClaimTrendCollection(ctx, dbgen.ClaimTrendCollectionParams{TenantID: tenantID, StoreID: storeID, WeekStart: PgDate(week), StartedAt: pgTime(now), StaleBefore: pgTime(now.Add(-storeTimeout))})
+		claimed, err := q.ClaimTrendCollection(ctx, dbgen.ClaimTrendCollectionParams{TenantID: tenantID, StoreID: storeID, WeekStart: db.Date(week), StartedAt: db.Timestamptz(now), StaleBefore: db.Timestamptz(now.Add(-storeTimeout))})
 		if err != nil || claimed == 0 {
 			return err
 		}
 		r.claimed = true
-		done, err := q.ListTrendCallsSince(ctx, dbgen.ListTrendCallsSinceParams{StoreID: storeID, Since: pgTime(since)})
+		done, err := q.ListTrendCallsSince(ctx, dbgen.ListTrendCallsSinceParams{StoreID: storeID, Since: db.Timestamptz(since)})
 		if err != nil {
 			return err
 		}
@@ -182,7 +181,7 @@ func (s *Service) CollectStore(ctx context.Context, pool *pgxpool.Pool, tenantID
 	}
 	// 采完（含到月上限停下）才记完成；中途出错或退出没记的，过了期限由下一轮接手。
 	return db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
-		return q.FinishTrendCollection(ctx, dbgen.FinishTrendCollectionParams{StoreID: storeID, WeekStart: PgDate(week), FinishedAt: pgTime(now)})
+		return q.FinishTrendCollection(ctx, dbgen.FinishTrendCollectionParams{StoreID: storeID, WeekStart: db.Date(week), FinishedAt: db.Timestamptz(now)})
 	})
 }
 
@@ -212,9 +211,9 @@ func (r *round) keyword(ctx context.Context, source KeywordSource, keyword strin
 	snap := BuildSnapshot(result, r.since, r.until)
 	return r.record(ctx, platform, "keyword", keyword, OutcomeOK, nil, func(q *dbgen.Queries) error {
 		_, err := q.InsertTrendSnapshot(ctx, dbgen.InsertTrendSnapshotParams{
-			TenantID: r.tenantID, StoreID: r.storeID, Platform: string(platform), Keyword: keyword, WeekStart: PgDate(r.week),
+			TenantID: r.tenantID, StoreID: r.storeID, Platform: string(platform), Keyword: keyword, WeekStart: db.Date(r.week),
 			SampleCount: int32(snap.SampleCount), InteractionTotal: snap.InteractionTotal, InteractionMedian: snap.InteractionMedian,
-			HotCount: int32(snap.HotCount), PlatformIndex: snap.Index, Top: snap.topJSON(), CreatedAt: pgTime(r.now),
+			HotCount: int32(snap.HotCount), PlatformIndex: snap.Index, Top: snap.topJSON(), CreatedAt: db.Timestamptz(r.now),
 		})
 		return err
 	})
@@ -245,7 +244,7 @@ func (r *round) account(ctx context.Context, source ArticleSource, account strin
 			// 同一篇（key）每店只存一次：重复的行被唯一约束挡掉。
 			if _, err := q.InsertTrendArticle(ctx, dbgen.InsertTrendArticleParams{
 				TenantID: r.tenantID, StoreID: r.storeID, ArticleKey: key, Account: account, Title: Clip(a.Title, MaxTitleRunes), Summary: Clip(a.Summary, MaxSummaryRunes),
-				Url: url, PublishedAt: pgTime(a.PublishedAt), WeekStart: PgDate(r.week), CreatedAt: pgTime(r.now),
+				Url: url, PublishedAt: db.Timestamptz(a.PublishedAt), WeekStart: db.Date(r.week), CreatedAt: db.Timestamptz(r.now),
 			}); err != nil {
 				return err
 			}
@@ -264,7 +263,7 @@ func (r *round) record(ctx context.Context, platform Platform, kind, target, out
 	}
 	return db.InTenant(ctx, r.pool, r.tenantID, func(q *dbgen.Queries) error {
 		if err := q.InsertTrendCall(ctx, dbgen.InsertTrendCallParams{
-			TenantID: r.tenantID, StoreID: r.storeID, Platform: string(platform), Kind: kind, Target: target, Outcome: outcome, CalledAt: pgTime(r.now),
+			TenantID: r.tenantID, StoreID: r.storeID, Platform: string(platform), Kind: kind, Target: target, Outcome: outcome, CalledAt: db.Timestamptz(r.now),
 		}); err != nil {
 			return err
 		}
@@ -298,5 +297,3 @@ func callSource[T any](ctx context.Context, call func(context.Context) (T, error
 	}()
 	return call(ctx)
 }
-
-func pgTime(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

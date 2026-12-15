@@ -24,25 +24,14 @@ type AddCustomerAliasInput struct {
 }
 
 func registerAliases(r *ops.Registry) {
-	ops.Register(r, ops.Operation[SetCustomerAliasesInput, Customer]{
-		Name: "set_customer_aliases", Summary: "设置顾客的别名（整组替换），别名按门店在顾客里唯一", Kind: ops.Write,
-		Permission: perm.CustomerEdit, AlsoRequires: []ops.Permission{perm.CustomerView}, AI: ops.AINone,
-		Handle: func(ctx context.Context, env ops.Env, in *SetCustomerAliasesInput) (*Customer, error) {
-			return changeOne(ctx, env, "set_customer_aliases", in.ID, func(row *dbgen.Customer) error {
-				_, _, err := alias.Replace(ctx, env, customerEntity(row), in.Aliases)
-				return err
-			})
-		},
-	})
-	ops.Register(r, ops.Operation[AddCustomerAliasInput, Customer]{
-		Name: "add_customer_alias", Kind: ops.Write,
-		Summary: "把员工说的叫法记为某位顾客的别名，之后按这个叫法能找到这位顾客；" +
-			"员工原话里的叫法和最终选中的顾客姓名不同、且草稿已确认时，可以起草记为别名",
-		Permission: perm.CustomerEdit, AlsoRequires: []ops.Permission{perm.CustomerView}, AI: ops.AIDraft,
-		Handle: func(ctx context.Context, env ops.Env, in *AddCustomerAliasInput) (*Customer, error) {
-			return changeOne(ctx, env, "add_customer_alias", in.ID, func(row *dbgen.Customer) error {
-				_, _, err := alias.Add(ctx, env, customerEntity(row), in.Alias)
-				return err
+	alias.RegisterOps(r, alias.OpsConfig[SetCustomerAliasesInput, AddCustomerAliasInput, Customer]{
+		Kind: alias.KindCustomer, SetName: "set_customer_aliases", AddName: "add_customer_alias",
+		Permission: perm.CustomerEdit, AlsoRequires: []ops.Permission{perm.CustomerView},
+		SetArgs: func(in *SetCustomerAliasesInput) (uuid.UUID, []string) { return in.ID, in.Aliases },
+		AddArgs: func(in *AddCustomerAliasInput) (uuid.UUID, string) { return in.ID, in.Alias },
+		Change: func(ctx context.Context, env ops.Env, action string, id uuid.UUID, edit func(alias.Entity) error) (*Customer, error) {
+			return changeOne(ctx, env, action, id, func(row *dbgen.Customer) error {
+				return edit(customerEntity(row))
 			})
 		},
 	})

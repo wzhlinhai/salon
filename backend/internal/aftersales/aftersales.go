@@ -3,14 +3,12 @@ package aftersales
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -34,12 +32,7 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[OrderRefundableInput, OrderRefundable]{Name: "get_order_refundable", Summary: "查看一张已结账原单当前可退金额", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Handle: getOrderRefundable})
 }
 
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
-}
+func rowError(err error) error { return ops.RowError(err) }
 
 // aftersaleWindow 返回原单营业日的售后期限最后一天，以及今天是否还在期限内。
 func aftersaleWindow(orderDay, today time.Time, rules settings.Rules) (time.Time, bool) {

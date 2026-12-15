@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
@@ -176,6 +177,14 @@ var (
 	// ErrNotFound：操作的目标不存在（或不属于当前租户）。
 	ErrNotFound = errors.New("not found")
 )
+
+// RowError 把 pgx.ErrNoRows 转成 ErrNotFound，其余错误（含 nil）原样返回。
+func RowError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
 
 // RuleError 表示请求违反了业务规则，例如删掉最后一名在职老板。Message 面向人和 AI。
 type RuleError struct {

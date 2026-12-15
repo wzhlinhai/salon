@@ -2,11 +2,9 @@ package debts
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -67,7 +65,7 @@ func RegisterHistoricalDebt(ctx context.Context, env ops.Env, in *RegisterHistor
 		return nil, err
 	}
 	if _, err := customers.LockReference(ctx, env, in.CustomerID); err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	row, err := env.Q.CreateDebt(ctx, dbgen.CreateDebtParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: in.CustomerID, Amount: in.Amount, BusinessDate: pgtype.Date{Time: incurred, Valid: true}, Note: in.Note, RecordedBy: env.Caller.StaffID})
 	if err != nil {
@@ -81,13 +79,6 @@ func RegisterHistoricalDebt(ctx context.Context, env ops.Env, in *RegisterHistor
 		return nil, err
 	}
 	return out, nil
-}
-
-func rowError(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ops.ErrNotFound
-	}
-	return err
 }
 
 func listCustomerDebts(ctx context.Context, env ops.Env, in *ListCustomerDebtsInput) (*CustomerDebtList, error) {
@@ -271,7 +262,7 @@ func repayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (*Debt, err
 	}
 	row, err := env.Q.LockDebt(ctx, dbgen.LockDebtParams{StoreID: env.Caller.StoreID, ID: in.DebtID})
 	if err != nil {
-		return nil, rowError(err)
+		return nil, ops.RowError(err)
 	}
 	if err := customers.CheckViewable(ctx, env, row.CustomerID); err != nil {
 		return nil, err
