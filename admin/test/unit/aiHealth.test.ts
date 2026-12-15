@@ -12,6 +12,7 @@ import {
   draftConfirmRate,
   fetchAIHealthMetrics,
   formatBudgetPct,
+  formatContextUtilPct,
   formatCostYuan,
   formatCount,
   formatLatencyMs,
@@ -75,6 +76,15 @@ function sampleMetrics(overrides: Partial<AIHealthMetrics> = {}): AIHealthMetric
       cache_hit_rate: 0.75,
       estimated_cost_yuan: 6.42,
       daily_budget_used_pct: 42
+    },
+    online_quality: {
+      sampled_turns: 0,
+      judged_turns: 0,
+      avg_faithfulness: null,
+      avg_relevancy: null,
+      loop_rate: 0,
+      avg_context_utilization_pct: 0,
+      daily_trend: []
     },
     active_alerts: [],
     ...overrides
@@ -153,6 +163,15 @@ describe('formatting helpers', () => {
     expect(formatBudgetPct(104.8)).toBe('105%')
   })
 
+  it('formatContextUtilPct formats context utilization cleanly', () => {
+    expect(formatContextUtilPct(null)).toBe('—')
+    expect(formatContextUtilPct(-1)).toBe('—')
+    expect(formatContextUtilPct(0)).toBe('0%')
+    expect(formatContextUtilPct(0.42)).toBe('0.4%')
+    expect(formatContextUtilPct(5.36)).toBe('5.4%')
+    expect(formatContextUtilPct(42.7)).toBe('43%')
+  })
+
   it('formatLatencyMs switches cleanly between ms and seconds', () => {
     expect(formatLatencyMs(null)).toBe('—')
     expect(formatLatencyMs(-5)).toBe('—')
@@ -219,6 +238,13 @@ describe('alert & tool sorting and labels', () => {
 
     expect(alertKindLabel('tool_errors:create_booking')).toBe('工具 create_booking 报错偏多')
     expect(alertSeverity('tool_errors:create_booking')).toBe('error')
+
+    expect(alertKindLabel('online_faithfulness_drop')).toBe('回答忠实度下降')
+    expect(alertSeverity('online_faithfulness_drop')).toBe('warning')
+    expect(alertKindLabel('online_relevancy_drop')).toBe('回答相关性下降')
+    expect(alertSeverity('online_relevancy_drop')).toBe('warning')
+    expect(alertKindLabel('online_loop_spike')).toBe('工具重复循环偏高')
+    expect(alertSeverity('online_loop_spike')).toBe('warning')
 
     expect(alertKindLabel('new_custom_alert')).toBe('new_custom_alert')
     expect(alertSeverity('new_custom_alert')).toBe('warning')
@@ -288,6 +314,25 @@ describe('aiHealthBrief', () => {
     expect(parts.find(p => p.figure === 'one_shot_rate')?.tone).toBe('down')
     expect(parts.find(p => p.figure === 'daily_budget_used_pct')?.tone).toBe('down')
   })
+
+  it('includes online quality summary and down tones when degraded', () => {
+    const withOnline = sampleMetrics({
+      online_quality: {
+        sampled_turns: 20,
+        judged_turns: 15,
+        avg_faithfulness: 0.72,
+        avg_relevancy: 0.88,
+        loop_rate: 0.05,
+        avg_context_utilization_pct: 18.5,
+        daily_trend: []
+      }
+    })
+    const parts = aiHealthBrief(withOnline)
+    const text = parts.map(p => p.text).join('')
+    expect(text).toContain('在线抽样评分 15 次，平均忠实度 72%、相关性 88%')
+    expect(parts.find(p => p.figure === 'online_faithfulness')?.tone).toBe('down')
+    expect(parts.find(p => p.figure === 'online_relevancy')?.tone).toBeUndefined()
+  })
 })
 
 describe('fetchAIHealthMetrics', () => {
@@ -316,6 +361,7 @@ describe('fetchAIHealthMetrics', () => {
     expect(res.status).toBe(200)
     expect(res.data?.tools).toEqual([])
     expect(res.data?.active_alerts).toEqual([])
+    expect(res.data?.online_quality.daily_trend).toEqual([])
   })
 
   it('calls onUnauthorized on 401 and returns error on network failure', async () => {

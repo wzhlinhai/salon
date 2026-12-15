@@ -479,7 +479,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Classifier:      NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
 		EscalateStaffID: caller.StaffID,
 	})
-	answer, err := chat.WithTrace(r.chatTrace(in, conversationID)).Ask(ctx, caller, draftID, asked)
+	answer, err := chat.WithTrace(r.chatTraceWithOnlineEval(ctx, in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
 	if err != nil {
 		return RunResult{}, noRetry(err)

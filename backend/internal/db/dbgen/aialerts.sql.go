@@ -119,6 +119,46 @@ func (q *Queries) AlertMemoryNightlyBehind(ctx context.Context, arg AlertMemoryN
 	return column_1, err
 }
 
+const alertOnlineQuality = `-- name: AlertOnlineQuality :one
+SELECT count(*)::bigint AS sampled_turns,
+       (count(*) FILTER (WHERE judge_status = 'ok'))::bigint AS judged_turns,
+       (count(*) FILTER (WHERE loop_detected))::bigint AS loop_turns,
+       COALESCE(AVG(faithfulness) FILTER (WHERE judge_status = 'ok' AND faithfulness IS NOT NULL), 0)::float8 AS avg_faithfulness,
+       COALESCE(AVG(answer_relevancy) FILTER (WHERE judge_status = 'ok' AND answer_relevancy IS NOT NULL), 0)::float8 AS avg_relevancy
+FROM ai_online_evals
+WHERE store_id = $1
+  AND business_date >= $2
+  AND business_date <= $3
+`
+
+type AlertOnlineQualityParams struct {
+	StoreID  uuid.UUID
+	DateFrom pgtype.Date
+	DateTo   pgtype.Date
+}
+
+type AlertOnlineQualityRow struct {
+	SampledTurns    int64
+	JudgedTurns     int64
+	LoopTurns       int64
+	AvgFaithfulness float64
+	AvgRelevancy    float64
+}
+
+// 滚动 7 个营业日内的在线抽样质量汇总，用于检测忠实度下降、相关性下降与循环飙升。
+func (q *Queries) AlertOnlineQuality(ctx context.Context, arg AlertOnlineQualityParams) (AlertOnlineQualityRow, error) {
+	row := q.db.QueryRow(ctx, alertOnlineQuality, arg.StoreID, arg.DateFrom, arg.DateTo)
+	var i AlertOnlineQualityRow
+	err := row.Scan(
+		&i.SampledTurns,
+		&i.JudgedTurns,
+		&i.LoopTurns,
+		&i.AvgFaithfulness,
+		&i.AvgRelevancy,
+	)
+	return i, err
+}
+
 const alertRetryingEvents = `-- name: AlertRetryingEvents :one
 SELECT count(*)::bigint FROM ai_inbox_events
 WHERE store_id = $1 AND status = 'pending' AND attempts >= $2::int

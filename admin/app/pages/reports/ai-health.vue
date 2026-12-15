@@ -16,6 +16,7 @@ import {
   draftConfirmRate,
   fetchAIHealthMetrics,
   formatBudgetPct,
+  formatContextUtilPct,
   formatCostYuan,
   formatCount,
   formatLatencyMs,
@@ -138,6 +139,18 @@ function budgetTone(pct: number | null) {
   if (pct >= 100) return 'text-ink-red'
   if (pct >= 80) return 'text-ink-yellow'
   return 'text-muted'
+}
+
+function qualityScoreTone(score: number | null) {
+  if (score === null) return 'text-dimmed'
+  if (score < 0.8) return 'text-ink-red'
+  return ''
+}
+
+function loopRateTone(rate: number, sampled: number) {
+  if (sampled <= 0 || rate === 0) return 'text-dimmed'
+  if (rate > 0.1) return 'text-ink-red'
+  return ''
 }
 </script>
 
@@ -425,6 +438,86 @@ function budgetTone(pct: number | null) {
               </dd>
             </div>
           </dl>
+        </section>
+
+        <section data-testid="ai-health-online-quality">
+          <h2 class="sec">在线抽样质量与上下文<span class="font-normal text-dimmed">抽样忠实度、相关性、循环检测与上下文占用</span></h2>
+          <EmptyState v-if="metrics.online_quality.sampled_turns === 0" title="这段时间还没有在线抽样记录" />
+          <template v-else>
+            <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4" data-testid="ai-health-online-quality-summary">
+              <div>
+                <dt class="text-muted">抽样 / 评分轮次</dt>
+                <dd class="mt-0.5">
+                  <span :class="zeroTone(metrics.online_quality.sampled_turns)">{{ formatCount(metrics.online_quality.sampled_turns) }}</span>
+                  /
+                  <span :class="zeroTone(metrics.online_quality.judged_turns)">{{ formatCount(metrics.online_quality.judged_turns) }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted">平均忠实度</dt>
+                <dd class="mt-0.5" :class="qualityScoreTone(metrics.online_quality.avg_faithfulness)">
+                  {{ formatPercent(metrics.online_quality.avg_faithfulness) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted">平均相关性</dt>
+                <dd class="mt-0.5" :class="qualityScoreTone(metrics.online_quality.avg_relevancy)">
+                  {{ formatPercent(metrics.online_quality.avg_relevancy) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted">工具循环率 / 上下文占用</dt>
+                <dd class="mt-0.5">
+                  <span :class="loopRateTone(metrics.online_quality.loop_rate, metrics.online_quality.sampled_turns)">
+                    {{ formatPercent(metrics.online_quality.loop_rate) }}
+                  </span>
+                  ·
+                  <span :class="metrics.online_quality.avg_context_utilization_pct >= 80 ? 'text-ink-yellow' : ''">
+                    {{ formatContextUtilPct(metrics.online_quality.avg_context_utilization_pct) }}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            <div v-if="metrics.online_quality.daily_trend.length" class="mt-3 overflow-x-auto">
+              <table class="w-full text-sm tabular-nums" data-testid="ai-health-online-quality-trend">
+                <thead class="border-b border-default text-sm text-muted">
+                  <tr>
+                    <th scope="col" class="px-3 py-2 text-left font-normal whitespace-nowrap">营业日</th>
+                    <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">抽样 / 评分</th>
+                    <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">平均忠实度</th>
+                    <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">平均相关性</th>
+                    <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">工具循环率</th>
+                    <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">上下文占用</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="day in metrics.online_quality.daily_trend"
+                    :key="day.date"
+                    class="row-hover border-t border-default"
+                  >
+                    <th scope="row" class="px-3 py-2 text-left font-normal whitespace-nowrap">{{ day.date }}</th>
+                    <td class="px-3 text-right whitespace-nowrap">
+                      {{ formatCount(day.sampled_turns) }} / {{ formatCount(day.judged_turns) }}
+                    </td>
+                    <td class="px-3 text-right" :class="qualityScoreTone(day.avg_faithfulness)">
+                      {{ formatPercent(day.avg_faithfulness) }}
+                    </td>
+                    <td class="px-3 text-right" :class="qualityScoreTone(day.avg_relevancy)">
+                      {{ formatPercent(day.avg_relevancy) }}
+                    </td>
+                    <td class="px-3 text-right" :class="loopRateTone(day.loop_rate, day.sampled_turns)">
+                      {{ formatPercent(day.loop_rate) }}
+                    </td>
+                    <td class="px-3 text-right whitespace-nowrap">
+                      {{ formatContextUtilPct(day.avg_context_utilization_pct) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
         </section>
 
         <section data-testid="ai-health-tools">

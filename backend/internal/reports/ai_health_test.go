@@ -13,8 +13,10 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -144,10 +146,16 @@ func TestGetAIHealthMetricsAggregatesAndZeroPII(t *testing.T) {
 		       ($1,$2,$3,'now','appointment',$4,'提醒二','sent',$5,$5,NULL)`,
 		tenantID, storeID, ownerID, uuid.New(), now.Add(-15*time.Minute))
 
-	// 5. 活跃告警（1 active, 1 inactive）
+	// 5. 活跃告警（1 active, 1 inactive）与在线抽样质量（2026-11-09 1 条 judged+loop，2026-11-10 1 条 judged + 1 条 skipped）
 	dbtest.Exec(t, tx, `INSERT INTO ai_alert_states (tenant_id, store_id, metric, active, episode, changed_at)
 		VALUES ($1,$2,'slotfill_hit_rate',true,2,$3),
 		       ($1,$2,'spend_80',false,1,$3)`,
+		tenantID, storeID, now.Add(-10*time.Minute))
+	dbtest.Exec(t, tx, `INSERT INTO ai_online_evals
+		(tenant_id, store_id, business_date, trace_id, source, sample_rate, step_count, tool_error_count, loop_detected, context_utilization_pct, faithfulness, answer_relevancy, judge_model, judge_status, created_at)
+		VALUES ($1,$2,'2026-11-09','tr-1','chat',0.10,3,1,true,30.0,0.80,0.90,'deepseek-flash','ok',$3),
+		       ($1,$2,'2026-11-10','tr-2','chat',0.10,2,0,false,15.0,1.00,0.80,'deepseek-flash','ok',$3),
+		       ($1,$2,'2026-11-10','tr-3','store_run',0.10,1,0,false,15.0,NULL,NULL,'','skipped',$3)`,
 		tenantID, storeID, now.Add(-10*time.Minute))
 	dbtest.Commit(t, tx)
 
@@ -237,6 +245,23 @@ func TestGetAIHealthMetricsAggregatesAndZeroPII(t *testing.T) {
 			EstimatedCostYuan  float64 `json:"estimated_cost_yuan"`
 			DailyBudgetUsedPct float64 `json:"daily_budget_used_pct"`
 		} `json:"latency_and_cost"`
+		OnlineQuality struct {
+			SampledTurns             int64    `json:"sampled_turns"`
+			JudgedTurns              int64    `json:"judged_turns"`
+			AvgFaithfulness          *float64 `json:"avg_faithfulness"`
+			AvgRelevancy             *float64 `json:"avg_relevancy"`
+			LoopRate                 float64  `json:"loop_rate"`
+			AvgContextUtilizationPct float64  `json:"avg_context_utilization_pct"`
+			DailyTrend               []struct {
+				Date                     string   `json:"date"`
+				SampledTurns             int64    `json:"sampled_turns"`
+				JudgedTurns              int64    `json:"judged_turns"`
+				AvgFaithfulness          *float64 `json:"avg_faithfulness"`
+				AvgRelevancy             *float64 `json:"avg_relevancy"`
+				LoopRate                 float64  `json:"loop_rate"`
+				AvgContextUtilizationPct float64  `json:"avg_context_utilization_pct"`
+			} `json:"daily_trend"`
+		} `json:"online_quality"`
 		ActiveAlerts []struct {
 			Kind        string    `json:"kind"`
 			TriggeredAt time.Time `json:"triggered_at"`
@@ -289,6 +314,15 @@ func TestGetAIHealthMetricsAggregatesAndZeroPII(t *testing.T) {
 	if len(got.ActiveAlerts) != 1 || got.ActiveAlerts[0].Kind != "slotfill_hit_rate" || got.ActiveAlerts[0].Detail == "" {
 		t.Fatalf("active_alerts = %+v", got.ActiveAlerts)
 	}
+	if got.OnlineQuality.SampledTurns != 3 || got.OnlineQuality.JudgedTurns != 2 ||
+		got.OnlineQuality.AvgFaithfulness == nil || math.Abs(*got.OnlineQuality.AvgFaithfulness-0.9) > 1e-4 ||
+		got.OnlineQuality.AvgRelevancy == nil || math.Abs(*got.OnlineQuality.AvgRelevancy-0.85) > 1e-4 ||
+		math.Abs(got.OnlineQuality.LoopRate-0.3333) > 1e-3 ||
+		math.Abs(got.OnlineQuality.AvgContextUtilizationPct-20.0) > 1e-2 ||
+		len(got.OnlineQuality.DailyTrend) != 2 ||
+		got.OnlineQuality.DailyTrend[0].Date != "2026-11-09" || got.OnlineQuality.DailyTrend[1].Date != "2026-11-10" {
+		t.Fatalf("online_quality = %+v", got.OnlineQuality)
+	}
 }
 
 func TestGetAIHealthMetricsTenantAndStoreIsolation(t *testing.T) {
@@ -313,6 +347,10 @@ func TestGetAIHealthMetricsTenantAndStoreIsolation(t *testing.T) {
 	dbtest.Exec(t, txOther, `INSERT INTO ai_alert_states (tenant_id, store_id, metric, active, episode, changed_at)
 		VALUES ($1,$2,'failed_events',true,1,$3)`,
 		otherTenant.TenantID, otherTenant.StoreID, now.Add(-10*time.Minute))
+	dbtest.Exec(t, txOther, `INSERT INTO ai_online_evals
+		(tenant_id, store_id, business_date, trace_id, source, sample_rate, step_count, tool_error_count, loop_detected, context_utilization_pct, faithfulness, answer_relevancy, judge_model, judge_status, created_at)
+		VALUES ($1,$2,'2026-11-10','tr-other','chat',0.10,2,0,true,50.0,0.50,0.50,'deepseek-flash','ok',$3)`,
+		otherTenant.TenantID, otherTenant.StoreID, now.Add(-10*time.Minute))
 	dbtest.Commit(t, txOther)
 
 	// 在同租户下再造另一家门店并插入数据，确保同租户跨店也严格隔离。
@@ -329,6 +367,10 @@ func TestGetAIHealthMetricsTenantAndStoreIsolation(t *testing.T) {
 	dbtest.Exec(t, txStoreB, `INSERT INTO ai_direct_actions (tenant_id, store_id, staff_id, operation, input, output, inverse_operation, inverse_params, summary, verdict, business_day, executed_at)
 		VALUES ($1,$2,$3,'create_appointment','{}','{}','cancel_appointment','{}','二店摘要','{}','2026-11-10',$4)`,
 		f.Res.TenantID, storeB, f.Res.OwnerID, now.Add(-10*time.Minute))
+	dbtest.Exec(t, txStoreB, `INSERT INTO ai_online_evals
+		(tenant_id, store_id, business_date, trace_id, source, sample_rate, step_count, tool_error_count, loop_detected, context_utilization_pct, faithfulness, answer_relevancy, judge_model, judge_status, created_at)
+		VALUES ($1,$2,'2026-11-10','tr-storeb','chat',0.10,2,0,true,40.0,0.60,0.60,'deepseek-flash','ok',$3)`,
+		f.Res.TenantID, storeB, now.Add(-10*time.Minute))
 	dbtest.Commit(t, txStoreB)
 
 	owner := f.MustCaller(f.Owner)
@@ -347,13 +389,18 @@ func TestGetAIHealthMetricsTenantAndStoreIsolation(t *testing.T) {
 		Slotfill struct {
 			Total int64 `json:"total"`
 		} `json:"slotfill"`
-		Tools        []map[string]any `json:"tools"`
+		Tools         []map[string]any `json:"tools"`
+		OnlineQuality struct {
+			SampledTurns int64            `json:"sampled_turns"`
+			DailyTrend   []map[string]any `json:"daily_trend"`
+		} `json:"online_quality"`
 		ActiveAlerts []map[string]any `json:"active_alerts"`
 	}
 	if err := json.Unmarshal(rawResp, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Execution.DirectActions != 0 || got.Slotfill.Total != 0 || len(got.Tools) != 0 || len(got.ActiveAlerts) != 0 {
+	if got.Execution.DirectActions != 0 || got.Slotfill.Total != 0 || len(got.Tools) != 0 ||
+		len(got.ActiveAlerts) != 0 || got.OnlineQuality.SampledTurns != 0 || len(got.OnlineQuality.DailyTrend) != 0 {
 		t.Fatalf("other tenant/store data leaked into store A: %+v", got)
 	}
 
@@ -379,5 +426,54 @@ func TestGetAIHealthMetricsTenantAndStoreIsolation(t *testing.T) {
 	}
 	if len(got.Tools) != 20 {
 		t.Fatalf("tools len = %d, want 20 cap", len(got.Tools))
+	}
+}
+
+func TestGetAIHealthMetricsQueryCount(t *testing.T) {
+	f := open(t)
+	now := usageAt("2026-11-10", 15, 0)
+	f.SetNow(now)
+
+	insertEval := func(bdate string, idx int) {
+		tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
+		dbtest.Exec(t, tx, `INSERT INTO ai_online_evals
+			(tenant_id, store_id, business_date, trace_id, source, sample_rate, step_count, tool_error_count, loop_detected, context_utilization_pct, faithfulness, answer_relevancy, judge_model, judge_status, created_at)
+			VALUES ($1,$2,$3,$4,'chat',0.10,2,0,false,25.0,0.92,0.88,'deepseek-flash','ok',$5)`,
+			f.Res.TenantID, f.Res.StoreID, bdate, fmt.Sprintf("tr-%d", idx), now.Add(-time.Minute))
+		dbtest.Commit(t, tx)
+	}
+	insertEval("2026-11-10", 1)
+
+	counter := &reportQueryCounter{}
+	config := f.Pool.Config().Copy()
+	config.ConnConfig.Tracer = counter
+	pool, err := db.NewPoolWithConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	app := optest.New(t, pool)
+	app.SetNow(now)
+	caller := f.MustCaller(f.Owner)
+
+	counter.count.Store(0)
+	r1 := app.HTTP(t, &caller, "get_ai_health_metrics", map[string]any{"days": 7})
+	if r1.Status != 200 {
+		t.Fatalf("r1 status = %d body = %v", r1.Status, r1.Body)
+	}
+	baseline := counter.count.Load()
+
+	// 写入跨多天的 15 条在线抽样记录与多条工具调用，确认查询次数严格为常数（不随行数或天数增长）。
+	for i := 2; i <= 16; i++ {
+		day := fmt.Sprintf("2026-11-%02d", 10-(i%6))
+		insertEval(day, i)
+	}
+	counter.count.Store(0)
+	r2 := app.HTTP(t, &caller, "get_ai_health_metrics", map[string]any{"days": 14})
+	if r2.Status != 200 {
+		t.Fatalf("r2 status = %d body = %v", r2.Status, r2.Body)
+	}
+	if got := counter.count.Load(); got != baseline {
+		t.Fatalf("get_ai_health_metrics queries grew with rows/days: %d -> %d", baseline, got)
 	}
 }

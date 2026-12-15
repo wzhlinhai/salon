@@ -86,6 +86,8 @@ type Runner struct {
 	Clock func() time.Time
 	// AlertWebhook 是可选的外部运维告警 Webhook 推送器（ALERT_WEBHOOK_URL）；nil 表示不推送。
 	AlertWebhook *AlertWebhook
+	// OnlineEval 是可选的异步在线抽样评测器（AI_ONLINE_EVAL_SAMPLE_RATE > 0 时启用）；nil 表示关闭。
+	OnlineEval *OnlineEvaluator
 	// nightly 是夜间整理的字节上限（#646）；零值用默认值，测试经 export_test 调小。
 	nightly nightlyLimits
 }
@@ -459,6 +461,7 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 		loop.Delegate.Parent, loop.Delegate.Budget = rc.guard, rc.subRunGuard()
 	}
 	history, loopErr := loop.Run(ctx, history)
+	r.enqueueOnlineEvalRun(ctx, in, rc.storeRun, rc.businessDay, history[min(rc.runStart, len(history)):])
 	var limit *RunLimitError
 	switch {
 	case loopErr == nil:
