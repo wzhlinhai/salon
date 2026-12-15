@@ -67,10 +67,6 @@ const guestColumns: { key: GuestKey, label: string }[] = [
   { key: 'guest_female', label: '女客' }
 ]
 
-function cell(value: string | number) {
-  return Number(value) === 0 ? 'text-dimmed' : ''
-}
-
 // 明细抽屉：一个人这段时间的每笔业绩、每笔提成，一次 50 笔，往下点"再看 50 笔"。
 const PAGE = 50
 const picked = ref<Row | null>(null)
@@ -209,10 +205,10 @@ function signed(amount: string, reversal: boolean) {
                   </span>
                   <span v-else class="text-muted" title="结账时没记到员工的业绩，没有个人明细">未分配</span>
                 </th>
-                <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="cell(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
-                <td v-for="c in guestColumns" :key="c.key" class="px-3 text-right" :class="cell(row[c.key])" :data-col="c.key">{{ Number(row[c.key]) ? formatGuest(row[c.key]) : '—' }}</td>
-                <td class="px-3 text-right" :class="cell(row.service_item_lines)" data-col="service_item_lines">{{ row.service_item_lines || '—' }}</td>
-                <td class="px-3 text-right whitespace-nowrap" :class="cell(row.commission_total)" data-col="commission_total">{{ yuanCell(row.commission_total) }}</td>
+                <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
+                <td v-for="c in guestColumns" :key="c.key" class="px-3 text-right" :class="dimZero(row[c.key])" :data-col="c.key">{{ Number(row[c.key]) ? formatGuest(row[c.key]) : '—' }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.service_item_lines)" data-col="service_item_lines">{{ row.service_item_lines || '—' }}</td>
+                <td class="px-3 text-right whitespace-nowrap" :class="dimZero(row.commission_total)" data-col="commission_total">{{ yuanCell(row.commission_total) }}</td>
               </tr>
             </tbody>
             <tfoot class="font-semibold">

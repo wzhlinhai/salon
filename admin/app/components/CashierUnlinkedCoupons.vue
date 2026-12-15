@@ -18,8 +18,8 @@ const { can } = useMe()
 const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const unlinked = ref<Redemption[]>([])
 const unlinkedGuard = useRequestGuard()
-const revoking = ref(false)
-const revokeGuard = useRequestGuard()
+const revokeAction = useGuardedAction()
+const { busy: revoking } = revokeAction
 
 async function load() {
   if (!canGroupbuy.value || !props.businessDate) return
@@ -37,22 +37,15 @@ async function load() {
 
 async function revokeCoupon(row: Redemption) {
   if (!canGroupbuy.value) return
-  const current = revokeGuard.next()
-  revoking.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/revoke_coupon', { body: { key: row.key } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await revokeAction.post(
+    () => api.POST('/api/ops/revoke_coupon', { body: { key: row.key } }),
+    async () => {
+      toast.add({ title: '已撤销核销', color: 'success' })
+      emit('revoked', row)
+      await load()
+      focusScan()
     }
-    toast.add({ title: '已撤销核销', color: 'success' })
-    emit('revoked', row)
-    await load()
-    focusScan()
-  } finally {
-    if (current()) revoking.value = false
-  }
+  )
 }
 
 const linkForm = useModalForm()

@@ -45,10 +45,6 @@ const brief = computed(() => {
   say(`，人均 ${yuan(Number(t.revenue) / t.new_customers)}。`)
   return parts
 })
-
-function cell(value: string | number) {
-  return Number(value) === 0 ? 'text-dimmed' : ''
-}
 </script>
 
 <template>
@@ -86,11 +82,11 @@ function cell(value: string | number) {
             <tbody>
               <tr v-for="row in rows" :key="row.source_id ?? ''" class="border-t border-default" :data-source="nameOf(row)">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap" :class="!row.source_name && 'text-muted'">{{ nameOf(row) }}</th>
-                <td class="px-3 text-right" :class="cell(row.new_customers)" data-col="new_customers">{{ row.new_customers || '—' }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.new_customers)" data-col="new_customers">{{ row.new_customers || '—' }}</td>
                 <td class="px-3 text-right text-muted">{{ percent(row.new_customers, report.totals.new_customers) }}</td>
-                <td class="px-3 text-right" :class="cell(row.returning)" data-col="returning">{{ row.returning || '—' }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.returning)" data-col="returning">{{ row.returning || '—' }}</td>
                 <td class="px-3 text-right text-muted">{{ percent(row.returning, row.new_customers) }}</td>
-                <td class="px-3 text-right whitespace-nowrap" :class="cell(row.revenue)" data-col="revenue">{{ yuanCell(row.revenue) }}</td>
+                <td class="px-3 text-right whitespace-nowrap" :class="dimZero(row.revenue)" data-col="revenue">{{ yuanCell(row.revenue) }}</td>
               </tr>
             </tbody>
             <tfoot class="font-semibold">

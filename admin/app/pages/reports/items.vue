@@ -26,10 +26,6 @@ const moneyColumns: { key: MoneyKey, label: string }[] = [
   { key: 'performance', label: '业绩' }
 ]
 
-function cents(value: string) {
-  return Math.round(Number(value) * 100)
-}
-
 // 合计：全部时用接口的；只看一类时把这一类的行按分加起来。
 const totals = computed(() => {
   const t = report.value?.totals
@@ -73,10 +69,6 @@ const mix = computed(() => {
   if (rest > 0) parts.push({ label: '其他', value: rest })
   return parts
 })
-
-function cell(value: string | number) {
-  return Number(value) === 0 ? 'text-dimmed' : ''
-}
 </script>
 
 <template>
@@ -114,9 +106,9 @@ function cell(value: string | number) {
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
                   {{ row.item_name }}<span v-if="row.item_kind === 'goods'" class="tag ms-2 bg-tag-gray">卖品</span>
                 </th>
-                <td class="px-3 text-right" :class="cell(row.times)" data-col="times">{{ row.times }}</td>
-                <td class="px-3 text-right" :class="cell(row.designated)" data-col="designated">{{ row.designated }}</td>
-                <td v-for="c in moneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="[cell(row[c.key]), c.key === 'paid' && 'font-medium']" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.times)" data-col="times">{{ row.times }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.designated)" data-col="designated">{{ row.designated }}</td>
+                <td v-for="c in moneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="[dimZero(row[c.key]), c.key === 'paid' && 'font-medium']" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
               </tr>
             </tbody>
             <tfoot class="font-semibold">

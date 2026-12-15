@@ -80,10 +80,6 @@ const chart = computed(() => {
   }
 })
 
-function cellClass(amount: number) {
-  return amount === 0 ? 'text-dimmed' : ''
-}
-
 function cellText(amount: number) {
   if (amount === 0) return '—'
   return amount < 0 ? `−${yuan(money(-amount))}` : yuan(money(amount))
@@ -120,12 +116,12 @@ function cellText(amount: number) {
               <tr v-for="row in days" :key="row.business_date" class="row-hover border-t border-default" :data-day="row.business_date">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.business_date.slice(5) }} {{ weekdayOf(row.business_date) }}</th>
                 <template v-if="idle(row)">
-                  <td class="px-3 text-right whitespace-nowrap" :class="cellClass(value(row, 'opening'))" data-col="opening">{{ cellText(value(row, 'opening')) }}</td>
+                  <td class="px-3 text-right whitespace-nowrap" :class="dimZero(value(row, 'opening'))" data-col="opening">{{ cellText(value(row, 'opening')) }}</td>
                   <td :colspan="shownFlows.length - 2" class="px-3 text-dimmed">没有进出</td>
-                  <td class="px-3 text-right font-medium whitespace-nowrap" :class="cellClass(value(row, 'closing'))" data-col="closing">{{ cellText(value(row, 'closing')) }}</td>
+                  <td class="px-3 text-right font-medium whitespace-nowrap" :class="dimZero(value(row, 'closing'))" data-col="closing">{{ cellText(value(row, 'closing')) }}</td>
                 </template>
                 <template v-else>
-                  <td v-for="f in shownFlows" :key="f.key" class="px-3 text-right whitespace-nowrap" :class="[cellClass(value(row, f.key)), f.key === 'closing' && 'font-medium']" :data-col="f.key">{{ cellText(value(row, f.key)) }}</td>
+                  <td v-for="f in shownFlows" :key="f.key" class="px-3 text-right whitespace-nowrap" :class="[dimZero(value(row, f.key)), f.key === 'closing' && 'font-medium']" :data-col="f.key">{{ cellText(value(row, f.key)) }}</td>
                 </template>
               </tr>
             </tbody>

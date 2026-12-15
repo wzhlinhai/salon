@@ -37,8 +37,8 @@ const dealsGuard = useRequestGuard()
 const selectedDealID = ref(NONE)
 const linkOrderID = ref(NONE)
 const orderPicked = computed(() => props.orderOptions.some(o => o.value === linkOrderID.value))
-const actionSaving = ref(false)
-const actionGuard = useRequestGuard()
+const action = useGuardedAction()
+const { busy: actionSaving } = action
 const activeDeals = computed(() => deals.value.filter(d => d.active))
 const dealItems = computed(() => dealChoice(deals.value, NONE).items)
 const dealPicked = computed(() => activeDeals.value.some(d => d.id === selectedDealID.value))
@@ -179,39 +179,25 @@ function openOrderFromCoupon() {
 
 async function revokeCoupon(row: Redemption) {
   if (!canGroupbuy.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/revoke_coupon', { body: { key: row.key } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await action.post(
+    () => api.POST('/api/ops/revoke_coupon', { body: { key: row.key } }),
+    () => {
+      toast.add({ title: '已撤销核销', color: 'success' })
+      clear()
+      emit('changed')
     }
-    toast.add({ title: '已撤销核销', color: 'success' })
-    clear()
-    emit('changed')
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 async function unlinkCoupon(redemptionID: string) {
   if (!canGroupbuy.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/unlink_coupon_order', { body: { redemption_id: redemptionID } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await action.post(
+    () => api.POST('/api/ops/unlink_coupon_order', { body: { redemption_id: redemptionID } }),
+    () => {
+      toast.add({ title: '已解除关联', color: 'success' })
+      emit('unlinked')
     }
-    toast.add({ title: '已解除关联', color: 'success' })
-    emit('unlinked')
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 function clear() {

@@ -323,10 +323,7 @@ input[type="tel"] {
   background: repeating-linear-gradient(135deg, var(--color-page) 0 8px, var(--color-hatch) 8px 16px);
 }
 
-/* 时间轴块的状态描边（服务中深色、迟到和爽约红色）。状态同时写在块里的文字上，不只靠颜色。 */
-@utility ring-serving {
-  box-shadow: inset 0 0 0 1.5px var(--color-ink);
-}
+/* 时间轴块的状态描边（迟到和爽约红色，待确认黄色）。状态同时写在块里的文字上，不只靠颜色。 */
 @utility ring-alert {
   box-shadow: inset 0 0 0 1.5px var(--color-ink-red);
 }
@@ -403,8 +400,7 @@ input[type="tel"] {
     outline-offset: -1px;
   }
   .ring-alert,
-  .ring-pending,
-  .ring-serving {
+  .ring-pending {
     outline: 2px solid CanvasText;
     outline-offset: -2px;
   }

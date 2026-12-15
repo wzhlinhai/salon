@@ -1,47 +1,60 @@
 import type { ReportRange } from '~/utils/report'
 
-// 只按营业日查的报表页（员工业绩、项目、卡项、新客来源）共用：先取营业日定默认范围（本月），
-// 范围写在网址 ?from=&to= 里，范围一变就查；范围无效不查，也作废还在路上的旧请求。
-// fetch 传一个按起止营业日取数的函数，返回 openapi-fetch 的 { data, error }。
-export function useDayReport<T>(fetch: (from: string, to: string) => Promise<{ data?: T, error?: unknown }>) {
+export interface RangeReportOptions<T, P = undefined> {
+  fetch: (range: ReportRange) => Promise<{ data?: T, error?: unknown }>
+  fetchPrevious?: (range: ReportRange) => Promise<{ data?: P, error?: unknown }>
+  dayOnly?: boolean
+}
+
+// 按日期或月份范围查的报表页共用：先取营业日定默认范围（本月），
+// 范围写在网址（dayOnly 为 ?from=&to=，否则带 ?g=day|month&from=&to=），
+// 范围一变就查；范围无效不查，也作废还在路上的旧请求。
+export function useRangeReport<T, P = undefined>(options: RangeReportOptions<T, P>) {
+  const { fetch, fetchPrevious, dayOnly = false } = options
   const route = useRoute()
   const router = useRouter()
   const toast = useToast()
   const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
   const range = ref<ReportRange>({ granularity: 'day', from: '', to: '' })
   const report = ref<T | null>(null) as Ref<T | null>
+  const previous = ref<P | null>(null) as Ref<P | null>
   const loading = ref(false)
   const failed = ref(false)
   const guard = useRequestGuard()
 
   function fromQuery(): ReportRange | null {
-    const { from, to } = route.query
-    const pattern = /^\d{4}-\d{2}-\d{2}$/
+    const { g, from, to } = route.query
+    const granularity = !dayOnly && g === 'month' ? 'month' : 'day'
+    const pattern = granularity === 'month' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/
     if (typeof from !== 'string' || typeof to !== 'string' || !pattern.test(from) || !pattern.test(to)) return null
-    const asked: ReportRange = { granularity: 'day', from, to }
-    return rangeProblem(asked, true) ? null : asked
+    const asked: ReportRange = { granularity, from, to }
+    return rangeProblem(asked, dayOnly) ? null : asked
   }
 
   async function load() {
     const current = guard.next()
-    if (rangeProblem(range.value, true)) {
+    if (rangeProblem(range.value, dayOnly)) {
       loading.value = false
       return
     }
+    const asked = { ...range.value }
     loading.value = true
     failed.value = false
     try {
       // 响应正文损坏时，解析也会抛错。沿用读取失败分支，不能把上期数据留在新日期下。
-      const { data, error } = await fetch(range.value.from, range.value.to)
-        .catch((error: unknown) => ({ data: undefined, error }))
+      const [now, then] = await Promise.all([
+        fetch(asked).catch((error: unknown) => ({ data: undefined, error })),
+        fetchPrevious ? fetchPrevious(previousRange(asked)).catch(() => ({ data: undefined })) : null
+      ])
       if (!current()) return
-      if (!data) {
+      if (!now.data) {
         failed.value = true
         report.value = null
-        toast.add({ title: errorText(error), color: 'error' })
+        toast.add({ title: errorText(now.error), color: 'error' })
         return
       }
-      report.value = data
+      report.value = now.data
+      if (fetchPrevious) previous.value = then?.data ?? null
     } finally {
       if (current()) loading.value = false
     }
@@ -63,10 +76,15 @@ export function useDayReport<T>(fetch: (from: string, to: string) => Promise<{ d
 
   onMounted(start)
 
-  watch(() => [range.value.from, range.value.to], ([from, to]) => {
-    void router.replace({ query: { from, to } })
+  watch(() => [range.value.granularity, range.value.from, range.value.to] as const, ([g, from, to]) => {
+    void router.replace({ query: dayOnly ? { from, to } : { g, from, to } })
     void load()
   })
 
-  return { today, range, report, loading, failed, retry }
+  return { today, range, report, previous, loading, failed, retry }
+}
+
+// 只按营业日查的报表页（员工业绩、项目、卡项、储值余额、新客来源、使用指标）简写。
+export function useDayReport<T>(fetch: (from: string, to: string) => Promise<{ data?: T, error?: unknown }>) {
+  return useRangeReport<T>({ fetch: r => fetch(r.from, r.to), dayOnly: true })
 }

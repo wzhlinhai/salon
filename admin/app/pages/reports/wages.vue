@@ -159,11 +159,13 @@ const brief = computed(() => {
   return parts
 })
 
-const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0, 10))
+const perfColumns = [
+  { key: 'item_performance', label: '项目业绩', col: 'item' },
+  { key: 'consume_performance', label: '耗卡业绩' },
+  { key: 'sale_performance', label: '销售业绩' }
+] as const
 
-function cell(value: string | number | undefined) {
-  return !value || Number(value) === 0 ? 'text-dimmed' : ''
-}
+const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0, 10))
 
 function signed(value: string) {
   const n = Number(value)
@@ -198,9 +200,7 @@ function signed(value: string) {
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">员工</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">客数</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">项目业绩</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">耗卡业绩</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">销售业绩</th>
+                <th v-for="c in perfColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">业绩合计</th>
                 <th v-for="c in payColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">实发</th>
@@ -212,13 +212,11 @@ function signed(value: string) {
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
                   <span class="inline-flex items-center gap-2"><PersonAvatar :name="row.name" size="sm" />{{ row.name }}<span v-if="!row.active" class="tag bg-tag-gray">离职</span></span>
                 </th>
-                <td class="px-3 text-right" :class="cell(row.perf?.guest_total)">{{ row.perf && Number(row.perf.guest_total) ? formatGuest(row.perf.guest_total) : '—' }}</td>
-                <td class="px-3 text-right whitespace-nowrap" :class="cell(row.perf?.item_performance)" data-col="item">{{ signed(row.perf?.item_performance ?? '0') }}</td>
-                <td class="px-3 text-right whitespace-nowrap" :class="cell(row.perf?.consume_performance)">{{ signed(row.perf?.consume_performance ?? '0') }}</td>
-                <td class="px-3 text-right whitespace-nowrap" :class="cell(row.perf?.sale_performance)">{{ signed(row.perf?.sale_performance ?? '0') }}</td>
-                <td class="px-3 text-right font-medium whitespace-nowrap" :class="cell(row.performance)" data-col="performance">{{ cellCents(row.performance) }}</td>
-                <td v-for="c in payColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="cell(row.line?.[c.key])">{{ signed(row.line?.[c.key] ?? '0') }}</td>
-                <td class="px-3 text-right font-medium whitespace-nowrap" :class="cell(row.pay)" data-col="pay">{{ cellCents(row.pay) }}</td>
+                <td class="px-3 text-right" :class="dimZero(row.perf?.guest_total)">{{ row.perf && Number(row.perf.guest_total) ? formatGuest(row.perf.guest_total) : '—' }}</td>
+                <td v-for="c in perfColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row.perf?.[c.key])" :data-col="'col' in c ? c.col : undefined">{{ signed(row.perf?.[c.key] ?? '0') }}</td>
+                <td class="px-3 text-right font-medium whitespace-nowrap" :class="dimZero(row.performance)" data-col="performance">{{ cellCents(row.performance) }}</td>
+                <td v-for="c in payColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row.line?.[c.key])">{{ signed(row.line?.[c.key] ?? '0') }}</td>
+                <td class="px-3 text-right font-medium whitespace-nowrap" :class="dimZero(row.pay)" data-col="pay">{{ cellCents(row.pay) }}</td>
                 <td class="px-3 text-right" :class="row.performance ? '' : 'text-dimmed'" data-col="ratio">{{ ratio(row.pay, row.performance) || '—' }}</td>
               </tr>
             </tbody>
@@ -226,9 +224,7 @@ function signed(value: string) {
               <tr class="border-y border-default" data-testid="wages-totals">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
                 <td class="px-3 text-right">{{ formatGuest(Number(perf.totals.guest_total) - Number(unassigned?.guest_total ?? 0)) }}</td>
-                <td class="px-3 text-right whitespace-nowrap">{{ yuanCents(cents(perf.totals.item_performance) - cents(unassigned?.item_performance ?? '0')) }}</td>
-                <td class="px-3 text-right whitespace-nowrap">{{ yuanCents(cents(perf.totals.consume_performance) - cents(unassigned?.consume_performance ?? '0')) }}</td>
-                <td class="px-3 text-right whitespace-nowrap">{{ yuanCents(cents(perf.totals.sale_performance) - cents(unassigned?.sale_performance ?? '0')) }}</td>
+                <td v-for="c in perfColumns" :key="c.key" class="px-3 text-right whitespace-nowrap">{{ yuanCents(cents(perf.totals[c.key]) - cents(unassigned?.[c.key] ?? '0')) }}</td>
                 <td class="px-3 text-right whitespace-nowrap" data-col="performance">{{ yuanCents(totalPerformance) }}</td>
                 <td v-for="c in payColumns" :key="c.key" class="px-3 text-right whitespace-nowrap">{{ signed(payroll.totals[c.key]) }}</td>
                 <td class="px-3 text-right whitespace-nowrap" data-col="pay">{{ yuanCents(totalPay) }}</td>

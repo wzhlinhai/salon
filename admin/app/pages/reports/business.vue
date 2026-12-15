@@ -2,7 +2,6 @@
 // 营业报表（样稿 11）：先一段话说结论（和上一段同长时间比），折线看走势，明细表一天或一月一行、新的在上，末行合计。
 // 表格没竖线、金额不带 .00、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
 import type { components } from '~/utils/api'
-import type { Granularity, ReportRange } from '~/utils/report'
 
 definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单那天冲回。' })
 
@@ -10,77 +9,12 @@ type BusinessReport = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']
 
 const api = useApi()
-const route = useRoute()
-const router = useRouter()
-const toast = useToast()
-const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
-const range = ref<ReportRange>({ granularity: 'day', from: '', to: '' })
-const report = ref<BusinessReport | null>(null)
-const previous = ref<BusinessReport | null>(null)
-const loading = ref(false)
-const failed = ref(false)
-const loadGuard = useRequestGuard()
-
-function fromQuery(): ReportRange | null {
-  const { g, from, to } = route.query
-  const granularity: Granularity = g === 'month' ? 'month' : 'day'
-  const pattern = granularity === 'month' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/
-  if (typeof from !== 'string' || typeof to !== 'string' || !pattern.test(from) || !pattern.test(to)) return null
-  const asked = { granularity, from, to }
-  return rangeProblem(asked) ? null : asked
-}
-
-async function load() {
-  // 范围无效时也要作废还在路上的旧请求，免得旧范围的结果落到新范围下面。
-  const current = loadGuard.next()
-  if (rangeProblem(range.value)) {
-    loading.value = false
-    return
-  }
-  const asked = { ...range.value }
-  loading.value = true
-  failed.value = false
-  try {
-    const before = previousRange(asked)
-    const [now, then] = await Promise.all([
-      api.POST('/api/ops/get_business_report', { body: asked }),
-      api.POST('/api/ops/get_business_report', { body: before })
-    ])
-    if (!current()) return
-    if (!now.data) {
-      failed.value = true
-      report.value = null
-      toast.add({ title: errorText(now.error), color: 'error' })
-      return
-    }
-    report.value = now.data
-    // 上一段可能超出本人能查的时间窗口，查不到就不比。
-    previous.value = then.data ?? null
-  } finally {
-    if (current()) loading.value = false
-  }
-}
-
-// 先取营业日，再定范围；范围一变 watch 就去查。
-async function start() {
-  failed.value = false
-  if (!await loadToday()) {
-    failed.value = true
-    toast.add({ title: todayError.value, color: 'error' })
-    return
-  }
-  range.value = fromQuery() ?? defaultRange('day', today.value)
-}
-
-function retry() {
-  void (today.value ? load() : start())
-}
-
-onMounted(start)
-
-watch(() => [range.value.granularity, range.value.from, range.value.to], ([g, from, to]) => {
-  void router.replace({ query: { g, from, to } })
-  void load()
+const fetchReport = (body: { granularity: 'day' | 'month', from: string, to: string }) =>
+  api.POST('/api/ops/get_business_report', { body })
+// 上一段可能超出本人能查的时间窗口，查不到就不比。
+const { today, range, report, previous, loading, failed, retry } = useRangeReport<BusinessReport, BusinessReport>({
+  fetch: fetchReport,
+  fetchPrevious: fetchReport
 })
 
 const hasPrevious = computed(() => {
@@ -192,10 +126,6 @@ const chart = computed(() => ({
     { name: '办卡充值', values: rows.value.map(r => Number(r.sales_revenue)) }
   ]
 }))
-
-function cell(value: string | number) {
-  return zeroText(value) || Number(value) === 0 ? 'text-dimmed' : ''
-}
 </script>
 
 <template>
@@ -235,14 +165,14 @@ function cell(value: string | number) {
                   <td :colspan="methodCount + 2 + (report.totals.void_count ? 1 : 0)" class="px-3 text-dimmed">无营业</td>
                 </template>
                 <template v-else>
-                  <td class="px-3 text-right font-medium whitespace-nowrap" :class="cell(row.service_revenue)" data-col="service_revenue">{{ yuanCell(row.service_revenue) }}</td>
-                  <td v-for="c in onSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :class="cell(methodAmount(row.on_site, c.method))" :data-col="c.method">{{ yuanCell(methodAmount(row.on_site, c.method)) }}</td>
-                  <td v-for="c in nonSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :class="cell(methodAmount(row.non_site, c.method))" :data-col="c.method">{{ yuanCell(methodAmount(row.non_site, c.method)) }}</td>
-                  <td v-for="c in extraColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="cell(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
-                  <td class="px-3 text-right whitespace-nowrap" :class="cell(row.sales_revenue)" data-col="sales_revenue">{{ yuanCell(row.sales_revenue) }}</td>
-                  <td class="px-3 text-right" :class="cell(row.guest_total)" data-col="guest_total">{{ zeroText(row.guest_total) ? '—' : formatGuest(row.guest_total) }}</td>
-                  <td class="px-3 text-right" :class="cell(row.checkout_count)" data-col="checkout_count">{{ row.checkout_count || '—' }}</td>
-                  <td v-if="report.totals.void_count" class="px-3 text-right" :class="cell(row.void_count)" data-col="void_count">{{ row.void_count || '—' }}</td>
+                  <td class="px-3 text-right font-medium whitespace-nowrap" :class="dimZero(row.service_revenue)" data-col="service_revenue">{{ yuanCell(row.service_revenue) }}</td>
+                  <td v-for="c in onSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :class="dimZero(methodAmount(row.on_site, c.method))" :data-col="c.method">{{ yuanCell(methodAmount(row.on_site, c.method)) }}</td>
+                  <td v-for="c in nonSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :class="dimZero(methodAmount(row.non_site, c.method))" :data-col="c.method">{{ yuanCell(methodAmount(row.non_site, c.method)) }}</td>
+                  <td v-for="c in extraColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
+                  <td class="px-3 text-right whitespace-nowrap" :class="dimZero(row.sales_revenue)" data-col="sales_revenue">{{ yuanCell(row.sales_revenue) }}</td>
+                  <td class="px-3 text-right" :class="dimZero(row.guest_total)" data-col="guest_total">{{ zeroText(row.guest_total) ? '—' : formatGuest(row.guest_total) }}</td>
+                  <td class="px-3 text-right" :class="dimZero(row.checkout_count)" data-col="checkout_count">{{ row.checkout_count || '—' }}</td>
+                  <td v-if="report.totals.void_count" class="px-3 text-right" :class="dimZero(row.void_count)" data-col="void_count">{{ row.void_count || '—' }}</td>
                 </template>
               </tr>
             </tbody>

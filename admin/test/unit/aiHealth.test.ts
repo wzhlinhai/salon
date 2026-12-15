@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   type AIHealthAlert,
   type AIHealthMetrics,
@@ -10,7 +10,6 @@ import {
   calcRate,
   directUndoRate,
   draftConfirmRate,
-  fetchAIHealthMetrics,
   formatBudgetPct,
   formatContextUtilPct,
   formatCostYuan,
@@ -19,6 +18,7 @@ import {
   formatPercent,
   formatTokens,
   formatToolErrorKinds,
+  normalizeAIHealthMetrics,
   proactiveRunSuccessRate,
   reminderActionRate,
   slotFillMixParts,
@@ -335,53 +335,17 @@ describe('aiHealthBrief', () => {
   })
 })
 
-describe('fetchAIHealthMetrics', () => {
-  it('posts { days } with Authorization header and normalizes response arrays', async () => {
-    const payload = sampleMetrics()
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      ...payload,
-      tools: null,
-      active_alerts: null
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
-
-    const res = await fetchAIHealthMetrics(14, {
-      baseUrl: 'http://localhost:8080/',
-      token: 'secret-tok',
-      fetchImpl: fetchMock as unknown as typeof fetch
-    })
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8080/api/ops/get_ai_health_metrics',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer secret-tok' },
-        body: JSON.stringify({ days: 14 })
-      })
-    )
-    expect(res.status).toBe(200)
-    expect(res.data?.tools).toEqual([])
-    expect(res.data?.active_alerts).toEqual([])
-    expect(res.data?.online_quality.daily_trend).toEqual([])
-  })
-
-  it('calls onUnauthorized on 401 and returns error on network failure', async () => {
-    const onUnauthorized = vi.fn()
-    const unauthFetch = vi.fn(async () => new Response('', { status: 401 }))
-    const r401 = await fetchAIHealthMetrics(7, {
-      fetchImpl: unauthFetch as unknown as typeof fetch,
-      onUnauthorized
-    })
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
-    expect(r401.status).toBe(401)
-    expect(r401.data).toBeUndefined()
-
-    const netFetch = vi.fn(async () => {
-      throw new Error('offline')
-    })
-    const r503 = await fetchAIHealthMetrics(7, {
-      fetchImpl: netFetch as unknown as typeof fetch
-    })
-    expect(r503.status).toBe(503)
-    expect((r503.error as { detail?: string }).detail).toContain('网络连接失败')
+describe('normalizeAIHealthMetrics', () => {
+  it('fills missing objects/arrays and defaults tool error_kinds', () => {
+    const normalized = normalizeAIHealthMetrics({
+      ...sampleMetrics(),
+      tools: [{ tool_name: 'book', calls: 1, ok_count: 1, error_count: 0, p50_ms: 10, p95_ms: 20, error_kinds: null }],
+      active_alerts: null,
+      online_quality: undefined
+    }, 14)
+    expect(normalized?.tools).toEqual([{ tool_name: 'book', calls: 1, ok_count: 1, error_count: 0, p50_ms: 10, p95_ms: 20, error_kinds: {} }])
+    expect(normalized?.active_alerts).toEqual([])
+    expect(normalized?.online_quality.daily_trend).toEqual([])
+    expect(normalizeAIHealthMetrics(null, 7)).toBeNull()
   })
 })

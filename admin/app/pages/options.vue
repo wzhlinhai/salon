@@ -21,10 +21,11 @@ const draft = reactive<Record<string, string>>({ level: '', position: '' })
 const categories = ref<ItemCategory[]>([])
 const categoryDraft = reactive({ name: '', performance_ratio: 100 })
 const categorySaving = reactive<Record<string, boolean>>({})
-const categoryAddSaving = ref(false)
+const categoryAdd = useGuardedAction()
+const { busy: categoryAddSaving } = categoryAdd
 const categoryActionGuard = useRequestGuard()
-const categoryLoadGuard = useRequestGuard()
-const categoryLoading = ref(false)
+const categoryLoad = useGuardedAction()
+const { busy: categoryLoading } = categoryLoad
 
 const saving = reactive<Record<string, boolean>>({})
 const actionGuard = useRequestGuard()
@@ -44,19 +45,12 @@ async function load() {
 }
 
 async function loadCategories() {
-  const request = categoryLoadGuard.next()
-  categoryLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_item_categories', { body: {} })
-    if (!request()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await categoryLoad.post(
+    () => api.POST('/api/ops/list_item_categories', { body: {} }),
+    (data) => {
+      categories.value = data.items
     }
-    categories.value = data.items
-  } finally {
-    if (request()) categoryLoading.value = false
-  }
+  )
 }
 
 onMounted(() => {
@@ -91,9 +85,7 @@ function reportCategory(error: unknown, ok: unknown) {
 
 async function addCategory() {
   if (categoryAddSaving.value || !canManageSettings.value) return
-  const current = categoryActionGuard.hold()
-  categoryAddSaving.value = true
-  try {
+  await categoryAdd.run(async (current) => {
     const name = categoryDraft.name
     const ratio = Number(categoryDraft.performance_ratio)
     const { data, error } = await api.POST('/api/ops/create_item_category', { body: { name, performance_ratio: ratio } })
@@ -103,9 +95,7 @@ async function addCategory() {
       categoryDraft.performance_ratio = 100
     }
     reportCategory(error, data)
-  } finally {
-    if (current()) categoryAddSaving.value = false
-  }
+  }, 'hold')
 }
 
 async function saveCategory(category: ItemCategory) {

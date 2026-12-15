@@ -22,6 +22,11 @@ export function yuanCell(value: string | number | null | undefined) {
   return zeroText(value) ? '—' : yuan(value)
 }
 
+// 报表明细表身里的零值格子变淡。
+export function dimZero(value: string | number | null | undefined) {
+  return !value || zeroText(value) || Number(value) === 0 ? 'text-dimmed' : ''
+}
+
 // 日结一行的结论（设计审查 P1-11）：实点减系统，对上写「对上了」，多了少了写方向和金额；没填写一道横。
 export function tallyText(difference: number | null) {
   if (difference === null) return '—'

@@ -43,10 +43,6 @@ function total(row: Row, key: Key, count?: boolean) {
   return count ? String(row[key]) : yuan(String(row[key]))
 }
 
-function cents(value: string) {
-  return Math.round(Number(value) * 100)
-}
-
 function sum(...values: string[]) {
   return values.reduce((s, v) => s + cents(v), 0) / 100
 }
@@ -117,10 +113,6 @@ const brief = computed(() => {
   say('次卡卖价不算在收进里。')
   return parts
 })
-
-function cell(value: string | number) {
-  return Number(value) === 0 ? 'text-dimmed' : ''
-}
 </script>
 
 <template>
@@ -182,7 +174,7 @@ function cell(value: string | number) {
               <tr v-for="row in rows" :key="row.card_type.id" class="border-t border-default" :data-card-type="row.card_type.name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.card_type.name }}</th>
                 <template v-for="g in groups" :key="g.label">
-                  <td v-for="c in g.columns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="cell(row[c.key])" :data-col="c.key">{{ show(row, c.key, c.count) }}</td>
+                  <td v-for="c in g.columns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ show(row, c.key, c.count) }}</td>
                 </template>
               </tr>
             </tbody>

@@ -54,30 +54,8 @@ function onBlur() {
   send(n)
 }
 
-// 放在 UFormField 里时，Nuxt UI 用字段自己的报错状态盖掉这里传下去的 aria-invalid，读屏就读不出「无效」。
-// 和 DateInput 一样把真实状态写到输入框上，并盯着这个属性被改写。
 const field = useTemplateRef<{ inputRef?: HTMLInputElement | null }>('field')
-
-function syncInvalid() {
-  const el = field.value?.inputRef
-  if (!el) return
-  const now = el.getAttribute('aria-invalid')
-  if (invalid.value) {
-    if (now !== 'true') el.setAttribute('aria-invalid', 'true')
-  } else if (now === 'true' && !el.getAttribute('aria-describedby')?.includes('-error')) {
-    el.removeAttribute('aria-invalid')
-  }
-}
-
-watch([invalid, () => field.value?.inputRef], syncInvalid, { flush: 'post' })
-let observer: MutationObserver | undefined
-watch(() => field.value?.inputRef, (el) => {
-  observer?.disconnect()
-  if (!el) return
-  observer = new MutationObserver(syncInvalid)
-  observer.observe(el, { attributes: true, attributeFilter: ['aria-invalid', 'aria-describedby'] })
-}, { flush: 'post' })
-onBeforeUnmount(() => observer?.disconnect())
+useAriaInvalidSync(field, invalid)
 
 function pick(v: string) {
   text.value = v

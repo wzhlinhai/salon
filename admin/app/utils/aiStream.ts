@@ -6,6 +6,7 @@
 import type { components } from '~/utils/api'
 import type { FillCard } from '~/utils/fillCard'
 import type { ResultCard } from '~/utils/resultCard'
+import { followSSEStream, parseSSEBlocks } from './sse'
 
 export type StreamActionView = components['schemas']['ActionView']
 
@@ -49,25 +50,7 @@ export type StreamEvent
 // 把收到的文字按 SSE 拆成事件：空行结束一个事件，「:」开头的是心跳注释，不认识的事件名和坏数据丢掉。
 // 一次收到的块可能断在事件中间，没拆完的部分留在 rest 里，和下一块拼起来再拆。
 export function parseSSE(buffer: string): { events: StreamEvent[], rest: string } {
-  const text = buffer.replace(/\r\n?/g, '\n')
-  const blocks = text.split('\n\n')
-  const rest = blocks.pop() ?? ''
-  const events: StreamEvent[] = []
-  for (const block of blocks) {
-    let name = 'message'
-    const data: string[] = []
-    for (const line of block.split('\n')) {
-      if (line.startsWith(':')) continue
-      const colon = line.indexOf(':')
-      const field = colon < 0 ? line : line.slice(0, colon)
-      const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '')
-      if (field === 'event') name = value
-      else if (field === 'data') data.push(value)
-    }
-    const event = toEvent(name, data.join('\n'))
-    if (event) events.push(event)
-  }
-  return { events, rest }
+  return parseSSEBlocks(buffer, toEvent, 'message')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,33 +92,12 @@ function toDone(data: Record<string, unknown>, run: { run?: string }): StreamDon
 }
 
 // 跟着一个会话的流读到 done 为止：返回那条 done；连不上、中途断了或被取消返回 'lost'，调用方退回轮询。
-export async function followStream(url: string, token: string | null, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<StreamDone | 'lost'> {
-  let response: Response
-  try {
-    response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal })
-  } catch {
-    return 'lost'
-  }
-  if (!response.ok || !response.body) return 'lost'
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ''
-  try {
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) return 'lost'
-      const parsed = parseSSE(buffer + value)
-      buffer = parsed.rest
-      for (const event of parsed.events) {
-        if (event.kind === 'done') return event
-        onEvent(event)
-      }
-    }
-  } catch {
-    return 'lost'
-  } finally {
-    // 读到 done 或出错都把连接断掉，后端随之取消订阅。
-    void reader.cancel().catch(() => {})
-  }
+export function followStream(url: string, token: string | null, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<StreamDone | 'lost'> {
+  return followSSEStream<StreamEvent, StreamDone>(url, token, signal, parseSSE, (event) => {
+    if (event.kind === 'done') return event
+    onEvent(event)
+    return undefined
+  })
 }
 
 function upsertByKey<T>(list: readonly T[] | undefined, item: T, keyOf: (v: T) => string | undefined): T[] {

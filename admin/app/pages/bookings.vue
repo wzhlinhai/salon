@@ -517,8 +517,8 @@ const bookingEndError = computed(() => timeError(booking.end_time) ?? (booking.e
 const selectedCustomer = ref<Customer | null>(null)
 const customerQuery = ref('')
 const customerResults = ref<Customer[]>([])
-const customerSearching = ref(false)
-const customerGuard = useRequestGuard()
+const customerSearch = useGuardedAction()
+const { busy: customerSearching } = customerSearch
 
 function openBooking(staffID: string, time: string) {
   bookingEditor.begin(() => {
@@ -532,8 +532,7 @@ function openBooking(staffID: string, time: string) {
       customer_phone: '',
       note: ''
     })
-    customerGuard.next()
-    customerSearching.value = false
+    customerSearch.invalidate()
     selectedCustomer.value = null
     customerQuery.value = ''
     customerResults.value = []
@@ -576,22 +575,17 @@ function toggleItem(itemID: string, value: boolean | 'indeterminate') {
 }
 
 async function searchCustomers() {
-  const current = customerGuard.next()
-  customerSearching.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/search_customers', { body: { query: customerQuery.value, limit: 10 } })
-    if (!current()) return
-    if (data) customerResults.value = data.items
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) customerSearching.value = false
-  }
+  await customerSearch.post(
+    () => api.POST('/api/ops/search_customers', { body: { query: customerQuery.value, limit: 10 } }),
+    (data) => {
+      customerResults.value = data.items
+    }
+  )
 }
 
 // 改了搜索词：上一个词搜出来的人不算数了，还在搜的也作废，免得点到不是这个词的人。
 watch(customerQuery, () => {
-  customerGuard.invalidate()
-  customerSearching.value = false
+  customerSearch.invalidate()
   customerResults.value = []
 })
 
@@ -730,11 +724,11 @@ function refreshDetail(id: string) {
   if (detailOpen.value && detailID.value === id) void loadDetail(id)
 }
 
-async function confirmAppointment() {
+async function runDetailAction(call: (id: string) => Promise<{ data?: unknown, error?: unknown }>, successTitle: string) {
   const id = detail.value?.id
   if (!id) return
   await detailEditor.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/confirm_appointment', { body: { id } })
+    const { data, error } = await call(id)
     if (!data) {
       if (current()) toast.add({ title: errorText(error), color: 'error' })
       return
@@ -742,41 +736,13 @@ async function confirmAppointment() {
     void loadDay()
     refreshDetail(id)
     if (!current()) return
-    toast.add({ title: '已确认', color: 'success' })
+    toast.add({ title: successTitle, color: 'success' })
   })
 }
 
-async function markNoShow() {
-  const id = detail.value?.id
-  if (!id) return
-  await detailEditor.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/mark_no_show', { body: { id } })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    toast.add({ title: '已标记爽约', color: 'success' })
-  })
-}
-
-async function cancelBlock() {
-  const id = detail.value?.id
-  if (!id) return
-  await detailEditor.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/cancel_block', { body: { id } })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    toast.add({ title: '已取消占位', color: 'success' })
-  })
-}
+const confirmAppointment = () => runDetailAction(id => api.POST('/api/ops/confirm_appointment', { body: { id } }), '已确认')
+const markNoShow = () => runDetailAction(id => api.POST('/api/ops/mark_no_show', { body: { id } }), '已标记爽约')
+const cancelBlock = () => runDetailAction(id => api.POST('/api/ops/cancel_block', { body: { id } }), '已取消占位')
 
 const rescheduleEditor = useModalForm()
 const { open: rescheduleOpen, saving: rescheduleSaving } = rescheduleEditor

@@ -91,9 +91,22 @@ const brief = computed(() => {
   return parts
 })
 
-function cell(value: number) {
-  return value === 0 ? 'text-dimmed' : ''
-}
+const draftColumns = [
+  { key: 'confirmed', label: '直接确认', dim: true },
+  { key: 'confirmed_modified', label: '改过再确认', dim: true },
+  { key: 'rejected', label: '拒绝', dim: true },
+  { key: 'expired', label: '过期', dim: true },
+  { key: 'pending', label: '待确认', dim: true },
+  { key: 'total', label: '合计', dim: false }
+] as const
+
+const modelColumns = [
+  { key: 'calls', label: '调用', cls: '' },
+  { key: 'failures', label: '失败', dim: true },
+  { key: 'input_tokens', label: '输入', cls: '' },
+  { key: 'cached_input_tokens', label: '其中缓存命中', cls: 'text-muted' },
+  { key: 'output_tokens', label: '输出', cls: '' }
+] as const
 </script>
 
 <template>
@@ -117,34 +130,19 @@ function cell(value: number) {
             <thead class="border-b border-default text-sm text-muted">
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">任务类型</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">直接确认</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">改过再确认</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">拒绝</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">过期</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">待确认</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">合计</th>
+                <th v-for="c in draftColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in drafts.rows" :key="row.operation" class="border-t border-default" :data-operation="row.operation">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.title }}</th>
-                <td class="px-3 text-right" :class="cell(row.confirmed)" data-col="confirmed">{{ count(row.confirmed) }}</td>
-                <td class="px-3 text-right" :class="cell(row.confirmed_modified)" data-col="confirmed_modified">{{ count(row.confirmed_modified) }}</td>
-                <td class="px-3 text-right" :class="cell(row.rejected)" data-col="rejected">{{ count(row.rejected) }}</td>
-                <td class="px-3 text-right" :class="cell(row.expired)" data-col="expired">{{ count(row.expired) }}</td>
-                <td class="px-3 text-right" :class="cell(row.pending)" data-col="pending">{{ count(row.pending) }}</td>
-                <td class="px-3 text-right" data-col="total">{{ count(row.total) }}</td>
+                <td v-for="c in draftColumns" :key="c.key" class="px-3 text-right" :class="c.dim && dimZero(row[c.key])" :data-col="c.key">{{ count(row[c.key]) }}</td>
               </tr>
             </tbody>
             <tfoot class="font-semibold">
               <tr class="border-y border-default" data-testid="usage-drafts-total">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
-                <td class="px-3 text-right" data-col="confirmed">{{ count(drafts.total.confirmed) }}</td>
-                <td class="px-3 text-right" data-col="confirmed_modified">{{ count(drafts.total.confirmed_modified) }}</td>
-                <td class="px-3 text-right" data-col="rejected">{{ count(drafts.total.rejected) }}</td>
-                <td class="px-3 text-right" data-col="expired">{{ count(drafts.total.expired) }}</td>
-                <td class="px-3 text-right" data-col="pending">{{ count(drafts.total.pending) }}</td>
-                <td class="px-3 text-right" data-col="total">{{ count(drafts.total.total) }}</td>
+                <td v-for="c in draftColumns" :key="c.key" class="px-3 text-right" :data-col="c.key">{{ count(drafts.total[c.key]) }}</td>
               </tr>
             </tfoot>
           </table>
@@ -203,31 +201,19 @@ function cell(value: number) {
             <thead class="border-b border-default text-sm text-muted">
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">用途</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">调用</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">失败</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">输入</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">其中缓存命中</th>
-                <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">输出</th>
+                <th v-for="c in modelColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in usage.by_run_kind" :key="row.run_kind" class="border-t border-default" :data-run-kind="row.run_kind">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ runKindNames[row.run_kind] }}</th>
-                <td class="px-3 text-right" data-col="calls">{{ count(row.calls) }}</td>
-                <td class="px-3 text-right" :class="cell(row.failures)" data-col="failures">{{ count(row.failures) }}</td>
-                <td class="px-3 text-right" data-col="input_tokens">{{ count(row.input_tokens) }}</td>
-                <td class="px-3 text-right text-muted" data-col="cached_input_tokens">{{ count(row.cached_input_tokens) }}</td>
-                <td class="px-3 text-right" data-col="output_tokens">{{ count(row.output_tokens) }}</td>
+                <td v-for="c in modelColumns" :key="c.key" class="px-3 text-right" :class="'dim' in c ? dimZero(row[c.key]) : c.cls" :data-col="c.key">{{ count(row[c.key]) }}</td>
               </tr>
             </tbody>
             <tfoot class="font-semibold">
               <tr class="border-y border-default" data-testid="usage-model-total">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
-                <td class="px-3 text-right" data-col="calls">{{ count(usage.total.calls) }}</td>
-                <td class="px-3 text-right" data-col="failures">{{ count(usage.total.failures) }}</td>
-                <td class="px-3 text-right" data-col="input_tokens">{{ count(usage.total.input_tokens) }}</td>
-                <td class="px-3 text-right text-muted" data-col="cached_input_tokens">{{ count(usage.total.cached_input_tokens) }}</td>
-                <td class="px-3 text-right" data-col="output_tokens">{{ count(usage.total.output_tokens) }}</td>
+                <td v-for="c in modelColumns" :key="c.key" class="px-3 text-right" :class="'cls' in c ? c.cls : ''" :data-col="c.key">{{ count(usage.total[c.key]) }}</td>
               </tr>
             </tfoot>
           </table>

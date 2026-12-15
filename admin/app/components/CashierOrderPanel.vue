@@ -43,8 +43,8 @@ const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const order = ref<Order | null>(null)
 const orderLoading = ref(false)
 const orderGuard = useRequestGuard()
-const actionSaving = ref(false)
-const actionGuard = useRequestGuard()
+const action = useGuardedAction()
+const { busy: actionSaving } = action
 const canOrderEdit = computed(() => props.mayChange('order.edit', order.value))
 const canReprice = computed(() => props.mayChange('order.reprice', order.value))
 const itemOptions = computed(() => props.items.map(i => ({ label: `${i.name}（${i.price}）`, value: i.id })))
@@ -273,34 +273,25 @@ async function saveAddItem() {
 async function removeItem(item: OrderItem) {
   const target = order.value
   if (!target || !canOrderEdit.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/remove_order_item', { body: { order_id: target.id, order_item_id: item.id } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await action.post(
+    () => api.POST('/api/ops/remove_order_item', { body: { order_id: target.id, order_item_id: item.id } }),
+    async () => {
+      toast.add({
+        title: `已移除${item.item_name}`,
+        color: 'neutral',
+        // 带「撤销」的多留一会儿，默认 4 秒来不及点。
+        duration: 8000,
+        orientation: 'horizontal',
+        actions: [{ label: '撤销', color: 'neutral', variant: 'link', onClick: () => void undoRemove(target.id, item) }]
+      })
+      await afterEdit(target.id)
     }
-    toast.add({
-      title: `已移除${item.item_name}`,
-      color: 'neutral',
-      // 带「撤销」的多留一会儿，默认 4 秒来不及点。
-      duration: 8000,
-      orientation: 'horizontal',
-      actions: [{ label: '撤销', color: 'neutral', variant: 'link', onClick: () => void undoRemove(target.id, item) }]
-    })
-    await afterEdit(target.id)
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 async function undoRemove(orderID: string, item: OrderItem) {
   if (actionSaving.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
+  await action.run(async () => {
     // 记下加回去之前已有的行，好认出新加的那一行去改价。
     const before = new Set(order.value?.id === orderID ? order.value.items.map(i => i.id) : [])
     const staff = item.positions.filter(p => p.staff_id).map(p => ({ slot: p.slot, staff_id: p.staff_id! }))
@@ -321,9 +312,7 @@ async function undoRemove(orderID: string, item: OrderItem) {
       }
     }
     await afterEdit(orderID)
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  })
 }
 
 // 同一顾客、同一营业日、同为补录或同为普通单，且每张都能改的其他挂单可以并进当前单（merge_orders 的条件）。
@@ -337,47 +326,31 @@ async function mergeOrders() {
   const target = order.value
   const merged = mergeableOrders.value.map(o => o.id)
   if (!target || !canOrderEdit.value || !merged.length) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/merge_orders', { body: { order_id: target.id, merged_order_ids: merged } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await action.post(
+    () => api.POST('/api/ops/merge_orders', { body: { order_id: target.id, merged_order_ids: merged } }),
+    async () => {
+      toast.add({ title: `已合并 ${merged.length} 张挂单`, color: 'success' })
+      await afterEdit(target.id)
     }
-    toast.add({ title: `已合并 ${merged.length} 张挂单`, color: 'success' })
-    await afterEdit(target.id)
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 async function changeStaff(item: OrderItem, slot: number, staffID: string) {
   const target = order.value
   if (!target || !canOrderEdit.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const staff = item.positions
-      .map(p => ({ slot: p.slot, staff_id: p.slot === slot ? staffID : (p.staff_id ?? '') }))
-      .filter(p => p.staff_id)
-    const { data, error } = await api.POST('/api/ops/set_order_item_staff', {
-      body: { order_id: target.id, order_item_id: item.id, staff }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  const staff = item.positions
+    .map(p => ({ slot: p.slot, staff_id: p.slot === slot ? staffID : (p.staff_id ?? '') }))
+    .filter(p => p.staff_id)
+  await action.post(
+    () => api.POST('/api/ops/set_order_item_staff', { body: { order_id: target.id, order_item_id: item.id, staff } }),
+    async () => {
+      // 已换单就不动新单；挂单列表不显示做的人，也不用通知刷新。
+      if (orderId.value !== target.id) return
+      invalidatePreview()
+      await refresh()
+      focusScan()
     }
-    // 已换单就不动新单；挂单列表不显示做的人，也不用通知刷新。
-    if (orderId.value !== target.id) return
-    invalidatePreview()
-    await refresh()
-    focusScan()
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 const repriceForm = useModalForm()
@@ -429,27 +402,20 @@ async function saveReprice() {
 async function unlinkCoupon(redemptionID: string) {
   const target = order.value
   if (!target || !canGroupbuy.value) return
-  const current = actionGuard.next()
-  actionSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/unlink_coupon_order', { body: { redemption_id: redemptionID } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await action.post(
+    () => api.POST('/api/ops/unlink_coupon_order', { body: { redemption_id: redemptionID } }),
+    async () => {
+      toast.add({ title: '已解除关联', color: 'success' })
+      emit('coupons-changed')
+      await afterEdit(target.id)
     }
-    toast.add({ title: '已解除关联', color: 'success' })
-    emit('coupons-changed')
-    await afterEdit(target.id)
-  } finally {
-    if (current()) actionSaving.value = false
-  }
+  )
 }
 
 // —— 结账 ——
 const preview = ref<components['schemas']['PreviewCheckout'] | null>(null)
-const previewLoading = ref(false)
-const previewGuard = useRequestGuard()
+const previewAction = useGuardedAction()
+const { busy: previewLoading } = previewAction
 const payments = ref<PaymentRow[]>([])
 const paymentsTouched = ref(false)
 const paymentResetKey = ref(0)
@@ -487,20 +453,14 @@ const initialMethod = computed(() => {
 })
 
 function resetCheckout() {
-  previewGuard.invalidate()
-  cardCoversAll.value = false
+  invalidatePreview()
   cardsGuard.invalidate()
-  preview.value = null
-  payments.value = []
-  paymentsTouched.value = false
-  paymentResetKey.value++
-  countPayments.value = []
   selectedCardID.value = NONE
   cards.value = []
 }
 
 function invalidatePreview() {
-  previewGuard.invalidate()
+  previewAction.invalidate()
   cardCoversAll.value = false
   preview.value = null
   payments.value = []
@@ -623,26 +583,19 @@ function repriceCountPayments(data: components['schemas']['PreviewCheckout']) {
 async function previewCheckout() {
   const target = order.value
   if (!target || !canCollect.value) return
-  const current = previewGuard.next()
-  previewLoading.value = true
   cardCoversAll.value = false
-  try {
-    const { data, error } = await api.POST('/api/ops/preview_checkout', {
+  await previewAction.post(
+    () => api.POST('/api/ops/preview_checkout', {
       body: { order_id: target.id, card_id: selectedCardID.value === NONE ? undefined : selectedCardID.value }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    (data) => {
+      preview.value = data
+      paymentsTouched.value = false
+      payments.value = []
+      paymentResetKey.value++
+      repriceCountPayments(data)
     }
-    preview.value = data
-    paymentsTouched.value = false
-    payments.value = []
-    paymentResetKey.value++
-    repriceCountPayments(data)
-  } finally {
-    if (current()) previewLoading.value = false
-  }
+  )
 }
 
 // 后端只在有卡余额付款时按计价卡打折（第一笔卡余额付款定计价卡）：选了计价卡却改用微信、现金付，
@@ -662,22 +615,15 @@ watch([preview, countTotal], () => {
 async function repriceForPayments() {
   const target = order.value
   if (!target || !canCollect.value || !pricingMismatch.value) return
-  const current = previewGuard.next()
-  previewLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/preview_checkout', {
+  await previewAction.post(
+    () => api.POST('/api/ops/preview_checkout', {
       body: { order_id: target.id, card_id: pricingCardID.value ?? undefined }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    (data) => {
+      preview.value = data
+      repriceCountPayments(data)
     }
-    preview.value = data
-    repriceCountPayments(data)
-  } finally {
-    if (current()) previewLoading.value = false
-  }
+  )
 }
 
 watch(pricingMismatch, (mismatch) => {

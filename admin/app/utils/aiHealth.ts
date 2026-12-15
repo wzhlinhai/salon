@@ -1,102 +1,33 @@
 // AI 健康度报表（POST /api/ops/get_ai_health_metrics）：
 // 放进 app/utils/ 且不依赖 Nuxt 自动导入，便于单元测试直接验证口径、边界和排序。
+import type { components } from '~/utils/api'
 import { briefWriter, type BriefPart } from './report'
 
+type Schema = components['schemas']
+
 export type AIHealthPeriodDays = 7 | 14 | 30
-
-export interface AIHealthExecution {
-  chat_turns: number
-  drafts_total: number
-  drafts_confirmed: number
-  drafts_confirmed_modified: number
-  drafts_rejected: number
-  drafts_expired: number
-  direct_actions: number
-  direct_undone: number
-}
-
-export interface AIHealthSlotFill {
-  total: number
-  direct: number
-  draft: number
-  choice: number
-  missing: number
-  conflict: number
-  error: number
-  one_shot_rate: number
-}
-
-export interface AIHealthTool {
-  tool_name: string
-  calls: number
-  ok_count: number
-  error_count: number
-  p50_ms: number
-  p95_ms: number
-  error_kinds: Record<string, number>
-}
-
-export interface AIHealthProactive {
-  events_total: number
-  runs_succeeded: number
-  runs_failed: number
-  reminders_sent: number
-  reminders_acted: number
-  backlog_pending: number
-  dead_letter_failed: number
-}
-
-export interface AIHealthLatencyAndCost {
+export type AIHealthExecution = Schema['AIHealthExecution']
+export type AIHealthSlotFill = Schema['AIHealthSlotfill']
+export type AIHealthTool = Schema['AIHealthTool']
+export type AIHealthProactive = Schema['AIHealthProactive']
+export type AIHealthAlert = Schema['AIHealthAlert']
+export type AIHealthOnlineQualityDay = Schema['AIHealthOnlineQualityDay']
+export type AIHealthOnlineQuality = Schema['AIHealthOnlineQuality']
+// OpenAPI 将延迟分位与预算占比标为 number；前端口径同时兼容 null（无样本/未设上限）与字符串金额。
+export type AIHealthLatencyAndCost = Omit<
+  Schema['AIHealthLatencyAndCost'],
+  'first_reply_p50_ms' | 'first_reply_p90_ms' | 'first_reply_p95_ms' | 'total_p50_ms' | 'total_p95_ms' | 'daily_budget_used_pct' | 'estimated_cost_yuan'
+> & {
   first_reply_p50_ms: number | null
   first_reply_p90_ms: number | null
   first_reply_p95_ms: number | null
   total_p50_ms: number | null
   total_p95_ms: number | null
-  input_tokens: number
-  cache_hit_tokens: number
-  output_tokens: number
-  cache_hit_rate: number
-  estimated_cost_yuan: number | string
   daily_budget_used_pct: number | null
+  estimated_cost_yuan: number | string
 }
-
-export interface AIHealthAlert {
-  kind: string
-  triggered_at: string
-  detail: string
-}
-
-export interface AIHealthOnlineQualityDay {
-  date: string
-  sampled_turns: number
-  judged_turns: number
-  avg_faithfulness: number | null
-  avg_relevancy: number | null
-  loop_rate: number
-  avg_context_utilization_pct: number
-}
-
-export interface AIHealthOnlineQuality {
-  sampled_turns: number
-  judged_turns: number
-  avg_faithfulness: number | null
-  avg_relevancy: number | null
-  loop_rate: number
-  avg_context_utilization_pct: number
-  daily_trend: AIHealthOnlineQualityDay[]
-}
-
-export interface AIHealthMetrics {
-  days: number
-  from: string
-  to: string
-  execution: AIHealthExecution
-  slotfill: AIHealthSlotFill
-  tools: AIHealthTool[]
-  proactive: AIHealthProactive
+export type AIHealthMetrics = Omit<Schema['AIHealthMetrics'], 'latency_and_cost'> & {
   latency_and_cost: AIHealthLatencyAndCost
-  online_quality: AIHealthOnlineQuality
-  active_alerts: AIHealthAlert[]
 }
 
 export type AIHealthPeriodKey = `${AIHealthPeriodDays}`
@@ -109,130 +40,43 @@ export const AI_HEALTH_PERIODS: { key: AIHealthPeriodKey, days: AIHealthPeriodDa
   { key: '30', days: 30, label: '近 30 天' }
 ]
 
-export interface FetchAIHealthOptions {
-  baseUrl?: string
-  token?: string | null
-  signal?: AbortSignal
-  fetchImpl?: typeof fetch
-  onUnauthorized?: () => void | Promise<void>
-}
-
-export interface AIHealthFetchResult {
-  data?: AIHealthMetrics
-  error?: unknown
-  status?: number
-}
-
-// 调后端 get_ai_health_metrics；保留与 useApi 相同的断网与 401 处理口径。
-export async function fetchAIHealthMetrics(
-  days: AIHealthPeriodDays,
-  options: FetchAIHealthOptions = {}
-): Promise<AIHealthFetchResult> {
-  const fetchFn = options.fetchImpl ?? fetch
-  const base = (options.baseUrl ?? '').replace(/\/+$/, '')
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (options.token) headers.Authorization = `Bearer ${options.token}`
-
-  let response: Response
-  try {
-    response = await fetchFn(`${base}/api/ops/get_ai_health_metrics`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ days }),
-      signal: options.signal
-    })
-  } catch (err) {
-    if (options.signal?.aborted) return { error: err, status: 0 }
-    return { error: { detail: '网络连接失败，请重试' }, status: 503 }
-  }
-
-  if (response.status === 401) {
-    await options.onUnauthorized?.()
-    return { error: { detail: '登录已过期，请重新登录' }, status: 401 }
-  }
-
-  let body: unknown
-  try {
-    body = await response.json()
-  } catch {
-    body = null
-  }
-
-  if (!response.ok) {
-    return {
-      error: body ?? { detail: `请求失败（${response.status}）` },
-      status: response.status
-    }
-  }
-
-  const raw = body as Partial<AIHealthMetrics> | null
-  if (!raw || typeof raw !== 'object') {
-    return { error: { detail: '返回数据格式异常' }, status: response.status }
-  }
-
-  const normalized: AIHealthMetrics = {
-    days: raw.days ?? days,
-    from: raw.from ?? '',
-    to: raw.to ?? '',
-    execution: raw.execution ?? {
-      chat_turns: 0,
-      drafts_total: 0,
-      drafts_confirmed: 0,
-      drafts_confirmed_modified: 0,
-      drafts_rejected: 0,
-      drafts_expired: 0,
-      direct_actions: 0,
-      direct_undone: 0
+// 规范化后端返回的健康度快照：兜底缺省子对象、null 数组与工具 error_kinds。
+export function normalizeAIHealthMetrics(raw: unknown, days: AIHealthPeriodDays): AIHealthMetrics | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<AIHealthMetrics>
+  const oq = r.online_quality
+  return {
+    days: r.days ?? days,
+    from: r.from ?? '',
+    to: r.to ?? '',
+    execution: r.execution ?? {
+      chat_turns: 0, drafts_total: 0, drafts_confirmed: 0, drafts_confirmed_modified: 0,
+      drafts_rejected: 0, drafts_expired: 0, direct_actions: 0, direct_undone: 0
     },
-    slotfill: raw.slotfill ?? {
-      total: 0,
-      direct: 0,
-      draft: 0,
-      choice: 0,
-      missing: 0,
-      conflict: 0,
-      error: 0,
-      one_shot_rate: 0
+    slotfill: r.slotfill ?? {
+      total: 0, direct: 0, draft: 0, choice: 0, missing: 0, conflict: 0, error: 0, one_shot_rate: 0
     },
-    tools: (raw.tools ?? []).map(tool => ({
-      ...tool,
-      error_kinds: tool.error_kinds ?? {}
-    })),
-    proactive: raw.proactive ?? {
-      events_total: 0,
-      runs_succeeded: 0,
-      runs_failed: 0,
-      reminders_sent: 0,
-      reminders_acted: 0,
-      backlog_pending: 0,
-      dead_letter_failed: 0
+    tools: (r.tools ?? []).map(tool => ({ ...tool, error_kinds: tool.error_kinds ?? {} })),
+    proactive: r.proactive ?? {
+      events_total: 0, runs_succeeded: 0, runs_failed: 0, reminders_sent: 0,
+      reminders_acted: 0, backlog_pending: 0, dead_letter_failed: 0
     },
-    latency_and_cost: raw.latency_and_cost ?? {
-      first_reply_p50_ms: null,
-      first_reply_p90_ms: null,
-      first_reply_p95_ms: null,
-      total_p50_ms: null,
-      total_p95_ms: null,
-      input_tokens: 0,
-      cache_hit_tokens: 0,
-      output_tokens: 0,
-      cache_hit_rate: 0,
-      estimated_cost_yuan: 0,
-      daily_budget_used_pct: null
+    latency_and_cost: r.latency_and_cost ?? {
+      first_reply_p50_ms: null, first_reply_p90_ms: null, first_reply_p95_ms: null,
+      total_p50_ms: null, total_p95_ms: null, input_tokens: 0, cache_hit_tokens: 0,
+      output_tokens: 0, cache_hit_rate: 0, estimated_cost_yuan: 0, daily_budget_used_pct: null
     },
     online_quality: {
-      sampled_turns: raw.online_quality?.sampled_turns ?? 0,
-      judged_turns: raw.online_quality?.judged_turns ?? 0,
-      avg_faithfulness: raw.online_quality?.avg_faithfulness ?? null,
-      avg_relevancy: raw.online_quality?.avg_relevancy ?? null,
-      loop_rate: raw.online_quality?.loop_rate ?? 0,
-      avg_context_utilization_pct: raw.online_quality?.avg_context_utilization_pct ?? 0,
-      daily_trend: Array.isArray(raw.online_quality?.daily_trend) ? raw.online_quality.daily_trend : []
+      sampled_turns: oq?.sampled_turns ?? 0,
+      judged_turns: oq?.judged_turns ?? 0,
+      avg_faithfulness: oq?.avg_faithfulness ?? null,
+      avg_relevancy: oq?.avg_relevancy ?? null,
+      loop_rate: oq?.loop_rate ?? 0,
+      avg_context_utilization_pct: oq?.avg_context_utilization_pct ?? 0,
+      daily_trend: Array.isArray(oq?.daily_trend) ? oq.daily_trend : []
     },
-    active_alerts: raw.active_alerts ?? []
+    active_alerts: r.active_alerts ?? []
   }
-
-  return { data: normalized, status: response.status }
 }
 
 // 通用比率：分母为 0 或非法数时返回 null，避免 NaN / Infinity。
@@ -244,48 +88,21 @@ export function calcRate(part: number, whole: number): number | null {
 // 槽位一次命中率：无调用返回 null；优先用后端下发的 one_shot_rate，缺失时按 (direct + draft) / total 回算。
 export function slotFillOneShotRate(slotfill: AIHealthSlotFill): number | null {
   if (!Number.isFinite(slotfill.total) || slotfill.total <= 0) return null
-  if (Number.isFinite(slotfill.one_shot_rate) && slotfill.one_shot_rate >= 0) {
-    return slotfill.one_shot_rate
-  }
+  if (Number.isFinite(slotfill.one_shot_rate) && slotfill.one_shot_rate >= 0) return slotfill.one_shot_rate
   return calcRate(slotfill.direct + slotfill.draft, slotfill.total)
 }
 
-// 草稿确认率：直接确认与改过再确认均算被确认。
-export function draftConfirmRate(exec: AIHealthExecution): number | null {
-  return calcRate(exec.drafts_confirmed + exec.drafts_confirmed_modified, exec.drafts_total)
-}
-
-// 低风险直执撤回率。
-export function directUndoRate(exec: AIHealthExecution): number | null {
-  return calcRate(exec.direct_undone, exec.direct_actions)
-}
-
-// 主动提醒转化率（已处理 / 已发出）。
-export function reminderActionRate(proactive: AIHealthProactive): number | null {
-  return calcRate(proactive.reminders_acted, proactive.reminders_sent)
-}
-
-// 主动运行成功率（成功 / (成功 + 失败)）。
-export function proactiveRunSuccessRate(proactive: AIHealthProactive): number | null {
-  return calcRate(proactive.runs_succeeded, proactive.runs_succeeded + proactive.runs_failed)
-}
-
-// 工具成功率（成功 / 调用总数）。
-export function toolSuccessRate(tool: AIHealthTool): number | null {
-  return calcRate(tool.ok_count, tool.calls)
-}
-
-// 工具失败率（失败 / 调用总数）。
-export function toolErrorRate(tool: AIHealthTool): number | null {
-  return calcRate(tool.error_count, tool.calls)
-}
+export const draftConfirmRate = (exec: AIHealthExecution) => calcRate(exec.drafts_confirmed + exec.drafts_confirmed_modified, exec.drafts_total)
+export const directUndoRate = (exec: AIHealthExecution) => calcRate(exec.direct_undone, exec.direct_actions)
+export const reminderActionRate = (proactive: AIHealthProactive) => calcRate(proactive.reminders_acted, proactive.reminders_sent)
+export const proactiveRunSuccessRate = (proactive: AIHealthProactive) => calcRate(proactive.runs_succeeded, proactive.runs_succeeded + proactive.runs_failed)
+export const toolSuccessRate = (tool: AIHealthTool) => calcRate(tool.ok_count, tool.calls)
+export const toolErrorRate = (tool: AIHealthTool) => calcRate(tool.error_count, tool.calls)
 
 // 缓存命中率：无输入 token 时返回 null。
 export function cacheHitRate(lc: AIHealthLatencyAndCost): number | null {
   if (!Number.isFinite(lc.input_tokens) || lc.input_tokens <= 0) return null
-  if (Number.isFinite(lc.cache_hit_rate) && lc.cache_hit_rate >= 0) {
-    return lc.cache_hit_rate
-  }
+  if (Number.isFinite(lc.cache_hit_rate) && lc.cache_hit_rate >= 0) return lc.cache_hit_rate
   return calcRate(lc.cache_hit_tokens, lc.input_tokens)
 }
 
@@ -389,12 +206,10 @@ function alertTimestamp(value: string): number {
 // 排序告警：严重（error）在前、提醒（warning）在后，同级按触发时间倒序、再按 kind 升序；不改原数组。
 export function sortAlerts(alerts: readonly AIHealthAlert[]): AIHealthAlert[] {
   return [...alerts].sort((a, b) => {
-    const sevA = alertSeverity(a.kind) === 'error' ? 0 : 1
-    const sevB = alertSeverity(b.kind) === 'error' ? 0 : 1
-    if (sevA !== sevB) return sevA - sevB
+    const sevDiff = (alertSeverity(a.kind) === 'error' ? 0 : 1) - (alertSeverity(b.kind) === 'error' ? 0 : 1)
+    if (sevDiff !== 0) return sevDiff
     const timeDiff = alertTimestamp(b.triggered_at) - alertTimestamp(a.triggered_at)
-    if (timeDiff !== 0) return timeDiff
-    return a.kind.localeCompare(b.kind)
+    return timeDiff !== 0 ? timeDiff : a.kind.localeCompare(b.kind)
   })
 }
 
@@ -506,6 +321,15 @@ export function aiHealthBrief(metrics: AIHealthMetrics): BriefPart[] {
     say(' 次）。')
   }
 
+  const appendDirect = (prefix: string, suffix: string) => {
+    const undo = directUndoRate(exec)
+    say(`${prefix}低风险直执 `)
+    bold(formatCount(exec.direct_actions))
+    say(' 次，撤回 ')
+    bold(formatCount(exec.direct_undone), undo !== null && undo >= 0.3 ? 'down' : undefined)
+    say(` 次（${formatPercent(undo)}）${suffix}`)
+  }
+
   const confirm = draftConfirmRate(exec)
   if (confirm !== null) {
     say('起草 ')
@@ -513,22 +337,10 @@ export function aiHealthBrief(metrics: AIHealthMetrics): BriefPart[] {
     say(' 张草稿，')
     bold(formatPercent(confirm), confirm < 0.5 ? 'down' : undefined, 'draft_confirm_rate')
     say(' 被确认')
-    if (exec.direct_actions > 0) {
-      const undo = directUndoRate(exec)
-      say('；低风险直执 ')
-      bold(formatCount(exec.direct_actions))
-      say(' 次，撤回 ')
-      bold(formatCount(exec.direct_undone), undo !== null && undo >= 0.3 ? 'down' : undefined)
-      say(` 次（${formatPercent(undo)}）`)
-    }
+    if (exec.direct_actions > 0) appendDirect('；', '')
     say('。')
   } else if (exec.direct_actions > 0) {
-    const undo = directUndoRate(exec)
-    say('低风险直执 ')
-    bold(formatCount(exec.direct_actions))
-    say(' 次，撤回 ')
-    bold(formatCount(exec.direct_undone), undo !== null && undo >= 0.3 ? 'down' : undefined)
-    say(` 次（${formatPercent(undo)}）。`)
+    appendDirect('', '。')
   }
 
   const actRate = reminderActionRate(proactive)

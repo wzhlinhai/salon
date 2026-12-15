@@ -32,7 +32,3 @@ export function nextText(startsAt: string) {
   if (day === storeCalendarDay(now.getTime() + DAY)) return `明天 ${time}`
   return `${shortDate(day)} ${time}`
 }
-
-export function averageSpend(row: CustomerOverview) {
-  return row.visit_count ? Number(row.total_spend) / row.visit_count : 0
-}
