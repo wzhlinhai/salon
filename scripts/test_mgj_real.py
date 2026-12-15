@@ -10,50 +10,38 @@ import io
 import json
 import os
 import stat
-import sys
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
 from mgj import fixture, real
 from mgj.__main__ import main
-from test_mgj import read_workbook_bytes
+from test_mgj import BaseStubState, parse_multipart_workbook, start_stub_server
 
 PRIVATE_TEXT = ["张三", "李四", "王五", "测试甲", "测试乙", "测试丙", "老板丁", "离职戊", "合成姓名"]
 PRIVATE_PHONES = ["13800131234", "13700139999", "13900130000", "13600130000"]
 
 
-class RealStub:
+class RealStub(BaseStubState):
     """内存里的开发库：只实现 real 用到的操作。"""
 
+    DEFAULT_ITEM_EXTRA = {
+        "positions": [{"position_id": "pos-x", "required": True, "share_percent": 50}],
+        "level_prices": [{"level_id": "lvl-x", "price": "88.00"}],
+        "member_prices": [{"card_type_id": "ct-x", "price": "66.00"}],
+        "duration_minutes": 30,
+    }
+
     def __init__(self):
-        self.counter = 0
+        super().__init__()
         self.store_name = "本店"
-        self.items = []
-        self.card_types = []
-        self.categories = []
         self.sources = []
-        self.levels = []
-        self.positions = []
-        self.roles = [
-            {"id": "role-" + name, "name": name}
-            for name in ("老板", "店长", "发型师", "助理", "前台")
-        ]
-        self.staff = [
-            {
-                "id": "staff-boss",
-                "name": "王老板",
-                "number": "001",
-                "active": True,
-                "login_account": "boss",
-                "level": None,
-                "position": None,
-                "roles": [{"id": "role-老板", "name": "老板"}],
-            }
-        ]
+        self.staff = [{
+            "id": "staff-boss", "name": "王老板", "number": "001", "active": True,
+            "login_account": "boss", "level": None, "position": None,
+            "roles": [{"id": "role-老板", "name": "老板"}],
+        }]
         self.customers = []
         self.imported_cards = set()
         self.batches = {}
@@ -62,72 +50,35 @@ class RealStub:
         self.error_card_keys = set()
         self.no_cards = False
         self.fail_login_on = None
-        self.calls = []
-
-    def new_id(self, prefix):
-        self.counter += 1
-        return f"{prefix}-{self.counter}"
 
     def customer_by_phone(self, phone):
-        return next((c for c in self.customers if c["phone"] == phone), None)
+        return self._by(self.customers, phone, "phone")
 
     def preview(self, data):
-        start = data.index(b"\r\n\r\n") + 4
-        end = data.rindex(b"\r\n--")
-        sheets = read_workbook_bytes(data[start:end])
+        sheets = parse_multipart_workbook(data)
         rows = []
         for number, row in enumerate(sheets["顾客"][1:], start=2):
-            key, name, phone = row[0], row[1], row[2]
-            found = self.customer_by_phone(phone) if phone else None
-            rows.append(
-                {
-                    "sheet": "顾客",
-                    "row_number": number,
-                    "kind": "customer",
-                    "source_key": key,
-                    "name": name,
-                    "phone": phone or None,
-                    "gender": row[3] or None,
-                    "error": None,
-                    "entity_id": found["id"] if found else None,
-                }
-            )
-        for sheet, kind in (
-            () if self.no_cards else (("储值卡", "stored_value"), ("次卡套餐", "count_package"))
-        ):
+            found = self.customer_by_phone(row[2]) if row[2] else None
+            rows.append({
+                "sheet": "顾客", "row_number": number, "kind": "customer",
+                "source_key": row[0], "name": row[1], "phone": row[2] or None,
+                "gender": row[3] or None, "error": None, "entity_id": found["id"] if found else None,
+            })
+        for sheet, kind in (() if self.no_cards else (("储值卡", "stored_value"), ("次卡套餐", "count_package"))):
             for number, row in enumerate(sheets[sheet][1:], start=2):
-                rows.append(
-                    {
-                        "sheet": sheet,
-                        "row_number": number,
-                        "kind": kind,
-                        "source_key": row[0],
-                        "customer_source_key": row[1],
-                        "error": "已导入"
-                        if row[0] in self.imported_cards
-                        else ("别的错误" if row[0] in self.error_card_keys else None),
-                        "entity_id": None,
-                    }
-                )
-        batch = {
-            "id": self.new_id("batch"),
-            "status": "previewed",
-            "file_name": "import.xlsx",
-            "committed_at": None,
-            "rows": rows,
-        }
+                err = "已导入" if row[0] in self.imported_cards else ("别的错误" if row[0] in self.error_card_keys else None)
+                rows.append({
+                    "sheet": sheet, "row_number": number, "kind": kind, "source_key": row[0],
+                    "customer_source_key": row[1], "error": err, "entity_id": None,
+                })
+        batch = {"id": self._id("batch"), "status": "previewed", "file_name": "import.xlsx", "committed_at": None, "rows": rows}
         self.batches[batch["id"]] = batch
         return self.detail(batch)
 
     def detail(self, batch):
         return {
-            "id": batch["id"],
-            "status": batch["status"],
-            "declared": {},
-            "file": {},
-            "written": {},
-            "differences": {},
-            "rows": batch["rows"],
+            "id": batch["id"], "status": batch["status"],
+            "declared": {}, "file": {}, "written": {}, "differences": {}, "rows": batch["rows"],
         }
 
     def commit(self, batch_id):
@@ -135,37 +86,23 @@ class RealStub:
         self.commits += 1
         batch["status"] = "committed"
         batch["committed_at"] = "2026-12-02T10:00:%02d" % self.commits
-        by_key = {}
         for row in batch["rows"]:
             if row["kind"] != "customer":
                 continue
             found = self.customer_by_phone(row["phone"]) if row["phone"] else None
             if found is None:
                 found = {
-                    "id": self.new_id("customer"),
-                    "name": row["name"],
-                    "phone": row["phone"],
+                    "id": self._id("customer"), "name": row["name"], "phone": row["phone"],
                     "gender": {"男": "male", "女": "female"}.get(row["gender"]),
-                    "source": None,
-                    "note": "备注样例",
-                    "hair_texture": "发质样例",
-                    "preferences": None,
-                    "dislikes": None,
+                    "source": None, "note": "备注样例", "hair_texture": "发质样例",
+                    "preferences": None, "dislikes": None,
                 }
                 self.customers.append(found)
             row["entity_id"] = found["id"]
-            by_key[row["source_key"]] = found["id"]
         for row in batch["rows"]:
             if row["kind"] != "customer" and not row["error"]:
                 self.imported_cards.add(row["source_key"])
         return self.detail(batch)
-
-    def op(self, name, payload):
-        self.calls.append(name)
-        method = getattr(self, "op_" + name, None)
-        if method is None:
-            raise KeyError(name)
-        return method(payload)
 
     def op_get_store(self, _):
         return {"id": "store-1", "name": self.store_name}
@@ -174,149 +111,45 @@ class RealStub:
         self.store_name = payload["name"]
         return self.op_get_store(payload)
 
-    def op_list_items(self, _):
-        return {"items": self.items}
-
-    def op_create_item(self, payload):
-        item = {
-            "id": self.new_id("item"),
-            "name": payload["name"],
-            "kind": payload["kind"],
-            "price": payload["price"],
-            "discountable": payload["discountable"],
-            "active": True,
-            "positions": [{"position_id": "pos-x", "required": True, "share_percent": 50}],
-            "level_prices": [{"level_id": "lvl-x", "price": "88.00"}],
-            "member_prices": [{"card_type_id": "ct-x", "price": "66.00"}],
-            "category": None,
-            "labor_fee_amount": None,
-            "labor_fee_percent": None,
-            "duration_minutes": 30,
-            "bookable": True,
-        }
-        self.items.append(item)
-        return item
-
-    def op_update_item(self, payload):
-        # 像后端一样整行替换：payload 里没有的字段清空。
-        old = next(i for i in self.items if i["id"] == payload["id"])
-        category = next((c for c in self.categories if c["id"] == payload.get("category_id")), None)
-        item = {
-            "id": old["id"],
-            "name": payload["name"],
-            "kind": payload["kind"],
-            "price": payload["price"],
-            "discountable": payload["discountable"],
-            "active": payload.get("active", False),
-            "labor_fee_amount": payload.get("labor_fee_amount"),
-            "labor_fee_percent": payload.get("labor_fee_percent"),
-            "duration_minutes": payload.get("duration_minutes", 0),
-            "bookable": payload.get("bookable", False),
-            "positions": payload.get("positions", []),
-            "level_prices": payload.get("level_prices", []),
-            "member_prices": payload.get("member_prices", []),
-            "category": {"id": category["id"], "name": category["name"]} if category else None,
-        }
-        self.items[self.items.index(old)] = item
-        return item
-
-    def op_list_card_types(self, _):
-        return {"items": self.card_types}
-
-    def op_create_card_type(self, payload):
-        card_type = {
-            "id": self.new_id("type"),
-            "name": payload["name"],
-            "kind": payload["kind"],
-            "validity_kind": payload["validity_kind"],
-            "discount_percent": payload.get("discount_percent"),
-            "items": payload.get("items", []),
-        }
-        self.card_types.append(card_type)
-        return card_type
-
-    def _create(self, rows, payload, prefix, **extra):
-        row = {"id": self.new_id(prefix), "name": payload["name"], "active": True, **extra}
-        rows.append(row)
-        return row
-
-    def op_list_item_categories(self, _):
-        return {"items": self.categories}
-
-    def op_create_item_category(self, payload):
-        return self._create(
-            self.categories, payload, "cat", performance_ratio=payload["performance_ratio"]
-        )
-
     def op_list_customer_sources(self, _):
         return {"items": self.sources}
 
     def op_create_customer_source(self, payload):
-        return self._create(self.sources, payload, "source")
-
-    def op_list_levels(self, _):
-        return {"items": self.levels}
-
-    def op_create_level(self, payload):
-        return self._create(self.levels, payload, "level")
-
-    def op_list_positions(self, _):
-        return {"items": self.positions}
-
-    def op_create_position(self, payload):
-        return self._create(self.positions, payload, "position")
-
-    def op_list_roles(self, _):
-        return {"roles": self.roles}
-
-    def op_list_staff(self, _):
-        return {"staff": self.staff}
+        return self._create_named(self.sources, payload, "source")
 
     def op_create_staff(self, payload):
         if any(s["number"] == payload["number"] for s in self.staff):
             raise ValueError("员工编号已存在")
-        level = next((x for x in self.levels if x["id"] == payload.get("level_id")), None)
-        position = next((x for x in self.positions if x["id"] == payload.get("position_id")), None)
-        roles = [r for r in self.roles if r["id"] in payload["role_ids"]]
+        level = self._by(self.levels, payload.get("level_id"))
+        position = self._by(self.positions, payload.get("position_id"))
         staff = {
-            "id": self.new_id("staff"),
-            "name": payload["name"],
-            "number": payload["number"],
-            "active": True,
-            "login_account": None,
+            "id": self._id("staff"), "name": payload["name"], "number": payload["number"],
+            "active": True, "login_account": None,
             "level": {"id": level["id"], "name": level["name"]} if level else None,
             "position": {"id": position["id"], "name": position["name"]} if position else None,
-            "roles": roles,
+            "roles": [r for r in self.roles if r["id"] in payload["role_ids"]],
         }
         self.staff.append(staff)
         return staff
-
-    def _staff(self, staff_id):
-        return next(s for s in self.staff if s["id"] == staff_id)
 
     def op_set_staff_login(self, payload):
         assert len(payload["password"]) >= 8
         self.login_calls = getattr(self, "login_calls", 0) + 1
         if self.login_calls == self.fail_login_on:
             raise ValueError("模拟中途失败")
-        staff = self._staff(payload["staff_id"])
+        staff = self._by(self.staff, payload["staff_id"])
         staff["login_account"] = payload["login_account"]
         return staff
 
     def op_deactivate_staff(self, payload):
-        staff = self._staff(payload["staff_id"])
+        staff = self._by(self.staff, payload["staff_id"])
         staff["active"] = False
         return staff
 
     def op_list_import_batches(self, _):
         if self.hide_batches:
             return {"items": []}
-        return {
-            "items": [
-                {k: b[k] for k in ("id", "status", "file_name", "committed_at")}
-                for b in self.batches.values()
-            ]
-        }
+        return {"items": [{k: b[k] for k in ("id", "status", "file_name", "committed_at")} for b in self.batches.values()]}
 
     def op_commit_import(self, payload):
         return self.commit(payload["batch_id"])
@@ -329,58 +162,15 @@ class RealStub:
 
     def op_update_customer_profile(self, payload):
         # 整行替换：payload 里没有的字段清空。
-        old = next(c for c in self.customers if c["id"] == payload["id"])
-        source = next((s for s in self.sources if s["id"] == payload.get("source_id")), None)
+        old = self._by(self.customers, payload["id"])
+        source = self._by(self.sources, payload.get("source_id"))
         customer = {
-            "id": old["id"],
-            "phone": old["phone"],
-            "name": payload.get("name"),
-            "gender": payload.get("gender"),
-            "note": payload.get("note"),
-            "hair_texture": payload.get("hair_texture"),
-            "preferences": payload.get("preferences"),
-            "dislikes": payload.get("dislikes"),
+            "id": old["id"], "phone": old["phone"],
+            **{k: payload.get(k) for k in ("name", "gender", "note", "hair_texture", "preferences", "dislikes")},
             "source": {"id": source["id"], "name": source["name"]} if source else None,
         }
         self.customers[self.customers.index(old)] = customer
         return customer
-
-
-def stub_handler(state):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            return
-
-        def reply(self, status, payload):
-            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            if self.path == "/api/auth/login":
-                if json.loads(body) != {"account": "boss", "password": "pw"}:
-                    return self.reply(401, {"detail": "账号或密码不正确"})
-                return self.reply(200, {"token": "t"})
-            if self.headers.get("Authorization") != "Bearer t":
-                return self.reply(401, {"detail": "unauthenticated"})
-            if self.path == "/api/import/preview":
-                return self.reply(200, state.preview(body))
-            if not self.path.startswith("/api/ops/"):
-                return self.reply(404, {"detail": "not found"})
-            try:
-                return self.reply(
-                    200, state.op(self.path[len("/api/ops/") :], json.loads(body or b"{}"))
-                )
-            except ValueError as error:
-                return self.reply(409, {"detail": str(error)})
-            except KeyError as error:
-                return self.reply(404, {"detail": "unknown operation " + str(error)})
-
-    return Handler
 
 
 class RealTests(unittest.TestCase):
@@ -389,12 +179,7 @@ class RealTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.state = RealStub()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), stub_handler(self.state))
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.api = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.api = start_stub_server(self, self.state)
         self.db = self.dir / "archive.sqlite"
         fixture.build_fixture(self.db, real=True)
         self.accounts = self.dir / "dev" / "real-accounts.json"

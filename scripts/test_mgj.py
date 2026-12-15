@@ -83,550 +83,357 @@ def card_row(customer_id, card_id, name, balance, gifted, state="正常"):
     return (customer_id, card_id, name, balance, gifted, state, "synthetic")
 
 
+def parse_multipart_workbook(body):
+    return read_workbook_bytes(body.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0])
+
+
 class ExtractTests(unittest.TestCase):
-    def extract_fixture(self, root, **kwargs):
-        db = root / "fixture.sqlite"
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self._case_seq = 0
+
+    def extract_fixture(self, mutate=None, **kwargs):
+        self._case_seq += 1
+        case_dir = self.root / f"case-{self._case_seq}"
+        case_dir.mkdir()
+        db = case_dir / "fixture.sqlite"
         fixture.build_fixture(db, **kwargs)
-        out = root / "out"
+        if mutate:
+            mutate(db)
+        out = case_dir / "out"
         report = extract.run(db, out)
         return out, db, report
 
-    def extract_mutated(self, root, mutate, **kwargs):
-        db = root / "fixture.sqlite"
-        fixture.build_fixture(db, **kwargs)
-        mutate(db)
-        out = root / "out"
-        report = extract.run(db, out)
-        return out, db, report
+    def extract_sql(self, *stmts, **kwargs):
+        def mutate(db):
+            for sql, params in stmts:
+                (execute_many if isinstance(params, list) else execute)(db, sql, params)
+
+        return self.extract_fixture(mutate=mutate, **kwargs)
+
+    def extract_cards(self, *rows, **kwargs):
+        return self.extract_sql(("INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)", list(rows)), **kwargs)
+
+    def catalog(self, out):
+        return json.loads((out / "catalog.json").read_text(encoding="utf-8"))
+
+    def discounts(self, out):
+        return {
+            ct["name"]: ct.get("discount_percent")
+            for ct in self.catalog(out)["card_types"]
+            if ct["kind"] == "stored_value"
+        }
+
+    def items_map(self, out):
+        return {item["name"]: item["price"] for item in self.catalog(out)["items"]}
 
     def test_customers_cards_points_and_summary(self):
-        with TemporaryDirectory() as temp:
-            out, _, report = self.extract_fixture(Path(temp))
-            sheets = read_workbook(out / "import.xlsx")
+        out, _, report = self.extract_fixture()
+        sheets = read_workbook(out / "import.xlsx")
 
-            customers = {row[0]: row for row in sheets["顾客"][1:]}
-            self.assertEqual(customers["C001"][2], "13800131234")
-            self.assertEqual(customers["C002"][2], "")
-            self.assertEqual(customers["C003"][3], "")
+        customers = {row[0]: row for row in sheets["顾客"][1:]}
+        self.assertEqual(customers["C001"][2], "13800131234")
+        self.assertEqual(customers["C002"][2], "")
+        self.assertEqual(customers["C003"][3], "")
 
-            stored = {row[0]: row for row in sheets["储值卡"][1:]}
-            self.assertNotIn("K005", stored)
-            self.assertEqual(stored["K001"][6], "50")
-            self.assertEqual(stored["K002"][6], "")
-            self.assertEqual(stored["K003"][6], "30")
-            self.assertEqual(stored["K004"][6], "")
-            self.assertEqual(stored["K007"][6], "0")
-            self.assertEqual(stored["K008"][6], "")
-
-            self.assertEqual(sheets["汇总"][1], ["6", "6", "7070.10", "250.00", "5"])
-            self.assertEqual(report["skipped"]["invalid_phone_blanked"], 1)
-            self.assertEqual(report["skipped"]["inactive_card"], 1)
-            self.assertEqual(report["skipped"]["points_without_card"], 2)
-            self.assertEqual(report["points_without_card_total"], "90")
+        stored = {row[0]: row for row in sheets["储值卡"][1:]}
+        self.assertNotIn("K005", stored)
+        self.assertEqual(
+            {k: stored[k][6] for k in ("K001", "K002", "K003", "K004", "K007", "K008")},
+            {"K001": "50", "K002": "", "K003": "30", "K004": "", "K007": "0", "K008": ""},
+        )
+        self.assertEqual(sheets["汇总"][1], ["6", "6", "7070.10", "250.00", "5"])
+        self.assertEqual(report["skipped"]["invalid_phone_blanked"], 1)
+        self.assertEqual(report["skipped"]["inactive_card"], 1)
+        self.assertEqual(report["skipped"]["points_without_card"], 2)
+        self.assertEqual(report["points_without_card_total"], "90")
 
     def test_money_rounding_median_and_fallback(self):
-        with TemporaryDirectory() as temp:
-            out, _, _ = self.extract_fixture(Path(temp))
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            items = {item["name"]: item["price"] for item in catalog["items"]}
-            types = {card_type["name"]: card_type for card_type in catalog["card_types"]}
+        out, _, _ = self.extract_fixture()
+        catalog = self.catalog(out)
+        items = {item["name"]: item["price"] for item in catalog["items"]}
+        types = {ct["name"]: ct for ct in catalog["card_types"]}
 
-            self.assertEqual(items["剪发"], "5569.60")
-            stored = row_by_key(read_workbook(out / "import.xlsx")["储值卡"], "K002")
-            self.assertEqual(stored[3], "5569.60")
-            self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["unit_price"], "75.00")
-            self.assertEqual(types["历史次卡-护理"]["items"][0]["unit_price"], "88.00")
-            self.assertEqual(types["历史次卡-套餐专属项目"]["items"][0]["unit_price"], "40.00")
+        self.assertEqual(items["剪发"], "5569.60")
+        self.assertEqual(row_by_key(read_workbook(out / "import.xlsx")["储值卡"], "K002")[3], "5569.60")
+        for name, expected in (
+            ("历史次卡-洗吹-造型", "75.00"),
+            ("历史次卡-护理", "88.00"),
+            ("历史次卡-套餐专属项目", "40.00"),
+        ):
+            self.assertEqual(types[name]["items"][0]["unit_price"], expected)
 
     def test_discount_mapping_and_missing_rule(self):
-        with TemporaryDirectory() as temp:
-            out, _, report = self.extract_fixture(Path(temp))
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(discounts["储值卡A"], "85.00")
-            self.assertEqual(discounts["剪发次卡50-70"], "50.00")
-            self.assertIsNone(discounts["零折卡"])
-            self.assertIsNone(discounts["十折卡"])
-            self.assertIsNone(discounts["无折扣卡"])
-            self.assertEqual(report["skipped"]["card_type_without_discount_rule"], 1)
+        out, _, report = self.extract_fixture()
+        discounts = self.discounts(out)
+        self.assertEqual(discounts["储值卡A"], "85.00")
+        self.assertEqual(discounts["剪发次卡50-70"], "50.00")
+        for name in ("零折卡", "十折卡", "无折扣卡"):
+            self.assertIsNone(discounts[name])
+        self.assertEqual(report["skipped"]["card_type_without_discount_rule"], 1)
 
     def test_package_only_item_and_first_hyphen_split(self):
-        with TemporaryDirectory() as temp:
-            out, _, report = self.extract_fixture(Path(temp))
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            items = {item["name"]: item["price"] for item in catalog["items"]}
-            packages = read_workbook(out / "import.xlsx")["次卡套餐"]
+        out, _, report = self.extract_fixture()
+        packages = read_workbook(out / "import.xlsx")["次卡套餐"]
 
-            self.assertEqual(items["套餐专属项目"], "0.00")
-            self.assertEqual(row_by_key(packages, "P100")[3], "洗吹-造型")
-            self.assertEqual(row_by_key(packages, "P200")[2], "历史次卡-套餐专属项目")
-            self.assertEqual(row_by_key(packages, "P101")[6], "")
-            self.assertNotIn("P400", [row[0] for row in packages[1:]])
-            self.assertEqual(report["skipped"]["item_from_package_only"], 1)
-            self.assertEqual(report["skipped"]["package_used_up"], 1)
+        self.assertEqual(self.items_map(out)["套餐专属项目"], "0.00")
+        self.assertEqual(row_by_key(packages, "P100")[3], "洗吹-造型")
+        self.assertEqual(row_by_key(packages, "P200")[2], "历史次卡-套餐专属项目")
+        self.assertEqual(row_by_key(packages, "P101")[6], "")
+        self.assertNotIn("P400", [row[0] for row in packages[1:]])
+        self.assertEqual(report["skipped"]["item_from_package_only"], 1)
+        self.assertEqual(report["skipped"]["package_used_up"], 1)
 
     def test_extract_is_byte_deterministic(self):
-        with TemporaryDirectory() as temp:
-            out, db, _ = self.extract_fixture(Path(temp))
-            second = Path(temp) / "second"
-            extract.run(db, second)
-            for name in ("catalog.json", "import.xlsx", "extract-report.json"):
-                self.assertEqual((out / name).read_bytes(), (second / name).read_bytes())
+        out, db, _ = self.extract_fixture()
+        second = self.root / "second"
+        extract.run(db, second)
+        for name in ("catalog.json", "import.xlsx", "extract-report.json"):
+            self.assertEqual((out / name).read_bytes(), (second / name).read_bytes())
 
     def test_orphan_card_is_still_written(self):
-        with TemporaryDirectory() as temp:
-            out, _, report = self.extract_fixture(Path(temp), orphan=True)
-            stored = read_workbook(out / "import.xlsx")["储值卡"]
-            self.assertEqual(row_by_key(stored, "K006")[1], "C999")
-            self.assertEqual(report["counts"]["stored_cards"], 7)
+        out, _, report = self.extract_fixture(orphan=True)
+        self.assertEqual(row_by_key(read_workbook(out / "import.xlsx")["储值卡"], "K006")[1], "C999")
+        self.assertEqual(report["counts"]["stored_cards"], 7)
 
     def test_missing_independent_views_do_not_fail(self):
-        with TemporaryDirectory() as temp:
-            _, _, report = self.extract_fixture(Path(temp), independent=False)
-            self.assertEqual(report["mgj_reported"], "not available")
+        _, _, report = self.extract_fixture(independent=False)
+        self.assertEqual(report["mgj_reported"], "not available")
 
     def test_checked_in_go_sample_matches(self):
-        with TemporaryDirectory() as temp:
-            out, _, _ = self.extract_fixture(Path(temp))
-            sample = (
-                Path(__file__).resolve().parents[1]
-                / "backend/internal/dataio/testdata/mgj-sample.xlsx"
-            )
-            self.assertEqual((out / "import.xlsx").read_bytes(), sample.read_bytes())
+        out, _, _ = self.extract_fixture()
+        sample = Path(__file__).resolve().parents[1] / "backend/internal/dataio/testdata/mgj-sample.xlsx"
+        self.assertEqual((out / "import.xlsx").read_bytes(), sample.read_bytes())
 
     def test_inactive_card_with_balance_is_imported(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
+        out, _, report = self.extract_cards(
+            card_row("C004", "K009", "储值卡A", 381, 0, "来源状态 0/失效标记 1"),
+            card_row("C004", "K010", "储值卡A", 0, 50, "来源状态 0/失效标记 1"),
+        )
+        sheets = read_workbook(out / "import.xlsx")
+        self.assertEqual(row_by_key(sheets["储值卡"], "K009")[3], "381.00")
+        self.assertEqual(row_by_key(sheets["储值卡"], "K010")[4], "50.00")
+        self.assertEqual(report["skipped"]["inactive_card_imported_with_balance"], 2)
+        self.assertEqual(report["skipped"]["inactive_card"], 1)
+        self.assertEqual(sheets["汇总"][1][2:4], ["7451.10", "300.00"])
+
+    def test_discount_sources_and_name_fallback(self):
+        cases = [
+            (
+                "proposal_source",
+                [
+                    ("INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)", card_row("C004", "K010", "6.5", 0, 0)),
+                    ("INSERT INTO ep_shop_proposal_card_types VALUES (?,?,?)", ("6.5", "6.5", "synthetic")),
+                ],
+                {},
+                {"6.5": "65.00"},
+                None,
+            ),
+            (
+                "from_name",
+                [(
                     "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K009", "储值卡A", 381, 0, "来源状态 0/失效标记 1"),
-                )
-                execute(
-                    db,
+                    [card_row("C004", "K011", "5.5特惠", 0, 0), card_row("C004", "K012", "7.5", 0, 0)],
+                )],
+                {},
+                {"5.5特惠": "55.00", "7.5": "75.00"},
+                2,
+            ),
+            (
+                "all_real_names",
+                [(
                     "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K010", "储值卡A", 0, 50, "来源状态 0/失效标记 1"),
-                )
+                    [card_row("C004", f"K03{i}", n, 0, 0) for i, n in enumerate(["5.5", "6.5", "7.5", "5.5特惠", "7.5特惠"])],
+                )],
+                {},
+                {"5.5": "55.00", "6.5": "65.00", "7.5": "75.00", "5.5特惠": "55.00", "7.5特惠": "75.00"},
+                5,
+            ),
+            (
+                "proposal_missing_fallback",
+                [("INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)", card_row("C004", "K013", "6.5", 0, 0))],
+                {"proposal": False},
+                {"6.5": "65.00"},
+                1,
+            ),
+            (
+                "identical_discount_duplicate",
+                [("INSERT INTO ep_discount_rule_get_card_type_and_ori_discount VALUES (?,?,?)", ("储值卡A", "8.5", 1))],
+                {},
+                {"储值卡A": "85.00"},
+                None,
+            ),
+        ]
+        for label, stmts, kwargs, expected, from_name_count in cases:
+            with self.subTest(case=label):
+                out, _, report = self.extract_sql(*stmts, **kwargs)
+                discounts = self.discounts(out)
+                self.assertEqual({k: discounts[k] for k in expected}, expected)
+                if from_name_count is not None:
+                    self.assertEqual(report["skipped"]["discount_from_name"], from_name_count)
 
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            stored = read_workbook(out / "import.xlsx")["储值卡"]
-            self.assertEqual(row_by_key(stored, "K009")[3], "381.00")
-            self.assertEqual(row_by_key(stored, "K010")[4], "50.00")
-            self.assertEqual(report["skipped"]["inactive_card_imported_with_balance"], 2)
-            self.assertEqual(report["skipped"]["inactive_card"], 1)
-            self.assertEqual(read_workbook(out / "import.xlsx")["汇总"][1][2], "7451.10")
-            self.assertEqual(read_workbook(out / "import.xlsx")["汇总"][1][3], "300.00")
-
-    def test_discount_from_proposal_source(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K010", "6.5", 0, 0),
-                )
-                execute(
-                    db,
-                    "INSERT INTO ep_shop_proposal_card_types VALUES (?,?,?)",
-                    ("6.5", "6.5", "synthetic"),
-                )
-
-            out, _, _ = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(discounts["6.5"], "65.00")
-
-    def test_discount_from_name(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    [
-                        card_row("C004", "K011", "5.5特惠", 0, 0),
-                        card_row("C004", "K012", "7.5", 0, 0),
-                    ],
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(discounts["5.5特惠"], "55.00")
-            self.assertEqual(discounts["7.5"], "75.00")
-            self.assertEqual(report["skipped"]["discount_from_name"], 2)
-
-    def test_discount_from_all_real_card_type_names(self):
-        with TemporaryDirectory() as temp:
-            names = ["5.5", "6.5", "7.5", "5.5特惠", "7.5特惠"]
-
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    [card_row("C004", f"K03{index}", name, 0, 0) for index, name in enumerate(names)],
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(
-                {name: discounts[name] for name in names},
-                {
-                    "5.5": "55.00",
-                    "6.5": "65.00",
-                    "7.5": "75.00",
-                    "5.5特惠": "55.00",
-                    "7.5特惠": "75.00",
-                },
-            )
-            self.assertEqual(report["skipped"]["discount_from_name"], 5)
-
-    def test_discount_proposal_view_missing_falls_back_to_name(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K013", "6.5", 0, 0),
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate, proposal=False)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(discounts["6.5"], "65.00")
-            self.assertEqual(report["skipped"]["discount_from_name"], 1)
-
-    def test_conflicting_discount_duplicate_aborts(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO ep_discount_rule_get_card_type_and_ori_discount VALUES (?,?,?)",
-                    ("储值卡A", "9.5", 1),
-                )
-
-            with self.assertRaisesRegex(RuntimeError, "储值卡A"):
-                self.extract_mutated(Path(temp), mutate)
-
-    def test_conflicting_discount_across_sources_aborts(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO ep_shop_proposal_card_types VALUES (?,?,?)",
-                    ("储值卡A", "5", "synthetic"),
-                )
-
-            with self.assertRaisesRegex(RuntimeError, "储值卡A"):
-                self.extract_mutated(Path(temp), mutate)
-
-    def test_identical_discount_duplicate_is_fine(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO ep_discount_rule_get_card_type_and_ori_discount VALUES (?,?,?)",
-                    ("储值卡A", "8.5", 1),
-                )
-
-            out, _, _ = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertEqual(discounts["储值卡A"], "85.00")
-
-    def test_conflicting_item_duplicate_aborts(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)",
-                    (1006, "剪发", '{"price": 2}', 1, 1),
-                )
-
-            with self.assertRaisesRegex(RuntimeError, "剪发"):
-                self.extract_mutated(Path(temp), mutate)
+    def test_conflicting_duplicates_and_truncation_collision_abort(self):
+        cases = [
+            ("discount_duplicate", "INSERT INTO ep_discount_rule_get_card_type_and_ori_discount VALUES (?,?,?)", ("储值卡A", "9.5", 1), "储值卡A"),
+            ("discount_across_sources", "INSERT INTO ep_shop_proposal_card_types VALUES (?,?,?)", ("储值卡A", "5", "synthetic"), "储值卡A"),
+            ("item_duplicate", "INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)", (1006, "剪发", '{"price": 2}', 1, 1), "剪发"),
+            (
+                "truncation_collision",
+                "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
+                [card_row("C004", "K021", "同" * 40 + "甲", 0, 0), card_row("C004", "K022", "同" * 40 + "乙", 0, 0)],
+                "截断后重复",
+            ),
+        ]
+        for label, sql, params, pattern in cases:
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    self.extract_sql((sql, params))
 
     def test_latest_copy_zero_rows_are_absent(self):
-        with TemporaryDirectory() as temp:
-            out, _, _ = self.extract_fixture(Path(temp))
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            items = {item["name"]: item["price"] for item in catalog["items"]}
-            discounts = {
-                card_type["name"]: card_type.get("discount_percent")
-                for card_type in catalog["card_types"]
-                if card_type["kind"] == "stored_value"
-            }
-            self.assertNotIn("剪发旧", items)
-            self.assertEqual(discounts["储值卡A"], "85.00")
+        out, _, _ = self.extract_fixture()
+        self.assertNotIn("剪发旧", self.items_map(out))
+        self.assertEqual(self.discounts(out)["储值卡A"], "85.00")
 
     def test_stored_card_type_name_is_truncated(self):
-        with TemporaryDirectory() as temp:
-            name = "长" * 45
+        name = "长" * 45
+        out, _, _ = self.extract_cards(card_row("C004", "K020", name, 0, 0))
+        names = {ct["name"] for ct in self.catalog(out)["card_types"]}
+        self.assertIn("长" * 40, names)
+        self.assertNotIn(name, names)
 
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K020", name, 0, 0),
-                )
+    def test_negative_and_invalid_balances_are_skipped(self):
+        out, _, report = self.extract_cards(card_row("C004", "K023", "储值卡A", -1, 0))
+        sheets = read_workbook(out / "import.xlsx")
+        self.assertNotIn("K023", [row[0] for row in sheets["储值卡"][1:]])
+        self.assertEqual(report["skipped"]["negative_balance"], 1)
+        self.assertEqual(sheets["汇总"][1][2], "7070.10")
 
-            out, _, _ = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            names = {card_type["name"] for card_type in catalog["card_types"]}
-            self.assertIn("长" * 40, names)
-            self.assertNotIn(name, names)
-
-    def test_stored_card_type_truncation_collision_aborts(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    [
-                        card_row("C004", "K021", "同" * 40 + "甲", 0, 0),
-                        card_row("C004", "K022", "同" * 40 + "乙", 0, 0),
-                    ],
-                )
-
-            with self.assertRaisesRegex(RuntimeError, "截断后重复"):
-                self.extract_mutated(Path(temp), mutate)
-
-    def test_negative_balance_is_skipped(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C004", "K023", "储值卡A", -1, 0),
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            stored = read_workbook(out / "import.xlsx")["储值卡"]
-            self.assertNotIn("K023", [row[0] for row in stored[1:]])
-            self.assertEqual(report["skipped"]["negative_balance"], 1)
-            self.assertEqual(read_workbook(out / "import.xlsx")["汇总"][1][2], "7070.10")
-
-    def test_invalid_balance_is_skipped(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    [
-                        card_row("C004", "K024", "储值卡A", "abc", 0),
-                        card_row("C004", "K025", "储值卡A", 0, "NaN"),
-                        card_row("C004", "K026", "储值卡A", "Infinity", 0),
-                        card_row("C004", "K027", "储值卡A", None, None),
-                    ],
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            stored = read_workbook(out / "import.xlsx")["储值卡"]
-            self.assertNotIn("K024", [row[0] for row in stored[1:]])
-            self.assertNotIn("K025", [row[0] for row in stored[1:]])
-            self.assertNotIn("K026", [row[0] for row in stored[1:]])
-            self.assertEqual(row_by_key(stored, "K027")[3], "0.00")
-            self.assertEqual(row_by_key(stored, "K027")[4], "0.00")
-            self.assertEqual(report["skipped"]["invalid_balance"], 3)
+        out, _, report = self.extract_cards(
+            card_row("C004", "K024", "储值卡A", "abc", 0),
+            card_row("C004", "K025", "储值卡A", 0, "NaN"),
+            card_row("C004", "K026", "储值卡A", "Infinity", 0),
+            card_row("C004", "K027", "储值卡A", None, None),
+        )
+        stored = read_workbook(out / "import.xlsx")["储值卡"]
+        keys = [row[0] for row in stored[1:]]
+        for key in ("K024", "K025", "K026"):
+            self.assertNotIn(key, keys)
+        self.assertEqual(row_by_key(stored, "K027")[3:5], ["0.00", "0.00"])
+        self.assertEqual(report["skipped"]["invalid_balance"], 3)
 
     def test_item_invalid_price_becomes_zero(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)",
-                    [
-                        (1006, "负价", '{"price": -1}', 1, 1),
-                        (1007, "非数", '{"price": "NaN"}', 1, 1),
-                        (1008, "缺价", '{"price": null}', 1, 1),
-                        (1009, "无限", '{"price": "Infinity"}', 1, 1),
-                    ],
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            items = {item["name"]: item["price"] for item in catalog["items"]}
-            self.assertEqual(items["负价"], "0.00")
-            self.assertEqual(items["非数"], "0.00")
-            self.assertEqual(items["缺价"], "0.00")
-            self.assertEqual(items["无限"], "0.00")
-            self.assertEqual(report["skipped"]["invalid_item_price"], 4)
+        out, _, report = self.extract_sql((
+            "INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)",
+            [
+                (1006, "负价", '{"price": -1}', 1, 1),
+                (1007, "非数", '{"price": "NaN"}', 1, 1),
+                (1008, "缺价", '{"price": null}', 1, 1),
+                (1009, "无限", '{"price": "Infinity"}', 1, 1),
+            ],
+        ))
+        items = self.items_map(out)
+        for name in ("负价", "非数", "缺价", "无限"):
+            self.assertEqual(items[name], "0.00")
+        self.assertEqual(report["skipped"]["invalid_item_price"], 4)
 
     def test_fractional_points_and_quantity_are_rejected(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_members VALUES (?,?,?,?,?,?)",
-                    ("C007", "顾客七", "13500130000", "男", 1.5, "synthetic"),
-                )
-                execute(
-                    db,
-                    "INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)",
-                    card_row("C007", "K026", "储值卡A", 0, 0),
-                )
-                execute(
-                    db,
-                    "INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)",
-                    ("C007", "500", "1003-护理", 1.5, 3, "2030-01-31", 5),
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            stored = row_by_key(read_workbook(out / "import.xlsx")["储值卡"], "K026")
-            self.assertEqual(stored[6], "")
-            self.assertNotIn("P500", [row[0] for row in read_workbook(out / "import.xlsx")["次卡套餐"][1:]])
-            self.assertEqual(report["skipped"]["invalid_points"], 1)
-            self.assertEqual(report["skipped"]["invalid_quantity"], 1)
+        out, _, report = self.extract_sql(
+            ("INSERT INTO archive_members VALUES (?,?,?,?,?,?)", ("C007", "顾客七", "13500130000", "男", 1.5, "synthetic")),
+            ("INSERT INTO archive_member_cards VALUES (?,?,?,?,?,?,?)", card_row("C007", "K026", "储值卡A", 0, 0)),
+            ("INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)", ("C007", "500", "1003-护理", 1.5, 3, "2030-01-31", 5)),
+        )
+        sheets = read_workbook(out / "import.xlsx")
+        self.assertEqual(row_by_key(sheets["储值卡"], "K026")[6], "")
+        self.assertNotIn("P500", [row[0] for row in sheets["次卡套餐"][1:]])
+        self.assertEqual(report["skipped"]["invalid_points"], 1)
+        self.assertEqual(report["skipped"]["invalid_quantity"], 1)
 
     def test_date_validation(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)",
-                    [
-                        ("C004", "501", "1003-护理", 1, 1, "2030-01-31 12:00:00", 5),
-                        ("C004", "502", "1003-护理", 1, 1, "2030-01-31T12:00:00", 5),
-                        ("C004", "503", "1003-护理", 1, 1, "2030/01/31", 5),
-                        ("C004", "504", "1003-护理", 1, 1, "2030-02-30", 5),
-                        ("C004", "505", "1003-护理", 1, 1, "2030-1-1", 5),
-                    ],
-                )
-
-            out, _, report = self.extract_mutated(Path(temp), mutate)
-            packages = read_workbook(out / "import.xlsx")["次卡套餐"]
-            self.assertEqual(row_by_key(packages, "P501")[6], "2030-01-31")
-            self.assertEqual(row_by_key(packages, "P502")[6], "2030-01-31")
-            self.assertEqual(row_by_key(packages, "P503")[6], "")
-            self.assertEqual(row_by_key(packages, "P504")[6], "")
-            self.assertEqual(row_by_key(packages, "P505")[6], "")
-            self.assertEqual(report["skipped"]["invalid_date"], 4)
+        out, _, report = self.extract_sql((
+            "INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)",
+            [
+                ("C004", "501", "1003-护理", 1, 1, "2030-01-31 12:00:00", 5),
+                ("C004", "502", "1003-护理", 1, 1, "2030-01-31T12:00:00", 5),
+                ("C004", "503", "1003-护理", 1, 1, "2030/01/31", 5),
+                ("C004", "504", "1003-护理", 1, 1, "2030-02-30", 5),
+                ("C004", "505", "1003-护理", 1, 1, "2030-1-1", 5),
+            ],
+        ))
+        packages = read_workbook(out / "import.xlsx")["次卡套餐"]
+        for key, expected in (("P501", "2030-01-31"), ("P502", "2030-01-31"), ("P503", ""), ("P504", ""), ("P505", "")):
+            self.assertEqual(row_by_key(packages, key)[6], expected)
+        self.assertEqual(report["skipped"]["invalid_date"], 4)
 
     def test_phone_stored_as_float_is_normalised(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO archive_members VALUES (?,?,?,?,?,?)",
-                    ("C008", "顾客八", 13800131234.0, "男", 0, "synthetic"),
-                )
-
-            out, _, _ = self.extract_mutated(Path(temp), mutate)
-            customers = {row[0]: row for row in read_workbook(out / "import.xlsx")["顾客"][1:]}
-            self.assertEqual(customers["C008"][2], "13800131234")
+        out, _, _ = self.extract_sql(
+            ("INSERT INTO archive_members VALUES (?,?,?,?,?,?)", ("C008", "顾客八", 13800131234.0, "男", 0, "synthetic"))
+        )
+        customers = {row[0]: row for row in read_workbook(out / "import.xlsx")["顾客"][1:]}
+        self.assertEqual(customers["C008"][2], "13800131234")
 
     def test_median_uses_raw_ratios_then_quantises_once(self):
-        with TemporaryDirectory() as temp:
-            def mutate(db):
-                execute(
-                    db,
-                    "INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)",
-                    (1006, "微量项目", '{"price": 1}', 1, 1),
-                )
-                execute_many(
-                    db,
-                    "INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)",
-                    [
-                        ("C004", "600", "1006-微量项目", 1000, 4, "2030-01-31", 1000),
-                        ("C004", "601", "1006-微量项目", 1000, 5, "2030-01-31", 1000),
-                    ],
-                )
+        out, _, _ = self.extract_sql(
+            ("INSERT INTO ep_api_shair_service_item_get VALUES (?,?,?,?,?)", (1006, "微量项目", '{"price": 1}', 1, 1)),
+            (
+                "INSERT INTO archive_member_packages VALUES (?,?,?,?,?,?,?)",
+                [
+                    ("C004", "600", "1006-微量项目", 1000, 4, "2030-01-31", 1000),
+                    ("C004", "601", "1006-微量项目", 1000, 5, "2030-01-31", 1000),
+                ],
+            ),
+        )
+        types = {ct["name"]: ct for ct in self.catalog(out)["card_types"]}
+        self.assertEqual(types["历史次卡-微量项目"]["items"][0]["unit_price"], "0.00")
 
-            out, _, _ = self.extract_mutated(Path(temp), mutate)
-            catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            types = {card_type["name"]: card_type for card_type in catalog["card_types"]}
-            self.assertEqual(types["历史次卡-微量项目"]["items"][0]["unit_price"], "0.00")
-
-    def test_row_limit_aborts(self):
-        with TemporaryDirectory() as temp:
-            with mock.patch.object(extract, "MAX_ROWS_PER_SHEET", 2):
-                with self.assertRaisesRegex(RuntimeError, "超过 2 行上限"):
-                    self.extract_fixture(Path(temp))
-
-    def test_file_size_limit_aborts(self):
-        with TemporaryDirectory() as temp:
-            with mock.patch.object(extract, "MAX_UPLOAD_BYTES", 1):
-                with self.assertRaisesRegex(RuntimeError, "8 MiB 上限"):
-                    self.extract_fixture(Path(temp))
+    def test_limits_abort(self):
+        for attr, limit, pattern in (
+            ("MAX_ROWS_PER_SHEET", 2, "超过 2 行上限"),
+            ("MAX_UPLOAD_BYTES", 1, "8 MiB 上限"),
+        ):
+            with self.subTest(attr=attr):
+                with mock.patch.object(extract, attr, limit):
+                    with self.assertRaisesRegex(RuntimeError, pattern):
+                        self.extract_fixture()
 
     def test_mgj_reported_uses_allowlist_latest_and_business_summary(self):
-        with TemporaryDirectory() as temp:
-            out, _, report = self.extract_fixture(Path(temp))
-            reported = report["mgj_reported"]
-            self.assertEqual(reported["ep_member_get_mem_count"], [{"value": 20}])
-            self.assertEqual(
-                set(reported["ep_report_shop_treat_surplus"][0]),
-                {
-                    "套餐金总额",
-                    "普通项目总额",
-                    "普通项目次数",
-                    "赠送金总额",
-                    "赠送项目次数",
-                    "项目结余总额",
-                    "项目结余次数",
-                },
-            )
-            self.assertEqual(
-                reported["business_card_daily_summary"],
-                {
-                    "summary_date": "2026-02-01",
-                    "ending_card_balance": "7070.10",
-                    "ending_gift_balance": "250.00",
-                },
-            )
-            self.assertEqual(report["package_remaining_total"], "10")
-            raw = (out / "extract-report.json").read_text(encoding="utf-8")
-            for private in ("13800131234", "13900000000", "phone_like", "capture_id"):
-                self.assertNotIn(private, raw)
+        out, _, report = self.extract_fixture()
+        reported = report["mgj_reported"]
+        self.assertEqual(reported["ep_member_get_mem_count"], [{"value": 20}])
+        self.assertEqual(
+            set(reported["ep_report_shop_treat_surplus"][0]),
+            {"套餐金总额", "普通项目总额", "普通项目次数", "赠送金总额", "赠送项目次数", "项目结余总额", "项目结余次数"},
+        )
+        self.assertEqual(
+            reported["business_card_daily_summary"],
+            {"summary_date": "2026-02-01", "ending_card_balance": "7070.10", "ending_gift_balance": "250.00"},
+        )
+        self.assertEqual(report["package_remaining_total"], "10")
+        raw = (out / "extract-report.json").read_text(encoding="utf-8")
+        for private in ("13800131234", "13900000000", "phone_like", "capture_id"):
+            self.assertNotIn(private, raw)
 
     def test_make_fixture_refuses_existing_path_without_force(self):
-        with TemporaryDirectory() as temp:
-            path = Path(temp) / "fixture.sqlite"
+        path = self.root / "fixture.sqlite"
+        fixture.build_fixture(path)
+        with self.assertRaisesRegex(FileExistsError, "--force"):
             fixture.build_fixture(path)
-            with self.assertRaisesRegex(FileExistsError, "--force"):
-                fixture.build_fixture(path)
-            self.assertTrue(path.exists())
-            fixture.build_fixture(path, force=True)
+        self.assertTrue(path.exists())
+        fixture.build_fixture(path, force=True)
 
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                self.assertEqual(main(["make-fixture", str(path)]), 1)
-            self.assertIn("--force", stderr.getvalue())
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["make-fixture", str(path), "--force"]), 0)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(["make-fixture", str(path)]), 1)
+        self.assertIn("--force", stderr.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["make-fixture", str(path), "--force"]), 0)
 
 
 def totals(customers=6, stored=6, principal="7070.10", bonus="250.00", packages=5):
     return {
-        "customers": customers,
-        "stored_value_cards": stored,
-        "principal": principal,
-        "bonus": bonus,
-        "count_package_cards": packages,
+        "customers": customers, "stored_value_cards": stored,
+        "principal": principal, "bonus": bonus, "count_package_cards": packages,
     }
 
 
@@ -644,96 +451,140 @@ def subtract(left, right):
     }
 
 
-class StubState:
+class BaseStubState:
+    """共享的内存后端桩基类：统一 ID 生成、目录/基础配置 CRUD 与 /api/ops 分发。"""
+
+    DEFAULT_ITEM_EXTRA = {}
+
     def __init__(self):
+        self.next_id = 1
         self.items = []
         self.card_types = []
+        self.categories = []
+        self.positions = []
+        self.levels = []
+        self.roles = [
+            {"id": "role-" + name, "name": name, "is_owner": name == "老板"}
+            for name in ("老板", "店长", "发型师", "助理", "前台")
+        ]
+        self.staff = []
         self.requests = []
-        self.committed = False
-        self.next_id = 1
 
-    def add_item(self, name, price="0.00", kind="service", discountable=True):
-        item = {
-            "id": f"item-{self.next_id}",
-            "name": name,
-            "kind": kind,
-            "price": price,
-            "discountable": discountable,
-            "active": True,
-            "created_at": "2026-01-01T00:00:00Z",
-            "positions": [],
-            "level_prices": [],
-            "member_prices": [],
-            "category": None,
-        }
+    def _id(self, prefix):
+        value = f"{prefix}-{self.next_id}"
         self.next_id += 1
+        return value
+
+    def _by(self, rows, value, field="id"):
+        return next((row for row in rows if row[field] == value), None)
+
+    def _create_named(self, rows, payload, prefix, **extra):
+        row = {"id": self._id(prefix), "name": payload["name"], "active": True, **extra}
+        rows.append(row)
+        return row
+
+    def add_item(self, name, price="0.00", kind="service", discountable=True, **extra):
+        item = {
+            "id": self._id("item"), "name": name, "kind": kind, "price": price,
+            "discountable": discountable, "labor_fee_amount": None, "labor_fee_percent": None,
+            "duration_minutes": 0, "bookable": True, "active": True,
+            "created_at": "2026-01-01T00:00:00Z", "positions": [],
+            "level_prices": [], "member_prices": [], "category": None, **extra,
+        }
         self.items.append(item)
         return item
 
-    def add_card_type(self, name, kind, discount_percent=None, items=None):
-        item = {
-            "id": f"type-{self.next_id}",
-            "name": name,
-            "kind": kind,
-            "validity_kind": "none",
-            "validity_date": None,
-            "validity_days": None,
-            "discount_percent": discount_percent,
-            "active": True,
-            "created_at": "2026-01-01T00:00:00Z",
-            "items": items or [],
+    def add_card_type(self, name, kind, discount_percent=None, items=None, validity_kind="none"):
+        card_type = {
+            "id": self._id("type"), "name": name, "kind": kind, "validity_kind": validity_kind,
+            "validity_date": None, "validity_days": None, "discount_percent": discount_percent,
+            "active": True, "created_at": "2026-01-01T00:00:00Z", "items": items or [],
         }
-        self.next_id += 1
-        self.card_types.append(item)
+        self.card_types.append(card_type)
+        return card_type
+
+    def staff_view(self, row):
+        return row
+
+    def handle(self, operation, payload):
+        method = getattr(self, "op_" + operation, None)
+        if method is None:
+            raise KeyError(operation)
+        return method(payload)
+
+    def op_list_items(self, _):
+        return {"items": self.items}
+
+    def op_create_item(self, payload):
+        return self.add_item(
+            payload["name"], payload["price"], payload.get("kind", "service"),
+            payload.get("discountable", True), **self.DEFAULT_ITEM_EXTRA,
+        )
+
+    def op_update_item(self, payload):
+        # 像后端一样整行替换：payload 里没有的字段清空。
+        item = self._by(self.items, payload["id"])
+        category = self._by(self.categories, payload.get("category_id"))
+        item.update({
+            "name": payload["name"], "kind": payload["kind"], "price": payload["price"],
+            "discountable": payload["discountable"],
+            "labor_fee_amount": payload.get("labor_fee_amount"),
+            "labor_fee_percent": payload.get("labor_fee_percent"),
+            "duration_minutes": payload.get("duration_minutes", 0),
+            "bookable": payload.get("bookable", False),
+            "active": payload.get("active", False),
+            "positions": [
+                {"slot": idx, "position_id": p["position_id"], "required": p["required"], "share_percent": p.get("share_percent")}
+                for idx, p in enumerate(payload.get("positions", []), start=1)
+            ],
+            "level_prices": payload.get("level_prices", []),
+            "member_prices": payload.get("member_prices", []),
+            "category": {"id": category["id"], "name": category["name"]} if category else None,
+        })
         return item
 
-    def detail(self):
-        declared = totals()
-        file_totals = totals()
-        written = totals() if self.committed else zero_totals()
-        rows = [
-            {"sheet": "顾客", "row_number": 2, "error": None, "name": "张三", "phone": "13800131234"},
-            {
-                "sheet": "储值卡",
-                "row_number": 5,
-                "error": "卡种未配置: 未知卡",
-                "source_key": "K999",
-                "name": "张三",
-                "phone": "13800131234",
-            },
-            {
-                "sheet": "储值卡",
-                "row_number": 6,
-                "error": "卡种未配置: 未知卡",
-                "source_key": "K998",
-                "name": "李四",
-                "phone": "12345",
-            },
-            {
-                "sheet": "次卡套餐",
-                "row_number": 3,
-                "error": "同一来源卡号的项目重复",
-                "source_key": "P999",
-                "name": "王五",
-                "phone": "13700139999",
-            },
-        ]
-        return {
-            "id": "batch-1",
-            "status": "committed" if self.committed else "previewed",
-            "file_name": "import.xlsx",
-            "declared": declared,
-            "file": file_totals,
-            "written": written,
-            "differences": {
-                "declared_minus_file": subtract(declared, file_totals),
-                "declared_minus_written": subtract(declared, written),
-            },
-            "rows": rows,
-        }
+    def op_list_card_types(self, _):
+        return {"items": self.card_types}
+
+    def op_create_card_type(self, payload):
+        names = {item["id"]: item["name"] for item in self.items}
+        items = [{**item, "item_name": names.get(item["item_id"], "")} for item in payload.get("items", [])]
+        return self.add_card_type(
+            payload["name"], payload["kind"], payload.get("discount_percent"), items,
+            validity_kind=payload.get("validity_kind", "none"),
+        )
+
+    def op_list_item_categories(self, _):
+        return {"items": self.categories}
+
+    def op_create_item_category(self, payload):
+        return self._create_named(self.categories, payload, "cat", performance_ratio=payload.get("performance_ratio", 100))
+
+    def op_update_item_category(self, payload):
+        category = self._by(self.categories, payload["id"])
+        category.update({k: payload[k] for k in ("name", "performance_ratio", "active")})
+        return category
+
+    def op_list_positions(self, _):
+        return {"items": self.positions}
+
+    def op_create_position(self, payload):
+        return self._create_named(self.positions, payload, "position")
+
+    def op_list_levels(self, _):
+        return {"items": self.levels}
+
+    def op_create_level(self, payload):
+        return self._create_named(self.levels, payload, "level")
+
+    def op_list_roles(self, _):
+        return {"roles": self.roles}
+
+    def op_list_staff(self, _):
+        return {"staff": [self.staff_view(row) for row in self.staff]}
 
 
-def stub_handler(state):
+def make_stub_handler(state):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             return
@@ -747,77 +598,77 @@ def stub_handler(state):
             self.wfile.write(data)
 
         def do_POST(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length)
-            state.requests.append(
-                {
-                    "path": self.path,
-                    "body": body,
-                    "authorization": self.headers.get("Authorization"),
-                }
-            )
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            state.requests.append({"path": self.path, "body": body, "authorization": self.headers.get("Authorization")})
             if self.path == "/api/auth/login":
-                payload = json.loads(body)
-                if payload != {"account": "boss", "password": "pw"}:
+                if json.loads(body) != {"account": "boss", "password": "pw"}:
                     return self.reply(401, {"detail": "账号或密码不正确"})
                 return self.reply(200, {"token": "test-token"})
             if self.headers.get("Authorization") != "Bearer test-token":
                 return self.reply(401, {"detail": "unauthenticated"})
             if self.path == "/api/import/preview":
-                return self.reply(200, state.detail())
+                return self.reply(200, state.preview(body))
             if not self.path.startswith("/api/ops/"):
                 return self.reply(404, {"detail": "not found"})
-            operation = self.path[len("/api/ops/") :]
-            if operation == "list_items":
-                return self.reply(200, {"items": state.items})
-            if operation == "create_item":
-                payload = json.loads(body)
-                return self.reply(200, state.add_item(payload["name"], payload["price"], payload["kind"], payload["discountable"]))
-            if operation == "list_card_types":
-                return self.reply(200, {"items": state.card_types})
-            if operation == "create_card_type":
-                payload = json.loads(body)
-                names = {item["id"]: item["name"] for item in state.items}
-                items = [
-                    {
-                        **item,
-                        "item_name": names.get(item["item_id"], ""),
-                    }
-                    for item in payload.get("items", [])
-                ]
-                return self.reply(
-                    200,
-                    state.add_card_type(
-                        payload["name"], payload["kind"], payload.get("discount_percent"), items
-                    ),
-                )
-            if operation == "commit_import":
-                state.committed = True
-                return self.reply(200, state.detail())
-            if operation == "get_import_batch":
-                return self.reply(200, state.detail())
-            return self.reply(404, {"detail": "unknown operation"})
+            operation = self.path[len("/api/ops/"):]
+            payload = json.loads(body) if body else {}
+            try:
+                return self.reply(200, state.handle(operation, payload))
+            except ApiError as error:
+                return self.reply(error.status, {"detail": error.detail})
+            except ValueError as error:
+                return self.reply(409, {"detail": str(error)})
+            except KeyError as error:
+                return self.reply(404, {"detail": "unknown operation " + str(error)})
 
     return Handler
 
 
-class ReplayStubState:
+def start_stub_server(case, state):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_stub_handler(state))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    case.addCleanup(server.server_close)
+    case.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+class StubState(BaseStubState):
+    def __init__(self):
+        super().__init__()
+        self.committed = False
+
+    def preview(self, _):
+        return self.detail()
+
+    def op_commit_import(self, _):
+        self.committed = True
+        return self.detail()
+
+    def op_get_import_batch(self, _):
+        return self.detail()
+
+    def detail(self):
+        declared, file_totals = totals(), totals()
+        written = totals() if self.committed else zero_totals()
+        rows = [
+            {"sheet": "顾客", "row_number": 2, "error": None, "name": "张三", "phone": "13800131234"},
+            {"sheet": "储值卡", "row_number": 5, "error": "卡种未配置: 未知卡", "source_key": "K999", "name": "张三", "phone": "13800131234"},
+            {"sheet": "储值卡", "row_number": 6, "error": "卡种未配置: 未知卡", "source_key": "K998", "name": "李四", "phone": "12345"},
+            {"sheet": "次卡套餐", "row_number": 3, "error": "同一来源卡号的项目重复", "source_key": "P999", "name": "王五", "phone": "13700139999"},
+        ]
+        return {
+            "id": "batch-1", "status": "committed" if self.committed else "previewed",
+            "file_name": "import.xlsx", "declared": declared, "file": file_totals, "written": written,
+            "differences": {"declared_minus_file": subtract(declared, file_totals), "declared_minus_written": subtract(declared, written)},
+            "rows": rows,
+        }
+
+
+class ReplayStubState(BaseStubState):
     """回放测试用的内存后端：只实现 replay 会调用的操作。"""
 
     def __init__(self):
-        self.positions = []
-        self.levels = []
-        self.staff = []
-        self.roles = [
-            {"id": "role-owner", "name": "老板", "is_owner": True},
-            {"id": "role-manager", "name": "店长", "is_owner": False},
-            {"id": "role-stylist", "name": "发型师", "is_owner": False},
-            {"id": "role-assistant", "name": "助理", "is_owner": False},
-            {"id": "role-front", "name": "前台", "is_owner": False},
-        ]
-        self.items = []
-        self.item_categories = []
-        self.requests = []
+        super().__init__()
         self.settings = {"business_date": "2026-11-15"}
         self.import_detail = None
         self.import_committed = False
@@ -835,209 +686,158 @@ class ReplayStubState:
         self.staff_report_rows = []
         self.staff_report_calls = 0
         self.commission_entries = []
-        self.next_id = 1
-
-    def _id(self, prefix):
-        value = f"{prefix}-{self.next_id}"
-        self.next_id += 1
-        return value
 
     def load_catalog(self, catalog):
         for item in catalog.get("items", []):
             self.add_item(item["name"], item["price"])
 
-    def add_item(self, name, price, kind="service", discountable=True):
-        item = {
-            "id": self._id("item"),
-            "name": name,
-            "kind": kind,
-            "price": price,
-            "discountable": discountable,
-            "labor_fee_amount": None,
-            "labor_fee_percent": None,
-            "duration_minutes": 0,
-            "bookable": True,
-            "active": True,
-            "created_at": "2026-01-01T00:00:00Z",
-            "positions": [],
-            "level_prices": [],
-            "member_prices": [],
-            "category": None,
-        }
-        self.items.append(item)
-        return item
-
-    def position_by_name(self, name):
-        return next((row for row in self.positions if row["name"] == name), None)
-
-    def level_by_name(self, name):
-        return next((row for row in self.levels if row["name"] == name), None)
-
     def staff_view(self, row):
-        level = self.level_by_name(row["level"])
-        position = self.position_by_name(row["position"])
+        level = self._by(self.levels, row["level"], "name")
+        position = self._by(self.positions, row["position"], "name")
         return {
-            "id": row["id"],
-            "name": row["name"],
-            "number": row["number"],
+            "id": row["id"], "name": row["name"], "number": row["number"],
             "level": {"id": level["id"], "name": level["name"]} if level else None,
             "position": {"id": position["id"], "name": position["name"]} if position else None,
-            "roles": [{"id": role, "name": role} for role in row["roles"]],
-            "active": True,
+            "roles": [{"id": role, "name": role} for role in row["roles"]], "active": True,
         }
-
-    def item_by_id(self, item_id):
-        return next((item for item in self.items if item["id"] == item_id), None)
 
     def order_view(self, order):
         intended = sum((Decimal(item["price"]) for item in order["items"]), Decimal("0.00"))
-        net = order.get("net", format(intended.quantize(Decimal("0.01")), "f"))
-        return {
-            **order,
-            "receivable": format(intended.quantize(Decimal("0.01")), "f"),
-            "net": net,
-            "discount": order.get("discount", "0.00"),
-        }
+        intended_text = format(intended.quantize(Decimal("0.01")), "f")
+        return {**order, "receivable": intended_text, "net": order.get("net", intended_text), "discount": order.get("discount", "0.00")}
 
     def preview(self, body):
-        rest = body.split(b"\r\n\r\n", 1)[1]
-        data = rest.rsplit(b"\r\n--", 1)[0]
-        sheets = read_workbook_bytes(data)
-        rows = []
-        for row in sheets["顾客"][1:]:
-            source_key = row[0]
-            entity = "customer-" + source_key
-            rows.append(
-                {
-                    "kind": "customer",
-                    "source_key": source_key,
-                    "entity_id": entity,
-                    "error": self.import_row_error,
-                }
-            )
+        sheets = parse_multipart_workbook(body)
+        rows = [
+            {"kind": "customer", "source_key": r[0], "entity_id": "customer-" + r[0], "error": self.import_row_error}
+            for r in sheets["顾客"][1:]
+        ]
         for row in sheets["储值卡"][1:]:
-            source_key = row[0]
-            entity = "card-" + source_key
-            self.cards[entity] = {
-                "principal": Decimal(row[3]),
-                "bonus": Decimal(row[4]),
-                "card_type": row[2],
-            }
-            rows.append(
-                {
-                    "kind": "stored_value",
-                    "source_key": source_key,
-                    "entity_id": entity,
-                    "error": self.import_row_error,
-                }
-            )
-        self.import_detail = {
-            "id": "batch-replay",
-            "status": "previewed",
-            "rows": rows,
-        }
+            entity = "card-" + row[0]
+            self.cards[entity] = {"principal": Decimal(row[3]), "bonus": Decimal(row[4]), "card_type": row[2]}
+            rows.append({"kind": "stored_value", "source_key": row[0], "entity_id": entity, "error": self.import_row_error})
+        self.import_detail = {"id": "batch-replay", "status": "previewed", "rows": rows}
         return self.import_detail
 
     def detail(self):
-        return {
-            **self.import_detail,
-            "status": "committed" if self.import_committed else "previewed",
-        }
+        return {**self.import_detail, "status": "committed" if self.import_committed else "previewed"}
 
-    def open_order(self, payload):
+    def handle(self, operation, payload):
+        if self.fail_operation and operation == self.fail_operation[0]:
+            raise ApiError(self.fail_operation[1], self.fail_operation[2])
+        if operation == "checkout_orders":
+            order = self.orders[payload["orders"][0]["order_id"]]
+            if order["index"] in self.checkout_failures:
+                status = self.checkout_failures[order["index"]]
+                raise ApiError(status, "测试冲突" if status == 409 else "测试 500")
+        try:
+            return super().handle(operation, payload)
+        except KeyError:
+            raise AssertionError("unknown operation " + operation)
+
+    def op_create_staff(self, payload):
+        row = {
+            "id": self._id("staff"), "name": payload["name"], "number": payload["number"],
+            "level": self._by(self.levels, payload["level_id"])["name"],
+            "position": self._by(self.positions, payload["position_id"])["name"],
+            "roles": payload["role_ids"],
+        }
+        self.staff.append(row)
+        return self.staff_view(row)
+
+    def op_update_staff(self, payload):
+        row = self._by(self.staff, payload["staff_id"])
+        row.update({
+            "name": payload["name"],
+            "level": self._by(self.levels, payload["level_id"])["name"],
+            "position": self._by(self.positions, payload["position_id"])["name"],
+        })
+        return self.staff_view(row)
+
+    def op_get_settings(self, _):
+        return self.settings
+
+    def op_change_setting(self, payload):
+        self.settings[payload["key"]] = payload["value"]
+        return {"key": payload["key"], "value": payload["value"]}
+
+    def op_save_commission_scheme(self, payload):
+        return {"effective_from": payload["effective_from"], "scheme": payload["scheme"]}
+
+    def op_commit_import(self, _):
+        self.import_committed = True
+        return self.detail()
+
+    def op_get_import_batch(self, _):
+        return self.detail()
+
+    def op_open_order(self, payload):
         self.open_order_calls += 1
         order_id = self._id("order")
         order = {
-            "id": order_id,
-            "index": self.open_order_calls,
+            "id": order_id, "index": self.open_order_calls,
             "customer_id": payload.get("customer_id") or self._id("guest"),
-            "gender": payload["gender"],
-            "designated": payload["designated"],
-            "status": "open",
-            "business_date": self.settings["business_date"],
-            "backfill": False,
-            "items": [],
-            "payments": [],
-            "groupbuy": [],
-            "discount": "0.00",
-            "net": "0.00",
-            "receivable": "0.00",
+            "gender": payload["gender"], "designated": payload["designated"], "status": "open",
+            "business_date": self.settings["business_date"], "backfill": False,
+            "items": [], "payments": [], "groupbuy": [],
+            "discount": "0.00", "net": "0.00", "receivable": "0.00",
         }
         self.orders[order_id] = order
         return self.order_view(order)
 
-    def add_order_item(self, payload):
+    def op_list_open_orders(self, _):
+        return {"items": [order for order in self.orders.values() if order["status"] == "open"]}
+
+    def op_add_order_item(self, payload):
         order = self.orders[payload["order_id"]]
         if self.malformed_add_order_index == order["index"]:
             return self.order_view(order)
         source = payload["item"]
-        item = self.item_by_id(source["item_id"])
-        staff = []
-        for entry in source["staff"]:
-            position = self.positions[0] if entry["slot"] == 1 else self.positions[1]
-            staff.append(
-                {
-                    "slot": entry["slot"],
-                    "position_id": position["id"],
-                    "required": entry["slot"] == 1,
-                    "staff_id": entry["staff_id"],
-                    "share_percent": None,
-                }
-            )
-        order["items"].append(
+        item = self._by(self.items, source["item_id"])
+        staff = [
             {
-                "id": self._id("line"),
-                "item_id": item["id"],
-                "item_name": item["name"],
-                "price": item["price"],
-                "price_source": "standard",
-                "discountable": item.get("discountable", True),
-                "positions": staff,
+                "slot": e["slot"],
+                "position_id": (self.positions[0] if e["slot"] == 1 else self.positions[1])["id"],
+                "required": e["slot"] == 1, "staff_id": e["staff_id"], "share_percent": None,
             }
-        )
+            for e in source["staff"]
+        ]
+        order["items"].append({
+            "id": self._id("line"), "item_id": item["id"], "item_name": item["name"],
+            "price": item["price"], "price_source": "standard",
+            "discountable": item.get("discountable", True), "positions": staff,
+        })
         return self.order_view(order)
 
-    def reprice(self, payload):
+    def op_reprice_order_item(self, payload):
         order = self.orders[payload["order_id"]]
-        line = next(item for item in order["items"] if item["id"] == payload["order_item_id"])
-        line["price"] = payload["price"]
-        line["price_source"] = "manual"
-        line["reprice_reason"] = payload["reason"]
+        line = self._by(order["items"], payload["order_item_id"])
+        line.update({"price": payload["price"], "price_source": "manual", "reprice_reason": payload["reason"]})
         return self.order_view(order)
 
-    def preview_checkout(self, payload):
+    def op_preview_checkout(self, payload):
         order = self.orders[payload["order_id"]]
         card = self.cards.get(payload.get("card_id"))
         rate = self.card_discounts.get(card["card_type"]) if card else None
-        net = Decimal("0.00")
-        discount_total = Decimal("0.00")
+        net, discount_total = Decimal("0.00"), Decimal("0.00")
         for item in order["items"]:
             price = Decimal(item["price"])
-            discount = Decimal("0.00")
-            if (
-                rate is not None
-                and item.get("price_source") != "manual"
-                and item.get("discountable", True)
-            ):
-                discount = (price * (Decimal("1") - rate)).quantize(Decimal("0.01"))
+            discount = (
+                (price * (Decimal("1") - rate)).quantize(Decimal("0.01"))
+                if rate is not None and item.get("price_source") != "manual" and item.get("discountable", True)
+                else Decimal("0.00")
+            )
             item["discount"] = format(discount, "f")
             discount_total += discount
             net += price - discount
-        order["discount"] = format(discount_total, "f")
-        order["net"] = format(net, "f")
+        order.update({"discount": format(discount_total, "f"), "net": format(net, "f")})
         return self.order_view(order)
 
-    def checkout(self, payload):
+    def op_checkout_orders(self, payload):
         order = self.orders[payload["orders"][0]["order_id"]]
         for entry in payload["orders"][0]["payments"]:
             if entry["method"] != "card":
-                order["payments"].append(
-                    {
-                        "method": entry["method"],
-                        "amount": entry["amount"],
-                        "card": None,
-                    }
-                )
+                order["payments"].append({"method": entry["method"], "amount": entry["amount"], "card": None})
                 continue
             card = self.cards[entry["card_id"]]
             amount = Decimal(entry["amount"])
@@ -1047,582 +847,293 @@ class ReplayStubState:
                 raise RuntimeError("卡余额不足")
             card["principal"] -= principal
             card["bonus"] -= bonus
-            order["payments"].append(
-                {
-                    "method": "card",
-                    "amount": format(amount.quantize(Decimal("0.01")), "f"),
-                    "card": {
-                        "card_id": entry["card_id"],
-                        "principal": format(principal.quantize(Decimal("0.01")), "f"),
-                        "bonus": format(bonus.quantize(Decimal("0.01")), "f"),
-                    },
-                }
-            )
-        for groupbuy in order["groupbuy"]:
-            order["payments"].append(
-                {
-                    "method": "groupbuy",
-                    "amount": groupbuy["amount"],
-                    "card": None,
-                }
-            )
+            order["payments"].append({
+                "method": "card", "amount": format(amount.quantize(Decimal("0.01")), "f"),
+                "card": {
+                    "card_id": entry["card_id"],
+                    "principal": format(principal.quantize(Decimal("0.01")), "f"),
+                    "bonus": format(bonus.quantize(Decimal("0.01")), "f"),
+                },
+            })
+        for gb in order["groupbuy"]:
+            order["payments"].append({"method": "groupbuy", "amount": gb["amount"], "card": None})
         order["status"] = "paid"
         return {"items": [self.order_view(order)]}
 
-    def handle(self, operation, payload):
-        if operation == "list_positions":
-            return {"items": self.positions}
-        if operation == "create_position":
-            row = {"id": self._id("position"), "name": payload["name"], "active": True}
-            self.positions.append(row)
-            return row
-        if operation == "list_levels":
-            return {"items": self.levels}
-        if operation == "create_level":
-            row = {"id": self._id("level"), "name": payload["name"], "active": True}
-            self.levels.append(row)
-            return row
-        if operation == "list_roles":
-            return {"roles": self.roles}
-        if operation == "list_staff":
-            return {"staff": [self.staff_view(row) for row in self.staff]}
-        if operation == "create_staff":
-            row = {
-                "id": self._id("staff"),
-                "name": payload["name"],
-                "number": payload["number"],
-                "level": next(
-                    item["name"] for item in self.levels if item["id"] == payload["level_id"]
-                ),
-                "position": next(
-                    item["name"] for item in self.positions if item["id"] == payload["position_id"]
-                ),
-                "roles": payload["role_ids"],
-            }
-            self.staff.append(row)
-            return self.staff_view(row)
-        if operation == "update_staff":
-            row = next(item for item in self.staff if item["id"] == payload["staff_id"])
-            row["name"] = payload["name"]
-            row["level"] = next(
-                item["name"] for item in self.levels if item["id"] == payload["level_id"]
-            )
-            row["position"] = next(
-                item["name"] for item in self.positions if item["id"] == payload["position_id"]
-            )
-            return self.staff_view(row)
-        if operation == "list_items":
-            return {"items": self.items}
-        if operation == "update_item":
-            item = self.item_by_id(payload["id"])
-            replacement = {
-                "id": item["id"],
-                "created_at": item["created_at"],
-                "name": payload["name"],
-                "kind": payload["kind"],
-                "price": payload["price"],
-                "discountable": payload["discountable"],
-                "labor_fee_amount": payload.get("labor_fee_amount"),
-                "labor_fee_percent": payload.get("labor_fee_percent"),
-                "duration_minutes": payload.get("duration_minutes", 0),
-                "bookable": payload.get("bookable", True),
-                "active": payload["active"],
-                "positions": [
-                    {
-                        "slot": index,
-                        "position_id": position["position_id"],
-                        "required": position["required"],
-                        "share_percent": None,
-                    }
-                    for index, position in enumerate(payload["positions"], start=1)
-                ],
-                "level_prices": payload.get("level_prices", []),
-                "member_prices": payload.get("member_prices", []),
-                "category": next(
-                    (
-                        {"id": category["id"], "name": category["name"]}
-                        for category in self.item_categories
-                        if category["id"] == payload.get("category_id")
-                    ),
-                    None,
-                ),
-            }
-            item.clear()
-            item.update(replacement)
-            return item
-        if operation == "list_item_categories":
-            return {"items": self.item_categories}
-        if operation == "create_item_category":
-            category = {
-                "id": self._id("category"),
-                "name": payload["name"],
-                "performance_ratio": payload.get("performance_ratio", 100),
-                "active": True,
-            }
-            self.item_categories.append(category)
-            return category
-        if operation == "update_item_category":
-            category = next(
-                item for item in self.item_categories if item["id"] == payload["id"]
-            )
-            category.update(
-                {
-                    "name": payload["name"],
-                    "performance_ratio": payload["performance_ratio"],
-                    "active": payload["active"],
-                }
-            )
-            return category
-        if operation == "create_item":
-            return self.add_item(
-                payload["name"],
-                payload["price"],
-                payload.get("kind", "service"),
-                payload.get("discountable", True),
-            )
-        if operation == "get_settings":
-            return self.settings
-        if operation == "change_setting":
-            self.settings[payload["key"]] = payload["value"]
-            return {"key": payload["key"], "value": payload["value"]}
-        if operation == "save_commission_scheme":
-            return {"effective_from": payload["effective_from"], "scheme": payload["scheme"]}
-        if operation == "commit_import":
-            self.import_committed = True
-            return self.detail()
-        if operation == "get_import_batch":
-            return self.detail()
-        if operation == "open_order":
-            return self.open_order(payload)
-        if operation == "list_open_orders":
-            return {
-                "items": [order for order in self.orders.values() if order["status"] == "open"]
-            }
-        if operation == "add_order_item":
-            return self.add_order_item(payload)
-        if operation == "reprice_order_item":
-            return self.reprice(payload)
-        if operation == "list_groupbuy_deals":
-            return {"items": self.deals}
-        if operation == "create_groupbuy_deal":
-            item = self.item_by_id(payload["item_id"])
-            deal = {
-                "id": self._id("deal"),
-                "platform": payload["platform"],
-                "name": payload["name"],
-                "purchase_price": payload["purchase_price"],
-                "item_id": item["id"],
-                "item_name": item["name"],
-                "store_price": item["price"],
-                "active": True,
-            }
-            self.deals.append(deal)
-            return deal
-        if operation == "redeem_coupon":
-            redemption = {
-                "id": self._id("redemption"),
-                "platform": payload["platform"],
-                "coupon_code": payload["coupon_code"],
-                "key": payload["key"],
-                "status": "redeemed",
-            }
-            self.redemptions[redemption["id"]] = redemption
-            return redemption
-        if operation == "link_coupon_order":
-            redemption = self.redemptions[payload["redemption_id"]]
-            deal = next(item for item in self.deals if item["id"] == payload["deal_id"])
-            order = self.orders[payload["order_id"]]
-            order["groupbuy"].append(
-                {
-                    "redemption_id": redemption["id"],
-                    "deal_id": deal["id"],
-                    "deal_name": deal["name"],
-                    "platform": deal["platform"],
-                    "amount": deal["store_price"],
-                }
-            )
-            redemption["order_id"] = order["id"]
-            return redemption
-        if operation == "checkout_orders":
-            return self.checkout(payload)
-        if operation == "preview_checkout":
-            return self.preview_checkout(payload)
-        if operation == "get_staff_report":
-            self.staff_report_calls += 1
-            rows = (
-                self.initial_staff_report_rows
-                if self.staff_report_calls == 1
-                else self.staff_report_rows
-            )
-            return {"rows": rows, "totals": {}}
-        if operation == "list_commissions":
-            limit = int(payload.get("limit") or 50)
-            before = payload.get("before_id")
-            start = 0
-            if before:
-                for index, entry in enumerate(self.commission_entries):
-                    if entry["id"] == before:
-                        start = index + 1
-                        break
-            return {
-                "entries": self.commission_entries[start : start + limit],
-                "total": "0.00",
-                "totals": [],
-            }
-        raise AssertionError("unknown operation " + operation)
+    def op_list_groupbuy_deals(self, _):
+        return {"items": self.deals}
 
+    def op_create_groupbuy_deal(self, payload):
+        item = self._by(self.items, payload["item_id"])
+        deal = {
+            "id": self._id("deal"), "platform": payload["platform"], "name": payload["name"],
+            "purchase_price": payload["purchase_price"], "item_id": item["id"],
+            "item_name": item["name"], "store_price": item["price"], "active": True,
+        }
+        self.deals.append(deal)
+        return deal
 
-def replay_handler(state):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            return
+    def op_redeem_coupon(self, payload):
+        redemption = {
+            "id": self._id("redemption"), "platform": payload["platform"],
+            "coupon_code": payload["coupon_code"], "key": payload["key"], "status": "redeemed",
+        }
+        self.redemptions[redemption["id"]] = redemption
+        return redemption
 
-        def reply(self, status, payload):
-            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+    def op_link_coupon_order(self, payload):
+        redemption = self.redemptions[payload["redemption_id"]]
+        deal = self._by(self.deals, payload["deal_id"])
+        order = self.orders[payload["order_id"]]
+        order["groupbuy"].append({
+            "redemption_id": redemption["id"], "deal_id": deal["id"], "deal_name": deal["name"],
+            "platform": deal["platform"], "amount": deal["store_price"],
+        })
+        redemption["order_id"] = order["id"]
+        return redemption
 
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length)
-            state.requests.append({"path": self.path, "body": body})
-            if self.path == "/api/auth/login":
-                payload = json.loads(body)
-                if payload != {"account": "boss", "password": "pw"}:
-                    return self.reply(401, {"detail": "账号或密码不正确"})
-                return self.reply(200, {"token": "test-token"})
-            if self.headers.get("Authorization") != "Bearer test-token":
-                return self.reply(401, {"detail": "unauthenticated"})
-            if self.path == "/api/import/preview":
-                return self.reply(200, state.preview(body))
-            if not self.path.startswith("/api/ops/"):
-                return self.reply(404, {"detail": "not found"})
-            operation = self.path[len("/api/ops/") :]
-            payload = json.loads(body) if body else {}
-            if state.fail_operation and operation == state.fail_operation[0]:
-                return self.reply(
-                    state.fail_operation[1], {"detail": state.fail_operation[2]}
-                )
-            if operation == "checkout_orders":
-                order = state.orders[payload["orders"][0]["order_id"]]
-                if order["index"] in state.checkout_failures:
-                    status = state.checkout_failures[order["index"]]
-                    detail = "测试冲突" if status == 409 else "测试 500"
-                    return self.reply(status, {"detail": detail})
-            return self.reply(200, state.handle(operation, payload))
+    def op_get_staff_report(self, _):
+        self.staff_report_calls += 1
+        rows = self.initial_staff_report_rows if self.staff_report_calls == 1 else self.staff_report_rows
+        return {"rows": rows, "totals": {}}
 
-    return Handler
+    def op_list_commissions(self, payload):
+        limit = int(payload.get("limit") or 50)
+        before = payload.get("before_id")
+        start = next((i + 1 for i, e in enumerate(self.commission_entries) if e["id"] == before), 0) if before else 0
+        return {"entries": self.commission_entries[start : start + limit], "total": "0.00", "totals": []}
 
 
 class ApiTests(unittest.TestCase):
-    def start_stub(self, state):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), stub_handler(state))
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return f"http://127.0.0.1:{server.server_address[1]}"
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
 
-    def extract_fixture(self, root, **kwargs):
-        db = root / "fixture.sqlite"
+    def start_stub(self, state):
+        return start_stub_server(self, state)
+
+    def extract_fixture(self, **kwargs):
+        db = self.root / "fixture.sqlite"
         fixture.build_fixture(db, **kwargs)
-        out = root / "out"
+        out = self.root / "out"
         extract.run(db, out)
         return out
 
     def create_requests(self, state, operation):
-        return [
-            json.loads(request["body"])
-            for request in state.requests
-            if request["path"] == "/api/ops/" + operation
-        ]
+        return [json.loads(r["body"]) for r in state.requests if r["path"] == "/api/ops/" + operation]
 
     def test_seed_creates_exact_payloads_and_is_idempotent(self):
         state = StubState()
         api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            out = self.extract_fixture(Path(temp))
-            first = seed.run(api, "boss", "pw", out / "catalog.json")
-            second = seed.run(api, "boss", "pw", out / "catalog.json")
+        out = self.extract_fixture()
+        first = seed.run(api, "boss", "pw", out / "catalog.json")
+        second = seed.run(api, "boss", "pw", out / "catalog.json")
 
-            self.assertEqual(len(first["created"]), 12)
-            self.assertEqual(second["created"], [])
-            self.assertEqual(len(second["existing"]), 12)
-            self.assertEqual(second["conflicts"], [])
+        self.assertEqual(len(first["created"]), 12)
+        self.assertEqual(second["created"], [])
+        self.assertEqual(len(second["existing"]), 12)
+        self.assertEqual(second["conflicts"], [])
 
-            items = {payload["name"]: payload for payload in self.create_requests(state, "create_item")}
-            self.assertEqual(
-                items["护理"],
-                {
-                    "name": "护理",
-                    "kind": "service",
-                    "price": "88.00",
-                    "discountable": True,
-                    "labor_fee_amount": None,
-                    "labor_fee_percent": None,
-                    "positions": [],
-                    "level_prices": [],
-                },
-            )
-            types = {
-                payload["name"]: payload for payload in self.create_requests(state, "create_card_type")
-            }
-            self.assertEqual(types["储值卡A"]["discount_percent"], "85.00")
-            self.assertEqual(types["储值卡A"]["items"], [])
-            self.assertEqual(types["历史次卡-洗吹-造型"]["kind"], "count")
-            self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["unit_price"], "75.00")
-            self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["paid_count"], 1)
-            self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["gift_count"], 0)
+        items = {p["name"]: p for p in self.create_requests(state, "create_item")}
+        self.assertEqual(
+            items["护理"],
+            {
+                "name": "护理", "kind": "service", "price": "88.00", "discountable": True,
+                "labor_fee_amount": None, "labor_fee_percent": None, "positions": [], "level_prices": [],
+            },
+        )
+        types = {p["name"]: p for p in self.create_requests(state, "create_card_type")}
+        self.assertEqual(types["储值卡A"]["discount_percent"], "85.00")
+        self.assertEqual(types["储值卡A"]["items"], [])
+        self.assertEqual(types["历史次卡-洗吹-造型"]["kind"], "count")
+        self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["unit_price"], "75.00")
+        self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["paid_count"], 1)
+        self.assertEqual(types["历史次卡-洗吹-造型"]["items"][0]["gift_count"], 0)
 
     def test_seed_records_conflicts_without_updating(self):
         state = StubState()
         state.add_item("洗吹-造型", price="999.00")
         state.add_card_type("储值卡A", kind="stored_value", discount_percent="50.00")
         api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            out = self.extract_fixture(Path(temp))
-            summary = seed.run(api, "boss", "pw", out / "catalog.json")
+        out = self.extract_fixture()
+        summary = seed.run(api, "boss", "pw", out / "catalog.json")
 
-            conflicts = {(item["kind"], item["name"]) for item in summary["conflicts"]}
-            self.assertIn(("item", "洗吹-造型"), conflicts)
-            self.assertIn(("card_type", "储值卡A"), conflicts)
-            created_items = {payload["name"] for payload in self.create_requests(state, "create_item")}
-            created_types = {
-                payload["name"] for payload in self.create_requests(state, "create_card_type")
-            }
-            self.assertNotIn("洗吹-造型", created_items)
-            self.assertNotIn("储值卡A", created_types)
+        conflicts = {(item["kind"], item["name"]) for item in summary["conflicts"]}
+        self.assertIn(("item", "洗吹-造型"), conflicts)
+        self.assertIn(("card_type", "储值卡A"), conflicts)
+        self.assertNotIn("洗吹-造型", {p["name"] for p in self.create_requests(state, "create_item")})
+        self.assertNotIn("储值卡A", {p["name"] for p in self.create_requests(state, "create_card_type")})
 
     def test_load_commits_and_writes_report_without_pii(self):
         state = StubState()
         api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            out = self.extract_fixture(Path(temp))
-            report, detail = load.run(
-                api, "boss", "pw", out / "import.xlsx", out, commit=True
-            )
-            paths = [request["path"] for request in state.requests]
+        out = self.extract_fixture()
+        report, detail = load.run(api, "boss", "pw", out / "import.xlsx", out, commit=True)
+        paths = [request["path"] for request in state.requests]
 
-            self.assertEqual(detail["status"], "committed")
-            self.assertEqual(paths.count("/api/ops/commit_import"), 1)
-            self.assertEqual(paths.count("/api/ops/get_import_batch"), 2)
-            self.assertIn("声明 - 文件", report)
-            self.assertIn("声明 - 实际写入", report)
-            self.assertIn("| 本金合计 | 7070.10 | 7070.10 | 7070.10 |", report)
-            self.assertIn("`卡种未配置: 未知卡`：2 行", report)
-            self.assertIn("储值卡 第 5 行", report)
-            self.assertIn("inactive_card", report)
-            self.assertIn("ep_member_get_mem_count", report)
-            self.assertIn("## 与美管加门店余额对比", report)
-            self.assertIn("| 储值卡余额 | 7070.10 | 7070.10 | 0.00 |", report)
-            self.assertIn("| 赠送金余额 | 250.00 | 250.00 | 0.00 |", report)
-            self.assertIn("## 与美管加项目结余次数对比", report)
-            self.assertIn("| 项目结余次数 | 10 | 10（普通项目次数=7，赠送项目次数=3） |", report)
-            for private in (
-                "张三",
-                "李四",
-                "王五",
-                "13800131234",
-                "13900000000",
-                "phone_like",
-                "capture_id",
-                "12345",
-                "13700139999",
-                "K999",
-            ):
-                self.assertNotIn(private, report)
+        self.assertEqual(detail["status"], "committed")
+        self.assertEqual(paths.count("/api/ops/commit_import"), 1)
+        self.assertEqual(paths.count("/api/ops/get_import_batch"), 2)
+        for expected in (
+            "声明 - 文件", "声明 - 实际写入", "| 本金合计 | 7070.10 | 7070.10 | 7070.10 |",
+            "`卡种未配置: 未知卡`：2 行", "储值卡 第 5 行", "inactive_card", "ep_member_get_mem_count",
+            "## 与美管加门店余额对比", "| 储值卡余额 | 7070.10 | 7070.10 | 0.00 |",
+            "| 赠送金余额 | 250.00 | 250.00 | 0.00 |", "## 与美管加项目结余次数对比",
+            "| 项目结余次数 | 10 | 10（普通项目次数=7，赠送项目次数=3） |",
+        ):
+            self.assertIn(expected, report)
+        for private in ("张三", "李四", "王五", "13800131234", "13900000000", "phone_like", "capture_id", "12345", "13700139999", "K999"):
+            self.assertNotIn(private, report)
 
     def test_load_preview_does_not_commit(self):
         state = StubState()
         api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            out = self.extract_fixture(Path(temp))
-            _, detail = load.run(api, "boss", "pw", out / "import.xlsx", out)
-            paths = [request["path"] for request in state.requests]
-
-            self.assertEqual(detail["status"], "previewed")
-            self.assertNotIn("/api/ops/commit_import", paths)
-            self.assertEqual(paths.count("/api/ops/get_import_batch"), 1)
+        out = self.extract_fixture()
+        _, detail = load.run(api, "boss", "pw", out / "import.xlsx", out)
+        paths = [request["path"] for request in state.requests]
+        self.assertEqual(detail["status"], "previewed")
+        self.assertNotIn("/api/ops/commit_import", paths)
+        self.assertEqual(paths.count("/api/ops/get_import_batch"), 1)
 
     def test_load_missing_mgj_sources_says_not_available(self):
         state = StubState()
         api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            out = self.extract_fixture(Path(temp), independent=False)
-            report, _ = load.run(api, "boss", "pw", out / "import.xlsx", out)
+        out = self.extract_fixture(independent=False)
+        report, _ = load.run(api, "boss", "pw", out / "import.xlsx", out)
+        self.assertIn("## 与美管加门店余额对比\n\nnot available", report)
+        self.assertIn("## 与美管加项目结余次数对比\n\nnot available", report)
 
-            self.assertIn("## 与美管加门店余额对比\n\nnot available", report)
-            self.assertIn("## 与美管加项目结余次数对比\n\nnot available", report)
+
+PERF_INSERT_SQL = (
+    'INSERT INTO ep_super_operation_report_search__t3 '
+    '(is_latest_copy, "员工项目业绩流水·消费时间", "员工项目业绩流水·流水单号", '
+    '"员工项目业绩流水·总业绩", "员工项目业绩流水·现金类业绩", '
+    '"员工项目业绩流水·卡扣业绩", "员工项目业绩流水·员工姓名") '
+    "VALUES (1,?,?,?,?,?,?)"
+)
+
+
+def make_perf_row(total, cash, card="0.00"):
+    return {"total": Decimal(total), "cash": Decimal(cash), "card": Decimal(card)}
 
 
 class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self._dir_seq = 0
+
     def start_stub(self, state):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), replay_handler(state))
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return f"http://127.0.0.1:{server.server_address[1]}"
+        return start_stub_server(self, state)
+
+    def new_client(self):
+        state = ReplayStubState()
+        client = Client(self.start_stub(state))
+        client.login("boss", "pw")
+        return state, client
+
+    def new_env(self):
+        self._dir_seq += 1
+        sub = self.root / f"env-{self._dir_seq}"
+        sub.mkdir()
+        state = ReplayStubState()
+        api = self.start_stub(state)
+        return sub, self.fixture(sub, state), state, api
 
     def fixture(self, root, state):
         db = root / "fixture.sqlite"
         fixture.build_fixture(db)
         catalog_dir = root / "catalog"
         extract.run(db, catalog_dir)
-        state.load_catalog(
-            json.loads((catalog_dir / "catalog.json").read_text(encoding="utf-8"))
-        )
+        state.load_catalog(json.loads((catalog_dir / "catalog.json").read_text(encoding="utf-8")))
         return db
 
     def scheme_path(self):
         return Path(__file__).resolve().parent / "mgj" / "replay-scheme.example.json"
 
-    def insert_bill(
-        self,
-        db,
-        bill_no,
-        occurred_at,
-        customer_kind,
-        customer_id,
-        gender,
-        card_type,
-        items,
-        staff,
-        designated,
-        payments,
+    def run_replay(self, db, api, out, scheme=None, **kwargs):
+        return replay.run(db, "2026-09", api, "boss", "pw", scheme or self.scheme_path(), out, **kwargs)
+
+    def requests_for(self, state, op):
+        return [json.loads(r["body"]) for r in state.requests if r["path"] == "/api/ops/" + op]
+
+    def insert_bill(self, db, bill_no, occurred_at, customer_kind, customer_id, gender, card_type, items, staff, designated, payments):
+        conn = sqlite3.connect(db)
+        try:
+            fixture.insert_bills(
+                conn,
+                [{
+                    "bill_no": bill_no, "occurred_at": occurred_at, "customer_kind": customer_kind,
+                    "customer_id": customer_id, "gender": gender, "card_type": card_type,
+                    "items": items, "staff": staff, "designated": designated, "payments": payments,
+                }],
+                first_index=99,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def build_result(
+        self, month="2026-08", bills=(), records=(), source_perf=None, ours_perf=None,
+        monthly_comm=None, ours_comm=None, staff_names=("测试员",), employee_skips=None,
+        commission_invalid=0, item_total_invalid=0,
     ):
-        execute_many(
-            db,
-            "INSERT INTO archive_visits (bill_id, bill_no, occurred_at, source, "
-            "customer_kind, customer_id, customer_name, mobile, gender, card_type, "
-            "counted_visit, visit_seq, items, item_classes, item_count, item_amount, "
-            "consume_fee, actual_income, payment_methods, online_platform, staff, "
-            "designated, designated_staff, main_employee_id, main_employee_name, "
-            "card_balance_before, remark) VALUES ("
-            + ",".join("?" for _ in range(27))
-            + ")",
-            [
-                (
-                    "bill-" + bill_no,
-                    bill_no,
-                    occurred_at,
-                    "synthetic",
-                    customer_kind,
-                    customer_id,
-                    "合成顾客",
-                    "",
-                    gender,
-                    card_type,
-                    1,
-                    99,
-                    items,
-                    "",
-                    0,
-                    0,
-                    0,
-                    0,
-                    "",
-                    "",
-                    staff,
-                    designated,
-                    "",
-                    "",
-                    "",
-                    0,
-                    "synthetic",
-                )
-            ],
+        return replay.build_result(
+            month, "2026-11-15", list(bills), list(records),
+            {"customers": {}, "cards": {}, "skipped": {}},
+            {"imported": False, "batch_id": None, "error_rows": 0, "rerun_suspected": False, "rerun_reason": ""},
+            source_perf or {"rows": {"测试员": make_perf_row("50.00", "50.00")}, "unreplayed": {}, "invalid_numbers": 0, "empty_staff": 0},
+            {} if ours_perf is None else ours_perf,
+            {} if monthly_comm is None else monthly_comm,
+            {} if ours_comm is None else ours_comm,
+            list(staff_names), {} if employee_skips is None else employee_skips,
+            [], commission_invalid, item_total_invalid,
         )
-        execute_many(
-            db,
-            "INSERT INTO business_transaction_payments (capture_id, read_key, "
-            "source_endpoint, snapshot_status, captured_at, transaction_id, occurred_at, "
-            "shop_id, customer_label, transaction_amount_displayed, "
-            "posted_amount_displayed, payment_index, payment_method, "
-            "payment_amount_displayed, source_class, is_cash_fee, payment_text) VALUES ("
-            + ",".join("?" for _ in range(17))
-            + ")",
-            [
-                (
-                    "cap-" + bill_no,
-                    "read-" + bill_no,
-                    "synthetic",
-                    "ok",
-                    occurred_at,
-                    bill_no,
-                    occurred_at,
-                    "shop",
-                    "",
-                    amount,
-                    amount,
-                    index,
-                    method,
-                    amount,
-                    "",
-                    0,
-                    method,
-                )
-                for index, (method, amount) in enumerate(payments, start=1)
-            ],
+
+    def replay_single_bill(self, bill_no, items_text, staff_text, staff_names, payment_amount):
+        state, client = self.new_client()
+        item = state.add_item("剪发", "70.00")
+        state.positions = [{"id": "p1", "name": "大工", "active": True}, {"id": "p2", "name": "助理", "active": True}]
+        staff = {name: {"id": "staff-" + name, "name": name} for name in staff_names}
+        record = replay.replay_bill(
+            client,
+            {
+                "bill_no": bill_no, "items": items_text, "staff": staff_text, "gender": "女",
+                "designated": 0, "customer_kind": "散客", "customer_id": "", "card_type": "",
+                "payments": [{"method": "现金", "amount": Decimal(payment_amount), "text": payment_amount.split(".")[0]}],
+            },
+            {"items_by_name": {"剪发": item}, "staff_by_name": staff, "customer_map": {}, "card_map": {}, "deals": {}},
         )
+        return state, record
 
     def test_parse_items_and_staff_repeated_out_of_order(self):
         items = replay.parse_items("洗吹-造型 ¥30、洗吹-造型 ¥40、护理 ¥88")
-        segments = replay.parse_staff(
-            "护理：张岩(指定)、李锦；洗吹-造型：浩宇；洗吹-造型：张岩、李锦"
-        )
+        segments = replay.parse_staff("护理：张岩(指定)、李锦；洗吹-造型：浩宇；洗吹-造型：张岩、李锦")
         matched, mixed = replay.match_staff(items, segments)
 
-        self.assertEqual(
-            [row["staff"] for row in matched],
-            [["浩宇"], ["张岩", "李锦"], ["张岩", "李锦"]],
-        )
-        self.assertEqual(
-            [row["amount"] for row in matched],
-            [Decimal("30.00"), Decimal("40.00"), Decimal("88.00")],
-        )
+        self.assertEqual([row["staff"] for row in matched], [["浩宇"], ["张岩", "李锦"], ["张岩", "李锦"]])
+        self.assertEqual([row["amount"] for row in matched], [Decimal("30.00"), Decimal("40.00"), Decimal("88.00")])
         self.assertTrue(matched[2]["line_designated"])
         self.assertTrue(mixed)
 
-        one, _ = replay.match_staff(
-            replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩")
-        )
+        one, _ = replay.match_staff(replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩"))
         self.assertEqual(one[0]["staff"], ["张岩"])
 
     def test_staff_notes_stripped_only_when_known(self):
-        segments = replay.parse_staff(
-            "剪发：小周（已离职·推断）、小吴(已离职)、小郑（推断）(指定)、小钱（实习）、小孙（已离职·实习）"
-        )
-        staff = segments[0]["staff"]
+        segments = replay.parse_staff("剪发：小周（已离职·推断）、小吴(已离职)、小郑（推断）(指定)、小钱（实习）、小孙（已离职·实习）")
         self.assertEqual(
-            [(row["name"], row["departed"], row["designated"]) for row in staff],
-            [
-                ("小周", True, False),
-                ("小吴", True, False),
-                ("小郑", False, True),
-                ("小钱（实习）", False, False),
-                ("小孙（已离职·实习）", False, False),
-            ],
+            [(row["name"], row["departed"], row["designated"]) for row in segments[0]["staff"]],
+            [("小周", True, False), ("小吴", True, False), ("小郑", False, True), ("小钱（实习）", False, False), ("小孙（已离职·实习）", False, False)],
         )
-        matched, _ = replay.match_staff(
-            replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、小周（已离职）")
-        )
+        matched, _ = replay.match_staff(replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、小周（已离职）"))
         self.assertEqual(matched[0]["staff"], ["张岩", "小周"])
 
     def test_backfill_staff_is_deterministic_and_avoids_label_numbers(self):
-        employees = [{"number": "8", "level": "首席", "name": "张岩"}]
         digest = replay.hashlib.sha1("小周".encode("utf-8")).hexdigest()[:8]
-        employees.append(
-            {"number": "LZ" + digest, "level": "首席", "name": "占位"}
-        )
-        bills = [
-            {"staff": "剪发：张岩、小周（已离职·推断）"},
-            {"staff": "护理：小周、坏数据"},
-            {"staff": "没有冒号"},
-        ]
+        employees = [{"number": "8", "level": "首席", "name": "张岩"}, {"number": "LZ" + digest, "level": "首席", "name": "占位"}]
+        bills = [{"staff": "剪发：张岩、小周（已离职·推断）"}, {"staff": "护理：小周、坏数据"}, {"staff": "没有冒号"}]
         rows = replay.backfill_staff(bills, employees)
         self.assertEqual([row["name"] for row in rows], ["坏数据", "小周"])
         numbers = [row["number"] for row in rows]
@@ -1632,151 +1143,63 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(rows, replay.backfill_staff(bills, employees))
 
     def test_departed_staff_not_in_labels_is_backfilled_and_bill_replays(self):
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            state = ReplayStubState()
-            api = self.start_stub(state)
-            db = self.fixture(root, state)
-            before = replay.run(
-                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "before"
-            )
-            self.assertNotIn("backfilled_staff", before)
-            label_numbers = {row["number"] for row in state.staff}
-            self.assertFalse(
-                any(row["number"].startswith(replay.BACKFILL_NUMBER_PREFIX) for row in state.staff)
-            )
-            state2 = ReplayStubState()
-            api2 = self.start_stub(state2)
-            root2 = Path(temp) / "second"
-            root2.mkdir()
-            db2 = self.fixture(root2, state2)
-            self.insert_bill(
-                db2,
-                "B090",
-                "2026-09-20 10:00:00",
-                "散客",
-                "G090",
-                "女",
-                "",
-                "护理 ¥50",
-                "护理：李锦、小周（已离职·推断）",
-                0,
-                [("现金", "50.00")],
-            )
-            result = replay.run(
-                db2, "2026-09", api2, "boss", "pw", self.scheme_path(), root2 / "out"
-            )
-            by_bill = {row["bill_no"]: row for row in result["bills"]}
-            self.assertEqual(by_bill["B090"]["status"], "replayed")
-            self.assertEqual([row["name"] for row in result["backfilled_staff"]], ["小周"])
-            added = [row for row in state2.staff if row["name"] == "小周"]
-            self.assertEqual(len(added), 1)
-            self.assertTrue(added[0]["number"].startswith(replay.BACKFILL_NUMBER_PREFIX))
-            self.assertNotIn(added[0]["number"], label_numbers)
-            self.assertEqual(added[0]["level"], replay.BACKFILL_LEVEL)
-            self.assertEqual(added[0]["position"], replay.MAIN_POSITION)
-            report = (root2 / "out" / "replay-report.md").read_text(encoding="utf-8")
-            self.assertIn("补建员工", report)
-            self.assertIn("小周", report)
-            # 没有离职员工时，其余员工和单据结果与补建无关：标签员工集合不变。
-            other = [row["name"] for row in state2.staff if row["name"] != "小周"]
-            self.assertEqual(sorted(other), sorted(row["name"] for row in state.staff))
-            self.assertEqual(
-                {k: v for k, v in by_bill.items() if k != "B090"}.keys(),
-                {row["bill_no"] for row in before["bills"]},
-            )
-            for bill_no, row in by_bill.items():
-                if bill_no != "B090":
-                    old = {r["bill_no"]: r for r in before["bills"]}[bill_no]
-                    self.assertEqual((row["status"], row["reason"]), (old["status"], old["reason"]))
+        root, db, state, api = self.new_env()
+        before = self.run_replay(db, api, root / "before")
+        self.assertNotIn("backfilled_staff", before)
+        label_numbers = {row["number"] for row in state.staff}
+        self.assertFalse(any(row["number"].startswith(replay.BACKFILL_NUMBER_PREFIX) for row in state.staff))
+
+        root2, db2, state2, api2 = self.new_env()
+        self.insert_bill(db2, "B090", "2026-09-20 10:00:00", "散客", "G090", "女", "", "护理 ¥50", "护理：李锦、小周（已离职·推断）", 0, [("现金", "50.00")])
+        result = self.run_replay(db2, api2, root2 / "out")
+        by_bill = {row["bill_no"]: row for row in result["bills"]}
+        self.assertEqual(by_bill["B090"]["status"], "replayed")
+        self.assertEqual([row["name"] for row in result["backfilled_staff"]], ["小周"])
+        added = [row for row in state2.staff if row["name"] == "小周"]
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0]["number"].startswith(replay.BACKFILL_NUMBER_PREFIX))
+        self.assertNotIn(added[0]["number"], label_numbers)
+        self.assertEqual(added[0]["level"], replay.BACKFILL_LEVEL)
+        self.assertEqual(added[0]["position"], replay.MAIN_POSITION)
+        report = (root2 / "out" / "replay-report.md").read_text(encoding="utf-8")
+        self.assertIn("补建员工", report)
+        self.assertIn("小周", report)
+        # 没有离职员工时，其余员工和单据结果与补建无关：标签员工集合不变。
+        self.assertEqual(sorted(r["name"] for r in state2.staff if r["name"] != "小周"), sorted(r["name"] for r in state.staff))
+        old_by_bill = {r["bill_no"]: r for r in before["bills"]}
+        self.assertEqual({k for k in by_bill if k != "B090"}, set(old_by_bill))
+        for bill_no, row in by_bill.items():
+            if bill_no != "B090":
+                self.assertEqual((row["status"], row["reason"]), (old_by_bill[bill_no]["status"], old_by_bill[bill_no]["reason"]))
 
     def test_three_staff_and_four_rejected(self):
-        three, _ = replay.match_staff(
-            replay.parse_items("剪发 ¥70"),
-            replay.parse_staff("剪发：张岩、李锦、浩宇"),
-        )
+        three, _ = replay.match_staff(replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、李锦、浩宇"))
         self.assertEqual(three[0]["staff"], ["张岩", "李锦", "浩宇"])
         with self.assertRaisesRegex(replay.ReplayError, "too_many_staff"):
-            replay.match_staff(
-                replay.parse_items("剪发 ¥70"),
-                replay.parse_staff("剪发：张岩、李锦、浩宇、小周"),
-            )
+            replay.match_staff(replay.parse_items("剪发 ¥70"), replay.parse_staff("剪发：张岩、李锦、浩宇、小周"))
 
     def test_three_staff_line_replays_to_three_slots(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        item = state.add_item("剪发", "70.00")
-        state.positions = [
-            {"id": "p1", "name": "大工", "active": True},
-            {"id": "p2", "name": "助理", "active": True},
-        ]
-        staff = {
-            name: {"id": "staff-" + name, "name": name}
-            for name in ("张岩", "李锦", "浩宇")
-        }
-        client = Client(api)
-        client.login("boss", "pw")
-        record = replay.replay_bill(
-            client,
-            {
-                "bill_no": "B-THREE",
-                "items": "剪发 ¥70",
-                "staff": "剪发：张岩、李锦、浩宇",
-                "gender": "女",
-                "designated": 0,
-                "customer_kind": "散客",
-                "customer_id": "",
-                "card_type": "",
-                "payments": [
-                    {"method": "现金", "amount": Decimal("70.00"), "text": "70"}
-                ],
-            },
-            {
-                "items_by_name": {"剪发": item},
-                "staff_by_name": staff,
-                "customer_map": {},
-                "card_map": {},
-                "deals": {},
-            },
-        )
+        state, record = self.replay_single_bill("B-THREE", "剪发 ¥70", "剪发：张岩、李锦、浩宇", ("张岩", "李锦", "浩宇"), "70.00")
         self.assertEqual(record["status"], "replayed")
-        add = [
-            json.loads(request["body"])
-            for request in state.requests
-            if request["path"] == "/api/ops/add_order_item"
-        ][0]
+        add = self.requests_for(state, "add_order_item")[0]
         self.assertEqual([entry["slot"] for entry in add["item"]["staff"]], [1, 2, 3])
 
     def test_payment_plan_merges_card_skips_zero_and_maps_groupbuy(self):
         rows = [
-            {"method": "卡金", "amount": Decimal("90.00"), "text": "90"},
-            {"method": "赠金", "amount": Decimal("20.00"), "text": "20"},
-            {"method": "微信支付", "amount": Decimal("0.00"), "text": "0"},
-            {"method": "点评支付", "amount": Decimal("80.00"), "text": "80"},
-            {"method": "抖音团购", "amount": Decimal("88.00"), "text": "88"},
-            {"method": "现金", "amount": Decimal("70.00"), "text": "70"},
+            {"method": m, "amount": Decimal(a), "text": a.split(".")[0]}
+            for m, a in (("卡金", "90.00"), ("赠金", "20.00"), ("微信支付", "0.00"), ("点评支付", "80.00"), ("抖音团购", "88.00"), ("现金", "70.00"))
         ]
         plan = replay.payment_plan(rows)
-
-        self.assertEqual(plan["card"]["amount"], Decimal("110.00"))
-        self.assertEqual(plan["card"]["principal"], Decimal("90.00"))
-        self.assertEqual(plan["card"]["bonus"], Decimal("20.00"))
-        self.assertEqual(
-            plan["methods"], [{"method": "cash", "amount": Decimal("70.00")}]
-        )
-        self.assertEqual(
-            [(row["platform"], row["amount"]) for row in plan["groupbuy"]],
-            [("meituan", Decimal("80.00")), ("douyin", Decimal("88.00"))],
-        )
+        self.assertEqual((plan["card"]["amount"], plan["card"]["principal"], plan["card"]["bonus"]), (Decimal("110.00"), Decimal("90.00"), Decimal("20.00")))
+        self.assertEqual(plan["methods"], [{"method": "cash", "amount": Decimal("70.00")}])
+        self.assertEqual([(r["platform"], r["amount"]) for r in plan["groupbuy"]], [("meituan", Decimal("80.00")), ("douyin", Decimal("88.00"))])
         self.assertEqual(plan["total"], Decimal("348.00"))
 
     def test_payment_plan_merges_same_direct_method(self):
-        plan = replay.payment_plan(
-            [
-                {"method": "微信支付", "amount": Decimal("30.00"), "text": "30"},
-                {"method": "微信支付", "amount": Decimal("40.00"), "text": "40"},
-            ]
-        )
+        plan = replay.payment_plan([
+            {"method": "微信支付", "amount": Decimal("30.00"), "text": "30"},
+            {"method": "微信支付", "amount": Decimal("40.00"), "text": "40"},
+        ])
         self.assertEqual(plan["methods"], [{"method": "wechat", "amount": Decimal("70.00")}])
 
     def test_flag_accepts_numeric_one(self):
@@ -1796,94 +1219,52 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.coupon_identity(bill_no, 1), (code_one, key_one))
 
     def test_opening_workbook_sums(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "fixture.sqlite"
-            fixture.build_fixture(db)
-            conn = replay._readonly_connect(db)
-            try:
-                balances = replay.opening_balances(conn, "2026-09")
-            finally:
-                conn.close()
+        db = self.root / "fixture.sqlite"
+        fixture.build_fixture(db)
+        conn = replay._readonly_connect(db)
+        try:
+            balances = replay.opening_balances(conn, "2026-09")
+        finally:
+            conn.close()
 
-            self.assertEqual(balances["customers"], {"C001": "男"})
-            self.assertEqual(
-                balances["cards"][("C001", "储值卡A")],
-                {"principal": Decimal("80.00"), "bonus": Decimal("30.00")},
-            )
-            self.assertEqual(
-                balances["cards"][("C001", "无折扣卡")],
-                {"principal": Decimal("90.00"), "bonus": Decimal("50.00")},
-            )
-            sheets, principal, bonus = replay.opening_workbook(balances)
-            self.assertEqual(principal, Decimal("170.00"))
-            self.assertEqual(bonus, Decimal("80.00"))
-            self.assertEqual(sheets[0][2], [["C001", "回放顾客C001", "", "男"]])
-            self.assertEqual(sheets[1][2][0][0], "RC001-储值卡A")
-            self.assertEqual(sheets[3][2][0], ["1", "2", "170.00", "80.00", "0"])
+        self.assertEqual(balances["customers"], {"C001": "男"})
+        self.assertEqual(balances["cards"][("C001", "储值卡A")], {"principal": Decimal("80.00"), "bonus": Decimal("30.00")})
+        self.assertEqual(balances["cards"][("C001", "无折扣卡")], {"principal": Decimal("90.00"), "bonus": Decimal("50.00")})
+        sheets, principal, bonus = replay.opening_workbook(balances)
+        self.assertEqual((principal, bonus), (Decimal("170.00"), Decimal("80.00")))
+        self.assertEqual(sheets[0][2], [["C001", "回放顾客C001", "", "男"]])
+        self.assertEqual(sheets[1][2][0][0], "RC001-储值卡A")
+        self.assertEqual(sheets[3][2][0], ["1", "2", "170.00", "80.00", "0"])
 
     def test_negative_opening_balance_is_skipped(self):
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            state = ReplayStubState()
-            api = self.start_stub(state)
-            db = self.fixture(root, state)
-            self.insert_bill(
-                db,
-                "B011",
-                "2026-09-11 10:00:00",
-                "会员",
-                "C001",
-                "男",
-                "储值卡A",
-                "护理 ¥1",
-                "护理：张岩",
-                0,
-                [("卡金", "-100.00")],
-            )
-            result = replay.run(
-                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-            )
-            by_bill = {row["bill_no"]: row for row in result["bills"]}
-            self.assertEqual(by_bill["B010"]["reason"], "unknown_card")
-            self.assertEqual(by_bill["B011"]["reason"], "invalid_payment_amount")
-            self.assertEqual(result["opening"]["skipped"]["negative_opening_balance"], 1)
-            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
-            self.assertIn("negative_opening_balance", report)
+        root, db, _state, api = self.new_env()
+        self.insert_bill(db, "B011", "2026-09-11 10:00:00", "会员", "C001", "男", "储值卡A", "护理 ¥1", "护理：张岩", 0, [("卡金", "-100.00")])
+        result = self.run_replay(db, api, root / "out")
+        by_bill = {row["bill_no"]: row for row in result["bills"]}
+        self.assertEqual(by_bill["B010"]["reason"], "unknown_card")
+        self.assertEqual(by_bill["B011"]["reason"], "invalid_payment_amount")
+        self.assertEqual(result["opening"]["skipped"]["negative_opening_balance"], 1)
+        self.assertIn("negative_opening_balance", (root / "out" / "replay-report.md").read_text(encoding="utf-8"))
 
     def test_money_invariants_run_after_replay_and_land_in_both_reports(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
+        root, db, _state, api = self.new_env()
         checked = []
 
         def fake_check(container):
             checked.append(container)
             return {
-                "status": "ok",
-                "total_violations": 1,
-                "invariants": [
-                    {
-                        "name": "card_principal_balance",
-                        "title": "卡本金余额 = 本金流水之和",
-                        "checked": 3,
-                        "violations": 1,
-                        "examples": [{"ref": "card-1", "detail": "余额 1.00，流水合计 2.00"}],
-                    }
-                ],
+                "status": "ok", "total_violations": 1,
+                "invariants": [{
+                    "name": "card_principal_balance", "title": "卡本金余额 = 本金流水之和",
+                    "checked": 3, "violations": 1, "examples": [{"ref": "card-1", "detail": "余额 1.00，流水合计 2.00"}],
+                }],
             }
 
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            with mock.patch.object(money_invariants, "check_container", fake_check):
-                result = replay.run(
-                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
-                    db_container="dev-db",
-                )
-            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
-            payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
-            plain = replay.run(
-                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "plain"
-            )
+        with mock.patch.object(money_invariants, "check_container", fake_check):
+            result = self.run_replay(db, api, root / "out", db_container="dev-db")
+        report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+        payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
+        plain = self.run_replay(db, api, root / "plain")
         self.assertEqual(checked, ["dev-db"])
         self.assertEqual(result["money_invariants"]["total_violations"], 1)
         self.assertEqual(payload["money_invariants"]["invariants"][0]["examples"][0]["ref"], "card-1")
@@ -1892,117 +1273,60 @@ class ReplayTests(unittest.TestCase):
         self.assertNotIn("money_invariants", plain)
 
     def test_money_invariants_unavailable_does_not_fail_the_replay(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            done = mock.Mock(returncode=1, stdout="", stderr="no such container")
-            with mock.patch.object(money_invariants.subprocess, "run", return_value=done):
-                result = replay.run(
-                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
-                    db_container="gone",
-                )
-            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+        root, db, _state, api = self.new_env()
+        done = mock.Mock(returncode=1, stdout="", stderr="no such container")
+        with mock.patch.object(money_invariants.subprocess, "run", return_value=done):
+            result = self.run_replay(db, api, root / "out", db_container="gone")
+        report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
         self.assertEqual(result["money_invariants"]["status"], "unavailable")
         self.assertGreater(result["bills_replayed"], 0)
         self.assertIn("巡检没有运行成功", report)
 
     def test_money_invariants_also_run_when_replay_aborts(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
+        root, db, state, api = self.new_env()
         state.fail_operation = ("change_setting", 409, "生效日期不能早于今天（2026-11-15）")
         calls = []
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            with mock.patch.object(
-                money_invariants, "check_container",
-                lambda container: calls.append(container) or {"status": "ok", "total_violations": 0, "invariants": []},
-            ):
-                with self.assertRaisesRegex(RuntimeError, "生效日期"):
-                    replay.run(
-                        db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out",
-                        db_container="dev-db",
-                    )
-            payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
+        with mock.patch.object(
+            money_invariants, "check_container",
+            lambda container: calls.append(container) or {"status": "ok", "total_violations": 0, "invariants": []},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "生效日期"):
+                self.run_replay(db, api, root / "out", db_container="dev-db")
+        payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
         self.assertEqual(calls, ["dev-db"])
         self.assertEqual(payload["money_invariants"]["total_violations"], 0)
 
     def test_scheme_resolution_and_unknown_name_abort(self):
         scheme = json.loads(self.scheme_path().read_text(encoding="utf-8"))["commission"]
         staff = {"张岩": "staff-1", "李锦": "staff-2"}
-        items = {"洗吹-造型": "item-1"}
-        positions = {"大工": "position-1", "助理": "position-2"}
-        categories = {"洗剪类": "category-1"}
+        items, positions, categories = {"洗吹-造型": "item-1"}, {"大工": "position-1", "助理": "position-2"}, {"洗剪类": "category-1"}
         resolved = replay.resolve_scheme(scheme, staff, items, positions, categories)
         self.assertEqual(resolved["rules"][0]["cells"][0]["position_id"], "position-1")
 
         override_scheme = {
             "rules": scheme["rules"],
             "overrides": [
-                {
-                    "source": "item",
-                    "staff_name": "张岩",
-                    "item_name": "洗吹-造型",
-                    "percent": "10.00",
-                },
-                {
-                    "source": "item",
-                    "position_name": "助理",
-                    "category_name": "洗剪类",
-                    "fixed_amount": "3.00",
-                },
+                {"source": "item", "staff_name": "张岩", "item_name": "洗吹-造型", "percent": "10.00"},
+                {"source": "item", "position_name": "助理", "category_name": "洗剪类", "fixed_amount": "3.00"},
             ],
             "excluded_staff": ["李锦"],
         }
-        resolved = replay.resolve_scheme(
-            override_scheme, staff, items, positions, categories
-        )
-        self.assertEqual(resolved["overrides"][0]["staff_id"], "staff-1")
-        self.assertEqual(resolved["overrides"][0]["item_id"], "item-1")
-        self.assertEqual(resolved["overrides"][1]["position_id"], "position-2")
-        self.assertEqual(resolved["overrides"][1]["category_id"], "category-1")
+        resolved = replay.resolve_scheme(override_scheme, staff, items, positions, categories)
+        self.assertEqual((resolved["overrides"][0]["staff_id"], resolved["overrides"][0]["item_id"]), ("staff-1", "item-1"))
+        self.assertEqual((resolved["overrides"][1]["position_id"], resolved["overrides"][1]["category_id"]), ("position-2", "category-1"))
         self.assertEqual(resolved["excluded_staff"], ["staff-2"])
 
-        bad = {
-            "rules": [
-                {
-                    "source": "item",
-                    "base": "paid",
-                    "by_position": True,
-                    "cells": [{"position_name": "不存在", "percent": "10.00"}],
-                }
-            ]
-        }
-        with self.assertRaisesRegex(RuntimeError, "不存在的岗位"):
-            replay.resolve_scheme(bad, staff, items, positions, categories)
-        unknown_category = {
-            "rules": scheme["rules"],
-            "overrides": [
-                {
-                    "source": "item",
-                    "position_name": "助理",
-                    "category_name": "不存在",
-                    "fixed_amount": "3.00",
-                }
-            ],
-        }
-        with self.assertRaisesRegex(RuntimeError, "不存在的类别：不存在"):
-            replay.resolve_scheme(
-                unknown_category, staff, items, positions, categories
-            )
+        for bad_scheme, pattern in (
+            ({"rules": [{"source": "item", "base": "paid", "by_position": True, "cells": [{"position_name": "不存在", "percent": "10.00"}]}]}, "不存在的岗位"),
+            ({"rules": scheme["rules"], "overrides": [{"source": "item", "position_name": "助理", "category_name": "不存在", "fixed_amount": "3.00"}]}, "不存在的类别：不存在"),
+        ):
+            with self.subTest(pattern=pattern):
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    replay.resolve_scheme(bad_scheme, staff, items, positions, categories)
 
     def test_duplicate_names_abort(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
-
-        state.positions = [
-            {"id": "p1", "name": "大工", "active": True},
-            {"id": "p2", "name": "大工", "active": True},
-        ]
+        state, client = self.new_client()
+        state.positions = [{"id": "p1", "name": "大工", "active": True}, {"id": "p2", "name": "大工", "active": True}]
         with self.assertRaisesRegex(RuntimeError, "岗位名称重复：大工"):
             replay.setup_positions(client)
 
@@ -2022,97 +1346,46 @@ class ReplayTests(unittest.TestCase):
             replay.setup_staff(client, [], {"首席": "l1"}, {"大工": "p1"})
 
     def test_category_name_resolves_existing_store_category(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
-        state.item_categories = [
-            {
-                "id": "category-existing",
-                "name": "门店旧类别",
-                "performance_ratio": 100,
-                "active": True,
-            }
-        ]
+        state, client = self.new_client()
+        state.categories = [{"id": "category-existing", "name": "门店旧类别", "performance_ratio": 100, "active": True}]
         positions = {"大工": "p1", "助理": "p2"}
         _, by_name = replay.setup_categories(client, [], {}, positions)
         resolved = replay.resolve_scheme(
-            {
-                "rules": [],
-                "overrides": [
-                    {
-                        "source": "item",
-                        "position_name": "助理",
-                        "category_name": "门店旧类别",
-                        "fixed_amount": "3.00",
-                    }
-                ],
-            },
-            {},
-            {},
-            positions,
-            {name: category["id"] for name, category in by_name.items()},
+            {"rules": [], "overrides": [{"source": "item", "position_name": "助理", "category_name": "门店旧类别", "fixed_amount": "3.00"}]},
+            {}, {}, positions, {name: cat["id"] for name, cat in by_name.items()},
         )
         self.assertEqual(resolved["overrides"][0]["category_id"], "category-existing")
 
     def test_item_setup_uses_three_slots(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
+        state, client = self.new_client()
         state.add_item("剪发", "88.00")
-        items = replay.setup_items(client, {"大工": "p1", "助理": "p2"})
-        positions = items["剪发"]["positions"]
-        self.assertEqual(
-            [row["position_id"] for row in positions], ["p1", "p2", "p2"]
-        )
+        positions = replay.setup_items(client, {"大工": "p1", "助理": "p2"})["剪发"]["positions"]
+        self.assertEqual([row["position_id"] for row in positions], ["p1", "p2", "p2"])
         self.assertEqual([row["required"] for row in positions], [True, False, False])
 
     def test_categories_are_created_and_assigned_idempotently(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
+        state, client = self.new_client()
         hair = state.add_item("剪发", "88.00")
-        hair["labor_fee_amount"] = "5.00"
-        hair["duration_minutes"] = 45
-        hair["bookable"] = False
-        hair["level_prices"] = [{"level_id": "level-1", "price": "99.00"}]
-        hair["member_prices"] = [{"card_type_id": "card-1", "price": "79.00"}]
+        hair.update({
+            "labor_fee_amount": "5.00", "duration_minutes": 45, "bookable": False,
+            "level_prices": [{"level_id": "level-1", "price": "99.00"}],
+            "member_prices": [{"card_type_id": "card-1", "price": "79.00"}],
+        })
         state.add_item("染发", "288.00")
         state.add_item("护理", "88.00")
         items = {item["name"]: item for item in state.items}
-        categories = [
-            {
-                "name": "洗剪类",
-                "performance_ratio": 90,
-                "items": ["剪发", "染发"],
-            }
-        ]
+        categories = [{"name": "洗剪类", "performance_ratio": 90, "items": ["剪发", "染发"]}]
         positions = {"大工": "p1", "助理": "p2"}
         first, by_name = replay.setup_categories(client, categories, items, positions)
         self.assertEqual(by_name["洗剪类"]["performance_ratio"], 90)
-        self.assertEqual(first["剪发"]["category"]["name"], "洗剪类")
-        self.assertEqual(first["染发"]["category"]["name"], "洗剪类")
+        self.assertEqual((first["剪发"]["category"]["name"], first["染发"]["category"]["name"]), ("洗剪类", "洗剪类"))
         self.assertIsNone(first["护理"]["category"])
-        creates = [
-            request
-            for request in state.requests
-            if request["path"] == "/api/ops/create_item_category"
-        ]
-        self.assertEqual(len(creates), 1)
-        updates = [
-            json.loads(request["body"])
-            for request in state.requests
-            if request["path"] == "/api/ops/update_item"
-        ]
-        self.assertEqual({payload["name"] for payload in updates}, {"剪发", "染发"})
+        self.assertEqual(len(self.requests_for(state, "create_item_category")), 1)
+        updates = self.requests_for(state, "update_item")
+        self.assertEqual({p["name"] for p in updates}, {"剪发", "染发"})
         for payload in updates:
-            self.assertIn("price", payload)
-            self.assertIn("discountable", payload)
-            self.assertIn("labor_fee_amount", payload)
-            self.assertIn("duration_minutes", payload)
-            self.assertIn("bookable", payload)
+            for field in ("price", "discountable", "labor_fee_amount", "duration_minutes", "bookable"):
+                self.assertIn(field, payload)
             self.assertEqual(len(payload["positions"]), 3)
             self.assertEqual(payload["category_id"], by_name["洗剪类"]["id"])
         self.assertEqual(first["剪发"]["labor_fee_amount"], "5.00")
@@ -2121,986 +1394,344 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(first["剪发"]["level_prices"], [{"level_id": "level-1", "price": "99.00"}])
         self.assertEqual(first["剪发"]["member_prices"], [{"card_type_id": "card-1", "price": "79.00"}])
         self.assertEqual([row["position_id"] for row in first["剪发"]["positions"]], ["p1", "p2", "p2"])
+
         state.requests.clear()
         second, _ = replay.setup_categories(client, categories, first, positions)
-        self.assertEqual(
-            [request["path"] for request in state.requests].count("/api/ops/update_item"),
-            0,
-        )
-        self.assertEqual(
-            [
-                request["path"]
-                for request in state.requests
-                if request["path"] == "/api/ops/create_item_category"
-            ],
-            [],
-        )
+        self.assertEqual(self.requests_for(state, "update_item"), [])
+        self.assertEqual(self.requests_for(state, "create_item_category"), [])
         self.assertEqual(second["剪发"]["category"]["name"], "洗剪类")
 
     def test_category_setup_rejects_duplicate_and_unknown_items(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
-        state.add_item("剪发", "88.00")
-        items = {"剪发": state.items[0]}
+        state, client = self.new_client()
+        items = {"剪发": state.add_item("剪发", "88.00")}
         positions = {"大工": "p1", "助理": "p2"}
         with self.assertRaisesRegex(RuntimeError, "类别项目重复：剪发"):
-            replay.setup_categories(
-                client,
-                [
-                    {"name": "甲", "performance_ratio": 90, "items": ["剪发"]},
-                    {"name": "乙", "performance_ratio": 90, "items": ["剪发"]},
-                ],
-                items,
-                positions,
-            )
+            replay.setup_categories(client, [{"name": "甲", "performance_ratio": 90, "items": ["剪发"]}, {"name": "乙", "performance_ratio": 90, "items": ["剪发"]}], items, positions)
         with self.assertRaisesRegex(RuntimeError, "类别引用了不存在的项目：不存在"):
-            replay.setup_categories(
-                client,
-                [{"name": "甲", "performance_ratio": 90, "items": ["不存在"]}],
-                items,
-                positions,
-            )
+            replay.setup_categories(client, [{"name": "甲", "performance_ratio": 90, "items": ["不存在"]}], items, positions)
 
     def test_category_setup_updates_ratio_and_reactivates(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
+        state, client = self.new_client()
         item = state.add_item("剪发", "88.00")
-        state.item_categories = [
-            {
-                "id": "category-old",
-                "name": "洗剪类",
-                "performance_ratio": 80,
-                "active": False,
-            }
-        ]
+        state.categories = [{"id": "category-old", "name": "洗剪类", "performance_ratio": 80, "active": False}]
         positions = {"大工": "p1", "助理": "p2"}
-        items, by_name = replay.setup_categories(
-            client,
-            [{"name": "洗剪类", "performance_ratio": 90, "items": ["剪发"]}],
-            {"剪发": item},
-            positions,
-        )
+        items, by_name = replay.setup_categories(client, [{"name": "洗剪类", "performance_ratio": 90, "items": ["剪发"]}], {"剪发": item}, positions)
         self.assertEqual(by_name["洗剪类"]["performance_ratio"], 90)
         self.assertTrue(by_name["洗剪类"]["active"])
         self.assertEqual(items["剪发"]["category"]["id"], "category-old")
-        updates = [
-            json.loads(request["body"])
-            for request in state.requests
-            if request["path"] == "/api/ops/update_item_category"
-        ]
         self.assertEqual(
-            updates,
-            [
-                {
-                    "id": "category-old",
-                    "name": "洗剪类",
-                    "performance_ratio": 90,
-                    "active": True,
-                }
-            ],
+            self.requests_for(state, "update_item_category"),
+            [{"id": "category-old", "name": "洗剪类", "performance_ratio": 90, "active": True}],
         )
         state.requests.clear()
-        replay.setup_categories(
-            client,
-            [{"name": "洗剪类", "performance_ratio": 90, "items": ["剪发"]}],
-            items,
-            positions,
-        )
-        self.assertEqual(
-            [
-                request["path"]
-                for request in state.requests
-                if request["path"] == "/api/ops/update_item_category"
-            ],
-            [],
-        )
+        replay.setup_categories(client, [{"name": "洗剪类", "performance_ratio": 90, "items": ["剪发"]}], items, positions)
+        self.assertEqual(self.requests_for(state, "update_item_category"), [])
+
     def test_full_performance_split_is_passed_through(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
+        state, client = self.new_client()
         replay.apply_settings(client, {"performance_split": "full"}, "2026-11-15")
-        request = [
-            json.loads(item["body"])
-            for item in state.requests
-            if item["path"] == "/api/ops/change_setting"
-        ]
         self.assertEqual(
-            request,
-            [
-                {
-                    "key": "performance_split",
-                    "value": "full",
-                    "effective_from": "2026-11-15",
-                }
-            ],
+            self.requests_for(state, "change_setting"),
+            [{"key": "performance_split", "value": "full", "effective_from": "2026-11-15"}],
         )
 
-    def test_unknown_scheme_name_aborts_before_replay(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
+    def test_replay_blockers_abort_before_opening_orders(self):
+        def bad_scheme(root, _state):
             scheme = json.loads(self.scheme_path().read_text(encoding="utf-8"))
             scheme["commission"]["rules"][0]["cells"][0]["position_name"] = "不存在"
-            scheme_path = root / "scheme.json"
-            scheme_path.write_text(json.dumps(scheme, ensure_ascii=False), encoding="utf-8")
+            path = root / "scheme.json"
+            path.write_text(json.dumps(scheme, ensure_ascii=False), encoding="utf-8")
+            return path
 
-            with self.assertRaisesRegex(RuntimeError, "不存在的岗位"):
-                replay.run(db, "2026-09", api, "boss", "pw", scheme_path, root / "out")
-            payload = json.loads(
-                (root / "out" / "replay-result.json").read_text(encoding="utf-8")
-            )
-            self.assertEqual(payload["blockers"][0]["phase"], "phase 1")
-            self.assertEqual(payload["blockers"][0]["op"], "resolve_scheme")
-            paths = [request["path"] for request in state.requests]
-            self.assertNotIn("/api/ops/open_order", paths)
+        def fail_setting(_root, state):
+            state.fail_operation = ("change_setting", 409, "生效日期不能早于今天（2026-11-15）")
 
-    def test_setup_api_error_writes_blockers(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        state.fail_operation = (
-            "change_setting",
-            409,
-            "生效日期不能早于今天（2026-11-15）",
-        )
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            with self.assertRaisesRegex(RuntimeError, "生效日期不能早于今天"):
-                replay.run(
-                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-                )
-            payload = json.loads(
-                (root / "out" / "replay-result.json").read_text(encoding="utf-8")
-            )
-            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
-            self.assertEqual(payload["blockers"][0]["phase"], "phase 1")
-            self.assertEqual(payload["blockers"][0]["op"], "change_setting")
-            self.assertEqual(
-                payload["blockers"][0]["detail"],
-                "生效日期不能早于今天（2026-11-15）",
-            )
-            self.assertIn("### 阻塞", report)
-            self.assertIn("phase 1", report)
+        def rerun_guard(_root, state):
+            state.initial_staff_report_rows = [
+                {"staff": {"id": "staff-1", "name": "张岩"}, "item_performance": "1.00", "cash_performance": "1.00", "card_performance": "0.00"}
+            ]
 
-    def test_rerun_guard_writes_blocker(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        state.initial_staff_report_rows = [
-            {
-                "staff": {"id": "staff-1", "name": "张岩"},
-                "item_performance": "1.00",
-                "cash_performance": "1.00",
-                "card_performance": "0.00",
-            }
+        def already_imported(_root, state):
+            state.import_row_error = "已导入"
+
+        cases = [
+            ("unknown_scheme_name", bad_scheme, "不存在的岗位", "phase 1", "resolve_scheme", None, False),
+            ("setup_api_error", fail_setting, "生效日期不能早于今天", "phase 1", "change_setting", "生效日期不能早于今天（2026-11-15）", True),
+            ("rerun_guard", rerun_guard, "replay 需要刚 reset 的开发库", "phase 2", "rerun_guard", None, False),
+            ("already_imported", already_imported, "replay 需要刚 reset 的开发库", "phase 2", "import_fresh_check", None, False),
         ]
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            with self.assertRaisesRegex(RuntimeError, "replay 需要刚 reset 的开发库"):
-                replay.run(
-                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-                )
-            payload = json.loads(
-                (root / "out" / "replay-result.json").read_text(encoding="utf-8")
-            )
-            self.assertEqual(payload["blockers"][0]["phase"], "phase 2")
-            self.assertEqual(payload["blockers"][0]["op"], "rerun_guard")
-            paths = [request["path"] for request in state.requests]
-            self.assertNotIn("/api/ops/open_order", paths)
-
-    def test_already_imported_blocks(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        state.import_row_error = "已导入"
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            with self.assertRaisesRegex(RuntimeError, "replay 需要刚 reset 的开发库"):
-                replay.run(
-                    db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-                )
-            payload = json.loads(
-                (root / "out" / "replay-result.json").read_text(encoding="utf-8")
-            )
-            self.assertEqual(payload["blockers"][0]["phase"], "phase 2")
-            self.assertEqual(payload["blockers"][0]["op"], "import_fresh_check")
-            paths = [request["path"] for request in state.requests]
-            self.assertNotIn("/api/ops/open_order", paths)
+        for label, configure, pattern, phase, op, detail, check_report in cases:
+            with self.subTest(case=label):
+                root, db, state, api = self.new_env()
+                scheme = configure(root, state)
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    self.run_replay(db, api, root / "out", scheme=scheme)
+                payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
+                self.assertEqual((payload["blockers"][0]["phase"], payload["blockers"][0]["op"]), (phase, op))
+                if detail is not None:
+                    self.assertEqual(payload["blockers"][0]["detail"], detail)
+                if check_report:
+                    report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+                    self.assertIn("### 阻塞", report)
+                    self.assertIn("phase 1", report)
+                else:
+                    self.assertNotIn("/api/ops/open_order", [r["path"] for r in state.requests])
 
     def test_card_discount_mismatch_skips_checkout(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            self.insert_bill(
-                db,
-                "B011",
-                "2026-09-11 10:00:00",
-                "会员",
-                "C001",
-                "男",
-                "储值卡A",
-                "洗吹-造型 ¥120",
-                "洗吹-造型：张岩",
-                0,
-                [("卡金", "120.00")],
-            )
-            self.insert_bill(
-                db,
-                "B012",
-                "2026-09-12 10:00:00",
-                "散客",
-                "G012",
-                "女",
-                "",
-                "护理 ¥50",
-                "护理：李锦",
-                0,
-                [("现金", "50.00")],
-            )
-            result = replay.run(
-                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-            )
-            failures = {row["bill_no"]: row for row in result["bills"] if row["status"] == "failed"}
-            self.assertEqual(failures["B011"]["reason"], "card_discount_mismatch")
-            self.assertIn("美管加 120.00 本系统 102.00 打折行 洗吹-造型", failures["B011"]["detail"])
-            self.assertEqual(
-                {row["bill_no"]: row["status"] for row in result["bills"]}["B012"],
-                "replayed",
-            )
+        root, db, _state, api = self.new_env()
+        self.insert_bill(db, "B011", "2026-09-11 10:00:00", "会员", "C001", "男", "储值卡A", "洗吹-造型 ¥120", "洗吹-造型：张岩", 0, [("卡金", "120.00")])
+        self.insert_bill(db, "B012", "2026-09-12 10:00:00", "散客", "G012", "女", "", "护理 ¥50", "护理：李锦", 0, [("现金", "50.00")])
+        result = self.run_replay(db, api, root / "out")
+        failures = {row["bill_no"]: row for row in result["bills"] if row["status"] == "failed"}
+        self.assertEqual(failures["B011"]["reason"], "card_discount_mismatch")
+        self.assertIn("美管加 120.00 本系统 102.00 打折行 洗吹-造型", failures["B011"]["detail"])
+        self.assertEqual({row["bill_no"]: row["status"] for row in result["bills"]}["B012"], "replayed")
 
     def test_replay_failure_isolation_and_report_without_pii(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
+        root, db, state, api = self.new_env()
         state.checkout_failures[2] = 409
         state.staff_report_rows = [
-            {
-                "staff": {"id": "staff-1", "name": "张岩"},
-                "item_performance": "0.10",
-                "cash_performance": "0.00",
-                "card_performance": "0.10",
-            }
+            {"staff": {"id": "staff-1", "name": "张岩"}, "item_performance": "0.10", "cash_performance": "0.00", "card_performance": "0.10"}
         ]
         state.commission_entries = [
-            {
-                "id": "commission-1",
-                "source": "item",
-                "staff": {"id": "staff-1", "name": "张岩"},
-                "amount": "0.10",
-            }
+            {"id": "commission-1", "source": "item", "staff": {"id": "staff-1", "name": "张岩"}, "amount": "0.10"}
         ]
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            result = replay.run(
-                db,
-                "2026-09",
-                api,
-                "boss",
-                "pw",
-                self.scheme_path(),
-                root / "out",
-            )
-            report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
-            payload = json.loads(
-                (root / "out" / "replay-result.json").read_text(encoding="utf-8")
-            )
+        result = self.run_replay(db, api, root / "out")
+        report = (root / "out" / "replay-report.md").read_text(encoding="utf-8")
+        payload = json.loads((root / "out" / "replay-result.json").read_text(encoding="utf-8"))
 
-            self.assertEqual(result["bills_total"], 10)
-            self.assertEqual(result["bills_selected"], 10)
-            self.assertEqual(result["bills_replayed"], 9)
-            self.assertEqual(result["bills_failed"], 1)
-            self.assertEqual(result["failure_counts"]["api_409"]["examples"], ["B002"])
-            self.assertEqual(payload["failures"][0]["detail"], "测试冲突")
-            self.assertEqual(payload["bills"][1]["detail"], "测试冲突")
-            self.assertEqual(
-                {row["bill_no"]: row["status"] for row in payload["bills"]}["B010"],
-                "replayed",
-            )
-            self.assertIn("api_409", report)
-            self.assertIn("B002", report)
-            self.assertIn("223.90", report)
-            self.assertIn("99.90", report)
-            self.assertIn("| 合计 |", report)
-            self.assertEqual(payload["payments"]["totals"]["difference"], "0.00")
-            zhang = next(row for row in payload["performance"] if row["staff"] == "张岩")
-            self.assertEqual(zhang["diff_total"], "223.90")
-            self.assertEqual(payload["performance_totals"]["diff_total"], "803.90")
-            self.assertEqual(payload["commission_totals"]["difference"], "229.90")
-            for private in (
-                "张三",
-                "李四",
-                "王五",
-                "赵六",
-                "顾客五",
-                "顾客六",
-                "合成顾客",
-                "13800131234",
-                "13900130000",
-                "13600130000",
-                "13700139999",
-                "C001",
-            ):
-                self.assertNotIn(private, report)
-                self.assertNotIn(private, json.dumps(payload, ensure_ascii=False))
+        self.assertEqual((result["bills_total"], result["bills_selected"], result["bills_replayed"], result["bills_failed"]), (10, 10, 9, 1))
+        self.assertEqual(result["failure_counts"]["api_409"]["examples"], ["B002"])
+        self.assertEqual(payload["failures"][0]["detail"], "测试冲突")
+        self.assertEqual(payload["bills"][1]["detail"], "测试冲突")
+        self.assertEqual({row["bill_no"]: row["status"] for row in payload["bills"]}["B010"], "replayed")
+        for expected in ("api_409", "B002", "223.90", "99.90", "| 合计 |"):
+            self.assertIn(expected, report)
+        self.assertEqual(payload["payments"]["totals"]["difference"], "0.00")
+        zhang = next(row for row in payload["performance"] if row["staff"] == "张岩")
+        self.assertEqual(zhang["diff_total"], "223.90")
+        self.assertEqual(payload["performance_totals"]["diff_total"], "803.90")
+        self.assertEqual(payload["commission_totals"]["difference"], "229.90")
+        raw_payload = json.dumps(payload, ensure_ascii=False)
+        for private in ("张三", "李四", "王五", "赵六", "顾客五", "顾客六", "合成顾客", "13800131234", "13900130000", "13600130000", "13700139999", "C001"):
+            self.assertNotIn(private, report)
+            self.assertNotIn(private, raw_payload)
 
     def test_per_bill_500_and_runtime_errors_are_isolated(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
+        root, db, state, api = self.new_env()
         state.malformed_add_order_index = 2
         state.checkout_failures[3] = 500
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            result = replay.run(
-                db, "2026-09", api, "boss", "pw", self.scheme_path(), root / "out"
-            )
-            by_bill = {row["bill_no"]: row for row in result["bills"]}
-            self.assertEqual(by_bill["B002"]["reason"], "error_RuntimeError")
-            self.assertEqual(by_bill["B003"]["reason"], "api_500")
-            self.assertEqual(by_bill["B003"]["detail"], "测试 500")
-            self.assertEqual(by_bill["B004"]["status"], "replayed")
+        result = self.run_replay(db, api, root / "out")
+        by_bill = {row["bill_no"]: row for row in result["bills"]}
+        self.assertEqual(by_bill["B002"]["reason"], "error_RuntimeError")
+        self.assertEqual((by_bill["B003"]["reason"], by_bill["B003"]["detail"]), ("api_500", "测试 500"))
+        self.assertEqual(by_bill["B004"]["status"], "replayed")
 
     def test_limit_excluded_bills_land_in_unreplayed(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = self.fixture(root, state)
-            execute(
-                db,
-                'INSERT INTO ep_super_operation_report_search__t3 '
-                '(is_latest_copy, "员工项目业绩流水·消费时间", "员工项目业绩流水·流水单号", '
-                '"员工项目业绩流水·总业绩", "员工项目业绩流水·现金类业绩", '
-                '"员工项目业绩流水·卡扣业绩", "员工项目业绩流水·员工姓名") '
-                "VALUES (1, '2026-09-10', 'B010', '1.00', '1.00', '0.00', '')",
-            )
-            result = replay.run(
-                db,
-                "2026-09",
-                api,
-                "boss",
-                "pw",
-                self.scheme_path(),
-                root / "out",
-                limit=5,
-            )
-            self.assertEqual(result["bills_total"], 10)
-            self.assertEqual(result["bills_selected"], 5)
-            replayed = {
-                row["bill_no"] for row in result["bills"] if row["status"] == "replayed"
-            }
-            self.assertEqual(replayed, {"B001", "B002", "B003", "B004", "B005"})
-            conn = replay._readonly_connect(db)
-            try:
-                source = replay._source_performance(conn, "2026-09", replayed)
-            finally:
-                conn.close()
-            self.assertEqual(source["unreplayed"]["张岩"], Decimal("124.00"))
-            self.assertEqual(source["unreplayed"]["李锦"], Decimal("164.00"))
-            self.assertEqual(source["unreplayed"]["浩宇"], Decimal("168.00"))
-            rows = {row["staff"]: row for row in result["performance"]}
-            self.assertEqual(rows["张岩"]["mgj_month_total"], "170.00")
-            self.assertEqual(rows["李锦"]["mgj_month_total"], "128.00")
-            self.assertEqual(rows["浩宇"]["mgj_month_total"], "120.00")
-            self.assertEqual(result["performance_empty_staff"], 1)
-            self.assertTrue(any("本次只回放前 5 张单" in note for note in result["notes"]))
+        root, db, _state, api = self.new_env()
+        execute(db, PERF_INSERT_SQL, ("2026-09-10", "B010", "1.00", "1.00", "0.00", ""))
+        result = self.run_replay(db, api, root / "out", limit=5)
+        self.assertEqual((result["bills_total"], result["bills_selected"]), (10, 5))
+        replayed = {row["bill_no"] for row in result["bills"] if row["status"] == "replayed"}
+        self.assertEqual(replayed, {"B001", "B002", "B003", "B004", "B005"})
+        conn = replay._readonly_connect(db)
+        try:
+            source = replay._source_performance(conn, "2026-09", replayed)
+        finally:
+            conn.close()
+        self.assertEqual(source["unreplayed"], {"张岩": Decimal("124.00"), "李锦": Decimal("164.00"), "浩宇": Decimal("168.00")})
+        rows = {row["staff"]: row["mgj_month_total"] for row in result["performance"]}
+        self.assertEqual(rows, {"张岩": "170.00", "李锦": "128.00", "浩宇": "120.00"})
+        self.assertEqual(result["performance_empty_staff"], 1)
+        self.assertTrue(any("本次只回放前 5 张单" in note for note in result["notes"]))
 
     def test_report_totals_and_differences_with_decimal(self):
         record = {
-            "bill_no": "B1",
-            "status": "replayed",
-            "reason": None,
-            "detail": "",
-            "order_id": "order-1",
-            "repriced_lines": 1,
-            "mixed_designation": False,
-            "gender_defaulted": False,
-            "source_payments": [
-                {"method": "现金", "amount": Decimal("0.30")},
-                {"method": "赠金", "amount": Decimal("0.20")},
-            ],
-            "our_payments": [{"method": "cash", "amount": "0.10"}],
-            "our_groupbuy": [],
+            "bill_no": "B1", "status": "replayed", "reason": None, "detail": "", "order_id": "order-1",
+            "repriced_lines": 1, "mixed_designation": False, "gender_defaulted": False,
+            "source_payments": [{"method": "现金", "amount": Decimal("0.30")}, {"method": "赠金", "amount": Decimal("0.20")}],
+            "our_payments": [{"method": "cash", "amount": "0.10"}], "our_groupbuy": [],
         }
-        result = replay.build_result(
-            "2026-09",
-            "2026-11-15",
-            [{}],
-            [record],
-            {"customers": {}, "cards": {}, "skipped": {}},
-            {
-                "imported": False,
-                "batch_id": None,
-                "error_rows": 0,
-                "rerun_suspected": False,
-                "rerun_reason": "",
-            },
-            {
-                "rows": {
-                    "张岩": {
-                        "total": Decimal("0.30"),
-                        "cash": Decimal("0.30"),
-                        "card": Decimal("0.00"),
-                    }
-                },
-                "invalid_numbers": 1,
-                "empty_staff": 0,
-            },
-            {
-                "张岩": {
-                    "total": Decimal("0.10"),
-                    "cash": Decimal("0.10"),
-                    "card": Decimal("0.00"),
-                }
-            },
-            {
-                "张岩": {
-                    "item_commission": Decimal("0.30"),
-                    "card_sales_performance": Decimal("0.00"),
-                    "card_sales_commission": Decimal("0.00"),
-                }
-            },
-            {
-                "张岩": {
-                    "item": Decimal("0.10"),
-                    "consume": Decimal("0.00"),
-                    "labor": Decimal("0.00"),
-                }
-            },
-            ["张岩"],
-            {},
-            [],
-            1,
+        result = self.build_result(
+            month="2026-09", bills=[{}], records=[record],
+            source_perf={"rows": {"张岩": make_perf_row("0.30", "0.30")}, "invalid_numbers": 1, "empty_staff": 0},
+            ours_perf={"张岩": make_perf_row("0.10", "0.10")},
+            monthly_comm={"张岩": {"item_commission": Decimal("0.30"), "card_sales_performance": Decimal("0.00"), "card_sales_commission": Decimal("0.00")}},
+            ours_comm={"张岩": {"item": Decimal("0.10"), "consume": Decimal("0.00"), "labor": Decimal("0.00")}},
+            staff_names=["张岩"], commission_invalid=1,
         )
         cash = next(row for row in result["payments"]["rows"] if row["method"] == "现金")
         self.assertEqual(cash["difference"], "0.20")
-        self.assertEqual(result["payments"]["totals"]["source_total"], "0.50")
-        self.assertEqual(result["payments"]["totals"]["ours_total"], "0.10")
-        self.assertEqual(result["payments"]["totals"]["difference"], "0.40")
-        self.assertEqual(result["performance_totals"]["diff_total"], "0.20")
-        self.assertEqual(result["commission_totals"]["difference"], "0.20")
-        self.assertEqual(result["performance_invalid_numbers"], 1)
-        self.assertEqual(result["commission_invalid_numbers"], 1)
+        self.assertEqual(
+            (result["payments"]["totals"]["source_total"], result["payments"]["totals"]["ours_total"], result["payments"]["totals"]["difference"]),
+            ("0.50", "0.10", "0.40"),
+        )
+        self.assertEqual((result["performance_totals"]["diff_total"], result["commission_totals"]["difference"]), ("0.20", "0.20"))
+        self.assertEqual((result["performance_invalid_numbers"], result["commission_invalid_numbers"]), (1, 1))
         self.assertIn("| 合计 |", replay.render_report(result))
 
     def test_month_performance_uses_item_total_instead_of_per_row_total(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "fixture.sqlite"
-            fixture.build_fixture(db)
-            execute(
-                db,
-                'INSERT INTO ep_super_operation_report_search__t3 '
-                '(is_latest_copy, "员工项目业绩流水·消费时间", "员工项目业绩流水·流水单号", '
-                '"员工项目业绩流水·总业绩", "员工项目业绩流水·现金类业绩", '
-                '"员工项目业绩流水·卡扣业绩", "员工项目业绩流水·员工姓名") '
-                "VALUES (1, '2026-08-01', 'B100', '50.00', '50.00', '0.00', '测试员')",
-            )
-            execute_many(
-                db,
-                "INSERT INTO business_employee_commission_monthly "
-                "(period_month, employee_label, item_total, item_commission, "
-                "card_sales_performance, card_sales_commission, captured_at, "
-                "source_record_id) VALUES (?,?,?,?,?,?,?,?)",
-                [
-                    (
-                        "2026-08",
-                        "77 号 首席 [测试员]",
-                        "999.00",
-                        "99.00",
-                        "0.00",
-                        "0.00",
-                        "2026-08-01",
-                        "r1",
-                    ),
-                    (
-                        "2026-08",
-                        "77 号 首席 [测试员]",
-                        "100.00",
-                        "10.00",
-                        "0.00",
-                        "0.00",
-                        "2026-08-31",
-                        "r2",
-                    ),
-                ],
-            )
-            conn = replay._readonly_connect(db)
-            try:
-                source = replay._source_performance(conn, "2026-08", {"B100"})
-                employees = replay.monthly_employees(conn, "2026-08")
-            finally:
-                conn.close()
-            self.assertEqual(source["rows"]["测试员"]["total"], Decimal("50.00"))
-            self.assertEqual(source["unreplayed"], {})
-            self.assertEqual(
-                employees["commission"]["测试员"]["item_total"], Decimal("100.00")
-            )
-            result = replay.build_result(
-                "2026-08",
-                "2026-11-15",
-                [],
-                [],
-                {"customers": {}, "cards": {}, "skipped": {}},
-                {
-                    "imported": False,
-                    "batch_id": None,
-                    "error_rows": 0,
-                    "rerun_suspected": False,
-                    "rerun_reason": "",
-                },
-                source,
-                {
-                    "测试员": {
-                        "total": Decimal("100.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("50.00"),
-                    }
-                },
-                employees["commission"],
-                {},
-                ["测试员"],
-                {},
-                [],
-                0,
-            )
-            row = next(item for item in result["performance"] if item["staff"] == "测试员")
-            self.assertEqual(row["mgj_total"], "50.00")
-            self.assertEqual(row["mgj_month_total"], "100.00")
-            self.assertEqual(row["diff_month_total"], "0.00")
-            self.assertEqual(row["diff_total"], "-50.00")
-            self.assertTrue(result["performance_month_available"])
-            self.assertEqual(result["performance_totals"]["mgj_month_total"], "100.00")
-            self.assertEqual(result["performance_totals"]["diff_month_total"], "0.00")
-            report = replay.render_report(result)
-            self.assertIn("美管加月度总业绩（扣未回放）", report)
-            self.assertIn("逐行流水总业绩（参考）", report)
-            self.assertIn("business_employee_commission_monthly.item_total（整月，不去重）", report)
-            self.assertIn("逐行流水来源 ep_super_operation_report_search__t3", report)
-            self.assertNotIn("美管加业绩来源是 ep_super_operation_report_search__t3", report)
+        db = self.root / "item_total.sqlite"
+        fixture.build_fixture(db)
+        execute(db, PERF_INSERT_SQL, ("2026-08-01", "B100", "50.00", "50.00", "0.00", "测试员"))
+        execute_many(
+            db,
+            "INSERT INTO business_employee_commission_monthly "
+            "(period_month, employee_label, item_total, item_commission, card_sales_performance, card_sales_commission, captured_at, source_record_id) VALUES (?,?,?,?,?,?,?,?)",
+            [
+                ("2026-08", "77 号 首席 [测试员]", "999.00", "99.00", "0.00", "0.00", "2026-08-01", "r1"),
+                ("2026-08", "77 号 首席 [测试员]", "100.00", "10.00", "0.00", "0.00", "2026-08-31", "r2"),
+            ],
+        )
+        conn = replay._readonly_connect(db)
+        try:
+            source = replay._source_performance(conn, "2026-08", {"B100"})
+            employees = replay.monthly_employees(conn, "2026-08")
+        finally:
+            conn.close()
+        self.assertEqual((source["rows"]["测试员"]["total"], source["unreplayed"]), (Decimal("50.00"), {}))
+        self.assertEqual(employees["commission"]["测试员"]["item_total"], Decimal("100.00"))
+        result = self.build_result(source_perf=source, ours_perf={"测试员": make_perf_row("100.00", "50.00", "50.00")}, monthly_comm=employees["commission"])
+        row = next(item for item in result["performance"] if item["staff"] == "测试员")
+        self.assertEqual((row["mgj_total"], row["mgj_month_total"], row["diff_month_total"], row["diff_total"]), ("50.00", "100.00", "0.00", "-50.00"))
+        self.assertTrue(result["performance_month_available"])
+        self.assertEqual((result["performance_totals"]["mgj_month_total"], result["performance_totals"]["diff_month_total"]), ("100.00", "0.00"))
+        report = replay.render_report(result)
+        for expected in (
+            "美管加月度总业绩（扣未回放）", "逐行流水总业绩（参考）",
+            "business_employee_commission_monthly.item_total（整月，不去重）", "逐行流水来源 ep_super_operation_report_search__t3",
+        ):
+            self.assertIn(expected, report)
+        self.assertNotIn("美管加业绩来源是 ep_super_operation_report_search__t3", report)
 
     def test_month_performance_subtracts_unreplayed_bills(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "fixture.sqlite"
-            fixture.build_fixture(db)
-            execute_many(
-                db,
-                'INSERT INTO ep_super_operation_report_search__t3 '
-                '(is_latest_copy, "员工项目业绩流水·消费时间", "员工项目业绩流水·流水单号", '
-                '"员工项目业绩流水·总业绩", "员工项目业绩流水·现金类业绩", '
-                '"员工项目业绩流水·卡扣业绩", "员工项目业绩流水·员工姓名") '
-                "VALUES (1,?,?,?,?,?,?)",
-                [
-                    ("2026-08-01", "B100", "50.00", "50.00", "0.00", "测试员"),
-                    ("2026-08-02", "B101", "30.00", "30.00", "0.00", "测试员"),
-                ],
-            )
-            execute(
-                db,
-                "INSERT INTO business_employee_commission_monthly "
-                "(period_month, employee_label, item_total, item_commission, "
-                "card_sales_performance, card_sales_commission) "
-                "VALUES ('2026-08', '77 号 首席 [测试员]', '100.00', '10.00', '0.00', '0.00')",
-            )
-            conn = replay._readonly_connect(db)
-            try:
-                source = replay._source_performance(conn, "2026-08", {"B100"})
-                employees = replay.monthly_employees(conn, "2026-08")
-            finally:
-                conn.close()
-            self.assertEqual(source["rows"]["测试员"]["total"], Decimal("50.00"))
-            self.assertEqual(source["unreplayed"]["测试员"], Decimal("30.00"))
-            result = replay.build_result(
-                "2026-08",
-                "2026-11-15",
-                [],
-                [],
-                {"customers": {}, "cards": {}, "skipped": {}},
-                {
-                    "imported": False,
-                    "batch_id": None,
-                    "error_rows": 0,
-                    "rerun_suspected": False,
-                    "rerun_reason": "",
-                },
-                source,
-                {
-                    "测试员": {
-                        "total": Decimal("50.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("0.00"),
-                    }
-                },
-                employees["commission"],
-                {},
-                ["测试员"],
-                {},
-                [],
-                0,
-            )
-            row = next(item for item in result["performance"] if item["staff"] == "测试员")
-            self.assertEqual(row["mgj_month_total"], "70.00")
-            self.assertEqual(row["diff_month_total"], "20.00")
-            self.assertEqual(result["performance_totals"]["mgj_month_total"], "70.00")
-            self.assertEqual(result["performance_totals"]["diff_month_total"], "20.00")
-            self.assertEqual(result["commission"][0]["mgj_ratio"], "10.00%")
-            self.assertEqual(result["commission_totals"]["mgj_ratio"], "10.00%")
+        db = self.root / "unreplayed.sqlite"
+        fixture.build_fixture(db)
+        execute_many(
+            db, PERF_INSERT_SQL,
+            [("2026-08-01", "B100", "50.00", "50.00", "0.00", "测试员"), ("2026-08-02", "B101", "30.00", "30.00", "0.00", "测试员")],
+        )
+        execute(
+            db,
+            "INSERT INTO business_employee_commission_monthly (period_month, employee_label, item_total, item_commission, card_sales_performance, card_sales_commission) "
+            "VALUES ('2026-08', '77 号 首席 [测试员]', '100.00', '10.00', '0.00', '0.00')",
+        )
+        conn = replay._readonly_connect(db)
+        try:
+            source = replay._source_performance(conn, "2026-08", {"B100"})
+            employees = replay.monthly_employees(conn, "2026-08")
+        finally:
+            conn.close()
+        self.assertEqual((source["rows"]["测试员"]["total"], source["unreplayed"]["测试员"]), (Decimal("50.00"), Decimal("30.00")))
+        result = self.build_result(source_perf=source, ours_perf={"测试员": make_perf_row("50.00", "50.00")}, monthly_comm=employees["commission"])
+        row = next(item for item in result["performance"] if item["staff"] == "测试员")
+        self.assertEqual((row["mgj_month_total"], row["diff_month_total"]), ("70.00", "20.00"))
+        self.assertEqual((result["performance_totals"]["mgj_month_total"], result["performance_totals"]["diff_month_total"]), ("70.00", "20.00"))
+        self.assertEqual((result["commission"][0]["mgj_ratio"], result["commission_totals"]["mgj_ratio"]), ("10.00%", "10.00%"))
 
-    def test_missing_item_total_falls_back_to_per_row(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "monthly.sqlite"
-            conn = sqlite3.connect(db)
-            try:
-                conn.execute(
-                    "CREATE TABLE business_employee_commission_monthly ("
-                    "period_month TEXT, employee_label TEXT, item_commission TEXT, "
-                    "card_sales_performance TEXT, card_sales_commission TEXT, "
-                    "captured_at TEXT, source_record_id TEXT)"
+    def test_missing_or_null_item_total_falls_back_to_per_row(self):
+        cases = [
+            (
+                "missing_column",
+                "CREATE TABLE business_employee_commission_monthly (period_month TEXT, employee_label TEXT, item_commission TEXT, card_sales_performance TEXT, card_sales_commission TEXT, captured_at TEXT, source_record_id TEXT)",
+                "INSERT INTO business_employee_commission_monthly VALUES ('2026-08', '77 号 首席 [测试员]', '10.00', '0.00', '0.00', '2026-08-31', 'r1')",
+            ),
+            (
+                "null_value",
+                "CREATE TABLE business_employee_commission_monthly (period_month TEXT, employee_label TEXT, item_total TEXT, item_commission TEXT, card_sales_performance TEXT, card_sales_commission TEXT, captured_at TEXT, source_record_id TEXT)",
+                "INSERT INTO business_employee_commission_monthly VALUES ('2026-08', '77 号 首席 [测试员]', NULL, '10.00', '0.00', '0.00', '2026-08-31', 'r1')",
+            ),
+        ]
+        for label, create_sql, insert_sql in cases:
+            with self.subTest(case=label):
+                db = self.root / f"monthly-{label}.sqlite"
+                conn = sqlite3.connect(db)
+                try:
+                    conn.execute(create_sql)
+                    conn.execute(insert_sql)
+                    conn.commit()
+                    employees = replay.monthly_employees(conn, "2026-08")
+                finally:
+                    conn.close()
+                self.assertNotIn("item_total", employees["commission"]["测试员"])
+                self.assertEqual((employees["invalid_numbers"], employees["item_total_invalid_numbers"]), (0, 0))
+                result = self.build_result(
+                    ours_perf={"测试员": make_perf_row("100.00", "50.00", "50.00")},
+                    monthly_comm=employees["commission"],
+                    commission_invalid=employees["invalid_numbers"],
+                    item_total_invalid=employees["item_total_invalid_numbers"],
                 )
-                conn.execute(
-                    "INSERT INTO business_employee_commission_monthly VALUES "
-                    "('2026-08', '77 号 首席 [测试员]', '10.00', '0.00', '0.00', "
-                    "'2026-08-31', 'r1')"
-                )
-                conn.commit()
-                employees = replay.monthly_employees(conn, "2026-08")
-            finally:
-                conn.close()
-            self.assertNotIn("item_total", employees["commission"]["测试员"])
-            result = replay.build_result(
-                "2026-08",
-                "2026-11-15",
-                [],
-                [],
-                {"customers": {}, "cards": {}, "skipped": {}},
-                {
-                    "imported": False,
-                    "batch_id": None,
-                    "error_rows": 0,
-                    "rerun_suspected": False,
-                    "rerun_reason": "",
-                },
-                {
-                    "rows": {
-                        "测试员": {
-                            "total": Decimal("50.00"),
-                            "cash": Decimal("50.00"),
-                            "card": Decimal("0.00"),
-                        }
-                    },
-                    "unreplayed": {},
-                    "invalid_numbers": 0,
-                    "empty_staff": 0,
-                },
-                {
-                    "测试员": {
-                        "total": Decimal("100.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("50.00"),
-                    }
-                },
-                employees["commission"],
-                {},
-                ["测试员"],
-                {},
-                [],
-                0,
-            )
-            row = next(item for item in result["performance"] if item["staff"] == "测试员")
-            self.assertIsNone(row["mgj_month_total"])
-            self.assertIsNone(row["diff_month_total"])
-            self.assertFalse(result["performance_month_available"])
-            self.assertIsNone(result["performance_totals"]["mgj_month_total"])
-            self.assertIsNone(result["performance_totals"]["diff_month_total"])
-            self.assertEqual(result["commission"][0]["mgj_ratio"], "20.00%")
-            self.assertEqual(result["commission_totals"]["mgj_ratio"], "20.00%")
-            report = replay.render_report(result)
-            self.assertIn("美管加月度汇总不可用，业绩只按逐行流水对照", report)
-            self.assertNotIn("美管加月度业绩对照使用", report)
-
-    def test_null_item_total_falls_back_to_per_row(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "monthly.sqlite"
-            conn = sqlite3.connect(db)
-            try:
-                conn.execute(
-                    "CREATE TABLE business_employee_commission_monthly ("
-                    "period_month TEXT, employee_label TEXT, item_total TEXT, "
-                    "item_commission TEXT, card_sales_performance TEXT, "
-                    "card_sales_commission TEXT, captured_at TEXT, source_record_id TEXT)"
-                )
-                conn.execute(
-                    "INSERT INTO business_employee_commission_monthly VALUES "
-                    "('2026-08', '77 号 首席 [测试员]', NULL, '10.00', '0.00', '0.00', "
-                    "'2026-08-31', 'r1')"
-                )
-                conn.commit()
-                employees = replay.monthly_employees(conn, "2026-08")
-            finally:
-                conn.close()
-            self.assertNotIn("item_total", employees["commission"]["测试员"])
-            self.assertEqual(employees["invalid_numbers"], 0)
-            self.assertEqual(employees["item_total_invalid_numbers"], 0)
-            result = replay.build_result(
-                "2026-08",
-                "2026-11-15",
-                [],
-                [],
-                {"customers": {}, "cards": {}, "skipped": {}},
-                {
-                    "imported": False,
-                    "batch_id": None,
-                    "error_rows": 0,
-                    "rerun_suspected": False,
-                    "rerun_reason": "",
-                },
-                {
-                    "rows": {
-                        "测试员": {
-                            "total": Decimal("50.00"),
-                            "cash": Decimal("50.00"),
-                            "card": Decimal("0.00"),
-                        }
-                    },
-                    "unreplayed": {},
-                    "invalid_numbers": 0,
-                    "empty_staff": 0,
-                },
-                {
-                    "测试员": {
-                        "total": Decimal("100.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("50.00"),
-                    }
-                },
-                employees["commission"],
-                {},
-                ["测试员"],
-                {},
-                [],
-                employees["invalid_numbers"],
-                employees["item_total_invalid_numbers"],
-            )
-            row = next(item for item in result["performance"] if item["staff"] == "测试员")
-            self.assertIsNone(row["mgj_month_total"])
-            self.assertIsNone(row["diff_month_total"])
-            self.assertFalse(result["performance_month_available"])
-            self.assertEqual(result["performance_item_total_invalid_numbers"], 0)
-            self.assertIsNone(result["performance_totals"]["mgj_month_total"])
-            self.assertIsNone(result["performance_totals"]["diff_month_total"])
-            self.assertEqual(result["commission"][0]["mgj_ratio"], "20.00%")
-            self.assertEqual(result["commission_totals"]["mgj_ratio"], "20.00%")
-            report = replay.render_report(result)
-            self.assertIn("美管加月度汇总不可用，业绩只按逐行流水对照", report)
-            self.assertNotIn("美管加月度业绩对照使用", report)
+                row = next(item for item in result["performance"] if item["staff"] == "测试员")
+                self.assertIsNone(row["mgj_month_total"])
+                self.assertIsNone(row["diff_month_total"])
+                self.assertFalse(result["performance_month_available"])
+                self.assertEqual(result["performance_item_total_invalid_numbers"], 0)
+                self.assertIsNone(result["performance_totals"]["mgj_month_total"])
+                self.assertIsNone(result["performance_totals"]["diff_month_total"])
+                self.assertEqual((result["commission"][0]["mgj_ratio"], result["commission_totals"]["mgj_ratio"]), ("20.00%", "20.00%"))
+                report = replay.render_report(result)
+                self.assertIn("美管加月度汇总不可用，业绩只按逐行流水对照", report)
+                self.assertNotIn("美管加月度业绩对照使用", report)
 
     def test_unreplayed_name_without_monthly_staff_is_surfaced(self):
-        result = replay.build_result(
-            "2026-08",
-            "2026-11-15",
-            [],
-            [],
-            {"customers": {}, "cards": {}, "skipped": {}},
-            {
-                "imported": False,
-                "batch_id": None,
-                "error_rows": 0,
-                "rerun_suspected": False,
-                "rerun_reason": "",
-            },
-            {
-                "rows": {
-                    "测试员": {
-                        "total": Decimal("50.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("0.00"),
-                    }
-                },
-                "unreplayed": {"外部员工": Decimal("30.00")},
-                "invalid_numbers": 0,
-                "empty_staff": 0,
-            },
-            {
-                "测试员": {
-                    "total": Decimal("50.00"),
-                    "cash": Decimal("50.00"),
-                    "card": Decimal("0.00"),
-                }
-            },
-            {
-                "测试员": {
-                    "item_total": Decimal("100.00"),
-                    "item_commission": Decimal("10.00"),
-                    "card_sales_performance": Decimal("0.00"),
-                    "card_sales_commission": Decimal("0.00"),
-                }
-            },
-            {},
-            ["测试员"],
-            {},
-            [],
-            0,
+        result = self.build_result(
+            source_perf={"rows": {"测试员": make_perf_row("50.00", "50.00")}, "unreplayed": {"外部员工": Decimal("30.00")}, "invalid_numbers": 0, "empty_staff": 0},
+            ours_perf={"测试员": make_perf_row("50.00", "50.00")},
+            monthly_comm={"测试员": {"item_total": Decimal("100.00"), "item_commission": Decimal("10.00"), "card_sales_performance": Decimal("0.00"), "card_sales_commission": Decimal("0.00")}},
         )
-        self.assertEqual(result["performance_unmatched_unreplayed"]["names"], 1)
-        self.assertEqual(result["performance_unmatched_unreplayed"]["total"], "30.00")
+        self.assertEqual(result["performance_unmatched_unreplayed"], {"names": 1, "total": "30.00"})
         self.assertEqual(result["performance"][0]["mgj_month_total"], "100.00")
-        report = replay.render_report(result)
-        self.assertIn(
-            "未回放单中有 1 个员工名对不上月度员工，合计 ¥30.00 未扣除", report
-        )
+        self.assertIn("未回放单中有 1 个员工名对不上月度员工，合计 ¥30.00 未扣除", replay.render_report(result))
 
     def test_commission_ratio_uses_month_item_total(self):
-        result = replay.build_result(
-            "2026-08",
-            "2026-11-15",
-            [],
-            [],
-            {"customers": {}, "cards": {}, "skipped": {}},
-            {
-                "imported": False,
-                "batch_id": None,
-                "error_rows": 0,
-                "rerun_suspected": False,
-                "rerun_reason": "",
-            },
-            {
-                "rows": {
-                    "测试员": {
-                        "total": Decimal("50.00"),
-                        "cash": Decimal("50.00"),
-                        "card": Decimal("0.00"),
-                    }
-                },
-                "unreplayed": {},
-                "invalid_numbers": 0,
-                "empty_staff": 0,
-            },
-            {
-                "测试员": {
-                    "total": Decimal("100.00"),
-                    "cash": Decimal("50.00"),
-                    "card": Decimal("50.00"),
-                }
-            },
-            {
-                "测试员": {
-                    "item_total": Decimal("100.00"),
-                    "item_commission": Decimal("10.00"),
-                    "card_sales_performance": Decimal("0.00"),
-                    "card_sales_commission": Decimal("0.00"),
-                }
-            },
-            {
-                "测试员": {
-                    "item": Decimal("5.00"),
-                    "consume": Decimal("0.00"),
-                    "labor": Decimal("0.00"),
-                }
-            },
-            ["测试员"],
-            {},
-            [],
-            0,
+        result = self.build_result(
+            ours_perf={"测试员": make_perf_row("100.00", "50.00", "50.00")},
+            monthly_comm={"测试员": {"item_total": Decimal("100.00"), "item_commission": Decimal("10.00"), "card_sales_performance": Decimal("0.00"), "card_sales_commission": Decimal("0.00")}},
+            ours_comm={"测试员": {"item": Decimal("5.00"), "consume": Decimal("0.00"), "labor": Decimal("0.00")}},
         )
-        self.assertEqual(result["commission"][0]["mgj_ratio"], "10.00%")
-        self.assertEqual(result["commission_totals"]["mgj_ratio"], "10.00%")
+        self.assertEqual((result["commission"][0]["mgj_ratio"], result["commission_totals"]["mgj_ratio"]), ("10.00%", "10.00%"))
         self.assertEqual(result["performance"][0]["mgj_month_total"], "100.00")
 
     def test_commission_pagination_over_200(self):
-        state = ReplayStubState()
+        state, client = self.new_client()
         state.commission_entries = [
-            {
-                "id": f"commission-{index}",
-                "source": "item",
-                "staff": {"id": "staff-1", "name": "张岩"},
-                "amount": "1.00",
-            }
+            {"id": f"commission-{index}", "source": "item", "staff": {"id": "staff-1", "name": "张岩"}, "amount": "1.00"}
             for index in range(205)
         ]
-        api = self.start_stub(state)
-        client = Client(api)
-        client.login("boss", "pw")
-        entries = replay._all_commissions(client, "2026-11-15")
-        self.assertEqual(len(entries), 205)
-        self.assertEqual(
-            [request["path"] for request in state.requests].count("/api/ops/list_commissions"),
-            2,
-        )
+        self.assertEqual(len(replay._all_commissions(client, "2026-11-15")), 205)
+        self.assertEqual([r["path"] for r in state.requests].count("/api/ops/list_commissions"), 2)
 
     def test_invalid_source_number_counts(self):
-        with TemporaryDirectory() as temp:
-            db = Path(temp) / "fixture.sqlite"
-            fixture.build_fixture(db)
-            execute(
-                db,
-                'INSERT INTO ep_super_operation_report_search__t3 '
-                '(is_latest_copy, "员工项目业绩流水·消费时间", "员工项目业绩流水·流水单号", '
-                '"员工项目业绩流水·总业绩", "员工项目业绩流水·现金类业绩", '
-                '"员工项目业绩流水·卡扣业绩", "员工项目业绩流水·员工姓名") '
-                "VALUES (1, '2026-09-01', 'B001', '', 'bad', '1.00', '张岩')",
-            )
-            execute(
-                db,
-                "INSERT INTO business_employee_commission_monthly "
-                "(period_month, employee_label, item_total, item_commission, "
-                "card_sales_performance, card_sales_commission) "
-                "VALUES ('2026-09', '99 号 首席 [测试员]', 'bad', '', '', 'bad')",
-            )
-            conn = replay._readonly_connect(db)
-            try:
-                performance = replay._source_performance(conn, "2026-09", {"B001"})
-                employees = replay.monthly_employees(conn, "2026-09")
-            finally:
-                conn.close()
-            self.assertEqual(performance["invalid_numbers"], 2)
-            self.assertEqual(employees["invalid_numbers"], 3)
-            self.assertEqual(employees["item_total_invalid_numbers"], 1)
-            self.assertEqual(
-                employees["commission"]["测试员"]["item_total"], Decimal("0.00")
-            )
-            result = replay.build_result(
-                "2026-09",
-                "2026-11-15",
-                [],
-                [],
-                {"customers": {}, "cards": {}, "skipped": {}},
-                {
-                    "imported": False,
-                    "batch_id": None,
-                    "error_rows": 0,
-                    "rerun_suspected": False,
-                    "rerun_reason": "",
-                },
-                performance,
-                {},
-                employees["commission"],
-                {},
-                [row["name"] for row in employees["staff"]],
-                employees["skipped"],
-                [],
-                employees["invalid_numbers"],
-                employees["item_total_invalid_numbers"],
-            )
-            self.assertEqual(result["commission_invalid_numbers"], 3)
-            self.assertEqual(result["performance_item_total_invalid_numbers"], 1)
-            report = replay.render_report(result)
-            self.assertIn("美管加月度业绩数字为空或无法解析：1 个，按 0 计。", report)
-            self.assertIn("美管加提成/卡销售数字为空或无法解析：3 个，按 0 计。", report)
-            self.assertIn("员工姓名为空（含未回放单）", report)
+        db = self.root / "invalid_nums.sqlite"
+        fixture.build_fixture(db)
+        execute(db, PERF_INSERT_SQL, ("2026-09-01", "B001", "", "bad", "1.00", "张岩"))
+        execute(
+            db,
+            "INSERT INTO business_employee_commission_monthly (period_month, employee_label, item_total, item_commission, card_sales_performance, card_sales_commission) "
+            "VALUES ('2026-09', '99 号 首席 [测试员]', 'bad', '', '', 'bad')",
+        )
+        conn = replay._readonly_connect(db)
+        try:
+            performance = replay._source_performance(conn, "2026-09", {"B001"})
+            employees = replay.monthly_employees(conn, "2026-09")
+        finally:
+            conn.close()
+        self.assertEqual((performance["invalid_numbers"], employees["invalid_numbers"], employees["item_total_invalid_numbers"]), (2, 3, 1))
+        self.assertEqual(employees["commission"]["测试员"]["item_total"], Decimal("0.00"))
+        result = self.build_result(
+            month="2026-09", source_perf=performance, monthly_comm=employees["commission"],
+            staff_names=[row["name"] for row in employees["staff"]], employee_skips=employees["skipped"],
+            commission_invalid=employees["invalid_numbers"], item_total_invalid=employees["item_total_invalid_numbers"],
+        )
+        self.assertEqual((result["commission_invalid_numbers"], result["performance_item_total_invalid_numbers"]), (3, 1))
+        report = replay.render_report(result)
+        for expected in ("美管加月度业绩数字为空或无法解析：1 个，按 0 计。", "美管加提成/卡销售数字为空或无法解析：3 个，按 0 计。", "员工姓名为空（含未回放单）"):
+            self.assertIn(expected, report)
 
     def test_report_difference_uses_decimal(self):
-        self.assertEqual(replay._diff(Decimal("0.30"), Decimal("0.10")), Decimal("0.20"))
-        self.assertEqual(
-            replay.money.money(replay._diff(Decimal("0.30"), Decimal("0.10"))), "0.20"
-        )
+        diff = replay._diff(Decimal("0.30"), Decimal("0.10"))
+        self.assertEqual(diff, Decimal("0.20"))
+        self.assertEqual(replay.money.money(diff), "0.20")
 
 REAL_NAMES = ("张岩", "李锦", "浩宇")
 
@@ -3161,6 +1792,10 @@ def recon_record(bill_no, status, lines, reason=None, source=(), ours=()):
 
 class PayrollReconTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self._run_seq = 0
         self.calls = []
         self.containers = []
         FakeReconClient.calls = self.calls
@@ -3175,36 +1810,15 @@ class PayrollReconTests(unittest.TestCase):
         self.replay_failure = {}
         self.records = {
             "2026-09": [
+                recon_record("B-1", "replayed", [recon_line("洗吹", "80.00", ["浩宇"], "100.00")]),
+                recon_record("B-2", "failed", [recon_line("护理", "60.00", ["浩宇"], "70.00")], reason="card_discount_mismatch"),
+                recon_record("B-3", "failed", [recon_line("剪发", "30.00", ["浩宇"], None)], reason="api_500"),
                 recon_record(
-                    "B-1",
-                    "replayed",
-                    [recon_line("洗吹", "80.00", ["浩宇"], "100.00")],
-                ),
-                recon_record(
-                    "B-2",
-                    "failed",
-                    [recon_line("护理", "60.00", ["浩宇"], "70.00")],
-                    reason="card_discount_mismatch",
-                ),
-                recon_record(
-                    "B-3",
-                    "failed",
-                    [recon_line("剪发", "30.00", ["浩宇"], None)],
-                    reason="api_500",
-                ),
-                recon_record(
-                    "B-4",
-                    "replayed",
-                    [recon_line("烫发", "70.00", ["浩宇", "李锦"], "70.00")],
-                    source=[("卡金", "60.00"), ("赠金", "10.00")],
-                    ours=[("70.00", "0.00")],
+                    "B-4", "replayed", [recon_line("烫发", "70.00", ["浩宇", "李锦"], "70.00")],
+                    source=[("卡金", "60.00"), ("赠金", "10.00")], ours=[("70.00", "0.00")],
                 ),
                 recon_record("B-5", "failed", [], reason="missing_items"),
-                recon_record(
-                    "B-6",
-                    "replayed",
-                    [recon_line("剪发", "40.00", ["张岩"], "40.00")],
-                ),
+                recon_record("B-6", "replayed", [recon_line("剪发", "40.00", ["张岩"], "40.00")]),
             ],
             "2026-10": [],
         }
@@ -3215,8 +1829,7 @@ class PayrollReconTests(unittest.TestCase):
         execute_many(
             db,
             "INSERT INTO business_employee_commission_monthly "
-            "(period_month, employee_label, item_total, item_commission, "
-            "card_sales_performance, card_sales_commission) VALUES (?,?,?,?,?,?)",
+            "(period_month, employee_label, item_total, item_commission, card_sales_performance, card_sales_commission) VALUES (?,?,?,?,?,?)",
             [
                 ("2026-10", "8 号 首席 [张岩]", "300.00", "120.00", "0", "0"),
                 ("2026-10", "21 号 助理 [李锦]", "300.00", "50.00", "0", "0"),
@@ -3233,10 +1846,7 @@ class PayrollReconTests(unittest.TestCase):
             raise failure if isinstance(failure, Exception) else RuntimeError(failure)
         records_out.extend(self.records[month])
         result = {
-            "business_date": "2026-11-15",
-            "bills_total": 6,
-            "bills_replayed": 3,
-            "bills_failed": 3,
+            "business_date": "2026-11-15", "bills_total": 6, "bills_replayed": 3, "bills_failed": 3,
             "failure_counts": {
                 "api_500": {"count": 1, "examples": ["B-3"]},
                 "card_discount_mismatch": {"count": 1, "examples": ["B-2"]},
@@ -3245,17 +1855,18 @@ class PayrollReconTests(unittest.TestCase):
         }
         if db_container is not None:
             result["money_invariants"] = {
-                "status": "ok",
-                "total_violations": 2,
+                "status": "ok", "total_violations": 2,
                 "invariants": [
-                    {"name": "card_principal_balance", "title": "t", "checked": 4, "violations": 2,
-                     "examples": [{"ref": "card-secret-id", "detail": "d"}]},
+                    {"name": "card_principal_balance", "title": "t", "checked": 4, "violations": 2, "examples": [{"ref": "card-secret-id", "detail": "d"}]},
                     {"name": "debt_not_overpaid", "title": "t", "checked": 4, "violations": 0, "examples": []},
                 ],
             }
         return result
 
-    def run_recon(self, root, months=("2026-09", "2026-10"), **options):
+    def run_recon(self, months=("2026-09", "2026-10"), **options):
+        self._run_seq += 1
+        root = self.root / f"run-{self._run_seq}"
+        root.mkdir()
         db = self.archive(root)
         out = root / "out"
 
@@ -3273,42 +1884,43 @@ class PayrollReconTests(unittest.TestCase):
                 mock.patch.object(payroll_recon, "Client", FakeReconClient):
             FakeReconClient.lines.setdefault("2026-11", [])
             result = payroll_recon.run(
-                db,
-                list(months),
-                "http://api",
-                "boss",
-                "pw",
-                root / "scheme.json",
-                out,
-                root / "catalog.json",
-                "scripts/dev.sh reset",
-                **options,
+                db, list(months), "http://api", "boss", "pw",
+                root / "scheme.json", out, root / "catalog.json", "scripts/dev.sh reset", **options,
             )
         return result, out
 
+    def read_outputs(self, out):
+        return (out / "payroll-recon.json").read_text(encoding="utf-8") + (out / "payroll-recon.md").read_text(encoding="utf-8")
+
+    def run_recon_cli(self, months, *extra):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = main([
+                "payroll-recon", "--db", "x.sqlite", "--months", months,
+                "--api", "http://api", "--account", "boss", "--password", "pw",
+                "--scheme", "s.json", "--catalog", "c.json", "--reset-cmd", "true",
+                "--out", str(self.root / "cli-out"), *extra,
+            ])
+        return code, stderr.getvalue()
+
     def test_money_invariant_summary_per_month_without_examples(self):
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), months=("2026-09",), db_container="dev-db")
-            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
-            raw = (out / "payroll-recon.json").read_text(encoding="utf-8")
+        result, out = self.run_recon(months=("2026-09",), db_container="dev-db")
+        report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        raw = (out / "payroll-recon.json").read_text(encoding="utf-8")
         self.assertEqual(self.containers, ["dev-db"])
         self.assertEqual(result["months"][0]["money_invariants"]["violations"]["card_principal_balance"], 2)
         self.assertIn("钱的不变量：违反 2 项（card_principal_balance 2）", report)
         self.assertNotIn("card-secret-id", report + raw)
 
     def test_money_invariants_off_by_default(self):
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), months=("2026-09",))
-            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        result, out = self.run_recon(months=("2026-09",))
+        report = (out / "payroll-recon.md").read_text(encoding="utf-8")
         self.assertEqual(self.containers, [None])
         self.assertNotIn("money_invariants", result["months"][0])
         self.assertNotIn("钱的不变量", report)
 
     def test_parse_months(self):
-        self.assertEqual(
-            payroll_recon.parse_months("2025-11..2026-02"),
-            ["2025-11", "2025-12", "2026-01", "2026-02"],
-        )
+        self.assertEqual(payroll_recon.parse_months("2025-11..2026-02"), ["2025-11", "2025-12", "2026-01", "2026-02"])
         self.assertEqual(payroll_recon.parse_months("2026-09"), ["2026-09"])
         with self.assertRaisesRegex(ValueError, "起始月晚于结束月"):
             payroll_recon.parse_months("2026-09..2026-08")
@@ -3316,43 +1928,31 @@ class PayrollReconTests(unittest.TestCase):
             payroll_recon.parse_months("2026-13")
 
     def test_each_month_resets_seeds_replays_and_locks_once_in_order(self):
-        with TemporaryDirectory() as temp:
-            self.run_recon(Path(temp))
+        _result, out = self.run_recon()
+        catalog = str(out.parent / "catalog.json")
         reset = ("reset", ("scripts/dev.sh", "reset"))
         self.assertEqual(
             self.calls,
             [
-                reset,
-                ("seed", str(Path(temp) / "catalog.json")),
-                ("replay", "2026-09"),
-                ("lock", "2026-11"),
-                ("payroll", "2026-11"),
-                reset,
-                ("seed", str(Path(temp) / "catalog.json")),
-                ("replay", "2026-10"),
-                ("lock", "2026-11"),
-                ("payroll", "2026-11"),
+                reset, ("seed", catalog), ("replay", "2026-09"), ("lock", "2026-11"), ("payroll", "2026-11"),
+                reset, ("seed", catalog), ("replay", "2026-10"), ("lock", "2026-11"), ("payroll", "2026-11"),
             ],
         )
 
     def test_lock_rejection_is_recorded_and_payroll_still_read(self):
         FakeReconClient.lock_error = ApiError(409, "2026-11 还没结束，不能锁定")
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), months=("2026-09",))
-            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        result, out = self.run_recon(months=("2026-09",))
+        report = (out / "payroll-recon.md").read_text(encoding="utf-8")
         self.assertEqual(self.calls[-2:], [("lock", "2026-11"), ("payroll", "2026-11")])
-        lock = result["months"][0]["lock"]
-        self.assertEqual(lock, {"status": "not_locked", "detail": "2026-11 还没结束，不能锁定"})
+        self.assertEqual(result["months"][0]["lock"], {"status": "not_locked", "detail": "2026-11 还没结束，不能锁定"})
         self.assertIn("未能锁定", report)
 
     def test_difference_table_and_threshold_sources(self):
-        with TemporaryDirectory() as temp:
-            result, _out = self.run_recon(Path(temp), threshold="50")
+        result, _out = self.run_recon(threshold="50")
         september, october = result["months"]
         rows = {row["employee"]: row for row in september["rows"]}
         self.assertEqual(
-            {name: (row["mgj"], row["ours"], row["difference"], row["over_threshold"])
-             for name, row in rows.items()},
+            {name: (row["mgj"], row["ours"], row["difference"], row["over_threshold"]) for name, row in rows.items()},
             {
                 "员工01": ("100.00", "75.00", "25.00", False),
                 "员工02": ("80.00", "20.00", "60.00", True),
@@ -3360,8 +1960,7 @@ class PayrollReconTests(unittest.TestCase):
             },
         )
         self.assertEqual(september["totals"], {"mgj": "230.00", "ours": "145.00", "difference": "85.00"})
-        self.assertEqual(rows["员工01"]["sources"], [])
-        self.assertEqual(rows["员工03"]["sources"], [])
+        self.assertEqual((rows["员工01"]["sources"], rows["员工03"]["sources"]), ([], []))
         self.assertEqual(
             rows["员工02"]["sources"],
             [
@@ -3378,24 +1977,18 @@ class PayrollReconTests(unittest.TestCase):
             [("员工01", "45.00", False), ("员工02", "60.00", True), ("员工03", "0.00", False)],
         )
         # 无可归属单据的超阈值单元格写“未能归类”，不编造来源
-        self.assertEqual(october["rows"][1]["sources"][0]["category"], "未能归类")
-        self.assertEqual(october["rows"][1]["sources"][0]["bills"], 0)
-        self.assertEqual(result["summary"]["compared"]["cells"], 6)
-        self.assertEqual(result["summary"]["compared"]["over_threshold"], 2)
-        self.assertEqual(result["summary"]["compared"]["within_threshold"], 4)
+        self.assertEqual((october["rows"][1]["sources"][0]["category"], october["rows"][1]["sources"][0]["bills"]), ("未能归类", 0))
+        compared = result["summary"]["compared"]
+        self.assertEqual((compared["cells"], compared["over_threshold"], compared["within_threshold"]), (6, 2, 4))
 
     def test_threshold_boundary_is_strictly_greater(self):
-        with TemporaryDirectory() as temp:
-            result, _out = self.run_recon(Path(temp), months=("2026-09",), threshold="60.00")
-        over = [row["over_threshold"] for row in result["months"][0]["rows"]]
-        self.assertEqual(over, [False, False, False])
+        result, _out = self.run_recon(months=("2026-09",), threshold="60.00")
+        self.assertEqual([row["over_threshold"] for row in result["months"][0]["rows"]], [False, False, False])
 
     def test_reports_only_contain_masked_names(self):
         self.replay_failure["2026-10"] = "phase 2 read_archive：unknown_staff 浩宇 李锦"
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp))
-            text = (out / "payroll-recon.json").read_text(encoding="utf-8")
-            text += (out / "payroll-recon.md").read_text(encoding="utf-8")
+        result, out = self.run_recon()
+        text = self.read_outputs(out)
         for name in REAL_NAMES:
             self.assertNotIn(name, text)
         self.assertIn("员工01", text)
@@ -3404,34 +1997,26 @@ class PayrollReconTests(unittest.TestCase):
 
     def test_staff_without_mgj_commission_listed_apart_and_masked(self):
         FakeReconClient.lines["2026-11"] = [
-            payroll_line("张岩", "60.00"),
-            payroll_line("李锦", "50.00"),
-            payroll_line("浩宇", "20.00"),
-            payroll_line("小周", "33.00"),
+            payroll_line("张岩", "60.00"), payroll_line("李锦", "50.00"),
+            payroll_line("浩宇", "20.00"), payroll_line("小周", "33.00"),
         ]
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), months=("2026-10",))
-            text = (out / "payroll-recon.json").read_text(encoding="utf-8")
-            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        result, out = self.run_recon(months=("2026-10",))
+        report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        text = self.read_outputs(out)
         entry = result["months"][0]
-        self.assertEqual(len(entry["rows"]), 3)
-        self.assertEqual(len(entry["no_mgj_rows"]), 1)
-        self.assertEqual(entry["no_mgj_rows"][0]["ours"], "33.00")
-        self.assertEqual(entry["totals"]["ours"], "130.00")
-        self.assertEqual(result["summary"]["compared"]["cells"], 3)
-        self.assertEqual(result["staff_count"], 4)
+        self.assertEqual((len(entry["rows"]), len(entry["no_mgj_rows"])), (3, 1))
+        self.assertEqual((entry["no_mgj_rows"][0]["ours"], entry["totals"]["ours"]), ("33.00", "130.00"))
+        self.assertEqual((result["summary"]["compared"]["cells"], result["staff_count"]), (3, 4))
         self.assertIn("## 美管加没有提成记录", report)
-        self.assertNotIn("小周", text + report)
+        self.assertNotIn("小周", text)
         listed = entry["no_mgj_rows"][0]["employee"]
         self.assertNotIn(listed, [row["employee"] for row in entry["rows"]])
         self.assertIn(listed, report)
 
     def test_rule_change_month_is_listed_apart_and_not_counted(self):
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), rule_change_months={"2026-10"})
-            report = (out / "payroll-recon.md").read_text(encoding="utf-8")
-        compared = result["summary"]["compared"]
-        rule = result["summary"]["rule_change"]
+        result, out = self.run_recon(rule_change_months={"2026-10"})
+        report = (out / "payroll-recon.md").read_text(encoding="utf-8")
+        compared, rule = result["summary"]["compared"], result["summary"]["rule_change"]
         self.assertEqual((compared["months"], compared["cells"], compared["over_threshold"]), (1, 3, 1))
         self.assertEqual((rule["months"], rule["cells"], rule["over_threshold"]), (1, 3, 1))
         self.assertTrue(result["months"][1]["rule_change"])
@@ -3440,117 +2025,79 @@ class PayrollReconTests(unittest.TestCase):
         self.assertGreater(report.index("### 2026-10"), section)
 
     def test_reset_failure_aborts_with_log(self):
-        with TemporaryDirectory() as temp:
-            with self.assertRaisesRegex(RuntimeError, "重置命令失败，退出码 3"):
-                payroll_recon._reset(
-                    ["python3", "-c", "import sys; print('boom'); sys.exit(3)"],
-                    Path(temp),
-                    "2026-09",
-                )
-            log = (Path(temp) / "logs" / "reset-2026-09.log").read_text(encoding="utf-8")
-        self.assertIn("boom", log)
-
-    def read_outputs(self, out):
-        return (out / "payroll-recon.json").read_text(encoding="utf-8") + (
-            out / "payroll-recon.md"
-        ).read_text(encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "重置命令失败，退出码 3"):
+            payroll_recon._reset(["python3", "-c", "import sys; print('boom'); sys.exit(3)"], self.root, "2026-09")
+        self.assertIn("boom", (self.root / "logs" / "reset-2026-09.log").read_text(encoding="utf-8"))
 
     def test_failure_text_masks_names_known_only_from_other_months(self):
         # 周工资 不在提成表里，只出现在 2026-10 的工资表；2026-09 的失败文本里提到了他
-        FakeReconClient.lines["2026-11"] = FakeReconClient.lines["2026-11"] + [
-            payroll_line("周工资", "1.00")
-        ]
+        FakeReconClient.lines["2026-11"] = FakeReconClient.lines["2026-11"] + [payroll_line("周工资", "1.00")]
         self.replay_failure["2026-09"] = "unknown_staff 周工资 打不开"
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp))
-            text = self.read_outputs(out)
-        self.assertNotIn("周工资", text)
-        self.assertEqual(result["months"][0]["status"], "failed")
-        self.assertEqual(result["months"][1]["status"], "ok")
+        result, out = self.run_recon()
+        self.assertNotIn("周工资", self.read_outputs(out))
+        self.assertEqual([m["status"] for m in result["months"]], ["failed", "ok"])
 
     def test_name_across_truncation_point_is_masked_before_cutting(self):
         self.replay_failure["2026-09"] = "x" * 195 + "浩宇" + "y" * 50
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp))
-            text = self.read_outputs(out)
-        self.assertNotIn("浩", text)
+        result, out = self.run_recon()
+        self.assertNotIn("浩", self.read_outputs(out))
         self.assertLessEqual(len(result["months"][0]["detail"]), 220)
 
     def test_lock_error_name_and_phone_are_masked(self):
         FakeReconClient.lock_error = ApiError(409, "请先锁定 浩宇 手机 138-1234-5678 或 13912345678")
         self.replay_failure["2026-10"] = "失败 15012345678 李锦"
-        with TemporaryDirectory() as temp:
-            _result, out = self.run_recon(Path(temp))
-            text = self.read_outputs(out)
+        _result, out = self.run_recon()
+        text = self.read_outputs(out)
         for leaked in ("浩宇", "李锦", "5678", "138-1234", "13912345678", "15012345678"):
             self.assertNotIn(leaked, text)
         self.assertIn("手机号**", text)
 
     def test_unexpected_exception_in_one_month_keeps_other_months(self):
         self.replay_failure["2026-09"] = KeyError("oops 张岩")
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp))
-            text = self.read_outputs(out)
+        result, out = self.run_recon()
         self.assertEqual([m["status"] for m in result["months"]], ["failed", "ok"])
         self.assertIn("KeyError", result["months"][0]["detail"])
         self.assertEqual(len(result["months"][1]["rows"]), 3)
-        self.assertNotIn("张岩", text)
+        self.assertNotIn("张岩", self.read_outputs(out))
         self.assertEqual(result["summary"]["failed_months"], ["2026-09"])
 
     def test_duplicate_payroll_names_fail_the_month(self):
-        FakeReconClient.lines["2026-11"] = [
-            payroll_line("张岩", "1.00"),
-            payroll_line("张岩", "2.00"),
-        ]
-        with TemporaryDirectory() as temp:
-            result, out = self.run_recon(Path(temp), months=("2026-09",))
-            text = self.read_outputs(out)
+        FakeReconClient.lines["2026-11"] = [payroll_line("张岩", "1.00"), payroll_line("张岩", "2.00")]
+        result, out = self.run_recon(months=("2026-09",))
         self.assertEqual(result["months"][0]["status"], "failed")
         self.assertIn("重名员工", result["months"][0]["detail"])
-        self.assertNotIn("张岩", text)
+        self.assertNotIn("张岩", self.read_outputs(out))
 
     def test_reset_timeout_is_failure_with_log(self):
         def hang(command, **kwargs):
             raise payroll_recon.subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-        with TemporaryDirectory() as temp:
-            with mock.patch.object(payroll_recon.subprocess, "run", hang):
-                with self.assertRaisesRegex(RuntimeError, "超过 7 秒"):
-                    payroll_recon._reset(["x"], Path(temp), "2026-09", 7)
-            self.assertTrue((Path(temp) / "logs" / "reset-2026-09.log").exists())
+        with mock.patch.object(payroll_recon.subprocess, "run", hang):
+            with self.assertRaisesRegex(RuntimeError, "超过 7 秒"):
+                payroll_recon._reset(["x"], self.root, "2026-09", 7)
+        self.assertTrue((self.root / "logs" / "reset-2026-09.log").exists())
 
     def test_reset_failure_stops_later_months_but_writes_report(self):
         def fail(command, **kwargs):
             self.calls.append(("reset", tuple(command)))
             return mock.Mock(returncode=2)
 
-        with TemporaryDirectory() as temp:
-            db = self.archive(Path(temp))
-            with mock.patch.object(payroll_recon.subprocess, "run", fail):
-                result = payroll_recon.run(
-                    db, ["2026-09", "2026-10"], "http://api", "boss", "pw",
-                    Path(temp) / "s.json", Path(temp) / "out", Path(temp) / "c.json", "reset",
-                )
-            self.assertTrue((Path(temp) / "out" / "payroll-recon.md").exists())
+        db = self.archive(self.root)
+        with mock.patch.object(payroll_recon.subprocess, "run", fail):
+            result = payroll_recon.run(
+                db, ["2026-09", "2026-10"], "http://api", "boss", "pw",
+                self.root / "s.json", self.root / "out", self.root / "c.json", "reset",
+            )
+        self.assertTrue((self.root / "out" / "payroll-recon.md").exists())
         self.assertEqual([m["status"] for m in result["months"]], ["failed", "skipped"])
         self.assertEqual(len(self.calls), 1)
 
     def test_bad_threshold_is_friendly_error(self):
-        with TemporaryDirectory() as temp:
-            with self.assertRaisesRegex(ValueError, "--threshold 必须是数字"):
-                self.run_recon(Path(temp), threshold="abc")
-        stderr = io.StringIO()
-        with TemporaryDirectory() as temp, contextlib.redirect_stderr(stderr):
-            code = main(
-                [
-                    "payroll-recon", "--db", "x.sqlite", "--months", "2026-09",
-                    "--api", "http://api", "--account", "boss", "--password", "pw",
-                    "--scheme", "s.json", "--catalog", "c.json", "--reset-cmd", "true",
-                    "--out", temp, "--threshold", "abc",
-                ]
-            )
+        with self.assertRaisesRegex(ValueError, "--threshold 必须是数字"):
+            self.run_recon(threshold="abc")
+        code, stderr = self.run_recon_cli("2026-09", "--threshold", "abc")
         self.assertEqual(code, 1)
-        self.assertIn("--threshold", stderr.getvalue())
+        self.assertIn("--threshold", stderr)
 
     def test_classify_skips_lines_without_staff(self):
         sources, _unattributed = payroll_recon.classify_sources(
@@ -3559,61 +2106,20 @@ class PayrollReconTests(unittest.TestCase):
         self.assertEqual(sources, {})
 
     def test_main_rejects_reversed_months(self):
-        stderr = io.StringIO()
-        with TemporaryDirectory() as temp, contextlib.redirect_stderr(stderr):
-            code = main(
-                [
-                    "payroll-recon", "--db", "x.sqlite", "--months", "2026-09..2026-08",
-                    "--api", "http://api", "--account", "boss", "--password", "pw",
-                    "--scheme", "s.json", "--catalog", "c.json", "--reset-cmd", "true",
-                    "--out", temp,
-                ]
-            )
+        code, stderr = self.run_recon_cli("2026-09..2026-08")
         self.assertEqual(code, 1)
-        self.assertIn("起始月晚于结束月", stderr.getvalue())
+        self.assertIn("起始月晚于结束月", stderr)
 
 
 class ReplayRecordLinesTests(unittest.TestCase):
     start_stub = ReplayTests.start_stub
+    new_client = ReplayTests.new_client
+    replay_single_bill = ReplayTests.replay_single_bill
 
     def test_record_lines_carry_staff_and_list_price(self):
-        state = ReplayStubState()
-        api = self.start_stub(state)
-        item = state.add_item("剪发", "70.00")
-        state.positions = [
-            {"id": "p1", "name": "大工", "active": True},
-            {"id": "p2", "name": "助理", "active": True},
-        ]
-        staff = {name: {"id": "staff-" + name, "name": name} for name in ("张岩", "李锦")}
-        client = Client(api)
-        client.login("boss", "pw")
-        record = replay.replay_bill(
-            client,
-            {
-                "bill_no": "B-LINES",
-                "items": "剪发 ¥60",
-                "staff": "剪发：张岩、李锦",
-                "gender": "女",
-                "designated": 0,
-                "customer_kind": "散客",
-                "customer_id": "",
-                "card_type": "",
-                "payments": [{"method": "现金", "amount": Decimal("60.00"), "text": "60"}],
-            },
-            {
-                "items_by_name": {"剪发": item},
-                "staff_by_name": staff,
-                "customer_map": {},
-                "card_map": {},
-                "deals": {},
-            },
-        )
-        self.assertEqual(record["status"], "replayed")
-        self.assertEqual(record["repriced_lines"], 1)
-        self.assertEqual(
-            record["lines"],
-            [{"item": "剪发", "amount": "60.00", "staff": ["张岩", "李锦"], "list_price": "70.00"}],
-        )
+        _state, record = self.replay_single_bill("B-LINES", "剪发 ¥60", "剪发：张岩、李锦", ("张岩", "李锦"), "60.00")
+        self.assertEqual((record["status"], record["repriced_lines"]), ("replayed", 1))
+        self.assertEqual(record["lines"], [{"item": "剪发", "amount": "60.00", "staff": ["张岩", "李锦"], "list_price": "70.00"}])
 
 class FakeReal:
     """假的真实时间：睡眠只把它拨快，不真的等。"""
@@ -3782,14 +2288,25 @@ class RehearsalTests(unittest.TestCase):
         env = dict(line.split("=", 1) for line in text.splitlines())
         return day, rehearse.datetime.fromisoformat(env["DEV_CLOCK_START"])
 
-    def rehearse(self, speed=12, fail_assign=None, imported_card=False, fail_checkout=None):
+    def new_rehearsal(self, speed=12):
         day, start = self.start()
         real = FakeReal()
         clock = rehearse.SimClock(start, speed, real.now, real.sleep)
-        state = RehearsalState(clock, real)
+        return day, clock, real, RehearsalState(clock, real)
+
+    def read_reports(self):
+        return (
+            (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8"),
+            (self.root / "out" / "rehearsal.json").read_text(encoding="utf-8"),
+        )
+
+    def rehearse(self, speed=12, fail_assign=None, imported_card=False, fail_checkout=None, configure=None):
+        day, clock, real, state = self.new_rehearsal(speed)
         state.fail_assign = fail_assign
         state.fail_checkout = fail_checkout
         state.imported_c002_card = imported_card
+        if configure:
+            configure(state)
         result = rehearse.run(
             self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, speed, self.accounts,
             clock=clock, client_factory=lambda api: RehearsalClient(state), sleep=real.sleep, settle_seconds=0,
@@ -3910,8 +2427,7 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(len([c for c in _state.calls if c["op"] == "checkout_orders"]), 3)
         # 轮牌失败不影响成交，当天合计照样对得上。
         self.assertTrue(result["totals_match"])
-        text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
-        raw = (self.root / "out" / "rehearsal.json").read_text(encoding="utf-8")
+        text, raw = self.read_reports()
         for report in (text, raw):
             for secret in ("张岩", "李锦", "浩宇", "老板甲", "合成顾客", "13800138000", "回访 "):
                 self.assertNotIn(secret, report)
@@ -3956,36 +2472,21 @@ class RehearsalTests(unittest.TestCase):
         self.assertRegex([f for f in result["failures"] if f["kind"] == "assign_turn"][0]["detail"], "员工0[4-9]")
 
     def test_zero_principal_card_sale_sends_no_payment_row(self):
-        day, start = self.start()
-        real = FakeReal()
-        clock = rehearse.SimClock(start, 12, real.now, real.sleep)
-        state = RehearsalState(clock, real)
+        _day, clock, _real, state = self.new_rehearsal()
         client = RehearsalClient(state)
         client.login("boss", "pw")
         context = {"customer_map": {"C001": "customer-C001"}, "owner_id": "staff-boss"}
         run = rehearse.Rehearsal(client, clock, rehearse.Masker(), context, "queue-1", {"储值卡A": "type-A"})
         value = {"customer_id": "C001", "card_type": "储值卡A", "amount": Decimal("200"), "actual_income": Decimal("0"), "payment_methods": "微信支付"}
         run.card_sale({"kind": "recharge_card", "value": value})
-        value = dict(value, actual_income=Decimal("50"), amount=Decimal("50"))
-        run.card_sale({"kind": "recharge_card", "value": value})
+        run.card_sale({"kind": "recharge_card", "value": dict(value, actual_income=Decimal("50"), amount=Decimal("50"))})
         sent = [sale for sale in state.sales if sale["op"] == "recharge_card"]
-        self.assertEqual(sent[0]["principal"], "0.00")
-        self.assertEqual(sent[0]["bonus"], "200.00")
-        self.assertEqual(sent[0]["payments"], [])
+        self.assertEqual((sent[0]["principal"], sent[0]["bonus"], sent[0]["payments"]), ("0.00", "200.00", []))
         self.assertEqual(sent[1]["payments"], [{"method": "wechat", "amount": "50.00"}])
 
     def test_staff_missing_from_system_roster_is_not_leaked(self):
-        day, start = self.start()
-        real = FakeReal()
-        clock = rehearse.SimClock(start, 12, real.now, real.sleep)
-        state = RehearsalState(clock, real)
-        state.staff_rows = [row for row in state.staff_rows if row["name"] != "李锦"]
-        rehearse.run(
-            self.db, "http://unused", "boss", "pw", self.scheme, self.root / "out", day, 12, self.accounts,
-            clock=clock, client_factory=lambda api: RehearsalClient(state), sleep=real.sleep, settle_seconds=0,
-        )
-        text = (self.root / "out" / "rehearsal.md").read_text(encoding="utf-8")
-        raw = (self.root / "out" / "rehearsal.json").read_text(encoding="utf-8")
+        self.rehearse(configure=lambda s: setattr(s, "staff_rows", [r for r in s.staff_rows if r["name"] != "李锦"]))
+        text, raw = self.read_reports()
         self.assertIn(rehearse.UNKNOWN_STAFF_DETAIL, raw)
         for report in (text, raw):
             self.assertNotIn("李锦", report)
@@ -4337,6 +2838,23 @@ class HistoryTests(unittest.TestCase):
         sql = history.build_sql(result)
         self.assertEqual(sql.count("INSERT INTO checkouts"), 2)
 
+    def run_history(self, context=None, **kwargs):
+        psql = FakePsql(history_context() if context is None else context)
+        summary = history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient(), **kwargs)
+        return summary, psql
+
+    def run_cli(self, *extra, context=None):
+        psql = FakePsql(history_context() if context is None else context)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(history, "Psql", lambda container: psql), \
+                mock.patch.object(history, "Client", lambda api: FakeHistoryClient()), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw", *extra])
+        return code, out.getvalue(), err.getvalue(), psql
+
+    def decode_day_close_system(self, row):
+        return json.loads(row[4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+
     def test_run_refuses_when_orders_already_exist(self):
         psql = FakePsql(history_context(orders=3))
         with self.assertRaises(history.HistoryError) as caught:
@@ -4345,11 +2863,9 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(psql.scripts, [])
 
     def test_run_executes_one_script_and_reports_counts_only(self):
-        psql = FakePsql(history_context())
-        summary = history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient())
+        summary, psql = self.run_history()
         self.assertEqual(len(psql.scripts), 1)
-        self.assertEqual(summary["shift_days"], 81)
-        self.assertEqual(summary["imported_last_day"], "2026-11-30")
+        self.assertEqual((summary["shift_days"], summary["imported_last_day"]), (81, "2026-11-30"))
         text = history.format_summary(summary)
         for secret in ("老板甲", "张岩", "C001", CUSTOMER):
             self.assertNotIn(secret, text)
@@ -4364,13 +2880,9 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(psql.scripts, [])
 
     def test_cli_visits_reports_failure_exit_code(self):
-        err = io.StringIO()
-        with mock.patch.object(history, "Psql", lambda container: FakePsql(history_context(orders=1))), mock.patch.object(
-            history, "Client", lambda api: FakeHistoryClient()
-        ), contextlib.redirect_stderr(err):
-            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw"])
+        code, _out, err, _psql = self.run_cli(context=history_context(orders=1))
         self.assertEqual(code, 1)
-        self.assertIn("dev.sh reset --real", err.getvalue())
+        self.assertIn("dev.sh reset --real", err)
 
     def test_payment_method_mapping(self):
         cases = [
@@ -4485,7 +2997,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(closes[0][6:10], ["110.00", "0.01", "0.00", "0.00"])
         self.assertEqual(closes[0][10], "'" + history.DAY_CLOSE_PAYMENTS_NOTE + "'")
         self.assertEqual(closes[1][6:10], ["0.00", "0.00", "100.00", "88.00"])
-        sys0 = json.loads(closes[0][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+        sys0 = self.decode_day_close_system(closes[0])
         self.assertEqual(sys0["checkout_count"], 3)
         self.assertEqual(sys0["guest_visits"], "3.0000")
         self.assertEqual({m["method"]: m["amount"] for m in sys0["on_site"]}, {"cash": "110.00", "unionpay": "0.01", "wechat": "0.00", "alipay": "0.00"})
@@ -4597,8 +3109,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(closes), 2)
         self.assertEqual(closes[0][6:10], ["70.00", "0.00", "0.00", "0.00"])
         self.assertEqual(closes[1][6:10], ["0.00", "0.00", "0.00", "0.00"])
-        sys0 = json.loads(closes[0][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
-        sys1 = json.loads(closes[1][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+        sys0 = self.decode_day_close_system(closes[0])
+        sys1 = self.decode_day_close_system(closes[1])
         self.assertEqual({m["method"]: m["amount"] for m in sys0["on_site"]}, {"cash": "70.00", "unionpay": "0.00", "wechat": "0.00", "alipay": "0.00"})
         self.assertEqual({m["method"]: m["amount"] for m in sys0["non_site"]}["groupbuy"], "198.00")
         self.assertEqual({m["method"]: m["amount"] for m in sys1["non_site"]}["groupbuy"], "99.00")
@@ -4675,47 +3187,27 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(by_no["B104"]["payment_methods"], "现金")
 
         # 默认模式：不写收款/客次/业绩，不写散客/团购
-        psql_default = FakePsql(history_context())
-        out_default = io.StringIO()
-        with mock.patch.object(history, "Psql", lambda container: psql_default), mock.patch.object(
-            history, "Client", lambda api: FakeHistoryClient()
-        ), contextlib.redirect_stdout(out_default):
-            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw"])
+        code, _out, _err, psql_default = self.run_cli()
         self.assertEqual(code, 0)
-        self.assertNotIn("order_payments", psql_default.scripts[0])
-        self.assertNotIn("guest_visits", psql_default.scripts[0])
-        self.assertNotIn("performance_entries", psql_default.scripts[0])
-        self.assertNotIn("groupbuy_deals", psql_default.scripts[0])
-        self.assertNotIn("coupon_redemptions", psql_default.scripts[0])
+        for forbidden in ("order_payments", "guest_visits", "performance_entries", "groupbuy_deals", "coupon_redemptions"):
+            self.assertNotIn(forbidden, psql_default.scripts[0])
 
         # --with-payments 模式：写入散客、团购核销、收款/客次/业绩，零 PII，不碰卡流水
-        psql_paid = FakePsql(history_context())
-        out_paid = io.StringIO()
-        with mock.patch.object(history, "Psql", lambda container: psql_paid), mock.patch.object(
-            history, "Client", lambda api: FakeHistoryClient()
-        ), contextlib.redirect_stdout(out_paid):
-            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw", "--with-payments"])
+        code, out_paid, _err, psql_paid = self.run_cli("--with-payments")
         self.assertEqual(code, 0)
         script = psql_paid.scripts[0]
-        self.assertIn("INSERT INTO customers", script)
-        self.assertIn("INSERT INTO groupbuy_deals", script)
-        self.assertIn("INSERT INTO coupon_redemptions", script)
-        self.assertIn("INSERT INTO order_payments", script)
-        self.assertIn("UPDATE coupon_redemptions", script)
-        self.assertIn("INSERT INTO guest_visits", script)
-        self.assertIn("INSERT INTO performance_entries", script)
-        self.assertIn("'groupbuy'", script)
-        self.assertIn("'meituan'", script)
-        self.assertIn("'douyin'", script)
-        self.assertIn("'alipay'", script)
-        self.assertIn("'cash'", script)
-        self.assertNotIn("card_ledger", script)
-        self.assertNotIn("card_count_ledger", script)
-        self.assertIn("payment_rows", out_paid.getvalue())
-        self.assertIn("walkin_customer_rows", out_paid.getvalue())
-        self.assertIn("coupon_redemption_rows", out_paid.getvalue())
+        for expected in (
+            "INSERT INTO customers", "INSERT INTO groupbuy_deals", "INSERT INTO coupon_redemptions",
+            "INSERT INTO order_payments", "UPDATE coupon_redemptions", "INSERT INTO guest_visits",
+            "INSERT INTO performance_entries", "'groupbuy'", "'meituan'", "'douyin'", "'alipay'", "'cash'",
+        ):
+            self.assertIn(expected, script)
+        for forbidden in ("card_ledger", "card_count_ledger"):
+            self.assertNotIn(forbidden, script)
+        for expected in ("payment_rows", "walkin_customer_rows", "coupon_redemption_rows"):
+            self.assertIn(expected, out_paid)
         for secret in ("老板甲", "张岩", "C001", CUSTOMER):
-            self.assertNotIn(secret, out_paid.getvalue())
+            self.assertNotIn(secret, out_paid)
 
     def test_dev_sh_rejects_with_payments_without_visits(self):
         import subprocess
@@ -5005,10 +3497,13 @@ class LoadtestTests(unittest.TestCase):
         conn.commit()
         conn.close()
 
-    def smoke(self, **kwargs):
+    def new_state(self):
         real = FakeReal()
         clock = rehearse.SimClock(rehearse.parse_clock("2026-10-10 09:00:00"), 1, real.now, real.sleep)
-        return self.smoke_with(LoadState(clock, real), **kwargs)
+        return LoadState(clock, real)
+
+    def smoke(self, **kwargs):
+        return self.smoke_with(self.new_state(), **kwargs)
 
     def smoke_with(self, state, **kwargs):
         state.fail_op = kwargs.pop("fail_op", None)
@@ -5043,19 +3538,11 @@ class LoadtestTests(unittest.TestCase):
         self.assertNotIn("合成顾客", out.getvalue())
 
     def test_unparseable_times_are_counted_and_too_many_abort(self):
+        self.assertEqual(loadtest.peak_from_archive(self.db)["bills_unparsed_time"], 0)
+        execute(self.db, "UPDATE archive_visits SET occurred_at = '时间不详' WHERE bill_no = 'LT099'")
         peak = loadtest.peak_from_archive(self.db)
-        self.assertEqual(peak["bills_unparsed_time"], 0)
-        conn = sqlite3.connect(self.db)
-        conn.execute("UPDATE archive_visits SET occurred_at = '时间不详' WHERE bill_no = 'LT099'")
-        conn.commit()
-        conn.close()
-        peak = loadtest.peak_from_archive(self.db)
-        self.assertEqual(peak["bills_unparsed_time"], 1)
-        self.assertEqual(peak["counts"]["checkout"], 6)
-        conn = sqlite3.connect(self.db)
-        conn.execute("UPDATE archive_visits SET occurred_at = '时间不详'")
-        conn.commit()
-        conn.close()
+        self.assertEqual((peak["bills_unparsed_time"], peak["counts"]["checkout"]), (1, 6))
+        execute(self.db, "UPDATE archive_visits SET occurred_at = '时间不详'")
         with self.assertRaisesRegex(RuntimeError, "时间解析不了.*HH:MM:SS"):
             loadtest.peak_from_archive(self.db)
 
@@ -5141,9 +3628,7 @@ class LoadtestTests(unittest.TestCase):
         self.assertFalse((self.root / "out" / "loadtest.json").exists())
 
     def test_card_bills_fall_back_to_cash_without_cards(self):
-        real = FakeReal()
-        clock = rehearse.SimClock(rehearse.parse_clock("2026-10-10 09:00:00"), 1, real.now, real.sleep)
-        state = LoadState(clock, real)
+        state = self.new_state()
         state.cards_available = False
         result, _ = self.smoke_with(state)
         self.assertEqual(result["bills"]["by_kind_actual"].get("card", 0), 0)

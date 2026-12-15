@@ -899,12 +899,6 @@ def changed_path_statuses(ref):
     return whole, modified
 
 
-def changed_paths(ref):
-    """Return changed paths, including both sides of renames and copies."""
-    whole, modified = changed_path_statuses(ref)
-    return whole | modified
-
-
 def changed_lines(ref, paths, whole, modified):
     """Return changed new-side line ranges per path; None means the whole file."""
     ranges_by_path = {}

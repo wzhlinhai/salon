@@ -1,4 +1,5 @@
 """Tooling tests: no Go toolchain, Docker, or network required."""
+from contextlib import contextmanager
 import importlib.util
 import io
 import json
@@ -53,6 +54,12 @@ def tearDownModule():
         shutil.rmtree(TEST_TEMP_ROOT, ignore_errors=True)
 
 
+@contextmanager
+def temp_root(dir=None):
+    with tempfile.TemporaryDirectory(dir=dir) as folder:
+        yield Path(folder)
+
+
 def relaxed_disk_headroom():
     """Let subprocess tests run on CI filesystems with less than 20 GB free."""
     return patch.dict(os.environ, {mutchecks.DISK_HEADROOM_ENV: '1'})
@@ -81,27 +88,127 @@ def commit_fixture(root):
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    return path
 
 
-def bin_dir_env(binary):
-    return {'PATH': str(binary) + os.pathsep + os.environ['PATH']}
+def write_exec(path, content):
+    write(path, content)
+    path.chmod(0o755)
+    return path
+
+
+def bin_dir_env(binary, base=None):
+    source = os.environ if base is None else base
+    return {'PATH': str(binary) + os.pathsep + source['PATH']}
+
+
+def env_without(*keys, **extra):
+    env = {key: value for key, value in os.environ.items() if key not in keys}
+    env.update(extra)
+    return env
+
+
+def go_entry(name='guard', file='guard', original='original', replacement='mutated',
+             guards=('TestGuard',), packages=('a',), step='1'):
+    return dict(kind='go', step=step, name=name, file=file, original=original,
+                replacement=replacement, guards=list(guards), packages=list(packages))
 
 
 def migration_entry(name, file, original):
-    return dict(kind='go', step='1', name=name, file=file, original=original,
-                replacement=original + ' -- mutated', guards=['TestGuard'], packages=['a'])
+    return go_entry(name=name, file=file, original=original, replacement=original + ' -- mutated')
 
 
-def query_entry(name, file, original):
-    return migration_entry(name, file, original)
+query_entry = migration_entry
+
+
+def write_manifest(root, entries, rel='.dev/codex/a/manifest.py'):
+    return write(root / rel, entries if isinstance(entries, str) else 'ENTRIES = ' + repr(entries))
+
+
+def invoke_main(root, *args, free=1 << 40, disk_usage=None):
+    usage = (patch.object(mutchecks.shutil, 'disk_usage', side_effect=disk_usage)
+             if disk_usage is not None else
+             patch.object(mutchecks.shutil, 'disk_usage', return_value=Mock(free=free)))
+    with patch.object(mutchecks, 'ROOT', root), \
+            patch.object(mutchecks, 'SharedServers', FakeSharedServers), \
+            patch.object(sys, 'argv', ['mutchecks.py', *args]), \
+            patch('sys.stdout', new=io.StringIO()) as output, \
+            patch('sys.stderr', new=io.StringIO()) as error, usage:
+        code = mutchecks.main()
+    return code, output.getvalue(), error.getvalue()
+
+
+def copy_mutcheck_sh(root):
+    target = root / 'backend/scripts/mutcheck.sh'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(__file__).with_name('mutcheck.sh'), target)
+    return target
+
+
+def setup_shell_fixture(root, go_body=None, target='guard.go', content='original'):
+    script = copy_mutcheck_sh(root)
+    target_path = write(root / target, content)
+    if go_body is not None:
+        write_exec(root / 'bin/go', go_body)
+    return script, target_path
+
+
+def setup_worker_repo(root, worker_script, guard_text='original', with_manifest=True, with_logs=True):
+    init_repo(root)
+    write(root / 'guard', guard_text)
+    write(root / 'backend/scripts/mutchecks.py', worker_script)
+    stage_fixture(root)
+    manifest = write_manifest(root, [], 'manifest.py') if with_manifest else None
+    logs = root / 'logs'
+    if with_logs:
+        logs.mkdir(exist_ok=True)
+    return manifest, logs
+
+
+def build_signal_fixture(root, manifests=('a',), patch_script=None, commit=False):
+    init_repo(root)
+    text = Path(mutchecks.__file__).read_text()
+    text = text.replace('selected = affected_entries(selected, args.since, summary=summary, whole_file=args.whole_file)', 'selected = selected')
+    text = text.replace('selected = affected_entries(selected, args.since, whole_file=args.whole_file)', 'selected = selected')
+    if patch_script is not None:
+        text = patch_script(text)
+    script = write(root / 'backend/scripts/mutchecks.py', text)
+    write_exec(root / 'backend/scripts/mutcheck.sh',
+               '#!/bin/bash\nprintf mutated > "$3"\nmkdir -p .dev\ntouch .dev/ready\nsleep 30\n')
+    write(root / 'guard', 'original')
+    (commit_fixture if commit else stage_fixture)(root)
+    write_exec(root / 'bin/go', '#!/bin/sh\nexit 0\n')
+    entry = go_entry()
+    for name in manifests:
+        write_manifest(root, [entry], f'.dev/codex/{name}/manifest.py')
+    return script
+
+
+def wait_for_path(path, process, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not path.exists() and process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return path.exists()
+
+
+def second_check_low_disk():
+    checks = []
+
+    def disk_usage(path):
+        checks.append(path)
+        return Mock(free=(1 << 40) if len(checks) == 1 else mutchecks.DISK_HEADROOM - 1)
+
+    return disk_usage
+
+
+def removed_containers(log_path):
+    return [call for call in log_path.read_text().splitlines() if call.startswith('rm -f')]
 
 
 class ManifestTests(unittest.TestCase):
     def load(self, source):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'manifest.py'
-            path.write_text(source)
-            return mutchecks.load_manifest(path)
+        with temp_root() as root:
+            return mutchecks.load_manifest(write(root / 'manifest.py', source))
 
     def test_allowed_forms(self):
         values = self.load('''"""Data only."""
@@ -136,11 +243,10 @@ class ManifestEditTests(unittest.TestCase):
         self.path = self.root / 'manifest.py'
         self.value = self.root / 'value'
         (self.root / 'guard').write_text('原文\n')
-        self.entry = dict(kind='go', step='1', name='guard', file='guard',
-                          original='原文', replacement='changed', guards=['TestGuard'], packages=['a'])
+        self.entry = go_entry(original='原文', replacement='changed')
 
     def invoke(self, *args):
-        return AllManifestTests().invoke(self.root, *args)
+        return invoke_main(self.root, *args)
 
     def test_set_preserves_other_bytes_in_each_literal_form(self):
         for form in ('ENTRIES = [{entry}]', 'ENTRIES = []\nENTRIES += [{entry}]',
@@ -233,34 +339,22 @@ class ManifestEditTests(unittest.TestCase):
 
 
 class AllManifestTests(unittest.TestCase):
-    def invoke(self, root, *args, free=1 << 40, disk_usage=None):
-        usage = (patch.object(mutchecks.shutil, 'disk_usage', side_effect=disk_usage)
-                 if disk_usage is not None else
-                 patch.object(mutchecks.shutil, 'disk_usage', return_value=Mock(free=free)))
-        with patch.object(mutchecks, 'ROOT', root), patch.object(mutchecks, 'SharedServers', FakeSharedServers), patch.object(sys, 'argv', ['mutchecks.py', *args]), patch('sys.stdout', new=io.StringIO()) as output, patch('sys.stderr', new=io.StringIO()) as error, usage:
-            code = mutchecks.main()
-        return code, output.getvalue(), error.getvalue()
-
     def test_requires_since_for_real_runs_and_rejects_names(self):
         for args in ([], ['--jobs', '2'], ['--whole-file'], ['--locate', '--whole-file'],
                      ['--since', 'main', 'unknown'],
                      ['--since', 'main', 'unknown', 'other']):
-            with self.subTest(args=args), tempfile.TemporaryDirectory() as folder:
+            with self.subTest(args=args), temp_root() as root:
                 with self.assertRaises(SystemExit) as raised:
-                    self.invoke(Path(folder), *args)
+                    invoke_main(root, *args)
                 self.assertEqual(raised.exception.code, 2)
 
     def test_runs_selected_entries_in_path_order_with_separate_logs(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifests = []
-            for name in ('b', 'a', 'empty'):
-                manifest = root / '.dev/codex' / name / 'manifest.py'
-                manifest.parent.mkdir(parents=True)
-                entries = [dict(kind='go', step='1', name=name, file='guard', guards=['TestGuard'], packages=['a']),
-                           dict(kind='go', step='1', name='unselected')]
-                manifest.write_text('ENTRIES = ' + repr(entries))
-                manifests.append(manifest)
+        with temp_root() as root:
+            manifests = [
+                write_manifest(root, [go_entry(name=name), dict(kind='go', step='1', name='unselected')],
+                               f'.dev/codex/{name}/manifest.py')
+                for name in ('b', 'a', 'empty')
+            ]
             seen = []
 
             def select(entries, ref, **kwargs):
@@ -276,8 +370,9 @@ class AllManifestTests(unittest.TestCase):
                     mutchecks.result_line(f"1 {entries[0]['name']} exit=0 {status}", results)
                 return 1
 
-            with patch.object(mutchecks, 'affected_entries', side_effect=select), patch.object(mutchecks, 'run_queue', side_effect=run):
-                code, output, error = self.invoke(root, '--since', 'main', '--jobs', '8')
+            with patch.object(mutchecks, 'affected_entries', side_effect=select), \
+                    patch.object(mutchecks, 'run_queue', side_effect=run):
+                code, output, error = invoke_main(root, '--since', 'main', '--jobs', '8')
             self.assertEqual(code, 1)
             self.assertEqual(seen, sorted(manifests[:2]))
             self.assertEqual(output.splitlines()[-1], 'total selected=2 passed=1 failed=1 environment=0')
@@ -293,29 +388,23 @@ class AllManifestTests(unittest.TestCase):
                  (None, '4', 4, None),
                  (None, '2', 2, None)]
         for cap, requested, expected, notice in cases:
-            with self.subTest(cap=cap, requested=requested), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                manifest = root / '.dev/codex/a/manifest.py'
-                manifest.parent.mkdir(parents=True)
-                entry = dict(kind='go', step='1', name='guard', file='guard',
-                             original='original', replacement='mutated',
-                             guards=['TestGuard'], packages=['a'])
-                manifest.write_text('ENTRIES = ' + repr([entry]))
+            with self.subTest(cap=cap, requested=requested), temp_root() as root:
+                entry = go_entry()
+                write_manifest(root, [entry])
                 seen = []
 
                 def queue(groups, jobs, **kwargs):
                     seen.append(jobs)
-                    for entries, manifest, logs, results in groups:
-                        for entry in entries:
-                            mutchecks.result_line(
-                                f"{entry['step']} {entry['name']} exit=0 PASS", results)
+                    for entries, _, _, results in groups:
+                        for item in entries:
+                            mutchecks.result_line(f"{item['step']} {item['name']} exit=0 PASS", results)
                     return 0
 
                 env = {} if cap is None else {mutchecks.MAX_JOBS_ENV: cap}
                 with patch.dict(os.environ, env, clear=True), \
                         patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
                         patch.object(mutchecks, 'run_queue', side_effect=queue):
-                    code, output, error = self.invoke(root, '--since', 'main', '--jobs', requested)
+                    code, _, error = invoke_main(root, '--since', 'main', '--jobs', requested)
                 self.assertEqual(seen, [expected])
                 self.assertEqual(code, 0, error)
                 if notice:
@@ -324,33 +413,25 @@ class AllManifestTests(unittest.TestCase):
                     self.assertNotIn('超过上限', error)
 
     def single_manifest_fixture(self, worker_exit):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            (root / 'guard').write_text('original')
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(
+        with temp_root() as root:
+            worker = (
                 "import pathlib, sys\n"
                 "logs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
                 "(logs / 'results.log').write_text('1 guard exit=0 caught=TestGuard restored=True PASS\\n')\n"
                 f"pathlib.Path({str(root / 'go-finished')!r}).touch()\n"
                 f"sys.exit({worker_exit})\n")
-            stage_fixture(root)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entries = [dict(kind='e2e', step='1', name='browser', file='guard'),
-                       dict(kind='go', step='1', name='guard', file='guard',
-                            guards=['TestGuard'], packages=['a'])]
-            manifest.write_text('ENTRIES = ' + repr(entries))
+            setup_worker_repo(root, worker, with_manifest=False, with_logs=False)
+            manifest = write_manifest(root, [dict(kind='e2e', step='1', name='browser', file='guard'), go_entry()])
 
             def e2e(entry, logs, results):
                 self.assertTrue((root / 'go-finished').exists(), 'e2e ran before Go')
                 mutchecks.result_line('1 browser exit=1/0 caught=Guard restored=True PASS', results)
                 return True, True
 
-            with patch.object(mutchecks, 'affected_entries', side_effect=lambda entries, ref, **kwargs: entries), patch.object(mutchecks, 'baseline', return_value=True) as baseline, patch.object(mutchecks, 'run_e2e', side_effect=e2e):
-                code, output, error = self.invoke(root, '--since', 'main', '--jobs', '1')
+            with patch.object(mutchecks, 'affected_entries', side_effect=lambda entries, ref, **kwargs: entries), \
+                    patch.object(mutchecks, 'baseline', return_value=True) as baseline, \
+                    patch.object(mutchecks, 'run_e2e', side_effect=e2e):
+                code, output, error = invoke_main(root, '--since', 'main', '--jobs', '1')
             baseline.assert_called_once()
             logs = next(manifest.parent.glob('mutchecks-*'))
             self.assertFalse((root / '.dev/mutcheck-gocache').exists())
@@ -372,30 +453,25 @@ class AllManifestTests(unittest.TestCase):
         self.assertNotIn('1 guard exit=0', results)
 
     def test_union_baseline_failure_blocks_all_manifests(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            entries = [dict(kind='go', step='1', name='guard', guards=['TestGuard'], packages=['a'])]
+        with temp_root() as root:
+            entries = [go_entry()]
             for name in ('a', 'b'):
-                manifest = root / '.dev/codex' / name / 'manifest.py'
-                manifest.parent.mkdir(parents=True)
-                manifest.write_text('ENTRIES = ' + repr(entries))
-            with patch.object(mutchecks, 'affected_entries', return_value=entries), patch.object(mutchecks, 'baseline', return_value=False) as baseline, patch.object(mutchecks, 'run_go') as mutate:
-                code, output, _ = self.invoke(root, '--since', 'main')
+                write_manifest(root, entries, f'.dev/codex/{name}/manifest.py')
+            with patch.object(mutchecks, 'affected_entries', return_value=entries), \
+                    patch.object(mutchecks, 'baseline', return_value=False) as baseline, \
+                    patch.object(mutchecks, 'run_go') as mutate:
+                code, output, _ = invoke_main(root, '--since', 'main')
             self.assertEqual(baseline.call_count, 1)
             mutate.assert_not_called()
             self.assertEqual(code, 1)
             self.assertIn('total selected=2 passed=0 failed=2', output)
 
     def test_stale_cache_dirs_are_removed_before_the_run(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             stale = root / '.dev/mutcheck-gocache/killed-run'
-            stale.mkdir(parents=True)
-            (stale / 'entry').write_text('stale')
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
+            write(stale / 'entry', 'stale')
+            entry = go_entry()
+            write_manifest(root, [entry])
             observed = []
 
             def run_baseline(entries, logs, results, **kwargs):
@@ -406,64 +482,45 @@ class AllManifestTests(unittest.TestCase):
             with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
                     patch.object(mutchecks, 'baseline', side_effect=run_baseline), \
                     patch.object(mutchecks, 'run_go') as mutate:
-                code, _, _ = self.invoke(root, '--since', 'main')
+                code, _, _ = invoke_main(root, '--since', 'main')
             self.assertEqual(code, 1)
             self.assertEqual(observed, [(False, True)])
             mutate.assert_not_called()
             self.assertFalse((root / '.dev/mutcheck-gocache').exists())
 
     def test_locate_and_broken_manifest_continue_and_report_totals(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             for name, source in [('a', 'ENTRIES = missing'), ('b', "ENTRIES = [{'step':'1', 'name':'guard'}]")]:
-                manifest = root / '.dev/codex' / name / 'manifest.py'
-                manifest.parent.mkdir(parents=True)
-                manifest.write_text(source)
+                write_manifest(root, source, f'.dev/codex/{name}/manifest.py')
             with patch.object(mutchecks, 'locate') as locate:
-                code, output, error = self.invoke(root, '--locate')
+                code, output, error = invoke_main(root, '--locate')
             locate.assert_called_once_with(dict(step='1', name='guard'))
             self.assertEqual(code, 1)
             self.assertIn('total selected=1 passed=1 failed=1', output)
             self.assertIn('only literal', error)
 
     def test_locate_does_not_create_or_remove_run_caches(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             stale = root / '.dev/mutcheck-gocache/run-existing'
-            stale.mkdir(parents=True)
-            (stale / 'keep').write_text('keep')
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
-            (root / 'guard').write_text('original')
-            code, output, error = self.invoke(root, '--locate')
+            write(stale / 'keep', 'keep')
+            write_manifest(root, [go_entry()])
+            write(root / 'guard', 'original')
+            code, output, error = invoke_main(root, '--locate')
             self.assertEqual(code, 0, error)
             self.assertTrue((stale / 'keep').exists())
-            self.assertEqual([path.name for path in (root / '.dev/mutcheck-gocache').iterdir()],
-                             ['run-existing'])
+            self.assertEqual([path.name for path in (root / '.dev/mutcheck-gocache').iterdir()], ['run-existing'])
             self.assertIn('total selected=1 passed=1 failed=0', output)
 
-    def test_locate_does_not_take_the_heavy_lock(self):
-        with tempfile.TemporaryDirectory() as folder:
-            with patch.object(mutchecks, 'acquire_heavy_lock') as acquire:
-                code, output, error = self.invoke(Path(folder), '--locate')
-            acquire.assert_not_called()
-            self.assertEqual(code, 0, error)
-
-    def test_worker_logs_does_not_take_the_heavy_lock(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
+    def test_locate_and_worker_logs_do_not_take_the_heavy_lock(self):
+        with temp_root() as root:
+            manifest = write_manifest(root, [], 'manifest.py')
             logs = root / 'logs'
             logs.mkdir()
-            with patch.object(mutchecks, 'acquire_heavy_lock') as acquire:
-                code, output, error = self.invoke(root, str(manifest), '--worker-logs', str(logs))
-            acquire.assert_not_called()
-            self.assertEqual(code, 0, error)
+            for args in (('--locate',), (str(manifest), '--worker-logs', str(logs))):
+                with self.subTest(args=args), patch.object(mutchecks, 'acquire_heavy_lock') as acquire:
+                    code, _, error = invoke_main(root, *args)
+                acquire.assert_not_called()
+                self.assertEqual(code, 0, error)
 
 
 class SelectionTests(unittest.TestCase):
@@ -540,34 +597,29 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('m-alpha', selected)
         self.assertIn('m-beta', selected)
 
-    def test_adding_a_query_block_selects_no_existing_query(self):
-        write(self.queries / 'alpha.sql',
-              (self.queries / 'alpha.sql').read_text() + '-- name: ListAlpha :many\nSELECT id FROM alpha;\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, set())
-
-    def test_editing_a_query_block_selects_only_that_block(self):
-        path = self.queries / 'alpha.sql'
-        write(path, path.read_text().replace('RETURNING *;', 'RETURNING id;'))
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'q-alpha-insert'})
-
-    def test_editing_the_query_file_header_selects_the_whole_file(self):
-        path = self.queries / 'alpha.sql'
-        write(path, '-- header comment\n' + path.read_text())
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'q-alpha', 'q-alpha-insert'})
+    def test_query_file_edits(self):
+        cases = [
+            ('add_block', 'alpha.sql', lambda text: text + '-- name: ListAlpha :many\nSELECT id FROM alpha;\n', set()),
+            ('edit_block', 'alpha.sql', lambda text: text.replace('RETURNING *;', 'RETURNING id;'), {'q-alpha-insert'}),
+            ('edit_header', 'alpha.sql', lambda text: '-- header comment\n' + text, {'q-alpha', 'q-alpha-insert'}),
+            ('other_file', 'beta.sql', lambda text: text + '-- changed\n', {'q-beta'}),
+        ]
+        for label, filename, transform, expected in cases:
+            with self.subTest(case=label):
+                path = self.queries / filename
+                before = path.read_text()
+                try:
+                    write(path, transform(before))
+                    selected, _ = self.affected()
+                    self.assertEqual(selected, expected)
+                finally:
+                    write(path, before)
 
     def test_untracked_query_file_is_selected_as_a_whole(self):
         write(self.queries / 'gamma.sql', '-- name: GetGamma :one\nSELECT * FROM gamma;\n')
         gamma = query_entry('q-gamma', 'backend/internal/db/queries/gamma.sql', 'SELECT * FROM gamma;')
         selected, _ = self.affected([gamma])
         self.assertEqual(selected, {'q-gamma'})
-
-    def test_another_query_file_does_not_select_a_query(self):
-        write(self.queries / 'beta.sql', (self.queries / 'beta.sql').read_text() + '-- changed\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'q-beta'})
 
     def test_unattributable_statement_selects_every_migration_and_query(self):
         write(self.migrations / '00002_function.sql',
@@ -582,27 +634,24 @@ class SelectionTests(unittest.TestCase):
         write(self.migrations / '00003_odd.sql', "COMMENT ON COLUMN missing.column IS 'x';\n")
         commit_fixture(self.root)
         write(self.migrations / '00002_change.sql', 'ALTER TABLE alpha ADD COLUMN name text;\n')
-        with patch.object(mutchecks, 'ROOT', self.root), patch('sys.stderr', new=io.StringIO()):
-            selected = mutchecks.affected_entries(self.entries + [odd], 'HEAD')
-        self.assertIn('m-odd', {entry['name'] for entry in selected})
+        selected, _ = self.affected(self.entries + [odd])
+        self.assertIn('m-odd', selected)
 
     def test_down_section_tables_count(self):
         delta = migration_entry('m-delta', 'backend/internal/db/migrations/00001_alpha.sql',
                                 'DROP TABLE beta;')
         write(self.migrations / '00002_change.sql',
               '-- +goose Up\nCREATE TABLE gamma (id int);\n-- +goose Down\nDROP TABLE beta;\n')
-        with patch.object(mutchecks, 'ROOT', self.root), patch('sys.stderr', new=io.StringIO()):
-            selected = mutchecks.affected_entries([delta], 'HEAD')
-        self.assertEqual([entry['name'] for entry in selected], ['m-delta'])
+        selected, _ = self.affected([delta])
+        self.assertEqual(selected, {'m-delta'})
 
     def test_drop_table_named_in_the_original_is_used(self):
         drop = migration_entry('m-drop', 'backend/internal/db/migrations/00004_drop.sql', 'DROP TABLE beta;')
         write(self.migrations / '00004_drop.sql', 'DROP TABLE beta;\n')
         commit_fixture(self.root)
         write(self.migrations / '00005_change.sql', 'ALTER TABLE alpha ADD COLUMN name text;\n')
-        with patch.object(mutchecks, 'ROOT', self.root), patch('sys.stderr', new=io.StringIO()):
-            selected = mutchecks.affected_entries([drop], 'HEAD')
-        self.assertEqual(selected, [])
+        selected, _ = self.affected([drop])
+        self.assertEqual(selected, set())
 
     def test_reference_target_selects_a_foreign_key_protection(self):
         fk = migration_entry(
@@ -612,9 +661,8 @@ class SelectionTests(unittest.TestCase):
               'ALTER TABLE order_items ADD CONSTRAINT fk FOREIGN KEY (order_id) REFERENCES orders (id);\n')
         commit_fixture(self.root)
         write(self.migrations / '00007_change.sql', 'ALTER TABLE orders ADD COLUMN name text;\n')
-        with patch.object(mutchecks, 'ROOT', self.root), patch('sys.stderr', new=io.StringIO()):
-            selected = mutchecks.affected_entries([fk], 'HEAD')
-        self.assertEqual([entry['name'] for entry in selected], ['m-fk'])
+        selected, _ = self.affected([fk])
+        self.assertEqual(selected, {'m-fk'})
 
     def test_unresolvable_query_tables_need_a_changed_migration(self):
         unknown = query_entry('q-unknown', 'backend/internal/db/queries/unknown.sql',
@@ -733,8 +781,8 @@ func TestOtherPackage(t *testing.T) {
 
     @staticmethod
     def entry(name, file, original, guards, package):
-        return dict(kind='go', step='1', name=name, file=file, original=original,
-                    replacement=original + ' // mutated', guards=guards, packages=[package])
+        return go_entry(name=name, file=file, original=original,
+                        replacement=original + ' // mutated', guards=guards, packages=[package])
 
     def affected(self, entries=None, whole_file=False, summary=None):
         original_run = subprocess.run
@@ -757,15 +805,27 @@ func TestOtherPackage(t *testing.T) {
         path = self.demo / name
         path.write_text(path.read_text().replace(old, new))
 
-    def test_edit_inside_protected_function_selects_it(self):
-        self.edit('demo.go', 'func Guarded() string {\n', 'func Guarded() string {\n\t_ = "changed"\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded'})
+    @contextmanager
+    def edited(self, name, transform):
+        path = self.demo / name
+        before = path.read_text()
+        try:
+            path.write_text(transform(before))
+            yield
+        finally:
+            path.write_text(before)
 
-    def test_edit_in_another_function_does_not_select_the_protected_entry(self):
-        self.edit('demo.go', 'func Other() string {\n', 'func Other() string {\n\t_ = "changed"\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'other'})
+    def test_demo_go_declaration_edits(self):
+        cases = [
+            ('protected_func', 'func Guarded() string {\n', 'func Guarded() string {\n\t_ = "changed"\n', {'guarded'}),
+            ('other_func', 'func Other() string {\n', 'func Other() string {\n\t_ = "changed"\n', {'other'}),
+            ('doc_comment', '// Guarded doc.', '// Guarded docs.', {'guarded'}),
+            ('deletion_after_brace', 'var afterGuarded = true\n', '', {'guarded'}),
+        ]
+        for label, old, new, expected in cases:
+            with self.subTest(case=label), self.edited('demo.go', lambda text, o=old, n=new: text.replace(o, n)):
+                selected, _ = self.affected()
+                self.assertEqual(selected, expected)
 
     def test_import_edit_selects_nothing_and_reports_the_skipped_count(self):
         self.edit('demo.go', '\t"fmt"\n', '\t"fmt"\n\t"strings"\n')
@@ -776,16 +836,6 @@ func TestOtherPackage(t *testing.T) {
         self.affected(summary=summary)
         self.assertEqual(summary['go_skipped'], 2)
 
-    def test_doc_comment_edit_selects_the_declaration(self):
-        self.edit('demo.go', '// Guarded doc.', '// Guarded docs.')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded'})
-
-    def test_pure_deletion_after_the_closing_brace_selects_the_declaration(self):
-        self.edit('demo.go', 'var afterGuarded = true\n', '')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded'})
-
     def test_original_occurring_twice_is_selected(self):
         duplicate = self.entry('duplicate', 'backend/internal/demo/dup.go',
                                '"duplicate"', ['TestGuarded'], './internal/demo')
@@ -794,12 +844,7 @@ func TestOtherPackage(t *testing.T) {
         self.assertEqual(selected, {'duplicate'})
 
     def test_untracked_protected_file_is_selected(self):
-        write(self.demo / 'new.go', '''package demo
-
-func New() string {
-\treturn "new"
-}
-''')
+        write(self.demo / 'new.go', 'package demo\n\nfunc New() string {\n\treturn "new"\n}\n')
         new = self.entry('new', 'backend/internal/demo/new.go',
                          'return "new"', ['TestGuarded'], './internal/demo')
         selected, _ = self.affected([new])
@@ -814,78 +859,52 @@ func New() string {
         selected, _ = self.affected([old, new])
         self.assertEqual(selected, {'old-path', 'new-path'})
 
-    def test_edit_inside_a_guard_test_selects_only_its_entry(self):
-        self.edit('demo_test.go', 'if Guarded() == ""', 'if Guarded() == "changed"')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded'})
-
-    def test_edit_inside_a_non_guard_test_selects_nothing(self):
-        self.edit('demo_test.go', '\thelper()\n', '\t_ = helper()\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, set())
-
-    def test_edit_inside_a_test_helper_selects_every_package_entry(self):
-        self.edit('demo_test.go', '\treturn "test helper"', '\treturn "changed helper"')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def append_to_test_file(self, text):
-        path = self.demo / 'demo_test.go'
-        path.write_text(path.read_text() + text)
-
-    def test_added_test_helper_selects_nothing(self):
-        self.append_to_test_file('\nfunc addedHelper() string {\n\treturn "added"\n}\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, set())
-
-    def test_added_type_and_const_select_nothing(self):
-        self.append_to_test_file('\ntype addedType struct{}\n\nconst addedConst = 1\n\nvar addedVar = "x"\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, set())
+    def test_demo_test_file_edits_and_additions(self):
+        all_demo = {'guarded', 'other', 'cross'}
+        cases = [
+            ('guard_test', lambda s: s.replace('if Guarded() == ""', 'if Guarded() == "changed"'), {'guarded'}),
+            ('non_guard_test', lambda s: s.replace('\thelper()\n', '\t_ = helper()\n'), set()),
+            ('test_helper', lambda s: s.replace('\treturn "test helper"', '\treturn "changed helper"'), all_demo),
+            ('added_helper', lambda s: s + '\nfunc addedHelper() string {\n\treturn "added"\n}\n', set()),
+            ('added_type_const_var', lambda s: s + '\ntype addedType struct{}\n\nconst addedConst = 1\n\nvar addedVar = "x"\n', set()),
+            ('added_and_edited_helper', lambda s: s.replace('\treturn "test helper"', '\treturn "changed helper"') + '\nfunc addedHelper() string {\n\treturn "added"\n}\n', all_demo),
+            ('added_init', lambda s: s + '\nfunc init() {\n}\n', all_demo),
+            ('added_var_with_call', lambda s: s + '\nvar addedValue = helper()\n', all_demo),
+            ('removed_helper', lambda s: s.replace('\nfunc helper() string {\n\treturn "test helper"\n}\n', ''), all_demo),
+        ]
+        for label, transform, expected in cases:
+            with self.subTest(case=label), self.edited('demo_test.go', transform):
+                selected, _ = self.affected()
+                self.assertEqual(selected, expected)
 
     def test_added_test_function_is_a_guard_only_for_entries_naming_it(self):
-        self.append_to_test_file('\nfunc TestAdded(t *testing.T) {\n}\n')
-        added = self.entry('added', 'backend/internal/demo/demo.go',
-                           'return "other"', ['TestAdded'], './internal/demo')
-        selected, _ = self.affected(self.entries + [added])
-        self.assertEqual(selected, {'added'})
+        with self.edited('demo_test.go', lambda s: s + '\nfunc TestAdded(t *testing.T) {\n}\n'):
+            added = self.entry('added', 'backend/internal/demo/demo.go',
+                               'return "other"', ['TestAdded'], './internal/demo')
+            selected, _ = self.affected(self.entries + [added])
+            self.assertEqual(selected, {'added'})
 
-    def test_added_helper_next_to_an_edited_helper_selects_every_package_entry(self):
-        self.append_to_test_file('\nfunc addedHelper() string {\n\treturn "added"\n}\n')
-        self.edit('demo_test.go', '\treturn "test helper"', '\treturn "changed helper"')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def test_added_init_selects_every_package_entry(self):
-        self.append_to_test_file('\nfunc init() {\n}\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def test_added_var_with_a_call_selects_every_package_entry(self):
-        self.append_to_test_file('\nvar addedValue = helper()\n')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def test_removed_test_helper_selects_every_package_entry(self):
-        self.edit('demo_test.go', '\nfunc helper() string {\n\treturn "test helper"\n}\n', '')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def commit_extra(self, name, content):
-        write(self.demo / name, content)
-        commit_fixture(self.root)
-
-    def test_removed_second_init_selects_every_package_entry(self):
-        self.commit_extra('twin_test.go', 'package demo\n\nfunc init() {\n\tprintln("a")\n}\n\nfunc init() {\n\tprintln("b")\n}\n')
-        self.edit('twin_test.go', '\nfunc init() {\n\tprintln("b")\n}\n', '')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
-
-    def test_removed_second_var_block_with_call_selects_every_package_entry(self):
-        self.commit_extra('twin_test.go', 'package demo\n\nvar (\n\tfirst = 1\n)\n\nvar (\n\tsecond = len("b")\n)\n')
-        self.edit('twin_test.go', '\nvar (\n\tsecond = len("b")\n)\n', '')
-        selected, _ = self.affected()
-        self.assertEqual(selected, {'guarded', 'other', 'cross'})
+    def test_removed_load_time_declarations_select_every_package_entry(self):
+        base_head = git(self.root, 'rev-parse', 'HEAD').decode().strip()
+        cases = [
+            ('second_init',
+             'package demo\n\nfunc init() {\n\tprintln("a")\n}\n\nfunc init() {\n\tprintln("b")\n}\n',
+             '\nfunc init() {\n\tprintln("b")\n}\n'),
+            ('second_var_block_with_call',
+             'package demo\n\nvar (\n\tfirst = 1\n)\n\nvar (\n\tsecond = len("b")\n)\n',
+             '\nvar (\n\tsecond = len("b")\n)\n'),
+        ]
+        for label, content, removed in cases:
+            with self.subTest(case=label):
+                try:
+                    write(self.demo / 'twin_test.go', content)
+                    commit_fixture(self.root)
+                    self.edit('twin_test.go', removed, '')
+                    selected, _ = self.affected()
+                    self.assertEqual(selected, {'guarded', 'other', 'cross'})
+                finally:
+                    git(self.root, 'reset', '--hard', '-q', base_head)
+                    git(self.root, 'clean', '-fd', '-q')
 
     def test_deleted_test_file_selects_its_package_entries(self):
         (self.demo / 'demo_test.go').unlink()
@@ -901,72 +920,47 @@ func New() string {
 
 
 class TableExtractionTests(unittest.TestCase):
-    def test_query_join(self):
-        self.assertEqual(mutchecks.query_tables('SELECT * FROM orders o JOIN customers c ON c.id=o.id'),
-                         {'orders', 'customers'})
+    def test_query_tables(self):
+        cases = [
+            ('join', 'SELECT * FROM orders o JOIN customers c ON c.id=o.id', {'orders', 'customers'}),
+            ('update', 'UPDATE orders SET status=$1 WHERE id=$2', {'orders'}),
+            ('delete_from', 'DELETE FROM orders WHERE id=$1', {'orders'}),
+            ('delete_using', 'DELETE FROM orders USING customers WHERE customers.id=orders.cid', {'orders', 'customers'}),
+            ('comma_from', 'SELECT * FROM orders o, customers c WHERE c.id=o.cid', {'orders', 'customers'}),
+            ('update_from', 'UPDATE orders SET x=1 FROM customers WHERE customers.id=orders.cid', {'orders', 'customers'}),
+            ('function_in_from', 'SELECT * FROM generate_series(1, 10)', None),
+            ('quoted_identifiers', 'SELECT * FROM "public"."orders" o JOIN "customers" c ON true', {'orders', 'customers'}),
+        ]
+        for label, sql, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(mutchecks.query_tables(sql), expected)
 
-    def test_query_update(self):
-        self.assertEqual(mutchecks.query_tables('UPDATE orders SET status=$1 WHERE id=$2'), {'orders'})
-
-    def test_query_delete_from(self):
-        self.assertEqual(mutchecks.query_tables('DELETE FROM orders WHERE id=$1'), {'orders'})
-
-    def test_query_delete_using(self):
-        self.assertEqual(mutchecks.query_tables('DELETE FROM orders USING customers WHERE customers.id=orders.cid'),
-                         {'orders', 'customers'})
-
-    def test_query_comma_from(self):
-        self.assertEqual(mutchecks.query_tables('SELECT * FROM orders o, customers c WHERE c.id=o.cid'),
-                         {'orders', 'customers'})
-
-    def test_query_update_from(self):
-        self.assertEqual(mutchecks.query_tables('UPDATE orders SET x=1 FROM customers WHERE customers.id=orders.cid'),
-                         {'orders', 'customers'})
-
-    def test_query_function_in_from_is_unknown(self):
-        self.assertIsNone(mutchecks.query_tables('SELECT * FROM generate_series(1, 10)'))
-
-    def test_quoted_identifiers(self):
-        self.assertEqual(mutchecks.query_tables('SELECT * FROM "public"."orders" o JOIN "customers" c ON true'),
-                         {'orders', 'customers'})
-
-    def test_references_targets(self):
-        category, tables = mutchecks.statement_tables(
-            'ALTER TABLE order_items ADD CONSTRAINT fk FOREIGN KEY (order_id) REFERENCES orders (id)')
-        self.assertEqual(category, 'alter_table')
-        self.assertEqual(tables, {'order_items', 'orders'})
-
-    def test_create_index_on(self):
-        self.assertEqual(mutchecks.statement_tables('CREATE UNIQUE INDEX IF NOT EXISTS orders_key ON ONLY orders (id)')[1],
-                         {'orders'})
-
-    def test_policy_using_subquery(self):
-        self.assertEqual(
-            mutchecks.statement_tables(
-                'CREATE POLICY tenant_isolation ON orders USING '
-                '(EXISTS (SELECT 1 FROM customers c WHERE c.id=orders.customer_id))')[1],
-            {'orders', 'customers'})
-        self.assertEqual(
-            mutchecks.statement_tables(
-                'CREATE POLICY tenant_isolation ON orders WITH CHECK '
-                '(EXISTS (SELECT 1 FROM stores s WHERE s.id=orders.store_id))')[1],
-            {'orders', 'stores'})
-
-    def test_trigger_on(self):
-        self.assertEqual(mutchecks.statement_tables(
-            'CREATE TRIGGER audit AFTER UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION log()')[1], {'orders'})
-
-    def test_drop_trigger_on(self):
-        self.assertEqual(mutchecks.statement_tables('DROP TRIGGER IF EXISTS audit ON orders')[1], {'orders'})
-
-    def test_grant_on(self):
-        self.assertEqual(mutchecks.statement_tables('GRANT SELECT ON "orders", public.customers TO salon_app')[1],
-                         {'orders', 'customers'})
-        self.assertEqual(mutchecks.statement_tables('GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO salon_app')[1],
-                         set())
-
-    def test_rename_to_keeps_both_names(self):
-        self.assertEqual(mutchecks.statement_tables('ALTER TABLE orders RENAME TO sales')[1], {'orders', 'sales'})
+    def test_statement_tables(self):
+        cases = [
+            ('references', 'ALTER TABLE order_items ADD CONSTRAINT fk FOREIGN KEY (order_id) REFERENCES orders (id)',
+             ('alter_table', {'order_items', 'orders'})),
+            ('create_index', 'CREATE UNIQUE INDEX IF NOT EXISTS orders_key ON ONLY orders (id)',
+             ('create_index', {'orders'})),
+            ('policy_using', 'CREATE POLICY tenant_isolation ON orders USING '
+                             '(EXISTS (SELECT 1 FROM customers c WHERE c.id=orders.customer_id))',
+             ('create_policy', {'orders', 'customers'})),
+            ('policy_with_check', 'CREATE POLICY tenant_isolation ON orders WITH CHECK '
+                                  '(EXISTS (SELECT 1 FROM stores s WHERE s.id=orders.store_id))',
+             ('create_policy', {'orders', 'stores'})),
+            ('trigger_on', 'CREATE TRIGGER audit AFTER UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION log()',
+             ('create_trigger', {'orders'})),
+            ('drop_trigger_on', 'DROP TRIGGER IF EXISTS audit ON orders',
+             ('drop_trigger', {'orders'})),
+            ('grant_tables', 'GRANT SELECT ON "orders", public.customers TO salon_app',
+             ('grant', {'orders', 'customers'})),
+            ('grant_sequences', 'GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO salon_app',
+             ('grant', set())),
+            ('rename_to', 'ALTER TABLE orders RENAME TO sales',
+             ('alter_table', {'orders', 'sales'})),
+        ]
+        for label, statement, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(mutchecks.statement_tables(statement), expected)
 
     def test_all_tables_fallbacks(self):
         for statement in ('CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
@@ -979,49 +973,41 @@ class TableExtractionTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertIsNone(mutchecks.statement_tables(statement)[1])
 
-    def test_do_block_reports_the_tables_in_its_body(self):
-        statement = ("DO $$\nBEGIN\n IF EXISTS (SELECT 1 FROM order_staff_changes) THEN\n"
-                     "  RAISE EXCEPTION '无法回滚 00058：存在改人记录，会破坏业绩和客数的追溯';\n"
-                     " END IF;\nEND $$;")
-        self.assertEqual(mutchecks.statement_tables(statement), ('do', {'order_staff_changes'}))
+    def test_do_blocks(self):
+        attributable = [
+            ('body_select',
+             "DO $$\nBEGIN\n IF EXISTS (SELECT 1 FROM order_staff_changes) THEN\n"
+             "  RAISE EXCEPTION '无法回滚 00058：存在改人记录，会破坏业绩和客数的追溯';\n"
+             " END IF;\nEND $$;", {'order_staff_changes'}),
+            ('writes_and_reads',
+             'DO $$ BEGIN UPDATE orders SET status = 0; INSERT INTO customers (id) VALUES (1); '
+             'DELETE FROM guest_visits WHERE id = 1; PERFORM 1; END $$;',
+             {'orders', 'customers', 'guest_visits'}),
+            ('dollar_tag', 'DO $$ BEGIN PERFORM 1; END $$', set()),
+            ('named_tag', 'DO $body$ BEGIN PERFORM 1; END $body$', set()),
+            ('language_before', 'DO LANGUAGE plpgsql $$ BEGIN PERFORM 1; END $$', set()),
+            ('language_after', 'DO $$ BEGIN PERFORM 1; END $$ LANGUAGE plpgsql', set()),
+            ('string_literal_execute', "DO $$ BEGIN RAISE EXCEPTION 'EXECUTE 00058'; END $$", set()),
+        ]
+        for label, statement, expected in attributable:
+            with self.subTest(case=label):
+                self.assertEqual(mutchecks.statement_tables(statement), ('do', expected))
 
-    def test_do_block_collects_writes_and_reads(self):
-        statement = ('DO $$ BEGIN '
-                     'UPDATE orders SET status = 0; '
-                     'INSERT INTO customers (id) VALUES (1); '
-                     'DELETE FROM guest_visits WHERE id = 1; '
-                     'PERFORM 1; END $$;')
-        self.assertEqual(mutchecks.statement_tables(statement),
-                         ('do', {'orders', 'customers', 'guest_visits'}))
-
-    def test_do_block_dynamic_sql_is_unattributable(self):
-        for body in ("EXECUTE 'ALTER TABLE orders ADD COLUMN x int'",
-                     'ALTER TABLE orders ADD COLUMN x int',
-                     'CREATE INDEX orders_idx ON orders (id)',
-                     'GRANT SELECT ON orders TO salon_app',
-                     'PERFORM refresh_totals()'):
-            with self.subTest(body=body):
-                self.assertIsNone(mutchecks.statement_tables(f'DO $$ BEGIN {body}; END $$')[1])
-
-    def test_do_block_parses_tags_and_language_around_the_body(self):
-        for statement in ('DO $$ BEGIN PERFORM 1; END $$',
-                          'DO $body$ BEGIN PERFORM 1; END $body$',
-                          'DO LANGUAGE plpgsql $$ BEGIN PERFORM 1; END $$',
-                          'DO $$ BEGIN PERFORM 1; END $$ LANGUAGE plpgsql'):
-            with self.subTest(statement=statement):
-                self.assertEqual(mutchecks.statement_tables(statement), ('do', set()))
-
-    def test_do_block_rejects_other_languages(self):
-        for statement in ('DO LANGUAGE sql $$ SELECT 1 $$',
-                          'DO $$ SELECT 1 $$ LANGUAGE sql',
-                          'DO BEGIN PERFORM 1; END',
-                          "DO 'BEGIN PERFORM 1; END'"):
+        unattributable = [
+            *(f'DO $$ BEGIN {body}; END $$' for body in (
+                "EXECUTE 'ALTER TABLE orders ADD COLUMN x int'",
+                'ALTER TABLE orders ADD COLUMN x int',
+                'CREATE INDEX orders_idx ON orders (id)',
+                'GRANT SELECT ON orders TO salon_app',
+                'PERFORM refresh_totals()')),
+            'DO LANGUAGE sql $$ SELECT 1 $$',
+            'DO $$ SELECT 1 $$ LANGUAGE sql',
+            'DO BEGIN PERFORM 1; END',
+            "DO 'BEGIN PERFORM 1; END'",
+        ]
+        for statement in unattributable:
             with self.subTest(statement=statement):
                 self.assertIsNone(mutchecks.statement_tables(statement)[1])
-
-    def test_do_block_string_literal_does_not_look_like_dynamic_sql(self):
-        statement = "DO $$ BEGIN RAISE EXCEPTION 'EXECUTE 00058'; END $$"
-        self.assertEqual(mutchecks.statement_tables(statement), ('do', set()))
 
     def test_order_staff_changes_migration_is_attributable(self):
         path = 'backend/internal/db/migrations/00058_order_staff_changes.sql'
@@ -1079,9 +1065,9 @@ class ChangedMigrationTests(unittest.TestCase):
         git(self.root, 'mv', self.path, new_path)
         write(self.root / new_path, 'CREATE TABLE sales (id int);\n')
         with patch.object(mutchecks, 'ROOT', self.root):
-            paths = mutchecks.changed_paths('HEAD')
-        self.assertIn(self.path, paths)
-        self.assertIn(new_path, paths)
+            whole, _ = mutchecks.changed_path_statuses('HEAD')
+        self.assertIn(self.path, whole)
+        self.assertIn(new_path, whole)
         self.assertEqual(self.changed({self.path, new_path}), (False, {'orders', 'sales'}, set(), None))
 
     def test_references_targets_are_referenced_only(self):
@@ -1117,55 +1103,42 @@ class PartitionTests(unittest.TestCase):
 
 class BaselineTests(unittest.TestCase):
     def test_commands_use_exact_selected_guard_union_per_package(self):
-        entries = [dict(kind='go', name='first', step='1', packages=['a', 'b'], guards=['TestA', 'TestShared']),
-                   dict(kind='go', name='second', step='1', packages=['a'], guards=['TestB', 'TestShared']),
-                   dict(kind='go', name='unselected', step='1', packages=['a'], guards=['TestUnselected']),
+        entries = [go_entry('first', packages=['a', 'b'], guards=['TestA', 'TestShared']),
+                   go_entry('second', packages=['a'], guards=['TestB', 'TestShared']),
+                   go_entry('unselected', packages=['a'], guards=['TestUnselected']),
                    dict(kind='e2e', name='browser', step='1', guards=['Ignored'])]
         selected = mutchecks.select_entries(entries, ['first', 'second', 'browser'])
-        with tempfile.TemporaryDirectory() as folder:
-            logs = Path(folder)
-            with patch.object(mutchecks.subprocess, 'Popen') as start, patch.object(mutchecks, 'stop_processes'):
-                start.return_value.poll.return_value = 0
-                self.assertTrue(mutchecks.baseline(selected, logs, io.StringIO()))
-            self.assertEqual([call.args[0] for call in start.call_args_list], [
-                ['go', 'test', '-count=1', '-trimpath', '-run', '^(TestA|TestShared|TestB)$', 'a'],
-                ['go', 'test', '-count=1', '-trimpath', '-run', '^(TestA|TestShared)$', 'b']])
-            self.assertTrue(all(call.kwargs['cwd'] == mutchecks.ROOT / 'backend' for call in start.call_args_list))
+        with temp_root() as logs, \
+                patch.object(mutchecks.subprocess, 'Popen') as start, \
+                patch.object(mutchecks, 'stop_processes'):
+            start.return_value.poll.return_value = 0
+            self.assertTrue(mutchecks.baseline(selected, logs, io.StringIO()))
+        self.assertEqual([call.args[0] for call in start.call_args_list], [
+            ['go', 'test', '-count=1', '-trimpath', '-run', '^(TestA|TestShared|TestB)$', 'a'],
+            ['go', 'test', '-count=1', '-trimpath', '-run', '^(TestA|TestShared)$', 'b']])
+        self.assertTrue(all(call.kwargs['cwd'] == mutchecks.ROOT / 'backend' for call in start.call_args_list))
 
-    def test_children_receive_the_run_gocache(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+    def test_children_and_run_go_receive_expected_gocache(self):
+        with temp_root() as root:
             (root / 'backend').mkdir()
             cache = root / '.dev/mutcheck-gocache/run-test'
-            cache.mkdir(parents=True)
-            (root / 'guard').write_text('original')
+            mutation_cache = cache / 'entry'
+            mutation_cache.mkdir(parents=True)
+            write(root / 'guard', 'original')
             logs = root / 'logs'
             logs.mkdir()
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
-            with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, {'GOCACHE': str(cache)}), \
-                    patch.object(mutchecks.subprocess, 'Popen') as start, patch.object(mutchecks, 'stop_processes'):
+            entry = go_entry()
+            with patch.object(mutchecks, 'ROOT', root), \
+                    patch.dict(os.environ, {'GOCACHE': str(cache)}), \
+                    patch.object(mutchecks.subprocess, 'Popen') as start, \
+                    patch.object(mutchecks, 'stop_processes'):
                 start.return_value.poll.return_value = 0
                 self.assertTrue(mutchecks.baseline([entry], logs, io.StringIO()))
             self.assertEqual(start.call_args.kwargs['env']['GOCACHE'], str(cache))
-
-    def test_run_go_uses_the_explicit_mutation_cache(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / 'backend').mkdir()
-            cache = root / '.dev/mutcheck-gocache/run-test/entry'
-            cache.mkdir(parents=True)
-            (root / 'guard').write_text('original')
-            logs = root / 'logs'
-            logs.mkdir()
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
             with patch.object(mutchecks, 'ROOT', root), \
                     patch.object(mutchecks.subprocess, 'run', return_value=Mock(returncode=0)) as execute:
-                mutchecks.run_go(entry, logs, io.StringIO(), cache)
-            self.assertEqual(execute.call_args.kwargs['env']['GOCACHE'], str(cache))
+                mutchecks.run_go(entry, logs, io.StringIO(), mutation_cache)
+            self.assertEqual(execute.call_args.kwargs['env']['GOCACHE'], str(mutation_cache))
 
     def test_disk_headroom_env_override(self):
         with patch.dict(os.environ, {mutchecks.DISK_HEADROOM_ENV: '12345'}):
@@ -1175,60 +1148,40 @@ class BaselineTests(unittest.TestCase):
 
     def test_low_disk_stops_before_baseline_for_serial_and_parallel_runs(self):
         for jobs in ('1', '8'):
-            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                manifest = root / '.dev/codex/a/manifest.py'
-                manifest.parent.mkdir(parents=True)
-                entry = dict(kind='go', step='1', name='guard', file='guard',
-                             original='original', replacement='mutated',
-                             guards=['TestGuard'], packages=['a'])
-                manifest.write_text('ENTRIES = ' + repr([entry]))
+            with self.subTest(jobs=jobs), temp_root() as root:
+                entry = go_entry()
+                manifest = write_manifest(root, [entry])
                 with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
                         patch.object(mutchecks, 'baseline') as baseline, \
                         patch.object(mutchecks, 'run_go') as mutate:
-                    code, output, error = AllManifestTests().invoke(
+                    code, output, error = invoke_main(
                         root, '--since', 'main', '--jobs', jobs, free=mutchecks.DISK_HEADROOM - 1)
                 baseline.assert_not_called()
                 mutate.assert_not_called()
                 self.assertEqual(code, 1)
                 self.assertIn('保护验证停止', error)
                 self.assertIn('selected=1 passed=0 failed=0 environment=1', output)
-                results = next(manifest.parent.glob('mutchecks-*')) / 'results.log'
-                content = results.read_text()
+                content = (next(manifest.parent.glob('mutchecks-*')) / 'results.log').read_text()
                 self.assertIn('not run (environment)', content)
                 self.assertNotIn('PASS', content)
                 self.assertFalse((root / '.dev/mutcheck-gocache').exists())
 
     def test_keyboard_interrupt_removes_the_run_cache(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
+        with temp_root() as root:
+            entry = go_entry()
+            write_manifest(root, [entry])
             with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
                     patch.object(mutchecks, 'baseline', side_effect=KeyboardInterrupt):
-                code, output, _ = AllManifestTests().invoke(root, '--since', 'main')
+                code, _, _ = invoke_main(root, '--since', 'main')
             self.assertEqual(code, 130)
             self.assertFalse((root / '.dev/mutcheck-gocache').exists())
 
-    def test_low_disk_before_an_entry_stops_a_single_manifest_run(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / 'manifest.py'
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
-            checks = []
-
-            def disk_usage(path):
-                checks.append(path)
-                return Mock(free=(1 << 40) if len(checks) == 1 else mutchecks.DISK_HEADROOM - 1)
-
+    def test_low_disk_before_an_entry_stops_single_and_parallel_runs(self):
+        with temp_root() as root:
+            manifest = write_manifest(root, [go_entry()], 'manifest.py')
             with patch.object(mutchecks, 'baseline', return_value=True) as baseline, \
                     patch.object(mutchecks, 'run_go') as mutate:
-                code, output, error = AllManifestTests().invoke(root, str(manifest), disk_usage=disk_usage)
+                code, output, error = invoke_main(root, str(manifest), disk_usage=second_check_low_disk())
             baseline.assert_called_once()
             mutate.assert_not_called()
             self.assertEqual(code, mutchecks.DISK_EXIT)
@@ -1236,28 +1189,16 @@ class BaselineTests(unittest.TestCase):
             self.assertIn('environment=1', output)
             self.assertFalse((root / '.dev/mutcheck-gocache').exists())
 
-    def test_low_disk_before_a_worker_entry_stops_the_parallel_run(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             init_repo(root)
-            (root / 'guard').write_text('original')
+            write(root / 'guard', 'original')
             stage_fixture(root)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
-            checks = []
-
-            def disk_usage(path):
-                checks.append(path)
-                return Mock(free=(1 << 40) if len(checks) == 1 else mutchecks.DISK_HEADROOM - 1)
-
+            entry = go_entry()
+            write_manifest(root, [entry])
             with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
                     patch.object(mutchecks, 'baseline', return_value=True) as baseline:
-                code, output, error = AllManifestTests().invoke(
-                    root, '--since', 'main', '--jobs', '8', disk_usage=disk_usage)
+                code, output, error = invoke_main(
+                    root, '--since', 'main', '--jobs', '8', disk_usage=second_check_low_disk())
             baseline.assert_called_once()
             self.assertEqual(code, 1)
             self.assertIn('保护验证停止', error)
@@ -1265,19 +1206,19 @@ class BaselineTests(unittest.TestCase):
             self.assertFalse((root / '.dev/mutcheck-gocache').exists())
             self.assertFalse((root / '.dev/mutcheck-worktrees').exists())
 
-
     def test_failure_cancels_running_baselines_without_starting_queued_packages(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             (root / 'backend').mkdir()
-            (root / 'bin').mkdir()
             logs = root / 'logs'
             logs.mkdir()
-            go = root / 'bin/go'
-            go.write_text('#!' + sys.executable + '\n' + "import pathlib, sys, time\nlogs = pathlib.Path(__file__).resolve().parent.parent / 'logs'\nname = sys.argv[-1]\n(logs / f'started-{name}').touch()\nif name == 'a':\n    deadline = time.monotonic() + 5\n    while not (logs / 'started-b').exists():\n        assert time.monotonic() < deadline\n        time.sleep(0.01)\n    print('baseline fixture failed', flush=True)\n    sys.exit(1)\ntime.sleep(30)\n")
-            go.chmod(0o755)
-            entries = [dict(kind='go', packages=[name], guards=['TestGuard']) for name in ('a', 'b', 'c')]
-            env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'])
+            write_exec(root / 'bin/go', '#!' + sys.executable + '\n' +
+                       "import pathlib, sys, time\nlogs = pathlib.Path(__file__).resolve().parent.parent / 'logs'\n"
+                       "name = sys.argv[-1]\n(logs / f'started-{name}').touch()\n"
+                       "if name == 'a':\n    deadline = time.monotonic() + 5\n"
+                       "    while not (logs / 'started-b').exists():\n        assert time.monotonic() < deadline\n"
+                       "        time.sleep(0.01)\n    print('baseline fixture failed', flush=True)\n    sys.exit(1)\n"
+                       "time.sleep(30)\n")
+            entries = [go_entry(packages=[name]) for name in ('a', 'b', 'c')]
             started = []
             popen = subprocess.Popen
 
@@ -1286,7 +1227,10 @@ class BaselineTests(unittest.TestCase):
                 started.append(process)
                 return process
 
-            with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, env, clear=True), patch.object(mutchecks.subprocess, 'Popen', side_effect=start), patch('sys.stderr', new=io.StringIO()) as error:
+            with patch.object(mutchecks, 'ROOT', root), \
+                    patch.dict(os.environ, bin_dir_env(root / 'bin')), \
+                    patch.object(mutchecks.subprocess, 'Popen', side_effect=start), \
+                    patch('sys.stderr', new=io.StringIO()) as error:
                 results = io.StringIO()
                 self.assertFalse(mutchecks.baseline(entries, logs, results, jobs=2))
             self.assertTrue((logs / 'started-b').exists())
@@ -1297,47 +1241,31 @@ class BaselineTests(unittest.TestCase):
             self.assertEqual(error.getvalue(), 'baseline fixture failed\n')
 
 
-
 class ParallelismTests(unittest.TestCase):
     def test_baseline_uses_per_worker_p_flag_from_env(self):
-        entries = [dict(kind='go', step='1', name='guard', packages=['a'], guards=['TestGuard'])]
-        with tempfile.TemporaryDirectory() as folder, \
+        with temp_root() as folder, \
                 patch.dict(os.environ, {mutchecks.GO_PARALLEL_ENV: '4', 'GOMAXPROCS': '4'}), \
                 patch.object(mutchecks.subprocess, 'Popen') as start, \
                 patch.object(mutchecks, 'stop_processes'):
             start.return_value.poll.return_value = 0
-            self.assertTrue(mutchecks.baseline(entries, Path(folder), io.StringIO()))
+            self.assertTrue(mutchecks.baseline([go_entry()], folder, io.StringIO()))
         self.assertEqual(start.call_args.args[0],
-                         ['go', 'test', '-count=1', '-trimpath', '-p', '4',
-                          '-run', '^(TestGuard)$', 'a'])
+                         ['go', 'test', '-count=1', '-trimpath', '-p', '4', '-run', '^(TestGuard)$', 'a'])
         self.assertEqual(start.call_args.kwargs['env']['GOMAXPROCS'], '4')
 
     def test_shell_passes_p_flag_to_every_go_test(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            target = root / 'guard.go'
-            target.write_text('original')
-            bin_dir = root / 'bin'
-            bin_dir.mkdir()
+        with temp_root() as root:
             calls = root / 'calls'
-            go = bin_dir / 'go'
-            go.write_text('#!/bin/bash\n'
-                          'echo "$*" >> "$CALLS"\n'
-                          'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
-                          "echo '--- FAIL: TestGuard (0.00s)'\n"
-                          'exit 1\n')
-            go.chmod(0o755)
-            env = {key: value for key, value in os.environ.items()
-                   if key not in ('GOCACHE', 'GATE_HEAVY_LOCK', 'SALON_HEAVY_LOCK_HELD',
-                                  mutchecks.GO_PARALLEL_ENV)}
-            env.update(PATH=str(bin_dir) + os.pathsep + env['PATH'],
-                       CALLS=str(calls), **{mutchecks.GO_PARALLEL_ENV: '4'})
+            script, target = setup_shell_fixture(
+                root,
+                '#!/bin/bash\necho "$*" >> "$CALLS"\n'
+                'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
+                "echo '--- FAIL: TestGuard (0.00s)'\nexit 1\n")
+            env = env_without('GOCACHE', 'GATE_HEAVY_LOCK', 'SALON_HEAVY_LOCK_HELD', mutchecks.GO_PARALLEL_ENV,
+                              CALLS=str(calls), **{mutchecks.GO_PARALLEL_ENV: '4'})
+            env.update(bin_dir_env(root / 'bin', env))
             result = subprocess.run(
-                ['bash', str(scripts / 'mutcheck.sh'), str(target),
-                 'original', 'mutated', './internal/example'],
+                ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
                 env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             commands = calls.read_text().splitlines()
@@ -1354,40 +1282,34 @@ class HeavyLockTests(unittest.TestCase):
                 self.assertEqual(mutchecks.heavy_lock_path(), Path('/repo/.dev/heavy.lock'))
 
     def test_acquires_lock_and_prints_waiting_when_busy(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = (Path(folder) / 'heavy.lock').resolve()
+        with temp_root() as root:
+            path = (root / 'heavy.lock').resolve()
             with patch.dict(os.environ, {mutchecks.HEAVY_LOCK_ENV: str(path)}, clear=True), \
-                    patch.object(mutchecks.fcntl, 'flock',
-                                 side_effect=[BlockingIOError(), None]) as flock, \
+                    patch.object(mutchecks.fcntl, 'flock', side_effect=[BlockingIOError(), None]) as flock, \
                     patch('sys.stderr', new=io.StringIO()) as error:
                 lock = mutchecks.acquire_heavy_lock()
                 self.assertIsNotNone(lock)
                 lock.close()
                 self.assertEqual(os.environ[mutchecks.HEAVY_LOCK_MARKER], str(path))
                 self.assertIn(f'waiting for heavy lock {path}', error.getvalue())
-            self.assertEqual(flock.call_args_list[0].args[1],
-                             mutchecks.fcntl.LOCK_EX | mutchecks.fcntl.LOCK_NB)
+            self.assertEqual(flock.call_args_list[0].args[1], mutchecks.fcntl.LOCK_EX | mutchecks.fcntl.LOCK_NB)
             self.assertEqual(flock.call_args_list[1].args[1], mutchecks.fcntl.LOCK_EX)
 
-    def test_skips_lock_when_marker_matches(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = (Path(folder) / 'heavy.lock').resolve()
-            env = {mutchecks.HEAVY_LOCK_ENV: str(path), mutchecks.HEAVY_LOCK_MARKER: str(path)}
-            with patch.dict(os.environ, env, clear=True), \
-                    patch.object(mutchecks.fcntl, 'flock') as flock:
-                self.assertIsNone(mutchecks.acquire_heavy_lock())
-            flock.assert_not_called()
-
-    def test_marker_for_another_path_does_not_skip(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = (Path(folder) / 'heavy.lock').resolve()
-            env = {mutchecks.HEAVY_LOCK_ENV: str(path),
-                   mutchecks.HEAVY_LOCK_MARKER: str(path) + '.other'}
-            with patch.dict(os.environ, env, clear=True), \
-                    patch.object(mutchecks.fcntl, 'flock') as flock:
-                lock = mutchecks.acquire_heavy_lock()
-                lock.close()
-            self.assertTrue(flock.called)
+    def test_marker_skip_behavior(self):
+        with temp_root() as root:
+            path = (root / 'heavy.lock').resolve()
+            for marker, should_skip in ((str(path), True), (str(path) + '.other', False)):
+                with self.subTest(should_skip=should_skip), \
+                        patch.dict(os.environ, {mutchecks.HEAVY_LOCK_ENV: str(path), mutchecks.HEAVY_LOCK_MARKER: marker}, clear=True), \
+                        patch.object(mutchecks.fcntl, 'flock') as flock:
+                    lock = mutchecks.acquire_heavy_lock()
+                    if lock is not None:
+                        lock.close()
+                if should_skip:
+                    self.assertIsNone(lock)
+                    flock.assert_not_called()
+                else:
+                    self.assertTrue(flock.called)
 
 
 class SharedServerTests(unittest.TestCase):
@@ -1396,11 +1318,9 @@ class SharedServerTests(unittest.TestCase):
         self.assertIn(f'Image = "{mutchecks.POSTGRES_IMAGE}"', source)
 
     def fake_docker(self, root):
-        binary = root / 'bin'
-        binary.mkdir(exist_ok=True)
         log = root / 'docker.log'
-        script = binary / 'docker'
-        script.write_text(
+        write_exec(
+            root / 'bin/docker',
             '#!' + sys.executable + '\n'
             "import os, pathlib, sys\n"
             f"log = pathlib.Path({str(log)!r})\n"
@@ -1421,15 +1341,11 @@ class SharedServerTests(unittest.TestCase):
             "                 for line in log.read_text().splitlines())\n"
             "    failures = int(os.environ.get('DOCKER_TCP_FAILURES', '0'))\n"
             "    sys.exit(1 if probes <= failures else 0)\n"
-            "if args[0] == 'rm':\n"
-            "    sys.exit(0)\n"
             "sys.exit(0)\n")
-        script.chmod(0o755)
-        return bin_dir_env(binary), log
+        return bin_dir_env(root / 'bin'), log
 
     def test_start_waits_for_readiness_and_removes_only_its_own_containers(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             env, log = self.fake_docker(root)
             with patch.dict(os.environ, env, clear=False), \
                     patch.object(socket, 'create_connection', return_value=MagicMock()):
@@ -1444,67 +1360,49 @@ class SharedServerTests(unittest.TestCase):
             probes = [call for call in calls if 'pg_isready' in call]
             self.assertTrue(probes)
             self.assertTrue(all(call.startswith('exec ') for call in probes))
-            self.assertTrue(all(' pg_isready -h 127.0.0.1 -p 5432 -U salon -d salon' in call
-                                for call in probes))
-            removed = [call for call in calls if call.startswith('rm -f')]
+            self.assertTrue(all(' pg_isready -h 127.0.0.1 -p 5432 -U salon -d salon' in call for call in probes))
+            removed = removed_containers(log)
             self.assertEqual(len(removed), 2)
             self.assertTrue(all(call.startswith('rm -f salon-mutcheck-pg-') for call in removed))
             self.assertFalse(any('salon-dev-db' in call for call in removed))
 
     def test_start_waits_for_tcp_not_only_the_init_socket(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             env, log = self.fake_docker(root)
             env['DOCKER_TCP_FAILURES'] = '3'
             with patch.dict(os.environ, env, clear=False), \
                     patch.object(socket, 'create_connection', return_value=MagicMock()) as host_tcp:
-                servers = mutchecks.SharedServers(1).start()
-                servers.close()
-            calls = log.read_text().splitlines()
-            probes = [call for call in calls if 'pg_isready' in call]
+                mutchecks.SharedServers(1).start().close()
+            probes = [call for call in log.read_text().splitlines() if 'pg_isready' in call]
             self.assertEqual(len(probes), 5, probes)
-            self.assertTrue(all(' pg_isready -h 127.0.0.1 -p 5432 -U salon -d salon' in call
-                                for call in probes))
+            self.assertTrue(all(' pg_isready -h 127.0.0.1 -p 5432 -U salon -d salon' in call for call in probes))
             self.assertEqual([call.args[0] for call in host_tcp.call_args_list],
                              [('127.0.0.1', 55000), ('127.0.0.1', 55000)])
-            removed = [call for call in calls if call.startswith('rm -f')]
-            self.assertEqual(len(removed), 1)
+            self.assertEqual(len(removed_containers(log)), 1)
 
     def test_failed_start_removes_the_containers_it_created(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             env, log = self.fake_docker(root)
             env['DOCKER_FAIL_INDEX'] = '2'
             with patch.dict(os.environ, env, clear=False), \
                     patch.object(socket, 'create_connection', return_value=MagicMock()):
                 with self.assertRaises(mutchecks.SharedPGError):
                     mutchecks.SharedServers(2).start()
-            removed = [call for call in log.read_text().splitlines() if call.startswith('rm -f')]
+            removed = removed_containers(log)
             self.assertEqual(len(removed), 1)
             self.assertTrue(all(call.startswith('rm -f salon-mutcheck-pg-') for call in removed))
 
     def test_each_worker_receives_its_own_dsn_and_servers_are_removed(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            (root / 'guard').write_text('original')
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(
+        with temp_root() as root:
+            manifest, logs = setup_worker_repo(
+                root,
                 "import os, pathlib, sys\n"
                 "logs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
                 "name = sys.argv[-1].split('/')[1]\n"
                 "(logs.parent / ('used-' + name)).write_text(os.environ.get('SALON_TEST_PG_DSN', ''))\n"
                 "(logs / 'results.log').write_text(f'1 {name} exit=0 caught=TestGuard restored=True PASS\\n')\n")
-            stage_fixture(root)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
-            logs = root / 'logs'
-            logs.mkdir()
             env, docker_log = self.fake_docker(root)
-            entries = [dict(kind='go', step='1', name=name, file='guard', original='original',
-                            replacement='mutated', packages=['a'], guards=['TestGuard'])
-                       for name in ('a', 'b')]
+            entries = [go_entry(name=name) for name in ('a', 'b')]
             with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, env, clear=False), \
                     patch.object(socket, 'create_connection', return_value=MagicMock()), \
                     patch.object(mutchecks, 'baseline', return_value=True), \
@@ -1514,108 +1412,65 @@ class SharedServerTests(unittest.TestCase):
             used = {name: (logs / f'used-{name}').read_text() for name in ('a', 'b')}
             self.assertEqual(len(set(used.values())), 2)
             self.assertTrue(all(value.startswith('postgres://salon:salon@127.0.0.1:5500') for value in used.values()))
-            removed = [call for call in docker_log.read_text().splitlines() if call.startswith('rm -f')]
-            self.assertEqual(len(removed), 2)
+            self.assertEqual(len(removed_containers(docker_log)), 2)
 
     def test_baseline_and_worker_receive_the_worker_dsn(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            (root / 'backend').mkdir()
-            (root / 'guard').write_text('original')
+        with temp_root() as root:
             seen = root / 'dsn.log'
-            (root / 'bin').mkdir()
-            go = root / 'bin/go'
-            go.write_text('#!/bin/bash\nprintf "%s\\n" "$SALON_TEST_PG_DSN" >> "' + str(seen) + '"\nexit 0\n')
-            go.chmod(0o755)
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(
+            (root / 'backend').mkdir()
+            write_exec(root / 'bin/go', '#!/bin/bash\nprintf "%s\\n" "$SALON_TEST_PG_DSN" >> "' + str(seen) + '"\nexit 0\n')
+            manifest, logs = setup_worker_repo(
+                root,
                 "import os, pathlib, sys\n"
                 f"pathlib.Path({str(seen)!r}).open('a').write(os.environ.get('SALON_TEST_PG_DSN', '') + '\\n')\n"
                 "logs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
                 "(logs / 'results.log').write_text('1 guard exit=0 caught=TestGuard restored=True PASS\\n')\n")
-            stage_fixture(root)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
-            logs = root / 'logs'
-            logs.mkdir()
             env, _ = self.fake_docker(root)
-            entry = dict(kind='go', step='1', name='guard', file='guard', original='original',
-                         replacement='mutated', packages=['a'], guards=['TestGuard'])
             with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, env, clear=False), \
                     patch.object(socket, 'create_connection', return_value=MagicMock()), \
                     patch.object(mutchecks.shutil, 'disk_usage', return_value=Mock(free=1 << 40)), \
                     patch('sys.stdout', new=io.StringIO()):
-                self.assertEqual(mutchecks.run_parallel([entry], manifest, 1, logs, io.StringIO(), shared_pg=True), 0)
+                self.assertEqual(mutchecks.run_parallel([go_entry()], manifest, 1, logs, io.StringIO(), shared_pg=True), 0)
             self.assertEqual(set(seen.read_text().splitlines()),
                              {'postgres://salon:salon@127.0.0.1:55000/salon?sslmode=disable'})
 
     def test_worker_server_failure_is_environment_not_caught(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / 'guard').write_text('original')
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
+        with temp_root() as root:
+            write(root / 'guard', 'original')
+            manifest = write_manifest(root, [], 'manifest.py')
             logs = root / 'logs'
             logs.mkdir()
-            entry = dict(kind='go', step='1', name='guard', file='guard', original='original',
-                         replacement='mutated', packages=['a'], guards=['TestGuard'])
             results = io.StringIO()
             with patch.object(mutchecks, 'ROOT', root), \
                     patch.object(mutchecks.SharedServers, 'start', side_effect=mutchecks.SharedPGError('boom')), \
                     patch.object(mutchecks.shutil, 'disk_usage', return_value=Mock(free=1 << 40)), \
                     patch('sys.stderr', new=io.StringIO()) as error:
-                self.assertEqual(mutchecks.run_parallel([entry], manifest, 1, logs, results, shared_pg=True), 1)
+                self.assertEqual(mutchecks.run_parallel([go_entry()], manifest, 1, logs, results, shared_pg=True), 1)
             self.assertIn('not run (environment)', results.getvalue())
             self.assertIn('启动 PostgreSQL 测试服务器失败', error.getvalue())
 
     def test_sigterm_removes_shared_servers(self):
-        with tempfile.TemporaryDirectory(dir=mutchecks.ROOT / '.dev') as folder:
-            root = Path(folder)
-            init_repo(root)
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            text = Path(mutchecks.__file__).read_text()
-            text = text.replace('selected = affected_entries(selected, args.since, summary=summary, whole_file=args.whole_file)', 'selected = selected')
-            text = text.replace('selected = affected_entries(selected, args.since, whole_file=args.whole_file)', 'selected = selected')
-            text = text.replace(
-                'def main():',
-                'SharedServers._host_accepts_tcp = staticmethod(lambda port, timeout=1.0: True)\n\n\ndef main():',
-                1)
-            script.write_text(text)
-            (root / 'backend/scripts/mutcheck.sh').write_text(
-                '#!/bin/bash\nprintf mutated > "$3"\nmkdir -p .dev\ntouch .dev/ready\nsleep 30\n')
-            (root / 'backend/scripts/mutcheck.sh').chmod(0o755)
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            commit_fixture(root)
-            (root / 'bin').mkdir()
-            (root / 'bin/go').write_text('#!/bin/sh\nexit 0\n')
-            (root / 'bin/go').chmod(0o755)
+        with temp_root(dir=mutchecks.ROOT / '.dev') as root:
+            script = build_signal_fixture(
+                root,
+                commit=True,
+                patch_script=lambda text: text.replace(
+                    'def main():',
+                    'SharedServers._host_accepts_tcp = staticmethod(lambda port, timeout=1.0: True)\n\n\ndef main():',
+                    1))
             env, docker_log = self.fake_docker(root)
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated', packages=['a'], guards=['TestGuard'])
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            manifest.write_text('ENTRIES = ' + repr([entry]))
             with relaxed_disk_headroom():
                 process = subprocess.Popen([sys.executable, str(script), '--since', 'HEAD', '--jobs', '2'],
                                            cwd=root, env={**os.environ, **env}, stdout=subprocess.PIPE,
                                            stderr=subprocess.PIPE, start_new_session=True)
             try:
-                ready = root / '.dev/mutcheck-worktrees/0/.dev/ready'
-                deadline = time.monotonic() + 10
-                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                if not ready.exists():
+                if not wait_for_path(root / '.dev/mutcheck-worktrees/0/.dev/ready', process):
                     output, error = process.communicate(timeout=5)
                     self.fail(f'fixture never reached mutation: {output!r} {error!r}')
                 process.send_signal(signal.SIGTERM)
                 process.communicate(timeout=15)
                 self.assertEqual(process.returncode, 130)
-                calls = docker_log.read_text().splitlines()
-                removed = [call for call in calls if call.startswith('rm -f')]
+                removed = removed_containers(docker_log)
                 self.assertEqual(len(removed), 1)
                 self.assertTrue(all(call.startswith('rm -f salon-mutcheck-pg-') for call in removed))
             finally:
@@ -1626,8 +1481,8 @@ class SharedServerTests(unittest.TestCase):
 
 class WorkerTests(unittest.TestCase):
     def test_copy_reproduces_files_with_only_read_only_git_commands(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / 'source'
+        with temp_root() as base:
+            root = base / 'source'
             root.mkdir()
             init_repo(root)
             for name in ('modified', 'deleted', 'staged-deleted'):
@@ -1641,7 +1496,7 @@ class WorkerTests(unittest.TestCase):
             (root / 'untracked').write_bytes(b'new\xff')
             (root / 'ignored').write_bytes(b'not copied')
             (root / 'link').symlink_to('modified')
-            worker = Path(folder) / 'worker'
+            worker = base / 'worker'
             with patch.object(mutchecks.subprocess, 'check_output', wraps=subprocess.check_output) as commands:
                 mutchecks.copy_working_tree(root, worker)
             self.assertEqual([call.args[0] for call in commands.call_args_list], [
@@ -1655,43 +1510,33 @@ class WorkerTests(unittest.TestCase):
                 self.assertFalse((worker / name).exists(), name)
 
     def test_cleanup_removes_worker_copies_and_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as folder:
-            workers = Path(folder) / '.dev/mutcheck-worktrees'
-            (workers / '0').mkdir(parents=True)
-            (workers / '0/file').write_text('mutation')
+        with temp_root() as root:
+            workers = root / '.dev/mutcheck-worktrees'
+            write(workers / '0/file', 'mutation')
             mutchecks.cleanup_workers(workers)
             mutchecks.cleanup_workers(workers)
             self.assertFalse(workers.exists())
 
     def test_seed_links_baseline_entries_and_prune_drops_mutation_entries(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            source = root / 'source'
-            (source / 'aa').mkdir(parents=True)
-            (source / 'aa' / 'base').write_text('baseline')
-            target = root / 'target'
+        with temp_root() as root:
+            source, target = root / 'source', root / 'target'
+            write(source / 'aa/base', 'baseline')
             seeded = mutchecks.seed_cache(source, target)
-            (target / 'aa' / 'new').write_text('mutation')
-            (target / 'bb').mkdir()
-            (target / 'bb' / 'fresh').write_text('mutation')
+            write(target / 'aa/new', 'mutation')
+            write(target / 'bb/fresh', 'mutation')
             mutchecks.prune_cache(target, seeded)
-            self.assertEqual((target / 'aa' / 'base').read_text(), 'baseline')
-            self.assertFalse((target / 'aa' / 'new').exists())
+            self.assertEqual((target / 'aa/base').read_text(), 'baseline')
+            self.assertFalse((target / 'aa/new').exists())
             self.assertFalse((target / 'bb').exists())
 
     def test_serial_run_seeds_and_prunes_files_and_executable_directories(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             cache = root / '.dev/mutcheck-gocache/run-test'
-            (cache / 'aa').mkdir(parents=True)
-            (cache / 'aa' / 'base').write_text('baseline')
-            (cache / 'bb' / 'keep-d').mkdir(parents=True)
-            (cache / 'bb' / 'keep-d' / 'exec').write_text('seeded executable')
-            (root / 'guard').write_text('original')
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            worker = scripts / 'mutcheck.sh'
-            worker.write_text(
+            write(cache / 'aa/base', 'baseline')
+            write(cache / 'bb/keep-d/exec', 'seeded executable')
+            write(root / 'guard', 'original')
+            write_exec(
+                root / 'backend/scripts/mutcheck.sh',
                 '#!/bin/bash\n'
                 'cache=${GOCACHE:?}\n'
                 'printf mutant > "$cache/aa/new"\n'
@@ -1701,36 +1546,27 @@ class WorkerTests(unittest.TestCase):
                 "echo 'caught by:'\n"
                 "echo '--- FAIL: TestGuard (0.00s)'\n"
                 'exit 0\n')
-            worker.chmod(0o755)
             logs = root / 'logs'
             logs.mkdir()
-            entry = dict(kind='go', step='1', name='guard', file='guard',
-                         original='original', replacement='mutated',
-                         guards=['TestGuard'], packages=['a'])
             args = SimpleNamespace(jobs=1, worker_logs=None, locate=False)
             with patch.object(mutchecks, 'ROOT', root), \
                     patch.dict(os.environ, {'GOCACHE': str(cache)}), \
                     patch.object(mutchecks, 'baseline', return_value=True), \
                     patch('sys.stdout', new=io.StringIO()):
-                self.assertEqual(mutchecks.run_selected([entry], root / 'manifest.py', args, logs), 0)
+                self.assertEqual(mutchecks.run_selected([go_entry()], root / 'manifest.py', args, logs), 0)
             mutation = cache / 'entry'
-            self.assertEqual((mutation / 'aa' / 'base').read_text(), 'baseline')
-            self.assertEqual((mutation / 'bb' / 'keep-d' / 'exec').read_text(),
-                             'seeded executable')
-            self.assertFalse((mutation / 'aa' / 'new').exists())
-            self.assertFalse((mutation / 'bb' / 'keep-d' / 'newdir').exists())
+            self.assertEqual((mutation / 'aa/base').read_text(), 'baseline')
+            self.assertEqual((mutation / 'bb/keep-d/exec').read_text(), 'seeded executable')
+            self.assertFalse((mutation / 'aa/new').exists())
+            self.assertFalse((mutation / 'bb/keep-d/newdir').exists())
             self.assertFalse((mutation / 'cc').exists())
 
     def test_workers_use_a_seeded_cache_and_have_mutations_pruned(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
+        with temp_root() as root:
             cache = root / '.dev/mutcheck-gocache/run-test'
-            (cache / 'aa').mkdir(parents=True)
-            (cache / 'aa' / 'base').write_text('baseline')
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(
+            write(cache / 'aa/base', 'baseline')
+            manifest, logs = setup_worker_repo(
+                root,
                 "import os, pathlib, sys\n"
                 "cache = pathlib.Path(os.environ['GOCACHE'])\n"
                 "(cache / 'bb').mkdir(exist_ok=True)\n"
@@ -1738,37 +1574,25 @@ class WorkerTests(unittest.TestCase):
                 "logs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
                 "(logs.parent / 'used-cache').write_text(str(cache))\n"
                 "(logs / 'results.log').write_text('1 guard exit=0 caught=TestGuard restored=True PASS\\n')\n")
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
-            logs = root / 'logs'
-            logs.mkdir()
-            entry = dict(kind='go', step='1', name='guard', file='guard', original='original',
-                         replacement='mutated', packages=['a'], guards=['TestGuard'])
             with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, {'GOCACHE': str(cache)}), \
                     patch.object(mutchecks, 'baseline', return_value=True), \
                     patch.object(mutchecks.shutil, 'disk_usage', return_value=Mock(free=1 << 40)), \
                     patch('sys.stdout', new=io.StringIO()):
-                self.assertEqual(mutchecks.run_parallel([entry], manifest, 1, logs, io.StringIO()), 0)
-            worker = cache / 'workers' / '0'
+                self.assertEqual(mutchecks.run_parallel([go_entry()], manifest, 1, logs, io.StringIO()), 0)
+            worker = cache / 'workers/0'
             self.assertEqual((logs / 'used-cache').read_text(), str(worker))
-            self.assertEqual((worker / 'aa' / 'base').read_text(), 'baseline')
+            self.assertEqual((worker / 'aa/base').read_text(), 'baseline')
             self.assertFalse((worker / 'bb').exists())
 
     def test_finished_pass_is_reaped_before_a_disk_stop(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             cache = root / '.dev/mutcheck-gocache/run-test'
             cache.mkdir(parents=True)
-            (root / 'guard').write_text('original')
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
+            write(root / 'guard', 'original')
+            manifest = write_manifest(root, [], 'manifest.py')
             logs = root / 'logs'
             logs.mkdir()
-            entries = [dict(kind='go', step='1', name=name, file='guard', original='original',
-                            replacement='mutated', packages=['a'], guards=['TestGuard'])
-                       for name in ('first', 'second')]
+            entries = [go_entry(name=name) for name in ('first', 'second')]
             finished = {'value': False}
 
             def copy(source, target):
@@ -1778,19 +1602,13 @@ class WorkerTests(unittest.TestCase):
             def start(command, **kwargs):
                 worker_logs = Path(command[command.index('--worker-logs') + 1])
                 name = command[-1].split('/')[1]
-                worker_logs.mkdir(parents=True, exist_ok=True)
-                (worker_logs / 'results.log').write_text(
-                    f'1 {name} exit=0 caught=TestGuard restored=True PASS\n')
+                write(worker_logs / 'results.log', f'1 {name} exit=0 caught=TestGuard restored=True PASS\n')
                 process = Mock(pid=12345, returncode=0)
                 process.poll.side_effect = lambda: 0 if finished['value'] else None
                 return process
 
             def disk_usage(path):
-                return Mock(free=(mutchecks.DISK_HEADROOM - 1)
-                            if finished['value'] else (1 << 40))
-
-            def sleep(_):
-                finished['value'] = True
+                return Mock(free=(mutchecks.DISK_HEADROOM - 1) if finished['value'] else (1 << 40))
 
             results = io.StringIO()
             with patch.object(mutchecks, 'ROOT', root), \
@@ -1800,7 +1618,7 @@ class WorkerTests(unittest.TestCase):
                     patch.object(mutchecks.subprocess, 'Popen', side_effect=start), \
                     patch.object(mutchecks, 'stop_processes'), \
                     patch.object(mutchecks.shutil, 'disk_usage', side_effect=disk_usage), \
-                    patch.object(mutchecks.time, 'sleep', side_effect=sleep), \
+                    patch.object(mutchecks.time, 'sleep', side_effect=lambda _: finished.__setitem__('value', True)), \
                     patch('sys.stdout', new=io.StringIO()), patch('sys.stderr', new=io.StringIO()):
                 code = mutchecks.run_parallel(entries, manifest, 1, logs, results)
             self.assertEqual(code, mutchecks.DISK_EXIT)
@@ -1810,14 +1628,11 @@ class WorkerTests(unittest.TestCase):
             self.assertNotIn('1 first exit=not-run', content)
 
     def test_worker_disk_exit_stops_the_queue_and_shows_real_free_space(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
+        with temp_root() as root:
             cache = root / '.dev/mutcheck-gocache/run-test'
             cache.mkdir(parents=True)
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(
+            manifest, logs = setup_worker_repo(
+                root,
                 "import os, pathlib, sys\n"
                 "name = sys.argv[-1].split('/')[1]\n"
                 "logs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
@@ -1828,15 +1643,7 @@ class WorkerTests(unittest.TestCase):
                 "    sys.exit(5)\n"
                 "pathlib.Path(os.environ['MUTCHECK_TEST_MARKER']).touch()\n"
                 "sys.exit(0)\n")
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
-            logs = root / 'logs'
-            logs.mkdir()
-            entries = [dict(kind='go', step='1', name=name, file='guard', original='original',
-                            replacement='mutated', packages=['a'], guards=['TestGuard'])
-                       for name in ('done', 'disk', 'later')]
+            entries = [go_entry(name=name) for name in ('done', 'disk', 'later')]
             free = 1 << 40
             results = io.StringIO()
             with patch.object(mutchecks, 'ROOT', root), \
@@ -1857,39 +1664,49 @@ class WorkerTests(unittest.TestCase):
             self.assertIn('1 later exit=not-run caught=- restored=True not run (environment)', content)
 
     def test_baseline_failure_never_copies_or_starts_workers(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             logs = root / 'logs'
             logs.mkdir()
             stale = root / '.dev/mutcheck-worktrees/0'
-            stale.mkdir(parents=True)
-            (stale / 'file').write_text('stale')
-            with patch.object(mutchecks, 'ROOT', root), patch.object(mutchecks, 'baseline', return_value=False) as baseline, patch.object(mutchecks, 'copy_working_tree') as copy:
+            write(stale / 'file', 'stale')
+            with patch.object(mutchecks, 'ROOT', root), \
+                    patch.object(mutchecks, 'baseline', return_value=False) as baseline, \
+                    patch.object(mutchecks, 'copy_working_tree') as copy:
                 self.assertEqual(mutchecks.run_parallel([], root / 'manifest.py', 4, logs, io.StringIO()), 1)
             baseline.assert_called_once()
             copy.assert_not_called()
             self.assertFalse(stale.parent.exists())
 
     def test_baselines_overlap_within_limit_and_all_finish_before_mutations(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            (root / 'guard').write_text('modified')
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text("import pathlib, sys\nlogs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\nnames = sys.argv[sys.argv.index('--worker-logs') + 2:]\nassert pathlib.Path('guard').read_text() == 'modified'\nassert not pathlib.Path('.git').exists()\nassert pathlib.Path(sys.argv[1]) == logs.parent.parent / 'manifest.py'\nassert all((logs.parent / f'finished-{p}').exists() for p in ('a', 'b', 'c'))\nlines = []\nfor selected in names:\n    name = selected.split('/')[1]\n    lines.append(f'1 {name} exit=0 caught=TestGuard restored=True PASS')\n    (logs / f'1-{name}.log').write_text('mutation log')\n(logs / 'results.log').write_text('\\n'.join(lines) + '\\n')\n")
-            (root / 'bin').mkdir()
-            go = root / 'bin/go'
-            go.write_text('#!' + sys.executable + '\n' + "import pathlib, sys, time\nlogs = pathlib.Path(__file__).resolve().parent.parent / 'logs'\nname = sys.argv[-1]\n(logs / f'started-{name}').touch()\ndeadline = time.monotonic() + 5\n\ndef wait_for(marker):\n    while not (logs / marker).exists():\n        assert time.monotonic() < deadline, f'timed out waiting for {marker}'\n        time.sleep(0.01)\n\nif name == 'a':\n    wait_for('started-b')\nelif name == 'b':\n    wait_for('started-a')\n    wait_for('release-b')\nelif name == 'c':\n    assert (logs / 'finished-a').exists(), 'more than two baselines active'\n    assert not (logs / 'finished-b').exists()\n    (logs / 'release-b').touch()\n(logs / f'finished-{name}').touch()\n")
-            go.chmod(0o755)
-            manifest = root / 'manifest.py'
-            manifest.write_text('ENTRIES = []')
-            logs = root / 'logs'
-            logs.mkdir()
+        with temp_root() as root:
+            manifest, logs = setup_worker_repo(
+                root,
+                "import pathlib, sys\nlogs = pathlib.Path(sys.argv[sys.argv.index('--worker-logs') + 1])\n"
+                "names = sys.argv[sys.argv.index('--worker-logs') + 2:]\n"
+                "assert pathlib.Path('guard').read_text() == 'modified'\n"
+                "assert not pathlib.Path('.git').exists()\n"
+                "assert pathlib.Path(sys.argv[1]) == logs.parent.parent / 'manifest.py'\n"
+                "assert all((logs.parent / f'finished-{p}').exists() for p in ('a', 'b', 'c'))\n"
+                "lines = []\nfor selected in names:\n    name = selected.split('/')[1]\n"
+                "    lines.append(f'1 {name} exit=0 caught=TestGuard restored=True PASS')\n"
+                "    (logs / f'1-{name}.log').write_text('mutation log')\n"
+                "(logs / 'results.log').write_text('\\n'.join(lines) + '\\n')\n")
+            write(root / 'guard', 'modified')
+            write_exec(
+                root / 'bin/go',
+                '#!' + sys.executable + '\n'
+                "import pathlib, sys, time\nlogs = pathlib.Path(__file__).resolve().parent.parent / 'logs'\n"
+                "name = sys.argv[-1]\n(logs / f'started-{name}').touch()\ndeadline = time.monotonic() + 5\n"
+                "def wait_for(marker):\n    while not (logs / marker).exists():\n"
+                "        assert time.monotonic() < deadline, f'timed out waiting for {marker}'\n"
+                "        time.sleep(0.01)\n"
+                "if name == 'a':\n    wait_for('started-b')\n"
+                "elif name == 'b':\n    wait_for('started-a')\n    wait_for('release-b')\n"
+                "elif name == 'c':\n    assert (logs / 'finished-a').exists(), 'more than two baselines active'\n"
+                "    assert not (logs / 'finished-b').exists()\n    (logs / 'release-b').touch()\n"
+                "(logs / f'finished-{name}').touch()\n")
             entries = [dict(kind='e2e', step='1', name='browser', file='guard'),
-                       *[dict(kind='go', step='1', name=n, file='guard', packages=[n], guards=['TestGuard']) for n in ('a', 'b', 'c')]]
+                       *[go_entry(name=n, packages=[n]) for n in ('a', 'b', 'c')]]
 
             def e2e(entry, output_dir, output):
                 self.assertEqual(mutchecks.ROOT, root)
@@ -1898,8 +1715,10 @@ class WorkerTests(unittest.TestCase):
                 mutchecks.result_line('1 browser exit=1/0 caught=Guard restored=True PASS', output)
                 return True, True
 
-            env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'])
-            with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, env, clear=True), patch.object(mutchecks, 'run_e2e', side_effect=e2e), patch('sys.stdout', new=io.StringIO()):
+            with patch.object(mutchecks, 'ROOT', root), \
+                    patch.dict(os.environ, bin_dir_env(root / 'bin')), \
+                    patch.object(mutchecks, 'run_e2e', side_effect=e2e), \
+                    patch('sys.stdout', new=io.StringIO()):
                 results = io.StringIO()
                 self.assertEqual(mutchecks.run_parallel(entries, manifest, 2, logs, results), 0)
             self.assertEqual(results.getvalue().splitlines(), [
@@ -1912,16 +1731,11 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual((root / 'guard').read_text(), 'modified')
 
     def test_cross_manifest_queue_reuses_free_worker_and_counts_results(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            script = root / 'backend/scripts/mutchecks.py'
-            script.parent.mkdir(parents=True)
-            script.write_text(Path(mutchecks.__file__).read_text())
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            (root / 'backend/scripts/mutcheck.sh').write_text(
-                '#!' + sys.executable + '\n' +
+        with temp_root() as root:
+            setup_worker_repo(root, Path(mutchecks.__file__).read_text(), with_manifest=False, with_logs=False)
+            write_exec(
+                root / 'backend/scripts/mutcheck.sh',
+                '#!' + sys.executable + '\n'
                 "import pathlib, sys, time\n"
                 "root = pathlib.Path(sys.argv[-1])\n"
                 "name = sys.argv[5]\n"
@@ -1935,17 +1749,14 @@ class WorkerTests(unittest.TestCase):
                 "if name == 'short': sys.exit(4)\n"
                 "if name == 'next': sys.exit(1)\n"
                 "print('caught by:\\n--- FAIL: TestGuard (0.00s)')\n")
-            (root / 'backend/scripts/mutcheck.sh').chmod(0o755)
             # Both manifests deliberately use identical step/name pairs.
             for manifest_name, replacements in [('a', ['long']), ('b', ['short', 'next'])]:
-                manifest = root / '.dev/codex' / manifest_name / 'manifest.py'
-                manifest.parent.mkdir(parents=True)
-                entries = [dict(kind='go', step='1', name=str(i), file='guard',
-                                original='original', replacement=value, packages=[str(root)], guards=['TestGuard'])
+                entries = [go_entry(name=str(i), replacement=value, packages=[str(root)])
                            for i, value in enumerate(replacements)]
-                manifest.write_text('ENTRIES = ' + repr(entries))
-            with patch.object(mutchecks, 'affected_entries', side_effect=lambda entries, ref, **kwargs: entries), patch.object(mutchecks, 'baseline', return_value=True) as baseline, relaxed_disk_headroom():
-                code, output, _ = AllManifestTests().invoke(root, '--since', 'main', '--jobs', '2')
+                write_manifest(root, entries, f'.dev/codex/{manifest_name}/manifest.py')
+            with patch.object(mutchecks, 'affected_entries', side_effect=lambda entries, ref, **kwargs: entries), \
+                    patch.object(mutchecks, 'baseline', return_value=True) as baseline, relaxed_disk_headroom():
+                code, output, _ = invoke_main(root, '--since', 'main', '--jobs', '2')
             self.assertEqual(code, 1, output)
             baseline.assert_called_once()
             self.assertEqual(len(baseline.call_args.args[0]), 3)
@@ -1960,42 +1771,16 @@ class WorkerTests(unittest.TestCase):
 
     def test_signals_remove_worker_copies_and_leave_main_file_untouched(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=sig), tempfile.TemporaryDirectory(dir=mutchecks.ROOT / '.dev') as folder:
-                root = Path(folder)
-                init_repo(root)
-                script = root / 'backend/scripts/mutchecks.py'
-                script.parent.mkdir(parents=True)
-                text = Path(mutchecks.__file__).read_text()
-                text = text.replace('selected = affected_entries(selected, args.since, summary=summary, whole_file=args.whole_file)', 'selected = selected')
-                text = text.replace('selected = affected_entries(selected, args.since, whole_file=args.whole_file)', 'selected = selected')
-                script.write_text(text)
-                (root / 'backend/scripts/mutcheck.sh').write_text(
-                    '#!/bin/bash\nprintf mutated > "$3"\nmkdir -p .dev\ntouch .dev/ready\nsleep 30\n')
-                (root / 'backend/scripts/mutcheck.sh').chmod(0o755)
-                (root / 'guard').write_text('original')
-                stage_fixture(root)
-                (root / 'bin').mkdir()
-                (root / 'bin/go').write_text('#!/bin/sh\nexit 0\n')
-                (root / 'bin/go').chmod(0o755)
-                entry = dict(kind='go', step='1', name='guard', file='guard',
-                             original='original', replacement='mutated', packages=['a'], guards=['TestGuard'])
-                manifest = root / '.dev/codex/a/manifest.py'
-                manifest.parent.mkdir(parents=True)
-                manifest.write_text('ENTRIES = ' + repr([entry]))
-                second = root / '.dev/codex/b/manifest.py'
-                second.parent.mkdir(parents=True)
-                second.write_text('ENTRIES = ' + repr([entry]))
+            with self.subTest(signal=sig), temp_root(dir=mutchecks.ROOT / '.dev') as root:
+                script = build_signal_fixture(root, manifests=('a', 'b'))
                 with relaxed_disk_headroom():
-                    env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'])
-                    process = subprocess.Popen([sys.executable, str(script), '--since', 'HEAD', '--jobs', '4', '--no-shared-pg'],
-                                               cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                               start_new_session=True)
+                    process = subprocess.Popen(
+                        [sys.executable, str(script), '--since', 'HEAD', '--jobs', '4', '--no-shared-pg'],
+                        cwd=root, env={**os.environ, **bin_dir_env(root / 'bin')},
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
                 try:
-                    ready = root / '.dev/mutcheck-worktrees/0/.dev/ready'
-                    deadline = time.monotonic() + 10
-                    while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.02)
-                    self.assertTrue(ready.exists(), 'fixture never reached mutation')
+                    self.assertTrue(wait_for_path(root / '.dev/mutcheck-worktrees/0/.dev/ready', process),
+                                    'fixture never reached mutation')
                     self.assertEqual((root / '.dev/mutcheck-worktrees/0/guard').read_text(), 'mutated')
                     process.send_signal(sig)
                     output, error = process.communicate(timeout=15)
@@ -2011,31 +1796,27 @@ class WorkerTests(unittest.TestCase):
 
 class SymlinkQueryTests(unittest.TestCase):
     def test_shell_recognises_query_through_symlink(self):
-        with tempfile.TemporaryDirectory() as folder:
-            base = Path(folder)
+        with temp_root() as base:
             root = base / 'repo'
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            query = root / 'backend/internal/db/queries/example.sql'
-            query.parent.mkdir(parents=True)
-            query.write_text('SELECT 1;')
+            copy_mutcheck_sh(root)
+            query = write(root / 'backend/internal/db/queries/example.sql', 'SELECT 1;')
             link = base / 'linked'
             link.symlink_to(root, target_is_directory=True)
-            bin_dir = base / 'bin'
-            bin_dir.mkdir()
             calls = base / 'calls'
-            go = bin_dir / 'go'
-            go.write_text("#!/bin/bash\necho \"$*\" >> \"$CALLS\"\nif [[ $* == *\"-run ^$\"* || $1 == tool ]]; then exit 0; fi\necho '--- FAIL: TestQuery (0.00s)'\nexit 1\n")
-            go.chmod(0o755)
-            result = subprocess.run(['bash', str(link / 'backend/scripts/mutcheck.sh'),
-                                     str(link / 'backend/internal/db/queries/example.sql'),
-                                     'SELECT 1;', 'SELECT 2;', './internal/db'],
-                                    env={**os.environ, 'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'], 'CALLS': str(calls)},
-                                    text=True, capture_output=True)
+            write_exec(base / 'bin/go',
+                       "#!/bin/bash\necho \"$*\" >> \"$CALLS\"\n"
+                       "if [[ $* == *\"-run ^$\"* || $1 == tool ]]; then exit 0; fi\n"
+                       "echo '--- FAIL: TestQuery (0.00s)'\nexit 1\n")
+            result = subprocess.run(
+                ['bash', str(link / 'backend/scripts/mutcheck.sh'),
+                 str(link / 'backend/internal/db/queries/example.sql'),
+                 'SELECT 1;', 'SELECT 2;', './internal/db'],
+                env={**os.environ, **bin_dir_env(base / 'bin'), 'CALLS': str(calls)},
+                text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(calls.read_text().splitlines().count('tool sqlc generate'), 2)
-            test_calls = [line for line in calls.read_text().splitlines() if line.startswith('test ')]
+            lines = calls.read_text().splitlines()
+            self.assertEqual(lines.count('tool sqlc generate'), 2)
+            test_calls = [line for line in lines if line.startswith('test ')]
             self.assertTrue(test_calls)
             self.assertTrue(all('-trimpath' in line for line in test_calls), test_calls)
             self.assertEqual(query.read_text(), 'SELECT 1;')
@@ -2043,46 +1824,40 @@ class SymlinkQueryTests(unittest.TestCase):
 
 class StandaloneCacheTests(unittest.TestCase):
     def run_shell(self, root, env, go_body=None):
-        scripts = root / 'backend/scripts'
-        scripts.mkdir(parents=True)
-        shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-        target = root / 'guard.go'
-        target.write_text('original')
-        (root / 'bin').mkdir()
         seen = root / 'seen'
-        go = root / 'bin/go'
-        go.write_text(go_body or (
-            '#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "' + str(seen) + '"\n'
-            'if [[ $* == *"-run ^$"* || $1 == tool ]]; then exit 0; fi\n'
-            "echo '--- FAIL: TestGuard (0.00s)'\nexit 1\n"))
-        go.chmod(0o755)
-        env = {**env, 'PATH': str(root / 'bin') + os.pathsep + env['PATH']}
-        result = subprocess.run(['bash', str(scripts / 'mutcheck.sh'), str(target),
-                                 'original', 'mutated', './internal/example'],
-                                env=env, text=True, capture_output=True)
+        script, target = setup_shell_fixture(
+            root,
+            go_body or (
+                f'#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "{seen}"\n'
+                'if [[ $* == *"-run ^$"* || $1 == tool ]]; then exit 0; fi\n'
+                "echo '--- FAIL: TestGuard (0.00s)'\nexit 1\n"))
+        result = subprocess.run(
+            ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+            env={**env, **bin_dir_env(root / 'bin', env)}, text=True, capture_output=True)
         return result, target, seen
 
-    def test_uses_and_removes_a_temporary_cache_when_gocache_is_unset(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            env = {key: value for key, value in os.environ.items() if key != 'GOCACHE'}
-            result, target, seen = self.run_shell(root, env)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            paths = [Path(line).resolve() for line in seen.read_text().splitlines()]
-            self.assertTrue(paths)
+    def assert_standalone_caches_cleaned(self, root, seen, check_prefix=True):
+        paths = [Path(line).resolve() for line in seen.read_text().splitlines()]
+        self.assertTrue(paths)
+        if check_prefix:
             self.assertTrue(all(path.parent == (root / '.dev').resolve() and
                                 path.name.startswith('mutcheck-gocache-standalone.')
                                 for path in paths), paths)
-            self.assertFalse(any(path.exists() for path in paths))
+        self.assertFalse(any(path.exists() for path in paths))
+        return paths
+
+    def test_uses_and_removes_a_temporary_cache_when_gocache_is_unset(self):
+        with temp_root() as root:
+            result, target, seen = self.run_shell(root, env_without('GOCACHE'))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assert_standalone_caches_cleaned(root, seen)
             self.assertEqual(target.read_text(), 'original')
 
     def test_keeps_a_caller_provided_cache_and_does_not_create_a_temporary_one(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with temp_root() as root:
             provided = root / 'provided-cache'
             provided.mkdir()
-            env = {**os.environ, 'GOCACHE': str(provided)}
-            result, target, seen = self.run_shell(root, env)
+            result, target, seen = self.run_shell(root, {**os.environ, 'GOCACHE': str(provided)})
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(set(seen.read_text().splitlines()), {str(provided)})
             self.assertTrue(provided.exists())
@@ -2090,49 +1865,31 @@ class StandaloneCacheTests(unittest.TestCase):
             self.assertEqual(target.read_text(), 'original')
 
     def test_removes_temporary_cache_on_failure(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            env = {key: value for key, value in os.environ.items() if key != 'GOCACHE'}
-            body = ('#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "' + str(root / 'seen') + '"\n'
+        with temp_root() as root:
+            body = (f'#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "{root / "seen"}"\n'
                     'if [[ $* == *"-run ^$"* ]]; then exit 1; fi\nexit 0\n')
-            result, target, seen = self.run_shell(root, env, body)
+            result, target, seen = self.run_shell(root, env_without('GOCACHE'), body)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertIn('mutated code does not build', result.stderr)
-            paths = [Path(line).resolve() for line in seen.read_text().splitlines()]
-            self.assertTrue(paths)
-            self.assertFalse(any(path.exists() for path in paths))
+            self.assert_standalone_caches_cleaned(root, seen, check_prefix=False)
             self.assertFalse((root / '.dev/mutcheck-backup').exists())
             self.assertEqual(target.read_text(), 'original')
 
     def test_removes_temporary_cache_on_sigterm(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            target = root / 'guard.go'
-            target.write_text('original')
-            bin_dir = root / 'bin'
-            bin_dir.mkdir()
-            seen = root / 'seen'
-            marker = root / 'test-running'
-            go = bin_dir / 'go'
-            go.write_text('#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "' + str(seen) + '"\n'
-                          'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
-                          'touch "' + str(marker) + '"\nsleep 30\n')
-            go.chmod(0o755)
-            env = {key: value for key, value in os.environ.items() if key != 'GOCACHE'}
-            env['PATH'] = str(bin_dir) + os.pathsep + env['PATH']
+        with temp_root() as root:
+            seen, marker = root / 'seen', root / 'test-running'
+            script, target = setup_shell_fixture(
+                root,
+                f'#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "{seen}"\n'
+                'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
+                f'touch "{marker}"\nsleep 30\n')
+            env = env_without('GOCACHE')
+            env.update(bin_dir_env(root / 'bin', env))
             process = subprocess.Popen(
-                ['bash', str(scripts / 'mutcheck.sh'), str(target), 'original', 'mutated',
-                 './internal/example'],
-                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                start_new_session=True)
+                ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
             try:
-                deadline = time.monotonic() + 10
-                while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                self.assertTrue(marker.exists(), 'fixture never reached tests')
+                self.assertTrue(wait_for_path(marker, process), 'fixture never reached tests')
                 paths = [Path(line).resolve() for line in seen.read_text().splitlines()]
                 self.assertTrue(paths)
                 os.killpg(process.pid, signal.SIGTERM)
@@ -2148,38 +1905,24 @@ class StandaloneCacheTests(unittest.TestCase):
                 process.communicate()
 
     def test_restore_uses_and_removes_a_temporary_cache(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            query = root / 'backend/internal/db/queries/example.sql'
-            query.parent.mkdir(parents=True)
-            query.write_text('mutated sql\n')
-            slot = root / '.dev/mutcheck-backup'
-            slot.mkdir(parents=True)
-            (slot / 'path').write_text(str(query) + '\n')
-            (slot / 'original').write_text('original sql\n')
-            bin_dir = root / 'bin'
-            bin_dir.mkdir()
+        with temp_root() as root:
             seen = root / 'seen'
-            go = bin_dir / 'go'
-            go.write_text('#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "' + str(seen) + '"\nexit 0\n')
-            go.chmod(0o755)
-            env = {key: value for key, value in os.environ.items() if key != 'GOCACHE'}
-            env['PATH'] = str(bin_dir) + os.pathsep + env['PATH']
-            result = subprocess.run(['bash', str(scripts / 'mutcheck.sh'), '--restore'],
-                                    env=env, text=True, capture_output=True)
+            script, query = setup_shell_fixture(
+                root,
+                f'#!/bin/bash\nprintf "%s\\n" "$GOCACHE" >> "{seen}"\nexit 0\n',
+                target='backend/internal/db/queries/example.sql',
+                content='mutated sql\n')
+            slot = root / '.dev/mutcheck-backup'
+            write(slot / 'path', str(query) + '\n')
+            write(slot / 'original', 'original sql\n')
+            env = env_without('GOCACHE')
+            env.update(bin_dir_env(root / 'bin', env))
+            result = subprocess.run(['bash', str(script), '--restore'], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(result.stdout.strip(), f'restored: {query}')
             self.assertEqual(query.read_text(), 'original sql\n')
             self.assertFalse(slot.exists())
-            paths = [Path(line).resolve() for line in seen.read_text().splitlines()]
-            self.assertTrue(paths)
-            self.assertTrue(all(path.parent == (root / '.dev').resolve() and
-                                path.name.startswith('mutcheck-gocache-standalone.')
-                                for path in paths), paths)
-            self.assertFalse(any(path.exists() for path in paths))
+            paths = self.assert_standalone_caches_cleaned(root, seen)
             self.assertNotIn((Path.home() / '.cache/go-build').resolve(), paths)
 
 
@@ -2190,160 +1933,151 @@ class EnvironmentTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        (root / 'guard').write_text('original')
-        scripts = root / 'backend/scripts'
-        scripts.mkdir(parents=True)
-        shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
+        write(root / 'guard', 'original')
+        script = copy_mutcheck_sh(root)
         if restore_fail:
-            (scripts / 'mutcheck.sh').write_text(
-                '#!/bin/bash\n[ "$1" = --restore ] && exit 7\nexit 0\n')
-        dev = root / 'scripts/dev.sh'
-        dev.parent.mkdir(parents=True)
-        dev.write_text('#!/bin/bash\n'
-                       'case "$1" in\n'
-                       '  reset)\n'
-                       '    n=0; [ -f "$FAKE_RESET_COUNTER" ] && n=$(cat "$FAKE_RESET_COUNTER")\n'
-                       '    n=$((n+1)); echo $n > "$FAKE_RESET_COUNTER"\n'
-                       '    if [ "$n" -eq "$FAKE_RESET_FAIL_ON" ]; then exit 9; fi ;;\n'
-                       '  down) exit 0 ;;\n'
-                       'esac\n')
-        dev.chmod(0o755)
+            write(script, '#!/bin/bash\n[ "$1" = --restore ] && exit 7\nexit 0\n')
+        write_exec(
+            root / 'scripts/dev.sh',
+            '#!/bin/bash\n'
+            'case "$1" in\n'
+            '  reset)\n'
+            '    n=0; [ -f "$FAKE_RESET_COUNTER" ] && n=$(cat "$FAKE_RESET_COUNTER")\n'
+            '    n=$((n+1)); echo $n > "$FAKE_RESET_COUNTER"\n'
+            '    if [ "$n" -eq "$FAKE_RESET_FAIL_ON" ]; then exit 9; fi ;;\n'
+            '  down) exit 0 ;;\n'
+            'esac\n')
         (root / 'admin').mkdir()
-        (root / 'bin').mkdir()
-        npm = root / 'bin/npm'
-        npm.write_text('#!' + sys.executable + '\n'
-                       'import json, os, pathlib, sys\n'
-                       'counter = pathlib.Path(os.environ["FAKE_NPM_COUNTER"])\n'
-                       'n = int(counter.read_text()) if counter.exists() else 0\n'
-                       'counter.write_text(str(n + 1))\n'
-                       'caught = json.loads(os.environ["FAKE_NPM_CAUGHT_GUARDS"])\n'
-                       'if caught and n == 0:\n'
-                       '    specs = []\n'
-                       '    for title in json.loads(os.environ["FAKE_NPM_GUARDS"]):\n'
-                       '        failed = title in caught\n'
-                       '        result = ({"status": "failed", "errors": [{"message": "expect(x)"}]}\n'
-                       '                  if failed else {"status": "passed"})\n'
-                       '        specs.append({"title": title, "tests": [{"projectName": "default", '
-                       '"status": "unexpected" if failed else "expected", "results": [result]}]})\n'
-                       '    print(json.dumps({"specs": specs}))\n'
-                       '    sys.exit(1)\n'
-                       'sys.exit(int(os.environ["FAKE_NPM_EXIT"]))\n')
-        npm.chmod(0o755)
-        manifest = root / '.dev/codex/a/manifest.py'
-        manifest.parent.mkdir(parents=True)
+        write_exec(
+            root / 'bin/npm',
+            '#!' + sys.executable + '\n'
+            'import json, os, pathlib, sys\n'
+            'counter = pathlib.Path(os.environ["FAKE_NPM_COUNTER"])\n'
+            'n = int(counter.read_text()) if counter.exists() else 0\n'
+            'counter.write_text(str(n + 1))\n'
+            'caught = json.loads(os.environ["FAKE_NPM_CAUGHT_GUARDS"])\n'
+            'if caught and n == 0:\n'
+            '    specs = []\n'
+            '    for title in json.loads(os.environ["FAKE_NPM_GUARDS"]):\n'
+            '        failed = title in caught\n'
+            '        result = ({"status": "failed", "errors": [{"message": "expect(x)"}]}\n'
+            '                  if failed else {"status": "passed"})\n'
+            '        specs.append({"title": title, "tests": [{"projectName": "default", '
+            '"status": "unexpected" if failed else "expected", "results": [result]}]})\n'
+            '    print(json.dumps({"specs": specs}))\n'
+            '    sys.exit(1)\n'
+            'sys.exit(int(os.environ["FAKE_NPM_EXIT"]))\n')
         entry = dict(kind='e2e', step='1', name='browser', file='guard',
                      original='original', replacement='mutated',
                      guards=guards, spec='e2e/browser.spec.ts')
-        manifest.write_text('ENTRIES = ' + repr([entry]))
-        env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'],
-                   FAKE_RESET_FAIL_ON=str(fail_on), FAKE_RESET_COUNTER=str(root / 'reset-count'),
-                   FAKE_NPM_EXIT=str(npm_exit), FAKE_NPM_COUNTER=str(root / 'npm-count'),
-                   FAKE_NPM_GUARDS=json.dumps(guards), FAKE_NPM_CAUGHT_GUARDS=json.dumps(caught_titles))
+        manifest = write_manifest(root, [entry])
+        env = {**os.environ, **bin_dir_env(root / 'bin'),
+               'FAKE_RESET_FAIL_ON': str(fail_on), 'FAKE_RESET_COUNTER': str(root / 'reset-count'),
+               'FAKE_NPM_EXIT': str(npm_exit), 'FAKE_NPM_COUNTER': str(root / 'npm-count'),
+               'FAKE_NPM_GUARDS': json.dumps(guards), 'FAKE_NPM_CAUGHT_GUARDS': json.dumps(caught_titles)}
         with patch.object(mutchecks, 'SLOT', root / '.dev/mutcheck-backup'), \
                 patch.object(mutchecks, 'affected_entries', side_effect=lambda entries, ref, **kwargs: entries), \
                 patch.object(mutchecks, 'baseline', return_value=True), \
                 patch.dict(os.environ, env, clear=True):
-            code, output, _ = AllManifestTests().invoke(root, '--since', 'main')
+            code, output, _ = invoke_main(root, '--since', 'main')
         return code, output, next(manifest.parent.glob('mutchecks-*'))
 
-    def test_e2e_mutated_reset_failure_is_environment(self):
-        code, output, logs = self.e2e_reset_fixture(fail_on=1, npm_exit=0)
+    def assert_e2e_reset(self, kwargs, expected_line, expected_summary, is_env, reset_log=None):
+        code, output, logs = self.e2e_reset_fixture(**kwargs)
         self.assertEqual(code, 1, output)
         content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=4/not-run caught=- restored=True not run (environment)', content)
-        self.assertIn('reset failed exit=9', (logs / '1-browser/mutated-command.log').read_text())
-        self.assertFalse((logs / '1-browser/restored-command.log').exists())
-        self.assertIn('selected=1 passed=0 failed=0 environment=1', output)
+        self.assertIn(expected_line, content)
+        if not is_env:
+            self.assertNotIn('not run (environment)', content)
+        if reset_log == 'mutated':
+            self.assertIn('reset failed exit=9', (logs / '1-browser/mutated-command.log').read_text())
+            self.assertFalse((logs / '1-browser/restored-command.log').exists())
+        elif reset_log == 'restored':
+            self.assertIn('reset failed exit=9', (logs / '1-browser/restored-command.log').read_text())
+        self.assertIn(expected_summary, output)
+
+    def test_e2e_mutated_reset_failure_is_environment(self):
+        self.assert_e2e_reset(
+            dict(fail_on=1, npm_exit=0),
+            '1 browser exit=4/not-run caught=- restored=True not run (environment)',
+            'selected=1 passed=0 failed=0 environment=1', True, 'mutated')
 
     def test_e2e_restored_reset_failure_is_environment(self):
-        code, output, logs = self.e2e_reset_fixture(fail_on=2, npm_exit=1, caught=True)
-        self.assertEqual(code, 1, output)
-        content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=1/4 caught=TestGuard restored=True not run (environment)', content)
-        self.assertIn('reset failed exit=9', (logs / '1-browser/restored-command.log').read_text())
-        self.assertIn('selected=1 passed=0 failed=0 environment=1', output)
+        self.assert_e2e_reset(
+            dict(fail_on=2, npm_exit=1, caught=True),
+            '1 browser exit=1/4 caught=TestGuard restored=True not run (environment)',
+            'selected=1 passed=0 failed=0 environment=1', True, 'restored')
 
     def test_e2e_restored_reset_without_catch_fails(self):
-        code, output, logs = self.e2e_reset_fixture(fail_on=2, npm_exit=0)
-        self.assertEqual(code, 1, output)
-        content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=0/4 caught=- restored=True FAIL', content)
-        self.assertNotIn('not run (environment)', content)
-        self.assertIn('selected=1 passed=0 failed=1 environment=0', output)
+        self.assert_e2e_reset(
+            dict(fail_on=2, npm_exit=0),
+            '1 browser exit=0/4 caught=- restored=True FAIL',
+            'selected=1 passed=0 failed=1 environment=0', False)
 
     def test_e2e_restored_reset_partial_catch_fails(self):
-        code, output, logs = self.e2e_reset_fixture(
-            fail_on=2, npm_exit=1, caught=['TestGuard'], guards=['TestGuard', 'TestGuardTwo'])
-        self.assertEqual(code, 1, output)
-        content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=1/4 caught=TestGuard restored=True FAIL', content)
-        self.assertNotIn('not run (environment)', content)
-        self.assertIn('selected=1 passed=0 failed=1 environment=0', output)
+        self.assert_e2e_reset(
+            dict(fail_on=2, npm_exit=1, caught=['TestGuard'], guards=['TestGuard', 'TestGuardTwo']),
+            '1 browser exit=1/4 caught=TestGuard restored=True FAIL',
+            'selected=1 passed=0 failed=1 environment=0', False)
 
     def test_e2e_restore_failure_after_environment_fails(self):
-        code, output, logs = self.e2e_reset_fixture(fail_on=2, npm_exit=1, caught=True, restore_fail=True)
-        self.assertEqual(code, 1, output)
-        content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=1/4 caught=TestGuard restored=True FAIL', content)
-        self.assertNotIn('not run (environment)', content)
-        self.assertIn('selected=1 passed=0 failed=1 environment=0', output)
+        self.assert_e2e_reset(
+            dict(fail_on=2, npm_exit=1, caught=True, restore_fail=True),
+            '1 browser exit=1/4 caught=TestGuard restored=True FAIL',
+            'selected=1 passed=0 failed=1 environment=0', False)
 
     def test_e2e_environment_never_counts_as_passed(self):
-        code, output, logs = self.e2e_reset_fixture(fail_on=1, npm_exit=0, guards=[])
-        self.assertEqual(code, 1, output)
-        content = (logs / 'results.log').read_text()
-        self.assertIn('1 browser exit=4/not-run caught=- restored=True not run (environment)', content)
-        self.assertIn('selected=1 passed=0 failed=0 environment=1', output)
+        self.assert_e2e_reset(
+            dict(fail_on=1, npm_exit=0, guards=[]),
+            '1 browser exit=4/not-run caught=- restored=True not run (environment)',
+            'selected=1 passed=0 failed=0 environment=1', True)
 
     def test_e2e_exit_four_without_reset_marker_fails(self):
-        for caught in (False, True):
+        for caught, expected_line in (
+            (False, '1 browser exit=4/4 caught=- restored=True FAIL'),
+            (True, '1 browser exit=1/4 caught=TestGuard restored=True FAIL'),
+        ):
             with self.subTest(caught=caught):
-                code, output, logs = self.e2e_reset_fixture(fail_on=0, npm_exit=4, caught=caught)
-                self.assertEqual(code, 1, output)
-                content = (logs / 'results.log').read_text()
-                exit_line = 'exit=1/4 caught=TestGuard' if caught else 'exit=4/4 caught=-'
-                self.assertIn(f'1 browser {exit_line} restored=True FAIL', content)
-                self.assertNotIn('not run (environment)', content)
-                self.assertIn('selected=1 passed=0 failed=1 environment=0', output)
+                self.assert_e2e_reset(
+                    dict(fail_on=0, npm_exit=4, caught=caught), expected_line,
+                    'selected=1 passed=0 failed=1 environment=0', False)
 
     def test_baseline_retries_only_environment_package_once(self):
         for persistent in (False, True):
-            with self.subTest(persistent=persistent), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
+            with self.subTest(persistent=persistent), temp_root() as root:
                 (root / 'backend').mkdir()
-                (root / 'bin').mkdir()
                 logs = root / 'logs'
                 logs.mkdir()
-                go = root / 'bin/go'
-                go.write_text('#!' + sys.executable + '\n' +
-                              "import pathlib, sys\n"
-                              "root = pathlib.Path(__file__).resolve().parent.parent\n"
-                              "marker = root / ('attempts-' + sys.argv[-1])\n"
-                              "n = int(marker.read_text()) if marker.exists() else 0\n"
-                              "marker.write_text(str(n + 1))\n" +
-                              f"if sys.argv[-1] == 'a' and (n == 0 or {persistent!r}):\n" +
-                              f"    print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n"
-                              "    print('--- FAIL: TestGuard (0.00s)')\n"
-                              "    sys.exit(1)\n")
-                go.chmod(0o755)
-                entries = [dict(kind='go', packages=[name], guards=['TestGuard']) for name in ('a', 'b')]
-                with patch.object(mutchecks, 'ROOT', root), patch.dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH']), patch('sys.stderr', new=io.StringIO()):
+                write_exec(
+                    root / 'bin/go',
+                    '#!' + sys.executable + '\n'
+                    "import pathlib, sys\n"
+                    "root = pathlib.Path(__file__).resolve().parent.parent\n"
+                    "marker = root / ('attempts-' + sys.argv[-1])\n"
+                    "n = int(marker.read_text()) if marker.exists() else 0\n"
+                    "marker.write_text(str(n + 1))\n"
+                    f"if sys.argv[-1] == 'a' and (n == 0 or {persistent!r}):\n"
+                    f"    print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n"
+                    "    print('--- FAIL: TestGuard (0.00s)')\n"
+                    "    sys.exit(1)\n")
+                entries = [go_entry(packages=[name]) for name in ('a', 'b')]
+                with patch.object(mutchecks, 'ROOT', root), \
+                        patch.dict(os.environ, bin_dir_env(root / 'bin')), \
+                        patch('sys.stderr', new=io.StringIO()):
                     results = io.StringIO()
                     self.assertEqual(mutchecks.baseline(entries, logs, results), not persistent)
                 self.assertEqual((root / 'attempts-a').read_text(), '2')
                 self.assertIn('baseline a environment failure; retrying once', results.getvalue())
-                self.assertIn('baseline a exit=4 not run (environment)' if persistent else 'baseline a exit=0 PASS', results.getvalue())
+                self.assertIn('baseline a exit=4 not run (environment)' if persistent else 'baseline a exit=0 PASS',
+                              results.getvalue())
                 self.assertIn(mutchecks.ENVIRONMENT_SIGNATURE, (logs / 'baseline-0.log').read_text())
                 if not persistent:
                     self.assertEqual((root / 'attempts-b').read_text(), '1')
 
     def test_baseline_retry_launch_error_is_terminal_and_summarized(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', guards=['TestGuard'], packages=['a'])
-            manifest.write_text('ENTRIES = ' + repr([entry]))
+        with temp_root() as root:
+            entry = go_entry()
+            manifest = write_manifest(root, [entry])
             process = Mock()
             process.poll.return_value = 1
             handles = []
@@ -2356,8 +2090,11 @@ class EnvironmentTests(unittest.TestCase):
                 kwargs['stdout'].flush()
                 return process
 
-            with patch.object(mutchecks, 'affected_entries', return_value=[entry]), patch.object(mutchecks.subprocess, 'Popen', side_effect=start), patch.object(mutchecks, 'stop_processes') as stop, patch.object(mutchecks, 'run_go') as mutate:
-                code, output, error = AllManifestTests().invoke(root, '--since', 'main')
+            with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
+                    patch.object(mutchecks.subprocess, 'Popen', side_effect=start), \
+                    patch.object(mutchecks, 'stop_processes') as stop, \
+                    patch.object(mutchecks, 'run_go') as mutate:
+                code, output, error = invoke_main(root, '--since', 'main')
             mutate.assert_not_called()
             self.assertEqual([call.args[0] for call in stop.call_args_list], [[process], []])
             self.assertTrue(all(handle.closed for handle in handles))
@@ -2368,16 +2105,14 @@ class EnvironmentTests(unittest.TestCase):
             logs = next(manifest.parent.glob('mutchecks-*'))
             self.assertIn(mutchecks.ENVIRONMENT_SIGNATURE, (logs / 'baseline-0.log').read_text())
             self.assertEqual((logs / 'baseline-0-retry.log').read_text(), 'retry launch failed\n')
-            self.assertEqual(json.loads((logs / 'baseline-outcomes.json').read_text()), {'a': {'code': 2, 'environment': False}})
+            self.assertEqual(json.loads((logs / 'baseline-outcomes.json').read_text()),
+                             {'a': {'code': 2, 'environment': False}})
 
     def test_mixed_baseline_outcomes_count_ordinary_failure_per_entry(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entries = [dict(kind='go', step='1', name=name, guards=['TestGuard'], packages=packages)
+        with temp_root() as root:
+            entries = [go_entry(name=name, packages=packages)
                        for name, packages in [('environment', ['a']), ('ordinary', ['b']), ('both', ['a', 'b'])]]
-            manifest.write_text('ENTRIES = ' + repr(entries))
+            write_manifest(root, entries)
             processes = []
 
             def start(command, **kwargs):
@@ -2392,8 +2127,11 @@ class EnvironmentTests(unittest.TestCase):
                 processes.append(process)
                 return process
 
-            with patch.object(mutchecks, 'affected_entries', return_value=entries), patch.object(mutchecks.subprocess, 'Popen', side_effect=start), patch.object(mutchecks, 'stop_processes'), patch.object(mutchecks, 'run_go') as mutate:
-                code, output, _ = AllManifestTests().invoke(root, '--since', 'main', '--jobs', '2')
+            with patch.object(mutchecks, 'affected_entries', return_value=entries), \
+                    patch.object(mutchecks.subprocess, 'Popen', side_effect=start), \
+                    patch.object(mutchecks, 'stop_processes'), \
+                    patch.object(mutchecks, 'run_go') as mutate:
+                code, output, _ = invoke_main(root, '--since', 'main', '--jobs', '2')
             mutate.assert_not_called()
             self.assertEqual(len(processes), 3)
             self.assertEqual(code, 1)
@@ -2402,61 +2140,38 @@ class EnvironmentTests(unittest.TestCase):
             self.assertIn('.dev/codex/a/manifest.py selected=3 passed=0 failed=2 environment=1', output)
             self.assertIn('total selected=3 passed=0 failed=2 environment=1', output)
 
+    def run_entry_script_manifest(self, root, mutcheck_body):
+        setup_worker_repo(root, Path(mutchecks.__file__).read_text(), with_manifest=False, with_logs=False)
+        write_exec(root / 'backend/scripts/mutcheck.sh', mutcheck_body)
+        entry = go_entry()
+        write_manifest(root, [entry])
+        with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
+                patch.object(mutchecks, 'baseline', return_value=True), relaxed_disk_headroom():
+            return invoke_main(root, '--since', 'main')
+
     def test_entry_environment_never_parses_caught_and_has_separate_counts(self):
         for code, signature in ((0, True), (4, True), (4, False)):
-            with self.subTest(code=code, signature=signature), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                init_repo(root)
-                scripts = root / 'backend/scripts'
-                scripts.mkdir(parents=True)
-                (scripts / 'mutchecks.py').write_text(Path(mutchecks.__file__).read_text())
-                worker = scripts / 'mutcheck.sh'
-                worker.write_text(
+            with self.subTest(code=code, signature=signature), temp_root() as root:
+                status, output, _ = self.run_entry_script_manifest(
+                    root,
                     '#!' + sys.executable + '\nimport sys\n' +
                     f'print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n' * signature +
-                    "print('caught by:\\n--- FAIL: TestGuard (0.00s)')\n" +
+                    "print('caught by:\\n--- FAIL: TestGuard (0.00s)')\n"
                     f'sys.exit({code})\n')
-                worker.chmod(0o755)
-                (root / 'guard').write_text('original')
-                stage_fixture(root)
-                manifest = root / '.dev/codex/a/manifest.py'
-                manifest.parent.mkdir(parents=True)
-                entry = dict(kind='go', step='1', name='guard', file='guard', guards=['TestGuard'], packages=['a'], original='original', replacement='mutated')
-                manifest.write_text('ENTRIES = ' + repr([entry]))
-
-                with patch.object(mutchecks, 'affected_entries', return_value=[entry]), patch.object(mutchecks, 'baseline', return_value=True), relaxed_disk_headroom():
-                    status, output, _ = AllManifestTests().invoke(root, '--since', 'main')
                 self.assertEqual(status, 1)
                 self.assertIn('exit=4 caught=- restored=True not run (environment)', output)
                 self.assertIn('.dev/codex/a/manifest.py selected=1 passed=0 failed=0 environment=1', output)
                 self.assertIn('total selected=1 passed=0 failed=0 environment=1', output)
 
     def test_entry_exit_two_stays_failed_even_with_environment_signature(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            init_repo(root)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            (scripts / 'mutchecks.py').write_text(Path(mutchecks.__file__).read_text())
-            worker = scripts / 'mutcheck.sh'
-            worker.write_text(
-                '#!' + sys.executable + '\nimport sys\n' +
-                f'print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n' +
-                "print('mutcheck: mutated migration does not apply:')\n" +
-                "print('    test.go:1: migrate up: boom')\n" +
+        with temp_root() as root:
+            status, output, _ = self.run_entry_script_manifest(
+                root,
+                '#!' + sys.executable + '\nimport sys\n'
+                f'print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n'
+                "print('mutcheck: mutated migration does not apply:')\n"
+                "print('    test.go:1: migrate up: boom')\n"
                 'sys.exit(2)\n')
-            worker.chmod(0o755)
-            (root / 'guard').write_text('original')
-            stage_fixture(root)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entry = dict(kind='go', step='1', name='guard', file='guard', guards=['TestGuard'],
-                         packages=['a'], original='original', replacement='mutated')
-            manifest.write_text('ENTRIES = ' + repr([entry]))
-
-            with patch.object(mutchecks, 'affected_entries', return_value=[entry]), \
-                    patch.object(mutchecks, 'baseline', return_value=True), relaxed_disk_headroom():
-                status, output, _ = AllManifestTests().invoke(root, '--since', 'main')
             self.assertEqual(status, 1)
             self.assertIn('exit=2 caught=- restored=True FAIL', output)
             self.assertIn('.dev/codex/a/manifest.py selected=1 passed=0 failed=1 environment=0', output)
@@ -2464,55 +2179,47 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual((root / 'guard').read_text(), 'original')
 
     def test_baseline_environment_counts_whole_unrun_manifest(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            manifest = root / '.dev/codex/a/manifest.py'
-            manifest.parent.mkdir(parents=True)
-            entries = [dict(kind='go', step='1', name=name, guards=['TestGuard'], packages=['a']) for name in ('one', 'two')]
-            manifest.write_text('ENTRIES = ' + repr(entries))
+        with temp_root() as root:
+            entries = [go_entry(name=name) for name in ('one', 'two')]
+            write_manifest(root, entries)
 
             def baseline(entries, logs, results, **kwargs):
                 mutchecks.result_line('baseline a exit=4 not run (environment)', results)
                 (logs / 'baseline-outcomes.json').write_text(json.dumps({'a': {'code': 4, 'environment': True}}))
                 return False
 
-            with patch.object(mutchecks, 'affected_entries', return_value=entries), patch.object(mutchecks, 'baseline', side_effect=baseline), patch.object(mutchecks, 'run_go') as mutate:
-                code, output, _ = AllManifestTests().invoke(root, '--since', 'main')
+            with patch.object(mutchecks, 'affected_entries', return_value=entries), \
+                    patch.object(mutchecks, 'baseline', side_effect=baseline), \
+                    patch.object(mutchecks, 'run_go') as mutate:
+                code, output, _ = invoke_main(root, '--since', 'main')
             mutate.assert_not_called()
             self.assertEqual(code, 1)
             self.assertIn('total selected=2 passed=0 failed=0 environment=2', output)
 
     def test_shell_retries_and_restores_without_counting_environment_as_caught(self):
         for outcome, expected in (('environment', 4), ('caught', 0), ('passed', 1)):
-            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                scripts = root / 'backend/scripts'
-                scripts.mkdir(parents=True)
-                shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-                target = root / 'guard.go'
-                target.write_text('original')
-                (root / 'bin').mkdir()
-                go = root / 'bin/go'
-                go.write_text('#!' + sys.executable + '\n' +
-                              "import pathlib, sys\n"
-                              "if '^$' in sys.argv: sys.exit(0)\n"
-                              "marker = pathlib.Path(__file__).resolve().parent.parent / 'attempts'\n"
-                              "n = int(marker.read_text()) if marker.exists() else 0\n"
-                              "marker.write_text(str(n + 1))\n" +
-                              f"if n == 0 or {outcome == 'environment'!r}:\n" +
-                              f"    print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n"
-                              "    print('--- FAIL: TestGuard (0.00s)')\n"
-                              "    sys.exit(1)\n" +
-                              f"if {outcome == 'caught'!r}:\n"
-                              "    print('--- FAIL: TestGuard (0.00s)')\n"
-                              "    sys.exit(1)\n")
-                go.chmod(0o755)
-                result = subprocess.run(['bash', str(scripts / 'mutcheck.sh'), str(target), 'original', 'mutated', './internal/example'],
-                                        env={**os.environ, 'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH']}, text=True, capture_output=True)
+            with self.subTest(outcome=outcome), temp_root() as root:
+                script, target = setup_shell_fixture(
+                    root,
+                    '#!' + sys.executable + '\n'
+                    "import pathlib, sys\n"
+                    "if '^$' in sys.argv: sys.exit(0)\n"
+                    "marker = pathlib.Path(__file__).resolve().parent.parent / 'attempts'\n"
+                    "n = int(marker.read_text()) if marker.exists() else 0\n"
+                    "marker.write_text(str(n + 1))\n"
+                    f"if n == 0 or {outcome == 'environment'!r}:\n"
+                    f"    print({mutchecks.ENVIRONMENT_SIGNATURE!r})\n"
+                    "    print('--- FAIL: TestGuard (0.00s)')\n"
+                    "    sys.exit(1)\n"
+                    f"if {outcome == 'caught'!r}:\n"
+                    "    print('--- FAIL: TestGuard (0.00s)')\n"
+                    "    sys.exit(1)\n")
+                result = subprocess.run(
+                    ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+                    env={**os.environ, **bin_dir_env(root / 'bin')}, text=True, capture_output=True)
                 content = result.stdout + result.stderr
                 self.assertEqual(result.returncode, expected, content)
                 self.assertEqual((root / 'attempts').read_text(), '2')
-
                 self.assertEqual(target.read_text(), 'original')
                 self.assertFalse((root / '.dev/mutcheck-backup').exists())
                 self.assertEqual('caught by:' in content, outcome == 'caught')
@@ -2529,29 +2236,20 @@ class EnvironmentTests(unittest.TestCase):
             ('guard.go', 'migrate up', 4, 2, False),
         ]
         for target_name, detail, expected, attempts, classified in cases:
-            with self.subTest(target=target_name, detail=detail), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                scripts = root / 'backend/scripts'
-                scripts.mkdir(parents=True)
-                shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-                target = root / target_name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text('original')
-                (root / 'bin').mkdir()
+            with self.subTest(target=target_name, detail=detail), temp_root() as root:
                 marker = root / 'attempts'
-                go = root / 'bin/go'
-                go.write_text('#!/bin/bash\n' +
-                              'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n' +
-                              f'echo attempt >> {str(marker)!r}\n' +
-                              f'echo {mutchecks.ENVIRONMENT_SIGNATURE!r} >&2\n' +
-                              f'echo "    test.go:1: {detail}" >&2\n' +
-                              'exit 1\n')
-                go.chmod(0o755)
+                script, target = setup_shell_fixture(
+                    root,
+                    '#!/bin/bash\n'
+                    'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
+                    f'echo attempt >> {str(marker)!r}\n'
+                    f'echo {mutchecks.ENVIRONMENT_SIGNATURE!r} >&2\n'
+                    f'echo "    test.go:1: {detail}" >&2\n'
+                    'exit 1\n',
+                    target=target_name)
                 result = subprocess.run(
-                    ['bash', str(scripts / 'mutcheck.sh'), str(target), 'original', 'mutated',
-                     './internal/example'],
-                    env={**os.environ, 'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH']},
-                    text=True, capture_output=True)
+                    ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+                    env={**os.environ, **bin_dir_env(root / 'bin')}, text=True, capture_output=True)
                 content = result.stdout + result.stderr
                 self.assertEqual(result.returncode, expected, content)
                 self.assertEqual(marker.read_text(), 'attempt\n' * attempts)
@@ -2561,15 +2259,10 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertFalse((root / '.dev/mutcheck-backup').exists())
 
     def test_shell_exits_environment_when_shared_server_is_unreachable(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            target = root / 'guard.go'
-            target.write_text('original')
+        with temp_root() as root:
+            script, target = setup_shell_fixture(root)
             result = subprocess.run(
-                ['bash', str(scripts / 'mutcheck.sh'), str(target), 'original', 'mutated', './internal/example'],
+                ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
                 env={**os.environ, 'SALON_TEST_PG_DSN': 'postgres://salon:salon@127.0.0.1:1/salon'},
                 text=True, capture_output=True)
             self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
@@ -2577,37 +2270,27 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(target.read_text(), 'original')
 
     def test_shell_reprobes_after_a_failed_mutated_run(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            scripts = root / 'backend/scripts'
-            scripts.mkdir(parents=True)
-            shutil.copy(Path(__file__).with_name('mutcheck.sh'), scripts / 'mutcheck.sh')
-            target = root / 'guard.go'
-            target.write_text('original')
-            (root / 'bin').mkdir()
+        with temp_root() as root:
             marker = root / 'running'
-            go = root / 'bin/go'
-            go.write_text('#!/bin/bash\n'
-                          'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
-                          f'touch {str(marker)!r}\n'
-                          'sleep 1\n'
-                          "echo '--- FAIL: TestGuard (0.00s)'\n"
-                          'exit 1\n')
-            go.chmod(0o755)
+            script, target = setup_shell_fixture(
+                root,
+                '#!/bin/bash\n'
+                'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
+                f'touch {str(marker)!r}\n'
+                'sleep 1\n'
+                "echo '--- FAIL: TestGuard (0.00s)'\n"
+                'exit 1\n')
             listener = socket.socket()
             listener.bind(('127.0.0.1', 0))
             listener.listen()
             port = listener.getsockname()[1]
             process = subprocess.Popen(
-                ['bash', str(scripts / 'mutcheck.sh'), str(target), 'original', 'mutated', './internal/example'],
-                env={**os.environ, 'PATH': str(root / 'bin') + os.pathsep + os.environ['PATH'],
+                ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+                env={**os.environ, **bin_dir_env(root / 'bin'),
                      'SALON_TEST_PG_DSN': f'postgres://salon:salon@127.0.0.1:{port}/salon'},
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
-                deadline = time.monotonic() + 10
-                while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                self.assertTrue(marker.exists(), 'mutated test never ran')
+                self.assertTrue(wait_for_path(marker, process), 'mutated test never ran')
                 listener.close()
                 output, error = process.communicate(timeout=15)
             finally:
