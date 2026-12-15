@@ -95,27 +95,22 @@ jobs:
             context: backend
             file: backend/Dockerfile
             target: salon
-            pass_buildinfo: true
           - name: salon-admin
             context: admin
             file: admin/Dockerfile
             target: runtime
-            pass_buildinfo: false
           - name: salon-analysisexec
             context: backend
             file: backend/cmd/analysisexec/Dockerfile
             target: ''
-            pass_buildinfo: false
           - name: salon-browser
             context: backend/cmd/browser
             file: backend/cmd/browser/Dockerfile
             target: ''
-            pass_buildinfo: false
           - name: salon-browserproxy
             context: backend
             file: backend/cmd/browserproxy/Dockerfile
             target: ''
-            pass_buildinfo: false
     steps:
       - uses: actions/checkout@v7
       - name: Set up QEMU

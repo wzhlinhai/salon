@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from . import extract, money, money_invariants, xlsx
-from .client import ApiError, Client
+from .client import ApiError, Client, item_update_payload
 
 MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 LABEL_PATTERN = re.compile(r"^\s*(\S+)\s*号\s*(.*?)\s*\[(.*?)\]\s*$")
@@ -113,12 +113,8 @@ def phase_call(phase, op, func):
         raise PhaseError(phase, op, str(error)) from error
 
 
-def _text(value):
-    return extract._text(value)
-
-
-def _id_text(value):
-    return extract._id_text(value)
+_text = extract._text
+_id_text = extract._id_text
 
 
 def _amount_text(value):
@@ -340,8 +336,7 @@ def payment_plan(rows):
     return plan
 
 
-def _readonly_connect(path):
-    return sqlite3.connect(extract._readonly_uri(path), uri=True)
+_readonly_connect = extract.readonly_connect
 
 
 def _rows(conn, sql, params=()):
@@ -844,29 +839,12 @@ def _same_positions(current, desired):
 
 def item_payload(item, positions, category_id=None, keep_category=True):
     """保留项目当前定义，替换岗位列表，并保留或替换类别。"""
-    category = (item.get("category") or {}).get("id") if keep_category else category_id
-    return {
-        "id": item["id"],
-        "name": item["name"],
-        "kind": item.get("kind", "service"),
-        "price": item["price"],
-        "discountable": bool(item.get("discountable", True)),
-        "labor_fee_amount": item.get("labor_fee_amount"),
-        "labor_fee_percent": item.get("labor_fee_percent"),
-        "duration_minutes": item.get("duration_minutes", 0),
-        "bookable": item.get("bookable", True),
-        "positions": _desired_positions(positions),
-        "level_prices": [
-            {"level_id": price["level_id"], "price": price["price"]}
-            for price in item.get("level_prices", [])
-        ],
-        "member_prices": [
-            {"card_type_id": price["card_type_id"], "price": price["price"]}
-            for price in item.get("member_prices", [])
-        ],
-        "category_id": category,
-        "active": item.get("active", True),
-    }
+    return item_update_payload(
+        item,
+        positions=_desired_positions(positions),
+        category_id=category_id,
+        keep_category=keep_category,
+    )
 
 
 def setup_items(client, positions):

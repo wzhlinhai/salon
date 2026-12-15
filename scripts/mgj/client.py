@@ -102,3 +102,38 @@ class Client:
             data=head + content + tail,
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         )
+
+
+def item_update_payload(item, *, positions=None, category_id=None, keep_category=True):
+    """基于 list_items 返回值构造 update_item 载荷，按需替换岗位列表或类别。"""
+    if positions is None:
+        positions = [
+            {
+                "position_id": position["position_id"],
+                "required": bool(position.get("required")),
+                "share_percent": position.get("share_percent"),
+            }
+            for position in item.get("positions") or []
+        ]
+    return {
+        "id": item["id"],
+        "name": item["name"],
+        "kind": item.get("kind", "service"),
+        "price": item["price"],
+        "discountable": bool(item.get("discountable", True)),
+        "labor_fee_amount": item.get("labor_fee_amount"),
+        "labor_fee_percent": item.get("labor_fee_percent"),
+        "duration_minutes": item.get("duration_minutes", 0),
+        "bookable": item.get("bookable", True),
+        "positions": positions,
+        "level_prices": [
+            {"level_id": price["level_id"], "price": price["price"]}
+            for price in item.get("level_prices") or []
+        ],
+        "member_prices": [
+            {"card_type_id": price["card_type_id"], "price": price["price"]}
+            for price in item.get("member_prices") or []
+        ],
+        "category_id": (item.get("category") or {}).get("id") if keep_category else category_id,
+        "active": item.get("active", True),
+    }

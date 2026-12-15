@@ -10,6 +10,19 @@ from pathlib import Path
 from . import ai_lists, extract, fixture, history, load, loadtest, money_invariants, payroll_recon, real, rehearse, replay, seed
 from .client import ApiError
 
+DEFAULT_ACCOUNTS_FILE = Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+
+
+def _add_auth_args(parser, required=True):
+    for flag in ("--api", "--account", "--password"):
+        parser.add_argument(flag, required=required)
+
+
+def _require_args(args, names, prefix, exc_type=ValueError):
+    for name in names:
+        if getattr(args, name) is None:
+            raise exc_type(prefix + name.replace("_", "-"))
+
 
 def _parser():
     parser = argparse.ArgumentParser(prog="python3 -m mgj")
@@ -20,15 +33,11 @@ def _parser():
     extract_parser.add_argument("--out", required=True, type=Path)
 
     seed_parser = commands.add_parser("seed", help="把目录中的项目和卡类型幂等地写入后端")
-    seed_parser.add_argument("--api", required=True)
-    seed_parser.add_argument("--account", required=True)
-    seed_parser.add_argument("--password", required=True)
+    _add_auth_args(seed_parser)
     seed_parser.add_argument("--catalog", required=True, type=Path)
 
     load_parser = commands.add_parser("load", help="上传中间 Excel、预览、按需提交并写核对报告")
-    load_parser.add_argument("--api", required=True)
-    load_parser.add_argument("--account", required=True)
-    load_parser.add_argument("--password", required=True)
+    _add_auth_args(load_parser)
     load_parser.add_argument("--xlsx", required=True, type=Path)
     load_parser.add_argument("--out", required=True, type=Path)
     load_parser.add_argument("--commit", action="store_true")
@@ -36,9 +45,7 @@ def _parser():
     replay_parser = commands.add_parser("replay", help="回放一个月的单据并写对比报告")
     replay_parser.add_argument("--db", required=True, type=Path)
     replay_parser.add_argument("--month", required=True)
-    replay_parser.add_argument("--api", required=True)
-    replay_parser.add_argument("--account", required=True)
-    replay_parser.add_argument("--password", required=True)
+    _add_auth_args(replay_parser)
     replay_parser.add_argument("--scheme", required=True, type=Path)
     replay_parser.add_argument("--out", required=True, type=Path)
     replay_parser.add_argument("--limit", type=int, help="只回放前 N 张单，便于调试")
@@ -50,9 +57,7 @@ def _parser():
     )
     recon_parser.add_argument("--db", required=True, type=Path)
     recon_parser.add_argument("--months", required=True, help="YYYY-MM..YYYY-MM（闭区间）或单个月")
-    recon_parser.add_argument("--api", required=True)
-    recon_parser.add_argument("--account", required=True)
-    recon_parser.add_argument("--password", required=True)
+    _add_auth_args(recon_parser)
     recon_parser.add_argument("--scheme", required=True, type=Path)
     recon_parser.add_argument("--catalog", required=True, type=Path, help="每月 reset 后先 seed 的目录文件")
     recon_parser.add_argument("--reset-cmd", required=True, help="每个月开始前执行的重置命令，例如 'scripts/dev.sh reset'")
@@ -73,9 +78,7 @@ def _parser():
     rehearse_parser.add_argument("--date", help="彩排日 YYYY-MM-DD；不给就挑存档最近 12 周内单数最多的周六")
     rehearse_parser.add_argument("--speed", type=float, default=rehearse.DEFAULT_SPEED, help="倍速，默认 12（1 小时压成 5 分钟）；要和后端 DEV_CLOCK_SPEED 一致")
     rehearse_parser.add_argument("--print-env", action="store_true", help="只打印后端该用的 DEV_CLOCK_START / DEV_CLOCK_SPEED 两行")
-    rehearse_parser.add_argument("--api")
-    rehearse_parser.add_argument("--account")
-    rehearse_parser.add_argument("--password")
+    _add_auth_args(rehearse_parser, required=False)
     rehearse_parser.add_argument("--scheme", type=Path, help="提成方案，同 replay")
     rehearse_parser.add_argument("--out", type=Path)
     rehearse_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON，读各人的 AI 提醒；默认 .dev/real-accounts.json，没有就只读老板的")
@@ -84,9 +87,7 @@ def _parser():
     load_test = commands.add_parser("loadtest", help="按存档最忙 15 分钟的密度×放大系数压本机后端，或 --peak-only 只统计高峰窗口")
     load_test.add_argument("--db", required=True, type=Path)
     load_test.add_argument("--peak-only", action="store_true", help="只统计近 12 个月最忙的 15 分钟，不压测")
-    load_test.add_argument("--api")
-    load_test.add_argument("--account")
-    load_test.add_argument("--password")
+    _add_auth_args(load_test, required=False)
     load_test.add_argument("--scheme", type=Path, help="提成方案，同 replay（准备轮牌队列和项目岗位用）")
     load_test.add_argument("--out", type=Path)
     load_test.add_argument("--factor", type=float, default=loadtest.DEFAULT_FACTOR, help="放大系数，默认 3")
@@ -100,24 +101,18 @@ def _parser():
     real_parser = commands.add_parser("real", help="把存档里本店的基础资料导入开发库（dev.sh reset --real 调用）")
     real_parser.add_argument("--db", type=Path, help="存档路径；默认 MGJ_ARCHIVE，再默认主仓库旁 nice-salon 的 readable.sqlite")
     real_parser.add_argument("--check-archive", action="store_true", help="只检查存档是否存在，不导入")
-    real_parser.add_argument("--api")
-    real_parser.add_argument("--account")
-    real_parser.add_argument("--password")
+    _add_auth_args(real_parser, required=False)
     real_parser.add_argument("--out", type=Path)
     real_parser.add_argument("--accounts-out", type=Path, help="员工开发账号写到这个 JSON（含密码，只放 .dev/）")
 
     visits_parser = commands.add_parser("visits", help="把存档近 6 个月的到店记录补进开发库（直接写库，开发专用；dev.sh reset --real 调用）")
     visits_parser.add_argument("--db", type=Path, help="存档路径；默认同 real")
-    visits_parser.add_argument("--api", required=True)
-    visits_parser.add_argument("--account", required=True)
-    visits_parser.add_argument("--password", required=True)
+    _add_auth_args(visits_parser)
     visits_parser.add_argument("--container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT（55432）")
     visits_parser.add_argument("--with-payments", action="store_true", help="同时补写模拟现场收款、客次、业绩和匹配金额的日结（不碰卡余额和卡流水）")
 
     lists_parser = commands.add_parser("ai-lists", help="触发门店 AI 回访清单并导出四类名单（含顾客真名，只放 .dev/ 下）")
-    lists_parser.add_argument("--api", required=True)
-    lists_parser.add_argument("--account", required=True)
-    lists_parser.add_argument("--password", required=True)
+    _add_auth_args(lists_parser)
     lists_parser.add_argument("--out", required=True, type=Path)
     lists_parser.add_argument("--accounts-file", type=Path, help="员工开发账号 JSON；默认 .dev/real-accounts.json，没有就跳过员工提醒")
     lists_parser.add_argument("--max-per-list", type=int, default=ai_lists.MAX_PER_LIST, help="每类名单最多导出多少条，默认 150")
@@ -200,10 +195,8 @@ def main(argv=None):
                 day, text = rehearse.print_env(args.db, args.date, args.speed, args.service_minutes)
                 print(text)
             else:
-                for name in ("api", "account", "password", "scheme", "out"):
-                    if getattr(args, name) is None:
-                        raise ValueError("彩排需要 --" + name)
-                accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+                _require_args(args, ("api", "account", "password", "scheme", "out"), "彩排需要 --")
+                accounts = args.accounts_file or DEFAULT_ACCOUNTS_FILE
                 result = rehearse.run(
                     args.db, args.api, args.account, args.password, args.scheme, args.out,
                     args.date, args.speed, accounts, service_minutes=args.service_minutes,
@@ -225,9 +218,7 @@ def main(argv=None):
             if args.peak_only:
                 print(json.dumps(loadtest.peak_only(args.db, args.out), ensure_ascii=False, indent=2))
             else:
-                for name in ("api", "account", "password", "scheme", "out"):
-                    if getattr(args, name) is None:
-                        raise ValueError("压测需要 --" + name)
+                _require_args(args, ("api", "account", "password", "scheme", "out"), "压测需要 --")
                 result = loadtest.run(
                     args.db, args.api, args.account, args.password, args.scheme, args.out,
                     args.factor, args.duration, args.workers, args.search_per_bill, args.rotation_per_bill,
@@ -285,9 +276,7 @@ def main(argv=None):
             if args.check_archive:
                 print(f"存档：{db}")
             else:
-                for name in ("api", "account", "password", "out", "accounts_out"):
-                    if getattr(args, name) is None:
-                        raise RuntimeError("real 缺少参数 --" + name.replace("_", "-"))
+                _require_args(args, ("api", "account", "password", "out", "accounts_out"), "real 缺少参数 --", RuntimeError)
                 summary = real.run(
                     db, args.api, args.account, args.password, args.out, args.accounts_out
                 )
@@ -298,7 +287,7 @@ def main(argv=None):
             summary = history.run(db, args.api, args.account, args.password, container, with_payments=args.with_payments)
             print(history.format_summary(summary))
         elif args.command == "ai-lists":
-            accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
+            accounts = args.accounts_file or DEFAULT_ACCOUNTS_FILE
             summary = ai_lists.run(
                 args.api, args.account, args.password, args.out, accounts,
                 max_per_list=args.max_per_list, wait_minutes=args.wait_minutes, trigger_run=not args.no_trigger,

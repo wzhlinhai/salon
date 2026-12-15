@@ -12,7 +12,6 @@ coupon_redemptions，点评支付→meituan、抖音团购→douyin）、模拟�
 """
 
 import json
-import sqlite3
 import subprocess
 import uuid
 from collections import Counter
@@ -732,7 +731,7 @@ def run(db_path, api, account, password, container, psql=None, client=None, cloc
             day_end = str(setting["value"])
     context = psql.query_json(CONTEXT_SQL)
     check_fresh(context)
-    conn = sqlite3.connect(extract._readonly_uri(db_path), uri=True)
+    conn = extract.readonly_connect(db_path)
     try:
         bills, bad_time = read_bills(conn, day_end)
         member_first_visits = read_member_first_visits(conn, day_end) if with_payments else None

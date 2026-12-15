@@ -8,12 +8,11 @@ import os
 import re
 import secrets
 import sqlite3
-import subprocess
 from collections import Counter
 from pathlib import Path
 
 from . import extract, load, seed
-from .client import Client
+from .client import Client, item_update_payload
 
 DEFAULT_ARCHIVE_PARTS = ("nice-salon", "mgj-cli", "data", "readable.sqlite")
 NAME_LIMIT = 20
@@ -36,19 +35,7 @@ def default_archive(env=None):
     if chosen:
         return Path(chosen)
     here = Path(__file__).resolve().parent
-    base = here.parent.parent
-    try:
-        common = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd=here,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        if common:
-            base = Path(common).parent
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    base = extract.git_common_root(here) or here.parent.parent
     return base.parent.joinpath(*DEFAULT_ARCHIVE_PARTS)
 
 
@@ -329,36 +316,7 @@ def _import_categories(client, data, summary):
         if item.get("category"):
             counts["item_kept"] += 1
             continue
-        payload = {
-            "id": item["id"],
-            "name": item["name"],
-            "kind": item.get("kind", "service"),
-            "price": item["price"],
-            "discountable": bool(item.get("discountable", True)),
-            "labor_fee_amount": item.get("labor_fee_amount"),
-            "labor_fee_percent": item.get("labor_fee_percent"),
-            "duration_minutes": item.get("duration_minutes", 0),
-            "bookable": item.get("bookable", True),
-            "positions": [
-                {
-                    "position_id": position["position_id"],
-                    "required": bool(position.get("required")),
-                    "share_percent": position.get("share_percent"),
-                }
-                for position in item.get("positions") or []
-            ],
-            "level_prices": [
-                {"level_id": price["level_id"], "price": price["price"]}
-                for price in item.get("level_prices") or []
-            ],
-            "member_prices": [
-                {"card_type_id": price["card_type_id"], "price": price["price"]}
-                for price in item.get("member_prices") or []
-            ],
-            "category_id": by_name[wanted]["id"],
-            "active": item.get("active", True),
-        }
-        client.op("update_item", payload)
+        client.op("update_item", item_update_payload(item, category_id=by_name[wanted]["id"], keep_category=False))
         counts["item_assigned"] += 1
     counts["item_unmatched"] = categories["unmatched_items"]
     summary["categories"] = dict(counts)
@@ -602,7 +560,7 @@ def _apply_customer_sources(client, data, detail, source_ids):
 def run(db_path, api, account, password, out_dir, accounts_path):
     """登录开发库，按存档导入基础资料，返回条数摘要（不含姓名、手机号）。"""
     db_path = check_archive(db_path)
-    conn = sqlite3.connect(extract._readonly_uri(db_path), uri=True)
+    conn = extract.readonly_connect(db_path)
     try:
         data = read_archive(conn)
     finally:

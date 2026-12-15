@@ -8,7 +8,6 @@
 
 import json
 import re
-import sqlite3
 import time
 import urllib.request
 from datetime import date as date_type
@@ -106,10 +105,6 @@ def fetch_backend_clock(api, opener=urllib.request.urlopen):
     except OSError as error:
         raise RuntimeError("读不到后端的开发时钟（后端要用 --print-env 的变量和 DEV_MODE=1 启动）：" + str(error)) from error
     return datetime.fromisoformat(body["now"]), float(body["speed"])
-
-
-def _connect(path):
-    return sqlite3.connect(extract._readonly_uri(path), uri=True)
 
 
 def pick_date(conn):
@@ -812,7 +807,7 @@ def run(
         scheme = json.load(source)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    conn = _connect(db_path)
+    conn = extract.readonly_connect(db_path)
     try:
         day = date or pick_date(conn)
         bills = replay.load_month_bills(conn, day)
@@ -930,7 +925,7 @@ def _owner_id(account, staff_by_name):
 
 def print_env(db_path, date=None, speed=DEFAULT_SPEED, service_minutes=SERVICE_MINUTES):
     """只读存档，返回 (彩排日, 两行环境变量文本)。"""
-    conn = _connect(db_path)
+    conn = extract.readonly_connect(db_path)
     try:
         day = date or pick_date(conn)
         bills = replay.load_month_bills(conn, day)

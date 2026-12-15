@@ -7,13 +7,12 @@
 import csv
 import json
 import signal
-import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import rehearse, replay, xlsx
+from . import extract, rehearse, xlsx
 from .client import ApiError, Client
 
 MAX_PER_LIST = 150
@@ -42,8 +41,7 @@ LABEL_COLUMN = HEADERS[-1]
 MISSING_EVIDENCE = "查不到依据"
 
 
-def _text(value):
-    return replay._text(value)
+_text = extract._text
 
 
 def backend_now(api):
@@ -319,24 +317,13 @@ def write_outputs(out_dir, lists):
             writer.writerows(lists[name])
 
 
-def _load_accounts(path):
-    if path is None or not Path(path).exists():
-        return []
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
 def dev_roots():
     """允许放导出的 .dev 目录：本工作树的，加主仓库的（git common dir 的上一级）。"""
     here = Path(__file__).resolve().parent
     roots = [here.parent.parent / ".dev"]
-    try:
-        common = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        if common:
-            roots.append(Path(common).parent / ".dev")
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    common_root = extract.git_common_root(here)
+    if common_root is not None:
+        roots.append(common_root / ".dev")
     return [root.resolve() for root in roots]
 
 
@@ -363,7 +350,7 @@ def run(api, account, password, out_dir, accounts_path=None, max_per_list=MAX_PE
         details = existing_revisit_runs(client)
     staff_names = {row["id"]: _text(row.get("name")) for row in client.op("list_staff").get("staff") or []}
     cache = {}
-    accounts = _load_accounts(accounts_path)
+    accounts = rehearse._load_accounts(accounts_path)
     lists = {
         LIST_AI: ai_rows(client, details, staff_names, cache, max_per_list),
         LIST_DUE: overview_rows(client, "due", LIST_DUE, "overdue", max_per_list),

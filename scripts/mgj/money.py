@@ -32,14 +32,6 @@ def money(value):
     return format(amount, "f")
 
 
-def money_or_zero(value):
-    """读取金额；空值或无法解析时按零处理。"""
-    try:
-        return quantize(value)
-    except (InvalidOperation, ValueError):
-        return Decimal("0.00")
-
-
 def raw_decimal_or_none(value):
     """读取未量化的金额；空值或无法解析时返回 None。"""
     try:

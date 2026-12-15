@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import subprocess
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -43,6 +44,26 @@ REPORT_ALLOWLISTS = {
 
 def _readonly_uri(path):
     return Path(path).resolve().as_uri() + "?mode=ro"
+
+
+def readonly_connect(path):
+    return sqlite3.connect(_readonly_uri(path), uri=True)
+
+
+def git_common_root(here):
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        if common:
+            return Path(common).parent
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return None
 
 
 def _text(value):
@@ -319,7 +340,7 @@ def run(db_path, out_dir):
     """读取 db_path，写出目录下三个文件，并返回提取报告。"""
     output = Path(out_dir)
     output.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
+    conn = readonly_connect(db_path)
     try:
         return _extract(conn, output)
     finally:

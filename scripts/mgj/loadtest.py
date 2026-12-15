@@ -20,7 +20,7 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from . import money, rehearse, replay
+from . import extract, history, money, rehearse, replay
 from .client import ApiError, Client
 
 WINDOW_MINUTES = 15
@@ -151,7 +151,7 @@ def peak_window(conn):
 
 
 def peak_from_archive(db_path):
-    conn = rehearse._connect(db_path)
+    conn = extract.readonly_connect(db_path)
     try:
         return peak_window(conn)
     finally:
@@ -504,7 +504,7 @@ def run(
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     run_id = run_id or "%x" % int(time.time())
-    container = db_container or "salon-dev-db-" + str(_db_port())
+    container = db_container or history.default_container(os.environ)
     probe = probe or docker_probe(container)
     try:
         before = probe()[2]
@@ -595,10 +595,6 @@ def run(
     (out / "loadtest.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "loadtest.md").write_text(render(result), encoding="utf-8")
     return result
-
-
-def _db_port():
-    return os.environ.get("DEV_DB_PORT", "55432")
 
 
 def _fmt(value):

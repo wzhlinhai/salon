@@ -81,7 +81,7 @@ lint: check-migrations ## 运行全仓静态检查（Go 格式/vet/golangci-lint
 
 release-check: lint ## 发布前全套校验（生成代码一致性、部署脚本语法与 Compose 配置校验）
 	$(MAKE) generate
-	git diff --exit-code -- backend/internal/db/sqlc admin/app/utils/api.d.ts
+	git diff --exit-code -- backend/internal/db/dbgen admin/app/utils/api.d.ts
 	bash -n deploy/deploy.sh
 	docker compose --env-file deploy/.env.example -f deploy/compose.prod.yml config --quiet
 	docker compose --env-file deploy/.env.example -f deploy/compose.prod.yml -f deploy/compose.langfuse.yml config --quiet
