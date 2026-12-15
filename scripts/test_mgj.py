@@ -4374,25 +4374,26 @@ class HistoryTests(unittest.TestCase):
 
     def test_payment_method_mapping(self):
         cases = [
-            ("现金", "cash"),
-            ("银联", "unionpay"),
-            ("支付宝", "alipay"),
-            ("微信支付", "wechat"),
-            ("微信", "wechat"),
-            ("卡金", "wechat"),
-            ("卡金,赠金", "wechat"),
-            ("点评支付", "wechat"),
-            ("抖音团购", "wechat"),
-            ("红包", "wechat"),
-            ("", "wechat"),
-            (None, "wechat"),
-            ("卡金,支付宝", "alipay"),
-            ("卡金,现金", "cash"),
-            ("现金,银联,微信支付", "cash"),
+            ("现金", "cash", None),
+            ("银联", "unionpay", None),
+            ("支付宝", "alipay", None),
+            ("微信支付", "wechat", None),
+            ("微信", "wechat", None),
+            ("卡金", "wechat", None),
+            ("卡金,赠金", "wechat", None),
+            ("点评支付", "groupbuy", "meituan"),
+            ("抖音团购", "groupbuy", "douyin"),
+            ("红包", "wechat", None),
+            ("", "wechat", None),
+            (None, "wechat", None),
+            ("卡金,支付宝", "alipay", None),
+            ("卡金,现金", "cash", None),
+            ("现金,银联,微信支付", "cash", None),
         ]
-        for raw, expected in cases:
+        for raw, expected, expected_platform in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(history.payment_method(raw), expected)
+                self.assertEqual(history.groupbuy_platform(raw), expected_platform)
 
     def test_with_payments_sql_writes_payments_visits_performance_and_never_touches_cards(self):
         bills = [
@@ -4405,32 +4406,46 @@ class HistoryTests(unittest.TestCase):
         result = history.plan(bills, history_context(), date(2026, 12, 2), with_payments=True)
         sql = history.build_sql(result)
         targets = set(re.findall(r"INSERT INTO (\w+)", sql))
-        self.assertEqual(targets, set(history.WRITTEN_TABLES_WITH_PAYMENTS))
-        for forbidden in ("card_ledger", "card_count_ledger", "customer_cards", "red_packets", "coupon_redemptions", "UPDATE ", "DELETE ", "TRUNCATE"):
+        self.assertTrue(targets.issubset(set(history.WRITTEN_TABLES_WITH_PAYMENTS)))
+        self.assertEqual(
+            targets,
+            {"settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions",
+             "order_payments", "guest_visits", "performance_entries", "day_closes"},
+        )
+        for forbidden in ("card_ledger", "card_count_ledger", "customer_cards", "red_packets", "INSERT INTO coupon_redemptions", "UPDATE ", "DELETE ", "TRUNCATE"):
             self.assertNotIn(forbidden, sql)
 
         rows = history.table_rows(result, with_payments=True)
         columns = {
+            "customers": history.CUSTOMER_COLUMNS,
             "checkouts": history.CHECKOUT_COLUMNS,
             "orders": history.ORDER_COLUMNS,
             "order_items": history.ITEM_COLUMNS,
             "order_item_positions": history.POSITION_COLUMNS,
+            "groupbuy_deals": history.GROUPBUY_DEAL_COLUMNS,
+            "coupon_redemptions": history.COUPON_REDEMPTION_COLUMNS,
             "order_payments": history.PAYMENT_COLUMNS,
             "guest_visits": history.GUEST_VISIT_COLUMNS,
             "performance_entries": history.PERFORMANCE_COLUMNS,
             "day_closes": history.DAY_CLOSE_COLUMNS,
         }
         for table, table_rows_ in rows.items():
-            self.assertTrue(table_rows_, table)
             for row in table_rows_:
                 self.assertEqual(len(row), len(columns[table]), table)
+        for required_table in ("checkouts", "orders", "order_items", "order_item_positions", "order_payments", "guest_visits", "performance_entries", "day_closes"):
+            self.assertTrue(rows[required_table], required_table)
 
-        # P3 金额为 0：不写 order_payments，其余 4 单各写 1 条。
+        # P3 金额为 0：不写 order_payments，其余 4 单各写 1 条，非团购 coupon_redemption_id 为 NULL。
         self.assertEqual(len(rows["order_payments"]), 4)
-        methods_and_amounts = [(r[5], r[6]) for r in rows["order_payments"]]
+        methods_and_amounts = [(r[5], r[6], r[7]) for r in rows["order_payments"]]
         self.assertEqual(
             methods_and_amounts,
-            [("'cash'", "110.00"), ("'unionpay'", "0.01"), ("'wechat'", "100.00"), ("'alipay'", "88.00")],
+            [
+                ("'cash'", "110.00", "NULL"),
+                ("'unionpay'", "0.01", "NULL"),
+                ("'wechat'", "100.00", "NULL"),
+                ("'alipay'", "88.00", "NULL"),
+            ],
         )
 
         # 每张导入单 1 条 guest_visits，share = 1.0000；无匹配员工的单 staff_id 为 NULL。
@@ -4475,15 +4490,191 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(sys0["guest_visits"], "3.0000")
         self.assertEqual({m["method"]: m["amount"] for m in sys0["on_site"]}, {"cash": "110.00", "unionpay": "0.01", "wechat": "0.00", "alipay": "0.00"})
 
+    def test_with_payments_includes_walkin_bills_with_unidentified_customers(self):
+        bills = [
+            {**self.synthetic("M1", "2026-09-01 10:00:00", items="剪发 ¥70", staff="剪发：张岩"), "payment_methods": "卡金"},
+            {
+                **self.synthetic("W1", "2026-09-01 11:00:00", items="护理 ¥80", staff="护理：张岩、李锦", customer=""),
+                "customer_kind": "散客", "gender": "男", "designated": 1, "payment_methods": "微信支付",
+            },
+            {
+                **self.synthetic("W2", "2026-09-02 10:00:00", items="洗吹-造型 ¥60", staff="洗吹-造型：浩宇", customer="G002"),
+                "customer_kind": "散客", "gender": "女", "designated": 0, "payment_methods": "支付宝",
+            },
+        ]
+        # 默认模式：仍跳过散客，只导会员。
+        default_res = history.plan(bills, history_context(), date(2026, 12, 2), with_payments=False)
+        self.assertEqual([v["bill_no"] for v in default_res["visits"]], ["M1"])
+        self.assertEqual(default_res["counts"]["skipped_no_customer"], 2)
+
+        # --with-payments 模式：散客单按后端开单口径建未建档 customers 行（无 phone/name）。
+        paid_res = history.plan(bills, history_context(), date(2026, 12, 2), with_payments=True)
+        self.assertEqual([v["bill_no"] for v in paid_res["visits"]], ["M1", "W1", "W2"])
+        self.assertEqual(paid_res["counts"]["imported_bills"], 3)
+        self.assertEqual(paid_res["counts"]["imported_walkin_bills"], 2)
+        self.assertEqual(paid_res["counts"].get("skipped_no_customer", 0), 0)
+
+        rows = history.table_rows(paid_res, with_payments=True)
+        self.assertEqual(len(rows["customers"]), 2)
+        for row in rows["customers"]:
+            self.assertEqual(len(row), len(history.CUSTOMER_COLUMNS))
+        self.assertEqual([r[3] for r in rows["customers"]], ["'male'", "'female'"])
+        # orders.customer_id 对应到新建的未建档 customers.id（后两单）。
+        self.assertEqual(rows["orders"][0][3], "'" + CUSTOMER + "'")
+        self.assertEqual(rows["orders"][1][3], rows["customers"][0][2])
+        self.assertEqual(rows["orders"][2][3], rows["customers"][1][2])
+        self.assertNotEqual(rows["customers"][0][2], rows["customers"][1][2])
+        # performance_entries.member：会员为 true，散客为 false。
+        self.assertEqual(rows["performance_entries"][0][18], "true")
+        self.assertEqual(rows["performance_entries"][1][18], "false")
+        self.assertEqual(rows["performance_entries"][2][18], "false")
+        self.assertEqual(rows["performance_entries"][3][18], "false")
+        self.assertEqual(len(rows["guest_visits"]), 3)
+        self.assertEqual(len(rows["order_payments"]), 3)
+
+        sql = history.build_sql(paid_res, with_payments=True)
+        self.assertLess(sql.index("INSERT INTO customers"), sql.index("INSERT INTO orders"))
+        for forbidden in ("card_ledger", "card_count_ledger", "red_packets", "TRUNCATE"):
+            self.assertNotIn(forbidden, sql)
+
+    def test_with_payments_groupbuy_meituan_and_douyin_wiring(self):
+        bills = [
+            {
+                **self.synthetic("GB1", "2026-09-01 10:00:00", items="洗吹-造型 ¥60、护理 ¥50", staff="洗吹-造型：张岩；护理：李锦", customer=""),
+                "customer_kind": "散客", "payment_methods": "点评支付",
+            },
+            {
+                **self.synthetic("GB2", "2026-09-01 11:00:00", items="剪发 ¥88", staff="剪发：浩宇", customer=""),
+                "customer_kind": "散客", "payment_methods": "抖音团购",
+            },
+            {
+                **self.synthetic("GB3", "2026-09-01 12:00:00", items="剪发 ¥0", staff="剪发：张岩", customer=""),
+                "customer_kind": "散客", "payment_methods": "点评支付",
+            },
+            {
+                **self.synthetic("CASH1", "2026-09-01 13:00:00", items="剪发 ¥70", staff="剪发：张岩"),
+                "payment_methods": "现金",
+            },
+            {
+                **self.synthetic("GB4", "2026-09-02 10:00:00", items="护理 ¥99", staff="护理：李锦", customer=""),
+                "customer_kind": "散客", "payment_methods": "点评支付",
+            },
+        ]
+        result = history.plan(bills, history_context(), date(2026, 12, 2), with_payments=True)
+        self.assertEqual(result["counts"]["groupbuy_meituan_bills"], 3)
+        self.assertEqual(result["counts"]["groupbuy_douyin_bills"], 1)
+
+        rows = history.table_rows(result, with_payments=True)
+        # 2 个合成团购商品：meituan 和 douyin，active=false，purchase_price=0.00。
+        self.assertEqual(len(rows["groupbuy_deals"]), 2)
+        self.assertEqual([r[3] for r in rows["groupbuy_deals"]], ["'meituan'", "'douyin'"])
+        self.assertEqual([r[5] for r in rows["groupbuy_deals"]], ["0.00", "0.00"])
+        self.assertEqual([r[7] for r in rows["groupbuy_deals"]], ["false", "false"])
+
+        # GB3 金额为 0：不建 coupon_redemptions 也不建 order_payments；其余 3 张团购单各建 1 条核销记录。
+        self.assertEqual(len(rows["coupon_redemptions"]), 3)
+        for row in rows["coupon_redemptions"]:
+            self.assertEqual(len(row), len(history.COUPON_REDEMPTION_COLUMNS))
+            self.assertEqual(row[6], "'redeemed'")
+            self.assertEqual(row[12], row[13])  # purchase_price == store_price
+            self.assertEqual(row[15], "NULL")   # 初始为 NULL，随后用 UPDATE 回填 order_payment_id
+        self.assertEqual([(r[3], r[12]) for r in rows["coupon_redemptions"]], [("'meituan'", "110.00"), ("'douyin'", "88.00"), ("'meituan'", "99.00")])
+
+        # order_payments：3 笔 groupbuy 指向对应 coupon_redemption_id，1 笔 cash 为 NULL。
+        self.assertEqual(len(rows["order_payments"]), 4)
+        self.assertEqual([(r[5], r[6]) for r in rows["order_payments"]], [("'groupbuy'", "110.00"), ("'groupbuy'", "88.00"), ("'cash'", "70.00"), ("'groupbuy'", "99.00")])
+        self.assertEqual(rows["order_payments"][0][7], rows["coupon_redemptions"][0][2])
+        self.assertEqual(rows["order_payments"][1][7], rows["coupon_redemptions"][1][2])
+        self.assertEqual(rows["order_payments"][2][7], "NULL")
+        self.assertEqual(rows["order_payments"][3][7], rows["coupon_redemptions"][2][2])
+
+        # performance_entries：团购单的 method='groupbuy'。
+        gb_perf = [r for r in rows["performance_entries"] if r[11] == "'groupbuy'"]
+        self.assertEqual(len(gb_perf), 4)  # GB1(2 行) + GB2(1 行) + GB4(1 行)
+
+        # day_closes：第 1 天现金 70.00，团购 198.00（写入 system.non_site，不进入 on_site/实收列）；第 2 天现场全 0，团购 99.00。
+        closes = rows["day_closes"]
+        self.assertEqual(len(closes), 2)
+        self.assertEqual(closes[0][6:10], ["70.00", "0.00", "0.00", "0.00"])
+        self.assertEqual(closes[1][6:10], ["0.00", "0.00", "0.00", "0.00"])
+        sys0 = json.loads(closes[0][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+        sys1 = json.loads(closes[1][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+        self.assertEqual({m["method"]: m["amount"] for m in sys0["on_site"]}, {"cash": "70.00", "unionpay": "0.00", "wechat": "0.00", "alipay": "0.00"})
+        self.assertEqual({m["method"]: m["amount"] for m in sys0["non_site"]}["groupbuy"], "198.00")
+        self.assertEqual({m["method"]: m["amount"] for m in sys1["non_site"]}["groupbuy"], "99.00")
+
+        # SQL 顺序：deals -> redemptions -> order_payments -> UPDATE coupon_redemptions，绝不碰卡流水。
+        sql = history.build_sql(result, with_payments=True)
+        self.assertLess(sql.index("INSERT INTO groupbuy_deals"), sql.index("INSERT INTO coupon_redemptions"))
+        self.assertLess(sql.index("INSERT INTO coupon_redemptions"), sql.index("INSERT INTO order_payments"))
+        self.assertLess(sql.index("INSERT INTO order_payments"), sql.index("UPDATE coupon_redemptions"))
+        for forbidden in ("card_ledger", "card_count_ledger", "cards", "red_packets", "TRUNCATE"):
+            self.assertNotIn(forbidden, sql)
+
+    def test_with_payments_new_member_cohort_deletes_only_eligible_import_batch_records(self):
+        # 合成存档没有 first_visit_at 列时安全返回空字典。
+        conn = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(history.read_member_first_visits(conn), {})
+            conn.execute("ALTER TABLE archive_members ADD COLUMN first_visit_at TEXT")
+            conn.execute("UPDATE archive_members SET first_visit_at = '2026-05-01 10:30' WHERE customer_id = 'C001'")
+            conn.execute("UPDATE archive_members SET first_visit_at = '2026-06-01 12:00:00' WHERE customer_id = 'C002'")
+            conn.execute("UPDATE archive_members SET first_visit_at = '2026-01-15 09:00' WHERE customer_id = 'C003'")
+            conn.commit()
+            first_visits = history.read_member_first_visits(conn)
+        finally:
+            conn.close()
+        self.assertEqual(first_visits, {"C001": date(2026, 5, 1), "C002": date(2026, 6, 1), "C003": date(2026, 1, 15)})
+
+        c2 = "00000000-0000-0000-0000-0000000000c2"
+        c3 = "00000000-0000-0000-0000-0000000000c3"
+        context = history_context()
+        context["customers"] = {"C001": CUSTOMER, "C002": c2, "C003": c3}
+        # C001 有手机号且在窗口内；C002 无手机号（不在 customers_with_phone）；C003 在窗口前。
+        context["customers_with_phone"] = [CUSTOMER, c3]
+
+        # 默认模式绝不删 import_batch_records。
+        default_res = history.plan(self.bills, context, date(2026, 12, 2), with_payments=False, member_first_visits=first_visits)
+        self.assertEqual(default_res["new_member_customer_ids"], [])
+        self.assertNotIn("DELETE ", history.build_sql(default_res, with_payments=False))
+
+        # --with-payments 模式只清 C001 的 import_batch_records(kind='customer')。
+        paid_res = history.plan(self.bills, context, date(2026, 12, 2), with_payments=True, member_first_visits=first_visits)
+        self.assertEqual(paid_res["new_member_customer_ids"], [CUSTOMER])
+        self.assertEqual(paid_res["counts"]["new_member_cohort"], 1)
+        sql = history.build_sql(paid_res, with_payments=True)
+        self.assertIn("DELETE FROM import_batch_records", sql)
+        self.assertIn("kind = 'customer'", sql)
+        self.assertIn("phone IS NOT NULL AND merged_into IS NULL", sql)
+        self.assertIn(CUSTOMER, sql)
+        self.assertNotIn(c2, sql)
+        self.assertNotIn(c3, sql)
+
+        # 端到端 history.run(..., with_payments=True) 读取 first_visit_at 且输出零 PII。
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '点评支付' WHERE bill_no = 'B003'")
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '抖音团购' WHERE bill_no = 'B004'")
+        psql = FakePsql(context)
+        summary = history.run(self.db, "http://unused", "boss", "pw", "salon-dev-db-55432", psql=psql, client=FakeHistoryClient(), with_payments=True)
+        self.assertEqual(summary["counts"]["new_member_cohort"], 1)
+        self.assertEqual(summary["counts"]["walkin_customer_rows"], 7)
+        self.assertEqual(summary["counts"]["groupbuy_deal_rows"], 2)
+        self.assertEqual(summary["counts"]["coupon_redemption_rows"], 2)
+        self.assertIn("DELETE FROM import_batch_records", psql.scripts[0])
+        text = history.format_summary(summary)
+        for secret in ("老板甲", "张岩", "C001", CUSTOMER):
+            self.assertNotIn(secret, text)
+
     def test_read_bills_reads_payment_methods_and_cli_with_payments_flag(self):
         execute(self.db, "UPDATE archive_visits SET payment_methods = '支付宝' WHERE bill_no = 'B101'")
         execute(self.db, "UPDATE archive_visits SET payment_methods = '现金' WHERE bill_no = 'B104'")
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '点评支付' WHERE bill_no = 'B003'")
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '抖音团购' WHERE bill_no = 'B004'")
         bills = self.read()
         by_no = {b["bill_no"]: b for b in bills}
         self.assertEqual(by_no["B101"]["payment_methods"], "支付宝")
         self.assertEqual(by_no["B104"]["payment_methods"], "现金")
 
-        # 默认模式：不写收款/客次/业绩
+        # 默认模式：不写收款/客次/业绩，不写散客/团购
         psql_default = FakePsql(history_context())
         out_default = io.StringIO()
         with mock.patch.object(history, "Psql", lambda container: psql_default), mock.patch.object(
@@ -4494,8 +4685,10 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("order_payments", psql_default.scripts[0])
         self.assertNotIn("guest_visits", psql_default.scripts[0])
         self.assertNotIn("performance_entries", psql_default.scripts[0])
+        self.assertNotIn("groupbuy_deals", psql_default.scripts[0])
+        self.assertNotIn("coupon_redemptions", psql_default.scripts[0])
 
-        # --with-payments 模式：写入收款/客次/业绩，零 PII，不碰卡流水
+        # --with-payments 模式：写入散客、团购核销、收款/客次/业绩，零 PII，不碰卡流水
         psql_paid = FakePsql(history_context())
         out_paid = io.StringIO()
         with mock.patch.object(history, "Psql", lambda container: psql_paid), mock.patch.object(
@@ -4504,14 +4697,23 @@ class HistoryTests(unittest.TestCase):
             code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw", "--with-payments"])
         self.assertEqual(code, 0)
         script = psql_paid.scripts[0]
+        self.assertIn("INSERT INTO customers", script)
+        self.assertIn("INSERT INTO groupbuy_deals", script)
+        self.assertIn("INSERT INTO coupon_redemptions", script)
         self.assertIn("INSERT INTO order_payments", script)
+        self.assertIn("UPDATE coupon_redemptions", script)
         self.assertIn("INSERT INTO guest_visits", script)
         self.assertIn("INSERT INTO performance_entries", script)
+        self.assertIn("'groupbuy'", script)
+        self.assertIn("'meituan'", script)
+        self.assertIn("'douyin'", script)
         self.assertIn("'alipay'", script)
         self.assertIn("'cash'", script)
         self.assertNotIn("card_ledger", script)
         self.assertNotIn("card_count_ledger", script)
         self.assertIn("payment_rows", out_paid.getvalue())
+        self.assertIn("walkin_customer_rows", out_paid.getvalue())
+        self.assertIn("coupon_redemption_rows", out_paid.getvalue())
         for secret in ("老板甲", "张岩", "C001", CUSTOMER):
             self.assertNotIn(secret, out_paid.getvalue())
 

@@ -2,8 +2,10 @@
 
 默认只写 checkouts、orders、order_items、order_item_positions、零金额 day_closes（外加一个空规则的 settings_snapshots 行供 orders 引用），
 不写 order_payments、performance_entries、guest_visits、card_ledger、card_count_ledger，所以收款、业绩、提成、客数和卡余额都不变。
-显式传 --with-payments 时额外写入模拟现场收款（order_payments）、客次（guest_visits）、业绩（performance_entries）和对应的日结实收，
-仍绝不碰 card_ledger、card_count_ledger、cards、red_packets、coupon_redemptions，保证导入的真实卡余额不受影响。
+显式传 --with-payments 时额外导入散客单（按后端开单口径建无手机号的未建档 customers 行）、团购核销（groupbuy_deals、
+coupon_redemptions，点评支付→meituan、抖音团购→douyin）、模拟收款（order_payments）、客次（guest_visits）、
+业绩（performance_entries）、匹配金额的日结实收，并清理近 6 个月真实新客在 import_batch_records 里的 customer 标记，
+仍绝不碰 card_ledger、card_count_ledger、cards、red_packets，保证导入的真实卡余额不受影响。
 直接经开发库容器的 psql 在一个事务里插入，不走后端业务操作（业务操作只能写当天的单）。
 
 输出只有条数和日期，不写顾客或员工姓名、手机号。
@@ -32,8 +34,8 @@ SLOT_LIMIT = 3
 # 默认模式只写这几张表；history 测试断言默认脚本里不出现别的 INSERT/UPDATE/DELETE 目标。
 WRITTEN_TABLES = ("settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions", "day_closes")
 WRITTEN_TABLES_WITH_PAYMENTS = (
-    "settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions",
-    "order_payments", "guest_visits", "performance_entries", "day_closes",
+    "settings_snapshots", "customers", "checkouts", "orders", "order_items", "order_item_positions",
+    "groupbuy_deals", "coupon_redemptions", "order_payments", "guest_visits", "performance_entries", "day_closes",
 )
 DAY_CLOSE_NOTE = "历史到店导入（开发库，金额为零）"
 DAY_CLOSE_PAYMENTS_NOTE = "历史到店导入（开发库，含模拟收款）"
@@ -43,6 +45,9 @@ NON_SITE_METHODS = (
     ("red_packet", "红包"), ("debt", "挂账"), ("groupbuy", "团购"),
 )
 PAYMENT_KEYWORDS = (("现金", "cash"), ("银联", "unionpay"), ("微信", "wechat"), ("支付宝", "alipay"))
+GROUPBUY_KEYWORDS = (("点评支付", "meituan"), ("抖音团购", "douyin"))
+GROUPBUY_DEAL_NAMES = {"meituan": "历史团购（美团/点评）", "douyin": "历史团购（抖音）"}
+CUSTOMER_COLUMNS = ("tenant_id", "store_id", "id", "gender", "created_by", "created_at")
 DAY_CLOSE_COLUMNS = (
     "tenant_id", "store_id", "business_date", "version", "system", "differences",
     "cash_counted", "unionpay_actual", "wechat_actual", "alipay_actual", "note", "created_by",
@@ -57,7 +62,14 @@ ITEM_COLUMNS = (
     "added_by", "added_at", "item_kind", "category_id", "category_ratio",
 )
 POSITION_COLUMNS = ("tenant_id", "store_id", "order_item_id", "slot", "position_id", "required", "staff_id")
-PAYMENT_COLUMNS = ("tenant_id", "store_id", "id", "checkout_id", "order_id", "method", "amount")
+GROUPBUY_DEAL_COLUMNS = (
+    "tenant_id", "store_id", "id", "platform", "name", "purchase_price", "item_id", "active", "created_by", "created_at",
+)
+COUPON_REDEMPTION_COLUMNS = (
+    "tenant_id", "store_id", "id", "platform", "coupon_code", "idempotency_key", "status", "redeemed_at",
+    "redeemed_by", "order_id", "created_at", "deal_id", "purchase_price", "store_price", "linked_at", "order_payment_id",
+)
+PAYMENT_COLUMNS = ("tenant_id", "store_id", "id", "checkout_id", "order_id", "method", "amount", "coupon_redemption_id")
 GUEST_VISIT_COLUMNS = (
     "tenant_id", "store_id", "business_date", "order_id", "checkout_id",
     "settings_snapshot_id", "staff_id", "share", "designated", "gender",
@@ -75,6 +87,8 @@ SELECT json_build_object(
   'customers', (SELECT coalesce(json_object_agg(r.source_key, r.entity_id), '{}'::json)
                 FROM import_batch_rows r JOIN import_batches b ON b.id = r.batch_id
                 WHERE r.kind = 'customer' AND r.entity_id IS NOT NULL AND b.status = 'committed'),
+  'customers_with_phone', (SELECT coalesce(json_agg(id), '[]'::json)
+                           FROM customers WHERE phone IS NOT NULL AND merged_into IS NULL),
   'staff', (SELECT coalesce(json_agg(json_build_object('id', id, 'name', name, 'active', active, 'position_id', position_id, 'login_account', login_account)), '[]'::json) FROM staff),
   'items', (SELECT coalesce(json_agg(json_build_object('id', i.id, 'name', i.name, 'kind', i.kind, 'active', i.active,
                   'category_id', i.category_id, 'ratio', c.performance_ratio)), '[]'::json)
@@ -127,15 +141,14 @@ def months_back(day, months):
 
 
 def parse_when(text):
-    """'2026-09-01 10:00:00' 或带 T 的写法；读不出来返回 None。"""
+    """'2026-09-01 10:00:00'、'2026-09-01 10:00' 或带 T 的写法；读不出来返回 None。"""
     text = extract._text(text).strip().replace("T", " ")
-    try:
-        return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S")
-    except ValueError:
+    for length, fmt in ((19, "%Y-%m-%d %H:%M:%S"), (16, "%Y-%m-%d %H:%M"), (10, "%Y-%m-%d")):
         try:
-            return datetime.strptime(text[:10], "%Y-%m-%d")
+            return datetime.strptime(text[:length], fmt)
         except ValueError:
-            return None
+            continue
+    return None
 
 
 def business_date_of(when, day_end="00:00"):
@@ -145,13 +158,39 @@ def business_date_of(when, day_end="00:00"):
     return when.date()
 
 
+def groupbuy_platform(text):
+    """从存档 payment_methods 识别团购平台（点评支付→meituan，抖音团购→douyin），不是团购返回 None。"""
+    raw = extract._text(text)
+    found = [(raw.find(word), platform) for word, platform in GROUPBUY_KEYWORDS if word in raw]
+    if found:
+        return min(found)[1]
+    return None
+
+
 def payment_method(text):
-    """把存档 payment_methods 映射成不碰卡流水的现场收款方式；卡/团购/空/其他一律归 wechat。"""
+    """把存档 payment_methods 映射成不碰卡流水的收款方式；点评支付/抖音团购归 groupbuy，卡/红包/空/其他一律归 wechat。"""
+    if groupbuy_platform(text) is not None:
+        return "groupbuy"
     raw = extract._text(text)
     found = [(raw.find(word), code) for word, code in PAYMENT_KEYWORDS if word in raw]
     if found:
         return min(found)[1]
     return "wechat"
+
+
+def read_member_first_visits(conn, day_end="00:00"):
+    """读 archive_members 的 first_visit_at（缺表或缺列时返回空字典），映射 source_customer_id -> 营业日。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(archive_members)").fetchall()}
+    if "first_visit_at" not in columns:
+        return {}
+    rows = replay._rows(conn, "SELECT customer_id, first_visit_at FROM archive_members WHERE first_visit_at IS NOT NULL")
+    first_visits = {}
+    for source_id, raw_when in rows:
+        cid = extract._id_text(source_id)
+        when = parse_when(raw_when)
+        if cid != "" and when is not None:
+            first_visits[cid] = business_date_of(when, day_end)
+    return first_visits
 
 
 def read_bills(conn, day_end="00:00"):
@@ -215,7 +254,7 @@ def _stamp(moment):
     return moment.strftime("%Y-%m-%d %H:%M:%S") + TZ_SUFFIX
 
 
-def plan(bills, context, business_today, with_payments=False):
+def plan(bills, context, business_today, with_payments=False, member_first_visits=None):
     """把窗口内的单据对应到开发库的实体，算出平移后的行；纯计算，不连任何库。
 
     business_today 是后端当前营业日（date）；存档最后一天平移到它的前 LAG_DAYS 天。
@@ -261,13 +300,18 @@ def plan(bills, context, business_today, with_payments=False):
             counts["skipped_unparsable_bill"] += 1
             continue
         source_customer = bill["customer_id"]
+        walkin = False
         if bill["customer_kind"] != "会员" or source_customer == "":
-            counts["skipped_no_customer"] += 1
-            continue
-        customer_id = context["customers"].get(source_customer)
-        if customer_id is None:
-            counts["skipped_customer_unmapped"] += 1
-            continue
+            if not with_payments:
+                counts["skipped_no_customer"] += 1
+                continue
+            walkin = True
+            customer_id = _uid("walkin_customer", bill["bill_no"])
+        else:
+            customer_id = context["customers"].get(source_customer)
+            if customer_id is None:
+                counts["skipped_customer_unmapped"] += 1
+                continue
         gender, defaulted = replay._gender(bill["gender"])
         counts["gender_defaulted"] += int(defaulted)
         when = bill["when"] + timedelta(days=shift.days)
@@ -310,22 +354,44 @@ def plan(bills, context, business_today, with_payments=False):
             counts["skipped_no_item_matched"] += 1
             continue
         counts["imported_bills"] += 1
+        if walkin:
+            counts["imported_walkin_bills"] += 1
         counts["imported_lines"] += len(lines)
         counts["lines_without_staff"] += sum(1 for line in lines if not line["slots"])
+        gb_platform = groupbuy_platform(bill.get("payment_methods"))
+        if with_payments and gb_platform:
+            counts["groupbuy_" + gb_platform + "_bills"] += 1
         visits.append(
             {
                 "bill_no": bill["bill_no"],
                 "order_id": order_id,
                 "checkout_id": _uid("checkout", bill["bill_no"]),
                 "customer_id": customer_id,
+                "walkin": walkin,
                 "gender": gender,
                 "designated": replay._flag(bill["designated"]),
                 "business_date": bill["bdate"] + shift,
                 "at": when,
                 "payment_method": payment_method(bill.get("payment_methods")),
+                "groupbuy_platform": gb_platform,
                 "lines": lines,
             }
         )
+    new_member_ids = []
+    if with_payments and member_first_visits:
+        with_phone = set(context["customers_with_phone"]) if "customers_with_phone" in context else None
+        matched = set()
+        for source_id, first_bdate in member_first_visits.items():
+            if first_bdate < start:
+                continue
+            cid = context["customers"].get(source_id)
+            if cid is None:
+                continue
+            if with_phone is not None and cid not in with_phone:
+                continue
+            matched.add(cid)
+        new_member_ids = sorted(matched)
+        counts["new_member_cohort"] = len(new_member_ids)
     return {
         "tenant_id": tenant_id,
         "store_id": store_id,
@@ -337,6 +403,7 @@ def plan(bills, context, business_today, with_payments=False):
         "last_day": max((v["business_date"] for v in visits), default=None),
         "with_payments": bool(with_payments),
         "visits": visits,
+        "new_member_customer_ids": new_member_ids,
         "counts": dict(counts),
     }
 
@@ -372,13 +439,20 @@ def _first_staff_id(visit):
     return None
 
 
+def _empty_day_totals():
+    totals = {code: Decimal("0.00") for code, _ in ON_SITE_METHODS}
+    for code, _ in NON_SITE_METHODS:
+        totals[code] = Decimal("0.00")
+    return totals
+
+
 def _day_close_payloads(day, method_totals, checkout_count):
     on_site = [
         {"method": code, "label": label, "amount": money.money(method_totals[code])}
         for code, label in ON_SITE_METHODS
     ]
     non_site = [
-        {"method": code, "label": label, "amount": "0.00"}
+        {"method": code, "label": label, "amount": money.money(method_totals.get(code, Decimal("0.00")))}
         for code, label in NON_SITE_METHODS
     ]
     system = {
@@ -412,14 +486,18 @@ def table_rows(result, with_payments=None):
     if with_payments is None:
         with_payments = bool(result.get("with_payments", False))
     tenant, store, owner = (_text(result["tenant_id"]), _text(result["store_id"]), _text(result["owner_id"]))
-    checkouts, orders, items, positions = [], [], [], []
-    payments, guest_visits, performances = [], [], []
+    customers, checkouts, orders, items, positions = [], [], [], [], []
+    groupbuy_deals, redemptions, payments, guest_visits, performances = [], [], [], [], []
+    deal_ids = {}
     day_totals = {}
     day_checkouts = Counter()
     for visit in result["visits"]:
         at = _text(_stamp(visit["at"]))
         day_date = visit["business_date"]
         day = _text(day_date.isoformat())
+        walkin = bool(visit.get("walkin", False))
+        if with_payments and walkin:
+            customers.append([tenant, store, _text(visit["customer_id"]), _text(visit["gender"]), owner, at])
         checkouts.append([tenant, store, _text(visit["checkout_id"]), day, owner, at])
         orders.append(
             [
@@ -429,6 +507,10 @@ def table_rows(result, with_payments=None):
             ]
         )
         method = visit.get("payment_method") or "wechat"
+        gb_platform = visit.get("groupbuy_platform")
+        if method == "groupbuy" and not gb_platform:
+            method = "wechat"
+        member_sql = "false" if walkin else "true"
         bill_fen = 0
         for line in visit["lines"]:
             items.append(
@@ -463,7 +545,7 @@ def table_rows(result, with_payments=None):
                                     tenant, store, "'item'", day, _text(visit["order_id"]), _text(line["id"]),
                                     _text(visit["checkout_id"]), ":'snapshot_id'", str(slot["slot"]),
                                     _text(slot["position_id"]), _text(slot["staff_id"]), _text(method),
-                                    paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, "true",
+                                    paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, member_sql,
                                 ]
                             )
                     else:
@@ -473,19 +555,42 @@ def table_rows(result, with_payments=None):
                                 tenant, store, "'item'", day, _text(visit["order_id"]), _text(line["id"]),
                                 _text(visit["checkout_id"]), ":'snapshot_id'", "NULL",
                                 "NULL", "NULL", _text(method),
-                                paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, "true",
+                                paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, member_sql,
                             ]
                         )
         if with_payments:
             day_checkouts[day_date] += 1
-            totals = day_totals.setdefault(day_date, {code: Decimal("0.00") for code, _ in ON_SITE_METHODS})
+            totals = day_totals.setdefault(day_date, _empty_day_totals())
             if bill_fen > 0:
                 bill_amount = Decimal(bill_fen) / Decimal(100)
+                amount_str = format(bill_amount, ".2f")
                 totals[method] += bill_amount
+                redemption_sql = "NULL"
+                if method == "groupbuy":
+                    if gb_platform not in deal_ids:
+                        deal_id = _uid("groupbuy_deal", gb_platform)
+                        deal_ids[gb_platform] = deal_id
+                        deal_name = GROUPBUY_DEAL_NAMES.get(gb_platform, "历史团购（" + gb_platform + "）")
+                        groupbuy_deals.append(
+                            [
+                                tenant, store, _text(deal_id), _text(gb_platform), _text(deal_name),
+                                "0.00", _text(visit["lines"][0]["item_id"]), "false", owner, at,
+                            ]
+                        )
+                    redemption_id = _uid("coupon_redemption", visit["bill_no"])
+                    redemption_sql = _text(redemption_id)
+                    redemptions.append(
+                        [
+                            tenant, store, redemption_sql, _text(gb_platform), _text("HIST-" + visit["bill_no"]),
+                            _text("mgj-history:" + visit["bill_no"]), "'redeemed'", at, owner,
+                            _text(visit["order_id"]), at, _text(deal_ids[gb_platform]),
+                            amount_str, amount_str, at, "NULL",
+                        ]
+                    )
                 payments.append(
                     [
                         tenant, store, _text(_uid("payment", visit["bill_no"])), _text(visit["checkout_id"]),
-                        _text(visit["order_id"]), _text(method), format(bill_amount, ".2f"),
+                        _text(visit["order_id"]), _text(method), amount_str, redemption_sql,
                     ]
                 )
             staff_id = _first_staff_id(visit)
@@ -505,7 +610,7 @@ def table_rows(result, with_payments=None):
         return {"checkouts": checkouts, "orders": orders, "order_items": items, "order_item_positions": positions, "day_closes": closes}
     closes = []
     for day in days:
-        totals = day_totals.get(day, {code: Decimal("0.00") for code, _ in ON_SITE_METHODS})
+        totals = day_totals.get(day, _empty_day_totals())
         system_sql, diff_sql = _day_close_payloads(day, totals, day_checkouts[day])
         closes.append(
             [
@@ -516,10 +621,13 @@ def table_rows(result, with_payments=None):
             ]
         )
     return {
+        "customers": customers,
         "checkouts": checkouts,
         "orders": orders,
         "order_items": items,
         "order_item_positions": positions,
+        "groupbuy_deals": groupbuy_deals,
+        "coupon_redemptions": redemptions,
         "order_payments": payments,
         "guest_visits": guest_visits,
         "performance_entries": performances,
@@ -531,7 +639,8 @@ def build_sql(result, with_payments=None):
     """生成一份 psql 脚本：先建（或沿用）空规则快照，再插各表；整份在 --single-transaction 里跑。
 
     默认每个历史营业日写一条金额为零的日结（version 1），让日结列表不把它们当成「有营业没日结」；
-    with_payments=True 时同时写入模拟现场收款、客次、业绩和匹配金额的日结。
+    with_payments=True 时同时写入散客未建档顾客、团购核销、模拟收款、客次、业绩、匹配金额的日结，
+    并清理近 6 个月真实新客的 import_batch_records(kind='customer') 标记。
     """
     if with_payments is None:
         with_payments = bool(result.get("with_payments", False))
@@ -545,15 +654,39 @@ def build_sql(result, with_payments=None):
         "SELECT id AS snapshot_id FROM settings_snapshots WHERE store_id = " + store
         + " AND digest = " + SNAPSHOT_DIGEST_SQL + " \\gset",
     ]
+    if with_payments and rows["customers"]:
+        parts += _insert("customers", CUSTOMER_COLUMNS, rows["customers"])
     parts += _insert("checkouts", CHECKOUT_COLUMNS, rows["checkouts"])
     parts += _insert("orders", ORDER_COLUMNS, rows["orders"])
     parts += _insert("order_items", ITEM_COLUMNS, rows["order_items"])
     parts += _insert("order_item_positions", POSITION_COLUMNS, rows["order_item_positions"])
     if with_payments:
+        if rows["groupbuy_deals"]:
+            parts += _insert("groupbuy_deals", GROUPBUY_DEAL_COLUMNS, rows["groupbuy_deals"])
+        if rows["coupon_redemptions"]:
+            parts += _insert("coupon_redemptions", COUPON_REDEMPTION_COLUMNS, rows["coupon_redemptions"])
         parts += _insert("order_payments", PAYMENT_COLUMNS, rows["order_payments"])
+        if rows["coupon_redemptions"]:
+            parts.append(
+                "UPDATE coupon_redemptions r SET order_payment_id = p.id FROM order_payments p "
+                "WHERE r.tenant_id = " + tenant + " AND r.store_id = " + store
+                + " AND p.tenant_id = r.tenant_id AND p.store_id = r.store_id "
+                "AND p.coupon_redemption_id = r.id AND r.order_payment_id IS NULL;"
+            )
         parts += _insert("guest_visits", GUEST_VISIT_COLUMNS, rows["guest_visits"])
         parts += _insert("performance_entries", PERFORMANCE_COLUMNS, rows["performance_entries"])
     parts += _insert("day_closes", DAY_CLOSE_COLUMNS, rows["day_closes"])
+    new_member_ids = result.get("new_member_customer_ids") or []
+    if with_payments and new_member_ids:
+        for start in range(0, len(new_member_ids), BATCH_ROWS):
+            chunk = new_member_ids[start : start + BATCH_ROWS]
+            id_list = ", ".join(_text(cid) for cid in chunk)
+            parts.append(
+                "DELETE FROM import_batch_records WHERE tenant_id = " + tenant + " AND store_id = " + store
+                + " AND kind = 'customer' AND entity_id IN ("
+                "SELECT id FROM customers WHERE tenant_id = " + tenant + " AND store_id = " + store
+                + " AND phone IS NOT NULL AND merged_into IS NULL AND id IN (" + id_list + "));"
+            )
     return "\n".join(parts) + "\n"
 
 
@@ -602,14 +735,18 @@ def run(db_path, api, account, password, container, psql=None, client=None, cloc
     conn = sqlite3.connect(extract._readonly_uri(db_path), uri=True)
     try:
         bills, bad_time = read_bills(conn, day_end)
+        member_first_visits = read_member_first_visits(conn, day_end) if with_payments else None
     finally:
         conn.close()
-    result = plan(bills, context, business_today, with_payments=with_payments)
+    result = plan(bills, context, business_today, with_payments=with_payments, member_first_visits=member_first_visits)
     result["counts"]["skipped_bad_time"] = bad_time
     if not result["visits"]:
         raise HistoryError("近 %d 个月没有一张单能对应到开发库里的顾客和项目：%s" % (MONTHS, json.dumps(result["counts"], ensure_ascii=False)))
     if with_payments:
         rows = table_rows(result, with_payments=True)
+        result["counts"]["walkin_customer_rows"] = len(rows["customers"])
+        result["counts"]["groupbuy_deal_rows"] = len(rows["groupbuy_deals"])
+        result["counts"]["coupon_redemption_rows"] = len(rows["coupon_redemptions"])
         result["counts"]["payment_rows"] = len(rows["order_payments"])
         result["counts"]["guest_visit_rows"] = len(rows["guest_visits"])
         result["counts"]["performance_rows"] = len(rows["performance_entries"])

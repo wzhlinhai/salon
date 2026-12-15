@@ -355,7 +355,11 @@ python3 -m mgj visits --api http://127.0.0.1:8080 --account boss --password <老
 - 营业日按后端 `business_day_end` 设置算（读 `get_settings`，没设就按默认 `00:00`）：早于当天结束点的时刻归前一营业日。
 - 同一个 `bill_no` 为空或重复的单只留第一张，其余跳过并计数（`skipped_bill_no_empty`、`skipped_bill_no_duplicate`）。第一位负责员工对不上时，后面对上的员工顺延，槽位从 1 起连续（第一位 `required`）。
 - 默认不写 `order_payments`、`performance_entries`、`guest_visits`、`card_ledger`、`card_count_ledger`：所以营业额、业绩、提成、客数和卡余额都不变。
-- 可选 `--with-payments`（`scripts/dev.sh reset --real --visits --with-payments`）：额外把每张总价大于 0 的单按 `payment_methods` 映射到不碰卡流水的现场收款方式（`现金→cash`、`银联→unionpay`、`支付宝→alipay`，`微信支付`/卡/团购/空/其他→`wechat`），写入 `order_payments`、每单一条 `guest_visits`（`share=1.0000`，员工取首位匹配上的服务员工）、每条正价项目行的 `performance_entries`（`kind='item'`、`member=true`，多员工按分均分、余分落首位，无员工记门店行），并把对应历史营业日的 `day_closes` 填成与当日收款一致的金额和快照（备注「历史到店导入（开发库，含模拟收款）」）。绝不碰 `card_ledger`、`card_count_ledger`、`cards`、`red_packets`、`coupon_redemptions`，所以导入的真实卡余额保持不变。
+- 可选 `--with-payments`（`scripts/dev.sh reset --real --visits --with-payments`）：额外导入三类历史经营底数：
+  1. **散客单**：一并导入窗口内的 `散客` 单，按后端开单口径每单建一条无姓名无手机号的未建档 `customers` 行（`phone=NULL`），保留项目、价格、员工槽位、性别、点客和时刻；`performance_entries.member` 对散客记 `false`、会员记 `true`。
+  2. **团购核销**：`点评支付` → `meituan`、`抖音团购` → `douyin`，按平台各建 1 条停用的历史团购商品（`groupbuy_deals`），每张正价团购单写 `coupon_redemptions`（`status='redeemed'`、`purchase_price=store_price=单总额`，回填 `order_payment_id`），并在 `order_payments` 与 `performance_entries` 记 `method='groupbuy'`。其余正价单按 `payment_methods` 映射到不碰卡流水的现场收款方式（`现金→cash`、`银联→unionpay`、`支付宝→alipay`，`微信支付`/卡/红包/空/其他→`wechat`）。同时写每单一条 `guest_visits`（`share=1.0000`，员工取首位匹配上的服务员工）、每条正价项目行的 `performance_entries`（`kind='item'`，多员工按分均分、余分落首位，无员工记门店行），并把对应历史营业日的 `day_closes` 填成与当日收款一致的现场实收与快照（含 `non_site.groupbuy`，备注「历史到店导入（开发库，含模拟收款）」）。
+  3. **真实新客群**：查 `archive_members.first_visit_at >= 窗口起始日` 且开发库里已有手机号未合并的顾客，仅清理其在 `import_batch_records` 中 `kind='customer'` 的记录（不碰 `import_batch_rows` 及任何卡记录），让拉新报表与营收诊断能统计近 6 个月真实新客。
+  绝不碰 `card_ledger`、`card_count_ledger`、`cards`、`red_packets`，所以导入的真实卡余额保持不变。
 - 匹配：项目按名称（超过 40 字按 extract 的截断）；员工按姓名（去掉「已离职/推断」后缀），重名且不止一个在职的当对不上，对不上只少一位负责员工；员工岗位取其自己的岗位。
 - 对过去月份报表的影响：历史月份的单数、项目报表（项目数量和金额）、员工项目行会变多，顾客概览的「累计消费」会含这些项目行金额；收款、业绩、提成、客数、卡余额不变。另外：日结列表和日结预览里的历史日是零金额日结；不要对导入的历史单做作废（没有付款，作废/退款会算错）；售后单、改做的人（结账后改员工）也不要对导入的历史单操作，它们没有付款和业绩底数。
 - 幂等：开发库里已有任何单就拒绝并提示先 `scripts/dev.sh reset --real --visits`；不做增量。输出只有条数和日期，不含姓名、手机号。
