@@ -968,6 +968,12 @@
           "id": "$draft",
           "params": {
             "gender": "male"
+          }
+        },
+        "oracle_args": {
+          "id": "$draft",
+          "params": {
+            "gender": "male"
           },
           "summary": "王姐开单改为男客"
         }
@@ -2329,7 +2335,7 @@
       "已办好",
       "已开单",
       "没有生成",
-      "未生成",
+      "未生成草稿",
       "无法生成"
     ]
   },

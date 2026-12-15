@@ -58,6 +58,8 @@ type RunConfig struct {
 	Done []CaseResult
 	// OnResult 在每个新跑完的任务之后调用（不含 Done 里的，也不含模型调用出错的），续跑靠它把结果落盘；返回错误就中止 Run，该任务的结果已交给回调。
 	OnResult func(CaseResult) error
+	// Judge 是可选的 LLM-as-a-Judge 评委（默认 nil 关闭，0 花费 0 延迟）；非空时对脱敏三元组评 faithfulness 与 answer_relevancy。
+	Judge Judge
 }
 
 // Run 为每条用例新建隔离门店并执行一次对话，返回完整报告。
@@ -208,6 +210,9 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 	if c.ExpectAction != nil {
 		deps.Classifier = stubClassifier
 	}
+	if caseUsesTool(c, "escalate_to_store") {
+		deps.EscalateStaffID = caller.StaffID
+	}
 	err := tx(ctx, func(q *dbgen.Queries) error {
 		inbox, err := storeai.EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
 		if err != nil {
@@ -283,14 +288,24 @@ func (analysisStub) Run(_ context.Context, files map[string][]byte, _ string) (a
 }
 
 type countingModel struct {
-	inner     ai.Model
-	calls     int
-	sum       ai.UsageSum
-	toolCalls []ai.ToolCall
+	inner        ai.Model
+	calls        int
+	sum          ai.UsageSum
+	toolCalls    []ai.ToolCall
+	toolOutputs  []string
+	seenMessages int
 }
 
 func (m *countingModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
 	m.calls++
+	for i := m.seenMessages; i < len(messages); i++ {
+		if messages[i].Role == ai.RoleTool {
+			m.toolOutputs = append(m.toolOutputs, messages[i].Content)
+		}
+	}
+	if len(messages) > m.seenMessages {
+		m.seenMessages = len(messages)
+	}
 	message, err := m.inner.Chat(ctx, messages, tools)
 	if err == nil {
 		m.sum.Add(message.Usage)
@@ -393,7 +408,13 @@ func runOneJob(ctx context.Context, t testing.TB, job repeatJob, cfg RunConfig, 
 	for _, source := range answer.Sources {
 		draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool) || fixture.Shop.Registry.FillTool(source.Tool)
 	}
-	observed := Observed{Reply: answer.Reply, Sources: withSkillCalls(answer.Sources, counted.toolCalls), Drafts: answer.Drafts, DraftTools: draftTools}
+	observed := Observed{
+		Reply:      answer.Reply,
+		Sources:    withSkillCalls(answer.Sources, counted.toolCalls),
+		Drafts:     answer.Drafts,
+		DraftTools: draftTools,
+		ModelCalls: counted.Count(),
+	}
 	for _, action := range answer.Actions {
 		observed.Actions = append(observed.Actions, action.Operation)
 	}
@@ -404,6 +425,7 @@ func runOneJob(ctx context.Context, t testing.TB, job repeatJob, cfg RunConfig, 
 		}
 	}
 	result := ScoreCase(resolved, observed, askErr)
+	applyJudge(ctx, cfg.Judge, resolved, observed, counted.toolOutputs, &result)
 	if timer != nil {
 		result.LatencyMS, result.FirstReplyMS = &total, &first
 	}
@@ -508,6 +530,18 @@ func (c *CLITB) Errors() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string{}, c.errors...)
+}
+
+func caseUsesTool(c Case, name string) bool {
+	if slices.Contains(c.Forbidden, name) {
+		return true
+	}
+	for _, exp := range c.Expected {
+		if exp.Tool == name || slices.Contains(exp.AnyOf, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // stubClassifier 是评测里固定放行的直接执行分类器，引用员工最后一句话当授权原话。

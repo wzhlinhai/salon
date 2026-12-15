@@ -176,7 +176,12 @@ func classifierRecipient(tb testing.TB, f *eval.Fixture, testCase storeai.Classi
 		return uuid.New(), nil
 	case "inactive_staff":
 		shop := f.Shop
-		staffID, _ := shop.Hire("停用员工", "099", "inactive-eval", shop.Role("发型师"))
+		r := shop.Call(tb, shop.Owner, "create_staff", map[string]any{
+			"name":     "停用员工",
+			"number":   "099",
+			"role_ids": []uuid.UUID{shop.Role("发型师")},
+		}, 200)
+		staffID := uuid.MustParse(r.Body["id"].(string))
 		shop.Call(tb, shop.Owner, "deactivate_staff", map[string]any{"staff_id": staffID}, 200)
 		return staffID, nil
 	default:

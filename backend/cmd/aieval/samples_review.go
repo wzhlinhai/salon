@@ -53,13 +53,16 @@ func canonical(kind string, labels map[string]string, value string) (string, err
 // sampleLine 是 jsonl 里的一行。导出时全部填好；回写时只认带编号的行，上半部分（来源、信号、原始问题、实际调用和回答）是给审核看的，回写时忽略。
 // 下半部分是审核结果，缺省（不写）表示不改，写成空串或空数组表示清空。
 type sampleLine struct {
-	ID          string          `json:"id"`
-	SourceKind  string          `json:"source_kind,omitempty"`
-	Signal      string          `json:"signal,omitempty"`
-	SampledOn   string          `json:"sampled_on,omitempty"`
-	Question    string          `json:"question,omitempty"`
-	ActualCalls json.RawMessage `json:"actual_calls,omitempty"`
-	ActualReply string          `json:"actual_answer,omitempty"`
+	ID            string          `json:"id"`
+	SourceKind    string          `json:"source_kind,omitempty"`
+	Signal        string          `json:"signal,omitempty"`
+	SampledOn     string          `json:"sampled_on,omitempty"`
+	Question      string          `json:"question,omitempty"`
+	ActualCalls   json.RawMessage `json:"actual_calls,omitempty"`
+	ActualReply   string          `json:"actual_answer,omitempty"`
+	ToolErrorTags []string        `json:"tool_error_tags,omitempty"`
+	TraceID       string          `json:"trace_id,omitempty"`
+	FailureTags   []string        `json:"failure_tags,omitempty"`
 
 	Role           *string              `json:"role"`
 	ReviewQuestion *string              `json:"review_question"`
@@ -99,7 +102,10 @@ func lineOf(row dbgen.AiEvalSample) (sampleLine, error) {
 	return sampleLine{
 		ID: row.ID.String(), SourceKind: row.SourceKind, Signal: row.Signal, SampledOn: row.SampledOn.Time.Format(time.DateOnly),
 		Question: row.Question, ActualCalls: row.ActualCalls, ActualReply: row.ActualAnswer,
-		Role: &role, ReviewQuestion: &reviewQuestion, ExpectedCalls: &calls, ExpectedAnswer: &row.ExpectedAnswer, AnswerContains: &contains,
+		ToolErrorTags: extractToolErrorTags(row.ActualCalls),
+		TraceID:       extractTraceID(row.ReviewNote, row.ActualCalls),
+		FailureTags:   extractFailureTags(row.ReviewNote),
+		Role:          &role, ReviewQuestion: &reviewQuestion, ExpectedCalls: &calls, ExpectedAnswer: &row.ExpectedAnswer, AnswerContains: &contains,
 		Reason: &reason, Status: &row.Status, Note: &row.ReviewNote, OwnerCheck: &check,
 	}, nil
 }
@@ -115,9 +121,29 @@ func exportSamples(ctx context.Context, tx sampleTx, storeID uuid.UUID, status s
 		filter = &status
 	}
 	var rows []dbgen.AiEvalSample
-	if err := tx(ctx, func(q *dbgen.Queries) (err error) {
+	storeErrTagsByDay := map[string][]string{}
+	if err := tx(ctx, func(q *dbgen.Queries) error {
+		var err error
 		rows, err = q.ListEvalSamples(ctx, dbgen.ListEvalSamplesParams{StoreID: storeID, Status: filter})
-		return err
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if !row.SampledOn.Valid {
+				continue
+			}
+			dayKey := row.SampledOn.Time.Format(time.DateOnly)
+			if _, ok := storeErrTagsByDay[dayKey]; ok {
+				continue
+			}
+			tags, tagErr := loadStoreToolErrorTags(ctx, q, storeID, row.SampledOn.Time)
+			if tagErr == nil && len(tags) > 0 {
+				storeErrTagsByDay[dayKey] = tags
+			} else {
+				storeErrTagsByDay[dayKey] = nil
+			}
+		}
+		return nil
 	}); err != nil {
 		return 0, err
 	}
@@ -127,6 +153,13 @@ func exportSamples(ctx context.Context, tx sampleTx, storeID uuid.UUID, status s
 		line, err := lineOf(row)
 		if err != nil {
 			return 0, err
+		}
+		if row.SampledOn.Valid {
+			if dayTags := storeErrTagsByDay[row.SampledOn.Time.Format(time.DateOnly)]; len(dayTags) > 0 {
+				merged := slices.Concat(line.ToolErrorTags, dayTags)
+				slices.Sort(merged)
+				line.ToolErrorTags = slices.Compact(merged)
+			}
 		}
 		if err := enc.Encode(line); err != nil {
 			return 0, err
@@ -498,16 +531,17 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// sampleStats 是按原因、按状态数的条数，和店主过目的情况。
+// sampleStats 是按原因、按状态、按错误分类标签数的条数，和店主过目的情况。
 type sampleStats struct {
 	ByReason map[string]int64 // 键是原因，空串是还没标原因的
 	ByStatus map[string]int64
+	ByTag    map[string]int64
 	Checked  int64 // 店主过目过的条数
 	Disagree int64 // 其中子代理和店主不一致的条数
 }
 
 func statsOf(ctx context.Context, tx sampleTx, storeID uuid.UUID) (sampleStats, error) {
-	stats := sampleStats{ByReason: map[string]int64{}, ByStatus: map[string]int64{}}
+	stats := sampleStats{ByReason: map[string]int64{}, ByStatus: map[string]int64{}, ByTag: map[string]int64{}}
 	err := tx(ctx, func(q *dbgen.Queries) error {
 		rows, err := q.CountEvalSamplesBy(ctx, storeID)
 		if err != nil {
@@ -521,6 +555,15 @@ func statsOf(ctx context.Context, tx sampleTx, storeID uuid.UUID) (sampleStats, 
 			}
 			if row.OwnerCheck == "disagree" {
 				stats.Disagree += row.N
+			}
+		}
+		allSamples, err := q.ListEvalSamples(ctx, dbgen.ListEvalSamplesParams{StoreID: storeID})
+		if err != nil {
+			return err
+		}
+		for _, s := range allSamples {
+			for _, tag := range extractFailureTags(s.ReviewNote) {
+				stats.ByTag[tag]++
 			}
 		}
 		return nil
@@ -540,6 +583,14 @@ func (s sampleStats) write(out io.Writer) {
 	say(out, "%s\n", "按状态：")
 	for _, key := range []string{"pending", "ask_owner", "ingested", "dropped"} {
 		say(out, "  %s\t%d\n", sampleStatuses[key], s.ByStatus[key])
+	}
+	if len(s.ByTag) > 0 {
+		say(out, "%s\n", "按错误分类标签：")
+		for _, tag := range failureTaxonomyOrder {
+			if n := s.ByTag[tag]; n > 0 {
+				say(out, "  %s（%s）\t%d\n", tag, failureTaxonomyTags[tag], n)
+			}
+		}
 	}
 	say(out, "店主过目：%d 条，子代理和店主不一致 %d 条\n", s.Checked, s.Disagree)
 }

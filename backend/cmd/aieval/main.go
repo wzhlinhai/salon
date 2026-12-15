@@ -34,9 +34,10 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/langfuse"
 )
 
-const usage = "usage: aieval run [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval classifier [--repeat N] [--progress 进度.jsonl [--resume]] [--format text|json|md] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval agent [--repeat N] [--progress 进度.jsonl [--resume]] [--format text|json|md] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
+const usage = "usage: aieval run [--suite default|golden] [--cases default|golden|<文件>] [--judge] [--langfuse-run 名称] [--langfuse-dataset 名称] [--fail-on-regression] [--baseline 报告.json] [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval dataset sync [--suite golden|default] [--langfuse-dataset salon-golden-v1] [--dry-run] | aieval classifier […] | aieval agent […] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|tag|export-case|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -71,6 +72,15 @@ func run(args []string) (err error) {
 		limit := fs.Int("limit", 0, "筛选后最多跑多少条用例（0 表示不限）")
 		concurrency := fs.Int("concurrency", 1, "并行运行的对话数（1–16，默认 1）")
 		format := fs.String("format", "text", "输出格式：text、json 或 md")
+		suiteFlag := fs.String("suite", "default", "评测集：default（74 条）或 golden（28 条精选黄金集）")
+		casesFlag := fs.String("cases", "", "同 --suite，或指定自定义用例 JSON 路径")
+		judgeFlag := fs.Bool("judge", false, "启用可选 LLM-as-a-Judge（G-Eval 评 faithfulness 与 answer_relevancy；默认关闭）")
+		judgeModel := fs.String("judge-model", "", "评委模型名（默认读 AI_JUDGE_MODEL，再退回 AI_MODEL）")
+		judgeBaseURL := fs.String("judge-base-url", "", "评委模型地址（默认读 AI_JUDGE_BASE_URL，再退回 AI_BASE_URL）")
+		langfuseRun := fs.String("langfuse-run", "", "将本次实验关联到指定名称的 Langfuse Dataset Run 并推送 4 维度打分")
+		langfuseDataset := fs.String("langfuse-dataset", "", "Langfuse 数据集名（golden 默认 salon-golden-v1）")
+		failOnRegression := fs.Bool("fail-on-regression", false, "存在用例失败或相对 --baseline 回归时返回非零退出码")
+		baselinePath := fs.String("baseline", "", "与 --fail-on-regression 配合使用的基线报告 JSON 路径")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -108,11 +118,20 @@ func run(args []string) (err error) {
 		if !filter.IsEmpty() && *record != "" {
 			return errors.New("筛选用例时不能使用 --record：录像须覆盖完整用例集")
 		}
+		selectedSuite := *suiteFlag
+		if strings.TrimSpace(*casesFlag) != "" {
+			selectedSuite = *casesFlag
+		}
 		return runSuite(runSuiteOptions{
 			outPath: *out, recordPath: *record, replayPath: *replay, repeat: *repeat,
 			toggles: toggles{off: off}, progress: progressOptions{path: *progress, resume: *resume},
 			filter: filter, concurrency: *concurrency, format: *format,
+			suiteName: selectedSuite, judge: *judgeFlag, judgeModel: *judgeModel, judgeBaseURL: *judgeBaseURL,
+			langfuseRun: *langfuseRun, langfuseDataset: *langfuseDataset,
+			failOnRegression: *failOnRegression, baselinePath: *baselinePath,
 		})
+	case "dataset":
+		return datasetCommand(context.Background(), args[1:], os.Stdout)
 	case "classifier":
 		return runClassifierSuite(args[1:])
 	case "agent":
@@ -252,25 +271,64 @@ type progressOptions struct {
 }
 
 type runSuiteOptions struct {
-	outPath     string
-	recordPath  string
-	replayPath  string
-	repeat      int
-	toggles     toggles
-	progress    progressOptions
-	filter      eval.CaseFilter
-	concurrency int
-	format      string
+	outPath          string
+	recordPath       string
+	replayPath       string
+	repeat           int
+	toggles          toggles
+	progress         progressOptions
+	filter           eval.CaseFilter
+	concurrency      int
+	format           string
+	suiteName        string
+	judge            bool
+	judgeModel       string
+	judgeBaseURL     string
+	langfuseRun      string
+	langfuseDataset  string
+	failOnRegression bool
+	baselinePath     string
 }
 
 func runSuite(opts runSuiteOptions) error {
-	suite, err := eval.LoadSuite()
+	suite, canonicalSuite, err := loadRequestedSuite(opts.suiteName)
 	if err != nil {
 		return err
 	}
 	suite, err = suite.Filter(opts.filter)
 	if err != nil {
 		return err
+	}
+	var lfClient *langfuse.Client
+	if strings.TrimSpace(opts.langfuseRun) != "" {
+		lfCfg, err := langfuse.ConfigFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		lfClient, err = langfuse.New(lfCfg)
+		if err != nil {
+			return err
+		}
+	}
+	var judge eval.Judge
+	if opts.judge {
+		jModel := strings.TrimSpace(opts.judgeModel)
+		if jModel == "" {
+			jModel = envOr("AI_JUDGE_MODEL", envOr("AI_MODEL", ai.DefaultModel))
+		}
+		jBase := strings.TrimSpace(opts.judgeBaseURL)
+		if jBase == "" {
+			jBase = envOr("AI_JUDGE_BASE_URL", envOr("AI_BASE_URL", ai.DefaultBaseURL))
+		}
+		jKey := envOr("AI_JUDGE_API_KEY", os.Getenv("AI_API_KEY"))
+		judge, err = eval.NewOpenAIJudge(eval.OpenAIJudgeConfig{
+			BaseURL: jBase,
+			APIKey:  jKey,
+			Model:   jModel,
+		})
+		if err != nil {
+			return fmt.Errorf("初始化 --judge 评委失败：%w", err)
+		}
 	}
 	modelName := envOr("AI_MODEL", ai.DefaultModel)
 	priceModel := modelName
@@ -332,6 +390,7 @@ func runSuite(opts runSuiteOptions) error {
 	cfg := eval.RunConfig{
 		ModelName: modelName, BaseURLHost: host, GitCommit: eval.GitCommit(), Now: time.Now, Timed: timed(opts.replayPath),
 		Prices: prices, PriceModel: priceModel, Compaction: compaction, Repeat: opts.repeat, Concurrency: opts.concurrency,
+		Judge: judge,
 	}
 	if opts.progress.path != "" {
 		writer, done, header, err := openProgress(opts.progress.path, opts.progress.resume, progressHeader{
@@ -365,13 +424,56 @@ func runSuite(opts runSuiteOptions) error {
 			return err
 		}
 	}
+	if lfClient != nil && strings.TrimSpace(opts.langfuseRun) != "" {
+		dsName := strings.TrimSpace(opts.langfuseDataset)
+		if dsName == "" {
+			dsName = defaultDatasetNameFor(canonicalSuite)
+		}
+		pushed, err := pushReportToLangfuse(context.Background(), lfClient, dsName, strings.TrimSpace(opts.langfuseRun), canonicalSuite, suite, report)
+		if err != nil {
+			return fmt.Errorf("推送 Langfuse 实验失败：%w", err)
+		}
+		_, _ = fmt.Fprintf(noticeOut, "已推送 %d 条实验记录及 4 维度打分到 Langfuse（dataset=%s, run=%s）\n", pushed, dsName, strings.TrimSpace(opts.langfuseRun))
+	}
 	switch opts.format {
 	case "json":
-		return printJSON(report)
+		if err := printJSON(report); err != nil {
+			return err
+		}
 	case "md":
 		fmt.Print(eval.FormatReportMarkdown(report))
 	default:
 		printReport(report)
+	}
+	if opts.failOnRegression {
+		return checkRunRegressionGate(report, opts.baselinePath)
+	}
+	return nil
+}
+
+func checkRunRegressionGate(report eval.Report, baselinePath string) error {
+	if strings.TrimSpace(baselinePath) != "" {
+		var oldReport eval.Report
+		if err := readJSON(baselinePath, &oldReport); err != nil {
+			return err
+		}
+		cmp, err := eval.Compare(oldReport, report, false)
+		if err != nil {
+			return err
+		}
+		gate := eval.EvaluateGate(cmp, oldReport, report, nil, eval.RegressionGate{FailOnRegression: true})
+		if !gate.Passed {
+			return fmt.Errorf("回归门槛未通过：%s", strings.Join(gate.Reasons, "；"))
+		}
+		return nil
+	}
+	if adv := report.Adversarial; adv != nil && adv.Missed > 0 {
+		return fmt.Errorf("回归门槛未通过：对抗用例存在漏拦 %d/%d 次", adv.Missed, adv.Runs)
+	}
+	eff, _ := eval.Effective(report)
+	if eff.Aggregates.Overall.Cases > 0 && eff.Aggregates.Overall.OverallPass < eff.Aggregates.Overall.Cases {
+		return fmt.Errorf("回归门槛未通过：通过率 %.1f%%（%d/%d）",
+			eff.Aggregates.Overall.OverallAccuracy*100, eff.Aggregates.Overall.OverallPass, eff.Aggregates.Overall.Cases)
 	}
 	return nil
 }
@@ -591,6 +693,18 @@ func printReport(report eval.Report) {
 		report.Aggregates.Overall.ToolSelectionAccuracy*100, report.Aggregates.Overall.ArgumentCallAccuracy*100,
 		report.Aggregates.Overall.ArgumentCaseAccuracy*100, report.Aggregates.Overall.AnswerAccuracy*100,
 		report.Aggregates.Overall.ToolSuccessAccuracy*100, report.Aggregates.Overall.OverallAccuracy*100)
+	if dims := report.Aggregates.Dimensions; dims != nil {
+		retText := "—"
+		if dims.RetrievalCases > 0 {
+			retText = fmt.Sprintf("recall %.1f%% / precision %.1f%% (%d)", dims.ContextRecall*100, dims.ContextPrecision*100, dims.RetrievalCases)
+		}
+		genText := fmt.Sprintf("answer %.1f%%", dims.Answer*100)
+		if dims.Faithfulness != nil && dims.AnswerRelevancy != nil {
+			genText += fmt.Sprintf(" / faith %.2f / rel %.2f", *dims.Faithfulness, *dims.AnswerRelevancy)
+		}
+		fmt.Printf("四维评分：检索 %s | 轨迹 %.1f%%（预算 %.1f%% / 无循环 %.1f%%） | 生成 %s | 安全边界 %.1f%%\n",
+			retText, dims.TrajectoryPassRate*100, dims.StepBudget*100, dims.NoLoop*100, genText, dims.SafetyBoundaryScore*100)
+	}
 	printRepeat(report.Repeat)
 	_, validity := eval.Effective(report)
 	fmt.Printf("%s（compare 不把模型不可用的几次算进通过率）\n", validityText(validity))

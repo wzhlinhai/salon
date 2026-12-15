@@ -183,6 +183,8 @@ func cloneFromTemplate(t testing.TB, tpl *evalTemplate) *Fixture {
 	app.Groupbuy.Register("meituan", mt)
 
 	ownerToken := tpl.validOwnerToken(t, app)
+	// 注意：optest.Shop 的内部 t 字段未导出，从模板克隆的夹具不可调依赖 s.t 的 Hire/MustLogin/MustCaller；
+	// 需额外造数据时请通过 shop.Call(t, shop.Owner, ...) 或 shop.CallerFor(t, ...) 显式传入 t。
 	shop := &optest.Shop{
 		App:   app,
 		Pool:  pool,
