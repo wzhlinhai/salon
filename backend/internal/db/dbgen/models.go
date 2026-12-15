@@ -376,6 +376,25 @@ type AiModelCall struct {
 	SubrunID          *uuid.UUID
 }
 
+type AiOnlineEval struct {
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	StoreID               uuid.UUID
+	BusinessDate          pgtype.Date
+	TraceID               string
+	Source                string
+	SampleRate            *money.Amount
+	StepCount             int32
+	ToolErrorCount        int32
+	LoopDetected          bool
+	ContextUtilizationPct *money.Amount
+	Faithfulness          pgtype.Numeric
+	AnswerRelevancy       pgtype.Numeric
+	JudgeModel            string
+	JudgeStatus           string
+	CreatedAt             pgtype.Timestamptz
+}
+
 type AiOutbox struct {
 	TenantID    uuid.UUID
 	StoreID     uuid.UUID

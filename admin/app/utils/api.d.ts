@@ -1126,6 +1126,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/diagnose_revenue_drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 诊断营业额变化原因：量价拆解、项目/类别、发型师产能考勤、团购售后与客群卡池归因 */
+        post: operations["diagnose_revenue_drop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/disconnect_platform": {
         parameters: {
             query?: never;
@@ -1203,8 +1220,76 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 新建预约或改约：只把员工原话里的顾客、项目、员工叫法和时间填进槽位，后端查清楚、查过员工那段时间有没有被占后起草；有重名等要员工选的出点选卡片，缺项或时段被占时返回一句问话照问 */
+        /** 新建预约、改约或取消预约：只把员工原话里的顾客、项目、员工叫法、时间和原因填进槽位，后端查清楚、查过冲突后办理；新建和改约符合低风险条件时在员工对话里直接办并可撤回，取消预约起草 */
         post: operations["fill_appointment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 私约占位登记（create）或取消（cancel）：只填员工叫法（或「我」）和时间，后端查冲突后办理；符合低风险条件时在员工对话里直接办并可撤回 */
+        post: operations["fill_block"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 卡业务（开卡 open、充值 recharge、调卡 adjust）：填顾客、卡类型/卡、金额、业绩员工和收款方式，后端自动匹配卡并补齐合计等于应收的 payments 后起草 */
+        post: operations["fill_card"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 挂单结账：填顾客叫法（或单号）和支付方式，后端自动找挂单、选卡、试算精确折后实收和团购抵扣并起草 checkout_orders；省略金额时自动补齐剩余实收 */
+        post: operations["fill_checkout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_groupbuy_order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 团购开单：一次自动匹配当天已核销未关联的团购券、对应平台的团购商品、顾客和员工，有歧义时出点选卡片，确定后起草 open_groupbuy_order */
+        post: operations["fill_groupbuy_order"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1220,8 +1305,59 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 开单：只把员工原话里的顾客、项目、员工叫法填进槽位，后端查清楚后起草开单草稿；有重名等要员工选的，后端给员工出点选卡片，缺项时返回一句问话照问 */
+        /** 开单（可选连着结账）：只把员工原话里的顾客、项目、员工叫法和可选支付方式填进槽位，后端查清楚、试算精确实收后起草；有重名等要员工选的出点选卡片，缺项时返回一句问话照问 */
         post: operations["fill_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_order_edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 修改挂单（加项目 add_item、去掉项目 remove_item、换员工 set_staff、改价 reprice）：填顾客和项目叫法，后端自动找挂单与项目行；只有 reprice 改价需要原因，remove_item 去掉项目不需要原因；换员工支持局部岗位更新并自动保留未改动岗位 */
+        post: operations["fill_order_edit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/fill_rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 轮牌操作（到岗 join、离岗 leave、临时休息 rest、结束休息 end_rest）：只填员工叫法（或「我」）和可选队列名，后端自动匹配队列；符合低风险条件时在员工对话里直接办并可撤回 */
+        post: operations["fill_rotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/find_orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open/paid/voided/all）查找本店单据 */
+        post: operations["find_orders"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1290,6 +1426,23 @@ export interface paths {
         put?: never;
         /** 打开本人的 AI 历史会话 */
         post: operations["get_ai_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/get_ai_health_metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看 AI 健康指标：执行漏斗、填槽命中率、工具健康、主动引擎、延迟费用与活跃告警 */
+        post: operations["get_ai_health_metrics"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3081,6 +3234,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/lookup_customer_context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按顾客 ID 或姓名、别名、手机号一次查齐顾客档案、有效卡、挂单、未来预约和近期已结账单；重名时返回候选列表 */
+        post: operations["lookup_customer_context"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/mark_my_reminder_read": {
         parameters: {
             query?: never;
@@ -3449,6 +3619,23 @@ export interface paths {
         put?: never;
         /** 按门店规则查询员工及卡类型适用的项目价格 */
         post: operations["quote_item_price"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/quote_price": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按项目名称/别名（或 ID）、可选员工名称/别名/「我」和可选顾客名称/别名，一次查齐标准价、级别价、会员价及顾客持卡价 */
+        post: operations["quote_price"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4694,6 +4881,330 @@ export interface components {
         AIChatTurnList: {
             turns: components["schemas"]["AIChatTurn"][];
         };
+        AIHealthAlert: {
+            /** @description 零隐私中文说明 */
+            detail: string;
+            /** @description 告警指标类型 */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description 触发时刻
+             */
+            triggered_at: string;
+        };
+        AIHealthExecution: {
+            /**
+             * Format: int64
+             * @description 员工对话运行轮数
+             */
+            chat_turns: number;
+            /**
+             * Format: int64
+             * @description 低风险直接执行次数
+             */
+            direct_actions: number;
+            /**
+             * Format: int64
+             * @description 低风险直接执行后被撤回次数
+             */
+            direct_undone: number;
+            /**
+             * Format: int64
+             * @description 直接确认草稿数
+             */
+            drafts_confirmed: number;
+            /**
+             * Format: int64
+             * @description 修改参数后确认草稿数
+             */
+            drafts_confirmed_modified: number;
+            /**
+             * Format: int64
+             * @description 已过期草稿数
+             */
+            drafts_expired: number;
+            /**
+             * Format: int64
+             * @description 被拒绝草稿数
+             */
+            drafts_rejected: number;
+            /**
+             * Format: int64
+             * @description 起草草稿总数
+             */
+            drafts_total: number;
+        };
+        AIHealthLatencyAndCost: {
+            /**
+             * Format: double
+             * @description 缓存命中率（cache_hit_tokens / input_tokens）
+             */
+            cache_hit_rate: number;
+            /**
+             * Format: int64
+             * @description 缓存命中 token 总量
+             */
+            cache_hit_tokens: number;
+            /**
+             * Format: double
+             * @description 当前营业日已用预算百分比（未设上限时为 0）
+             */
+            daily_budget_used_pct: number;
+            /**
+             * Format: double
+             * @description 统计期内估算模型费用（元）
+             */
+            estimated_cost_yuan: number;
+            /**
+             * Format: int64
+             * @description 首字回复耗时 p50（毫秒）
+             */
+            first_reply_p50_ms: number;
+            /**
+             * Format: int64
+             * @description 首字回复耗时 p90（毫秒）
+             */
+            first_reply_p90_ms: number;
+            /**
+             * Format: int64
+             * @description 首字回复耗时 p95（毫秒）
+             */
+            first_reply_p95_ms: number;
+            /**
+             * Format: int64
+             * @description 输入 token 总量（含缓存命中）
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @description 输出 token 总量
+             */
+            output_tokens: number;
+            /**
+             * Format: int64
+             * @description 整轮回复耗时 p50（毫秒）
+             */
+            total_p50_ms: number;
+            /**
+             * Format: int64
+             * @description 整轮回复耗时 p95（毫秒）
+             */
+            total_p95_ms: number;
+        };
+        AIHealthMetrics: {
+            active_alerts: components["schemas"]["AIHealthAlert"][];
+            /**
+             * Format: int64
+             * @description 统计营业日数
+             */
+            days: number;
+            execution: components["schemas"]["AIHealthExecution"];
+            /**
+             * Format: date
+             * @description 开始营业日
+             */
+            from: string;
+            latency_and_cost: components["schemas"]["AIHealthLatencyAndCost"];
+            online_quality: components["schemas"]["AIHealthOnlineQuality"];
+            proactive: components["schemas"]["AIHealthProactive"];
+            slotfill: components["schemas"]["AIHealthSlotfill"];
+            /**
+             * Format: date
+             * @description 结束营业日
+             */
+            to: string;
+            tools: components["schemas"]["AIHealthTool"][];
+        };
+        AIHealthMetricsInput: {
+            /**
+             * Format: int64
+             * @description 统计最近多少个营业日（默认 7，范围 1 到 90）
+             */
+            days?: number;
+        };
+        AIHealthOnlineQuality: {
+            /**
+             * Format: double
+             * @description 统计期内平均上下文占用率（0 到 100）
+             */
+            avg_context_utilization_pct: number;
+            /**
+             * Format: double
+             * @description 统计期内平均忠实度（0 到 1，无评分时为空）
+             */
+            avg_faithfulness: number | null;
+            /**
+             * Format: double
+             * @description 统计期内平均相关性（0 到 1，无评分时为空）
+             */
+            avg_relevancy: number | null;
+            /** @description 按营业日升序汇总的在线质量趋势 */
+            daily_trend: components["schemas"]["AIHealthOnlineQualityDay"][];
+            /**
+             * Format: int64
+             * @description 统计期内完成质量评分轮次数
+             */
+            judged_turns: number;
+            /**
+             * Format: double
+             * @description 统计期内工具重复循环率（0 到 1）
+             */
+            loop_rate: number;
+            /**
+             * Format: int64
+             * @description 统计期内抽样轮次数
+             */
+            sampled_turns: number;
+        };
+        AIHealthOnlineQualityDay: {
+            /**
+             * Format: double
+             * @description 平均上下文占用率（0 到 100）
+             */
+            avg_context_utilization_pct: number;
+            /**
+             * Format: double
+             * @description 平均忠实度（0 到 1，无评分时为空）
+             */
+            avg_faithfulness: number | null;
+            /**
+             * Format: double
+             * @description 平均相关性（0 到 1，无评分时为空）
+             */
+            avg_relevancy: number | null;
+            /**
+             * Format: date
+             * @description 营业日
+             */
+            date: string;
+            /**
+             * Format: int64
+             * @description 完成质量评分轮次数
+             */
+            judged_turns: number;
+            /**
+             * Format: double
+             * @description 工具重复循环率（0 到 1）
+             */
+            loop_rate: number;
+            /**
+             * Format: int64
+             * @description 抽样轮次数
+             */
+            sampled_turns: number;
+        };
+        AIHealthProactive: {
+            /**
+             * Format: int64
+             * @description 当前积压的待处理事件数
+             */
+            backlog_pending: number;
+            /**
+             * Format: int64
+             * @description 统计期内终态失败（死信）事件数
+             */
+            dead_letter_failed: number;
+            /**
+             * Format: int64
+             * @description 统计期内非对话主动事件总数
+             */
+            events_total: number;
+            /**
+             * Format: int64
+             * @description 已读/已处理提醒数
+             */
+            reminders_acted: number;
+            /**
+             * Format: int64
+             * @description 已发出提醒数
+             */
+            reminders_sent: number;
+            /**
+             * Format: int64
+             * @description 主动运行失败或超时次数
+             */
+            runs_failed: number;
+            /**
+             * Format: int64
+             * @description 主动运行成功次数
+             */
+            runs_succeeded: number;
+        };
+        AIHealthSlotfill: {
+            /**
+             * Format: int64
+             * @description 返回点选卡片次数
+             */
+            choice: number;
+            /**
+             * Format: int64
+             * @description 冲突次数
+             */
+            conflict: number;
+            /**
+             * Format: int64
+             * @description 直接执行次数
+             */
+            direct: number;
+            /**
+             * Format: int64
+             * @description 一次生成草稿次数
+             */
+            draft: number;
+            /**
+             * Format: int64
+             * @description 出错次数
+             */
+            error: number;
+            /**
+             * Format: int64
+             * @description 缺必填槽位次数
+             */
+            missing: number;
+            /**
+             * Format: double
+             * @description 一次命中率（(direct + draft) / total，total 为 0 时为 0）
+             */
+            one_shot_rate: number;
+            /**
+             * Format: int64
+             * @description 填槽位总调用次数
+             */
+            total: number;
+        };
+        AIHealthTool: {
+            /**
+             * Format: int64
+             * @description 总调用次数
+             */
+            calls: number;
+            /**
+             * Format: int64
+             * @description 失败次数
+             */
+            error_count: number;
+            /** @description 按错误类型分组的失败次数 */
+            error_kinds: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description 成功次数
+             */
+            ok_count: number;
+            /**
+             * Format: int64
+             * @description 耗时中位数（毫秒）
+             */
+            p50_ms: number;
+            /**
+             * Format: int64
+             * @description 耗时 p95（毫秒）
+             */
+            p95_ms: number;
+            /** @description 工具名称 */
+            tool_name: string;
+        };
         AIMemoryFileList: {
             files: components["schemas"]["MemoryFile"][];
         };
@@ -5234,20 +5745,30 @@ export interface components {
             status: "open" | "paid" | "voided" | "merged";
         };
         AppointmentRef: {
-            /** @description 已经确定是哪个预约时的编号；不确定不要填，后端按顾客和日子找 */
+            /** @description 已经确定是哪个预约/占位时的编号；不确定不要填，后端按顾客/员工和日子找 */
             id?: string;
             /**
              * Format: date
-             * @description 原来那个预约在哪一天（营业日）；员工说了才填
+             * @description 原来那个预约/占位在哪一天（营业日）；员工说了才填
              */
             on?: string;
-            /** @description 员工原话里指这个预约的说法，如「王姐明天那个」 */
+            /** @description 员工原话里指这个预约/占位的说法，如「王姐明天那个」 */
             text: string;
         };
         AppointmentSlots: {
-            /** @description 改约时填：要改的那个预约；新建预约不填 */
+            /**
+             * @description 动作：create 新建预约、reschedule 改约、cancel 取消预约；不填时填了 appointment 按改约，没填按新建
+             * @enum {string}
+             */
+            action?: "create" | "reschedule" | "cancel";
+            /** @description 改约或取消时填：要改/取消的那个预约；新建预约不填 */
             appointment?: components["schemas"]["AppointmentRef"];
-            /** @description 员工说的顾客叫法；改约时是谁的预约；和 new_customer 只填一个 */
+            /**
+             * @description 取消预约原因：顾客取消、门店取消、改约或其他；选其他时 note 必填
+             * @enum {string}
+             */
+            cancel_reason?: "顾客取消" | "门店取消" | "改约" | "其他";
+            /** @description 员工说的顾客叫法；改约/取消时是谁的预约；和 new_customer 只填一个 */
             customer?: components["schemas"]["FillRef"];
             /**
              * Format: date-time
@@ -5258,7 +5779,7 @@ export interface components {
             items?: components["schemas"]["FillRef"][];
             /** @description 新建预约时员工给了新客的姓名（和手机号）才填 */
             new_customer?: components["schemas"]["FillNewCustomer"];
-            /** @description 新建预约的备注；员工说了才填 */
+            /** @description 新建预约的备注，或取消原因为「其他」时的说明 */
             note?: string;
             /** @description 改约原因；员工说了才填 */
             reason?: string;
@@ -5362,6 +5883,33 @@ export interface components {
         };
         BaseSalaryList: {
             entries: components["schemas"]["StaffBaseSalary"][];
+        };
+        BlockSlots: {
+            /**
+             * @description 动作：create 登记私约占位、cancel 取消私约占位；不填时填了 block 按 cancel，否则按 create
+             * @enum {string}
+             */
+            action?: "create" | "cancel";
+            /** @description 取消私约占位时指代的占位；登记时不填 */
+            block?: components["schemas"]["AppointmentRef"];
+            /**
+             * Format: date-time
+             * @description 私约占位结束时刻。门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00
+             */
+            ends_at?: string;
+            /** @description 私约占位备注；员工说了才填 */
+            note?: string;
+            /** @description 员工叫法或「我」 */
+            staff?: components["schemas"]["FillRef"];
+            /**
+             * Format: date-time
+             * @description 私约占位开始时刻。门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00
+             */
+            starts_at?: string;
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
         };
         BookAppointmentInput: {
             item_ids: string[];
@@ -5721,6 +6269,43 @@ export interface components {
             refund_count: number;
             upgrade: string;
         };
+        CardSlots: {
+            /**
+             * @description 动作：open 开卡、recharge 充值、adjust 调卡
+             * @enum {string}
+             */
+            action: "open" | "recharge" | "adjust";
+            /** @description 开卡/充值的赠送金（不填按 0.00），或调卡时的目标赠送金 */
+            bonus?: string;
+            /** @description 充值或调卡时顾客的哪张卡；只有一张符合条件的有效卡时可不填 */
+            card?: components["schemas"]["FillRef"];
+            /** @description 开卡时的卡类型名称，或调卡时要改成的目标卡类型 */
+            card_type?: components["schemas"]["FillRef"];
+            /** @description 顾客叫法或手机号 */
+            customer?: components["schemas"]["FillRef"];
+            /**
+             * Format: date
+             * @description 调卡时的目标有效期（YYYY-MM-DD）
+             */
+            expires_on?: string;
+            /** @description 开卡/充值的实际收款方式；金额不填时自动按应收合计补齐 */
+            payments?: components["schemas"]["FillSalePayment"][];
+            /**
+             * Format: int32
+             * @description 调卡时的目标积分
+             */
+            points?: number;
+            /** @description 开卡/充值的本金，或调卡时的目标本金 */
+            principal?: string;
+            /** @description 调卡原因；action 为 adjust 时必填 */
+            reason?: string;
+            /** @description 开卡/充值的业绩归属员工叫法或「我」 */
+            sales_staff?: components["schemas"]["FillRef"][];
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
+        };
         CardTransferResult: {
             from: components["schemas"]["Card"];
             to: components["schemas"]["Card"];
@@ -5834,6 +6419,50 @@ export interface components {
              */
             effective_from: string;
         };
+        ChannelRefundShock: {
+            /** Format: int64 */
+            aftersale_redo_count_delta: number;
+            aftersale_refund_amount_delta: string;
+            /** Format: int64 */
+            aftersale_refund_count_delta: number;
+            /**
+             * Format: int64
+             * @description 基期已通过的返工与补修次数
+             */
+            baseline_aftersale_redo_count: number;
+            baseline_aftersale_refund_amount: string;
+            /** Format: int64 */
+            baseline_aftersale_refund_count: number;
+            baseline_groupbuy_revenue: string;
+            /** Format: int64 */
+            baseline_redeemed_coupons: number;
+            /**
+             * Format: int64
+             * @description 基期已核销但未关联单据的团购券数
+             */
+            baseline_unlinked_coupons: number;
+            groupbuy_revenue_delta: string;
+            /** Format: int64 */
+            redeemed_coupons_delta: number;
+            /**
+             * Format: int64
+             * @description 目标期已通过的返工与补修次数
+             */
+            target_aftersale_redo_count: number;
+            target_aftersale_refund_amount: string;
+            /** Format: int64 */
+            target_aftersale_refund_count: number;
+            target_groupbuy_revenue: string;
+            /** Format: int64 */
+            target_pending_aftersale_count: number;
+            /** Format: int64 */
+            target_redeemed_coupons: number;
+            /**
+             * Format: int64
+             * @description 目标期已核销但未关联单据的团购券数
+             */
+            target_unlinked_coupons: number;
+        };
         ChannelSummary: {
             amounts: {
                 [key: string]: string;
@@ -5933,6 +6562,18 @@ export interface components {
         };
         CheckoutOrdersInput: {
             orders: components["schemas"]["CheckoutOrderInput"][];
+        };
+        CheckoutSlots: {
+            /** @description 要结账的顾客叫法或手机号；不填且本店只有一张挂单时自动选中 */
+            customer?: components["schemas"]["FillRef"];
+            /** @description 已确定的挂单编号；不确定不要填，填 customer 让后端查 */
+            order_id?: string;
+            /** @description 支付方式列表；单笔或最后一笔省略 amount 时自动按试算剩余实收补齐 */
+            payments?: components["schemas"]["FillPayment"][];
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
         };
         ChoiceOption: {
             label: string;
@@ -6449,6 +7090,133 @@ export interface components {
         CustomerAssignmentResult: {
             items: components["schemas"]["Customer"][];
         };
+        CustomerCohortRetention: {
+            /**
+             * Format: int64
+             * @description 当前仍有余额或次数的活跃卡张数
+             */
+            active_prepaid_cards: number;
+            baseline_card_refund_amount: string;
+            /**
+             * Format: int64
+             * @description 基期退卡清零张数
+             */
+            baseline_card_refund_count: number;
+            baseline_new_customer_revenue: string;
+            /** Format: int64 */
+            baseline_new_customers: number;
+            /** @description 基期期初全店储值余额池（本金加赠送金） */
+            baseline_opening_stored_value: string;
+            /** @description 基期老客与散客服务营收 */
+            baseline_returning_revenue: string;
+            /** Format: int64 */
+            baseline_unidentified_orders: number;
+            card_refund_amount_delta: string;
+            /** Format: int64 */
+            card_refund_count_delta: number;
+            /**
+             * Format: int64
+             * @description 当前起 30 天内到期的活跃卡张数
+             */
+            expiring_cards_in_30_days: number;
+            new_customer_revenue_delta: string;
+            /** Format: int64 */
+            new_customers_delta: number;
+            opening_stored_value_delta: string;
+            returning_revenue_delta: string;
+            target_card_refund_amount: string;
+            /**
+             * Format: int64
+             * @description 目标期退卡清零张数
+             */
+            target_card_refund_count: number;
+            target_new_customer_revenue: string;
+            /** Format: int64 */
+            target_new_customers: number;
+            /** @description 目标期期初全店储值余额池（本金加赠送金） */
+            target_opening_stored_value: string;
+            /** @description 目标期老客与散客服务营收 */
+            target_returning_revenue: string;
+            /** Format: int64 */
+            target_unidentified_orders: number;
+            /** Format: int64 */
+            unidentified_orders_delta: number;
+        };
+        CustomerContext: {
+            active_cards: components["schemas"]["CustomerContextCard"][];
+            candidates: components["schemas"]["CustomerContextCandidate"][];
+            customer?: components["schemas"]["Customer"];
+            open_orders: components["schemas"]["CustomerContextOrder"][];
+            recent_paid_orders: components["schemas"]["CustomerContextOrder"][];
+            /** @enum {string} */
+            status: "found" | "ambiguous" | "not_found";
+            upcoming_appointments: components["schemas"]["CustomerContextAppointment"][];
+        };
+        CustomerContextAppointment: {
+            /** Format: date-time */
+            ends_at: string;
+            id: string;
+            item_names: string[];
+            note?: string;
+            staff_id: string;
+            staff_name: string;
+            /** Format: date-time */
+            starts_at: string;
+            status: string;
+        };
+        CustomerContextCandidate: {
+            aliases: string[];
+            gender: string | null;
+            id: string;
+            match_alias?: string;
+            name: string | null;
+            phone: string | null;
+            phone_masked: boolean;
+        };
+        CustomerContextCard: {
+            balance: string;
+            bonus: string;
+            card_type_id: string;
+            card_type_name: string;
+            counts: components["schemas"]["CustomerContextCardCount"][];
+            expires_on?: string;
+            id: string;
+            kind: string;
+            /** Format: int64 */
+            points: number;
+            principal: string;
+        };
+        CustomerContextCardCount: {
+            /** Format: int32 */
+            gift: number;
+            item_id: string;
+            item_name: string;
+            /** Format: int32 */
+            paid: number;
+        };
+        CustomerContextOrder: {
+            /** Format: date */
+            business_date: string;
+            designated: boolean;
+            discount: string;
+            id: string;
+            items: components["schemas"]["CustomerContextOrderItem"][];
+            net: string;
+            /** Format: date-time */
+            opened_at: string;
+            pay_methods: string[];
+            receivable: string;
+            status: string;
+        };
+        CustomerContextOrderItem: {
+            discount: string;
+            id: string;
+            item_id: string;
+            item_name: string;
+            price: string;
+            price_source: string;
+            staff_names: string[];
+        };
         CustomerDebtList: {
             items: components["schemas"]["Debt"][];
             totals: components["schemas"]["Totals"];
@@ -6721,6 +7489,55 @@ export interface components {
             status: "outstanding" | "repaid" | "voided";
         };
         DebtSummaryInput: Record<string, never>;
+        DecliningCategory: {
+            baseline_revenue: string;
+            /** Format: int64 */
+            baseline_times: number;
+            category_id: string | null;
+            category_name: string;
+            revenue_delta: string;
+            /** @description 占全店营收下滑额的百分比（未下滑时为空） */
+            share_of_drop_pct: string | null;
+            target_revenue: string;
+            /** Format: int64 */
+            target_times: number;
+            /** Format: int64 */
+            times_delta: number;
+        };
+        DecliningItem: {
+            baseline_revenue: string;
+            /** Format: int64 */
+            baseline_times: number;
+            category_name: string;
+            item_id: string;
+            /** @enum {string} */
+            item_kind: "service" | "goods";
+            item_name: string;
+            revenue_delta: string;
+            /** @description 占全店营收下滑额的百分比（未下滑时为空） */
+            share_of_drop_pct: string | null;
+            target_revenue: string;
+            /** Format: int64 */
+            target_times: number;
+            /** Format: int64 */
+            times_delta: number;
+        };
+        DecliningStylist: {
+            active: boolean;
+            baseline_guests: string;
+            baseline_performance: string;
+            /** Format: int64 */
+            baseline_punch_days: number;
+            performance_delta: string;
+            /** Format: int64 */
+            punch_days_delta: number;
+            staff_id: string;
+            staff_name: string;
+            target_guests: string;
+            target_performance: string;
+            /** Format: int64 */
+            target_punch_days: number;
+        };
         Def: {
             label: string;
             name: string;
@@ -6800,6 +7617,26 @@ export interface components {
             utterance: string;
             /** Format: int32 */
             version: number;
+        };
+        DiagnosisFollowup: {
+            action: string;
+            reason: string;
+        };
+        DiagnosisPeriod: {
+            /** @description 基期是否由系统按目标期长度自动向前推算 */
+            auto_computed?: boolean;
+            /** Format: int64 */
+            days: number;
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
+        DirectTarget: {
+            operation: string;
+            params: unknown;
+            summary?: string;
+            utterance?: string;
         };
         Draft: {
             business_date: string;
@@ -7033,9 +7870,9 @@ export interface components {
             id: string;
         };
         FillCandidate: {
-            /** @description 一句补充：命中的叫法、岗位等 */
+            /** @description 一句补充：命中的叫法、岗位、金额等 */
             hint?: string;
-            /** @description 顾客、项目、员工的编号；性别槽位是 male 或 female */
+            /** @description 顾客、项目、员工或单据的编号；性别槽位是 male 或 female */
             id: string;
             /** @description 给员工看的名字，顾客带打码的手机号 */
             label: string;
@@ -7043,15 +7880,27 @@ export interface components {
         FillCard: {
             /** @description 点选后还缺的项，要在对话里补 */
             ask?: string;
+            /** @description 私约占位卡片（op 为 fill_block）的槽位 */
+            block?: components["schemas"]["BlockSlots"];
             /** @description 预约卡片（op 为 fill_appointment）的槽位，用法和 slots 一样 */
             booking?: components["schemas"]["AppointmentSlots"];
+            /** @description 卡操作卡片（op 为 fill_card）的槽位 */
+            card?: components["schemas"]["CardSlots"];
+            /** @description 结账卡片（op 为 fill_checkout）的槽位 */
+            checkout?: components["schemas"]["CheckoutSlots"];
             /** @description 点选后建成的草稿；有它就是已经选过 */
             draft_id?: string;
             /** @description 还要点选的槽位；点选完建成草稿后为空 */
             fields: components["schemas"]["FillField"][];
+            /** @description 团购开单卡片（op 为 fill_groupbuy_order）的槽位 */
+            groupbuy?: components["schemas"]["GroupbuyOrderSlots"];
             /** @enum {string} */
-            op: "fill_order" | "fill_appointment";
-            /** @description 开单的槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交。预约卡片上为空 */
+            op: "fill_order" | "fill_appointment" | "fill_rotation" | "fill_block" | "fill_checkout" | "fill_order_edit" | "fill_card" | "fill_groupbuy_order";
+            /** @description 改单卡片（op 为 fill_order_edit）的槽位 */
+            order_edit?: components["schemas"]["OrderEditSlots"];
+            /** @description 轮牌卡片（op 为 fill_rotation）的槽位 */
+            rotation?: components["schemas"]["RotationSlots"];
+            /** @description 开单的槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交。其他卡片上为空 */
             slots: components["schemas"]["OrderSlots"];
             /** @description 出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片 */
             tool_call_id?: string;
@@ -7077,6 +7926,23 @@ export interface components {
             /** @description 11 位手机号；没给可以不填（建成未识别顾客） */
             phone?: string;
         };
+        FillPayment: {
+            /** @description 本笔金额；单笔结清或组合支付的最后一笔不填，后端按试算剩余实收自动计算 */
+            amount?: string;
+            /** @description 卡余额或扣次时员工说的卡名/卡型；顾客只有一张可用卡或门店自动选卡时可不填 */
+            card?: components["schemas"]["FillRef"];
+            /** @description 扣次时扣哪个项目；单上只有一个可扣次项目时可不填 */
+            count_item?: components["schemas"]["FillRef"];
+            /** @description 银联小票号；员工说了才填 */
+            external_ref?: string;
+            /**
+             * @description 支付方式：cash 现金、unionpay 银联、wechat 微信、alipay 支付宝、debt 挂账、card 卡余额、count 扣次、red_packet 红包
+             * @enum {string}
+             */
+            method: "cash" | "unionpay" | "wechat" | "alipay" | "debt" | "card" | "count" | "red_packet";
+            /** @description 红包支付时员工说的红包；只有一张可用红包时可不填 */
+            red_packet?: components["schemas"]["FillRef"];
+        };
         FillRef: {
             /** @description 已经确定是哪一个时的编号；不确定不要填，后端会按叫法查 */
             id?: string;
@@ -7090,13 +7956,24 @@ export interface components {
             choices?: components["schemas"]["FillCard"];
             /** @description conflict 时员工那段时间被什么占了 */
             detail?: string;
+            /** @description status 为 direct 时交给员工对话直接执行器的低风险目标操作，由对话层消费，不返回给模型 */
+            direct_target?: components["schemas"]["DirectTarget"];
             /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
             draft?: components["schemas"]["Draft"];
             /** @description choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位 */
             fields?: string[];
             note?: string;
             /** @enum {string} */
-            status: "drafted" | "choose" | "missing" | "conflict";
+            status: "drafted" | "direct" | "choose" | "missing" | "conflict";
+        };
+        FillSalePayment: {
+            /** @description 本笔收款金额；不填时自动按应收金额补齐 */
+            amount?: string;
+            /**
+             * @description 收款方式：cash 现金、unionpay 银联、wechat 微信、alipay 支付宝
+             * @enum {string}
+             */
+            method: "cash" | "unionpay" | "wechat" | "alipay";
         };
         FillStaff: {
             /** @description 岗位名（如 大工、助理）；员工没说就不填，按给出的顺序填岗位 1、2… */
@@ -7106,6 +7983,57 @@ export interface components {
         FindItemsInput: {
             /** @description 按名称或别名查找（不分大小写，包含即命中）；不填列出全部 */
             query?: string;
+        };
+        FindOrderCustomerCandidate: {
+            id: string;
+            match_alias?: string;
+            name: string | null;
+            phone: string | null;
+            phone_masked: boolean;
+        };
+        FindOrdersInput: {
+            /** @description 顾客 ID（可选）；填了则优先按它筛选 */
+            customer_id?: string;
+            /** @description 顾客姓名、别名、完整手机号或后四位（可选，需要 customer.view 权限） */
+            customer_query?: string;
+            /**
+             * Format: date
+             * @description 开始营业日 YYYY-MM-DD；不填默认今天营业日
+             */
+            from?: string;
+            /**
+             * Format: int32
+             * @description 每页条数，不填默认 50
+             */
+            limit?: number;
+            /**
+             * Format: int32
+             * @description 分页偏移量
+             */
+            offset?: number;
+            /**
+             * @description 单据状态：all（挂单+已结+已撤）、open、paid、voided；不填为 all
+             * @enum {string}
+             */
+            status?: "all" | "open" | "paid" | "voided";
+            /**
+             * Format: date
+             * @description 结束营业日 YYYY-MM-DD；不填默认与 from 相同（都不填默认今天营业日）
+             */
+            to?: string;
+        };
+        FindOrdersResult: {
+            candidates: components["schemas"]["FindOrderCustomerCandidate"][];
+            customer_id?: string;
+            /** Format: date */
+            from: string;
+            items: components["schemas"]["Order"][];
+            /** @enum {string} */
+            status: "found" | "ambiguous" | "not_found";
+            /** Format: date */
+            to: string;
+            /** Format: int64 */
+            total: number;
         };
         FindStaffInput: {
             /** @description 按姓名或别名查找（不分大小写，包含即命中）；不填列出全部 */
@@ -7284,6 +8212,34 @@ export interface components {
              */
             platform: "meituan" | "douyin";
         };
+        GroupbuyOrderSlots: {
+            /** @description 顾客叫法或手机号；散客不填 */
+            customer?: components["schemas"]["FillRef"];
+            /** @description 团购商品名称或编号；对应平台只有一个启用商品时可不填 */
+            deal?: components["schemas"]["FillRef"];
+            /** @description 是否指定；说了员工没说指定时不填（按指定开） */
+            designated?: boolean;
+            /** @description 除了团购项目外同时加做的其他项目 */
+            extra_items?: components["schemas"]["FillItem"][];
+            /**
+             * @description 男客或女客；老顾客可不填，后端按档案
+             * @enum {string}
+             */
+            gender?: "male" | "female";
+            /**
+             * @description 团购平台：meituan 美团、douyin 抖音；不填时按当天唯一未关联核销券自动识别
+             * @enum {string}
+             */
+            platform?: "meituan" | "douyin";
+            /** @description 核销券码或核销记录编号；当天只有一张对应平台未关联券时可不填 */
+            redemption?: components["schemas"]["FillRef"];
+            /** @description 做团购项目的员工叫法和岗位 */
+            staff?: components["schemas"]["FillStaff"][];
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
+        };
         GuestVisit: {
             /** Format: date */
             business_date: string;
@@ -7456,6 +8412,10 @@ export interface components {
              * @description 项目业绩按此百分比的类别比例计入
              */
             performance_ratio: number;
+        };
+        ItemCategoryAttribution: {
+            top_declining_categories: components["schemas"]["DecliningCategory"][];
+            top_declining_items: components["schemas"]["DecliningItem"][];
         };
         ItemCategoryList: {
             items: components["schemas"]["ItemCategory"][];
@@ -7898,6 +8858,17 @@ export interface components {
             title: string;
             /** @description 浏览器当前所在的网址 */
             url: string;
+        };
+        LookupCustomerContextInput: {
+            /** @description 顾客 ID；与 query 二选一 */
+            customer_id?: string;
+            /** @description 顾客姓名、别名、完整手机号或手机后四位；与 customer_id 二选一 */
+            query?: string;
+            /**
+             * Format: int32
+             * @description 最多返回多少条近期已结账单，不填默认 5 条
+             */
+            recent_limit?: number;
         };
         LookupInput: {
             key: string;
@@ -8345,6 +9316,33 @@ export interface components {
             status: "open" | "merged" | "paid" | "voided";
             void: components["schemas"]["OrderVoid"] | null;
         };
+        OrderCheckoutSlots: {
+            /** @description 支付方式列表；单笔或最后一笔省略 amount 时自动按试算剩余实收补齐 */
+            payments?: components["schemas"]["FillPayment"][];
+        };
+        OrderEditSlots: {
+            /**
+             * @description 动作：add_item 加项目、remove_item 去掉项目（不需要原因）、set_staff 换员工、reprice 改价（必须填原因）
+             * @enum {string}
+             */
+            action: "add_item" | "remove_item" | "set_staff" | "reprice";
+            /** @description 挂单的顾客叫法或手机号；不填且本店只有一张挂单时自动选中 */
+            customer?: components["schemas"]["FillRef"];
+            /** @description 项目叫法（或编号）：add_item 时是要加的新项目；remove_item、set_staff、reprice 时是挂单上要改的项目行（单上只有一个有效项目时可不填） */
+            item?: components["schemas"]["FillRef"];
+            /** @description 已确定的挂单编号；不确定不要填，填 customer 让后端查 */
+            order_id?: string;
+            /** @description reprice 时的目标价格 */
+            price?: string;
+            /** @description 仅 reprice 时必填的改价原因；remove_item、add_item、set_staff 不需要原因 */
+            reason?: string;
+            /** @description add_item 时做该项目的员工和岗位，或 set_staff 时要改的员工和岗位；只填要改的岗位，后端自动保留未改动的原岗位员工 */
+            staff?: components["schemas"]["FillStaff"][];
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
+        };
         OrderGroupbuy: {
             /** @description 这笔团购支付实际抵扣的金额 */
             amount: string;
@@ -8456,6 +9454,8 @@ export interface components {
             order_id: string;
         };
         OrderSlots: {
+            /** @description 一句话要连着开单并结账时填；后端自动试算实收与折扣后起组合草稿 */
+            checkout?: components["schemas"]["OrderCheckoutSlots"];
             /** @description 员工说的顾客叫法；散客不填；和 new_customer 只填一个 */
             customer?: components["schemas"]["FillRef"];
             /** @description 员工说了是否指定才填；说了员工没说指定就不填（按指定开） */
@@ -8858,10 +9858,90 @@ export interface components {
         QueueList: {
             entries: components["schemas"]["Queue"][];
         };
+        QuoteCandidate: {
+            id: string;
+            match_alias?: string;
+            name: string;
+            phone?: string;
+            phone_masked?: boolean;
+        };
+        QuoteCardPrice: {
+            balance: string;
+            card_id: string;
+            card_type_id: string;
+            card_type_name: string;
+            discount: string;
+            discount_percent?: string;
+            kind: string;
+            member_price?: string;
+            net_price: string;
+            /** @enum {string} */
+            source: "standard" | "level" | "member" | "card_discount";
+        };
+        QuoteCustomerSummary: {
+            id: string;
+            name: string | null;
+            phone: string | null;
+            phone_masked: boolean;
+        };
         QuoteItemPriceInput: {
             card_type_id?: string;
             item_id: string;
             staff_id: string;
+        };
+        QuoteItemSummary: {
+            discountable: boolean;
+            id: string;
+            kind: string;
+            name: string;
+            standard_price: string;
+        };
+        QuoteMemberPrice: {
+            applicable_price: string;
+            card_type_id: string;
+            card_type_name: string;
+            member_price: string;
+            /** @enum {string} */
+            source: "standard" | "level" | "member";
+        };
+        QuotePriceInput: {
+            /** @description 顾客姓名、别名或手机号（可选）；有 customer.view 权限时查该顾客有效卡的适用价 */
+            customer?: string;
+            /** @description 顾客 ID（可选）；有 customer.view 权限时查该顾客有效卡的适用价 */
+            customer_id?: string;
+            /** @description 项目名称或别名；与 item_id 二选一 */
+            item?: string;
+            /** @description 项目 ID；与 item 二选一 */
+            item_id?: string;
+            /** @description 员工姓名、别名或「我」（可选）；填了则查该员工级别价 */
+            staff?: string;
+            /** @description 员工 ID（可选）；填了则查该员工级别价 */
+            staff_id?: string;
+        };
+        QuotePriceResult: {
+            base_price?: string;
+            /** @enum {string} */
+            base_source?: "standard" | "level";
+            card_prices: components["schemas"]["QuoteCardPrice"][];
+            customer?: components["schemas"]["QuoteCustomerSummary"];
+            customer_candidates: components["schemas"]["QuoteCandidate"][];
+            customer_note?: string;
+            item?: components["schemas"]["QuoteItemSummary"];
+            item_candidates: components["schemas"]["QuoteCandidate"][];
+            level_price?: string;
+            member_price_rule?: string;
+            member_prices: components["schemas"]["QuoteMemberPrice"][];
+            staff?: components["schemas"]["QuoteStaffSummary"];
+            staff_candidates: components["schemas"]["QuoteCandidate"][];
+            standard_price?: string;
+            /** @enum {string} */
+            status: "quoted" | "ambiguous" | "not_found";
+        };
+        QuoteStaffSummary: {
+            id: string;
+            level_id?: string;
+            level_name?: string;
+            name: string;
         };
         Receipt: {
             backfill: boolean;
@@ -9144,15 +10224,62 @@ export interface components {
             params: unknown;
             tool_call_id: string;
         };
+        RevenueDiagnosis: {
+            baseline: components["schemas"]["DiagnosisPeriod"];
+            channel_and_refunds: components["schemas"]["ChannelRefundShock"];
+            customer_cohort: components["schemas"]["CustomerCohortRetention"];
+            items: components["schemas"]["ItemCategoryAttribution"];
+            period: components["schemas"]["DiagnosisPeriod"];
+            primary_drivers: components["schemas"]["RevenueDriver"][];
+            stylists: components["schemas"]["StylistCapacityAttribution"];
+            suggested_followups: components["schemas"]["DiagnosisFollowup"][];
+            volume_vs_ticket: components["schemas"]["VolumeVsTicketBreakdown"];
+        };
+        RevenueDiagnosisInput: {
+            /**
+             * Format: date
+             * @description 对比基期开始营业日 YYYY-MM-DD；与 baseline_to 同时省略时自动取紧邻目标期之前等长营业日区间
+             */
+            baseline_from?: string;
+            /**
+             * Format: date
+             * @description 对比基期结束营业日 YYYY-MM-DD；与 baseline_from 同时省略时自动取紧邻目标期之前等长营业日区间
+             */
+            baseline_to?: string;
+            /**
+             * Format: date
+             * @description 目标期开始营业日 YYYY-MM-DD（最多 92 天）
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description 目标期结束营业日 YYYY-MM-DD（最多 92 天）
+             */
+            to: string;
+        };
+        RevenueDriver: {
+            dimension: string;
+            impact_amount: string | null;
+            /** Format: int64 */
+            rank: number;
+            summary: string;
+            title: string;
+        };
         RevisitCandidate: {
+            /** @description 14 天内到期卡的到期日（YYYY-MM-DD），仅 card_expiring 有值 */
+            card_expires_on?: string | null;
             customer_id: string;
             /** Format: int64 */
             days_since_last_visit: number;
+            /** @description 最近一次已结账服务的项目名称，没有为空 */
+            last_service_item?: string | null;
+            /** @description 常服务发型师编号，没有为空 */
+            preferred_staff_id?: string | null;
             /**
-             * @description card_balance 是卡里还有余量，lapsed 是好久没来
+             * @description card_expiring 是 14 天内到期且有余量的卡，card_balance 是卡里还有余量，lapsed 是好久没来
              * @enum {string}
              */
-            reason: "card_balance" | "lapsed";
+            reason: "card_expiring" | "card_balance" | "lapsed";
             /** @description 有效储值卡剩余的金额，没有为空 */
             remaining_amount: string | null;
             /**
@@ -9245,6 +10372,26 @@ export interface components {
         };
         RotationEventList: {
             entries: components["schemas"]["RotationEvent"][];
+        };
+        RotationSlots: {
+            /**
+             * @description 动作：join 到岗加入轮牌、leave 离岗、rest 临时休息、end_rest 提前结束休息
+             * @enum {string}
+             */
+            action: "join" | "leave" | "rest" | "end_rest";
+            /**
+             * Format: int64
+             * @description 临时休息分钟数（1 到 240）；action 为 rest 时必填
+             */
+            minutes?: number;
+            /** @description 轮牌队列名称或编号；不填时自动选该员工所在的唯一启用队列 */
+            queue?: components["schemas"]["FillRef"];
+            /** @description 员工叫法或「我」 */
+            staff?: components["schemas"]["FillRef"];
+            /** @description 面向人的草稿摘要；不填自动生成 */
+            summary?: string;
+            /** @description 员工原话；没有可以不填 */
+            utterance?: string;
         };
         RotationStats: {
             /** Format: int64 */
@@ -9763,16 +10910,66 @@ export interface components {
             upgrade_bonus: string;
             upgrade_principal: string;
         };
+        StylistCapacityAttribution: {
+            /**
+             * Format: int64
+             * @description 基期有效打卡人天数
+             */
+            baseline_punch_days: number;
+            /** @description 基期打卡跨度总小时数（一位小数） */
+            baseline_punch_hours: string;
+            /**
+             * Format: int64
+             * @description 基期有出勤或有业绩的员工数
+             */
+            baseline_working_staff: number;
+            /**
+             * Format: int64
+             * @description 当前在职员工总数
+             */
+            current_active_staff: number;
+            /** Format: int64 */
+            punch_days_delta: number;
+            /** @description 打卡跨度小时数变化 */
+            punch_hours_delta: string;
+            /**
+             * Format: int64
+             * @description 目标期有效打卡人天数
+             */
+            target_punch_days: number;
+            /** @description 目标期打卡跨度总小时数（一位小数） */
+            target_punch_hours: string;
+            /**
+             * Format: int64
+             * @description 目标期有出勤或有业绩的员工数
+             */
+            target_working_staff: number;
+            top_declining_stylists: components["schemas"]["DecliningStylist"][];
+            /** Format: int64 */
+            working_staff_delta: number;
+        };
         SubmitFillInput: {
+            /** @description 私约占位卡片上的槽位；op 为 fill_block 时必填 */
+            block?: components["schemas"]["BlockSlots"];
             /** @description 预约卡片上的槽位，用法同 slots；op 为 fill_appointment 时必填 */
             booking?: components["schemas"]["AppointmentSlots"];
+            /** @description 卡操作卡片上的槽位；op 为 fill_card 时必填 */
+            card?: components["schemas"]["CardSlots"];
+            /** @description 结账卡片上的槽位；op 为 fill_checkout 时必填 */
+            checkout?: components["schemas"]["CheckoutSlots"];
+            /** @description 团购开单卡片上的槽位；op 为 fill_groupbuy_order 时必填 */
+            groupbuy?: components["schemas"]["GroupbuyOrderSlots"];
             /** @description 卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到 */
             message_id?: string;
             /**
              * @description 卡片上的填槽位工具
              * @enum {string}
              */
-            op: "fill_order" | "fill_appointment";
+            op: "fill_order" | "fill_appointment" | "fill_rotation" | "fill_block" | "fill_checkout" | "fill_order_edit" | "fill_card" | "fill_groupbuy_order";
+            /** @description 改单卡片上的槽位；op 为 fill_order_edit 时必填 */
+            order_edit?: components["schemas"]["OrderEditSlots"];
+            /** @description 轮牌卡片上的槽位；op 为 fill_rotation 时必填 */
+            rotation?: components["schemas"]["RotationSlots"];
             /** @description 开单卡片上的槽位，选中的编号已经填进对应路径；op 为 fill_order 时必填 */
             slots?: components["schemas"]["OrderSlots"];
             /** @description 卡片的 tool_call_id，和 message_id 一起给 */
@@ -10262,6 +11459,69 @@ export interface components {
             /** Format: date-time */
             opened_at: string;
             staff_id: string;
+        };
+        VolumeVsTicketBreakdown: {
+            /** @description 客单价变化 */
+            aov_delta: string;
+            /** @description 基期客单价 */
+            baseline_aov: string;
+            /** @description 基期耗卡与扣次合计 */
+            baseline_card_consumption: string;
+            /** @description 基期售卡与卖红包收款 */
+            baseline_card_sales: string;
+            /** @description 基期现场收款净额（现金/银联/微信/支付宝） */
+            baseline_cash_digital: string;
+            /** Format: int64 */
+            baseline_checkouts: number;
+            /**
+             * Format: int64
+             * @description 基期净结账单数（结账减撤单）
+             */
+            baseline_orders: number;
+            /** @description 基期服务单净实收合计 */
+            baseline_revenue: string;
+            /** Format: int64 */
+            baseline_voids: number;
+            /** @description 耗卡与扣次合计变化 */
+            card_consumption_delta: string;
+            /** @description 售卡与卖红包收款变化 */
+            card_sales_delta: string;
+            /** @description 现场收款净额变化 */
+            cash_digital_delta: string;
+            /**
+             * Format: int64
+             * @description 净结账单数变化
+             */
+            orders_delta: number;
+            /** @description 服务单净实收变化 */
+            revenue_delta: string;
+            /** @description 营收变化百分比（基期为零时为空） */
+            revenue_delta_pct: string | null;
+            /** @description 目标期客单价 */
+            target_aov: string;
+            /** @description 目标期耗卡与扣次合计 */
+            target_card_consumption: string;
+            /** @description 目标期售卡与卖红包收款 */
+            target_card_sales: string;
+            /** @description 目标期现场收款净额（现金/银联/微信/支付宝） */
+            target_cash_digital: string;
+            /** Format: int64 */
+            target_checkouts: number;
+            /**
+             * Format: int64
+             * @description 目标期净结账单数（结账减撤单）
+             */
+            target_orders: number;
+            /** @description 目标期服务单净实收合计 */
+            target_revenue: string;
+            /** Format: int64 */
+            target_voids: number;
+            /** @description 客单价变化对营收的贡献额（与 volume_effect 之和等于 revenue_delta） */
+            ticket_effect: string;
+            /** Format: int64 */
+            voids_delta: number;
+            /** @description 单量变化对营收的贡献额 */
+            volume_effect: string;
         };
         WalkinConflictRef: {
             appointment_id: string;
@@ -12486,6 +13746,39 @@ export interface operations {
             };
         };
     };
+    diagnose_revenue_drop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevenueDiagnosisInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueDiagnosis"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     disconnect_platform: {
         parameters: {
             query?: never;
@@ -12651,6 +13944,138 @@ export interface operations {
             };
         };
     };
+    fill_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_card: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_checkout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_groupbuy_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupbuyOrderSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     fill_order: {
         parameters: {
             query?: never;
@@ -12671,6 +14096,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_order_edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderEditSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    fill_rotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationSlots"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    find_orders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindOrdersInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindOrdersResult"];
                 };
             };
             /** @description Error */
@@ -12803,6 +14327,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_ai_health_metrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIHealthMetricsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIHealthMetrics"];
                 };
             };
             /** @description Error */
@@ -16281,6 +17838,39 @@ export interface operations {
             };
         };
     };
+    lookup_customer_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupCustomerContextInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerContext"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     mark_my_reminder_read: {
         parameters: {
             query?: never;
@@ -16994,6 +18584,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemPrice"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    quote_price: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotePriceInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotePriceResult"];
                 };
             };
             /** @description Error */

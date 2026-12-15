@@ -57,3 +57,15 @@ SELECT count(*)::bigint FROM ai_inboxes i
 LEFT JOIN staff s ON s.tenant_id = i.tenant_id AND s.id = i.staff_id
 WHERE i.store_id = sqlc.arg(store_id) AND i.memory_nightly_skips >= sqlc.arg(min_skips)::int
   AND (i.staff_id IS NULL OR (s.active AND s.store_id = i.store_id));
+
+-- name: AlertOnlineQuality :one
+-- 滚动 7 个营业日内的在线抽样质量汇总，用于检测忠实度下降、相关性下降与循环飙升。
+SELECT count(*)::bigint AS sampled_turns,
+       (count(*) FILTER (WHERE judge_status = 'ok'))::bigint AS judged_turns,
+       (count(*) FILTER (WHERE loop_detected))::bigint AS loop_turns,
+       COALESCE(AVG(faithfulness) FILTER (WHERE judge_status = 'ok' AND faithfulness IS NOT NULL), 0)::float8 AS avg_faithfulness,
+       COALESCE(AVG(answer_relevancy) FILTER (WHERE judge_status = 'ok' AND answer_relevancy IS NOT NULL), 0)::float8 AS avg_relevancy
+FROM ai_online_evals
+WHERE store_id = sqlc.arg(store_id)
+  AND business_date >= sqlc.arg(date_from)
+  AND business_date <= sqlc.arg(date_to);

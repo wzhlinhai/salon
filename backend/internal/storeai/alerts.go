@@ -12,10 +12,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 // AIAlertCheck 是 AI 关键指标告警检查（工单 #638）的周期定时器 key，也是事件载荷里的 periodic_key。
@@ -78,19 +80,29 @@ const (
 	alertDirectActionWindow   = 24 * time.Hour
 	alertDirectActionMinCount = 5
 	alertDirectUndoPct        = 30
+
+	// 在线抽样质量退化：滚动 7 个营业日内样本不少于 10 次时，检查平均忠实度/相关性低于 0.80 或重复调用循环率高于 10%。
+	alertOnlineWindowDays      = 7
+	alertOnlineMinSamples      = 10
+	alertOnlineFaithfulnessMin = 0.80
+	alertOnlineRelevancyMin    = 0.80
+	alertOnlineLoopMaxPct      = 10
 )
 
 // 指标名（ai_alert_states.metric）；工具报错率每个工具一项，名字是 alertToolMetricPrefix 加工具名。
 const (
-	alertMetricSpendWarn       = "spend_80"
-	alertMetricSpendFull       = "spend_100"
-	alertMetricFailedEvents    = "failed_events"
-	alertMetricRetrying        = "retrying_events"
-	alertMetricDrafts          = "draft_rejections"
-	alertMetricLatency         = "answer_latency"
-	alertMetricMemoryBehind    = "memory_nightly_behind"
-	alertMetricSlotfillHitRate = "slotfill_hit_rate"
-	alertMetricDirectUndo      = "direct_action_undo"
+	alertMetricSpendWarn          = "spend_80"
+	alertMetricSpendFull          = "spend_100"
+	alertMetricFailedEvents       = "failed_events"
+	alertMetricRetrying           = "retrying_events"
+	alertMetricDrafts             = "draft_rejections"
+	alertMetricLatency            = "answer_latency"
+	alertMetricMemoryBehind       = "memory_nightly_behind"
+	alertMetricSlotfillHitRate    = "slotfill_hit_rate"
+	alertMetricDirectUndo         = "direct_action_undo"
+	alertMetricOnlineFaithfulness = "online_faithfulness_drop"
+	alertMetricOnlineRelevancy    = "online_relevancy_drop"
+	alertMetricOnlineLoopSpike    = "online_loop_spike"
 
 	alertToolMetricPrefix = "tool_errors:"
 )
@@ -132,6 +144,8 @@ type alertCounts struct {
 	slotfillCalls, slotfillOneShot int64
 	// 低风险直接执行统计（近 24 小时）：执行总数与被撤回数。
 	directActions, directUndone int64
+	// 滚动 7 个营业日在线抽样质量汇总（忠实度、相关性、循环检测）。
+	onlineQuality dbgen.AlertOnlineQualityRow
 }
 
 // spendLevels 报告当天花费到没到上限的 80% 和 100%；上限为 0 都没到。
@@ -171,6 +185,21 @@ func slotfillHitRateBreached(calls, oneShot int64) bool {
 // directUndoBreached 报告近 24 小时低风险直接执行达到下限且撤回比例不低于 30%。
 func directUndoBreached(actions, undone int64) bool {
 	return actions >= alertDirectActionMinCount && undone*100 >= actions*alertDirectUndoPct
+}
+
+// onlineFaithfulnessBreached 报告滚动 7 个营业日已完成裁判样本达到下限且平均忠实度低于 0.80。
+func onlineFaithfulnessBreached(q dbgen.AlertOnlineQualityRow) bool {
+	return q.JudgedTurns >= alertOnlineMinSamples && q.AvgFaithfulness < alertOnlineFaithfulnessMin
+}
+
+// onlineRelevancyBreached 报告滚动 7 个营业日已完成裁判样本达到下限且平均相关性低于 0.80。
+func onlineRelevancyBreached(q dbgen.AlertOnlineQualityRow) bool {
+	return q.JudgedTurns >= alertOnlineMinSamples && q.AvgRelevancy < alertOnlineRelevancyMin
+}
+
+// onlineLoopSpikeBreached 报告滚动 7 个营业日抽样数达到下限且工具重复循环比例高于 10%。
+func onlineLoopSpikeBreached(q dbgen.AlertOnlineQualityRow) bool {
+	return q.SampledTurns >= alertOnlineMinSamples && q.LoopTurns*100 > q.SampledTurns*alertOnlineLoopMaxPct
 }
 
 // judgeAlerts 把读到的数据按阈值判断成超阈值的指标，按指标名排序；正文只有指标名、数字和去哪里看，没有顾客姓名、手机号。
@@ -226,6 +255,18 @@ func judgeAlerts(c alertCounts) []alertBreach {
 		out = append(out, alertBreach{alertMetricDirectUndo, fmt.Sprintf("AI 直接执行撤回率偏高：近 24 小时直接执行 %d 次、被撤回 %d 次（%d%%，阈值 %d%%）。具体看「AI 健康观测」。",
 			c.directActions, c.directUndone, c.directUndone*100/c.directActions, alertDirectUndoPct)})
 	}
+	if onlineFaithfulnessBreached(c.onlineQuality) {
+		out = append(out, alertBreach{alertMetricOnlineFaithfulness, fmt.Sprintf("AI 回答忠实度下降：近 %d 个营业日在线评分 %d 次，平均忠实度 %.0f%%（低于阈值 %.0f%%）。具体看「AI 健康度」。",
+			alertOnlineWindowDays, c.onlineQuality.JudgedTurns, c.onlineQuality.AvgFaithfulness*100, alertOnlineFaithfulnessMin*100)})
+	}
+	if onlineRelevancyBreached(c.onlineQuality) {
+		out = append(out, alertBreach{alertMetricOnlineRelevancy, fmt.Sprintf("AI 回答相关性下降：近 %d 个营业日在线评分 %d 次，平均相关性 %.0f%%（低于阈值 %.0f%%）。具体看「AI 健康度」。",
+			alertOnlineWindowDays, c.onlineQuality.JudgedTurns, c.onlineQuality.AvgRelevancy*100, alertOnlineRelevancyMin*100)})
+	}
+	if onlineLoopSpikeBreached(c.onlineQuality) {
+		out = append(out, alertBreach{alertMetricOnlineLoopSpike, fmt.Sprintf("AI 工具重复循环偏高：近 %d 个营业日抽样 %d 轮，检出重复循环 %d 轮（%d%%，高于阈值 %d%%）。具体看「AI 健康度」。",
+			alertOnlineWindowDays, c.onlineQuality.SampledTurns, c.onlineQuality.LoopTurns, c.onlineQuality.LoopTurns*100/c.onlineQuality.SampledTurns, alertOnlineLoopMaxPct)})
+	}
 	out = append(out, trendBreaches(c.trend)...)
 	slices.SortFunc(out, func(a, b alertBreach) int { return strings.Compare(a.metric, b.metric) })
 	return out
@@ -274,6 +315,18 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 	for _, row := range slotfillRows {
 		c.slotfillCalls += row.Calls
 		c.slotfillOneShot += row.DirectCount + row.DraftCount
+	}
+	today, err := settings.BusinessDate(ctx, q, storeID, now)
+	if err != nil {
+		return c, err
+	}
+	onlineFrom := today.AddDate(0, 0, -(alertOnlineWindowDays - 1))
+	if c.onlineQuality, err = q.AlertOnlineQuality(ctx, dbgen.AlertOnlineQualityParams{
+		StoreID:  storeID,
+		DateFrom: pgtype.Date{Time: onlineFrom, Valid: true},
+		DateTo:   pgtype.Date{Time: today, Valid: true},
+	}); err != nil {
+		return c, err
 	}
 	c.trend, err = readTrendAlertCounts(ctx, q, storeID, now)
 	return c, err

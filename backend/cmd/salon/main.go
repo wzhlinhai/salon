@@ -399,6 +399,16 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	runner.Browse = aibrowse.FromService(platformConn)
 	runner.BrowseGap = aibrowse.NewGap()
 
+	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, model, slog.Default())
+	if err != nil {
+		return err
+	}
+	if onlineEval != nil {
+		runner.OnlineEval = onlineEval
+		onlineEval.Start()
+		slog.Info("ai online eval", "enabled", true)
+	}
+
 	var loops []func(context.Context)
 	loops = append(loops, func(loopCtx context.Context) {
 		drafts.RunExpiry(loopCtx, pool, registry, now, slog.Default())
@@ -444,6 +454,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 		DrainDelay:      shutdownCfg.DrainDelay,
 		ShutdownTimeout: shutdownCfg.Timeout,
 		Loops:           loops,
+		DrainOnlineEval: onlineEval.Shutdown,
 		FlushTrace:      flushTrace,
 		ClosePool:       closePool,
 	})
@@ -459,6 +470,7 @@ type lifecycleConfig struct {
 	DrainDelay      time.Duration
 	ShutdownTimeout time.Duration
 	Loops           []func(ctx context.Context)
+	DrainOnlineEval func(ctx context.Context) error
 	FlushTrace      func(ctx context.Context) error
 	ClosePool       func()
 }
@@ -555,6 +567,14 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 		slog.Warn("salon: timed out waiting for background loops to stop", "timeout", cfg.ShutdownTimeout)
 	}
 
+	if cfg.DrainOnlineEval != nil {
+		evalCtx, evalCancel := context.WithTimeout(context.Background(), traceFlushTimeout)
+		if err := cfg.DrainOnlineEval(evalCtx); err != nil {
+			slog.Warn("salon: drain online eval queue", "err", err)
+		}
+		evalCancel()
+	}
+
 	if cfg.FlushTrace != nil {
 		flushCtx, cancel := context.WithTimeout(context.Background(), traceFlushTimeout)
 		defer cancel()
@@ -593,6 +613,33 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 		Compaction: compaction, MCP: mcp, Analysis: analysisExecutor(getenv),
 		ConstraintsOff: constraintsOff, AlertWebhook: alertWebhook,
 	}, nil
+}
+
+// newOnlineEvaluator 按环境变量装配可选的异步在线抽样评测器与 Langfuse 评分推送器；采样率为 0 时返回 (nil, nil)。
+func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, mainModel func() ai.Model, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
+	evalCfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if !evalCfg.Enabled() {
+		return nil, nil
+	}
+	sink, err := storeai.NewLangfuseScoreSinkFromEnv(getenv, logger)
+	if err != nil {
+		return nil, err
+	}
+	judgeModel := mainModel
+	if evalCfg.JudgeModel != "" && aiCfg.APIKey != "" {
+		overrideCfg := aiCfg
+		overrideCfg.Model = evalCfg.JudgeModel
+		jm := ai.NewOpenAIModel(overrideCfg)
+		judgeModel = func() ai.Model { return jm }
+	}
+	var scoreSink storeai.OnlineScoreSink
+	if sink != nil {
+		scoreSink = sink
+	}
+	return storeai.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger), nil
 }
 
 // newClockWiring 按环境变量装配时钟；开发时钟下同时把门店 AI 的租约按倍速放大。

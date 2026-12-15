@@ -187,6 +187,9 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 	if status, detail := checkAlertWebhook(getenv); status != "" {
 		add("alert_webhook", status, detail)
 	}
+	if status, detail := checkOnlineEval(getenv); status != "" {
+		add("online_eval", status, detail)
+	}
 
 	// 12. 可选边车 Unix socket 探测
 	checkSidecar(ctx, "sidecar_analysis", strings.TrimSpace(getenv(analysisSocketEnv)), add)
@@ -273,6 +276,28 @@ func checkAlertWebhook(getenv func(string) string) (status, detail string) {
 		return "SKIP", "unconfigured"
 	}
 	return "PASS", wh.RedactedURL()
+}
+
+func checkOnlineEval(getenv func(string) string) (status, detail string) {
+	cfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
+	if err != nil {
+		return "FAIL", err.Error()
+	}
+	sink, err := storeai.NewLangfuseScoreSinkFromEnv(getenv, nil)
+	if err != nil {
+		return "FAIL", err.Error()
+	}
+	if !cfg.Enabled() {
+		return "SKIP", "disabled (AI_ONLINE_EVAL_SAMPLE_RATE=0)"
+	}
+	judge := "off"
+	if cfg.JudgeEnabled {
+		judge = "on"
+	}
+	if sink != nil {
+		return "PASS", fmt.Sprintf("sample_rate=%.2f daily_cap=%d judge=%s langfuse=%s", cfg.SampleRate, cfg.DailyCap, judge, sink.RedactedURL())
+	}
+	return "PASS", fmt.Sprintf("sample_rate=%.2f daily_cap=%d judge=%s", cfg.SampleRate, cfg.DailyCap, judge)
 }
 
 // redactDatabaseURL 只保留 host 与库名，绝不暴露用户名、密码或查询参数。

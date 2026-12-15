@@ -66,6 +66,26 @@ export interface AIHealthAlert {
   detail: string
 }
 
+export interface AIHealthOnlineQualityDay {
+  date: string
+  sampled_turns: number
+  judged_turns: number
+  avg_faithfulness: number | null
+  avg_relevancy: number | null
+  loop_rate: number
+  avg_context_utilization_pct: number
+}
+
+export interface AIHealthOnlineQuality {
+  sampled_turns: number
+  judged_turns: number
+  avg_faithfulness: number | null
+  avg_relevancy: number | null
+  loop_rate: number
+  avg_context_utilization_pct: number
+  daily_trend: AIHealthOnlineQualityDay[]
+}
+
 export interface AIHealthMetrics {
   days: number
   from: string
@@ -75,6 +95,7 @@ export interface AIHealthMetrics {
   tools: AIHealthTool[]
   proactive: AIHealthProactive
   latency_and_cost: AIHealthLatencyAndCost
+  online_quality: AIHealthOnlineQuality
   active_alerts: AIHealthAlert[]
 }
 
@@ -199,6 +220,15 @@ export async function fetchAIHealthMetrics(
       estimated_cost_yuan: 0,
       daily_budget_used_pct: null
     },
+    online_quality: {
+      sampled_turns: raw.online_quality?.sampled_turns ?? 0,
+      judged_turns: raw.online_quality?.judged_turns ?? 0,
+      avg_faithfulness: raw.online_quality?.avg_faithfulness ?? null,
+      avg_relevancy: raw.online_quality?.avg_relevancy ?? null,
+      loop_rate: raw.online_quality?.loop_rate ?? 0,
+      avg_context_utilization_pct: raw.online_quality?.avg_context_utilization_pct ?? 0,
+      daily_trend: Array.isArray(raw.online_quality?.daily_trend) ? raw.online_quality.daily_trend : []
+    },
     active_alerts: raw.active_alerts ?? []
   }
 
@@ -272,6 +302,14 @@ export function formatBudgetPct(pct: number | null | undefined): string {
   return `${Math.round(pct)}%`
 }
 
+// 上下文窗口占用率（0..100 百分比点）：无样本写「—」，极小正数保留一位小数。
+export function formatContextUtilPct(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined || !Number.isFinite(pct) || pct < 0) return '—'
+  if (pct === 0) return '0%'
+  if (pct < 1) return `${pct.toFixed(1)}%`
+  return `${pct >= 10 ? Math.round(pct) : pct.toFixed(1)}%`
+}
+
 // 耗时（毫秒）：不足 1 秒写整数 ms，1 秒及以上写一位小数秒；无样本写「—」。
 export function formatLatencyMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'
@@ -313,8 +351,12 @@ const ALERT_KIND_LABELS: Record<string, string> = {
   memory_nightly_behind: '夜间记忆整理积压',
   slotfill_low_hit_rate: '任务一次命中率偏低',
   slotfill_one_shot: '任务一次命中率偏低',
+  slotfill_hit_rate: '任务一次命中率偏低',
   direct_undo_spike: '直执撤回偏多',
-  direct_action_undo: '直执撤回偏多'
+  direct_action_undo: '直执撤回偏多',
+  online_faithfulness_drop: '回答忠实度下降',
+  online_relevancy_drop: '回答相关性下降',
+  online_loop_spike: '工具重复循环偏高'
 }
 
 const ERROR_ALERT_KINDS = new Set([
@@ -509,6 +551,17 @@ export function aiHealthBrief(metrics: AIHealthMetrics): BriefPart[] {
     )
   }
   say('。')
+
+  const oq = metrics.online_quality
+  if (oq && oq.judged_turns > 0 && oq.avg_faithfulness !== null && oq.avg_relevancy !== null) {
+    say('在线抽样评分 ')
+    bold(formatCount(oq.judged_turns))
+    say(' 次，平均忠实度 ')
+    bold(formatPercent(oq.avg_faithfulness), oq.avg_faithfulness < 0.8 ? 'down' : undefined, 'online_faithfulness')
+    say('、相关性 ')
+    bold(formatPercent(oq.avg_relevancy), oq.avg_relevancy < 0.8 ? 'down' : undefined, 'online_relevancy')
+    say('。')
+  }
 
   return parts
 }

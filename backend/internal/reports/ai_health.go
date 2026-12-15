@@ -104,6 +104,28 @@ type AIHealthAlert struct {
 	Detail      string    `json:"detail" doc:"零隐私中文说明"`
 }
 
+// AIHealthOnlineQualityDay 是单个营业日的在线抽样质量与上下文健康趋势。
+type AIHealthOnlineQualityDay struct {
+	Date                     string   `json:"date" format:"date" doc:"营业日"`
+	SampledTurns             int64    `json:"sampled_turns" doc:"抽样轮次数"`
+	JudgedTurns              int64    `json:"judged_turns" doc:"完成质量评分轮次数"`
+	AvgFaithfulness          *float64 `json:"avg_faithfulness" doc:"平均忠实度（0 到 1，无评分时为空）"`
+	AvgRelevancy             *float64 `json:"avg_relevancy" doc:"平均相关性（0 到 1，无评分时为空）"`
+	LoopRate                 float64  `json:"loop_rate" doc:"工具重复循环率（0 到 1）"`
+	AvgContextUtilizationPct float64  `json:"avg_context_utilization_pct" doc:"平均上下文占用率（0 到 100）"`
+}
+
+// AIHealthOnlineQuality 是统计期内的在线抽样质量评分、循环检测与上下文占用汇总。
+type AIHealthOnlineQuality struct {
+	SampledTurns             int64                      `json:"sampled_turns" doc:"统计期内抽样轮次数"`
+	JudgedTurns              int64                      `json:"judged_turns" doc:"统计期内完成质量评分轮次数"`
+	AvgFaithfulness          *float64                   `json:"avg_faithfulness" doc:"统计期内平均忠实度（0 到 1，无评分时为空）"`
+	AvgRelevancy             *float64                   `json:"avg_relevancy" doc:"统计期内平均相关性（0 到 1，无评分时为空）"`
+	LoopRate                 float64                    `json:"loop_rate" doc:"统计期内工具重复循环率（0 到 1）"`
+	AvgContextUtilizationPct float64                    `json:"avg_context_utilization_pct" doc:"统计期内平均上下文占用率（0 到 100）"`
+	DailyTrend               []AIHealthOnlineQualityDay `json:"daily_trend" doc:"按营业日升序汇总的在线质量趋势"`
+}
+
 // AIHealthMetrics 是门店 AI 健康看板的完整 KPI 汇总。
 type AIHealthMetrics struct {
 	Days           int                    `json:"days" doc:"统计营业日数"`
@@ -114,6 +136,7 @@ type AIHealthMetrics struct {
 	Tools          []AIHealthTool         `json:"tools"`
 	Proactive      AIHealthProactive      `json:"proactive"`
 	LatencyAndCost AIHealthLatencyAndCost `json:"latency_and_cost"`
+	OnlineQuality  AIHealthOnlineQuality  `json:"online_quality"`
 	ActiveAlerts   []AIHealthAlert        `json:"active_alerts"`
 }
 
@@ -153,11 +176,12 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	endsTS := pgtype.Timestamptz{Time: rangeEnd, Valid: true}
 
 	out := &AIHealthMetrics{
-		Days:         days,
-		From:         fromDay.Format(settings.DateLayout),
-		To:           today.Format(settings.DateLayout),
-		Tools:        []AIHealthTool{},
-		ActiveAlerts: []AIHealthAlert{},
+		Days:          days,
+		From:          fromDay.Format(settings.DateLayout),
+		To:            today.Format(settings.DateLayout),
+		Tools:         []AIHealthTool{},
+		OnlineQuality: AIHealthOnlineQuality{DailyTrend: []AIHealthOnlineQualityDay{}},
+		ActiveAlerts:  []AIHealthAlert{},
 	}
 
 	// 1. 草稿统计
@@ -332,6 +356,55 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 		})
 	}
 
+	// 6b. 在线抽样质量与上下文健康汇总及每日趋势（固定 2 条聚合查询，查询数不随样本数或天数增长）
+	onlineSummary, err := env.Q.AIOnlineEvalSummary(ctx, dbgen.AIOnlineEvalSummaryParams{
+		StoreID:  storeID,
+		DateFrom: pgDate(fromDay),
+		DateTo:   pgDate(today),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.OnlineQuality.SampledTurns = onlineSummary.SampledTurns
+	out.OnlineQuality.JudgedTurns = onlineSummary.JudgedTurns
+	if onlineSummary.SampledTurns > 0 {
+		out.OnlineQuality.LoopRate = round4(float64(onlineSummary.LoopTurns) / float64(onlineSummary.SampledTurns))
+		out.OnlineQuality.AvgContextUtilizationPct = math.Round(onlineSummary.AvgContextUtilizationPct*100) / 100
+	}
+	if onlineSummary.JudgedTurns > 0 {
+		faith := round4(onlineSummary.AvgFaithfulness)
+		rel := round4(onlineSummary.AvgRelevancy)
+		out.OnlineQuality.AvgFaithfulness = &faith
+		out.OnlineQuality.AvgRelevancy = &rel
+	}
+	trendRows, err := env.Q.AIOnlineEvalDailyTrend(ctx, dbgen.AIOnlineEvalDailyTrendParams{
+		StoreID:  storeID,
+		DateFrom: pgDate(fromDay),
+		DateTo:   pgDate(today),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.OnlineQuality.DailyTrend = make([]AIHealthOnlineQualityDay, 0, len(trendRows))
+	for _, row := range trendRows {
+		day := AIHealthOnlineQualityDay{
+			Date:         row.BusinessDate.Time.Format(settings.DateLayout),
+			SampledTurns: row.SampledTurns,
+			JudgedTurns:  row.JudgedTurns,
+		}
+		if row.SampledTurns > 0 {
+			day.LoopRate = round4(float64(row.LoopTurns) / float64(row.SampledTurns))
+			day.AvgContextUtilizationPct = math.Round(row.AvgContextUtilizationPct*100) / 100
+		}
+		if row.JudgedTurns > 0 {
+			faith := round4(row.AvgFaithfulness)
+			rel := round4(row.AvgRelevancy)
+			day.AvgFaithfulness = &faith
+			day.AvgRelevancy = &rel
+		}
+		out.OnlineQuality.DailyTrend = append(out.OnlineQuality.DailyTrend, day)
+	}
+
 	// 7. 补充只读租户隔离聚合（direct_actions、chat p95、proactive 漏斗）
 	if pool != nil {
 		extra, err := queryAIHealthExtra(ctx, pool, env.Caller.TenantID, storeID, rangeStart, rangeEnd)
@@ -428,6 +501,10 @@ func queryAIHealthExtra(ctx context.Context, pool *pgxpool.Pool, tenantID, store
 	return out, err
 }
 
+func round4(v float64) float64 {
+	return math.Round(v*10000) / 10000
+}
+
 func costUnitsToYuan(cost int64) float64 {
 	if cost <= 0 {
 		return 0
@@ -457,6 +534,12 @@ func alertHealthDetail(metric string, episode int32) string {
 		return fmt.Sprintf("近 24 小时填槽一次命中率低于 50%%（第 %d 次触发）", episode)
 	case metric == "direct_action_undo":
 		return fmt.Sprintf("近 24 小时低风险直接执行撤回率偏高（第 %d 次触发）", episode)
+	case metric == "online_faithfulness_drop":
+		return fmt.Sprintf("近 7 个营业日在线抽样平均忠实度低于 80%%（第 %d 次触发）", episode)
+	case metric == "online_relevancy_drop":
+		return fmt.Sprintf("近 7 个营业日在线抽样平均相关性低于 80%%（第 %d 次触发）", episode)
+	case metric == "online_loop_spike":
+		return fmt.Sprintf("近 7 个营业日在线抽样工具重复循环率超过 10%%（第 %d 次触发）", episode)
 	case strings.HasPrefix(metric, "tool_errors:"):
 		tool := strings.TrimPrefix(metric, "tool_errors:")
 		if !safeAlertToolName.MatchString(tool) || alertDigitRun.MatchString(tool) {
