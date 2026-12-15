@@ -339,10 +339,10 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 
 ## 到店记录导入（visits，#431）
 
-`scripts/dev.sh reset --real --visits` 在 real 导入之后跑 `python3 -m mgj visits`（失败则 reset 失败；`--visits` 只和 `--real` 一起才认，单独用报错）。普通 `reset --real` 不导历史：彩排（`DEV_CLOCK_START`）和压测库不要加，平移后的历史会和彩排当天重叠；后端带着开发时钟（`GET /dev/clock` 能取到）时 `visits` 直接拒绝。它把存档近 6 个月的到店记录直接补进开发库，让「该回来了」「久未到店」「卡里有余额」和门店 AI 的回访清单有真实底数可评估。开发专用：直接经开发库容器的 `psql` 在一个事务里写，不改后端、不加迁移；后端业务操作只能写当天的单，所以这里不走业务操作。
+`scripts/dev.sh reset --real --visits [--with-payments]` 在 real 导入之后跑 `python3 -m mgj visits`（失败则 reset 失败；`--visits` 只和 `--real` 一起才认，`--with-payments` 只和 `--visits` 一起才认，单独用报错）。普通 `reset --real` 不导历史：彩排（`DEV_CLOCK_START`）和压测库不要加，平移后的历史会和彩排当天重叠；后端带着开发时钟（`GET /dev/clock` 能取到）时 `visits` 直接拒绝。它把存档近 6 个月的到店记录直接补进开发库，让「该回来了」「久未到店」「卡里有余额」和门店 AI 的回访清单有真实底数可评估。开发专用：直接经开发库容器的 `psql` 在一个事务里写，不改后端、不加迁移；后端业务操作只能写当天的单，所以这里不走业务操作。
 
 ```
-python3 -m mgj visits --api http://127.0.0.1:8080 --account boss --password <老板密码> [--db 存档] [--container salon-dev-db-55432]
+python3 -m mgj visits --api http://127.0.0.1:8080 --account boss --password <老板密码> [--db 存档] [--container salon-dev-db-55432] [--with-payments]
 ```
 
 `--db` 默认同 real；`--container` 默认 `salon-dev-db-$DEV_DB_PORT`（55432）。老板账号只用来读后端当前营业日（`get_settings.business_date`，遵守开发时钟）。
@@ -354,7 +354,8 @@ python3 -m mgj visits --api http://127.0.0.1:8080 --account boss --password <老
 - 写的表：`checkouts`（无付款）、`orders`（`paid`，指向结账，`designated`、`gender` 取存档，`backfill` 用默认）、`order_items`（单价取存档行价，`price_source='standard'`，项目类型、分类和分类业绩比例取开发库项目）、`order_item_positions`（负责员工，第一位 `required`，最多 3 位）；外加一行空规则的 `settings_snapshots`（orders 要引用）；每个历史营业日再写一行金额全零的 `day_closes`（版本 1，系统数 `{}`、差异 `[]`，备注「历史到店导入」），所以日结列表不会报「有营业没日结」，今天的日结也不被历史日挡住（`seal_day` 要求前面各日有日结）。开发库不支持对这些历史日封账（封账要求存的系统数等于重算值，导入行是 `{}`）。开单人、加项人、结账人都是老板账号。
 - 营业日按后端 `business_day_end` 设置算（读 `get_settings`，没设就按默认 `00:00`）：早于当天结束点的时刻归前一营业日。
 - 同一个 `bill_no` 为空或重复的单只留第一张，其余跳过并计数（`skipped_bill_no_empty`、`skipped_bill_no_duplicate`）。第一位负责员工对不上时，后面对上的员工顺延，槽位从 1 起连续（第一位 `required`）。
-- 不写 `order_payments`、`performance_entries`、`guest_visits`、`card_ledger`、`card_count_ledger`：所以营业额、业绩、提成、客数和卡余额都不变。
+- 默认不写 `order_payments`、`performance_entries`、`guest_visits`、`card_ledger`、`card_count_ledger`：所以营业额、业绩、提成、客数和卡余额都不变。
+- 可选 `--with-payments`（`scripts/dev.sh reset --real --visits --with-payments`）：额外把每张总价大于 0 的单按 `payment_methods` 映射到不碰卡流水的现场收款方式（`现金→cash`、`银联→unionpay`、`支付宝→alipay`，`微信支付`/卡/团购/空/其他→`wechat`），写入 `order_payments`、每单一条 `guest_visits`（`share=1.0000`，员工取首位匹配上的服务员工）、每条正价项目行的 `performance_entries`（`kind='item'`、`member=true`，多员工按分均分、余分落首位，无员工记门店行），并把对应历史营业日的 `day_closes` 填成与当日收款一致的金额和快照（备注「历史到店导入（开发库，含模拟收款）」）。绝不碰 `card_ledger`、`card_count_ledger`、`cards`、`red_packets`、`coupon_redemptions`，所以导入的真实卡余额保持不变。
 - 匹配：项目按名称（超过 40 字按 extract 的截断）；员工按姓名（去掉「已离职/推断」后缀），重名且不止一个在职的当对不上，对不上只少一位负责员工；员工岗位取其自己的岗位。
 - 对过去月份报表的影响：历史月份的单数、项目报表（项目数量和金额）、员工项目行会变多，顾客概览的「累计消费」会含这些项目行金额；收款、业绩、提成、客数、卡余额不变。另外：日结列表和日结预览里的历史日是零金额日结；不要对导入的历史单做作废（没有付款，作废/退款会算错）；售后单、改做的人（结账后改员工）也不要对导入的历史单操作，它们没有付款和业绩底数。
 - 幂等：开发库里已有任何单就拒绝并提示先 `scripts/dev.sh reset --real --visits`；不做增量。输出只有条数和日期，不含姓名、手机号。

@@ -4372,6 +4372,159 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("dev.sh reset --real", err.getvalue())
 
+    def test_payment_method_mapping(self):
+        cases = [
+            ("现金", "cash"),
+            ("银联", "unionpay"),
+            ("支付宝", "alipay"),
+            ("微信支付", "wechat"),
+            ("微信", "wechat"),
+            ("卡金", "wechat"),
+            ("卡金,赠金", "wechat"),
+            ("点评支付", "wechat"),
+            ("抖音团购", "wechat"),
+            ("红包", "wechat"),
+            ("", "wechat"),
+            (None, "wechat"),
+            ("卡金,支付宝", "alipay"),
+            ("卡金,现金", "cash"),
+            ("现金,银联,微信支付", "cash"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(history.payment_method(raw), expected)
+
+    def test_with_payments_sql_writes_payments_visits_performance_and_never_touches_cards(self):
+        bills = [
+            {**self.synthetic("P1", "2026-09-01 10:00:00", items="洗吹-造型 ¥60、护理 ¥50", staff="洗吹-造型：张岩；护理：张岩、李锦"), "payment_methods": "现金", "designated": 1},
+            {**self.synthetic("P2", "2026-09-01 11:00:00", items="剪发 ¥0.01", staff="剪发：张岩、李锦"), "payment_methods": "银联"},
+            {**self.synthetic("P3", "2026-09-01 12:00:00", items="剪发 ¥0", staff="剪发：不认识的人"), "payment_methods": "支付宝"},
+            {**self.synthetic("P4", "2026-09-02 10:00:00", items="护理 ¥100", staff="护理：不认识的人"), "payment_methods": "卡金"},
+            {**self.synthetic("P5", "2026-09-02 11:00:00", items="剪发 ¥88", staff="剪发：张岩"), "payment_methods": "支付宝"},
+        ]
+        result = history.plan(bills, history_context(), date(2026, 12, 2), with_payments=True)
+        sql = history.build_sql(result)
+        targets = set(re.findall(r"INSERT INTO (\w+)", sql))
+        self.assertEqual(targets, set(history.WRITTEN_TABLES_WITH_PAYMENTS))
+        for forbidden in ("card_ledger", "card_count_ledger", "customer_cards", "red_packets", "coupon_redemptions", "UPDATE ", "DELETE ", "TRUNCATE"):
+            self.assertNotIn(forbidden, sql)
+
+        rows = history.table_rows(result, with_payments=True)
+        columns = {
+            "checkouts": history.CHECKOUT_COLUMNS,
+            "orders": history.ORDER_COLUMNS,
+            "order_items": history.ITEM_COLUMNS,
+            "order_item_positions": history.POSITION_COLUMNS,
+            "order_payments": history.PAYMENT_COLUMNS,
+            "guest_visits": history.GUEST_VISIT_COLUMNS,
+            "performance_entries": history.PERFORMANCE_COLUMNS,
+            "day_closes": history.DAY_CLOSE_COLUMNS,
+        }
+        for table, table_rows_ in rows.items():
+            self.assertTrue(table_rows_, table)
+            for row in table_rows_:
+                self.assertEqual(len(row), len(columns[table]), table)
+
+        # P3 金额为 0：不写 order_payments，其余 4 单各写 1 条。
+        self.assertEqual(len(rows["order_payments"]), 4)
+        methods_and_amounts = [(r[5], r[6]) for r in rows["order_payments"]]
+        self.assertEqual(
+            methods_and_amounts,
+            [("'cash'", "110.00"), ("'unionpay'", "0.01"), ("'wechat'", "100.00"), ("'alipay'", "88.00")],
+        )
+
+        # 每张导入单 1 条 guest_visits，share = 1.0000；无匹配员工的单 staff_id 为 NULL。
+        self.assertEqual(len(rows["guest_visits"]), 5)
+        self.assertEqual([r[7] for r in rows["guest_visits"]], ["1.0000"] * 5)
+        self.assertNotEqual(rows["guest_visits"][0][6], "NULL")
+        self.assertEqual(rows["guest_visits"][0][8], "true")
+        self.assertEqual(rows["guest_visits"][2][6], "NULL")
+        self.assertEqual(rows["guest_visits"][3][6], "NULL")
+
+        # performance_entries:
+        # P1 line1 (洗吹-造型 ¥60, ratio 100, 1 slot): 1 row paid=60.00 amount=60.00
+        # P1 line2 (护理 ¥50, ratio 80, 2 slots): 2 rows paid=25.00 amount=20.00 each
+        # P2 line1 (剪发 ¥0.01, ratio 100, 2 slots): slot 1 gets 0.01, slot 2 (0.00) skipped -> 1 row
+        # P3 line1 (¥0): skipped -> 0 rows
+        # P4 line1 (护理 ¥100, ratio 80, 0 slots): 1 store-level row slot/pos/staff=NULL, paid=100.00, amount=80.00
+        # P5 line1 (剪发 ¥88, ratio 100, 1 slot): 1 row paid=88.00, amount=88.00
+        perf = rows["performance_entries"]
+        self.assertEqual(len(perf), 6)
+        for row in perf:
+            self.assertEqual(row[2], "'item'")
+            self.assertEqual(row[18], "true")
+            self.assertGreater(Decimal(row[12]), Decimal("0"))
+            # slot / position_id / staff_id 同为 NULL 或同不为 NULL
+            nulls = [row[8] == "NULL", row[9] == "NULL", row[10] == "NULL"]
+            self.assertTrue(all(nulls) or not any(nulls))
+        self.assertEqual((perf[0][11], perf[0][12], perf[0][15], perf[0][16]), ("'cash'", "60.00", "100", "60.00"))
+        self.assertEqual((perf[1][11], perf[1][12], perf[1][15], perf[1][16]), ("'cash'", "25.00", "80", "20.00"))
+        self.assertEqual((perf[2][11], perf[2][12], perf[2][15], perf[2][16]), ("'cash'", "25.00", "80", "20.00"))
+        self.assertEqual((perf[3][11], perf[3][12], perf[3][15], perf[3][16]), ("'unionpay'", "0.01", "100", "0.01"))
+        self.assertEqual((perf[4][8], perf[4][9], perf[4][10], perf[4][11], perf[4][12], perf[4][16]), ("NULL", "NULL", "NULL", "'wechat'", "100.00", "80.00"))
+        self.assertEqual((perf[5][11], perf[5][12], perf[5][15], perf[5][16]), ("'alipay'", "88.00", "100", "88.00"))
+
+        # day_closes 匹配每天的收款金额、备注和系统快照。
+        closes = rows["day_closes"]
+        self.assertEqual(len(closes), 2)
+        self.assertEqual(closes[0][6:10], ["110.00", "0.01", "0.00", "0.00"])
+        self.assertEqual(closes[0][10], "'" + history.DAY_CLOSE_PAYMENTS_NOTE + "'")
+        self.assertEqual(closes[1][6:10], ["0.00", "0.00", "100.00", "88.00"])
+        sys0 = json.loads(closes[0][4].removeprefix("'").removesuffix("'::jsonb").replace("''", "'"))
+        self.assertEqual(sys0["checkout_count"], 3)
+        self.assertEqual(sys0["guest_visits"], "3.0000")
+        self.assertEqual({m["method"]: m["amount"] for m in sys0["on_site"]}, {"cash": "110.00", "unionpay": "0.01", "wechat": "0.00", "alipay": "0.00"})
+
+    def test_read_bills_reads_payment_methods_and_cli_with_payments_flag(self):
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '支付宝' WHERE bill_no = 'B101'")
+        execute(self.db, "UPDATE archive_visits SET payment_methods = '现金' WHERE bill_no = 'B104'")
+        bills = self.read()
+        by_no = {b["bill_no"]: b for b in bills}
+        self.assertEqual(by_no["B101"]["payment_methods"], "支付宝")
+        self.assertEqual(by_no["B104"]["payment_methods"], "现金")
+
+        # 默认模式：不写收款/客次/业绩
+        psql_default = FakePsql(history_context())
+        out_default = io.StringIO()
+        with mock.patch.object(history, "Psql", lambda container: psql_default), mock.patch.object(
+            history, "Client", lambda api: FakeHistoryClient()
+        ), contextlib.redirect_stdout(out_default):
+            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("order_payments", psql_default.scripts[0])
+        self.assertNotIn("guest_visits", psql_default.scripts[0])
+        self.assertNotIn("performance_entries", psql_default.scripts[0])
+
+        # --with-payments 模式：写入收款/客次/业绩，零 PII，不碰卡流水
+        psql_paid = FakePsql(history_context())
+        out_paid = io.StringIO()
+        with mock.patch.object(history, "Psql", lambda container: psql_paid), mock.patch.object(
+            history, "Client", lambda api: FakeHistoryClient()
+        ), contextlib.redirect_stdout(out_paid):
+            code = main(["visits", "--db", str(self.db), "--api", "http://unused", "--account", "boss", "--password", "pw", "--with-payments"])
+        self.assertEqual(code, 0)
+        script = psql_paid.scripts[0]
+        self.assertIn("INSERT INTO order_payments", script)
+        self.assertIn("INSERT INTO guest_visits", script)
+        self.assertIn("INSERT INTO performance_entries", script)
+        self.assertIn("'alipay'", script)
+        self.assertIn("'cash'", script)
+        self.assertNotIn("card_ledger", script)
+        self.assertNotIn("card_count_ledger", script)
+        self.assertIn("payment_rows", out_paid.getvalue())
+        for secret in ("老板甲", "张岩", "C001", CUSTOMER):
+            self.assertNotIn(secret, out_paid.getvalue())
+
+    def test_dev_sh_rejects_with_payments_without_visits(self):
+        import subprocess
+        dev_sh = Path(__file__).resolve().parent / "dev.sh"
+        for argv in (["reset", "--with-payments"], ["reset", "--real", "--with-payments"]):
+            with self.subTest(argv=argv):
+                done = subprocess.run(["bash", str(dev_sh), *argv], capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("--with-payments", done.stderr)
+                self.assertIn("--visits", done.stderr)
+
 
 def revisit_detail(run_id="run-1", status="closed"):
     call = {"id": "t1", "name": "assign_revisit", "arguments": json.dumps({"staff_id": "s1", "customer_id": "c1", "reason": "lapsed", "script": "好久没来了，约个时间吧"}, ensure_ascii=False)}

@@ -1,10 +1,12 @@
 """把存档近 6 个月的到店记录补进开发库，让回访、久未到店、卡快用完有真实底数可算（#431，开发专用）。
 
-只写 checkouts、orders、order_items、order_item_positions 四张表（外加一个空规则的 settings_snapshots 行供 orders 引用），
+默认只写 checkouts、orders、order_items、order_item_positions、零金额 day_closes（外加一个空规则的 settings_snapshots 行供 orders 引用），
 不写 order_payments、performance_entries、guest_visits、card_ledger、card_count_ledger，所以收款、业绩、提成、客数和卡余额都不变。
+显式传 --with-payments 时额外写入模拟现场收款（order_payments）、客次（guest_visits）、业绩（performance_entries）和对应的日结实收，
+仍绝不碰 card_ledger、card_count_ledger、cards、red_packets、coupon_redemptions，保证导入的真实卡余额不受影响。
 直接经开发库容器的 psql 在一个事务里插入，不走后端业务操作（业务操作只能写当天的单）。
 
-输出只有条数，不写顾客或员工姓名、手机号。
+输出只有条数和日期，不写顾客或员工姓名、手机号。
 """
 
 import json
@@ -13,6 +15,7 @@ import subprocess
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 from . import extract, money, rehearse, replay
 from .client import Client
@@ -26,9 +29,20 @@ TZ_SUFFIX = "+08:00"
 SNAPSHOT_DIGEST_SQL = "md5('{}'::jsonb::text)"
 SLOT_LIMIT = 3
 
-# 只写这几张表；history 测试断言脚本里不出现别的 INSERT/UPDATE/DELETE 目标。
+# 默认模式只写这几张表；history 测试断言默认脚本里不出现别的 INSERT/UPDATE/DELETE 目标。
 WRITTEN_TABLES = ("settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions", "day_closes")
+WRITTEN_TABLES_WITH_PAYMENTS = (
+    "settings_snapshots", "checkouts", "orders", "order_items", "order_item_positions",
+    "order_payments", "guest_visits", "performance_entries", "day_closes",
+)
 DAY_CLOSE_NOTE = "历史到店导入（开发库，金额为零）"
+DAY_CLOSE_PAYMENTS_NOTE = "历史到店导入（开发库，含模拟收款）"
+ON_SITE_METHODS = (("cash", "现金"), ("unionpay", "银联"), ("wechat", "微信"), ("alipay", "支付宝"))
+NON_SITE_METHODS = (
+    ("card_principal", "卡本金"), ("card_bonus", "卡赠送金"), ("count", "扣次"),
+    ("red_packet", "红包"), ("debt", "挂账"), ("groupbuy", "团购"),
+)
+PAYMENT_KEYWORDS = (("现金", "cash"), ("银联", "unionpay"), ("微信", "wechat"), ("支付宝", "alipay"))
 DAY_CLOSE_COLUMNS = (
     "tenant_id", "store_id", "business_date", "version", "system", "differences",
     "cash_counted", "unionpay_actual", "wechat_actual", "alipay_actual", "note", "created_by",
@@ -43,6 +57,16 @@ ITEM_COLUMNS = (
     "added_by", "added_at", "item_kind", "category_id", "category_ratio",
 )
 POSITION_COLUMNS = ("tenant_id", "store_id", "order_item_id", "slot", "position_id", "required", "staff_id")
+PAYMENT_COLUMNS = ("tenant_id", "store_id", "id", "checkout_id", "order_id", "method", "amount")
+GUEST_VISIT_COLUMNS = (
+    "tenant_id", "store_id", "business_date", "order_id", "checkout_id",
+    "settings_snapshot_id", "staff_id", "share", "designated", "gender",
+)
+PERFORMANCE_COLUMNS = (
+    "tenant_id", "store_id", "kind", "business_date", "order_id", "order_item_id", "checkout_id",
+    "settings_snapshot_id", "slot", "position_id", "staff_id", "method", "paid_amount",
+    "commission_paid_amount", "ratio", "category_ratio", "amount", "commission_amount", "member",
+)
 
 CONTEXT_SQL = """
 SELECT json_build_object(
@@ -121,11 +145,20 @@ def business_date_of(when, day_end="00:00"):
     return when.date()
 
 
+def payment_method(text):
+    """把存档 payment_methods 映射成不碰卡流水的现场收款方式；卡/团购/空/其他一律归 wechat。"""
+    raw = extract._text(text)
+    found = [(raw.find(word), code) for word, code in PAYMENT_KEYWORDS if word in raw]
+    if found:
+        return min(found)[1]
+    return "wechat"
+
+
 def read_bills(conn, day_end="00:00"):
     """读 archive_visits 的全部单据（只读），按时间排序；时间读不出的单计数后丢掉。"""
     rows = replay._rows(
         conn,
-        "SELECT bill_no, occurred_at, customer_kind, customer_id, gender, items, staff, designated "
+        "SELECT bill_no, occurred_at, customer_kind, customer_id, gender, items, staff, designated, payment_methods "
         "FROM archive_visits ORDER BY occurred_at, bill_no",
     )
     bills = []
@@ -146,6 +179,7 @@ def read_bills(conn, day_end="00:00"):
                 "items": row[5],
                 "staff": row[6],
                 "designated": row[7],
+                "payment_methods": extract._text(row[8]).strip(),
             }
         )
     return bills, bad_time
@@ -181,7 +215,7 @@ def _stamp(moment):
     return moment.strftime("%Y-%m-%d %H:%M:%S") + TZ_SUFFIX
 
 
-def plan(bills, context, business_today):
+def plan(bills, context, business_today, with_payments=False):
     """把窗口内的单据对应到开发库的实体，算出平移后的行；纯计算，不连任何库。
 
     business_today 是后端当前营业日（date）；存档最后一天平移到它的前 LAG_DAYS 天。
@@ -288,6 +322,7 @@ def plan(bills, context, business_today):
                 "designated": replay._flag(bill["designated"]),
                 "business_date": bill["bdate"] + shift,
                 "at": when,
+                "payment_method": payment_method(bill.get("payment_methods")),
                 "lines": lines,
             }
         )
@@ -300,6 +335,7 @@ def plan(bills, context, business_today):
         "window_start": start,
         "first_day": min((v["business_date"] for v in visits), default=None),
         "last_day": max((v["business_date"] for v in visits), default=None),
+        "with_payments": bool(with_payments),
         "visits": visits,
         "counts": dict(counts),
     }
@@ -321,13 +357,69 @@ def _insert(table, columns, rows):
     return statements
 
 
-def table_rows(result):
+def _perf_amount(paid_fen, ratio, category_ratio):
+    paid = Decimal(paid_fen) / Decimal(100)
+    amount = (paid * Decimal(ratio) * Decimal(category_ratio) / Decimal(10000)).quantize(
+        money.CENT, rounding=ROUND_HALF_UP
+    )
+    return format(paid, ".2f"), format(amount, ".2f")
+
+
+def _first_staff_id(visit):
+    for line in visit["lines"]:
+        for slot in line["slots"]:
+            return slot["staff_id"]
+    return None
+
+
+def _day_close_payloads(day, method_totals, checkout_count):
+    on_site = [
+        {"method": code, "label": label, "amount": money.money(method_totals[code])}
+        for code, label in ON_SITE_METHODS
+    ]
+    non_site = [
+        {"method": code, "label": label, "amount": "0.00"}
+        for code, label in NON_SITE_METHODS
+    ]
+    system = {
+        "business_date": day.isoformat(),
+        "on_site": on_site,
+        "non_site": non_site,
+        "unrecorded": {"amount": "0.00", "count": 0},
+        "guest_visits": "%d.0000" % checkout_count,
+        "checkout_count": checkout_count,
+        "void_count": 0,
+        "channels": [],
+    }
+    differences = [
+        {
+            "method": code,
+            "label": label,
+            "system": money.money(method_totals[code]),
+            "actual": money.money(method_totals[code]),
+            "difference": "0.00",
+        }
+        for code, label in ON_SITE_METHODS
+    ]
+    return (
+        _text(json.dumps(system, ensure_ascii=False)) + "::jsonb",
+        _text(json.dumps(differences, ensure_ascii=False)) + "::jsonb",
+    )
+
+
+def table_rows(result, with_payments=None):
     """各表要插的行（值已写成 SQL 文本），列顺序同对应的 *_COLUMNS。"""
+    if with_payments is None:
+        with_payments = bool(result.get("with_payments", False))
     tenant, store, owner = (_text(result["tenant_id"]), _text(result["store_id"]), _text(result["owner_id"]))
     checkouts, orders, items, positions = [], [], [], []
+    payments, guest_visits, performances = [], [], []
+    day_totals = {}
+    day_checkouts = Counter()
     for visit in result["visits"]:
         at = _text(_stamp(visit["at"]))
-        day = _text(visit["business_date"].isoformat())
+        day_date = visit["business_date"]
+        day = _text(day_date.isoformat())
         checkouts.append([tenant, store, _text(visit["checkout_id"]), day, owner, at])
         orders.append(
             [
@@ -336,6 +428,8 @@ def table_rows(result):
                 _text(visit["checkout_id"]),
             ]
         )
+        method = visit.get("payment_method") or "wechat"
+        bill_fen = 0
         for line in visit["lines"]:
             items.append(
                 [
@@ -351,23 +445,101 @@ def table_rows(result):
                         "true" if slot["required"] else "false", _text(slot["staff_id"]),
                     ]
                 )
+            if with_payments:
+                line_fen = int(money.quantize(line["price"]) * 100)
+                bill_fen += line_fen
+                if line_fen > 0:
+                    category_ratio = int(line["ratio"])
+                    if line["slots"]:
+                        n = len(line["slots"])
+                        base, rem = divmod(line_fen, n)
+                        for index, slot in enumerate(line["slots"]):
+                            share_fen = base + (rem if index == 0 else 0)
+                            if share_fen <= 0:
+                                continue
+                            paid_str, amount_str = _perf_amount(share_fen, 100, category_ratio)
+                            performances.append(
+                                [
+                                    tenant, store, "'item'", day, _text(visit["order_id"]), _text(line["id"]),
+                                    _text(visit["checkout_id"]), ":'snapshot_id'", str(slot["slot"]),
+                                    _text(slot["position_id"]), _text(slot["staff_id"]), _text(method),
+                                    paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, "true",
+                                ]
+                            )
+                    else:
+                        paid_str, amount_str = _perf_amount(line_fen, 100, category_ratio)
+                        performances.append(
+                            [
+                                tenant, store, "'item'", day, _text(visit["order_id"]), _text(line["id"]),
+                                _text(visit["checkout_id"]), ":'snapshot_id'", "NULL",
+                                "NULL", "NULL", _text(method),
+                                paid_str, paid_str, "100", str(category_ratio), amount_str, amount_str, "true",
+                            ]
+                        )
+        if with_payments:
+            day_checkouts[day_date] += 1
+            totals = day_totals.setdefault(day_date, {code: Decimal("0.00") for code, _ in ON_SITE_METHODS})
+            if bill_fen > 0:
+                bill_amount = Decimal(bill_fen) / Decimal(100)
+                totals[method] += bill_amount
+                payments.append(
+                    [
+                        tenant, store, _text(_uid("payment", visit["bill_no"])), _text(visit["checkout_id"]),
+                        _text(visit["order_id"]), _text(method), format(bill_amount, ".2f"),
+                    ]
+                )
+            staff_id = _first_staff_id(visit)
+            guest_visits.append(
+                [
+                    tenant, store, day, _text(visit["order_id"]), _text(visit["checkout_id"]),
+                    ":'snapshot_id'", _text(staff_id) if staff_id else "NULL", "1.0000",
+                    "true" if visit["designated"] else "false", _text(visit["gender"]),
+                ]
+            )
     days = sorted({visit["business_date"] for visit in result["visits"]})
-    closes = [
-        [tenant, store, _text(day.isoformat()), "1", "'{}'::jsonb", "'[]'::jsonb", "0", "0", "0", "0", _text(DAY_CLOSE_NOTE), owner]
-        for day in days
-    ]
-    return {"checkouts": checkouts, "orders": orders, "order_items": items, "order_item_positions": positions, "day_closes": closes}
+    if not with_payments:
+        closes = [
+            [tenant, store, _text(day.isoformat()), "1", "'{}'::jsonb", "'[]'::jsonb", "0", "0", "0", "0", _text(DAY_CLOSE_NOTE), owner]
+            for day in days
+        ]
+        return {"checkouts": checkouts, "orders": orders, "order_items": items, "order_item_positions": positions, "day_closes": closes}
+    closes = []
+    for day in days:
+        totals = day_totals.get(day, {code: Decimal("0.00") for code, _ in ON_SITE_METHODS})
+        system_sql, diff_sql = _day_close_payloads(day, totals, day_checkouts[day])
+        closes.append(
+            [
+                tenant, store, _text(day.isoformat()), "1", system_sql, diff_sql,
+                money.money(totals["cash"]), money.money(totals["unionpay"]),
+                money.money(totals["wechat"]), money.money(totals["alipay"]),
+                _text(DAY_CLOSE_PAYMENTS_NOTE), owner,
+            ]
+        )
+    return {
+        "checkouts": checkouts,
+        "orders": orders,
+        "order_items": items,
+        "order_item_positions": positions,
+        "order_payments": payments,
+        "guest_visits": guest_visits,
+        "performance_entries": performances,
+        "day_closes": closes,
+    }
 
 
-def build_sql(result):
+def build_sql(result, with_payments=None):
     """生成一份 psql 脚本：先建（或沿用）空规则快照，再插各表；整份在 --single-transaction 里跑。
 
-    每个历史营业日写一条金额为零的日结（version 1），让日结列表不把它们当成「有营业没日结」。
+    默认每个历史营业日写一条金额为零的日结（version 1），让日结列表不把它们当成「有营业没日结」；
+    with_payments=True 时同时写入模拟现场收款、客次、业绩和匹配金额的日结。
     """
+    if with_payments is None:
+        with_payments = bool(result.get("with_payments", False))
     tenant, store = _text(result["tenant_id"]), _text(result["store_id"])
-    rows = table_rows(result)
+    rows = table_rows(result, with_payments=with_payments)
+    written = WRITTEN_TABLES_WITH_PAYMENTS if with_payments else WRITTEN_TABLES
     parts = [
-        "-- mgj visits：开发库到店记录导入（#431）；只写 " + "、".join(WRITTEN_TABLES),
+        "-- mgj visits：开发库到店记录导入（#431）；只写 " + "、".join(written),
         "INSERT INTO settings_snapshots (tenant_id, store_id, rules, digest) VALUES ("
         + tenant + ", " + store + ", '{}'::jsonb, " + SNAPSHOT_DIGEST_SQL + ") ON CONFLICT (store_id, digest) DO NOTHING;",
         "SELECT id AS snapshot_id FROM settings_snapshots WHERE store_id = " + store
@@ -377,6 +549,10 @@ def build_sql(result):
     parts += _insert("orders", ORDER_COLUMNS, rows["orders"])
     parts += _insert("order_items", ITEM_COLUMNS, rows["order_items"])
     parts += _insert("order_item_positions", POSITION_COLUMNS, rows["order_item_positions"])
+    if with_payments:
+        parts += _insert("order_payments", PAYMENT_COLUMNS, rows["order_payments"])
+        parts += _insert("guest_visits", GUEST_VISIT_COLUMNS, rows["guest_visits"])
+        parts += _insert("performance_entries", PERFORMANCE_COLUMNS, rows["performance_entries"])
     parts += _insert("day_closes", DAY_CLOSE_COLUMNS, rows["day_closes"])
     return "\n".join(parts) + "\n"
 
@@ -400,7 +576,7 @@ def summarize(result):
     }
 
 
-def run(db_path, api, account, password, container, psql=None, client=None, clock_probe=None):
+def run(db_path, api, account, password, container, psql=None, client=None, clock_probe=None, with_payments=False):
     """读存档、读开发库映射、生成并执行插入脚本，返回摘要（只含条数和日期）。"""
     from .real import check_archive
 
@@ -428,11 +604,16 @@ def run(db_path, api, account, password, container, psql=None, client=None, cloc
         bills, bad_time = read_bills(conn, day_end)
     finally:
         conn.close()
-    result = plan(bills, context, business_today)
+    result = plan(bills, context, business_today, with_payments=with_payments)
     result["counts"]["skipped_bad_time"] = bad_time
     if not result["visits"]:
         raise HistoryError("近 %d 个月没有一张单能对应到开发库里的顾客和项目：%s" % (MONTHS, json.dumps(result["counts"], ensure_ascii=False)))
-    psql.execute(build_sql(result))
+    if with_payments:
+        rows = table_rows(result, with_payments=True)
+        result["counts"]["payment_rows"] = len(rows["order_payments"])
+        result["counts"]["guest_visit_rows"] = len(rows["guest_visits"])
+        result["counts"]["performance_rows"] = len(rows["performance_entries"])
+    psql.execute(build_sql(result, with_payments=with_payments))
     return summarize(result)
 
 

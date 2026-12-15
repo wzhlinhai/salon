@@ -112,6 +112,7 @@ def _parser():
     visits_parser.add_argument("--account", required=True)
     visits_parser.add_argument("--password", required=True)
     visits_parser.add_argument("--container", help="开发库容器名；默认 salon-dev-db-$DEV_DB_PORT（55432）")
+    visits_parser.add_argument("--with-payments", action="store_true", help="同时补写模拟现场收款、客次、业绩和匹配金额的日结（不碰卡余额和卡流水）")
 
     lists_parser = commands.add_parser("ai-lists", help="触发门店 AI 回访清单并导出四类名单（含顾客真名，只放 .dev/ 下）")
     lists_parser.add_argument("--api", required=True)
@@ -294,7 +295,7 @@ def main(argv=None):
         elif args.command == "visits":
             db = args.db if args.db is not None else real.default_archive()
             container = args.container or history.default_container(os.environ)
-            summary = history.run(db, args.api, args.account, args.password, container)
+            summary = history.run(db, args.api, args.account, args.password, container, with_payments=args.with_payments)
             print(history.format_summary(summary))
         elif args.command == "ai-lists":
             accounts = args.accounts_file or Path(__file__).resolve().parents[2] / ".dev" / "real-accounts.json"
