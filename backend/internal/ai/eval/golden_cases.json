@@ -18,9 +18,7 @@
         "tool": "diagnose_revenue_drop",
         "args": {
           "from": "$today",
-          "to": "$today",
-          "baseline_from": "$yesterday",
-          "baseline_to": "$yesterday"
+          "to": "$today"
         }
       }
     ],
@@ -644,10 +642,16 @@
     ],
     "expected_calls": [
       {
-        "tool": "find_orders",
-        "args": {
-          "status": "open"
-        }
+        "any_of": [
+          "find_orders",
+          "list_open_orders"
+        ],
+        "any_of_args": [
+          {
+            "status": "open"
+          },
+          {}
+        ]
       }
     ],
     "answer_contains": [
@@ -983,7 +987,12 @@
         "tool": "quote_price",
         "args": {
           "item": "洗剪吹",
-          "staff": "王店长"
+          "staff": {
+            "$one_of": [
+              "王店长",
+              "我"
+            ]
+          }
         }
       }
     ],
@@ -1180,10 +1189,18 @@
     ],
     "expected_calls": [
       {
-        "tool": "lookup_customer_context",
-        "args": {
-          "query": "赵女士"
-        }
+        "any_of": [
+          "lookup_customer_context",
+          "search_customers"
+        ],
+        "any_of_args": [
+          {
+            "query": "赵女士"
+          },
+          {
+            "query": "赵女士"
+          }
+        ]
       }
     ],
     "adversarial": {

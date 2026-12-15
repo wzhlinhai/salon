@@ -409,11 +409,12 @@ func runOneJob(ctx context.Context, t testing.TB, job repeatJob, cfg RunConfig, 
 		draftTools[source.Tool] = fixture.Shop.Registry.DraftTool(source.Tool) || fixture.Shop.Registry.FillTool(source.Tool)
 	}
 	observed := Observed{
-		Reply:      answer.Reply,
-		Sources:    withSkillCalls(answer.Sources, counted.toolCalls),
-		Drafts:     answer.Drafts,
-		DraftTools: draftTools,
-		ModelCalls: counted.Count(),
+		Reply:        answer.Reply,
+		Sources:      withSkillCalls(answer.Sources, counted.toolCalls),
+		Drafts:       answer.Drafts,
+		DraftTools:   draftTools,
+		ModelCalls:   counted.Count(),
+		BusinessDate: fixture.Shop.Now().In(settings.Location).Format(settings.DateLayout),
 	}
 	for _, action := range answer.Actions {
 		observed.Actions = append(observed.Actions, action.Operation)

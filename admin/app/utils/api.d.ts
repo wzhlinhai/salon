@@ -1322,7 +1322,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 修改挂单（加项目 add_item、去掉项目 remove_item、换员工 set_staff、改价 reprice）：填顾客和项目叫法，后端自动找挂单与项目行；只有 reprice 改价需要原因，remove_item 去掉项目不需要原因；换员工支持局部岗位更新并自动保留未改动岗位 */
+        /** 修改挂单（加项目 add_item、去掉项目 remove_item、换员工 set_staff、改价 reprice）：直接传顾客、项目和员工的自然叫法，后端自动解析顾客、挂单、项目与员工并起草，无需先调 list_open_orders、list_items、search_customers、list_staff_options 或 list_staff；只有 reprice 改价需要原因，remove_item 去掉项目不需要原因；换员工支持局部岗位更新并自动保留未改动岗位 */
         post: operations["fill_order_edit"];
         delete?: never;
         options?: never;
@@ -1356,7 +1356,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open/paid/voided/all）查找本店单据 */
+        /** 查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细 */
         post: operations["find_orders"];
         delete?: never;
         options?: never;
@@ -1543,7 +1543,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 查看营业日报或月报 */
+        /** 查看营业日报或月报（一次完整返回当日/当月营业汇总：服务实收营业额 service_revenue、售卡充值收款 sales_revenue、现场/非现场总收款及客次单数；问今日或某日营业额直接用本工具即可，无需再查日结 get_day_close 或收款明细 list_collections） */
         post: operations["get_business_report"];
         delete?: never;
         options?: never;
@@ -3243,7 +3243,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按顾客 ID 或姓名、别名、手机号一次查齐顾客档案、有效卡、挂单、未来预约和近期已结账单；重名时返回候选列表 */
+        /** 查单个顾客档案、备注、有效卡、挂单、未来预约和近期消费的首选综合工具：按顾客 ID 或姓名、别名、手机号一次查齐；重名返回候选列表，未找到时直接按提示说明即可，无需反复搜索 */
         post: operations["lookup_customer_context"];
         delete?: never;
         options?: never;
@@ -5938,6 +5938,8 @@ export interface components {
         BusinessReport: {
             /** @enum {string} */
             granularity: "day" | "month";
+            /** @description 营业额与收款口径说明，区分服务实收营业额（service_revenue）与含售卡的现场总收款 */
+            note?: string;
             rows: components["schemas"]["BusinessReportRow"][];
             totals: components["schemas"]["BusinessReportRow"];
         };
@@ -5979,9 +5981,9 @@ export interface components {
             on_site: components["schemas"]["ReportMethodAmount"][];
             /** @description 日报为 YYYY-MM-DD，月报为 YYYY-MM */
             period: string;
-            /** @description 开卡、充值、补差价和卖红包的收款合计 */
+            /** @description 开卡、充值、补差价和卖红包的售卡收款合计（不计入服务实收营业额 service_revenue） */
             sales_revenue: string;
-            /** @description 结账单实收合计，撤单在撤单日冲回 */
+            /** @description 服务实收营业额（结账单实收合计，不含开卡充值售卡；撤单在撤单日冲回） */
             service_revenue: string;
             /** Format: int64 */
             void_count: number;
@@ -7146,6 +7148,8 @@ export interface components {
             active_cards: components["schemas"]["CustomerContextCard"][];
             candidates: components["schemas"]["CustomerContextCandidate"][];
             customer?: components["schemas"]["Customer"];
+            /** @description 未命中时的操作提示 */
+            hint?: string;
             open_orders: components["schemas"]["CustomerContextOrder"][];
             recent_paid_orders: components["schemas"]["CustomerContextOrder"][];
             /** @enum {string} */

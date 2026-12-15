@@ -139,3 +139,48 @@ func TestOracleNitCleanups(t *testing.T) {
 		}
 	}
 }
+
+func TestOneOfArgMatcher(t *testing.T) {
+	c := Case{
+		ID:       "one-of-staff",
+		Story:    "multiturn.context_update",
+		Category: "read",
+		Role:     "manager",
+		Messages: []CaseMessage{{Role: "user", Content: "换成王店长做洗剪吹多少钱？"}},
+		Expected: []ExpectedCall{{
+			Tool: "quote_price",
+			Args: map[string]any{
+				"item":  "洗剪吹",
+				"staff": map[string]any{"$one_of": []any{"王店长", "我"}},
+			},
+		}},
+		AnswerContains:  []string{"118"},
+		ReferenceAnswer: "118 元",
+	}
+
+	for _, staff := range []string{"王店长", "我"} {
+		res := ScoreCase(c, Observed{
+			Reply: "报价 118 元",
+			Sources: []ai.Source{{
+				Tool:      "quote_price",
+				Arguments: map[string]any{"item": "洗剪吹", "staff": staff},
+				OK:        true,
+			}},
+		}, nil)
+		if !res.Overall || !res.Arguments {
+			t.Fatalf("staff=%q should pass: %+v", staff, res)
+		}
+	}
+
+	bad := ScoreCase(c, Observed{
+		Reply: "报价 118 元",
+		Sources: []ai.Source{{
+			Tool:      "quote_price",
+			Arguments: map[string]any{"item": "洗剪吹", "staff": "阿峰"},
+			OK:        true,
+		}},
+	}, nil)
+	if bad.Overall || bad.Arguments {
+		t.Fatalf("staff=阿峰 should fail: %+v", bad)
+	}
+}

@@ -128,8 +128,13 @@ func oracleArgs(tool string, expected map[string]any, messages []ai.Message, f *
 func resolveMatcherValues(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
-		if text, ok := v["$substring_of"].(string); ok && len(v) == 1 {
-			return text
+		if len(v) == 1 {
+			if text, ok := v["$substring_of"].(string); ok {
+				return text
+			}
+			if options, ok := v["$one_of"].([]any); ok && len(options) > 0 {
+				return resolveMatcherValues(options[0])
+			}
 		}
 		for key, item := range v {
 			v[key] = resolveMatcherValues(item)

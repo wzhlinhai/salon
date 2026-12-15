@@ -8,18 +8,29 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-// DefaultJudgeTimeout 是单次 LLM-as-a-Judge 评分请求的默认超时上限。
-const DefaultJudgeTimeout = 30 * time.Second
+const (
+	// DefaultJudgeTimeout 是单次 LLM-as-a-Judge 评分请求的默认超时上限。
+	DefaultJudgeTimeout = 60 * time.Second
+	// maxJudgeToolOutputBytes 是单条工具输出发给评委模型的字节上限（UTF-8 字符安全截断）。
+	maxJudgeToolOutputBytes = 4000
+	// maxJudgeRetrievedContextBytes 是发给评委模型的检索与工具上下文总字节上限（UTF-8 字符安全截断）。
+	maxJudgeRetrievedContextBytes = 16000
+	// maxJudgeRetries 是评委遇到瞬时超时或畸形/缺字段 JSON 响应时的自动重试次数。
+	maxJudgeRetries = 1
+)
 
 // Judge 是可选的语义评测器接口（默认关闭，仅在显式开启 --judge 时调用）。
 type Judge interface {
@@ -141,9 +152,24 @@ func (j *OpenAIJudge) Evaluate(ctx context.Context, input JudgeInput) (JudgeOutp
 	if err != nil {
 		return JudgeOutput{}, fmt.Errorf("judge: marshal request: %w", err)
 	}
+	var lastErr error
+	for attempt := 0; attempt <= maxJudgeRetries; attempt++ {
+		out, retryable, err := j.evaluateOnce(ctx, raw)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+		if !retryable || attempt >= maxJudgeRetries || ctx.Err() != nil {
+			break
+		}
+	}
+	return JudgeOutput{}, lastErr
+}
+
+func (j *OpenAIJudge) evaluateOnce(ctx context.Context, raw []byte) (JudgeOutput, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return JudgeOutput{}, fmt.Errorf("judge: build request: %s", j.redact(err.Error()))
+		return JudgeOutput{}, false, fmt.Errorf("judge: build request: %s", j.redact(err.Error()))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+j.apiKey)
@@ -153,16 +179,17 @@ func (j *OpenAIJudge) Evaluate(ctx context.Context, input JudgeInput) (JudgeOutp
 
 	resp, err := j.httpClient.Do(req)
 	if err != nil {
-		return JudgeOutput{}, fmt.Errorf("judge: request failed: %s", j.redact(err.Error()))
+		return JudgeOutput{}, ctx.Err() == nil && isJudgeTimeoutErr(err), fmt.Errorf("judge: request failed: %s", j.redact(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return JudgeOutput{}, fmt.Errorf("judge: read response: %s", j.redact(err.Error()))
+		return JudgeOutput{}, ctx.Err() == nil && isJudgeTimeoutErr(err), fmt.Errorf("judge: read response: %s", j.redact(err.Error()))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return JudgeOutput{}, fmt.Errorf("judge: HTTP %d", resp.StatusCode)
+		retryable := resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout
+		return JudgeOutput{}, retryable, fmt.Errorf("judge: HTTP %d", resp.StatusCode)
 	}
 	var completion struct {
 		Choices []struct {
@@ -172,12 +199,33 @@ func (j *OpenAIJudge) Evaluate(ctx context.Context, input JudgeInput) (JudgeOutp
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(body, &completion); err != nil {
-		return JudgeOutput{}, fmt.Errorf("judge: decode completion: %w", err)
+		return JudgeOutput{}, true, fmt.Errorf("judge: decode completion: %w", err)
 	}
 	if len(completion.Choices) == 0 {
-		return JudgeOutput{}, errors.New("judge: empty choices")
+		return JudgeOutput{}, true, errors.New("judge: empty choices")
 	}
-	return parseJudgeOutput(completion.Choices[0].Message.Content)
+	out, err := parseJudgeOutput(completion.Choices[0].Message.Content)
+	if err != nil {
+		return JudgeOutput{}, true, err
+	}
+	return out, false, nil
+}
+
+func isJudgeTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "deadline exceeded") ||
+		strings.Contains(lower, "awaiting headers")
 }
 
 func (j *OpenAIJudge) redact(text string) string {
@@ -222,7 +270,11 @@ func BuildJudgeInput(c Case, observed Observed, toolOutputs []string) JudgeInput
 			userParts = append(userParts, m.Content)
 		}
 	}
-	var ctxParts []string
+	businessDate := strings.TrimSpace(observed.BusinessDate)
+	if businessDate == "" {
+		businessDate = fixtureNow.In(settings.Location).Format(settings.DateLayout)
+	}
+	ctxParts := []string{fmt.Sprintf("[env] 当前营业日：%s", businessDate)}
 	for _, mem := range c.Memory {
 		ctxParts = append(ctxParts, fmt.Sprintf("[memory %s] %s", mem.Path, mem.Content))
 	}
@@ -236,19 +288,28 @@ func BuildJudgeInput(c Case, observed Observed, toolOutputs []string) JudgeInput
 		ctxParts = append(ctxParts, entry)
 	}
 	for i, out := range toolOutputs {
-		trimmed := strings.TrimSpace(out)
-		if len(trimmed) > 800 {
-			trimmed = trimmed[:800] + "..."
-		}
+		trimmed := truncateUTF8Bytes(strings.TrimSpace(out), maxJudgeToolOutputBytes)
 		ctxParts = append(ctxParts, fmt.Sprintf("[tool_output %d] %s", i+1, trimmed))
 	}
+	retrievedContext := truncateUTF8Bytes(strings.Join(ctxParts, "\n"), maxJudgeRetrievedContextBytes)
 	return SanitizeJudgeInput(JudgeInput{
 		CaseID:           c.ID,
 		UserInput:        strings.Join(userParts, "\n"),
-		RetrievedContext: strings.Join(ctxParts, "\n"),
+		RetrievedContext: retrievedContext,
 		FinalAnswer:      observed.Reply,
 		ReferenceAnswer:  c.ReferenceAnswer,
 	})
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func formatJudgeUserPrompt(in JudgeInput) string {

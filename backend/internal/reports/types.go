@@ -29,8 +29,8 @@ type BusinessReportRow struct {
 	Period             string               `json:"period" doc:"日报为 YYYY-MM-DD，月报为 YYYY-MM"`
 	OnSite             []ReportMethodAmount `json:"on_site"`
 	NonSite            []ReportMethodAmount `json:"non_site"`
-	ServiceRevenue     money.Change         `json:"service_revenue" doc:"结账单实收合计，撤单在撤单日冲回"`
-	SalesRevenue       money.Change         `json:"sales_revenue" doc:"开卡、充值、补差价和卖红包的收款合计"`
+	ServiceRevenue     money.Change         `json:"service_revenue" doc:"服务实收营业额（结账单实收合计，不含开卡充值售卡；撤单在撤单日冲回）"`
+	SalesRevenue       money.Change         `json:"sales_revenue" doc:"开卡、充值、补差价和卖红包的售卡收款合计（不计入服务实收营业额 service_revenue）"`
 	CardPrincipal      money.Change         `json:"card_principal" doc:"耗卡本金"`
 	CardBonus          money.Change         `json:"card_bonus" doc:"耗卡赠送金"`
 	CountAmount        money.Change         `json:"count_amount" doc:"扣次金额"`
@@ -50,6 +50,7 @@ type BusinessReportRow struct {
 // BusinessReport 是按营业日或月份排列的营业汇总及合计。
 type BusinessReport struct {
 	Granularity string              `json:"granularity" enum:"day,month"`
+	Note        string              `json:"note,omitempty" doc:"营业额与收款口径说明，区分服务实收营业额（service_revenue）与含售卡的现场总收款"`
 	Rows        []BusinessReportRow `json:"rows"`
 	Totals      BusinessReportRow   `json:"totals"`
 }

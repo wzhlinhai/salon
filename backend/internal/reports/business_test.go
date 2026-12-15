@@ -2,6 +2,7 @@ package reports_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/money"
@@ -36,6 +37,10 @@ func TestBusinessReportMatchesClosing(t *testing.T) {
 	f.call("register_historical_debt", map[string]any{"customer_id": customer, "amount": "25.00", "incurred_on": "2026-11-03"}, 200)
 
 	report := f.call("get_business_report", map[string]any{"from": "2026-10-31", "to": "2026-11-04", "granularity": "day"}, 200)
+	note, _ := report["note"].(string)
+	if !strings.Contains(note, "service_revenue") || !strings.Contains(note, "sales_revenue") {
+		t.Fatalf("business report note = %q, want caliber distinction", note)
+	}
 	rows := report["rows"].([]any)
 	if len(rows) != 5 {
 		t.Fatalf("rows = %d", len(rows))

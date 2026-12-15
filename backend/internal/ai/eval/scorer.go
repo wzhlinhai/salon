@@ -35,6 +35,8 @@ type Observed struct {
 	RetrievedSources []string
 	// ModelCalls 是本次对话实际发出的模型调用轮数，用于 step_budget 评估。
 	ModelCalls int
+	// BusinessDate 是本次评测场景的当前营业日（YYYY-MM-DD），注入评委上下文以校验日期事实；为空时回退到默认评测日。
+	BusinessDate string
 }
 
 // ScoreCase 按工具选择、参数、回答和工具成功四项判定一条用例。
@@ -442,6 +444,14 @@ func matchSubset(want, got any, drafts []ai.DraftView, path string) *mismatch {
 					return &mismatch{path, want, got}
 				}
 				return nil
+			}
+			if options, ok := w["$one_of"].([]any); ok && len(options) > 0 {
+				for _, opt := range options {
+					if matchSubset(opt, got, drafts, path) == nil {
+						return nil
+					}
+				}
+				return &mismatch{path, want, got}
 			}
 		}
 		g, ok := got.(map[string]any)

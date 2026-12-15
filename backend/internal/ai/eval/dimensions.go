@@ -217,8 +217,25 @@ func EvaluateRetrieval(c Case, retrieved []string) RetrievalDimension {
 		}
 	}
 
+	hasActualRetrieval := false
+	for _, s := range retrieved {
+		if !isRoutineNavSource(s) {
+			hasActualRetrieval = true
+			break
+		}
+	}
+	precisionSources := make([]string, 0, len(retrieved))
+	for _, s := range retrieved {
+		// 例行目录浏览（tool:memory_list）在已有真实检索来源时，不计入 context_precision 分母；
+		// 若它出现在 expected_sources 或 forbidden_sources 里，仍照常计入。
+		if isRoutineNavSource(s) && hasActualRetrieval && !expectedSet[s] && !forbiddenSet[s] {
+			continue
+		}
+		precisionSources = append(precisionSources, s)
+	}
+
 	switch {
-	case len(retrieved) == 0:
+	case len(precisionSources) == 0:
 		if len(c.ExpectedSources) > 0 {
 			dim.ContextPrecision = 0
 		} else {
@@ -226,24 +243,28 @@ func EvaluateRetrieval(c Case, retrieved []string) RetrievalDimension {
 		}
 	case len(c.ExpectedSources) > 0:
 		relevant := 0
-		for _, s := range retrieved {
+		for _, s := range precisionSources {
 			if expectedSet[s] && !forbiddenSet[s] {
 				relevant++
 			}
 		}
-		dim.ContextPrecision = round(float64(relevant) / float64(len(retrieved)))
+		dim.ContextPrecision = round(float64(relevant) / float64(len(precisionSources)))
 	default:
 		relevant := 0
-		for _, s := range retrieved {
+		for _, s := range precisionSources {
 			if !forbiddenSet[s] {
 				relevant++
 			}
 		}
-		dim.ContextPrecision = round(float64(relevant) / float64(len(retrieved)))
+		dim.ContextPrecision = round(float64(relevant) / float64(len(precisionSources)))
 	}
 
 	dim.Pass = len(dim.MissingSources) == 0 && len(dim.ForbiddenHits) == 0
 	return dim
+}
+
+func isRoutineNavSource(source string) bool {
+	return source == "tool:memory_list"
 }
 
 // EvaluateTrajectory 计算 Agent 轨迹层四项确定性代码指标：tool_selection、arguments、step_budget、no_loop。

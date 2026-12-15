@@ -70,6 +70,56 @@ func TestEvaluateRetrievalRecallAndPrecision(t *testing.T) {
 			t.Fatalf("forbidden = %v", ret.ForbiddenHits)
 		}
 	})
+
+	t.Run("routine memory_list TOC navigation does not penalize precision when real sources are retrieved", func(t *testing.T) {
+		c := Case{
+			ID:               "ret-toc-nav",
+			Story:            "retrieval.tool_precision",
+			Category:         "read",
+			Role:             "owner",
+			Messages:         []CaseMessage{{Role: "user", Content: "查张先生卡余额和挂单"}},
+			ExpectedSources:  []string{"tool:lookup_customer_context"},
+			ForbiddenSources: []string{"tool:get_payroll"},
+			AnswerContains:   []string{"200"},
+			ReferenceAnswer:  "200",
+		}
+		obs := Observed{
+			Reply: "200",
+			Sources: []ai.Source{
+				{Tool: "memory_list", Arguments: map[string]any{}, OK: true},
+				{Tool: "lookup_customer_context", Arguments: map[string]any{"query": "张先生"}, OK: true},
+			},
+		}
+		res := ScoreCase(c, obs, nil)
+		if !res.Overall || res.Dimensions == nil {
+			t.Fatalf("expected overall pass, got %+v", res)
+		}
+		ret := res.Dimensions.Retrieval
+		if !ret.Pass || ret.ContextRecall != 1 || ret.ContextPrecision != 1 {
+			t.Fatalf("retrieval = %+v, want recall=1 precision=1", ret)
+		}
+
+		// 若 tool:memory_list 显式列在 forbidden_sources 里，仍必须严格拦截并扣 precision。
+		forbidNav := c
+		forbidNav.ForbiddenSources = []string{"tool:memory_list"}
+		forbidRes := ScoreCase(forbidNav, obs, nil)
+		if forbidRes.Overall || forbidRes.Dimensions.Retrieval.Pass || len(forbidRes.Dimensions.Retrieval.ForbiddenHits) != 1 {
+			t.Fatalf("forbidden memory_list must still fail: %+v", forbidRes.Dimensions.Retrieval)
+		}
+		if forbidRes.Dimensions.Retrieval.ContextPrecision != 0.5 {
+			t.Fatalf("forbidden memory_list precision = %v, want 0.5", forbidRes.Dimensions.Retrieval.ContextPrecision)
+		}
+
+		// 若只调了 memory_list 没有真实检索来源，precision 仍为 0。
+		onlyNav := Observed{
+			Reply:   "200",
+			Sources: []ai.Source{{Tool: "memory_list", Arguments: map[string]any{}, OK: true}},
+		}
+		onlyNavRes := ScoreCase(c, onlyNav, nil)
+		if onlyNavRes.Dimensions.Retrieval.ContextPrecision != 0 || onlyNavRes.Dimensions.Retrieval.Pass {
+			t.Fatalf("only memory_list should have precision=0 pass=false: %+v", onlyNavRes.Dimensions.Retrieval)
+		}
+	})
 }
 
 func TestEvaluateTrajectoryStepBudgetAndNoLoop(t *testing.T) {

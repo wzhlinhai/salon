@@ -22,6 +22,7 @@ const (
 	maxRecentPaidOrders     = 20
 	maxContextCandidates    = 10
 	maxContextAppointments  = 20
+	customerNotFoundHint    = "已在当前权限范围内按姓名、别名与手机号检索无匹配顾客；若用户未提供其他别名或手机号，无需反复调用搜索或列表接口，直接如实说明未找到即可。"
 )
 
 // LookupCustomerContextInput 是按顾客 ID 或姓名/别名/手机号一次查齐顾客上下文的参数。
@@ -104,6 +105,7 @@ type CustomerContextAppointment struct {
 // CustomerContext 是一次查询返回的顾客完整上下文：档案、有效卡、挂单、未来预约和近期已结账单。
 type CustomerContext struct {
 	Status               string                       `json:"status" enum:"found,ambiguous,not_found"`
+	Hint                 string                       `json:"hint,omitempty" doc:"未命中时的操作提示"`
 	Customer             *Customer                    `json:"customer,omitempty"`
 	Candidates           []CustomerContextCandidate   `json:"candidates"`
 	ActiveCards          []CustomerContextCard        `json:"active_cards"`
@@ -115,7 +117,7 @@ type CustomerContext struct {
 func registerContext(r *ops.Registry) {
 	ops.Register(r, ops.Operation[LookupCustomerContextInput, CustomerContext]{
 		Name:       "lookup_customer_context",
-		Summary:    "按顾客 ID 或姓名、别名、手机号一次查齐顾客档案、有效卡、挂单、未来预约和近期已结账单；重名时返回候选列表",
+		Summary:    "查单个顾客档案、备注、有效卡、挂单、未来预约和近期消费的首选综合工具：按顾客 ID 或姓名、别名、手机号一次查齐；重名返回候选列表，未找到时直接按提示说明即可，无需反复搜索",
 		Kind:       ops.Read,
 		Permission: perm.CustomerView,
 		ScopedBy:   perm.CustomerView,
@@ -156,7 +158,9 @@ func lookupCustomerContext(ctx context.Context, env ops.Env, in *LookupCustomerC
 			return nil, err
 		}
 		if len(rows) == 0 {
-			return emptyCustomerContext("not_found"), nil
+			out := emptyCustomerContext("not_found")
+			out.Hint = customerNotFoundHint
+			return out, nil
 		}
 		if len(rows) > 1 {
 			return ambiguousCustomerContext(ctx, env, rows, matchAliases)

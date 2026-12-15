@@ -91,6 +91,9 @@ func TestLookupCustomerContextByQueryAndID(t *testing.T) {
 				r := ch.Call(t, owner, "lookup_customer_context", in)
 				assertEqual(t, r.Status, 200)
 				assertEqual(t, r.Body["status"], "found")
+				if _, hasHint := r.Body["hint"]; hasHint {
+					t.Fatalf("found response should not carry hint: %v", r.Body["hint"])
+				}
 				profile := r.Body["customer"].(map[string]any)
 				assertEqual(t, profile["id"], cid)
 				assertEqual(t, profile["hair_texture"], "细软偏油")
@@ -164,10 +167,14 @@ func TestLookupCustomerContextAmbiguousScopeAndRules(t *testing.T) {
 			assertEqual(t, mine.Body["status"], "found")
 			assertEqual(t, mine.Body["customer"].(map[string]any)["id"], c1["id"])
 
-			// 发型师按 query 搜别人的顾客返回 not_found，按 customer_id 返回 404。
+			// 发型师按 query 搜别人的顾客返回 not_found（带结构化防循环提示），按 customer_id 返回 404。
 			notFound := ch.Call(t, stylist, "lookup_customer_context", map[string]any{"query": "王二"})
 			assertEqual(t, notFound.Status, 200)
 			assertEqual(t, notFound.Body["status"], "not_found")
+			hint, _ := notFound.Body["hint"].(string)
+			if !strings.Contains(hint, "无需反复调用") {
+				t.Fatalf("not_found hint = %q, want structured stop-search hint", hint)
+			}
 			byID := ch.Call(t, stylist, "lookup_customer_context", map[string]any{"customer_id": c2["id"]})
 			assertEqual(t, byID.Status, 404)
 

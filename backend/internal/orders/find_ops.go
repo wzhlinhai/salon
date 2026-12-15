@@ -59,7 +59,7 @@ type FindOrdersResult struct {
 func registerFindOrders(r *ops.Registry) {
 	ops.Register(r, ops.Operation[FindOrdersInput, FindOrdersResult]{
 		Name:       "find_orders",
-		Summary:    "按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open/paid/voided/all）查找本店单据",
+		Summary:    "查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细",
 		Kind:       ops.Read,
 		Permission: perm.OrderCreate,
 		AI:         ops.AIDirect,

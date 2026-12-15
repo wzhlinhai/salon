@@ -11,6 +11,8 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
+const businessReportCaliberNote = "口径说明：service_revenue 为服务实收营业额（仅已结账单的服务/商品实收，不含开卡与充值）；sales_revenue 为售卡收款（开卡、充值、补差价、卖红包）；on_site 各现场收款方式合计为现金总收款（同时包含服务收款与售卡收款）。本报表已完整覆盖当日/当月营业汇总，查营业额无需再调 get_day_close 或 list_collections。"
+
 type businessAccum struct {
 	values      map[string]money.SignedTotal
 	cards       map[string]money.SignedTotal
@@ -106,7 +108,11 @@ func getBusinessReport(ctx context.Context, env ops.Env, in *BusinessReportInput
 	if err != nil {
 		return nil, err
 	}
-	out := &BusinessReport{Granularity: granularity, Rows: []BusinessReportRow{}}
+	out := &BusinessReport{
+		Granularity: granularity,
+		Note:        businessReportCaliberNote,
+		Rows:        []BusinessReportRow{},
+	}
 	months := map[string]*businessAccum{}
 	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 		key := dayKey(day)
