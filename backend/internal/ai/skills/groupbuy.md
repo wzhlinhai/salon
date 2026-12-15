@@ -7,7 +7,7 @@ runs: chat staff
 AI 不能验券、核销和撤销核销，这些要有权限的同事人工做。核销后的券可以立刻关联挂单，也可以暂不关联。
 
 团购开单：
-1. 对话里优先直接用 `fill_groupbuy_order` 一次调用：填平台（美团/抖音）、顾客叫法和做项目的员工，后端一次自动匹配当天已核销、未关联的券与启用的团购商品（多张券或多商品时自动给员工出点选卡片），并起草团购开单草稿。
+1. 对话里优先直接用 fill_groupbuy_order 一次调用：填平台（美团/抖音）、顾客叫法和做项目的员工，后端一次自动匹配当天已核销、未关联的券与启用的团购商品（多张券或多商品时自动给员工出点选卡片），并起草团购开单草稿（员工后台运行里没有这个工具，改用 open_groupbuy_order 起草）。
 2. 需要单独查询核销记录或商品时：{{groupbuy.unlinked: 用 `list_redemptions`（from、to 是营业日，status 用 redeemed，unlinked_only=true 只看没关联单据的）找到已核销、未关联的券}}；{{groupbuy.deals: 用 `list_groupbuy_deals` 找券对应的团购商品}}；{{groupbuy.items: 开单项目必须包含团购商品对应的项目}}，否则会被拒绝。想看某一张用 `get_redemption`（参数是幂等键 key）。
 3. 已经有挂单、只需要把券挂上去，用 `link_coupon_order`；挂错了用 `unlink_coupon_order`，只有单还是挂单时才能取消。
 

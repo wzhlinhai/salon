@@ -245,11 +245,11 @@ func (m memoryTool) searchKnowledge(ctx context.Context, args string) (json.RawM
 	})
 	sources := uniqueHitSources(res.Chunks)
 	aitrace.RetrievalDone(span, aitrace.RetrievalResult{
-		TotalHits:     res.TotalHits,
-		Returned:      res.Returned,
-		Truncated:     res.Truncated,
-		Sources:       sources,
-		QueryRedacted: redactRetrievalQuery(query),
+		TotalHits: res.TotalHits,
+		Returned:  res.Returned,
+		Truncated: res.Truncated,
+		Sources:   sources,
+		// 不向 OTel span 写入查询文本（即使 AI_OTEL_CAPTURE_CONTENT=on），防止查询里的顾客姓名泄露。
 	}, "")
 	spanDone = true
 	payload := struct {
@@ -322,12 +322,6 @@ func uniqueHitSources(chunks []KnowledgeChunkHit) []string {
 		}
 	}
 	return out
-}
-
-func redactRetrievalQuery(query string) string {
-	clean := mobilePhone.ReplaceAllString(query, maskedPhone)
-	clean = maskedPhoneText.ReplaceAllString(clean, maskedPhone)
-	return truncateRunes(strings.TrimSpace(clean), 120)
 }
 
 func readMemoryFile(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID, path string) (MemoryFileContent, error) {

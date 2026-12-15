@@ -10271,10 +10271,6 @@ export interface components {
             customer_id: string;
             /** Format: int64 */
             days_since_last_visit: number;
-            /** @description 最近一次已结账服务的项目名称，没有为空 */
-            last_service_item?: string | null;
-            /** @description 常服务发型师编号，没有为空 */
-            preferred_staff_id?: string | null;
             /**
              * @description card_expiring 是 14 天内到期且有余量的卡，card_balance 是卡里还有余量，lapsed 是好久没来
              * @enum {string}

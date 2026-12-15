@@ -186,11 +186,11 @@ func (m memoryRun) recall(ctx context.Context, query string) string {
 	}
 	sources := uniqueHitSources(res.Chunks)
 	aitrace.RetrievalDone(span, aitrace.RetrievalResult{
-		TotalHits:     res.TotalHits,
-		Returned:      res.Returned,
-		Truncated:     res.Truncated,
-		Sources:       sources,
-		QueryRedacted: redactRetrievalQuery(cleanQuery),
+		TotalHits: res.TotalHits,
+		Returned:  res.Returned,
+		Truncated: res.Truncated,
+		Sources:   sources,
+		// 不向 OTel span 写入查询文本（即使 AI_OTEL_CAPTURE_CONTENT=on），防止员工消息里的顾客姓名泄露。
 	}, "")
 	spanDone = true
 

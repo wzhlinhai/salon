@@ -84,15 +84,13 @@ func registerRevisitOps(r *ops.Registry) {
 
 // RevisitCandidate 是一位可以回访的顾客：只有编号和事实，没有姓名、手机号和备注。
 type RevisitCandidate struct {
-	CustomerID         uuid.UUID  `json:"customer_id"`
-	StaffID            uuid.UUID  `json:"staff_id" doc:"负责员工：这位顾客最近一次已结账单里第一位在职的服务员工"`
-	Reason             string     `json:"reason" enum:"card_expiring,card_balance,lapsed" doc:"card_expiring 是 14 天内到期且有余量的卡，card_balance 是卡里还有余量，lapsed 是好久没来"`
-	DaysSinceLastVisit int        `json:"days_since_last_visit"`
-	RemainingCount     *int64     `json:"remaining_count" nullable:"true" doc:"有效次卡或套餐剩余的次数，没有为空"`
-	RemainingAmount    *string    `json:"remaining_amount" nullable:"true" doc:"有效储值卡剩余的金额，没有为空"`
-	LastServiceItem    *string    `json:"last_service_item,omitempty" nullable:"true" doc:"最近一次已结账服务的项目名称，没有为空"`
-	PreferredStaffID   *uuid.UUID `json:"preferred_staff_id,omitempty" nullable:"true" doc:"常服务发型师编号，没有为空"`
-	CardExpiresOn      *string    `json:"card_expires_on,omitempty" nullable:"true" doc:"14 天内到期卡的到期日（YYYY-MM-DD），仅 card_expiring 有值"`
+	CustomerID         uuid.UUID `json:"customer_id"`
+	StaffID            uuid.UUID `json:"staff_id" doc:"负责员工：这位顾客最近一次已结账单里第一位在职的服务员工"`
+	Reason             string    `json:"reason" enum:"card_expiring,card_balance,lapsed" doc:"card_expiring 是 14 天内到期且有余量的卡，card_balance 是卡里还有余量，lapsed 是好久没来"`
+	DaysSinceLastVisit int       `json:"days_since_last_visit"`
+	RemainingCount     *int64    `json:"remaining_count" nullable:"true" doc:"有效次卡或套餐剩余的次数，没有为空"`
+	RemainingAmount    *string   `json:"remaining_amount" nullable:"true" doc:"有效储值卡剩余的金额，没有为空"`
+	CardExpiresOn      *string   `json:"card_expires_on,omitempty" nullable:"true" doc:"14 天内到期卡的到期日（YYYY-MM-DD），仅 card_expiring 有值"`
 }
 
 // RevisitCandidateList 是今天的回访候选，按员工分组，每人最多 per_staff 的两倍条，有余量的在前，其次没来天数长的在前。
@@ -180,15 +178,17 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 			if inCooldown {
 				continue
 			}
-			staffID, lastItem, err := preferredStaffAndLastItem(ctx, env.Q, storeID, exp.CustomerID, respStaff[exp.CustomerID])
-			if err != nil {
-				return nil, err
+			staffID := respStaff[exp.CustomerID]
+			if staffID == uuid.Nil {
+				staffID, err = lastServiceStaff(ctx, env.Q, storeID, exp.CustomerID)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if staffID == uuid.Nil {
 				continue
 			}
 			expDate := exp.ExpiresOn
-			pref := staffID
 			item := RevisitCandidate{
 				CustomerID:         exp.CustomerID,
 				StaffID:            staffID,
@@ -196,8 +196,6 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 				DaysSinceLastVisit: int(factByCustomer[exp.CustomerID].DaysSinceLastVisit),
 				RemainingCount:     exp.RemainingCount,
 				RemainingAmount:    exp.RemainingAmount,
-				LastServiceItem:    lastItem,
-				PreferredStaffID:   &pref,
 				CardExpiresOn:      &expDate,
 			}
 			out.Items = append(out.Items, item)
@@ -205,21 +203,14 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 		}
 	}
 
-	// 2) 常规候选（card_balance / lapsed），补充脱敏的最近服务项目和常服务发型师。
+	// 2) 常规候选（card_balance / lapsed）。
 	for _, row := range rows {
 		if row.StaffID == nil || seenCustomer[row.CustomerID] || notNeeded[row.CustomerID] {
 			continue
 		}
-		pref := *row.StaffID
-		_, lastItem, err := preferredStaffAndLastItem(ctx, env.Q, storeID, row.CustomerID, pref)
-		if err != nil {
-			return nil, err
-		}
 		item := RevisitCandidate{
-			CustomerID: row.CustomerID, StaffID: pref, Reason: row.Reason,
+			CustomerID: row.CustomerID, StaffID: *row.StaffID, Reason: row.Reason,
 			DaysSinceLastVisit: int(row.DaysSinceLastVisit),
-			LastServiceItem:    lastItem,
-			PreferredStaffID:   &pref,
 		}
 		item.RemainingCount, item.RemainingAmount = remainingFacts(row.RemainingCount, row.RemainingAmount)
 		out.Items = append(out.Items, item)
@@ -239,36 +230,26 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 	return out, nil
 }
 
-// preferredStaffAndLastItem 返回顾客最近一次已结账服务项目的名称与优先服务发型师编号（不含姓名和手机号）。
-func preferredStaffAndLastItem(ctx context.Context, q *dbgen.Queries, storeID, customerID, fallbackStaff uuid.UUID) (uuid.UUID, *string, error) {
+// lastServiceStaff 返回顾客最近一次已结账服务的第一位服务员工编号；没有时返回 uuid.Nil。
+func lastServiceStaff(ctx context.Context, q *dbgen.Queries, storeID, customerID uuid.UUID) (uuid.UUID, error) {
 	history, err := q.ListServiceHistory(ctx, dbgen.ListServiceHistoryParams{
 		StoreID: storeID, CustomerID: customerID, RowLimit: 1, RowOffset: 0,
 	})
+	if err != nil || len(history) == 0 {
+		return uuid.Nil, err
+	}
+	staffRows, err := q.ListServiceHistoryStaff(ctx, dbgen.ListServiceHistoryStaffParams{
+		StoreID: storeID, ItemIds: []uuid.UUID{history[0].OrderItemID},
+	})
 	if err != nil {
-		return uuid.Nil, nil, err
+		return uuid.Nil, err
 	}
-	var lastItem *string
-	staffID := fallbackStaff
-	if len(history) > 0 {
-		if name := strings.TrimSpace(history[0].ItemName); name != "" {
-			lastItem = &name
-		}
-		if staffID == uuid.Nil {
-			staffRows, err := q.ListServiceHistoryStaff(ctx, dbgen.ListServiceHistoryStaffParams{
-				StoreID: storeID, ItemIds: []uuid.UUID{history[0].OrderItemID},
-			})
-			if err != nil {
-				return uuid.Nil, nil, err
-			}
-			for _, sr := range staffRows {
-				if sr.StaffID != uuid.Nil {
-					staffID = sr.StaffID
-					break
-				}
-			}
+	for _, sr := range staffRows {
+		if sr.StaffID != uuid.Nil {
+			return sr.StaffID, nil
 		}
 	}
-	return staffID, lastItem, nil
+	return uuid.Nil, nil
 }
 
 // revisitCooldownForReaction 按上次顾客反馈计算有效冷却天数：
@@ -347,7 +328,12 @@ func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid
 	}
 	todayDate := pgtype.Date{Time: today, Valid: true}
 	retryDate := pgtype.Date{Time: retryDay, Valid: true}
-	var out []RevisitCandidate
+	type retryRow struct {
+		customerID uuid.UUID
+		staffID    uuid.UUID
+		reason     string
+	}
+	var pending []retryRow
 	for _, member := range staffRows {
 		if member.StoreID != storeID || !member.Active {
 			continue
@@ -378,33 +364,38 @@ func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid
 			if recent {
 				continue
 			}
-			facts, err := q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{
-				StoreID: storeID, Today: todayDate, CustomerIds: []uuid.UUID{r.CustomerID},
-			})
-			if err != nil {
-				return nil, err
-			}
-			var fact dbgen.ListRevisitFactsRow
-			if len(facts) > 0 {
-				fact = facts[0]
-			}
-			_, lastItem, err := preferredStaffAndLastItem(ctx, q, storeID, r.CustomerID, member.ID)
-			if err != nil {
-				return nil, err
-			}
-			pref := member.ID
-			cand := RevisitCandidate{
-				CustomerID:         r.CustomerID,
-				StaffID:            member.ID,
-				Reason:             r.Reason,
-				DaysSinceLastVisit: int(fact.DaysSinceLastVisit),
-				LastServiceItem:    lastItem,
-				PreferredStaffID:   &pref,
-			}
-			cand.RemainingCount, cand.RemainingAmount = remainingFacts(fact.RemainingCount, fact.RemainingAmount)
-			out = append(out, cand)
+			pending = append(pending, retryRow{customerID: r.CustomerID, staffID: member.ID, reason: r.Reason})
 			seen[r.CustomerID] = true
 		}
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(pending))
+	for i, p := range pending {
+		ids[i] = p.customerID
+	}
+	facts, err := q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{
+		StoreID: storeID, Today: todayDate, CustomerIds: ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	factByCustomer := make(map[uuid.UUID]dbgen.ListRevisitFactsRow, len(facts))
+	for _, f := range facts {
+		factByCustomer[f.CustomerID] = f
+	}
+	out := make([]RevisitCandidate, 0, len(pending))
+	for _, p := range pending {
+		fact := factByCustomer[p.customerID]
+		cand := RevisitCandidate{
+			CustomerID:         p.customerID,
+			StaffID:            p.staffID,
+			Reason:             p.reason,
+			DaysSinceLastVisit: int(fact.DaysSinceLastVisit),
+		}
+		cand.RemainingCount, cand.RemainingAmount = remainingFacts(fact.RemainingCount, fact.RemainingAmount)
+		out = append(out, cand)
 	}
 	return out, nil
 }

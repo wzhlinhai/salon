@@ -291,6 +291,65 @@ func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
 	}
 }
 
+func TestRetrievalSpansNeverLeakCustomerNameWhenCaptureEnabled(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	// 即使显式开启 AI_OTEL_CAPTURE_CONTENT=on，检索 span 也绝不能把顾客姓名或手机号写进属性。
+	restore := aitrace.Install(tp, true)
+	defer restore()
+
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{
+			"query":    "独孤求败 储值卡折扣 13812345678",
+			"category": "policy",
+			"limit":    5,
+		}),
+		finalTurn("已查到门店储值卡政策。"),
+	}}
+	shop, now, staffID, token := chatShop(t, model)
+	inbox := staffInbox(t, shop, staffID)
+	writeMemory(t, shop, inbox.ID, "instructions.md", "# 门店规矩\n\n## 储值卡折扣\n储值卡折扣以系统会员价为准，不叠加团购。")
+	seedNotes(t, shop, inbox.ID, map[string]string{"vip": "# 储值卡折扣\n储值卡折扣说明"})
+	mc := &memoryClassifier{}
+	askOnce(t, shop, now, token, memoryRunner(shop, model, mc).Run, "独孤求败 13812345678 储值卡折扣怎么算")
+
+	seenSpans := map[string]bool{}
+	for _, s := range rec.Ended() {
+		if s.Name() != "retrieval passive_recall" && s.Name() != "retrieval policy" {
+			continue
+		}
+		seenSpans[s.Name()] = true
+		attrs := map[string]string{}
+		for _, attr := range s.Attributes() {
+			k := string(attr.Key)
+			v := attr.Value.String()
+			attrs[k] = v
+			if k == aitrace.KeyRetrievalQueryRedacted {
+				t.Fatalf("span %s emitted %s=%q", s.Name(), k, v)
+			}
+			if strings.Contains(v, "独孤求败") || strings.Contains(v, "13812345678") {
+				t.Fatalf("span %s leaked customer PII in %s=%q", s.Name(), k, v)
+			}
+		}
+		for _, reqKey := range []string{
+			aitrace.KeyRetrievalCategory,
+			aitrace.KeyRetrievalQueryLength,
+			aitrace.KeyRetrievalTotalHits,
+			aitrace.KeyRetrievalReturned,
+			aitrace.KeyRetrievalTruncated,
+			aitrace.KeyRetrievalSources,
+		} {
+			if _, ok := attrs[reqKey]; !ok {
+				t.Fatalf("span %s missing required attribute %s: %v", s.Name(), reqKey, attrs)
+			}
+		}
+	}
+	if !seenSpans["retrieval passive_recall"] || !seenSpans["retrieval policy"] {
+		t.Fatalf("expected both passive_recall and policy retrieval spans, got %v", seenSpans)
+	}
+}
+
 func TestRecallSkipsWithoutNotes(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 	shop, now, _, token := chatShop(t, model)
