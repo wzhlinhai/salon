@@ -366,3 +366,122 @@ func TestReplaceNames(t *testing.T) {
 		t.Fatalf("ReplaceNames = %q, want %q", got, want)
 	}
 }
+
+func TestDeidentifyPureDigitNamesSkipNumericContexts(t *testing.T) {
+	book := &fakeBook{codes: []ai.CustomerCode{
+		{ID: uuid.New(), Code: "顾客A", Name: "6596"},
+		{ID: uuid.New(), Code: "顾客B", Name: "55"},
+		{ID: uuid.New(), Code: "顾客C", Name: "16"},
+		{ID: uuid.New(), Code: "顾客D", Name: "12"},
+		{ID: uuid.New(), Code: "顾客E", Name: "14"},
+		{ID: uuid.New(), Code: "顾客F", Name: "11"},
+		{ID: uuid.New(), Code: "顾客G", Name: "2026"},
+		{ID: uuid.New(), Code: "顾客H", Name: "13"},
+		{ID: uuid.New(), Code: "顾客I", Name: "00"},
+	}}
+	numericTexts := []string{
+		"-6596.55",
+		"6596.55",
+		"14.55",
+		"-6596",
+		"2026-12-13",
+		"11-14",
+		"11/14",
+		"14:55:00",
+		"16%",
+		`{"visits":16,"orders":55}`,
+		`{"visits": 16, "delta": -6596}`,
+		`[16, 55]`,
+		`{"amount":"-6596.55","date":"2026-12-13","slash":"11/14","time":"14:55:00","rate":"16%","visits":16,"delta":-6596}`,
+	}
+	names := []string{"6596", "55", "16", "12", "14", "11", "2026", "13", "00"}
+	for _, text := range numericTexts {
+		inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
+		_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{
+			Role:      ai.RoleTool,
+			Content:   text,
+			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: text}},
+		}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inner.got[0][0].Content; got != text {
+			t.Errorf("numeric text corrupted: %q -> %q", text, got)
+		}
+		if got := inner.got[0][0].ToolCalls[0].Arguments; got != text {
+			t.Errorf("numeric args corrupted: %q -> %q", text, got)
+		}
+		for _, name := range names {
+			if ai.NameInText(text, name) {
+				t.Errorf("NameInText(%q, %q) = true, want false", text, name)
+			}
+		}
+		if got := ai.ReplaceNames(text, map[string]string{"6596": "X", "55": "Y", "16": "Z", "12": "W"}); got != text {
+			t.Errorf("ReplaceNames(%q) = %q, want unchanged", text, got)
+		}
+	}
+}
+
+func TestDeidentifyPureDigitNamesStillMaskInStringsAndProse(t *testing.T) {
+	book := &fakeBook{codes: []ai.CustomerCode{
+		{ID: uuid.New(), Code: "顾客A", Name: "6596"},
+		{ID: uuid.New(), Code: "顾客B", Name: "55"},
+		{ID: uuid.New(), Code: "顾客C", Name: "16"},
+	}}
+	cases := []struct {
+		in   string
+		want string
+		name string
+	}{
+		{`{"name":"6596"}`, `{"name":"顾客A"}`, "6596"},
+		{`{\"name\":\"6596\"}`, `{\"name\":\"顾客A\"}`, "6596"},
+		{`{"name":"6596","delta":-6596.55,"visits":16,"orders":55}`, `{"name":"顾客A","delta":-6596.55,"visits":16,"orders":55}`, "6596"},
+		{"顾客6596来了", "顾客顾客A来了", "6596"},
+		{"帮 6596 开单", "帮 顾客A 开单", "6596"},
+		{"查一下6596的卡", "查一下顾客A的卡", "6596"},
+		{"顾客:6596", "顾客:顾客A", "6596"},
+		{"6596", "顾客A", "6596"},
+		{`{"note":"a\n6596"}`, `{"note":"a\n顾客A"}`, "6596"},
+	}
+	for _, c := range cases {
+		if !ai.NameInText(c.in, c.name) {
+			t.Errorf("NameInText(%q, %q) = false, want true", c.in, c.name)
+		}
+		inner := &recordingModel{reply: ai.Message{
+			Role:      ai.RoleAssistant,
+			Content:   "顾客A 的余额变动 -6596.55，共 16 次",
+			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"name":"顾客A","delta":-6596.55}`}},
+		}}
+		reply, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{
+			Role:      ai.RoleTool,
+			Content:   c.in,
+			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: c.in}},
+		}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inner.got[0][0].Content; got != c.want {
+			t.Errorf("content %q -> %q, want %q", c.in, got, c.want)
+		}
+		if got := inner.got[0][0].ToolCalls[0].Arguments; got != c.want {
+			t.Errorf("args %q -> %q, want %q", c.in, got, c.want)
+		}
+		if wantReply := "6596 的余额变动 -6596.55，共 16 次"; reply.Content != wantReply {
+			t.Errorf("reply = %q, want %q", reply.Content, wantReply)
+		}
+		if wantArgs := `{"delta":-6596.55,"name":"6596"}`; reply.ToolCalls[0].Arguments != wantArgs {
+			t.Errorf("reply args = %q, want %q", reply.ToolCalls[0].Arguments, wantArgs)
+		}
+	}
+	// 非纯数字的 ASCII 姓名不受数值上下文限制，仍按整词去标识。
+	for in, want := range map[string]string{
+		"-dd":  "-顾客A",
+		"dd%":  "顾客A%",
+		"1.dd": "1.顾客A",
+	} {
+		sent, _ := chatWith(t, "dd", []ai.Message{{Role: ai.RoleUser, Content: in}})
+		if sent[0].Content != want {
+			t.Errorf("non-digit ASCII %q -> %q, want %q", in, sent[0].Content, want)
+		}
+	}
+}

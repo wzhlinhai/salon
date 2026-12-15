@@ -227,6 +227,43 @@ func TestResolveByNameSkipsFragmentsOfIDs(t *testing.T) {
 	}
 }
 
+// 纯数字顾客姓名（例如手机尾号）在金额、日期、时间、百分比和 JSON 数值里出现时不分配代号；
+// 在 JSON 字符串或自然语言里真正提到顾客时仍正常分配代号。
+func TestResolveByNameSkipsPureDigitNumericContexts(t *testing.T) {
+	model := &scriptedModel{}
+	shop, _, _, token := chatShop(t, model)
+	id6596 := addFakeCustomer(t, shop, "6596", fakePhone1, "")
+	id55 := addFakeCustomer(t, shop, "55", fakePhone2, "")
+	addFakeCustomer(t, shop, "16", "13800000003", "")
+	addFakeCustomer(t, shop, "12", "13800000004", "")
+	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
+	owner := uuid.MustParse(conversationID)
+	resolve := func(text string) []ai.CustomerCode {
+		t.Helper()
+		codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, owner, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codes
+	}
+	for _, text := range []string{
+		`{"visits":16,"orders":55,"delta":-6596.55,"date":"2026-12-13","time":"14:55:00","rate":"16%"}`,
+		"欠款 -6596.55，11/14 14:55:00，占比 16%，[16, 55]",
+	} {
+		if codes := resolve(text); len(codes) != 0 {
+			t.Fatalf("%q was given codes %+v", text, codes)
+		}
+	}
+	codes := resolve(`{"name":"6596","delta":-6596.55,"visits":16,"orders":55}`)
+	if len(codes) != 1 || codes[0].ID != id6596 || codes[0].Code != "顾客A" {
+		t.Fatalf("JSON string name 6596 got %+v", codes)
+	}
+	codes = resolve("帮 55 开单")
+	if len(codes) != 2 || codes[1].ID != id55 || codes[1].Code != "顾客B" {
+		t.Fatalf("prose name 55 got %+v", codes)
+	}
+}
+
 func addFakeAlias(t *testing.T, shop *optest.Shop, customerID uuid.UUID, alias string) {
 	t.Helper()
 	if _, err := shop.Pool.Exec(context.Background(),

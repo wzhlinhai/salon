@@ -234,7 +234,11 @@ type namePair struct{ from, to string }
 //   - 全由 ASCII 字符组成的姓名（字母、数字、空格、点、下划线、短横线等）只在整词出现时才算：
 //     姓名两端是字母或数字时，紧挨着的前一个和后一个字符都不能是 ASCII 字母或数字，
 //     否则「dd」会命中单号、券码里的片段；两端是标点、空格的，那一侧不检查；
-//   - 工具参数是原始 JSON：前一个字母前面紧跟反斜杠的（\n、\t、\r 这类转义）算作边界，宁可多换不可漏换。
+//   - 工具参数是原始 JSON：前一个字母前面紧跟反斜杠的（\n、\t、\r 这类转义）算作边界，宁可多换不可漏换；
+//   - 全由 ASCII 数字组成的姓名（例如登记手机尾号「6596」「16」当姓名）不命中数值上下文：
+//     小数（6596.55、14.55）、负数与连字符日期（-6596、2026-12-13、11-14）、
+//     斜杠日期/时间/百分比（11/14、14:55:00、16%）、以及未加引号的 JSON 数值（{"visits":16}、[16, 55]），
+//     避免把工具结果里的金额、日期、时间和计数换坏；JSON 字符串值（"6596"）和自然语言里的仍正常去标识。
 func nameAt(text string, i int, name string) bool {
 	if !strings.HasPrefix(text[i:], name) {
 		return false
@@ -246,7 +250,13 @@ func nameAt(text string, i int, name string) bool {
 		return false
 	}
 	end := i + len(name)
-	return !isASCIIAlnum(name[len(name)-1]) || end >= len(text) || !isASCIIAlnum(text[end])
+	if isASCIIAlnum(name[len(name)-1]) && end < len(text) && isASCIIAlnum(text[end]) {
+		return false
+	}
+	if isASCIIDigits(name) && inNumericContext(text, i, end) {
+		return false
+	}
+	return true
 }
 
 // afterJSONEscape 判断 text[i] 前面是不是 JSON 转义（\n、\t、\r 这类）：反斜杠加一个字母，那个字母不是姓名的一部分，算作边界。
@@ -263,8 +273,72 @@ func isASCII(s string) bool {
 	return true
 }
 
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isASCIIDigit(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func isASCIIAlnum(b byte) bool {
-	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	return isASCIIDigit(b) || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// inNumericContext 判断 text[start:end] 这段纯数字是不是处在金额、日期、时间、百分比或 JSON 数值里。
+func inNumericContext(text string, start, end int) bool {
+	// 负数或连字符日期（-6596、-6596.55、2026-12-13、11-14）：前紧跟 '-'，或后紧跟 '-' 加数字。
+	if start > 0 && text[start-1] == '-' {
+		return true
+	}
+	if end+1 < len(text) && text[end] == '-' && isASCIIDigit(text[end+1]) {
+		return true
+	}
+	// 小数、斜杠日期、时间（6596.55、14.55、11/14、14:55:00）：前紧跟「数字+分隔符」，或后紧跟「分隔符+数字」。
+	if start >= 2 && isNumericSep(text[start-1]) && isASCIIDigit(text[start-2]) {
+		return true
+	}
+	if end+1 < len(text) && isNumericSep(text[end]) && isASCIIDigit(text[end+1]) {
+		return true
+	}
+	// 百分比（16%）。
+	if end < len(text) && text[end] == '%' {
+		return true
+	}
+	// 未加引号的 JSON 数值（{"visits":16,"orders":55}、[16, 55]）：
+	// 左侧（跳过空白）是 ':' / ',' / '['，且右侧（跳过空白）是 ',' / '}' / ']'。
+	return isJSONNumberContext(text, start, end)
+}
+
+func isNumericSep(b byte) bool {
+	return b == '.' || b == '/' || b == ':'
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func isJSONNumberContext(text string, start, end int) bool {
+	l := start - 1
+	for l >= 0 && isJSONSpace(text[l]) {
+		l--
+	}
+	if l < 0 || (text[l] != ':' && text[l] != ',' && text[l] != '[') {
+		return false
+	}
+	r := end
+	for r < len(text) && isJSONSpace(text[r]) {
+		r++
+	}
+	return r < len(text) && (text[r] == ',' || text[r] == '}' || text[r] == ']')
 }
 
 // uuidSpans 返回文字里每个 UUID 的起点到终点。
