@@ -90,7 +90,8 @@ func getStaffReport(ctx context.Context, env ops.Env, in *StaffReportInput) (*St
 	}
 	for _, row := range guests {
 		acc := get(row.StaffID)
-		if err := addGuest(acc, row.Total, row.Designated, row.NotDesignated, row.Male, row.Female); err != nil {
+		if err := addGuestShares(&acc.guestTotal, &acc.guestDesignated, &acc.guestNot, &acc.guestMale, &acc.guestFemale,
+			row.Total, row.Designated, row.NotDesignated, row.Male, row.Female); err != nil {
 			return nil, err
 		}
 	}
@@ -154,12 +155,11 @@ func getStaffReport(ctx context.Context, env ops.Env, in *StaffReportInput) (*St
 	return out, nil
 }
 
-func addGuest(acc *staffAccum, total, designated, notDesignated, male, female string) error {
-	values := []struct {
+func addGuestShares(totalDst, designatedDst, notDst, maleDst, femaleDst *int64, total, designated, notDesignated, male, female string) error {
+	for _, value := range []struct {
 		dst *int64
 		src string
-	}{{&acc.guestTotal, total}, {&acc.guestDesignated, designated}, {&acc.guestNot, notDesignated}, {&acc.guestMale, male}, {&acc.guestFemale, female}}
-	for _, value := range values {
+	}{{totalDst, total}, {designatedDst, designated}, {notDst, notDesignated}, {maleDst, male}, {femaleDst, female}} {
 		n, err := parseShare(value.src)
 		if err != nil {
 			return err

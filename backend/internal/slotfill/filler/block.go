@@ -28,14 +28,8 @@ type blockFill struct {
 
 func cloneBlockSlots(in slotfill.BlockSlots) slotfill.BlockSlots {
 	out := in
-	if in.Staff != nil {
-		s := *in.Staff
-		out.Staff = &s
-	}
-	if in.Block != nil {
-		b := *in.Block
-		out.Block = &b
-	}
+	out.Staff = clonePtr(in.Staff)
+	out.Block = clonePtr(in.Block)
 	return out
 }
 
@@ -94,15 +88,7 @@ func (f *blockFill) create(ctx context.Context, env ops.Env, registry *ops.Regis
 			return nil, err
 		}
 		if c != nil {
-			var detail string
-			switch c.Kind {
-			case booking.ConflictWalkin:
-				detail = f.staffName + "那时在服务到店顾客，预计 " + c.EndsAt.In(settings.Location).Format("15:04") + " 结束"
-			case booking.KindBlock:
-				detail = f.staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有私约占位"
-			default:
-				detail = f.staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有预约"
-			}
+			detail := conflictDetail(f.staffName, c)
 			return &FillResult{Status: StatusConflict, Fields: []string{"starts_at", "ends_at", "staff"}, Detail: detail, Ask: detail + "，换个时间吗？"}, nil
 		}
 	}
@@ -111,10 +97,7 @@ func (f *blockFill) create(ctx context.Context, env ops.Env, registry *ops.Regis
 		params.Note = &note
 	}
 	summary := "私约占位：" + f.staffName + " " + span(startsAt, endsAt)
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	return finishDraftOrDirect(ctx, env, registry, "create_block", params, f.slots.Utterance, summary)
+	return finishDraftOrDirect(ctx, env, registry, "create_block", params, f.slots.Utterance, pickSummary(f.slots.Summary, summary))
 }
 
 func (f *blockFill) cancel(ctx context.Context, env ops.Env, registry *ops.Registry) (*FillResult, error) {
@@ -128,20 +111,15 @@ func (f *blockFill) cancel(ctx context.Context, env ops.Env, registry *ops.Regis
 		return out, nil
 	}
 	if f.staffName == "" {
-		rows, err := env.Q.ListSlotStaff(ctx, dbgen.ListSlotStaffParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{f.block.StaffID}})
+		name, err := staffNameByID(ctx, env, f.block.StaffID)
 		if err != nil {
 			return nil, err
 		}
-		if len(rows) > 0 {
-			f.staffName = rows[0].Name
-		}
+		f.staffName = name
 	}
 	params := booking.CancelBlockInput{ID: f.block.ID}
 	summary := "取消私约占位：" + f.staffName + " " + span(f.block.StartsAt.Time, f.block.EndsAt.Time)
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	return finishDraftOrDirect(ctx, env, registry, "cancel_block", params, f.slots.Utterance, summary)
+	return finishDraftOrDirect(ctx, env, registry, "cancel_block", params, f.slots.Utterance, pickSummary(f.slots.Summary, summary))
 }
 
 func (f *blockFill) resolveBlock(ctx context.Context, env ops.Env) error {
@@ -177,15 +155,9 @@ func (f *blockFill) resolveBlock(ctx context.Context, env ops.Env) error {
 	if err != nil {
 		return err
 	}
-	var days []time.Time
-	if ref.On != nil && len(rows) > 0 {
-		starts := make([]time.Time, len(rows))
-		for i, row := range rows {
-			starts[i] = row.StartsAt.Time
-		}
-		if days, err = settings.BusinessDates(ctx, env.Q, env.Caller.StoreID, starts); err != nil {
-			return err
-		}
+	days, err := appointmentBusinessDays(ctx, env, rows, ref.On)
+	if err != nil {
+		return err
 	}
 	var found []dbgen.Appointment
 	for i, row := range rows {
@@ -219,9 +191,7 @@ func (f *blockFill) resolveBlock(ctx context.Context, env ops.Env) error {
 			}
 			cands[i] = candidate{id: row.ID, label: span(row.StartsAt.Time, row.EndsAt.Time) + " " + f.staffName, hint: hint}
 		}
-		field := cardField("block", ref.Text, cands)
-		field.Question = "取消哪一个私约占位？"
-		f.fields = append(f.fields, field)
+		f.addQuestionField("block", ref.Text, "取消哪一个私约占位？", cands)
 	}
 	return nil
 }

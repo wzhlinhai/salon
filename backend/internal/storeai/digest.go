@@ -60,19 +60,11 @@ func (c *DigestContent) Empty() bool {
 }
 
 func digestPeriodicKey(event dbgen.AiInboxEvent) string {
-	if event.Kind != EventPeriodicDue {
+	key := periodicKeyOf(event)
+	if key != DigestDaily && key != DigestWeekly {
 		return ""
 	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return ""
-	}
-	if payload.PeriodicKey != DigestDaily && payload.PeriodicKey != DigestWeekly {
-		return ""
-	}
-	return payload.PeriodicKey
+	return key
 }
 
 // loadDigestContent 只读地取本次汇总的通知快照和昨日日结事实，不调模型。
@@ -190,27 +182,24 @@ func digestFactNumbers(content *DigestContent) map[string]bool {
 	// 通知条数是由给出内容直接得出的真实数字，允许模型写「N 条通知」。
 	ai.AddNumbers(strconv.Itoa(len(content.Notifications)), out)
 	if content.Closing != nil {
-		if raw, err := json.Marshal(content.Closing); err == nil {
-			if values, ok := ai.FactNumbers(raw); ok {
-				for number := range values {
-					out[number] = true
-				}
-			}
-		}
-		addDateNumbers(content.Closing.BusinessDate, out)
+		addJSONFactNumbers(content.Closing, content.Closing.BusinessDate, out)
 	}
 	if content.Briefing != nil {
-		if raw, err := json.Marshal(content.Briefing); err == nil {
-			if values, ok := ai.FactNumbers(raw); ok {
-				for number := range values {
-					out[number] = true
-				}
-			}
-		}
-		addDateNumbers(content.Briefing.BusinessDate, out)
+		addJSONFactNumbers(content.Briefing, content.Briefing.BusinessDate, out)
 	}
 	addTimeNumbers(content.EventCreated, out)
 	return out
+}
+
+func addJSONFactNumbers(v any, date string, out map[string]bool) {
+	if raw, err := json.Marshal(v); err == nil {
+		if values, ok := ai.FactNumbers(raw); ok {
+			for number := range values {
+				out[number] = true
+			}
+		}
+	}
+	addDateNumbers(date, out)
 }
 
 func addDateNumbers(date string, out map[string]bool) {

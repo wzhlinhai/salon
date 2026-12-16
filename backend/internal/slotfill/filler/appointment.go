@@ -3,6 +3,7 @@ package filler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,23 +38,11 @@ const maxUpcoming = 50
 // cloneAppointmentSlots 深拷贝槽位：解析时把编号写进拷贝，不动调用方的输入。
 func cloneAppointmentSlots(in slotfill.AppointmentSlots) slotfill.AppointmentSlots {
 	out := in
-	if in.Appointment != nil {
-		a := *in.Appointment
-		out.Appointment = &a
-	}
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
-	if in.NewCustomer != nil {
-		c := *in.NewCustomer
-		out.NewCustomer = &c
-	}
-	if in.Staff != nil {
-		s := *in.Staff
-		out.Staff = &s
-	}
-	out.Items = append([]slotfill.FillRef(nil), in.Items...)
+	out.Appointment = clonePtr(in.Appointment)
+	out.Customer = clonePtr(in.Customer)
+	out.NewCustomer = clonePtr(in.NewCustomer)
+	out.Staff = clonePtr(in.Staff)
+	out.Items = slices.Clone(in.Items)
 	return out
 }
 
@@ -222,7 +211,7 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 	}
 	appt := f.appt
 	if f.staffID == uuid.Nil {
-		name, err := f.staffNameOf(ctx, env, appt.StaffID)
+		name, err := staffNameByID(ctx, env, appt.StaffID)
 		if err != nil {
 			return nil, err
 		}
@@ -288,15 +277,9 @@ func (f *apptFill) resolveAppointment(ctx context.Context, env ops.Env) error {
 		return err
 	}
 	// on 是营业日：营业日过了午夜才结束的店，凌晨的预约算前一天。
-	var days []time.Time
-	if ref.On != nil {
-		starts := make([]time.Time, len(rows))
-		for i, row := range rows {
-			starts[i] = row.StartsAt.Time
-		}
-		if days, err = settings.BusinessDates(ctx, env.Q, env.Caller.StoreID, starts); err != nil {
-			return err
-		}
+	days, err := appointmentBusinessDays(ctx, env, rows, ref.On)
+	if err != nil {
+		return err
 	}
 	var found []dbgen.Appointment
 	for i, row := range rows {
@@ -319,9 +302,7 @@ func (f *apptFill) resolveAppointment(ctx context.Context, env ops.Env) error {
 		if err != nil {
 			return err
 		}
-		field := cardField("appointment", ref.Text, cands)
-		field.Question = "改哪一个预约？"
-		f.fields = append(f.fields, field)
+		f.addQuestionField("appointment", ref.Text, "改哪一个预约？", cands)
 	}
 	return nil
 }
@@ -362,14 +343,6 @@ func (f *apptFill) appointmentCandidates(ctx context.Context, env ops.Env, rows 
 	return out, nil
 }
 
-func (f *apptFill) staffNameOf(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) {
-	rows, err := env.Q.ListSlotStaff(ctx, dbgen.ListSlotStaffParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
-	if err != nil || len(rows) == 0 {
-		return "", err
-	}
-	return rows[0].Name, nil
-}
-
 // conflict 查员工那段时间有没有被占，被占返回 conflict 结果。员工不在调用者范围里时不查，起草时按原来的规则报错。
 func (f *apptFill) conflict(ctx context.Context, env ops.Env, customerID uuid.UUID, startsAt, endsAt time.Time, exclude *uuid.UUID) (*FillResult, error) {
 	staffID := f.staffID
@@ -383,15 +356,7 @@ func (f *apptFill) conflict(ctx context.Context, env ops.Env, customerID uuid.UU
 	if err != nil || c == nil {
 		return nil, err
 	}
-	var detail string
-	switch c.Kind {
-	case booking.ConflictWalkin:
-		detail = f.staffName + "那时在服务到店顾客，预计 " + c.EndsAt.In(settings.Location).Format("15:04") + " 结束"
-	case booking.KindBlock:
-		detail = f.staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有私约占位"
-	default:
-		detail = f.staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有预约"
-	}
+	detail := conflictDetail(f.staffName, c)
 	return &FillResult{Status: StatusConflict, Fields: []string{"starts_at", "staff"}, Detail: detail, Ask: detail + "，换个时间还是换人？"}, nil
 }
 
@@ -431,10 +396,7 @@ func (f *apptFill) cancel(ctx context.Context, env ops.Env, registry *ops.Regist
 
 // draft 用解析好的参数起草或交由直接执行器处理；摘要员工给了就用员工的。
 func (f *apptFill) draft(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, summary string) (*FillResult, error) {
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	return finishDraftOrDirect(ctx, env, registry, operation, params, f.slots.Utterance, summary)
+	return finishDraftOrDirect(ctx, env, registry, operation, params, f.slots.Utterance, pickSummary(f.slots.Summary, summary))
 }
 
 // customerName 是摘要和问话里的顾客：新客、档案上的名字，没留名的写「未留名顾客」。

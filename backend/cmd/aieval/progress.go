@@ -99,55 +99,56 @@ type progressWriter struct {
 	hashes map[string]string
 }
 
-// openProgress 打开进度文件。不续跑时新建并写头；续跑时读头、和本次参数 want 比对（不同就报错说明哪项不同），
-// 丢掉最后一行写了一半的坏行（并把文件截到最后一条完整记录之后），返回已完成的结果和文件头里的开始时间。
-func openProgress(path string, resume bool, want progressHeader) (*progressWriter, []eval.CaseResult, progressHeader, error) {
-	if err := checkProgressFlags(path, resume, "", ""); err != nil {
-		return nil, nil, progressHeader{}, err
-	}
-	want.Kind, want.Version = progressKind, progressVersion
+// openJSONLProgress 通用的 jsonl 进度文件打开与续跑逻辑：不续跑时写入头；续跑时读取头、比对差异、截断写了一半的尾行并返回已完成条目。
+func openJSONLProgress[H, T any](
+	path string,
+	resume bool,
+	want H,
+	kindOf func(H) string,
+	wantKind string,
+	diffsOf func(H, H) []string,
+	badHeaderMsg string,
+	corruptLineFmt string,
+	mismatchFmt string,
+) (*os.File, []T, H, error) {
+	var zero H
 	if !resume {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
-			return nil, nil, progressHeader{}, err
+			return nil, nil, zero, err
 		}
-		w := &progressWriter{file: file, hashes: map[string]string{}}
-		if err := w.writeLine(want); err != nil {
+		if err := appendJSONLLine(file, want); err != nil {
 			_ = file.Close()
-			return nil, nil, progressHeader{}, err
+			return nil, nil, zero, err
 		}
-		return w, nil, want, nil
+		return file, nil, want, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, progressHeader{}, err
+		return nil, nil, zero, err
 	}
-	header, done, keep, err := readProgress(raw)
+	header, done, keep, err := readJSONLProgress[H, T](raw, kindOf, wantKind, badHeaderMsg, corruptLineFmt)
 	if err != nil {
-		return nil, nil, progressHeader{}, fmt.Errorf("进度文件 %s：%w", path, err)
+		return nil, nil, zero, fmt.Errorf("进度文件 %s：%w", path, err)
 	}
-	if diffs := header.differences(want); len(diffs) > 0 {
-		return nil, nil, progressHeader{}, fmt.Errorf("进度文件 %s 的头和本次参数不一致，不能续跑：%s", path, strings.Join(diffs, "；"))
+	if diffs := diffsOf(header, want); len(diffs) > 0 {
+		return nil, nil, zero, fmt.Errorf(mismatchFmt, path, strings.Join(diffs, "；"))
 	}
 	if keep < len(raw) {
 		if err := os.Truncate(path, int64(keep)); err != nil {
-			return nil, nil, progressHeader{}, err
+			return nil, nil, zero, err
 		}
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return nil, nil, progressHeader{}, err
+		return nil, nil, zero, err
 	}
-	w := &progressWriter{file: file, hashes: map[string]string{}}
-	for _, result := range done {
-		w.hashes[result.ID] = result.PromptHash
-	}
-	return w, done, header, nil
+	return file, done, header, nil
 }
 
-// readProgress 解析进度文件内容：头、已完成的结果，和可保留的字节数。
-// 最后一行没有换行结尾或解析不了就是写了一半，丢弃（keep 停在它前面）；中间的坏行说明文件被改过，报错。
-func readProgress(raw []byte) (header progressHeader, done []eval.CaseResult, keep int, err error) {
+// readJSONLProgress 解析 jsonl 进度文件内容：头、已完成条目和可保留的字节数。
+// 最后一行没有换行结尾或解析不了就是写了一半，丢弃（keep 停在它前面）；中间的坏行报错。
+func readJSONLProgress[H, T any](raw []byte, kindOf func(H) string, wantKind, badHeaderMsg, corruptLineFmt string) (header H, done []T, keep int, err error) {
 	for pos, first := 0, true; pos < len(raw); first = false {
 		end := bytes.IndexByte(raw[pos:], '\n')
 		if end < 0 {
@@ -156,18 +157,18 @@ func readProgress(raw []byte) (header progressHeader, done []eval.CaseResult, ke
 		line := raw[pos : pos+end]
 		last := pos+end+1 == len(raw)
 		if first {
-			if err := json.Unmarshal(line, &header); err != nil || header.Kind != progressKind {
-				return header, nil, 0, errors.New("第一行不是 aieval 进度文件的头")
+			if err := json.Unmarshal(line, &header); err != nil || kindOf(header) != wantKind {
+				return header, nil, 0, errors.New(badHeaderMsg)
 			}
 		} else {
-			var result eval.CaseResult
-			if err := json.Unmarshal(line, &result); err != nil {
+			var item T
+			if err := json.Unmarshal(line, &item); err != nil {
 				if last {
 					break
 				}
-				return header, nil, 0, fmt.Errorf("第 %d 行解析失败（不是最后一行，文件被改过）：%w", len(done)+2, err)
+				return header, nil, 0, fmt.Errorf(corruptLineFmt, len(done)+2, err)
 			}
-			done = append(done, result)
+			done = append(done, item)
 		}
 		pos += end + 1
 		keep = pos
@@ -178,15 +179,41 @@ func readProgress(raw []byte) (header progressHeader, done []eval.CaseResult, ke
 	return header, done, keep, nil
 }
 
-func (w *progressWriter) writeLine(value any) error {
+func appendJSONLLine(file *os.File, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	if _, err := w.file.Write(append(raw, '\n')); err != nil {
+	if _, err := file.Write(append(raw, '\n')); err != nil {
 		return err
 	}
-	return w.file.Sync()
+	return file.Sync()
+}
+
+// openProgress 打开进度文件。不续跑时新建并写头；续跑时读头、和本次参数 want 比对（不同就报错说明哪项不同），
+// 丢掉最后一行写了一半的坏行（并把文件截到最后一条完整记录之后），返回已完成的结果和文件头里的开始时间。
+func openProgress(path string, resume bool, want progressHeader) (*progressWriter, []eval.CaseResult, progressHeader, error) {
+	if err := checkProgressFlags(path, resume, "", ""); err != nil {
+		return nil, nil, progressHeader{}, err
+	}
+	want.Kind, want.Version = progressKind, progressVersion
+	file, done, header, err := openJSONLProgress[progressHeader, eval.CaseResult](
+		path, resume, want,
+		func(h progressHeader) string { return h.Kind },
+		progressKind,
+		func(h, w progressHeader) []string { return h.differences(w) },
+		"第一行不是 aieval 进度文件的头",
+		"第 %d 行解析失败（不是最后一行，文件被改过）：%w",
+		"进度文件 %s 的头和本次参数不一致，不能续跑：%s",
+	)
+	if err != nil {
+		return nil, nil, progressHeader{}, err
+	}
+	w := &progressWriter{file: file, hashes: map[string]string{}}
+	for _, result := range done {
+		w.hashes[result.ID] = result.PromptHash
+	}
+	return w, done, header, nil
 }
 
 // Record 落盘一个新跑完的任务；同一用例的提示词指纹和之前记下的不同时报错，不写入。
@@ -197,7 +224,7 @@ func (w *progressWriter) Record(result eval.CaseResult) error {
 		return fmt.Errorf("提示词指纹和进度文件里这条用例之前的不同（%s → %s）：中途改了提示词或工具集，不能接着跑", shortHash(before), shortHash(result.PromptHash))
 	}
 	w.hashes[result.ID] = result.PromptHash
-	return w.writeLine(result)
+	return appendJSONLLine(w.file, result)
 }
 
 // Close 关闭进度文件。

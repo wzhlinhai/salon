@@ -50,37 +50,20 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 				missing = append(missing, id)
 			}
 		}
-		named, err := q.ListCustomersNamedInText(ctx, dbgen.ListCustomersNamedInTextParams{StoreID: b.storeID, Body: text})
+		staff, err := loadStaffNameSet(ctx, q, b.storeID)
 		if err != nil {
 			return err
 		}
-		for _, row := range named {
-			// SQL 的子串匹配只是粗筛；整词和 UUID 的规则在 ai.NameInText，和替换共用。
-			if !have[row.ID] && row.Name != nil && ai.NameInText(text, *row.Name) {
-				have[row.ID] = true
-				missing = append(missing, row.ID)
-			}
-		}
-		// 只用别名提到的顾客（「张姐」）同样分配代号；和姓名一样，SQL 只是粗筛，整词规则交给 ai.NameInText。
-		staff, err := b.staffNameSet(ctx, q)
+		mentioned, err := findCustomersMentionedInText(ctx, q, b.storeID, text, staff, have)
 		if err != nil {
 			return err
 		}
-		aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: b.storeID, Body: text})
-		if err != nil {
-			return err
-		}
-		for _, row := range aliased {
-			if !have[row.CustomerID] && !staff[strings.ToLower(row.Alias)] && ai.NameInText(text, row.Alias) {
-				have[row.CustomerID] = true
-				missing = append(missing, row.CustomerID)
-			}
-		}
+		missing = append(missing, mentioned...)
 		known := make([]uuid.UUID, 0, len(rows)+len(missing))
 		for _, row := range rows {
 			known = append(known, row.CustomerID)
 		}
-		names, err := b.names(ctx, q, append(known, missing...))
+		names, err := loadCustomerNamesByIDs(ctx, q, b.storeID, append(known, missing...))
 		if err != nil {
 			return err
 		}
@@ -97,7 +80,11 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 			}
 			rows = append(rows, dbgen.ListAICustomerCodesRow{CustomerID: id, Code: code})
 		}
-		aliases, err := b.aliases(ctx, q, names, staff)
+		customerIDs := make([]uuid.UUID, 0, len(names))
+		for id := range names {
+			customerIDs = append(customerIDs, id)
+		}
+		aliases, err := loadCustomerAliasesByIDs(ctx, q, b.storeID, customerIDs, staff)
 		if err != nil {
 			return err
 		}
@@ -110,9 +97,9 @@ func (b customerCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text str
 	return out, err
 }
 
-// staffNameSet 是本店员工姓名和别名（小写）的集合：员工名放行优先，顾客别名和它们相同时不进代号字典。
-func (b customerCodeBook) staffNameSet(ctx context.Context, q *dbgen.Queries) (map[string]bool, error) {
-	names, err := q.ListStaffNames(ctx, b.storeID)
+// loadStaffNameSet 是本店员工姓名和别名（小写、去首尾空白）的集合：员工名放行优先，顾客别名和它们相同时不进代号字典。
+func loadStaffNameSet(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) (map[string]bool, error) {
+	names, err := q.ListStaffNames(ctx, storeID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,22 +110,65 @@ func (b customerCodeBook) staffNameSet(ctx context.Context, q *dbgen.Queries) (m
 	return out, nil
 }
 
-// aliases 读这些顾客的别名（names 的键就是已确认是本店顾客的编号）；和本店员工姓名或别名相同的（不分大小写）不要。
-func (b customerCodeBook) aliases(ctx context.Context, q *dbgen.Queries, names map[uuid.UUID]string, staff map[string]bool) (map[uuid.UUID][]string, error) {
-	out := map[uuid.UUID][]string{}
-	ids := make([]uuid.UUID, 0, len(names))
-	for id := range names {
-		ids = append(ids, id)
+// findCustomersMentionedInText 找出 text 中按姓名或别名提到的、尚未在 have 中的本店顾客编号，并记入 have。
+func findCustomersMentionedInText(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, text string, staff map[string]bool, have map[uuid.UUID]bool) ([]uuid.UUID, error) {
+	var found []uuid.UUID
+	named, err := q.ListCustomersNamedInText(ctx, dbgen.ListCustomersNamedInTextParams{StoreID: storeID, Body: text})
+	if err != nil {
+		return nil, err
 	}
+	for _, row := range named {
+		// SQL 的子串匹配只是粗筛；整词和 UUID 的规则在 ai.NameInText，和替换共用。
+		if !have[row.ID] && row.Name != nil && ai.NameInText(text, *row.Name) {
+			have[row.ID] = true
+			found = append(found, row.ID)
+		}
+	}
+	aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: storeID, Body: text})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range aliased {
+		if !have[row.CustomerID] && !staff[strings.ToLower(strings.TrimSpace(row.Alias))] && ai.NameInText(text, row.Alias) {
+			have[row.CustomerID] = true
+			found = append(found, row.CustomerID)
+		}
+	}
+	return found, nil
+}
+
+// loadCustomerNamesByIDs 读这些编号里本店顾客的姓名；没有姓名的顾客姓名为空串，不是顾客的编号不在结果里。
+func loadCustomerNamesByIDs(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: b.storeID, Ids: ids})
+	rows, err := q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: storeID, Ids: ids})
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		if staff[strings.ToLower(row.Alias)] {
+		name := ""
+		if row.Name != nil {
+			name = *row.Name
+		}
+		out[row.ID] = name
+	}
+	return out, nil
+}
+
+// loadCustomerAliasesByIDs 读这些顾客的别名；和本店员工姓名或别名相同的（不分大小写）跳过。
+func loadCustomerAliasesByIDs(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, ids []uuid.UUID, staff map[string]bool) (map[uuid.UUID][]string, error) {
+	out := map[uuid.UUID][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: storeID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if staff[strings.ToLower(strings.TrimSpace(row.Alias))] {
 			continue
 		}
 		out[row.CustomerID] = append(out[row.CustomerID], row.Alias)
@@ -162,26 +192,6 @@ func (b customerCodeBook) ownerID() uuid.UUID {
 		return *b.conversationID
 	}
 	return *b.sessionID
-}
-
-// names 读这些编号里本店顾客的姓名；没有姓名的顾客姓名为空串，不是顾客的编号不在结果里。
-func (b customerCodeBook) names(ctx context.Context, q *dbgen.Queries, ids []uuid.UUID) (map[uuid.UUID]string, error) {
-	out := map[uuid.UUID]string{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	rows, err := q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: b.storeID, Ids: ids})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		name := ""
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out[row.ID] = name
-	}
-	return out, nil
 }
 
 // deidentify 把发往外部模型的模型包上去标识（ai.Deidentify）：代号账本归属这次运行的会话，员工对话事件则归属那个对话。

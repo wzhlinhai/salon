@@ -98,23 +98,9 @@ func FormatReportMarkdown(report Report) string {
 	if u := report.Aggregates.Usage; u.InputTokens != nil || u.OutputTokens != nil {
 		fmt.Fprintf(&b, "\n### Tokens & Cost\n\n")
 		fmt.Fprintf(&b, "| Input | Cached Input | Cache Hit | Output | Est. Cost |\n|---:|---:|---:|---:|---:|\n")
-		inStr, cachedStr, hitStr, outStr, costStr := "—", "—", "—", "—", "—"
-		if u.InputTokens != nil {
-			inStr = fmt.Sprintf("%d", *u.InputTokens)
-		}
-		if u.CachedInputTokens != nil {
-			cachedStr = fmt.Sprintf("%d", *u.CachedInputTokens)
-		}
-		if u.CacheHitRate != nil {
-			hitStr = fmt.Sprintf("%.1f%%", *u.CacheHitRate*100)
-		}
-		if u.OutputTokens != nil {
-			outStr = fmt.Sprintf("%d", *u.OutputTokens)
-		}
-		if u.EstimatedCost != nil {
-			costStr = "¥" + *u.EstimatedCost
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", inStr, cachedStr, hitStr, outStr, costStr)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
+			mdOptInt(u.InputTokens), mdOptInt(u.CachedInputTokens), mdDim(u.CacheHitRate, false),
+			mdOptInt(u.OutputTokens), mdOptCost(u.EstimatedCost))
 	}
 
 	return b.String()
@@ -149,7 +135,7 @@ func FormatComparisonMarkdown(oldPath, newPath string, comparison Comparison, ve
 		fmt.Fprintf(&b, "| Dimension | Metric | Before | After | Delta |\n|---|---|---:|---:|---:|\n")
 		for _, d := range comparison.Dimensions {
 			fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s |\n",
-				d.Dimension, d.Metric, mdDimValue(d.Old), mdDimValue(d.New), mdDimDelta(d.Delta))
+				d.Dimension, d.Metric, mdDim(d.Old, false), mdDim(d.New, false), mdDim(d.Delta, true))
 		}
 	}
 
@@ -181,14 +167,28 @@ func FormatComparisonMarkdown(oldPath, newPath string, comparison Comparison, ve
 		fmt.Fprintf(&b, "| Metric | Before | After | Delta | Span | Verdict |\n|---|---:|---:|---:|---:|---|\n")
 		for _, row := range verdict.Rows {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
-				MetricLabel(row.Key), mdNoiseValue(row.Key, row.Old, row.Missing == "旧报告"),
-				mdNoiseValue(row.Key, row.New, row.Missing == "新报告"),
-				mdNoiseDelta(row.Key, row.Delta, row.Missing != ""),
-				mdNoiseValue(row.Key, row.Span, row.Verdict == VerdictNoBaseline), row.Verdict)
+				MetricLabel(row.Key), mdNoise(row.Key, row.Old, row.Missing == "旧报告", false),
+				mdNoise(row.Key, row.New, row.Missing == "新报告", false),
+				mdNoise(row.Key, row.Delta, row.Missing != "", true),
+				mdNoise(row.Key, row.Span, row.Verdict == VerdictNoBaseline, false), row.Verdict)
 		}
 	}
 
 	return b.String()
+}
+
+func mdOptInt(v *int64) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%d", *v)
+}
+
+func mdOptCost(v *string) string {
+	if v == nil {
+		return "—"
+	}
+	return "¥" + *v
 }
 
 func mdPassK(pk *PassK) string {
@@ -198,36 +198,28 @@ func mdPassK(pk *PassK) string {
 	return fmt.Sprintf("%d/%d (%.1f%%)", pk.AllPass, pk.Cases, pk.AllPassRate*100)
 }
 
-func mdNoiseValue(key string, v float64, missing bool) string {
+func mdNoise(key string, v float64, missing, signed bool) string {
 	if missing {
 		return "—"
 	}
 	if IsRate(key) {
+		if signed {
+			return fmt.Sprintf("%+.1f%%", v*100)
+		}
 		return fmt.Sprintf("%.1f%%", v*100)
+	}
+	if signed {
+		return fmt.Sprintf("%+.0f", v)
 	}
 	return fmt.Sprintf("%.0f", v)
 }
 
-func mdNoiseDelta(key string, v float64, missing bool) string {
-	if missing {
-		return "—"
-	}
-	if IsRate(key) {
-		return fmt.Sprintf("%+.1f%%", v*100)
-	}
-	return fmt.Sprintf("%+.0f", v)
-}
-
-func mdDimValue(v *float64) string {
+func mdDim(v *float64, signed bool) string {
 	if v == nil {
 		return "—"
+	}
+	if signed {
+		return fmt.Sprintf("%+.1f%%", *v*100)
 	}
 	return fmt.Sprintf("%.1f%%", *v*100)
-}
-
-func mdDimDelta(v *float64) string {
-	if v == nil {
-		return "—"
-	}
-	return fmt.Sprintf("%+.1f%%", *v*100)
 }

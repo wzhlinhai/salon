@@ -499,19 +499,9 @@ func notifyAlert(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 }
 
 // aiAlertEvent 报告事件是不是 AI 告警检查的周期事件。
-func aiAlertEvent(event dbgen.AiInboxEvent) bool {
-	if event.Kind != EventPeriodicDue {
-		return false
-	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	return json.Unmarshal(event.Payload, &payload) == nil && payload.PeriodicKey == AIAlertCheck
-}
+func aiAlertEvent(event dbgen.AiInboxEvent) bool { return periodicKeyOf(event) == AIAlertCheck }
 
-func allAIAlertEvents(events []dbgen.AiInboxEvent) bool {
-	return len(events) > 0 && !slices.ContainsFunc(events, func(e dbgen.AiInboxEvent) bool { return !aiAlertEvent(e) })
-}
+func allAIAlertEvents(events []dbgen.AiInboxEvent) bool { return allEventsMatch(events, aiAlertEvent) }
 
 // alignAIAlertTimer 每轮把门店收件箱的 AI 告警检查定时器对齐到每小时整点：due_at 是严格晚于现在的下一个整点。
 func alignAIAlertTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {

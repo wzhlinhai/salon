@@ -2,7 +2,6 @@ package storeai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -87,9 +86,7 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 
 	var next dbgen.AiRequest
 	if !originalActive {
-		if target, ok := store.managerTarget(original); ok {
-			next, err = reassignHandover(ctx, q, now, request, target)
-		} else if target, ok := store.ownerTarget(original); ok {
+		if target, ok := store.managerOrOwnerTarget(original); ok {
 			next, err = reassignHandover(ctx, q, now, request, target)
 		} else {
 			return HandoverResult{}, ErrNoHandoverTarget
@@ -97,11 +94,7 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 	} else {
 		switch {
 		case nearDue:
-			if managerOrOwner {
-				next, err = remind()
-			} else if target, ok := store.managerTarget(original); ok {
-				next, err = reassignHandover(ctx, q, now, request, target)
-			} else if target, ok := store.ownerTarget(original); ok {
+			if target, ok := store.managerOrOwnerTarget(original); !managerOrOwner && ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else {
 				next, err = remind()
@@ -115,9 +108,7 @@ func NextHandover(ctx context.Context, q *dbgen.Queries, now time.Time, requestI
 				return HandoverResult{}, historyErr
 			} else if target, ok := store.samePositionTarget(request.ToStaffID, excluded); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
-			} else if target, ok := store.managerTarget(original); ok {
-				next, err = reassignHandover(ctx, q, now, request, target)
-			} else if target, ok := store.ownerTarget(original); ok {
+			} else if target, ok := store.managerOrOwnerTarget(original); ok {
 				next, err = reassignHandover(ctx, q, now, request, target)
 			} else {
 				next, err = remind()
@@ -294,6 +285,13 @@ func requestHistory(ctx context.Context, q *dbgen.Queries, request dbgen.AiReque
 	return excluded, nil
 }
 
+func (s *handoverStore) managerOrOwnerTarget(original uuid.UUID) (uuid.UUID, bool) {
+	if target, ok := s.managerTarget(original); ok {
+		return target, true
+	}
+	return s.ownerTarget(original)
+}
+
 func (s *handoverStore) hasOwnerRole(staffID uuid.UUID) bool {
 	for _, roleID := range s.staffRoles[staffID] {
 		if role, ok := s.roles[roleID]; ok && role.IsOwner {
@@ -304,11 +302,7 @@ func (s *handoverStore) hasOwnerRole(staffID uuid.UUID) bool {
 }
 
 func remindRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request dbgen.AiRequest) (dbgen.AiRequest, error) {
-	if _, err := q.GetActiveStaffForShare(ctx, dbgen.GetActiveStaffForShareParams{
-		TenantID: request.TenantID, StoreID: request.StoreID, StaffID: request.ToStaffID,
-	}); errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.AiRequest{}, ErrRecipientNotFound
-	} else if err != nil {
+	if err := lockActiveStaff(ctx, q, request.TenantID, request.StoreID, request.ToStaffID); err != nil {
 		return dbgen.AiRequest{}, err
 	}
 	updated, err := q.IncrementRequestAttempt(ctx, dbgen.IncrementRequestAttemptParams{ID: request.ID, StoreID: request.StoreID})
@@ -318,30 +312,12 @@ func remindRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 	if err != nil {
 		return dbgen.AiRequest{}, err
 	}
-	inbox, err := EnsureInbox(ctx, q, request.StoreID, &updated.ToStaffID)
+	attempt := updated.Attempt
+	payload, err := requestPayloadWithAttempt(updated, &attempt)
 	if err != nil {
 		return dbgen.AiRequest{}, err
 	}
-	body := map[string]any{
-		"request_id": updated.ID,
-		"kind":       updated.Kind,
-		"subject":    map[string]any{"kind": updated.SubjectKind, "id": updated.SubjectID},
-		"options":    requestOptions(updated.Options),
-		"due_at":     nil,
-		"attempt":    updated.Attempt,
-	}
-	if updated.DueAt.Valid {
-		body["due_at"] = updated.DueAt.Time
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return dbgen.AiRequest{}, err
-	}
-	if _, err := Emit(ctx, q, now, EmitInput{
-		TenantID: updated.TenantID, StoreID: updated.StoreID, InboxID: inbox.ID,
-		Kind: EventRequest, SourceKey: fmt.Sprintf("request:%s:remind:%d", updated.ID, updated.Attempt),
-		Subject: Subject{Kind: updated.SubjectKind, ID: updated.SubjectID}, Payload: payload,
-	}); err != nil {
+	if err := emitRequestEvent(ctx, q, now, updated, fmt.Sprintf("request:%s:remind:%d", updated.ID, updated.Attempt), payload); err != nil {
 		return dbgen.AiRequest{}, err
 	}
 	return updated, nil

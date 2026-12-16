@@ -177,71 +177,75 @@ func canonicalWorkbook(parts map[string]*zip.File, budget *prescanBudget) (*zip.
 	return workbook, nil
 }
 
-func readRelationships(f *zip.File, budget *prescanBudget) ([]relationship, error) {
-	rc, counter, err := budget.openPart(f)
+// walkXML 以共享解压预算流式遍历 zip 部件的 XML token，并在 limit > 0 时额外限制单部件字节数。
+func (b *prescanBudget) walkXML(f *zip.File, limit int64, decodeErr func(int64) error, onToken func(xml.Token) error) (int64, error) {
+	rc, counter, err := b.openPart(f)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer func() { _ = rc.Close() }()
-	out := []relationship{}
-	decoder := xml.NewDecoder(counter)
+	var src io.Reader = counter
+	if limit > 0 {
+		src = io.LimitReader(counter, limit+1)
+	}
+	decoder := xml.NewDecoder(src)
 	for {
 		token, err := decoder.Token()
-		if err := budget.charge(counter); err != nil {
-			return nil, err
+		if err := b.charge(counter); err != nil {
+			return counter.n, err
 		}
 		if err == io.EOF {
-			break
+			return counter.n, nil
 		}
 		if err != nil {
-			return nil, badFile(errUnsupportedStructure)
+			return counter.n, decodeErr(counter.n)
 		}
+		if err := onToken(token); err != nil {
+			return counter.n, err
+		}
+	}
+}
+
+func readRelationships(f *zip.File, budget *prescanBudget) ([]relationship, error) {
+	out := []relationship{}
+	_, err := budget.walkXML(f, 0, func(int64) error { return badFile(errUnsupportedStructure) }, func(token xml.Token) error {
 		start, ok := token.(xml.StartElement)
 		if !ok || start.Name.Local != "Relationship" {
-			continue
+			return nil
 		}
 		if len(out) >= maxRelationships {
-			return nil, badFile(errUnsupportedStructure)
+			return badFile(errUnsupportedStructure)
 		}
 		out = append(out, relationship{
 			id:     attrValue(start.Attr, "Id"),
 			kind:   attrValue(start.Attr, "Type"),
 			target: attrValue(start.Attr, "Target"),
 		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func readWorkbookSheets(workbook *zip.File, budget *prescanBudget) ([]sheetRef, error) {
-	rc, counter, err := budget.openPart(workbook)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rc.Close() }()
 	out := []sheetRef{}
-	decoder := xml.NewDecoder(counter)
-	for {
-		token, err := decoder.Token()
-		if err := budget.charge(counter); err != nil {
-			return nil, err
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, badFile(errUnsupportedStructure)
-		}
+	_, err := budget.walkXML(workbook, 0, func(int64) error { return badFile(errUnsupportedStructure) }, func(token xml.Token) error {
 		start, ok := token.(xml.StartElement)
 		if !ok || start.Name.Local != "sheet" {
-			continue
+			return nil
 		}
-		name := attrValue(start.Attr, "name")
-		if name != "" {
+		if name := attrValue(start.Attr, "name"); name != "" {
 			if len(out) >= maxWorkbookSheets {
-				return nil, badFile(errUnsupportedStructure)
+				return badFile(errUnsupportedStructure)
 			}
 			out = append(out, sheetRef{name: name, rid: attrValue(start.Attr, "id")})
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -326,28 +330,14 @@ func attrValue(attrs []xml.Attr, name string) string {
 }
 
 func scanSharedStrings(f *zip.File, budget *prescanBudget) error {
-	rc, counter, err := budget.openPart(f)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rc.Close() }()
-	decoder := xml.NewDecoder(io.LimitReader(counter, MaxSharedStringsBytes+1))
 	inSI, inText := false, false
 	phonetic, length := 0, 0
-	for {
-		token, err := decoder.Token()
-		if err := budget.charge(counter); err != nil {
+	n, err := budget.walkXML(f, MaxSharedStringsBytes, func(n int64) error {
+		if err := checkSharedStringsBytes(n); err != nil {
 			return err
 		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			if err := checkSharedStringsBytes(counter.n); err != nil {
-				return err
-			}
-			return badFile("无法读取 Excel 文件")
-		}
+		return badFile("无法读取 Excel 文件")
+	}, func(token xml.Token) error {
 		switch element := token.(type) {
 		case xml.StartElement:
 			switch element.Name.Local {
@@ -381,8 +371,12 @@ func scanSharedStrings(f *zip.File, budget *prescanBudget) error {
 				inSI, inText, phonetic = false, false, 0
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	return checkSharedStringsBytes(counter.n)
+	return checkSharedStringsBytes(n)
 }
 
 func checkSharedStringsBytes(n int64) error {
@@ -393,12 +387,6 @@ func checkSharedStringsBytes(n int64) error {
 }
 
 func scanWorksheet(f *zip.File, sheet string, budget *prescanBudget) error {
-	rc, counter, err := budget.openPart(f)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rc.Close() }()
-	decoder := xml.NewDecoder(counter)
 	var (
 		row, cellRow                      int64
 		previousColumn, cellColumn        int
@@ -406,17 +394,7 @@ func scanWorksheet(f *zip.File, sheet string, budget *prescanBudget) error {
 		hasContent, inValue, inIS, inText bool
 		phonetic, runes                   int
 	)
-	for {
-		token, err := decoder.Token()
-		if err := budget.charge(counter); err != nil {
-			return err
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return badFile("无法读取 Excel 文件")
-		}
+	_, err := budget.walkXML(f, 0, func(int64) error { return badFile("无法读取 Excel 文件") }, func(token xml.Token) error {
 		switch element := token.(type) {
 		case xml.StartElement:
 			switch element.Name.Local {
@@ -486,8 +464,9 @@ func scanWorksheet(f *zip.File, sheet string, budget *prescanBudget) error {
 				inCell = false
 			}
 		}
-	}
-	return nil
+		return nil
+	})
+	return err
 }
 
 func parseCellColumn(ref string) (int, bool) {

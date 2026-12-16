@@ -3,7 +3,6 @@ package filler
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -25,18 +24,9 @@ type rotationFill struct {
 
 func cloneRotationSlots(in slotfill.RotationSlots) slotfill.RotationSlots {
 	out := in
-	if in.Staff != nil {
-		s := *in.Staff
-		out.Staff = &s
-	}
-	if in.Queue != nil {
-		q := *in.Queue
-		out.Queue = &q
-	}
-	if in.Minutes != nil {
-		m := *in.Minutes
-		out.Minutes = &m
-	}
+	out.Staff = clonePtr(in.Staff)
+	out.Queue = clonePtr(in.Queue)
+	out.Minutes = clonePtr(in.Minutes)
 	return out
 }
 
@@ -92,10 +82,7 @@ func fillRotation(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	default:
 		return nil, &ops.ToolError{Messages: []string{"action 只能是 join、leave、rest 或 end_rest"}}
 	}
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	return finishDraftOrDirect(ctx, env, registry, op, params, f.slots.Utterance, summary)
+	return finishDraftOrDirect(ctx, env, registry, op, params, f.slots.Utterance, pickSummary(f.slots.Summary, summary))
 }
 
 // resolveQueue 解析轮牌队列：给了编号只认它；给了名称按全名→包含在启用队列里找；
@@ -122,19 +109,10 @@ func (f *rotationFill) resolveQueue(ctx context.Context, env ops.Env) error {
 			f.queueID, f.queueName = q.ID, q.Name
 			return nil
 		}
-		term := strings.TrimSpace(ref.Text)
-		var exact, contains []candidate
-		for _, q := range active {
-			switch {
-			case strings.EqualFold(q.Name, term):
-				exact = append(exact, candidate{id: q.ID, label: q.Name})
-			case term != "" && (strings.Contains(strings.ToLower(q.Name), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(q.Name))):
-				contains = append(contains, candidate{id: q.ID, label: q.Name})
-			}
-		}
-		cands := exact
-		if len(cands) == 0 {
-			cands = contains
+		matched := matchByName(active, ref.Text, func(q dbgen.RotationQueue) string { return q.Name })
+		cands := make([]candidate, len(matched))
+		for i, q := range matched {
+			cands[i] = candidate{id: q.ID, label: q.Name}
 		}
 		got := f.pick(ref, "queue", cands, "没找到轮牌队列"+quote(ref.Text)+"，是哪个队列？")
 		if got != nil {
@@ -172,9 +150,7 @@ func (f *rotationFill) resolveQueue(ctx context.Context, env ops.Env) error {
 	}
 	if len(mine) > 1 {
 		f.slots.Queue = &slotfill.FillRef{Text: "轮牌队列"}
-		field := cardField("queue", "轮牌队列", mine)
-		field.Question = f.staffName + "在哪一个轮牌队列里操作？"
-		f.fields = append(f.fields, field)
+		f.addQuestionField("queue", "轮牌队列", f.staffName+"在哪一个轮牌队列里操作？", mine)
 		return nil
 	}
 	if len(active) == 1 {
@@ -187,8 +163,6 @@ func (f *rotationFill) resolveQueue(ctx context.Context, env ops.Env) error {
 		all[i] = candidate{id: q.ID, label: q.Name}
 	}
 	f.slots.Queue = &slotfill.FillRef{Text: "轮牌队列"}
-	field := cardField("queue", "轮牌队列", all)
-	field.Question = "操作哪一个轮牌队列？"
-	f.fields = append(f.fields, field)
+	f.addQuestionField("queue", "轮牌队列", "操作哪一个轮牌队列？", all)
 	return nil
 }

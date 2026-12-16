@@ -944,77 +944,97 @@ func readJSON(path string, value any) error {
 	return nil
 }
 
-func replayArgs(args []string) (cassette, out string, err error) {
+// parsePositionalOutArgs 解析「若干位置文件 + 可选/必填 --out」的子命令参数。
+func parsePositionalOutArgs(args []string, minFiles, maxFiles int, requireOut bool, usageMsg string) ([]string, string, error) {
+	var files []string
+	var out string
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; {
 		case arg == "--out":
 			if i+1 >= len(args) {
-				return "", "", errors.New("--out 需要文件路径")
+				return nil, "", errors.New("--out 需要文件路径")
 			}
 			i++
 			out = args[i]
 		case strings.HasPrefix(arg, "--out="):
 			out = strings.TrimPrefix(arg, "--out=")
 		case strings.HasPrefix(arg, "-"):
-			return "", "", fmt.Errorf("未知参数 %s", arg)
-		case cassette == "":
-			cassette = arg
+			return nil, "", fmt.Errorf("未知参数 %s", arg)
 		default:
-			return "", "", errors.New("usage: aieval replay cassette.json [--out 报告.json]")
+			files = append(files, arg)
 		}
 	}
-	if cassette == "" {
-		return "", "", errors.New("usage: aieval replay cassette.json [--out 报告.json]")
+	if len(files) < minFiles || (maxFiles > 0 && len(files) > maxFiles) || (requireOut && out == "") {
+		return nil, "", errors.New(usageMsg)
 	}
-	return cassette, out, nil
+	return files, out, nil
+}
+
+func replayArgs(args []string) (cassette, out string, err error) {
+	files, out, err := parsePositionalOutArgs(args, 1, 1, false, "usage: aieval replay cassette.json [--out 报告.json]")
+	if err != nil {
+		return "", "", err
+	}
+	return files[0], out, nil
+}
+
+func takeFlagValue(args []string, i *int, flagName, missingErr string) (string, bool, error) {
+	arg := args[*i]
+	if arg == flagName {
+		if *i+1 >= len(args) {
+			return "", true, errors.New(missingErr)
+		}
+		*i++
+		return args[*i], true, nil
+	}
+	if val, ok := strings.CutPrefix(arg, flagName+"="); ok {
+		return val, true, nil
+	}
+	return "", false, nil
 }
 
 func compareArgs(args []string) (files []string, opts compareOptions, err error) {
 	const message = "usage: aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md]"
 	opts.format = "text"
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
-		case arg == "--allow-different-cases":
+		arg := args[i]
+		switch arg {
+		case "--allow-different-cases":
 			opts.allowDifferent = true
-		case arg == "--fail-on-regression":
+			continue
+		case "--fail-on-regression":
 			opts.failOnRegression = true
-		case arg == "--noise":
-			if i+1 >= len(args) {
-				return nil, compareOptions{}, errors.New("--noise 需要文件路径")
-			}
-			i++
-			opts.noisePath = args[i]
-		case strings.HasPrefix(arg, "--noise="):
-			opts.noisePath = strings.TrimPrefix(arg, "--noise=")
-		case arg == "--format":
-			if i+1 >= len(args) {
-				return nil, compareOptions{}, errors.New("--format 需要取值（text、json 或 md）")
-			}
-			i++
-			opts.format = args[i]
-		case strings.HasPrefix(arg, "--format="):
-			opts.format = strings.TrimPrefix(arg, "--format=")
-		case arg == "--min-pass-k":
-			if i+1 >= len(args) {
-				return nil, compareOptions{}, errors.New("--min-pass-k 需要 0 到 1 之间的数值")
-			}
-			i++
-			v, parseErr := parsePassKThreshold(args[i])
-			if parseErr != nil {
-				return nil, compareOptions{}, parseErr
-			}
-			opts.minPassK = v
-		case strings.HasPrefix(arg, "--min-pass-k="):
-			v, parseErr := parsePassKThreshold(strings.TrimPrefix(arg, "--min-pass-k="))
-			if parseErr != nil {
-				return nil, compareOptions{}, parseErr
-			}
-			opts.minPassK = v
-		case strings.HasPrefix(arg, "-"):
-			return nil, compareOptions{}, fmt.Errorf("未知参数 %s", arg)
-		default:
-			files = append(files, arg)
+			continue
 		}
+		if v, ok, err := takeFlagValue(args, &i, "--noise", "--noise 需要文件路径"); ok {
+			if err != nil {
+				return nil, compareOptions{}, err
+			}
+			opts.noisePath = v
+			continue
+		}
+		if v, ok, err := takeFlagValue(args, &i, "--format", "--format 需要取值（text、json 或 md）"); ok {
+			if err != nil {
+				return nil, compareOptions{}, err
+			}
+			opts.format = v
+			continue
+		}
+		if v, ok, err := takeFlagValue(args, &i, "--min-pass-k", "--min-pass-k 需要 0 到 1 之间的数值"); ok {
+			if err != nil {
+				return nil, compareOptions{}, err
+			}
+			parsed, parseErr := parsePassKThreshold(v)
+			if parseErr != nil {
+				return nil, compareOptions{}, parseErr
+			}
+			opts.minPassK = parsed
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return nil, compareOptions{}, fmt.Errorf("未知参数 %s", arg)
+		}
+		files = append(files, arg)
 	}
 	if err := checkFormat(opts.format); err != nil {
 		return nil, compareOptions{}, err
@@ -1034,27 +1054,9 @@ func parsePassKThreshold(raw string) (float64, error) {
 }
 
 func rescoreArgs(args []string) (in, out string, err error) {
-	const message = "usage: aieval rescore 报告.json [--out 新报告.json]"
-	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
-		case arg == "--out":
-			if i+1 >= len(args) {
-				return "", "", errors.New("--out 需要文件路径")
-			}
-			i++
-			out = args[i]
-		case strings.HasPrefix(arg, "--out="):
-			out = strings.TrimPrefix(arg, "--out=")
-		case strings.HasPrefix(arg, "-"):
-			return "", "", fmt.Errorf("未知参数 %s", arg)
-		case in == "":
-			in = arg
-		default:
-			return "", "", errors.New(message)
-		}
+	files, out, err := parsePositionalOutArgs(args, 1, 1, false, "usage: aieval rescore 报告.json [--out 新报告.json]")
+	if err != nil {
+		return "", "", err
 	}
-	if in == "" {
-		return "", "", errors.New(message)
-	}
-	return in, out, nil
+	return files[0], out, nil
 }

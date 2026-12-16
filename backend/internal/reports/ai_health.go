@@ -239,20 +239,16 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	out.Tools = make([]AIHealthTool, 0, len(toolRows))
 	for _, row := range toolRows {
 		errKinds := map[string]int64{}
-		if row.RuleErrors > 0 {
-			errKinds["rule"] = row.RuleErrors
-		}
-		if row.ValidationErrors > 0 {
-			errKinds["validation"] = row.ValidationErrors
-		}
-		if row.PermissionErrors > 0 {
-			errKinds["permission"] = row.PermissionErrors
-		}
-		if row.TimeoutErrors > 0 {
-			errKinds["timeout"] = row.TimeoutErrors
-		}
-		if row.InternalErrors > 0 {
-			errKinds["internal"] = row.InternalErrors
+		for _, pair := range []struct {
+			key string
+			n   int64
+		}{
+			{"rule", row.RuleErrors}, {"validation", row.ValidationErrors},
+			{"permission", row.PermissionErrors}, {"timeout", row.TimeoutErrors}, {"internal", row.InternalErrors},
+		} {
+			if pair.n > 0 {
+				errKinds[pair.key] = pair.n
+			}
 		}
 		out.Tools = append(out.Tools, AIHealthTool{
 			ToolName:   row.ToolName,
@@ -292,19 +288,7 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	if err != nil {
 		return nil, err
 	}
-	var rangeCost int64
-	for _, row := range modelRows {
-		out.LatencyAndCost.InputTokens += row.InputTokens
-		out.LatencyAndCost.CacheHitTokens += row.CachedInputTokens
-		out.LatencyAndCost.OutputTokens += row.OutputTokens
-		if cost, ok := prices.Cost(row.Model, aiusage.Tokens{
-			Input:  row.InputTokens,
-			Cached: row.CachedInputTokens,
-			Output: row.OutputTokens,
-		}); ok {
-			rangeCost += cost
-		}
-	}
+	rangeCost := sumModelUsageCost(modelRows, prices, &out.LatencyAndCost)
 	if out.LatencyAndCost.InputTokens > 0 {
 		cached := min(out.LatencyAndCost.CacheHitTokens, out.LatencyAndCost.InputTokens)
 		out.LatencyAndCost.CacheHitRate = float64(cached) / float64(out.LatencyAndCost.InputTokens)
@@ -312,10 +296,8 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	out.LatencyAndCost.EstimatedCostYuan = costUnitsToYuan(rangeCost)
 
 	if limitYuan := rules.AIDailyCostLimitYuan(); limitYuan > 0 {
-		var todayCost int64
-		if days == 1 {
-			todayCost = rangeCost
-		} else {
+		todayCost := rangeCost
+		if days != 1 {
 			todayRows, err := env.Q.AIUsageByModelBetween(ctx, dbgen.AIUsageByModelBetweenParams{
 				StoreID: storeID,
 				Starts:  pgtype.Timestamptz{Time: todayStart, Valid: true},
@@ -324,15 +306,7 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 			if err != nil {
 				return nil, err
 			}
-			for _, row := range todayRows {
-				if cost, ok := prices.Cost(row.Model, aiusage.Tokens{
-					Input:  row.InputTokens,
-					Cached: row.CachedInputTokens,
-					Output: row.OutputTokens,
-				}); ok {
-					todayCost += cost
-				}
-			}
+			todayCost = sumModelUsageCost(todayRows, prices, nil)
 		}
 		limitCost := float64(int64(limitYuan) * 100 * aiusage.CostPerCent)
 		if limitCost > 0 {
@@ -365,18 +339,9 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	if err != nil {
 		return nil, err
 	}
-	out.OnlineQuality.SampledTurns = onlineSummary.SampledTurns
-	out.OnlineQuality.JudgedTurns = onlineSummary.JudgedTurns
-	if onlineSummary.SampledTurns > 0 {
-		out.OnlineQuality.LoopRate = round4(float64(onlineSummary.LoopTurns) / float64(onlineSummary.SampledTurns))
-		out.OnlineQuality.AvgContextUtilizationPct = math.Round(onlineSummary.AvgContextUtilizationPct*100) / 100
-	}
-	if onlineSummary.JudgedTurns > 0 {
-		faith := round4(onlineSummary.AvgFaithfulness)
-		rel := round4(onlineSummary.AvgRelevancy)
-		out.OnlineQuality.AvgFaithfulness = &faith
-		out.OnlineQuality.AvgRelevancy = &rel
-	}
+	out.OnlineQuality.SampledTurns, out.OnlineQuality.JudgedTurns = onlineSummary.SampledTurns, onlineSummary.JudgedTurns
+	out.OnlineQuality.LoopRate, out.OnlineQuality.AvgContextUtilizationPct, out.OnlineQuality.AvgFaithfulness, out.OnlineQuality.AvgRelevancy =
+		computeOnlineQualityMetrics(onlineSummary.SampledTurns, onlineSummary.JudgedTurns, onlineSummary.LoopTurns, onlineSummary.AvgContextUtilizationPct, onlineSummary.AvgFaithfulness, onlineSummary.AvgRelevancy)
 	trendRows, err := env.Q.AIOnlineEvalDailyTrend(ctx, dbgen.AIOnlineEvalDailyTrendParams{
 		StoreID:  storeID,
 		DateFrom: pgDate(fromDay),
@@ -387,22 +352,16 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 	}
 	out.OnlineQuality.DailyTrend = make([]AIHealthOnlineQualityDay, 0, len(trendRows))
 	for _, row := range trendRows {
-		day := AIHealthOnlineQualityDay{
-			Date:         row.BusinessDate.Time.Format(settings.DateLayout),
-			SampledTurns: row.SampledTurns,
-			JudgedTurns:  row.JudgedTurns,
-		}
-		if row.SampledTurns > 0 {
-			day.LoopRate = round4(float64(row.LoopTurns) / float64(row.SampledTurns))
-			day.AvgContextUtilizationPct = math.Round(row.AvgContextUtilizationPct*100) / 100
-		}
-		if row.JudgedTurns > 0 {
-			faith := round4(row.AvgFaithfulness)
-			rel := round4(row.AvgRelevancy)
-			day.AvgFaithfulness = &faith
-			day.AvgRelevancy = &rel
-		}
-		out.OnlineQuality.DailyTrend = append(out.OnlineQuality.DailyTrend, day)
+		loopRate, avgCtx, faith, rel := computeOnlineQualityMetrics(row.SampledTurns, row.JudgedTurns, row.LoopTurns, row.AvgContextUtilizationPct, row.AvgFaithfulness, row.AvgRelevancy)
+		out.OnlineQuality.DailyTrend = append(out.OnlineQuality.DailyTrend, AIHealthOnlineQualityDay{
+			Date:                     row.BusinessDate.Time.Format(settings.DateLayout),
+			SampledTurns:             row.SampledTurns,
+			JudgedTurns:              row.JudgedTurns,
+			AvgFaithfulness:          faith,
+			AvgRelevancy:             rel,
+			LoopRate:                 loopRate,
+			AvgContextUtilizationPct: avgCtx,
+		})
 	}
 
 	// 7. 补充只读租户隔离聚合（direct_actions、chat p95、proactive 漏斗）
@@ -501,6 +460,37 @@ func queryAIHealthExtra(ctx context.Context, pool *pgxpool.Pool, tenantID, store
 	return out, err
 }
 
+func sumModelUsageCost(rows []dbgen.AIUsageByModelBetweenRow, prices aiusage.Prices, dst *AIHealthLatencyAndCost) int64 {
+	var totalCost int64
+	for _, row := range rows {
+		if dst != nil {
+			dst.InputTokens += row.InputTokens
+			dst.CacheHitTokens += row.CachedInputTokens
+			dst.OutputTokens += row.OutputTokens
+		}
+		if cost, ok := prices.Cost(row.Model, aiusage.Tokens{
+			Input:  row.InputTokens,
+			Cached: row.CachedInputTokens,
+			Output: row.OutputTokens,
+		}); ok {
+			totalCost += cost
+		}
+	}
+	return totalCost
+}
+
+func computeOnlineQualityMetrics(sampled, judged, loops int64, avgCtx, avgFaith, avgRel float64) (loopRate, ctxPct float64, faith, rel *float64) {
+	if sampled > 0 {
+		loopRate = round4(float64(loops) / float64(sampled))
+		ctxPct = math.Round(avgCtx*100) / 100
+	}
+	if judged > 0 {
+		f, r := round4(avgFaith), round4(avgRel)
+		faith, rel = &f, &r
+	}
+	return loopRate, ctxPct, faith, rel
+}
+
 func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
 }
@@ -513,40 +503,31 @@ func costUnitsToYuan(cost int64) float64 {
 	return math.Round(float64(cost)/1e6) / 1e4
 }
 
+var alertHealthLabels = map[string]string{
+	"spend_80":                 "今日 AI 花费达到预算 80%",
+	"spend_100":                "今日 AI 花费达到每日上限",
+	"failed_events":            "近 24 小时 AI 后台事件失败偏多",
+	"retrying_events":          "存在连续失败待最后一次重试的 AI 事件",
+	"draft_rejections":         "近 7 天 AI 草稿被拒绝比例偏高",
+	"answer_latency":           "近 24 小时 AI 对话回复变慢",
+	"memory_nightly_behind":    "AI 记忆夜间整理连续落后",
+	"slotfill_hit_rate":        "近 24 小时填槽一次命中率低于 50%",
+	"direct_action_undo":       "近 24 小时低风险直接执行撤回率偏高",
+	"online_faithfulness_drop": "近 7 个营业日在线抽样平均忠实度低于 80%",
+	"online_relevancy_drop":    "近 7 个营业日在线抽样平均相关性低于 80%",
+	"online_loop_spike":        "近 7 个营业日在线抽样工具重复循环率超过 10%",
+}
+
 // alertHealthDetail 生成严格零隐私的中文告警说明（仅基于指标名与告警轮次，绝不带顾客或员工信息）。
 func alertHealthDetail(metric string, episode int32) string {
-	switch {
-	case metric == "spend_80":
-		return fmt.Sprintf("今日 AI 花费达到预算 80%%（第 %d 次触发）", episode)
-	case metric == "spend_100":
-		return fmt.Sprintf("今日 AI 花费达到每日上限（第 %d 次触发）", episode)
-	case metric == "failed_events":
-		return fmt.Sprintf("近 24 小时 AI 后台事件失败偏多（第 %d 次触发）", episode)
-	case metric == "retrying_events":
-		return fmt.Sprintf("存在连续失败待最后一次重试的 AI 事件（第 %d 次触发）", episode)
-	case metric == "draft_rejections":
-		return fmt.Sprintf("近 7 天 AI 草稿被拒绝比例偏高（第 %d 次触发）", episode)
-	case metric == "answer_latency":
-		return fmt.Sprintf("近 24 小时 AI 对话回复变慢（第 %d 次触发）", episode)
-	case metric == "memory_nightly_behind":
-		return fmt.Sprintf("AI 记忆夜间整理连续落后（第 %d 次触发）", episode)
-	case metric == "slotfill_hit_rate":
-		return fmt.Sprintf("近 24 小时填槽一次命中率低于 50%%（第 %d 次触发）", episode)
-	case metric == "direct_action_undo":
-		return fmt.Sprintf("近 24 小时低风险直接执行撤回率偏高（第 %d 次触发）", episode)
-	case metric == "online_faithfulness_drop":
-		return fmt.Sprintf("近 7 个营业日在线抽样平均忠实度低于 80%%（第 %d 次触发）", episode)
-	case metric == "online_relevancy_drop":
-		return fmt.Sprintf("近 7 个营业日在线抽样平均相关性低于 80%%（第 %d 次触发）", episode)
-	case metric == "online_loop_spike":
-		return fmt.Sprintf("近 7 个营业日在线抽样工具重复循环率超过 10%%（第 %d 次触发）", episode)
-	case strings.HasPrefix(metric, "tool_errors:"):
-		tool := strings.TrimPrefix(metric, "tool_errors:")
+	if label, ok := alertHealthLabels[metric]; ok {
+		return fmt.Sprintf("%s（第 %d 次触发）", label, episode)
+	}
+	if tool, ok := strings.CutPrefix(metric, "tool_errors:"); ok {
 		if !safeAlertToolName.MatchString(tool) || alertDigitRun.MatchString(tool) {
 			tool = "unknown"
 		}
 		return fmt.Sprintf("工具 %s 近 24 小时报错率过高（第 %d 次触发）", tool, episode)
-	default:
-		return fmt.Sprintf("AI 监控指标异常（第 %d 次触发）", episode)
 	}
+	return fmt.Sprintf("AI 监控指标异常（第 %d 次触发）", episode)
 }

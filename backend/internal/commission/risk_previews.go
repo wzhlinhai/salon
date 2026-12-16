@@ -50,8 +50,6 @@ func ruleText(scheme *CommissionSchemeVersionView, source string) string {
 	return "无"
 }
 
-func countText(n int) string { return strconv.Itoa(n) + " 条" }
-
 // previewSaveScheme 复用 planScheme 的全部检查和计算（只读不锁），列出新旧版本的关键比例。
 func previewSaveScheme(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput) (any, error) {
 	plan, err := planScheme(ctx, env, in, false)
@@ -73,7 +71,7 @@ func previewSaveScheme(ctx context.Context, env ops.Env, in *SaveCommissionSchem
 		rows = append(rows, ops.Row(sourceLabel[source], ops.Move(before, after)))
 	}
 	rows = append(rows,
-		ops.Row("覆盖比例", ops.Move(countText(oldOverrides), countText(len(plan.after.Scheme.Overrides)))),
-		ops.Row("不计提成员工", ops.Move(strconv.Itoa(oldExcluded)+" 人", strconv.Itoa(len(plan.after.Scheme.ExcludedStaff))+" 人")))
+		ops.Row("覆盖比例", ops.CountMove(oldOverrides, len(plan.after.Scheme.Overrides), "条")),
+		ops.Row("不计提成员工", ops.CountMove(oldExcluded, len(plan.after.Scheme.ExcludedStaff), "人")))
 	return ops.NewPreview("保存提成方案第 "+strconv.Itoa(int(plan.version))+" 版，"+in.EffectiveFrom+" 起生效", rows...), nil
 }

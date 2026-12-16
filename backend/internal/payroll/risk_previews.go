@@ -21,15 +21,7 @@ func salaryText(salary *BaseSalary) string {
 	if salary.Mode == "guarantee" {
 		mode = "保底"
 	}
-	return mode + " " + ops.Yuan(salary.Amount.Format())
-}
-
-// signedYuan 把有正负的金额写成「+¥50.00」「-¥50.00」。
-func signedYuan(amount string) string {
-	if amount != "" && amount[0] == '-' {
-		return ops.Yuan(amount)
-	}
-	return "+" + ops.Yuan(amount)
+	return mode + " " + ops.YuanOf(salary.Amount)
 }
 
 // previewSetBaseSalary 复用 checkBaseSalary 的全部检查（只读不锁），列出该员工底薪的前后。
@@ -42,7 +34,7 @@ func previewSetBaseSalary(ctx context.Context, env ops.Env, in *SetBaseSalaryInp
 	return ops.NewPreview("设置 "+who.Name+" 从 "+month.String()+" 起的底薪："+salaryText(after),
 		ops.Row("员工", who.Name),
 		ops.Row("生效月", month.String()),
-		ops.Row("底薪", ops.Move(salaryText(old), salaryText(after)))), nil
+		ops.RowMove("底薪", salaryText(old), salaryText(after))), nil
 }
 
 // staffAdjustments 是某员工某结算月现有加减项的合计。
@@ -60,6 +52,14 @@ func staffAdjustments(ctx context.Context, env ops.Env, month payrollmonth.Month
 	return sum, nil
 }
 
+func adjustmentPreview(title, staffName string, month payrollmonth.Month, name string, amount money.Change, before, after money.SignedTotal) *ops.Preview {
+	return ops.NewPreview(title,
+		ops.Row("员工", staffName),
+		ops.Row("结算月", month.String()),
+		ops.Row("加减项", name+" "+ops.SignedYuan(amount.Format())),
+		ops.RowMoveYuan("当月加减项合计", before, after))
+}
+
 // previewAddPayrollAdjustment 复用 checkAdjustment 的全部检查（只读不锁），列出这条加减项和该员工当月加减项合计的前后。
 func previewAddPayrollAdjustment(ctx context.Context, env ops.Env, in *AddPayrollAdjustmentInput) (any, error) {
 	month, who, name, err := checkAdjustment(ctx, env, in, false)
@@ -70,12 +70,8 @@ func previewAddPayrollAdjustment(ctx context.Context, env ops.Env, in *AddPayrol
 	if err != nil {
 		return nil, err
 	}
-	after := before.Add(in.Amount)
-	return ops.NewPreview(month.String()+" 给 "+who.Name+" 加一条「"+name+"」"+signedYuan(in.Amount.Format()),
-		ops.Row("员工", who.Name),
-		ops.Row("结算月", month.String()),
-		ops.Row("加减项", name+" "+signedYuan(in.Amount.Format())),
-		ops.Row("当月加减项合计", ops.Move(ops.Yuan(before.Format()), ops.Yuan(after.Format())))), nil
+	title := month.String() + " 给 " + who.Name + " 加一条「" + name + "」" + ops.SignedYuan(in.Amount.Format())
+	return adjustmentPreview(title, who.Name, month, name, in.Amount, before, before.Add(in.Amount)), nil
 }
 
 // previewDeletePayrollAdjustment 复用 checkDeleteAdjustment 的全部检查（只读不锁），列出被删的加减项和该员工当月加减项合计的前后。
@@ -92,12 +88,8 @@ func previewDeletePayrollAdjustment(ctx context.Context, env ops.Env, in *Delete
 	if err != nil {
 		return nil, err
 	}
-	after := before.Add(money.ChangeFromFen(-view.Amount.Fen()))
-	return ops.NewPreview(month.String()+" 删掉 "+view.Staff.Name+" 的「"+view.Name+"」"+signedYuan(view.Amount.Format()),
-		ops.Row("员工", view.Staff.Name),
-		ops.Row("结算月", month.String()),
-		ops.Row("加减项", view.Name+" "+signedYuan(view.Amount.Format())),
-		ops.Row("当月加减项合计", ops.Move(ops.Yuan(before.Format()), ops.Yuan(after.Format())))), nil
+	title := month.String() + " 删掉 " + view.Staff.Name + " 的「" + view.Name + "」" + ops.SignedYuan(view.Amount.Format())
+	return adjustmentPreview(title, view.Staff.Name, month, view.Name, view.Amount, before, before.Add(money.ChangeFromFen(-view.Amount.Fen()))), nil
 }
 
 // previewLockPayrollMonth 复用 payrollmonth.PeekLock 的全部检查（只读不锁），列出结算月状态的前后和工资表合计。
@@ -110,10 +102,10 @@ func previewLockPayrollMonth(ctx context.Context, env ops.Env, in *MonthInput) (
 	if err != nil {
 		return nil, err
 	}
-	return ops.NewPreview("锁定 "+month.String()+" 的工资和提成，工资合计 "+ops.Yuan(live.Totals.Total.Format()),
-		ops.Row("结算月状态", ops.Move("未锁定", "已锁定")),
+	return ops.NewPreview("锁定 "+month.String()+" 的工资和提成，工资合计 "+ops.YuanOf(live.Totals.Total),
+		ops.RowMove("结算月状态", "未锁定", "已锁定"),
 		ops.Row("员工人数", strconv.Itoa(len(live.Lines))),
-		ops.Row("提成合计", ops.Yuan(live.Totals.CommissionTotal.Format())),
-		ops.Row("加减项合计", ops.Yuan(live.Totals.AdjustmentsTotal.Format())),
-		ops.Row("工资合计", ops.Yuan(live.Totals.Total.Format()))), nil
+		ops.Row("提成合计", ops.YuanOf(live.Totals.CommissionTotal)),
+		ops.Row("加减项合计", ops.YuanOf(live.Totals.AdjustmentsTotal)),
+		ops.Row("工资合计", ops.YuanOf(live.Totals.Total))), nil
 }

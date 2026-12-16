@@ -55,31 +55,23 @@ func (a *businessAccum) add(other *businessAccum) {
 	a.void += other.void
 }
 
+func subAmount(m map[string]money.SignedTotal, method, value string) error {
+	delta, err := change(value)
+	if err != nil {
+		return err
+	}
+	m[method] = m[method].Add(delta.Negate())
+	return nil
+}
+
 func (a *businessAccum) addValue(method, value string) error {
 	return addAmount(a.values, method, value)
 }
-
 func (a *businessAccum) subValue(method, value string) error {
-	delta, err := change(value)
-	if err != nil {
-		return err
-	}
-	a.values[method] = a.values[method].Add(delta.Negate())
-	return nil
+	return subAmount(a.values, method, value)
 }
-
-func (a *businessAccum) addCard(method, value string) error {
-	return addAmount(a.cards, method, value)
-}
-
-func (a *businessAccum) subCard(method, value string) error {
-	delta, err := change(value)
-	if err != nil {
-		return err
-	}
-	a.cards[method] = a.cards[method].Add(delta.Negate())
-	return nil
-}
+func (a *businessAccum) addCard(method, value string) error { return addAmount(a.cards, method, value) }
+func (a *businessAccum) subCard(method, value string) error { return subAmount(a.cards, method, value) }
 
 func getBusinessReport(ctx context.Context, env ops.Env, in *BusinessReportInput) (*BusinessReport, error) {
 	granularity := in.Granularity
@@ -113,30 +105,21 @@ func getBusinessReport(ctx context.Context, env ops.Env, in *BusinessReportInput
 		Note:        businessReportCaliberNote,
 		Rows:        []BusinessReportRow{},
 	}
-	months := map[string]*businessAccum{}
-	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
-		key := dayKey(day)
-		acc := days[key]
-		if acc == nil {
-			acc = newBusinessAccum()
-		}
-		if granularity == "month" {
-			monthKey := day.Format("2006-01")
-			if months[monthKey] == nil {
-				months[monthKey] = newBusinessAccum()
-			}
-			months[monthKey].add(acc)
-		}
-	}
 	if granularity == "day" {
 		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
-			acc := days[dayKey(day)]
-			if acc == nil {
-				acc = newBusinessAccum()
-			}
-			out.Rows = append(out.Rows, finishBusinessRow(dayKey(day), acc))
+			out.Rows = append(out.Rows, finishBusinessRow(dayKey(day), days[dayKey(day)]))
 		}
 	} else {
+		months := map[string]*businessAccum{}
+		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+			if acc := days[dayKey(day)]; acc != nil {
+				monthKey := day.Format("2006-01")
+				if months[monthKey] == nil {
+					months[monthKey] = newBusinessAccum()
+				}
+				months[monthKey].add(acc)
+			}
+		}
 		for month := from; !month.After(to); month = month.AddDate(0, 1, 0) {
 			key := month.Format("2006-01")
 			out.Rows = append(out.Rows, finishBusinessRow(key, months[key]))
@@ -290,31 +273,10 @@ func loadBusinessDays(ctx context.Context, env ops.Env, from, to time.Time) (map
 	}
 	for _, row := range guests {
 		acc := get(row.BusinessDate.Time)
-		total, err := parseShare(row.Total)
-		if err != nil {
+		if err := addGuestShares(&acc.guestTotal, &acc.guestDesig, &acc.guestNot, &acc.guestMale, &acc.guestFemale,
+			row.Total, row.Designated, row.NotDesignated, row.Male, row.Female); err != nil {
 			return nil, err
 		}
-		designated, err := parseShare(row.Designated)
-		if err != nil {
-			return nil, err
-		}
-		notDesignated, err := parseShare(row.NotDesignated)
-		if err != nil {
-			return nil, err
-		}
-		male, err := parseShare(row.Male)
-		if err != nil {
-			return nil, err
-		}
-		female, err := parseShare(row.Female)
-		if err != nil {
-			return nil, err
-		}
-		acc.guestTotal += total
-		acc.guestDesig += designated
-		acc.guestNot += notDesignated
-		acc.guestMale += male
-		acc.guestFemale += female
 	}
 	checkouts, err := env.Q.BusinessCheckoutCounts(ctx, dbgen.BusinessCheckoutCountsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
 	if err != nil {

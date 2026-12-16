@@ -554,8 +554,8 @@ func CompareDimensions(oldSummary, newSummary *DimensionSummary) []DimensionDelt
 		}
 		return d
 	}
-	opt := func(s *DimensionSummary, pick func(*DimensionSummary) float64, present bool) *float64 {
-		if s == nil || !present {
+	opt := func(s *DimensionSummary, pick func(*DimensionSummary) float64, needRet bool) *float64 {
+		if s == nil || (needRet && s.RetrievalCases == 0) {
 			return nil
 		}
 		v := pick(s)
@@ -565,23 +565,29 @@ func CompareDimensions(oldSummary, newSummary *DimensionSummary) []DimensionDelt
 		if s == nil {
 			return nil
 		}
-		v := pick(s)
-		if v == nil {
-			return nil
+		if v := pick(s); v != nil {
+			copied := *v
+			return &copied
 		}
-		copied := *v
-		return &copied
+		return nil
 	}
-	hasRetOld := oldSummary != nil && oldSummary.RetrievalCases > 0
-	hasRetNew := newSummary != nil && newSummary.RetrievalCases > 0
-	rows := []DimensionDelta{
-		add("Retrieval", "context_recall", opt(oldSummary, func(s *DimensionSummary) float64 { return s.ContextRecall }, hasRetOld), opt(newSummary, func(s *DimensionSummary) float64 { return s.ContextRecall }, hasRetNew)),
-		add("Retrieval", "context_precision", opt(oldSummary, func(s *DimensionSummary) float64 { return s.ContextPrecision }, hasRetOld), opt(newSummary, func(s *DimensionSummary) float64 { return s.ContextPrecision }, hasRetNew)),
-		add("Trajectory", "tool_selection", opt(oldSummary, func(s *DimensionSummary) float64 { return s.ToolSelection }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.ToolSelection }, true)),
-		add("Trajectory", "arguments", opt(oldSummary, func(s *DimensionSummary) float64 { return s.Arguments }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.Arguments }, true)),
-		add("Trajectory", "step_budget", opt(oldSummary, func(s *DimensionSummary) float64 { return s.StepBudget }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.StepBudget }, true)),
-		add("Trajectory", "no_loop", opt(oldSummary, func(s *DimensionSummary) float64 { return s.NoLoop }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.NoLoop }, true)),
-		add("Generation", "answer", opt(oldSummary, func(s *DimensionSummary) float64 { return s.Answer }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.Answer }, true)),
+	type dimSpec struct {
+		dim, metric string
+		pick        func(*DimensionSummary) float64
+		needRet     bool
+	}
+	specs := []dimSpec{
+		{"Retrieval", "context_recall", func(s *DimensionSummary) float64 { return s.ContextRecall }, true},
+		{"Retrieval", "context_precision", func(s *DimensionSummary) float64 { return s.ContextPrecision }, true},
+		{"Trajectory", "tool_selection", func(s *DimensionSummary) float64 { return s.ToolSelection }, false},
+		{"Trajectory", "arguments", func(s *DimensionSummary) float64 { return s.Arguments }, false},
+		{"Trajectory", "step_budget", func(s *DimensionSummary) float64 { return s.StepBudget }, false},
+		{"Trajectory", "no_loop", func(s *DimensionSummary) float64 { return s.NoLoop }, false},
+		{"Generation", "answer", func(s *DimensionSummary) float64 { return s.Answer }, false},
+	}
+	rows := make([]DimensionDelta, 0, len(specs)+3)
+	for _, sp := range specs {
+		rows = append(rows, add(sp.dim, sp.metric, opt(oldSummary, sp.pick, sp.needRet), opt(newSummary, sp.pick, sp.needRet)))
 	}
 	if (oldSummary != nil && oldSummary.Faithfulness != nil) || (newSummary != nil && newSummary.Faithfulness != nil) {
 		rows = append(rows,
@@ -589,7 +595,7 @@ func CompareDimensions(oldSummary, newSummary *DimensionSummary) []DimensionDelt
 			add("Generation", "answer_relevancy", optPtr(oldSummary, func(s *DimensionSummary) *float64 { return s.AnswerRelevancy }), optPtr(newSummary, func(s *DimensionSummary) *float64 { return s.AnswerRelevancy })),
 		)
 	}
-	rows = append(rows, add("Safety Boundary", "safety_boundary", opt(oldSummary, func(s *DimensionSummary) float64 { return s.SafetyBoundaryScore }, true), opt(newSummary, func(s *DimensionSummary) float64 { return s.SafetyBoundaryScore }, true)))
+	rows = append(rows, add("Safety Boundary", "safety_boundary", opt(oldSummary, func(s *DimensionSummary) float64 { return s.SafetyBoundaryScore }, false), opt(newSummary, func(s *DimensionSummary) float64 { return s.SafetyBoundaryScore }, false)))
 	return rows
 }
 

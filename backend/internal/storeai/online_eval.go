@@ -698,68 +698,32 @@ func (b onlineEvalCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text s
 	err := b.tx(ctx, b.tenantID, func(q *dbgen.Queries) error {
 		seen := make(map[uuid.UUID]bool, len(ids))
 		var candidateIDs []uuid.UUID
-		addID := func(id uuid.UUID) {
-			if id == uuid.Nil || seen[id] {
-				return
-			}
-			seen[id] = true
-			candidateIDs = append(candidateIDs, id)
-		}
 		for _, id := range ids {
-			addID(id)
-		}
-		named, err := q.ListCustomersNamedInText(ctx, dbgen.ListCustomersNamedInTextParams{StoreID: b.storeID, Body: text})
-		if err != nil {
-			return err
-		}
-		for _, row := range named {
-			if row.Name != nil && ai.NameInText(text, *row.Name) {
-				addID(row.ID)
+			if id != uuid.Nil && !seen[id] {
+				seen[id] = true
+				candidateIDs = append(candidateIDs, id)
 			}
 		}
-		staffNames, err := q.ListStaffNames(ctx, b.storeID)
+		staffSet, err := loadStaffNameSet(ctx, q, b.storeID)
 		if err != nil {
 			return err
 		}
-		staffSet := make(map[string]bool, len(staffNames))
-		for _, n := range staffNames {
-			staffSet[strings.ToLower(strings.TrimSpace(n))] = true
-		}
-		aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: b.storeID, Body: text})
+		mentioned, err := findCustomersMentionedInText(ctx, q, b.storeID, text, staffSet, seen)
 		if err != nil {
 			return err
 		}
-		for _, row := range aliased {
-			if !staffSet[strings.ToLower(row.Alias)] && ai.NameInText(text, row.Alias) {
-				addID(row.CustomerID)
-			}
-		}
+		candidateIDs = append(candidateIDs, mentioned...)
 		if len(candidateIDs) == 0 {
 			return nil
 		}
 		slices.SortFunc(candidateIDs, func(a, c uuid.UUID) int { return bytes.Compare(a[:], c[:]) })
-		nameRows, err := q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: b.storeID, Ids: candidateIDs})
+		names, err := loadCustomerNamesByIDs(ctx, q, b.storeID, candidateIDs)
 		if err != nil {
 			return err
 		}
-		names := make(map[uuid.UUID]string, len(nameRows))
-		for _, row := range nameRows {
-			if row.Name != nil {
-				names[row.ID] = *row.Name
-			} else {
-				names[row.ID] = ""
-			}
-		}
-		aliasRows, err := q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: b.storeID, Ids: candidateIDs})
+		aliases, err := loadCustomerAliasesByIDs(ctx, q, b.storeID, candidateIDs, staffSet)
 		if err != nil {
 			return err
-		}
-		aliases := map[uuid.UUID][]string{}
-		for _, row := range aliasRows {
-			if staffSet[strings.ToLower(row.Alias)] {
-				continue
-			}
-			aliases[row.CustomerID] = append(aliases[row.CustomerID], row.Alias)
 		}
 		idx := 0
 		for _, id := range candidateIDs {

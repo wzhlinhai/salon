@@ -3,13 +3,21 @@ package filler
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
+	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/orders"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
 )
 
@@ -114,14 +122,217 @@ func (o *outcome) activeStaff(ctx context.Context, env ops.Env) ([]dbgen.ListSlo
 	return o.active, nil
 }
 
+func (o *outcome) addQuestionField(path, text, question string, cands []candidate) {
+	field := cardField(path, text, cands)
+	field.Question = question
+	o.fields = append(o.fields, field)
+}
+
+func (o *outcome) addRefQuestion(ref **slotfill.FillRef, defaultText, path, question string, cands []candidate) {
+	if *ref == nil {
+		*ref = &slotfill.FillRef{Text: defaultText}
+	}
+	o.addQuestionField(path, (*ref).Text, question, cands)
+}
+
+// resolveGender 定男客女客：员工说了的为准，其次是顾客档案，再次是新客/未留性别顾客称呼里的明确中文敬称；顾客还没定（要点选）时先不问。
+func (o *outcome) resolveGender(gender *string, customer *dbgen.Customer, customerRef *slotfill.FillRef, newCustomer *slotfill.FillNewCustomer, onCard bool) {
+	if *gender == "" && customer != nil && customer.Gender != nil {
+		*gender = *customer.Gender
+	}
+	if *gender != "" || (customerRef != nil && customer == nil) {
+		return
+	}
+	switch {
+	case newCustomer != nil:
+		*gender = inferGenderFromName(newCustomer.Name)
+	case customer != nil:
+		if customer.Name != nil {
+			*gender = inferGenderFromName(*customer.Name)
+		}
+		if *gender == "" && customerRef != nil {
+			*gender = inferGenderFromName(customerRef.Text)
+		}
+	}
+	if *gender != "" {
+		return
+	}
+	if onCard {
+		o.fields = append(o.fields, slotfill.FillField{Path: "gender", Text: "男客还是女客", Candidates: []slotfill.FillCandidate{{ID: "female", Label: "女客"}, {ID: "male", Label: "男客"}}})
+		return
+	}
+	o.miss("gender", "是男客还是女客？")
+}
+
+func (o *outcome) resolveStaffSlots(ctx context.Context, env ops.Env, list []slotfill.FillStaff, pathFn func(int) string) ([]uuid.UUID, []string, error) {
+	ids := make([]uuid.UUID, len(list))
+	names := make([]string, len(list))
+	for j := range list {
+		got, err := o.staffSlot(ctx, env, &list[j].Who, pathFn(j))
+		if err != nil {
+			return nil, nil, err
+		}
+		if got != nil {
+			ids[j], names[j] = got.id, got.label
+		}
+	}
+	return ids, names, nil
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneFillItems(in []slotfill.FillItem) []slotfill.FillItem {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]slotfill.FillItem, len(in))
+	for i, it := range in {
+		out[i] = slotfill.FillItem{Item: it.Item, Staff: slices.Clone(it.Staff)}
+	}
+	return out
+}
+
+func matchByName[T any](items []T, term string, name func(T) string) []T {
+	term = strings.TrimSpace(term)
+	lowerTerm := strings.ToLower(term)
+	var exact, contains []T
+	for _, item := range items {
+		n := name(item)
+		switch {
+		case strings.EqualFold(n, term):
+			exact = append(exact, item)
+		case lowerTerm != "" && (strings.Contains(strings.ToLower(n), lowerTerm) || strings.Contains(lowerTerm, strings.ToLower(n))):
+			contains = append(contains, item)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return contains
+}
+
+func loadItemPositions(ctx context.Context, env ops.Env, itemIDs []uuid.UUID) (map[uuid.UUID][]dbgen.ListSlotItemPositionsRow, error) {
+	out := map[uuid.UUID][]dbgen.ListSlotItemPositionsRow{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	rows, err := env.Q.ListSlotItemPositions(ctx, dbgen.ListSlotItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: itemIDs})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ItemID] = append(out[row.ItemID], row)
+	}
+	return out, nil
+}
+
+func staffNameByID(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) {
+	rows, err := env.Q.ListSlotStaff(ctx, dbgen.ListSlotStaffParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	return rows[0].Name, nil
+}
+
+func resolveDesignated(items []orders.OrderItemInput, explicit *bool) bool {
+	if explicit != nil {
+		return *explicit
+	}
+	for _, it := range items {
+		if len(it.Staff) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func conflictDetail(staffName string, c *booking.SlotConflict) string {
+	switch c.Kind {
+	case booking.ConflictWalkin:
+		return staffName + "那时在服务到店顾客，预计 " + c.EndsAt.In(settings.Location).Format("15:04") + " 结束"
+	case booking.KindBlock:
+		return staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有私约占位"
+	default:
+		return staffName + " " + span(c.StartsAt, c.EndsAt) + " 已有预约"
+	}
+}
+
+func appointmentBusinessDays(ctx context.Context, env ops.Env, rows []dbgen.Appointment, on *string) ([]time.Time, error) {
+	if on == nil || len(rows) == 0 {
+		return nil, nil
+	}
+	starts := make([]time.Time, len(rows))
+	for i, row := range rows {
+		starts[i] = row.StartsAt.Time
+	}
+	return settings.BusinessDates(ctx, env.Q, env.Caller.StoreID, starts)
+}
+
+func cardBalanceCandidate(row dbgen.ListCustomerCardsRow) candidate {
+	bal := money.Total{}.AddProduct(row.PrincipalAfter, 1).AddProduct(row.BonusAfter, 1)
+	return candidate{id: row.Card.ID, label: row.CardTypeName, hint: "余额 " + bal.Format() + " 元"}
+}
+
+func toJSONMap(v any) (map[string]any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func subClampZero(a, b money.Amount) money.Amount {
+	next, err := a.Apply(money.Amount{}.Sub(b))
+	if err != nil {
+		return money.Amount{}
+	}
+	return next
+}
+
+func truncateSummary(summary string) string {
+	if utf8.RuneCountInString(summary) > 200 {
+		return string([]rune(summary)[:199]) + "…"
+	}
+	return summary
+}
+
+func pickSummary(override, fallback string) string {
+	if override != "" {
+		return override
+	}
+	return fallback
+}
+
+// finishDraft 把解析好的目标操作创建成待确认草稿并返回 StatusDrafted。
+func finishDraft(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, utterance, overrideSummary, fallbackSummary string) (*FillResult, error) {
+	summary := truncateSummary(pickSummary(overrideSummary, fallbackSummary))
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	d, err := drafts.Create(ctx, registry, env, operation, raw, utterance, summary)
+	if err != nil {
+		return nil, err
+	}
+	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+}
+
 // finishDraftOrDirect 把解析好的目标操作变成结果：
 // 只有在员工对话（aidirect.IsChatDirect(ctx)）且目标操作在注册表里声明为低风险（IsLowRisk）时，
 // 才返回 StatusDirect + DirectTarget 交由员工对话直接执行器核对授权并执行；
 // 门店后台运行、卡片提交（submit_fill）或非低风险操作一律走 drafts.Create 创建待确认草稿。
 func finishDraftOrDirect(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, utterance, summary string) (*FillResult, error) {
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
+	summary = truncateSummary(summary)
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return nil, err

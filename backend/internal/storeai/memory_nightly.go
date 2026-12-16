@@ -52,18 +52,10 @@ const (
 )
 
 // memoryNightlyEvent 报告事件是不是夜间整理的周期事件。
-func memoryNightlyEvent(event dbgen.AiInboxEvent) bool {
-	if event.Kind != EventPeriodicDue {
-		return false
-	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	return json.Unmarshal(event.Payload, &payload) == nil && payload.PeriodicKey == MemoryNightly
-}
+func memoryNightlyEvent(event dbgen.AiInboxEvent) bool { return periodicKeyOf(event) == MemoryNightly }
 
 func allMemoryNightlyEvents(events []dbgen.AiInboxEvent) bool {
-	return len(events) > 0 && !slices.ContainsFunc(events, func(e dbgen.AiInboxEvent) bool { return !memoryNightlyEvent(e) })
+	return allEventsMatch(events, memoryNightlyEvent)
 }
 
 // alignMemoryNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到每天 memoryNightlyAt。

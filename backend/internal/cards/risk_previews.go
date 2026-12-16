@@ -34,11 +34,13 @@ func peekCard(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.Card, *Card
 	return row, before, err
 }
 
-func yuan(a money.Amount) string { return ops.Yuan(a.Format()) }
-
-func moveYuan(before, after money.Amount) string { return ops.Move(yuan(before), yuan(after)) }
-
-func addAmounts(a, b money.Amount) (money.Amount, error) { return a.Add(b) }
+func addCardBalance(before, delta money.Amount) (money.Amount, error) {
+	after, err := before.Add(delta)
+	if err != nil {
+		return money.Amount{}, ops.Rule("卡余额超过上限")
+	}
+	return after, nil
+}
 
 func cardName(c *Card) string { return "「" + c.CardTypeName + "」" + kindName(c.Kind) }
 
@@ -61,13 +63,6 @@ func holderName(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) 
 	return "顾客 " + name, nil
 }
 
-func dateText(d *string) string {
-	if d == nil {
-		return "长期有效"
-	}
-	return *d
-}
-
 func previewAdjustCard(ctx context.Context, env ops.Env, in *AdjustCardInput) (any, error) {
 	reason, err := checkAdjustReason(in.Reason)
 	if err != nil {
@@ -87,24 +82,24 @@ func previewAdjustCard(ctx context.Context, env ops.Env, in *AdjustCardInput) (a
 	}
 	rows := []ops.PreviewRow{}
 	if plan.balanceChanged {
-		rows = append(rows, ops.Row("本金", moveYuan(before.Principal, plan.principal)), ops.Row("赠送金", moveYuan(before.Bonus, plan.bonus)))
+		rows = append(rows, ops.RowMoveYuan("本金", before.Principal, plan.principal), ops.RowMoveYuan("赠送金", before.Bonus, plan.bonus))
 	}
 	if plan.pointsChanged {
-		rows = append(rows, ops.Row("积分", itoa(int(before.Points))+" → "+itoa(int(*in.Points))))
+		rows = append(rows, ops.RowMove("积分", itoa(int(before.Points)), itoa(int(*in.Points))))
 	}
 	if plan.expiryChanged {
 		after := (*string)(nil)
 		if plan.expires.Valid {
 			after = new(plan.expires.Time.Format(time.DateOnly))
 		}
-		rows = append(rows, ops.Row("有效期", dateText(before.ExpiresOn)+" → "+dateText(after)))
+		rows = append(rows, ops.RowMove("有效期", ops.DateText(before.ExpiresOn, "长期有效"), ops.DateText(after, "长期有效")))
 	}
 	if plan.typeAfter != nil {
 		target, err := env.Q.GetCardType(ctx, dbgen.GetCardTypeParams{StoreID: env.Caller.StoreID, ID: plan.typeID})
 		if err != nil {
 			return nil, rowError(err)
 		}
-		rows = append(rows, ops.Row("卡类型", before.CardTypeName+" → "+target.Name))
+		rows = append(rows, ops.RowMove("卡类型", before.CardTypeName, target.Name))
 	}
 	names := map[uuid.UUID]string{}
 	for _, item := range before.Items {
@@ -116,7 +111,7 @@ func previewAdjustCard(ctx context.Context, env ops.Env, in *AdjustCardInput) (a
 	rows = append(rows, ops.Row("原因", reason))
 	title := "更正" + who + "的" + cardName(before)
 	if plan.balanceChanged {
-		title += "：本金 " + moveYuan(before.Principal, plan.principal) + "，赠送金 " + moveYuan(before.Bonus, plan.bonus)
+		title += "：本金 " + ops.MoveYuan(before.Principal, plan.principal) + "，赠送金 " + ops.MoveYuan(before.Bonus, plan.bonus)
 	}
 	return ops.NewPreview(title, rows...), nil
 }
@@ -142,20 +137,20 @@ func previewRefundCard(ctx context.Context, env ops.Env, in *RefundCardInput) (a
 		return nil, err
 	}
 	rows := []ops.PreviewRow{
-		ops.Row("本金", ops.Move(yuan(before.Principal), "¥0.00")),
-		ops.Row("赠送金", ops.Move(yuan(before.Bonus), "¥0.00")),
+		ops.RowMove("本金", ops.YuanOf(before.Principal), "¥0.00"),
+		ops.RowMove("赠送金", ops.YuanOf(before.Bonus), "¥0.00"),
 	}
 	for _, item := range quote.Items {
-		rows = append(rows, ops.Row(item.Item.Name+" 剩余购买次数", itoa(int(item.PaidRemaining))+" → 0，折退 "+yuan(item.Amount)))
+		rows = append(rows, ops.Row(item.Item.Name+" 剩余购买次数", itoa(int(item.PaidRemaining))+" → 0，折退 "+ops.YuanOf(item.Amount)))
 	}
 	if quote.BonusDeducted.Cmp(money.Amount{}) > 0 {
-		rows = append(rows, ops.Row("扣回已用赠送金", "-"+yuan(quote.BonusDeducted)))
+		rows = append(rows, ops.Row("扣回已用赠送金", "-"+ops.YuanOf(quote.BonusDeducted)))
 	}
 	if quote.FeePercent > 0 {
-		rows = append(rows, ops.Row("手续费（"+itoa(quote.FeePercent)+"%）", "-"+yuan(quote.Fee)))
+		rows = append(rows, ops.Row("手续费（"+itoa(quote.FeePercent)+"%）", "-"+ops.YuanOf(quote.Fee)))
 	}
-	rows = append(rows, ops.Row("实退（"+paymethod.Label(in.Method)+"）", yuan(quote.Amount)), ops.Row("卡状态", "有效 → 已退"))
-	return ops.NewPreview("给"+who+"的"+cardName(before)+"整卡退款 "+yuan(quote.Amount)+"（"+paymethod.Label(in.Method)+"）", rows...), nil
+	rows = append(rows, ops.Row("实退（"+paymethod.Label(in.Method)+"）", ops.YuanOf(quote.Amount)), ops.Row("卡状态", "有效 → 已退"))
+	return ops.NewPreview("给"+who+"的"+cardName(before)+"整卡退款 "+ops.YuanOf(quote.Amount)+"（"+paymethod.Label(in.Method)+"）", rows...), nil
 }
 
 func previewTransferCardBalance(ctx context.Context, env ops.Env, in *TransferCardBalanceInput) (any, error) {
@@ -184,24 +179,24 @@ func previewTransferCardBalance(ctx context.Context, env ops.Env, in *TransferCa
 	}
 	fromPrincipal, _ := from.Principal.Apply(money.Amount{}.Sub(in.Principal))
 	fromBonus, _ := from.Bonus.Apply(money.Amount{}.Sub(in.Bonus))
-	toPrincipal, err := addAmounts(to.Principal, in.Principal)
+	toPrincipal, err := addCardBalance(to.Principal, in.Principal)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
-	toBonus, err := addAmounts(to.Bonus, in.Bonus)
+	toBonus, err := addCardBalance(to.Bonus, in.Bonus)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
-	moved, err := addAmounts(in.Principal, in.Bonus)
+	moved, err := addCardBalance(in.Principal, in.Bonus)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
 	return ops.NewPreview(
-		"把"+fromWho+"的"+cardName(from)+"里 "+yuan(moved)+" 转给"+toWho+"的"+cardName(to),
-		ops.Row("转出卡本金", moveYuan(from.Principal, fromPrincipal)),
-		ops.Row("转出卡赠送金", moveYuan(from.Bonus, fromBonus)),
-		ops.Row("转入卡本金", moveYuan(to.Principal, toPrincipal)),
-		ops.Row("转入卡赠送金", moveYuan(to.Bonus, toBonus)),
+		"把"+fromWho+"的"+cardName(from)+"里 "+ops.YuanOf(moved)+" 转给"+toWho+"的"+cardName(to),
+		ops.RowMoveYuan("转出卡本金", from.Principal, fromPrincipal),
+		ops.RowMoveYuan("转出卡赠送金", from.Bonus, fromBonus),
+		ops.RowMoveYuan("转入卡本金", to.Principal, toPrincipal),
+		ops.RowMoveYuan("转入卡赠送金", to.Bonus, toBonus),
 		ops.Row("原因", reason),
 	), nil
 }
@@ -212,22 +207,11 @@ func salesRows(ctx context.Context, env ops.Env, staffIDs []uuid.UUID, payments 
 	if err != nil {
 		return nil, err
 	}
-	rows := []ops.PreviewRow{ops.Row("业绩归属", joinText(names))}
+	rows := []ops.PreviewRow{ops.Row("业绩归属", ops.JoinNames(names))}
 	for _, p := range payments {
-		rows = append(rows, ops.Row("收款 "+paymethod.Label(p.Method), yuan(p.Amount)))
+		rows = append(rows, ops.Row("收款 "+paymethod.Label(p.Method), ops.YuanOf(p.Amount)))
 	}
 	return rows, nil
-}
-
-func joinText(items []string) string {
-	out := ""
-	for i, item := range items {
-		if i > 0 {
-			out += "、"
-		}
-		out += item
-	}
-	return out
 }
 
 func previewOpenCard(ctx context.Context, env ops.Env, in *OpenCardInput) (any, error) {
@@ -260,7 +244,7 @@ func previewOpenCard(ctx context.Context, env ops.Env, in *OpenCardInput) (any, 
 	}
 	rows := []ops.PreviewRow{}
 	if ct.Kind != CountCard {
-		rows = append(rows, ops.Row("本金", moveYuan(money.Amount{}, in.Principal)), ops.Row("赠送金", moveYuan(money.Amount{}, in.Bonus)))
+		rows = append(rows, ops.RowMoveYuan("本金", money.Amount{}, in.Principal), ops.RowMoveYuan("赠送金", money.Amount{}, in.Bonus))
 	}
 	if ct.Kind != StoredValue {
 		items, err := env.Q.ListCardTypeItems(ctx, []uuid.UUID{ct.ID})
@@ -272,21 +256,13 @@ func previewOpenCard(ctx context.Context, env ops.Env, in *OpenCardInput) (any, 
 			rows = append(rows, ops.Row(row.ItemName, "0 → 购买 "+itoa(int(x.PaidCount))+" 次，赠送 "+itoa(int(x.GiftCount))+" 次"))
 		}
 	}
-	rows = append(rows, ops.Row("应收", yuan(moneyOf(expected))))
+	rows = append(rows, ops.Row("应收", ops.YuanOf(expected)))
 	sales, err := salesRows(ctx, env, in.SalesStaffIDs, in.Payments)
 	if err != nil {
 		return nil, err
 	}
 	rows = append(rows, sales...)
-	return ops.NewPreview("给"+who+"开「"+ct.Name+"」"+kindName(ct.Kind)+"，收款 "+ops.Yuan(expected.Format()), rows...), nil
-}
-
-func moneyOf(t money.Total) money.Amount {
-	var a money.Amount
-	if err := a.Scan(t.Format()); err != nil {
-		return money.Amount{}
-	}
-	return a
+	return ops.NewPreview("给"+who+"开「"+ct.Name+"」"+kindName(ct.Kind)+"，收款 "+ops.YuanOf(expected), rows...), nil
 }
 
 func previewRechargeCard(ctx context.Context, env ops.Env, in *RechargeInput) (any, error) {
@@ -307,15 +283,15 @@ func previewRechargeCard(ctx context.Context, env ops.Env, in *RechargeInput) (a
 	if err != nil {
 		return nil, err
 	}
-	principal, err := addAmounts(before.Principal, in.Principal)
+	principal, err := addCardBalance(before.Principal, in.Principal)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
-	bonus, err := addAmounts(before.Bonus, in.Bonus)
+	bonus, err := addCardBalance(before.Bonus, in.Bonus)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
-	rows := []ops.PreviewRow{ops.Row("本金", moveYuan(before.Principal, principal)), ops.Row("赠送金", moveYuan(before.Bonus, bonus))}
+	rows := []ops.PreviewRow{ops.RowMoveYuan("本金", before.Principal, principal), ops.RowMoveYuan("赠送金", before.Bonus, bonus)}
 	target, _, err := pickUpgrade(ctx, env, card, in.Principal, in.Principal, false)
 	if err != nil {
 		return nil, err
@@ -328,7 +304,7 @@ func previewRechargeCard(ctx context.Context, env ops.Env, in *RechargeInput) (a
 		return nil, err
 	}
 	rows = append(rows, sales...)
-	return ops.NewPreview("给"+who+"的"+cardName(before)+"充值本金 "+yuan(in.Principal)+"，赠送 "+yuan(in.Bonus), rows...), nil
+	return ops.NewPreview("给"+who+"的"+cardName(before)+"充值本金 "+ops.YuanOf(in.Principal)+"，赠送 "+ops.YuanOf(in.Bonus), rows...), nil
 }
 
 func previewUpgradeCard(ctx context.Context, env ops.Env, in *UpgradeCardInput) (any, error) {
@@ -361,20 +337,20 @@ func previewUpgradeCard(ctx context.Context, env ops.Env, in *UpgradeCardInput) 
 	if err != nil {
 		return nil, err
 	}
-	principal, err := addAmounts(before.Principal, in.Principal)
+	principal, err := addCardBalance(before.Principal, in.Principal)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
-	bonus, err := addAmounts(before.Bonus, in.Bonus)
+	bonus, err := addCardBalance(before.Bonus, in.Bonus)
 	if err != nil {
-		return nil, ops.Rule("卡余额超过上限")
+		return nil, err
 	}
 	head := []ops.PreviewRow{
-		ops.Row("卡类型", before.CardTypeName+" → "+target.Name),
-		ops.Row("本金", moveYuan(before.Principal, principal)),
-		ops.Row("赠送金", moveYuan(before.Bonus, bonus)),
+		ops.RowMove("卡类型", before.CardTypeName, target.Name),
+		ops.RowMoveYuan("本金", before.Principal, principal),
+		ops.RowMoveYuan("赠送金", before.Bonus, bonus),
 	}
-	return ops.NewPreview("给"+who+"的"+cardName(before)+"补差价 "+yuan(in.Principal)+" 升级为「"+target.Name+"」", append(head, rows...)...), nil
+	return ops.NewPreview("给"+who+"的"+cardName(before)+"补差价 "+ops.YuanOf(in.Principal)+" 升级为「"+target.Name+"」", append(head, rows...)...), nil
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

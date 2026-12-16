@@ -2,16 +2,14 @@ package filler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/cards"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/salepayments"
@@ -32,47 +30,20 @@ type cardFill struct {
 
 func cloneCardSlots(in slotfill.CardSlots) slotfill.CardSlots {
 	out := in
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
-	if in.CardType != nil {
-		ct := *in.CardType
-		out.CardType = &ct
-	}
-	if in.Card != nil {
-		c := *in.Card
-		out.Card = &c
-	}
-	if in.Principal != nil {
-		p := *in.Principal
-		out.Principal = &p
-	}
-	if in.Bonus != nil {
-		b := *in.Bonus
-		out.Bonus = &b
-	}
-	if len(in.SalesStaff) > 0 {
-		out.SalesStaff = append([]slotfill.FillRef(nil), in.SalesStaff...)
-	}
+	out.Customer = clonePtr(in.Customer)
+	out.CardType = clonePtr(in.CardType)
+	out.Card = clonePtr(in.Card)
+	out.Principal = clonePtr(in.Principal)
+	out.Bonus = clonePtr(in.Bonus)
+	out.SalesStaff = slices.Clone(in.SalesStaff)
 	if len(in.Payments) > 0 {
 		out.Payments = make([]slotfill.FillSalePayment, len(in.Payments))
 		for i, p := range in.Payments {
-			out.Payments[i] = p
-			if p.Amount != nil {
-				a := *p.Amount
-				out.Payments[i].Amount = &a
-			}
+			out.Payments[i] = slotfill.FillSalePayment{Method: p.Method, Amount: clonePtr(p.Amount)}
 		}
 	}
-	if in.Points != nil {
-		pt := *in.Points
-		out.Points = &pt
-	}
-	if in.ExpiresOn != nil {
-		ex := *in.ExpiresOn
-		out.ExpiresOn = &ex
-	}
+	out.Points = clonePtr(in.Points)
+	out.ExpiresOn = clonePtr(in.ExpiresOn)
 	return out
 }
 
@@ -277,19 +248,7 @@ func (f *cardFill) resolveCardType(ctx context.Context, env ops.Env, required bo
 		return nil
 	}
 	term := strings.TrimSpace(ref.Text)
-	var exact, contains []dbgen.CardType
-	for _, ct := range active {
-		switch {
-		case strings.EqualFold(ct.Name, term):
-			exact = append(exact, ct)
-		case term != "" && (strings.Contains(strings.ToLower(ct.Name), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(ct.Name))):
-			contains = append(contains, ct)
-		}
-	}
-	matched := exact
-	if len(matched) == 0 {
-		matched = contains
-	}
+	matched := matchByName(active, term, func(ct dbgen.CardType) string { return ct.Name })
 	switch len(matched) {
 	case 0:
 		f.miss("card_type", "没找到启用的卡类型"+quote(term)+"，开哪种卡？")
@@ -302,9 +261,7 @@ func (f *cardFill) resolveCardType(ctx context.Context, env ops.Env, required bo
 		for i, ct := range matched {
 			cands[i] = candidate{id: ct.ID, label: ct.Name}
 		}
-		field := cardField("card_type", ref.Text, cands)
-		field.Question = "选哪一种卡类型？"
-		f.fields = append(f.fields, field)
+		f.addQuestionField("card_type", ref.Text, "选哪一种卡类型？", cands)
 	}
 	return nil
 }
@@ -346,20 +303,8 @@ func filterCustomerCards(candidates []dbgen.ListCustomerCardsRow, ref *slotfill.
 	if term == "" {
 		return candidates
 	}
-	var exact, contains []dbgen.ListCustomerCardsRow
-	for _, row := range candidates {
-		switch {
-		case strings.EqualFold(row.CardTypeName, term):
-			exact = append(exact, row)
-		case strings.Contains(strings.ToLower(row.CardTypeName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(row.CardTypeName)):
-			contains = append(contains, row)
-		}
-	}
-	if len(exact) > 0 {
-		return exact
-	}
-	if len(contains) > 0 {
-		return contains
+	if matched := matchByName(candidates, term, func(row dbgen.ListCustomerCardsRow) string { return row.CardTypeName }); len(matched) > 0 {
+		return matched
 	}
 	if kind := matchCardKindTerm(term); kind != "" {
 		var byKind []dbgen.ListCustomerCardsRow
@@ -459,19 +404,13 @@ func (f *cardFill) resolveCustomerCard(ctx context.Context, env ops.Env) error {
 	default:
 		cands := make([]candidate, len(matched))
 		for i, row := range matched {
-			bal := money.Total{}.AddProduct(row.PrincipalAfter, 1).AddProduct(row.BonusAfter, 1)
-			cands[i] = candidate{id: row.Card.ID, label: row.CardTypeName, hint: "余额 " + bal.Format() + " 元"}
+			cands[i] = cardBalanceCandidate(row)
 		}
-		if f.slots.Card == nil {
-			text := "会员卡"
-			if filterRef != nil && strings.TrimSpace(filterRef.Text) != "" {
-				text = strings.TrimSpace(filterRef.Text)
-			}
-			f.slots.Card = &slotfill.FillRef{Text: text}
+		defaultText := "会员卡"
+		if filterRef != nil && strings.TrimSpace(filterRef.Text) != "" {
+			defaultText = strings.TrimSpace(filterRef.Text)
 		}
-		field := cardField("card", f.slots.Card.Text, cands)
-		field.Question = customerDisplayName(f.customer) + "有多张卡，操作哪一张？"
-		f.fields = append(f.fields, field)
+		f.addRefQuestion(&f.slots.Card, defaultText, "card", customerDisplayName(f.customer)+"有多张卡，操作哪一张？", cands)
 	}
 	return nil
 }
@@ -535,19 +474,5 @@ func buildSalePayments(in []slotfill.FillSalePayment, expected money.Total) ([]s
 }
 
 func (f *cardFill) draftCard(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, summary string) (*FillResult, error) {
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-	d, err := drafts.Create(ctx, registry, env, operation, raw, f.slots.Utterance, summary)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	return finishDraft(ctx, env, registry, operation, params, f.slots.Utterance, f.slots.Summary, summary)
 }

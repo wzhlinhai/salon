@@ -44,26 +44,12 @@ var elevenDigits = regexp.MustCompile(`[0-9]{11}`)
 
 // revisitPeriodicEvent 报告这是不是回访清单的周期事件。
 func revisitPeriodicEvent(event dbgen.AiInboxEvent) bool {
-	if event.Kind != EventPeriodicDue {
-		return false
-	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	return json.Unmarshal(event.Payload, &payload) == nil && payload.PeriodicKey == RevisitList
+	return periodicKeyOf(event) == RevisitList
 }
 
 // onlyRevisitEvents 报告这批事件非空且全是回访清单的周期事件。
 func onlyRevisitEvents(events []dbgen.AiInboxEvent) bool {
-	if len(events) == 0 {
-		return false
-	}
-	for _, event := range events {
-		if !revisitPeriodicEvent(event) {
-			return false
-		}
-	}
-	return true
+	return allEventsMatch(events, revisitPeriodicEvent)
 }
 
 func registerRevisitOps(r *ops.Registry) {
@@ -115,12 +101,12 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 		return out, nil
 	}
 	cooldown := rules.AIRevisitCooldownDays()
-	dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
-	todayDate := pgtype.Date{Time: day, Valid: true}
+	dayStart, dayEnd := dayBounds(day)
+	todayDate := pgDate(day)
 	rows, err := env.Q.ListRevisitCandidates(ctx, dbgen.ListRevisitCandidatesParams{
 		PerStaff: int32(out.PerStaff), CardIdleDays: int32(rules.AIRevisitCardIdleDays()), MaxRows: maxRevisitCandidates + 1, StoreID: storeID, Today: todayDate,
 		LapsedDays: int32(rules.AIRevisitLapsedDays()), CooldownDays: int32(cooldown),
-		TodayStart: timestamp(dayStart), TodayEnd: timestamp(dayStart.AddDate(0, 0, 1)), SelfID: self,
+		TodayStart: timestamp(dayStart), TodayEnd: timestamp(dayEnd), SelfID: self,
 	})
 	if err != nil {
 		return nil, err
@@ -147,13 +133,9 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 		for i, c := range expiring {
 			expIDs[i] = c.CustomerID
 		}
-		facts, err := env.Q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{StoreID: storeID, Today: todayDate, CustomerIds: expIDs})
+		factByCustomer, err := loadRevisitFactsMap(ctx, env.Q, storeID, todayDate, expIDs)
 		if err != nil {
 			return nil, err
-		}
-		factByCustomer := make(map[uuid.UUID]dbgen.ListRevisitFactsRow, len(facts))
-		for _, f := range facts {
-			factByCustomer[f.CustomerID] = f
 		}
 		customers, err := env.Q.GetCustomers(ctx, dbgen.GetCustomersParams{StoreID: storeID, Ids: expIDs})
 		if err != nil {
@@ -268,6 +250,47 @@ func revisitCooldownForReaction(baseCooldown int, reaction string) int {
 	}
 }
 
+func loadRevisitFactsMap(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, today pgtype.Date, customerIDs []uuid.UUID) (map[uuid.UUID]dbgen.ListRevisitFactsRow, error) {
+	facts, err := q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{StoreID: storeID, Today: today, CustomerIds: customerIDs})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]dbgen.ListRevisitFactsRow, len(facts))
+	for _, f := range facts {
+		out[f.CustomerID] = f
+	}
+	return out, nil
+}
+
+// forEachStoreRevisit 遍历门店在 [fromDay, toDay] 期间满足员工过滤条件的回访记录；回调返回 stop=true 时提前结束。
+func forEachStoreRevisit(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, fromDay, toDay time.Time, activeOnly bool, selfID *uuid.UUID, fn func(staffID uuid.UUID, row dbgen.ListMyRevisitsRow) (stop bool, err error)) error {
+	staffRows, err := q.ListStaff(ctx, storeID)
+	if err != nil {
+		return err
+	}
+	for d := fromDay; !d.After(toDay); d = d.AddDate(0, 0, 1) {
+		dateParam := pgDate(d)
+		for _, member := range staffRows {
+			if member.StoreID != storeID || (activeOnly && !member.Active) || (selfID != nil && member.ID != *selfID) {
+				continue
+			}
+			rows, err := q.ListMyRevisits(ctx, dbgen.ListMyRevisitsParams{
+				StoreID: storeID, StaffID: member.ID, BusinessDate: dateParam,
+			})
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				stop, err := fn(member.ID, r)
+				if err != nil || stop {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // recentNotNeededCustomers 找出处于 [cooldown, 2*cooldown) 天前且反馈为 not_needed 的顾客。
 // 先用 HasRevisitsBetween 做单次索引存在性探测，区间内无回访记录时直接返回。
 func recentNotNeededCustomers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, today time.Time, cooldown int) (map[uuid.UUID]bool, error) {
@@ -278,95 +301,56 @@ func recentNotNeededCustomers(ctx context.Context, q *dbgen.Queries, storeID uui
 	extended := revisitCooldownForReaction(cooldown, "not_needed")
 	fromDay := today.AddDate(0, 0, -(extended - 1))
 	toDay := today.AddDate(0, 0, -cooldown)
-	fromAt := time.Date(fromDay.Year(), fromDay.Month(), fromDay.Day(), 0, 0, 0, 0, settings.Location)
-	toAt := time.Date(toDay.Year(), toDay.Month(), toDay.Day(), 0, 0, 0, 0, settings.Location).AddDate(0, 0, 1)
+	fromAt, _ := dayBounds(fromDay)
+	_, toAt := dayBounds(toDay)
 	hasAny, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
 		StoreID: storeID, FromAt: timestamp(fromAt), ToAt: timestamp(toAt),
 	})
 	if err != nil || !hasAny {
 		return out, err
 	}
-	staffRows, err := q.ListStaff(ctx, storeID)
-	if err != nil {
-		return out, err
-	}
-	for d := fromDay; !d.After(toDay); d = d.AddDate(0, 0, 1) {
-		dateParam := pgtype.Date{Time: d, Valid: true}
-		for _, member := range staffRows {
-			if member.StoreID != storeID {
-				continue
-			}
-			rows, err := q.ListMyRevisits(ctx, dbgen.ListMyRevisitsParams{
-				StoreID: storeID, StaffID: member.ID, BusinessDate: dateParam,
-			})
-			if err != nil {
-				return out, err
-			}
-			for _, r := range rows {
-				if r.Reaction != nil && *r.Reaction == "not_needed" {
-					out[r.CustomerID] = true
-				}
-			}
+	err = forEachStoreRevisit(ctx, q, storeID, fromDay, toDay, false, nil, func(_ uuid.UUID, r dbgen.ListMyRevisitsRow) (bool, error) {
+		if r.Reaction != nil && *r.Reaction == "not_needed" {
+			out[r.CustomerID] = true
 		}
-	}
-	return out, nil
+		return false, nil
+	})
+	return out, err
 }
 
 // noAnswerRetryCandidates 找出 7 天前反馈为 no_answer、今天可重试回访的顾客。
 func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, today time.Time, selfID *uuid.UUID, seen, excluded map[uuid.UUID]bool) ([]RevisitCandidate, error) {
 	retryDay := today.AddDate(0, 0, -revisitNoAnswerRetryDays)
-	retryStart := time.Date(retryDay.Year(), retryDay.Month(), retryDay.Day(), 0, 0, 0, 0, settings.Location)
+	retryStart, retryEnd := dayBounds(retryDay)
 	hasAny, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
-		StoreID: storeID, FromAt: timestamp(retryStart), ToAt: timestamp(retryStart.AddDate(0, 0, 1)),
+		StoreID: storeID, FromAt: timestamp(retryStart), ToAt: timestamp(retryEnd),
 	})
 	if err != nil || !hasAny {
 		return nil, err
 	}
-	staffRows, err := q.ListStaff(ctx, storeID)
-	if err != nil {
-		return nil, err
-	}
-	todayDate := pgtype.Date{Time: today, Valid: true}
-	retryDate := pgtype.Date{Time: retryDay, Valid: true}
+	todayDate := pgDate(today)
 	type retryRow struct {
 		customerID uuid.UUID
 		staffID    uuid.UUID
 		reason     string
 	}
 	var pending []retryRow
-	for _, member := range staffRows {
-		if member.StoreID != storeID || !member.Active {
-			continue
+	if err := forEachStoreRevisit(ctx, q, storeID, retryDay, retryDay, true, selfID, func(staffID uuid.UUID, r dbgen.ListMyRevisitsRow) (bool, error) {
+		if r.Reaction == nil || *r.Reaction != "no_answer" || seen[r.CustomerID] || excluded[r.CustomerID] {
+			return false, nil
 		}
-		if selfID != nil && member.ID != *selfID {
-			continue
-		}
-		rows, err := q.ListMyRevisits(ctx, dbgen.ListMyRevisitsParams{
-			StoreID: storeID, StaffID: member.ID, BusinessDate: retryDate,
+		// 若 7 天内已经重新回访过则不再重试。
+		recent, err := q.HasRevisitInCooldown(ctx, dbgen.HasRevisitInCooldownParams{
+			StoreID: storeID, CustomerID: r.CustomerID, Today: todayDate, CooldownDays: revisitNoAnswerRetryDays,
 		})
-		if err != nil {
-			return nil, err
+		if err != nil || recent {
+			return false, err
 		}
-		for _, r := range rows {
-			if r.Reaction == nil || *r.Reaction != "no_answer" {
-				continue
-			}
-			if seen[r.CustomerID] || excluded[r.CustomerID] {
-				continue
-			}
-			// 若 7 天内已经重新回访过则不再重试。
-			recent, err := q.HasRevisitInCooldown(ctx, dbgen.HasRevisitInCooldownParams{
-				StoreID: storeID, CustomerID: r.CustomerID, Today: todayDate, CooldownDays: revisitNoAnswerRetryDays,
-			})
-			if err != nil {
-				return nil, err
-			}
-			if recent {
-				continue
-			}
-			pending = append(pending, retryRow{customerID: r.CustomerID, staffID: member.ID, reason: r.Reason})
-			seen[r.CustomerID] = true
-		}
+		pending = append(pending, retryRow{customerID: r.CustomerID, staffID: staffID, reason: r.Reason})
+		seen[r.CustomerID] = true
+		return false, nil
+	}); err != nil {
+		return nil, err
 	}
 	if len(pending) == 0 {
 		return nil, nil
@@ -375,15 +359,9 @@ func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid
 	for i, p := range pending {
 		ids[i] = p.customerID
 	}
-	facts, err := q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{
-		StoreID: storeID, Today: todayDate, CustomerIds: ids,
-	})
+	factByCustomer, err := loadRevisitFactsMap(ctx, q, storeID, todayDate, ids)
 	if err != nil {
 		return nil, err
-	}
-	factByCustomer := make(map[uuid.UUID]dbgen.ListRevisitFactsRow, len(facts))
-	for _, f := range facts {
-		factByCustomer[f.CustomerID] = f
 	}
 	out := make([]RevisitCandidate, 0, len(pending))
 	for _, p := range pending {
@@ -402,34 +380,21 @@ func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid
 
 func isNoAnswerRetryEligible(ctx context.Context, q *dbgen.Queries, storeID, customerID uuid.UUID, today time.Time) (bool, error) {
 	recent, err := q.HasRevisitInCooldown(ctx, dbgen.HasRevisitInCooldownParams{
-		StoreID: storeID, CustomerID: customerID, Today: pgtype.Date{Time: today, Valid: true}, CooldownDays: revisitNoAnswerRetryDays,
+		StoreID: storeID, CustomerID: customerID, Today: pgDate(today), CooldownDays: revisitNoAnswerRetryDays,
 	})
 	if err != nil || recent {
 		return false, err
 	}
 	retryDay := today.AddDate(0, 0, -revisitNoAnswerRetryDays)
-	retryDate := pgtype.Date{Time: retryDay, Valid: true}
-	staffRows, err := q.ListStaff(ctx, storeID)
-	if err != nil {
-		return false, err
-	}
-	for _, member := range staffRows {
-		if member.StoreID != storeID {
-			continue
+	eligible := false
+	err = forEachStoreRevisit(ctx, q, storeID, retryDay, retryDay, false, nil, func(_ uuid.UUID, r dbgen.ListMyRevisitsRow) (bool, error) {
+		if r.CustomerID == customerID && r.Reaction != nil && *r.Reaction == "no_answer" {
+			eligible = true
+			return true, nil
 		}
-		rows, err := q.ListMyRevisits(ctx, dbgen.ListMyRevisitsParams{
-			StoreID: storeID, StaffID: member.ID, BusinessDate: retryDate,
-		})
-		if err != nil {
-			return false, err
-		}
-		for _, r := range rows {
-			if r.CustomerID == customerID && r.Reaction != nil && *r.Reaction == "no_answer" {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+		return false, nil
+	})
+	return eligible, err
 }
 
 // remainingFacts 把余量事实换成可空字段：次数 0、金额 0 都算没有。
@@ -582,13 +547,9 @@ func listMyRevisits(ctx context.Context, env ops.Env, _ *struct{}) (*MyRevisitLi
 	for i, row := range rows {
 		customerIDs[i] = row.CustomerID
 	}
-	facts, err := env.Q.ListRevisitFacts(ctx, dbgen.ListRevisitFactsParams{StoreID: storeID, Today: date, CustomerIds: customerIDs})
+	byCustomer, err := loadRevisitFactsMap(ctx, env.Q, storeID, date, customerIDs)
 	if err != nil {
 		return nil, err
-	}
-	byCustomer := make(map[uuid.UUID]dbgen.ListRevisitFactsRow, len(facts))
-	for _, fact := range facts {
-		byCustomer[fact.CustomerID] = fact
 	}
 	for _, row := range rows {
 		name := unnamedCustomer

@@ -59,15 +59,7 @@ func CreateRequest(ctx context.Context, q *dbgen.Queries, now time.Time, in Crea
 	if err != nil {
 		return dbgen.AiRequest{}, err
 	}
-	inbox, err := EnsureInbox(ctx, q, in.StoreID, &in.ToStaffID)
-	if err != nil {
-		return dbgen.AiRequest{}, err
-	}
-	if _, err := Emit(ctx, q, now, EmitInput{
-		TenantID: tenantID, StoreID: in.StoreID, InboxID: inbox.ID,
-		Kind: EventRequest, SourceKey: "request:" + request.ID.String(), Subject: in.Subject,
-		Payload: requestPayload(request),
-	}); err != nil {
+	if err := emitRequestEvent(ctx, q, now, request, "request:"+request.ID.String(), requestPayload(request)); err != nil {
 		return dbgen.AiRequest{}, err
 	}
 	return request, nil
@@ -194,15 +186,9 @@ func answerPayload(requestID uuid.UUID, choice *string, now time.Time, reassigne
 // ReassignRequest 把一条 open 的交办改交给另一位本店在职员工，原条置 reassigned，
 // 新建一条 previous_id 指向原条，并照 CreateRequest 写 request 事件。
 func ReassignRequest(ctx context.Context, q *dbgen.Queries, now time.Time, requestID, toStaffID uuid.UUID) (dbgen.AiRequest, error) {
-	request, err := q.LockRequest(ctx, requestID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.AiRequest{}, ErrRequestNotFound
-	}
+	request, err := lockOpenRequest(ctx, q, requestID)
 	if err != nil {
 		return dbgen.AiRequest{}, err
-	}
-	if request.Status != "open" {
-		return dbgen.AiRequest{}, ErrRequestClosed
 	}
 	if err := lockActiveStaff(ctx, q, request.TenantID, request.StoreID, toStaffID); err != nil {
 		return dbgen.AiRequest{}, err
@@ -219,15 +205,7 @@ func ReassignRequest(ctx context.Context, q *dbgen.Queries, now time.Time, reque
 	if err != nil {
 		return dbgen.AiRequest{}, err
 	}
-	inbox, err := EnsureInbox(ctx, q, request.StoreID, &toStaffID)
-	if err != nil {
-		return dbgen.AiRequest{}, err
-	}
-	if _, err := Emit(ctx, q, now, EmitInput{
-		TenantID: request.TenantID, StoreID: request.StoreID, InboxID: inbox.ID,
-		Kind: EventRequest, SourceKey: "request:" + next.ID.String(),
-		Subject: Subject{Kind: next.SubjectKind, ID: next.SubjectID}, Payload: requestPayload(next),
-	}); err != nil {
+	if err := emitRequestEvent(ctx, q, now, next, "request:"+next.ID.String(), requestPayload(next)); err != nil {
 		return dbgen.AiRequest{}, err
 	}
 	return next, nil
@@ -235,6 +213,14 @@ func ReassignRequest(ctx context.Context, q *dbgen.Queries, now time.Time, reque
 
 // CancelRequest 把一条 open 的交办置 cancelled。
 func CancelRequest(ctx context.Context, q *dbgen.Queries, requestID uuid.UUID) (dbgen.AiRequest, error) {
+	request, err := lockOpenRequest(ctx, q, requestID)
+	if err != nil {
+		return dbgen.AiRequest{}, err
+	}
+	return q.SetRequestCancelled(ctx, dbgen.SetRequestCancelledParams{ID: request.ID, StoreID: request.StoreID})
+}
+
+func lockOpenRequest(ctx context.Context, q *dbgen.Queries, requestID uuid.UUID) (dbgen.AiRequest, error) {
 	request, err := q.LockRequest(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbgen.AiRequest{}, ErrRequestNotFound
@@ -245,7 +231,20 @@ func CancelRequest(ctx context.Context, q *dbgen.Queries, requestID uuid.UUID) (
 	if request.Status != "open" {
 		return dbgen.AiRequest{}, ErrRequestClosed
 	}
-	return q.SetRequestCancelled(ctx, dbgen.SetRequestCancelledParams{ID: request.ID, StoreID: request.StoreID})
+	return request, nil
+}
+
+func emitRequestEvent(ctx context.Context, q *dbgen.Queries, now time.Time, request dbgen.AiRequest, sourceKey string, payload json.RawMessage) error {
+	inbox, err := EnsureInbox(ctx, q, request.StoreID, &request.ToStaffID)
+	if err != nil {
+		return err
+	}
+	_, err = Emit(ctx, q, now, EmitInput{
+		TenantID: request.TenantID, StoreID: request.StoreID, InboxID: inbox.ID,
+		Kind: EventRequest, SourceKey: sourceKey,
+		Subject: Subject{Kind: request.SubjectKind, ID: request.SubjectID}, Payload: payload,
+	})
+	return err
 }
 
 func lockActiveStaff(ctx context.Context, q *dbgen.Queries, tenantID, storeID, staffID uuid.UUID) error {
@@ -295,6 +294,14 @@ func requestOptions(raw []byte) []string {
 }
 
 func requestPayload(request dbgen.AiRequest) json.RawMessage {
+	raw, err := requestPayloadWithAttempt(request, nil)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}
+
+func requestPayloadWithAttempt(request dbgen.AiRequest, attempt *int16) (json.RawMessage, error) {
 	body := map[string]any{
 		"request_id": request.ID,
 		"kind":       request.Kind,
@@ -305,9 +312,8 @@ func requestPayload(request dbgen.AiRequest) json.RawMessage {
 	if request.DueAt.Valid {
 		body["due_at"] = request.DueAt.Time
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return json.RawMessage(`{}`)
+	if attempt != nil {
+		body["attempt"] = *attempt
 	}
-	return raw
+	return json.Marshal(body)
 }

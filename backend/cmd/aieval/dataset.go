@@ -200,37 +200,40 @@ func buildLangfuseDatasetItems(datasetName string, suite *eval.Suite) []langfuse
 	return items
 }
 
-func syncDatasetToLangfuse(ctx context.Context, client *langfuse.Client, datasetName, description, suiteName string, suite *eval.Suite, stdout io.Writer) error {
-	if _, err := client.UpsertDataset(ctx, datasetName, description, map[string]any{
-		"suite":          suiteName,
-		"case_file_hash": suite.Hash,
-		"case_count":     len(suite.Cases),
-	}); err != nil {
-		return err
+func upsertDatasetWithItems(ctx context.Context, client *langfuse.Client, datasetName, description string, meta map[string]any, suite *eval.Suite) (int, error) {
+	if _, err := client.UpsertDataset(ctx, datasetName, description, meta); err != nil {
+		return 0, err
 	}
 	items := buildLangfuseDatasetItems(datasetName, suite)
 	for _, item := range items {
 		if _, err := client.UpsertDatasetItem(ctx, item); err != nil {
-			return fmt.Errorf("sync item %s: %w", item.ID, err)
+			return 0, fmt.Errorf("upsert item %s: %w", item.ID, err)
 		}
 	}
-	_, _ = fmt.Fprintf(stdout, "已同步 %d 条用例到 Langfuse 数据集 %s（hash=%s）\n", len(items), datasetName, shortHash(suite.Hash))
+	return len(items), nil
+}
+
+func syncDatasetToLangfuse(ctx context.Context, client *langfuse.Client, datasetName, description, suiteName string, suite *eval.Suite, stdout io.Writer) error {
+	n, err := upsertDatasetWithItems(ctx, client, datasetName, description, map[string]any{
+		"suite":          suiteName,
+		"case_file_hash": suite.Hash,
+		"case_count":     len(suite.Cases),
+	}, suite)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "已同步 %d 条用例到 Langfuse 数据集 %s（hash=%s）\n", n, datasetName, shortHash(suite.Hash))
 	return nil
 }
 
 // pushReportToLangfuse 将一次评测实验报告按 4 维度推送到 Langfuse Dataset Run 与 Scores（零 PII）。
 func pushReportToLangfuse(ctx context.Context, client *langfuse.Client, datasetName, runName, suiteName string, suite *eval.Suite, report eval.Report) (int, error) {
 	desc := fmt.Sprintf("Salon AI %s dataset (%d cases)", suiteName, len(suite.Cases))
-	if _, err := client.UpsertDataset(ctx, datasetName, desc, map[string]any{
+	if _, err := upsertDatasetWithItems(ctx, client, datasetName, desc, map[string]any{
 		"suite":          suiteName,
 		"case_file_hash": suite.Hash,
-	}); err != nil {
+	}, suite); err != nil {
 		return 0, err
-	}
-	for _, item := range buildLangfuseDatasetItems(datasetName, suite) {
-		if _, err := client.UpsertDatasetItem(ctx, item); err != nil {
-			return 0, fmt.Errorf("upsert item %s: %w", item.ID, err)
-		}
 	}
 
 	pushed := 0

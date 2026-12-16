@@ -190,15 +190,9 @@ func parseWorkbook(r io.Reader) (*parsedFile, error) {
 			CustomerKey:  strings.TrimSpace(row[1]),
 			CardTypeName: strings.TrimSpace(row[2]),
 		}
-		if item.SourceKey == "" {
-			item.Err = joinError(item.Err, "来源卡号不能为空")
-		}
-		if item.CustomerKey == "" {
-			item.Err = joinError(item.Err, "来源顾客ID不能为空")
-		}
-		if item.CardTypeName == "" {
-			item.Err = joinError(item.Err, "卡种不能为空")
-		}
+		requireField(&item.Err, item.SourceKey, "来源卡号")
+		requireField(&item.Err, item.CustomerKey, "来源顾客ID")
+		requireField(&item.Err, item.CardTypeName, "卡种")
 		if principal, err := parseMoney(row[3]); err != nil {
 			item.Err = joinError(item.Err, "本金格式不正确")
 		} else {
@@ -237,18 +231,10 @@ func parseWorkbook(r io.Reader) (*parsedFile, error) {
 			CardTypeName: strings.TrimSpace(row[2]),
 			ItemName:     strings.TrimSpace(row[3]),
 		}
-		if item.SourceKey == "" {
-			item.Err = joinError(item.Err, "来源卡号不能为空")
-		}
-		if item.CustomerKey == "" {
-			item.Err = joinError(item.Err, "来源顾客ID不能为空")
-		}
-		if item.CardTypeName == "" {
-			item.Err = joinError(item.Err, "卡种不能为空")
-		}
-		if item.ItemName == "" {
-			item.Err = joinError(item.Err, "项目不能为空")
-		}
+		requireField(&item.Err, item.SourceKey, "来源卡号")
+		requireField(&item.Err, item.CustomerKey, "来源顾客ID")
+		requireField(&item.Err, item.CardTypeName, "卡种")
+		requireField(&item.Err, item.ItemName, "项目")
 		if paid, err := parseOptionalInt(row[4], 0, 9999); err != nil || paid == nil {
 			item.Err = joinError(item.Err, "剩余购买次数格式不正确")
 		} else {
@@ -421,6 +407,12 @@ func optionalText(value string) *string {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+func requireField(dst *string, val, label string) {
+	if val == "" {
+		*dst = joinError(*dst, label+"不能为空")
+	}
+}
 
 func joinError(existing, next string) string {
 	if existing == "" {

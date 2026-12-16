@@ -212,6 +212,51 @@ type RevenueDiagnosis struct {
 	SuggestedFollowups []DiagnosisFollowup        `json:"suggested_followups"`
 }
 
+type periodPair struct {
+	baseFrom, baseTo     time.Time
+	targetFrom, targetTo time.Time
+}
+
+func fetchPair[T any](p periodPair, fn func(from, to time.Time) (T, error)) (T, T, error) {
+	base, err := fn(p.baseFrom, p.baseTo)
+	if err != nil {
+		var zero T
+		return zero, zero, err
+	}
+	target, err := fn(p.targetFrom, p.targetTo)
+	if err != nil {
+		var zero T
+		return zero, zero, err
+	}
+	return base, target, nil
+}
+
+func changeDelta(base, target money.Change) money.Change {
+	return money.ChangeFromFen(target.Fen() - base.Fen())
+}
+
+func topDeclining[T any](items []T, less func(a, b T) bool, limit int) []T {
+	sort.Slice(items, func(i, j int) bool { return less(items[i], items[j]) })
+	if len(items) > limit {
+		return items[:limit]
+	}
+	return items
+}
+
+func summarizeCountAndAmount[R any](rows []R, count func(R) int64, amount func(R) string) (int64, money.Change, error) {
+	var totalCount int64
+	var total money.SignedTotal
+	for _, r := range rows {
+		totalCount += count(r)
+		v, err := change(amount(r))
+		if err != nil {
+			return 0, money.Change{}, err
+		}
+		total = total.Add(v)
+	}
+	return totalCount, total.Change(), nil
+}
+
 func diagnoseRevenueDrop(ctx context.Context, env ops.Env, in *RevenueDiagnosisInput) (*RevenueDiagnosis, error) {
 	targetRange, err := dateRange(env.Caller, perm.ReportView, in.From, in.To)
 	if err != nil {
@@ -238,13 +283,12 @@ func diagnoseRevenueDrop(ctx context.Context, env ops.Env, in *RevenueDiagnosisI
 		baseFrom = baseTo.AddDate(0, 0, -(targetDays - 1))
 	}
 	baseDays := daysBetween(baseFrom, baseTo) + 1
+	periods := periodPair{baseFrom: baseFrom, baseTo: baseTo, targetFrom: targetRange.From, targetTo: targetRange.To}
 
 	// 分支 1：量价拆解与现金/耗卡构成（复用 loadBusinessDays，恒定查询次数）
-	targetBiz, err := aggregateBusiness(ctx, env, targetRange.From, targetRange.To)
-	if err != nil {
-		return nil, err
-	}
-	baseBiz, err := aggregateBusiness(ctx, env, baseFrom, baseTo)
+	baseBiz, targetBiz, err := fetchPair(periods, func(from, to time.Time) (*businessAccum, error) {
+		return aggregateBusiness(ctx, env, from, to)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -252,25 +296,25 @@ func diagnoseRevenueDrop(ctx context.Context, env ops.Env, in *RevenueDiagnosisI
 	totalDropFen := vvt.RevenueDelta.Fen()
 
 	// 分支 2：服务项目与类别归因
-	itemAttr, err := buildItemCategoryAttribution(ctx, env, baseFrom, baseTo, targetRange.From, targetRange.To, totalDropFen)
+	itemAttr, err := buildItemCategoryAttribution(ctx, env, periods, totalDropFen)
 	if err != nil {
 		return nil, err
 	}
 
 	// 分支 3：发型师产能与考勤出勤
-	stylistAttr, err := buildStylistCapacity(ctx, env, baseFrom, baseTo, targetRange.From, targetRange.To)
+	stylistAttr, err := buildStylistCapacity(ctx, env, periods)
 	if err != nil {
 		return nil, err
 	}
 
 	// 分支 4：团购渠道与售后冲击
-	channelShock, err := buildChannelAndRefundShock(ctx, env, baseFrom, baseTo, targetRange.From, targetRange.To, baseBiz, targetBiz)
+	channelShock, err := buildChannelAndRefundShock(ctx, env, periods, baseBiz, targetBiz)
 	if err != nil {
 		return nil, err
 	}
 
 	// 分支 5：新老客群拆分与预付卡池拖累
-	cohort, err := buildCustomerCohort(ctx, env, baseFrom, baseTo, targetRange.From, targetRange.To, baseBiz, targetBiz)
+	cohort, err := buildCustomerCohort(ctx, env, periods, baseBiz, targetBiz)
 	if err != nil {
 		return nil, err
 	}
@@ -375,13 +419,13 @@ func buildVolumeVsTicket(base, target *businessAccum) VolumeVsTicketBreakdown {
 		TicketEffect:            money.ChangeFromFen(ticketEffectFen),
 		BaselineCashDigital:     baseCash,
 		TargetCashDigital:       targetCash,
-		CashDigitalDelta:        money.ChangeFromFen(targetCash.Fen() - baseCash.Fen()),
+		CashDigitalDelta:        changeDelta(baseCash, targetCash),
 		BaselineCardConsumption: baseCardCons,
 		TargetCardConsumption:   targetCardCons,
-		CardConsumptionDelta:    money.ChangeFromFen(targetCardCons.Fen() - baseCardCons.Fen()),
+		CardConsumptionDelta:    changeDelta(baseCardCons, targetCardCons),
 		BaselineCardSales:       baseSales,
 		TargetCardSales:         targetSales,
-		CardSalesDelta:          money.ChangeFromFen(targetSales.Fen() - baseSales.Fen()),
+		CardSalesDelta:          changeDelta(baseSales, targetSales),
 	}
 }
 
@@ -410,18 +454,11 @@ func shareOfDrop(deltaFen, totalDropFen int64) *string {
 	return &s
 }
 
-func buildItemCategoryAttribution(
-	ctx context.Context,
-	env ops.Env,
-	baseFrom, baseTo, targetFrom, targetTo time.Time,
-	totalDropFen int64,
-) (ItemCategoryAttribution, error) {
+func buildItemCategoryAttribution(ctx context.Context, env ops.Env, periods periodPair, totalDropFen int64) (ItemCategoryAttribution, error) {
 	storeID := env.Caller.StoreID
-	baseRows, err := env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
-	if err != nil {
-		return ItemCategoryAttribution{}, err
-	}
-	targetRows, err := env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
+	baseRows, targetRows, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.ItemReportRow, error) {
+		return env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return ItemCategoryAttribution{}, err
 	}
@@ -455,39 +492,39 @@ func buildItemCategoryAttribution(
 		tgtFen    int64
 	}
 	byItem := map[uuid.UUID]*itemState{}
-	ensureItem := func(id uuid.UUID, name, kind string) *itemState {
-		st := byItem[id]
-		if st == nil {
-			cid := itemCatID[id]
-			cname := uncategorizedLabel
-			if cid != nil {
-				if n, ok := catNameByID[*cid]; ok {
-					cname = n
-				}
+	accumulate := func(rows []dbgen.ItemReportRow, isTarget bool) error {
+		for _, r := range rows {
+			paid, err := change(r.Paid)
+			if err != nil {
+				return err
 			}
-			st = &itemState{id: id, name: name, kind: kind, catID: cid, catName: cname}
-			byItem[id] = st
+			st := byItem[r.ItemID]
+			if st == nil {
+				cid := itemCatID[r.ItemID]
+				cname := uncategorizedLabel
+				if cid != nil {
+					if n, ok := catNameByID[*cid]; ok {
+						cname = n
+					}
+				}
+				st = &itemState{id: r.ItemID, name: r.ItemName, kind: r.ItemKind, catID: cid, catName: cname}
+				byItem[r.ItemID] = st
+			}
+			if isTarget {
+				st.tgtTimes += r.Times
+				st.tgtFen += paid.Fen()
+			} else {
+				st.baseTimes += r.Times
+				st.baseFen += paid.Fen()
+			}
 		}
-		return st
+		return nil
 	}
-
-	for _, r := range baseRows {
-		paid, err := change(r.Paid)
-		if err != nil {
-			return ItemCategoryAttribution{}, err
-		}
-		st := ensureItem(r.ItemID, r.ItemName, r.ItemKind)
-		st.baseTimes += r.Times
-		st.baseFen += paid.Fen()
+	if err := accumulate(baseRows, false); err != nil {
+		return ItemCategoryAttribution{}, err
 	}
-	for _, r := range targetRows {
-		paid, err := change(r.Paid)
-		if err != nil {
-			return ItemCategoryAttribution{}, err
-		}
-		st := ensureItem(r.ItemID, r.ItemName, r.ItemKind)
-		st.tgtTimes += r.Times
-		st.tgtFen += paid.Fen()
+	if err := accumulate(targetRows, true); err != nil {
+		return ItemCategoryAttribution{}, err
 	}
 
 	type catState struct {
@@ -515,70 +552,45 @@ func buildItemCategoryAttribution(
 		cs.baseFen += st.baseFen
 		cs.tgtFen += st.tgtFen
 
-		deltaFen := st.tgtFen - st.baseFen
-		if deltaFen < 0 {
+		if deltaFen := st.tgtFen - st.baseFen; deltaFen < 0 {
 			decliningItems = append(decliningItems, DecliningItem{
-				ItemID:          st.id,
-				ItemName:        st.name,
-				ItemKind:        st.kind,
-				CategoryName:    st.catName,
-				BaselineTimes:   st.baseTimes,
-				TargetTimes:     st.tgtTimes,
-				TimesDelta:      st.tgtTimes - st.baseTimes,
-				BaselineRevenue: money.ChangeFromFen(st.baseFen),
-				TargetRevenue:   money.ChangeFromFen(st.tgtFen),
-				RevenueDelta:    money.ChangeFromFen(deltaFen),
-				ShareOfDropPct:  shareOfDrop(deltaFen, totalDropFen),
+				ItemID: st.id, ItemName: st.name, ItemKind: st.kind, CategoryName: st.catName,
+				BaselineTimes: st.baseTimes, TargetTimes: st.tgtTimes, TimesDelta: st.tgtTimes - st.baseTimes,
+				BaselineRevenue: money.ChangeFromFen(st.baseFen), TargetRevenue: money.ChangeFromFen(st.tgtFen),
+				RevenueDelta: money.ChangeFromFen(deltaFen), ShareOfDropPct: shareOfDrop(deltaFen, totalDropFen),
 			})
 		}
 	}
 
-	sort.Slice(decliningItems, func(i, j int) bool {
-		di, dj := decliningItems[i].RevenueDelta.Fen(), decliningItems[j].RevenueDelta.Fen()
-		if di != dj {
-			return di < dj
+	decliningItems = topDeclining(decliningItems, func(a, b DecliningItem) bool {
+		if a.RevenueDelta.Fen() != b.RevenueDelta.Fen() {
+			return a.RevenueDelta.Fen() < b.RevenueDelta.Fen()
 		}
-		if decliningItems[i].ItemName != decliningItems[j].ItemName {
-			return decliningItems[i].ItemName < decliningItems[j].ItemName
+		if a.ItemName != b.ItemName {
+			return a.ItemName < b.ItemName
 		}
-		return decliningItems[i].ItemID.String() < decliningItems[j].ItemID.String()
-	})
-	if len(decliningItems) > diagnosisTopLimit {
-		decliningItems = decliningItems[:diagnosisTopLimit]
-	}
+		return a.ItemID.String() < b.ItemID.String()
+	}, diagnosisTopLimit)
 
 	decliningCats := make([]DecliningCategory, 0)
 	for _, cs := range byCat {
-		deltaFen := cs.tgtFen - cs.baseFen
-		if deltaFen < 0 {
+		if deltaFen := cs.tgtFen - cs.baseFen; deltaFen < 0 {
 			decliningCats = append(decliningCats, DecliningCategory{
-				CategoryID:      cs.id,
-				CategoryName:    cs.name,
-				BaselineTimes:   cs.baseTimes,
-				TargetTimes:     cs.tgtTimes,
-				TimesDelta:      cs.tgtTimes - cs.baseTimes,
-				BaselineRevenue: money.ChangeFromFen(cs.baseFen),
-				TargetRevenue:   money.ChangeFromFen(cs.tgtFen),
-				RevenueDelta:    money.ChangeFromFen(deltaFen),
-				ShareOfDropPct:  shareOfDrop(deltaFen, totalDropFen),
+				CategoryID: cs.id, CategoryName: cs.name,
+				BaselineTimes: cs.baseTimes, TargetTimes: cs.tgtTimes, TimesDelta: cs.tgtTimes - cs.baseTimes,
+				BaselineRevenue: money.ChangeFromFen(cs.baseFen), TargetRevenue: money.ChangeFromFen(cs.tgtFen),
+				RevenueDelta: money.ChangeFromFen(deltaFen), ShareOfDropPct: shareOfDrop(deltaFen, totalDropFen),
 			})
 		}
 	}
-	sort.Slice(decliningCats, func(i, j int) bool {
-		di, dj := decliningCats[i].RevenueDelta.Fen(), decliningCats[j].RevenueDelta.Fen()
-		if di != dj {
-			return di < dj
+	decliningCats = topDeclining(decliningCats, func(a, b DecliningCategory) bool {
+		if a.RevenueDelta.Fen() != b.RevenueDelta.Fen() {
+			return a.RevenueDelta.Fen() < b.RevenueDelta.Fen()
 		}
-		return decliningCats[i].CategoryName < decliningCats[j].CategoryName
-	})
-	if len(decliningCats) > diagnosisTopLimit {
-		decliningCats = decliningCats[:diagnosisTopLimit]
-	}
+		return a.CategoryName < b.CategoryName
+	}, diagnosisTopLimit)
 
-	return ItemCategoryAttribution{
-		TopDecliningItems:      decliningItems,
-		TopDecliningCategories: decliningCats,
-	}, nil
+	return ItemCategoryAttribution{TopDecliningItems: decliningItems, TopDecliningCategories: decliningCats}, nil
 }
 
 type punchSummary struct {
@@ -626,37 +638,27 @@ func summarizePunches(punches []dbgen.Punch) punchSummary {
 	return out
 }
 
-func buildStylistCapacity(
-	ctx context.Context,
-	env ops.Env,
-	baseFrom, baseTo, targetFrom, targetTo time.Time,
-) (StylistCapacityAttribution, error) {
+func buildStylistCapacity(ctx context.Context, env ops.Env, periods periodPair) (StylistCapacityAttribution, error) {
 	storeID := env.Caller.StoreID
 	staffRows, err := env.Q.ListStaff(ctx, storeID)
 	if err != nil {
 		return StylistCapacityAttribution{}, err
 	}
-	basePerf, err := env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
+	basePerf, targetPerf, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.StaffPerformanceRow, error) {
+		return env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return StylistCapacityAttribution{}, err
 	}
-	targetPerf, err := env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
+	baseGuests, targetGuests, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.StaffGuestVisitsRow, error) {
+		return env.Q.StaffGuestVisits(ctx, dbgen.StaffGuestVisitsParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return StylistCapacityAttribution{}, err
 	}
-	baseGuests, err := env.Q.StaffGuestVisits(ctx, dbgen.StaffGuestVisitsParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
-	if err != nil {
-		return StylistCapacityAttribution{}, err
-	}
-	targetGuests, err := env.Q.StaffGuestVisits(ctx, dbgen.StaffGuestVisitsParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
-	if err != nil {
-		return StylistCapacityAttribution{}, err
-	}
-	basePunchRows, err := env.Q.AttendancePunches(ctx, dbgen.AttendancePunchesParams{StoreID: storeID, FirstDay: pgDate(baseFrom), LastDay: pgDate(baseTo)})
-	if err != nil {
-		return StylistCapacityAttribution{}, err
-	}
-	targetPunchRows, err := env.Q.AttendancePunches(ctx, dbgen.AttendancePunchesParams{StoreID: storeID, FirstDay: pgDate(targetFrom), LastDay: pgDate(targetTo)})
+	basePunchRows, targetPunchRows, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.Punch, error) {
+		return env.Q.AttendancePunches(ctx, dbgen.AttendancePunchesParams{StoreID: storeID, FirstDay: pgDate(from), LastDay: pgDate(to)})
+	})
 	if err != nil {
 		return StylistCapacityAttribution{}, err
 	}
@@ -683,7 +685,6 @@ func buildStylistCapacity(
 	byStaff := map[uuid.UUID]*stylistState{}
 	baseWorking := map[uuid.UUID]bool{}
 	targetWorking := map[uuid.UUID]bool{}
-
 	for id := range basePunch.daysByStaff {
 		baseWorking[id] = true
 	}
@@ -698,51 +699,56 @@ func buildStylistCapacity(
 		}
 		return st
 	}
-	for _, r := range basePerf {
-		if r.StaffID == nil || r.Kind != "item" {
-			continue
+	addPerf := func(rows []dbgen.StaffPerformanceRow, working map[uuid.UUID]bool, isTarget bool) error {
+		for _, r := range rows {
+			if r.StaffID == nil || r.Kind != "item" {
+				continue
+			}
+			amt, err := change(r.Amount)
+			if err != nil {
+				return err
+			}
+			st := ensureStaff(*r.StaffID)
+			if isTarget {
+				st.tgtFen += amt.Fen()
+			} else {
+				st.baseFen += amt.Fen()
+			}
+			if amt.Fen() != 0 {
+				working[*r.StaffID] = true
+			}
 		}
-		amt, err := change(r.Amount)
-		if err != nil {
-			return StylistCapacityAttribution{}, err
-		}
-		ensureStaff(*r.StaffID).baseFen += amt.Fen()
-		if amt.Fen() != 0 {
-			baseWorking[*r.StaffID] = true
-		}
+		return nil
 	}
-	for _, r := range targetPerf {
-		if r.StaffID == nil || r.Kind != "item" {
-			continue
+	addGuests := func(rows []dbgen.StaffGuestVisitsRow, isTarget bool) error {
+		for _, r := range rows {
+			if r.StaffID == nil {
+				continue
+			}
+			g, err := parseShare(r.Total)
+			if err != nil {
+				return err
+			}
+			st := ensureStaff(*r.StaffID)
+			if isTarget {
+				st.tgtGuests += g
+			} else {
+				st.baseGuests += g
+			}
 		}
-		amt, err := change(r.Amount)
-		if err != nil {
-			return StylistCapacityAttribution{}, err
-		}
-		ensureStaff(*r.StaffID).tgtFen += amt.Fen()
-		if amt.Fen() != 0 {
-			targetWorking[*r.StaffID] = true
-		}
+		return nil
 	}
-	for _, r := range baseGuests {
-		if r.StaffID == nil {
-			continue
-		}
-		g, err := parseShare(r.Total)
-		if err != nil {
-			return StylistCapacityAttribution{}, err
-		}
-		ensureStaff(*r.StaffID).baseGuests += g
+	if err := addPerf(basePerf, baseWorking, false); err != nil {
+		return StylistCapacityAttribution{}, err
 	}
-	for _, r := range targetGuests {
-		if r.StaffID == nil {
-			continue
-		}
-		g, err := parseShare(r.Total)
-		if err != nil {
-			return StylistCapacityAttribution{}, err
-		}
-		ensureStaff(*r.StaffID).tgtGuests += g
+	if err := addPerf(targetPerf, targetWorking, true); err != nil {
+		return StylistCapacityAttribution{}, err
+	}
+	if err := addGuests(baseGuests, false); err != nil {
+		return StylistCapacityAttribution{}, err
+	}
+	if err := addGuests(targetGuests, true); err != nil {
+		return StylistCapacityAttribution{}, err
 	}
 
 	declining := make([]DecliningStylist, 0)
@@ -752,35 +758,23 @@ func buildStylistCapacity(
 			continue
 		}
 		meta := staffMeta[id]
-		bDays := basePunch.daysByStaff[id]
-		tDays := targetPunch.daysByStaff[id]
+		bDays, tDays := basePunch.daysByStaff[id], targetPunch.daysByStaff[id]
 		declining = append(declining, DecliningStylist{
-			StaffID:             id,
-			StaffName:           meta.Name,
-			Active:              meta.Active,
-			BaselinePerformance: money.ChangeFromFen(st.baseFen),
-			TargetPerformance:   money.ChangeFromFen(st.tgtFen),
-			PerformanceDelta:    money.ChangeFromFen(deltaFen),
-			BaselinePunchDays:   bDays,
-			TargetPunchDays:     tDays,
-			PunchDaysDelta:      tDays - bDays,
-			BaselineGuests:      formatShare(st.baseGuests),
-			TargetGuests:        formatShare(st.tgtGuests),
+			StaffID: id, StaffName: meta.Name, Active: meta.Active,
+			BaselinePerformance: money.ChangeFromFen(st.baseFen), TargetPerformance: money.ChangeFromFen(st.tgtFen), PerformanceDelta: money.ChangeFromFen(deltaFen),
+			BaselinePunchDays: bDays, TargetPunchDays: tDays, PunchDaysDelta: tDays - bDays,
+			BaselineGuests: formatShare(st.baseGuests), TargetGuests: formatShare(st.tgtGuests),
 		})
 	}
-	sort.Slice(declining, func(i, j int) bool {
-		di, dj := declining[i].PerformanceDelta.Fen(), declining[j].PerformanceDelta.Fen()
-		if di != dj {
-			return di < dj
+	declining = topDeclining(declining, func(a, b DecliningStylist) bool {
+		if a.PerformanceDelta.Fen() != b.PerformanceDelta.Fen() {
+			return a.PerformanceDelta.Fen() < b.PerformanceDelta.Fen()
 		}
-		if declining[i].StaffName != declining[j].StaffName {
-			return declining[i].StaffName < declining[j].StaffName
+		if a.StaffName != b.StaffName {
+			return a.StaffName < b.StaffName
 		}
-		return declining[i].StaffID.String() < declining[j].StaffID.String()
-	})
-	if len(declining) > diagnosisTopLimit {
-		declining = declining[:diagnosisTopLimit]
-	}
+		return a.StaffID.String() < b.StaffID.String()
+	}, diagnosisTopLimit)
 
 	baseHours := math.Round(basePunch.totalHours*10) / 10
 	targetHours := math.Round(targetPunch.totalHours*10) / 10
@@ -830,50 +824,32 @@ func countAftersales(rows []dbgen.Aftersale) (refunds, redos, pending int64) {
 	return refunds, redos, pending
 }
 
-func buildChannelAndRefundShock(
-	ctx context.Context,
-	env ops.Env,
-	baseFrom, baseTo, targetFrom, targetTo time.Time,
-	baseBiz, targetBiz *businessAccum,
-) (ChannelRefundShock, error) {
+func buildChannelAndRefundShock(ctx context.Context, env ops.Env, periods periodPair, baseBiz, targetBiz *businessAccum) (ChannelRefundShock, error) {
 	storeID := env.Caller.StoreID
 	bounds, err := settings.BusinessDayDeadlines(ctx, env.Q, storeID, []time.Time{
-		baseFrom.AddDate(0, 0, -1), baseTo,
-		targetFrom.AddDate(0, 0, -1), targetTo,
+		periods.baseFrom.AddDate(0, 0, -1), periods.baseTo,
+		periods.targetFrom.AddDate(0, 0, -1), periods.targetTo,
 	})
 	if err != nil {
 		return ChannelRefundShock{}, err
 	}
-	baseRedRows, err := env.Q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
-		StoreID:  storeID,
-		FromTime: pgtype.Timestamptz{Time: bounds[0], Valid: true},
-		ToTime:   pgtype.Timestamptz{Time: bounds[1], Valid: true},
-	})
+	baseRedRows, targetRedRows, err := fetchPair(
+		periodPair{baseFrom: bounds[0], baseTo: bounds[1], targetFrom: bounds[2], targetTo: bounds[3]},
+		func(from, to time.Time) ([]dbgen.CouponRedemption, error) {
+			return env.Q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
+				StoreID:  storeID,
+				FromTime: pgtype.Timestamptz{Time: from, Valid: true},
+				ToTime:   pgtype.Timestamptz{Time: to, Valid: true},
+			})
+		},
+	)
 	if err != nil {
 		return ChannelRefundShock{}, err
 	}
-	targetRedRows, err := env.Q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
-		StoreID:  storeID,
-		FromTime: pgtype.Timestamptz{Time: bounds[2], Valid: true},
-		ToTime:   pgtype.Timestamptz{Time: bounds[3], Valid: true},
-	})
-	if err != nil {
-		return ChannelRefundShock{}, err
-	}
-	baseAftersales, err := env.Q.ListAftersales(ctx, dbgen.ListAftersalesParams{
-		StoreID:  storeID,
-		DateFrom: pgDate(baseFrom),
-		DateTo:   pgDate(baseTo),
-		RowLimit: diagnosisAftersaleRowLimit,
-	})
-	if err != nil {
-		return ChannelRefundShock{}, err
-	}
-	targetAftersales, err := env.Q.ListAftersales(ctx, dbgen.ListAftersalesParams{
-		StoreID:  storeID,
-		DateFrom: pgDate(targetFrom),
-		DateTo:   pgDate(targetTo),
-		RowLimit: diagnosisAftersaleRowLimit,
+	baseAftersales, targetAftersales, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.Aftersale, error) {
+		return env.Q.ListAftersales(ctx, dbgen.ListAftersalesParams{
+			StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to), RowLimit: diagnosisAftersaleRowLimit,
+		})
 	})
 	if err != nil {
 		return ChannelRefundShock{}, err
@@ -892,7 +868,7 @@ func buildChannelAndRefundShock(
 	return ChannelRefundShock{
 		BaselineGroupbuyRevenue:     baseGB,
 		TargetGroupbuyRevenue:       targetGB,
-		GroupbuyRevenueDelta:        money.ChangeFromFen(targetGB.Fen() - baseGB.Fen()),
+		GroupbuyRevenueDelta:        changeDelta(baseGB, targetGB),
 		BaselineRedeemedCoupons:     baseRed,
 		TargetRedeemedCoupons:       targetRed,
 		RedeemedCouponsDelta:        targetRed - baseRed,
@@ -900,7 +876,7 @@ func buildChannelAndRefundShock(
 		TargetUnlinkedCoupons:       targetUnlinked,
 		BaselineAftersaleRefundAmt:  baseRefAmt,
 		TargetAftersaleRefundAmt:    targetRefAmt,
-		AftersaleRefundAmtDelta:     money.ChangeFromFen(targetRefAmt.Fen() - baseRefAmt.Fen()),
+		AftersaleRefundAmtDelta:     changeDelta(baseRefAmt, targetRefAmt),
 		BaselineAftersaleRefundCnt:  baseRefCnt,
 		TargetAftersaleRefundCnt:    targetRefCnt,
 		AftersaleRefundCntDelta:     targetRefCnt - baseRefCnt,
@@ -909,32 +885,6 @@ func buildChannelAndRefundShock(
 		AftersaleRedoCountDelta:     targetRedoCnt - baseRedoCnt,
 		TargetPendingAftersaleCount: targetPending,
 	}, nil
-}
-
-func summarizeCustomerSource(rows []dbgen.CustomerSourceReportRow) (newCount int64, newRev money.Change, err error) {
-	var total money.SignedTotal
-	for _, r := range rows {
-		newCount += r.NewCustomers
-		v, err := change(r.Revenue)
-		if err != nil {
-			return 0, money.Change{}, err
-		}
-		total = total.Add(v)
-	}
-	return newCount, total.Change(), nil
-}
-
-func summarizeCardRefunds(rows []dbgen.ReportCardRefundsRow) (count int64, amount money.Change, err error) {
-	var total money.SignedTotal
-	for _, r := range rows {
-		count += r.RefundCount
-		v, err := change(r.RefundAmount)
-		if err != nil {
-			return 0, money.Change{}, err
-		}
-		total = total.Add(v)
-	}
-	return count, total.Change(), nil
 }
 
 func sumOpeningStoredValue(row dbgen.ReportStoredValueOpeningRow) (money.Change, error) {
@@ -949,26 +899,17 @@ func sumOpeningStoredValue(row dbgen.ReportStoredValueOpeningRow) (money.Change,
 	return money.ChangeFromFen(p.Fen() + b.Fen()), nil
 }
 
-func buildCustomerCohort(
-	ctx context.Context,
-	env ops.Env,
-	baseFrom, baseTo, targetFrom, targetTo time.Time,
-	baseBiz, targetBiz *businessAccum,
-) (CustomerCohortRetention, error) {
+func buildCustomerCohort(ctx context.Context, env ops.Env, periods periodPair, baseBiz, targetBiz *businessAccum) (CustomerCohortRetention, error) {
 	storeID := env.Caller.StoreID
-	baseSrcRows, err := env.Q.CustomerSourceReport(ctx, dbgen.CustomerSourceReportParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
+	baseSrcRows, targetSrcRows, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.CustomerSourceReportRow, error) {
+		return env.Q.CustomerSourceReport(ctx, dbgen.CustomerSourceReportParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return CustomerCohortRetention{}, err
 	}
-	targetSrcRows, err := env.Q.CustomerSourceReport(ctx, dbgen.CustomerSourceReportParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	baseUnid, err := env.Q.UnidentifiedCheckoutOrders(ctx, dbgen.UnidentifiedCheckoutOrdersParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	targetUnid, err := env.Q.UnidentifiedCheckoutOrders(ctx, dbgen.UnidentifiedCheckoutOrdersParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
+	baseUnid, targetUnid, err := fetchPair(periods, func(from, to time.Time) (int64, error) {
+		return env.Q.UnidentifiedCheckoutOrders(ctx, dbgen.UnidentifiedCheckoutOrdersParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return CustomerCohortRetention{}, err
 	}
@@ -980,50 +921,46 @@ func buildCustomerCohort(
 	if err != nil {
 		return CustomerCohortRetention{}, err
 	}
-	baseCardRefRows, err := env.Q.ReportCardRefunds(ctx, dbgen.ReportCardRefundsParams{StoreID: storeID, DateFrom: pgDate(baseFrom), DateTo: pgDate(baseTo)})
+	baseCardRefRows, targetCardRefRows, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.ReportCardRefundsRow, error) {
+		return env.Q.ReportCardRefunds(ctx, dbgen.ReportCardRefundsParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	})
 	if err != nil {
 		return CustomerCohortRetention{}, err
 	}
-	targetCardRefRows, err := env.Q.ReportCardRefunds(ctx, dbgen.ReportCardRefundsParams{StoreID: storeID, DateFrom: pgDate(targetFrom), DateTo: pgDate(targetTo)})
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	baseOpenRow, err := env.Q.ReportStoredValueOpening(ctx, dbgen.ReportStoredValueOpeningParams{StoreID: storeID, DateFrom: pgDate(baseFrom)})
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	targetOpenRow, err := env.Q.ReportStoredValueOpening(ctx, dbgen.ReportStoredValueOpeningParams{StoreID: storeID, DateFrom: pgDate(targetFrom)})
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-
-	baseNewCnt, baseNewRev, err := summarizeCustomerSource(baseSrcRows)
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	targetNewCnt, targetNewRev, err := summarizeCustomerSource(targetSrcRows)
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	baseCardRefCnt, baseCardRefAmt, err := summarizeCardRefunds(baseCardRefRows)
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	targetCardRefCnt, targetCardRefAmt, err := summarizeCardRefunds(targetCardRefRows)
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	baseOpenVal, err := sumOpeningStoredValue(baseOpenRow)
-	if err != nil {
-		return CustomerCohortRetention{}, err
-	}
-	targetOpenVal, err := sumOpeningStoredValue(targetOpenRow)
+	baseOpenVal, targetOpenVal, err := fetchPair(periods, func(from, _ time.Time) (money.Change, error) {
+		row, err := env.Q.ReportStoredValueOpening(ctx, dbgen.ReportStoredValueOpeningParams{StoreID: storeID, DateFrom: pgDate(from)})
+		if err != nil {
+			return money.Change{}, err
+		}
+		return sumOpeningStoredValue(row)
+	})
 	if err != nil {
 		return CustomerCohortRetention{}, err
 	}
 
-	baseRetRev := money.ChangeFromFen(baseBiz.service.Change().Fen() - baseNewRev.Fen())
-	targetRetRev := money.ChangeFromFen(targetBiz.service.Change().Fen() - targetNewRev.Fen())
+	srcCount := func(r dbgen.CustomerSourceReportRow) int64 { return r.NewCustomers }
+	srcRev := func(r dbgen.CustomerSourceReportRow) string { return r.Revenue }
+	baseNewCnt, baseNewRev, err := summarizeCountAndAmount(baseSrcRows, srcCount, srcRev)
+	if err != nil {
+		return CustomerCohortRetention{}, err
+	}
+	targetNewCnt, targetNewRev, err := summarizeCountAndAmount(targetSrcRows, srcCount, srcRev)
+	if err != nil {
+		return CustomerCohortRetention{}, err
+	}
+	refCount := func(r dbgen.ReportCardRefundsRow) int64 { return r.RefundCount }
+	refAmt := func(r dbgen.ReportCardRefundsRow) string { return r.RefundAmount }
+	baseCardRefCnt, baseCardRefAmt, err := summarizeCountAndAmount(baseCardRefRows, refCount, refAmt)
+	if err != nil {
+		return CustomerCohortRetention{}, err
+	}
+	targetCardRefCnt, targetCardRefAmt, err := summarizeCountAndAmount(targetCardRefRows, refCount, refAmt)
+	if err != nil {
+		return CustomerCohortRetention{}, err
+	}
+
+	baseRetRev := changeDelta(baseNewRev, baseBiz.service.Change())
+	targetRetRev := changeDelta(targetNewRev, targetBiz.service.Change())
 
 	return CustomerCohortRetention{
 		BaselineNewCustomers:       baseNewCnt,
@@ -1031,10 +968,10 @@ func buildCustomerCohort(
 		NewCustomersDelta:          targetNewCnt - baseNewCnt,
 		BaselineNewCustomerRevenue: baseNewRev,
 		TargetNewCustomerRevenue:   targetNewRev,
-		NewCustomerRevenueDelta:    money.ChangeFromFen(targetNewRev.Fen() - baseNewRev.Fen()),
+		NewCustomerRevenueDelta:    changeDelta(baseNewRev, targetNewRev),
 		BaselineReturningRevenue:   baseRetRev,
 		TargetReturningRevenue:     targetRetRev,
-		ReturningRevenueDelta:      money.ChangeFromFen(targetRetRev.Fen() - baseRetRev.Fen()),
+		ReturningRevenueDelta:      changeDelta(baseRetRev, targetRetRev),
 		BaselineUnidentifiedOrders: baseUnid,
 		TargetUnidentifiedOrders:   targetUnid,
 		UnidentifiedOrdersDelta:    targetUnid - baseUnid,
@@ -1045,10 +982,10 @@ func buildCustomerCohort(
 		CardRefundCountDelta:       targetCardRefCnt - baseCardRefCnt,
 		BaselineCardRefundAmount:   baseCardRefAmt,
 		TargetCardRefundAmount:     targetCardRefAmt,
-		CardRefundAmountDelta:      money.ChangeFromFen(targetCardRefAmt.Fen() - baseCardRefAmt.Fen()),
+		CardRefundAmountDelta:      changeDelta(baseCardRefAmt, targetCardRefAmt),
 		BaselineOpeningStoredValue: baseOpenVal,
 		TargetOpeningStoredValue:   targetOpenVal,
-		OpeningStoredValueDelta:    money.ChangeFromFen(targetOpenVal.Fen() - baseOpenVal.Fen()),
+		OpeningStoredValueDelta:    changeDelta(baseOpenVal, targetOpenVal),
 	}, nil
 }
 
@@ -1061,101 +998,47 @@ func changePtr(c money.Change) *money.Change { return &c }
 
 func rankPrimaryDrivers(d *RevenueDiagnosis) []RevenueDriver {
 	var candidates []scoredDriver
+	addDriver := func(score int64, dim, title string, impact money.Change, summary string) {
+		candidates = append(candidates, scoredDriver{
+			score:  score,
+			driver: RevenueDriver{Dimension: dim, Title: title, ImpactAmount: changePtr(impact), Summary: summary},
+		})
+	}
 
 	vvt := d.VolumeVsTicket
 	if vvt.VolumeEffect.Fen() < 0 {
-		candidates = append(candidates, scoredDriver{
-			score: -vvt.VolumeEffect.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "volume",
-				Title:        "客单量下滑",
-				ImpactAmount: changePtr(vvt.VolumeEffect),
-				Summary:      fmt.Sprintf("净结账单数从 %d 单降至 %d 单（变化 %d 单），拉低营收 %s 元", vvt.BaselineOrders, vvt.TargetOrders, vvt.OrdersDelta, vvt.VolumeEffect.Format()),
-			},
-		})
+		addDriver(-vvt.VolumeEffect.Fen(), "volume", "客单量下滑", vvt.VolumeEffect,
+			fmt.Sprintf("净结账单数从 %d 单降至 %d 单（变化 %d 单），拉低营收 %s 元", vvt.BaselineOrders, vvt.TargetOrders, vvt.OrdersDelta, vvt.VolumeEffect.Format()))
 	}
 	if vvt.TicketEffect.Fen() < 0 {
-		candidates = append(candidates, scoredDriver{
-			score: -vvt.TicketEffect.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "ticket",
-				Title:        "客单价下滑",
-				ImpactAmount: changePtr(vvt.TicketEffect),
-				Summary:      fmt.Sprintf("客单价从 %s 元降至 %s 元（变化 %s 元），拉低营收 %s 元", vvt.BaselineAOV.Format(), vvt.TargetAOV.Format(), vvt.AOVDelta.Format(), vvt.TicketEffect.Format()),
-			},
-		})
+		addDriver(-vvt.TicketEffect.Fen(), "ticket", "客单价下滑", vvt.TicketEffect,
+			fmt.Sprintf("客单价从 %s 元降至 %s 元（变化 %s 元），拉低营收 %s 元", vvt.BaselineAOV.Format(), vvt.TargetAOV.Format(), vvt.AOVDelta.Format(), vvt.TicketEffect.Format()))
 	}
 	if len(d.Items.TopDecliningItems) > 0 {
 		top := d.Items.TopDecliningItems[0]
-		candidates = append(candidates, scoredDriver{
-			score: -top.RevenueDelta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "item",
-				Title:        fmt.Sprintf("核心项目「%s」下滑", top.ItemName),
-				ImpactAmount: changePtr(top.RevenueDelta),
-				Summary:      fmt.Sprintf("项目「%s」营收变化 %s 元（从 %s 元至 %s 元，次/件数从 %d 至 %d）", top.ItemName, top.RevenueDelta.Format(), top.BaselineRevenue.Format(), top.TargetRevenue.Format(), top.BaselineTimes, top.TargetTimes),
-			},
-		})
+		addDriver(-top.RevenueDelta.Fen(), "item", fmt.Sprintf("核心项目「%s」下滑", top.ItemName), top.RevenueDelta,
+			fmt.Sprintf("项目「%s」营收变化 %s 元（从 %s 元至 %s 元，次/件数从 %d 至 %d）", top.ItemName, top.RevenueDelta.Format(), top.BaselineRevenue.Format(), top.TargetRevenue.Format(), top.BaselineTimes, top.TargetTimes))
 	}
 	if len(d.Stylists.TopDecliningStylists) > 0 {
 		top := d.Stylists.TopDecliningStylists[0]
-		candidates = append(candidates, scoredDriver{
-			score: -top.PerformanceDelta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "stylist",
-				Title:        fmt.Sprintf("发型师「%s」业绩下滑", top.StaffName),
-				ImpactAmount: changePtr(top.PerformanceDelta),
-				Summary:      fmt.Sprintf("员工「%s」项目业绩变化 %s 元（从 %s 元至 %s 元，出勤打卡人天从 %d 至 %d）", top.StaffName, top.PerformanceDelta.Format(), top.BaselinePerformance.Format(), top.TargetPerformance.Format(), top.BaselinePunchDays, top.TargetPunchDays),
-			},
-		})
+		addDriver(-top.PerformanceDelta.Fen(), "stylist", fmt.Sprintf("发型师「%s」业绩下滑", top.StaffName), top.PerformanceDelta,
+			fmt.Sprintf("员工「%s」项目业绩变化 %s 元（从 %s 元至 %s 元，出勤打卡人天从 %d 至 %d）", top.StaffName, top.PerformanceDelta.Format(), top.BaselinePerformance.Format(), top.TargetPerformance.Format(), top.BaselinePunchDays, top.TargetPunchDays))
 	}
-	if d.ChannelAndRefunds.GroupbuyRevenueDelta.Fen() < 0 {
-		delta := d.ChannelAndRefunds.GroupbuyRevenueDelta
-		candidates = append(candidates, scoredDriver{
-			score: -delta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "groupbuy",
-				Title:        "团购核销抵扣减少",
-				ImpactAmount: changePtr(delta),
-				Summary:      fmt.Sprintf("团购抵扣从 %s 元降至 %s 元（变化 %s 元）", d.ChannelAndRefunds.BaselineGroupbuyRevenue.Format(), d.ChannelAndRefunds.TargetGroupbuyRevenue.Format(), delta.Format()),
-			},
-		})
+	if delta := d.ChannelAndRefunds.GroupbuyRevenueDelta; delta.Fen() < 0 {
+		addDriver(-delta.Fen(), "groupbuy", "团购核销抵扣减少", delta,
+			fmt.Sprintf("团购抵扣从 %s 元降至 %s 元（变化 %s 元）", d.ChannelAndRefunds.BaselineGroupbuyRevenue.Format(), d.ChannelAndRefunds.TargetGroupbuyRevenue.Format(), delta.Format()))
 	}
-	if d.ChannelAndRefunds.AftersaleRefundAmtDelta.Fen() > 0 {
-		impact := money.ChangeFromFen(-d.ChannelAndRefunds.AftersaleRefundAmtDelta.Fen())
-		candidates = append(candidates, scoredDriver{
-			score: d.ChannelAndRefunds.AftersaleRefundAmtDelta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "aftersale",
-				Title:        "售后退款增加",
-				ImpactAmount: changePtr(impact),
-				Summary:      fmt.Sprintf("售后退款额从 %s 元升至 %s 元（增加 %s 元，退款笔数从 %d 至 %d）", d.ChannelAndRefunds.BaselineAftersaleRefundAmt.Format(), d.ChannelAndRefunds.TargetAftersaleRefundAmt.Format(), d.ChannelAndRefunds.AftersaleRefundAmtDelta.Format(), d.ChannelAndRefunds.BaselineAftersaleRefundCnt, d.ChannelAndRefunds.TargetAftersaleRefundCnt),
-			},
-		})
+	if delta := d.ChannelAndRefunds.AftersaleRefundAmtDelta; delta.Fen() > 0 {
+		addDriver(delta.Fen(), "aftersale", "售后退款增加", money.ChangeFromFen(-delta.Fen()),
+			fmt.Sprintf("售后退款额从 %s 元升至 %s 元（增加 %s 元，退款笔数从 %d 至 %d）", d.ChannelAndRefunds.BaselineAftersaleRefundAmt.Format(), d.ChannelAndRefunds.TargetAftersaleRefundAmt.Format(), delta.Format(), d.ChannelAndRefunds.BaselineAftersaleRefundCnt, d.ChannelAndRefunds.TargetAftersaleRefundCnt))
 	}
-	if d.CustomerCohort.NewCustomerRevenueDelta.Fen() < 0 {
-		delta := d.CustomerCohort.NewCustomerRevenueDelta
-		candidates = append(candidates, scoredDriver{
-			score: -delta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "new_customers",
-				Title:        "新客拉新营收下滑",
-				ImpactAmount: changePtr(delta),
-				Summary:      fmt.Sprintf("新客数从 %d 人降至 %d 人，新客营收变化 %s 元", d.CustomerCohort.BaselineNewCustomers, d.CustomerCohort.TargetNewCustomers, delta.Format()),
-			},
-		})
+	if delta := d.CustomerCohort.NewCustomerRevenueDelta; delta.Fen() < 0 {
+		addDriver(-delta.Fen(), "new_customers", "新客拉新营收下滑", delta,
+			fmt.Sprintf("新客数从 %d 人降至 %d 人，新客营收变化 %s 元", d.CustomerCohort.BaselineNewCustomers, d.CustomerCohort.TargetNewCustomers, delta.Format()))
 	}
-	if d.CustomerCohort.ReturningRevenueDelta.Fen() < 0 {
-		delta := d.CustomerCohort.ReturningRevenueDelta
-		candidates = append(candidates, scoredDriver{
-			score: -delta.Fen(),
-			driver: RevenueDriver{
-				Dimension:    "returning_customers",
-				Title:        "老客与散客复购下滑",
-				ImpactAmount: changePtr(delta),
-				Summary:      fmt.Sprintf("老客与散客服务营收从 %s 元降至 %s 元（变化 %s 元）", d.CustomerCohort.BaselineReturningRevenue.Format(), d.CustomerCohort.TargetReturningRevenue.Format(), delta.Format()),
-			},
-		})
+	if delta := d.CustomerCohort.ReturningRevenueDelta; delta.Fen() < 0 {
+		addDriver(-delta.Fen(), "returning_customers", "老客与散客复购下滑", delta,
+			fmt.Sprintf("老客与散客服务营收从 %s 元降至 %s 元（变化 %s 元）", d.CustomerCohort.BaselineReturningRevenue.Format(), d.CustomerCohort.TargetReturningRevenue.Format(), delta.Format()))
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {

@@ -241,10 +241,7 @@ func (r *Runner) handleStaffEscalationEvent(ctx context.Context, in RunInput, ev
 		if err != nil {
 			return err
 		}
-		target, ok := roster.managerTarget(env.OriginStaffID)
-		if !ok {
-			target, ok = roster.ownerTarget(env.OriginStaffID)
-		}
+		target, ok := roster.managerOrOwnerTarget(env.OriginStaffID)
 		if !ok {
 			if staffList, err := roster.activeStaffWithPermission(ctx, q, perm.BookingManage); err == nil && len(staffList) > 0 {
 				target, ok = staffList[0], true

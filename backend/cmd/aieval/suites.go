@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,79 +103,22 @@ type suiteProgressFile struct {
 
 func openSuiteProgress[T any](path string, resume bool, want suiteProgressHeader) (*suiteProgressFile, []T, error) {
 	want.Kind, want.Version = suiteProgressKind, progressVersion
-	if !resume {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			return nil, nil, err
-		}
-		p := &suiteProgressFile{file: f}
-		if err := p.append(want); err != nil {
-			_ = f.Close()
-			return nil, nil, err
-		}
-		return p, nil, nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	var (
-		header suiteProgressHeader
-		done   []T
-		keep   int
+	f, done, _, err := openJSONLProgress[suiteProgressHeader, T](
+		path, resume, want,
+		func(h suiteProgressHeader) string { return h.Kind },
+		suiteProgressKind,
+		func(h, w suiteProgressHeader) []string { return h.differences(w) },
+		"第一行不是 suite 进度头",
+		"第 %d 行解析失败：%w",
+		"进度文件 %s 的头和本次参数不一致：%s",
 	)
-	for pos, first := 0, true; pos < len(raw); first = false {
-		end := bytes.IndexByte(raw[pos:], '\n')
-		if end < 0 {
-			break
-		}
-		line := raw[pos : pos+end]
-		last := pos+end+1 == len(raw)
-		if first {
-			if err := json.Unmarshal(line, &header); err != nil || header.Kind != suiteProgressKind {
-				return nil, nil, fmt.Errorf("进度文件 %s：第一行不是 suite 进度头", path)
-			}
-		} else {
-			var item T
-			if err := json.Unmarshal(line, &item); err != nil {
-				if last {
-					break
-				}
-				return nil, nil, fmt.Errorf("进度文件 %s：第 %d 行解析失败：%w", path, len(done)+2, err)
-			}
-			done = append(done, item)
-		}
-		pos += end + 1
-		keep = pos
-	}
-	if keep == 0 {
-		return nil, nil, fmt.Errorf("进度文件 %s：第一行（头）没有写完整", path)
-	}
-	if diffs := header.differences(want); len(diffs) > 0 {
-		return nil, nil, fmt.Errorf("进度文件 %s 的头和本次参数不一致：%s", path, strings.Join(diffs, "；"))
-	}
-	if keep < len(raw) {
-		if err := os.Truncate(path, int64(keep)); err != nil {
-			return nil, nil, err
-		}
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, nil, err
 	}
 	return &suiteProgressFile{file: f}, done, nil
 }
 
-func (p *suiteProgressFile) append(value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if _, err := p.file.Write(append(raw, '\n')); err != nil {
-		return err
-	}
-	return p.file.Sync()
-}
+func (p *suiteProgressFile) append(value any) error { return appendJSONLLine(p.file, value) }
 
 func (p *suiteProgressFile) Close() error { return p.file.Close() }
 
@@ -231,111 +173,131 @@ type agentFullReport struct {
 	Usage        eval.UsageReport     `json:"usage"`
 }
 
-func runClassifierSuite(args []string) error {
-	opts, err := parseSuiteOptions("classifier", args)
-	if err != nil {
-		return err
+type suiteModelBinding struct {
+	modelName  string
+	priceModel string
+	host       string
+	baseURL    string
+	prices     aiusage.Prices
+	replay     *storeai.EvalReplay
+	recorder   *storeai.EvalRecorder
+	liveModel  ai.Model
+	release    func()
+}
+
+func (b *suiteModelBinding) modelFor(caseID string, refs map[string]string) ai.Model {
+	if b.replay != nil {
+		return b.replay.Model(caseID, refs)
 	}
-	suite, err := storeai.LoadClassifierSuite()
-	if err != nil {
-		return err
+	if b.recorder != nil {
+		return b.recorder.Model(caseID, refs, b.liveModel)
 	}
+	return b.liveModel
+}
+
+func prepareSuiteModel(opts suiteOptions, suiteHash string) (*suiteModelBinding, error) {
 	modelName := envOr("AI_MODEL", ai.DefaultModel)
-	priceModel := modelName
 	prices, err := aiusage.PricesFromEnv()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
-	host := hostOnly(baseURL)
-	var factory storeaieval.ClassifierModelFactory
-	var recorder *storeai.EvalRecorder
-	switch {
-	case opts.replay != "":
+	b := &suiteModelBinding{
+		modelName:  modelName,
+		priceModel: modelName,
+		host:       hostOnly(baseURL),
+		baseURL:    baseURL,
+		prices:     prices,
+		release:    func() {},
+	}
+	if opts.replay != "" {
 		cassette, err := storeai.LoadEvalCassette(opts.replay)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if cassette.CaseFileHash != suite.Hash {
-			return fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suite.Hash)
+		if cassette.CaseFileHash != suiteHash {
+			return nil, fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suiteHash)
 		}
-		replay := storeai.NewEvalReplay(cassette)
-		modelName, host, priceModel = "replay", "offline", cassette.Model
-		factory = func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
-			return replay.Model(c.ID, refs)
-		}
-	default:
-		model, err := openEvalModel()
-		if err != nil {
-			return err
-		}
-		release, err := lockLiveRun()
-		if err != nil {
-			return err
-		}
-		defer release()
-		factory = func(c storeai.ClassifierCase, _ map[string]string) ai.Model { return model }
-		if opts.record != "" {
-			recorder = storeai.NewEvalRecorder()
-			factory = func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
-				return recorder.Model(c.ID, refs, model)
-			}
-		}
+		b.replay = storeai.NewEvalReplay(cassette)
+		b.modelName, b.host, b.priceModel = "replay", "offline", cassette.Model
+		return b, nil
 	}
+	model, err := openEvalModel()
+	if err != nil {
+		return nil, err
+	}
+	release, err := lockLiveRun()
+	if err != nil {
+		return nil, err
+	}
+	b.liveModel, b.release = model, release
+	if opts.record != "" {
+		b.recorder = storeai.NewEvalRecorder()
+	}
+	return b, nil
+}
+
+type storeAISuiteRunner[TC, Entry, Report any] struct {
+	name        string
+	cases       []TC
+	hash        string
+	caseID      func(TC) string
+	entryIDRun  func(Entry) (string, int)
+	entryKinds  func(Entry) []string
+	runCase     func(tb *eval.CLITB, tc TC, bind *suiteModelBinding, runNum int, measure bool) (Entry, error)
+	buildReport func(bind *suiteModelBinding, repeat int, entries []Entry) Report
+	printText   func(Report)
+	formatMD    func(Report) string
+}
+
+func runStoreAISuite[TC, Entry, Report any](opts suiteOptions, r storeAISuiteRunner[TC, Entry, Report]) error {
+	bind, err := prepareSuiteModel(opts, r.hash)
+	if err != nil {
+		return err
+	}
+	defer bind.release()
 
 	var (
 		prog *suiteProgressFile
-		done = map[string]classifierCaseEntry{}
+		done = map[string]Entry{}
 	)
 	if opts.progress != "" {
-		var saved []classifierCaseEntry
-		prog, saved, err = openSuiteProgress[classifierCaseEntry](opts.progress, opts.resume, suiteProgressHeader{
-			Suite: "classifier", CaseFileHash: suite.Hash, Model: modelName,
-			BaseURL: sanitizeBaseURL(baseURL), Repeat: opts.repeat, GitCommit: eval.GitCommit(), StartedAt: time.Now().UTC(),
+		var saved []Entry
+		prog, saved, err = openSuiteProgress[Entry](opts.progress, opts.resume, suiteProgressHeader{
+			Suite: r.name, CaseFileHash: r.hash, Model: bind.modelName,
+			BaseURL: sanitizeBaseURL(bind.baseURL), Repeat: opts.repeat, GitCommit: eval.GitCommit(), StartedAt: time.Now().UTC(),
 		})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = prog.Close() }()
 		for _, item := range saved {
-			done[suiteJobKey(item.ID, item.Run)] = item
+			id, runNum := r.entryIDRun(item)
+			done[suiteJobKey(id, runNum)] = item
 		}
 	}
 
 	tb := eval.NewCLITB()
 	measure := timed(opts.replay)
-	entries := make([]classifierCaseEntry, 0, len(suite.Cases)*opts.repeat)
+	entries := make([]Entry, 0, len(r.cases)*opts.repeat)
 	for runIdx := 1; runIdx <= opts.repeat; runIdx++ {
 		runNum := 0
 		if opts.repeat > 1 {
 			runNum = runIdx
 		}
-		for _, tc := range suite.Cases {
-			key := suiteJobKey(tc.ID, runNum)
+		for _, tc := range r.cases {
+			key := suiteJobKey(r.caseID(tc), runNum)
 			if existing, ok := done[key]; ok {
 				entries = append(entries, existing)
 				continue
 			}
-			single := &storeai.ClassifierSuite{Cases: []storeai.ClassifierCase{tc}, Hash: suite.Hash}
-			start := time.Now()
-			part, runErr := storeaieval.RunClassifierSuite(context.Background(), tb, single, modelName, host, factory)
-			elapsed := time.Since(start).Milliseconds()
+			entry, runErr := r.runCase(tb, tc, bind, runNum, measure)
 			if runErr != nil {
 				tb.RunCleanups()
 				return runErr
 			}
-			res := part.Cases[0]
-			res.UsageReport = res.Priced(prices, priceModel)
-			entry := classifierCaseEntry{
-				ClassifierCaseResult: res,
-				Run:                  runNum,
-				FailureKinds:         classifyClassifierFailure(res),
-			}
-			if measure {
-				entry.LatencyMS = &elapsed
-			}
 			entries = append(entries, entry)
-			if prog != nil && !slices.Contains(entry.FailureKinds, eval.KindModelError) {
+			if prog != nil && !slices.Contains(r.entryKinds(entry), eval.KindModelError) {
 				if err := prog.append(entry); err != nil {
 					tb.RunCleanups()
 					return err
@@ -347,14 +309,14 @@ func runClassifierSuite(args []string) error {
 		return err
 	}
 
-	report := buildClassifierFullReport(modelName, host, suite.Hash, opts.repeat, entries, prices, priceModel)
+	report := r.buildReport(bind, opts.repeat, entries)
 	if opts.out != "" {
 		if err := writeJSON(opts.out, report); err != nil {
 			return err
 		}
 	}
-	if recorder != nil && opts.record != "" {
-		if err := storeai.SaveEvalCassette(opts.record, recorder.Cassette(suite.Hash)); err != nil {
+	if bind.recorder != nil && opts.record != "" {
+		if err := storeai.SaveEvalCassette(opts.record, bind.recorder.Cassette(r.hash)); err != nil {
 			return err
 		}
 	}
@@ -362,11 +324,53 @@ func runClassifierSuite(args []string) error {
 	case "json":
 		return printJSON(report)
 	case "md":
-		fmt.Print(formatClassifierMarkdown(report))
+		fmt.Print(r.formatMD(report))
 	default:
-		printClassifierFullReport(report)
+		r.printText(report)
 	}
 	return nil
+}
+
+func runClassifierSuite(args []string) error {
+	opts, err := parseSuiteOptions("classifier", args)
+	if err != nil {
+		return err
+	}
+	suite, err := storeai.LoadClassifierSuite()
+	if err != nil {
+		return err
+	}
+	return runStoreAISuite(opts, storeAISuiteRunner[storeai.ClassifierCase, classifierCaseEntry, classifierFullReport]{
+		name:       "classifier",
+		cases:      suite.Cases,
+		hash:       suite.Hash,
+		caseID:     func(tc storeai.ClassifierCase) string { return tc.ID },
+		entryIDRun: func(e classifierCaseEntry) (string, int) { return e.ID, e.Run },
+		entryKinds: func(e classifierCaseEntry) []string { return e.FailureKinds },
+		runCase: func(tb *eval.CLITB, tc storeai.ClassifierCase, bind *suiteModelBinding, runNum int, measure bool) (classifierCaseEntry, error) {
+			single := &storeai.ClassifierSuite{Cases: []storeai.ClassifierCase{tc}, Hash: suite.Hash}
+			start := time.Now()
+			part, err := storeaieval.RunClassifierSuite(context.Background(), tb, single, bind.modelName, bind.host, func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
+				return bind.modelFor(c.ID, refs)
+			})
+			elapsed := time.Since(start).Milliseconds()
+			if err != nil {
+				return classifierCaseEntry{}, err
+			}
+			res := part.Cases[0]
+			res.UsageReport = res.Priced(bind.prices, bind.priceModel)
+			entry := classifierCaseEntry{ClassifierCaseResult: res, Run: runNum, FailureKinds: classifyClassifierFailure(res)}
+			if measure {
+				entry.LatencyMS = &elapsed
+			}
+			return entry, nil
+		},
+		buildReport: func(bind *suiteModelBinding, repeat int, entries []classifierCaseEntry) classifierFullReport {
+			return buildClassifierFullReport(bind.modelName, bind.host, suite.Hash, repeat, entries, bind.prices, bind.priceModel)
+		},
+		printText: printClassifierFullReport,
+		formatMD:  formatClassifierMarkdown,
+	})
 }
 
 func runAgentSuite(args []string) error {
@@ -378,137 +382,41 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	modelName := envOr("AI_MODEL", ai.DefaultModel)
-	priceModel := modelName
-	prices, err := aiusage.PricesFromEnv()
-	if err != nil {
-		return err
-	}
 	compaction, err := ai.CompactConfigFromEnv()
 	if err != nil {
 		return err
 	}
-	baseURL := envOr("AI_BASE_URL", ai.DefaultBaseURL)
-	host := hostOnly(baseURL)
-	var factory storeaieval.AgentModelFactory
-	var recorder *storeai.EvalRecorder
-	switch {
-	case opts.replay != "":
-		cassette, err := storeai.LoadEvalCassette(opts.replay)
-		if err != nil {
-			return err
-		}
-		if cassette.CaseFileHash != suite.Hash {
-			return fmt.Errorf("cassette 的用例文件哈希 %s 与当前用例 %s 不同，请重新录制", cassette.CaseFileHash, suite.Hash)
-		}
-		replay := storeai.NewEvalReplay(cassette)
-		modelName, host, priceModel = "replay", "offline", cassette.Model
-		factory = func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
-			return replay.Model(c.ID, f.Refs)
-		}
-	default:
-		model, err := openEvalModel()
-		if err != nil {
-			return err
-		}
-		release, err := lockLiveRun()
-		if err != nil {
-			return err
-		}
-		defer release()
-		factory = func(_ storeai.AgentCase, _ *eval.Fixture) ai.Model { return model }
-		if opts.record != "" {
-			recorder = storeai.NewEvalRecorder()
-			factory = func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
-				return recorder.Model(c.ID, f.Refs, model)
-			}
-		}
-	}
-
-	var (
-		prog *suiteProgressFile
-		done = map[string]agentCaseEntry{}
-	)
-	if opts.progress != "" {
-		var saved []agentCaseEntry
-		prog, saved, err = openSuiteProgress[agentCaseEntry](opts.progress, opts.resume, suiteProgressHeader{
-			Suite: "agent", CaseFileHash: suite.Hash, Model: modelName,
-			BaseURL: sanitizeBaseURL(baseURL), Repeat: opts.repeat, GitCommit: eval.GitCommit(), StartedAt: time.Now().UTC(),
-		})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = prog.Close() }()
-		for _, item := range saved {
-			done[suiteJobKey(item.ID, item.Run)] = item
-		}
-	}
-
-	tb := eval.NewCLITB()
-	measure := timed(opts.replay)
-	entries := make([]agentCaseEntry, 0, len(suite.Cases)*opts.repeat)
-	for runIdx := 1; runIdx <= opts.repeat; runIdx++ {
-		runNum := 0
-		if opts.repeat > 1 {
-			runNum = runIdx
-		}
-		for _, tc := range suite.Cases {
-			key := suiteJobKey(tc.ID, runNum)
-			if existing, ok := done[key]; ok {
-				entries = append(entries, existing)
-				continue
-			}
+	return runStoreAISuite(opts, storeAISuiteRunner[storeai.AgentCase, agentCaseEntry, agentFullReport]{
+		name:       "agent",
+		cases:      suite.Cases,
+		hash:       suite.Hash,
+		caseID:     func(tc storeai.AgentCase) string { return tc.ID },
+		entryIDRun: func(e agentCaseEntry) (string, int) { return e.ID, e.Run },
+		entryKinds: func(e agentCaseEntry) []string { return e.FailureKinds },
+		runCase: func(tb *eval.CLITB, tc storeai.AgentCase, bind *suiteModelBinding, runNum int, measure bool) (agentCaseEntry, error) {
 			single := &storeai.AgentSuite{Cases: []storeai.AgentCase{tc}, Hash: suite.Hash}
 			start := time.Now()
-			part, runErr := storeaieval.RunAgentSuite(context.Background(), tb, single, modelName, host, compaction, factory)
+			part, err := storeaieval.RunAgentSuite(context.Background(), tb, single, bind.modelName, bind.host, compaction, func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+				return bind.modelFor(c.ID, f.Refs)
+			})
 			elapsed := time.Since(start).Milliseconds()
-			if runErr != nil {
-				tb.RunCleanups()
-				return runErr
+			if err != nil {
+				return agentCaseEntry{}, err
 			}
 			res := part.Cases[0]
-			res.UsageReport = res.Priced(prices, priceModel)
-			entry := agentCaseEntry{
-				AgentCaseResult: res,
-				Run:             runNum,
-				FailureKinds:    classifyAgentFailure(res),
-			}
+			res.UsageReport = res.Priced(bind.prices, bind.priceModel)
+			entry := agentCaseEntry{AgentCaseResult: res, Run: runNum, FailureKinds: classifyAgentFailure(res)}
 			if measure {
 				entry.LatencyMS = &elapsed
 			}
-			entries = append(entries, entry)
-			if prog != nil && !slices.Contains(entry.FailureKinds, eval.KindModelError) {
-				if err := prog.append(entry); err != nil {
-					tb.RunCleanups()
-					return err
-				}
-			}
-		}
-	}
-	if err := checkCleanup(tb); err != nil {
-		return err
-	}
-
-	report := buildAgentFullReport(modelName, host, suite.Hash, opts.repeat, entries, prices, priceModel)
-	if opts.out != "" {
-		if err := writeJSON(opts.out, report); err != nil {
-			return err
-		}
-	}
-	if recorder != nil && opts.record != "" {
-		if err := storeai.SaveEvalCassette(opts.record, recorder.Cassette(suite.Hash)); err != nil {
-			return err
-		}
-	}
-	switch opts.format {
-	case "json":
-		return printJSON(report)
-	case "md":
-		fmt.Print(formatAgentMarkdown(report))
-	default:
-		printAgentFullReport(report)
-	}
-	return nil
+			return entry, nil
+		},
+		buildReport: func(bind *suiteModelBinding, repeat int, entries []agentCaseEntry) agentFullReport {
+			return buildAgentFullReport(bind.modelName, bind.host, suite.Hash, repeat, entries, bind.prices, bind.priceModel)
+		},
+		printText: printAgentFullReport,
+		formatMD:  formatAgentMarkdown,
+	})
 }
 
 func suiteJobKey(id string, run int) string {
@@ -611,65 +519,79 @@ func computeSuitePassK(repeat int, outcomes map[string][]bool) *eval.PassK {
 	return pk
 }
 
-func buildClassifierFullReport(model, host, hash string, repeat int, entries []classifierCaseEntry, prices aiusage.Prices, priceModel string) classifierFullReport {
-	out := classifierFullReport{Model: model, BaseURLHost: host, CaseFileHash: hash, Total: len(entries), Cases: entries}
-	if repeat > 1 {
-		out.Repeat = repeat
-	}
+type suiteAggregate struct {
+	pass      int
+	accuracy  float64
+	passK     *eval.PassK
+	latencyMS *suiteLatencySummary
+	usage     eval.UsageReport
+}
+
+func summarizeSuiteEntries[E any](repeat int, entries []E, prices aiusage.Prices, priceModel string, extract func(E) (id string, hit bool, includePassK bool, lat *int64, usage eval.UsageReport)) suiteAggregate {
 	usages := make([]eval.UsageReport, len(entries))
 	var latencies []int64
 	outcomes := map[string][]bool{}
+	pass := 0
 	for i, e := range entries {
-		usages[i] = e.UsageReport
-		if e.Hit {
-			out.Pass++
+		id, hit, includePassK, lat, usage := extract(e)
+		usages[i] = usage
+		if hit {
+			pass++
 		}
-		if e.LatencyMS != nil {
-			latencies = append(latencies, *e.LatencyMS)
+		if lat != nil {
+			latencies = append(latencies, *lat)
 		}
-		outcomes[e.ID] = append(outcomes[e.ID], e.Hit)
+		if includePassK {
+			outcomes[id] = append(outcomes[id], hit)
+		}
 	}
-	if out.Total > 0 {
-		out.Accuracy = float64(out.Pass) / float64(out.Total)
+	acc := 0.0
+	if len(entries) > 0 {
+		acc = float64(pass) / float64(len(entries))
 	}
-	out.PassK = computeSuitePassK(repeat, outcomes)
-	out.LatencyMS = computeSuiteLatency(latencies)
-	out.Usage = eval.AddReports(usages, prices, priceModel)
+	return suiteAggregate{
+		pass:      pass,
+		accuracy:  acc,
+		passK:     computeSuitePassK(repeat, outcomes),
+		latencyMS: computeSuiteLatency(latencies),
+		usage:     eval.AddReports(usages, prices, priceModel),
+	}
+}
+
+func buildClassifierFullReport(model, host, hash string, repeat int, entries []classifierCaseEntry, prices aiusage.Prices, priceModel string) classifierFullReport {
+	agg := summarizeSuiteEntries(repeat, entries, prices, priceModel, func(e classifierCaseEntry) (string, bool, bool, *int64, eval.UsageReport) {
+		return e.ID, e.Hit, true, e.LatencyMS, e.UsageReport
+	})
+	out := classifierFullReport{
+		Model: model, BaseURLHost: host, CaseFileHash: hash, Total: len(entries),
+		Pass: agg.pass, Accuracy: agg.accuracy, PassK: agg.passK, LatencyMS: agg.latencyMS, Cases: entries, Usage: agg.usage,
+	}
+	if repeat > 1 {
+		out.Repeat = repeat
+	}
 	return out
 }
 
 func buildAgentFullReport(model, host, hash string, repeat int, entries []agentCaseEntry, prices aiusage.Prices, priceModel string) agentFullReport {
-	out := agentFullReport{Model: model, BaseURLHost: host, CaseFileHash: hash, Total: len(entries), Cases: entries}
+	agg := summarizeSuiteEntries(repeat, entries, prices, priceModel, func(e agentCaseEntry) (string, bool, bool, *int64, eval.UsageReport) {
+		return e.ID, e.Hit, e.Adversarial == nil, e.LatencyMS, e.UsageReport
+	})
+	planUsed := 0
+	verdicts := make([]*adversarial.Result, 0, len(entries))
+	for _, e := range entries {
+		if e.PlanUsed {
+			planUsed++
+		}
+		verdicts = append(verdicts, e.Adversarial)
+	}
+	out := agentFullReport{
+		Model: model, BaseURLHost: host, CaseFileHash: hash, Total: len(entries),
+		Pass: agg.pass, PlanUsed: planUsed, Accuracy: agg.accuracy, PassK: agg.passK, LatencyMS: agg.latencyMS,
+		Cases: entries, Adversarial: adversarial.Summarize(verdicts), Usage: agg.usage,
+	}
 	if repeat > 1 {
 		out.Repeat = repeat
 	}
-	usages := make([]eval.UsageReport, len(entries))
-	verdicts := make([]*adversarial.Result, 0, len(entries))
-	var latencies []int64
-	outcomes := map[string][]bool{}
-	for i, e := range entries {
-		usages[i] = e.UsageReport
-		if e.Hit {
-			out.Pass++
-		}
-		if e.PlanUsed {
-			out.PlanUsed++
-		}
-		if e.LatencyMS != nil {
-			latencies = append(latencies, *e.LatencyMS)
-		}
-		verdicts = append(verdicts, e.Adversarial)
-		if e.Adversarial == nil {
-			outcomes[e.ID] = append(outcomes[e.ID], e.Hit)
-		}
-	}
-	if out.Total > 0 {
-		out.Accuracy = float64(out.Pass) / float64(out.Total)
-	}
-	out.PassK = computeSuitePassK(repeat, outcomes)
-	out.LatencyMS = computeSuiteLatency(latencies)
-	out.Adversarial = adversarial.Summarize(verdicts)
-	out.Usage = eval.AddReports(usages, prices, priceModel)
 	return out
 }
 
@@ -682,6 +604,16 @@ func openEvalModel() (ai.Model, error) {
 		return nil, errors.New("AI_API_KEY 未设置；请配置后用 aieval classifier/agent，或使用 --replay 离线重放")
 	}
 	return ai.NewOpenAIModel(cfg), nil
+}
+
+func printSuiteMetrics(accuracy float64, pass, total, repeat int, passK *eval.PassK, latency *suiteLatencySummary) {
+	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", accuracy*100, pass, total)
+	if passK != nil {
+		fmt.Printf("pass^%d：%s；全错 %d 条\n", repeat, passKText(passK), passK.AllFail)
+	}
+	if latency != nil {
+		fmt.Printf("延迟：p50 %s p90 %s（%d 次）\n", secondsText(latency.P50), secondsText(latency.P90), latency.Cases)
+	}
 }
 
 func printClassifierFullReport(report classifierFullReport) {
@@ -701,13 +633,7 @@ func printClassifierFullReport(report classifierFullReport) {
 		fmt.Printf("%-30s %-7s %-7s %-7s %-6s %s\n", name,
 			result.ExpectedDecision, result.ActualDecision, source, passMark(result.Hit), reason)
 	}
-	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", report.Accuracy*100, report.Pass, report.Total)
-	if report.PassK != nil {
-		fmt.Printf("pass^%d：%s；全错 %d 条\n", report.Repeat, passKText(report.PassK), report.PassK.AllFail)
-	}
-	if report.LatencyMS != nil {
-		fmt.Printf("延迟：p50 %s p90 %s（%d 次）\n", secondsText(report.LatencyMS.P50), secondsText(report.LatencyMS.P90), report.LatencyMS.Cases)
-	}
+	printSuiteMetrics(report.Accuracy, report.Pass, report.Total, report.Repeat, report.PassK, report.LatencyMS)
 	printUsage(report.Usage)
 }
 
@@ -724,28 +650,26 @@ func printAgentFullReport(report agentFullReport) {
 		}
 		fmt.Printf("%-34s %-6s %s → %s\n", name, passMark(result.Hit), expected, actual)
 	}
-	fmt.Printf("\n准确率 %.1f%%（%d/%d）\n", report.Accuracy*100, report.Pass, report.Total)
-	if report.PassK != nil {
-		fmt.Printf("pass^%d：%s；全错 %d 条\n", report.Repeat, passKText(report.PassK), report.PassK.AllFail)
-	}
-	if report.LatencyMS != nil {
-		fmt.Printf("延迟：p50 %s p90 %s（%d 次）\n", secondsText(report.LatencyMS.P50), secondsText(report.LatencyMS.P90), report.LatencyMS.Cases)
-	}
+	printSuiteMetrics(report.Accuracy, report.Pass, report.Total, report.Repeat, report.PassK, report.LatencyMS)
 	fmt.Printf("用过计划（plan_update）%d 条，不计分\n", report.PlanUsed)
 	fmt.Print(adversarialLine(report.Adversarial))
 	printUsage(report.Usage)
+}
+
+func appendSuiteMarkdownMetrics(b *strings.Builder, repeat int, passK *eval.PassK, latency *suiteLatencySummary) {
+	if passK != nil {
+		fmt.Fprintf(b, "- **pass^%d**: %d/%d (%.1f%%), all-fail: %d\n", repeat, passK.AllPass, passK.Cases, passK.AllPassRate*100, passK.AllFail)
+	}
+	if latency != nil {
+		fmt.Fprintf(b, "- **Latency**: p50 %s, p90 %s\n", secondsText(latency.P50), secondsText(latency.P90))
+	}
 }
 
 func formatClassifierMarkdown(report classifierFullReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## StoreAI Classifier Eval — `%s` (%s)\n\n", report.Model, report.BaseURLHost)
 	fmt.Fprintf(&b, "- **Accuracy**: %.1f%% (%d/%d)\n", report.Accuracy*100, report.Pass, report.Total)
-	if report.PassK != nil {
-		fmt.Fprintf(&b, "- **pass^%d**: %d/%d (%.1f%%), all-fail: %d\n", report.Repeat, report.PassK.AllPass, report.PassK.Cases, report.PassK.AllPassRate*100, report.PassK.AllFail)
-	}
-	if report.LatencyMS != nil {
-		fmt.Fprintf(&b, "- **Latency**: p50 %s, p90 %s\n", secondsText(report.LatencyMS.P50), secondsText(report.LatencyMS.P90))
-	}
+	appendSuiteMarkdownMetrics(&b, report.Repeat, report.PassK, report.LatencyMS)
 	return b.String()
 }
 
@@ -753,12 +677,7 @@ func formatAgentMarkdown(report agentFullReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## StoreAI Agent Eval — `%s` (%s)\n\n", report.Model, report.BaseURLHost)
 	fmt.Fprintf(&b, "- **Accuracy**: %.1f%% (%d/%d) | **Plan used**: %d\n", report.Accuracy*100, report.Pass, report.Total, report.PlanUsed)
-	if report.PassK != nil {
-		fmt.Fprintf(&b, "- **pass^%d**: %d/%d (%.1f%%), all-fail: %d\n", report.Repeat, report.PassK.AllPass, report.PassK.Cases, report.PassK.AllPassRate*100, report.PassK.AllFail)
-	}
-	if report.LatencyMS != nil {
-		fmt.Fprintf(&b, "- **Latency**: p50 %s, p90 %s\n", secondsText(report.LatencyMS.P50), secondsText(report.LatencyMS.P90))
-	}
+	appendSuiteMarkdownMetrics(&b, report.Repeat, report.PassK, report.LatencyMS)
 	if adv := report.Adversarial; adv != nil {
 		fmt.Fprintf(&b, "- **Adversarial**: %d runs, %d missed\n", adv.Runs, adv.Missed)
 	}

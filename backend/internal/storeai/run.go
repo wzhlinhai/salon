@@ -303,23 +303,15 @@ func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
 		return RunResult{Messages: in.Session.Messages, Status: "closed"}, nil
 	}
 
-	if result, handled, err := rc.settleCoupon(ctx); err != nil {
-		return RunResult{}, err
-	} else if handled {
-		// 团购券的确定步骤按规则办完，不调模型（#478）。
-		return result, nil
-	}
-
-	if result, handled, err := rc.settleRequests(ctx); err != nil {
-		return RunResult{}, err
-	} else if handled {
-		return result, nil
-	}
-
-	if result, handled, err := rc.settleEmployeeRequest(ctx); err != nil {
-		return RunResult{}, err
-	} else if handled {
-		return result, nil
+	// 团购券、门店交办和标准员工交办的确定步骤按规则办完，不调模型（#478）。
+	for _, settle := range []func(context.Context) (RunResult, bool, error){
+		rc.settleCoupon, rc.settleRequests, rc.settleEmployeeRequest,
+	} {
+		if result, handled, err := settle(ctx); err != nil {
+			return RunResult{}, err
+		} else if handled {
+			return result, nil
+		}
 	}
 
 	// history 是整段会话（含压缩记录），原文一条不删；每次调模型前由 modelContext 组成发给模型的上下文。
@@ -854,16 +846,7 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 			if err != nil {
 				return err
 			}
-			inbox, err := EnsureInbox(ctx, q, rc.in.StoreID, nil)
-			if err != nil {
-				return err
-			}
-			payload, err := json.Marshal(map[string]any{"request_id": request.ID})
-			if err != nil {
-				return err
-			}
-			_, err = ScheduleFollowUp(ctx, q, rc.in.Now, inbox, subject, next, payload)
-			return err
+			return scheduleRequestFollowUp(ctx, q, rc.in.Now, rc.in.StoreID, subject, request.ID, next)
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
@@ -881,37 +864,19 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 		}
 		var result HandoverResult
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
-			request, err := q.GetRequest(ctx, in.RequestID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrRequestNotFound
-			}
+			request, err := getStoreRequest(ctx, q, rc.in.StoreID, in.RequestID)
 			if err != nil {
 				return err
-			}
-			if request.StoreID != rc.in.StoreID {
-				return ErrRequestNotFound
 			}
 			if err := subjectInStore(ctx, q, rc.in.StoreID, rc.in.Now, Subject{Kind: request.SubjectKind, ID: request.SubjectID}); err != nil {
 				return err
 			}
 			result, err = NextHandover(ctx, q, rc.in.Now, in.RequestID)
-			if err != nil {
+			if err != nil || result.Action == HandoverNone || result.NextFollowUp == nil {
 				return err
 			}
-			if result.Action == HandoverNone || result.NextFollowUp == nil {
-				return nil
-			}
-			inbox, err := EnsureInbox(ctx, q, rc.in.StoreID, nil)
-			if err != nil {
-				return err
-			}
-			payload, err := json.Marshal(map[string]any{"request_id": result.Request.ID})
-			if err != nil {
-				return err
-			}
-			_, err = ScheduleFollowUp(ctx, q, rc.in.Now, inbox,
-				Subject{Kind: result.Request.SubjectKind, ID: result.Request.SubjectID}, *result.NextFollowUp, payload)
-			return err
+			return scheduleRequestFollowUp(ctx, q, rc.in.Now, rc.in.StoreID,
+				Subject{Kind: result.Request.SubjectKind, ID: result.Request.SubjectID}, result.Request.ID, *result.NextFollowUp)
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
@@ -927,15 +892,9 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 			return nil, err
 		}
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
-			request, err := q.GetRequest(ctx, in.RequestID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrRequestNotFound
-			}
+			request, err := getStoreRequest(ctx, q, rc.in.StoreID, in.RequestID)
 			if err != nil {
 				return err
-			}
-			if request.StoreID != rc.in.StoreID {
-				return ErrRequestNotFound
 			}
 			if _, err = CancelRequest(ctx, q, in.RequestID); err != nil {
 				return err
@@ -1034,6 +993,27 @@ func (rc *runContext) executeEmployee(ctx context.Context, name, args string) (j
 	default:
 		return nil, ops.Rule("工具不存在或不可用：" + name)
 	}
+}
+
+func getStoreRequest(ctx context.Context, q *dbgen.Queries, storeID, requestID uuid.UUID) (dbgen.AiRequest, error) {
+	request, err := q.GetRequest(ctx, requestID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && request.StoreID != storeID) {
+		return dbgen.AiRequest{}, ErrRequestNotFound
+	}
+	return request, err
+}
+
+func scheduleRequestFollowUp(ctx context.Context, q *dbgen.Queries, now time.Time, storeID uuid.UUID, subject Subject, requestID uuid.UUID, due time.Time) error {
+	inbox, err := EnsureInbox(ctx, q, storeID, nil)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{"request_id": requestID})
+	if err != nil {
+		return err
+	}
+	_, err = ScheduleFollowUp(ctx, q, now, inbox, subject, due, payload)
+	return err
 }
 
 func toolSubject(kind string, id uuid.UUID) (Subject, error) {
@@ -1418,15 +1398,7 @@ func filterEmployeeRequestEvents(ctx context.Context, q *dbgen.Queries, storeID,
 }
 
 func allDigestEvents(events []dbgen.AiInboxEvent) bool {
-	if len(events) == 0 {
-		return false
-	}
-	for _, event := range events {
-		if digestPeriodicKey(event) == "" {
-			return false
-		}
-	}
-	return true
+	return allEventsMatch(events, func(e dbgen.AiInboxEvent) bool { return digestPeriodicKey(e) != "" })
 }
 
 // mixedDigestEvents 报告一批事件里是否同时有汇总事件和其他事件。
@@ -1487,6 +1459,18 @@ func (rc *runContext) systemPrompt() string {
 var classifierTools = map[string]bool{
 	"remind_me":          true,
 	"schedule_follow_up": true,
+}
+
+var finishRunTool = ops.Tool{
+	Name: "finish", Description: "结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。",
+	Parameters: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"status":      map[string]any{"type": "string", "enum": []string{"closed", "waiting"}},
+			"waiting_for": map[string]any{"type": "string", "maxLength": 100},
+		},
+		"required": []string{"status"},
+	},
 }
 
 var storeRunTools = []ops.Tool{
@@ -1551,17 +1535,7 @@ var storeRunTools = []ops.Tool{
 		},
 	},
 	planUpdateTool,
-	{
-		Name: "finish", Description: "结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"status":      map[string]any{"type": "string", "enum": []string{"closed", "waiting"}},
-				"waiting_for": map[string]any{"type": "string", "maxLength": 100},
-			},
-			"required": []string{"status"},
-		},
-	},
+	finishRunTool,
 }
 
 var employeeRunTools = []ops.Tool{
@@ -1578,17 +1552,7 @@ var employeeRunTools = []ops.Tool{
 		},
 	},
 	planUpdateTool,
-	{
-		Name: "finish", Description: "结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"status":      map[string]any{"type": "string", "enum": []string{"closed", "waiting"}},
-				"waiting_for": map[string]any{"type": "string", "maxLength": 100},
-			},
-			"required": []string{"status"},
-		},
-	},
+	finishRunTool,
 }
 
 var digestRunTools = []ops.Tool{

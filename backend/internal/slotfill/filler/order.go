@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -33,18 +32,9 @@ type orderFill struct {
 // cloneSlots 深拷贝槽位：解析时把编号写进拷贝，不动调用方的输入。
 func cloneSlots(in slotfill.OrderSlots) slotfill.OrderSlots {
 	out := in
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
-	if in.NewCustomer != nil {
-		c := *in.NewCustomer
-		out.NewCustomer = &c
-	}
-	out.Items = make([]slotfill.FillItem, len(in.Items))
-	for i, it := range in.Items {
-		out.Items[i] = slotfill.FillItem{Item: it.Item, Staff: append([]slotfill.FillStaff(nil), it.Staff...)}
-	}
+	out.Customer = clonePtr(in.Customer)
+	out.NewCustomer = clonePtr(in.NewCustomer)
+	out.Items = cloneFillItems(in.Items)
 	if in.Checkout != nil {
 		out.Checkout = &slotfill.OrderCheckoutSlots{Payments: cloneFillPayments(in.Checkout.Payments)}
 	}
@@ -64,7 +54,7 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 	if err := f.resolveCustomer(ctx, env); err != nil {
 		return nil, err
 	}
-	f.resolveGender(onCard)
+	f.resolveGender(&f.slots.Gender, f.customer, f.slots.Customer, f.slots.NewCustomer, onCard)
 	positions, err := f.resolveItems(ctx, env)
 	if err != nil {
 		return nil, err
@@ -90,11 +80,7 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 	if f.slots.Checkout != nil {
 		return f.draftWithCheckout(ctx, env, registry, items)
 	}
-	d, err := f.draft(ctx, env, registry, items)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	return f.draft(ctx, env, registry, items)
 }
 
 func (f *orderFill) resolveCustomer(ctx context.Context, env ops.Env) error {
@@ -125,35 +111,6 @@ func inferGenderFromName(name string) string {
 	return ""
 }
 
-// resolveGender 定男客女客：员工说了的为准，其次是顾客档案，再次是新客/未留性别顾客称呼里的明确中文敬称；顾客还没定（要点选）时先不问。
-func (f *orderFill) resolveGender(onCard bool) {
-	if f.slots.Gender == "" && f.customer != nil && f.customer.Gender != nil {
-		f.slots.Gender = *f.customer.Gender
-	}
-	if f.slots.Gender != "" || (f.slots.Customer != nil && f.customer == nil) {
-		return
-	}
-	switch {
-	case f.slots.NewCustomer != nil:
-		f.slots.Gender = inferGenderFromName(f.slots.NewCustomer.Name)
-	case f.customer != nil:
-		if f.customer.Name != nil {
-			f.slots.Gender = inferGenderFromName(*f.customer.Name)
-		}
-		if f.slots.Gender == "" && f.slots.Customer != nil {
-			f.slots.Gender = inferGenderFromName(f.slots.Customer.Text)
-		}
-	}
-	if f.slots.Gender != "" {
-		return
-	}
-	if onCard {
-		f.fields = append(f.fields, slotfill.FillField{Path: "gender", Text: "男客还是女客", Candidates: []slotfill.FillCandidate{{ID: "female", Label: "女客"}, {ID: "male", Label: "男客"}}})
-		return
-	}
-	f.miss("gender", "是男客还是女客？")
-}
-
 func (f *orderFill) resolveItems(ctx context.Context, env ops.Env) (map[uuid.UUID][]dbgen.ListSlotItemPositionsRow, error) {
 	if len(f.slots.Items) == 0 {
 		f.miss("items", "做什么项目？")
@@ -175,15 +132,7 @@ func (f *orderFill) resolveItems(ctx context.Context, env ops.Env) (map[uuid.UUI
 			resolved = append(resolved, got.id)
 		}
 	}
-	rows, err := env.Q.ListSlotItemPositions(ctx, dbgen.ListSlotItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: resolved})
-	if err != nil {
-		return nil, err
-	}
-	out := map[uuid.UUID][]dbgen.ListSlotItemPositionsRow{}
-	for _, row := range rows {
-		out[row.ItemID] = append(out[row.ItemID], row)
-	}
-	return out, nil
+	return loadItemPositions(ctx, env, resolved)
 }
 
 // onCard 为真时（员工在卡片上点过），有岗位的项目没说谁做，做成卡片上点选这个项目第一个岗位的人，不在对话里问：
@@ -210,17 +159,10 @@ func (f *orderFill) resolveStaff(ctx context.Context, env ops.Env, positions map
 		if itemID != uuid.Nil && len(positions[itemID]) == 0 {
 			return &ops.ToolError{Messages: []string{"项目" + quote(f.itemLabels[i]) + "没有岗位，不用填员工"}}
 		}
-		f.staffIDs[i] = make([]uuid.UUID, len(it.Staff))
-		f.staffNames[i] = make([]string, len(it.Staff))
-		for j := range it.Staff {
-			got, err := f.staffSlot(ctx, env, &it.Staff[j].Who, staffPath(i, j))
-			if err != nil {
-				return err
-			}
-			if got != nil {
-				f.staffIDs[i][j] = got.id
-				f.staffNames[i][j] = got.label
-			}
+		var err error
+		f.staffIDs[i], f.staffNames[i], err = f.resolveStaffSlots(ctx, env, it.Staff, func(j int) string { return staffPath(i, j) })
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -263,39 +205,9 @@ func (f *orderFill) chooseWho(ctx context.Context, env ops.Env, i int, position 
 func (f *orderFill) assign(positions map[uuid.UUID][]dbgen.ListSlotItemPositionsRow) ([]orders.OrderItemInput, error) {
 	out := make([]orders.OrderItemInput, len(f.slots.Items))
 	for i, it := range f.slots.Items {
-		pos := positions[f.itemIDs[i]]
-		taken := make([]bool, len(pos))
-		staff := make([]orders.OrderItemStaffInput, 0, len(it.Staff))
-		place := func(k, j int) {
-			taken[k] = true
-			staff = append(staff, orders.OrderItemStaffInput{Slot: pos[k].Slot, StaffID: f.staffIDs[i][j]})
-		}
-		for j, s := range it.Staff {
-			role := strings.TrimSpace(s.Role)
-			if role == "" {
-				continue
-			}
-			k := matchPosition(pos, taken, role)
-			if k < 0 {
-				return nil, &ops.ToolError{Messages: []string{"项目" + quote(f.itemLabels[i]) + "没有空着的" + quote(role) + "岗位，它的岗位是：" + positionNames(pos)}}
-			}
-			place(k, j)
-		}
-		for j, s := range it.Staff {
-			if strings.TrimSpace(s.Role) != "" {
-				continue
-			}
-			k := -1
-			for n := range pos {
-				if !taken[n] {
-					k = n
-					break
-				}
-			}
-			if k < 0 {
-				return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("项目%s只有 %d 个岗位（%s），填的员工多了", quote(f.itemLabels[i]), len(pos), positionNames(pos))}}
-			}
-			place(k, j)
+		staff, err := assignItemStaff(f.itemLabels[i], positions[f.itemIDs[i]], it.Staff, f.staffIDs[i])
+		if err != nil {
+			return nil, err
 		}
 		out[i] = orders.OrderItemInput{ItemID: f.itemIDs[i], Staff: staff}
 	}
@@ -325,125 +237,101 @@ func positionNames(pos []dbgen.ListSlotItemPositionsRow) string {
 	return strings.Join(names, "、")
 }
 
-// draft 用解析好的槽位起草：老顾客或散客起一张 open_order；新客先 create_customer 再开单，起一组。
-func (f *orderFill) draft(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput) (*drafts.Draft, error) {
-	designated := false
-	for _, it := range items {
-		if len(it.Staff) > 0 {
-			designated = true
-		}
+func (f *orderFill) openOrderInput(items []orders.OrderItemInput) orders.OpenOrderInput {
+	open := orders.OpenOrderInput{
+		PaperDate:  f.slots.PaperDate,
+		Gender:     f.slots.Gender,
+		Designated: resolveDesignated(items, f.slots.Designated),
+		Items:      items,
 	}
-	if f.slots.Designated != nil {
-		designated = *f.slots.Designated
-	}
-	open := orders.OpenOrderInput{PaperDate: f.slots.PaperDate, Gender: f.slots.Gender, Designated: designated, Items: items}
 	if f.customer != nil {
 		open.CustomerID = idPtr(f.customer.ID)
 	}
-	summary := f.slots.Summary
-	if summary == "" {
-		summary = f.summary()
+	return open
+}
+
+func (f *orderFill) newCustomerParams() map[string]any {
+	nc := f.slots.NewCustomer
+	if nc == nil {
+		return nil
 	}
-	if nc := f.slots.NewCustomer; nc != nil {
-		var params map[string]any
-		raw, err := json.Marshal(open)
+	create := map[string]any{"name": nc.Name, "gender": f.slots.Gender}
+	if nc.Phone != "" {
+		create["phone"] = nc.Phone
+	}
+	return create
+}
+
+func runTrialOp[Out any](ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any) (Out, error) {
+	var zero Out
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return zero, err
+	}
+	run, err := registry.PrepareDraft(env.Caller, operation, raw)
+	if err != nil {
+		return zero, err
+	}
+	out, err := run(ctx, env)
+	if err != nil {
+		return zero, err
+	}
+	rawOut, err := json.Marshal(out)
+	if err != nil {
+		return zero, err
+	}
+	var decoded Out
+	if err := json.Unmarshal(rawOut, &decoded); err != nil {
+		return zero, err
+	}
+	return decoded, nil
+}
+
+// draft 用解析好的槽位起草：老顾客或散客起一张 open_order；新客先 create_customer 再开单，起一组。
+func (f *orderFill) draft(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput) (*FillResult, error) {
+	open := f.openOrderInput(items)
+	if create := f.newCustomerParams(); create != nil {
+		params, err := toJSONMap(open)
 		if err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, err
-		}
 		params["customer_id"] = "$1.customer.id"
-		create := map[string]any{"name": nc.Name, "gender": f.slots.Gender}
-		if nc.Phone != "" {
-			create["phone"] = nc.Phone
-		}
-		return drafts.Compose(ctx, registry, env, &drafts.ComposeInput{
+		d, err := drafts.Compose(ctx, registry, env, &drafts.ComposeInput{
 			Steps:     []drafts.ComposeStepInput{{Operation: "create_customer", Params: create}, {Operation: "open_order", Params: params}},
-			Summary:   summary,
+			Summary:   pickSummary(f.slots.Summary, f.summary()),
 			Utterance: f.slots.Utterance,
 		})
+		if err != nil {
+			return nil, err
+		}
+		return &FillResult{Status: StatusDrafted, Draft: d}, nil
 	}
-	raw, err := json.Marshal(open)
-	if err != nil {
-		return nil, err
-	}
-	return drafts.Create(ctx, registry, env, "open_order", raw, f.slots.Utterance, summary)
+	return finishDraft(ctx, env, registry, "open_order", open, f.slots.Utterance, f.slots.Summary, f.summary())
 }
 
 // draftWithCheckout 在回滚事务里试跑建档（如有）→ 开单 → 结账试算，算出精确到分的实收与支付金额，
 // 再组装成经真实试跑验证的 compose_draft（[create_customer?, open_order, checkout_orders]）。
 func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput) (*FillResult, error) {
-	designated := false
-	for _, it := range items {
-		if len(it.Staff) > 0 {
-			designated = true
-		}
-	}
-	if f.slots.Designated != nil {
-		designated = *f.slots.Designated
-	}
-	open := orders.OpenOrderInput{PaperDate: f.slots.PaperDate, Gender: f.slots.Gender, Designated: designated, Items: items}
-	if f.customer != nil {
-		open.CustomerID = idPtr(f.customer.ID)
-	}
-	var createParams map[string]any
-	if nc := f.slots.NewCustomer; nc != nil {
-		createParams = map[string]any{"name": nc.Name, "gender": f.slots.Gender}
-		if nc.Phone != "" {
-			createParams["phone"] = nc.Phone
-		}
-	}
+	open := f.openOrderInput(items)
+	createParams := f.newCustomerParams()
 	var builtPayments []orders.PaymentInput
 	var resolvedSet resolvedPaymentSet
 	var pricedNet string
 	err := registry.RunRolledBack(ctx, env.Caller, env.Now, func(txCtx context.Context, txEnv ops.Env) error {
 		trialOpen := open
 		if createParams != nil {
-			createRaw, err := json.Marshal(createParams)
-			if err != nil {
-				return err
-			}
-			runCreate, err := registry.PrepareDraft(txEnv.Caller, "create_customer", createRaw)
-			if err != nil {
-				return err
-			}
-			createdOut, err := runCreate(txCtx, txEnv)
-			if err != nil {
-				return err
-			}
-			rawOut, err := json.Marshal(createdOut)
-			if err != nil {
-				return err
-			}
-			var created struct {
+			created, err := runTrialOp[struct {
 				Customer struct {
 					ID uuid.UUID `json:"id"`
 				} `json:"customer"`
-			}
-			if err := json.Unmarshal(rawOut, &created); err != nil {
+			}](txCtx, txEnv, registry, "create_customer", createParams)
+			if err != nil {
 				return err
 			}
 			trialOpen.CustomerID = &created.Customer.ID
 		}
-		openRaw, err := json.Marshal(trialOpen)
+		opened, err := runTrialOp[orders.Order](txCtx, txEnv, registry, "open_order", trialOpen)
 		if err != nil {
-			return err
-		}
-		runOpen, err := registry.PrepareDraft(txEnv.Caller, "open_order", openRaw)
-		if err != nil {
-			return err
-		}
-		openedOut, err := runOpen(txCtx, txEnv)
-		if err != nil {
-			return err
-		}
-		rawOrder, err := json.Marshal(openedOut)
-		if err != nil {
-			return err
-		}
-		var opened orders.Order
-		if err := json.Unmarshal(rawOrder, &opened); err != nil {
 			return err
 		}
 		day, err := settings.BusinessDate(txCtx, txEnv.Q, txEnv.Caller.StoreID, txEnv.Now)
@@ -485,12 +373,8 @@ func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry
 	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
 		return out, nil
 	}
-	var openParams map[string]any
-	openRaw, err := json.Marshal(open)
+	openParams, err := toJSONMap(open)
 	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(openRaw, &openParams); err != nil {
 		return nil, err
 	}
 	var steps []drafts.ComposeStepInput
@@ -529,10 +413,7 @@ func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry
 
 	summary := f.slots.Summary
 	if summary == "" {
-		summary = f.summary() + "并结账（实收 " + pricedNet + " 元）"
-		if utf8.RuneCountInString(summary) > 200 {
-			summary = string([]rune(summary)[:199]) + "…"
-		}
+		summary = truncateSummary(f.summary() + "并结账（实收 " + pricedNet + " 元）")
 	}
 	d, err := drafts.Compose(ctx, registry, env, &drafts.ComposeInput{
 		Steps:     steps,
@@ -569,9 +450,5 @@ func (f *orderFill) summary() string {
 			parts[i] += "（" + strings.Join(names, "、") + "）"
 		}
 	}
-	out := "开单：" + who + "，" + strings.Join(parts, "、")
-	if utf8.RuneCountInString(out) > 200 {
-		out = string([]rune(out)[:199]) + "…"
-	}
-	return out
+	return truncateSummary("开单：" + who + "，" + strings.Join(parts, "、"))
 }

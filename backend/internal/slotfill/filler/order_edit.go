@@ -2,17 +2,14 @@ package filler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
@@ -28,25 +25,11 @@ type orderEditFill struct {
 
 func cloneOrderEditSlots(in slotfill.OrderEditSlots) slotfill.OrderEditSlots {
 	out := in
-	if in.OrderID != nil {
-		id := *in.OrderID
-		out.OrderID = &id
-	}
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
-	if in.Item != nil {
-		it := *in.Item
-		out.Item = &it
-	}
-	if len(in.Staff) > 0 {
-		out.Staff = append([]slotfill.FillStaff(nil), in.Staff...)
-	}
-	if in.Price != nil {
-		p := *in.Price
-		out.Price = &p
-	}
+	out.OrderID = clonePtr(in.OrderID)
+	out.Customer = clonePtr(in.Customer)
+	out.Item = clonePtr(in.Item)
+	out.Staff = slices.Clone(in.Staff)
+	out.Price = clonePtr(in.Price)
 	return out
 }
 
@@ -110,19 +93,12 @@ func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.
 		}
 		positions = rows
 	}
-	staffIDs := make([]uuid.UUID, len(f.slots.Staff))
-	staffNames := make([]string, len(f.slots.Staff))
 	if itemCand != nil && len(f.slots.Staff) > 0 && len(positions) == 0 {
 		return nil, &ops.ToolError{Messages: []string{"项目" + quote(itemCand.label) + "没有岗位，不用填员工"}}
 	}
-	for j := range f.slots.Staff {
-		got, err := f.staffSlot(ctx, env, &f.slots.Staff[j].Who, fmt.Sprintf("staff[%d].who", j))
-		if err != nil {
-			return nil, err
-		}
-		if got != nil {
-			staffIDs[j], staffNames[j] = got.id, got.label
-		}
+	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	if err != nil {
+		return nil, err
 	}
 	if out := f.unresolved(f.card()); out != nil {
 		return out, nil
@@ -163,29 +139,19 @@ func (f *orderEditFill) setStaff(ctx context.Context, env ops.Env, registry *ops
 	if len(f.slots.Staff) == 0 {
 		f.miss("staff", "要换成哪位员工？")
 	}
-	resolvedStaff := make([]candidate, len(f.slots.Staff))
-	for j := range f.slots.Staff {
-		got, err := f.staffSlot(ctx, env, &f.slots.Staff[j].Who, fmt.Sprintf("staff[%d].who", j))
-		if err != nil {
-			return nil, err
-		}
-		if got != nil {
-			resolvedStaff[j] = *got
-		}
+	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	if err != nil {
+		return nil, err
 	}
 	if out := f.unresolved(f.card()); out != nil {
 		return out, nil
 	}
-	merged, err := mergeOrderLineStaff(ctx, env, *line, f.slots.Staff, resolvedStaff)
+	merged, err := mergeOrderLineStaff(ctx, env, *line, f.slots.Staff, staffIDs)
 	if err != nil {
 		return nil, err
 	}
 	params := orders.SetOrderItemStaffInput{OrderID: f.orderRow.ID, OrderItemID: line.ID, Staff: merged}
-	names := make([]string, 0, len(resolvedStaff))
-	for _, s := range resolvedStaff {
-		names = append(names, s.label)
-	}
-	summary := "换员工：" + customerDisplayName(f.customer) + "，" + line.ItemName + "（" + strings.Join(names, "、") + "）"
+	summary := "换员工：" + customerDisplayName(f.customer) + "，" + line.ItemName + "（" + strings.Join(staffNames, "、") + "）"
 	return f.draftEdit(ctx, env, registry, "set_order_item_staff", params, summary)
 }
 
@@ -215,21 +181,7 @@ func (f *orderEditFill) reprice(ctx context.Context, env ops.Env, registry *ops.
 }
 
 func (f *orderEditFill) draftEdit(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, summary string) (*FillResult, error) {
-	if f.slots.Summary != "" {
-		summary = f.slots.Summary
-	}
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-	d, err := drafts.Create(ctx, registry, env, operation, raw, f.slots.Utterance, summary)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	return finishDraft(ctx, env, registry, operation, params, f.slots.Utterance, f.slots.Summary, summary)
 }
 
 // resolveLine 在挂单的有效项目行里定位要改的那一行；有歧义出点选卡片。
@@ -271,21 +223,9 @@ func (f *orderEditFill) resolveLine(ctx context.Context, env ops.Env) (*dbgen.Or
 		matched = byItemID
 	} else if ref := f.slots.Item; ref != nil && strings.TrimSpace(ref.Text) != "" {
 		term := strings.TrimSpace(ref.Text)
-		var exact, contains []dbgen.OrderItem
-		for _, row := range active {
-			switch {
-			case strings.EqualFold(row.ItemName, term):
-				exact = append(exact, row)
-			case strings.Contains(strings.ToLower(row.ItemName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(row.ItemName)):
-				contains = append(contains, row)
-			}
-		}
-		switch {
-		case len(exact) > 0:
-			matched = exact
-		case len(contains) > 0:
-			matched = contains
-		default:
+		if byName := matchByName(active, term, func(row dbgen.OrderItem) string { return row.ItemName }); len(byName) > 0 {
+			matched = byName
+		} else {
 			found, err := alias.Resolve(ctx, env.Q, env.Caller.StoreID, alias.KindItem, term)
 			if err != nil {
 				return nil, err
@@ -315,17 +255,12 @@ func (f *orderEditFill) resolveLine(ctx context.Context, env ops.Env) (*dbgen.Or
 	for i, row := range matched {
 		cands[i] = candidate{id: row.ID, label: row.ItemName, hint: row.Price.Format() + " 元"}
 	}
-	if f.slots.Item == nil {
-		f.slots.Item = &slotfill.FillRef{Text: "项目"}
-	}
-	field := cardField("item", f.slots.Item.Text, cands)
-	field.Question = "要改哪一个项目？"
-	f.fields = append(f.fields, field)
+	f.addRefQuestion(&f.slots.Item, "项目", "item", "要改哪一个项目？", cands)
 	return nil, nil
 }
 
 // mergeOrderLineStaff 把局部岗位更新合并到项目行现有的全部岗位上，保留未改动的岗位员工（例如改助理时自动保留岗位 1 大工）。
-func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem, updates []slotfill.FillStaff, resolved []candidate) ([]orders.OrderItemStaffInput, error) {
+func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem, updates []slotfill.FillStaff, staffIDs []uuid.UUID) ([]orders.OrderItemStaffInput, error) {
 	existing, err := env.Q.ListOrderItemPositions(ctx, dbgen.ListOrderItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: []uuid.UUID{line.ID}})
 	if err != nil {
 		return nil, err
@@ -342,10 +277,6 @@ func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem,
 		posNameBySlot[p.Slot] = p.PositionName
 	}
 	// 查每个更新员工的岗位名，用于未显式说 role 时按岗位匹配。
-	staffIDs := make([]uuid.UUID, len(resolved))
-	for i, s := range resolved {
-		staffIDs[i] = s.id
-	}
 	staffRows, err := env.Q.ListSlotStaff(ctx, dbgen.ListSlotStaffParams{StoreID: env.Caller.StoreID, Ids: staffIDs})
 	if err != nil {
 		return nil, err
@@ -373,7 +304,7 @@ func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem,
 			return nil, &ops.ToolError{Messages: []string{"项目" + quote(line.ItemName) + "没有" + quote(role) + "岗位，它的岗位是：" + positionNames(slots)}}
 		}
 		touched[k] = true
-		id := resolved[j].id
+		id := staffIDs[j]
 		merged[slots[k].Slot] = &id
 	}
 	for j, upd := range updates {
@@ -385,7 +316,7 @@ func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem,
 			k = 0
 		}
 		if k < 0 {
-			if pos := strings.TrimSpace(staffPos[resolved[j].id]); pos != "" {
+			if pos := strings.TrimSpace(staffPos[staffIDs[j]]); pos != "" {
 				k = matchPosition(slots, touched, pos)
 			}
 		}
@@ -409,7 +340,7 @@ func mergeOrderLineStaff(ctx context.Context, env ops.Env, line dbgen.OrderItem,
 			return nil, &ops.ToolError{Messages: []string{fmt.Sprintf("项目%s只有 %d 个岗位（%s），填的员工多了", quote(line.ItemName), len(slots), positionNames(slots))}}
 		}
 		touched[k] = true
-		id := resolved[j].id
+		id := staffIDs[j]
 		merged[slots[k].Slot] = &id
 	}
 	slotNums := make([]int16, 0, len(merged))

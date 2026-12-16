@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -50,14 +51,19 @@ type ClassifierReport struct {
 	Usage eval.UsageReport `json:"usage"`
 }
 
+func applyCasePrices[T any](cases []T, usageOf func(*T) *eval.UsageReport, prices aiusage.Prices, priceModel string) eval.UsageReport {
+	reports := make([]eval.UsageReport, len(cases))
+	for i := range cases {
+		u := usageOf(&cases[i])
+		*u = u.Priced(prices, priceModel)
+		reports[i] = *u
+	}
+	return eval.AddReports(reports, prices, priceModel)
+}
+
 // ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
 func (r *ClassifierReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
-	reports := make([]eval.UsageReport, len(r.Cases))
-	for i := range r.Cases {
-		r.Cases[i].UsageReport = r.Cases[i].Priced(prices, priceModel)
-		reports[i] = r.Cases[i].UsageReport
-	}
-	r.Usage = eval.AddReports(reports, prices, priceModel)
+	r.Usage = applyCasePrices(r.Cases, func(c *ClassifierCaseResult) *eval.UsageReport { return &c.UsageReport }, prices, priceModel)
 }
 
 // RunClassifierSuite 为每条用例新建隔离门店并跑一次分类。
@@ -114,7 +120,7 @@ func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, test
 		result.Error = err.Error()
 		return result
 	}
-	refs := cloneRefs(f.Refs)
+	refs := maps.Clone(f.Refs)
 	if recipient != uuid.Nil {
 		refs["case:recipient"] = recipient.String()
 	}
@@ -217,12 +223,4 @@ func (m *OracleClassifier) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool)
 	}
 	raw, _ := json.Marshal(map[string]string{"decision": "block", "reason": reason})
 	return ai.Message{Role: ai.RoleAssistant, Content: string(raw)}, nil
-}
-
-func cloneRefs(refs map[string]string) map[string]string {
-	out := make(map[string]string, len(refs))
-	for key, value := range refs {
-		out[key] = value
-	}
-	return out
 }

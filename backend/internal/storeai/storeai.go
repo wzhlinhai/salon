@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 // 收件箱事件的种类。
@@ -228,3 +229,35 @@ func truncateRunes(text string, limit int) string {
 }
 
 func byteLen(text string) int { return len([]byte(text)) }
+
+func pgDate(day time.Time) pgtype.Date { return pgtype.Date{Time: day, Valid: true} }
+
+func dayBounds(day time.Time) (time.Time, time.Time) {
+	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
+	return start, start.AddDate(0, 0, 1)
+}
+
+func periodicKeyOf(event dbgen.AiInboxEvent) string {
+	if event.Kind != EventPeriodicDue {
+		return ""
+	}
+	var payload struct {
+		PeriodicKey string `json:"periodic_key"`
+	}
+	if json.Unmarshal(event.Payload, &payload) != nil {
+		return ""
+	}
+	return payload.PeriodicKey
+}
+
+func allEventsMatch(events []dbgen.AiInboxEvent, pred func(dbgen.AiInboxEvent) bool) bool {
+	if len(events) == 0 {
+		return false
+	}
+	for _, e := range events {
+		if !pred(e) {
+			return false
+		}
+	}
+	return true
+}

@@ -166,29 +166,14 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	}()
 	var dispatched []inboxNotification
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
-		if _, err := alignDigestTimers(ctx, q, storeID, now); err != nil {
-			return err
+		aligners := []func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) (int64, error){
+			alignDigestTimers, alignRevisitTimer, alignPayrollPrecheckTimer, alignTrendBriefTimer,
+			alignMemoryNightlyTimers, alignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
 		}
-		if _, err := alignRevisitTimer(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignPayrollPrecheckTimer(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignTrendBriefTimer(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignMemoryNightlyTimers(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignAIAlertTimer(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignLateArrivalTimer(ctx, q, storeID, now); err != nil {
-			return err
-		}
-		if _, err := alignEndOfDaySweepTimer(ctx, q, storeID, now); err != nil {
-			return err
+		for _, align := range aligners {
+			if _, err := align(ctx, q, storeID, now); err != nil {
+				return err
+			}
 		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
@@ -458,12 +443,8 @@ func claimInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 		if err != nil {
 			return err
 		}
-		events = make([]dbgen.AiInboxEvent, len(rows))
-		for i, row := range rows {
-			events[i] = dbgen.AiInboxEvent(row)
-		}
-		sortEvents(events)
-		return err
+		events = sortedInboxEvents(rows)
+		return nil
 	})
 	if err != nil {
 		return dbgen.AiInbox{}, nil, false, err
@@ -570,11 +551,7 @@ func takeFollowUp(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, in
 		if err != nil {
 			return err
 		}
-		events = make([]dbgen.AiInboxEvent, len(rows))
-		for i, row := range rows {
-			events[i] = dbgen.AiInboxEvent(row)
-		}
-		sortEvents(events)
+		events = sortedInboxEvents(rows)
 		return nil
 	})
 	return events, err
@@ -636,16 +613,32 @@ func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UU
 	})
 }
 
+func renewInboxLeaseOrLost(ctx context.Context, q *dbgen.Queries, storeID, inboxID, token uuid.UUID, now time.Time) error {
+	if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
+		LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: inboxID, StoreID: storeID, LeaseToken: &token,
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return ErrLeaseLost
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+func sortedInboxEvents[T dbgen.TakePendingEventsRow | dbgen.TakeFollowUpEventsRow](rows []T) []dbgen.AiInboxEvent {
+	events := make([]dbgen.AiInboxEvent, len(rows))
+	for i, row := range rows {
+		events[i] = dbgen.AiInboxEvent(row)
+	}
+	sortEvents(events)
+	return events
+}
+
 // checkpointer 返回 RunInput.Checkpoint 的实现：同一事务里先续租（租约已不是本 token 就返回 ErrLeaseLost，不写会话），再把消息和事件编号写进会话。
 func checkpointer(pool *pgxpool.Pool, tenantID, storeID, inboxID, token, sessionID uuid.UUID, clock func() time.Time) func(context.Context, json.RawMessage, []uuid.UUID) error {
 	return func(ctx context.Context, messages json.RawMessage, eventIDs []uuid.UUID) error {
 		now := clock()
 		return db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
-			if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
-				LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: inboxID, StoreID: storeID, LeaseToken: &token,
-			}); errors.Is(err, pgx.ErrNoRows) {
-				return ErrLeaseLost
-			} else if err != nil {
+			if err := renewInboxLeaseOrLost(ctx, q, storeID, inboxID, token, now); err != nil {
 				return err
 			}
 			return q.SaveSessionCheckpoint(ctx, dbgen.SaveSessionCheckpointParams{
@@ -673,11 +666,7 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 		return ErrInvalidRunResult
 	}
 	return db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
-		if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
-			LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: inboxID, StoreID: storeID, LeaseToken: &token,
-		}); errors.Is(err, pgx.ErrNoRows) {
-			return ErrLeaseLost
-		} else if err != nil {
+		if err := renewInboxLeaseOrLost(ctx, q, storeID, inboxID, token, now); err != nil {
 			return err
 		}
 		var sessionID *uuid.UUID
@@ -732,11 +721,7 @@ func failGroup(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID
 		var err error
 		if limit {
 			// 和 saveGroup 一样先确认租约还在手上：已被别人拿走就不写会话、不改事件、不发通知。
-			if _, err := q.RenewInboxLease(ctx, dbgen.RenewInboxLeaseParams{
-				LeaseUntil: timestamp(now.Add(LeaseDuration)), ID: events[0].InboxID, StoreID: storeID, LeaseToken: &token,
-			}); errors.Is(err, pgx.ErrNoRows) {
-				return ErrLeaseLost
-			} else if err != nil {
+			if err := renewInboxLeaseOrLost(ctx, q, storeID, events[0].InboxID, token, now); err != nil {
 				return err
 			}
 			if err := saveLimitSession(ctx, q, storeID, session, result, now); err != nil {

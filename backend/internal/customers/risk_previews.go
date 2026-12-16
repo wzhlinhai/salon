@@ -2,7 +2,6 @@ package customers
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -12,10 +11,6 @@ func displayName(name *string) string {
 		return "未识别顾客"
 	}
 	return *name
-}
-
-func countsText(keep, moved int32) string {
-	return ops.Move(strconv.Itoa(int(keep))+" 条", strconv.Itoa(int(keep+moved))+" 条")
 }
 
 // previewMerge 复用合并的同一人检查和 byIDs 的范围检查（只读不锁），列出两位顾客和各类记录并入后的条数。
@@ -40,14 +35,17 @@ func previewMerge(ctx context.Context, env ops.Env, in *MergeCustomersInput) (an
 		return nil, err
 	}
 	keepName, mergedName := displayName(keep.Name), displayName(merged.Name)
+	countRow := func(label string, k, m int32) ops.PreviewRow {
+		return ops.Row(label, ops.CountMove(int(k), int(k+m), "条"))
+	}
 	return ops.NewPreview("把顾客 "+mergedName+" 合并进 "+keepName+"，合并后不能撤销",
 		ops.Row("并入方", mergedName+"：正常 → 已合并"),
 		ops.Row("保留方", keepName),
-		ops.Row("订单", countsText(fromKeep.Orders, fromMerged.Orders)),
-		ops.Row("卡", countsText(fromKeep.Cards, fromMerged.Cards)),
-		ops.Row("欠款", countsText(fromKeep.Debts, fromMerged.Debts)),
-		ops.Row("红包", countsText(fromKeep.RedPackets, fromMerged.RedPackets)),
-		ops.Row("预约", countsText(fromKeep.Appointments, fromMerged.Appointments)),
-		ops.Row("安全标签", countsText(fromKeep.SafetyLabels, fromMerged.SafetyLabels)),
-		ops.Row("小程序登录", countsText(fromKeep.Logins, fromMerged.Logins))), nil
+		countRow("订单", fromKeep.Orders, fromMerged.Orders),
+		countRow("卡", fromKeep.Cards, fromMerged.Cards),
+		countRow("欠款", fromKeep.Debts, fromMerged.Debts),
+		countRow("红包", fromKeep.RedPackets, fromMerged.RedPackets),
+		countRow("预约", fromKeep.Appointments, fromMerged.Appointments),
+		countRow("安全标签", fromKeep.SafetyLabels, fromMerged.SafetyLabels),
+		countRow("小程序登录", fromKeep.Logins, fromMerged.Logins)), nil
 }

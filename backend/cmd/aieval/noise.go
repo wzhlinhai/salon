@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,26 +12,7 @@ const noiseUsage = "usage: aieval noise 报告1.json 报告2.json [报告3.json 
 
 // noiseArgs 解析 aieval noise：至少两份报告，--out 必填。
 func noiseArgs(args []string) (files []string, out string, err error) {
-	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
-		case arg == "--out":
-			if i+1 >= len(args) {
-				return nil, "", errors.New("--out 需要文件路径")
-			}
-			i++
-			out = args[i]
-		case strings.HasPrefix(arg, "--out="):
-			out = strings.TrimPrefix(arg, "--out=")
-		case strings.HasPrefix(arg, "-"):
-			return nil, "", fmt.Errorf("未知参数 %s", arg)
-		default:
-			files = append(files, arg)
-		}
-	}
-	if len(files) < 2 || out == "" {
-		return nil, "", errors.New(noiseUsage)
-	}
-	return files, out, nil
+	return parsePositionalOutArgs(args, 2, 0, true, noiseUsage)
 }
 
 // noiseReports 汇总多份同提交、同用例文件的实跑报告，打印各指标各份的值和跨度，写出波动文件。

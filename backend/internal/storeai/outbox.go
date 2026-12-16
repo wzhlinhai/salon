@@ -47,11 +47,7 @@ func PutReminder(ctx context.Context, q *dbgen.Queries, now time.Time, in PutRem
 	}); err != nil {
 		return dbgen.AiOutbox{}, err
 	}
-	if _, err := q.GetActiveStaffForShare(ctx, dbgen.GetActiveStaffForShareParams{
-		TenantID: tenantID, StoreID: in.StoreID, StaffID: in.RecipientID,
-	}); errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.AiOutbox{}, ErrRecipientNotFound
-	} else if err != nil {
+	if err := lockActiveStaff(ctx, q, tenantID, in.StoreID, in.RecipientID); err != nil {
 		return dbgen.AiOutbox{}, err
 	}
 	queued, err := q.GetQueuedOutbox(ctx, dbgen.GetQueuedOutboxParams{
@@ -70,13 +66,8 @@ func PutReminder(ctx context.Context, q *dbgen.Queries, now time.Time, in PutRem
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return dbgen.AiOutbox{}, err
 	}
-	var parentID *uuid.UUID
-	parent, err := q.GetSentOutboxParent(ctx, dbgen.GetSentOutboxParentParams{
-		StoreID: in.StoreID, RecipientID: in.RecipientID, SubjectKind: in.Subject.Kind, SubjectID: in.Subject.ID,
-	})
-	if err == nil {
-		parentID = &parent.ID
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	parentID, err := findSentOutboxParent(ctx, q, in.StoreID, in.RecipientID, in.Subject)
+	if err != nil {
 		return dbgen.AiOutbox{}, err
 	}
 	return q.InsertOutbox(ctx, dbgen.InsertOutboxParams{
@@ -84,6 +75,19 @@ func PutReminder(ctx context.Context, q *dbgen.Queries, now time.Time, in PutRem
 		SubjectKind: in.Subject.Kind, SubjectID: in.Subject.ID, ParentID: parentID, Body: in.Body,
 		SessionID: in.SessionID, QueuedAt: timestamp(now),
 	})
+}
+
+func findSentOutboxParent(ctx context.Context, q *dbgen.Queries, storeID, recipientID uuid.UUID, subject Subject) (*uuid.UUID, error) {
+	parent, err := q.GetSentOutboxParent(ctx, dbgen.GetSentOutboxParentParams{
+		StoreID: storeID, RecipientID: recipientID, SubjectKind: subject.Kind, SubjectID: subject.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &parent.ID, nil
 }
 
 // WithdrawReminders 撤回一个对象的所有未撤回提醒，各收件人都在内。
@@ -263,13 +267,8 @@ func redirectOffDutyNow(ctx context.Context, q *dbgen.Queries, now time.Time, st
 		if queued[key] {
 			continue
 		}
-		var parentID *uuid.UUID
-		parent, err := q.GetSentOutboxParent(ctx, dbgen.GetSentOutboxParentParams{
-			StoreID: storeID, RecipientID: target, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID,
-		})
-		if err == nil {
-			parentID = &parent.ID
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		parentID, err := findSentOutboxParent(ctx, q, storeID, target, Subject{Kind: row.SubjectKind, ID: row.SubjectID})
+		if err != nil {
 			return err
 		}
 		if _, err := q.InsertOutbox(ctx, dbgen.InsertOutboxParams{

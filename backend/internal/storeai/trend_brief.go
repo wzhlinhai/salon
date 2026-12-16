@@ -103,13 +103,7 @@ var trendRiseWords = regexp.MustCompile(`上涨|涨幅|在涨|涨了|涨得|下�
 // hasPeriodicKey 报告这批事件里有没有 periodic_due 事件带这个 periodic_key。
 func hasPeriodicKey(events []dbgen.AiInboxEvent, key string) bool {
 	for _, event := range events {
-		if event.Kind != EventPeriodicDue {
-			continue
-		}
-		var payload struct {
-			Key string `json:"periodic_key"`
-		}
-		if json.Unmarshal(event.Payload, &payload) == nil && payload.Key == key {
+		if periodicKeyOf(event) == key {
 			return true
 		}
 	}

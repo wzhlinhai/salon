@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,7 +15,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/cards"
 	"github.com/wzhlinhai/salon/backend/internal/catalog"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
@@ -39,26 +37,13 @@ func cloneFillPayments(in []slotfill.FillPayment) []slotfill.FillPayment {
 	}
 	out := make([]slotfill.FillPayment, len(in))
 	for i, p := range in {
-		out[i] = p
-		if p.Amount != nil {
-			a := *p.Amount
-			out[i].Amount = &a
-		}
-		if p.Card != nil {
-			c := *p.Card
-			out[i].Card = &c
-		}
-		if p.RedPacket != nil {
-			rp := *p.RedPacket
-			out[i].RedPacket = &rp
-		}
-		if p.CountItem != nil {
-			ci := *p.CountItem
-			out[i].CountItem = &ci
-		}
-		if p.ExternalRef != nil {
-			ref := *p.ExternalRef
-			out[i].ExternalRef = &ref
+		out[i] = slotfill.FillPayment{
+			Method:      p.Method,
+			Amount:      clonePtr(p.Amount),
+			Card:        clonePtr(p.Card),
+			RedPacket:   clonePtr(p.RedPacket),
+			CountItem:   clonePtr(p.CountItem),
+			ExternalRef: clonePtr(p.ExternalRef),
 		}
 	}
 	return out
@@ -66,14 +51,8 @@ func cloneFillPayments(in []slotfill.FillPayment) []slotfill.FillPayment {
 
 func cloneCheckoutSlots(in slotfill.CheckoutSlots) slotfill.CheckoutSlots {
 	out := in
-	if in.OrderID != nil {
-		id := *in.OrderID
-		out.OrderID = &id
-	}
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
+	out.OrderID = clonePtr(in.OrderID)
+	out.Customer = clonePtr(in.Customer)
 	out.Payments = cloneFillPayments(in.Payments)
 	return out
 }
@@ -137,22 +116,7 @@ func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	checkoutIn := orders.CheckoutOrdersInput{
 		Orders: []orders.CheckoutOrderInput{{OrderID: f.orderRow.ID, Payments: builtPayments}},
 	}
-	raw, err := json.Marshal(checkoutIn)
-	if err != nil {
-		return nil, err
-	}
-	summary := f.slots.Summary
-	if summary == "" {
-		summary = checkoutSummary(f.customer, preview.Net, builtPayments)
-	}
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
-	d, err := drafts.Create(ctx, registry, env, "checkout_orders", raw, f.slots.Utterance, summary)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	return finishDraft(ctx, env, registry, "checkout_orders", checkoutIn, f.slots.Utterance, f.slots.Summary, checkoutSummary(f.customer, preview.Net, builtPayments))
 }
 
 // resolveOpenOrder 按 order_id 或 customer 找本店挂单；多张挂单时往 outcome 写入点选卡片。
@@ -226,9 +190,7 @@ func resolveOpenOrder(ctx context.Context, env ops.Env, o *outcome, orderID **uu
 		if err != nil {
 			return nil, nil, err
 		}
-		field := cardField("order_id", customerDisplayName(cust)+"的挂单", cands)
-		field.Question = customerDisplayName(cust) + "有多张挂单，选哪一张？"
-		o.fields = append(o.fields, field)
+		o.addQuestionField("order_id", customerDisplayName(cust)+"的挂单", customerDisplayName(cust)+"有多张挂单，选哪一张？", cands)
 		return nil, cust, nil
 	}
 }
@@ -423,19 +385,8 @@ func resolveCheckoutCard(
 	}
 	if p.Card != nil && strings.TrimSpace(p.Card.Text) != "" {
 		term := strings.TrimSpace(p.Card.Text)
-		var exact, contains []dbgen.ListCustomerCardsRow
-		for _, row := range usable {
-			switch {
-			case strings.EqualFold(row.CardTypeName, term):
-				exact = append(exact, row)
-			case strings.Contains(strings.ToLower(row.CardTypeName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(row.CardTypeName)):
-				contains = append(contains, row)
-			}
-		}
-		if len(exact) > 0 {
-			usable = exact
-		} else if len(contains) > 0 {
-			usable = contains
+		if matched := matchByName(usable, term, func(row dbgen.ListCustomerCardsRow) string { return row.CardTypeName }); len(matched) > 0 {
+			usable = matched
 		} else {
 			o.miss(path, "没找到可用的"+quote(term)+"卡，用哪张卡？")
 			return nil, false, nil
@@ -456,15 +407,9 @@ func resolveCheckoutCard(
 	default:
 		cands := make([]candidate, len(usable))
 		for i, row := range usable {
-			bal := money.Total{}.AddProduct(row.PrincipalAfter, 1).AddProduct(row.BonusAfter, 1)
-			cands[i] = candidate{id: row.Card.ID, label: row.CardTypeName, hint: "余额 " + bal.Format() + " 元"}
+			cands[i] = cardBalanceCandidate(row)
 		}
-		if p.Card == nil {
-			p.Card = &slotfill.FillRef{Text: "会员卡"}
-		}
-		field := cardField(path, p.Card.Text, cands)
-		field.Question = "用哪一张卡结账？"
-		o.fields = append(o.fields, field)
+		o.addRefQuestion(&p.Card, "会员卡", path, "用哪一张卡结账？", cands)
 		return nil, false, nil
 	}
 }
@@ -514,19 +459,8 @@ func resolveCountOrderLine(
 	}
 	if p.CountItem != nil && strings.TrimSpace(p.CountItem.Text) != "" {
 		term := strings.TrimSpace(p.CountItem.Text)
-		var exact, contains []lineCand
-		for _, lc := range eligible {
-			switch {
-			case strings.EqualFold(lc.line.ItemName, term):
-				exact = append(exact, lc)
-			case strings.Contains(strings.ToLower(lc.line.ItemName), strings.ToLower(term)) || strings.Contains(strings.ToLower(term), strings.ToLower(lc.line.ItemName)):
-				contains = append(contains, lc)
-			}
-		}
-		if len(exact) > 0 {
-			eligible = exact
-		} else if len(contains) > 0 {
-			eligible = contains
+		if matched := matchByName(eligible, term, func(lc lineCand) string { return lc.line.ItemName }); len(matched) > 0 {
+			eligible = matched
 		} else {
 			o.miss(path, "单上没找到能用这张卡扣次的"+quote(term)+"项目。")
 			return nil, -1, nil
@@ -545,12 +479,7 @@ func resolveCountOrderLine(
 		for i, lc := range eligible {
 			cands[i] = candidate{id: lc.line.ID, label: lc.line.ItemName, hint: lc.line.Price.Format() + " 元"}
 		}
-		if p.CountItem == nil {
-			p.CountItem = &slotfill.FillRef{Text: "扣次项目"}
-		}
-		field := cardField(path, p.CountItem.Text, cands)
-		field.Question = "扣次抵哪一个项目？"
-		o.fields = append(o.fields, field)
+		o.addRefQuestion(&p.CountItem, "扣次项目", path, "扣次抵哪一个项目？", cands)
 		return nil, -1, nil
 	}
 }
@@ -598,12 +527,7 @@ func resolveCheckoutRedPacket(
 		for i, rp := range usable {
 			cands[i] = candidate{id: rp.ID, label: rp.FaceValue.Format() + " 元红包"}
 		}
-		if p.RedPacket == nil {
-			p.RedPacket = &slotfill.FillRef{Text: "红包"}
-		}
-		field := cardField(path, p.RedPacket.Text, cands)
-		field.Question = "用哪一个红包？"
-		o.fields = append(o.fields, field)
+		o.addRefQuestion(&p.RedPacket, "红包", path, "用哪一个红包？", cands)
 		return nil, money.Amount{}, nil
 	}
 }
@@ -617,12 +541,7 @@ func buildCheckoutPayments(priced orders.Order, resolved resolvedPaymentSet) ([]
 	remaining := net
 	for _, gp := range priced.Payments {
 		if gp.Method == "groupbuy" {
-			next, err := remaining.Apply(money.Amount{}.Sub(gp.Amount))
-			if err != nil {
-				remaining = money.Amount{}
-			} else {
-				remaining = next
-			}
+			remaining = subClampZero(remaining, gp.Amount)
 		}
 	}
 	lineNet := map[uuid.UUID]money.Amount{}
@@ -654,24 +573,14 @@ func buildCheckoutPayments(priced orders.Order, resolved resolvedPaymentSet) ([]
 			remaining = next
 		case rp.slot.Method == "count" && rp.orderItemID != nil:
 			pi.Amount = lineNet[*rp.orderItemID]
-			next, err := remaining.Apply(money.Amount{}.Sub(pi.Amount))
-			if err != nil {
-				remaining = money.Amount{}
-			} else {
-				remaining = next
-			}
+			remaining = subClampZero(remaining, pi.Amount)
 		case rp.slot.Method == "red_packet":
 			amt := rp.redPacketFace
 			if amt.Cmp(remaining) > 0 {
 				amt = remaining
 			}
 			pi.Amount = amt
-			next, err := remaining.Apply(money.Amount{}.Sub(pi.Amount))
-			if err != nil {
-				remaining = money.Amount{}
-			} else {
-				remaining = next
-			}
+			remaining = subClampZero(remaining, pi.Amount)
 		default:
 			if autoIdx >= 0 {
 				return nil, &ops.ToolError{Messages: []string{"组合支付最多只能有一笔省略金额，其余笔请写明金额"}}

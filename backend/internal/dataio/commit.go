@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -94,11 +95,7 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 	for _, customer := range found {
 		lockIDs[customer.ID] = true
 	}
-	ordered := make([]uuid.UUID, 0, len(lockIDs))
-	for id := range lockIDs {
-		ordered = append(ordered, id)
-	}
-	sort.Slice(ordered, func(i, j int) bool { return bytes.Compare(ordered[i][:], ordered[j][:]) < 0 })
+	ordered := sortedUUIDs(lockIDs)
 	locked := map[uuid.UUID]bool{}
 	for _, id := range ordered {
 		_, err := env.Q.LockCustomer(ctx, id)
@@ -156,7 +153,7 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 		}
 		customerIDs[row.SourceKey] = id
 		writtenCustomers++
-		if err := env.Q.UpdateImportBatchRow(ctx, dbgen.UpdateImportBatchRowParams{StoreID: env.Caller.StoreID, BatchID: batch.ID, ID: row.ID, Action: &action, EntityID: &id}); err != nil {
+		if err := markRowAction(ctx, env, batch.ID, row.ID, action, id); err != nil {
 			return nil, err
 		}
 	}
@@ -171,13 +168,8 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 			referenced[id] = true
 		}
 	}
-	customerLockIDs := make([]uuid.UUID, 0, len(referenced))
-	for id := range referenced {
-		customerLockIDs = append(customerLockIDs, id)
-	}
-	sort.Slice(customerLockIDs, func(i, j int) bool { return bytes.Compare(customerLockIDs[i][:], customerLockIDs[j][:]) < 0 })
 	customerLockErrors := map[uuid.UUID]string{}
-	for _, id := range customerLockIDs {
+	for _, id := range sortedUUIDs(referenced) {
 		reason, err := lockImportCustomer(ctx, env, id)
 		if err != nil {
 			return nil, err
@@ -218,24 +210,8 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 			}
 			continue
 		}
-		card, err := env.Q.CreateCard(ctx, dbgen.CreateCardParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: customerID, CardTypeID: *row.CardTypeID, OpenedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}, ExpiresOn: row.ExpiresOn, CreatedBy: env.Caller.StaffID})
+		card, ledger, err := createImportedCard(ctx, env, batch.ID, customerID, row, day, row.Principal, row.Bonus, imported)
 		if err != nil {
-			return nil, err
-		}
-		ledger, err := env.Q.AddCardLedger(ctx, dbgen.AddCardLedgerParams{
-			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, Kind: "import",
-			PrincipalBefore: money.Amount{}, PrincipalDelta: row.Principal.Sub(money.Amount{}), PrincipalAfter: row.Principal,
-			BonusBefore: money.Amount{}, BonusDelta: row.Bonus.Sub(money.Amount{}), BonusAfter: row.Bonus,
-			BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if err := record(ctx, env, batch.ID, "card", card.ID, row.SourceKey, true); err != nil {
-			return nil, err
-		}
-		imported[row.SourceKey] = true
-		if err := record(ctx, env, batch.ID, "card_ledger", ledger.ID, row.SourceKey, true); err != nil {
 			return nil, err
 		}
 		if row.Points != nil && *row.Points > 0 {
@@ -247,8 +223,7 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 				return nil, err
 			}
 		}
-		action := "created"
-		if err := env.Q.UpdateImportBatchRow(ctx, dbgen.UpdateImportBatchRowParams{StoreID: env.Caller.StoreID, BatchID: batch.ID, ID: row.ID, Action: &action, EntityID: &card.ID}); err != nil {
+		if err := markRowAction(ctx, env, batch.ID, row.ID, "created", card.ID); err != nil {
 			return nil, err
 		}
 		writtenStored++
@@ -277,38 +252,27 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 		group := groups[key]
 		first := group[0]
 		if badCountGroups[key] {
-			for _, row := range allGroups[key] {
-				if row.Error != nil {
-					continue
-				}
-				if err := rowIssue(ctx, env, batch.ID, row.ID, "同一来源卡号的其他项目有错误"); err != nil {
-					return nil, err
-				}
+			if err := markGroupIssue(ctx, env, batch.ID, allGroups[key], "同一来源卡号的其他项目有错误"); err != nil {
+				return nil, err
 			}
 			continue
 		}
 		if imported[key] {
-			for _, row := range group {
-				if err := rowIssue(ctx, env, batch.ID, row.ID, "已导入"); err != nil {
-					return nil, err
-				}
+			if err := markGroupIssue(ctx, env, batch.ID, group, "已导入"); err != nil {
+				return nil, err
 			}
 			continue
 		}
 		customerID, ok := lookupCustomer(first.CustomerSourceKey, customerIDs)
 		if !ok {
-			for _, row := range group {
-				if err := rowIssue(ctx, env, batch.ID, row.ID, "来源顾客不存在或未导入"); err != nil {
-					return nil, err
-				}
+			if err := markGroupIssue(ctx, env, batch.ID, group, "来源顾客不存在或未导入"); err != nil {
+				return nil, err
 			}
 			continue
 		}
 		if reason := customerLockErrors[customerID]; reason != "" {
-			for _, row := range group {
-				if err := rowIssue(ctx, env, batch.ID, row.ID, reason); err != nil {
-					return nil, err
-				}
+			if err := markGroupIssue(ctx, env, batch.ID, group, reason); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -320,32 +284,13 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 			}
 		}
 		if failed {
-			reason := "同一来源卡号的其他项目有错误"
-			for _, row := range group {
-				if err := rowIssue(ctx, env, batch.ID, row.ID, reason); err != nil {
-					return nil, err
-				}
+			if err := markGroupIssue(ctx, env, batch.ID, group, "同一来源卡号的其他项目有错误"); err != nil {
+				return nil, err
 			}
 			continue
 		}
-		card, err := env.Q.CreateCard(ctx, dbgen.CreateCardParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: customerID, CardTypeID: *first.CardTypeID, OpenedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}, ExpiresOn: first.ExpiresOn, CreatedBy: env.Caller.StaffID})
+		card, _, err := createImportedCard(ctx, env, batch.ID, customerID, first, day, money.Amount{}, money.Amount{}, imported)
 		if err != nil {
-			return nil, err
-		}
-		ledger, err := env.Q.AddCardLedger(ctx, dbgen.AddCardLedgerParams{
-			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, Kind: "import",
-			PrincipalBefore: money.Amount{}, PrincipalDelta: money.Amount{}.Sub(money.Amount{}), PrincipalAfter: money.Amount{},
-			BonusBefore: money.Amount{}, BonusDelta: money.Amount{}.Sub(money.Amount{}), BonusAfter: money.Amount{},
-			BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if err := record(ctx, env, batch.ID, "card", card.ID, first.SourceKey, true); err != nil {
-			return nil, err
-		}
-		imported[first.SourceKey] = true
-		if err := record(ctx, env, batch.ID, "card_ledger", ledger.ID, first.SourceKey, true); err != nil {
 			return nil, err
 		}
 		for _, row := range group {
@@ -370,9 +315,8 @@ func commit(ctx context.Context, env ops.Env, in *CommitImportInput) (*ImportBat
 				return nil, err
 			}
 		}
-		action := "created"
 		for _, row := range group {
-			if err := env.Q.UpdateImportBatchRow(ctx, dbgen.UpdateImportBatchRowParams{StoreID: env.Caller.StoreID, BatchID: batch.ID, ID: row.ID, Action: &action, EntityID: &card.ID}); err != nil {
+			if err := markRowAction(ctx, env, batch.ID, row.ID, "created", card.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -403,22 +347,13 @@ func resolveCustomer(ctx context.Context, env ops.Env, row dbgen.ImportBatchRow,
 			return uuid.Nil, "", err
 		}
 		if len(found) > 0 {
-			if !locked[found[0].ID] {
-				return uuid.Nil, "", errCustomerChanged
-			}
-			if !customers.CanView(env.Caller, found[0]) {
-				return uuid.Nil, "", errPhoneNotVisible
-			}
-			return found[0].ID, "linked", nil
+			return checkLinkedCustomer(env, found[0], locked)
 		}
 		// 预览时链接到的顾客若在提交前被合并，按预览记录复核并报错，而不是悄悄新建一份。
 		if row.EntityID != nil {
 			linked, err := env.Q.GetCustomer(ctx, *row.EntityID)
 			if err == nil {
-				if !locked[linked.ID] {
-					return uuid.Nil, "", errCustomerChanged
-				}
-				if linked.Phone == nil || *linked.Phone != *row.Phone {
+				if !locked[linked.ID] || linked.Phone == nil || *linked.Phone != *row.Phone {
 					return uuid.Nil, "", errCustomerChanged
 				}
 				if !customers.CanView(env.Caller, linked) {
@@ -443,19 +378,72 @@ func resolveCustomer(ctx context.Context, env ops.Env, row dbgen.ImportBatchRow,
 		if len(found) == 0 {
 			return uuid.Nil, "", errCustomerChanged
 		}
-		if !locked[found[0].ID] {
-			return uuid.Nil, "", errCustomerChanged
-		}
-		if !customers.CanView(env.Caller, found[0]) {
-			return uuid.Nil, "", errPhoneNotVisible
-		}
-		return found[0].ID, "linked", nil
+		return checkLinkedCustomer(env, found[0], locked)
 	}
 	if err != nil {
 		return uuid.Nil, "", err
 	}
 	locked[created.ID] = true
 	return created.ID, "created", nil
+}
+
+func checkLinkedCustomer(env ops.Env, c dbgen.Customer, locked map[uuid.UUID]bool) (uuid.UUID, string, error) {
+	if !locked[c.ID] {
+		return uuid.Nil, "", errCustomerChanged
+	}
+	if !customers.CanView(env.Caller, c) {
+		return uuid.Nil, "", errPhoneNotVisible
+	}
+	return c.ID, "linked", nil
+}
+
+func sortedUUIDs(ids map[uuid.UUID]bool) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out
+}
+
+func createImportedCard(ctx context.Context, env ops.Env, batchID, customerID uuid.UUID, row dbgen.ImportBatchRow, day time.Time, principal, bonus money.Amount, imported map[string]bool) (dbgen.Card, dbgen.CardLedger, error) {
+	card, err := env.Q.CreateCard(ctx, dbgen.CreateCardParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CustomerID: customerID, CardTypeID: *row.CardTypeID, OpenedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}, ExpiresOn: row.ExpiresOn, CreatedBy: env.Caller.StaffID})
+	if err != nil {
+		return dbgen.Card{}, dbgen.CardLedger{}, err
+	}
+	ledger, err := env.Q.AddCardLedger(ctx, dbgen.AddCardLedgerParams{
+		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, Kind: "import",
+		PrincipalBefore: money.Amount{}, PrincipalDelta: principal.Sub(money.Amount{}), PrincipalAfter: principal,
+		BonusBefore: money.Amount{}, BonusDelta: bonus.Sub(money.Amount{}), BonusAfter: bonus,
+		BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID,
+	})
+	if err != nil {
+		return dbgen.Card{}, dbgen.CardLedger{}, err
+	}
+	if err := record(ctx, env, batchID, "card", card.ID, row.SourceKey, true); err != nil {
+		return dbgen.Card{}, dbgen.CardLedger{}, err
+	}
+	imported[row.SourceKey] = true
+	if err := record(ctx, env, batchID, "card_ledger", ledger.ID, row.SourceKey, true); err != nil {
+		return dbgen.Card{}, dbgen.CardLedger{}, err
+	}
+	return card, ledger, nil
+}
+
+func markRowAction(ctx context.Context, env ops.Env, batchID, rowID uuid.UUID, action string, entityID uuid.UUID) error {
+	return env.Q.UpdateImportBatchRow(ctx, dbgen.UpdateImportBatchRowParams{StoreID: env.Caller.StoreID, BatchID: batchID, ID: rowID, Action: &action, EntityID: &entityID})
+}
+
+func markGroupIssue(ctx context.Context, env ops.Env, batchID uuid.UUID, rows []dbgen.ImportBatchRow, reason string) error {
+	for _, row := range rows {
+		if row.Error != nil {
+			continue
+		}
+		if err := rowIssue(ctx, env, batchID, row.ID, reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func lockImportCustomer(ctx context.Context, env ops.Env, id uuid.UUID) (string, error) {

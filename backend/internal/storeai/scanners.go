@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -108,17 +107,9 @@ func nextEndOfDaySweepDue(now time.Time, rules settings.Rules) (time.Time, error
 }
 
 func scannerPeriodicKey(event dbgen.AiInboxEvent) string {
-	if event.Kind != EventPeriodicDue {
-		return ""
-	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return ""
-	}
-	if payload.PeriodicKey == LateArrivalScan || payload.PeriodicKey == EndOfDaySweep {
-		return payload.PeriodicKey
+	key := periodicKeyOf(event)
+	if key == LateArrivalScan || key == EndOfDaySweep {
+		return key
 	}
 	return ""
 }
@@ -131,7 +122,7 @@ func isProactiveScannerEvent(event dbgen.AiInboxEvent) bool {
 }
 
 func allProactiveScannerEvents(events []dbgen.AiInboxEvent) bool {
-	return len(events) > 0 && !slices.ContainsFunc(events, func(e dbgen.AiInboxEvent) bool { return !isProactiveScannerEvent(e) })
+	return allEventsMatch(events, isProactiveScannerEvent)
 }
 
 // runProactiveScanners 零模型执行所有主动预扫描与自动预起草事件（迟到/爽约扫描、自助预约预起草、
@@ -213,30 +204,11 @@ func (r *Runner) runLateArrivalScan(ctx context.Context, in RunInput) (string, [
 		if err != nil {
 			return err
 		}
-		dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
-		appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{
-			StoreID: in.StoreID, FromAt: timestamp(dayStart), ToAt: timestamp(dayStart.AddDate(0, 0, 1)),
-		})
-		if err != nil {
+		lateRows, err := listLateAppointments(ctx, q, in.StoreID, day, in.Now)
+		if err != nil || len(lateRows) == 0 {
 			return err
 		}
-		var lateRows []dbgen.Appointment
-		for _, appt := range appts {
-			if appt.Kind != "appointment" || appt.Status != "confirmed" || appt.OrderID != nil {
-				continue
-			}
-			if in.Now.Sub(appt.StartsAt.Time) > lateArrivalWarnAfter {
-				lateRows = append(lateRows, appt)
-			}
-		}
-		if len(lateRows) == 0 {
-			return nil
-		}
-		roster, err := loadHandoverStore(ctx, q, in.StoreID, day)
-		if err != nil {
-			return err
-		}
-		frontDesk, err := bookingRecipients(ctx, q, roster)
+		roster, frontDesk, err := loadBookingDesk(ctx, q, in.StoreID, day)
 		if err != nil {
 			return err
 		}
@@ -320,11 +292,7 @@ func (r *Runner) handleSelfBookingEvent(ctx context.Context, in RunInput, event 
 		if err != nil {
 			return err
 		}
-		roster, err := loadHandoverStore(ctx, q, in.StoreID, day)
-		if err != nil {
-			return err
-		}
-		frontDesk, err := bookingRecipients(ctx, q, roster)
+		roster, frontDesk, err := loadBookingDesk(ctx, q, in.StoreID, day)
 		if err != nil {
 			return err
 		}
@@ -420,11 +388,7 @@ func (r *Runner) handleBookingClashEvent(ctx context.Context, in RunInput, event
 		if err != nil {
 			return err
 		}
-		roster, err := loadHandoverStore(ctx, q, in.StoreID, day)
-		if err != nil {
-			return err
-		}
-		frontDesk, err := bookingRecipients(ctx, q, roster)
+		roster, frontDesk, err := loadBookingDesk(ctx, q, in.StoreID, day)
 		if err != nil {
 			return err
 		}
@@ -455,49 +419,18 @@ func (r *Runner) handleBookingClashEvent(ctx context.Context, in RunInput, event
 
 // runEndOfDaySweep 关门前 15 分钟检查未结挂单、未关联团购券和昨日未日结，按权限路由给收银与日结负责人。
 func (r *Runner) runEndOfDaySweep(ctx context.Context, in RunInput) (string, error) {
-	var openOrders, unlinkedCoupons int
-	yesterdayUnclosed := false
+	var snap endOfDaySnapshot
 	notified := 0
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		day, err := settings.BusinessDate(ctx, q, in.StoreID, in.Now)
 		if err != nil {
 			return err
 		}
-		orders, err := q.ListOpenOrders(ctx, in.StoreID)
-		if err != nil {
+		snap, err = loadEndOfDaySnapshot(ctx, q, in.StoreID, day, in.Now)
+		if err != nil || !snap.hasIssues() {
 			return err
 		}
-		openOrders = len(orders)
-
-		dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
-		redemptions, err := q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
-			StoreID: in.StoreID, FromTime: timestamp(dayStart), ToTime: timestamp(dayStart.AddDate(0, 0, 1)),
-		})
-		if err != nil {
-			return err
-		}
-		for _, row := range redemptions {
-			if row.Status == "redeemed" && row.OrderID == nil {
-				unlinkedCoupons++
-			}
-		}
-
 		yesterday := day.AddDate(0, 0, -1)
-		env := ops.Env{Now: in.Now, Caller: ops.Caller{StoreID: in.StoreID}, Q: q}
-		days, err := closing.BusinessDaysIn(ctx, env, yesterday, yesterday)
-		if err != nil {
-			return err
-		}
-		if len(days) > 0 {
-			_, closed, err := closing.CurrentDayClose(ctx, env, yesterday)
-			if err != nil {
-				return err
-			}
-			yesterdayUnclosed = !closed
-		}
-		if openOrders == 0 && unlinkedCoupons == 0 && !yesterdayUnclosed {
-			return nil
-		}
 		roster, err := loadHandoverStore(ctx, q, in.StoreID, day)
 		if err != nil {
 			return err
@@ -529,14 +462,14 @@ func (r *Runner) runEndOfDaySweep(ctx context.Context, in RunInput) (string, err
 		for _, staffID := range all {
 			var parts []string
 			if isCashier[staffID] || isCloser[staffID] {
-				if openOrders > 0 {
-					parts = append(parts, fmt.Sprintf("%d 张未结挂单", openOrders))
+				if snap.openOrders > 0 {
+					parts = append(parts, fmt.Sprintf("%d 张未结挂单", snap.openOrders))
 				}
-				if unlinkedCoupons > 0 {
-					parts = append(parts, fmt.Sprintf("%d 张未关联团购券", unlinkedCoupons))
+				if snap.unlinkedCoupons > 0 {
+					parts = append(parts, fmt.Sprintf("%d 张未关联团购券", snap.unlinkedCoupons))
 				}
 			}
-			if isCloser[staffID] && yesterdayUnclosed {
+			if isCloser[staffID] && snap.yesterdayUnclosed {
 				parts = append(parts, fmt.Sprintf("昨日（%s）尚未日结", yesterday.Format(settings.DateLayout)))
 			}
 			if len(parts) == 0 {
@@ -555,7 +488,7 @@ func (r *Runner) runEndOfDaySweep(ctx context.Context, in RunInput) (string, err
 	}); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("打烊清扫：未结挂单 %d、未关联团购券 %d、昨日未日结 %t，通知 %d 位", openOrders, unlinkedCoupons, yesterdayUnclosed, notified), nil
+	return fmt.Sprintf("打烊清扫：未结挂单 %d、未关联团购券 %d、昨日未日结 %t，通知 %d 位", snap.openOrders, snap.unlinkedCoupons, snap.yesterdayUnclosed, notified), nil
 }
 
 // executePreDrafts 逐条以收件人本人权限调 ops.Registry.CallTool 创建草稿，并把草稿挂到对应提醒上；
@@ -668,25 +601,88 @@ type expiringCardCandidate struct {
 	RemainingAmount *string
 }
 
+func loadBookingDesk(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day time.Time) (*handoverStore, []uuid.UUID, error) {
+	roster, err := loadHandoverStore(ctx, q, storeID, day)
+	if err != nil {
+		return nil, nil, err
+	}
+	frontDesk, err := bookingRecipients(ctx, q, roster)
+	if err != nil {
+		return nil, nil, err
+	}
+	return roster, frontDesk, nil
+}
+
+func listLateAppointments(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day, now time.Time) ([]dbgen.Appointment, error) {
+	dayStart, dayEnd := dayBounds(day)
+	appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{
+		StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []dbgen.Appointment
+	for _, appt := range appts {
+		if appt.Kind == "appointment" && appt.Status == "confirmed" && appt.OrderID == nil && now.Sub(appt.StartsAt.Time) > lateArrivalWarnAfter {
+			out = append(out, appt)
+		}
+	}
+	return out, nil
+}
+
+type endOfDaySnapshot struct {
+	openOrders        int
+	unlinkedCoupons   int
+	yesterdayUnclosed bool
+}
+
+func (s endOfDaySnapshot) hasIssues() bool {
+	return s.openOrders > 0 || s.unlinkedCoupons > 0 || s.yesterdayUnclosed
+}
+
+func loadEndOfDaySnapshot(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day, now time.Time) (endOfDaySnapshot, error) {
+	var snap endOfDaySnapshot
+	orders, err := q.ListOpenOrders(ctx, storeID)
+	if err != nil {
+		return snap, err
+	}
+	snap.openOrders = len(orders)
+	dayStart, dayEnd := dayBounds(day)
+	redemptions, err := q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
+		StoreID: storeID, FromTime: timestamp(dayStart), ToTime: timestamp(dayEnd),
+	})
+	if err != nil {
+		return snap, err
+	}
+	for _, row := range redemptions {
+		if row.Status == "redeemed" && row.OrderID == nil {
+			snap.unlinkedCoupons++
+		}
+	}
+	yesterday := day.AddDate(0, 0, -1)
+	env := ops.Env{Now: now, Caller: ops.Caller{StoreID: storeID}, Q: q}
+	days, err := closing.BusinessDaysIn(ctx, env, yesterday, yesterday)
+	if err != nil {
+		return snap, err
+	}
+	if len(days) > 0 {
+		_, closed, err := closing.CurrentDayClose(ctx, env, yesterday)
+		if err != nil {
+			return snap, err
+		}
+		snap.yesterdayUnclosed = !closed
+	}
+	return snap, nil
+}
+
 // hasLateArrivalCandidates 快速检查当前营业日是否存在已确认且超过 15 分钟未开单的预约。
 func hasLateArrivalCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (bool, error) {
 	day, err := settings.BusinessDate(ctx, q, storeID, now)
 	if err != nil {
 		return false, err
 	}
-	dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
-	appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{
-		StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayStart.AddDate(0, 0, 1)),
-	})
-	if err != nil {
-		return false, err
-	}
-	for _, appt := range appts {
-		if appt.Kind == "appointment" && appt.Status == "confirmed" && appt.OrderID == nil && now.Sub(appt.StartsAt.Time) > lateArrivalWarnAfter {
-			return true, nil
-		}
-	}
-	return false, nil
+	rows, err := listLateAppointments(ctx, q, storeID, day, now)
+	return len(rows) > 0, err
 }
 
 // hasEndOfDayIssues 快速检查当前是否存在未结挂单、当日未关联团购券或昨日有营业未日结。
@@ -695,41 +691,8 @@ func hasEndOfDayIssues(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 	if err != nil {
 		return false, err
 	}
-	orders, err := q.ListOpenOrders(ctx, storeID)
-	if err != nil {
-		return false, err
-	}
-	if len(orders) > 0 {
-		return true, nil
-	}
-	dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
-	redemptions, err := q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
-		StoreID: storeID, FromTime: timestamp(dayStart), ToTime: timestamp(dayStart.AddDate(0, 0, 1)),
-	})
-	if err != nil {
-		return false, err
-	}
-	for _, row := range redemptions {
-		if row.Status == "redeemed" && row.OrderID == nil {
-			return true, nil
-		}
-	}
-	yesterday := day.AddDate(0, 0, -1)
-	env := ops.Env{Now: now, Caller: ops.Caller{StoreID: storeID}, Q: q}
-	days, err := closing.BusinessDaysIn(ctx, env, yesterday, yesterday)
-	if err != nil {
-		return false, err
-	}
-	if len(days) > 0 {
-		_, closed, err := closing.CurrentDayClose(ctx, env, yesterday)
-		if err != nil {
-			return false, err
-		}
-		if !closed {
-			return true, nil
-		}
-	}
-	return false, nil
+	snap, err := loadEndOfDaySnapshot(ctx, q, storeID, day, now)
+	return snap.hasIssues(), err
 }
 
 // listExpiringCardCandidates 扫描本店 14 天内到期、有效且有余额/余次、没有未来待到店预约的卡。

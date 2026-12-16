@@ -84,14 +84,16 @@ func staffNames(ctx context.Context, env ops.Env, ids []uuid.UUID) (map[uuid.UUI
 	return out, nil
 }
 
-func staffLabel(names map[uuid.UUID]string, id *uuid.UUID) string {
-	if id == nil {
-		return "空"
+func previewOrderContext(ctx context.Context, env ops.Env, row dbgen.Order) (*Order, string, error) {
+	current, err := view(ctx, env, row)
+	if err != nil {
+		return nil, "", err
 	}
-	if name, ok := names[*id]; ok && name != "" {
-		return name
+	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
+	if err != nil {
+		return nil, "", err
 	}
-	return "员工"
+	return current, who, nil
 }
 
 func previewRemoveOrderItem(ctx context.Context, env ops.Env, in *RemoveOrderItemInput) (any, error) {
@@ -99,11 +101,7 @@ func previewRemoveOrderItem(ctx context.Context, env ops.Env, in *RemoveOrderIte
 	if err != nil {
 		return nil, err
 	}
-	current, err := view(ctx, env, row)
-	if err != nil {
-		return nil, err
-	}
-	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
+	current, who, err := previewOrderContext(ctx, env, row)
 	if err != nil {
 		return nil, err
 	}
@@ -111,9 +109,9 @@ func previewRemoveOrderItem(ctx context.Context, env ops.Env, in *RemoveOrderIte
 	before := receivableOf(current.Items, nil, nil, money.Amount{})
 	after := receivableOf(current.Items, &item.ID, nil, money.Amount{})
 	return ops.NewPreview(
-		"从"+who+"的挂单去掉项目「"+line.ItemName+"」"+ops.Yuan(line.Price.Format()),
-		ops.Row("项目", line.ItemName+" "+ops.Yuan(line.Price.Format())+" → 去掉"),
-		ops.Row("应收", ops.Move(ops.Yuan(before.Format()), ops.Yuan(after.Format()))),
+		"从"+who+"的挂单去掉项目「"+line.ItemName+"」"+ops.YuanOf(line.Price),
+		ops.Row("项目", line.ItemName+" "+ops.YuanOf(line.Price)+" → 去掉"),
+		ops.RowMoveYuan("应收", before, after),
 	), nil
 }
 
@@ -126,11 +124,7 @@ func previewRepriceOrderItem(ctx context.Context, env ops.Env, in *RepriceOrderI
 	if err != nil {
 		return nil, err
 	}
-	current, err := view(ctx, env, row)
-	if err != nil {
-		return nil, err
-	}
-	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
+	current, who, err := previewOrderContext(ctx, env, row)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +132,9 @@ func previewRepriceOrderItem(ctx context.Context, env ops.Env, in *RepriceOrderI
 	before := receivableOf(current.Items, nil, nil, money.Amount{})
 	after := receivableOf(current.Items, nil, &item.ID, in.Price)
 	return ops.NewPreview(
-		"给"+who+"的项目「"+line.ItemName+"」改价 "+ops.Move(ops.Yuan(line.Price.Format()), ops.Yuan(in.Price.Format())),
-		ops.Row("项目价格", ops.Move(ops.Yuan(line.Price.Format()), ops.Yuan(in.Price.Format()))),
-		ops.Row("应收", ops.Move(ops.Yuan(before.Format()), ops.Yuan(after.Format()))),
+		"给"+who+"的项目「"+line.ItemName+"」改价 "+ops.MoveYuan(line.Price, in.Price),
+		ops.RowMoveYuan("项目价格", line.Price, in.Price),
+		ops.RowMoveYuan("应收", before, after),
 		ops.Row("原因", reason),
 	), nil
 }
@@ -158,11 +152,7 @@ func previewSetOrderItemStaff(ctx context.Context, env ops.Env, in *SetOrderItem
 	if err != nil {
 		return nil, err
 	}
-	current, err := view(ctx, env, row)
-	if err != nil {
-		return nil, err
-	}
-	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
+	current, who, err := previewOrderContext(ctx, env, row)
 	if err != nil {
 		return nil, err
 	}
@@ -177,10 +167,7 @@ func previewSetOrderItemStaff(ctx context.Context, env ops.Env, in *SetOrderItem
 	}
 	before := receivableOf(current.Items, nil, nil, money.Amount{})
 	after := receivableOf(current.Items, nil, &item.ID, newPrice)
-	rows = append(rows,
-		ops.Row("项目价格", ops.Move(ops.Yuan(line.Price.Format()), ops.Yuan(newPrice.Format()))),
-		ops.Row("应收", ops.Move(ops.Yuan(before.Format()), ops.Yuan(after.Format()))),
-	)
+	rows = append(rows, ops.RowMoveYuan("项目价格", line.Price, newPrice), ops.RowMoveYuan("应收", before, after))
 	return ops.NewPreview("给"+who+"的项目「"+line.ItemName+"」更换做的人", rows...), nil
 }
 
@@ -204,7 +191,7 @@ func staffMoveRows(ctx context.Context, env ops.Env, staffing *lineStaffing, ass
 		if sameStaff(p.StaffID, assigned[p.Slot]) {
 			continue
 		}
-		rows = append(rows, ops.Row("岗位 "+itoa(int(p.Slot)), ops.Move(staffLabel(names, p.StaffID), staffLabel(names, assigned[p.Slot]))))
+		rows = append(rows, ops.RowMove("岗位 "+itoa(int(p.Slot)), ops.StaffLabel(names, p.StaffID), ops.StaffLabel(names, assigned[p.Slot])))
 	}
 	return rows, nil
 }
@@ -261,11 +248,7 @@ func previewSetPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemSt
 	if !changed {
 		return nil, ops.Rule("做的人没有变化")
 	}
-	current, err := view(ctx, env, row)
-	if err != nil {
-		return nil, err
-	}
-	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
+	current, who, err := previewOrderContext(ctx, env, row)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +258,7 @@ func previewSetPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemSt
 		return nil, err
 	}
 	rows = append(rows,
-		ops.Row("项目实收", ops.Yuan(line.Price.Format())+"（不变）"),
+		ops.Row("项目实收", ops.YuanOf(line.Price)+"（不变）"),
 		ops.Row("业绩和提成", "按新员工重新记账：旧员工记负数冲回，新员工记正数"),
 	)
 	return ops.NewPreview("给"+who+"已结账的项目「"+line.ItemName+"」更换做的人，业绩和提成改记给新员工", rows...), nil
@@ -293,15 +276,11 @@ func previewVoidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (any
 	if err := checkNoRefundAftersale(ctx, env, row.ID); err != nil {
 		return nil, err
 	}
-	current, err := view(ctx, env, row)
+	current, who, err := previewOrderContext(ctx, env, row)
 	if err != nil {
 		return nil, err
 	}
-	who, err := PreviewCustomer(ctx, env, &row.CustomerID)
-	if err != nil {
-		return nil, err
-	}
-	rows := []ops.PreviewRow{ops.Row("单状态", "已结账 → 已撤"), ops.Row("实收", ops.Move(ops.Yuan(current.Net), "¥0.00"))}
+	rows := []ops.PreviewRow{ops.Row("单状态", "已结账 → 已撤"), ops.RowMove("实收", ops.Yuan(current.Net), "¥0.00")}
 	for _, p := range current.Payments {
 		rows = append(rows, ops.Row("退回 "+paymethod.Label(p.Method), reversalText(p)))
 	}
@@ -312,13 +291,13 @@ func previewVoidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (any
 func reversalText(p OrderPayment) string {
 	switch {
 	case p.Method == "count" && p.Count != nil:
-		return itoa(int(p.Count.Paid)) + " 次（赠送 " + itoa(int(p.Count.Gift)) + " 次）退回次卡，抵 " + ops.Yuan(p.Amount.Format())
+		return itoa(int(p.Count.Paid)) + " 次（赠送 " + itoa(int(p.Count.Gift)) + " 次）退回次卡，抵 " + ops.YuanOf(p.Amount)
 	case p.Method == "debt":
-		return ops.Yuan(p.Amount.Format()) + "，欠款作废"
+		return ops.YuanOf(p.Amount) + "，欠款作废"
 	case p.Method == "card" || p.Method == "red_packet" || p.Method == "groupbuy":
-		return ops.Yuan(p.Amount.Format()) + "，退回原卡、红包或团购券"
+		return ops.YuanOf(p.Amount) + "，退回原卡、红包或团购券"
 	}
-	return ops.Yuan(p.Amount.Format())
+	return ops.YuanOf(p.Amount)
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -400,7 +379,7 @@ func previewCheckoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersI
 		if len(cardOrder) > 1 {
 			label += " " + itoa(n+1)
 		}
-		out = append(out, ops.Row(label, ops.Move(ops.Yuan(snapshots[id].Balance.Format()), ops.Yuan(balance[id].Format()))))
+		out = append(out, ops.RowMoveYuan(label, snapshots[id].Balance, balance[id]))
 	}
 	title := "给" + names[0] + "的挂单结账，实收 " + ops.Yuan(total.Format())
 	if len(names) > 1 {

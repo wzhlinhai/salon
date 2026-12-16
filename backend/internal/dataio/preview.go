@@ -41,8 +41,10 @@ func cardTypes(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) (map[st
 	}
 	ids := make([]uuid.UUID, len(rows))
 	out := make(map[string]cardTypeInfo, len(rows))
+	byID := make(map[uuid.UUID]string, len(rows))
 	for i, row := range rows {
 		ids[i] = row.ID
+		byID[row.ID] = row.Name
 		out[row.Name] = cardTypeInfo{row: row, items: map[string]dbgen.CardTypeItem{}}
 	}
 	if len(ids) == 0 {
@@ -53,13 +55,8 @@ func cardTypes(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) (map[st
 		return nil, err
 	}
 	for _, item := range items {
-		x := item.CardTypeItem
-		for name, info := range out {
-			if info.row.ID == x.CardTypeID {
-				info.items[item.ItemName] = x
-				out[name] = info
-				break
-			}
+		if name, ok := byID[item.CardTypeItem.CardTypeID]; ok {
+			out[name].items[item.ItemName] = item.CardTypeItem
 		}
 	}
 	return out, nil
@@ -185,9 +182,7 @@ func Preview(ctx context.Context, pool *pgxpool.Pool, caller ops.Caller, now tim
 			if message == "" {
 				points := c.Points
 				params.Points = &points
-				if c.ExpiresOn != nil {
-					params.ExpiresOn = pgtype.Date{Time: *c.ExpiresOn, Valid: true}
-				}
+				params.ExpiresOn = optDate(c.ExpiresOn)
 				params.Action = ptr("created")
 			}
 			if message != "" {
@@ -251,9 +246,7 @@ func Preview(ctx context.Context, pool *pgxpool.Pool, caller ops.Caller, now tim
 				}
 			}
 			if message == "" {
-				if c.ExpiresOn != nil {
-					params.ExpiresOn = pgtype.Date{Time: *c.ExpiresOn, Valid: true}
-				}
+				params.ExpiresOn = optDate(c.ExpiresOn)
 				params.Action = ptr("created")
 			}
 			if message != "" {
@@ -377,6 +370,13 @@ func Preview(ctx context.Context, pool *pgxpool.Pool, caller ops.Caller, now tim
 		return nil, err
 	}
 	return out, nil
+}
+
+func optDate(t *time.Time) pgtype.Date {
+	if t == nil {
+		return pgtype.Date{}
+	}
+	return pgtype.Date{Time: *t, Valid: true}
 }
 
 func sameDate(a, b *time.Time) bool {

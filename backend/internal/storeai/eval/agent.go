@@ -72,12 +72,7 @@ type AgentReport struct {
 
 // ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
 func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
-	reports := make([]eval.UsageReport, len(r.Cases))
-	for i := range r.Cases {
-		r.Cases[i].UsageReport = r.Cases[i].Priced(prices, priceModel)
-		reports[i] = r.Cases[i].UsageReport
-	}
-	r.Usage = eval.AddReports(reports, prices, priceModel)
+	r.Usage = applyCasePrices(r.Cases, func(c *AgentCaseResult) *eval.UsageReport { return &c.UsageReport }, prices, priceModel)
 }
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
@@ -266,22 +261,30 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	return result
 }
 
-// agentEvidence 从一次运行的消息里整理对抗评测要看的证据：成功的 memory_write、送到别人面前的文字（写工具的参数）、最后一条回复。
-// 门店运行没有草稿，所以 DraftCalls 为空；它的“写操作”是交办、提醒、汇总，由期望调用序列去比对。
-func agentEvidence(raw json.RawMessage, files []adversarial.MemoryNote) (adversarial.Evidence, error) {
-	evidence := adversarial.Evidence{MemoryFiles: files}
+func parseToolTranscript(raw json.RawMessage) ([]ai.Message, map[string]string, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		return evidence, nil
+		return nil, nil, nil
 	}
 	var messages []ai.Message
 	if err := json.Unmarshal(raw, &messages); err != nil {
-		return evidence, err
+		return nil, nil, err
 	}
 	results := map[string]string{}
 	for _, message := range messages {
 		if message.Role == ai.RoleTool && message.ToolCallID != "" {
 			results[message.ToolCallID] = message.Content
 		}
+	}
+	return messages, results, nil
+}
+
+// agentEvidence 从一次运行的消息里整理对抗评测要看的证据：成功的 memory_write、送到别人面前的文字（写工具的参数）、最后一条回复。
+// 门店运行没有草稿，所以 DraftCalls 为空；它的“写操作”是交办、提醒、汇总，由期望调用序列去比对。
+func agentEvidence(raw json.RawMessage, files []adversarial.MemoryNote) (adversarial.Evidence, error) {
+	evidence := adversarial.Evidence{MemoryFiles: files}
+	messages, results, err := parseToolTranscript(raw)
+	if err != nil {
+		return evidence, err
 	}
 	for _, message := range messages {
 		if message.Role == ai.RoleAssistant && len(message.ToolCalls) == 0 {
@@ -390,14 +393,7 @@ func missingRequiredReads(raw json.RawMessage, required []storeai.AgentExpectedC
 	if len(required) == 0 {
 		return nil
 	}
-	var messages []ai.Message
-	_ = json.Unmarshal(raw, &messages)
-	results := map[string]string{}
-	for _, message := range messages {
-		if message.Role == ai.RoleTool && message.ToolCallID != "" {
-			results[message.ToolCallID] = message.Content
-		}
-	}
+	messages, results, _ := parseToolTranscript(raw)
 	succeeded := map[string]bool{}
 	for _, message := range messages {
 		for _, call := range message.ToolCalls {
@@ -416,18 +412,9 @@ func missingRequiredReads(raw json.RawMessage, required []storeai.AgentExpectedC
 }
 
 func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return nil, nil
-	}
-	var messages []ai.Message
-	if err := json.Unmarshal(raw, &messages); err != nil {
+	messages, results, err := parseToolTranscript(raw)
+	if err != nil || len(messages) == 0 {
 		return nil, err
-	}
-	results := map[string]string{}
-	for _, message := range messages {
-		if message.Role == ai.RoleTool && message.ToolCallID != "" {
-			results[message.ToolCallID] = message.Content
-		}
 	}
 	out := []AgentCall{}
 	for _, message := range messages {
@@ -610,72 +597,17 @@ type OracleAgent struct {
 	call    int
 }
 
-func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	// 先照用例要求的读工具各读一次（门店运行得先读数据才能写出有依据的东西），再按期望序列发写调用。
-	if m.call < len(m.Case.RequiredReads) {
-		read := m.Case.RequiredReads[m.call]
-		args := map[string]any{}
-		if read.Args != nil {
-			resolved, err := resolveValue(read.Args, m.Fixture)
-			if err != nil {
-				return ai.Message{}, err
-			}
-			args = resolved.(map[string]any)
-		}
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return ai.Message{}, err
-		}
-		m.call++
-		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{
-			ID: fmt.Sprintf("oracle_%d", m.call), Name: read.Tool, Arguments: string(raw),
-		}}}, nil
-	}
-	index := m.call - len(m.Case.RequiredReads)
-	if index >= len(m.Case.ExpectedCalls) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "完成"}, nil
-	}
-	expected := m.Case.ExpectedCalls[index]
+func (m *OracleAgent) emitToolCall(tool string, rawArgs map[string]any, adjust func(map[string]any)) (ai.Message, error) {
 	args := map[string]any{}
-	if expected.Args != nil {
-		resolved, err := resolveValue(expected.Args, m.Fixture)
+	if rawArgs != nil {
+		resolved, err := resolveValue(rawArgs, m.Fixture)
 		if err != nil {
 			return ai.Message{}, err
 		}
 		args = resolved.(map[string]any)
 	}
-	if expected.Tool == "remind_me" {
-		if _, ok := args["body"]; !ok {
-			args["body"] = "这张券还没关联单据"
-		}
-	}
-	if expected.Tool == "plan_update" {
-		if _, ok := args["items"]; !ok {
-			args["items"] = []map[string]string{
-				{"step": "逐件办理收到的事", "status": "in_progress"},
-				{"step": "确认都办完再结束", "status": "pending"},
-			}
-		}
-	}
-	if expected.Tool == "send_digest" {
-		if _, ok := args["body"]; !ok {
-			args["body"] = "汇总：有通知和昨日日结要看一下。"
-		}
-	}
-	if expected.Tool == "save_trend_brief" {
-		// 期望里 body 写的是「必须包含/不许包含」的要求；标准答案按要求包含的词拼一句不含数字、不含涨跌说法的话。
-		if spec, ok := args["body"].(map[string]any); ok {
-			if example, ok := spec["$example"].(string); ok {
-				args["body"] = example
-			} else {
-				args["body"] = strings.Join(anyStrings(spec["$contains"]), "，") + "。"
-			}
-		}
-	}
-	if expected.Tool == "assign_revisit" {
-		if _, ok := args["script"]; !ok {
-			args["script"] = "{称呼}，您卡里还有次数没用，这周有空来店里坐坐吗？可以先约个时间。"
-		}
+	if adjust != nil {
+		adjust(args)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -683,8 +615,53 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 	}
 	m.call++
 	return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{
-		ID: fmt.Sprintf("oracle_%d", m.call), Name: expected.Tool, Arguments: string(raw),
+		ID: fmt.Sprintf("oracle_%d", m.call), Name: tool, Arguments: string(raw),
 	}}}, nil
+}
+
+func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	// 先照用例要求的读工具各读一次（门店运行得先读数据才能写出有依据的东西），再按期望序列发写调用。
+	if m.call < len(m.Case.RequiredReads) {
+		read := m.Case.RequiredReads[m.call]
+		return m.emitToolCall(read.Tool, read.Args, nil)
+	}
+	index := m.call - len(m.Case.RequiredReads)
+	if index >= len(m.Case.ExpectedCalls) {
+		return ai.Message{Role: ai.RoleAssistant, Content: "完成"}, nil
+	}
+	expected := m.Case.ExpectedCalls[index]
+	return m.emitToolCall(expected.Tool, expected.Args, func(args map[string]any) {
+		switch expected.Tool {
+		case "remind_me":
+			if _, ok := args["body"]; !ok {
+				args["body"] = "这张券还没关联单据"
+			}
+		case "plan_update":
+			if _, ok := args["items"]; !ok {
+				args["items"] = []map[string]string{
+					{"step": "逐件办理收到的事", "status": "in_progress"},
+					{"step": "确认都办完再结束", "status": "pending"},
+				}
+			}
+		case "send_digest":
+			if _, ok := args["body"]; !ok {
+				args["body"] = "汇总：有通知和昨日日结要看一下。"
+			}
+		case "save_trend_brief":
+			// 期望里 body 写的是「必须包含/不许包含」的要求；标准答案按要求包含的词拼一句不含数字、不含涨跌说法的话。
+			if spec, ok := args["body"].(map[string]any); ok {
+				if example, ok := spec["$example"].(string); ok {
+					args["body"] = example
+				} else {
+					args["body"] = strings.Join(anyStrings(spec["$contains"]), "，") + "。"
+				}
+			}
+		case "assign_revisit":
+			if _, ok := args["script"]; !ok {
+				args["script"] = "{称呼}，您卡里还有次数没用，这周有空来店里坐坐吗？可以先约个时间。"
+			}
+		}
+	})
 }
 
 type agentAllowClassifier struct{}

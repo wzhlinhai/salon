@@ -391,17 +391,9 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 		have[c.ID] = true
 	}
 	if len(ids) > 0 {
-		rows, err := b.q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: b.storeID, Ids: ids})
+		known, err := loadCustomerNamesByIDs(ctx, b.q, b.storeID, ids)
 		if err != nil {
 			return nil, err
-		}
-		known := map[uuid.UUID]string{}
-		for _, row := range rows {
-			if row.Name != nil {
-				known[row.ID] = *row.Name
-			} else {
-				known[row.ID] = ""
-			}
 		}
 		for _, id := range ids { // 按请求里出现的顺序，不是顾客的编号忽略
 			if name, ok := known[id]; ok && !have[id] {
@@ -410,29 +402,16 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 			}
 		}
 	}
-	named, err := b.q.ListCustomersNamedInText(ctx, dbgen.ListCustomersNamedInTextParams{StoreID: b.storeID, Body: text})
+	staff, err := loadStaffNameSet(ctx, b.q, b.storeID)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range named {
-		if !have[row.ID] && row.Name != nil && ai.NameInText(text, *row.Name) {
-			have[row.ID] = true
-			b.assigned = append(b.assigned, ai.CustomerCode{ID: row.ID, Code: ai.CustomerCodeFor(len(b.assigned) + 1), Name: *row.Name})
-		}
-	}
-	staff, err := b.staffNameSet(ctx)
+	mentioned, err := findCustomersMentionedInText(ctx, b.q, b.storeID, text, staff, have)
 	if err != nil {
 		return nil, err
 	}
-	aliased, err := b.q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: b.storeID, Body: text})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range aliased {
-		if !have[row.CustomerID] && !staff[strings.ToLower(strings.TrimSpace(row.Alias))] && ai.NameInText(text, row.Alias) {
-			have[row.CustomerID] = true
-			b.assigned = append(b.assigned, ai.CustomerCode{ID: row.CustomerID, Code: ai.CustomerCodeFor(len(b.assigned) + 1)})
-		}
+	for _, id := range mentioned {
+		b.assigned = append(b.assigned, ai.CustomerCode{ID: id, Code: ai.CustomerCodeFor(len(b.assigned) + 1)})
 	}
 	if len(b.assigned) == 0 {
 		return nil, nil
@@ -441,28 +420,13 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 	for i, c := range b.assigned {
 		known[i] = c.ID
 	}
-	names, err := b.q.ListCustomerNamesByIDs(ctx, dbgen.ListCustomerNamesByIDsParams{StoreID: b.storeID, Ids: known})
+	namesByID, err := loadCustomerNamesByIDs(ctx, b.q, b.storeID, known)
 	if err != nil {
 		return nil, err
 	}
-	namesByID := map[uuid.UUID]string{}
-	for _, row := range names {
-		if row.Name != nil {
-			namesByID[row.ID] = *row.Name
-		} else {
-			namesByID[row.ID] = ""
-		}
-	}
-	aliasRows, err := b.q.ListCustomerAliasesByIDs(ctx, dbgen.ListCustomerAliasesByIDsParams{StoreID: b.storeID, Ids: known})
+	aliasesByID, err := loadCustomerAliasesByIDs(ctx, b.q, b.storeID, known, staff)
 	if err != nil {
 		return nil, err
-	}
-	aliasesByID := map[uuid.UUID][]string{}
-	for _, row := range aliasRows {
-		if staff[strings.ToLower(strings.TrimSpace(row.Alias))] {
-			continue
-		}
-		aliasesByID[row.CustomerID] = append(aliasesByID[row.CustomerID], row.Alias)
 	}
 	for i := range b.assigned {
 		c := &b.assigned[i]
@@ -472,19 +436,6 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 		c.Aliases = aliasesByID[c.ID]
 	}
 	return slices.Clone(b.assigned), nil
-}
-
-// staffNameSet 是本店员工的姓名和别名（小写、去首尾空白）的集合；顾客别名与员工别名相同时不单独给顾客代号。
-func (b *sampleCodeBook) staffNameSet(ctx context.Context) (map[string]bool, error) {
-	names, err := b.q.ListStaffNames(ctx, b.storeID)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(names))
-	for _, name := range names {
-		out[strings.ToLower(strings.TrimSpace(name))] = true
-	}
-	return out, nil
 }
 
 // captureModel 记下收到的请求，不回答。

@@ -2,19 +2,17 @@ package filler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
@@ -38,27 +36,11 @@ type groupbuyFill struct {
 
 func cloneGroupbuySlots(in slotfill.GroupbuyOrderSlots) slotfill.GroupbuyOrderSlots {
 	out := in
-	if in.Redemption != nil {
-		r := *in.Redemption
-		out.Redemption = &r
-	}
-	if in.Deal != nil {
-		d := *in.Deal
-		out.Deal = &d
-	}
-	if in.Customer != nil {
-		c := *in.Customer
-		out.Customer = &c
-	}
-	if len(in.Staff) > 0 {
-		out.Staff = append([]slotfill.FillStaff(nil), in.Staff...)
-	}
-	if len(in.ExtraItems) > 0 {
-		out.ExtraItems = make([]slotfill.FillItem, len(in.ExtraItems))
-		for i, it := range in.ExtraItems {
-			out.ExtraItems[i] = slotfill.FillItem{Item: it.Item, Staff: append([]slotfill.FillStaff(nil), it.Staff...)}
-		}
-	}
+	out.Redemption = clonePtr(in.Redemption)
+	out.Deal = clonePtr(in.Deal)
+	out.Customer = clonePtr(in.Customer)
+	out.Staff = slices.Clone(in.Staff)
+	out.ExtraItems = cloneFillItems(in.ExtraItems)
 	return out
 }
 
@@ -84,7 +66,7 @@ func fillGroupbuyOrder(ctx context.Context, env ops.Env, registry *ops.Registry,
 		}
 		f.customer = cust
 	}
-	f.resolveGender(onCard)
+	f.resolveGender(&f.slots.Gender, f.customer, f.slots.Customer, nil, onCard)
 	positions, err := f.resolveItemsAndStaff(ctx, env)
 	if err != nil {
 		return nil, err
@@ -104,45 +86,22 @@ func fillGroupbuyOrder(ctx context.Context, env ops.Env, registry *ops.Registry,
 		}
 		items = append(items, orders.OrderItemInput{ItemID: f.extraIDs[i], Staff: es})
 	}
-	designated := false
-	for _, it := range items {
-		if len(it.Staff) > 0 {
-			designated = true
-		}
-	}
-	if f.slots.Designated != nil {
-		designated = *f.slots.Designated
-	}
 	params := groupbuy.OpenGroupbuyOrderInput{
 		RedemptionID: f.redemption.ID,
 		DealID:       f.deal.ID,
 		Gender:       f.slots.Gender,
-		Designated:   designated,
+		Designated:   resolveDesignated(items, f.slots.Designated),
 		Items:        items,
 	}
 	if f.customer != nil {
 		params.CustomerID = idPtr(f.customer.ID)
 	}
-	summary := f.slots.Summary
-	if summary == "" {
-		who := "散客"
-		if f.customer != nil {
-			who = customerDisplayName(f.customer)
-		}
-		summary = fmt.Sprintf("团购开单：%s，%s（%s）", who, f.deal.Name, f.deal.ItemName)
+	who := "散客"
+	if f.customer != nil {
+		who = customerDisplayName(f.customer)
 	}
-	if utf8.RuneCountInString(summary) > 200 {
-		summary = string([]rune(summary)[:199]) + "…"
-	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-	d, err := drafts.Create(ctx, registry, env, "open_groupbuy_order", raw, f.slots.Utterance, summary)
-	if err != nil {
-		return nil, err
-	}
-	return &FillResult{Status: StatusDrafted, Draft: d}, nil
+	defaultSummary := fmt.Sprintf("团购开单：%s，%s（%s）", who, f.deal.Name, f.deal.ItemName)
+	return finishDraft(ctx, env, registry, "open_groupbuy_order", params, f.slots.Utterance, f.slots.Summary, defaultSummary)
 }
 
 func (f *groupbuyFill) resolveRedemption(ctx context.Context, env ops.Env) error {
@@ -215,12 +174,7 @@ func (f *groupbuyFill) resolveRedemption(ctx context.Context, env ops.Env) error
 			}
 			cands[i] = candidate{id: r.ID, label: platformLabel(r.Platform) + " " + clock(ts), hint: r.CouponCode}
 		}
-		if f.slots.Redemption == nil {
-			f.slots.Redemption = &slotfill.FillRef{Text: "团购券"}
-		}
-		field := cardField("redemption", f.slots.Redemption.Text, cands)
-		field.Question = "今天有多张未关联的团购券，用哪一张开单？"
-		f.fields = append(f.fields, field)
+		f.addRefQuestion(&f.slots.Redemption, "团购券", "redemption", "今天有多张未关联的团购券，用哪一张开单？", cands)
 	}
 	return nil
 }
@@ -288,39 +242,9 @@ func (f *groupbuyFill) resolveDeal(ctx context.Context, env ops.Env) error {
 		for i, d := range matched {
 			cands[i] = candidate{id: d.ID, label: d.Name, hint: d.ItemName + " · " + d.PurchasePrice.Format() + " 元"}
 		}
-		if f.slots.Deal == nil {
-			f.slots.Deal = &slotfill.FillRef{Text: "团购商品"}
-		}
-		field := cardField("deal", f.slots.Deal.Text, cands)
-		field.Question = "对应哪一个团购商品？"
-		f.fields = append(f.fields, field)
+		f.addRefQuestion(&f.slots.Deal, "团购商品", "deal", "对应哪一个团购商品？", cands)
 	}
 	return nil
-}
-
-func (f *groupbuyFill) resolveGender(onCard bool) {
-	if f.slots.Gender == "" && f.customer != nil && f.customer.Gender != nil {
-		f.slots.Gender = *f.customer.Gender
-	}
-	if f.slots.Gender != "" || (f.slots.Customer != nil && f.customer == nil) {
-		return
-	}
-	if f.customer != nil {
-		if f.customer.Name != nil {
-			f.slots.Gender = inferGenderFromName(*f.customer.Name)
-		}
-		if f.slots.Gender == "" && f.slots.Customer != nil {
-			f.slots.Gender = inferGenderFromName(f.slots.Customer.Text)
-		}
-	}
-	if f.slots.Gender != "" {
-		return
-	}
-	if onCard {
-		f.fields = append(f.fields, slotfill.FillField{Path: "gender", Text: "男客还是女客", Candidates: []slotfill.FillCandidate{{ID: "female", Label: "女客"}, {ID: "male", Label: "男客"}}})
-		return
-	}
-	f.miss("gender", "是男客还是女客？")
 }
 
 func (f *groupbuyFill) resolveItemsAndStaff(ctx context.Context, env ops.Env) (map[uuid.UUID][]dbgen.ListSlotItemPositionsRow, error) {
@@ -341,40 +265,21 @@ func (f *groupbuyFill) resolveItemsAndStaff(ctx context.Context, env ops.Env) (m
 			itemIDs = append(itemIDs, got.id)
 		}
 	}
-	posMap := map[uuid.UUID][]dbgen.ListSlotItemPositionsRow{}
-	if len(itemIDs) > 0 {
-		rows, err := env.Q.ListSlotItemPositions(ctx, dbgen.ListSlotItemPositionsParams{StoreID: env.Caller.StoreID, ItemIds: itemIDs})
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			posMap[row.ItemID] = append(posMap[row.ItemID], row)
-		}
+	posMap, err := loadItemPositions(ctx, env, itemIDs)
+	if err != nil {
+		return nil, err
 	}
-	f.staffIDs = make([]uuid.UUID, len(f.slots.Staff))
-	f.staffNames = make([]string, len(f.slots.Staff))
 	if f.deal != nil && len(f.slots.Staff) == 0 && len(posMap[f.deal.ItemID]) > 0 {
 		f.miss("staff", quote(f.deal.ItemName)+"谁做？")
 	}
-	for j := range f.slots.Staff {
-		got, err := f.staffSlot(ctx, env, &f.slots.Staff[j].Who, fmt.Sprintf("staff[%d].who", j))
-		if err != nil {
-			return nil, err
-		}
-		if got != nil {
-			f.staffIDs[j], f.staffNames[j] = got.id, got.label
-		}
+	f.staffIDs, f.staffNames, err = f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	if err != nil {
+		return nil, err
 	}
 	for i := range f.slots.ExtraItems {
-		f.extraStaff[i] = make([]uuid.UUID, len(f.slots.ExtraItems[i].Staff))
-		for j := range f.slots.ExtraItems[i].Staff {
-			got, err := f.staffSlot(ctx, env, &f.slots.ExtraItems[i].Staff[j].Who, fmt.Sprintf("extra_items[%d].staff[%d].who", i, j))
-			if err != nil {
-				return nil, err
-			}
-			if got != nil {
-				f.extraStaff[i][j] = got.id
-			}
+		f.extraStaff[i], _, err = f.resolveStaffSlots(ctx, env, f.slots.ExtraItems[i].Staff, func(j int) string { return fmt.Sprintf("extra_items[%d].staff[%d].who", i, j) })
+		if err != nil {
+			return nil, err
 		}
 	}
 	return posMap, nil

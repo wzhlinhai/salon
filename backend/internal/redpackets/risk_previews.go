@@ -37,20 +37,9 @@ func previewIssueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketI
 		ops.Row("有效期至", expires.Format("2006-01-02")),
 	}
 	if len(names) > 0 {
-		rows = append(rows, ops.Row("业绩归属", joinNames(names)))
+		rows = append(rows, ops.Row("业绩归属", ops.JoinNames(names)))
 	}
 	return ops.NewPreview("卖给"+name+"一个面额 "+face+" 的红包，售价 "+price, rows...), nil
-}
-
-func joinNames(names []string) string {
-	out := ""
-	for i, n := range names {
-		if i > 0 {
-			out += "、"
-		}
-		out += n
-	}
-	return out
 }
 
 func previewRevokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacketInput) (any, error) {
