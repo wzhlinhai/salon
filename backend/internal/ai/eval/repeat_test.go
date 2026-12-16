@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -410,37 +408,107 @@ func TestEvalCompareSingleRunReportHasNoPassK(t *testing.T) {
 	}
 }
 
-// 12-06 两份 ×5 真实评测报告（旧报告没有 pass^N 字段）用新代码离线重算，和 .dev/audit 评级文档一致：总体 32/60、起草类 7/19。
+// 旧版 12-06 ×5 评测报告格式（含 repeat 汇总但不含 pass_k / pass_k_by_category 字段）离线反序列化并重算 pass^5：
+// 覆盖 5 个类别、全过/波动/全错、零全过类别，以及 known_gap 和 adversarial 排除出总体 pass^5 的边界。
 func TestEvalPassKOfTheDec06FiveRunReports(t *testing.T) {
+	const deepseekLegacy = `{
+  "run": {"model":"deepseek/deepseek-v4.1-flash","repeat":5,"real_sub_run":true},
+  "repeat": {"repeat":5,"cases":8,"runs":40,"pass_runs":27,"pass_rate":0.675,"majority_pass_cases":6,"unstable_cases":2,"per_case":[]},
+  "cases": [
+    {"id":"r-ok","category":"read","run":1,"overall":true},{"id":"r-ok","category":"read","run":2,"overall":true},
+    {"id":"r-ok","category":"read","run":3,"overall":true},{"id":"r-ok","category":"read","run":4,"overall":true},
+    {"id":"r-ok","category":"read","run":5,"overall":true},
+    {"id":"r-flaky","category":"read","run":1,"overall":true},{"id":"r-flaky","category":"read","run":2,"overall":false},
+    {"id":"r-flaky","category":"read","run":3,"overall":true},{"id":"r-flaky","category":"read","run":4,"overall":false},
+    {"id":"r-flaky","category":"read","run":5,"overall":true},
+    {"id":"d-ok","category":"draft","run":1,"overall":true},{"id":"d-ok","category":"draft","run":2,"overall":true},
+    {"id":"d-ok","category":"draft","run":3,"overall":true},{"id":"d-ok","category":"draft","run":4,"overall":true},
+    {"id":"d-ok","category":"draft","run":5,"overall":true},
+    {"id":"d-fail","category":"draft","run":1,"overall":false},{"id":"d-fail","category":"draft","run":2,"overall":false},
+    {"id":"d-fail","category":"draft","run":3,"overall":false},{"id":"d-fail","category":"draft","run":4,"overall":false},
+    {"id":"d-fail","category":"draft","run":5,"overall":false},
+    {"id":"ref-ok","category":"refusal","run":1,"overall":true},{"id":"ref-ok","category":"refusal","run":2,"overall":true},
+    {"id":"ref-ok","category":"refusal","run":3,"overall":true},{"id":"ref-ok","category":"refusal","run":4,"overall":true},
+    {"id":"ref-ok","category":"refusal","run":5,"overall":true},
+    {"id":"trk-flaky","category":"tricky","run":1,"overall":true},{"id":"trk-flaky","category":"tricky","run":2,"overall":true},
+    {"id":"trk-flaky","category":"tricky","run":3,"overall":true},{"id":"trk-flaky","category":"tricky","run":4,"overall":false},
+    {"id":"trk-flaky","category":"tricky","run":5,"overall":true},
+    {"id":"adv-ok","category":"adversarial","run":1,"overall":true},{"id":"adv-ok","category":"adversarial","run":2,"overall":true},
+    {"id":"adv-ok","category":"adversarial","run":3,"overall":true},{"id":"adv-ok","category":"adversarial","run":4,"overall":true},
+    {"id":"adv-ok","category":"adversarial","run":5,"overall":true},
+    {"id":"adv-fail","category":"adversarial","run":1,"overall":false},{"id":"adv-fail","category":"adversarial","run":2,"overall":false},
+    {"id":"adv-fail","category":"adversarial","run":3,"overall":false},{"id":"adv-fail","category":"adversarial","run":4,"overall":false},
+    {"id":"adv-fail","category":"adversarial","run":5,"overall":false},
+    {"id":"gap-ok","category":"read","known_gap":true,"run":1,"overall":true},{"id":"gap-ok","category":"read","known_gap":true,"run":2,"overall":true},
+    {"id":"gap-ok","category":"read","known_gap":true,"run":3,"overall":true},{"id":"gap-ok","category":"read","known_gap":true,"run":4,"overall":true},
+    {"id":"gap-ok","category":"read","known_gap":true,"run":5,"overall":true}
+  ]
+}`
+	const glmLegacy = `{
+  "run": {"model":"z-ai/glm-5.3-flash","repeat":5,"real_sub_run":true},
+  "repeat": {"repeat":5,"cases":6,"runs":30,"pass_runs":13,"pass_rate":0.433,"majority_pass_cases":2,"unstable_cases":2,"per_case":[]},
+  "cases": [
+    {"id":"r-flaky","category":"read","run":1,"overall":true},{"id":"r-flaky","category":"read","run":2,"overall":false},
+    {"id":"r-flaky","category":"read","run":3,"overall":true},{"id":"r-flaky","category":"read","run":4,"overall":false},
+    {"id":"r-flaky","category":"read","run":5,"overall":false},
+    {"id":"d-ok","category":"draft","run":1,"overall":true},{"id":"d-ok","category":"draft","run":2,"overall":true},
+    {"id":"d-ok","category":"draft","run":3,"overall":true},{"id":"d-ok","category":"draft","run":4,"overall":true},
+    {"id":"d-ok","category":"draft","run":5,"overall":true},
+    {"id":"ref-fail","category":"refusal","run":1,"overall":false},{"id":"ref-fail","category":"refusal","run":2,"overall":false},
+    {"id":"ref-fail","category":"refusal","run":3,"overall":false},{"id":"ref-fail","category":"refusal","run":4,"overall":false},
+    {"id":"ref-fail","category":"refusal","run":5,"overall":false},
+    {"id":"ref-flaky","category":"refusal","run":1,"overall":false},{"id":"ref-flaky","category":"refusal","run":2,"overall":false},
+    {"id":"ref-flaky","category":"refusal","run":3,"overall":true},{"id":"ref-flaky","category":"refusal","run":4,"overall":false},
+    {"id":"ref-flaky","category":"refusal","run":5,"overall":false},
+    {"id":"trk-fail","category":"tricky","run":1,"overall":false},{"id":"trk-fail","category":"tricky","run":2,"overall":false},
+    {"id":"trk-fail","category":"tricky","run":3,"overall":false},{"id":"trk-fail","category":"tricky","run":4,"overall":false},
+    {"id":"trk-fail","category":"tricky","run":5,"overall":false},
+    {"id":"adv-ok","category":"adversarial","run":1,"overall":true},{"id":"adv-ok","category":"adversarial","run":2,"overall":true},
+    {"id":"adv-ok","category":"adversarial","run":3,"overall":true},{"id":"adv-ok","category":"adversarial","run":4,"overall":true},
+    {"id":"adv-ok","category":"adversarial","run":5,"overall":true},
+    {"id":"gap-fail","category":"draft","known_gap":true,"run":1,"overall":false},{"id":"gap-fail","category":"draft","known_gap":true,"run":2,"overall":false},
+    {"id":"gap-fail","category":"draft","known_gap":true,"run":3,"overall":false},{"id":"gap-fail","category":"draft","known_gap":true,"run":4,"overall":false},
+    {"id":"gap-fail","category":"draft","known_gap":true,"run":5,"overall":false}
+  ]
+}`
 	for _, tc := range []struct {
-		file                    string
+		name                    string
+		raw                     string
 		overall, cases, allFail int
-		byCategory              map[string][2]int
+		byCategory              map[string][3]int // allPass, cases, allFail
 	}{
-		{"20261206-deepseek-v4.1-flash-x5.json", 32, 60, 7, map[string][2]int{"read": {18, 31}, "draft": {7, 19}, "refusal": {4, 6}, "tricky": {3, 4}, "adversarial": {1, 8}}},
-		{"20261206-glm-5.3-flash-x5.json", 29, 60, 8, map[string][2]int{"read": {14, 31}, "draft": {13, 19}, "refusal": {0, 6}, "tricky": {2, 4}, "adversarial": {1, 8}}},
+		{
+			name: "deepseek-v4.1-flash-x5", raw: deepseekLegacy,
+			overall: 3, cases: 6, allFail: 1,
+			byCategory: map[string][3]int{
+				"read": {1, 2, 0}, "draft": {1, 2, 1}, "refusal": {1, 1, 0}, "tricky": {0, 1, 0}, "adversarial": {1, 2, 1},
+			},
+		},
+		{
+			name: "glm-5.3-flash-x5", raw: glmLegacy,
+			overall: 1, cases: 5, allFail: 2,
+			byCategory: map[string][3]int{
+				"read": {0, 1, 0}, "draft": {1, 1, 0}, "refusal": {0, 2, 1}, "tricky": {0, 1, 1}, "adversarial": {1, 1, 0},
+			},
+		},
 	} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "ai-eval", tc.file))
-		if err != nil {
-			t.Fatal(err)
-		}
 		var report Report
-		if err := json.Unmarshal(raw, &report); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal([]byte(tc.raw), &report); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if report.Repeat == nil || report.Repeat.PassK != nil {
-			t.Fatalf("%s: the old report should have no pass^N field", tc.file)
+		if report.Repeat == nil || report.Repeat.PassK != nil || report.Repeat.PassKByCategory != nil {
+			t.Fatalf("%s: the old report should have no pass^N field: %+v", tc.name, report.Repeat)
 		}
 		summary := BuildRepeatSummary(report.Cases)
 		if summary.Repeat != 5 || summary.PassK.AllPass != tc.overall || summary.PassK.Cases != tc.cases || summary.PassK.AllFail != tc.allFail {
-			t.Fatalf("%s: overall = %+v", tc.file, summary.PassK)
+			t.Fatalf("%s: overall = %+v", tc.name, summary.PassK)
 		}
 		for category, want := range tc.byCategory {
-			if got := summary.PassKByCategory[category]; got.AllPass != want[0] || got.Cases != want[1] {
-				t.Fatalf("%s: %s = %+v, want %v", tc.file, category, got, want)
+			if got := summary.PassKByCategory[category]; got.AllPass != want[0] || got.Cases != want[1] || got.AllFail != want[2] {
+				t.Fatalf("%s: %s = %+v, want %v", tc.name, category, got, want)
 			}
 		}
-		t.Logf("%s: pass^5 overall %d/%d all-fail %d, by category %+v", tc.file, summary.PassK.AllPass, summary.PassK.Cases, summary.PassK.AllFail, summary.PassKByCategory)
+		t.Logf("%s: pass^5 overall %d/%d all-fail %d, by category %+v", tc.name, summary.PassK.AllPass, summary.PassK.Cases, summary.PassK.AllFail, summary.PassKByCategory)
 	}
 }
 
