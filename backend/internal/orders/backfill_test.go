@@ -172,9 +172,7 @@ func nonSite(figures map[string]any, method string) string {
 func TestCheckoutBackfillRefusedAfterSealing(t *testing.T) {
 	s := open(t)
 	o := s.paperOrder(s.date(-1), s.line(1))
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO store_sealings (tenant_id,store_id,sealed_through) VALUES ($1,$2,$3) ON CONFLICT (tenant_id,store_id) DO UPDATE SET sealed_through=EXCLUDED.sealed_through`, s.Res.TenantID, s.Res.StoreID, s.date(-1))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO store_sealings (tenant_id,store_id,sealed_through) VALUES ($1,$2,$3) ON CONFLICT (tenant_id,store_id) DO UPDATE SET sealed_through=EXCLUDED.sealed_through`, s.Res.TenantID, s.Res.StoreID, s.date(-1))
 	r := s.HTTPWithToken(t, s.Owner, "checkout_orders", checkoutInput(checkoutOrder(o, payment("cash", "100"))))
 	if r.Status != 409 || r.Body["detail"] != "该营业日已封账（"+s.date(-1)+"）" {
 		t.Fatal(r)

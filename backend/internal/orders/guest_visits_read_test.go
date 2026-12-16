@@ -4,12 +4,13 @@ import (
 	"context"
 	"slices"
 
-	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
@@ -55,29 +56,11 @@ func TestGuestVisitRead(t *testing.T) {
 			if own.Body["entries"].([]any)[0].(map[string]any)["staff"].(map[string]any)["id"] != mine.String() {
 				t.Fatal(own)
 			}
-			filter := map[string]any{"date_from": day, "date_to": day, "staff_id": s.employee}
-			r := ch.Call(t, self, "list_guest_visits", filter)
-			if r.Status != 409 || r.Detail() != "只能查看自己的记录" {
-				t.Fatal(r)
-			}
-			r = ch.Call(t, owner, "list_guest_visits", filter)
+			r := ch.Call(t, owner, "list_guest_visits", map[string]any{"date_from": day, "date_to": day, "staff_id": s.employee})
 			if r.Status != 200 || len(r.Body["entries"].([]any)) != 1 || r.Body["totals"].(map[string]any)["total"] != "0.5000" {
 				t.Fatal(r)
 			}
-			r = ch.Call(t, denied, "list_guest_visits", args)
-			if r.Status != 403 || r.Detail() != "permission denied" {
-				t.Fatal(r)
-			}
-			for _, tc := range []struct{ from, to, detail string }{{"2026-01-01", "2026-04-04", "查询范围最多 92 天"}, {"2026-02-01", "2026-01-01", "开始营业日不能晚于结束营业日"}} {
-				r = ch.Call(t, owner, "list_guest_visits", map[string]any{"date_from": tc.from, "date_to": tc.to})
-				if r.Status != 409 || r.Detail() != tc.detail {
-					t.Fatal(r)
-				}
-			}
-			r = ch.Call(t, owner, "list_guest_visits", map[string]any{"date_from": "2026-01-01", "date_to": "2026-04-03"})
-			if r.Status != 200 {
-				t.Fatal(r)
-			}
+			assertDatedListReadCommon(t, ch, owner, self, denied, "list_guest_visits", day, s.employee, all.Body["totals"])
 			// Schema validation rejects invalid calendar dates on both channels.
 			for _, arg := range []map[string]any{{"date_from": "2026-02-30", "date_to": day}, {"date_from": day, "date_to": "2026-02-30"}} {
 				r = ch.Call(t, owner, "list_guest_visits", arg)
@@ -93,49 +76,21 @@ func TestGuestVisitRead(t *testing.T) {
 					t.Fatal(r)
 				}
 			}
-			page := ch.Call(t, owner, "list_guest_visits", map[string]any{"date_from": day, "date_to": day, "limit": 1})
-			if page.Status != 200 || len(page.Body["entries"].([]any)) != 1 || !reflect.DeepEqual(page.Body["totals"], all.Body["totals"]) {
-				t.Fatal(page)
-			}
-			last := page.Body["entries"].([]any)[0].(map[string]any)["id"]
-			next := ch.Call(t, owner, "list_guest_visits", map[string]any{"date_from": day, "date_to": day, "before_id": last})
-			if next.Status != 200 || len(next.Body["entries"].([]any)) != 2 || !reflect.DeepEqual(next.Body["totals"], all.Body["totals"]) {
-				t.Fatal(next)
-			}
-			for _, v := range next.Body["entries"].([]any) {
-				if v.(map[string]any)["id"].(string) >= last.(string) {
-					t.Fatal(next)
-				}
-			}
 		})
 	}
 }
 
 func TestGuestVisitStoreTenantScope(t *testing.T) {
-	s := open(t)
-	s.paid(s.customerOrder(s.checkoutLine()), payment("cash", "100"))
-	otherStore := s.otherStore()
-	// Valid same-tenant references deliberately seed an otherwise invisible store row.
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO guest_visits(tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,share,designated,gender)
- SELECT tenant_id,$1,business_date,order_id,checkout_id,settings_snapshot_id,share,designated,gender FROM guest_visits LIMIT 1`, otherStore)
-	dbtest.Commit(t, tx)
-	foreign := optest.OpenShop(t)
-	foreignCaller := foreign.MustCaller(foreign.Owner)
-	foreignCaller.StoreID = s.Res.StoreID
-	// A caller authenticated in another tenant cannot see this tenant's rows at all.
-	for _, ch := range s.Channels() {
-		day := settings.Date(time.Now()).Format(time.DateOnly)
-		args := map[string]any{"date_from": day, "date_to": day}
-		r := ch.Call(t, s.MustCaller(s.Owner), "list_guest_visits", args)
-		if r.Status != 200 || len(r.Body["entries"].([]any)) != 1 || r.Body["totals"].(map[string]any)["total"] != "1.0000" {
-			t.Fatal(r)
-		}
-		r = ch.Call(t, foreignCaller, "list_guest_visits", args)
-		if r.Status != 200 || len(r.Body["entries"].([]any)) != 0 || r.Body["totals"].(map[string]any)["total"] != "0.0000" {
-			t.Fatal(r)
-		}
-	}
+	assertDatedListStoreTenantScope(t, "list_guest_visits",
+		`INSERT INTO guest_visits(tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,share,designated,gender)
+ SELECT tenant_id,$1,business_date,order_id,checkout_id,settings_snapshot_id,share,designated,gender FROM guest_visits LIMIT 1`,
+		func(own bool, totals any) bool {
+			want := "0.0000"
+			if own {
+				want = "1.0000"
+			}
+			return totals.(map[string]any)["total"] == want
+		})
 }
 
 func TestGuestVisitReadDateRangeAndDimensions(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -834,16 +834,7 @@ VALUES ($1,$2,$3,$4,'appointment',$5,$6,'pending',$7)`, s.Res.TenantID, s.Res.St
 		}
 	}
 	counter := &overviewQueryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	app := optest.New(t, pool)
 	app.SetNow(now)
 	caller := s.MustCaller(s.Owner)

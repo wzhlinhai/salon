@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -254,26 +255,19 @@ func TestLoopStreamsDeltasAndToolNamesInOrder(t *testing.T) {
 // 不设 Stream 时模型拿不到增量回调：和以前一样一次返回完整回复。
 func TestLoopWithoutStreamGivesTheModelNoCallback(t *testing.T) {
 	seen := false
-	model := loopModel(func([]ai.Message) ai.Message { return ai.Message{Content: "好"} })
-	loop := ai.Loop{Model: &ctxProbe{inner: model, seen: &seen}, System: ai.Message{Role: ai.RoleSystem, Content: "s"}}
+	loop := ai.Loop{
+		Model: aitest.Func(func(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+			seen = ai.DeltaFrom(ctx) != nil
+			return ai.Message{Content: "好"}, nil
+		}),
+		System: ai.Message{Role: ai.RoleSystem, Content: "s"},
+	}
 	if _, err := loop.Run(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "问"}}); err != nil {
 		t.Fatal(err)
 	}
 	if seen {
 		t.Fatal("a loop without Stream must not hand the model a delta callback")
 	}
-}
-
-type ctxProbe struct {
-	inner loopModel
-	seen  *bool
-}
-
-func (p *ctxProbe) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if ai.DeltaFrom(ctx) != nil {
-		*p.seen = true
-	}
-	return p.inner.Chat(ctx, messages, tools)
 }
 
 // 这一轮模型调用重试时先送 reset，前面已送的文字作废，重试后的文字接着送。

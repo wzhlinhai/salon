@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -32,9 +30,10 @@ func revisitTimer(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) dbgen.AiTi
 	return dbgen.AiTimer{}
 }
 
-func (s *revisitShop) setting(key string, value any) {
+func (s *revisitShop) tickNoRun(when time.Time) {
 	s.t.Helper()
-	s.Call(s.t, s.Owner, "change_setting", map[string]any{"key": key, "value": value, "effective_from": "2026-11-27"}, 200)
+	s.SetNow(when)
+	runOnce(s.t, s.Shop, when, noRun)
 }
 
 // emitRevisitEvent 往门店收件箱放一条回访清单到点事件。
@@ -65,11 +64,7 @@ func (s *revisitShop) assign(args map[string]any) string {
 
 func (s *revisitShop) rows(customer uuid.UUID) int {
 	s.t.Helper()
-	var n int
-	if err := s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM ai_revisits WHERE customer_id=$1`, customer).Scan(&n); err != nil {
-		s.t.Fatal(err)
-	}
-	return n
+	return dbtest.Count(s.t, s.Pool, s.Res.TenantID, "ai_revisits", "customer_id = $1", customer)
 }
 
 func (s *revisitShop) args(staff, customer uuid.UUID, mutate func(map[string]any)) map[string]any {
@@ -82,17 +77,13 @@ func (s *revisitShop) args(staff, customer uuid.UUID, mutate func(map[string]any
 
 func TestRevisitTimerFollowsSettings(t *testing.T) {
 	s := openRevisit(t)
-	now := at("2026-11-27", 8, 0)
-	s.SetNow(now)
-	runOnce(t, s.Shop, now, noRun)
+	s.tickNoRun(at("2026-11-27", 8, 0))
 	inbox := storeInbox(t, s.Shop)
 	if timer := revisitTimer(t, s.Shop, inbox.ID); timer.Status != "scheduled" || !timer.DueAt.Time.Equal(at("2026-11-27", 9, 30)) {
 		t.Fatalf("timer = %+v", timer)
 	}
-	s.setting(settings.KeyAIRevisitListAt, "10:15")
-	later := at("2026-11-27", 8, 5)
-	s.SetNow(later)
-	runOnce(t, s.Shop, later, noRun)
+	s.setSetting(settings.KeyAIRevisitListAt, "10:15")
+	s.tickNoRun(at("2026-11-27", 8, 5))
 	if timer := revisitTimer(t, s.Shop, inbox.ID); !timer.DueAt.Time.Equal(at("2026-11-27", 10, 15)) {
 		t.Fatalf("timer after change = %s", timer.DueAt.Time)
 	}
@@ -100,13 +91,9 @@ func TestRevisitTimerFollowsSettings(t *testing.T) {
 
 func TestRevisitTimerDueEmitsEventAndMovesToTomorrow(t *testing.T) {
 	s := openRevisit(t)
-	now := at("2026-11-27", 8, 0)
-	s.SetNow(now)
-	runOnce(t, s.Shop, now, noRun)
-	s.setting(settings.KeyAIRevisitPerStaff, 0)
-	due := at("2026-11-27", 9, 31)
-	s.SetNow(due)
-	runOnce(t, s.Shop, due, noRun)
+	s.tickNoRun(at("2026-11-27", 8, 0))
+	s.setSetting(settings.KeyAIRevisitPerStaff, 0)
+	s.tickNoRun(at("2026-11-27", 9, 31))
 	inbox := storeInbox(t, s.Shop)
 	events := allEvents(t, s.Shop, inbox.ID)
 	if len(events) != 1 || events[0].Kind != storeai.EventPeriodicDue || !strings.Contains(string(events[0].Payload), `"revisit_list"`) {
@@ -121,9 +108,7 @@ func TestRevisitTimerSkipsTodayWhenListExists(t *testing.T) {
 	s := openRevisit(t)
 	customer := s.customer("已列顾客", "13800000001")
 	s.insertRevisit(0, s.a, customer, "open")
-	now := at("2026-11-27", 8, 0)
-	s.SetNow(now)
-	runOnce(t, s.Shop, now, noRun)
+	s.tickNoRun(at("2026-11-27", 8, 0))
 	timer := revisitTimer(t, s.Shop, storeInbox(t, s.Shop).ID)
 	if !timer.DueAt.Time.Equal(at("2026-11-28", 9, 30)) {
 		t.Fatalf("timer = %s, want tomorrow 09:30", timer.DueAt.Time)
@@ -132,7 +117,7 @@ func TestRevisitTimerSkipsTodayWhenListExists(t *testing.T) {
 
 func TestRevisitPerStaffZeroRunsNoModel(t *testing.T) {
 	s := openRevisit(t)
-	s.setting(settings.KeyAIRevisitPerStaff, 0)
+	s.setSetting(settings.KeyAIRevisitPerStaff, 0)
 	s.emitRevisitEvent()
 	model := s.runStore()
 	if model.calls != 0 {
@@ -166,16 +151,7 @@ func TestRevisitRunListsAndAssigns(t *testing.T) {
 
 func TestRevisitAssignRejects(t *testing.T) {
 	s := openRevisit(t)
-	otherStore, otherStaff, otherCustomer := uuid.New(), uuid.New(), uuid.New()
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		if _, err := s.Pool.Exec(context.Background(), sql, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'别店',$3)`, otherStore, s.Res.TenantID, s.now)
-	exec(`INSERT INTO staff (id,tenant_id,store_id,name,number) VALUES ($1,$2,$3,'别店员工','901')`, otherStaff, s.Res.TenantID, otherStore)
-	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'别店顾客','13700000009',$4)`, otherCustomer, s.Res.TenantID, otherStore, otherStaff)
+	_, otherStaff, otherCustomer := s.seedOtherStoreCustomer()
 	customer := s.customer("张先生", "13800000001")
 	cooled := s.customer("冷却顾客", "13800000002")
 	s.insertRevisit(10, s.b, cooled, "done")
@@ -318,54 +294,29 @@ func TestRevisitRowsAreTenantIsolated(t *testing.T) {
 	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'乙店顾客','13700000009',$4)`, customerB, tenantB, storeB, staffB)
 	exec(`INSERT INTO ai_revisits (tenant_id,store_id,business_date,staff_id,customer_id,reason,script,created_at)
 		VALUES ($1,$2,'2026-11-27',$3,$4,'lapsed','{称呼}，好久没见',$5)`, tenantB, storeB, staffB, customerB, s.now)
-	count := func(tenant uuid.UUID) int {
-		t.Helper()
-		tx := dbtest.AppTx(t, s.Pool, tenant)
-		defer dbtest.Rollback(t, tx)
-		var n int
-		if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_revisits`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if count(s.Res.TenantID) != 0 || count(tenantB) != 1 {
-		t.Fatalf("visible rows: own tenant %d, other tenant %d", count(s.Res.TenantID), count(tenantB))
+	ownCount := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_revisits", "")
+	otherCount := dbtest.Count(t, s.Pool, tenantB, "ai_revisits", "")
+	if ownCount != 0 || otherCount != 1 {
+		t.Fatalf("visible rows: own tenant %d, other tenant %d", ownCount, otherCount)
 	}
 }
-
-type revisitQueryCounter struct{ n atomic.Int64 }
-
-func (c *revisitQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.n.Add(1)
-	return ctx
-}
-
-func (*revisitQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestRevisitListsQueryCountIsConstant(t *testing.T) {
 	s := openRevisit(t)
-	s.setting(settings.KeyAIRevisitPerStaff, 20)
-	counter := &revisitQueryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	s.setSetting(settings.KeyAIRevisitPerStaff, 20)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(s.now)
 	owner, mineCaller := s.MustCaller(s.Owner), s.MustCaller(s.aToken)
 	measure := func() (int64, int64) {
-		counter.n.Store(0)
+		counter.Reset()
 		cands := app.HTTP(t, &owner, "list_revisit_candidates", map[string]any{})
-		candCount := counter.n.Load()
-		counter.n.Store(0)
+		candCount := counter.Count()
+		counter.Reset()
 		mine := app.HTTP(t, &mineCaller, "list_my_revisits", map[string]any{})
 		if cands.Status != 200 || mine.Status != 200 {
 			t.Fatalf("status %d %d", cands.Status, mine.Status)
 		}
-		return candCount, counter.n.Load()
+		return candCount, counter.Count()
 	}
 	first := s.customer("计数一", "13800000001")
 	s.visit(first, s.a, 70)
@@ -421,9 +372,7 @@ func TestRevisitTableConstraints(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			defer dbtest.Rollback(t, tx)
-			expectSQLError(t, tx, tc.code, tc.sql, tc.args...)
+			expectTenantSQLError(t, s.Shop, tc.code, tc.sql, tc.args...)
 		})
 	}
 }

@@ -2,11 +2,10 @@ package debts_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 
@@ -50,10 +49,7 @@ func TestDebtDatabaseProtections(t *testing.T) {
 
 func assertState(t *testing.T, err error, state string) {
 	t.Helper()
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != state {
-		t.Fatal(state, err)
-	}
+	dbtest.AssertSQLState(t, err, state)
 }
 
 func TestDebtForeignKeys(t *testing.T) {
@@ -114,9 +110,7 @@ func TestDebtMigrationDownAndBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbtest.Commit(t, tx)
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var valid bool
 	if err := tx.QueryRow(context.Background(), `SELECT count(*)=1 AND bool_and(customer_id=$1 AND order_id=$2 AND order_payment_id=$3 AND amount=12 AND business_date='2020-02-03' AND recorded_by=$4) FROM debts`, s.customer, order, payment, s.Res.OwnerID).Scan(&valid); err != nil || !valid {

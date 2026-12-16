@@ -26,10 +26,7 @@ var (
 	trendCollect2 = at("2026-12-06", 22, 30) // 周一为 11-30 的那一周
 )
 
-const (
-	trendWeek1 = "2026-11-23"
-	trendWeek2 = "2026-11-30"
-)
+const trendWeek2 = "2026-11-30"
 
 type trendShop struct {
 	*optest.Shop
@@ -42,12 +39,7 @@ type trendShop struct {
 
 func openTrend(t *testing.T) *trendShop {
 	t.Helper()
-	s := &trendShop{Shop: open(t), t: t}
-	s.xhs = trends.NewFakeKeywordSource(trends.Xiaohongshu)
-	s.dy = trends.NewFakeKeywordSource(trends.Douyin)
-	s.wx = trends.NewFakeArticleSource()
-	s.svc = &trends.Service{Keyword: []trends.KeywordSource{s.xhs, s.dy}, Articles: s.wx}
-	s.SetTrends(s.svc)
+	s := openTrendEmpty(t, false)
 	s.Call(t, s.Owner, "add_trend_keywords", map[string]any{"keywords": []any{"挑染"}}, 200)
 	s.Call(t, s.Owner, "add_trend_accounts", map[string]any{"names": []any{"美发观察"}}, 200)
 	return s
@@ -64,15 +56,19 @@ func (s *trendShop) externalCalls() int {
 	return len(s.xhs.Calls()) + len(s.dy.Calls()) + len(s.wx.Calls())
 }
 
-func trendEvents(t *testing.T, s *trendShop) []dbgen.AiInboxEvent {
+func periodicEvents(t *testing.T, s *trendShop, key string) []dbgen.AiInboxEvent {
 	t.Helper()
 	var out []dbgen.AiInboxEvent
 	for _, event := range allEvents(t, s.Shop, storeInbox(t, s.Shop).ID) {
-		if strings.Contains(string(event.Payload), storeai.TrendBrief) {
+		if strings.Contains(string(event.Payload), key) {
 			out = append(out, event)
 		}
 	}
 	return out
+}
+
+func trendEvents(t *testing.T, s *trendShop) []dbgen.AiInboxEvent {
+	return periodicEvents(t, s, storeai.TrendBrief)
 }
 
 func trendTimer(t *testing.T, s *trendShop) dbgen.AiTimer {
@@ -233,11 +229,7 @@ func TestTrendBriefRunReadsSnapshotAndSavesBrief(t *testing.T) {
 
 func hasAll(have []string, want ...string) bool {
 	for _, w := range want {
-		found := false
-		for _, h := range have {
-			found = found || h == w
-		}
-		if !found {
+		if !slices.Contains(have, w) {
 			return false
 		}
 	}
@@ -445,14 +437,7 @@ func openTrendEmpty(t *testing.T, enabled bool) *trendShop {
 }
 
 func draftEvents(t *testing.T, s *trendShop) []dbgen.AiInboxEvent {
-	t.Helper()
-	var out []dbgen.AiInboxEvent
-	for _, event := range allEvents(t, s.Shop, storeInbox(t, s.Shop).ID) {
-		if strings.Contains(string(event.Payload), storeai.TrendDraft) {
-			out = append(out, event)
-		}
-	}
-	return out
+	return periodicEvents(t, s, storeai.TrendDraft)
 }
 
 func TestTrendDraftEventIsEmittedOnceWhenListsAreEmpty(t *testing.T) {
@@ -472,25 +457,25 @@ func TestTrendDraftEventIsEmittedOnceWhenListsAreEmpty(t *testing.T) {
 }
 
 func TestTrendDraftEventNotEmittedWhenListsHaveEntriesOrFeatureIsOff(t *testing.T) {
-	on := openTrendEmpty(t, true)
-	on.Call(t, on.Owner, "add_trend_accounts", map[string]any{"names": []any{"美发观察"}}, 200)
-	on.tick(at("2026-12-07", 8, 0))
-	on.tick(at("2026-12-07", 9, 50))
-	if events := draftEvents(t, on); len(events) != 0 {
-		t.Fatalf("event although the lists are not empty: %+v", events)
-	}
-	kw := openTrendEmpty(t, true)
-	kw.Call(t, kw.Owner, "add_trend_keywords", map[string]any{"keywords": []any{"挑染"}}, 200)
-	kw.tick(at("2026-12-07", 8, 0))
-	kw.tick(at("2026-12-07", 9, 50))
-	if events := draftEvents(t, kw); len(events) != 0 {
-		t.Fatalf("event although the keyword list is not empty: %+v", events)
-	}
-	off := openTrendEmpty(t, false)
-	off.tick(at("2026-12-07", 8, 0))
-	off.tick(at("2026-12-07", 9, 50))
-	if events := draftEvents(t, off); len(events) != 0 {
-		t.Fatalf("event although the feature is off: %+v", events)
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		op      string
+		args    map[string]any
+	}{
+		{"accounts not empty", true, "add_trend_accounts", map[string]any{"names": []any{"美发观察"}}},
+		{"keywords not empty", true, "add_trend_keywords", map[string]any{"keywords": []any{"挑染"}}},
+		{"feature off", false, "", nil},
+	} {
+		s := openTrendEmpty(t, tc.enabled)
+		if tc.op != "" {
+			s.Call(t, s.Owner, tc.op, tc.args, 200)
+		}
+		s.tick(at("2026-12-07", 8, 0))
+		s.tick(at("2026-12-07", 9, 50))
+		if events := draftEvents(t, s); len(events) != 0 {
+			t.Fatalf("%s: unexpected events %+v", tc.name, events)
+		}
 	}
 }
 

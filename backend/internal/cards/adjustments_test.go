@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -84,7 +85,7 @@ func TestCountCardAdjustmentCannotAddRefundableBalance(t *testing.T) {
 		if r := s.call("adjust_card", in, 409); r["detail"] != "次卡本金和赠送金必须为零" {
 			t.Fatal(r)
 		}
-		if p, err := s.preview("adjust_card", in); p != nil || err == nil || !strings.Contains(err.(string), "次卡本金和赠送金必须为零") {
+		if p, err := s.DraftPreview(t, s.Owner, "adjust_card", in); p != nil || err == nil || !strings.Contains(err.(string), "次卡本金和赠送金必须为零") {
 			t.Fatal(p, err)
 		}
 	}
@@ -274,17 +275,13 @@ func TestAdjustmentScope(t *testing.T) {
 	card := s.call("open_card", s.opening(), 200)
 	s.call("adjust_card", map[string]any{"card_id": card["id"], "principal": "1100.00", "reason": "初次更正"}, 200)
 	other, _ := s.Hire("另一负责人", "002", "other")
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, other)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, other)
 	caller := s.MustCaller(s.Owner)
 	caller.Permissions = perm.All()
 	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
 	for _, own := range []bool{false, true} {
 		if own {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-			dbtest.Commit(t, tx)
+			dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 		}
 		want := 404
 		if own {
@@ -413,10 +410,7 @@ func TestAdjustmentDatabaseProtections(t *testing.T) {
 		if e := tx.Rollback(context.Background()); e != nil {
 			t.Fatal(e)
 		}
-		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != tc.code {
-			t.Fatal(err)
-		}
+		dbtest.AssertSQLState(t, err, tc.code)
 	}
 }
 

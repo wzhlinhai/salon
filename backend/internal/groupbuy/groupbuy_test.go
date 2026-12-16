@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -554,10 +554,7 @@ func TestTransactionsAndIsolation(t *testing.T) {
 	success(t, s.HTTP(t, &c, "redeem_coupon", in), "redeemed")
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(ctx, "INSERT INTO coupon_redemptions (tenant_id,store_id,platform,coupon_code,idempotency_key,status,redeemed_by,created_at) VALUES ($1,$2,'douyin','other',$3,'pending',$4,$5)", s.Res.TenantID, s.Res.StoreID, in.Key, s.Res.OwnerID, instant)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		t.Fatalf("unique key: %v", err)
-	}
+	dbtest.AssertSQLState(t, err, "23505")
 	_ = tx.Rollback(ctx)
 	// 本店过滤必须连同租户 RLS 生效。
 	foreign := c
@@ -694,10 +691,7 @@ func TestSchema(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = s.Pool.Exec(ctx, "UPDATE coupon_redemptions SET "+tc.update)
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != tc.code {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
+			dbtest.AssertSQLState(t, err, tc.code)
 			if _, err := s.Pool.Exec(ctx, "DELETE FROM coupon_redemptions"); err != nil {
 				t.Fatal(err)
 			}
@@ -736,25 +730,14 @@ func TestTenantPolicyAndColumnGrants(t *testing.T) {
 		t.Fatal("other tenant can read coupons")
 	}
 	_, err := tx.Exec(ctx, "INSERT INTO coupon_redemptions (tenant_id,store_id,platform,coupon_code,idempotency_key,status,redeemed_by,created_at) VALUES ($1,$2,'douyin','cross','cross','pending',$3,$4)", s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, instant)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Fatalf("tenant write policy: %v", err)
-	}
+	dbtest.AssertSQLState(t, err, "42501")
 	_ = tx.Rollback(ctx)
 	for _, sql := range []string{"UPDATE coupon_redemptions SET coupon_code='changed'", "UPDATE coupon_redemptions SET created_at=clock_timestamp()", "UPDATE coupon_redemptions SET idempotency_key='changed'", "DELETE FROM coupon_redemptions"} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(ctx, sql)
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatalf("column grant %s: %v", sql, err)
-		}
-		_ = tx.Rollback(ctx)
+		dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "42501", sql)
 	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var dealGrants bool
-	if err := tx.QueryRow(ctx, `SELECT has_column_privilege('salon_app','groupbuy_deals','name','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','purchase_price','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','item_id','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','active','UPDATE') AND NOT has_column_privilege('salon_app','groupbuy_deals','platform','UPDATE') AND NOT has_column_privilege('salon_app','groupbuy_deals','created_by','UPDATE') AND NOT has_table_privilege('salon_app','groupbuy_deals','UPDATE')`).Scan(&dealGrants); err != nil || !dealGrants {
-		t.Fatal("groupbuy deal column grants", dealGrants, err)
+	if !dbtest.QueryScalar[bool](t, s.Pool, s.Res.TenantID, `SELECT has_column_privilege('salon_app','groupbuy_deals','name','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','purchase_price','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','item_id','UPDATE') AND has_column_privilege('salon_app','groupbuy_deals','active','UPDATE') AND NOT has_column_privilege('salon_app','groupbuy_deals','platform','UPDATE') AND NOT has_column_privilege('salon_app','groupbuy_deals','created_by','UPDATE') AND NOT has_table_privilege('salon_app','groupbuy_deals','UPDATE')`) {
+		t.Fatal("groupbuy deal column grants")
 	}
-	_ = tx.Rollback(ctx)
 }
 
 func TestFakeScope(t *testing.T) {

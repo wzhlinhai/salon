@@ -135,7 +135,7 @@ func TestStoreRunDelegateSubRunsGetNoMCP(t *testing.T) {
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查热点"), finishTurn()}}
-	child := newSubModel(toolTurn(mcpFullName, map[string]any{"topic": "烫发"}), finalTurn("没有"))
+	child := &scriptedModel{turns: []ai.Message{toolTurn(mcpFullName, map[string]any{"topic": "烫发"}), finalTurn("没有")}}
 	runner := runnerWithSubModel(shop, parent, child)
 	runner.MCP = fake.config(t, "store")
 	runOnce(t, shop, now, runner.Run)
@@ -216,7 +216,7 @@ func TestConversationUsesMCPForChatAndRejectsCustomerNamesInArguments(t *testing
 		t.Fatal(err)
 	}
 	conversationID, _ := mustSend(t, shop, token, "最近流行什么烫发", nil)
-	runner := runnerWithSubModel(shop, parent, newSubModel())
+	runner := runnerWithSubModel(shop, parent, &scriptedModel{})
 	runner.MCP = fake.config(t, "chat")
 	runOnce(t, shop, now, runner.Run)
 	if !slices.Contains(parent.toolNames(0), ai.ToolSearchName) {

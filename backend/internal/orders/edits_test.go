@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -378,10 +378,7 @@ func TestEditDatabaseColumns(t *testing.T) {
 		for _, col := range cols {
 			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 			_, err := tx.Exec(context.Background(), "UPDATE "+table+" SET "+col+"="+col)
-			var pgErr interface{ SQLState() string }
-			if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-				t.Fatal(table, col, err)
-			}
+			dbtest.AssertSQLState(t, err, "42501")
 			if err := tx.Rollback(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -397,10 +394,7 @@ func TestEditDatabaseColumns(t *testing.T) {
 	for _, set := range []string{"price_source='manual'", "reprice_reason='原因'", "removed_at=clock_timestamp()", "removed_by='" + s.Res.OwnerID.String() + "'", "price_source='manual',reprice_reason=''", "price_source='manual',reprice_reason='   '"} {
 		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 		_, err := tx.Exec(context.Background(), "UPDATE order_items SET "+set+" WHERE id=$1", firstLine(o)["id"])
-		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
-			t.Fatal(set, err)
-		}
+		dbtest.AssertSQLState(t, err, "23514")
 		if err := tx.Rollback(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -570,17 +564,12 @@ func TestOrderEditsMigrationDown(t *testing.T) {
 	for _, sql := range []string{"UPDATE order_items SET price=price", "UPDATE order_item_positions SET staff_id=staff_id"} {
 		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 		_, err := tx.Exec(context.Background(), sql)
-		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-			t.Fatal(sql, err)
-		}
+		dbtest.AssertSQLState(t, err, "42501")
 		if err := tx.Rollback(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 
 func TestEditWindowBusinessDate(t *testing.T) {

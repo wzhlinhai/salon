@@ -1,32 +1,22 @@
 package db_test
 
 import (
-	"errors"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/optest"
-	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
 func TestPayrollConstraints(t *testing.T) {
 	s := optest.OpenShop(t)
-	other, err := staff.Bootstrap(t.Context(), s.Pool, staff.BootstrapInput{TenantName: "外店", StoreName: "外店", OwnerName: "外店老板", OwnerNumber: "001", OwnerAccount: "foreign", OwnerPassword: optest.OwnerPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreignTenant, foreignStore, foreignStaff := other.TenantID, other.StoreID, other.OwnerID
+	other := secondTenant(t, s.Pool)
 
 	salary := `INSERT INTO staff_base_salaries(tenant_id,store_id,staff_id,effective_month,mode,amount,saved_by) VALUES($1,$2,$3,'2099-01-01','base',1,$4)`
 	adjustment := `INSERT INTO payroll_adjustments(tenant_id,store_id,staff_id,month,name,amount,note,created_by) VALUES($1,$2,$3,'2099-01-01','项目',1,'备注',$4)`
-	for _, table := range []string{"staff_base_salaries", "payroll_adjustments"} {
-		var unique bool
-		if err := s.Pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=$1::regclass AND contype='u' AND pg_get_constraintdef(oid)='UNIQUE (tenant_id, id)')`, table).Scan(&unique); err != nil || !unique {
-			t.Fatal(table, "missing tenant/id unique", err)
-		}
-	}
+	assertTenantUnique(t, s.Pool, "staff_base_salaries", "payroll_adjustments")
 	for _, tc := range []struct{ name, sql string }{
 		{"salary month first", strings.Replace(salary, "2099-01-01", "2099-01-02", 1)},
 		{"salary mode", strings.Replace(salary, "'base'", "'other'", 1)},
@@ -38,116 +28,51 @@ func TestPayrollConstraints(t *testing.T) {
 		{"adjustment note length", strings.Replace(adjustment, "'备注'", "'"+strings.Repeat("注", 101)+"'", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(t.Context(), tc.sql, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, s.Res.OwnerID)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != "23514" {
-				t.Fatalf("got %v want CHECK violation", err)
-			}
-			dbtest.Rollback(t, tx)
+			requireExecPgErr(t, s.Pool, s.Res.TenantID, "23514", "", tc.sql, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, s.Res.OwnerID)
 		})
 	}
 	for _, sql := range []string{salary, adjustment} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		dbtest.Exec(t, tx, sql, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, s.Res.OwnerID)
-		dbtest.Commit(t, tx)
+		dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, sql, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, s.Res.OwnerID)
 		for _, tc := range []struct {
-			name, code                     string
+			code                           string
 			tenant, store, employee, actor uuid.UUID
 		}{
-			{"store FK", "23503", s.Res.TenantID, foreignStore, s.Res.OwnerID, s.Res.OwnerID},
-			{"staff FK", "23503", s.Res.TenantID, s.Res.StoreID, foreignStaff, s.Res.OwnerID},
-			{"actor FK", "23503", s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, foreignStaff},
-			{"RLS write", "42501", foreignTenant, foreignStore, foreignStaff, foreignStaff},
+			{"23503", s.Res.TenantID, other.StoreID, s.Res.OwnerID, s.Res.OwnerID},
+			{"23503", s.Res.TenantID, s.Res.StoreID, other.OwnerID, s.Res.OwnerID},
+			{"23503", s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, other.OwnerID},
+			{"42501", other.TenantID, other.StoreID, other.OwnerID, other.OwnerID},
 		} {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(t.Context(), sql, tc.tenant, tc.store, tc.employee, tc.actor)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != tc.code {
-				t.Fatalf("%s: got %v want %s", tc.name, err, tc.code)
-			}
-			dbtest.Rollback(t, tx)
+			requireExecPgErr(t, s.Pool, s.Res.TenantID, tc.code, "", sql, tc.tenant, tc.store, tc.employee, tc.actor)
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, foreignTenant)
 	for _, table := range []string{"staff_base_salaries", "payroll_adjustments"} {
-		var n int
-		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil || n != 0 {
-			t.Fatal(table, n, err)
+		if n := dbtest.Count(t, s.Pool, other.TenantID, table, ""); n != 0 {
+			t.Fatal(table, n)
 		}
 	}
-	dbtest.Rollback(t, tx)
-	for _, sql := range []string{"UPDATE staff_base_salaries SET amount=2", "DELETE FROM staff_base_salaries", "UPDATE payroll_adjustments SET amount=2"} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(t.Context(), sql)
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) || pe.Code != "42501" {
-			t.Fatalf("%s: got %v want permission denied", sql, err)
-		}
-		dbtest.Rollback(t, tx)
-	}
+	assertDeniedAppExecs(t, s.Pool, s.Res.TenantID,
+		"UPDATE staff_base_salaries SET amount=2", "DELETE FROM staff_base_salaries", "UPDATE payroll_adjustments SET amount=2")
 	// DELETE 权限与租户过滤都实际执行。
-	tx = dbtest.AppTx(t, s.Pool, foreignTenant)
-	tag, err := tx.Exec(t.Context(), "DELETE FROM payroll_adjustments")
-	if err != nil || tag.RowsAffected() != 0 {
-		t.Fatal(tag, err)
+	for _, tc := range []struct {
+		tenant uuid.UUID
+		want   int64
+	}{{other.TenantID, 0}, {s.Res.TenantID, 1}} {
+		tx := dbtest.AppTx(t, s.Pool, tc.tenant)
+		tag, err := tx.Exec(t.Context(), "DELETE FROM payroll_adjustments")
+		dbtest.Rollback(t, tx)
+		if err != nil || tag.RowsAffected() != tc.want {
+			t.Fatal(tag, err)
+		}
 	}
-	dbtest.Rollback(t, tx)
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	tag, err = tx.Exec(t.Context(), "DELETE FROM payroll_adjustments")
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatal(tag, err)
-	}
-	dbtest.Rollback(t, tx)
 }
 
 func TestPayrollMigrationDown(t *testing.T) {
-	s := optest.OpenShop(t)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	for _, kind := range []string{"base_salary", "payroll_adjustment", "commission_scheme"} {
-		dbtest.Exec(t, tx, `INSERT INTO audit_log(tenant_id,store_id,actor_id,action,target_kind,target_id) VALUES($1,$2,$3,'test',$4,$5)`, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, kind, uuid.New())
-	}
-	dbtest.Commit(t, tx)
-	dbtest.MigrateDownTo(t, s.Pool, 33)
-	for _, name := range []string{"staff_base_salaries", "payroll_adjustments"} {
-		var table *string
-		if err := s.Pool.QueryRow(t.Context(), "SELECT to_regclass($1)::text", name).Scan(&table); err != nil || table != nil {
-			t.Fatal(table, err)
-		}
-	}
-	var n int
-	if err := s.Pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_log WHERE target_kind IN ('base_salary','payroll_adjustment')").Scan(&n); err != nil || n != 0 {
-		t.Fatal(n, err)
-	}
-	if err := s.Pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_log WHERE target_kind='commission_scheme'").Scan(&n); err != nil || n != 1 {
-		t.Fatal(n, err)
-	}
-	for _, kind := range []string{"base_salary", "payroll_adjustment"} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(t.Context(), `INSERT INTO audit_log(tenant_id,store_id,actor_id,action,target_kind,target_id) VALUES($1,$2,$3,'test',$4,$5)`, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, kind, uuid.New())
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) || pe.ConstraintName != "audit_log_target_kind_check" {
-			t.Fatal(err)
-		}
-		dbtest.Rollback(t, tx)
-	}
+	assertAuditMigrationDown(t, optest.OpenShop(t), 33, []string{"staff_base_salaries", "payroll_adjustments"}, []string{"base_salary", "payroll_adjustment"}, []string{"commission_scheme"})
 }
 
 func TestPayrollRequiredColumns(t *testing.T) {
-	s := optest.OpenShop(t)
-	for table, columns := range map[string][]string{
+	assertRequiredColumns(t, optest.OpenShop(t).Pool, map[string][]string{
 		"staff_base_salaries": {"tenant_id", "store_id", "id", "staff_id", "effective_month", "mode", "amount", "saved_by", "saved_at"},
 		"payroll_adjustments": {"tenant_id", "store_id", "id", "staff_id", "month", "name", "amount", "note", "created_by", "created_at"},
-	} {
-		for _, column := range columns {
-			var required bool
-			if err := s.Pool.QueryRow(t.Context(), "SELECT attnotnull FROM pg_attribute WHERE attrelid=$1::regclass AND attname=$2", table, column).Scan(&required); err != nil || !required {
-				t.Fatal(table, column, "must be NOT NULL", err)
-			}
-		}
-		var primary bool
-		if err := s.Pool.QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=$1::regclass AND contype='p' AND pg_get_constraintdef(oid)='PRIMARY KEY (id)')", table).Scan(&primary); err != nil || !primary {
-			t.Fatal(table, "missing primary key", err)
-		}
-	}
+	})
 }

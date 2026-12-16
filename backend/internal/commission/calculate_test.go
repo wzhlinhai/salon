@@ -6,12 +6,14 @@ import (
 	"slices"
 	"time"
 
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
-	"testing"
 )
 
 func amt(s string) money.Amount {

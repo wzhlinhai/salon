@@ -1,15 +1,12 @@
 package orders_test
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
-	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -119,34 +116,7 @@ func TestDraftPreviewQueryCount(t *testing.T) {
 	s.paymentCard(ct, "500", "0")
 	one := s.previewDraft(s.line(1))
 	many := s.previewDraft(s.line(1), s.line(2), s.line(3), s.line(1), s.line(2))
-	counter := &paymentQueryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	c := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		counter.all.Store(0)
-		if r := ch.Call(t, c, "get_draft", map[string]any{"id": one["id"]}); r.Status != 200 {
-			t.Fatal(r)
-		}
-		a := counter.all.Load()
-		counter.all.Store(0)
-		if r := ch.Call(t, c, "get_draft", map[string]any{"id": many["id"]}); r.Status != 200 {
-			t.Fatal(r)
-		}
-		b := counter.all.Load()
-		if a != b {
-			t.Fatalf("%s query count grew with lines: %d != %d", ch.Name, a, b)
-		}
-	}
+	s.AssertQueryCountEqual(t, "get_draft", map[string]any{"id": one["id"]}, map[string]any{"id": many["id"]}, nil)
 }
 
 func TestDraftPreviewAddItemUsesOrderSnapshot(t *testing.T) {

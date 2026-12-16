@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -392,11 +393,8 @@ func TestStoreRunWaitingAndNoFinishAreNotVerified(t *testing.T) {
 }
 
 func TestDigestRunIsNotVerified(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	digestEvent(t, shop, staffInbox(t, shop, shop.Res.OwnerID), now, storeai.DigestDaily)
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
+	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	main, verifier := &scriptedModel{turns: []ai.Message{finishClosed("f1")}}, &verifierModel{}
 	runner := newRunner(shop, main)
 	runner.Classifier = func() ai.Model { return verifier }
@@ -406,17 +404,14 @@ func TestDigestRunIsNotVerified(t *testing.T) {
 		t.Fatalf("main calls = %d, verifier calls = %d, tools = %v", main.calls, verifier.calls(), main.toolNames(0))
 	}
 	// 汇总照常办完：事件 done，不是因为没有核对模型而崩掉。
-	if events := allEvents(t, shop, staffInbox(t, shop, shop.Res.OwnerID).ID); len(events) != 1 || events[0].Status != "done" {
+	if events := allEvents(t, shop, inbox.ID); len(events) != 1 || events[0].Status != "done" {
 		t.Fatalf("events = %+v", events)
 	}
 }
 
 func TestDigestRunCannotUsePlanUpdate(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	digestEvent(t, shop, staffInbox(t, shop, shop.Res.OwnerID), now, storeai.DigestDaily)
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
+	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	main := &scriptedModel{turns: []ai.Message{planTurn("p1", planStep("查券", "pending")), finishClosed("f1")}}
 	runOnce(t, shop, now, newRunner(shop, main).Run)
 
@@ -470,11 +465,11 @@ func TestStoreRunStoppingAfterARejectHandsTheRunBack(t *testing.T) {
 func TestStoreRunVerificationComesBeforeQueuedInput(t *testing.T) {
 	f := newFollowUpFixture(t)
 	scripted := &scriptedModel{turns: []ai.Message{finishClosed("f1"), finishClosed("f2"), finishClosed("f3")}}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			f.lateSameSubject(t)()
 		}
-	}}
+	})
 	verifier := &verifierModel{replies: []verifyReply{verdict(false, "缺通知"), verdict(true, ""), verdict(true, "")}}
 	runner := newRunner(f.shop, model)
 	runner.Classifier = func() ai.Model { return verifier }
@@ -601,7 +596,7 @@ func TestStoreRunCompactionKeepsTheEventAsTheCurrentRequestNotTheReminder(t *tes
 	turns := []ai.Message{planTurn("p1", planStep("查券", "in_progress")), big("甲"), big("乙"), withUsage(big("丙"), int64(base+30000), 0, 10), finalTurn("办完")}
 	var mu sync.Mutex
 	var regular [][]ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if isSummaryRequest(messages) {

@@ -3,6 +3,7 @@ package trends_test
 import (
 	"testing"
 
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
@@ -20,19 +21,19 @@ func TestCollectionWeek(t *testing.T) {
 		{"下个周日 22 点换下一周", "2026-12-13", 22, "2026-12-07"},
 	}
 	for _, c := range cases {
-		week, since := trends.CollectionWeek(at(c.now, c.hour, 0))
+		week, since := trends.CollectionWeek(optest.At(c.now, c.hour, 0))
 		if got := trends.DateString(week); got != c.week {
 			t.Errorf("%s: week = %s, want %s", c.name, got, c.week)
 		}
-		if !since.Equal(at(c.week, 0, 0)) {
+		if !since.Equal(optest.At(c.week, 0, 0)) {
 			t.Errorf("%s: since = %s", c.name, since)
 		}
 	}
 }
 
 func TestMonthRange(t *testing.T) {
-	from, to := trends.MonthRange(at("2026-12-31", 23, 30))
-	if !from.Equal(at("2026-12-01", 0, 0)) || !to.Equal(at("2027-01-01", 0, 0)) {
+	from, to := trends.MonthRange(optest.At("2026-12-31", 23, 30))
+	if !from.Equal(optest.At("2026-12-01", 0, 0)) || !to.Equal(optest.At("2027-01-01", 0, 0)) {
 		t.Fatalf("range = %s – %s", from, to)
 	}
 }

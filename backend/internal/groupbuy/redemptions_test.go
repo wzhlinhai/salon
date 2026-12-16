@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
@@ -90,8 +92,7 @@ func TestListRedemptionsRejectsBadRange(t *testing.T) {
 func TestListRedemptionsQueryCount(t *testing.T) {
 	e := newOrderEnv(t)
 	e.coupon("count-one")
-	counter := &groupbuyQueryCounter{}
-	app := countedApp(t, e, counter)
+	app, counter := optest.CountingApp(t, e.Pool)
 	counts := []int64{}
 	for i := range 2 {
 		if i == 1 {
@@ -99,12 +100,12 @@ func TestListRedemptionsQueryCount(t *testing.T) {
 				e.coupon(uuid.NewString())
 			}
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.Call(t, e.Owner, "list_redemptions", groupbuy.ListRedemptionsInput{From: "2026-11-01", To: "2026-11-01"}, 200)
 		if len(r.Body["items"].([]any)) != []int{1, 5}[i] {
 			t.Fatal(r)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatal("redemption list query count grew", counts)

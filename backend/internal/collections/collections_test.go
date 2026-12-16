@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/wzhlinhai/salon/backend/internal/collections"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -290,13 +291,7 @@ func TestDatabaseGuards(t *testing.T) {
 	o := order(t, s)
 	row := initiate(t, s, "cash", o)
 	for _, sql := range []string{"UPDATE collections SET amount=2", "UPDATE collections SET order_id=gen_random_uuid()", "DELETE FROM collections", "UPDATE collection_events SET reason='tamper'", "DELETE FROM collection_events"} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(context.Background(), sql)
-		var pgerr *pgconn.PgError
-		if !errors.As(err, &pgerr) || pgerr.Code != "42501" {
-			t.Fatal(sql, err)
-		}
-		dbtest.Rollback(t, tx)
+		dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "42501", sql)
 	}
 	for _, tc := range []struct {
 		name   string
@@ -306,13 +301,7 @@ func TestDatabaseGuards(t *testing.T) {
 		code   string
 	}{{"missing", nil, "1", "pending", "23502"}, {"unknown", new(uuid.New()), "1", "pending", "23503"}, {"zero", &o, "0", "pending", "23514"}, {"negative", &o, "-1", "pending", "23514"}, {"state", &o, "1", "bad", "23514"}} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(context.Background(), "INSERT INTO collections(tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) VALUES($1,$2,$3,'cash',$4,$5,$6,now(),now())", s.Res.TenantID, s.Res.StoreID, tc.order, tc.value, tc.status, s.Res.OwnerID)
-			var pgerr *pgconn.PgError
-			if !errors.As(err, &pgerr) || pgerr.Code != tc.code {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, tc.code, "INSERT INTO collections(tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) VALUES($1,$2,$3,'cash',$4,$5,$6,now(),now())", s.Res.TenantID, s.Res.StoreID, tc.order, tc.value, tc.status, s.Res.OwnerID)
 		})
 	}
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
@@ -467,13 +456,7 @@ func TestCollectionForeignKeys(t *testing.T) {
 		{"event store", `INSERT INTO collection_events(tenant_id,store_id,collection_id,from_status,to_status,actor_id,at,reason) VALUES($1,$2,$3,'pending','succeeded',$4,now(),'x')`, []any{s.Res.TenantID, otherStore, row.ID, s.Res.OwnerID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(context.Background(), tc.sql, tc.args...)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != "23503" {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23503", tc.sql, tc.args...)
 		})
 	}
 	// 本租户的行不能由另一个租户读取；查询显式使用原门店，避免门店筛选掩盖 RLS。
@@ -495,10 +478,7 @@ func TestCollectionForeignKeys(t *testing.T) {
 			args[2] = row.ID
 		}
 		_, err := tx.Exec(context.Background(), query, args...)
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) || pe.Code != "42501" {
-			t.Fatal(err)
-		}
+		dbtest.AssertSQLState(t, err, "42501")
 		dbtest.Rollback(t, tx)
 	}
 }
@@ -508,9 +488,7 @@ func TestListCollectionOrder(t *testing.T) {
 	o := order(t, s)
 	row := initiate(t, s, "cash", o)
 	low := uuid.MustParse("00000000-0000-4000-8000-000000000001")
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO collections(id,tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) VALUES($1,$2,$3,$4,'cash',1,'pending',$5,now(),now())`, low, s.Res.TenantID, s.Res.StoreID, o, s.Res.OwnerID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO collections(id,tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) VALUES($1,$2,$3,$4,'cash',1,'pending',$5,now(),now())`, low, s.Res.TenantID, s.Res.StoreID, o, s.Res.OwnerID)
 	// 关掉索引扫描，避免 (store_id,order_id,id) 索引掩盖漏写的 ORDER BY。
 	config := s.Pool.Config().Copy()
 	if config.ConnConfig.RuntimeParams == nil {

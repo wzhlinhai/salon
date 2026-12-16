@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -61,9 +61,8 @@ func failedModelCalls(t *testing.T, shop *optest.Shop, errorText string) int {
 
 // 第一次模型回复解析失败、第二次正常：这一轮成功，只记一条失败的模型调用，重试前交出的半截文字作废。
 func TestChatRetriesAMalformedModelReply(t *testing.T) {
-	var calls atomic.Int32
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		if calls.Add(1) == 1 {
+	model := aitest.NewModel(func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if call == 1 {
 			return ai.Message{}, &ai.ModelError{Err: ai.ErrMalformedResponse}
 		}
 		return finalTurn("查到了"), nil
@@ -75,8 +74,8 @@ func TestChatRetriesAMalformedModelReply(t *testing.T) {
 	runner.Sleep = func(context.Context, time.Duration) error { waits++; return nil }
 	runOnce(t, shop, now, runner.Run)
 
-	if calls.Load() != 2 || waits != 1 {
-		t.Fatalf("model calls = %d, waits = %d, want 2 and 1", calls.Load(), waits)
+	if model.Calls() != 2 || waits != 1 {
+		t.Fatalf("model calls = %d, waits = %d, want 2 and 1", model.Calls(), waits)
 	}
 	if got := messageSummary(getConversation(t, shop, token, conversationID)); !sameStrings(got, []string{"user:查一下", "assistant:查到了"}) {
 		t.Fatalf("conversation = %v", got)
@@ -88,19 +87,15 @@ func TestChatRetriesAMalformedModelReply(t *testing.T) {
 
 // 连续解析失败到重试上限：照旧失败，员工看到失败说明，每次尝试都记一条失败的模型调用。
 func TestChatGivesUpOnRepeatedMalformedReplies(t *testing.T) {
-	var calls atomic.Int32
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		calls.Add(1)
-		return ai.Message{}, &ai.ModelError{Err: ai.ErrMalformedResponse}
-	})
+	model := aitest.Err(&ai.ModelError{Err: ai.ErrMalformedResponse})
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	runner := newRunner(shop, model)
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }
 	runOnce(t, shop, now, runner.Run)
 
-	if calls.Load() != 1+ai.MaxModelRetries {
-		t.Fatalf("model calls = %d, want %d", calls.Load(), 1+ai.MaxModelRetries)
+	if model.Calls() != 1+ai.MaxModelRetries {
+		t.Fatalf("model calls = %d, want %d", model.Calls(), 1+ai.MaxModelRetries)
 	}
 	if got := messageSummary(getConversation(t, shop, token, conversationID)); !sameStrings(got, []string{"user:查一下", "assistant!:AI 暂时不可用，请稍后再试"}) {
 		t.Fatalf("conversation = %v", got)
@@ -201,25 +196,19 @@ func TestChatTraceIsWrittenAfterTheContextIsCancelled(t *testing.T) {
 	runner := newRunner(shop, model)
 	run := func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
 		ctx, cancel := context.WithCancel(ctx)
-		runner.Model = func() ai.Model { return cancellingModel{model: model, cancel: cancel} }
+		runner.Model = func() ai.Model {
+			return aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+				reply, err := model.Chat(ctx, messages, tools)
+				cancel()
+				return reply, err
+			})
+		}
 		return runner.Run(ctx, in)
 	}
 	runOnce(t, shop, now, run)
 	if n := countRows(t, shop, `SELECT count(*) FROM ai_chat_traces`); n != 1 {
 		t.Fatalf("traces = %d after a cancelled context, want 1", n)
 	}
-}
-
-// cancellingModel 在模型返回的同时取消这一轮的 ctx。
-type cancellingModel struct {
-	model  *scriptedModel
-	cancel context.CancelFunc
-}
-
-func (m cancellingModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	reply, err := m.model.Chat(ctx, messages, tools)
-	m.cancel()
-	return reply, err
 }
 
 // 别的租户看不到这轮的调用过程，也不能往别的租户的对话下写。
@@ -235,17 +224,11 @@ func TestChatTraceIsTenantIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := dbtest.AppTx(t, shop.Pool, other.TenantID)
-	var seen int
-	if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_chat_traces`).Scan(&seen); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	if seen != 0 {
+	if seen := dbtest.Count(t, shop.Pool, other.TenantID, "ai_chat_traces", ""); seen != 0 {
 		t.Fatalf("another tenant sees %d traces, want 0", seen)
 	}
 
-	tx = dbtest.AppTx(t, shop.Pool, other.TenantID)
+	tx := dbtest.AppTx(t, shop.Pool, other.TenantID)
 	defer dbtest.Rollback(t, tx)
 	_, err = tx.Exec(context.Background(), `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1, $2, $3, 'x', true, '[]', now())`,
 		shop.Res.TenantID, shop.Res.StoreID, conversationID)
@@ -275,32 +258,26 @@ func TestChatTracePurgeFailureDoesNotStopTheRound(t *testing.T) {
 	}
 }
 
-// 不处理收件箱的一轮（run 为 nil）不做清理。
-func TestChatTracePurgeOnlyWhenProcessingInboxes(t *testing.T) {
+func assertNoChatTracePurge(t *testing.T, run storeai.RunFunc, desc string) {
+	t.Helper()
 	shop, now, _, _ := chatShop(t, nil)
 	var purges int
-	restore := storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
+	defer storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
 		purges++
 		return nil
-	})
-	defer restore()
-	runOnce(t, shop, now, nil)
+	})()
+	runOnce(t, shop, now, run)
 	if purges != 0 {
-		t.Fatalf("purges = %d in a round that does not process inboxes, want 0", purges)
+		t.Fatalf("purges = %d %s, want 0", purges, desc)
 	}
+}
+
+// 不处理收件箱的一轮（run 为 nil）不做清理。
+func TestChatTracePurgeOnlyWhenProcessingInboxes(t *testing.T) {
+	assertNoChatTracePurge(t, nil, "in a round that does not process inboxes")
 }
 
 // 有 run 函数、但本轮没有待处理收件箱：不开清理的写事务。
 func TestChatTracePurgeSkippedWhenNoInboxIsPending(t *testing.T) {
-	shop, now, _, _ := chatShop(t, nil)
-	var purges int
-	restore := storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
-		purges++
-		return nil
-	})
-	defer restore()
-	runOnce(t, shop, now, noRun)
-	if purges != 0 {
-		t.Fatalf("purges = %d in a round with no pending inbox, want 0", purges)
-	}
+	assertNoChatTracePurge(t, noRun, "in a round with no pending inbox")
 }

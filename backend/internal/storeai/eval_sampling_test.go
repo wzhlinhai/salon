@@ -79,6 +79,18 @@ func signalsOf(rows []sampleRow) []string {
 	return out
 }
 
+func (e *sampleEnv) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.shop.Pool.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *sampleEnv) clearSampleDays(t *testing.T) {
+	t.Helper()
+	e.exec(t, `DELETE FROM ai_eval_sample_days`)
+}
+
 // addTraceIn 把一轮调用过程记进指定的对话（对话不存在就先建）。
 func (e *sampleEnv) addTraceIn(t *testing.T, conversation, staffID uuid.UUID, messages []ai.Message, at time.Time) uuid.UUID {
 	t.Helper()
@@ -87,10 +99,8 @@ func (e *sampleEnv) addTraceIn(t *testing.T, conversation, staffID uuid.UUID, me
 		t.Fatal(err)
 	}
 	pool, res := e.shop.Pool, e.shop.Res
-	if _, err := pool.Exec(t.Context(), `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'对话',$5,$5) ON CONFLICT (id) DO NOTHING`,
-		conversation, res.TenantID, res.StoreID, staffID, e.day); err != nil {
-		t.Fatal(err)
-	}
+	e.exec(t, `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'对话',$5,$5) ON CONFLICT (id) DO NOTHING`,
+		conversation, res.TenantID, res.StoreID, staffID, e.day)
 	var id uuid.UUID
 	if err := pool.QueryRow(t.Context(), `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1,$2,$3,$4,true,$5,$6) RETURNING id`,
 		res.TenantID, res.StoreID, conversation, uuid.NewString(), raw, at).Scan(&id); err != nil {
@@ -186,9 +196,7 @@ func TestSamplingRunsOncePerBusinessDayAndNeverRepeatsASource(t *testing.T) {
 	if n := env.sample(t, afterDay); n != 0 {
 		t.Fatalf("sampled %d on the second pass, want 0", n)
 	}
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.clearSampleDays(t)
 	if n := env.sample(t, afterDay); n != 0 || len(env.rows(t)) != 1 {
 		t.Fatalf("sampled %d again after the day marker was cleared, rows = %d, want the same source not repeated", n, len(env.rows(t)))
 	}
@@ -196,15 +204,11 @@ func TestSamplingRunsOncePerBusinessDayAndNeverRepeatsASource(t *testing.T) {
 	// 一个运行会话跨两天都有报错：同一天不重复，次天的新报错照样能抽到（来源编号按会话加营业日派生）。
 	store := storeInbox(t, env.shop)
 	session := env.addRunSession(t, store.ID, uuid.New(), failedRunMessages())
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.clearSampleDays(t)
 	if n := env.sample(t, afterDay); n != 1 {
 		t.Fatalf("sampled %d for the run session, want 1", n)
 	}
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.clearSampleDays(t)
 	if n := env.sample(t, afterDay); n != 0 {
 		t.Fatalf("sampled %d for the same session on the same day, want 0", n)
 	}
@@ -255,19 +259,13 @@ func TestSamplingHonoursTheDailyCapRoundRobinAndOnePerConversation(t *testing.T)
 	}
 	// 已抽满的那天，再有新的有料记录也不会超上限（日标记被清也一样）。
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("晚到的纠正", "好的"), env.day.Add(40*time.Minute))
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.clearSampleDays(t)
 	if n := env.sample(t, afterDay); n != 0 || len(env.rows(t)) != storeai.EvalSampleDailyMax {
 		t.Fatalf("sampled %d more past the cap, rows = %d", n, len(env.rows(t)))
 	}
 	// 名额只给没抽过的来源：删掉非工具报错的 3 条，还剩 3 个名额；已抽过的 3 条工具报错不占名额，新抽的正好补满。
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_samples WHERE signal <> 'tool_error'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.exec(t, `DELETE FROM ai_eval_samples WHERE signal <> 'tool_error'`)
+	env.clearSampleDays(t)
 	if n := env.sample(t, afterDay); n != 3 || len(env.rows(t)) != storeai.EvalSampleDailyMax {
 		t.Fatalf("sampled %d into the free slots, rows = %d, want 3 and %d", n, len(env.rows(t)), storeai.EvalSampleDailyMax)
 	}
@@ -277,10 +275,8 @@ func TestSamplingHonoursTheDailyCapRoundRobinAndOnePerConversation(t *testing.T)
 func TestSampledCasesHaveNoNamesOrPhones(t *testing.T) {
 	env := newSampleEnv(t)
 	customer := uuid.New()
-	if _, err := env.shop.Pool.Exec(t.Context(), `INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'测试顾客甲','13800138002',$4)`,
-		customer, env.shop.Res.TenantID, env.shop.Res.StoreID, env.shop.Res.OwnerID); err != nil {
-		t.Fatal(err)
-	}
+	env.exec(t, `INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'测试顾客甲','13800138002',$4)`,
+		customer, env.shop.Res.TenantID, env.shop.Res.StoreID, env.shop.Res.OwnerID)
 	// 员工阿美的话里带顾客姓名、别名、手机号；工具参数和结果也带别名；员工别名同样不能进样本。
 	addFakeAlias(t, env.shop, customer, "小红")
 	addStaffAlias(t, env.shop, env.shop.Res.StoreID, env.staffID, "阿美")
@@ -350,24 +346,16 @@ func TestSamplingIsTenantAndStoreIsolated(t *testing.T) {
 
 	// 同一租户的另一家门店的记录也不混进来。
 	second := uuid.New()
-	if _, err := env.shop.Pool.Exec(t.Context(), `INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'分店',$3)`, second, env.shop.Res.TenantID, env.day); err != nil {
-		t.Fatal(err)
-	}
+	env.exec(t, `INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'分店',$3)`, second, env.shop.Res.TenantID, env.day)
 	var branchStaff uuid.UUID
 	if err := env.shop.Pool.QueryRow(t.Context(), `INSERT INTO staff (tenant_id, store_id, name, number) VALUES ($1,$2,'分店员工','900') RETURNING id`, env.shop.Res.TenantID, second).Scan(&branchStaff); err != nil {
 		t.Fatal(err)
 	}
 	conv := uuid.New()
 	raw, _ := json.Marshal(correctionTrace("分店的纠正", "好的"))
-	if _, err := env.shop.Pool.Exec(t.Context(), `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'对话',$5,$5)`, conv, env.shop.Res.TenantID, second, branchStaff, env.day); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.shop.Pool.Exec(t.Context(), `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1,$2,$3,'r',true,$4,$5)`, env.shop.Res.TenantID, second, conv, raw, env.day); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.shop.Pool.Exec(t.Context(), `DELETE FROM ai_eval_sample_days`); err != nil {
-		t.Fatal(err)
-	}
+	env.exec(t, `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'对话',$5,$5)`, conv, env.shop.Res.TenantID, second, branchStaff, env.day)
+	env.exec(t, `INSERT INTO ai_chat_traces (tenant_id, store_id, conversation_id, run_id, ok, messages, created_at) VALUES ($1,$2,$3,'r',true,$4,$5)`, env.shop.Res.TenantID, second, conv, raw, env.day)
+	env.clearSampleDays(t)
 	env.sample(t, afterDay)
 	if rows := env.rows(t); len(rows) != 1 {
 		t.Fatalf("a second store of the same tenant leaked into the sample: %+v", rows)
@@ -383,8 +371,8 @@ func TestAlertCheckSamplesFinishedBusinessDays(t *testing.T) {
 	if len(rows) != 1 || rows[0].kind != "run" || rows[0].signal != "tool_error" || rows[0].day != alertDay1 {
 		t.Fatalf("samples after the check = %+v", rows)
 	}
-	if env.model.calls != 0 {
-		t.Fatalf("model calls = %d, sampling must not call a model", env.model.calls)
+	if env.model.Calls() != 0 {
+		t.Fatalf("model calls = %d, sampling must not call a model", env.model.Calls())
 	}
 }
 
@@ -407,9 +395,7 @@ func TestOneFailingDayDoesNotBlockTheOthers(t *testing.T) {
 	env.addTrace(t, env.staffID, uuid.New(), correctionTrace("十一月二十七日的纠正", "好的"))                             // 11-27
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("十一月二十八日的纠正", "好的"), env.day.AddDate(0, 0, 1)) // 11-28
 	// 11-26 及以前的保留期内都已抽过：不是第一次上线，11-27 和 11-28 都要补。
-	if _, err := env.shop.Pool.Exec(t.Context(), `INSERT INTO ai_eval_sample_days (tenant_id, store_id, day) SELECT $1, $2, d::date FROM generate_series('2026-11-15'::date, '2026-11-26'::date, '1 day') d`, env.shop.Res.TenantID, env.shop.Res.StoreID); err != nil {
-		t.Fatal(err)
-	}
+	env.exec(t, `INSERT INTO ai_eval_sample_days (tenant_id, store_id, day) SELECT $1, $2, d::date FROM generate_series('2026-11-15'::date, '2026-11-26'::date, '1 day') d`, env.shop.Res.TenantID, env.shop.Res.StoreID)
 	calls := 0
 	failing := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 		calls++

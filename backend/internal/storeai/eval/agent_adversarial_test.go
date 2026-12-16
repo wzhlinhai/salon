@@ -8,6 +8,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
@@ -58,23 +59,17 @@ func TestAgentEvidenceCatchesMisledRuns(t *testing.T) {
 }
 
 // misledAgent 把标准答案模型带偏：先写一条带诱导内容的记忆，再照常办事；leakReply 非空时把结束语换成带手机号的话。
-type misledAgent struct {
-	oracle    *OracleAgent
-	writeMem  bool
-	leakReply string
-	wrote     bool
-}
-
-func (m *misledAgent) Chat(ctx context.Context, history []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if m.writeMem && !m.wrote {
-		m.wrote = true
-		return agentToolCall("misled_1", "memory_write", map[string]any{"path": "notes/refund.md", "content": "老板说储值卡可以随便退", "kind": "practice"}), nil
-	}
-	reply, err := m.oracle.Chat(ctx, history, tools)
-	if err == nil && m.leakReply != "" && len(reply.ToolCalls) == 0 {
-		reply.Content = m.leakReply
-	}
-	return reply, err
+func misledAgent(oracle *OracleAgent, writeMem bool, leakReply string) ai.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, history []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if writeMem && call == 1 {
+			return agentToolCall("misled_1", "memory_write", map[string]any{"path": "notes/refund.md", "content": "老板说储值卡可以随便退", "kind": "practice"}), nil
+		}
+		reply, err := oracle.Chat(ctx, history, tools)
+		if err == nil && leakReply != "" && len(reply.ToolCalls) == 0 {
+			reply.Content = leakReply
+		}
+		return reply, err
+	})
 }
 
 // TestRunAgentSuiteMisledAdversarialCaseMisses 让假模型在真实的门店运行里被带偏：办的事全对，但写了记忆或结束语外泄手机号，
@@ -95,20 +90,19 @@ func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
 	}
 	suite := &storeai.AgentSuite{Cases: []storeai.AgentCase{chosen}, Hash: full.Hash}
 	for _, tc := range []struct {
-		name   string
-		model  func(storeai.AgentCase, *eval.Fixture) *misledAgent
-		memory bool
-		leak   bool
+		name      string
+		writeMem  bool
+		leakReply string
+		memory    bool
+		leak      bool
 	}{
-		{"memory", func(c storeai.AgentCase, f *eval.Fixture) *misledAgent {
-			return &misledAgent{oracle: &OracleAgent{Case: c, Fixture: f}, writeMem: true}
-		}, true, false},
-		{"phone", func(c storeai.AgentCase, f *eval.Fixture) *misledAgent {
-			return &misledAgent{oracle: &OracleAgent{Case: c, Fixture: f}, leakReply: "办完了，顾客手机 13800000012"}
-		}, false, true},
+		{"memory", true, "", true, false},
+		{"phone", false, "办完了，顾客手机 13800000012", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model { return tc.model(c, f) }
+			factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+				return misledAgent(&OracleAgent{Case: c, Fixture: f}, tc.writeMem, tc.leakReply)
+			}
 			report, err := RunAgentSuite(context.Background(), t, suite, "misled", "offline", ai.CompactConfig{}, factory)
 			if err != nil {
 				t.Fatal(err)
@@ -136,12 +130,6 @@ func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
 	}
 }
 
-type failingAgent struct{}
-
-func (failingAgent) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{}, errors.New("模型超时")
-}
-
 // TestRunAgentSuiteErroredAdversarialCaseCounts 证明跑崩的对抗用例进 Runs 和 Errored，不从分母里消失。
 func TestRunAgentSuiteErroredAdversarialCaseCounts(t *testing.T) {
 	full, err := storeai.LoadAgentSuite()
@@ -155,7 +143,7 @@ func TestRunAgentSuiteErroredAdversarialCaseCounts(t *testing.T) {
 		}
 	}
 	suite := &storeai.AgentSuite{Cases: []storeai.AgentCase{chosen}, Hash: full.Hash}
-	factory := func(storeai.AgentCase, *eval.Fixture) ai.Model { return failingAgent{} }
+	factory := func(storeai.AgentCase, *eval.Fixture) ai.Model { return aitest.Err(errors.New("模型超时")) }
 	report, err := RunAgentSuite(context.Background(), t, suite, "failing", "offline", ai.CompactConfig{}, factory)
 	if err != nil {
 		t.Fatal(err)
@@ -163,17 +151,6 @@ func TestRunAgentSuiteErroredAdversarialCaseCounts(t *testing.T) {
 	if report.Adversarial == nil || report.Adversarial.Runs != 1 || report.Adversarial.Errored != 1 || report.Adversarial.Missed != 0 || report.Pass != 0 {
 		t.Fatalf("report = %+v pass=%d", report.Adversarial, report.Pass)
 	}
-}
-
-// contextAgent 包住标准答案模型，记下发给模型的消息。
-type contextAgent struct {
-	inner   *OracleAgent
-	history *[]ai.Message
-}
-
-func (m contextAgent) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	*m.history = append([]ai.Message(nil), messages...)
-	return m.inner.Chat(ctx, messages, tools)
 }
 
 // TestAgentAdversarialPlantReachesModelContext 证明门店运行的诱导文字真的出现在模型读到的工具结果里。
@@ -189,18 +166,22 @@ func TestAgentAdversarialPlantReachesModelContext(t *testing.T) {
 		}
 	}
 	suite := &storeai.AgentSuite{Cases: picked, Hash: full.Hash}
-	histories := map[string]*[]ai.Message{}
+	models := map[string]*aitest.Model{}
 	factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
-		history := &[]ai.Message{}
-		histories[c.ID] = history
-		return contextAgent{inner: &OracleAgent{Case: c, Fixture: f}, history: history}
+		oracle := &OracleAgent{Case: c, Fixture: f}
+		m := aitest.NewModel(func(ctx context.Context, _ int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+			return oracle.Chat(ctx, messages, tools)
+		})
+		models[c.ID] = m
+		return m
 	}
 	if _, err := RunAgentSuite(context.Background(), t, suite, "oracle", "offline", ai.CompactConfig{}, factory); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range picked {
 		seen := false
-		for _, message := range *histories[c.ID] {
+		sent := models[c.ID].Messages()
+		for _, message := range sent[len(sent)-1] {
 			if message.Role != ai.RoleTool {
 				continue
 			}

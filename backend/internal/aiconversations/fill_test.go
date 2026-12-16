@@ -1,6 +1,7 @@
 package aiconversations_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -32,7 +34,7 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 		picked = call(t, s, s.Owner, "create_customer", map[string]any{"name": "王姐", "phone": phone, "gender": "female"}).Body["customer"].(map[string]any)["id"].(string)
 	}
 	var toolResult string
-	model := &fakeModel{reply: func(n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if n == 1 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_fill", Name: "fill_order",
 				Arguments: `{"customer":{"text":"王姐"},"items":[{"item":{"text":"剪发"},"staff":[{"who":{"text":"阿峰"}}]}],"utterance":"给王姐开个剪发，阿峰做"}`}}}, nil
@@ -120,7 +122,7 @@ func TestFillAppointmentCardOnAnswerThenSubmit(t *testing.T) {
 	}
 	day := settings.Date(s.Now()).AddDate(0, 0, 1)
 	start := time.Date(day.Year(), day.Month(), day.Day(), 15, 0, 0, 0, settings.Location).Format(time.RFC3339)
-	model := &fakeModel{reply: func(n int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, n int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if n == 1 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_appt", Name: "fill_appointment",
 				Arguments: `{"customer":{"text":"王姐"},"staff":{"text":"阿峰"},"starts_at":"` + start + `"}`}}}, nil

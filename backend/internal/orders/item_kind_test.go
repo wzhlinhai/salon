@@ -2,12 +2,10 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 )
@@ -65,9 +63,7 @@ func TestItemKindMigration(t *testing.T) {
 	if err := s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_name IN ('items','order_items') AND column_name IN ('kind','item_kind')`).Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var kind, snapshot string
 	if err := tx.QueryRow(context.Background(), `SELECT i.kind,oi.item_kind FROM items i JOIN order_items oi ON oi.item_id=i.id WHERE oi.order_id=$1`, o["id"]).Scan(&kind, &snapshot); err != nil || kind != "service" || snapshot != "service" {
@@ -81,13 +77,7 @@ func TestItemKindMigration(t *testing.T) {
 		{`INSERT INTO order_items(tenant_id,store_id,order_id,item_id,item_name,price,price_source,added_by) SELECT tenant_id,store_id,order_id,item_id,item_name,price,price_source,added_by FROM order_items`, "23502"},
 		{`INSERT INTO order_items(tenant_id,store_id,order_id,item_id,item_name,price,price_source,added_by,item_kind) SELECT tenant_id,store_id,order_id,item_id,item_name,price,price_source,added_by,'other' FROM order_items`, "23514"},
 	} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(context.Background(), tc.sql)
-		dbtest.Rollback(t, tx)
-		var pg interface{ SQLState() string }
-		if !errors.As(err, &pg) || pg.SQLState() != tc.state {
-			t.Fatal(tc.sql, err)
-		}
+		dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, tc.state, tc.sql)
 	}
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var defaultKind string

@@ -1,7 +1,6 @@
 package reports_test
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -318,28 +316,17 @@ func TestDiagnoseRevenueDropQueryCount(t *testing.T) {
 	f.now("2026-11-02", 12)
 	f.checkout(f.order(custA, []uuid.UUID{f.staffA}, true, "female", f.item), payment("cash", "100.00"))
 
-	counter := &reportQueryCounter{}
-	config := f.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, f.Pool)
 	caller := f.MustCaller(f.Owner)
 
 	baseline := map[string]int64{}
 	for _, ch := range app.Channels() {
-		counter.count.Store(0)
+		counter.Reset()
 		r := ch.Call(t, caller, "diagnose_revenue_drop", map[string]any{"from": "2026-11-02", "to": "2026-11-02"})
 		if r.Status != 200 {
 			t.Fatalf("%s baseline call failed: %d %v", ch.Name, r.Status, r.Body)
 		}
-		baseline[ch.Name] = counter.count.Load()
+		baseline[ch.Name] = counter.Count()
 	}
 
 	// 增加多位顾客、多张单、多个项目、多天范围，查询次数必须保持恒定
@@ -350,12 +337,12 @@ func TestDiagnoseRevenueDropQueryCount(t *testing.T) {
 		f.checkout(f.order(custB, []uuid.UUID{f.staffB}, false, "male", f.item), payment("cash", "100.00"))
 	}
 	for _, ch := range app.Channels() {
-		counter.count.Store(0)
+		counter.Reset()
 		r := ch.Call(t, caller, "diagnose_revenue_drop", map[string]any{"from": "2026-11-03", "to": "2026-11-05"})
 		if r.Status != 200 {
 			t.Fatalf("%s expanded call failed: %d %v", ch.Name, r.Status, r.Body)
 		}
-		if got := counter.count.Load(); got != baseline[ch.Name] {
+		if got := counter.Count(); got != baseline[ch.Name] {
 			t.Fatalf("%s diagnose_revenue_drop query count grew: %d -> %d", ch.Name, baseline[ch.Name], got)
 		}
 	}

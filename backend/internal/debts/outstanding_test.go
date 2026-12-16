@@ -2,21 +2,17 @@ package debts_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/debts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -257,46 +253,17 @@ func TestOutstandingDebtsIDTieBreak(t *testing.T) {
 	}
 }
 
-type outstandingQueryCounter struct{ all atomic.Int64 }
-
-func (c *outstandingQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-
-func (*outstandingQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestOutstandingDebtsQueryCount(t *testing.T) {
 	s := open(t)
 	item := s.createItem("剪发", "10.00")
 	s.orderDebt("顾客1", "13900000001", item)
-	counter := &outstandingQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
-	c := s.MustCaller(s.Owner)
-	counts := []int64{}
-	for _, want := range []int{1, 10} {
-		counter.all.Store(0)
-		for _, ch := range app.Channels() {
-			r := ch.Call(t, c, "list_outstanding_debts", debts.OutstandingDebtsInput{})
-			if r.Status != 200 || len(r.Body["items"].([]any)) != want {
-				t.Fatal(ch.Name, r)
-			}
+	s.AssertQueryCountStable(t, "list_outstanding_debts", debts.OutstandingDebtsInput{}, func() {
+		for i := 2; i <= 10; i++ {
+			s.orderDebt(fmt.Sprintf("顾客%d", i), fmt.Sprintf("139%08d", i), item)
 		}
-		counts = append(counts, counter.all.Load())
-		if want == 1 {
-			for i := 2; i <= 10; i++ {
-				s.orderDebt(fmt.Sprintf("顾客%d", i), fmt.Sprintf("139%08d", i), item)
-			}
+	}, func(round int, r optest.Result) {
+		if len(r.Body["items"].([]any)) != []int{1, 10}[round] {
+			t.Fatal(r)
 		}
-	}
-	if counts[0] != counts[1] {
-		t.Fatal("SQL query count grew with outstanding debts", counts)
-	}
+	})
 }

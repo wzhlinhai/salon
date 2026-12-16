@@ -2,11 +2,8 @@ package customers_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -134,10 +131,7 @@ func TestMergeCustomersLocksByIDOrder(t *testing.T) {
 	dbtest.WaitForLockWait(t, s.Pool)
 	tx2 := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx2.Exec(ctx, "SELECT id FROM customers WHERE id=$1 FOR NO KEY UPDATE NOWAIT", low)
-	var pg *pgconn.PgError
-	if !errors.As(err, &pg) || pg.Code != "55P03" {
-		t.Fatalf("low must be locked before waiting for high: got %v, want PostgreSQL 55P03", err)
-	}
+	dbtest.AssertSQLState(t, err, "55P03")
 	if err := tx2.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}

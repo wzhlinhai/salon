@@ -107,12 +107,7 @@ func (f *fixture) status(t *testing.T) string {
 
 func (f *fixture) count(t *testing.T, sql string, args ...any) int {
 	t.Helper()
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
-	var n int
-	if err := tx.QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
+	n := dbtest.QueryScalar[int](t, f.Pool, f.Res.TenantID, sql, args...)
 	return n
 }
 

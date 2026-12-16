@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -58,7 +59,7 @@ func TestStaffAppointmentWalkinConflict(t *testing.T) {
 	s.walkinOrder(s.customer, s.staff, item)
 
 	const message = "该时段发型师在服务到店顾客，预计 15:00 结束"
-	reject(t, s.appointment(map[string]any{"customer_id": otherCustomer, "staff_id": s.staff, "starts_at": s.at(0, "14:30"), "ends_at": s.at(0, "15:00")}, 0), http.StatusConflict, message)
+	optest.RequireRejected(t, s.appointment(map[string]any{"customer_id": otherCustomer, "staff_id": s.staff, "starts_at": s.at(0, "14:30"), "ends_at": s.at(0, "15:00")}, 0), http.StatusConflict, message)
 	if r := s.appointment(map[string]any{"customer_id": otherCustomer, "staff_id": s.staff, "starts_at": s.at(0, "15:00"), "ends_at": s.at(0, "15:30")}, 0); r.Status != http.StatusOK {
 		t.Fatalf("touching the walk-in end must be allowed: %v", r)
 	}
@@ -98,7 +99,7 @@ func TestStaffAppointmentWalkinReportsLatestEnd(t *testing.T) {
 	second := id(s.call("create_customer", map[string]any{"name": "顾客乙", "phone": "13800000002"}, 200)["customer"].(map[string]any)["id"])
 	s.walkinOrder(second, s.staff, short)
 	s.SetNow(s.at(0, "14:40"))
-	reject(t, s.appointment(map[string]any{"customer_id": third, "staff_id": s.staff, "starts_at": s.at(0, "14:45"), "ends_at": s.at(0, "15:15")}, 0), http.StatusConflict, "该时段发型师在服务到店顾客，预计 16:00 结束")
+	optest.RequireRejected(t, s.appointment(map[string]any{"customer_id": third, "staff_id": s.staff, "starts_at": s.at(0, "14:45"), "ends_at": s.at(0, "15:15")}, 0), http.StatusConflict, "该时段发型师在服务到店顾客，预计 16:00 结束")
 }
 
 func TestWalkinOnlyLowestSlotOccupies(t *testing.T) {

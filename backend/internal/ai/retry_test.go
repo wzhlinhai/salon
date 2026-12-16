@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -300,7 +301,7 @@ func TestLoopSkipsTruncatedToolCallsAndAnswersThem(t *testing.T) {
 
 func TestChatReplyIsTheWholeContinuedText(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return ai.Message{Role: ai.RoleAssistant, Content: "你好，", Truncated: true}, nil
 		}

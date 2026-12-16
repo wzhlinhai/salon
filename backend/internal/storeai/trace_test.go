@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
@@ -115,12 +116,6 @@ func TestStoreRunCaptureCarriesCodesNotCustomerData(t *testing.T) {
 	}
 }
 
-type panickingModel struct{}
-
-func (panickingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	panic("model boom")
-}
-
 // 运行中 panic 时根 span 也要结束并标 Error（panic 是否被外层接住不是这里要测的）。
 func TestStoreRunPanicEndsRootSpan(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
@@ -129,9 +124,10 @@ func TestStoreRunPanicEndsRootSpan(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
+	panicking := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) { panic("model boom") })
 	func() {
 		defer func() { _ = recover() }()
-		runOnce(t, shop, now, newRunner(shop, panickingModel{}).Run)
+		runOnce(t, shop, now, newRunner(shop, panicking).Run)
 	}()
 	for _, span := range recorder.Ended() {
 		if span.Name() == "invoke_agent store_run" {

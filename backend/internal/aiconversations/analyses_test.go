@@ -164,12 +164,7 @@ func TestAnalysesAttachToTheAnswerThatFollowsThem(t *testing.T) {
 
 func unattached(t *testing.T, s *optest.Shop, conversation uuid.UUID) int {
 	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
-	var n int
-	if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_analyses WHERE conversation_id = $1 AND message_id IS NULL`, conversation).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
+	n := dbtest.QueryScalar[int](t, s.Pool, s.Res.TenantID, `SELECT count(*) FROM ai_analyses WHERE conversation_id = $1 AND message_id IS NULL`, conversation)
 	return n
 }
 
@@ -266,13 +261,13 @@ func TestRewindDeletesAnalysesAndImagesOfTrimmedAnswers(t *testing.T) {
 	if status, _, _ := getImage(t, server, s.Owner, conversation.String(), keptImages[0].String()); status != http.StatusOK {
 		t.Errorf("kept image: status = %d, want 200", status)
 	}
-	if count(t, s, "ai_analyses") != 1 || count(t, s, "ai_analysis_images") != 1 {
-		t.Errorf("analyses = %d, images = %d, want 1 and 1", count(t, s, "ai_analyses"), count(t, s, "ai_analysis_images"))
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analyses", "") != 1 || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", "") != 1 {
+		t.Errorf("analyses = %d, images = %d, want 1 and 1", dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analyses", ""), dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", ""))
 	}
 	// 撤回到第一句：会话连同全部分析和图一起删。
 	call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversation, "message_id": messages[0]["id"]})
-	if count(t, s, "ai_analyses") != 0 || count(t, s, "ai_analysis_images") != 0 {
-		t.Errorf("after deleting the conversation: analyses = %d, images = %d", count(t, s, "ai_analyses"), count(t, s, "ai_analysis_images"))
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analyses", "") != 0 || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", "") != 0 {
+		t.Errorf("after deleting the conversation: analyses = %d, images = %d", dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analyses", ""), dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", ""))
 	}
 }
 

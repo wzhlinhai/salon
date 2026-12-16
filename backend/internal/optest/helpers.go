@@ -2,15 +2,67 @@ package optest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
+
+// CountingApp 基于给定连接池组装带查询计数的后端实例。
+func CountingApp(t testing.TB, base *pgxpool.Pool, onStart ...func(pgx.TraceQueryStartData)) (*App, *dbtest.QueryCounter) {
+	t.Helper()
+	pool, c := dbtest.CountingPool(t, base, onStart...)
+	return New(t, pool), c
+}
+
+// RequireRejected 断言操作被拒绝，同时校验状态码和包含期望文字的提示（detail 不能为空）。
+func RequireRejected(t testing.TB, r Result, status int, detail string) {
+	t.Helper()
+	if detail == "" {
+		t.Fatal("RequireRejected requires non-empty detail")
+	}
+	if r.Status != status || !strings.Contains(r.Detail(), detail) {
+		t.Fatalf("got %d %q (%v), want %d containing %q", r.Status, r.Detail(), r.Body, status, detail)
+	}
+}
+
+// At 构造门店时区下指定日期（YYYY-MM-DD）和时分的时刻。
+func At(day string, hour, minute int) time.Time {
+	d, err := time.ParseInLocation(settings.DateLayout, day, settings.Location)
+	if err != nil {
+		panic(err)
+	}
+	return time.Date(d.Year(), d.Month(), d.Day(), hour, minute, 0, 0, settings.Location)
+}
+
+// AssertAudit 断言 audit_log 里目标对象最新一条指定动作的变更前后 JSON。
+func (s *Shop) AssertAudit(t testing.TB, kind, action string, id uuid.UUID, before, after any) {
+	t.Helper()
+	var old, newValue []byte
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID,
+		"SELECT before,after FROM audit_log WHERE target_kind=$1 AND action=$2 AND target_id=$3 ORDER BY at DESC,id DESC LIMIT 1",
+		[]any{kind, action, id}, &old, &newValue)
+	for i, raw := range [][]byte{old, newValue} {
+		var got any
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !reflect.DeepEqual(got, []any{before, after}[i]) {
+			t.Fatalf("audit %s %s: %v want %v", kind, action, got, []any{before, after}[i])
+		}
+	}
+}
 
 // RequireDraftCreated 断言 AI 对写操作的调用创建了一条 pending 草稿，而不是执行写操作。
 // unchanged 表示调用前后业务数据快照相同；草稿本身不在业务数据快照里。

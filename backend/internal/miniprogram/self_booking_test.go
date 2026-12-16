@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -566,15 +565,7 @@ func TestSelfBookingMergedCustomer(t *testing.T) {
 
 func TestSelfBookingSlotsQueryCount(t *testing.T) {
 	s := openSelf(t)
-	counter := &queryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(s.Now())
 	status, body := app.CustomerLogin(t, s.Res.StoreID, "fake-openid:customer-a", "")
 	if status != http.StatusOK {
@@ -584,11 +575,11 @@ func TestSelfBookingSlotsQueryCount(t *testing.T) {
 	day := s.day(10)
 	args := map[string]any{"staff_id": s.stylist, "date": day, "item_ids": []uuid.UUID{s.item}}
 	count := func() int64 {
-		counter.all.Store(0)
+		counter.Reset()
 		if r := app.HTTPWithToken(t, token, "my_available_slots", args); r.Status != http.StatusOK {
 			t.Fatal(r)
 		}
-		return counter.all.Load()
+		return counter.Count()
 	}
 	before := count()
 	if before == 0 {
@@ -609,11 +600,11 @@ func TestSelfBookingSlotsQueryCount(t *testing.T) {
 	s.openWalkin(s.customerA, s.stylist, walkinItem, 1)
 	app.SetNow(s.Now())
 	todayArgs := map[string]any{"staff_id": s.stylist, "date": s.day(0), "item_ids": []uuid.UUID{s.item}}
-	counter.all.Store(0)
+	counter.Reset()
 	if r := app.HTTPWithToken(t, token, "my_available_slots", todayArgs); r.Status != http.StatusOK {
 		t.Fatal(r)
 	}
-	if today := counter.all.Load(); today == 0 {
+	if today := counter.Count(); today == 0 {
 		t.Fatal("today's my_available_slots query count is zero")
 	}
 }

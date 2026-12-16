@@ -1,10 +1,8 @@
 package aftersales_test
 
 import (
-	"context"
 	"testing"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
@@ -154,33 +152,11 @@ func TestOrderRefundableQueryCount(t *testing.T) {
 	}
 	one := f.checkout(f.order(1), cardPayment("card", "10", id(oneCard["id"]), nil), payment("cash", "90"))
 	many := f.checkout(f.order(1), append(threeCards, payment("cash", "70"))...)
-	counter := &aftersaleQueryCounter{}
-	config := f.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := f.MustCaller(f.Owner)
-	counts := map[string]int64{}
-	for i, orderID := range []any{one["id"], many["id"]} {
-		for _, ch := range app.Channels() {
-			counter.count.Store(0)
-			r := ch.Call(t, caller, "get_order_refundable", map[string]any{"order_id": orderID})
-			if want := []int{1, 3}[i]; r.Status != 200 || len(r.Body["cards"].([]any)) != want {
-				t.Fatal(ch.Name, r)
+	f.AssertQueryCountEqual(t, "get_order_refundable",
+		map[string]any{"order_id": one["id"]}, map[string]any{"order_id": many["id"]},
+		func(round int, r optest.Result) {
+			if len(r.Body["cards"].([]any)) != []int{1, 3}[round] {
+				t.Fatal(r)
 			}
-			got := counter.count.Load()
-			if i == 0 {
-				counts[ch.Name] = got
-			} else if got != counts[ch.Name] {
-				t.Fatalf("%s queries grew: %d -> %d", ch.Name, counts[ch.Name], got)
-			}
-		}
-	}
+		})
 }

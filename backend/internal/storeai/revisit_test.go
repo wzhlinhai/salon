@@ -3,6 +3,8 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,18 +75,11 @@ func (s *revisitShop) visitStaff(customer uuid.UUID, daysAgo int, staff ...uuid.
 	}, 200)
 	total := len(staff) * 100
 	s.Call(s.t, s.Owner, "checkout_orders", map[string]any{
-		"orders": []any{map[string]any{"order_id": order.Body["id"], "payments": []any{map[string]any{"method": "cash", "amount": strings.TrimSpace(formatAmount(total))}}}},
+		"orders": []any{map[string]any{"order_id": order.Body["id"], "payments": []any{map[string]any{"method": "cash", "amount": fmt.Sprintf("%d.00", total)}}}},
 	}, 200)
 }
 
-func formatAmount(total int) string {
-	return strings.Join([]string{itoa(total), "00"}, ".")
-}
-
-func itoa(n int) string {
-	raw, _ := json.Marshal(n)
-	return string(raw)
-}
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // storedCard 给顾客开一张储值卡，本金 principal（如 "200.00"）。
 func (s *revisitShop) storedCard(customer uuid.UUID, principal string) {
@@ -137,18 +132,47 @@ func (s *revisitShop) insertRevisit(daysAgo int, staff, customer uuid.UUID, stat
 	if status != "open" {
 		handled = s.now
 	}
-	var id uuid.UUID
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	err := tx.QueryRow(context.Background(), `
-		INSERT INTO ai_revisits (tenant_id,store_id,business_date,staff_id,customer_id,reason,script,status,created_at,handled_at)
-		VALUES ($1,$2,$3,$4,$5,'lapsed','{称呼}，好久没见，来坐坐？',$6,$7,$8) RETURNING id`,
-		s.Res.TenantID, s.Res.StoreID, day, staff, customer, status, s.dayAt(daysAgo), handled).Scan(&id)
-	if err != nil {
-		dbtest.Rollback(s.t, tx)
-		s.t.Fatal(err)
-	}
-	dbtest.Commit(s.t, tx)
+	id := uuid.New()
+	dbtest.ExecTenant(s.t, s.Pool, s.Res.TenantID, `
+		INSERT INTO ai_revisits (id,tenant_id,store_id,business_date,staff_id,customer_id,reason,script,status,created_at,handled_at)
+		VALUES ($1,$2,$3,$4,$5,$6,'lapsed','{称呼}，好久没见，来坐坐？',$7,$8,$9)`,
+		id, s.Res.TenantID, s.Res.StoreID, day, staff, customer, status, s.dayAt(daysAgo), handled)
 	return id
+}
+
+func (s *revisitShop) seedOtherStoreCustomer() (storeID, staffID, customerID uuid.UUID) {
+	s.t.Helper()
+	storeID, staffID, customerID = uuid.New(), uuid.New(), uuid.New()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'别店',$3)`, []any{storeID, s.Res.TenantID, s.now}},
+		{`INSERT INTO staff (id,tenant_id,store_id,name,number) VALUES ($1,$2,$3,'别店员工','901')`, []any{staffID, s.Res.TenantID, storeID}},
+		{`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'别店顾客','13700000009',$4)`, []any{customerID, s.Res.TenantID, storeID, staffID}},
+	} {
+		if _, err := s.Pool.Exec(context.Background(), q.sql, q.args...); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return storeID, staffID, customerID
+}
+
+func (s *revisitShop) seedPagedCandidates() ([]uuid.UUID, map[uuid.UUID]uuid.UUID) {
+	s.t.Helper()
+	c, _ := s.Hire("丙", "005", "bing", s.Role("发型师"))
+	d, _ := s.Hire("丁", "006", "ding", s.Role("发型师"))
+	staff := []uuid.UUID{s.a, s.b, c, d}
+	owner := map[uuid.UUID]uuid.UUID{}
+	all := make([]uuid.UUID, 0, 68)
+	for i := range 68 {
+		customer := s.customer(fmt.Sprintf("顾客%d", i), fmt.Sprintf("139%08d", i))
+		s.visit(customer, staff[i%4], 100+i)
+		owner[customer] = staff[i%4]
+		all = append(all, customer)
+	}
+	s.setSetting(settings.KeyAIRevisitPerStaff, 20)
+	return all, owner
 }
 
 func TestRevisitCandidateCardBalance(t *testing.T) {
@@ -381,18 +405,7 @@ func TestRevisitCandidatesNeedManagerPermission(t *testing.T) {
 
 func TestRevisitCandidatesAreStoreScoped(t *testing.T) {
 	s := openRevisit(t)
-	otherStore := uuid.New()
-	otherStaff := uuid.New()
-	otherCustomer := uuid.New()
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		if _, err := s.Pool.Exec(context.Background(), sql, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`INSERT INTO stores (id,tenant_id,name,created_at) VALUES ($1,$2,'别店',$3)`, otherStore, s.Res.TenantID, s.now)
-	exec(`INSERT INTO staff (id,tenant_id,store_id,name,number) VALUES ($1,$2,$3,'别店员工','901')`, otherStaff, s.Res.TenantID, otherStore)
-	exec(`INSERT INTO customers (id,tenant_id,store_id,name,phone,created_by) VALUES ($1,$2,$3,'别店顾客','13700000009',$4)`, otherCustomer, s.Res.TenantID, otherStore, otherStaff)
+	s.seedOtherStoreCustomer()
 	if len(s.candidates()) != 0 {
 		t.Fatalf("other store data must not show: %v", s.candidates())
 	}
@@ -469,16 +482,7 @@ func TestRevisitCandidateExcludesFullStaffAndShrinksRoom(t *testing.T) {
 
 func TestRevisitCandidatesPageWithMore(t *testing.T) {
 	s := openRevisit(t)
-	c, _ := s.Hire("丙", "005", "bing", s.Role("发型师"))
-	d, _ := s.Hire("丁", "006", "ding", s.Role("发型师"))
-	staff := []uuid.UUID{s.a, s.b, c, d}
-	owner := map[uuid.UUID]uuid.UUID{}
-	for i := 0; i < 68; i++ {
-		customer := s.customer("顾客"+itoa(i), "139"+strings.Repeat("0", 8-len(itoa(i)))+itoa(i))
-		s.visit(customer, staff[i%4], 100+i)
-		owner[customer] = staff[i%4]
-	}
-	s.setSetting(settings.KeyAIRevisitPerStaff, 20)
+	_, owner := s.seedPagedCandidates()
 	first := s.Call(t, s.Owner, "list_revisit_candidates", map[string]any{}, 200)
 	items := first.Body["items"].([]any)
 	if len(items) != 60 || first.Body["more"] != true {
@@ -595,16 +599,7 @@ func TestRevisitCandidatesNeedCustomerView(t *testing.T) {
 // TestRevisitCandidatesSelfScopeFiltersBeforePaging 本人范围的收窄在分页之前：全店第一页之外的本人顾客照样列出，more 只看收窄后的行。
 func TestRevisitCandidatesSelfScopeFiltersBeforePaging(t *testing.T) {
 	s := openRevisit(t)
-	c, _ := s.Hire("丙", "005", "bing", s.Role("发型师"))
-	d, _ := s.Hire("丁", "006", "ding", s.Role("发型师"))
-	staff := []uuid.UUID{s.a, s.b, c, d}
-	all := []uuid.UUID{}
-	for i := 0; i < 68; i++ {
-		customer := s.customer("顾客"+itoa(i), "139"+strings.Repeat("0", 8-len(itoa(i)))+itoa(i))
-		s.visit(customer, staff[i%4], 100+i)
-		all = append(all, customer)
-	}
-	s.setSetting(settings.KeyAIRevisitPerStaff, 20)
+	all, _ := s.seedPagedCandidates()
 	first := s.Call(t, s.Owner, "list_revisit_candidates", map[string]any{}, 200)
 	onFirst := candidateIDs(t, first.Body)
 	if len(onFirst) != 60 || first.Body["more"] != true {

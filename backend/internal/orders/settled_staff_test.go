@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
@@ -364,16 +363,7 @@ func TestSetPaidItemStaffAIDraftAndViewQueryCount(t *testing.T) {
 		s.call("set_paid_item_staff", paidStaffInput(id(many["id"]), id(firstLine(many)["id"]), orders.OrderItemStaffInput{Slot: 1, StaffID: staff[i]}, orders.OrderItemStaffInput{Slot: 2, StaffID: s.employee}, orders.OrderItemStaffInput{Slot: 3, StaffID: s.employee}), 200)
 	}
 	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	app := optest.New(t, pool)
 	caller := s.MustCaller(s.Owner)
 	counts := []int64{}

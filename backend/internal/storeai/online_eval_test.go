@@ -18,12 +18,21 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
+
+func shutdownOnlineEval(t *testing.T, ev *storeai.OnlineEvaluator) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := ev.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+}
 
 func TestOnlineEvalConfigFromEnv(t *testing.T) {
 	// 默认全部关闭。
@@ -135,11 +144,7 @@ func TestOnlineEvalNonBlockingDropAndGracefulDrain(t *testing.T) {
 
 	// 启动 worker 后优雅排空并确认入库 2 条记录。
 	ev.Start()
-	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(drainCtx); err != nil {
-		t.Fatalf("shutdown failed: %v", err)
-	}
+	shutdownOnlineEval(t, ev)
 	if ev.Processed() != 2 {
 		t.Fatalf("processed = %d, want 2", ev.Processed())
 	}
@@ -245,11 +250,7 @@ func TestOnlineEvalDeidentificationHardGuardBeforeJudgeHTTP(t *testing.T) {
 		},
 	})
 
-	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(drainCtx); err != nil {
-		t.Fatalf("shutdown failed: %v", err)
-	}
+	shutdownOnlineEval(t, ev)
 
 	mu.Lock()
 	bodies := append([]string(nil), judgeReqBodies...)
@@ -342,11 +343,7 @@ func TestOnlineEvalDailyCapEnforced(t *testing.T) {
 			Messages: []ai.Message{{Role: ai.RoleUser, Content: "汇总今日数据"}, {Role: ai.RoleAssistant, Content: "已完成汇总。"}},
 		})
 	}
-	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(drainCtx); err != nil {
-		t.Fatal(err)
-	}
+	shutdownOnlineEval(t, ev)
 
 	if judgeCalls.Load() != 1 {
 		t.Fatalf("judge calls = %d, want 1 (daily cap)", judgeCalls.Load())
@@ -400,11 +397,7 @@ func TestOnlineEvalEndToEndRunnerChatHook(t *testing.T) {
 	shop.Call(t, shop.Owner, "send_ai_message", map[string]any{"content": "今天几点关门"}, 200)
 	storeai.RunOnce(t.Context(), shop.Pool, func() time.Time { return now }, runner.Run, discardLogger())
 
-	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(drainCtx); err != nil {
-		t.Fatal(err)
-	}
+	shutdownOnlineEval(t, ev)
 
 	var traceID, source, judgeStatus string
 	var stepCount int
@@ -513,31 +506,35 @@ func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 	}
 }
 
-type onlineJudgeTestModel struct {
-	calls atomic.Int32
-}
-
-func (*onlineJudgeTestModel) ModelName() string { return limitModelName }
-
-func (m *onlineJudgeTestModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	m.calls.Add(1)
+func newOnlineJudgeModel() *aitest.Model {
 	input := int64(100_000)
-	return ai.Message{
+	m := aitest.Reply(ai.Message{
 		Role:    ai.RoleAssistant,
 		Content: `{"faithfulness":0.91,"answer_relevancy":0.87}`,
 		Usage:   &ai.Usage{InputTokens: &input},
-	}, nil
+	})
+	m.Name = limitModelName
+	return m
 }
 
-func onlineEvalJobForTest(shop *optest.Shop, now time.Time) storeai.OnlineEvalJob {
-	return storeai.OnlineEvalJob{
+func runLimitedOnlineJudge(t *testing.T, shop *optest.Shop, now time.Time) *aitest.Model {
+	t.Helper()
+	judge := newOnlineJudgeModel()
+	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
+	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
+	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
+	ev.Start()
+	ev.SampleAndEnqueue(storeai.OnlineEvalJob{
 		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Now: now,
 		Source: storeai.OnlineEvalSourceChat,
 		Messages: []ai.Message{
 			{Role: ai.RoleUser, Content: "查一下今天的预约"},
 			{Role: ai.RoleAssistant, Content: "今天没有预约。"},
 		},
-	}
+	})
+	shutdownOnlineEval(t, ev)
+	return judge
 }
 
 // 裁判模型必须写 ai_model_calls，和主模型一样出现在每日花费里。
@@ -546,20 +543,9 @@ func TestOnlineEvalJudgeRecordsModelUsage(t *testing.T) {
 	setDailyLimit(t, shop, 10)
 	now := at(alertDay1, 16, 0)
 	shop.SetNow(now)
-	judge := &onlineJudgeTestModel{}
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
-		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
-	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
-	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
-	ev.Start()
-	ev.SampleAndEnqueue(onlineEvalJobForTest(shop, now))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if judge.calls.Load() != 1 {
-		t.Fatalf("judge calls = %d, want 1", judge.calls.Load())
+	judge := runLimitedOnlineJudge(t, shop, now)
+	if judge.Calls() != 1 {
+		t.Fatalf("judge calls = %d, want 1", judge.Calls())
 	}
 	var n int
 	var model, runKind string
@@ -578,20 +564,9 @@ func TestOnlineEvalJudgeStopsAtDailyAILimit(t *testing.T) {
 	now := at(alertDay1, 16, 0)
 	shop.SetNow(now)
 	spendToday(t, shop, now, 1)
-	judge := &onlineJudgeTestModel{}
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
-		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
-	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
-	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
-	ev.Start()
-	ev.SampleAndEnqueue(onlineEvalJobForTest(shop, now))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := ev.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if judge.calls.Load() != 0 {
-		t.Fatalf("judge calls = %d, want 0 after daily AI limit was reached", judge.calls.Load())
+	judge := runLimitedOnlineJudge(t, shop, now)
+	if judge.Calls() != 0 {
+		t.Fatalf("judge calls = %d, want 0 after daily AI limit was reached", judge.Calls())
 	}
 	var status string
 	if err := shop.Pool.QueryRow(context.Background(), `SELECT judge_status FROM ai_online_evals WHERE store_id=$1`, shop.Res.StoreID).Scan(&status); err != nil {

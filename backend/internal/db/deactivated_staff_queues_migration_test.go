@@ -5,7 +5,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -24,15 +23,11 @@ func TestDeactivatedStaffQueueMembersMigration(t *testing.T) {
 	dbtest.Exec(t, tx, `UPDATE staff SET active = false, deactivated_at = now() WHERE id = $1`, gone)
 	dbtest.Commit(t, tx)
 
-	if err := db.MigrateUp(t.Context(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
+	migrateUp(t, s.Pool)
 	var members, goneMembers, turns int
-	if err := tx.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM rotation_members WHERE queue_id = $1), (SELECT count(*) FROM rotation_members WHERE staff_id = $2), (SELECT count(*) FROM rotation_turns WHERE staff_id = $2)`, queue, gone).Scan(&members, &goneMembers, &turns); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID,
+		`SELECT (SELECT count(*) FROM rotation_members WHERE queue_id = $1), (SELECT count(*) FROM rotation_members WHERE staff_id = $2), (SELECT count(*) FROM rotation_turns WHERE staff_id = $2)`,
+		[]any{queue, gone}, &members, &goneMembers, &turns)
 	if members != 1 || goneMembers != 0 || turns != 1 {
 		t.Fatalf("members=%d goneMembers=%d turns=%d", members, goneMembers, turns)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -57,7 +58,7 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 		{"owner-full", s.Owner, "13800001234"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+			fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 				switch call {
 				case 1: // 探针不在默认工具集里，先取定义（tool-trim，#568）。
 					return toolCall("call_0", ai.ToolSearchName, `{"names":["preview_phone_probe"]}`), nil
@@ -80,7 +81,7 @@ func TestChatDraftPreviewPhoneMasked(t *testing.T) {
 				t.Fatal(drafts[0])
 			}
 			// 发给模型的请求里手机号一律打码，老板也一样。
-			for _, req := range fake.requests() {
+			for _, req := range fake.Requests() {
 				for _, m := range req.Messages {
 					if strings.Contains(m.Content, "13800001234") {
 						t.Fatalf("model request carries the full phone: %q", m.Content)
@@ -152,7 +153,7 @@ func TestChatDraftOpenOrderPreviewAndConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "fill_order", string(args)), nil
 		}
@@ -206,7 +207,7 @@ func TestChatDraftChangeOrderStaff(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, _ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
 		if !called {
 			if !hasTool(tools, "fill_order_edit") {
 				return toolCall("call_search", "tool_search", `{"names":["fill_order_edit"]}`), nil
@@ -250,7 +251,7 @@ func TestChatDraftGroupbuyOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, _ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
 		if !called {
 			if !hasTool(tools, "fill_groupbuy_order") {
 				return toolCall("call_search", "tool_search", `{"names":["fill_groupbuy_order"]}`), nil
@@ -293,7 +294,7 @@ func TestChatDraftAdjustCardDualConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	fake := &fakeModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, _ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
 		if !called {
 			if !hasTool(tools, "fill_card") {
 				return toolCall("call_search", "tool_search", `{"names":["fill_card"]}`), nil
@@ -336,7 +337,7 @@ func hasTool(tools []ops.Tool, name string) bool {
 
 func TestChatUpdateOwnDraftThenConfirm(t *testing.T) {
 	s := newDraftFixture(t)
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			args, _ := json.Marshal(s.fillArgs())
@@ -369,21 +370,24 @@ func TestChatUpdateOwnDraftThenConfirm(t *testing.T) {
 	}
 }
 
-func TestChatUpdateMasterDraftRejected(t *testing.T) {
-	s := newDraftFixture(t)
-	existing := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "open_order", "params": s.orderParams(), "summary": "已有草稿", "utterance": "之前的口述"}, 200).Body
-	args, err := json.Marshal(map[string]any{"id": existing["id"], "params": s.orderParams(), "summary": "改已有草稿"})
+func assertUpdateDraftRejected(t *testing.T, s *draftFixture, seedDraftID string, targetDraft map[string]any, summary, utterance string, unchanged ...map[string]any) {
+	t.Helper()
+	args, err := json.Marshal(map[string]any{"id": targetDraft["id"], "params": s.orderParams(), "summary": summary})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "update_draft_params", string(args)), nil
 		}
 		return assistant(lastToolResult(messages)), nil
-	}}
-	s.SetAIModel(fake)
-	r := chatCall(t, s.Shop, s.Owner, []map[string]any{user("改一下刚才那张草稿")})
+	}})
+	var r optest.Result
+	if seedDraftID == "" {
+		r = chatCall(t, s.Shop, s.Owner, []map[string]any{user(utterance)})
+	} else {
+		r = chatCallWithDraft(t, s.Shop, s.Owner, seedDraftID, []map[string]any{user(utterance)})
+	}
 	if r.Status != http.StatusOK {
 		t.Fatal(r)
 	}
@@ -391,10 +395,17 @@ func TestChatUpdateMasterDraftRejected(t *testing.T) {
 	if source["ok"] != false || !strings.Contains(source["error"].(string), "只能修改本次对话起草的草稿") {
 		t.Fatal(source)
 	}
-	got := s.Call(t, s.Owner, "get_draft", map[string]any{"id": existing["id"]}, 200).Body
-	if got["status"] != "pending" || len(got["events"].([]any)) != 1 {
-		t.Fatal(got)
+	for _, d := range append([]map[string]any{targetDraft}, unchanged...) {
+		if got := s.Call(t, s.Owner, "get_draft", map[string]any{"id": d["id"]}, 200).Body; got["status"] != "pending" || len(got["events"].([]any)) != 1 {
+			t.Fatal(got)
+		}
 	}
+}
+
+func TestChatUpdateMasterDraftRejected(t *testing.T) {
+	s := newDraftFixture(t)
+	existing := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "open_order", "params": s.orderParams(), "summary": "已有草稿", "utterance": "之前的口述"}, 200).Body
+	assertUpdateDraftRejected(t, s, "", existing, "改已有草稿", "改一下刚才那张草稿")
 }
 
 func TestChatUpdateDraftByID(t *testing.T) {
@@ -406,7 +417,7 @@ func TestChatUpdateDraftByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "update_draft_params", string(args)), nil
 		}
@@ -439,31 +450,7 @@ func TestChatDraftIDSeedsOnlyThatDraft(t *testing.T) {
 	s := newDraftFixture(t)
 	target := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "open_order", "params": s.orderParams(), "summary": "目标草稿", "utterance": "之前的口述"}, 200).Body
 	other := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "open_order", "params": s.orderParams(), "summary": "另一张草稿", "utterance": "之前的口述"}, 200).Body
-	args, err := json.Marshal(map[string]any{"id": other["id"], "params": s.orderParams(), "summary": "改另一张"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		if call == 1 {
-			return toolCall("call_1", "update_draft_params", string(args)), nil
-		}
-		return assistant(lastToolResult(messages)), nil
-	}}
-	s.SetAIModel(fake)
-	r := chatCallWithDraft(t, s.Shop, s.Owner, target["id"].(string), []map[string]any{user("改另一张")})
-	if r.Status != http.StatusOK {
-		t.Fatal(r)
-	}
-	source := r.Body["sources"].([]any)[0].(map[string]any)
-	if source["ok"] != false || !strings.Contains(source["error"].(string), "只能修改本次对话起草的草稿") {
-		t.Fatal(source)
-	}
-	if got := s.Call(t, s.Owner, "get_draft", map[string]any{"id": other["id"]}, 200).Body; got["status"] != "pending" || len(got["events"].([]any)) != 1 {
-		t.Fatal(got)
-	}
-	if got := s.Call(t, s.Owner, "get_draft", map[string]any{"id": target["id"]}, 200).Body; got["status"] != "pending" || len(got["events"].([]any)) != 1 {
-		t.Fatal(got)
-	}
+	assertUpdateDraftRejected(t, s, target["id"].(string), other, "改另一张", "改另一张", target)
 }
 
 func TestChatDraftIDNotUpdatable(t *testing.T) {
@@ -472,7 +459,7 @@ func TestChatDraftIDNotUpdatable(t *testing.T) {
 	_, secondToken := s.Hire("发型师乙", "011", "draft-id-b", s.Role("发型师"))
 	starts := settings.Date(s.Now()).AddDate(0, 0, 1).Format(settings.DateLayout) + "T15:00:00+08:00"
 	draft := s.Call(t, firstToken, "create_draft", map[string]any{"operation": "create_appointment", "params": map[string]any{"customer_id": s.customer, "staff_id": first, "starts_at": starts}, "summary": "预约", "utterance": "预约"}, 200).Body
-	fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		t.Fatal("model must not run when draft_id is not updatable")
 		return ai.Message{}, nil
 	}}
@@ -481,7 +468,7 @@ func TestChatDraftIDNotUpdatable(t *testing.T) {
 	if r.Status != http.StatusNotFound || r.Body["detail"] != "not found" {
 		t.Fatal(r)
 	}
-	if got := len(fake.requests()); got != 0 {
+	if got := len(fake.Requests()); got != 0 {
 		t.Fatalf("model calls = %d, want 0", got)
 	}
 }
@@ -490,7 +477,7 @@ func TestChatDraftIDNotPending(t *testing.T) {
 	s := newDraftFixture(t)
 	draft := s.Call(t, s.Owner, "create_draft", map[string]any{"operation": "open_order", "params": s.orderParams(), "summary": "已有草稿", "utterance": "之前的口述"}, 200).Body
 	s.Call(t, s.Owner, "reject_draft", map[string]any{"id": draft["id"], "reason": "不做了"}, 200)
-	fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		t.Fatal("model must not run when draft_id is not pending")
 		return ai.Message{}, nil
 	}}
@@ -499,7 +486,7 @@ func TestChatDraftIDNotPending(t *testing.T) {
 	if r.Status != http.StatusConflict || r.Body["detail"] != "草稿不是待确认状态" {
 		t.Fatal(r)
 	}
-	if got := len(fake.requests()); got != 0 {
+	if got := len(fake.Requests()); got != 0 {
 		t.Fatalf("model calls = %d, want 0", got)
 	}
 }
@@ -523,7 +510,7 @@ func TestChatDraftCallCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			calls := make([]ai.ToolCall, 6)
 			for i := range calls {
@@ -560,7 +547,7 @@ func TestChatUpdateDraftInvalidID(t *testing.T) {
 		{"foreign id", string(foreign)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+			fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 				if call == 1 {
 					return toolCall("call_1", "update_draft_params", tc.args), nil
 				}
@@ -585,7 +572,7 @@ func TestChatUpdateDraftInvalidID(t *testing.T) {
 
 func TestChatDraftCapCountsFailures(t *testing.T) {
 	s := newDraftFixture(t)
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			calls := make([]ai.ToolCall, 6)
 			for i := range calls {

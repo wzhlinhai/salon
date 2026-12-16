@@ -3,6 +3,7 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -25,10 +27,71 @@ import (
 
 func testTS(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
-func TestProactiveSelfBookingPreDraftAndPermissionGuard(t *testing.T) {
-	shop := optest.OpenShop(t)
+func seedProactiveCustomer(t *testing.T, shop *optest.Shop, name, phone string) uuid.UUID {
+	t.Helper()
+	return uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": name, "phone": phone}, 200).Body["customer"].(map[string]any)["id"].(string))
+}
+
+func seedProactiveAppointment(t *testing.T, shop *optest.Shop, staffID, custID uuid.UUID, startsAt time.Time, status string, selfBooked bool) uuid.UUID {
+	t.Helper()
+	p := dbgen.CreateAppointmentParams{
+		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: staffID, CustomerID: &custID,
+		Kind: "appointment", StartsAt: testTS(startsAt), EndsAt: testTS(startsAt.Add(time.Hour)), Status: status,
+	}
+	if selfBooked {
+		p.CreatedByCustomer = &custID
+	} else {
+		p.CreatedBy = &shop.Res.OwnerID
+	}
+	var apptID uuid.UUID
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		row, err := q.CreateAppointment(context.Background(), p)
+		if err != nil {
+			return err
+		}
+		apptID = row.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return apptID
+}
+
+func emitStorePeriodic(t *testing.T, shop *optest.Shop, now time.Time, periodicKey, sourceKey string, subject storeai.Subject) {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]any{"periodic_key": periodicKey})
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventPeriodicDue, sourceKey, subject, string(payload))
+}
+
+func requireReminderDraft(t *testing.T, shop *optest.Shop, recipientID uuid.UUID, subjectKind string, subjectID uuid.UUID, wantOp, wantStatus string) {
+	t.Helper()
 	ctx := context.Background()
-	now := time.Date(2026, 6, 12, 10, 0, 0, 0, settings.Location)
+	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		remID, err := q.GetReminderTopicParent(ctx, dbgen.GetReminderTopicParentParams{
+			StoreID: shop.Res.StoreID, RecipientID: recipientID, SubjectKind: subjectKind, SubjectID: subjectID,
+		})
+		if err != nil {
+			t.Fatalf("expected reminder for %s/%s: %v", subjectKind, subjectID, err)
+		}
+		drafts, err := q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{
+			StoreID: shop.Res.StoreID, ReminderIds: []uuid.UUID{remID},
+		})
+		if err != nil {
+			return err
+		}
+		if len(drafts) != 1 || drafts[0].Operation != wantOp || (wantStatus != "" && drafts[0].Status != wantStatus) {
+			t.Fatalf("drafts = %+v, want 1 %s (%s)", drafts, wantOp, wantStatus)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProactiveSelfBookingPreDraftAndPermissionGuard(t *testing.T) {
+	shop := open(t)
+	ctx := context.Background()
+	now := at("2026-06-12", 10, 0)
 	shop.SetNow(now)
 
 	// 创建一名只有 booking.manage 但没有 customer.view 的发型师（作为预约目标员工）：
@@ -40,60 +103,21 @@ func TestProactiveSelfBookingPreDraftAndPermissionGuard(t *testing.T) {
 	stylistID, _ := shop.Hire("发型师甲", "002", "stylist-self", noCustomerViewRole)
 	shop.Call(t, shop.Owner, "update_staff", map[string]any{"staff_id": stylistID, "name": "发型师甲", "number": "002", "self_bookable": true}, 200)
 
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "自助客", "phone": "13800001001"}, 200).Body["customer"].(map[string]any)["id"].(string))
-	startsAt := time.Date(2026, 6, 12, 14, 0, 0, 0, settings.Location)
-	endsAt := startsAt.Add(time.Hour)
-
-	// 插入一条待确认自助预约并写入 appointment_self_booked 事件。
-	var apptID uuid.UUID
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		row, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: stylistID, CustomerID: &custID,
-			Kind: "appointment", StartsAt: testTS(startsAt), EndsAt: testTS(endsAt), Status: "pending", CreatedByCustomer: &custID,
-		})
-		if err != nil {
-			return err
-		}
-		apptID = row.ID
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"appointment_id": apptID, "staff_id": stylistID, "starts_at": startsAt, "ends_at": endsAt})
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventAppointmentSelfBooked, SourceKey: "self:" + apptID.String(),
-			Subject: storeai.Subject{Kind: storeai.SubjectAppointment, ID: apptID}, Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	custID := seedProactiveCustomer(t, shop, "自助客", "13800001001")
+	startsAt := at("2026-06-12", 14, 0)
+	apptID := seedProactiveAppointment(t, shop, stylistID, custID, startsAt, "pending", true)
+	payload, _ := json.Marshal(map[string]any{"appointment_id": apptID, "staff_id": stylistID, "starts_at": startsAt, "ends_at": startsAt.Add(time.Hour)})
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventAppointmentSelfBooked, "self:"+apptID.String(),
+		storeai.Subject{Kind: storeai.SubjectAppointment, ID: apptID}, string(payload))
 
 	// Runner.Model 为 nil -> 证明完全零模型执行！
 	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
 
 	// 验证老板（有 booking.manage + customer.view）收到了提醒且挂载了 confirm_appointment 待确认草稿；无权员工没有收到草稿。
+	requireReminderDraft(t, shop, shop.Res.OwnerID, storeai.SubjectAppointment, apptID, "confirm_appointment", "pending")
 	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		ownerRem, err := q.GetReminderTopicParent(ctx, dbgen.GetReminderTopicParentParams{
-			StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID, SubjectKind: storeai.SubjectAppointment, SubjectID: apptID,
-		})
-		if err != nil {
-			t.Fatalf("expected reminder for owner: %v", err)
-		}
-		drafts, err := q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{
-			StoreID: shop.Res.StoreID, ReminderIds: []uuid.UUID{ownerRem},
-		})
-		if err != nil {
-			return err
-		}
-		if len(drafts) != 1 || drafts[0].Operation != "confirm_appointment" || drafts[0].Status != "pending" {
-			t.Fatalf("owner drafts = %+v, want 1 pending confirm_appointment", drafts)
-		}
-		allPending, err := q.ListPendingDrafts(ctx, dbgen.ListPendingDraftsParams{
-			StoreID: shop.Res.StoreID, Now: testTS(now),
-		})
+		allPending, err := q.ListPendingDrafts(ctx, dbgen.ListPendingDraftsParams{StoreID: shop.Res.StoreID, Now: testTS(now)})
 		if err != nil {
 			return err
 		}
@@ -109,37 +133,15 @@ func TestProactiveSelfBookingPreDraftAndPermissionGuard(t *testing.T) {
 }
 
 func TestLateArrivalScannerPreDraftsNoShowAndNotifiesHook(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	start := time.Date(2026, 6, 12, 10, 0, 0, 0, settings.Location)
+	start := at("2026-06-12", 10, 0)
 	now := start.Add(35 * time.Minute)
 	shop.SetNow(now)
 
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "迟到客", "phone": "13800001002"}, 200).Body["customer"].(map[string]any)["id"].(string))
-	var apptID uuid.UUID
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		row, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: shop.Res.OwnerID, CustomerID: &custID,
-			Kind: "appointment", StartsAt: testTS(start), EndsAt: testTS(start.Add(time.Hour)), Status: "confirmed", CreatedBy: &shop.Res.OwnerID,
-		})
-		if err != nil {
-			return err
-		}
-		apptID = row.ID
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.LateArrivalScan})
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventPeriodicDue, SourceKey: "late_scan:1",
-			Subject: storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID}, Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	custID := seedProactiveCustomer(t, shop, "迟到客", "13800001002")
+	apptID := seedProactiveAppointment(t, shop, shop.Res.OwnerID, custID, start, "confirmed", false)
+	emitStorePeriodic(t, shop, now, storeai.LateArrivalScan, "late_scan:1", storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID})
 
 	var mu sync.Mutex
 	var events []string
@@ -158,27 +160,7 @@ func TestLateArrivalScannerPreDraftsNoShowAndNotifiesHook(t *testing.T) {
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now.Add(time.Second) }, runner.Run, nil)
 
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		remID, err := q.GetReminderTopicParent(ctx, dbgen.GetReminderTopicParentParams{
-			StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID, SubjectKind: storeai.SubjectAppointment, SubjectID: apptID,
-		})
-		if err != nil {
-			t.Fatalf("expected late-arrival reminder: %v", err)
-		}
-		drafts, err := q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{
-			StoreID: shop.Res.StoreID, ReminderIds: []uuid.UUID{remID},
-		})
-		if err != nil {
-			return err
-		}
-		if len(drafts) != 1 || drafts[0].Operation != "mark_no_show" {
-			t.Fatalf("expected 1 mark_no_show draft attached to reminder, got %+v", drafts)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
+	requireReminderDraft(t, shop, shop.Res.OwnerID, storeai.SubjectAppointment, apptID, "mark_no_show", "")
 	mu.Lock()
 	gotEvents := append([]string(nil), events...)
 	mu.Unlock()
@@ -188,27 +170,17 @@ func TestLateArrivalScannerPreDraftsNoShowAndNotifiesHook(t *testing.T) {
 }
 
 func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	now := time.Date(2026, 6, 12, 20, 45, 0, 0, settings.Location)
+	now := at("2026-06-12", 20, 45)
 	shop.SetNow(now)
 
 	stylistID, stylistToken := shop.Hire("发型师乙", "003", "stylist-brief", shop.Role("发型师"))
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "敏感客", "phone": "13800001003"}, 200).Body["customer"].(map[string]any)["id"].(string))
+	custID := seedProactiveCustomer(t, shop, "敏感客", "13800001003")
 	shop.Call(t, shop.Owner, "add_safety_label", map[string]any{
 		"customer_id": custID, "kind": "allergy", "source": "staff_observed", "observed_on": "2026-06-12",
 	}, 200)
-
-	startsAt := time.Date(2026, 6, 12, 15, 0, 0, 0, settings.Location)
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: stylistID, CustomerID: &custID,
-			Kind: "appointment", StartsAt: testTS(startsAt), EndsAt: testTS(startsAt.Add(time.Hour)), Status: "pending", CreatedByCustomer: &custID,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedProactiveAppointment(t, shop, stylistID, custID, at("2026-06-12", 15, 0), "pending", true)
 
 	// 验证角色隔离班前简报：发型师看到本人预约与安全标签数，但不看全店待确认自助预约；老板看到全店待确认自助预约。
 	ownerCaller := shop.MustCaller(shop.Owner)
@@ -239,21 +211,7 @@ func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
 
 	// 开一张未结挂单并触发打烊清扫事件（零模型）。
 	shop.Call(t, shop.Owner, "open_order", map[string]any{"gender": "female", "designated": false, "items": []any{}}, 200)
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.EndOfDaySweep})
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventPeriodicDue, SourceKey: "eod:2026-06-12",
-			Subject: storeai.Subject{Kind: storeai.EndOfDaySweep, ID: shop.Res.StoreID}, Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	emitStorePeriodic(t, shop, now, storeai.EndOfDaySweep, "eod:2026-06-12", storeai.Subject{Kind: storeai.EndOfDaySweep, ID: shop.Res.StoreID})
 	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
 
@@ -276,34 +234,21 @@ func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
 }
 
 func TestEscalateToStoreRoutingAndCallback(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	now := time.Date(2026, 6, 12, 11, 0, 0, 0, settings.Location)
+	now := at("2026-06-12", 11, 0)
 	shop.SetNow(now)
 
 	stylistID, _ := shop.Hire("发型师丙", "004", "stylist-esc", shop.Role("发型师"))
 	orderID := uuid.MustParse(shop.Call(t, shop.Owner, "open_order", map[string]any{"gender": "male", "designated": false, "items": []any{}}, 200).Body["id"].(string))
 	convID := uuid.New()
 
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		env := storeai.EscalationEnvelope{
-			Intent: "approval_needed", SubjectKind: storeai.SubjectOrder, SubjectID: orderID,
-			Facts: map[string]any{"status": "open"}, OriginStaffID: stylistID, OriginConversationID: convID,
-		}
-		raw, _ := json.Marshal(env)
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventStaffEscalation, SourceKey: "esc:" + orderID.String(),
-			Subject: storeai.Subject{Kind: storeai.SubjectOrder, ID: orderID}, Payload: raw,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	raw, _ := json.Marshal(storeai.EscalationEnvelope{
+		Intent: "approval_needed", SubjectKind: storeai.SubjectOrder, SubjectID: orderID,
+		Facts: map[string]any{"status": "open"}, OriginStaffID: stylistID, OriginConversationID: convID,
+	})
+	emitEvent(t, shop, storeInbox(t, shop), now, storeai.EventStaffEscalation, "esc:"+orderID.String(),
+		storeai.Subject{Kind: storeai.SubjectOrder, ID: orderID}, string(raw))
 
 	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
@@ -330,80 +275,43 @@ func TestEscalateToStoreRoutingAndCallback(t *testing.T) {
 }
 
 func TestEmployeeRulesZeroLLMFastPath(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	now := time.Date(2026, 6, 12, 11, 30, 0, 0, settings.Location)
+	now := at("2026-06-12", 11, 30)
 	shop.SetNow(now)
 
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "快路径客", "phone": "13800001009"}, 200).Body["customer"].(map[string]any)["id"].(string))
-	startsAt := time.Date(2026, 6, 12, 15, 0, 0, 0, settings.Location)
-	var apptID uuid.UUID
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		row, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: shop.Res.OwnerID, CustomerID: &custID,
-			Kind: "appointment", StartsAt: testTS(startsAt), EndsAt: testTS(startsAt.Add(time.Hour)), Status: "pending", CreatedByCustomer: &custID,
-		})
-		if err != nil {
-			return err
-		}
-		apptID = row.ID
-		_, err = storeai.CreateRequest(ctx, q, now, storeai.CreateRequestInput{
-			StoreID: shop.Res.StoreID, ToStaffID: shop.Res.OwnerID, Kind: "review",
-			Subject: storeai.Subject{Kind: storeai.SubjectAppointment, ID: apptID},
-			Options: []string{"confirmed", "cancelled"},
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	custID := seedProactiveCustomer(t, shop, "快路径客", "13800001009")
+	apptID := seedProactiveAppointment(t, shop, shop.Res.OwnerID, custID, at("2026-06-12", 15, 0), "pending", true)
+	createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: shop.Res.OwnerID, Kind: "review",
+		Subject: storeai.Subject{Kind: storeai.SubjectAppointment, ID: apptID},
+		Options: []string{"confirmed", "cancelled"},
+	})
 
 	// 传入一个调用即失败的假模型，验证员工收件箱对标准预约 review 走零模型快路径且自动预起草 confirm_appointment。
 	runner := &storeai.Runner{
 		Registry: shop.Registry,
 		Model: func() ai.Model {
-			return panicModel{t: t}
+			return aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+				t.Fatal("LLM must not be called on zero-LLM employee fast-path")
+				return ai.Message{}, nil
+			})
 		},
 	}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
 
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		remID, err := q.GetReminderTopicParent(ctx, dbgen.GetReminderTopicParentParams{
-			StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID, SubjectKind: storeai.SubjectAppointment, SubjectID: apptID,
-		})
-		if err != nil {
-			t.Fatalf("expected employee fast-path reminder: %v", err)
-		}
-		drafts, err := q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{
-			StoreID: shop.Res.StoreID, ReminderIds: []uuid.UUID{remID},
-		})
-		if err != nil {
-			return err
-		}
-		if len(drafts) != 1 || drafts[0].Operation != "confirm_appointment" {
-			t.Fatalf("expected 1 confirm_appointment draft from employee fast-path, got %+v", drafts)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-type panicModel struct{ t *testing.T }
-
-func (m panicModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	m.t.Fatal("LLM must not be called on zero-LLM employee fast-path")
-	return ai.Message{}, nil
+	requireReminderDraft(t, shop, shop.Res.OwnerID, storeai.SubjectAppointment, apptID, "confirm_appointment", "")
 }
 
 func TestRevisitNotNeededExtendedCooldownRejectsAssign(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	day0 := time.Date(2026, 6, 1, 10, 0, 0, 0, settings.Location)
+	day0 := at("2026-06-01", 10, 0)
 	// 默认冷却 30 天；第 40 天仍在 not_needed 的 2 倍（60 天）冷却期内。
 	day40 := day0.AddDate(0, 0, 40)
 	shop.SetNow(day40)
 
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "婉拒客", "phone": "13800001010"}, 200).Body["customer"].(map[string]any)["id"].(string))
+	custID := seedProactiveCustomer(t, shop, "婉拒客", "13800001010")
 	notNeeded := "not_needed"
 	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		revID, err := q.InsertRevisit(ctx, dbgen.InsertRevisitParams{
@@ -424,96 +332,42 @@ func TestRevisitNotNeededExtendedCooldownRejectsAssign(t *testing.T) {
 
 	// 触发一次回访运行，尝试把该顾客重新列入今日回访清单，应被 2 倍冷却期规则拒绝。
 	var toolResult string
-	turn := 0
-	model := funcModel(func(_ context.Context, msgs []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		turn++
-		if turn == 1 {
+	model := aitest.NewModel(func(_ context.Context, call int, msgs []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if call == 1 {
 			raw, _ := json.Marshal(map[string]any{
 				"staff_id": shop.Res.OwnerID, "customer_id": custID,
 				"reason": storeai.RevisitReasonLapsed, "script": "{称呼}您好，好久不见！",
 			})
-			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "assign_revisit", Arguments: string(raw)}}}, nil
+			return aitest.ToolCall("c1", "assign_revisit", string(raw)), nil
 		}
 		for _, m := range msgs {
 			if m.Role == ai.RoleTool && m.ToolCallID == "c1" {
 				toolResult = m.Content
 			}
 		}
-		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c2", Name: "finish", Arguments: `{"status":"closed"}`}}}, nil
+		return aitest.ToolCall("c2", "finish", `{"status":"closed"}`), nil
 	})
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.RevisitList})
-		_, err = storeai.Emit(ctx, q, day40, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventPeriodicDue, SourceKey: "revisit:day40", Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	emitStorePeriodic(t, shop, day40, storeai.RevisitList, "revisit:day40", storeai.Subject{})
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return model }}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return day40 }, runner.Run, nil)
 
 	const wantMsg = "这位顾客上次反馈不需要，延长冷却期内不再列"
-	if toolResult == "" || !containsStr(toolResult, wantMsg) {
+	if !strings.Contains(toolResult, wantMsg) {
 		t.Fatalf("assign_revisit tool result = %q, want substring %q", toolResult, wantMsg)
 	}
 }
 
-type funcModel func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error)
-
-func (f funcModel) Chat(ctx context.Context, msgs []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	return f(ctx, msgs, tools)
-}
-
-func containsStr(s, sub string) bool {
-	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
-}
-
 // 验证 runDispatcher 与 executePreDrafts 接到 DefaultInboxHub 后按 (tenantID, storeID, staffID) 严格隔离推送。
 func TestProactiveInboxNotifyTenantIsolation(t *testing.T) {
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	start := time.Date(2026, 6, 12, 10, 0, 0, 0, settings.Location)
+	start := at("2026-06-12", 10, 0)
 	now := start.Add(35 * time.Minute)
 	shop.SetNow(now)
 
-	custID := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "隔离客", "phone": "13800001099"}, 200).Body["customer"].(map[string]any)["id"].(string))
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := q.CreateAppointment(ctx, dbgen.CreateAppointmentParams{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: shop.Res.OwnerID, CustomerID: &custID,
-			Kind: "appointment", StartsAt: testTS(start), EndsAt: testTS(start.Add(time.Hour)), Status: "confirmed", CreatedBy: &shop.Res.OwnerID,
-		})
-		if err != nil {
-			return err
-		}
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.LateArrivalScan})
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventPeriodicDue, SourceKey: "late_scan:iso",
-			Subject: storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID}, Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	custID := seedProactiveCustomer(t, shop, "隔离客", "13800001099")
+	seedProactiveAppointment(t, shop, shop.Res.OwnerID, custID, start, "confirmed", false)
+	emitStorePeriodic(t, shop, now, storeai.LateArrivalScan, "late_scan:iso", storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID})
 
 	// 订阅 4 个通道：目标本人、同店同人但跨租户、同租户同人但跨门店、同租户同店但其他员工。
 	ownerCh, cancelOwner := storeai.DefaultInboxHub.Subscribe(shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
@@ -565,27 +419,12 @@ func TestRunEmitsStandardOTelSessionAndZeroPIIUserID(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	t.Cleanup(aitrace.Install(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)), false))
 
-	shop := optest.OpenShop(t)
+	shop := open(t)
 	ctx := context.Background()
-	now := time.Date(2026, 6, 12, 11, 0, 0, 0, settings.Location)
+	now := at("2026-06-12", 11, 0)
 	shop.SetNow(now)
 
-	if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		inbox, err := storeai.EnsureInbox(ctx, q, shop.Res.StoreID, nil)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{"periodic_key": storeai.LateArrivalScan})
-		_, err = storeai.Emit(ctx, q, now, storeai.EmitInput{
-			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
-			Kind: storeai.EventPeriodicDue, SourceKey: "late_scan:otel",
-			Subject: storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID}, Payload: payload,
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
+	emitStorePeriodic(t, shop, now, storeai.LateArrivalScan, "late_scan:otel", storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID})
 	runner := &storeai.Runner{Registry: shop.Registry, Model: nil}
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now }, runner.Run, nil)
 

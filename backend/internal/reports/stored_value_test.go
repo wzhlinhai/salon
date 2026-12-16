@@ -166,12 +166,7 @@ func TestStoredValueReportDaysAndInvariants(t *testing.T) {
 
 func TestStoredValueColumnCoversEveryLedgerKind(t *testing.T) {
 	f := open(t)
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	var def string
-	if err := tx.QueryRow(t.Context(), `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='card_ledger_kind_check' AND conrelid='card_ledger'::regclass`).Scan(&def); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	def := dbtest.QueryScalar[string](t, f.Pool, f.Res.TenantID, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='card_ledger_kind_check' AND conrelid='card_ledger'::regclass`)
 	kinds := regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(def, -1)
 	if len(kinds) < 11 {
 		t.Fatalf("constraint = %s", def)

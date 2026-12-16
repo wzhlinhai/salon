@@ -2,7 +2,6 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -77,16 +77,7 @@ func snapshotTx(t *testing.T, tx pgx.Tx) string {
 	return dbtest.SnapshotTx(t, tx, "orders", "order_items", "order_item_positions", "customers", "audit_log", "settings_snapshots")
 }
 
-func (s *fixture) otherStore() uuid.UUID {
-	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	store, err := dbgen.New(tx).CreateStore(context.Background(), dbgen.CreateStoreParams{TenantID: s.Res.TenantID, Name: "别店"})
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	dbtest.Commit(s.t, tx)
-	return store.ID
-}
+func (s *fixture) otherStore() uuid.UUID { return s.OtherStore(s.t, "别店") }
 
 func TestOpenOrder(t *testing.T) {
 	s := open(t)
@@ -537,10 +528,7 @@ func TestDatabaseProtections(t *testing.T) {
 		t.Run("DELETE"+table, func(t *testing.T) {
 			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 			_, err := tx.Exec(context.Background(), "DELETE FROM "+table)
-			var pgErr interface{ SQLState() string }
-			if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-				t.Fatal(err)
-			}
+			dbtest.AssertSQLState(t, err, "42501")
 			if err := tx.Rollback(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -556,10 +544,7 @@ func TestDatabaseProtections(t *testing.T) {
 			if err == nil {
 				t.Fatal("invalid price source accepted")
 			}
-			var pgErr interface{ SQLState() string }
-			if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
-				t.Fatal(err)
-			}
+			dbtest.AssertSQLState(t, err, "23514")
 			_ = tx.Rollback(context.Background())
 		})
 	}
@@ -568,10 +553,7 @@ func TestDatabaseProtections(t *testing.T) {
 	if err == nil {
 		t.Fatal("order audit without customer accepted")
 	}
-	var pgErr interface{ SQLState() string }
-	if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
-		t.Fatal(err)
-	}
+	dbtest.AssertSQLState(t, err, "23514")
 }
 
 func TestCopiedPositions(t *testing.T) {
@@ -723,10 +705,7 @@ func TestItemNameConstraints(t *testing.T) {
 	}{{nil, "23502"}, {"", "23514"}} {
 		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 		_, err := tx.Exec(context.Background(), `INSERT INTO order_items (tenant_id,store_id,order_id,item_id,item_name,item_kind,price,price_source,added_by) VALUES ($1,$2,$3,$4,$5,'service',1,'standard',$6)`, s.Res.TenantID, s.Res.StoreID, opened["id"], s.item, tc.name, s.Res.OwnerID)
-		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != tc.code {
-			t.Fatal(tc, err)
-		}
+		dbtest.AssertSQLState(t, err, tc.code)
 		if err := tx.Rollback(context.Background()); err != nil {
 			t.Fatal(err)
 		}

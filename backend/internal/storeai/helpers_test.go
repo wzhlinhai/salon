@@ -44,18 +44,24 @@ func staffInbox(t *testing.T, shop *optest.Shop, staffID uuid.UUID) dbgen.AiInbo
 	return ensureInbox(t, shop, &staffID)
 }
 
-func ensureInbox(t *testing.T, shop *optest.Shop, staffID *uuid.UUID) dbgen.AiInbox {
+func inTenant[T any](t *testing.T, shop *optest.Shop, fn func(q *dbgen.Queries) (T, error)) T {
 	t.Helper()
-	var inbox dbgen.AiInbox
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+	var out T
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		var err error
-		inbox, err = storeai.EnsureInbox(context.Background(), q, shop.Res.StoreID, staffID)
+		out, err = fn(q)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return inbox
+	return out
+}
+
+func ensureInbox(t *testing.T, shop *optest.Shop, staffID *uuid.UUID) dbgen.AiInbox {
+	t.Helper()
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiInbox, error) {
+		return storeai.EnsureInbox(context.Background(), q, shop.Res.StoreID, staffID)
+	})
 }
 
 func emitEvent(t *testing.T, shop *optest.Shop, inbox dbgen.AiInbox, now time.Time, kind, sourceKey string, subject storeai.Subject, payload string) bool {
@@ -63,19 +69,12 @@ func emitEvent(t *testing.T, shop *optest.Shop, inbox dbgen.AiInbox, now time.Ti
 	if payload == "" {
 		payload = "{}"
 	}
-	var inserted bool
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		inserted, err = storeai.Emit(context.Background(), q, now, storeai.EmitInput{
+	return inTenant(t, shop, func(q *dbgen.Queries) (bool, error) {
+		return storeai.Emit(context.Background(), q, now, storeai.EmitInput{
 			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, InboxID: inbox.ID,
 			Kind: kind, SourceKey: sourceKey, Subject: subject, Payload: []byte(payload),
 		})
-		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return inserted
 }
 
 // allEvents 返回收件箱里的事件，不含每小时的 AI 告警检查事件（用 allEventsWithAlerts 取全部）。
@@ -92,16 +91,9 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 
 func allEventsWithAlerts(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInboxEvent {
 	t.Helper()
-	var events []dbgen.AiInboxEvent
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		events, err = q.ListInboxEvents(context.Background(), inboxID)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) ([]dbgen.AiInboxEvent, error) {
+		return q.ListInboxEvents(context.Background(), inboxID)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return events
 }
 
 // allTimers 返回收件箱里的定时器，不含门店收件箱每轮自动建的回访清单和工资锁定前检查定时器、每个收件箱每天一个的夜间整理定时器、门店收件箱每小时一个的 AI 告警检查定时器；回访清单那个用 revisitTimer 取。
@@ -118,16 +110,9 @@ func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 
 func rawTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTimer {
 	t.Helper()
-	var timers []dbgen.AiTimer
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		timers, err = q.ListTimers(context.Background(), inboxID)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) ([]dbgen.AiTimer, error) {
+		return q.ListTimers(context.Background(), inboxID)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return timers
 }
 
 // allSessions 返回收件箱里的会话，不含 AI 告警检查留下的运行记录（用 allSessionsWithAlerts 取全部）。
@@ -150,46 +135,25 @@ func allSessions(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiS
 
 func allSessionsWithAlerts(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiSession {
 	t.Helper()
-	var sessions []dbgen.AiSession
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		sessions, err = q.ListSessions(context.Background(), inboxID)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) ([]dbgen.AiSession, error) {
+		return q.ListSessions(context.Background(), inboxID)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sessions
 }
 
 func outboxRows(t *testing.T, shop *optest.Shop, recipientID uuid.UUID) []dbgen.AiOutbox {
 	t.Helper()
-	var rows []dbgen.AiOutbox
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		rows, err = q.ListOutboxForRecipient(context.Background(), dbgen.ListOutboxForRecipientParams{
+	return inTenant(t, shop, func(q *dbgen.Queries) ([]dbgen.AiOutbox, error) {
+		return q.ListOutboxForRecipient(context.Background(), dbgen.ListOutboxForRecipientParams{
 			StoreID: shop.Res.StoreID, RecipientID: recipientID,
 		})
-		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
 }
 
 func requestByID(t *testing.T, shop *optest.Shop, id uuid.UUID) dbgen.AiRequest {
 	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = q.GetRequest(context.Background(), id)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiRequest, error) {
+		return q.GetRequest(context.Background(), id)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
 }
 
 func runOnce(t *testing.T, shop *optest.Shop, now time.Time, run storeai.RunFunc) {
@@ -208,18 +172,12 @@ func noRun(context.Context, storeai.RunInput) (storeai.RunResult, error) {
 
 func insertOutbox(t *testing.T, shop *optest.Shop, recipientID uuid.UUID, tier string, subject storeai.Subject, body, status string, parentID *uuid.UUID, sentAt, readAt, withdrawnAt *time.Time) uuid.UUID {
 	t.Helper()
-	var id uuid.UUID
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	err := tx.QueryRow(context.Background(), `
-		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,parent_id,body,status,queued_at,sent_at,read_at,withdrawn_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-		shop.Res.TenantID, shop.Res.StoreID, recipientID, tier, subject.Kind, subject.ID, parentID, body, status,
-		at("2026-11-27", 8, 0), sentAt, readAt, withdrawnAt).Scan(&id)
-	if err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Commit(t, tx)
+	id := uuid.New()
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `
+		INSERT INTO ai_outbox (id,tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,parent_id,body,status,queued_at,sent_at,read_at,withdrawn_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		id, shop.Res.TenantID, shop.Res.StoreID, recipientID, tier, subject.Kind, subject.ID, parentID, body, status,
+		at("2026-11-27", 8, 0), sentAt, readAt, withdrawnAt)
 	return id
 }
 

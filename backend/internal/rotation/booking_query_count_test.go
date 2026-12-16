@@ -1,12 +1,10 @@
 package rotation_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
@@ -21,28 +19,17 @@ func TestAssignTurnOccupancyQueryCount(t *testing.T) {
 	for _, member := range s.members {
 		s.call("join_rotation", map[string]any{"queue_id": longID, "staff_id": member}, 200)
 	}
-	counter := &rotationQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(s.Now())
 	caller := s.MustCaller(s.Owner)
 	counts := []int64{}
 	for _, queueID := range []uuid.UUID{s.queue, longID} {
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.HTTP(t, &caller, "assign_turn", map[string]any{"queue_id": queueID})
 		if r.Status != 200 {
 			t.Fatal(queueID, r)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("assign_turn query count grew with waiting staff: %v", counts)

@@ -59,12 +59,7 @@ func TestConsumeLaborMigrationDown(t *testing.T) {
 		t.Fatal(rows, cols)
 	}
 	for _, override := range []map[string]any{{"kind": "consume", "method": "count_paid"}, {"kind": "labor", "method": "labor"}} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		var source string
-		if err := tx.QueryRow(context.Background(), "SELECT id::text FROM performance_entries WHERE reverses_id IS NULL LIMIT 1").Scan(&source); err != nil {
-			t.Fatal(err)
-		}
-		dbtest.Rollback(t, tx)
+		source := dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, "SELECT id::text FROM performance_entries WHERE reverses_id IS NULL LIMIT 1")
 		s.cloneRefused("performance_entries", source, override, "23514")
 	}
 }

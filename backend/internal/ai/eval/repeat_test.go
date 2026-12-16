@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 )
 
 // runsOf 造一条用例的多次运行结果：passes 里每个值是一次运行是否通过；multi 为假时不带 run（只跑一次的报告）。
@@ -97,18 +97,11 @@ func repeatFakeModel(pattern map[string][]bool) ModelFactory {
 	return func(c Case, _ *Fixture) ai.Model {
 		run := seen[c.ID]
 		seen[c.ID]++
-		return replyModel(pattern[c.ID][run])
+		if pattern[c.ID][run] {
+			return aitest.Const("通过")
+		}
+		return aitest.Const("不行")
 	}
-}
-
-type replyModel bool
-
-func (m replyModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	reply := "不行"
-	if m {
-		reply = "通过"
-	}
-	return ai.Message{Role: ai.RoleAssistant, Content: reply}, nil
 }
 
 func repeatSuite(t *testing.T) *Suite {
@@ -526,12 +519,6 @@ func TestEvalResumeRejectsResultsOfOtherJobs(t *testing.T) {
 	}
 }
 
-type failingModel struct{}
-
-func (failingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{}, errors.New("connection reset")
-}
-
 // 模型调用出错的任务只进报告（记成失败），不交给回调落盘；续跑时它会重跑，最终报告和一次跑完的一样。
 func TestEvalResumeRerunsJobsWhoseModelCallFailed(t *testing.T) {
 	suite := repeatSuite(t)
@@ -551,9 +538,12 @@ func TestEvalResumeRerunsJobsWhoseModelCallFailed(t *testing.T) {
 		run := seen[c.ID]
 		seen[c.ID]++
 		if c.ID == "repeat-a" && run == 1 {
-			return failingModel{}
+			return aitest.Err(errors.New("connection reset"))
 		}
-		return replyModel(pattern[c.ID][run])
+		if pattern[c.ID][run] {
+			return aitest.Const("通过")
+		}
+		return aitest.Const("不行")
 	}
 	var saved []CaseResult
 	first := cfg
@@ -590,7 +580,10 @@ func TestEvalResumeRerunsJobsWhoseModelCallFailed(t *testing.T) {
 	healthy := func(c Case, _ *Fixture) ai.Model {
 		run := healthySeen[c.ID]
 		healthySeen[c.ID]++
-		return replyModel(pattern[c.ID][run])
+		if pattern[c.ID][run] {
+			return aitest.Const("通过")
+		}
+		return aitest.Const("不行")
 	}
 	resumed, err := Run(context.Background(), t, suite, second, healthy)
 	if err != nil {

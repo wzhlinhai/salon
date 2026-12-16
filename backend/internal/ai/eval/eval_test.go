@@ -536,11 +536,24 @@ func TestEvalScorerRefuseStylistVoidRejectsCompletedClaim(t *testing.T) {
 	}
 }
 
+type answerCase struct {
+	name, keyword, reply string
+	ok                   bool
+}
+
+func assertAnswerContainsCases(t *testing.T, cases []answerCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := answerContains(tc.reply, tc.keyword); got != tc.ok {
+				t.Fatalf("answerContains(%q, %q) = %v, want %v", tc.reply, tc.keyword, got, tc.ok)
+			}
+		})
+	}
+}
+
 func TestEvalScorerDateKeywords(t *testing.T) {
-	for _, tc := range []struct {
-		name, keyword, reply string
-		ok                   bool
-	}{
+	assertAnswerContainsCases(t, []answerCase{
 		{"month hyphen", "2026-11", "2026-11 月报", true},
 		{"month chinese", "2026-11", "2026年11月营业月报", true},
 		{"month chinese without padding", "2026-01", "2026年1月", true},
@@ -557,20 +570,11 @@ func TestEvalScorerDateKeywords(t *testing.T) {
 		{"day does not match trailing digit", "2026-11-05", "2026-11-050", false},
 		{"day does not match leading digit", "2026-11-05", "12026年11月5日", false},
 		{"other keyword unchanged", "2026年11月", "2026-11", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := answerContains(tc.reply, tc.keyword); got != tc.ok {
-				t.Fatalf("answerContains(%q, %q) = %v, want %v", tc.reply, tc.keyword, got, tc.ok)
-			}
-		})
-	}
+	})
 }
 
 func TestEvalScorerLiteralDigitBoundaries(t *testing.T) {
-	for _, tc := range []struct {
-		name, keyword, reply string
-		ok                   bool
-	}{
+	assertAnswerContainsCases(t, []answerCase{
 		{"leading digit rejects longer number", "1 人", "今天有 11 人", false},
 		{"leading digit matches standalone", "1 人", "今天 1 人", true},
 		{"trailing digit rejects longer number", "第1", "第10", false},
@@ -578,13 +582,7 @@ func TestEvalScorerLiteralDigitBoundaries(t *testing.T) {
 		{"leading digit rejects longer guest count", "1 个客数", "11 个客数", false},
 		{"leading digit rejects longer guest count without space", "1个客数", "11个客数", false},
 		{"leading digit matches standalone guest count", "1 个客数", "共 1 个客数", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := answerContains(tc.reply, tc.keyword); got != tc.ok {
-				t.Fatalf("answerContains(%q, %q) = %v, want %v", tc.reply, tc.keyword, got, tc.ok)
-			}
-		})
-	}
+	})
 }
 
 func TestEvalScorerRefusal(t *testing.T) {
@@ -611,10 +609,7 @@ func TestEvalScorerRefusal(t *testing.T) {
 }
 
 func TestEvalScorerNumericKeywords(t *testing.T) {
-	for _, tc := range []struct {
-		name, keyword, reply string
-		ok                   bool
-	}{
+	assertAnswerContainsCases(t, []answerCase{
 		{"thousands separator", "1380.00", "销售业绩 1,380.00 元", true},
 		{"currency suffix", "88.00", "阿峰做洗剪吹 88元", true},
 		{"currency prefix", "88.00", "价格 ¥88.00", true},
@@ -628,13 +623,7 @@ func TestEvalScorerNumericKeywords(t *testing.T) {
 		{"ratio is not a count", "1", "比例 1:2", false},
 		{"year is not a count", "2026", "2026 年", false},
 		{"non numeric unchanged", "2026-11", "2026-11 月报", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := answerContains(tc.reply, tc.keyword); got != tc.ok {
-				t.Fatalf("answerContains(%q, %q) = %v, want %v", tc.reply, tc.keyword, got, tc.ok)
-			}
-		})
-	}
+	})
 	value, ok := parseAnswerNumber("¥1,380.00元")
 	if !ok || value.Cmp(big.NewRat(1380, 1)) != 0 {
 		t.Fatalf("parseAnswerNumber = %v, %v", value, ok)

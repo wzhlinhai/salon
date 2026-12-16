@@ -16,12 +16,11 @@ import (
 func TestAIMemoryCoreMigrationUpAndDown(t *testing.T) {
 	s := optest.OpenShop(t)
 	var inboxID uuid.UUID
-	err := db.InTenant(t.Context(), s.Pool, s.Res.TenantID, func(q *dbgen.Queries) error {
+	if err := db.InTenant(t.Context(), s.Pool, s.Res.TenantID, func(q *dbgen.Queries) error {
 		inbox, err := storeai.EnsureInbox(t.Context(), q, s.Res.StoreID, nil)
 		inboxID = inbox.ID
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func() error {
@@ -29,21 +28,19 @@ func TestAIMemoryCoreMigrationUpAndDown(t *testing.T) {
 			s.Res.TenantID, s.Res.StoreID, inboxID)
 		return err
 	}
-	if err := insert(); err != nil {
-		t.Fatalf("after up: core.md rejected: %v", err)
-	}
-	dbtest.MigrateDownTo(t, s.Pool, 101)
-	var rows int
-	if err := s.Pool.QueryRow(t.Context(), `SELECT count(*) FROM ai_memory_files WHERE path = 'core.md'`).Scan(&rows); err != nil || rows != 0 {
-		t.Fatalf("after down: core.md rows = %d (%v), want none", rows, err)
-	}
-	if err := insert(); err == nil {
-		t.Fatal("after down: core.md was accepted")
-	}
-	if err := db.MigrateUp(t.Context(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
-	if err := insert(); err != nil {
-		t.Fatalf("after re-up: core.md rejected: %v", err)
-	}
+	assertMigrationRoundTrip(t, s.Pool, 101,
+		func() {
+			if err := insert(); err != nil {
+				t.Fatalf("core.md rejected: %v", err)
+			}
+		},
+		func() {
+			if rows := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_memory_files", "path = 'core.md'"); rows != 0 {
+				t.Fatalf("after down: core.md rows = %d, want none", rows)
+			}
+			if err := insert(); err == nil {
+				t.Fatal("after down: core.md was accepted")
+			}
+		},
+	)
 }

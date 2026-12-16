@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
@@ -734,12 +735,7 @@ func TestGroupbuyVoidRelink(t *testing.T) {
 		t.Fatal(r)
 	}
 	paid := e.checkout(next, cash("100.00"))
-	tx := dbtest.AppTx(t, e.Pool, e.Res.TenantID)
-	var payments int
-	if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM order_payments WHERE coupon_redemption_id=$1 AND method='groupbuy'", c.id).Scan(&payments); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	payments := dbtest.QueryScalar[int](t, e.Pool, e.Res.TenantID, "SELECT count(*) FROM order_payments WHERE coupon_redemption_id=$1 AND method='groupbuy'", c.id)
 	if payments != 2 || paid["status"] != "paid" || e.redemption(c)["order_payment_id"] == nil {
 		t.Fatal(payments, paid, e.redemption(c))
 	}

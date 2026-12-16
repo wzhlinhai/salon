@@ -1,12 +1,9 @@
 package settings_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -18,21 +15,11 @@ func TestGuestCountSetting(t *testing.T) {
 			t.Fatal(d)
 		}
 	}
-	r := s.change(s.owner, settings.KeyGuestCountSplit, "bad", day(0), 409)
-	if r.Detail() != "客数归属的做法无效" {
+	if r := s.change(s.owner, settings.KeyGuestCountSplit, "bad", day(0), 409); r.Detail() != "客数归属的做法无效" {
 		t.Fatal(r)
 	}
 	s.change(s.owner, settings.KeyGuestCountSplit, "equal", day(0), 200)
-	if err := db.InTenant(context.Background(), s.Pool, s.Res.TenantID, func(q *dbgen.Queries) error {
-		rules, err := settings.Effective(context.Background(), q, s.Res.StoreID, settings.Date(time.Now()))
-		if err != nil {
-			return err
-		}
-		if rules.GuestCountSplit() != "equal" {
-			t.Fatal(rules.GuestCountSplit())
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if got := s.effective(settings.Date(time.Now())).GuestCountSplit(); got != "equal" {
+		t.Fatal(got)
 	}
 }

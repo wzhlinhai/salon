@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
@@ -101,28 +98,9 @@ func TestImportOperationsAndAIChannel(t *testing.T) {
 	}
 }
 
-type queryCounter struct{ all atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestImportReadQueryCount(t *testing.T) {
 	f := open(t)
-	counter := &queryCounter{}
-	cfg := f.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, f.Pool)
 	smallData := workbook(t,
 		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "", "", ""}},
 		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
@@ -151,29 +129,29 @@ func TestImportReadQueryCount(t *testing.T) {
 	largeID := large.Body["id"].(string)
 	countSmall := 0
 	countLarge := 0
-	counter.all.Store(0)
+	counter.Reset()
 	if r := app.HTTPWithToken(t, f.Owner, "get_import_batch", map[string]any{"batch_id": smallID}); r.Status != http.StatusOK {
 		t.Fatal(r.Status, r.Body)
 	}
-	countSmall = int(counter.all.Load())
-	counter.all.Store(0)
+	countSmall = int(counter.Count())
+	counter.Reset()
 	if r := app.HTTPWithToken(t, f.Owner, "get_import_batch", map[string]any{"batch_id": largeID}); r.Status != http.StatusOK {
 		t.Fatal(r.Status, r.Body)
 	}
-	countLarge = int(counter.all.Load())
+	countLarge = int(counter.Count())
 	if countSmall != countLarge {
 		t.Fatalf("get query count: 1 row=%d, 50 rows=%d", countSmall, countLarge)
 	}
 	// list 的查询数不随批次数增长。
-	counter.all.Store(0)
+	counter.Reset()
 	app.HTTPWithToken(t, f.Owner, "list_import_batches", map[string]any{})
-	first := counter.all.Load()
+	first := counter.Count()
 	for range 10 {
 		f.upload(f.Owner, smallData, "more.xlsx")
 	}
-	counter.all.Store(0)
+	counter.Reset()
 	app.HTTPWithToken(t, f.Owner, "list_import_batches", map[string]any{})
-	second := counter.all.Load()
+	second := counter.Count()
 	if first != second {
 		t.Fatalf("list query count: 2 batches=%d, 12 batches=%d", first, second)
 	}

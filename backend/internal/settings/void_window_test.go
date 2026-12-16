@@ -1,11 +1,10 @@
 package settings_test
 
 import (
-	"context"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"testing"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 func TestVoidWindowSetting(t *testing.T) {
@@ -22,11 +21,7 @@ func TestVoidWindowSetting(t *testing.T) {
 		}
 	}
 	s.change(s.owner, settings.KeyVoidWindowMinutes, 60, day(0), 200)
-	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
-		r, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
-		if err == nil && r.VoidWindowMinutes() != 60 {
-			t.Fatal(r)
-		}
-		return err
-	})
+	if got := s.effective(settings.Date(time.Now())).VoidWindowMinutes(); got != 60 {
+		t.Fatal(got)
+	}
 }

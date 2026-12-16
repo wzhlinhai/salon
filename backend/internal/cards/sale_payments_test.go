@@ -130,13 +130,9 @@ func TestCountCardPaymentsUseCountsValue(t *testing.T) {
 	}
 	in["payments"] = cashPayment("123.40")
 	card := s.call("open_card", in, 200)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var ledger uuid.UUID
 	var amount string
-	if err := tx.QueryRow(context.Background(), `SELECT l.id, sp.amount::text FROM card_ledger l JOIN sale_payments sp ON sp.card_ledger_id=l.id WHERE l.card_id=$1 AND l.kind='open'`, card["id"]).Scan(&ledger, &amount); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, `SELECT l.id, sp.amount::text FROM card_ledger l JOIN sale_payments sp ON sp.card_ledger_id=l.id WHERE l.card_id=$1 AND l.kind='open'`, []any{card["id"]}, &ledger, &amount)
 	if amount != "123.40" {
 		t.Fatal(amount)
 	}

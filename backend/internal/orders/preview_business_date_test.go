@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 )
@@ -33,16 +34,7 @@ func TestPreviewCheckoutBusinessDateQueries(t *testing.T) {
 	card := s.paymentCard(s.paymentType("余额卡", nil), "100", "0")
 	order := s.customerOrder(s.checkoutLine())
 	counter := &previewDayCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	app := optest.New(t, pool)
 	for _, ch := range app.Channels() {
 		for _, mode := range []string{"none", "explicit", "auto"} {

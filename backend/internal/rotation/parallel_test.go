@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -79,11 +80,11 @@ func TestAssignWhileServing(t *testing.T) {
 	}
 	s.assertTurn(a, "serving", 1, 2)
 	// 带员工但不是点客，服务中仍然拒绝。
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": false}), 409, "员工当前不能接客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": false}), 409, "员工当前不能接客")
 	s.assertTurn(a, "serving", 1, 2)
 	// 非 waiting 且非 serving 的状态，点客也不能接。
 	s.call("cover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[2]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[2], "designated": true}), 409, "员工当前不能接客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[2], "designated": true}), 409, "员工当前不能接客")
 }
 
 func TestParallelServingCountsAsOneTurn(t *testing.T) {
@@ -171,7 +172,7 @@ func TestParallelLinkedOrder(t *testing.T) {
 	closed := s.openFor(s.members[1], false, s.item)
 	s.pay(closed, "100")
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "designated": true, "order_id": closed}), 409, "只能对未结账未撤单的单接客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "designated": true, "order_id": closed}), 409, "只能对未结账未撤单的单接客")
 }
 
 func TestParallelLinkedOrderClosesFirst(t *testing.T) {
@@ -276,7 +277,7 @@ func TestParallelRejectsOrderAlreadyServing(t *testing.T) {
 	order := s.openFor(a, false, s.item)
 	s.assign(a, false, order)
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": order}), 409, "这张单已经在他手上，不用再点客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": order}), 409, "这张单已经在他手上，不用再点客")
 	if s.snapshot() != before {
 		t.Fatal("rejected assignment changed data")
 	}

@@ -4,15 +4,12 @@ import (
 	"context"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/money"
@@ -232,9 +229,7 @@ func TestRecordServiceScope(t *testing.T) {
 func TestRecordServiceAfterSealedDay(t *testing.T) {
 	s := open(t)
 	o := s.paid(s.order(s.service, s.customer))
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO store_sealings (tenant_id, store_id, sealed_through) VALUES ($1, $2, $3)", s.Res.TenantID, s.Res.StoreID, mustDate(t, o["business_date"].(string)))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "INSERT INTO store_sealings (tenant_id, store_id, sealed_through) VALUES ($1, $2, $3)", s.Res.TenantID, s.Res.StoreID, mustDate(t, o["business_date"].(string)))
 	if r := s.record(id(o["id"]), id(line(o)["id"]), str("封账后补记"), nil, nil); r.Status != 200 {
 		t.Fatal(r)
 	}
@@ -437,14 +432,6 @@ func TestListServiceHistoryPagination(t *testing.T) {
 	}
 }
 
-type historyQueryCounter struct{ all atomic.Int64 }
-
-func (c *historyQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*historyQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestListServiceHistoryQueryCount(t *testing.T) {
 	s := open(t)
 	one := s.paid(s.order(s.service, s.customer))
@@ -456,33 +443,14 @@ func TestListServiceHistoryQueryCount(t *testing.T) {
 		o = s.paid(o)
 		s.record(id(o["id"]), id(line(o)["id"]), str("多行"), nil, nil)
 	}
-	counter := &historyQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for _, customer := range []uuid.UUID{s.customer, manyCustomer} {
-			counter.all.Store(0)
-			r := ch.Call(t, caller, "list_service_history", map[string]any{"customer_id": customer})
-			if r.Status != 200 || len(r.Body["items"].([]any)) == 0 {
-				t.Fatal(ch.Name, r)
+	s.AssertQueryCountEqual(t, "list_service_history",
+		map[string]any{"customer_id": s.customer},
+		map[string]any{"customer_id": manyCustomer},
+		func(_ int, r optest.Result) {
+			if len(r.Body["items"].([]any)) == 0 {
+				t.Fatal(r)
 			}
-			counts = append(counts, counter.all.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, "query count grew with service history rows", counts)
-		}
-	}
+		})
 }
 
 func (s *shop) otherStoreCustomer() uuid.UUID {

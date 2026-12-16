@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
@@ -39,24 +38,12 @@ func insertDraft(t *testing.T, shop *optest.Shop, initiator uuid.UUID, operation
 
 func draftReminderID(t *testing.T, shop *optest.Shop, id uuid.UUID) *uuid.UUID {
 	t.Helper()
-	var reminderID *uuid.UUID
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
-	if err := tx.QueryRow(context.Background(), `SELECT reminder_id FROM ai_drafts WHERE id = $1`, id).Scan(&reminderID); err != nil {
-		t.Fatal(err)
-	}
-	return reminderID
+	return dbtest.QueryScalar[*uuid.UUID](t, shop.Pool, shop.Res.TenantID, `SELECT reminder_id FROM ai_drafts WHERE id = $1`, id)
 }
 
 func draftCount(t *testing.T, shop *optest.Shop) int {
 	t.Helper()
-	var n int
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
-	if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_drafts`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_drafts", "")
 }
 
 func TestMyReminderDraftsOnlyVisiblePendingUnexpired(t *testing.T) {
@@ -149,15 +136,7 @@ func TestMyReminderListWithDraftsQueryCount(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	shop.SetNow(now)
 	owner := shop.Res.OwnerID
-	counter := &queryCounter{}
-	config := shop.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, shop.Pool)
 	app.SetNow(now)
 	caller := shop.MustCaller(shop.Owner)
 	addReminder := func() {
@@ -168,12 +147,13 @@ func TestMyReminderListWithDraftsQueryCount(t *testing.T) {
 		}
 	}
 	counts := []int64{}
+	reminders := 0
 	for _, total := range []int{1, 5} {
-		for counter.reminders < total {
+		for reminders < total {
 			addReminder()
-			counter.reminders++
+			reminders++
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.HTTP(t, &caller, "list_my_reminders", map[string]any{})
 		if r.Status != http.StatusOK || len(r.Body["items"].([]any)) != total {
 			t.Fatalf("list = %d %v", r.Status, r.Body)
@@ -183,7 +163,7 @@ func TestMyReminderListWithDraftsQueryCount(t *testing.T) {
 				t.Fatalf("drafts = %v", raw)
 			}
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("query count grew with reminders: %v", counts)
@@ -488,11 +468,11 @@ func TestEmployeeRunFollowUpDraftsLinkToSameTopicParent(t *testing.T) {
 		toolTurn("create_customer", draftArgs("续一")), toolTurn("remind_me", remindMeArgs(subject)), finalTurn("先到这"),
 		toolTurn("create_customer", draftArgs("续二")), finalTurn("都看了"),
 	}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		if call == 1 {
 			createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: subject})
 		}
-	}}
+	})
 	runner.Model = func() ai.Model { return model }
 	var runs atomic.Int32
 	runOnce(t, shop, now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {

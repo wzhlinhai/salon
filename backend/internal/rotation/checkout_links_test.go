@@ -132,7 +132,7 @@ func TestExplicitParallelOrderIdentity(t *testing.T) {
 	s.assign(a, false, main)
 	s.parallelAssign(a, &earlier)
 	duplicate := map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": earlier}
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", duplicate), 409, "这张单已经在他手上，不用再点客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", duplicate), 409, "这张单已经在他手上，不用再点客")
 	if len(s.eventsOf("assign_parallel")) != 1 {
 		t.Fatal("重复点客写入了事件")
 	}
@@ -142,7 +142,7 @@ func TestExplicitParallelOrderIdentity(t *testing.T) {
 	s.assertTurn(a, "serving", 1, 1)
 	s.pay(main, "100")
 	s.assertTurn(a, "serving", 1, 0)
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", duplicate), 409, "这张单已经在他手上，不用再点客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", duplicate), 409, "这张单已经在他手上，不用再点客")
 	s.pay(earlier, "100")
 	s.assertTurn(a, "waiting", 3, 0)
 	if got := s.stats(); got["total"] != float64(2) || got["rotation"] != float64(1) || got["designated"] != float64(1) {
@@ -165,7 +165,7 @@ func TestParallelMergedOrdersClaimOnce(t *testing.T) {
 	s.mergeTurns(second, third)
 	s.assertTurn(a, "serving", 1, 1)
 	s.mergeTurns(last, second)
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": last}), 409, "这张单已经在他手上，不用再点客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": a, "designated": true, "order_id": last}), 409, "这张单已经在他手上，不用再点客")
 	s.pay(first, "100")
 	s.assertTurn(a, "serving", 1, 0)
 	s.pay(last, "300")
@@ -277,7 +277,7 @@ func TestConcurrentParallelOrder(t *testing.T) {
 	if ok.Status != 200 {
 		t.Fatal(ok)
 	}
-	reject(t, duplicate, 409, "这张单已经在他手上，不用再点客")
+	optest.RequireRejected(t, duplicate, 409, "这张单已经在他手上，不用再点客")
 	s.assertTurn(a, "serving", 1, 1)
 	s.pay(second, "100")
 	s.pay(first, "100")

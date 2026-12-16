@@ -1,14 +1,13 @@
 package orders_test
 
 import (
-	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -144,33 +143,11 @@ func TestCommissionTierReadQueryCount(t *testing.T) {
 	s.tierScheme("whole", "15.00")
 	day := tierMonth()
 	s.tierCheckout("6000", day, s.Res.OwnerID)
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	for _, ch := range app.Channels() {
-		var counts []int64
-		for i := range 2 {
-			if i == 1 {
-				s.tierCheckout("5000", day.AddDate(0, 0, 1), s.Res.OwnerID)
-			}
-			counter.all.Store(0)
-			got := ch.Call(t, s.MustCaller(s.Owner), "list_commissions", tierArgs(day))
-			if got.Status != 200 || len(got.Body["entries"].([]any)) != 1 {
-				t.Fatal(got)
-			}
-			counts = append(counts, counter.all.Load())
+	s.AssertQueryCountStable(t, "list_commissions", tierArgs(day), func() {
+		s.tierCheckout("5000", day.AddDate(0, 0, 1), s.Res.OwnerID)
+	}, func(_ int, r optest.Result) {
+		if len(r.Body["entries"].([]any)) != 1 {
+			t.Fatal(r)
 		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
-		}
-	}
+	})
 }

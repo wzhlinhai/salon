@@ -19,16 +19,9 @@ import (
 
 func putReminder(t *testing.T, shop *optest.Shop, now time.Time, in storeai.PutReminderInput) dbgen.AiOutbox {
 	t.Helper()
-	var row dbgen.AiOutbox
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		row, err = storeai.PutReminder(context.Background(), q, now, in)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiOutbox, error) {
+		return storeai.PutReminder(context.Background(), q, now, in)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return row
 }
 
 func putReminderErr(shop *optest.Shop, now time.Time, in storeai.PutReminderInput) error {
@@ -111,9 +104,7 @@ func TestWithdrawRemindersAllRows(t *testing.T) {
 	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: staff, Tier: "now", Subject: subject, Body: "父"})
 	runOnce(t, shop, now, noRun)
 	putReminder(t, shop, now.Add(time.Minute), storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: staff, Tier: "now", Subject: subject, Body: "子"})
-	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.WithdrawReminders(context.Background(), q, now.Add(2*time.Minute), shop.Res.StoreID, subject)
-	}); err != nil {
+	if err := withdrawRemindersErr(shop, now.Add(2*time.Minute), shop.Res.StoreID, subject); err != nil {
 		t.Fatal(err)
 	}
 	rows := outboxRows(t, shop, staff)

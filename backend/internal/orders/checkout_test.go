@@ -2,13 +2,12 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -386,13 +385,7 @@ func TestCheckoutDatabaseProtections(t *testing.T) {
 	after := lines(s.call("checkout_orders", checkoutInput(checkoutOrder(o, payment("cash", "100"))), 200))[0].(map[string]any)
 	for _, table := range []string{"checkouts", "order_payments"} {
 		for _, command := range []string{"UPDATE " + table + " SET id=id", "DELETE FROM " + table} {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(context.Background(), command)
-			var pgErr interface{ SQLState() string }
-			if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-				t.Fatal(command, err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "42501", command)
 		}
 	}
 	unpaid := s.customerOrder()
@@ -405,13 +398,7 @@ func TestCheckoutDatabaseProtections(t *testing.T) {
 		{"UPDATE orders SET status='paid' WHERE id=$1", []any{unpaid["id"]}},
 		{"UPDATE orders SET checkout_id=$1 WHERE id=$2", []any{after["checkout_id"], unpaid["id"]}},
 	} {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		_, err := tx.Exec(context.Background(), tc.sql, tc.args...)
-		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
-			t.Fatal(tc.sql, err)
-		}
-		dbtest.Rollback(t, tx)
+		dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23514", tc.sql, tc.args...)
 	}
 }
 
@@ -440,12 +427,7 @@ func TestCheckoutMigrationDown(t *testing.T) {
 	dbtest.Rollback(t, tx)
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(context.Background(), "UPDATE orders SET gender=gender")
-	var pgErr interface{ SQLState() string }
-	if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-		t.Fatal(err)
-	}
+	dbtest.AssertSQLState(t, err, "42501")
 	dbtest.Rollback(t, tx)
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }

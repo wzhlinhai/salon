@@ -121,11 +121,11 @@ func TestNightlyTopicSkipsWhenItsSourceChangesDuringTheModelCall(t *testing.T) {
 	env.writeAuto(t, env.inbox.ID, "notes/coupon.md", "先找前台", uuid.New(), env.day)
 	env.mc.nightly = `{"topics":[{"path":"topics/coupon.md","title":"券的交办","entries":[{"note":"notes/coupon.md","text":"先找前台"}]}]}`
 	env.runner.Classifier = func() ai.Model {
-		return hookedClassifier{mc: env.mc, hook: func() {
+		return hookNightlyClassifier(env.mc, func() {
 			if _, err := env.shop.Pool.Exec(t.Context(), `UPDATE ai_memory_files SET content = '先找店长', source = 'manual' WHERE inbox_id = $1 AND path = 'notes/coupon.md'`, env.inbox.ID); err != nil {
 				t.Error(err)
 			}
-		}}
+		})
 	}
 	env.runNight(t)
 	if env.file(t, env.inbox.ID, topic).exists || env.watermark(t, env.inbox.ID) != nil {

@@ -48,65 +48,71 @@ func TestListQueuedNowOutboxFiltersTierAndDigest(t *testing.T) {
 	}
 }
 
-func TestDispatcherKeepsOnDutyRecipientOnly(t *testing.T) {
+type redirectPair struct {
+	shop           *optest.Shop
+	pos            uuid.UUID
+	a, b           uuid.UUID
+	aToken, bToken string
+	now            time.Time
+	subject        storeai.Subject
+}
+
+func newRedirectPair(t *testing.T, clockB bool) redirectPair {
+	t.Helper()
 	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, aToken := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
+	pos := createPosition(t, shop, "大工")
+	a, aToken := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &pos)
+	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &pos)
 	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, aToken, now.Add(-2*time.Hour))
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "给小李"})
-	runOnce(t, shop, now, noRun)
-	rows := outboxRows(t, shop, a)
-	if len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "给小李" {
+	if clockB {
+		clockAt(t, shop, bToken, now.Add(-time.Hour))
+	}
+	return redirectPair{shop: shop, pos: pos, a: a, b: b, aToken: aToken, bToken: bToken, now: now, subject: uniqueSubject(storeai.SubjectCouponRedemption)}
+}
+
+func (p redirectPair) putNow(t *testing.T, recipient uuid.UUID, body string) {
+	t.Helper()
+	putReminder(t, p.shop, p.now, storeai.PutReminderInput{StoreID: p.shop.Res.StoreID, RecipientID: recipient, Tier: "now", Subject: p.subject, Body: body})
+}
+
+func TestDispatcherKeepsOnDutyRecipientOnly(t *testing.T) {
+	p := newRedirectPair(t, true)
+	clockAt(t, p.shop, p.aToken, p.now.Add(-2*time.Hour))
+	p.putNow(t, p.a, "给小李")
+	runOnce(t, p.shop, p.now, noRun)
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "给小李" {
 		t.Fatalf("original rows = %+v, want one sent original", rows)
 	}
-	if rows := outboxRows(t, shop, b); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 0 {
 		t.Fatalf("on-duty colleague rows = %+v, want none", rows)
 	}
 }
 
 func TestDispatcherRedirectsToOnDutySamePosition(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "券快到期了"})
-	runOnce(t, shop, now, noRun)
-	original := outboxRows(t, shop, a)
-	if len(original) != 1 || original[0].Status != "sent" || original[0].Body != "券快到期了" {
+	p := newRedirectPair(t, true)
+	p.putNow(t, p.a, "券快到期了")
+	runOnce(t, p.shop, p.now, noRun)
+	if original := outboxRows(t, p.shop, p.a); len(original) != 1 || original[0].Status != "sent" || original[0].Body != "券快到期了" {
 		t.Fatalf("original rows = %+v, want one sent unchanged", original)
 	}
-	redirected := outboxRows(t, shop, b)
+	redirected := outboxRows(t, p.shop, p.b)
 	if len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：券快到期了" ||
-		redirected[0].SubjectID != subject.ID || redirected[0].Tier != "now" || redirected[0].ParentID != nil {
+		redirected[0].SubjectID != p.subject.ID || redirected[0].Tier != "now" || redirected[0].ParentID != nil {
 		t.Fatalf("redirected rows = %+v, want one new now row", redirected)
 	}
 }
 
 func TestDispatcherTreatsClockedOutRecipientAsOffDuty(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, aToken := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, aToken, now.Add(-2*time.Hour))
-	clockAt(t, shop, aToken, now.Add(-time.Hour))
-	clockAt(t, shop, bToken, now.Add(-30*time.Minute))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "下班了也要收"})
-	runOnce(t, shop, now, noRun)
-	original := outboxRows(t, shop, a)
-	if len(original) != 1 || original[0].Status != "sent" || original[0].Body != "下班了也要收" {
+	p := newRedirectPair(t, false)
+	clockAt(t, p.shop, p.aToken, p.now.Add(-2*time.Hour))
+	clockAt(t, p.shop, p.aToken, p.now.Add(-time.Hour))
+	clockAt(t, p.shop, p.bToken, p.now.Add(-30*time.Minute))
+	p.putNow(t, p.a, "下班了也要收")
+	runOnce(t, p.shop, p.now, noRun)
+	if original := outboxRows(t, p.shop, p.a); len(original) != 1 || original[0].Status != "sent" || original[0].Body != "下班了也要收" {
 		t.Fatalf("original rows = %+v, want one sent unchanged", original)
 	}
-	redirected := outboxRows(t, shop, b)
-	if len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：下班了也要收" {
+	if redirected := outboxRows(t, p.shop, p.b); len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：下班了也要收" {
 		t.Fatalf("redirected rows = %+v, want one copy for the clocked-out recipient", redirected)
 	}
 }
@@ -124,57 +130,44 @@ func TestDispatcherRedirectsToOnDutyManagerWithoutSamePosition(t *testing.T) {
 	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "sent" {
 		t.Fatalf("original rows = %+v, want one sent", rows)
 	}
-	redirected := outboxRows(t, shop, manager)
-	if len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：没人同岗位" {
+	if redirected := outboxRows(t, shop, manager); len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：没人同岗位" {
 		t.Fatalf("manager rows = %+v, want one copy", redirected)
 	}
 }
 
+func runRedirectWithSetting(t *testing.T, setting, body string) (redirectPair, uuid.UUID) {
+	t.Helper()
+	p := newRedirectPair(t, true)
+	manager, managerToken := hireStaff(t, p.shop, "张店长", "004", "manager", p.shop.Role("店长"), nil)
+	clockAt(t, p.shop, managerToken, p.now.Add(-time.Hour))
+	setAIOffDutySetting(t, p.shop, p.now, setting)
+	p.putNow(t, p.a, body)
+	runOnce(t, p.shop, p.now, noRun)
+	return p, manager
+}
+
 func TestDispatcherManagerSettingSkipsSamePosition(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	manager, managerToken := hireStaff(t, shop, "张店长", "004", "manager", shop.Role("店长"), nil)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	clockAt(t, shop, managerToken, now.Add(-time.Hour))
-	setAIOffDutySetting(t, shop, now, "manager")
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "只交店长"})
-	runOnce(t, shop, now, noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "sent" {
+	p, manager := runRedirectWithSetting(t, "manager", "只交店长")
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Status != "sent" {
 		t.Fatalf("original rows = %+v, want one sent", rows)
 	}
-	if rows := outboxRows(t, shop, b); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 0 {
 		t.Fatalf("same-position rows = %+v, want none under manager setting", rows)
 	}
-	redirected := outboxRows(t, shop, manager)
-	if len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：只交店长" {
+	if redirected := outboxRows(t, p.shop, manager); len(redirected) != 1 || redirected[0].Status != "sent" || redirected[0].Body != "替小李收：只交店长" {
 		t.Fatalf("manager rows = %+v, want one copy", redirected)
 	}
 }
 
 func TestDispatcherOffSettingDoesNotRedirect(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	manager, managerToken := hireStaff(t, shop, "张店长", "004", "manager", shop.Role("店长"), nil)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	clockAt(t, shop, managerToken, now.Add(-time.Hour))
-	setAIOffDutySetting(t, shop, now, "off")
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "不改送"})
-	runOnce(t, shop, now, noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "不改送" {
+	p, manager := runRedirectWithSetting(t, "off", "不改送")
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "不改送" {
 		t.Fatalf("original rows = %+v, want one sent unchanged", rows)
 	}
-	if rows := outboxRows(t, shop, b); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 0 {
 		t.Fatalf("same-position rows = %+v, want none under off", rows)
 	}
-	if rows := outboxRows(t, shop, manager); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, manager); len(rows) != 0 {
 		t.Fatalf("manager rows = %+v, want none under off", rows)
 	}
 }
@@ -184,8 +177,7 @@ func TestDispatcherDoesNotFallBackToOffDutyOwner(t *testing.T) {
 	position := createPosition(t, shop, "大工")
 	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
 	now := at("2026-11-27", 10, 0)
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "不要打扰老板"})
+	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: uniqueSubject(storeai.SubjectCouponRedemption), Body: "不要打扰老板"})
 	runOnce(t, shop, now, noRun)
 	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "sent" {
 		t.Fatalf("original rows = %+v, want one sent", rows)
@@ -196,34 +188,21 @@ func TestDispatcherDoesNotFallBackToOffDutyOwner(t *testing.T) {
 }
 
 func TestDispatcherSkipsTargetThatAlreadyHasQueuedNow(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "给小李"})
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: b, Tier: "now", Subject: subject, Body: "给小王自己"})
-	runOnce(t, shop, now, noRun)
-	rows := outboxRows(t, shop, b)
-	if len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "给小王自己" {
+	p := newRedirectPair(t, true)
+	p.putNow(t, p.a, "给小李")
+	p.putNow(t, p.b, "给小王自己")
+	runOnce(t, p.shop, p.now, noRun)
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "给小王自己" {
 		t.Fatalf("target rows = %+v, want only its own queued reminder", rows)
 	}
 }
 
 func TestDispatcherRedirectCopyThreadsUnderTargetParent(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	parentID := insertOutbox(t, shop, b, "now", subject, "之前那条", "sent", nil, &now, nil, nil)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "接话题"})
-	runOnce(t, shop, now, noRun)
-	rows := outboxRows(t, shop, b)
+	p := newRedirectPair(t, true)
+	parentID := insertOutbox(t, p.shop, p.b, "now", p.subject, "之前那条", "sent", nil, &p.now, nil, nil)
+	p.putNow(t, p.a, "接话题")
+	runOnce(t, p.shop, p.now, noRun)
+	rows := outboxRows(t, p.shop, p.b)
 	if len(rows) != 2 || rows[0].ID != parentID || rows[0].Status != "sent" {
 		t.Fatalf("target rows = %+v, want the sent parent and one copy", rows)
 	}
@@ -233,35 +212,23 @@ func TestDispatcherRedirectCopyThreadsUnderTargetParent(t *testing.T) {
 }
 
 func TestDispatcherDeduplicatesSameTargetAndSubjectInOneRound(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	c, _ := hireStaff(t, shop, "小赵", "003", "zhao01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "004", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "给小李"})
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: c, Tier: "now", Subject: subject, Body: "给小赵"})
-	runOnce(t, shop, now, noRun)
-	rows := outboxRows(t, shop, b)
-	if len(rows) != 1 || rows[0].Status != "sent" || !strings.HasPrefix(rows[0].Body, "替") {
+	p := newRedirectPair(t, true)
+	c, _ := hireStaff(t, p.shop, "小赵", "004", "zhao01", p.shop.Role("发型师"), &p.pos)
+	p.putNow(t, p.a, "给小李")
+	p.putNow(t, c, "给小赵")
+	runOnce(t, p.shop, p.now, noRun)
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 1 || rows[0].Status != "sent" || !strings.HasPrefix(rows[0].Body, "替") {
 		t.Fatalf("target rows = %+v, want one copy for two off-duty originals", rows)
 	}
 }
 
 func TestDispatcherDoesNotRedirectDailyWeeklyOrDigest(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "daily", Subject: uniqueSubject(storeai.SubjectCouponRedemption), Body: "当日"})
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "weekly", Subject: uniqueSubject(storeai.SubjectCouponRedemption), Body: "每周"})
-	insertOutbox(t, shop, a, "now", storeai.Subject{Kind: "digest", ID: uuid.New()}, "汇总", "queued", nil, nil, nil, nil)
-	runOnce(t, shop, now, noRun)
-	rows := outboxRows(t, shop, a)
+	p := newRedirectPair(t, true)
+	putReminder(t, p.shop, p.now, storeai.PutReminderInput{StoreID: p.shop.Res.StoreID, RecipientID: p.a, Tier: "daily", Subject: uniqueSubject(storeai.SubjectCouponRedemption), Body: "当日"})
+	putReminder(t, p.shop, p.now, storeai.PutReminderInput{StoreID: p.shop.Res.StoreID, RecipientID: p.a, Tier: "weekly", Subject: uniqueSubject(storeai.SubjectCouponRedemption), Body: "每周"})
+	insertOutbox(t, p.shop, p.a, "now", storeai.Subject{Kind: "digest", ID: uuid.New()}, "汇总", "queued", nil, nil, nil, nil)
+	runOnce(t, p.shop, p.now, noRun)
+	rows := outboxRows(t, p.shop, p.a)
 	if len(rows) != 3 {
 		t.Fatalf("original rows = %+v, want daily, weekly and digest untouched", rows)
 	}
@@ -270,26 +237,20 @@ func TestDispatcherDoesNotRedirectDailyWeeklyOrDigest(t *testing.T) {
 			t.Fatalf("row = %+v, want daily/weekly queued; redirect only applies to tier=now", row)
 		}
 	}
-	if rows := outboxRows(t, shop, b); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 0 {
 		t.Fatalf("target rows = %+v, want none", rows)
 	}
 }
 
 func TestDispatcherTruncatesRedirectBodyTo200Runes(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
+	p := newRedirectPair(t, true)
 	body := strings.Repeat("字", 200)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: body})
-	runOnce(t, shop, now, noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Body != body {
+	p.putNow(t, p.a, body)
+	runOnce(t, p.shop, p.now, noRun)
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Body != body {
 		t.Fatalf("original rows = %+v, want the full 200-rune body unchanged", rows)
 	}
-	rows := outboxRows(t, shop, b)
+	rows := outboxRows(t, p.shop, p.b)
 	if len(rows) != 1 || !strings.HasPrefix(rows[0].Body, "替小李收：") {
 		t.Fatalf("redirected rows = %+v, want the prefixed copy", rows)
 	}
@@ -299,80 +260,57 @@ func TestDispatcherTruncatesRedirectBodyTo200Runes(t *testing.T) {
 }
 
 func TestDispatcherSecondRoundDoesNotRedirectTheCopy(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "第一轮"})
-	runOnce(t, shop, now, noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 {
-		t.Fatalf("original rows after first round = %+v", rows)
+	p := newRedirectPair(t, true)
+	p.putNow(t, p.a, "第一轮")
+	runOnce(t, p.shop, p.now, noRun)
+	if len(outboxRows(t, p.shop, p.a)) != 1 || len(outboxRows(t, p.shop, p.b)) != 1 {
+		t.Fatalf("rows after first round = a:%+v b:%+v", outboxRows(t, p.shop, p.a), outboxRows(t, p.shop, p.b))
 	}
-	if rows := outboxRows(t, shop, b); len(rows) != 1 {
-		t.Fatalf("copy rows after first round = %+v", rows)
-	}
-	runOnce(t, shop, now.Add(time.Minute), noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 {
-		t.Fatalf("original rows after second round = %+v", rows)
-	}
-	if rows := outboxRows(t, shop, b); len(rows) != 1 {
-		t.Fatalf("copy rows after second round = %+v, want no copy of the copy", rows)
+	runOnce(t, p.shop, p.now.Add(time.Minute), noRun)
+	if len(outboxRows(t, p.shop, p.a)) != 1 || len(outboxRows(t, p.shop, p.b)) != 1 {
+		t.Fatalf("rows after second round = a:%+v b:%+v, want no copy of the copy", outboxRows(t, p.shop, p.a), outboxRows(t, p.shop, p.b))
 	}
 }
 
 func TestDispatcherUsesPreviousBusinessDayPunchesAfterMidnight(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, aToken := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	shop.SetNow(at("2026-11-20", 12, 0))
-	shop.Call(t, shop.Owner, "change_setting", map[string]any{
+	p := newRedirectPair(t, false)
+	p.shop.SetNow(at("2026-11-20", 12, 0))
+	p.shop.Call(t, p.shop.Owner, "change_setting", map[string]any{
 		"key": "business_day_end", "value": "02:00", "effective_from": "2026-11-21",
 	}, 200)
-	clockAt(t, shop, aToken, at("2026-11-26", 21, 0))
-	clockAt(t, shop, aToken, at("2026-11-26", 23, 0))
-	clockAt(t, shop, bToken, at("2026-11-26", 22, 0))
-	now := at("2026-11-27", 1, 0)
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "凌晨的事"})
-	runOnce(t, shop, now, noRun)
-	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "sent" {
+	clockAt(t, p.shop, p.aToken, at("2026-11-26", 21, 0))
+	clockAt(t, p.shop, p.aToken, at("2026-11-26", 23, 0))
+	clockAt(t, p.shop, p.bToken, at("2026-11-26", 22, 0))
+	p.now = at("2026-11-27", 1, 0)
+	p.putNow(t, p.a, "凌晨的事")
+	runOnce(t, p.shop, p.now, noRun)
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Status != "sent" {
 		t.Fatalf("original rows = %+v, want one sent", rows)
 	}
-	rows := outboxRows(t, shop, b)
-	if len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "替小李收：凌晨的事" {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 1 || rows[0].Status != "sent" || rows[0].Body != "替小李收：凌晨的事" {
 		t.Fatalf("copy rows = %+v, want one copy: at 01:00 the business day is 11-26 and 小王 is on duty by its punch", rows)
 	}
 }
 
 func TestDispatcherWaitsForSubjectLockAndSkipsWithdrawnReminder(t *testing.T) {
-	shop := open(t)
-	position := createPosition(t, shop, "大工")
-	a, _ := hireStaff(t, shop, "小李", "002", "li01", shop.Role("发型师"), &position)
-	b, bToken := hireStaff(t, shop, "小王", "003", "wang01", shop.Role("发型师"), &position)
-	now := at("2026-11-27", 10, 0)
-	clockAt(t, shop, bToken, now.Add(-time.Hour))
-	subject := uniqueSubject(storeai.SubjectCouponRedemption)
-	putReminder(t, shop, now, storeai.PutReminderInput{StoreID: shop.Res.StoreID, RecipientID: a, Tier: "now", Subject: subject, Body: "马上撤回"})
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	if err := storeai.WithdrawReminders(context.Background(), dbgen.New(tx), now, shop.Res.StoreID, subject); err != nil {
+	p := newRedirectPair(t, true)
+	p.putNow(t, p.a, "马上撤回")
+	tx := dbtest.AppTx(t, p.shop.Pool, p.shop.Res.TenantID)
+	if err := storeai.WithdrawReminders(context.Background(), dbgen.New(tx), p.now, p.shop.Res.StoreID, p.subject); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runOnce(t, shop, now, noRun)
+		runOnce(t, p.shop, p.now, noRun)
 	}()
-	dbtest.WaitForLockWait(t, shop.Pool)
+	dbtest.WaitForLockWait(t, p.shop.Pool)
 	dbtest.Commit(t, tx)
 	<-done
-	if rows := outboxRows(t, shop, b); len(rows) != 0 {
+	if rows := outboxRows(t, p.shop, p.b); len(rows) != 0 {
 		t.Fatalf("target rows = %+v, want no copy of a reminder withdrawn while the dispatcher waited", rows)
 	}
-	if rows := outboxRows(t, shop, a); len(rows) != 1 || rows[0].Status != "withdrawn" {
+	if rows := outboxRows(t, p.shop, p.a); len(rows) != 1 || rows[0].Status != "withdrawn" {
 		t.Fatalf("original rows = %+v, want one withdrawn", rows)
 	}
 }

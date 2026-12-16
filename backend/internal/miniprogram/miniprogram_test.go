@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -212,10 +212,7 @@ func TestCustomerLoginBindingUnique(t *testing.T) {
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 	_, err := tx.Exec(context.Background(), `INSERT INTO customer_logins (tenant_id, store_id, openid, customer_id) VALUES ($1,$2,'unique',$3)`, s.Res.TenantID, s.Res.StoreID, customerID)
-	var pg *pgconn.PgError
-	if !errors.As(err, &pg) || pg.Code != "23505" {
-		t.Fatalf("duplicate binding err = %v", err)
-	}
+	dbtest.AssertSQLState(t, err, "23505")
 }
 
 func TestCustomerTokenInvalidation(t *testing.T) {
@@ -374,17 +371,6 @@ func TestCustomerLoginRejectsCrossStoreMergedSurvivor(t *testing.T) {
 	}
 }
 
-type failingModel struct {
-	t      *testing.T
-	called atomic.Bool
-}
-
-func (m *failingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	m.called.Store(true)
-	m.t.Error("AI model must not be called for a customer token")
-	return ai.Message{}, errors.New("model must not be called")
-}
-
 func doCustomerRequest(s *optest.Shop, token, method, path, body string) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -442,7 +428,10 @@ func TestCustomerTokenRejectedByRawRoutes(t *testing.T) {
 
 func TestCustomerTokenDoesNotReachChatModel(t *testing.T) {
 	s := optest.OpenShop(t)
-	model := &failingModel{t: t}
+	model := aitest.NewModel(func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		t.Error("AI model must not be called for a customer token")
+		return ai.Message{}, errors.New("model must not be called")
+	})
 	s.SetAIModel(model)
 	token, _ := mustLogin(t, s, "fake-openid:chat-model", "fake-phone:13800130034")
 	// 员工对话只有 send_ai_message 一个入口：顾客凭证被拒绝，不写消息、不叫醒员工收件箱，模型自然碰不到。
@@ -450,16 +439,12 @@ func TestCustomerTokenDoesNotReachChatModel(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("send_ai_message with a customer token = %d %q", status, body)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var events, messages int
-	if err := tx.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM ai_inbox_events), (SELECT count(*) FROM ai_conversation_messages)`).Scan(&events, &messages); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, `SELECT (SELECT count(*) FROM ai_inbox_events), (SELECT count(*) FROM ai_conversation_messages)`, nil, &events, &messages)
 	if events != 0 || messages != 0 {
 		t.Fatalf("customer token wrote %d events and %d messages", events, messages)
 	}
-	if model.called.Load() {
+	if model.Calls() > 0 {
 		t.Fatal("customer token reached the chat model")
 	}
 }
@@ -808,9 +793,7 @@ func TestActorCheckConstraints(t *testing.T) {
 		})
 	}
 	// 系统自动锁定没有员工或顾客操作者，两个操作者都为空是允许的。
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO audit_log (tenant_id, store_id, action, target_id, target_kind) VALUES ($1,$2,'x',$3,'payroll_month')`, s.Res.TenantID, s.Res.StoreID, uuid.New())
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO audit_log (tenant_id, store_id, action, target_id, target_kind) VALUES ($1,$2,'x',$3,'payroll_month')`, s.Res.TenantID, s.Res.StoreID, uuid.New())
 }
 
 func TestCustomerLoginsRLS(t *testing.T) {
@@ -843,29 +826,9 @@ func TestCustomerLoginsRLS(t *testing.T) {
 	}
 }
 
-type queryCounter struct{ all atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestCustomerOpsQueryCount(t *testing.T) {
 	s := openFixture(t)
-	counter := &queryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(s.Now())
 	status, body := app.CustomerLogin(t, s.Res.StoreID, "fake-openid:customer-a", "")
 	if status != http.StatusOK {
@@ -873,11 +836,11 @@ func TestCustomerOpsQueryCount(t *testing.T) {
 	}
 	token := body["token"].(string)
 	count := func(op string, args any) int64 {
-		counter.all.Store(0)
+		counter.Reset()
 		if r := app.HTTPWithToken(t, token, op, args); r.Status != http.StatusOK {
 			t.Fatal(op, r)
 		}
-		return counter.all.Load()
+		return counter.Count()
 	}
 	cardsOne := count("my_cards", map[string]any{})
 	s.openCard(s.customerA, "300.00", "30.00")

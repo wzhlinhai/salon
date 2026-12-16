@@ -20,66 +20,18 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/dataio"
 )
 
-func rewriteParts(t *testing.T, data []byte, replace, add map[string][]byte) []byte {
-	t.Helper()
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	writer := zip.NewWriter(&buf)
-	written := map[string]bool{}
-	for _, file := range reader.File {
-		header := &zip.FileHeader{Name: file.Name, Method: file.Method}
-		out, err := writer.CreateHeader(header)
-		if err != nil {
-			t.Fatal(err)
-		}
-		content, ok := replace[file.Name]
-		if !ok {
-			content, ok = add[file.Name]
-		}
-		if ok {
-			if _, err := out.Write(content); err != nil {
-				t.Fatal(err)
-			}
-			written[file.Name] = true
-			continue
-		}
-		in, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.Copy(out, in); err != nil {
-			t.Fatal(err)
-		}
-		if err := in.Close(); err != nil {
-			t.Fatal(err)
-		}
-		written[file.Name] = true
-	}
-	for name, content := range add {
-		if written[name] {
-			continue
-		}
-		out, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := out.Write(content); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }
 
 type testZipEntry struct {
-	name   string
-	method uint16
-	data   []byte
+	name     string
+	method   uint16
+	data     []byte
+	zeroSize int64
 }
 
 func readZipEntries(t *testing.T, data []byte) []testZipEntry {
@@ -115,7 +67,11 @@ func writeZipEntries(t *testing.T, entries []testZipEntry) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := out.Write(entry.data); err != nil {
+		if entry.zeroSize > 0 {
+			if _, err := io.CopyN(out, zeroReader{}, entry.zeroSize); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := out.Write(entry.data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -141,17 +97,28 @@ func partData(t *testing.T, data []byte, name string) []byte {
 	return nil
 }
 
-func withPartData(t *testing.T, data []byte, name string, content []byte) []byte {
+func withParts(t *testing.T, data []byte, parts map[string][]byte) []byte {
 	t.Helper()
 	return mutateZip(t, data, func(entries []testZipEntry) []testZipEntry {
+		seen := make(map[string]bool, len(parts))
 		for i := range entries {
-			if entries[i].name == name {
+			if content, ok := parts[entries[i].name]; ok {
 				entries[i].data = content
-				return entries
+				seen[entries[i].name] = true
 			}
 		}
-		return append(entries, testZipEntry{name: name, method: zip.Deflate, data: content})
+		for name, content := range parts {
+			if !seen[name] {
+				entries = append(entries, testZipEntry{name: name, method: zip.Deflate, data: content})
+			}
+		}
+		return entries
 	})
+}
+
+func withPartData(t *testing.T, data []byte, name string, content []byte) []byte {
+	t.Helper()
+	return withParts(t, data, map[string][]byte{name: content})
 }
 
 const emptySharedStrings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"></sst>`
@@ -220,76 +187,41 @@ func assertFileError(t *testing.T, r upload, detail string) {
 
 func partForSheet(t *testing.T, data []byte, sheet string) string {
 	t.Helper()
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts := map[string][]byte{}
-	for _, file := range reader.File {
-		in, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		content, err := io.ReadAll(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = in.Close()
-		parts[file.Name] = content
-	}
 	targets := map[string]string{}
-	decoder := xml.NewDecoder(bytes.NewReader(parts["xl/_rels/workbook.xml.rels"]))
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "Relationship" {
-			continue
-		}
-		var id, target string
-		for _, attr := range start.Attr {
-			switch attr.Name.Local {
-			case "Id":
-				id = attr.Value
-			case "Target":
-				target = attr.Value
+	xmlAttrs := func(raw []byte, elem string, fn func(map[string]string)) {
+		dec := xml.NewDecoder(bytes.NewReader(raw))
+		for {
+			tok, err := dec.Token()
+			if err == io.EOF {
+				return
 			}
-		}
-		targets[id] = "xl/" + strings.TrimPrefix(target, "/")
-	}
-	decoder = xml.NewDecoder(bytes.NewReader(parts["xl/workbook.xml"]))
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "sheet" {
-			continue
-		}
-		var name, id string
-		for _, attr := range start.Attr {
-			switch attr.Name.Local {
-			case "name":
-				name = attr.Value
-			case "id":
-				id = attr.Value
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if name == sheet {
-			return targets[id]
+			start, ok := tok.(xml.StartElement)
+			if !ok || start.Name.Local != elem {
+				continue
+			}
+			attrs := make(map[string]string, len(start.Attr))
+			for _, a := range start.Attr {
+				attrs[a.Name.Local] = a.Value
+			}
+			fn(attrs)
 		}
 	}
-	t.Fatalf("sheet %s not found", sheet)
-	return ""
+	xmlAttrs(partData(t, data, "xl/_rels/workbook.xml.rels"), "Relationship", func(a map[string]string) {
+		targets[a["Id"]] = "xl/" + strings.TrimPrefix(a["Target"], "/")
+	})
+	var found string
+	xmlAttrs(partData(t, data, "xl/workbook.xml"), "sheet", func(a map[string]string) {
+		if a["name"] == sheet {
+			found = targets[a["id"]]
+		}
+	})
+	if found == "" {
+		t.Fatalf("sheet %s not found", sheet)
+	}
+	return found
 }
 
 func xmlText(value string) string {
@@ -356,86 +288,49 @@ func TestSharedStringBombHTTP(t *testing.T) {
 		customerRows[i-1] = rawRow(row, rawCell("A"+strconv.Itoa(row), "C"+strconv.Itoa(i)), rawSharedCell("B"+strconv.Itoa(row), 0))
 	}
 	data := defaultWorkbook(t)
-	data = rewriteParts(t,
-		data,
-		map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(customerRows...)},
-		map[string][]byte{"xl/sharedStrings.xml": []byte(sharedStringsXML(strings.Repeat("x", 200000)))},
-	)
-	r := f.upload(f.Owner, data, "bomb.xlsx")
-	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "单元格内容超过 200 字" {
-		t.Fatalf("shared string bomb = %d %v", r.Status, r.Body)
-	}
+	data = withParts(t, data, map[string][]byte{
+		partForSheet(t, data, "顾客"): rawCustomerSheet(customerRows...),
+		"xl/sharedStrings.xml":      []byte(sharedStringsXML(strings.Repeat("x", 200000))),
+	})
+	assertFileError(t, f.upload(f.Owner, data, "bomb.xlsx"), "单元格内容超过 200 字")
 }
 
 func TestSharedStringRuneLimitHTTP(t *testing.T) {
 	f := open(t)
 	data := defaultWorkbook(t)
-	data = rewriteParts(t,
-		data,
-		map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawSharedCell("B2", 0), rawCell("C2", ""), rawCell("D2", "")),
-		)},
-		map[string][]byte{"xl/sharedStrings.xml": []byte(sharedStringsXML(strings.Repeat("名", 201)))},
-	)
-	r := f.upload(f.Owner, data, "rune.xlsx")
-	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "单元格内容超过 200 字" {
-		t.Fatalf("shared string runes = %d %v", r.Status, r.Body)
-	}
+	data = withParts(t, data, map[string][]byte{
+		partForSheet(t, data, "顾客"): rawCustomerSheet(rawRow(2, rawCell("A2", "C1"), rawSharedCell("B2", 0), rawCell("C2", ""), rawCell("D2", ""))),
+		"xl/sharedStrings.xml":      []byte(sharedStringsXML(strings.Repeat("名", 201))),
+	})
+	assertFileError(t, f.upload(f.Owner, data, "rune.xlsx"), "单元格内容超过 200 字")
 }
 
 func TestSharedStringsByteLimitHTTP(t *testing.T) {
 	f := open(t)
 	entry := `<si><t>x</t></si>`
 	body := strings.Repeat(entry, dataio.MaxSharedStringsBytes/len(entry)+1)
-	data := defaultWorkbook(t)
-	data = rewriteParts(t, data, nil, map[string][]byte{"xl/sharedStrings.xml": []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` + body + `</sst>`)})
-	r := f.upload(f.Owner, data, "sst.xlsx")
-	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "共享字符串表过大" {
-		t.Fatalf("shared strings bytes = %d %v", r.Status, r.Body)
-	}
+	data := withPartData(t, defaultWorkbook(t), "xl/sharedStrings.xml", []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`+body+`</sst>`))
+	assertFileError(t, f.upload(f.Owner, data, "sst.xlsx"), "共享字符串表过大")
 }
 
 func TestWideRowLimitHTTP(t *testing.T) {
 	f := open(t)
-	base := func() []byte { return defaultWorkbook(t) }
-	valid := rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""))
-	t.Run("column 21", func(t *testing.T) {
-		data := base()
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), rawCell("U2", "x")),
-		)}, nil)
-		r := f.upload(f.Owner, data, "wide21.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 顾客 第 2 行列数过多" {
-			t.Fatalf("column 21 = %d %v", r.Status, r.Body)
-		}
-	})
-	t.Run("column 16384", func(t *testing.T) {
-		data := base()
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), rawCell("XFD2", "x")),
-		)}, nil)
-		r := f.upload(f.Owner, data, "wide16384.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 顾客 第 2 行列数过多" {
-			t.Fatalf("column 16384 = %d %v", r.Status, r.Body)
-		}
-	})
-	t.Run("formula at column 16384", func(t *testing.T) {
-		data := base()
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), `<c r="XFD2"><f>1+1</f></c>`),
-		)}, nil)
-		r := f.upload(f.Owner, data, "formula.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 顾客 第 2 行列数过多" {
-			t.Fatalf("formula column 16384 = %d %v", r.Status, r.Body)
-		}
-	})
+	baseRow := []string{rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", "")}
+	for _, tc := range []struct{ name, extra, file string }{
+		{"column 21", rawCell("U2", "x"), "wide21.xlsx"},
+		{"column 16384", rawCell("XFD2", "x"), "wide16384.xlsx"},
+		{"formula at column 16384", `<c r="XFD2"><f>1+1</f></c>`, "formula.xlsx"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := defaultWorkbook(t)
+			data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(rawRow(2, append(append([]string(nil), baseRow...), tc.extra)...)))
+			assertFileError(t, f.upload(f.Owner, data, tc.file), "工作表 顾客 第 2 行列数过多")
+		})
+	}
 	t.Run("empty column 21 accepted", func(t *testing.T) {
-		data := base()
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
-			valid + `<c r="U2"/>`,
-		)}, nil)
-		r := f.upload(f.Owner, data, "empty21.xlsx")
-		if r.Status != http.StatusOK {
+		data := defaultWorkbook(t)
+		data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(rawRow(2, baseRow...)+`<c r="U2"/>`))
+		if r := f.upload(f.Owner, data, "empty21.xlsx"); r.Status != http.StatusOK {
 			t.Fatalf("empty column 21 = %d %v", r.Status, r.Body)
 		}
 	})
@@ -443,43 +338,33 @@ func TestWideRowLimitHTTP(t *testing.T) {
 
 func TestInlineAndValueLengthHTTP(t *testing.T) {
 	f := open(t)
-	t.Run("inline string", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawCustomerSheet(
+	for _, tc := range []struct {
+		name, sheet, file, detail string
+		xml                       []byte
+	}{
+		{"inline string", "顾客", "inline.xlsx", "工作表 顾客 第 2 行单元格内容超过 200 字", rawCustomerSheet(
 			rawRow(2, rawCell("A2", "C1"), rawCell("B2", strings.Repeat("名", 201)), rawCell("C2", ""), rawCell("D2", "")),
-		)}, nil)
-		r := f.upload(f.Owner, data, "inline.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 顾客 第 2 行单元格内容超过 200 字" {
-			t.Fatalf("inline = %d %v", r.Status, r.Body)
-		}
-	})
-	t.Run("cached value", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		data = rewriteParts(t, data, map[string][]byte{partForSheet(t, data, "储值卡"): rawStoredSheet(
+		)},
+		{"cached value", "储值卡", "value.xlsx", "工作表 储值卡 第 2 行单元格内容超过 200 字", rawStoredSheet(
 			rawRow(2, rawCell("A2", "K1"), rawCell("B2", "C1"), rawCell("C2", "储值卡A"), rawValueCell("D2", strings.Repeat("9", 201)), rawCell("E2", "0"), rawCell("F2", ""), rawCell("G2", "")),
-		)}, nil)
-		r := f.upload(f.Owner, data, "value.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 储值卡 第 2 行单元格内容超过 200 字" {
-			t.Fatalf("cached value = %d %v", r.Status, r.Body)
-		}
-	})
+		)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := defaultWorkbook(t)
+			data = withPartData(t, data, partForSheet(t, data, tc.sheet), tc.xml)
+			assertFileError(t, f.upload(f.Owner, data, tc.file), tc.detail)
+		})
+	}
 }
 
 func TestExtraColumnBeyondHeaderHTTP(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{
-			{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"},
-			{"C1", "顾客", "", "", "多余"},
-		},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "0", "0", "0", "0"}},
+		sheetWith(customerHeader, []string{"C1", "顾客", "", "", "多余"}),
+		sheetWith(storedHeader), sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{"1", "0", "0", "0", "0"}),
 	)
-	r := f.upload(f.Owner, data, "extra.xlsx")
-	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "工作表 顾客 第 2 行超出表头列数" {
-		t.Fatalf("extra column = %d %v", r.Status, r.Body)
-	}
+	assertFileError(t, f.upload(f.Owner, data, "extra.xlsx"), "工作表 顾客 第 2 行超出表头列数")
 }
 
 type limitCase struct {
@@ -491,54 +376,20 @@ type limitCase struct {
 
 func limitWorkbook(t *testing.T, item limitCase) []byte {
 	t.Helper()
-	customers := [][]string{
-		{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"},
-		{"C1", "顾客", "", ""},
+	sheets := map[string][][]string{
+		"顾客":   sheetWith(customerHeader, []string{"C1", "顾客", "", ""}),
+		"储值卡":  sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "10", "0", "", ""}),
+		"次卡套餐": sheetWith(countHeader, []string{"K2", "C1", "剪发十次", "剪发", "1", "0", ""}),
+		"汇总":   sheetWith(summaryHeader, []string{"1", "0", "0", "0", "0"}),
 	}
-	stored := [][]string{
-		{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"},
-		{"K1", "C1", "储值卡A", "10", "0", "", ""},
-	}
-	counts := [][]string{
-		{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"},
-		{"K2", "C1", "剪发十次", "剪发", "1", "0", ""},
-	}
-	summary := [][]string{
-		{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"},
-		{"1", "0", "0", "0", "0"},
-	}
-	switch item.sheet {
-	case "顾客":
-		switch item.field {
-		case "来源顾客ID":
-			customers[1][0] = item.value
-		case "姓名":
-			customers[1][1] = item.value
-		case "手机号(可空)":
-			customers[1][2] = item.value
-		case "性别(男/女/空)":
-			customers[1][3] = item.value
-		}
-	case "储值卡":
-		for i, header := range stored[0] {
+	if s := sheets[item.sheet]; s != nil {
+		for i, header := range s[0] {
 			if header == item.field {
-				stored[1][i] = item.value
-			}
-		}
-	case "次卡套餐":
-		for i, header := range counts[0] {
-			if header == item.field {
-				counts[1][i] = item.value
-			}
-		}
-	case "汇总":
-		for i, header := range summary[0] {
-			if header == item.field {
-				summary[1][i] = item.value
+				s[1][i] = item.value
 			}
 		}
 	}
-	return workbook(t, customers, stored, counts, summary)
+	return workbook(t, sheets["顾客"], sheets["储值卡"], sheets["次卡套餐"], sheets["汇总"])
 }
 
 func TestCellLengthLimits(t *testing.T) {
@@ -571,14 +422,9 @@ func TestCellLengthLimits(t *testing.T) {
 		{"汇总", "次卡套餐卡数", "", 20},
 	}
 	for _, item := range cases {
-		item := item
 		t.Run(item.sheet+"/"+item.field, func(t *testing.T) {
 			over := limitWorkbook(t, limitCase{sheet: item.sheet, field: item.field, value: strings.Repeat("超", item.limit+1), limit: item.limit})
-			r := f.upload(f.Owner, over, "limit.xlsx")
-			want := fmt.Sprintf("工作表 %s 第 2 行「%s」超过 %d 字", item.sheet, item.field, item.limit)
-			if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != want {
-				t.Fatalf("over limit = %d %v, want %q", r.Status, r.Body, want)
-			}
+			assertFileError(t, f.upload(f.Owner, over, "limit.xlsx"), fmt.Sprintf("工作表 %s 第 2 行「%s」超过 %d 字", item.sheet, item.field, item.limit))
 
 			atLimit := strings.Repeat("a", item.limit)
 			switch item.field {
@@ -592,7 +438,7 @@ func TestCellLengthLimits(t *testing.T) {
 				atLimit = strings.Repeat("男", item.limit)
 			}
 			ok := limitWorkbook(t, limitCase{sheet: item.sheet, field: item.field, value: atLimit, limit: item.limit})
-			r = f.upload(f.Owner, ok, "at-limit.xlsx")
+			r := f.upload(f.Owner, ok, "at-limit.xlsx")
 			if item.sheet == "汇总" && (item.field == "本金合计" || item.field == "赠送金合计") {
 				if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), "格式不正确") {
 					t.Fatalf("at limit rejected by length: %d %v", r.Status, r.Body)
@@ -629,40 +475,30 @@ func TestPreviewConcurrency(t *testing.T) {
 	_, managerToken := f.Hire("店长", "002", "manager", f.Role("店长"))
 	firstBody, firstType := multipartBody(t, defaultWorkbook(t), "first.xlsx")
 	reader := &blockingReader{data: firstBody, started: make(chan struct{}), release: make(chan struct{})}
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			close(reader.release)
-		}
-	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(reader.release) }) }
 	defer release()
 	firstDone := make(chan upload, 1)
 	go func() { firstDone <- f.uploadReader(f.Owner, reader, firstType) }()
 	<-reader.started
 
-	secondBody, secondType := multipartBody(t, defaultWorkbook(t), "second.xlsx")
-	secondDone := make(chan upload, 1)
-	go func() { secondDone <- f.uploadReader(f.Owner, bytes.NewReader(secondBody), secondType) }()
-	select {
-	case second := <-secondDone:
-		if second.Status != http.StatusTooManyRequests || second.Body["detail"] != "正在处理其他导入，请稍后再试" {
-			t.Fatalf("busy = %d %v", second.Status, second.Body)
+	waitUpload := func(token, name string, timeout time.Duration) upload {
+		body, ct := multipartBody(t, defaultWorkbook(t), name)
+		done := make(chan upload, 1)
+		go func() { done <- f.uploadReader(token, bytes.NewReader(body), ct) }()
+		select {
+		case r := <-done:
+			return r
+		case <-time.After(timeout):
+			t.Fatalf("%s timed out", name)
+			return upload{}
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("second request did not return 429 while intake slot is held")
 	}
-
-	forbiddenBody, forbiddenType := multipartBody(t, defaultWorkbook(t), "forbidden.xlsx")
-	forbiddenDone := make(chan upload, 1)
-	go func() { forbiddenDone <- f.uploadReader(managerToken, bytes.NewReader(forbiddenBody), forbiddenType) }()
-	select {
-	case forbidden := <-forbiddenDone:
-		if forbidden.Status != http.StatusForbidden || forbidden.Body["detail"] != "permission denied" {
-			t.Fatalf("forbidden = %d %v", forbidden.Status, forbidden.Body)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("forbidden request did not return 403")
+	if second := waitUpload(f.Owner, "second.xlsx", 5*time.Second); second.Status != http.StatusTooManyRequests || second.Body["detail"] != "正在处理其他导入，请稍后再试" {
+		t.Fatalf("busy = %d %v", second.Status, second.Body)
+	}
+	if forbidden := waitUpload(managerToken, "forbidden.xlsx", 5*time.Second); forbidden.Status != http.StatusForbidden || forbidden.Body["detail"] != "permission denied" {
+		t.Fatalf("forbidden = %d %v", forbidden.Status, forbidden.Body)
 	}
 
 	release()
@@ -674,8 +510,7 @@ func TestPreviewConcurrency(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("first preview did not finish after release")
 	}
-	third := f.upload(f.Owner, defaultWorkbook(t), "third.xlsx")
-	if third.Status != http.StatusOK {
+	if third := f.upload(f.Owner, defaultWorkbook(t), "third.xlsx"); third.Status != http.StatusOK {
 		t.Fatalf("after release = %d %v", third.Status, third.Body)
 	}
 }
@@ -683,12 +518,10 @@ func TestPreviewConcurrency(t *testing.T) {
 func TestCanonicalEntryNames(t *testing.T) {
 	f := open(t)
 	t.Run("backslash shared strings", func(t *testing.T) {
-		data := withSharedStringsName(t, defaultWorkbook(t), `xl\sharedStrings.xml`)
-		assertFileError(t, f.upload(f.Owner, data, "alias.xlsx"), "Excel 文件结构不受支持")
+		assertFileError(t, f.upload(f.Owner, withSharedStringsName(t, defaultWorkbook(t), `xl\sharedStrings.xml`), "alias.xlsx"), "Excel 文件结构不受支持")
 	})
 	t.Run("duplicate lowercase", func(t *testing.T) {
-		data := addSharedStringsAlias(t, defaultWorkbook(t), "XL/SharedStrings.XML")
-		assertFileError(t, f.upload(f.Owner, data, "duplicate.xlsx"), "Excel 文件结构不受支持")
+		assertFileError(t, f.upload(f.Owner, addSharedStringsAlias(t, defaultWorkbook(t), "XL/SharedStrings.XML"), "duplicate.xlsx"), "Excel 文件结构不受支持")
 	})
 	t.Run("backslash worksheet", func(t *testing.T) {
 		data := defaultWorkbook(t)
@@ -709,8 +542,7 @@ func TestSharedStringAliasNames(t *testing.T) {
 	f := open(t)
 	for _, name := range []string{"xl/sharedstrings.xml", "XL/SharedStrings.XML"} {
 		t.Run(name, func(t *testing.T) {
-			data := withSharedStringsName(t, defaultWorkbook(t), name)
-			assertFileError(t, f.upload(f.Owner, data, "sst-alias.xlsx"), "Excel 文件结构不受支持")
+			assertFileError(t, f.upload(f.Owner, withSharedStringsName(t, defaultWorkbook(t), name), "sst-alias.xlsx"), "Excel 文件结构不受支持")
 		})
 	}
 }
@@ -723,71 +555,60 @@ func TestRootRelationshipTarget(t *testing.T) {
 	if bytes.Equal(original, rels) {
 		t.Fatal("root officeDocument target not found")
 	}
-	data = withPartData(t, data, "xl/workbook2.xml", partData(t, data, "xl/workbook.xml"))
-	data = withPartData(t, data, "xl/_rels/workbook2.xml.rels", partData(t, data, "xl/_rels/workbook.xml.rels"))
-	data = withPartData(t, data, "_rels/.rels", rels)
+	data = withParts(t, data, map[string][]byte{
+		"xl/workbook2.xml":            partData(t, data, "xl/workbook.xml"),
+		"xl/_rels/workbook2.xml.rels": partData(t, data, "xl/_rels/workbook.xml.rels"),
+		"_rels/.rels":                 rels,
+	})
 	assertFileError(t, f.upload(f.Owner, data, "root-target.xlsx"), "Excel 文件结构不受支持")
 }
 
 func TestWorksheetTargetOutside(t *testing.T) {
 	f := open(t)
-	t.Run("outside prefix with existing part", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		part := partForSheet(t, data, "顾客")
-		data = withPartData(t, data, "xl/evil/sheet1.xml", partData(t, data, part))
-		original := partData(t, data, "xl/_rels/workbook.xml.rels")
-		rels := bytes.Replace(original, []byte(`Target="`+strings.TrimPrefix(part, "xl/")+`"`), []byte(`Target="/xl/evil/sheet1.xml"`), 1)
-		if bytes.Equal(original, rels) {
-			t.Fatal("customer worksheet relationship not found")
-		}
-		data = withPartData(t, data, "xl/_rels/workbook.xml.rels", rels)
-		assertFileError(t, f.upload(f.Owner, data, "outside.xlsx"), "Excel 文件结构不受支持")
-	})
-	t.Run("missing target", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		part := partForSheet(t, data, "顾客")
-		original := partData(t, data, "xl/_rels/workbook.xml.rels")
-		rels := bytes.Replace(original, []byte(`Target="`+strings.TrimPrefix(part, "xl/")+`"`), []byte(`Target="/xl/worksheets/missing.xml"`), 1)
-		if bytes.Equal(original, rels) {
-			t.Fatal("customer worksheet relationship not found")
-		}
-		data = withPartData(t, data, "xl/_rels/workbook.xml.rels", rels)
-		assertFileError(t, f.upload(f.Owner, data, "missing-target.xlsx"), "Excel 文件结构不受支持")
-	})
+	for _, tc := range []struct {
+		name, target, copyTo, file string
+	}{
+		{"outside prefix with existing part", "/xl/evil/sheet1.xml", "xl/evil/sheet1.xml", "outside.xlsx"},
+		{"missing target", "/xl/worksheets/missing.xml", "", "missing-target.xlsx"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := defaultWorkbook(t)
+			part := partForSheet(t, data, "顾客")
+			original := partData(t, data, "xl/_rels/workbook.xml.rels")
+			rels := bytes.Replace(original, []byte(`Target="`+strings.TrimPrefix(part, "xl/")+`"`), []byte(`Target="`+tc.target+`"`), 1)
+			if bytes.Equal(original, rels) {
+				t.Fatal("customer worksheet relationship not found")
+			}
+			updates := map[string][]byte{"xl/_rels/workbook.xml.rels": rels}
+			if tc.copyTo != "" {
+				updates[tc.copyTo] = partData(t, data, part)
+			}
+			assertFileError(t, f.upload(f.Owner, withParts(t, data, updates), tc.file), "Excel 文件结构不受支持")
+		})
+	}
 }
 
 func TestDuplicateBusinessSheet(t *testing.T) {
 	f := open(t)
 	data := defaultWorkbook(t)
-	workbook := partData(t, data, "xl/workbook.xml")
-	re := regexp.MustCompile(`<sheet[^>]*name="顾客"[^>]*></sheet>`)
-	loc := re.FindIndex(workbook)
+	wb := partData(t, data, "xl/workbook.xml")
+	loc := regexp.MustCompile(`<sheet[^>]*name="顾客"[^>]*></sheet>`).FindIndex(wb)
 	if loc == nil {
 		t.Fatal("customer sheet element not found")
 	}
-	modified := make([]byte, 0, len(workbook)+loc[1]-loc[0])
-	modified = append(modified, workbook[:loc[1]]...)
-	modified = append(modified, workbook[loc[0]:loc[1]]...)
-	modified = append(modified, workbook[loc[1]:]...)
-	data = withPartData(t, data, "xl/workbook.xml", modified)
-	assertFileError(t, f.upload(f.Owner, data, "duplicate-sheet.xlsx"), "Excel 文件结构不受支持")
+	modified := append(append(append([]byte{}, wb[:loc[1]]...), wb[loc[0]:loc[1]]...), wb[loc[1]:]...)
+	assertFileError(t, f.upload(f.Owner, withPartData(t, data, "xl/workbook.xml", modified), "duplicate-sheet.xlsx"), "Excel 文件结构不受支持")
 }
 
 func TestAbsoluteCellRefs(t *testing.T) {
 	f := open(t)
-	cases := map[string]string{
-		"$U$2":                  "工作表 顾客 第 2 行列数过多",
-		"$XFD$2":                "工作表 顾客 第 2 行列数过多",
-		"ZZZZZZZZZZZZZZZZZZZZ2": "工作表 顾客 第 2 行列数过多",
-	}
-	for ref, want := range cases {
-		ref, want := ref, want
+	for _, ref := range []string{"$U$2", "$XFD$2", "ZZZZZZZZZZZZZZZZZZZZ2"} {
 		t.Run(ref, func(t *testing.T) {
 			data := defaultWorkbook(t)
 			data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(
 				rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), `<c r="`+ref+`"><v>1</v></c>`),
 			))
-			assertFileError(t, f.upload(f.Owner, data, "absolute.xlsx"), want)
+			assertFileError(t, f.upload(f.Owner, data, "absolute.xlsx"), "工作表 顾客 第 2 行列数过多")
 		})
 	}
 }
@@ -805,33 +626,30 @@ func TestCellsWithoutRef(t *testing.T) {
 
 func TestWhitespaceCellContent(t *testing.T) {
 	f := open(t)
-	t.Run("whitespace cached value at column 21", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), `<c r="U2"><v> </v></c>`),
-		))
-		assertFileError(t, f.upload(f.Owner, data, "space.xlsx"), "工作表 顾客 第 2 行列数过多")
-	})
-	t.Run("padded inline string", func(t *testing.T) {
-		data := defaultWorkbook(t)
-		data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(
-			rawRow(2, rawCell("A2", "C1"), rawCell("B2", strings.Repeat(" ", 201)+"X"), rawCell("C2", ""), rawCell("D2", "")),
-		))
-		assertFileError(t, f.upload(f.Owner, data, "padded.xlsx"), "工作表 顾客 第 2 行单元格内容超过 200 字")
-	})
+	for _, tc := range []struct {
+		name, row, file, detail string
+	}{
+		{"whitespace cached value at column 21", rawRow(2, rawCell("A2", "C1"), rawCell("B2", "顾客"), rawCell("C2", ""), rawCell("D2", ""), `<c r="U2"><v> </v></c>`), "space.xlsx", "工作表 顾客 第 2 行列数过多"},
+		{"padded inline string", rawRow(2, rawCell("A2", "C1"), rawCell("B2", strings.Repeat(" ", 201)+"X"), rawCell("C2", ""), rawCell("D2", "")), "padded.xlsx", "工作表 顾客 第 2 行单元格内容超过 200 字"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := defaultWorkbook(t)
+			data = withPartData(t, data, partForSheet(t, data, "顾客"), rawCustomerSheet(tc.row))
+			assertFileError(t, f.upload(f.Owner, data, tc.file), tc.detail)
+		})
+	}
 }
 
 func TestExtraSheetIgnored(t *testing.T) {
 	f := open(t)
 	data := defaultWorkbook(t)
-	extra := rawWorksheet(rawRow(1, rawCell("AD1", strings.Repeat("说", 300))))
-	data = withPartData(t, data, "xl/worksheets/sheet99.xml", extra)
-	workbook := bytes.Replace(partData(t, data, "xl/workbook.xml"), []byte(`</sheets>`), []byte(`<sheet name="说明" sheetId="99" r:id="rId99"/></sheets>`), 1)
-	data = withPartData(t, data, "xl/workbook.xml", workbook)
-	rels := bytes.Replace(partData(t, data, "xl/_rels/workbook.xml.rels"), []byte(`</Relationships>`), []byte(`<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet99.xml"/></Relationships>`), 1)
-	data = withPartData(t, data, "xl/_rels/workbook.xml.rels", rels)
-	r := f.upload(f.Owner, data, "extra-sheet.xlsx")
-	if r.Status != http.StatusOK {
+	data = withParts(t, data, map[string][]byte{
+		"xl/worksheets/sheet99.xml": rawWorksheet(rawRow(1, rawCell("AD1", strings.Repeat("说", 300)))),
+		"xl/workbook.xml":           bytes.Replace(partData(t, data, "xl/workbook.xml"), []byte(`</sheets>`), []byte(`<sheet name="说明" sheetId="99" r:id="rId99"/></sheets>`), 1),
+		"xl/_rels/workbook.xml.rels": bytes.Replace(partData(t, data, "xl/_rels/workbook.xml.rels"), []byte(`</Relationships>`),
+			[]byte(`<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet99.xml"/></Relationships>`), 1),
+	})
+	if r := f.upload(f.Owner, data, "extra-sheet.xlsx"); r.Status != http.StatusOK {
 		t.Fatalf("extra sheet = %d %v", r.Status, r.Body)
 	}
 }
@@ -839,21 +657,16 @@ func TestExtraSheetIgnored(t *testing.T) {
 func TestSSTPhoneticRunIgnored(t *testing.T) {
 	f := open(t)
 	data := defaultWorkbook(t)
-	var sst []byte
+	sst := []byte(emptySharedStrings)
 	for _, entry := range readZipEntries(t, data) {
 		if entry.name == "xl/sharedStrings.xml" {
 			sst = entry.data
 			break
 		}
 	}
-	if sst == nil {
-		sst = []byte(emptySharedStrings)
-	}
 	si := `<si><t>短</t><rPh sb="0" eb="1"><t>` + strings.Repeat("音", 300) + `</t></rPh></si>`
-	sst = bytes.Replace(sst, []byte(`</sst>`), []byte(si+`</sst>`), 1)
-	data = withPartData(t, data, "xl/sharedStrings.xml", sst)
-	r := f.upload(f.Owner, data, "phonetic.xlsx")
-	if r.Status != http.StatusOK {
+	data = withPartData(t, data, "xl/sharedStrings.xml", bytes.Replace(sst, []byte(`</sst>`), []byte(si+`</sst>`), 1))
+	if r := f.upload(f.Owner, data, "phonetic.xlsx"); r.Status != http.StatusOK {
 		t.Fatalf("phonetic run = %d %v", r.Status, r.Body)
 	}
 }
@@ -870,9 +683,7 @@ func TestPrescanRejectsOversizedDecompressedPartsHTTP(t *testing.T) {
 	f := open(t)
 	base := defaultWorkbook(t)
 	customerPart := partForSheet(t, base, "顾客")
-	for _, tc := range []struct {
-		name, part, closing string
-	}{
+	for _, tc := range []struct{ name, part, closing string }{
 		{"root relationships", "_rels/.rels", "</Relationships>"},
 		{"workbook", "xl/workbook.xml", "</workbook>"},
 		{"workbook relationships", "xl/_rels/workbook.xml.rels", "</Relationships>"},
@@ -880,11 +691,7 @@ func TestPrescanRejectsOversizedDecompressedPartsHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := addOversizedXMLComment(t, partData(t, base, tc.part), tc.closing, dataio.MaxUnzipBytes+1)
-			data := rewriteParts(t, base, map[string][]byte{tc.part: content}, nil)
-			r := f.upload(f.Owner, data, "oversized.xlsx")
-			if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "Excel 文件解压后过大" {
-				t.Fatalf("oversized %s = %d %v", tc.name, r.Status, r.Body)
-			}
+			assertFileError(t, f.upload(f.Owner, withPartData(t, base, tc.part, content), "oversized.xlsx"), "Excel 文件解压后过大")
 		})
 	}
 }
@@ -894,13 +701,9 @@ func TestPrescanSharedDecompressionBudget(t *testing.T) {
 	f := open(t)
 	base := defaultWorkbook(t)
 	size := dataio.MaxUnzipBytes/2 + 1
-	parts := map[string][]byte{
+	data := withParts(t, base, map[string][]byte{
 		"_rels/.rels":     addOversizedXMLComment(t, partData(t, base, "_rels/.rels"), "</Relationships>", size),
 		"xl/workbook.xml": addOversizedXMLComment(t, partData(t, base, "xl/workbook.xml"), "</workbook>", size),
-	}
-	data := rewriteParts(t, base, parts, nil)
-	r := f.upload(f.Owner, data, "shared-budget.xlsx")
-	if r.Status != http.StatusUnprocessableEntity || r.Body["detail"] != "Excel 文件解压后过大" {
-		t.Fatalf("shared budget = %d %v", r.Status, r.Body)
-	}
+	})
+	assertFileError(t, f.upload(f.Owner, data, "shared-budget.xlsx"), "Excel 文件解压后过大")
 }

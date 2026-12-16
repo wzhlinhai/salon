@@ -2,9 +2,10 @@ package orders_test
 
 import (
 	"context"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"testing"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"

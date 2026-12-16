@@ -94,7 +94,7 @@ func TestPunchRowLocks(t *testing.T) {
 		if approval {
 			detail = "这次核准已撤销"
 		}
-		reject(t, second, 409, detail)
+		optest.RequireRejected(t, second, 409, detail)
 	}
 }
 
@@ -116,7 +116,7 @@ func TestPunchRowStateAfterLock(t *testing.T) {
 		go func() { done <- s.HTTPWithToken(t, s.Owner, op, args) }()
 		optest.AssertWaiting(t, s.Pool, done, 1)
 		dbtest.Commit(t, tx)
-		reject(t, optest.WaitResult(t, done, 409), 409, detail)
+		optest.RequireRejected(t, optest.WaitResult(t, done, 409), 409, detail)
 	}
 }
 

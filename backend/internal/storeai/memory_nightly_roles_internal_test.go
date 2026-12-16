@@ -79,14 +79,34 @@ func jsonOf(v any) string {
 	return string(raw)
 }
 
+func entriesByPath(entries []memoryEntry) map[string]memoryEntry {
+	out := make(map[string]memoryEntry, len(entries))
+	for _, e := range entries {
+		out[e.Path] = e
+	}
+	return out
+}
+
+func newNightlyPlan() nightlyPlan { return nightlyPlan{touched: map[string]memoryEntry{}} }
+
+func growTopicModel(plan string) *rolesModel {
+	long := strings.Repeat("长", 200)
+	return &rolesModel{
+		plan: plan,
+		analyze: func(user string) (string, error) {
+			if strings.Contains(user, "第R1条") {
+				return `{"topics":[{"path":"topics/a.md","title":"A","entries":[{"note":"R1","text":"` + long + `"}]}]}`, nil
+			}
+			return "{}", nil
+		},
+	}
+}
+
 // 编排的分批不合规（漏条、重条、不认识的编号或主题页、空批、超上限）一律不用，改按时间顺序分批；合规的照用。
 func TestCheckBatchesRejectsAnyPlanThatIsNotExactlyOnce(t *testing.T) {
 	load := rolesLoad(3, 30, topicFile("topics/a.md", "# A\n"), noteFile("notes/n.md", "做法", SourceAuto, false))
 	pieces := nightlyPieces(load)
-	byPath := map[string]memoryEntry{}
-	for _, e := range load.entries {
-		byPath[e.Path] = e
-	}
+	byPath := entriesByPath(load.entries)
 	size := func(b nightlyBatch) int { return 100*len(b.items) + 10*len(b.topics) }
 	batch := func(items []string, topics ...string) map[string]any {
 		return map[string]any{"items": items, "topics": topics}
@@ -370,11 +390,8 @@ func TestAbsorbedNotesNeedACitingTopicAndAreNeverProtectedOnes(t *testing.T) {
 		}
 	}
 	load := nightlyLoad{entries: append(notes, topicFile("topics/quote.md", cited))}
-	byPath := map[string]memoryEntry{}
-	for _, e := range load.entries {
-		byPath[e.Path] = e
-	}
-	plan := nightlyPlan{touched: map[string]memoryEntry{}}
+	byPath := entriesByPath(load.entries)
+	plan := newNightlyPlan()
 	plan.corrected = []nightlyCorrection{{path: "notes/corrected.md", content: "庚二"}}
 	plan.merges = []nightlyMerge{{from: []string{"notes/merged.md", "notes/merged-into.md"}, into: consolidatedFile{Path: "notes/merged-into.md"}}}
 	plan.deleted = []string{"notes/deleted.md"}
@@ -405,10 +422,7 @@ func TestMergeNeverTakesANoteThatIsNotProcessedYet(t *testing.T) {
 		noteFile("notes/a.md", "甲", SourceAuto, false), noteFile("notes/b.md", "乙", SourceAuto, false),
 		noteFile("notes/c.md", "丙", SourceAuto, false), noteFile("notes/d.md", "丁", SourceAuto, false),
 	}}
-	byPath := map[string]memoryEntry{}
-	for _, e := range load.entries {
-		byPath[e.Path] = e
-	}
+	byPath := entriesByPath(load.entries)
 	merge := func(from []string, into string) struct {
 		From []string         `json:"from"`
 		Into consolidatedFile `json:"into"`
@@ -420,7 +434,7 @@ func TestMergeNeverTakesANoteThatIsNotProcessedYet(t *testing.T) {
 	}
 	var reply nightlyOrganizeReply
 	reply.Merge = append(reply.Merge, merge([]string{"notes/a.md", "notes/b.md"}, "notes/ab.md"), merge([]string{"notes/c.md", "notes/d.md"}, "notes/cd.md"))
-	plan := nightlyPlan{touched: map[string]memoryEntry{}}
+	plan := newNightlyPlan()
 	var dropped []string
 	planOrganize(reply, load, byPath, nil, map[string]bool{"notes/a.md": true}, &plan, func(format string, args ...any) {
 		dropped = append(dropped, fmt.Sprintf(format, args...))
@@ -520,16 +534,7 @@ func TestAnItemOverTheBatchLimitWaitsForTheNextNight(t *testing.T) {
 
 // 前一批往主题页追加了条目，后一批带上它的全文就超过每批上限：这一批只给主题页清单，不给全文。
 func TestAnalysisDropsTopicTextWhenAnEarlierBatchGrewItOverTheLimit(t *testing.T) {
-	long := strings.Repeat("长", 200)
-	m := &rolesModel{
-		plan: `{"batches":[{"items":["R1"],"topics":["topics/a.md"]},{"items":["R2"],"topics":["topics/a.md"]}]}`,
-		analyze: func(user string) (string, error) {
-			if strings.Contains(user, "第R1条") {
-				return `{"topics":[{"path":"topics/a.md","title":"A","entries":[{"note":"R1","text":"` + long + `"}]}]}`, nil
-			}
-			return "{}", nil
-		},
-	}
+	m := growTopicModel(`{"batches":[{"items":["R1"],"topics":["topics/a.md"]},{"items":["R2"],"topics":["topics/a.md"]}]}`)
 	limits := nightlyLimits{batch: 700, organize: 100000, total: 400000}
 	runRoles(t.Context(), rolesLoad(2, 300, topicFile("topics/a.md", "# A\n")), limits, m)
 	if len(m.calls["analyze"]) != 2 {
@@ -546,16 +551,7 @@ func TestAnalysisDropsTopicTextWhenAnEarlierBatchGrewItOverTheLimit(t *testing.T
 
 // 一批相关的主题页放不下：一页一页往里带，放不下的那一页不带、其余照带，按执行到这一批时的实际大小算。
 func TestAnalysisKeepsEachRelatedTopicPageThatStillFits(t *testing.T) {
-	long := strings.Repeat("长", 200)
-	m := &rolesModel{
-		plan: `{"batches":[{"items":["R1"],"topics":["topics/a.md","topics/b.md","topics/c.md"]},{"items":["R2"],"topics":["topics/a.md","topics/b.md","topics/c.md"]}]}`,
-		analyze: func(user string) (string, error) {
-			if strings.Contains(user, "第R1条") {
-				return `{"topics":[{"path":"topics/a.md","title":"A","entries":[{"note":"R1","text":"` + long + `"}]}]}`, nil
-			}
-			return "{}", nil
-		},
-	}
+	m := growTopicModel(`{"batches":[{"items":["R1"],"topics":["topics/a.md","topics/b.md","topics/c.md"]},{"items":["R2"],"topics":["topics/a.md","topics/b.md","topics/c.md"]}]}`)
 	limits := nightlyLimits{batch: 760, organize: 100000, total: 400000}
 	load := rolesLoad(2, 300, topicFile("topics/a.md", "# A\n"), topicFile("topics/b.md", "# B\n- 2026-11-20 小页\n"), topicFile("topics/c.md", "# C\n- 2026-11-20 又一个小页\n"))
 	runRoles(t.Context(), load, limits, m)
@@ -723,9 +719,7 @@ func TestOrganizeListsTitlesWhenTheTopicPagesAreTooBigAndMergesThemDown(t *testi
 	if !out.organized || out.behind {
 		t.Fatalf("organized = %v, behind = %v, want the night finished", out.organized, out.behind)
 	}
-	if got := len(out.plan.topicPaths(map[string]memoryEntry{"topics/t01.md": topics[0], "topics/t02.md": topics[1], "topics/t03.md": topics[2], "topics/t04.md": topics[3],
-		"topics/t05.md": topics[4], "topics/t06.md": topics[5], "topics/t07.md": topics[6], "topics/t08.md": topics[7], "topics/t09.md": topics[8], "topics/t10.md": topics[9],
-		"topics/t11.md": topics[10], "topics/t12.md": topics[11]})); got != MaxTopicPages {
+	if got := len(out.plan.topicPaths(entriesByPath(topics))); got != MaxTopicPages {
 		t.Fatalf("topic pages after the night = %d, want %d", got, MaxTopicPages)
 	}
 }

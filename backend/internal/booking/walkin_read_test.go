@@ -80,34 +80,15 @@ func TestWalkinListQueryCount(t *testing.T) {
 	s.walkinOrder(s.customer, s.staff, item)
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
 
-	counter := &queryCounter{}
-	pool := countingPool(t, s.Pool, counter)
-	app := optest.New(t, pool)
-	app.SetNow(s.Now())
-	owner := s.MustCaller(s.Owner)
-	count := func(ch optest.Channel, want int) int64 {
-		counter.all.Store(0)
-		r := ch.Call(t, owner, "list_appointments", map[string]any{"from": day, "to": day})
-		if r.Status != 200 || len(r.Body["walk_ins"].([]any)) != want {
-			t.Fatalf("%s walk_ins = %v", ch.Name, r)
+	s.AssertQueryCountStable(t, "list_appointments", map[string]any{"from": day, "to": day}, func() {
+		for range 4 {
+			s.walkinOrder(s.customer, s.staff, item)
 		}
-		return counter.all.Load()
-	}
-	one := map[string]int64{}
-	for _, ch := range app.Channels() {
-		one[ch.Name] = count(ch, 1)
-		if one[ch.Name] == 0 {
-			t.Fatalf("%s baseline query count is zero", ch.Name)
+	}, func(round int, r optest.Result) {
+		if len(r.Body["walk_ins"].([]any)) != []int{1, 5}[round] {
+			t.Fatalf("walk_ins = %v", r)
 		}
-	}
-	for range 4 {
-		s.walkinOrder(s.customer, s.staff, item)
-	}
-	for _, ch := range app.Channels() {
-		if many := count(ch, 5); one[ch.Name] != many {
-			t.Fatalf("%s query count grew with open orders: %d vs %d", ch.Name, one[ch.Name], many)
-		}
-	}
+	})
 }
 
 func TestListAppointmentsOthersRange(t *testing.T) {

@@ -112,7 +112,7 @@ func TestLegacyAnalysisImagesStillReadableAndDeletedWithTheConversation(t *testi
 	}
 	messages := detail["messages"].([]any)
 	call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversation, "message_id": messages[0].(map[string]any)["id"]})
-	if count(t, s, "ai_conversations") != 0 || count(t, s, "ai_analysis_images") != 0 {
-		t.Fatalf("conversations = %d, images = %d, want both deleted", count(t, s, "ai_conversations"), count(t, s, "ai_analysis_images"))
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversations", "") != 0 || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", "") != 0 {
+		t.Fatalf("conversations = %d, images = %d, want both deleted", dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversations", ""), dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_analysis_images", ""))
 	}
 }

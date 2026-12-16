@@ -41,8 +41,8 @@ func TestOverlapRejectsAppointmentAndBlock(t *testing.T) {
 	first := s.booked(map[string]any{"staff_id": s.staff, "starts_at": start, "ends_at": end})
 	firstID := first["id"].(string)
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:30"), "ends_at": s.at(0, "14:30")}, 0), http.StatusConflict, "该时段已有预约或占位："+firstID)
-	reject(t, s.block(s.staff, s.at(0, "13:30"), s.at(0, "14:30"), 0), http.StatusConflict, "该时段已有预约或占位："+firstID)
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:30"), "ends_at": s.at(0, "14:30")}, 0), http.StatusConflict, "该时段已有预约或占位："+firstID)
+	optest.RequireRejected(t, s.block(s.staff, s.at(0, "13:30"), s.at(0, "14:30"), 0), http.StatusConflict, "该时段已有预约或占位："+firstID)
 	if got := s.appointmentCount(day); got != 1 {
 		t.Fatalf("rejected overlaps changed appointment count to %d", got)
 	}
@@ -50,8 +50,8 @@ func TestOverlapRejectsAppointmentAndBlock(t *testing.T) {
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": end, "ends_at": s.at(0, "15:00")})
 	s.booked(map[string]any{"staff_id": s.other, "starts_at": start, "ends_at": end})
 	block := s.bookedBlock(s.staff, s.at(0, "15:00"), s.at(0, "16:00"))
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "15:30"), "ends_at": s.at(0, "16:30")}, 0), http.StatusConflict, "该时段已有预约或占位："+block["id"].(string))
-	reject(t, s.block(s.staff, s.at(0, "15:30"), s.at(0, "16:30"), 0), http.StatusConflict, "该时段已有预约或占位："+block["id"].(string))
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "15:30"), "ends_at": s.at(0, "16:30")}, 0), http.StatusConflict, "该时段已有预约或占位："+block["id"].(string))
+	optest.RequireRejected(t, s.block(s.staff, s.at(0, "15:30"), s.at(0, "16:30"), 0), http.StatusConflict, "该时段已有预约或占位："+block["id"].(string))
 }
 
 func TestFinishedAppointmentsDoNotBlock(t *testing.T) {
@@ -109,7 +109,7 @@ func TestDurationFromItemsDefaultAndManualEnd(t *testing.T) {
 	if got := parseTime(t, changedDefault["ends_at"]).Sub(parseTime(t, changedDefault["starts_at"])); got != 90*time.Minute {
 		t.Fatalf("changed default duration = %v", got)
 	}
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "20:00"), "ends_at": s.at(0, "19:00")}, 0), http.StatusConflict, "结束时间要晚于开始时间")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "20:00"), "ends_at": s.at(0, "19:00")}, 0), http.StatusConflict, "结束时间要晚于开始时间")
 }
 
 func TestCatalogueDurationAndBookable(t *testing.T) {
@@ -124,12 +124,12 @@ func TestCatalogueDurationAndBookable(t *testing.T) {
 	}
 	closed := s.createItem("不可约", "10", 30, false)
 	blocked := s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": closed}}}, 0)
-	reject(t, blocked, http.StatusConflict, "该项目不可预约")
+	optest.RequireRejected(t, blocked, http.StatusConflict, "该项目不可预约")
 	updated := s.call("update_item", map[string]any{"id": s.item, "name": "剪发", "price": "100", "discountable": true, "active": true, "duration_minutes": 25, "bookable": false, "labor_fee_amount": nil, "labor_fee_percent": nil, "positions": []any{}, "level_prices": []any{}, "member_prices": []any{}}, 200)
 	if updated["duration_minutes"] != float64(25) || updated["bookable"] != false {
 		t.Fatal(updated)
 	}
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "14:00"), "items": []any{map[string]any{"item_id": s.item}}}, 0), http.StatusConflict, "该项目不可预约")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "14:00"), "items": []any{map[string]any{"item_id": s.item}}}, 0), http.StatusConflict, "该项目不可预约")
 }
 
 func TestBookingScheduleRules(t *testing.T) {
@@ -149,7 +149,7 @@ func TestBookingScheduleRules(t *testing.T) {
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reject(t, s.appointment(tc.in, 0), http.StatusConflict, tc.text)
+			optest.RequireRejected(t, s.appointment(tc.in, 0), http.StatusConflict, tc.text)
 			if got := s.appointmentCount(day); got != 0 {
 				t.Fatalf("rejected schedule changed appointment count to %d", got)
 			}
@@ -158,7 +158,7 @@ func TestBookingScheduleRules(t *testing.T) {
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "11:56")})
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(30, "13:00")})
 	s.setSetting(settings.KeyBusinessHours, map[string]any{"open": "10:00", "close": "21:00"})
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "09:30")}, 0), http.StatusConflict, "预约时间要在营业时段（10:00–21:00）内")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "09:30")}, 0), http.StatusConflict, "预约时间要在营业时段（10:00–21:00）内")
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "20:30"), "ends_at": s.at(1, "21:00")})
 }
 
@@ -183,14 +183,14 @@ func TestStatusTransitionsAndEvents(t *testing.T) {
 	if created["status"] != "confirmed" || !strings.Contains(strings.Join(s.eventKinds(appointmentID), ","), "create") {
 		t.Fatal(created, s.eventKinds(appointmentID))
 	}
-	reject(t, s.fail("confirm_appointment", map[string]any{"id": appointmentID}), http.StatusConflict, "预约状态不能从 confirmed 变更为 confirmed")
-	reject(t, s.fail("mark_no_show", map[string]any{"id": appointmentID}), http.StatusConflict, "只有开始时间之后才能记爽约")
+	optest.RequireRejected(t, s.fail("confirm_appointment", map[string]any{"id": appointmentID}), http.StatusConflict, "预约状态不能从 confirmed 变更为 confirmed")
+	optest.RequireRejected(t, s.fail("mark_no_show", map[string]any{"id": appointmentID}), http.StatusConflict, "只有开始时间之后才能记爽约")
 	s.SetNow(s.at(0, "13:00"))
 	noShow := s.call("mark_no_show", map[string]any{"id": appointmentID}, 200)
 	if noShow["status"] != "no_show" || !contains(s.eventKinds(appointmentID), "no_show") {
 		t.Fatal(noShow, s.eventKinds(appointmentID))
 	}
-	reject(t, s.fail("cancel_appointment", map[string]any{"id": appointmentID, "reason": "顾客取消"}), http.StatusConflict, "预约状态不能从 no_show 变更为 cancelled")
+	optest.RequireRejected(t, s.fail("cancel_appointment", map[string]any{"id": appointmentID, "reason": "顾客取消"}), http.StatusConflict, "预约状态不能从 no_show 变更为 cancelled")
 
 	pending := s.insertPending(s.staff, s.customer, s.at(1, "13:00"), s.at(1, "14:00"))
 	confirmed := s.call("confirm_appointment", map[string]any{"id": pending}, 200)
@@ -201,8 +201,8 @@ func TestStatusTransitionsAndEvents(t *testing.T) {
 	if completed["status"] != "completed" || !contains(s.eventKinds(pending), "complete") {
 		t.Fatal(completed, s.eventKinds(pending))
 	}
-	reject(t, s.fail("cancel_appointment", map[string]any{"id": pending, "reason": "顾客取消"}), http.StatusConflict, "预约状态不能从 completed 变更为 cancelled")
-	reject(t, s.fail("reschedule_appointment", map[string]any{"id": pending, "starts_at": s.at(2, "13:00")}), http.StatusConflict, "只有待确认或已确认的预约可以改约")
+	optest.RequireRejected(t, s.fail("cancel_appointment", map[string]any{"id": pending, "reason": "顾客取消"}), http.StatusConflict, "预约状态不能从 completed 变更为 cancelled")
+	optest.RequireRejected(t, s.fail("reschedule_appointment", map[string]any{"id": pending, "starts_at": s.at(2, "13:00")}), http.StatusConflict, "只有待确认或已确认的预约可以改约")
 
 	block := s.bookedBlock(s.staff, s.at(2, "13:00"), s.at(2, "14:00"))
 	blockID := id(block["id"])
@@ -217,16 +217,16 @@ func TestStatusTransitionsAndEvents(t *testing.T) {
 		{"reschedule_appointment", map[string]any{"id": blockID, "starts_at": s.at(2, "15:00")}, "私约占位不能改约"},
 		{"cancel_appointment", map[string]any{"id": blockID, "reason": "顾客取消"}, "私约占位请在占位操作中取消"},
 	} {
-		reject(t, s.fail(tc.op, tc.in), http.StatusConflict, tc.text)
+		optest.RequireRejected(t, s.fail(tc.op, tc.in), http.StatusConflict, tc.text)
 	}
-	reject(t, s.fail("cancel_block", map[string]any{"id": created["id"]}), http.StatusConflict, "只有私约占位可以这样取消")
+	optest.RequireRejected(t, s.fail("cancel_block", map[string]any{"id": created["id"]}), http.StatusConflict, "只有私约占位可以这样取消")
 }
 
 func TestCancelReasonsAndReschedule(t *testing.T) {
 	s := openBooking(t)
 	appointment := s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "ends_at": s.at(0, "14:00")})
 	appointmentID := id(appointment["id"])
-	reject(t, s.Call(t, s.Owner, "cancel_appointment", map[string]any{"id": appointmentID}, 0), http.StatusUnprocessableEntity, "validation failed")
+	optest.RequireRejected(t, s.Call(t, s.Owner, "cancel_appointment", map[string]any{"id": appointmentID}, 0), http.StatusUnprocessableEntity, "validation failed")
 	s.rejectedUnchanged(t, appointmentID, s.fail("cancel_appointment", map[string]any{"id": appointmentID, "reason": "其他"}), http.StatusConflict, "取消原因为其他时要填写说明")
 	cancelled := s.call("cancel_appointment", map[string]any{"id": appointmentID, "reason": "门店取消", "note": "临时停水"}, 200)
 	if cancelled["status"] != "cancelled" {
@@ -240,7 +240,7 @@ func TestCancelReasonsAndReschedule(t *testing.T) {
 
 	moved := s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "15:00"), "ends_at": s.at(0, "16:00")})
 	movedID := id(moved["id"])
-	reject(t, s.fail("reschedule_appointment", map[string]any{"id": movedID}), http.StatusConflict, "没有要修改的内容")
+	optest.RequireRejected(t, s.fail("reschedule_appointment", map[string]any{"id": movedID}), http.StatusConflict, "没有要修改的内容")
 	rescheduled := s.call("reschedule_appointment", map[string]any{"id": movedID, "staff_id": s.other, "starts_at": s.at(0, "16:00"), "reason": "顾客晚到"}, 200)
 	if rescheduled["staff"].(map[string]any)["id"] != s.other.String() || !sameDay(t, rescheduled["starts_at"], s.at(0, "16:00")) {
 		t.Fatal(rescheduled)
@@ -264,8 +264,8 @@ func TestCompleteLinksSameCustomerOrder(t *testing.T) {
 	}
 	otherCustomer := id(s.call("create_customer", map[string]any{"name": "顾客乙", "phone": "13800000002"}, 200)["customer"].(map[string]any)["id"])
 	otherAppointment := s.booked(map[string]any{"customer_id": otherCustomer, "staff_id": s.staff, "starts_at": s.at(0, "15:00"), "ends_at": s.at(0, "16:00")})
-	reject(t, s.fail("complete_appointment", map[string]any{"id": otherAppointment["id"], "order_id": order["id"]}), http.StatusConflict, "只能关联同一顾客的单")
-	reject(t, s.fail("complete_appointment", map[string]any{"id": otherAppointment["id"], "order_id": uuid.New()}), http.StatusNotFound, "not found")
+	optest.RequireRejected(t, s.fail("complete_appointment", map[string]any{"id": otherAppointment["id"], "order_id": order["id"]}), http.StatusConflict, "只能关联同一顾客的单")
+	optest.RequireRejected(t, s.fail("complete_appointment", map[string]any{"id": otherAppointment["id"], "order_id": uuid.New()}), http.StatusNotFound, "not found")
 }
 
 // 到店开单（设计审查 P1-9）：预约在开单时就完成并挂上单，预约页要分得清单还开着、结了还是撤了；
@@ -343,10 +343,10 @@ func TestStylistSelfScope(t *testing.T) {
 	if list.Status != 200 || len(list.Body["entries"].([]any)) != 1 || list.Body["entries"].([]any)[0].(map[string]any)["id"] != own["id"] {
 		t.Fatal(list)
 	}
-	reject(t, s.HTTP(t, &stylist, "get_appointment", map[string]any{"id": other["id"]}), http.StatusNotFound, "not found")
-	reject(t, s.HTTP(t, &stylist, "create_appointment", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "16:00")}), http.StatusNotFound, "not found")
-	reject(t, s.HTTP(t, &stylist, "create_block", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "17:00"), "ends_at": s.at(0, "18:00")}), http.StatusNotFound, "not found")
-	reject(t, s.HTTP(t, &stylist, "reschedule_appointment", map[string]any{"id": other["id"], "starts_at": s.at(0, "18:00")}), http.StatusNotFound, "not found")
+	optest.RequireRejected(t, s.HTTP(t, &stylist, "get_appointment", map[string]any{"id": other["id"]}), http.StatusNotFound, "not found")
+	optest.RequireRejected(t, s.HTTP(t, &stylist, "create_appointment", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "16:00")}), http.StatusNotFound, "not found")
+	optest.RequireRejected(t, s.HTTP(t, &stylist, "create_block", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "17:00"), "ends_at": s.at(0, "18:00")}), http.StatusNotFound, "not found")
+	optest.RequireRejected(t, s.HTTP(t, &stylist, "reschedule_appointment", map[string]any{"id": other["id"], "starts_at": s.at(0, "18:00")}), http.StatusNotFound, "not found")
 	if r := s.HTTP(t, &stylist, "create_appointment", map[string]any{"customer_id": s.customer, "staff_id": s.staff, "starts_at": s.at(0, "16:00")}); r.Status != 200 {
 		t.Fatal(r)
 	}
@@ -456,8 +456,8 @@ func TestListAppointmentsDateRange(t *testing.T) {
 			t.Fatal(ch.Name, r)
 		}
 	}
-	reject(t, s.Call(t, s.Owner, "list_appointments", map[string]any{"from": "2026-02-01", "to": "2026-01-01"}, 0), http.StatusUnprocessableEntity, "开始营业日不能晚于结束营业日")
-	reject(t, s.Call(t, s.Owner, "list_appointments", map[string]any{"from": "2026-01-01", "to": "2026-04-04"}, 0), http.StatusUnprocessableEntity, "查询范围最多 92 天")
+	optest.RequireRejected(t, s.Call(t, s.Owner, "list_appointments", map[string]any{"from": "2026-02-01", "to": "2026-01-01"}, 0), http.StatusUnprocessableEntity, "开始营业日不能晚于结束营业日")
+	optest.RequireRejected(t, s.Call(t, s.Owner, "list_appointments", map[string]any{"from": "2026-01-01", "to": "2026-04-04"}, 0), http.StatusUnprocessableEntity, "查询范围最多 92 天")
 }
 
 // sameDay 用在 reschedule 断言里，只比较营业日。
@@ -498,7 +498,7 @@ func TestConcurrentOverlappingCreates(t *testing.T) {
 		case http.StatusOK:
 			success++
 		default:
-			reject(t, r, http.StatusConflict, "该时段已有预约或占位")
+			optest.RequireRejected(t, r, http.StatusConflict, "该时段已有预约或占位")
 			conflict++
 		}
 	}
@@ -608,9 +608,9 @@ func TestBlockRules(t *testing.T) {
 	s.block(s.other, s.at(1, "23:00"), s.at(2, "01:00"), 200)
 	s.block(s.Res.OwnerID, s.at(60, "12:00"), s.at(60, "13:00"), 200)
 	s.block(s.staff, s.Now().Add(-2*time.Hour), s.Now().Add(time.Hour), 200)
-	reject(t, s.block(s.other, s.at(3, "10:00"), s.at(3, "10:00"), 0), http.StatusConflict, "结束时间要晚于开始时间")
-	reject(t, s.block(s.other, s.at(4, "10:00"), s.at(5, "11:00"), 0), http.StatusConflict, "私约占位最长 24 小时")
-	reject(t, s.block(s.Res.OwnerID, s.at(-1, "10:00"), s.at(-1, "11:00"), 0), http.StatusConflict, "私约占位结束时间要在当前时刻之后")
+	optest.RequireRejected(t, s.block(s.other, s.at(3, "10:00"), s.at(3, "10:00"), 0), http.StatusConflict, "结束时间要晚于开始时间")
+	optest.RequireRejected(t, s.block(s.other, s.at(4, "10:00"), s.at(5, "11:00"), 0), http.StatusConflict, "私约占位最长 24 小时")
+	optest.RequireRejected(t, s.block(s.Res.OwnerID, s.at(-1, "10:00"), s.at(-1, "11:00"), 0), http.StatusConflict, "私约占位结束时间要在当前时刻之后")
 }
 
 func TestBookingRulesUseAppointmentDate(t *testing.T) {
@@ -619,7 +619,7 @@ func TestBookingRulesUseAppointmentDate(t *testing.T) {
 	s.call("change_setting", map[string]any{"key": settings.KeyBusinessHours, "value": map[string]any{"open": "08:00", "close": "23:00"}, "effective_from": tomorrow}, 200)
 	s.call("change_setting", map[string]any{"key": settings.KeyBookingDefaultMinutes, "value": 90, "effective_from": tomorrow}, 200)
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "08:30")})
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "08:30"), "ends_at": s.at(0, "09:30")}, 0), http.StatusConflict, "预约时间要在营业时段（09:00–22:00）内")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "08:30"), "ends_at": s.at(0, "09:30")}, 0), http.StatusConflict, "预约时间要在营业时段（09:00–22:00）内")
 	booked := s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "13:00")})
 	if got := parseTime(t, booked["ends_at"]).Sub(parseTime(t, booked["starts_at"])); got != 90*time.Minute {
 		t.Fatalf("tomorrow default duration = %v", got)
@@ -632,7 +632,7 @@ func TestRescheduleChecksCurrentStaff(t *testing.T) {
 	appointmentID := id(appointment["id"])
 	before := s.appointmentState(appointmentID)
 	s.call("deactivate_staff", map[string]any{"staff_id": s.staff}, 200)
-	reject(t, s.fail("reschedule_appointment", map[string]any{"id": appointmentID, "starts_at": s.at(0, "15:00")}), http.StatusConflict, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.fail("reschedule_appointment", map[string]any{"id": appointmentID, "starts_at": s.at(0, "15:00")}), http.StatusConflict, "员工必须是本店在职员工")
 	after := s.appointmentState(appointmentID)
 	if after.status != before.status || !reflect.DeepEqual(after.events, before.events) {
 		t.Fatal(before, after)
@@ -659,13 +659,13 @@ func TestCustomerResolution(t *testing.T) {
 	if len(logs) != 1 || logs[0].(map[string]any)["action"] != "create_customer" {
 		t.Fatal(logs)
 	}
-	reject(t, s.Call(s.t, s.Owner, "create_appointment", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "16:00")}, 0), http.StatusConflict, "预约必须选择顾客或填写手机号")
+	optest.RequireRejected(t, s.Call(s.t, s.Owner, "create_appointment", map[string]any{"staff_id": s.other, "starts_at": s.at(0, "16:00")}, 0), http.StatusConflict, "预约必须选择顾客或填写手机号")
 
 	outside := id(s.call("create_customer", map[string]any{"name": "别人员工顾客", "phone": "13800000077"}, 200)["customer"].(map[string]any)["id"])
 	s.call("assign_customer_responsible", map[string]any{"customer_ids": []uuid.UUID{outside}, "staff_id": s.other}, 200)
 	stylist := s.MustCaller(s.MustLogin("stylist-a", "password-stylist-a"))
 	stylist.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
-	reject(t, s.HTTP(t, &stylist, "create_appointment", map[string]any{"staff_id": s.staff, "customer_phone": "13800000077", "starts_at": s.at(0, "17:00")}), http.StatusConflict, "这个手机号已有档案，但不在你能查看的范围内")
+	optest.RequireRejected(t, s.HTTP(t, &stylist, "create_appointment", map[string]any{"staff_id": s.staff, "customer_phone": "13800000077", "starts_at": s.at(0, "17:00")}), http.StatusConflict, "这个手机号已有档案，但不在你能查看的范围内")
 }
 
 func TestScopedAppointmentCustomerAssignsResponsible(t *testing.T) {
@@ -690,18 +690,18 @@ func TestBookingReferenceRejections(t *testing.T) {
 	nonBookable := s.createItem("不可约项目", "10", 30, false)
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
 	before := s.call("list_appointments", map[string]any{"from": day, "to": day}, 200)
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": s.item}, map[string]any{"item_id": s.item}}}, 0), http.StatusConflict, "项目不能重复")
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": uuid.New()}}}, 0), http.StatusConflict, "项目不存在")
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": closed}}}, 0), http.StatusConflict, "项目已停用")
-	reject(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": nonBookable}}}, 0), http.StatusConflict, "该项目不可预约")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": s.item}, map[string]any{"item_id": s.item}}}, 0), http.StatusConflict, "项目不能重复")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": uuid.New()}}}, 0), http.StatusConflict, "项目不存在")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": closed}}}, 0), http.StatusConflict, "项目已停用")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "13:00"), "items": []any{map[string]any{"item_id": nonBookable}}}, 0), http.StatusConflict, "该项目不可预约")
 	inactive := s.hire("离职发型师", "009", "inactive", "发型师")
 	s.call("deactivate_staff", map[string]any{"staff_id": inactive}, 200)
-	reject(t, s.appointment(map[string]any{"staff_id": inactive, "starts_at": s.at(0, "13:00")}, 0), http.StatusConflict, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": inactive, "starts_at": s.at(0, "13:00")}, 0), http.StatusConflict, "员工必须是本店在职员工")
 	otherStore, err := staff.Bootstrap(context.Background(), s.Pool, staff.BootstrapInput{TenantName: "外店", StoreName: "外店", OwnerName: "外店老板", OwnerNumber: "001", OwnerAccount: "other-owner", OwnerPassword: "password-other"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reject(t, s.appointment(map[string]any{"staff_id": otherStore.OwnerID, "starts_at": s.at(0, "13:00")}, 0), http.StatusConflict, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": otherStore.OwnerID, "starts_at": s.at(0, "13:00")}, 0), http.StatusConflict, "员工必须是本店在职员工")
 	after := s.call("list_appointments", map[string]any{"from": day, "to": day}, 200)
 	if len(after["entries"].([]any)) != len(before["entries"].([]any)) {
 		t.Fatal(before, after)

@@ -243,12 +243,17 @@ func TestRecallMatchesObjectIDsAndStaysUnderTwoKilobytes(t *testing.T) {
 	}
 }
 
-func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
+func installTestTracer(t *testing.T, captureContent bool) *tracetest.SpanRecorder {
+	t.Helper()
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	defer func() { _ = tp.Shutdown(context.Background()) }()
-	restore := aitrace.Install(tp, false)
-	defer restore()
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(aitrace.Install(tp, captureContent))
+	return rec
+}
+
+func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
+	rec := installTestTracer(t, false)
 
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn(storeai.SearchKnowledgeName, map[string]any{
@@ -292,12 +297,8 @@ func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
 }
 
 func TestRetrievalSpansNeverLeakCustomerNameWhenCaptureEnabled(t *testing.T) {
-	rec := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	defer func() { _ = tp.Shutdown(context.Background()) }()
 	// 即使显式开启 AI_OTEL_CAPTURE_CONTENT=on，检索 span 也绝不能把顾客姓名或手机号写进属性。
-	restore := aitrace.Install(tp, true)
-	defer restore()
+	rec := installTestTracer(t, true)
 
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn(storeai.SearchKnowledgeName, map[string]any{

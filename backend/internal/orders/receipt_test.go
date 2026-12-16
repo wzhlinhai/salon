@@ -4,13 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
@@ -195,14 +192,6 @@ func TestGetReceiptGroupbuyAndTodaySettings(t *testing.T) {
 	}
 }
 
-type receiptQueryCounter struct{ all atomic.Int64 }
-
-func (c *receiptQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*receiptQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestReceiptQueryCount(t *testing.T) {
 	s := open(t)
 	line := s.checkoutLine()
@@ -215,28 +204,17 @@ func TestReceiptQueryCount(t *testing.T) {
 	}
 	r := s.call("checkout_orders", checkoutInput(manyInput...), 200)
 	manyCheckout := id(lines(r)[0].(map[string]any)["checkout_id"])
-	counter := &receiptQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	caller := s.MustCaller(s.Owner)
 	for _, ch := range app.Channels() {
 		counts := []int64{}
 		for _, checkoutID := range []uuid.UUID{id(lines(oneAfter)[0].(map[string]any)["checkout_id"]), manyCheckout} {
-			counter.all.Store(0)
+			counter.Reset()
 			result := ch.Call(t, caller, "get_receipt", orders.GetReceiptInput{CheckoutID: checkoutID})
 			if result.Status != 200 {
 				t.Fatal(ch.Name, result)
 			}
-			counts = append(counts, counter.all.Load())
+			counts = append(counts, counter.Count())
 		}
 		if counts[0] != counts[1] {
 			t.Fatalf("%s query count grew with orders: %v", ch.Name, counts)

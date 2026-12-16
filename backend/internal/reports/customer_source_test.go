@@ -130,9 +130,7 @@ func TestCustomerSourceMergesAndImport(t *testing.T) {
 	f.now("2026-11-02", 12)
 	f.checkout(f.order(kept, []uuid.UUID{f.staffB}, false, "male", f.item), payment("cash", "100"))
 	f.merge(kept, history)
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `UPDATE orders SET customer_id=$1 WHERE id=$2`, history, id(historyPaid["id"]))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `UPDATE orders SET customer_id=$1 WHERE id=$2`, history, id(historyPaid["id"]))
 	report = f.call("get_customer_source_report", map[string]any{"from": "2026-11-02", "to": "2026-11-02"}, 200)
 	if row := sourceRows(report["rows"].([]any))["合并历史来源"]; row == nil || row["new_customers"].(float64) != 0 {
 		t.Fatalf("merged first visit not used: %#v", row)

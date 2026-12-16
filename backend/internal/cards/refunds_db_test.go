@@ -3,22 +3,18 @@ package cards_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 
 func refundState(t *testing.T, err error, want string) {
 	t.Helper()
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != want {
-		t.Fatal(want, err)
-	}
+	dbtest.AssertSQLState(t, err, want)
 }
 func (s *fixture) refundClone(table string, source any, overrides map[string]any, want string) {
 	s.t.Helper()
@@ -114,9 +110,7 @@ func TestRefundMigrationDown(t *testing.T) {
 	if err != nil || !gone {
 		t.Fatal(gone, err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 
 func TestRefundDatabaseSchema(t *testing.T) {

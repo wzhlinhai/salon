@@ -123,16 +123,19 @@ func TestFailedEventWithoutSubjectStillNotifies(t *testing.T) {
 	}
 }
 
+func markEventInterrupted(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, now time.Time, attempts int) {
+	t.Helper()
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inbox_events SET status='running', attempts=$2 WHERE inbox_id=$1", inboxID, attempts)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inboxID)
+}
+
 func TestInterruptedEventsFailAndNotify(t *testing.T) {
 	shop := open(t)
 	inbox := storeInbox(t, shop)
 	now := at("2026-11-27", 10, 0)
 	id := uuid.New()
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("crash"), storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}, "{}")
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_inbox_events SET status='running', attempts=$2 WHERE inbox_id=$1", inbox.ID, storeai.MaxAttempts)
-	dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
-	dbtest.Commit(t, tx)
+	markEventInterrupted(t, shop, inbox.ID, now, storeai.MaxAttempts)
 	runOnce(t, shop, now, noRun)
 	events := allEvents(t, shop, inbox.ID)
 	if len(events) != 1 || events[0].Status != "failed" {
@@ -149,10 +152,7 @@ func TestInterruptedEventsBelowLimitDoNotNotify(t *testing.T) {
 	inbox := storeInbox(t, shop)
 	now := at("2026-11-27", 10, 0)
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("crash"), storeai.Subject{}, "{}")
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_inbox_events SET status='running', attempts=1 WHERE inbox_id=$1", inbox.ID)
-	dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
-	dbtest.Commit(t, tx)
+	markEventInterrupted(t, shop, inbox.ID, now, 1)
 	runOnce(t, shop, now, noRun)
 	if rows := failureRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
 		t.Fatalf("notified for an event that will be retried: %v", rows)

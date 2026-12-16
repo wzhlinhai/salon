@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -68,9 +68,7 @@ func schemeAt(t *testing.T, s *optest.Shop, m time.Time, version int, percent st
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO commission_scheme_versions(tenant_id,store_id,version,effective_from,scheme,saved_by,saved_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, s.Res.TenantID, s.Res.StoreID, version, m, raw, s.Res.OwnerID, m.Add(-time.Hour))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO commission_scheme_versions(tenant_id,store_id,version,effective_from,scheme,saved_by,saved_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, s.Res.TenantID, s.Res.StoreID, version, m, raw, s.Res.OwnerID, m.Add(-time.Hour))
 }
 
 // payPerformance 通过真实结账建立引用，再准备有四类来源和跨月冲回的历史业绩。
@@ -207,9 +205,9 @@ func TestPayrollEmployment(t *testing.T) {
 func TestPayrollLockRules(t *testing.T) {
 	s, m := pastShop(t)
 	current := settings.Date(time.Now()).Format("2006-01")
-	reject(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": current}), 409, current+" 还没结束，不能锁定")
-	reject(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m.AddDate(0, 2, 0))}), 409, "请先锁定 "+month(m.AddDate(0, 1, 0)))
-	reject(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m.AddDate(0, -1, 0))}), 409, "结算月不能早于开店的月份（"+month(m)+"）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": current}), 409, current+" 还没结束，不能锁定")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m.AddDate(0, 2, 0))}), 409, "请先锁定 "+month(m.AddDate(0, 1, 0)))
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m.AddDate(0, -1, 0))}), 409, "结算月不能早于开店的月份（"+month(m)+"）")
 	set(t, s, s.Res.OwnerID, m, "base", "20")
 	adjustment := add(t, s, s.Res.OwnerID, m, "锁定保留", "1")
 	locked := s.Call(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m)}, 200).Body
@@ -219,7 +217,7 @@ func TestPayrollLockRules(t *testing.T) {
 	if !reflect.DeepEqual(locked, payrollView(t, s, m)) {
 		t.Fatal("lock response differs")
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m)}), 409, month(m)+" 已经锁定")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m)}), 409, month(m)+" 已经锁定")
 	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "staff_base_salaries", "payroll_adjustments", "commission_settlements", "settled_commissions", "payroll_lines", "audit_log")
 	for _, tc := range []struct {
 		op     string
@@ -230,7 +228,7 @@ func TestPayrollLockRules(t *testing.T) {
 		{"add_payroll_adjustment", adjustmentArgs(s.Res.OwnerID, m, "新增", "2"), "添加加减项"},
 		{"delete_payroll_adjustment", map[string]any{"id": adjustment["id"]}, "删除加减项"},
 	} {
-		reject(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), 409, month(m)+" 已经锁定，不能再"+tc.detail)
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), 409, month(m)+" 已经锁定，不能再"+tc.detail)
 	}
 	if got := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "staff_base_salaries", "payroll_adjustments", "commission_settlements", "settled_commissions", "payroll_lines", "audit_log"); got != before {
 		t.Fatal("rejection wrote data")
@@ -260,7 +258,7 @@ func TestPayrollLockRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditEntry(t, s, "payroll_month", "lock_payroll_month", settlement.ID, nil, locked)
+	s.AssertAudit(t, "payroll_month", "lock_payroll_month", settlement.ID, nil, locked)
 	caller := s.MustCaller(s.Owner)
 	for _, ch := range s.Channels() {
 		rows := entries(t, ch.Call(t, caller, "list_audit_log", map[string]any{"target_id": settlement.ID}))
@@ -324,7 +322,7 @@ func TestPayrollLockPermissionAI(t *testing.T) {
 			if op == "list_payroll_months" {
 				input = map[string]any{}
 			}
-			reject(t, ch.Call(t, caller, op, input), 403, "permission denied")
+			optest.RequireRejected(t, ch.Call(t, caller, op, input), 403, "permission denied")
 		}
 	}
 	if got := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "commission_settlements", "settled_commissions", "payroll_lines", "audit_log"); got != before {
@@ -334,18 +332,7 @@ func TestPayrollLockPermissionAI(t *testing.T) {
 
 func TestPayrollTableQueryCount(t *testing.T) {
 	s, m := pastShop(t)
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	counts := map[string]int64{}
 	caller := s.MustCaller(s.Owner)
 	for _, n := range []int{1, 5} {
@@ -359,9 +346,9 @@ func TestPayrollTableQueryCount(t *testing.T) {
 			}
 		}
 		for _, ch := range app.Channels() {
-			counter.count.Store(0)
+			counter.Reset()
 			r := ch.Call(t, caller, "get_payroll", map[string]any{"month": month(m)})
-			count := counter.count.Load()
+			count := counter.Count()
 			if r.Status != 200 || len(r.Body["lines"].([]any)) != n {
 				t.Fatal(r)
 			}
@@ -378,9 +365,9 @@ func TestPayrollTableQueryCount(t *testing.T) {
 				if op == "get_payroll" {
 					args["month"] = month(m)
 				}
-				counter.count.Store(0)
+				counter.Reset()
 				r := ch.Call(t, caller, op, args)
-				count := counter.count.Load()
+				count := counter.Count()
 				if r.Status != 200 {
 					t.Fatal(r)
 				}
@@ -544,7 +531,7 @@ func TestPayrollLockQueue(t *testing.T) {
 		optest.AssertWaiting(t, s.Pool, done, 1)
 		dbtest.Commit(t, tx)
 		result := optest.WaitResult(t, done, 409)
-		reject(t, result, 409, month(m)+" 已经锁定，不能再"+detail)
+		optest.RequireRejected(t, result, 409, month(m)+" 已经锁定，不能再"+detail)
 	}
 }
 

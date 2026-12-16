@@ -9,13 +9,13 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -25,34 +25,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
-
-type fakeRequest struct {
-	Messages []ai.Message
-	Tools    []ops.Tool
-}
-
-type fakeModel struct {
-	mu    sync.Mutex
-	sent  []fakeRequest
-	reply func(call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error)
-}
-
-func (m *fakeModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	m.sent = append(m.sent, fakeRequest{Messages: slices.Clone(messages), Tools: slices.Clone(tools)})
-	call, reply := len(m.sent), m.reply
-	m.mu.Unlock()
-	if reply == nil {
-		return ai.Message{}, errors.New("fake model has no reply")
-	}
-	return reply(call, messages, tools)
-}
-
-func (m *fakeModel) requests() []fakeRequest {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.sent)
-}
 
 func assistant(content string) ai.Message {
 	return ai.Message{Role: ai.RoleAssistant, Content: content}
@@ -139,7 +111,7 @@ func id(t *testing.T, body map[string]any, key string) uuid.UUID {
 
 func TestChatToolLoopPromptAndSources(t *testing.T) {
 	s := optest.OpenShop(t)
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "get_me", "{}"), nil
 		}
@@ -155,7 +127,7 @@ func TestChatToolLoopPromptAndSources(t *testing.T) {
 	if len(sources) != 1 || sources[0].(map[string]any)["tool"] != "get_me" || sources[0].(map[string]any)["ok"] != true {
 		t.Fatalf("sources = %v", sources)
 	}
-	requests := fake.requests()
+	requests := fake.Requests()
 	if len(requests) != 2 {
 		t.Fatalf("model calls = %d", len(requests))
 	}
@@ -173,7 +145,7 @@ func TestChatToolLoopPromptAndSources(t *testing.T) {
 func TestChatToolErrorIsFedBackAndModelRetries(t *testing.T) {
 	s := optest.OpenShop(t)
 	today := settings.Date(s.Now()).Format(settings.DateLayout)
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "list_performance", fmt.Sprintf(`{"date_from":%q}`, today)), nil
 		}
@@ -196,7 +168,7 @@ func TestChatToolErrorIsFedBackAndModelRetries(t *testing.T) {
 func TestChatSequentialToolsAndNoCallLimit(t *testing.T) {
 	s := optest.OpenShop(t)
 	today := settings.Date(s.Now()).Format(settings.DateLayout)
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			return toolCall("call_1", "get_me", "{}"), nil
@@ -217,7 +189,7 @@ func TestChatSequentialToolsAndNoCallLimit(t *testing.T) {
 	}
 
 	// 没有次数上限：连续 20 轮都在调工具，第 21 次不调工具才结束。
-	loop := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	loop := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call <= 20 {
 			return toolCall(fmt.Sprintf("call_%d", call), "get_me", "{}"), nil
 		}
@@ -228,7 +200,7 @@ func TestChatSequentialToolsAndNoCallLimit(t *testing.T) {
 	if r.Status != http.StatusOK || r.Body["reply"] != "终于办完。" || len(r.Body["sources"].([]any)) != 20 {
 		t.Fatalf("long loop = %d %v", r.Status, r.Body)
 	}
-	if got := len(loop.requests()); got != 21 {
+	if got := len(loop.Requests()); got != 21 {
 		t.Fatalf("model calls = %d, want 21", got)
 	}
 }
@@ -237,7 +209,7 @@ func TestChatRefusesNonChatTools(t *testing.T) {
 	s := optest.OpenShop(t)
 	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "ai_drafts")
 	for _, name := range []string{"redeem_coupon", "verify_coupon", "confirm_draft", "create_draft", "reject_draft", "no_such_tool"} {
-		fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 			if call == 1 {
 				return toolCall("call_1", name, `{}`), nil
 			}
@@ -272,12 +244,14 @@ func TestChatToolListFollowsRole(t *testing.T) {
 		{"stylist", token, s.MustCaller(token), []string{"get_me", "list_performance", "list_commissions", "explain_commission", "list_drafts", "get_draft", "get_rotation", "update_draft_params", "fill_order", "fill_appointment", "compose_draft"}, []string{"open_order", "set_order_item_staff", "submit_fill", "list_payroll_commissions", "create_draft", "reject_draft", "confirm_draft", "get_redemption", "adjust_card"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) { return assistant("好。"), nil }}
+			fake := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+				return assistant("好。"), nil
+			}}
 			s.SetAIModel(fake)
 			if r := chatCall(t, s, tc.token, []map[string]any{user("你能做什么")}); r.Status != http.StatusOK {
 				t.Fatal(r)
 			}
-			got := toolNames(fake.requests()[0].Tools)
+			got := toolNames(fake.Requests()[0].Tools)
 			// 默认只发常用的起草工具（tool-trim，#568）：其余的在 deferred 里，按需用 tool_search 取。
 			loaded, deferred := ai.SplitChatTools(s.Registry, tc.caller, nil)
 			if len(deferred) == 0 {
@@ -304,7 +278,7 @@ func TestChatToolListFollowsRole(t *testing.T) {
 func TestChatRefusesUnpermittedTool(t *testing.T) {
 	s := optest.OpenShop(t)
 	stylist, token := s.Hire("发型师", "103", "chat-unpermitted", s.Role("发型师"))
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "list_payroll_commissions", fmt.Sprintf(`{"month":%q,"staff_id":%q}`, settings.Date(s.Now()).Format("2006-01"), stylist)), nil
 		}
@@ -405,7 +379,7 @@ func TestChatExplainCommissionOwnAndOthers(t *testing.T) {
 	if s.ownAmount == s.otherAmt {
 		t.Fatalf("fixture amounts must differ: %s", s.ownAmount)
 	}
-	own := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	own := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "explain_commission", fmt.Sprintf(`{"id":%q}`, s.ownID)), nil
 		}
@@ -422,7 +396,7 @@ func TestChatExplainCommissionOwnAndOthers(t *testing.T) {
 		t.Fatalf("own source=%v reply=%q", source, reply)
 	}
 
-	other := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	other := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "explain_commission", fmt.Sprintf(`{"id":%q}`, s.otherID)), nil
 		}
@@ -453,7 +427,7 @@ func TestChatPerformanceScopeByRole(t *testing.T) {
 		{"owner", s.Owner, "250.00", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+			fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 				if call == 1 {
 					return toolCall("call_1", "list_performance", args), nil
 				}
@@ -508,7 +482,7 @@ func TestChatUnconfiguredReturnsErrNotConfigured(t *testing.T) {
 // 同步对话接口已删：员工对话只走 send_ai_message 和员工收件箱，不能再绕过收件箱直接写对话。
 func TestSyncChatEndpointIsGone(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		t.Fatal("the removed endpoint must not reach the model")
 		return ai.Message{}, nil
 	}})

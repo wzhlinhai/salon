@@ -11,11 +11,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -250,19 +250,15 @@ func TestDraftWithoutConversationOrReminderSendsNothing(t *testing.T) {
 }
 
 func TestConversationDraftExpiredWritesOneNoteAndNoRun(t *testing.T) {
-	calls := 0
-	model := modelFunc(func(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		calls++
-		return finalTurn("好"), nil
-	})
+	model := aitest.Const("好")
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	conversationID, _, _ := draftedConversation(t, shop, drafter, drafterToken, now)
 	later := now.Add(72 * time.Hour)
 	expireScan(shop, later)
 	expireScan(shop, later.Add(time.Hour))
-	if calls != 0 {
-		t.Fatalf("model calls = %d during the scan", calls)
+	if model.Calls() != 0 {
+		t.Fatalf("model calls = %d during the scan", model.Calls())
 	}
 	if n := countRows(t, shop, "SELECT count(*) FROM ai_inbox_events"); n != 0 {
 		t.Fatalf("inbox events = %d, want none", n)
@@ -285,9 +281,7 @@ func TestConversationDraftExpiredWritesOneNoteAndNoRun(t *testing.T) {
 // setParentStatus 把话题父条改成别的状态，模拟还排在汇总里没发（queued）或已撤回（withdrawn）。
 func (f *reminderDraftFixture) setParentStatus(t *testing.T, update string) {
 	t.Helper()
-	tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
-	dbtest.Exec(t, tx, update, f.parent)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID, update, f.parent)
 }
 
 func TestReminderDraftResultOnUnsentParentWritesNoFollowUp(t *testing.T) {
@@ -337,9 +331,7 @@ func TestDraftFeedbackIsOnlyCarriedWithARealEvent(t *testing.T) {
 	f.reject(t, "名字不对")
 	request := createRequest(t, f.shop, f.now, storeai.CreateRequestInput{StoreID: f.shop.Res.StoreID, ToStaffID: f.staff, Kind: "inform", Subject: f.subject})
 	// 交办在运行前已作废：这批事件过滤后一条不剩，不能只为带结果去调模型。
-	tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_requests SET status='cancelled' WHERE id=$1", request.ID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID, "UPDATE ai_requests SET status='cancelled' WHERE id=$1", request.ID)
 	// 数 messages 而不是 calls：脚本用完时模型报错但不加 calls。
 	calls := len(f.model.messages)
 	runOnce(t, f.shop, f.now, f.runner.Run)
@@ -385,9 +377,7 @@ func TestConversationDraftExpiredInArchivedConversationOnlyRecordsTheResult(t *t
 	shop, now, _, _ := chatShop(t, &scriptedModel{})
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	conversationID, _, _ := draftedConversation(t, shop, drafter, drafterToken, now)
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_conversations SET archived_at=$2 WHERE id=$1", conversationID, now)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_conversations SET archived_at=$2 WHERE id=$1", conversationID, now)
 	before := countRows(t, shop, "SELECT count(*) FROM ai_conversation_messages")
 	expireScan(shop, now.Add(72*time.Hour))
 	if n := countRows(t, shop, "SELECT count(*) FROM ai_draft_feedback WHERE delivered_at IS NOT NULL"); n != 1 {

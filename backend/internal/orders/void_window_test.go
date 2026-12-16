@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -33,13 +34,7 @@ func (s *fixture) openWindow(c ops.Caller, password string, status int, detail s
 }
 func (s *fixture) failures(c ops.Caller) int {
 	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, c.TenantID)
-	var n int
-	err := tx.QueryRow(context.Background(), "SELECT failed_logins FROM staff WHERE id=$1", c.StaffID).Scan(&n)
-	dbtest.Rollback(s.t, tx)
-	if err != nil {
-		s.t.Fatal(err)
-	}
+	n := dbtest.QueryScalar[int](s.t, s.Pool, c.TenantID, "SELECT failed_logins FROM staff WHERE id=$1", c.StaffID)
 	return n
 }
 func (s *fixture) windowSnapshot() string {

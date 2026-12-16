@@ -6,14 +6,12 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -39,17 +37,6 @@ func create(t *testing.T, s *optest.Shop, token string) map[string]any {
 	return call(t, s, token, "create_draft", map[string]any{"operation": "create_customer", "params": map[string]any{"name": "原名"}, "summary": "新建顾客", "utterance": "帮我建顾客"}).Body
 }
 func id(d map[string]any) map[string]any { return map[string]any{"id": d["id"]} }
-func count(t *testing.T, s *optest.Shop, table string) int {
-	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var n int
-	// table 只由本测试中的固定字面量提供。
-	if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	return n
-}
 
 // insertDraft 直接放一张待确认草稿，不经起草的试跑，见 optest.Shop.InsertDraft。
 func insertDraft(t *testing.T, s *optest.Shop, token, operation string, params map[string]any) map[string]any {
@@ -60,9 +47,9 @@ func insertDraft(t *testing.T, s *optest.Shop, token, operation string, params m
 func TestDraftLifecycle(t *testing.T) {
 	s := optest.OpenShop(t)
 	c := s.MustCaller(s.Owner)
-	before := count(t, s, "customers")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	r := s.AI(t, c, "create_customer", map[string]any{"name": "原名", "summary": "我的摘要", "utterance": "员工口述"})
-	if r.Status != 200 || r.Body["id"] == nil || r.Body["summary"] != "我的摘要" || r.Body["utterance"] != "员工口述" || count(t, s, "customers") != before {
+	if r.Status != 200 || r.Body["id"] == nil || r.Body["summary"] != "我的摘要" || r.Body["utterance"] != "员工口述" || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != before {
 		t.Fatal(r)
 	}
 	d := r.Body
@@ -71,7 +58,7 @@ func TestDraftLifecycle(t *testing.T) {
 	}
 	updated := call(t, s, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"name": "改后"}, "summary": "改后摘要"})
 	done := call(t, s, s.Owner, "confirm_draft", confirmArgs(updated.Body))
-	if done.Body["status"] != "confirmed_modified" || done.Body["decided_by"] != c.StaffID.String() || done.Body["decided_at"] == nil || count(t, s, "customers") != before+1 {
+	if done.Body["status"] != "confirmed_modified" || done.Body["decided_by"] != c.StaffID.String() || done.Body["decided_at"] == nil || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != before+1 {
 		t.Fatal(done)
 	}
 	got := call(t, s, s.Owner, "get_draft", id(d)).Body
@@ -352,11 +339,11 @@ func TestDraftLocksAndAtomicity(t *testing.T) {
 	if succeeded != 2 {
 		t.Fatal(succeeded)
 	}
-	if count(t, s, "customers") != 1 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != 1 {
 		t.Fatal("目标未执行一次")
 	}
 	call(t, s, s.Owner, "confirm_draft", confirmArgs(d))
-	if count(t, s, "customers") != 1 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != 1 {
 		t.Fatal("重放执行了目标")
 	}
 	bad := insertDraft(t, s, s.Owner, "create_customer", map[string]any{"phone": "bad"})
@@ -379,7 +366,7 @@ func TestDraftSchema(t *testing.T) {
 		}
 		rejected(t, ch.Call(t, c, "create_draft", map[string]any{"operation": "confirm_draft", "params": map[string]any{}, "summary": "", "utterance": ""}), 404, "unknown operation")
 	}
-	if count(t, s, "ai_drafts") != 0 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", "") != 0 {
 		t.Fatal("invalid draft stored")
 	}
 	d := create(t, s, s.Owner)
@@ -681,42 +668,23 @@ func TestDraftPreviewRedacted(t *testing.T) {
 	}
 }
 
-type queryCounter struct{ n atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.n.Add(1)
-	return ctx
-}
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestDraftQueryCount(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
 	create(t, s, s.Owner)
-	counter := &queryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(s.Now().Add(48 * time.Hour))
 	c := s.MustCaller(s.Owner)
 	for _, ch := range app.Channels() {
-		counter.n.Store(0)
+		counter.Reset()
 		one := ch.Call(t, c, "list_drafts", map[string]any{})
-		a := counter.n.Load()
+		a := counter.Count()
 		for range 5 {
 			create(t, s, s.Owner)
 		}
-		counter.n.Store(0)
+		counter.Reset()
 		many := ch.Call(t, c, "list_drafts", map[string]any{})
-		b := counter.n.Load()
+		b := counter.Count()
 		if one.Status != 200 || many.Status != 200 || a != b {
 			t.Fatal(one, many, a, b)
 		}
@@ -729,15 +697,15 @@ func TestDraftQueryCount(t *testing.T) {
 	app.SetNow(s.Now())
 	for _, ch := range app.Channels() {
 		d := create(t, s, s.Owner)
-		counter.n.Store(0)
+		counter.Reset()
 		one := ch.Call(t, c, "get_draft", id(d))
-		a := counter.n.Load()
+		a := counter.Count()
 		for range 5 {
 			call(t, s, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"name": "修改"}, "summary": "第几次修改"})
 		}
-		counter.n.Store(0)
+		counter.Reset()
 		many := ch.Call(t, c, "get_draft", id(d))
-		b := counter.n.Load()
+		b := counter.Count()
 		if one.Status != 200 || many.Status != 200 || a != b || len(many.Body["events"].([]any)) != 6 {
 			t.Fatal(one, many, a, b)
 		}
@@ -1081,9 +1049,9 @@ func TestDraftVersionBoundConfirm(t *testing.T) {
 	if updated.Body["version"] != float64(2) {
 		t.Fatal(updated)
 	}
-	before := count(t, s, "customers")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿已被修改，请重新查看后确认")
-	if got := call(t, s, s.Owner, "get_draft", id(d)).Body; got["status"] != "pending" || count(t, s, "customers") != before {
+	if got := call(t, s, s.Owner, "get_draft", id(d)).Body; got["status"] != "pending" || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != before {
 		t.Fatal(got)
 	}
 	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", map[string]any{"id": d["id"], "version": 0}), 422, "validation failed")
@@ -1098,13 +1066,13 @@ func TestDraftVersionBoundConfirm(t *testing.T) {
 	amountParams := map[string]any{"card_id": cs.card, "principal": "400.00", "bonus": "0.00", "reason": "修正"}
 	amountDraft := call(t, cs.Shop, cs.Owner, "create_draft", map[string]any{"operation": "adjust_card", "params": amountParams, "summary": "金额", "utterance": "金额调整"}).Body
 	_, approver := cs.Hire("审批人", "003", "version-approver", cs.Role("老板"))
-	before = count(t, cs.Shop, "customers")
+	before = dbtest.Count(t, cs.Pool, cs.Res.TenantID, "customers", "")
 	amountUpdated := call(t, cs.Shop, cs.Owner, "update_draft_params", map[string]any{"id": amountDraft["id"], "params": amountParams, "summary": "金额草稿修改"})
 	if amountUpdated.Body["version"] != float64(2) {
 		t.Fatal(amountUpdated)
 	}
 	rejected(t, cs.HTTPWithToken(t, approver, "confirm_draft", confirmArgs(amountDraft)), 409, "草稿已被修改，请重新查看后确认")
-	if got := call(t, cs.Shop, cs.Owner, "get_draft", id(amountDraft)).Body; got["status"] != "pending" || count(t, cs.Shop, "customers") != before {
+	if got := call(t, cs.Shop, cs.Owner, "get_draft", id(amountDraft)).Body; got["status"] != "pending" || dbtest.Count(t, cs.Pool, cs.Res.TenantID, "customers", "") != before {
 		t.Fatal(got)
 	}
 	if done := call(t, cs.Shop, approver, "confirm_draft", confirmArgs(amountUpdated.Body)); done.Body["status"] != "confirmed_modified" {

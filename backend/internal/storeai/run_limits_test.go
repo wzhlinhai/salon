@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -189,11 +190,7 @@ func TestRunConsecutiveSameCallStops(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{multiTurn(first), multiTurn(second), finalTurn("不应到这里")}}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	f.requireRunFailed(t, model, 2, "重复调用 schedule_follow_up")
-	var saved []ai.Message
-	sessions := allSessions(t, f.shop, storeInbox(t, f.shop).ID)
-	if err := json.Unmarshal(sessions[0].Messages, &saved); err != nil {
-		t.Fatal(err)
-	}
+	saved := sessionMessages(t, allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages)
 	results := toolResultsByCall(saved)
 	if strings.Contains(results["c1"], "重复调用") || results["c2"] != "已停止：重复调用 schedule_follow_up" {
 		t.Fatalf("tool results = %v, want the first call to run and the second to be stopped", results)
@@ -262,10 +259,7 @@ func TestRunRepeatInsideOneResponseAnswersEveryCall(t *testing.T) {
 	}}
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	f.requireRunFailed(t, model, 1, "重复调用 schedule_follow_up")
-	var saved []ai.Message
-	if err := json.Unmarshal(allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages, &saved); err != nil {
-		t.Fatal(err)
-	}
+	saved := sessionMessages(t, allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages)
 	requireEveryToolCallAnswered(t, saved)
 	stopped := "已停止：重复调用 schedule_follow_up"
 	results := toolResultsByCall(saved)
@@ -292,10 +286,7 @@ func TestRunUnknownToolNameIsNotEchoedInFailure(t *testing.T) {
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "重复调用 未知工具") || strings.Contains(bodies[0], "张三丰") {
 		t.Fatalf("reminders = %v", bodies)
 	}
-	var saved []ai.Message
-	if err := json.Unmarshal(allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages, &saved); err != nil {
-		t.Fatal(err)
-	}
+	saved := sessionMessages(t, allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages)
 	last := saved[len(saved)-1]
 	if last.Role != ai.RoleTool || strings.Contains(last.Content, "张三丰") {
 		t.Fatalf("stop notice = %+v", last)
@@ -407,33 +398,18 @@ func TestRunToolServerErrorGoesToModelAndLogOnly(t *testing.T) {
 	}
 }
 
-// blockingModel 第一次调用返回 first，之后每次调用都阻塞到 ctx 结束；onBlock 在阻塞前调用。
-type blockingModel struct {
-	mu      sync.Mutex
-	calls   int
-	first   ai.Message
-	onBlock func()
-}
-
-func (m *blockingModel) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	m.calls++
-	call := m.calls
-	m.mu.Unlock()
-	if call == 1 {
-		return m.first, nil
-	}
-	if m.onBlock != nil {
-		m.onBlock()
-	}
-	<-ctx.Done()
-	return ai.Message{}, ctx.Err()
-}
-
-func (m *blockingModel) callCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.calls
+// newBlockingModel 第一次调用返回 first，之后每次调用都阻塞到 ctx 结束；onBlock 在阻塞前调用。
+func newBlockingModel(first ai.Message, onBlock func()) *aitest.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if call == 1 {
+			return first, nil
+		}
+		if onBlock != nil {
+			onBlock()
+		}
+		<-ctx.Done()
+		return ai.Message{}, ctx.Err()
+	})
 }
 
 func shortenRunTimeout(t *testing.T, d time.Duration) {
@@ -458,21 +434,17 @@ func requireTimeoutAborted(t *testing.T, f *limitFixture) {
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "运行超时，已中止") {
 		t.Fatalf("owner reminders = %v", bodies)
 	}
-	var saved []ai.Message
 	sessions := allSessions(t, f.shop, inbox.ID)
 	if len(sessions) != 1 {
 		t.Fatalf("sessions = %+v", sessions)
 	}
-	if err := json.Unmarshal(sessions[0].Messages, &saved); err != nil {
-		t.Fatal(err)
-	}
-	requireEveryToolCallAnswered(t, saved)
+	requireEveryToolCallAnswered(t, sessionMessages(t, sessions[0].Messages))
 }
 
 func TestRunDeadlineAbortsAndSavesMessages(t *testing.T) {
 	f := newLimitFixture(t)
 	shortenRunTimeout(t, time.Second)
-	model := &blockingModel{first: countTurn(`{"key":"a"}`)}
+	model := newBlockingModel(countTurn(`{"key":"a"}`), nil)
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	requireTimeoutAborted(t, f)
 	if f.counter.Load() != 1 {
@@ -480,8 +452,8 @@ func TestRunDeadlineAbortsAndSavesMessages(t *testing.T) {
 	}
 	// 失败的事件不再重试。
 	storeai.RunOnce(t.Context(), f.shop.Pool, func() time.Time { return f.now.Add(time.Hour) }, newRunner(f.shop, model).Run, discardLogger())
-	if model.callCount() != 2 {
-		t.Fatalf("model calls = %d, want 2 (event was retried)", model.callCount())
+	if model.Calls() != 2 {
+		t.Fatalf("model calls = %d, want 2 (event was retried)", model.Calls())
 	}
 }
 
@@ -537,7 +509,7 @@ func TestRunParentCancelIsNotAnAbort(t *testing.T) {
 	f := newLimitFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	model := &blockingModel{first: countTurn(`{"key":"a"}`), onBlock: cancel}
+	model := newBlockingModel(countTurn(`{"key":"a"}`), cancel)
 	runner := newRunner(f.shop, model)
 	var runErr error
 	run := func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {

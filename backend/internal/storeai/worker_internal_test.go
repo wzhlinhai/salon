@@ -86,9 +86,7 @@ func TestCrashedAttemptsReachFailed(t *testing.T) {
 		if err != nil || !ok || len(events) != 1 {
 			t.Fatalf("claim = ok %v events %d err %v", ok, len(events), err)
 		}
-		tx := dbtest.AppTx(t, shop.pool, shop.res.TenantID)
-		dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
-		dbtest.Commit(t, tx)
+		dbtest.ExecTenant(t, shop.pool, shop.res.TenantID, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
 	}
 	_, events, ok, err := claimInbox(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox.ID, uuid.New(), now)
 	if err != nil || !ok || len(events) != 0 {
@@ -120,18 +118,12 @@ func TestMarkReadWithdrawRace(t *testing.T) {
 	shop := openInternalShop(t)
 	ctx := context.Background()
 	now := internalTime("2026-11-27", 10, 0)
+	parent := uuid.New()
+	dbtest.ExecTenant(t, shop.pool, shop.res.TenantID, `
+		INSERT INTO ai_outbox (id,tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at,sent_at)
+		VALUES ($1,$2,$3,$4,'now','coupon_redemption',$5,'提醒','sent',$6,$6)`,
+		parent, shop.res.TenantID, shop.res.StoreID, shop.res.OwnerID, uuid.New(), now)
 	tx := dbtest.AppTx(t, shop.pool, shop.res.TenantID)
-	var parent uuid.UUID
-	err := tx.QueryRow(ctx, `
-		INSERT INTO ai_outbox (tenant_id,store_id,recipient_id,tier,subject_kind,subject_id,body,status,queued_at,sent_at)
-		VALUES ($1,$2,$3,'now','coupon_redemption',$4,'提醒','sent',$5,$5) RETURNING id`,
-		shop.res.TenantID, shop.res.StoreID, shop.res.OwnerID, uuid.New(), now).Scan(&parent)
-	if err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Commit(t, tx)
-	tx = dbtest.AppTx(t, shop.pool, shop.res.TenantID)
 	dbtest.Exec(t, tx, "UPDATE ai_outbox SET status='withdrawn', withdrawn_at=$1 WHERE id=$2", now, parent)
 	done := make(chan error, 1)
 	go func() {

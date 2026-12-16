@@ -352,25 +352,25 @@ func TestBuildNoiseRangesFailureKindCountsPerKind(t *testing.T) {
 	}
 }
 
-func TestBuildNoiseWithoutFailureKindsHasNoPerKindBaseline(t *testing.T) {
-	old := kindReport(1, kindRun("a", 0, nil))
-	fresh := kindReport(1, kindRun("a", 0, []string{}))
-	noise, notes, err := BuildNoise([]NoiseInput{{Path: "old.json", Report: old}, {Path: "fresh.json", Report: fresh}})
+func assertNoPerKindBaseline(t *testing.T, badPath string, bad, fresh Report) {
+	t.Helper()
+	noise, notes, err := BuildNoise([]NoiseInput{{Path: badPath, Report: bad}, {Path: "fresh.json", Report: fresh}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(noise.FailureKinds) != 0 {
 		t.Fatalf("failure kinds = %v", noise.FailureKinds)
 	}
-	found := false
 	for _, note := range notes {
-		if strings.Contains(note, "old.json") && strings.Contains(note, "failure_kinds") {
-			found = true
+		if strings.Contains(note, badPath) && strings.Contains(note, "failure_kinds") {
+			return
 		}
 	}
-	if !found {
-		t.Fatalf("notes = %v", notes)
-	}
+	t.Fatalf("notes = %v", notes)
+}
+
+func TestBuildNoiseWithoutFailureKindsHasNoPerKindBaseline(t *testing.T) {
+	assertNoPerKindBaseline(t, "old.json", kindReport(1, kindRun("a", 0, nil)), kindReport(1, kindRun("a", 0, []string{})))
 }
 
 func TestApplyNoiseJudgesEachKindAgainstItsSpan(t *testing.T) {
@@ -416,22 +416,7 @@ func TestApplyNoiseWithoutPerKindSpansOrDifferentRepeatIsNoBaseline(t *testing.T
 }
 
 func TestBuildNoiseWithAMixedReportHasNoPerKindBaseline(t *testing.T) {
-	mixed := kindReport(1, kindRun("a", 0, nil), kindRun("b", 0, []string{KindAnswer}))
-	fresh := kindReport(1, kindRun("a", 0, []string{}), kindRun("b", 0, []string{}))
-	noise, notes, err := BuildNoise([]NoiseInput{{Path: "mixed.json", Report: mixed}, {Path: "fresh.json", Report: fresh}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(noise.FailureKinds) != 0 {
-		t.Fatalf("failure kinds = %v", noise.FailureKinds)
-	}
-	found := false
-	for _, note := range notes {
-		if strings.Contains(note, "mixed.json") && strings.Contains(note, "failure_kinds") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("notes = %v", notes)
-	}
+	assertNoPerKindBaseline(t, "mixed.json",
+		kindReport(1, kindRun("a", 0, nil), kindRun("b", 0, []string{KindAnswer})),
+		kindReport(1, kindRun("a", 0, []string{}), kindRun("b", 0, []string{})))
 }

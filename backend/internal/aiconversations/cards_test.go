@@ -1,6 +1,7 @@
 package aiconversations_test
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -22,7 +24,7 @@ func TestReadToolsLeaveResultCards(t *testing.T) {
 	customer := call(t, s, s.Owner, "create_customer", map[string]any{"name": "王丽", "phone": "13800000001", "gender": "female", "note": "怕烫头皮"}).Body["customer"].(map[string]any)["id"].(string)
 	report := `{"from":"` + day + `","to":"` + day + `","granularity":"day"}`
 	var results []string
-	model := &fakeModel{reply: func(n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if n == 1 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
 				{ID: "call_report", Name: "get_business_report", Arguments: report},
@@ -91,7 +93,7 @@ func TestReadToolsLeaveResultCards(t *testing.T) {
 
 	// 没有报表权限的前台：工具调不成，不挂卡片；员工自己问的回答没有卡片时是空数组。
 	_, front := s.Hire("前台甲", "003", "front", s.Role("前台"))
-	model = &fakeModel{reply: func(n int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model = &aitest.Model{Handler: func(_ context.Context, n int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if n == 1 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_report", Name: "get_business_report", Arguments: report}}}, nil
 		}

@@ -3,13 +3,13 @@ package orders_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -17,10 +17,7 @@ import (
 
 func voidState(t *testing.T, err error, state string) {
 	t.Helper()
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != state {
-		t.Fatal(state, err)
-	}
+	dbtest.AssertSQLState(t, err, state)
 }
 func (s *fixture) cloneRefused(table string, source any, overrides map[string]any, state string) {
 	s.t.Helper()
@@ -137,9 +134,7 @@ func TestVoidMigrationDown(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 func TestVoidMigrationDownRefusesReusedPacket(t *testing.T) {
 	s := open(t)

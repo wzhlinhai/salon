@@ -32,12 +32,10 @@ func (s *revisitShop) insertHistoryVisit(customer uuid.UUID, day string, categor
 	if err := tx.QueryRow(ctx, `SELECT position_id FROM item_positions WHERE item_id = $1`, s.item).Scan(&position); err != nil {
 		fail(err)
 	}
-	if _, err := tx.Exec(ctx, `
+	dbtest.Exec(s.t, tx, `
 		INSERT INTO settings_snapshots (tenant_id, store_id, rules, digest)
 		VALUES ($1, $2, '{}'::jsonb, md5('{}'::jsonb::text)) ON CONFLICT (store_id, digest) DO NOTHING`,
-		s.Res.TenantID, s.Res.StoreID); err != nil {
-		fail(err)
-	}
+		s.Res.TenantID, s.Res.StoreID)
 	var snapshot uuid.UUID
 	if err := tx.QueryRow(ctx, `SELECT id FROM settings_snapshots WHERE store_id = $1 AND digest = md5('{}'::jsonb::text)`, s.Res.StoreID).Scan(&snapshot); err != nil {
 		fail(err)
@@ -47,32 +45,24 @@ func (s *revisitShop) insertHistoryVisit(customer uuid.UUID, day string, categor
 		fail(err)
 	}
 	checkout, order := uuid.New(), uuid.New()
-	if _, err := tx.Exec(ctx, `
+	dbtest.Exec(s.t, tx, `
 		INSERT INTO checkouts (tenant_id, store_id, id, business_date, checked_out_by, at)
 		VALUES ($1, $2, $3, $4::date, $5, $6)`,
-		s.Res.TenantID, s.Res.StoreID, checkout, day, s.Res.OwnerID, moment); err != nil {
-		fail(err)
-	}
-	if _, err := tx.Exec(ctx, `
+		s.Res.TenantID, s.Res.StoreID, checkout, day, s.Res.OwnerID, moment)
+	dbtest.Exec(s.t, tx, `
 		INSERT INTO orders (tenant_id, store_id, id, customer_id, gender, designated, status, settings_snapshot_id, business_date, opened_by, opened_at, checkout_id)
 		VALUES ($1, $2, $3, $4, 'female', false, 'paid', $5, $6::date, $7, $8, $9)`,
-		s.Res.TenantID, s.Res.StoreID, order, customer, snapshot, day, s.Res.OwnerID, moment, checkout); err != nil {
-		fail(err)
-	}
+		s.Res.TenantID, s.Res.StoreID, order, customer, snapshot, day, s.Res.OwnerID, moment, checkout)
 	line := uuid.New()
-	if _, err := tx.Exec(ctx, `
+	dbtest.Exec(s.t, tx, `
 		INSERT INTO order_items (tenant_id, store_id, id, order_id, item_id, item_name, price, price_source, added_by, added_at, item_kind, category_id, category_ratio)
 		VALUES ($1, $2, $3, $4, $5, '回访项目', 100.00, 'standard', $6, $7, 'service', $8, 50)`,
-		s.Res.TenantID, s.Res.StoreID, line, order, s.item, s.Res.OwnerID, moment, category); err != nil {
-		fail(err)
-	}
+		s.Res.TenantID, s.Res.StoreID, line, order, s.item, s.Res.OwnerID, moment, category)
 	for index, member := range staff {
-		if _, err := tx.Exec(ctx, `
+		dbtest.Exec(s.t, tx, `
 			INSERT INTO order_item_positions (tenant_id, store_id, order_item_id, slot, position_id, required, staff_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			s.Res.TenantID, s.Res.StoreID, line, index+1, position, index == 0, member); err != nil {
-			fail(err)
-		}
+			s.Res.TenantID, s.Res.StoreID, line, index+1, position, index == 0, member)
 	}
 	dbtest.Commit(s.t, tx)
 }
@@ -80,27 +70,17 @@ func (s *revisitShop) insertHistoryVisit(customer uuid.UUID, day string, categor
 // insertHistoryDayClose 照 history.py 的 day_closes 行（版本 1、系统数 {}、差异 []、金额全零）写一个历史营业日的日结。
 func (s *revisitShop) insertHistoryDayClose(day string) {
 	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	if _, err := tx.Exec(context.Background(), `
+	dbtest.ExecTenant(s.t, s.Pool, s.Res.TenantID, `
 		INSERT INTO day_closes (tenant_id, store_id, business_date, version, system, differences, cash_counted, unionpay_actual, wechat_actual, alipay_actual, note, created_by)
 		VALUES ($1, $2, $3::date, 1, '{}'::jsonb, '[]'::jsonb, 0, 0, 0, 0, '历史到店导入（开发库，金额为零）', $4)`,
-		s.Res.TenantID, s.Res.StoreID, day, s.Res.OwnerID); err != nil {
-		dbtest.Rollback(s.t, tx)
-		s.t.Fatal(err)
-	}
-	dbtest.Commit(s.t, tx)
+		s.Res.TenantID, s.Res.StoreID, day, s.Res.OwnerID)
 }
 
 func (s *revisitShop) insertHistoryCategory() uuid.UUID {
 	s.t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	if _, err := tx.Exec(context.Background(), `INSERT INTO item_categories (id, tenant_id, store_id, name, performance_ratio) VALUES ($1, $2, $3, '历史分类', 50)`,
-		id, s.Res.TenantID, s.Res.StoreID); err != nil {
-		dbtest.Rollback(s.t, tx)
-		s.t.Fatal(err)
-	}
-	dbtest.Commit(s.t, tx)
+	dbtest.ExecTenant(s.t, s.Pool, s.Res.TenantID, `INSERT INTO item_categories (id, tenant_id, store_id, name, performance_ratio) VALUES ($1, $2, $3, '历史分类', 50)`,
+		id, s.Res.TenantID, s.Res.StoreID)
 	return id
 }
 

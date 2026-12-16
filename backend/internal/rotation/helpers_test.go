@@ -2,7 +2,6 @@ package rotation_test
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -127,13 +126,6 @@ func (s *fixture) event(kind string) map[string]any {
 func (s *fixture) snapshot() string {
 	s.t.Helper()
 	return dbtest.Snapshot(s.t, s.Pool, s.Res.TenantID, "rotation_queues", "rotation_members", "rotation_turns", "rotation_events", "rotation_half_items")
-}
-
-func reject(t *testing.T, r optest.Result, status int, detail string) {
-	t.Helper()
-	if r.Status != status || !strings.Contains(r.Detail(), detail) {
-		t.Fatalf("got %d %q (%v), want %d %q", r.Status, r.Detail(), r.Body, status, detail)
-	}
 }
 
 func settingsDate(s *fixture) time.Time { return settings.Date(s.Now()) }

@@ -87,12 +87,7 @@ func TestNightlyDistillsCorrectionsAndFailuresIntoATopic(t *testing.T) {
 func TestNightlyCallsTheModelOnlyForRecordsWithSubstance(t *testing.T) {
 	env := newNightlyEnv(t)
 	store := storeInbox(t, env.shop)
-	okRun := []ai.Message{
-		{Role: ai.RoleUser, Content: `[{"kind":"periodic_due","payload":{"periodic_key":"daily_digest"}}]`},
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "c1", Name: "list_orders", Arguments: `{}`}}},
-		{Role: ai.RoleTool, ToolCallID: "c1", Content: "共 3 单"},
-		{Role: ai.RoleAssistant, Content: "今日汇总已发"},
-	}
+	okRun := okRunMessages()
 	env.addRunSession(t, store.ID, uuid.New(), okRun)
 	env.addRunSession(t, env.inbox.ID, uuid.New(), okRun)
 	// 草稿被确认（不是拒绝）的运行也不算有料。
@@ -307,7 +302,7 @@ func TestNightlyRecordsStayInTheirInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = db.InTenant(t.Context(), env.shop.Pool, other.TenantID, func(q *dbgen.Queries) error {
-		from, to := timestampValue(env.day.AddDate(0, 0, -1)), timestampValue(env.night)
+		from, to := timestampOf(env.day.AddDate(0, 0, -1)), timestampOf(env.night)
 		traces, err := q.ListNightlyChatTraces(t.Context(), dbgen.ListNightlyChatTracesParams{StoreID: env.shop.Res.StoreID, StaffID: otherStaff, FromAt: from, ToAt: to})
 		if err != nil || len(traces) != 0 {
 			t.Fatalf("another tenant reads %d traces, err = %v", len(traces), err)

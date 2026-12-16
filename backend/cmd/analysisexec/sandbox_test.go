@@ -7,17 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
+	"github.com/wzhlinhai/salon/backend/internal/sandboxtest"
 )
 
 // 这些测试起真的执行器容器（scripts/dev.sh analysis-up，墙钟期限 5 秒），验证它的隔离和资源上限。
@@ -25,86 +24,27 @@ import (
 
 const testWall = 5 * time.Second
 
-var shared struct {
-	once sync.Once
-	name string
-	root string
-	sock string
-	err  error
-	up   bool
+var shared = sandboxtest.Stack{
+	UpSub:   "analysis-up",
+	DownSub: "analysis-down",
+	Timeout: 10 * time.Minute,
+	Env: func(name string) []string {
+		return []string{"DEV_ANALYSIS_NAME=" + name, "DEV_ANALYSIS_WALL=" + testWall.String()}
+	},
 }
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if shared.up {
-		out, err := devSh("analysis-down")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "analysis-down: %v\n%s", err, out)
-			code = 1
-		}
-	}
-	os.Exit(code)
-}
-
-func devSh(sub string) ([]byte, error) {
-	// 镜像第一次构建要下载，可能很慢；但卡住不能拖到包的整体超时。
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", filepath.Join(shared.root, "scripts/dev.sh"), sub)
-	cmd.Env = append(os.Environ(), "DEV_ANALYSIS_NAME="+shared.name, "DEV_ANALYSIS_WALL="+testWall.String())
-	// 超时要杀整个进程组：docker build、go build 等孙进程攥着输出管道，只杀 bash 的话 CombinedOutput 照样等到它们结束。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 15 * time.Second
-	return cmd.CombinedOutput()
+	os.Exit(shared.Teardown(m.Run()))
 }
 
 // executor 返回连着共用容器的客户端；第一次调用时起容器。
 func executor(t *testing.T) *analysis.Client {
 	t.Helper()
-	shared.once.Do(func() {
-		if _, err := exec.LookPath("docker"); err != nil || exec.Command("docker", "info").Run() != nil {
-			if os.Getenv("CI") != "" {
-				shared.err = errors.New("docker is required in CI")
-			} else {
-				shared.err = errSkip
-			}
-			return
-		}
-		root, err := filepath.Abs("../../..")
-		if err != nil {
-			shared.err = err
-			return
-		}
-		shared.root = root
-		shared.name = fmt.Sprintf("t%d%d", os.Getpid(), time.Now().UnixNano()%100000)
-		shared.sock = filepath.Join(root, ".dev", "analysis-"+shared.name, "sock", "analysis.sock")
-		shared.up = true // 起到一半失败也要 down
-		if out, err := devSh("analysis-up"); err != nil {
-			shared.err = fmt.Errorf("analysis-up: %w\n%s", err, out)
-		}
-	})
-	if errors.Is(shared.err, errSkip) {
-		t.Skip("docker is not available")
-	}
-	if shared.err != nil {
-		t.Fatal(shared.err)
-	}
-	return analysis.NewClient(shared.sock)
+	root, name := shared.Ensure(t)
+	return analysis.NewClient(filepath.Join(root, ".dev", "analysis-"+name, "sock", "analysis.sock"))
 }
 
-var errSkip = errors.New("skip")
-
-func container() string { return "salon-analysis-app-" + shared.name }
-
-func docker(t *testing.T, args ...string) string {
-	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
+func container() string { return "salon-analysis-app-" + shared.Name() }
 
 func runPy(t *testing.T, c *analysis.Client, files map[string][]byte, code string) analysis.Result {
 	t.Helper()
@@ -119,7 +59,7 @@ func runPy(t *testing.T, c *analysis.Client, files map[string][]byte, code strin
 
 func TestAnalysisHasNoNetwork(t *testing.T) {
 	c := executor(t)
-	if mode := docker(t, "inspect", container(), "--format", "{{.HostConfig.NetworkMode}}"); mode != "none" {
+	if mode := sandboxtest.Docker(t, "inspect", container(), "--format", "{{.HostConfig.NetworkMode}}"); mode != "none" {
 		t.Errorf("NetworkMode = %q, want none", mode)
 	}
 	res := runPy(t, c, nil, `
@@ -352,36 +292,16 @@ func TestAnalysisTaskDoesNotInheritTheEnvironment(t *testing.T) {
 func TestAnalysisContainerIsLockedDown(t *testing.T) {
 	executor(t)
 	name := container()
-	var infos []struct {
-		Config     struct{ User string }
-		HostConfig struct {
-			ReadonlyRootfs bool
-			CapDrop        []string
-			CapAdd         []string
-			RestartPolicy  struct{ Name string }
-			SecurityOpt    []string
-			Memory         int64
-			NanoCpus       int64
-			PidsLimit      *int64
-			Tmpfs          map[string]string
-		}
-		NetworkSettings struct {
-			Ports map[string][]struct{ HostIP, HostPort string }
-		}
-	}
-	if err := json.Unmarshal([]byte(docker(t, "inspect", name)), &infos); err != nil || len(infos) != 1 {
-		t.Fatalf("inspect: %v", err)
-	}
-	c := infos[0]
+	c := sandboxtest.InspectContainer(t, name)
 	hc := c.HostConfig
 	wantCaps := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_KILL", "CAP_SETGID", "CAP_SETUID"}
 	gotCaps := slices.Sorted(slices.Values(hc.CapAdd))
 	if !slices.Equal(gotCaps, wantCaps) || hc.RestartPolicy.Name != "unless-stopped" {
 		t.Errorf("CapAdd = %v, restart = %q; want %v and unless-stopped", gotCaps, hc.RestartPolicy.Name, wantCaps)
 	}
-	if !hc.ReadonlyRootfs || c.Config.User != "0:0" || len(hc.CapDrop) != 1 || hc.CapDrop[0] != "ALL" ||
-		!strings.Contains(strings.Join(hc.SecurityOpt, ","), "no-new-privileges") || hc.Memory == 0 || hc.NanoCpus == 0 || hc.PidsLimit == nil || *hc.PidsLimit == 0 {
-		t.Errorf("not locked down: user=%q %+v", c.Config.User, hc)
+	sandboxtest.AssertBaseLockdown(t, name, c)
+	if c.Config.User != "0:0" {
+		t.Errorf("user = %q, want 0:0", c.Config.User)
 	}
 	if len(c.NetworkSettings.Ports) != 0 {
 		t.Errorf("container publishes ports: %v", c.NetworkSettings.Ports)
@@ -389,7 +309,7 @@ func TestAnalysisContainerIsLockedDown(t *testing.T) {
 	if work := hc.Tmpfs["/work"]; !strings.Contains(work, "noexec") {
 		t.Errorf("/work tmpfs = %q, want noexec", work)
 	}
-	if users := strings.Fields(docker(t, "ps", "-a", "--filter", "volume=salon-analysis-sock-"+shared.name, "--format", "{{.Names}}")); len(users) != 1 || users[0] != name {
+	if users := strings.Fields(sandboxtest.Docker(t, "ps", "-a", "--filter", "volume=salon-analysis-sock-"+shared.Name(), "--format", "{{.Names}}")); len(users) != 1 || users[0] != name {
 		t.Errorf("the socket volume is mounted by %v, want only the executor", users)
 	}
 }
@@ -495,7 +415,7 @@ open("real.png", "wb").write(data)
 print("done")
 `)
 	if err != nil {
-		docker(t, "restart", "-t", "1", container())
+		sandboxtest.Docker(t, "restart", "-t", "1", container())
 		t.Fatalf("Run: %v (executor hung on a FIFO?)", err)
 	}
 	var names []string
@@ -580,7 +500,7 @@ print("shm", libc.shmget(0x5a11, 0, 0), "msg", libc.msgget(0x5a11, 0), "sem", li
 func TestAnalysisExitsAndRestartsWhenItsSocketIsReplaced(t *testing.T) {
 	c := executor(t)
 	restarts := func() int {
-		n, err := strconv.Atoi(docker(t, "inspect", "--format", "{{.RestartCount}}", container()))
+		n, err := strconv.Atoi(sandboxtest.Docker(t, "inspect", "--format", "{{.RestartCount}}", container()))
 		if err != nil {
 			t.Fatalf("RestartCount: %v", err)
 		}
@@ -596,7 +516,7 @@ func TestAnalysisExitsAndRestartsWhenItsSocketIsReplaced(t *testing.T) {
 		done <- err
 	}()
 	time.Sleep(time.Second)
-	docker(t, "exec", container(), "rm", "/sock/analysis.sock")
+	sandboxtest.Docker(t, "exec", container(), "rm", "/sock/analysis.sock")
 	if err := <-done; !errors.Is(err, analysis.ErrUnavailable) {
 		t.Fatalf("Run = %v, want ErrUnavailable (the executor must exit instead of answering)", err)
 	}

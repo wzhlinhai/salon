@@ -1,7 +1,6 @@
 package aftersales_test
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -45,13 +44,9 @@ func TestAftersaleDayCloseFigures(t *testing.T) {
 	if got := methodAmount(t, preview["non_site"].([]any), "card_principal"); got != "-40.00" {
 		t.Fatal(preview["non_site"])
 	}
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	var kind, delta, day string
 	var aftersaleID uuid.UUID
-	if err := tx.QueryRow(context.Background(), "SELECT kind,principal_delta::text,business_date::text,aftersale_id FROM card_ledger WHERE aftersale_id=$1", cardRefund["id"]).Scan(&kind, &delta, &day, &aftersaleID); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, f.Pool, f.Res.TenantID, "SELECT kind,principal_delta::text,business_date::text,aftersale_id FROM card_ledger WHERE aftersale_id=$1", []any{cardRefund["id"]}, &kind, &delta, &day, &aftersaleID)
 	if kind != "aftersale_refund" || delta != "40.00" || day != "2026-10-02" || aftersaleID != id(cardRefund["id"]) {
 		t.Fatal(kind, delta, day, aftersaleID)
 	}
@@ -91,9 +86,7 @@ func TestAftersaleDayCloseBecomesStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO day_closes(tenant_id,store_id,business_date,version,system,differences,cash_counted,unionpay_actual,wechat_actual,alipay_actual,created_by) VALUES($1,$2,'2026-10-02',1,$3,'[]',0,0,0,0,$4)`, f.Res.TenantID, f.Res.StoreID, system, f.Res.OwnerID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `INSERT INTO day_closes(tenant_id,store_id,business_date,version,system,differences,cash_counted,unionpay_actual,wechat_actual,alipay_actual,created_by) VALUES($1,$2,'2026-10-02',1,$3,'[]',0,0,0,0,$4)`, f.Res.TenantID, f.Res.StoreID, system, f.Res.OwnerID)
 	f.approve(id(refund["id"]), nil)
 	f.now("2026-10-03", 12)
 	before := f.snapshot()
@@ -143,9 +136,7 @@ func TestAftersaleApprovalSealedDay(t *testing.T) {
 	f.checkout(order, payment("cash", "100"))
 	f.now("2026-10-02", 12)
 	refund := f.create(id(order["id"]), "partial_refund", "封账当天", payment("cash", "10"))
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO store_sealings(tenant_id,store_id,sealed_through) VALUES($1,$2,'2026-10-02') ON CONFLICT (tenant_id,store_id) DO UPDATE SET sealed_through=EXCLUDED.sealed_through`, f.Res.TenantID, f.Res.StoreID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `INSERT INTO store_sealings(tenant_id,store_id,sealed_through) VALUES($1,$2,'2026-10-02') ON CONFLICT (tenant_id,store_id) DO UPDATE SET sealed_through=EXCLUDED.sealed_through`, f.Res.TenantID, f.Res.StoreID)
 	before := f.snapshot()
 	caller := f.MustCaller(f.Owner)
 	r := f.HTTP(t, &caller, "approve_aftersale", map[string]any{"id": refund["id"]})

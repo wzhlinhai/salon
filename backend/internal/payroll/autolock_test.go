@@ -38,13 +38,7 @@ func settlementAt(t *testing.T, s *optest.Shop, m payrollmonth.Month) *payrollmo
 
 func settlementCount(t *testing.T, s *optest.Shop, storeID uuid.UUID) int {
 	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var count int
-	if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM commission_settlements WHERE store_id=$1", storeID).Scan(&count); err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	count := dbtest.QueryScalar[int](t, s.Pool, s.Res.TenantID, "SELECT count(*) FROM commission_settlements WHERE store_id=$1", storeID)
 	return count
 }
 
@@ -141,7 +135,7 @@ func TestPayrollAutoLockDayValidation(t *testing.T) {
 	s := optest.OpenShop(t)
 	from := settings.Date(time.Now()).Format(settings.DateLayout)
 	for _, value := range []int{0, 29} {
-		reject(t, s.HTTPWithToken(t, s.Owner, "change_setting", map[string]any{"key": "payroll_auto_lock_day", "value": value, "effective_from": from}), 409, "工资自动锁定日须为 1 到 28 的整数")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "change_setting", map[string]any{"key": "payroll_auto_lock_day", "value": value, "effective_from": from}), 409, "工资自动锁定日须为 1 到 28 的整数")
 	}
 }
 
@@ -156,13 +150,7 @@ func TestPayrollAutoLockSystemSettlement(t *testing.T) {
 	if settlement == nil || settlement.SettledBy != uuid.Nil {
 		t.Fatalf("settlement = %+v", settlement)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var settledBy *uuid.UUID
-	if err := tx.QueryRow(t.Context(), "SELECT settled_by FROM commission_settlements WHERE id=$1", settlement.ID).Scan(&settledBy); err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	settledBy := dbtest.QueryScalar[*uuid.UUID](t, s.Pool, s.Res.TenantID, "SELECT settled_by FROM commission_settlements WHERE id=$1", settlement.ID)
 	if settledBy != nil {
 		t.Fatalf("settled_by = %v, want NULL", settledBy)
 	}
@@ -178,7 +166,7 @@ func TestPayrollAutoLockSystemSettlement(t *testing.T) {
 	if len(logs) != 1 || logs[0].(map[string]any)["action"] != "lock_payroll_month" || logs[0].(map[string]any)["actor"] != nil {
 		t.Fatal(logs)
 	}
-	auditEntry(t, s, "payroll_month", "lock_payroll_month", settlement.ID, nil, body)
+	s.AssertAudit(t, "payroll_month", "lock_payroll_month", settlement.ID, nil, body)
 }
 
 func TestPayrollAutoLockSkipsManualMonth(t *testing.T) {

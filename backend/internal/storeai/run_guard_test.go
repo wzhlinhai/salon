@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -31,18 +32,15 @@ func (c *offsetClock) jumpToDeadline(left time.Duration) {
 	c.offset.Store(int64(storeai.RunTimeout - left))
 }
 
-// afterModel 在每次模型调用返回后调用 after（参数是已经调了几次），测试借它在两次调用之间做事。
-type afterModel struct {
-	scriptedModel
-	after func(call int)
-}
-
-func (m *afterModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	message, err := m.scriptedModel.Chat(ctx, messages, tools)
-	if m.after != nil {
-		m.after(m.callCount())
-	}
-	return message, err
+// afterCall 在每次模型调用返回后调用 after（参数是已经调了几次），测试借它在两次调用之间做事。
+func afterCall(inner ai.Model, after func(call int)) ai.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		message, err := inner.Chat(ctx, messages, tools)
+		if after != nil {
+			after(call)
+		}
+		return message, err
+	})
 }
 
 func (m *scriptedModel) callCount() int {
@@ -102,19 +100,16 @@ func endingOnly(t *testing.T, names []string) {
 func TestStoreRunTimeWrapUpLeavesOnlyEndingToolsAndIsNotAFailure(t *testing.T) {
 	f := newLimitFixture(t)
 	clock := &offsetClock{}
-	model := &afterModel{
-		scriptedModel: scriptedModel{turns: []ai.Message{
-			countTurn(`{"key":"a"}`),
-			countTurn(`{"key":"b"}`), // 收尾后还调别的工具：不执行
-			waitingTurn("等老板回电话"),
-		}},
-		after: func(call int) {
-			if call == 1 {
-				clock.jumpToDeadline(30 * time.Second)
-			}
-		},
-	}
-	runner := newRunner(f.shop, model)
+	model := &scriptedModel{turns: []ai.Message{
+		countTurn(`{"key":"a"}`),
+		countTurn(`{"key":"b"}`), // 收尾后还调别的工具：不执行
+		waitingTurn("等老板回电话"),
+	}}
+	runner := newRunner(f.shop, afterCall(model, func(call int) {
+		if call == 1 {
+			clock.jumpToDeadline(30 * time.Second)
+		}
+	}))
 	runner.Clock = clock.now
 	runOnce(t, f.shop, f.now, runner.Run)
 
@@ -277,29 +272,21 @@ func TestStoreRunBudgetIsNotCheckedWithoutPrice(t *testing.T) {
 	}
 }
 
-// leftModel 记下子运行第一次带工具的调用时离它的期限还有多久。
-type leftModel struct {
-	*subModel
-	left atomic.Int64
-}
-
-func (m *leftModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if len(tools) > 0 {
-		if deadline, ok := ctx.Deadline(); ok {
-			m.left.Store(int64(time.Until(deadline)))
-		}
-	}
-	return m.subModel.Chat(ctx, messages, tools)
-}
-
 func TestSubRunDeadlineLeavesTheParentItsWrapUpMargin(t *testing.T) {
 	f := newLimitFixture(t)
 	// 运行期限 30 秒，收尾余量取期限的四分之一（7.5 秒）：子运行最多用到「离父运行期限还剩 7.5 秒」，让父运行有时间收尾。
 	shortenRunTimeout(t, 30*time.Second)
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查"), waitingTurn("等")}}
-	child := &leftModel{subModel: newSubModel(finalTurn("查完了"))}
-	runOnce(t, f.shop, f.now, runnerWithSubModel(f.shop, parent, child).Run)
-	left := time.Duration(child.left.Load())
+	var leftNs atomic.Int64
+	child := &scriptedModel{turns: []ai.Message{finalTurn("查完了")}}
+	wrappedChild := aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if deadline, ok := ctx.Deadline(); ok {
+			leftNs.Store(int64(time.Until(deadline)))
+		}
+		return child.Chat(ctx, messages, tools)
+	})
+	runOnce(t, f.shop, f.now, runnerWithSubModel(f.shop, parent, wrappedChild).Run)
+	left := time.Duration(leftNs.Load())
 	if left <= 0 || left > 22500*time.Millisecond {
 		t.Fatalf("sub run had %v left, want at most the parent's remaining time minus the margin (22.5s)", left)
 	}
@@ -313,8 +300,16 @@ func TestSubRunCostCountsTowardTheParentAndLaterDelegateIsRejected(t *testing.T)
 		multiTurn(ai.ToolCall{ID: "d1", Name: ai.DelegateName, Arguments: `{"task":"查甲"}`}, ai.ToolCall{ID: "d2", Name: ai.DelegateName, Arguments: `{"task":"查乙"}`}),
 		waitingTurn("子运行花光了预算"),
 	}}
-	child := newSubModel(withUsage(finalTurn("甲没问题"), 100_000, 0, 0))
-	runner := runnerWithSubModel(f.shop, parent, namedModel{child})
+	child := &scriptedModel{turns: []ai.Message{withUsage(finalTurn("甲没问题"), 100_000, 0, 0)}}
+	runner := runnerWithSubModel(f.shop, parent, child)
+	runner.Classifier = func() ai.Model {
+		return namedModel{aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+			if len(tools) == 0 {
+				return aitest.Assistant(`{"decision":"allow","done":true}`), nil
+			}
+			return child.Chat(ctx, messages, tools)
+		})}
+	}
 	runner.Limit = aiusage.NewLimiter(limitPrices(t), func() time.Time { return f.now })
 	runOnce(t, f.shop, f.now, runner.Run)
 
@@ -337,11 +332,19 @@ func TestStoreRunSubRunHasItsOwnBudget(t *testing.T) {
 	f := newLimitFixture(t)
 	setRunSetting(t, f.shop, "ai_budget_subrun_cents", 50)
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查"), finishTurn()}}
-	child := newSubModel(
+	child := &scriptedModel{turns: []ai.Message{
 		withUsage(counterToolTurn("a"), 100_000, 0, 0), // 1 元，超过子运行预算 0.5 元
 		finalTurn("先查到这里"),
-	)
-	runner := runnerWithSubModel(f.shop, parent, namedModel{child})
+	}}
+	runner := runnerWithSubModel(f.shop, parent, child)
+	runner.Classifier = func() ai.Model {
+		return namedModel{aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+			if len(tools) == 0 {
+				return aitest.Assistant(`{"decision":"allow","done":true}`), nil
+			}
+			return child.Chat(ctx, messages, tools)
+		})}
+	}
 	runner.Limit = aiusage.NewLimiter(limitPrices(t), func() time.Time { return f.now })
 	runOnce(t, f.shop, f.now, runner.Run)
 	if reason, _ := requireRunEnded(t, f); reason != storeai.EndNatural {
@@ -403,7 +406,7 @@ func TestEndReasonsAreRecordedForFailedRuns(t *testing.T) {
 	t.Run("deadline", func(t *testing.T) {
 		f := newLimitFixture(t)
 		shortenRunTimeout(t, time.Second)
-		model := &blockingModel{first: countTurn(`{"key":"a"}`)}
+		model := newBlockingModel(countTurn(`{"key":"a"}`), nil)
 		runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 		sessions := allSessions(t, f.shop, storeInbox(t, f.shop).ID)
 		if len(sessions) != 1 || sessions[0].EndReason == nil || *sessions[0].EndReason != storeai.EndDeadline {
@@ -449,29 +452,30 @@ func TestEndReasonIsRewrittenByTheNextRun(t *testing.T) {
 	}
 }
 
-func TestConversationTimeWrapUpAsksForAnIncompleteAnswer(t *testing.T) {
+func runConversationTimeWrapUp(t *testing.T, reply string) (*optest.Shop, *scriptedModel, string) {
+	t.Helper()
 	clock := &offsetClock{}
-	model := &afterModel{
-		scriptedModel: scriptedModel{turns: []ai.Message{
-			countTurn(`{"key":"a"}`),
-			finalTurn(ai.ConversationIncompletePrefix + "查到了一部分"),
-		}},
-		after: func(call int) {
-			if call == 1 {
-				clock.offset.Store(int64(100 * time.Second)) // 对话期限 120 秒，余量 30 秒
-			}
-		},
-	}
-	shop, now, _, _ := chatShop(t, model)
+	model := &scriptedModel{turns: []ai.Message{countTurn(`{"key":"a"}`), finalTurn(reply)}}
+	wrapped := afterCall(model, func(call int) {
+		if call == 1 {
+			clock.offset.Store(int64(100 * time.Second)) // 对话期限 120 秒，余量 30 秒
+		}
+	})
+	shop, now, _, _ := chatShop(t, wrapped)
 	ops.Register(shop.Registry, ops.Operation[counterArgs, struct{}]{
 		Name: "test_counter", Summary: "测试计数", Kind: ops.Read,
 		Permission: perm.GroupBuyRedeem, AI: ops.AIDirect,
 		Handle: func(context.Context, ops.Env, *counterArgs) (*struct{}, error) { return &struct{}{}, nil },
 	})
 	conversationID, _ := mustSend(t, shop, shop.Owner, "查一下", nil)
-	runner := newRunner(shop, model)
+	runner := newRunner(shop, wrapped)
 	runner.Clock = clock.now
 	runOnce(t, shop, now, runner.Run)
+	return shop, model, conversationID
+}
+
+func TestConversationTimeWrapUpAsksForAnIncompleteAnswer(t *testing.T) {
+	shop, model, conversationID := runConversationTimeWrapUp(t, ai.ConversationIncompletePrefix+"查到了一部分")
 
 	if model.calls != 2 {
 		t.Fatalf("model calls = %d", model.calls)
@@ -556,29 +560,7 @@ func TestRunRecordsReturnEndReasonAndDailyCounts(t *testing.T) {
 // 以下是第二轮修复的测试：压缩后重置、软收尾里的收尾核对、对话收尾开头由 Ask 补上。
 
 func TestConversationWrapUpAnswerGetsTheIncompletePrefixWhenTheModelForgets(t *testing.T) {
-	clock := &offsetClock{}
-	model := &afterModel{
-		scriptedModel: scriptedModel{turns: []ai.Message{
-			countTurn(`{"key":"a"}`),
-			finalTurn("查到了一部分"), // 不照提醒写开头
-		}},
-		after: func(call int) {
-			if call == 1 {
-				clock.offset.Store(int64(100 * time.Second))
-			}
-		},
-	}
-	shop, now, _, _ := chatShop(t, model)
-	ops.Register(shop.Registry, ops.Operation[counterArgs, struct{}]{
-		Name: "test_counter", Summary: "测试计数", Kind: ops.Read,
-		Permission: perm.GroupBuyRedeem, AI: ops.AIDirect,
-		Handle: func(context.Context, ops.Env, *counterArgs) (*struct{}, error) { return &struct{}{}, nil },
-	})
-	conversationID, _ := mustSend(t, shop, shop.Owner, "查一下", nil)
-	runner := newRunner(shop, model)
-	runner.Clock = clock.now
-	runOnce(t, shop, now, runner.Run)
-
+	shop, _, conversationID := runConversationTimeWrapUp(t, "查到了一部分") // 不照提醒写开头
 	conversation := getConversation(t, shop, shop.Owner, conversationID)
 	if !sameStrings(messageSummary(conversation), []string{"user:查一下", "assistant:" + ai.ConversationIncompletePrefix + "查到了一部分"}) {
 		t.Fatalf("conversation = %v, want the prefix added by the run", conversation)
@@ -606,7 +588,7 @@ func TestStoreRunCompactionLetsTheSameReadRunAgain(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var regular [][]ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if isSummaryRequest(messages) {
@@ -629,26 +611,23 @@ func TestStoreRunCompactionLetsTheSameReadRunAgain(t *testing.T) {
 }
 
 // wrapUpVerifyRun 让门店运行第 1 次模型调用后离期限只剩 left（进软收尾），再 finish(closed)，核对模型照 replies 回复。
-func wrapUpVerifyRun(t *testing.T, left time.Duration, replies ...verifyReply) (shop *optest.Shop, main *afterModel, verifier *verifierModel) {
+func wrapUpVerifyRun(t *testing.T, left time.Duration, replies ...verifyReply) (shop *optest.Shop, main *scriptedModel, verifier *verifierModel) {
 	t.Helper()
 	shop = open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	clock := &offsetClock{}
-	main = &afterModel{
-		scriptedModel: scriptedModel{turns: []ai.Message{
-			planTurn("p1", planStep("查券", "done"), planStep("通知员工", "pending")),
-			finishClosed("f1"),
-		}},
-		after: func(call int) {
-			if call == 1 {
-				clock.jumpToDeadline(left)
-			}
-		},
-	}
+	main = &scriptedModel{turns: []ai.Message{
+		planTurn("p1", planStep("查券", "done"), planStep("通知员工", "pending")),
+		finishClosed("f1"),
+	}}
 	verifier = &verifierModel{replies: replies}
-	runner := newRunner(shop, main)
+	runner := newRunner(shop, afterCall(main, func(call int) {
+		if call == 1 {
+			clock.jumpToDeadline(left)
+		}
+	}))
 	runner.Clock = clock.now
 	runner.Classifier = func() ai.Model { return verifier }
 	runOnce(t, shop, now, runner.Run)

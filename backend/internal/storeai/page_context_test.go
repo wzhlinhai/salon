@@ -1,7 +1,6 @@
 package storeai_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -135,12 +134,7 @@ func TestPageContextInjectsCompactDeidentifiedCustomerSnapshot(t *testing.T) {
 	if n := utf8.RuneCountInString(rawBody); n > 500 {
 		t.Fatalf("page_context length = %d runes, exceeds 500 cap", n)
 	}
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	var storedPage string
-	if err := tx.QueryRow(context.Background(), `SELECT COALESCE(page_context, '') FROM ai_conversation_messages WHERE page_context IS NOT NULL ORDER BY created_at DESC LIMIT 1`).Scan(&storedPage); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Commit(t, tx)
+	storedPage := dbtest.QueryScalar[string](t, shop.Pool, shop.Res.TenantID, `SELECT COALESCE(page_context, '') FROM ai_conversation_messages WHERE page_context IS NOT NULL ORDER BY created_at DESC LIMIT 1`)
 	for _, forbidden := range []string{custPhone, embeddedPhone} {
 		if strings.Contains(storedPage, forbidden) {
 			t.Fatalf("persisted ai_conversation_messages.page_context leaked phone %q: %s", forbidden, storedPage)

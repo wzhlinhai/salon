@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -115,7 +114,7 @@ func TestComposeRejectsOperationsThatAreNotDraftable(t *testing.T) {
 		r := s.attempt(t, s.Owner, customerStep("甲"), map[string]any{"operation": operation, "params": map[string]any{}})
 		rejected(t, r, 422, "第 2 步（"+operation+"）不是可起草的写操作，不能放进草稿组")
 	}
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("drafts = %d", n)
 	}
 }
@@ -132,7 +131,7 @@ func TestComposeStepCountLimits(t *testing.T) {
 	}
 	copy(five, six)
 	rejected(t, s.attempt(t, s.Owner, six...), 422, limit)
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("drafts after rejects = %d", n)
 	}
 	d := s.draft(t, s.Owner, five...)
@@ -152,10 +151,10 @@ func TestComposeChecksEveryStepPermission(t *testing.T) {
 	// 第 1 步有权限、第 2 步没有：整组被拒，报第 2 步，没有草稿。
 	r := s.attempt(t, token, customerStep("甲"), s.open())
 	rejected(t, r, 403, "第 2 步（open_order）：permission denied")
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("drafts = %d", n)
 	}
-	if n := count(t, s.Shop, "customers"); n != 1 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", ""); n != 1 {
 		t.Fatalf("customers = %d", n)
 	}
 }
@@ -176,7 +175,7 @@ func TestComposeReferencesPointOnlyToEarlierSteps(t *testing.T) {
 	// 取不到值的路径：试跑时报错，不建草稿。
 	r := s.attempt(t, s.Owner, s.open(), s.checkout("$1.no_such_field", "100.00"))
 	rejected(t, r, 422, "第 2 步（checkout_orders）：invalid arguments: 引用 $1.no_such_field 在第 1 步的结果里取不到值")
-	if n := count(t, s.Shop, "ai_drafts") + count(t, s.Shop, "ai_draft_steps"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", "") + dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_draft_steps", ""); n != 0 {
 		t.Fatalf("rows left = %d", n)
 	}
 }
@@ -195,7 +194,7 @@ func TestComposeBadReferenceHintsAvailablePaths(t *testing.T) {
 			t.Fatalf("detail leaks %q: %s", leak, r.Detail())
 		}
 	}
-	if n := count(t, s.Shop, "ai_drafts") + count(t, s.Shop, "ai_draft_steps"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", "") + dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_draft_steps", ""); n != 0 {
 		t.Fatalf("rows left = %d", n)
 	}
 }
@@ -205,7 +204,7 @@ func TestComposeTrialRunLeavesNothingBehind(t *testing.T) {
 	tables := []string{"orders", "order_items", "order_payments", "customers", "audit_log", "card_ledger"}
 	before := map[string]int{}
 	for _, table := range tables {
-		before[table] = count(t, s.Shop, table)
+		before[table] = dbtest.Count(t, s.Pool, s.Res.TenantID, table, "")
 	}
 	d := s.draft(t, s.Owner, s.open(), s.checkout("$1.id", "100.00"), customerStep("新顾客"))
 	steps := stepsOf(t, d)
@@ -213,7 +212,7 @@ func TestComposeTrialRunLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("steps = %v", steps)
 	}
 	for _, table := range tables {
-		if after := count(t, s.Shop, table); after != before[table] {
+		if after := dbtest.Count(t, s.Pool, s.Res.TenantID, table, ""); after != before[table] {
 			t.Fatalf("%s rows %d -> %d after trial run", table, before[table], after)
 		}
 	}
@@ -222,21 +221,21 @@ func TestComposeTrialRunLeavesNothingBehind(t *testing.T) {
 	}
 	// 序号没被试跑吞掉：确认后单据仍从试跑前的下一个号开始。
 	done := call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body
-	if done["status"] != "confirmed" || count(t, s.Shop, "orders") != before["orders"]+1 {
+	if done["status"] != "confirmed" || dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != before["orders"]+1 {
 		t.Fatal(done)
 	}
 }
 
 func TestComposeTrialFailureReportsStepAndCreatesNoDraft(t *testing.T) {
 	s := newComposeShop(t)
-	orders := count(t, s.Shop, "orders")
+	orders := dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "")
 	// 余额 500，第 2 步刷 999：试跑时这一步不行。
 	r := s.attempt(t, s.Owner, s.open(), s.checkout("$1.id", "999.00"))
 	if r.Status < 400 || !strings.Contains(r.Detail(), "第 2 步（checkout_orders）：") || strings.Contains(r.Detail(), "没办成") {
 		t.Fatalf("got %d %s", r.Status, r.Detail())
 	}
-	if n := count(t, s.Shop, "ai_drafts") + count(t, s.Shop, "ai_draft_steps"); n != 0 || count(t, s.Shop, "orders") != orders {
-		t.Fatalf("rows left: drafts+steps=%d orders %d -> %d", n, orders, count(t, s.Shop, "orders"))
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", "") + dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_draft_steps", ""); n != 0 || dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != orders {
+		t.Fatalf("rows left: drafts+steps=%d orders %d -> %d", n, orders, dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", ""))
 	}
 	// 第 1 步就不行：报第 1 步。
 	bad := s.open()
@@ -276,7 +275,7 @@ func TestComposeValidatesParamsAfterSubstitution(t *testing.T) {
 	if r.Status != 422 || !strings.Contains(r.Detail(), "第 2 步（checkout_orders）：") {
 		t.Fatalf("got %d %s", r.Status, r.Detail())
 	}
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("drafts = %d", n)
 	}
 }
@@ -372,20 +371,20 @@ func TestComposeBusyPoolFailsFastInsteadOfHanging(t *testing.T) {
 	if elapsed > 15*time.Second {
 		t.Fatalf("compose hung for %s", elapsed)
 	}
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("drafts = %d", n)
 	}
 }
 
 func TestComposeConfirmRunsEveryStepInOneTransaction(t *testing.T) {
 	s := newComposeShop(t)
-	orders := count(t, s.Shop, "orders")
+	orders := dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "")
 	d := s.draft(t, s.Owner, s.open(), s.checkout("$1.id", "100.00"))
 	if d["can_confirm"] != true {
 		t.Fatal(d)
 	}
 	done := call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body
-	if done["status"] != "confirmed" || done["can_confirm"] != false || count(t, s.Shop, "orders") != orders+1 {
+	if done["status"] != "confirmed" || done["can_confirm"] != false || dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != orders+1 {
 		t.Fatal(done)
 	}
 	steps := stepsOf(t, done)
@@ -415,7 +414,7 @@ func TestComposeConfirmRunsEveryStepInOneTransaction(t *testing.T) {
 	if got["status"] != "confirmed" || stepsOf(t, got)[0]["result"] == nil || len(got["audit_log_ids"].([]any)) < 2 {
 		t.Fatal(got)
 	}
-	if call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body["status"] != "confirmed" || count(t, s.Shop, "orders") != orders+1 {
+	if call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body["status"] != "confirmed" || dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != orders+1 {
 		t.Fatal("重放没有返回已确认的草稿或重复执行了")
 	}
 }
@@ -425,13 +424,13 @@ func TestComposeConfirmFailureRollsBackTheWholeGroup(t *testing.T) {
 	d := s.draft(t, s.Owner, s.open(), s.checkout("$1.id", "100.00"))
 	// 起草后余额被改到只剩 50（单价 100）：确认时第 2 步付不了。
 	call(t, s.Shop, s.Owner, "adjust_card", map[string]any{"card_id": s.card, "principal": "50.00", "reason": "核对"})
-	orders := count(t, s.Shop, "orders")
+	orders := dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "")
 	r := s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d))
 	if r.Status < 400 || !strings.Contains(r.Detail(), "第 2 步（checkout_orders）没办成：") {
 		t.Fatalf("got %d %s", r.Status, r.Detail())
 	}
-	if count(t, s.Shop, "orders") != orders {
-		t.Fatalf("step 1 order was left behind: %d -> %d", orders, count(t, s.Shop, "orders"))
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != orders {
+		t.Fatalf("step 1 order was left behind: %d -> %d", orders, dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", ""))
 	}
 	got := call(t, s.Shop, s.Owner, "get_draft", id(d)).Body
 	if got["status"] != "pending" || stepsOf(t, got)[0]["result"] != nil {
@@ -465,7 +464,7 @@ func TestComposeConfirmRechecksPermissionOfEveryStep(t *testing.T) {
 		}
 	}
 	dbtest.Commit(t, tx)
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	var visible map[string]any
 	for _, entry := range call(t, s.Shop, token, "list_drafts", map[string]any{}).Body["drafts"].([]any) {
 		visible = entry.(map[string]any)
@@ -474,12 +473,12 @@ func TestComposeConfirmRechecksPermissionOfEveryStep(t *testing.T) {
 		t.Fatalf("initiator who lost step 2 permission: %v", visible)
 	}
 	rejected(t, s.HTTPWithToken(t, token, "confirm_draft", map[string]any{"id": draftID.String(), "version": 1}), 403, "第 2 步（create_appointment）没办成：permission denied")
-	if count(t, s.Shop, "customers") != customers {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers {
 		t.Fatal("step 1 customer was left behind")
 	}
 	// 有全部权限的人能确认它。
 	done := call(t, s.Shop, s.Owner, "confirm_draft", map[string]any{"id": draftID.String(), "version": 1}).Body
-	if done["status"] != "confirmed" || count(t, s.Shop, "customers") != customers+1 {
+	if done["status"] != "confirmed" || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers+1 {
 		t.Fatal(done)
 	}
 }
@@ -621,12 +620,12 @@ func TestComposeDraftCannotBeUpdated(t *testing.T) {
 func TestComposeDraftExpires(t *testing.T) {
 	s := newComposeShop(t)
 	d := s.draft(t, s.Owner, customerStep("甲"), customerStep("乙"))
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	s.SetNow(s.Now().Add(48 * time.Hour))
 	rejected(t, s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(d)), 409, "草稿已过期，请重新起草")
 	rejected(t, s.HTTPWithToken(t, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{}, "summary": "晚了"}), 409, "草稿已过期，请重新起草")
 	got := call(t, s.Shop, s.Owner, "get_draft", id(d)).Body
-	if got["status"] != "expired" || count(t, s.Shop, "customers") != customers {
+	if got["status"] != "expired" || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers {
 		t.Fatal(got)
 	}
 }
@@ -665,9 +664,7 @@ func TestComposeMigrationRoundTrip(t *testing.T) {
 	if err != nil || !gone {
 		t.Fatal(gone, err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var back bool
 	err = tx.QueryRow(context.Background(), `SELECT to_regclass('ai_draft_steps') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='ai_drafts' AND column_name='result')`).Scan(&back)

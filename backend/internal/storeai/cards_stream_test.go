@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -14,10 +13,10 @@ import (
 // 只读工具调成功后流里马上有一条 card 事件（工单 #616 第三部分），带出卡的工具调用编号、种类、操作名和参数，不带结果；
 // 它在这一轮的 done 之前，回答存库后同一张卡片挂在回答的 cards 里。
 func TestConversationStreamSendsACardForAReadTool(t *testing.T) {
-	model := &streamScript{steps: []streamStep{
-		{reply: callTurn("call_search", "search_customers", map[string]any{"query": "王"})},
-		{reply: finalTurn("没找到姓王的顾客。")},
-	}}
+	model := newStreamModel(
+		streamStep{reply: callTurn("call_search", "search_customers", map[string]any{"query": "王"})},
+		streamStep{reply: finalTurn("没找到姓王的顾客。")},
+	)
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "姓王的顾客有哪些", nil)
 	result := watchStream(t, shop, uuid.MustParse(conversationID))
@@ -51,25 +50,13 @@ func TestConversationStreamSendsACardForAReadTool(t *testing.T) {
 
 // SSE 上的 card 事件：event 名是 card，data 是 {"card": {…}, "run_id"}，和 choices 同一个外形，前端按此解析。
 func TestConversationStreamSSEWrapsTheCard(t *testing.T) {
-	model := &streamScript{steps: []streamStep{
-		{reply: callTurn("call_search", "search_customers", map[string]any{"query": "王"})},
-		{reply: finalTurn("没找到姓王的顾客。")},
-	}}
+	model := newStreamModel(
+		streamStep{reply: callTurn("call_search", "search_customers", map[string]any{"query": "王"})},
+		streamStep{reply: finalTurn("没找到姓王的顾客。")},
+	)
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "姓王的顾客有哪些", nil)
-	resp := openStream(t, streamServer(t, shop), token, conversationID)
-	bodies := make(chan string, 1)
-	go func() {
-		body, _ := readAll(resp)
-		bodies <- body
-	}()
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	var body string
-	select {
-	case body = <-bodies:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the stream did not end after done")
-	}
+	body := readHTTPStreamDuringRun(t, shop, now, token, conversationID, model)
 	_, rest, ok := strings.Cut(body, "event: card\ndata: ")
 	if !ok {
 		t.Fatalf("body = %q, want a card event", body)

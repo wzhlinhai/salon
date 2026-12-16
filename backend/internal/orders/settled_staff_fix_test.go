@@ -148,12 +148,7 @@ func (s *fixture) twoSlotItem(name string) (uuid.UUID, orders.OrderItemInput) {
 
 func (s *fixture) staffChangeDay(changeID uuid.UUID) string {
 	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	defer dbtest.Rollback(s.t, tx)
-	var day string
-	if err := tx.QueryRow(context.Background(), "SELECT business_date::text FROM order_staff_changes WHERE id=$1", changeID).Scan(&day); err != nil {
-		s.t.Fatal(err)
-	}
+	day := dbtest.QueryScalar[string](s.t, s.Pool, s.Res.TenantID, "SELECT business_date::text FROM order_staff_changes WHERE id=$1", changeID)
 	return day
 }
 

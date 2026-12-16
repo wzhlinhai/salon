@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -512,7 +513,7 @@ func TestCompactSummarizesAndKeepsTheOriginalResultsAfterElision(t *testing.T) {
 // 员工对话的 sources 不含循环自己的 read_tool_result 和 compact。
 func TestChatSourcesSkipLoopTools(t *testing.T) {
 	s := optest.OpenShop(t)
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{

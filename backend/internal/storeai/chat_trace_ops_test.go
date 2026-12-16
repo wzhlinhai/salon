@@ -22,10 +22,8 @@ import (
 func seedChatConversation(t *testing.T, shop *optest.Shop, storeID, staffID uuid.UUID) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_conversations (tenant_id, store_id, id, staff_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, '对话', now(), now())`,
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_conversations (tenant_id, store_id, id, staff_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, '对话', now(), now())`,
 		shop.Res.TenantID, storeID, id, staffID)
-	dbtest.Commit(t, tx)
 	return id
 }
 
@@ -37,10 +35,8 @@ func seedChatTrace(t *testing.T, shop *optest.Shop, storeID, conversation uuid.U
 		t.Fatal(err)
 	}
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_chat_traces (tenant_id, store_id, id, conversation_id, run_id, ok, error, messages, created_at) VALUES ($1, $2, $3, $4, 'r', $5, $6, $7, $8)`,
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_chat_traces (tenant_id, store_id, id, conversation_id, run_id, ok, error, messages, created_at) VALUES ($1, $2, $3, $4, 'r', $5, $6, $7, $8)`,
 		shop.Res.TenantID, storeID, id, conversation, failure == nil, failure, raw, startedAt)
-	dbtest.Commit(t, tx)
 	return id
 }
 
@@ -48,10 +44,8 @@ func seedChatTrace(t *testing.T, shop *optest.Shop, storeID, conversation uuid.U
 func seedChatTurn(t *testing.T, shop *optest.Shop, storeID, conversation uuid.UUID, startedAt time.Time, totalMs, calls int, ok bool) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_chat_turns (tenant_id, store_id, id, conversation_id, started_at, first_reply_ms, total_ms, model_calls, ok) VALUES ($1, $2, $3, $4, $5, 120, $6, $7, $8)`,
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_chat_turns (tenant_id, store_id, id, conversation_id, started_at, first_reply_ms, total_ms, model_calls, ok) VALUES ($1, $2, $3, $4, $5, 120, $6, $7, $8)`,
 		shop.Res.TenantID, storeID, id, conversation, startedAt, totalMs, calls, ok)
-	dbtest.Commit(t, tx)
 	return id
 }
 
@@ -91,9 +85,7 @@ func TestChatTurnsScope(t *testing.T) {
 
 	// 同租户另一家门店的对话：老板登录在本店，看不到。
 	otherStore := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO stores (id, tenant_id, name) VALUES ($1, $2, '另一门店')`, otherStore, shop.Res.TenantID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO stores (id, tenant_id, name) VALUES ($1, $2, '另一门店')`, otherStore, shop.Res.TenantID)
 	foreignStoreConversation := seedChatConversation(t, shop, otherStore, stylistID)
 	foreignStoreTrace := seedChatTrace(t, shop, otherStore, foreignStoreConversation, now, nil, nil)
 

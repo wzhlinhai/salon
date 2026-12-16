@@ -198,30 +198,30 @@ func TestRecalledMemoryWithARealNameSendsOnlyTheCode(t *testing.T) {
 	}
 }
 
+func resolveCodes(t *testing.T, shop *optest.Shop, conversationID, text string) []ai.CustomerCode {
+	t.Helper()
+	codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codes
+}
+
 // 姓名只由 ASCII 字母数字组成时，只有整词出现才分配代号；UUID、单号里的片段不算。
 func TestResolveByNameSkipsFragmentsOfIDs(t *testing.T) {
 	model := &scriptedModel{}
 	shop, _, _, token := chatShop(t, model)
 	id := addFakeCustomer(t, shop, "dd", fakePhone1, "")
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	owner := uuid.MustParse(conversationID)
-	resolve := func(text string) []ai.CustomerCode {
-		t.Helper()
-		codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, owner, text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return codes
-	}
 	for _, text := range []string{
 		"单 1998e469-2db2-4b1d-9354-dd9a7e3d1c7f 的情况",
 		"单号 X260919073978dd 和券码 mgj-replay-ddX260919074003-1",
 	} {
-		if codes := resolve(text); len(codes) != 0 {
+		if codes := resolveCodes(t, shop, conversationID, text); len(codes) != 0 {
 			t.Fatalf("%q was given codes %+v", text, codes)
 		}
 	}
-	codes := resolve("单 1998e469-2db2-4b1d-9354-dd9a7e3d1c7f，dd 今天来了")
+	codes := resolveCodes(t, shop, conversationID, "单 1998e469-2db2-4b1d-9354-dd9a7e3d1c7f，dd 今天来了")
 	if len(codes) != 1 || codes[0].ID != id || codes[0].Code != "顾客A" {
 		t.Fatalf("whole word dd got %+v", codes)
 	}
@@ -237,28 +237,19 @@ func TestResolveByNameSkipsPureDigitNumericContexts(t *testing.T) {
 	addFakeCustomer(t, shop, "16", "13800000003", "")
 	addFakeCustomer(t, shop, "12", "13800000004", "")
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	owner := uuid.MustParse(conversationID)
-	resolve := func(text string) []ai.CustomerCode {
-		t.Helper()
-		codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, owner, text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return codes
-	}
 	for _, text := range []string{
 		`{"visits":16,"orders":55,"delta":-6596.55,"date":"2026-12-13","time":"14:55:00","rate":"16%"}`,
 		"欠款 -6596.55，11/14 14:55:00，占比 16%，[16, 55]",
 	} {
-		if codes := resolve(text); len(codes) != 0 {
+		if codes := resolveCodes(t, shop, conversationID, text); len(codes) != 0 {
 			t.Fatalf("%q was given codes %+v", text, codes)
 		}
 	}
-	codes := resolve(`{"name":"6596","delta":-6596.55,"visits":16,"orders":55}`)
+	codes := resolveCodes(t, shop, conversationID, `{"name":"6596","delta":-6596.55,"visits":16,"orders":55}`)
 	if len(codes) != 1 || codes[0].ID != id6596 || codes[0].Code != "顾客A" {
 		t.Fatalf("JSON string name 6596 got %+v", codes)
 	}
-	codes = resolve("帮 55 开单")
+	codes = resolveCodes(t, shop, conversationID, "帮 55 开单")
 	if len(codes) != 2 || codes[1].ID != id55 || codes[1].Code != "顾客B" {
 		t.Fatalf("prose name 55 got %+v", codes)
 	}
@@ -305,15 +296,12 @@ func TestResolveByAliasAssignsCode(t *testing.T) {
 	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
 	addFakeAlias(t, shop, id, "张姐")
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "今天张姐来了")
-	if err != nil {
-		t.Fatal(err)
-	}
+	codes := resolveCodes(t, shop, conversationID, "今天张姐来了")
 	if len(codes) != 1 || codes[0].ID != id || codes[0].Code != "顾客A" || len(codes[0].Aliases) != 1 || codes[0].Aliases[0] != "张姐" || codes[0].Name != fakeName1 {
 		t.Fatalf("codes = %+v", codes)
 	}
-	if codes, err = storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "姐姐来了"); err != nil || len(codes) != 1 {
-		t.Fatalf("an unrelated text must not add codes: %+v %v", codes, err)
+	if codes = resolveCodes(t, shop, conversationID, "姐姐来了"); len(codes) != 1 {
+		t.Fatalf("an unrelated text must not add codes: %+v", codes)
 	}
 }
 
@@ -336,18 +324,11 @@ func TestCustomerAliasSameAsStaffNameStaysOutOfTheCodeBook(t *testing.T) {
 		addFakeAlias(t, shop, id, alias)
 	}
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	resolve := func(text string) []ai.CustomerCode {
-		codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return codes
-	}
 	// 只有员工名一样的别名被提到时，这位顾客不分代号（先问这一句：分过代号的顾客会一直留在账本里）。
-	if codes := resolve("小李做的，AMY 也在"); len(codes) != 0 {
+	if codes := resolveCodes(t, shop, conversationID, "小李做的，AMY 也在"); len(codes) != 0 {
 		t.Fatalf("a staff name must not give a customer a code: %+v", codes)
 	}
-	codes := resolve("今天张姐来了，小李做的")
+	codes := resolveCodes(t, shop, conversationID, "今天张姐来了，小李做的")
 	if len(codes) != 1 || strings.Join(codes[0].Aliases, "|") != "张姐" {
 		t.Fatalf("aliases in the code book = %+v, want only the one that is not a staff name", codes)
 	}
@@ -380,10 +361,7 @@ func TestDeidentifyBooksStayInTheirOwnStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	codes, err := storeai.ResolveConversationCodesForTest(t.Context(), shop.Pool, shop.Res.TenantID, shop.Res.StoreID, uuid.MustParse(conversationID), "今天"+fakeName1+"来了")
-	if err != nil {
-		t.Fatal(err)
-	}
+	codes := resolveCodes(t, shop, conversationID, "今天"+fakeName1+"来了")
 	if len(codes) != 1 || strings.Join(codes[0].Aliases, "|") != "张姐" {
 		t.Fatalf("code book aliases = %+v, want only this store's alias", codes)
 	}

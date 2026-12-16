@@ -27,12 +27,7 @@ func TestOrderStaffChangeDatabaseConstraints(t *testing.T) {
 	voidID := id(voidAfter["void"].(map[string]any)["id"])
 	aftersale := s.call("create_aftersale", map[string]any{"order_id": other["id"], "type": "repair", "reason": "约束"}, 200)
 
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var source uuid.UUID
-	if err := tx.QueryRow(context.Background(), "SELECT id FROM performance_entries WHERE order_id=$1 AND kind='item' AND reverses_id IS NULL LIMIT 1", id(changed["id"])).Scan(&source); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	source := dbtest.QueryScalar[uuid.UUID](t, s.Pool, s.Res.TenantID, "SELECT id FROM performance_entries WHERE order_id=$1 AND kind='item' AND reverses_id IS NULL LIMIT 1", id(changed["id"]))
 
 	refused := func(overrides map[string]any, state string) {
 		t.Helper()
@@ -66,7 +61,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$
 		voidState(t, err, "42501")
 	}
 
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(context.Background(), `INSERT INTO order_staff_changes (tenant_id,store_id,order_id,order_item_id,business_date,before_staff,after_staff,changed_by)
 VALUES ($1,$2,$3,$4,'2026-10-02','[]','[]',$5)`, s.Res.TenantID, s.Res.StoreID, id(changed["id"]), id(firstLine(other)["id"]), s.Res.OwnerID)
 	dbtest.Rollback(t, tx)

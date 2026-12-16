@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -38,13 +37,7 @@ func (*pausedQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndD
 func pauseApp(t *testing.T, s *shop, prefix string) (*optest.App, <-chan struct{}, func()) {
 	t.Helper()
 	tracer := &pausedQuery{prefix: prefix, paused: make(chan struct{}), resume: make(chan struct{})}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = tracer
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := dbtest.TracedPool(t, s.Pool, tracer)
 	release := sync.OnceFunc(func() { close(tracer.resume) })
 	t.Cleanup(release)
 	return optest.New(t, pool), tracer.paused, release

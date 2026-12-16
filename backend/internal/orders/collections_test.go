@@ -2,15 +2,11 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wzhlinhai/salon/backend/internal/collections"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -80,45 +76,14 @@ func TestCollectionPaymentUnique(t *testing.T) {
 	dbtest.Rollback(t, tx)
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(context.Background(), `INSERT INTO collections(tenant_id,store_id,order_id,order_payment_id,channel,amount,status,created_by,created_at,updated_at) SELECT tenant_id,store_id,order_id,order_payment_id,channel,amount,status,created_by,created_at,updated_at FROM collections WHERE order_id=$1`, paid["id"])
-	var pe *pgconn.PgError
-	if !errors.As(err, &pe) || pe.Code != "23505" {
-		t.Fatal(err)
-	}
+	dbtest.AssertSQLState(t, err, "23505")
 	dbtest.Rollback(t, tx)
 }
 
 func TestCollectionReadQueryCount(t *testing.T) {
 	s := open(t)
 	o := s.paid(s.customerOrder(s.checkoutLine()), payment("cash", "100"))
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for i := range 2 {
-			if i == 1 {
-				tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-				dbtest.Exec(t, tx, `INSERT INTO collections(tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) SELECT tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at FROM collections WHERE order_id=$1`, o["id"])
-				dbtest.Commit(t, tx)
-			}
-			counter.all.Store(0)
-			r := ch.Call(t, s.MustCaller(s.Owner), "list_collections", collections.ListCollectionsInput{OrderID: id(o["id"])})
-			if r.Status != 200 {
-				t.Fatal(r)
-			}
-			counts = append(counts, counter.all.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
-		}
-	}
+	s.AssertQueryCountStable(t, "list_collections", collections.ListCollectionsInput{OrderID: id(o["id"])}, func() {
+		dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO collections(tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at) SELECT tenant_id,store_id,order_id,channel,amount,status,created_by,created_at,updated_at FROM collections WHERE order_id=$1`, o["id"])
+	}, nil)
 }

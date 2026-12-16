@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 

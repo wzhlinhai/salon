@@ -2,14 +2,13 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -109,9 +108,7 @@ func TestMergeRules(t *testing.T) {
 	caller := s.MustCaller(s.Owner)
 	different := s.call("open_order", s.opening(s.line()), 200)
 	old := s.openAt(caller, time.Now().In(settings.Location).AddDate(0, 0, -2), s.line())
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE orders SET customer_id=$1 WHERE id=$2", s.customer, old["id"])
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE orders SET customer_id=$1 WHERE id=$2", s.customer, old["id"])
 	foreignCaller := caller
 	foreignCaller.StoreID = s.otherStore()
 	foreign := s.HTTP(t, &foreignCaller, "open_order", s.opening())
@@ -176,9 +173,7 @@ func TestMergeEditScopeWindow(t *testing.T) {
 	s.assertMergeRefused(caller, mergeInput(b, a), 403, "permission denied")
 	caller = s.MustCaller(s.Owner)
 	old := s.openAt(caller, time.Now().In(settings.Location).AddDate(0, 0, -2), s.line())
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE orders SET customer_id=$1 WHERE id=$2", s.customer, old["id"])
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE orders SET customer_id=$1 WHERE id=$2", s.customer, old["id"])
 	caller.Permissions[perm.OrderEdit] = ops.Grant{Scope: ops.ScopeStore, WindowDays: new(0)}
 	// 只放旧单在列表里；先检查窗口，不能先报营业日不同。
 	s.assertMergeRefused(caller, mergeInput(a, old), 403, "permission denied")
@@ -202,17 +197,12 @@ func TestMergeDatabaseConstraints(t *testing.T) {
 	for _, set := range []string{"status='merged'", "merged_into='" + b["id"].(string) + "'", "status='merged',merged_into=id"} {
 		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 		_, err := tx.Exec(context.Background(), "UPDATE orders SET "+set+" WHERE id=$1", a["id"])
-		var pgErr interface{ SQLState() string }
-		if !errors.As(err, &pgErr) || pgErr.SQLState() != "23514" {
-			t.Fatal(set, err)
-		}
+		dbtest.AssertSQLState(t, err, "23514")
 		if err := tx.Rollback(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE order_items SET order_id=$1 WHERE order_id=$2", b["id"], a["id"])
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE order_items SET order_id=$1 WHERE order_id=$2", b["id"], a["id"])
 }
 
 func TestOrderMergeMigrationDown(t *testing.T) {
@@ -234,16 +224,11 @@ func TestOrderMergeMigrationDown(t *testing.T) {
 	}
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(context.Background(), "UPDATE order_items SET order_id=order_id")
-	var pgErr interface{ SQLState() string }
-	if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
-		t.Fatal(err)
-	}
+	dbtest.AssertSQLState(t, err, "42501")
 	if err := tx.Rollback(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 
 func waitCount(t *testing.T, s *fixture, n int) {

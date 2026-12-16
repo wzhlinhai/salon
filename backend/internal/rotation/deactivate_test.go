@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
 func (s *fixture) queueMemberIDs() []string {
@@ -58,7 +60,7 @@ func TestDeactivateServingStaffRejected(t *testing.T) {
 	s.joinThree()
 	order := s.openFor(s.members[0], false, s.item)
 	s.assign(s.members[0], false, order)
-	reject(t, s.HTTPWithToken(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": s.members[0]}), 409, "员工正在服务中，请先结账或撤销接客再停用")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": s.members[0]}), 409, "员工正在服务中，请先结账或撤销接客再停用")
 	if got := s.queueMemberIDs(); len(got) != 3 {
 		t.Fatal(got)
 	}

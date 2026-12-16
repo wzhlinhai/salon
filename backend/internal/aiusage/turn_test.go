@@ -20,7 +20,7 @@ func saveTurn(t *testing.T, shop *optest.Shop, meter *aiusage.TurnMeter, ok bool
 	tx := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 		return db.InTenant(ctx, shop.Pool, shop.Res.TenantID, fn)
 	}
-	meter.Save(context.Background(), tx, nil, aiusage.Turn{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, ConversationID: uuid.New(), StartedAt: at("2026-11-02", 10, 0), OK: ok})
+	meter.Save(context.Background(), tx, nil, aiusage.Turn{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, ConversationID: uuid.New(), StartedAt: optest.At("2026-11-02", 10, 0), OK: ok})
 }
 
 // lastTurn 读最新一行延迟记录。

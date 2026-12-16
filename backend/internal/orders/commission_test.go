@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -258,35 +258,13 @@ func TestCommissionReadQueryCount(t *testing.T) {
 	s := open(t)
 	s.commissionScheme("10")
 	s.paid(s.customerOrder(s.performanceLine(100)), payment("cash", "100"))
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	for _, ch := range app.Channels() {
-		var counts []int64
-		for i := range 2 {
-			if i == 1 {
-				s.paid(s.customerOrder(s.performanceLine(70, 30), s.performanceLine(70, 30)), payment("cash", "200"))
-			}
-			counter.all.Store(0)
-			got := ch.Call(t, s.MustCaller(s.Owner), "list_commissions", commissionArgs(s.Now()))
-			if got.Status != 200 || len(got.Body["entries"].([]any)) == 0 {
-				t.Fatal(got)
-			}
-			counts = append(counts, counter.all.Load())
+	s.AssertQueryCountStable(t, "list_commissions", commissionArgs(s.Now()), func() {
+		s.paid(s.customerOrder(s.performanceLine(70, 30), s.performanceLine(70, 30)), payment("cash", "200"))
+	}, func(_ int, r optest.Result) {
+		if len(r.Body["entries"].([]any)) == 0 {
+			t.Fatal(r)
 		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
-		}
-	}
+	})
 }
 
 func TestExplainCommissionQueryCount(t *testing.T) {
@@ -294,39 +272,14 @@ func TestExplainCommissionQueryCount(t *testing.T) {
 	s.commissionScheme("10")
 	s.paid(s.customerOrder(s.performanceLine(100)), payment("cash", "100"))
 	list := s.call("list_commissions", commissionArgs(s.Now()), 200)
-	first := list["entries"].([]any)[0].(map[string]any)
-	commissionID := first["id"].(string)
-
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		var counts []int64
-		for i := range 2 {
-			if i == 1 {
-				s.paid(s.customerOrder(s.performanceLine(70, 30), s.performanceLine(70, 30)), payment("cash", "200"))
-			}
-			counter.all.Store(0)
-			got := ch.Call(t, caller, "explain_commission", map[string]any{"id": commissionID})
-			if got.Status != 200 || got.Body["id"] != commissionID {
-				t.Fatal(ch.Name, got)
-			}
-			counts = append(counts, counter.all.Load())
+	commissionID := list["entries"].([]any)[0].(map[string]any)["id"].(string)
+	s.AssertQueryCountStable(t, "explain_commission", map[string]any{"id": commissionID}, func() {
+		s.paid(s.customerOrder(s.performanceLine(70, 30), s.performanceLine(70, 30)), payment("cash", "200"))
+	}, func(_ int, r optest.Result) {
+		if r.Body["id"] != commissionID {
+			t.Fatal(r)
 		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, "SQL query count grew with commission rows", counts)
-		}
-	}
+	})
 }
 
 func TestExplainCommissionSettledMonth(t *testing.T) {
@@ -514,9 +467,7 @@ func TestCommissionStoreTenantScope(t *testing.T) {
 	s.commissionScheme("10")
 	s.paid(s.customerOrder(s.performanceLine(100)), payment("cash", "100"))
 	store := s.otherStore()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO performance_entries SELECT (jsonb_populate_record(NULL::performance_entries,to_jsonb(e)||jsonb_build_object('id',uuidv7(),'store_id',$1::uuid))).* FROM performance_entries e LIMIT 1`, store)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO performance_entries SELECT (jsonb_populate_record(NULL::performance_entries,to_jsonb(e)||jsonb_build_object('id',uuidv7(),'store_id',$1::uuid))).* FROM performance_entries e LIMIT 1`, store)
 	foreign := optest.OpenShop(t)
 	caller := foreign.MustCaller(foreign.Owner)
 	caller.StoreID = s.Res.StoreID

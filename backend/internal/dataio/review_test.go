@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,110 +18,42 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
-type zeroReader struct{}
-
-func (zeroReader) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
-}
-
-func rewriteZip(t *testing.T, data []byte, replace map[string][]byte, extra string, extraSize int64) []byte {
-	t.Helper()
-	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, file := range r.File {
-		header := &zip.FileHeader{Name: file.Name, Method: file.Method}
-		w, err := zw.CreateHeader(header)
-		if err != nil {
-			t.Fatal(err)
-		}
-		content, ok := replace[file.Name]
-		if ok {
-			if _, err := w.Write(content); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		rc, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.Copy(w, rc); err != nil {
-			t.Fatal(err)
-		}
-		if err := rc.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if extra != "" {
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: extra, Method: zip.Deflate})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.CopyN(w, zeroReader{}, extraSize); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 func TestWorkbookReadErrorsBecomeFileErrors(t *testing.T) {
 	f := open(t)
-	t.Run("corrupt xml", func(t *testing.T) {
-		data := workbook(t, [][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-			[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"0", "0", "0", "0", "0"}})
-		broken := rewriteZip(t, data, map[string][]byte{"xl/sharedStrings.xml": []byte("<sst><si>")}, "", 0)
-		r := f.upload(f.Owner, broken, "broken.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), "无法读取") {
-			t.Fatalf("corrupt xml = %d %v", r.Status, r.Body)
-		}
-	})
-	t.Run("cell row beyond excelize limit", func(t *testing.T) {
-		data := workbook(t, [][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-			[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"0", "0", "0", "0", "0"}})
-		broken := rewriteZip(t, data, map[string][]byte{partForSheet(t, data, "顾客"): rawWorksheet(
-			rawRow(1, `<c r="A1048577"><v>1</v></c>`),
-		)}, "", 0)
-		r := f.upload(f.Owner, broken, "badref.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), "无法读取工作表 顾客") {
-			t.Fatalf("row beyond excelize limit = %d %v", r.Status, r.Body)
-		}
-	})
-	t.Run("unzip bomb", func(t *testing.T) {
-		data := workbook(t, [][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-			[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"0", "0", "0", "0", "0"}})
-		bomb := rewriteZip(t, data, nil, "xl/media/bomb.bin", dataio.MaxUnzipBytes+1)
-		r := f.upload(f.Owner, bomb, "bomb.xlsx")
-		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), "无法读取 Excel") {
-			t.Fatalf("unzip bomb = %d %v", r.Status, r.Body)
-		}
-	})
+	empty := func() []byte { return customerOnlyWorkbook(t, nil) }
+	for _, tc := range []struct {
+		name, file, want string
+		build            func([]byte) []byte
+	}{
+		{"corrupt xml", "broken.xlsx", "无法读取", func(data []byte) []byte {
+			return withPartData(t, data, "xl/sharedStrings.xml", []byte("<sst><si>"))
+		}},
+		{"cell row beyond excelize limit", "badref.xlsx", "无法读取工作表 顾客", func(data []byte) []byte {
+			return withPartData(t, data, partForSheet(t, data, "顾客"), rawWorksheet(rawRow(1, `<c r="A1048577"><v>1</v></c>`)))
+		}},
+		{"unzip bomb", "bomb.xlsx", "无法读取 Excel", func(data []byte) []byte {
+			return mutateZip(t, data, func(entries []testZipEntry) []testZipEntry {
+				return append(entries, testZipEntry{name: "xl/media/bomb.bin", method: zip.Deflate, zeroSize: dataio.MaxUnzipBytes + 1})
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := f.upload(f.Owner, tc.build(empty()), tc.file)
+			if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), tc.want) {
+				t.Fatalf("%s = %d %v", tc.name, r.Status, r.Body)
+			}
+		})
+	}
 }
 
 func TestSummaryRowLimit(t *testing.T) {
 	f := open(t)
 	summary := make([][]string, dataio.MaxSummaryRows+2)
-	summary[0] = []string{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}
+	summary[0] = summaryHeader
 	for i := 1; i < len(summary); i++ {
 		summary[i] = []string{"0", "0", "0", "0", "0"}
 	}
-	data := workbook(t, [][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		summary)
+	data := workbook(t, sheetWith(customerHeader), sheetWith(storedHeader), sheetWith(countHeader), summary)
 	r := f.upload(f.Owner, data, "summary.xlsx")
 	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Body["detail"].(string), "行上限") {
 		t.Fatalf("summary rows = %d %v", r.Status, r.Body)
@@ -132,26 +63,20 @@ func TestSummaryRowLimit(t *testing.T) {
 func customerOnlyWorkbook(t *testing.T, rows [][]string) []byte {
 	t.Helper()
 	return workbook(t,
-		append([][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}}, rows...),
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {fmt.Sprint(len(rows)), "0", "0", "0", "0"}})
+		sheetWith(customerHeader, rows...),
+		sheetWith(storedHeader), sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{fmt.Sprint(len(rows)), "0", "0", "0", "0"}))
 }
 
 func TestPhoneDedupeIsTenantWide(t *testing.T) {
 	f := open(t)
-	ctx := context.Background()
+	storeID := f.OtherStore(t, "同租户二店")
 	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	var storeID, customerID uuid.UUID
-	if err := tx.QueryRow(ctx, "INSERT INTO stores (tenant_id, name) VALUES ($1, '同租户二店') RETURNING id", f.Res.TenantID).Scan(&storeID); err != nil {
+	var customerID uuid.UUID
+	if err := tx.QueryRow(t.Context(), "INSERT INTO customers (tenant_id, store_id, name, phone, created_by) VALUES ($1, $2, '二店顾客', '13700135555', $3) RETURNING id", f.Res.TenantID, storeID, f.Res.OwnerID).Scan(&customerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.QueryRow(ctx, "INSERT INTO customers (tenant_id, store_id, name, phone, created_by) VALUES ($1, $2, '二店顾客', '13700135555', $3) RETURNING id", f.Res.TenantID, storeID, f.Res.OwnerID).Scan(&customerID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.Commit(t, tx)
 	r := f.upload(f.Owner, customerOnlyWorkbook(t, [][]string{{"C1", "同号", "13700135555", ""}}), "tenant.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatal(r)
@@ -234,10 +159,10 @@ func TestCommitRejectsMergedCustomerCard(t *testing.T) {
 	f := open(t)
 	keep := f.call("create_customer", map[string]any{"name": "保留顾客", "phone": "13900130001"})["customer"].(map[string]any)["id"].(string)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "待合并", "13800131234", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}, {"K1", "C1", "储值卡A", "10", "0", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "1", "10", "0", "0"}})
+		sheetWith(customerHeader, []string{"C1", "待合并", "13800131234", ""}),
+		sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "10", "0", "", ""}),
+		sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{"1", "1", "10", "0", "0"}))
 	r := f.upload(f.Owner, data, "merged.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatal(r)
@@ -272,18 +197,15 @@ func TestCountPackageGroupErrorsAreConsistent(t *testing.T) {
 
 	t.Run("preview marks every item in the group", func(t *testing.T) {
 		data := workbook(t,
-			[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "顾客", "13700136666", ""}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"},
-				{"K1", "C1", "两项次卡", "剪发", "1", "0", ""},
-				{"K1", "C1", "两项次卡", "烫发", "bad", "0", ""}},
-			[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "0", "0", "0", "1"}})
+			sheetWith(customerHeader, []string{"C1", "顾客", "13700136666", ""}),
+			sheetWith(storedHeader),
+			sheetWith(countHeader, []string{"K1", "C1", "两项次卡", "剪发", "1", "0", ""}, []string{"K1", "C1", "两项次卡", "烫发", "bad", "0", ""}),
+			sheetWith(summaryHeader, []string{"1", "0", "0", "0", "1"}))
 		r := f.upload(f.Owner, data, "group.xlsx")
 		if r.Status != http.StatusOK {
 			t.Fatal(r)
 		}
-		counts := rowsBySheet(t, r.Body, "次卡套餐")
-		for _, row := range counts {
+		for _, row := range rowsBySheet(t, r.Body, "次卡套餐") {
 			want := "同一来源卡号的其他项目有错误"
 			if row["item_name"] == "烫发" {
 				want = "剩余购买次数格式不正确"
@@ -296,12 +218,10 @@ func TestCountPackageGroupErrorsAreConsistent(t *testing.T) {
 
 	t.Run("commit marks every item after secondary validation fails", func(t *testing.T) {
 		data := workbook(t,
-			[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "顾客", "13700137777", ""}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-			[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"},
-				{"K1", "C1", "两项次卡", "剪发", "1", "0", ""},
-				{"K1", "C1", "两项次卡", "烫发", "1", "0", ""}},
-			[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "0", "0", "0", "1"}})
+			sheetWith(customerHeader, []string{"C1", "顾客", "13700137777", ""}),
+			sheetWith(storedHeader),
+			sheetWith(countHeader, []string{"K1", "C1", "两项次卡", "剪发", "1", "0", ""}, []string{"K1", "C1", "两项次卡", "烫发", "1", "0", ""}),
+			sheetWith(summaryHeader, []string{"1", "0", "0", "0", "1"}))
 		r := f.upload(f.Owner, data, "secondary.xlsx")
 		if r.Status != http.StatusOK {
 			t.Fatal(r)
@@ -312,11 +232,8 @@ func TestCountPackageGroupErrorsAreConsistent(t *testing.T) {
 		})
 		out := f.commit(r.Body["id"].(string))
 		for _, row := range rowsBySheet(t, out, "次卡套餐") {
-			if row["error"] != "同一来源卡号的其他项目有错误" {
+			if row["error"] != "同一来源卡号的其他项目有错误" || row["action"] != nil || row["entity_id"] != nil {
 				t.Fatalf("secondary group row = %v", row)
-			}
-			if row["action"] != nil || row["entity_id"] != nil {
-				t.Fatalf("secondary group row has action/entity = %v", row)
 			}
 		}
 		if n := f.count("SELECT count(*) FROM cards WHERE card_type_id=$1", cardType); n != 0 {
@@ -333,11 +250,11 @@ func TestAuditContainsOnlyBatchSummary(t *testing.T) {
 	for _, action := range []string{"preview_import", "commit_import", "undo_import"} {
 		var after, before string
 		var size int
-		if err := f.Pool.QueryRow(context.Background(), `SELECT COALESCE(after::text,''), COALESCE(before::text,''),
+		dbtest.QueryRow(t, f.Pool, f.Res.TenantID,
+			`SELECT COALESCE(after::text,''), COALESCE(before::text,''),
 			COALESCE(octet_length(after::text),0)+COALESCE(octet_length(before::text),0)
-			FROM audit_log WHERE target_kind='import_batch' AND action=$1`, action).Scan(&after, &before, &size); err != nil {
-			t.Fatal(err)
-		}
+			FROM audit_log WHERE target_kind='import_batch' AND action=$1`,
+			[]any{action}, &after, &before, &size)
 		for _, text := range []string{after, before} {
 			if strings.Contains(text, `"rows"`) || strings.Contains(text, "source_key") || strings.Contains(text, `"K1"`) || strings.Contains(text, `"C1"`) {
 				t.Fatalf("%s audit contains row details: %s", action, text)
@@ -357,8 +274,9 @@ func TestUndoRejectsNullStore(t *testing.T) {
 	batch, _ := f.previewDefault()
 	f.commit(batch)
 	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
+	defer dbtest.Rollback(t, tx)
 	var refs []string
-	err := tx.QueryRow(context.Background(), "SELECT undo_import_batch($1::uuid, NULL::uuid)", uuid.MustParse(batch)).Scan(&refs)
+	err := tx.QueryRow(t.Context(), "SELECT undo_import_batch($1::uuid, NULL::uuid)", uuid.MustParse(batch)).Scan(&refs)
 	if err == nil || !strings.Contains(err.Error(), "导入批次不存在") {
 		t.Fatalf("null store undo = %v", err)
 	}

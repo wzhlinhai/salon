@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -109,10 +110,10 @@ func TestComposePreviewErrorBlocksWholeGroup(t *testing.T) {
 	s, packet := riskShop(t)
 	group := s.draft(t, s.Owner, customerStep("乙"), map[string]any{"operation": "revoke_red_packet", "params": map[string]any{"red_packet_id": packet["id"], "reason": "发错了"}})
 	call(t, s.Shop, s.Owner, "revoke_red_packet", map[string]any{"red_packet_id": packet["id"], "reason": "先撤了"})
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	r := s.HTTPWithToken(t, s.Owner, "confirm_draft", confirmArgs(group))
 	rejected(t, r, 409, "预览没通过：红包已撤回")
-	if count(t, s.Shop, "customers") != customers {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers {
 		t.Fatal("the first step ran although the group was refused")
 	}
 	if got := call(t, s.Shop, s.Owner, "get_draft", id(group)).Body; got["status"] != "pending" {

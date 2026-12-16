@@ -176,9 +176,7 @@ func TestSalesStaffRules(t *testing.T) {
 			want := 409
 			switch mode {
 			case "inactive":
-				tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-				dbtest.Exec(t, tx, "UPDATE staff SET active=false,deactivated_at=clock_timestamp() WHERE id=$1", id)
-				dbtest.Commit(t, tx)
+				dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE staff SET active=false,deactivated_at=clock_timestamp() WHERE id=$1", id)
 			case "unknown":
 				ids = []any{uuid.New()}
 			case "empty":
@@ -308,9 +306,7 @@ func TestScope(t *testing.T) {
 	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
 	for _, own := range []bool{false, true} {
 		if own {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-			dbtest.Commit(t, tx)
+			dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 		}
 		want := 404
 		if own {
@@ -470,10 +466,7 @@ func TestLedgerDatabaseProtections(t *testing.T) {
 		if err == nil {
 			t.Fatal("ledger mutation allowed", sql)
 		}
-		var pg interface{ SQLState() string }
-		if !errors.As(err, &pg) || pg.SQLState() != "42501" {
-			t.Fatal(err)
-		}
+		dbtest.AssertSQLState(t, err, "42501")
 	}
 }
 

@@ -2,12 +2,10 @@ package orders_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 
@@ -37,13 +35,7 @@ func TestCardPaymentDatabaseProtections(t *testing.T) {
 		{"hundred percent", `UPDATE card_types SET discount_percent=100 WHERE id=$1`, []any{ct["id"]}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(context.Background(), tc.sql, tc.args...)
-			var pg interface{ SQLState() string }
-			if !errors.As(err, &pg) || pg.SQLState() != "23514" {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23514", tc.sql, tc.args...)
 		})
 	}
 }
@@ -58,15 +50,10 @@ func TestCardPaymentMigrationDown(t *testing.T) {
 	line.ItemID = id(item["id"])
 	s.paid(s.customerOrder(line), cardPayment(c, "70"))
 	dbtest.MigrateDownTo(t, s.Pool, 18)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var valid bool
-	if err := tx.QueryRow(context.Background(), `SELECT (SELECT count(*)=0 FROM card_ledger WHERE kind='consume') AND (SELECT count(*)=0 FROM order_payments WHERE method='card') AND (SELECT bool_and(price_source='standard') FROM order_items) AND (SELECT count(*)=0 FROM information_schema.columns WHERE (table_name='card_types' AND column_name='discount_percent') OR (table_name='order_items' AND column_name IN ('discount','card_type_id')) OR (table_name='order_payments' AND column_name IN ('card_id','card_ledger_id')))`).Scan(&valid); err != nil || !valid {
-		t.Fatal(valid, err)
+	if !dbtest.QueryScalar[bool](t, s.Pool, s.Res.TenantID, `SELECT (SELECT count(*)=0 FROM card_ledger WHERE kind='consume') AND (SELECT count(*)=0 FROM order_payments WHERE method='card') AND (SELECT bool_and(price_source='standard') FROM order_items) AND (SELECT count(*)=0 FROM information_schema.columns WHERE (table_name='card_types' AND column_name='discount_percent') OR (table_name='order_items' AND column_name IN ('discount','card_type_id')) OR (table_name='order_payments' AND column_name IN ('card_id','card_ledger_id')))`) {
+		t.Fatal("card payment migration down incomplete")
 	}
-	dbtest.Rollback(t, tx)
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 
 func TestCardPaymentLedgerUnique(t *testing.T) {
@@ -75,13 +62,7 @@ func TestCardPaymentLedgerUnique(t *testing.T) {
 	o := s.customerOrder(s.checkoutLine())
 	after := s.paid(o, cardPayment(c, "100"))
 	ledger := s.consumeEntries(c)[0].(map[string]any)["id"]
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	_, err := tx.Exec(context.Background(), `INSERT INTO order_payments (tenant_id,store_id,checkout_id,order_id,method,amount,card_id,card_ledger_id) VALUES ($1,$2,$3,$4,'card',1,$5,$6)`, s.Res.TenantID, s.Res.StoreID, after["checkout_id"], o["id"], c["id"], ledger)
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != "23505" {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23505", `INSERT INTO order_payments (tenant_id,store_id,checkout_id,order_id,method,amount,card_id,card_ledger_id) VALUES ($1,$2,$3,$4,'card',1,$5,$6)`, s.Res.TenantID, s.Res.StoreID, after["checkout_id"], o["id"], c["id"], ledger)
 }
 
 func TestCardPaymentForeignKeys(t *testing.T) {
@@ -103,13 +84,7 @@ func TestCardPaymentForeignKeys(t *testing.T) {
 		{"nonexistent card ledger", id(c["id"]), uuid.New()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			_, err := tx.Exec(context.Background(), `INSERT INTO order_payments (tenant_id,store_id,checkout_id,order_id,method,amount,card_id,card_ledger_id) VALUES ($1,$2,$3,$4,'card',1,$5,$6)`, s.Res.TenantID, s.Res.StoreID, after["checkout_id"], o["id"], tc.cardID, tc.ledgerID)
-			dbtest.Rollback(t, tx)
-			var pg interface{ SQLState() string }
-			if !errors.As(err, &pg) || pg.SQLState() != "23503" {
-				t.Fatal(err)
-			}
+			dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23503", `INSERT INTO order_payments (tenant_id,store_id,checkout_id,order_id,method,amount,card_id,card_ledger_id) VALUES ($1,$2,$3,$4,'card',1,$5,$6)`, s.Res.TenantID, s.Res.StoreID, after["checkout_id"], o["id"], tc.cardID, tc.ledgerID)
 		})
 	}
 }

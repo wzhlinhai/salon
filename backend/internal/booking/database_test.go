@@ -60,13 +60,7 @@ func TestBookingTenantIsolationAndRLS(t *testing.T) {
 		dbtest.Rollback(t, tx)
 	}
 
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	_, err = tx.Exec(ctx, `INSERT INTO appointments (tenant_id,store_id,staff_id,customer_id,kind,starts_at,ends_at,status,created_by) VALUES ($1,$2,$3,$4,'appointment',now(),now()+interval '1 hour','confirmed',$5)`, s.Res.TenantID, s.Res.StoreID, second.OwnerID, s.customer, s.Res.OwnerID)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Fatalf("cross-tenant staff insert = %v, want foreign key violation", err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.ExpectSQLState(t, s.Pool, s.Res.TenantID, "23503", `INSERT INTO appointments (tenant_id,store_id,staff_id,customer_id,kind,starts_at,ends_at,status,created_by) VALUES ($1,$2,$3,$4,'appointment',now(),now()+interval '1 hour','confirmed',$5)`, s.Res.TenantID, s.Res.StoreID, second.OwnerID, s.customer, s.Res.OwnerID)
 }
 
 func TestBookingMigrationDown(t *testing.T) {
@@ -111,10 +105,7 @@ func TestAppointmentExclusionConstraint(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := insert(s.at(0, "13:30"), s.at(0, "14:30"))
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23P01" {
-		t.Fatalf("overlapping insert = %v, want exclusion violation", err)
-	}
+	dbtest.AssertSQLState(t, err, "23P01")
 }
 
 func TestBookingAppendOnlyGrants(t *testing.T) {

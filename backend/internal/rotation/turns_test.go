@@ -17,29 +17,29 @@ import (
 func TestJoinLeaveRelease(t *testing.T) {
 	s := openRotation(t)
 	s.join(s.members[0])
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工已经在轮牌中")
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[3]}), 409, "员工不属于这个轮牌队列")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工已经在轮牌中")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[3]}), 409, "员工不属于这个轮牌队列")
 	s.call("leave_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "leave_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工不在轮牌中")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "leave_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工不在轮牌中")
 	view := s.join(s.members[0])
 	if entries(view)[0]["status"] != "waiting" || entries(view)[0]["position"] != float64(1) {
 		t.Fatal(view)
 	}
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "leave_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "正在服务的员工不能离开轮牌")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "leave_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "正在服务的员工不能离开轮牌")
 	s.call("release_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	if got := s.event("release"); got["from_position"] != float64(1) || got["to_position"] != float64(1) {
 		t.Fatal(got)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "release_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工不在轮牌中")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "release_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工不在轮牌中")
 	s.call("assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前不能接客")
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue}), 409, "没有可接客的员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前不能接客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue}), 409, "没有可接客的员工")
 	left, _ := s.Hire("离职", "198", "left2")
 	s.call("set_queue_members", map[string]any{"queue_id": s.queue, "staff_ids": []uuid.UUID{s.members[0], s.members[1], s.members[2], left}}, 200)
 	s.call("deactivate_staff", map[string]any{"staff_id": left}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工不属于这个轮牌队列")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工不属于这个轮牌队列")
 }
 
 // TestJoinAndAssignRejectInactiveMember 证明：队列成员若在职状态已是离职（停用时没清掉成员关系的遗留数据），
@@ -47,12 +47,10 @@ func TestJoinLeaveRelease(t *testing.T) {
 func TestJoinAndAssignRejectInactiveMember(t *testing.T) {
 	s := openRotation(t)
 	left := s.members[0]
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE staff SET active=false,deactivated_at=clock_timestamp() WHERE id=$1", left)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE staff SET active=false,deactivated_at=clock_timestamp() WHERE id=$1", left)
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": left}), 409, "员工必须是本店在职员工")
 	if s.snapshot() != before {
 		t.Fatal("rejected calls changed data")
 	}
@@ -72,7 +70,7 @@ func TestSkipPolicyAndReasons(t *testing.T) {
 	s.setSetting("rotation_skip_policy", "keep_position")
 	view = s.call("skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "reason": "迟到"}, 200)
 	assertNames(t, s.names(view), []string{"乙", "丙", "甲"})
-	reject(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[2], "reason": "其他"}), 409, "跳过原因为其他时要填写说明")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[2], "reason": "其他"}), 409, "跳过原因为其他时要填写说明")
 	s.call("skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[2], "reason": "其他", "note": "  顾客要求  "}, 200)
 	found := false
 	for _, e := range s.events(settingsDate(s), settingsDate(s)) {
@@ -83,10 +81,10 @@ func TestSkipPolicyAndReasons(t *testing.T) {
 	if !found {
 		t.Fatal("other reason note not recorded")
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "reason": "随便"}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "reason": "随便"}), 422, "validation failed")
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 422, "validation failed")
-	reject(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 1}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 1}), 422, "validation failed")
 	if s.snapshot() != before {
 		t.Fatal("rejected skip/drag changed data")
 	}
@@ -96,7 +94,7 @@ func TestSkipPolicyAndReasons(t *testing.T) {
 	if event["reason"] != "临时顶班" || event["from_position"] != float64(2) || event["to_position"] != float64(1) {
 		t.Fatal(event)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 4, "reason": "越界"}), 409, "目标位置超出轮牌范围")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 4, "reason": "越界"}), 409, "目标位置超出轮牌范围")
 }
 
 func TestCoverUncover(t *testing.T) {
@@ -113,12 +111,12 @@ func TestCoverUncover(t *testing.T) {
 	if serving == nil || serving["staff"].(map[string]any)["id"] != s.members[1].String() {
 		t.Fatal(view)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "cover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工当前状态不能执行这个操作")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "cover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工当前状态不能执行这个操作")
 	view = s.call("uncover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	if entries(view)[0]["status"] != "waiting" {
 		t.Fatal(view)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "uncover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "uncover_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
 	if got := len(s.events(settingsDate(s), settingsDate(s))); got < 3 {
 		t.Fatal(got)
 	}
@@ -164,8 +162,8 @@ func TestRestExpiry(t *testing.T) {
 	if err != nil || !ended.Equal(restUntil) {
 		t.Fatalf("rest_end created_at = %v, want %v (%v)", s.event("rest_end")["created_at"], restUntil, err)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "minutes": 0}), 422, "validation failed")
-	reject(t, s.HTTPWithToken(t, s.Owner, "rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "minutes": 241}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "minutes": 0}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "minutes": 241}), 422, "validation failed")
 }
 
 func TestEndRest(t *testing.T) {
@@ -185,13 +183,13 @@ func TestEndRest(t *testing.T) {
 	if event["staff"].(map[string]any)["id"] != s.members[0].String() || event["from_position"] != float64(1) || event["to_position"] != float64(1) {
 		t.Fatal(event)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工当前状态不能执行这个操作")
 	s.call("rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[1], "minutes": 1}, 200)
 	s.Advance(time.Minute)
-	reject(t, s.HTTPWithToken(t, s.Owner, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工当前状态不能执行这个操作")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工当前状态不能执行这个操作")
 	_, stylist := s.Hire("发型师", "203", "stylist-rest", s.Role("发型师"))
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, stylist, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 403, "permission denied")
+	optest.RequireRejected(t, s.HTTPWithToken(t, stylist, "end_rest", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 403, "permission denied")
 	if s.snapshot() != before {
 		t.Fatal("denied end_rest changed data")
 	}
@@ -256,7 +254,7 @@ func TestMembershipCheckedAfterQueueLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbtest.Commit(t, tx)
-	reject(t, <-done, 409, "员工不属于这个轮牌队列")
+	optest.RequireRejected(t, <-done, 409, "员工不属于这个轮牌队列")
 }
 
 func TestAssignSkipsRemovedAndInactive(t *testing.T) {
@@ -270,8 +268,8 @@ func TestAssignSkipsRemovedAndInactive(t *testing.T) {
 	if !servingStaff(view, s.members[2]) {
 		t.Fatal(view)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工不属于这个轮牌队列")
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工不属于这个轮牌队列")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "员工不属于这个轮牌队列")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "员工不属于这个轮牌队列")
 }
 
 func TestWaitingStateGuards(t *testing.T) {
@@ -286,7 +284,7 @@ func TestWaitingStateGuards(t *testing.T) {
 		{"rest_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "minutes": 5}},
 		{"drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 1, "reason": "顶班"}},
 	} {
-		reject(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), 409, "员工当前状态不能执行这个操作")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), 409, "员工当前状态不能执行这个操作")
 	}
 }
 
@@ -294,8 +292,8 @@ func TestBlankReasonRejected(t *testing.T) {
 	s := openRotation(t)
 	s.join(s.members[0])
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "reason": "休息", "note": "  \t "}), 422, "跳过说明不能为空")
-	reject(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 1, "reason": " \n "}), 422, "拖动原因不能为空")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "skip_staff", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "reason": "休息", "note": "  \t "}), 422, "跳过说明不能为空")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "drag_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "to_position": 1, "reason": " \n "}), 422, "拖动原因不能为空")
 	if s.snapshot() != before {
 		t.Fatal("blank reason changed data")
 	}
@@ -418,12 +416,8 @@ func TestConcurrentFirstWriteCreatesTurnsOnce(t *testing.T) {
 	for range 2 {
 		optest.WaitResult(t, done, 200)
 	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var rows, staff int
-	if err := tx.QueryRow(context.Background(), "SELECT count(*), count(DISTINCT staff_id) FROM rotation_turns WHERE queue_id=$1", s.queue).Scan(&rows, &staff); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, "SELECT count(*), count(DISTINCT staff_id) FROM rotation_turns WHERE queue_id=$1", []any{s.queue}, &rows, &staff)
 	if rows != 3 || staff != 3 {
 		t.Fatalf("turns = %d, distinct staff = %d, want 3/3", rows, staff)
 	}

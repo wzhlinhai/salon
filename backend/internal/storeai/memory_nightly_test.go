@@ -1,13 +1,11 @@
 package storeai_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -34,24 +33,7 @@ type nightlyEnv struct {
 	runner  *storeai.Runner
 	day     time.Time // 写笔记的时刻
 	night   time.Time // 整理的时刻
-	logs    *syncBuffer
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+	logs    *logBuffer
 }
 
 func newNightlyEnv(t *testing.T) *nightlyEnv {
@@ -59,13 +41,36 @@ func newNightlyEnv(t *testing.T) *nightlyEnv {
 	mc := &memoryClassifier{}
 	shop, day, staffID, token := chatShop(t, nil)
 	inbox := staffInbox(t, shop, staffID)
-	logs := &syncBuffer{}
+	logs := &logBuffer{}
 	runner := memoryRunner(shop, &scriptedModel{}, mc)
 	runner.Logger = slog.New(slog.NewTextHandler(logs, nil))
 	env := &nightlyEnv{shop: shop, staffID: staffID, token: token, inbox: inbox, mc: mc, runner: runner, day: day, night: at("2026-11-28", 3, 30), logs: logs}
 	// 先跑一轮，让每个收件箱的夜间整理定时器建出来（到点 11-28 03:00）。
 	runOnce(t, shop, day, runner.Run)
 	return env
+}
+
+func (e *nightlyEnv) mustWriteMeta(t *testing.T, path, content string, meta storeai.MemoryMeta, at time.Time) {
+	t.Helper()
+	if err := writeMemoryMeta(e.shop, e.inbox.ID, path, content, meta, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *nightlyEnv) seedPriceNote(t *testing.T, at time.Time) {
+	t.Helper()
+	run := uuid.New()
+	e.writeAuto(t, e.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, at)
+	e.addTrace(t, e.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+}
+
+func hookNightlyClassifier(mc *memoryClassifier, hook func()) ai.Model {
+	return aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if messages[0].Content == storeai.MemoryNightlyPromptForTest {
+			hook()
+		}
+		return mc.Chat(ctx, messages, tools)
+	})
 }
 
 // writeAuto 写一条自动提取写下的笔记，记下写它那一轮的事件编号。
@@ -264,9 +269,7 @@ func TestNightlyTimerIsCancelledForADeactivatedStaff(t *testing.T) {
 
 func TestNightlyCorrectsAContradictedAutoNote(t *testing.T) {
 	env := newNightlyEnv(t)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/price.md", "action": "correct", "content": "洗剪吹 80 元"})
 	env.runNight(t)
 
@@ -315,9 +318,7 @@ func TestNightlyDeletesAContradictedNote(t *testing.T) {
 
 func TestNightlyLeavesAHandWrittenNoteAlone(t *testing.T) {
 	env := newNightlyEnv(t)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 	// 人后来接手了这条笔记：来源改成 manual。
 	if _, err := env.shop.Pool.Exec(t.Context(), `UPDATE ai_memory_files SET source = 'manual' WHERE inbox_id = $1 AND path = 'notes/price.md'`, env.inbox.ID); err != nil {
 		t.Fatal(err)
@@ -348,9 +349,7 @@ func TestNightlyLeavesAHandWrittenNoteAlone(t *testing.T) {
 func TestNightlyWithoutNewWritesDoesNotCallTheModel(t *testing.T) {
 	env := newNightlyEnv(t)
 	// 有一条老的非人手写笔记，但当天没有新写入。
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/old.md", "老做法", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -3)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "notes/old.md", "老做法", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -3))
 	// 窗口里有别的运行记录（汇总、回访等周期运行天天有），也不算新写入。
 	env.addRunSession(t, env.inbox.ID, uuid.New(), []ai.Message{{Role: ai.RoleAssistant, Content: "今日汇总"}})
 	env.runNight(t)
@@ -373,10 +372,7 @@ func TestNightlyCatchesUpAMissedDay(t *testing.T) {
 		t.Fatalf("watermark after night 1 = %v", until)
 	}
 	// 11-28 白天写了一条笔记，之后 11-29、11-30 两晚都没有整理（比如服务停着），12-01 凌晨才跑。
-	day2 := at("2026-11-28", 15, 0)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, day2)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, at("2026-11-28", 15, 0))
 	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/price.md", "action": "correct", "content": "洗剪吹 80 元"})
 	env.night = at("2026-12-01", 3, 30)
 	env.runNight(t)
@@ -439,7 +435,7 @@ func TestNightlyIsolatesInboxesAndTenants(t *testing.T) {
 	}
 	err = db.InTenant(t.Context(), env.shop.Pool, other.TenantID, func(q *dbgen.Queries) error {
 		rows, err := q.ListNightlyMemoryCandidates(t.Context(), dbgen.ListNightlyMemoryCandidatesParams{
-			InboxID: otherInbox.ID, FromAt: timestampValue(env.day.AddDate(0, 0, -1)), ToAt: timestampValue(env.night),
+			InboxID: otherInbox.ID, FromAt: timestampOf(env.day.AddDate(0, 0, -1)), ToAt: timestampOf(env.night),
 		})
 		if err != nil || len(rows) != 0 {
 			t.Fatalf("another tenant reads %d candidates, err = %v", len(rows), err)
@@ -488,13 +484,9 @@ func TestNightlyStoreInboxUsesItsRunSession(t *testing.T) {
 func TestNightlySkipsWhenTheDailySpendIsUsedUp(t *testing.T) {
 	env := newNightlyEnv(t)
 	setDailyLimit(t, env.shop, 10)
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20))
 	spendToday(t, env.shop, env.night.Add(-10*time.Minute), 10)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/price.md", "action": "correct", "content": "洗剪吹 80 元"})
 	runner := limitedRunner(t, env.shop, &scriptedModel{}, env.night)
 	runner.Classifier = func() ai.Model { return namedModel{env.mc} }
@@ -541,9 +533,7 @@ func TestNightlyCallIsDeidentified(t *testing.T) {
 
 func TestNightlyFailuresShowInTheRunRecordsWithoutBotheringTheOwner(t *testing.T) {
 	env := newNightlyEnv(t)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 	env.mc.nightlyErr = errors.New("boom")
 	now := env.night
 	for range 6 {
@@ -577,20 +567,12 @@ func TestNightlyFailuresShowInTheRunRecordsWithoutBotheringTheOwner(t *testing.T
 func TestNightlyCleansProgressAndMergesDuplicates(t *testing.T) {
 	env := newNightlyEnv(t)
 	progress := storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/done.md", "做完的事", progress, env.day); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", progress, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/manual.md", "人写的进度", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceManual}, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "progress/done.md", "做完的事", progress, env.day)
+	env.mustWriteMeta(t, "progress/ancient.md", "太久以前的事", progress, env.day.AddDate(0, 0, -20))
+	env.mustWriteMeta(t, "progress/manual.md", "人写的进度", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceManual}, env.day.AddDate(0, 0, -20))
 	durable := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: true}
 	for path, content := range map[string]string{"notes/a.md": "染发前先问过敏", "notes/b.md": "染发前先问过敏史", "notes/c.md": "周末加班"} {
-		if err := writeMemoryMeta(env.shop, env.inbox.ID, path, content, durable, env.day); err != nil {
-			t.Fatal(err)
-		}
+		env.mustWriteMeta(t, path, content, durable, env.day)
 	}
 	run := uuid.New()
 	env.writeAuto(t, env.inbox.ID, "notes/x.md", "新写的", run, env.day)
@@ -649,9 +631,7 @@ func TestNightlyCleansProgressAndMergesDuplicates(t *testing.T) {
 
 func TestNightlyExpiresOldProgressWithoutCallingTheModel(t *testing.T) {
 	env := newNightlyEnv(t)
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20))
 	env.runNight(t)
 	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
 		t.Fatal("the expired progress file is still there")
@@ -664,9 +644,7 @@ func TestNightlyExpiresOldProgressWithoutCallingTheModel(t *testing.T) {
 // 没有新写入的一晚不需要模型：模型没配置也照样清过期的 progress/、推水位线，事件算做完。
 func TestNightlyWithoutNewWritesNeedsNoModel(t *testing.T) {
 	env := newNightlyEnv(t)
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "progress/ancient.md", "太久以前的事", storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}, env.day.AddDate(0, 0, -20))
 	env.runner.Model, env.runner.Classifier = nil, nil
 	env.runNight(t)
 	if env.file(t, env.inbox.ID, "progress/ancient.md").exists {
@@ -683,12 +661,8 @@ func TestNightlyWithoutNewWritesNeedsNoModel(t *testing.T) {
 
 func TestNightlyDropsCorrectionsOutsideTheVerifiedNotes(t *testing.T) {
 	env := newNightlyEnv(t)
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/untouched.md", "没被核对的笔记", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: true}, env.day.AddDate(0, 0, -2)); err != nil {
-		t.Fatal(err)
-	}
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.mustWriteMeta(t, "notes/untouched.md", "没被核对的笔记", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: true}, env.day.AddDate(0, 0, -2))
+	env.seedPriceNote(t, env.day)
 	env.mc.nightly = nightlyCorrections(
 		map[string]any{"path": "notes/untouched.md", "action": "delete"},
 		map[string]any{"path": "notes/price.md", "action": "correct", "content": "价格 13812345678"},
@@ -704,9 +678,7 @@ func TestNightlyDropsCorrectionsOutsideTheVerifiedNotes(t *testing.T) {
 
 func TestNightlyGivesUpWhenAHumanChangedTheNoteMeanwhile(t *testing.T) {
 	env := newNightlyEnv(t)
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钟", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 	env.mc.nightly = nightlyCorrections(map[string]any{"path": "notes/price.md", "action": "correct", "content": "洗剪吹 80 元"})
 	mc := env.mc
 	// 模型调用期间有人改了这条笔记。
@@ -715,7 +687,7 @@ func TestNightlyGivesUpWhenAHumanChangedTheNoteMeanwhile(t *testing.T) {
 			panic(err)
 		}
 	}
-	env.runner.Classifier = func() ai.Model { return hookedClassifier{mc: mc, hook: hook} }
+	env.runner.Classifier = func() ai.Model { return hookNightlyClassifier(mc, hook) }
 	env.runNight(t)
 	if got := env.file(t, env.inbox.ID, "notes/price.md"); got.content != "人改过的" {
 		t.Fatalf("note = %+v, want the human's version kept", got)
@@ -723,19 +695,6 @@ func TestNightlyGivesUpWhenAHumanChangedTheNoteMeanwhile(t *testing.T) {
 	if until := env.watermark(t, env.inbox.ID); until != nil {
 		t.Fatalf("watermark = %v, want it kept so the next night looks again", until)
 	}
-}
-
-// hookedClassifier 在记忆分类器回复前先执行 hook，模拟模型调用期间别人改了记忆。
-type hookedClassifier struct {
-	mc   *memoryClassifier
-	hook func()
-}
-
-func (h hookedClassifier) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if messages[0].Content == storeai.MemoryNightlyPromptForTest {
-		h.hook()
-	}
-	return h.mc.Chat(ctx, messages, tools)
 }
 
 func TestAutoWritesRecordTheRoundAndManualWritesDoNot(t *testing.T) {
@@ -791,13 +750,9 @@ func seedNightlyNotes(t *testing.T, env *nightlyEnv, durable bool) {
 	t.Helper()
 	meta := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat, Durable: durable}
 	for _, path := range []string{"notes/a.md", "notes/b.md", "notes/c.md", "notes/d.md"} {
-		if err := writeMemoryMeta(env.shop, env.inbox.ID, path, "内容 "+path, meta, env.day); err != nil {
-			t.Fatal(err)
-		}
+		env.mustWriteMeta(t, path, "内容 "+path, meta, env.day)
 	}
-	run := uuid.New()
-	env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-	env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+	env.seedPriceNote(t, env.day)
 }
 
 func TestNightlyDropsASecondMergeIntoTheSameTarget(t *testing.T) {
@@ -826,7 +781,7 @@ func TestNightlyGivesUpWhenAHumanWroteTheMergeTargetMeanwhile(t *testing.T) {
 			panic(err)
 		}
 	}
-	env.runner.Classifier = func() ai.Model { return hookedClassifier{mc: mc, hook: hook} }
+	env.runner.Classifier = func() ai.Model { return hookNightlyClassifier(mc, hook) }
 	env.runNight(t)
 	if got := env.file(t, env.inbox.ID, "notes/m.md"); got.content != "人写的" {
 		t.Fatalf("target = %+v, want the human's version kept", got)
@@ -866,9 +821,7 @@ func TestNightlyStrictJSONReplyOnly(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env := newNightlyEnv(t)
-			run := uuid.New()
-			env.writeAuto(t, env.inbox.ID, "notes/price.md", "洗剪吹 100 元", run, env.day)
-			env.addTrace(t, env.staffID, run, toolTrace("洗剪吹多少钱", "洗剪吹 80 元"))
+			env.seedPriceNote(t, env.day)
 			env.mc.nightly, env.mc.truncated = c.reply, c.truncated
 			runOnce(t, env.shop, env.night, env.runner.Run)
 			if got := env.mc.jsonMode["nightly"]; len(got) == 0 || !got[0] {

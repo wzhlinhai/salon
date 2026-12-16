@@ -2,14 +2,10 @@ package groupbuy_test
 
 import (
 	"context"
-	"errors"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
@@ -175,47 +171,23 @@ func TestGroupbuyUnlinkErrors(t *testing.T) {
 	rejectionDetail(t, e.Call(t, e.Owner, "unlink_coupon_order", groupbuy.UnlinkCouponOrderInput{RedemptionID: revoked.id}, 0), 409, "只有已核销的团购券可以取消关联")
 }
 
-type groupbuyQueryCounter struct{ all atomic.Int64 }
-
-func (c *groupbuyQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*groupbuyQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-func countedApp(t *testing.T, e *orderEnv, counter *groupbuyQueryCounter) *optest.App {
-	t.Helper()
-	config := e.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	return optest.New(t, pool)
-}
-
 func TestListDealsQueryCount(t *testing.T) {
 	e := newOrderEnv(t)
 	item := e.item("查询项目", "298.00")
 	e.deal("douyin", "一个", "1.00", item)
-	counter := &groupbuyQueryCounter{}
-	app := countedApp(t, e, counter)
+	app, counter := optest.CountingApp(t, e.Pool)
 	counts := []int64{}
 	for i := range 2 {
 		if i == 1 {
 			e.deal("douyin", "两个", "2.00", item)
 			e.deal("meituan", "三个", "3.00", item)
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.Call(t, e.Owner, "list_groupbuy_deals", groupbuy.ListDealsInput{}, 200)
 		if len(r.Body["items"].([]any)) != []int{1, 3}[i] {
 			t.Fatal(r)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatal("deal list query count grew", counts)
@@ -226,8 +198,7 @@ func TestGetGroupbuyMonthQueryCount(t *testing.T) {
 	e := newOrderEnv(t)
 	deal := e.deal("douyin", "查询券", "99.00", e.item("查询券项目", "298.00"))
 	order := e.order(e.item("履约", "100.00"))
-	counter := &groupbuyQueryCounter{}
-	app := countedApp(t, e, counter)
+	app, counter := optest.CountingApp(t, e.Pool)
 	counts := []int64{}
 	for i := range 2 {
 		if i == 1 {
@@ -238,7 +209,7 @@ func TestGetGroupbuyMonthQueryCount(t *testing.T) {
 				}
 			}
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.Call(t, e.Owner, "get_groupbuy_month", groupbuy.GroupbuyMonthInput{Platform: "douyin", Month: settings.Date(e.Now()).Format("2006-01")}, 200)
 		want := 0
 		if i == 1 {
@@ -247,7 +218,7 @@ func TestGetGroupbuyMonthQueryCount(t *testing.T) {
 		if r.Body["linked_open"].(map[string]any)["count"] != float64(want) {
 			t.Fatal(r)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatal("month query count grew", counts)
@@ -305,10 +276,7 @@ func TestGroupbuyTenantIsolationAndForeignKeys(t *testing.T) {
 
 func assertPGError(t *testing.T, err error, code string) {
 	t.Helper()
-	var pe *pgconn.PgError
-	if !errors.As(err, &pe) || pe.Code != code {
-		t.Fatalf("want SQLSTATE %s, got %v", code, err)
-	}
+	dbtest.AssertSQLState(t, err, code)
 }
 
 func TestGroupbuyDatabaseConstraints(t *testing.T) {
@@ -317,12 +285,7 @@ func TestGroupbuyDatabaseConstraints(t *testing.T) {
 	deal := e.deal("douyin", "约束券", "99.00", e.item("约束券项目", "298.00"))
 	order := e.order(e.item("约束履约", "100.00"))
 	checkout := guid(e.checkout(order, cash("100.00"))["checkout_id"])
-	tx := dbtest.AppTx(t, e.Pool, e.Res.TenantID)
-	var payment uuid.UUID
-	if err := tx.QueryRow(context.Background(), "SELECT id FROM order_payments WHERE order_id=$1 AND method='cash' LIMIT 1", order).Scan(&payment); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	payment := dbtest.QueryScalar[uuid.UUID](t, e.Pool, e.Res.TenantID, "SELECT id FROM order_payments WHERE order_id=$1 AND method='cash' LIMIT 1", order)
 	for _, tc := range []struct {
 		name string
 		sql  string

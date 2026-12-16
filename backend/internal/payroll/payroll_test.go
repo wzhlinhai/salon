@@ -19,13 +19,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-func reject(t *testing.T, r optest.Result, status int, detail string) {
-	t.Helper()
-	if r.Status != status || !strings.Contains(r.Detail(), detail) {
-		t.Fatalf("got %d %s %v, want %d %s", r.Status, r.Detail(), r.Body, status, detail)
-	}
-}
-
 func openingMonth(t *testing.T, s *optest.Shop) time.Time {
 	t.Helper()
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
@@ -63,33 +56,11 @@ func entries(t *testing.T, r optest.Result) []any {
 	}
 	return r.Body["entries"].([]any)
 }
-func auditEntry(t *testing.T, s *optest.Shop, kind, action string, id uuid.UUID, before, after any) {
-	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var old, newValue []byte
-	err := tx.QueryRow(t.Context(), "SELECT before,after FROM audit_log WHERE target_kind=$1 AND action=$2 AND target_id=$3 ORDER BY at DESC,id DESC LIMIT 1", kind, action, id).Scan(&old, &newValue)
-	dbtest.Rollback(t, tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, raw := range [][]byte{old, newValue} {
-		var got any
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &got); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if !reflect.DeepEqual(got, []any{before, after}[i]) {
-			t.Fatalf("audit %s %s: %v want %v", kind, action, got, []any{before, after}[i])
-		}
-	}
-}
-
 func TestBaseSalaryHistory(t *testing.T) {
 	s := optest.OpenShop(t)
 	m := openingMonth(t, s).AddDate(0, 1, 0)
 	first := set(t, s, s.Res.OwnerID, m, "base", "1000")
-	auditEntry(t, s, "base_salary", "set_base_salary", s.Res.OwnerID, nil, first)
+	s.AssertAudit(t, "base_salary", "set_base_salary", s.Res.OwnerID, nil, first)
 	for _, ch := range s.Channels() {
 		for _, d := range []time.Time{m, m.AddDate(0, 3, 0)} {
 			rows := entries(t, ch.Call(t, s.MustCaller(s.Owner), "list_base_salaries", map[string]any{"month": month(d)}))
@@ -103,9 +74,9 @@ func TestBaseSalaryHistory(t *testing.T) {
 		}
 	}
 	second := set(t, s, s.Res.OwnerID, m.AddDate(0, 1, 0), "guarantee", "2000")
-	auditEntry(t, s, "base_salary", "set_base_salary", s.Res.OwnerID, first, second)
+	s.AssertAudit(t, "base_salary", "set_base_salary", s.Res.OwnerID, first, second)
 	third := set(t, s, s.Res.OwnerID, m.AddDate(0, 1, 0), "base", "3000")
-	auditEntry(t, s, "base_salary", "set_base_salary", s.Res.OwnerID, second, third)
+	s.AssertAudit(t, "base_salary", "set_base_salary", s.Res.OwnerID, second, third)
 	// 回填更早生效的设置，保存时刻更新也不能覆盖较晚生效月。
 	set(t, s, s.Res.OwnerID, m, "base", "1500")
 	for _, ch := range s.Channels() {
@@ -143,20 +114,20 @@ func TestPayrollValidation(t *testing.T) {
 		if op == "add_payroll_adjustment" {
 			args = adjustmentArgs(s.Res.OwnerID, m.AddDate(0, -1, 0), "项目", "1")
 		}
-		reject(t, s.HTTPWithToken(t, s.Owner, op, args), 409, "结算月不能早于开店的月份（"+month(m)+"）")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, op, args), 409, "结算月不能早于开店的月份（"+month(m)+"）")
 		for _, bad := range []string{"2026-1", "2026-00", "2026-13", "2026-01-01", "garbage"} {
 			args["month"] = bad
-			reject(t, s.HTTPWithToken(t, s.Owner, op, args), 422, "validation failed")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, op, args), 422, "validation failed")
 		}
 	}
 	for _, limit := range []int{-1, 201} {
-		reject(t, s.HTTPWithToken(t, s.Owner, "list_payroll_adjustments", map[string]any{"month": month(m), "limit": limit}), 422, "validation failed")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "list_payroll_adjustments", map[string]any{"month": month(m), "limit": limit}), 422, "validation failed")
 	}
 	args := salaryArgs(s.Res.OwnerID, m, "unknown", "1")
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", args), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", args), 422, "validation failed")
 	args["mode"] = "base"
 	args["amount"] = "-1"
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", args), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", args), 422, "validation failed")
 	for _, tc := range []struct {
 		name, amount, note string
 		status             int
@@ -170,7 +141,7 @@ func TestPayrollValidation(t *testing.T) {
 	} {
 		args := adjustmentArgs(s.Res.OwnerID, m, tc.name, tc.amount)
 		args["note"] = tc.note
-		reject(t, s.HTTPWithToken(t, s.Owner, "add_payroll_adjustment", args), tc.status, tc.detail)
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "add_payroll_adjustment", args), tc.status, tc.detail)
 	}
 }
 
@@ -185,9 +156,7 @@ func TestPayrollReferencesAndStoreIsolation(t *testing.T) {
 		t.Fatal(own)
 	}
 	otherStore := uuid.New()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO stores(id,tenant_id,name,created_at) VALUES($1,$2,'分店',now() - interval '1 year')", otherStore, s.Res.TenantID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "INSERT INTO stores(id,tenant_id,name,created_at) VALUES($1,$2,'分店',now() - interval '1 year')", otherStore, s.Res.TenantID)
 	other := s.MustCaller(s.Owner)
 	other.StoreID = otherStore
 	app := s.App
@@ -197,8 +166,8 @@ func TestPayrollReferencesAndStoreIsolation(t *testing.T) {
 		t.Fatal(r)
 	}
 	foreignID := uuid.MustParse(r.Body["id"].(string))
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", salaryArgs(foreignID, m, "base", "1")), 404, "not found")
-	reject(t, s.HTTPWithToken(t, s.Owner, "add_payroll_adjustment", adjustmentArgs(foreignID, m, "项目", "1")), 404, "not found")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_base_salary", salaryArgs(foreignID, m, "base", "1")), 404, "not found")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "add_payroll_adjustment", adjustmentArgs(foreignID, m, "项目", "1")), 404, "not found")
 	for op, args := range map[string]any{"set_base_salary": salaryArgs(foreignID, m, "base", "9"), "add_payroll_adjustment": adjustmentArgs(foreignID, m, "外店", "9")} {
 		r := app.HTTP(t, &other, op, args)
 		if r.Status != 200 {
@@ -211,10 +180,10 @@ func TestPayrollReferencesAndStoreIsolation(t *testing.T) {
 					t.Fatal("foreign cursor returned rows", page)
 				}
 			}
-			reject(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": r.Body["id"]}), 404, "加减项不存在")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": r.Body["id"]}), 404, "加减项不存在")
 		}
 	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	inForce, err := payroll.BaseSalariesInForce(t.Context(), dbgen.New(tx), s.Res.StoreID, m)
 	dbtest.Rollback(t, tx)
 	if err != nil || len(inForce) != 1 {
@@ -238,7 +207,7 @@ func TestPayrollReferencesAndStoreIsolation(t *testing.T) {
 		dbtest.Exec(t, tx, "INSERT INTO payroll_adjustments(id,tenant_id,store_id,month,staff_id,name,amount,created_by) VALUES($1,$2,$3,$4,$5,'外店加项',1,$5)", adjustment, s.Res.TenantID, otherStore, m, s.Res.OwnerID)
 		dbtest.Commit(t, tx)
 		s.Call(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m)}, 200)
-		reject(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": adjustment}), 404, "加减项不存在")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": adjustment}), 404, "加减项不存在")
 		tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 		var count int
 		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM payroll_adjustments WHERE id=$1", adjustment).Scan(&count); err != nil {
@@ -256,7 +225,7 @@ func TestPayrollAdjustments(t *testing.T) {
 	m := openingMonth(t, s)
 	id, _ := s.Hire("员工", "002", "worker")
 	first := add(t, s, s.Res.OwnerID, m, "奖励", "100")
-	auditEntry(t, s, "payroll_adjustment", "add_payroll_adjustment", uuid.MustParse(first["id"].(string)), nil, first)
+	s.AssertAudit(t, "payroll_adjustment", "add_payroll_adjustment", uuid.MustParse(first["id"].(string)), nil, first)
 	second := add(t, s, id, m, "减项", "-20")
 	third := add(t, s, s.Res.OwnerID, m, "加项", "5")
 	add(t, s, id, m.AddDate(0, 1, 0), "次月", "1")
@@ -278,7 +247,7 @@ func TestPayrollAdjustments(t *testing.T) {
 		if len(filtered) != 1 || filtered[0].(map[string]any)["amount"] != "-20.00" {
 			t.Fatal(filtered)
 		}
-		reject(t, ch.Call(t, c, "list_payroll_adjustments", map[string]any{"month": month(m.AddDate(0, -1, 0))}), 409, "结算月不能早于开店的月份")
+		optest.RequireRejected(t, ch.Call(t, c, "list_payroll_adjustments", map[string]any{"month": month(m.AddDate(0, -1, 0))}), 409, "结算月不能早于开店的月份")
 	}
 	// 使用未改创建时间的次月项验证删除前日志完整视图。
 	deleted := add(t, s, id, m, "删除项", "-1")
@@ -286,9 +255,9 @@ func TestPayrollAdjustments(t *testing.T) {
 	if removed.Body["ok"] != true {
 		t.Fatal(removed)
 	}
-	auditEntry(t, s, "payroll_adjustment", "delete_payroll_adjustment", uuid.MustParse(deleted["id"].(string)), deleted, nil)
+	s.AssertAudit(t, "payroll_adjustment", "delete_payroll_adjustment", uuid.MustParse(deleted["id"].(string)), deleted, nil)
 	for _, missing := range []any{deleted["id"], uuid.New()} {
-		reject(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": missing}), 404, "加减项不存在")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "delete_payroll_adjustment", map[string]any{"id": missing}), 404, "加减项不存在")
 	}
 }
 
@@ -323,7 +292,7 @@ func TestPayrollPermissionsAndAI(t *testing.T) {
 	caller.Permissions = map[ops.Permission]ops.Grant{}
 	for _, ch := range s.Channels() {
 		for op, args := range inputs {
-			reject(t, ch.Call(t, caller, op, args), 403, "permission denied")
+			optest.RequireRejected(t, ch.Call(t, caller, op, args), 403, "permission denied")
 		}
 		caller.Permissions[perm.AuditLogView] = ops.Grant{}
 		rows := entries(t, ch.Call(t, caller, "list_audit_log", map[string]any{}))
@@ -377,7 +346,7 @@ func TestOpeningMonthUsesBusinessDate(t *testing.T) {
 		if len(rows) != 1 {
 			t.Fatal(rows)
 		}
-		reject(t, ch.Call(t, s.MustCaller(s.Owner), "list_base_salaries", map[string]any{"month": "2025-12"}), 409, "结算月不能早于开店的月份（2026-01）")
+		optest.RequireRejected(t, ch.Call(t, s.MustCaller(s.Owner), "list_base_salaries", map[string]any{"month": "2025-12"}), 409, "结算月不能早于开店的月份（2026-01）")
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -23,6 +24,13 @@ func expectSQLError(t *testing.T, tx pgx.Tx, code string, sql string, args ...an
 	if !errors.As(err, &pgErr) || pgErr.Code != code {
 		t.Fatalf("SQL error = %v, want SQLSTATE %s", err, code)
 	}
+}
+
+func expectTenantSQLError(t *testing.T, shop *optest.Shop, code, sql string, args ...any) {
+	t.Helper()
+	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	defer dbtest.Rollback(t, tx)
+	expectSQLError(t, tx, code, sql, args...)
 }
 
 func TestDatabaseChecks(t *testing.T) {
@@ -101,9 +109,7 @@ func TestDatabaseChecks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-			expectSQLError(t, tx, "23514", tc.sql, tc.args...)
-			dbtest.Rollback(t, tx)
+			expectTenantSQLError(t, shop, "23514", tc.sql, tc.args...)
 		})
 	}
 }
@@ -116,52 +122,37 @@ func TestUniqueIndexes(t *testing.T) {
 	subject := uniqueSubject("coupon_redemption")
 
 	t.Run("store inbox", func(t *testing.T) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_inboxes (tenant_id,store_id) VALUES ($1,$2)`, shop.Res.TenantID, shop.Res.StoreID)
-		dbtest.Rollback(t, tx)
+		expectTenantSQLError(t, shop, "23505", `INSERT INTO ai_inboxes (tenant_id,store_id) VALUES ($1,$2)`, shop.Res.TenantID, shop.Res.StoreID)
 	})
 	t.Run("staff inbox", func(t *testing.T) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_inboxes (tenant_id,store_id,staff_id) VALUES ($1,$2,$3)`, shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
-		dbtest.Rollback(t, tx)
+		expectTenantSQLError(t, shop, "23505", `INSERT INTO ai_inboxes (tenant_id,store_id,staff_id) VALUES ($1,$2,$3)`, shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID)
 	})
-	t.Run("events source key", func(t *testing.T) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, `INSERT INTO ai_inbox_events (tenant_id,store_id,inbox_id,kind,source_key,payload,status,attempts,not_before,created_at)
+	dup := func(name, sql string, args ...any) {
+		t.Run(name, func(t *testing.T) {
+			tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+			defer dbtest.Rollback(t, tx)
+			dbtest.Exec(t, tx, sql, args...)
+			expectSQLError(t, tx, "23505", sql, args...)
+		})
+	}
+	dup("events source key", `INSERT INTO ai_inbox_events (tenant_id,store_id,inbox_id,kind,source_key,payload,status,attempts,not_before,created_at)
 			VALUES ($1,$2,$3,'request','dup','{}'::jsonb,'pending',0,$4,$4)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, now)
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_inbox_events (tenant_id,store_id,inbox_id,kind,source_key,payload,status,attempts,not_before,created_at)
-			VALUES ($1,$2,$3,'request','dup','{}'::jsonb,'pending',0,$4,$4)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, now)
-		dbtest.Rollback(t, tx)
-	})
 	t.Run("session open", func(t *testing.T) {
 		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, `INSERT INTO ai_sessions (tenant_id,store_id,inbox_id,subject_kind,subject_id,status,created_at,updated_at)
-			VALUES ($1,$2,$3,'coupon_redemption',$4,'active',$5,$5)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
+		defer dbtest.Rollback(t, tx)
+		const insertSession = `INSERT INTO ai_sessions (tenant_id,store_id,inbox_id,subject_kind,subject_id,status,created_at,updated_at)
+			VALUES ($1,$2,$3,'coupon_redemption',$4,'active',$5,$5)`
+		dbtest.Exec(t, tx, insertSession, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
 		dbtest.Exec(t, tx, "SAVEPOINT duplicate")
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_sessions (tenant_id,store_id,inbox_id,subject_kind,subject_id,status,created_at,updated_at)
-			VALUES ($1,$2,$3,'coupon_redemption',$4,'active',$5,$5)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
+		expectSQLError(t, tx, "23505", insertSession, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
 		dbtest.Exec(t, tx, "ROLLBACK TO SAVEPOINT duplicate")
 		dbtest.Exec(t, tx, `UPDATE ai_sessions SET status='closed' WHERE inbox_id=$1 AND subject_id=$2`, inbox.ID, subject.ID)
-		dbtest.Exec(t, tx, `INSERT INTO ai_sessions (tenant_id,store_id,inbox_id,subject_kind,subject_id,status,created_at,updated_at)
-			VALUES ($1,$2,$3,'coupon_redemption',$4,'active',$5,$5)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
-		dbtest.Rollback(t, tx)
+		dbtest.Exec(t, tx, insertSession, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
 	})
-	t.Run("timer follow-up", func(t *testing.T) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,subject_kind,subject_id,due_at,status,created_at)
+	dup("timer follow-up", `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,subject_kind,subject_id,due_at,status,created_at)
 			VALUES ($1,$2,$3,'follow_up','coupon_redemption',$4,$5,'scheduled',$5)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,subject_kind,subject_id,due_at,status,created_at)
-			VALUES ($1,$2,$3,'follow_up','coupon_redemption',$4,$5,'scheduled',$5)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, subject.ID, now)
-		dbtest.Rollback(t, tx)
-	})
-	t.Run("timer periodic", func(t *testing.T) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,periodic_key,repeat,due_at,status,created_at)
+	dup("timer periodic", `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,periodic_key,repeat,due_at,status,created_at)
 			VALUES ($1,$2,$3,'periodic','daily','daily',$4,'scheduled',$4)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, now)
-		expectSQLError(t, tx, "23505", `INSERT INTO ai_timers (tenant_id,store_id,inbox_id,kind,periodic_key,repeat,due_at,status,created_at)
-			VALUES ($1,$2,$3,'periodic','daily','daily',$4,'scheduled',$4)`, shop.Res.TenantID, shop.Res.StoreID, inbox.ID, now)
-		dbtest.Rollback(t, tx)
-	})
 }
 
 func TestSchedulerSkipsLockedTimer(t *testing.T) {
@@ -202,14 +193,7 @@ func TestOutboxParentColumnNotUpdatable(t *testing.T) {
 	subject := uniqueSubject("coupon_redemption")
 	parent := insertOutbox(t, shop, staff, "now", subject, "父", "sent", nil, &now, nil, nil)
 	child := insertOutbox(t, shop, staff, "now", subject, "子", "queued", &parent, nil, nil, nil)
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	_, err := tx.Exec(context.Background(), "UPDATE ai_outbox SET parent_id=$1 WHERE id=$2", parent, child)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		dbtest.Rollback(t, tx)
-		t.Fatalf("update parent_id = %v, want privilege error", err)
-	}
-	dbtest.Rollback(t, tx)
+	expectTenantSQLError(t, shop, "42501", "UPDATE ai_outbox SET parent_id=$1 WHERE id=$2", parent, child)
 }
 
 func TestClassifierChecksNotUpdatable(t *testing.T) {
@@ -218,14 +202,7 @@ func TestClassifierChecksNotUpdatable(t *testing.T) {
 		"UPDATE ai_classifier_checks SET decision='allow'",
 		"DELETE FROM ai_classifier_checks",
 	} {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		_, err := tx.Exec(context.Background(), sql)
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			dbtest.Rollback(t, tx)
-			t.Fatalf("%s = %v, want privilege error", sql, err)
-		}
-		dbtest.Rollback(t, tx)
+		expectTenantSQLError(t, shop, "42501", sql)
 	}
 }
 

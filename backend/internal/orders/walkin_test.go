@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -135,48 +134,21 @@ func TestOrderBookingConflictsQueryCount(t *testing.T) {
 	s.call("create_appointment", map[string]any{"customer_id": other, "staff_id": s.employee, "starts_at": start, "ends_at": start.Add(30 * time.Minute)}, 200)
 	s.walkinOrder(s.customer, s.employee, item)
 
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	app.SetNow(s.Now())
-	owner := s.MustCaller(s.Owner)
-	count := func(ch optest.Channel, want int) int64 {
-		counter.all.Store(0)
-		r := ch.Call(t, owner, "list_open_orders", orders.ListOpenOrdersInput{})
-		if r.Status != 200 || len(r.Body["items"].([]any)) != want {
-			t.Fatalf("%s open orders = %v", ch.Name, r)
+	s.AssertQueryCountStable(t, "list_open_orders", orders.ListOpenOrdersInput{}, func() {
+		for range 4 {
+			s.walkinOrder(s.customer, s.employee, item)
+		}
+	}, func(round int, r optest.Result) {
+		want := []int{1, 5}[round]
+		if len(r.Body["items"].([]any)) != want {
+			t.Fatalf("open orders = %v", r)
 		}
 		for _, raw := range r.Body["items"].([]any) {
 			if len(raw.(map[string]any)["booking_conflicts"].([]any)) != 1 {
-				t.Fatalf("%s conflicts = %v", ch.Name, raw)
+				t.Fatalf("conflicts = %v", raw)
 			}
 		}
-		return counter.all.Load()
-	}
-	one := map[string]int64{}
-	for _, ch := range app.Channels() {
-		one[ch.Name] = count(ch, 1)
-		if one[ch.Name] == 0 {
-			t.Fatalf("%s baseline query count is zero", ch.Name)
-		}
-	}
-	for range 4 {
-		s.walkinOrder(s.customer, s.employee, item)
-	}
-	for _, ch := range app.Channels() {
-		if many := count(ch, 5); one[ch.Name] != many {
-			t.Fatalf("%s query count grew with open orders: %d vs %d", ch.Name, one[ch.Name], many)
-		}
-	}
+	})
 }
 
 func TestOrderBookingConflictsFollowChanges(t *testing.T) {

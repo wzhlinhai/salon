@@ -1,12 +1,10 @@
 package orders_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
@@ -150,31 +148,12 @@ func TestFindOrdersQueryCount(t *testing.T) {
 	for range 6 {
 		s.paid(s.customerOrder(line), payment("cash", "100"))
 	}
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		counts := make([]int64, 0, 2)
-		for i, limit := range []int32{1, 100} {
-			counter.all.Store(0)
-			r := ch.Call(t, caller, "find_orders", orders.FindOrdersInput{From: day, To: day, Status: "paid", Limit: limit})
-			if r.Status != 200 || len(r.Body["items"].([]any)) != []int{1, 6}[i] {
-				t.Fatalf("%s: %v", ch.Name, r)
+	s.AssertQueryCountEqual(t, "find_orders",
+		orders.FindOrdersInput{From: day, To: day, Status: "paid", Limit: 1},
+		orders.FindOrdersInput{From: day, To: day, Status: "paid", Limit: 100},
+		func(round int, r optest.Result) {
+			if len(r.Body["items"].([]any)) != []int{1, 6}[round] {
+				t.Fatal(r)
 			}
-			counts = append(counts, counter.all.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatalf("%s: query count grew with rows: %v", ch.Name, counts)
-		}
-	}
+		})
 }

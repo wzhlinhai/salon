@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -463,12 +464,7 @@ func TestCheckoutUnchangedLines(t *testing.T) {
 	s := open(t)
 	o := s.customerOrder(s.checkoutLine())
 	xmin := func() string {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		var version string
-		if err := tx.QueryRow(context.Background(), "SELECT xmin::text FROM order_items WHERE id=$1", firstLine(o)["id"]).Scan(&version); err != nil {
-			t.Fatal(err)
-		}
-		dbtest.Rollback(t, tx)
+		version := dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, "SELECT xmin::text FROM order_items WHERE id=$1", firstLine(o)["id"])
 		return version
 	}
 	before := xmin()

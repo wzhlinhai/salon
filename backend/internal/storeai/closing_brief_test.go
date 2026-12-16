@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -17,16 +16,9 @@ import (
 
 func buildClosingFacts(t *testing.T, shop *optest.Shop, businessDate, now time.Time) *storeai.ClosingBriefFacts {
 	t.Helper()
-	var facts *storeai.ClosingBriefFacts
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		facts, err = storeai.BuildClosingBriefFacts(context.Background(), q, shop.Res.StoreID, businessDate, now)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (*storeai.ClosingBriefFacts, error) {
+		return storeai.BuildClosingBriefFacts(context.Background(), q, shop.Res.StoreID, businessDate, now)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return facts
 }
 
 func closingBusinessDate(t *testing.T) time.Time {
@@ -89,11 +81,9 @@ func TestClosingBriefVoidCount(t *testing.T) {
 
 func insertDigestUnrecordedCardSale(t *testing.T, shop *optest.Shop, cardID uuid.UUID, day string, amount string) {
 	t.Helper()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id)
 		VALUES ($1,$2,$3,'open',0,$4,$4,0,0,0,$5,$6)`,
 		shop.Res.TenantID, shop.Res.StoreID, cardID, amount, day, shop.Res.OwnerID)
-	dbtest.Commit(t, tx)
 }
 
 func TestClosingBriefUnrecorded(t *testing.T) {
@@ -116,10 +106,8 @@ func TestClosingBriefUnrecorded(t *testing.T) {
 
 func insertDigestAudit(t *testing.T, shop *optest.Shop, action string, atTime time.Time) {
 	t.Helper()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO audit_log (tenant_id,store_id,action,target_kind,target_id,actor_id,at) VALUES ($1,$2,$3,'shift',$4,$5,$6)`,
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO audit_log (tenant_id,store_id,action,target_kind,target_id,actor_id,at) VALUES ($1,$2,$3,'shift',$4,$5,$6)`,
 		shop.Res.TenantID, shop.Res.StoreID, action, uuid.New(), shop.Res.OwnerID, pgtype.Timestamptz{Time: atTime, Valid: true})
-	dbtest.Commit(t, tx)
 }
 
 func TestClosingBriefActionCounts(t *testing.T) {

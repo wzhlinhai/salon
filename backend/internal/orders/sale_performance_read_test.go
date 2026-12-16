@@ -1,12 +1,11 @@
 package orders_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -84,35 +83,18 @@ func TestSalePerformanceQueryCount(t *testing.T) {
 	s := open(t)
 	ct := s.paymentType("销售查询", nil)
 	s.paymentCard(ct, "100", "0")
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
 	day := settings.Date(time.Now()).Format(time.DateOnly)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for _, n := range []int{0, 4} {
-			for range n {
-				s.paymentCard(ct, "100", "0")
-			}
-			counter.all.Store(0)
-			r := ch.Call(t, caller, "list_performance", map[string]any{"date_from": day, "date_to": day, "kind": "sale"})
-			if r.Status != 200 || len(r.Body["entries"].([]any)) < n+1 {
-				t.Fatal(r)
-			}
-			counts = append(counts, counter.all.Load())
+	s.AssertQueryCountStable(t, "list_performance", map[string]any{"date_from": day, "date_to": day, "kind": "sale"}, func() {
+		for range 4 {
+			s.paymentCard(ct, "100", "0")
 		}
-		if counts[0] != counts[1] {
-			t.Fatal("queries grew", counts)
+	}, func(round int, r optest.Result) {
+		want := 1
+		if round == 1 {
+			want = 5
 		}
-	}
+		if len(r.Body["entries"].([]any)) < want {
+			t.Fatal(r)
+		}
+	})
 }

@@ -1,11 +1,10 @@
 package orders_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 )
@@ -21,16 +20,7 @@ func TestPreviewCheckoutQueryCount(t *testing.T) {
 	other := orders.OrderItemInput{ItemID: id(item["id"]), Staff: []orders.OrderItemStaffInput{}}
 	many := s.customerOrder(line, other, line, other, line)
 	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	app := optest.New(t, pool)
 	caller := s.MustCaller(s.Owner)
 	counts := map[string][]int64{}

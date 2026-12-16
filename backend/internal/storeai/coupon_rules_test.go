@@ -12,10 +12,19 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
+
+func couponRuleSetup(t *testing.T) (*optest.Shop, time.Time, uuid.UUID) {
+	t.Helper()
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	shop.SetNow(now)
+	return shop, now, insertCouponRedemption(t, shop, now)
+}
 
 // revokeRedemption 把券置为已撤销，模拟跟进到点前券已不再是未关联。
 func revokeRedemption(t *testing.T, shop *optest.Shop, id uuid.UUID, now time.Time) {
@@ -36,13 +45,10 @@ func couponSession(t *testing.T, shop *optest.Shop) (status string, messages []a
 }
 
 func TestCouponRedeemedSchedulesFollowUpWithoutModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
+	shop, now, id := couponRuleSetup(t)
 	shop.Call(t, shop.Owner, "change_setting", map[string]any{
 		"key": settings.KeyAICouponLinkWaitMinutes, "value": 45, "effective_from": "2026-11-27",
 	}, 200)
-	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 	model := &scriptedModel{}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -68,10 +74,7 @@ func TestCouponRedeemedSchedulesFollowUpWithoutModel(t *testing.T) {
 func TestCouponLinkedAndRevokedCloseWithoutModel(t *testing.T) {
 	for _, kind := range []string{storeai.EventCouponLinked, storeai.EventCouponRevoked} {
 		t.Run(kind, func(t *testing.T) {
-			shop := open(t)
-			now := at("2026-11-27", 10, 0)
-			shop.SetNow(now)
-			id := insertCouponRedemption(t, shop, now)
+			shop, now, id := couponRuleSetup(t)
 			emitCouponEventForTest(t, shop, now, kind, source(kind), id, "{}")
 			model := &scriptedModel{}
 			runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -90,10 +93,7 @@ func TestCouponLinkedAndRevokedCloseWithoutModel(t *testing.T) {
 }
 
 func TestCouponUnlinkedSchedulesFollowUpAgainWithoutModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponUnlinked, source("unlinked"), id, "{}")
 	model := &scriptedModel{}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -107,10 +107,7 @@ func TestCouponUnlinkedSchedulesFollowUpAgainWithoutModel(t *testing.T) {
 }
 
 func TestCouponFollowUpDueAlreadyRevokedClosesWithoutModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	revokeRedemption(t, shop, id, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
 	model := &scriptedModel{}
@@ -124,10 +121,7 @@ func TestCouponFollowUpDueAlreadyRevokedClosesWithoutModel(t *testing.T) {
 }
 
 func TestCouponFollowUpDueStillUnlinkedRunsModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("create_request", map[string]any{
@@ -139,17 +133,13 @@ func TestCouponFollowUpDueStillUnlinkedRunsModel(t *testing.T) {
 	if model.calls != 2 {
 		t.Fatalf("model calls = %d", model.calls)
 	}
-	var requests int
-	if err := shop.Pool.QueryRow(context.Background(), `SELECT count(*) FROM ai_requests WHERE subject_id=$1`, id).Scan(&requests); err != nil || requests != 1 {
-		t.Fatalf("requests = %d, %v", requests, err)
+	if requests := dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_requests", "subject_id = $1", id); requests != 1 {
+		t.Fatalf("requests = %d", requests)
 	}
 }
 
 func TestCouponMixedBatchRunsModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponLinked, source("linked"), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
@@ -160,10 +150,7 @@ func TestCouponMixedBatchRunsModel(t *testing.T) {
 }
 
 func TestCouponWithOtherKindOnSameSubjectRunsModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 	emitCouponEventForTest(t, shop, now, storeai.EventRequest, source("request"), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
@@ -174,10 +161,7 @@ func TestCouponWithOtherKindOnSameSubjectRunsModel(t *testing.T) {
 }
 
 func TestCouponRedeemedAlreadyRevokedClosesWithoutModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	id := insertCouponRedemption(t, shop, now)
+	shop, now, id := couponRuleSetup(t)
 	revokeRedemption(t, shop, id, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 	model := &scriptedModel{}
@@ -192,14 +176,11 @@ func TestCouponRedeemedAlreadyRevokedClosesWithoutModel(t *testing.T) {
 
 func TestCouponScheduleRejectedByRuleRunsModelButOtherErrorsReturn(t *testing.T) {
 	t.Run("rule rejection runs the model", func(t *testing.T) {
-		shop := open(t)
-		now := at("2026-11-27", 10, 0)
-		shop.SetNow(now)
+		shop, now, id := couponRuleSetup(t)
 		// 240 分钟晚于抖音券 1 小时的撤销时限，定跟进被规则拦下。
 		shop.Call(t, shop.Owner, "change_setting", map[string]any{
 			"key": settings.KeyAICouponLinkWaitMinutes, "value": 240, "effective_from": "2026-11-27",
 		}, 200)
-		id := insertCouponRedemption(t, shop, now)
 		emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 		model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -208,10 +189,7 @@ func TestCouponScheduleRejectedByRuleRunsModelButOtherErrorsReturn(t *testing.T)
 		}
 	})
 	t.Run("other errors are returned", func(t *testing.T) {
-		shop := open(t)
-		now := at("2026-11-27", 10, 0)
-		shop.SetNow(now)
-		id := insertCouponRedemption(t, shop, now)
+		shop, now, id := couponRuleSetup(t)
 		emitCouponEventForTest(t, shop, now, storeai.EventCouponRedeemed, source("redeemed"), id, "{}")
 		boom := errors.New("boom")
 		calls := 0

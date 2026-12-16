@@ -6,21 +6,39 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
-type alwaysBlockClassifier struct{}
-
-func (alwaysBlockClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"block","reason":"测试拦下"}`}, nil
+func seedInternalRedeemedCoupon(ctx context.Context, q *dbgen.Queries, shop *internalShop, now time.Time) (Subject, error) {
+	key := uuid.NewString()
+	if _, err := q.CreateRedemption(ctx, dbgen.CreateRedemptionParams{
+		TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, Platform: "douyin",
+		CouponCode: key, IdempotencyKey: key, RedeemedBy: shop.res.OwnerID,
+		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+	}); err != nil {
+		return Subject{}, err
+	}
+	row, err := q.GetRedemption(ctx, dbgen.GetRedemptionParams{StoreID: shop.res.StoreID, IdempotencyKey: key})
+	if err != nil {
+		return Subject{}, err
+	}
+	if _, err := q.UpdateRedemption(ctx, dbgen.UpdateRedemptionParams{
+		StoreID: shop.res.StoreID, IdempotencyKey: key, Status: "redeemed",
+		RedeemedAt: pgtype.Timestamptz{Time: now, Valid: true},
+	}); err != nil {
+		return Subject{}, err
+	}
+	return Subject{Kind: SubjectCouponRedemption, ID: row.ID}, nil
 }
 
 // TestEveryClassifierToolIsClassified 遍历 classifierTools；新增工具只改名单却没在
@@ -36,29 +54,12 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 	)
 	err := db.InTenant(ctx, shop.pool, shop.res.TenantID, func(q *dbgen.Queries) error {
 		var err error
-		inbox, err = EnsureInbox(ctx, q, shop.res.StoreID, nil)
-		if err != nil {
+		if inbox, err = EnsureInbox(ctx, q, shop.res.StoreID, nil); err != nil {
 			return err
 		}
-		key := uuid.NewString()
-		if _, err := q.CreateRedemption(ctx, dbgen.CreateRedemptionParams{
-			TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, Platform: "douyin",
-			CouponCode: key, IdempotencyKey: key, RedeemedBy: shop.res.OwnerID,
-			CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		if subject, err = seedInternalRedeemedCoupon(ctx, q, shop, now); err != nil {
 			return err
 		}
-		row, err := q.GetRedemption(ctx, dbgen.GetRedemptionParams{StoreID: shop.res.StoreID, IdempotencyKey: key})
-		if err != nil {
-			return err
-		}
-		if _, err := q.UpdateRedemption(ctx, dbgen.UpdateRedemptionParams{
-			StoreID: shop.res.StoreID, IdempotencyKey: key, Status: "redeemed",
-			RedeemedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
-			return err
-		}
-		subject = Subject{Kind: SubjectCouponRedemption, ID: row.ID}
 		if _, err := CreateRequest(ctx, q, now, CreateRequestInput{
 			StoreID: shop.res.StoreID, ToStaffID: shop.res.OwnerID, Kind: "inform", Subject: subject,
 		}); err != nil {
@@ -91,7 +92,7 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 	for tool, invocation := range invocations {
 		t.Run(tool, func(t *testing.T) {
 			rc := &runContext{
-				runner:   &Runner{Classifier: func() ai.Model { return alwaysBlockClassifier{} }},
+				runner:   &Runner{Classifier: func() ai.Model { return aitest.Const(`{"decision":"block","reason":"测试拦下"}`) }},
 				storeRun: invocation.storeRun,
 				caller: ops.Caller{
 					TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, StaffID: shop.res.OwnerID,
@@ -131,14 +132,7 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 		})
 	}
 
-	tx := dbtest.AppTx(t, shop.pool, shop.res.TenantID)
-	var checks int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM ai_classifier_checks WHERE store_id = $1`, shop.res.StoreID).Scan(&checks); err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	if checks != len(invocations) {
+	if checks := dbtest.Count(t, shop.pool, shop.res.TenantID, "ai_classifier_checks", "store_id = $1", shop.res.StoreID); checks != len(invocations) {
 		t.Fatalf("classifier checks = %d, want %d", checks, len(invocations))
 	}
 }
@@ -155,26 +149,9 @@ func TestRemindMePrecheckWithoutOpenRequest(t *testing.T) {
 	now := internalTime("2026-11-27", 10, 0)
 	var subject Subject
 	if err := db.InTenant(ctx, shop.pool, shop.res.TenantID, func(q *dbgen.Queries) error {
-		key := uuid.NewString()
-		if _, err := q.CreateRedemption(ctx, dbgen.CreateRedemptionParams{
-			TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, Platform: "douyin",
-			CouponCode: key, IdempotencyKey: key, RedeemedBy: shop.res.OwnerID,
-			CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
-			return err
-		}
-		row, err := q.GetRedemption(ctx, dbgen.GetRedemptionParams{StoreID: shop.res.StoreID, IdempotencyKey: key})
-		if err != nil {
-			return err
-		}
-		if _, err := q.UpdateRedemption(ctx, dbgen.UpdateRedemptionParams{
-			StoreID: shop.res.StoreID, IdempotencyKey: key, Status: "redeemed",
-			RedeemedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
-			return err
-		}
-		subject = Subject{Kind: SubjectCouponRedemption, ID: row.ID}
-		return nil
+		var err error
+		subject, err = seedInternalRedeemedCoupon(ctx, q, shop, now)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -192,14 +169,7 @@ func TestRemindMePrecheckWithoutOpenRequest(t *testing.T) {
 	if _, err := rc.executeEmployee(ctx, "remind_me", string(args)); err == nil || err.Error() != "这个对象没有交给本人的待办" {
 		t.Fatalf("remind_me = %v", err)
 	}
-	tx := dbtest.AppTx(t, shop.pool, shop.res.TenantID)
-	var checks int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM ai_classifier_checks WHERE store_id = $1`, shop.res.StoreID).Scan(&checks); err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	if checks != 0 {
+	if checks := dbtest.Count(t, shop.pool, shop.res.TenantID, "ai_classifier_checks", "store_id = $1", shop.res.StoreID); checks != 0 {
 		t.Fatalf("classifier checks = %d", checks)
 	}
 }

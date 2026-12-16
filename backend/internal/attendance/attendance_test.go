@@ -19,41 +19,12 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-func reject(t *testing.T, r optest.Result, status int, detail string) {
-	t.Helper()
-	if r.Status != status || !strings.Contains(r.Detail(), detail) {
-		t.Fatalf("got %d %s %v, want %d %s", r.Status, r.Detail(), r.Body, status, detail)
-	}
-}
-
 func entries(t *testing.T, r optest.Result) []any {
 	t.Helper()
 	if r.Status != 200 {
 		t.Fatal(r)
 	}
 	return r.Body["entries"].([]any)
-}
-
-func auditEntry(t *testing.T, s *optest.Shop, kind, action string, id uuid.UUID, before, after any) {
-	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var old, newValue []byte
-	err := tx.QueryRow(t.Context(), "SELECT before,after FROM audit_log WHERE target_kind=$1 AND action=$2 AND target_id=$3 ORDER BY at DESC,id DESC LIMIT 1", kind, action, id).Scan(&old, &newValue)
-	dbtest.Rollback(t, tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, raw := range [][]byte{old, newValue} {
-		var got any
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &got); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if !reflect.DeepEqual(got, []any{before, after}[i]) {
-			t.Fatalf("audit %s %s: %v want %v", kind, action, got, []any{before, after}[i])
-		}
-	}
 }
 
 func clock(s *optest.Shop) time.Time {
@@ -99,7 +70,7 @@ func TestCreateShift(t *testing.T) {
 	if first["name"] != "早班" || first["start_time"] != "09:00" || first["end_time"] != "18:30" || first["active"] != true || first["created_by"].(map[string]any)["id"] != s.Res.OwnerID.String() || first["created_at"] == nil {
 		t.Fatal(first)
 	}
-	auditEntry(t, s, "shift", "create_shift", uuid.MustParse(first["id"].(string)), nil, first)
+	s.AssertAudit(t, "shift", "create_shift", uuid.MustParse(first["id"].(string)), nil, first)
 	for _, tc := range []struct {
 		name, start, end string
 		status           int
@@ -112,13 +83,13 @@ func TestCreateShift(t *testing.T) {
 		{"早班", "09:00", "18:00", 409, "班次名称已存在"},
 		{strings.Repeat("名", 21), "09:00", "18:00", 422, "validation failed"},
 	} {
-		reject(t, s.HTTPWithToken(t, s.Owner, "create_shift", map[string]any{"name": tc.name, "start_time": tc.start, "end_time": tc.end}), tc.status, tc.detail)
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "create_shift", map[string]any{"name": tc.name, "start_time": tc.start, "end_time": tc.end}), tc.status, tc.detail)
 	}
 	for _, field := range []string{"start_time", "end_time"} {
 		for _, bad := range []string{"9:00", "24:00", "12:60", "09:00:00", "garbage"} {
 			args := map[string]any{"name": "格式", "start_time": "09:00", "end_time": "18:00"}
 			args[field] = bad
-			reject(t, s.HTTPWithToken(t, s.Owner, "create_shift", args), 422, "validation failed")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "create_shift", args), 422, "validation failed")
 		}
 	}
 }
@@ -130,9 +101,9 @@ func TestDeactivateShift(t *testing.T) {
 	if after["active"] != false {
 		t.Fatal(after)
 	}
-	auditEntry(t, s, "shift", "deactivate_shift", uuid.MustParse(first["id"].(string)), first, after)
-	reject(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": first["id"]}), 409, "班次已停用")
-	reject(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": uuid.New()}), 404, "班次不存在")
+	s.AssertAudit(t, "shift", "deactivate_shift", uuid.MustParse(first["id"].(string)), first, after)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": first["id"]}), 409, "班次已停用")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": uuid.New()}), 404, "班次不存在")
 }
 
 func TestStaffShiftHistory(t *testing.T) {
@@ -141,7 +112,7 @@ func TestStaffShiftHistory(t *testing.T) {
 	a := create(t, s, "早班", "09:00", "18:00")
 	b := create(t, s, "晚班", "12:00", "21:00")
 	first := assign(t, s, s.Res.OwnerID, a["id"], day)
-	auditEntry(t, s, "staff_shift", "set_staff_shift", s.Res.OwnerID, nil, first)
+	s.AssertAudit(t, "staff_shift", "set_staff_shift", s.Res.OwnerID, nil, first)
 	for _, d := range []time.Time{day, day.AddDate(0, 0, 10)} {
 		if got := view(t, s, d)[0]["current"]; !reflect.DeepEqual(got, first) {
 			t.Fatal(got, first)
@@ -151,13 +122,13 @@ func TestStaffShiftHistory(t *testing.T) {
 		t.Fatal(got)
 	}
 	second := assign(t, s, s.Res.OwnerID, b["id"], day.AddDate(0, 0, 2))
-	auditEntry(t, s, "staff_shift", "set_staff_shift", s.Res.OwnerID, first, second)
+	s.AssertAudit(t, "staff_shift", "set_staff_shift", s.Res.OwnerID, first, second)
 	today := view(t, s, day)[0]
 	if !reflect.DeepEqual(today["current"], first) || !reflect.DeepEqual(today["upcoming"], []any{second}) {
 		t.Fatal(today)
 	}
 	third := assign(t, s, s.Res.OwnerID, a["id"], day.AddDate(0, 0, 2))
-	auditEntry(t, s, "staff_shift", "set_staff_shift", s.Res.OwnerID, second, third)
+	s.AssertAudit(t, "staff_shift", "set_staff_shift", s.Res.OwnerID, second, third)
 	if got := view(t, s, day)[0]["upcoming"]; !reflect.DeepEqual(got, []any{third}) {
 		t.Fatal(got)
 	}
@@ -191,19 +162,19 @@ func TestStaffShiftValidation(t *testing.T) {
 	day := clock(s)
 	shift := create(t, s, "早班", "09:00", "18:00")
 	args := map[string]any{"staff_id": s.Res.OwnerID, "shift_id": shift["id"], "effective_from": day.AddDate(0, 0, -1).Format(settings.DateLayout)}
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "生效日期不能早于今天（2026-06-12）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "生效日期不能早于今天（2026-06-12）")
 	args["effective_from"] = day.Format(settings.DateLayout)
 	left, _ := s.Hire("离职", "002", "left")
 	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": left}, 200)
 	args["staff_id"] = left
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "员工必须是本店在职员工")
 	args["staff_id"] = s.Res.OwnerID
 	args["shift_id"] = uuid.New()
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 404, "班次不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 404, "班次不存在")
 	assigned := assign(t, s, s.Res.OwnerID, shift["id"], day)
 	s.Call(t, s.Owner, "deactivate_shift", map[string]any{"id": shift["id"]}, 200)
 	args["shift_id"] = shift["id"]
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "班次已停用，不能指定给员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "班次已停用，不能指定给员工")
 	current := view(t, s, day)[0]["current"].(map[string]any)
 	assigned["shift"].(map[string]any)["active"] = false
 	if !reflect.DeepEqual(current, assigned) {
@@ -216,22 +187,20 @@ func TestStaffShiftValidation(t *testing.T) {
 	assign(t, s, s.Res.OwnerID, nil, day)
 	args["shift_id"] = nil
 	args["effective_from"] = day.AddDate(0, 0, -1).Format(settings.DateLayout)
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "生效日期不能早于今天（2026-06-12）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", args), 409, "生效日期不能早于今天（2026-06-12）")
 	for _, op := range []string{"list_staff_shifts", "set_staff_shift"} {
 		bad := map[string]any{"date": "2026-02-30"}
 		if op == "set_staff_shift" {
 			bad = map[string]any{"effective_from": "2026-02-30", "staff_id": s.Res.OwnerID}
 		}
-		reject(t, s.HTTPWithToken(t, s.Owner, op, bad), 422, "validation failed")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, op, bad), 422, "validation failed")
 	}
 }
 
 func otherStore(t *testing.T, s *optest.Shop) (ops.Caller, uuid.UUID) {
 	t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO stores(id,tenant_id,name) VALUES($1,$2,'外店')", id, s.Res.TenantID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "INSERT INTO stores(id,tenant_id,name) VALUES($1,$2,'外店')", id, s.Res.TenantID)
 	caller := s.MustCaller(s.Owner)
 	caller.StoreID = id
 	r := s.HTTP(t, &caller, "create_staff", map[string]any{"name": "外店员工", "number": "000", "role_ids": []uuid.UUID{}})
@@ -260,9 +229,9 @@ func TestAttendanceStoreAndLists(t *testing.T) {
 	if r.Status != 200 {
 		t.Fatal(r)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", map[string]any{"staff_id": id, "effective_from": day.Format(settings.DateLayout)}), 409, "员工必须是本店在职员工")
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", map[string]any{"staff_id": s.Res.OwnerID, "shift_id": foreign.Body["id"], "effective_from": day.Format(settings.DateLayout)}), 404, "班次不存在")
-	reject(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": foreign.Body["id"]}), 404, "班次不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", map[string]any{"staff_id": id, "effective_from": day.Format(settings.DateLayout)}), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_staff_shift", map[string]any{"staff_id": s.Res.OwnerID, "shift_id": foreign.Body["id"], "effective_from": day.Format(settings.DateLayout)}), 404, "班次不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "deactivate_shift", map[string]any{"id": foreign.Body["id"]}), 404, "班次不存在")
 	assign(t, s, s.Res.OwnerID, own["id"], day)
 	for _, ch := range s.Channels() {
 		rows := entries(t, ch.Call(t, s.MustCaller(s.Owner), "list_shifts", map[string]any{}))
@@ -311,7 +280,7 @@ func TestAttendancePermissionsAndAI(t *testing.T) {
 	caller = s.MustCaller(token)
 	for _, ch := range s.Channels() {
 		for op, args := range inputs {
-			reject(t, ch.Call(t, caller, op, args), 403, "permission denied")
+			optest.RequireRejected(t, ch.Call(t, caller, op, args), 403, "permission denied")
 		}
 	}
 	caller.Permissions = map[ops.Permission]ops.Grant{perm.AuditLogView: {}}

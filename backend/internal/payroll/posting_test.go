@@ -113,7 +113,7 @@ func TestOpenPaperOrderBlocksMonthUntilPaid(t *testing.T) {
 	target := payrollmonth.Of(m)
 	args := map[string]any{"month": month(m)}
 	want := month(m) + " 还有未结账的补录单，请先结账"
-	reject(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", args), 409, want)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "lock_payroll_month", args), 409, want)
 	if preview, err := s.DraftPreview(t, s.Owner, "lock_payroll_month", args); preview != nil || err == nil || !strings.Contains(err.(string), want) {
 		t.Fatal(preview, err)
 	}
@@ -160,9 +160,9 @@ func TestCardSaleAfterMonthLockCannotAddCommission(t *testing.T) {
 	s.SetNow(cutoff.Add(-time.Second))
 	want := month(m) + " 已经锁定，不能再记账，请按新营业日重试"
 	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "cards", "card_ledger", "sale_payments", "performance_entries")
-	reject(t, s.HTTPWithToken(t, s.Owner, "open_card", sale), 409, want)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "open_card", sale), 409, want)
 	topUp := map[string]any{"card_id": card["id"], "principal": "100", "bonus": "0", "sales_staff_ids": sale["sales_staff_ids"], "payments": sale["payments"]}
-	reject(t, s.HTTPWithToken(t, s.Owner, "recharge_card", topUp), 409, want)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "recharge_card", topUp), 409, want)
 	if dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "cards", "card_ledger", "sale_payments", "performance_entries") != before {
 		t.Fatal("锁月后增加了销售记录")
 	}

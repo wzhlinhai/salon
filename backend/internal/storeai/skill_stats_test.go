@@ -3,14 +3,12 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -55,6 +53,10 @@ func loadSkillCall(id, name string) ai.ToolCall {
 	return ai.ToolCall{ID: id, Name: ai.LoadSkillName, Arguments: `{"name":"` + name + `"}`}
 }
 
+func loadSkillTurn(id, name string) ai.Message {
+	return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{loadSkillCall(id, name)}}
+}
+
 // skillMessages 是一次运行的会话消息：assistant 一次发出这些调用，每个调用有一条工具结果；failed 里的调用编号结果标为失败。
 func skillMessages(calls []ai.ToolCall, failed ...string) []ai.Message {
 	messages := []ai.Message{{Role: ai.RoleUser, Content: "事件"}, {Role: ai.RoleAssistant, ToolCalls: calls}}
@@ -74,9 +76,7 @@ func insertSkillRun(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, updatedA
 	t.Helper()
 	id := insertRun(t, shop, runRow{inboxID: inboxID, subject: "customer", messages: messages, updatedAt: updatedAt})
 	if endReason != "" {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, `UPDATE ai_sessions SET end_reason = $1 WHERE store_id = $2 AND id = $3`, endReason, shop.Res.StoreID, id)
-		dbtest.Commit(t, tx)
+		dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `UPDATE ai_sessions SET end_reason = $1 WHERE store_id = $2 AND id = $3`, endReason, shop.Res.StoreID, id)
 	}
 	return id
 }
@@ -85,11 +85,9 @@ func insertSkillRun(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, updatedA
 func insertStatusDraft(t *testing.T, shop *optest.Shop, status string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_drafts (id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_drafts (id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, 'create_customer', '口述', '{}', '{}', '草稿', $5, '2026-11-27', now(), now())`,
 		id, shop.Res.TenantID, shop.Res.StoreID, shop.Res.OwnerID, status)
-	dbtest.Commit(t, tx)
 	return id
 }
 
@@ -195,13 +193,10 @@ func TestSkillStatsDaysWindow(t *testing.T) {
 
 // 员工对话：AI 的回答里成功加载的技能存进 ai_skill_loads（失败的加载不存），统计按它算；一条回答一次运行。
 func TestSkillStatsCountsChatAnswers(t *testing.T) {
-	loadCall := func(id, name string) ai.Message {
-		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{loadSkillCall(id, name)}}
-	}
 	model := &scriptedModel{turns: []ai.Message{
-		loadCall("c1", "order_checkout"), finalTurn("先查再开单"),
+		loadSkillTurn("c1", "order_checkout"), finalTurn("先查再开单"),
 		finalTurn("没用技能"),
-		loadCall("c2", "aftersale"), loadCall("c3", "schedule"), loadCall("c4", "no_such_skill"), finalTurn("售后"),
+		loadSkillTurn("c2", "aftersale"), loadSkillTurn("c3", "schedule"), loadSkillTurn("c4", "no_such_skill"), finalTurn("售后"),
 	}}
 	shop, now, _, token := chatShop(t, model)
 	runner := newRunner(shop, model)
@@ -316,12 +311,9 @@ func skillLoadMessages(t *testing.T, shop *optest.Shop, tenantID uuid.UUID) []uu
 
 // 加载记录随回答一起删：应用角色对 ai_skill_loads 只有查和插，撤回（裁剪消息）和删整个会话都靠外键级联带走它们。
 func TestSkillLoadsGoWithTheirMessages(t *testing.T) {
-	loadCall := func(id, name string) ai.Message {
-		return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{loadSkillCall(id, name)}}
-	}
 	model := &scriptedModel{turns: []ai.Message{
-		loadCall("c1", "order_checkout"), finalTurn("一"),
-		loadCall("c2", "aftersale"), finalTurn("二"),
+		loadSkillTurn("c1", "order_checkout"), finalTurn("一"),
+		loadSkillTurn("c2", "aftersale"), finalTurn("二"),
 	}}
 	shop, now, _, token := chatShop(t, model)
 	runner := newRunner(shop, model)
@@ -348,8 +340,8 @@ func TestSkillLoadsGoWithTheirMessages(t *testing.T) {
 // 别家门店、别的租户的加载记录看不见也写不进：按门店查别家门店的回答编号得到空，应用角色在本租户上下文里写另一租户的行被行级安全拒绝。
 func TestSkillLoadsStayInTheirOwnStoreAndTenant(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{loadSkillCall("c1", "order_checkout")}}, finalTurn("本店"),
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{loadSkillCall("c2", "aftersale")}}, finalTurn("别家"),
+		loadSkillTurn("c1", "order_checkout"), finalTurn("本店"),
+		loadSkillTurn("c2", "aftersale"), finalTurn("别家"),
 	}}
 	shop, now, _, token := chatShop(t, model)
 	runner := newRunner(shop, model)
@@ -387,9 +379,5 @@ func TestSkillLoadsStayInTheirOwnStoreAndTenant(t *testing.T) {
 	if rows, err := q.ListAISkillLoadsByMessages(context.Background(), dbgen.ListAISkillLoadsByMessagesParams{StoreID: other.StoreID, MessageIds: theirs}); err != nil || len(rows) != 0 {
 		t.Fatalf("other tenant's loads visible: %v, %v", rows, err)
 	}
-	_, err = tx.Exec(context.Background(), `INSERT INTO ai_skill_loads (tenant_id, store_id, message_id, skill, loads) VALUES ($1, $2, $3, 'schedule', 1)`, other.TenantID, other.StoreID, theirs[0])
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Fatalf("cross-tenant insert error = %v, want 42501", err)
-	}
+	expectSQLError(t, tx, "42501", `INSERT INTO ai_skill_loads (tenant_id, store_id, message_id, skill, loads) VALUES ($1, $2, $3, 'schedule', 1)`, other.TenantID, other.StoreID, theirs[0])
 }

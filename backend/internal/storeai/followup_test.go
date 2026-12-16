@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -23,20 +24,14 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-// hookModel 在脚本模型每次被调用前先执行 before(从 0 数的调用序号)，用来在运行期间往收件箱里插事件。
-type hookModel struct {
-	*scriptedModel
-	before func(call int)
-}
-
-func (m *hookModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	call := m.calls
-	m.mu.Unlock()
-	if m.before != nil {
-		m.before(call)
-	}
-	return m.scriptedModel.Chat(ctx, messages, tools)
+// beforeCall 在脚本模型每次被调用前先执行 before(从 0 数的调用序号)，用来在运行期间往收件箱里插事件。
+func beforeCall(inner ai.Model, before func(call int)) ai.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if before != nil {
+			before(call - 1)
+		}
+		return inner.Chat(ctx, messages, tools)
+	})
 }
 
 // followUpFixture 是排队输入测试的公共准备：一个对象上的一条门店运行事件，hook 在第一次调模型时才往收件箱插新事件。
@@ -61,11 +56,11 @@ func newFollowUpFixture(t *testing.T) *followUpFixture {
 func (f *followUpFixture) run(t *testing.T, turns []ai.Message, arrive func()) (*scriptedModel, int) {
 	t.Helper()
 	scripted := &scriptedModel{turns: turns}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 && arrive != nil {
 			arrive()
 		}
-	}}
+	})
 	var runs atomic.Int32
 	runner := newRunner(f.shop, model)
 	runOnce(t, f.shop, f.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
@@ -162,18 +157,18 @@ func TestFollowUpWithoutSubjectSkipsDigestEvents(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	inbox := storeInbox(t, shop)
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("first"), storeai.Subject{}, `{"which":"first"}`)
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{finalTurn("先看第一条"), finalTurn("无对象的也看了")}}}
-	model.before = func(call int) {
+	scripted := &scriptedModel{turns: []ai.Message{finalTurn("先看第一条"), finalTurn("无对象的也看了")}}
+	model := beforeCall(scripted, func(call int) {
 		if call != 0 {
 			return
 		}
 		emitEvent(t, shop, inbox, now, storeai.EventRequest, source("late"), storeai.Subject{}, `{"which":"late"}`)
 		emitEvent(t, shop, inbox, now, storeai.EventFollowUpDue, source("subject"), uniqueSubject(storeai.SubjectCouponRedemption), "{}")
 		emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, source("digest"), storeai.Subject{}, `{"periodic_key":"`+storeai.DigestDaily+`"}`)
-	}
+	})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if model.calls != 2 {
-		t.Fatalf("model calls = %d, want 2", model.calls)
+	if scripted.calls != 2 {
+		t.Fatalf("model calls = %d, want 2", scripted.calls)
 	}
 	events := allEvents(t, shop, inbox.ID)
 	if late := eventBySource(t, events, "late"); late.Status != "done" {
@@ -191,19 +186,19 @@ func TestStorePromptPicksQueuedEventFlowBeforeDailyBlock(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	inbox := storeInbox(t, shop)
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("first"), storeai.Subject{}, "{}")
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{finalTurn("先办第一件"), finalTurn("两件都办了")}}}
-	model.before = func(call int) {
+	scripted := &scriptedModel{turns: []ai.Message{finalTurn("先办第一件"), finalTurn("两件都办了")}}
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, source("late"), storeai.Subject{},
 				`{"periodic_key":"payroll_precheck","payload":{"month":"2026-10"}}`)
 		}
-	}
+	})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if model.calls != 2 {
-		t.Fatalf("model calls = %d, want 2", model.calls)
+	if scripted.calls != 2 {
+		t.Fatalf("model calls = %d, want 2", scripted.calls)
 	}
 	const flow = "工资锁定前检查："
-	first, second := model.messages[0][0].Content, model.messages[1][0].Content
+	first, second := scripted.messages[0][0].Content, scripted.messages[1][0].Content
 	if strings.Contains(first, flow) {
 		t.Fatal("initial prompt included a flow before the event arrived")
 	}
@@ -220,17 +215,17 @@ func TestDigestRunTakesNoFollowUp(t *testing.T) {
 	shop.SetNow(now)
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
+	scripted := &scriptedModel{turns: []ai.Message{
 		toolTurn("send_digest", map[string]any{"body": "今天的汇总。"}), finalTurn("不应到这里"),
-	}}}
-	model.before = func(call int) {
+	}}
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			emitEvent(t, shop, inbox, now, storeai.EventRequest, source("late"), storeai.Subject{}, "{}")
 		}
-	}
+	})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if model.calls != 1 {
-		t.Fatalf("model calls = %d, want 1 (a digest run takes no follow-up)", model.calls)
+	if scripted.calls != 1 {
+		t.Fatalf("model calls = %d, want 1 (a digest run takes no follow-up)", scripted.calls)
 	}
 	if late := eventBySource(t, allEvents(t, shop, inbox.ID), "late"); late.Status != "pending" || late.Attempts != 0 {
 		t.Fatalf("late event = status %s, attempts %d, want untouched pending", late.Status, late.Attempts)
@@ -277,14 +272,14 @@ func TestFollowUpEventsFailWithTheRun(t *testing.T) {
 	f := newLimitFixture(t)
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
+	scripted := &scriptedModel{turns: []ai.Message{
 		finalTurn("先看第一条"), multiTurn(f.followUpCall("r1", 30)), multiTurn(f.followUpCall("r2", 30)),
-	}}}
-	model.before = func(call int) {
+	}}
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
 		}
-	}
+	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	events := allEvents(t, f.shop, inbox.ID)
 	if len(events) != 2 {
@@ -300,11 +295,11 @@ func TestFollowUpEventsFailWithTheRun(t *testing.T) {
 func TestFollowUpEventsRetryWithTheRun(t *testing.T) {
 	f := newFollowUpFixture(t)
 	scripted := &scriptedModel{turns: []ai.Message{finalTurn("先看第一条")}, errAt: 2, err: errors.New("model down")}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			f.lateSameSubject(t)()
 		}
-	}}
+	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	for _, event := range allEvents(t, f.shop, f.inbox.ID) {
 		if event.Status != "pending" || event.Attempts != 1 || event.LastError == nil {
@@ -331,13 +326,11 @@ func TestFollowUpTakesNothingWithoutTheLease(t *testing.T) {
 			runOnce(t, f.shop, f.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
 				f.lateSameSubject(t)()
 				if tc.lose != "" {
-					tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
 					if strings.Contains(tc.lose, "$2") {
-						dbtest.Exec(t, tx, tc.lose, in.Inbox.ID, f.now.Add(-time.Minute))
+						dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID, tc.lose, in.Inbox.ID, f.now.Add(-time.Minute))
 					} else {
-						dbtest.Exec(t, tx, tc.lose, in.Inbox.ID)
+						dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID, tc.lose, in.Inbox.ID)
 					}
-					dbtest.Commit(t, tx)
 				}
 				var events []dbgen.AiInboxEvent
 				events, takeErr = in.FollowUp(ctx)
@@ -377,17 +370,17 @@ func TestFollowUpNotTakenWhenRunHitsALimit(t *testing.T) {
 	f := newLimitFixture(t)
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
+	scripted := &scriptedModel{turns: []ai.Message{
 		multiTurn(f.followUpCall("r1", 30)), multiTurn(f.followUpCall("r2", 30)), finalTurn("不应到这里"),
-	}}}
-	model.before = func(call int) {
+	}}
+	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
 			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
 		}
-	}
+	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
-	if model.calls != 2 {
-		t.Fatalf("model calls = %d, want 2: a run stopped by a limit must not pick up new input", model.calls)
+	if scripted.calls != 2 {
+		t.Fatalf("model calls = %d, want 2: a run stopped by a limit must not pick up new input", scripted.calls)
 	}
 	if late := eventBySource(t, allEvents(t, f.shop, inbox.ID), "late"); late.Status != "pending" || late.Attempts != 0 {
 		t.Fatalf("late event = status %s, attempts %d, want untouched pending", late.Status, late.Attempts)
@@ -398,34 +391,31 @@ func TestFollowUpAfterNaturalEndAllowsTheSameCallAgain(t *testing.T) {
 	f := newLimitFixture(t)
 	inbox := storeInbox(t, f.shop)
 	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: f.id}
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
+	scripted := &scriptedModel{turns: []ai.Message{
 		multiTurn(f.followUpCall("r1", 30)), finalTurn("办完了"), multiTurn(f.followUpCall("r2", 30)), finalTurn("新事件也办完了"),
-	}}}
-	model.before = func(call int) {
+	}}
+	model := beforeCall(scripted, func(call int) {
 		if call == 1 {
 			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
 		}
-	}
+	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	events := allEvents(t, f.shop, inbox.ID)
-	if model.calls != 4 || len(events) != 2 || events[0].Status != "done" || events[1].Status != "done" {
-		t.Fatalf("model calls = %d, events = %+v, want the same call allowed again after the new input", model.calls, events)
+	if scripted.calls != 4 || len(events) != 2 || events[0].Status != "done" || events[1].Status != "done" {
+		t.Fatalf("model calls = %d, events = %+v, want the same call allowed again after the new input", scripted.calls, events)
 	}
-}
-
-// deadlineModel 等到运行期限到了才回答，让「自然结束」恰好发生在期限之后。
-type deadlineModel struct{}
-
-func (deadlineModel) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	<-ctx.Done()
-	return finalTurn("来晚了"), nil
 }
 
 func TestFollowUpNotAskedAfterTheDeadline(t *testing.T) {
 	f := newFollowUpFixture(t)
 	shortenRunTimeout(t, time.Second)
 	var asked atomic.Int32
-	runner := newRunner(f.shop, deadlineModel{})
+	// 等到运行期限到了才回答，让「自然结束」恰好发生在期限之后。
+	deadlineModel := aitest.Func(func(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		<-ctx.Done()
+		return finalTurn("来晚了"), nil
+	})
+	runner := newRunner(f.shop, deadlineModel)
 	runOnce(t, f.shop, f.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
 		follow := in.FollowUp
 		in.FollowUp = func(ctx context.Context) ([]dbgen.AiInboxEvent, error) {
@@ -450,14 +440,14 @@ func TestFollowUpStaffInboxFiltersAndLoadsFacts(t *testing.T) {
 	inbox := staffInbox(t, shop, staff)
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: subject})
 	scripted := &scriptedModel{turns: []ai.Message{finalTurn("先看第一条"), finalTurn("看完了")}}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		if call != 0 {
 			return
 		}
 		createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "review", Options: []string{"approved", "rejected"}, Subject: subject})
 		foreign := createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: other, Kind: "inform", Subject: subject})
 		emitEvent(t, shop, inbox, now, storeai.EventRequest, "foreign", subject, `{"request_id":"`+foreign.ID.String()+`"}`)
-	}}
+	})
 	runner := newRunner(shop, model)
 	// 新建售后单时门店收件箱也有一条事件，这里只看员工收件箱的运行。
 	runOnce(t, shop, now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
@@ -503,10 +493,10 @@ func TestFollowUpEndlessInputStopsTheRunAsALimitHit(t *testing.T) {
 		turns = append(turns, finalTurn("看到了"))
 	}
 	scripted := &scriptedModel{turns: turns}
-	model := &hookModel{scriptedModel: scripted, before: func(call int) {
+	model := beforeCall(scripted, func(call int) {
 		// 每次调模型前都来一条新的同对象事件：BeforeStop 每次都能接上，一直排队下去。
 		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventFollowUpDue, source(fmt.Sprintf("late-%d", call)), f.subject, `{}`)
-	}}
+	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	if want := ai.MaxStopContinues + 1; scripted.calls != want {
 		t.Fatalf("model calls = %d, want %d (first call plus %d continues)", scripted.calls, want, ai.MaxStopContinues)

@@ -64,8 +64,8 @@ func TestClaimInboxLeaseHonorsActiveLease(t *testing.T) {
 	first, second := uuid.New(), uuid.New()
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		_, err := q.ClaimInboxLease(context.Background(), dbgen.ClaimInboxLeaseParams{
-			LeaseToken: &first, LeaseUntil: timestampValue(now.Add(5 * time.Minute)),
-			ID: inbox.ID, StoreID: shop.Res.StoreID, Now: timestampValue(now),
+			LeaseToken: &first, LeaseUntil: timestampOf(now.Add(5 * time.Minute)),
+			ID: inbox.ID, StoreID: shop.Res.StoreID, Now: timestampOf(now),
 		})
 		return err
 	})
@@ -75,8 +75,8 @@ func TestClaimInboxLeaseHonorsActiveLease(t *testing.T) {
 	claimed := false
 	err = db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		_, err := q.ClaimInboxLease(context.Background(), dbgen.ClaimInboxLeaseParams{
-			LeaseToken: &second, LeaseUntil: timestampValue(now.Add(5 * time.Minute)),
-			ID: inbox.ID, StoreID: shop.Res.StoreID, Now: timestampValue(now),
+			LeaseToken: &second, LeaseUntil: timestampOf(now.Add(5 * time.Minute)),
+			ID: inbox.ID, StoreID: shop.Res.StoreID, Now: timestampOf(now),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -95,19 +95,13 @@ func TestClaimInboxLeaseHonorsActiveLease(t *testing.T) {
 	}
 }
 
-func timestampValue(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: true}
-}
-
 func TestCrashRetryRunningEvent(t *testing.T) {
 	shop := open(t)
 	inbox := storeInbox(t, shop)
 	now := at("2026-11-27", 10, 0)
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, source("crash"), storeai.Subject{}, "{}")
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_inbox_events SET status='running', attempts=1 WHERE inbox_id=$1", inbox.ID)
-	dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inbox_events SET status='running', attempts=1 WHERE inbox_id=$1", inbox.ID)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
 
 	var calls int
 	runOnce(t, shop, now, func(context.Context, storeai.RunInput) (storeai.RunResult, error) {
@@ -387,8 +381,8 @@ func TestRenewLeaseUsesCurrentClock(t *testing.T) {
 			lease = row.LeaseUntil
 			current := clock()
 			_, err = q.ClaimInboxLease(ctx, dbgen.ClaimInboxLeaseParams{
-				LeaseToken: &other, LeaseUntil: timestampValue(current.Add(storeai.LeaseDuration)),
-				ID: in.Inbox.ID, StoreID: in.StoreID, Now: timestampValue(current),
+				LeaseToken: &other, LeaseUntil: timestampOf(current.Add(storeai.LeaseDuration)),
+				ID: in.Inbox.ID, StoreID: in.StoreID, Now: timestampOf(current),
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return rolledBack
@@ -483,7 +477,7 @@ func TestTakePendingAllowsKeyShare(t *testing.T) {
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		var err error
 		rows, err = q.TakePendingEvents(context.Background(), dbgen.TakePendingEventsParams{
-			StoreID: shop.Res.StoreID, InboxID: inbox.ID, Now: timestampValue(now),
+			StoreID: shop.Res.StoreID, InboxID: inbox.ID, Now: timestampOf(now),
 			MaxAttempts: storeai.MaxAttempts, LeaseToken: new(uuid.UUID),
 		})
 		return err
@@ -502,9 +496,7 @@ func TestTakePendingSkipsExhausted(t *testing.T) {
 	inbox := storeInbox(t, shop)
 	now := at("2026-11-27", 10, 0)
 	emitEvent(t, shop, inbox, now, storeai.EventRequest, "exhausted", storeai.Subject{}, "{}")
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE ai_inbox_events SET attempts=$1 WHERE inbox_id=$2", storeai.MaxAttempts, inbox.ID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inbox_events SET attempts=$1 WHERE inbox_id=$2", storeai.MaxAttempts, inbox.ID)
 	calls := 0
 	runOnce(t, shop, now, func(context.Context, storeai.RunInput) (storeai.RunResult, error) {
 		calls++

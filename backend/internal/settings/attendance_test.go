@@ -2,10 +2,11 @@ package settings_test
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"

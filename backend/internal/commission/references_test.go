@@ -1,17 +1,13 @@
 package commission_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -143,18 +139,10 @@ func TestCommissionReferences(t *testing.T) {
 			case "override_category":
 				bad["overrides"] = []any{map[string]any{"source": "item", "position_id": positionID, "category_id": tc.id, "percent": "1"}}
 			}
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day.Format(time.DateOnly), "scheme": bad}), 409, tc.detail)
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day.Format(time.DateOnly), "scheme": bad}), 409, tc.detail)
 		})
 	}
 }
-
-type queryCounter struct{ n atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.n.Add(1)
-	return ctx
-}
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestCommissionQueryCount(t *testing.T) {
 	s := optest.OpenShop(t)
@@ -181,43 +169,14 @@ func TestCommissionQueryCount(t *testing.T) {
 		sc["excluded_staff"] = excluded
 		save(t, s, day, sc)
 	}
-	counter := &queryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		var counts []int64
-		for version := 1; version <= 2; version++ {
-			counter.n.Store(0)
-			got := ch.Call(t, caller, "get_commission_scheme", map[string]any{"version": version})
-			if got.Status != 200 || len(got.Body["scheme"].(map[string]any)["excluded_staff"].([]any)) != []int{1, 5}[version-1] {
-				t.Fatal(got)
-			}
-			counts = append(counts, counter.n.Load())
+	s.AssertQueryCountEqual(t, "get_commission_scheme", map[string]any{"version": 1}, map[string]any{"version": 2}, func(round int, r optest.Result) {
+		if len(r.Body["scheme"].(map[string]any)["excluded_staff"].([]any)) != []int{1, 5}[round] {
+			t.Fatal(r)
 		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
+	})
+	s.AssertQueryCountEqual(t, "list_commission_scheme_versions", map[string]any{"limit": 1}, map[string]any{"limit": 2}, func(round int, r optest.Result) {
+		if len(r.Body["versions"].([]any)) != round+1 {
+			t.Fatal(r)
 		}
-		counts = nil
-		for _, limit := range []int{1, 2} {
-			counter.n.Store(0)
-			got := ch.Call(t, caller, "list_commission_scheme_versions", map[string]any{"limit": limit})
-			if got.Status != 200 || len(got.Body["versions"].([]any)) != limit {
-				t.Fatal(got)
-			}
-			counts = append(counts, counter.n.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
-		}
-	}
+	})
 }

@@ -2,12 +2,9 @@ package db_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -25,19 +22,10 @@ func TestAIBrowsePagesIsTenantIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows := func(tenantID uuid.UUID) int {
-		tx := dbtest.AppTx(t, f.pool, tenantID)
-		defer dbtest.Rollback(t, tx)
-		var n int
-		if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM ai_browse_pages").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if got := rows(f.tenantA); got != 1 {
+	if got := dbtest.Count(t, f.pool, f.tenantA, "ai_browse_pages", ""); got != 1 {
 		t.Fatalf("租户 A 看到 %d 行，want 1", got)
 	}
-	if got := rows(f.tenantB); got != 0 {
+	if got := dbtest.Count(t, f.pool, f.tenantB, "ai_browse_pages", ""); got != 0 {
 		t.Fatalf("租户 B 看到租户 A 的 %d 行，want 0", got)
 	}
 
@@ -46,17 +34,12 @@ func TestAIBrowsePagesIsTenantIsolated(t *testing.T) {
 		_, err := q.CountAIBrowsePage(ctx, dbgen.CountAIBrowsePageParams{TenantID: f.tenantA, StoreID: f.storeA, BusinessDate: day, PageLimit: 5})
 		return err
 	})
-	if !isRLSViolation(err) {
-		t.Fatalf("租户 B 写租户 A 的计数：err = %v，want 行级安全拒绝", err)
-	}
+	requirePgErr(t, err, "42501", "")
 	// 租户 B 用自己的租户号、挂在租户 A 的门店下（换一天，免得撞上 A 那一行的主键）：复合外键拒绝。
 	otherDay := pgtype.Date{Time: day.Time.AddDate(0, 0, 1), Valid: true}
 	err = inTenant(t, f, f.tenantB, func(ctx context.Context, q *dbgen.Queries) error {
 		_, err := q.CountAIBrowsePage(ctx, dbgen.CountAIBrowsePageParams{TenantID: f.tenantB, StoreID: f.storeA, BusinessDate: otherDay, PageLimit: 5})
 		return err
 	})
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Fatalf("租户 B 挂到租户 A 的门店下：err = %v，want 外键错误", err)
-	}
+	requirePgErr(t, err, "23503", "")
 }

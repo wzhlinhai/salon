@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -23,12 +25,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
-
-type modelFunc func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error)
-
-func (f modelFunc) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	return f(ctx, messages, tools)
-}
 
 // chatShop 开一家店，固定营业时刻，雇一名员工；返回店、员工编号和员工凭证。
 func chatShop(t *testing.T, model ai.Model) (*optest.Shop, time.Time, uuid.UUID, string) {
@@ -80,27 +76,11 @@ func messageSummary(conversation map[string]any) []string {
 	return out
 }
 
-func sameStrings(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
+func sameStrings(got, want []string) bool { return slices.Equal(got, want) }
 
 func countRows(t *testing.T, shop *optest.Shop, sql string, args ...any) int {
 	t.Helper()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	var n int
-	if err := tx.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	return n
+	return dbtest.QueryScalar[int](t, shop.Pool, shop.Res.TenantID, sql, args...)
 }
 
 func staffEvents(t *testing.T, shop *optest.Shop, staffID uuid.UUID) []dbgen.AiInboxEvent {
@@ -137,8 +117,12 @@ func TestSendAIMessageWritesMessageAndEvent(t *testing.T) {
 	}
 }
 
-func TestSendAIMessageRejectsWithoutAIAndWritesNothing(t *testing.T) {
-	shop, _, _, token := chatShop(t, nil)
+func assertSendRejectedWithoutAI(t *testing.T, model ai.Model, disableLoop bool) {
+	t.Helper()
+	shop, _, _, token := chatShop(t, model)
+	if disableLoop {
+		shop.DisableAIAgent()
+	}
 	r := sendChat(t, shop, token, "你好", nil)
 	if r.Status != 503 || !strings.Contains(r.Detail(), "AI 未启用") {
 		t.Fatalf("got %d %s", r.Status, r.Detail())
@@ -150,18 +134,12 @@ func TestSendAIMessageRejectsWithoutAIAndWritesNothing(t *testing.T) {
 	}
 }
 
+func TestSendAIMessageRejectsWithoutAIAndWritesNothing(t *testing.T) {
+	assertSendRejectedWithoutAI(t, nil, false)
+}
+
 func TestSendAIMessageRejectsWhenAgentLoopOff(t *testing.T) {
-	shop, _, _, token := chatShop(t, &scriptedModel{})
-	shop.DisableAIAgent()
-	r := sendChat(t, shop, token, "你好", nil)
-	if r.Status != 503 || !strings.Contains(r.Detail(), "AI 未启用") {
-		t.Fatalf("got %d %s", r.Status, r.Detail())
-	}
-	for _, table := range []string{"ai_conversations", "ai_conversation_messages", "ai_inbox_events"} {
-		if n := countRows(t, shop, "SELECT count(*) FROM "+table); n != 0 {
-			t.Fatalf("%s has %d rows after a rejected send", table, n)
-		}
-	}
+	assertSendRejectedWithoutAI(t, &scriptedModel{}, true)
 }
 
 func TestSendAIMessageValidatesContent(t *testing.T) {
@@ -250,16 +228,11 @@ func TestConsecutiveMessagesShareOneRun(t *testing.T) {
 }
 
 func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
-	var tools []string
-	model := modelFunc(func(_ context.Context, _ []ai.Message, offered []ops.Tool) (ai.Message, error) {
-		for _, tool := range offered {
-			tools = append(tools, tool.Name)
-		}
-		return finalTurn("好"), nil
-	})
+	model := aitest.Const("好")
 	shop, now, _, token := chatShop(t, model)
 	mustSend(t, shop, token, "查一下", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
+	tools := model.Request(1).Tools
 	want, deferred := ai.SplitChatTools(shop.Registry, shop.MustCaller(token), nil)
 	if len(deferred) == 0 {
 		t.Fatal("the default tool set must hold some draft tools back (tool-trim)")
@@ -276,7 +249,7 @@ func TestRunUsesTheEmployeesOwnPermissions(t *testing.T) {
 func TestRewindDuringRunDiscardsAnswer(t *testing.T) {
 	var shop *optest.Shop
 	var token, conversationID, messageID string
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 		shop.Call(t, token, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": messageID}, 200)
 		return finalTurn("这句话会被丢弃"), nil
 	})
@@ -301,7 +274,7 @@ func TestRewindDuringRunDiscardsAnswer(t *testing.T) {
 func TestRewindEmptiesConversationDuringRun(t *testing.T) {
 	var shop *optest.Shop
 	var token, conversationID, messageID string
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 		shop.Call(t, token, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": messageID}, 200)
 		return finalTurn("丢弃"), nil
 	})
@@ -338,22 +311,22 @@ func TestArchivedOrDeletedConversationIsNotRun(t *testing.T) {
 	}
 }
 
-func TestChatFailureStoresFailureMessageAtOnce(t *testing.T) {
-	calls := 0
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		calls++
-		return ai.Message{}, errors.New("内部错误：顾客张三丰 13800001111")
-	})
+func runImmediateChatFailure(t *testing.T, modelErr error) (*optest.Shop, time.Time, uuid.UUID, string, string, *aitest.Model) {
+	t.Helper()
+	model := aitest.Err(modelErr)
 	shop, t0, staffID, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	runner := newRunner(shop, model)
-	runOnce(t, shop, t0, runner.Run)
-	// 对话事件不走 1、2 分钟的退避重试：之后再怎么跑也不会重跑。
-	runOnce(t, shop, t0.Add(2*time.Minute), runner.Run)
-	runOnce(t, shop, t0.Add(5*time.Minute), runner.Run)
+	for _, offset := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute} {
+		runOnce(t, shop, t0.Add(offset), runner.Run)
+	}
+	return shop, t0, staffID, token, conversationID, model
+}
 
-	if calls != 1 {
-		t.Fatalf("model calls = %d, a failed chat event must not be retried", calls)
+func TestChatFailureStoresFailureMessageAtOnce(t *testing.T) {
+	shop, t0, staffID, token, conversationID, model := runImmediateChatFailure(t, errors.New("内部错误：顾客张三丰 13800001111"))
+	if model.Calls() != 1 {
+		t.Fatalf("model calls = %d, a failed chat event must not be retried", model.Calls())
 	}
 	conversation := getConversation(t, shop, token, conversationID)
 	if !sameStrings(messageSummary(conversation), []string{"user:查一下", "assistant!:AI 暂时不可用，请稍后再试"}) || conversation["pending"] != false {
@@ -375,19 +348,9 @@ func TestChatFailureStoresFailureMessageAtOnce(t *testing.T) {
 }
 
 func TestChatTimeoutFailsAtOnceWithOneMessage(t *testing.T) {
-	calls := 0
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		calls++
-		return ai.Message{}, ai.ErrTimeout
-	})
-	shop, t0, staffID, token := chatShop(t, model)
-	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	runner := newRunner(shop, model)
-	for _, offset := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute} {
-		runOnce(t, shop, t0.Add(offset), runner.Run)
-	}
-	if calls != 1 {
-		t.Fatalf("model calls = %d, a timed out chat event must not be retried", calls)
+	shop, _, staffID, token, conversationID, model := runImmediateChatFailure(t, ai.ErrTimeout)
+	if model.Calls() != 1 {
+		t.Fatalf("model calls = %d, a timed out chat event must not be retried", model.Calls())
 	}
 	conversation := getConversation(t, shop, token, conversationID)
 	if !sameStrings(messageSummary(conversation), []string{"user:查一下", "assistant!:AI 对话超时，请稍后再试"}) || conversation["pending"] != false {
@@ -398,22 +361,24 @@ func TestChatTimeoutFailsAtOnceWithOneMessage(t *testing.T) {
 	}
 }
 
+func userAssistantLines(messages []ai.Message) []string {
+	var out []string
+	for _, m := range messages {
+		if m.Role == ai.RoleUser || m.Role == ai.RoleAssistant {
+			out = append(out, m.Role+":"+m.Content)
+		}
+	}
+	return out
+}
+
 // captureHistory 在会话里再发一句，跑一次，返回这次发给模型的 user 和 assistant 消息（带角色）。
 func captureHistory(t *testing.T, shop *optest.Shop, token, conversationID string, now time.Time, content string) []string {
 	t.Helper()
-	var asked []string
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		for _, m := range messages {
-			if m.Role == ai.RoleUser || m.Role == ai.RoleAssistant {
-				asked = append(asked, m.Role+":"+m.Content)
-			}
-		}
-		return finalTurn("好"), nil
-	})
+	model := aitest.Const("好")
 	shop.SetNow(now)
 	mustSend(t, shop, token, content, map[string]any{"conversation_id": conversationID})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	return asked
+	return userAssistantLines(model.Request(1).Messages)
 }
 
 func TestChatFailureWithoutModelFailsAtOnce(t *testing.T) {
@@ -429,9 +394,7 @@ func TestChatFailureWithoutModelFailsAtOnce(t *testing.T) {
 }
 
 func TestChatFailureStoresOneNotePerConversation(t *testing.T) {
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{}, errors.New("boom")
-	})
+	model := aitest.Err(errors.New("boom"))
 	shop, t0, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", map[string]any{})
 	mustSend(t, shop, token, "再查一下", map[string]any{"conversation_id": conversationID})
@@ -675,11 +638,7 @@ func TestDraftOutsideConversationWritesNothing(t *testing.T) {
 }
 
 func TestDraftResolvedRunStoresNoteAndAnswer(t *testing.T) {
-	var asked []ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		asked = messages
-		return finalTurn("顾客建好了，要给她开单吗？"), nil
-	})
+	model := aitest.Const("顾客建好了，要给她开单吗？")
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	conversationID, _, draft := draftedConversation(t, shop, drafter, drafterToken, now)
@@ -691,6 +650,7 @@ func TestDraftResolvedRunStoresNoteAndAnswer(t *testing.T) {
 	if !sameStrings(withoutResults(messageSummary(conversation)), want) || conversation["pending"] != false {
 		t.Fatalf("conversation = %v", conversation)
 	}
+	asked := model.Request(1).Messages
 	last := asked[len(asked)-1]
 	// 模型看到的是代号：新建出来的顾客在这次请求里有编号，姓名换成「顾客A」（工单 #491）；会话里存的和人看到的仍是真名。
 	if last.Role != ai.RoleUser || !strings.HasPrefix(last.Content, aiconversations.EventPrefix+"草稿「新建顾客顾客A」已确认。执行结果：create_customer 结果编号 ") {
@@ -719,11 +679,7 @@ func TestDraftResolvedEmptyAnswerStoresOnlyNote(t *testing.T) {
 }
 
 func TestComposeDraftResolvedNoteCarriesEveryStepResult(t *testing.T) {
-	var asked []ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		asked = messages
-		return finalTurn("两位顾客都建好了"), nil
-	})
+	model := aitest.Const("两位顾客都建好了")
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	draft := shop.Call(t, drafterToken, "compose_draft", map[string]any{
@@ -740,6 +696,7 @@ func TestComposeDraftResolvedNoteCarriesEveryStepResult(t *testing.T) {
 		ids = append(ids, step.(map[string]any)["result"].(map[string]any)["customer"].(map[string]any)["id"].(string))
 	}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
+	asked := model.Request(1).Messages
 	want := aiconversations.EventPrefix + "草稿「建两位顾客」已确认。执行结果：第 1 步 create_customer 结果编号 " + ids[0] + "；第 2 步 create_customer 结果编号 " + ids[1]
 	if got := asked[len(asked)-1].Content; got != want {
 		t.Fatalf("note = %q, want %q", got, want)
@@ -750,22 +707,14 @@ func TestComposeDraftResolvedNoteCarriesEveryStepResult(t *testing.T) {
 }
 
 func TestSingleDraftResolvedNoteCarriesResultID(t *testing.T) {
-	var asked []ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		asked = messages
-		return finalTurn("好"), nil
-	})
+	model := aitest.Const("好")
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	_, draftID, draft := draftedConversation(t, shop, drafter, drafterToken, now)
 	shop.Call(t, shop.Owner, "confirm_draft", map[string]any{"id": draft["id"], "version": draft["version"]}, 200)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	var customerID string
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	if err := tx.QueryRow(context.Background(), `SELECT id::text FROM customers WHERE name='王姐'`).Scan(&customerID); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	customerID := dbtest.QueryScalar[string](t, shop.Pool, shop.Res.TenantID, `SELECT id::text FROM customers WHERE name='王姐'`)
+	asked := model.Request(1).Messages
 	want := aiconversations.EventPrefix + "草稿「新建顾客顾客A」已确认。执行结果：create_customer 结果编号 " + customerID
 	if got := asked[len(asked)-1].Content; got != want {
 		t.Fatalf("note for %s = %q, want %q", draftID, got, want)
@@ -853,20 +802,12 @@ func TestFollowUpDuringRunSeesThePreviousAnswer(t *testing.T) {
 	var shop *optest.Shop
 	var token, conversationID string
 	var now time.Time
-	calls := 0
-	var asked []string
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		calls++
-		if calls == 1 {
+	model := aitest.NewModel(func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if call == 1 {
 			// A 运行中员工又发了 B；A 的回答比 B 晚入库，序号更大。
 			shop.SetNow(now.Add(time.Minute))
 			mustSend(t, shop, token, "B", map[string]any{"conversation_id": conversationID})
 			return finalTurn("答A"), nil
-		}
-		for _, m := range messages {
-			if m.Role == ai.RoleUser || m.Role == ai.RoleAssistant {
-				asked = append(asked, m.Role+":"+m.Content)
-			}
 		}
 		return finalTurn("答B"), nil
 	})
@@ -876,7 +817,7 @@ func TestFollowUpDuringRunSeesThePreviousAnswer(t *testing.T) {
 	runOnce(t, shop, now, runner.Run)
 	runOnce(t, shop, now.Add(time.Minute), runner.Run)
 
-	if !sameStrings(asked, []string{"user:A", "assistant:答A", "user:B"}) {
+	if asked := userAssistantLines(model.Request(2).Messages); !sameStrings(asked, []string{"user:A", "assistant:答A", "user:B"}) {
 		t.Fatalf("history of the second run = %v", asked)
 	}
 	conversation := getConversation(t, shop, token, conversationID)
@@ -886,16 +827,7 @@ func TestFollowUpDuringRunSeesThePreviousAnswer(t *testing.T) {
 }
 
 func TestDraftOnlyRunLeavesLaterMessagesToTheirOwnRun(t *testing.T) {
-	var asked []string
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		asked = nil
-		for _, m := range messages {
-			if m.Role == ai.RoleUser || m.Role == ai.RoleAssistant {
-				asked = append(asked, m.Role+":"+m.Content)
-			}
-		}
-		return finalTurn("好"), nil
-	})
+	model := aitest.Const("好")
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	conversationID, _, draft := draftedConversation(t, shop, drafter, drafterToken, now)
@@ -906,11 +838,11 @@ func TestDraftOnlyRunLeavesLaterMessagesToTheirOwnRun(t *testing.T) {
 	runner := newRunner(shop, model)
 	runOnce(t, shop, now, runner.Run)
 	want := []string{"user:建个顾客", "assistant:已起草，请确认", "user:" + aiconversations.EventPrefix + "草稿「新建顾客顾客A」已确认"}
-	if !sameStrings(withoutResults(asked), want) {
+	if asked := userAssistantLines(model.Request(1).Messages); !sameStrings(withoutResults(asked), want) {
 		t.Fatalf("history of the draft-only run = %v", asked)
 	}
 	runOnce(t, shop, now.Add(time.Minute), runner.Run)
-	if len(asked) != 5 || asked[4] != "user:后来的话" {
+	if asked := userAssistantLines(model.Request(2).Messages); len(asked) != 5 || asked[4] != "user:后来的话" {
 		t.Fatalf("history of the later run = %v", asked)
 	}
 }
@@ -918,7 +850,7 @@ func TestDraftOnlyRunLeavesLaterMessagesToTheirOwnRun(t *testing.T) {
 func TestRewoundMessageKeepsTheDraftNote(t *testing.T) {
 	var shop *optest.Shop
 	var drafterToken, conversationID, messageID string
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 		shop.Call(t, drafterToken, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": messageID}, 200)
 		return finalTurn("这句话会被丢弃"), nil
 	})
@@ -941,9 +873,7 @@ func TestRewoundMessageKeepsTheDraftNote(t *testing.T) {
 }
 
 func TestFailedRunStoresTheDraftNoteBeforeTheFailure(t *testing.T) {
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{}, errors.New("模型坏了")
-	})
+	model := aitest.Err(errors.New("模型坏了"))
 	shop, now, _, _ := chatShop(t, model)
 	drafter, drafterToken := shop.Hire("店长小王", "003", "wang01", shop.Role("店长"))
 	conversationID, _, draft := draftedConversation(t, shop, drafter, drafterToken, now)
@@ -960,7 +890,7 @@ func TestFailedRunStoresTheDraftNoteBeforeTheFailure(t *testing.T) {
 func TestFailedRunOnArchivedConversationStoresNoDraftNote(t *testing.T) {
 	var shop *optest.Shop
 	var drafterToken, conversationID string
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 		// 运行中会话被归档，随后运行失败：草稿说明不再存进对话。
 		shop.Call(t, drafterToken, "archive_ai_conversation", map[string]any{"id": conversationID}, 200)
 		return ai.Message{}, errors.New("模型坏了")
@@ -1039,9 +969,7 @@ func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
 		model ai.Model
 	}{
 		{"http 500", ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "super-secret-key"})},
-		{"error text", modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{}, errors.New("super-secret-key /internal-url")
-		})},
+		{"error text", aitest.Err(errors.New("super-secret-key /internal-url"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shop, now, _, token := chatShop(t, tc.model)
@@ -1067,21 +995,11 @@ func TestChatModelErrorDoesNotLeakKey(t *testing.T) {
 }
 
 func TestChatContextTooLongFailsAtOnceWithOneMessage(t *testing.T) {
-	calls := 0
-	model := modelFunc(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-		calls++
-		return ai.Message{}, &ai.ModelError{Status: 400, ContextTooLong: true}
-	})
-	shop, t0, staffID, token := chatShop(t, model)
-	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	runner := newRunner(shop, model)
-	for _, offset := range []time.Duration{0, 2 * time.Minute, 5 * time.Minute} {
-		runOnce(t, shop, t0.Add(offset), runner.Run)
-	}
+	shop, _, staffID, token, conversationID, model := runImmediateChatFailure(t, &ai.ModelError{Status: 400, ContextTooLong: true})
 	conversation := getConversation(t, shop, token, conversationID)
 	summary := messageSummary(conversation)
 	if len(summary) != 2 || summary[0] != "user:查一下" || !strings.HasPrefix(summary[1], "assistant!:这个对话") || conversation["pending"] != false {
-		t.Fatalf("calls = %d, conversation = %v", calls, conversation)
+		t.Fatalf("calls = %d, conversation = %v", model.Calls(), conversation)
 	}
 	if events := staffEvents(t, shop, staffID); len(events) != 1 || events[0].Status != "failed" {
 		t.Fatalf("events = %+v", events)

@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ai/mcpfp"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -202,7 +203,7 @@ func mcpCall(id, name, args string) ai.Message { return toolCall(id, name, args)
 var ownTool = ops.Tool{Name: "own_tool", Description: "我们自己的工具", Parameters: map[string]any{"type": "object"}}
 
 // runMCPLoop 用脚本模型跑一遍 Loop：工具列表是 own_tool 加 tool_search，own_tool 自己执行。
-func runMCPLoop(t *testing.T, run *ai.MCPRun, model *funcModel, history []ai.Message) []ai.Message {
+func runMCPLoop(t *testing.T, run *ai.MCPRun, model *aitest.Model, history []ai.Message) []ai.Message {
 	t.Helper()
 	if history == nil {
 		history = []ai.Message{{Role: ai.RoleUser, Content: "查一下"}}
@@ -423,16 +424,16 @@ func TestMCPDeferredToolsAreFetchedByToolSearchAndAppendedInFetchOrder(t *testin
 		assistant("好"),
 	)
 	history := runMCPLoop(t, run, model, nil)
-	first := toolNames(model.toolList(1))
+	first := toolNames(model.Request(1).Tools)
 	if want := []string{"own_tool", ai.ToolSearchName}; !slices.Equal(first, want) {
 		t.Fatalf("first round tools = %v, want %v", first, want)
 	}
 	// 取过之后从下一轮起加在末尾，按取的顺序，不重复。
-	third := toolNames(model.toolList(3))
+	third := toolNames(model.Request(3).Tools)
 	if want := []string{"own_tool", ai.ToolSearchName, "mcp__fake__hair_colors", "mcp__fake__hair_trends"}; !slices.Equal(third, want) {
 		t.Fatalf("tools after the fetch = %v, want %v", third, want)
 	}
-	if got := toolNames(model.toolList(4)); !slices.Equal(got, third) {
+	if got := toolNames(model.Request(4).Tools); !slices.Equal(got, third) {
 		t.Fatalf("a second fetch changed the list: %v", got)
 	}
 	results := toolResults(history)
@@ -471,7 +472,7 @@ func TestMCPFetchedToolsAreRestoredFromHistoryOnResume(t *testing.T) {
 	}
 	model := script(mcpCall("c1", "mcp__fake__hair_trends", `{"topic":"染发"}`), assistant("好"))
 	out := runMCPLoop(t, m.Open(context.Background(), ai.RunKindChat, allowAll), model, history)
-	if got, want := toolNames(model.toolList(1)), []string{"own_tool", ai.ToolSearchName, "mcp__fake__hair_trends"}; !slices.Equal(got, want) {
+	if got, want := toolNames(model.Request(1).Tools), []string{"own_tool", ai.ToolSearchName, "mcp__fake__hair_trends"}; !slices.Equal(got, want) {
 		t.Fatalf("resumed tools = %v, want %v", got, want)
 	}
 	if got := toolResults(out); !strings.Contains(got[len(got)-1], "假数据：hair_trends") {

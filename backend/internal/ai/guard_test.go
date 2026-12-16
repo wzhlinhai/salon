@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -261,7 +262,7 @@ func TestWrapUpTextsNameTheReason(t *testing.T) {
 func TestDelegateSubRunDeadlineLeavesTheParentItsMargin(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
 	var left time.Duration
-	child := &funcModel{reply: func(ctx context.Context, _ int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(ctx context.Context, _ int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		deadline, _ := ctx.Deadline()
 		left = time.Until(deadline)
 		return assistant("查完了"), nil
@@ -288,8 +289,8 @@ func TestDelegateIsRejectedWithinTheParentsMarginOfTheDeadline(t *testing.T) {
 	if _, err := rig.loop().Run(ctx, []ai.Message{{Role: ai.RoleUser, Content: "问"}}); err != nil {
 		t.Fatal(err)
 	}
-	if child.callCount() != 0 {
-		t.Fatalf("sub run model calls = %d, want it not to start", child.callCount())
+	if child.Calls() != 0 {
+		t.Fatalf("sub run model calls = %d, want it not to start", child.Calls())
 	}
 	if got := rig.results[0]; got.Err == nil || got.Err.Error() != "已经在收尾，不再派子运行" {
 		t.Fatalf("delegate result = %+v", got)
@@ -303,8 +304,8 @@ func TestDelegateIsRejectedOnceTheParentIsWrappingUp(t *testing.T) {
 	rig.delegate.Parent = ai.NewGuard(ai.GuardConfig{})
 	rig.delegate.Parent.Enter(ai.WrapUpLoop)
 	rig.run(t)
-	if child.callCount() != 0 {
-		t.Fatalf("sub run model calls = %d", child.callCount())
+	if child.Calls() != 0 {
+		t.Fatalf("sub run model calls = %d", child.Calls())
 	}
 	got := rig.results[0]
 	var rule *ops.RuleError
@@ -323,7 +324,7 @@ func TestDelegateSubRunCostCountsTowardTheParentAndTheSubRunBudget(t *testing.T)
 	cost := func(string, *ai.Usage) (int64, bool) { return 60, true }
 	parentGuard := ai.NewGuard(ai.GuardConfig{Budget: 100, Cost: cost})
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, messages []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		// 每次调用花 60：第一次后超过子运行预算 50，子运行收尾给结论。
 		message := assistant("结论")
 		if call == 1 {
@@ -341,8 +342,8 @@ func TestDelegateSubRunCostCountsTowardTheParentAndTheSubRunBudget(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.callCount() != 2 {
-		t.Fatalf("sub run model calls = %d, want 2 (one tool round, then the conclusion once its own budget was used up)", child.callCount())
+	if child.Calls() != 2 {
+		t.Fatalf("sub run model calls = %d, want 2 (one tool round, then the conclusion once its own budget was used up)", child.Calls())
 	}
 	if want := ai.IncompletePrefix + "结论"; history[2].Content != want {
 		t.Fatalf("conclusion = %q, want %q", history[2].Content, want)
@@ -355,7 +356,7 @@ func TestDelegateSubRunCostCountsTowardTheParentAndTheSubRunBudget(t *testing.T)
 
 func TestDelegateSubRunReadRepeatsReturnTheEarlierResult(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call <= 2 {
 			return statsCall("c"+string(rune('0'+call)), 7), nil
 		}
@@ -367,7 +368,7 @@ func TestDelegateSubRunReadRepeatsReturnTheEarlierResult(t *testing.T) {
 		t.Fatalf("executed = %v, want the repeat answered from the earlier result", rig.executed)
 	}
 	var sentToChild []string
-	for _, message := range child.request(3) {
+	for _, message := range child.Request(3).Messages {
 		if message.Role == ai.RoleTool {
 			sentToChild = append(sentToChild, message.Content)
 		}
@@ -425,8 +426,8 @@ func TestDelegateDoesNotOpenARowWhenTheParentHasTooLittleTimeLeft(t *testing.T) 
 	if _, err := rig.loop().Run(ctx, []ai.Message{{Role: ai.RoleUser, Content: "问"}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.opens) != 0 || len(store.rows) != 0 || child.callCount() != 0 {
-		t.Fatalf("opens=%v rows=%d child calls=%d, want no row and no sub run", store.opens, len(store.rows), child.callCount())
+	if len(store.opens) != 0 || len(store.rows) != 0 || child.Calls() != 0 {
+		t.Fatalf("opens=%v rows=%d child calls=%d, want no row and no sub run", store.opens, len(store.rows), child.Calls())
 	}
 	if got := rig.results[0]; got.Err == nil || got.Err.Error() != "已经在收尾，不再派子运行" {
 		t.Fatalf("delegate result = %+v", got)
@@ -467,15 +468,15 @@ func TestResumeMarksAnUnfinishedSubRunFailedWhenTheParentIsWrappingUp(t *testing
 	if _, err := rig.loop().Run(t.Context(), ai.CompleteInterruptedCalls(resumedHistory())); err != nil {
 		t.Fatal(err)
 	}
-	if child.callCount() != 0 || !slices.Equal(store.saves, []string{"failed"}) {
-		t.Fatalf("child calls=%d saves=%v, want no run and the row marked failed", child.callCount(), store.saves)
+	if child.Calls() != 0 || !slices.Equal(store.saves, []string{"failed"}) {
+		t.Fatalf("child calls=%d saves=%v, want no run and the row marked failed", child.Calls(), store.saves)
 	}
 }
 
 func TestDelegateWrapUpCallIsSkippedWhenTheParentHasNoTimeForIt(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
 	var offset atomic.Int64
-	child := &funcModel{reply: func(ctx context.Context, call int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(ctx context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return statsCall("c1", 1), nil
 		}
@@ -496,8 +497,8 @@ func TestDelegateWrapUpCallIsSkippedWhenTheParentHasNoTimeForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.callCount() != 2 {
-		t.Fatalf("sub run model calls = %d, want 2 (no wrap-up call)", child.callCount())
+	if child.Calls() != 2 {
+		t.Fatalf("sub run model calls = %d, want 2 (no wrap-up call)", child.Calls())
 	}
 	if got := history[2].Content; !strings.HasPrefix(got, ai.IncompletePrefix) {
 		t.Fatalf("conclusion = %q, want it marked incomplete", got)
@@ -510,7 +511,7 @@ func TestDelegateSubRunStopsTheRestOfABatchOnceItWrapsUp(t *testing.T) {
 	other := statsCall("c9", 9).ToolCalls[0]
 	same2, same3 := same, same
 	same2.ID, same3.ID = "c2", "c3"
-	child := &funcModel{reply: func(_ context.Context, call int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			return statsCall("c0", 7), nil

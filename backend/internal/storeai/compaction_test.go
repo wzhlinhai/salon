@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -67,7 +68,7 @@ func TestStoreRunCompactsAndKeepsRawMessages(t *testing.T) {
 	small := countTurn(`{"key":"d"}`)
 	small.Content = strings.Repeat("丁", 3000)
 	turns := []ai.Message{big("甲"), big("乙"), withUsage(big("丙"), int64(base+30000), 0, 10), small, finalTurn("办完")}
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if isSummaryRequest(messages) {
@@ -175,7 +176,7 @@ func seedLongConversation(t *testing.T, shop *optest.Shop, staffID uuid.UUID, no
 	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	q := dbgen.New(tx)
 	c, err := q.CreateAIConversation(context.Background(), dbgen.CreateAIConversationParams{
-		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: staffID, Title: "很长的对话", CreatedAt: timestampValue(now.Add(-time.Hour)),
+		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, StaffID: staffID, Title: "很长的对话", CreatedAt: timestampOf(now.Add(-time.Hour)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +189,7 @@ func seedLongConversation(t *testing.T, shop *optest.Shop, staffID uuid.UUID, no
 		if _, err := q.AddAIConversationMessage(context.Background(), dbgen.AddAIConversationMessageParams{
 			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, ConversationID: c.ID, Role: role,
 			Content: fmt.Sprintf("第%03d条", i) + strings.Repeat("字", 3990), DraftIds: []uuid.UUID{},
-			CreatedAt: timestampValue(now.Add(-time.Hour + time.Duration(i)*time.Second)),
+			CreatedAt: timestampOf(now.Add(-time.Hour + time.Duration(i)*time.Second)),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +202,7 @@ func TestChatCompactsAcrossQuestions(t *testing.T) {
 	var mu sync.Mutex
 	var summaryCalls int
 	var asked [][]ai.Message
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if isSummaryRequest(messages) {
@@ -290,20 +291,13 @@ func TestChatCompactionSkippedWhenSummarizedMessageIsRewound(t *testing.T) {
 	var shop *optest.Shop
 	var token, conversationID string
 	var summaryCalls int
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if !isSummaryRequest(messages) {
 			return finalTurn("好的"), nil
 		}
 		summaryCalls++
 		// 第 41 条（序号 41，user）落在被摘要的部分里；撤回它会连同之后的消息一起删掉。
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		var messageID uuid.UUID
-		err := tx.QueryRow(context.Background(), `SELECT id FROM ai_conversation_messages WHERE conversation_id = $1 AND ordinal = 41`, uuid.MustParse(conversationID)).Scan(&messageID)
-		dbtest.Rollback(t, tx)
-		if err != nil {
-			t.Error(err)
-			return finalTurn("摘要"), nil
-		}
+		messageID := dbtest.QueryScalar[uuid.UUID](t, shop.Pool, shop.Res.TenantID, `SELECT id FROM ai_conversation_messages WHERE conversation_id = $1 AND ordinal = 41`, uuid.MustParse(conversationID))
 		shop.Call(t, token, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": messageID.String()}, 200)
 		return finalTurn("摘要：含已撤回的话"), nil
 	})
@@ -327,7 +321,7 @@ func TestChatCompactionSkippedWhenSummarizedMessageIsRewound(t *testing.T) {
 func TestChatCompactionFailureStoresFailureText(t *testing.T) {
 	var mu sync.Mutex
 	asked := 0
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := aitest.Func(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if isSummaryRequest(messages) {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -26,8 +25,8 @@ func TestPunchStoreAndReads(t *testing.T) {
 	p := manual(t, s, left, time.Date(2026, 6, 10, 10, 0, 0, 0, settings.Location))
 	s.Call(t, s.Owner, "void_punch", map[string]any{"id": p["id"], "reason": "错"}, 200)
 	other, id := otherStore(t, s)
-	reject(t, s.HTTPWithToken(t, s.Owner, "add_punch", map[string]any{"staff_id": id, "at": "2026-06-11T10:00:00+08:00", "reason": "漏打"}), 404, "not found")
-	reject(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", map[string]any{"staff_id": id, "business_date": "2026-06-11", "reason": "外出"}), 404, "not found")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "add_punch", map[string]any{"staff_id": id, "at": "2026-06-11T10:00:00+08:00", "reason": "漏打"}), 404, "not found")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", map[string]any{"staff_id": id, "business_date": "2026-06-11", "reason": "外出"}), 404, "not found")
 	foreign := s.HTTP(t, &other, "add_punch", map[string]any{"staff_id": id, "at": "2026-06-11T10:00:00+08:00", "reason": "漏打"})
 	if foreign.Status != 200 {
 		t.Fatal(foreign)
@@ -36,11 +35,11 @@ func TestPunchStoreAndReads(t *testing.T) {
 	if approval.Status != 200 {
 		t.Fatal(approval)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": foreign.Body["id"], "reason": "错"}), 404, "打卡不存在")
-	reject(t, s.HTTPWithToken(t, s.Owner, "revoke_attendance_approval", map[string]any{"id": approval.Body["id"]}), 404, "核准不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": foreign.Body["id"], "reason": "错"}), 404, "打卡不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "revoke_attendance_approval", map[string]any{"id": approval.Body["id"]}), 404, "核准不存在")
 	for _, ch := range s.Channels() {
 		for _, bad := range []uuid.UUID{id, uuid.New()} {
-			reject(t, ch.Call(t, s.MustCaller(s.Owner), "get_staff_attendance", map[string]any{"month": "2026-06", "staff_id": bad}), 404, "员工不存在")
+			optest.RequireRejected(t, ch.Call(t, s.MustCaller(s.Owner), "get_staff_attendance", map[string]any{"month": "2026-06", "staff_id": bad}), 404, "员工不存在")
 		}
 		r := ch.Call(t, s.MustCaller(token), "list_my_attendance", map[string]any{"month": "2026-06"})
 		if r.Status != 200 || len(r.Body["days"].([]any)) != 0 || r.Body["summary"].(map[string]any)["staff"].(map[string]any)["id"] != active.String() {
@@ -100,9 +99,7 @@ func TestApprovalOnlyHistory(t *testing.T) {
 	clock(s)
 	left, _ := s.Hire("仅核准", "010", "approval-only")
 	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": left}, 200)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO attendance_approvals (tenant_id,store_id,staff_id,business_date,reason,approved_by) VALUES ($1,$2,$3,'2026-06-11','补录',$4)", s.Res.TenantID, s.Res.StoreID, left, s.Res.OwnerID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "INSERT INTO attendance_approvals (tenant_id,store_id,staff_id,business_date,reason,approved_by) VALUES ($1,$2,$3,'2026-06-11','补录',$4)", s.Res.TenantID, s.Res.StoreID, left, s.Res.OwnerID)
 	rows := entries(t, s.Call(t, s.Owner, "list_attendance_summary", map[string]any{"month": "2026-06"}, 200))
 	for _, entry := range rows {
 		row := entry.(map[string]any)
@@ -123,18 +120,7 @@ func TestPunchQueryCount(t *testing.T) {
 	sh := create(t, s, "班", "09:00", "18:00")
 	assign(t, s, s.Res.OwnerID, sh["id"], day)
 	manual(t, s, s.Res.OwnerID, time.Date(2026, 6, 11, 10, 0, 0, 0, settings.Location))
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	app.SetNow(time.Date(2026, 6, 30, 20, 0, 0, 0, settings.Location))
 	caller := s.MustCaller(s.Owner)
 	counts := map[string]int64{}
@@ -157,12 +143,12 @@ func TestPunchQueryCount(t *testing.T) {
 				if op == "get_staff_attendance" {
 					args["staff_id"] = s.Res.OwnerID
 				}
-				counter.count.Store(0)
+				counter.Reset()
 				r := ch.Call(t, caller, op, args)
 				if r.Status != 200 {
 					t.Fatal(r)
 				}
-				count := counter.count.Load()
+				count := counter.Count()
 				key := ch.Name + op
 				if n == 1 {
 					counts[key] = count

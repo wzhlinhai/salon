@@ -56,7 +56,7 @@ func TestCommissionValidation(t *testing.T) {
 			r["cells"] = []any{cell()}
 			sc["rules"] = []any{r}
 			tc.change(sc, r)
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": d, "scheme": sc}), 409, tc.detail)
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": d, "scheme": sc}), 409, tc.detail)
 		})
 	}
 	for _, field := range []string{"percent", "fixed_amount"} {
@@ -73,7 +73,7 @@ func TestCommissionValidation(t *testing.T) {
 				} else {
 					sc["overrides"] = []any{map[string]any{"source": "item", "staff_id": s.Res.OwnerID, field: value}}
 				}
-				reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": d, "scheme": sc}), 422, "validation failed")
+				optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": d, "scheme": sc}), 422, "validation failed")
 			})
 		}
 	}
@@ -102,7 +102,7 @@ func TestCommissionSchemaEnums(t *testing.T) {
 			sc, r := emptyScheme(), rule("item")
 			sc["rules"] = []any{r}
 			tc.change(sc, r)
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 422, "validation failed")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 422, "validation failed")
 		})
 	}
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
@@ -143,18 +143,18 @@ func TestCommissionInvalidOverrideTargets(t *testing.T) {
 				}
 			}
 			sc["overrides"] = []any{o}
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "覆盖比例的目标必须且只能是员工、项目、员工×项目或岗位×类别：项目业绩")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "覆盖比例的目标必须且只能是员工、项目、员工×项目或岗位×类别：项目业绩")
 		})
 	}
 	sc, r := emptyScheme(), rule("sale")
 	sc["rules"] = []any{r}
 	sc["overrides"] = []any{map[string]any{"source": "sale", "position_id": position, "category_id": category, "percent": "10"}}
-	reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "销售业绩不能设置岗位×类别覆盖比例")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "销售业绩不能设置岗位×类别覆盖比例")
 	sc, r = emptyScheme(), rule("item")
 	sc["rules"] = []any{r}
 	duplicate := map[string]any{"source": "item", "position_id": position, "category_id": category, "percent": "10"}
 	sc["overrides"] = []any{duplicate, duplicate}
-	reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "覆盖比例的目标组合重复：项目业绩")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": sc}), 409, "覆盖比例的目标组合重复：项目业绩")
 }
 
 func TestCommissionPercentFormat(t *testing.T) {
@@ -166,7 +166,7 @@ func TestCommissionPercentFormat(t *testing.T) {
 			scheme, r := emptyScheme(), rule("item")
 			r["cells"] = []any{map[string]any{"percent": value}}
 			scheme["rules"] = []any{r}
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": scheme}), 422, "validation failed")
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": day, "scheme": scheme}), 422, "validation failed")
 		})
 	}
 }

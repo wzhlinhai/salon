@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -47,14 +48,14 @@ func auditCount(t *testing.T, s *optest.Shop, token string, d map[string]any) in
 
 func TestDraftConfirmReplayRunsOnce(t *testing.T) {
 	s := newIdempotentShop(t)
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	d := create(t, s.Shop, s.first)
 	first := call(t, s.Shop, s.first, "confirm_draft", confirmArgs(d)).Body
 	again := call(t, s.Shop, s.first, "confirm_draft", confirmArgs(d)).Body
 	if first["status"] != "confirmed" || again["status"] != "confirmed" || again["decided_by"] != first["decided_by"] || again["decided_at"] != first["decided_at"] || again["version"] != first["version"] {
 		t.Fatal(first, again)
 	}
-	if got := count(t, s.Shop, "customers"); got != customers+1 {
+	if got := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", ""); got != customers+1 {
 		t.Fatalf("customers = %d, want %d", got, customers+1)
 	}
 	if kinds := eventKinds(t, s.Shop, s.first, d); kinds["confirmed"] != 1 || kinds["created"] != 1 || len(kinds) != 2 {
@@ -70,12 +71,12 @@ func TestDraftConfirmReplayRunsOnce(t *testing.T) {
 
 func TestDraftConfirmReplayAfterModification(t *testing.T) {
 	s := newIdempotentShop(t)
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	d := create(t, s.Shop, s.first)
 	updated := call(t, s.Shop, s.first, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"name": "改后"}, "summary": "改后摘要"}).Body
 	call(t, s.Shop, s.first, "confirm_draft", confirmArgs(updated))
 	again := call(t, s.Shop, s.first, "confirm_draft", confirmArgs(updated)).Body
-	if again["status"] != "confirmed_modified" || count(t, s.Shop, "customers") != customers+1 || s.resolved.Load() != 1 {
+	if again["status"] != "confirmed_modified" || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers+1 || s.resolved.Load() != 1 {
 		t.Fatal(again, s.resolved.Load())
 	}
 	// 同一人拿着修改前的旧版本重来，不是同一个回复：照旧报错。
@@ -84,7 +85,7 @@ func TestDraftConfirmReplayAfterModification(t *testing.T) {
 
 func TestDraftConfirmConcurrentReplay(t *testing.T) {
 	s := newIdempotentShop(t)
-	customers := count(t, s.Shop, "customers")
+	customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	d := create(t, s.Shop, s.first)
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	if _, err := tx.Exec(context.Background(), "SELECT id FROM ai_drafts WHERE id=$1 FOR NO KEY UPDATE", d["id"]); err != nil {
@@ -106,7 +107,7 @@ func TestDraftConfirmConcurrentReplay(t *testing.T) {
 			t.Fatal("确认请求未返回")
 		}
 	}
-	if count(t, s.Shop, "customers") != customers+1 || s.resolved.Load() != 1 || eventKinds(t, s.Shop, s.first, d)["confirmed"] != 1 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers+1 || s.resolved.Load() != 1 || eventKinds(t, s.Shop, s.first, d)["confirmed"] != 1 {
 		t.Fatal("并发的重复确认执行了不止一次")
 	}
 }
@@ -169,14 +170,14 @@ func TestComposeConfirmReplayRunsEachStepOnce(t *testing.T) {
 		resolved.Add(1)
 		return nil
 	})
-	orders, customers := count(t, s.Shop, "orders"), count(t, s.Shop, "customers")
+	orders, customers := dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", ""), dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "")
 	d := s.draft(t, s.Owner, s.open(), customerStep("丙"))
 	first := call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body
 	again := call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d)).Body
 	if again["status"] != "confirmed" || again["decided_at"] != first["decided_at"] || len(stepsOf(t, again)) != 2 || stepsOf(t, again)[0]["result"] == nil {
 		t.Fatal(first, again)
 	}
-	if count(t, s.Shop, "orders") != orders+1 || count(t, s.Shop, "customers") != customers+1 || resolved.Load() != 1 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != orders+1 || dbtest.Count(t, s.Pool, s.Res.TenantID, "customers", "") != customers+1 || resolved.Load() != 1 {
 		t.Fatal("草稿组的步骤重复执行", resolved.Load())
 	}
 	if kinds := eventKinds(t, s.Shop, s.Owner, d); kinds["confirmed"] != 1 {

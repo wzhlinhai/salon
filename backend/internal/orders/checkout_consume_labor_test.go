@@ -1,13 +1,14 @@
 package orders_test
 
 import (
-	"context"
-	"github.com/wzhlinhai/salon/backend/internal/db"
-	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
+
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -244,16 +245,7 @@ func TestConsumeLaborQueryCount(t *testing.T) {
 	line := s.laborLine("10", nil)
 	c := s.countCard(line, "count", 11, 0)
 	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	app := optest.New(t, pool)
 	day := settings.Date(time.Now()).Format(time.DateOnly)
 	for i, ch := range app.Channels() {

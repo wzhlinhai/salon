@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -114,16 +115,19 @@ func finalTurn(text string) ai.Message {
 	return ai.Message{Role: ai.RoleAssistant, Content: text}
 }
 
-type allowingClassifier struct{}
-
-func (allowingClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
+func beforeFirstCall(inner ai.Model, before func()) ai.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if call == 1 {
+			before()
+		}
+		return inner.Chat(ctx, messages, tools)
+	})
 }
 
 func newRunner(shop *optest.Shop, model ai.Model) *storeai.Runner {
 	return &storeai.Runner{
 		Registry: shop.Registry, Model: func() ai.Model { return model },
-		Classifier: func() ai.Model { return allowingClassifier{} }, Logger: discardLogger(),
+		Classifier: func() ai.Model { return aitest.Const(`{"decision":"allow","done":true}`) }, Logger: discardLogger(),
 	}
 }
 
@@ -495,14 +499,14 @@ func TestEmployeeRemindMeRequiresOpenRequest(t *testing.T) {
 		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "body": "不该写"}),
 		finalTurn("结束"),
 	}}
-	runnerModel := &callbackModel{inner: model, before: func() {
+	runnerModel := beforeFirstCall(model, func() {
 		if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 			_, err := q.SetRequestCancelled(context.Background(), dbgen.SetRequestCancelledParams{ID: request.ID, StoreID: shop.Res.StoreID})
 			return err
 		}); err != nil {
 			t.Error(err)
 		}
-	}}
+	})
 	runOnce(t, shop, now, newRunner(shop, runnerModel).Run)
 	final := model.messages[len(model.messages)-1]
 	found := false

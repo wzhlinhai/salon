@@ -17,54 +17,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
-// funcModel 把函数当模型用：call 从 1 数起，messages 是这次发给模型的全部消息，tools 是这次的工具列表。
-type funcModel struct {
-	mu    sync.Mutex
-	calls int
-	sent  [][]ai.Message
-	tools [][]ops.Tool
-	reply func(ctx context.Context, call int, messages []ai.Message) (ai.Message, error)
-}
-
-func (m *funcModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	m.calls++
-	call := m.calls
-	m.sent = append(m.sent, slices.Clone(messages))
-	m.tools = append(m.tools, slices.Clone(tools))
-	m.mu.Unlock()
-	return m.reply(ctx, call, messages)
-}
-
-func (m *funcModel) callCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.calls
-}
-
-func (m *funcModel) request(call int) []ai.Message {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.sent[call-1]
-}
-
-func (m *funcModel) toolList(call int) []ops.Tool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.tools[call-1]
-}
-
-func script(turns ...ai.Message) *funcModel {
-	return &funcModel{reply: func(_ context.Context, call int, _ []ai.Message) (ai.Message, error) {
-		if call > len(turns) {
-			return ai.Message{}, fmt.Errorf("unexpected model call %d", call)
-		}
-		return turns[call-1], nil
-	}}
-}
+func script(turns ...ai.Message) *aitest.Model { return aitest.NewScript(turns...) }
 
 func delegateCall(id, task string) ai.Message {
 	raw, _ := json.Marshal(map[string]string{"task": task})
@@ -120,14 +77,14 @@ func (s *memStore) Save(_ context.Context, id uuid.UUID, messages []ai.Message, 
 
 // delegateRig 是 delegate 单元测试的公共装置：父模型、子模型、子运行里真正执行的只读工具。
 type delegateRig struct {
-	parent, child *funcModel
+	parent, child *aitest.Model
 	executed      []string
 	delegate      *ai.Delegate
 	results       []ai.ToolResult
 	records       []ai.ModelCall
 }
 
-func newRig(parent, child *funcModel) *delegateRig {
+func newRig(parent, child *aitest.Model) *delegateRig {
 	rig := &delegateRig{parent: parent, child: child}
 	rig.delegate = &ai.Delegate{
 		Model: child, System: "子运行说明",
@@ -184,7 +141,7 @@ func TestDelegateParentHistoryHoldsOnlyTheConclusion(t *testing.T) {
 			t.Fatalf("parent history holds sub run internals: %+v", message)
 		}
 	}
-	first := child.request(1)
+	first := child.Request(1).Messages
 	if first[0].Role != ai.RoleSystem || first[0].Content != "子运行说明" || len(first) != 2 || first[1].Role != ai.RoleUser || first[1].Content != "查本月和上月业绩，按项目比较" {
 		t.Fatalf("sub run first request = %+v, want system plus the task only", first)
 	}
@@ -201,13 +158,13 @@ func TestDelegateSubRunToolsAreReadToolsPlusLoopTools(t *testing.T) {
 	rig.run(t)
 
 	want := []string{"get_stats", ai.LoadSkillName, ai.ReadToolResultName, ai.CompactToolName}
-	if got := toolNames(child.toolList(1)); !slices.Equal(got, want) {
+	if got := toolNames(child.Request(1).Tools); !slices.Equal(got, want) {
 		t.Fatalf("sub run tools = %v, want %v", got, want)
 	}
 	if len(rig.executed) != 0 {
 		t.Fatalf("names outside the sub run tool list reached Execute: %v", rig.executed)
 	}
-	reply := child.request(3)
+	reply := child.Request(3).Messages
 	rejected := []string{reply[3].Content, reply[5].Content}
 	if rejected[0] != "工具不存在或不可用：compose_draft" || rejected[1] != "工具不存在或不可用：delegate" {
 		t.Fatalf("rejections = %v", rejected)
@@ -220,8 +177,8 @@ func TestDelegateAllowsThreeSubRunsPerRun(t *testing.T) {
 	rig := newRig(parent, child)
 	history := rig.run(t)
 
-	if child.callCount() != ai.MaxSubRuns {
-		t.Fatalf("sub run model calls = %d, want %d", child.callCount(), ai.MaxSubRuns)
+	if child.Calls() != ai.MaxSubRuns {
+		t.Fatalf("sub run model calls = %d, want %d", child.Calls(), ai.MaxSubRuns)
 	}
 	fourth := rig.results[3]
 	if want := "一次最多派 3 个子运行"; fourth.Err == nil || fourth.Err.Error() != want || fourth.Text != want {
@@ -238,7 +195,7 @@ func TestDelegateAllowsThreeSubRunsPerRun(t *testing.T) {
 
 func TestDelegateStopsAfterEightToolRoundsAndMarksIncomplete(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, messages []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if last := messages[len(messages)-1]; last.Role == ai.RoleUser && strings.Contains(last.Content, "已到查询上限") {
 			return assistant("只查到前几个项目：烫发下降最多。"), nil
 		}
@@ -247,8 +204,8 @@ func TestDelegateStopsAfterEightToolRoundsAndMarksIncomplete(t *testing.T) {
 	rig := newRig(parent, child)
 	history := rig.run(t)
 
-	if len(rig.executed) != ai.MaxSubRunRounds || child.callCount() != ai.MaxSubRunRounds+1 {
-		t.Fatalf("tool rounds = %d, model calls = %d, want %d and %d", len(rig.executed), child.callCount(), ai.MaxSubRunRounds, ai.MaxSubRunRounds+1)
+	if len(rig.executed) != ai.MaxSubRunRounds || child.Calls() != ai.MaxSubRunRounds+1 {
+		t.Fatalf("tool rounds = %d, model calls = %d, want %d and %d", len(rig.executed), child.Calls(), ai.MaxSubRunRounds, ai.MaxSubRunRounds+1)
 	}
 	if got, want := history[2].Content, "没查完：只查到前几个项目：烫发下降最多。"; got != want {
 		t.Fatalf("conclusion = %q, want %q", got, want)
@@ -257,7 +214,7 @@ func TestDelegateStopsAfterEightToolRoundsAndMarksIncomplete(t *testing.T) {
 
 func TestDelegateRefusesToolCallsAfterTheLimit(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		return statsCall(fmt.Sprint("c", call), call), nil
 	}}
 	rig := newRig(parent, child)
@@ -273,7 +230,7 @@ func TestDelegateRefusesToolCallsAfterTheLimit(t *testing.T) {
 
 func TestDelegateStopsOnRepeatedCallAndMarksIncomplete(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, messages []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if last := messages[len(messages)-1]; last.Role == ai.RoleUser && strings.Contains(last.Content, "已到查询上限") {
 			return assistant("只查到一次。"), nil
 		}
@@ -289,14 +246,14 @@ func TestDelegateStopsOnRepeatedCallAndMarksIncomplete(t *testing.T) {
 		t.Fatalf("conclusion = %q, want %q", got, want)
 	}
 	// 同一只读调用到第 3 次就软停：两次重复的调用都不执行，再加一次写结论的调用，共 4 次；不该一直查到轮数上限。
-	if child.calls != 4 {
-		t.Fatalf("sub-run model calls = %d, want 4 (stopped at the third repeat)", child.calls)
+	if child.Calls() != 4 {
+		t.Fatalf("sub-run model calls = %d, want 4 (stopped at the third repeat)", child.Calls())
 	}
 }
 
 func TestDelegateTimeoutHandsBackWhatWasFound(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(ctx context.Context, call int, messages []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(ctx context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if last := messages[len(messages)-1]; last.Role == ai.RoleUser && strings.Contains(last.Content, "已到查询上限") {
 			return assistant("时间不够，只查到一部分。"), nil
 		}
@@ -331,7 +288,7 @@ func TestDelegateConclusionIsCappedAtTwoThousandRunes(t *testing.T) {
 
 func TestDelegateModelErrorIsAToolResultAndParentContinues(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("子运行没成，我自己说一下。"))
-	child := &funcModel{reply: func(context.Context, int, []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, &ai.ModelError{Status: 400}
 	}}
 	rig := newRig(parent, child)
@@ -350,13 +307,13 @@ func TestDelegateStopsWhenParentContextIsCanceled(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	var childErr error
-	child := &funcModel{reply: func(ctx context.Context, _ int, _ []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(ctx context.Context, _ int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		close(started)
 		<-ctx.Done()
 		childErr = ctx.Err()
 		return ai.Message{}, ctx.Err()
 	}}
-	parent := &funcModel{reply: func(ctx context.Context, call int, _ []ai.Message) (ai.Message, error) {
+	parent := &aitest.Model{Handler: func(ctx context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return delegateCall("d1", "查"), nil
 		}
@@ -439,7 +396,7 @@ func TestDelegateCheckpointsEveryRoundAndEndsDone(t *testing.T) {
 
 func TestDelegateMarksFailedRunsInTheStore(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(context.Context, int, []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, &ai.ModelError{Status: 400}
 	}}
 	rig := newRig(parent, child)
@@ -471,8 +428,8 @@ func TestResumeUsesTheConclusionOfADoneSubRunWithoutCallingTheModel(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.callCount() != 0 {
-		t.Fatalf("sub run model calls = %d, want 0", child.callCount())
+	if child.Calls() != 0 {
+		t.Fatalf("sub run model calls = %d, want 0", child.Calls())
 	}
 	results := map[string]string{}
 	for _, message := range history {
@@ -504,7 +461,7 @@ func TestResumeContinuesARunningSubRunFromItsStoredMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent := child.request(1)
+	sent := child.Request(1).Messages
 	if len(sent) != 5 || sent[1].Content != "查本月" || sent[3].Content != `"第一批"` || sent[4].ToolCallID != "c2" || sent[4].Content != ai.InterruptedCallNotice {
 		t.Fatalf("resumed sub run request = %+v, want the stored messages plus the interrupted notice", sent)
 	}
@@ -526,7 +483,7 @@ func TestResumeOpensANewSubRunWhenNoneWasStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent := child.request(1); len(sent) != 2 || sent[1].Content != "查本月" {
+	if sent := child.Request(1).Messages; len(sent) != 2 || sent[1].Content != "查本月" {
 		t.Fatalf("new sub run request = %+v, want the task as the first user message", sent)
 	}
 	if history[len(history)-2].Content != "新查的结论" {
@@ -610,7 +567,7 @@ func TestResumeInsertsTheDelegateResultBeforeNewEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles := ""
-	for _, message := range parent.request(1)[1:] {
+	for _, message := range parent.Request(1).Messages[1:] {
 		roles += string(message.Role) + ":" + message.ToolCallID + " "
 	}
 	if want := "user: assistant: tool:s1 tool:d1 user: "; roles != want {
@@ -639,14 +596,14 @@ func TestResumeRefusesAReusedCallIdWithADifferentTask(t *testing.T) {
 	if !errors.As(rig.results[0].Err, &rule) {
 		t.Fatalf("error %T is not a rule error", rig.results[0].Err)
 	}
-	if child.callCount() != 0 {
-		t.Fatalf("sub run model calls = %d, want 0", child.callCount())
+	if child.Calls() != 0 {
+		t.Fatalf("sub run model calls = %d, want 0", child.Calls())
 	}
 }
 
 func TestDelegateIncompleteConclusionIgnoresEarlierRemarks(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好"))
-	child := &funcModel{reply: func(_ context.Context, call int, messages []ai.Message) (ai.Message, error) {
+	child := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if last := messages[len(messages)-1]; last.Role == ai.RoleUser && strings.Contains(last.Content, "已到查询上限") {
 			return assistant(""), nil
 		}
@@ -675,7 +632,7 @@ func TestDelegateSubRunToolFailureLogsTheCauseButShowsFixedText(t *testing.T) {
 	}
 	rig.run(t)
 
-	for _, message := range child.request(2) {
+	for _, message := range child.Request(2).Messages {
 		if strings.Contains(message.Content, "password") {
 			t.Fatalf("the model saw the raw error: %+v", message)
 		}

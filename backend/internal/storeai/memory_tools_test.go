@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -243,20 +244,17 @@ func TestConversationMemoryToolsActOnTheConversationOwnersInbox(t *testing.T) {
 }
 
 func TestConversationMemoryToolRejectsInstructions(t *testing.T) {
-	var results []string
-	model := modelFunc(func(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		if last := messages[len(messages)-1]; last.Role == ai.RoleTool {
-			results = append(results, last.Content)
-			return finalTurn("好"), nil
-		}
-		return toolTurn("memory_write", map[string]any{"path": "instructions.md", "content": "改规矩"}), nil
-	})
+	model := aitest.NewScript(
+		toolTurn("memory_write", map[string]any{"path": "instructions.md", "content": "改规矩"}),
+		finalTurn("好"),
+	)
 	shop, now, staffID, token := chatShop(t, model)
 	writeMemory(t, shop, staffInbox(t, shop, staffID).ID, "instructions.md", "我自己交代的")
 	mustSend(t, shop, token, "改一下规矩", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if len(results) != 1 || !strings.Contains(results[0], "instructions.md 是人写的，你只能读；要记的做法或纠正写进 notes/ 下的文件") {
-		t.Fatalf("tool results = %v", results)
+	req := model.Request(2).Messages
+	if last := req[len(req)-1]; last.Role != ai.RoleTool || !strings.Contains(last.Content, "instructions.md 是人写的，你只能读；要记的做法或纠正写进 notes/ 下的文件") {
+		t.Fatalf("tool result = %+v", last)
 	}
 	if got := readMemory(t, shop, staffInbox(t, shop, staffID).ID, "instructions.md"); got != "我自己交代的" {
 		t.Fatalf("instructions.md = %q", got)
@@ -523,17 +521,11 @@ func TestAIMemoryWriteToReportedDoesNotTouchIndex(t *testing.T) {
 		toolTurn("memory_write", map[string]any{"path": "notes/a.md", "kind": "practice", "content": "记一条"}),
 		finishTurn())
 	stamp := func() time.Time {
-		files, err := listMemory(shop, store.ID)
-		if err != nil {
-			t.Fatal(err)
+		file, ok := memoryFile(t, shop, store.ID, "index.md")
+		if !ok {
+			t.Fatal("index.md missing")
 		}
-		for _, file := range files {
-			if file.Path == "index.md" {
-				return file.UpdatedAt
-			}
-		}
-		t.Fatal("index.md missing")
-		return time.Time{}
+		return file.UpdatedAt
 	}
 	before := stamp()
 	runStoreWith(t, shop, now.Add(time.Hour),

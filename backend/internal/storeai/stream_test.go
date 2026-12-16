@@ -10,13 +10,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -25,16 +25,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
-
-// streamScript 是员工对话流式测试用的假模型：每一步先经 ctx 里的增量回调交出文字，再返回这一步的回复。
-type streamScript struct {
-	mu    sync.Mutex
-	steps []streamStep
-	calls int
-	// 第一次调用时模型看到的工具名和系统提示。
-	tools  []string
-	system string
-}
 
 type streamStep struct {
 	deltas []string
@@ -45,29 +35,21 @@ type streamStep struct {
 	err error
 }
 
-func (m *streamScript) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	if m.calls == 0 {
-		for _, tool := range tools {
-			m.tools = append(m.tools, tool.Name)
+// newStreamModel 是员工对话流式测试用的假模型：每一步先经 ctx 里的增量回调交出文字，再返回这一步的回复。
+func newStreamModel(steps ...streamStep) *aitest.Model {
+	return aitest.NewModel(func(ctx context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		step := steps[min(call-1, len(steps)-1)]
+		if onDelta := ai.DeltaFrom(ctx); onDelta != nil {
+			for _, text := range step.deltas {
+				onDelta(text)
+			}
 		}
-		if len(messages) > 0 && messages[0].Role == ai.RoleSystem {
-			m.system = messages[0].Content
+		time.Sleep(step.pause)
+		if step.err != nil {
+			return ai.Message{}, step.err
 		}
-	}
-	step := m.steps[min(m.calls, len(m.steps)-1)]
-	m.calls++
-	m.mu.Unlock()
-	if onDelta := ai.DeltaFrom(ctx); onDelta != nil {
-		for _, text := range step.deltas {
-			onDelta(text)
-		}
-	}
-	time.Sleep(step.pause)
-	if step.err != nil {
-		return ai.Message{}, step.err
-	}
-	return step.reply, nil
+		return step.reply, nil
+	})
 }
 
 // firstReadTool 是这位员工的对话里第一个读工具的名字和中文名。
@@ -132,13 +114,13 @@ func watchStream(t *testing.T, shop *optest.Shop, conversationID uuid.UUID) (res
 
 // 一次运行里：文字增量、开始调工具、再来的文字依次送出，最后是 done；done 到的时候回答已经在对话表里。
 func TestConversationStreamEventsInOrderAndDoneAfterSave(t *testing.T) {
-	model := &streamScript{}
-	shop, now, _, token := chatShop(t, model)
+	shop, now, _, token := chatShop(t, &scriptedModel{})
 	name, label := firstReadTool(shop, token)
-	model.steps = []streamStep{
-		{deltas: []string{"我先", "查一下"}, reply: toolTurn(name, map[string]any{})},
-		{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
-	}
+	model := newStreamModel(
+		streamStep{deltas: []string{"我先", "查一下"}, reply: toolTurn(name, map[string]any{})},
+		streamStep{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
+	)
+	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	result := watchStream(t, shop, uuid.MustParse(conversationID))
 	run := newRunner(shop, model).Run
@@ -170,14 +152,14 @@ func TestConversationStreamEventsInOrderAndDoneAfterSave(t *testing.T) {
 
 // 工具事件只有中文名：参数里的内容不会出现在任何事件里。
 func TestConversationStreamToolEventCarriesNoArguments(t *testing.T) {
-	model := &streamScript{}
-	shop, now, _, token := chatShop(t, model)
+	shop, now, _, token := chatShop(t, &scriptedModel{})
 	name, label := firstReadTool(shop, token)
 	const secret = "不该出现在流里的参数"
-	model.steps = []streamStep{
-		{reply: toolTurn(name, map[string]any{"q": secret})},
-		{reply: finalTurn("好")},
-	}
+	model := newStreamModel(
+		streamStep{reply: toolTurn(name, map[string]any{"q": secret})},
+		streamStep{reply: finalTurn("好")},
+	)
+	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	result := watchStream(t, shop, uuid.MustParse(conversationID))
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -232,7 +214,7 @@ func TestConversationRunIsNotBlockedByStreamSubscribers(t *testing.T) {
 		deltas[i] = "字"
 	}
 	for _, subscribed := range []bool{false, true} {
-		model := &streamScript{steps: []streamStep{{deltas: deltas, reply: finalTurn("答完了")}}}
+		model := newStreamModel(streamStep{deltas: deltas, reply: finalTurn("答完了")})
 		shop, now, _, token := chatShop(t, model)
 		conversationID, _ := mustSend(t, shop, token, "你好", nil)
 		var events <-chan aiconversations.StreamEvent
@@ -316,7 +298,7 @@ func TestConversationStreamOnlyForTheOwner(t *testing.T) {
 
 // 连上时会话不在排队或运行中，直接发 done 并结束。
 func TestConversationStreamNotPendingSendsDoneAtOnce(t *testing.T) {
-	model := &streamScript{steps: []streamStep{{reply: finalTurn("好")}}}
+	model := newStreamModel(streamStep{reply: finalTurn("好")})
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "你好", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -338,11 +320,8 @@ func readAll(resp *http.Response) (string, error) {
 	return string(body), err
 }
 
-// 排队中的会话连上后，运行产生的文字和 done 经 SSE 送到前端，done 之后流结束。
-func TestConversationStreamOverHTTPCarriesDeltasThenDone(t *testing.T) {
-	model := &streamScript{steps: []streamStep{{deltas: []string{"你", "好"}, reply: finalTurn("你好")}}}
-	shop, now, _, token := chatShop(t, model)
-	conversationID, _ := mustSend(t, shop, token, "在吗", nil)
+func readHTTPStreamDuringRun(t *testing.T, shop *optest.Shop, now time.Time, token, conversationID string, model ai.Model) string {
+	t.Helper()
 	resp := openStream(t, streamServer(t, shop), token, conversationID)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
@@ -356,12 +335,22 @@ func TestConversationStreamOverHTTPCarriesDeltasThenDone(t *testing.T) {
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	select {
 	case body := <-bodies:
-		want := "event: delta\ndata: {\"run_id\":\"R\",\"text\":\"你\"}\n\nevent: delta\ndata: {\"run_id\":\"R\",\"text\":\"好\"}\n\nevent: done\ndata: {\"outcome\":\"ok\",\"run_id\":\"R\"}\n\n"
-		if body = anyRunID(body); body != want {
-			t.Fatalf("body = %q, want %q", body, want)
-		}
+		return body
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stream did not end after done")
+		return ""
+	}
+}
+
+// 排队中的会话连上后，运行产生的文字和 done 经 SSE 送到前端，done 之后流结束。
+func TestConversationStreamOverHTTPCarriesDeltasThenDone(t *testing.T) {
+	model := newStreamModel(streamStep{deltas: []string{"你", "好"}, reply: finalTurn("你好")})
+	shop, now, _, token := chatShop(t, model)
+	conversationID, _ := mustSend(t, shop, token, "在吗", nil)
+	body := readHTTPStreamDuringRun(t, shop, now, token, conversationID, model)
+	want := "event: delta\ndata: {\"run_id\":\"R\",\"text\":\"你\"}\n\nevent: delta\ndata: {\"run_id\":\"R\",\"text\":\"好\"}\n\nevent: done\ndata: {\"outcome\":\"ok\",\"run_id\":\"R\"}\n\n"
+	if body = anyRunID(body); body != want {
+		t.Fatalf("body = %q, want %q", body, want)
 	}
 }
 
@@ -376,14 +365,13 @@ const (
 
 // 员工对话也带 plan_update 工具和计划清单说明；plan_update 不再另发 tool 事件，每次成功后流里发整份清单，出错的那次不发。
 func TestConversationRunOffersPlanUpdateAndStreamsPlans(t *testing.T) {
-	model := &streamScript{}
+	model := newStreamModel(
+		streamStep{reply: convPlanTurn(planArgs1)},
+		streamStep{reply: convPlanTurn(`{"items":[{"step":"","status":"done"}]}`)},
+		streamStep{reply: convPlanTurn(planArgs2)},
+		streamStep{deltas: []string{"好了"}, reply: finalTurn("好了")},
+	)
 	shop, now, _, token := chatShop(t, model)
-	model.steps = []streamStep{
-		{reply: convPlanTurn(planArgs1)},
-		{reply: convPlanTurn(`{"items":[{"step":"","status":"done"}]}`)},
-		{reply: convPlanTurn(planArgs2)},
-		{deltas: []string{"好了"}, reply: finalTurn("好了")},
-	}
 	conversationID, _ := mustSend(t, shop, token, "分几步办", nil)
 	result := watchStream(t, shop, uuid.MustParse(conversationID))
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -396,17 +384,18 @@ func TestConversationRunOffersPlanUpdateAndStreamsPlans(t *testing.T) {
 	if !sameStrings(w.events, want) {
 		t.Fatalf("events = %q, want %q", w.events, want)
 	}
-	if !slices.Contains(model.tools, "plan_update") {
-		t.Fatalf("tools the model saw = %v, want plan_update among them", model.tools)
+	req0 := model.Request(1)
+	if !slices.ContainsFunc(req0.Tools, func(t ops.Tool) bool { return t.Name == "plan_update" }) {
+		t.Fatalf("tools the model saw = %v, want plan_update among them", req0.Tools)
 	}
-	if !strings.Contains(model.system, "plan_update 列出步骤") {
-		t.Fatalf("system prompt lacks the plan guide: %q", model.system)
+	if len(req0.Messages) == 0 || !strings.Contains(req0.Messages[0].Content, "plan_update 列出步骤") {
+		t.Fatalf("system prompt lacks the plan guide: %+v", req0.Messages)
 	}
 }
 
 // 晚到的订阅者（前端等 send_ai_message 返回才订阅）先补上本轮已发的全部文字和最新清单，再接实时事件；done 之后补发的状态丢掉。
 func TestConversationStreamLateSubscriberGetsTextAndPlanOverHTTP(t *testing.T) {
-	model := &streamScript{steps: []streamStep{{reply: finalTurn("你好")}}}
+	model := newStreamModel(streamStep{reply: finalTurn("你好")})
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "在吗", nil)
 	id := uuid.MustParse(conversationID)
@@ -417,23 +406,12 @@ func TestConversationStreamLateSubscriberGetsTextAndPlanOverHTTP(t *testing.T) {
 	} {
 		aiconversations.PublishStream(id, event)
 	}
-	resp := openStream(t, streamServer(t, shop), token, conversationID)
-	bodies := make(chan string, 1)
-	go func() {
-		body, _ := readAll(resp)
-		bodies <- body
-	}()
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	select {
-	case body := <-bodies:
-		want := "event: delta\ndata: {\"run_id\":\"R\",\"text\":\"你好\"}\n\n" +
-			"event: plan\ndata: {\"items\":[{\"step\":\"问候\",\"status\":\"in_progress\"}],\"run_id\":\"R\"}\n\n" +
-			"event: done\ndata: {\"outcome\":\"ok\",\"run_id\":\"R\"}\n\n"
-		if body = anyRunID(body); body != want {
-			t.Fatalf("body = %q, want %q", body, want)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the stream did not end after done")
+	body := readHTTPStreamDuringRun(t, shop, now, token, conversationID, model)
+	want := "event: delta\ndata: {\"run_id\":\"R\",\"text\":\"你好\"}\n\n" +
+		"event: plan\ndata: {\"items\":[{\"step\":\"问候\",\"status\":\"in_progress\"}],\"run_id\":\"R\"}\n\n" +
+		"event: done\ndata: {\"outcome\":\"ok\",\"run_id\":\"R\"}\n\n"
+	if body = anyRunID(body); body != want {
+		t.Fatalf("body = %q, want %q", body, want)
 	}
 	// done 之后状态已丢：再订阅什么都补不到。
 	events, cancel := aiconversations.SubscribeStream(id)
@@ -488,35 +466,15 @@ func doneOf(t *testing.T, events []aiconversations.StreamEvent) (aiconversations
 	return done, body
 }
 
-// retryOnceModel 第一次调用交出半截文字后报 500（会被重试），之后正常回答。
-type retryOnceModel struct {
-	mu    sync.Mutex
-	calls int
-}
-
-func (m *retryOnceModel) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	m.calls++
-	first := m.calls == 1
-	m.mu.Unlock()
-	if onDelta := ai.DeltaFrom(ctx); onDelta != nil {
-		onDelta("半截")
-	}
-	if first {
-		return ai.Message{}, &ai.ModelError{Status: http.StatusInternalServerError}
-	}
-	return finalTurn("好了"), nil
-}
-
 // 同一轮的每个事件（delta、tool、reset、done）run_id 相同，同一会话的下一轮不同；reset 带本轮的 run_id。
 func TestConversationStreamRunIDIsPerAsk(t *testing.T) {
-	model := &streamScript{}
-	shop, now, _, token := chatShop(t, model)
+	shop, now, _, token := chatShop(t, &scriptedModel{})
 	name, _ := firstReadTool(shop, token)
-	model.steps = []streamStep{
-		{deltas: []string{"我先"}, reply: toolTurn(name, map[string]any{})},
-		{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
-	}
+	model := newStreamModel(
+		streamStep{deltas: []string{"我先"}, reply: toolTurn(name, map[string]any{})},
+		streamStep{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
+	)
+	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	id := uuid.MustParse(conversationID)
 	first := collectStream(t, id)
@@ -524,7 +482,10 @@ func TestConversationStreamRunIDIsPerAsk(t *testing.T) {
 	firstEvents := first()
 
 	// 第二轮：模型先报 500 触发重试（reset），再回答。
-	retry := &retryOnceModel{}
+	retry := newStreamModel(
+		streamStep{deltas: []string{"半截"}, err: &ai.ModelError{Status: http.StatusInternalServerError}},
+		streamStep{deltas: []string{"半截"}, reply: finalTurn("好了")},
+	)
 	shop.SetAIModel(retry)
 	mustSend(t, shop, token, "再说一遍", map[string]any{"conversation_id": conversationID})
 	second := collectStream(t, id)
@@ -566,7 +527,7 @@ func TestConversationStreamRunIDIsPerAsk(t *testing.T) {
 
 // done 的结果类型：普通回答 ok；这一轮起草了草稿是 drafts，编号和对话里存下的草稿一致。
 func TestConversationStreamDoneOutcomeOKAndDrafts(t *testing.T) {
-	model := &streamScript{steps: []streamStep{{reply: finalTurn("你好")}}}
+	model := newStreamModel(streamStep{reply: finalTurn("你好")})
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "在吗", nil)
 	id := uuid.MustParse(conversationID)
@@ -640,37 +601,26 @@ func TestConversationStreamDoneFailedCarriesStoredReason(t *testing.T) {
 
 // 订阅时不在运行：done 照旧直接发，outcome ok，没有 run_id；SSE 的每个事件都带 run_id，done 带 outcome。
 func TestConversationStreamSSEWireFormat(t *testing.T) {
-	model := &streamScript{steps: []streamStep{{deltas: []string{"你好"}, reply: finalTurn("你好")}}}
+	model := newStreamModel(streamStep{deltas: []string{"你好"}, reply: finalTurn("你好")})
 	shop, now, _, token := chatShop(t, model)
 	conversationID, _ := mustSend(t, shop, token, "在吗", nil)
-	resp := openStream(t, streamServer(t, shop), token, conversationID)
-	bodies := make(chan string, 1)
-	go func() {
-		body, _ := readAll(resp)
-		bodies <- body
-	}()
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	select {
-	case body := <-bodies:
-		runID := ""
-		for _, line := range strings.Split(body, "\n") {
-			if rest, ok := strings.CutPrefix(line, "data: "); ok {
-				var data map[string]any
-				if err := json.Unmarshal([]byte(rest), &data); err != nil {
-					t.Fatal(err)
-				}
-				got, _ := data["run_id"].(string)
-				if got == "" || runID != "" && got != runID {
-					t.Fatalf("data %s: run_id %q, want one non-empty run_id on every event", rest, got)
-				}
-				runID = got
+	body := readHTTPStreamDuringRun(t, shop, now, token, conversationID, model)
+	runID := ""
+	for _, line := range strings.Split(body, "\n") {
+		if rest, ok := strings.CutPrefix(line, "data: "); ok {
+			var data map[string]any
+			if err := json.Unmarshal([]byte(rest), &data); err != nil {
+				t.Fatal(err)
 			}
+			got, _ := data["run_id"].(string)
+			if got == "" || runID != "" && got != runID {
+				t.Fatalf("data %s: run_id %q, want one non-empty run_id on every event", rest, got)
+			}
+			runID = got
 		}
-		if !strings.Contains(body, `"outcome":"ok"`) || runID == "" {
-			t.Fatalf("body = %q, want a done with outcome ok", body)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the stream did not end after done")
+	}
+	if !strings.Contains(body, `"outcome":"ok"`) || runID == "" {
+		t.Fatalf("body = %q, want a done with outcome ok", body)
 	}
 }
 
@@ -698,16 +648,14 @@ func TestConversationStreamDoneFailedWhenSaveFails(t *testing.T) {
 	}
 }
 
-// 租约在运行中被别人拿走：这一轮的 done 是 ok（不是 failed），run_id 保留，别的 worker 会接手重跑。
-func TestConversationStreamDoneOKWhenLeaseIsLost(t *testing.T) {
+func assertStreamDoneOKWhenLeaseLost(t *testing.T, runErr error) {
+	t.Helper()
 	shop, now, _, token := chatShop(t, &scriptedModel{})
 	conversationID, _ := mustSend(t, shop, token, "你好", nil)
 	result := collectStream(t, uuid.MustParse(conversationID))
 	run := func(_ context.Context, in storeai.RunInput) (storeai.RunResult, error) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_token = gen_random_uuid() WHERE id = $1", in.Inbox.ID)
-		dbtest.Commit(t, tx)
-		return storeai.RunResult{}, nil
+		dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, "UPDATE ai_inboxes SET lease_token = gen_random_uuid() WHERE id = $1", in.Inbox.ID)
+		return storeai.RunResult{}, runErr
 	}
 	runOnce(t, shop, now, run)
 	events := result()
@@ -718,38 +666,25 @@ func TestConversationStreamDoneOKWhenLeaseIsLost(t *testing.T) {
 	if body["outcome"] != nil && body["outcome"] != "ok" || body["reason"] != nil || done.RunID == "" {
 		t.Fatalf("done = %+v %v, want outcome ok with the run_id kept", done, body)
 	}
+}
+
+// 租约在运行中被别人拿走：这一轮的 done 是 ok（不是 failed），run_id 保留，别的 worker 会接手重跑。
+func TestConversationStreamDoneOKWhenLeaseIsLost(t *testing.T) {
+	assertStreamDoneOKWhenLeaseLost(t, nil)
 }
 
 // 运行失败、但 failGroup 续租时发现租约已丢（失败说明没存进库，别的 worker 会重跑）：done 是 ok，不是 failed。
 func TestConversationStreamDoneOKWhenLeaseIsLostWhileFailing(t *testing.T) {
-	shop, now, _, token := chatShop(t, &scriptedModel{})
-	conversationID, _ := mustSend(t, shop, token, "你好", nil)
-	result := collectStream(t, uuid.MustParse(conversationID))
-	run := func(_ context.Context, in storeai.RunInput) (storeai.RunResult, error) {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_token = gen_random_uuid() WHERE id = $1", in.Inbox.ID)
-		dbtest.Commit(t, tx)
-		return storeai.RunResult{}, fmt.Errorf("boom")
-	}
-	runOnce(t, shop, now, run)
-	events := result()
-	if len(events) != 1 {
-		t.Fatalf("events = %+v, want exactly one done", events)
-	}
-	done, body := doneOf(t, events)
-	if body["outcome"] != nil && body["outcome"] != "ok" || body["reason"] != nil || done.RunID == "" {
-		t.Fatalf("done = %+v %v, want outcome ok with the run_id kept", done, body)
-	}
+	assertStreamDoneOKWhenLeaseLost(t, fmt.Errorf("boom"))
 }
 
 // 模型先流出一段文字再返回解析失败、重试后正常：事件流里有一个 reset，前面那段不进最终回复。
 func TestConversationStreamResetsOnAMalformedRetry(t *testing.T) {
-	model := &streamScript{}
+	model := newStreamModel(
+		streamStep{deltas: []string{"半截的话"}, err: &ai.ModelError{Err: ai.ErrMalformedResponse}},
+		streamStep{deltas: []string{"完整回答"}, reply: finalTurn("完整回答")},
+	)
 	shop, now, _, token := chatShop(t, model)
-	model.steps = []streamStep{
-		{deltas: []string{"半截的话"}, err: &ai.ModelError{Err: ai.ErrMalformedResponse}},
-		{deltas: []string{"完整回答"}, reply: finalTurn("完整回答")},
-	}
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	result := watchStream(t, shop, uuid.MustParse(conversationID))
 	runner := newRunner(shop, model)

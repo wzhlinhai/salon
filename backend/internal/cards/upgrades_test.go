@@ -2,14 +2,12 @@ package cards_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -355,10 +353,7 @@ func TestUpgradeRuleDatabaseProtections(t *testing.T) {
 		if e := tx.Rollback(context.Background()); e != nil {
 			t.Fatal(e)
 		}
-		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != tc.code {
-			t.Fatal(tc.sql, err)
-		}
+		dbtest.AssertSQLState(t, err, tc.code)
 	}
 }
 func TestTransferBalance(t *testing.T) {
@@ -452,9 +447,7 @@ func TestTransferScope(t *testing.T) {
 	caller := s.MustCaller(s.Owner)
 	caller.Permissions = perm.All()
 	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 	before := upgradeSnapshot(t, s)
 	for _, in := range []map[string]any{transfer(a["id"], b["id"]), transfer(b["id"], a["id"])} {
 		if r := s.HTTP(t, &caller, "transfer_card_balance", in); r.Status != 404 {
@@ -464,7 +457,7 @@ func TestTransferScope(t *testing.T) {
 	if upgradeSnapshot(t, s) != before {
 		t.Fatal("hidden customer transfer wrote rows")
 	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", other, caller.StaffID)
 	dbtest.Commit(t, tx)
 	if r := s.HTTP(t, &caller, "transfer_card_balance", transfer(a["id"], b["id"])); r.Status != 200 {
@@ -495,9 +488,7 @@ func TestUpgradeScopeAndAudit(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 	for _, ch := range s.Channels() {
 		r := ch.Call(t, caller, "list_card_upgrades", map[string]any{"card_id": card["id"]})
 		if r.Status != 200 || len(r.Body["entries"].([]any)) != 1 {
@@ -596,10 +587,8 @@ func TestMergeTransferOrderedLocks(t *testing.T) {
 	}
 	keep := s.call("create_customer", map[string]any{}, 200)["customer"].(map[string]any)["id"]
 	// 改动索引列再改回，避免 HOT 保留低卡的旧索引位置，使堆扫描及顾客索引都先遇高卡。
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE cards SET customer_id=$2 WHERE id=$1", low, keep)
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE cards SET customer_id=$2 WHERE id=$1", low, keep)
-	dbtest.Commit(t, tx)
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	dbtest.Exec(t, tx, "UPDATE cards SET customer_id=$2 WHERE id=$1", low, s.customer)
 	dbtest.Commit(t, tx)
 	assertSQL(t, s, `SELECT (array_agg(id))[1]=$2 FROM cards WHERE customer_id=$1`, s.customer, high)
@@ -757,9 +746,7 @@ func TestTransferAuditScope(t *testing.T) {
 	in["customer_id"] = other
 	b := s.call("open_card", in, 200)
 	s.call("transfer_card_balance", transfer(a["id"], b["id"]), 200)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, s.Res.OwnerID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, s.Res.OwnerID)
 	caller := s.MustCaller(s.Owner)
 	caller.Permissions = perm.All()
 	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}

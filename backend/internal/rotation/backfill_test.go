@@ -43,9 +43,7 @@ func TestBackfillCheckoutDoesNotAdvanceRotation(t *testing.T) {
 	orderID := s.backfillOrder()
 	// assign_turn 已拒绝补录单；用 SQL 构造“历史已关联”的状态，守住结账时的跳过。
 	s.assign(s.members[0], true, s.openFor(s.members[0], true, s.item))
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE rotation_turns SET serving_order_id=$1 WHERE queue_id=$2 AND staff_id=$3 AND business_date=$4", orderID, s.queue, s.members[0], settings.Date(s.Now()))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE rotation_turns SET serving_order_id=$1 WHERE queue_id=$2 AND staff_id=$3 AND business_date=$4", orderID, s.queue, s.members[0], settings.Date(s.Now()))
 	if got := s.entry(s.members[0]); got["status"] != "serving" || got["serving_order_id"] != orderID.String() {
 		t.Fatal(got)
 	}

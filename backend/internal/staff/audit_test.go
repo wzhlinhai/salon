@@ -10,11 +10,32 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
+
+func runLockedAudit(t *testing.T, s *shop, tx pgx.Tx, action string, args map[string]any, targetID uuid.UUID) map[string]any {
+	t.Helper()
+	done := make(chan optest.Result, 1)
+	go func() {
+		done <- s.HTTPWithToken(t, s.Owner, action, args)
+	}()
+	optest.AssertWaiting(t, s.Pool, done, 1)
+	dbtest.Commit(t, tx)
+	optest.WaitResult(t, done, http.StatusOK)
+	entries := s.call(s.Owner, "list_audit_log", map[string]any{"target_id": targetID}, http.StatusOK).Body["entries"].([]any)
+	if len(entries) == 0 {
+		t.Fatalf("missing %s audit log", action)
+	}
+	latest := entries[0].(map[string]any)
+	if latest["action"] != action {
+		t.Fatalf("latest audit entry = %v, want %s", latest, action)
+	}
+	return latest
+}
 
 func TestConcurrentStaffUpdatesKeepAuditBefore(t *testing.T) {
 	for _, tc := range []struct {
@@ -49,35 +70,8 @@ func TestConcurrentStaffUpdatesKeepAuditBefore(t *testing.T) {
 			if _, err := q.UpdateStaffProfile(ctx, dbgen.UpdateStaffProfileParams{ID: staffID, Name: "事务改名", Number: "002"}); err != nil {
 				t.Fatal(err)
 			}
-
-			done := make(chan optest.Result, 1)
-			go func() {
-				done <- s.HTTPWithToken(t, s.Owner, tc.action, args)
-			}()
-			dbtest.WaitForLockWait(t, s.Pool)
-			select {
-			case r := <-done:
-				t.Fatalf("%s finished with %d while the staff row was locked; want it to wait", tc.action, r.Status)
-			default:
-			}
-			if err := tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case r := <-done:
-				if r.Status != http.StatusOK {
-					t.Fatalf("%s = %d %v, want 200", tc.action, r.Status, r.Body)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("HTTP request did not finish within 10 seconds after commit")
-			}
-			entries := s.call(s.Owner, "list_audit_log", map[string]any{"target_id": staffID}, http.StatusOK).Body["entries"].([]any)
-			if len(entries) == 0 {
-				t.Fatal("missing staff audit log")
-			}
-			latest := entries[0].(map[string]any)
-			if latest["action"] != tc.action || latest["before"].(map[string]any)["name"] != "事务改名" {
-				t.Fatalf("latest audit entry = %v, want %s with before.name 事务改名", latest, tc.action)
+			if latest := runLockedAudit(t, s, tx, tc.action, args, staffID); latest["before"].(map[string]any)["name"] != "事务改名" {
+				t.Fatalf("latest audit entry = %v, want before.name 事务改名", latest)
 			}
 		})
 	}
@@ -96,35 +90,9 @@ func TestConcurrentRoleUpdatesKeepAuditBefore(t *testing.T) {
 	if n, err := q.RenameRole(ctx, dbgen.RenameRoleParams{ID: roleID, Name: "事务改名"}); err != nil || n != 1 {
 		t.Fatalf("RenameRole = %d, %v, want 1, nil", n, err)
 	}
-
-	done := make(chan optest.Result, 1)
-	go func() {
-		done <- s.HTTPWithToken(t, s.Owner, "update_role", map[string]any{"role_id": roleID, "name": "请求改名", "permissions": []any{}})
-	}()
-	dbtest.WaitForLockWait(t, s.Pool)
-	select {
-	case r := <-done:
-		t.Fatalf("update_role finished with %d while the role row was locked; want it to wait", r.Status)
-	default:
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case r := <-done:
-		if r.Status != http.StatusOK {
-			t.Fatalf("update_role = %d %v, want 200", r.Status, r.Body)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("HTTP request did not finish within 10 seconds after commit")
-	}
-	entries := s.call(s.Owner, "list_audit_log", map[string]any{"target_id": roleID}, http.StatusOK).Body["entries"].([]any)
-	if len(entries) == 0 {
-		t.Fatal("missing role audit log")
-	}
-	latest := entries[0].(map[string]any)
-	if latest["action"] != "update_role" || latest["before"].(map[string]any)["name"] != "事务改名" {
-		t.Fatalf("latest audit entry = %v, want update_role with before.name 事务改名", latest)
+	args := map[string]any{"role_id": roleID, "name": "请求改名", "permissions": []any{}}
+	if latest := runLockedAudit(t, s, tx, "update_role", args, roleID); latest["before"].(map[string]any)["name"] != "事务改名" {
+		t.Fatalf("latest audit entry = %v, want before.name 事务改名", latest)
 	}
 }
 
@@ -144,36 +112,7 @@ func TestConcurrentRoleAssignmentAndDeletionKeepAuditHolders(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-
-	done := make(chan optest.Result, 1)
-	go func() {
-		done <- s.HTTPWithToken(t, s.Owner, "delete_role", map[string]any{"role_id": roleID})
-	}()
-	dbtest.WaitForLockWait(t, s.Pool)
-	select {
-	case r := <-done:
-		t.Fatalf("delete_role finished with %d while the role row was locked; want it to wait", r.Status)
-	default:
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case r := <-done:
-		if r.Status != http.StatusOK {
-			t.Fatalf("delete_role = %d %v, want 200", r.Status, r.Body)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("HTTP request did not finish within 10 seconds after commit")
-	}
-	entries := s.call(s.Owner, "list_audit_log", map[string]any{"target_id": roleID}, http.StatusOK).Body["entries"].([]any)
-	if len(entries) == 0 {
-		t.Fatal("missing role audit log")
-	}
-	latest := entries[0].(map[string]any)
-	if latest["action"] != "delete_role" {
-		t.Fatalf("latest audit entry = %v, want delete_role", latest)
-	}
+	latest := runLockedAudit(t, s, tx, "delete_role", map[string]any{"role_id": roleID}, roleID)
 	holders := latest["before"].(map[string]any)["holders"]
 	want := []any{map[string]any{"id": staffID.String(), "name": "新持有人"}}
 	if !reflect.DeepEqual(holders, want) {

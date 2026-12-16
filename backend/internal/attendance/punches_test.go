@@ -96,7 +96,7 @@ func TestManualPunchAndApproval(t *testing.T) {
 	now := time.Date(2026, 6, 13, 20, 0, 0, 0, settings.Location)
 	s.SetNow(now)
 	p := manual(t, s, s.Res.OwnerID, time.Date(2026, 6, 12, 9, 10, 59, 0, settings.Location))
-	auditEntry(t, s, "punch", "add_punch", uuid.MustParse(p["id"].(string)), nil, p)
+	s.AssertAudit(t, "punch", "add_punch", uuid.MustParse(p["id"].(string)), nil, p)
 	if p["reason"] != "漏打" {
 		t.Fatal(p)
 	}
@@ -105,8 +105,8 @@ func TestManualPunchAndApproval(t *testing.T) {
 	}
 	args := map[string]any{"staff_id": s.Res.OwnerID, "business_date": "2026-06-12", "reason": " 外出 "}
 	a := s.Call(t, s.Owner, "approve_attendance", args, 200).Body
-	auditEntry(t, s, "attendance_approval", "approve_attendance", uuid.MustParse(a["id"].(string)), nil, a)
-	reject(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天已经核准过")
+	s.AssertAudit(t, "attendance_approval", "approve_attendance", uuid.MustParse(a["id"].(string)), nil, a)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天已经核准过")
 	if got := summary(t, s, s.Res.OwnerID); got["late_count"] != float64(0) || got["missing_count"] != float64(0) || got["approved_count"] != float64(1) || got["attendance_days"] != float64(1) {
 		t.Fatal(got)
 	}
@@ -118,8 +118,8 @@ func TestManualPunchAndApproval(t *testing.T) {
 	if err != nil || !revokedAt.Equal(now) {
 		t.Fatal(revoked, err)
 	}
-	auditEntry(t, s, "attendance_approval", "revoke_attendance_approval", uuid.MustParse(a["id"].(string)), a, revoked)
-	reject(t, s.HTTPWithToken(t, s.Owner, "revoke_attendance_approval", map[string]any{"id": a["id"]}), 409, "这次核准已撤销")
+	s.AssertAudit(t, "attendance_approval", "revoke_attendance_approval", uuid.MustParse(a["id"].(string)), a, revoked)
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "revoke_attendance_approval", map[string]any{"id": a["id"]}), 409, "这次核准已撤销")
 	if got := summary(t, s, s.Res.OwnerID); got["late_count"] != float64(1) || got["missing_count"] != float64(1) || got["approved_count"] != float64(0) {
 		t.Fatal(got)
 	}
@@ -131,11 +131,11 @@ func TestManualPunchAndApproval(t *testing.T) {
 	if d["late"] != false || d["missing"] != false || d["approval"] == nil || v["summary"].(map[string]any)["approved_count"] != float64(1) {
 		t.Fatal(v)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天已经核准过")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天已经核准过")
 	s.Call(t, s.Owner, "revoke_attendance_approval", map[string]any{"id": a["id"]}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天没有异常，不需要核准")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "approve_attendance", args), 409, "这一天没有异常，不需要核准")
 	voided := s.Call(t, s.Owner, "void_punch", map[string]any{"id": earlier["id"], "reason": " 重复 "}, 200).Body
-	auditEntry(t, s, "punch", "void_punch", uuid.MustParse(earlier["id"].(string)), earlier, voided)
+	s.AssertAudit(t, "punch", "void_punch", uuid.MustParse(earlier["id"].(string)), earlier, voided)
 	if voided["voided"] != true || voided["void_reason"] != "重复" {
 		t.Fatal(voided)
 	}
@@ -153,14 +153,14 @@ func TestManualPunchAndApproval(t *testing.T) {
 	if len(d["punches"].([]any)) != 3 {
 		t.Fatal(d)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": earlier["id"], "reason": "重复"}), 409, "这次补卡已作废")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": earlier["id"], "reason": "重复"}), 409, "这次补卡已作废")
 }
 
 func TestPunchRejections(t *testing.T) {
 	s := optest.OpenShop(t)
 	clock(s)
 	self := s.Call(t, s.Owner, "clock_in", map[string]any{}, 200).Body
-	reject(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": self["id"], "reason": "错"}), 409, "员工自己打的卡不能作废")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "void_punch", map[string]any{"id": self["id"], "reason": "错"}), 409, "员工自己打的卡不能作废")
 	for _, tc := range []struct {
 		op     string
 		args   map[string]any
@@ -176,7 +176,7 @@ func TestPunchRejections(t *testing.T) {
 		{"void_punch", map[string]any{"id": uuid.New(), "reason": "错"}, 404, "打卡不存在"},
 		{"revoke_attendance_approval", map[string]any{"id": uuid.New()}, 404, "核准不存在"},
 	} {
-		reject(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), tc.status, tc.detail)
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, tc.op, tc.args), tc.status, tc.detail)
 	}
 	left, _ := s.Hire("离职", "002", "left")
 	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": left}, 200)
@@ -200,7 +200,7 @@ func TestPunchGraceToday(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, n := range []int{-1, 61} {
-		reject(t, s.HTTPWithToken(t, s.Owner, "change_setting", map[string]any{"key": "attendance_grace_minutes", "value": n, "effective_from": "2026-06-12"}), 409, "考勤宽限分钟须为 0 到 60 的整数")
+		optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "change_setting", map[string]any{"key": "attendance_grace_minutes", "value": n, "effective_from": "2026-06-12"}), 409, "考勤宽限分钟须为 0 到 60 的整数")
 	}
 }
 
@@ -224,7 +224,7 @@ func TestPunchPermissionsAI(t *testing.T) {
 			if op == "clock_in" || op == "list_my_attendance" {
 				continue
 			}
-			reject(t, ch.Call(t, caller, op, args), 403, "permission denied")
+			optest.RequireRejected(t, ch.Call(t, caller, op, args), 403, "permission denied")
 		}
 		if r := ch.Call(t, caller, "list_my_attendance", inputs["list_my_attendance"]); r.Status != 200 || r.Body["summary"].(map[string]any)["staff"].(map[string]any)["id"] != caller.StaffID.String() {
 			t.Fatal(r)
@@ -234,7 +234,7 @@ func TestPunchPermissionsAI(t *testing.T) {
 	_, token = s.Hire("无权", "003", "none", uuid.MustParse(role["id"].(string)))
 	denied := s.MustCaller(token)
 	for _, op := range []string{"clock_in", "list_my_attendance"} {
-		reject(t, s.HTTP(t, &denied, op, inputs[op]), 403, "permission denied")
+		optest.RequireRejected(t, s.HTTP(t, &denied, op, inputs[op]), 403, "permission denied")
 	}
 	// 起草会试跑：作废要有真的打卡，核准要有异常的一天，撤销要有真的核准。
 	punch := manual(t, s, s.Res.OwnerID, time.Date(2026, 6, 11, 10, 0, 0, 0, settings.Location))

@@ -2,15 +2,11 @@ package catalog_test
 
 import (
 	"context"
-	"errors"
 	"reflect"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -150,50 +146,30 @@ func TestItemCategoryPermissionsAndDraft(t *testing.T) {
 	optest.RequireDraftCreated(t, r, reflect.DeepEqual(before, s.call("list_item_categories", map[string]any{}, 200)))
 }
 
-type categoryQueryCounter struct{ count atomic.Int64 }
-
-func (c *categoryQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.count.Add(1)
-	return ctx
-}
-
-func (*categoryQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestListItemCategoriesQueryCount(t *testing.T) {
 	s := open(t)
 	category := s.category("批量类别", 90, true)
 	in := input("批量项目一")
 	in["category_id"] = category["id"]
 	s.call("create_item", in, 200)
-	counter := &categoryQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	caller := s.MustCaller(s.Owner)
-	counter.count.Store(0)
+	counter.Reset()
 	if r := app.HTTP(t, &caller, "list_items", map[string]any{}); r.Status != 200 {
 		t.Fatal(r)
 	}
-	one := counter.count.Load()
+	one := counter.Count()
 	for i := range 5 {
 		next := input("批量项目" + string(rune('二'+i)))
 		next["category_id"] = category["id"]
 		s.call("create_item", next, 200)
 	}
-	counter.count.Store(0)
+	counter.Reset()
 	r := app.HTTP(t, &caller, "list_items", map[string]any{})
 	if r.Status != 200 || len(r.Body["items"].([]any)) != 6 {
 		t.Fatal(r)
 	}
-	if many := counter.count.Load(); many != one {
+	if many := counter.Count(); many != one {
 		t.Fatalf("queries grew: %d -> %d", one, many)
 	}
 }
@@ -215,9 +191,7 @@ func TestItemCategoryMigrationDown(t *testing.T) {
 	if err := s.Pool.QueryRow(context.Background(), "SELECT count(*) FROM audit_log WHERE target_kind='item_category'").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 	if err := s.Pool.QueryRow(context.Background(), "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('items','order_items','performance_entries') AND column_name IN ('category_id','category_ratio')").Scan(&n); err != nil || n != 4 {
 		t.Fatal(n, err)
 	}
@@ -242,8 +216,5 @@ func TestItemCategoryDatabaseProtections(t *testing.T) {
 	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	_, err := tx.Exec(context.Background(), `INSERT INTO item_categories(tenant_id,store_id,name) SELECT tenant_id,store_id,name FROM item_categories LIMIT 1`)
 	dbtest.Rollback(t, tx)
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != "23505" {
-		t.Fatal(err)
-	}
+	dbtest.AssertSQLState(t, err, "23505")
 }

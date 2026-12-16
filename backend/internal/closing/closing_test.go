@@ -546,12 +546,7 @@ func TestPreviewAmountOverflowFails(t *testing.T) {
 	f := open(t)
 	f.now("2026-10-01", 12)
 	card := f.openCard("1.00", "0.00", payment("cash", "1"))
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	var ledger uuid.UUID
-	if err := tx.QueryRow(t.Context(), `SELECT id FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, card["id"]).Scan(&ledger); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	ledger := dbtest.QueryScalar[uuid.UUID](t, f.Pool, f.Res.TenantID, `SELECT id FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, card["id"])
 	for range 2 {
 		if _, err := f.Pool.Exec(t.Context(), `INSERT INTO sale_payments(tenant_id,store_id,card_ledger_id,method,amount,business_date,created_by) VALUES($1,$2,$3,'cash',99999999.99,'2026-10-01',$4)`, f.Res.TenantID, f.Res.StoreID, ledger, f.Res.OwnerID); err != nil {
 			t.Fatal(err)

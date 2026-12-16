@@ -3,6 +3,7 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -351,25 +352,17 @@ func TestPayrollPrecheckFactsNeedPayrollManage(t *testing.T) {
 
 func TestPayrollPrecheckFactsQueryCountIsConstant(t *testing.T) {
 	s := openPrecheck(t)
-	counter := &revisitQueryCounter{}
-	cfg := s.Pool.Config().Copy()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	now := at("2026-11-27", 10, 0)
 	app.SetNow(now)
 	s.SetNow(now)
 	owner := s.MustCaller(s.Owner)
 	measure := func() int64 {
-		counter.n.Store(0)
+		counter.Reset()
 		if got := app.HTTP(t, &owner, "payroll_precheck_facts", map[string]any{"month": "2026-11"}); got.Status != 200 {
 			t.Fatalf("status %d", got.Status)
 		}
-		return counter.n.Load()
+		return counter.Count()
 	}
 	first, _ := s.Hire("计数一", "010", "count01", s.Role("发型师"))
 	s.punch(first, "2026-11-10", 9)
@@ -457,11 +450,7 @@ func TestEmployeeRunGetsPayrollMonthFactsAndTools(t *testing.T) {
 	if !strings.Contains(user, "2026-11") {
 		t.Fatalf("employee prompt lacks the month: %s", user)
 	}
-	names := []string{}
-	for _, tool := range model.tools[0] {
-		names = append(names, tool.Name)
-	}
-	if !strings.Contains(strings.Join(names, ","), "list_my_attendance") {
-		t.Fatalf("employee tools = %v", names)
+	if !slices.Contains(model.toolNames(0), "list_my_attendance") {
+		t.Fatalf("employee tools = %v", model.toolNames(0))
 	}
 }

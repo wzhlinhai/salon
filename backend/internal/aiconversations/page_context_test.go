@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -52,7 +53,7 @@ func TestPageContextNamesTheCustomerOnScreen(t *testing.T) {
 	onScreen := ids[1]
 	const words = "给她开个剪发，阿峰做"
 	var page string
-	model := &fakeModel{reply: func(n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, n int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if n == 1 {
 			page = pageMessage(t, messages, words)
 			args, _ := json.Marshal(map[string]any{
@@ -89,7 +90,7 @@ func TestPageContextNamesTheCustomerOnScreen(t *testing.T) {
 func TestPageContextDropsWhatTheCallerCannotSee(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
-	model := &fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, _ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}}
@@ -129,7 +130,7 @@ func TestSystemPromptExplainsThePagePrefix(t *testing.T) {
 func TestPageContextNeedsTheReadPermission(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
-	model := &fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, _ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}}
@@ -204,7 +205,7 @@ func asOwner(t *testing.T, s *optest.Shop) func(op string, args map[string]any) 
 func TestPageContextStaysInItsOwnStore(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
-	s.SetAIModel(&fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(_ context.Context, _ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}})
@@ -244,7 +245,7 @@ func TestPageContextStaysInItsOwnStore(t *testing.T) {
 func TestPageContextKeepsTheSelfScopeOfAppointments(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
-	s.SetAIModel(&fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(_ context.Context, _ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}})
@@ -273,7 +274,7 @@ func TestPageContextKeepsTheSelfScopeOfAppointments(t *testing.T) {
 func TestPageContextLeavesOutAnOverlongName(t *testing.T) {
 	s := optest.OpenShop(t)
 	var asked []ai.Message
-	s.SetAIModel(&fakeModel{reply: func(_ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(_ context.Context, _ int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		asked = messages
 		return ai.Message{Role: ai.RoleAssistant, Content: "好的。"}, nil
 	}})

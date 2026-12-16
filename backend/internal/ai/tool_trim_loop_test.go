@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
 var deferredDraft = ops.Tool{Name: "draft_x", Description: "起草 X", Parameters: map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}}, Draft: true}
 
 // runDeferredLoop 跑一遍 Loop：工具列表是 own_tool 加 tool_search，draft_x 是按需取用的起草工具（Execute 记下执行过的调用）。
-func runDeferredLoop(t *testing.T, run *ai.MCPRun, model *funcModel, history []ai.Message) (out []ai.Message, executed []string) {
+func runDeferredLoop(t *testing.T, run *ai.MCPRun, model *aitest.Model, history []ai.Message) (out []ai.Message, executed []string) {
 	t.Helper()
 	if history == nil {
 		history = []ai.Message{{Role: ai.RoleUser, Content: "查一下"}}
@@ -48,14 +49,14 @@ func TestToolSearchFetchesDeferredDraftAndMCPTools(t *testing.T) {
 	)
 	history, executed := runDeferredLoop(t, run, model, nil)
 	base := []string{"own_tool", ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName}
-	if got := toolNames(model.toolList(1)); !slices.Equal(got, base) {
+	if got := toolNames(model.Request(1).Tools); !slices.Equal(got, base) {
 		t.Fatalf("first round tools = %v, want %v", got, base)
 	}
 	want := append(slices.Clone(base), "draft_x", "mcp__fake__hair_trends")
-	if got := toolNames(model.toolList(3)); !slices.Equal(got, want) {
+	if got := toolNames(model.Request(3).Tools); !slices.Equal(got, want) {
 		t.Fatalf("tools after the fetch = %v, want %v", got, want)
 	}
-	if got := toolNames(model.toolList(4)); !slices.Equal(got, want) {
+	if got := toolNames(model.Request(4).Tools); !slices.Equal(got, want) {
 		t.Fatalf("a second fetch changed the list: %v", got)
 	}
 	results := toolResults(history)
@@ -94,7 +95,7 @@ func TestDeferredDraftToolsAreRestoredFromHistoryOnResume(t *testing.T) {
 	}
 	model := script(toolCall("c1", "draft_x", `{}`), assistant("好"))
 	_, executed := runDeferredLoop(t, nil, model, history)
-	if got := toolNames(model.toolList(1)); !slices.Equal(got, []string{"own_tool", ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName, "draft_x"}) {
+	if got := toolNames(model.Request(1).Tools); !slices.Equal(got, []string{"own_tool", ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName, "draft_x"}) {
 		t.Fatalf("resumed tools = %v", got)
 	}
 	if !slices.Equal(executed, []string{"draft_x"}) {
@@ -123,7 +124,7 @@ func TestDeferredDraftToolsResumeInOriginalOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"own_tool", ai.ToolSearchName, ai.ReadToolResultName, ai.CompactToolName, "draft_y", "draft_x"}
-	if got := toolNames(model.toolList(1)); !slices.Equal(got, want) {
+	if got := toolNames(model.Request(1).Tools); !slices.Equal(got, want) {
 		t.Fatalf("resumed tools = %v, want %v", got, want)
 	}
 }

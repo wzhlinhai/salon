@@ -3,6 +3,7 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -15,9 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -92,11 +91,7 @@ func createDigestOrderDay(t *testing.T, shop *optest.Shop, day string) string {
 		"labor_fee_amount": nil, "labor_fee_percent": nil, "positions": []any{}, "level_prices": []any{},
 	}, 200).Body["id"].(string))
 	customer := uuid.MustParse(shop.Call(t, shop.Owner, "create_customer", map[string]any{"name": "汇总顾客", "phone": "13800138000"}, 200).Body["customer"].(map[string]any)["id"].(string))
-	d, err := time.ParseInLocation("2006-01-02", day, settings.Location)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shop.SetNow(time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, settings.Location))
+	shop.SetNow(at(day, 12, 0))
 	order := shop.Call(t, shop.Owner, "open_order", map[string]any{
 		"customer_id": customer, "gender": "female", "designated": false,
 		"items": []any{map[string]any{"item_id": item, "staff": []any{}}},
@@ -111,15 +106,41 @@ func createDigestOrderDay(t *testing.T, shop *optest.Shop, day string) string {
 func createDigestBusinessDay(t *testing.T, shop *optest.Shop, day string, cash string) string {
 	t.Helper()
 	orderID := createDigestOrderDay(t, shop, day)
-	d, err := time.ParseInLocation("2006-01-02", day, settings.Location)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shop.SetNow(time.Date(d.Year(), d.Month(), d.Day()+1, 8, 0, 0, 0, settings.Location))
+	shop.SetNow(at(day, 8, 0).AddDate(0, 0, 1))
 	shop.Call(t, shop.Owner, "close_day", map[string]any{
 		"date": day, "cash_counted": cash, "unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0", "note": nil,
 	}, 200)
 	return orderID
+}
+
+func setupOwnerDailyDigest(t *testing.T, queuedCount int) (*optest.Shop, time.Time, dbgen.AiInbox, []dbgen.AiOutbox) {
+	t.Helper()
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	shop.SetNow(now)
+	var queued []dbgen.AiOutbox
+	if queuedCount > 0 {
+		queued = digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", queuedCount)
+	}
+	inbox := staffInbox(t, shop, shop.Res.OwnerID)
+	return shop, now, inbox, queued
+}
+
+func assertSendDigestRejected(t *testing.T, shop *optest.Shop, now time.Time, inbox dbgen.AiInbox, body, wantErr string) {
+	t.Helper()
+	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
+	model := &scriptedModel{turns: []ai.Message{
+		toolTurn("send_digest", map[string]any{"body": body}),
+		finalTurn("不发"),
+	}}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
+		t.Fatalf("digest rows = %+v", rows)
+	}
+	tools := sessionToolMessages(t, shop, inbox.ID)
+	if len(tools) != 1 || !strings.Contains(tools[0], wantErr) {
+		t.Fatalf("tool results = %v, want %q", tools, wantErr)
+	}
 }
 
 func TestDigestDailySendsOneAndListHidesAttached(t *testing.T) {
@@ -152,10 +173,10 @@ func TestDigestDailySendsOneAndListHidesAttached(t *testing.T) {
 		t.Fatalf("closing = %v", closing)
 	}
 	tools := model.toolNames(0)
-	if !containsString(tools, "send_digest") || !containsString(tools, "finish") || containsString(tools, "remind_me") {
+	if !slices.Contains(tools, "send_digest") || !slices.Contains(tools, "finish") || slices.Contains(tools, "remind_me") {
 		t.Fatalf("digest tools = %v", tools)
 	}
-	if containsString(tools, ai.LoadSkillName) || strings.Contains(model.systemPrompt(), "技能目录") {
+	if slices.Contains(tools, ai.LoadSkillName) || strings.Contains(model.systemPrompt(), "技能目录") {
 		t.Fatalf("digest run has load_skill or a skill catalog: %v", tools)
 	}
 	digests := digestRows(t, shop, shop.Res.OwnerID)
@@ -324,13 +345,8 @@ func TestDigestAttachSkipsWithdrawn(t *testing.T) {
 	})
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	withdrawn := false
 	model := &scriptedModel{turns: []ai.Message{toolTurn("send_digest", map[string]any{"body": "只带还排队的通知。"})}}
-	modelBeforeSend := &callbackModel{inner: model, before: func() {
-		if withdrawn {
-			return
-		}
-		withdrawn = true
+	modelBeforeSend := beforeFirstCall(model, func() {
 		if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 			return q.WithdrawOutbox(context.Background(), dbgen.WithdrawOutboxParams{
 				Now: pgtype.Timestamptz{Time: now, Valid: true}, StoreID: shop.Res.StoreID, SubjectKind: first.SubjectKind, SubjectID: first.SubjectID,
@@ -338,7 +354,7 @@ func TestDigestAttachSkipsWithdrawn(t *testing.T) {
 		}); err != nil {
 			t.Error(err)
 		}
-	}}
+	})
 	runOnce(t, shop, now, newRunner(shop, modelBeforeSend).Run)
 	digests := digestRows(t, shop, shop.Res.OwnerID)
 	if len(digests) != 1 {
@@ -436,24 +452,8 @@ func TestDigestEventRetryCannotSendAgain(t *testing.T) {
 }
 
 func TestSendDigestRejectsPhone(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
-	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("send_digest", map[string]any{"body": "联系 13800138000"}),
-		finalTurn("不发"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
-		t.Fatalf("digest rows = %+v", rows)
-	}
-	tools := sessionToolMessages(t, shop, inbox.ID)
-	if len(tools) != 1 || !strings.Contains(tools[0], "汇总里不能写手机号") {
-		t.Fatalf("tool results = %v", tools)
-	}
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
+	assertSendDigestRejected(t, shop, now, inbox, "联系 13800138000", "汇总里不能写手机号")
 }
 
 func TestDigestInactiveRecipientFinishesWithoutModel(t *testing.T) {
@@ -475,41 +475,14 @@ func TestDigestInactiveRecipientFinishesWithoutModel(t *testing.T) {
 	}
 }
 
-type callbackModel struct {
-	inner  ai.Model
-	before func()
-	once   bool
-}
-
-func (m *callbackModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if !m.once {
-		m.once = true
-		m.before()
-	}
-	return m.inner.Chat(ctx, messages, tools)
-}
-
-func containsString(items []string, want string) bool {
-	for _, item := range items {
-		if item == want {
-			return true
-		}
-	}
-	return false
-}
-
 func sessionToolMessages(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []string {
 	t.Helper()
 	sessions := allSessions(t, shop, inboxID)
 	if len(sessions) == 0 {
 		t.Fatal("no sessions")
 	}
-	var messages []ai.Message
-	if err := json.Unmarshal(sessions[len(sessions)-1].Messages, &messages); err != nil {
-		t.Fatal(err)
-	}
 	out := []string{}
-	for _, message := range messages {
+	for _, message := range sessionMessages(t, sessions[len(sessions)-1].Messages) {
 		if message.Role == ai.RoleTool {
 			out = append(out, message.Content)
 		}
@@ -518,32 +491,12 @@ func sessionToolMessages(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []s
 }
 
 func TestSendDigestRejectsLongBody(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
-	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("send_digest", map[string]any{"body": strings.Repeat("字", 201)}),
-		finalTurn("不发"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
-		t.Fatalf("digest rows = %+v", rows)
-	}
-	tools := sessionToolMessages(t, shop, inbox.ID)
-	if len(tools) != 1 || !strings.Contains(tools[0], "汇总正文须为 1 到 200 字") {
-		t.Fatalf("tool results = %v", tools)
-	}
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
+	assertSendDigestRejected(t, shop, now, inbox, strings.Repeat("字", 201), "汇总正文须为 1 到 200 字")
 }
 
 func TestDigestToolsAreExactlySendAndFinish(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	model := &scriptedModel{turns: []ai.Message{toolTurn("send_digest", map[string]any{"body": "今天有通知。"})}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -552,17 +505,13 @@ func TestDigestToolsAreExactlySendAndFinish(t *testing.T) {
 	if strings.Join(tools, ",") != "finish,send_digest" {
 		t.Fatalf("digest tools = %v", tools)
 	}
-	if containsString(tools, ai.ReadToolResultName) || containsString(tools, ai.CompactToolName) || containsString(tools, ai.DelegateName) {
+	if slices.Contains(tools, ai.ReadToolResultName) || slices.Contains(tools, ai.CompactToolName) || slices.Contains(tools, ai.DelegateName) {
 		t.Fatalf("digest run offers loop tools or delegate: %v", tools)
 	}
 }
 
 func TestDigestFinishForcesClosed(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	queued := digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
+	shop, now, inbox, queued := setupOwnerDailyDigest(t, 1)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("finish", map[string]any{"status": "waiting", "waiting_for": "等别人"}),
@@ -583,14 +532,11 @@ func TestDigestFinishForcesClosed(t *testing.T) {
 }
 
 func TestDigestMasksPhonesInUserPayload(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 0)
 	putReminder(t, shop, now.Add(-time.Hour), storeai.PutReminderInput{
 		StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID, Tier: "daily",
 		Subject: uniqueSubject("coupon_redemption"), Body: "顾客电话 13800138000 要回访",
 	})
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	model := &scriptedModel{turns: []ai.Message{toolTurn("send_digest", map[string]any{"body": "今天有通知。"})}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -612,41 +558,12 @@ func TestSendDigestRejectsInventedNumber(t *testing.T) {
 		StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID, Tier: "daily",
 		Subject: uniqueSubject("coupon_redemption"), Body: "2张券未关联",
 	})
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
-	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("send_digest", map[string]any{"body": "昨日现金差额 -99.00 元。"}),
-		finalTurn("不发"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
-		t.Fatalf("digest rows = %+v", rows)
-	}
-	tools := sessionToolMessages(t, shop, inbox.ID)
-	if len(tools) != 1 || !strings.Contains(tools[0], "汇总里不能写事实里没有的数字") {
-		t.Fatalf("tool results = %v", tools)
-	}
+	assertSendDigestRejected(t, shop, now, staffInbox(t, shop, shop.Res.OwnerID), "昨日现金差额 -99.00 元。", "汇总里不能写事实里没有的数字")
 }
 
 func TestSendDigestRejectsChineseQuantity(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	shop.SetNow(now)
-	digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 1)
-	inbox := staffInbox(t, shop, shop.Res.OwnerID)
-	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("send_digest", map[string]any{"body": "三万元待核。"}),
-		finalTurn("不发"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-	if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
-		t.Fatalf("digest rows = %+v", rows)
-	}
-	tools := sessionToolMessages(t, shop, inbox.ID)
-	if len(tools) != 1 || !strings.Contains(tools[0], "汇总里的数量请用阿拉伯数字") {
-		t.Fatalf("tool results = %v", tools)
-	}
+	shop, now, inbox, _ := setupOwnerDailyDigest(t, 1)
+	assertSendDigestRejected(t, shop, now, inbox, "三万元待核。", "汇总里的数量请用阿拉伯数字")
 }
 
 func TestSendDigestAcceptsFactNumbersAndDates(t *testing.T) {
@@ -742,9 +659,9 @@ func TestSendDigestSkipsInactiveStaff(t *testing.T) {
 	inbox := staffInbox(t, shop, staff)
 	digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 	inner := &scriptedModel{turns: []ai.Message{toolTurn("send_digest", map[string]any{"body": "今天有通知。"})}}
-	model := &callbackModel{inner: inner, before: func() {
+	model := beforeFirstCall(inner, func() {
 		shop.Call(t, shop.Owner, "deactivate_staff", map[string]any{"staff_id": staff}, 200)
-	}}
+	})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	if inner.calls != 1 {
 		t.Fatalf("model calls = %d", inner.calls)
@@ -876,11 +793,7 @@ func TestRunRejectsMixedDigestAndRequestEvents(t *testing.T) {
 
 func TestSendDigestAcceptsNotificationCount(t *testing.T) {
 	t.Run("count allowed", func(t *testing.T) {
-		shop := open(t)
-		now := at("2026-11-27", 10, 0)
-		shop.SetNow(now)
-		digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 2)
-		inbox := staffInbox(t, shop, shop.Res.OwnerID)
+		shop, now, inbox, _ := setupOwnerDailyDigest(t, 2)
 		digestEvent(t, shop, inbox, now, storeai.DigestDaily)
 		model := &scriptedModel{turns: []ai.Message{toolTurn("send_digest", map[string]any{"body": "今天有2条通知。"})}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
@@ -890,23 +803,7 @@ func TestSendDigestAcceptsNotificationCount(t *testing.T) {
 	})
 
 	t.Run("other count rejected", func(t *testing.T) {
-		shop := open(t)
-		now := at("2026-11-27", 10, 0)
-		shop.SetNow(now)
-		digestQueue(t, shop, now.Add(-time.Hour), shop.Res.OwnerID, "daily", 2)
-		inbox := staffInbox(t, shop, shop.Res.OwnerID)
-		digestEvent(t, shop, inbox, now, storeai.DigestDaily)
-		model := &scriptedModel{turns: []ai.Message{
-			toolTurn("send_digest", map[string]any{"body": "今天有3条通知。"}),
-			finalTurn("不发"),
-		}}
-		runOnce(t, shop, now, newRunner(shop, model).Run)
-		if rows := digestRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
-			t.Fatalf("digest rows = %+v", rows)
-		}
-		tools := sessionToolMessages(t, shop, inbox.ID)
-		if len(tools) != 1 || !strings.Contains(tools[0], "汇总里不能写事实里没有的数字") {
-			t.Fatalf("tool results = %v", tools)
-		}
+		shop, now, inbox, _ := setupOwnerDailyDigest(t, 2)
+		assertSendDigestRejected(t, shop, now, inbox, "今天有3条通知。", "汇总里不能写事实里没有的数字")
 	})
 }

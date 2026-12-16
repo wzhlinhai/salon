@@ -49,7 +49,7 @@ type limitFixture struct {
 // newLimitFixture 开一家店并设每日上限为 yuan 元；返回的 now 是限制器的时钟，测试直接改它来推进时间。
 func newLimitFixture(t *testing.T, yuan int) *limitFixture {
 	t.Helper()
-	f := &limitFixture{shop: optest.OpenShop(t), now: at("2026-11-27", 10, 0)}
+	f := &limitFixture{shop: optest.OpenShop(t), now: optest.At("2026-11-27", 10, 0)}
 	f.shop.SetNow(f.now)
 	f.shop.Call(t, f.shop.Owner, "change_setting", map[string]any{"key": "ai_daily_cost_limit_yuan", "value": yuan, "effective_from": "2026-11-27"}, 200)
 	f.limiter = aiusage.NewLimiter(limitPrices(t), func() time.Time { return f.now })
@@ -155,14 +155,14 @@ func TestLimiterIgnoresModelsWithoutAPrice(t *testing.T) {
 // 跨过营业日终点重新计：昨天花满不影响今天；今天的账从营业日起点算。缓存不到一分钟，也必须因跨日而刷新。
 func TestLimiterStartsOverEachBusinessDay(t *testing.T) {
 	f := newLimitFixture(t, 10)
-	f.now = at("2026-11-27", 23, 59).Add(50 * time.Second)
+	f.now = optest.At("2026-11-27", 23, 59).Add(50 * time.Second)
 	f.spend(t, f.now.Add(-time.Minute), limitModel, 10)
 	inner := &namedModel{name: limitModel, input: 1_000_000}
 	model := f.model(inner)
 	if _, err := model.Chat(context.Background(), nil, nil); err == nil {
 		t.Fatal("the limit was reached but the call went through")
 	}
-	f.now = at("2026-11-28", 0, 0).Add(5 * time.Second) // 15 秒后：缓存没过期，但已跨过营业日终点（默认 00:00）
+	f.now = optest.At("2026-11-28", 0, 0).Add(5 * time.Second) // 15 秒后：缓存没过期，但已跨过营业日终点（默认 00:00）
 	if _, err := model.Chat(context.Background(), nil, nil); err != nil {
 		t.Fatalf("a new business day must count from zero: %v", err)
 	}
@@ -195,13 +195,13 @@ func TestLimiterRefreshesAfterAMinute(t *testing.T) {
 // 新建的限制器（模拟进程重启）从库里把当天已花的钱算回来。
 func TestLimiterLoadsTheDaysSpendFromTheDatabase(t *testing.T) {
 	f := newLimitFixture(t, 10)
-	f.spend(t, at("2026-11-27", 0, 0), limitModel, 6)
+	f.spend(t, optest.At("2026-11-27", 0, 0), limitModel, 6)
 	f.spend(t, f.now.Add(-time.Minute), limitModel, 4)
 	_, err := f.model(&namedModel{name: limitModel}).Chat(context.Background(), nil, nil)
 	requireDailyLimit(t, err, 10)
 	// 昨天的账不算今天。
 	f2 := newLimitFixture(t, 10)
-	f2.spend(t, at("2026-11-26", 23, 59), limitModel, 1000)
+	f2.spend(t, optest.At("2026-11-26", 23, 59), limitModel, 1000)
 	if _, err := f2.model(&namedModel{name: limitModel}).Chat(context.Background(), nil, nil); err != nil {
 		t.Fatalf("yesterday's spend counted today: %v", err)
 	}

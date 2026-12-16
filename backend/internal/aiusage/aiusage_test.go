@@ -21,14 +21,6 @@ import (
 
 func ptr(v int64) *int64 { return &v }
 
-func at(day string, hour, minute int) time.Time {
-	d, err := time.ParseInLocation(settings.DateLayout, day, settings.Location)
-	if err != nil {
-		panic(err)
-	}
-	return time.Date(d.Year(), d.Month(), d.Day(), hour, minute, 0, 0, settings.Location)
-}
-
 func insert(t *testing.T, shop *optest.Shop, call ai.ModelCall) {
 	t.Helper()
 	call.TenantID, call.StoreID = shop.Res.TenantID, shop.Res.StoreID
@@ -67,12 +59,12 @@ func summaryOf(t *testing.T, shop *optest.Shop, now time.Time, prices aiusage.Pr
 
 func TestSummaryWindowIsSevenBusinessDays(t *testing.T) {
 	shop := optest.OpenShop(t)
-	now := at("2026-11-27", 12, 0)
+	now := optest.At("2026-11-27", 12, 0)
 	start := time.Time{}
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		var err error
 		// 第一个营业日（11-21）从 11-20 的结束时刻起。
-		start, err = settings.BusinessDayDeadline(context.Background(), q, shop.Res.StoreID, at("2026-11-20", 0, 0))
+		start, err = settings.BusinessDayDeadline(context.Background(), q, shop.Res.StoreID, optest.At("2026-11-20", 0, 0))
 		return err
 	})
 	if err != nil {
@@ -95,7 +87,7 @@ func TestSummaryWindowIsSevenBusinessDays(t *testing.T) {
 
 func TestSummaryCacheRateUnknownTokensAndRunKinds(t *testing.T) {
 	shop := optest.OpenShop(t)
-	now := at("2026-11-27", 12, 0)
+	now := optest.At("2026-11-27", 12, 0)
 	insert(t, shop, okCall(now, ptr(1000), ptr(600), ptr(50)))
 	insert(t, shop, okCall(now, ptr(1000), ptr(200), ptr(50)))
 	unknown := ai.ModelCall{CalledAt: now, OK: true, RunKind: ai.RunKindClassifier}
@@ -132,7 +124,7 @@ func TestSummaryCacheRateUnknownTokensAndRunKinds(t *testing.T) {
 
 func TestSummaryCostFollowsConfiguredPrice(t *testing.T) {
 	shop := optest.OpenShop(t)
-	now := at("2026-11-27", 12, 0)
+	now := optest.At("2026-11-27", 12, 0)
 	insert(t, shop, okCall(now, ptr(1_000_000), ptr(400_000), ptr(500_000)))
 	other := okCall(now, ptr(1_000_000), ptr(0), ptr(0))
 	other.Model = "unpriced"
@@ -171,8 +163,8 @@ func TestSummaryOperationNeedsSettingsPermission(t *testing.T) {
 	if denied.Status != 403 || denied.Detail() != "permission denied" {
 		t.Fatalf("stylist = %d %v", denied.Status, denied.Body)
 	}
-	shop.SetNow(at("2026-11-27", 12, 0))
-	insert(t, shop, okCall(at("2026-11-27", 11, 0), ptr(10), ptr(5), ptr(1)))
+	shop.SetNow(optest.At("2026-11-27", 12, 0))
+	insert(t, shop, okCall(optest.At("2026-11-27", 11, 0), ptr(10), ptr(5), ptr(1)))
 	got := shop.HTTPWithToken(t, shop.Owner, "ai_usage_summary", map[string]any{})
 	if got.Status != 200 {
 		t.Fatalf("owner: %d %v", got.Status, got.Body)
@@ -194,12 +186,7 @@ func TestModelCallsAreTenantIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func(tenant uuid.UUID) int {
-		tx := dbtest.AppTx(t, pool, tenant)
-		var n int
-		if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_model_calls`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		dbtest.Rollback(t, tx)
+		n := dbtest.QueryScalar[int](t, pool, tenant, `SELECT count(*) FROM ai_model_calls`)
 		return n
 	}
 	if count(tenantA) != 1 || count(tenantB) != 0 {
@@ -218,27 +205,23 @@ func TestModelCallsAreTenantIsolated(t *testing.T) {
 
 func TestModelCallsRunKindAndErrorLength(t *testing.T) {
 	shop := optest.OpenShop(t)
-	bad := ai.ModelCall{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Model: "m", RunKind: "bogus", CalledAt: at("2026-11-27", 9, 0)}
+	bad := ai.ModelCall{TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Model: "m", RunKind: "bogus", CalledAt: optest.At("2026-11-27", 9, 0)}
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		return aiusage.Insert(context.Background(), q, bad)
 	})
 	if err == nil || !strings.Contains(err.Error(), "run_kind") {
 		t.Fatalf("unknown run_kind accepted: %v", err)
 	}
-	long := ai.ModelCall{CalledAt: at("2026-11-27", 9, 0), Error: strings.Repeat("错", 500)}
+	long := ai.ModelCall{CalledAt: optest.At("2026-11-27", 9, 0), Error: strings.Repeat("错", 500)}
 	insert(t, shop, long)
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	var stored string
 	var model string
-	if err := tx.QueryRow(context.Background(), `SELECT error, model FROM ai_model_calls`).Scan(&stored, &model); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, shop.Pool, shop.Res.TenantID, `SELECT error, model FROM ai_model_calls`, nil, &stored, &model)
 	if len([]rune(stored)) != 200 || model != "deepseek-flash" {
 		t.Fatalf("stored %d runes, model %q", len([]rune(stored)), model)
 	}
 	// 越过 CHECK 直接写 201 字也要被表拒绝。
-	tx = dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	_, err = tx.Exec(context.Background(), `INSERT INTO ai_model_calls (tenant_id,store_id,called_at,model,run_kind,latency_ms,ok,error) VALUES ($1,$2,now(),'m','chat',1,false,$3)`,
 		shop.Res.TenantID, shop.Res.StoreID, strings.Repeat("x", 201))
 	dbtest.Rollback(t, tx)
@@ -249,8 +232,8 @@ func TestModelCallsRunKindAndErrorLength(t *testing.T) {
 
 func TestInsertTreatsBadUsageAsUnknown(t *testing.T) {
 	shop := optest.OpenShop(t)
-	insert(t, shop, okCall(at("2026-11-27", 9, 0), ptr(-1), ptr(50), ptr(-5)))
-	insert(t, shop, okCall(at("2026-11-27", 9, 1), ptr(10), ptr(50), ptr(1)))
+	insert(t, shop, okCall(optest.At("2026-11-27", 9, 0), ptr(-1), ptr(50), ptr(-5)))
+	insert(t, shop, okCall(optest.At("2026-11-27", 9, 1), ptr(10), ptr(50), ptr(1)))
 	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	rows, err := tx.Query(context.Background(), `SELECT input_tokens, cached_input_tokens, output_tokens FROM ai_model_calls ORDER BY called_at`)
 	if err != nil {

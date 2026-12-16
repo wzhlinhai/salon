@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -288,15 +289,11 @@ func TestTracePanicEndsSpansAsError(t *testing.T) {
 	})
 	t.Run("model", func(t *testing.T) {
 		recorder := installRecorder(t, false)
-		requirePanic(t, func() { _, _ = ai.ChatRecorded(context.Background(), panicModel{}, nil, nil, ai.ModelCall{}, nil) })
+		requirePanic(t, func() {
+			_, _ = ai.ChatRecorded(context.Background(), aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) { panic("model boom") }), nil, nil, ai.ModelCall{}, nil)
+		})
 		requireErrorSpan(t, recorder.Ended(), "chat")
 	})
-}
-
-type panicModel struct{}
-
-func (panicModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	panic("model boom")
 }
 
 func requirePanic(t *testing.T, f func()) {
@@ -326,7 +323,7 @@ func requireErrorSpan(t *testing.T, spans []sdktrace.ReadOnlySpan, name string) 
 // 模型说不出名字时 span 只叫 chat，不写模型名属性（也不写 unknown）。
 func TestTraceUnnamedModelHasNoModelAttributes(t *testing.T) {
 	recorder := installRecorder(t, false)
-	if _, err := ai.ChatRecorded(context.Background(), panicFree{}, nil, nil, ai.ModelCall{}, nil); err != nil {
+	if _, err := ai.ChatRecorded(context.Background(), aitest.Reply(ai.Message{Content: "x"}), nil, nil, ai.ModelCall{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	chat := spanNamed(t, recorder.Ended(), "chat")
@@ -340,34 +337,13 @@ func TestTraceUnnamedModelHasNoModelAttributes(t *testing.T) {
 	}
 }
 
-type panicFree struct{}
-
-func (panicFree) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Content: "x"}, nil
-}
-
-// captureModel 记录收到的请求消息，并返回固定回复。
-type captureModel struct {
-	received [][]ai.Message
-	reply    ai.Message
-}
-
-func (m *captureModel) ModelName() string { return "capture-model" }
-
-func (m *captureModel) Chat(_ context.Context, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	cp := make([]ai.Message, len(messages))
-	copy(cp, messages)
-	m.received = append(m.received, cp)
-	return m.reply, nil
-}
-
 // 员工原话（exempt）发给模型时原样保留，但写进 OTel span 的 gen_ai.input.messages 必须去标识：
 // 顾客姓名和手机号都不能漏进 span 属性。
 func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
 	recorder := installRecorder(t, true)
 	id := uuid.New()
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: id, Code: "顾客A", Name: traceName}}}
-	inner := &captureModel{reply: ai.Message{Content: traceAnswer + "，顾客A"}}
+	inner := &aitest.Model{Name: "capture-model", Replies: []ai.Message{{Content: traceAnswer + "，顾客A"}}}
 	exempt := func(m ai.Message) bool { return m.Role == ai.RoleUser }
 	loop := ai.Loop{
 		Model:  ai.Deidentify(inner, book, exempt),
@@ -381,13 +357,14 @@ func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
 	aitrace.End(root, "")
 
 	// 1. 模型仍收到正常的 out：exempt 的员工消息原样发送，非 exempt 的系统消息已去标识。
-	if len(inner.received) != 1 || len(inner.received[0]) != 2 {
-		t.Fatalf("model received = %#v", inner.received)
+	received := inner.Messages()
+	if len(received) != 1 || len(received[0]) != 2 {
+		t.Fatalf("model received = %#v", received)
 	}
-	if got := inner.received[0][0].Content; strings.Contains(got, traceName) || !strings.Contains(got, "顾客A") {
+	if got := received[0][0].Content; strings.Contains(got, traceName) || !strings.Contains(got, "顾客A") {
 		t.Errorf("non-exempt system message to model = %q, want de-identified", got)
 	}
-	if got := inner.received[0][1].Content; got != userMsg {
+	if got := received[0][1].Content; got != userMsg {
 		t.Errorf("exempt user message to model = %q, want %q", got, userMsg)
 	}
 

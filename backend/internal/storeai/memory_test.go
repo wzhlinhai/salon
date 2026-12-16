@@ -53,16 +53,23 @@ func writeMemoryMeta(shop *optest.Shop, inboxID uuid.UUID, path, content string,
 
 func readMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string) string {
 	t.Helper()
-	var content string
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		content, err = storeai.ReadMemory(context.Background(), q, inboxID, path)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (string, error) {
+		return storeai.ReadMemory(context.Background(), q, inboxID, path)
 	})
-	if err != nil {
+}
+
+func seedMemoryNotes(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, n int) {
+	t.Helper()
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		for i := range n {
+			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inboxID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return content
 }
 
 func TestMemoryAllowedPaths(t *testing.T) {
@@ -75,12 +82,8 @@ func TestMemoryAllowedPaths(t *testing.T) {
 			t.Fatalf("%s = %q", path, got)
 		}
 	}
-	invalid := []string{"../x.md", "notes/a/b.md", "foo.md", "Notes/x.md"}
-	for _, path := range invalid {
-		err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-			return storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, path, "x", testMeta(path), testChange)
-		})
-		if !errors.Is(err, storeai.ErrInvalidMemoryPath) {
+	for _, path := range []string{"../x.md", "notes/a/b.md", "foo.md", "Notes/x.md"} {
+		if err := writeMemoryErr(shop, inbox.ID, path, "x", time.Now()); !errors.Is(err, storeai.ErrInvalidMemoryPath) {
 			t.Fatalf("%s = %v, want ErrInvalidMemoryPath", path, err)
 		}
 	}
@@ -93,17 +96,7 @@ func TestMemorySizeAndFileLimit(t *testing.T) {
 	if !errors.Is(err, storeai.ErrMemoryTooLarge) {
 		t.Fatalf("too large = %v", err)
 	}
-	err = db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		for i := range storeai.MaxMemoryFiles {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	seedMemoryNotes(t, shop, inbox.ID, storeai.MaxMemoryFiles)
 	err = writeMemoryErr(shop, inbox.ID, "notes/over.md", "x", time.Now())
 	if !errors.Is(err, storeai.ErrMemoryLimit) {
 		t.Fatalf("201st file = %v", err)
@@ -113,17 +106,7 @@ func TestMemorySizeAndFileLimit(t *testing.T) {
 func TestMemoryFileLimitLock(t *testing.T) {
 	shop := open(t)
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		for i := range storeai.MaxMemoryFiles - 1 {
-			if err := storeai.WriteMemory(context.Background(), q, time.Now(), inbox.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	seedMemoryNotes(t, shop, inbox.ID, storeai.MaxMemoryFiles-1)
 	lock := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	dbtest.Exec(t, lock, "SELECT 1 FROM ai_inboxes WHERE id=$1 FOR NO KEY UPDATE", inbox.ID)
 	results := make(chan error, 2)
@@ -171,15 +154,9 @@ func TestMemoryIsolationAndAlwaysMemory(t *testing.T) {
 	writeMemory(t, shop, staff.ID, "reported.md", "已报")
 	writeMemory(t, shop, staff.ID, "notes/private.md", "按需")
 	writeMemory(t, shop, staff.ID, "progress/current.md", "进行中")
-	var memory storeai.AlwaysMemory
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		memory, err = storeai.LoadAlwaysMemory(context.Background(), q, staff.ID)
-		return err
+	memory := inTenant(t, shop, func(q *dbgen.Queries) (storeai.AlwaysMemory, error) {
+		return storeai.LoadAlwaysMemory(context.Background(), q, staff.ID)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if memory.Instructions != "员工自己的" || memory.Index != "索引" || memory.Reported != "已报" {
 		t.Fatalf("always memory = %+v", memory)
 	}

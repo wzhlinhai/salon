@@ -3,7 +3,6 @@ package booking_test
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -135,13 +134,6 @@ func (s *fixture) insertPending(staffID, customerID uuid.UUID, start, end time.T
 	return appointmentID
 }
 
-func reject(t *testing.T, r optest.Result, status int, detail string) {
-	t.Helper()
-	if r.Status != status || !strings.Contains(r.Detail(), detail) {
-		t.Fatalf("got %d %q (%v), want %d containing %q", r.Status, r.Detail(), r.Body, status, detail)
-	}
-}
-
 type appointmentSnapshot struct {
 	status string
 	events []map[string]any
@@ -161,7 +153,7 @@ func (s *fixture) appointmentCount(day string) int {
 func (s *fixture) rejectedUnchanged(t *testing.T, id uuid.UUID, r optest.Result, status int, detail string) {
 	t.Helper()
 	before := s.appointmentState(id)
-	reject(t, r, status, detail)
+	optest.RequireRejected(t, r, status, detail)
 	after := s.appointmentState(id)
 	if before.status != after.status || !reflect.DeepEqual(before.events, after.events) {
 		t.Fatalf("rejected call changed appointment: before=%+v after=%+v", before, after)

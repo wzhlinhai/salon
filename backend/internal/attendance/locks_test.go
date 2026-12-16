@@ -40,7 +40,7 @@ func TestShiftAssignmentShare(t *testing.T) {
 	}()
 	optest.AssertWaiting(t, s.Pool, done, 1)
 	dbtest.Commit(t, tx)
-	reject(t, optest.WaitResult(t, done, 409), 409, "班次已停用，不能指定给员工")
+	optest.RequireRejected(t, optest.WaitResult(t, done, 409), 409, "班次已停用，不能指定给员工")
 }
 
 func TestDeactivateShiftLock(t *testing.T) {
@@ -65,7 +65,7 @@ func TestDeactivateShiftLock(t *testing.T) {
 	if first.Status != 200 {
 		t.Fatal(first)
 	}
-	reject(t, second, 409, "班次已停用")
+	optest.RequireRejected(t, second, 409, "班次已停用")
 }
 
 func TestAssignmentBlocksDeactivation(t *testing.T) {
@@ -110,5 +110,5 @@ func TestAssignmentLocksStaff(t *testing.T) {
 	}()
 	optest.AssertWaiting(t, s.Pool, done, 1)
 	dbtest.Commit(t, tx)
-	reject(t, optest.WaitResult(t, done, 409), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, optest.WaitResult(t, done, 409), 409, "员工必须是本店在职员工")
 }

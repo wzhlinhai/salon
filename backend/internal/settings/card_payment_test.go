@@ -1,12 +1,9 @@
 package settings_test
 
 import (
-	"context"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"testing"
-	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 func TestCardPaymentSettings(t *testing.T) {
@@ -32,17 +29,9 @@ func TestCardPaymentSettings(t *testing.T) {
 			}
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	q := dbgen.New(tx)
-	snapshot, err := settings.TakeSnapshot(context.Background(), q, s.Res.TenantID, s.Res.StoreID, time.Now())
-	if err != nil {
-		t.Fatal(err)
+	if rules := s.takeAndLoadSnapshot(); rules.CardDeductionOrder() != "bonus_first" || rules.OthersCardPayment() != "allowed" {
+		t.Fatal(rules)
 	}
-	rules, err := settings.LoadSnapshot(context.Background(), q, s.Res.StoreID, snapshot.ID)
-	if err != nil || rules.CardDeductionOrder() != "bonus_first" || rules.OthersCardPayment() != "allowed" {
-		t.Fatal(rules, err)
-	}
-	dbtest.Rollback(t, tx)
 }
 
 func TestCardDeductionProportional(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -19,16 +20,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
-
-type scriptModel struct {
-	step  int
-	reply func(step int, messages []ai.Message, tools []ops.Tool) (ai.Message, error)
-}
-
-func (m *scriptModel) Chat(_ context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.step++
-	return m.reply(m.step, messages, tools)
-}
 
 func callFillTool(t *testing.T, s *fillShop, token, op string, args any) map[string]any {
 	t.Helper()
@@ -68,7 +59,7 @@ func askWithDirect(t *testing.T, s *fillShop, token string, allow bool, toolName
 	}
 	var recordedOutcome string
 	var called bool
-	model := &scriptModel{reply: func(_ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, _ int, _ []ai.Message, tools []ops.Tool) (ai.Message, error) {
 		if !called {
 			found := false
 			for _, tl := range tools {

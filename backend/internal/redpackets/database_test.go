@@ -2,21 +2,17 @@ package redpackets_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 
 func assertState(t *testing.T, err error, state string) {
 	t.Helper()
-	var pg interface{ SQLState() string }
-	if !errors.As(err, &pg) || pg.SQLState() != state {
-		t.Fatal(state, err)
-	}
+	dbtest.AssertSQLState(t, err, state)
 }
 func TestRedPacketDatabaseProtections(t *testing.T) {
 	s := open(t)
@@ -77,9 +73,7 @@ func TestRedPacketDatabaseProtections(t *testing.T) {
 		t.Fatal(absent, err)
 	}
 	dbtest.Rollback(t, tx)
-	if err := db.MigrateUp(context.Background(), s.Pool); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.MigrateUp(t, s.Pool)
 }
 func TestRedPacketForeignKeys(t *testing.T) {
 	s := open(t)

@@ -1,7 +1,6 @@
 package orders_test
 
 import (
-	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -203,12 +203,7 @@ func TestPerformanceCheckoutBusinessDate(t *testing.T) {
 	s.call("change_setting", map[string]any{"key": "business_day_end", "value": "02:00", "effective_from": day.Format(time.DateOnly)}, 200)
 	s.SetNow(at)
 	s.call("checkout_orders", checkoutInput(checkoutOrder(o, payment("cash", "100"))), 200)
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var got string
-	if err := tx.QueryRow(context.Background(), "SELECT business_date::text FROM performance_entries WHERE order_id=$1", o["id"]).Scan(&got); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	got := dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, "SELECT business_date::text FROM performance_entries WHERE order_id=$1", o["id"])
 	if got != day.Format(time.DateOnly) {
 		t.Fatal(got, day)
 	}

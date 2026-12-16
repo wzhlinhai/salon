@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -377,15 +378,9 @@ func TestCompactRetainsAtLeastKeepRecent(t *testing.T) {
 	}
 }
 
-type longSummaryModel struct{}
-
-func (longSummaryModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: strings.Repeat("长", 7000)}, nil
-}
-
 // 模型不理会「不超过 4000 字」时，摘要截到 6000 字，免得它自己撑大上下文。
 func TestCompactSummaryIsCapped(t *testing.T) {
-	_, compaction := compact(newCompactor(longSummaryModel{}), []ai.Message{userN(300), answerN(300), userN(301)}, nil)
+	_, compaction := compact(newCompactor(aitest.Const(strings.Repeat("长", 7000))), []ai.Message{userN(300), answerN(300), userN(301)}, nil)
 	if compaction == nil || len([]rune(compaction.Summary)) != 6000 {
 		t.Fatalf("compaction = %+v", compaction)
 	}

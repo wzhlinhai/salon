@@ -1,7 +1,6 @@
 package storeai_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,20 +9,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-// directClassifier 是放行并引用员工原话的分类器模型；calls 记下它被问了几次。
-type directClassifier struct {
-	quote string
-	calls int
-}
-
-func (c *directClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	c.calls++
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","quote":"` + c.quote + `"}`}, nil
+func directClassifierModel(quote string) *aitest.Model {
+	return aitest.Const(`{"decision":"allow","quote":"` + quote + `"}`)
 }
 
 // rotationShop 开一家有轮牌队列的店：小王在「剪发牌」里，已加入当天轮牌。
@@ -59,15 +51,15 @@ func TestStaffConversationExecutesDirectlyAndAttachesTheActionToTheAnswer(t *tes
 		toolTurn("rest_staff", map[string]any{"queue_id": queue, "staff_id": wang, "minutes": 20}),
 		finalTurn("已让小王休息 20 分钟，当天营业日内可以撤回。"),
 	}}
-	classifier := &directClassifier{quote: "小王先休息二十分钟"}
+	classifier := directClassifierModel("小王先休息二十分钟")
 	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "小王先休息二十分钟", nil)
 	runner := newRunner(shop, model)
 	runner.Classifier = func() ai.Model { return classifier }
 	runOnce(t, shop, at("2026-11-27", 10, 0), runner.Run)
 
-	if classifier.calls != 1 {
-		t.Fatalf("classifier calls = %d, want 1", classifier.calls)
+	if classifier.Calls() != 1 {
+		t.Fatalf("classifier calls = %d, want 1", classifier.Calls())
 	}
 	if got := rotationStatus(t, shop, queue); got != "resting" {
 		t.Fatalf("status = %s, want resting (executed directly)", got)
@@ -104,7 +96,7 @@ func TestActionOfAFailedRunStillShowsAndCanBeUndone(t *testing.T) {
 		},
 		errAlways: false, errAt: 3, err: errors.New("上游报错"),
 	}
-	classifier := &directClassifier{quote: "小王先休息二十分钟"}
+	classifier := directClassifierModel("小王先休息二十分钟")
 	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "小王先休息二十分钟", nil)
 	runner := newRunner(shop, model)
@@ -164,12 +156,12 @@ func TestEmployeeInboxRunOnlyDraftsEvenWhenTheStaffWordsLookLikeAnOrder(t *testi
 		toolTurn("rest_staff", map[string]any{"queue_id": queue, "staff_id": wang, "minutes": 20}),
 		finalTurn("好"),
 	}}
-	classifier := &directClassifier{quote: "小王先休息二十分钟"}
+	classifier := directClassifierModel("小王先休息二十分钟")
 	runner := newRunner(shop, model)
 	runner.Classifier = func() ai.Model { return classifier }
 	runOnce(t, shop, now, runner.Run)
-	if classifier.calls != 0 {
-		t.Fatalf("the direct-execution classifier ran %d times in an inbox run", classifier.calls)
+	if classifier.Calls() != 0 {
+		t.Fatalf("the direct-execution classifier ran %d times in an inbox run", classifier.Calls())
 	}
 	if n := countRows(t, shop, "SELECT count(*) FROM ai_direct_actions"); n != 0 {
 		t.Fatalf("direct actions = %d, want 0", n)
@@ -196,7 +188,7 @@ func TestDirectExecutionStreamsAnActionEventAndListsItInDone(t *testing.T) {
 		bodies <- body
 	}()
 	runner := newRunner(shop, model)
-	runner.Classifier = func() ai.Model { return &directClassifier{quote: "小王先休息二十分钟"} }
+	runner.Classifier = func() ai.Model { return directClassifierModel("小王先休息二十分钟") }
 	runOnce(t, shop, at("2026-11-27", 10, 0), runner.Run)
 	select {
 	case body := <-bodies:

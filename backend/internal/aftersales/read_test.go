@@ -1,15 +1,10 @@
 package aftersales_test
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
@@ -118,48 +113,20 @@ func TestAftersaleAI(t *testing.T) {
 	}
 }
 
-type aftersaleQueryCounter struct{ count atomic.Int64 }
-
-func (c *aftersaleQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.count.Add(1)
-	return ctx
-}
-func (*aftersaleQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestAftersaleListQueryCount(t *testing.T) {
 	f := open(t)
 	f.now("2026-10-01", 12)
-	counter := &aftersaleQueryCounter{}
-	config := f.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := f.MustCaller(f.Owner)
-	counts := map[string]int64{}
-	for _, n := range []int{1, 6} {
-		for len(f.call("list_aftersales", map[string]any{"date_from": "2026-10-01", "date_to": "2026-10-01"}, 200)["items"].([]any)) < n {
+	args := map[string]any{"date_from": "2026-10-01", "date_to": "2026-10-01"}
+	add := func(n int) {
+		for len(f.call("list_aftersales", args, 200)["items"].([]any)) < n {
 			order := f.paidOrder(payment("cash", "100"))
 			f.create(id(order["id"]), "repair", "修补")
 		}
-		for _, ch := range app.Channels() {
-			counter.count.Store(0)
-			r := ch.Call(t, caller, "list_aftersales", map[string]any{"date_from": "2026-10-01", "date_to": "2026-10-01"})
-			if r.Status != 200 || len(r.Body["items"].([]any)) != n {
-				t.Fatal(ch.Name, r)
-			}
-			got := counter.count.Load()
-			if n == 1 {
-				counts[ch.Name] = got
-			} else if got != counts[ch.Name] {
-				t.Fatalf("%s queries grew: %d -> %d", ch.Name, counts[ch.Name], got)
-			}
-		}
 	}
+	add(1)
+	f.AssertQueryCountStable(t, "list_aftersales", args, func() { add(6) }, func(round int, r optest.Result) {
+		if len(r.Body["items"].([]any)) != []int{1, 6}[round] {
+			t.Fatal(r)
+		}
+	})
 }

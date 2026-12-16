@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -28,7 +29,9 @@ func TestDailyLimitErrorText(t *testing.T) {
 func TestChatRecordedDoesNotRecordDailyLimit(t *testing.T) {
 	var calls []ai.ModelCall
 	record := func(_ context.Context, call ai.ModelCall) { calls = append(calls, call) }
-	blocked := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) { return ai.Message{}, limitError() }}
+	blocked := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{}, limitError()
+	}}
 	if _, err := ai.ChatRecorded(context.Background(), blocked, nil, nil, ai.ModelCall{}, record); !errors.Is(err, ai.ErrDailyLimit) {
 		t.Fatalf("err = %v, want the daily limit", err)
 	}
@@ -49,13 +52,15 @@ func TestCompactKeepsDailyLimitError(t *testing.T) {
 
 // 额度用完不重试：一次调用就结束。
 func TestLoopDoesNotRetryDailyLimit(t *testing.T) {
-	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) { return ai.Message{}, limitError() }}
+	model := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{}, limitError()
+	}}
 	loop := ai.Loop{
 		Model: model, System: ai.Message{Role: ai.RoleSystem, Content: "系"},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
 	_, err := loop.Run(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "你好"}})
-	if !errors.Is(err, ai.ErrDailyLimit) || len(model.sent) != 1 {
-		t.Fatalf("err = %v, model calls = %d, want the daily limit after one call", err, len(model.sent))
+	if !errors.Is(err, ai.ErrDailyLimit) || model.Calls() != 1 {
+		t.Fatalf("err = %v, model calls = %d, want the daily limit after one call", err, model.Calls())
 	}
 }

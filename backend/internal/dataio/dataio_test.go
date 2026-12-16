@@ -2,12 +2,8 @@ package dataio_test
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -17,6 +13,17 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
+
+var (
+	customerHeader = []string{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}
+	storedHeader   = []string{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}
+	countHeader    = []string{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}
+	summaryHeader  = []string{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}
+)
+
+func sheetWith(header []string, rows ...[]string) [][]string {
+	return append([][]string{header}, rows...)
+}
 
 type fixture struct {
 	*optest.Shop
@@ -86,24 +93,14 @@ func workbook(t *testing.T, customers, stored, counts, summary [][]string) []byt
 
 func defaultWorkbook(t *testing.T) []byte {
 	return workbook(t,
-		[][]string{
-			{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"},
-			{"C1", "链接顾客", "13800131234", "男"},
-			{"C2", "无手机顾客", "", "女"},
-			{"C3", "新手机顾客", "13700139999", ""},
-		},
-		[][]string{
-			{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"},
-			{"K1", "C1", "储值卡A", "1000.50", "200", "2029-12-31", "50"},
-		},
-		[][]string{
-			{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"},
-			{"K2", "C2", "剪发十次", "剪发", "8", "2", "2030-01-31"},
-		},
-		[][]string{
-			{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"},
-			{"3", "1", "1000.50", "200", "1"},
-		})
+		sheetWith(customerHeader,
+			[]string{"C1", "链接顾客", "13800131234", "男"},
+			[]string{"C2", "无手机顾客", "", "女"},
+			[]string{"C3", "新手机顾客", "13700139999", ""},
+		),
+		sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "1000.50", "200", "2029-12-31", "50"}),
+		sheetWith(countHeader, []string{"K2", "C2", "剪发十次", "剪发", "8", "2", "2030-01-31"}),
+		sheetWith(summaryHeader, []string{"3", "1", "1000.50", "200", "1"}))
 }
 
 type upload struct {
@@ -113,32 +110,8 @@ type upload struct {
 
 func (f *fixture) upload(token string, data []byte, name string) upload {
 	f.t.Helper()
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", name)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if _, err := part.Write(data); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		f.t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, dataio.UploadPath, &body)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	rec := httptest.NewRecorder()
-	f.Handler.ServeHTTP(rec, req)
-	var out map[string]any
-	if rec.Body.Len() > 0 {
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			f.t.Fatalf("decode upload response %q: %v", rec.Body.String(), err)
-		}
-	}
-	return upload{Status: rec.Code, Body: out}
+	body, contentType := multipartBody(f.t, data, name)
+	return f.uploadReader(token, bytes.NewReader(body), contentType)
 }
 
 func (f *fixture) previewDefault() (string, map[string]any) {
@@ -157,11 +130,7 @@ func (f *fixture) commit(batch string) map[string]any {
 
 func (f *fixture) count(query string, args ...any) int {
 	f.t.Helper()
-	var n int
-	if err := f.Pool.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
-		f.t.Fatal(err)
-	}
-	return n
+	return dbtest.QueryScalar[int](f.t, f.Pool, f.Res.TenantID, query, args...)
 }
 
 func rowsBySheet(t *testing.T, body map[string]any, sheet string) []map[string]any {

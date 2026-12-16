@@ -1,16 +1,12 @@
 package storeai_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
-	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -93,48 +89,26 @@ func TestMyReminderListQueryCount(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	insertOutbox(t, shop, shop.Res.OwnerID, "now", uniqueSubject("coupon_redemption"), "父", "sent", nil, &now, nil, nil)
-	counter := &queryCounter{}
-	config := shop.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, shop.Pool)
 	caller := shop.MustCaller(shop.Owner)
 	counts := []int64{}
 	for _, extra := range []int{0, 9} {
-		for i := range extra {
+		for range extra {
 			subject := uniqueSubject("coupon_redemption")
 			sent := now
 			parent := insertOutbox(t, shop, shop.Res.OwnerID, "now", subject, "父", "sent", nil, &sent, nil, nil)
-			for j := range 2 {
+			for range 2 {
 				insertOutbox(t, shop, shop.Res.OwnerID, "now", subject, "子", "sent", &parent, &sent, nil, nil)
-				_ = i
-				_ = j
 			}
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.HTTP(t, &caller, "list_my_reminders", map[string]any{})
 		if r.Status != http.StatusOK {
 			t.Fatalf("list = %d %v", r.Status, r.Body)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("query count grew with reminders: %v", counts)
 	}
 }
-
-type queryCounter struct {
-	all       atomic.Int64
-	reminders int
-}
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}

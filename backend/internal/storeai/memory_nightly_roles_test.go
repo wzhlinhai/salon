@@ -268,11 +268,9 @@ func TestNightlyStopsAtTheNightlyCapAndCountsTheNightsBehind(t *testing.T) {
 // seedTopics 预置 n 份主题页。
 func (e *nightlyEnv) seedTopics(t *testing.T, n int) {
 	t.Helper()
+	meta := storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}
 	for i := range n {
-		meta := storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}
-		if err := writeMemoryMeta(e.shop, e.inbox.ID, fmt.Sprintf("topics/t%d.md", i+1), fmt.Sprintf("# 主题%d\n- 2026-11-20 第%d条做法。\n", i+1, i+1), meta, e.day.AddDate(0, 0, -7)); err != nil {
-			t.Fatal(err)
-		}
+		e.mustWriteMeta(t, fmt.Sprintf("topics/t%d.md", i+1), fmt.Sprintf("# 主题%d\n- 2026-11-20 第%d条做法。\n", i+1, i+1), meta, e.day.AddDate(0, 0, -7))
 	}
 }
 
@@ -311,12 +309,6 @@ func TestNightlyKeepsTopicPagesUnderTheCap(t *testing.T) {
 func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 	env := newNightlyEnv(t)
 	old := env.day.AddDate(0, 0, -7)
-	write := func(path, content string, meta storeai.MemoryMeta) {
-		t.Helper()
-		if err := writeMemoryMeta(env.shop, env.inbox.ID, path, content, meta, old); err != nil {
-			t.Fatal(err)
-		}
-	}
 	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
 	// 这一晚分析过的笔记：主题页引用它，整理可以删。
 	eventID := uuid.New()
@@ -326,11 +318,11 @@ func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	write("notes/quote-durable.md", "套餐价不抹零", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true})
-	write("notes/quote-manual.md", "会员价另算", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual})
-	write("notes/uncited.md", "周一盘点", auto)
-	write("topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n",
-		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true})
+	env.mustWriteMeta(t, "notes/quote-durable.md", "套餐价不抹零", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true}, old)
+	env.mustWriteMeta(t, "notes/quote-manual.md", "会员价另算", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual}, old)
+	env.mustWriteMeta(t, "notes/uncited.md", "周一盘点", auto, old)
+	env.mustWriteMeta(t, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n",
+		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, old)
 	env.addDayRecords(t, 1, 100)
 	env.mc.organize = `{"absorbed":["notes/quote-auto.md","notes/quote-durable.md","notes/quote-manual.md","notes/uncited.md"]}`
 	env.runNight(t)
@@ -394,14 +386,10 @@ func TestNightlyDoesNotReadAnAlreadyProcessedRunAgainWhenTheWatermarkIsHeld(t *t
 func TestNightlyKeepsANoteRewrittenAfterItsOldCitation(t *testing.T) {
 	env := newNightlyEnv(t)
 	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n",
-		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -7)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n",
+		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -7))
 	// 笔记在窗口之后、运行之前被重写（白天改的内容，这一晚没分析它）。
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/quote-auto.md", "报价改成抹零到百位", auto, at("2026-11-28", 3, 10)); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "notes/quote-auto.md", "报价改成抹零到百位", auto, at("2026-11-28", 3, 10))
 	env.addDayRecords(t, 1, 100)
 	env.mc.organize = `{"absorbed":["notes/quote-auto.md"]}`
 	env.runNight(t)

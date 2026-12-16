@@ -11,17 +11,15 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -29,29 +27,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
-
-type fakeModel struct {
-	mu       sync.Mutex
-	requests [][]ai.Message
-	reply    func(call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error)
-}
-
-func (m *fakeModel) Chat(_ context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	m.requests = append(m.requests, slices.Clone(messages))
-	call, reply := len(m.requests), m.reply
-	m.mu.Unlock()
-	if reply == nil {
-		return ai.Message{}, errors.New("fake model has no reply")
-	}
-	return reply(call, messages, tools)
-}
-
-func (m *fakeModel) captured() [][]ai.Message {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.requests)
-}
 
 // sendOnly 走员工对话现在的入口 send_ai_message：存下话、交给本人的员工收件箱，不跑收件箱。
 func sendOnly(t *testing.T, s *optest.Shop, token, content string, extra map[string]any) optest.Result {
@@ -66,7 +41,7 @@ func sendOnly(t *testing.T, s *optest.Shop, token, content string, extra map[str
 // runInboxes 跑一轮员工收件箱（只装配员工对话用到的字段）：门店 AI 循环取出收件箱里的对话事件，调模型回答并存回对话。
 func runInboxes(s *optest.Shop) {
 	// 记忆的召回和提取走分类器模型；这里给它一个什么都不挑、什么都不记的，免得占用对话模型的脚本。
-	memory := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	memory := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: `{"paths":[],"candidates":[]}`}, nil
 	}}
 	runner := &storeai.Runner{Registry: s.Registry, Model: s.AIModel, Classifier: func() ai.Model { return memory }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -111,18 +86,6 @@ func rejected(t *testing.T, r optest.Result, status int, detail string) {
 	if r.Status != status || !strings.Contains(r.Detail(), detail) {
 		t.Fatalf("got %d %s; want %d %s", r.Status, r.Detail(), status, detail)
 	}
-}
-
-func count(t *testing.T, s *optest.Shop, table string) int {
-	t.Helper()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var n int
-	// table 只由本测试中的固定字面量提供。
-	if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
-	return n
 }
 
 type seedMessage struct {
@@ -181,9 +144,7 @@ func seedDraft(t *testing.T, s *optest.Shop, initiator uuid.UUID, operation, sta
 func TestChatSavesConversationAndTitle(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
-	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "好的"}, nil
-	}}
+	model := aitest.Const("好的")
 	s.SetAIModel(model)
 	body := send(t, s, s.Owner, "  第一句\n用户的话  ", nil)
 	if body["reply"] != "好的" {
@@ -276,12 +237,10 @@ func TestChatHistoryWindow(t *testing.T) {
 		messages[3].sent = sentLong
 		conversationID := seedConversation(t, s, caller, "历史", base, messages)
 		other := seedConversation(t, s, caller, "别的会话", base, []seedMessage{{role: ai.RoleUser, content: "别的会话内容", at: base}})
-		model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{Role: ai.RoleAssistant, Content: "收到"}, nil
-		}}
+		model := aitest.Const("收到")
 		s.SetAIModel(model)
 		send(t, s, s.Owner, "本次新话", map[string]any{"conversation_id": conversationID.String()})
-		requests := model.captured()
+		requests := model.Messages()
 		if len(requests) != 1 {
 			t.Fatalf("model calls = %d", len(requests))
 		}
@@ -315,12 +274,10 @@ func TestChatHistoryWindow(t *testing.T) {
 			messages[i] = seedMessage{role: role, content: fmt.Sprintf("第%d条", i), at: base.Add(time.Duration(i) * time.Second)}
 		}
 		conversationID := seedConversation(t, s, caller, "较长历史", base, messages)
-		model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{Role: ai.RoleAssistant, Content: "收到"}, nil
-		}}
+		model := aitest.Const("收到")
 		s.SetAIModel(model)
 		send(t, s, s.Owner, "继续", map[string]any{"conversation_id": conversationID.String()})
-		history := model.captured()[0][1:]
+		history := model.Messages()[0][1:]
 		// 没有压缩记录时不再按条数截断：只去掉开头不是 user 的消息（第0条），其余 24 条加新话全部加载。
 		if len(history) != 25 || history[0].Role != ai.RoleUser || history[0].Content != "第1条" || history[24].Content != "继续" {
 			t.Fatalf("history = %+v", history)
@@ -329,12 +286,10 @@ func TestChatHistoryWindow(t *testing.T) {
 
 	t.Run("new turn sent wins", func(t *testing.T) {
 		s := optest.OpenShop(t)
-		model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{Role: ai.RoleAssistant, Content: "收到"}, nil
-		}}
+		model := aitest.Const("收到")
 		s.SetAIModel(model)
 		send(t, s, s.Owner, "显示的新话", map[string]any{"sent": "发给模型的新话"})
-		requests := model.captured()
+		requests := model.Messages()
 		if len(requests) != 1 || requests[0][len(requests[0])-1].Content != "发给模型的新话" {
 			t.Fatalf("requests = %+v", requests)
 		}
@@ -351,12 +306,10 @@ func TestChatHistoryWindow(t *testing.T) {
 			{role: ai.RoleUser, content: "第三条", at: base.Add(2 * time.Second)},
 		}
 		conversationID := seedConversation(t, s, caller, "空消息", base, messages)
-		model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{Role: ai.RoleAssistant, Content: "收到"}, nil
-		}}
+		model := aitest.Const("收到")
 		s.SetAIModel(model)
 		send(t, s, s.Owner, "新话", map[string]any{"conversation_id": conversationID.String()})
-		history := model.captured()[0][1:]
+		history := model.Messages()[0][1:]
 		if len(history) != 3 || history[1].Content != "第三条" || history[2].Content != "新话" {
 			t.Fatalf("history = %+v", history)
 		}
@@ -367,9 +320,7 @@ func TestConversationOwnership(t *testing.T) {
 	s := optest.OpenShop(t)
 	_, stylist := s.Hire("发型师", "102", "stylist", s.Role("发型师"))
 	_, assistant := s.Hire("助理", "103", "assistant", s.Role("助理"))
-	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}}
+	model := aitest.Const("回答")
 	s.SetAIModel(model)
 	stylistBody := send(t, s, stylist, "发型师的私密对话", nil)
 	stylistConversation := stylistBody["conversation_id"].(string)
@@ -392,7 +343,7 @@ func TestConversationOwnership(t *testing.T) {
 	if got := call(t, s, s.Owner, "list_ai_conversations", map[string]any{}).Body["conversations"].([]any); len(got) != 1 {
 		t.Fatal(got)
 	}
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	for _, op := range []string{"get_ai_conversation", "archive_ai_conversation", "unarchive_ai_conversation", "rewind_ai_conversation"} {
 		rejected(t, s.HTTPWithToken(t, s.Owner, op, conversationArgs(op, stylistConversation, stylistMessage)), 404, "not found")
 		rejected(t, s.HTTPWithToken(t, stylist, op, conversationArgs(op, ownerConversation, ownerMessage)), 404, "not found")
@@ -401,7 +352,7 @@ func TestConversationOwnership(t *testing.T) {
 	for _, token := range []string{s.Owner, assistant} {
 		rejected(t, sendOnly(t, s, token, "插一句", map[string]any{"conversation_id": stylistConversation}), 404, "not found")
 	}
-	if count(t, s, "ai_conversation_messages") != before {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != before {
 		t.Fatal("chat with another person's conversation inserted messages")
 	}
 
@@ -418,7 +369,7 @@ func TestConversationOwnership(t *testing.T) {
 		rejected(t, s.HTTPWithToken(t, otherToken, op, conversationArgs(op, stylistConversation, stylistMessage)), 404, "not found")
 	}
 	rejected(t, sendOnly(t, s, otherToken, "跨租户", map[string]any{"conversation_id": stylistConversation}), 404, "not found")
-	if count(t, s, "ai_conversation_messages") != before {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != before {
 		t.Fatal("cross-tenant chat inserted messages")
 	}
 	for _, op := range []string{"list_ai_conversations", "get_ai_conversation", "archive_ai_conversation", "unarchive_ai_conversation", "rewind_ai_conversation"} {
@@ -443,7 +394,7 @@ func toolNames(tools []ops.Tool) []string {
 // 员工对话的失败只存员工看得懂的失败说明：模型的错误原文不进对话，也不会存一条冒充回答的 AI 消息。
 func TestFailedRunSavesOnlyFailureNote(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, errors.New("模型失败")
 	}})
 	body := send(t, s, s.Owner, "新建会话", nil)
@@ -451,17 +402,17 @@ func TestFailedRunSavesOnlyFailureNote(t *testing.T) {
 	if body["failed"] != true || body["reply"] != "AI 暂时不可用，请稍后再试" {
 		t.Fatal(body)
 	}
-	if count(t, s, "ai_conversations") != 1 || count(t, s, "ai_conversation_messages") != 2 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversations", "") != 1 || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != 2 {
 		t.Fatal("a failed new conversation must hold the user message and one failure note")
 	}
 
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, errors.New("再次失败")
 	}})
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	next := send(t, s, s.Owner, "失败的一句", map[string]any{"conversation_id": conversationID})
-	if next["failed"] != true || count(t, s, "ai_conversation_messages") != before+2 {
-		t.Fatalf("failed continuation = %v, messages %d -> %d", next, before, count(t, s, "ai_conversation_messages"))
+	if next["failed"] != true || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != before+2 {
+		t.Fatalf("failed continuation = %v, messages %d -> %d", next, before, dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", ""))
 	}
 	for _, item := range call(t, s, s.Owner, "get_ai_conversation", map[string]any{"id": conversationID}).Body["messages"].([]any) {
 		m := item.(map[string]any)
@@ -477,9 +428,7 @@ func TestFailedRunSavesOnlyFailureNote(t *testing.T) {
 func TestArchivedConversationResumes(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "继续回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("继续回答"))
 	body := send(t, s, s.Owner, "第一句", nil)
 	conversationID := body["conversation_id"].(string)
 	s.Advance(time.Hour)
@@ -490,12 +439,7 @@ func TestArchivedConversationResumes(t *testing.T) {
 	if got := call(t, s, s.Owner, "get_ai_conversation", map[string]any{"id": conversationID}).Body; got["archived"] != true {
 		t.Fatal(got)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var archivedAt *time.Time
-	if err := tx.QueryRow(context.Background(), "SELECT archived_at FROM ai_conversations WHERE id=$1", conversationID).Scan(&archivedAt); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	archivedAt := dbtest.QueryScalar[*time.Time](t, s.Pool, s.Res.TenantID, "SELECT archived_at FROM ai_conversations WHERE id=$1", conversationID)
 	if archivedAt == nil || !archivedAt.Equal(s.Now()) {
 		t.Fatalf("archived_at = %v, want %v", archivedAt, s.Now())
 	}
@@ -505,10 +449,10 @@ func TestArchivedConversationResumes(t *testing.T) {
 	if got := call(t, s, s.Owner, "list_ai_conversations", map[string]any{"archived": true}).Body["conversations"].([]any); len(got) != 1 {
 		t.Fatal(got)
 	}
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	s.Advance(time.Hour)
 	send(t, s, s.Owner, "接着聊", map[string]any{"conversation_id": conversationID})
-	if count(t, s, "ai_conversation_messages") != before+2 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != before+2 {
 		t.Fatal("continuation did not append two messages")
 	}
 	if got := call(t, s, s.Owner, "get_ai_conversation", map[string]any{"id": conversationID}).Body; got["archived"] != false {
@@ -528,9 +472,7 @@ func TestArchivedConversationResumes(t *testing.T) {
 func TestListSearchAndArchiveFilter(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "搜索命中"}, nil
-	}})
+	s.SetAIModel(aitest.Const("搜索命中"))
 	first := send(t, s, s.Owner, "Hello World", nil)["conversation_id"].(string)
 	s.Advance(time.Minute)
 	second := send(t, s, s.Owner, "另一个话题", nil)["conversation_id"].(string)
@@ -579,7 +521,7 @@ func TestGetConversationMessagesAndDraftStatus(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
 	var draftID uuid.UUID
-	model := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			// create_customer 不在默认工具集里，先用 tool_search 取定义（tool-trim，#568）。
@@ -669,15 +611,6 @@ func TestGetReturnsAllMessages(t *testing.T) {
 	}
 }
 
-type queryCounter struct{ all int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all++
-	return ctx
-}
-
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestGetConversationQueryCount(t *testing.T) {
 	s := optest.OpenShop(t)
 	caller := s.MustCaller(s.Owner)
@@ -694,21 +627,10 @@ func TestGetConversationQueryCount(t *testing.T) {
 	}
 	many := seedConversation(t, s, caller, "多条", base, manyMessages)
 
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	counts := []int64{}
 	for i, conversationID := range []uuid.UUID{one, many} {
-		counter.all = 0
+		counter.Reset()
 		r := app.HTTP(t, &caller, "get_ai_conversation", map[string]any{"id": conversationID})
 		if r.Status != http.StatusOK || len(r.Body["messages"].([]any)) != []int{1, 10}[i] {
 			t.Fatal(r)
@@ -720,10 +642,10 @@ func TestGetConversationQueryCount(t *testing.T) {
 		if drafts != []int{1, 10}[i] {
 			t.Fatalf("drafts = %d, want %d", drafts, []int{1, 10}[i])
 		}
-		if counter.all == 0 {
+		if counter.Count() == 0 {
 			t.Fatal("query counter observed no SQL")
 		}
-		counts = append(counts, counter.all)
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("query count grew with messages and drafts: %v", counts)
@@ -732,14 +654,12 @@ func TestGetConversationQueryCount(t *testing.T) {
 
 func TestArchiveDoesNotWriteAudit(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	conversationID := send(t, s, s.Owner, "归档", nil)["conversation_id"].(string)
-	before := count(t, s, "audit_log")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "audit_log", "")
 	call(t, s, s.Owner, "archive_ai_conversation", map[string]any{"id": conversationID})
 	call(t, s, s.Owner, "unarchive_ai_conversation", map[string]any{"id": conversationID})
-	if after := count(t, s, "audit_log"); after != before {
+	if after := dbtest.Count(t, s.Pool, s.Res.TenantID, "audit_log", ""); after != before {
 		t.Fatalf("audit rows = %d, want %d", after, before)
 	}
 }
@@ -758,9 +678,7 @@ func TestRewindMiddleKeepsEarlierMessages(t *testing.T) {
 	s := optest.OpenShop(t)
 	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	s.SetNow(base)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	first := send(t, s, s.Owner, "第一句", nil)
 	conversationID := first["conversation_id"].(string)
 	s.Advance(time.Minute)
@@ -769,14 +687,10 @@ func TestRewindMiddleKeepsEarlierMessages(t *testing.T) {
 		t.Fatal(got)
 	}
 
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var title string
 	var updated time.Time
 	var archived *time.Time
-	if err := tx.QueryRow(context.Background(), "SELECT title,updated_at,archived_at FROM ai_conversations WHERE id=$1", conversationID).Scan(&title, &updated, &archived); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, "SELECT title,updated_at,archived_at FROM ai_conversations WHERE id=$1", []any{conversationID}, &title, &updated, &archived)
 	if archived == nil {
 		t.Fatal("conversation was not archived before rewind")
 	}
@@ -789,14 +703,10 @@ func TestRewindMiddleKeepsEarlierMessages(t *testing.T) {
 	if len(messages) != 2 || messages[0]["content"] != "第一句" || messages[1]["role"] != ai.RoleAssistant || messages[1]["content"] != "回答" {
 		t.Fatalf("messages = %v", messages)
 	}
-	tx = dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var afterTitle string
 	var afterUpdated time.Time
 	var afterArchived *time.Time
-	if err := tx.QueryRow(context.Background(), "SELECT title,updated_at,archived_at FROM ai_conversations WHERE id=$1", conversationID).Scan(&afterTitle, &afterUpdated, &afterArchived); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, "SELECT title,updated_at,archived_at FROM ai_conversations WHERE id=$1", []any{conversationID}, &afterTitle, &afterUpdated, &afterArchived)
 	if afterTitle != title || !afterUpdated.Equal(updated) || afterArchived == nil || !afterArchived.Equal(*archived) {
 		t.Fatalf("conversation changed: title %q -> %q, updated %v -> %v, archived %v -> %v", title, afterTitle, updated, afterUpdated, archived, afterArchived)
 	}
@@ -804,9 +714,7 @@ func TestRewindMiddleKeepsEarlierMessages(t *testing.T) {
 
 func TestRewindFirstMessageDeletesConversation(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	body := send(t, s, s.Owner, "唯一一句", nil)
 	conversationID := body["conversation_id"].(string)
 	result := call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": body["message_id"]}).Body
@@ -817,7 +725,7 @@ func TestRewindFirstMessageDeletesConversation(t *testing.T) {
 	if got := call(t, s, s.Owner, "list_ai_conversations", map[string]any{}).Body["conversations"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}
-	if count(t, s, "ai_conversations") != 0 || count(t, s, "ai_conversation_messages") != 0 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversations", "") != 0 || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != 0 {
 		t.Fatal("emptied conversation was not deleted")
 	}
 }
@@ -835,12 +743,7 @@ func TestRewindKeepsDrafts(t *testing.T) {
 	if result["emptied"] != true {
 		t.Fatal(result)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var status string
-	if err := tx.QueryRow(context.Background(), "SELECT status FROM ai_drafts WHERE id=$1", draftID).Scan(&status); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	status := dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, "SELECT status FROM ai_drafts WHERE id=$1", draftID)
 	if status != "pending" {
 		t.Fatalf("draft status = %q, want pending", status)
 	}
@@ -848,15 +751,13 @@ func TestRewindKeepsDrafts(t *testing.T) {
 
 func TestRewindRejectsAssistantMessage(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	body := send(t, s, s.Owner, "第一句", nil)
 	conversationID := body["conversation_id"].(string)
 	assistantMessageID := conversationMessages(t, s, conversationID)[1]["id"]
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	rejected(t, s.HTTPWithToken(t, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": assistantMessageID}), 409, "只能从自己说的话撤回")
-	if after := count(t, s, "ai_conversation_messages"); after != before {
+	if after := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", ""); after != before {
 		t.Fatalf("messages = %d, want %d", after, before)
 	}
 }
@@ -864,12 +765,10 @@ func TestRewindRejectsAssistantMessage(t *testing.T) {
 func TestRewindRejectsForeignOrMissingTargets(t *testing.T) {
 	s := optest.OpenShop(t)
 	_, stylist := s.Hire("发型师", "107", "rewind-stylist", s.Role("发型师"))
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	owner := send(t, s, s.Owner, "老板会话", nil)
 	stylistBody := send(t, s, stylist, "发型师会话", nil)
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	for _, args := range []map[string]any{
 		{"id": stylistBody["conversation_id"], "message_id": stylistBody["message_id"]},
 		{"id": owner["conversation_id"], "message_id": stylistBody["message_id"]},
@@ -878,29 +777,27 @@ func TestRewindRejectsForeignOrMissingTargets(t *testing.T) {
 	} {
 		rejected(t, s.HTTPWithToken(t, s.Owner, "rewind_ai_conversation", args), 404, "not found")
 	}
-	if after := count(t, s, "ai_conversation_messages"); after != before {
+	if after := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", ""); after != before {
 		t.Fatalf("messages = %d, want %d", after, before)
 	}
 }
 
 func TestRewindDoesNotWriteAudit(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	first := send(t, s, s.Owner, "第一句", nil)
 	conversationID := first["conversation_id"].(string)
 	second := send(t, s, s.Owner, "第二句", map[string]any{"conversation_id": conversationID})
-	before := count(t, s, "audit_log")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "audit_log", "")
 	call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": second["message_id"]})
-	if after := count(t, s, "audit_log"); after != before {
+	if after := dbtest.Count(t, s.Pool, s.Res.TenantID, "audit_log", ""); after != before {
 		t.Fatalf("audit rows = %d, want %d", after, before)
 	}
 }
 
 func TestRewindExcludedFromNextHistory(t *testing.T) {
 	s := optest.OpenShop(t)
-	model := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "回答" + string(rune('A'+call-1))}, nil
 	}}
 	s.SetAIModel(model)
@@ -909,7 +806,7 @@ func TestRewindExcludedFromNextHistory(t *testing.T) {
 	second := send(t, s, s.Owner, "第二句", map[string]any{"conversation_id": conversationID})
 	call(t, s, s.Owner, "rewind_ai_conversation", map[string]any{"id": conversationID, "message_id": second["message_id"]})
 	send(t, s, s.Owner, "第三句", map[string]any{"conversation_id": conversationID})
-	requests := model.captured()
+	requests := model.Messages()
 	history := requests[len(requests)-1][1:]
 	if len(history) != 3 || history[0].Content != "第一句" || history[1].Content != "回答A" || history[2].Content != "第三句" {
 		t.Fatalf("history = %+v", history)
@@ -923,9 +820,7 @@ func TestRewindExcludedFromNextHistory(t *testing.T) {
 
 func TestRewindWaitsForConversationLock(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	first := send(t, s, s.Owner, "第一句", nil)
 	conversationID := first["conversation_id"].(string)
 	second := send(t, s, s.Owner, "第二句", map[string]any{"conversation_id": conversationID})
@@ -948,9 +843,7 @@ func TestRewindOnlyTouchesTargetConversation(t *testing.T) {
 	open := func(t *testing.T) *optest.Shop {
 		t.Helper()
 		s := optest.OpenShop(t)
-		s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-			return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-		}})
+		s.SetAIModel(aitest.Const("回答"))
 		return s
 	}
 
@@ -1042,9 +935,7 @@ func TestListOrderByUpdatedAt(t *testing.T) {
 	s := optest.OpenShop(t)
 	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	s.SetNow(base)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	first := send(t, s, s.Owner, "会话一", nil)["conversation_id"].(string)
 	s.Advance(time.Minute)
 	second := send(t, s, s.Owner, "会话二", nil)["conversation_id"].(string)
@@ -1059,7 +950,7 @@ func TestListOrderByUpdatedAt(t *testing.T) {
 func TestConversationStoreIsolation(t *testing.T) {
 	s := optest.OpenShop(t)
 	// 发话先查 AI 有没有启用，再查会话；要验证别店会话被拒，得先让 AI 启用。
-	s.SetAIModel(&fakeModel{})
+	s.SetAIModel(&aitest.Model{})
 	caller := s.MustCaller(s.Owner)
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	otherStore, err := dbgen.New(tx).CreateStore(context.Background(), dbgen.CreateStoreParams{TenantID: s.Res.TenantID, Name: "本店别店"})
@@ -1083,7 +974,7 @@ func TestConversationStoreIsolation(t *testing.T) {
 	if got := call(t, s, s.Owner, "list_ai_conversations", map[string]any{}).Body["conversations"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	for _, op := range []string{"get_ai_conversation", "archive_ai_conversation", "unarchive_ai_conversation", "rewind_ai_conversation"} {
 		args := map[string]any{"id": conversation.ID}
 		if op == "rewind_ai_conversation" {
@@ -1091,7 +982,7 @@ func TestConversationStoreIsolation(t *testing.T) {
 		}
 		rejected(t, s.HTTPWithToken(t, s.Owner, op, args), 404, "not found")
 	}
-	if after := count(t, s, "ai_conversation_messages"); after != before {
+	if after := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", ""); after != before {
 		t.Fatalf("messages = %d, want %d", after, before)
 	}
 	rejected(t, sendOnly(t, s, s.Owner, "别店", map[string]any{"conversation_id": conversation.ID}), 404, "not found")
@@ -1108,9 +999,7 @@ func TestSendWriteFilterRejectsChangedConversation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := optest.OpenShop(t)
-			s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-				return ai.Message{Role: ai.RoleAssistant, Content: "先成功"}, nil
-			}})
+			s.SetAIModel(aitest.Const("先成功"))
 			var conversationID string
 			var target uuid.UUID
 			if tc.name == "staff" {
@@ -1130,9 +1019,9 @@ func TestSendWriteFilterRejectsChangedConversation(t *testing.T) {
 			if _, err := s.Pool.Exec(context.Background(), tc.change, target, conversationID); err != nil {
 				t.Fatal(err)
 			}
-			messages, events := count(t, s, "ai_conversation_messages"), count(t, s, "ai_inbox_events")
+			messages, events := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", ""), dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_inbox_events", "")
 			rejected(t, sendOnly(t, s, s.Owner, "接着聊", map[string]any{"conversation_id": conversationID}), 404, "not found")
-			if count(t, s, "ai_conversation_messages") != messages || count(t, s, "ai_inbox_events") != events {
+			if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != messages || dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_inbox_events", "") != events {
 				t.Fatal("send saved something after the conversation moved")
 			}
 		})
@@ -1142,13 +1031,11 @@ func TestSendWriteFilterRejectsChangedConversation(t *testing.T) {
 // 收件箱运行读完历史、调模型期间会话被改成别人的：回答不保存（存回答时按本人和本门店锁会话）。
 func TestRunDoesNotSaveAnswerAfterConversationMoves(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "先成功"}, nil
-	}})
+	s.SetAIModel(aitest.Const("先成功"))
 	conversationID := send(t, s, s.Owner, "原始会话", nil)["conversation_id"].(string)
 	target, _ := s.Hire("另一个员工", "105", "other-staff", s.Role("发型师"))
 	changed := false
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		if !changed {
 			changed = true
 			// 模拟读历史和存回答之间会话被改。
@@ -1161,12 +1048,12 @@ func TestRunDoesNotSaveAnswerAfterConversationMoves(t *testing.T) {
 	if r := sendOnly(t, s, s.Owner, "接着聊", map[string]any{"conversation_id": conversationID}); r.Status != http.StatusOK {
 		t.Fatal(r)
 	}
-	before := count(t, s, "ai_conversation_messages")
+	before := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "")
 	runInboxes(s)
 	if !changed {
 		t.Fatal("the model was not called")
 	}
-	if count(t, s, "ai_conversation_messages") != before {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_conversation_messages", "") != before {
 		t.Fatal("the answer was saved after the conversation moved")
 	}
 }
@@ -1174,13 +1061,11 @@ func TestRunDoesNotSaveAnswerAfterConversationMoves(t *testing.T) {
 func TestSentPersistsIntoNextHistory(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
-	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}}
+	model := aitest.Const("回答")
 	s.SetAIModel(model)
 	conversationID := send(t, s, s.Owner, "显示的第一句", map[string]any{"sent": "发给模型的第一句"})["conversation_id"].(string)
 	send(t, s, s.Owner, "第二句", map[string]any{"conversation_id": conversationID})
-	requests := model.captured()
+	requests := model.Messages()
 	if len(requests) != 2 {
 		t.Fatalf("model calls = %d", len(requests))
 	}
@@ -1212,7 +1097,7 @@ func TestGetConversationPendingDraftHasPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "call_1", Name: "fill_order", Arguments: string(args)}}}, nil
 		}
@@ -1237,14 +1122,12 @@ func TestFailedContinuationStillResumesArchivedConversation(t *testing.T) {
 	s := optest.OpenShop(t)
 	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	s.SetNow(base)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "成功"}, nil
-	}})
+	s.SetAIModel(aitest.Const("成功"))
 	conversationID := send(t, s, s.Owner, "已有会话", nil)["conversation_id"].(string)
 	s.Advance(time.Hour)
 	call(t, s, s.Owner, "archive_ai_conversation", map[string]any{"id": conversationID})
 	s.Advance(time.Hour)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, errors.New("续聊失败")
 	}})
 	if body := send(t, s, s.Owner, "失败的一句", map[string]any{"conversation_id": conversationID}); body["failed"] != true {
@@ -1254,12 +1137,7 @@ func TestFailedContinuationStillResumesArchivedConversation(t *testing.T) {
 	if detail["archived"] != false || len(detail["messages"].([]any)) != 4 {
 		t.Fatalf("conversation = %v", detail)
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var updated time.Time
-	if err := tx.QueryRow(context.Background(), "SELECT updated_at FROM ai_conversations WHERE id=$1", conversationID).Scan(&updated); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	updated := dbtest.QueryScalar[time.Time](t, s.Pool, s.Res.TenantID, "SELECT updated_at FROM ai_conversations WHERE id=$1", conversationID)
 	if !updated.Equal(s.Now()) {
 		t.Fatalf("updated_at = %v, want the time of the new message %v", updated, s.Now())
 	}
@@ -1268,9 +1146,7 @@ func TestFailedContinuationStillResumesArchivedConversation(t *testing.T) {
 func TestAssistantCanUseHistory(t *testing.T) {
 	s := optest.OpenShop(t)
 	_, assistant := s.Hire("助理", "106", "assistant-history", s.Role("助理"))
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	conversationID := send(t, s, assistant, "助理的会话", nil)["conversation_id"].(string)
 	if got := call(t, s, assistant, "list_ai_conversations", map[string]any{}).Body["conversations"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != conversationID {
 		t.Fatal(got)
@@ -1295,9 +1171,7 @@ func TestAssistantCanUseHistory(t *testing.T) {
 func TestListSearchEscapesWildcards(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	withPercent := send(t, s, s.Owner, "折扣 50%", nil)["conversation_id"].(string)
 	send(t, s, s.Owner, "普通会话", nil)
 	if got := call(t, s, s.Owner, "list_ai_conversations", map[string]any{"q": "%"}).Body["conversations"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != withPercent {
@@ -1329,29 +1203,18 @@ func TestListConversationsQueryCount(t *testing.T) {
 	}
 	dbtest.Commit(t, tx)
 
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	counts := []int64{}
 	for i, query := range []string{"单独", "批量"} {
-		counter.all = 0
+		counter.Reset()
 		r := app.HTTP(t, &caller, "list_ai_conversations", map[string]any{"q": query})
 		if r.Status != http.StatusOK || len(r.Body["conversations"].([]any)) != []int{1, 10}[i] {
 			t.Fatal(r)
 		}
-		if counter.all == 0 {
+		if counter.Count() == 0 {
 			t.Fatal("query counter observed no SQL")
 		}
-		counts = append(counts, counter.all)
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("query count grew with conversations: %v", counts)
@@ -1362,18 +1225,11 @@ func TestUpdatedAtDoesNotGoBackwards(t *testing.T) {
 	s := optest.OpenShop(t)
 	later := time.Date(2026, 11, 10, 14, 0, 0, 0, time.UTC)
 	s.SetNow(later)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
-		return ai.Message{Role: ai.RoleAssistant, Content: "回答"}, nil
-	}})
+	s.SetAIModel(aitest.Const("回答"))
 	conversationID := send(t, s, s.Owner, "先写较晚时刻", nil)["conversation_id"].(string)
 	s.SetNow(later.Add(-time.Hour))
 	send(t, s, s.Owner, "再用较早时刻续聊", map[string]any{"conversation_id": conversationID})
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	var updated time.Time
-	if err := tx.QueryRow(context.Background(), "SELECT updated_at FROM ai_conversations WHERE id=$1", conversationID).Scan(&updated); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	updated := dbtest.QueryScalar[time.Time](t, s.Pool, s.Res.TenantID, "SELECT updated_at FROM ai_conversations WHERE id=$1", conversationID)
 	if !updated.Equal(later) {
 		t.Fatalf("updated_at = %v, want %v", updated, later)
 	}

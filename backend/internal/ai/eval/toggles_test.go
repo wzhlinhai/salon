@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 )
 
 // request 是假模型收到的一次请求：系统提示和工具名。
@@ -18,33 +17,21 @@ type request struct {
 	tools  []string
 }
 
-// captureModel 记下每次请求，并直接回复。
-type captureModel struct {
-	mu       sync.Mutex
-	requests []request
-}
-
-func (m *captureModel) Chat(_ context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	names := make([]string, len(tools))
-	for i, tool := range tools {
-		names[i] = tool.Name
-	}
-	m.requests = append(m.requests, request{system: messages[0].Content, tools: names})
-	return ai.Message{Role: ai.RoleAssistant, Content: "好的"}, nil
-}
+type captureModel struct{ *aitest.Model }
 
 func (m *captureModel) first() request {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.requests[0]
+	r := m.Request(1)
+	names := make([]string, len(r.Tools))
+	for i, tool := range r.Tools {
+		names[i] = tool.Name
+	}
+	return request{system: r.Messages[0].Content, tools: names}
 }
 
 func oneCaseRun(t *testing.T, cfg RunConfig) (Report, *captureModel) {
 	t.Helper()
 	suite := &Suite{Hash: mustSuite(t).Hash, Cases: repeatSuite(t).Cases[:1]}
-	model := &captureModel{}
+	model := &captureModel{aitest.Const("好的")}
 	cfg.ModelName, cfg.BaseURLHost = "fake", "offline"
 	report, err := Run(context.Background(), t, suite, cfg, func(Case, *Fixture) ai.Model { return model })
 	if err != nil {
@@ -128,9 +115,11 @@ func TestEvalTogglesWorkWithRepeat(t *testing.T) {
 	if len(report.Cases) != 2 || report.Run.Repeat != 2 || !slices.Equal(report.Run.ConstraintsOff, []string{ai.ConstraintPlan, ai.ConstraintSkills}) {
 		t.Fatalf("report = %+v", report.Run)
 	}
-	for _, req := range model.requests {
-		if slices.Contains(req.tools, "plan_update") || slices.Contains(req.tools, ai.LoadSkillName) {
-			t.Fatalf("重复运行里请求还带着被关的工具：%v", req.tools)
+	for _, req := range model.Requests() {
+		for _, tool := range req.Tools {
+			if tool.Name == "plan_update" || tool.Name == ai.LoadSkillName {
+				t.Fatalf("重复运行里请求还带着被关的工具：%v", tool.Name)
+			}
 		}
 	}
 }

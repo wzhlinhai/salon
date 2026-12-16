@@ -6,15 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -46,41 +43,33 @@ func insertRun(t *testing.T, shop *optest.Shop, row runRow) uuid.UUID {
 		kind, subjectID = row.subject, uuid.New()
 	}
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_sessions (tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_sessions (tenant_id, store_id, id, inbox_id, subject_kind, subject_id, status, waiting_for, messages, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
 		shop.Res.TenantID, shop.Res.StoreID, id, row.inboxID, kind, subjectID, row.status, row.waitingFor, messages, row.updatedAt)
-	dbtest.Commit(t, tx)
 	return id
 }
 
 // insertRunEvent 用 SQL 写一条属于这次运行的事件。
 func insertRunEvent(t *testing.T, shop *optest.Shop, inboxID, sessionID uuid.UUID, kind, status string, lastError *string, payload string, createdAt time.Time) {
 	t.Helper()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_inbox_events (tenant_id, store_id, inbox_id, kind, source_key, payload, status, attempts, not_before, last_error, session_id, created_at, done_at)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_inbox_events (tenant_id, store_id, inbox_id, kind, source_key, payload, status, attempts, not_before, last_error, session_id, created_at, done_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 2, $8, $9, $10, $8, $8)`,
 		shop.Res.TenantID, shop.Res.StoreID, inboxID, kind, uuid.NewString(), payload, status, createdAt, lastError, sessionID)
-	dbtest.Commit(t, tx)
 }
 
 func insertToolResult(t *testing.T, shop *optest.Shop, sessionID uuid.UUID, toolCallID, content string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_tool_results (tenant_id, store_id, id, session_id, tool_call_id, content, created_at)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_tool_results (tenant_id, store_id, id, session_id, tool_call_id, content, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, now())`, shop.Res.TenantID, shop.Res.StoreID, id, sessionID, toolCallID, content)
-	dbtest.Commit(t, tx)
 	return id
 }
 
 func insertSubRun(t *testing.T, shop *optest.Shop, sessionID uuid.UUID, parentCall, task, status, conclusion string) {
 	t.Helper()
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_subruns (tenant_id, store_id, session_id, parent_tool_call_id, task, messages, status, conclusion, created_at, updated_at)
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO ai_subruns (tenant_id, store_id, session_id, parent_tool_call_id, task, messages, status, conclusion, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, '[{"role":"user","content":"子运行的消息不外给"}]', $6, $7, now(), now())`,
 		shop.Res.TenantID, shop.Res.StoreID, sessionID, parentCall, task, status, conclusion)
-	dbtest.Commit(t, tx)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -93,22 +82,21 @@ func runIDs(body map[string]any) []string {
 	return ids
 }
 
-func planCall(id string, steps ...[2]string) ai.Message {
+func planJSON(steps ...[2]string) string {
 	items := make([]map[string]string, len(steps))
 	for i, step := range steps {
 		items[i] = map[string]string{"step": step[0], "status": step[1]}
 	}
-	args, _ := json.Marshal(map[string]any{"items": items})
-	return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: id, Name: "plan_update", Arguments: string(args)}}}
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	return string(raw)
+}
+
+func planCall(id string, steps ...[2]string) ai.Message {
+	return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: id, Name: "plan_update", Arguments: planJSON(steps...)}}}
 }
 
 func planResult(id string, steps ...[2]string) ai.Message {
-	items := make([]map[string]string, len(steps))
-	for i, step := range steps {
-		items[i] = map[string]string{"step": step[0], "status": step[1]}
-	}
-	result, _ := json.Marshal(map[string]any{"items": items})
-	return ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: string(result)}
+	return ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: planJSON(steps...)}
 }
 
 func TestRunRecordsScope(t *testing.T) {
@@ -257,29 +245,10 @@ func TestRunListPagesByUpdatedAtThenID(t *testing.T) {
 	}
 }
 
-type runQueryCounter struct{ all atomic.Int64 }
-
-func (c *runQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*runQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestRunListQueryCountDoesNotGrowWithRuns(t *testing.T) {
 	shop, now, _, _ := chatShop(t, nil)
 	inbox := storeInbox(t, shop)
-	counter := &runQueryCounter{}
-	config := shop.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, shop.Pool)
 	caller := shop.MustCaller(shop.Owner)
 	counts := []int64{}
 	total := 0
@@ -289,12 +258,12 @@ func TestRunListQueryCountDoesNotGrowWithRuns(t *testing.T) {
 			insertRunEvent(t, shop, inbox.ID, run, "request", "done", nil, `{}`, now)
 		}
 		total += add
-		counter.all.Store(0)
+		counter.Reset()
 		result := app.HTTP(t, &caller, "list_ai_runs", map[string]any{"scope": "store"})
 		if result.Status != 200 || len(result.Body["runs"].([]any)) != total {
 			t.Fatalf("%d runs: %d %v", total, result.Status, result.Body)
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("SQL query count grew with runs: %v", counts)

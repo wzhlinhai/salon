@@ -1,42 +1,18 @@
 package payroll_test
 
 import (
-	"context"
 	"fmt"
-	"sync/atomic"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
-
-type queryCounter struct{ count atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.count.Add(1)
-	return ctx
-}
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestPayrollQueryCount(t *testing.T) {
 	s := optest.OpenShop(t)
 	m := openingMonth(t, s)
 	set(t, s, s.Res.OwnerID, m, "base", "1")
 	add(t, s, s.Res.OwnerID, m, "加项", "1")
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	caller := s.MustCaller(s.Owner)
 	counts := map[string]int64{}
 	for _, n := range []int{1, 6} {
@@ -49,9 +25,9 @@ func TestPayrollQueryCount(t *testing.T) {
 		}
 		for _, ch := range app.Channels() {
 			for _, op := range []string{"list_base_salaries", "list_payroll_adjustments"} {
-				counter.count.Store(0)
+				counter.Reset()
 				rows := entries(t, ch.Call(t, caller, op, map[string]any{"month": month(m)}))
-				count := counter.count.Load()
+				count := counter.Count()
 				if len(rows) != n {
 					t.Fatal(op, len(rows), n)
 				}

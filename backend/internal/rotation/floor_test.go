@@ -1,14 +1,12 @@
 package rotation_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
@@ -158,7 +156,7 @@ func TestStaffFloorAccess(t *testing.T) {
 	_, front := s.Hire("前台", "201", "floor-front", s.Role("前台"))
 	s.Call(t, front, "get_staff_floor", map[string]any{}, 200)
 	_, nobody := s.Hire("无权限", "202", "floor-nobody")
-	reject(t, s.HTTPWithToken(t, nobody, "get_staff_floor", map[string]any{}), http.StatusForbidden, "permission denied")
+	optest.RequireRejected(t, s.HTTPWithToken(t, nobody, "get_staff_floor", map[string]any{}), http.StatusForbidden, "permission denied")
 	caller := s.MustCaller(s.Owner)
 	for _, tool := range s.Registry.Tools(caller) {
 		if tool.Name == "get_staff_floor" {
@@ -173,23 +171,15 @@ func TestStaffFloorAccess(t *testing.T) {
 // 员工、挂单、预约多了，在岗状态的查询条数不变。
 func TestStaffFloorQueryCount(t *testing.T) {
 	s := openRotation(t)
-	counter := &rotationQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	caller := s.MustCaller(s.Owner)
 	count := func() int64 {
 		app.SetNow(s.Now())
-		counter.all.Store(0)
+		counter.Reset()
 		if r := app.HTTP(t, &caller, "get_staff_floor", map[string]any{}); r.Status != 200 {
 			t.Fatal(r)
 		}
-		return counter.all.Load()
+		return counter.Count()
 	}
 	s.join(s.members[0])
 	one := count()

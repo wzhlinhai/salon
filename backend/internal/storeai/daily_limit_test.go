@@ -3,13 +3,13 @@ package storeai_test
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -31,23 +31,10 @@ type namedModel struct{ ai.Model }
 
 func (namedModel) ModelName() string { return limitModelName }
 
-// countingModel 数被调用的次数，回答一个无害的 JSON（分类器、记忆都能读）。
-type countingModel struct {
-	mu    sync.Mutex
-	calls int
-}
-
-func (m *countingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.calls++
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
-}
-
-func (m *countingModel) Calls() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.calls
+func newLimitCountingModel() *aitest.Model {
+	m := aitest.Const(`{"decision":"allow","done":true}`)
+	m.Name = limitModelName
+	return m
 }
 
 func limitPrices(t *testing.T) aiusage.Prices {
@@ -135,11 +122,19 @@ func requireHandedBack(t *testing.T, shop *optest.Shop) {
 	}
 }
 
-func TestDailyLimitUnderTheLimitRunsNormally(t *testing.T) {
+func limitShop(t *testing.T, yuan int, spent int64) (*optest.Shop, time.Time) {
+	t.Helper()
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
-	spendToday(t, shop, now.Add(-time.Hour), 5)
+	setDailyLimit(t, shop, yuan)
+	if spent > 0 {
+		spendToday(t, shop, now.Add(-time.Hour), spent)
+	}
+	return shop, now
+}
+
+func TestDailyLimitUnderTheLimitRunsNormally(t *testing.T) {
+	shop, now := limitShop(t, 10, 5)
 	emitRedemptionEvent(t, shop, now)
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, limitedRunner(t, shop, model, now).Run)
@@ -153,15 +148,12 @@ func TestDailyLimitUnderTheLimitRunsNormally(t *testing.T) {
 }
 
 func TestDailyLimitStopsABackgroundRunBeforeTheModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
-	spendToday(t, shop, now.Add(-time.Hour), 10)
+	shop, now := limitShop(t, 10, 10)
 	emitRedemptionEvent(t, shop, now)
 	model := &scriptedModel{turns: []ai.Message{finalTurn("不该调到")}}
-	sub := &countingModel{}
+	sub := newLimitCountingModel()
 	runner := limitedRunner(t, shop, model, now)
-	runner.Classifier = func() ai.Model { return namedModel{sub} }
+	runner.Classifier = func() ai.Model { return sub }
 	runOnce(t, shop, now, runner.Run)
 	// 之后再怎么跑也不重试。
 	runOnce(t, shop, now.Add(5*time.Minute), runner.Run)
@@ -174,9 +166,7 @@ func TestDailyLimitStopsABackgroundRunBeforeTheModel(t *testing.T) {
 
 // 记账后已用量立刻增加：一次花满上限的调用之后，同一个运行里的下一次模型调用已经被拦。
 func TestDailyLimitCountsTheCallJustMade(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
+	shop, now := limitShop(t, 10, 0)
 	emitRedemptionEvent(t, shop, now)
 	model := &scriptedModel{turns: []ai.Message{
 		withUsage(toolTurn("get_redemption", map[string]any{"key": "missing"}), 1_000_000, 0, 0),
@@ -215,10 +205,7 @@ func TestDailyLimitStopsAConversationWithoutCallingTheModel(t *testing.T) {
 
 // 提醒一天一次：同一营业日撞两次只一条；新建限制器（模拟重启）也不重发；下一个营业日再发一条。
 func TestDailyLimitRemindsTheOwnerOncePerBusinessDay(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
-	spendToday(t, shop, now.Add(-time.Hour), 10)
+	shop, now := limitShop(t, 10, 10)
 	inbox := storeInbox(t, shop)
 	model := &scriptedModel{}
 
@@ -249,10 +236,7 @@ func TestDailyLimitRemindsTheOwnerOncePerBusinessDay(t *testing.T) {
 }
 
 func TestDailyLimitZeroMeansUnlimited(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 0)
-	spendToday(t, shop, now.Add(-time.Hour), 100000)
+	shop, now := limitShop(t, 0, 100000)
 	emitRedemptionEvent(t, shop, now)
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, limitedRunner(t, shop, model, now).Run)
@@ -264,10 +248,7 @@ func TestDailyLimitZeroMeansUnlimited(t *testing.T) {
 
 // 跨营业日重新计：昨天花满的钱不算今天，今天照常调模型。
 func TestDailyLimitStartsOverOnTheNextBusinessDay(t *testing.T) {
-	shop := open(t)
-	day1 := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
-	spendToday(t, shop, day1, 10)
+	shop, day1 := limitShop(t, 10, 10)
 	emitRedemptionEvent(t, shop, day1)
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runner := limitedRunner(t, shop, model, day1)
@@ -291,21 +272,29 @@ func TestDailyLimitGatesTheClassifierModelPaths(t *testing.T) {
 		fallback bool // 没配分类器：取主模型
 	}{{"classifier configured", false}, {"classifier falls back to the main model", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			shop := open(t)
-			now := at("2026-11-27", 10, 0)
-			setDailyLimit(t, shop, 10)
+			shop, now := limitShop(t, 10, 0)
 			// 单次运行预算关掉：这里要测的是每日上限拦子运行，不是运行预算先让门店 AI 收尾。
 			setRunSetting(t, shop, "ai_budget_store_run_cents", 0)
 			emitRedemptionEvent(t, shop, now)
 			// 主模型第一轮花满上限并让它派一个子运行；子运行（和记忆）再调模型就该被拦。
 			main := &scriptedModel{turns: []ai.Message{withUsage(delegateTurn("查一下"), 1_000_000, 0, 0), finalTurn("不该调到")}}
-			sub := &countingModel{}
+			sub := newLimitCountingModel()
 			runner := limitedRunner(t, shop, main, now)
 			if tc.fallback {
 				runner.Classifier = nil
-				runner.Model = func() ai.Model { return namedModel{&mixedModel{main: main, other: sub}} }
+				runner.Model = func() ai.Model {
+					return &aitest.Model{
+						Name: limitModelName,
+						Handler: func(ctx context.Context, _ int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+							if len(tools) == 0 {
+								return sub.Chat(ctx, messages, tools)
+							}
+							return main.Chat(ctx, messages, tools)
+						},
+					}
+				}
 			} else {
-				runner.Classifier = func() ai.Model { return namedModel{sub} }
+				runner.Classifier = func() ai.Model { return sub }
 			}
 			runOnce(t, shop, now, runner.Run)
 			if sub.Calls() != 0 {
@@ -319,19 +308,6 @@ func TestDailyLimitGatesTheClassifierModelPaths(t *testing.T) {
 	}
 }
 
-// mixedModel 带工具的调用走主脚本，不带工具的（记忆、子运行里无工具的调用）算到 other。
-type mixedModel struct {
-	main  *scriptedModel
-	other *countingModel
-}
-
-func (m *mixedModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if len(tools) == 0 {
-		return m.other.Chat(ctx, messages, tools)
-	}
-	return m.main.Chat(ctx, messages, tools)
-}
-
 // 员工对话里的 delegate 子运行也取分类器同款模型：主模型花满上限后，子运行不调模型。
 func TestDailyLimitGatesAConversationDelegate(t *testing.T) {
 	main := &scriptedModel{turns: []ai.Message{withUsage(delegateTurn("查一下"), 1_000_000, 0, 0), finalTurn("不该调到")}}
@@ -340,9 +316,9 @@ func TestDailyLimitGatesAConversationDelegate(t *testing.T) {
 	// 单次回答预算关掉：这里要测的是每日上限拦子运行，不是回答预算先让对话收尾。
 	setRunSetting(t, shop, "ai_budget_conversation_cents", 0)
 	conversationID, _ := mustSend(t, shop, token, "帮我查一下", nil)
-	sub := &countingModel{}
+	sub := newLimitCountingModel()
 	runner := limitedRunner(t, shop, main, now)
-	runner.Classifier = func() ai.Model { return namedModel{sub} }
+	runner.Classifier = func() ai.Model { return sub }
 	runOnce(t, shop, now, runner.Run)
 	if main.calls != 1 || sub.Calls() != 0 {
 		t.Fatalf("model calls = main %d, sub-run %d, want 1 and 0", main.calls, sub.Calls())
@@ -355,9 +331,7 @@ func TestDailyLimitGatesAConversationDelegate(t *testing.T) {
 
 // 分类器检查（remind_me）也过上限：主模型花满后，分类器不再被调。
 func TestDailyLimitGatesTheToolClassifier(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
+	shop, now := limitShop(t, 10, 0)
 	subject := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
@@ -396,9 +370,7 @@ func TestDailyLimitGatesTheMemoryModel(t *testing.T) {
 
 // 收尾核对撞上额度：运行已经 finish，核对模型再被拦，说明写额度用完、不是「核对没通过」，老板收到一条额度提醒。
 func TestDailyLimitHandsBackWhenTheVerifierHitsTheLimit(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	setDailyLimit(t, shop, 10)
+	shop, now := limitShop(t, 10, 0)
 	emitRedemptionEvent(t, shop, now)
 	main := &scriptedModel{turns: []ai.Message{withUsage(finishClosed("f1"), 1_000_000, 0, 0), finalTurn("不该调到")}}
 	verifier := &verifierModel{replies: []verifyReply{verdict(true, "")}}

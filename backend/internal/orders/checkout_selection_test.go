@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -151,9 +152,7 @@ func TestSelectionFilters(t *testing.T) {
 				if kind == "count" {
 					c = s.countCard(line, "count", 1, 0)
 					// 构造带余额的次卡，确保卡种检查独立于零余额检查。
-					tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-					dbtest.Exec(t, tx, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id) VALUES ($1,$2,$3,'recharge',0,100,100,0,0,0,$4,$5)`, s.Res.TenantID, s.Res.StoreID, c["id"], settings.Date(time.Now()), s.Res.OwnerID)
-					dbtest.Commit(t, tx)
+					dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id) VALUES ($1,$2,$3,'recharge',0,100,100,0,0,0,$4,$5)`, s.Res.TenantID, s.Res.StoreID, c["id"], settings.Date(time.Now()), s.Res.OwnerID)
 				} else {
 					balance := "100"
 					if kind == "zero" {
@@ -166,9 +165,7 @@ func TestSelectionFilters(t *testing.T) {
 				}
 				if kind == "other" {
 					other := s.call("open_order", s.opening(), 200)
-					tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-					dbtest.Exec(t, tx, "UPDATE cards SET customer_id=$2 WHERE id=$1", c["id"], other["customer_id"])
-					dbtest.Commit(t, tx)
+					dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE cards SET customer_id=$2 WHERE id=$1", c["id"], other["customer_id"])
 				}
 			}
 			o := s.customerOrder(line)

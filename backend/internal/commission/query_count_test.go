@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
 
@@ -38,18 +38,7 @@ func TestCommissionReadQueryCount(t *testing.T) {
 		return order["id"]
 	}
 	checkout(s.Res.OwnerID, 1)
-	counter := &queryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, s.Pool)
 	caller := s.MustCaller(s.Owner)
 	counts := map[string]int64{}
 	sizes := map[string]int{}
@@ -66,9 +55,9 @@ func TestCommissionReadQueryCount(t *testing.T) {
 			s.Call(t, s.Owner, "issue_red_packet", map[string]any{"customer_id": customer, "kind": "sold", "face_value": "100", "price": "100", "expires_on": day.AddDate(1, 0, 0).Format(time.DateOnly), "sales_staff_ids": []uuid.UUID{s.Res.OwnerID}, "payments": []any{map[string]any{"method": "cash", "amount": "100"}}}, 200)
 		}
 		for _, ch := range app.Channels() {
-			counter.n.Store(0)
+			counter.Reset()
 			result := ch.Call(t, caller, "list_commissions", map[string]any{"date_from": day.Format(time.DateOnly), "date_to": day.Format(time.DateOnly), "limit": 200})
-			count := counter.n.Load()
+			count := counter.Count()
 			if result.Status != 200 {
 				t.Fatal(ch.Name, result)
 			}

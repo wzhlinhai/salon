@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -162,7 +162,7 @@ func TestClassifierWritesModelCallRows(t *testing.T) {
 	in.RecipientID = shop.Res.OwnerID
 	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
 	in.Args = remindArgs(subject, "这张券还没关联单据")
-	if _, err := classifyOnce(t, shop, &usageClassifier{input: 80, output: 5}, in); err != nil {
+	if _, err := classifyOnce(t, shop, aitest.Reply(withUsage(aitest.Assistant(`{"decision":"allow"}`), 80, 0, 5)), in); err != nil {
 		t.Fatal(err)
 	}
 	rows := usageRows(t, shop)
@@ -196,10 +196,4 @@ func TestClassifierRuleBlockWritesNoRow(t *testing.T) {
 	if rows := usageRows(t, shop); len(rows) != 0 {
 		t.Fatalf("no model call, no row: %+v", rows)
 	}
-}
-
-type usageClassifier struct{ input, output int64 }
-
-func (m *usageClassifier) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return withUsage(ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, m.input, 0, m.output), nil
 }

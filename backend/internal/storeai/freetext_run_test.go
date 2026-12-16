@@ -33,7 +33,7 @@ func TestSubRunToolResultMarksCustomerNote(t *testing.T) {
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+rid.String(), rid, "{}")
 	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, markedNote)
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("看这位顾客的备注"), finishTurn()}}
-	child := newSubModel(toolTurn("get_customer", map[string]any{"id": id}), finalTurn("看过了"))
+	child := &scriptedModel{turns: []ai.Message{toolTurn("get_customer", map[string]any{"id": id}), finalTurn("看过了")}}
 	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
 
 	child.mu.Lock()

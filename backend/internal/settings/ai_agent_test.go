@@ -1,12 +1,10 @@
 package settings_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
 
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -98,16 +96,9 @@ func TestAIOffDutyNowRedirectSetting(t *testing.T) {
 	}
 	for _, tc := range want {
 		s.change(s.owner, settings.KeyAIOffDutyNowRedirect, tc.value, day(0), 200)
-		s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
-			rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
-			if err != nil {
-				return err
-			}
-			if mode := rules.AIOffDutyNowRedirect(); mode != tc.value {
-				t.Errorf("AIOffDutyNowRedirect() = %s, want %s", mode, tc.value)
-			}
-			return nil
-		})
+		if mode := s.effective(settings.Date(time.Now())).AIOffDutyNowRedirect(); mode != tc.value {
+			t.Errorf("AIOffDutyNowRedirect() = %s, want %s", mode, tc.value)
+		}
 	}
 }
 
@@ -150,16 +141,10 @@ func TestAIRevisitSettings(t *testing.T) {
 	s.change(s.owner, settings.KeyAIRevisitCooldownDays, 0, day(0), 200)
 	s.change(s.owner, settings.KeyAIRevisitPerStaff, 0, day(0), 200)
 	s.change(s.owner, settings.KeyAIRevisitCardIdleDays, 7, day(0), 200)
-	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
-		rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
-		if err != nil {
-			return err
-		}
-		if rules.AIRevisitListAt() != "10:15" || rules.AIRevisitLapsedDays() != 90 || rules.AIRevisitCooldownDays() != 0 || rules.AIRevisitPerStaff() != 0 || rules.AIRevisitCardIdleDays() != 7 {
-			t.Errorf("revisit rules = %s %d %d %d", rules.AIRevisitListAt(), rules.AIRevisitLapsedDays(), rules.AIRevisitCooldownDays(), rules.AIRevisitPerStaff())
-		}
-		return nil
-	})
+	rules := s.effective(settings.Date(time.Now()))
+	if rules.AIRevisitListAt() != "10:15" || rules.AIRevisitLapsedDays() != 90 || rules.AIRevisitCooldownDays() != 0 || rules.AIRevisitPerStaff() != 0 || rules.AIRevisitCardIdleDays() != 7 {
+		t.Errorf("revisit rules = %s %d %d %d", rules.AIRevisitListAt(), rules.AIRevisitLapsedDays(), rules.AIRevisitCooldownDays(), rules.AIRevisitPerStaff())
+	}
 }
 
 func TestAIPayrollPrecheckSettings(t *testing.T) {
@@ -187,16 +172,10 @@ func TestAIPayrollPrecheckSettings(t *testing.T) {
 	}
 	s.change(s.owner, settings.KeyAIPayrollPrecheckAt, "08:45", day(0), 200)
 	s.change(s.owner, settings.KeyAIPayrollPrecheckDays, 0, day(0), 200)
-	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
-		rules, err := settings.Effective(ctx, q, s.Res.StoreID, settings.Date(time.Now()))
-		if err != nil {
-			return err
-		}
-		if rules.AIPayrollPrecheckAt() != "08:45" || rules.AIPayrollPrecheckDays() != 0 {
-			t.Errorf("precheck rules = %s %d", rules.AIPayrollPrecheckAt(), rules.AIPayrollPrecheckDays())
-		}
-		return nil
-	})
+	rules := s.effective(settings.Date(time.Now()))
+	if rules.AIPayrollPrecheckAt() != "08:45" || rules.AIPayrollPrecheckDays() != 0 {
+		t.Errorf("precheck rules = %s %d", rules.AIPayrollPrecheckAt(), rules.AIPayrollPrecheckDays())
+	}
 }
 
 func TestAIDailyCostLimitRejectsOutOfRange(t *testing.T) {

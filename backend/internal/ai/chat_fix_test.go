@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -32,7 +33,7 @@ func TestChatHidesInternalToolErrors(t *testing.T) {
 		},
 	})
 	var toolText string
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "internal_failure", "{}"), nil
 		}
@@ -64,7 +65,7 @@ func TestChatHidesInternalToolErrors(t *testing.T) {
 
 func TestChatManyToolCallsPerResponseAllRun(t *testing.T) {
 	s := optest.OpenShop(t)
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call > 1 {
 			return assistant("都看过了。"), nil
 		}
@@ -79,14 +80,14 @@ func TestChatManyToolCallsPerResponseAllRun(t *testing.T) {
 	if r.Status != http.StatusOK || len(r.Body["sources"].([]any)) != 20 {
 		t.Fatalf("many calls = %d %v", r.Status, r.Body)
 	}
-	if got := len(fake.requests()); got != 2 {
+	if got := len(fake.Requests()); got != 2 {
 		t.Fatalf("model calls = %d, want 2", got)
 	}
 }
 
 func TestChatTimeoutReturnsErrTimeout(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, ai.ErrTimeout
 	}})
 	if _, err := askChat(t, s, s.Owner, nil, "慢一点"); !errors.Is(err, ai.ErrTimeout) {
@@ -103,7 +104,7 @@ func TestChatTruncatesToolResult(t *testing.T) {
 		},
 	})
 	var toolText string
-	fake := &fakeModel{reply: func(call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		if call == 1 {
 			return toolCall("call_1", "large_result", "{}"), nil
 		}
@@ -132,12 +133,14 @@ func TestChatPromptUsesBusinessDate(t *testing.T) {
 	late := day.AddDate(0, 0, 2)
 	s.Call(t, s.Owner, "change_setting", map[string]any{"key": "business_day_end", "value": "02:00", "effective_from": effective.Format(settings.DateLayout)}, 200)
 	s.SetNow(time.Date(late.Year(), late.Month(), late.Day(), 1, 0, 0, 0, settings.Location))
-	fake := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) { return assistant("好。"), nil }}
+	fake := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return assistant("好。"), nil
+	}}
 	s.SetAIModel(fake)
 	if r := chatCall(t, s, s.Owner, []map[string]any{user("现在几号")}); r.Status != http.StatusOK {
 		t.Fatal(r)
 	}
-	prompt := fake.requests()[0].Messages[0].Content
+	prompt := fake.Requests()[0].Messages[0].Content
 	if !strings.Contains(prompt, effective.Format(settings.DateLayout)) || strings.Contains(prompt, late.Format(settings.DateLayout)) {
 		t.Fatalf("prompt = %q, want business date %s not natural date %s", prompt, effective.Format(settings.DateLayout), late.Format(settings.DateLayout))
 	}

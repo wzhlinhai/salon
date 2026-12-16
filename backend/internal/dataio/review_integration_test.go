@@ -18,12 +18,7 @@ import (
 
 func singleCustomerWorkbook(t *testing.T, phone string) []byte {
 	t.Helper()
-	return workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "新顾客", phone, ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "0", "0", "0", "0"}},
-	)
+	return customerOnlyWorkbook(t, [][]string{{"C1", "新顾客", phone, ""}})
 }
 
 func holdCustomerPhone(t *testing.T, f *fixture, phone string) interface {
@@ -32,9 +27,7 @@ func holdCustomerPhone(t *testing.T, f *fixture, phone string) interface {
 } {
 	t.Helper()
 	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	if _, err := tx.Exec(context.Background(), `SELECT pg_advisory_xact_lock(hashtextextended(current_setting('app.tenant_id') || $1::text, 0))`, phone); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.Exec(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended(current_setting('app.tenant_id') || $1::text, 0))`, phone)
 	return tx
 }
 
@@ -64,9 +57,7 @@ func TestImportRejectsCustomerLinkedAfterPreview(t *testing.T) {
 	go func() { done <- f.HTTPWithToken(t, f.Owner, "commit_import", map[string]any{"batch_id": batch}) }()
 	optest.AssertWaiting(t, f.Pool, done, 1)
 
-	inserted := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, inserted, `INSERT INTO customers(tenant_id,store_id,name,phone,created_by) VALUES($1,$2,'并发顾客',$3,$4)`, f.Res.TenantID, f.Res.StoreID, phone, f.Res.OwnerID)
-	dbtest.Commit(t, inserted)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `INSERT INTO customers(tenant_id,store_id,name,phone,created_by) VALUES($1,$2,'并发顾客',$3,$4)`, f.Res.TenantID, f.Res.StoreID, phone, f.Res.OwnerID)
 	if err := held.Commit(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +75,6 @@ func TestImportRejectsLinkedCustomerNotPrelocked(t *testing.T) {
 	f := open(t)
 	batch, _ := f.previewDefault()
 	linked := uuid.New()
-	ctx := context.Background()
 
 	setup := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	dbtest.Exec(t, setup, `UPDATE customers SET phone=$2 WHERE id=$1`, uuid.MustParse(f.nativeCustomer), "13800130000")
@@ -96,10 +86,8 @@ func TestImportRejectsLinkedCustomerNotPrelocked(t *testing.T) {
 	go func() { done <- f.HTTPWithToken(t, f.Owner, "commit_import", map[string]any{"batch_id": batch}) }()
 	optest.AssertWaiting(t, f.Pool, done, 1)
 
-	inserted := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, inserted, `INSERT INTO customers(id,tenant_id,store_id,name,phone,merged_into,created_by) VALUES($1,$2,$3,'后建顾客',$4,$5,$6)`, linked, f.Res.TenantID, f.Res.StoreID, "13800131234", uuid.MustParse(f.nativeCustomer), f.Res.OwnerID)
-	dbtest.Commit(t, inserted)
-	if err := held.Commit(ctx); err != nil {
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `INSERT INTO customers(id,tenant_id,store_id,name,phone,merged_into,created_by) VALUES($1,$2,$3,'后建顾客',$4,$5,$6)`, linked, f.Res.TenantID, f.Res.StoreID, "13800131234", uuid.MustParse(f.nativeCustomer), f.Res.OwnerID)
+	if err := held.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,23 +122,17 @@ func TestImportRejectsCustomerCreatedAfterPhoneLock(t *testing.T) {
 func TestImportDedupesStoredSourceKey(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "顾客", "", ""}},
-		[][]string{
-			{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"},
-			{"K1", "C1", "储值卡A", "10", "0", "", ""},
-			{"K1", "C1", "储值卡A", "20", "0", "", ""},
-		},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "1", "30", "0", "0"}},
+		sheetWith(customerHeader, []string{"C1", "顾客", "", ""}),
+		sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "10", "0", "", ""}, []string{"K1", "C1", "储值卡A", "20", "0", "", ""}),
+		sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{"1", "1", "30", "0", "0"}),
 	)
 	r := f.upload(f.Owner, data, "duplicate-stored.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatalf("preview = %d %v", r.Status, r.Body)
 	}
 	batch := r.Body["id"].(string)
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `UPDATE import_batch_rows SET error=NULL, action='created', card_type_id=$2 WHERE batch_id=$1 AND sheet='储值卡' AND row_number=3`, uuid.MustParse(batch), uuid.MustParse(f.storedType))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `UPDATE import_batch_rows SET error=NULL, action='created', card_type_id=$2 WHERE batch_id=$1 AND sheet='储值卡' AND row_number=3`, uuid.MustParse(batch), uuid.MustParse(f.storedType))
 
 	result := f.Call(t, f.Owner, "commit_import", map[string]any{"batch_id": batch}, http.StatusOK)
 	if n := f.count("SELECT count(*) FROM cards"); n != 1 {
@@ -170,25 +152,20 @@ func TestImportDedupesStoredSourceKey(t *testing.T) {
 func TestImportRejectsChangedPhoneOfLinkedCustomer(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "链接顾客", "13800131234", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}, {"K1", "C1", "储值卡A", "10", "0", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "1", "10", "0", "0"}},
+		sheetWith(customerHeader, []string{"C1", "链接顾客", "13800131234", ""}),
+		sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "10", "0", "", ""}),
+		sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{"1", "1", "10", "0", "0"}),
 	)
 	r := f.upload(f.Owner, data, "changed-phone-linked.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatalf("preview = %d %v", r.Status, r.Body)
 	}
 	batch := r.Body["id"].(string)
-	setup := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, setup, `UPDATE customers SET phone=$2 WHERE id=$1`, uuid.MustParse(f.nativeCustomer), "13800130000")
-	dbtest.Commit(t, setup)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `UPDATE customers SET phone=$2 WHERE id=$1`, uuid.MustParse(f.nativeCustomer), "13800130000")
 
-	result := f.HTTPWithToken(t, f.Owner, "commit_import", map[string]any{"batch_id": batch})
-	if result.Status != http.StatusOK {
-		t.Fatalf("commit = %d %v", result.Status, result.Body)
-	}
-	if got := rowError(t, rowsBySheet(t, result.Body, "顾客"), "C1"); got != "顾客手机号已变化，请重新预览导入" {
+	result := f.commit(batch)
+	if got := rowError(t, rowsBySheet(t, result, "顾客"), "C1"); got != "顾客手机号已变化，请重新预览导入" {
 		t.Fatalf("row error = %q", got)
 	}
 	if n := f.count("SELECT count(*) FROM cards"); n != 0 {
@@ -204,7 +181,7 @@ func TestImportConflictFallbackWithoutCustomer(t *testing.T) {
 		t.Fatalf("preview = %d %v", r.Status, r.Body)
 	}
 	batch := r.Body["id"].(string)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := f.Pool.Exec(ctx, `CREATE OR REPLACE FUNCTION dataio_skip_customer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.phone = '13700138888' THEN
@@ -222,11 +199,8 @@ END $$;`); err != nil {
 		_, _ = f.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS dataio_skip_customer()`)
 	})
 
-	result := f.HTTPWithToken(t, f.Owner, "commit_import", map[string]any{"batch_id": batch})
-	if result.Status != http.StatusOK {
-		t.Fatalf("commit = %d %v", result.Status, result.Body)
-	}
-	if got := rowError(t, rowsBySheet(t, result.Body, "顾客"), "C1"); got != "顾客手机号已变化，请重新预览导入" {
+	result := f.commit(batch)
+	if got := rowError(t, rowsBySheet(t, result, "顾客"), "C1"); got != "顾客手机号已变化，请重新预览导入" {
 		t.Fatalf("row error = %q", got)
 	}
 	if n := f.count("SELECT count(*) FROM import_batches WHERE status='committed'"); n != 1 {
@@ -237,26 +211,20 @@ END $$;`); err != nil {
 func TestImportCommitKeepsSpecificGroupError(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "顾客", "13700139998", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{
-			{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"},
-			{"K1", "C1", "剪发十次", "剪发", "1", "0", ""},
-			{"K1", "C1", "剪发十次", "烫发", "bad", "0", ""},
-		},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "0", "0", "0", "1"}},
+		sheetWith(customerHeader, []string{"C1", "顾客", "13700139998", ""}),
+		sheetWith(storedHeader),
+		sheetWith(countHeader, []string{"K1", "C1", "剪发十次", "剪发", "1", "0", ""}, []string{"K1", "C1", "剪发十次", "烫发", "bad", "0", ""}),
+		sheetWith(summaryHeader, []string{"1", "0", "0", "0", "1"}),
 	)
 	r := f.upload(f.Owner, data, "specific-group.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatalf("preview = %d %v", r.Status, r.Body)
 	}
 	batch := r.Body["id"].(string)
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `UPDATE import_batch_rows SET error=NULL WHERE batch_id=$1 AND sheet='次卡套餐' AND row_number=2`, uuid.MustParse(batch))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `UPDATE import_batch_rows SET error=NULL WHERE batch_id=$1 AND sheet='次卡套餐' AND row_number=2`, uuid.MustParse(batch))
 
-	result := f.Call(t, f.Owner, "commit_import", map[string]any{"batch_id": batch}, http.StatusOK)
-	for _, row := range rowsBySheet(t, result.Body, "次卡套餐") {
+	result := f.commit(batch)
+	for _, row := range rowsBySheet(t, result, "次卡套餐") {
 		if row["item_name"] == "烫发" && row["error"] != "剩余购买次数格式不正确" {
 			t.Fatalf("specific row = %v", row)
 		}
@@ -272,17 +240,7 @@ func TestImportCommitKeepsSpecificGroupError(t *testing.T) {
 func TestImportCustomerLocksByUUIDOrder(t *testing.T) {
 	f := open(t)
 	second := f.call("create_customer", map[string]any{"name": "第二顾客", "phone": "13800132222"})["customer"].(map[string]any)["id"].(string)
-	data := workbook(t,
-		[][]string{
-			{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"},
-			{"C1", "第一位", "13800131234", ""},
-			{"C2", "第二位", "13800132222", ""},
-		},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"2", "0", "0", "0", "0"}},
-	)
-	r := f.upload(f.Owner, data, "lock-order.xlsx")
+	r := f.upload(f.Owner, customerOnlyWorkbook(t, [][]string{{"C1", "第一位", "13800131234", ""}, {"C2", "第二位", "13800132222", ""}}), "lock-order.xlsx")
 	if r.Status != http.StatusOK {
 		t.Fatalf("preview = %d %v", r.Status, r.Body)
 	}
@@ -291,7 +249,7 @@ func TestImportCustomerLocksByUUIDOrder(t *testing.T) {
 	if low.String() > high.String() {
 		low, high = high, low
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	held := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	if _, err := dbgen.New(held).LockCustomer(ctx, high); err != nil {
 		t.Fatal(err)
@@ -314,10 +272,8 @@ func TestImportCustomerLocksByUUIDOrder(t *testing.T) {
 func TestImportInvalidSourceKeyConstraint(t *testing.T) {
 	f := open(t)
 	batch, _ := f.previewDefault()
-	ctx := context.Background()
-
 	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	_, err := tx.Exec(ctx, `INSERT INTO import_batch_rows(tenant_id,store_id,batch_id,sheet,row_number,kind,source_key) VALUES($1,$2,$3,'顾客',99,'customer','')`, f.Res.TenantID, f.Res.StoreID, uuid.MustParse(batch))
+	_, err := tx.Exec(t.Context(), `INSERT INTO import_batch_rows(tenant_id,store_id,batch_id,sheet,row_number,kind,source_key) VALUES($1,$2,$3,'顾客',99,'customer','')`, f.Res.TenantID, f.Res.StoreID, uuid.MustParse(batch))
 	var pe *pgconn.PgError
 	if !errors.As(err, &pe) || pe.Code != "23514" || pe.ConstraintName != "import_batch_rows_source_key_check" {
 		t.Fatalf("empty key without error = %v", err)
@@ -332,10 +288,8 @@ func TestImportInvalidSourceKeyConstraint(t *testing.T) {
 func TestImportInvalidKeysDownGuard(t *testing.T) {
 	f := open(t)
 	batch, _ := f.previewDefault()
-	ctx := context.Background()
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO import_batch_rows(tenant_id,store_id,batch_id,sheet,row_number,kind,source_key,error) VALUES($1,$2,$3,'顾客',99,'customer','','来源顾客ID不能为空')`, f.Res.TenantID, f.Res.StoreID, uuid.MustParse(batch))
-	dbtest.Commit(t, tx)
+	ctx := t.Context()
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `INSERT INTO import_batch_rows(tenant_id,store_id,batch_id,sheet,row_number,kind,source_key,error) VALUES($1,$2,$3,'顾客',99,'customer','','来源顾客ID不能为空')`, f.Res.TenantID, f.Res.StoreID, uuid.MustParse(batch))
 
 	dbtest.MigrateDownTo(t, f.Pool, 48)
 	err := db.MigrateDown(ctx, f.Pool)
@@ -346,12 +300,10 @@ func TestImportInvalidKeysDownGuard(t *testing.T) {
 		t.Fatalf("version after refused down = %d, %v", v, err)
 	}
 
-	tx = dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	dbtest.Exec(t, tx, `UPDATE import_batch_rows SET source_key='fixed' WHERE batch_id=$1 AND row_number=99`, uuid.MustParse(batch))
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, f.Pool, f.Res.TenantID, `UPDATE import_batch_rows SET source_key='fixed' WHERE batch_id=$1 AND row_number=99`, uuid.MustParse(batch))
 	dbtest.MigrateDownTo(t, f.Pool, 47)
 
-	tx = dbtest.AppTx(t, f.Pool, f.Res.TenantID)
+	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	_, err = tx.Exec(ctx, `INSERT INTO import_batch_rows(tenant_id,store_id,batch_id,sheet,row_number,kind,source_key,error) VALUES($1,$2,$3,'顾客',100,'customer','','任意错误')`, f.Res.TenantID, f.Res.StoreID, uuid.MustParse(batch))
 	var pe *pgconn.PgError
 	if !errors.As(err, &pe) || pe.Code != "23514" || pe.ConstraintName != "import_batch_rows_source_key_check" {

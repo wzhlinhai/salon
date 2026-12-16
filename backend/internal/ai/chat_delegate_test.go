@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -15,7 +16,7 @@ import (
 // 员工对话不给 delegate（#567），但门店运行用 NewDelegate 按调用者的权限开子运行：这里用一个带 delegate 的 Loop 验证它。
 
 // askWithSubRun 用 parent 脚本回答、child 脚本跑子运行；子运行按 token 对应员工本人的权限配置（NewDelegate）。
-func askWithSubRun(t *testing.T, s *optest.Shop, token string, parent, child *funcModel) {
+func askWithSubRun(t *testing.T, s *optest.Shop, token string, parent, child *aitest.Model) {
 	t.Helper()
 	caller := s.MustCaller(token)
 	day := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
@@ -41,7 +42,7 @@ func TestChatSubRunToolsFollowTheCallerPermissions(t *testing.T) {
 			child := script(assistant("查完了"))
 			askWithSubRun(t, s, tc.token, parent, child)
 			want := append(toolNames(s.Registry.ReadTools(s.MustCaller(tc.token))), ai.LoadSkillName, ai.ReadToolResultName, ai.CompactToolName)
-			if got := toolNames(child.toolList(1)); !slices.Equal(got, want) {
+			if got := toolNames(child.Request(1).Tools); !slices.Equal(got, want) {
 				t.Fatalf("sub run tools = %v, want ReadTools %v", got, want)
 			}
 		})
@@ -59,7 +60,7 @@ func TestChatSubRunCannotCallAReadToolTheCallerLacks(t *testing.T) {
 	parent := script(delegateCall("d1", "查"), assistant("好。"))
 	child := script(toolCall("c1", "get_redemption", `{}`), assistant("没查到"))
 	askWithSubRun(t, s, stylist, parent, child)
-	reply := child.request(2)
+	reply := child.Request(2).Messages
 	if got, want := reply[len(reply)-1].Content, "工具不存在或不可用：get_redemption"; got != want {
 		t.Fatalf("result = %q, want %q", got, want)
 	}
@@ -71,12 +72,12 @@ func TestChatSubRunStartsFromItsOwnSystemPromptAndTheTaskOnly(t *testing.T) {
 	child := script(assistant("查完了"))
 	askWithSubRun(t, s, s.Owner, parent, child)
 
-	first := child.request(1)
+	first := child.Request(1).Messages
 	if len(first) != 2 || first[1].Role != ai.RoleUser || first[1].Content != "比较本月和上月业绩" {
 		t.Fatalf("sub run first request = %+v, want system plus the task only", first)
 	}
 	system := first[0].Content
-	if first[0].Role != ai.RoleSystem || !strings.Contains(system, "只能读数据") || !strings.Contains(system, "今天营业日：") || strings.Contains(system, parent.request(1)[0].Content) {
+	if first[0].Role != ai.RoleSystem || !strings.Contains(system, "只能读数据") || !strings.Contains(system, "今天营业日：") || strings.Contains(system, parent.Request(1).Messages[0].Content) {
 		t.Fatalf("sub run system prompt = %q", system)
 	}
 }

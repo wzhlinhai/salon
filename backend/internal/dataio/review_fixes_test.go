@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -16,10 +17,10 @@ import (
 func TestPreviewEmptySourceKeys(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"", "缺编号", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}, {"", "C1", "储值卡A", "1", "0", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"0", "0", "0", "0", "0"}},
+		sheetWith(customerHeader, []string{"", "缺编号", "", ""}),
+		sheetWith(storedHeader, []string{"", "C1", "储值卡A", "1", "0", "", ""}),
+		sheetWith(countHeader),
+		sheetWith(summaryHeader, []string{"0", "0", "0", "0", "0"}),
 	)
 	r := f.upload(f.Owner, data, "empty.xlsx")
 	if r.Status != http.StatusOK {
@@ -86,10 +87,10 @@ func TestExportSnapshotIsStable(t *testing.T) {
 func TestPreviewRejectsCrossSheetCardKey(t *testing.T) {
 	f := open(t)
 	data := workbook(t,
-		[][]string{{"来源顾客ID", "姓名", "手机号(可空)", "性别(男/女/空)"}, {"C1", "顾客", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "本金", "赠送金", "到期日(YYYY-MM-DD,可空)", "积分(整数,可空)"}, {"K1", "C1", "储值卡A", "10", "0", "", ""}},
-		[][]string{{"来源卡号", "来源顾客ID", "卡种", "项目", "剩余购买次数", "剩余赠送次数", "到期日(可空)"}, {"K1", "C1", "剪发十次", "剪发", "1", "0", ""}},
-		[][]string{{"顾客数", "储值卡数", "本金合计", "赠送金合计", "次卡套餐卡数"}, {"1", "1", "10", "0", "1"}},
+		sheetWith(customerHeader, []string{"C1", "顾客", "", ""}),
+		sheetWith(storedHeader, []string{"K1", "C1", "储值卡A", "10", "0", "", ""}),
+		sheetWith(countHeader, []string{"K1", "C1", "剪发十次", "剪发", "1", "0", ""}),
+		sheetWith(summaryHeader, []string{"1", "1", "10", "0", "1"}),
 	)
 	r := f.upload(f.Owner, data, "duplicate.xlsx")
 	if r.Status != http.StatusOK {

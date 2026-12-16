@@ -19,11 +19,12 @@ import (
 
 func revisitReaction(t *testing.T, s *revisitShop, id uuid.UUID) *string {
 	t.Helper()
-	var reaction *string
-	if err := s.Pool.QueryRow(context.Background(), `SELECT reaction FROM ai_revisits WHERE id=$1`, id).Scan(&reaction); err != nil {
-		t.Fatal(err)
-	}
-	return reaction
+	return dbtest.QueryScalar[*string](t, s.Pool, s.Res.TenantID, `SELECT reaction FROM ai_revisits WHERE id=$1`, id)
+}
+
+func revisitStatus(t *testing.T, s *revisitShop, id uuid.UUID) string {
+	t.Helper()
+	return dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, `SELECT status FROM ai_revisits WHERE id=$1`, id)
 }
 
 func TestMarkRevisitDoneNeedsReaction(t *testing.T) {
@@ -33,9 +34,8 @@ func TestMarkRevisitDoneNeedsReaction(t *testing.T) {
 	if r.Detail() != "标已回访要选顾客的反应" {
 		t.Fatalf("detail = %q", r.Detail())
 	}
-	var status string
-	if err := s.Pool.QueryRow(context.Background(), `SELECT status FROM ai_revisits WHERE id=$1`, id).Scan(&status); err != nil || status != "open" {
-		t.Fatalf("rejected mark changed the row: %s %v", status, err)
+	if status := revisitStatus(t, s, id); status != "open" {
+		t.Fatalf("rejected mark changed the row: %s", status)
 	}
 	s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": id, "status": "done", "reaction": "maybe"}, 422)
 }
@@ -63,9 +63,8 @@ func TestMarkRevisitSkippedTakesNoReaction(t *testing.T) {
 	if r.Detail() != "跳过不用选反应" {
 		t.Fatalf("detail = %q", r.Detail())
 	}
-	var status string
-	if err := s.Pool.QueryRow(context.Background(), `SELECT status FROM ai_revisits WHERE id=$1`, rejected).Scan(&status); err != nil || status != "open" {
-		t.Fatalf("rejected skip changed the row: %s %v", status, err)
+	if status := revisitStatus(t, s, rejected); status != "open" {
+		t.Fatalf("rejected skip changed the row: %s", status)
 	}
 	r = s.Call(t, s.aToken, "mark_revisit", map[string]any{"id": rejected, "status": "skipped"}, 200)
 	if r.Body["reaction"] != nil || revisitReaction(t, s, rejected) != nil {
@@ -91,14 +90,10 @@ func TestRevisitReactionDatabaseChecks(t *testing.T) {
 		{"done with unknown reaction", `UPDATE ai_revisits SET reaction='maybe' WHERE id=$1`, done},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			expectSQLError(t, tx, "23514", tc.sql, tc.id)
-			dbtest.Rollback(t, tx)
+			expectTenantSQLError(t, s.Shop, "23514", tc.sql, tc.id)
 		})
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, `UPDATE ai_revisits SET reaction='no_answer' WHERE id=$1`, done)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, `UPDATE ai_revisits SET reaction='no_answer' WHERE id=$1`, done)
 }
 
 // answerSetup 建一位员工和一条发给他的交办。
@@ -203,9 +198,7 @@ func TestAnswerMyRequestNoteLengthDatabaseCheck(t *testing.T) {
 	shop, _, _, id, _ := answerSetup(t, "ask", []string{"yes"})
 	for name, note := range map[string]string{"empty": "", "too long": strings.Repeat("好", 201)} {
 		t.Run(name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-			expectSQLError(t, tx, "23514", `UPDATE ai_requests SET note=$2 WHERE id=$1`, id, note)
-			dbtest.Rollback(t, tx)
+			expectTenantSQLError(t, shop, "23514", `UPDATE ai_requests SET note=$2 WHERE id=$1`, id, note)
 		})
 	}
 }
@@ -407,15 +400,7 @@ func TestMyReminderRequestQueryCount(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	shop.SetNow(now)
 	owner := shop.Res.OwnerID
-	counter := &queryCounter{}
-	config := shop.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, shop.Pool)
 	app.SetNow(now)
 	caller := shop.MustCaller(shop.Owner)
 	add := func() {
@@ -427,12 +412,13 @@ func TestMyReminderRequestQueryCount(t *testing.T) {
 		insertOutbox(t, shop, owner, "now", subject, "父", "sent", nil, &sent, nil, nil)
 	}
 	counts := []int64{}
+	reminders := 0
 	for _, total := range []int{1, 5} {
-		for counter.reminders < total {
+		for reminders < total {
 			add()
-			counter.reminders++
+			reminders++
 		}
-		counter.all.Store(0)
+		counter.Reset()
 		r := app.HTTP(t, &caller, "list_my_reminders", map[string]any{})
 		if r.Status != http.StatusOK || len(r.Body["items"].([]any)) != total {
 			t.Fatalf("list = %d %v", r.Status, r.Body)
@@ -442,7 +428,7 @@ func TestMyReminderRequestQueryCount(t *testing.T) {
 				t.Fatalf("request missing: %v", raw)
 			}
 		}
-		counts = append(counts, counter.all.Load())
+		counts = append(counts, counter.Count())
 	}
 	if counts[0] != counts[1] {
 		t.Fatalf("query count grew with reminders: %v", counts)

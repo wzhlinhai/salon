@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -363,32 +362,11 @@ func TestVoidViewQueryCount(t *testing.T) {
 	one, many := s.customerOrder(line), s.customerOrder(line, line, line)
 	s.void(s.paid(one, payment("cash", "100")))
 	s.void(s.paid(many, payment("cash", "100"), payment("wechat", "100"), payment("alipay", "100")))
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for _, o := range []map[string]any{one, many} {
-			counter.all.Store(0)
-			r := ch.Call(t, s.MustCaller(s.Owner), "get_order", orders.GetOrderInput{ID: id(o["id"])})
-			if r.Status != 200 || r.Body["void"] == nil {
-				t.Fatal(r)
-			}
-			counts = append(counts, counter.all.Load())
+	s.AssertQueryCountEqual(t, "get_order", orders.GetOrderInput{ID: id(one["id"])}, orders.GetOrderInput{ID: id(many["id"])}, func(_ int, r optest.Result) {
+		if r.Body["void"] == nil {
+			t.Fatal(r)
 		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, counts)
-		}
-	}
+	})
 }
 
 func TestVoidOutputPermissionsAndAudit(t *testing.T) {
@@ -496,13 +474,7 @@ func TestVoidViewsBatch(t *testing.T) {
 		rows = append(rows, row)
 	}
 	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := dbtest.TracedPool(t, s.Pool, counter)
 	tx := dbtest.AppTx(t, pool, s.Res.TenantID)
 	q := dbgen.New(tx)
 	counts := []int64{}
@@ -527,13 +499,7 @@ func TestVoidViewsBatch(t *testing.T) {
 
 func (s *fixture) orderColumns(o map[string]any) string {
 	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	var columns string
-	err := tx.QueryRow(context.Background(), "SELECT (to_jsonb(o)-'status')::text FROM orders o WHERE id=$1", o["id"]).Scan(&columns)
-	dbtest.Rollback(s.t, tx)
-	if err != nil {
-		s.t.Fatal(err)
-	}
+	columns := dbtest.QueryScalar[string](s.t, s.Pool, s.Res.TenantID, "SELECT (to_jsonb(o)-'status')::text FROM orders o WHERE id=$1", o["id"])
 	return columns
 }
 
@@ -554,9 +520,7 @@ func TestVoidWithTerminalCollections(t *testing.T) {
 				t.Fatal(items)
 			}
 			collection := items[0].(map[string]any)
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			dbtest.Exec(t, tx, "UPDATE collections SET status=$2 WHERE id=$1", collection["id"], tt.status)
-			dbtest.Commit(t, tx)
+			dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE collections SET status=$2 WHERE id=$1", collection["id"], tt.status)
 			before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "orders", "collections", "collection_events", "order_voids", "order_payments", "cards", "card_ledger")
 			r := s.HTTP(t, new(s.MustCaller(s.Owner)), "void_order", voidInput(o))
 			if r.Status != tt.code || (tt.detail != "" && r.Detail() != tt.detail) {

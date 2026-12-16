@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
 
@@ -23,7 +24,7 @@ func TestSingleDraftTrialRefusesMissingCustomer(t *testing.T) {
 	if r.Status != 404 || !strings.Contains(r.Detail(), trialPrefix+"not found") || !strings.Contains(r.Detail(), "compose_draft") {
 		t.Fatalf("got %d %s", r.Status, r.Detail())
 	}
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("%d drafts written", n)
 	}
 	// 同样的内容放进草稿组：后一步引用前一步新建的顾客。
@@ -39,7 +40,7 @@ func TestSingleDraftTrialRefusesMissingCustomer(t *testing.T) {
 // 非高风险（给已有手机号的顾客补手机号）和高风险（撤回已撤回的红包，先过预览）各一个。
 func TestSingleDraftTrialRefusesRuleFailures(t *testing.T) {
 	s, packet := riskShop(t)
-	drafts := count(t, s.Shop, "ai_drafts")
+	drafts := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", "")
 	r := s.HTTPWithToken(t, s.Owner, "create_draft", map[string]any{
 		"operation": "add_customer_phone", "params": map[string]any{"id": s.customer, "phone": "13800000010"}, "summary": "补手机号", "utterance": "补",
 	})
@@ -49,7 +50,7 @@ func TestSingleDraftTrialRefusesRuleFailures(t *testing.T) {
 		"operation": "revoke_red_packet", "params": map[string]any{"red_packet_id": packet["id"], "reason": "发错了"}, "summary": "撤回红包", "utterance": "撤回",
 	})
 	rejected(t, r, 409, trialPrefix+"预览没通过：红包已撤回")
-	if n := count(t, s.Shop, "ai_drafts"); n != drafts {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != drafts {
 		t.Fatalf("drafts %d -> %d", drafts, n)
 	}
 }
@@ -60,7 +61,7 @@ func TestSingleDraftTrialWritesNothing(t *testing.T) {
 	tables := []string{"orders", "order_items", "customers", "audit_log"}
 	before := map[string]int{}
 	for _, table := range tables {
-		before[table] = count(t, s.Shop, table)
+		before[table] = dbtest.Count(t, s.Pool, s.Res.TenantID, table, "")
 	}
 	d := call(t, s.Shop, s.Owner, "create_draft", map[string]any{
 		"operation": "open_order", "params": s.open()["params"], "summary": "开单", "utterance": "开单",
@@ -69,12 +70,12 @@ func TestSingleDraftTrialWritesNothing(t *testing.T) {
 		t.Fatal(d)
 	}
 	for _, table := range tables {
-		if after := count(t, s.Shop, table); after != before[table] {
+		if after := dbtest.Count(t, s.Pool, s.Res.TenantID, table, ""); after != before[table] {
 			t.Fatalf("%s rows %d -> %d after trial run", table, before[table], after)
 		}
 	}
 	call(t, s.Shop, s.Owner, "confirm_draft", confirmArgs(d))
-	if count(t, s.Shop, "orders") != before["orders"]+1 {
+	if dbtest.Count(t, s.Pool, s.Res.TenantID, "orders", "") != before["orders"]+1 {
 		t.Fatal("the confirmed draft did not open the order")
 	}
 }
@@ -138,7 +139,7 @@ func TestSingleDraftTrialToolError(t *testing.T) {
 		},
 	})
 	rejected(t, r, 422, trialPrefix+"收款金额必须大于零")
-	if n := count(t, s.Shop, "ai_drafts"); n != 0 {
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_drafts", ""); n != 0 {
 		t.Fatalf("%d drafts written", n)
 	}
 }
@@ -174,14 +175,9 @@ func TestUpdateExpiredDraftIsRefused(t *testing.T) {
 	s.Advance(deadline.Sub(s.Now()))
 	rejected(t, s.HTTPWithToken(t, s.Owner, "update_draft_params", map[string]any{"id": d["id"], "params": map[string]any{"name": "晚了"}, "summary": "晚了"}), 409, "已过期")
 	// 要看库里的行：get_draft 对过期草稿本来就按 expired 显示，不代表落库。
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
 	var status string
 	var name string
-	if err := tx.QueryRow(context.Background(), "SELECT status, params->>'name' FROM ai_drafts WHERE id = $1", d["id"]).Scan(&status, &name); err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, s.Pool, s.Res.TenantID, "SELECT status, params->>'name' FROM ai_drafts WHERE id = $1", []any{d["id"]}, &status, &name)
 	if status != "expired" || name != "原名" {
 		t.Fatalf("stored status %q name %q, want expired and the old params", status, name)
 	}

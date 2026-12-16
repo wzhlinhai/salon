@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
 )
@@ -102,16 +102,11 @@ func TestClassifierReplayReportsCassetteUsage(t *testing.T) {
 	}
 }
 
-type usageStub struct{}
-
-func (usageStub) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	input, output := int64(9), int64(3)
-	return ai.Message{Role: ai.RoleAssistant, Content: "ok", Usage: &ai.Usage{InputTokens: &input, OutputTokens: &output}}, nil
-}
-
 func TestEvalRecorderStoresUsage(t *testing.T) {
 	recorder := storeai.NewEvalRecorder()
-	model := recorder.Model("case", nil, usageStub{})
+	input, output := int64(9), int64(3)
+	stub := aitest.Reply(ai.Message{Role: ai.RoleAssistant, Content: "ok", Usage: &ai.Usage{InputTokens: &input, OutputTokens: &output}})
+	model := recorder.Model("case", nil, stub)
 	if _, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, nil); err != nil {
 		t.Fatal(err)
 	}

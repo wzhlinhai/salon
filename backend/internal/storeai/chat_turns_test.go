@@ -45,13 +45,13 @@ func readTurns(t *testing.T, shop *optest.Shop) []turnRow {
 
 // 一次员工对话运行写一行延迟：首个回复取第一段文字，调用次数是这次运行记下的模型调用数，开始时刻是业务时刻。
 func TestConversationRunRecordsChatTurn(t *testing.T) {
-	model := &streamScript{}
-	shop, now, _, token := chatShop(t, model)
+	shop, now, _, token := chatShop(t, &scriptedModel{})
 	name, _ := firstReadTool(shop, token)
-	model.steps = []streamStep{
-		{deltas: []string{"我先", "查一下"}, reply: toolTurn(name, map[string]any{}), pause: 40 * time.Millisecond},
-		{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
-	}
+	model := newStreamModel(
+		streamStep{deltas: []string{"我先", "查一下"}, reply: toolTurn(name, map[string]any{}), pause: 40 * time.Millisecond},
+		streamStep{deltas: []string{"查到了"}, reply: finalTurn("查到了")},
+	)
+	shop.SetAIModel(model)
 	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 

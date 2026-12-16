@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,13 +45,7 @@ func (f *resumeFixture) followUpCall(id string, minutes int) ai.ToolCall {
 
 func (f *resumeFixture) requestCount(t *testing.T) int {
 	t.Helper()
-	var count int
-	tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
-	defer dbtest.Rollback(t, tx)
-	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM ai_requests`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	return count
+	return dbtest.Count(t, f.shop.Pool, f.shop.Res.TenantID, "ai_requests", "")
 }
 
 func (f *resumeFixture) session(t *testing.T) (messages []ai.Message, marker []uuid.UUID) {
@@ -207,9 +202,7 @@ func TestCheckpointReturnsLeaseLostAndLeavesTheSessionAlone(t *testing.T) {
 	f := newResumeFixture(t)
 	var checkpointErr error
 	runOnce(t, f.shop, f.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
-		tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
-		dbtest.Exec(t, tx, "UPDATE ai_inboxes SET lease_token = gen_random_uuid() WHERE id = $1", in.Inbox.ID)
-		dbtest.Commit(t, tx)
+		dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID, "UPDATE ai_inboxes SET lease_token = gen_random_uuid() WHERE id = $1", in.Inbox.ID)
 		checkpointErr = in.Checkpoint(ctx, json.RawMessage(`[{"role":"user","content":"x"}]`), []uuid.UUID{in.Events[0].ID})
 		return storeai.RunResult{}, checkpointErr
 	})
@@ -280,14 +273,14 @@ func TestCheckpointMarkerSurvivesRetryableFailuresUntilTheLastAttempt(t *testing
 func TestCheckpointRecordsFollowUpEventsToo(t *testing.T) {
 	f := newFollowUpFixture(t)
 	resume := &resumeFixture{subject: f.subject}
-	model := &hookModel{scriptedModel: &scriptedModel{turns: []ai.Message{
+	model := beforeCall(&scriptedModel{turns: []ai.Message{
 		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{resume.followUpCall("a", 30)}}, finalTurn("先看第一条"),
 		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{resume.followUpCall("b", 60)}}, finalTurn("两条都看了"),
-	}}, before: func(call int) {
+	}}, func(call int) {
 		if call == 0 {
 			f.lateSameSubject(t)()
 		}
-	}}
+	})
 	runner := newRunner(f.shop, model)
 	var saved [][]uuid.UUID
 	runOnce(t, f.shop, f.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
@@ -303,19 +296,10 @@ func TestCheckpointRecordsFollowUpEventsToo(t *testing.T) {
 		t.Fatalf("checkpoint event ids = %v, events = %d, want the late event added after the follow-up", saved, len(events))
 	}
 	for _, event := range events {
-		if !containsID(saved[3], event.ID) {
+		if !slices.Contains(saved[3], event.ID) {
 			t.Fatalf("event %s missing from the last checkpoint %v", event.SourceKey, saved[3])
 		}
 	}
-}
-
-func containsID(ids []uuid.UUID, id uuid.UUID) bool {
-	for _, candidate := range ids {
-		if candidate == id {
-			return true
-		}
-	}
-	return false
 }
 
 func TestRunWithoutCheckpointStillWorks(t *testing.T) {

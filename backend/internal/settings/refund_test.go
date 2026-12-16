@@ -1,8 +1,9 @@
 package settings_test
 
 import (
-	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"testing"
+
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 func TestCardRefundSettings(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -96,13 +97,13 @@ func TestChatRecordedRecordsSuccessAndFailure(t *testing.T) {
 	var calls []ai.ModelCall
 	record := func(_ context.Context, call ai.ModelCall) { calls = append(calls, call) }
 	meta := ai.ModelCall{TenantID: uuid.New(), StoreID: uuid.New(), RunKind: ai.RunKindStore}
-	good := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	good := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "好", Usage: &ai.Usage{InputTokens: &in}}, nil
 	}}
 	if _, err := ai.ChatRecorded(context.Background(), good, nil, nil, meta, record); err != nil {
 		t.Fatal(err)
 	}
-	bad := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	bad := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, &ai.ModelError{Status: 429}
 	}}
 	if _, err := ai.ChatRecorded(context.Background(), bad, nil, nil, meta, record); err == nil {
@@ -122,7 +123,7 @@ func TestChatRecordedRecordsSuccessAndFailure(t *testing.T) {
 func TestChatRecordedBoundsStuckRecording(t *testing.T) {
 	defer ai.SetRecordTimeout(50 * time.Millisecond)()
 	stuck := func(ctx context.Context, _ ai.ModelCall) { <-ctx.Done() }
-	model := &fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	model := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "好"}, nil
 	}}
 	// 调用方的上下文已取消，记账仍只受自己的期限约束。
@@ -176,7 +177,7 @@ func modelCallRows(t *testing.T, s *optest.Shop) []modelCallRow {
 func TestChatWritesModelCallRows(t *testing.T) {
 	s := optest.OpenShop(t)
 	in, out := int64(40), int64(4)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "好", Usage: &ai.Usage{InputTokens: &in, OutputTokens: &out}}, nil
 	}})
 	if r := chatCall(t, s, s.Owner, []map[string]any{user("你好")}); r.Status != http.StatusOK {
@@ -188,7 +189,7 @@ func TestChatWritesModelCallRows(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, errors.New("boom 13800000000")
 	}})
 	if _, err := askChat(t, s, s.Owner, nil, "你好"); err == nil {
@@ -202,7 +203,7 @@ func TestChatWritesModelCallRows(t *testing.T) {
 
 func TestChatSurvivesRecordingFailure(t *testing.T) {
 	s := optest.OpenShop(t)
-	s.SetAIModel(&fakeModel{reply: func(int, []ai.Message, []ops.Tool) (ai.Message, error) {
+	s.SetAIModel(&aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{Role: ai.RoleAssistant, Content: "好"}, nil
 	}})
 	if _, err := s.Pool.Exec(context.Background(), `DROP TABLE ai_model_calls`); err != nil {

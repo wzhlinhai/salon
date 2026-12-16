@@ -83,10 +83,7 @@ func TestAftersaleMigrationDown(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := tx.Exec(context.Background(), `INSERT INTO card_ledger(tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id) VALUES($1,$2,$3,'aftersale_refund',0,1,1,0,0,0,current_date,$4)`, f.Res.TenantID, f.Res.StoreID, cardID, f.Res.OwnerID)
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) || pe.Code != "23514" {
-			t.Fatal(err)
-		}
+		dbtest.AssertSQLState(t, err, "23514")
 		dbtest.Rollback(t, tx)
 	})
 }

@@ -6,15 +6,12 @@ import (
 	"errors"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -39,16 +36,16 @@ func TestQueues(t *testing.T) {
 	if renamed["name"] != "助理牌" || renamed["active"] != false {
 		t.Fatal(renamed)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": "助理牌"}), 409, "轮牌队列名称已存在")
-	reject(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": " \t "}), 409, "轮牌队列名称不能为空")
-	reject(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": ""}), 422, "validation failed")
-	reject(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": active["id"]}), 409, "没有要修改的内容")
-	reject(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": active["id"], "name": " "}), 409, "轮牌队列名称不能为空")
-	reject(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": uuid.New(), "name": "无"}), 404, "轮牌队列不存在")
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "轮牌队列已停用")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": "助理牌"}), 409, "轮牌队列名称已存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": " \t "}), 409, "轮牌队列名称不能为空")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "create_rotation_queue", map[string]any{"name": ""}), 422, "validation failed")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": active["id"]}), 409, "没有要修改的内容")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": active["id"], "name": " "}), 409, "轮牌队列名称不能为空")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "update_rotation_queue", map[string]any{"id": uuid.New(), "name": "无"}), 404, "轮牌队列不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}), 409, "轮牌队列已停用")
 	left, _ := s.Hire("离职", "199", "left")
 	s.call("deactivate_staff", map[string]any{"staff_id": left}, 200)
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_queue_members", map[string]any{"queue_id": active["id"], "staff_ids": []uuid.UUID{left}}), 409, "员工必须是本店在职员工")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_queue_members", map[string]any{"queue_id": active["id"], "staff_ids": []uuid.UUID{left}}), 409, "员工必须是本店在职员工")
 	if got := s.call("list_rotation_queues", map[string]any{}, 200); len(got["entries"].([]any)) != 2 {
 		t.Fatal(got)
 	}
@@ -214,7 +211,7 @@ func TestInactiveQueue(t *testing.T) {
 	if r := s.call("get_rotation", map[string]any{"queue_id": s.queue}, 200); !servingStaff(r, s.members[0]) {
 		t.Fatal(r)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "轮牌队列已停用")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "join_rotation", map[string]any{"queue_id": s.queue, "staff_id": s.members[1]}), 409, "轮牌队列已停用")
 	s.call("release_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0]}, 200)
 	reopened := s.call("update_rotation_queue", map[string]any{"id": s.queue, "active": true}, 200)
 	if reopened["active"] != true {
@@ -262,13 +259,9 @@ func TestRotationDateRanges(t *testing.T) {
 
 func (s *fixture) auditEntry(action string, target uuid.UUID) (string, map[string]any, map[string]any) {
 	s.t.Helper()
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	defer dbtest.Rollback(s.t, tx)
 	var kind string
 	var before, after []byte
-	if err := tx.QueryRow(context.Background(), "SELECT target_kind, before, after FROM audit_log WHERE action=$1 AND target_id=$2 ORDER BY at DESC, id DESC LIMIT 1", action, target).Scan(&kind, &before, &after); err != nil {
-		s.t.Fatal(err)
-	}
+	dbtest.QueryRow(s.t, s.Pool, s.Res.TenantID, "SELECT target_kind, before, after FROM audit_log WHERE action=$1 AND target_id=$2 ORDER BY at DESC, id DESC LIMIT 1", []any{action, target}, &kind, &before, &after)
 	var b, a map[string]any
 	if before != nil {
 		if err := json.Unmarshal(before, &b); err != nil {
@@ -463,9 +456,7 @@ func TestRenameQueueUsesForUpdate(t *testing.T) {
 func TestRotationStoreIsolation(t *testing.T) {
 	s := openRotation(t)
 	other := uuid.New()
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "INSERT INTO stores(id,tenant_id,name) VALUES($1,$2,'外店')", other, s.Res.TenantID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "INSERT INTO stores(id,tenant_id,name) VALUES($1,$2,'外店')", other, s.Res.TenantID)
 	caller := s.MustCaller(s.Owner)
 	caller.StoreID = other
 	if r := s.HTTP(t, &caller, "list_rotation_queues", map[string]any{}); r.Status != 200 || len(r.Body["entries"].([]any)) != 0 {
@@ -501,14 +492,6 @@ func TestRotationMigrationDown(t *testing.T) {
 	}
 }
 
-type rotationQueryCounter struct{ all atomic.Int64 }
-
-func (c *rotationQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.all.Add(1)
-	return ctx
-}
-func (*rotationQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestGetRotationQueryCount(t *testing.T) {
 	s := openRotation(t)
 	for _, member := range s.members[:3] {
@@ -520,32 +503,8 @@ func TestGetRotationQueryCount(t *testing.T) {
 	for _, member := range s.members {
 		s.call("join_rotation", map[string]any{"queue_id": secondID, "staff_id": member}, 200)
 	}
-	counter := &rotationQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
 	day := settings.Date(s.Now()).Format(settings.DateLayout)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for _, queueID := range []uuid.UUID{s.queue, secondID} {
-			counter.all.Store(0)
-			r := ch.Call(t, caller, "get_rotation", map[string]any{"queue_id": queueID, "date": day})
-			if r.Status != 200 {
-				t.Fatal(ch.Name, r)
-			}
-			counts = append(counts, counter.all.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatalf("%s: query count grew with rows: %v", ch.Name, counts)
-		}
-	}
+	s.AssertQueryCountEqual(t, "get_rotation",
+		map[string]any{"queue_id": s.queue, "date": day},
+		map[string]any{"queue_id": secondID, "date": day}, nil)
 }

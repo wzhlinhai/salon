@@ -28,10 +28,7 @@ const (
 // seedAuto 以整理写的来源写一个文件（主题页或 core.md），先于夜间整理存在。
 func (e *nightlyEnv) seedAuto(t *testing.T, path, content string) {
 	t.Helper()
-	meta := storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}
-	if err := writeMemoryMeta(e.shop, e.inbox.ID, path, content, meta, e.day); err != nil {
-		t.Fatal(err)
-	}
+	e.mustWriteMeta(t, path, content, storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, e.day)
 }
 
 // triggerModel 让这一晚有新写入的笔记，夜间整理才会调模型。
@@ -200,10 +197,7 @@ func TestNightlyDropsPromotionsThatAreNotProven(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env := newNightlyEnv(t)
-			meta := storeai.MemoryMeta{Source: c.source, Durable: true}
-			if err := writeMemoryMeta(env.shop, env.inbox.ID, quoteTopic, c.topic, meta, env.day); err != nil {
-				t.Fatal(err)
-			}
+			env.mustWriteMeta(t, quoteTopic, c.topic, storeai.MemoryMeta{Source: c.source, Durable: true}, env.day)
 			env.triggerModel(t)
 			env.mc.nightly = promoteReply(c.reply)
 			env.runNight(t)
@@ -304,10 +298,7 @@ func TestNightlyDemotionWithoutAWritableTopicOnlyRemovesTheLine(t *testing.T) {
 			env := newNightlyEnv(t)
 			env.seedAuto(t, "core.md", quoteLine+"\n"+voucherRow+"\n")
 			if source != "" {
-				meta := storeai.MemoryMeta{Source: source, Durable: true}
-				if err := writeMemoryMeta(env.shop, env.inbox.ID, quoteTopic, quoteThreeDays, meta, env.day); err != nil {
-					t.Fatal(err)
-				}
+				env.mustWriteMeta(t, quoteTopic, quoteThreeDays, storeai.MemoryMeta{Source: source, Durable: true}, env.day)
 			}
 			env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("报价不用抹零了", "好的"), env.day)
 			env.mc.nightly = replyWith("demote", []map[string]any{demotion(quoteLine, "R1")})
@@ -364,10 +355,7 @@ func TestNightlySkipsPromotionsThatWouldPutCoreMdOverTheLimit(t *testing.T) {
 func TestNightlyLeavesAManuallyRestoredCoreMdAlone(t *testing.T) {
 	env := newNightlyEnv(t)
 	env.seedAuto(t, quoteTopic, quoteThreeDays)
-	manual := storeai.MemoryMeta{Source: storeai.SourceManual, Durable: true}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "core.md", quoteLine+"\n"+voucherRow+"\n", manual, env.day); err != nil {
-		t.Fatal(err)
-	}
+	env.mustWriteMeta(t, "core.md", quoteLine+"\n"+voucherRow+"\n", storeai.MemoryMeta{Source: storeai.SourceManual, Durable: true}, env.day)
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("报价不用抹零了", "好的"), env.day)
 	env.mc.nightly = fmt.Sprintf(`{"promote":[{"rule":"另一条规则","topic":%q,"entries":[%q,%q,%q]}],"demote":[{"line":%q,"note":"R1"}]}`,
 		quoteTopic, quoteDay1, quoteDay2, quoteDay3, quoteLine)
@@ -408,11 +396,11 @@ func TestNightlyCoreSkipsWhenItChangesDuringTheModelCall(t *testing.T) {
 			env.triggerModel(t)
 			env.mc.nightly = promoteReply(promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, quoteDay3))
 			env.runner.Classifier = func() ai.Model {
-				return hookedClassifier{mc: env.mc, hook: func() {
+				return hookNightlyClassifier(env.mc, func() {
 					if err := c.hook(env); err != nil {
 						t.Error(err)
 					}
-				}}
+				})
 			}
 			env.runNight(t)
 			if got := env.file(t, env.inbox.ID, "core.md"); got.content != c.want {
@@ -470,12 +458,12 @@ func TestNightlyDroppedPromotionDoesNotGuardItsTopic(t *testing.T) {
 	env.mc.nightly = fmt.Sprintf(`{"promote":[{"rule":%q,"topic":%q,"entries":[%q,%q,%q]}],"demote":[{"line":%q,"note":"R1"}],"topics":[{"path":"topics/new.md","title":"新主题","entries":[{"note":"R1","text":"新的一条"}]}]}`,
 		strings.Repeat("长", 60), quoteTopic, quoteDay1, quoteDay2, quoteDay3, first)
 	env.runner.Classifier = func() ai.Model {
-		return hookedClassifier{mc: env.mc, hook: func() {
+		return hookNightlyClassifier(env.mc, func() {
 			// 被丢弃的提升引用的主题页在模型调用期间被人改了。
 			if _, err := env.shop.Pool.Exec(context.Background(), `UPDATE ai_memory_files SET content = content || E'- 2026-11-28 人加的一条\n' WHERE inbox_id = $1 AND path = $2`, env.inbox.ID, quoteTopic); err != nil {
 				t.Error(err)
 			}
-		}}
+		})
 	}
 	env.runNight(t)
 

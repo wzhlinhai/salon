@@ -19,8 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
+	"github.com/wzhlinhai/salon/backend/internal/sandboxtest"
 )
 
 // 这些测试起真的容器（scripts/dev.sh browser-up：浏览器、出站代理、假商家后台），验证 AI 浏览器的只读拦截、出站白名单、登录模式、会话隔离和加固。
@@ -30,84 +29,29 @@ import (
 
 const merchant = "http://merchant.test:8080"
 
-var shared struct {
-	once sync.Once
-	name string
-	root string
-	err  error
-	up   bool
+var shared = sandboxtest.Stack{
+	UpSub:   "browser-up",
+	DownSub: "browser-down",
+	Timeout: 15 * time.Minute,
+	Env: func(name string) []string {
+		return []string{"DEV_BROWSER_NAME=" + name, "BROWSER_FAKE_MERCHANT=on", "DEV_BROWSER_IDLE_SECONDS=20"}
+	},
 }
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if shared.up {
-		if out, err := devSh("browser-down"); err != nil {
-			fmt.Fprintf(os.Stderr, "browser-down: %v\n%s", err, out)
-			code = 1
-		}
-	}
-	os.Exit(code)
+	os.Exit(shared.Teardown(m.Run()))
 }
-
-func devSh(sub string) ([]byte, error) {
-	// 镜像第一次构建要下载，可能很慢；但卡住不能拖到包的整体超时。
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", filepath.Join(shared.root, "scripts/dev.sh"), sub)
-	cmd.Env = append(os.Environ(), "DEV_BROWSER_NAME="+shared.name, "BROWSER_FAKE_MERCHANT=on", "DEV_BROWSER_IDLE_SECONDS=20")
-	// 超时要杀整个进程组：docker build、go build 等孙进程攥着输出管道，只杀 bash 的话 CombinedOutput 照样等到它们结束。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 15 * time.Second
-	return cmd.CombinedOutput()
-}
-
-var errSkip = errors.New("skip")
 
 // stack 返回连着共用容器的客户端；第一次调用时起容器。
 func stack(t *testing.T) *Client {
 	t.Helper()
-	shared.once.Do(func() {
-		if _, err := exec.LookPath("docker"); err != nil || exec.Command("docker", "info").Run() != nil {
-			if os.Getenv("CI") != "" {
-				shared.err = errors.New("docker is required in CI")
-			} else {
-				shared.err = errSkip
-			}
-			return
-		}
-		root, err := filepath.Abs("../../..")
-		if err != nil {
-			shared.err = err
-			return
-		}
-		shared.root = root
-		shared.name = fmt.Sprintf("t%d%d", os.Getpid(), time.Now().UnixNano()%100000)
-		shared.up = true // 起到一半失败也要 down
-		if out, err := devSh("browser-up"); err != nil {
-			shared.err = fmt.Errorf("browser-up: %w\n%s", err, out)
-		}
-	})
-	if errors.Is(shared.err, errSkip) {
-		t.Skip("docker is not available")
-	}
-	if shared.err != nil {
-		t.Fatal(shared.err)
-	}
-	return NewClient(filepath.Join(shared.root, ".dev", "browser-"+shared.name, "sock", "browser.sock"))
+	root, name := shared.Ensure(t)
+	return NewClient(filepath.Join(root, ".dev", "browser-"+name, "sock", "browser.sock"))
 }
 
 func names() (app, proxy, merchantC, internal string) {
-	return "salon-browser-app-" + shared.name, "salon-browser-proxy-" + shared.name, "salon-browser-merchant-" + shared.name, "salon-browser-int-" + shared.name
-}
-
-func docker(t *testing.T, args ...string) string {
-	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return strings.TrimSpace(string(out))
+	n := shared.Name()
+	return "salon-browser-app-" + n, "salon-browser-proxy-" + n, "salon-browser-merchant-" + n, "salon-browser-int-" + n
 }
 
 func ctx(t *testing.T) context.Context {
@@ -437,7 +381,7 @@ func TestProxyRefusesDomainsOutsideTheAllowList(t *testing.T) {
 	if strings.Contains(page.Text, "假商家后台") || !strings.Contains(page.Text, "domain not allowed") {
 		t.Errorf("a domain outside the allow list was served: %q", page.Text)
 	}
-	if logs := docker(t, "logs", proxy); !strings.Contains(logs, "deny GET other.test:8080") {
+	if logs := sandboxtest.Docker(t, "logs", proxy); !strings.Contains(logs, "deny GET other.test:8080") {
 		t.Errorf("the refusal is not in the proxy log:\n%s", logs)
 	}
 	// 同一台后端、白名单里的名字能用（上面的拒绝不是后端不通）。
@@ -479,46 +423,14 @@ func TestBrowserContainerReachesOnlyTheProxy(t *testing.T) {
 	if !reaches(t, proxy+":3128") {
 		t.Fatal("the browser cannot reach the proxy, so the probes below prove nothing")
 	}
-	pg, err := postgres.Run(bg, "postgres:18-alpine", postgres.WithPassword("x"), testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": ""}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = testcontainers.TerminateContainer(pg) })
-	dbIP, err := pg.ContainerIP(bg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbPort, err := pg.MappedPort(bg, "5432/tcp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dbIP, dbPort := sandboxtest.StartTestPostgres(t)
 	// 本机上监听 0.0.0.0 的东西当「后端」：普通 Docker 网络能经网桥地址连到它。
-	ln, err := net.Listen("tcp", "0.0.0.0:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
-		}
-	}()
-	backendPort := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
-	targets := []string{
+	backendPort := sandboxtest.StartSinkListener(t)
+	targets := append([]string{
 		net.JoinHostPort(dbIP, "5432"),
 		"1.1.1.1:443", "8.8.8.8:53", "merchant.test:8080",
-		net.JoinHostPort(docker(t, "inspect", merchantC, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"), "8080"),
-	}
-	for _, a := range hostAddrs(t) {
-		targets = append(targets, net.JoinHostPort(a, dbPort.Port()), net.JoinHostPort(a, backendPort))
-	}
-	if gateway := docker(t, "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"); gateway != "" {
-		targets = append(targets, net.JoinHostPort(gateway, dbPort.Port()), net.JoinHostPort(gateway, backendPort))
-	}
+		net.JoinHostPort(sandboxtest.Docker(t, "inspect", merchantC, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"), "8080"),
+	}, sandboxtest.HostTargets(t, dbPort, backendPort)...)
 	for _, target := range targets {
 		if reaches(t, target) {
 			t.Errorf("the browser container reached %s directly", target)
@@ -528,7 +440,7 @@ func TestBrowserContainerReachesOnlyTheProxy(t *testing.T) {
 	c := stack(t)
 	id := session(t, c, ModeReadOnly, nil)
 	urls := []string{"http://" + net.JoinHostPort(dbIP, "5432") + "/"}
-	for _, a := range hostAddrs(t) {
+	for _, a := range sandboxtest.HostAddrs(t) {
 		urls = append(urls, "http://"+net.JoinHostPort(a, backendPort)+"/")
 	}
 	for _, url := range urls {
@@ -541,64 +453,28 @@ func TestBrowserContainerReachesOnlyTheProxy(t *testing.T) {
 	}
 }
 
-// hostAddrs 是本机的非回环 IPv4 地址：容器要是能连上它们，就等于能连上宿主机上监听 0.0.0.0 的端口。
-func hostAddrs(t *testing.T) []string {
-	t.Helper()
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, a := range addrs {
-		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
-			out = append(out, ipnet.IP.String())
-		}
-	}
-	return out
-}
-
 func TestBrowserContainersAreLockedDown(t *testing.T) {
 	stack(t)
 	app, proxy, merchantC, internal := names()
-	if users := strings.Fields(docker(t, "ps", "-a", "--filter", "network="+internal, "--format", "{{.Names}}")); len(users) != 2 || !slices.Contains(users, app) || !slices.Contains(users, proxy) {
+	if users := strings.Fields(sandboxtest.Docker(t, "ps", "-a", "--filter", "network="+internal, "--format", "{{.Names}}")); len(users) != 2 || !slices.Contains(users, app) || !slices.Contains(users, proxy) {
 		t.Errorf("internal network has %v, want exactly the browser and the proxy", users)
 	}
-	if nets := strings.Fields(docker(t, "inspect", app, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}")); len(nets) != 1 || nets[0] != internal {
+	if nets := strings.Fields(sandboxtest.Docker(t, "inspect", app, "--format", "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}")); len(nets) != 1 || nets[0] != internal {
 		t.Errorf("browser networks = %v, want only %s", nets, internal)
 	}
-	if internalFlag := docker(t, "network", "inspect", internal, "--format", "{{.Internal}}"); internalFlag != "true" {
+	if internalFlag := sandboxtest.Docker(t, "network", "inspect", internal, "--format", "{{.Internal}}"); internalFlag != "true" {
 		t.Errorf("network %s Internal = %s", internal, internalFlag)
 	}
 	for _, name := range []string{app, proxy, merchantC} {
-		var infos []struct {
-			Config     struct{ User string }
-			HostConfig struct {
-				ReadonlyRootfs bool
-				CapDrop        []string
-				CapAdd         []string
-				SecurityOpt    []string
-				Memory         int64
-				NanoCpus       int64
-				PidsLimit      *int64
-				Privileged     bool
-				RestartPolicy  struct{ Name string }
-			}
-			NetworkSettings struct {
-				Ports map[string][]struct{ HostIP, HostPort string }
-			}
-		}
-		if err := json.Unmarshal([]byte(docker(t, "inspect", name)), &infos); err != nil || len(infos) != 1 {
-			t.Fatalf("inspect %s: %v", name, err)
-		}
-		c := infos[0]
+		c := sandboxtest.InspectContainer(t, name)
 		hc := c.HostConfig
 		user := c.Config.User
 		if user == "" || user == "0" || strings.HasPrefix(user, "0:") || user == "root" {
 			t.Errorf("%s runs as %q, want a non-root user", name, user)
 		}
-		if !hc.ReadonlyRootfs || len(hc.CapDrop) != 1 || hc.CapDrop[0] != "ALL" || len(hc.CapAdd) != 0 || hc.Privileged ||
-			!strings.Contains(strings.Join(hc.SecurityOpt, ","), "no-new-privileges") || hc.Memory == 0 || hc.NanoCpus == 0 || hc.PidsLimit == nil || *hc.PidsLimit == 0 {
-			t.Errorf("%s is not locked down: %+v", name, hc)
+		sandboxtest.AssertBaseLockdown(t, name, c)
+		if len(hc.CapAdd) != 0 || hc.Privileged {
+			t.Errorf("%s has extra privileges: %+v", name, hc)
 		}
 		if name == app && hc.RestartPolicy.Name != "unless-stopped" {
 			t.Errorf("the browser container restart policy = %q, want unless-stopped", hc.RestartPolicy.Name)
@@ -706,7 +582,7 @@ func TestSessionLimitAndIdleTimeout(t *testing.T) {
 // socket 只有当前用户能连：socket 本身 0600、属当前用户，所在目录 0700。
 func TestSocketIsPrivateToTheCurrentUser(t *testing.T) {
 	stack(t)
-	sock := filepath.Join(shared.root, ".dev", "browser-"+shared.name, "sock")
+	sock := filepath.Join(shared.Root(), ".dev", "browser-"+shared.Name(), "sock")
 	info, err := os.Stat(filepath.Join(sock, "browser.sock"))
 	if err != nil {
 		t.Fatal(err)

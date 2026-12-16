@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -123,4 +124,86 @@ func (s *Shop) InsertDraft(t testing.TB, token, operation string, params any) ma
 		t.Fatalf("get_draft: %d %v", r.Status, r.Body)
 	}
 	return r.Body
+}
+
+// CountingApp 基于本店连接池组装带查询计数的后端实例。
+func (s *Shop) CountingApp(t testing.TB, onStart ...func(pgx.TraceQueryStartData)) (*App, *dbtest.QueryCounter) {
+	t.Helper()
+	return CountingApp(t, s.Pool, onStart...)
+}
+
+// OtherStore 在同一租户下新建另一家门店并返回其编号。
+func (s *Shop) OtherStore(t testing.TB, name string) uuid.UUID {
+	t.Helper()
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	var id uuid.UUID
+	err := tx.QueryRow(context.Background(), "INSERT INTO stores (tenant_id,name) VALUES ($1,$2) RETURNING id", s.Res.TenantID, name).Scan(&id)
+	if err != nil {
+		dbtest.Rollback(t, tx)
+		t.Fatal(err)
+	}
+	dbtest.Commit(t, tx)
+	return id
+}
+
+// CallOK 以老板身份调用操作并要求返回 200，返回响应体。
+func (s *Shop) CallOK(t testing.TB, op string, args any) map[string]any {
+	t.Helper()
+	return s.Call(t, s.Owner, op, args, http.StatusOK).Body
+}
+
+// AssertQueryCountStable 断言 op 在 HTTP 和 AI 两条路径上，调用 addRows 扩充数据前后执行的 SQL 条数不变。
+// check 若非 nil，每次返回 200 后按轮次（0 为扩充前，1 为扩充后）校验响应。
+func (s *Shop) AssertQueryCountStable(t testing.TB, op string, args any, addRows func(), check func(round int, r Result)) {
+	t.Helper()
+	s.assertQueryCounts(t, op, args, args, addRows, check)
+}
+
+// AssertQueryCountEqual 断言 op 在 HTTP 和 AI 两条路径上，用 argsA 和 argsB 调用时执行的 SQL 条数相等。
+func (s *Shop) AssertQueryCountEqual(t testing.TB, op string, argsA, argsB any, check func(round int, r Result)) {
+	t.Helper()
+	s.assertQueryCounts(t, op, argsA, argsB, nil, check)
+}
+
+func (s *Shop) assertQueryCounts(t testing.TB, op string, argsA, argsB any, between func(), check func(round int, r Result)) {
+	t.Helper()
+	app, counter := CountingApp(t, s.Pool)
+	s.mu.Lock()
+	fixed := s.instant
+	s.mu.Unlock()
+	if fixed != nil {
+		app.SetNow(*fixed)
+	}
+	caller := s.MustCaller(s.Owner)
+	channels := app.Channels()
+	before := make([]int64, len(channels))
+	for i, ch := range channels {
+		counter.Reset()
+		r := ch.Call(t, caller, op, argsA)
+		if r.Status != http.StatusOK {
+			t.Fatalf("%s %s (round 0): %+v", ch.Name, op, r)
+		}
+		if check != nil {
+			check(0, r)
+		}
+		if before[i] = counter.Count(); before[i] == 0 {
+			t.Fatalf("%s %s: query counter observed no SQL", ch.Name, op)
+		}
+	}
+	if between != nil {
+		between()
+	}
+	for i, ch := range channels {
+		counter.Reset()
+		r := ch.Call(t, caller, op, argsB)
+		if r.Status != http.StatusOK {
+			t.Fatalf("%s %s (round 1): %+v", ch.Name, op, r)
+		}
+		if check != nil {
+			check(1, r)
+		}
+		if after := counter.Count(); before[i] != after {
+			t.Fatalf("%s %s: query count grew: %d -> %d", ch.Name, op, before[i], after)
+		}
+	}
 }

@@ -18,16 +18,9 @@ import (
 
 func createRequest(t *testing.T, shop *optest.Shop, now time.Time, in storeai.CreateRequestInput) dbgen.AiRequest {
 	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = storeai.CreateRequest(context.Background(), q, now, in)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiRequest, error) {
+		return storeai.CreateRequest(context.Background(), q, now, in)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
 }
 
 func createRequestErr(shop *optest.Shop, now time.Time, in storeai.CreateRequestInput) error {
@@ -39,16 +32,9 @@ func createRequestErr(shop *optest.Shop, now time.Time, in storeai.CreateRequest
 
 func answerRequest(t *testing.T, shop *optest.Shop, now time.Time, requestID, staffID uuid.UUID, choice string) dbgen.AiRequest {
 	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice, "")
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiRequest, error) {
+		return storeai.AnswerRequest(context.Background(), q, now, requestID, staffID, choice, "")
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
 }
 
 func answerRequestErr(shop *optest.Shop, now time.Time, requestID, staffID uuid.UUID, choice string) error {
@@ -60,16 +46,9 @@ func answerRequestErr(shop *optest.Shop, now time.Time, requestID, staffID uuid.
 
 func reassignRequest(t *testing.T, shop *optest.Shop, now time.Time, requestID, staffID uuid.UUID) dbgen.AiRequest {
 	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = storeai.ReassignRequest(context.Background(), q, now, requestID, staffID)
-		return err
+	return inTenant(t, shop, func(q *dbgen.Queries) (dbgen.AiRequest, error) {
+		return storeai.ReassignRequest(context.Background(), q, now, requestID, staffID)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
 }
 
 func reassignRequestErr(shop *optest.Shop, now time.Time, requestID, staffID uuid.UUID) error {
@@ -197,12 +176,7 @@ func TestAnswerRequestRules(t *testing.T) {
 	cancelled := createRequest(t, shop, now, storeai.CreateRequestInput{
 		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "ask", Subject: uniqueSubject("coupon_redemption"), Options: []string{"ok"},
 	})
-	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := storeai.CancelRequest(context.Background(), q, cancelled.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	cancelHandoverRequest(t, shop, cancelled.ID)
 	if err := answerRequestErr(shop, now, cancelled.ID, staff, "ok"); !errors.Is(err, storeai.ErrRequestClosed) {
 		t.Fatalf("answer cancelled = %v", err)
 	}
@@ -289,17 +263,11 @@ func TestAnswerRequestRejectsStaffFromAnotherStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	subject := uniqueSubject("coupon_redemption")
-	var requestID uuid.UUID
-	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	err := tx.QueryRow(context.Background(), `
-		INSERT INTO ai_requests (tenant_id,store_id,to_staff_id,kind,subject_kind,subject_id,options,status,created_at)
-		VALUES ($1,$2,$3,'ask','coupon_redemption',$4,'["yes"]'::jsonb,'open',$5) RETURNING id`,
-		shop.Res.TenantID, shop.Res.StoreID, otherStaff, subject.ID, now).Scan(&requestID)
-	if err != nil {
-		dbtest.Rollback(t, tx)
-		t.Fatal(err)
-	}
-	dbtest.Commit(t, tx)
+	requestID := uuid.New()
+	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `
+		INSERT INTO ai_requests (id,tenant_id,store_id,to_staff_id,kind,subject_kind,subject_id,options,status,created_at)
+		VALUES ($1,$2,$3,$4,'ask','coupon_redemption',$5,'["yes"]'::jsonb,'open',$6)`,
+		requestID, shop.Res.TenantID, shop.Res.StoreID, otherStaff, subject.ID, now)
 	if err := answerRequestErr(shop, now, requestID, otherStaff, "yes"); !errors.Is(err, storeai.ErrRequestNotFound) {
 		t.Fatalf("answer from another store = %v", err)
 	}

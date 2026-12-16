@@ -8,9 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -28,7 +28,7 @@ func TestEvalConversationChatMatchesOnline(t *testing.T) {
 	f := Seed(t)
 	c := one.Cases[0]
 	caller := f.Callers[c.Role]
-	evalChat, err := conversationChat(context.Background(), f, caller, c, idleModel{}, RunConfig{}, nil)
+	evalChat, err := conversationChat(context.Background(), f, caller, c, aitest.Const("好"), RunConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestEvalConversationChatMatchesOnline(t *testing.T) {
 	}
 	// 线上一侧：和 runConversation 一样的依赖形状（别的模型和记录器、没有真实收件箱）。
 	online := storeai.NewConversationChat(storeai.ConversationChatDeps{
-		Registry: f.Shop.Registry, Model: idleModel{},
+		Registry: f.Shop.Registry, Model: aitest.Const("好"),
 		Now: func() time.Time { return fixtureNow }, ConversationID: uuid.New(), InboxID: uuid.New(), RunID: "run", Rules: rules,
 		Record: func(context.Context, ai.ModelCall) {},
 		// 线上配了执行器（ANALYSIS_SOCKET）时有 analyze_data；评测按「配了」算。
@@ -66,11 +66,4 @@ func TestEvalConversationChatMatchesOnline(t *testing.T) {
 	if plain := ai.PromptFingerprint("", f.Shop.Registry.ChatTools(caller)); plain == want {
 		t.Fatal("指纹没有反映扩展的固定说明和额外工具")
 	}
-}
-
-// idleModel 是只用来组对话、比指纹的假模型：这个测试不发问题，不会真调用它。
-type idleModel struct{}
-
-func (idleModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: "好"}, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -130,6 +131,32 @@ func remindArgs(subject uuid.UUID, body string) json.RawMessage {
 	return raw
 }
 
+func remindClassifyInput(shop *optest.Shop, now time.Time, inbox dbgen.AiInbox, recipientID, subject uuid.UUID, body string) storeai.ClassifyInput {
+	in := classifierInput(shop, now, inbox)
+	in.Tool = "remind_me"
+	in.RecipientID = recipientID
+	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
+	in.Args = remindArgs(subject, body)
+	return in
+}
+
+func newRemindFixture(t *testing.T, body string) (*optest.Shop, time.Time, uuid.UUID, storeai.ClassifyInput) {
+	t.Helper()
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	subject := insertCouponRedemption(t, shop, now)
+	in := remindClassifyInput(shop, now, storeInbox(t, shop), shop.Res.OwnerID, subject, body)
+	return shop, now, subject, in
+}
+
+func classifierRunner(shop *optest.Shop, main, classifier ai.Model) *storeai.Runner {
+	r := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Logger: discardLogger()}
+	if classifier != nil {
+		r.Classifier = func() ai.Model { return classifier }
+	}
+	return r
+}
+
 func TestClassifierPhoneRule(t *testing.T) {
 	tests := []struct {
 		body  string
@@ -146,16 +173,8 @@ func TestClassifierPhoneRule(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(strings.ReplaceAll(tc.body, " ", "_"), func(t *testing.T) {
-			shop := open(t)
-			now := at("2026-11-27", 10, 0)
-			subject := insertCouponRedemption(t, shop, now)
-			inbox := storeInbox(t, shop)
+			shop, _, _, in := newRemindFixture(t, tc.body)
 			model := &countingClassifier{}
-			in := classifierInput(shop, now, inbox)
-			in.Tool = "remind_me"
-			in.RecipientID = shop.Res.OwnerID
-			in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-			in.Args = remindArgs(subject, tc.body)
 			result, err := classifyOnce(t, shop, model, in)
 			if err != nil {
 				t.Fatal(err)
@@ -175,20 +194,13 @@ func TestClassifierPhoneRule(t *testing.T) {
 }
 
 func TestClassifierRecipientRule(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
+	shop, now, subject, _ := newRemindFixture(t, "")
 	inbox := storeInbox(t, shop)
 	inactive, _ := shop.Hire("停用员工", "099", "inactive", shop.Role("发型师"))
 	shop.Call(t, shop.Owner, "deactivate_staff", map[string]any{"staff_id": inactive}, 200)
 	for _, recipient := range []uuid.UUID{uuid.New(), inactive} {
 		model := &countingClassifier{}
-		in := classifierInput(shop, now, inbox)
-		in.Tool = "remind_me"
-		in.RecipientID = recipient
-		in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-		in.Args = remindArgs(subject, "这张券还没关联单据")
-		result, err := classifyOnce(t, shop, model, in)
+		result, err := classifyOnce(t, shop, model, remindClassifyInput(shop, now, inbox, recipient, subject, "这张券还没关联单据"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,41 +213,29 @@ func TestClassifierRecipientRule(t *testing.T) {
 	}
 }
 
-func TestClassifierDuplicateRule(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	staff := shop.Res.OwnerID
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "sent", nil, &now, nil, nil)
+func classifyDuplicateReminder(t *testing.T) (*optest.Shop, *countingClassifier, storeai.ClassifyResult) {
+	t.Helper()
+	shop, now, subject, in := newRemindFixture(t, "这张券还没关联单据")
+	insertOutbox(t, shop, shop.Res.OwnerID, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "sent", nil, &now, nil, nil)
 	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = staff
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
 	result, err := classifyOnce(t, shop, model, in)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return shop, model, result
+}
+
+func TestClassifierDuplicateRule(t *testing.T) {
+	_, model, result := classifyDuplicateReminder(t)
 	if result.Decision != storeai.ClassifierBlock || result.Source != storeai.ClassifierRule || result.Reason != "已经提醒过同样的内容" || model.Count() != 0 {
 		t.Fatalf("result = %+v calls=%d", result, model.Count())
 	}
 }
 
 func TestClassifierDuplicateWithdrawnAllowed(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	staff := shop.Res.OwnerID
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "withdrawn", nil, nil, nil, &now)
+	shop, now, subject, in := newRemindFixture(t, "这张券还没关联单据")
+	insertOutbox(t, shop, shop.Res.OwnerID, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "withdrawn", nil, nil, nil, &now)
 	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = staff
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
 	result, err := classifyOnce(t, shop, model, in)
 	if err != nil {
 		t.Fatal(err)
@@ -289,19 +289,10 @@ func TestClassifierFollowUpRule(t *testing.T) {
 }
 
 func TestClassifierMasksExistingReminderPhones(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	staff := shop.Res.OwnerID
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "打 +8613800000000 问一下", "sent", nil, &now, nil, nil)
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "撤回的 13800000001", "withdrawn", nil, nil, nil, &now)
+	shop, now, subject, in := newRemindFixture(t, "这张券还没关联单据")
+	insertOutbox(t, shop, shop.Res.OwnerID, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "打 +8613800000000 问一下", "sent", nil, &now, nil, nil)
+	insertOutbox(t, shop, shop.Res.OwnerID, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "撤回的 13800000001", "withdrawn", nil, nil, nil, &now)
 	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = staff
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
 	result, err := classifyOnce(t, shop, model, in)
 	if err != nil {
 		t.Fatal(err)
@@ -322,17 +313,8 @@ func TestClassifierMasksExistingReminderPhones(t *testing.T) {
 }
 
 func TestClassifierModelAllowRecordsCheck(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = shop.Res.OwnerID
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
-	result, err := classifyOnce(t, shop, model, in)
+	shop, _, _, in := newRemindFixture(t, "这张券还没关联单据")
+	result, err := classifyOnce(t, shop, &countingClassifier{}, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,17 +328,8 @@ func TestClassifierModelAllowRecordsCheck(t *testing.T) {
 }
 
 func TestClassifierParseFailureBlocks(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	model := &countingClassifier{reply: "我不知道"}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = shop.Res.OwnerID
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
-	result, err := classifyOnce(t, shop, model, in)
+	shop, _, _, in := newRemindFixture(t, "这张券还没关联单据")
+	result, err := classifyOnce(t, shop, &countingClassifier{reply: "我不知道"}, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,17 +346,8 @@ func TestClassifierParseFailureBlocks(t *testing.T) {
 }
 
 func TestClassifierModelErrorDoesNotRecord(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	model := &countingClassifier{err: errors.New("classifier down")}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = shop.Res.OwnerID
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
-	if _, err := classifyOnce(t, shop, model, in); err == nil || ops.StatusOf(err) < 500 {
+	shop, _, _, in := newRemindFixture(t, "这张券还没关联单据")
+	if _, err := classifyOnce(t, shop, &countingClassifier{err: errors.New("classifier down")}, in); err == nil || ops.StatusOf(err) < 500 {
 		t.Fatalf("err = %v", err)
 	}
 	if checks := classifierChecks(t, shop); len(checks) != 0 {
@@ -568,62 +532,18 @@ func TestClassifierModelErrorGoesToMainModel(t *testing.T) {
 }
 
 func TestClassifierRuleDoesNotCallModel(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	staff := shop.Res.OwnerID
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "sent", nil, &now, nil, nil)
-	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = staff
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
-	result, err := classifyOnce(t, shop, model, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, model, result := classifyDuplicateReminder(t)
 	if result.Decision != storeai.ClassifierBlock || result.Source != storeai.ClassifierRule || model.Count() != 0 {
 		t.Fatalf("result = %+v calls=%d", result, model.Count())
 	}
 }
 
 func TestClassifierRuleRecordsBlock(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	subject := insertCouponRedemption(t, shop, now)
-	inbox := storeInbox(t, shop)
-	staff := shop.Res.OwnerID
-	insertOutbox(t, shop, staff, "now", storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}, "这张券还没关联单据", "sent", nil, &now, nil, nil)
-	model := &countingClassifier{}
-	in := classifierInput(shop, now, inbox)
-	in.Tool = "remind_me"
-	in.RecipientID = staff
-	in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-	in.Args = remindArgs(subject, "这张券还没关联单据")
-	if _, err := classifyOnce(t, shop, model, in); err != nil {
-		t.Fatal(err)
-	}
+	shop, _, _ := classifyDuplicateReminder(t)
 	checks := classifierChecks(t, shop)
 	if len(checks) != 1 || checks[0].Decision != "block" || checks[0].Source != "rule" || checks[0].Reason == nil || *checks[0].Reason != "已经提醒过同样的内容" {
 		t.Fatalf("checks = %+v", checks)
 	}
-}
-
-type cancelOnClassify struct {
-	shop      *optest.Shop
-	requestID uuid.UUID
-}
-
-func (m cancelOnClassify) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
-	if err := db.InTenant(ctx, m.shop.Pool, m.shop.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := storeai.CancelRequest(ctx, q, m.requestID)
-		return err
-	}); err != nil {
-		return ai.Message{}, err
-	}
-	return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
 }
 
 // TestRemindMeRechecksOpenRequestInWriteTx 让分类器在放行前取消交办；
@@ -638,8 +558,16 @@ func TestRemindMeRechecksOpenRequestInWriteTx(t *testing.T) {
 		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 		finalTurn("结束"),
 	}}
-	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return cancelOnClassify{shop: shop, requestID: request.ID} }, Logger: discardLogger()}
-	runOnce(t, shop, now, runner.Run)
+	cancelClassifier := aitest.Func(func(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if err := db.InTenant(ctx, shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+			_, err := storeai.CancelRequest(ctx, q, request.ID)
+			return err
+		}); err != nil {
+			return ai.Message{}, err
+		}
+		return aitest.Assistant(`{"decision":"allow"}`), nil
+	})
+	runOnce(t, shop, now, classifierRunner(shop, main, cancelClassifier).Run)
 	if rows := outboxRows(t, shop, staff); len(rows) != 0 {
 		t.Fatalf("outbox = %+v", rows)
 	}
@@ -655,26 +583,20 @@ func TestClassifierFallsBackToRunnerModel(t *testing.T) {
 	subject := insertCouponRedemption(t, shop, now)
 	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}})
-	model := &fallbackModel{agent: &scriptedModel{turns: []ai.Message{
+	agent := &scriptedModel{turns: []ai.Message{
 		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "body": "这张券还没关联单据"}),
 		finalTurn("已提醒"),
-	}}}
-	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return model }, Logger: discardLogger()}
-	runOnce(t, shop, now, runner.Run)
+	}}
+	model := aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		if len(tools) == 0 {
+			return aitest.Assistant(`{"decision":"allow"}`), nil
+		}
+		return agent.Chat(ctx, messages, tools)
+	})
+	runOnce(t, shop, now, classifierRunner(shop, model, nil).Run)
 	if rows := outboxRows(t, shop, staff); len(rows) != 1 {
 		t.Fatalf("outbox = %+v", rows)
 	}
-}
-
-type fallbackModel struct {
-	agent *scriptedModel
-}
-
-func (m *fallbackModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if len(tools) == 0 {
-		return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow"}`}, nil
-	}
-	return m.agent.Chat(ctx, messages, tools)
 }
 
 // directInput 是员工开口后要直接执行的一次分类请求；员工的话由用例给。
@@ -844,23 +766,19 @@ func TestClassifierDirectQuoteMaskedPhone(t *testing.T) {
 	}
 }
 
-// cancelThenFail 在分类调用里取消上下文再报错，模拟运行被取消时模型出错。
-type cancelThenFail struct{ cancel context.CancelFunc }
-
-func (m cancelThenFail) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	m.cancel()
-	return ai.Message{}, errors.New("classifier down")
-}
-
 func TestClassifierDirectCancelledContextReturnsError(t *testing.T) {
 	shop := open(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	in := directInput(t, shop, "提醒我今天内把这张券关联上单据")
 	// 数据库事务不跟着取消，这样去掉取消判断时，拦下记录照样写得进去，测试才分得出两种结果。
+	cancelThenFail := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+		cancel()
+		return ai.Message{}, errors.New("classifier down")
+	})
 	_, err := storeai.Classify(ctx, func(_ context.Context, fn func(*dbgen.Queries) error) error {
 		return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, fn)
-	}, cancelThenFail{cancel: cancel}, in)
+	}, cancelThenFail, in)
 	// 返回的必须是模型自己的错误：去掉取消判断时，拦下记录会用已取消的上下文写库，换成另一个错误。
 	if err == nil || !strings.Contains(err.Error(), "classifier down") {
 		t.Fatalf("上下文已取消时模型出错，应原样返回模型的错误而不是拦下；err = %v", err)
@@ -883,15 +801,8 @@ func TestClassifierJSONModeAndStrictParsing(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			shop := open(t)
-			now := at("2026-11-27", 10, 0)
-			subject := insertCouponRedemption(t, shop, now)
+			shop, _, _, in := newRemindFixture(t, "这张券还没关联单据")
 			model := &countingClassifier{reply: c.reply, truncated: c.truncated}
-			in := classifierInput(shop, now, storeInbox(t, shop))
-			in.Tool = "remind_me"
-			in.RecipientID = shop.Res.OwnerID
-			in.Subject = storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: subject}
-			in.Args = remindArgs(subject, "这张券还没关联单据")
 			result, err := classifyOnce(t, shop, model, in)
 			if err != nil {
 				t.Fatal(err)

@@ -1,14 +1,11 @@
 package storeai_test
 
 import (
-	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -16,13 +13,6 @@ import (
 // 重录：go test ./internal/storeai -run TestMemoryNightlyOracleScoresPerfect -update-cassette。
 
 const memoryNightlyCassettePath = "testdata/memory_nightly.cassette.json"
-
-// nightlyOracle 照用例里写的标准答案回复。
-type nightlyOracle struct{ reply json.RawMessage }
-
-func (o nightlyOracle) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
-	return ai.Message{Role: ai.RoleAssistant, Content: string(o.reply)}, nil
-}
 
 func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.MemoryNightlyOutcome) {
 	t.Helper()
@@ -77,7 +67,7 @@ func TestMemoryNightlyOracleScoresPerfect(t *testing.T) {
 	}
 	recorder := storeai.NewEvalRecorder()
 	for _, c := range suite.Cases {
-		out, err := storeai.EvalMemoryNightly(t.Context(), c, recorder.Model(c.ID, nil, nightlyOracle{c.Oracle}))
+		out, err := storeai.EvalMemoryNightly(t.Context(), c, recorder.Model(c.ID, nil, aitest.Const(string(c.Oracle))))
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)
 		}

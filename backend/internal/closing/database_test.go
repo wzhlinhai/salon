@@ -3,16 +3,13 @@ package closing_test
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
@@ -109,13 +106,7 @@ func TestClosingForeignKeysAcrossTenants(t *testing.T) {
 		{"closing event actor", `INSERT INTO closing_events(tenant_id,store_id,business_date,kind,actor_id) VALUES($1,$2,current_date,'seal',$3)`, []any{f.Res.TenantID, f.Res.StoreID, other.OwnerID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-			_, err := tx.Exec(context.Background(), tc.sql, tc.args...)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != "23503" {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, f.Pool, f.Res.TenantID, "23503", tc.sql, tc.args...)
 		})
 	}
 
@@ -135,15 +126,6 @@ func TestClosingForeignKeysAcrossTenants(t *testing.T) {
 	dbtest.Rollback(t, tx)
 }
 
-type queryCounter struct{ count atomic.Int64 }
-
-func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	c.count.Add(1)
-	return ctx
-}
-
-func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 func TestClosingQueryCounts(t *testing.T) {
 	f := open(t)
 	order := f.order("2026-10-01", f.customer, "10.00")
@@ -151,18 +133,7 @@ func TestClosingQueryCounts(t *testing.T) {
 	f.now("2026-10-02", 12)
 	f.Call(t, f.Owner, "close_day", map[string]any{"date": "2026-10-01", "cash_counted": "10", "unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0"}, 200)
 
-	counter := &queryCounter{}
-	config := f.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, f.Pool)
 	caller := f.MustCaller(f.Owner)
 	counts := map[string]int64{}
 	for _, n := range []int{1, 6} {
@@ -183,12 +154,12 @@ func TestClosingQueryCounts(t *testing.T) {
 			{"list", "list_day_closes", map[string]any{"date_from": "2026-10-01", "date_to": "2026-10-31"}},
 			{"preview", "preview_day_close", map[string]any{"date": "2026-10-01"}},
 		} {
-			counter.count.Store(0)
+			counter.Reset()
 			r := app.HTTP(t, &caller, tc.op, tc.args)
 			if r.Status != 200 {
 				t.Fatal(r)
 			}
-			got := counter.count.Load()
+			got := counter.Count()
 			if n == 1 {
 				counts[tc.name] = got
 			} else if got != counts[tc.name] {
@@ -196,12 +167,12 @@ func TestClosingQueryCounts(t *testing.T) {
 			}
 		}
 		listQueries := func(to string) int64 {
-			counter.count.Store(0)
+			counter.Reset()
 			r := app.HTTP(t, &caller, "list_day_closes", map[string]any{"date_from": "2026-10-01", "date_to": to})
 			if r.Status != 200 {
 				t.Fatal(r)
 			}
-			return counter.count.Load()
+			return counter.Count()
 		}
 		oneDay, month := listQueries("2026-10-01"), listQueries("2026-10-31")
 		if oneDay != month {
@@ -228,13 +199,9 @@ func TestClosingDatabaseProtections(t *testing.T) {
 	f.call("seal_day", map[string]any{"date": "2026-10-01"})
 	f.openCard("1.00", "0.00", payment("cash", "1"))
 
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	var ledger uuid.UUID
 	var day time.Time
-	if err := tx.QueryRow(context.Background(), `SELECT id,business_date FROM card_ledger WHERE store_id=$1 ORDER BY id LIMIT 1`, f.Res.StoreID).Scan(&ledger, &day); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, f.Pool, f.Res.TenantID, `SELECT id,business_date FROM card_ledger WHERE store_id=$1 ORDER BY id LIMIT 1`, []any{f.Res.StoreID}, &ledger, &day)
 	var packet uuid.UUID
 	if err := f.Pool.QueryRow(context.Background(), `INSERT INTO red_packets(tenant_id,store_id,customer_id,kind,face_value,expires_on,business_date,issued_by) VALUES($1,$2,$3,'gift',1,'2030-01-01',$4,$5) RETURNING id`, f.Res.TenantID, f.Res.StoreID, f.customer, day, f.Res.OwnerID).Scan(&packet); err != nil {
 		t.Fatal(err)
@@ -250,13 +217,7 @@ func TestClosingDatabaseProtections(t *testing.T) {
 		{"bad method", `INSERT INTO sale_payments(tenant_id,store_id,card_ledger_id,method,amount,business_date,created_by) VALUES($1,$2,$3,'groupbuy',1,$4,$5)`, []any{f.Res.TenantID, f.Res.StoreID, ledger, day, f.Res.OwnerID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-			_, err := tx.Exec(context.Background(), tc.sql, tc.args...)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != "23514" {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, f.Pool, f.Res.TenantID, "23514", tc.sql, tc.args...)
 		})
 	}
 	for _, table := range []string{"sale_payments", "day_closes", "closing_events"} {
@@ -266,13 +227,7 @@ func TestClosingDatabaseProtections(t *testing.T) {
 				if verb == "DELETE" {
 					sql = "DELETE FROM " + table
 				}
-				tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-				_, err := tx.Exec(context.Background(), sql)
-				var pe *pgconn.PgError
-				if !errors.As(err, &pe) || pe.Code != "42501" {
-					t.Fatal(err)
-				}
-				dbtest.Rollback(t, tx)
+				dbtest.ExpectSQLState(t, f.Pool, f.Res.TenantID, "42501", sql)
 			})
 		}
 	}
@@ -291,13 +246,9 @@ func TestSalePaymentSourceStoreAndDate(t *testing.T) {
 	f := open(t)
 	f.now("2026-10-01", 12)
 	card := f.openCard("1.00", "0.00", payment("cash", "1"))
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	var ledger uuid.UUID
 	var day time.Time
-	if err := tx.QueryRow(context.Background(), `SELECT id,business_date FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, card["id"]).Scan(&ledger, &day); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, f.Pool, f.Res.TenantID, `SELECT id,business_date FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, []any{card["id"]}, &ledger, &day)
 
 	var otherStore, otherCustomer, otherType, otherCard, otherLedger uuid.UUID
 	if err := f.Pool.QueryRow(context.Background(), `INSERT INTO stores(tenant_id,name) VALUES($1,'同租户别店') RETURNING id`, f.Res.TenantID).Scan(&otherStore); err != nil {
@@ -325,13 +276,7 @@ func TestSalePaymentSourceStoreAndDate(t *testing.T) {
 		{"different business date", f.Res.StoreID, ledger, day.AddDate(0, 0, -1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-			_, err := tx.Exec(context.Background(), `INSERT INTO sale_payments(tenant_id,store_id,card_ledger_id,method,amount,business_date,created_by) VALUES($1,$2,$3,'cash',1,$4,$5)`, f.Res.TenantID, tc.store, tc.ledger, tc.date, f.Res.OwnerID)
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || pe.Code != "23503" {
-				t.Fatal(err)
-			}
-			dbtest.Rollback(t, tx)
+			dbtest.ExpectSQLState(t, f.Pool, f.Res.TenantID, "23503", `INSERT INTO sale_payments(tenant_id,store_id,card_ledger_id,method,amount,business_date,created_by) VALUES($1,$2,$3,'cash',1,$4,$5)`, f.Res.TenantID, tc.store, tc.ledger, tc.date, f.Res.OwnerID)
 		})
 	}
 }

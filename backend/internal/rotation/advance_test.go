@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -197,7 +198,7 @@ func TestHalfTurnByItem(t *testing.T) {
 	half := s.createItem("半轮项目", "100")
 	normal := s.createItem("整轮项目", "100")
 	s.setSetting("rotation_half_rule", "by_item")
-	reject(t, s.HTTPWithToken(t, s.Owner, "set_half_turn_items", map[string]any{"item_ids": []uuid.UUID{uuid.New()}}), 409, "项目不存在")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "set_half_turn_items", map[string]any{"item_ids": []uuid.UUID{uuid.New()}}), 409, "项目不存在")
 	s.call("set_half_turn_items", map[string]any{"item_ids": []uuid.UUID{half}}, 200)
 	for _, member := range s.members[:3] {
 		s.join(member)
@@ -375,11 +376,11 @@ func TestAdvanceUsesServingDesignated(t *testing.T) {
 func TestAssignValidatesOrder(t *testing.T) {
 	s := openRotation(t)
 	s.join(s.members[0])
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "order_id": uuid.New()}), 404, "not found")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "order_id": uuid.New()}), 404, "not found")
 	order := s.openFor(s.members[0], false, s.item)
 	s.pay(order, "100")
 	before := s.snapshot()
-	reject(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "order_id": order}), 409, "只能对未结账未撤单的单接客")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "assign_turn", map[string]any{"queue_id": s.queue, "staff_id": s.members[0], "order_id": order}), 409, "只能对未结账未撤单的单接客")
 	if s.snapshot() != before {
 		t.Fatal("rejected assignment changed data")
 	}

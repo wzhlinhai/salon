@@ -1,7 +1,6 @@
 package closing_test
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -235,12 +234,7 @@ func TestSealRejectsChangedDay(t *testing.T) {
 	card := f.openCard("100.00", "0.00", payment("cash", "100"))
 	f.now("2026-10-02", 12)
 	f.Call(t, f.Owner, "close_day", map[string]any{"date": "2026-10-01", "cash_counted": "110", "unionpay_actual": "0", "wechat_actual": "0", "alipay_actual": "0"}, 200)
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	var ledger uuid.UUID
-	if err := tx.QueryRow(context.Background(), `SELECT id FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, card["id"]).Scan(&ledger); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	ledger := dbtest.QueryScalar[uuid.UUID](t, f.Pool, f.Res.TenantID, `SELECT id FROM card_ledger WHERE card_id=$1 ORDER BY id LIMIT 1`, card["id"])
 	if _, err := f.Pool.Exec(t.Context(), `INSERT INTO sale_payments(tenant_id,store_id,card_ledger_id,method,amount,business_date,created_by) VALUES($1,$2,$3,'cash',1,'2026-10-01',$4)`, f.Res.TenantID, f.Res.StoreID, ledger, f.Res.OwnerID); err != nil {
 		t.Fatal(err)
 	}

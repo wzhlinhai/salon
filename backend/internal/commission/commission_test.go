@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -47,13 +46,6 @@ func save(t *testing.T, s *optest.Shop, day time.Time, scheme any) optest.Result
 	}
 	return r
 }
-func reject(t *testing.T, r optest.Result, status int, detail string) {
-	t.Helper()
-	if r.Status != status || !strings.Contains(r.Detail(), detail) {
-		t.Fatalf("got %d %s %v, want %d %s", r.Status, r.Detail(), r.Body, status, detail)
-	}
-}
-
 func TestCommissionVersions(t *testing.T) {
 	s := optest.OpenShop(t)
 	d := today(t, s)
@@ -101,10 +93,10 @@ func TestCommissionVersions(t *testing.T) {
 			if tail.Status != 200 || len(tail.Body["versions"].([]any)) != 1 || tail.Body["versions"].([]any)[0].(map[string]any)["version"] != float64(1) {
 				t.Fatal(tail)
 			}
-			reject(t, ch.Call(t, caller, "get_commission_scheme", map[string]any{"date": d.AddDate(0, 0, -1).Format(time.DateOnly)}), 404, "该营业日没有执行的提成方案")
-			reject(t, ch.Call(t, caller, "get_commission_scheme", map[string]any{"version": 99}), 404, "没有这个提成方案版本")
+			optest.RequireRejected(t, ch.Call(t, caller, "get_commission_scheme", map[string]any{"date": d.AddDate(0, 0, -1).Format(time.DateOnly)}), 404, "该营业日没有执行的提成方案")
+			optest.RequireRejected(t, ch.Call(t, caller, "get_commission_scheme", map[string]any{"version": 99}), 404, "没有这个提成方案版本")
 			for _, args := range []map[string]any{{}, {"version": 1, "date": d.Format(time.DateOnly)}} {
-				reject(t, ch.Call(t, caller, "get_commission_scheme", args), 409, "请且只按版本号或营业日之一查询提成方案")
+				optest.RequireRejected(t, ch.Call(t, caller, "get_commission_scheme", args), 409, "请且只按版本号或营业日之一查询提成方案")
 			}
 		})
 	}
@@ -147,9 +139,9 @@ func TestCommissionDates(t *testing.T) {
 	args := func(day time.Time) map[string]any {
 		return map[string]any{"effective_from": day.Format(time.DateOnly), "scheme": emptyScheme()}
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", args(d.AddDate(0, 0, -1))), 409, "提成方案生效日期不能早于今天（"+d.Format(time.DateOnly)+"）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", args(d.AddDate(0, 0, -1))), 409, "提成方案生效日期不能早于今天（"+d.Format(time.DateOnly)+"）")
 	save(t, s, d.AddDate(0, 0, 2), emptyScheme())
-	reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", args(d.AddDate(0, 0, 1))), 409, "提成方案生效日期不能早于最新版本（"+d.AddDate(0, 0, 2).Format(time.DateOnly)+"）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", args(d.AddDate(0, 0, 1))), 409, "提成方案生效日期不能早于最新版本（"+d.AddDate(0, 0, 2).Format(time.DateOnly)+"）")
 	save(t, s, d.AddDate(0, 0, 2), emptyScheme())
 }
 
@@ -172,7 +164,7 @@ func TestCommissionPermissionsAndAI(t *testing.T) {
 			if op == "get_commission_scheme" {
 				input = map[string]any{"version": 1}
 			}
-			reject(t, ch.Call(t, caller, op, input), 403, "permission denied")
+			optest.RequireRejected(t, ch.Call(t, caller, op, input), 403, "permission denied")
 		}
 	}
 	save(t, s, d, emptyScheme())

@@ -131,6 +131,72 @@ func (s *shop) inTenant(fn func(ctx context.Context, q *dbgen.Queries) error) {
 	}
 }
 
+// effective 读取指定时刻在门店生效的规则。
+func (s *shop) effective(at time.Time) settings.Rules {
+	s.t.Helper()
+	var rules settings.Rules
+	s.inTenant(func(ctx context.Context, q *dbgen.Queries) error {
+		var err error
+		rules, err = settings.Effective(ctx, q, s.Res.StoreID, at)
+		return err
+	})
+	return rules
+}
+
+// takeAndLoadSnapshot 拍一份当前快照并立刻回读其规则。
+func (s *shop) takeAndLoadSnapshot() settings.Rules {
+	s.t.Helper()
+	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
+	defer dbtest.Rollback(s.t, tx)
+	q := dbgen.New(tx)
+	snap, err := settings.TakeSnapshot(context.Background(), q, s.Res.TenantID, s.Res.StoreID, time.Now())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	rules, err := settings.LoadSnapshot(context.Background(), q, s.Res.StoreID, snap.ID)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return rules
+}
+
+type choiceSettingSpec struct {
+	key, label, def, newVal, invalidDetail string
+	options                                []settings.ChoiceOption
+	fromSnapshot                           func(settings.Rules) string
+}
+
+// assertChoiceSetting 检查枚举型设置的目录定义、双通道默认值、非法值拒绝、修改后双通道回读及快照回读。
+func assertChoiceSetting(t *testing.T, spec choiceSettingSpec) {
+	t.Helper()
+	s := open(t)
+	if spec.options != nil {
+		def, ok := settings.Lookup(spec.key)
+		if !ok || def.Label != spec.label || !reflect.DeepEqual(def.Options, spec.options) {
+			t.Fatal(def)
+		}
+	}
+	for _, ch := range s.Channels() {
+		got := setting(t, ch.Call(t, s.owner, "get_settings", map[string]any{}), spec.key)
+		if got["value"] != spec.def || got["default"] != spec.def {
+			t.Fatal(got)
+		}
+	}
+	optest.RequireRejected(t, s.change(s.owner, spec.key, "invalid", day(0), 0), http.StatusConflict, spec.invalidDetail)
+	s.change(s.owner, spec.key, spec.newVal, day(0), http.StatusOK)
+	for _, ch := range s.Channels() {
+		got := setting(t, ch.Call(t, s.owner, "get_settings", map[string]any{}), spec.key)
+		if got["value"] != spec.newVal || got["is_default"] != false {
+			t.Fatal(got)
+		}
+	}
+	if spec.fromSnapshot != nil {
+		if got := spec.fromSnapshot(s.takeAndLoadSnapshot()); got != spec.newVal {
+			t.Fatalf("snapshot %s = %q, want %q", spec.key, got, spec.newVal)
+		}
+	}
+}
+
 // at 返回第 n 天（相对今天）门店时区的 hh:mm。
 func at(n int, clock string) time.Time {
 	d, _ := time.ParseInLocation(time.DateOnly+" 15:04", day(n)+" "+clock, settings.Location)

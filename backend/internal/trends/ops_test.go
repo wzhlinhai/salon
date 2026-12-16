@@ -150,13 +150,8 @@ func TestAccountListRoundTripAndCap(t *testing.T) {
 func (s *fixture) otherStore() string {
 	s.t.Helper()
 	staffID, token := s.Hire("二店老板", "002", "second", s.Role("老板"))
-	tx := dbtest.AppTx(s.t, s.Pool, s.Res.TenantID)
-	var store uuid.UUID
-	if err := tx.QueryRow(s.t.Context(), "INSERT INTO stores (tenant_id,name) VALUES ($1,'二店') RETURNING id", s.Res.TenantID).Scan(&store); err != nil {
-		s.t.Fatal(err)
-	}
-	dbtest.Exec(s.t, tx, "UPDATE staff SET store_id=$2 WHERE id=$1", staffID, store)
-	dbtest.Commit(s.t, tx)
+	store := s.OtherStore(s.t, "二店")
+	dbtest.ExecTenant(s.t, s.Pool, s.Res.TenantID, "UPDATE staff SET store_id=$2 WHERE id=$1", staffID, store)
 	return token
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -55,9 +56,7 @@ func TestCardTypeItemRules(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE items SET active=false WHERE id=$1", item)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE items SET active=false WHERE id=$1", item)
 	if r := s.call("create_card_type", countType("停用项目", "count", countItem(item)), 409); r["detail"] != "项目必须是本店启用的项目" {
 		t.Fatal(r)
 	}
@@ -103,12 +102,7 @@ func TestCardTypeItemDiff(t *testing.T) {
 	in := countType("定义", "count", countItem(a), countItem(b))
 	ct := s.call("create_card_type", in, 200)
 	xmin := func() string {
-		tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-		var x string
-		if err := tx.QueryRow(context.Background(), "SELECT xmin::text FROM card_type_items WHERE card_type_id=$1 AND item_id=$2", ct["id"], a).Scan(&x); err != nil {
-			t.Fatal(err)
-		}
-		dbtest.Rollback(t, tx)
+		x := dbtest.QueryScalar[string](t, s.Pool, s.Res.TenantID, "SELECT xmin::text FROM card_type_items WHERE card_type_id=$1 AND item_id=$2", ct["id"], a)
 		return x
 	}
 	before := xmin()
@@ -118,9 +112,7 @@ func TestCardTypeItemDiff(t *testing.T) {
 	if xmin() != before {
 		t.Fatal("unchanged active row rewritten")
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE items SET active=false WHERE id=$1", a)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE items SET active=false WHERE id=$1", a)
 	in["id"], in["active"] = ct["id"], true
 	in["items"] = []any{countItem(a), countItem(c)}
 	out := s.call("update_card_type", in, 200)
@@ -372,9 +364,7 @@ func TestListCountsScope(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-	dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-	dbtest.Commit(t, tx)
+	dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 	for _, ch := range s.Channels() {
 		if r := ch.Call(t, caller, "list_card_counts", map[string]any{"card_id": card["id"]}); r.Status != 200 {
 			t.Fatal(r)

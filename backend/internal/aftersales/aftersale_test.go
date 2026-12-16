@@ -2,7 +2,6 @@ package aftersales_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -318,12 +317,8 @@ func TestAftersaleApproveRejectAndEvents(t *testing.T) {
 	if f.call("get_aftersale", map[string]any{"id": rejectOnly["id"]}, 200)["status"] != "rejected" {
 		t.Fatal("not rejected")
 	}
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
 	var refunds, ledger, performance int
-	if err := tx.QueryRow(context.Background(), "SELECT (SELECT count(*) FROM aftersale_refunds WHERE aftersale_id=$1),(SELECT count(*) FROM card_ledger WHERE aftersale_id=$1),(SELECT count(*) FROM performance_entries WHERE aftersale_id=$1)", rejectOnly["id"]).Scan(&refunds, &ledger, &performance); err != nil {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.QueryRow(t, f.Pool, f.Res.TenantID, "SELECT (SELECT count(*) FROM aftersale_refunds WHERE aftersale_id=$1),(SELECT count(*) FROM card_ledger WHERE aftersale_id=$1),(SELECT count(*) FROM performance_entries WHERE aftersale_id=$1)", []any{rejectOnly["id"]}, &refunds, &ledger, &performance)
 	if refunds != 0 || ledger != 0 || performance != 0 {
 		t.Fatal(refunds, ledger, performance)
 	}
@@ -399,16 +394,10 @@ func TestAftersaleDatabaseProtections(t *testing.T) {
 		dbtest.Rollback(t, tx)
 	}
 
-	tx := dbtest.AppTx(t, f.Pool, f.Res.TenantID)
-	_, err := tx.Exec(context.Background(), "UPDATE aftersales SET reason='改变原因'")
-	var pe *pgconn.PgError
-	if !errors.As(err, &pe) || pe.Code != "42501" {
-		t.Fatal(err)
-	}
-	dbtest.Rollback(t, tx)
+	dbtest.ExpectSQLState(t, f.Pool, f.Res.TenantID, "42501", "UPDATE aftersales SET reason='改变原因'")
 
 	other := otherTenant(t, f.Pool)
-	tx = dbtest.AppTx(t, f.Pool, other.TenantID)
+	tx := dbtest.AppTx(t, f.Pool, other.TenantID)
 	var count int
 	if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM aftersales WHERE store_id=$1", f.Res.StoreID).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)

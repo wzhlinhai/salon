@@ -41,7 +41,7 @@ func TestCommissionTierValidation(t *testing.T) {
 			sc, r := emptyScheme(), rule("item")
 			r["cells"] = []any{cell}
 			sc["rules"] = []any{r}
-			reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": today(t, s).Format(time.DateOnly), "scheme": sc}), tc.status, tc.detail)
+			optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": today(t, s).Format(time.DateOnly), "scheme": sc}), tc.status, tc.detail)
 		})
 	}
 }

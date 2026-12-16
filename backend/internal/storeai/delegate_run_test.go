@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -78,22 +79,18 @@ func delegateUsageRows(t *testing.T, shop *optest.Shop) []delegateUsage {
 	return out
 }
 
-// subModel 是子运行用的假模型：带工具的调用走脚本；不带工具的（记忆提取、分类器）答一个无害的 JSON，不占脚本。
-type subModel struct{ scriptedModel }
-
-func (m *subModel) Chat(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
-	if len(tools) == 0 {
-		return ai.Message{Role: ai.RoleAssistant, Content: `{"decision":"allow","done":true}`}, nil
-	}
-	return m.scriptedModel.Chat(ctx, messages, tools)
-}
-
-func newSubModel(turns ...ai.Message) *subModel { return &subModel{scriptedModel{turns: turns}} }
-
-// runnerWithSubModel 返回子运行用 child 模型的运行器（子运行取分类器同款模型）。
+// runnerWithSubModel 返回子运行用 child 模型的运行器（子运行取分类器同款模型）；
+// 不带工具的调用（记忆提取、分类器）答一个无害 JSON，不占 child 脚本。
 func runnerWithSubModel(shop *optest.Shop, parent, child ai.Model) *storeai.Runner {
 	runner := newRunner(shop, parent)
-	runner.Classifier = func() ai.Model { return child }
+	runner.Classifier = func() ai.Model {
+		return aitest.Func(func(ctx context.Context, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+			if len(tools) == 0 {
+				return aitest.Assistant(`{"decision":"allow","done":true}`), nil
+			}
+			return child.Chat(ctx, messages, tools)
+		})
+	}
 	return runner
 }
 
@@ -113,7 +110,7 @@ func TestStoreRunDelegateKeepsOnlyTheConclusionAndRecordsTheSubRun(t *testing.T)
 	id := insertCouponRedemption(t, shop, now)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查这张核销的情况"), finishTurn()}}
-	child := newSubModel(toolTurn("get_redemption", map[string]any{"key": "missing"}), finalTurn("没有这张核销"))
+	child := &scriptedModel{turns: []ai.Message{toolTurn("get_redemption", map[string]any{"key": "missing"}), finalTurn("没有这张核销")}}
 	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
 
 	// 子运行的工具只有只读工具、load_skill 和 LoopTools：门店运行的专用工具、记忆工具、delegate 都没有。
@@ -164,7 +161,7 @@ func TestEmployeeRunDelegateUsesTheEmployeesOwnReadTools(t *testing.T) {
 	staff, token := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查"), finalTurn("知道了")}}
-	child := newSubModel(finalTurn("查完了"))
+	child := &scriptedModel{turns: []ai.Message{finalTurn("查完了")}}
 	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
 
 	var want []string
@@ -194,13 +191,12 @@ func crashedWithDelegateCall(t *testing.T) (*resumeFixture, uuid.UUID) {
 
 func seedSubRun(t *testing.T, f *resumeFixture, session uuid.UUID, status, conclusion, messages string) {
 	t.Helper()
-	tx := dbtest.AppTx(t, f.shop.Pool, f.shop.Res.TenantID)
-	dbtest.Exec(t, tx, `INSERT INTO ai_subruns(tenant_id,store_id,session_id,parent_tool_call_id,task,messages,status,conclusion,created_at,updated_at) VALUES($1,$2,$3,'delegate','查本月',$4::jsonb,$5,$6,$7,$7)`,
+	dbtest.ExecTenant(t, f.shop.Pool, f.shop.Res.TenantID,
+		`INSERT INTO ai_subruns(tenant_id,store_id,session_id,parent_tool_call_id,task,messages,status,conclusion,created_at,updated_at) VALUES($1,$2,$3,'delegate','查本月',$4::jsonb,$5,$6,$7,$7)`,
 		f.shop.Res.TenantID, f.shop.Res.StoreID, session, messages, status, conclusion, f.now)
-	dbtest.Commit(t, tx)
 }
 
-func (f *resumeFixture) resumeWith(t *testing.T, parent *scriptedModel, child *subModel) {
+func (f *resumeFixture) resumeWith(t *testing.T, parent, child *scriptedModel) {
 	t.Helper()
 	runOnce(t, f.shop, f.now, runnerWithSubModel(f.shop, parent, child).Run)
 }
@@ -208,7 +204,7 @@ func (f *resumeFixture) resumeWith(t *testing.T, parent *scriptedModel, child *s
 func TestResumeUsesTheConclusionOfADoneSubRunWithoutCallingTheModel(t *testing.T) {
 	f, session := crashedWithDelegateCall(t)
 	seedSubRun(t, f, session, "done", "上次查到的结论", `[]`)
-	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, newSubModel()
+	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, &scriptedModel{}
 	f.resumeWith(t, parent, child)
 
 	if child.calls != 0 {
@@ -226,7 +222,7 @@ func TestResumeContinuesARunningSubRunFromItsStoredMessages(t *testing.T) {
 	f, session := crashedWithDelegateCall(t)
 	stored := `[{"role":"user","content":"查本月"},{"role":"assistant","content":"","tool_calls":[{"id":"x1","name":"get_redemption","arguments":"{\"key\":\"missing\"}"}]}]`
 	seedSubRun(t, f, session, "running", "", stored)
-	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, newSubModel(finalTurn("接着查完了"))
+	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, &scriptedModel{turns: []ai.Message{finalTurn("接着查完了")}}
 	f.resumeWith(t, parent, child)
 
 	sent := child.messages[0]
@@ -244,7 +240,7 @@ func TestResumeContinuesARunningSubRunFromItsStoredMessages(t *testing.T) {
 
 func TestResumeOpensANewSubRunWhenNoneWasStored(t *testing.T) {
 	f, _ := crashedWithDelegateCall(t)
-	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, newSubModel(finalTurn("新查的"))
+	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, &scriptedModel{turns: []ai.Message{finalTurn("新查的")}}
 	f.resumeWith(t, parent, child)
 
 	if sent := child.messages[0]; len(sent) != 2 || sent[1].Content != "查本月" {
@@ -259,7 +255,7 @@ func TestResumeWithNewEventsAnswersTheDelegateCallBeforeThem(t *testing.T) {
 	f, session := crashedWithDelegateCall(t)
 	seedSubRun(t, f, session, "done", "上次查到的结论", `[]`)
 	emitEvent(t, f.shop, storeInbox(t, f.shop), f.now, storeai.EventFollowUpDue, source("new"), f.subject, `{"which":"new"}`)
-	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, newSubModel()
+	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, &scriptedModel{}
 	f.resumeWith(t, parent, child)
 
 	sent := parent.messages[0]

@@ -1,12 +1,14 @@
 package ai_test
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"slices"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 )
@@ -37,7 +39,7 @@ func TestSkillBodiesNameRealTools(t *testing.T) {
 // 员工对话：load_skill 紧挨在 LoopTools 之前，调用得到技能正文，不进 sources；不适用的名字得到规则错误并列出可用名。
 func TestChatLoadSkill(t *testing.T) {
 	s := optest.OpenShop(t)
-	fake := &fakeModel{reply: func(call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	fake := &aitest.Model{Handler: func(_ context.Context, call int, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
 		switch call {
 		case 1:
 			return ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
@@ -56,7 +58,7 @@ func TestChatLoadSkill(t *testing.T) {
 	if sources := r.Body["sources"].([]any); len(sources) != 1 || sources[0].(map[string]any)["tool"] != "get_me" {
 		t.Fatalf("sources = %v", sources)
 	}
-	requests := fake.requests()
+	requests := fake.Requests()
 	names := toolNames(requests[0].Tools)
 	loop := len(ai.LoopTools)
 	if len(names) < loop+3 || names[len(names)-loop-2] != ai.LoadSkillName || names[len(names)-loop-1] != ai.ToolSearchName || names[len(names)-loop] != ai.ReadToolResultName || names[len(names)-1] != ai.CompactToolName {

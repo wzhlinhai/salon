@@ -1,12 +1,14 @@
 package ai_test
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -16,15 +18,17 @@ import (
 const trimmedDraftTool = "create_item_category"
 
 // askTrim 用脚本模型问一次，返回回答、模型收到的全部请求和草稿表的变化。
-func askTrim(t *testing.T, s *optest.Shop, token string, off ai.ConstraintsOff, reply func(call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error)) (ai.Answer, []fakeRequest) {
+func askTrim(t *testing.T, s *optest.Shop, token string, off ai.ConstraintsOff, reply func(call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error)) (ai.Answer, []aitest.Request) {
 	t.Helper()
-	fake := &fakeModel{reply: reply}
+	fake := aitest.NewModel(func(_ context.Context, call int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
+		return reply(call, messages, tools)
+	})
 	s.SetAIModel(fake)
 	answer, err := newChat(s).WithConstraintsOff(off).Ask(t.Context(), s.MustCaller(token), nil, []ai.Message{{Role: ai.RoleUser, Content: "试一下"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return answer, fake.requests()
+	return answer, fake.Requests()
 }
 
 // replyDone 是什么工具都不调、直接回答的脚本。
@@ -353,13 +357,13 @@ func TestToolTrimToolSearchDescriptionFollowsDeferred(t *testing.T) {
 	s := optest.OpenShop(t)
 	mcp := parseMCP(t, serverConfig("fake", newFakeMCP(t, trendsTool), []string{"chat"}, trendsTool))
 	describe := func(off ai.ConstraintsOff) string {
-		fake := &fakeModel{reply: replyDone}
+		fake := aitest.Const("好。")
 		s.SetAIModel(fake)
 		chat := newChat(s).WithConstraintsOff(off).WithMCP(mcp, allowAll)
 		if _, err := chat.Ask(t.Context(), s.MustCaller(s.Owner), nil, []ai.Message{{Role: ai.RoleUser, Content: "试一下"}}); err != nil {
 			t.Fatal(err)
 		}
-		for _, tool := range fake.requests()[0].Tools {
+		for _, tool := range fake.Requests()[0].Tools {
 			if tool.Name == ai.ToolSearchName {
 				return tool.Description
 			}

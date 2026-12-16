@@ -23,15 +23,24 @@ func newAftersale(t *testing.T, shop *optest.Shop, day string) uuid.UUID {
 	return uuid.MustParse(out.Body["id"].(string))
 }
 
-func toolMessages(model *scriptedModel) []string {
-	final := model.messages[len(model.messages)-1]
-	out := []string{}
-	for _, message := range final {
-		if message.Role == ai.RoleTool {
-			out = append(out, message.Content)
-		}
-	}
-	return out
+func toolMessages(model *scriptedModel) []string { return lastToolResults(model) }
+
+// runEmployeeAftersale 建一张售后单，消化门店事件后向员工发交办，再按 turns 跑员工运行。
+func runEmployeeAftersale(t *testing.T, number, role string, makeTurns func(id uuid.UUID) []ai.Message) (*optest.Shop, uuid.UUID, uuid.UUID, *scriptedModel) {
+	t.Helper()
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	id := newAftersale(t, shop, "2026-11-26")
+	staff, _ := shop.Hire("小李", number, "li01", shop.Role(role))
+	// 先让门店运行消化 aftersale_created，再给员工交办，员工运行才拿到下面的脚本。
+	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
+	createRequest(t, shop, now, storeai.CreateRequestInput{
+		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
+		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	})
+	model := &scriptedModel{turns: makeTurns(id)}
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	return shop, staff, id, model
 }
 
 func TestAftersaleApprovalRulePrefersOnDutyNonCreatorWithPermission(t *testing.T) {
@@ -169,21 +178,12 @@ func TestStoreRunRejectsForeignAftersale(t *testing.T) {
 }
 
 func TestEmployeeRunGetsAftersaleFactsWithoutReason(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	id := newAftersale(t, shop, "2026-11-26")
-	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	// 先让门店运行消化 aftersale_created，再给员工交办，员工运行才拿到下面的脚本。
-	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
-	createRequest(t, shop, now, storeai.CreateRequestInput{
-		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
-		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	shop, staff, id, model := runEmployeeAftersale(t, "002", "发型师", func(id uuid.UUID) []ai.Message {
+		return []ai.Message{
+			toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "回访顾客，约返工"}),
+			finalTurn("已提醒"),
+		}
 	})
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "回访顾客，约返工"}),
-		finalTurn("已提醒"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
 	var user string
 	for _, message := range model.messages[0] {
 		if message.Role == ai.RoleUser {
@@ -264,20 +264,12 @@ func TestReviewRequestNeedsPendingAftersale(t *testing.T) {
 }
 
 func TestEmployeeRunRefusesReminderWithUncheckedNumber(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	id := newAftersale(t, shop, "2026-11-26")
-	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
-	createRequest(t, shop, now, storeai.CreateRequestInput{
-		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
-		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	shop, staff, _, model := runEmployeeAftersale(t, "002", "发型师", func(id uuid.UUID) []ai.Message {
+		remind := func(body string) ai.Message {
+			return toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": body})
+		}
+		return []ai.Message{remind("返工补偿 777 元"), remind("返工补偿 555 元"), remind("返工补偿 333 元"), finalTurn("已提醒")}
 	})
-	remind := func(body string) ai.Message {
-		return toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": body})
-	}
-	model := &scriptedModel{turns: []ai.Message{remind("返工补偿 777 元"), remind("返工补偿 555 元"), remind("返工补偿 333 元"), finalTurn("已提醒")}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
 	texts := toolMessages(model)
 	if len(texts) < 3 || !strings.Contains(texts[0], "777") || !strings.Contains(texts[0], "没有在事件、工具结果里找到") || !strings.Contains(texts[1], "555") {
 		t.Fatalf("tool messages = %v", texts)
@@ -289,21 +281,13 @@ func TestEmployeeRunRefusesReminderWithUncheckedNumber(t *testing.T) {
 }
 
 func TestEmployeeRunAcceptsReminderNumbersFromTheEvent(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	id := newAftersale(t, shop, "2026-11-26")
-	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
-	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
-	createRequest(t, shop, now, storeai.CreateRequestInput{
-		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
-		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
-	})
 	// 事件批里有营业日 2026-11-26 和手机号以外的字段；正文引用营业日的月和日是事实，日期写法本身也豁免。
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "11月26日的单要返工"}),
-		finalTurn("已提醒"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
+	shop, staff, _, _ := runEmployeeAftersale(t, "002", "发型师", func(id uuid.UUID) []ai.Message {
+		return []ai.Message{
+			toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "11月26日的单要返工"}),
+			finalTurn("已提醒"),
+		}
+	})
 	rows := outboxRows(t, shop, staff)
 	if len(rows) != 1 || rows[0].Body != "11月26日的单要返工" || strings.Contains(rows[0].Body, ai.UnverifiedMarker) {
 		t.Fatalf("outbox = %+v", rows)
@@ -311,21 +295,13 @@ func TestEmployeeRunAcceptsReminderNumbersFromTheEvent(t *testing.T) {
 }
 
 func TestEmployeeRunAcceptsReminderNumbersFromToolResults(t *testing.T) {
-	shop := open(t)
-	now := at("2026-11-27", 10, 0)
-	id := newAftersale(t, shop, "2026-11-26")
-	staff, _ := shop.Hire("小李", "7351", "li01", shop.Role("店长"))
-	runOnce(t, shop, now, newRunner(shop, &scriptedModel{turns: []ai.Message{finalTurn("安静")}}).Run)
-	createRequest(t, shop, now, storeai.CreateRequestInput{
-		StoreID: shop.Res.StoreID, ToStaffID: staff, Kind: "inform",
-		Subject: storeai.Subject{Kind: storeai.SubjectAftersale, ID: id},
+	shop, staff, _, model := runEmployeeAftersale(t, "7351", "店长", func(id uuid.UUID) []ai.Message {
+		return []ai.Message{
+			toolTurn("list_staff", map[string]any{}),
+			toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "工号 7351 的同事要回访"}),
+			finalTurn("已提醒"),
+		}
 	})
-	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("list_staff", map[string]any{}),
-		toolTurn("remind_me", map[string]any{"subject_kind": storeai.SubjectAftersale, "subject_id": id, "body": "工号 7351 的同事要回访"}),
-		finalTurn("已提醒"),
-	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
 	rows := outboxRows(t, shop, staff)
 	if len(rows) != 1 || rows[0].Body != "工号 7351 的同事要回访" {
 		t.Fatalf("outbox = %+v, texts = %v", rows, toolMessages(model))

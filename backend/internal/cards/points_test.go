@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -156,9 +157,7 @@ func TestPointsScope(t *testing.T) {
 	caller.Permissions[perm.CustomerView] = ops.Grant{Scope: ops.ScopeSelf}
 	for _, own := range []bool{false, true} {
 		if own {
-			tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
-			dbtest.Exec(t, tx, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
-			dbtest.Commit(t, tx)
+			dbtest.ExecTenant(t, s.Pool, s.Res.TenantID, "UPDATE customers SET responsible_staff_id=$2 WHERE id=$1", s.customer, caller.StaffID)
 		}
 		for _, ch := range s.Channels() {
 			r := ch.Call(t, caller, "list_card_points", map[string]any{"card_id": card["id"]})
@@ -241,10 +240,7 @@ func TestPointsDatabaseProtections(t *testing.T) {
 		if rollback := tx.Rollback(context.Background()); rollback != nil {
 			t.Fatal(rollback)
 		}
-		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != "42501" {
-			t.Fatal(err)
-		}
+		dbtest.AssertSQLState(t, err, "42501")
 	}
 	for _, tc := range []struct {
 		kind                 string

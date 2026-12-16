@@ -18,39 +18,34 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-func couponStoreInbox(t *testing.T, e *orderEnv) dbgen.AiInbox {
+func inTenant[T any](t *testing.T, e *orderEnv, fn func(*dbgen.Queries) (T, error)) T {
 	t.Helper()
-	var inbox dbgen.AiInbox
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
+	var out T
+	if err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
 		var err error
-		inbox, err = storeai.EnsureInbox(context.Background(), q, e.Res.StoreID, nil)
+		out, err = fn(q)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return inbox
+	return out
 }
 
-func couponStoreEvents(t *testing.T, e *orderEnv) []dbgen.AiInboxEvent {
+func couponStoreInbox(t *testing.T, e *orderEnv) dbgen.AiInbox {
 	t.Helper()
-	inbox := couponStoreInbox(t, e)
-	var events []dbgen.AiInboxEvent
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		events, err = q.ListInboxEvents(context.Background(), inbox.ID)
-		return err
+	return inTenant(t, e, func(q *dbgen.Queries) (dbgen.AiInbox, error) {
+		return storeai.EnsureInbox(context.Background(), q, e.Res.StoreID, nil)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return events
 }
 
 func eventsOfKind(t *testing.T, e *orderEnv, kind string) []dbgen.AiInboxEvent {
 	t.Helper()
-	out := []dbgen.AiInboxEvent{}
-	for _, event := range couponStoreEvents(t, e) {
+	inbox := couponStoreInbox(t, e)
+	all := inTenant(t, e, func(q *dbgen.Queries) ([]dbgen.AiInboxEvent, error) {
+		return q.ListInboxEvents(context.Background(), inbox.ID)
+	})
+	var out []dbgen.AiInboxEvent
+	for _, event := range all {
 		if event.Kind == kind {
 			out = append(out, event)
 		}
@@ -67,89 +62,61 @@ func couponPayload(t *testing.T, event dbgen.AiInboxEvent) map[string]any {
 	return payload
 }
 
-func putCouponReminder(t *testing.T, e *orderEnv, recipient uuid.UUID, subject storeai.Subject) {
+func seedCouponArtifacts(t *testing.T, e *orderEnv, couponID uuid.UUID, recipients ...uuid.UUID) dbgen.AiRequest {
 	t.Helper()
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := storeai.PutReminder(context.Background(), q, e.Now(), storeai.PutReminderInput{
-			StoreID: e.Res.StoreID, RecipientID: recipient, Tier: "now", Subject: subject, Body: "测试提醒",
-		})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func scheduleCouponFollowUp(t *testing.T, e *orderEnv, subject storeai.Subject) {
-	t.Helper()
+	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: couponID}
 	inbox := couponStoreInbox(t, e)
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		_, err := storeai.ScheduleFollowUp(context.Background(), q, e.Now(), inbox, subject, e.Now().Add(30*time.Minute), json.RawMessage(`{}`))
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func createCouponRequest(t *testing.T, e *orderEnv, subject storeai.Subject) dbgen.AiRequest {
-	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = storeai.CreateRequest(context.Background(), q, e.Now(), storeai.CreateRequestInput{
+	return inTenant(t, e, func(q *dbgen.Queries) (dbgen.AiRequest, error) {
+		for _, recipient := range recipients {
+			if _, err := storeai.PutReminder(context.Background(), q, e.Now(), storeai.PutReminderInput{
+				StoreID: e.Res.StoreID, RecipientID: recipient, Tier: "now", Subject: subject, Body: "测试提醒",
+			}); err != nil {
+				return dbgen.AiRequest{}, err
+			}
+		}
+		if _, err := storeai.ScheduleFollowUp(context.Background(), q, e.Now(), inbox, subject, e.Now().Add(30*time.Minute), json.RawMessage(`{}`)); err != nil {
+			return dbgen.AiRequest{}, err
+		}
+		return storeai.CreateRequest(context.Background(), q, e.Now(), storeai.CreateRequestInput{
 			StoreID: e.Res.StoreID, ToStaffID: e.staff, Kind: "inform", Subject: subject,
 		})
-		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
 }
 
-func couponOutbox(t *testing.T, e *orderEnv, recipient uuid.UUID) []dbgen.AiOutbox {
+func assertCouponArtifacts(t *testing.T, e *orderEnv, couponID, requestID uuid.UUID, recipients []uuid.UUID, wantOutbox, wantTimer, wantReq string) {
 	t.Helper()
-	var rows []dbgen.AiOutbox
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		rows, err = q.ListOutboxForRecipient(context.Background(), dbgen.ListOutboxForRecipientParams{
-			StoreID: e.Res.StoreID, RecipientID: recipient,
+	for _, recipient := range recipients {
+		rows := inTenant(t, e, func(q *dbgen.Queries) ([]dbgen.AiOutbox, error) {
+			return q.ListOutboxForRecipient(context.Background(), dbgen.ListOutboxForRecipientParams{
+				StoreID: e.Res.StoreID, RecipientID: recipient,
+			})
 		})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+		found := false
+		for _, row := range rows {
+			if row.SubjectID == couponID {
+				found = true
+				if row.Status != wantOutbox {
+					t.Fatalf("reminder status = %s, want %s: %+v", row.Status, wantOutbox, row)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("reminder missing for %s", recipient)
+		}
 	}
-	return rows
-}
-
-func couponTimers(t *testing.T, e *orderEnv) []dbgen.AiTimer {
-	t.Helper()
-	var timers []dbgen.AiTimer
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		timers, err = q.ListTimers(context.Background(), couponStoreInbox(t, e).ID)
-		return err
+	inbox := couponStoreInbox(t, e)
+	timers := inTenant(t, e, func(q *dbgen.Queries) ([]dbgen.AiTimer, error) {
+		return q.ListTimers(context.Background(), inbox.ID)
 	})
-	if err != nil {
-		t.Fatal(err)
+	for _, timer := range timers {
+		if timer.SubjectID != nil && *timer.SubjectID == couponID && timer.Status != wantTimer {
+			t.Fatalf("timer status = %s, want %s: %+v", timer.Status, wantTimer, timer)
+		}
 	}
-	return timers
-}
-
-func couponRequest(t *testing.T, e *orderEnv, id uuid.UUID) dbgen.AiRequest {
-	t.Helper()
-	var request dbgen.AiRequest
-	err := db.InTenant(context.Background(), e.Pool, e.Res.TenantID, func(q *dbgen.Queries) error {
-		var err error
-		request, err = q.GetRequest(context.Background(), id)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+	req := inTenant(t, e, func(q *dbgen.Queries) (dbgen.AiRequest, error) { return q.GetRequest(context.Background(), requestID) })
+	if req.Status != wantReq {
+		t.Fatalf("request status = %s, want %s: %+v", req.Status, wantReq, req)
 	}
-	return request
 }
 
 func TestRedeemEmitsCouponRedeemed(t *testing.T) {
@@ -227,11 +194,7 @@ func TestLinkResolvesAndEmits(t *testing.T) {
 	deal := e.deal("douyin", "关联券", "99.00", e.item("关联项目", "298.00"))
 	c := e.coupon("link-event")
 	order := e.order(e.item("履约", "398.00"))
-	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: c.id}
-	putCouponReminder(t, e, e.staff, subject)
-	putCouponReminder(t, e, e.Res.OwnerID, subject)
-	scheduleCouponFollowUp(t, e, subject)
-	request := createCouponRequest(t, e, subject)
+	request := seedCouponArtifacts(t, e, c.id, e.staff, e.Res.OwnerID)
 	if r := e.link(c.id, deal, order); r.Status != 200 {
 		t.Fatal(r)
 	}
@@ -242,50 +205,20 @@ func TestLinkResolvesAndEmits(t *testing.T) {
 	if payload := couponPayload(t, events[0]); payload["redemption_id"] != c.id.String() || payload["order_id"] != order.String() {
 		t.Fatalf("payload = %v", payload)
 	}
-	for _, recipient := range []uuid.UUID{e.staff, e.Res.OwnerID} {
-		for _, row := range couponOutbox(t, e, recipient) {
-			if row.SubjectID == c.id && row.Status != "withdrawn" {
-				t.Fatalf("reminder not withdrawn: %+v", row)
-			}
-		}
-	}
-	for _, timer := range couponTimers(t, e) {
-		if timer.SubjectID != nil && *timer.SubjectID == c.id && timer.Status != "cancelled" {
-			t.Fatalf("timer not cancelled: %+v", timer)
-		}
-	}
-	if got := couponRequest(t, e, request.ID); got.Status != "cancelled" {
-		t.Fatalf("request = %+v", got)
-	}
+	assertCouponArtifacts(t, e, c.id, request.ID, []uuid.UUID{e.staff, e.Res.OwnerID}, "withdrawn", "cancelled", "cancelled")
 }
 
 func TestLinkFailureLeavesThingsAlone(t *testing.T) {
 	e := newOrderEnv(t)
 	c := e.coupon("link-failure")
-	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: c.id}
-	putCouponReminder(t, e, e.staff, subject)
-	scheduleCouponFollowUp(t, e, subject)
-	request := createCouponRequest(t, e, subject)
-	r := e.link(c.id, uuid.New(), e.order(e.item("履约", "100.00")))
-	if r.Status == 200 {
+	request := seedCouponArtifacts(t, e, c.id, e.staff)
+	if r := e.link(c.id, uuid.New(), e.order(e.item("履约", "100.00"))); r.Status == 200 {
 		t.Fatal(r)
 	}
 	if events := eventsOfKind(t, e, storeai.EventCouponLinked); len(events) != 0 {
 		t.Fatalf("failed link emitted: %+v", events)
 	}
-	for _, row := range couponOutbox(t, e, e.staff) {
-		if row.SubjectID == c.id && row.Status != "queued" {
-			t.Fatalf("reminder changed: %+v", row)
-		}
-	}
-	for _, timer := range couponTimers(t, e) {
-		if timer.SubjectID != nil && *timer.SubjectID == c.id && timer.Status != "scheduled" {
-			t.Fatalf("timer changed: %+v", timer)
-		}
-	}
-	if got := couponRequest(t, e, request.ID); got.Status != "open" {
-		t.Fatalf("request changed: %+v", got)
-	}
+	assertCouponArtifacts(t, e, c.id, request.ID, []uuid.UUID{e.staff}, "queued", "scheduled", "open")
 }
 
 func TestUnlinkEmitsWithoutWithdrawing(t *testing.T) {
@@ -296,61 +229,23 @@ func TestUnlinkEmitsWithoutWithdrawing(t *testing.T) {
 	if r := e.link(c.id, deal, order); r.Status != 200 {
 		t.Fatal(r)
 	}
-	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: c.id}
-	putCouponReminder(t, e, e.staff, subject)
-	scheduleCouponFollowUp(t, e, subject)
-	request := createCouponRequest(t, e, subject)
+	request := seedCouponArtifacts(t, e, c.id, e.staff)
 	e.Call(t, e.Owner, "unlink_coupon_order", groupbuy.UnlinkCouponOrderInput{RedemptionID: c.id}, 200)
-	events := eventsOfKind(t, e, storeai.EventCouponUnlinked)
-	if len(events) != 1 || !strings.HasPrefix(events[0].SourceKey, "coupon_unlinked:"+c.id.String()+":") {
+	if events := eventsOfKind(t, e, storeai.EventCouponUnlinked); len(events) != 1 || !strings.HasPrefix(events[0].SourceKey, "coupon_unlinked:"+c.id.String()+":") {
 		t.Fatalf("events = %+v", events)
 	}
-	found := false
-	for _, row := range couponOutbox(t, e, e.staff) {
-		if row.SubjectID == c.id {
-			found = true
-			if row.Status != "queued" {
-				t.Fatalf("reminder withdrawn by unlink: %+v", row)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("reminder missing")
-	}
-	for _, timer := range couponTimers(t, e) {
-		if timer.SubjectID != nil && *timer.SubjectID == c.id && timer.Status != "scheduled" {
-			t.Fatalf("timer changed: %+v", timer)
-		}
-	}
-	if got := couponRequest(t, e, request.ID); got.Status != "open" {
-		t.Fatalf("request changed: %+v", got)
-	}
+	assertCouponArtifacts(t, e, c.id, request.ID, []uuid.UUID{e.staff}, "queued", "scheduled", "open")
 }
 
 func TestRevokeResolvesAndEmits(t *testing.T) {
 	e := newOrderEnv(t)
 	c := e.coupon("revoke-event")
-	subject := storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: c.id}
-	putCouponReminder(t, e, e.staff, subject)
-	scheduleCouponFollowUp(t, e, subject)
-	request := createCouponRequest(t, e, subject)
+	request := seedCouponArtifacts(t, e, c.id, e.staff)
 	e.Call(t, e.Owner, "revoke_coupon", groupbuy.LookupInput{Key: c.key}, 200)
 	if events := eventsOfKind(t, e, storeai.EventCouponRevoked); len(events) != 1 || events[0].SourceKey != "coupon_revoked:"+c.id.String() {
 		t.Fatalf("events = %+v", events)
 	}
-	for _, row := range couponOutbox(t, e, e.staff) {
-		if row.SubjectID == c.id && row.Status != "withdrawn" {
-			t.Fatalf("reminder not withdrawn: %+v", row)
-		}
-	}
-	for _, timer := range couponTimers(t, e) {
-		if timer.SubjectID != nil && *timer.SubjectID == c.id && timer.Status != "cancelled" {
-			t.Fatalf("timer not cancelled: %+v", timer)
-		}
-	}
-	if got := couponRequest(t, e, request.ID); got.Status != "cancelled" {
-		t.Fatalf("request = %+v", got)
-	}
+	assertCouponArtifacts(t, e, c.id, request.ID, []uuid.UUID{e.staff}, "withdrawn", "cancelled", "cancelled")
 }
 
 func TestVoidOrderWritesCouponUnlinked(t *testing.T) {

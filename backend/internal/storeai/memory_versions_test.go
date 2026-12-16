@@ -377,18 +377,12 @@ func TestMemoryVersionsStayInTheirOwnTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 行级安全：第二家的租户上下文直接查版本表，一行也看不到 A 店的。
-	own := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	var mine int
-	if err := own.QueryRow(context.Background(), `SELECT count(*) FROM ai_memory_versions`).Scan(&mine); err != nil || mine == 0 {
-		t.Fatalf("tenant A sees %d of its own version rows (err %v)", mine, err)
+	if mine := dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_memory_versions", ""); mine == 0 {
+		t.Fatalf("tenant A sees %d of its own version rows", mine)
 	}
-	dbtest.Rollback(t, own)
-	tx := dbtest.AppTx(t, shop.Pool, res.TenantID)
-	var visible int
-	if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_memory_versions`).Scan(&visible); err != nil || visible != 0 {
-		t.Fatalf("tenant B sees %d version rows directly (err %v)", visible, err)
+	if visible := dbtest.Count(t, shop.Pool, res.TenantID, "ai_memory_versions", ""); visible != 0 {
+		t.Fatalf("tenant B sees %d version rows directly", visible)
 	}
-	dbtest.Rollback(t, tx)
 	_, other := shop.Login(t, "other", "other-password")
 	memoryAdmin(t, shop, other, "set_ai_instructions", map[string]any{"scope": "store", "content": "B 店规矩一"}, 200)
 	if got := memoryVersions(t, shop, other, "store", "instructions.md"); len(got) != 0 {
@@ -440,12 +434,7 @@ func TestMemoryVersionsCannotBeChangedByTheApp(t *testing.T) {
 		`DELETE FROM ai_memory_versions`,
 		`TRUNCATE ai_memory_versions`,
 	} {
-		tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-		_, err := tx.Exec(context.Background(), sql)
-		if err == nil || !strings.Contains(err.Error(), "permission denied") {
-			t.Fatalf("%s: err = %v, want permission denied", sql, err)
-		}
-		dbtest.Rollback(t, tx)
+		expectTenantSQLError(t, shop, "42501", sql)
 	}
 	if got := memoryVersions(t, shop, shop.Owner, "store", "instructions.md"); len(got) != 1 {
 		t.Fatalf("versions = %v", got)

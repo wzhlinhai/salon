@@ -12,6 +12,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/wzhlinhai/salon/backend/internal/dataio"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
@@ -160,7 +161,7 @@ func TestExportIsStoreIsolated(t *testing.T) {
 	}
 	secondFile := exportFile(t, f, token)
 	secondRows, _ := secondFile.GetRows("顾客")
-	if len(secondRows)-1 != f.count("SELECT count(*) FROM customers WHERE tenant_id=$1", second.TenantID) {
+	if len(secondRows)-1 != dbtest.Count(t, f.Pool, second.TenantID, "customers", "") {
 		t.Fatalf("second store rows = %d", len(secondRows)-1)
 	}
 	if len(secondRows)-1 != 1 {

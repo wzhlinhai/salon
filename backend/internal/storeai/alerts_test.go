@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -29,7 +31,7 @@ const (
 
 type alertEnv struct {
 	shop   *optest.Shop
-	model  *countingModel
+	model  *aitest.Model
 	runner *storeai.Runner
 	owner  uuid.UUID
 }
@@ -37,7 +39,7 @@ type alertEnv struct {
 func newAlertEnv(t *testing.T) *alertEnv {
 	t.Helper()
 	shop := open(t)
-	model := &countingModel{}
+	model := newLimitCountingModel()
 	env := &alertEnv{shop: shop, model: model, runner: limitedRunner(t, shop, model, at(alertDay1, 10, 0)), owner: shop.Res.OwnerID}
 	// 建出每小时的检查定时器：10:20 这一轮建的，到点是下一个整点 11:00。
 	storeai.RunOnce(t.Context(), shop.Pool, func() time.Time { return at(alertDay1, 10, 20) }, env.runner.Run, discardLogger())
@@ -632,21 +634,10 @@ func TestAlertToolCallsUsesCompositeIndex(t *testing.T) {
 	env.exec(t, `ANALYZE ai_tool_calls`)
 
 	ctx := context.Background()
-	tx, err := env.shop.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE salon_app"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", env.shop.Res.TenantID.String()); err != nil {
-		t.Fatal(err)
-	}
+	tx := dbtest.AppTx(t, env.shop.Pool, env.shop.Res.TenantID)
+	defer dbtest.Rollback(t, tx)
 	// 样本只有 25 行时规划器可能偏好 Seq Scan，关闭 seqscan 验证复合索引可直接命中该查询与 RLS 条件。
-	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.Exec(t, tx, "SET LOCAL enable_seqscan = off")
 	rows, err := tx.Query(ctx, `EXPLAIN (FORMAT TEXT)
 		SELECT tool_name::text AS tool, count(*)::bigint AS calls, (count(*) FILTER (WHERE NOT ok))::bigint AS failures
 		FROM ai_tool_calls

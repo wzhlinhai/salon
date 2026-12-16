@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/db"
+
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -162,36 +162,14 @@ func TestListOrdersQueryCount(t *testing.T) {
 		s.paid(s.customerOrder(line), payment("cash", "100"))
 	}
 	s.void(s.paid(s.customerOrder(line), payment("cash", "100")))
-	counter := &paymentQueryCounter{}
-	config := s.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	app := optest.New(t, pool)
-	caller := s.MustCaller(s.Owner)
-	for _, ch := range app.Channels() {
-		counts := []int64{}
-		for i, limit := range []int32{1, 100} {
-			counter.all.Store(0)
-			r := ch.Call(t, caller, "list_orders", orders.ListOrdersInput{BusinessDate: day, Limit: limit})
-			if r.Status != 200 || len(r.Body["items"].([]any)) != []int{1, 6}[i] {
-				t.Fatal(ch.Name, r)
+	s.AssertQueryCountEqual(t, "list_orders",
+		orders.ListOrdersInput{BusinessDate: day, Limit: 1},
+		orders.ListOrdersInput{BusinessDate: day, Limit: 100},
+		func(round int, r optest.Result) {
+			if len(r.Body["items"].([]any)) != []int{1, 6}[round] {
+				t.Fatal(r)
 			}
-			if counter.all.Load() == 0 {
-				t.Fatal(ch.Name, "query counter observed no SQL")
-			}
-			counts = append(counts, counter.all.Load())
-		}
-		if counts[0] != counts[1] {
-			t.Fatal(ch.Name, "query count grew with rows", counts)
-		}
-	}
+		})
 }
 
 func TestListOrdersSchema(t *testing.T) {

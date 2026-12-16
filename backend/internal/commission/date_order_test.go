@@ -56,5 +56,5 @@ func TestCommissionBusinessDayBoundary(t *testing.T) {
 	if accepted.Body["effective_from"] != business.Format(time.DateOnly) {
 		t.Fatal(accepted)
 	}
-	reject(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": business.AddDate(0, 0, -1).Format(time.DateOnly), "scheme": emptyScheme()}), 409, "提成方案生效日期不能早于今天（"+business.Format(time.DateOnly)+"）")
+	optest.RequireRejected(t, s.HTTPWithToken(t, s.Owner, "save_commission_scheme", map[string]any{"effective_from": business.AddDate(0, 0, -1).Format(time.DateOnly), "scheme": emptyScheme()}), 409, "提成方案生效日期不能早于今天（"+business.Format(time.DateOnly)+"）")
 }

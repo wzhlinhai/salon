@@ -13,7 +13,6 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
-	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -444,36 +443,28 @@ func TestGetAIHealthMetricsQueryCount(t *testing.T) {
 	}
 	insertEval("2026-11-10", 1)
 
-	counter := &reportQueryCounter{}
-	config := f.Pool.Config().Copy()
-	config.ConnConfig.Tracer = counter
-	pool, err := db.NewPoolWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	app := optest.New(t, pool)
+	app, counter := optest.CountingApp(t, f.Pool)
 	app.SetNow(now)
 	caller := f.MustCaller(f.Owner)
 
-	counter.count.Store(0)
+	counter.Reset()
 	r1 := app.HTTP(t, &caller, "get_ai_health_metrics", map[string]any{"days": 7})
 	if r1.Status != 200 {
 		t.Fatalf("r1 status = %d body = %v", r1.Status, r1.Body)
 	}
-	baseline := counter.count.Load()
+	baseline := counter.Count()
 
 	// 写入跨多天的 15 条在线抽样记录与多条工具调用，确认查询次数严格为常数（不随行数或天数增长）。
 	for i := 2; i <= 16; i++ {
 		day := fmt.Sprintf("2026-11-%02d", 10-(i%6))
 		insertEval(day, i)
 	}
-	counter.count.Store(0)
+	counter.Reset()
 	r2 := app.HTTP(t, &caller, "get_ai_health_metrics", map[string]any{"days": 14})
 	if r2.Status != 200 {
 		t.Fatalf("r2 status = %d body = %v", r2.Status, r2.Body)
 	}
-	if got := counter.count.Load(); got != baseline {
+	if got := counter.Count(); got != baseline {
 		t.Fatalf("get_ai_health_metrics queries grew with rows/days: %d -> %d", baseline, got)
 	}
 }
