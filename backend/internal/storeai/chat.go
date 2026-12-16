@@ -17,7 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
-	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -191,7 +191,7 @@ func announceConversationDone(group eventGroup, result RunResult, runErr error) 
 	case len(result.DraftIDs) > 0:
 		info.Outcome, info.DraftIDs = aiconversations.OutcomeDrafts, result.DraftIDs
 	}
-	aiconversations.PublishStreamDone(group.subject.ID, info)
+	aiconversations.NewTurnStream(group.subject.ID, info.RunID).Done(info)
 }
 
 // announceConversationFailed 在运行或保存失败、failGroup 处理完之后发 done：failGroup 返回 ErrLeaseLost 说明失败说明没存进库、
@@ -268,13 +268,6 @@ func conversationFailureText(runErr error) string {
 	return failureTextUnavailable
 }
 
-func addConversationNote(ctx context.Context, q *dbgen.Queries, tenantID, storeID, conversationID uuid.UUID, note string, now time.Time) error {
-	_, err := q.AddAIConversationEvent(ctx, dbgen.AddAIConversationEventParams{
-		TenantID: tenantID, StoreID: storeID, ConversationID: conversationID, Content: note, CreatedAt: timestamp(now),
-	})
-	return err
-}
-
 // recordFailures 处理刚置为 failed 的事件：员工对话的事件往对话里存一条失败说明（每个对话一条），
 // 同批的草稿结果说明先存（会话未归档时），不通知老板；其余事件照 405b 通知老板。必须和置 failed 的更新在同一个事务里调用。
 func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed []dbgen.AiInboxEvent, reason string, runErr error) error {
@@ -309,7 +302,8 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 				if err != nil {
 					return err
 				}
-				if err := addConversationNote(ctx, q, conversation.TenantID, conversation.StoreID, conversation.ID, note, now); err != nil {
+				turn := aiconversations.Turn{TenantID: conversation.TenantID, StoreID: conversation.StoreID, StaffID: conversation.StaffID, ConversationID: conversation.ID, Now: now}
+				if err := turn.AddNote(ctx, q, note); err != nil {
 					return err
 				}
 			}
@@ -341,6 +335,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return RunResult{}, noRetry(ai.ErrNotConfigured)
 	}
 	conversationID := *in.Events[0].SubjectID
+	turn := aiconversations.Turn{TenantID: in.TenantID, StoreID: in.StoreID, StaffID: *in.Inbox.StaffID, ConversationID: conversationID, Now: in.Now}
 	var (
 		caller   ops.Caller
 		messages []uuid.UUID
@@ -439,7 +434,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	meter := aiusage.NewTurnMeter()
 	record := meter.Recorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))
 	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
-	asked, err := r.compactConversation(ctx, in, conversationID, caller, model, record, history)
+	asked, err := r.compactConversation(ctx, in, turn, caller, model, record, history)
 	if err != nil {
 		return RunResult{}, noRetry(err)
 	}
@@ -468,12 +463,13 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return RunResult{}, err
 		}
 	}
+	stream := turn.Stream(conversationRunID(in.Events))
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model,
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
 		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
-		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(conversationStream(conversationID, conversationRunID(in.Events))),
+		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(stream.Event),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
 		Browse: r.Browse, BrowseConnected: connected, BrowseGap: r.BrowseGap,
 		Classifier:            NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
@@ -485,7 +481,6 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if err != nil {
 		return RunResult{}, noRetry(err)
 	}
-	staffID := *in.Inbox.StaffID
 	draftIDs := make([]uuid.UUID, len(answer.Drafts))
 	for i, view := range answer.Drafts {
 		draftIDs[i] = view.ID
@@ -495,52 +490,16 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		actionIDs[i] = view.ID
 	}
 	result := RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
-		// 和撤回、删除互斥：先锁会话，再确认这批话还在。
-		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: staffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		// 草稿结果说明先存：员工撤回自己的话只丢回答，不能让模型以后不知道这张草稿已经处理。
-		for _, note := range notes {
-			if err := addConversationNote(ctx, q, in.TenantID, in.StoreID, conversationID, note, in.Now); err != nil {
-				return err
-			}
-		}
-		if len(messages) > 0 {
-			rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
-				StoreID: in.StoreID, ConversationID: conversationID, Ids: messages,
-			})
-			if err != nil {
-				return err
-			}
-			if len(rows) < len(messages) {
-				return nil
-			}
-		}
-		if !hasChat && strings.TrimSpace(answer.Reply) == "" && len(answer.Drafts) == 0 && len(answer.Actions) == 0 {
-			return nil
-		}
-		message, err := aiconversations.AddAssistantMessage(ctx, q, caller, conversationID, *runEventID(in.Events), in.Now, answer)
-		if err != nil {
-			return err
-		}
-		if err := aidirect.AttachToMessage(ctx, q, in.StoreID, conversationID, *runEventID(in.Events), message.ID); err != nil {
-			return err
-		}
-		if err := recordSkillLoads(ctx, q, message, answer.Skills); err != nil {
-			return err
-		}
-		return nil
+		_, err := turn.CommitAnswer(ctx, q, aiconversations.CommitAnswerInput{
+			Caller: caller, RunID: *runEventID(in.Events), Answer: answer,
+			MessageIDs: messages, HasChat: hasChat, Notes: notes,
+			AfterSave: func(ctx context.Context, q *dbgen.Queries, message dbgen.AiConversationMessage) error {
+				return recordSkillLoads(ctx, q, message, answer.Skills)
+			},
+		})
+		return err
 	}}
 	return result, nil
-}
-
-// conversationStream 把这次运行的增量事件发给这个会话的流式订阅者；没人订阅就丢掉。
-func conversationStream(conversationID uuid.UUID, runID string) ai.StreamFunc {
-	return func(event ai.StreamEvent) {
-		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: string(event.Kind), Text: event.Text, RunID: runID})
-	}
 }
 
 // conversationExtraTools 是员工对话在记忆工具之后多给模型的工具：计划清单。
@@ -548,6 +507,7 @@ var conversationExtraTools = append(slices.Clone(memoryTools), planUpdateTool)
 
 // conversationToolCall 执行员工对话的扩展工具：plan_update 成功后把整份清单发到流里（出错的那次不发），其余交给记忆工具。
 func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {
+	stream := aiconversations.NewTurnStream(conversationID, runID)
 	return func(ctx context.Context, name, args string) (json.RawMessage, error) {
 		if name != planUpdateName {
 			return memory(ctx, name, args)
@@ -556,7 +516,7 @@ func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ct
 		if err != nil {
 			return nil, err
 		}
-		aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamPlan, Text: string(result), RunID: runID})
+		stream.Plan(result)
 		return result, nil
 	}
 }
@@ -584,7 +544,7 @@ func requestText(asked []ai.Message) string {
 // compactConversation 照共用的压缩函数判断这个会话的历史要不要压缩；要压缩就在会话消息表写一条压缩记录，
 // 返回发给模型的历史（压缩后的，或原样）。摘要调用失败、历史又超过阈值时返回 ai.ErrCompactionFailed，这次提问不发；
 // 写记录失败只记日志：这次照用压缩后的历史，下一次提问会再压缩一次。
-func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversationID uuid.UUID, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) ([]ai.Message, error) {
+func (r *Runner) compactConversation(ctx context.Context, in RunInput, turn aiconversations.Turn, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) ([]ai.Message, error) {
 	compactor := ai.Compactor{
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
 		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
@@ -599,32 +559,10 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, conversat
 		return compacted, nil
 	}
 	err = in.Tx(ctx, func(q *dbgen.Queries) error {
-		// 和撤回、删除互斥：先锁会话，再确认被摘要的原文还在，摘要才不会留下已撤回的话。
-		if _, err := q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: in.StoreID, StaffID: caller.StaffID, ID: conversationID}); errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		firstKept := history.Ordinals[compaction.FirstKept]
-		// 撤回删掉序号不小于某条的全部消息：被摘要的原文里序号最大的那条和第一条保留的消息都还在，就说明没有哪条被撤回。
-		newestSummarized := slices.Max(history.Ordinals[:compaction.FirstKept])
-		count, err := q.CountAIConversationOrdinals(ctx, dbgen.CountAIConversationOrdinalsParams{
-			StoreID: in.StoreID, ConversationID: conversationID, Ordinals: []int64{firstKept, newestSummarized},
-		})
-		if err != nil {
-			return err
-		}
-		if count < 2 {
-			return nil
-		}
-		_, err = q.AddAIConversationCompaction(ctx, dbgen.AddAIConversationCompactionParams{
-			TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID,
-			Content: compaction.Summary, FirstKeptOrdinal: &firstKept, CreatedAt: timestamp(in.Now),
-		})
-		return err
+		return turn.SaveCompaction(ctx, q, history, compaction)
 	})
 	if err != nil {
-		r.logger().Warn("store ai: save conversation compaction failed", "err", err, "conversation_id", conversationID)
+		r.logger().Warn("store ai: save conversation compaction failed", "err", err, "conversation_id", turn.ConversationID)
 	}
 	return compacted, nil
 }

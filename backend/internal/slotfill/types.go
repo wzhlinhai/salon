@@ -221,17 +221,9 @@ type FillField struct {
 
 // FillCard 是给员工点选的卡片：只发给前端、存在这一轮回答上，不给模型看（里面有顾客姓名）。
 type FillCard struct {
-	ToolCallID string              `json:"tool_call_id,omitempty" doc:"出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片"`
-	Op         string              `json:"op" enum:"fill_order,fill_appointment,fill_rotation,fill_block,fill_checkout,fill_order_edit,fill_card,fill_groupbuy_order"`
-	Slots      OrderSlots          `json:"slots" doc:"开单的槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交。其他卡片上为空"`
-	Booking    *AppointmentSlots   `json:"booking,omitempty" doc:"预约卡片（op 为 fill_appointment）的槽位，用法和 slots 一样"`
-	Rotation   *RotationSlots      `json:"rotation,omitempty" doc:"轮牌卡片（op 为 fill_rotation）的槽位"`
-	Block      *BlockSlots         `json:"block,omitempty" doc:"私约占位卡片（op 为 fill_block）的槽位"`
-	Checkout   *CheckoutSlots      `json:"checkout,omitempty" doc:"结账卡片（op 为 fill_checkout）的槽位"`
-	OrderEdit  *OrderEditSlots     `json:"order_edit,omitempty" doc:"改单卡片（op 为 fill_order_edit）的槽位"`
-	Card       *CardSlots          `json:"card,omitempty" doc:"卡操作卡片（op 为 fill_card）的槽位"`
-	Groupbuy   *GroupbuyOrderSlots `json:"groupbuy,omitempty" doc:"团购开单卡片（op 为 fill_groupbuy_order）的槽位"`
-	Fields     []FillField         `json:"fields" doc:"还要点选的槽位；点选完建成草稿后为空"`
-	Ask        string              `json:"ask,omitempty" doc:"点选后还缺的项，要在对话里补"`
-	DraftID    *uuid.UUID          `json:"draft_id,omitempty" doc:"点选后建成的草稿；有它就是已经选过"`
+	ToolCallID string      `json:"tool_call_id,omitempty" doc:"出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片"`
+	Op         string      `json:"op" enum:"fill_order,fill_appointment,fill_rotation,fill_block,fill_checkout,fill_order_edit,fill_card,fill_groupbuy_order"`
+	Fields     []FillField `json:"fields" doc:"还要点选的槽位；点选完建成草稿后为空"`
+	Ask        string      `json:"ask,omitempty" doc:"点选后还缺的项，要在对话里补"`
+	DraftID    *uuid.UUID  `json:"draft_id,omitempty" doc:"点选后建成的草稿；有它就是已经选过"`
 }

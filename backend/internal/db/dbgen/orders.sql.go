@@ -1052,6 +1052,37 @@ func (q *Queries) OrderInvolvesStaff(ctx context.Context, arg OrderInvolvesStaff
 	return column_1, err
 }
 
+const ordersWithBlockingAftersale = `-- name: OrdersWithBlockingAftersale :many
+SELECT DISTINCT order_id FROM aftersales
+WHERE store_id=$1 AND order_id=ANY($2::uuid[])
+ AND status IN ('pending','approved')
+`
+
+type OrdersWithBlockingAftersaleParams struct {
+	StoreID  uuid.UUID
+	OrderIds []uuid.UUID
+}
+
+func (q *Queries) OrdersWithBlockingAftersale(ctx context.Context, arg OrdersWithBlockingAftersaleParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, ordersWithBlockingAftersale, arg.StoreID, arg.OrderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var order_id uuid.UUID
+		if err := rows.Scan(&order_id); err != nil {
+			return nil, err
+		}
+		items = append(items, order_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeOrderItem = `-- name: RemoveOrderItem :exec
 UPDATE order_items SET removed_at=clock_timestamp(), removed_by=$2 WHERE id=$1
 `
@@ -1063,6 +1094,15 @@ type RemoveOrderItemParams struct {
 
 func (q *Queries) RemoveOrderItem(ctx context.Context, arg RemoveOrderItemParams) error {
 	_, err := q.db.Exec(ctx, removeOrderItem, arg.ID, arg.RemovedBy)
+	return err
+}
+
+const restoreOrderItem = `-- name: RestoreOrderItem :exec
+UPDATE order_items SET removed_at=NULL, removed_by=NULL WHERE id=$1
+`
+
+func (q *Queries) RestoreOrderItem(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, restoreOrderItem, id)
 	return err
 }
 

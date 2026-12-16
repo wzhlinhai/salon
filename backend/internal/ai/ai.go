@@ -128,7 +128,7 @@ type Answer struct {
 	Drafts  []DraftView `json:"drafts"`
 	// Actions 是这次回答里 AI 直接办了的低风险操作（ADR-0014），给对话页显示「已改：…」和撤回按钮。
 	Actions []aidirect.ActionView `json:"actions"`
-	// Choices 是填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；每张是 slotfill.Card 的 JSON，带出卡的 tool_call_id。
+	// Choices 是填槽位工具（工单 #615）给员工出的点选卡片，按出卡顺序；每张是 slotfill.StoredFillCard 的入库 JSON，带出卡的 tool_call_id。
 	// 卡片里有候选顾客的姓名，只给人看：发给模型的工具结果里已经去掉。
 	Choices []json.RawMessage `json:"choices,omitempty"`
 	// Cards 是这次回答里只读工具出的结果卡片（工单 #616），按调用顺序；卡片只带操作名和参数，前端按本人权限再取数。
@@ -491,13 +491,13 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if target, ok := takeDirectTarget(raw); ok {
 				return c.executeFillDirect(ctx, caller, now, call.ID, staffWords, target, &actionsMu, executedCalls, &answerActions)
 			}
-			raw, card := takeChoices(raw, call.ID)
+			raw, card, view := takeChoices(raw, call.ID)
 			if card != nil {
 				actionsMu.Lock()
 				answerChoices = append(answerChoices, card)
 				actionsMu.Unlock()
 				if c.stream != nil {
-					c.stream(StreamEvent{Kind: StreamChoices, Text: string(card)})
+					c.stream(StreamEvent{Kind: StreamChoices, Text: string(view)})
 				}
 			}
 			return raw, nil

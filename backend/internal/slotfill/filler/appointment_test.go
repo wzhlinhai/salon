@@ -87,22 +87,21 @@ func TestFillAppointmentSameNameCustomerGivesCardAndSubmitDrafts(t *testing.T) {
 	if card["op"] != "fill_appointment" || len(card["fields"].([]any)) != 1 {
 		t.Fatal(card)
 	}
-	booked := card["booking"].(map[string]any)
+	booked := card["payload"].(map[string]any)
 	if booked["staff"].(map[string]any)["id"] != s.feng.String() {
 		t.Fatalf("resolved staff not written back: %v", booked)
 	}
-	booked["customer"].(map[string]any)["id"] = s.wangB.String()
-	done := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_appointment", "booking": booked}, 200).Body
+	done := s.Call(t, s.Owner, "submit_fill", s.pick(body, "customer", s.wangB.String()), 200).Body
 	if params := drafted(t, done, "create_appointment")["params"].(map[string]any); params["customer_id"] != s.wangB.String() {
 		t.Fatal(params)
 	}
-	// 卡片的工具和槽位要对上：预约卡片交 slots、开单卡片交 booking 都是工具错误。
+	// 旧式直接提交槽位一律拒绝。
 	for _, bad := range []map[string]any{
 		{"op": "fill_appointment", "slots": map[string]any{}},
 		{"op": "fill_order", "booking": booked},
 		{"op": "fill_appointment", "booking": booked, "slots": map[string]any{}},
 	} {
-		if r := s.HTTPWithToken(t, s.Owner, "submit_fill", bad); r.Status != http.StatusUnprocessableEntity {
+		if r := s.HTTPWithToken(t, s.Owner, "submit_fill", bad); r.Status != http.StatusUnprocessableEntity || r.Detail() != "validation failed" {
 			t.Fatalf("%v = %v", bad, r)
 		}
 	}
@@ -121,7 +120,7 @@ func TestFillAppointmentMissingAsksOnce(t *testing.T) {
 		}
 	}
 	// 员工在卡片上点过（submit_fill），没说约哪位就在卡片上列出在职员工点选。
-	next := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_appointment", "booking": map[string]any{"customer": ref("张先生"), "starts_at": s.at(1, 15, 0)}}, 200).Body
+	next := s.Call(t, s.Owner, "submit_fill", s.chooseStaff(s.Owner, 15), 200).Body
 	if next["status"] != "choose" {
 		t.Fatal(next)
 	}
@@ -200,9 +199,7 @@ func TestFillAppointmentReschedule(t *testing.T) {
 	if field["path"] != "appointment" || len(cands) != 2 || cands[0].(map[string]any)["label"] != s.at(1, 15, 0).Format("1月2日 15:04")+" 阿峰" {
 		t.Fatal(field)
 	}
-	booked := body["choices"].(map[string]any)["booking"].(map[string]any)
-	booked["appointment"].(map[string]any)["id"] = second.String()
-	done := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_appointment", "booking": booked}, 200).Body
+	done := s.Call(t, s.Owner, "submit_fill", s.pick(body, "appointment", second.String()), 200).Body
 	if params := drafted(t, done, "reschedule_appointment")["params"].(map[string]any); params["id"] != second.String() || params["staff_id"] != s.li.String() {
 		t.Fatal(params)
 	}
@@ -223,7 +220,7 @@ func TestFillAppointmentReschedule(t *testing.T) {
 		t.Fatal(body)
 	}
 	// 改约不能带项目、备注、新客。
-	if r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", map[string]any{"appointment": ref("明天那个"), "customer": ref("张先生"), "items": []any{ref("剪发")}, "starts_at": s.at(1, 16, 0)}); r.Status != http.StatusUnprocessableEntity {
+	if r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", map[string]any{"appointment": ref("明天那个"), "customer": ref("张先生"), "items": []any{ref("剪发")}, "starts_at": s.at(1, 16, 0)}); r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "改约只能改时间和员工") {
 		t.Fatal(r)
 	}
 }
@@ -237,11 +234,11 @@ func TestFillAppointmentRescheduleOnlyOwnForStylist(t *testing.T) {
 	if body["status"] != "missing" || !strings.Contains(body["ask"].(string), "没找到张先生还没到的预约") {
 		t.Fatal(body)
 	}
-	if r := s.AI(t, s.MustCaller(token), "fill_appointment", map[string]any{"appointment": map[string]any{"text": "那个", "id": other}, "starts_at": s.at(1, 16, 0)}); r.Status != http.StatusUnprocessableEntity {
+	if r := s.AI(t, s.MustCaller(token), "fill_appointment", map[string]any{"appointment": map[string]any{"text": "那个", "id": other}, "starts_at": s.at(1, 16, 0)}); r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "appointment.id 不是本店能改约的预约") {
 		t.Fatal(r)
 	}
 	// 卡片上补选约哪位时，发型师只能约自己。
-	next := s.Call(t, token, "submit_fill", map[string]any{"op": "fill_appointment", "booking": map[string]any{"customer": ref("张先生"), "starts_at": s.at(1, 17, 0)}}, 200).Body
+	next := s.Call(t, token, "submit_fill", s.chooseStaff(token, 17), 200).Body
 	cands := next["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)["candidates"].([]any)
 	if len(cands) != 1 || cands[0].(map[string]any)["id"] != stylist.String() {
 		t.Fatal(cands)

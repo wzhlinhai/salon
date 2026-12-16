@@ -7,18 +7,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-func appointmentSubject(id uuid.UUID) storeai.Subject {
-	return storeai.Subject{Kind: storeai.SubjectAppointment, ID: id}
+func appointmentSubject(id uuid.UUID) inboxevent.Subject {
+	return inboxevent.Subject{Kind: inboxevent.SubjectAppointment, ID: id}
 }
 
 // emitAppointmentSelfBooked 在顾客自助预约事务内向门店收件箱写入 appointment_self_booked 事件，
 // 仅含结构化编号与时间，不含顾客姓名、手机号或备注原文，提交后叫醒 worker。
 func emitAppointmentSelfBooked(ctx context.Context, env ops.Env, row dbgen.Appointment) error {
-	inbox, err := storeai.EnsureInbox(ctx, env.Q, env.Caller.StoreID, nil)
+	inbox, err := inboxevent.EnsureInbox(ctx, env.Q, env.Caller.StoreID, nil)
 	if err != nil {
 		return err
 	}
@@ -36,11 +36,11 @@ func emitAppointmentSelfBooked(ctx context.Context, env ops.Env, row dbgen.Appoi
 	if err != nil {
 		return err
 	}
-	emitted, err := storeai.Emit(ctx, env.Q, env.Now, storeai.EmitInput{
+	emitted, err := inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
 		TenantID:  env.Caller.TenantID,
 		StoreID:   env.Caller.StoreID,
 		InboxID:   inbox.ID,
-		Kind:      storeai.EventAppointmentSelfBooked,
+		Kind:      inboxevent.EventAppointmentSelfBooked,
 		SourceKey: "appointment_self_booked:" + row.ID.String(),
 		Subject:   appointmentSubject(row.ID),
 		Payload:   body,
@@ -49,12 +49,12 @@ func emitAppointmentSelfBooked(ctx context.Context, env ops.Env, row dbgen.Appoi
 		return err
 	}
 	if emitted {
-		env.AfterCommit(storeai.Wake)
+		env.AfterCommit(inboxevent.Wake)
 	}
 	return nil
 }
 
 // resolveAppointmentSubject 在预约确认、取消、完成或爽约时撤回相关未处理提醒、交办和跟进。
 func resolveAppointmentSubject(ctx context.Context, env ops.Env, id uuid.UUID) error {
-	return storeai.ResolveSubject(ctx, env.Q, env.Now, env.Caller.StoreID, appointmentSubject(id))
+	return inboxevent.ResolveSubject(ctx, env.Q, env.Now, env.Caller.StoreID, appointmentSubject(id))
 }

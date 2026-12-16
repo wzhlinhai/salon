@@ -11,7 +11,7 @@ async function addAlias(dialog: Locator, alias: string) {
 }
 
 for (const failAlias of [false, true]) {
-  test(`新建甲后打开乙：甲的${failAlias ? '别名写入失败不能把乙变成编辑甲' : '保存只写入当时提交的别名'}`, async ({ page }) => {
+  test(`新建甲后打开乙：甲的${failAlias ? '保存失败时不留下档案，也不能把乙变成编辑甲' : '保存只写入当时提交的别名'}`, async ({ page }) => {
     const token = await ownerToken()
     const suffix = uniqueSuffix()
     const a = `甲${suffix}`
@@ -19,7 +19,7 @@ for (const failAlias of [false, true]) {
     await loginOwner(page, '/staff')
     await expect(page.getByTestId('staff-row').first()).toBeVisible()
     const held = failAlias
-      ? await holdOp(page, 'set_staff_aliases', { times: 1, reply: { status: 422, json: { detail: '别名没有保存' } } })
+      ? await holdOp(page, 'create_staff', { times: 1, reply: { status: 422, json: { detail: '别名没有保存' } } })
       : await holdOp(page, 'create_staff', { times: 1 })
     const open = page.getByRole('button', { name: '新建员工', exact: true })
     const dialog = page.getByRole('dialog', { name: '新建员工', exact: true })
@@ -38,12 +38,13 @@ for (const failAlias of [false, true]) {
     await expect(dialog).toHaveCount(0)
     await fill(b)
     held.release()
-    await expect(page.getByTestId('staff-row').filter({ hasText: a })).toBeVisible()
+    if (!failAlias) await expect(page.getByTestId('staff-row').filter({ hasText: a })).toBeVisible()
     await expect(dialog).toBeVisible()
     await expect(dialog.getByLabel('姓名', { exact: true })).toHaveValue(b)
     await expect(dialog).toContainText(`阿${b}`)
     const { staff } = await api<{ staff: { name: string, aliases: string[] }[] }>(token, 'list_staff', {})
-    expect(staff.find(s => s.name === a)?.aliases).toEqual(failAlias ? [] : [`阿${a}`])
+    if (failAlias) expect(staff.some(s => s.name === a)).toBe(false)
+    else expect(staff.find(s => s.name === a)?.aliases).toEqual([`阿${a}`])
     expect(staff.some(s => s.name === b)).toBe(false)
   })
 }

@@ -159,11 +159,12 @@ type runContext struct {
 // 一次运行（员工对话的一轮、门店或员工收件箱的一次运行）是一个根 span invoke_agent <名>（#619）：
 // 里面的模型调用和工具执行是它的子 span；属性只放编号，不放姓名和手机号。
 func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
-	name, attrs := traceAgent(in)
-	ctx, span := aitrace.StartAgent(ctx, name, attrs...)
+	runtime := r.runtimeFor(in)
+	name := runtime.name(in)
+	ctx, span := aitrace.StartAgent(ctx, name, traceAgent(in, name)...)
 	spanDone := false
 	defer aitrace.EndOnPanic(span, &spanDone) // 运行 panic 时根 span 也要结束；panic 照旧往上走
-	result, err := r.run(ctx, in)
+	result, err := runtime.run(ctx, in)
 	errType := ""
 	if err != nil {
 		errType = ai.CallErrorText(err)
@@ -175,7 +176,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 
 // traceAgent 是这次运行在追踪里的名字和编号属性：turn id 是这一轮自己的 uuid，run id 是触发它的第一个事件。
 // 同时上报标准 OTel session.id 与零隐私 user.id（仅 UUID 前缀，绝不放姓名和手机号）供 Langfuse 关联。
-func traceAgent(in RunInput) (string, []attribute.KeyValue) {
+func traceAgent(in RunInput, name string) []attribute.KeyValue {
 	attrs := []attribute.KeyValue{
 		attribute.String(aitrace.KeyTenantID, in.TenantID.String()),
 		attribute.String(aitrace.KeyStoreID, in.StoreID.String()),
@@ -194,24 +195,11 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 	if id := runEventID(in.Events); id != nil {
 		attrs = append(attrs, attribute.String(aitrace.KeyRunID, id.String()))
 	}
-	name := "staff_run"
 	otelSessionID := ""
-	switch {
-	case len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation:
-		name = "staff_conversation"
-		if in.Events[0].SubjectID != nil {
-			convID := in.Events[0].SubjectID.String()
-			attrs = append(attrs, attribute.String(aitrace.KeyConversationID, convID))
-			otelSessionID = convID
-		}
-	case allMemoryNightlyEvents(in.Events):
-		name = "memory_nightly"
-	case allAIAlertEvents(in.Events):
-		name = "ai_alerts"
-	case allProactiveScannerEvents(in.Events):
-		name = "proactive_scanners"
-	case in.Inbox.StaffID == nil:
-		name = "store_run"
+	if name == "staff_conversation" && len(in.Events) > 0 && in.Events[0].SubjectID != nil {
+		convID := in.Events[0].SubjectID.String()
+		attrs = append(attrs, attribute.String(aitrace.KeyConversationID, convID))
+		otelSessionID = convID
 	}
 	if otelSessionID == "" {
 		if in.Session.ID != uuid.Nil {
@@ -223,22 +211,14 @@ func traceAgent(in RunInput) (string, []attribute.KeyValue) {
 	if otelSessionID != "" {
 		attrs = append(attrs, attribute.String(aitrace.KeyOTelSessionID, otelSessionID))
 	}
-	return name, attrs
+	return attrs
 }
 
 func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
-	if len(in.Events) > 0 && in.Events[0].SubjectKind != nil && *in.Events[0].SubjectKind == SubjectAIConversation {
-		return r.runConversation(ctx, in)
-	}
-	if allMemoryNightlyEvents(in.Events) {
-		return r.runMemoryNightly(ctx, in)
-	}
-	if allAIAlertEvents(in.Events) {
-		return r.runAIAlerts(ctx, in)
-	}
-	if in.Inbox.StaffID == nil && allProactiveScannerEvents(in.Events) {
-		return r.runProactiveScanners(ctx, in)
-	}
+	return r.runtimeFor(in).run(ctx, in)
+}
+
+func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}

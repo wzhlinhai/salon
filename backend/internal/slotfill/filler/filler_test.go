@@ -1,6 +1,7 @@
 package filler_test
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -118,13 +119,12 @@ func TestFillOrderSameNameCustomerGivesCardAndSubmitDrafts(t *testing.T) {
 		t.Fatalf("labels = %v", labels)
 	}
 	// 已经唯一确定的项目和员工，编号已写回卡片上的槽位；员工点选只要填顾客。
-	slots := card["slots"].(map[string]any)
+	slots := card["payload"].(map[string]any)
 	item := slots["items"].([]any)[0].(map[string]any)
 	if item["item"].(map[string]any)["id"] != s.cut.String() || item["staff"].([]any)[0].(map[string]any)["who"].(map[string]any)["id"] != s.feng.String() {
 		t.Fatal(slots)
 	}
-	slots["customer"].(map[string]any)["id"] = s.wangB.String()
-	done := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	done := s.Call(t, s.Owner, "submit_fill", s.pick(r.Body, "customer", s.wangB.String()), 200).Body
 	if done["status"] != "drafted" {
 		t.Fatal(done)
 	}
@@ -235,12 +235,12 @@ func TestFillOrderOnlyVisibleCustomers(t *testing.T) {
 	}
 	// 看不到的顾客按编号也不认。
 	r = s.fill(token, map[string]any{"customer": map[string]any{"text": "王姐", "id": s.wangB}, "items": []any{cutBy("剪发", "阿峰")}})
-	if r.Status != http.StatusUnprocessableEntity {
+	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "customer.id 不是本店能看到的顾客") {
 		t.Fatal(r)
 	}
 	// 别的店（或不存在）的编号同样不认。
 	r = s.fill(s.Owner, map[string]any{"customer": map[string]any{"text": "王姐", "id": uuid.New()}, "items": []any{cutBy("剪发", "阿峰")}})
-	if r.Status != http.StatusUnprocessableEntity {
+	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "customer.id 不是本店能看到的顾客") {
 		t.Fatal(r)
 	}
 }
@@ -330,20 +330,13 @@ func TestFillOrderNewCustomerComposesGroup(t *testing.T) {
 func TestSubmitFillNeedsTheUnderlyingPermission(t *testing.T) {
 	s := newFillShop(t)
 	_, assistant := s.Hire("助理甲", "006", "assistant", s.Role("助理"))
-	slots := map[string]any{"customer": map[string]any{"text": "张先生"}, "items": []any{cutBy("剪发", "阿峰")}}
-	r := s.HTTPWithToken(t, assistant, "submit_fill", map[string]any{"op": "fill_order", "slots": slots})
-	// rejection-detail: 权限拒绝统一由 Authorize 返回，没有专门的规则文字。
-	if r.Status != http.StatusForbidden {
-		t.Fatal(r)
+	for _, name := range []string{"张先生", "王姐"} {
+		r := s.HTTPWithToken(t, assistant, "submit_fill", s.orderArgs(assistant, name))
+		if r.Status != http.StatusForbidden || r.Detail() != "permission denied" {
+			t.Fatal(r)
+		}
 	}
-	// 先查权限再解析：没开单权限的人交一张同名顾客的卡片，也看不到候选顾客。
-	r = s.HTTPWithToken(t, assistant, "submit_fill", map[string]any{"op": "fill_order", "slots": map[string]any{"customer": map[string]any{"text": "王姐"}, "items": []any{cutBy("剪发", "阿峰")}}})
-	// rejection-detail: 权限拒绝统一由 Authorize 返回，没有专门的规则文字。
-	if r.Status != http.StatusForbidden {
-		t.Fatal(r)
-	}
-	// submit_fill 只给人用，AI 调不到。
-	if r := s.AI(t, s.MustCaller(s.Owner), "submit_fill", map[string]any{"op": "fill_order", "slots": slots}); r.Status == http.StatusOK {
+	if r := s.AI(t, s.MustCaller(s.Owner), "submit_fill", s.orderArgs(s.Owner, "张先生")); r.Status != http.StatusNotFound || !errors.Is(r.Err, ops.ErrUnknownOperation) {
 		t.Fatal(r)
 	}
 }
@@ -397,9 +390,9 @@ func TestCardAsksWhoOnTheCardAfterTheItemIsChosen(t *testing.T) {
 	if r.Status != http.StatusOK || r.Body["status"] != "choose" {
 		t.Fatal(r)
 	}
-	slots := r.Body["choices"].(map[string]any)["slots"].(map[string]any)
-	slots["items"].([]any)[0].(map[string]any)["item"].(map[string]any)["id"] = s.cut.String()
-	next := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	args := s.pick(r.Body, "items[0].item", s.cut.String())
+	next := s.Call(t, s.Owner, "submit_fill", args, 200).Body
+	assertPublic(t, next["choices"].(map[string]any))
 	if next["status"] != "choose" || next["ask"] != nil {
 		t.Fatalf("剪发没说谁做时没在卡片上问: %v", next)
 	}
@@ -412,9 +405,8 @@ func TestCardAsksWhoOnTheCardAfterTheItemIsChosen(t *testing.T) {
 	if len(cands) != 1 || cands[0].(map[string]any)["id"] != s.feng.String() {
 		t.Fatalf("candidates = %v, want only 阿峰", cands)
 	}
-	slots = next["choices"].(map[string]any)["slots"].(map[string]any)
-	slots["items"].([]any)[0].(map[string]any)["staff"].([]any)[0].(map[string]any)["who"].(map[string]any)["id"] = s.feng.String()
-	done := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	args["selections"] = map[string]string{"items[0].staff[0].who": s.feng.String()}
+	done := s.Call(t, s.Owner, "submit_fill", args, 200).Body
 	_, params := draftParams(t, optest.Result{Status: http.StatusOK, Body: done})
 	staff := params["items"].([]any)[0].(map[string]any)["staff"].([]any)[0].(map[string]any)
 	if params["customer_id"] != s.zhang.String() || staff["staff_id"] != s.feng.String() || staff["slot"] != float64(1) {
@@ -430,9 +422,9 @@ func TestCardAsksWhoOnTheCardAfterTheItemIsChosen(t *testing.T) {
 func TestCardAsksWhoFromEveryoneWhenThePositionIsEmpty(t *testing.T) {
 	s := newFillShop(t)
 	r := s.fill(s.Owner, map[string]any{"gender": "male", "items": []any{map[string]any{"item": map[string]any{"text": "剪"}}}})
-	slots := r.Body["choices"].(map[string]any)["slots"].(map[string]any)
-	slots["items"].([]any)[0].(map[string]any)["item"].(map[string]any)["id"] = s.cut.String()
-	next := s.Call(t, s.Owner, "submit_fill", map[string]any{"op": "fill_order", "slots": slots}, 200).Body
+	args := s.pick(r.Body, "items[0].item", s.cut.String())
+	next := s.Call(t, s.Owner, "submit_fill", args, 200).Body
+	assertPublic(t, next["choices"].(map[string]any))
 	field := next["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)
 	var ids []string
 	for _, c := range field["candidates"].([]any) {

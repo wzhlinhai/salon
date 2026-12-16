@@ -104,6 +104,12 @@ func TestScriptedSlotfillDisambiguationToSubmitFillDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var streamed string
+	chat.WithStream(func(e ai.StreamEvent) {
+		if e.Kind == ai.StreamChoices {
+			streamed = e.Text
+		}
+	})
 	answer, err := chat.Ask(context.Background(), caller, nil, aiMessages(c.Messages))
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +120,15 @@ func TestScriptedSlotfillDisambiguationToSubmitFillDraft(t *testing.T) {
 	if len(answer.Choices) != 1 {
 		t.Fatalf("expected 1 fill_order choice card, got %d", len(answer.Choices))
 	}
-	var card slotfill.FillCard
+	var view map[string]any
+	if err := json.Unmarshal([]byte(streamed), &view); err != nil || len(view) != 3 || view["op"] != "fill_order" || view["tool_call_id"] != "call_fill_1" || view["fields"] == nil {
+		t.Fatalf("streamed card: %s", streamed)
+	}
+	var card slotfill.StoredFillCard
 	if err := json.Unmarshal(answer.Choices[0], &card); err != nil {
 		t.Fatalf("decode choice card: %v", err)
 	}
-	if card.Op != "fill_order" || len(card.Fields) == 0 {
+	if len(card.Payload) == 0 || card.Op != "fill_order" || len(card.Fields) == 0 {
 		t.Fatalf("expected fill_order choice card with fields, got %+v", card)
 	}
 	if card.Fields[0].Path != "customer" || len(card.Fields[0].Candidates) < 2 {
@@ -127,12 +137,8 @@ func TestScriptedSlotfillDisambiguationToSubmitFillDraft(t *testing.T) {
 
 	// 员工在卡片上点选第一位李先生，经 submit_fill 完成起草。
 	chosenID := uuid.MustParse(card.Fields[0].Candidates[0].ID)
-	slots := card.Slots
-	slots.Customer.ID = &chosenID
-	r := f.Shop.HTTP(t, &caller, "submit_fill", map[string]any{
-		"op":    "fill_order",
-		"slots": slots,
-	})
+	msg := f.Shop.SaveAnswer(t, caller, answer)
+	r := f.Shop.HTTP(t, &caller, "submit_fill", map[string]any{"message_id": msg.ID, "tool_call_id": card.ToolCallID, "selections": map[string]string{"customer": chosenID.String()}})
 	if r.Status != 200 {
 		t.Fatalf("submit_fill failed: status=%d body=%v", r.Status, r.Body)
 	}

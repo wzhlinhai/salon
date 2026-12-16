@@ -4,7 +4,7 @@ import { expectTexts, loginAs, loginOwner, loginRole } from './fixtures/ui'
 import { api, apiLogin, cash, hire, navLabels } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
-// 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单按角色的时间窗口，封了账的日子不能撤单。
+// 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单直接听后端 actions。
 
 async function seed() {
   const { token, staff, item, customer } = await seedShop('单据', { price: '66.00' })
@@ -82,25 +82,26 @@ test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', as
   await expect(row).toHaveCount(0)
 })
 
-test('封了账的营业日不能撤单，换服务人员照样能换', async ({ page }) => {
+test('单据列表只按后端 actions 决定能否撤单和换人', async ({ page }) => {
   const seeded = await seed()
-  // 真封账会挡住别的测试往前补录，这里只让页面读到「封账到昨天」；后端的封账护栏另有测试。
-  await page.route('**/api/ops/list_day_closes', async (route) => {
+  // 封账会改变后端计算出的 actions，后端的封账护栏和 actions 另有单测；这里只验证界面不再自己算权限。
+  await page.route('**/api/ops/list_orders', async (route) => {
     const response = await route.fetch()
     const body = await response.json()
-    await route.fulfill({ response, json: { ...body, sealed_through: seeded.yesterday } })
+    for (const item of body.items ?? []) {
+      if (item.id === seeded.yesterdayOrder) item.actions = { ...item.actions, void: false }
+    }
+    await route.fulfill({ response, json: body })
   })
   await loginOwner(page, `/orders?date=${seeded.yesterday}`)
   const row = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
   await expect(row).toContainText(seeded.customer)
-  await expect(page.getByTestId('orders-sealed')).toContainText('这天已封账')
   await expect(row.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
-  // 换人的冲回和改记都记在今天，不动封了账的那天，后端照样允许。
+  // 后端说能换人，界面就显示；换人的冲回和改记都记在今天。
   await expect(row.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
 
   await showDay(page, seeded.today)
   const todayRow = page.locator(`[data-settled-order="${seeded.todayOrder}"]`)
-  await expect(page.getByTestId('orders-sealed')).toHaveCount(0)
   await expect(todayRow.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
   await expect(todayRow.getByRole('button', { name: /^撤单/ })).toHaveCount(1)
 })

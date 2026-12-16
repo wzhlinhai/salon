@@ -47,14 +47,9 @@ func cloneCardSlots(in slotfill.CardSlots) slotfill.CardSlots {
 	return out
 }
 
-func (f *cardFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillCard, Card: &slots}
-}
-
 // fillCardSlots 解析开卡、充值、调卡槽位：先按目标操作核对调用者权限，再解析顾客、卡类型/顾客有效卡、业绩员工，
 // 自动构造合计等于应收的 payments 后起草 open_card、recharge_card 或 adjust_card。
-func fillCardSlots(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.CardSlots) (*FillResult, error) {
+func fillCardSlots(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.CardSlots, state *fillRun[slotfill.CardSlots]) (*FillResult, error) {
 	var targetOp string
 	switch in.Action {
 	case "open":
@@ -70,6 +65,7 @@ func fillCardSlots(ctx context.Context, env ops.Env, registry *ops.Registry, in 
 		return nil, err
 	}
 	f := &cardFill{slots: cloneCardSlots(in)}
+	state.final = &f.slots
 	if f.slots.Customer == nil {
 		f.miss("customer", "给哪位顾客办理？")
 	} else {
@@ -116,8 +112,8 @@ func (f *cardFill) openCard(ctx context.Context, env ops.Env, registry *ops.Regi
 	if expected.CmpTotal(money.Total{}) > 0 && len(f.slots.Payments) == 0 {
 		f.miss("payments", "怎么收款（现金、微信、支付宝还是银联）？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillCard, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	payments, err := buildSalePayments(f.slots.Payments, expected)
 	if err != nil {
@@ -154,8 +150,8 @@ func (f *cardFill) rechargeCard(ctx context.Context, env ops.Env, registry *ops.
 	if f.slots.Principal != nil && f.slots.Principal.Cmp(money.Amount{}) > 0 && len(f.slots.Payments) == 0 {
 		f.miss("payments", "怎么收款（现金、微信、支付宝还是银联）？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillCard, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	expected := money.Total{}.AddProduct(*f.slots.Principal, 1)
 	payments, err := buildSalePayments(f.slots.Payments, expected)
@@ -192,8 +188,8 @@ func (f *cardFill) adjustCard(ctx context.Context, env ops.Env, registry *ops.Re
 	if reason == "" {
 		f.miss("reason", "调整卡的原因是什么？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillCard, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	params := cards.AdjustCardInput{
 		CardID:    f.customerCard.Card.ID,
@@ -422,7 +418,7 @@ func (f *cardFill) resolveSalesStaff(ctx context.Context, env ops.Env) error {
 	}
 	seen := map[uuid.UUID]bool{}
 	for i := range f.slots.SalesStaff {
-		got, err := f.staffSlot(ctx, env, &f.slots.SalesStaff[i], fmt.Sprintf("sales_staff[%d]", i))
+		got, err := f.staffSlot(ctx, env, &f.slots.SalesStaff[i], salesStaffPath(i))
 		if err != nil {
 			return err
 		}
@@ -475,4 +471,15 @@ func buildSalePayments(in []slotfill.FillSalePayment, expected money.Total) ([]s
 
 func (f *cardFill) draftCard(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, summary string) (*FillResult, error) {
 	return finishDraft(ctx, env, registry, operation, params, f.slots.Utterance, f.slots.Summary, summary)
+}
+
+func salesStaffPath(i int) string { return fmt.Sprintf("sales_staff[%d]", i) }
+
+func bindCard(s *slotfill.CardSlots, t *slotfill.Targets) {
+	t.Ref("customer", "customer_id", s.Customer)
+	t.Ref("card", "card_id", s.Card)
+	t.Ref("card_type", "card_type_id", s.CardType)
+	for i := range s.SalesStaff {
+		t.Ref(salesStaffPath(i), "", &s.SalesStaff[i])
+	}
 }

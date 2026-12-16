@@ -19,7 +19,7 @@ const api = useApi()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
-const { me, can, grant } = useMe()
+const { can } = useMe()
 const canCollect = computed(() => can('payment.collect'))
 const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const canCustomer = computed(() => can('customer.view'))
@@ -29,11 +29,6 @@ const unlinkedList = useTemplateRef('unlinkedList')
 // 在做列表每一行：顾客小卡片贴着整行右边弹，不盖住这一行的名字。
 const rowEls = shallowReactive<Record<string, HTMLElement | null>>({})
 const openOrderModal = useTemplateRef('openOrderModal')
-
-// 去掉项目、换员工、改价按权限的数据范围和时间窗口判断，和后端 checkEdit 一致（utils/orderGrant.ts）。
-function mayChange(permission: string, order: Order | null) {
-  return mayChangeOrder(grant(permission), order, businessDate.value, me.value?.staff.id)
-}
 
 // —— 设置、项目、员工 ——
 // 营业日等项目、员工一起读到了才填（填了才认网址里的开单请求），设置值随读随用。
@@ -204,7 +199,7 @@ function clashText(order: Order) {
 
 async function loadOrders() {
   await ordersAction.run(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_open_orders', { body: {} })
+    const { data, error } = await api.POST('/api/ops/list_open_orders', { body: { include_actions: true } })
     if (!current()) return
     if (!data) {
       ordersError.value = errorText(error)
@@ -761,7 +756,6 @@ usePageContext(() => ({
           :customer-name="customerName"
           :staff-name="staffName"
           :resolve-names="resolveNames"
-          :may-change="mayChange"
           @changed="loadOrders"
           @order-read="syncOpenOrder"
           @coupons-changed="loadUnlinked"
@@ -771,7 +765,7 @@ usePageContext(() => ({
       </div>
 
       <div class="min-w-0 lg:col-start-1 lg:row-start-2">
-        <CashierSettled :refresh-key="settledKey" :customer-name="customerName" :resolve-names="resolveNames" :can-void="o => mayChange('order.void', o)" :can-change-staff="o => mayChange('order.edit', o)" :staff-items="staffItems" :staff-name="staffName" @voided="onVoided" />
+        <CashierSettled :refresh-key="settledKey" :customer-name="customerName" :resolve-names="resolveNames" :staff-items="staffItems" :staff-name="staffName" @voided="onVoided" />
       </div>
     </div>
 

@@ -35,6 +35,7 @@ type CreateStaffInput struct {
 	PositionID   *uuid.UUID  `json:"position_id,omitempty" doc:"岗位，见 list_positions"`
 	RoleIDs      []uuid.UUID `json:"role_ids" doc:"角色，见 list_roles"`
 	SelfBookable *bool       `json:"self_bookable,omitempty" doc:"顾客能否在小程序自助预约，不填为不能"`
+	Aliases      *[]string   `json:"aliases,omitempty" maxItems:"10" doc:"员工的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式姓名一样的不存"`
 }
 
 type UpdateStaffInput struct {
@@ -44,6 +45,7 @@ type UpdateStaffInput struct {
 	LevelID      *uuid.UUID `json:"level_id,omitempty" doc:"级别，不填为不设"`
 	PositionID   *uuid.UUID `json:"position_id,omitempty" doc:"岗位，不填为不设"`
 	SelfBookable *bool      `json:"self_bookable,omitempty" doc:"顾客能否在小程序自助预约，不填为不变"`
+	Aliases      *[]string  `json:"aliases,omitempty" maxItems:"10" doc:"员工的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式姓名一样的不存"`
 }
 
 type SetStaffLoginInput struct {
@@ -139,6 +141,11 @@ func registerStaff(r *ops.Registry) {
 			if err := setRoles(ctx, env, st.ID, in.RoleIDs); err != nil {
 				return nil, err
 			}
+			if in.Aliases != nil {
+				if _, _, err := alias.Replace(ctx, env, alias.Entity{Kind: alias.KindStaff, ID: st.ID, Name: st.Name}, *in.Aliases); err != nil {
+					return nil, err
+				}
+			}
 			return created(ctx, env, "create_staff", st.ID)
 		},
 	})
@@ -154,10 +161,17 @@ func registerStaff(r *ops.Registry) {
 				if in.SelfBookable != nil {
 					selfBookable = *in.SelfBookable
 				}
-				_, err := env.Q.UpdateStaffProfile(ctx, dbgen.UpdateStaffProfileParams{
+				if _, err := env.Q.UpdateStaffProfile(ctx, dbgen.UpdateStaffProfileParams{
 					ID: in.StaffID, Name: in.Name, Number: in.Number, LevelID: in.LevelID, PositionID: in.PositionID, SelfBookable: selfBookable,
-				})
-				return uniqueViolation(err)
+				}); err != nil {
+					return uniqueViolation(err)
+				}
+				if in.Aliases != nil {
+					if _, _, err := alias.Replace(ctx, env, alias.Entity{Kind: alias.KindStaff, ID: in.StaffID, Name: in.Name}, *in.Aliases); err != nil {
+						return err
+					}
+				}
+				return nil
 			})
 		},
 	})

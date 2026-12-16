@@ -15,8 +15,10 @@ import (
 
 func registerEdits(r *ops.Registry) {
 	ops.Register(r, ops.Operation[RemoveOrderItemInput, Order]{Name: "remove_order_item", Summary: "去掉项目并保留记录", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AIDraft, HighRisk: true, Preview: previewRemoveOrderItem, Handle: removeOrderItem})
+	ops.Register(r, ops.Operation[RemoveOrderItemInput, Order]{Name: "restore_order_item", Summary: "撤销去掉项目，原样恢复原来的项目行及其价格和岗位员工", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AINone, Handle: restoreOrderItem})
 	ops.Register(r, ops.Operation[SetOrderItemStaffInput, Order]{Name: "set_order_item_staff", Summary: "更换项目岗位员工", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AIDraft, HighRisk: true, Preview: previewSetOrderItemStaff, Handle: setOrderItemStaff})
 	ops.Register(r, ops.Operation[SetPaidItemStaffInput, Order]{Name: "set_paid_item_staff", Summary: "已结账的单更换项目岗位员工，业绩和提成改记给新员工", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AIDraft, HighRisk: true, Preview: previewSetPaidItemStaff, Handle: setPaidItemStaff})
+	ops.Register(r, ops.Operation[SetPaidItemsStaffInput, Order]{Name: "set_paid_items_staff", Summary: "已结账的单一次更换多个项目岗位员工，整批同成功或同失败", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AINone, Handle: setPaidItemsStaff})
 	ops.Register(r, ops.Operation[RepriceOrderItemInput, Order]{Name: "reprice_order_item", Summary: "改价并记录原因", Kind: ops.Write, Permission: perm.OrderReprice, AI: ops.AIDraft, HighRisk: true, Preview: previewRepriceOrderItem, Handle: repriceOrderItem})
 }
 
@@ -24,6 +26,19 @@ func removeOrderItem(ctx context.Context, env ops.Env, in *RemoveOrderItemInput)
 	return changeItem(ctx, env, "remove_order_item", in.OrderID, in.OrderItemID, func(_ dbgen.Order, item dbgen.OrderItem) error {
 		return env.Q.RemoveOrderItem(ctx, dbgen.RemoveOrderItemParams{ID: item.ID, RemovedBy: &env.Caller.StaffID})
 	})
+}
+
+func restoreOrderItem(ctx context.Context, env ops.Env, in *RemoveOrderItemInput) (*Order, error) {
+	out, err := changeRemovedItem(ctx, env, "restore_order_item", in.OrderID, in.OrderItemID, func(_ dbgen.Order, item dbgen.OrderItem) error {
+		return env.Q.RestoreOrderItem(ctx, item.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := emitBookingClashes(ctx, env, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func sameStaff(a, b *uuid.UUID) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }

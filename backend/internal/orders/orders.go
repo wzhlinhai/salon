@@ -34,10 +34,11 @@ func Register(r *ops.Registry) {
 	registerReceipt(r)
 	registerFindOrders(r)
 	ops.Register(r, ops.Operation[OpenOrderInput, Order]{Name: "open_order", Summary: "开单并保存规则快照", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenOrder, Handle: openOrder})
+	ops.Register(r, ops.Operation[OpenAppointmentOrderInput, Order]{Name: "open_appointment_order", Summary: "预约到店开单：开单并完成、关联同顾客的预约，一起成功或一起失败", Kind: ops.Write, Permission: perm.BookingManage, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AINone, Handle: openAppointmentOrder})
 	ops.Register(r, ops.Operation[AddOrderItemInput, Order]{Name: "add_order_item", Summary: "向单添加项目行", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewAddOrderItem, Handle: addOrderItem})
 	ops.Register(r, ops.Operation[ListOpenOrdersInput, OrderList]{Name: "list_open_orders", Summary: "列出本店挂单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOpenOrders})
 	ops.Register(r, ops.Operation[ListOrdersInput, OrderPage]{Name: "list_orders", Summary: "按营业日列出本店已结和已撤的单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOrders})
-	ops.Register(r, ops.Operation[GetOrderInput, Order]{Name: "get_order", Summary: "查看本店单据", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: getOrder})
+	ops.Register(r, ops.Operation[GetOrderInput, Order]{Name: "get_order", Summary: "查看本店单据", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: getOrderForViewer})
 }
 
 // OpenOrder 在调用者事务中按 open_order 的规则开单，供团购核销后开单复用。
@@ -202,13 +203,21 @@ func getOrder(ctx context.Context, env ops.Env, in *GetOrderInput) (*Order, erro
 	return view(ctx, env, row)
 }
 
-func listOpenOrders(ctx context.Context, env ops.Env, _ *ListOpenOrdersInput) (*OrderList, error) {
+func listOpenOrders(ctx context.Context, env ops.Env, in *ListOpenOrdersInput) (*OrderList, error) {
 	rows, err := env.Q.ListOpenOrders(ctx, env.Caller.StoreID)
 	if err != nil {
 		return nil, err
 	}
 	out, err := views(ctx, env, rows)
-	return &OrderList{Items: out}, err
+	if err != nil {
+		return nil, err
+	}
+	if in.IncludeActions {
+		if err := attachOrderActions(ctx, env, out); err != nil {
+			return nil, err
+		}
+	}
+	return &OrderList{Items: out}, nil
 }
 
 func listOrders(ctx context.Context, env ops.Env, in *ListOrdersInput) (*OrderPage, error) {
@@ -246,7 +255,28 @@ func listOrders(ctx context.Context, env ops.Env, in *ListOrdersInput) (*OrderPa
 	if err != nil {
 		return nil, err
 	}
+	if in.IncludeActions {
+		if err := attachOrderActions(ctx, env, items); err != nil {
+			return nil, err
+		}
+	}
 	return &OrderPage{Items: items, Total: total}, nil
+}
+
+// getOrderForViewer 是 get_order 操作：界面要动作时附带当前调用者的可执行结论。
+func getOrderForViewer(ctx context.Context, env ops.Env, in *GetOrderInput) (*Order, error) {
+	out, err := getOrder(ctx, env, in)
+	if err != nil {
+		return nil, err
+	}
+	if in.IncludeActions {
+		items := []Order{*out}
+		if err := attachOrderActions(ctx, env, items); err != nil {
+			return nil, err
+		}
+		*out = items[0]
+	}
+	return out, nil
 }
 
 func view(ctx context.Context, env ops.Env, row dbgen.Order) (*Order, error) {

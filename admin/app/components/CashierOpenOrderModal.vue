@@ -35,7 +35,7 @@ const paperDate = ref('')
 const rows = ref<OrderItemRow[]>([])
 const pendingRedemption = ref<Redemption | null>(null)
 const pendingDeal = ref<Deal | null>(null)
-// 预约到店开单（设计审查 P1-9）：项目和发型师从预约带过来，开好单接着把预约标完成并关联这张单（两次请求，挂不上会提示去预约页手动完成）。
+// 预约到店开单（设计审查 P1-9）：项目和发型师从预约带过来，开单和标完成、关联这张单由后端同一个事务完成。
 const pendingAppointment = ref<Appointment | null>(null)
 // 照上次预填（设计审查 P1-15）：认出的老顾客，按她最近一张结了的单上的服务项目先填好，做的人照常选；记下是哪天的，写在项目上面。
 const lastVisit = ref('')
@@ -176,33 +176,33 @@ async function save() {
       return
     }
     const appointment = pendingAppointment.value
-    const { data, error } = await api.POST('/api/ops/open_order', {
-      body: {
-        customer_id: customer.value?.id,
-        gender: gender.value,
-        designated: designated.value,
-        paper_date: backfill.value && !appointment ? paperDate.value : undefined,
-        items: inputItems
-      }
-    })
-    // 来自预约时单一开好就要挂回去：保存中途关了弹窗也照样挂、照样说一声，不然单开了预约没挂上没人知道。
+    // 预约到店开单：开单、完成预约和挂单在同一个事务里，不会出现单开了预约没挂上。
+    const { data, error } = appointment
+      ? await api.POST('/api/ops/open_appointment_order', {
+          body: {
+            appointment_id: appointment.id,
+            customer_id: customer.value!.id,
+            gender: gender.value,
+            designated: designated.value,
+            items: inputItems
+          }
+        })
+      : await api.POST('/api/ops/open_order', {
+          body: {
+            customer_id: customer.value?.id,
+            gender: gender.value,
+            designated: designated.value,
+            paper_date: backfill.value ? paperDate.value : undefined,
+            items: inputItems
+          }
+        })
+    // 预约到店开单已经成功后，即使保存中途关了弹窗也要通知页面重读；但不把刚开的另一个开单弹窗关掉。
     if (!current() && !(appointment && data)) return
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
-    if (appointment) {
-      const linked = await api.POST('/api/ops/complete_appointment', { body: { id: appointment.id, order_id: data.id } })
-      if (linked.error) {
-        // 单已经开好了，只是没挂上预约：说清楚，让人去预约页手动完成。
-        toast.add({ title: '已开单，但没能挂回预约', description: `${errorText(linked.error)}。可以在预约页点「完成」选这张单。`, color: 'warning' })
-      } else {
-        toast.add({ title: '已开单，预约已挂上这张单', color: 'success' })
-      }
-    } else {
-      toast.add({ title: '已开单', color: 'success' })
-    }
-    // 中途关了又打开了别的开单，不把新开的那个关掉。
+    toast.add({ title: appointment ? '已开单，预约已挂上这张单' : '已开单', color: 'success' })
     if (current()) {
       handOffFocus = true
       open.value = false

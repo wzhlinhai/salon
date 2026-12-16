@@ -22,6 +22,7 @@ import (
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[DayInput, SystemFigures]{Name: "preview_day_close", Summary: "预览一个营业日的系统应收和对账汇总", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: previewDayClose})
 	ops.Register(r, ops.Operation[CloseDayInput, DayClose]{Name: "close_day", Summary: "日结并保存系统快照与实际到账差异", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, Handle: closeDay})
+	ops.Register(r, ops.Operation[CloseDayInput, SealResult]{Name: "close_and_seal_day", Summary: "保存这一天的日结并立即封账，一起成功或一起失败", Kind: ops.Write, Permission: perm.ClosingDaily, AlsoRequires: []ops.Permission{perm.ClosingSeal}, AI: ops.AINone, Handle: closeAndSealDay})
 	ops.Register(r, ops.Operation[DayInput, DayCloseDetail]{Name: "get_day_close", Summary: "查看某天的当前日结和历史版本", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: getDayClose})
 	ops.Register(r, ops.Operation[ListDayClosesInput, DayCloseList]{Name: "list_day_closes", Summary: "按营业日范围查看日结及封账状态", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: listDayCloses})
 	ops.Register(r, ops.Operation[DayInput, SealResult]{Name: "seal_day", Summary: "按日期顺序封账", Kind: ops.Write, Permission: perm.ClosingSeal, AI: ops.AIDraft, HighRisk: true, Preview: previewSealDay, Handle: sealDay})
@@ -107,6 +108,14 @@ func closeDay(ctx context.Context, env ops.Env, in *CloseDayInput) (*DayClose, e
 		return nil, err
 	}
 	return out, nil
+}
+
+// closeAndSealDay 在同一事务里保存今天的日结版本并紧接着封账；后面任何一步失败，日结版本也不留下。
+func closeAndSealDay(ctx context.Context, env ops.Env, in *CloseDayInput) (*SealResult, error) {
+	if _, err := closeDay(ctx, env, in); err != nil {
+		return nil, err
+	}
+	return sealDay(ctx, env, &DayInput{Date: in.Date})
 }
 
 func trimNote(note *string) *string {

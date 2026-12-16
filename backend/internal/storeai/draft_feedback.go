@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
 
@@ -32,7 +33,7 @@ func conversationDraftExpired(ctx context.Context, q *dbgen.Queries, now time.Ti
 	if err != nil || !inserted || conversation.ArchivedAt.Valid {
 		return err
 	}
-	return addConversationNote(ctx, q, conversation.TenantID, conversation.StoreID, conversation.ID, note, now)
+	return aiconversations.Turn{TenantID: conversation.TenantID, StoreID: conversation.StoreID, StaffID: conversation.StaffID, ConversationID: conversation.ID, Now: now}.AddNote(ctx, q, note)
 }
 
 // reminderDraftResolved 处理不属于任何对话的草稿的结果：带 reminder_id 的（员工收件箱运行起的）在提醒话题下写一条给人看的跟进，

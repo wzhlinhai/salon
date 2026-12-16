@@ -25,7 +25,7 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[RescheduleAppointmentInput, Appointment]{Name: "reschedule_appointment", LowRisk: rescheduleLowRisk(), Summary: "改约：修改预约时间或发型师", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: rescheduleAppointment})
 	ops.Register(r, ops.Operation[CancelAppointmentInput, Appointment]{Name: "cancel_appointment", Summary: "取消预约并选择原因", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: cancelAppointment})
 	ops.Register(r, ops.Operation[AppointmentStatusInput, Appointment]{Name: "confirm_appointment", Summary: "确认待确认的预约", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: confirmAppointment})
-	ops.Register(r, ops.Operation[CompleteAppointmentInput, Appointment]{Name: "complete_appointment", Summary: "完成已确认的预约，可关联同顾客的单", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: completeAppointment})
+	ops.Register(r, ops.Operation[CompleteAppointmentInput, Appointment]{Name: "complete_appointment", Summary: "完成已确认的预约，可关联同顾客的单", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: CompleteAppointment})
 	ops.Register(r, ops.Operation[AppointmentStatusInput, Appointment]{Name: "mark_no_show", Summary: "开始时间之后把已确认预约记为爽约", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: markNoShow})
 	ops.Register(r, ops.Operation[CreateBlockInput, Appointment]{Name: "create_block", LowRisk: createBlockLowRisk(), Summary: "员工登记私约占位，该时段不参与轮牌分配", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: createBlock})
 	ops.Register(r, ops.Operation[CancelBlockInput, Appointment]{Name: "cancel_block", LowRisk: cancelBlockLowRisk(), Summary: "取消私约占位", Kind: ops.Write, Permission: perm.BookingManage, AI: ops.AIDraft, Handle: cancelBlock})
@@ -416,7 +416,8 @@ func confirmAppointment(ctx context.Context, env ops.Env, in *AppointmentStatusI
 	return out, nil
 }
 
-func completeAppointment(ctx context.Context, env ops.Env, in *CompleteAppointmentInput) (*Appointment, error) {
+// CompleteAppointment 完成一条已确认的预约并可选关联同顾客的挂单，供到店开单在同一事务里复用。
+func CompleteAppointment(ctx context.Context, env ops.Env, in *CompleteAppointmentInput) (*Appointment, error) {
 	row, err := lockAppointmentRow(ctx, env, in.ID)
 	if err != nil {
 		return nil, err

@@ -32,7 +32,7 @@ func editArgs(op string, in any) any {
 	}
 	out := map[string]any{"order_id": m["order_id"], "order_item_id": m["order_item_id"]}
 	switch op {
-	case "remove_order_item":
+	case "remove_order_item", "restore_order_item":
 		return out
 	case "set_order_item_staff":
 		out["staff"] = m["staff"]
@@ -109,6 +109,29 @@ func TestRemoveOrderItem(t *testing.T) {
 	s.assertUnchanged("reprice_order_item", in, 409, "项目已去掉")
 }
 
+func TestRestoreOrderItem(t *testing.T) {
+	s := open(t)
+	o := s.call("open_order", s.opening(s.line(1, 2, 3)), 200)
+	priced := s.edit("reprice_order_item", editInput(o), 200)
+	removed := s.edit("remove_order_item", editInput(priced), 200)
+	in := editInput(priced)
+
+	// 原行原样恢复：价格、改价原因、岗位员工、时间都保持，而且只需要原操作已有的改单权限，不再要求改价权限。
+	caller := s.MustCaller(s.Owner)
+	delete(caller.Permissions, perm.OrderReprice)
+	r := s.HTTP(t, &caller, "restore_order_item", map[string]any{"order_id": priced["id"], "order_item_id": firstLine(priced)["id"]})
+	if r.Status != 200 || !reflect.DeepEqual(r.Body, priced) {
+		t.Fatal("restore must return the original row unchanged", r)
+	}
+	s.assertEditAudit("restore_order_item", removed, r.Body)
+	s.assertUnchanged("restore_order_item", in, 409, "项目还在单上")
+
+	paidOpen := s.customerOrder(s.line(1, 2, 3), s.line(1, 2, 3))
+	s.edit("remove_order_item", editInput(paidOpen), 200)
+	paid := s.paid(paidOpen, payment("cash", "150"))
+	s.assertUnchanged("restore_order_item", editInput(paid), 409, "单已结账")
+}
+
 func TestEditLineIsolation(t *testing.T) {
 	s := open(t)
 	o := s.call("open_order", s.opening(s.line()), 200)
@@ -119,7 +142,7 @@ func TestEditLineIsolation(t *testing.T) {
 	if foreign.Status != 200 {
 		t.Fatal(foreign)
 	}
-	for _, op := range []string{"remove_order_item", "set_order_item_staff", "reprice_order_item"} {
+	for _, op := range []string{"remove_order_item", "restore_order_item", "set_order_item_staff", "reprice_order_item"} {
 		for _, orderID := range []any{another["id"], foreign.Body["id"], uuid.New()} {
 			in := editInput(o)
 			in["order_id"] = orderID

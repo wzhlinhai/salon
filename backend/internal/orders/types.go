@@ -15,6 +15,7 @@ import (
 type Order struct {
 	Void             *OrderVoid         `json:"void"`
 	CheckoutID       *uuid.UUID         `json:"checkout_id" nullable:"true"`
+	Actions          *OrderActions      `json:"actions,omitempty" doc:"当前调用者现在能在这张单上做的修改类动作，由后端按权限、时间窗口、封账与售后状态计算；只附在单据读取结果上"`
 	Payments         []OrderPayment     `json:"payments"`
 	Groupbuy         []OrderGroupbuy    `json:"groupbuy"`
 	ID               uuid.UUID          `json:"id"`
@@ -33,6 +34,15 @@ type Order struct {
 	Discount         string             `json:"discount"`
 	Net              string             `json:"net"`
 	Receivable       string             `json:"receivable"`
+}
+
+// OrderActions 是调用者现在能在一张单上做的修改类动作。它只是界面提示，写操作仍会在事务里重新判定。
+type OrderActions struct {
+	AddItem     bool `json:"add_item" doc:"能向这张挂单加项目"`
+	Edit        bool `json:"edit" doc:"能去掉、恢复项目行或更换岗位员工"`
+	Reprice     bool `json:"reprice" doc:"能改项目行价格"`
+	ChangeStaff bool `json:"change_staff" doc:"能更换已结账单的项目岗位员工"`
+	Void        bool `json:"void" doc:"能撤这张单"`
 }
 
 // OrderStaffChange 是一次已结账单改人，保留项目行和改前改后的岗位员工。
@@ -124,6 +134,15 @@ type OpenOrderInput struct {
 	Items      []OrderItemInput `json:"items" maxItems:"30"`
 }
 
+// OpenAppointmentOrderInput 是预约到店开单的参数：项目和服务人员可调整，顾客必须与预约一致。
+type OpenAppointmentOrderInput struct {
+	AppointmentID uuid.UUID        `json:"appointment_id"`
+	CustomerID    uuid.UUID        `json:"customer_id" doc:"必须和预约的顾客一致"`
+	Gender        string           `json:"gender" enum:"male,female"`
+	Designated    bool             `json:"designated"`
+	Items         []OrderItemInput `json:"items" maxItems:"30"`
+}
+
 // AddOrderItemInput 是向单中添加一个项目的参数。
 type AddOrderItemInput struct {
 	OrderID uuid.UUID      `json:"order_id"`
@@ -131,20 +150,24 @@ type AddOrderItemInput struct {
 }
 
 // ListOpenOrdersInput 是查看本店挂单的参数。
-type ListOpenOrdersInput struct{}
+type ListOpenOrdersInput struct {
+	IncludeActions bool `json:"include_actions,omitempty" doc:"是否附带当前调用者能做的修改类动作；界面读取时传 true"`
+}
 
 // ListOrdersInput 是按营业日查看本店已结和已撤的单的参数。
 type ListOrdersInput struct {
-	BusinessDate string     `json:"business_date,omitempty" format:"date" doc:"营业日 YYYY-MM-DD；不填为当前营业日"`
-	Status       string     `json:"status,omitempty" enum:"all,paid,voided" doc:"all 为已结和已撤；不填为 all"`
-	CustomerID   *uuid.UUID `json:"customer_id,omitempty"`
-	Limit        int32      `json:"limit,omitempty" minimum:"0" maximum:"100" doc:"不填为 50"`
-	Offset       int32      `json:"offset,omitempty" minimum:"0"`
+	BusinessDate   string     `json:"business_date,omitempty" format:"date" doc:"营业日 YYYY-MM-DD；不填为当前营业日"`
+	Status         string     `json:"status,omitempty" enum:"all,paid,voided" doc:"all 为已结和已撤；不填为 all"`
+	CustomerID     *uuid.UUID `json:"customer_id,omitempty"`
+	Limit          int32      `json:"limit,omitempty" minimum:"0" maximum:"100" doc:"不填为 50"`
+	Offset         int32      `json:"offset,omitempty" minimum:"0"`
+	IncludeActions bool       `json:"include_actions,omitempty" doc:"是否附带当前调用者能做的修改类动作；界面读取时传 true"`
 }
 
 // GetOrderInput 是查看一张单的参数。
 type GetOrderInput struct {
-	ID uuid.UUID `json:"id"`
+	ID             uuid.UUID `json:"id"`
+	IncludeActions bool      `json:"include_actions,omitempty" doc:"是否附带当前调用者能做的修改类动作；界面读取时传 true"`
 }
 
 // OrderList 是单据列表，结账时按输入顺序返回。
@@ -174,6 +197,18 @@ type SetOrderItemStaffInput struct {
 // SetPaidItemStaffInput 是已结账的单替换项目行全部岗位员工的参数。
 type SetPaidItemStaffInput struct {
 	OrderID     uuid.UUID             `json:"order_id"`
+	OrderItemID uuid.UUID             `json:"order_item_id"`
+	Staff       []OrderItemStaffInput `json:"staff" maxItems:"20" doc:"这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；已结账的单不重新计价"`
+}
+
+// SetPaidItemsStaffInput 是一次性更换一张已结账单上多个项目行岗位员工的参数。
+type SetPaidItemsStaffInput struct {
+	OrderID uuid.UUID                `json:"order_id"`
+	Items   []SetPaidItemStaffChange `json:"items" doc:"要改做的项目行，各行全部一次成功或者一次都不改"`
+}
+
+// SetPaidItemStaffChange 是其中一行要换的员工。
+type SetPaidItemStaffChange struct {
 	OrderItemID uuid.UUID             `json:"order_item_id"`
 	Staff       []OrderItemStaffInput `json:"staff" maxItems:"20" doc:"这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；已结账的单不重新计价"`
 }

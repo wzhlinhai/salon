@@ -273,6 +273,9 @@ func TestFillOrderCheckoutAndStandaloneFillCheckout(t *testing.T) {
 		t.Fatalf("expected choose for 2 open orders, got %+v", choose)
 	}
 	orderID := choose["choices"].(map[string]any)["fields"].([]any)[0].(map[string]any)["candidates"].([]any)[0].(map[string]any)["id"].(string)
+	s.submitBoth(choose, "checkout", "order_id", orderID, "checkout_orders")
+	edit := callFillTool(t, s, s.Owner, "fill_order_edit", map[string]any{"action": "add_item", "customer": ref("张先生"), "item": ref("剪发"), "staff": []any{map[string]any{"who": ref("阿峰")}}})
+	s.submitBoth(edit, "order_edit", "order_id", orderID, "add_order_item")
 	done := callFillTool(t, s, s.Owner, "fill_checkout", map[string]any{
 		"order_id": orderID,
 		"payments": []any{
@@ -485,6 +488,7 @@ func TestFillCardRechargeAutoSelectAndDisambiguation(t *testing.T) {
 	if len(cands) != 2 {
 		t.Fatalf("expected 2 rechargeable card candidates, got %d: %+v", len(cands), cands)
 	}
+	s.submitBoth(chooseRes, "card", "card", cands[0].(map[string]any)["id"].(string), "recharge_card")
 }
 
 // 验证 fill_card（开卡、充值、调卡 + 权限保护）、fill_groupbuy_order、fill_appointment(cancel) 与口语化别名回退（「剪个发」→「剪发」）。
@@ -543,6 +547,8 @@ func TestFillCardGroupbuyCancelAndColloquialAlias(t *testing.T) {
 	cutID := s.Call(t, s.Owner, "list_items", map[string]any{"query": "剪发"}, 200).Body["items"].([]any)[0].(map[string]any)["id"].(string)
 	s.Call(t, s.Owner, "create_groupbuy_deal", map[string]any{"platform": "meituan", "name": "美团单人剪发", "purchase_price": "59.90", "item_id": cutID}, 200)
 	s.Call(t, s.Owner, "redeem_coupon", groupbuy.CouponRequest{Platform: "meituan", CouponCode: "mt-001", Key: "mt-001"}, 200)
+	gbChoice := callFillTool(t, s, s.Owner, "fill_groupbuy_order", map[string]any{"platform": "meituan", "customer": ref("王姐"), "staff": []any{map[string]any{"who": ref("阿峰")}}})
+	s.submitBoth(gbChoice, "groupbuy", "customer", s.wangB.String(), "open_groupbuy_order")
 	gbRes := callFillTool(t, s, s.Owner, "fill_groupbuy_order", map[string]any{
 		"platform": "meituan",
 		"customer": map[string]any{"text": "张先生"},

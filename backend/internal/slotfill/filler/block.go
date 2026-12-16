@@ -33,13 +33,8 @@ func cloneBlockSlots(in slotfill.BlockSlots) slotfill.BlockSlots {
 	return out
 }
 
-func (f *blockFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillBlock, Block: &slots}
-}
-
 // fillBlock 解析私约占位登记和取消槽位：登记前检查时段冲突，全部确定后在员工对话里交由直接执行器（ADR-0014），否则起草。
-func fillBlock(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.BlockSlots) (*FillResult, error) {
+func fillBlock(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.BlockSlots, state *fillRun[slotfill.BlockSlots]) (*FillResult, error) {
 	action := in.Action
 	if action == "" {
 		if in.Block != nil {
@@ -49,6 +44,7 @@ func fillBlock(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 		}
 	}
 	f := &blockFill{slots: cloneBlockSlots(in)}
+	state.final = &f.slots
 	f.slots.Action = action
 	switch action {
 	case "create":
@@ -78,8 +74,8 @@ func (f *blockFill) create(ctx context.Context, env ops.Env, registry *ops.Regis
 	if f.slots.EndsAt == nil {
 		f.miss("ends_at", "占位到几点结束？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillBlock, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	startsAt, endsAt := *f.slots.StartsAt, *f.slots.EndsAt
 	if booking.InStaffScope(env, f.staffID) {
@@ -107,8 +103,8 @@ func (f *blockFill) cancel(ctx context.Context, env ops.Env, registry *ops.Regis
 	if err := f.resolveBlock(ctx, env); err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillBlock, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	if f.staffName == "" {
 		name, err := staffNameByID(ctx, env, f.block.StaffID)
@@ -194,4 +190,11 @@ func (f *blockFill) resolveBlock(ctx context.Context, env ops.Env) error {
 		f.addQuestionField("block", ref.Text, "取消哪一个私约占位？", cands)
 	}
 	return nil
+}
+
+func bindBlock(s *slotfill.BlockSlots, t *slotfill.Targets) {
+	t.Ref("staff", "staff_id", s.Staff)
+	if s.Block != nil {
+		t.ID("block", "block_id", &s.Block.ID)
+	}
 }

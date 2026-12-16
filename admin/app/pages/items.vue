@@ -122,7 +122,8 @@ async function save() {
     labor_fee_percent: editing.value?.labor_fee_percent ?? null,
     positions: positionRows.value.map(p => ({ position_id: p.position_id, required: p.required, share_percent: p.share_percent === '' ? null : Number(p.share_percent) })),
     member_prices: memberRows.value.map(m => ({ card_type_id: m.target_id, price: m.price })),
-    level_prices: levelRows.value.map(l => ({ level_id: l.target_id, price: l.price }))
+    level_prices: levelRows.value.map(l => ({ level_id: l.target_id, price: l.price })),
+    aliases: [...aliases.value]
   }
   await editor.save(async (current) => {
     const verb = editing.value ? '已改好' : '已新建'
@@ -130,17 +131,6 @@ async function save() {
       ? await api.POST('/api/ops/update_item', { body: { ...body, id: editing.value.id, active: active.value } })
       : await api.POST('/api/ops/create_item', { body })
     if (!current()) return
-    // 别名单独一个操作（#618）：有变化才改；项目已经存好，别名没改成就提示原因，弹窗留着再改。
-    if (result.data && !sameList(result.data.aliases, aliases.value)) {
-      const named = await api.POST('/api/ops/set_item_aliases', { body: { id: result.data.id, aliases: aliases.value } })
-      if (!current()) return
-      if (!named.data) {
-        editing.value = result.data
-        toast.add({ title: `项目已存好，别名没改成：${errorText(named.error)}`, color: 'error' })
-        await load()
-        return
-      }
-    }
     if (result.data) {
       open.value = false
       toast.add({ title: `${verb}项目「${body.name}」，开单和预约都能选`, color: 'success' })

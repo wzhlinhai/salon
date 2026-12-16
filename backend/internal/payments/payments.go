@@ -9,11 +9,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/cards"
 	"github.com/wzhlinhai/salon/backend/internal/collections"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/redpackets"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 // Input 是一笔计划支付及其支付方式所需字段。
@@ -285,7 +285,7 @@ func releaseGroupbuy(ctx context.Context, env ops.Env, orderID uuid.UUID) error 
 		if err != nil {
 			return err
 		}
-		if err := storeai.EmitCouponUnlinked(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, env.Now, released.ID, orderID); err != nil {
+		if err := inboxevent.EmitCouponUnlinked(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, env.Now, released.ID, orderID); err != nil {
 			return err
 		}
 		after := redemptionAuditView(released)

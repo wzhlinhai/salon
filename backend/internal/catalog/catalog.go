@@ -137,6 +137,7 @@ type CreateItemInput struct {
 	Positions       []ItemPositionInput `json:"positions" maxItems:"20"`
 	LevelPrices     []LevelPrice        `json:"level_prices" maxItems:"20"`
 	CategoryID      *uuid.UUID          `json:"category_id,omitempty" nullable:"true" doc:"项目类别；不填或 null 表示不归类"`
+	Aliases         *[]string           `json:"aliases,omitempty" maxItems:"10" doc:"项目的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式名称一样的不存"`
 }
 
 // UpdateItemInput 是替换项目价格规则和启用状态的参数。
@@ -430,6 +431,11 @@ func createItem(ctx context.Context, env ops.Env, in *CreateItemInput) (*Item, e
 	if err := writeChildren(ctx, env, row.ID, &Item{}, in); err != nil {
 		return nil, err
 	}
+	if in.Aliases != nil {
+		if _, _, err := alias.Replace(ctx, env, alias.Entity{Kind: alias.KindItem, ID: row.ID, Name: row.Name}, *in.Aliases); err != nil {
+			return nil, err
+		}
+	}
 	after, err := view(ctx, env, row)
 	if err != nil {
 		return nil, err
@@ -468,6 +474,11 @@ func updateItem(ctx context.Context, env ops.Env, in *UpdateItemInput) (*Item, e
 	}
 	if err := writeChildren(ctx, env, in.ID, before, &in.CreateItemInput); err != nil {
 		return nil, err
+	}
+	if in.Aliases != nil {
+		if _, _, err := alias.Replace(ctx, env, alias.Entity{Kind: alias.KindItem, ID: in.ID, Name: row.Name}, *in.Aliases); err != nil {
+			return nil, err
+		}
 	}
 	after, err := view(ctx, env, row)
 	if err != nil {

@@ -50,7 +50,7 @@ func cloneAppointmentSlots(in slotfill.AppointmentSlots) slotfill.AppointmentSlo
 // 新建和改约先查员工那段时间有没有被占，被占返回 conflict（一句后端拼好的话，模型照问），
 // 没被占时在员工对话里交由直接执行器处理（ADR-0014），否则起草；取消预约一律起草 cancel_appointment。
 // onCard 为真时是员工在卡片上点选后提交：没说约哪位员工时做成卡片上的点选，不在对话里问。
-func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.AppointmentSlots, onCard bool) (*FillResult, error) {
+func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.AppointmentSlots, state *fillRun[slotfill.AppointmentSlots]) (*FillResult, error) {
 	if in.Customer != nil && in.NewCustomer != nil {
 		return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
 	}
@@ -69,6 +69,8 @@ func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, i
 		return nil, &ops.ToolError{Messages: []string{"取消预约只需指明顾客/预约和取消原因，不填 new_customer、items、staff 和时间"}}
 	}
 	f := &apptFill{slots: cloneAppointmentSlots(in)}
+	state.final = &f.slots
+	onCard := state.card != nil
 	switch action {
 	case "cancel":
 		return f.cancel(ctx, env, registry)
@@ -80,11 +82,6 @@ func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, i
 	default:
 		return f.create(ctx, env, registry, onCard)
 	}
-}
-
-func (f *apptFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillAppointment, Booking: &slots}
 }
 
 func (f *apptFill) create(ctx context.Context, env ops.Env, registry *ops.Registry, onCard bool) (*FillResult, error) {
@@ -116,8 +113,8 @@ func (f *apptFill) create(ctx context.Context, env ops.Env, registry *ops.Regist
 	if f.slots.StartsAt == nil {
 		f.miss("starts_at", "约几点？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillAppointment, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	startsAt := *f.slots.StartsAt
 	endsAt, err := booking.PlannedEnd(ctx, env, startsAt, f.itemIDs, f.slots.EndsAt)
@@ -206,8 +203,8 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 	if f.slots.StartsAt == nil && f.slots.EndsAt == nil && f.slots.Staff == nil {
 		f.miss("starts_at", "改到什么时候？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillAppointment, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	appt := f.appt
 	if f.staffID == uuid.Nil {
@@ -383,8 +380,8 @@ func (f *apptFill) cancel(ctx context.Context, env ops.Env, registry *ops.Regist
 	if reason == booking.CancelReasonOther && note == "" {
 		f.miss("note", "取消原因选了其他，请补充一句说明。")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillAppointment, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	params := booking.CancelAppointmentInput{ID: f.appt.ID, Reason: reason}
 	if note != "" {
@@ -421,3 +418,14 @@ func span(from, to time.Time) string {
 
 // apptItemPath 是预约卡片和结果里第 i 个项目的路径。
 func apptItemPath(i int) string { return "items[" + strconv.Itoa(i) + "]" }
+
+func bindAppointment(s *slotfill.AppointmentSlots, t *slotfill.Targets) {
+	t.Ref("customer", "customer_id", s.Customer)
+	t.Ref("staff", "staff_id", s.Staff)
+	if s.Appointment != nil {
+		t.ID("appointment", "appointment_id", &s.Appointment.ID)
+	}
+	for i := range s.Items {
+		t.Ref(apptItemPath(i), "", &s.Items[i])
+	}
+}

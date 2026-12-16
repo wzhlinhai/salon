@@ -81,3 +81,56 @@ func TestStaffResolveStaysInOwnStore(t *testing.T) {
 		}
 	}
 }
+
+func TestStaffSaveSavesAliasesAtomically(t *testing.T) {
+	s := optest.OpenShop(t)
+	a, _ := s.Hire("保存员工甲", "910", "alias-save-a", s.Role("发型师"))
+	b, _ := s.Hire("保存员工乙", "911", "alias-save-b", s.Role("发型师"))
+	created := s.Call(t, s.Owner, "create_staff", map[string]any{
+		"name": "保存员工丙", "number": "912", "role_ids": []any{s.Role("发型师")}, "aliases": []string{"阿丙"},
+	}, 200).Body
+	if aliases := created["aliases"].([]any); len(aliases) != 1 || aliases[0] != "阿丙" {
+		t.Fatalf("create staff aliases = %v", created["aliases"])
+	}
+	find := func(id uuid.UUID) map[string]any {
+		t.Helper()
+		for _, raw := range s.Call(t, s.Owner, "list_staff", map[string]any{}, 200).Body["staff"].([]any) {
+			staff := raw.(map[string]any)
+			if staff["id"] == id.String() {
+				return staff
+			}
+		}
+		t.Fatalf("staff %s not found", id)
+		return nil
+	}
+
+	s.Call(t, s.Owner, "set_staff_aliases", map[string]any{"id": a, "aliases": []string{"阿甲"}}, 200)
+	r := s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": b, "name": "不应保存", "number": "911", "aliases": []string{"阿甲"}}, 409).Body
+	if r["detail"] != "别名「阿甲」已被另一个员工用了" {
+		t.Fatal(r)
+	}
+	still := find(b)
+	if still["name"] != "保存员工乙" || len(still["aliases"].([]any)) != 0 {
+		t.Fatal(still)
+	}
+
+	updated := s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": b, "name": "改名员工乙", "number": "911", "aliases": []string{"阿乙"}}, 200).Body
+	if updated["name"] != "改名员工乙" || updated["aliases"].([]any)[0] != "阿乙" {
+		t.Fatal(updated)
+	}
+	// 不传 aliases 时只改档案，不动已有别名。
+	kept := s.Call(t, s.Owner, "update_staff", map[string]any{"staff_id": b, "name": "再改名员工乙", "number": "911"}, 200).Body
+	if aliases := kept["aliases"].([]any); len(aliases) != 1 || aliases[0] != "阿乙" {
+		t.Fatalf("omitted aliases changed them: %v", kept)
+	}
+
+	r = s.Call(t, s.Owner, "create_staff", map[string]any{"name": "不应创建", "number": "913", "role_ids": []any{}, "aliases": []string{"阿甲"}}, 409).Body
+	if r["detail"] != "别名「阿甲」已被另一个员工用了" {
+		t.Fatal(r)
+	}
+	for _, raw := range s.Call(t, s.Owner, "list_staff", map[string]any{}, 200).Body["staff"].([]any) {
+		if raw.(map[string]any)["name"] == "不应创建" {
+			t.Fatal("refused create_staff left a row behind")
+		}
+	}
+}

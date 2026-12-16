@@ -33,15 +33,10 @@ func cloneOrderEditSlots(in slotfill.OrderEditSlots) slotfill.OrderEditSlots {
 	return out
 }
 
-func (f *orderEditFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillOrderEdit, OrderEdit: &slots}
-}
-
 // fillOrderEdit 解析挂单修改槽位（加项、删项、换人、改价）：
 // 先按目标操作核对调用者权限，再定位挂单与项目行（有歧义出点选卡片）；
 // 换人时把局部岗位更新合并到该行已有岗位上，自动保留未改动的大工/其他岗位。
-func fillOrderEdit(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.OrderEditSlots) (*FillResult, error) {
+func fillOrderEdit(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.OrderEditSlots, state *fillRun[slotfill.OrderEditSlots]) (*FillResult, error) {
 	var targetOp string
 	switch in.Action {
 	case "add_item":
@@ -59,6 +54,7 @@ func fillOrderEdit(ctx context.Context, env ops.Env, registry *ops.Registry, in 
 		return nil, err
 	}
 	f := &orderEditFill{slots: cloneOrderEditSlots(in)}
+	state.final = &f.slots
 	orderRow, customer, err := resolveOpenOrder(ctx, env, &f.outcome, &f.slots.OrderID, f.slots.Customer)
 	if err != nil {
 		return nil, err
@@ -79,7 +75,7 @@ func fillOrderEdit(ctx context.Context, env ops.Env, registry *ops.Registry, in 
 func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.Registry) (*FillResult, error) {
 	if f.slots.Item == nil {
 		f.miss("item", "要加什么项目？")
-		return f.unresolved(f.card()), nil
+		return f.unresolved(slotfill.OpFillOrderEdit, f.slots)
 	}
 	itemCand, err := f.itemSlot(ctx, env, f.slots.Item, "item")
 	if err != nil {
@@ -96,12 +92,12 @@ func (f *orderEditFill) addItem(ctx context.Context, env ops.Env, registry *ops.
 	if itemCand != nil && len(f.slots.Staff) > 0 && len(positions) == 0 {
 		return nil, &ops.ToolError{Messages: []string{"项目" + quote(itemCand.label) + "没有岗位，不用填员工"}}
 	}
-	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, staffWhoPath)
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrderEdit, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	assigned, err := assignItemStaff(itemCand.label, positions, f.slots.Staff, staffIDs)
 	if err != nil {
@@ -123,8 +119,8 @@ func (f *orderEditFill) removeItem(ctx context.Context, env ops.Env, registry *o
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrderEdit, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	params := orders.RemoveOrderItemInput{OrderID: f.orderRow.ID, OrderItemID: line.ID}
 	summary := "去掉项目：" + customerDisplayName(f.customer) + "，" + line.ItemName
@@ -139,12 +135,12 @@ func (f *orderEditFill) setStaff(ctx context.Context, env ops.Env, registry *ops
 	if len(f.slots.Staff) == 0 {
 		f.miss("staff", "要换成哪位员工？")
 	}
-	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	staffIDs, staffNames, err := f.resolveStaffSlots(ctx, env, f.slots.Staff, staffWhoPath)
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrderEdit, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	merged, err := mergeOrderLineStaff(ctx, env, *line, f.slots.Staff, staffIDs)
 	if err != nil {
@@ -167,8 +163,8 @@ func (f *orderEditFill) reprice(ctx context.Context, env ops.Env, registry *ops.
 	if reason == "" {
 		f.miss("reason", "改价原因是什么？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrderEdit, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	params := orders.RepriceOrderItemInput{
 		OrderID:     f.orderRow.ID,
@@ -393,4 +389,15 @@ func assignItemStaff(itemLabel string, pos []dbgen.ListSlotItemPositionsRow, sta
 		place(k, j)
 	}
 	return out, nil
+}
+
+func bindOrderEdit(s *slotfill.OrderEditSlots, t *slotfill.Targets) {
+	t.ID("order_id", "order_id", &s.OrderID)
+	t.Ref("customer", "", s.Customer)
+	key := "order_item_id"
+	if s.Action == "add_item" {
+		key = "item_id"
+	}
+	t.Ref("item", key, s.Item)
+	bindStaff(t, staffWhoPath, s.Staff)
 }

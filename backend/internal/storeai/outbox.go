@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -90,19 +91,9 @@ func findSentOutboxParent(ctx context.Context, q *dbgen.Queries, storeID, recipi
 	return &parent.ID, nil
 }
 
-// WithdrawReminders 撤回一个对象的所有未撤回提醒，各收件人都在内。
+// WithdrawReminders 转发到收件箱事件接缝。
 func WithdrawReminders(ctx context.Context, q *dbgen.Queries, now time.Time, storeID uuid.UUID, subject Subject) error {
-	if subject.Empty() || !subject.Valid() {
-		return ErrInvalidReminder
-	}
-	if err := q.LockOutboxSubject(ctx, dbgen.LockOutboxSubjectParams{
-		StoreID: storeID, SubjectKind: subject.Kind, SubjectID: subject.ID,
-	}); err != nil {
-		return err
-	}
-	return q.WithdrawOutbox(ctx, dbgen.WithdrawOutboxParams{
-		Now: timestamp(now), StoreID: storeID, SubjectKind: subject.Kind, SubjectID: subject.ID,
-	})
+	return inboxevent.WithdrawReminders(ctx, q, now, storeID, subject)
 }
 
 // WithdrawRemindersFor 撤回一个对象在某位收件人那里所有未撤回的提醒；转交时只撤回原收件人的。

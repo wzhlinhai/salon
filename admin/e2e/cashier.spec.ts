@@ -1682,3 +1682,42 @@ test('今日已结和收款记录断网时原地重试，挂账和现金分别�
   expect(reads).toEqual([order.id, order.id, order.id, order.id])
   expect(writes).toEqual(['refund_collection'])
 })
+
+test('今日已结里一次改多行做的人：两次选择合成一次整批保存', async ({ page }) => {
+  const s = await seed()
+  const other = await hire('发型师')
+  const order = await openOrder<{ id: string, net: string }>(s.token, {
+    customerId: s.customer.id,
+    items: [
+      { item_id: s.item.id, staff: [{ slot: 1, staff_id: s.staff.id }] },
+      { item_id: s.item.id, staff: [{ slot: 1, staff_id: s.staff.id }] }
+    ]
+  })
+  await checkoutOrder(s.token, order.id, cash(order.net))
+  await loginCashier(page)
+  await showSettled(page)
+  const row = page.getByTestId('settled-orders').locator(`[data-settled-order="${order.id}"]`)
+  const dialog = page.getByRole('dialog', { name: '更换服务人员' })
+
+  await row.hover()
+  await row.getByRole('button', { name: /^更换服务人员/ }).click()
+  const selects = dialog.getByRole('combobox', { name: `${s.item.name} 岗位1员工` })
+  await expect(selects).toHaveCount(2)
+  for (const index of [0, 1]) {
+    await selects.nth(index).click()
+    await page.getByRole('option', { name: other.name, exact: true }).click()
+  }
+  const writes: unknown[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/ops/set_paid_items_staff')) writes.push(request.postDataJSON())
+  })
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row.getByText(`改人：${s.item.name} 岗位1 ${s.staff.name} → ${other.name}`, { exact: true })).toHaveCount(2)
+  expect(writes).toHaveLength(1)
+  expect((writes[0] as { items: unknown[] }).items).toHaveLength(2)
+
+  const saved = await api<{ items: { positions: { staff_id: string | null }[] }[], staff_changes: unknown[] }>(s.token, 'get_order', { id: order.id })
+  expect(saved.staff_changes).toHaveLength(2)
+  for (const item of saved.items) expect(item.positions[0]!.staff_id).toBe(other.id)
+})

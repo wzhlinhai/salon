@@ -166,3 +166,17 @@ func changeItem(ctx context.Context, env ops.Env, action string, orderID, itemID
 		return edit(*row, item)
 	})
 }
+
+// changeRemovedItem 在单锁和权限检查之后读取一条已去掉的项目行，供撤销去掉复用。
+func changeRemovedItem(ctx context.Context, env ops.Env, action string, orderID, itemID uuid.UUID, edit func(dbgen.Order, dbgen.OrderItem) error) (*Order, error) {
+	return changeOne(ctx, env, action, orderID, func(row *dbgen.Order) error {
+		item, err := env.Q.GetOrderItem(ctx, dbgen.GetOrderItemParams{StoreID: env.Caller.StoreID, OrderID: row.ID, ID: itemID})
+		if err != nil {
+			return ops.RowError(err)
+		}
+		if !item.RemovedAt.Valid {
+			return ops.Rule("项目还在单上")
+		}
+		return edit(*row, item)
+	})
+}

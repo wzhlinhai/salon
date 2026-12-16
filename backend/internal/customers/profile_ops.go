@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/alias"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -39,6 +40,7 @@ type UpdateCustomerProfileInput struct {
 	HairTexture *string    `json:"hair_texture,omitempty" maxLength:"40" doc:"发质，最多 40 字"`
 	Preferences *string    `json:"preferences,omitempty" maxLength:"200" doc:"喜好，最多 200 字"`
 	Dislikes    *string    `json:"dislikes,omitempty" maxLength:"200" doc:"忌讳，最多 200 字"`
+	Aliases     *[]string  `json:"aliases,omitempty" maxItems:"10" doc:"顾客的全部别名；不填为不改，空数组表示清空；和姓名一样的不存"`
 }
 
 // CustomerPhoneInput 是补充或修改顾客手机号的参数。
@@ -78,6 +80,11 @@ func registerProfiles(r *ops.Registry) {
 				row.HairTexture = in.HairTexture
 				row.Preferences = in.Preferences
 				row.Dislikes = in.Dislikes
+				if in.Aliases != nil {
+					if _, _, err := alias.Replace(ctx, env, customerEntity(row), *in.Aliases); err != nil {
+						return err
+					}
+				}
 				return nil
 			})
 		},

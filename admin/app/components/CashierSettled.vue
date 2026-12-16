@@ -6,8 +6,6 @@ const props = defineProps<{
   refreshKey: number
   customerName: (id: string) => string
   resolveNames: (orders: Order[]) => Promise<void>
-  canVoid: (order: Order) => boolean
-  canChangeStaff: (order: Order) => boolean
   staffItems: { label: string, value: string }[]
   staffName: (id: string | null | undefined) => string
 }>()
@@ -29,7 +27,7 @@ async function load() {
   loadError.value = ''
   await listAction.run(async (current) => {
     try {
-      const { data, error } = await api.POST('/api/ops/list_orders', { body: {} })
+      const { data, error } = await api.POST('/api/ops/list_orders', { body: { include_actions: true } })
       if (!current()) return
       if (!data) return failed(error)
       orders.value = data.items
@@ -83,8 +81,6 @@ async function onVoided(order: Order) {
         <SettledOrders
           :orders="orders"
           :customer-name="customerName"
-          :can-void="canVoid"
-          :can-change-staff="canChangeStaff"
           :staff-items="staffItems"
           :staff-name="staffName"
           @changed="load"

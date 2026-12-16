@@ -582,6 +582,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/close_and_seal_day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 保存这一天的日结并立即封账，一起成功或一起失败 */
+        post: operations["close_and_seal_day"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/close_day": {
         parameters: {
             query?: never;
@@ -3455,6 +3472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/open_appointment_order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预约到店开单：开单并完成、关联同顾客的预约，一起成功或一起失败 */
+        post: operations["open_appointment_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/open_card": {
         parameters: {
             query?: never;
@@ -3948,6 +3982,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/restore_order_item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销去掉项目，原样恢复原来的项目行及其价格和岗位员工 */
+        post: operations["restore_order_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/revoke_attendance_approval": {
         parameters: {
             query?: never;
@@ -4231,6 +4282,23 @@ export interface paths {
         put?: never;
         /** 已结账的单更换项目岗位员工，业绩和提成改记给新员工 */
         post: operations["set_paid_item_staff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/set_paid_items_staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 已结账的单一次更换多个项目岗位员工，整批同成功或同失败 */
+        post: operations["set_paid_items_staff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7010,6 +7078,8 @@ export interface components {
             performance_ratio?: number;
         };
         CreateItemInput: {
+            /** @description 项目的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式名称一样的不存 */
+            aliases?: string[];
             /** @description 能否被预约，新建时不填为可以 */
             bookable?: boolean;
             /** @description 项目类别；不填或 null 表示不归类 */
@@ -7053,6 +7123,8 @@ export interface components {
             start_time: string;
         };
         CreateStaffInput: {
+            /** @description 员工的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式姓名一样的不存 */
+            aliases?: string[];
             /** @description 级别，见 list_levels */
             level_id?: string;
             /** @description 姓名 */
@@ -7884,28 +7956,12 @@ export interface components {
         FillCard: {
             /** @description 点选后还缺的项，要在对话里补 */
             ask?: string;
-            /** @description 私约占位卡片（op 为 fill_block）的槽位 */
-            block?: components["schemas"]["BlockSlots"];
-            /** @description 预约卡片（op 为 fill_appointment）的槽位，用法和 slots 一样 */
-            booking?: components["schemas"]["AppointmentSlots"];
-            /** @description 卡操作卡片（op 为 fill_card）的槽位 */
-            card?: components["schemas"]["CardSlots"];
-            /** @description 结账卡片（op 为 fill_checkout）的槽位 */
-            checkout?: components["schemas"]["CheckoutSlots"];
             /** @description 点选后建成的草稿；有它就是已经选过 */
             draft_id?: string;
             /** @description 还要点选的槽位；点选完建成草稿后为空 */
             fields: components["schemas"]["FillField"][];
-            /** @description 团购开单卡片（op 为 fill_groupbuy_order）的槽位 */
-            groupbuy?: components["schemas"]["GroupbuyOrderSlots"];
             /** @enum {string} */
             op: "fill_order" | "fill_appointment" | "fill_rotation" | "fill_block" | "fill_checkout" | "fill_order_edit" | "fill_card" | "fill_groupbuy_order";
-            /** @description 改单卡片（op 为 fill_order_edit）的槽位 */
-            order_edit?: components["schemas"]["OrderEditSlots"];
-            /** @description 轮牌卡片（op 为 fill_rotation）的槽位 */
-            rotation?: components["schemas"]["RotationSlots"];
-            /** @description 开单的槽位：模型填的，加上已经唯一确定的编号；点选时把选中的编号填进对应路径再提交。其他卡片上为空 */
-            slots: components["schemas"]["OrderSlots"];
             /** @description 出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片 */
             tool_call_id?: string;
         };
@@ -7952,23 +8008,6 @@ export interface components {
             id?: string;
             /** @description 员工原话里的叫法：名字、昵称、手机号、手机后四位或项目叫法；员工说「我」就填「我」 */
             text: string;
-        };
-        FillResult: {
-            /** @description missing、conflict 时后端拼好的一句问话，照问、一次问齐 */
-            ask?: string;
-            /** @description status 为 choose 时的点选卡片；只给人看 */
-            choices?: components["schemas"]["FillCard"];
-            /** @description conflict 时员工那段时间被什么占了 */
-            detail?: string;
-            /** @description status 为 direct 时交给员工对话直接执行器的低风险目标操作，由对话层消费，不返回给模型 */
-            direct_target?: components["schemas"]["DirectTarget"];
-            /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
-            draft?: components["schemas"]["Draft"];
-            /** @description choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位 */
-            fields?: string[];
-            note?: string;
-            /** @enum {string} */
-            status: "drafted" | "direct" | "choose" | "missing" | "conflict";
         };
         FillSalePayment: {
             /** @description 本笔收款金额；不填时自动按应收金额补齐 */
@@ -8143,6 +8182,8 @@ export interface components {
         GetMeInput: Record<string, never>;
         GetOrderInput: {
             id: string;
+            /** @description 是否附带当前调用者能做的修改类动作；界面读取时传 true */
+            include_actions?: boolean;
         };
         GetReceiptInput: {
             checkout_id: string;
@@ -8731,7 +8772,10 @@ export interface components {
         ListMyAttendanceInput: {
             month: string;
         };
-        ListOpenOrdersInput: Record<string, never>;
+        ListOpenOrdersInput: {
+            /** @description 是否附带当前调用者能做的修改类动作；界面读取时传 true */
+            include_actions?: boolean;
+        };
         ListOrdersInput: {
             /**
              * Format: date
@@ -8739,6 +8783,8 @@ export interface components {
              */
             business_date?: string;
             customer_id?: string;
+            /** @description 是否附带当前调用者能做的修改类动作；界面读取时传 true */
+            include_actions?: boolean;
             /**
              * Format: int32
              * @description 不填为 50
@@ -9256,6 +9302,15 @@ export interface components {
         OK: {
             ok: boolean;
         };
+        OpenAppointmentOrderInput: {
+            appointment_id: string;
+            /** @description 必须和预约的顾客一致 */
+            customer_id: string;
+            designated: boolean;
+            /** @enum {string} */
+            gender: "male" | "female";
+            items: components["schemas"]["OrderItemInput"][];
+        };
         OpenCardInput: {
             bonus: string;
             card_type_id: string;
@@ -9293,6 +9348,8 @@ export interface components {
             password: string;
         };
         Order: {
+            /** @description 当前调用者现在能在这张单上做的修改类动作，由后端按权限、时间窗口、封账与售后状态计算；只附在单据读取结果上 */
+            actions?: components["schemas"]["OrderActions"];
             /** @description 断网后用纸单补录的单，营业日是纸单上的日期 */
             backfill: boolean;
             booking_conflicts: components["schemas"]["BookingConflict"][];
@@ -9319,6 +9376,18 @@ export interface components {
             /** @enum {string} */
             status: "open" | "merged" | "paid" | "voided";
             void: components["schemas"]["OrderVoid"] | null;
+        };
+        OrderActions: {
+            /** @description 能向这张挂单加项目 */
+            add_item: boolean;
+            /** @description 能更换已结账单的项目岗位员工 */
+            change_staff: boolean;
+            /** @description 能去掉、恢复项目行或更换岗位员工 */
+            edit: boolean;
+            /** @description 能改项目行价格 */
+            reprice: boolean;
+            /** @description 能撤这张单 */
+            void: boolean;
         };
         OrderCheckoutSlots: {
             /** @description 支付方式列表；单笔或最后一笔省略 amount 时自动按试算剩余实收补齐 */
@@ -9798,6 +9867,8 @@ export interface components {
             card_id: string;
         };
         PreviewCheckout: {
+            /** @description 当前调用者现在能在这张单上做的修改类动作，由后端按权限、时间窗口、封账与售后状态计算；只附在单据读取结果上 */
+            actions?: components["schemas"]["OrderActions"];
             /** @description 断网后用纸单补录的单，营业日是纸单上的日期 */
             backfill: boolean;
             booking_conflicts: components["schemas"]["BookingConflict"][];
@@ -10228,6 +10299,40 @@ export interface components {
             params: unknown;
             tool_call_id: string;
         };
+        ResultFillCard: {
+            /** @description missing、conflict 时后端拼好的一句问话，照问、一次问齐 */
+            ask?: string;
+            /** @description status 为 choose 时的点选卡片；只给人看 */
+            choices?: components["schemas"]["FillCard"];
+            /** @description conflict 时员工那段时间被什么占了 */
+            detail?: string;
+            /** @description status 为 direct 时交给员工对话直接执行器的低风险目标操作，由对话层消费，不返回给模型 */
+            direct_target?: components["schemas"]["DirectTarget"];
+            /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
+            draft?: components["schemas"]["Draft"];
+            /** @description choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位 */
+            fields?: string[];
+            note?: string;
+            /** @enum {string} */
+            status: "drafted" | "direct" | "choose" | "missing" | "conflict";
+        };
+        ResultStoredFillCard: {
+            /** @description missing、conflict 时后端拼好的一句问话，照问、一次问齐 */
+            ask?: string;
+            /** @description status 为 choose 时的点选卡片；只给人看 */
+            choices?: components["schemas"]["StoredFillCard"];
+            /** @description conflict 时员工那段时间被什么占了 */
+            detail?: string;
+            /** @description status 为 direct 时交给员工对话直接执行器的低风险目标操作，由对话层消费，不返回给模型 */
+            direct_target?: components["schemas"]["DirectTarget"];
+            /** @description status 为 drafted 时是建成的草稿，和起草工具的结果相同 */
+            draft?: components["schemas"]["Draft"];
+            /** @description choose：要员工点选的槽位；missing：缺的槽位；conflict：可以换的槽位 */
+            fields?: string[];
+            note?: string;
+            /** @enum {string} */
+            status: "drafted" | "direct" | "choose" | "missing" | "conflict";
+        };
         RevenueDiagnosis: {
             baseline: components["schemas"]["DiagnosisPeriod"];
             channel_and_refunds: components["schemas"]["ChannelRefundShock"];
@@ -10588,11 +10693,21 @@ export interface components {
             /** @description 这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；第一个岗位换人或没填时，未手工改价的项目重新计价 */
             staff: components["schemas"]["OrderItemStaffInput"][];
         };
+        SetPaidItemStaffChange: {
+            order_item_id: string;
+            /** @description 这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；已结账的单不重新计价 */
+            staff: components["schemas"]["OrderItemStaffInput"][];
+        };
         SetPaidItemStaffInput: {
             order_id: string;
             order_item_id: string;
             /** @description 这个项目全部岗位的员工，整体替换：不改的岗位也要照原样填上，没填的岗位会被清空；已结账的单不重新计价 */
             staff: components["schemas"]["OrderItemStaffInput"][];
+        };
+        SetPaidItemsStaffInput: {
+            /** @description 要改做的项目行，各行全部一次成功或者一次都不改 */
+            items: components["schemas"]["SetPaidItemStaffChange"][];
+            order_id: string;
         };
         SetQueueMembersInput: {
             queue_id: string;
@@ -10852,6 +10967,18 @@ export interface components {
             /** @description 门店名称 */
             name: string;
         };
+        StoredFillCard: {
+            /** @description 点选后还缺的项，要在对话里补 */
+            ask?: string;
+            /** @description 点选后建成的草稿；有它就是已经选过 */
+            draft_id?: string;
+            /** @description 还要点选的槽位；点选完建成草稿后为空 */
+            fields: components["schemas"]["FillField"][];
+            /** @enum {string} */
+            op: "fill_order" | "fill_appointment" | "fill_rotation" | "fill_block" | "fill_checkout" | "fill_order_edit" | "fill_card" | "fill_groupbuy_order";
+            /** @description 出这张卡片的那次工具调用；点选时带回来，找到要更新的卡片 */
+            tool_call_id?: string;
+        };
         StoredValueDay: {
             /** @description 开卡和充值的赠送金 */
             added_bonus: string;
@@ -10949,31 +11076,12 @@ export interface components {
             working_staff_delta: number;
         };
         SubmitFillInput: {
-            /** @description 私约占位卡片上的槽位；op 为 fill_block 时必填 */
-            block?: components["schemas"]["BlockSlots"];
-            /** @description 预约卡片上的槽位，用法同 slots；op 为 fill_appointment 时必填 */
-            booking?: components["schemas"]["AppointmentSlots"];
-            /** @description 卡操作卡片上的槽位；op 为 fill_card 时必填 */
-            card?: components["schemas"]["CardSlots"];
-            /** @description 结账卡片上的槽位；op 为 fill_checkout 时必填 */
-            checkout?: components["schemas"]["CheckoutSlots"];
-            /** @description 团购开单卡片上的槽位；op 为 fill_groupbuy_order 时必填 */
-            groupbuy?: components["schemas"]["GroupbuyOrderSlots"];
-            /** @description 卡片所在的那条 AI 回答；给了就把点选结果记在卡片上，刷新后仍看得到 */
-            message_id?: string;
-            /**
-             * @description 卡片上的填槽位工具
-             * @enum {string}
-             */
-            op: "fill_order" | "fill_appointment" | "fill_rotation" | "fill_block" | "fill_checkout" | "fill_order_edit" | "fill_card" | "fill_groupbuy_order";
-            /** @description 改单卡片上的槽位；op 为 fill_order_edit 时必填 */
-            order_edit?: components["schemas"]["OrderEditSlots"];
-            /** @description 轮牌卡片上的槽位；op 为 fill_rotation 时必填 */
-            rotation?: components["schemas"]["RotationSlots"];
-            /** @description 开单卡片上的槽位，选中的编号已经填进对应路径；op 为 fill_order 时必填 */
-            slots?: components["schemas"]["OrderSlots"];
-            /** @description 卡片的 tool_call_id，和 message_id 一起给 */
-            tool_call_id?: string;
+            message_id: string;
+            /** @description 当前每个待选路径对应的候选编号 */
+            selections: {
+                [key: string]: string;
+            };
+            tool_call_id: string;
         };
         Summary: {
             amount: string;
@@ -11208,6 +11316,8 @@ export interface components {
             threshold: string;
         };
         UpdateCustomerProfileInput: {
+            /** @description 顾客的全部别名；不填为不改，空数组表示清空；和姓名一样的不存 */
+            aliases?: string[];
             /** @description 忌讳，最多 200 字 */
             dislikes?: string;
             /** @enum {string} */
@@ -11250,6 +11360,8 @@ export interface components {
         };
         UpdateItemInput: {
             active: boolean;
+            /** @description 项目的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式名称一样的不存 */
+            aliases?: string[];
             /** @description 能否被预约，新建时不填为可以 */
             bookable?: boolean;
             /** @description 项目类别；不填或 null 表示不归类 */
@@ -11297,6 +11409,8 @@ export interface components {
             name?: string;
         };
         UpdateStaffInput: {
+            /** @description 员工的全部别名；新建时不填为无，修改时不填为不改，空数组表示清空；和正式姓名一样的不存 */
+            aliases?: string[];
             /** @description 级别，不填为不设 */
             level_id?: string;
             /** @description 姓名 */
@@ -12690,6 +12804,39 @@ export interface operations {
             };
         };
     };
+    close_and_seal_day: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseDayInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SealResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     close_day: {
         parameters: {
             query?: never;
@@ -13930,7 +14077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -13963,7 +14110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -13996,7 +14143,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -14029,7 +14176,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -14062,7 +14209,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -14095,7 +14242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -14128,7 +14275,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -14161,7 +14308,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultStoredFillCard"];
                 };
             };
             /** @description Error */
@@ -18267,6 +18414,39 @@ export interface operations {
             };
         };
     };
+    open_appointment_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenAppointmentOrderInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     open_card: {
         parameters: {
             query?: never;
@@ -19224,6 +19404,39 @@ export interface operations {
             };
         };
     };
+    restore_order_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveOrderItemInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     revoke_attendance_approval: {
         parameters: {
             query?: never;
@@ -19785,6 +19998,39 @@ export interface operations {
             };
         };
     };
+    set_paid_items_staff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPaidItemsStaffInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     set_queue_members: {
         parameters: {
             query?: never;
@@ -20035,7 +20281,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FillResult"];
+                    "application/json": components["schemas"]["ResultFillCard"];
                 };
             };
             /** @description Error */

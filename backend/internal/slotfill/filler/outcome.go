@@ -35,20 +35,24 @@ func (o *outcome) miss(path, ask string) {
 }
 
 // unresolved 在有缺项或要点选时返回结果，都确定了返回 nil。缺项优先于点选：有缺的就只返回问话，点选等补齐后再出。
-// card 是这张卡片的工具和槽位，fields 由这里填。
-func (o *outcome) unresolved(card slotfill.FillCard) *FillResult {
+// 只有实际出卡时才序列化工具的槽位。
+func (o *outcome) unresolved(op string, slots any) (*FillResult, error) {
 	if len(o.missing) > 0 {
-		return &FillResult{Status: StatusMissing, Fields: o.missing, Ask: strings.Join(o.asks, "")}
+		return &FillResult{Status: StatusMissing, Fields: o.missing, Ask: strings.Join(o.asks, "")}, nil
 	}
 	if len(o.fields) == 0 {
-		return nil
+		return nil, nil
 	}
 	paths := make([]string, len(o.fields))
 	for i, field := range o.fields {
 		paths[i] = field.Path
 	}
-	card.Fields = o.fields
-	return &FillResult{Status: StatusChoose, Fields: paths, Note: chooseNote, Choices: &card}
+	payload, err := json.Marshal(slots)
+	if err != nil {
+		return nil, err
+	}
+	card := slotfill.StoredFillCard{FillCard: slotfill.FillCard{Op: op, Fields: o.fields}, Payload: payload}
+	return &FillResult{Status: StatusChoose, Fields: paths, Note: chooseNote, Choices: &card}, nil
 }
 
 // newCustomerHint 是开单、新建预约找不到顾客时问话的后半句；改约不能建新客，不提新客。

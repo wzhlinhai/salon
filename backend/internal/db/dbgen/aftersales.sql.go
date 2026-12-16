@@ -665,6 +665,37 @@ func (q *Queries) OrderRefundableBase(ctx context.Context, arg OrderRefundableBa
 	return amount, err
 }
 
+const ordersWithApprovedRefundAftersale = `-- name: OrdersWithApprovedRefundAftersale :many
+SELECT DISTINCT order_id FROM aftersales
+WHERE store_id=$1 AND order_id=ANY($2::uuid[])
+ AND status='approved' AND type IN ('partial_refund','full_refund')
+`
+
+type OrdersWithApprovedRefundAftersaleParams struct {
+	StoreID  uuid.UUID
+	OrderIds []uuid.UUID
+}
+
+func (q *Queries) OrdersWithApprovedRefundAftersale(ctx context.Context, arg OrdersWithApprovedRefundAftersaleParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, ordersWithApprovedRefundAftersale, arg.StoreID, arg.OrderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var order_id uuid.UUID
+		if err := rows.Scan(&order_id); err != nil {
+			return nil, err
+		}
+		items = append(items, order_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const priorAftersalePerformanceReversals = `-- name: PriorAftersalePerformanceReversals :many
 SELECT p.reverses_id,COALESCE(sum(p.paid_amount),0)::text AS paid,COALESCE(sum(p.commission_paid_amount),0)::text AS commission_paid,COALESCE(sum(p.amount),0)::text AS amount,COALESCE(sum(p.commission_amount),0)::text AS commission_amount
 FROM performance_entries p JOIN aftersales a ON a.tenant_id=p.tenant_id AND a.id=p.aftersale_id

@@ -6,7 +6,6 @@ import { expectTexts, loginOwner } from './fixtures/ui'
 // e2e 环境不开 AI，卡片造不出来：对话用模拟的；解析、点选提交和起草的规则由后端测试管。
 
 const conversationID = '00000000-0000-4000-8000-00000000c615'
-const slots = { customer: { text: '王姐' }, items: [{ item: { text: '剪发', id: 'item-cut' }, staff: [{ who: { text: '阿峰', id: 'staff-feng' } }] }] }
 const field = {
   path: 'customer', text: '王姐',
   candidates: [{ id: 'cust-1', label: '王姐 138****0001' }, { id: 'cust-2', label: '王姐 138****0002', hint: '别名' }]
@@ -28,7 +27,7 @@ function orderMessages(picked: boolean) {
       id: 'm2',
       created_at: minutesAgo(1),
       drafts: picked ? [draft()] : [],
-      choices: [{ tool_call_id: 'call_fill', op: 'fill_order', slots, fields: picked ? [] : [field], ...(picked ? { draft_id: 'draft-1' } : {}) }]
+      choices: [{ tool_call_id: 'call_fill', op: 'fill_order', fields: picked ? [] : [field], ...(picked ? { draft_id: 'draft-1' } : {}) }]
     })
   ]
 }
@@ -78,19 +77,18 @@ test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡�
   await expect(panel.getByTestId('draft-card')).toContainText('草稿 · 待确认')
   await expect(panel.getByTestId('draft-confirm')).toHaveText('确认开单')
   await expect(panel.getByTestId('ai-action')).toHaveCount(0)
-  const want = { op: 'fill_order', message_id: 'm2', tool_call_id: 'call_fill', slots: { ...slots, customer: { text: '王姐', id: 'cust-2' } } }
+  const want = { message_id: 'm2', tool_call_id: 'call_fill', selections: { customer: 'cust-2' } }
   expect(bodies).toEqual([want, want])
 })
 
 const apptConversationID = '00000000-0000-4000-8000-0000000a0615'
-const booking = { appointment: { text: '王姐的预约' }, customer: { text: '王姐', id: 'cust-1' }, starts_at: '2026-12-14T15:00:00+08:00' }
 const apptField = {
   path: 'appointment', text: '王姐的预约', question: '改哪一个预约？',
   candidates: [{ id: 'appt-1', label: '12月13日 10:00 阿峰', hint: '剪发' }, { id: 'appt-2', label: '12月13日 16:00 小李' }]
 }
 const conflictAsk = '小李 12月14日 15:00–16:00 已有预约，换个时间还是换人？'
 
-test('改约时顾客有几个预约，点选哪一个后带着预约编号交 booking；改到的时段被占时卡片照问换时间还是换人', async ({ page }) => {
+test('改约时顾客有几个预约，点选哪一个后提交预约编号；改到的时段被占时卡片照问换时间还是换人', async ({ page }) => {
   let submitted = false
   const bodies: unknown[] = []
   await mockAiConversation(page, {
@@ -102,8 +100,7 @@ test('改约时顾客有几个预约，点选哪一个后带着预约编号交 b
         id: 'a2',
         created_at: minutesAgo(1),
         choices: [{
-          tool_call_id: 'call_appt', op: 'fill_appointment', slots: {},
-          booking: submitted ? { ...booking, appointment: { text: '王姐的预约', id: 'appt-2' } } : booking,
+          tool_call_id: 'call_appt', op: 'fill_appointment',
           fields: submitted ? [] : [apptField], ...(submitted ? { ask: conflictAsk } : {})
         }]
       })
@@ -128,5 +125,29 @@ test('改约时顾客有几个预约，点选哪一个后带着预约编号交 b
   await options.nth(1).click()
   await expect(card).toHaveAttribute('data-state', 'ask')
   await expect(card.getByTestId('ai-choice-ask')).toContainText(conflictAsk)
-  expect(bodies).toEqual([{ op: 'fill_appointment', message_id: 'a2', tool_call_id: 'call_appt', booking: { ...booking, appointment: { text: '王姐的预约', id: 'appt-2' } } }])
+  expect(bodies).toEqual([{ message_id: 'a2', tool_call_id: 'call_appt', selections: { appointment: 'appt-2' } }])
+})
+
+test('开卡选卡类型只提交路径和编号', async ({ page }) => {
+  await mockAiConversation(page, {
+    id: conversationID,
+    title: '开会员卡',
+    messages: () => [
+      mockAiMessage('user', '开会员卡', { id: 'c1', created_at: minutesAgo(2) }),
+      mockAiMessage('assistant', '请选择卡类型', {
+        id: 'c2',
+        created_at: minutesAgo(1),
+        choices: [{
+          tool_call_id: 'call_card', op: 'fill_card',
+          fields: [{ path: 'card_type', text: '会员卡', candidates: [{ id: 'gold', label: '金卡' }, { id: 'silver', label: '银卡' }] }]
+        }]
+      })
+    ]
+  })
+  await page.route('**/api/ops/submit_fill', route => route.fulfill({ json: { status: 'drafted' } }))
+  await loginOwner(page)
+  const panel = await openAiConversation(page, '开会员卡')
+  const request = page.waitForRequest('**/api/ops/submit_fill')
+  await panel.getByTestId('ai-choice-option').filter({ hasText: '银卡' }).click()
+  expect((await request).postDataJSON()).toEqual({ message_id: 'c2', tool_call_id: 'call_card', selections: { card_type: 'silver' } })
 })

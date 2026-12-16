@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -248,15 +249,9 @@ func ScheduleFollowUp(ctx context.Context, q *dbgen.Queries, now time.Time, inbo
 	})
 }
 
-// CancelFollowUps 取消一个对象在这个收件箱里所有 scheduled 的跟进。
+// CancelFollowUps 转发到收件箱事件接缝。
 func CancelFollowUps(ctx context.Context, q *dbgen.Queries, inbox dbgen.AiInbox, subject Subject) error {
-	if subject.Empty() || !subject.Valid() {
-		return ErrInvalidEvent
-	}
-	kind, id := subjectColumns(subject)
-	return q.CancelFollowUpTimers(ctx, dbgen.CancelFollowUpTimersParams{
-		StoreID: inbox.StoreID, InboxID: inbox.ID, SubjectKind: kind, SubjectID: id,
-	})
+	return inboxevent.CancelFollowUps(ctx, q, inbox, subject)
 }
 
 // SchedulePeriodic 按 periodic_key 建或更新一个周期定时器。

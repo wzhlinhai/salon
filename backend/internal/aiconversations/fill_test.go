@@ -60,9 +60,10 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 	if card["tool_call_id"] != "call_fill" || card["draft_id"] != nil || len(card["fields"].([]any)) != 1 {
 		t.Fatal(card)
 	}
-	slots := card["slots"].(map[string]any)
-	slots["customer"].(map[string]any)["id"] = picked
-	args := map[string]any{"op": "fill_order", "slots": slots, "message_id": answer["id"], "tool_call_id": "call_fill"}
+	if len(card) != 3 {
+		t.Fatalf("private card fields: %v", card)
+	}
+	args := map[string]any{"selections": map[string]string{"customer": picked}, "message_id": answer["id"], "tool_call_id": "call_fill"}
 	done := call(t, s, s.Owner, "submit_fill", args).Body
 	if done["status"] != "drafted" {
 		t.Fatal(done)
@@ -82,13 +83,13 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 		t.Fatal(r)
 	}
 	// 卡片编号对不上这条回答里的任何卡片。
-	wrong := map[string]any{"op": args["op"], "slots": args["slots"], "message_id": args["message_id"], "tool_call_id": "call_other"}
+	wrong := map[string]any{"selections": args["selections"], "message_id": args["message_id"], "tool_call_id": "call_other"}
 	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", wrong); r.Status != 409 || r.Body["detail"] != "这条回答里没有这张点选卡片" {
 		t.Fatal(r)
 	}
 	_, other := s.Hire("前台甲", "003", "front", s.Role("前台"))
 	args["message_id"] = answer["id"]
-	if r := s.HTTPWithToken(t, other, "submit_fill", args); r.Status != 404 {
+	if r := s.HTTPWithToken(t, other, "submit_fill", args); r.Status != 404 || r.Detail() != "not found" {
 		t.Fatal(r)
 	}
 	// 只有助手的回答能挂卡片：拿员工自己那条提问的编号来交也找不到。
@@ -100,11 +101,11 @@ func TestFillOrderCardOnAnswerThenSubmit(t *testing.T) {
 	if args["message_id"] == answer["id"] {
 		t.Fatal(last)
 	}
-	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 {
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 || r.Detail() != "not found" {
 		t.Fatal(r)
 	}
 	args["message_id"] = uuid.New()
-	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 {
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", args); r.Status != 404 || r.Detail() != "not found" {
 		t.Fatal(r)
 	}
 }
@@ -136,15 +137,15 @@ func TestFillAppointmentCardOnAnswerThenSubmit(t *testing.T) {
 	if card["op"] != "fill_appointment" || len(card["fields"].([]any)) != 1 {
 		t.Fatal(card)
 	}
-	booked := card["booking"].(map[string]any)
-	booked["customer"].(map[string]any)["id"] = picked
-	args := map[string]any{"op": "fill_appointment", "booking": booked, "message_id": answer["id"], "tool_call_id": "call_appt"}
-	// 拿开单的工具交这张预约卡片：不是它出的。
-	wrong := map[string]any{"op": "fill_order", "slots": map[string]any{}, "message_id": answer["id"], "tool_call_id": "call_appt"}
-	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", wrong); r.Status != 409 || r.Body["detail"] != "这张点选卡片不是这个工具出的" {
+	if len(card) != 3 {
+		t.Fatalf("private card fields: %v", card)
+	}
+	args := map[string]any{"selections": map[string]string{"customer": picked}, "message_id": answer["id"], "tool_call_id": "call_appt"}
+	// 客户端不能用另外一个工具替换卡片的授权。
+	wrong := map[string]any{"op": "fill_order", "message_id": answer["id"], "tool_call_id": "call_appt", "selections": args["selections"]}
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", wrong); r.Status != 422 || r.Detail() != "validation failed" {
 		t.Fatal(r)
 	}
-
 	blocking := call(t, s, s.Owner, "create_appointment", map[string]any{"customer_id": other, "staff_id": feng, "starts_at": start}).Body["id"]
 	if done := call(t, s, s.Owner, "submit_fill", args).Body; done["status"] != "conflict" || done["draft"] != nil {
 		t.Fatal(done)
@@ -177,13 +178,14 @@ func TestFillAppointmentCardOnAnswerThenSubmit(t *testing.T) {
 	}
 
 	call(t, s, s.Owner, "cancel_appointment", map[string]any{"id": blocking, "reason": "顾客取消"})
+	args["selections"] = map[string]string{}
 	done := call(t, s, s.Owner, "submit_fill", args).Body
 	if done["status"] != "drafted" || done["draft"].(map[string]any)["operation"] != "create_appointment" {
 		t.Fatal(done)
 	}
 	answer = lastAnswer(t, s, body["conversation_id"])
 	card = answer["choices"].([]any)[0].(map[string]any)
-	if card["draft_id"] != done["draft"].(map[string]any)["id"] || card["booking"].(map[string]any)["customer"].(map[string]any)["id"] != picked {
+	if card["draft_id"] != done["draft"].(map[string]any)["id"] || done["draft"].(map[string]any)["params"].(map[string]any)["customer_id"] != picked {
 		t.Fatal(card)
 	}
 }

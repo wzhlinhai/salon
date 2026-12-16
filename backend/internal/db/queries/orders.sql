@@ -65,6 +65,9 @@ SELECT EXISTS (
 -- name: RemoveOrderItem :exec
 UPDATE order_items SET removed_at=clock_timestamp(), removed_by=$2 WHERE id=$1;
 
+-- name: RestoreOrderItem :exec
+UPDATE order_items SET removed_at=NULL, removed_by=NULL WHERE id=$1;
+
 -- name: SetOrderItemStaff :exec
 UPDATE order_item_positions SET staff_id=$3 WHERE order_item_id=$1 AND slot=$2;
 
@@ -126,6 +129,11 @@ SELECT * FROM order_staff_changes WHERE store_id=$1 AND order_id=ANY(sqlc.arg(or
 SELECT EXISTS(
  SELECT 1 FROM aftersales WHERE store_id=sqlc.arg(store_id) AND order_id=sqlc.arg(order_id) AND status IN ('pending','approved')
 )::boolean AS exists;
+
+-- name: OrdersWithBlockingAftersale :many
+SELECT DISTINCT order_id FROM aftersales
+WHERE store_id=sqlc.arg(store_id) AND order_id=ANY(sqlc.arg(order_ids)::uuid[])
+ AND status IN ('pending','approved');
 
 -- name: ListOrderVoids :many
 SELECT * FROM order_voids WHERE store_id=$1 AND order_id=ANY(sqlc.arg(order_ids)::uuid[]);

@@ -801,12 +801,14 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
     const { id } = route.request().postDataJSON() as { id: string }
     await route.fulfill({ json: id === waiting.id ? waiting : current })
   })
-  const completes: unknown[] = []
-  await page.route('**/api/ops/complete_appointment', async (route) => {
-    const body = route.request().postDataJSON() as { id: string, order_id: string }
-    completes.push(body)
-    current = appointment(current.id, 'completed', body.order_id)
-    await route.fulfill({ json: current })
+  const arrivals: unknown[] = []
+  await page.route('**/api/ops/open_appointment_order', async (route) => {
+    const body = route.request().postDataJSON() as { appointment_id: string, customer_id: string, gender: string, designated: boolean, items: unknown[] }
+    arrivals.push(body)
+    // 预约是假的，单仍然用真的开单接口建出来；真实后端会在同一事务里完成预约，这里只把假预约改画成已完成。
+    const order = await api<{ id: string }>(token, 'open_order', { customer_id: body.customer_id, gender: body.gender, designated: body.designated, items: body.items })
+    current = appointment(current.id, 'completed', order.id)
+    await route.fulfill({ json: order })
   })
 
   await loginOwner(page, '/bookings')
@@ -828,10 +830,11 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(dialog.getByText('补录手工单')).toHaveCount(0)
   // 前台再派一位助理进剪发的助理格：她在同一张单上，预约页她那一列照样画到店占用。
   await choose(page, dialog, '项目1岗位1员工', new RegExp(`^${helper.name}(，|$)`))
-  const opened = page.waitForResponse(r => r.url().endsWith('/api/ops/open_order'))
+  const opened = page.waitForResponse(r => r.url().endsWith('/api/ops/open_appointment_order'))
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   const response = await opened
   expect(response.request().postDataJSON()).toMatchObject({
+    appointment_id: 'arrive-1',
     customer_id: customer.id,
     items: [
       { item_id: cut.id, staff: [{ slot: 1, staff_id: helper.id }, { slot: 2, staff_id: staff.id }] },
@@ -840,7 +843,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   })
   const order = await response.json() as { id: string }
   await expect(page.getByText('已开单，预约已挂上这张单').first()).toBeVisible()
-  expect(completes).toEqual([{ id: 'arrive-1', order_id: order.id }])
+  expect(arrivals).toHaveLength(1)
   await expect(page.getByTestId('selected-order')).toContainText(cut.name)
 
   // 回预约页：这条预约在做，旁边不再叠一块到店占用；详情里一点去收银这张单。

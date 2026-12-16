@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 单据（设计审查 P1-12）：按营业日查已结和已撤的单。能不能换人、撤单按角色的时间窗口（角色页可改，不写死），
-// 和后端 checkEdit 同一条规则（utils/orderGrant.ts）。封了账的营业日不能撤单；换服务人员后端照样允许，
-// 冲回和改记都落在今天、不动封了账的那天（set_paid_item_staff），所以这里也不拦。改项目、改价后端还不支持，不出现。
+// 单据（设计审查 P1-12）：按营业日查已结和已撤的单。能不能换人、撤单直接读后端算好的 actions，
+// 页面不再复刻权限窗口或封账规则。封了账的营业日不能撤单，但换服务人员的冲回和改记记在今天。
 definePageMeta({ permission: 'order.create', title: '单据', art: 'spike' })
 
 type Order = components['schemas']['Order']
@@ -14,7 +13,6 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/
 const api = useApi()
 const route = useRoute()
 const router = useRouter()
-const { me, can, grant } = useMe()
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
 const roster = useCustomerRoster()
 
@@ -47,7 +45,6 @@ function setQuery(patch: Record<string, string | undefined>) {
 
 const orders = ref<Order[]>([])
 const total = ref(0)
-const sealedThrough = ref<string | null>(null)
 const staffItems = ref<{ label: string, value: string }[]>([])
 // 页面上这批单是按哪个日期、状态、页读的：换了条件读失败时，不把上一批留在新条件下面。
 const loadedKey = ref('')
@@ -55,19 +52,17 @@ const todayFailed = ref('')
 
 // 顾客名和单一起出来，不先写「顾客」再换。
 async function fetchOrders() {
-  const result = await api.POST('/api/ops/list_orders', { body: { business_date: date.value, status: status.value, limit: PAGE, offset: (page.value - 1) * PAGE } })
+  const result = await api.POST('/api/ops/list_orders', { body: { business_date: date.value, status: status.value, limit: PAGE, offset: (page.value - 1) * PAGE, include_actions: true } })
   if (result.data) await roster.resolve(result.data.items.map(o => o.customer_id))
   return result
 }
 
-// 没有日结权限读不到封账日；这种角色（发型师）的窗口只有当天，当天不会已经封账，撤单后端也会拦。
 const pageLoad = usePageLoad({
   fetch: () => [
     fetchOrders(),
-    api.POST('/api/ops/list_staff_options', { body: {} }),
-    can('closing.daily') ? api.POST('/api/ops/list_day_closes', { body: { date_from: date.value, date_to: date.value } }) : null
+    api.POST('/api/ops/list_staff_options', { body: {} })
   ],
-  apply: ([list, staff, closes]) => {
+  apply: ([list, staff]) => {
     if (!list?.data || !staff?.data) return
     // 翻到最后一页之后（网址里手写的页码、或别处撤了单）：回第一页。
     if (!list.data.items.length && list.data.total && page.value > 1) {
@@ -77,7 +72,6 @@ const pageLoad = usePageLoad({
     orders.value = list.data.items
     total.value = list.data.total
     staffItems.value = staff.data.staff.map(s => ({ label: s.name, value: s.id }))
-    sealedThrough.value = closes?.data?.sealed_through ?? null
     loadedKey.value = queryKey.value
   },
   hasData: () => loadedKey.value === queryKey.value,
@@ -106,16 +100,6 @@ watch(queryKey, () => {
 })
 
 const ready = computed(() => loadedKey.value === queryKey.value)
-const sealed = computed(() => ready.value && !!sealedThrough.value && date.value <= sealedThrough.value)
-
-function mayChange(permission: string, order: Order) {
-  return mayChangeOrder(grant(permission), order, today.value, me.value?.staff.id)
-}
-
-function mayVoid(order: Order) {
-  if (sealedThrough.value && order.business_date <= sealedThrough.value) return false
-  return mayChange('order.void', order)
-}
 
 function customerName(id: string) {
   return roster.label(id, '顾客')
@@ -170,15 +154,12 @@ const emptyTitle = computed(() => {
         <DateInput v-model="date" :max="today" size="sm" aria-label="营业日" class="ms-2 w-36" />
         <ViewTabs v-model="status" :items="statusTabs" label="单据状态" class="ms-auto" />
       </div>
-      <p v-if="sealed" class="text-sm text-muted" data-testid="orders-sealed">这天已封账，不能撤单；换服务人员的话，业绩改动记在今天。</p>
 
       <ListView :loading="!ready && !pageLoad.error.value" :error="pageLoad.error.value" :empty="!ready || !orders.length" error-title="单据没读出来" :empty-title="emptyTitle" @retry="pageLoad.load">
         <div class="border-y border-default" :class="pageLoad.loading.value && 'opacity-60'">
           <SettledOrders
             :orders="orders"
             :customer-name="customerName"
-            :can-void="mayVoid"
-            :can-change-staff="o => mayChange('order.edit', o)"
             :staff-items="staffItems"
             :staff-name="staffName"
             @changed="pageLoad.load"

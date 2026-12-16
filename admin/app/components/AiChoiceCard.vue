@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AppointmentSlots, FillCard, OrderSlots } from '~/utils/fillCard'
+import type { FillCard } from '~/utils/fillCard'
 
 // AI 开单、约人、改约时后端认不准的地方（重名顾客、几个像的项目或员工、新顾客不知男女、顾客有几个预约）画成一张点选卡片（工单 #615）：
 // 每个要选的槽位一行问句，下面列候选；每行都选好就提交（submit_fill），起好的草稿挂到这条回答下面，卡片收成一行。
@@ -20,32 +20,13 @@ watch(() => props.card, () => {
   picked.value = {}
 })
 
-// 把每行选中的编号填回槽位：开单卡片交 slots，预约卡片交 booking；路径对不上就不提交。
-function orderBody(): { slots: OrderSlots } | null {
-  let slots: OrderSlots | null = props.card.slots
-  for (const field of props.card.fields) {
-    slots = slots && applyChoice(slots, field.path, picked.value[field.path]!)
-  }
-  return slots && { slots }
-}
-
-function bookingBody(): { booking: AppointmentSlots } | null {
-  let booking: AppointmentSlots | null = props.card.booking ?? null
-  for (const field of props.card.fields) {
-    booking = booking && applyBookingChoice(booking, field.path, picked.value[field.path]!)
-  }
-  return booking && { booking }
-}
-
 async function choose(path: string, id: string) {
   if (submitting.value) return
   picked.value = { ...picked.value, [path]: id }
   if (props.card.fields.some(field => !picked.value[field.path])) return
-  const chosen = props.card.op === 'fill_appointment' ? bookingBody() : orderBody()
-  if (!chosen) return
   await submitAction.post(
     () => api.POST('/api/ops/submit_fill', {
-      body: { op: props.card.op, ...chosen, message_id: props.messageId, tool_call_id: props.card.tool_call_id ?? '' }
+      body: { selections: picked.value, message_id: props.messageId, tool_call_id: props.card.tool_call_id ?? '' }
     }),
     async (data) => {
       if (data.status === 'drafted') void loadDrafts()

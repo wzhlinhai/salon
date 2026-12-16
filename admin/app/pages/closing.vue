@@ -240,6 +240,8 @@ const primaryLabel = computed(() => {
   if (needsClose.value) return canSeal(date.value) ? '确认并封账' : '确认日结'
   return canSeal(date.value) ? '封账' : ''
 })
+// 能一起封账时也给一个只保存日结的次要入口，不想马上封账的人不必走「确认并封账」。
+const canSaveOnly = computed(() => needsClose.value && !emptyDayDraft.value && canSeal(date.value))
 
 // 数没读回来前不判断，免得首次进来先描边、读回来再变实心闪一下。
 const quietSeal = computed(() => !!figures.value && !needsClose.value && !business.value)
@@ -251,12 +253,20 @@ async function primary() {
   if (busy.value || !primaryLabel.value) return
   const day = date.value
   const saveOnly = emptyDayDraft.value
+  // 「确认并封账」把日结和封账一起提交；失败时不留下单独日结。先弹确认，点封账才写。
+  const together = !saveOnly && needsClose.value && canSeal(day)
+  if (together) {
+    if (!validateActuals()) return
+    openSeal()
+    return
+  }
   if (needsClose.value && !(await saveClose())) return
   // 存日结时换了日子，就不弹封账了，免得封错天。
   if (!saveOnly && date.value === day && canSeal(day)) openSeal()
 }
 
-async function saveClose() {
+// validateActuals 检查实点金额是否都已填且格式正确；不合格时把焦点移到第一格。
+function validateActuals() {
   let firstInvalid: Method | '' = ''
   actualFieldErrors.clear()
   for (const line of onSite.value) {
@@ -270,6 +280,11 @@ async function saveClose() {
     actualFieldErrors.focus(closeTable.value, firstInvalid)
     return false
   }
+  return true
+}
+
+async function saveClose() {
+  if (!validateActuals()) return false
   const day = date.value
   const current = loadAction.hold()
   return !!(await closeAction.run(async () => {
@@ -332,20 +347,36 @@ function offText(differences: components['schemas']['MethodDifference'][]) {
 // 封账确认。
 const sealForm = useModalForm()
 const sealDate = ref('')
+// 这次封账是否连同还没有保存的日结一起提交。
+const sealWithClose = ref(false)
 
 function openSeal() {
   sealForm.begin(() => {
     sealDate.value = date.value
+    sealWithClose.value = needsClose.value && !emptyDayDraft.value && canSeal(date.value)
   })
 }
 
 function saveSeal() {
-  if (busy.value || !figures.value || needsClose.value || sealDate.value !== date.value || !canSeal(date.value)) return
+  if (busy.value || !figures.value || sealDate.value !== date.value || !canSeal(date.value)) return
+  const together = sealWithClose.value
+  if (together && !validateActuals()) return
   void sealForm.post(
-    () => api.POST('/api/ops/seal_day', { body: { date: sealDate.value } }),
+    () => together
+      ? api.POST('/api/ops/close_and_seal_day', {
+          body: {
+            date: sealDate.value,
+            cash_counted: actual.cash.trim(),
+            unionpay_actual: actual.unionpay.trim(),
+            wechat_actual: actual.wechat.trim(),
+            alipay_actual: actual.alipay.trim(),
+            note: note.value.trim() || undefined
+          }
+        })
+      : api.POST('/api/ops/seal_day', { body: { date: sealDate.value } }),
     async () => {
       sealForm.open.value = false
-      toast.add({ title: `已封账，${sealDate.value} 及之前的账目已锁定`, color: 'success' })
+      toast.add({ title: together ? `已日结并封账，${sealDate.value} 及之前的账目已锁定` : `已封账，${sealDate.value} 及之前的账目已锁定`, color: 'success' })
       await load()
     }
   )
@@ -387,6 +418,7 @@ function saveUnseal() {
 <template>
   <div class="space-y-6">
     <PageActions>
+      <UButton v-if="canSaveOnly" color="neutral" variant="ghost" :loading="closing" :disabled="loading" @click="saveClose">仅保存日结</UButton>
       <!-- 没营业的日子只剩「封账」这一步：照样要封（封账一天接一天），但不是这页的要紧事，退成描边。 -->
       <UButton v-if="primaryLabel" :color="quietSeal ? 'neutral' : 'primary'" :variant="quietSeal ? 'outline' : 'solid'" :loading="closing" :disabled="loading" @click="primary">{{ primaryLabel }}</UButton>
     </PageActions>
@@ -527,8 +559,9 @@ function saveUnseal() {
       <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差，没日结或日结后又变了就写出来。 -->
       <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
         <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
+        <p v-if="sealWithClose" class="text-ink-orange">点「封账」会先保存当前填写的实点和备注为日结，再立即封账；哪一步没成功，日结也不会留下。</p>
         <!-- empty-state-exempt: 日结结论里的一句，跟上下两句并列 -->
-        <p v-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
+        <p v-else-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
         <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
         <template v-else>
           <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>

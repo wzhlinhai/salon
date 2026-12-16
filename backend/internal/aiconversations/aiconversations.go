@@ -531,83 +531,17 @@ func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message,
 
 // selectedSlotsContext 从助手消息的点选卡片里提取已选定但尚未起草（缺项/冲突）的去标识编号，绝不带顾客姓名或手机号。
 func selectedSlotsContext(raw []byte) string {
-	var cards []slotfill.FillCard
+	var cards []json.RawMessage
 	if json.Unmarshal(raw, &cards) != nil {
 		return ""
 	}
 	var parts []string
-	for _, c := range cards {
-		if c.DraftID != nil || c.Ask == "" {
+	for _, raw := range cards {
+		c, err := slotfill.DecodeCard(raw)
+		if err != nil || c.DraftID != nil || c.Ask == "" {
 			continue
 		}
-		ids := map[string]string{}
-		switch c.Op {
-		case slotfill.OpFillOrder:
-			if c.Slots.Customer != nil && c.Slots.Customer.ID != nil {
-				ids["customer_id"] = c.Slots.Customer.ID.String()
-			}
-			if c.Slots.Gender != "" {
-				ids["gender"] = c.Slots.Gender
-			}
-		case slotfill.OpFillAppointment:
-			if c.Booking != nil {
-				if c.Booking.Customer != nil && c.Booking.Customer.ID != nil {
-					ids["customer_id"] = c.Booking.Customer.ID.String()
-				}
-				if c.Booking.Staff != nil && c.Booking.Staff.ID != nil {
-					ids["staff_id"] = c.Booking.Staff.ID.String()
-				}
-				if c.Booking.Appointment != nil && c.Booking.Appointment.ID != nil {
-					ids["appointment_id"] = c.Booking.Appointment.ID.String()
-				}
-			}
-		case slotfill.OpFillCheckout:
-			if c.Checkout != nil {
-				if c.Checkout.OrderID != nil {
-					ids["order_id"] = c.Checkout.OrderID.String()
-				}
-				if c.Checkout.Customer != nil && c.Checkout.Customer.ID != nil {
-					ids["customer_id"] = c.Checkout.Customer.ID.String()
-				}
-			}
-		case slotfill.OpFillOrderEdit:
-			if c.OrderEdit != nil {
-				if c.OrderEdit.OrderID != nil {
-					ids["order_id"] = c.OrderEdit.OrderID.String()
-				}
-				if c.OrderEdit.Item != nil && c.OrderEdit.Item.ID != nil {
-					if c.OrderEdit.Action == "add_item" {
-						ids["item_id"] = c.OrderEdit.Item.ID.String()
-					} else {
-						ids["order_item_id"] = c.OrderEdit.Item.ID.String()
-					}
-				}
-			}
-		case slotfill.OpFillCard:
-			if c.Card != nil {
-				if c.Card.Customer != nil && c.Card.Customer.ID != nil {
-					ids["customer_id"] = c.Card.Customer.ID.String()
-				}
-				if c.Card.Card != nil && c.Card.Card.ID != nil {
-					ids["card_id"] = c.Card.Card.ID.String()
-				}
-				if c.Card.CardType != nil && c.Card.CardType.ID != nil {
-					ids["card_type_id"] = c.Card.CardType.ID.String()
-				}
-			}
-		case slotfill.OpFillGroupbuyOrder:
-			if c.Groupbuy != nil {
-				if c.Groupbuy.Redemption != nil && c.Groupbuy.Redemption.ID != nil {
-					ids["redemption_id"] = c.Groupbuy.Redemption.ID.String()
-				}
-				if c.Groupbuy.Deal != nil && c.Groupbuy.Deal.ID != nil {
-					ids["deal_id"] = c.Groupbuy.Deal.ID.String()
-				}
-				if c.Groupbuy.Customer != nil && c.Groupbuy.Customer.ID != nil {
-					ids["customer_id"] = c.Groupbuy.Customer.ID.String()
-				}
-			}
-		}
+		ids := c.SelectedIDs()
 		if len(ids) == 0 {
 			continue
 		}

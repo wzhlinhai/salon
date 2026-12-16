@@ -2,14 +2,12 @@
 import type { components } from '~/utils/api'
 
 // 已结、已撤单的明细行：收银页「今日已结」和单据页共用。撤单、改做的人、收款记录都在行里；
-// 能不能改由页面按权限窗口和封账判断后传进来，改完通知页面重读。
+// 能不能改直接读后端在单据列表里算好的 actions，改完通知页面重读。
 type Order = components['schemas']['Order']
 type OrderItem = components['schemas']['OrderItem']
 const props = defineProps<{
   orders: Order[]
   customerName: (id: string) => string
-  canVoid: (order: Order) => boolean
-  canChangeStaff: (order: Order) => boolean
   staffItems: { label: string, value: string }[]
   staffName: (id: string | null | undefined) => string
 }>()
@@ -113,20 +111,17 @@ async function submitStaff() {
     return
   }
   await staffForm.save(async (current) => {
-    let changed = false
-    for (const item of items) {
-      const staff = item.positions
+    const changes = items.map(item => ({
+      order_item_id: item.id,
+      staff: item.positions
         .map(p => ({ slot: p.slot, staff_id: draft.value[item.id]?.[p.slot] ?? '' }))
         .filter(p => p.staff_id)
-      const { data, error } = await api.POST('/api/ops/set_paid_item_staff', { body: { order_id: order.id, order_item_id: item.id, staff } })
-      if (!current()) return
-      if (!data) {
-        toast.add({ title: `${item.item_name}：${errorText(error)}`, color: 'error' })
-        // 前面已改成功的项目刷新出来，弹窗留着让用户看清哪一项没改成。
-        if (changed) emit('changed')
-        return
-      }
-      changed = true
+    }))
+    const { data, error } = await api.POST('/api/ops/set_paid_items_staff', { body: { order_id: order.id, items: changes } })
+    if (!current()) return
+    if (!data) {
+      toast.add({ title: errorText(error), color: 'error' })
+      return
     }
     staffOpen.value = false
     toast.add({ title: '已更换服务人员，业绩和提成已重算', color: 'success' })
@@ -225,8 +220,8 @@ async function submitVoid() {
       <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
       <span class="me-auto truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
       <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
-      <UButton v-if="order.status === 'paid' && canChangeStaff(order)" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
-      <UButton v-if="order.status === 'paid' && canVoid(order)" size="sm" color="error" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+      <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+      <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
     </div>
     <p v-if="order.void" class="mt-0.5 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
     <p v-for="change in order.staff_changes" :key="change.id" class="mt-0.5 truncate text-meta text-muted" :title="changeText(order, change)">

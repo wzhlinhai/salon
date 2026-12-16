@@ -95,3 +95,65 @@ func TestItemResolveStaysInOwnStore(t *testing.T) {
 		}
 	}
 }
+
+func TestItemSaveSavesAliasesAtomically(t *testing.T) {
+	s := open(t)
+	in := input("测试烫发")
+	in["aliases"] = []string{"大波浪"}
+	a := s.call("create_item", in, 200)
+	if strings.Join(toStrings(a["aliases"]), "|") != "大波浪" {
+		t.Fatalf("create item aliases = %v", a["aliases"])
+	}
+	b := s.call("create_item", input("测试剪发"), 200)
+	s.call("set_item_aliases", map[string]any{"id": b["id"], "aliases": []string{"已占名"}}, 200)
+	find := func(id string) map[string]any {
+		s.t.Helper()
+		for _, raw := range s.call("list_items", map[string]any{}, 200)["items"].([]any) {
+			item := raw.(map[string]any)
+			if item["id"] == id {
+				return item
+			}
+		}
+		s.t.Fatalf("item %s not found", id)
+		return nil
+	}
+
+	update := input("改名烫发")
+	update["id"] = a["id"]
+	update["active"] = true
+	update["aliases"] = []string{"微波浪"}
+	saved := s.call("update_item", update, 200)
+	if saved["name"] != "改名烫发" || strings.Join(toStrings(saved["aliases"]), "|") != "微波浪" {
+		t.Fatal(saved)
+	}
+	// 不传 aliases 时只改项目，不动已有别名。
+	update["name"] = "再改名烫发"
+	delete(update, "aliases")
+	kept := s.call("update_item", update, 200)
+	if strings.Join(toStrings(kept["aliases"]), "|") != "微波浪" {
+		t.Fatal(kept)
+	}
+	// 撞上别人已用的别名时项目名称和原别名都回滚。
+	update["name"] = "不应保存"
+	update["aliases"] = []string{"已占名"}
+	r := s.call("update_item", update, 409)
+	if r["detail"] != "别名「已占名」已被另一个项目用了" {
+		t.Fatal(r)
+	}
+	still := find(a["id"].(string))
+	if still["name"] != "再改名烫发" || strings.Join(toStrings(still["aliases"]), "|") != "微波浪" {
+		t.Fatal(still)
+	}
+
+	bad := input("不应创建")
+	bad["aliases"] = []string{"已占名"}
+	r = s.call("create_item", bad, 409)
+	if r["detail"] != "别名「已占名」已被另一个项目用了" {
+		t.Fatal(r)
+	}
+	for _, raw := range s.call("list_items", map[string]any{}, 200)["items"].([]any) {
+		if raw.(map[string]any)["name"] == "不应创建" {
+			t.Fatal("refused create_item left a row behind")
+		}
+	}
+}

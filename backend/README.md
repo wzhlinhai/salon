@@ -96,7 +96,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 顾客档案还有发质（最多 40 字）、喜好和忌讳（各最多 200 字），随 `update_customer_profile` 和备注一样整体替换；合并顾客时保留顾客这三项为空就取被合并顾客的值。
 
 **别名（#618，`internal/alias`、表 `aliases`、迁移 00104）。** 店里平时叫「张姐」「大波浪」「阿峰」，档案里是全名。顾客、项目、员工共用一张表（理由：三种实体的别名规则完全一样——门店内唯一、不含正式名称、有数量和长度上限；一张表只有一套锁、一套唯一索引、一套去标识读取，三张表会把同一份逻辑抄三遍；真正的外键仍是三列各自指向顾客、项目、员工，`kind` 决定哪一列有值，CHECK 保证恰好一列），带 `tenant_id`、`store_id`、行级安全（`tenant_isolation`），应用角色可查、插、改、删（改只用于合并顾客时把别名并给保留的顾客）。同一门店同一种实体里别名唯一（唯一索引 `(store_id, kind, lower(alias))`，不分大小写；不同种实体可以撞，如项目「大波浪」和顾客「大波浪」）；别名 2 到 20 个字（单字太泛，会把整段提示文字换成代号）、一个对象最多 10 个；和正式名称一样的别名不存（不报错）；重复的别名只留一个。写入时先拿 `(门店, 种类)` 的咨询锁，所以并发的两个人不会同时抢到同一个别名，撞了报规则错误「别名「X」已被另一个顾客（项目、员工）用了」。
-- 操作（都在各自包里，权限同改该实体）：`set_customer_aliases`（`customer.edit`＋`customer.view`）、`set_item_aliases`（`settings.manage`）、`set_staff_aliases`（`staff.manage`），输入 `{id, aliases[]}`，整组替换，AI 不可用（Write/AINone，人在档案或设置页填）；`add_customer_alias`、`add_item_alias`、`add_staff_alias`（Write/AIDraft）输入 `{id, alias}`，追加一个，由 AI 起草「记为别名」，确认后才生效，说明里写明「员工原话里的叫法和最终选中的名称不同、且草稿已确认时，可以起草记为别名」。改动都经各包原有的修改入口记改前改后日志；返回改后的顾客、项目、员工视图。
+- 操作（都在各自包里，权限同改该实体）：`set_customer_aliases`（`customer.edit`＋`customer.view`）、`set_item_aliases`（`settings.manage`）、`set_staff_aliases`（`staff.manage`），输入 `{id, aliases[]}`，整组替换，AI 不可用（Write/AINone，人在档案或设置页填）；`add_customer_alias`、`add_item_alias`、`add_staff_alias`（Write/AIDraft）输入 `{id, alias}`，追加一个，由 AI 起草「记为别名」，确认后才生效，说明里写明「员工原话里的叫法和最终选中的名称不同、且草稿已确认时，可以起草记为别名」。改动都经各包原有的修改入口记改前改后日志；返回改后的顾客、项目、员工视图。顾客资料保存 `update_customer_profile`、项目新建/修改和员工新建/修改另接可选的 `aliases`：传数组时与实体改动在同一事务里整组替换，别名冲突会连同资料修改一起回滚；不传则不改已有别名。单独的整组替换和追加操作继续保留，供不需要同时保存资料的入口使用。
 - 视图：顾客、项目、员工的详情和列表都带 `aliases`（字符串数组，不含正式名称，按加入先后）。合并顾客时被合并顾客的别名并给保留的顾客（`customerReferences` 里登记）。合并预览和执行都按门店分别检查合计数量；任一门店超过 10 个就拒绝，不能截断或静默丢弃。
 - 搜索：`search_customers` 的 `query` 同时匹配姓名和别名（不分大小写、包含即命中；11 位或后 4 位数字仍按手机号），姓名部分和以前一样不分店（顾客目前按租户可见，门店范围见 #90），别名部分只认调用者所在门店的别名，别的门店的别名搜不到；`list_items`、`list_staff_options` 新增可选 `query`，同样匹配名称和别名。顾客概览（`list_customer_overview`、分组搜索）的搜索也匹配别名。工单 #615 的槽位解析用包内函数 `alias.Resolve(ctx, q, storeID, kind, term) ([]alias.Match, error)`：同时匹配名称和别名，每个实体只返回最好的一次命中，整个一样的在前、名称命中在别名命中前；它不看调用者的查看范围（顾客要自己再按可见规则过滤），已合并的顾客不返回。
 
@@ -172,13 +172,19 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 `list_orders`（Read/AIDirect，`order.create`）按营业日列出本店已结和已撤的单，可按状态（全部、已结、已撤）和顾客筛选，按开单时间倒序分页；挂单和已合并单不返回。
 
+`list_orders`、`list_open_orders` 和 `get_order` 可选传 `include_actions: true`，每张单带 `actions`：`add_item`、`edit`、`reprice`、`change_staff`、`void`。这些布尔值由后端按调用者的权限、时间窗口和本人范围、封账状态以及售后单阻断计算，批量查询数和单据行数无关；它只是界面提示，写操作仍各自在事务里重新判定。收银台和单据页只读这些结论，前端不再保留 `orderGrant.ts` 的平行规则或额外读取封账日；默认不传时不带 `actions`，写操作返回的日志快照也不带。
+
+`open_appointment_order(appointment_id, customer_id, gender, designated, items)` 是人工到店开单的操作（Write/AINone）：主权限 `booking.manage`，`AlsoRequires` 同时要求 `order.create`。它在同一个事务里先按 `open_order` 的权限和规则开单，再按 `complete_appointment` 的权限（包括预约的本人范围）把同顾客的预约标为完成并关联这张单；两步的 `env.Grant` 分别取各自权限，预约不能完成或顾客不一致时整次回滚，不留下单。AI 仍用原来的两个操作。
+
+`restore_order_item`（Write/AINone，`order.edit`，输入 `{order_id, order_item_id}`）把一条已去掉的项目行原样恢复：只清空 `removed_at`、`removed_by`，保留原价格、改价原因、类别比例快照、岗位员工和 `added_at`，也不再要求 `order.reprice`；已结账、已撤、已合并和未去掉的行都拒绝，改前改后写入操作日志。收银页移除项目后的「撤销」直接调用它，不再新建一行再尝试改价。
+
 `open_order` 的 `paper_date` 表示补录单纸单上的营业日：营业日就是这一天，规则快照取这一天生效的设置；日期不能晚于今天、不能早于 `backfill_max_days` 个营业日，且不能是已封账的日子。单据行记 `backfill=true`，所有单据视图（含全量导出的“单据”表“补录单”列）都返回它。结账一张补录单时，收款、业绩、提成来源、卡流水、欠款、红包和客次都归到纸单营业日，结账记录本身也用这一天；一次结账只能有一个有效营业日，补录单不能和别的营业日一起结。补录单不推进当天的轮牌，也不能通过 `assign_turn` 接轮牌；`merge_orders` 拒绝补录单和普通单混合合并。纸单营业日所在的工资结算月已锁定时，开单和结账都拒绝补录（再次检查是因为开单后可能锁月）。撤单仍按撤单当天记录反向单和退回流水；改单/撤单的时间窗口、预览的卡有效期按单自己的营业日判断。`get_receipt`（Read/AIDirect，`payment.collect`）按结账单返回门店名称、当天执行的小票设置、脱敏后的顾客姓名（不返回手机号）、项目与员工、按方式汇总的支付（团购带门店标价）、小票总额，以及本次结账用到卡的结账后余额/剩余次数（取自结账写入的卡流水，重打不随后续充值变化）。顾客不在调用者的查看范围时只把该顾客的姓名置空、卡余额隐藏，其余小票内容仍返回。项目行保留添加时的项目名称、项目类别和类别比例，并复制项目岗位，允许必填岗位暂空；级别价来自第一个岗位的员工，没有员工或级别价时取标准价。多人贡献只在项目行记录一次价格，应收按项目行求和。
 
 锁按顾客 → 单 → 项目 → 按 UUID 排序的员工取得：已有顾客、项目和员工只检查状态，用 FOR SHARE；加项目在读改前视图前用 FOR NO KEY UPDATE 锁单。单仅授予 customer_id、status、merged_into、checkout_id 列的 UPDATE，顾客合并仍可改挂 customer_id。项目行和岗位保留原记录：项目行仅授予 order_id、价格、来源、级别、改价原因及去掉标记列的 UPDATE，岗位仅授予 staff_id 的 UPDATE；三张表都不允许 DELETE。
 
 改单需要 order.edit，时间窗口按单的 business_date 与当前营业日比较；本人范围包含 opened_by 或任意项目行岗位上的员工，去掉的行也算出现过。去掉项目只标记，不计入应收。换岗位员工提交完整分配，未列出的岗位清空；仅在 slot 1 员工改变且项目行未改价时按单的规则快照重新取级别价或标准价。改价需要 order.reprice 和原因，改后不再随员工重取价。改单锁顺序为单 → 项目（仅重取价）→ 按 UUID 排序的员工。
 
-已结账的单用 set_paid_item_staff 改人：提交这一项目行全部岗位员工，不重新计价，实收、支付、卡余额、团购和轮牌都不变。时间窗口和本人范围仍按单的营业日，但封账检查用今天的营业日，因为这一项目行当前生效的业绩和客数在今天的营业日冲回，再按结账快照给新员工重新记；提成随业绩重算。单上有待审批或已生效的售后单时拒绝。改人记录写入 order_staff_changes，业绩和客数冲回通过 staff_change_id 追溯；撤销时只冲回当前生效的原记录，改人已冲回的原记录不重复冲回。
+已结账的单用 set_paid_item_staff 改人：提交这一项目行全部岗位员工，不重新计价，实收、支付、卡余额、团购和轮牌都不变。时间窗口和本人范围仍按单的营业日，但封账检查用今天的营业日，因为这一项目行当前生效的业绩和客数在今天的营业日冲回，再按结账快照给新员工重新记；提成随业绩重算。单上有待审批或已生效的售后单时拒绝。改人记录写入 order_staff_changes，业绩和客数冲回通过 staff_change_id 追溯；撤销时只冲回当前生效的原记录，改人已冲回的原记录不重复冲回。`set_paid_items_staff`（Write/AINone，`order.edit`）一次提交 `{order_id, items:[{order_item_id, staff}]}`，在同一个订单锁和事务里按改前状态做完所有校验及本人范围检查，再逐行换人并重算业绩和客数；任何一行不合法都整批回滚，不存在只改了一部分的中间态。
 
 合并单需要 order.edit，对每张单检查时间窗口和本人范围，只允许同一顾客、同一营业日的挂单合并。全部项目行（包括去掉的行）移到保留单，其余单保留，标为 merged 并以 merged_into 引用保留单；保留单的其他属性不变。客次按未并入其他单的单计，已合并单不单独计客次。每个已有单的写操作统一经过 `internal/orders.change`：在本店按 UUID 以 FOR NO KEY UPDATE 锁住全部单，检查操作所需状态（改单和结账为 open，撤单为 paid），再按操作声明的 `env.Grant` 检查营业日窗口和本人范围，读取改前视图、执行修改、读取改后视图并逐单写日志。加项目使用 order.create，改价使用 order.reprice，这两项按权限目录均无窗口或本人范围限制；其他改单使用 order.edit。已合并单拒绝写入。合并按 UUID 字符串排序逐张锁单，不锁顾客、项目或员工；顾客合并也在改挂前按 UUID 锁住该顾客的单；其他改单先锁单，再锁项目及按 UUID 排序的员工。
 
@@ -220,6 +226,8 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 `close_day`（Write/AIDraft，closing.daily）录入现金清点数和银联、微信、支付宝实际到账，要求 D 早于当前营业日且未封账。它保存系统快照、录入值、各现场方式的差异（现金为清点减系统，其余为实际减系统）和可选备注，版本号逐次递增；未封账的 D 重新日结追加新版本，当前版本为最新，旧版本仍可读。`get_day_close` 返回当前版本和全部版本，`list_day_closes` 按 `internal/daterange` 的营业日范围返回每天当前版本、封账状态，以及 `business_days`（范围内按封账同一规则有营业的营业日）。`day_closes` 只授予 SELECT、INSERT。
 
+`close_and_seal_day`（Write/AINone，主权限 `closing.daily`，`AlsoRequires` 要求 `closing.seal`，输入同 `close_day`）在同一个事务里先写这一天的日结版本，再走 `seal_day` 的全部检查并封账；中途任一步失败（例如还有未结的挂单，或缺少封账权限）连刚写的日结和日志一起回滚。人工页面的「确认并封账」用它，「仅保存日结」仍用 `close_day`。
+
 `seal_day`（Write/AIDraft，closing.seal）要求 D 早于当前营业日；从未封账时 D 可为任意过去营业日，之后只能封当前封账日的下一天。D 有日结或完全没有业务（没有开单、结账、收款/退款、卡/欠款/红包/销售收款/团购券核销等带营业日的写入）才能封；D 及之前仍有状态为 open 的挂单时拒绝，提示中列出单 ID。封 D 表示封住 D 及以前全部日期。`unseal_day`（Write/AIDraft，新权限 closing.unseal，默认角色都没有）只能撤销最后一个封账日，原因必填，撤销后回到前一天或从未封账。每次封账和撤销封账追加 `closing_events`（日期、种类、原因、操作人、时刻）并写操作日志，目标种类为 `closing`；日结日志目标为 `day_close`。
 
 封账护栏 `closingguard.Guard` 按门店 `store_id + /closing` 咨询锁工作：业务写入取共享锁，封账和撤销封账取排他锁，因此“某天写入提交”和“封账提交”互斥。它拒绝营业日不晚于当前封账日的写入，提示 `该营业日已封账（YYYY-MM-DD）`。更新旧单的统一路径 `orders.change` 按每张单自己的 business_date 调用护栏，覆盖改单、改价、加项目、合并、结账和撤单；撤销收款按收款创建时刻换算的营业日调用护栏；登记历史欠款按欠款日期调用护栏。团购券关联、取消关联复用 `orders.ChangeOpenOrder`，合并时移动团购券复用 `orders.change`，都按单自己的 business_date 调用护栏；结账生成的 groupbuy 支付属于挂单结账，而封账拒绝所有不晚于 D 的挂单，因此不会写已封账营业日。团购券撤销只释放仍为挂单的券、已结账单拒绝撤销，而挂单不可能存在于已封账营业日，所以不需要额外护栏。团购商品新建/修改不记营业日、不改账务；`record_groupbuy_settlement` 只追加平台月结算额，不进入任何营业日的日结数字，二者都不调用护栏。开卡和统一的卡变更入口（调整、退卡、充值、升级、转账）按本次请求的营业日先取封账、锁月共享锁，再锁顾客或卡，防止排队跨日后写入已经封账的营业日。还款和红包发放记录调用时的营业日，尚未接入该护栏。数据导入的卡流水也记当前营业日，不需要护栏；撤销导入前按被删除的卡余额、次数、积分流水和新建顾客/卡的营业日逐个调用护栏。顾客合并只改挂顾客归属，封账行金额和日期不变，因此不调用护栏；P0-18 后合并会同时改挂预约的 customer_id，预约本身不带金额、不影响任何日结行，所以仍不调用护栏。预约的创建、改约、取消、确认、完成、爽约，私约占位的创建和取消，轮牌变化，以及 findOrCreate 新建顾客，都只写预约/占位/轮牌/顾客这些非账务数据，不改现金或非现场收款、业绩、卡、红包、欠款，因此不调用护栏；完成预约只把已有单关联到预约，不改单的支付、营业日或业绩。预约和占位不进入营业日判断（`BusinessDaysInRange` / `businessDaysIn`）：它们没有金额，某天只有预约时仍可按“完全没有业务”封账，不需要日结。撤回红包记录撤回时刻并改变红包状态，但不改任何已封账营业日的账目，因此不调用护栏。团购券核销按 redeemed_at/created_at/revoked_at 换算营业日算作业务；团购平台月结算按结算月录入，不属于任何营业日，不算某天的业务。首次封账可以覆盖更早的上线前历史日子；只有被封的 D 本身需要日结（或完全没有业务）。考勤、轮牌、设置和提成方案不属于账务日期。
@@ -228,6 +236,7 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 | --- | --- | --- |
 | preview_day_close | closing.daily | AIDirect |
 | close_day | closing.daily | AIDraft |
+| close_and_seal_day | closing.daily + closing.seal | AINone |
 | get_day_close | closing.daily | AIDirect |
 | list_day_closes | closing.daily | AIDirect |
 | seal_day | closing.seal | AIDraft |
@@ -541,6 +550,7 @@ list_my_attendance 固定查询调用者本人；get_staff_attendance 可查本�
 | cancel_appointment | booking.manage | AIDraft |
 | confirm_appointment | booking.manage | AIDraft |
 | complete_appointment | booking.manage | AIDraft |
+| open_appointment_order | booking.manage + order.create | AINone |
 | mark_no_show | booking.manage | AIDraft |
 | create_block | booking.manage | AIDraft |
 | cancel_block | booking.manage | AIDraft |
@@ -614,6 +624,8 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?, context?}`。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。`context` 是员工发话时所在页面（`{page?, kind?, id?, date?}`，#616，ADR-0020）：`page` 是页面中文名（1–20 个汉字、字母、数字或「·」），`kind` 为 `customer`/`order`/`appointment` 时和 `id` 一起给，`date` 是选中的日期。后端按调用者权限重新查编号（顾客要在查看范围里且没被合并，单和预约走 `get_order`/`get_appointment` 的授权，预约权限只到本人的看不到别人的预约，顾客名超过 40 字就只写编号：去标识只认完整的姓名，截一半的名字会原样发给模型），查不到或没权限就不带这一项；渲染成一行「【当前页面】页面：…；正在看的顾客：…（顾客编号 …）；选中的日期：…」存在这条员工消息的 `page_context`（迁移 00109，最多 500 字），组模型历史时紧跟在员工的话后面，经过去标识，不进系统提示。这一行不是员工的话：不算进直接执行的授权依据（`conversationRequest`）、不豁免去标识（`employeeWords`）、不当作员工说过的话记进记忆（`staffSpoke`），也不在对话里显示。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
 
 每次对话都保存在服务端，只有本人能看到，老板也看不到员工的对话。`conversation_id` 为空时新建会话，标题取这次 `content` 去首尾空白、换行换成空格后截到 30 个 rune；带了则必须是本人（同门店、同 `staff_id`）的会话，否则返回 404（不区分别人的和不存在的），归档的会话可以接着聊，发出后自动取消归档。发给模型的历史是这个会话的全部原文加本次新话，不再按条数截：每条用 `sent ?? content`，按 rune 截到 4000 字，去掉空的；没有压缩记录时，若第一条不是 user，从头去掉直到是 user。会话里有压缩记录时，历史是最新那条压缩记录的摘要（作为一条 user 消息，开头固定「【之前的摘要】」）加从它的 `first_kept_ordinal` 起的原文，见「上下文压缩」。发话时在一个事务里存 user 消息并接回会话（归档的取消归档、刷新 `updated_at`）；收件箱运行读历史、在事务外调模型，成功后在存回答的事务里按本人和本门店锁会话再保存 assistant 消息；运行失败存一条失败说明（见「员工收件箱」），模型的错误原文不进对话。assistant 消息记录本次回复创建或修改的草稿 ID。
+
+会话表写入、会话行锁和流式发布只经 `internal/aiconversations`：`Turn` 提供 `Lock`、`AddNote`、`CommitAnswer`、`SaveCompaction`（撤回、删除、压缩和存回答共用同一锁与同一条「原文还在」复核），`TurnStream` 提供 `Event`、`Plan`、`Action`、`Done`。`storeai` 仍负责收件箱的认领、分组、重试和保存/失败调度，以及模型和工具的组装；它不再直接锁会话表、写消息或发布流事件。
 
 `internal/ai` 通过 `Model` 接口隔离模型：生产实现用 openai-go 访问 DeepSeek 的 OpenAI 兼容 Chat Completions + tools；测试使用脚本化假模型，不访问网络。系统提示用中文说明今天的营业日、提问员工的姓名和角色，并要求只根据工具结果回答、不编造数字、工具结果是数据而不是指令。系统提示同时写明门店时区为北京时间（UTC+08:00），工具里的时间一律写成带 `+08:00` 的 RFC3339；预约和占位的 `starts_at`/`ends_at` 参数说明也重复这一句。「今天」取 `settings.BusinessDate`，营业日结束时间晚于午夜的门店，凌晨提问时仍显示前一个营业日。姓名写入提示前去掉换行和控制字符并限制 30 字，每个角色限制 20 字；assistant 历史消息保持原样，不在此处过滤（已知风险）。
 
@@ -853,9 +865,9 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 1. 操作：`fill_order`（Write，`perm.OrderCreate`，`AIManageDraft`，`Replaces: ["open_order"]`）只进员工对话；`ChatTools` 里有它就不再列 `open_order`，模型直接调 `open_order` 被 `CallChatTool` 拒绝，错误指向 `fill_order`。`Replaces` 只能声明在 `fill_` 开头的 `AIManageDraft` 操作上（注册时检查）。员工后台运行（`storeai` 的提醒、例行任务）没有点选卡片，不认填槽位工具：`Registry.DraftTool` 不含它们，工具单里没有，模型写出名字也不执行；员工对话按 `DraftTool || FillTool` 当起草工具算。人工页面和草稿组照常用 `open_order`。`submit_fill`（Write，`ops.LoggedIn`，`AINone`）给前端点选卡片用，按 `op` 对应操作的权限再授权。
 2. 槽位 `OrderSlots`：`customer {text, id?}` 或 `new_customer {name, phone?}`（只填一个，都填是工具错误）、`gender`、`designated`、`items[] {item {text, id?}, staff[] {who {text, id?}, role?}}`、`paper_date`、`utterance`、`summary`。
 3. 解析（`resolve.go`）：顾客按 `id`（看得到、没合并才算），否则 11 位按手机号、4 位按后四位，其余走 `alias.Resolve`，只留 `customers.CanView` 看得到、没合并的；项目只认在售的；员工只认在职的，「我、我自己、自己、本人」是调用者。名字类都按「名字完全相同 → 别名完全相同 → 包含」逐层找。性别：说了的为准，其次顾客档案。员工按 `role` 对岗位名（先全等再包含），没说岗位按顺序填岗位 1、2…；说的人比项目岗位多、项目不要人做却说了人，都是工具错误，列出项目的岗位。
-4. 结果：`drafted`（`draft` 是建成的草稿，和起草工具一样；新客是 `create_customer` 加 `open_order` 的草稿组，开单步引用 `$1.customer.id`）；`choose`（`fields` 是要点选的槽位路径，`choices` 是卡片：`{op, slots, fields [{path, text, question?, candidates [{id, label, hint?}], more?}]}`，按叫法找到的每个槽位最多 5 个候选（`more` 表示还有），顾客的 `label` 是名字加打码手机号，`hint` 是员工岗位或「别名」）；`missing`（`fields` 是缺的槽位，`ask` 是拼好的一句问话）。缺项先于点选。指定默认：有人做就按指定开。摘要不填时生成「开单：王姐，剪发（阿峰）」。
-5. 卡片只给人看：`ai.Chat.Ask` 在填槽工具的结果里取出 `choices`（`takeChoices`），带上 `tool_call_id`，发给模型的结果里没有候选，回答存库时写进 `ai_conversation_messages.choices`（迁移 00108，jsonb 数组；应用角色只能改 `choices` 和 `draft_ids` 两列）。对话消息（`get_ai_conversation`）每条带 `choices`（没有是空数组）。流里另推一种事件 `choices`（`{"card": …, "run_id"}`），前端暂不处理。
-6. 点选：前端把选中的编号填进槽位（`gender` 填值，其余填进路径指的 `id`），调 `submit_fill {op, slots, message_id?, tool_call_id}`。带 `message_id` 时在一个事务里锁住这条回答（只能是自己对话里的 assistant 消息，否则 404），按 `tool_call_id` 找卡片（找不到 409「这条回答里没有这张点选卡片」，已起草 409「这张卡片已经选过、起好草稿了」），重新解析：起草了就把草稿编号写进卡片的 `draft_id` 和这条回答的 `draft_ids`，`fields` 清空；还要点选就换上新的槽位和候选；缺东西就清空 `fields`、写上 `ask`，员工在对话里接着说。点选时缺性别也出成卡片上的点选，不问；点完项目、这个项目要人做却没说谁做时也在卡片上接着点（对话里补的话模型会从原话重填，点过的编号带不过去）：槽位里添一位 `{who {text: 岗位名}, role: 岗位名}`，`fields` 里是 `items[i].staff[0].who`，`question` 是「「剪发」谁做？」，候选是这个项目第一个岗位的在职员工，这个岗位没人时是全部在职员工，不截断。
+4. 结果：`drafted`（`draft` 是建成的草稿，和起草工具一样；新客是 `create_customer` 加 `open_order` 的草稿组，开单步引用 `$1.customer.id`）；`choose`（`fields` 是要点选的槽位路径，`choices` 是卡片：`{op, fields [{path, text, question?, candidates [{id, label, hint?}], more?}]}`，按叫法找到的每个槽位最多 5 个候选（`more` 表示还有），顾客的 `label` 是名字加打码手机号，`hint` 是员工岗位或「别名」）；`missing`（`fields` 是缺的槽位，`ask` 是拼好的一句问话）。缺项先于点选。指定默认：有人做就按指定开。摘要不填时生成「开单：王姐，剪发（阿峰）」。
+5. 八种工具共用公共卡片 `FillCard`（`tool_call_id`、`op`、`fields`、`ask`、`draft_id`）。`takeChoices` 给卡片补上调用编号，给模型的结果去掉整张卡片。只有入库的 `StoredFillCard` 带工具自己的 `payload`，仍保存在 `ai_conversation_messages.choices` 的 JSON 数组里。历史、SSE 的 `choices` 事件和点选响应都只给公共字段。没有 `payload` 的旧卡按 `op` 读取原顶层槽位字段，点选成功只把这一张改写为新格式。
+6. 点选时前端调 `submit_fill {message_id, tool_call_id, selections}`，三项必填。事务内锁住本人对话的助手消息（否则 404），按调用编号找卡片。找不到、已起草、路径与当前字段不一一对应或编号不在该字段候选内均返回 409。工具按路径把选择写入载荷（性别填枚举，挂单编号直接填 `order_id`，其余填引用的 `id`），按存储卡的工具重新授权、设置数据范围并重跑。起草后清空字段，更新卡片的 `draft_id` 和消息的 `draft_ids`。还需点选时沿用调用编号，替换载荷和候选。缺项或冲突时保存已选载荷，清空字段并显示 `ask`。未起草且有问话的卡片由工具提供已选编号或性别枚举，通过 `【已选槽位】` 带入下一轮，不带姓名、电话或候选文字。点选时缺性别也出成卡片上的点选，不问；点完项目、这个项目要人做却没说谁做时也在卡片上接着点：槽位里添一位 `{who {text: 岗位名}, role: 岗位名}`，`fields` 里是 `items[i].staff[0].who`，`question` 是「「剪发」谁做？」，候选是这个项目第一个岗位的在职员工，这个岗位没人时是全部在职员工，不截断。
 7. 评测：`fill_order` 和 `fill_appointment` 的期望调用写 `oracle_args` 和 `draft`，按起出的草稿打分（见 `docs/ai-eval/README.md`）；`oracle_args` 里的日期宏（`$tomorrow@15:00`）和期望参数一样先替换。
 
 ### 预约填槽位（`fill_appointment`，#615，ADR-0019）
@@ -866,7 +878,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 2. 新建：顾客、项目、员工按开单的规则解析（项目的路径是 `items[i]`）；缺顾客问「给哪位顾客约？」、缺员工「约哪位员工？」、缺时刻「约几点？」，一次问齐。结束时刻没给时按项目时长之和或门店默认时长（`booking.PlannedEnd`）。草稿是 `create_appointment`，摘要「预约：王姐，12月13日 15:00，阿峰，剪发」。
 3. 改约：给了 `appointment.id` 就按编号取（不是本店能改的预约是工具错误）；否则要有顾客，取这位顾客还没结束（结束时刻不早于现在）的待确认、已确认预约（`ListCustomerAppointments`，先按时间取最多 50 个，再给发型师只留自己的），`on` 再按营业日筛。一个就用；几个出卡片，路径 `appointment`，问「改哪一个预约？」，候选是「12月13日 15:00 阿峰」带项目；没有就问「没找到王姐还没到的预约，是哪一天的？」。只能改时间和员工，什么都没说要改成什么时问「改到什么时候？」；没给结束时刻时保持原时长。草稿是 `reschedule_appointment`，摘要「改约：王姐 12月13日 15:00 改到 12月14日 16:00（阿峰）」。
 4. 冲突：起草前用 `booking.FindSlotConflict` 查那位员工那段时间（待确认、已确认的预约和私约占位、正在服务的到店顾客；相切可以；改约排除自己）。被占返回 `{"status": "conflict", "fields": ["starts_at", "staff"], "detail": "阿峰 12月13日 15:00–16:00 已有预约", "ask": "…，换个时间还是换人？"}`，不起草；占位说「已有私约占位」，到店顾客说「阿峰那时在服务到店顾客，预计 16:30 结束」。发型师约别人时不预查（看不到别人的日程），起草时的试算照原来的规则报错。
-5. 卡片：预约卡片的 `op` 是 `fill_appointment`，槽位在 `booking`（`slots` 为空）；点选时前端把编号填进 `customer`、`staff`、`appointment`、`items[i]` 的 `id`，调 `submit_fill {op: "fill_appointment", booking, …}`。`op` 和交的槽位要对上（开单交 `slots`、预约交 `booking`，只交一个），否则是工具错误；卡片的 `op` 和提交的不同是 409。点选后被占时卡片清空 `fields`、写上 `ask`。员工没说约哪位、在卡片上点过东西时，卡片接着列调用者能约的在职员工（发型师只有自己）。`submit_fill` 本身只要登录，重新解析时的数据范围按卡片那个工具的权限算（开单 `order.create`、预约 `booking.manage`），发型师在卡片上也只看得到、改得了自己的预约。已知限制：点选后若被占或还缺项，卡片写上问话，员工改在对话里回答时，模型拿不到卡片上点过的编号，要按名字重新填一次（同名顾客会再出卡片）。
+5. 预约卡片的 `op` 是 `fill_appointment`，工具支持 `customer`、`staff`、`appointment`、`items[i]`。旧卡从 `booking` 读取预约槽位。点选后被占时卡片清空 `fields`、写上 `ask`。员工没说约哪位、在卡片上点过东西时，卡片接着列调用者能约的在职员工（发型师只有自己）。`submit_fill` 本身只要登录，重新解析时的数据范围按卡片那个工具的权限算（开单 `order.create`、预约 `booking.manage`），发型师在卡片上也只看得到、改得了自己的预约。
 
 ## AI 直接执行（#644，ADR-0014）
 
@@ -927,6 +939,8 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 ## 门店 AI
 
 `internal/storeai` 是门店 AI always-on 骨架（ADR-0015）：B1 步接了模型、工具、核销事件和转交，B2 步接了分类器和两套评测。门店一个收件箱，每位员工一个；同一个收件箱同一时刻只有一个 worker。业务事件、定时器、交办、发件箱都只传编号和结构化字段，不传自由文字。
+
+订单、预约、团购、售后、收款这五个业务包投递收件箱事件只依赖窄的 `internal/inboxevent` 接缝（`Subject`、`Emit`、`EnsureInbox`、`ResolveSubject`、`EmitCouponUnlinked` 和共用的事件/对象常量），生产代码不再 import `storeai`；事件写入、撤回提醒和取消跟进仍在业务操作的原有事务里完成。`storeai` 的 `Runner.runtimeFor` 按顺序从 `runtimeHandler` 列表（员工对话、夜间整理、AI 告警、主动扫描、门店/员工通用运行）选出唯一一套运行，追踪名和真正执行都取同一个 handler；新增运行只需在列表中注册，不在 `Run` 和 `traceAgent` 里各写一次分支。
 
 表：
 

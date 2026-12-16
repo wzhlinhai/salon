@@ -83,7 +83,7 @@ describe('applyStreamEvent', () => {
 
   it('实时累加并去重 action、choices、card，reset 或换轮时清空', () => {
     const action1 = { id: 'a1', operation: 'op', summary: '改备注', undoable: true, undone: false, changes: ['customers'], undo_deadline: null } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'action', action: infer A } ? A : never : never
-    const choice1 = { tool_call_id: 'tc1', op: 'fill_order', fields: [], slots: null } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'choices', card: infer C } ? C : never : never
+    const choice1 = { tool_call_id: 'tc1', op: 'fill_order' as const, fields: [] }
     const card1 = { tool_call_id: 'tc2', kind: 'customer', op: 'get_customer', params: { id: 'c1' } } as unknown as Parameters<typeof applyStreamEvent>[1] extends infer E ? E extends { kind: 'card', card: infer R } ? R : never : never
 
     let state = applyStreamEvent(null, { kind: 'action', action: action1, run: 'r1' })

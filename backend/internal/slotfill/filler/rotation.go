@@ -30,15 +30,11 @@ func cloneRotationSlots(in slotfill.RotationSlots) slotfill.RotationSlots {
 	return out
 }
 
-func (f *rotationFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillRotation, Rotation: &slots}
-}
-
 // fillRotation 解析轮牌到岗、离岗、临时休息、结束休息槽位：自动解析员工（支持「我」）和默认/指定轮牌队列，
 // 全部确定后交由员工对话直接执行器（ADR-0014）或在非对话场景起草。
-func fillRotation(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.RotationSlots) (*FillResult, error) {
+func fillRotation(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.RotationSlots, state *fillRun[slotfill.RotationSlots]) (*FillResult, error) {
 	f := &rotationFill{slots: cloneRotationSlots(in)}
+	state.final = &f.slots
 	if f.slots.Staff == nil {
 		f.miss("staff", "哪位员工？")
 	} else {
@@ -56,8 +52,8 @@ func fillRotation(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	if err := f.resolveQueue(ctx, env); err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillRotation, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	var op string
 	var params any
@@ -165,4 +161,9 @@ func (f *rotationFill) resolveQueue(ctx context.Context, env ops.Env) error {
 	f.slots.Queue = &slotfill.FillRef{Text: "轮牌队列"}
 	f.addQuestionField("queue", "轮牌队列", "操作哪一个轮牌队列？", all)
 	return nil
+}
+
+func bindRotation(s *slotfill.RotationSlots, t *slotfill.Targets) {
+	t.Ref("staff", "staff_id", s.Staff)
+	t.Ref("queue", "queue_id", s.Queue)
 }

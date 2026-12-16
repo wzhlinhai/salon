@@ -46,11 +46,13 @@ func idPtr(id uuid.UUID) *uuid.UUID { return &id }
 // fillOrder 解析开单槽位，能确定就起草开单草稿（新顾客时连建档一起起一组）。
 // onCard 为真时是员工在卡片上点选后提交：缺性别也做成卡片上的点选，不在对话里问。
 // 缺项优先于点选：有缺的就只返回问话，点选等补齐后再出。
-func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.OrderSlots, onCard bool) (*FillResult, error) {
+func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.OrderSlots, state *fillRun[slotfill.OrderSlots]) (*FillResult, error) {
 	if in.Customer != nil && in.NewCustomer != nil {
 		return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
 	}
 	f := &orderFill{slots: cloneSlots(in)}
+	state.final = &f.slots
+	onCard := state.card != nil
 	if err := f.resolveCustomer(ctx, env); err != nil {
 		return nil, err
 	}
@@ -70,15 +72,15 @@ func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slot
 			f.miss("checkout.payments", "怎么结账（现金、微信、支付宝、银联、扣卡还是挂账）？")
 		}
 	}
-	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrder, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	items, err := f.assign(positions)
 	if err != nil {
 		return nil, err
 	}
 	if f.slots.Checkout != nil {
-		return f.draftWithCheckout(ctx, env, registry, items)
+		return f.draftWithCheckout(ctx, env, registry, items, state.card)
 	}
 	return f.draft(ctx, env, registry, items)
 }
@@ -311,7 +313,7 @@ func (f *orderFill) draft(ctx context.Context, env ops.Env, registry *ops.Regist
 
 // draftWithCheckout 在回滚事务里试跑建档（如有）→ 开单 → 结账试算，算出精确到分的实收与支付金额，
 // 再组装成经真实试跑验证的 compose_draft（[create_customer?, open_order, checkout_orders]）。
-func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput) (*FillResult, error) {
+func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, items []orders.OrderItemInput, card *slotfill.StoredFillCard) (*FillResult, error) {
 	open := f.openOrderInput(items)
 	createParams := f.newCustomerParams()
 	var builtPayments []orders.PaymentInput
@@ -347,7 +349,7 @@ func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry
 		if err != nil {
 			return err
 		}
-		resolved, err := resolvePaymentRefs(txCtx, txEnv, &f.outcome, opened.CustomerID, &opened, day, rules, f.slots.Checkout.Payments, "checkout.payments")
+		resolved, err := resolvePaymentRefs(txCtx, txEnv, &f.outcome, opened.CustomerID, &opened, day, rules, f.slots.Checkout.Payments, paymentPaths{trial: true, card: card})
 		if err != nil {
 			return err
 		}
@@ -370,8 +372,8 @@ func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(slotfill.FillCard{Op: slotfill.OpFillOrder, Slots: f.slots}); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillOrder, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	openParams, err := toJSONMap(open)
 	if err != nil {
@@ -451,4 +453,13 @@ func (f *orderFill) summary() string {
 		}
 	}
 	return truncateSummary("开单：" + who + "，" + strings.Join(parts, "、"))
+}
+
+func bindOrder(s *slotfill.OrderSlots, t *slotfill.Targets) {
+	t.Ref("customer", "customer_id", s.Customer)
+	t.Gender(&s.Gender, true)
+	bindItems(t, s.Items, itemPath, staffPath)
+	if s.Checkout != nil {
+		bindPayments(t, paymentPaths{trial: true}, s.Checkout.Payments)
+	}
 }

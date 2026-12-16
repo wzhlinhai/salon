@@ -263,3 +263,25 @@ func TestOverviewSearchMatchesOwnStoreAliasesOnly(t *testing.T) {
 	assertEqual(t, segmentCount("李姐"), int64(0))
 	assertEqual(t, segmentCount("测试顾客"), int64(2))
 }
+
+func TestUpdateCustomerProfileSavesAliasesAtomically(t *testing.T) {
+	s := open(t)
+	a := s.create(map[string]any{"phone": "13800131234", "name": "顾客甲"})
+	b := s.create(map[string]any{"phone": "13900135678", "name": "顾客乙"})
+	s.setAliases(b["id"], "已占名")
+
+	saved := s.call("update_customer_profile", map[string]any{"id": a["id"], "name": "改名甲", "aliases": []string{"张姐"}}, 200)
+	assertEqual(t, saved["name"], "改名甲")
+	assertEqual(t, saved["aliases"], []any{"张姐"})
+	// 不传 aliases 时只改资料，不动已有别名。
+	kept := s.call("update_customer_profile", map[string]any{"id": a["id"], "name": "再改名甲"}, 200)
+	assertEqual(t, kept["aliases"], []any{"张姐"})
+
+	r := s.call("update_customer_profile", map[string]any{"id": a["id"], "name": "不应保存", "aliases": []string{"已占名"}}, 409)
+	if r["detail"] != "别名「已占名」已被另一个顾客用了" {
+		t.Fatal(r)
+	}
+	still := s.get(a["id"])
+	assertEqual(t, still["name"], "再改名甲")
+	assertEqual(t, still["aliases"], []any{"张姐"})
+}

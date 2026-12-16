@@ -108,9 +108,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		extension.Direct = &aidirect.Executor{
 			Registry: d.Registry, Rules: d.Rules, Classify: d.Classifier, ConversationID: conversationID, RunID: d.EventID,
 			Publish: func(view aidirect.ActionView) {
-				if raw, err := json.Marshal(view); err == nil {
-					aiconversations.PublishStream(conversationID, aiconversations.StreamEvent{Kind: aiconversations.StreamAction, Text: string(raw), RunID: d.RunID})
-				}
+				aiconversations.NewTurnStream(conversationID, d.RunID).Action(view)
 			},
 		}
 	}

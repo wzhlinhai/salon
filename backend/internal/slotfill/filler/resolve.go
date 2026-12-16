@@ -199,3 +199,18 @@ func itemPath(i int) string { return "items[" + strconv.Itoa(i) + "].item" }
 func staffPath(i, j int) string {
 	return fmt.Sprintf("items[%d].staff[%d].who", i, j)
 }
+
+func staffWhoPath(i int) string { return fmt.Sprintf("staff[%d].who", i) }
+
+func bindStaff(t *slotfill.Targets, path func(int) string, list []slotfill.FillStaff) {
+	for i := range list {
+		t.Ref(path(i), "", &list[i].Who)
+	}
+}
+
+func bindItems(t *slotfill.Targets, list []slotfill.FillItem, item func(int) string, staff func(int, int) string) {
+	for i := range list {
+		t.Ref(item(i), "", &list[i].Item)
+		bindStaff(t, func(j int) string { return staff(i, j) }, list[i].Staff)
+	}
+}

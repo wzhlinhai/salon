@@ -22,7 +22,6 @@ const props = defineProps<{
   customerName: (id: string) => string
   staffName: (id: string | null | undefined) => string
   resolveNames: (orders: Order[]) => Promise<void>
-  mayChange: (permission: string, order: Order | null) => boolean
 }>()
 // orderId：选中的挂单，页面拿来高亮列表；busy：结账进行中，页面这时不让换单。
 const orderId = defineModel<string>('orderId', { default: '' })
@@ -45,8 +44,10 @@ const orderAction = useGuardedAction()
 const { busy: orderLoading } = orderAction
 const action = useGuardedAction()
 const { busy: actionSaving } = action
-const canOrderEdit = computed(() => props.mayChange('order.edit', order.value))
-const canReprice = computed(() => props.mayChange('order.reprice', order.value))
+const actions = computed(() => order.value?.actions)
+const canAddItem = computed(() => !!actions.value?.add_item)
+const canOrderEdit = computed(() => !!actions.value?.edit)
+const canReprice = computed(() => !!actions.value?.reprice)
 const itemOptions = computed(() => props.items.map(i => ({ label: `${i.name}（${i.price}）`, value: i.id })))
 
 // 顾客头：头像字、名字，下一行性别、手机、储值卡余；选单时顺手取一眼顾客（没有 customer.view 就只有性别）。
@@ -136,7 +137,7 @@ function acceptOpenOrder(data: Order) {
 
 async function loadOrder(id: string, isSelect: boolean) {
   await orderAction.run(async (current) => {
-    const { data, error } = await api.POST('/api/ops/get_order', { body: { id } })
+    const { data, error } = await api.POST('/api/ops/get_order', { body: { id, include_actions: true } })
     if (!current() || orderId.value !== id) return
     if (!data) {
       // 没读出来就不算选着这张单：右栏回到空白小票，顶栏不再另出一个「开单」，左栏那行也不再高亮。
@@ -183,7 +184,7 @@ async function refreshIfChanged() {
   const mine = refreshGuard.next()
   const held = orderAction.hold()
   const current = () => mine() && held()
-  const { data } = await api.POST('/api/ops/get_order', { body: { id } })
+  const { data } = await api.POST('/api/ops/get_order', { body: { id, include_actions: true } })
   if (!current() || orderId.value !== id || !data || busy.value) return false
   if (discardClosedOrder(data)) return false
   if (JSON.stringify(data) === JSON.stringify(order.value)) return true
@@ -232,7 +233,7 @@ function addItemBegin() {
 }
 
 async function saveAddItem() {
-  if (!order.value || !addItemID.value) return
+  if (!order.value || !addItemID.value || !canAddItem.value) return
   const target = order.value
   await addItemForm.post(
     () => api.POST('/api/ops/add_order_item', {
@@ -251,7 +252,7 @@ async function saveAddItem() {
   )
 }
 
-// 去掉点错了不用重新找项目、重新填人：提示里给「撤销」，按原来的项目和员工加回去，改过的价也照原价和原因改回。
+// 去掉点错了不用重新找项目、重新填人：提示里给「撤销」，原样恢复原来的项目行（价格和做的人都不变）。
 async function removeItem(item: OrderItem) {
   const target = order.value
   if (!target || !canOrderEdit.value) return
@@ -274,24 +275,10 @@ async function removeItem(item: OrderItem) {
 async function undoRemove(orderID: string, item: OrderItem) {
   if (actionSaving.value) return
   await action.run(async () => {
-    // 记下加回去之前已有的行，好认出新加的那一行去改价。
-    const before = new Set(order.value?.id === orderID ? order.value.items.map(i => i.id) : [])
-    const staff = item.positions.filter(p => p.staff_id).map(p => ({ slot: p.slot, staff_id: p.staff_id! }))
-    const { data, error } = await api.POST('/api/ops/add_order_item', { body: { order_id: orderID, item: { item_id: item.item_id, staff } } })
+    const { data, error } = await api.POST('/api/ops/restore_order_item', { body: { order_id: orderID, order_item_id: item.id } })
     if (!data) {
       toast.add({ title: errorText(error), color: 'error' })
       return
-    }
-    if (item.price_source === 'manual') {
-      const candidates = data.items.filter(i => !i.removed_at && i.item_id === item.item_id && !before.has(i.id))
-      const added = candidates.length === 1 ? candidates[0] : undefined
-      const repriced = added && item.reprice_reason && canReprice.value
-        ? await api.POST('/api/ops/reprice_order_item', { body: { order_id: orderID, order_item_id: added.id, price: item.price, reason: item.reprice_reason } })
-        : null
-      if (!repriced?.data) {
-        const why = repriced ? `：${errorText(repriced.error)}` : ''
-        toast.add({ title: `${item.item_name}加回来了，按原价算，改过的价没改回${why}`, color: 'error' })
-      }
     }
     await afterEdit(orderID)
   })
@@ -301,7 +288,7 @@ async function undoRemove(orderID: string, item: OrderItem) {
 const mergeableOrders = computed(() => {
   const target = order.value
   if (!target) return []
-  return props.openOrders.filter(o => o.id !== target.id && o.customer_id === target.customer_id && o.business_date === target.business_date && o.backfill === target.backfill && props.mayChange('order.edit', o))
+  return props.openOrders.filter(o => o.id !== target.id && o.customer_id === target.customer_id && o.business_date === target.business_date && o.backfill === target.backfill && !!o.actions?.edit)
 })
 
 async function mergeOrders() {
@@ -732,7 +719,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                 </span>
               </div>
             </div>
-            <UButton v-if="canOrderEdit" size="sm" color="neutral" variant="ghost" class="-ms-2 mt-1 text-muted hover:text-default" @click="addItemBegin">加项目</UButton>
+            <UButton v-if="canAddItem" size="sm" color="neutral" variant="ghost" class="-ms-2 mt-1 text-muted hover:text-default" @click="addItemBegin">加项目</UButton>
           </div>
 
           <div v-if="canGroupbuy && order.groupbuy.length" class="border-b border-dashed border-accented py-3" data-testid="order-groupbuy">

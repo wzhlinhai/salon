@@ -44,19 +44,25 @@ func cloneGroupbuySlots(in slotfill.GroupbuyOrderSlots) slotfill.GroupbuyOrderSl
 	return out
 }
 
-func (f *groupbuyFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillGroupbuyOrder, Groupbuy: &slots}
-}
-
 // fillGroupbuyOrder 解析团购开单槽位：在 1 次调用里自动匹配当天已核销未关联的团购券、对应平台的团购商品、顾客和员工，
 // 有多张券或多个商品时出点选卡片，全部确定后起草 open_groupbuy_order。
-func fillGroupbuyOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.GroupbuyOrderSlots, onCard bool) (*FillResult, error) {
+func fillGroupbuyOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.GroupbuyOrderSlots, state *fillRun[slotfill.GroupbuyOrderSlots]) (*FillResult, error) {
 	f := &groupbuyFill{slots: cloneGroupbuySlots(in)}
+	state.final = &f.slots
+	onCard := state.card != nil
 	if err := f.resolveRedemption(ctx, env); err != nil {
 		return nil, err
 	}
-	if err := f.resolveDeal(ctx, env); err != nil {
+	// 平台由券决定。先点券，避免在同一张卡片上给出不能组合的跨平台商品。
+	if f.redemption == nil && f.slots.Platform == "" && len(f.fields) > 0 {
+		if deal := f.slots.Deal; deal != nil && deal.ID != nil {
+			if err := f.resolveDeal(ctx, env, nil); err != nil {
+				return nil, err
+			}
+		}
+		return f.unresolved(slotfill.OpFillGroupbuyOrder, f.slots)
+	}
+	if err := f.resolveDeal(ctx, env, state.card); err != nil {
 		return nil, err
 	}
 	if f.slots.Customer != nil {
@@ -71,8 +77,8 @@ func fillGroupbuyOrder(ctx context.Context, env ops.Env, registry *ops.Registry,
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillGroupbuyOrder, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	dealStaff, err := assignItemStaff(f.deal.ItemName, positions[f.deal.ItemID], f.slots.Staff, f.staffIDs)
 	if err != nil {
@@ -179,7 +185,7 @@ func (f *groupbuyFill) resolveRedemption(ctx context.Context, env ops.Env) error
 	return nil
 }
 
-func (f *groupbuyFill) resolveDeal(ctx context.Context, env ops.Env) error {
+func (f *groupbuyFill) resolveDeal(ctx context.Context, env ops.Env, card *slotfill.StoredFillCard) error {
 	rows, err := env.Q.ListGroupbuyDeals(ctx, env.Caller.StoreID)
 	if err != nil {
 		return err
@@ -205,7 +211,11 @@ func (f *groupbuyFill) resolveDeal(ctx context.Context, env ops.Env) error {
 				return nil
 			}
 		}
-		return &ops.ToolError{Messages: []string{"deal.id 不是本店启用的团购商品；不确定就不要填编号"}}
+		// 旧卡同时列过不同平台的券和商品，保留券，只重新匹配商品。
+		if !card.LegacyChoice("deal") || f.redemption == nil || !slices.ContainsFunc(rows, func(d dbgen.ListGroupbuyDealsRow) bool { return d.ID == *ref.ID && d.Platform != platform }) {
+			return &ops.ToolError{Messages: []string{"deal.id 不是本店启用的团购商品；不确定就不要填编号"}}
+		}
+		f.slots.Deal = nil
 	}
 	matched := active
 	if ref := f.slots.Deal; ref != nil && strings.TrimSpace(ref.Text) != "" {
@@ -256,7 +266,7 @@ func (f *groupbuyFill) resolveItemsAndStaff(ctx context.Context, env ops.Env) (m
 	f.extraNames = make([]string, len(f.slots.ExtraItems))
 	f.extraStaff = make([][]uuid.UUID, len(f.slots.ExtraItems))
 	for i := range f.slots.ExtraItems {
-		got, err := f.itemSlot(ctx, env, &f.slots.ExtraItems[i].Item, fmt.Sprintf("extra_items[%d].item", i))
+		got, err := f.itemSlot(ctx, env, &f.slots.ExtraItems[i].Item, extraItemPath(i))
 		if err != nil {
 			return nil, err
 		}
@@ -272,12 +282,12 @@ func (f *groupbuyFill) resolveItemsAndStaff(ctx context.Context, env ops.Env) (m
 	if f.deal != nil && len(f.slots.Staff) == 0 && len(posMap[f.deal.ItemID]) > 0 {
 		f.miss("staff", quote(f.deal.ItemName)+"谁做？")
 	}
-	f.staffIDs, f.staffNames, err = f.resolveStaffSlots(ctx, env, f.slots.Staff, func(j int) string { return fmt.Sprintf("staff[%d].who", j) })
+	f.staffIDs, f.staffNames, err = f.resolveStaffSlots(ctx, env, f.slots.Staff, staffWhoPath)
 	if err != nil {
 		return nil, err
 	}
 	for i := range f.slots.ExtraItems {
-		f.extraStaff[i], _, err = f.resolveStaffSlots(ctx, env, f.slots.ExtraItems[i].Staff, func(j int) string { return fmt.Sprintf("extra_items[%d].staff[%d].who", i, j) })
+		f.extraStaff[i], _, err = f.resolveStaffSlots(ctx, env, f.slots.ExtraItems[i].Staff, func(j int) string { return extraStaffPath(i, j) })
 		if err != nil {
 			return nil, err
 		}
@@ -294,4 +304,16 @@ func platformLabel(p string) string {
 	default:
 		return p
 	}
+}
+
+func extraItemPath(i int) string     { return fmt.Sprintf("extra_items[%d].item", i) }
+func extraStaffPath(i, j int) string { return fmt.Sprintf("extra_items[%d].staff[%d].who", i, j) }
+
+func bindGroupbuyOrder(s *slotfill.GroupbuyOrderSlots, t *slotfill.Targets) {
+	t.Ref("customer", "customer_id", s.Customer)
+	t.Ref("redemption", "redemption_id", s.Redemption)
+	t.Ref("deal", "deal_id", s.Deal)
+	t.Gender(&s.Gender, false)
+	bindStaff(t, staffWhoPath, s.Staff)
+	bindItems(t, s.ExtraItems, extraItemPath, extraStaffPath)
 }

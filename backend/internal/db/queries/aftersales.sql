@@ -79,6 +79,11 @@ SELECT EXISTS(
  WHERE store_id=sqlc.arg(store_id) AND order_id=sqlc.arg(order_id) AND status='approved' AND type IN ('partial_refund','full_refund')
 )::boolean AS exists;
 
+-- name: OrdersWithApprovedRefundAftersale :many
+SELECT DISTINCT order_id FROM aftersales
+WHERE store_id=sqlc.arg(store_id) AND order_id=ANY(sqlc.arg(order_ids)::uuid[])
+ AND status='approved' AND type IN ('partial_refund','full_refund');
+
 -- name: OrderItemPerformanceEntries :many
 SELECT e.* FROM performance_entries e
 WHERE e.store_id=sqlc.arg(store_id) AND e.order_id=sqlc.arg(order_id) AND e.kind='item' AND e.reverses_id IS NULL

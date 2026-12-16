@@ -74,28 +74,18 @@ function openProfile(s: Staff | null) {
 
 async function saveProfile() {
   await profileEditor.save(async (current) => {
-    // 第二次请求也只用按下保存时的值。等档案返回时，弹窗可能已在填下一位员工。
-    const aliases = [...profile.aliases]
+    // 档案和别名一次保存；按下保存时的值不能借用之后重开的表单。
     const common = {
       name: profile.name,
       number: profile.number,
       level_id: profile.level === NONE ? undefined : profile.level,
       position_id: profile.position === NONE ? undefined : profile.position,
-      self_bookable: profile.self_bookable
+      self_bookable: profile.self_bookable,
+      aliases: [...profile.aliases]
     }
     const res = editing.value
       ? await api.POST('/api/ops/update_staff', { body: { ...common, staff_id: editing.value.id } })
       : await api.POST('/api/ops/create_staff', { body: { ...common, role_ids: [...profile.role_ids] } })
-    // 别名单独一个操作（#618）：有变化才改；档案已经存好，别名没改成就提示原因，弹窗留着再改。
-    if (res.data && !sameList(res.data.aliases, aliases)) {
-      const named = await api.POST('/api/ops/set_staff_aliases', { body: { id: res.data.id, aliases } })
-      if (!named.data) {
-        if (current()) editing.value = res.data
-        emit('changed')
-        if (current()) toast.add({ title: `档案已存好，别名没改成：${errorText(named.error)}`, color: 'error' })
-        return
-      }
-    }
     if (done(res.error, res.data, '已保存', current)) profileOpen.value = false
   })
 }

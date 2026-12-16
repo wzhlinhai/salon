@@ -7,13 +7,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-func aftersaleSubject(id uuid.UUID) storeai.Subject {
-	return storeai.Subject{Kind: storeai.SubjectAftersale, ID: id}
+func aftersaleSubject(id uuid.UUID) inboxevent.Subject {
+	return inboxevent.Subject{Kind: inboxevent.SubjectAftersale, ID: id}
 }
 
 // emitAftersaleEvent 往门店收件箱写一条售后单事件。payload 只有编号和结构化字段，
@@ -42,11 +42,11 @@ func emitAftersaleEvent(ctx context.Context, env ops.Env, row dbgen.Aftersale, k
 	if err != nil {
 		return err
 	}
-	inbox, err := storeai.EnsureInbox(ctx, env.Q, env.Caller.StoreID, nil)
+	inbox, err := inboxevent.EnsureInbox(ctx, env.Q, env.Caller.StoreID, nil)
 	if err != nil {
 		return err
 	}
-	_, err = storeai.Emit(ctx, env.Q, env.Now, storeai.EmitInput{
+	_, err = inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, InboxID: inbox.ID,
 		Kind: kind, SourceKey: sourceKey, Subject: aftersaleSubject(row.ID), Payload: body,
 	})
@@ -54,13 +54,13 @@ func emitAftersaleEvent(ctx context.Context, env ops.Env, row dbgen.Aftersale, k
 }
 
 func emitAftersaleCreated(ctx context.Context, env ops.Env, row dbgen.Aftersale) error {
-	return emitAftersaleEvent(ctx, env, row, storeai.EventAftersaleCreated, "aftersale_created:"+row.ID.String())
+	return emitAftersaleEvent(ctx, env, row, inboxevent.EventAftersaleCreated, "aftersale_created:"+row.ID.String())
 }
 
 // emitAftersaleResolved 先撤掉这张售后单未处理的交办、提醒和跟进，再写已处理事件。
 func emitAftersaleResolved(ctx context.Context, env ops.Env, row dbgen.Aftersale) error {
-	if err := storeai.ResolveSubject(ctx, env.Q, env.Now, env.Caller.StoreID, aftersaleSubject(row.ID)); err != nil {
+	if err := inboxevent.ResolveSubject(ctx, env.Q, env.Now, env.Caller.StoreID, aftersaleSubject(row.ID)); err != nil {
 		return err
 	}
-	return emitAftersaleEvent(ctx, env, row, storeai.EventAftersaleResolved, "aftersale_resolved:"+row.ID.String())
+	return emitAftersaleEvent(ctx, env, row, inboxevent.EventAftersaleResolved, "aftersale_resolved:"+row.ID.String())
 }

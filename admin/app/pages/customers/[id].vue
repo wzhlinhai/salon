@@ -153,16 +153,13 @@ function profileBody(id: string, patch: Partial<Record<'name' | 'gender' | 'sour
 
 async function saveProfile() {
   await profileEditor.save(async (current) => {
-    // 资料和别名分两步写。重开同一位顾客时，写完原来的内容，不能借用新表单或关掉它。
-    const aliases = [...profile.aliases]
-    const aliasesChanged = !sameList(customer.value?.aliases ?? [], aliases)
-    const saved = await act(id => api.POST('/api/ops/update_customer_profile', {
-      body: profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note })
-    }), '资料已保存', () => load(false), current)
-    if (!saved) return
-    if (aliasesChanged && !await act(id => api.POST('/api/ops/set_customer_aliases', {
-      body: { id, aliases }
-    }), '别名已保存', () => load(false), current)) return
+    // 资料和别名一次保存。重开同一位顾客时，写完原来的内容，不能借用新表单或关掉它。
+    if (!await act(id => api.POST('/api/ops/update_customer_profile', {
+      body: {
+        ...profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note }),
+        aliases: [...profile.aliases]
+      }
+    }), '资料已保存', () => load(false), current)) return
     if (current()) editing.value = false
   })
 }

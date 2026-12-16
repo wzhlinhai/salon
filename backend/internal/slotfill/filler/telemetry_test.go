@@ -21,55 +21,18 @@ func TestSubmitFillRecordsTelemetryOutcomesAndErrors(t *testing.T) {
 	now := time.Date(2026, 12, 10, 15, 30, 0, 0, settings.Location)
 	s.SetNow(now)
 
-	// 1. 一次起草成功（张先生唯一）：outcome=draft, ok=true, error_kind=none
-	s.Call(t, s.Owner, "submit_fill", map[string]any{
-		"op": "fill_order",
-		"slots": map[string]any{
-			"customer": map[string]any{"text": "张先生"},
-			"items":    []any{cutBy("剪发", "阿峰")},
-		},
-	}, 200)
-
-	// 2. 重名点选（两位王姐）：outcome=choice, ok=true
-	s.Call(t, s.Owner, "submit_fill", map[string]any{
-		"op": "fill_order",
-		"slots": map[string]any{
-			"customer": map[string]any{"text": "王姐"},
-			"items":    []any{cutBy("剪发", "阿峰")},
-		},
-	}, 200)
-
-	// 3. 缺项（查无此人）：outcome=missing, ok=true
-	s.Call(t, s.Owner, "submit_fill", map[string]any{
-		"op": "fill_order",
-		"slots": map[string]any{
-			"customer": map[string]any{"text": "不存在的顾客"},
-			"items":    []any{cutBy("剪发", "阿峰")},
-		},
-	}, 200)
-
-	// 4. 参数校验失败（fill_order 传了 booking）：outcome=error, ok=false, error_kind=validation
-	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", map[string]any{
-		"op":      "fill_order",
-		"booking": map[string]any{"customer": map[string]any{"text": "张先生"}},
-	}); r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "只填一个") {
-		t.Fatalf("got %v, want 422 with 只填一个", r)
+	for _, name := range []string{"张先生", "王姐", "不存在的顾客"} {
+		s.Call(t, s.Owner, "submit_fill", s.orderArgs(s.Owner, name), 200)
 	}
-
-	// 5. 无权限（助理没有开单权）：outcome=error, ok=false, error_kind=permission
+	// 重跑时的槽位校验失败也要记录。
+	bad := s.saved(s.Owner, map[string]any{"op": "fill_order", "tool_call_id": "tc", "fields": []any{}, "payload": map[string]any{"customer": ref("张先生"), "new_customer": map[string]any{"name": "李先生"}}}, map[string]string{})
+	if r := s.HTTPWithToken(t, s.Owner, "submit_fill", bad); r.Status != 422 || !strings.Contains(r.Detail(), "只填一个") {
+		t.Fatal(r)
+	}
 	_, assistant := s.Hire("小周", "005", "telemetry-assistant", s.Role("助理"))
-	r := s.HTTPWithToken(t, assistant, "submit_fill", map[string]any{
-		"op": "fill_order",
-		"slots": map[string]any{
-			"customer": map[string]any{"text": "张先生"},
-			"items":    []any{cutBy("剪发", "阿峰")},
-		},
-	})
-	// rejection-detail: 权限拒绝统一由 Authorize 返回，没有专门的规则文字。
-	if r.Status != http.StatusForbidden {
-		t.Fatalf("got %v, want 403", r)
+	if r := s.HTTPWithToken(t, assistant, "submit_fill", s.orderArgs(assistant, "张先生")); r.Status != http.StatusForbidden || r.Detail() != "permission denied" {
+		t.Fatal(r)
 	}
-
 	ctx := context.Background()
 	since := pgtype.Timestamptz{Time: now.Add(-time.Minute), Valid: true}
 	until := pgtype.Timestamptz{Time: now.Add(time.Minute), Valid: true}
@@ -94,27 +57,12 @@ func TestSubmitFillRecordsTelemetryOutcomesAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 6. 验证带 message_id 时记录下 conversation_id，且 called_at 等于业务时钟 env.Now。
-	convID := uuid.New()
-	msgID := uuid.New()
-	if _, err := s.Pool.Exec(ctx, `INSERT INTO ai_conversations (id, tenant_id, store_id, staff_id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'开单对话',$5,$5)`,
-		convID, s.Res.TenantID, s.Res.StoreID, s.Res.OwnerID, now); err != nil {
+	args := s.orderArgs(s.Owner, "张先生")
+	var convID uuid.UUID
+	if err := s.Pool.QueryRow(ctx, "SELECT conversation_id FROM ai_conversation_messages WHERE id=$1", args["message_id"]).Scan(&convID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool.Exec(ctx, `INSERT INTO ai_conversation_messages (id, tenant_id, store_id, conversation_id, role, content, choices, created_at) VALUES ($1,$2,$3,$4,'assistant','请选','[{"tool_call_id":"tc-1","op":"fill_order","slots":{},"fields":[]}]',$5)`,
-		msgID, s.Res.TenantID, s.Res.StoreID, convID, now); err != nil {
-		t.Fatal(err)
-	}
-	s.Call(t, s.Owner, "submit_fill", map[string]any{
-		"op":           "fill_order",
-		"message_id":   msgID,
-		"tool_call_id": "tc-1",
-		"slots": map[string]any{
-			"customer": map[string]any{"text": "张先生"},
-			"items":    []any{cutBy("剪发", "阿峰")},
-		},
-	}, 200)
-
+	s.Call(t, s.Owner, "submit_fill", args, 200)
 	var recordedConv uuid.UUID
 	var calledAt time.Time
 	var channel, outcome string

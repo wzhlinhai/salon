@@ -57,15 +57,11 @@ func cloneCheckoutSlots(in slotfill.CheckoutSlots) slotfill.CheckoutSlots {
 	return out
 }
 
-func (f *checkoutFill) card() slotfill.FillCard {
-	slots := f.slots
-	return slotfill.FillCard{Op: slotfill.OpFillCheckout, Checkout: &slots}
-}
-
 // fillCheckout 解析挂单结账槽位：定位顾客的挂单（多张挂单时出点选卡片）、解析卡/扣次/红包/挂账/组合支付，
 // 调 preview_checkout 精确试算实收与团购抵扣后起草 checkout_orders。
-func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.CheckoutSlots) (*FillResult, error) {
+func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.CheckoutSlots, state *fillRun[slotfill.CheckoutSlots]) (*FillResult, error) {
 	f := &checkoutFill{slots: cloneCheckoutSlots(in)}
+	state.final = &f.slots
 	orderRow, customer, err := resolveOpenOrder(ctx, env, &f.outcome, &f.slots.OrderID, f.slots.Customer)
 	if err != nil {
 		return nil, err
@@ -74,8 +70,8 @@ func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	if len(f.slots.Payments) == 0 {
 		f.miss("payments", "怎么结账（现金、微信、支付宝、银联、扣卡还是挂账）？")
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillCheckout, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	orderView, err := orders.GetOrder(ctx, env, &orders.GetOrderInput{ID: f.orderRow.ID})
 	if err != nil {
@@ -89,12 +85,12 @@ func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := resolvePaymentRefs(ctx, env, &f.outcome, f.orderRow.CustomerID, orderView, day, rules, f.slots.Payments, "payments")
+	resolved, err := resolvePaymentRefs(ctx, env, &f.outcome, f.orderRow.CustomerID, orderView, day, rules, f.slots.Payments, paymentPaths{})
 	if err != nil {
 		return nil, err
 	}
-	if out := f.unresolved(f.card()); out != nil {
-		return out, nil
+	if out, err := f.unresolved(slotfill.OpFillCheckout, f.slots); out != nil || err != nil {
+		return out, err
 	}
 	previewIn := orders.PreviewCheckoutInput{OrderID: f.orderRow.ID, CardID: resolved.pricingCardID, AutoCard: resolved.autoCard}
 	previewRaw, err := json.Marshal(previewIn)
@@ -243,6 +239,26 @@ type resolvedPaymentSet struct {
 	autoCard      bool
 }
 
+type paymentPaths struct {
+	trial bool
+	card  *slotfill.StoredFillCard
+}
+
+func (p paymentPaths) at(i int) string {
+	if p.trial {
+		return fmt.Sprintf("checkout.payments[%d]", i)
+	}
+	return fmt.Sprintf("payments[%d]", i)
+}
+
+// 试开单按输入顺序返回项目，和草稿的 $1.items.i.id 一致。临时行号只供本轮计价。
+func (p paymentPaths) lineRef(line orders.OrderItem, i int) uuid.UUID {
+	if !p.trial {
+		return line.ID
+	}
+	return uuid.NewSHA1(line.ItemID, []byte(fmt.Sprintf("fill_order/items/%d", i)))
+}
+
 // resolvePaymentRefs 解析结账支付里的卡、扣次项目行和红包引用；有歧义时出点选卡片，缺项时记 missing。
 func resolvePaymentRefs(
 	ctx context.Context,
@@ -253,7 +269,7 @@ func resolvePaymentRefs(
 	day time.Time,
 	rules settings.Rules,
 	payments []slotfill.FillPayment,
-	prefix string,
+	paths paymentPaths,
 ) (resolvedPaymentSet, error) {
 	var set resolvedPaymentSet
 	var customerCards []dbgen.ListCustomerCardsRow
@@ -295,7 +311,7 @@ func resolvePaymentRefs(
 	for i := range payments {
 		p := &payments[i]
 		rp := resolvedPayment{slot: *p, orderItemIdx: -1}
-		pPath := fmt.Sprintf("%s[%d]", prefix, i)
+		pPath := paths.at(i)
 		switch p.Method {
 		case "card":
 			cardID, auto, err := resolveCheckoutCard(o, loadCards, p, pPath+".card", day, rules, false)
@@ -316,7 +332,7 @@ func resolvePaymentRefs(
 			}
 			rp.cardID = cardID
 			if cardID != nil && order != nil {
-				lineID, idx, err := resolveCountOrderLine(ctx, env, o, *cardID, order, p, pPath+".count_item")
+				lineID, idx, err := resolveCountOrderLine(ctx, env, o, *cardID, order, p, pPath+".count_item", paths)
 				if err != nil {
 					return set, err
 				}
@@ -421,7 +437,7 @@ func resolveCountOrderLine(
 	cardID uuid.UUID,
 	order *orders.Order,
 	p *slotfill.FillPayment,
-	path string,
+	path string, paths paymentPaths,
 ) (*uuid.UUID, int, error) {
 	remRows, err := env.Q.RemainingCounts(ctx, []uuid.UUID{cardID})
 	if err != nil {
@@ -435,6 +451,7 @@ func resolveCountOrderLine(
 	}
 	type lineCand struct {
 		idx  int
+		ref  uuid.UUID
 		line orders.OrderItem
 	}
 	var eligible []lineCand
@@ -442,20 +459,21 @@ func resolveCountOrderLine(
 		if line.RemovedAt != nil {
 			continue
 		}
-		if p.CountItem != nil && p.CountItem.ID != nil {
-			if line.ID == *p.CountItem.ID || line.ItemID == *p.CountItem.ID {
-				id := line.ID
-				return &id, i, nil
-			}
-			continue
+		ref := paths.lineRef(line, i)
+		if p.CountItem != nil && p.CountItem.ID != nil && (ref == *p.CountItem.ID || line.ItemID == *p.CountItem.ID) {
+			return idPtr(line.ID), i, nil
 		}
 		if !hasCount[line.ItemID] {
 			continue
 		}
-		eligible = append(eligible, lineCand{idx: i, line: line})
+		eligible = append(eligible, lineCand{idx: i, ref: ref, line: line})
 	}
 	if p.CountItem != nil && p.CountItem.ID != nil {
-		return nil, -1, &ops.ToolError{Messages: []string{"count_item.id 不是这张单上有效的项目行"}}
+		if !paths.trial || !paths.card.LegacyChoice(path) {
+			return nil, -1, &ops.ToolError{Messages: []string{"count_item.id 不是这张单上有效的项目行"}}
+		}
+		// 旧卡可能保存了上次回滚的临时行号，按本次可扣次行重新消歧。
+		p.CountItem = nil
 	}
 	if p.CountItem != nil && strings.TrimSpace(p.CountItem.Text) != "" {
 		term := strings.TrimSpace(p.CountItem.Text)
@@ -471,13 +489,17 @@ func resolveCountOrderLine(
 		o.miss(path, "这张卡上没有对应当前单据项目的剩余次数。")
 		return nil, -1, nil
 	case 1:
-		id := eligible[0].line.ID
-		p.CountItem = &slotfill.FillRef{Text: eligible[0].line.ItemName, ID: &id}
-		return &id, eligible[0].idx, nil
+		lc := eligible[0]
+		p.CountItem = &slotfill.FillRef{Text: lc.line.ItemName, ID: idPtr(lc.ref)}
+		return idPtr(lc.line.ID), lc.idx, nil
 	default:
 		cands := make([]candidate, len(eligible))
 		for i, lc := range eligible {
-			cands[i] = candidate{id: lc.line.ID, label: lc.line.ItemName, hint: lc.line.Price.Format() + " 元"}
+			hint := lc.line.Price.Format() + " 元"
+			if paths.trial {
+				hint = fmt.Sprintf("第 %d 行 · %s", lc.idx+1, hint)
+			}
+			cands[i] = candidate{id: lc.ref, label: lc.line.ItemName, hint: hint}
 		}
 		o.addRefQuestion(&p.CountItem, "扣次项目", path, "扣次抵哪一个项目？", cands)
 		return nil, -1, nil
@@ -756,4 +778,19 @@ func checkoutSummary(customer *dbgen.Customer, net string, ps []orders.PaymentIn
 		way = "团购抵扣"
 	}
 	return fmt.Sprintf("结账：%s，实收 %s 元（%s）", customerDisplayName(customer), net, way)
+}
+
+func bindPayments(t *slotfill.Targets, paths paymentPaths, list []slotfill.FillPayment) {
+	for i, p := range list {
+		path := paths.at(i)
+		t.Ref(path+".card", "", p.Card)
+		t.Ref(path+".count_item", "", p.CountItem)
+		t.Ref(path+".red_packet", "", p.RedPacket)
+	}
+}
+
+func bindCheckout(s *slotfill.CheckoutSlots, t *slotfill.Targets) {
+	t.ID("order_id", "order_id", &s.OrderID)
+	t.Ref("customer", "customer_id", s.Customer)
+	bindPayments(t, paymentPaths{}, s.Payments)
 }
