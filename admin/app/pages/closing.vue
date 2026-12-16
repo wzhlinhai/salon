@@ -17,7 +17,10 @@ const router = useRouter()
 const api = useApi()
 const toast = useToast()
 const { can } = useMe()
-const guard = useRequestGuard()
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
+const closeAction = useGuardedAction()
+const { busy: closing } = closeAction
 
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
 const date = ref('')
@@ -26,7 +29,6 @@ const pendingDays = ref<string[]>([])
 const business = ref(false)
 const preview = ref<SystemFigures | null>(null)
 const detail = ref<DayCloseDetail | null>(null)
-const loading = ref(false)
 const failed = ref(false)
 // 列表或保存回执已经证实有日结，重读时不能再把它当成没日结。
 const knownVersion = ref(0)
@@ -35,7 +37,8 @@ const knownVersion = ref(0)
 const FIELDS = { cash: 'cash_counted', unionpay: 'unionpay_actual', wechat: 'wechat_actual', alipay: 'alipay_actual' } as const
 type Method = keyof typeof FIELDS
 const actual = reactive<Record<Method, string>>({ cash: '', unionpay: '', wechat: '', alipay: '' })
-const actualErrors = reactive<Record<Method, string>>({ cash: '', unionpay: '', wechat: '', alipay: '' })
+const actualFieldErrors = useFieldErrors()
+const { errors: actualErrors } = actualFieldErrors
 const closeTable = useTemplateRef<HTMLTableElement>('closeTable')
 const note = ref('')
 const noteBox = useTemplateRef('noteBox')
@@ -44,17 +47,8 @@ const MONEY = /^\d{1,9}(\.\d{1,2})?$/
 const yesterday = computed(() => today.value ? addDays(today.value, -1) : '')
 const sealed = computed(() => !!sealedThrough.value && !!date.value && date.value <= sealedThrough.value)
 const saved = computed(() => detail.value?.current ?? null)
-
-function shortDay(value: string) {
-  const [, m, d] = value.split('-')
-  return `${Number(m)}月${Number(d)}日`
-}
-
 // 页头换日子那里写「11月24日 周一」。
-function dayLabel(value: string) {
-  const [, m, d] = value.split('-')
-  return `${Number(m)}月${Number(d)}日 ${weekdayOf(value)}`
-}
+const dayLabel = (value: string) => `${shortDate(value)} ${weekdayOf(value)}`
 
 async function start() {
   if (!await loadToday()) {
@@ -70,14 +64,12 @@ async function start() {
 async function load() {
   const day = date.value
   if (!day) return
-  const current = guard.next()
-  loading.value = true
   failed.value = false
   // 单子可能因撤单、补录变了，折叠区下次点开重新取。
-  ordersGuard.invalidate()
+  ordersAction.invalidate()
   ordersOpen.value = false
   orders.value = null
-  try {
+  return loadAction.run(async (current) => {
     const [recent, one, live] = await Promise.all([
       api.POST('/api/ops/list_day_closes', { body: { date_from: addDays(today.value, -RECENT), date_to: yesterday.value } }),
       api.POST('/api/ops/list_day_closes', { body: { date_from: day, date_to: day } }),
@@ -111,20 +103,18 @@ async function load() {
     detail.value = verified
     fillForm()
     return true
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 // 日结过的填上次存的数；没日结的空着，系统是 0 的方式多半当天没用，先填 0。
 function fillForm() {
   const c = saved.value
   note.value = c?.note ?? ''
+  actualFieldErrors.clear()
   for (const m of Object.keys(FIELDS) as Method[]) {
     const line = preview.value?.on_site.find(l => l.method === m)
     const before = c?.differences.find(d => d.method === m)?.actual
     actual[m] = before !== undefined ? String(Number(before)) : !c && line && zeroText(line.amount) ? '0' : ''
-    actualErrors[m] = ''
   }
 }
 
@@ -254,7 +244,6 @@ const primaryLabel = computed(() => {
 // 数没读回来前不判断，免得首次进来先描边、读回来再变实心闪一下。
 const quietSeal = computed(() => !!figures.value && !needsClose.value && !business.value)
 
-const closing = ref(false)
 // 取数或存日结的时候不让换日子。
 const busy = computed(() => loading.value || closing.value)
 
@@ -269,24 +258,21 @@ async function primary() {
 
 async function saveClose() {
   let firstInvalid: Method | '' = ''
+  actualFieldErrors.clear()
   for (const line of onSite.value) {
     const method = line.method as Method
     if (filled(method) === null) {
       actualErrors[method] = actual[method].trim() ? '金额格式不正确' : '请填写实点金额，没有请填 0'
       if (!firstInvalid) firstInvalid = method
-    } else {
-      actualErrors[method] = ''
     }
   }
   if (firstInvalid) {
-    const target = firstInvalid
-    void nextTick(() => closeTable.value?.querySelector<HTMLInputElement>(`tr[data-method="${target}"] input`)?.focus())
+    actualFieldErrors.focus(closeTable.value, firstInvalid)
     return false
   }
   const day = date.value
-  const current = guard.hold()
-  closing.value = true
-  try {
+  const current = loadAction.hold()
+  return !!(await closeAction.run(async () => {
     const { data, error } = await api.POST('/api/ops/close_day', {
       body: {
         date: day,
@@ -306,9 +292,7 @@ async function saveClose() {
     toast.add({ title: `已日结（${dayLabel(day)}，第 ${data.version} 版）${off ? `，${off} 项不一致` : '，全部一致'}`, color: 'success' })
     knownVersion.value = data.version
     return await load() && saved.value?.id === data.id && !needsClose.value
-  } finally {
-    closing.value = false
-  }
+  }, 'hold'))
 }
 
 function writeReason() {
@@ -319,23 +303,19 @@ function writeReason() {
 const ordersOpen = ref(false)
 const orders = ref<Order[] | null>(null)
 const ordersTotal = ref(0)
-const ordersGuard = useRequestGuard()
+const ordersAction = useGuardedAction()
 const PAY_NAMES: Record<string, string> = { cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝', groupbuy: '团购', debt: '挂账', card: '储值卡', count: '扣次', red_packet: '红包' }
 
 watch(ordersOpen, async (open) => {
   if (!open || orders.value) return
-  const current = ordersGuard.next()
-  const { data, error } = await api.POST('/api/ops/list_orders', { body: { business_date: date.value, limit: 100 } })
-  if (!current()) return
-  if (data) {
-    orders.value = data.items
-    ordersTotal.value = data.total
-  } else toast.add({ title: errorText(error), color: 'error' })
+  await ordersAction.post(
+    () => api.POST('/api/ops/list_orders', { body: { business_date: date.value, limit: 100 } }),
+    (data) => {
+      orders.value = data.items
+      ordersTotal.value = data.total
+    }
+  )
 })
-
-function clock(value: string) {
-  return storeTime(value)
-}
 
 function payText(o: Order) {
   if (!o.payments.length) return ''
@@ -361,17 +341,14 @@ function openSeal() {
 
 function saveSeal() {
   if (busy.value || !figures.value || needsClose.value || sealDate.value !== date.value || !canSeal(date.value)) return
-  sealForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/seal_day', { body: { date: sealDate.value } })
-    if (!current()) return
-    if (error) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  void sealForm.post(
+    () => api.POST('/api/ops/seal_day', { body: { date: sealDate.value } }),
+    async () => {
+      sealForm.open.value = false
+      toast.add({ title: `已封账，${sealDate.value} 及之前的账目已锁定`, color: 'success' })
+      await load()
     }
-    sealForm.open.value = false
-    toast.add({ title: `已封账，${sealDate.value} 及之前的账目已锁定`, color: 'success' })
-    await load()
-  })
+  )
 }
 
 // 撤销封账：只撤最后封的那天，要写原因。
@@ -395,18 +372,15 @@ function saveUnseal() {
     return
   }
   unsealError.value = ''
-  unsealForm.save(async (current) => {
-    const day = sealedThrough.value
-    const { error } = await api.POST('/api/ops/unseal_day', { body: { reason } })
-    if (!current()) return
-    if (error) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  const day = sealedThrough.value
+  void unsealForm.post(
+    () => api.POST('/api/ops/unseal_day', { body: { reason } }),
+    async () => {
+      unsealForm.open.value = false
+      toast.add({ title: `已撤销 ${day} 的封账`, color: 'success' })
+      await load()
     }
-    unsealForm.open.value = false
-    toast.add({ title: `已撤销 ${day} 的封账`, color: 'success' })
-    await load()
-  })
+  )
 }
 </script>
 
@@ -440,7 +414,7 @@ function saveUnseal() {
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
         <span data-testid="sealed-through">{{ sealedThrough ? `已封账到 ${sealedThrough}` : '还没有封账' }}</span>
         <!-- 默认落在昨天：今天还没营业完，后端也只收昨天及以前；不说一句，收银员会以为今天已经结过了。 -->
-        <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDay(today) }}）的账，营业日结束后再来日结</span>
+        <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDate(today) }}）的账，营业日结束后再来日结</span>
         <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">去 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
         <button v-if="nextSeal && nextSeal !== date && canSeal(nextSeal)" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(nextSeal)">继续封账 {{ nextSeal.slice(5) }}<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
         <UButton v-if="canUnseal" size="xs" color="neutral" variant="ghost" @click="openUnseal">撤销封账…</UButton>
@@ -467,7 +441,7 @@ function saveUnseal() {
               </tr>
             </thead>
             <tbody class="divide-y divide-default">
-              <tr v-for="line in onSite" :key="line.method" :data-method="line.method" :class="(difference(line) ?? 0) !== 0 ? 'bg-notice' : ''">
+              <tr v-for="line in onSite" :key="line.method" :data-method="line.method" :data-field="line.method" :class="(difference(line) ?? 0) !== 0 ? 'bg-notice' : ''">
                 <td class="px-3 py-2 whitespace-nowrap">{{ label(line) }}</td>
                 <td class="px-3 py-2 text-end tabular-nums" :class="zeroText(line.amount) ? 'text-dimmed' : ''">{{ yuan(line.amount) }}</td>
                 <td class="px-3 py-1">
@@ -486,7 +460,7 @@ function saveUnseal() {
                         placeholder="未填"
                         class="w-28"
                         :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
-                        @update:model-value="actualErrors[line.method as Method] = ''"
+                        @update:model-value="actualFieldErrors.clear(line.method)"
                       />
                       <p v-if="actualErrors[line.method as Method]" :id="`actual-err-${line.method}`" role="alert" class="mt-1 text-end text-xs text-error">{{ actualErrors[line.method as Method] }}</p>
                     </template>
@@ -529,7 +503,7 @@ function saveUnseal() {
         <ListSkeleton v-if="!orders" :rows="3" class="mt-2" />
         <ul v-else class="mt-2 divide-y divide-default text-sm">
           <li v-for="o in orders" :key="o.id" class="flex items-center gap-3 py-2">
-            <span class="w-12 text-meta text-muted tabular-nums">{{ clock(o.opened_at) }}</span>
+            <span class="w-12 text-meta text-muted tabular-nums">{{ storeTime(o.opened_at) }}</span>
             <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '没有项目' }}</span>
             <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
             <span class="text-muted tabular-nums">{{ payText(o) }}</span>
@@ -549,44 +523,28 @@ function saveUnseal() {
       </details>
     </template>
 
-    <UModal v-model:open="sealForm.open.value" :title="`封账到 ${sealDate}`">
-      <template #body>
-        <div class="space-y-2 text-sm">
-          <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差，没日结或日结后又变了就写出来。 -->
-          <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
-            <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
-            <!-- empty-state-exempt: 日结结论里的一句，跟上下两句并列 -->
-            <p v-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
-            <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
-            <template v-else>
-              <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
-              <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>
-              <p v-if="changed" class="text-ink-orange">日结之后账有变动或改了数，还没重新日结。</p>
-            </template>
-          </div>
-          <p>封账后 {{ sealDate }} 及以前的单不能再改、撤单、补录，要退钱只能走售后。</p>
-          <p v-if="!sealedThrough" class="text-muted">这是第一次封账，{{ sealDate }} 以前的日子也一起封上。</p>
-          <p class="text-muted">封错了老板可以撤销，撤销要写原因。</p>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="sealForm.open.value = false">
-          <UButton :loading="sealForm.saving.value" @click="saveSeal">封账</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="sealForm.open.value" :title="`封账到 ${sealDate}`" body-class="space-y-2 text-sm" submit-label="封账" :loading="sealForm.saving.value" @submit="saveSeal">
+      <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差，没日结或日结后又变了就写出来。 -->
+      <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
+        <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
+        <!-- empty-state-exempt: 日结结论里的一句，跟上下两句并列 -->
+        <p v-if="!saved && !business && !figures?.checkout_count && !systemTotal" class="text-muted">这天没有营业，不用日结。</p>
+        <p v-else-if="!saved" class="text-ink-orange">这天还没日结，现金和到账没对过。</p>
+        <template v-else>
+          <p :class="saved.differences.some(d => Number(d.difference) !== 0) ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
+          <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>
+          <p v-if="changed" class="text-ink-orange">日结之后账有变动或改了数，还没重新日结。</p>
+        </template>
+      </div>
+      <p>封账后 {{ sealDate }} 及以前的单不能再改、撤单、补录，要退钱只能走售后。</p>
+      <p v-if="!sealedThrough" class="text-muted">这是第一次封账，{{ sealDate }} 以前的日子也一起封上。</p>
+      <p class="text-muted">封错了老板可以撤销，撤销要写原因。</p>
+    </FormModal>
 
-    <UModal v-model:open="unsealForm.open.value" :title="`撤销 ${sealedThrough ?? ''} 的封账`" description="撤销后这天的账又能改了，改完记得重新日结、再封账。">
-      <template #body>
-        <UFormField label="原因" required :error="unsealError || undefined">
-          <UTextarea ref="unsealBox" v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录了一单现金" @update:model-value="unsealError = ''" />
-        </UFormField>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="unsealForm.open.value = false">
-          <UButton :loading="unsealForm.saving.value" color="error" @click="saveUnseal">撤销封账</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="unsealForm.open.value" :title="`撤销 ${sealedThrough ?? ''} 的封账`" description="撤销后这天的账又能改了，改完记得重新日结、再封账。" body-class="" submit-label="撤销封账" submit-color="error" :loading="unsealForm.saving.value" @submit="saveUnseal">
+      <UFormField label="原因" required :error="unsealError || undefined">
+        <UTextarea ref="unsealBox" v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录了一单现金" @update:model-value="unsealError = ''" />
+      </UFormField>
+    </FormModal>
   </div>
 </template>

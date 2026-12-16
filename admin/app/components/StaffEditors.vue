@@ -165,55 +165,30 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
 </script>
 
 <template>
-  <UModal v-model:open="profileOpen" :title="editing ? '修改档案' : '新建员工'">
-    <template #body>
-      <div class="space-y-5">
-        <div class="grid grid-cols-2 gap-4">
-          <UFormField label="姓名"><UInput v-model="profile.name" class="w-full" /></UFormField>
-          <UFormField label="编号"><UInput v-model="profile.number" class="w-full" /></UFormField>
-        </div>
-        <div class="grid grid-cols-2 gap-4">
-          <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
-          <UFormField label="岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
-        </div>
-        <AliasField v-model="profile.aliases" placeholder="例如：阿峰" />
-        <USwitch v-model="profile.self_bookable" label="顾客可在小程序预约" />
-        <UFormField v-if="!editing" label="角色">
-          <USelectMenu v-model="profile.role_ids" :items="roleItems" value-key="value" multiple class="w-full" />
-        </UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="profileOpen = false">
-        <UButton :loading="profileSaving" @click="saveProfile">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="profileOpen" :title="editing ? '修改档案' : '新建员工'" submit-label="保存" :loading="profileSaving" @submit="saveProfile">
+    <div class="grid grid-cols-2 gap-4">
+      <UFormField label="姓名"><UInput v-model="profile.name" class="w-full" /></UFormField>
+      <UFormField label="编号"><UInput v-model="profile.number" class="w-full" /></UFormField>
+    </div>
+    <div class="grid grid-cols-2 gap-4">
+      <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
+      <UFormField label="岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
+    </div>
+    <AliasField v-model="profile.aliases" placeholder="例如：阿峰" />
+    <USwitch v-model="profile.self_bookable" label="顾客可在小程序预约" />
+    <UFormField v-if="!editing" label="角色">
+      <USelectMenu v-model="profile.role_ids" :items="roleItems" value-key="value" multiple class="w-full" />
+    </UFormField>
+  </FormModal>
 
-  <UModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`">
-    <template #body>
-      <UFormField label="角色">
-        <USelectMenu v-model="roleSelection" :items="roleItems" value-key="value" multiple class="w-full" />
-      </UFormField>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="rolesOpen = false">
-        <UButton :loading="rolesSaving" @click="saveRoles">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="rolesOpen" :title="`设置角色：${roleTarget?.name ?? ''}`" body-class="" submit-label="保存" :loading="rolesSaving" @submit="saveRoles">
+    <UFormField label="角色">
+      <USelectMenu v-model="roleSelection" :items="roleItems" value-key="value" multiple class="w-full" />
+    </UFormField>
+  </FormModal>
 
-  <UModal v-model:open="loginOpen" :title="`登录账号：${loginTarget?.name ?? ''}`">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="账号"><UInput v-model="login.login_account" class="w-full" /></UFormField>
-        <UFormField label="新密码（至少 8 位）"><UInput v-model="login.password" type="password" class="w-full" /></UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="loginOpen = false">
-        <UButton :loading="loginSaving" @click="saveLogin">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="loginOpen" :title="`登录账号：${loginTarget?.name ?? ''}`" submit-label="保存" :loading="loginSaving" @submit="saveLogin">
+    <UFormField label="账号"><UInput v-model="login.login_account" class="w-full" /></UFormField>
+    <UFormField label="新密码（至少 8 位）"><UInput v-model="login.password" type="password" class="w-full" /></UFormField>
+  </FormModal>
 </template>

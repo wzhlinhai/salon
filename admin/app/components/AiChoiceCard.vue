@@ -7,14 +7,14 @@ import type { AppointmentSlots, FillCard, OrderSlots } from '~/utils/fillCard'
 const props = defineProps<{ card: FillCard, messageId: string }>()
 
 const api = useApi()
-const toast = useToast()
 const { reload } = useAiChat()
 const { load: loadDrafts } = useDrafts()
 
 const state = computed(() => fillCardState(props.card))
 // 每个槽位选中的候选编号；全部选了就提交。
 const picked = ref<Record<string, string>>({})
-const submitting = ref(false)
+const submitAction = useGuardedAction()
+const { busy: submitting } = submitAction
 
 watch(() => props.card, () => {
   picked.value = {}
@@ -43,23 +43,23 @@ async function choose(path: string, id: string) {
   if (props.card.fields.some(field => !picked.value[field.path])) return
   const chosen = props.card.op === 'fill_appointment' ? bookingBody() : orderBody()
   if (!chosen) return
-  submitting.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/submit_fill', {
+  await submitAction.post(
+    () => api.POST('/api/ops/submit_fill', {
       body: { op: props.card.op, ...chosen, message_id: props.messageId, tool_call_id: props.card.tool_call_id ?? '' }
-    })
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      picked.value = {}
-      // 可能别处已经选过这张卡片（409），取一次记录换成卡片现在的样子。
-      void reload()
-      return
+    }),
+    async (data) => {
+      if (data.status === 'drafted') void loadDrafts()
+      await reload()
+    },
+    {
+      mode: 'hold',
+      onError: () => {
+        picked.value = {}
+        // 可能别处已经选过这张卡片（409），取一次记录换成卡片现在的样子。
+        void reload()
+      }
     }
-    if (data.status === 'drafted') void loadDrafts()
-    await reload()
-  } finally {
-    submitting.value = false
-  }
+  )
 }
 </script>
 

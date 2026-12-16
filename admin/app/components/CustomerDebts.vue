@@ -10,25 +10,19 @@ type Debt = components['schemas']['Debt']
 type Method = components['schemas']['RepayDebtInput']['method']
 const debts = ref<Debt[]>([])
 const totals = ref<components['schemas']['Totals'] | null>(null)
-const loading = ref(false)
-const listGuard = useRequestGuard()
+const listAction = useGuardedAction()
 const statusNames = { outstanding: '未还清', repaid: '已还清', voided: '已撤单' }
 const methodNames: Record<Method, string> = { cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝' }
 const methodItems = (Object.keys(methodNames) as Method[]).map(value => ({ label: methodNames[value], value }))
 
 async function load() {
-  const current = listGuard.next()
-  loading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_customer_debts', { body: { customer_id: props.id } })
-    if (!current()) return
-    if (data) {
+  await listAction.post(
+    () => api.POST('/api/ops/list_customer_debts', { body: { customer_id: props.id } }),
+    (data) => {
       debts.value = data.items
       totals.value = data.totals
-    } else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) loading.value = false
-  }
+    }
+  )
 }
 
 const repayForm = useModalForm()
@@ -48,15 +42,14 @@ function editRepay(debt: Debt) {
 async function repay() {
   if (!target.value) return
   const body = { debt_id: target.value.id, amount: amount.value.trim(), method: method.value }
-  await repayForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/repay_debt', { body })
-    if (!current()) return
-    if (data) {
+  await repayForm.post(
+    () => api.POST('/api/ops/repay_debt', { body }),
+    async () => {
       repayOpen.value = false
       toast.add({ title: `已收还款 ${yuanFixed(body.amount)}`, color: 'success' })
       await load()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 // 历史欠款：上线前在旧系统或账本上欠下、不关联单的钱，按导入数据的权限登记。
@@ -79,15 +72,14 @@ function editHistory() {
 
 async function registerHistory() {
   const body = { customer_id: props.id, amount: history.amount.trim(), incurred_on: history.incurredOn, note: history.note.trim() || undefined }
-  await historyForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/register_historical_debt', { body })
-    if (!current()) return
-    if (data) {
+  await historyForm.post(
+    () => api.POST('/api/ops/register_historical_debt', { body }),
+    async () => {
       historyOpen.value = false
       toast.add({ title: `已登记历史欠款 ${yuanFixed(body.amount)}`, color: 'success' })
       await load()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 onMounted(load)
@@ -114,33 +106,13 @@ defineExpose({ editHistory })
       <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
     </div>
   </section>
-  <UModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>
-        <UFormField label="欠款日期" required><DateInput v-model="history.incurredOn" :max="today" /></UFormField>
-        <UFormField label="备注"><UTextarea v-model="history.note" :maxlength="200" class="w-full" placeholder="例如：旧账本第 3 页" /></UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="historyOpen = false">
-        <template v-if="historyBlocked" #leading><span class="text-meta text-muted">{{ historyBlocked }}</span></template>
-        <UButton :loading="historySaving" :disabled="!!historyBlocked" :title="historyBlocked || undefined" @click="registerHistory">登记</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
-  <UModal v-model:open="repayOpen" title="收还款" :description="target ? `这笔还欠 ${yuanFixed(target.outstanding)}，可以只还一部分` : undefined">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="还款金额" required><UInput v-model="amount" inputmode="decimal" class="w-full" /></UFormField>
-        <UFormField label="收款方式"><MethodPicker v-model="method" :items="methodItems" label="收款方式" /></UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="repayOpen = false">
-        <template v-if="!amount.trim()" #leading><span class="text-meta text-muted">先填还款金额</span></template>
-        <UButton :loading="repaying" :disabled="!amount.trim()" :title="amount.trim() ? undefined : '先填还款金额'" @click="repay">收款</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">
+    <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>
+    <UFormField label="欠款日期" required><DateInput v-model="history.incurredOn" :max="today" /></UFormField>
+    <UFormField label="备注"><UTextarea v-model="history.note" :maxlength="200" class="w-full" placeholder="例如：旧账本第 3 页" /></UFormField>
+  </FormModal>
+  <FormModal v-model:open="repayOpen" title="收还款" :description="target ? `这笔还欠 ${yuanFixed(target.outstanding)}，可以只还一部分` : undefined" submit-label="收款" :loading="repaying" :blocked="amount.trim() ? '' : '先填还款金额'" @submit="repay">
+    <UFormField label="还款金额" required><UInput v-model="amount" inputmode="decimal" class="w-full" /></UFormField>
+    <UFormField label="收款方式"><MethodPicker v-model="method" :items="methodItems" label="收款方式" /></UFormField>
+  </FormModal>
 </template>

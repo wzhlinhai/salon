@@ -2,48 +2,57 @@
 import type { components } from '~/utils/api'
 import { scanIntent, scanQuery } from '~/utils/scanInput'
 
-// 开单弹窗里「认出顾客」（设计审查 P0-2）：搜名字、手机号或尾号；只找到一位按回车就选上，同名的要点；
-// 找不到时当场建档（新顾客弹窗的「选中」用法，建完回到这里，不跳走）。
+// 顾客搜索与选择：
+// - mode="identify"（默认，开单弹窗）：搜名字、手机号或尾号，只找到一位直接选上，找不到当场建档。
+// - mode="list"（代约弹窗）：按姓名/手机号列出候选人，点击选中。
 type Customer = components['schemas']['Customer']
+const props = withDefaults(defineProps<{ mode?: 'identify' | 'list' }>(), { mode: 'identify' })
 const emit = defineEmits<{ picked: [customer: Customer], cancel: [] }>()
 
 const api = useApi()
 const { can } = useMe()
-const toast = useToast()
 const query = ref('')
 const matches = ref<Customer[]>([])
 const searched = ref('')
-const loading = ref(false)
-const guard = useRequestGuard()
+const searchAction = useGuardedAction()
+const { busy: loading } = searchAction
 const createOpen = ref(false)
 const createPhone = ref('')
 
+function reset() {
+  searchAction.invalidate()
+  query.value = ''
+  matches.value = []
+  searched.value = ''
+}
+
 watch(query, () => {
-  guard.invalidate()
-  loading.value = false
+  searchAction.invalidate()
   matches.value = []
   searched.value = ''
 })
 
 async function search() {
+  if (props.mode === 'list') {
+    await searchAction.post(
+      () => api.POST('/api/ops/search_customers', { body: { query: query.value, limit: 10 } }),
+      (data) => {
+        matches.value = data.items
+      }
+    )
+    return
+  }
   const value = query.value.trim()
   if (!value) return
-  const current = guard.next()
-  loading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/search_customers', { body: { query: scanQuery(value), include_unidentified: false, limit: 20 } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await searchAction.post(
+    () => api.POST('/api/ops/search_customers', { body: { query: scanQuery(value), include_unidentified: false, limit: 20 } }),
+    (data) => {
+      searched.value = value
+      matches.value = data.items
+      const only = data.items.length === 1 ? data.items[0] : undefined
+      if (only) emit('picked', only)
     }
-    searched.value = value
-    matches.value = data.items
-    const only = data.items.length === 1 ? data.items[0] : undefined
-    if (only) emit('picked', only)
-  } finally {
-    if (current()) loading.value = false
-  }
+  )
 }
 
 const phone = computed(() => scanIntent(searched.value) === 'phone' ? scanQuery(searched.value) : '')
@@ -52,10 +61,25 @@ function create() {
   createPhone.value = phone.value
   createOpen.value = true
 }
+
+defineExpose({ reset })
 </script>
 
 <template>
-  <div class="space-y-2" data-testid="customer-picker">
+  <div v-if="mode === 'list'" class="space-y-2">
+    <div class="flex gap-2">
+      <UInput v-model="query" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keyup.enter="search" />
+      <UButton :loading="loading" color="neutral" variant="soft" @click="search">搜索</UButton>
+    </div>
+    <div v-if="matches.length" class="-mx-2" data-customer-results>
+      <button v-for="customer in matches" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="emit('picked', customer)">
+        <PersonAvatar :name="customerLabel(customer)" />
+        <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
+        <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
+      </button>
+    </div>
+  </div>
+  <div v-else class="space-y-2" data-testid="customer-picker">
     <form class="flex items-center gap-2" @submit.prevent="search">
       <UInput v-model="query" autofocus autocomplete="off" icon="i-lucide-search" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
       <UButton type="submit" color="neutral" variant="outline" :loading="loading">查找</UButton>

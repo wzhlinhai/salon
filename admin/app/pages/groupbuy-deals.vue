@@ -51,20 +51,17 @@ function openEditor(deal: Deal | null) {
 
 async function save() {
   const body = { name: name.value, purchase_price: purchasePrice.value, item_id: itemID.value }
-  await editor.save(async (current) => {
-    const verb = editing.value ? '已改好' : '已新建'
-    const result = editing.value
-      ? await api.POST('/api/ops/update_groupbuy_deal', { body: { ...body, id: editing.value.id, active: active.value } })
-      : await api.POST('/api/ops/create_groupbuy_deal', { body: { ...body, platform: platform.value } })
-    if (!current()) return
-    if (result.data) {
+  const verb = editing.value ? '已改好' : '已新建'
+  await editor.post(
+    () => editing.value
+      ? api.POST('/api/ops/update_groupbuy_deal', { body: { ...body, id: editing.value.id, active: active.value } })
+      : api.POST('/api/ops/create_groupbuy_deal', { body: { ...body, platform: platform.value } }),
+    async () => {
       open.value = false
       toast.add({ title: `${verb}团购商品「${body.name}」`, color: 'success' })
       await load()
-    } else {
-      toast.add({ title: errorText(result.error), color: 'error' })
     }
-  })
+  )
 }
 </script>
 
@@ -75,47 +72,37 @@ async function save() {
     </PageActions>
     <p class="text-sm text-muted">平台购买价用于和平台月结账对账；门店标价取所对应项目的标准价。平台创建后不能修改。</p>
     <div class="overflow-x-auto">
-      <ListSkeleton v-if="loading && !deals.length" :rows="3" />
-      <LoadError v-else-if="loadError && !deals.length" title="团购商品加载失败" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!deals.length" art="receipt" title="还没有团购商品" />
-      <div
-        v-for="deal in deals"
-        :key="deal.id"
-        :data-deal="deal.name"
-        class="group/row flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0 hover:bg-hover"
-        :class="deal.active ? '' : 'text-dimmed'"
-      >
-        <div class="flex min-w-48 flex-1 items-center gap-2">
-          <span class="font-medium">{{ deal.name }}</span>
-          <span class="tag bg-tag-gray">{{ platformLabel(deal.platform) }}</span>
-          <span v-if="!deal.active" class="tag bg-tag-gray">停用</span>
+      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-art="receipt" empty-title="还没有团购商品" @retry="load()">
+        <div
+          v-for="deal in deals"
+          :key="deal.id"
+          :data-deal="deal.name"
+          class="group/row flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0 hover:bg-hover"
+          :class="deal.active ? '' : 'text-dimmed'"
+        >
+          <div class="flex min-w-48 flex-1 items-center gap-2">
+            <span class="font-medium">{{ deal.name }}</span>
+            <span class="tag bg-tag-gray">{{ platformLabel(deal.platform) }}</span>
+            <span v-if="!deal.active" class="tag bg-tag-gray">停用</span>
+          </div>
+          <span class="w-48 text-muted">对应项目 {{ deal.item_name }}</span>
+          <span class="w-24 text-right font-medium tabular-nums">{{ yuanFixed(deal.purchase_price) }}</span>
+          <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="openEditor(deal)">编辑</UButton>
         </div>
-        <span class="w-48 text-muted">对应项目 {{ deal.item_name }}</span>
-        <span class="w-24 text-right font-medium tabular-nums">{{ yuanFixed(deal.purchase_price) }}</span>
-        <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="openEditor(deal)">编辑</UButton>
-      </div>
+      </ListView>
     </div>
 
-    <UModal v-model:open="open" :title="editing ? '编辑团购商品' : '新建团购商品'">
-      <template #body>
-        <div class="space-y-5">
-          <div class="grid grid-cols-2 gap-4">
-            <UFormField label="平台">
-              <USelect v-if="!editing" v-model="platform" :items="platformItems" class="w-full" aria-label="平台" />
-              <p v-else class="flex min-h-11 items-center">{{ platformLabel(editing.platform) }}</p>
-            </UFormField>
-            <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" class="w-full" /></UFormField>
-          </div>
-          <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" class="w-full" /></UFormField>
-          <UFormField label="对应门店项目"><USelect v-model="itemID" :items="itemItems" class="w-full" aria-label="对应门店项目" placeholder="选择项目" /></UFormField>
-          <USwitch v-if="editing" v-model="active" label="启用" />
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="open = false">
-          <UButton :loading="saving" @click="save">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="open" :title="editing ? '编辑团购商品' : '新建团购商品'" submit-label="保存" :loading="saving" @submit="save">
+      <div class="grid grid-cols-2 gap-4">
+        <UFormField label="平台">
+          <USelect v-if="!editing" v-model="platform" :items="platformItems" class="w-full" aria-label="平台" />
+          <p v-else class="flex min-h-11 items-center">{{ platformLabel(editing.platform) }}</p>
+        </UFormField>
+        <UFormField label="平台购买价"><UInput v-model="purchasePrice" inputmode="decimal" aria-label="平台购买价" class="w-full" /></UFormField>
+      </div>
+      <UFormField label="商品名称"><UInput v-model="name" :maxlength="200" aria-label="商品名称" class="w-full" /></UFormField>
+      <UFormField label="对应门店项目"><USelect v-model="itemID" :items="itemItems" class="w-full" aria-label="对应门店项目" placeholder="选择项目" /></UFormField>
+      <USwitch v-if="editing" v-model="active" label="启用" />
+    </FormModal>
   </div>
 </template>

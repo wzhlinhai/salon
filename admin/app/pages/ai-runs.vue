@@ -159,33 +159,31 @@ function prettyPayload(payload: unknown) {
       </div>
     </section>
 
-    <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="loadError && !items.length" title="运行记录加载失败" :hint="loadError" @retry="load()" />
-    <EmptyState v-else-if="!items.length" title="还没有运行记录" />
-
-    <section v-else data-testid="runs-list">
-      <ul class="divide-y divide-default border-y border-default">
-        <li v-for="run in items" :key="run.id" :data-run="run.id">
-          <button type="button" class="flex w-full items-start gap-3 py-3 text-start hover:bg-elevated/50" @click="openDetail(run)">
-            <span class="min-w-0 flex-1">
-              <span class="flex items-center gap-2 text-sm">
-                <span class="min-w-0 truncate" data-testid="run-title">{{ runTitle(run) }}</span>
-                <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">有错误</span>
+    <ListView :loading="!loaded && !loadError" :error="loadError" :empty="!items.length" error-title="运行记录加载失败" empty-title="还没有运行记录" @retry="load()">
+      <section data-testid="runs-list">
+        <ul class="divide-y divide-default border-y border-default">
+          <li v-for="run in items" :key="run.id" :data-run="run.id">
+            <button type="button" class="flex w-full items-start gap-3 py-3 text-start hover:bg-elevated/50" @click="openDetail(run)">
+              <span class="min-w-0 flex-1">
+                <span class="flex items-center gap-2 text-sm">
+                  <span class="min-w-0 truncate" data-testid="run-title">{{ runTitle(run) }}</span>
+                  <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">有错误</span>
+                </span>
+                <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">等待：{{ run.waiting_for }}</span>
+                <span v-else-if="run.last_error" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-error">{{ run.last_error }}</span>
+                <span v-if="runMeta(run)" class="mt-0.5 block text-meta text-dimmed tabular-nums" data-testid="run-meta">{{ runMeta(run) }}</span>
               </span>
-              <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">等待：{{ run.waiting_for }}</span>
-              <span v-else-if="run.last_error" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-error">{{ run.last_error }}</span>
-              <span v-if="runMeta(run)" class="mt-0.5 block text-meta text-dimmed tabular-nums" data-testid="run-meta">{{ runMeta(run) }}</span>
-            </span>
-            <span class="flex shrink-0 flex-col items-end gap-1">
-              <span v-if="statusTag[run.status]" class="tag" :class="statusTag[run.status]" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
-              <span v-else class="text-meta font-semibold" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
-              <span class="text-meta text-muted tabular-nums">{{ formatStamp(run.updated_at) }}</span>
-            </span>
-          </button>
-        </li>
-      </ul>
-      <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
-    </section>
+              <span class="flex shrink-0 flex-col items-end gap-1">
+                <span v-if="statusTag[run.status]" class="tag" :class="statusTag[run.status]" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
+                <span v-else class="text-meta font-semibold" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
+                <span class="text-meta text-muted tabular-nums">{{ formatStamp(run.updated_at) }}</span>
+              </span>
+            </button>
+          </li>
+        </ul>
+        <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
+      </section>
+    </ListView>
 
     <USlideover v-model:open="detailOpen" :modal="false" side="right" :title="selected ? runTitle(selected) : ''" :ui="{ content: 'max-w-2xl' }">
       <template #body>

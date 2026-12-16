@@ -113,56 +113,56 @@ async function save() {
     params = { ...(target.params as object), name: n || undefined, phone: phone.value.trim() || undefined, gender: gender.value, note: note.value.trim() || undefined }
     summary = `新建顾客：${n || '未填姓名'}，${gender.value === 'male' ? '男' : '女'}`
   }
-  await form.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/update_draft_params', { body: { id: target.id, params, summary } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await form.post(
+    () => api.POST('/api/ops/update_draft_params', { body: { id: target.id, params, summary } }),
+    () => {
+      open.value = false
+      toast.add({ title: '已修改，请核对后确认', color: 'success' })
+      emit('saved')
     }
-    open.value = false
-    toast.add({ title: '已修改，请核对后确认', color: 'success' })
-    emit('saved')
-  })
+  )
 }
 
 defineExpose({ begin })
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="isOrder ? '修改开单草稿' : '修改新建顾客草稿'" description="改完回到卡片上核对，再点确认才会执行" :ui="{ content: isOrder ? 'sm:max-w-[600px]' : undefined }">
-    <template #body>
-      <div v-if="isOrder" class="space-y-5">
-        <div class="space-y-3 rounded-card bg-side p-4">
-          <div class="flex items-center gap-3">
-            <div class="min-w-0 flex-1">
-              <p class="text-meta text-muted">顾客</p>
-              <p v-if="customerState === 'missing'" class="font-medium text-ink-orange" data-testid="draft-edit-customer-missing">草稿里的顾客找不到，确认可能会失败</p>
-              <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿里的顾客（姓名加载失败）</p>
-              <p v-else class="truncate font-medium" :class="customerName ? 'text-default' : 'text-muted'" data-testid="draft-edit-customer">{{ customerState === 'ok' ? customerName || '未留姓名的顾客' : '未识别顾客' }}</p>
-            </div>
-            <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
+  <FormModal
+    v-model:open="open"
+    :title="isOrder ? '修改开单草稿' : '修改新建顾客草稿'"
+    description="改完回到卡片上核对，再点确认才会执行"
+    :ui="{ content: isOrder ? 'sm:max-w-[600px]' : undefined }"
+    submit-label="保存修改"
+    submit-testid="draft-edit-save"
+    :loading="saving"
+    :disabled="loading"
+    @submit="save"
+  >
+    <template v-if="isOrder">
+      <div class="space-y-3 rounded-card bg-side p-4">
+        <div class="flex items-center gap-3">
+          <div class="min-w-0 flex-1">
+            <p class="text-meta text-muted">顾客</p>
+            <p v-if="customerState === 'missing'" class="font-medium text-ink-orange" data-testid="draft-edit-customer-missing">草稿里的顾客找不到，确认可能会失败</p>
+            <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿里的顾客（姓名加载失败）</p>
+            <p v-else class="truncate font-medium" :class="customerName ? 'text-default' : 'text-muted'" data-testid="draft-edit-customer">{{ customerState === 'ok' ? customerName || '未留姓名的顾客' : '未识别顾客' }}</p>
           </div>
-          <div class="border-t border-default pt-3">
-            <UCheckbox v-model="designated" label="顾客指定" />
-          </div>
+          <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
         </div>
-        <ListSkeleton v-if="loading" :rows="2" />
-        <OrderItemRows v-else v-model="rows" :items="itemChoices" :staff-items="staffItems" />
+        <div class="border-t border-default pt-3">
+          <UCheckbox v-model="designated" label="顾客指定" />
+        </div>
       </div>
-      <div v-else class="space-y-5">
-        <UFormField label="姓名"><UInput v-model="name" class="w-full" aria-label="姓名" /></UFormField>
-        <UFormField label="手机号" :help="phoneMasked ? '号码已打码，不改就保留原号码' : undefined">
-          <UInput v-model="phone" class="w-full" inputmode="tel" aria-label="手机号" />
-        </UFormField>
-        <UFormField label="性别"><MethodPicker v-model="gender" label="性别" :items="genderItems" /></UFormField>
-        <UFormField label="备注"><UTextarea v-model="note" :rows="2" class="w-full" aria-label="备注" /></UFormField>
-      </div>
+      <ListSkeleton v-if="loading" :rows="2" />
+      <OrderItemRows v-else v-model="rows" :items="itemChoices" :staff-items="staffItems" />
     </template>
-    <template #footer>
-      <ModalActions @cancel="open = false">
-        <UButton :loading="saving" :disabled="loading" data-testid="draft-edit-save" @click="save">保存修改</UButton>
-      </ModalActions>
+    <template v-else>
+      <UFormField label="姓名"><UInput v-model="name" class="w-full" aria-label="姓名" /></UFormField>
+      <UFormField label="手机号" :help="phoneMasked ? '号码已打码，不改就保留原号码' : undefined">
+        <UInput v-model="phone" class="w-full" inputmode="tel" aria-label="手机号" />
+      </UFormField>
+      <UFormField label="性别"><MethodPicker v-model="gender" label="性别" :items="genderItems" /></UFormField>
+      <UFormField label="备注"><UTextarea v-model="note" :rows="2" class="w-full" aria-label="备注" /></UFormField>
     </template>
-  </UModal>
+  </FormModal>
 </template>

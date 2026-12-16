@@ -33,21 +33,20 @@ const STATUS: Record<Connection['status'], { text: string, tag: string }> = {
 
 // 断开：删掉本店存的登录信息，AI 就读不了这个平台了；连回来要重新扫码或收短信，所以先确认。
 const confirming = ref<Connection | null>(null)
-const disconnecting = ref(false)
+const disconnectAction = useGuardedAction()
+const { busy: disconnecting } = disconnectAction
 
 async function disconnect() {
   const c = confirming.value
   if (!c) return
-  disconnecting.value = true
-  const { error: e } = await api.POST('/api/ops/disconnect_platform', { body: { platform: c.platform as Platform } })
-  disconnecting.value = false
-  if (e) {
-    toast.add({ title: errorText(e), color: 'error' })
-    return
-  }
-  confirming.value = null
-  toast.add({ title: `已断开${c.label}`, color: 'success' })
-  await load()
+  await disconnectAction.post(
+    () => api.POST('/api/ops/disconnect_platform', { body: { platform: c.platform as Platform } }),
+    async () => {
+      confirming.value = null
+      toast.add({ title: `已断开${c.label}`, color: 'success' })
+      await load()
+    }
+  )
 }
 
 // 截图的像素就是浏览器视口：1280x800（backend/cmd/browser/server.js）。点击坐标不能超出它。
@@ -249,15 +248,8 @@ onBeforeUnmount(() => {
       </template>
     </UModal>
 
-    <UModal :open="!!confirming" :title="`断开${confirming?.label ?? ''}`" @update:open="v => { if (!v) confirming = null }">
-      <template #body>
-        <p class="text-sm">断开后 AI 读不了{{ confirming?.label }}商家后台，本店存的登录信息会删掉；要再用得重新扫码或收短信登录。</p>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="confirming = null">
-          <UButton color="error" :loading="disconnecting" @click="disconnect">断开</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal :open="!!confirming" :title="`断开${confirming?.label ?? ''}`" body-class="" submit-label="断开" submit-color="error" :loading="disconnecting" @update:open="v => { if (!v) confirming = null }" @submit="disconnect">
+      <p class="text-sm">断开后 AI 读不了{{ confirming?.label }}商家后台，本店存的登录信息会删掉；要再用得重新扫码或收短信登录。</p>
+    </FormModal>
   </section>
 </template>

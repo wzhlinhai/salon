@@ -14,17 +14,12 @@ const month = ref('')
 const payroll = ref<Schema['Payroll']>()
 const loadError = ref('')
 const salaries = ref<Schema['StaffBaseSalary'][]>([])
-const guard = useRequestGuard()
-const monthsGuard = useRequestGuard()
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
+const monthsAction = useGuardedAction()
 const selected = ref<Schema['Ref']>()
 const detailOpen = ref(false)
 const detail = useTemplateRef('detail')
-const loading = ref(false)
-
-function monthLabel(value: string) {
-  const [y, m] = value.split('-')
-  return `${y}年${Number(m)}月`
-}
 
 const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: monthLabel(m.month) + (m.locked ? '（已锁定）' : '') })))
 const status = computed(() => months.value.find(m => m.month === month.value))
@@ -60,13 +55,8 @@ async function loadAttendance(target: string) {
 // 上个月的工资表，用来比一比：有上个月才取。
 const previous = ref<Schema['Payroll']>()
 
-function previousMonth(value: string) {
-  const [y, m] = value.split('-').map(Number)
-  return new Date(Date.UTC(y!, m! - 2, 1)).toISOString().slice(0, 7)
-}
-
 async function loadPrevious(target: string) {
-  const before = previousMonth(target)
+  const before = addMonths(target, -1)
   if (!months.value.some(m => m.month === before)) return
   const { data } = await api.POST('/api/ops/get_payroll', { body: { month: before } })
   if (data && month.value === target) previous.value = data
@@ -107,23 +97,21 @@ function openLine(line: Line) {
 }
 
 async function reloadMonths() {
-  const current = monthsGuard.next()
-  const { data, error } = await api.POST('/api/ops/list_payroll_months', { body: {} })
-  if (!current()) return
-  if (data) {
-    months.value = data.entries
-    if (!month.value) month.value = data.entries[0]?.month ?? ''
-  } else toast.add({ title: errorText(error), color: 'error' })
+  await monthsAction.post(
+    () => api.POST('/api/ops/list_payroll_months', { body: {} }),
+    (data) => {
+      months.value = data.entries
+      if (!month.value) month.value = data.entries[0]?.month ?? ''
+    }
+  )
 }
 
 async function reload() {
   if (!month.value) return
   // 刷新期间仍能看旧表，但不能沿用它的锁定确认。
   lockOpen.value = false
-  const current = guard.next()
   const targetMonth = month.value
-  loading.value = true
-  try {
+  await loadAction.run(async (current) => {
     const [p, s] = await Promise.all([
       api.POST('/api/ops/get_payroll', { body: { month: targetMonth } }),
       api.POST('/api/ops/list_base_salaries', { body: { month: targetMonth } })
@@ -138,9 +126,7 @@ async function reload() {
     } else failPayrollRead(p.error)
     if (s.data) salaries.value = s.data.entries
     else toast.add({ title: errorText(s.error), color: 'error' })
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 function failPayrollRead(error: unknown) {
@@ -193,24 +179,25 @@ watch(() => form.staff_id, () => {
 })
 
 async function save() {
-  await editor.save(async (current) => {
-    const targetMonth = formMonth.value
-    const staffId = form.staff_id
-    const editingKind = kind.value
-    const body = { month: targetMonth, staff_id: staffId, amount: String(form.amount) }
-    const { error } = editingKind === 'salary'
+  const targetMonth = formMonth.value
+  const staffId = form.staff_id
+  const editingKind = kind.value
+  const body = { month: targetMonth, staff_id: staffId, amount: String(form.amount) }
+  await editor.post(
+    async () => editingKind === 'salary'
       ? await api.POST('/api/ops/set_base_salary', { body: { ...body, mode: form.mode } })
-      : await api.POST('/api/ops/add_payroll_adjustment', { body: { ...body, name: form.name, note: form.note } })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+      : await api.POST('/api/ops/add_payroll_adjustment', { body: { ...body, name: form.name, note: form.note } }),
+    () => {
+      toast.add({ title: editingKind === 'salary' ? '底薪已保存' : '加减项已保存', color: 'success' })
+      open.value = false
+    },
+    {
+      onSaved: () => {
+        void reload()
+        if (editingKind === 'adjustment' && month.value === targetMonth && selected.value?.id === staffId) void detail.value?.reloadAdjustments()
+      }
     }
-    void reload()
-    if (editingKind === 'adjustment' && month.value === targetMonth && selected.value?.id === staffId) void detail.value?.reloadAdjustments()
-    if (!current()) return
-    toast.add({ title: editingKind === 'salary' ? '底薪已保存' : '加减项已保存', color: 'success' })
-    open.value = false
-  })
+  )
 }
 
 const lockForm = useModalForm()
@@ -256,8 +243,7 @@ async function lock() {
       return
     }
     if (current()) {
-      guard.invalidate()
-      loading.value = false
+      loadAction.invalidate()
       payroll.value = data
     } else {
       void reload()
@@ -316,50 +302,49 @@ onBeforeUnmount(() => {
 
     <section data-testid="payroll-table" :aria-busy="loading">
       <h2 class="sec">明细<span class="font-normal text-dimmed">点一行看每笔提成从哪来</span></h2>
-      <ListSkeleton v-if="loading && !payroll" />
-      <LoadError v-else-if="loadError && !payroll" :title="`${month} 的工资表加载失败`" :hint="loadError" @retry="reload()" />
-      <EmptyState v-else-if="payroll && !payroll.lines.length" art="calendar" title="本月还没有员工工资" />
-      <div v-else-if="payroll" class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-default text-sm text-muted">
-              <th scope="col" class="px-3 py-2 text-start font-normal">员工</th>
-              <th v-for="c in shownColumns" :key="c.key" scope="col" class="px-3 py-2 text-end font-normal whitespace-nowrap">{{ c.label }}</th>
-              <th scope="col" class="px-3 py-2 text-end font-normal">实发</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-default">
-            <tr
-              v-for="line in payroll.lines"
-              :key="line.staff.id"
-              class="cursor-pointer row-hover"
-              :class="attendance.has(line.staff.id) ? 'bg-notice' : ''"
-              @click="openLine(line)"
-            >
-              <td class="px-3 py-2">
-                <div class="flex items-center gap-2">
-                  <PersonAvatar :name="line.staff.name" size="sm" />
-                  <button type="button" class="text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
-                  <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
-                  <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
-                </div>
-              </td>
-              <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="Number(line[c.key]) < 0 ? 'text-ink-red' : zeroText(line[c.key]) ? 'text-dimmed' : ''" :data-col="c.key">
-                <template v-if="c.key === 'base_pay' && line.mode === 'guarantee'"><span class="text-muted">保底 {{ yuan(line.applied_amount) }}</span></template>
-                <template v-else>{{ money(line[c.key]) }}</template>
-              </td>
-              <td class="px-3 py-2 text-end font-semibold tabular-nums" :class="Number(line.total) < 0 ? 'text-ink-red' : ''" data-col="total">{{ money(line.total) }}</td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr class="border-t border-default font-semibold" data-testid="payroll-totals">
-              <td class="px-3 py-2">合计</td>
-              <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :data-col="c.key">{{ money(payroll.totals[c.key]) }}</td>
-              <td class="px-3 py-2 text-end tabular-nums" data-col="total">{{ money(payroll.totals.total) }}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+      <ListView :loading="loading" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="`${month} 的工资表加载失败`" empty-art="calendar" :empty-title="payroll ? '本月还没有员工工资' : undefined" @retry="reload()">
+        <div v-if="payroll" class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="border-b border-default text-sm text-muted">
+                <th scope="col" class="px-3 py-2 text-start font-normal">员工</th>
+                <th v-for="c in shownColumns" :key="c.key" scope="col" class="px-3 py-2 text-end font-normal whitespace-nowrap">{{ c.label }}</th>
+                <th scope="col" class="px-3 py-2 text-end font-normal">实发</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-default">
+              <tr
+                v-for="line in payroll.lines"
+                :key="line.staff.id"
+                class="cursor-pointer row-hover"
+                :class="attendance.has(line.staff.id) ? 'bg-notice' : ''"
+                @click="openLine(line)"
+              >
+                <td class="px-3 py-2">
+                  <div class="flex items-center gap-2">
+                    <PersonAvatar :name="line.staff.name" size="sm" />
+                    <button type="button" class="text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
+                    <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
+                    <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
+                  </div>
+                </td>
+                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="Number(line[c.key]) < 0 ? 'text-ink-red' : zeroText(line[c.key]) ? 'text-dimmed' : ''" :data-col="c.key">
+                  <template v-if="c.key === 'base_pay' && line.mode === 'guarantee'"><span class="text-muted">保底 {{ yuan(line.applied_amount) }}</span></template>
+                  <template v-else>{{ money(line[c.key]) }}</template>
+                </td>
+                <td class="px-3 py-2 text-end font-semibold tabular-nums" :class="Number(line.total) < 0 ? 'text-ink-red' : ''" data-col="total">{{ money(line.total) }}</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr class="border-t border-default font-semibold" data-testid="payroll-totals">
+                <td class="px-3 py-2">合计</td>
+                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :data-col="c.key">{{ money(payroll.totals[c.key]) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" data-col="total">{{ money(payroll.totals.total) }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </ListView>
     </section>
 
     <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.name ?? ''} · ${monthLabel(month)}`">
@@ -370,36 +355,20 @@ onBeforeUnmount(() => {
         <PayrollDetail v-if="selected && payroll" :key="`${month}:${selected.id}`" ref="detail" :month="month" :staff-id="selected.id" :locked="payroll.locked" @changed="reload" />
       </template>
     </USlideover>
-    <UModal v-model:open="open" :title="kind === 'salary' ? '设置底薪' : '添加加减项'" :description="kind === 'salary' ? `从 ${monthLabel(formMonth)} 起执行` : undefined">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="员工" :help="kind === 'salary' ? (inForce ? `当前：${inForce.mode === 'base' ? '底薪 + 提成' : '保底'} ${inForce.amount}，自 ${monthLabel(inForce.effective_month)}起` : '当前：未设置') : undefined">
-            <USelect v-model="form.staff_id" :items="staffItems" class="w-full" />
-          </UFormField>
-          <UFormField v-if="kind === 'salary'" label="计薪方式"><URadioGroup v-model="form.mode" orientation="horizontal" :items="[{ value: 'base', label: '底薪 + 提成' }, { value: 'guarantee', label: '保底' }]" /></UFormField>
-          <UFormField v-else label="名称"><UInput v-model="form.name" :maxlength="20" class="w-full" /></UFormField>
-          <UFormField label="金额" :help="kind === 'adjustment' ? '正数为加，负数为减' : undefined"><UInput v-model="form.amount" type="number" step="0.01" class="w-full" /></UFormField>
-          <UFormField v-if="kind === 'adjustment'" label="备注"><UTextarea v-model="form.note" :maxlength="100" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="open = false">
-          <UButton :loading="saving" @click="save">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal v-if="lockPreview" v-model:open="lockOpen" :title="`提前锁定 ${monthLabel(lockPreview.month)}`">
-      <template #body>
-        <p>不提前锁也会在设定的日子自动锁定。锁定后本月的提成和工资表不再变化，也不能再设置底薪或增删加减项。锁定不能撤销，之后发现错误只能在以后的月份用加减项更正。</p>
-        <p class="mt-3">全店应发 {{ yuan(lockPreview.totals.total) }}</p>
-        <!-- 还有人缺卡时锁前再提一次：锁上以后考勤不再改得进这个月的工资。 -->
-        <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡没处理：{{ lockMissing.join('，') }}。锁定后再补卡也改不了这个月的工资。</p>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="lockOpen = false">
-          <UButton color="error" :disabled="!lockReady" :loading="lockSaving" @click="lock">锁定</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="open" :title="kind === 'salary' ? '设置底薪' : '添加加减项'" :description="kind === 'salary' ? `从 ${monthLabel(formMonth)} 起执行` : undefined" submit-label="保存" :loading="saving" @submit="save">
+      <UFormField label="员工" :help="kind === 'salary' ? (inForce ? `当前：${inForce.mode === 'base' ? '底薪 + 提成' : '保底'} ${inForce.amount}，自 ${monthLabel(inForce.effective_month)}起` : '当前：未设置') : undefined">
+        <USelect v-model="form.staff_id" :items="staffItems" class="w-full" />
+      </UFormField>
+      <UFormField v-if="kind === 'salary'" label="计薪方式"><URadioGroup v-model="form.mode" orientation="horizontal" :items="[{ value: 'base', label: '底薪 + 提成' }, { value: 'guarantee', label: '保底' }]" /></UFormField>
+      <UFormField v-else label="名称"><UInput v-model="form.name" :maxlength="20" class="w-full" /></UFormField>
+      <UFormField label="金额" :help="kind === 'adjustment' ? '正数为加，负数为减' : undefined"><UInput v-model="form.amount" type="number" step="0.01" class="w-full" /></UFormField>
+      <UFormField v-if="kind === 'adjustment'" label="备注"><UTextarea v-model="form.note" :maxlength="100" class="w-full" /></UFormField>
+    </FormModal>
+    <FormModal v-if="lockPreview" v-model:open="lockOpen" :title="`提前锁定 ${monthLabel(lockPreview.month)}`" body-class="" submit-label="锁定" submit-color="error" :disabled="!lockReady" :loading="lockSaving" @submit="lock">
+      <p>不提前锁也会在设定的日子自动锁定。锁定后本月的提成和工资表不再变化，也不能再设置底薪或增删加减项。锁定不能撤销，之后发现错误只能在以后的月份用加减项更正。</p>
+      <p class="mt-3">全店应发 {{ yuan(lockPreview.totals.total) }}</p>
+      <!-- 还有人缺卡时锁前再提一次：锁上以后考勤不再改得进这个月的工资。 -->
+      <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡没处理：{{ lockMissing.join('，') }}。锁定后再补卡也改不了这个月的工资。</p>
+    </FormModal>
   </div>
 </template>

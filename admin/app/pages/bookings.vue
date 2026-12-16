@@ -23,13 +23,9 @@ const bookingScope = computed(() => grant('booking.manage')?.scope)
 const selfOnly = computed(() => bookingScope.value === 'self')
 
 // 员工选项给的是全店名单，不代表能查看或代约全店。列、计数和三个表单都按预约权限取人。
-function inBookingScope(staffID: string) {
-  return bookingScope.value === 'store' || (selfOnly.value && staffID === me.value?.staff.id)
-}
-
-function formDescription(date: string) {
-  return selfOnly.value ? `${me.value?.staff.name}（本人） · ${date}` : `日期 ${date}`
-}
+const inBookingScope = (staffID: string) => bookingScope.value === 'store' || (selfOnly.value && staffID === me.value?.staff.id)
+const formDescription = (date: string) => selfOnly.value ? `${me.value?.staff.name}（本人） · ${date}` : `日期 ${date}`
+const endTimeError = (start: string, end: string) => timeError(end) ?? (end && start && !timeError(start) && end <= start ? '结束时间要晚于开始时间' : undefined)
 
 const SLOT_MINUTES = 15
 const SLOT_HEIGHT = 24
@@ -120,31 +116,20 @@ const appointments = ref<components['schemas']['AppointmentList'] | null>(null)
 const entries = computed(() => appointments.value?.entries.filter(entry => inBookingScope(entry.staff.id)) ?? [])
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
 const walkIns = computed(() => appointments.value?.walk_ins.filter(walk => inBookingScope(walk.staff.id)) ?? [])
-const loading = ref(false)
+const dayAction = useGuardedAction()
+const { busy: loading } = dayAction
 const showCancelled = ref(false)
-const dayGuard = useRequestGuard()
 const initGuard = useRequestGuard()
 const todayGuard = useRequestGuard()
 // 手机宽度（< sm）把空日提示放到工具条下方，不浮在下午的时间格上。
-const compact = ref(false)
-let compactScreen: MediaQueryList | undefined
+const compact = useMediaQuery('(width < 40rem)')
 
-function syncLayout() {
-  compact.value = compactScreen?.matches ?? false
-}
-
-function clockText(total: number) {
-  const hour = Math.floor(total / 60) % 24
-  const minute = total % 60
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-}
-
-function clockMinutes(value: string) {
+const clockText = (total: number) => `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+const clockMinutes = (value: string) => {
   const [hour, minute] = value.split(':').map(Number)
   return (hour ?? 0) * 60 + (minute ?? 0)
 }
-
-function dateTimeText(iso: string) {
+const dateTimeText = (iso: string) => {
   const value = storeClock(iso)
   return `${value.day} ${value.time}`
 }
@@ -227,9 +212,10 @@ const bookedCount = computed(() => {
   return counts
 })
 
-function visibleEntries(staffID: string) {
-  return entries.value.filter(entry => entry.staff.id === staffID && (showCancelled.value || entry.status !== 'cancelled'))
-}
+const visibleEntries = (staffID: string) => entries.value.filter(entry => entry.staff.id === staffID && (showCancelled.value || entry.status !== 'cancelled'))
+const visibleWalkIns = (staffID: string) => walkInsByStaff.value.get(staffID) ?? []
+const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
+const walkInKey = (walk: Walkin) => `walk-${walk.order_id}-${walk.starts_at}`
 
 // 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
 // 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
@@ -250,23 +236,11 @@ const walkInsByStaff = computed(() => {
   return map
 })
 
-function visibleWalkIns(staffID: string) {
-  return walkInsByStaff.value.get(staffID) ?? []
-}
-
-function walkInTitle(walk: Walkin) {
-  return walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
-}
-
 // 块在网格上从第几分钟画到第几分钟（夹在营业时间里）。
 function entrySpan(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
   const start = Math.max(openMinutes.value, clockMinutes(storeTime(entry.starts_at)))
   const end = Math.max(start + 1, Math.min(closeMinutes.value, clockMinutes(storeTime(entry.ends_at))))
   return { start, end }
-}
-
-function walkInKey(walk: Walkin) {
-  return `walk-${walk.order_id}-${walk.starts_at}`
 }
 
 // 一列里时间重叠的块并排画，名字都露出来（设计审查 P1-7）：到店的单压住了后面的约、看已取消的时候最常见。
@@ -363,9 +337,7 @@ watch(() => route.query.book, (book) => {
 
 async function loadDay() {
   if (!day.value) return
-  const current = dayGuard.next()
-  loading.value = true
-  try {
+  await dayAction.run(async (current) => {
     // 营业时间按看的那天读（改过营业时间，之前的日子照旧）；看的就是营业日时，打开页面那次 storeToday 已经读过，不再读一遍。
     const todaySettings = day.value === storeToday.businessDate.value ? storeToday.settings.value : null
     const [appointmentResult, settingsResult] = await Promise.all([
@@ -382,9 +354,7 @@ async function loadDay() {
     appointments.value = appointmentResult.data
     const hoursSetting = settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 function moveDay(delta: number) {
@@ -461,9 +431,6 @@ function onBookingKeydown(event: KeyboardEvent) {
 
 let clockTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
-  compactScreen = window.matchMedia('(width < 40rem)')
-  syncLayout()
-  compactScreen.addEventListener('change', syncLayout)
   clockTimer = setInterval(() => {
     if (document.visibilityState === 'visible') nowClock.value = Date.now()
   }, 60_000)
@@ -471,7 +438,6 @@ onMounted(() => {
   window.addEventListener('keydown', onBookingKeydown)
 })
 onBeforeUnmount(() => {
-  compactScreen?.removeEventListener('change', syncLayout)
   clearInterval(clockTimer)
   document.removeEventListener('visibilitychange', onVisible)
   window.removeEventListener('keydown', onBookingKeydown)
@@ -513,12 +479,9 @@ const booking = reactive({
   customer_phone: '',
   note: ''
 })
-const bookingEndError = computed(() => timeError(booking.end_time) ?? (booking.end_time && booking.start_time && !timeError(booking.start_time) && booking.end_time <= booking.start_time ? '结束时间要晚于开始时间' : undefined))
+const bookingEndError = computed(() => endTimeError(booking.start_time, booking.end_time))
 const selectedCustomer = ref<Customer | null>(null)
-const customerQuery = ref('')
-const customerResults = ref<Customer[]>([])
-const customerSearch = useGuardedAction()
-const { busy: customerSearching } = customerSearch
+const customerPicker = useTemplateRef('customerPicker')
 
 function openBooking(staffID: string, time: string) {
   bookingEditor.begin(() => {
@@ -532,10 +495,8 @@ function openBooking(staffID: string, time: string) {
       customer_phone: '',
       note: ''
     })
-    customerSearch.invalidate()
     selectedCustomer.value = null
-    customerQuery.value = ''
-    customerResults.value = []
+    customerPicker.value?.reset()
     itemQuery.value = ''
   })
 }
@@ -561,77 +522,56 @@ function newBooking() {
 // 这天一个有效预约都没有时，网格上浮一句提示，告诉人从哪儿开始。
 const dayEmpty = computed(() => !loading.value && !entries.value.some(entry => entry.status !== 'cancelled'))
 
-function chooseBooking() {
-  chooserOpen.value = false
-  openBooking(chooser.staff_id, chooser.time)
-}
-
-function itemChecked(itemID: string) {
-  return booking.item_ids.includes(itemID)
-}
-
-function toggleItem(itemID: string, value: boolean | 'indeterminate') {
+const itemChecked = (itemID: string) => booking.item_ids.includes(itemID)
+const toggleItem = (itemID: string, value: boolean | 'indeterminate') => {
   booking.item_ids = value === true ? [...booking.item_ids, itemID] : booking.item_ids.filter(id => id !== itemID)
 }
-
-async function searchCustomers() {
-  await customerSearch.post(
-    () => api.POST('/api/ops/search_customers', { body: { query: customerQuery.value, limit: 10 } }),
-    (data) => {
-      customerResults.value = data.items
-    }
-  )
-}
-
-// 改了搜索词：上一个词搜出来的人不算数了，还在搜的也作废，免得点到不是这个词的人。
-watch(customerQuery, () => {
-  customerSearch.invalidate()
-  customerResults.value = []
-})
-
-function pickCustomer(customer: Customer) {
+const pickCustomer = (customer: Customer) => {
   selectedCustomer.value = customer
-  customerResults.value = []
   booking.customer_name = ''
   booking.customer_phone = ''
 }
 
-function clearCustomer() {
-  selectedCustomer.value = null
+// 预约/占位/改约/取消/完成/状态操作统一提交：成功即刷新当天与已打开的详情，仍在当前有效期才关弹窗和提示。
+function submitBookingAction<R extends { data?: unknown, error?: unknown }>(
+  editor: ReturnType<typeof useModalForm>,
+  call: () => Promise<R>,
+  successTitle: string,
+  opts: { refreshId?: string, close?: boolean } = {}
+) {
+  return editor.post(call, () => {
+    if (opts.close !== false) editor.open.value = false
+    toast.add({ title: successTitle, color: 'success' })
+  }, {
+    onSaved: () => {
+      void loadDay()
+      if (opts.refreshId) refreshDetail(opts.refreshId)
+    }
+  })
 }
 
 async function saveBooking() {
   if (timeError(booking.start_time) || bookingEndError.value) return
-  await bookingEditor.save(async (current) => {
-    const body: components['schemas']['CreateAppointmentInput'] = {
-      staff_id: booking.staff_id,
-      starts_at: storeInstant(bookingDay.value, booking.start_time),
-      items: booking.item_ids.map(itemID => ({ item_id: itemID }))
-    }
-    if (booking.end_time) body.ends_at = storeInstant(bookingDay.value, booking.end_time)
-    if (booking.note.trim()) body.note = booking.note.trim()
-    if (selectedCustomer.value) {
-      body.customer_id = selectedCustomer.value.id
-    } else {
-      if (booking.customer_name.trim()) body.customer_name = booking.customer_name.trim()
-      if (booking.customer_phone.trim()) body.customer_phone = booking.customer_phone.trim()
-    }
-    const { data, error } = await api.POST('/api/ops/create_appointment', { body })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    if (!current()) return
-    bookingOpen.value = false
-    toast.add({ title: '已约好，到店时间前会出现在首页「接下来」', color: 'success' })
-  })
+  const body: components['schemas']['CreateAppointmentInput'] = {
+    staff_id: booking.staff_id,
+    starts_at: storeInstant(bookingDay.value, booking.start_time),
+    items: booking.item_ids.map(itemID => ({ item_id: itemID }))
+  }
+  if (booking.end_time) body.ends_at = storeInstant(bookingDay.value, booking.end_time)
+  if (booking.note.trim()) body.note = booking.note.trim()
+  if (selectedCustomer.value) {
+    body.customer_id = selectedCustomer.value.id
+  } else {
+    if (booking.customer_name.trim()) body.customer_name = booking.customer_name.trim()
+    if (booking.customer_phone.trim()) body.customer_phone = booking.customer_phone.trim()
+  }
+  await submitBookingAction(bookingEditor, () => api.POST('/api/ops/create_appointment', { body }), '已约好，到店时间前会出现在首页「接下来」')
 }
 
 const blockEditor = useModalForm()
 const { open: blockOpen, saving: blockSaving } = blockEditor
 const blockForm = reactive({ staff_id: '', start_time: '', end_time: '', note: '' })
-const blockEndError = computed(() => timeError(blockForm.end_time) ?? (blockForm.end_time && blockForm.start_time && !timeError(blockForm.start_time) && blockForm.end_time <= blockForm.start_time ? '结束时间要晚于开始时间' : undefined))
+const blockEndError = computed(() => endTimeError(blockForm.start_time, blockForm.end_time))
 const blockDay = ref('')
 
 function openBlock(staffID: string, time: string) {
@@ -643,30 +583,21 @@ function openBlock(staffID: string, time: string) {
   })
 }
 
-function chooseBlock() {
+function pickSlotAction(kind: 'booking' | 'block') {
   chooserOpen.value = false
-  openBlock(chooser.staff_id, chooser.time)
+  if (kind === 'booking') openBooking(chooser.staff_id, chooser.time)
+  else openBlock(chooser.staff_id, chooser.time)
 }
 
 async function saveBlock() {
   if (timeError(blockForm.start_time) || blockEndError.value) return
-  await blockEditor.save(async (current) => {
-    const body: components['schemas']['CreateBlockInput'] = {
-      staff_id: blockForm.staff_id,
-      starts_at: storeInstant(blockDay.value, blockForm.start_time),
-      ends_at: storeInstant(blockDay.value, blockForm.end_time)
-    }
-    if (blockForm.note.trim()) body.note = blockForm.note.trim()
-    const { data, error } = await api.POST('/api/ops/create_block', { body })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    if (!current()) return
-    blockOpen.value = false
-    toast.add({ title: '已占上这段时间，别人约不进来', color: 'success' })
-  })
+  const body: components['schemas']['CreateBlockInput'] = {
+    staff_id: blockForm.staff_id,
+    starts_at: storeInstant(blockDay.value, blockForm.start_time),
+    ends_at: storeInstant(blockDay.value, blockForm.end_time)
+  }
+  if (blockForm.note.trim()) body.note = blockForm.note.trim()
+  await submitBookingAction(blockEditor, () => api.POST('/api/ops/create_block', { body }), '已占上这段时间，别人约不进来')
 }
 
 const detailEditor = useModalForm()
@@ -685,12 +616,12 @@ function openDetail(entry: Appointment) {
 }
 
 async function loadDetail(id: string) {
-  await detailEditor.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/get_appointment', { body: { id } })
-    if (!current()) return
-    if (data) detail.value = data
-    else toast.add({ title: errorText(error), color: 'error' })
-  })
+  await detailEditor.loadPost(
+    () => api.POST('/api/ops/get_appointment', { body: { id } }),
+    (data) => {
+      detail.value = data
+    }
+  )
 }
 
 watch(detailOpen, (value) => {
@@ -727,17 +658,7 @@ function refreshDetail(id: string) {
 async function runDetailAction(call: (id: string) => Promise<{ data?: unknown, error?: unknown }>, successTitle: string) {
   const id = detail.value?.id
   if (!id) return
-  await detailEditor.save(async (current) => {
-    const { data, error } = await call(id)
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    toast.add({ title: successTitle, color: 'success' })
-  })
+  await submitBookingAction(detailEditor, () => call(id), successTitle, { refreshId: id, close: false })
 }
 
 const confirmAppointment = () => runDetailAction(id => api.POST('/api/ops/confirm_appointment', { body: { id } }), '已确认')
@@ -764,25 +685,14 @@ function askReschedule() {
 async function saveReschedule() {
   const id = detail.value?.id
   if (!id || timeError(reschedule.start_time) || timeError(reschedule.end_time)) return
-  await rescheduleEditor.save(async (current) => {
-    const body: components['schemas']['RescheduleAppointmentInput'] = {
-      id,
-      starts_at: storeInstant(reschedule.date, reschedule.start_time)
-    }
-    if (reschedule.end_time) body.ends_at = storeInstant(reschedule.date, reschedule.end_time)
-    if (reschedule.staff_id) body.staff_id = reschedule.staff_id
-    if (reschedule.reason.trim()) body.reason = reschedule.reason.trim()
-    const { data, error } = await api.POST('/api/ops/reschedule_appointment', { body })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    rescheduleOpen.value = false
-    toast.add({ title: '已改约', color: 'success' })
-  })
+  const body: components['schemas']['RescheduleAppointmentInput'] = {
+    id,
+    starts_at: storeInstant(reschedule.date, reschedule.start_time)
+  }
+  if (reschedule.end_time) body.ends_at = storeInstant(reschedule.date, reschedule.end_time)
+  if (reschedule.staff_id) body.staff_id = reschedule.staff_id
+  if (reschedule.reason.trim()) body.reason = reschedule.reason.trim()
+  await submitBookingAction(rescheduleEditor, () => api.POST('/api/ops/reschedule_appointment', { body }), '已改约', { refreshId: id })
 }
 
 const cancelEditor = useModalForm()
@@ -799,20 +709,9 @@ function askCancel() {
 async function saveCancel() {
   const id = detail.value?.id
   if (!id) return
-  await cancelEditor.save(async (current) => {
-    const body: components['schemas']['CancelAppointmentInput'] = { id, reason: cancel.reason as components['schemas']['CancelAppointmentInput']['reason'] }
-    if (cancel.note.trim()) body.note = cancel.note.trim()
-    const { data, error } = await api.POST('/api/ops/cancel_appointment', { body })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    cancelOpen.value = false
-    toast.add({ title: '已取消', color: 'success' })
-  })
+  const body: components['schemas']['CancelAppointmentInput'] = { id, reason: cancel.reason as components['schemas']['CancelAppointmentInput']['reason'] }
+  if (cancel.note.trim()) body.note = cancel.note.trim()
+  await submitBookingAction(cancelEditor, () => api.POST('/api/ops/cancel_appointment', { body }), '已取消', { refreshId: id })
 }
 
 const completeEditor = useModalForm()
@@ -860,40 +759,15 @@ function askComplete() {
 async function saveComplete() {
   const id = detail.value?.id
   if (!id) return
-  await completeEditor.save(async (current) => {
-    const body: components['schemas']['CompleteAppointmentInput'] = { id }
-    if (complete.order_id) body.order_id = complete.order_id
-    const { data, error } = await api.POST('/api/ops/complete_appointment', { body })
-    if (!data) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void loadDay()
-    refreshDetail(id)
-    if (!current()) return
-    completeOpen.value = false
-    toast.add({ title: '已完成', color: 'success' })
-  })
+  const body: components['schemas']['CompleteAppointmentInput'] = { id }
+  if (complete.order_id) body.order_id = complete.order_id
+  await submitBookingAction(completeEditor, () => api.POST('/api/ops/complete_appointment', { body }), '已完成', { refreshId: id })
 }
 
-function eventRange(event: AppointmentEvent) {
-  if (!event.from_starts_at || !event.from_ends_at) return ''
-  return `${dateTimeText(event.from_starts_at)}–${dateTimeText(event.from_ends_at)}`
-}
-
-function eventToRange(event: AppointmentEvent) {
-  return `${dateTimeText(event.to_starts_at)}–${dateTimeText(event.to_ends_at)}`
-}
-
-function eventStaff(event: AppointmentEvent) {
-  if (!event.from_staff) return event.to_staff.name
-  return `${event.from_staff.name} → ${event.to_staff.name}`
-}
-
-function actorLabel(actor: Actor) {
-  if (actor.kind !== 'customer') return actor.name
-  return actor.name === '顾客本人' ? '顾客本人' : `顾客 ${actor.name}`
-}
+const eventRange = (event: AppointmentEvent) => event.from_starts_at && event.from_ends_at ? `${dateTimeText(event.from_starts_at)}–${dateTimeText(event.from_ends_at)}` : ''
+const eventToRange = (event: AppointmentEvent) => `${dateTimeText(event.to_starts_at)}–${dateTimeText(event.to_ends_at)}`
+const eventStaff = (event: AppointmentEvent) => event.from_staff ? `${event.from_staff.name} → ${event.to_staff.name}` : event.to_staff.name
+const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name === '顾客本人' ? actor.name : `顾客 ${actor.name}`
 </script>
 
 <template>
@@ -1022,15 +896,15 @@ function actorLabel(actor: Actor) {
         <div class="-my-2 space-y-2">
           <button
             v-for="choice in [
-              { label: '代约', hint: '替顾客约这个时段，到店后开单', icon: 'i-lucide-calendar-plus', pick: chooseBooking },
-              { label: '私约占位', hint: '员工自己约的客或私事，先占住时段', icon: 'i-lucide-lock', pick: chooseBlock }
+              { label: '代约', hint: '替顾客约这个时段，到店后开单', icon: 'i-lucide-calendar-plus', kind: 'booking' as const },
+              { label: '私约占位', hint: '员工自己约的客或私事，先占住时段', icon: 'i-lucide-lock', kind: 'block' as const }
             ]"
             :key="choice.label"
             type="button"
             :aria-label="choice.label"
             :aria-describedby="`chooser-${choice.label}`"
             class="flex w-full items-center gap-4 rounded-card bg-elevated px-4 py-4 text-left hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
-            @click="choice.pick"
+            @click="pickSlotAction(choice.kind)"
           >
             <UIcon :name="choice.icon" class="size-5 shrink-0 text-muted" aria-hidden="true" />
             <span class="min-w-0 flex-1">
@@ -1043,102 +917,56 @@ function actorLabel(actor: Actor) {
       </template>
     </UModal>
 
-    <UModal v-model:open="bookingOpen" title="代约" :description="formDescription(bookingDay)">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+    <FormModal v-model:open="bookingOpen" title="代约" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" @submit="saveBooking">
+      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+        <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+      </div>
+      <UFormField label="项目">
+        <div v-if="bookableItems.length" class="space-y-3">
+          <div class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
+            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
+              {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+            </button>
           </div>
-          <UFormField label="项目">
-            <div v-if="bookableItems.length" class="space-y-3">
-              <div class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-                <button
-                  v-for="item in shownItems"
-                  :key="item.id"
-                  type="button"
-                  role="checkbox"
-                  :aria-checked="itemChecked(item.id)"
-                  class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11"
-                  :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
-                  @click="toggleItem(item.id, !itemChecked(item.id))"
-                >
-                  {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
-                </button>
-              </div>
-              <template v-if="bookableItems.length > shownItems.length || itemQuery">
-                <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-                <div v-if="itemMatches.length" class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-                  <button
-                    v-for="item in itemMatches"
-                    :key="item.id"
-                    type="button"
-                    role="checkbox"
-                    :aria-checked="itemChecked(item.id)"
-                    class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11"
-                    :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
-                    @click="toggleItem(item.id, !itemChecked(item.id))"
-                  >
-                    {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
-                  </button>
-                </div>
-                <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
-              </template>
+          <template v-if="bookableItems.length > shownItems.length || itemQuery">
+            <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
+            <div v-if="itemMatches.length" class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
+              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
+                {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+              </button>
             </div>
-            <EmptyState v-else title="没有可预约的服务项目" />
-          </UFormField>
-          <UFormField label="顾客">
-            <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
-              <PersonAvatar :name="customerLabel(selectedCustomer)" />
-              <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
-              <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="clearCustomer">换一位</UButton>
-            </div>
-            <div v-else class="space-y-2">
-              <div class="flex gap-2">
-                <UInput v-model="customerQuery" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keyup.enter="searchCustomers" />
-                <UButton :loading="customerSearching" color="neutral" variant="soft" @click="searchCustomers">搜索</UButton>
-              </div>
-              <div v-if="customerResults.length" class="-mx-2" data-customer-results>
-                <button v-for="customer in customerResults" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="pickCustomer(customer)">
-                  <PersonAvatar :name="customerLabel(customer)" />
-                  <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
-                  <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
-                </button>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <UInput v-model="booking.customer_name" aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
-                <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
-              </div>
-            </div>
-          </UFormField>
-          <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
+            <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
+          </template>
         </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="bookingOpen = false">
-          <UButton :loading="bookingSaving" @click="saveBooking">约上</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+        <EmptyState v-else title="没有可预约的服务项目" />
+      </UFormField>
+      <UFormField label="顾客">
+        <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
+          <PersonAvatar :name="customerLabel(selectedCustomer)" />
+          <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
+          <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
+        </div>
+        <div v-else class="space-y-2">
+          <CustomerPicker ref="customerPicker" mode="list" @picked="pickCustomer" />
+          <div class="grid grid-cols-2 gap-2">
+            <UInput v-model="booking.customer_name" aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
+            <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
+          </div>
+        </div>
+      </UFormField>
+      <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="blockOpen" title="私约占位" :description="formDescription(blockDay)">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
-          </div>
-          <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="blockOpen = false">
-          <UButton :loading="blockSaving" @click="saveBlock">占住</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="blockOpen" title="私约占位" :description="formDescription(blockDay)" submit-label="占住" :loading="blockSaving" @submit="saveBlock">
+      <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+        <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+      </div>
+      <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
+    </FormModal>
 
     <!-- 预约详情（样稿 22 侧滑）：后面不变暗，能接着点时间轴上的别的预约；顶上是顾客和时间，往下属性、状态变化，按钮在底栏。 -->
     <USlideover v-model:open="detailOpen" :modal="false" title="预约详情" :description="detail ? `${detail.staff.name} · ${rangeText(detail.starts_at, detail.ends_at)}` : '加载中'">
@@ -1221,49 +1049,45 @@ function actorLabel(actor: Actor) {
       </template>
     </USlideover>
 
-    <UModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
-            <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
-          </div>
-          <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
-          <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="rescheduleOpen = false">
-          <UButton :loading="rescheduleSaving" @click="saveReschedule">改约</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined" submit-label="改约" :loading="rescheduleSaving" @submit="saveReschedule">
+      <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+        <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+      </div>
+      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
+      <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="cancelOpen" title="取消预约">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="取消原因"><USelect v-model="cancel.reason" :items="cancelReasonItems" aria-label="取消原因" class="w-full" /></UFormField>
-          <UFormField label="说明" :required="cancel.reason === '其他'"><UInput v-model="cancel.note" :maxlength="200" aria-label="说明" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="返回" @cancel="cancelOpen = false">
-          <template v-if="cancelDisabled" #leading><span class="text-meta text-muted">选了「其他」要写一句说明</span></template>
-          <UButton color="error" :disabled="cancelDisabled" :title="cancelDisabled ? '选了「其他」要写一句说明' : undefined" :loading="cancelSaving" @click="saveCancel">取消预约</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="cancelOpen"
+      title="取消预约"
+      cancel-label="返回"
+      submit-label="取消预约"
+      submit-color="error"
+      :blocked="cancelDisabled ? '选了「其他」要写一句说明' : ''"
+      :loading="cancelSaving"
+      @submit="saveCancel"
+    >
+      <UFormField label="取消原因"><USelect v-model="cancel.reason" :items="cancelReasonItems" aria-label="取消原因" class="w-full" /></UFormField>
+      <UFormField label="说明" :required="cancel.reason === '其他'"><UInput v-model="cancel.note" :maxlength="200" aria-label="说明" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="completeOpen" title="完成预约">
-      <template v-if="can('order.create') && detail?.customer" #body>
-        <div class="space-y-2" data-testid="complete-orders">
-          <p class="text-sm text-muted">关联当日订单（选填）</p>
-          <ListSkeleton v-if="completeLoading" :rows="2" />
-          <LoadError v-else-if="completeOrdersFailed" title="当日订单加载失败" :hint="completeOrdersFailed" @retry="detail && loadCompleteOrders(detail)" />
-          <EmptyState v-else-if="!completeOrders.length" title="这位顾客这天还没有结账的单，可以先直接完成。" />
+    <FormModal
+      v-model:open="completeOpen"
+      title="完成预约"
+      :has-body="!!(can('order.create') && detail?.customer)"
+      body-class=""
+      submit-label="完成预约"
+      :loading="completeSaving"
+      :disabled="completeLoading"
+      @submit="saveComplete"
+    >
+      <div class="space-y-2" data-testid="complete-orders">
+        <p class="text-sm text-muted">关联当日订单（选填）</p>
+        <ListView :loading="completeLoading" :error="completeOrdersFailed" :empty="!completeOrders.length" :rows="2" error-title="当日订单加载失败" empty-title="这位顾客这天还没有结账的单，可以先直接完成。" @retry="detail && loadCompleteOrders(detail)">
           <!-- 至多选一张、再点一下取消：用切换按钮（aria-pressed），不用不能取消的单选。 -->
-          <div v-else role="group" aria-label="关联的单" class="-mx-2">
+          <div role="group" aria-label="关联的单" class="-mx-2">
             <button
               v-for="order in completeOrders"
               :key="order.id"
@@ -1279,14 +1103,9 @@ function actorLabel(actor: Actor) {
               <span class="shrink-0 tabular-nums">{{ yuan(order.net) }}</span>
             </button>
           </div>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="completeOpen = false">
-          <UButton :loading="completeSaving" :disabled="completeLoading" @click="saveComplete">完成预约</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+        </ListView>
+      </div>
+    </FormModal>
   </div>
 </template>
 

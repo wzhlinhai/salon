@@ -96,41 +96,39 @@ async function cardSave() {
 </script>
 
 <template>
-  <UModal v-model:open="cardModal" :title="cardTarget ? `充值 · ${cardTarget.card_type_name}` : '开卡'" :description="rechargeNote">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField v-if="!cardTarget" label="卡类型"><USelect v-model="cardCardType" :items="cardTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
-        <div v-if="cardTarget" class="flex items-center gap-4" data-testid="recharge-preview">
-          <div class="card-face w-44 shrink-0 bg-tag-pink">
-            <p class="text-meta text-toned">充值后余额</p>
-            <p class="figure tabular-nums">{{ yuan(money(rechargeAfter)) }}</p>
-          </div>
-          <div class="space-y-1 text-meta text-muted tabular-nums">
-            <p>现在 {{ yuan(money(cents(cardTarget.principal) + cents(cardTarget.bonus))) }}</p>
-            <p>充 {{ yuan(cardPrincipal) }}<template v-if="cents(cardBonus)"> 送 {{ yuan(cardBonus) }}</template></p>
-            <p>= {{ yuan(money(rechargeAfter)) }}</p>
-          </div>
-        </div>
-        <UFormField v-if="cardTarget" label="充值金额">
-          <AmountField v-model="cardPrincipal" label="本金" />
-        </UFormField>
-        <div v-if="cardTarget" class="grid grid-cols-2 gap-4">
-          <UFormField label="赠送金"><UInput v-model="cardBonus" inputmode="decimal" class="w-full" /></UFormField>
-        </div>
-        <div v-else-if="openingType?.kind !== 'count'" class="grid grid-cols-2 gap-4">
-          <UFormField label="本金"><UInput v-model="cardPrincipal" inputmode="decimal" class="w-full" /></UFormField>
-          <UFormField label="赠送金"><UInput v-model="cardBonus" inputmode="decimal" class="w-full" /></UFormField>
-        </div>
-        <p v-for="item in openingType?.items ?? []" :key="item.item_id" class="text-sm">{{ item.item_name }} · 购买 {{ item.paid_count }} · 赠送 {{ item.gift_count }} · 单次金额 {{ item.unit_price }}</p>
-        <UFormField label="业绩归属人"><USelect v-model="cardSales" multiple :items="cardStaff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
-        <PaymentEditor v-model="cardPayments" v-model:touched="cardPaymentsTouched" :expected="openingExpected" />
+  <FormModal
+    v-model:open="cardModal"
+    :title="cardTarget ? `充值 · ${cardTarget.card_type_name}` : '开卡'"
+    :description="rechargeNote"
+    :submit-label="cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡'"
+    :loading="cardSaving"
+    :blocked="cardBlocked"
+    @submit="cardSave"
+  >
+    <UFormField v-if="!cardTarget" label="卡类型"><USelect v-model="cardCardType" :items="cardTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
+    <div v-if="cardTarget" class="flex items-center gap-4" data-testid="recharge-preview">
+      <div class="card-face w-44 shrink-0 bg-tag-pink">
+        <p class="text-meta text-toned">充值后余额</p>
+        <p class="figure tabular-nums">{{ yuan(money(rechargeAfter)) }}</p>
       </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="cardModal = false">
-        <template v-if="cardBlocked" #leading><span class="text-meta text-muted">{{ cardBlocked }}</span></template>
-        <UButton :loading="cardSaving" :disabled="!!cardBlocked" :title="cardBlocked || undefined" @click="cardSave">{{ cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡' }}</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+      <div class="space-y-1 text-meta text-muted tabular-nums">
+        <p>现在 {{ yuan(money(cents(cardTarget.principal) + cents(cardTarget.bonus))) }}</p>
+        <p>充 {{ yuan(cardPrincipal) }}<template v-if="cents(cardBonus)"> 送 {{ yuan(cardBonus) }}</template></p>
+        <p>= {{ yuan(money(rechargeAfter)) }}</p>
+      </div>
+    </div>
+    <UFormField v-if="cardTarget" label="充值金额">
+      <AmountField v-model="cardPrincipal" label="本金" />
+    </UFormField>
+    <div v-if="cardTarget" class="grid grid-cols-2 gap-4">
+      <UFormField label="赠送金"><UInput v-model="cardBonus" inputmode="decimal" class="w-full" /></UFormField>
+    </div>
+    <div v-else-if="openingType?.kind !== 'count'" class="grid grid-cols-2 gap-4">
+      <UFormField label="本金"><UInput v-model="cardPrincipal" inputmode="decimal" class="w-full" /></UFormField>
+      <UFormField label="赠送金"><UInput v-model="cardBonus" inputmode="decimal" class="w-full" /></UFormField>
+    </div>
+    <p v-for="item in openingType?.items ?? []" :key="item.item_id" class="text-sm">{{ item.item_name }} · 购买 {{ item.paid_count }} · 赠送 {{ item.gift_count }} · 单次金额 {{ item.unit_price }}</p>
+    <UFormField label="业绩归属人"><USelect v-model="cardSales" multiple :items="cardStaff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
+    <PaymentEditor v-model="cardPayments" v-model:touched="cardPaymentsTouched" :expected="openingExpected" />
+  </FormModal>
 </template>

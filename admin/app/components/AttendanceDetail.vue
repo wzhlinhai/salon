@@ -8,8 +8,8 @@ const emit = defineEmits<{ 'changed': [], 'add-punch': [staff: Schema['Attendanc
 const api = useApi()
 const toast = useToast()
 const attendance = ref<Schema['StaffAttendance']>()
-const loading = ref(false)
-const guard = useRequestGuard()
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
 
 const days = computed(() => [...(attendance.value?.days ?? [])].reverse())
 
@@ -22,22 +22,34 @@ function punchText(punch: Schema['Punch']) {
 }
 
 async function reload() {
-  const current = guard.next()
-  loading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/get_staff_attendance', {
+  await loadAction.post(
+    () => api.POST('/api/ops/get_staff_attendance', {
       body: { month: props.month, staff_id: props.staffId }
-    })
-    if (!current()) return
-    if (data) attendance.value = data
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) loading.value = false
-  }
+    }),
+    (data) => {
+      attendance.value = data
+    }
+  )
 }
 
 onMounted(reload)
 defineExpose({ reload })
+
+async function submitDetailModal(form: ReturnType<typeof useModalForm>, call: () => Promise<{ data?: unknown, error?: unknown }>, message: string) {
+  await form.post(
+    call,
+    () => {
+      form.open.value = false
+      toast.add({ title: message, color: 'success' })
+    },
+    {
+      onSaved: () => {
+        emit('changed')
+        void reload()
+      }
+    }
+  )
+}
 
 const voidForm = useModalForm()
 const { open: voidOpen, saving: voidSaving } = voidForm
@@ -51,22 +63,7 @@ function askVoid(punch: Schema['Punch']) {
   })
 }
 
-async function saveVoid() {
-  await voidForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/void_punch', {
-      body: { id: voidTarget.value!.id, reason: voidReason.value }
-    })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    emit('changed')
-    void reload()
-    if (!current()) return
-    voidOpen.value = false
-    toast.add({ title: '已作废补卡', color: 'success' })
-  })
-}
+const saveVoid = () => submitDetailModal(voidForm, () => api.POST('/api/ops/void_punch', { body: { id: voidTarget.value!.id, reason: voidReason.value } }), '已作废补卡')
 
 const approvalForm = useModalForm()
 const { open: approvalOpen, saving: approvalSaving } = approvalForm
@@ -80,26 +77,13 @@ function askApprove(day: Schema['AttendanceDay']) {
   })
 }
 
-async function saveApproval() {
-  await approvalForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/approve_attendance', {
-      body: {
-        staff_id: props.staffId,
-        business_date: approvalTarget.value!.business_date,
-        reason: approvalReason.value
-      }
-    })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    emit('changed')
-    void reload()
-    if (!current()) return
-    approvalOpen.value = false
-    toast.add({ title: '已核准', color: 'success' })
-  })
-}
+const saveApproval = () => submitDetailModal(
+  approvalForm,
+  () => api.POST('/api/ops/approve_attendance', {
+    body: { staff_id: props.staffId, business_date: approvalTarget.value!.business_date, reason: approvalReason.value }
+  }),
+  '已核准'
+)
 
 const revokeForm = useModalForm()
 const { open: revokeOpen, saving: revokeSaving } = revokeForm
@@ -111,22 +95,11 @@ function askRevoke(day: Schema['AttendanceDay']) {
   })
 }
 
-async function saveRevoke() {
-  await revokeForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/revoke_attendance_approval', {
-      body: { id: revokeTarget.value!.approval!.id }
-    })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    emit('changed')
-    void reload()
-    if (!current()) return
-    revokeOpen.value = false
-    toast.add({ title: '已撤销核准', color: 'success' })
-  })
-}
+const saveRevoke = () => submitDetailModal(
+  revokeForm,
+  () => api.POST('/api/ops/revoke_attendance_approval', { body: { id: revokeTarget.value!.approval!.id } }),
+  '已撤销核准'
+)
 </script>
 
 <template>
@@ -168,42 +141,24 @@ async function saveRevoke() {
       </div>
     </section>
 
-    <UModal v-model:open="voidOpen" title="作废补卡">
-      <template #body>
-        <div class="space-y-5">
-          <p v-if="voidTarget">补卡时间：{{ formatAttendanceDateTime(voidTarget.at) }}，原因：{{ voidTarget.reason }}</p>
-          <UFormField label="作废原因"><UInput v-model="voidReason" :maxlength="100" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="voidOpen = false">
-          <UButton color="error" :loading="voidSaving" @click="saveVoid">作废</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="voidOpen" title="作废补卡" submit-label="作废" submit-color="error" :loading="voidSaving" @submit="saveVoid">
+      <p v-if="voidTarget">补卡时间：{{ formatAttendanceDateTime(voidTarget.at) }}，原因：{{ voidTarget.reason }}</p>
+      <UFormField label="作废原因"><UInput v-model="voidReason" :maxlength="100" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="approvalOpen" title="核准" :description="approvalTarget ? `${approvalTarget.business_date} 的异常：${[approvalTarget.late ? `迟到 ${approvalTarget.late_minutes} 分钟` : '', approvalTarget.early ? `早退 ${approvalTarget.early_minutes} 分钟` : '', approvalTarget.missing ? '缺卡' : ''].filter(Boolean).join(' · ')}` : undefined">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="原因"><UInput v-model="approvalReason" :maxlength="100" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="approvalOpen = false">
-          <UButton :loading="approvalSaving" @click="saveApproval">核准</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="approvalOpen"
+      title="核准"
+      :description="approvalTarget ? `${approvalTarget.business_date} 的异常：${[approvalTarget.late ? `迟到 ${approvalTarget.late_minutes} 分钟` : '', approvalTarget.early ? `早退 ${approvalTarget.early_minutes} 分钟` : '', approvalTarget.missing ? '缺卡' : ''].filter(Boolean).join(' · ')}` : undefined"
+      submit-label="核准"
+      :loading="approvalSaving"
+      @submit="saveApproval"
+    >
+      <UFormField label="原因"><UInput v-model="approvalReason" :maxlength="100" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="revokeOpen" title="撤销核准">
-      <template #body>
-        <p>撤销 {{ revokeTarget?.business_date }} 的核准？撤销后这一天的异常重新计入统计。</p>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="revokeOpen = false">
-          <UButton color="error" :loading="revokeSaving" @click="saveRevoke">撤销</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="revokeOpen" title="撤销核准" body-class="" submit-label="撤销" submit-color="error" :loading="revokeSaving" @submit="saveRevoke">
+      <p>撤销 {{ revokeTarget?.business_date }} 的核准？撤销后这一天的异常重新计入统计。</p>
+    </FormModal>
   </div>
 </template>

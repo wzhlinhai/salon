@@ -26,11 +26,11 @@ const months = ref<Schema['PayrollMonth'][]>([])
 const month = ref(typeof route.query.month === 'string' ? route.query.month : '')
 const payroll = ref<Schema['Payroll']>()
 const perf = ref<Schema['StaffReport']>()
-const loading = ref(false)
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
 const failed = ref('')
-const guard = useRequestGuard()
 
-const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: `${m.month.slice(0, 4)}年${Number(m.month.slice(5))}月${m.locked ? '（已锁定）' : ''}` })))
+const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: `${monthLabel(m.month)}${m.locked ? '（已锁定）' : ''}` })))
 const status = computed(() => months.value.find(m => m.month === month.value))
 
 function monthEnd(value: string) {
@@ -51,10 +51,8 @@ async function boot() {
 async function load() {
   if (!month.value || !today.value || !canPerformance.value) return
   const target = month.value
-  const current = guard.next()
-  loading.value = true
   failed.value = ''
-  try {
+  await loadAction.run(async (current) => {
     const end = monthEnd(target)
     const [p, r] = await Promise.all([
       api.POST('/api/ops/get_payroll', { body: { month: target } }),
@@ -70,9 +68,7 @@ async function load() {
     }
     payroll.value = p.data
     perf.value = r.data
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 watch(month, (value) => {

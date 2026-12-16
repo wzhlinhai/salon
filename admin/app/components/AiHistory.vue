@@ -9,7 +9,8 @@ const api = useApi()
 const toast = useToast()
 const { title, conversationId, openConversation, startNew } = useAiChat()
 const { me } = useMe()
-const guard = useRequestGuard()
+const list = useGuardedAction()
+const { busy: loading } = list
 
 const open = ref(false)
 const archived = ref(false)
@@ -17,7 +18,6 @@ const query = ref('')
 // 搜索平时只是右上角一个放大镜（照 Notion），点了才换成输入框。
 const searching = ref(false)
 const items = ref<Summary[]>([])
-const loading = ref(false)
 const loadError = ref('')
 const heading = computed(() => title.value || '新的 AI 对话')
 
@@ -33,20 +33,18 @@ onBeforeUnmount(cancelSearch)
 
 async function load() {
   cancelSearch()
-  const current = guard.next()
-  loading.value = true
   loadError.value = ''
   const q = query.value.trim().slice(0, 50)
-  try {
-    const { data, error } = await api.POST('/api/ops/list_ai_conversations', { body: { archived: archived.value, q: q || undefined } })
-    if (!current()) return
-    items.value = data?.conversations ?? []
-    loadError.value = data ? '' : errorText(error)
-  } catch (error) {
-    if (current()) loadError.value = errorText(error)
-  } finally {
-    if (current()) loading.value = false
-  }
+  await list.run(async (current) => {
+    try {
+      const { data, error } = await api.POST('/api/ops/list_ai_conversations', { body: { archived: archived.value, q: q || undefined } })
+      if (!current()) return
+      items.value = data?.conversations ?? []
+      loadError.value = data ? '' : errorText(error)
+    } catch (error) {
+      if (current()) loadError.value = errorText(error)
+    }
+  })
 }
 
 function search() {
@@ -57,7 +55,7 @@ function search() {
 watch(open, (value) => {
   if (!value) {
     cancelSearch()
-    guard.invalidate()
+    list.invalidate()
     return
   }
   archived.value = false
@@ -131,30 +129,38 @@ async function setArchived(item: Summary, value: boolean) {
         <UButton v-else color="neutral" variant="ghost" size="xs" icon="i-lucide-search" aria-label="搜索对话" class="absolute top-2 right-2 z-10" data-testid="ai-history-search-open" @click="searching = true" />
         <p v-if="archived" class="px-2 pt-2 pb-1 text-xs text-dimmed">已归档的对话</p>
         <div class="max-h-96 overflow-y-auto">
-          <ListSkeleton v-if="loading && !items.length" :rows="3" />
-          <LoadError v-else-if="loadError" title="历史对话加载失败" :hint="loadError" @retry="load()" />
-          <EmptyState v-else-if="!items.length" :title="query.trim() ? '没有找到' : archived ? '没有归档的对话' : '还没有对话'" class="px-2" />
-          <section v-for="g in groups" v-else :key="g.key" class="mb-1">
-            <p class="px-2 pt-2 pb-1 text-xs text-dimmed">{{ g.label }}</p>
-            <ul>
-              <li v-for="item in g.items" :key="item.id" class="group flex items-center gap-1 rounded-md hover:bg-hover" :class="item.id === conversationId && 'bg-hover'" data-testid="ai-history-item">
-                <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-start text-default focus-visible:outline-2 focus-visible:outline-primary" :title="item.title" @click="choose(item)">
-                  <UIcon name="i-lucide-message-circle" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-                  <span class="truncate">{{ item.title }}</span>
-                </button>
-                <span class="shrink-0 text-xs text-muted tabular-nums">{{ formatShortStamp(item.updated_at) }}</span>
-                <UButton
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  :icon="archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
-                  :aria-label="archived ? '取消归档' : '归档'"
-                  class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
-                  @click="setArchived(item, !archived)"
-                />
-              </li>
-            </ul>
-          </section>
+          <ListView
+            :loading="loading && !items.length"
+            :rows="3"
+            :error="loadError"
+            error-title="历史对话加载失败"
+            :empty="!items.length"
+            :empty-title="query.trim() ? '没有找到' : archived ? '没有归档的对话' : '还没有对话'"
+            empty-class="px-2"
+            @retry="load()"
+          >
+            <section v-for="g in groups" :key="g.key" class="mb-1">
+              <p class="px-2 pt-2 pb-1 text-xs text-dimmed">{{ g.label }}</p>
+              <ul>
+                <li v-for="item in g.items" :key="item.id" class="group flex items-center gap-1 rounded-md hover:bg-hover" :class="item.id === conversationId && 'bg-hover'" data-testid="ai-history-item">
+                  <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-start text-default focus-visible:outline-2 focus-visible:outline-primary" :title="item.title" @click="choose(item)">
+                    <UIcon name="i-lucide-message-circle" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+                    <span class="truncate">{{ item.title }}</span>
+                  </button>
+                  <span class="shrink-0 text-xs text-muted tabular-nums">{{ formatShortStamp(item.updated_at) }}</span>
+                  <UButton
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    :icon="archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
+                    :aria-label="archived ? '取消归档' : '归档'"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
+                    @click="setArchived(item, !archived)"
+                  />
+                </li>
+              </ul>
+            </section>
+          </ListView>
         </div>
         <div class="mt-1 border-t border-default pt-1">
           <button type="button" class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" data-testid="ai-history-archived" @click="toggleArchived">

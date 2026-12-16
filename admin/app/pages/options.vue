@@ -23,7 +23,6 @@ const categoryDraft = reactive({ name: '', performance_ratio: 100 })
 const categorySaving = reactive<Record<string, boolean>>({})
 const categoryAdd = useGuardedAction()
 const { busy: categoryAddSaving } = categoryAdd
-const categoryActionGuard = useRequestGuard()
 const categoryLoad = useGuardedAction()
 const { busy: categoryLoading } = categoryLoad
 
@@ -58,72 +57,65 @@ onMounted(() => {
   loadCategories()
 })
 
-function report(error: unknown, ok: unknown) {
-  if (!ok) toast.add({ title: errorText(error), color: 'error' })
-  load()
-}
-
-async function add(k: typeof kinds[number]) {
-  if (saving[k.key]) return
+async function runKeyed<R extends { data?: unknown, error?: unknown }>(
+  bag: Record<string, boolean>,
+  key: string,
+  call: () => Promise<R>,
+  reload: () => void,
+  onSuccess?: () => void
+) {
+  if (bag[key]) return
   const current = actionGuard.hold()
-  saving[k.key] = true
+  bag[key] = true
   try {
-    const name = draft[k.key] ?? ''
-    const { data, error } = await api.POST(k.create, { body: { name } })
+    const { data, error } = await call()
     if (!current()) return
-    if (data && draft[k.key] === name) draft[k.key] = ''
-    report(error, data)
+    if (data) onSuccess?.()
+    else toast.add({ title: errorText(error), color: 'error' })
+    reload()
   } finally {
-    if (current()) saving[k.key] = false
+    if (current()) bag[key] = false
   }
 }
 
-function reportCategory(error: unknown, ok: unknown) {
-  if (!ok) toast.add({ title: errorText(error), color: 'error' })
-  loadCategories()
+function add(k: typeof kinds[number]) {
+  const name = draft[k.key] ?? ''
+  return runKeyed(saving, k.key, () => api.POST(k.create, { body: { name } }), load, () => {
+    if (draft[k.key] === name) draft[k.key] = ''
+  })
+}
+
+function save(k: typeof kinds[number], o: LevelOrPosition) {
+  return runKeyed(saving, o.id, () => api.POST(k.update, { body: { id: o.id, name: o.name, active: o.active } }), load)
 }
 
 async function addCategory() {
   if (categoryAddSaving.value || !canManageSettings.value) return
-  await categoryAdd.run(async (current) => {
-    const name = categoryDraft.name
-    const ratio = Number(categoryDraft.performance_ratio)
-    const { data, error } = await api.POST('/api/ops/create_item_category', { body: { name, performance_ratio: ratio } })
-    if (!current()) return
-    if (data && categoryDraft.name === name) {
-      categoryDraft.name = ''
-      categoryDraft.performance_ratio = 100
-    }
-    reportCategory(error, data)
-  }, 'hold')
+  const name = categoryDraft.name
+  const ratio = Number(categoryDraft.performance_ratio)
+  await categoryAdd.post(
+    () => api.POST('/api/ops/create_item_category', { body: { name, performance_ratio: ratio } }),
+    () => {
+      if (categoryDraft.name === name) {
+        categoryDraft.name = ''
+        categoryDraft.performance_ratio = 100
+      }
+      loadCategories()
+    },
+    { mode: 'hold', onError: () => loadCategories() }
+  )
 }
 
-async function saveCategory(category: ItemCategory) {
-  if (categorySaving[category.id] || !canManageSettings.value) return
-  const current = categoryActionGuard.hold()
-  categorySaving[category.id] = true
-  try {
-    const { data, error } = await api.POST('/api/ops/update_item_category', {
+function saveCategory(category: ItemCategory) {
+  if (!canManageSettings.value) return
+  return runKeyed(
+    categorySaving,
+    category.id,
+    () => api.POST('/api/ops/update_item_category', {
       body: { id: category.id, name: category.name, performance_ratio: Number(category.performance_ratio), active: category.active }
-    })
-    if (!current()) return
-    reportCategory(error, data)
-  } finally {
-    categorySaving[category.id] = false
-  }
-}
-
-async function save(k: typeof kinds[number], o: LevelOrPosition) {
-  if (saving[o.id]) return
-  const current = actionGuard.hold()
-  saving[o.id] = true
-  try {
-    const { data, error } = await api.POST(k.update, { body: { id: o.id, name: o.name, active: o.active } })
-    if (!current()) return
-    report(error, data)
-  } finally {
-    if (current()) saving[o.id] = false
-  }
+    }),
+    loadCategories
+  )
 }
 </script>
 

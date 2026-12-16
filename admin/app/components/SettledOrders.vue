@@ -224,39 +224,9 @@ async function submitVoid() {
     <div class="mt-0.5 flex items-center gap-2 text-meta text-muted">
       <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
       <span class="me-auto truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
-      <UButton
-        v-if="can('payment.collect')"
-        size="sm"
-        color="neutral"
-        variant="ghost"
-        class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
-        :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`"
-        @click="showCollections(order)"
-      >
-        收款记录
-      </UButton>
-      <UButton
-        v-if="order.status === 'paid' && canChangeStaff(order)"
-        size="sm"
-        color="neutral"
-        variant="ghost"
-        class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
-        :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`"
-        @click="editStaff(order)"
-      >
-        更换服务人员
-      </UButton>
-      <UButton
-        v-if="order.status === 'paid' && canVoid(order)"
-        size="sm"
-        color="error"
-        variant="ghost"
-        class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100"
-        :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`"
-        @click="editVoid(order)"
-      >
-        撤单
-      </UButton>
+      <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
+      <UButton v-if="order.status === 'paid' && canChangeStaff(order)" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+      <UButton v-if="order.status === 'paid' && canVoid(order)" size="sm" color="error" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
     </div>
     <p v-if="order.void" class="mt-0.5 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
     <p v-for="change in order.staff_changes" :key="change.id" class="mt-0.5 truncate text-meta text-muted" :title="changeText(order, change)">
@@ -268,65 +238,65 @@ async function submitVoid() {
     :order-id="collectionsOrder?.id ?? null"
     :summary="collectionsSummary"
   />
-  <UModal v-model:open="staffOpen" title="更换服务人员" description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。">
-    <template #body>
-      <div v-if="staffTarget" class="space-y-5">
-        <p class="rounded-card bg-side px-3 py-2 text-sm">
-          {{ customerName(staffTarget.customer_id) }} · {{ staffTarget.business_date }} · 结账金额 {{ yuanFixed(staffTarget.net) }}
-        </p>
-        <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
-          <p class="text-sm font-medium">{{ item.item_name }}</p>
-          <div v-for="position in sortedPositions(item)" :key="position.slot" class="flex items-center gap-2">
-            <span class="min-w-12 max-w-28 truncate text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
-            <USelect
-              :model-value="draft[item.id]?.[position.slot] || NONE"
-              :items="[...(position.required ? [] : [{ label: '未填', value: NONE }]), ...staffItems]"
-              size="sm"
-              class="w-48"
-              :aria-label="`${item.item_name} 岗位${position.slot}员工`"
-              @update:model-value="value => { draft[item.id]![position.slot] = value === NONE ? '' : String(value) }"
-            />
-            <span v-if="position.required" class="tag bg-tag-yellow">必填</span>
-          </div>
+  <FormModal
+    v-model:open="staffOpen"
+    title="更换服务人员"
+    description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。"
+    :has-body="!!staffTarget"
+    submit-label="保存"
+    :loading="staffSaving"
+    :blocked="staffBlocked"
+    @submit="submitStaff"
+  >
+    <template v-if="staffTarget">
+      <p class="rounded-card bg-side px-3 py-2 text-sm">
+        {{ customerName(staffTarget.customer_id) }} · {{ staffTarget.business_date }} · 结账金额 {{ yuanFixed(staffTarget.net) }}
+      </p>
+      <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
+        <p class="text-sm font-medium">{{ item.item_name }}</p>
+        <div v-for="position in sortedPositions(item)" :key="position.slot" class="flex items-center gap-2">
+          <span class="min-w-12 max-w-28 truncate text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
+          <USelect
+            :model-value="draft[item.id]?.[position.slot] || NONE"
+            :items="[...(position.required ? [] : [{ label: '未填', value: NONE }]), ...staffItems]"
+            size="sm"
+            class="w-48"
+            :aria-label="`${item.item_name} 岗位${position.slot}员工`"
+            @update:model-value="value => { draft[item.id]![position.slot] = value === NONE ? '' : String(value) }"
+          />
+          <span v-if="position.required" class="tag bg-tag-yellow">必填</span>
         </div>
       </div>
     </template>
-    <template #footer>
-      <ModalActions @cancel="staffOpen = false">
-        <template v-if="staffBlocked" #leading><span class="text-meta text-muted">{{ staffBlocked }}</span></template>
-        <UButton :loading="staffSaving" :disabled="!!staffBlocked" :title="staffBlocked || undefined" @click="submitStaff">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
-  <UModal
+  </FormModal>
+  <FormModal
     v-model:open="voidOpen"
     :title="target ? `确认撤销${customerName(target.customer_id)}的订单？` : '撤单'"
     :description="target ? `${itemNames(target)} · 结账金额 ${yuanFixed(target.net)}` : undefined"
+    :has-body="!!target"
+    submit-label="撤单"
+    submit-color="error"
+    :loading="voiding"
+    :blocked="voidBlocked"
+    @submit="submitVoid"
   >
-    <template #body>
-      <div v-if="target" class="space-y-5">
-        <div v-if="voidEffects(target).length" data-testid="void-effects">
-          <p class="mb-1 text-meta text-muted">撤单后</p>
-          <div class="divide-y divide-default border-b border-default text-sm">
-            <div v-for="row in voidEffects(target)" :key="row.label" class="flex items-baseline justify-between gap-4 py-2">
-              <span class="shrink-0">{{ row.label }}</span>
-              <span class="text-right tabular-nums">{{ row.value }}</span>
-            </div>
+    <template v-if="target">
+      <div v-if="voidEffects(target).length" data-testid="void-effects">
+        <p class="mb-1 text-meta text-muted">撤单后</p>
+        <div class="divide-y divide-default border-b border-default text-sm">
+          <div v-for="row in voidEffects(target)" :key="row.label" class="flex items-baseline justify-between gap-4 py-2">
+            <span class="shrink-0">{{ row.label }}</span>
+            <span class="text-right tabular-nums">{{ row.value }}</span>
           </div>
         </div>
-        <UFormField label="撤单原因" required><UTextarea v-model="reason" :maxlength="200" placeholder="比如：项目开错了" /></UFormField>
-        <UFormField v-if="needPassword" label="登录密码" required help="输错太多次会暂时锁定登录">
-          <UInput v-model="password" type="password" autocomplete="current-password" class="w-full" />
-        </UFormField>
       </div>
+      <UFormField label="撤单原因" required><UTextarea v-model="reason" :maxlength="200" placeholder="比如：项目开错了" /></UFormField>
+      <UFormField v-if="needPassword" label="登录密码" required help="输错太多次会暂时锁定登录">
+        <UInput v-model="password" type="password" autocomplete="current-password" class="w-full" />
+      </UFormField>
     </template>
-    <template #footer>
-      <ModalActions cancel-label="取消" @cancel="voidOpen = false">
-        <template #leading>
-          <span class="text-meta text-muted">{{ voidBlocked || '撤了不能恢复，操作日志会记下是你撤的' }}</span>
-        </template>
-        <UButton color="error" :loading="voiding" :disabled="!!voidBlocked" :title="voidBlocked || undefined" @click="submitVoid">撤单</UButton>
-      </ModalActions>
+    <template #leading>
+      <span class="text-meta text-muted">{{ voidBlocked || '撤了不能恢复，操作日志会记下是你撤的' }}</span>
     </template>
-  </UModal>
+  </FormModal>
 </template>

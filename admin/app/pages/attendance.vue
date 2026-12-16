@@ -19,25 +19,24 @@ const calendarToday = ref(storeCalendarDay())
 const currentMonth = ref('')
 const month = ref('')
 const summary = ref<Schema['AttendanceSummary'][]>([])
-const summaryLoading = ref(false)
-const summaryGuard = useRequestGuard()
+const summaryAction = useGuardedAction()
+const { busy: summaryLoading } = summaryAction
 const selected = ref<Schema['AttendanceSummary']>()
 const detailOpen = ref(false)
 const detail = useTemplateRef('detail')
 
-function monthLabel(value: string) {
-  if (!value) return ''
-  const [year, monthNumber] = value.split('-')
-  return `${year}年${Number(monthNumber)}月`
-}
+const shiftText = (shift: Schema['Shift'] | null | undefined) => shift ? `${shift.name} ${shift.start_time}–${shift.end_time}` : '不按班次'
 
-function shortDate(value: string) {
-  const [, monthNumber, day] = value.split('-')
-  return `${Number(monthNumber)}月${Number(day)}日`
-}
-
-function shiftText(shift: Schema['Shift'] | null | undefined) {
-  return shift ? `${shift.name} ${shift.start_time}–${shift.end_time}` : '不按班次'
+function saveAttendanceModal<R extends { data?: unknown, error?: unknown }>(
+  form: ReturnType<typeof useModalForm>,
+  call: () => Promise<R>,
+  title: string,
+  onSaved: () => void
+) {
+  return form.post(call, () => {
+    form.open.value = false
+    toast.add({ title, color: 'success' })
+  }, { onSaved })
 }
 
 const summaryColumns: TableColumn<Schema['AttendanceSummary']>[] = [
@@ -65,21 +64,17 @@ const staffShiftColumns: TableColumn<Schema['StaffShiftEntry']>[] = [
 ]
 
 async function reloadSummary() {
-  const current = summaryGuard.next()
   if (!month.value) {
+    summaryAction.invalidate()
     summary.value = []
-    summaryLoading.value = false
     return
   }
-  summaryLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_attendance_summary', { body: { month: month.value } })
-    if (!current()) return
-    if (data) summary.value = data.entries
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) summaryLoading.value = false
-  }
+  await summaryAction.post(
+    () => api.POST('/api/ops/list_attendance_summary', { body: { month: month.value } }),
+    (data) => {
+      summary.value = data.entries
+    }
+  )
 }
 
 function openSummary(summary: Schema['AttendanceSummary']) {
@@ -106,57 +101,44 @@ function openAddPunch(staff?: Schema['AttendanceSummary']) {
   })
 }
 
-async function savePunch() {
+function savePunch() {
   if (timeError(punchForm.time)) return
-  await addPunchForm.save(async (current) => {
-    const staffId = punchForm.staff_id
-    const { error } = await api.POST('/api/ops/add_punch', {
-      body: { staff_id: staffId, at: storeInstant(punchForm.date, punchForm.time), reason: punchForm.reason }
-    })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+  const staffId = punchForm.staff_id
+  return saveAttendanceModal(
+    addPunchForm,
+    () => api.POST('/api/ops/add_punch', { body: { staff_id: staffId, at: storeInstant(punchForm.date, punchForm.time), reason: punchForm.reason } }),
+    '已补卡',
+    () => {
+      void reloadSummary()
+      if (selected.value?.staff.id === staffId) void detail.value?.reload()
     }
-    void reloadSummary()
-    if (selected.value?.staff.id === staffId) void detail.value?.reload()
-    if (!current()) return
-    addPunchOpen.value = false
-    toast.add({ title: '已补卡', color: 'success' })
-  })
+  )
 }
 
 const shifts = ref<Schema['Shift'][]>([])
-const shiftsLoading = ref(false)
-const shiftsGuard = useRequestGuard()
+const shiftsAction = useGuardedAction()
+const { busy: shiftsLoading } = shiftsAction
 const staffShifts = ref<Schema['StaffShiftEntry'][]>([])
-const staffShiftsLoading = ref(false)
-const staffShiftsGuard = useRequestGuard()
+const staffShiftsAction = useGuardedAction()
+const { busy: staffShiftsLoading } = staffShiftsAction
 
 async function reloadShifts() {
-  const current = shiftsGuard.next()
-  shiftsLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_shifts', { body: {} })
-    if (!current()) return
-    if (data) shifts.value = data.entries
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) shiftsLoading.value = false
-  }
+  await shiftsAction.post(
+    () => api.POST('/api/ops/list_shifts', { body: {} }),
+    (data) => {
+      shifts.value = data.entries
+    }
+  )
 }
 
 async function reloadStaffShifts() {
   if (!today.value) return
-  const current = staffShiftsGuard.next()
-  staffShiftsLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_staff_shifts', { body: { date: today.value } })
-    if (!current()) return
-    if (data) staffShifts.value = data.entries
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) staffShiftsLoading.value = false
-  }
+  await staffShiftsAction.post(
+    () => api.POST('/api/ops/list_staff_shifts', { body: { date: today.value } }),
+    (data) => {
+      staffShifts.value = data.entries
+    }
+  )
 }
 
 const createShiftForm = useModalForm()
@@ -169,19 +151,14 @@ function openCreateShift() {
   })
 }
 
-async function saveShift() {
+function saveShift() {
   if (timeError(newShift.start_time) || timeError(newShift.end_time)) return
-  await createShiftForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/create_shift', { body: { ...newShift } })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    void reloadShifts()
-    if (!current()) return
-    createShiftOpen.value = false
-    toast.add({ title: '已新建班次，可以给员工排上了', color: 'success' })
-  })
+  return saveAttendanceModal(
+    createShiftForm,
+    () => api.POST('/api/ops/create_shift', { body: { ...newShift } }),
+    '已新建班次，可以给员工排上了',
+    () => void reloadShifts()
+  )
 }
 
 const deactivateForm = useModalForm()
@@ -194,19 +171,16 @@ function askDeactivate(shift: Schema['Shift']) {
   })
 }
 
-async function deactivateShift() {
-  await deactivateForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/deactivate_shift', { body: { id: deactivateTarget.value!.id } })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+function deactivateShift() {
+  return saveAttendanceModal(
+    deactivateForm,
+    () => api.POST('/api/ops/deactivate_shift', { body: { id: deactivateTarget.value!.id } }),
+    '已停用',
+    () => {
+      void reloadShifts()
+      void reloadStaffShifts()
     }
-    void reloadShifts()
-    void reloadStaffShifts()
-    if (!current()) return
-    deactivateOpen.value = false
-    toast.add({ title: '已停用', color: 'success' })
-  })
+  )
 }
 
 const assignForm = useModalForm()
@@ -237,25 +211,22 @@ function askAssign(entry: Schema['StaffShiftEntry']) {
   })
 }
 
-async function saveAssign() {
-  await assignForm.save(async (current) => {
-    const { error } = await api.POST('/api/ops/set_staff_shift', {
+function saveAssign() {
+  return saveAttendanceModal(
+    assignForm,
+    () => api.POST('/api/ops/set_staff_shift', {
       body: {
         staff_id: assignTarget.value!.staff.id,
         shift_id: assign.shift_id === '__none__' ? null : assign.shift_id,
         effective_from: assign.effective_from
       }
-    })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    '班次已排好',
+    () => {
+      void reloadStaffShifts()
+      void reloadSummary()
     }
-    void reloadStaffShifts()
-    void reloadSummary()
-    if (!current()) return
-    assignOpen.value = false
-    toast.add({ title: '班次已排好', color: 'success' })
-  })
+  )
 }
 
 watch(month, () => {
@@ -383,65 +354,30 @@ onMounted(start)
       </div>
     </section>
 
-    <UModal v-model:open="addPunchOpen" title="补卡" description="在营业日结束时间前补卡，会算到前一个营业日。">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="员工"><USelect v-model="punchForm.staff_id" :items="addPunchStaffItems" :disabled="!!addPunchTarget" aria-label="员工" class="w-full" /></UFormField>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="日期"><DateInput v-model="punchForm.date" :max="calendarToday" class="w-full" /></UFormField>
-            <UFormField label="时间" :error="timeError(punchForm.time)"><TimeInput v-model="punchForm.time" class="w-full" /></UFormField>
-          </div>
-          <UFormField label="原因"><UInput v-model="punchForm.reason" :maxlength="100" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="addPunchOpen = false">
-          <UButton :loading="addPunchSaving" @click="savePunch">补卡</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="addPunchOpen" title="补卡" description="在营业日结束时间前补卡，会算到前一个营业日。" submit-label="补卡" :loading="addPunchSaving" @submit="savePunch">
+      <UFormField label="员工"><USelect v-model="punchForm.staff_id" :items="addPunchStaffItems" :disabled="!!addPunchTarget" aria-label="员工" class="w-full" /></UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <UFormField label="日期"><DateInput v-model="punchForm.date" :max="calendarToday" class="w-full" /></UFormField>
+        <UFormField label="时间" :error="timeError(punchForm.time)"><TimeInput v-model="punchForm.time" class="w-full" /></UFormField>
+      </div>
+      <UFormField label="原因"><UInput v-model="punchForm.reason" :maxlength="100" class="w-full" /></UFormField>
+    </FormModal>
 
-    <UModal v-model:open="createShiftOpen" title="新建班次" description="班次建好后不能改时间，要改就新建一个再改指定。">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="名称"><UInput v-model="newShift.name" :maxlength="20" class="w-full" /></UFormField>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="上班时间" :error="timeError(newShift.start_time)"><TimeInput v-model="newShift.start_time" class="w-full" /></UFormField>
-            <UFormField label="下班时间" :error="timeError(newShift.end_time)"><TimeInput v-model="newShift.end_time" class="w-full" /></UFormField>
-          </div>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="createShiftOpen = false">
-          <UButton :loading="createShiftSaving" @click="saveShift">新建</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="createShiftOpen" title="新建班次" description="班次建好后不能改时间，要改就新建一个再改指定。" submit-label="新建" :loading="createShiftSaving" @submit="saveShift">
+      <UFormField label="名称"><UInput v-model="newShift.name" :maxlength="20" class="w-full" /></UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <UFormField label="上班时间" :error="timeError(newShift.start_time)"><TimeInput v-model="newShift.start_time" class="w-full" /></UFormField>
+        <UFormField label="下班时间" :error="timeError(newShift.end_time)"><TimeInput v-model="newShift.end_time" class="w-full" /></UFormField>
+      </div>
+    </FormModal>
 
-    <UModal v-model:open="deactivateOpen" :title="`停用班次「${deactivateTarget?.name ?? ''}」？`">
-      <template #body>
-        <p>已经指定的员工照常执行，直到改指定；停用后不能再指定给员工。</p>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="deactivateOpen = false">
-          <UButton color="error" :loading="deactivateSaving" @click="deactivateShift">停用</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="deactivateOpen" :title="`停用班次「${deactivateTarget?.name ?? ''}」？`" body-class="" submit-label="停用" submit-color="error" :loading="deactivateSaving" @submit="deactivateShift">
+      <p>已经指定的员工照常执行，直到改指定；停用后不能再指定给员工。</p>
+    </FormModal>
 
-    <UModal v-model:open="assignOpen" :title="`指定班次：${assignTarget?.staff.name ?? ''}`" :description="`当前班次：${currentShiftText}`">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="班次"><USelect v-model="assign.shift_id" :items="activeShiftItems" placeholder="选择班次" aria-label="班次" class="w-full" /></UFormField>
-          <UFormField label="生效日期" :help="'之前的日子仍按原来的班次计算'"><DateInput v-model="assign.effective_from" :min="today" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="assignOpen = false">
-          <template v-if="!assign.shift_id" #leading><span class="text-meta text-muted">先选班次</span></template>
-          <UButton :loading="assignSaving" :disabled="!assign.shift_id" :title="assign.shift_id ? undefined : '先选班次'" @click="saveAssign">指定</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="assignOpen" :title="`指定班次：${assignTarget?.staff.name ?? ''}`" :description="`当前班次：${currentShiftText}`" submit-label="指定" :loading="assignSaving" :blocked="assign.shift_id ? '' : '先选班次'" @submit="saveAssign">
+      <UFormField label="班次"><USelect v-model="assign.shift_id" :items="activeShiftItems" placeholder="选择班次" aria-label="班次" class="w-full" /></UFormField>
+      <UFormField label="生效日期" :help="'之前的日子仍按原来的班次计算'"><DateInput v-model="assign.effective_from" :min="today" class="w-full" /></UFormField>
+    </FormModal>
   </div>
 </template>

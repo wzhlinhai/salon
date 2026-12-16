@@ -7,7 +7,6 @@ import type { CouponOrderOption } from '~/utils/cashier'
 type Deal = components['schemas']['Deal']
 type Redemption = components['schemas']['Redemption']
 
-const NONE = '__none__'
 const props = defineProps<{
   platform: string
   orderOptions: CouponOrderOption[]
@@ -27,38 +26,29 @@ const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const couponPlatform = ref('')
 const couponCode = ref('')
 const couponKey = ref('')
-const couponBusy = ref('')
-const couponGuard = useRequestGuard()
+const couponAction = useGuardedAction()
+const { key: couponBusy } = couponAction
 const verifyResult = ref<components['schemas']['CouponResult'] | null>(null)
 const redemption = ref<Redemption | null>(null)
 const couponUnknown = ref(false)
-const deals = ref<Deal[]>([])
-const dealsGuard = useRequestGuard()
-const selectedDealID = ref(NONE)
-const linkOrderID = ref(NONE)
-const orderPicked = computed(() => props.orderOptions.some(o => o.value === linkOrderID.value))
 const action = useGuardedAction()
 const { busy: actionSaving } = action
-const activeDeals = computed(() => deals.value.filter(d => d.active))
-const dealItems = computed(() => dealChoice(deals.value, NONE).items)
-const dealPicked = computed(() => activeDeals.value.some(d => d.id === selectedDealID.value))
+const {
+  selectedDealID,
+  linkOrderID,
+  activeDeals,
+  dealItems,
+  dealPicked,
+  orderPicked,
+  reset: resetLink,
+  loadDeals,
+  callLink,
+  callRevoke
+} = useCouponLink(() => props.orderOptions)
+
 const linking = computed(() => couponBusy.value === 'link')
 const shown = computed(() => !!verifyResult.value || !!redemption.value || couponUnknown.value)
 const locked = computed(() => couponBusy.value !== '' || !!verifyResult.value || !!redemption.value || couponUnknown.value)
-
-// 直接扫下一张也算换券，不能沿用上一张选过的挂单或迟到的商品列表。
-function resetLink() {
-  dealsGuard.invalidate()
-  deals.value = []
-  selectedDealID.value = NONE
-  linkOrderID.value = NONE
-}
-
-function startCouponAttempt(couponPlatformValue: string) {
-  couponKey.value = crypto.randomUUID()
-  couponPlatform.value = couponPlatformValue
-  couponUnknown.value = false
-}
 
 async function verify(code: string) {
   if (!canGroupbuy.value) {
@@ -67,108 +57,77 @@ async function verify(code: string) {
   }
   couponCode.value = code.trim()
   if (!couponCode.value) return
-  const current = couponGuard.next()
-  startCouponAttempt(props.platform)
+  couponKey.value = crypto.randomUUID()
+  couponPlatform.value = props.platform
+  couponUnknown.value = false
   resetLink()
   redemption.value = null
   verifyResult.value = null
-  couponBusy.value = 'verify'
-  try {
-    const { data, error } = await api.POST('/api/ops/verify_coupon', {
+  await couponAction.post(
+    () => api.POST('/api/ops/verify_coupon', {
       body: { platform: couponPlatform.value, coupon_code: couponCode.value, key: couponKey.value }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    verifyResult.value = data
-  } finally {
-    if (current()) couponBusy.value = ''
-  }
+    }),
+    (data) => {
+      verifyResult.value = data
+    },
+    { key: 'verify' }
+  )
 }
 
 async function redeemCoupon() {
   if (!canGroupbuy.value || !verifyResult.value || couponBusy.value) return
-  const current = couponGuard.hold()
-  couponBusy.value = 'redeem'
-  try {
-    const { data, error } = await api.POST('/api/ops/redeem_coupon', {
+  await couponAction.post(
+    () => api.POST('/api/ops/redeem_coupon', {
       body: { platform: couponPlatform.value, coupon_code: couponCode.value, key: couponKey.value }
-    })
-    if (!current()) return
-    if (!data) {
-      couponUnknown.value = true
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    async (data, current) => {
+      redemption.value = data
+      verifyResult.value = { platform: data.platform, status: 'redeemed', redeemed_at: data.redeemed_at }
+      await loadDeals(data.platform)
+      if (!current()) return
+      emit('changed')
+      focusScan()
+    },
+    {
+      mode: 'hold',
+      key: 'redeem',
+      onError: () => {
+        couponUnknown.value = true
+      }
     }
-    redemption.value = data
-    verifyResult.value = { platform: data.platform, status: 'redeemed', redeemed_at: data.redeemed_at }
-    await loadDeals(data.platform)
-    if (!current()) return
-    emit('changed')
-    focusScan()
-  } finally {
-    if (current()) couponBusy.value = ''
-  }
+  )
 }
 
 async function queryRedemption() {
   if (!canGroupbuy.value || !couponKey.value || couponBusy.value) return
-  const current = couponGuard.hold()
-  couponBusy.value = 'query'
-  try {
-    const { data, error } = await api.POST('/api/ops/get_redemption', { body: { key: couponKey.value } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    redemption.value = data
-    couponUnknown.value = data.status === 'unknown'
-    if (data.status === 'redeemed') await loadDeals(data.platform)
-    if (!current()) return
-    emit('changed')
-    focusScan()
-  } finally {
-    if (current()) couponBusy.value = ''
-  }
-}
-
-async function loadDeals(couponPlatform: string) {
-  if (!canGroupbuy.value) return
-  const current = dealsGuard.next()
-  const { data, error } = await api.POST('/api/ops/list_groupbuy_deals', { body: {} })
-  if (!current()) return
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
-    return
-  }
-  deals.value = data.items.filter(d => d.platform === couponPlatform)
-  selectedDealID.value = dealChoice(deals.value, NONE).initial
+  await couponAction.post(
+    () => api.POST('/api/ops/get_redemption', { body: { key: couponKey.value } }),
+    async (data, current) => {
+      redemption.value = data
+      couponUnknown.value = data.status === 'unknown'
+      if (data.status === 'redeemed') await loadDeals(data.platform)
+      if (!current()) return
+      emit('changed')
+      focusScan()
+    },
+    { mode: 'hold', key: 'query' }
+  )
 }
 
 async function linkRedeemed() {
   if (!canGroupbuy.value || redemption.value?.status !== 'redeemed' || redemption.value.order_id) return
   if (!dealPicked.value || !orderPicked.value || couponBusy.value || actionSaving.value) return
   const id = linkOrderID.value
-  const current = couponGuard.hold()
-  couponBusy.value = 'link'
-  try {
-    const { data, error } = await api.POST('/api/ops/link_coupon_order', {
-      body: { redemption_id: redemption.value.id, deal_id: selectedDealID.value, order_id: id }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    toast.add({ title: '已关联挂单', color: 'success' })
-    clear()
-    emit('linked', id)
-  } finally {
-    if (current()) couponBusy.value = ''
-  }
+  const redemptionID = redemption.value.id
+  await couponAction.post(
+    () => callLink(redemptionID),
+    () => {
+      toast.add({ title: '已关联挂单', color: 'success' })
+      clear()
+      emit('linked', id)
+    },
+    { mode: 'hold', key: 'link' }
+  )
 }
 
 function openOrderFromCoupon() {
@@ -180,7 +139,7 @@ function openOrderFromCoupon() {
 async function revokeCoupon(row: Redemption) {
   if (!canGroupbuy.value) return
   await action.post(
-    () => api.POST('/api/ops/revoke_coupon', { body: { key: row.key } }),
+    () => callRevoke(row),
     () => {
       toast.add({ title: '已撤销核销', color: 'success' })
       clear()
@@ -201,7 +160,7 @@ async function unlinkCoupon(redemptionID: string) {
 }
 
 function clear() {
-  couponGuard.invalidate()
+  couponAction.invalidate()
   verifyResult.value = null
   redemption.value = null
   couponUnknown.value = false
@@ -209,7 +168,6 @@ function clear() {
   couponKey.value = ''
   couponPlatform.value = ''
   resetLink()
-  couponBusy.value = ''
   emit('cleared')
 }
 
@@ -219,12 +177,11 @@ function clear() {
 function dropUnredeemed() {
   if (redemption.value || couponUnknown.value || couponBusy.value === 'redeem' || couponBusy.value === 'query') return
   if (!verifyResult.value && couponBusy.value !== 'verify') return
-  couponGuard.invalidate()
+  couponAction.invalidate()
   verifyResult.value = null
   couponCode.value = ''
   couponKey.value = ''
   couponPlatform.value = ''
-  couponBusy.value = ''
 }
 
 // 未关联列表里撤销或关联了同一张券：面板跟着关掉。

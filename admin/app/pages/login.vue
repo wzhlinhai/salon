@@ -4,14 +4,12 @@ definePageMeta({ title: '登录' })
 
 const form = reactive({ account: '', password: '' })
 const error = ref('')
-const loading = ref(false)
-const loginGuard = useRequestGuard()
+const login = useGuardedAction()
+const { busy: loading } = login
 
 async function submit() {
-  const request = loginGuard.next()
   error.value = ''
-  loading.value = true
-  try {
+  await login.run(async (request) => {
     const { data, error: err } = await useApi().POST('/api/auth/login', { body: form })
     if (!request()) return
     if (!data) {
@@ -22,9 +20,7 @@ async function submit() {
     await useMe().load()
     if (!request()) return
     await navigateTo('/')
-  } finally {
-    if (request()) loading.value = false
-  }
+  })
 }
 
 // 楷体写一句问候（样稿 17）：按钟点换，早上是开门。

@@ -50,52 +50,52 @@ function toggle(id: string, on: boolean | 'indeterminate') {
 }
 
 function save() {
-  form.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/set_half_turn_items', { body: { item_ids: [...chosen.value] } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  void form.post(
+    () => api.POST('/api/ops/set_half_turn_items', { body: { item_ids: [...chosen.value] } }),
+    (data) => {
+      toast.add({ title: `已保存，${data.entries.length} 个项目记半轮`, color: 'success' })
+      form.open.value = false
     }
-    toast.add({ title: `已保存，${data.entries.length} 个项目记半轮`, color: 'success' })
-    form.open.value = false
-  })
+  )
 }
 </script>
 
 <template>
-  <UModal v-model:open="form.open.value" title="记半轮的项目" description="做这些项目结账时只记半轮，两次半轮算一轮。" :ui="{ content: 'sm:max-w-2xl' }">
-    <template #body>
-      <ListSkeleton v-if="form.loading.value" :rows="4" />
-      <EmptyState v-else-if="!items.length" title="还没有在用的服务项目。" />
-      <div v-else class="flex flex-col gap-5" data-testid="half-items">
-        <fieldset v-for="g in groups" :key="g.name">
-          <legend class="mb-2 text-meta text-muted">{{ g.name }}</legend>
-          <!-- 项目多，做成胶囊（和代约选项目一样），不铺几十个勾选框。 -->
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-for="it in g.list"
-              :key="it.id"
-              type="button"
-              role="checkbox"
-              :aria-checked="chosen.has(it.id)"
-              class="h-8 rounded-full px-4 text-meta transition-colors"
-              :class="chosen.has(it.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
-              @click="toggle(it.id, !chosen.has(it.id))"
-            >
-              {{ it.name }}
-            </button>
-          </div>
-        </fieldset>
-      </div>
+  <FormModal
+    v-model:open="form.open.value"
+    title="记半轮的项目"
+    description="做这些项目结账时只记半轮，两次半轮算一轮。"
+    :ui="{ content: 'sm:max-w-2xl' }"
+    body-class=""
+    submit-label="保存"
+    :loading="form.saving.value"
+    :disabled="form.loading.value"
+    @submit="save"
+  >
+    <ListSkeleton v-if="form.loading.value" :rows="4" />
+    <EmptyState v-else-if="!items.length" title="还没有在用的服务项目。" />
+    <div v-else class="flex flex-col gap-5" data-testid="half-items">
+      <fieldset v-for="g in groups" :key="g.name">
+        <legend class="mb-2 text-meta text-muted">{{ g.name }}</legend>
+        <!-- 项目多，做成胶囊（和代约选项目一样），不铺几十个勾选框。 -->
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="it in g.list"
+            :key="it.id"
+            type="button"
+            role="checkbox"
+            :aria-checked="chosen.has(it.id)"
+            class="h-8 rounded-full px-4 text-meta transition-colors"
+            :class="chosen.has(it.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
+            @click="toggle(it.id, !chosen.has(it.id))"
+          >
+            {{ it.name }}
+          </button>
+        </div>
+      </fieldset>
+    </div>
+    <template #leading>
+      <span class="text-meta text-muted tabular-nums">已选 {{ chosen.size }} 个</span>
     </template>
-    <template #footer>
-      <ModalActions @cancel="form.open.value = false">
-        <template #leading>
-          <span class="text-meta text-muted tabular-nums">已选 {{ chosen.size }} 个</span>
-        </template>
-        <UButton :loading="form.saving.value" :disabled="form.loading.value" @click="save">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  </FormModal>
 </template>

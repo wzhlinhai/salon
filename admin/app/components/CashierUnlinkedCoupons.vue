@@ -3,10 +3,8 @@ import type { components } from '~/utils/api'
 import type { CouponOrderOption } from '~/utils/cashier'
 
 // 近 90 天核销了但还没关联挂单的团购券：可以补关联到一张挂单，或撤销核销。
-type Deal = components['schemas']['Deal']
 type Redemption = components['schemas']['Redemption']
 
-const NONE = '__none__'
 const props = defineProps<{
   businessDate: string
   orderOptions: CouponOrderOption[]
@@ -17,28 +15,41 @@ const toast = useToast()
 const { can } = useMe()
 const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const unlinked = ref<Redemption[]>([])
-const unlinkedGuard = useRequestGuard()
+const loadAction = useGuardedAction()
 const revokeAction = useGuardedAction()
 const { busy: revoking } = revokeAction
 
+const linkForm = useModalForm()
+const { open: linkOpen, saving: linkSaving } = linkForm
+const linkTarget = ref<Redemption | null>(null)
+const {
+  selectedDealID: linkDealID,
+  linkOrderID: linkTargetOrderID,
+  dealItems,
+  dealPicked,
+  orderPicked,
+  reset: resetLink,
+  loadDeals,
+  callLink,
+  callRevoke
+} = useCouponLink(() => props.orderOptions)
+
 async function load() {
   if (!canGroupbuy.value || !props.businessDate) return
-  const current = unlinkedGuard.next()
-  const { data, error } = await api.POST('/api/ops/list_redemptions', {
-    body: { from: addDays(props.businessDate, -90), to: props.businessDate, status: 'redeemed', unlinked_only: true }
-  })
-  if (!current()) return
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
-    return
-  }
-  unlinked.value = data.items
+  await loadAction.post(
+    () => api.POST('/api/ops/list_redemptions', {
+      body: { from: addDays(props.businessDate, -90), to: props.businessDate, status: 'redeemed', unlinked_only: true }
+    }),
+    (data) => {
+      unlinked.value = data.items
+    }
+  )
 }
 
 async function revokeCoupon(row: Redemption) {
   if (!canGroupbuy.value) return
   await revokeAction.post(
-    () => api.POST('/api/ops/revoke_coupon', { body: { key: row.key } }),
+    () => callRevoke(row),
     async () => {
       toast.add({ title: '已撤销核销', color: 'success' })
       emit('revoked', row)
@@ -48,54 +59,28 @@ async function revokeCoupon(row: Redemption) {
   )
 }
 
-const linkForm = useModalForm()
-const { open: linkOpen, saving: linkSaving } = linkForm
-const linkTarget = ref<Redemption | null>(null)
-const deals = ref<Deal[]>([])
-const linkDealID = ref(NONE)
-const linkTargetOrderID = ref(NONE)
-const orderPicked = computed(() => props.orderOptions.some(o => o.value === linkTargetOrderID.value))
-const dealItems = computed(() => dealChoice(deals.value, NONE).items)
-const dealPicked = computed(() => deals.value.some(d => d.active && d.id === linkDealID.value))
-
 async function linkBegin(row: Redemption) {
   if (!canGroupbuy.value) return
   linkForm.begin(() => {
     linkTarget.value = row
-    deals.value = []
-    linkDealID.value = NONE
-    linkTargetOrderID.value = NONE
+    resetLink()
   })
-  await linkForm.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_groupbuy_deals', { body: {} })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    deals.value = data.items.filter(d => d.platform === row.platform)
-    linkDealID.value = dealChoice(deals.value, NONE).initial
-  })
+  await linkForm.load(current => loadDeals(row.platform, current).then(() => {}))
 }
 
 async function saveLink() {
   const row = linkTarget.value
   if (!canGroupbuy.value || !row || !dealPicked.value || !orderPicked.value) return
-  await linkForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/link_coupon_order', {
-      body: { redemption_id: row.id, deal_id: linkDealID.value, order_id: linkTargetOrderID.value }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await linkForm.post(
+    () => callLink(row.id),
+    async () => {
+      linkOpen.value = false
+      toast.add({ title: '已关联挂单', color: 'success' })
+      emit('linked', row.id)
+      await load()
+      focusScan()
     }
-    linkOpen.value = false
-    toast.add({ title: '已关联挂单', color: 'success' })
-    emit('linked', row.id)
-    await load()
-    focusScan()
-  })
+  )
 }
 
 defineExpose({ load })
@@ -115,18 +100,17 @@ defineExpose({ load })
         <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
       </div>
     </div>
-    <UModal v-model:open="linkOpen" title="关联团购券到挂单" :description="`券码 ${linkTarget?.coupon_code ?? ''}（${linkTarget ? platformLabel(linkTarget.platform) : ''}）`">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="团购商品"><USelect v-model="linkDealID" :items="dealItems" :disabled="linkSaving" class="w-full" aria-label="关联团购商品" /></UFormField>
-          <UFormField label="挂单"><CashierCouponOrderSelect v-model="linkTargetOrderID" :options="orderOptions" :disabled="linkSaving" aria-label="关联到挂单" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="linkOpen = false">
-          <UButton :loading="linkSaving" :disabled="!dealPicked || !orderPicked" @click="saveLink">关联</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="linkOpen"
+      title="关联团购券到挂单"
+      :description="`券码 ${linkTarget?.coupon_code ?? ''}（${linkTarget ? platformLabel(linkTarget.platform) : ''}）`"
+      submit-label="关联"
+      :loading="linkSaving"
+      :disabled="!dealPicked || !orderPicked"
+      @submit="saveLink"
+    >
+      <UFormField label="团购商品"><USelect v-model="linkDealID" :items="dealItems" :disabled="linkSaving" class="w-full" aria-label="关联团购商品" /></UFormField>
+      <UFormField label="挂单"><CashierCouponOrderSelect v-model="linkTargetOrderID" :options="orderOptions" :disabled="linkSaving" aria-label="关联到挂单" /></UFormField>
+    </FormModal>
   </section>
 </template>

@@ -28,19 +28,14 @@ const selected = ref<string[]>([])
 // 触屏默认保留头像，从 ··· 进入批量选择后才显示勾选框；桌面端仍保留悬停头像切勾选框。
 const selecting = ref(false)
 const inSelectionMode = computed(() => selecting.value || selected.value.length > 0)
-const loading = ref(false)
-const searchGuard = useRequestGuard()
-const segmentGuard = useRequestGuard()
+const listAction = useGuardedAction()
+const { busy: loading } = listAction
+const segmentAction = useGuardedAction()
 const searchFocused = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 // 手机先查人，再切分组。让键盘和读屏走的顺序也和屏幕一致。
-const compact = ref(false)
-let compactScreen: MediaQueryList | undefined
-
-function syncLayout() {
-  compact.value = compactScreen?.matches ?? false
-}
+const compact = useMediaQuery('(width < 40rem)')
 
 const staffItems = computed(() => staff.value.map(s => ({
   label: s.name + (s.active ? '' : '（已停用）'),
@@ -91,9 +86,7 @@ const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
 const loadError = ref('')
 
 async function load() {
-  const current = searchGuard.next()
-  loading.value = true
-  try {
+  await listAction.run(async (current) => {
     const res = await api.POST('/api/ops/list_customer_overview', {
       body: {
         query: query.value,
@@ -122,17 +115,16 @@ async function load() {
       total.value = 0
       loadError.value = errorText(res.error)
     }
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 async function loadSegments() {
-  const current = segmentGuard.next()
-  const res = await api.POST('/api/ops/get_customer_segments', { body: { responsible_staff_id: responsibleID.value } })
-  if (!current()) return
-  if (res.data) segments.value = res.data
-  else toast.add({ title: errorText(res.error), color: 'error' })
+  await segmentAction.post(
+    () => api.POST('/api/ops/get_customer_segments', { body: { responsible_staff_id: responsibleID.value } }),
+    (data) => {
+      segments.value = data
+    }
+  )
 }
 
 async function loadOptions() {
@@ -183,16 +175,8 @@ function toggleSelecting() {
   else selecting.value = true
 }
 
-function done(error: unknown, ok: unknown, message: string) {
-  toast.add({ title: ok ? message : errorText(error), color: ok ? 'success' : 'error' })
-  if (ok) {
-    reload()
-  }
-  return !!ok
-}
-
 watch(query, () => {
-  searchGuard.invalidate()
+  listAction.invalidate()
   clearTimeout(timer)
   timer = setTimeout(search, 300)
 })
@@ -207,15 +191,9 @@ watch(responsible, () => {
   loadSegments()
 })
 
-onBeforeUnmount(() => {
-  compactScreen?.removeEventListener('change', syncLayout)
-  clearTimeout(timer)
-})
+onBeforeUnmount(() => clearTimeout(timer))
 
 onMounted(async () => {
-  compactScreen = window.matchMedia('(width < 40rem)')
-  syncLayout()
-  compactScreen.addEventListener('change', syncLayout)
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
@@ -331,52 +309,44 @@ if (typeof route.query.id === 'string') {
 }
 
 // 分配负责人
-const assignOpen = ref(false)
+const assignForm = useModalForm()
+const { open: assignOpen, saving: assigning } = assignForm
 const assignStaff = ref(NONE)
-const assigning = ref(false)
 
 function openAssign() {
-  assignStaff.value = NONE
-  assignOpen.value = true
+  assignForm.begin(() => {
+    assignStaff.value = NONE
+  })
 }
 
 async function assign() {
-  if (assigning.value) return
-  assigning.value = true
-  try {
-    const res = await api.POST('/api/ops/assign_customer_responsible', {
-      body: {
-        customer_ids: selected.value,
-        staff_id: assignStaff.value === NONE ? undefined : assignStaff.value
-      }
-    })
-    if (done(res.error, res.data, '负责人已分配')) {
+  await assignForm.post(
+    () => api.POST('/api/ops/assign_customer_responsible', {
+      body: { customer_ids: selected.value, staff_id: assignStaff.value === NONE ? undefined : assignStaff.value }
+    }),
+    () => {
       assignOpen.value = false
-    }
-  } finally {
-    assigning.value = false
-  }
+      toast.add({ title: '负责人已分配', color: 'success' })
+    },
+    { onSaved: () => reload() }
+  )
 }
 
 // 负责人交接
-const handoverOpen = ref(false)
+const handoverForm = useModalForm()
+const { open: handoverOpen, saving: handingOver } = handoverForm
 const fromStaff = ref('')
 const toStaff = ref('')
-const handingOver = ref(false)
 
 async function handover() {
-  if (handingOver.value) return
-  handingOver.value = true
-  try {
-    const res = await api.POST('/api/ops/hand_over_customers', {
-      body: { from_staff_id: fromStaff.value, to_staff_id: toStaff.value }
-    })
-    if (done(res.error, res.data, `已移交 ${res.data?.count ?? 0} 位顾客`)) {
+  await handoverForm.post(
+    () => api.POST('/api/ops/hand_over_customers', { body: { from_staff_id: fromStaff.value, to_staff_id: toStaff.value } }),
+    (data) => {
       handoverOpen.value = false
-    }
-  } finally {
-    handingOver.value = false
-  }
+      toast.add({ title: `已移交 ${data.count} 位顾客`, color: 'success' })
+    },
+    { onSaved: () => reload() }
+  )
 }
 </script>
 
@@ -392,18 +362,8 @@ async function handover() {
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div v-if="!compact" class="flex min-h-7 flex-wrap items-center gap-2">
           <span class="text-meta text-muted tabular-nums" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
-          <span v-if="responsibleName" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
-            <span class="text-muted">负责人 是</span>{{ responsibleName }}
-            <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="清除负责人筛选" @click="responsible = NONE">
-              <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
-            </button>
-          </span>
-          <span v-if="sort !== defaultSort" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="sort-chip">
-            <span class="text-muted">排序</span>{{ sortName }}
-            <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="恢复默认排序" @click="sort = defaultSort">
-              <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
-            </button>
-          </span>
+          <FilterChip v-if="responsibleName" label="负责人 是" :value="responsibleName" clear-label="清除负责人筛选" data-testid="filter-chip" @clear="responsible = NONE" />
+          <FilterChip v-if="sort !== defaultSort" label="排序" :value="sortName" clear-label="恢复默认排序" data-testid="sort-chip" @clear="sort = defaultSort" />
         </div>
         <div class="ms-auto flex items-center gap-1 max-sm:w-full max-sm:gap-0.5">
           <UInput
@@ -429,18 +389,8 @@ async function handover() {
         <ViewTabs v-if="compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       </div>
       <div v-if="compact" class="flex min-h-7 flex-wrap items-center gap-2">
-        <span v-if="responsibleName" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="filter-chip">
-          <span class="text-muted">负责人 是</span>{{ responsibleName }}
-          <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="清除负责人筛选" @click="responsible = NONE">
-            <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
-          </button>
-        </span>
-        <span v-if="sort !== defaultSort" class="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected ps-2 text-sm" data-testid="sort-chip">
-          <span class="text-muted">排序</span>{{ sortName }}
-          <button type="button" class="grid size-6 place-items-center rounded-md text-muted hover:text-default" aria-label="恢复默认排序" @click="sort = defaultSort">
-            <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
-          </button>
-        </span>
+        <FilterChip v-if="responsibleName" label="负责人 是" :value="responsibleName" clear-label="清除负责人筛选" data-testid="filter-chip" @clear="responsible = NONE" />
+        <FilterChip v-if="sort !== defaultSort" label="排序" :value="sortName" clear-label="恢复默认排序" data-testid="sort-chip" @clear="sort = defaultSort" />
         <span class="text-meta text-muted tabular-nums" :class="(responsibleName || sort !== defaultSort) && 'ms-auto'" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
       </div>
     </div>
@@ -527,40 +477,29 @@ async function handover() {
       </div>
     </div>
     <NewCustomerModal v-model:open="createOpen" />
-    <UModal v-if="can('customer.assign')" v-model:open="assignOpen" title="更换负责人" :description="`为选中的 ${selected.length} 位顾客指定新负责人。`">
-      <template #body>
-        <UFormField label="负责人">
-          <USelect v-model="assignStaff" :items="[{ label: '不设负责人', value: NONE }, ...activeStaffItems]" class="w-full" />
+    <FormModal v-if="can('customer.assign')" v-model:open="assignOpen" title="更换负责人" :description="`为选中的 ${selected.length} 位顾客指定新负责人。`" body-class="" submit-label="确认" :loading="assigning" @submit="assign">
+      <UFormField label="负责人">
+        <USelect v-model="assignStaff" :items="[{ label: '不设负责人', value: NONE }, ...activeStaffItems]" class="w-full" />
+      </UFormField>
+    </FormModal>
+    <FormModal
+      v-if="can('customer.assign')"
+      v-model:open="handoverOpen"
+      title="负责人交接"
+      description="确认后，将交出员工负责的全部顾客移交给接手员工。"
+      submit-label="交接"
+      :loading="handingOver"
+      :blocked="!fromStaff || !toStaff ? '请选择原负责人和新负责人' : fromStaff === toStaff ? '原负责人和新负责人不能相同' : ''"
+      @submit="handover"
+    >
+      <div class="grid grid-cols-2 gap-4">
+        <UFormField label="原负责人">
+          <USelect v-model="fromStaff" :items="staffItems" class="w-full" />
         </UFormField>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="assignOpen = false">
-          <UButton :loading="assigning" @click="assign">确认</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal v-if="can('customer.assign')" v-model:open="handoverOpen" title="负责人交接" description="确认后，将交出员工负责的全部顾客移交给接手员工。">
-      <template #body>
-        <div class="space-y-5">
-          <div class="grid grid-cols-2 gap-4">
-            <UFormField label="原负责人">
-              <USelect v-model="fromStaff" :items="staffItems" class="w-full" />
-            </UFormField>
-            <UFormField label="新负责人">
-              <USelect v-model="toStaff" :items="activeStaffItems" class="w-full" />
-            </UFormField>
-          </div>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="handoverOpen = false">
-          <template #leading>
-            <span v-if="!fromStaff || !toStaff" class="text-meta text-muted">请选择原负责人和新负责人</span>
-            <span v-else-if="fromStaff === toStaff" class="text-meta text-muted">原负责人和新负责人不能相同</span>
-          </template>
-          <UButton :disabled="!fromStaff || !toStaff || fromStaff === toStaff" :loading="handingOver" @click="handover">交接</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+        <UFormField label="新负责人">
+          <USelect v-model="toStaff" :items="activeStaffItems" class="w-full" />
+        </UFormField>
+      </div>
+    </FormModal>
   </div>
 </template>

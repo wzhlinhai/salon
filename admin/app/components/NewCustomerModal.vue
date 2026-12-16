@@ -18,8 +18,8 @@ const phoneInput = ref('')
 const name = ref('')
 const source = ref('')
 const sources = ref<components['schemas']['CustomerSource'][]>([])
-const savingMode = ref<'only' | 'order' | null>(null)
-const saving = computed(() => savingMode.value !== null)
+const saveAction = useGuardedAction()
+const { busy: saving, key: savingMode } = saveAction
 const fromSearch = computed(() => !!props.phone)
 
 // 关了又马上打开时，上一次读来源的回包晚到也不该再弹提示、改列表。
@@ -55,31 +55,27 @@ function pickSource(id: string) {
 
 async function save(thenOrder: boolean) {
   if (saving.value) return
-  savingMode.value = thenOrder ? 'order' : 'only'
-  try {
-    const res = await api.POST('/api/ops/create_customer', {
+  await saveAction.post(
+    () => api.POST('/api/ops/create_customer', {
       body: {
         phone: phoneInput.value.replace(/[\s-]/g, '') || undefined,
         name: name.value.trim() || undefined,
         source_id: source.value || undefined
       }
-    })
-    if (!res.data) {
-      toast.add({ title: errorText(res.error), color: 'error' })
-      return
-    }
-    // 已有档案时后端不改原档案，填的称呼、来源没用上，要说清楚。
-    if (res.data.existed) toast.add({ title: '这个手机号已有档案', description: '打开的是原来那位，称呼、来源没有改', color: 'info' })
-    open.value = false
-    if (props.pick) {
-      emit('created', res.data.customer)
-      return
-    }
-    const id = res.data.customer.id
-    await navigateTo(thenOrder ? { path: '/cashier', query: { open: 'customer', customer: id } } : `/customers/${id}`)
-  } finally {
-    savingMode.value = null
-  }
+    }),
+    async (data) => {
+      // 已有档案时后端不改原档案，填的称呼、来源没用上，要说清楚。
+      if (data.existed) toast.add({ title: '这个手机号已有档案', description: '打开的是原来那位，称呼、来源没有改', color: 'info' })
+      open.value = false
+      if (props.pick) {
+        emit('created', data.customer)
+        return
+      }
+      const id = data.customer.id
+      await navigateTo(thenOrder ? { path: '/cashier', query: { open: 'customer', customer: id } } : `/customers/${id}`)
+    },
+    { mode: 'hold', key: thenOrder ? 'order' : 'only' }
+  )
 }
 </script>
 

@@ -12,7 +12,6 @@ type PerformanceEntry = components['schemas']['PerformanceEntry']
 type Commission = components['schemas']['Commission']
 
 const api = useApi()
-const toast = useToast()
 const { grant } = useMe()
 const { today, range, report, loading, failed, retry } = useDayReport<StaffReport>((from, to) => api.POST('/api/ops/get_staff_report', { body: { from, to } }))
 const self = computed(() => grant('performance.view')?.scope === 'self')
@@ -73,82 +72,33 @@ const picked = ref<Row | null>(null)
 const open = ref(false)
 const tab = ref<'performance' | 'commission'>('performance')
 const tabs: { label: string, key: 'performance' | 'commission' }[] = [{ label: '业绩', key: 'performance' }, { label: '提成', key: 'commission' }]
-const entries = ref<PerformanceEntry[]>([])
-const commissions = ref<Commission[]>([])
-const moreEntries = ref(false)
-const moreCommissions = ref(false)
-const detailLoading = ref(false)
-const detailFailed = ref(false)
-const detailGuard = useRequestGuard()
+
+const detailBody = (before?: string) => ({ date_from: range.value.from, date_to: range.value.to, staff_id: picked.value!.staff!.id, limit: PAGE, before_id: before })
+const perfList = useCursorList<PerformanceEntry>(async (before) => {
+  const { data, error } = await api.POST('/api/ops/list_performance', { body: detailBody(before) })
+  return { data: data?.entries, error }
+}, { pageSize: PAGE })
+const commList = useCursorList<Commission>(async (before) => {
+  const { data, error } = await api.POST('/api/ops/list_commissions', { body: detailBody(before) })
+  return { data: data?.entries, error }
+}, { pageSize: PAGE })
+const activeList = computed(() => tab.value === 'performance' ? perfList : commList)
+const detailFailed = computed(() => !!(perfList.error.value || commList.error.value))
 
 // 换区间时同步撤下旧明细。新表返回前不能再从旧行拿合计、用新区间查流水。
 watch(range, () => {
-  detailGuard.invalidate()
-  detailLoading.value = false
+  perfList.clear()
+  commList.clear()
   open.value = false
   picked.value = null
 })
 
-async function fetchEntries(staffId: string, before?: string) {
-  return api.POST('/api/ops/list_performance', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: staffId, limit: PAGE, before_id: before } })
-}
-
-async function fetchCommissions(staffId: string, before?: string) {
-  return api.POST('/api/ops/list_commissions', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: staffId, limit: PAGE, before_id: before } })
-}
-
-async function openDetail(row: Row) {
+function openDetail(row: Row) {
   if (!row.staff) return
-  const staffId = row.staff.id
   picked.value = row
   tab.value = 'performance'
-  entries.value = []
-  commissions.value = []
-  moreEntries.value = false
-  moreCommissions.value = false
-  detailFailed.value = false
   open.value = true
-  const current = detailGuard.next()
-  detailLoading.value = true
-  try {
-    const [perf, earned] = await Promise.all([fetchEntries(staffId), fetchCommissions(staffId)])
-    if (!current()) return
-    if (!perf.data || !earned.data) {
-      detailFailed.value = true
-      toast.add({ title: errorText(perf.error ?? earned.error), color: 'error' })
-      return
-    }
-    entries.value = perf.data.entries
-    moreEntries.value = perf.data.entries.length === PAGE
-    commissions.value = earned.data.entries
-    moreCommissions.value = earned.data.entries.length === PAGE
-  } finally {
-    if (current()) detailLoading.value = false
-  }
-}
-
-async function loadMore() {
-  const staffId = picked.value?.staff?.id
-  if (!staffId) return
-  const current = detailGuard.next()
-  detailLoading.value = true
-  try {
-    if (tab.value === 'performance') {
-      const { data, error } = await fetchEntries(staffId, entries.value.at(-1)?.id)
-      if (!current()) return
-      if (!data) return void toast.add({ title: errorText(error), color: 'error' })
-      entries.value = [...entries.value, ...data.entries]
-      moreEntries.value = data.entries.length === PAGE
-    } else {
-      const { data, error } = await fetchCommissions(staffId, commissions.value.at(-1)?.id)
-      if (!current()) return
-      if (!data) return void toast.add({ title: errorText(error), color: 'error' })
-      commissions.value = [...commissions.value, ...data.entries]
-      moreCommissions.value = data.entries.length === PAGE
-    }
-  } finally {
-    if (current()) detailLoading.value = false
-  }
+  void Promise.all([perfList.reload(), commList.reload()])
 }
 
 const purchaseNames = { first: '首购', repeat: '复购' } as const
@@ -244,9 +194,9 @@ function signed(amount: string, reversal: boolean) {
 
           <LoadError v-if="detailFailed" title="明细加载失败" @retry="openDetail(picked)" />
           <template v-else-if="tab === 'performance'">
-            <EmptyState v-if="!entries.length && !detailLoading" title="这段时间没有业绩" />
+            <EmptyState v-if="!perfList.items.value.length && !perfList.loading.value" title="这段时间没有业绩" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-performance-list">
-              <li v-for="e in entries" :key="e.id" class="py-2">
+              <li v-for="e in perfList.items.value" :key="e.id" class="py-2">
                 <p class="flex items-center gap-2">
                   <span class="font-medium">{{ commissionSourceNames[e.kind] }}</span>
                   <span class="truncate text-muted">{{ e.item_name ?? performanceMethodNames[e.method] }}</span>
@@ -263,9 +213,9 @@ function signed(amount: string, reversal: boolean) {
           </template>
 
           <template v-else>
-            <EmptyState v-if="!commissions.length && !detailLoading" title="这段时间没有提成" />
+            <EmptyState v-if="!commList.items.value.length && !commList.loading.value" title="这段时间没有提成" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-commission-list">
-              <li v-for="c in commissions" :key="c.id" class="py-2">
+              <li v-for="c in commList.items.value" :key="c.id" class="py-2">
                 <p class="flex items-center gap-2">
                   <span class="font-medium">{{ commissionSourceNames[c.source] }}</span>
                   <span v-if="c.explanation.origin.item" class="truncate text-muted">{{ c.explanation.origin.item.name }}</span>
@@ -277,15 +227,8 @@ function signed(amount: string, reversal: boolean) {
             </ul>
           </template>
 
-          <ListSkeleton v-if="detailLoading && !(tab === 'performance' ? entries : commissions).length" :rows="3" />
-          <UButton
-            v-else-if="tab === 'performance' ? moreEntries : moreCommissions"
-            block
-            color="neutral"
-            variant="ghost"
-            :loading="detailLoading"
-            @click="loadMore"
-          >
+          <ListSkeleton v-if="activeList.loading.value && !activeList.items.value.length" :rows="3" />
+          <UButton v-else-if="activeList.hasMore.value" block color="neutral" variant="ghost" :loading="activeList.loading.value" @click="activeList.loadMore()">
             加载更多 {{ PAGE }} 笔
           </UButton>
         </div>

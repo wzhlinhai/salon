@@ -81,73 +81,59 @@ async function init() {
 // 网址带 ?open= 时直接开单：walkin 是散客；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目；
 // appointment 是从预约详情「到店开单」来，顾客、项目、发型师照预约带过来，开好单挂回这条预约。
 // 已经在收银页时从全局搜索再来一次，页面不重新挂载，所以也盯着网址。开了单返回 true。
+function warnOrderOpen() {
+  toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
+}
+
+async function fetchQueryCustomer(customerID: string, current: () => boolean) {
+  const { data, error } = await api.POST('/api/ops/get_customer', { body: { id: customerID } })
+  if (!current()) return null
+  if (!data) toast.add({ title: errorText(error), color: 'error' })
+  return data ?? null
+}
+
 async function openFromQuery() {
   const current = initGuard.hold()
   if (route.query.open === 'walkin') {
-    // 去掉参数，刷新或后退回来不会再弹一次开单。
     await router.replace({ query: { ...route.query, open: undefined } })
     openOrderBegin(null)
     return true
   }
   if (route.query.open === 'customer' && typeof route.query.customer === 'string') {
-    // 手上这张还没开完时不盖掉它，说一声。
-    if (openOrderModal.value?.open) {
-      await router.replace({ query: { ...route.query, open: undefined, customer: undefined, items: undefined } })
-      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
-      return true
-    }
     const customerID = route.query.customer
     const itemIDs = typeof route.query.items === 'string' ? route.query.items.split(',').filter(Boolean) : []
     await router.replace({ query: { ...route.query, open: undefined, customer: undefined, items: undefined } })
-    const res = await api.POST('/api/ops/get_customer', { body: { id: customerID } })
-    if (!current()) return true
-    if (!res.data) {
-      toast.add({ title: errorText(res.error), color: 'error' })
-      return true
-    }
-    openOrderModal.value?.begin(res.data, null, null, itemIDs)
+    if (openOrderModal.value?.open) return (warnOrderOpen(), true)
+    const customer = await fetchQueryCustomer(customerID, current)
+    if (customer) openOrderModal.value?.begin(customer, null, null, itemIDs)
     return true
   }
   if (route.query.open === 'appointment' && typeof route.query.appointment === 'string') {
     const appointmentID = route.query.appointment
     await router.replace({ query: { ...route.query, open: undefined, appointment: undefined } })
-    if (openOrderModal.value?.open) {
-      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
-      return true
-    }
+    if (openOrderModal.value?.open) return (warnOrderOpen(), true)
     const found = await api.POST('/api/ops/get_appointment', { body: { id: appointmentID } })
     if (!current()) return true
     const appointment = found.data
-    if (!appointment) {
-      toast.add({ title: errorText(found.error), color: 'error' })
-      return true
-    }
+    if (!appointment) return (toast.add({ title: errorText(found.error), color: 'error' }), true)
     // 别人刚在预约页点了完成、取消或者已经开过单：不再开第二张。
     if (appointment.kind !== 'appointment' || appointment.status !== 'confirmed' || appointment.order_id || !appointment.customer) {
       toast.add({ title: '这条预约已经不能到店开单了', description: '可能刚被完成、取消或已经开过单', color: 'warning' })
       return true
     }
-    const res = await api.POST('/api/ops/get_customer', { body: { id: appointment.customer.id } })
-    if (!current()) return true
-    if (!res.data) {
-      toast.add({ title: errorText(res.error), color: 'error' })
-      return true
-    }
+    const customer = await fetchQueryCustomer(appointment.customer.id, current)
+    if (!customer) return true
     // 等这两次读取的时候前台可能自己点开了开单，不盖掉它。
-    if (openOrderModal.value?.open) {
-      toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
-      return true
-    }
+    if (openOrderModal.value?.open) return (warnOrderOpen(), true)
     // 预约的发型师停用了就不替他派。
     const stylist = staffOptions.value.find(person => person.id === appointment.staff.id && person.active)
-    openOrderModal.value?.begin(res.data, null, null, [], appointment, stylist?.id ?? null)
+    openOrderModal.value?.begin(customer, null, null, [], appointment, stylist?.id ?? null)
     return true
   }
   // 预约页点到店占用带 ?order=：直接选中这张挂单；已经结了或撤了就说一声。
   if (typeof route.query.order === 'string') {
     const orderID = route.query.order
     await router.replace({ query: { ...route.query, order: undefined } })
-    // 已经停在收银页时挂单列表可能是旧的，找不到先重读一次。
     let target = openOrders.value.find(o => o.id === orderID)
     if (!target) {
       await loadOrders()
@@ -166,8 +152,8 @@ watch(() => [route.query.open, route.query.order], ([open, order]) => {
 
 // —— 挂单列表 ——
 const openOrders = ref<Order[]>([])
-const ordersLoading = ref(false)
-const ordersGuard = useRequestGuard()
+const ordersAction = useGuardedAction()
+const { busy: ordersLoading } = ordersAction
 const selectedOrderID = ref('')
 const checkoutSaving = ref(false)
 // AI 改了单、正赶上提交结账：结完要补读一次（见 reloadAfterAIChange）。
@@ -217,9 +203,7 @@ function clashText(order: Order) {
 }
 
 async function loadOrders() {
-  const current = ordersGuard.next()
-  ordersLoading.value = true
-  try {
+  await ordersAction.run(async (current) => {
     const { data, error } = await api.POST('/api/ops/list_open_orders', { body: {} })
     if (!current()) return
     if (!data) {
@@ -235,9 +219,7 @@ async function loadOrders() {
     if (!current()) return
     // 正在提交结账时不清右栏：正在结的单可能已经不在列表里了，清掉会丢掉结账的结果；结完 onCheckedOut 会再读列表。
     if (!checkoutSaving.value && selectedOrderID.value && !data.items.some(o => o.id === selectedOrderID.value)) panel.value?.clear()
-  } finally {
-    if (current()) ordersLoading.value = false
-  }
+  })
 }
 
 // 选单或从查人返回时，详情可能已经改过价、换过人。只更新列表里还在的这张，不另发请求。
@@ -252,8 +234,8 @@ const panelBox = useTemplateRef<HTMLElement>('panelBox')
 async function selectOrder(order: Order, fromPicker = false) {
   if (checkoutSaving.value) return
   // 扫码查人时也能从预约、验券点到一张单；迟到的查人结果不能再盖上来。
-  const current = scanGuard.next()
-  scanLoading.value = false
+  scanAction.invalidate()
+  const current = scanAction.next()
   paused.value = false
   pickedCustomer.value = null
   customerMatches.value = []
@@ -289,16 +271,17 @@ async function loadUnlinked() {
 // —— 扫码框 ——
 const scanValue = ref('')
 const scanKind = ref('')
-const scanGuard = useRequestGuard()
-const scanLoading = ref(false)
+const scanAction = useGuardedAction()
+const { key: scanBusyKey } = scanAction
+const scanLoading = computed(() => scanBusyKey.value === 'search')
+const checkingOriginal = computed(() => scanBusyKey.value === 'return')
 const customerMatches = ref<Customer[]>([])
 // 框里的字一改（清空、换一张券、换个号码），上一次的结果就不算数了：「识别为…」、找到的顾客、
 // 还在查的号码、还没核销的验券结果都清掉，免得点到上一张券的「核销」或上一个号码的顾客。核销过的券面板留着。
 watch(scanValue, (value) => {
   if (value) pickedCustomer.value = null
   scanKind.value = ''
-  scanGuard.invalidate()
-  scanLoading.value = false
+  scanAction.invalidate()
   customerMatches.value = []
   customerMissed.value = ''
   newPhone.value = ''
@@ -323,8 +306,7 @@ async function submitScan() {
     pickedBox.value?.querySelector<HTMLButtonElement>('[data-pick-action]:enabled')?.focus()
     return
   }
-  scanGuard.next()
-  scanLoading.value = false
+  scanAction.invalidate()
   customerMatches.value = []
   customerMissed.value = ''
   newPhone.value = ''
@@ -356,23 +338,18 @@ async function verifyAsCoupon() {
 
 async function searchCustomers(query: string) {
   if (!canCustomer.value) return null
-  const current = scanGuard.hold()
-  scanLoading.value = true
   pickedCustomer.value = null
   customerMatches.value = []
-  try {
-    const { data, error } = await api.POST('/api/ops/search_customers', { body: { query, include_unidentified: false, limit: 20 } })
-    if (!current() || checkoutSaving.value) return null
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return null
-    }
-    customerMatches.value = data.items
-    if (data.items.length && selectedOrderID.value) paused.value = true
-    return data.items
-  } finally {
-    if (current()) scanLoading.value = false
-  }
+  const data = await scanAction.post(
+    () => api.POST('/api/ops/search_customers', { body: { query, include_unidentified: false, limit: 20 } }),
+    (res) => {
+      if (checkoutSaving.value) return
+      customerMatches.value = res.items
+      if (res.items.length && selectedOrderID.value) paused.value = true
+    },
+    { mode: 'hold', key: 'search' }
+  )
+  return data && !checkoutSaving.value ? data.items : null
 }
 
 function pickCustomer(customer: Customer) {
@@ -392,14 +369,10 @@ const pickedOpenOrders = computed(() => pickedCustomer.value
 // 找人时收起手上的小票（不卸载，已填的分开付还在），只让前台操作明确选中的那一张。
 // 改字可以换人，但不能因此重新露出未经确认的原单。
 const paused = ref(false)
-const checkingOriginal = ref(false)
 const picking = computed(() => canCustomer.value && (!!pickedCustomer.value || !!customerMatches.value.length || (paused.value && !!selectedOrderID.value)))
 const pickedBox = useTemplateRef<HTMLElement>('pickedBox')
 const ordersReady = computed(() => !!businessDate.value && !ordersLoading.value && !ordersError.value && !initError.value)
-
-function phoneTail(id: string) {
-  return canCustomer.value ? roster.entries.value[id]?.phoneTail : ''
-}
+const phoneTail = (id: string) => canCustomer.value ? roster.entries.value[id]?.phoneTail : ''
 
 const returnLabel = computed(() => {
   if (!selectedOrderID.value) return '返回全部'
@@ -412,19 +385,17 @@ async function returnToCounter() {
   if (checkoutSaving.value || checkingOriginal.value) return
   const id = selectedOrderID.value
   if (id) {
-    const current = scanGuard.hold()
-    checkingOriginal.value = true
-    try {
+    const ok = await scanAction.run(async (current) => {
       const ready = await panel.value?.refreshIfChanged()
-      if (!current() || (selectedOrderID.value && selectedOrderID.value !== id)) return
+      if (!current() || (selectedOrderID.value && selectedOrderID.value !== id)) return false
       if (!ready && selectedOrderID.value) {
         toast.add({ title: '没能确认原单，请重试', color: 'error' })
         focusScanIfFinePointer()
-        return
+        return false
       }
-    } finally {
-      checkingOriginal.value = false
-    }
+      return true
+    }, { mode: 'hold', key: 'return' })
+    if (!ok) return
   }
   paused.value = false
   pickedCustomer.value = null
@@ -536,25 +507,23 @@ async function onVoided(order: Order) {
 // —— 小票 ——
 const receipt = ref<components['schemas']['Receipt'] | null>(null)
 const lastReceipt = ref<components['schemas']['Receipt'] | null>(null)
-const receiptGuard = useRequestGuard()
+const receiptAction = useGuardedAction()
 
 async function showReceipt(checkoutID: string) {
   if (!canCollect.value) return
-  const current = receiptGuard.next()
-  const { data, error } = await api.POST('/api/ops/get_receipt', { body: { checkout_id: checkoutID } })
-  if (!current()) return
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
-    return
-  }
-  receipt.value = data
-  lastReceipt.value = data
-  await nextTick()
-  window.print()
+  await receiptAction.post(
+    () => api.POST('/api/ops/get_receipt', { body: { checkout_id: checkoutID } }),
+    async (data) => {
+      receipt.value = data
+      lastReceipt.value = data
+      await nextTick()
+      window.print()
+    }
+  )
 }
 
 function closeReceipt() {
-  receiptGuard.invalidate()
+  receiptAction.invalidate()
   receipt.value = null
 }
 

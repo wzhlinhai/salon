@@ -222,16 +222,30 @@ export function useAiChat() {
     entries.value.push({ role: 'assistant', content: 'AI 还在处理，稍后从历史对话里打开这个对话查看。', failed: true })
   }
 
+  const isBusy = () => sending.value || syncing.value || loadingConversation.value || rewinding.value
+
+  async function withFlag<T>(flag: Ref<boolean>, current: number, fn: () => Promise<T>, opts: { clearSending?: boolean, thenCatchUp?: boolean } = {}): Promise<T> {
+    flag.value = true
+    try {
+      return await fn()
+    } finally {
+      if (current === generation.value) {
+        flag.value = false
+        if (opts.clearSending) sending.value = false
+      }
+      if (opts.thenCatchUp !== false) catchUp(current)
+    }
+  }
+
   async function send(text: string) {
     const content = text.trim().slice(0, MAX_MESSAGE)
-    if (!content || sending.value || syncing.value || loadingConversation.value || rewinding.value || !me.value) return
+    if (!content || isBusy() || !me.value) return
     const target = editing.value
     editing.value = null
     // 记下这句的位置：发出后给它补上消息编号（发出期间不能撤回，位置不会变）。
     const at = entries.value.push({ role: 'user', content, editing: target?.summary }) - 1
     const current = generation.value
-    sending.value = true
-    try {
+    await withFlag(sending, current, async () => {
       // draft_id 让后端允许这次对话改这张（之前起草的）草稿；不带时 AI 只能改本次对话起草的。
       const { data, error } = await api.POST('/api/ops/send_ai_message', {
         body: {
@@ -259,32 +273,20 @@ export function useAiChat() {
       const saved = entries.value[at]
       if (saved) saved.id = data.message_id
       await follow(current, target)
-    } finally {
-      if (current === generation.value) sending.value = false
-      catchUp(current)
-    }
+    })
   }
 
   // 草稿确认或拒绝后，结果会转进起草它的对话，AI 可能接着说话：面板里有对话时取一次（面板关着也取，下次打开就是最新的），还在办就等它办完。
   // 正忙（在回话、取记录、打开对话、撤回）时先记下，忙完再跟，免得错过这次确认后 AI 接着说的话。
   async function refresh() {
     if (!conversationId.value) return
-    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
+    if (isBusy()) {
       refreshWanted.value = true
       return
     }
     refreshWanted.value = false
     const current = generation.value
-    syncing.value = true
-    try {
-      await follow(current)
-    } finally {
-      if (current === generation.value) {
-        sending.value = false
-        syncing.value = false
-      }
-      catchUp(current)
-    }
+    await withFlag(syncing, current, () => follow(current), { clearSending: true })
   }
 
   // 点选卡片提交后（#615）卡片和这条回答的草稿在服务端变了，但消息没增减：取一次记录整份换上。
@@ -293,13 +295,12 @@ export function useAiChat() {
   async function reload() {
     const id = conversationId.value
     if (!id) return
-    if (sending.value || syncing.value || loadingConversation.value || rewinding.value) {
+    if (isBusy()) {
       reloadWanted.value = true
       return
     }
     const current = generation.value
-    syncing.value = true
-    try {
+    await withFlag(syncing, current, async () => {
       do {
         reloadWanted.value = false
         const { data } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
@@ -308,10 +309,7 @@ export function useAiChat() {
         title.value = data.title
         entries.value = toEntries(data.messages, undoneActions.value)
       } while (reloadWanted.value)
-    } finally {
-      if (current === generation.value) syncing.value = false
-      catchUp(current)
-    }
+    })
   }
 
   // 忙着时没做成的 refresh、reload，忙完补上；refresh 先，它跟完再补 reload。
@@ -366,35 +364,22 @@ export function useAiChat() {
     clear()
     conversationId.value = id
     const current = generation.value
-    let pending: boolean
-    loadingConversation.value = true
-    try {
+    const pending = await withFlag(loadingConversation, current, async () => {
       const { data, error } = await api.POST('/api/ops/get_ai_conversation', { body: { id } })
-      if (current !== generation.value) return
+      if (current !== generation.value) return null
       if (!data) {
         conversationId.value = null
         entries.value = [{ role: 'assistant', content: errorText(error), failed: true }]
-        return
+        return null
       }
       title.value = data.title
       entries.value = toEntries(data.messages, undoneActions.value)
-      pending = data.pending
-    } finally {
-      if (current === generation.value) loadingConversation.value = false
-    }
-    if (current !== generation.value) return
-    if (!pending) {
-      catchUp(current)
-      return
-    }
+      return data.pending
+    }, { thenCatchUp: false })
+    if (current !== generation.value || pending === null) return
+    if (!pending) return catchUp(current)
     // 上一句还在办：像刚发出一样等它办完。
-    sending.value = true
-    try {
-      await follow(current)
-    } finally {
-      if (current === generation.value) sending.value = false
-      catchUp(current)
-    }
+    await withFlag(sending, current, () => follow(current))
   }
 
   // 撤回人说的一句话：服务端删掉这句和之后的全部消息（含 AI 的回话和别的话），草稿照旧留在待确认。
@@ -402,16 +387,10 @@ export function useAiChat() {
   async function rewind(index: number): Promise<boolean> {
     const entry = entries.value[index]
     const id = conversationId.value
-    if (!entry?.id || entry.role !== 'user' || !id || sending.value || syncing.value || loadingConversation.value || rewinding.value) return false
+    if (!entry?.id || entry.role !== 'user' || !id || isBusy()) return false
+    const messageId = entry.id
     const current = generation.value
-    rewinding.value = true
-    let result
-    try {
-      result = await api.POST('/api/ops/rewind_ai_conversation', { body: { id, message_id: entry.id } })
-    } finally {
-      if (current === generation.value) rewinding.value = false
-    }
-    catchUp(current)
+    const result = await withFlag(rewinding, current, () => api.POST('/api/ops/rewind_ai_conversation', { body: { id, message_id: messageId } }))
     if (current !== generation.value) return false
     const { data, error } = result
     if (!data) {

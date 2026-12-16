@@ -41,8 +41,8 @@ const canCollect = computed(() => can('payment.collect'))
 const canGroupbuy = computed(() => can('groupbuy.redeem'))
 
 const order = ref<Order | null>(null)
-const orderLoading = ref(false)
-const orderGuard = useRequestGuard()
+const orderAction = useGuardedAction()
+const { busy: orderLoading } = orderAction
 const action = useGuardedAction()
 const { busy: actionSaving } = action
 const canOrderEdit = computed(() => props.mayChange('order.edit', order.value))
@@ -110,8 +110,7 @@ function positionLabel(position: components['schemas']['ItemPosition']) {
 }
 
 function clear() {
-  orderGuard.invalidate()
-  orderLoading.value = false
+  orderAction.invalidate()
   orderId.value = ''
   order.value = null
   resetCheckout()
@@ -135,55 +134,41 @@ function acceptOpenOrder(data: Order) {
   return props.resolveNames([data])
 }
 
-async function select(target: Order) {
-  if (busy.value) return
-  const current = orderGuard.next()
-  orderId.value = target.id
-  order.value = null
-  resetCheckout()
-  orderLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/get_order', { body: { id: target.id } })
-    if (!current() || orderId.value !== target.id) return
-    if (!data) {
-      // 没读出来就不算选着这张单：右栏回到空白小票，顶栏不再另出一个「开单」，左栏那行也不再高亮。
-      orderId.value = ''
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    if (discardClosedOrder(data)) return
-    await acceptOpenOrder(data)
-    if (!current() || orderId.value !== target.id) return
-    await loadCards()
-    if (!current()) return
-    // 只有一张有余额的储值卡：默认按它计价（工单 #539），免得忘了选卡把该扣卡的单收成现金。几张卡时不替人选，旁边提示选一张。
-    const only = cardItems.value.length === 1 ? cardItems.value[0] : undefined
-    if (only) selectedCardID.value = only.value
-    await previewCheckout()
-  } finally {
-    if (current()) orderLoading.value = false
-  }
-}
-
-async function refresh() {
-  const id = orderId.value
-  if (!id) return
-  const current = orderGuard.next()
-  orderLoading.value = true
-  try {
+async function loadOrder(id: string, isSelect: boolean) {
+  await orderAction.run(async (current) => {
     const { data, error } = await api.POST('/api/ops/get_order', { body: { id } })
     if (!current() || orderId.value !== id) return
     if (!data) {
+      // 没读出来就不算选着这张单：右栏回到空白小票，顶栏不再另出一个「开单」，左栏那行也不再高亮。
+      if (isSelect) orderId.value = ''
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
     if (discardClosedOrder(data)) return
     await acceptOpenOrder(data)
     if (!current() || orderId.value !== id) return
+    if (isSelect) {
+      await loadCards()
+      if (!current()) return
+      // 只有一张有余额的储值卡：默认按它计价（工单 #539），免得忘了选卡把该扣卡的单收成现金。几张卡时不替人选，旁边提示选一张。
+      const only = cardItems.value.length === 1 ? cardItems.value[0] : undefined
+      if (only) selectedCardID.value = only.value
+    }
     await previewCheckout()
-  } finally {
-    if (current()) orderLoading.value = false
-  }
+  })
+}
+
+async function select(target: Order) {
+  if (busy.value) return
+  orderId.value = target.id
+  order.value = null
+  resetCheckout()
+  await loadOrder(target.id, true)
+}
+
+async function refresh() {
+  if (!orderId.value) return
+  await loadOrder(orderId.value, false)
 }
 
 // AI 改了单（#616）或查人后返回原单：重读选中的这张，和手上的一样就到此为止，
@@ -196,7 +181,7 @@ async function refreshIfChanged() {
   const id = orderId.value
   if (busy.value || orderLoading.value || !id || !order.value) return false
   const mine = refreshGuard.next()
-  const held = orderGuard.hold()
+  const held = orderAction.hold()
   const current = () => mine() && held()
   const { data } = await api.POST('/api/ops/get_order', { body: { id } })
   if (!current() || orderId.value !== id || !data || busy.value) return false
@@ -249,8 +234,8 @@ function addItemBegin() {
 async function saveAddItem() {
   if (!order.value || !addItemID.value) return
   const target = order.value
-  await addItemForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/add_order_item', {
+  await addItemForm.post(
+    () => api.POST('/api/ops/add_order_item', {
       body: {
         order_id: target.id,
         item: {
@@ -258,15 +243,12 @@ async function saveAddItem() {
           staff: positionsOf(addItemID.value).filter(p => addItemStaff.value[p.slot]).map(p => ({ slot: p.slot, staff_id: addItemStaff.value[p.slot]! }))
         }
       }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    async () => {
+      addItemOpen.value = false
+      await afterEdit(target.id)
     }
-    addItemOpen.value = false
-    await afterEdit(target.id)
-  })
+  )
 }
 
 // 去掉点错了不用重新找项目、重新填人：提示里给「撤销」，按原来的项目和员工加回去，改过的价也照原价和原因改回。
@@ -385,18 +367,15 @@ async function saveReprice() {
   const target = order.value
   const item = repriceItem.value
   if (!target || !item || !canReprice.value) return
-  await repriceForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/reprice_order_item', {
+  await repriceForm.post(
+    () => api.POST('/api/ops/reprice_order_item', {
       body: { order_id: target.id, order_item_id: item.id, price: repricePrice.value, reason: repriceReason.value.trim() }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    async () => {
+      repriceOpen.value = false
+      await afterEdit(target.id)
     }
-    repriceOpen.value = false
-    await afterEdit(target.id)
-  })
+  )
 }
 
 async function unlinkCoupon(redemptionID: string) {
@@ -580,23 +559,25 @@ function repriceCountPayments(data: components['schemas']['PreviewCheckout']) {
   })
 }
 
-async function previewCheckout() {
+async function runPreview(cardId: string | undefined, resetPayments: boolean) {
   const target = order.value
   if (!target || !canCollect.value) return
-  cardCoversAll.value = false
+  if (resetPayments) cardCoversAll.value = false
   await previewAction.post(
-    () => api.POST('/api/ops/preview_checkout', {
-      body: { order_id: target.id, card_id: selectedCardID.value === NONE ? undefined : selectedCardID.value }
-    }),
+    () => api.POST('/api/ops/preview_checkout', { body: { order_id: target.id, card_id: cardId } }),
     (data) => {
       preview.value = data
-      paymentsTouched.value = false
-      payments.value = []
-      paymentResetKey.value++
+      if (resetPayments) {
+        paymentsTouched.value = false
+        payments.value = []
+        paymentResetKey.value++
+      }
       repriceCountPayments(data)
     }
   )
 }
+
+const previewCheckout = () => runPreview(selectedCardID.value === NONE ? undefined : selectedCardID.value, true)
 
 // 后端只在有卡余额付款时按计价卡打折（第一笔卡余额付款定计价卡）：选了计价卡却改用微信、现金付，
 // 或次卡、团购按卡价已经抵完、没有卡余额付款，都该按原价算。试算按哪张卡算的和眼下的收款对不上时，按收款重新试算一次。
@@ -612,19 +593,7 @@ watch([preview, countTotal], () => {
   if (preview.value?.pricing_card_id && cents(expectedCash.value) === 0) cardCoversAll.value = true
 })
 
-async function repriceForPayments() {
-  const target = order.value
-  if (!target || !canCollect.value || !pricingMismatch.value) return
-  await previewAction.post(
-    () => api.POST('/api/ops/preview_checkout', {
-      body: { order_id: target.id, card_id: pricingCardID.value ?? undefined }
-    }),
-    (data) => {
-      preview.value = data
-      repriceCountPayments(data)
-    }
-  )
-}
+const repriceForPayments = () => pricingMismatch.value ? runPreview(pricingCardID.value ?? undefined, false) : Promise.resolve()
 
 watch(pricingMismatch, (mismatch) => {
   if (mismatch) void repriceForPayments()
@@ -660,7 +629,7 @@ async function checkout() {
   const doneCustomer = identified.value && can('customer.view') ? target.customer_id : ''
   // 「记配方」直接打开这张单第一个服务项目的录入处；只买了卖品的单没有配方可记。
   const doneService = target.items.find(item => item.item_kind === 'service' && !item.removed_at)?.id
-  const current = orderGuard.hold()
+  const current = orderAction.hold()
   busy.value = true
   try {
     const { data, error } = await api.POST('/api/ops/checkout_orders', {
@@ -827,64 +796,45 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 
   <CardSellModal ref="sell" @saved="sellSaved" />
 
-  <UModal v-model:open="addItemOpen" title="加项目">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="项目">
-          <!-- 项目多了下拉翻不到底：可以直接打字搜。 -->
-          <USelectMenu
-            v-model="addItemID"
-            :items="itemOptions"
-            value-key="value"
-            class="w-full"
-            aria-label="加项目"
-            placeholder="选择项目"
-            :search-input="{ placeholder: '项目名' }"
-            @update:model-value="addItemStaff = {}"
-          />
-        </UFormField>
-        <div v-if="positionsOf(addItemID).length" class="grid grid-cols-2 gap-4">
-          <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="positionLabel(position)" :required="position.required">
-            <USelect v-model="addItemStaff[position.slot]" :items="staffItems" class="w-full" :aria-label="`加项目岗位${position.slot}员工`" placeholder="选择员工" />
-          </UFormField>
-        </div>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="addItemOpen = false">
-        <UButton :loading="addItemSaving" @click="saveAddItem">添加</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="addItemOpen" title="加项目" submit-label="添加" :loading="addItemSaving" @submit="saveAddItem">
+    <UFormField label="项目">
+      <!-- 项目多了下拉翻不到底：可以直接打字搜。 -->
+      <USelectMenu
+        v-model="addItemID"
+        :items="itemOptions"
+        value-key="value"
+        class="w-full"
+        aria-label="加项目"
+        placeholder="选择项目"
+        :search-input="{ placeholder: '项目名' }"
+        @update:model-value="addItemStaff = {}"
+      />
+    </UFormField>
+    <div v-if="positionsOf(addItemID).length" class="grid grid-cols-2 gap-4">
+      <UFormField v-for="position in positionsOf(addItemID)" :key="position.slot" :label="positionLabel(position)" :required="position.required">
+        <USelect v-model="addItemStaff[position.slot]" :items="staffItems" class="w-full" :aria-label="`加项目岗位${position.slot}员工`" placeholder="选择员工" />
+      </UFormField>
+    </div>
+  </FormModal>
 
-  <UModal v-model:open="repriceOpen" title="改价" :description="repriceItem ? `${repriceItem.item_name} · ${repriceItem.price_source === 'manual' ? '现价' : '原价'} ${yuan(repriceItem.price)}` : undefined">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="新价格">
-          <AmountField v-model="repricePrice" label="新价格" :presets="repricePresets" />
-        </UFormField>
-        <UFormField label="改价原因"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="比如：老顾客，上次颜色掉得快" class="w-full" /></UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="repriceOpen = false">
-        <UButton :loading="repriceSaving" class="tabular-nums" @click="saveReprice">改价为 {{ yuan(repricePrice) }}</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal
+    v-model:open="repriceOpen"
+    title="改价"
+    :description="repriceItem ? `${repriceItem.item_name} · ${repriceItem.price_source === 'manual' ? '现价' : '原价'} ${yuan(repriceItem.price)}` : undefined"
+    :submit-label="`改价为 ${yuan(repricePrice)}`"
+    submit-class="tabular-nums"
+    :loading="repriceSaving"
+    @submit="saveReprice"
+  >
+    <UFormField label="新价格">
+      <AmountField v-model="repricePrice" label="新价格" :presets="repricePresets" />
+    </UFormField>
+    <UFormField label="改价原因"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="比如：老顾客，上次颜色掉得快" class="w-full" /></UFormField>
+  </FormModal>
 
-  <UModal v-model:open="countOpen" title="用次卡" :description="`${countTarget?.item_name ?? ''} · 次卡抵扣 ${countTarget ? previewLineNet(countTarget.id) : ''}`">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="次卡">
-          <USelect v-model="countCardID" :items="countCardOptions" class="w-full" aria-label="次卡" />
-        </UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="countOpen = false">
-        <UButton @click="addCountPayment">用这张卡</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  <FormModal v-model:open="countOpen" title="用次卡" :description="`${countTarget?.item_name ?? ''} · 次卡抵扣 ${countTarget ? previewLineNet(countTarget.id) : ''}`" submit-label="用这张卡" @submit="addCountPayment">
+    <UFormField label="次卡">
+      <USelect v-model="countCardID" :items="countCardOptions" class="w-full" aria-label="次卡" />
+    </UFormField>
+  </FormModal>
 </template>

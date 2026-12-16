@@ -3,26 +3,20 @@ import type { components } from '~/utils/api'
 
 const props = defineProps<{ id: string }>()
 const api = useApi()
-const toast = useToast()
 const { can } = useMe()
 type RedPacket = components['schemas']['RedPacket']
 type Payment = components['schemas']['Payment']
 const packets = ref<RedPacket[]>([])
-const loading = ref(false)
-const listGuard = useRequestGuard()
+const listAction = useGuardedAction()
 const statusNames = { available: '可用', used: '已用', revoked: '已撤回', expired: '已过期' }
 
 async function load() {
-  const current = listGuard.next()
-  loading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_customer_red_packets', { body: { customer_id: props.id } })
-    if (!current()) return
-    if (data) packets.value = data.items
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) loading.value = false
-  }
+  await listAction.post(
+    () => api.POST('/api/ops/list_customer_red_packets', { body: { customer_id: props.id } }),
+    (data) => {
+      packets.value = data.items
+    }
+  )
 }
 
 const issueForm = useModalForm()
@@ -57,12 +51,12 @@ async function editIssue() {
     paymentsTouched.value = false
     staff.value = []
   })
-  await issueForm.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_staff_options', { body: {} })
-    if (!current()) return
-    if (data) staff.value = data.staff.filter(s => s.active)
-    else toast.add({ title: errorText(error), color: 'error' })
-  })
+  await issueForm.loadPost(
+    () => api.POST('/api/ops/list_staff_options', { body: {} }),
+    (data) => {
+      staff.value = data.staff.filter(s => s.active)
+    }
+  )
 }
 
 async function issue() {
@@ -74,14 +68,13 @@ async function issue() {
   } else {
     body.payments = []
   }
-  await issueForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/issue_red_packet', { body })
-    if (!current()) return
-    if (data) {
+  await issueForm.post(
+    () => api.POST('/api/ops/issue_red_packet', { body }),
+    async () => {
       issueOpen.value = false
       await load()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 const revokeForm = useModalForm()
@@ -99,14 +92,13 @@ function editRevoke(packet: RedPacket) {
 async function revoke() {
   if (!target.value) return
   const body = { red_packet_id: target.value.id, reason: reason.value.trim() }
-  await revokeForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/revoke_red_packet', { body })
-    if (!current()) return
-    if (data) {
+  await revokeForm.post(
+    () => api.POST('/api/ops/revoke_red_packet', { body }),
+    async () => {
       revokeOpen.value = false
       await load()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 onMounted(load)
@@ -133,37 +125,21 @@ defineExpose({ editIssue })
       <UButton v-if="can('card.adjust') && (packet.status === 'available' || packet.status === 'expired')" size="sm" color="error" variant="ghost" class="-mx-2" @click="editRevoke(packet)">撤回</UButton>
     </div>
   </section>
-  <UModal v-model:open="issueOpen" title="发放红包">
-    <template #body>
-      <div class="space-y-5">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>
-          <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
-        </div>
-        <div class="grid grid-cols-2 gap-4">
-          <UFormField label="面额"><UInput v-model="faceValue" inputmode="decimal" class="w-full" /></UFormField>
-          <UFormField v-if="kind === 'sold'" label="售价"><UInput v-model="price" inputmode="decimal" class="w-full" /></UFormField>
-        </div>
-        <template v-if="kind === 'sold'">
-          <UFormField label="业绩归属人"><USelect v-model="sales" multiple :items="staff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
-          <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" :expected="price" />
-        </template>
-      </div>
+  <FormModal v-model:open="issueOpen" title="发放红包" submit-label="发放" :loading="issuing" :blocked="issueBlocked" @submit="issue">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>
+      <UFormField label="有效期"><DateInput v-model="expiresOn" class="w-full" /></UFormField>
+    </div>
+    <div class="grid grid-cols-2 gap-4">
+      <UFormField label="面额"><UInput v-model="faceValue" inputmode="decimal" class="w-full" /></UFormField>
+      <UFormField v-if="kind === 'sold'" label="售价"><UInput v-model="price" inputmode="decimal" class="w-full" /></UFormField>
+    </div>
+    <template v-if="kind === 'sold'">
+      <UFormField label="业绩归属人"><USelect v-model="sales" multiple :items="staff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
+      <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" :expected="price" />
     </template>
-    <template #footer>
-      <ModalActions @cancel="issueOpen = false">
-        <template v-if="issueBlocked" #leading><span class="text-meta text-muted">{{ issueBlocked }}</span></template>
-        <UButton :loading="issuing" :disabled="!!issueBlocked" :title="issueBlocked || undefined" @click="issue">发放</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
-  <UModal v-model:open="revokeOpen" title="撤回红包">
-    <template #body><UFormField label="撤回原因" required><UTextarea v-model="reason" :maxlength="200" class="w-full" /></UFormField></template>
-    <template #footer>
-      <ModalActions cancel-label="取消" @cancel="revokeOpen = false">
-        <template v-if="!reason.trim()" #leading><span class="text-meta text-muted">先写撤回原因</span></template>
-        <UButton :loading="revoking" :disabled="!reason.trim()" :title="reason.trim() ? undefined : '先写撤回原因'" color="error" @click="revoke">撤回</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+  </FormModal>
+  <FormModal v-model:open="revokeOpen" title="撤回红包" body-class="" submit-label="撤回" submit-color="error" :loading="revoking" :blocked="reason.trim() ? '' : '先写撤回原因'" @submit="revoke">
+    <UFormField label="撤回原因" required><UTextarea v-model="reason" :maxlength="200" class="w-full" /></UFormField>
+  </FormModal>
 </template>

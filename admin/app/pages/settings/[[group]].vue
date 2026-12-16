@@ -141,7 +141,8 @@ watch([() => route.query.item, loaded], async ([item]) => {
 onBeforeUnmount(() => clearTimeout(flashTimer))
 
 // 编辑中的设置。改的时候要挑生效日期，所以在弹窗里改，行上只写现在的值和「修改」。值按形式分开存，保存时再组装。
-const editorGuard = useRequestGuard()
+const editorAction = useGuardedAction()
+const { busy: settingSaving } = editorAction
 const editing = ref<Setting | null>(null)
 const form = reactive({ choice: '', integer: 0 as number | '', time: '', text: '', open: '', close: '', from: '' })
 const integerError = computed(() => editing.value?.kind === 'integer' ? settingIntegerError(editing.value, form.integer) : undefined)
@@ -164,7 +165,7 @@ const editingIntegerHelp = computed(() => {
 })
 
 function openEditor(s: Setting) {
-  editorGuard.next()
+  editorAction.invalidate()
   editing.value = s
   if (s.kind === 'time_range') {
     const r = s.value as { open: string, close: string }
@@ -183,45 +184,34 @@ function openEditor(s: Setting) {
 }
 
 // 保存中按钮转圈、不能再点：网慢时连点会发两次修改，修改记录里多出一版。
-const settingSaving = ref(false)
-
 async function save(reset: boolean) {
   if (settingSaving.value) return
-  settingSaving.value = true
-  try {
-    await saveSetting(reset)
-  } finally {
-    settingSaving.value = false
-  }
-}
-
-async function saveSetting(reset: boolean) {
   const s = editing.value!
   if (!reset && integerError.value) return
   if (!reset && (s.kind === 'time_range' ? timeError(form.open) || timeError(form.close) : !['choice', 'integer', 'text'].includes(s.kind) && timeError(form.time))) return
-  const current = editorGuard.hold()
   const value = reset ? null : s.kind === 'time_range' ? { open: form.open, close: form.close } : s.kind === 'choice' ? form.choice : s.kind === 'integer' ? form.integer : s.kind === 'text' ? form.text : form.time
-  const { data, error } = await api.POST('/api/ops/change_setting', { body: { key: s.key, value, effective_from: form.from } })
-  if (!current()) {
-    if (data) load()
-    else toast.add({ title: errorText(error), color: 'error' })
-    return
-  }
-  if (data) {
-    toast.add({ title: `已保存，${data.effective_from} 起执行`, color: 'success' })
-    editing.value = null
-    load()
-  } else {
-    toast.add({ title: errorText(error), color: 'error' })
-  }
+  await editorAction.run(async (current) => {
+    const { data, error } = await api.POST('/api/ops/change_setting', { body: { key: s.key, value, effective_from: form.from } })
+    if (!current()) {
+      if (data) load()
+      else toast.add({ title: errorText(error), color: 'error' })
+      return
+    }
+    if (data) {
+      toast.add({ title: `已保存，${data.effective_from} 起执行`, color: 'success' })
+      editing.value = null
+      load()
+    } else {
+      toast.add({ title: errorText(error), color: 'error' })
+    }
+  }, 'hold')
 }
 
 // 业绩比例一起改：一个弹窗、一个生效日期、一次保存，只交改了的那几项（每项各记一条修改记录）。
-const ratioOpen = ref(false)
+const ratioModal = useModalForm()
+const { open: ratioOpen, saving: ratioSaving } = ratioModal
 const ratioForm = reactive<Record<string, number | ''>>({})
 const ratioFrom = ref('')
-const ratioSaving = ref(false)
-const ratioGuard = useRequestGuard()
 // 一格不合规就不交整批，不能默默跳过这一格。
 const ratioError = computed(() => {
   const invalid = ratios.value.find(s => settingIntegerError(s, ratioForm[s.key]))
@@ -236,32 +226,24 @@ const ratioChanges = computed(() => {
 })
 
 function openRatios() {
-  ratioGuard.next()
-  for (const s of ratios.value) ratioForm[s.key] = typeof s.value === 'number' ? s.value : ''
-  ratioFrom.value = today.value
-  ratioOpen.value = true
+  ratioModal.begin(() => {
+    for (const s of ratios.value) ratioForm[s.key] = typeof s.value === 'number' ? s.value : ''
+    ratioFrom.value = today.value
+  })
 }
 
 async function saveRatios() {
-  if (ratioSaving.value || !ratioChanges.value.length) return
-  ratioSaving.value = true
-  const current = ratioGuard.hold()
-  try {
-    const { data, error } = await api.POST('/api/ops/change_settings', { body: { effective_from: ratioFrom.value, changes: ratioChanges.value } })
-    if (!current()) {
-      if (data) load()
-      return
-    }
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    toast.add({ title: `已保存 ${ratioChanges.value.length} 项，${ratioFrom.value} 起执行`, color: 'success' })
-    ratioOpen.value = false
-    load()
-  } finally {
-    ratioSaving.value = false
-  }
+  if (!ratioChanges.value.length) return
+  const count = ratioChanges.value.length
+  const from = ratioFrom.value
+  await ratioModal.post(
+    () => api.POST('/api/ops/change_settings', { body: { effective_from: from, changes: ratioChanges.value } }),
+    () => {
+      toast.add({ title: `已保存 ${count} 项，${from} 起执行`, color: 'success' })
+      ratioOpen.value = false
+    },
+    { onSaved: () => void load() }
+  )
 }
 
 // 门店名：侧栏顶上显示的就是它（app.vue 读的同一份状态）。
@@ -278,61 +260,46 @@ function editName() {
 
 async function rename() {
   const name = newName.value.trim()
-  await renameForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/rename_store', { body: { name } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await renameForm.post(
+    () => api.POST('/api/ops/rename_store', { body: { name } }),
+    (data) => {
+      storeName.value = data.name
+      renameOpen.value = false
+      toast.add({ title: '门店名已改', color: 'success' })
     }
-    storeName.value = data.name
-    renameOpen.value = false
-    toast.add({ title: '门店名已改', color: 'success' })
-  })
+  )
 }
 
 // 顾客来源
 const sources = ref<components['schemas']['CustomerSource'][]>([])
 const sourceName = ref('')
-const sourcesGuard = useRequestGuard()
+const sourcesAction = useGuardedAction()
+const sourceSaveAction = useGuardedAction()
+const { busy: sourceSaving } = sourceSaveAction
 
 async function loadSources() {
-  const request = sourcesGuard.next()
-  const { data, error } = await api.POST('/api/ops/list_customer_sources', { body: {} })
-  if (!request()) return
-  if (data) {
-    sources.value = data.items
-  } else {
-    toast.add({ title: errorText(error), color: 'error' })
-  }
+  await sourcesAction.post(
+    () => api.POST('/api/ops/list_customer_sources', { body: {} }),
+    (data) => {
+      sources.value = data.items
+    }
+  )
 }
 
 // 新建等上一次回来再发，回车连按不会建出两个同名来源。
-const sourceSaving = ref(false)
-
 async function addSource() {
   if (sourceSaving.value) return
-  sourceSaving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/create_customer_source', {
-      body: { name: sourceName.value }
-    })
-    if (data) {
+  await sourceSaveAction.post(
+    () => api.POST('/api/ops/create_customer_source', { body: { name: sourceName.value } }),
+    () => {
       sourceName.value = ''
-    } else {
-      toast.add({ title: errorText(error), color: 'error' })
     }
-  } finally {
-    sourceSaving.value = false
-  }
+  )
   loadSources()
 }
 
 async function saveSource(source: components['schemas']['CustomerSource']) {
-  const { data, error } = await api.POST('/api/ops/update_customer_source', { body: source })
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
-  }
+  await sourceSaveAction.post(() => api.POST('/api/ops/update_customer_source', { body: source }))
   loadSources()
 }
 
@@ -537,80 +504,71 @@ onMounted(loadSources)
       </div>
     </div>
 
-    <UModal v-model:open="renameOpen" title="修改门店名">
-      <template #body>
-        <UFormField label="门店名" required><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="renameOpen = false">
-          <template #leading>
-            <span v-if="!newName.trim()" class="text-meta text-muted">填写新门店名后再保存</span>
-            <span v-else-if="newName.trim() === storeName" class="text-meta text-muted">门店名未改动</span>
-          </template>
-          <UButton :loading="renaming" :disabled="!newName.trim() || newName.trim() === storeName" @click="rename">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="renameOpen"
+      title="修改门店名"
+      body-class=""
+      submit-label="保存"
+      :loading="renaming"
+      :blocked="!newName.trim() ? '填写新门店名后再保存' : newName.trim() === storeName ? '门店名未改动' : ''"
+      @submit="rename"
+    >
+      <UFormField label="门店名" required><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>
+    </FormModal>
 
-    <UModal :open="!!editing" :title="`修改${editing?.label ?? ''}`" :description="editing ? `系统默认：${editingDefaultText}` : undefined" @update:open="v => { if (!v) editing = null }">
-      <template #body>
-        <div v-if="editing" class="space-y-5">
-          <div v-if="editing.kind === 'time_range'" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <UFormField label="开门" :error="timeError(form.open)"><TimeInput v-model="form.open" class="w-full" /></UFormField>
-            <UFormField label="关门" :error="timeError(form.close)"><TimeInput v-model="form.close" class="w-full" /></UFormField>
-          </div>
-          <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
-          <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :error="integerError" :help="editingIntegerHelp ?? (form.integer === 0 ? editing.hint : undefined)">
-            <UInput v-model.number="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" />
-          </UFormField>
-          <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
-          <UFormField v-else label="时间" :error="timeError(form.time)"><TimeInput v-model="form.time" class="w-full" /></UFormField>
-          <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
+    <FormModal
+      :open="!!editing"
+      :title="`修改${editing?.label ?? ''}`"
+      :description="editing ? `系统默认：${editingDefaultText}` : undefined"
+      :has-body="!!editing"
+      submit-label="保存"
+      :loading="settingSaving"
+      :disabled="!!integerError"
+      @update:open="v => { if (!v) editing = null }"
+      @submit="save(false)"
+    >
+      <template v-if="editing">
+        <div v-if="editing.kind === 'time_range'" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <UFormField label="开门" :error="timeError(form.open)"><TimeInput v-model="form.open" class="w-full" /></UFormField>
+          <UFormField label="关门" :error="timeError(form.close)"><TimeInput v-model="form.close" class="w-full" /></UFormField>
         </div>
+        <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
+        <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :error="integerError" :help="editingIntegerHelp ?? (form.integer === 0 ? editing.hint : undefined)">
+          <UInput v-model.number="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" />
+        </UFormField>
+        <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
+        <UFormField v-else label="时间" :error="timeError(form.time)"><TimeInput v-model="form.time" class="w-full" /></UFormField>
+        <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
       </template>
-      <template #footer>
-        <ModalActions @cancel="editing = null">
-          <template #leading>
-            <UButton color="neutral" variant="ghost" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
-          </template>
-          <UButton :loading="settingSaving" :disabled="!!integerError" @click="save(false)">保存</UButton>
-        </ModalActions>
+      <template #leading>
+        <UButton color="neutral" variant="ghost" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
       </template>
-    </UModal>
+    </FormModal>
 
-    <UModal v-model:open="ratioOpen" title="修改各支付方式业绩比例">
-      <template #body>
-        <div class="space-y-5">
-          <div class="overflow-x-auto">
-            <table class="data-table w-full">
-              <thead class="text-left">
-                <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例（%）</th><th scope="col">系统默认</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="s in ratios" :key="s.key" :data-ratio="s.key">
-                  <td>{{ ratioName(s.label) }}</td>
-                  <td class="text-right">
-                    <UFormField :error="settingIntegerError(s, ratioForm[s.key])">
-                      <UInput v-model.number="ratioForm[s.key]" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" />
-                    </UFormField>
-                  </td>
-                  <td class="text-muted tabular-nums">{{ s.default }}%</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <UFormField label="生效日期"><DateInput v-model="ratioFrom" :min="today" /></UFormField>
-        </div>
+    <FormModal v-model:open="ratioOpen" title="修改各支付方式业绩比例" submit-label="保存" :loading="ratioSaving" :disabled="!ratioChanges.length" @submit="saveRatios">
+      <div class="overflow-x-auto">
+        <table class="data-table w-full">
+          <thead class="text-left">
+            <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例（%）</th><th scope="col">系统默认</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in ratios" :key="s.key" :data-ratio="s.key">
+              <td>{{ ratioName(s.label) }}</td>
+              <td class="text-right">
+                <UFormField :error="settingIntegerError(s, ratioForm[s.key])">
+                  <UInput v-model.number="ratioForm[s.key]" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" />
+                </UFormField>
+              </td>
+              <td class="text-muted tabular-nums">{{ s.default }}%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <UFormField label="生效日期"><DateInput v-model="ratioFrom" :min="today" /></UFormField>
+      <template #leading>
+        <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioError || (ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改') }}</span>
       </template>
-      <template #footer>
-        <ModalActions @cancel="ratioOpen = false">
-          <template #leading>
-            <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioError || (ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改') }}</span>
-          </template>
-          <UButton :loading="ratioSaving" :disabled="!ratioChanges.length" @click="saveRatios">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    </FormModal>
   </div>
 </template>
 

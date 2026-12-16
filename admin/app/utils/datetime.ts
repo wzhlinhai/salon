@@ -33,6 +33,13 @@ export function formatDate(value: string) {
   return storeCalendarDay(value)
 }
 
+// 结算月 YYYY-MM 写成「2026年11月」。
+export function monthLabel(value: string) {
+  if (!value) return ''
+  const [year, month] = value.split('-')
+  return `${year}年${Number(month)}月`
+}
+
 // 营业日 YYYY-MM-DD 加减天数，按日历算，不受时区影响。
 export function addDays(value: string, delta: number) {
   const [year, month, day] = value.split('-').map(Number)

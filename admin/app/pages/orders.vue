@@ -172,21 +172,20 @@ const emptyTitle = computed(() => {
       </div>
       <p v-if="sealed" class="text-sm text-muted" data-testid="orders-sealed">这天已封账，不能撤单；换服务人员的话，业绩改动记在今天。</p>
 
-      <LoadError v-if="pageLoad.error.value" title="单据没读出来" :hint="pageLoad.error.value" @retry="pageLoad.load" />
-      <ListSkeleton v-else-if="!ready" :rows="5" />
-      <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
-      <div v-else class="border-y border-default" :class="pageLoad.loading.value && 'opacity-60'">
-        <SettledOrders
-          :orders="orders"
-          :customer-name="customerName"
-          :can-void="mayVoid"
-          :can-change-staff="o => mayChange('order.edit', o)"
-          :staff-items="staffItems"
-          :staff-name="staffName"
-          @changed="pageLoad.load"
-          @voided="pageLoad.load"
-        />
-      </div>
+      <ListView :loading="!ready && !pageLoad.error.value" :error="pageLoad.error.value" :empty="!ready || !orders.length" error-title="单据没读出来" :empty-title="emptyTitle" @retry="pageLoad.load">
+        <div class="border-y border-default" :class="pageLoad.loading.value && 'opacity-60'">
+          <SettledOrders
+            :orders="orders"
+            :customer-name="customerName"
+            :can-void="mayVoid"
+            :can-change-staff="o => mayChange('order.edit', o)"
+            :staff-items="staffItems"
+            :staff-name="staffName"
+            @changed="pageLoad.load"
+            @voided="pageLoad.load"
+          />
+        </div>
+      </ListView>
 
       <div v-if="ready && total > PAGE" class="flex items-center gap-2 text-sm text-muted" data-testid="orders-pager">
         <span class="tabular-nums">第 {{ first }} – {{ last }} 张，共 {{ total }} 张</span>

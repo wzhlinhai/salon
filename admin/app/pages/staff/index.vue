@@ -109,37 +109,34 @@ function shiftText(s: Staff) {
     </div>
 
     <div data-testid="staff-list" :aria-busy="loading">
-      <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
-        <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>
-        <div class="row-list">
-          <NuxtLink
-            v-for="s in group.rows"
-            :key="s.id"
-            :to="`/staff/${s.id}`"
-            data-testid="staff-row"
-            class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
-          >
-            <PersonAvatar :name="s.name" />
-            <div class="min-w-0 flex-1">
-              <p class="flex items-center gap-2">
-                <span class="font-medium" data-staff-name>{{ s.name }}</span>
-                <span v-if="!s.active" class="tag bg-tag-gray">已停用</span>
-              </p>
-              <p class="truncate text-meta text-muted">{{ rowMeta(s) || '未设级别和角色' }}</p>
-            </div>
-            <div class="shrink-0 text-right">
-              <p v-if="performance && s.active" class="tabular-nums" :class="zeroText(performance.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ yuan(performance.get(s.id) ?? 0) }}</p>
-              <p class="text-meta text-muted">{{ [performance && s.active && s.id === labelledId ? '本月业绩' : '', shiftText(s)].filter(Boolean).join(' · ') }}</p>
-            </div>
-          </NuxtLink>
-        </div>
-      </section>
-      <ListSkeleton v-if="loading && !staff.length" />
-      <LoadError v-else-if="loadError && !staff.length" title="员工名册加载失败" :hint="loadError" @retry="load()" />
-      <template v-else-if="!shown.length">
-        <EmptyState v-if="!staff.length" art="chair" title="还没有员工" />
-        <EmptyState v-else :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />
-      </template>
+      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-art="chair" empty-title="还没有员工" @retry="load()">
+        <EmptyState v-if="!shown.length" :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />
+        <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
+          <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>
+          <div class="row-list">
+            <NuxtLink
+              v-for="s in group.rows"
+              :key="s.id"
+              :to="`/staff/${s.id}`"
+              data-testid="staff-row"
+              class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
+            >
+              <PersonAvatar :name="s.name" />
+              <div class="min-w-0 flex-1">
+                <p class="flex items-center gap-2">
+                  <span class="font-medium" data-staff-name>{{ s.name }}</span>
+                  <span v-if="!s.active" class="tag bg-tag-gray">已停用</span>
+                </p>
+                <p class="truncate text-meta text-muted">{{ rowMeta(s) || '未设级别和角色' }}</p>
+              </div>
+              <div class="shrink-0 text-right">
+                <p v-if="performance && s.active" class="tabular-nums" :class="zeroText(performance.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ yuan(performance.get(s.id) ?? 0) }}</p>
+                <p class="text-meta text-muted">{{ [performance && s.active && s.id === labelledId ? '本月业绩' : '', shiftText(s)].filter(Boolean).join(' · ') }}</p>
+              </div>
+            </NuxtLink>
+          </div>
+        </section>
+      </ListView>
     </div>
 
     <StaffEditors ref="editors" @changed="load" />

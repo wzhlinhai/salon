@@ -71,65 +71,53 @@ async function load() {
   }
   const jobs: Promise<unknown>[] = []
 
-  if (keys.has('business')) {
-    jobs.push(api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...range } }).then((r) => {
-      if (!r.data) return
-      merge({ revenue: r.data.totals.service_revenue, cardSales: r.data.totals.sales_revenue, guests: r.data.totals.guest_total })
-      link('business', yuan(r.data.totals.service_revenue))
-      const byDay = new Map(r.data.rows.map(row => [row.period, Number(row.service_revenue)]))
-      const list: { day: string, revenue: number }[] = []
-      for (let d = range.from; d <= today; d = addDays(d, 1)) list.push({ day: d, revenue: byDay.get(d) ?? 0 })
-      days.value = list
-    }))
-    jobs.push(api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...samePeriodLastMonth(today) } }).then((r) => {
-      if (r.data) merge({ lastRevenue: r.data.totals.service_revenue, lastCardSales: r.data.totals.sales_revenue })
+  const fetchInto = <R extends { data?: unknown }>(key: string, req: () => Promise<R>, apply: (data: NonNullable<R['data']>) => void) => {
+    if (!keys.has(key)) return
+    jobs.push(req().then((r) => {
+      if (r.data) apply(r.data as NonNullable<R['data']>)
     }))
   }
-  if (keys.has('sources')) {
-    jobs.push(api.POST('/api/ops/get_customer_source_report', { body: range }).then((r) => {
-      if (!r.data) return
-      const top = r.data.rows.filter(row => row.source_name && row.new_customers > 0).sort((a, b) => b.new_customers - a.new_customers)[0]
-      merge({ newCustomers: r.data.totals.new_customers, topSource: top?.source_name ?? null })
-      link('sources', `${r.data.totals.new_customers} 人`)
-    }))
-  }
-  if (keys.has('cards')) {
-    jobs.push(api.POST('/api/ops/get_card_report', { body: range }).then((r) => {
-      if (!r.data) return
-      merge({ cardsOpened: r.data.totals.open_count })
-      link('cards', `开卡 ${r.data.totals.open_count} 张`)
-    }))
-  }
-  if (keys.has('debts')) {
-    jobs.push(api.POST('/api/ops/debt_summary', { body: {} }).then((r) => {
-      if (!r.data) return
-      merge({ debtCount: r.data.outstanding_count, debtAmount: r.data.outstanding })
-      link('debts', `未还 ${yuan(r.data.outstanding)}`)
-    }))
-  }
-  if (keys.has('items')) {
-    jobs.push(api.POST('/api/ops/get_item_report', { body: range }).then((r) => {
-      if (!r.data) return
-      const sorted = [...r.data.rows].sort((a, b) => Number(b.paid) - Number(a.paid))
-      const paid = sorted.filter(row => Number(row.paid) > 0)
-      const parts = paid.slice(0, MIX_TOP).map(row => ({ label: row.item_name, value: Number(row.paid) }))
-      const rest = paid.slice(MIX_TOP).reduce((s, row) => s + Number(row.paid), 0)
-      if (rest > 0) parts.push({ label: '其他', value: rest })
-      mix.value = parts
-      if (paid[0]) link('items', `${paid[0].item_name}最多`)
-    }))
-  }
-  if (keys.has('staff')) {
-    jobs.push(api.POST('/api/ops/get_staff_report', { body: range }).then((r) => {
-      if (!r.data) return
-      rank.value = r.data.rows
-        .filter(row => row.staff && Number(row.item_performance) > 0)
-        .map(row => ({ key: row.staff!.id, name: row.staff!.name, value: Number(row.item_performance), display: yuan(row.item_performance) }))
-        .sort((a, b) => b.value - a.value)
-        .slice(0, 5)
-      link('staff', `项目业绩 ${yuan(r.data.totals.item_performance)}`)
-    }))
-  }
+
+  fetchInto('business', () => api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...range } }), (data) => {
+    merge({ revenue: data.totals.service_revenue, cardSales: data.totals.sales_revenue, guests: data.totals.guest_total })
+    link('business', yuan(data.totals.service_revenue))
+    const byDay = new Map(data.rows.map(row => [row.period, Number(row.service_revenue)]))
+    const list: { day: string, revenue: number }[] = []
+    for (let d = range.from; d <= today; d = addDays(d, 1)) list.push({ day: d, revenue: byDay.get(d) ?? 0 })
+    days.value = list
+  })
+  fetchInto('business', () => api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...samePeriodLastMonth(today) } }), (data) => {
+    merge({ lastRevenue: data.totals.service_revenue, lastCardSales: data.totals.sales_revenue })
+  })
+  fetchInto('sources', () => api.POST('/api/ops/get_customer_source_report', { body: range }), (data) => {
+    const top = data.rows.filter(row => row.source_name && row.new_customers > 0).sort((a, b) => b.new_customers - a.new_customers)[0]
+    merge({ newCustomers: data.totals.new_customers, topSource: top?.source_name ?? null })
+    link('sources', `${data.totals.new_customers} 人`)
+  })
+  fetchInto('cards', () => api.POST('/api/ops/get_card_report', { body: range }), (data) => {
+    merge({ cardsOpened: data.totals.open_count })
+    link('cards', `开卡 ${data.totals.open_count} 张`)
+  })
+  fetchInto('debts', () => api.POST('/api/ops/debt_summary', { body: {} }), (data) => {
+    merge({ debtCount: data.outstanding_count, debtAmount: data.outstanding })
+    link('debts', `未还 ${yuan(data.outstanding)}`)
+  })
+  fetchInto('items', () => api.POST('/api/ops/get_item_report', { body: range }), (data) => {
+    const paid = [...data.rows].sort((a, b) => Number(b.paid) - Number(a.paid)).filter(row => Number(row.paid) > 0)
+    const parts = paid.slice(0, MIX_TOP).map(row => ({ label: row.item_name, value: Number(row.paid) }))
+    const rest = paid.slice(MIX_TOP).reduce((s, row) => s + Number(row.paid), 0)
+    if (rest > 0) parts.push({ label: '其他', value: rest })
+    mix.value = parts
+    if (paid[0]) link('items', `${paid[0].item_name}最多`)
+  })
+  fetchInto('staff', () => api.POST('/api/ops/get_staff_report', { body: range }), (data) => {
+    rank.value = data.rows
+      .filter(row => row.staff && Number(row.item_performance) > 0)
+      .map(row => ({ key: row.staff!.id, name: row.staff!.name, value: Number(row.item_performance), display: yuan(row.item_performance) }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 5)
+    link('staff', `项目业绩 ${yuan(data.totals.item_performance)}`)
+  })
   await Promise.allSettled(jobs)
   if (current()) ready.value = true
 }

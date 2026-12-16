@@ -61,19 +61,16 @@ function openSettlement() {
 }
 
 async function saveSettlement() {
-  await settlementForm.save(async (current) => {
-    const { data: result, error } = await api.POST('/api/ops/record_groupbuy_settlement', {
+  await settlementForm.post(
+    () => api.POST('/api/ops/record_groupbuy_settlement', {
       body: { platform: platform.value, month: month.value, amount: settlementAmount.value, note: settlementNote.value.trim() }
-    })
-    if (!current()) return
-    if (!result) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    async () => {
+      settlementOpen.value = false
+      toast.add({ title: '已录入结算额', color: 'success' })
+      await load()
     }
-    settlementOpen.value = false
-    toast.add({ title: '已录入结算额', color: 'success' })
-    await load()
-  })
+  )
 }
 </script>
 
@@ -135,18 +132,9 @@ async function saveSettlement() {
       </section>
     </template>
 
-    <UModal v-model:open="settlementOpen" title="录入团购平台结算额">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="结算额"><UInput v-model="settlementAmount" inputmode="decimal" aria-label="结算额" class="w-full" /></UFormField>
-          <UFormField label="备注"><UInput v-model="settlementNote" :maxlength="500" aria-label="结算备注" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="settlementOpen = false">
-          <UButton :loading="settlementSaving" @click="saveSettlement">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="settlementOpen" title="录入团购平台结算额" submit-label="保存" :loading="settlementSaving" @submit="saveSettlement">
+      <UFormField label="结算额"><UInput v-model="settlementAmount" inputmode="decimal" aria-label="结算额" class="w-full" /></UFormField>
+      <UFormField label="备注"><UInput v-model="settlementNote" :maxlength="500" aria-label="结算备注" class="w-full" /></UFormField>
+    </FormModal>
   </div>
 </template>

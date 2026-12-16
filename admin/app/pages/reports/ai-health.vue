@@ -53,18 +53,16 @@ const toolSortTabs: { key: AIHealthToolSortMode, label: string }[] = [
 ]
 
 const metrics = ref<AIHealthMetrics>()
-const loading = ref(false)
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
 const failed = ref('')
-const loadGuard = useRequestGuard()
 let activeController: AbortController | null = null
 
 async function load() {
   activeController?.abort()
   const controller = new AbortController()
   activeController = controller
-  const current = loadGuard.next()
-  loading.value = true
-  try {
+  await loadAction.run(async (current) => {
     const { data, error } = await api.POST('/api/ops/get_ai_health_metrics', {
       body: { days: selectedDays.value },
       signal: controller.signal
@@ -78,9 +76,7 @@ async function load() {
     }
     failed.value = ''
     metrics.value = normalized
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 watch(periodKey, () => void load())
@@ -114,49 +110,17 @@ const loopRateTone = (rate: number, sampled: number) => (sampled <= 0 || rate ==
 const kpiCards = computed(() => {
   const m = metrics.value
   if (!m) return []
+  const sf = m.slotfill
+  const ex = m.execution
+  const pr = m.proactive
+  const lc = m.latency_and_cost
   return [
-    {
-      label: '任务一次命中率',
-      value: formatPercent(oneShotRate.value),
-      valueClass: oneShotRate.value === null ? 'text-dimmed' : oneShotRate.value < 0.5 ? 'text-ink-red' : '',
-      sub: `共 ${formatCount(m.slotfill.total)} 次`,
-      subClass: 'text-muted'
-    },
-    {
-      label: '草稿确认率',
-      value: formatPercent(confirmRate.value),
-      valueClass: confirmRate.value === null ? 'text-dimmed' : confirmRate.value < 0.5 ? 'text-ink-red' : '',
-      sub: `${formatCount(draftsConfirmedTotal.value)} / ${formatCount(m.execution.drafts_total)} 张`,
-      subClass: 'text-muted'
-    },
-    {
-      label: '低风险直执',
-      value: formatCount(m.execution.direct_actions),
-      valueClass: zeroTone(m.execution.direct_actions),
-      sub: `撤回 ${formatCount(m.execution.direct_undone)}（${formatPercent(undoRate.value)}）`,
-      subClass: undoRate.value !== null && undoRate.value >= 0.3 ? 'text-ink-red' : 'text-muted'
-    },
-    {
-      label: '主动提醒转化',
-      value: formatPercent(actionRate.value),
-      valueClass: actionRate.value === null ? 'text-dimmed' : '',
-      sub: `${formatCount(m.proactive.reminders_acted)} / ${formatCount(m.proactive.reminders_sent)} 条`,
-      subClass: 'text-muted'
-    },
-    {
-      label: '估算模型花费',
-      value: formatCostYuan(m.latency_and_cost.estimated_cost_yuan),
-      valueClass: Number(m.latency_and_cost.estimated_cost_yuan || 0) === 0 ? 'text-dimmed' : '',
-      sub: `今日预算 ${formatBudgetPct(m.latency_and_cost.daily_budget_used_pct)}`,
-      subClass: budgetTone(m.latency_and_cost.daily_budget_used_pct)
-    },
-    {
-      label: '首字延迟 p50',
-      value: formatLatencyMs(m.latency_and_cost.first_reply_p50_ms),
-      valueClass: m.latency_and_cost.first_reply_p50_ms === null ? 'text-dimmed' : '',
-      sub: `p95 ${formatLatencyMs(m.latency_and_cost.first_reply_p95_ms)}`,
-      subClass: 'text-muted'
-    }
+    { label: '任务一次命中率', value: formatPercent(oneShotRate.value), valueClass: oneShotRate.value === null ? 'text-dimmed' : oneShotRate.value < 0.5 ? 'text-ink-red' : '', sub: `共 ${formatCount(sf.total)} 次`, subClass: 'text-muted' },
+    { label: '草稿确认率', value: formatPercent(confirmRate.value), valueClass: confirmRate.value === null ? 'text-dimmed' : confirmRate.value < 0.5 ? 'text-ink-red' : '', sub: `${formatCount(draftsConfirmedTotal.value)} / ${formatCount(ex.drafts_total)} 张`, subClass: 'text-muted' },
+    { label: '低风险直执', value: formatCount(ex.direct_actions), valueClass: zeroTone(ex.direct_actions), sub: `撤回 ${formatCount(ex.direct_undone)}（${formatPercent(undoRate.value)}）`, subClass: undoRate.value !== null && undoRate.value >= 0.3 ? 'text-ink-red' : 'text-muted' },
+    { label: '主动提醒转化', value: formatPercent(actionRate.value), valueClass: actionRate.value === null ? 'text-dimmed' : '', sub: `${formatCount(pr.reminders_acted)} / ${formatCount(pr.reminders_sent)} 条`, subClass: 'text-muted' },
+    { label: '估算模型花费', value: formatCostYuan(lc.estimated_cost_yuan), valueClass: Number(lc.estimated_cost_yuan || 0) === 0 ? 'text-dimmed' : '', sub: `今日预算 ${formatBudgetPct(lc.daily_budget_used_pct)}`, subClass: budgetTone(lc.daily_budget_used_pct) },
+    { label: '首字延迟 p50', value: formatLatencyMs(lc.first_reply_p50_ms), valueClass: lc.first_reply_p50_ms === null ? 'text-dimmed' : '', sub: `p95 ${formatLatencyMs(lc.first_reply_p95_ms)}`, subClass: 'text-muted' }
   ]
 })
 
@@ -202,39 +166,22 @@ const funnelPanels = computed<{ title: string, testid: string, rows: FunnelRow[]
   ]
 })
 
-interface StatCell { label: string, parts: { text: string, cls?: string }[] }
+interface StatPart { text: string, cls?: string }
+interface StatCell { label: string, parts: StatPart[] }
+const statCell = (label: string, ...parts: (string | StatPart)[]): StatCell => ({
+  label,
+  parts: parts.map(p => typeof p === 'string' ? { text: p } : p)
+})
+const pctNote = (rate: number | null): StatPart[] => rate !== null ? [{ text: `（${formatPercent(rate)}）`, cls: 'text-muted' }] : []
 
 const proactiveStats = computed<StatCell[]>(() => {
   const p = metrics.value?.proactive
   if (!p) return []
   return [
-    { label: '触发事件', parts: [{ text: `${formatCount(p.events_total)} 件`, cls: zeroTone(p.events_total) }] },
-    {
-      label: '后台运行（成功 / 失败）',
-      parts: [
-        { text: formatCount(p.runs_succeeded), cls: zeroTone(p.runs_succeeded) },
-        { text: ' / ' },
-        { text: formatCount(p.runs_failed), cls: p.runs_failed > 0 ? 'text-ink-red' : 'text-dimmed' },
-        ...(runSuccessRate.value !== null ? [{ text: `（${formatPercent(runSuccessRate.value)}）`, cls: 'text-muted' }] : [])
-      ]
-    },
-    {
-      label: '提醒已处理 / 已发出',
-      parts: [
-        { text: formatCount(p.reminders_acted), cls: zeroTone(p.reminders_acted) },
-        { text: ' / ' },
-        { text: formatCount(p.reminders_sent), cls: zeroTone(p.reminders_sent) },
-        ...(actionRate.value !== null ? [{ text: `（${formatPercent(actionRate.value)}）`, cls: 'text-muted' }] : [])
-      ]
-    },
-    {
-      label: '队列积压 / 死信失败',
-      parts: [
-        { text: formatCount(p.backlog_pending), cls: p.backlog_pending > 0 ? 'text-ink-yellow' : 'text-dimmed' },
-        { text: ' / ' },
-        { text: formatCount(p.dead_letter_failed), cls: p.dead_letter_failed > 0 ? 'text-ink-red' : 'text-dimmed' }
-      ]
-    }
+    statCell('触发事件', { text: `${formatCount(p.events_total)} 件`, cls: zeroTone(p.events_total) }),
+    statCell('后台运行（成功 / 失败）', { text: formatCount(p.runs_succeeded), cls: zeroTone(p.runs_succeeded) }, ' / ', { text: formatCount(p.runs_failed), cls: p.runs_failed > 0 ? 'text-ink-red' : 'text-dimmed' }, ...pctNote(runSuccessRate.value)),
+    statCell('提醒已处理 / 已发出', { text: formatCount(p.reminders_acted), cls: zeroTone(p.reminders_acted) }, ' / ', { text: formatCount(p.reminders_sent), cls: zeroTone(p.reminders_sent) }, ...pctNote(actionRate.value)),
+    statCell('队列积压 / 死信失败', { text: formatCount(p.backlog_pending), cls: p.backlog_pending > 0 ? 'text-ink-yellow' : 'text-dimmed' }, ' / ', { text: formatCount(p.dead_letter_failed), cls: p.dead_letter_failed > 0 ? 'text-ink-red' : 'text-dimmed' })
   ]
 })
 
@@ -242,16 +189,10 @@ const latencyStats = computed<StatCell[]>(() => {
   const lc = metrics.value?.latency_and_cost
   if (!lc) return []
   return [
-    { label: '首字延迟（p50 / p90 / p95）', parts: [{ text: `${formatLatencyMs(lc.first_reply_p50_ms)} / ${formatLatencyMs(lc.first_reply_p90_ms)} / ${formatLatencyMs(lc.first_reply_p95_ms)}` }] },
-    { label: '完整响应（p50 / p95）', parts: [{ text: `${formatLatencyMs(lc.total_p50_ms)} / ${formatLatencyMs(lc.total_p95_ms)}` }] },
-    {
-      label: '输入 / 缓存命中',
-      parts: [
-        { text: `${formatTokens(lc.input_tokens)} / ${formatTokens(lc.cache_hit_tokens)}` },
-        ...(inputCacheRate.value !== null ? [{ text: `（${formatPercent(inputCacheRate.value)}）`, cls: 'text-muted' }] : [])
-      ]
-    },
-    { label: '输出 / 估算花费', parts: [{ text: `${formatTokens(lc.output_tokens)} · ${formatCostYuan(lc.estimated_cost_yuan)}` }] }
+    statCell('首字延迟（p50 / p90 / p95）', `${formatLatencyMs(lc.first_reply_p50_ms)} / ${formatLatencyMs(lc.first_reply_p90_ms)} / ${formatLatencyMs(lc.first_reply_p95_ms)}`),
+    statCell('完整响应（p50 / p95）', `${formatLatencyMs(lc.total_p50_ms)} / ${formatLatencyMs(lc.total_p95_ms)}`),
+    statCell('输入 / 缓存命中', `${formatTokens(lc.input_tokens)} / ${formatTokens(lc.cache_hit_tokens)}`, ...pctNote(inputCacheRate.value)),
+    statCell('输出 / 估算花费', `${formatTokens(lc.output_tokens)} · ${formatCostYuan(lc.estimated_cost_yuan)}`)
   ]
 })
 
@@ -259,24 +200,10 @@ const onlineQualityStats = computed<StatCell[]>(() => {
   const oq = metrics.value?.online_quality
   if (!oq) return []
   return [
-    {
-      label: '抽样 / 评分轮次',
-      parts: [
-        { text: formatCount(oq.sampled_turns), cls: zeroTone(oq.sampled_turns) },
-        { text: ' / ' },
-        { text: formatCount(oq.judged_turns), cls: zeroTone(oq.judged_turns) }
-      ]
-    },
-    { label: '平均忠实度', parts: [{ text: formatPercent(oq.avg_faithfulness), cls: qualityScoreTone(oq.avg_faithfulness) }] },
-    { label: '平均相关性', parts: [{ text: formatPercent(oq.avg_relevancy), cls: qualityScoreTone(oq.avg_relevancy) }] },
-    {
-      label: '工具循环率 / 上下文占用',
-      parts: [
-        { text: formatPercent(oq.loop_rate), cls: loopRateTone(oq.loop_rate, oq.sampled_turns) },
-        { text: ' · ' },
-        { text: formatContextUtilPct(oq.avg_context_utilization_pct), cls: oq.avg_context_utilization_pct >= 80 ? 'text-ink-yellow' : '' }
-      ]
-    }
+    statCell('抽样 / 评分轮次', { text: formatCount(oq.sampled_turns), cls: zeroTone(oq.sampled_turns) }, ' / ', { text: formatCount(oq.judged_turns), cls: zeroTone(oq.judged_turns) }),
+    statCell('平均忠实度', { text: formatPercent(oq.avg_faithfulness), cls: qualityScoreTone(oq.avg_faithfulness) }),
+    statCell('平均相关性', { text: formatPercent(oq.avg_relevancy), cls: qualityScoreTone(oq.avg_relevancy) }),
+    statCell('工具循环率 / 上下文占用', { text: formatPercent(oq.loop_rate), cls: loopRateTone(oq.loop_rate, oq.sampled_turns) }, ' · ', { text: formatContextUtilPct(oq.avg_context_utilization_pct), cls: oq.avg_context_utilization_pct >= 80 ? 'text-ink-yellow' : '' })
   ]
 })
 </script>

@@ -68,7 +68,10 @@ async function load(withHistory = true) {
   else logs.clear()
   loadOverview()
   if (withHistory) {
-    history.clear()
+    historyAction.invalidate()
+    historyItems.value = []
+    historyHasMore.value = false
+    historyPending.value = true
     historyOwed = true
   }
   let found: Customer | undefined
@@ -86,8 +89,8 @@ async function load(withHistory = true) {
   } finally {
     if (historyOwed && id === props.id && request()) {
       historyOwed = false
-      if (found && !found.merged_into) history.reload()
-      else history.loading.value = false
+      if (found && !found.merged_into) void fetchHistory(0)
+      else historyPending.value = false
     }
   }
 }
@@ -214,50 +217,31 @@ async function loadOverview() {
 
 // 做过的头发：按单分组，第一张单是「上次」，其余是「更早」。
 const HISTORY_PAGE = 20
-const history = (() => {
-  const items = ref<HistoryItem[]>([])
-  const loading = ref(false)
-  const hasMore = ref(false)
-  const guard = useRequestGuard()
+const historyAction = useGuardedAction()
+const historyItems = ref<HistoryItem[]>([])
+const historyHasMore = ref(false)
+const historyPending = ref(false)
+const historyLoading = computed(() => historyPending.value || historyAction.busy.value)
 
-  async function fetch(offset: number) {
-    const current = guard.next()
-    loading.value = true
-    try {
-      const { data, error } = await api.POST('/api/ops/list_service_history', { body: { customer_id: props.id, limit: HISTORY_PAGE, offset } })
-      if (!current()) return
-      if (data) {
-        items.value = offset ? [...items.value, ...data.items] : data.items
-        hasMore.value = items.value.length < data.total
-      } else toast.add({ title: errorText(error), color: 'error' })
-    } finally {
-      if (current()) loading.value = false
+async function fetchHistory(offset: number) {
+  if (!offset) {
+    historyItems.value = []
+    historyHasMore.value = false
+  }
+  historyPending.value = false
+  await historyAction.post(
+    () => api.POST('/api/ops/list_service_history', { body: { customer_id: props.id, limit: HISTORY_PAGE, offset } }),
+    (data) => {
+      historyItems.value = offset ? [...historyItems.value, ...data.items] : data.items
+      historyHasMore.value = historyItems.value.length < data.total
     }
-  }
-
-  return {
-    items,
-    loading,
-    hasMore,
-    clear: () => {
-      guard.invalidate()
-      items.value = []
-      hasMore.value = false
-      loading.value = true
-    },
-    reload: () => {
-      items.value = []
-      hasMore.value = false
-      return fetch(0)
-    },
-    loadMore: () => fetch(items.value.length)
-  }
-})()
+  )
+}
 
 interface Visit { orderID: string, date: string, items: HistoryItem[], staff: string }
 const visits = computed(() => {
   const list: Visit[] = []
-  for (const item of history.items.value) {
+  for (const item of historyItems.value) {
     let visit = list.find(v => v.orderID === item.order_id)
     if (!visit) list.push(visit = { orderID: item.order_id, date: item.business_date, items: [], staff: '' })
     visit.items.push(item)
@@ -278,21 +262,19 @@ const recordLabel = (item: HistoryItem) => {
 
 // 保存期间做过的头发可能被重读过，按项目行找当前那一份再写上。
 function recordSaved(item: HistoryItem, record: components['schemas']['ServiceRecord']) {
-  const current = history.items.value.find(row => row.order_item_id === item.order_item_id)
+  const current = historyItems.value.find(row => row.order_item_id === item.order_item_id)
   if (current) current.record = record
   recordEditing.value = null
 }
 
-watch(() => [route.query.record, history.items.value] as const, async ([target]) => {
-  if (typeof target !== 'string' || !history.items.value.some(item => item.order_item_id === target)) return
+watch(() => [route.query.record, historyItems.value] as const, async ([target]) => {
+  if (typeof target !== 'string' || !historyItems.value.some(item => item.order_item_id === target)) return
   recordEditing.value = target
   router.replace({ query: { ...route.query, record: undefined } })
   await nextTick()
   document.querySelector(`[data-record-form="${target}"]`)?.scrollIntoView({ block: 'center' })
 })
 const feedbackNames: Record<string, string> = { satisfied: '满意', neutral: '一般', unsatisfied: '不满意' }
-const weekdays = ['日', '一', '二', '三', '四', '五', '六']
-const weekday = (date: string) => `周${weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()]}`
 const againLink = computed(() => lastVisit.value
   ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(lastVisit.value.items.map(item => item.item.id))].join(',')}`
   : '')
@@ -418,9 +400,9 @@ const candidates = ref<Customer[]>([])
 const other = ref<Customer | null>(null)
 const keepID = ref('')
 const mergeConfirm = ref(false)
-const searching = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
-const searchGuard = useRequestGuard()
+const mergeSearchAction = useGuardedAction()
+const { busy: searching } = mergeSearchAction
 
 function openMerge() {
   mergeQuery.value = ''
@@ -435,27 +417,20 @@ function openMerge() {
 
 async function searchMerge() {
   clearTimeout(timer)
-  const current = searchGuard.next()
-  searching.value = true
-  try {
-    const res = await api.POST('/api/ops/search_customers', {
+  await mergeSearchAction.post(
+    () => api.POST('/api/ops/search_customers', {
       body: {
         query: mergeQuery.value,
         include_unidentified: true,
         limit: 50,
         offset: mergeOffset.value
       }
-    })
-    if (!current()) return
-    if (res.data) {
-      candidates.value = res.data.items.filter(c => c.id !== props.id)
-      mergeHasNext.value = res.data.items.length === 50
-    } else {
-      toast.add({ title: errorText(res.error), color: 'error' })
+    }),
+    (data) => {
+      candidates.value = data.items.filter(c => c.id !== props.id)
+      mergeHasNext.value = data.items.length === 50
     }
-  } finally {
-    if (current()) searching.value = false
-  }
+  )
 }
 
 function searchCandidates() {
@@ -474,7 +449,7 @@ function selectCandidate(c: Customer) {
 }
 
 watch(mergeQuery, () => {
-  searchGuard.invalidate()
+  mergeSearchAction.invalidate()
   clearTimeout(timer)
   candidates.value = []
   other.value = null
@@ -573,7 +548,7 @@ watch(() => props.id, () => {
   revokeTarget.value = null
   other.value = null
   candidates.value = []
-  searchGuard.invalidate()
+  mergeSearchAction.invalidate()
   clearTimeout(timer)
   load()
 })
@@ -660,10 +635,10 @@ onBeforeUnmount(() => {
             <template v-if="!customer.merged_into">
               <section data-testid="customer-last">
                 <h2 class="sec mt-0!">最近服务</h2>
-                <ListSkeleton v-if="history.loading.value && !visits.length" :rows="2" />
+                <ListSkeleton v-if="historyLoading && !visits.length" :rows="2" />
                 <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
                 <div v-else class="box space-y-3">
-                  <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekday(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
+                  <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekdayOf(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
                   <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
                   <div v-for="item in lastVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
                     <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
@@ -699,7 +674,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </div>
-                <UButton v-if="history.hasMore.value" :loading="history.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="history.loadMore">加载更多</UButton>
+                <UButton v-if="historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" class="mt-2" @click="fetchHistory(historyItems.length)">加载更多</UButton>
               </section>
             </template>
           </div>
@@ -792,140 +767,127 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </USlideover>
-    <UModal v-model:open="editing" title="修改顾客资料">
-      <template #body>
-        <div class="space-y-5">
-          <UFormField label="姓名">
-            <UInput v-model="profile.name" class="w-full" />
-          </UFormField>
-          <div class="grid grid-cols-2 gap-4">
-            <UFormField label="性别">
-              <USelect v-model="profile.gender" :items="genderItems" class="w-full" />
-            </UFormField>
-            <UFormField label="顾客来源">
-              <USelect v-model="profile.source" :items="sourceItems" class="w-full" />
-            </UFormField>
-          </div>
-          <AliasField v-model="profile.aliases" />
-          <UFormField label="备注">
-            <UTextarea v-model="profile.note" class="w-full" />
-          </UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="editing = false">
-          <UButton :loading="saving" @click="saveProfile">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal v-model:open="phoneOpen" :title="customer?.phone ? '修改手机号' : '添加手机号'">
-      <template #body>
-        <UFormField label="手机号">
-          <UInput v-model="phone" type="tel" class="w-full" />
+    <FormModal v-model:open="editing" title="修改顾客资料" submit-label="保存" :loading="saving" @submit="saveProfile">
+      <UFormField label="姓名">
+        <UInput v-model="profile.name" class="w-full" />
+      </UFormField>
+      <div class="grid grid-cols-2 gap-4">
+        <UFormField label="性别">
+          <USelect v-model="profile.gender" :items="genderItems" class="w-full" />
         </UFormField>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="phoneOpen = false">
-          <UButton :loading="saving" @click="savePhone">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal v-model:open="labelOpen" title="添加安全标签">
-      <template #body>
-        <div class="space-y-5">
-          <div class="grid grid-cols-2 gap-4">
-            <UFormField label="类型">
-              <USelect v-model="label.kind" :items="Object.entries(labelNames).map(([value, label]) => ({ value, label }))" class="w-full" />
-            </UFormField>
-            <UFormField label="来源">
-              <USelect v-model="label.source" :items="Object.entries(labelSources).map(([value, label]) => ({ value, label }))" class="w-full" />
-            </UFormField>
-          </div>
-          <UFormField label="观察日期">
-            <DateInput v-model="label.observed_on" :max="today" />
-          </UFormField>
-          <UFormField label="备注">
-            <UTextarea v-model="label.note" class="w-full" />
-          </UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="labelOpen = false">
-          <template #leading>
-            <span v-if="!label.observed_on" class="text-meta text-muted">选择观察日期后再保存</span>
-            <span v-else-if="label.observed_on > today" class="text-meta text-muted">观察日期不能晚于今天</span>
-          </template>
-          <UButton :loading="saving" :disabled="!label.observed_on || label.observed_on > today" @click="addLabel">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
-    <UModal :open="!!revokeTarget" :title="`撤销「${labelNames[revokeTarget?.kind ?? ''] ?? ''}」标签？`" description="以前的记录照样留着。" @update:open="setRevokeOpen">
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="setRevokeOpen(false)">
-          <UButton :loading="saving" color="error" @click="revoke">撤销</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+        <UFormField label="顾客来源">
+          <USelect v-model="profile.source" :items="sourceItems" class="w-full" />
+        </UFormField>
+      </div>
+      <AliasField v-model="profile.aliases" />
+      <UFormField label="备注">
+        <UTextarea v-model="profile.note" class="w-full" />
+      </UFormField>
+    </FormModal>
+    <FormModal v-model:open="phoneOpen" :title="customer?.phone ? '修改手机号' : '添加手机号'" body-class="" submit-label="保存" :loading="saving" @submit="savePhone">
+      <UFormField label="手机号">
+        <UInput v-model="phone" type="tel" class="w-full" />
+      </UFormField>
+    </FormModal>
+    <FormModal
+      v-model:open="labelOpen"
+      title="添加安全标签"
+      submit-label="保存"
+      :loading="saving"
+      :blocked="!label.observed_on ? '选择观察日期后再保存' : label.observed_on > today ? '观察日期不能晚于今天' : ''"
+      @submit="addLabel"
+    >
+      <div class="grid grid-cols-2 gap-4">
+        <UFormField label="类型">
+          <USelect v-model="label.kind" :items="Object.entries(labelNames).map(([value, label]) => ({ value, label }))" class="w-full" />
+        </UFormField>
+        <UFormField label="来源">
+          <USelect v-model="label.source" :items="Object.entries(labelSources).map(([value, label]) => ({ value, label }))" class="w-full" />
+        </UFormField>
+      </div>
+      <UFormField label="观察日期">
+        <DateInput v-model="label.observed_on" :max="today" />
+      </UFormField>
+      <UFormField label="备注">
+        <UTextarea v-model="label.note" class="w-full" />
+      </UFormField>
+    </FormModal>
+    <FormModal
+      :open="!!revokeTarget"
+      :title="`撤销「${labelNames[revokeTarget?.kind ?? ''] ?? ''}」标签？`"
+      description="以前的记录照样留着。"
+      submit-label="撤销"
+      submit-color="error"
+      :loading="saving"
+      @update:open="setRevokeOpen"
+      @submit="revoke"
+    />
     <!-- 先挑人、再确认，两步在同一个弹窗里换内容（Apple HIG：一次只开一个弹窗）。 -->
-    <UModal v-model:open="mergeOpen" :title="mergeConfirm ? '合并这两位顾客？' : '合并重复顾客'" :description="mergeConfirm ? '合并后不能撤销，被合并顾客的安全标签等记录都归到保留的顾客名下。' : undefined" :ui="{ content: 'sm:max-w-2xl' }">
-      <template #body>
-        <div v-if="mergeConfirm && customer && other" class="divide-y divide-default border-y border-default text-sm">
-          <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">保留</span><span class="font-medium">{{ customerName(keepID === id ? customer : other) }}</span></p>
-          <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">被合并</span><span>{{ customerName(keepID === id ? other : customer) }}</span></p>
+    <FormModal
+      v-model:open="mergeOpen"
+      :title="mergeConfirm ? '合并这两位顾客？' : '合并重复顾客'"
+      :description="mergeConfirm ? '合并后不能撤销，被合并顾客的安全标签等记录都归到保留的顾客名下。' : undefined"
+      :ui="{ content: 'sm:max-w-2xl' }"
+      body-class=""
+      :cancel-label="mergeConfirm ? '返回' : '取消'"
+      :submit-label="mergeConfirm ? '合并' : '继续合并'"
+      submit-color="error"
+      :loading="mergeConfirm && saving"
+      :blocked="!mergeConfirm && !other ? '先选要合并的另一位顾客' : ''"
+      @submit="mergeConfirm ? merge() : (mergeConfirm = true)"
+    >
+      <div v-if="mergeConfirm && customer && other" class="divide-y divide-default border-y border-default text-sm">
+        <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">保留</span><span class="font-medium">{{ customerName(keepID === id ? customer : other) }}</span></p>
+        <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">被合并</span><span>{{ customerName(keepID === id ? other : customer) }}</span></p>
+      </div>
+      <div v-else class="space-y-5">
+        <UInput v-model="mergeQuery" icon="i-lucide-search" placeholder="手机号、后四位或姓名" aria-label="搜索另一位顾客" :loading="searching" class="w-full" @keydown.enter="searchCandidates" />
+        <div v-if="candidates.length" class="-mx-2 max-h-48 overflow-y-auto" role="group" aria-label="另一位顾客">
+          <button
+            v-for="c in candidates"
+            :key="c.id"
+            type="button"
+            :data-customer-id="c.id"
+            :aria-pressed="other?.id === c.id"
+            class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
+            :class="other?.id === c.id ? 'bg-selected' : ''"
+            @click="selectCandidate(c)"
+          >
+            <PersonAvatar :name="customerName(c)" />
+            <span class="min-w-0 flex-1 truncate">{{ customerName(c) }}</span>
+            <span class="shrink-0 text-muted tabular-nums">{{ c.phone || '未留手机号' }}</span>
+            <span class="shrink-0 text-muted tabular-nums">{{ storeDateTime(c.created_at) }}</span>
+          </button>
         </div>
-        <div v-else class="space-y-5">
-          <UInput v-model="mergeQuery" icon="i-lucide-search" placeholder="手机号、后四位或姓名" aria-label="搜索另一位顾客" :loading="searching" class="w-full" @keydown.enter="searchCandidates" />
-          <div v-if="candidates.length" class="-mx-2 max-h-48 overflow-y-auto" role="group" aria-label="另一位顾客">
-            <button
-              v-for="c in candidates"
-              :key="c.id"
-              type="button"
-              :data-customer-id="c.id"
-              :aria-pressed="other?.id === c.id"
-              class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-              :class="other?.id === c.id ? 'bg-selected' : ''"
-              @click="selectCandidate(c)"
-            >
-              <PersonAvatar :name="customerName(c)" />
-              <span class="min-w-0 flex-1 truncate">{{ customerName(c) }}</span>
-              <span class="shrink-0 text-muted tabular-nums">{{ c.phone || '未留手机号' }}</span>
-              <span class="shrink-0 text-muted tabular-nums">{{ storeDateTime(c.created_at) }}</span>
-            </button>
-          </div>
-          <p v-else-if="!searching" class="text-sm text-muted">没找到别的顾客</p>
-          <div v-if="mergeOffset > 0 || mergeHasNext" class="flex items-center gap-2 text-sm text-muted">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" aria-label="上一页" :disabled="mergeOffset === 0 || searching" @click="changeMergePage(-1)" />
-            <span class="tabular-nums">第 {{ mergeOffset / 50 + 1 }} 页</span>
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" aria-label="下一页" :disabled="!mergeHasNext || searching" @click="changeMergePage(1)" />
-          </div>
-          <div v-if="customer && other" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div v-for="c in [customer, other]" :key="c.id" class="rounded-card bg-elevated p-4">
-              <dl class="space-y-2 text-sm">
-                <dt class="font-medium">{{ customerName(c) }}</dt>
-                <dd>手机号：{{ c.phone || '未填写' }}</dd>
-                <dd>性别：{{ genderName(c.gender) }}</dd>
-                <dd>来源：{{ c.source?.name || '未填写' }}</dd>
-                <dd>负责人：{{ c.responsible?.name || '不设' }}</dd>
-                <dd class="whitespace-pre-wrap">备注：{{ c.note || '无' }}</dd>
-                <dd>建档时间：{{ storeDateTime(c.created_at) }}</dd>
-                <dd>
-                  <span v-for="l in c.active_safety_labels" :key="l.id" class="tag mr-1 bg-tag-red">{{ labelNames[l.kind] }}</span>
-                </dd>
-              </dl>
-              <UButton class="mt-3" color="neutral" :variant="keepID === c.id ? 'solid' : 'outline'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
-            </div>
+        <p v-else-if="!searching" class="text-sm text-muted">没找到别的顾客</p>
+        <div v-if="mergeOffset > 0 || mergeHasNext" class="flex items-center gap-2 text-sm text-muted">
+          <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" aria-label="上一页" :disabled="mergeOffset === 0 || searching" @click="changeMergePage(-1)" />
+          <span class="tabular-nums">第 {{ mergeOffset / 50 + 1 }} 页</span>
+          <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-right" aria-label="下一页" :disabled="!mergeHasNext || searching" @click="changeMergePage(1)" />
+        </div>
+        <div v-if="customer && other" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div v-for="c in [customer, other]" :key="c.id" class="rounded-card bg-elevated p-4">
+            <dl class="space-y-2 text-sm">
+              <dt class="font-medium">{{ customerName(c) }}</dt>
+              <dd>手机号：{{ c.phone || '未填写' }}</dd>
+              <dd>性别：{{ genderName(c.gender) }}</dd>
+              <dd>来源：{{ c.source?.name || '未填写' }}</dd>
+              <dd>负责人：{{ c.responsible?.name || '不设' }}</dd>
+              <dd class="whitespace-pre-wrap">备注：{{ c.note || '无' }}</dd>
+              <dd>建档时间：{{ storeDateTime(c.created_at) }}</dd>
+              <dd>
+                <span v-for="l in c.active_safety_labels" :key="l.id" class="tag mr-1 bg-tag-red">{{ labelNames[l.kind] }}</span>
+              </dd>
+            </dl>
+            <UButton class="mt-3" color="neutral" :variant="keepID === c.id ? 'solid' : 'outline'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
           </div>
         </div>
-      </template>
-      <template #footer>
-        <ModalActions v-if="mergeConfirm" cancel-label="返回" @cancel="mergeConfirm = false">
+      </div>
+      <template v-if="mergeConfirm" #footer>
+        <ModalActions cancel-label="返回" @cancel="mergeConfirm = false">
           <UButton :loading="saving" color="error" @click="merge">合并</UButton>
         </ModalActions>
-        <ModalActions v-else @cancel="mergeOpen = false">
-          <template v-if="!other" #leading><span class="text-meta text-muted">先选要合并的另一位顾客</span></template>
-          <UButton :disabled="!other" :title="other ? undefined : '先选要合并的另一位顾客'" color="error" @click="mergeConfirm = true">继续合并</UButton>
-        </ModalActions>
       </template>
-    </UModal>
+    </FormModal>
   </div>
 </template>

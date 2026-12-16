@@ -87,26 +87,27 @@ const confirmLabel = computed(() => {
   return props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认'
 })
 
-const confirming = ref(false)
+const confirmAction = useGuardedAction()
+const { busy: confirming } = confirmAction
 
 async function confirm() {
   if (confirming.value || !canConfirm.value) return
-  confirming.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/confirm_draft', { body: { id: props.draft.id, version: props.draft.version } })
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await confirmAction.run(async () => {
+    try {
+      const { data, error } = await api.POST('/api/ops/confirm_draft', { body: { id: props.draft.id, version: props.draft.version } })
+      if (!data) {
+        toast.add({ title: errorText(error), color: 'error' })
+        return
+      }
+      toast.add({ title: '已确认', color: 'success' })
+      // 确认后让收银台、预约看板这类订阅了相关数据的页面重新取数（#616）。
+      notifyDataChanged(data.changes)
+      void refreshChat()
+    } finally {
+      // 失败也刷新：草稿可能已被别人处理或改过版本。
+      void load()
     }
-    toast.add({ title: '已确认', color: 'success' })
-    // 确认后让收银台、预约看板这类订阅了相关数据的页面重新取数（#616）。
-    notifyDataChanged(data.changes)
-    void refreshChat()
-  } finally {
-    confirming.value = false
-    // 失败也刷新：草稿可能已被别人处理或改过版本。
-    void load()
-  }
+  }, 'hold')
 }
 
 const reject = useModalForm()
@@ -122,20 +123,17 @@ function beginReject() {
 async function saveReject() {
   const reason = rejectReason.value.trim()
   if (!reason) return
-  await reject.save(async (still) => {
-    const { data, error } = await api.POST('/api/ops/reject_draft', { body: { id: current.value.id, reason } })
-    if (!still()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      // 草稿可能已被别人处理，刷新后卡片显示真实状态。
-      void load()
-      return
-    }
-    rejectOpen.value = false
-    toast.add({ title: '已拒绝', color: 'success' })
-    void load()
-    void refreshChat()
-  })
+  await reject.post(
+    () => api.POST('/api/ops/reject_draft', { body: { id: current.value.id, reason } }),
+    () => {
+      rejectOpen.value = false
+      toast.add({ title: '已拒绝', color: 'success' })
+      void refreshChat()
+    },
+    { onSaved: () => void load() }
+  )
+  // 失败时草稿可能已被别人处理，刷新后卡片显示真实状态。
+  if (rejectOpen.value) void load()
 }
 </script>
 
@@ -225,18 +223,21 @@ async function saveReject() {
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />
 
-    <UModal v-model:open="rejectOpen" title="拒绝草稿" :description="heading">
-      <template #body>
-        <UFormField label="原因" required>
-          <UTextarea v-model="rejectReason" :rows="2" autofocus class="w-full" placeholder="例如：顾客改约了" data-testid="reject-reason" />
-        </UFormField>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="rejectOpen = false">
-          <template v-if="!rejectReason.trim()" #leading><span class="text-meta text-muted">先写拒绝原因</span></template>
-          <UButton color="error" :loading="rejecting" :disabled="!rejectReason.trim()" :title="rejectReason.trim() ? undefined : '先写拒绝原因'" data-testid="reject-submit" @click="saveReject">拒绝</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="rejectOpen"
+      title="拒绝草稿"
+      :description="heading"
+      submit-label="拒绝"
+      submit-color="error"
+      submit-testid="reject-submit"
+      :loading="rejecting"
+      :blocked="rejectReason.trim() ? '' : '先写拒绝原因'"
+      @submit="saveReject"
+    >
+      <UFormField label="原因" required>
+        <UTextarea v-model="rejectReason" :rows="2" autofocus class="w-full" placeholder="例如：顾客改约了" data-testid="reject-reason" />
+      </UFormField>
+      <template v-if="!rejectReason.trim()" #leading><span class="text-meta text-muted">先写拒绝原因</span></template>
+    </FormModal>
   </article>
 </template>

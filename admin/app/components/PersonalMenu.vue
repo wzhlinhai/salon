@@ -6,7 +6,6 @@ const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 type AttendanceDay = components['schemas']['AttendanceDay']
 
 const api = useApi()
-const toast = useToast()
 const { me, can } = useMe()
 
 const { punch } = usePunch()
@@ -26,15 +25,12 @@ function openAttendance() {
     attendanceMonth.value = currentMonth()
     attendanceDays.value = []
   })
-  void attendance.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_my_attendance', { body: { month: attendanceMonth.value } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  void attendance.loadPost(
+    () => api.POST('/api/ops/list_my_attendance', { body: { month: attendanceMonth.value } }),
+    (data) => {
+      attendanceDays.value = data.days
     }
-    attendanceDays.value = data.days
-  })
+  )
 }
 
 function openPassword() {

@@ -16,9 +16,9 @@ const api = useApi()
 const toast = useToast()
 const orders = ref<Order[]>([])
 const total = ref(0)
-const loading = ref(false)
 const loadError = ref('')
-const listGuard = useRequestGuard()
+const listAction = useGuardedAction()
+const { busy: loading } = listAction
 
 function failed(error: unknown) {
   if (orders.value.length) toast.add({ title: errorText(error), color: 'error' })
@@ -26,21 +26,19 @@ function failed(error: unknown) {
 }
 
 async function load() {
-  const current = listGuard.next()
-  loading.value = true
   loadError.value = ''
-  try {
-    const { data, error } = await api.POST('/api/ops/list_orders', { body: {} })
-    if (!current()) return
-    if (!data) return failed(error)
-    orders.value = data.items
-    total.value = data.total
-    await props.resolveNames(data.items)
-  } catch (error) {
-    if (current()) failed(error)
-  } finally {
-    if (current()) loading.value = false
-  }
+  await listAction.run(async (current) => {
+    try {
+      const { data, error } = await api.POST('/api/ops/list_orders', { body: {} })
+      if (!current()) return
+      if (!data) return failed(error)
+      orders.value = data.items
+      total.value = data.total
+      await props.resolveNames(data.items)
+    } catch (error) {
+      if (current()) failed(error)
+    }
+  })
 }
 
 watch(() => props.refreshKey, load)
@@ -81,19 +79,18 @@ async function onVoided(order: Order) {
       </button>
     </div>
     <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
-      <ListSkeleton v-if="loading && !orders.length" :rows="3" />
-      <LoadError v-else-if="loadError" title="今日已结订单没读出来" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!orders.length" class="px-3" title="今天还没有结账的单。" hint="结过账的单会列在这里，结错了可以撤单。" />
-      <SettledOrders
-        :orders="orders"
-        :customer-name="customerName"
-        :can-void="canVoid"
-        :can-change-staff="canChangeStaff"
-        :staff-items="staffItems"
-        :staff-name="staffName"
-        @changed="load"
-        @voided="onVoided"
-      />
+      <ListView :loading="loading" :error="loadError" :empty="!orders.length" :rows="3" error-title="今日已结订单没读出来" empty-class="px-3" empty-title="今天还没有结账的单。" empty-hint="结过账的单会列在这里，结错了可以撤单。" @retry="load()">
+        <SettledOrders
+          :orders="orders"
+          :customer-name="customerName"
+          :can-void="canVoid"
+          :can-change-staff="canChangeStaff"
+          :staff-items="staffItems"
+          :staff-name="staffName"
+          @changed="load"
+          @voided="onVoided"
+        />
+      </ListView>
       <p class="flex items-center gap-2 border-t border-default px-3 py-2 text-meta text-muted">
         <span v-if="total > orders.length">只显示最近 {{ orders.length }} 张</span>
         <NuxtLink to="/orders" class="tap-area ms-auto inline-flex items-center underline-offset-2 hover:text-default hover:underline">看全部单据</NuxtLink>

@@ -11,9 +11,9 @@ const api = useApi()
 const toast = useToast()
 const { can } = useMe()
 const items = ref<Collection[]>([])
-const loading = ref(false)
 const loadError = ref('')
-const listGuard = useRequestGuard()
+const listAction = useGuardedAction()
+const { busy: loading } = listAction
 
 const channelNames: Record<string, string> = { cash: '现金', unionpay_register: '银联登记' }
 const statusNames: Record<Status, string> = { pending: '待收', processing: '收款中', succeeded: '已收', failed: '失败', cancelled: '已撤销', refunded: '已退款' }
@@ -24,21 +24,19 @@ const canRefund = (c: Collection) => c.status === 'succeeded'
 
 async function load() {
   if (!open.value || !props.orderId) return
-  const current = listGuard.next()
-  loading.value = true
   loadError.value = ''
   // 登记退款或撤销后，旧行上的操作已经失效，重读失败也不能再让人点一次。
   items.value = []
-  try {
-    const { data, error } = await api.POST('/api/ops/list_collections', { body: { order_id: props.orderId } })
-    if (!current()) return
-    if (data) items.value = data.items
-    else loadError.value = errorText(error)
-  } catch (error) {
-    if (current()) loadError.value = errorText(error)
-  } finally {
-    if (current()) loading.value = false
-  }
+  await listAction.run(async (current) => {
+    try {
+      const { data, error } = await api.POST('/api/ops/list_collections', { body: { order_id: props.orderId! } })
+      if (!current()) return
+      if (data) items.value = data.items
+      else loadError.value = errorText(error)
+    } catch (error) {
+      if (current()) loadError.value = errorText(error)
+    }
+  })
 }
 
 const changeForm = useModalForm()
@@ -51,8 +49,7 @@ const reasonInput = useTemplateRef<{ textareaRef?: HTMLTextAreaElement | null }>
 watch([open, () => props.orderId], ([visible, orderId]) => {
   changeOpen.value = false
   if (!visible || !orderId) {
-    listGuard.invalidate()
-    loading.value = false
+    listAction.invalidate()
     return
   }
   void load()
@@ -73,17 +70,14 @@ async function submitChange() {
   if (!collection) return
   const body = { id: collection.id, reason: reason.value.trim() }
   const path = action.value === 'refund' ? '/api/ops/refund_collection' : '/api/ops/cancel_collection'
-  await changeForm.save(async (current) => {
-    const { data, error } = await api.POST(path, { body })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  await changeForm.post(
+    () => api.POST(path, { body }),
+    async () => {
+      changeOpen.value = false
+      toast.add({ title: action.value === 'refund' ? '已登记退款' : '已撤销这笔收款', color: 'success' })
+      await load()
     }
-    changeOpen.value = false
-    toast.add({ title: action.value === 'refund' ? '已登记退款' : '已撤销这笔收款', color: 'success' })
-    await load()
-  })
+  )
 }
 </script>
 
@@ -101,22 +95,21 @@ async function submitChange() {
       <div v-else class="space-y-4">
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
-          <ListSkeleton v-if="loading" :rows="2" />
-          <LoadError v-else-if="loadError" title="收款记录没读出来" :hint="loadError" @retry="load()" />
-          <EmptyState v-else-if="!items.length" class="px-3" title="这张单没有现金或银联收款记录" />
-          <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
-            <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>{{ channelNames[c.channel] ?? c.channel }}</span>
-              <span class="font-medium tabular-nums">{{ yuanFixed(c.amount) }}</span>
-              <span class="tag" :class="statusTags[c.status]">{{ statusNames[c.status] }}</span>
-              <span class="ms-auto text-meta text-muted tabular-nums">{{ formatStamp(c.updated_at) }}</span>
-            </p>
-            <p v-if="c.external_ref" class="mt-0.5 text-meta text-muted">流水号 {{ c.external_ref }}</p>
-            <div v-if="can('payment.collect') && (canRefund(c) || canCancel(c))" class="mt-1 -mx-2 flex gap-1">
-              <UButton v-if="canRefund(c)" size="sm" color="neutral" variant="ghost" :aria-label="`登记退款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'refund')">登记退款</UButton>
-              <UButton v-if="canCancel(c)" size="sm" color="neutral" variant="ghost" :aria-label="`撤销收款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'cancel')">撤销</UButton>
+          <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="2" error-title="收款记录没读出来" empty-class="px-3" empty-title="这张单没有现金或银联收款记录" @retry="load()">
+            <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
+              <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>{{ channelNames[c.channel] ?? c.channel }}</span>
+                <span class="font-medium tabular-nums">{{ yuanFixed(c.amount) }}</span>
+                <span class="tag" :class="statusTags[c.status]">{{ statusNames[c.status] }}</span>
+                <span class="ms-auto text-meta text-muted tabular-nums">{{ formatStamp(c.updated_at) }}</span>
+              </p>
+              <p v-if="c.external_ref" class="mt-0.5 text-meta text-muted">流水号 {{ c.external_ref }}</p>
+              <div v-if="can('payment.collect') && (canRefund(c) || canCancel(c))" class="mt-1 -mx-2 flex gap-1">
+                <UButton v-if="canRefund(c)" size="sm" color="neutral" variant="ghost" :aria-label="`登记退款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'refund')">登记退款</UButton>
+                <UButton v-if="canCancel(c)" size="sm" color="neutral" variant="ghost" :aria-label="`撤销收款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'cancel')">撤销</UButton>
+              </div>
             </div>
-          </div>
+          </ListView>
         </div>
       </div>
     </template>

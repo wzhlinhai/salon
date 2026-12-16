@@ -20,47 +20,45 @@ const request = computed(() => resultCardRequest(props.card))
 const report = ref<BusinessReport | null>(null)
 const glance = ref<CustomerGlance | null>(null)
 const customers = ref<Customer[] | null>(null)
-const loading = ref(true)
-const guard = useRequestGuard()
+const action = useGuardedAction()
+const { busy: loading } = action
 
 // 卡片换了内容（另一个操作或另一组参数）才重新取；对话每轮重建条目时同一张卡片不重取，已显示的数不闪。
 const cardKey = computed(() => `${props.card.op} ${JSON.stringify(props.card.params)}`)
 
 async function load() {
-  const current = guard.next()
   const asked = request.value
   report.value = null
   glance.value = null
   customers.value = null
   if (!asked) {
-    loading.value = false
+    action.invalidate()
     return
   }
-  loading.value = true
-  try {
-    switch (asked.op) {
-      case 'get_business_report': {
-        const { data } = await api.POST('/api/ops/get_business_report', { body: asked.body })
-        if (current()) report.value = data ?? null
-        break
+  await action.run(async (current) => {
+    try {
+      switch (asked.op) {
+        case 'get_business_report': {
+          const { data } = await api.POST('/api/ops/get_business_report', { body: asked.body })
+          if (current()) report.value = data ?? null
+          break
+        }
+        case 'get_customer': {
+          const data = await loadGlance(asked.body.id)
+          if (current()) glance.value = data
+          break
+        }
+        case 'search_customers': {
+          // 多取一位，才知道是不是不止 LIST_ROWS 位；模型给的条数是它自己翻页用的，卡片不照搬。
+          const { data } = await api.POST('/api/ops/search_customers', { body: { ...asked.body, limit: LIST_ROWS + 1 } })
+          if (current()) customers.value = data?.items ?? null
+          break
+        }
       }
-      case 'get_customer': {
-        const data = await loadGlance(asked.body.id)
-        if (current()) glance.value = data
-        break
-      }
-      case 'search_customers': {
-        // 多取一位，才知道是不是不止 LIST_ROWS 位；模型给的条数是它自己翻页用的，卡片不照搬。
-        const { data } = await api.POST('/api/ops/search_customers', { body: { ...asked.body, limit: LIST_ROWS + 1 } })
-        if (current()) customers.value = data?.items ?? null
-        break
-      }
+    } catch {
+      // 断网等异常：卡片整张不出现，和取不到一样。
     }
-  } catch {
-    // 断网等异常：卡片整张不出现，和取不到一样。
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 watch(cardKey, () => void load(), { immediate: true })

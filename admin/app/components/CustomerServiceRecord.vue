@@ -26,14 +26,14 @@ const form = reactive({
   result: props.item.record?.result ?? '',
   feedback: (props.item.record?.feedback ?? NONE) as Feedback | typeof NONE
 })
-const saving = ref(false)
+const saveAction = useGuardedAction()
+const { busy: saving } = saveAction
 const empty = computed(() => !form.formula.trim() && !form.result.trim() && form.feedback === NONE)
 
 async function save() {
   if (saving.value || empty.value) return
-  saving.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/record_service', {
+  await saveAction.post(
+    () => api.POST('/api/ops/record_service', {
       body: {
         order_id: props.item.order_id,
         order_item_id: props.item.order_item_id,
@@ -41,16 +41,13 @@ async function save() {
         result: form.result.trim() || undefined,
         feedback: form.feedback === NONE ? undefined : form.feedback
       }
-    })
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    toast.add({ title: '已记下', color: 'success' })
-    emit('saved', data)
-  } finally {
-    saving.value = false
-  }
+    }),
+    (data) => {
+      toast.add({ title: '已记下', color: 'success' })
+      emit('saved', data)
+    },
+    'hold'
+  )
 }
 </script>
 

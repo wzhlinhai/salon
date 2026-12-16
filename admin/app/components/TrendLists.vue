@@ -49,13 +49,10 @@ async function add(kind: Kind) {
   if (!name || saving[kind]) return
   saving[kind] = true
   try {
-    const { error: e } = kind === 'keywords'
-      ? await api.POST('/api/ops/add_trend_keywords', { body: { keywords: [name] } })
-      : await api.POST('/api/ops/add_trend_accounts', { body: { names: [name] } })
-    if (e) {
-      toast.add({ title: errorText(e), color: 'error' })
-      return
-    }
+    const { error: e } = await (kind === 'keywords'
+      ? api.POST('/api/ops/add_trend_keywords', { body: { keywords: [name] } })
+      : api.POST('/api/ops/add_trend_accounts', { body: { names: [name] } }))
+    if (e) return void toast.add({ title: errorText(e), color: 'error' })
     if (drafts[kind] === draft) drafts[kind] = ''
     await load()
   } finally {
@@ -69,13 +66,10 @@ async function remove(kind: Kind, row: Row) {
   if (removing.has(row.id)) return
   removing.add(row.id)
   try {
-    const { error: e } = kind === 'keywords'
-      ? await api.POST('/api/ops/delete_trend_keyword', { body: { id: row.id } })
-      : await api.POST('/api/ops/delete_trend_account', { body: { id: row.id } })
-    if (e) {
-      toast.add({ title: errorText(e), color: 'error' })
-      return
-    }
+    const { error: e } = await (kind === 'keywords'
+      ? api.POST('/api/ops/delete_trend_keyword', { body: { id: row.id } })
+      : api.POST('/api/ops/delete_trend_account', { body: { id: row.id } }))
+    if (e) return void toast.add({ title: errorText(e), color: 'error' })
     await load()
   } finally {
     removing.delete(row.id)

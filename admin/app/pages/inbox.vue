@@ -8,7 +8,6 @@ type DraftDetail = components['schemas']['Detail']
 type Draft = components['schemas']['Draft']
 
 const api = useApi()
-const toast = useToast()
 const { drafts, pending, staffName } = useDrafts()
 const { groups, loaded, loadError, load } = useInbox()
 
@@ -36,7 +35,7 @@ const empty = computed(() => {
 // 详情：右侧滑出，显示预览和每次修改。
 const detailOpen = ref(false)
 const detail = ref<DraftDetail | null>(null)
-const detailGuard = useRequestGuard()
+const detailAction = useGuardedAction()
 
 async function openDetail(id: string) {
   detail.value = null
@@ -45,19 +44,19 @@ async function openDetail(id: string) {
 }
 
 async function loadDetail(id: string) {
-  const current = detailGuard.next()
-  const { data, error } = await api.POST('/api/ops/get_draft', { body: { id } })
-  if (!current()) return
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
-    detailOpen.value = false
-    return
-  }
-  detail.value = data
+  await detailAction.post(
+    () => api.POST('/api/ops/get_draft', { body: { id } }),
+    (data) => {
+      detail.value = data
+    },
+    { onError: () => {
+      detailOpen.value = false
+    } }
+  )
 }
 
 watch(detailOpen, (value) => {
-  if (!value) detailGuard.invalidate()
+  if (!value) detailAction.invalidate()
 })
 
 // 列表刷新后，打开着的草稿若被改过或已处理，重取详情：预览和记录跟上，也不会按旧版本确认。
@@ -81,14 +80,7 @@ onMounted(() => load())
 
 <template>
   <div class="space-y-10">
-    <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="!loaded" title="待处理加载失败" :hint="loadError" @retry="load()" />
-    <EmptyState
-      v-else-if="empty"
-      title="没有要处理的事"
-      data-testid="inbox-empty"
-    />
-    <template v-else>
+    <ListView :loading="!loaded && !loadError" :error="!loaded ? loadError : ''" error-title="待处理加载失败" :empty="empty" empty-title="没有要处理的事" empty-testid="inbox-empty" @retry="load()">
       <section v-if="groups.confirm.length" data-testid="inbox-confirm">
         <header class="mb-3 flex items-baseline gap-2">
           <h2 class="text-base font-semibold">待确认</h2>
@@ -135,7 +127,7 @@ onMounted(() => load())
           </li>
         </ul>
       </details>
-    </template>
+    </ListView>
 
     <details v-if="loaded" class="group" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
       <summary class="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">

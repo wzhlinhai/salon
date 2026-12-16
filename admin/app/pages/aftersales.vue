@@ -18,8 +18,8 @@ const { me, can } = useMe()
 const { businessDate, value: settingValue, error: todayError, load: loadToday } = useStoreToday()
 const rows = ref<Aftersale[]>([])
 const loadError = ref('')
-const loading = ref(true)
-const guard = useRequestGuard()
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
 
 // 看板只看近 90 天开的（接口一次最多查 92 天）；待审批一般不会久放，已结的每列取最近 50 张，取满了列头写「50+」。
 // 办售后要挑原单（list_orders、get_order 要开单权限），没有开单权限的只审批，不显示「办售后」。
@@ -46,10 +46,8 @@ async function resolveNames(ids: string[]) {
 }
 
 async function load() {
-  const current = guard.next()
-  loading.value = true
   loadError.value = ''
-  try {
+  await loadAction.run(async (current) => {
     const today = await loadToday()
     if (!current()) return
     if (!today) {
@@ -68,9 +66,7 @@ async function load() {
     await resolveNames(all.map(r => r.order.customer_id))
     if (!current()) return
     rows.value = all
-  } finally {
-    if (current()) loading.value = false
-  }
+  })
 }
 
 function replaceRow(row: Aftersale) {
@@ -105,13 +101,12 @@ const orderError = ref('')
 const orderGuard = useRequestGuard()
 const deductPerformance = ref(false)
 const deductCommission = ref(false)
-const deciding = ref(false)
-const decideGuard = useRequestGuard()
+const decideAction = useGuardedAction()
+const { busy: deciding } = decideAction
 
 async function openDetail(row: Aftersale) {
   // 换一张单时，上一张还没回来的批准、拒绝作废，免得回来把详情换回去。
-  decideGuard.invalidate()
-  deciding.value = false
+  decideAction.invalidate()
   selected.value = row
   detailOpen.value = true
   deductPerformance.value = settingValue('aftersale_deduct_performance') === 'on'
@@ -150,28 +145,30 @@ function orderItems(o: Order) {
   return o.items.filter(i => !i.removed_at)
 }
 
-async function approve() {
+async function decide(
+  call: (row: Aftersale) => Promise<{ data?: Aftersale, error?: unknown }>,
+  onDone: (data: Aftersale, row: Aftersale) => void
+) {
   const row = selected.value
   if (!row || ownPending.value) return
-  const current = decideGuard.next()
-  deciding.value = true
-  try {
-    const refund = isRefundType(row.type)
-    const { data, error } = await api.POST('/api/ops/approve_aftersale', {
-      body: refund ? { id: row.id, deduct_performance: deductPerformance.value, deduct_commission: deductCommission.value } : { id: row.id }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      void refreshRow(row.id)
-      return
-    }
-    replaceRow(data)
-    if (selected.value?.id === row.id) selected.value = data
-    toast.add({ title: refund ? `已批准，退 ${yuan(refundTotal(data))}` : '已批准', color: 'success' })
-  } finally {
-    if (current()) deciding.value = false
-  }
+  await decideAction.post(
+    () => call(row),
+    (data) => {
+      replaceRow(data)
+      if (selected.value?.id === row.id) selected.value = data
+      onDone(data, row)
+    },
+    { onError: () => void refreshRow(row.id) }
+  )
+}
+
+function approve() {
+  return decide(
+    row => api.POST('/api/ops/approve_aftersale', {
+      body: isRefundType(row.type) ? { id: row.id, deduct_performance: deductPerformance.value, deduct_commission: deductCommission.value } : { id: row.id }
+    }),
+    (data, row) => toast.add({ title: isRefundType(row.type) ? `已批准，退 ${yuan(refundTotal(data))}` : '已批准', color: 'success' })
+  )
 }
 
 // 拒绝（样稿 21）：先列拒了以后会怎样，再写一句为什么（选填）。
@@ -183,27 +180,15 @@ function askReject() {
   rejectOpen.value = true
 }
 
-async function reject() {
-  const row = selected.value
-  if (!row || ownPending.value) return
-  const current = decideGuard.next()
-  deciding.value = true
-  try {
-    const note = rejectNote.value.trim()
-    const { data, error } = await api.POST('/api/ops/reject_aftersale', { body: note ? { id: row.id, note } : { id: row.id } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      void refreshRow(row.id)
-      return
+function reject() {
+  const note = rejectNote.value.trim()
+  return decide(
+    row => api.POST('/api/ops/reject_aftersale', { body: note ? { id: row.id, note } : { id: row.id } }),
+    () => {
+      rejectOpen.value = false
+      toast.add({ title: '已拒绝', color: 'success' })
     }
-    rejectOpen.value = false
-    replaceRow(data)
-    if (selected.value?.id === row.id) selected.value = data
-    toast.add({ title: '已拒绝', color: 'success' })
-  } finally {
-    if (current()) deciding.value = false
-  }
+  )
 }
 
 // ---- 办售后 ----
@@ -245,7 +230,7 @@ onMounted(async () => {
     <PageDescriptionTail v-if="businessDate">原单结账后 {{ windowDays }} 天内能办{{ approvalByOther ? '，开单和审批要是两个人' : '' }}。</PageDescriptionTail>
 
     <LoadError v-if="loadError" title="售后单加载失败" :hint="loadError" @retry="load" />
-    <ListSkeleton v-else-if="loading && !rows.length" :rows="4" />
+    <ListSkeleton v-else-if="(loading || !businessDate) && !rows.length" :rows="4" />
     <div v-else class="grid items-start gap-3 md:grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,20rem))]" data-testid="aftersale-board">
       <section
         v-for="lane in lanes"
@@ -366,37 +351,36 @@ onMounted(async () => {
       </template>
     </USlideover>
 
-    <UModal
+    <FormModal
       v-model:open="rejectOpen"
       :title="selected ? `拒绝${customerName(selected.order.customer_id)}这张售后单？` : '拒绝售后单？'"
       :description="selected ? `${aftersaleTypeLabels[selected.type]}${isRefundType(selected.type) ? ` · 退 ${yuan(refundTotal(selected))}` : ''} · 原单 ${shortDate(selected.order.business_date)}` : undefined"
+      :has-body="!!selected"
+      submit-label="拒绝"
+      submit-color="error"
+      submit-testid="reject-confirm"
+      :loading="deciding"
+      @submit="reject"
     >
-      <template #body>
-        <div v-if="selected" class="space-y-5">
-          <div>
-            <p class="mb-1 text-meta text-muted">拒绝后</p>
-            <div class="divide-y divide-default border-b border-default text-sm">
-              <p class="flex items-baseline justify-between gap-4 py-2">
-                <span>{{ isRefundType(selected.type) ? '退款' : aftersaleTypeLabels[selected.type] }}</span>
-                <span class="tabular-nums">{{ isRefundType(selected.type) ? `不退，${yuan(refundTotal(selected))} 不动` : '不做' }}</span>
-              </p>
-              <p class="flex items-baseline justify-between gap-4 py-2"><span>原单业绩和提成</span><span>不扣</span></p>
-            </div>
+      <template v-if="selected">
+        <div>
+          <p class="mb-1 text-meta text-muted">拒绝后</p>
+          <div class="divide-y divide-default border-b border-default text-sm">
+            <p class="flex items-baseline justify-between gap-4 py-2">
+              <span>{{ isRefundType(selected.type) ? '退款' : aftersaleTypeLabels[selected.type] }}</span>
+              <span class="tabular-nums">{{ isRefundType(selected.type) ? `不退，${yuan(refundTotal(selected))} 不动` : '不做' }}</span>
+            </p>
+            <p class="flex items-baseline justify-between gap-4 py-2"><span>原单业绩和提成</span><span>不扣</span></p>
           </div>
-          <UFormField label="拒绝原因" hint="选填">
-            <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="比如：已经重做过了" class="w-full" data-testid="reject-note" />
-          </UFormField>
         </div>
+        <UFormField label="拒绝原因" hint="选填">
+          <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="比如：已经重做过了" class="w-full" data-testid="reject-note" />
+        </UFormField>
       </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="rejectOpen = false">
-          <template #leading>
-            <span class="text-meta text-muted">拒绝后不能撤回，处理记录中会记下操作人</span>
-          </template>
-          <UButton color="error" :loading="deciding" data-testid="reject-confirm" @click="reject">拒绝</UButton>
-        </ModalActions>
+      <template #leading>
+        <span class="text-meta text-muted">拒绝后不能撤回，处理记录中会记下操作人</span>
       </template>
-    </UModal>
+    </FormModal>
 
     <AftersaleCreateModal
       v-if="businessDate"

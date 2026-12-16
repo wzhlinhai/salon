@@ -21,15 +21,12 @@ function start(target: Queue) {
     order.value = [...target.members].sort((a, b) => a.sort_order - b.sort_order).map(m => ({ id: m.staff.id, name: m.staff.name }))
     options.value = []
   })
-  form.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_staff_options', { body: {} })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  void form.loadPost(
+    () => api.POST('/api/ops/list_staff_options', { body: {} }),
+    (data) => {
+      options.value = data.staff.filter(s => s.active)
     }
-    options.value = data.staff.filter(s => s.active)
-  })
+  )
 }
 
 defineExpose({ start })
@@ -51,58 +48,56 @@ function move(index: number, step: number) {
 function save() {
   const target = queue.value
   if (!target) return
-  form.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/set_queue_members', { body: { queue_id: target.id, staff_ids: order.value.map(m => m.id) } })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  void form.post(
+    () => api.POST('/api/ops/set_queue_members', { body: { queue_id: target.id, staff_ids: order.value.map(m => m.id) } }),
+    (data) => {
+      toast.add({ title: '已保存成员和顺序', color: 'success' })
+      emit('saved', data)
+      form.open.value = false
     }
-    toast.add({ title: '已保存成员和顺序', color: 'success' })
-    emit('saved', data)
-    form.open.value = false
-  })
+  )
 }
 </script>
 
 <template>
-  <UModal v-model:open="form.open.value" :title="`${queue?.name ?? ''}的成员和顺序`" description="右边的顺序是每天的默认顺序。" :ui="{ content: 'sm:max-w-2xl' }">
-    <template #body>
-      <ListSkeleton v-if="form.loading.value" :rows="4" />
-      <template v-else>
-        <div class="grid gap-6 sm:grid-cols-2">
-          <fieldset>
-            <legend class="mb-2 text-meta text-muted">在职员工</legend>
-            <div class="flex flex-col gap-2" data-testid="member-options">
-              <UCheckbox
-                v-for="s in options"
-                :key="s.id"
-                :model-value="chosen.has(s.id)"
-                :label="s.name"
-                @update:model-value="v => toggle(s, v)"
-              />
-            </div>
-          </fieldset>
-          <div>
-            <p class="mb-2 text-meta text-muted">默认顺序</p>
-            <ol v-if="order.length" class="divide-y divide-default border-y border-default" data-testid="member-order">
-              <li v-for="(m, i) in order" :key="m.id" class="flex items-center gap-2 py-2">
-                <span class="w-5 text-end text-meta text-dimmed tabular-nums">{{ i + 1 }}</span>
-                <PersonAvatar :name="m.name" />
-                <span class="min-w-0 flex-1 truncate">{{ m.name }}</span>
-                <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-up" :aria-label="`${m.name} 上移`" :disabled="i === 0" @click="move(i, -1)" />
-                <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-down" :aria-label="`${m.name} 下移`" :disabled="i === order.length - 1" @click="move(i, 1)" />
-              </li>
-            </ol>
-            <EmptyState v-else title="还没有成员，从左边勾选。" />
-          </div>
+  <FormModal
+    v-model:open="form.open.value"
+    :title="`${queue?.name ?? ''}的成员和顺序`"
+    description="右边的顺序是每天的默认顺序。"
+    :ui="{ content: 'sm:max-w-2xl' }"
+    body-class=""
+    submit-label="保存"
+    :loading="form.saving.value"
+    :disabled="form.loading.value"
+    @submit="save"
+  >
+    <ListSkeleton v-if="form.loading.value" :rows="4" />
+    <div v-else class="grid gap-6 sm:grid-cols-2">
+      <fieldset>
+        <legend class="mb-2 text-meta text-muted">在职员工</legend>
+        <div class="flex flex-col gap-2" data-testid="member-options">
+          <UCheckbox
+            v-for="s in options"
+            :key="s.id"
+            :model-value="chosen.has(s.id)"
+            :label="s.name"
+            @update:model-value="v => toggle(s, v)"
+          />
         </div>
-      </template>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="form.open.value = false">
-        <UButton :loading="form.saving.value" :disabled="form.loading.value" @click="save">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+      </fieldset>
+      <div>
+        <p class="mb-2 text-meta text-muted">默认顺序</p>
+        <ol v-if="order.length" class="divide-y divide-default border-y border-default" data-testid="member-order">
+          <li v-for="(m, i) in order" :key="m.id" class="flex items-center gap-2 py-2">
+            <span class="w-5 text-end text-meta text-dimmed tabular-nums">{{ i + 1 }}</span>
+            <PersonAvatar :name="m.name" />
+            <span class="min-w-0 flex-1 truncate">{{ m.name }}</span>
+            <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-up" :aria-label="`${m.name} 上移`" :disabled="i === 0" @click="move(i, -1)" />
+            <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-down" :aria-label="`${m.name} 下移`" :disabled="i === order.length - 1" @click="move(i, 1)" />
+          </li>
+        </ol>
+        <EmptyState v-else title="还没有成员，从左边勾选。" />
+      </div>
+    </div>
+  </FormModal>
 </template>

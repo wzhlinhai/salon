@@ -33,7 +33,8 @@ const draft = ref('')
 // 常驻规矩的原文；没有时为空，那一节不显示。
 const core = ref('')
 const rules = computed(() => coreRules(core.value))
-const saving = ref(false)
+const saveAction = useGuardedAction()
+const { busy: saving } = saveAction
 const guard = useRequestGuard()
 const filesGuard = useRequestGuard()
 
@@ -111,21 +112,15 @@ onMounted(() => {
 
 async function save() {
   if (saving.value || !dirty.value || tooLong.value) return
-  saving.value = true
   const current = guard.hold()
-  try {
+  await saveAction.run(async () => {
     const { data, error } = await api.POST('/api/ops/set_ai_instructions', { body: { scope: scope.value, content: draft.value } })
     if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
+    if (!data) return void toast.add({ title: errorText(error), color: 'error' })
     saved.value = data.content
     draft.value = data.content
     toast.add({ title: data.exists ? '已保存，AI 下次做事就按这个来' : '已清空规矩' })
-  } finally {
-    saving.value = false
-  }
+  }, 'hold')
 }
 
 async function toggle(file: MemoryFile, event: Event) {
@@ -135,10 +130,7 @@ async function toggle(file: MemoryFile, event: Event) {
   try {
     const { data, error } = await api.POST('/api/ops/get_ai_memory_file', { body: { scope: scope.value, path: file.path } })
     if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
+    if (!data) return void toast.add({ title: errorText(error), color: 'error' })
     contents.value[file.path] = data.content
   } finally {
     reading.value[file.path] = false
@@ -146,13 +138,9 @@ async function toggle(file: MemoryFile, event: Event) {
 }
 
 // 列表上显示正文第一行；读不到时退回按文件名叫。
-function fileTitle(file: MemoryFile) {
-  return file.title || memoryFileLabel(file.path)
-}
-
-function editable(file: MemoryFile) {
-  return file.path.startsWith('notes/')
-}
+const fileTitle = (file: { title?: string | null, path: string }) => file.title || memoryFileLabel(file.path)
+const editable = (file: MemoryFile) => file.path.startsWith('notes/')
+const deletable = (file: MemoryFile) => file.path.startsWith('notes/') || file.path.startsWith('progress/')
 
 const kindItems = MEMORY_WRITABLE_KINDS.map(value => ({ label: MEMORY_KIND_LABELS[value]!, value }))
 
@@ -187,24 +175,17 @@ function openEdit(file: MemoryFile) {
 async function saveNote() {
   if (!noteContent.value.trim() || noteTooLong.value) return
   const path = notePath.value || newNotePath()
-  await writing.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/write_ai_memory_note', {
+  await writing.post(
+    () => api.POST('/api/ops/write_ai_memory_note', {
       body: { scope: scope.value, path, kind: noteKind.value, durable: noteDurable.value, content: noteContent.value }
-    })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+    }),
+    (data) => {
+      contents.value[path] = data.content
+      void loadFiles()
+      writeOpen.value = false
+      toast.add({ title: notePath.value ? '已改好，AI 以后按改过的来' : '已记下，AI 用得上时会看' })
     }
-    contents.value[path] = data.content
-    void loadFiles()
-    writeOpen.value = false
-    toast.add({ title: notePath.value ? '已改好，AI 以后按改过的来' : '已记下，AI 用得上时会看' })
-  })
-}
-
-function deletable(file: MemoryFile) {
-  return file.path.startsWith('notes/') || file.path.startsWith('progress/')
+  )
 }
 
 // 以前的样子（#549）：哪份文件的版本弹窗开着。
@@ -266,9 +247,7 @@ function toggleDeleted(event: Event) {
   }
 }
 
-function deletedTitle(file: DeletedFile) {
-  return file.title || memoryFileLabel(file.path)
-}
+const deletedTitle = fileTitle
 
 const deletion = useModalForm()
 const { open: deleteOpen, saving: deleting } = deletion
@@ -282,20 +261,21 @@ function askDelete(file: MemoryFile) {
 
 async function remove() {
   const path = target.value!.path
-  await deletion.save(async (current) => {
-    const { error } = await api.POST('/api/ops/delete_ai_memory_file', { body: { scope: scope.value, path } })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+  await deletion.post(
+    () => api.POST('/api/ops/delete_ai_memory_file', { body: { scope: scope.value, path } }),
+    () => {
+      deleteOpen.value = false
+      toast.add({ title: '已删除，AI 不再参考这条记忆' })
+    },
+    {
+      onSaved: () => {
+        const { [path]: _, ...rest } = contents.value
+        contents.value = rest
+        void loadFiles()
+        if (deletedOpen.value) void loadDeleted()
+      }
     }
-    const { [path]: _, ...rest } = contents.value
-    contents.value = rest
-    void loadFiles()
-    if (deletedOpen.value) void loadDeleted()
-    if (!current()) return
-    deleteOpen.value = false
-    toast.add({ title: '已删除，AI 不再参考这条记忆' })
-  })
+  )
 }
 </script>
 
@@ -384,16 +364,15 @@ async function remove() {
             <h2 class="sec my-0!">已删除（可恢复）</h2>
           </summary>
           <div class="mt-2">
-            <LoadError v-if="deletedError" title="已删除的记忆加载失败" :hint="deletedError" @retry="loadDeleted()" />
-            <ListSkeleton v-else-if="!deleted" />
-            <EmptyState v-else-if="!deleted.length" title="没有已删除的记忆。" />
-            <ul v-else class="divide-y divide-default border-y border-default">
-              <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
-                <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
-                <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
-                <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
-              </li>
-            </ul>
+            <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="没有已删除的记忆。" @retry="loadDeleted()">
+              <ul class="divide-y divide-default border-y border-default">
+                <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
+                  <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
+                  <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
+                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
+                </li>
+              </ul>
+            </ListView>
           </div>
         </details>
       </section>
@@ -401,31 +380,35 @@ async function remove() {
 
     <AiMemoryHistory v-model:open="historyOpen" :scope="scope" :path="historyPath" :title="historyTitle" @restored="restored" />
 
-    <UModal v-model:open="writeOpen" :title="notePath ? '编辑记忆' : '新建记忆'" :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'">
-      <template #body>
-        <div class="space-y-4">
-          <UFormField label="类型"><USelect v-model="noteKind" aria-label="类型" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
-          <UFormField label="内容" help="不写手机号，顾客写编号">
-            <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
-          </UFormField>
-          <USwitch v-model="noteDurable" label="长期保留" description="关闭则为临时记忆，整理时可能被清理。" data-testid="memory-note-durable" />
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="writeOpen = false">
-          <template v-if="noteTooLong" #leading><span class="text-meta text-error">内容过长，请精简后保存</span></template>
-          <template v-else-if="!noteContent.trim()" #leading><span class="text-meta text-muted">先写内容</span></template>
-          <UButton :disabled="!noteContent.trim() || noteTooLong" :title="noteTooLong ? '内容过长，请精简后保存' : (noteContent.trim() ? undefined : '请填写内容')" :loading="writeSaving" data-testid="memory-note-save" @click="saveNote">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="writeOpen"
+      :title="notePath ? '编辑记忆' : '新建记忆'"
+      :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'"
+      body-class="space-y-4"
+      submit-label="保存"
+      submit-testid="memory-note-save"
+      :loading="writeSaving"
+      :disabled="!noteContent.trim() || noteTooLong"
+      :blocked="noteTooLong ? '内容过长，请精简后保存' : (noteContent.trim() ? '' : '先写内容')"
+      @submit="saveNote"
+    >
+      <UFormField label="类型"><USelect v-model="noteKind" aria-label="类型" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
+      <UFormField label="内容" help="不写手机号，顾客写编号">
+        <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
+      </UFormField>
+      <USwitch v-model="noteDurable" label="长期保留" description="关闭则为临时记忆，整理时可能被清理。" data-testid="memory-note-durable" />
+      <template v-if="noteTooLong" #leading><span class="text-meta text-error">内容过长，请精简后保存</span></template>
+    </FormModal>
 
-    <UModal v-model:open="deleteOpen" :title="`删除「${target ? fileTitle(target) : ''}」？`" description="AI 将不再参考这条记忆。删除后可在下方「已删除」中恢复。">
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="deleteOpen = false">
-          <UButton color="error" :loading="deleting" data-testid="memory-delete-confirm" @click="remove">删除</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal
+      v-model:open="deleteOpen"
+      :title="`删除「${target ? fileTitle(target) : ''}」？`"
+      description="AI 将不再参考这条记忆。删除后可在下方「已删除」中恢复。"
+      submit-label="删除"
+      submit-color="error"
+      submit-testid="memory-delete-confirm"
+      :loading="deleting"
+      @submit="remove"
+    />
   </div>
 </template>

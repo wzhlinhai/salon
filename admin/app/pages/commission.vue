@@ -30,9 +30,9 @@ const { businessDate: today, error: todayError, load: loadToday } = useStoreToda
 const inForce = ref<number>()
 const selected = ref<number>()
 const detail = ref<View>()
-const detailLoading = ref(false)
+const detailAction = useGuardedAction()
+const { busy: detailLoading } = detailAction
 let selectionRevision = 0
-const detailGuard = useRequestGuard()
 const todayGuard = useRequestGuard()
 const versions = useCursorList(async (beforeId) => {
   const { data, error } = await api.POST('/api/ops/list_commission_scheme_versions', { body: { before_version: beforeId ? Number(beforeId) : undefined, limit: LOG_PAGE_SIZE } })
@@ -46,16 +46,12 @@ async function selectVersion(version: number) {
   selectionRevision++
   selected.value = version
   detail.value = undefined
-  const current = detailGuard.next()
-  detailLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/get_commission_scheme', { body: { version } })
-    if (!current()) return
-    if (data) detail.value = data
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) detailLoading.value = false
-  }
+  await detailAction.post(
+    () => api.POST('/api/ops/get_commission_scheme', { body: { version } }),
+    (data) => {
+      detail.value = data
+    }
+  )
 }
 
 async function reload(version?: number) {
@@ -93,7 +89,6 @@ const effectiveFrom = ref('')
 const minDate = ref('')
 const positions = ref<Schema['Ref'][]>([])
 const categories = ref<Schema['ItemCategoryRef'][]>([])
-const categoryLoading = ref(false)
 const staff = ref<Schema['StaffOption'][]>([])
 const items = ref<Schema['Item'][]>([])
 const rules = ref<RuleForm[]>([])
@@ -143,21 +138,21 @@ async function edit() {
     rules.value = []
     overrides.value = []
     excludedStaff.value = []
-    categoryLoading.value = false
   })
   await editor.load(async (current) => {
-    const [p, s, i, latest] = await Promise.all([
+    const [p, s, i, latest, cat] = await Promise.all([
       api.POST('/api/ops/list_positions', { body: {} }), api.POST('/api/ops/list_staff_options', { body: {} }),
-      api.POST('/api/ops/list_items', { body: {} }), api.POST('/api/ops/list_commission_scheme_versions', { body: { limit: 1 } })
+      api.POST('/api/ops/list_items', { body: {} }), api.POST('/api/ops/list_commission_scheme_versions', { body: { limit: 1 } }),
+      api.POST('/api/ops/list_item_categories', { body: {} })
     ])
     if (!current()) return
-    for (const result of [p, s, i, latest]) {
+    for (const result of [p, s, i, latest, cat]) {
       if (result.error) {
         toast.add({ title: errorText(result.error), color: 'error' })
         return
       }
     }
-    if (!(await loadCategories(current))) return
+    categories.value = [...(cat.data?.items ?? [])]
     const last = latest.data?.versions[0]
     const response = last ? await api.POST('/api/ops/get_commission_scheme', { body: { version: last.version } }) : undefined
     if (!current()) return
@@ -202,22 +197,6 @@ async function edit() {
   })
 }
 
-async function loadCategories(current: () => boolean): Promise<boolean> {
-  categoryLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_item_categories', { body: {} })
-    if (!current()) return false
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return false
-    }
-    categories.value = [...data.items]
-    return true
-  } finally {
-    if (current()) categoryLoading.value = false
-  }
-}
-
 function payloadValue(value: CommissionValue): Cell {
   if (value.kind === 'tiers') return { tiers: { mode: value.mode, levels: value.levels.map(l => ({ from: String(l.from), percent: String(l.percent) })) } }
   if (value.kind === 'none') return {}
@@ -225,26 +204,25 @@ function payloadValue(value: CommissionValue): Cell {
 }
 
 async function save() {
-  await editor.save(async (current) => {
-    const scheme: Schema['CommissionScheme'] = {
-      rules: rules.value.filter(r => r.enabled).map(r => ({
-        source: r.source, base: r.source === 'item' ? r.base : 'performance',
-        by_position: r.by_position, by_designated: r.by_designated, by_member: r.by_member,
-        cells: r.cells.filter(c => c.value.kind !== 'none').map(c => ({ ...c.dimensions, ...payloadValue(c.value) }))
-      })),
-      overrides: overrides.value.map(o => o.target === 'position_category'
-        ? { source: o.source, position_id: o.position_id === '__all__' ? undefined : o.position_id, category_id: o.category_id === '__all__' ? undefined : o.category_id, ...payloadValue(o.value) }
-        : { source: o.source, staff_id: o.staff_id === '__all__' ? undefined : o.staff_id, item_id: o.source === 'sale' || o.item_id === '__all__' ? undefined : o.item_id, ...payloadValue(o.value) }),
-      excluded_staff: excludedStaff.value
-    }
-    const { data, error } = await api.POST('/api/ops/save_commission_scheme', { body: { effective_from: effectiveFrom.value, scheme } })
-    if (!current()) return
-    if (data) {
+  const scheme: Schema['CommissionScheme'] = {
+    rules: rules.value.filter(r => r.enabled).map(r => ({
+      source: r.source, base: r.source === 'item' ? r.base : 'performance',
+      by_position: r.by_position, by_designated: r.by_designated, by_member: r.by_member,
+      cells: r.cells.filter(c => c.value.kind !== 'none').map(c => ({ ...c.dimensions, ...payloadValue(c.value) }))
+    })),
+    overrides: overrides.value.map(o => o.target === 'position_category'
+      ? { source: o.source, position_id: o.position_id === '__all__' ? undefined : o.position_id, category_id: o.category_id === '__all__' ? undefined : o.category_id, ...payloadValue(o.value) }
+      : { source: o.source, staff_id: o.staff_id === '__all__' ? undefined : o.staff_id, item_id: o.source === 'sale' || o.item_id === '__all__' ? undefined : o.item_id, ...payloadValue(o.value) }),
+    excluded_staff: excludedStaff.value
+  }
+  await editor.post(
+    () => api.POST('/api/ops/save_commission_scheme', { body: { effective_from: effectiveFrom.value, scheme } }),
+    async (data) => {
       toast.add({ title: `已保存版本 ${data.version}，${data.effective_from} 起执行`, color: 'success' })
       open.value = false
       await reload(data.version)
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 function changeTarget(o: OverrideForm) {
@@ -352,55 +330,57 @@ function changeSource(o: OverrideForm) {
         </div>
       </div>
     </section>
-    <UModal v-model:open="open" :title="creating ? '新建提成方案' : '修改提成方案'" :ui="{ content: 'sm:max-w-5xl' }">
-      <template #body>
-        <ListSkeleton v-if="loading || categoryLoading" :rows="2" />
-        <div v-if="ready" class="space-y-5">
-          <UFormField label="生效日期" help="同一天保存多次，取最后一次。" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
-          <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 rounded-card bg-side p-4">
-            <USwitch v-model="rule.enabled" :label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
-            <template v-if="rule.enabled">
-              <UFormField label="计提基数"><USelect v-if="rule.source === 'item'" v-model="rule.base" :items="bases" /><span v-else>业绩</span></UFormField>
-              <div v-if="rule.source !== 'sale'" class="flex flex-wrap gap-4">
-                <USwitch v-model="rule.by_position" label="按岗位" @update:model-value="rebuild(rule)" />
-                <USwitch v-model="rule.by_designated" label="按指定或非指定" @update:model-value="rebuild(rule)" />
-                <USwitch v-model="rule.by_member" label="按会员或散客" @update:model-value="rebuild(rule)" />
-              </div>
-              <p class="text-sm text-muted">每个格子填比例、固定金额或阶梯，未填的格子不计提成。</p>
-              <div v-for="cell in rule.cells" :key="cell.key" data-testid="rule-cell" :data-position="cell.dimensions.position_id" class="space-y-2 border-t border-default py-3">
-                <p>{{ [positions.find(p => p.id === cell.dimensions.position_id)?.name, rule.by_designated ? (cell.dimensions.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.dimensions.member ? '会员' : '散客') : ''].filter(Boolean).join(' · ') || '全部' }}</p>
-                <CommissionValueEditor v-model="cell.value" tiers />
-              </div>
-            </template>
-          </section>
-          <section class="space-y-3">
-            <h3 class="font-medium">覆盖比例</h3>
-            <p class="text-sm text-muted">覆盖比例是比例或固定金额，不带阶梯；项目覆盖和岗位 × 类别覆盖只作用于项目业绩和耗卡业绩。</p>
-            <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
-              <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
-              <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
-              <template v-if="o.target === 'position_category'">
-                <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '选岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
-                <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '选类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
-              </template>
-              <template v-else>
-                <UFormField label="员工"><USelect v-model="o.staff_id" :items="[{ label: '全部员工', value: '__all__' }, ...staffOptions]" /></UFormField>
-                <UFormField v-if="o.source !== 'sale'" label="项目"><USelect v-model="o.item_id" :items="[{ label: '全部项目', value: '__all__' }, ...items.map(i => ({ label: i.name, value: i.id }))]" /></UFormField>
-              </template>
-              <CommissionValueEditor v-model="o.value" />
-              <UButton variant="ghost" @click="overrides.splice(index, 1)">删除覆盖</UButton>
+    <FormModal
+      v-model:open="open"
+      :title="creating ? '新建提成方案' : '修改提成方案'"
+      :ui="{ content: 'sm:max-w-5xl' }"
+      body-class=""
+      submit-label="保存"
+      :loading="saving"
+      :disabled="loading || !ready"
+      :blocked="!loading && !ready ? '方案加载失败，请关闭后重试' : ''"
+      @submit="save"
+    >
+      <ListSkeleton v-if="loading" :rows="2" />
+      <div v-if="ready" class="space-y-5">
+        <UFormField label="生效日期" help="同一天保存多次，取最后一次。" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
+        <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 rounded-card bg-side p-4">
+          <USwitch v-model="rule.enabled" :label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
+          <template v-if="rule.enabled">
+            <UFormField label="计提基数"><USelect v-if="rule.source === 'item'" v-model="rule.base" :items="bases" /><span v-else>业绩</span></UFormField>
+            <div v-if="rule.source !== 'sale'" class="flex flex-wrap gap-4">
+              <USwitch v-model="rule.by_position" label="按岗位" @update:model-value="rebuild(rule)" />
+              <USwitch v-model="rule.by_designated" label="按指定或非指定" @update:model-value="rebuild(rule)" />
+              <USwitch v-model="rule.by_member" label="按会员或散客" @update:model-value="rebuild(rule)" />
             </div>
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="addOverride">添加覆盖</UButton>
-          </section>
-          <UFormField label="不计提成的员工"><USelect v-model="excludedStaff" multiple :items="staffOptions" class="w-full" /></UFormField>
-        </div>
-      </template>
-      <template #footer>
-        <ModalActions @cancel="open = false">
-          <template v-if="!loading && !ready" #leading><span class="text-meta text-muted">方案加载失败，请关闭后重试</span></template>
-          <UButton :loading="saving" :disabled="loading || !ready" :title="!loading && !ready ? '方案加载失败，请关闭后重试' : undefined" @click="save">保存</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+            <p class="text-sm text-muted">每个格子填比例、固定金额或阶梯，未填的格子不计提成。</p>
+            <div v-for="cell in rule.cells" :key="cell.key" data-testid="rule-cell" :data-position="cell.dimensions.position_id" class="space-y-2 border-t border-default py-3">
+              <p>{{ [positions.find(p => p.id === cell.dimensions.position_id)?.name, rule.by_designated ? (cell.dimensions.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.dimensions.member ? '会员' : '散客') : ''].filter(Boolean).join(' · ') || '全部' }}</p>
+              <CommissionValueEditor v-model="cell.value" tiers />
+            </div>
+          </template>
+        </section>
+        <section class="space-y-3">
+          <h3 class="font-medium">覆盖比例</h3>
+          <p class="text-sm text-muted">覆盖比例是比例或固定金额，不带阶梯；项目覆盖和岗位 × 类别覆盖只作用于项目业绩和耗卡业绩。</p>
+          <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
+            <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
+            <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
+            <template v-if="o.target === 'position_category'">
+              <UFormField label="岗位"><USelect v-model="o.position_id" :items="[{ label: '选岗位', value: '__all__' }, ...positions.map(p => ({ label: p.name, value: p.id }))]" /></UFormField>
+              <UFormField label="类别"><USelect v-model="o.category_id" :items="[{ label: '选类别', value: '__all__' }, ...categoryOptions]" /></UFormField>
+            </template>
+            <template v-else>
+              <UFormField label="员工"><USelect v-model="o.staff_id" :items="[{ label: '全部员工', value: '__all__' }, ...staffOptions]" /></UFormField>
+              <UFormField v-if="o.source !== 'sale'" label="项目"><USelect v-model="o.item_id" :items="[{ label: '全部项目', value: '__all__' }, ...items.map(i => ({ label: i.name, value: i.id }))]" /></UFormField>
+            </template>
+            <CommissionValueEditor v-model="o.value" />
+            <UButton variant="ghost" @click="overrides.splice(index, 1)">删除覆盖</UButton>
+          </div>
+          <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="addOverride">添加覆盖</UButton>
+        </section>
+        <UFormField label="不计提成的员工"><USelect v-model="excludedStaff" multiple :items="staffOptions" class="w-full" /></UFormField>
+      </div>
+    </FormModal>
   </div>
 </template>

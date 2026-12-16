@@ -11,21 +11,17 @@ const { can } = useMe()
 type CustomerCard = components['schemas']['Card']
 type Payment = components['schemas']['Payment']
 const cardCards = ref<CustomerCard[]>([])
-const cardLoading = ref(false)
-const cardListGuard = useRequestGuard()
+const cardListAction = useGuardedAction()
+const { busy: cardLoading } = cardListAction
 
 async function cardLoad() {
   const id = props.id
-  const current = cardListGuard.next()
-  cardLoading.value = true
-  try {
-    const { data, error } = await api.POST('/api/ops/list_customer_cards', { body: { customer_id: id } })
-    if (!current()) return
-    if (data) cardCards.value = data.items
-    else toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) cardLoading.value = false
-  }
+  await cardListAction.post(
+    () => api.POST('/api/ops/list_customer_cards', { body: { customer_id: id } }),
+    (data) => {
+      cardCards.value = data.items
+    }
+  )
 }
 
 // 开卡、充值弹窗和收银结账时共用（CardSellModal）。
@@ -35,52 +31,42 @@ function cardEdit(card: CustomerCard | null) {
   void sell.value?.begin(props.id, card)
 }
 
-const pointsCard = ref('')
-const cardPoints = useCursorList(async (beforeId) => {
-  const { data, error } = await api.POST('/api/ops/list_card_points', { body: { card_id: pointsCard.value, before_id: beforeId } })
-  return { data: data?.entries, error }
-})
+type LedgerKind = 'upgrades' | 'points' | 'counts' | 'adjustments' | 'ledger'
+const ledgerKind = ref<LedgerKind | ''>('')
+const ledgerCard = ref('')
 
-function showPoints(id: string) {
-  closeLedgers()
-  pointsCard.value = id
-  cardPoints.reload()
+function cardCursor<T extends { id: string }>(
+  fetch: (body: { card_id: string, before_id?: string }) => Promise<{ data?: { entries: T[] }, error?: unknown }>
+) {
+  return useCursorList<T>(async (beforeId) => {
+    const { data, error } = await fetch({ card_id: ledgerCard.value, before_id: beforeId })
+    return { data: data?.entries, error }
+  })
 }
 
-const cardLedgerCard = ref('')
-const cardLedger = useCursorList(async (beforeId) => {
-  const { data, error } = await api.POST('/api/ops/list_card_ledger', { body: { card_id: cardLedgerCard.value, before_id: beforeId } })
-  return { data: data?.entries, error }
-})
+const cardPoints = cardCursor(body => api.POST('/api/ops/list_card_points', { body }))
+const cardLedger = cardCursor(body => api.POST('/api/ops/list_card_ledger', { body }))
+const cardCounts = cardCursor(body => api.POST('/api/ops/list_card_counts', { body }))
+const adjustments = cardCursor(body => api.POST('/api/ops/list_card_adjustments', { body }))
+const upgrades = cardCursor(body => api.POST('/api/ops/list_card_upgrades', { body }))
 
-function cardShowLedger(id: string) {
-  closeLedgers()
-  cardLedgerCard.value = id
-  cardLedger.reload()
+const ledgerLists = { upgrades, points: cardPoints, counts: cardCounts, adjustments, ledger: cardLedger }
+
+function showLedger(kind: LedgerKind, id: string) {
+  ledgerKind.value = kind
+  ledgerCard.value = id
+  ledgerLists[kind].reload()
 }
 
-const countCard = ref('')
-const cardCounts = useCursorList(async (beforeId) => {
-  const { data, error } = await api.POST('/api/ops/list_card_counts', { body: { card_id: countCard.value, before_id: beforeId } })
-  return { data: data?.entries, error }
-})
-
-function showCounts(id: string) {
-  closeLedgers()
-  countCard.value = id
-  cardCounts.reload()
+function closeLedgers() {
+  ledgerKind.value = ''
+  ledgerCard.value = ''
 }
 
-const adjustmentCard = ref('')
-const adjustments = useCursorList(async (beforeId) => {
-  const { data, error } = await api.POST('/api/ops/list_card_adjustments', { body: { card_id: adjustmentCard.value, before_id: beforeId } })
-  return { data: data?.entries, error }
-})
-
-function showAdjustments(id: string) {
-  closeLedgers()
-  adjustmentCard.value = id
-  adjustments.reload()
+function saveCardModal<R extends { data?: unknown, error?: unknown }>(form: ReturnType<typeof useModalForm>, call: () => Promise<R>) {
+  return form.post(call, () => {
+    form.open.value = false
+  }, { onSaved: () => refreshCards() })
 }
 
 const adjustForm = useModalForm()
@@ -123,14 +109,13 @@ async function editAdjustment(card: CustomerCard) {
     adjustReason.value = ''
     adjustTypes.value = []
   })
-  await adjustForm.load(async (current) => {
-    const { data, error } = await api.POST('/api/ops/list_card_types', { body: {} })
-    if (!current()) return
-    if (data) {
+  await adjustForm.loadPost(
+    () => api.POST('/api/ops/list_card_types', { body: {} }),
+    (data) => {
       const kind = data.items.find(t => t.id === card.card_type_id)?.kind
       adjustTypes.value = data.items.filter(t => t.id === card.card_type_id || (t.active && t.kind === kind))
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+    }
+  )
 }
 
 async function saveAdjustment() {
@@ -153,31 +138,10 @@ async function saveAdjustment() {
   const expires = adjustUnlimited.value ? null : adjustExpires.value
   if (expires !== (card.expires_on || null)) body.expiry = { expires_on: expires }
   if (adjustType.value !== card.card_type_id) body.card_type_id = adjustType.value
-  await adjustForm.save(async (current) => {
-    const { data, error } = await api.POST('/api/ops/adjust_card', { body })
-    if (!current()) {
-      if (data) await refreshCards()
-      return
-    }
-    if (data) {
-      adjustModal.value = false
-      await refreshCards()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+  await saveCardModal(adjustForm, () => api.POST('/api/ops/adjust_card', { body }))
 }
 
 // 升级与转余额
-const upgradeCardID = ref('')
-const upgrades = useCursorList(async (beforeId) => {
-  const { data, error } = await api.POST('/api/ops/list_card_upgrades', { body: { card_id: upgradeCardID.value, before_id: beforeId } })
-  return { data: data?.entries, error }
-})
-
-function showUpgrades(id: string) {
-  closeLedgers()
-  upgradeCardID.value = id
-  upgrades.reload()
-}
 
 const balanceForm = useModalForm()
 const { open: balanceOpen, loading: balanceLoading, saving: balanceSaving } = balanceForm
@@ -239,19 +203,9 @@ async function saveBalance() {
   const card = balanceCard.value
   if (!card) return
   const amounts = { principal: balancePrincipal.value, bonus: balanceBonus.value }
-  await balanceForm.save(async (current) => {
-    const { data, error } = balanceMode.value === 'upgrade'
-      ? await api.POST('/api/ops/upgrade_card', { body: { ...amounts, card_id: card.id, to_type_id: balanceTo.value, sales_staff_ids: hasDifference.value ? [...balanceSales.value] : [], payments: balancePayments.value } })
-      : await api.POST('/api/ops/transfer_card_balance', { body: { ...amounts, from_card_id: card.id, to_card_id: balanceTo.value, reason: balanceReason.value.trim() } })
-    if (!current()) {
-      if (data) await refreshCards()
-      return
-    }
-    if (data) {
-      balanceOpen.value = false
-      await refreshCards()
-    } else toast.add({ title: errorText(error), color: 'error' })
-  })
+  await saveCardModal(balanceForm, async () => balanceMode.value === 'upgrade'
+    ? await api.POST('/api/ops/upgrade_card', { body: { ...amounts, card_id: card.id, to_type_id: balanceTo.value, sales_staff_ids: hasDifference.value ? [...balanceSales.value] : [], payments: balancePayments.value } })
+    : await api.POST('/api/ops/transfer_card_balance', { body: { ...amounts, from_card_id: card.id, to_card_id: balanceTo.value, reason: balanceReason.value.trim() } }))
 }
 
 const refundForm = useModalForm()
@@ -305,20 +259,73 @@ async function saveRefund() {
 }
 
 // 明细一次只看一种：从右侧滑出，标题写哪张卡的哪种记录。
-const ledgerCard = computed(() => upgradeCardID.value || pointsCard.value || countCard.value || adjustmentCard.value || cardLedgerCard.value)
+interface LedgerRow { id: string, head: string, at: string, changes?: { label: string, text: string }[], meta: string }
+const LEDGER_META: Record<LedgerKind, { title: string, testid: string, entryTestid: string, empty: string }> = {
+  upgrades: { title: '升级记录', testid: 'card-upgrades', entryTestid: 'card-upgrade-entry', empty: '还没有升级记录' },
+  points: { title: '积分流水', testid: 'card-points', entryTestid: 'card-points-entry', empty: '还没有积分流水' },
+  counts: { title: '次数流水', testid: 'card-counts', entryTestid: 'card-count-entry', empty: '还没有次数流水' },
+  adjustments: { title: '调整记录', testid: 'card-adjustments', entryTestid: 'card-adjustment-entry', empty: '还没有调整记录' },
+  ledger: { title: '流水', testid: 'card-ledger', entryTestid: 'card-ledger-entry', empty: '还没有流水' }
+}
 const ledgerTitle = computed(() => {
   const name = cardCards.value.find(card => card.id === ledgerCard.value)?.card_type_name ?? '卡'
-  const kind = upgradeCardID.value ? '升级记录' : pointsCard.value ? '积分流水' : countCard.value ? '次数流水' : adjustmentCard.value ? '调整记录' : '流水'
-  return `${name} · ${kind}`
+  return `${name} · ${ledgerKind.value ? LEDGER_META[ledgerKind.value].title : '流水'}`
 })
-
-function closeLedgers() {
-  upgradeCardID.value = ''
-  pointsCard.value = ''
-  countCard.value = ''
-  adjustmentCard.value = ''
-  cardLedgerCard.value = ''
-}
+const activeLedger = computed(() => {
+  const kind = ledgerKind.value
+  if (!kind) return null
+  const list = ledgerLists[kind]
+  let rows: LedgerRow[] = []
+  if (kind === 'upgrades') {
+    rows = upgrades.items.value.map(entry => ({
+      id: entry.id,
+      head: `${entry.type_before.name} → ${entry.type_after.name}`,
+      at: ledgerWhen(entry.at),
+      meta: ledgerMeta(entry, { note: entry.trigger === 'auto' ? '自动升级' : '手动升级' })
+    }))
+  } else if (kind === 'points') {
+    rows = cardPoints.items.value.map(entry => ({
+      id: entry.id,
+      head: ledgerKinds[entry.kind] || entry.kind,
+      at: ledgerWhen(entry.at),
+      changes: [{ label: '积分', text: `${entry.before} + ${entry.delta} = ${entry.after}` }],
+      meta: ledgerMeta(entry, { reason: entry.reason })
+    }))
+  } else if (kind === 'counts') {
+    rows = cardCounts.items.value.map(entry => ({
+      id: entry.id,
+      head: `${ledgerKinds[entry.kind] || entry.kind} · ${entry.item.name}`,
+      at: ledgerWhen(entry.at),
+      changes: changedLines([['购买', entry.paid_before, entry.paid_delta, entry.paid_after], ['赠送', entry.gift_before, entry.gift_delta, entry.gift_after]]),
+      meta: ledgerMeta(entry, { reason: entry.reason })
+    }))
+  } else if (kind === 'adjustments') {
+    rows = adjustments.items.value.map(entry => ({
+      id: entry.id,
+      head: '调整',
+      at: ledgerWhen(entry.at),
+      changes: [
+        ...entry.counts.flatMap(change => [
+          ...(change.paid_before !== change.paid_after ? [{ label: `${change.item.name} 购买`, text: `${change.paid_before} → ${change.paid_after}` }] : []),
+          ...(change.gift_before !== change.gift_after ? [{ label: `${change.item.name} 赠送`, text: `${change.gift_before} → ${change.gift_after}` }] : [])
+        ]),
+        ...(entry.balance ? changedLines([['本金', entry.balance.principal_before, entry.balance.principal_delta, entry.balance.principal_after], ['赠送金', entry.balance.bonus_before, entry.balance.bonus_delta, entry.balance.bonus_after]]) : []),
+        ...(entry.expiry_before && entry.expiry_after ? [{ label: '有效期', text: `${entry.expiry_before.expires_on || '不限'} → ${entry.expiry_after.expires_on || '不限'}` }] : []),
+        ...(entry.card_type_before && entry.card_type_after ? [{ label: '卡类型', text: `${entry.card_type_before.name} → ${entry.card_type_after.name}` }] : [])
+      ],
+      meta: ledgerMeta(entry, { reason: entry.reason })
+    }))
+  } else {
+    rows = cardLedger.items.value.map(entry => ({
+      id: entry.id,
+      head: `${ledgerKinds[entry.kind] || entry.kind}${entry.other_card_id ? `${entry.kind === 'transfer_in' ? ' · 从' : ' · 到'}${otherCardName(entry.other_card_id)}` : ''}`,
+      at: ledgerWhen(entry.at),
+      changes: changedLines([['本金', entry.principal_before, entry.principal_delta, entry.principal_after], ['赠送金', entry.bonus_before, entry.bonus_delta, entry.bonus_after]]),
+      meta: ledgerMeta(entry, { note: entry.sales_staff.length ? `业绩归属 ${entry.sales_staff.map(s => s.name).join('、')}` : '', reason: entry.reason })
+    }))
+  }
+  return { ...LEDGER_META[kind], list, rows }
+})
 
 const ledgerKinds: Record<string, string> = { open: '开卡', recharge: '充值', adjust: '调整', upgrade: '升级', transfer_out: '转出', transfer_in: '转入', consume: '消费', void: '撤单退回', refund: '退卡', import: '从旧系统导入', aftersale_refund: '售后退回' }
 
@@ -358,11 +365,7 @@ async function refreshCards() {
   emit('changed')
   await Promise.all([
     cardLoad(),
-    ...(pointsCard.value ? [cardPoints.reload()] : []),
-    ...(cardLedgerCard.value ? [cardLedger.reload()] : []),
-    ...(countCard.value ? [cardCounts.reload()] : []),
-    ...(adjustmentCard.value ? [adjustments.reload()] : []),
-    ...(upgradeCardID.value ? [upgrades.reload()] : [])
+    ...(ledgerKind.value ? [ledgerLists[ledgerKind.value].reload()] : [])
   ])
 }
 
@@ -379,11 +382,11 @@ function cardMenu(card: CustomerCard) {
     ...(active && can('card.adjust') && card.kind !== 'count' ? [{ label: '转余额', icon: 'i-lucide-arrow-right-left', onSelect: () => editBalance(card, 'transfer') }] : [])
   ]
   const records = [
-    { label: '流水', icon: 'i-lucide-receipt-text', onSelect: () => cardShowLedger(card.id) },
-    { label: '积分流水', icon: 'i-lucide-star', onSelect: () => showPoints(card.id) },
-    ...(card.items.length ? [{ label: '次数流水', icon: 'i-lucide-list-ordered', onSelect: () => showCounts(card.id) }] : []),
-    { label: '升级记录', icon: 'i-lucide-history', onSelect: () => showUpgrades(card.id) },
-    { label: '调整记录', icon: 'i-lucide-file-clock', onSelect: () => showAdjustments(card.id) }
+    { label: '流水', icon: 'i-lucide-receipt-text', onSelect: () => showLedger('ledger', card.id) },
+    { label: '积分流水', icon: 'i-lucide-star', onSelect: () => showLedger('points', card.id) },
+    ...(card.items.length ? [{ label: '次数流水', icon: 'i-lucide-list-ordered', onSelect: () => showLedger('counts', card.id) }] : []),
+    { label: '升级记录', icon: 'i-lucide-history', onSelect: () => showLedger('upgrades', card.id) },
+    { label: '调整记录', icon: 'i-lucide-file-clock', onSelect: () => showLedger('adjustments', card.id) }
   ]
   const refund = active && can('card.adjust') ? [{ label: '退卡', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => editRefund(card) }] : []
   return [change, records, refund].filter(group => group.length)
@@ -450,161 +453,97 @@ onMounted(cardLoad)
     <template #body>
       <!-- 明细一条一块：上行写发生了什么和时间，中间每项变动一行（变动为 0 的不写），下面一行灰字写谁经手、原因。 -->
       <div data-testid="card-history" class="contents">
-        <div v-if="upgradeCardID" data-testid="card-upgrades" class="ledger">
-          <ListSkeleton v-if="upgrades.loading.value && !upgrades.items.value.length" :rows="2" />
-          <div v-for="entry in upgrades.items.value" :key="entry.id" data-testid="card-upgrade-entry" class="ledger-entry">
-            <p class="ledger-head"><span>{{ entry.type_before.name }} → {{ entry.type_after.name }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
-            <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.trigger === 'auto' ? '自动升级' : '手动升级' }) }}</p>
-          </div>
-          <EmptyState v-if="!upgrades.loading.value && !upgrades.items.value.length" title="还没有升级记录" />
-          <UButton v-if="upgrades.hasMore.value" :loading="upgrades.loading.value" size="sm" color="neutral" variant="ghost" @click="upgrades.loadMore">加载更多</UButton>
-        </div>
-        <div v-if="pointsCard" data-testid="card-points" class="ledger">
-          <ListSkeleton v-if="cardPoints.loading.value && !cardPoints.items.value.length" :rows="2" />
-          <div v-for="entry in cardPoints.items.value" :key="entry.id" data-testid="card-points-entry" class="ledger-entry">
-            <p class="ledger-head"><span>{{ ledgerKinds[entry.kind] || entry.kind }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
-            <dl class="ledger-changes"><dt>积分</dt><dd>{{ entry.before }} + {{ entry.delta }} = {{ entry.after }}</dd></dl>
-            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
-          </div>
-          <EmptyState v-if="!cardPoints.loading.value && !cardPoints.items.value.length" title="还没有积分流水" />
-          <UButton v-if="cardPoints.hasMore.value" :loading="cardPoints.loading.value" size="sm" color="neutral" variant="ghost" @click="cardPoints.loadMore">加载更多</UButton>
-        </div>
-        <div v-if="countCard" data-testid="card-counts" class="ledger">
-          <ListSkeleton v-if="cardCounts.loading.value && !cardCounts.items.value.length" :rows="2" />
-          <div v-for="entry in cardCounts.items.value" :key="entry.id" data-testid="card-count-entry" class="ledger-entry">
-            <p class="ledger-head"><span>{{ ledgerKinds[entry.kind] || entry.kind }} · {{ entry.item.name }}</span><time>{{ ledgerWhen(entry.at) }}</time></p>
-            <dl class="ledger-changes">
-              <template v-for="line in changedLines([['购买', entry.paid_before, entry.paid_delta, entry.paid_after], ['赠送', entry.gift_before, entry.gift_delta, entry.gift_after]])" :key="line.label">
+        <div v-if="activeLedger" :data-testid="activeLedger.testid" class="ledger">
+          <ListSkeleton v-if="activeLedger.list.loading.value && !activeLedger.rows.length" :rows="2" />
+          <div v-for="entry in activeLedger.rows" :key="entry.id" :data-testid="activeLedger.entryTestid" class="ledger-entry">
+            <p class="ledger-head"><span>{{ entry.head }}</span><time>{{ entry.at }}</time></p>
+            <dl v-if="entry.changes" class="ledger-changes">
+              <template v-for="line in entry.changes" :key="line.label">
                 <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
               </template>
             </dl>
-            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
+            <p class="ledger-meta">{{ entry.meta }}</p>
           </div>
-          <EmptyState v-if="!cardCounts.loading.value && !cardCounts.items.value.length" title="还没有次数流水" />
-          <UButton v-if="cardCounts.hasMore.value" :loading="cardCounts.loading.value" size="sm" color="neutral" variant="ghost" @click="cardCounts.loadMore">加载更多</UButton>
-        </div>
-        <div v-if="adjustmentCard" data-testid="card-adjustments" class="ledger">
-          <ListSkeleton v-if="adjustments.loading.value && !adjustments.items.value.length" :rows="2" />
-          <div v-for="entry in adjustments.items.value" :key="entry.id" data-testid="card-adjustment-entry" class="ledger-entry">
-            <p class="ledger-head"><span>调整</span><time>{{ ledgerWhen(entry.at) }}</time></p>
-            <dl class="ledger-changes">
-              <template v-for="change in entry.counts" :key="change.id">
-                <template v-if="change.paid_before !== change.paid_after"><dt>{{ change.item.name }} 购买</dt><dd>{{ change.paid_before }} → {{ change.paid_after }}</dd></template>
-                <template v-if="change.gift_before !== change.gift_after"><dt>{{ change.item.name }} 赠送</dt><dd>{{ change.gift_before }} → {{ change.gift_after }}</dd></template>
-              </template>
-              <template v-if="entry.balance">
-                <template v-for="line in changedLines([['本金', entry.balance.principal_before, entry.balance.principal_delta, entry.balance.principal_after], ['赠送金', entry.balance.bonus_before, entry.balance.bonus_delta, entry.balance.bonus_after]])" :key="line.label">
-                  <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
-                </template>
-              </template>
-              <template v-if="entry.expiry_before && entry.expiry_after"><dt>有效期</dt><dd>{{ entry.expiry_before.expires_on || '不限' }} → {{ entry.expiry_after.expires_on || '不限' }}</dd></template>
-              <template v-if="entry.card_type_before && entry.card_type_after"><dt>卡类型</dt><dd>{{ entry.card_type_before.name }} → {{ entry.card_type_after.name }}</dd></template>
-            </dl>
-            <p class="ledger-meta">{{ ledgerMeta(entry, { reason: entry.reason }) }}</p>
-          </div>
-          <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" title="还没有调整记录" />
-          <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" @click="adjustments.loadMore">加载更多</UButton>
-        </div>
-        <div v-if="cardLedgerCard" data-testid="card-ledger" class="ledger">
-          <ListSkeleton v-if="cardLedger.loading.value && !cardLedger.items.value.length" :rows="2" />
-          <div v-for="entry in cardLedger.items.value" :key="entry.id" data-testid="card-ledger-entry" class="ledger-entry">
-            <p class="ledger-head">
-              <span>{{ ledgerKinds[entry.kind] || entry.kind }}<template v-if="entry.other_card_id">{{ entry.kind === 'transfer_in' ? ' · 从' : ' · 到' }}{{ otherCardName(entry.other_card_id) }}</template></span>
-              <time>{{ ledgerWhen(entry.at) }}</time>
-            </p>
-            <dl class="ledger-changes">
-              <template v-for="line in changedLines([['本金', entry.principal_before, entry.principal_delta, entry.principal_after], ['赠送金', entry.bonus_before, entry.bonus_delta, entry.bonus_after]])" :key="line.label">
-                <dt>{{ line.label }}</dt><dd>{{ line.text }}</dd>
-              </template>
-            </dl>
-            <p class="ledger-meta">{{ ledgerMeta(entry, { note: entry.sales_staff.length ? `业绩归属 ${entry.sales_staff.map(s => s.name).join('、')}` : '', reason: entry.reason }) }}</p>
-          </div>
-          <EmptyState v-if="!cardLedger.loading.value && !cardLedger.items.value.length" title="还没有流水" />
-          <UButton v-if="cardLedger.hasMore.value" :loading="cardLedger.loading.value" size="sm" color="neutral" variant="ghost" @click="cardLedger.loadMore">加载更多</UButton>
+          <EmptyState v-if="!activeLedger.list.loading.value && !activeLedger.rows.length" :title="activeLedger.empty" />
+          <UButton v-if="activeLedger.list.hasMore.value" :loading="activeLedger.list.loading.value" size="sm" color="neutral" variant="ghost" @click="activeLedger.list.loadMore">加载更多</UButton>
         </div>
       </div>
     </template>
   </USlideover>
-  <UModal v-model:open="refundOpen" title="退卡">
-    <template #body>
-      <div class="space-y-5">
-        <p v-if="refundLoading" class="text-sm text-muted">退款计算中…</p>
-        <p v-if="refundError" role="alert" class="text-sm text-error">{{ refundError }}</p>
-        <template v-if="refundQuote">
-          <!-- 退款明细照 Fresha 的金额汇总：左名目右金额，最后一行合计加粗、上方一道线。 -->
-          <div class="space-y-2 text-sm tabular-nums">
-            <p class="flex justify-between gap-4"><span class="text-muted">剩余本金</span>{{ ' ' }}<span>{{ refundQuote.principal }}</span></p>
-            <p class="flex justify-between gap-4"><span class="text-muted">作废的赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus }}</span></p>
-            <p v-for="item in refundQuote.items" :key="item.item.id" class="flex justify-between gap-4"><span class="text-muted">{{ item.item.name }} · 购买次数 {{ item.paid_remaining }} × 单次金额 {{ item.unit_price }}</span>{{ ' ' }}<span>{{ item.amount }}</span></p>
-            <p v-if="refundQuote.bonus_policy === 'deduct_used'" class="flex justify-between gap-4"><span class="text-muted">扣回赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus_deducted }}</span></p>
-            <p class="flex justify-between gap-4"><span class="text-muted">手续费 {{ refundQuote.fee_percent }}%</span>{{ ' ' }}<span>{{ refundQuote.fee }}</span></p>
-            <p data-testid="refund-amount" class="flex justify-between gap-4 border-t border-default pt-3 text-sm font-semibold text-highlighted"><span>退款金额</span>{{ ' ' }}<span>{{ refundQuote.amount }}</span></p>
-          </div>
-          <UFormField label="退款方式" required><MethodPicker v-model="refundMethod" :items="refundMethods" label="退款方式" /></UFormField>
-        </template>
+  <FormModal
+    v-model:open="refundOpen"
+    title="退卡"
+    submit-label="退卡"
+    submit-color="error"
+    :loading="refundSaving"
+    :disabled="!!refundBlocked"
+    :blocked="refundBlocked"
+    @submit="saveRefund"
+  >
+    <p v-if="refundLoading" class="text-sm text-muted">退款计算中…</p>
+    <p v-if="refundError" role="alert" class="text-sm text-error">{{ refundError }}</p>
+    <template v-if="refundQuote">
+      <!-- 退款明细照 Fresha 的金额汇总：左名目右金额，最后一行合计加粗、上方一道线。 -->
+      <div class="space-y-2 text-sm tabular-nums">
+        <p class="flex justify-between gap-4"><span class="text-muted">剩余本金</span>{{ ' ' }}<span>{{ refundQuote.principal }}</span></p>
+        <p class="flex justify-between gap-4"><span class="text-muted">作废的赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus }}</span></p>
+        <p v-for="item in refundQuote.items" :key="item.item.id" class="flex justify-between gap-4"><span class="text-muted">{{ item.item.name }} · 购买次数 {{ item.paid_remaining }} × 单次金额 {{ item.unit_price }}</span>{{ ' ' }}<span>{{ item.amount }}</span></p>
+        <p v-if="refundQuote.bonus_policy === 'deduct_used'" class="flex justify-between gap-4"><span class="text-muted">扣回赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus_deducted }}</span></p>
+        <p class="flex justify-between gap-4"><span class="text-muted">手续费 {{ refundQuote.fee_percent }}%</span>{{ ' ' }}<span>{{ refundQuote.fee }}</span></p>
+        <p data-testid="refund-amount" class="flex justify-between gap-4 border-t border-default pt-3 text-sm font-semibold text-highlighted"><span>退款金额</span>{{ ' ' }}<span>{{ refundQuote.amount }}</span></p>
       </div>
+      <UFormField label="退款方式" required><MethodPicker v-model="refundMethod" :items="refundMethods" label="退款方式" /></UFormField>
     </template>
-    <template #footer>
-      <ModalActions @cancel="refundOpen = false">
-        <template v-if="refundBlocked || refundQuote" #leading>
-          <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuanFixed(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
-        </template>
-        <UButton color="error" :loading="refundSaving" :disabled="!!refundBlocked" :title="refundBlocked || undefined" @click="saveRefund">退卡</UButton>
-      </ModalActions>
+    <template v-if="refundBlocked || refundQuote" #leading>
+      <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuanFixed(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
     </template>
-  </UModal>
-  <UModal v-model:open="balanceOpen" :title="balanceMode === 'upgrade' ? '升级' : '转余额'">
-    <template #body>
-      <div class="space-y-5">
-        <template v-if="balanceMode === 'upgrade'">
-          <UFormField label="目标卡类型" help="补差价（可为零），有效期不变。"><USelect v-model="balanceTo" :items="balanceTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
-        </template>
-        <UFormField v-else label="目标卡"><USelect v-model="balanceTo" :items="transferTargets.map(c => ({ label: `${c.card_type_name} · ${c.id}`, value: c.id }))" class="w-full" /></UFormField>
-        <div class="grid grid-cols-2 gap-4">
-          <UFormField label="本金"><UInput v-model="balancePrincipal" inputmode="decimal" class="w-full" /></UFormField>
-          <UFormField label="赠送金"><UInput v-model="balanceBonus" inputmode="decimal" class="w-full" /></UFormField>
-        </div>
-        <UFormField v-if="balanceMode === 'upgrade' && hasDifference" label="业绩归属人"><USelect v-model="balanceSales" multiple :items="balanceStaff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
-        <PaymentEditor v-if="balanceMode === 'upgrade'" v-model="balancePayments" v-model:touched="balancePaymentsTouched" :expected="balancePrincipal" />
-        <UFormField v-if="balanceMode === 'transfer'" label="原因" required><UTextarea v-model="balanceReason" :maxlength="200" class="w-full" /></UFormField>
-      </div>
+  </FormModal>
+  <FormModal
+    v-model:open="balanceOpen"
+    :title="balanceMode === 'upgrade' ? '升级' : '转余额'"
+    :submit-label="balanceMode === 'upgrade' ? '升级' : '确认转出'"
+    :loading="balanceSaving"
+    :blocked="balanceBlocked"
+    @submit="saveBalance"
+  >
+    <template v-if="balanceMode === 'upgrade'">
+      <UFormField label="目标卡类型" help="补差价（可为零），有效期不变。"><USelect v-model="balanceTo" :items="balanceTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
     </template>
-    <template #footer>
-      <ModalActions @cancel="balanceOpen = false">
-        <template v-if="balanceBlocked" #leading><span class="text-meta text-muted">{{ balanceBlocked }}</span></template>
-        <UButton :loading="balanceSaving" :disabled="!!balanceBlocked" :title="balanceBlocked || undefined" @click="saveBalance">{{ balanceMode === 'upgrade' ? '升级' : '确认转出' }}</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
-  <UModal v-model:open="adjustModal" title="调整">
-    <template #body>
-      <div class="space-y-5">
-        <UFormField label="积分"><UInput v-model="adjustPoints" type="number" :min="0" :max="99999999" :step="1" class="w-full" /></UFormField>
-        <div v-if="adjustTarget && adjustTarget.kind !== 'count'" class="grid grid-cols-2 gap-4">
-          <UFormField label="本金"><UInput v-model="adjustPrincipal" inputmode="decimal" class="w-full" /></UFormField>
-          <UFormField label="赠送金"><UInput v-model="adjustBonus" inputmode="decimal" class="w-full" /></UFormField>
-        </div>
-        <div v-else-if="adjustTarget && hasInvalidCountBalance(adjustTarget)" class="space-y-2">
-          <p class="text-sm text-error">次卡不应有余额。请先核对原始单据，确认本金 {{ yuanFixed(adjustTarget.principal) }} 和赠送金 {{ yuanFixed(adjustTarget.bonus) }} 是误记的。</p>
-          <UCheckbox v-model="clearCountBalance" label="已核对，保存时将本金和赠送金清零" />
-        </div>
-        <div v-for="row in adjustCounts" :key="row.item_id" class="grid grid-cols-2 gap-4" data-testid="adjust-count-item">
-          <UFormField :label="`${row.name}购买次数`"><UInput v-model="row.paid" type="number" :min="0" /></UFormField>
-          <UFormField :label="`${row.name}赠送次数`"><UInput v-model="row.gift" type="number" :min="0" /></UFormField>
-        </div>
-        <USwitch v-model="adjustUnlimited" label="有效期不限" />
-        <UFormField v-if="!adjustUnlimited" label="有效期"><DateInput v-model="adjustExpires" class="w-full" /></UFormField>
-        <UFormField label="卡类型"><USelect v-model="adjustType" :items="adjustTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
-        <UFormField label="原因" required><UTextarea v-model="adjustReason" :maxlength="200" class="w-full" /></UFormField>
-      </div>
-    </template>
-    <template #footer>
-      <ModalActions @cancel="adjustModal = false">
-        <template v-if="adjustBlocked" #leading><span class="text-meta text-muted">{{ adjustBlocked }}</span></template>
-        <UButton :loading="adjustSaving" :disabled="!!adjustBlocked" :title="adjustBlocked || undefined" @click="saveAdjustment">保存</UButton>
-      </ModalActions>
-    </template>
-  </UModal>
+    <UFormField v-else label="目标卡"><USelect v-model="balanceTo" :items="transferTargets.map(c => ({ label: `${c.card_type_name} · ${c.id}`, value: c.id }))" class="w-full" /></UFormField>
+    <div class="grid grid-cols-2 gap-4">
+      <UFormField label="本金"><UInput v-model="balancePrincipal" inputmode="decimal" class="w-full" /></UFormField>
+      <UFormField label="赠送金"><UInput v-model="balanceBonus" inputmode="decimal" class="w-full" /></UFormField>
+    </div>
+    <UFormField v-if="balanceMode === 'upgrade' && hasDifference" label="业绩归属人"><USelect v-model="balanceSales" multiple :items="balanceStaff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
+    <PaymentEditor v-if="balanceMode === 'upgrade'" v-model="balancePayments" v-model:touched="balancePaymentsTouched" :expected="balancePrincipal" />
+    <UFormField v-if="balanceMode === 'transfer'" label="原因" required><UTextarea v-model="balanceReason" :maxlength="200" class="w-full" /></UFormField>
+  </FormModal>
+  <FormModal
+    v-model:open="adjustModal"
+    title="调整"
+    submit-label="保存"
+    :loading="adjustSaving"
+    :blocked="adjustBlocked"
+    @submit="saveAdjustment"
+  >
+    <UFormField label="积分"><UInput v-model="adjustPoints" type="number" :min="0" :max="99999999" :step="1" class="w-full" /></UFormField>
+    <div v-if="adjustTarget && adjustTarget.kind !== 'count'" class="grid grid-cols-2 gap-4">
+      <UFormField label="本金"><UInput v-model="adjustPrincipal" inputmode="decimal" class="w-full" /></UFormField>
+      <UFormField label="赠送金"><UInput v-model="adjustBonus" inputmode="decimal" class="w-full" /></UFormField>
+    </div>
+    <div v-else-if="adjustTarget && hasInvalidCountBalance(adjustTarget)" class="space-y-2">
+      <p class="text-sm text-error">次卡不应有余额。请先核对原始单据，确认本金 {{ yuanFixed(adjustTarget.principal) }} 和赠送金 {{ yuanFixed(adjustTarget.bonus) }} 是误记的。</p>
+      <UCheckbox v-model="clearCountBalance" label="已核对，保存时将本金和赠送金清零" />
+    </div>
+    <div v-for="row in adjustCounts" :key="row.item_id" class="grid grid-cols-2 gap-4" data-testid="adjust-count-item">
+      <UFormField :label="`${row.name}购买次数`"><UInput v-model="row.paid" type="number" :min="0" /></UFormField>
+      <UFormField :label="`${row.name}赠送次数`"><UInput v-model="row.gift" type="number" :min="0" /></UFormField>
+    </div>
+    <USwitch v-model="adjustUnlimited" label="有效期不限" />
+    <UFormField v-if="!adjustUnlimited" label="有效期"><DateInput v-model="adjustExpires" class="w-full" /></UFormField>
+    <UFormField label="卡类型"><USelect v-model="adjustType" :items="adjustTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
+    <UFormField label="原因" required><UTextarea v-model="adjustReason" :maxlength="200" class="w-full" /></UFormField>
+  </FormModal>
   <CardSellModal ref="sell" @saved="refreshCards" />
 </template>
 

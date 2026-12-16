@@ -5,8 +5,9 @@ import { LOG_PAGE_SIZE } from '~/utils/paging'
 // 第一页读失败记在 error 里；inlineError 的页面自己原地放「重试」，这时不再弹提示。
 export function useCursorList<T extends { id: string }>(
   fetchPage: (beforeId?: string) => Promise<{ data?: T[], error?: unknown }>,
-  options: { inlineError?: boolean } = {}
+  options: { inlineError?: boolean, pageSize?: number } = {}
 ): { items: Ref<T[]>, hasMore: Ref<boolean>, loading: Ref<boolean>, error: Ref<string>, reload: () => Promise<void>, loadMore: () => Promise<void>, clear: () => void } {
+  const pageSize = options.pageSize ?? LOG_PAGE_SIZE
   const items: Ref<T[]> = ref([])
   const error = ref('')
   const hasMore = ref(false)
@@ -35,7 +36,7 @@ export function useCursorList<T extends { id: string }>(
         return
       }
       items.value = res.data ?? []
-      hasMore.value = items.value.length === LOG_PAGE_SIZE
+      hasMore.value = items.value.length === pageSize
     } finally {
       if (current()) loading.value = false
     }
@@ -54,7 +55,7 @@ export function useCursorList<T extends { id: string }>(
         return
       }
       items.value.push(...(data ?? []))
-      hasMore.value = data?.length === LOG_PAGE_SIZE
+      hasMore.value = data?.length === pageSize
     } finally {
       if (current()) loading.value = false
     }

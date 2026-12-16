@@ -12,7 +12,7 @@ const sidebarCollapsed = ref(false)
 // 只放回自己收起的：收起时记一笔（侧栏收没收 Nuxt UI 记在 cookie 里，要跨刷新、跨登录，这一笔也记在本机），
 // 离开工作台页、屏变宽时有这一笔才展开；本来就收着的（手动收的）不记，也就不去展开。手动展开照旧能展开。
 const AUTO_COLLAPSED_KEY = 'sidebar-auto-collapsed'
-const narrowScreen = ref(false)
+const narrowScreen = useMediaQuery('(max-width: 1279.98px)')
 const autoCollapse = computed(() => narrowScreen.value && Boolean(route.meta.workbench))
 
 function syncSidebar() {
@@ -26,12 +26,6 @@ function syncSidebar() {
     localStorage.removeItem(AUTO_COLLAPSED_KEY)
     sidebarCollapsed.value = false
   }
-}
-
-let narrowQuery: MediaQueryList | undefined
-
-function onNarrowChange(event: MediaQueryListEvent) {
-  narrowScreen.value = event.matches
 }
 
 // 侧栏收起后，桌面端鼠标移到窗口最左边缘或悬停在展开按钮上时临时浮出（照 Notion，DESIGN.md 外壳）；
@@ -81,15 +75,11 @@ function onPeekKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  narrowQuery = window.matchMedia('(max-width: 1279.98px)')
-  narrowScreen.value = narrowQuery.matches
-  narrowQuery.addEventListener('change', onNarrowChange)
   window.addEventListener('keydown', onPeekKeydown)
   // 侧栏挂上、从 cookie 读完收没收以后再定。
   nextTick(syncSidebar)
 })
 onBeforeUnmount(() => {
-  narrowQuery?.removeEventListener('change', onNarrowChange)
   window.removeEventListener('keydown', onPeekKeydown)
   cancelPeekClose()
 })

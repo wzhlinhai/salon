@@ -82,32 +82,38 @@ async function restore(version: Version) {
 <template>
   <UModal v-model:open="open" :title="`「${title}」历史版本`">
     <template #body>
-      <ListSkeleton v-if="!versions && !loadError" />
-      <LoadError v-else-if="!versions" title="历史版本加载失败" :hint="loadError" @retry="load()" />
-      <EmptyState v-else-if="!versions.length" title="还没有历史版本" />
-      <ul v-else class="divide-y divide-default border-y border-default" data-testid="memory-versions">
-        <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
-          <details @toggle="toggle(version, $event)">
-            <summary class="flex cursor-pointer items-center gap-2 text-sm">
-              <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
-              <span class="min-w-0 flex-1 truncate">{{ memoryVersionLabel(version) }}</span>
-              <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(version.created_at) }}</span>
-            </summary>
-            <div class="mt-2 ps-6">
-              <p v-if="!version.existed" class="text-meta text-muted">那次之前这份文件已经删掉了，没有可恢复的内容。</p>
-              <p v-else-if="reading[version.id]" class="text-meta text-muted">加载中…</p>
-              <template v-else-if="version.id in contents">
-                <p class="mb-1 text-meta text-muted">这是那次改动之前的样子：</p>
-                <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-version-content">{{ contents[version.id] || '（空的）' }}</pre>
-              </template>
-              <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
-              <div v-if="version.existed && version.id in contents" class="mt-2">
-                <UButton size="sm" color="neutral" variant="outline" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
+      <ListView
+        :loading="!versions && !loadError"
+        :error="!versions ? loadError : ''"
+        error-title="历史版本加载失败"
+        :empty="!versions?.length"
+        empty-title="还没有历史版本"
+        @retry="load()"
+      >
+        <ul class="divide-y divide-default border-y border-default" data-testid="memory-versions">
+          <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
+            <details @toggle="toggle(version, $event)">
+              <summary class="flex cursor-pointer items-center gap-2 text-sm">
+                <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate">{{ memoryVersionLabel(version) }}</span>
+                <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(version.created_at) }}</span>
+              </summary>
+              <div class="mt-2 ps-6">
+                <p v-if="!version.existed" class="text-meta text-muted">那次之前这份文件已经删掉了，没有可恢复的内容。</p>
+                <p v-else-if="reading[version.id]" class="text-meta text-muted">加载中…</p>
+                <template v-else-if="version.id in contents">
+                  <p class="mb-1 text-meta text-muted">这是那次改动之前的样子：</p>
+                  <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-version-content">{{ contents[version.id] || '（空的）' }}</pre>
+                </template>
+                <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
+                <div v-if="version.existed && version.id in contents" class="mt-2">
+                  <UButton size="sm" color="neutral" variant="outline" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
+                </div>
               </div>
-            </div>
-          </details>
-        </li>
-      </ul>
+            </details>
+          </li>
+        </ul>
+      </ListView>
     </template>
   </UModal>
 </template>

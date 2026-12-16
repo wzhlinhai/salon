@@ -5,13 +5,12 @@ const form = reactive({ old_password: '', new_password: '' })
 const toast = useToast()
 const { me } = useMe()
 
-const guard = useRequestGuard()
-const saving = ref(false)
+const action = useGuardedAction()
+const { busy: saving } = action
 
 // 开关窗都作废还没回来的请求、放开按钮：关窗再开不会还在转圈，旧请求的报错也不提示到新窗口。
 watch(open, (value) => {
-  guard.invalidate()
-  saving.value = false
+  action.invalidate()
   if (!value) return
   form.old_password = ''
   form.new_password = ''
@@ -19,9 +18,7 @@ watch(open, (value) => {
 
 async function submit() {
   if (saving.value) return
-  const current = guard.next()
-  saving.value = true
-  try {
+  await action.run(async (current) => {
     const { data, error } = await useApi().POST('/api/ops/change_my_password', { body: form })
     // 密码已经改了，旧登录就该作废：关了窗也照样回登录页。
     if (data) {
@@ -32,9 +29,7 @@ async function submit() {
       return
     }
     if (current()) toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) saving.value = false
-  }
+  })
 }
 </script>
 

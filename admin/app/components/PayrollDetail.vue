@@ -29,18 +29,19 @@ function askDelete(a: Schema['PayrollAdjustment']) {
 }
 
 async function remove() {
-  await deletion.save(async (current) => {
-    const { error } = await api.POST('/api/ops/delete_payroll_adjustment', { body: { id: target.value!.id } })
-    if (error) {
-      if (current()) toast.add({ title: errorText(error), color: 'error' })
-      return
+  await deletion.post(
+    () => api.POST('/api/ops/delete_payroll_adjustment', { body: { id: target.value!.id } }),
+    () => {
+      open.value = false
+      toast.add({ title: '已删除' })
+    },
+    {
+      onSaved: () => {
+        emit('changed')
+        void adjustments.reload()
+      }
     }
-    emit('changed')
-    void adjustments.reload()
-    if (!current()) return
-    open.value = false
-    toast.add({ title: '已删除' })
-  })
+  )
 }
 
 function signed(amount: string) {
@@ -81,12 +82,6 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
       </div>
       <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
     </section>
-    <UModal v-model:open="open" :title="`删除加减项「${target?.name ?? ''}」？`">
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="open = false">
-          <UButton color="error" :loading="saving" @click="remove">删除</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    <FormModal v-model:open="open" :title="`删除加减项「${target?.name ?? ''}」？`" :has-body="false" cancel-label="取消" submit-label="删除" submit-color="error" :loading="saving" @submit="remove" />
   </div>
 </template>

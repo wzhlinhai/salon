@@ -11,11 +11,11 @@ type Step = components['schemas']['AIChatTraceStep']
 const props = defineProps<{ conversationId: string }>()
 
 const api = useApi()
-const listGuard = useRequestGuard()
+const list = useGuardedAction()
+const { busy: loading } = list
 
 const open = ref(false)
 const turns = ref<Turn[]>([])
-const loading = ref(false)
 const loadError = ref('')
 const details = ref<Record<string, Detail>>({})
 const detailErrors = ref<Record<string, string>>({})
@@ -29,27 +29,25 @@ const stepLabels: Record<Step['kind'], string> = {
 }
 
 async function load() {
-  const current = listGuard.next()
-  loading.value = true
   loadError.value = ''
   details.value = {}
   detailErrors.value = {}
-  try {
-    const { data, error } = await api.POST('/api/ops/list_ai_chat_turns', { body: { conversation_id: props.conversationId } })
-    if (!current()) return
-    turns.value = data?.turns ?? []
-    loadError.value = data ? '' : errorText(error)
-  } catch (error) {
-    if (current()) loadError.value = errorText(error)
-  } finally {
-    if (current()) loading.value = false
-  }
+  await list.run(async (current) => {
+    try {
+      const { data, error } = await api.POST('/api/ops/list_ai_chat_turns', { body: { conversation_id: props.conversationId } })
+      if (!current()) return
+      turns.value = data?.turns ?? []
+      loadError.value = data ? '' : errorText(error)
+    } catch (error) {
+      if (current()) loadError.value = errorText(error)
+    }
+  })
 }
 
 // 换了对话或关上面板，之前的请求结果作废。
 watch(open, (value) => {
   if (value) void load()
-  else listGuard.invalidate()
+  else list.invalidate()
 })
 watch(() => props.conversationId, () => {
   if (open.value) void load()
@@ -62,7 +60,7 @@ watch(sending, (value, before) => {
 
 async function loadDetail(turn: Turn) {
   if (turn.expired || details.value[turn.id]) return
-  const current = listGuard.hold()
+  const current = list.hold()
   detailErrors.value[turn.id] = ''
   const { data, error } = await api.POST('/api/ops/get_ai_chat_turn', { body: { conversation_id: props.conversationId, id: turn.id } })
   if (!current()) return

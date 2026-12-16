@@ -17,23 +17,20 @@ const { can } = useMe()
 const overview = ref<Overview>()
 const snapshot = ref<Snapshot>()
 const series = ref<Series>()
-const failed = ref('')
 
-async function load() {
-  const [o, s, w] = await Promise.all([
+const { error: failed, load } = usePageLoad({
+  fetch: () => [
     api.POST('/api/ops/get_trend_overview', { body: {} }),
     api.POST('/api/ops/get_trend_snapshot', { body: {} }),
     api.POST('/api/ops/get_trend_series', { body: { weeks: 8 } })
-  ])
-  if (!o.data || !s.data || !w.data) {
-    failed.value = errorText(o.error ?? s.error ?? w.error)
-    return
-  }
-  failed.value = ''
-  overview.value = o.data
-  snapshot.value = s.data
-  series.value = w.data
-}
+  ],
+  apply: ([o, s, w]) => {
+    overview.value = o.data!
+    snapshot.value = s.data!
+    series.value = w.data!
+  },
+  hasData: () => !!overview.value
+})
 
 onMounted(load)
 

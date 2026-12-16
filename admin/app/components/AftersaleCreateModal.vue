@@ -29,13 +29,13 @@ const NONE = '__none__'
 const date = ref('')
 const orders = ref<Order[]>([])
 const staffNames = shallowRef(new Map<string, string>())
-const ordersLoading = ref(false)
-const ordersGuard = useRequestGuard()
+const ordersAction = useGuardedAction()
+const { busy: ordersLoading } = ordersAction
 const orderID = ref(NONE)
 // 从别处带进来的那一单（?order=）：当天超过 100 单时不一定在列表里，单独留着好显示灰条。
 const pinned = ref<Order>()
 const refundable = ref<Schema['OrderRefundable']>()
-const refundableGuard = useRequestGuard()
+const refundableAction = useGuardedAction()
 const type = ref<Aftersale['type']>('repair')
 const reason = ref('')
 const lines = ref<Line[]>([])
@@ -95,14 +95,12 @@ const blocked = computed(() => {
 })
 
 async function loadOrders(day: string) {
-  const current = ordersGuard.next()
   orders.value = []
   if (!day) {
-    ordersLoading.value = false
+    ordersAction.invalidate()
     return
   }
-  ordersLoading.value = true
-  try {
+  await ordersAction.run(async (current) => {
     const [{ data, error }, staff] = await Promise.all([
       api.POST('/api/ops/list_orders', { body: { business_date: day, status: 'paid', limit: 100 } }),
       api.POST('/api/ops/list_staff_options', { body: {} })
@@ -118,23 +116,22 @@ async function loadOrders(day: string) {
     await props.resolveNames(ids)
     if (!current()) return
     orders.value = data.items
-  } finally {
-    if (current()) ordersLoading.value = false
-  }
+  })
 }
 
 async function loadRefundable(id: string) {
-  const current = refundableGuard.next()
   refundable.value = undefined
-  if (id === NONE) return
-  const { data, error } = await api.POST('/api/ops/get_order_refundable', { body: { order_id: id } })
-  if (!current()) return
-  if (!data) {
-    toast.add({ title: errorText(error), color: 'error' })
+  if (id === NONE) {
+    refundableAction.invalidate()
     return
   }
-  refundable.value = data
-  fillLines()
+  await refundableAction.post(
+    () => api.POST('/api/ops/get_order_refundable', { body: { order_id: id } }),
+    (data) => {
+      refundable.value = data
+      fillLines()
+    }
+  )
 }
 
 // 换成退款时先替店长填一份：每张付过本金的卡退回剩下的本金，其余退现金；全额退款加起来正好是可退金额。
@@ -181,8 +178,8 @@ watch(type, fillLines)
 watch(open, async (value) => {
   if (!value) {
     formOpen.value = false
-    ordersGuard.invalidate()
-    refundableGuard.invalidate()
+    ordersAction.invalidate()
+    refundableAction.invalidate()
     return
   }
   form.begin(() => {
@@ -217,85 +214,80 @@ watch(open, async (value) => {
 
 async function save() {
   if (blocked.value) return
-  await form.save(async (current) => {
-    const body: Schema['CreateAftersaleInput'] = { order_id: orderID.value, type: type.value, reason: reason.value.trim() }
-    if (refund.value) body.refund_lines = lines.value.map(l => ({ method: l.method, amount: money(cents(l.amount)), ...(l.method === 'card_principal' ? { card_id: l.card_id } : {}) }))
-    const { data, error } = await api.POST('/api/ops/create_aftersale', { body })
-    if (!current()) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
+  const body: Schema['CreateAftersaleInput'] = { order_id: orderID.value, type: type.value, reason: reason.value.trim() }
+  if (refund.value) body.refund_lines = lines.value.map(l => ({ method: l.method, amount: money(cents(l.amount)), ...(l.method === 'card_principal' ? { card_id: l.card_id } : {}) }))
+  await form.post(
+    () => api.POST('/api/ops/create_aftersale', { body }),
+    (data) => {
+      open.value = false
+      toast.add({ title: '售后单已提交，等审批', color: 'success' })
+      emit('created', data)
     }
-    open.value = false
-    toast.add({ title: '售后单已提交，等审批', color: 'success' })
-    emit('created', data)
-  })
+  )
 }
 </script>
 
 <template>
-  <UModal
+  <FormModal
     v-model:open="open"
     title="新建售后单"
     description="提交后等审批，批准了才退钱。"
     :ui="{ content: 'sm:max-w-[600px]' }"
+    submit-label="提交审批"
+    submit-testid="aftersale-submit"
+    :loading="saving"
+    :blocked="blocked"
+    @submit="save"
   >
-    <template #body>
-      <div class="space-y-5" data-testid="aftersale-form">
-        <div v-if="picked" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2" data-testid="aftersale-order-strip">
-          <PersonAvatar :name="customerName(picked.customer_id)" />
-          <div class="min-w-0 flex-1 wrap-anywhere">
-            <p class="text-sm">
-              <span class="font-semibold">{{ customerName(picked.customer_id) }}</span>
-              <span class="text-muted tabular-nums"> · {{ shortDate(picked.business_date) }} · 应收 {{ yuan(picked.receivable) }}</span>
-            </p>
-            <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
-            <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
-          </div>
-          <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
+    <div class="space-y-5" data-testid="aftersale-form">
+      <div v-if="picked" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2" data-testid="aftersale-order-strip">
+        <PersonAvatar :name="customerName(picked.customer_id)" />
+        <div class="min-w-0 flex-1 wrap-anywhere">
+          <p class="text-sm">
+            <span class="font-semibold">{{ customerName(picked.customer_id) }}</span>
+            <span class="text-muted tabular-nums"> · {{ shortDate(picked.business_date) }} · 应收 {{ yuan(picked.receivable) }}</span>
+          </p>
+          <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
+          <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
         </div>
-        <div v-else class="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
-          <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>
-          <UFormField label="原单">
-            <USelect v-model="orderID" :items="orderItems" :disabled="ordersLoading || !date" class="w-full" aria-label="原单" data-testid="aftersale-order" :ui="{ itemLabel: 'whitespace-normal wrap-anywhere' }">
-              <template #item-label="{ item }">
-                {{ item.label }}
-                <span v-if="item.detail" class="block text-meta text-muted tabular-nums">{{ item.detail }}</span>
-              </template>
-            </USelect>
-          </UFormField>
-        </div>
-        <p v-if="refundable && !refundable.within_window" class="text-sm text-ink-red" data-testid="aftersale-expired">
-          这单的售后期限到 {{ shortDate(refundable.window_ends_on) }}，已经过了。
-        </p>
-        <p v-else-if="refundable && refundable.pending_count" class="text-meta text-muted">这单已有 {{ refundable.pending_count }} 张售后单在等审批。</p>
-        <UFormField label="处理方式">
-          <MethodPicker v-model="type" :items="typeItems" label="售后类型" />
-        </UFormField>
-        <UFormField label="原因">
-          <UTextarea v-model="reason" :maxlength="200" :rows="2" placeholder="比如：烫后卷度不满意" class="w-full" aria-label="原因" data-testid="aftersale-reason" />
-        </UFormField>
-        <FieldGroup v-if="refund" label="退款方式">
-          <div v-for="(line, i) in lines" :key="line._key" class="flex items-center gap-2" data-testid="refund-line">
-            <USelect :model-value="line.method" :items="methodItems" class="w-32" aria-label="退款方式" @update:model-value="pickMethod(line, $event as Method)" />
-            <USelect v-if="line.method === 'card_principal'" v-model="line.card_id" :items="cardItems" class="min-w-0 flex-1" aria-label="退款至卡" />
-            <UInput v-model="line.amount" inputmode="decimal" placeholder="金额" class="w-32" :class="line.method === 'card_principal' ? '' : 'ms-auto'" aria-label="退款金额" />
-            <UButton color="error" variant="ghost" icon="i-lucide-x" :aria-label="`去掉第 ${i + 1} 笔`" @click="lines.splice(i, 1)" />
-          </div>
-          <UButton color="neutral" variant="ghost" class="-ms-2 self-start text-muted hover:text-default" @click="addLine">添加一笔</UButton>
-        </FieldGroup>
+        <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
       </div>
+      <div v-else class="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
+        <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>
+        <UFormField label="原单">
+          <USelect v-model="orderID" :items="orderItems" :disabled="ordersLoading || !date" class="w-full" aria-label="原单" data-testid="aftersale-order" :ui="{ itemLabel: 'whitespace-normal wrap-anywhere' }">
+            <template #item-label="{ item }">
+              {{ item.label }}
+              <span v-if="item.detail" class="block text-meta text-muted tabular-nums">{{ item.detail }}</span>
+            </template>
+          </USelect>
+        </UFormField>
+      </div>
+      <p v-if="refundable && !refundable.within_window" class="text-sm text-ink-red" data-testid="aftersale-expired">
+        这单的售后期限到 {{ shortDate(refundable.window_ends_on) }}，已经过了。
+      </p>
+      <p v-else-if="refundable && refundable.pending_count" class="text-meta text-muted">这单已有 {{ refundable.pending_count }} 张售后单在等审批。</p>
+      <UFormField label="处理方式">
+        <MethodPicker v-model="type" :items="typeItems" label="售后类型" />
+      </UFormField>
+      <UFormField label="原因">
+        <UTextarea v-model="reason" :maxlength="200" :rows="2" placeholder="比如：烫后卷度不满意" class="w-full" aria-label="原因" data-testid="aftersale-reason" />
+      </UFormField>
+      <FieldGroup v-if="refund" label="退款方式">
+        <div v-for="(line, i) in lines" :key="line._key" class="flex items-center gap-2" data-testid="refund-line">
+          <USelect :model-value="line.method" :items="methodItems" class="w-32" aria-label="退款方式" @update:model-value="pickMethod(line, $event as Method)" />
+          <USelect v-if="line.method === 'card_principal'" v-model="line.card_id" :items="cardItems" class="min-w-0 flex-1" aria-label="退款至卡" />
+          <UInput v-model="line.amount" inputmode="decimal" placeholder="金额" class="w-32" :class="line.method === 'card_principal' ? '' : 'ms-auto'" aria-label="退款金额" />
+          <UButton color="error" variant="ghost" icon="i-lucide-x" :aria-label="`去掉第 ${i + 1} 笔`" @click="lines.splice(i, 1)" />
+        </div>
+        <UButton color="neutral" variant="ghost" class="-ms-2 self-start text-muted hover:text-default" @click="addLine">添加一笔</UButton>
+      </FieldGroup>
+    </div>
+    <template #leading>
+      <span class="text-meta tabular-nums" :class="status.tone" data-testid="refund-status">{{ status.text }}</span>
     </template>
-    <template #footer>
-      <ModalActions @cancel="open = false">
-        <template #leading>
-          <span class="text-meta tabular-nums" :class="status.tone" data-testid="refund-status">{{ status.text }}</span>
-        </template>
-        <template v-if="refund && refundable" #before>
-          <span class="me-2 font-semibold tabular-nums" data-testid="refund-total">退 {{ yuan(money(total)) }}</span>
-        </template>
-        <UButton :loading="saving" :disabled="!!blocked" :title="blocked || undefined" data-testid="aftersale-submit" @click="save">提交审批</UButton>
-      </ModalActions>
+    <template v-if="refund && refundable" #before>
+      <span class="me-2 font-semibold tabular-nums" data-testid="refund-total">退 {{ yuan(money(total)) }}</span>
     </template>
-  </UModal>
+  </FormModal>
 </template>

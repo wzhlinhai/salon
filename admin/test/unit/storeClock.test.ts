@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { minutesLate, probablyNotComing, storeCalendarDay, storeClock, storeDateTime, storeDateTimeCell, storeInstant, storeMonth, storeTime } from '~/utils/storeClock'
-import { formatDate, formatStamp, normalizeTime, recencyOf, timeError, timeSlots } from '~/utils/datetime'
+import { formatDate, formatStamp, monthLabel, normalizeTime, recencyOf, timeError, timeSlots } from '~/utils/datetime'
 
 const start = '2026-11-27T14:00:00+08:00'
 const after = (minutes: number, seconds = 0) => new Date(start).getTime() + minutes * 60_000 + seconds * 1000
@@ -26,6 +26,8 @@ describe('门店时钟', () => {
     expect(formatStamp('2026-11-27T16:05:00Z', new Date('2026-11-27T17:00:00Z'))).toBe('00:05')
     expect(formatStamp('2026-11-27T06:30:00Z', new Date('2026-11-27T17:00:00Z'))).toBe('11月27日 14:30')
     expect(recencyOf('2026-11-27T15:59:00Z', new Date('2026-11-27T16:01:00Z'))).toBe('week')
+    expect(monthLabel('2026-03')).toBe('2026年3月')
+    expect(monthLabel('')).toBe('')
   })
 })
 

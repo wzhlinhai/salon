@@ -222,10 +222,9 @@ async function save() {
   })
 }
 
-const removeGuard = useRequestGuard()
-const removing = reactive<Record<string, boolean>>({})
-
 // 删角色先确认（样稿 21 危险确认）：入口在编辑侧滑底部左边，平时页面上不放删除。
+const removeAction = useGuardedAction()
+const { key: removingId } = removeAction
 const removeTarget = ref<Role | null>(null)
 const removeOpen = ref(false)
 
@@ -234,29 +233,19 @@ function askRemove(role: Role) {
   removeOpen.value = true
 }
 
+// 删成了关弹窗；没删成（出错、换了人）弹窗留着，可以直接再点一次。
 async function confirmRemove() {
   const role = removeTarget.value
-  if (!role) return
-  if (await remove(role)) {
-    removeOpen.value = false
-    if (editing.value?.id === role.id) open.value = false
-  }
-}
-
-// 删成了返回 true；没删成（出错、换了人）弹窗留着，可以直接再点一次。
-async function remove(role: Role) {
-  if (removing[role.id]) return false
-  const current = removeGuard.hold()
-  removing[role.id] = true
-  try {
-    const res = await api.POST('/api/ops/delete_role', { body: { role_id: role.id } })
-    if (!current()) return false
-    if (!res.data) toast.add({ title: errorText(res.error), color: 'error' })
-    load()
-    return !!res.data
-  } finally {
-    if (current()) removing[role.id] = false
-  }
+  if (!role || removingId.value === role.id) return
+  await removeAction.post(
+    () => api.POST('/api/ops/delete_role', { body: { role_id: role.id } }),
+    () => {
+      load()
+      removeOpen.value = false
+      if (editing.value?.id === role.id) open.value = false
+    },
+    { mode: 'hold', key: role.id, onError: () => load() }
+  )
 }
 </script>
 
@@ -430,28 +419,21 @@ async function remove(role: Role) {
       <template #footer>
         <ModalActions @cancel="open = false">
           <template v-if="editing" #leading>
-            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" :loading="removing[editing.id]" @click="askRemove(editing)">删除这个角色</UButton>
+            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" :loading="removingId === editing.id" @click="askRemove(editing)">删除这个角色</UButton>
           </template>
           <UButton :loading="saving" @click="save">保存</UButton>
         </ModalActions>
       </template>
     </USlideover>
-    <UModal v-model:open="removeOpen" :title="`删除角色「${removeTarget?.name ?? ''}」？`">
-      <template #body>
-        <p class="text-sm">删了以后：</p>
-        <ul class="mt-2 list-disc space-y-1 ps-5 text-sm text-muted">
-          <li>有这个角色的员工失去它带的 {{ removeTarget?.permissions.length ?? 0 }} 项权限，别的角色不受影响</li>
-          <li>员工本人、账号和以前的记录都还在</li>
-        </ul>
+    <FormModal v-model:open="removeOpen" :title="`删除角色「${removeTarget?.name ?? ''}」？`" body-class="" cancel-label="取消" submit-label="删除角色" submit-color="error" :loading="!!removeTarget && removingId === removeTarget.id" @submit="confirmRemove">
+      <p class="text-sm">删了以后：</p>
+      <ul class="mt-2 list-disc space-y-1 ps-5 text-sm text-muted">
+        <li>有这个角色的员工失去它带的 {{ removeTarget?.permissions.length ?? 0 }} 项权限，别的角色不受影响</li>
+        <li>员工本人、账号和以前的记录都还在</li>
+      </ul>
+      <template #leading>
+        <span class="text-meta text-muted">删了不能恢复</span>
       </template>
-      <template #footer>
-        <ModalActions cancel-label="取消" @cancel="removeOpen = false">
-          <template #leading>
-            <span class="text-meta text-muted">删了不能恢复</span>
-          </template>
-          <UButton color="error" :loading="removeTarget ? removing[removeTarget.id] : false" @click="confirmRemove">删除角色</UButton>
-        </ModalActions>
-      </template>
-    </UModal>
+    </FormModal>
   </div>
 </template>

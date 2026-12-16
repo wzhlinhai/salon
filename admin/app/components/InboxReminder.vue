@@ -18,8 +18,8 @@ const api = useApi()
 const toast = useToast()
 
 const note = ref('')
-// 正在提交的选项；inform 用空串。
-const answering = ref<string | null>(null)
+const answerAction = useGuardedAction()
+const { busy: answering, key: answeringKey } = answerAction
 
 const requestPrompt = computed(() => {
   const kind = props.reminder.request?.kind
@@ -30,25 +30,22 @@ const requestPrompt = computed(() => {
 
 async function answer(choice?: string) {
   const request = props.reminder.request
-  if (!request || answering.value !== null) return
-  answering.value = choice ?? ''
-  try {
-    const text = note.value.trim()
-    const { data, error } = await api.POST('/api/ops/answer_my_request', {
-      body: { id: request.id, choice, note: text || undefined }
-    })
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      // 别处已经处理过、或交办已关：照服务端重读，处理入口跟着消失。
+  if (!request || answering.value) return
+  const text = note.value.trim()
+  await answerAction.post(
+    () => api.POST('/api/ops/answer_my_request', { body: { id: request.id, choice, note: text || undefined } }),
+    async () => {
+      toast.add({ title: '已处理', color: 'success' })
+      note.value = ''
       await load({ quiet: true })
-      return
+    },
+    {
+      mode: 'hold',
+      key: choice ?? '__inform__',
+      // 别处已经处理过、或交办已关：照服务端重读，处理入口跟着消失。
+      onError: () => void load({ quiet: true })
     }
-    toast.add({ title: '已处理', color: 'success' })
-    note.value = ''
-    await load({ quiet: true })
-  } finally {
-    answering.value = null
-  }
+  )
 }
 
 const unread = computed(() => reminderUnread(props.reminder))
@@ -107,11 +104,11 @@ function askAiToHandle() {
         maxlength="200"
         placeholder="说明（选填）"
         aria-label="说明"
-        :disabled="answering !== null"
+        :disabled="answering"
       />
       <div class="flex flex-wrap gap-1">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton size="sm" color="neutral" variant="soft" :loading="answering === ''" :disabled="answering !== null" @click="answer()">标记完成</UButton>
+          <UButton size="sm" color="neutral" variant="soft" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
@@ -120,8 +117,8 @@ function askAiToHandle() {
             size="sm"
             color="neutral"
             variant="outline"
-            :loading="answering === option"
-            :disabled="answering !== null"
+            :loading="answeringKey === option"
+            :disabled="answering"
             @click="answer(option)"
           >
             {{ requestOptionLabel(option) }}

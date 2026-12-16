@@ -15,10 +15,9 @@ const api = useApi()
 const { can } = useMe()
 const canCustomers = computed(() => can('customer.view'))
 const report = ref<Report>()
-const loading = ref(false)
+const loadAction = useGuardedAction()
+const { busy: loading } = loadAction
 const failed = ref(false)
-const guard = useRequestGuard()
-const toast = useToast()
 
 const kind = ref<Kind>('all')
 const kinds: { key: Kind, label: string }[] = [{ key: 'all', label: '所有卡' }, { key: 'stored_value', label: '储值卡' }, { key: 'count', label: '次卡' }, { key: 'package', label: '套餐' }]
@@ -31,26 +30,23 @@ const SOON = 30
 
 async function load() {
   if (!canCustomers.value) return
-  const current = guard.next()
-  loading.value = true
   failed.value = false
-  try {
-    const body: components['schemas']['CardBalanceReportInput'] = {}
-    if (kind.value !== 'all') body.kind = kind.value
-    if (within.value !== 'all') body.expiring_within_days = Number(within.value)
-    const { data, error } = await api.POST('/api/ops/get_card_balance_report', { body })
-    if (!current()) return
-    if (data) {
+  const body: components['schemas']['CardBalanceReportInput'] = {}
+  if (kind.value !== 'all') body.kind = kind.value
+  if (within.value !== 'all') body.expiring_within_days = Number(within.value)
+  await loadAction.post(
+    () => api.POST('/api/ops/get_card_balance_report', { body }),
+    (data) => {
       report.value = data
-      return
+    },
+    {
+      // 换了筛选没读出来，不留着上一个筛选的卡冒充这一个的。
+      onError: () => {
+        failed.value = true
+        report.value = undefined
+      }
     }
-    // 换了筛选没读出来，不留着上一个筛选的卡冒充这一个的。
-    failed.value = true
-    report.value = undefined
-    toast.add({ title: errorText(error), color: 'error' })
-  } finally {
-    if (current()) loading.value = false
-  }
+  )
 }
 
 watch([kind, within], () => void load())
