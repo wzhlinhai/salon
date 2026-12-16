@@ -40,12 +40,6 @@ FROM cards c JOIN card_types t ON t.id=c.card_type_id
 JOIN LATERAL (SELECT principal_after,bonus_after FROM card_ledger WHERE card_id=c.id ORDER BY at DESC,id DESC LIMIT 1) l ON true
 WHERE c.store_id=$1 AND c.customer_id=$2 ORDER BY c.opened_at DESC,c.id;
 
--- name: CardView :one
-SELECT sqlc.embed(c), t.name AS card_type_name, t.kind, l.principal_after, l.bonus_after
-FROM cards c JOIN card_types t ON t.id=c.card_type_id
-JOIN LATERAL (SELECT principal_after,bonus_after FROM card_ledger WHERE card_id=c.id ORDER BY at DESC,id DESC LIMIT 1) l ON true
-WHERE c.store_id=$1 AND c.id=$2;
-
 -- name: ListCardLedger :many
 SELECT sqlc.embed(l), s.name AS actor_name, COALESCE(a.reason,tr.reason,'')::text AS reason,
  CASE WHEN tr.from_ledger_id=l.id THEN tr.to_card_id ELSE tr.from_card_id END::uuid AS other_card_id, p.order_id, rf.method AS refund_method, rf.amount::numeric AS refund_amount
@@ -85,14 +79,15 @@ ORDER BY a.at DESC,a.id DESC LIMIT sqlc.arg(row_limit);
 SELECT sqlc.embed(ci), i.name AS item_name FROM card_type_items ci JOIN items i ON i.id=ci.item_id
 WHERE ci.card_type_id=ANY(sqlc.arg(type_ids)::uuid[]) ORDER BY ci.card_type_id,ci.item_id;
 
--- name: CardTypeHasCards :one
-SELECT EXISTS(SELECT 1 FROM cards WHERE card_type_id=$1);
+-- name: CardTypeUsage :one
+SELECT EXISTS(SELECT 1 FROM cards WHERE card_type_id=$1) AS has_cards,
+       EXISTS(SELECT 1 FROM card_upgrade_rules WHERE from_type_id=$1 OR to_type_id=$1) AS has_upgrade_rules;
 
--- name: AddCardTypeItem :exec
-INSERT INTO card_type_items (tenant_id,store_id,card_type_id,item_id,paid_count,gift_count,unit_price) VALUES ($1,$2,$3,$4,$5,$6,$7);
-
--- name: UpdateCardTypeItem :exec
-UPDATE card_type_items SET paid_count=$3,gift_count=$4,unit_price=$5 WHERE card_type_id=$1 AND item_id=$2;
+-- name: UpsertCardTypeItem :exec
+INSERT INTO card_type_items (tenant_id,store_id,card_type_id,item_id,paid_count,gift_count,unit_price)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (card_type_id,item_id) DO UPDATE
+SET paid_count=EXCLUDED.paid_count,gift_count=EXCLUDED.gift_count,unit_price=EXCLUDED.unit_price;
 
 -- name: DeleteCardTypeItem :exec
 DELETE FROM card_type_items WHERE card_type_id=$1 AND item_id=$2;
@@ -148,9 +143,6 @@ ORDER BY r.threshold DESC,t.name COLLATE "C" DESC,r.to_type_id DESC,r.id DESC;
 SELECT COALESCE(SUM(principal_delta),0)::text FROM card_ledger
 WHERE card_id=$1 AND kind IN ('open','recharge','upgrade') AND principal_delta > 0;
 
--- name: UpdateUpgradedCard :exec
-UPDATE cards SET card_type_id=$2 WHERE id=$1;
-
 -- name: AddCardUpgrade :exec
 INSERT INTO card_upgrades (tenant_id,store_id,card_id,type_before,type_after,trigger,rule_id,ledger_id,business_date,actor_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
@@ -167,9 +159,6 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9);
 
 -- name: LockMergedCustomerCards :many
 SELECT id FROM cards WHERE customer_id=$1 ORDER BY id FOR NO KEY UPDATE;
-
--- name: CardTypeHasUpgradeRules :one
-SELECT EXISTS(SELECT 1 FROM card_upgrade_rules WHERE from_type_id=$1 OR to_type_id=$1);
 
 -- name: CardPoints :many
 SELECT DISTINCT ON (card_id) card_id,after FROM card_points_ledger

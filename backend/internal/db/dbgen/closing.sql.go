@@ -142,44 +142,6 @@ func (q *Queries) AddSalePayment(ctx context.Context, arg AddSalePaymentParams) 
 	return err
 }
 
-const aftersaleRefundsByMethod = `-- name: AftersaleRefundsByMethod :many
-SELECT r.method,COALESCE(sum(r.amount),0)::text AS amount,count(*)::bigint AS count
-FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=$1 AND r.business_date=$2 AND a.status='approved'
-GROUP BY r.method
-`
-
-type AftersaleRefundsByMethodParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type AftersaleRefundsByMethodRow struct {
-	Method string
-	Amount string
-	Count  int64
-}
-
-func (q *Queries) AftersaleRefundsByMethod(ctx context.Context, arg AftersaleRefundsByMethodParams) ([]AftersaleRefundsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, aftersaleRefundsByMethod, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AftersaleRefundsByMethodRow
-	for rows.Next() {
-		var i AftersaleRefundsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const businessDaysInRange = `-- name: BusinessDaysInRange :many
 SELECT x.business_date FROM orders x
 WHERE x.store_id=$1 AND x.business_date BETWEEN $2::date AND $3::date
@@ -256,109 +218,6 @@ func (q *Queries) BusinessDaysInRange(ctx context.Context, arg BusinessDaysInRan
 			return nil, err
 		}
 		items = append(items, business_date)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const cardRefundsByMethod = `-- name: CardRefundsByMethod :many
-SELECT method, COALESCE(sum(amount),0)::text AS amount, count(*)::bigint AS count
-FROM card_refunds
-WHERE store_id=$1 AND business_date=$2
-GROUP BY method
-`
-
-type CardRefundsByMethodParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type CardRefundsByMethodRow struct {
-	Method string
-	Amount string
-	Count  int64
-}
-
-func (q *Queries) CardRefundsByMethod(ctx context.Context, arg CardRefundsByMethodParams) ([]CardRefundsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, cardRefundsByMethod, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CardRefundsByMethodRow
-	for rows.Next() {
-		var i CardRefundsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const checkoutCardSplit = `-- name: CheckoutCardSplit :one
-SELECT COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE p.store_id=$1 AND c.business_date=$2 AND p.method='card'
-`
-
-type CheckoutCardSplitParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type CheckoutCardSplitRow struct {
-	Principal string
-	Bonus     string
-}
-
-func (q *Queries) CheckoutCardSplit(ctx context.Context, arg CheckoutCardSplitParams) (CheckoutCardSplitRow, error) {
-	row := q.db.QueryRow(ctx, checkoutCardSplit, arg.StoreID, arg.Day)
-	var i CheckoutCardSplitRow
-	err := row.Scan(&i.Principal, &i.Bonus)
-	return i, err
-}
-
-const checkoutPaymentsByMethod = `-- name: CheckoutPaymentsByMethod :many
-SELECT p.method, COALESCE(sum(p.amount),0)::text AS amount, count(*)::bigint AS count
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-WHERE p.store_id=$1 AND c.business_date=$2 AND p.method <> 'card'
-GROUP BY p.method
-`
-
-type CheckoutPaymentsByMethodParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type CheckoutPaymentsByMethodRow struct {
-	Method string
-	Amount string
-	Count  int64
-}
-
-func (q *Queries) CheckoutPaymentsByMethod(ctx context.Context, arg CheckoutPaymentsByMethodParams) ([]CheckoutPaymentsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, checkoutPaymentsByMethod, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CheckoutPaymentsByMethodRow
-	for rows.Next() {
-		var i CheckoutPaymentsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -491,68 +350,122 @@ func (q *Queries) CouponRedemptionAts(ctx context.Context, arg CouponRedemptionA
 	return items, nil
 }
 
-const dayCheckoutCount = `-- name: DayCheckoutCount :one
-SELECT count(*)::bigint AS count FROM checkouts
-WHERE store_id=$1 AND business_date=$2
+const dayCloseSummary = `-- name: DayCloseSummary :one
+WITH unrecorded AS (
+  SELECT (l.principal_delta + CASE WHEN l.kind='open' THEN COALESCE((SELECT sum(ci.unit_price * ci.paid_count_opened) FROM card_items ci WHERE ci.card_id=l.card_id),0) ELSE 0 END) AS amount
+  FROM card_ledger l
+  WHERE l.store_id=$1 AND l.business_date=$2
+    AND l.kind IN ('open','recharge','upgrade')
+    AND (l.principal_delta + CASE WHEN l.kind='open' THEN COALESCE((SELECT sum(ci.unit_price * ci.paid_count_opened) FROM card_items ci WHERE ci.card_id=l.card_id),0) ELSE 0 END) > 0
+    AND NOT EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.tenant_id=l.tenant_id AND sp.card_ledger_id=l.id)
+  UNION ALL
+  SELECT r.price AS amount
+  FROM red_packets r
+  WHERE r.store_id=$1 AND r.business_date=$2
+    AND r.kind='sold' AND r.price > 0
+    AND NOT EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.tenant_id=r.tenant_id AND sp.red_packet_id=r.id)
+)
+SELECT
+  COALESCE((SELECT sum(-l.principal_delta) FROM order_payments p JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=$1 AND c.business_date=$2 AND p.method='card'),0)::text AS checkout_principal,
+  COALESCE((SELECT sum(-l.bonus_delta) FROM order_payments p JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=$1 AND c.business_date=$2 AND p.method='card'),0)::text AS checkout_bonus,
+  COALESCE((SELECT sum(-l.principal_delta) FROM order_voids v JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE v.store_id=$1 AND v.business_date=$2 AND p.method='card'),0)::text AS void_principal,
+  COALESCE((SELECT sum(-l.bonus_delta) FROM order_voids v JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE v.store_id=$1 AND v.business_date=$2 AND p.method='card'),0)::text AS void_bonus,
+  COALESCE((SELECT sum(CASE WHEN reverses_id IS NULL THEN share ELSE -share END) FROM guest_visits WHERE store_id=$1 AND business_date=$2),0)::numeric(20,4)::text AS guest_visits,
+  (SELECT count(*) FROM checkouts WHERE store_id=$1 AND business_date=$2)::bigint AS checkout_count,
+  (SELECT count(*) FROM order_voids WHERE store_id=$1 AND business_date=$2)::bigint AS void_count,
+  (SELECT count(*) FROM unrecorded)::bigint AS unrecorded_count,
+  COALESCE((SELECT sum(amount) FROM unrecorded),0)::text AS unrecorded_amount
 `
 
-type DayCheckoutCountParams struct {
+type DayCloseSummaryParams struct {
 	StoreID uuid.UUID
 	Day     pgtype.Date
 }
 
-func (q *Queries) DayCheckoutCount(ctx context.Context, arg DayCheckoutCountParams) (int64, error) {
-	row := q.db.QueryRow(ctx, dayCheckoutCount, arg.StoreID, arg.Day)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+type DayCloseSummaryRow struct {
+	CheckoutPrincipal string
+	CheckoutBonus     string
+	VoidPrincipal     string
+	VoidBonus         string
+	GuestVisits       string
+	CheckoutCount     int64
+	VoidCount         int64
+	UnrecordedCount   int64
+	UnrecordedAmount  string
 }
 
-const dayVoidCount = `-- name: DayVoidCount :one
-SELECT count(*)::bigint AS count FROM order_voids
-WHERE store_id=$1 AND business_date=$2
-`
-
-type DayVoidCountParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
+func (q *Queries) DayCloseSummary(ctx context.Context, arg DayCloseSummaryParams) (DayCloseSummaryRow, error) {
+	row := q.db.QueryRow(ctx, dayCloseSummary, arg.StoreID, arg.Day)
+	var i DayCloseSummaryRow
+	err := row.Scan(
+		&i.CheckoutPrincipal,
+		&i.CheckoutBonus,
+		&i.VoidPrincipal,
+		&i.VoidBonus,
+		&i.GuestVisits,
+		&i.CheckoutCount,
+		&i.VoidCount,
+		&i.UnrecordedCount,
+		&i.UnrecordedAmount,
+	)
+	return i, err
 }
 
-func (q *Queries) DayVoidCount(ctx context.Context, arg DayVoidCountParams) (int64, error) {
-	row := q.db.QueryRow(ctx, dayVoidCount, arg.StoreID, arg.Day)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const debtRepaymentsByMethod = `-- name: DebtRepaymentsByMethod :many
-SELECT method, COALESCE(sum(amount),0)::text AS amount, count(*)::bigint AS count
+const dayPaymentsByMethod = `-- name: DayPaymentsByMethod :many
+SELECT 'checkout'::text AS source, p.method, COALESCE(sum(p.amount),0)::text AS amount
+FROM order_payments p
+JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
+WHERE p.store_id=$1 AND c.business_date=$2 AND p.method <> 'card'
+GROUP BY p.method
+UNION ALL
+SELECT 'debt_repayment'::text, method, COALESCE(sum(amount),0)::text
 FROM debt_repayments
 WHERE store_id=$1 AND business_date=$2
 GROUP BY method
+UNION ALL
+SELECT 'sale'::text, method, COALESCE(sum(amount),0)::text
+FROM sale_payments
+WHERE store_id=$1 AND business_date=$2
+GROUP BY method
+UNION ALL
+SELECT 'card_refund'::text, method, COALESCE(sum(amount),0)::text
+FROM card_refunds
+WHERE store_id=$1 AND business_date=$2
+GROUP BY method
+UNION ALL
+SELECT 'aftersale_refund'::text, r.method, COALESCE(sum(r.amount),0)::text
+FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
+WHERE r.store_id=$1 AND r.business_date=$2 AND a.status='approved'
+GROUP BY r.method
+UNION ALL
+SELECT 'void'::text, p.method, COALESCE(sum(p.amount),0)::text
+FROM order_voids v
+JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
+WHERE v.store_id=$1 AND v.business_date=$2 AND p.method <> 'card'
+GROUP BY p.method
 `
 
-type DebtRepaymentsByMethodParams struct {
+type DayPaymentsByMethodParams struct {
 	StoreID uuid.UUID
 	Day     pgtype.Date
 }
 
-type DebtRepaymentsByMethodRow struct {
+type DayPaymentsByMethodRow struct {
+	Source string
 	Method string
 	Amount string
-	Count  int64
 }
 
-func (q *Queries) DebtRepaymentsByMethod(ctx context.Context, arg DebtRepaymentsByMethodParams) ([]DebtRepaymentsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, debtRepaymentsByMethod, arg.StoreID, arg.Day)
+func (q *Queries) DayPaymentsByMethod(ctx context.Context, arg DayPaymentsByMethodParams) ([]DayPaymentsByMethodRow, error) {
+	rows, err := q.db.Query(ctx, dayPaymentsByMethod, arg.StoreID, arg.Day)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []DebtRepaymentsByMethodRow
+	var items []DayPaymentsByMethodRow
 	for rows.Next() {
-		var i DebtRepaymentsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
+		var i DayPaymentsByMethodRow
+		if err := rows.Scan(&i.Source, &i.Method, &i.Amount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -577,24 +490,6 @@ func (q *Queries) GetStoreSealing(ctx context.Context, storeID uuid.UUID) (Store
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const guestVisitTotal = `-- name: GuestVisitTotal :one
-SELECT COALESCE(sum(CASE WHEN reverses_id IS NULL THEN share ELSE -share END),0)::numeric(20,4)::text AS total
-FROM guest_visits
-WHERE store_id=$1 AND business_date=$2
-`
-
-type GuestVisitTotalParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-func (q *Queries) GuestVisitTotal(ctx context.Context, arg GuestVisitTotalParams) (string, error) {
-	row := q.db.QueryRow(ctx, guestVisitTotal, arg.StoreID, arg.Day)
-	var total string
-	err := row.Scan(&total)
-	return total, err
 }
 
 const latestSealEvent = `-- name: LatestSealEvent :one
@@ -784,44 +679,6 @@ func (q *Queries) OpenOrdersThrough(ctx context.Context, arg OpenOrdersThroughPa
 	return items, nil
 }
 
-const salePaymentsByMethod = `-- name: SalePaymentsByMethod :many
-SELECT method, COALESCE(sum(amount),0)::text AS amount, count(*)::bigint AS count
-FROM sale_payments
-WHERE store_id=$1 AND business_date=$2
-GROUP BY method
-`
-
-type SalePaymentsByMethodParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type SalePaymentsByMethodRow struct {
-	Method string
-	Amount string
-	Count  int64
-}
-
-func (q *Queries) SalePaymentsByMethod(ctx context.Context, arg SalePaymentsByMethodParams) ([]SalePaymentsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, salePaymentsByMethod, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SalePaymentsByMethodRow
-	for rows.Next() {
-		var i SalePaymentsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const setStoreSealing = `-- name: SetStoreSealing :exec
 INSERT INTO store_sealings (tenant_id,store_id,sealed_through)
 VALUES ($1,$2,$3)
@@ -988,152 +845,6 @@ func (q *Queries) UndoCreatedCustomerTimes(ctx context.Context, arg UndoCreatedC
 			return nil, err
 		}
 		items = append(items, created_at)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const unrecordedCardSales = `-- name: UnrecordedCardSales :many
-SELECT l.id, l.kind,
-  (l.principal_delta + CASE WHEN l.kind='open' THEN COALESCE((SELECT sum(ci.unit_price * ci.paid_count_opened) FROM card_items ci WHERE ci.card_id=l.card_id),0) ELSE 0 END)::text AS amount
-FROM card_ledger l
-WHERE l.store_id=$1 AND l.business_date=$2
-  AND l.kind IN ('open','recharge','upgrade')
-  AND (l.principal_delta + CASE WHEN l.kind='open' THEN COALESCE((SELECT sum(ci.unit_price * ci.paid_count_opened) FROM card_items ci WHERE ci.card_id=l.card_id),0) ELSE 0 END) > 0
-  AND NOT EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.tenant_id=l.tenant_id AND sp.card_ledger_id=l.id)
-ORDER BY l.id
-`
-
-type UnrecordedCardSalesParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type UnrecordedCardSalesRow struct {
-	ID     uuid.UUID
-	Kind   string
-	Amount string
-}
-
-func (q *Queries) UnrecordedCardSales(ctx context.Context, arg UnrecordedCardSalesParams) ([]UnrecordedCardSalesRow, error) {
-	rows, err := q.db.Query(ctx, unrecordedCardSales, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []UnrecordedCardSalesRow
-	for rows.Next() {
-		var i UnrecordedCardSalesRow
-		if err := rows.Scan(&i.ID, &i.Kind, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const unrecordedRedPacketSales = `-- name: UnrecordedRedPacketSales :many
-SELECT r.id, r.price::text AS amount
-FROM red_packets r
-WHERE r.store_id=$1 AND r.business_date=$2
-  AND r.kind='sold' AND r.price > 0
-  AND NOT EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.tenant_id=r.tenant_id AND sp.red_packet_id=r.id)
-ORDER BY r.id
-`
-
-type UnrecordedRedPacketSalesParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type UnrecordedRedPacketSalesRow struct {
-	ID     uuid.UUID
-	Amount string
-}
-
-func (q *Queries) UnrecordedRedPacketSales(ctx context.Context, arg UnrecordedRedPacketSalesParams) ([]UnrecordedRedPacketSalesRow, error) {
-	rows, err := q.db.Query(ctx, unrecordedRedPacketSales, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []UnrecordedRedPacketSalesRow
-	for rows.Next() {
-		var i UnrecordedRedPacketSalesRow
-		if err := rows.Scan(&i.ID, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const voidCardSplit = `-- name: VoidCardSplit :one
-SELECT COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE v.store_id=$1 AND v.business_date=$2 AND p.method='card'
-`
-
-type VoidCardSplitParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type VoidCardSplitRow struct {
-	Principal string
-	Bonus     string
-}
-
-func (q *Queries) VoidCardSplit(ctx context.Context, arg VoidCardSplitParams) (VoidCardSplitRow, error) {
-	row := q.db.QueryRow(ctx, voidCardSplit, arg.StoreID, arg.Day)
-	var i VoidCardSplitRow
-	err := row.Scan(&i.Principal, &i.Bonus)
-	return i, err
-}
-
-const voidPaymentsByMethod = `-- name: VoidPaymentsByMethod :many
-SELECT p.method, COALESCE(sum(p.amount),0)::text AS amount, count(*)::bigint AS count
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-WHERE v.store_id=$1 AND v.business_date=$2 AND p.method <> 'card'
-GROUP BY p.method
-`
-
-type VoidPaymentsByMethodParams struct {
-	StoreID uuid.UUID
-	Day     pgtype.Date
-}
-
-type VoidPaymentsByMethodRow struct {
-	Method string
-	Amount string
-	Count  int64
-}
-
-func (q *Queries) VoidPaymentsByMethod(ctx context.Context, arg VoidPaymentsByMethodParams) ([]VoidPaymentsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, voidPaymentsByMethod, arg.StoreID, arg.Day)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []VoidPaymentsByMethodRow
-	for rows.Next() {
-		var i VoidPaymentsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -132,13 +132,12 @@ ON CONFLICT (store_id, openid) DO UPDATE
 SET unionid=COALESCE(EXCLUDED.unionid, customer_logins.unionid), last_login_at=EXCLUDED.last_login_at
 RETURNING *;
 
--- name: TouchCustomerLogin :exec
+-- name: UpdateCustomerLogin :exec
 UPDATE customer_logins
-SET unionid=COALESCE($3, unionid), last_login_at=$4
-WHERE store_id=$1 AND id=$2;
-
--- name: MoveCustomerLoginCustomer :exec
-UPDATE customer_logins SET customer_id=$3 WHERE store_id=$1 AND id=$2;
+SET customer_id = COALESCE(sqlc.narg(customer_id), customer_id),
+    unionid = COALESCE(sqlc.narg(unionid), unionid),
+    last_login_at = COALESCE(sqlc.narg(last_login_at), last_login_at)
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
 
 -- name: CustomerMergeFootprint :one
 -- 合并预览用：这位顾客名下会被改挂的各类记录条数，与 customerReferences 一一对应。

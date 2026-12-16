@@ -258,8 +258,8 @@ func approveAftersale(ctx context.Context, env ops.Env, in *ApproveAftersaleInpu
 			return nil, err
 		}
 	}
-	updated, err := env.Q.ApproveAftersale(ctx, dbgen.ApproveAftersaleParams{
-		StoreID: env.Caller.StoreID, ID: row.ID, ApprovedBy: &env.Caller.StaffID,
+	updated, err := env.Q.DecideAftersale(ctx, dbgen.DecideAftersaleParams{
+		StoreID: env.Caller.StoreID, ID: row.ID, Status: "approved", ApprovedBy: &env.Caller.StaffID,
 		ApprovedAt:        pgtype.Timestamptz{Time: env.Now, Valid: true},
 		DeductPerformance: deductPerf, DeductCommission: deductComm,
 	})
@@ -322,8 +322,8 @@ func rejectAftersale(ctx context.Context, env ops.Env, in *RejectAftersaleInput)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := env.Q.RejectAftersale(ctx, dbgen.RejectAftersaleParams{
-		StoreID: env.Caller.StoreID, ID: row.ID, RejectedBy: &env.Caller.StaffID,
+	updated, err := env.Q.DecideAftersale(ctx, dbgen.DecideAftersaleParams{
+		StoreID: env.Caller.StoreID, ID: row.ID, Status: "rejected", RejectedBy: &env.Caller.StaffID,
 		RejectedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}, RejectNote: note,
 	})
 	if err != nil {
@@ -380,12 +380,12 @@ func getOrderRefundable(ctx context.Context, env ops.Env, in *OrderRefundableInp
 	slices.SortFunc(cardIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	names := map[uuid.UUID]string{}
 	if len(cardIDs) > 0 {
-		rows, err := env.Q.AftersaleCardTypeNames(ctx, dbgen.AftersaleCardTypeNamesParams{StoreID: env.Caller.StoreID, CardIds: cardIDs})
+		rows, err := env.Q.CardViews(ctx, dbgen.CardViewsParams{StoreID: env.Caller.StoreID, Ids: cardIDs})
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			names[row.CardID] = row.CardTypeName
+			names[row.Card.ID] = row.CardTypeName
 		}
 	}
 	cards := make([]OrderRefundableCard, 0, len(cardIDs))

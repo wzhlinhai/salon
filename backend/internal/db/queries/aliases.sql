@@ -41,36 +41,34 @@ SELECT EXISTS (
 -- 合并顾客：被合并顾客的别名归到保留顾客（别名在门店里本来就唯一，不会撞）。
 UPDATE aliases SET customer_id = sqlc.arg(keep_id) WHERE kind = 'customer' AND customer_id = sqlc.arg(merged_id);
 
--- name: ResolveCustomerByName :many
--- 按叫法找本店顾客（姓名或别名，包含匹配，不分大小写）；已合并的不返回。exact 表示整个叫法完全相同。
-SELECT c.id, coalesce(c.name, '')::text AS name, ''::text AS alias, lower(c.name) = lower(sqlc.arg(term)::text) AS exact
+-- name: ResolveEntityByName :many
+-- 按叫法找本店顾客、项目或员工（名称或别名，包含匹配，不分大小写）；已合并的顾客不返回。exact 表示整个叫法完全相同。
+SELECT c.id, coalesce(c.name, '')::text AS name, ''::text AS alias, lower(c.name) = lower(sqlc.arg(term)::text) AS exact, true::boolean AS active
 FROM customers c
-WHERE c.store_id = sqlc.arg(store_id) AND c.merged_into IS NULL AND c.name IS NOT NULL
+WHERE sqlc.arg(kind)::text = 'customer' AND c.store_id = sqlc.arg(store_id) AND c.merged_into IS NULL AND c.name IS NOT NULL
   AND strpos(lower(c.name), lower(sqlc.arg(term)::text)) > 0
 UNION ALL
-SELECT c.id, coalesce(c.name, '')::text, a.alias, lower(a.alias) = lower(sqlc.arg(term)::text)
+SELECT c.id, coalesce(c.name, '')::text, a.alias, lower(a.alias) = lower(sqlc.arg(term)::text), true::boolean
 FROM aliases a JOIN customers c ON c.id = a.customer_id
-WHERE a.store_id = sqlc.arg(store_id) AND a.kind = 'customer' AND c.store_id = a.store_id AND c.merged_into IS NULL
-  AND strpos(lower(a.alias), lower(sqlc.arg(term)::text)) > 0;
-
--- name: ResolveItemByName :many
-SELECT i.id, i.name, ''::text AS alias, lower(i.name) = lower(sqlc.arg(term)::text) AS exact, i.active
+WHERE sqlc.arg(kind)::text = 'customer' AND a.store_id = sqlc.arg(store_id) AND a.kind = 'customer' AND c.store_id = a.store_id AND c.merged_into IS NULL
+  AND strpos(lower(a.alias), lower(sqlc.arg(term)::text)) > 0
+UNION ALL
+SELECT i.id, i.name, ''::text, lower(i.name) = lower(sqlc.arg(term)::text), i.active
 FROM items i
-WHERE i.store_id = sqlc.arg(store_id) AND strpos(lower(i.name), lower(sqlc.arg(term)::text)) > 0
+WHERE sqlc.arg(kind)::text = 'item' AND i.store_id = sqlc.arg(store_id) AND strpos(lower(i.name), lower(sqlc.arg(term)::text)) > 0
 UNION ALL
 SELECT i.id, i.name, a.alias, lower(a.alias) = lower(sqlc.arg(term)::text), i.active
 FROM aliases a JOIN items i ON i.id = a.item_id
-WHERE a.store_id = sqlc.arg(store_id) AND a.kind = 'item' AND i.store_id = a.store_id
-  AND strpos(lower(a.alias), lower(sqlc.arg(term)::text)) > 0;
-
--- name: ResolveStaffByName :many
-SELECT s.id, s.name, ''::text AS alias, lower(s.name) = lower(sqlc.arg(term)::text) AS exact, s.active
+WHERE sqlc.arg(kind)::text = 'item' AND a.store_id = sqlc.arg(store_id) AND a.kind = 'item' AND i.store_id = a.store_id
+  AND strpos(lower(a.alias), lower(sqlc.arg(term)::text)) > 0
+UNION ALL
+SELECT s.id, s.name, ''::text, lower(s.name) = lower(sqlc.arg(term)::text), s.active
 FROM staff s
-WHERE s.store_id = sqlc.arg(store_id) AND strpos(lower(s.name), lower(sqlc.arg(term)::text)) > 0
+WHERE sqlc.arg(kind)::text = 'staff' AND s.store_id = sqlc.arg(store_id) AND strpos(lower(s.name), lower(sqlc.arg(term)::text)) > 0
 UNION ALL
 SELECT s.id, s.name, a.alias, lower(a.alias) = lower(sqlc.arg(term)::text), s.active
 FROM aliases a JOIN staff s ON s.id = a.staff_id
-WHERE a.store_id = sqlc.arg(store_id) AND a.kind = 'staff' AND s.store_id = a.store_id
+WHERE sqlc.arg(kind)::text = 'staff' AND a.store_id = sqlc.arg(store_id) AND a.kind = 'staff' AND s.store_id = a.store_id
   AND strpos(lower(a.alias), lower(sqlc.arg(term)::text)) > 0;
 
 -- name: ListStaffNames :many

@@ -23,10 +23,8 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 	staffIDs := make(map[uuid.UUID]bool, len(rows))
 	staffList := make([]uuid.UUID, 0, len(rows))
 	for _, id := range rows {
-		if id != nil {
-			staffIDs[*id] = true
-			staffList = append(staffList, *id)
-		}
+		staffIDs[id] = true
+		staffList = append(staffList, id)
 	}
 	day, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {

@@ -32,15 +32,16 @@ SELECT * FROM aftersale_events
 WHERE store_id=sqlc.arg(store_id) AND aftersale_id=ANY(@aftersale_ids::uuid[])
 ORDER BY at,id;
 
--- name: ApproveAftersale :one
+-- name: DecideAftersale :one
 UPDATE aftersales
-SET status='approved',approved_by=sqlc.arg(approved_by),approved_at=sqlc.arg(approved_at),deduct_performance=sqlc.arg(deduct_performance),deduct_commission=sqlc.arg(deduct_commission)
-WHERE store_id=sqlc.arg(store_id) AND id=sqlc.arg(id) AND status='pending'
-RETURNING *;
-
--- name: RejectAftersale :one
-UPDATE aftersales
-SET status='rejected',rejected_by=sqlc.arg(rejected_by),rejected_at=sqlc.arg(rejected_at),reject_note=sqlc.arg(reject_note)
+SET status=sqlc.arg(status),
+    approved_by=sqlc.narg(approved_by),
+    approved_at=sqlc.narg(approved_at),
+    rejected_by=sqlc.narg(rejected_by),
+    rejected_at=sqlc.narg(rejected_at),
+    reject_note=sqlc.narg(reject_note),
+    deduct_performance=sqlc.arg(deduct_performance),
+    deduct_commission=sqlc.arg(deduct_commission)
 WHERE store_id=sqlc.arg(store_id) AND id=sqlc.arg(id) AND status='pending'
 RETURNING *;
 
@@ -60,23 +61,17 @@ SELECT (
  + COALESCE((SELECT sum(-l.principal_delta) FROM order_payments p JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.method='card'),0)
 )::text AS amount;
 
--- name: ApprovedRefundsByMethod :many
-SELECT r.method,COALESCE(sum(r.amount),0)::text AS amount
+-- name: ApprovedOrderRefunds :many
+SELECT r.method,r.card_id,COALESCE(sum(r.amount),0)::text AS amount
 FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
 WHERE r.store_id=sqlc.arg(store_id) AND a.order_id=sqlc.arg(order_id) AND a.status='approved'
-GROUP BY r.method;
+GROUP BY r.method,r.card_id;
 
 -- name: OrderCardPrincipalPaid :many
 SELECT p.card_id,COALESCE(sum(-l.principal_delta),0)::text AS amount
 FROM order_payments p JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
 WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.method='card'
 GROUP BY p.card_id;
-
--- name: ApprovedCardPrincipalRefunds :many
-SELECT r.card_id,COALESCE(sum(r.amount),0)::text AS amount
-FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=sqlc.arg(store_id) AND a.order_id=sqlc.arg(order_id) AND a.status='approved' AND r.method='card_principal'
-GROUP BY r.card_id;
 
 -- name: HasApprovedRefundAftersale :one
 SELECT EXISTS(
@@ -90,10 +85,6 @@ WHERE e.store_id=sqlc.arg(store_id) AND e.order_id=sqlc.arg(order_id) AND e.kind
 AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id AND (r.void_id IS NOT NULL OR r.staff_change_id IS NOT NULL))
 ORDER BY id;
 
--- name: AddAftersalePerformanceEntry :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,reverses_id,aftersale_id,member)
-VALUES (sqlc.arg(tenant_id),sqlc.arg(store_id),'item',sqlc.arg(business_date),sqlc.arg(order_id),sqlc.arg(order_item_id),sqlc.arg(checkout_id),sqlc.arg(settings_snapshot_id),sqlc.arg(slot),sqlc.arg(position_id),sqlc.arg(staff_id),sqlc.arg(method),sqlc.arg(paid_amount),sqlc.arg(commission_paid_amount),sqlc.arg(ratio),sqlc.arg(category_ratio),sqlc.arg(amount),sqlc.arg(commission_amount),sqlc.arg(reverses_id),sqlc.arg(aftersale_id),sqlc.arg(member));
-
 -- name: PriorAftersalePerformanceReversals :many
 SELECT p.reverses_id,COALESCE(sum(p.paid_amount),0)::text AS paid,COALESCE(sum(p.commission_paid_amount),0)::text AS commission_paid,COALESCE(sum(p.amount),0)::text AS amount,COALESCE(sum(p.commission_amount),0)::text AS commission_amount
 FROM performance_entries p JOIN aftersales a ON a.tenant_id=p.tenant_id AND a.id=p.aftersale_id
@@ -104,22 +95,9 @@ GROUP BY p.reverses_id;
 SELECT count(*) FROM aftersales
 WHERE store_id=sqlc.arg(store_id) AND order_id=sqlc.arg(order_id) AND status='pending';
 
--- name: AftersaleCardTypeNames :many
-SELECT c.id AS card_id,t.name AS card_type_name
-FROM cards c JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
-WHERE c.store_id=sqlc.arg(store_id) AND c.id=ANY(sqlc.arg(card_ids)::uuid[]);
-
 -- name: AftersaleOrderSummaries :many
 SELECT o.id,o.business_date,o.customer_id,
  COALESCE(sum(oi.price) FILTER (WHERE oi.removed_at IS NULL),0)::text AS receivable
 FROM orders o LEFT JOIN order_items oi ON oi.store_id=o.store_id AND oi.order_id=o.id
 WHERE o.store_id=sqlc.arg(store_id) AND o.id=ANY(sqlc.arg(order_ids)::uuid[])
 GROUP BY o.id,o.business_date,o.customer_id;
-
--- name: AftersaleOrderServiceStaff :many
-SELECT DISTINCT p.staff_id::uuid AS staff_id
-FROM order_items oi
-JOIN order_item_positions p ON p.tenant_id = oi.tenant_id AND p.order_item_id = oi.id
-WHERE oi.store_id = sqlc.arg(store_id) AND oi.order_id = sqlc.arg(order_id)
-  AND oi.item_kind = 'service' AND oi.removed_at IS NULL AND p.staff_id IS NOT NULL
-ORDER BY p.staff_id;

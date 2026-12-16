@@ -45,69 +45,21 @@ func (q *Queries) ListSlotActiveStaff(ctx context.Context, storeID uuid.UUID) ([
 	return items, nil
 }
 
-const listSlotCustomersByLast4 = `-- name: ListSlotCustomersByLast4 :many
-SELECT id, tenant_id, store_id, name, phone, gender, source_id, responsible_staff_id, note, merged_into, created_by, created_at, created_by_customer, hair_texture, preferences, dislikes FROM customers
-WHERE store_id = $1 AND merged_into IS NULL AND right(phone, 4) = $2::text
-ORDER BY created_at, id
-`
-
-type ListSlotCustomersByLast4Params struct {
-	StoreID uuid.UUID
-	Last4   string
-}
-
-// 槽位解析：本店按手机后四位找顾客，已合并的不算。
-func (q *Queries) ListSlotCustomersByLast4(ctx context.Context, arg ListSlotCustomersByLast4Params) ([]Customer, error) {
-	rows, err := q.db.Query(ctx, listSlotCustomersByLast4, arg.StoreID, arg.Last4)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Customer
-	for rows.Next() {
-		var i Customer
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.StoreID,
-			&i.Name,
-			&i.Phone,
-			&i.Gender,
-			&i.SourceID,
-			&i.ResponsibleStaffID,
-			&i.Note,
-			&i.MergedInto,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.CreatedByCustomer,
-			&i.HairTexture,
-			&i.Preferences,
-			&i.Dislikes,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSlotCustomersByPhone = `-- name: ListSlotCustomersByPhone :many
 SELECT id, tenant_id, store_id, name, phone, gender, source_id, responsible_staff_id, note, merged_into, created_by, created_at, created_by_customer, hair_texture, preferences, dislikes FROM customers
-WHERE store_id = $1 AND merged_into IS NULL AND phone = $2::text
+WHERE store_id = $1 AND merged_into IS NULL
+  AND CASE WHEN length($2::text) = 11 THEN phone = $2::text ELSE right(phone, 4) = $2::text END
 ORDER BY created_at, id
 `
 
 type ListSlotCustomersByPhoneParams struct {
 	StoreID uuid.UUID
-	Phone   string
+	Digits  string
 }
 
-// 槽位解析（工单 #615）：本店按完整手机号找顾客，已合并的不算。
+// 槽位解析（工单 #615）：本店按完整手机号（11 位）或后四位找顾客，已合并的不算。
 func (q *Queries) ListSlotCustomersByPhone(ctx context.Context, arg ListSlotCustomersByPhoneParams) ([]Customer, error) {
-	rows, err := q.db.Query(ctx, listSlotCustomersByPhone, arg.StoreID, arg.Phone)
+	rows, err := q.db.Query(ctx, listSlotCustomersByPhone, arg.StoreID, arg.Digits)
 	if err != nil {
 		return nil, err
 	}

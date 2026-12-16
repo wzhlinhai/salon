@@ -64,7 +64,7 @@ func planScheme(ctx context.Context, env ops.Env, in *SaveCommissionSchemeInput,
 	if from.Before(today) {
 		return nil, ops.Rule("提成方案生效日期不能早于今天（" + today.Format(settings.DateLayout) + "）")
 	}
-	latest, err := env.Q.LatestCommissionScheme(ctx, env.Caller.StoreID)
+	latest, err := env.Q.GetCommissionSchemeVersion(ctx, dbgen.GetCommissionSchemeVersionParams{StoreID: env.Caller.StoreID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func get(ctx context.Context, env ops.Env, in *GetCommissionSchemeInput) (*Commi
 	var row dbgen.CommissionSchemeVersion
 	var err error
 	if in.Version != nil {
-		row, err = env.Q.GetCommissionSchemeVersion(ctx, dbgen.GetCommissionSchemeVersionParams{StoreID: env.Caller.StoreID, Version: *in.Version})
+		row, err = env.Q.GetCommissionSchemeVersion(ctx, dbgen.GetCommissionSchemeVersionParams{StoreID: env.Caller.StoreID, Version: in.Version})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("没有这个提成方案版本：%w", ops.ErrNotFound)
 		}

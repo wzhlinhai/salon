@@ -175,16 +175,15 @@ func (s *LoginService) resultForLogin(ctx context.Context, q *dbgen.Queries, log
 	if customer.StoreID != login.StoreID {
 		return LoginResult{}, ErrWechatLoginFailed
 	}
+	var movedCustomer *uuid.UUID
 	if customer.ID != login.CustomerID {
-		if err := q.MoveCustomerLoginCustomer(ctx, dbgen.MoveCustomerLoginCustomerParams{StoreID: login.StoreID, ID: login.ID, CustomerID: customer.ID}); err != nil {
-			return LoginResult{}, err
-		}
+		movedCustomer = &customer.ID
 	}
 	var unionID *string
 	if session.UnionID != "" {
 		unionID = &session.UnionID
 	}
-	if err := q.TouchCustomerLogin(ctx, dbgen.TouchCustomerLoginParams{StoreID: login.StoreID, ID: login.ID, Unionid: unionID, LastLoginAt: timestamptz(s.tokens.Now())}); err != nil {
+	if err := q.UpdateCustomerLogin(ctx, dbgen.UpdateCustomerLoginParams{StoreID: login.StoreID, ID: login.ID, CustomerID: movedCustomer, Unionid: unionID, LastLoginAt: timestamptz(s.tokens.Now())}); err != nil {
 		return LoginResult{}, err
 	}
 	token, err := s.tokens.IssueCustomerToken(login.TenantID, login.ID, login.TokenVersion)

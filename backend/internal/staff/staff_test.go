@@ -246,7 +246,7 @@ func TestConcurrentOwnerRemovalKeepsOneOwner(t *testing.T) {
 	if _, err := q.LockOwnerRole(ctx, s.Res.StoreID); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.DeleteStaffRoles(ctx, s.Res.OwnerID); err != nil {
+	if err := q.DeleteStaffRoles(ctx, dbgen.DeleteStaffRolesParams{StaffID: s.Res.OwnerID}); err != nil {
 		t.Fatal(err)
 	}
 

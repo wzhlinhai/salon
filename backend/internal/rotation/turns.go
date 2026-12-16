@@ -57,7 +57,7 @@ func lockOpenOrder(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.Order,
 }
 
 func finish(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day time.Time, turns []turnState) (*Rotation, error) {
-	members, err := env.Q.ListRotationMembers(ctx, dbgen.ListRotationMembersParams{StoreID: env.Caller.StoreID, QueueID: queue.ID})
+	members, err := listQueueMembers(ctx, env, queue.ID)
 	if err != nil {
 		return nil, err
 	}

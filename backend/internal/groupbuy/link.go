@@ -37,7 +37,7 @@ func linkCouponOrder(ctx context.Context, env ops.Env, in *LinkCouponOrderInput)
 			return err
 		}
 		before = view(row)
-		linked, err := env.Q.LinkRedemption(ctx, dbgen.LinkRedemptionParams{StoreID: env.Caller.StoreID, ID: row.ID, OrderID: &in.OrderID, DealID: &deal.ID, PurchasePrice: &deal.PurchasePrice, StorePrice: &item.Price, LinkedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}})
+		linked, err := env.Q.UpdateRedemptionByID(ctx, dbgen.UpdateRedemptionByIDParams{StoreID: env.Caller.StoreID, ID: row.ID, OrderID: &in.OrderID, DealID: &deal.ID, PurchasePrice: &deal.PurchasePrice, StorePrice: &item.Price, LinkedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 		if err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func unlinkCouponOrder(ctx context.Context, env ops.Env, in *UnlinkCouponOrderIn
 			return ops.Rule("团购券已关联其他单")
 		}
 		before = view(current)
-		released, err := env.Q.UnlinkRedemption(ctx, dbgen.UnlinkRedemptionParams{StoreID: env.Caller.StoreID, ID: in.RedemptionID})
+		released, err := env.Q.UpdateRedemptionByID(ctx, dbgen.UpdateRedemptionByIDParams{StoreID: env.Caller.StoreID, ID: in.RedemptionID, ClearLink: true})
 		if err != nil {
 			return err
 		}

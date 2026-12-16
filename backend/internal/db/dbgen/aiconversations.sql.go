@@ -779,39 +779,6 @@ func (q *Queries) LockOwnAIConversationMessage(ctx context.Context, arg LockOwnA
 	return i, err
 }
 
-const setAIConversationArchived = `-- name: SetAIConversationArchived :one
-UPDATE ai_conversations SET archived_at = $4
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
-`
-
-type SetAIConversationArchivedParams struct {
-	StoreID    uuid.UUID
-	StaffID    uuid.UUID
-	ID         uuid.UUID
-	ArchivedAt pgtype.Timestamptz
-}
-
-func (q *Queries) SetAIConversationArchived(ctx context.Context, arg SetAIConversationArchivedParams) (AiConversation, error) {
-	row := q.db.QueryRow(ctx, setAIConversationArchived,
-		arg.StoreID,
-		arg.StaffID,
-		arg.ID,
-		arg.ArchivedAt,
-	)
-	var i AiConversation
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.StaffID,
-		&i.Title,
-		&i.ArchivedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const setAIConversationMessageChoices = `-- name: SetAIConversationMessageChoices :exec
 UPDATE ai_conversation_messages SET choices = $1::jsonb, draft_ids = $2::uuid[]
 WHERE store_id = $3 AND id = $4
@@ -835,51 +802,28 @@ func (q *Queries) SetAIConversationMessageChoices(ctx context.Context, arg SetAI
 	return err
 }
 
-const setAIConversationUnarchived = `-- name: SetAIConversationUnarchived :one
-UPDATE ai_conversations SET archived_at = NULL
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
+const updateAIConversation = `-- name: UpdateAIConversation :one
+UPDATE ai_conversations
+SET updated_at = CASE WHEN $1::timestamptz IS NULL THEN updated_at ELSE GREATEST(updated_at, $1::timestamptz) END,
+    archived_at = $2
+WHERE store_id = $3 AND staff_id = $4 AND id = $5 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
 `
 
-type SetAIConversationUnarchivedParams struct {
-	StoreID uuid.UUID
-	StaffID uuid.UUID
-	ID      uuid.UUID
+type UpdateAIConversationParams struct {
+	UpdatedAt  pgtype.Timestamptz
+	ArchivedAt pgtype.Timestamptz
+	StoreID    uuid.UUID
+	StaffID    uuid.UUID
+	ID         uuid.UUID
 }
 
-func (q *Queries) SetAIConversationUnarchived(ctx context.Context, arg SetAIConversationUnarchivedParams) (AiConversation, error) {
-	row := q.db.QueryRow(ctx, setAIConversationUnarchived, arg.StoreID, arg.StaffID, arg.ID)
-	var i AiConversation
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.StaffID,
-		&i.Title,
-		&i.ArchivedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const touchAIConversation = `-- name: TouchAIConversation :one
-UPDATE ai_conversations SET updated_at = GREATEST(updated_at, $4), archived_at = NULL
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
-`
-
-type TouchAIConversationParams struct {
-	StoreID   uuid.UUID
-	StaffID   uuid.UUID
-	ID        uuid.UUID
-	UpdatedAt pgtype.Timestamptz
-}
-
-func (q *Queries) TouchAIConversation(ctx context.Context, arg TouchAIConversationParams) (AiConversation, error) {
-	row := q.db.QueryRow(ctx, touchAIConversation,
+func (q *Queries) UpdateAIConversation(ctx context.Context, arg UpdateAIConversationParams) (AiConversation, error) {
+	row := q.db.QueryRow(ctx, updateAIConversation,
+		arg.UpdatedAt,
+		arg.ArchivedAt,
 		arg.StoreID,
 		arg.StaffID,
 		arg.ID,
-		arg.UpdatedAt,
 	)
 	var i AiConversation
 	err := row.Scan(

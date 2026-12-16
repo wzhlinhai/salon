@@ -24,13 +24,11 @@ SELECT * FROM role_permissions WHERE role_id = ANY(@role_ids::uuid[]) ORDER BY r
 -- name: DeleteRolePermission :exec
 DELETE FROM role_permissions WHERE role_id = $1 AND permission = $2;
 
--- UpdateRolePermission 只修改角色已有权限的数据范围和时间窗口。
--- name: UpdateRolePermission :exec
-UPDATE role_permissions SET scope = $3, window_days = $4 WHERE role_id = $1 AND permission = $2;
-
--- name: AddRolePermission :exec
+-- UpsertRolePermission 新增或更新角色的权限配置（数据范围与时间窗口）。
+-- name: UpsertRolePermission :exec
 INSERT INTO role_permissions (tenant_id, store_id, role_id, permission, scope, window_days)
-VALUES ($1, $2, $3, $4, $5, $6);
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (role_id, permission) DO UPDATE SET scope = EXCLUDED.scope, window_days = EXCLUDED.window_days;
 
 -- name: ListStaffRoles :many
 SELECT r.* FROM roles r JOIN staff_roles sr ON sr.role_id = r.id
@@ -42,12 +40,11 @@ SELECT sr.staff_id, sr.role_id FROM staff_roles sr WHERE sr.store_id = $1;
 -- name: AddStaffRole :exec
 INSERT INTO staff_roles (tenant_id, store_id, staff_id, role_id) VALUES ($1, $2, $3, $4);
 
--- DeleteStaffRole 只删除员工被收回的一个角色。
--- name: DeleteStaffRole :exec
-DELETE FROM staff_roles WHERE staff_id = $1 AND role_id = $2;
-
+-- DeleteStaffRoles 删除员工的一个指定角色或全部角色。
 -- name: DeleteStaffRoles :exec
-DELETE FROM staff_roles WHERE staff_id = $1;
+DELETE FROM staff_roles
+WHERE staff_id = sqlc.arg(staff_id)
+  AND (sqlc.narg(role_id)::uuid IS NULL OR role_id = sqlc.narg(role_id));
 
 -- name: CountActiveOwners :one
 SELECT count(*) FROM staff s

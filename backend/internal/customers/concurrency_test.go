@@ -70,7 +70,7 @@ func TestCustomerStaffShareLockWaitsForDeactivation(t *testing.T) {
 			done := make(chan optest.Result, 1)
 			go func() { done <- s.HTTPWithToken(t, s.Owner, action, args) }()
 			optest.AssertWaiting(t, s.Pool, done, 1)
-			if _, err := q.DeactivateStaff(ctx, id); err != nil {
+			if _, err := q.SetStaffActive(ctx, dbgen.SetStaffActiveParams{ID: id, Active: false}); err != nil {
 				t.Fatal(err)
 			}
 			if err := tx.Commit(ctx); err != nil {

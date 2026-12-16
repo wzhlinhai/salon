@@ -56,36 +56,23 @@ type walkinGroupKey struct {
 
 // WalkinOccupancies 返回本店当前营业日挂单按项目行算出的员工占用；staffID 为空时返回全部员工。
 func WalkinOccupancies(ctx context.Context, env ops.Env, staffID *uuid.UUID) ([]WalkinOccupancy, error) {
-	day, rules, err := settings.CurrentRules(ctx, env.Q, env.Caller.StoreID, env.Now)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := env.Q.ListWalkinLines(ctx, dbgen.ListWalkinLinesParams{
-		StoreID: env.Caller.StoreID, BusinessDate: pgtype.Date{Time: day, Valid: true}, StaffID: staffID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	lines := make([]walkinLine, 0, len(rows))
-	for _, row := range rows {
-		lines = append(lines, walkinLine{
-			OrderID: row.OrderID, CustomerID: row.CustomerID, OpenedAt: row.OpenedAt.Time,
-			LineID: row.LineID, AddedAt: row.AddedAt.Time, RemovedAt: timePtr(row.RemovedAt),
-			ItemKind: row.ItemKind, DurationMinutes: int(row.DurationMinutes), StaffID: row.StaffID,
-		})
-	}
-	return walkinIntervals(lines, rules.BookingDefaultMinutes()), nil
+	return openOrderOccupancies(ctx, env, staffID, false)
 }
 
 // OpenOrderSpans 返回当前营业日挂单上每位员工的服务时段，给在岗状态用。和 WalkinOccupancies 的区别只在于
 // 挂单占用只算主做（第一个岗位）的人，这里算项目行上的每一个岗位（助理、洗护也算手上有单）；时长算法相同。
 func OpenOrderSpans(ctx context.Context, env ops.Env) ([]WalkinOccupancy, error) {
+	return openOrderOccupancies(ctx, env, nil, true)
+}
+
+func openOrderOccupancies(ctx context.Context, env ops.Env, staffID *uuid.UUID, allPositions bool) ([]WalkinOccupancy, error) {
 	day, rules, err := settings.CurrentRules(ctx, env.Q, env.Caller.StoreID, env.Now)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := env.Q.ListOpenOrderStaffLines(ctx, dbgen.ListOpenOrderStaffLinesParams{
+	rows, err := env.Q.ListWalkinLines(ctx, dbgen.ListWalkinLinesParams{
 		StoreID: env.Caller.StoreID, BusinessDate: pgtype.Date{Time: day, Valid: true},
+		StaffID: staffID, AllPositions: allPositions,
 	})
 	if err != nil {
 		return nil, err

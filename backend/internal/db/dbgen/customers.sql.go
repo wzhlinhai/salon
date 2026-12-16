@@ -745,21 +745,6 @@ func (q *Queries) MergeCustomerSafetyLabels(ctx context.Context, arg MergeCustom
 	return err
 }
 
-const moveCustomerLoginCustomer = `-- name: MoveCustomerLoginCustomer :exec
-UPDATE customer_logins SET customer_id=$3 WHERE store_id=$1 AND id=$2
-`
-
-type MoveCustomerLoginCustomerParams struct {
-	StoreID    uuid.UUID
-	ID         uuid.UUID
-	CustomerID uuid.UUID
-}
-
-func (q *Queries) MoveCustomerLoginCustomer(ctx context.Context, arg MoveCustomerLoginCustomerParams) error {
-	_, err := q.db.Exec(ctx, moveCustomerLoginCustomer, arg.StoreID, arg.ID, arg.CustomerID)
-	return err
-}
-
 const revokeSafetyLabel = `-- name: RevokeSafetyLabel :execrows
 UPDATE customer_safety_labels
 SET revoked_at = clock_timestamp(), revoked_by = $3
@@ -944,25 +929,29 @@ func (q *Queries) ShareCustomerSource(ctx context.Context, id uuid.UUID) (Custom
 	return i, err
 }
 
-const touchCustomerLogin = `-- name: TouchCustomerLogin :exec
+const updateCustomerLogin = `-- name: UpdateCustomerLogin :exec
 UPDATE customer_logins
-SET unionid=COALESCE($3, unionid), last_login_at=$4
-WHERE store_id=$1 AND id=$2
+SET customer_id = COALESCE($1, customer_id),
+    unionid = COALESCE($2, unionid),
+    last_login_at = COALESCE($3, last_login_at)
+WHERE store_id = $4 AND id = $5
 `
 
-type TouchCustomerLoginParams struct {
-	StoreID     uuid.UUID
-	ID          uuid.UUID
+type UpdateCustomerLoginParams struct {
+	CustomerID  *uuid.UUID
 	Unionid     *string
 	LastLoginAt pgtype.Timestamptz
+	StoreID     uuid.UUID
+	ID          uuid.UUID
 }
 
-func (q *Queries) TouchCustomerLogin(ctx context.Context, arg TouchCustomerLoginParams) error {
-	_, err := q.db.Exec(ctx, touchCustomerLogin,
-		arg.StoreID,
-		arg.ID,
+func (q *Queries) UpdateCustomerLogin(ctx context.Context, arg UpdateCustomerLoginParams) error {
+	_, err := q.db.Exec(ctx, updateCustomerLogin,
+		arg.CustomerID,
 		arg.Unionid,
 		arg.LastLoginAt,
+		arg.StoreID,
+		arg.ID,
 	)
 	return err
 }

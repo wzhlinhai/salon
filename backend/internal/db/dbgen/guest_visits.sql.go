@@ -13,8 +13,8 @@ import (
 )
 
 const addGuestVisit = `-- name: AddGuestVisit :exec
-INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender,staff_change_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 `
 
 type AddGuestVisitParams struct {
@@ -28,45 +28,11 @@ type AddGuestVisitParams struct {
 	Share              pgtype.Numeric
 	Designated         bool
 	Gender             string
+	StaffChangeID      *uuid.UUID
 }
 
 func (q *Queries) AddGuestVisit(ctx context.Context, arg AddGuestVisitParams) error {
 	_, err := q.db.Exec(ctx, addGuestVisit,
-		arg.TenantID,
-		arg.StoreID,
-		arg.BusinessDate,
-		arg.OrderID,
-		arg.CheckoutID,
-		arg.SettingsSnapshotID,
-		arg.StaffID,
-		arg.Share,
-		arg.Designated,
-		arg.Gender,
-	)
-	return err
-}
-
-const addStaffChangeGuestVisit = `-- name: AddStaffChangeGuestVisit :exec
-INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender,staff_change_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-`
-
-type AddStaffChangeGuestVisitParams struct {
-	TenantID           uuid.UUID
-	StoreID            uuid.UUID
-	BusinessDate       pgtype.Date
-	OrderID            uuid.UUID
-	CheckoutID         uuid.UUID
-	SettingsSnapshotID uuid.UUID
-	StaffID            *uuid.UUID
-	Share              pgtype.Numeric
-	Designated         bool
-	Gender             string
-	StaffChangeID      *uuid.UUID
-}
-
-func (q *Queries) AddStaffChangeGuestVisit(ctx context.Context, arg AddStaffChangeGuestVisitParams) error {
-	_, err := q.db.Exec(ctx, addStaffChangeGuestVisit,
 		arg.TenantID,
 		arg.StoreID,
 		arg.BusinessDate,
@@ -203,48 +169,25 @@ func (q *Queries) ListGuestVisits(ctx context.Context, arg ListGuestVisitsParams
 }
 
 const reverseGuestVisits = `-- name: ReverseGuestVisits :exec
-INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender,void_id,reverses_id)
-SELECT e.tenant_id,e.store_id,$1,e.order_id,e.checkout_id,e.settings_snapshot_id,e.staff_id,e.share,e.designated,e.gender,$2,e.id
+INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender,void_id,reverses_id,staff_change_id)
+SELECT e.tenant_id,e.store_id,$1,e.order_id,e.checkout_id,e.settings_snapshot_id,e.staff_id,e.share,e.designated,e.gender,$2,e.id,$3
 FROM guest_visits e
-WHERE e.store_id=$3 AND e.order_id=$4 AND e.reverses_id IS NULL
+WHERE e.store_id=$4 AND e.order_id=$5 AND e.reverses_id IS NULL
 AND NOT EXISTS (SELECT 1 FROM guest_visits r WHERE r.reverses_id=e.id)
 `
 
 type ReverseGuestVisitsParams struct {
-	Day     pgtype.Date
-	VoidID  *uuid.UUID
-	StoreID uuid.UUID
-	OrderID uuid.UUID
+	Day           pgtype.Date
+	VoidID        *uuid.UUID
+	StaffChangeID *uuid.UUID
+	StoreID       uuid.UUID
+	OrderID       uuid.UUID
 }
 
 func (q *Queries) ReverseGuestVisits(ctx context.Context, arg ReverseGuestVisitsParams) error {
 	_, err := q.db.Exec(ctx, reverseGuestVisits,
 		arg.Day,
 		arg.VoidID,
-		arg.StoreID,
-		arg.OrderID,
-	)
-	return err
-}
-
-const reverseStaffChangeGuestVisits = `-- name: ReverseStaffChangeGuestVisits :exec
-INSERT INTO guest_visits (tenant_id,store_id,business_date,order_id,checkout_id,settings_snapshot_id,staff_id,share,designated,gender,reverses_id,staff_change_id)
-SELECT e.tenant_id,e.store_id,$1,e.order_id,e.checkout_id,e.settings_snapshot_id,e.staff_id,e.share,e.designated,e.gender,e.id,$2
-FROM guest_visits e
-WHERE e.store_id=$3 AND e.order_id=$4 AND e.reverses_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM guest_visits r WHERE r.reverses_id=e.id)
-`
-
-type ReverseStaffChangeGuestVisitsParams struct {
-	Day           pgtype.Date
-	StaffChangeID *uuid.UUID
-	StoreID       uuid.UUID
-	OrderID       uuid.UUID
-}
-
-func (q *Queries) ReverseStaffChangeGuestVisits(ctx context.Context, arg ReverseStaffChangeGuestVisitsParams) error {
-	_, err := q.db.Exec(ctx, reverseStaffChangeGuestVisits,
-		arg.Day,
 		arg.StaffChangeID,
 		arg.StoreID,
 		arg.OrderID,

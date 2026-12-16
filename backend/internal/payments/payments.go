@@ -173,7 +173,7 @@ func (p *Checkout) Record(ctx context.Context, checkoutID uuid.UUID, order dbgen
 			return err
 		}
 		if payment.Method == "groupbuy" {
-			if err := env.Q.SetRedemptionPayment(ctx, dbgen.SetRedemptionPaymentParams{StoreID: env.Caller.StoreID, ID: *payment.CouponRedemptionID, OrderPaymentID: &paymentID}); err != nil {
+			if _, err := env.Q.UpdateRedemptionByID(ctx, dbgen.UpdateRedemptionByIDParams{StoreID: env.Caller.StoreID, ID: *payment.CouponRedemptionID, OrderPaymentID: &paymentID}); err != nil {
 				return err
 			}
 		}
@@ -281,7 +281,7 @@ func releaseGroupbuy(ctx context.Context, env ops.Env, orderID uuid.UUID) error 
 		if row.LinkedAt.Valid {
 			before.LinkedAt = &row.LinkedAt.Time
 		}
-		released, err := env.Q.ReleaseRedemption(ctx, dbgen.ReleaseRedemptionParams{StoreID: env.Caller.StoreID, ID: row.ID})
+		released, err := env.Q.UpdateRedemptionByID(ctx, dbgen.UpdateRedemptionByIDParams{StoreID: env.Caller.StoreID, ID: row.ID, ClearLink: true})
 		if err != nil {
 			return err
 		}

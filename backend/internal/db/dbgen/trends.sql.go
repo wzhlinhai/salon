@@ -53,25 +53,6 @@ func (q *Queries) CountTrendAccounts(ctx context.Context, storeID uuid.UUID) (in
 	return column_1, err
 }
 
-const countTrendCalls = `-- name: CountTrendCalls :one
-SELECT count(*)::bigint FROM trend_calls
-WHERE store_id = $1 AND called_at >= $2::timestamptz AND called_at < $3::timestamptz
-`
-
-type CountTrendCallsParams struct {
-	StoreID uuid.UUID
-	FromAt  pgtype.Timestamptz
-	ToAt    pgtype.Timestamptz
-}
-
-// [from_at, to_at) 内的调用次数，不分结果：失败的调用也占额度（防刷号看的是发了多少请求）。
-func (q *Queries) CountTrendCalls(ctx context.Context, arg CountTrendCallsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countTrendCalls, arg.StoreID, arg.FromAt, arg.ToAt)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const countTrendKeywords = `-- name: CountTrendKeywords :one
 SELECT count(*)::bigint FROM trend_keywords WHERE store_id = $1
 `

@@ -51,7 +51,7 @@ func loadRefundState(ctx context.Context, env ops.Env, orderID uuid.UUID) (*refu
 		cardRefunded: map[uuid.UUID]money.Total{},
 	}
 	state.baseFen = state.base.Fen()
-	approved, err := env.Q.ApprovedRefundsByMethod(ctx, dbgen.ApprovedRefundsByMethodParams{StoreID: env.Caller.StoreID, OrderID: orderID})
+	approved, err := env.Q.ApprovedOrderRefunds(ctx, dbgen.ApprovedOrderRefundsParams{StoreID: env.Caller.StoreID, OrderID: orderID})
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +61,9 @@ func loadRefundState(ctx context.Context, env ops.Env, orderID uuid.UUID) (*refu
 			return nil, err
 		}
 		state.approved = state.approved.AddProduct(amount, 1)
+		if row.Method == "card_principal" && row.CardID != nil {
+			state.cardRefunded[*row.CardID] = state.cardRefunded[*row.CardID].AddProduct(amount, 1)
+		}
 	}
 	paid, err := env.Q.OrderCardPrincipalPaid(ctx, dbgen.OrderCardPrincipalPaidParams{StoreID: env.Caller.StoreID, OrderID: orderID})
 	if err != nil {
@@ -75,20 +78,6 @@ func loadRefundState(ctx context.Context, env ops.Env, orderID uuid.UUID) (*refu
 			return nil, err
 		}
 		state.cardPaid[*row.CardID] = state.cardPaid[*row.CardID].AddProduct(amount, 1)
-	}
-	cardRefunds, err := env.Q.ApprovedCardPrincipalRefunds(ctx, dbgen.ApprovedCardPrincipalRefundsParams{StoreID: env.Caller.StoreID, OrderID: orderID})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range cardRefunds {
-		if row.CardID == nil {
-			continue
-		}
-		amount, err := parseAmount(row.Amount)
-		if err != nil {
-			return nil, err
-		}
-		state.cardRefunded[*row.CardID] = state.cardRefunded[*row.CardID].AddProduct(amount, 1)
 	}
 	if state.base.CmpTotal(state.approved) < 0 {
 		return nil, errors.New("aftersales: approved refunds exceed refundable base")
@@ -189,11 +178,14 @@ func lockCards(ctx context.Context, env ops.Env, lines []RefundLine) (map[uuid.U
 		if err != nil {
 			return nil, err
 		}
-		view, err := env.Q.CardView(ctx, dbgen.CardViewParams{StoreID: env.Caller.StoreID, ID: id})
+		views, err := env.Q.CardViews(ctx, dbgen.CardViewsParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
 		if err != nil {
 			return nil, err
 		}
-		out[id] = cardBalance{principal: view.PrincipalAfter, bonus: view.BonusAfter, status: row.Status}
+		if len(views) == 0 {
+			return nil, ops.ErrNotFound
+		}
+		out[id] = cardBalance{principal: views[0].PrincipalAfter, bonus: views[0].BonusAfter, status: row.Status}
 	}
 	for _, card := range out {
 		if card.status == "refunded" {

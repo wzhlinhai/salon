@@ -930,6 +930,20 @@ type Customer struct {
 	Dislikes           *string
 }
 
+type CustomerActiveCardBalance struct {
+	ID             uuid.UUID
+	StoreID        uuid.UUID
+	CustomerID     uuid.UUID
+	ExpiresOn      pgtype.Date
+	StoredBalance  int32
+	CountRemaining int64
+}
+
+type CustomerImported struct {
+	StoreID    uuid.UUID
+	CustomerID uuid.UUID
+}
+
 type CustomerLogin struct {
 	TenantID     uuid.UUID
 	StoreID      uuid.UUID
@@ -963,6 +977,15 @@ type CustomerSource struct {
 	StoreID  uuid.UUID
 	Name     string
 	Active   bool
+}
+
+type CustomerVisitMetric struct {
+	StoreID        uuid.UUID
+	CustomerID     uuid.UUID
+	VisitCount     int32
+	FirstVisitDate interface{}
+	LastVisitDate  interface{}
+	CycleDays      interface{}
 }
 
 type DayClose struct {

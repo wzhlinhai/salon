@@ -78,71 +78,6 @@ func (q *Queries) AddRotationEvent(ctx context.Context, arg AddRotationEventPara
 	return i, err
 }
 
-const addRotationEventAt = `-- name: AddRotationEventAt :one
-INSERT INTO rotation_events
- (tenant_id, store_id, queue_id, business_date, staff_id, kind, reason, note,
-  from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING tenant_id, store_id, id, queue_id, business_date, staff_id, kind, reason, note, from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at
-`
-
-type AddRotationEventAtParams struct {
-	TenantID     uuid.UUID
-	StoreID      uuid.UUID
-	QueueID      uuid.UUID
-	BusinessDate pgtype.Date
-	StaffID      *uuid.UUID
-	Kind         string
-	Reason       *string
-	Note         *string
-	FromPosition *int32
-	ToPosition   *int32
-	Minutes      *int32
-	OrderID      *uuid.UUID
-	Designated   *bool
-	ActorStaffID uuid.UUID
-	CreatedAt    pgtype.Timestamptz
-}
-
-func (q *Queries) AddRotationEventAt(ctx context.Context, arg AddRotationEventAtParams) (RotationEvent, error) {
-	row := q.db.QueryRow(ctx, addRotationEventAt,
-		arg.TenantID,
-		arg.StoreID,
-		arg.QueueID,
-		arg.BusinessDate,
-		arg.StaffID,
-		arg.Kind,
-		arg.Reason,
-		arg.Note,
-		arg.FromPosition,
-		arg.ToPosition,
-		arg.Minutes,
-		arg.OrderID,
-		arg.Designated,
-		arg.ActorStaffID,
-		arg.CreatedAt,
-	)
-	var i RotationEvent
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.QueueID,
-		&i.BusinessDate,
-		&i.StaffID,
-		&i.Kind,
-		&i.Reason,
-		&i.Note,
-		&i.FromPosition,
-		&i.ToPosition,
-		&i.Minutes,
-		&i.OrderID,
-		&i.Designated,
-		&i.ActorStaffID,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const addRotationHalfItem = `-- name: AddRotationHalfItem :exec
 INSERT INTO rotation_half_items (tenant_id, store_id, item_id) VALUES ($1,$2,$3)
 `
@@ -446,56 +381,6 @@ func (q *Queries) ListAllRotationMembers(ctx context.Context, storeID uuid.UUID)
 	return items, nil
 }
 
-const listDayRotationTurns = `-- name: ListDayRotationTurns :many
-SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra FROM rotation_turns t
-WHERE t.store_id = $1 AND t.queue_id = ANY($2::uuid[]) AND t.business_date = $3
-ORDER BY t.queue_id, t.position, t.staff_id
-`
-
-type ListDayRotationTurnsParams struct {
-	StoreID      uuid.UUID
-	QueueIds     []uuid.UUID
-	BusinessDate pgtype.Date
-}
-
-// 本店几个队列某营业日的轮牌行（在岗状态一次读出，按队列分组）；按队列和营业日查，用得上 rotation_turns_day 索引。
-func (q *Queries) ListDayRotationTurns(ctx context.Context, arg ListDayRotationTurnsParams) ([]RotationTurn, error) {
-	rows, err := q.db.Query(ctx, listDayRotationTurns, arg.StoreID, arg.QueueIds, arg.BusinessDate)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RotationTurn
-	for rows.Next() {
-		var i RotationTurn
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.QueueID,
-			&i.BusinessDate,
-			&i.StaffID,
-			&i.Position,
-			&i.Status,
-			&i.HalfPending,
-			&i.RestUntil,
-			&i.ServingOrderID,
-			&i.ServingDesignated,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ServingSince,
-			&i.ServingExtra,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listFloorStaff = `-- name: ListFloorStaff :many
 SELECT s.id, s.name, s.position_id, p.name AS position_name,
        (SELECT min(a.starts_at) FROM appointments a
@@ -717,60 +602,6 @@ func (q *Queries) ListRotationHalfItems(ctx context.Context, storeID uuid.UUID) 
 	return items, nil
 }
 
-const listRotationMembers = `-- name: ListRotationMembers :many
-SELECT m.tenant_id, m.store_id, m.id, m.queue_id, m.staff_id, m.sort_order, m.created_at, s.name AS staff_name, s.number AS staff_number
-FROM rotation_members m JOIN staff s ON s.tenant_id = m.tenant_id AND s.id = m.staff_id
-WHERE m.store_id = $1 AND m.queue_id = $2
-ORDER BY m.sort_order, m.id
-`
-
-type ListRotationMembersParams struct {
-	StoreID uuid.UUID
-	QueueID uuid.UUID
-}
-
-type ListRotationMembersRow struct {
-	TenantID    uuid.UUID
-	StoreID     uuid.UUID
-	ID          uuid.UUID
-	QueueID     uuid.UUID
-	StaffID     uuid.UUID
-	SortOrder   int32
-	CreatedAt   pgtype.Timestamptz
-	StaffName   string
-	StaffNumber string
-}
-
-func (q *Queries) ListRotationMembers(ctx context.Context, arg ListRotationMembersParams) ([]ListRotationMembersRow, error) {
-	rows, err := q.db.Query(ctx, listRotationMembers, arg.StoreID, arg.QueueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRotationMembersRow
-	for rows.Next() {
-		var i ListRotationMembersRow
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.QueueID,
-			&i.StaffID,
-			&i.SortOrder,
-			&i.CreatedAt,
-			&i.StaffName,
-			&i.StaffNumber,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRotationQueues = `-- name: ListRotationQueues :many
 SELECT tenant_id, store_id, id, name, active, created_by, created_at FROM rotation_queues WHERE store_id = $1 ORDER BY active DESC, name, id
 `
@@ -806,13 +637,13 @@ func (q *Queries) ListRotationQueues(ctx context.Context, storeID uuid.UUID) ([]
 const listRotationTurns = `-- name: ListRotationTurns :many
 SELECT t.tenant_id, t.store_id, t.id, t.queue_id, t.business_date, t.staff_id, t.position, t.status, t.half_pending, t.rest_until, t.serving_order_id, t.serving_designated, t.created_at, t.updated_at, t.serving_since, t.serving_extra, s.name AS staff_name, s.number AS staff_number
 FROM rotation_turns t JOIN staff s ON s.tenant_id = t.tenant_id AND s.id = t.staff_id
-WHERE t.store_id = $1 AND t.queue_id = $2 AND t.business_date = $3
-ORDER BY t.position, t.staff_id
+WHERE t.store_id = $1 AND t.queue_id = ANY($2::uuid[]) AND t.business_date = $3
+ORDER BY t.queue_id, t.position, t.staff_id
 `
 
 type ListRotationTurnsParams struct {
 	StoreID      uuid.UUID
-	QueueID      uuid.UUID
+	QueueIds     []uuid.UUID
 	BusinessDate pgtype.Date
 }
 
@@ -838,7 +669,7 @@ type ListRotationTurnsRow struct {
 }
 
 func (q *Queries) ListRotationTurns(ctx context.Context, arg ListRotationTurnsParams) ([]ListRotationTurnsRow, error) {
-	rows, err := q.db.Query(ctx, listRotationTurns, arg.StoreID, arg.QueueID, arg.BusinessDate)
+	rows, err := q.db.Query(ctx, listRotationTurns, arg.StoreID, arg.QueueIds, arg.BusinessDate)
 	if err != nil {
 		return nil, err
 	}
@@ -1263,7 +1094,7 @@ func (q *Queries) OrderServiceItems(ctx context.Context, arg OrderServiceItemsPa
 }
 
 const orderServiceStaff = `-- name: OrderServiceStaff :many
-SELECT DISTINCT p.staff_id
+SELECT DISTINCT p.staff_id::uuid AS staff_id
 FROM order_item_positions p JOIN order_items oi ON oi.tenant_id = p.tenant_id AND oi.id = p.order_item_id
 WHERE p.store_id = $1 AND oi.order_id = $2 AND oi.removed_at IS NULL
  AND oi.item_kind = 'service' AND p.staff_id IS NOT NULL
@@ -1275,15 +1106,15 @@ type OrderServiceStaffParams struct {
 	OrderID uuid.UUID
 }
 
-func (q *Queries) OrderServiceStaff(ctx context.Context, arg OrderServiceStaffParams) ([]*uuid.UUID, error) {
+func (q *Queries) OrderServiceStaff(ctx context.Context, arg OrderServiceStaffParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, orderServiceStaff, arg.StoreID, arg.OrderID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []*uuid.UUID
+	var items []uuid.UUID
 	for rows.Next() {
-		var staff_id *uuid.UUID
+		var staff_id uuid.UUID
 		if err := rows.Scan(&staff_id); err != nil {
 			return nil, err
 		}
@@ -1358,22 +1189,6 @@ func (q *Queries) RotationStats(ctx context.Context, arg RotationStatsParams) ([
 	return items, nil
 }
 
-const shiftRotationMemberOrder = `-- name: ShiftRotationMemberOrder :exec
-UPDATE rotation_members SET sort_order = sort_order + 1000000
-WHERE store_id = $1 AND queue_id = $2 AND staff_id = $3
-`
-
-type ShiftRotationMemberOrderParams struct {
-	StoreID uuid.UUID
-	QueueID uuid.UUID
-	StaffID uuid.UUID
-}
-
-func (q *Queries) ShiftRotationMemberOrder(ctx context.Context, arg ShiftRotationMemberOrderParams) error {
-	_, err := q.db.Exec(ctx, shiftRotationMemberOrder, arg.StoreID, arg.QueueID, arg.StaffID)
-	return err
-}
-
 const shiftRotationTurnPositions = `-- name: ShiftRotationTurnPositions :exec
 UPDATE rotation_turns SET position = position + 1000000
 WHERE store_id = $1 AND queue_id = $2 AND business_date = $3
@@ -1391,11 +1206,12 @@ func (q *Queries) ShiftRotationTurnPositions(ctx context.Context, arg ShiftRotat
 }
 
 const updateRotationMemberOrder = `-- name: UpdateRotationMemberOrder :exec
-UPDATE rotation_members SET sort_order = $1
-WHERE store_id = $2 AND queue_id = $3 AND staff_id = $4
+UPDATE rotation_members SET sort_order = CASE WHEN $1::bool THEN sort_order + 1000000 ELSE $2 END
+WHERE store_id = $3 AND queue_id = $4 AND staff_id = $5
 `
 
 type UpdateRotationMemberOrderParams struct {
+	Shift     bool
 	SortOrder int32
 	StoreID   uuid.UUID
 	QueueID   uuid.UUID
@@ -1404,6 +1220,7 @@ type UpdateRotationMemberOrderParams struct {
 
 func (q *Queries) UpdateRotationMemberOrder(ctx context.Context, arg UpdateRotationMemberOrderParams) error {
 	_, err := q.db.Exec(ctx, updateRotationMemberOrder,
+		arg.Shift,
 		arg.SortOrder,
 		arg.StoreID,
 		arg.QueueID,

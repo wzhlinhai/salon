@@ -188,7 +188,7 @@ func registerStaff(r *ops.Registry) {
 				}
 			}
 			return change(ctx, env, "deactivate_staff", in.StaffID, plainColumns, func(_ dbgen.Staff) error {
-				n, err := env.Q.DeactivateStaff(ctx, in.StaffID)
+				n, err := env.Q.SetStaffActive(ctx, dbgen.SetStaffActiveParams{ID: in.StaffID, Active: false})
 				if err != nil {
 					return err
 				}
@@ -204,7 +204,7 @@ func registerStaff(r *ops.Registry) {
 		Permission: perm.StaffManage, AI: ops.AIDraft,
 		Handle: func(ctx context.Context, env ops.Env, in *StaffIDInput) (*Staff, error) {
 			return change(ctx, env, "reactivate_staff", in.StaffID, plainColumns, func(_ dbgen.Staff) error {
-				n, err := env.Q.ReactivateStaff(ctx, in.StaffID)
+				n, err := env.Q.SetStaffActive(ctx, dbgen.SetStaffActiveParams{ID: in.StaffID, Active: true})
 				if err != nil {
 					return err
 				}
@@ -276,7 +276,7 @@ func setRoles(ctx context.Context, env ops.Env, staffID uuid.UUID, ids []uuid.UU
 	}
 	added, removed := plan.added, plan.removed
 	for _, id := range removed {
-		if err := env.Q.DeleteStaffRole(ctx, dbgen.DeleteStaffRoleParams{StaffID: staffID, RoleID: id}); err != nil {
+		if err := env.Q.DeleteStaffRoles(ctx, dbgen.DeleteStaffRolesParams{StaffID: staffID, RoleID: &id}); err != nil {
 			return err
 		}
 	}

@@ -14,13 +14,14 @@ import (
 )
 
 const addPerformanceEntry = `-- name: AddPerformanceEntry :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,member)
-VALUES ($1,$2,$18,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$19)
+INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,reverses_id,staff_change_id,aftersale_id,member)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 `
 
 type AddPerformanceEntryParams struct {
 	TenantID             uuid.UUID
 	StoreID              uuid.UUID
+	Kind                 string
 	BusinessDate         pgtype.Date
 	OrderID              *uuid.UUID
 	OrderItemID          *uuid.UUID
@@ -36,7 +37,9 @@ type AddPerformanceEntryParams struct {
 	CategoryRatio        int16
 	Amount               money.Amount
 	CommissionAmount     money.Amount
-	Kind                 string
+	ReversesID           *uuid.UUID
+	StaffChangeID        *uuid.UUID
+	AftersaleID          *uuid.UUID
 	Member               *bool
 }
 
@@ -44,6 +47,7 @@ func (q *Queries) AddPerformanceEntry(ctx context.Context, arg AddPerformanceEnt
 	_, err := q.db.Exec(ctx, addPerformanceEntry,
 		arg.TenantID,
 		arg.StoreID,
+		arg.Kind,
 		arg.BusinessDate,
 		arg.OrderID,
 		arg.OrderItemID,
@@ -59,7 +63,9 @@ func (q *Queries) AddPerformanceEntry(ctx context.Context, arg AddPerformanceEnt
 		arg.CategoryRatio,
 		arg.Amount,
 		arg.CommissionAmount,
-		arg.Kind,
+		arg.ReversesID,
+		arg.StaffChangeID,
+		arg.AftersaleID,
 		arg.Member,
 	)
 	return err
@@ -93,60 +99,6 @@ func (q *Queries) AddSalePerformance(ctx context.Context, arg AddSalePerformance
 		arg.CardLedgerID,
 		arg.RedPacketID,
 		arg.Purchase,
-	)
-	return err
-}
-
-const addStaffChangePerformanceEntry = `-- name: AddStaffChangePerformanceEntry :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,staff_change_id,member)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-`
-
-type AddStaffChangePerformanceEntryParams struct {
-	TenantID             uuid.UUID
-	StoreID              uuid.UUID
-	Kind                 string
-	BusinessDate         pgtype.Date
-	OrderID              *uuid.UUID
-	OrderItemID          *uuid.UUID
-	CheckoutID           *uuid.UUID
-	SettingsSnapshotID   *uuid.UUID
-	Slot                 *int16
-	PositionID           *uuid.UUID
-	StaffID              *uuid.UUID
-	Method               string
-	PaidAmount           money.Amount
-	CommissionPaidAmount money.Amount
-	Ratio                int16
-	CategoryRatio        int16
-	Amount               money.Amount
-	CommissionAmount     money.Amount
-	StaffChangeID        *uuid.UUID
-	Member               *bool
-}
-
-func (q *Queries) AddStaffChangePerformanceEntry(ctx context.Context, arg AddStaffChangePerformanceEntryParams) error {
-	_, err := q.db.Exec(ctx, addStaffChangePerformanceEntry,
-		arg.TenantID,
-		arg.StoreID,
-		arg.Kind,
-		arg.BusinessDate,
-		arg.OrderID,
-		arg.OrderItemID,
-		arg.CheckoutID,
-		arg.SettingsSnapshotID,
-		arg.Slot,
-		arg.PositionID,
-		arg.StaffID,
-		arg.Method,
-		arg.PaidAmount,
-		arg.CommissionPaidAmount,
-		arg.Ratio,
-		arg.CategoryRatio,
-		arg.Amount,
-		arg.CommissionAmount,
-		arg.StaffChangeID,
-		arg.Member,
 	)
 	return err
 }
@@ -601,52 +553,34 @@ func (q *Queries) PerformanceUnitEntries(ctx context.Context, arg PerformanceUni
 	return items, nil
 }
 
-const reversePaidItemPerformance = `-- name: ReversePaidItemPerformance :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,reverses_id,staff_change_id,member)
-SELECT e.tenant_id,e.store_id,e.kind,$1,e.order_id,e.order_item_id,e.checkout_id,e.settings_snapshot_id,e.slot,e.position_id,e.staff_id,e.method,e.paid_amount,e.commission_paid_amount,e.ratio,e.category_ratio,e.amount,e.commission_amount,e.id,$2,e.member
+const reversePerformanceEntries = `-- name: ReversePerformanceEntries :exec
+INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,void_id,reverses_id,staff_change_id,member)
+SELECT e.tenant_id,e.store_id,e.kind,$1,e.order_id,e.order_item_id,e.checkout_id,e.settings_snapshot_id,e.slot,e.position_id,e.staff_id,e.method,e.paid_amount,e.commission_paid_amount,e.ratio,e.category_ratio,e.amount,e.commission_amount,$2,e.id,$3,e.member
 FROM performance_entries e
-WHERE e.store_id=$3 AND e.order_item_id=$4 AND e.reverses_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id)
+WHERE e.store_id=$4
+  AND ($5::uuid IS NULL OR e.order_id=$5)
+  AND ($6::uuid IS NULL OR e.order_item_id=$6)
+  AND e.reverses_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id)
 `
 
-type ReversePaidItemPerformanceParams struct {
+type ReversePerformanceEntriesParams struct {
 	Day           pgtype.Date
+	VoidID        *uuid.UUID
 	StaffChangeID *uuid.UUID
 	StoreID       uuid.UUID
+	OrderID       *uuid.UUID
 	OrderItemID   *uuid.UUID
 }
 
-func (q *Queries) ReversePaidItemPerformance(ctx context.Context, arg ReversePaidItemPerformanceParams) error {
-	_, err := q.db.Exec(ctx, reversePaidItemPerformance,
-		arg.Day,
-		arg.StaffChangeID,
-		arg.StoreID,
-		arg.OrderItemID,
-	)
-	return err
-}
-
-const reversePerformanceOrder = `-- name: ReversePerformanceOrder :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,void_id,reverses_id,member)
-SELECT e.tenant_id,e.store_id,e.kind,$1,e.order_id,e.order_item_id,e.checkout_id,e.settings_snapshot_id,e.slot,e.position_id,e.staff_id,e.method,e.paid_amount,e.commission_paid_amount,e.ratio,e.category_ratio,e.amount,e.commission_amount,$2,e.id,e.member
-FROM performance_entries e
-WHERE e.store_id=$3 AND e.order_id=$4 AND e.reverses_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id)
-`
-
-type ReversePerformanceOrderParams struct {
-	Day     pgtype.Date
-	VoidID  *uuid.UUID
-	StoreID uuid.UUID
-	OrderID *uuid.UUID
-}
-
-func (q *Queries) ReversePerformanceOrder(ctx context.Context, arg ReversePerformanceOrderParams) error {
-	_, err := q.db.Exec(ctx, reversePerformanceOrder,
+func (q *Queries) ReversePerformanceEntries(ctx context.Context, arg ReversePerformanceEntriesParams) error {
+	_, err := q.db.Exec(ctx, reversePerformanceEntries,
 		arg.Day,
 		arg.VoidID,
+		arg.StaffChangeID,
 		arg.StoreID,
 		arg.OrderID,
+		arg.OrderItemID,
 	)
 	return err
 }

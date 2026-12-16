@@ -171,7 +171,7 @@ func (s *Service) list(ctx context.Context, env ops.Env, _ *ListConnectionsInput
 	var expired []uuid.UUID
 	err := env.Transact(ctx, func(q *dbgen.Queries) error {
 		var err error
-		if expired, err = q.DeleteIdlePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now)); err != nil {
+		if expired, err = q.DeletePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now)); err != nil {
 			return err
 		}
 		rows, err = q.ListPlatformConnections(ctx, env.Caller.StoreID)
@@ -202,8 +202,8 @@ func (s *Service) list(ctx context.Context, env ops.Env, _ *ListConnectionsInput
 }
 
 // expiredSessions 是清理本店过期登录会话的参数：闲置超过 LoginIdle，或开始超过 LoginMaxAge。
-func expiredSessions(storeID uuid.UUID, now time.Time) dbgen.DeleteIdlePlatformLoginSessionsParams {
-	return dbgen.DeleteIdlePlatformLoginSessionsParams{StoreID: storeID, Cutoff: db.Timestamptz(now.Add(-LoginIdle)), CreatedCutoff: db.Timestamptz(now.Add(-LoginMaxAge))}
+func expiredSessions(storeID uuid.UUID, now time.Time) dbgen.DeletePlatformLoginSessionsParams {
+	return dbgen.DeletePlatformLoginSessionsParams{StoreID: storeID, Cutoff: db.Timestamptz(now.Add(-LoginIdle)), CreatedCutoff: db.Timestamptz(now.Add(-LoginMaxAge))}
 }
 
 // closeAll 关掉一批登录会话在浏览器里的那一份。
@@ -230,11 +230,11 @@ func (s *Service) start(ctx context.Context, env ops.Env, in *PlatformInput) (*L
 		if err := q.LockPlatformLogin(ctx, dbgen.LockPlatformLoginParams{StoreID: env.Caller.StoreID, Platform: string(in.Platform)}); err != nil {
 			return err
 		}
-		expired, err := q.DeleteIdlePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now))
+		expired, err := q.DeletePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now))
 		if err != nil {
 			return err
 		}
-		same, err := q.DeletePlatformLoginSessionsOf(ctx, dbgen.DeletePlatformLoginSessionsOfParams{StoreID: env.Caller.StoreID, Platform: string(in.Platform)})
+		same, err := q.DeletePlatformLoginSessions(ctx, dbgen.DeletePlatformLoginSessionsParams{StoreID: env.Caller.StoreID, Platform: new(string(in.Platform))})
 		if err != nil {
 			return err
 		}
@@ -262,7 +262,7 @@ func (s *Service) start(ctx context.Context, env ops.Env, in *PlatformInput) (*L
 	if err != nil {
 		s.closeSession(ctx, name)
 		_ = env.Transact(context.WithoutCancel(ctx), func(q *dbgen.Queries) error {
-			_, err := q.DeletePlatformLoginSession(ctx, dbgen.DeletePlatformLoginSessionParams{StoreID: env.Caller.StoreID, ID: id})
+			_, err := q.DeletePlatformLoginSessions(ctx, dbgen.DeletePlatformLoginSessionsParams{StoreID: env.Caller.StoreID, ID: &id})
 			return err
 		})
 		return nil, err
@@ -304,7 +304,7 @@ func (s *Service) useSession(ctx context.Context, env ops.Env, id uuid.UUID) (Pl
 			return ops.ErrNotFound
 		}
 		expired = !row.LastActiveAt.Time.After(env.Now.Add(-LoginIdle)) || !row.CreatedAt.Time.After(env.Now.Add(-LoginMaxAge))
-		if idle, err = q.DeleteIdlePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now)); err != nil {
+		if idle, err = q.DeletePlatformLoginSessions(ctx, expiredSessions(env.Caller.StoreID, env.Now)); err != nil {
 			return err
 		}
 		if expired {
@@ -336,7 +336,7 @@ func (s *Service) withSession(ctx context.Context, env ops.Env, id uuid.UUID, do
 	var be *browser.Error
 	if errors.As(err, &be) && be.Status == 404 {
 		if derr := env.Transact(ctx, func(q *dbgen.Queries) error {
-			_, err := q.DeletePlatformLoginSession(ctx, dbgen.DeletePlatformLoginSessionParams{StoreID: env.Caller.StoreID, ID: id})
+			_, err := q.DeletePlatformLoginSessions(ctx, dbgen.DeletePlatformLoginSessionsParams{StoreID: env.Caller.StoreID, ID: &id})
 			return err
 		}); derr != nil {
 			return derr
@@ -383,11 +383,11 @@ func (s *Service) finish(ctx context.Context, env ops.Env, in *SessionInput) (*P
 	var out PlatformConnection
 	err = env.Transact(ctx, func(q *dbgen.Queries) error {
 		// 会话在导出期间被别的请求结束或替换了：这次保存作废。
-		n, err := q.DeletePlatformLoginSession(ctx, dbgen.DeletePlatformLoginSessionParams{StoreID: env.Caller.StoreID, ID: in.SessionID})
+		deleted, err := q.DeletePlatformLoginSessions(ctx, dbgen.DeletePlatformLoginSessionsParams{StoreID: env.Caller.StoreID, ID: &in.SessionID})
 		if err != nil {
 			return err
 		}
-		if n == 0 {
+		if len(deleted) == 0 {
 			return ErrSessionExpired
 		}
 		row, err := q.UpsertPlatformConnection(ctx, dbgen.UpsertPlatformConnectionParams{
@@ -411,7 +411,7 @@ func (s *Service) disconnect(ctx context.Context, env ops.Env, in *PlatformInput
 			return err
 		}
 		var err error
-		stale, err = q.DeletePlatformLoginSessionsOf(ctx, dbgen.DeletePlatformLoginSessionsOfParams{StoreID: env.Caller.StoreID, Platform: string(in.Platform)})
+		stale, err = q.DeletePlatformLoginSessions(ctx, dbgen.DeletePlatformLoginSessionsParams{StoreID: env.Caller.StoreID, Platform: new(string(in.Platform))})
 		return err
 	})
 	if err != nil {

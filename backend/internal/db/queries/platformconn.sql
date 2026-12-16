@@ -19,16 +19,12 @@ ON CONFLICT (store_id, platform) DO UPDATE
 SET status = 'connected', storage_state = EXCLUDED.storage_state, connected_at = EXCLUDED.connected_at, last_ok_at = EXCLUDED.last_ok_at
 RETURNING platform, status, connected_at, last_ok_at;
 
--- name: RefreshPlatformConnection :execrows
--- 运行结束时把刷新后的登录态存回；只改这次运行开始时取的那一次连接（connected_at 对得上），期间被断开或重新连接了就不动。
+-- name: UpdatePlatformConnectionState :execrows
+-- 运行结束时刷新登录态，或发现跳回登录页时标成要重新连接并清空失效登录态；只改取用时的那一次连接。
 UPDATE platform_connections
-SET storage_state = sqlc.arg(storage_state), last_ok_at = sqlc.arg(now)
-WHERE store_id = sqlc.arg(store_id) AND platform = sqlc.arg(platform) AND status = 'connected' AND connected_at = sqlc.arg(connected_at);
-
--- name: MarkPlatformNeedsReconnect :execrows
--- 运行里发现跳回了登录页：状态改成要重新连接，同时清空已经失效的登录态；同样只改取用时的那一次连接。
-UPDATE platform_connections
-SET status = 'needs_reconnect', storage_state = NULL
+SET status = sqlc.arg(status),
+    storage_state = sqlc.narg(storage_state),
+    last_ok_at = COALESCE(sqlc.narg(last_ok_at), last_ok_at)
 WHERE store_id = sqlc.arg(store_id) AND platform = sqlc.arg(platform) AND status = 'connected' AND connected_at = sqlc.arg(connected_at);
 
 -- name: DeletePlatformConnection :execrows
@@ -48,22 +44,16 @@ WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
 UPDATE platform_login_sessions SET last_active_at = sqlc.arg(now)
 WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
 
--- name: DeletePlatformLoginSession :execrows
-DELETE FROM platform_login_sessions WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
-
--- name: DeleteIdlePlatformLoginSessions :many
--- 本店闲置超时或开了太久的登录会话：删掉，返回会话号让调用者去关浏览器里的那一份。
+-- name: DeletePlatformLoginSessions :many
+-- 按会话编号、平台或过期时间删除登录会话，返回会话号让调用者去关浏览器里的那一份。
 DELETE FROM platform_login_sessions
-WHERE store_id = sqlc.arg(store_id) AND (last_active_at <= sqlc.arg(cutoff) OR created_at <= sqlc.arg(created_cutoff))
+WHERE store_id = sqlc.arg(store_id)
+  AND (sqlc.narg(id)::uuid IS NULL OR id = sqlc.narg(id))
+  AND (sqlc.narg(platform)::text IS NULL OR platform = sqlc.narg(platform))
+  AND (sqlc.narg(cutoff)::timestamptz IS NULL OR last_active_at <= sqlc.narg(cutoff) OR created_at <= sqlc.narg(created_cutoff))
 RETURNING id;
 
 -- name: LockPlatformLogin :exec
 -- 同一门店同一平台的开始连接排队：事务结束时释放。
 SELECT pg_advisory_xact_lock(hashtextextended(
   CAST(sqlc.arg(store_id)::uuid AS text) || '/platform_login/' || sqlc.arg(platform)::text, 0));
-
--- name: DeletePlatformLoginSessionsOf :many
--- 本店某个平台所有的登录会话：开始新的连接、断开连接时先清掉，返回会话号让调用者去关浏览器里的那一份。
-DELETE FROM platform_login_sessions
-WHERE store_id = sqlc.arg(store_id) AND platform = sqlc.arg(platform)
-RETURNING id;

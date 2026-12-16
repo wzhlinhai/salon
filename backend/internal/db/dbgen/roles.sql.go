@@ -11,32 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const addRolePermission = `-- name: AddRolePermission :exec
-INSERT INTO role_permissions (tenant_id, store_id, role_id, permission, scope, window_days)
-VALUES ($1, $2, $3, $4, $5, $6)
-`
-
-type AddRolePermissionParams struct {
-	TenantID   uuid.UUID
-	StoreID    uuid.UUID
-	RoleID     uuid.UUID
-	Permission string
-	Scope      *string
-	WindowDays *int32
-}
-
-func (q *Queries) AddRolePermission(ctx context.Context, arg AddRolePermissionParams) error {
-	_, err := q.db.Exec(ctx, addRolePermission,
-		arg.TenantID,
-		arg.StoreID,
-		arg.RoleID,
-		arg.Permission,
-		arg.Scope,
-		arg.WindowDays,
-	)
-	return err
-}
-
 const addStaffRole = `-- name: AddStaffRole :exec
 INSERT INTO staff_roles (tenant_id, store_id, staff_id, role_id) VALUES ($1, $2, $3, $4)
 `
@@ -130,27 +104,20 @@ func (q *Queries) DeleteRolePermission(ctx context.Context, arg DeleteRolePermis
 	return err
 }
 
-const deleteStaffRole = `-- name: DeleteStaffRole :exec
-DELETE FROM staff_roles WHERE staff_id = $1 AND role_id = $2
-`
-
-type DeleteStaffRoleParams struct {
-	StaffID uuid.UUID
-	RoleID  uuid.UUID
-}
-
-// DeleteStaffRole 只删除员工被收回的一个角色。
-func (q *Queries) DeleteStaffRole(ctx context.Context, arg DeleteStaffRoleParams) error {
-	_, err := q.db.Exec(ctx, deleteStaffRole, arg.StaffID, arg.RoleID)
-	return err
-}
-
 const deleteStaffRoles = `-- name: DeleteStaffRoles :exec
-DELETE FROM staff_roles WHERE staff_id = $1
+DELETE FROM staff_roles
+WHERE staff_id = $1
+  AND ($2::uuid IS NULL OR role_id = $2)
 `
 
-func (q *Queries) DeleteStaffRoles(ctx context.Context, staffID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteStaffRoles, staffID)
+type DeleteStaffRolesParams struct {
+	StaffID uuid.UUID
+	RoleID  *uuid.UUID
+}
+
+// DeleteStaffRoles 删除员工的一个指定角色或全部角色。
+func (q *Queries) DeleteStaffRoles(ctx context.Context, arg DeleteStaffRolesParams) error {
+	_, err := q.db.Exec(ctx, deleteStaffRoles, arg.StaffID, arg.RoleID)
 	return err
 }
 
@@ -357,20 +324,26 @@ func (q *Queries) RenameRole(ctx context.Context, arg RenameRoleParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
-const updateRolePermission = `-- name: UpdateRolePermission :exec
-UPDATE role_permissions SET scope = $3, window_days = $4 WHERE role_id = $1 AND permission = $2
+const upsertRolePermission = `-- name: UpsertRolePermission :exec
+INSERT INTO role_permissions (tenant_id, store_id, role_id, permission, scope, window_days)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (role_id, permission) DO UPDATE SET scope = EXCLUDED.scope, window_days = EXCLUDED.window_days
 `
 
-type UpdateRolePermissionParams struct {
+type UpsertRolePermissionParams struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
 	RoleID     uuid.UUID
 	Permission string
 	Scope      *string
 	WindowDays *int32
 }
 
-// UpdateRolePermission 只修改角色已有权限的数据范围和时间窗口。
-func (q *Queries) UpdateRolePermission(ctx context.Context, arg UpdateRolePermissionParams) error {
-	_, err := q.db.Exec(ctx, updateRolePermission,
+// UpsertRolePermission 新增或更新角色的权限配置（数据范围与时间窗口）。
+func (q *Queries) UpsertRolePermission(ctx context.Context, arg UpsertRolePermissionParams) error {
+	_, err := q.db.Exec(ctx, upsertRolePermission,
+		arg.TenantID,
+		arg.StoreID,
 		arg.RoleID,
 		arg.Permission,
 		arg.Scope,

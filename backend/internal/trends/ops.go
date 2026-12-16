@@ -515,11 +515,11 @@ func getOverview(ctx context.Context, env ops.Env, svc *Service) (*TrendOverview
 	storeID := env.Caller.StoreID
 	out := &TrendOverview{Enabled: svc.Enabled(), Sources: []TrendSourceStatus{}, MonthlyLimit: svc.Limit()}
 	from, to := MonthRange(env.Now)
-	calls, err := env.Q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: db.Timestamptz(from), ToAt: db.Timestamptz(to)})
+	counts, err := env.Q.TrendCallFailures(ctx, dbgen.TrendCallFailuresParams{StoreID: storeID, Since: db.Timestamptz(from), Until: db.Timestamptz(to)})
 	if err != nil {
 		return nil, err
 	}
-	out.MonthCalls = int(calls)
+	out.MonthCalls = int(counts.Calls)
 	out.Capped = out.Enabled && out.MonthCalls >= out.MonthlyLimit
 	statuses, err := env.Q.TrendPlatformStatus(ctx, dbgen.TrendPlatformStatusParams{StoreID: storeID, Since: db.Timestamptz(env.Now.AddDate(0, 0, -7))})
 	if err != nil {

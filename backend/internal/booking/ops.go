@@ -84,9 +84,20 @@ func checkOverlap(ctx context.Context, env ops.Env, staffID uuid.UUID, startsAt,
 
 // findOverlap 找这位员工这段时间里第一个重叠的待确认、已确认预约或私约占位；没有返回 pgx.ErrNoRows。
 func findOverlap(ctx context.Context, env ops.Env, staffID uuid.UUID, startsAt, endsAt time.Time, exclude *uuid.UUID) (dbgen.Appointment, error) {
-	return env.Q.FindOverlappingAppointment(ctx, dbgen.FindOverlappingAppointmentParams{
-		StoreID: env.Caller.StoreID, StaffID: staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt), ExcludeID: exclude,
+	rows, err := env.Q.ListStaffOccupied(ctx, dbgen.ListStaffOccupiedParams{
+		StoreID: env.Caller.StoreID, StaffID: staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt), ExcludeID: exclude, RowLimit: new(int32(1)),
 	})
+	if err != nil {
+		return dbgen.Appointment{}, err
+	}
+	if len(rows) == 0 {
+		return dbgen.Appointment{}, pgx.ErrNoRows
+	}
+	return rows[0], nil
+}
+
+func setAppointmentStatus(ctx context.Context, env ops.Env, id uuid.UUID, status string) (dbgen.Appointment, error) {
+	return env.Q.UpdateAppointment(ctx, dbgen.UpdateAppointmentParams{StoreID: env.Caller.StoreID, ID: id, Status: &status})
 }
 
 // checkWalkinOverlap 检查预约是否与同一发型师正在服务的挂单占用重叠；同一顾客自己的挂单不算冲突。
@@ -309,7 +320,7 @@ func rescheduleAppointment(ctx context.Context, env ops.Env, in *RescheduleAppoi
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.RescheduleAppointment(ctx, dbgen.RescheduleAppointmentParams{StoreID: env.Caller.StoreID, ID: row.ID, StaffID: staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt)})
+	row, err = env.Q.UpdateAppointment(ctx, dbgen.UpdateAppointmentParams{StoreID: env.Caller.StoreID, ID: row.ID, StaffID: &staffID, StartsAt: timestamptz(startsAt), EndsAt: timestamptz(endsAt)})
 	if err != nil {
 		if isExclusionViolation(err) {
 			return nil, conflictRule(nil)
@@ -349,7 +360,7 @@ func cancelAppointment(ctx context.Context, env ops.Env, in *CancelAppointmentIn
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.SetAppointmentStatus(ctx, dbgen.SetAppointmentStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: StatusCancelled})
+	row, err = setAppointmentStatus(ctx, env, row.ID, StatusCancelled)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +396,7 @@ func confirmAppointment(ctx context.Context, env ops.Env, in *AppointmentStatusI
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.SetAppointmentStatus(ctx, dbgen.SetAppointmentStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: StatusConfirmed})
+	row, err = setAppointmentStatus(ctx, env, row.ID, StatusConfirmed)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +443,7 @@ func completeAppointment(ctx context.Context, env ops.Env, in *CompleteAppointme
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.CompleteAppointment(ctx, dbgen.CompleteAppointmentParams{StoreID: env.Caller.StoreID, ID: row.ID, OrderID: in.OrderID})
+	row, err = env.Q.UpdateAppointment(ctx, dbgen.UpdateAppointmentParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: new(StatusCompleted), OrderID: in.OrderID})
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +481,7 @@ func markNoShow(ctx context.Context, env ops.Env, in *AppointmentStatusInput) (*
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.SetAppointmentStatus(ctx, dbgen.SetAppointmentStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: StatusNoShow})
+	row, err = setAppointmentStatus(ctx, env, row.ID, StatusNoShow)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +562,7 @@ func cancelBlock(ctx context.Context, env ops.Env, in *CancelBlockInput) (*Appoi
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.SetAppointmentStatus(ctx, dbgen.SetAppointmentStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: StatusCancelled})
+	row, err = setAppointmentStatus(ctx, env, row.ID, StatusCancelled)
 	if err != nil {
 		return nil, err
 	}

@@ -53,29 +53,16 @@ SELECT * FROM coupon_redemptions WHERE store_id = $1 AND id = $2;
 -- name: LockRedemptionByID :one
 SELECT * FROM coupon_redemptions WHERE store_id = $1 AND id = $2 FOR NO KEY UPDATE;
 
--- name: LinkRedemption :one
+-- name: UpdateRedemptionByID :one
 UPDATE coupon_redemptions
-SET order_id = @order_id, deal_id = @deal_id, purchase_price = @purchase_price,
-    store_price = @store_price, linked_at = @linked_at, order_payment_id = NULL
-WHERE store_id = @store_id AND id = @id RETURNING *;
-
--- name: UnlinkRedemption :one
-UPDATE coupon_redemptions
-SET order_id = NULL, linked_at = NULL, order_payment_id = NULL
-WHERE store_id = @store_id AND id = @id RETURNING *;
-
--- name: SetRedemptionPayment :exec
-UPDATE coupon_redemptions SET order_payment_id = @order_payment_id
-WHERE store_id = @store_id AND id = @id;
-
--- name: ReleaseRedemption :one
-UPDATE coupon_redemptions
-SET order_id = NULL, linked_at = NULL, order_payment_id = NULL
-WHERE store_id = @store_id AND id = @id RETURNING *;
-
--- name: RevokeRedemption :one
-UPDATE coupon_redemptions
-SET status = 'revoked', revoked_at = @revoked_at, order_id = NULL, linked_at = NULL, order_payment_id = NULL
+SET status = COALESCE(sqlc.narg(status), status),
+    revoked_at = COALESCE(sqlc.narg(revoked_at), revoked_at),
+    deal_id = COALESCE(sqlc.narg(deal_id), deal_id),
+    purchase_price = COALESCE(sqlc.narg(purchase_price), purchase_price),
+    store_price = COALESCE(sqlc.narg(store_price), store_price),
+    order_id = CASE WHEN sqlc.arg(clear_link)::bool THEN NULL ELSE COALESCE(sqlc.narg(order_id), order_id) END,
+    linked_at = CASE WHEN sqlc.arg(clear_link)::bool THEN NULL ELSE COALESCE(sqlc.narg(linked_at), linked_at) END,
+    order_payment_id = CASE WHEN sqlc.arg(clear_link)::bool OR sqlc.narg(order_id)::uuid IS NOT NULL THEN NULL ELSE COALESCE(sqlc.narg(order_payment_id), order_payment_id) END
 WHERE store_id = @store_id AND id = @id RETURNING *;
 
 -- name: ListOrderRedemptions :many

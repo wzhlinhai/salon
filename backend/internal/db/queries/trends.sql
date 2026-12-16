@@ -55,11 +55,6 @@ ORDER BY called_at, id;
 INSERT INTO trend_calls (tenant_id, store_id, platform, kind, target, outcome, called_at)
 VALUES (sqlc.arg(tenant_id), sqlc.arg(store_id), sqlc.arg(platform), sqlc.arg(kind), sqlc.arg(target), sqlc.arg(outcome), sqlc.arg(called_at));
 
--- name: CountTrendCalls :one
--- [from_at, to_at) 内的调用次数，不分结果：失败的调用也占额度（防刷号看的是发了多少请求）。
-SELECT count(*)::bigint FROM trend_calls
-WHERE store_id = sqlc.arg(store_id) AND called_at >= sqlc.arg(from_at)::timestamptz AND called_at < sqlc.arg(to_at)::timestamptz;
-
 -- name: TrendPlatformStatus :many
 -- 每个平台最近一次调用的结果和时间，以及 [since, 现在) 内的其他错误次数。
 SELECT DISTINCT ON (platform) platform, outcome, called_at,

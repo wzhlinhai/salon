@@ -139,18 +139,14 @@ func updateCardType(ctx context.Context, env ops.Env, in *UpdateCardTypeInput) (
 		return nil, err
 	}
 	if before.Kind != in.Kind {
-		exists, err := env.Q.CardTypeHasCards(ctx, in.ID)
+		usage, err := env.Q.CardTypeUsage(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
-		if exists {
+		if usage.HasCards {
 			return nil, ops.Rule("已有卡的卡类型不能改变种类")
 		}
-		rules, err := env.Q.CardTypeHasUpgradeRules(ctx, in.ID)
-		if err != nil {
-			return nil, err
-		}
-		if rules {
+		if usage.HasUpgradeRules {
 			return nil, ops.Rule("升级规则引用的卡类型不能改变种类")
 		}
 	}

@@ -35,10 +35,21 @@ func dealView(row dbgen.GroupbuyDeal, itemName, createdByName string) *Deal {
 	return &Deal{ID: row.ID, Platform: row.Platform, Name: row.Name, PurchasePrice: row.PurchasePrice, ItemID: row.ItemID, ItemName: itemName, Active: row.Active, CreatedBy: row.CreatedBy, CreatedByName: createdByName, CreatedAt: row.CreatedAt.Time}
 }
 
-func loadDealView(ctx context.Context, env ops.Env, row dbgen.GroupbuyDeal) (*Deal, error) {
-	item, err := env.Q.GetItem(ctx, dbgen.GetItemParams{StoreID: env.Caller.StoreID, ID: row.ItemID})
+func getStoreItem(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.Item, error) {
+	rows, err := env.Q.GetItems(ctx, dbgen.GetItemsParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
 	if err != nil {
-		return nil, dealError(err)
+		return dbgen.Item{}, dealError(err)
+	}
+	if len(rows) == 0 {
+		return dbgen.Item{}, ops.ErrNotFound
+	}
+	return rows[0], nil
+}
+
+func loadDealView(ctx context.Context, env ops.Env, row dbgen.GroupbuyDeal) (*Deal, error) {
+	item, err := getStoreItem(ctx, env, row.ItemID)
+	if err != nil {
+		return nil, err
 	}
 	staff, err := env.Q.GetStaff(ctx, row.CreatedBy)
 	if err != nil {
@@ -53,8 +64,8 @@ func createDeal(ctx context.Context, env ops.Env, in *CreateDealInput) (*Deal, e
 	if name == "" {
 		return nil, ops.Rule("团购商品名称不能为空")
 	}
-	if _, err := env.Q.GetItem(ctx, dbgen.GetItemParams{StoreID: env.Caller.StoreID, ID: in.ItemID}); err != nil {
-		return nil, dealError(err)
+	if _, err := getStoreItem(ctx, env, in.ItemID); err != nil {
+		return nil, err
 	}
 	row, err := env.Q.CreateGroupbuyDeal(ctx, dbgen.CreateGroupbuyDealParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Platform: platform, Name: name, PurchasePrice: in.PurchasePrice, ItemID: in.ItemID, CreatedBy: env.Caller.StaffID})
 	if err != nil {
@@ -83,8 +94,8 @@ func updateDeal(ctx context.Context, env ops.Env, in *UpdateDealInput) (*Deal, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err := env.Q.GetItem(ctx, dbgen.GetItemParams{StoreID: env.Caller.StoreID, ID: in.ItemID}); err != nil {
-		return nil, dealError(err)
+	if _, err := getStoreItem(ctx, env, in.ItemID); err != nil {
+		return nil, err
 	}
 	row, err := env.Q.UpdateGroupbuyDeal(ctx, dbgen.UpdateGroupbuyDealParams{StoreID: env.Caller.StoreID, ID: in.ID, Name: name, PurchasePrice: in.PurchasePrice, ItemID: in.ItemID, Active: in.Active})
 	if err != nil {
@@ -124,9 +135,9 @@ func dealForLink(ctx context.Context, env ops.Env, dealID uuid.UUID, platform st
 	if deal.Platform != platform {
 		return dbgen.GroupbuyDeal{}, dbgen.Item{}, ops.Rule("团购平台不一致")
 	}
-	item, err := env.Q.GetItem(ctx, dbgen.GetItemParams{StoreID: env.Caller.StoreID, ID: deal.ItemID})
+	item, err := getStoreItem(ctx, env, deal.ItemID)
 	if err != nil {
-		return dbgen.GroupbuyDeal{}, dbgen.Item{}, dealError(err)
+		return dbgen.GroupbuyDeal{}, dbgen.Item{}, err
 	}
 	return deal, item, nil
 }

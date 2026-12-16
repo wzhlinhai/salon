@@ -83,36 +83,18 @@ func (q *Queries) AllCommissionSchemeVersions(ctx context.Context, storeID uuid.
 }
 
 const getCommissionSchemeVersion = `-- name: GetCommissionSchemeVersion :one
-SELECT tenant_id, store_id, id, version, effective_from, scheme, saved_by, saved_at FROM commission_scheme_versions WHERE store_id = $1 AND version = $2
+SELECT tenant_id, store_id, id, version, effective_from, scheme, saved_by, saved_at FROM commission_scheme_versions
+WHERE store_id = $1 AND ($2::integer IS NULL OR version = $2)
+ORDER BY version DESC LIMIT 1
 `
 
 type GetCommissionSchemeVersionParams struct {
 	StoreID uuid.UUID
-	Version int32
+	Version *int32
 }
 
 func (q *Queries) GetCommissionSchemeVersion(ctx context.Context, arg GetCommissionSchemeVersionParams) (CommissionSchemeVersion, error) {
 	row := q.db.QueryRow(ctx, getCommissionSchemeVersion, arg.StoreID, arg.Version)
-	var i CommissionSchemeVersion
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.Version,
-		&i.EffectiveFrom,
-		&i.Scheme,
-		&i.SavedBy,
-		&i.SavedAt,
-	)
-	return i, err
-}
-
-const latestCommissionScheme = `-- name: LatestCommissionScheme :one
-SELECT tenant_id, store_id, id, version, effective_from, scheme, saved_by, saved_at FROM commission_scheme_versions WHERE store_id = $1 ORDER BY version DESC LIMIT 1
-`
-
-func (q *Queries) LatestCommissionScheme(ctx context.Context, storeID uuid.UUID) (CommissionSchemeVersion, error) {
-	row := q.db.QueryRow(ctx, latestCommissionScheme, storeID)
 	var i CommissionSchemeVersion
 	err := row.Scan(
 		&i.TenantID,

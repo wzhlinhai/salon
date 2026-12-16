@@ -152,26 +152,15 @@ func registerRoles(r *ops.Registry) {
 					}
 				}
 			}
-			added := map[ops.Permission]ops.Grant{}
+			changed := map[ops.Permission]ops.Grant{}
 			for p, g := range grants {
 				old, ok := info.grants[p]
-				if !ok {
-					added[p] = g
-				} else if g.Scope != old.Scope || (g.WindowDays == nil) != (old.WindowDays == nil) ||
+				if !ok || g.Scope != old.Scope || (g.WindowDays == nil) != (old.WindowDays == nil) ||
 					(g.WindowDays != nil && old.WindowDays != nil && *g.WindowDays != *old.WindowDays) {
-					params := dbgen.UpdateRolePermissionParams{
-						RoleID: info.row.ID, Permission: string(p), Scope: specFromGrant(p, g).Scope,
-					}
-					if g.WindowDays != nil {
-						n := int32(*g.WindowDays)
-						params.WindowDays = &n
-					}
-					if err := env.Q.UpdateRolePermission(ctx, params); err != nil {
-						return nil, err
-					}
+					changed[p] = g
 				}
 			}
-			if err := writeGrants(ctx, env, info.row.ID, added); err != nil {
+			if err := writeGrants(ctx, env, info.row.ID, changed); err != nil {
 				return nil, err
 			}
 			after, err := roleByID(ctx, env, info.row.ID)
@@ -265,7 +254,7 @@ func parseGrants(c ops.Caller, specs []GrantSpec) (map[ops.Permission]ops.Grant,
 
 func writeGrants(ctx context.Context, env ops.Env, roleID uuid.UUID, grants map[ops.Permission]ops.Grant) error {
 	for p, g := range grants {
-		params := dbgen.AddRolePermissionParams{
+		params := dbgen.UpsertRolePermissionParams{
 			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, RoleID: roleID, Permission: string(p),
 		}
 		if g.Scope != "" {
@@ -276,7 +265,7 @@ func writeGrants(ctx context.Context, env ops.Env, roleID uuid.UUID, grants map[
 			n := int32(*g.WindowDays)
 			params.WindowDays = &n
 		}
-		if err := env.Q.AddRolePermission(ctx, params); err != nil {
+		if err := env.Q.UpsertRolePermission(ctx, params); err != nil {
 			return err
 		}
 	}

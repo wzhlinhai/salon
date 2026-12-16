@@ -45,7 +45,7 @@ func voidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (*Order, er
 		if err := performance.ReverseOrder(ctx, env, row.ID, reversal.ID, day); err != nil {
 			return err
 		}
-		if err := env.Q.MarkOrderVoided(ctx, dbgen.MarkOrderVoidedParams{StoreID: env.Caller.StoreID, ID: row.ID}); err != nil {
+		if err := env.Q.UpdateOrderStatus(ctx, dbgen.UpdateOrderStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: "voided"}); err != nil {
 			return err
 		}
 		row.Status = "voided"

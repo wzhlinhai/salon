@@ -43,31 +43,6 @@ func (q *Queries) AddOrderItemPosition(ctx context.Context, arg AddOrderItemPosi
 	return err
 }
 
-const checkoutOrderItem = `-- name: CheckoutOrderItem :exec
-UPDATE order_items SET price=$2,price_source=$3,level_id=$4,card_type_id=$5,discount=$6 WHERE id=$1
-`
-
-type CheckoutOrderItemParams struct {
-	ID          uuid.UUID
-	Price       money.Amount
-	PriceSource string
-	LevelID     *uuid.UUID
-	CardTypeID  *uuid.UUID
-	Discount    money.Amount
-}
-
-func (q *Queries) CheckoutOrderItem(ctx context.Context, arg CheckoutOrderItemParams) error {
-	_, err := q.db.Exec(ctx, checkoutOrderItem,
-		arg.ID,
-		arg.Price,
-		arg.PriceSource,
-		arg.LevelID,
-		arg.CardTypeID,
-		arg.Discount,
-	)
-	return err
-}
-
 const countOrdersByDate = `-- name: CountOrdersByDate :one
 SELECT count(*) FROM orders
 WHERE store_id = $1
@@ -1021,50 +996,6 @@ func (q *Queries) LockOrder(ctx context.Context, arg LockOrderParams) (Order, er
 	return i, err
 }
 
-const markOrderMerged = `-- name: MarkOrderMerged :exec
-UPDATE orders SET status='merged', merged_into=$1 WHERE store_id=$2 AND id=$3
-`
-
-type MarkOrderMergedParams struct {
-	MergedInto *uuid.UUID
-	StoreID    uuid.UUID
-	ID         uuid.UUID
-}
-
-func (q *Queries) MarkOrderMerged(ctx context.Context, arg MarkOrderMergedParams) error {
-	_, err := q.db.Exec(ctx, markOrderMerged, arg.MergedInto, arg.StoreID, arg.ID)
-	return err
-}
-
-const markOrderPaid = `-- name: MarkOrderPaid :exec
-UPDATE orders SET status='paid', checkout_id=$1 WHERE store_id=$2 AND id=$3
-`
-
-type MarkOrderPaidParams struct {
-	CheckoutID *uuid.UUID
-	StoreID    uuid.UUID
-	ID         uuid.UUID
-}
-
-func (q *Queries) MarkOrderPaid(ctx context.Context, arg MarkOrderPaidParams) error {
-	_, err := q.db.Exec(ctx, markOrderPaid, arg.CheckoutID, arg.StoreID, arg.ID)
-	return err
-}
-
-const markOrderVoided = `-- name: MarkOrderVoided :exec
-UPDATE orders SET status='voided' WHERE store_id=$1 AND id=$2
-`
-
-type MarkOrderVoidedParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) MarkOrderVoided(ctx context.Context, arg MarkOrderVoidedParams) error {
-	_, err := q.db.Exec(ctx, markOrderVoided, arg.StoreID, arg.ID)
-	return err
-}
-
 const mergeCustomerOrders = `-- name: MergeCustomerOrders :exec
 WITH locked AS MATERIALIZED (
  SELECT o.id FROM orders o WHERE o.customer_id=$2 ORDER BY o.id FOR NO KEY UPDATE
@@ -1135,42 +1066,6 @@ func (q *Queries) RemoveOrderItem(ctx context.Context, arg RemoveOrderItemParams
 	return err
 }
 
-const repriceOrderItem = `-- name: RepriceOrderItem :exec
-UPDATE order_items SET price=$2, price_source='manual', level_id=NULL, reprice_reason=$3 WHERE id=$1
-`
-
-type RepriceOrderItemParams struct {
-	ID            uuid.UUID
-	Price         money.Amount
-	RepriceReason *string
-}
-
-func (q *Queries) RepriceOrderItem(ctx context.Context, arg RepriceOrderItemParams) error {
-	_, err := q.db.Exec(ctx, repriceOrderItem, arg.ID, arg.Price, arg.RepriceReason)
-	return err
-}
-
-const requoteOrderItem = `-- name: RequoteOrderItem :exec
-UPDATE order_items SET price=$2, price_source=$3, level_id=$4 WHERE id=$1
-`
-
-type RequoteOrderItemParams struct {
-	ID          uuid.UUID
-	Price       money.Amount
-	PriceSource string
-	LevelID     *uuid.UUID
-}
-
-func (q *Queries) RequoteOrderItem(ctx context.Context, arg RequoteOrderItemParams) error {
-	_, err := q.db.Exec(ctx, requoteOrderItem,
-		arg.ID,
-		arg.Price,
-		arg.PriceSource,
-		arg.LevelID,
-	)
-	return err
-}
-
 const setOrderItemStaff = `-- name: SetOrderItemStaff :exec
 UPDATE order_item_positions SET staff_id=$3 WHERE order_item_id=$1 AND slot=$2
 `
@@ -1183,5 +1078,66 @@ type SetOrderItemStaffParams struct {
 
 func (q *Queries) SetOrderItemStaff(ctx context.Context, arg SetOrderItemStaffParams) error {
 	_, err := q.db.Exec(ctx, setOrderItemStaff, arg.OrderItemID, arg.Slot, arg.StaffID)
+	return err
+}
+
+const updateOrderItemPricing = `-- name: UpdateOrderItemPricing :exec
+UPDATE order_items
+SET price = $1,
+    price_source = $2,
+    level_id = $3,
+    reprice_reason = COALESCE($4, reprice_reason),
+    card_type_id = COALESCE($5, card_type_id),
+    discount = $6
+WHERE id = $7
+`
+
+type UpdateOrderItemPricingParams struct {
+	Price         money.Amount
+	PriceSource   string
+	LevelID       *uuid.UUID
+	RepriceReason *string
+	CardTypeID    *uuid.UUID
+	Discount      money.Amount
+	ID            uuid.UUID
+}
+
+func (q *Queries) UpdateOrderItemPricing(ctx context.Context, arg UpdateOrderItemPricingParams) error {
+	_, err := q.db.Exec(ctx, updateOrderItemPricing,
+		arg.Price,
+		arg.PriceSource,
+		arg.LevelID,
+		arg.RepriceReason,
+		arg.CardTypeID,
+		arg.Discount,
+		arg.ID,
+	)
+	return err
+}
+
+const updateOrderStatus = `-- name: UpdateOrderStatus :exec
+UPDATE orders
+SET status = $1,
+    merged_into = COALESCE($2, merged_into),
+    checkout_id = COALESCE($3, checkout_id)
+WHERE store_id = $4 AND id = $5
+`
+
+type UpdateOrderStatusParams struct {
+	Status     string
+	MergedInto *uuid.UUID
+	CheckoutID *uuid.UUID
+	StoreID    uuid.UUID
+	ID         uuid.UUID
+}
+
+func (q *Queries) UpdateOrderStatus(ctx context.Context, arg UpdateOrderStatusParams) error {
+	_, err := q.db.Exec(ctx, updateOrderStatus,
+		arg.Status,
+		arg.MergedInto,
+		arg.CheckoutID,
+		arg.StoreID,
+		arg.ID,
+	)
 	return err
 }

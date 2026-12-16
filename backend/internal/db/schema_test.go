@@ -2,7 +2,10 @@ package db_test
 
 import (
 	"context"
+	"slices"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 )
@@ -131,5 +134,130 @@ func TestBusinessForeignKeysIncludeTenant(t *testing.T) {
 	}
 	for constraint, reason := range exceptions {
 		t.Errorf("unused foreign key exception %s: %s", constraint, reason)
+	}
+}
+
+// TestEveryViewUsesSecurityInvoker 检查 public 下的每个视图都启用了 security_invoker = true，
+// 确保通过视图查询时沿用调用方（salon_app）的行级安全策略，不会以视图属主身份绕过 RLS。
+func TestEveryViewUsesSecurityInvoker(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewPool(t)
+
+	rows, err := pool.Query(ctx, `
+		SELECT c.relname, COALESCE(c.reloptions, ARRAY[]::text[])
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'v'
+		ORDER BY c.relname`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	seen := 0
+	for rows.Next() {
+		var name string
+		var opts []string
+		if err := rows.Scan(&name, &opts); err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		if !slices.Contains(opts, "security_invoker=true") {
+			t.Errorf("view %s: reloptions=%v; must include security_invoker=true so RLS applies", name, opts)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if seen == 0 {
+		t.Fatal("no views found")
+	}
+}
+
+// TestCustomerOverviewViewsTenantIsolated 验证顾客概览视图在 salon_app 角色下按租户行级隔离，
+// 租户 A 无法通过任何视图看到租户 B 的导入记录、到店统计或卡余额。
+func TestCustomerOverviewViewsTenantIsolated(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewPool(t)
+
+	seedTenant := func(tag string) (tenantID, storeID, customerID uuid.UUID) {
+		t.Helper()
+		tenantID = uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO tenants (id, name) VALUES ($1, $2)`, tenantID, "视图隔离-"+tag); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO stores (tenant_id, name) VALUES ($1, $2) RETURNING id`, tenantID, "门店-"+tag).Scan(&storeID); err != nil {
+			t.Fatal(err)
+		}
+		var staffID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO staff (tenant_id, store_id, name, number) VALUES ($1, $2, $3, $4) RETURNING id`, tenantID, storeID, "老板-"+tag, "001").Scan(&staffID); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO customers (tenant_id, store_id, name, phone, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`, tenantID, storeID, "顾客-"+tag, "13900000001", staffID).Scan(&customerID); err != nil {
+			t.Fatal(err)
+		}
+		var batchID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO import_batches (tenant_id, store_id, file_name, created_by) VALUES ($1, $2, 'a.csv', $3) RETURNING id`, tenantID, storeID, staffID).Scan(&batchID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO import_batch_records (tenant_id, store_id, batch_id, kind, entity_id, created) VALUES ($1, $2, $3, 'customer', $4, true)`, tenantID, storeID, batchID, customerID); err != nil {
+			t.Fatal(err)
+		}
+		var snapID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO settings_snapshots (tenant_id, store_id, rules, digest) VALUES ($1, $2, '{}'::jsonb, $3) RETURNING id`, tenantID, storeID, "digest-"+tag).Scan(&snapID); err != nil {
+			t.Fatal(err)
+		}
+		var checkoutID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO checkouts (tenant_id, store_id, business_date, checked_out_by) VALUES ($1, $2, '2026-10-01', $3) RETURNING id`, tenantID, storeID, staffID).Scan(&checkoutID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO orders (tenant_id, store_id, customer_id, gender, designated, settings_snapshot_id, business_date, status, checkout_id, opened_by) VALUES ($1, $2, $3, 'female', false, $4, '2026-10-01', 'paid', $5, $6)`, tenantID, storeID, customerID, snapID, checkoutID, staffID); err != nil {
+			t.Fatal(err)
+		}
+		var cardTypeID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO card_types (tenant_id, store_id, name, kind, validity_kind) VALUES ($1, $2, '储值卡', 'stored_value', 'none') RETURNING id`, tenantID, storeID).Scan(&cardTypeID); err != nil {
+			t.Fatal(err)
+		}
+		var cardID uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO cards (tenant_id, store_id, customer_id, card_type_id, opened_at, created_by) VALUES ($1, $2, $3, $4, now(), $5) RETURNING id`, tenantID, storeID, customerID, cardTypeID, staffID).Scan(&cardID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO card_ledger (tenant_id, store_id, card_id, kind, principal_before, principal_delta, principal_after, bonus_before, bonus_delta, bonus_after, business_date, actor_id) VALUES ($1, $2, $3, 'open', 0, 100, 100, 0, 0, 0, '2026-10-01', $4)`, tenantID, storeID, cardID, staffID); err != nil {
+			t.Fatal(err)
+		}
+		return tenantID, storeID, customerID
+	}
+
+	tenantA, _, custA := seedTenant("A")
+	_, storeB, custB := seedTenant("B")
+
+	tx := dbtest.AppTx(t, pool, tenantA)
+	for _, view := range []string{"customer_imported", "customer_visit_metrics", "customer_active_card_balances"} {
+		rows, err := tx.Query(ctx, "SELECT customer_id FROM "+view)
+		if err != nil {
+			t.Fatalf("query view %s as tenant A: %v", view, err)
+		}
+		var got []uuid.UUID
+		for rows.Next() {
+			var cid uuid.UUID
+			if err := rows.Scan(&cid); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, cid)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, []uuid.UUID{custA}) {
+			t.Fatalf("view %s as tenant A returned %v, want [%s] (must exclude tenant B %s)", view, got, custA, custB)
+		}
+		var leaked int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+view+" WHERE store_id = $1", storeB).Scan(&leaked); err != nil {
+			t.Fatalf("query view %s for store B: %v", view, err)
+		}
+		if leaked != 0 {
+			t.Fatalf("view %s leaked %d rows for tenant B store", view, leaked)
+		}
 	}
 }

@@ -12,79 +12,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 )
 
-const addItemLevelPrice = `-- name: AddItemLevelPrice :exec
-INSERT INTO item_level_prices (tenant_id,store_id,item_id,level_id,price) VALUES ($1,$2,$3,$4,$5)
-`
-
-type AddItemLevelPriceParams struct {
-	TenantID uuid.UUID
-	StoreID  uuid.UUID
-	ItemID   uuid.UUID
-	LevelID  uuid.UUID
-	Price    money.Amount
-}
-
-func (q *Queries) AddItemLevelPrice(ctx context.Context, arg AddItemLevelPriceParams) error {
-	_, err := q.db.Exec(ctx, addItemLevelPrice,
-		arg.TenantID,
-		arg.StoreID,
-		arg.ItemID,
-		arg.LevelID,
-		arg.Price,
-	)
-	return err
-}
-
-const addItemMemberPrice = `-- name: AddItemMemberPrice :exec
-INSERT INTO item_member_prices (tenant_id,store_id,item_id,card_type_id,price) VALUES ($1,$2,$3,$4,$5)
-`
-
-type AddItemMemberPriceParams struct {
-	TenantID   uuid.UUID
-	StoreID    uuid.UUID
-	ItemID     uuid.UUID
-	CardTypeID uuid.UUID
-	Price      money.Amount
-}
-
-func (q *Queries) AddItemMemberPrice(ctx context.Context, arg AddItemMemberPriceParams) error {
-	_, err := q.db.Exec(ctx, addItemMemberPrice,
-		arg.TenantID,
-		arg.StoreID,
-		arg.ItemID,
-		arg.CardTypeID,
-		arg.Price,
-	)
-	return err
-}
-
-const addItemPosition = `-- name: AddItemPosition :exec
-INSERT INTO item_positions (tenant_id,store_id,item_id,slot,position_id,required,share_percent) VALUES ($1,$2,$3,$4,$5,$6,$7)
-`
-
-type AddItemPositionParams struct {
-	TenantID     uuid.UUID
-	StoreID      uuid.UUID
-	ItemID       uuid.UUID
-	Slot         int16
-	PositionID   uuid.UUID
-	Required     bool
-	SharePercent *int16
-}
-
-func (q *Queries) AddItemPosition(ctx context.Context, arg AddItemPositionParams) error {
-	_, err := q.db.Exec(ctx, addItemPosition,
-		arg.TenantID,
-		arg.StoreID,
-		arg.ItemID,
-		arg.Slot,
-		arg.PositionID,
-		arg.Required,
-		arg.SharePercent,
-	)
-	return err
-}
-
 const createItem = `-- name: CreateItem :one
 INSERT INTO items (tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, kind, duration_minutes, bookable, category_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id
@@ -214,37 +141,6 @@ func (q *Queries) DeleteItemPosition(ctx context.Context, arg DeleteItemPosition
 	return err
 }
 
-const getItem = `-- name: GetItem :one
-SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id FROM items WHERE store_id = $1 AND id = $2
-`
-
-type GetItemParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) GetItem(ctx context.Context, arg GetItemParams) (Item, error) {
-	row := q.db.QueryRow(ctx, getItem, arg.StoreID, arg.ID)
-	var i Item
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Name,
-		&i.Price,
-		&i.Discountable,
-		&i.LaborFeeAmount,
-		&i.LaborFeePercent,
-		&i.Active,
-		&i.CreatedAt,
-		&i.Kind,
-		&i.DurationMinutes,
-		&i.Bookable,
-		&i.CategoryID,
-	)
-	return i, err
-}
-
 const getItemCategories = `-- name: GetItemCategories :many
 SELECT id, tenant_id, store_id, name, performance_ratio, active, created_at FROM item_categories WHERE store_id = $1 AND id = ANY($2::uuid[])
 `
@@ -280,50 +176,6 @@ func (q *Queries) GetItemCategories(ctx context.Context, arg GetItemCategoriesPa
 		return nil, err
 	}
 	return items, nil
-}
-
-const getItemLevelPrice = `-- name: GetItemLevelPrice :one
-SELECT tenant_id, store_id, item_id, level_id, price FROM item_level_prices WHERE item_id=$1 AND level_id=$2
-`
-
-type GetItemLevelPriceParams struct {
-	ItemID  uuid.UUID
-	LevelID uuid.UUID
-}
-
-func (q *Queries) GetItemLevelPrice(ctx context.Context, arg GetItemLevelPriceParams) (ItemLevelPrice, error) {
-	row := q.db.QueryRow(ctx, getItemLevelPrice, arg.ItemID, arg.LevelID)
-	var i ItemLevelPrice
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ItemID,
-		&i.LevelID,
-		&i.Price,
-	)
-	return i, err
-}
-
-const getItemMemberPrice = `-- name: GetItemMemberPrice :one
-SELECT tenant_id, store_id, item_id, card_type_id, price FROM item_member_prices WHERE item_id=$1 AND card_type_id=$2
-`
-
-type GetItemMemberPriceParams struct {
-	ItemID     uuid.UUID
-	CardTypeID uuid.UUID
-}
-
-func (q *Queries) GetItemMemberPrice(ctx context.Context, arg GetItemMemberPriceParams) (ItemMemberPrice, error) {
-	row := q.db.QueryRow(ctx, getItemMemberPrice, arg.ItemID, arg.CardTypeID)
-	var i ItemMemberPrice
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ItemID,
-		&i.CardTypeID,
-		&i.Price,
-	)
-	return i, err
 }
 
 const getItems = `-- name: GetItems :many
@@ -778,41 +630,62 @@ func (q *Queries) UpdateItemCategory(ctx context.Context, arg UpdateItemCategory
 	return i, err
 }
 
-const updateItemLevelPrice = `-- name: UpdateItemLevelPrice :exec
-UPDATE item_level_prices SET price=$3 WHERE item_id=$1 AND level_id=$2
+const upsertItemLevelPrice = `-- name: UpsertItemLevelPrice :exec
+INSERT INTO item_level_prices (tenant_id,store_id,item_id,level_id,price) VALUES ($1,$2,$3,$4,$5)
+ON CONFLICT (item_id,level_id) DO UPDATE SET price=EXCLUDED.price
 `
 
-type UpdateItemLevelPriceParams struct {
-	ItemID  uuid.UUID
-	LevelID uuid.UUID
-	Price   money.Amount
+type UpsertItemLevelPriceParams struct {
+	TenantID uuid.UUID
+	StoreID  uuid.UUID
+	ItemID   uuid.UUID
+	LevelID  uuid.UUID
+	Price    money.Amount
 }
 
-func (q *Queries) UpdateItemLevelPrice(ctx context.Context, arg UpdateItemLevelPriceParams) error {
-	_, err := q.db.Exec(ctx, updateItemLevelPrice, arg.ItemID, arg.LevelID, arg.Price)
+func (q *Queries) UpsertItemLevelPrice(ctx context.Context, arg UpsertItemLevelPriceParams) error {
+	_, err := q.db.Exec(ctx, upsertItemLevelPrice,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ItemID,
+		arg.LevelID,
+		arg.Price,
+	)
 	return err
 }
 
-const updateItemMemberPrice = `-- name: UpdateItemMemberPrice :exec
-UPDATE item_member_prices SET price=$3 WHERE item_id=$1 AND card_type_id=$2
+const upsertItemMemberPrice = `-- name: UpsertItemMemberPrice :exec
+INSERT INTO item_member_prices (tenant_id,store_id,item_id,card_type_id,price) VALUES ($1,$2,$3,$4,$5)
+ON CONFLICT (item_id,card_type_id) DO UPDATE SET price=EXCLUDED.price
 `
 
-type UpdateItemMemberPriceParams struct {
+type UpsertItemMemberPriceParams struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
 	ItemID     uuid.UUID
 	CardTypeID uuid.UUID
 	Price      money.Amount
 }
 
-func (q *Queries) UpdateItemMemberPrice(ctx context.Context, arg UpdateItemMemberPriceParams) error {
-	_, err := q.db.Exec(ctx, updateItemMemberPrice, arg.ItemID, arg.CardTypeID, arg.Price)
+func (q *Queries) UpsertItemMemberPrice(ctx context.Context, arg UpsertItemMemberPriceParams) error {
+	_, err := q.db.Exec(ctx, upsertItemMemberPrice,
+		arg.TenantID,
+		arg.StoreID,
+		arg.ItemID,
+		arg.CardTypeID,
+		arg.Price,
+	)
 	return err
 }
 
-const updateItemPosition = `-- name: UpdateItemPosition :exec
-UPDATE item_positions SET position_id=$3, required=$4, share_percent=$5 WHERE item_id=$1 AND slot=$2
+const upsertItemPosition = `-- name: UpsertItemPosition :exec
+INSERT INTO item_positions (tenant_id,store_id,item_id,slot,position_id,required,share_percent) VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (item_id,slot) DO UPDATE SET position_id=EXCLUDED.position_id, required=EXCLUDED.required, share_percent=EXCLUDED.share_percent
 `
 
-type UpdateItemPositionParams struct {
+type UpsertItemPositionParams struct {
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
 	ItemID       uuid.UUID
 	Slot         int16
 	PositionID   uuid.UUID
@@ -820,8 +693,10 @@ type UpdateItemPositionParams struct {
 	SharePercent *int16
 }
 
-func (q *Queries) UpdateItemPosition(ctx context.Context, arg UpdateItemPositionParams) error {
-	_, err := q.db.Exec(ctx, updateItemPosition,
+func (q *Queries) UpsertItemPosition(ctx context.Context, arg UpsertItemPositionParams) error {
+	_, err := q.db.Exec(ctx, upsertItemPosition,
+		arg.TenantID,
+		arg.StoreID,
 		arg.ItemID,
 		arg.Slot,
 		arg.PositionID,

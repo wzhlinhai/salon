@@ -5,17 +5,11 @@ VALUES ($1, $2, $3, $4, $5, $5) RETURNING *;
 -- name: GetAIConversation :one
 SELECT * FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3;
 
--- name: TouchAIConversation :one
-UPDATE ai_conversations SET updated_at = GREATEST(updated_at, $4), archived_at = NULL
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING *;
-
--- name: SetAIConversationArchived :one
-UPDATE ai_conversations SET archived_at = $4
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING *;
-
--- name: SetAIConversationUnarchived :one
-UPDATE ai_conversations SET archived_at = NULL
-WHERE store_id = $1 AND staff_id = $2 AND id = $3 RETURNING *;
+-- name: UpdateAIConversation :one
+UPDATE ai_conversations
+SET updated_at = CASE WHEN sqlc.narg(updated_at)::timestamptz IS NULL THEN updated_at ELSE GREATEST(updated_at, sqlc.narg(updated_at)::timestamptz) END,
+    archived_at = sqlc.narg(archived_at)
+WHERE store_id = sqlc.arg(store_id) AND staff_id = sqlc.arg(staff_id) AND id = sqlc.arg(id) RETURNING *;
 
 -- name: ListAIConversations :many
 SELECT c.* FROM ai_conversations c

@@ -304,18 +304,31 @@ func (q *Queries) MergeCustomerRedPackets(ctx context.Context, arg MergeCustomer
 	return err
 }
 
-const revokeRedPacket = `-- name: RevokeRedPacket :one
-UPDATE red_packets SET revoked_by=$2,revoked_at=clock_timestamp(),revoke_reason=$3 WHERE id=$1 RETURNING tenant_id, store_id, id, customer_id, kind, face_value, price, expires_on, business_date, issued_by, at, order_payment_id, revoked_by, revoked_at, revoke_reason
+const updateRedPacket = `-- name: UpdateRedPacket :one
+UPDATE red_packets
+SET order_payment_id = CASE WHEN $1::bool THEN $2 ELSE order_payment_id END,
+    revoked_by = COALESCE($3, revoked_by),
+    revoked_at = CASE WHEN $3::uuid IS NOT NULL THEN clock_timestamp() ELSE revoked_at END,
+    revoke_reason = COALESCE($4, revoke_reason)
+WHERE id = $5 RETURNING tenant_id, store_id, id, customer_id, kind, face_value, price, expires_on, business_date, issued_by, at, order_payment_id, revoked_by, revoked_at, revoke_reason
 `
 
-type RevokeRedPacketParams struct {
-	ID           uuid.UUID
-	RevokedBy    *uuid.UUID
-	RevokeReason *string
+type UpdateRedPacketParams struct {
+	SetPayment     bool
+	OrderPaymentID *uuid.UUID
+	RevokedBy      *uuid.UUID
+	RevokeReason   *string
+	ID             uuid.UUID
 }
 
-func (q *Queries) RevokeRedPacket(ctx context.Context, arg RevokeRedPacketParams) (RedPacket, error) {
-	row := q.db.QueryRow(ctx, revokeRedPacket, arg.ID, arg.RevokedBy, arg.RevokeReason)
+func (q *Queries) UpdateRedPacket(ctx context.Context, arg UpdateRedPacketParams) (RedPacket, error) {
+	row := q.db.QueryRow(ctx, updateRedPacket,
+		arg.SetPayment,
+		arg.OrderPaymentID,
+		arg.RevokedBy,
+		arg.RevokeReason,
+		arg.ID,
+	)
 	var i RedPacket
 	err := row.Scan(
 		&i.TenantID,
@@ -335,18 +348,4 @@ func (q *Queries) RevokeRedPacket(ctx context.Context, arg RevokeRedPacketParams
 		&i.RevokeReason,
 	)
 	return i, err
-}
-
-const useRedPacket = `-- name: UseRedPacket :exec
-UPDATE red_packets SET order_payment_id=$2 WHERE id=$1
-`
-
-type UseRedPacketParams struct {
-	ID             uuid.UUID
-	OrderPaymentID *uuid.UUID
-}
-
-func (q *Queries) UseRedPacket(ctx context.Context, arg UseRedPacketParams) error {
-	_, err := q.db.Exec(ctx, useRedPacket, arg.ID, arg.OrderPaymentID)
-	return err
 }

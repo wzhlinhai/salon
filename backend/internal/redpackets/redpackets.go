@@ -161,7 +161,7 @@ func revokeRedPacket(ctx context.Context, env ops.Env, in *RevokeRedPacketInput)
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.RevokeRedPacket(ctx, dbgen.RevokeRedPacketParams{ID: row.ID, RevokedBy: &env.Caller.StaffID, RevokeReason: &reason})
+	row, err = env.Q.UpdateRedPacket(ctx, dbgen.UpdateRedPacketParams{ID: row.ID, RevokedBy: &env.Caller.StaffID, RevokeReason: &reason})
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +302,7 @@ func MarkUsed(ctx context.Context, env ops.Env, row dbgen.RedPacket, paymentID u
 	if err != nil {
 		return err
 	}
-	if err := env.Q.UseRedPacket(ctx, dbgen.UseRedPacketParams{ID: row.ID, OrderPaymentID: &paymentID}); err != nil {
+	if _, err := env.Q.UpdateRedPacket(ctx, dbgen.UpdateRedPacketParams{ID: row.ID, SetPayment: true, OrderPaymentID: &paymentID}); err != nil {
 		return err
 	}
 	row.OrderPaymentID = &paymentID
@@ -319,7 +319,7 @@ func Restore(ctx context.Context, env ops.Env, row dbgen.RedPacket, day time.Tim
 	if err != nil {
 		return err
 	}
-	if err := env.Q.UseRedPacket(ctx, dbgen.UseRedPacketParams{ID: row.ID}); err != nil {
+	if _, err := env.Q.UpdateRedPacket(ctx, dbgen.UpdateRedPacketParams{ID: row.ID, SetPayment: true}); err != nil {
 		return err
 	}
 	row.OrderPaymentID = nil

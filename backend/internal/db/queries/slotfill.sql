@@ -1,13 +1,8 @@
 -- name: ListSlotCustomersByPhone :many
--- 槽位解析（工单 #615）：本店按完整手机号找顾客，已合并的不算。
+-- 槽位解析（工单 #615）：本店按完整手机号（11 位）或后四位找顾客，已合并的不算。
 SELECT * FROM customers
-WHERE store_id = sqlc.arg(store_id) AND merged_into IS NULL AND phone = sqlc.arg(phone)::text
-ORDER BY created_at, id;
-
--- name: ListSlotCustomersByLast4 :many
--- 槽位解析：本店按手机后四位找顾客，已合并的不算。
-SELECT * FROM customers
-WHERE store_id = sqlc.arg(store_id) AND merged_into IS NULL AND right(phone, 4) = sqlc.arg(last4)::text
+WHERE store_id = sqlc.arg(store_id) AND merged_into IS NULL
+  AND CASE WHEN length(sqlc.arg(digits)::text) = 11 THEN phone = sqlc.arg(digits)::text ELSE right(phone, 4) = sqlc.arg(digits)::text END
 ORDER BY created_at, id;
 
 -- name: ListSlotStaff :many

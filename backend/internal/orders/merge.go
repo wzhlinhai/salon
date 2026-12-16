@@ -70,7 +70,7 @@ func mergeOrders(ctx context.Context, env ops.Env, in *MergeOrdersInput) (*Order
 			if rows[i].ID == kept.ID {
 				continue
 			}
-			if err := env.Q.MarkOrderMerged(ctx, dbgen.MarkOrderMergedParams{StoreID: env.Caller.StoreID, ID: rows[i].ID, MergedInto: &kept.ID}); err != nil {
+			if err := env.Q.UpdateOrderStatus(ctx, dbgen.UpdateOrderStatusParams{StoreID: env.Caller.StoreID, ID: rows[i].ID, Status: "merged", MergedInto: &kept.ID}); err != nil {
 				return err
 			}
 			rows[i].Status = "merged"

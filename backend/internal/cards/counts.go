@@ -68,14 +68,8 @@ func changeTypeItems(ctx context.Context, env ops.Env, id uuid.UUID, previous []
 		if err := shareItem(ctx, env, x.ItemID); err != nil {
 			return err
 		}
-		if exists {
-			if err := env.Q.UpdateCardTypeItem(ctx, dbgen.UpdateCardTypeItemParams{CardTypeID: id, ItemID: x.ItemID, PaidCount: x.PaidCount, GiftCount: x.GiftCount, UnitPrice: x.UnitPrice}); err != nil {
-				return err
-			}
-		} else {
-			if err := env.Q.AddCardTypeItem(ctx, dbgen.AddCardTypeItemParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardTypeID: id, ItemID: x.ItemID, PaidCount: x.PaidCount, GiftCount: x.GiftCount, UnitPrice: x.UnitPrice}); err != nil {
-				return err
-			}
+		if err := env.Q.UpsertCardTypeItem(ctx, dbgen.UpsertCardTypeItemParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardTypeID: id, ItemID: x.ItemID, PaidCount: x.PaidCount, GiftCount: x.GiftCount, UnitPrice: x.UnitPrice}); err != nil {
+			return err
 		}
 		delete(old, x.ItemID)
 	}

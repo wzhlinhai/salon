@@ -83,7 +83,7 @@ func checkoutEntries(ctx context.Context, env ops.Env, orderID uuid.UUID, lines 
 
 // ReverseOrder 在撤单已持有单锁的事务内追加尚未冲回的原业绩的反向记录。
 func ReverseOrder(ctx context.Context, env ops.Env, orderID, voidID uuid.UUID, day time.Time) error {
-	if err := env.Q.ReversePerformanceOrder(ctx, dbgen.ReversePerformanceOrderParams{StoreID: env.Caller.StoreID, OrderID: &orderID, VoidID: &voidID, Day: pgtype.Date{Time: day, Valid: true}}); err != nil {
+	if err := env.Q.ReversePerformanceEntries(ctx, dbgen.ReversePerformanceEntriesParams{StoreID: env.Caller.StoreID, OrderID: &orderID, VoidID: &voidID, Day: pgtype.Date{Time: day, Valid: true}}); err != nil {
 		return err
 	}
 	return env.Q.ReverseGuestVisits(ctx, dbgen.ReverseGuestVisitsParams{StoreID: env.Caller.StoreID, OrderID: orderID, VoidID: &voidID, Day: pgtype.Date{Time: day, Valid: true}})

@@ -9,13 +9,13 @@ SELECT * FROM appointments WHERE store_id=$1 AND id=$2;
 -- name: LockAppointment :one
 SELECT * FROM appointments WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE;
 
--- name: FindOverlappingAppointment :one
+-- name: ListStaffOccupied :many
 SELECT * FROM appointments
 WHERE store_id=sqlc.arg(store_id) AND staff_id=sqlc.arg(staff_id) AND status IN ('pending','confirmed')
  AND starts_at < sqlc.arg(ends_at) AND ends_at > sqlc.arg(starts_at)
  AND (sqlc.narg(exclude_id)::uuid IS NULL OR id <> sqlc.narg(exclude_id))
 ORDER BY starts_at, id
-LIMIT 1;
+LIMIT sqlc.narg(row_limit);
 
 -- name: ListAppointments :many
 SELECT * FROM appointments
@@ -34,19 +34,14 @@ WHERE store_id=sqlc.arg(store_id) AND customer_id=sqlc.arg(customer_id) AND kind
 ORDER BY (status NOT IN ('pending','confirmed')), CASE WHEN status IN ('pending','confirmed') THEN starts_at END, starts_at DESC, id DESC
 LIMIT sqlc.arg(row_limit);
 
--- name: RescheduleAppointment :one
-UPDATE appointments SET staff_id=$3, starts_at=$4, ends_at=$5
-WHERE store_id=$1 AND id=$2
-RETURNING *;
-
--- name: SetAppointmentStatus :one
-UPDATE appointments SET status=$3
-WHERE store_id=$1 AND id=$2
-RETURNING *;
-
--- name: CompleteAppointment :one
-UPDATE appointments SET status='completed', order_id=$3
-WHERE store_id=$1 AND id=$2
+-- name: UpdateAppointment :one
+UPDATE appointments
+SET status = COALESCE(sqlc.narg(status), status),
+    staff_id = COALESCE(sqlc.narg(staff_id), staff_id),
+    starts_at = COALESCE(sqlc.narg(starts_at), starts_at),
+    ends_at = COALESCE(sqlc.narg(ends_at), ends_at),
+    order_id = COALESCE(sqlc.narg(order_id), order_id)
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id)
 RETURNING *;
 
 -- name: AddAppointmentItem :exec
@@ -82,13 +77,6 @@ WHERE store_id=sqlc.arg(store_id) AND staff_id=ANY(sqlc.arg(staff_ids)::uuid[])
 -- name: OrderHasCompletedAppointment :one
 SELECT EXISTS(SELECT 1 FROM appointments WHERE store_id=sqlc.arg(store_id) AND order_id=sqlc.arg(order_id)::uuid AND status='completed') AS found;
 
--- name: ListStaffOccupied :many
-SELECT id, starts_at, ends_at FROM appointments
-WHERE store_id=sqlc.arg(store_id) AND staff_id=sqlc.arg(staff_id)
- AND status IN ('pending','confirmed')
- AND starts_at < sqlc.arg(day_end) AND ends_at > sqlc.arg(day_start)
-ORDER BY starts_at, id;
-
 -- name: CountCustomerSelfBookings :one
 SELECT count(*) FROM appointments
 WHERE store_id=sqlc.arg(store_id) AND customer_id=sqlc.arg(customer_id)
@@ -100,6 +88,7 @@ WHERE store_id=sqlc.arg(store_id) AND customer_id=sqlc.arg(customer_id)
 SELECT pg_advisory_xact_lock(hashtextextended((sqlc.arg(store_id)::uuid)::text || '/self_booking/' || (sqlc.arg(customer_id)::uuid)::text, 0));
 
 -- name: ListWalkinLines :many
+-- all_positions 为假时只取主做（第一个岗位），为真时取项目行上每个有员工的岗位（在岗状态用）。
 SELECT o.id AS order_id, o.customer_id, o.opened_at,
        oi.id AS line_id, oi.added_at, oi.removed_at, oi.item_kind,
        i.duration_minutes, p.staff_id
@@ -107,16 +96,20 @@ FROM orders o
 JOIN order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
 JOIN items i ON i.tenant_id=oi.tenant_id AND i.id=oi.item_id
 LEFT JOIN LATERAL (
- SELECT pos.staff_id
- FROM order_item_positions pos
- WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id
- ORDER BY pos.slot
- LIMIT 1
+ SELECT DISTINCT pos.staff_id
+ FROM (
+  SELECT pos.staff_id, row_number() OVER (ORDER BY pos.slot) AS rn
+  FROM order_item_positions pos
+  WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id
+    AND (NOT sqlc.arg(all_positions)::bool OR pos.staff_id IS NOT NULL)
+ ) pos
+ WHERE sqlc.arg(all_positions)::bool OR pos.rn = 1
 ) p ON true
 WHERE o.store_id=sqlc.arg(store_id)
  AND o.status='open'
  AND NOT o.backfill
  AND o.business_date=sqlc.arg(business_date)::date
+ AND (NOT sqlc.arg(all_positions)::bool OR p.staff_id IS NOT NULL)
  AND (sqlc.narg(staff_id)::uuid IS NULL OR p.staff_id=sqlc.narg(staff_id))
 ORDER BY o.id, oi.added_at, oi.id;
 
@@ -130,25 +123,6 @@ WHERE a.store_id=sqlc.arg(store_id)
  AND a.staff_id=ANY(sqlc.arg(staff_ids)::uuid[])
  AND a.starts_at < sqlc.arg(to_at) AND a.ends_at > sqlc.arg(from_at)
 ORDER BY a.starts_at, a.id;
-
--- name: ListOpenOrderStaffLines :many
--- 在岗状态用：当前营业日挂单上每个服务项目行的每一位员工（任何岗位，不只主做），时长算法同挂单占用。
-SELECT o.id AS order_id, o.customer_id, o.opened_at,
-       oi.id AS line_id, oi.added_at, oi.removed_at, oi.item_kind,
-       i.duration_minutes, p.staff_id
-FROM orders o
-JOIN order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
-JOIN items i ON i.tenant_id=oi.tenant_id AND i.id=oi.item_id
-JOIN LATERAL (
- SELECT DISTINCT pos.staff_id
- FROM order_item_positions pos
- WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id AND pos.staff_id IS NOT NULL
-) p ON true
-WHERE o.store_id=sqlc.arg(store_id)
- AND o.status='open'
- AND NOT o.backfill
- AND o.business_date=sqlc.arg(business_date)::date
-ORDER BY o.id, oi.added_at, oi.id;
 
 -- name: AppointmentOrderStates :many
 -- 预约挂着的单现在怎样：被并进另一张的顺着 merged_into 找到最后并入的那张（并入的单之后还能再被并）。

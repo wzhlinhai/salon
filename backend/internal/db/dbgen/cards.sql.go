@@ -421,33 +421,6 @@ func (q *Queries) AddCardTransfer(ctx context.Context, arg AddCardTransferParams
 	return err
 }
 
-const addCardTypeItem = `-- name: AddCardTypeItem :exec
-INSERT INTO card_type_items (tenant_id,store_id,card_type_id,item_id,paid_count,gift_count,unit_price) VALUES ($1,$2,$3,$4,$5,$6,$7)
-`
-
-type AddCardTypeItemParams struct {
-	TenantID   uuid.UUID
-	StoreID    uuid.UUID
-	CardTypeID uuid.UUID
-	ItemID     uuid.UUID
-	PaidCount  int32
-	GiftCount  int32
-	UnitPrice  money.Amount
-}
-
-func (q *Queries) AddCardTypeItem(ctx context.Context, arg AddCardTypeItemParams) error {
-	_, err := q.db.Exec(ctx, addCardTypeItem,
-		arg.TenantID,
-		arg.StoreID,
-		arg.CardTypeID,
-		arg.ItemID,
-		arg.PaidCount,
-		arg.GiftCount,
-		arg.UnitPrice,
-	)
-	return err
-}
-
 const addCardUpgrade = `-- name: AddCardUpgrade :exec
 INSERT INTO card_upgrades (tenant_id,store_id,card_id,type_before,type_after,trigger,rule_id,ledger_id,business_date,actor_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -581,67 +554,20 @@ func (q *Queries) CardPoints(ctx context.Context, cardIds []uuid.UUID) ([]CardPo
 	return items, nil
 }
 
-const cardTypeHasCards = `-- name: CardTypeHasCards :one
-SELECT EXISTS(SELECT 1 FROM cards WHERE card_type_id=$1)
+const cardTypeUsage = `-- name: CardTypeUsage :one
+SELECT EXISTS(SELECT 1 FROM cards WHERE card_type_id=$1) AS has_cards,
+       EXISTS(SELECT 1 FROM card_upgrade_rules WHERE from_type_id=$1 OR to_type_id=$1) AS has_upgrade_rules
 `
 
-func (q *Queries) CardTypeHasCards(ctx context.Context, cardTypeID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, cardTypeHasCards, cardTypeID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+type CardTypeUsageRow struct {
+	HasCards        bool
+	HasUpgradeRules bool
 }
 
-const cardTypeHasUpgradeRules = `-- name: CardTypeHasUpgradeRules :one
-SELECT EXISTS(SELECT 1 FROM card_upgrade_rules WHERE from_type_id=$1 OR to_type_id=$1)
-`
-
-func (q *Queries) CardTypeHasUpgradeRules(ctx context.Context, fromTypeID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, cardTypeHasUpgradeRules, fromTypeID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const cardView = `-- name: CardView :one
-SELECT c.id, c.tenant_id, c.store_id, c.customer_id, c.card_type_id, c.opened_at, c.expires_on, c.family_group_id, c.created_by, c.status, t.name AS card_type_name, t.kind, l.principal_after, l.bonus_after
-FROM cards c JOIN card_types t ON t.id=c.card_type_id
-JOIN LATERAL (SELECT principal_after,bonus_after FROM card_ledger WHERE card_id=c.id ORDER BY at DESC,id DESC LIMIT 1) l ON true
-WHERE c.store_id=$1 AND c.id=$2
-`
-
-type CardViewParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-type CardViewRow struct {
-	Card           Card
-	CardTypeName   string
-	Kind           string
-	PrincipalAfter money.Amount
-	BonusAfter     money.Amount
-}
-
-func (q *Queries) CardView(ctx context.Context, arg CardViewParams) (CardViewRow, error) {
-	row := q.db.QueryRow(ctx, cardView, arg.StoreID, arg.ID)
-	var i CardViewRow
-	err := row.Scan(
-		&i.Card.ID,
-		&i.Card.TenantID,
-		&i.Card.StoreID,
-		&i.Card.CustomerID,
-		&i.Card.CardTypeID,
-		&i.Card.OpenedAt,
-		&i.Card.ExpiresOn,
-		&i.Card.FamilyGroupID,
-		&i.Card.CreatedBy,
-		&i.Card.Status,
-		&i.CardTypeName,
-		&i.Kind,
-		&i.PrincipalAfter,
-		&i.BonusAfter,
-	)
+func (q *Queries) CardTypeUsage(ctx context.Context, cardTypeID uuid.UUID) (CardTypeUsageRow, error) {
+	row := q.db.QueryRow(ctx, cardTypeUsage, cardTypeID)
+	var i CardTypeUsageRow
+	err := row.Scan(&i.HasCards, &i.HasUpgradeRules)
 	return i, err
 }
 
@@ -1793,29 +1719,6 @@ func (q *Queries) UpdateCardType(ctx context.Context, arg UpdateCardTypeParams) 
 	return i, err
 }
 
-const updateCardTypeItem = `-- name: UpdateCardTypeItem :exec
-UPDATE card_type_items SET paid_count=$3,gift_count=$4,unit_price=$5 WHERE card_type_id=$1 AND item_id=$2
-`
-
-type UpdateCardTypeItemParams struct {
-	CardTypeID uuid.UUID
-	ItemID     uuid.UUID
-	PaidCount  int32
-	GiftCount  int32
-	UnitPrice  money.Amount
-}
-
-func (q *Queries) UpdateCardTypeItem(ctx context.Context, arg UpdateCardTypeItemParams) error {
-	_, err := q.db.Exec(ctx, updateCardTypeItem,
-		arg.CardTypeID,
-		arg.ItemID,
-		arg.PaidCount,
-		arg.GiftCount,
-		arg.UnitPrice,
-	)
-	return err
-}
-
 const updateCardUpgradeRule = `-- name: UpdateCardUpgradeRule :one
 UPDATE card_upgrade_rules SET threshold=$2,active=$3 WHERE id=$1 RETURNING id, tenant_id, store_id, from_type_id, to_type_id, type_kind, condition_kind, threshold, active, created_at
 `
@@ -1844,16 +1747,32 @@ func (q *Queries) UpdateCardUpgradeRule(ctx context.Context, arg UpdateCardUpgra
 	return i, err
 }
 
-const updateUpgradedCard = `-- name: UpdateUpgradedCard :exec
-UPDATE cards SET card_type_id=$2 WHERE id=$1
+const upsertCardTypeItem = `-- name: UpsertCardTypeItem :exec
+INSERT INTO card_type_items (tenant_id,store_id,card_type_id,item_id,paid_count,gift_count,unit_price)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (card_type_id,item_id) DO UPDATE
+SET paid_count=EXCLUDED.paid_count,gift_count=EXCLUDED.gift_count,unit_price=EXCLUDED.unit_price
 `
 
-type UpdateUpgradedCardParams struct {
-	ID         uuid.UUID
+type UpsertCardTypeItemParams struct {
+	TenantID   uuid.UUID
+	StoreID    uuid.UUID
 	CardTypeID uuid.UUID
+	ItemID     uuid.UUID
+	PaidCount  int32
+	GiftCount  int32
+	UnitPrice  money.Amount
 }
 
-func (q *Queries) UpdateUpgradedCard(ctx context.Context, arg UpdateUpgradedCardParams) error {
-	_, err := q.db.Exec(ctx, updateUpgradedCard, arg.ID, arg.CardTypeID)
+func (q *Queries) UpsertCardTypeItem(ctx context.Context, arg UpsertCardTypeItemParams) error {
+	_, err := q.db.Exec(ctx, upsertCardTypeItem,
+		arg.TenantID,
+		arg.StoreID,
+		arg.CardTypeID,
+		arg.ItemID,
+		arg.PaidCount,
+		arg.GiftCount,
+		arg.UnitPrice,
+	)
 	return err
 }

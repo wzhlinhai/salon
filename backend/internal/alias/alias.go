@@ -223,32 +223,13 @@ func Resolve(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind
 }
 
 func resolveRaw(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, kind Kind, term string) ([]Match, error) {
-	var found []Match
-	switch kind {
-	case KindCustomer:
-		rows, err := q.ResolveCustomerByName(ctx, dbgen.ResolveCustomerByNameParams{StoreID: storeID, Term: term})
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			found = append(found, Match{ID: r.ID, Name: r.Name, Alias: r.Alias, Exact: r.Exact, Active: true})
-		}
-	case KindItem:
-		rows, err := q.ResolveItemByName(ctx, dbgen.ResolveItemByNameParams{StoreID: storeID, Term: term})
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			found = append(found, Match{ID: r.ID, Name: r.Name, Alias: r.Alias, Exact: r.Exact, Active: r.Active})
-		}
-	case KindStaff:
-		rows, err := q.ResolveStaffByName(ctx, dbgen.ResolveStaffByNameParams{StoreID: storeID, Term: term})
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			found = append(found, Match{ID: r.ID, Name: r.Name, Alias: r.Alias, Exact: r.Exact, Active: r.Active})
-		}
+	rows, err := q.ResolveEntityByName(ctx, dbgen.ResolveEntityByNameParams{Kind: string(kind), StoreID: storeID, Term: term})
+	if err != nil {
+		return nil, err
+	}
+	found := make([]Match, 0, len(rows))
+	for _, r := range rows {
+		found = append(found, Match{ID: r.ID, Name: r.Name, Alias: r.Alias, Exact: r.Exact, Active: r.Active})
 	}
 	return found, nil
 }
@@ -414,13 +395,7 @@ func ResolveCustomers(ctx context.Context, env ops.Env, term string, visible fun
 	store := env.Caller.StoreID
 	matchAliases := map[uuid.UUID]string{}
 	if digits, ok := DigitsOnly(term); ok && (len(digits) == 11 || len(digits) == 4) {
-		var rows []dbgen.Customer
-		var err error
-		if len(digits) == 11 {
-			rows, err = env.Q.ListSlotCustomersByPhone(ctx, dbgen.ListSlotCustomersByPhoneParams{StoreID: store, Phone: digits})
-		} else {
-			rows, err = env.Q.ListSlotCustomersByLast4(ctx, dbgen.ListSlotCustomersByLast4Params{StoreID: store, Last4: digits})
-		}
+		rows, err := env.Q.ListSlotCustomersByPhone(ctx, dbgen.ListSlotCustomersByPhoneParams{StoreID: store, Digits: digits})
 		if err != nil {
 			return nil, nil, err
 		}

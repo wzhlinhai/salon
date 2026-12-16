@@ -280,123 +280,43 @@ func (q *Queries) MergedCustomerAliasesExceedLimit(ctx context.Context, arg Merg
 	return exists, err
 }
 
-const resolveCustomerByName = `-- name: ResolveCustomerByName :many
-SELECT c.id, coalesce(c.name, '')::text AS name, ''::text AS alias, lower(c.name) = lower($1::text) AS exact
+const resolveEntityByName = `-- name: ResolveEntityByName :many
+SELECT c.id, coalesce(c.name, '')::text AS name, ''::text AS alias, lower(c.name) = lower($1::text) AS exact, true::boolean AS active
 FROM customers c
-WHERE c.store_id = $2 AND c.merged_into IS NULL AND c.name IS NOT NULL
+WHERE $2::text = 'customer' AND c.store_id = $3 AND c.merged_into IS NULL AND c.name IS NOT NULL
   AND strpos(lower(c.name), lower($1::text)) > 0
 UNION ALL
-SELECT c.id, coalesce(c.name, '')::text, a.alias, lower(a.alias) = lower($1::text)
+SELECT c.id, coalesce(c.name, '')::text, a.alias, lower(a.alias) = lower($1::text), true::boolean
 FROM aliases a JOIN customers c ON c.id = a.customer_id
-WHERE a.store_id = $2 AND a.kind = 'customer' AND c.store_id = a.store_id AND c.merged_into IS NULL
+WHERE $2::text = 'customer' AND a.store_id = $3 AND a.kind = 'customer' AND c.store_id = a.store_id AND c.merged_into IS NULL
   AND strpos(lower(a.alias), lower($1::text)) > 0
-`
-
-type ResolveCustomerByNameParams struct {
-	Term    string
-	StoreID uuid.UUID
-}
-
-type ResolveCustomerByNameRow struct {
-	ID    uuid.UUID
-	Name  string
-	Alias string
-	Exact bool
-}
-
-// 按叫法找本店顾客（姓名或别名，包含匹配，不分大小写）；已合并的不返回。exact 表示整个叫法完全相同。
-func (q *Queries) ResolveCustomerByName(ctx context.Context, arg ResolveCustomerByNameParams) ([]ResolveCustomerByNameRow, error) {
-	rows, err := q.db.Query(ctx, resolveCustomerByName, arg.Term, arg.StoreID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ResolveCustomerByNameRow
-	for rows.Next() {
-		var i ResolveCustomerByNameRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Alias,
-			&i.Exact,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resolveItemByName = `-- name: ResolveItemByName :many
-SELECT i.id, i.name, ''::text AS alias, lower(i.name) = lower($1::text) AS exact, i.active
+UNION ALL
+SELECT i.id, i.name, ''::text, lower(i.name) = lower($1::text), i.active
 FROM items i
-WHERE i.store_id = $2 AND strpos(lower(i.name), lower($1::text)) > 0
+WHERE $2::text = 'item' AND i.store_id = $3 AND strpos(lower(i.name), lower($1::text)) > 0
 UNION ALL
 SELECT i.id, i.name, a.alias, lower(a.alias) = lower($1::text), i.active
 FROM aliases a JOIN items i ON i.id = a.item_id
-WHERE a.store_id = $2 AND a.kind = 'item' AND i.store_id = a.store_id
+WHERE $2::text = 'item' AND a.store_id = $3 AND a.kind = 'item' AND i.store_id = a.store_id
   AND strpos(lower(a.alias), lower($1::text)) > 0
-`
-
-type ResolveItemByNameParams struct {
-	Term    string
-	StoreID uuid.UUID
-}
-
-type ResolveItemByNameRow struct {
-	ID     uuid.UUID
-	Name   string
-	Alias  string
-	Exact  bool
-	Active bool
-}
-
-func (q *Queries) ResolveItemByName(ctx context.Context, arg ResolveItemByNameParams) ([]ResolveItemByNameRow, error) {
-	rows, err := q.db.Query(ctx, resolveItemByName, arg.Term, arg.StoreID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ResolveItemByNameRow
-	for rows.Next() {
-		var i ResolveItemByNameRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Alias,
-			&i.Exact,
-			&i.Active,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resolveStaffByName = `-- name: ResolveStaffByName :many
-SELECT s.id, s.name, ''::text AS alias, lower(s.name) = lower($1::text) AS exact, s.active
+UNION ALL
+SELECT s.id, s.name, ''::text, lower(s.name) = lower($1::text), s.active
 FROM staff s
-WHERE s.store_id = $2 AND strpos(lower(s.name), lower($1::text)) > 0
+WHERE $2::text = 'staff' AND s.store_id = $3 AND strpos(lower(s.name), lower($1::text)) > 0
 UNION ALL
 SELECT s.id, s.name, a.alias, lower(a.alias) = lower($1::text), s.active
 FROM aliases a JOIN staff s ON s.id = a.staff_id
-WHERE a.store_id = $2 AND a.kind = 'staff' AND s.store_id = a.store_id
+WHERE $2::text = 'staff' AND a.store_id = $3 AND a.kind = 'staff' AND s.store_id = a.store_id
   AND strpos(lower(a.alias), lower($1::text)) > 0
 `
 
-type ResolveStaffByNameParams struct {
+type ResolveEntityByNameParams struct {
 	Term    string
+	Kind    string
 	StoreID uuid.UUID
 }
 
-type ResolveStaffByNameRow struct {
+type ResolveEntityByNameRow struct {
 	ID     uuid.UUID
 	Name   string
 	Alias  string
@@ -404,15 +324,16 @@ type ResolveStaffByNameRow struct {
 	Active bool
 }
 
-func (q *Queries) ResolveStaffByName(ctx context.Context, arg ResolveStaffByNameParams) ([]ResolveStaffByNameRow, error) {
-	rows, err := q.db.Query(ctx, resolveStaffByName, arg.Term, arg.StoreID)
+// 按叫法找本店顾客、项目或员工（名称或别名，包含匹配，不分大小写）；已合并的顾客不返回。exact 表示整个叫法完全相同。
+func (q *Queries) ResolveEntityByName(ctx context.Context, arg ResolveEntityByNameParams) ([]ResolveEntityByNameRow, error) {
+	rows, err := q.db.Query(ctx, resolveEntityByName, arg.Term, arg.Kind, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ResolveStaffByNameRow
+	var items []ResolveEntityByNameRow
 	for rows.Next() {
-		var i ResolveStaffByNameRow
+		var i ResolveEntityByNameRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,

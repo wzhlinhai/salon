@@ -295,7 +295,8 @@ func finish(ctx context.Context, env ops.Env, key, action string, result CouponR
 				}
 			}
 			if row.OrderID != nil && orderStatus == "open" {
-				row, err = q.RevokeRedemption(ctx, dbgen.RevokeRedemptionParams{StoreID: env.Caller.StoreID, ID: row.ID, RevokedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}})
+				revoked := "revoked"
+				row, err = q.UpdateRedemptionByID(ctx, dbgen.UpdateRedemptionByIDParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: &revoked, RevokedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}, ClearLink: true})
 			} else {
 				row, err = q.UpdateRedemption(ctx, dbgen.UpdateRedemptionParams{StoreID: env.Caller.StoreID, IdempotencyKey: key, Status: "revoked", RedeemedAt: row.RedeemedAt, RevokedAt: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 				if err == nil && row.OrderID != nil && orderStatus == "paid" {

@@ -276,7 +276,7 @@ func upgradeCard(ctx context.Context, env ops.Env, in *UpgradeCardInput) (*Card,
 }
 func recordUpgrade(ctx context.Context, env ops.Env, card dbgen.Card, to uuid.UUID, trigger string, rule *uuid.UUID, ledger uuid.UUID, day time.Time) error {
 	// 升级不改有效期；门店需要更正时另写调整单。
-	if err := env.Q.UpdateUpgradedCard(ctx, dbgen.UpdateUpgradedCardParams{ID: card.ID, CardTypeID: to}); err != nil {
+	if err := env.Q.UpdateAdjustedCard(ctx, dbgen.UpdateAdjustedCardParams{ID: card.ID, ExpiresOn: card.ExpiresOn, CardTypeID: to}); err != nil {
 		return err
 	}
 	return env.Q.AddCardUpgrade(ctx, dbgen.AddCardUpgradeParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, CardID: card.ID, TypeBefore: card.CardTypeID, TypeAfter: to, Trigger: trigger, RuleID: rule, LedgerID: &ledger, BusinessDate: pgtype.Date{Time: day, Valid: true}, ActorID: env.Caller.StaffID})

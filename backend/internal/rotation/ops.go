@@ -43,7 +43,7 @@ func Register(r *ops.Registry) {
 }
 
 func queueView(ctx context.Context, env ops.Env, row dbgen.RotationQueue) (Queue, error) {
-	members, err := env.Q.ListRotationMembers(ctx, dbgen.ListRotationMembersParams{StoreID: env.Caller.StoreID, QueueID: row.ID})
+	members, err := listQueueMembers(ctx, env, row.ID)
 	if err != nil {
 		return Queue{}, err
 	}
@@ -148,11 +148,11 @@ func setQueueMembers(ctx context.Context, env ops.Env, in *SetQueueMembersInput)
 	if err != nil {
 		return nil, err
 	}
-	existing, err := env.Q.ListRotationMembers(ctx, dbgen.ListRotationMembersParams{StoreID: env.Caller.StoreID, QueueID: row.ID})
+	existing, err := listQueueMembers(ctx, env, row.ID)
 	if err != nil {
 		return nil, err
 	}
-	existingByStaff := make(map[uuid.UUID]dbgen.ListRotationMembersRow, len(existing))
+	existingByStaff := make(map[uuid.UUID]dbgen.ListAllRotationMembersRow, len(existing))
 	for _, member := range existing {
 		existingByStaff[member.StaffID] = member
 	}
@@ -180,7 +180,7 @@ func setQueueMembers(ctx context.Context, env ops.Env, in *SetQueueMembersInput)
 		if _, ok := existingByStaff[id]; !ok {
 			continue
 		}
-		if err := env.Q.ShiftRotationMemberOrder(ctx, dbgen.ShiftRotationMemberOrderParams{StoreID: env.Caller.StoreID, QueueID: row.ID, StaffID: id}); err != nil {
+		if err := env.Q.UpdateRotationMemberOrder(ctx, dbgen.UpdateRotationMemberOrderParams{StoreID: env.Caller.StoreID, QueueID: row.ID, StaffID: id, Shift: true}); err != nil {
 			return nil, err
 		}
 	}

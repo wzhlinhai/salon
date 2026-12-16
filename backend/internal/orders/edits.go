@@ -65,7 +65,7 @@ func setOrderItemStaff(ctx context.Context, env ops.Env, in *SetOrderItemStaffIn
 			return err
 		}
 		if price != nil {
-			if err := env.Q.RequoteOrderItem(ctx, dbgen.RequoteOrderItemParams{ID: item.ID, Price: price.Price, PriceSource: price.Source, LevelID: price.LevelID}); err != nil {
+			if err := env.Q.UpdateOrderItemPricing(ctx, dbgen.UpdateOrderItemPricingParams{ID: item.ID, Price: price.Price, PriceSource: price.Source, LevelID: price.LevelID, Discount: item.Discount}); err != nil {
 				return err
 			}
 		}
@@ -87,7 +87,7 @@ func repriceOrderItem(ctx context.Context, env ops.Env, in *RepriceOrderItemInpu
 			return err
 		}
 		in.Reason = reason
-		if err := env.Q.RepriceOrderItem(ctx, dbgen.RepriceOrderItemParams{ID: item.ID, Price: in.Price, RepriceReason: &in.Reason}); err != nil {
+		if err := env.Q.UpdateOrderItemPricing(ctx, dbgen.UpdateOrderItemPricingParams{ID: item.ID, Price: in.Price, PriceSource: "manual", RepriceReason: &in.Reason, Discount: item.Discount}); err != nil {
 			return err
 		}
 		return nil

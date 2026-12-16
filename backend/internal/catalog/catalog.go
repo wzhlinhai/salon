@@ -570,12 +570,8 @@ func writeChildren(ctx context.Context, env ops.Env, id uuid.UUID, before *Item,
 	}
 	for _, m := range in.MemberPrices {
 		previous, exists := oldMembers[m.CardTypeID]
-		if !exists {
-			if err := env.Q.AddItemMemberPrice(ctx, dbgen.AddItemMemberPriceParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, CardTypeID: m.CardTypeID, Price: m.Price}); err != nil {
-				return err
-			}
-		} else if previous.Price.Cmp(m.Price) != 0 {
-			if err := env.Q.UpdateItemMemberPrice(ctx, dbgen.UpdateItemMemberPriceParams{ItemID: id, CardTypeID: m.CardTypeID, Price: m.Price}); err != nil {
+		if !exists || previous.Price.Cmp(m.Price) != 0 {
+			if err := env.Q.UpsertItemMemberPrice(ctx, dbgen.UpsertItemMemberPriceParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, CardTypeID: m.CardTypeID, Price: m.Price}); err != nil {
 				return err
 			}
 		}
@@ -597,12 +593,8 @@ func writeChildren(ctx context.Context, env ops.Env, id uuid.UUID, before *Item,
 	}
 	for _, l := range in.LevelPrices {
 		previous, exists := old[l.LevelID]
-		if !exists {
-			if err := env.Q.AddItemLevelPrice(ctx, dbgen.AddItemLevelPriceParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, LevelID: l.LevelID, Price: l.Price}); err != nil {
-				return err
-			}
-		} else if previous.Price.Cmp(l.Price) != 0 {
-			if err := env.Q.UpdateItemLevelPrice(ctx, dbgen.UpdateItemLevelPriceParams{ItemID: id, LevelID: l.LevelID, Price: l.Price}); err != nil {
+		if !exists || previous.Price.Cmp(l.Price) != 0 {
+			if err := env.Q.UpsertItemLevelPrice(ctx, dbgen.UpsertItemLevelPriceParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, LevelID: l.LevelID, Price: l.Price}); err != nil {
 				return err
 			}
 		}
@@ -616,12 +608,8 @@ func writeChildren(ctx context.Context, env ops.Env, id uuid.UUID, before *Item,
 	}
 	for i, p := range in.Positions {
 		slot := int16(i + 1)
-		if i >= len(before.Positions) {
-			if err := env.Q.AddItemPosition(ctx, dbgen.AddItemPositionParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, Slot: slot, PositionID: p.PositionID, Required: p.Required, SharePercent: p.SharePercent}); err != nil {
-				return err
-			}
-		} else if before.Positions[i].PositionID != p.PositionID || before.Positions[i].Required != p.Required || !reflect.DeepEqual(before.Positions[i].SharePercent, p.SharePercent) {
-			if err := env.Q.UpdateItemPosition(ctx, dbgen.UpdateItemPositionParams{ItemID: id, Slot: slot, PositionID: p.PositionID, Required: p.Required, SharePercent: p.SharePercent}); err != nil {
+		if i >= len(before.Positions) || before.Positions[i].PositionID != p.PositionID || before.Positions[i].Required != p.Required || !reflect.DeepEqual(before.Positions[i].SharePercent, p.SharePercent) {
+			if err := env.Q.UpsertItemPosition(ctx, dbgen.UpsertItemPositionParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, ItemID: id, Slot: slot, PositionID: p.PositionID, Required: p.Required, SharePercent: p.SharePercent}); err != nil {
 				return err
 			}
 		}
@@ -645,25 +633,27 @@ func Quote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID, sta
 	}
 	var levelPrice *money.Amount
 	if staffID != nil && employee.LevelID != nil {
-		row, err := q.GetItemLevelPrice(ctx, dbgen.GetItemLevelPriceParams{ItemID: itemID, LevelID: *employee.LevelID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		p, err := lookupLevelPrice(ctx, q, storeID, itemID, *employee.LevelID)
+		if err != nil {
 			return nil, err
 		}
-		if err == nil {
-			levelPrice = &row.Price
-		}
+		levelPrice = p
 	}
 	var memberPrice *money.Amount
 	if cardTypeID != nil {
 		if _, err := q.ShareCardType(ctx, dbgen.ShareCardTypeParams{StoreID: storeID, ID: *cardTypeID}); err != nil {
 			return nil, rowError(err)
 		}
-		member, err := q.GetItemMemberPrice(ctx, dbgen.GetItemMemberPriceParams{ItemID: itemID, CardTypeID: *cardTypeID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		rows, err := q.ListItemMemberPrices(ctx, dbgen.ListItemMemberPricesParams{StoreID: storeID, ItemIds: []uuid.UUID{itemID}})
+		if err != nil {
 			return nil, err
 		}
-		if err == nil {
-			memberPrice = &member.Price
+		for _, m := range rows {
+			if m.CardTypeID == *cardTypeID {
+				p := m.Price
+				memberPrice = &p
+				break
+			}
 		}
 	}
 	out := PriceFor(item, employee.LevelID, levelPrice, memberPrice, cardTypeID, rules.MemberPriceRule())
@@ -672,10 +662,14 @@ func Quote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID, sta
 
 // PeekQuote 按给定规则计算项目对某位员工的标准价或级别价，不加锁，供只读预览使用；项目须在用。
 func PeekQuote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID, staffID *uuid.UUID, rules settings.Rules) (*ItemPrice, error) {
-	item, err := q.GetItem(ctx, dbgen.GetItemParams{StoreID: storeID, ID: itemID})
+	items, err := q.GetItems(ctx, dbgen.GetItemsParams{StoreID: storeID, Ids: []uuid.UUID{itemID}})
 	if err != nil {
 		return nil, rowError(err)
 	}
+	if len(items) == 0 {
+		return nil, ops.ErrNotFound
+	}
+	item := items[0]
 	if !item.Active {
 		return nil, ops.Rule("项目已停用")
 	}
@@ -688,17 +682,29 @@ func PeekQuote(ctx context.Context, q *dbgen.Queries, storeID, itemID uuid.UUID,
 		}
 		if len(rows) == 1 && rows[0].LevelID != nil {
 			levelID = rows[0].LevelID
-			row, err := q.GetItemLevelPrice(ctx, dbgen.GetItemLevelPriceParams{ItemID: itemID, LevelID: *levelID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			p, err := lookupLevelPrice(ctx, q, storeID, itemID, *levelID)
+			if err != nil {
 				return nil, err
 			}
-			if err == nil {
-				levelPrice = &row.Price
-			}
+			levelPrice = p
 		}
 	}
 	out := PriceFor(item, levelID, levelPrice, nil, nil, rules.MemberPriceRule())
 	return &out, nil
+}
+
+func lookupLevelPrice(ctx context.Context, q *dbgen.Queries, storeID, itemID, levelID uuid.UUID) (*money.Amount, error) {
+	rows, err := q.ListItemLevelPrices(ctx, dbgen.ListItemLevelPricesParams{StoreID: storeID, ItemIds: []uuid.UUID{itemID}})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.LevelID == levelID {
+			p := row.Price
+			return &p, nil
+		}
+	}
+	return nil, nil
 }
 
 // PriceFor 用已读取的项目、级别价和会员价计算适用价格，不加锁，供只读预览复用。

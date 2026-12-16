@@ -23,23 +23,13 @@ SELECT * FROM rotation_queues WHERE store_id = $1 ORDER BY active DESC, name, id
 -- name: DeleteRotationMember :exec
 DELETE FROM rotation_members WHERE store_id = @store_id AND queue_id = @queue_id AND staff_id = @staff_id;
 
--- name: ShiftRotationMemberOrder :exec
-UPDATE rotation_members SET sort_order = sort_order + 1000000
-WHERE store_id = @store_id AND queue_id = @queue_id AND staff_id = @staff_id;
-
 -- name: UpdateRotationMemberOrder :exec
-UPDATE rotation_members SET sort_order = @sort_order
+UPDATE rotation_members SET sort_order = CASE WHEN sqlc.arg(shift)::bool THEN sort_order + 1000000 ELSE sqlc.arg(sort_order) END
 WHERE store_id = @store_id AND queue_id = @queue_id AND staff_id = @staff_id;
 
 -- name: AddRotationMember :exec
 INSERT INTO rotation_members (tenant_id, store_id, queue_id, staff_id, sort_order)
 VALUES ($1,$2,$3,$4,$5);
-
--- name: ListRotationMembers :many
-SELECT m.*, s.name AS staff_name, s.number AS staff_number
-FROM rotation_members m JOIN staff s ON s.tenant_id = m.tenant_id AND s.id = m.staff_id
-WHERE m.store_id = @store_id AND m.queue_id = @queue_id
-ORDER BY m.sort_order, m.id;
 
 -- name: ListAllRotationMembers :many
 SELECT m.*, s.name AS staff_name, s.number AS staff_number
@@ -73,8 +63,8 @@ FOR UPDATE OF t;
 -- name: ListRotationTurns :many
 SELECT t.*, s.name AS staff_name, s.number AS staff_number
 FROM rotation_turns t JOIN staff s ON s.tenant_id = t.tenant_id AND s.id = t.staff_id
-WHERE t.store_id = @store_id AND t.queue_id = @queue_id AND t.business_date = @business_date
-ORDER BY t.position, t.staff_id;
+WHERE t.store_id = @store_id AND t.queue_id = ANY(@queue_ids::uuid[]) AND t.business_date = @business_date
+ORDER BY t.queue_id, t.position, t.staff_id;
 
 -- name: ListPreviousRotationTurns :many
 SELECT t.* FROM rotation_turns t
@@ -157,12 +147,6 @@ INSERT INTO rotation_events
   from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *;
 
--- name: AddRotationEventAt :one
-INSERT INTO rotation_events
- (tenant_id, store_id, queue_id, business_date, staff_id, kind, reason, note,
-  from_position, to_position, minutes, order_id, designated, actor_staff_id, created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *;
-
 -- 某员工在某队列某营业日最新的一条轮牌事件：直接执行撤回前拿它判断这个人之后有没有被别人动过。
 -- name: LatestRotationEventForStaff :one
 SELECT id, kind, created_at FROM rotation_events
@@ -207,7 +191,7 @@ JOIN items i ON i.tenant_id = h.tenant_id AND i.id = h.item_id
 WHERE h.store_id = $1 ORDER BY i.name, h.item_id;
 
 -- name: OrderServiceStaff :many
-SELECT DISTINCT p.staff_id
+SELECT DISTINCT p.staff_id::uuid AS staff_id
 FROM order_item_positions p JOIN order_items oi ON oi.tenant_id = p.tenant_id AND oi.id = p.order_item_id
 WHERE p.store_id = @store_id AND oi.order_id = @order_id AND oi.removed_at IS NULL
  AND oi.item_kind = 'service' AND p.staff_id IS NOT NULL
@@ -235,9 +219,3 @@ FROM staff s
 LEFT JOIN positions p ON p.store_id = s.store_id AND p.id = s.position_id
 WHERE s.store_id = sqlc.arg(store_id) AND s.active
 ORDER BY s.created_at, s.id;
-
--- name: ListDayRotationTurns :many
--- 本店几个队列某营业日的轮牌行（在岗状态一次读出，按队列分组）；按队列和营业日查，用得上 rotation_turns_day 索引。
-SELECT t.* FROM rotation_turns t
-WHERE t.store_id = @store_id AND t.queue_id = ANY(@queue_ids::uuid[]) AND t.business_date = @business_date
-ORDER BY t.queue_id, t.position, t.staff_id;

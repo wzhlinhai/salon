@@ -228,7 +228,7 @@ func (s *Service) OpenReadOnly(ctx context.Context, tenantID, storeID uuid.UUID,
 		// 多半是部署换了密钥：这份登录态再也用不上，标成要重新连接，店主重新登录就恢复。日志不带登录态内容。
 		slog.Warn("platform connection state cannot be decrypted, marked needs_reconnect", "store_id", storeID, "platform", platform)
 		markErr := db.InTenant(ctx, s.pool, tenantID, func(q *dbgen.Queries) error {
-			_, err := q.MarkPlatformNeedsReconnect(ctx, dbgen.MarkPlatformNeedsReconnectParams{StoreID: storeID, Platform: string(platform), ConnectedAt: row.ConnectedAt})
+			_, err := q.UpdatePlatformConnectionState(ctx, dbgen.UpdatePlatformConnectionStateParams{Status: "needs_reconnect", StoreID: storeID, Platform: string(platform), ConnectedAt: row.ConnectedAt})
 			return err
 		})
 		if markErr != nil {
@@ -253,7 +253,7 @@ func (r *ReadSession) End(ctx context.Context, now time.Time, loginExpired bool)
 	defer cancel()
 	if loginExpired {
 		return db.InTenant(ctx, s.pool, r.tenantID, func(q *dbgen.Queries) error {
-			_, err := q.MarkPlatformNeedsReconnect(ctx, dbgen.MarkPlatformNeedsReconnectParams{StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt})
+			_, err := q.UpdatePlatformConnectionState(ctx, dbgen.UpdatePlatformConnectionStateParams{Status: "needs_reconnect", StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt})
 			return err
 		})
 	}
@@ -266,8 +266,8 @@ func (r *ReadSession) End(ctx context.Context, now time.Time, loginExpired bool)
 		return err
 	}
 	return db.InTenant(ctx, s.pool, r.tenantID, func(q *dbgen.Queries) error {
-		_, err := q.RefreshPlatformConnection(ctx, dbgen.RefreshPlatformConnectionParams{
-			StorageState: &sealed, Now: db.Timestamptz(now), StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt,
+		_, err := q.UpdatePlatformConnectionState(ctx, dbgen.UpdatePlatformConnectionStateParams{
+			Status: "connected", StorageState: &sealed, LastOkAt: db.Timestamptz(now), StoreID: r.storeID, Platform: string(r.platform), ConnectedAt: r.connectedAt,
 		})
 		return err
 	})

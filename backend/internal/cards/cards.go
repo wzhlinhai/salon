@@ -56,10 +56,14 @@ func view(r dbgen.Card, name string, principal, bonus money.Amount) Card {
 	return Card{Status: r.Status, ID: r.ID, CustomerID: r.CustomerID, CardTypeID: r.CardTypeID, CardTypeName: name, OpenedAt: r.OpenedAt.Time, ExpiresOn: dateView(r.ExpiresOn), Principal: principal, Bonus: bonus}
 }
 func cardView(ctx context.Context, env ops.Env, id uuid.UUID) (*Card, error) {
-	r, err := env.Q.CardView(ctx, dbgen.CardViewParams{StoreID: env.Caller.StoreID, ID: id})
+	rows, err := env.Q.CardViews(ctx, dbgen.CardViewsParams{StoreID: env.Caller.StoreID, Ids: []uuid.UUID{id}})
 	if err != nil {
 		return nil, rowError(err)
 	}
+	if len(rows) == 0 {
+		return nil, ops.ErrNotFound
+	}
+	r := rows[0]
 	out := view(r.Card, r.CardTypeName, r.PrincipalAfter, r.BonusAfter)
 	out.Kind = r.Kind
 	views := []Card{out}

@@ -126,40 +126,6 @@ func (q *Queries) AppointmentOrderStates(ctx context.Context, arg AppointmentOrd
 	return items, nil
 }
 
-const completeAppointment = `-- name: CompleteAppointment :one
-UPDATE appointments SET status='completed', order_id=$3
-WHERE store_id=$1 AND id=$2
-RETURNING tenant_id, store_id, id, staff_id, customer_id, kind, starts_at, ends_at, status, note, order_id, created_by, created_at, created_by_customer
-`
-
-type CompleteAppointmentParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-	OrderID *uuid.UUID
-}
-
-func (q *Queries) CompleteAppointment(ctx context.Context, arg CompleteAppointmentParams) (Appointment, error) {
-	row := q.db.QueryRow(ctx, completeAppointment, arg.StoreID, arg.ID, arg.OrderID)
-	var i Appointment
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.StaffID,
-		&i.CustomerID,
-		&i.Kind,
-		&i.StartsAt,
-		&i.EndsAt,
-		&i.Status,
-		&i.Note,
-		&i.OrderID,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.CreatedByCustomer,
-	)
-	return i, err
-}
-
 const countCustomerSelfBookings = `-- name: CountCustomerSelfBookings :one
 SELECT count(*) FROM appointments
 WHERE store_id=$1 AND customer_id=$2
@@ -214,51 +180,6 @@ func (q *Queries) CreateAppointment(ctx context.Context, arg CreateAppointmentPa
 		arg.Note,
 		arg.CreatedBy,
 		arg.CreatedByCustomer,
-	)
-	var i Appointment
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.StaffID,
-		&i.CustomerID,
-		&i.Kind,
-		&i.StartsAt,
-		&i.EndsAt,
-		&i.Status,
-		&i.Note,
-		&i.OrderID,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.CreatedByCustomer,
-	)
-	return i, err
-}
-
-const findOverlappingAppointment = `-- name: FindOverlappingAppointment :one
-SELECT tenant_id, store_id, id, staff_id, customer_id, kind, starts_at, ends_at, status, note, order_id, created_by, created_at, created_by_customer FROM appointments
-WHERE store_id=$1 AND staff_id=$2 AND status IN ('pending','confirmed')
- AND starts_at < $3 AND ends_at > $4
- AND ($5::uuid IS NULL OR id <> $5)
-ORDER BY starts_at, id
-LIMIT 1
-`
-
-type FindOverlappingAppointmentParams struct {
-	StoreID   uuid.UUID
-	StaffID   uuid.UUID
-	EndsAt    pgtype.Timestamptz
-	StartsAt  pgtype.Timestamptz
-	ExcludeID *uuid.UUID
-}
-
-func (q *Queries) FindOverlappingAppointment(ctx context.Context, arg FindOverlappingAppointmentParams) (Appointment, error) {
-	row := q.db.QueryRow(ctx, findOverlappingAppointment,
-		arg.StoreID,
-		arg.StaffID,
-		arg.EndsAt,
-		arg.StartsAt,
-		arg.ExcludeID,
 	)
 	var i Appointment
 	err := row.Scan(
@@ -550,109 +471,56 @@ func (q *Queries) ListCustomerAppointments(ctx context.Context, arg ListCustomer
 	return items, nil
 }
 
-const listOpenOrderStaffLines = `-- name: ListOpenOrderStaffLines :many
-SELECT o.id AS order_id, o.customer_id, o.opened_at,
-       oi.id AS line_id, oi.added_at, oi.removed_at, oi.item_kind,
-       i.duration_minutes, p.staff_id
-FROM orders o
-JOIN order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
-JOIN items i ON i.tenant_id=oi.tenant_id AND i.id=oi.item_id
-JOIN LATERAL (
- SELECT DISTINCT pos.staff_id
- FROM order_item_positions pos
- WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id AND pos.staff_id IS NOT NULL
-) p ON true
-WHERE o.store_id=$1
- AND o.status='open'
- AND NOT o.backfill
- AND o.business_date=$2::date
-ORDER BY o.id, oi.added_at, oi.id
-`
-
-type ListOpenOrderStaffLinesParams struct {
-	StoreID      uuid.UUID
-	BusinessDate pgtype.Date
-}
-
-type ListOpenOrderStaffLinesRow struct {
-	OrderID         uuid.UUID
-	CustomerID      uuid.UUID
-	OpenedAt        pgtype.Timestamptz
-	LineID          uuid.UUID
-	AddedAt         pgtype.Timestamptz
-	RemovedAt       pgtype.Timestamptz
-	ItemKind        string
-	DurationMinutes int32
-	StaffID         *uuid.UUID
-}
-
-// 在岗状态用：当前营业日挂单上每个服务项目行的每一位员工（任何岗位，不只主做），时长算法同挂单占用。
-func (q *Queries) ListOpenOrderStaffLines(ctx context.Context, arg ListOpenOrderStaffLinesParams) ([]ListOpenOrderStaffLinesRow, error) {
-	rows, err := q.db.Query(ctx, listOpenOrderStaffLines, arg.StoreID, arg.BusinessDate)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListOpenOrderStaffLinesRow
-	for rows.Next() {
-		var i ListOpenOrderStaffLinesRow
-		if err := rows.Scan(
-			&i.OrderID,
-			&i.CustomerID,
-			&i.OpenedAt,
-			&i.LineID,
-			&i.AddedAt,
-			&i.RemovedAt,
-			&i.ItemKind,
-			&i.DurationMinutes,
-			&i.StaffID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listStaffOccupied = `-- name: ListStaffOccupied :many
-SELECT id, starts_at, ends_at FROM appointments
-WHERE store_id=$1 AND staff_id=$2
- AND status IN ('pending','confirmed')
+SELECT tenant_id, store_id, id, staff_id, customer_id, kind, starts_at, ends_at, status, note, order_id, created_by, created_at, created_by_customer FROM appointments
+WHERE store_id=$1 AND staff_id=$2 AND status IN ('pending','confirmed')
  AND starts_at < $3 AND ends_at > $4
+ AND ($5::uuid IS NULL OR id <> $5)
 ORDER BY starts_at, id
+LIMIT $6
 `
 
 type ListStaffOccupiedParams struct {
-	StoreID  uuid.UUID
-	StaffID  uuid.UUID
-	DayEnd   pgtype.Timestamptz
-	DayStart pgtype.Timestamptz
+	StoreID   uuid.UUID
+	StaffID   uuid.UUID
+	EndsAt    pgtype.Timestamptz
+	StartsAt  pgtype.Timestamptz
+	ExcludeID *uuid.UUID
+	RowLimit  *int32
 }
 
-type ListStaffOccupiedRow struct {
-	ID       uuid.UUID
-	StartsAt pgtype.Timestamptz
-	EndsAt   pgtype.Timestamptz
-}
-
-func (q *Queries) ListStaffOccupied(ctx context.Context, arg ListStaffOccupiedParams) ([]ListStaffOccupiedRow, error) {
+func (q *Queries) ListStaffOccupied(ctx context.Context, arg ListStaffOccupiedParams) ([]Appointment, error) {
 	rows, err := q.db.Query(ctx, listStaffOccupied,
 		arg.StoreID,
 		arg.StaffID,
-		arg.DayEnd,
-		arg.DayStart,
+		arg.EndsAt,
+		arg.StartsAt,
+		arg.ExcludeID,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListStaffOccupiedRow
+	var items []Appointment
 	for rows.Next() {
-		var i ListStaffOccupiedRow
-		if err := rows.Scan(&i.ID, &i.StartsAt, &i.EndsAt); err != nil {
+		var i Appointment
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.StaffID,
+			&i.CustomerID,
+			&i.Kind,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Status,
+			&i.Note,
+			&i.OrderID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.CreatedByCustomer,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -735,21 +603,26 @@ FROM orders o
 JOIN order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
 JOIN items i ON i.tenant_id=oi.tenant_id AND i.id=oi.item_id
 LEFT JOIN LATERAL (
- SELECT pos.staff_id
- FROM order_item_positions pos
- WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id
- ORDER BY pos.slot
- LIMIT 1
+ SELECT DISTINCT pos.staff_id
+ FROM (
+  SELECT pos.staff_id, row_number() OVER (ORDER BY pos.slot) AS rn
+  FROM order_item_positions pos
+  WHERE pos.tenant_id=oi.tenant_id AND pos.order_item_id=oi.id
+    AND (NOT $1::bool OR pos.staff_id IS NOT NULL)
+ ) pos
+ WHERE $1::bool OR pos.rn = 1
 ) p ON true
-WHERE o.store_id=$1
+WHERE o.store_id=$2
  AND o.status='open'
  AND NOT o.backfill
- AND o.business_date=$2::date
- AND ($3::uuid IS NULL OR p.staff_id=$3)
+ AND o.business_date=$3::date
+ AND (NOT $1::bool OR p.staff_id IS NOT NULL)
+ AND ($4::uuid IS NULL OR p.staff_id=$4)
 ORDER BY o.id, oi.added_at, oi.id
 `
 
 type ListWalkinLinesParams struct {
+	AllPositions bool
 	StoreID      uuid.UUID
 	BusinessDate pgtype.Date
 	StaffID      *uuid.UUID
@@ -767,8 +640,14 @@ type ListWalkinLinesRow struct {
 	StaffID         *uuid.UUID
 }
 
+// all_positions 为假时只取主做（第一个岗位），为真时取项目行上每个有员工的岗位（在岗状态用）。
 func (q *Queries) ListWalkinLines(ctx context.Context, arg ListWalkinLinesParams) ([]ListWalkinLinesRow, error) {
-	rows, err := q.db.Query(ctx, listWalkinLines, arg.StoreID, arg.BusinessDate, arg.StaffID)
+	rows, err := q.db.Query(ctx, listWalkinLines,
+		arg.AllPositions,
+		arg.StoreID,
+		arg.BusinessDate,
+		arg.StaffID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -891,62 +770,37 @@ func (q *Queries) OrderHasCompletedAppointment(ctx context.Context, arg OrderHas
 	return found, err
 }
 
-const rescheduleAppointment = `-- name: RescheduleAppointment :one
-UPDATE appointments SET staff_id=$3, starts_at=$4, ends_at=$5
-WHERE store_id=$1 AND id=$2
+const updateAppointment = `-- name: UpdateAppointment :one
+UPDATE appointments
+SET status = COALESCE($1, status),
+    staff_id = COALESCE($2, staff_id),
+    starts_at = COALESCE($3, starts_at),
+    ends_at = COALESCE($4, ends_at),
+    order_id = COALESCE($5, order_id)
+WHERE store_id = $6 AND id = $7
 RETURNING tenant_id, store_id, id, staff_id, customer_id, kind, starts_at, ends_at, status, note, order_id, created_by, created_at, created_by_customer
 `
 
-type RescheduleAppointmentParams struct {
-	StoreID  uuid.UUID
-	ID       uuid.UUID
-	StaffID  uuid.UUID
+type UpdateAppointmentParams struct {
+	Status   *string
+	StaffID  *uuid.UUID
 	StartsAt pgtype.Timestamptz
 	EndsAt   pgtype.Timestamptz
+	OrderID  *uuid.UUID
+	StoreID  uuid.UUID
+	ID       uuid.UUID
 }
 
-func (q *Queries) RescheduleAppointment(ctx context.Context, arg RescheduleAppointmentParams) (Appointment, error) {
-	row := q.db.QueryRow(ctx, rescheduleAppointment,
-		arg.StoreID,
-		arg.ID,
+func (q *Queries) UpdateAppointment(ctx context.Context, arg UpdateAppointmentParams) (Appointment, error) {
+	row := q.db.QueryRow(ctx, updateAppointment,
+		arg.Status,
 		arg.StaffID,
 		arg.StartsAt,
 		arg.EndsAt,
+		arg.OrderID,
+		arg.StoreID,
+		arg.ID,
 	)
-	var i Appointment
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.StaffID,
-		&i.CustomerID,
-		&i.Kind,
-		&i.StartsAt,
-		&i.EndsAt,
-		&i.Status,
-		&i.Note,
-		&i.OrderID,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.CreatedByCustomer,
-	)
-	return i, err
-}
-
-const setAppointmentStatus = `-- name: SetAppointmentStatus :one
-UPDATE appointments SET status=$3
-WHERE store_id=$1 AND id=$2
-RETURNING tenant_id, store_id, id, staff_id, customer_id, kind, starts_at, ends_at, status, note, order_id, created_by, created_at, created_by_customer
-`
-
-type SetAppointmentStatusParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-	Status  string
-}
-
-func (q *Queries) SetAppointmentStatus(ctx context.Context, arg SetAppointmentStatusParams) (Appointment, error) {
-	row := q.db.QueryRow(ctx, setAppointmentStatus, arg.StoreID, arg.ID, arg.Status)
 	var i Appointment
 	err := row.Scan(
 		&i.TenantID,

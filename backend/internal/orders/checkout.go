@@ -259,7 +259,7 @@ func checkoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersInput) (
 		}
 		for i, plan := range prepared.plans {
 			for _, line := range plan.changedLines {
-				if err := env.Q.CheckoutOrderItem(ctx, dbgen.CheckoutOrderItemParams{ID: line.ID, Price: line.Price, PriceSource: line.PriceSource, LevelID: line.LevelID, CardTypeID: line.CardTypeID, Discount: line.Discount}); err != nil {
+				if err := env.Q.UpdateOrderItemPricing(ctx, dbgen.UpdateOrderItemPricingParams{ID: line.ID, Price: line.Price, PriceSource: line.PriceSource, LevelID: line.LevelID, CardTypeID: line.CardTypeID, Discount: line.Discount}); err != nil {
 					return err
 				}
 			}
@@ -278,7 +278,7 @@ func checkoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersInput) (
 				return err
 			}
 
-			if err := env.Q.MarkOrderPaid(ctx, dbgen.MarkOrderPaidParams{StoreID: env.Caller.StoreID, ID: rows[i].ID, CheckoutID: &checkout.ID}); err != nil {
+			if err := env.Q.UpdateOrderStatus(ctx, dbgen.UpdateOrderStatusParams{StoreID: env.Caller.StoreID, ID: rows[i].ID, Status: "paid", CheckoutID: &checkout.ID}); err != nil {
 				return err
 			}
 			// 补录单不推进今天的轮牌：它不是今天实际发生的服务。

@@ -126,8 +126,8 @@ func deductPerformance(ctx context.Context, env ops.Env, orderID, aftersaleID uu
 		if err != nil {
 			return err
 		}
-		if err := env.Q.AddAftersalePerformanceEntry(ctx, dbgen.AddAftersalePerformanceEntryParams{
-			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID,
+		if err := env.Q.AddPerformanceEntry(ctx, dbgen.AddPerformanceEntryParams{
+			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Kind: "item",
 			BusinessDate: pgtype.Date{Time: day, Valid: true},
 			OrderID:      entry.OrderID, OrderItemID: entry.OrderItemID, CheckoutID: entry.CheckoutID, SettingsSnapshotID: entry.SettingsSnapshotID,
 			Slot: entry.Slot, PositionID: entry.PositionID, StaffID: entry.StaffID, Method: entry.Method,

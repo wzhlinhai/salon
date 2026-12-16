@@ -35,104 +35,53 @@ func systemFigures(ctx context.Context, env ops.Env, day time.Time) (*SystemFigu
 	values := amounts{}
 	card := amounts{}
 
-	checkout, err := q.CheckoutPaymentsByMethod(ctx, dbgen.CheckoutPaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
+	payments, err := q.DayPaymentsByMethod(ctx, dbgen.DayPaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range checkout {
-		if err := values.add(paymethod.Code(row.Method), row.Amount, 1); err != nil {
-			return nil, err
-		}
-	}
-	split, err := q.CheckoutCardSplit(ctx, dbgen.CheckoutCardSplitParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	if err := card.add(paymethod.CardPrincipal, split.Principal, 1); err != nil {
-		return nil, err
-	}
-	if err := card.add(paymethod.CardBonus, split.Bonus, 1); err != nil {
-		return nil, err
-	}
-
-	repayments, err := q.DebtRepaymentsByMethod(ctx, dbgen.DebtRepaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range repayments {
-		if err := values.add(paymethod.Code(row.Method), row.Amount, 1); err != nil {
-			return nil, err
-		}
-	}
-	sales, err := q.SalePaymentsByMethod(ctx, dbgen.SalePaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range sales {
-		if err := values.add(paymethod.Code(row.Method), row.Amount, 1); err != nil {
-			return nil, err
-		}
-	}
-	refunds, err := q.CardRefundsByMethod(ctx, dbgen.CardRefundsByMethodParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range refunds {
-		if err := values.add(paymethod.Code(row.Method), row.Amount, -1); err != nil {
-			return nil, err
-		}
-	}
-	aftersales, err := q.AftersaleRefundsByMethod(ctx, dbgen.AftersaleRefundsByMethodParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range aftersales {
-		if row.Method == string(paymethod.CardPrincipal) {
-			if err := card.add(paymethod.CardPrincipal, row.Amount, -1); err != nil {
-				return nil, err
+	for _, row := range payments {
+		sign := 1
+		switch row.Source {
+		case "card_refund", "void":
+			sign = -1
+		case "aftersale_refund":
+			sign = -1
+			if row.Method == string(paymethod.CardPrincipal) {
+				if err := card.add(paymethod.CardPrincipal, row.Amount, -1); err != nil {
+					return nil, err
+				}
+				continue
 			}
-			continue
 		}
-		if err := values.add(paymethod.Code(row.Method), row.Amount, -1); err != nil {
+		if err := values.add(paymethod.Code(row.Method), row.Amount, sign); err != nil {
 			return nil, err
 		}
-	}
-	voids, err := q.VoidPaymentsByMethod(ctx, dbgen.VoidPaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range voids {
-		if err := values.add(paymethod.Code(row.Method), row.Amount, -1); err != nil {
-			return nil, err
-		}
-	}
-	voidCard, err := q.VoidCardSplit(ctx, dbgen.VoidCardSplitParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	if err := card.add(paymethod.CardPrincipal, voidCard.Principal, -1); err != nil {
-		return nil, err
-	}
-	if err := card.add(paymethod.CardBonus, voidCard.Bonus, -1); err != nil {
-		return nil, err
 	}
 
-	unrecorded, err := unrecordedSales(ctx, env, day)
+	summary, err := q.DayCloseSummary(ctx, dbgen.DayCloseSummaryParams{StoreID: storeID, Day: pgDate(day)})
 	if err != nil {
 		return nil, err
 	}
-	visitTotal, err := q.GuestVisitTotal(ctx, dbgen.GuestVisitTotalParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
+	for _, entry := range []struct {
+		code  paymethod.Code
+		value string
+		sign  int
+	}{
+		{paymethod.CardPrincipal, summary.CheckoutPrincipal, 1},
+		{paymethod.CardBonus, summary.CheckoutBonus, 1},
+		{paymethod.CardPrincipal, summary.VoidPrincipal, -1},
+		{paymethod.CardBonus, summary.VoidBonus, -1},
+	} {
+		if err := card.add(entry.code, entry.value, entry.sign); err != nil {
+			return nil, err
+		}
+	}
+	var unrecordedAmount money.Change
+	if err := unrecordedAmount.Scan(summary.UnrecordedAmount); err != nil {
 		return nil, err
 	}
-	checkouts, err := q.DayCheckoutCount(ctx, dbgen.DayCheckoutCountParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
-	voidCount, err := q.DayVoidCount(ctx, dbgen.DayVoidCountParams{StoreID: storeID, Day: pgDate(day)})
-	if err != nil {
-		return nil, err
-	}
+	unrecorded := UnrecordedSales{Count: summary.UnrecordedCount, Amount: unrecordedAmount}
+	visitTotal, checkouts, voidCount := summary.GuestVisits, summary.CheckoutCount, summary.VoidCount
 	summaries, err := collections.ReconcileAll(ctx, env, day)
 	if err != nil {
 		return nil, err
@@ -245,37 +194,6 @@ func businessDaysIn(ctx context.Context, env ops.Env, from, to time.Time) ([]str
 // BusinessDaysIn 返回 [from,to] 内按日结规则有营业的营业日，供提醒规则等只读使用。
 func BusinessDaysIn(ctx context.Context, env ops.Env, from, to time.Time) ([]string, error) {
 	return businessDaysIn(ctx, env, from, to)
-}
-
-func unrecordedSales(ctx context.Context, env ops.Env, day time.Time) (UnrecordedSales, error) {
-	var out UnrecordedSales
-	var total money.SignedTotal
-	cards, err := env.Q.UnrecordedCardSales(ctx, dbgen.UnrecordedCardSalesParams{StoreID: env.Caller.StoreID, Day: pgDate(day)})
-	if err != nil {
-		return out, err
-	}
-	for _, row := range cards {
-		var delta money.Change
-		if err := delta.Scan(row.Amount); err != nil {
-			return out, err
-		}
-		total = total.Add(delta)
-		out.Count++
-	}
-	packets, err := env.Q.UnrecordedRedPacketSales(ctx, dbgen.UnrecordedRedPacketSalesParams{StoreID: env.Caller.StoreID, Day: pgDate(day)})
-	if err != nil {
-		return out, err
-	}
-	for _, row := range packets {
-		var delta money.Change
-		if err := delta.Scan(row.Amount); err != nil {
-			return out, err
-		}
-		total = total.Add(delta)
-		out.Count++
-	}
-	out.Amount = total.Change()
-	return out, nil
 }
 
 func differences(system *SystemFigures, in *CloseDayInput) []MethodDifference {

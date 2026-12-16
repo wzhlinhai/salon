@@ -143,7 +143,7 @@ type ConversationDetail struct {
 // 会话不是本人的或不存在返回 ops.ErrNotFound。
 func OpenConversation(ctx context.Context, q *dbgen.Queries, caller ops.Caller, now time.Time, id *uuid.UUID, content string) (dbgen.AiConversation, error) {
 	if id != nil {
-		c, err := q.TouchAIConversation(ctx, dbgen.TouchAIConversationParams{StoreID: caller.StoreID, StaffID: caller.StaffID, ID: *id, UpdatedAt: stamp(now)})
+		c, err := q.UpdateAIConversation(ctx, dbgen.UpdateAIConversationParams{StoreID: caller.StoreID, StaffID: caller.StaffID, ID: *id, UpdatedAt: stamp(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dbgen.AiConversation{}, ops.ErrNotFound
 		}
@@ -394,21 +394,17 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 
 // 归档和解开归档只是本人的界面整理，不改业务数据，按任务约定不写操作日志。
 func (s service) archive(ctx context.Context, env ops.Env, in *ConversationIDInput) (*ConversationSummary, error) {
-	c, err := env.Q.SetAIConversationArchived(ctx, dbgen.SetAIConversationArchivedParams{
-		StoreID: env.Caller.StoreID, StaffID: env.Caller.StaffID, ID: in.ID, ArchivedAt: stamp(env.Now),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ops.ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := conversationSummary(c)
-	return &out, nil
+	return s.setArchived(ctx, env, in.ID, stamp(env.Now))
 }
 
 func (s service) unarchive(ctx context.Context, env ops.Env, in *ConversationIDInput) (*ConversationSummary, error) {
-	c, err := env.Q.SetAIConversationUnarchived(ctx, dbgen.SetAIConversationUnarchivedParams{StoreID: env.Caller.StoreID, StaffID: env.Caller.StaffID, ID: in.ID})
+	return s.setArchived(ctx, env, in.ID, pgtype.Timestamptz{})
+}
+
+func (s service) setArchived(ctx context.Context, env ops.Env, id uuid.UUID, archivedAt pgtype.Timestamptz) (*ConversationSummary, error) {
+	c, err := env.Q.UpdateAIConversation(ctx, dbgen.UpdateAIConversationParams{
+		StoreID: env.Caller.StoreID, StaffID: env.Caller.StaffID, ID: id, ArchivedAt: archivedAt,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ops.ErrNotFound
 	}

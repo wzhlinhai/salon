@@ -1,15 +1,14 @@
 -- name: LockCommissionScheme :exec
 SELECT pg_advisory_xact_lock(hashtextextended(CAST(sqlc.arg(store_id)::uuid AS text) || '/commission_scheme', 0));
 
--- name: LatestCommissionScheme :one
-SELECT * FROM commission_scheme_versions WHERE store_id = $1 ORDER BY version DESC LIMIT 1;
-
 -- name: AddCommissionScheme :one
 INSERT INTO commission_scheme_versions (tenant_id, store_id, version, effective_from, scheme, saved_by)
 VALUES ($1,$2,$3,$4,$5,$6) RETURNING *;
 
 -- name: GetCommissionSchemeVersion :one
-SELECT * FROM commission_scheme_versions WHERE store_id = $1 AND version = $2;
+SELECT * FROM commission_scheme_versions
+WHERE store_id = sqlc.arg(store_id) AND (sqlc.narg(version)::integer IS NULL OR version = sqlc.narg(version))
+ORDER BY version DESC LIMIT 1;
 
 -- name: AllCommissionSchemeVersions :many
 SELECT * FROM commission_scheme_versions WHERE store_id = $1 ORDER BY version;

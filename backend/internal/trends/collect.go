@@ -129,9 +129,11 @@ func (s *Service) CollectStore(ctx context.Context, pool *pgxpool.Pool, tenantID
 			return nil
 		}
 		from, to := MonthRange(now)
-		if r.used, err = q.CountTrendCalls(ctx, dbgen.CountTrendCallsParams{StoreID: storeID, FromAt: db.Timestamptz(from), ToAt: db.Timestamptz(to)}); err != nil {
+		counts, err := q.TrendCallFailures(ctx, dbgen.TrendCallFailuresParams{StoreID: storeID, Since: db.Timestamptz(from), Until: db.Timestamptz(to)})
+		if err != nil {
 			return err
 		}
+		r.used = counts.Calls
 		if r.used >= r.limit {
 			// 本月额度已满：不占位，免得一周的采集白白占住；下个月（或调高上限后）下一轮照常采本周。
 			r.capped = true

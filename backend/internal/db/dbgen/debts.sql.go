@@ -200,42 +200,6 @@ func (q *Queries) ListCustomerDebts(ctx context.Context, arg ListCustomerDebtsPa
 	return items, nil
 }
 
-const listDebtOrderItemNames = `-- name: ListDebtOrderItemNames :many
-SELECT order_id,item_name FROM order_items
-WHERE store_id=$1 AND order_id=ANY($2::uuid[]) AND removed_at IS NULL
-ORDER BY order_id,added_at,id
-`
-
-type ListDebtOrderItemNamesParams struct {
-	StoreID  uuid.UUID
-	OrderIds []uuid.UUID
-}
-
-type ListDebtOrderItemNamesRow struct {
-	OrderID  uuid.UUID
-	ItemName string
-}
-
-func (q *Queries) ListDebtOrderItemNames(ctx context.Context, arg ListDebtOrderItemNamesParams) ([]ListDebtOrderItemNamesRow, error) {
-	rows, err := q.db.Query(ctx, listDebtOrderItemNames, arg.StoreID, arg.OrderIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListDebtOrderItemNamesRow
-	for rows.Next() {
-		var i ListDebtOrderItemNamesRow
-		if err := rows.Scan(&i.OrderID, &i.ItemName); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listDebtRepayments = `-- name: ListDebtRepayments :many
 SELECT tenant_id, store_id, id, debt_id, amount, method, business_date, repaid_by, at FROM debt_repayments WHERE store_id=$1 AND debt_id=ANY($2::uuid[]) ORDER BY id
 `

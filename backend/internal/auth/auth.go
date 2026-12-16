@@ -255,7 +255,7 @@ func (s *Service) AuthenticateCustomer(r *http.Request) (ops.Caller, bool) {
 					return nil
 				}
 				if customer.ID != login.CustomerID {
-					if err := q.MoveCustomerLoginCustomer(r.Context(), dbgen.MoveCustomerLoginCustomerParams{StoreID: login.StoreID, ID: login.ID, CustomerID: customer.ID}); err != nil {
+					if err := q.UpdateCustomerLogin(r.Context(), dbgen.UpdateCustomerLoginParams{StoreID: login.StoreID, ID: login.ID, CustomerID: &customer.ID}); err != nil {
 						return err
 					}
 				}

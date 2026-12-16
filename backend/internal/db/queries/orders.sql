@@ -68,18 +68,26 @@ UPDATE order_items SET removed_at=clock_timestamp(), removed_by=$2 WHERE id=$1;
 -- name: SetOrderItemStaff :exec
 UPDATE order_item_positions SET staff_id=$3 WHERE order_item_id=$1 AND slot=$2;
 
--- name: RequoteOrderItem :exec
-UPDATE order_items SET price=$2, price_source=$3, level_id=$4 WHERE id=$1;
-
--- name: RepriceOrderItem :exec
-UPDATE order_items SET price=$2, price_source='manual', level_id=NULL, reprice_reason=$3 WHERE id=$1;
+-- name: UpdateOrderItemPricing :exec
+UPDATE order_items
+SET price = sqlc.arg(price),
+    price_source = sqlc.arg(price_source),
+    level_id = sqlc.narg(level_id),
+    reprice_reason = COALESCE(sqlc.narg(reprice_reason), reprice_reason),
+    card_type_id = COALESCE(sqlc.narg(card_type_id), card_type_id),
+    discount = sqlc.arg(discount)
+WHERE id = sqlc.arg(id);
 
 -- name: MoveMergedOrderItems :exec
 UPDATE order_items SET order_id=sqlc.arg(order_id)
 WHERE store_id=sqlc.arg(store_id) AND order_id=ANY(sqlc.arg(merged_order_ids)::uuid[]);
 
--- name: MarkOrderMerged :exec
-UPDATE orders SET status='merged', merged_into=sqlc.arg(merged_into) WHERE store_id=sqlc.arg(store_id) AND id=sqlc.arg(id);
+-- name: UpdateOrderStatus :exec
+UPDATE orders
+SET status = sqlc.arg(status),
+    merged_into = COALESCE(sqlc.narg(merged_into), merged_into),
+    checkout_id = COALESCE(sqlc.narg(checkout_id), checkout_id)
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
 
 -- name: CreateCheckout :one
 INSERT INTO checkouts (tenant_id,store_id,business_date,checked_out_by,at)
@@ -103,18 +111,9 @@ WHERE o.store_id=sqlc.arg(store_id) AND o.customer_id=sqlc.arg(customer_id)
  AND (sqlc.narg(before_id)::uuid IS NULL OR (o.opened_at,o.id) < (SELECT opened_at,id FROM orders WHERE id=sqlc.narg(before_id) AND store_id=sqlc.arg(store_id)))
 ORDER BY o.opened_at DESC,o.id DESC LIMIT sqlc.arg(row_limit);
 
--- name: MarkOrderPaid :exec
-UPDATE orders SET status='paid', checkout_id=sqlc.arg(checkout_id) WHERE store_id=sqlc.arg(store_id) AND id=sqlc.arg(id);
-
--- name: CheckoutOrderItem :exec
-UPDATE order_items SET price=$2,price_source=$3,level_id=$4,card_type_id=$5,discount=$6 WHERE id=$1;
-
 -- name: CreateOrderVoid :one
 INSERT INTO order_voids (tenant_id,store_id,order_id,reason,business_date,voided_by)
 VALUES ($1,$2,$3,$4,$5,$6) RETURNING *;
-
--- name: MarkOrderVoided :exec
-UPDATE orders SET status='voided' WHERE store_id=$1 AND id=$2;
 
 -- name: CreateOrderStaffChange :one
 INSERT INTO order_staff_changes (tenant_id,store_id,order_id,order_item_id,business_date,before_staff,after_staff,changed_by)

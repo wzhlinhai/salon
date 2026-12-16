@@ -102,9 +102,23 @@ func requireMember(ctx context.Context, env ops.Env, queueID, staffID uuid.UUID)
 	return err
 }
 
+func listQueueMembers(ctx context.Context, env ops.Env, queueID uuid.UUID) ([]dbgen.ListAllRotationMembersRow, error) {
+	all, err := env.Q.ListAllRotationMembers(ctx, env.Caller.StoreID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dbgen.ListAllRotationMembersRow, 0, len(all))
+	for _, m := range all {
+		if m.QueueID == queueID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
 // queueActiveMembers 锁住队列当前成员并返回仍在职的成员集合。
 func queueActiveMembers(ctx context.Context, env ops.Env, queueID uuid.UUID) (map[uuid.UUID]bool, error) {
-	members, err := env.Q.ListRotationMembers(ctx, dbgen.ListRotationMembersParams{StoreID: env.Caller.StoreID, QueueID: queueID})
+	members, err := listQueueMembers(ctx, env, queueID)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +178,7 @@ func loadTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Tim
 
 // loadTurnsRead 读取队列当天全部轮牌行，不加锁；纯读路径不得在只读事务里使用 FOR UPDATE。
 func loadTurnsRead(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time) ([]turnState, error) {
-	rows, err := env.Q.ListRotationTurns(ctx, dbgen.ListRotationTurnsParams{StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day)})
+	rows, err := env.Q.ListRotationTurns(ctx, dbgen.ListRotationTurnsParams{StoreID: env.Caller.StoreID, QueueIds: []uuid.UUID{queueID}, BusinessDate: dateValue(day)})
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +240,8 @@ func prepareTurnsWrite(ctx context.Context, env ops.Env, queue dbgen.RotationQue
 	return turns, nil
 }
 
-func orderedMembers(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day time.Time, rule string) ([]dbgen.ListRotationMembersRow, error) {
-	members, err := env.Q.ListRotationMembers(ctx, dbgen.ListRotationMembersParams{StoreID: env.Caller.StoreID, QueueID: queue.ID})
+func orderedMembers(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day time.Time, rule string) ([]dbgen.ListAllRotationMembersRow, error) {
+	members, err := listQueueMembers(ctx, env, queue.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +257,7 @@ func orderedMembers(ctx context.Context, env ops.Env, queue dbgen.RotationQueue,
 		for _, row := range previous {
 			rank[row.StaffID] = row.Position
 		}
-		slices.SortStableFunc(ordered, func(a, b dbgen.ListRotationMembersRow) int {
+		slices.SortStableFunc(ordered, func(a, b dbgen.ListAllRotationMembersRow) int {
 			ap, aok := rank[a.StaffID]
 			bp, bok := rank[b.StaffID]
 			switch {
@@ -258,7 +272,7 @@ func orderedMembers(ctx context.Context, env ops.Env, queue dbgen.RotationQueue,
 			}
 		})
 	} else {
-		slices.SortStableFunc(ordered, func(a, b dbgen.ListRotationMembersRow) int { return int(a.SortOrder - b.SortOrder) })
+		slices.SortStableFunc(ordered, func(a, b dbgen.ListAllRotationMembersRow) int { return int(a.SortOrder - b.SortOrder) })
 	}
 	return ordered, nil
 }
@@ -360,17 +374,11 @@ func persistTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.
 }
 
 func recordEvent(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time, staffID *uuid.UUID, kind string, reason, note *string, from, to *int32, minutes *int32, orderID *uuid.UUID, designated *bool) error {
-	_, err := env.Q.AddRotationEvent(ctx, dbgen.AddRotationEventParams{
-		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day),
-		StaffID: staffID, Kind: kind, Reason: reason, Note: note, FromPosition: from, ToPosition: to,
-		Minutes: minutes, OrderID: orderID, Designated: designated, ActorStaffID: env.Caller.StaffID,
-		CreatedAt: timeValue(&env.Now),
-	})
-	return err
+	return recordEventAt(ctx, env, queueID, day, staffID, kind, reason, note, from, to, minutes, orderID, designated, env.Now)
 }
 
 func recordEventAt(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time, staffID *uuid.UUID, kind string, reason, note *string, from, to *int32, minutes *int32, orderID *uuid.UUID, designated *bool, at time.Time) error {
-	_, err := env.Q.AddRotationEventAt(ctx, dbgen.AddRotationEventAtParams{
+	_, err := env.Q.AddRotationEvent(ctx, dbgen.AddRotationEventParams{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, QueueID: queueID, BusinessDate: dateValue(day),
 		StaffID: staffID, Kind: kind, Reason: reason, Note: note, FromPosition: from, ToPosition: to,
 		Minutes: minutes, OrderID: orderID, Designated: designated, ActorStaffID: env.Caller.StaffID,

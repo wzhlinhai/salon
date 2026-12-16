@@ -275,7 +275,7 @@ func CancelSelfAppointment(ctx context.Context, env ops.Env, customerID, id uuid
 	if err != nil {
 		return nil, err
 	}
-	row, err = env.Q.SetAppointmentStatus(ctx, dbgen.SetAppointmentStatusParams{StoreID: env.Caller.StoreID, ID: row.ID, Status: StatusCancelled})
+	row, err = setAppointmentStatus(ctx, env, row.ID, StatusCancelled)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func loadSelfBookingWindow(ctx context.Context, env ops.Env, day time.Time, staf
 		window.shiftFrom, window.shiftTo = &from, &to
 	}
 	rows, err := env.Q.ListStaffOccupied(ctx, dbgen.ListStaffOccupiedParams{
-		StoreID: env.Caller.StoreID, StaffID: staffID, DayStart: timestamptz(dayStart), DayEnd: timestamptz(dayEnd),
+		StoreID: env.Caller.StoreID, StaffID: staffID, StartsAt: timestamptz(dayStart), EndsAt: timestamptz(dayEnd),
 	})
 	if err != nil {
 		return selfBookingWindow{}, err

@@ -38,7 +38,7 @@ func RecordPaidItemStaffChange(ctx context.Context, env ops.Env, in PaidItemStaf
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err := env.Q.ReversePaidItemPerformance(ctx, dbgen.ReversePaidItemPerformanceParams{
+	if err := env.Q.ReversePerformanceEntries(ctx, dbgen.ReversePerformanceEntriesParams{
 		StoreID: env.Caller.StoreID, OrderItemID: &in.OrderItemID, StaffChangeID: &in.StaffChangeID,
 		Day: pgtype.Date{Time: in.BusinessDate, Valid: true},
 	}); err != nil {
@@ -52,7 +52,7 @@ func RecordPaidItemStaffChange(ctx context.Context, env ops.Env, in PaidItemStaf
 		if e.orderItemID != in.OrderItemID {
 			continue
 		}
-		if err := env.Q.AddStaffChangePerformanceEntry(ctx, dbgen.AddStaffChangePerformanceEntryParams{
+		if err := env.Q.AddPerformanceEntry(ctx, dbgen.AddPerformanceEntryParams{
 			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID,
 			BusinessDate: pgtype.Date{Time: in.BusinessDate, Valid: true},
 			OrderID:      &in.OrderID, OrderItemID: &e.orderItemID, CheckoutID: &in.CheckoutID, SettingsSnapshotID: &in.SettingsSnapshotID,
@@ -69,14 +69,14 @@ func RecordPaidItemStaffChange(ctx context.Context, env ops.Env, in PaidItemStaf
 	if sameGuestShares(before, after) {
 		return nil
 	}
-	if err := env.Q.ReverseStaffChangeGuestVisits(ctx, dbgen.ReverseStaffChangeGuestVisitsParams{
+	if err := env.Q.ReverseGuestVisits(ctx, dbgen.ReverseGuestVisitsParams{
 		StoreID: env.Caller.StoreID, OrderID: in.OrderID, StaffChangeID: &in.StaffChangeID,
 		Day: pgtype.Date{Time: in.BusinessDate, Valid: true},
 	}); err != nil {
 		return err
 	}
 	for _, share := range after {
-		if err := env.Q.AddStaffChangeGuestVisit(ctx, dbgen.AddStaffChangeGuestVisitParams{
+		if err := env.Q.AddGuestVisit(ctx, dbgen.AddGuestVisitParams{
 			TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID,
 			BusinessDate: pgtype.Date{Time: in.BusinessDate, Valid: true},
 			OrderID:      in.OrderID, CheckoutID: in.CheckoutID, SettingsSnapshotID: in.SettingsSnapshotID,

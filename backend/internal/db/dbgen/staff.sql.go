@@ -82,18 +82,6 @@ func (q *Queries) CreateStaff(ctx context.Context, arg CreateStaffParams) (Creat
 	return i, err
 }
 
-const deactivateStaff = `-- name: DeactivateStaff :execrows
-UPDATE staff SET active = false, deactivated_at = now(), token_version = token_version + 1 WHERE id = $1 AND active
-`
-
-func (q *Queries) DeactivateStaff(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deactivateStaff, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getSelfBookableStaff = `-- name: GetSelfBookableStaff :one
 SELECT id, tenant_id, store_id, name, number, level_id, position_id, login_account, password_hash, active, deactivated_at, created_at, token_version, failed_logins, locked_until, self_bookable FROM staff WHERE store_id = $1 AND id = $2 AND active AND self_bookable
 `
@@ -326,18 +314,6 @@ func (q *Queries) LockStaffNoKey(ctx context.Context, id uuid.UUID) (LockStaffNo
 	return i, err
 }
 
-const reactivateStaff = `-- name: ReactivateStaff :execrows
-UPDATE staff SET active = true, deactivated_at = NULL WHERE id = $1 AND NOT active
-`
-
-func (q *Queries) ReactivateStaff(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, reactivateStaff, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const recordFailedLogin = `-- name: RecordFailedLogin :exec
 UPDATE staff SET
     failed_logins = CASE WHEN failed_logins + 1 >= $1::integer THEN 0 ELSE failed_logins + 1 END,
@@ -363,6 +339,27 @@ UPDATE staff SET failed_logins = 0 WHERE id = $1
 func (q *Queries) ResetFailedLogins(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, resetFailedLogins, id)
 	return err
+}
+
+const setStaffActive = `-- name: SetStaffActive :execrows
+UPDATE staff
+SET active = $1::boolean,
+    deactivated_at = CASE WHEN $1::boolean THEN NULL ELSE now() END,
+    token_version = CASE WHEN $1::boolean THEN token_version ELSE token_version + 1 END
+WHERE id = $2 AND active <> $1::boolean
+`
+
+type SetStaffActiveParams struct {
+	Active bool
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetStaffActive(ctx context.Context, arg SetStaffActiveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setStaffActive, arg.Active, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setStaffLogin = `-- name: SetStaffLogin :execrows

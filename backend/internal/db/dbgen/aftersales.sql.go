@@ -53,60 +53,6 @@ func (q *Queries) AddAftersaleEvent(ctx context.Context, arg AddAftersaleEventPa
 	return i, err
 }
 
-const addAftersalePerformanceEntry = `-- name: AddAftersalePerformanceEntry :exec
-INSERT INTO performance_entries (tenant_id,store_id,kind,business_date,order_id,order_item_id,checkout_id,settings_snapshot_id,slot,position_id,staff_id,method,paid_amount,commission_paid_amount,ratio,category_ratio,amount,commission_amount,reverses_id,aftersale_id,member)
-VALUES ($1,$2,'item',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-`
-
-type AddAftersalePerformanceEntryParams struct {
-	TenantID             uuid.UUID
-	StoreID              uuid.UUID
-	BusinessDate         pgtype.Date
-	OrderID              *uuid.UUID
-	OrderItemID          *uuid.UUID
-	CheckoutID           *uuid.UUID
-	SettingsSnapshotID   *uuid.UUID
-	Slot                 *int16
-	PositionID           *uuid.UUID
-	StaffID              *uuid.UUID
-	Method               string
-	PaidAmount           money.Amount
-	CommissionPaidAmount money.Amount
-	Ratio                int16
-	CategoryRatio        int16
-	Amount               money.Amount
-	CommissionAmount     money.Amount
-	ReversesID           *uuid.UUID
-	AftersaleID          *uuid.UUID
-	Member               *bool
-}
-
-func (q *Queries) AddAftersalePerformanceEntry(ctx context.Context, arg AddAftersalePerformanceEntryParams) error {
-	_, err := q.db.Exec(ctx, addAftersalePerformanceEntry,
-		arg.TenantID,
-		arg.StoreID,
-		arg.BusinessDate,
-		arg.OrderID,
-		arg.OrderItemID,
-		arg.CheckoutID,
-		arg.SettingsSnapshotID,
-		arg.Slot,
-		arg.PositionID,
-		arg.StaffID,
-		arg.Method,
-		arg.PaidAmount,
-		arg.CommissionPaidAmount,
-		arg.Ratio,
-		arg.CategoryRatio,
-		arg.Amount,
-		arg.CommissionAmount,
-		arg.ReversesID,
-		arg.AftersaleID,
-		arg.Member,
-	)
-	return err
-}
-
 const addAftersaleRefund = `-- name: AddAftersaleRefund :one
 INSERT INTO aftersale_refunds (tenant_id,store_id,aftersale_id,method,amount,card_id,business_date)
 VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -146,76 +92,6 @@ func (q *Queries) AddAftersaleRefund(ctx context.Context, arg AddAftersaleRefund
 		&i.CreatedAt,
 	)
 	return i, err
-}
-
-const aftersaleCardTypeNames = `-- name: AftersaleCardTypeNames :many
-SELECT c.id AS card_id,t.name AS card_type_name
-FROM cards c JOIN card_types t ON t.tenant_id=c.tenant_id AND t.id=c.card_type_id
-WHERE c.store_id=$1 AND c.id=ANY($2::uuid[])
-`
-
-type AftersaleCardTypeNamesParams struct {
-	StoreID uuid.UUID
-	CardIds []uuid.UUID
-}
-
-type AftersaleCardTypeNamesRow struct {
-	CardID       uuid.UUID
-	CardTypeName string
-}
-
-func (q *Queries) AftersaleCardTypeNames(ctx context.Context, arg AftersaleCardTypeNamesParams) ([]AftersaleCardTypeNamesRow, error) {
-	rows, err := q.db.Query(ctx, aftersaleCardTypeNames, arg.StoreID, arg.CardIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AftersaleCardTypeNamesRow
-	for rows.Next() {
-		var i AftersaleCardTypeNamesRow
-		if err := rows.Scan(&i.CardID, &i.CardTypeName); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const aftersaleOrderServiceStaff = `-- name: AftersaleOrderServiceStaff :many
-SELECT DISTINCT p.staff_id::uuid AS staff_id
-FROM order_items oi
-JOIN order_item_positions p ON p.tenant_id = oi.tenant_id AND p.order_item_id = oi.id
-WHERE oi.store_id = $1 AND oi.order_id = $2
-  AND oi.item_kind = 'service' AND oi.removed_at IS NULL AND p.staff_id IS NOT NULL
-ORDER BY p.staff_id
-`
-
-type AftersaleOrderServiceStaffParams struct {
-	StoreID uuid.UUID
-	OrderID uuid.UUID
-}
-
-func (q *Queries) AftersaleOrderServiceStaff(ctx context.Context, arg AftersaleOrderServiceStaffParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, aftersaleOrderServiceStaff, arg.StoreID, arg.OrderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var staff_id uuid.UUID
-		if err := rows.Scan(&staff_id); err != nil {
-			return nil, err
-		}
-		items = append(items, staff_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const aftersaleOrderSummaries = `-- name: AftersaleOrderSummaries :many
@@ -280,119 +156,34 @@ func (q *Queries) AftersalePendingCount(ctx context.Context, arg AftersalePendin
 	return count, err
 }
 
-const approveAftersale = `-- name: ApproveAftersale :one
-UPDATE aftersales
-SET status='approved',approved_by=$1,approved_at=$2,deduct_performance=$3,deduct_commission=$4
-WHERE store_id=$5 AND id=$6 AND status='pending'
-RETURNING tenant_id, store_id, id, order_id, type, reason, refund_lines, status, business_date, created_by, created_at, approved_by, approved_at, rejected_by, rejected_at, reject_note, deduct_performance, deduct_commission
-`
-
-type ApproveAftersaleParams struct {
-	ApprovedBy        *uuid.UUID
-	ApprovedAt        pgtype.Timestamptz
-	DeductPerformance bool
-	DeductCommission  bool
-	StoreID           uuid.UUID
-	ID                uuid.UUID
-}
-
-func (q *Queries) ApproveAftersale(ctx context.Context, arg ApproveAftersaleParams) (Aftersale, error) {
-	row := q.db.QueryRow(ctx, approveAftersale,
-		arg.ApprovedBy,
-		arg.ApprovedAt,
-		arg.DeductPerformance,
-		arg.DeductCommission,
-		arg.StoreID,
-		arg.ID,
-	)
-	var i Aftersale
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.OrderID,
-		&i.Type,
-		&i.Reason,
-		&i.RefundLines,
-		&i.Status,
-		&i.BusinessDate,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.ApprovedBy,
-		&i.ApprovedAt,
-		&i.RejectedBy,
-		&i.RejectedAt,
-		&i.RejectNote,
-		&i.DeductPerformance,
-		&i.DeductCommission,
-	)
-	return i, err
-}
-
-const approvedCardPrincipalRefunds = `-- name: ApprovedCardPrincipalRefunds :many
-SELECT r.card_id,COALESCE(sum(r.amount),0)::text AS amount
+const approvedOrderRefunds = `-- name: ApprovedOrderRefunds :many
+SELECT r.method,r.card_id,COALESCE(sum(r.amount),0)::text AS amount
 FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=$1 AND a.order_id=$2 AND a.status='approved' AND r.method='card_principal'
-GROUP BY r.card_id
+WHERE r.store_id=$1 AND a.order_id=$2 AND a.status='approved'
+GROUP BY r.method,r.card_id
 `
 
-type ApprovedCardPrincipalRefundsParams struct {
+type ApprovedOrderRefundsParams struct {
 	StoreID uuid.UUID
 	OrderID uuid.UUID
 }
 
-type ApprovedCardPrincipalRefundsRow struct {
+type ApprovedOrderRefundsRow struct {
+	Method string
 	CardID *uuid.UUID
 	Amount string
 }
 
-func (q *Queries) ApprovedCardPrincipalRefunds(ctx context.Context, arg ApprovedCardPrincipalRefundsParams) ([]ApprovedCardPrincipalRefundsRow, error) {
-	rows, err := q.db.Query(ctx, approvedCardPrincipalRefunds, arg.StoreID, arg.OrderID)
+func (q *Queries) ApprovedOrderRefunds(ctx context.Context, arg ApprovedOrderRefundsParams) ([]ApprovedOrderRefundsRow, error) {
+	rows, err := q.db.Query(ctx, approvedOrderRefunds, arg.StoreID, arg.OrderID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ApprovedCardPrincipalRefundsRow
+	var items []ApprovedOrderRefundsRow
 	for rows.Next() {
-		var i ApprovedCardPrincipalRefundsRow
-		if err := rows.Scan(&i.CardID, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const approvedRefundsByMethod = `-- name: ApprovedRefundsByMethod :many
-SELECT r.method,COALESCE(sum(r.amount),0)::text AS amount
-FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=$1 AND a.order_id=$2 AND a.status='approved'
-GROUP BY r.method
-`
-
-type ApprovedRefundsByMethodParams struct {
-	StoreID uuid.UUID
-	OrderID uuid.UUID
-}
-
-type ApprovedRefundsByMethodRow struct {
-	Method string
-	Amount string
-}
-
-func (q *Queries) ApprovedRefundsByMethod(ctx context.Context, arg ApprovedRefundsByMethodParams) ([]ApprovedRefundsByMethodRow, error) {
-	rows, err := q.db.Query(ctx, approvedRefundsByMethod, arg.StoreID, arg.OrderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ApprovedRefundsByMethodRow
-	for rows.Next() {
-		var i ApprovedRefundsByMethodRow
-		if err := rows.Scan(&i.Method, &i.Amount); err != nil {
+		var i ApprovedOrderRefundsRow
+		if err := rows.Scan(&i.Method, &i.CardID, &i.Amount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -430,6 +221,70 @@ func (q *Queries) CreateAftersale(ctx context.Context, arg CreateAftersaleParams
 		arg.RefundLines,
 		arg.BusinessDate,
 		arg.CreatedBy,
+	)
+	var i Aftersale
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.OrderID,
+		&i.Type,
+		&i.Reason,
+		&i.RefundLines,
+		&i.Status,
+		&i.BusinessDate,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.RejectedBy,
+		&i.RejectedAt,
+		&i.RejectNote,
+		&i.DeductPerformance,
+		&i.DeductCommission,
+	)
+	return i, err
+}
+
+const decideAftersale = `-- name: DecideAftersale :one
+UPDATE aftersales
+SET status=$1,
+    approved_by=$2,
+    approved_at=$3,
+    rejected_by=$4,
+    rejected_at=$5,
+    reject_note=$6,
+    deduct_performance=$7,
+    deduct_commission=$8
+WHERE store_id=$9 AND id=$10 AND status='pending'
+RETURNING tenant_id, store_id, id, order_id, type, reason, refund_lines, status, business_date, created_by, created_at, approved_by, approved_at, rejected_by, rejected_at, reject_note, deduct_performance, deduct_commission
+`
+
+type DecideAftersaleParams struct {
+	Status            string
+	ApprovedBy        *uuid.UUID
+	ApprovedAt        pgtype.Timestamptz
+	RejectedBy        *uuid.UUID
+	RejectedAt        pgtype.Timestamptz
+	RejectNote        *string
+	DeductPerformance bool
+	DeductCommission  bool
+	StoreID           uuid.UUID
+	ID                uuid.UUID
+}
+
+func (q *Queries) DecideAftersale(ctx context.Context, arg DecideAftersaleParams) (Aftersale, error) {
+	row := q.db.QueryRow(ctx, decideAftersale,
+		arg.Status,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.RejectedBy,
+		arg.RejectedAt,
+		arg.RejectNote,
+		arg.DeductPerformance,
+		arg.DeductCommission,
+		arg.StoreID,
+		arg.ID,
 	)
 	var i Aftersale
 	err := row.Scan(
@@ -854,53 +709,6 @@ func (q *Queries) PriorAftersalePerformanceReversals(ctx context.Context, arg Pr
 		return nil, err
 	}
 	return items, nil
-}
-
-const rejectAftersale = `-- name: RejectAftersale :one
-UPDATE aftersales
-SET status='rejected',rejected_by=$1,rejected_at=$2,reject_note=$3
-WHERE store_id=$4 AND id=$5 AND status='pending'
-RETURNING tenant_id, store_id, id, order_id, type, reason, refund_lines, status, business_date, created_by, created_at, approved_by, approved_at, rejected_by, rejected_at, reject_note, deduct_performance, deduct_commission
-`
-
-type RejectAftersaleParams struct {
-	RejectedBy *uuid.UUID
-	RejectedAt pgtype.Timestamptz
-	RejectNote *string
-	StoreID    uuid.UUID
-	ID         uuid.UUID
-}
-
-func (q *Queries) RejectAftersale(ctx context.Context, arg RejectAftersaleParams) (Aftersale, error) {
-	row := q.db.QueryRow(ctx, rejectAftersale,
-		arg.RejectedBy,
-		arg.RejectedAt,
-		arg.RejectNote,
-		arg.StoreID,
-		arg.ID,
-	)
-	var i Aftersale
-	err := row.Scan(
-		&i.TenantID,
-		&i.StoreID,
-		&i.ID,
-		&i.OrderID,
-		&i.Type,
-		&i.Reason,
-		&i.RefundLines,
-		&i.Status,
-		&i.BusinessDate,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.ApprovedBy,
-		&i.ApprovedAt,
-		&i.RejectedBy,
-		&i.RejectedAt,
-		&i.RejectNote,
-		&i.DeductPerformance,
-		&i.DeductCommission,
-	)
-	return i, err
 }
 
 const shareOrder = `-- name: ShareOrder :one

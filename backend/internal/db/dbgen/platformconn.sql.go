@@ -12,39 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteIdlePlatformLoginSessions = `-- name: DeleteIdlePlatformLoginSessions :many
-DELETE FROM platform_login_sessions
-WHERE store_id = $1 AND (last_active_at <= $2 OR created_at <= $3)
-RETURNING id
-`
-
-type DeleteIdlePlatformLoginSessionsParams struct {
-	StoreID       uuid.UUID
-	Cutoff        pgtype.Timestamptz
-	CreatedCutoff pgtype.Timestamptz
-}
-
-// 本店闲置超时或开了太久的登录会话：删掉，返回会话号让调用者去关浏览器里的那一份。
-func (q *Queries) DeleteIdlePlatformLoginSessions(ctx context.Context, arg DeleteIdlePlatformLoginSessionsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, deleteIdlePlatformLoginSessions, arg.StoreID, arg.Cutoff, arg.CreatedCutoff)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deletePlatformConnection = `-- name: DeletePlatformConnection :execrows
 DELETE FROM platform_connections WHERE store_id = $1 AND platform = $2
 `
@@ -63,37 +30,32 @@ func (q *Queries) DeletePlatformConnection(ctx context.Context, arg DeletePlatfo
 	return result.RowsAffected(), nil
 }
 
-const deletePlatformLoginSession = `-- name: DeletePlatformLoginSession :execrows
-DELETE FROM platform_login_sessions WHERE store_id = $1 AND id = $2
-`
-
-type DeletePlatformLoginSessionParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) DeletePlatformLoginSession(ctx context.Context, arg DeletePlatformLoginSessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deletePlatformLoginSession, arg.StoreID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const deletePlatformLoginSessionsOf = `-- name: DeletePlatformLoginSessionsOf :many
+const deletePlatformLoginSessions = `-- name: DeletePlatformLoginSessions :many
 DELETE FROM platform_login_sessions
-WHERE store_id = $1 AND platform = $2
+WHERE store_id = $1
+  AND ($2::uuid IS NULL OR id = $2)
+  AND ($3::text IS NULL OR platform = $3)
+  AND ($4::timestamptz IS NULL OR last_active_at <= $4 OR created_at <= $5)
 RETURNING id
 `
 
-type DeletePlatformLoginSessionsOfParams struct {
-	StoreID  uuid.UUID
-	Platform string
+type DeletePlatformLoginSessionsParams struct {
+	StoreID       uuid.UUID
+	ID            *uuid.UUID
+	Platform      *string
+	Cutoff        pgtype.Timestamptz
+	CreatedCutoff pgtype.Timestamptz
 }
 
-// 本店某个平台所有的登录会话：开始新的连接、断开连接时先清掉，返回会话号让调用者去关浏览器里的那一份。
-func (q *Queries) DeletePlatformLoginSessionsOf(ctx context.Context, arg DeletePlatformLoginSessionsOfParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, deletePlatformLoginSessionsOf, arg.StoreID, arg.Platform)
+// 按会话编号、平台或过期时间删除登录会话，返回会话号让调用者去关浏览器里的那一份。
+func (q *Queries) DeletePlatformLoginSessions(ctx context.Context, arg DeletePlatformLoginSessionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, deletePlatformLoginSessions,
+		arg.StoreID,
+		arg.ID,
+		arg.Platform,
+		arg.Cutoff,
+		arg.CreatedCutoff,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -255,56 +217,6 @@ func (q *Queries) LockPlatformLogin(ctx context.Context, arg LockPlatformLoginPa
 	return err
 }
 
-const markPlatformNeedsReconnect = `-- name: MarkPlatformNeedsReconnect :execrows
-UPDATE platform_connections
-SET status = 'needs_reconnect', storage_state = NULL
-WHERE store_id = $1 AND platform = $2 AND status = 'connected' AND connected_at = $3
-`
-
-type MarkPlatformNeedsReconnectParams struct {
-	StoreID     uuid.UUID
-	Platform    string
-	ConnectedAt pgtype.Timestamptz
-}
-
-// 运行里发现跳回了登录页：状态改成要重新连接，同时清空已经失效的登录态；同样只改取用时的那一次连接。
-func (q *Queries) MarkPlatformNeedsReconnect(ctx context.Context, arg MarkPlatformNeedsReconnectParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markPlatformNeedsReconnect, arg.StoreID, arg.Platform, arg.ConnectedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const refreshPlatformConnection = `-- name: RefreshPlatformConnection :execrows
-UPDATE platform_connections
-SET storage_state = $1, last_ok_at = $2
-WHERE store_id = $3 AND platform = $4 AND status = 'connected' AND connected_at = $5
-`
-
-type RefreshPlatformConnectionParams struct {
-	StorageState *string
-	Now          pgtype.Timestamptz
-	StoreID      uuid.UUID
-	Platform     string
-	ConnectedAt  pgtype.Timestamptz
-}
-
-// 运行结束时把刷新后的登录态存回；只改这次运行开始时取的那一次连接（connected_at 对得上），期间被断开或重新连接了就不动。
-func (q *Queries) RefreshPlatformConnection(ctx context.Context, arg RefreshPlatformConnectionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, refreshPlatformConnection,
-		arg.StorageState,
-		arg.Now,
-		arg.StoreID,
-		arg.Platform,
-		arg.ConnectedAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const touchPlatformLoginSession = `-- name: TouchPlatformLoginSession :exec
 UPDATE platform_login_sessions SET last_active_at = $1
 WHERE store_id = $2 AND id = $3
@@ -319,6 +231,39 @@ type TouchPlatformLoginSessionParams struct {
 func (q *Queries) TouchPlatformLoginSession(ctx context.Context, arg TouchPlatformLoginSessionParams) error {
 	_, err := q.db.Exec(ctx, touchPlatformLoginSession, arg.Now, arg.StoreID, arg.ID)
 	return err
+}
+
+const updatePlatformConnectionState = `-- name: UpdatePlatformConnectionState :execrows
+UPDATE platform_connections
+SET status = $1,
+    storage_state = $2,
+    last_ok_at = COALESCE($3, last_ok_at)
+WHERE store_id = $4 AND platform = $5 AND status = 'connected' AND connected_at = $6
+`
+
+type UpdatePlatformConnectionStateParams struct {
+	Status       string
+	StorageState *string
+	LastOkAt     pgtype.Timestamptz
+	StoreID      uuid.UUID
+	Platform     string
+	ConnectedAt  pgtype.Timestamptz
+}
+
+// 运行结束时刷新登录态，或发现跳回登录页时标成要重新连接并清空失效登录态；只改取用时的那一次连接。
+func (q *Queries) UpdatePlatformConnectionState(ctx context.Context, arg UpdatePlatformConnectionStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePlatformConnectionState,
+		arg.Status,
+		arg.StorageState,
+		arg.LastOkAt,
+		arg.StoreID,
+		arg.Platform,
+		arg.ConnectedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertPlatformConnection = `-- name: UpsertPlatformConnection :one

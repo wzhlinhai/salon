@@ -30,11 +30,12 @@ UPDATE staff SET login_account = $2, password_hash = $3, token_version = token_v
 -- name: SetStaffPassword :execrows
 UPDATE staff SET password_hash = $2, token_version = token_version + 1 WHERE id = $1 AND login_account IS NOT NULL;
 
--- name: DeactivateStaff :execrows
-UPDATE staff SET active = false, deactivated_at = now(), token_version = token_version + 1 WHERE id = $1 AND active;
-
--- name: ReactivateStaff :execrows
-UPDATE staff SET active = true, deactivated_at = NULL WHERE id = $1 AND NOT active;
+-- name: SetStaffActive :execrows
+UPDATE staff
+SET active = sqlc.arg(active)::boolean,
+    deactivated_at = CASE WHEN sqlc.arg(active)::boolean THEN NULL ELSE now() END,
+    token_version = CASE WHEN sqlc.arg(active)::boolean THEN token_version ELSE token_version + 1 END
+WHERE id = sqlc.arg(id) AND active <> sqlc.arg(active)::boolean;
 
 -- name: RecordFailedLogin :exec
 UPDATE staff SET

@@ -110,14 +110,20 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 			activeQueues = append(activeQueues, queue.ID)
 		}
 	}
-	turnRows, err := env.Q.ListDayRotationTurns(ctx, dbgen.ListDayRotationTurnsParams{StoreID: env.Caller.StoreID, QueueIds: activeQueues, BusinessDate: dateValue(day)})
+	turnRows, err := env.Q.ListRotationTurns(ctx, dbgen.ListRotationTurnsParams{StoreID: env.Caller.StoreID, QueueIds: activeQueues, BusinessDate: dateValue(day)})
 	if err != nil {
 		return nil, err
 	}
 	byQueue := map[uuid.UUID][]turnState{}
 	waiting := []uuid.UUID{}
 	for _, row := range turnRows {
-		byQueue[row.QueueID] = append(byQueue[row.QueueID], turnState{turn: row})
+		byQueue[row.QueueID] = append(byQueue[row.QueueID], turnState{turn: dbgen.RotationTurn{
+			TenantID: row.TenantID, StoreID: row.StoreID, ID: row.ID, QueueID: row.QueueID,
+			BusinessDate: row.BusinessDate, StaffID: row.StaffID, Position: row.Position, Status: row.Status,
+			HalfPending: row.HalfPending, RestUntil: row.RestUntil, ServingOrderID: row.ServingOrderID,
+			ServingDesignated: row.ServingDesignated, ServingSince: row.ServingSince, ServingExtra: row.ServingExtra,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		}})
 	}
 	for id := range byQueue {
 		expireRestsRead(env.Now, byQueue[id])

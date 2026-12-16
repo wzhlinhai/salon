@@ -13,20 +13,7 @@ import (
 )
 
 const customerOverviewSegments = `-- name: CustomerOverviewSegments :one
-WITH RECURSIVE family(root_id, customer_id, tenant_id) AS (
-  SELECT cu.id,cu.id,cu.tenant_id
-  FROM customers cu WHERE cu.store_id=$2
-  UNION ALL
-  SELECT f.root_id,child.id,f.tenant_id
-  FROM family f
-  JOIN customers child ON child.tenant_id=f.tenant_id AND child.merged_into=f.customer_id AND child.store_id=$2
-),
-imported AS (
-  SELECT DISTINCT f.root_id
-  FROM family f
-  JOIN import_batch_records r ON r.tenant_id=f.tenant_id AND r.store_id=$2 AND r.kind='customer' AND r.entity_id=f.customer_id
-),
-base AS (
+WITH base AS (
   SELECT cu.id, cu.tenant_id, cu.store_id, cu.name, cu.phone, cu.gender, cu.source_id, cu.responsible_staff_id, cu.note, cu.merged_into, cu.created_by, cu.created_at, cu.created_by_customer, cu.hair_texture, cu.preferences, cu.dislikes FROM customers cu
   WHERE cu.store_id=$2
     AND cu.merged_into IS NULL
@@ -43,38 +30,12 @@ base AS (
               AND strpos(lower(a.alias), lower($5)) > 0)
       END)
 ),
-paid_orders AS (
-  SELECT o.id,o.customer_id,o.business_date
-  FROM orders o
-  JOIN base b ON b.id=o.customer_id
-  WHERE o.store_id=$2 AND o.status='paid'
-),
-visits AS (
-  SELECT customer_id,
-         count(*)::int AS visit_count,
-         min(business_date) AS first_visit_date,
-         max(business_date) AS last_visit_date,
-         count(DISTINCT business_date)::int AS distinct_dates
-  FROM paid_orders GROUP BY customer_id
-),
-valid_cards AS (
-  SELECT c.id,c.customer_id,l.principal_after,l.bonus_after
-  FROM cards c
-  JOIN base b ON b.id=c.customer_id
-  JOIN LATERAL (SELECT principal_after,bonus_after FROM card_ledger WHERE card_id=c.id AND store_id=$2 ORDER BY at DESC,id DESC LIMIT 1) l ON true
-  WHERE c.store_id=$2 AND c.status='active'
-    AND (c.expires_on IS NULL OR c.expires_on >= $6::date)
-),
-balances AS (
-  SELECT customer_id,sum(principal_after+bonus_after) AS stored_balance
-  FROM valid_cards GROUP BY customer_id
-),
-card_counts AS (
-  SELECT vc.customer_id,sum(l.paid_after+l.gift_after)::bigint AS count_remaining
-  FROM valid_cards vc
-  JOIN card_items ci ON ci.card_id=vc.id AND ci.store_id=$2
-  JOIN LATERAL (SELECT paid_after,gift_after FROM card_count_ledger WHERE card_id=ci.card_id AND item_id=ci.item_id AND store_id=$2 ORDER BY at DESC,id DESC LIMIT 1) l ON true
-  GROUP BY vc.customer_id
+card_totals AS (
+  SELECT cb.customer_id,sum(cb.stored_balance) AS stored_balance,sum(cb.count_remaining)::bigint AS count_remaining
+  FROM customer_active_card_balances cb
+  JOIN base b ON b.id=cb.customer_id
+  WHERE cb.store_id=$2 AND (cb.expires_on IS NULL OR cb.expires_on >= $6::date)
+  GROUP BY cb.customer_id
 ),
 next_appointments AS (
   SELECT DISTINCT ON (a.customer_id) a.customer_id,a.id
@@ -85,8 +46,9 @@ next_appointments AS (
   ORDER BY a.customer_id,a.starts_at,a.id
 ),
 month_visits AS (
-  SELECT DISTINCT po.customer_id FROM paid_orders po
-  WHERE date_trunc('month',po.business_date)::date=date_trunc('month',$6::date)::date
+  SELECT DISTINCT o.customer_id FROM orders o
+  WHERE o.store_id=$2 AND o.status='paid'
+    AND date_trunc('month',o.business_date)::date=date_trunc('month',$6::date)::date
 ),
 today_appointments AS (
   SELECT DISTINCT a.customer_id FROM appointments a
@@ -105,8 +67,8 @@ metrics AS (
          v.first_visit_date,
          v.last_visit_date,
          CASE WHEN v.last_visit_date IS NULL THEN NULL ELSE ($6::date-v.last_visit_date)::int END AS days_since_last_visit,
-         CASE WHEN v.distinct_dates >= 2 THEN round((v.last_visit_date-v.first_visit_date)::numeric/(v.distinct_dates-1))::int END AS cycle_days
-  FROM base b LEFT JOIN visits v ON v.customer_id=b.id
+         v.cycle_days
+  FROM base b LEFT JOIN customer_visit_metrics v ON v.store_id=$2 AND v.customer_id=b.id
 ),
 enriched AS (
   SELECT m.id, m.tenant_id, m.store_id, m.name, m.phone, m.gender, m.source_id, m.responsible_staff_id, m.note, m.merged_into, m.created_by, m.created_at, m.created_by_customer, m.hair_texture, m.preferences, m.dislikes, m.visit_count, m.first_visit_date, m.last_visit_date, m.days_since_last_visit, m.cycle_days,
@@ -116,24 +78,23 @@ enriched AS (
 ),
 metric_rows AS (
   SELECT e.id, e.tenant_id, e.store_id, e.name, e.phone, e.gender, e.source_id, e.responsible_staff_id, e.note, e.merged_into, e.created_by, e.created_at, e.created_by_customer, e.hair_texture, e.preferences, e.dislikes, e.visit_count, e.first_visit_date, e.last_visit_date, e.days_since_last_visit, e.cycle_days, e.overdue_days,
-         COALESCE(ba.stored_balance,0) AS stored_balance,
-         COALESCE(cc.count_remaining,0)::bigint AS count_remaining,
+         COALESCE(ct.stored_balance,0) AS stored_balance,
+         COALESCE(ct.count_remaining,0)::bigint AS count_remaining,
          na.id AS next_appointment_id,
          (mv.customer_id IS NOT NULL) AS visited_this_month,
          (ta.customer_id IS NOT NULL) AS has_today_appointment,
          (ar.customer_id IS NOT NULL) AS arrived,
          (e.overdue_days > 0 AND e.days_since_last_visit <= $1::int AND na.id IS NULL) AS due,
-         (COALESCE(ba.stored_balance,0) > 0 OR COALESCE(cc.count_remaining,0) > 0) AS has_balance,
+         (COALESCE(ct.stored_balance,0) > 0 OR COALESCE(ct.count_remaining,0) > 0) AS has_balance,
          (e.first_visit_date BETWEEN ($6::date-($10::int-1)) AND $6::date
-          AND im.root_id IS NULL) AS is_new
+          AND im.customer_id IS NULL) AS is_new
   FROM enriched e
-  LEFT JOIN balances ba ON ba.customer_id=e.id
-  LEFT JOIN card_counts cc ON cc.customer_id=e.id
+  LEFT JOIN card_totals ct ON ct.customer_id=e.id
   LEFT JOIN next_appointments na ON na.customer_id=e.id
   LEFT JOIN month_visits mv ON mv.customer_id=e.id
   LEFT JOIN today_appointments ta ON ta.customer_id=e.id
   LEFT JOIN arrived_today ar ON ar.customer_id=e.id
-  LEFT JOIN imported im ON im.root_id=e.id
+  LEFT JOIN customer_imported im ON im.store_id=$2 AND im.customer_id=e.id
 )
 SELECT count(*)::bigint AS all_count,
        count(*) FILTER (WHERE visited_this_month)::bigint AS visited_this_month,

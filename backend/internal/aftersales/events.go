@@ -23,7 +23,7 @@ func emitAftersaleEvent(ctx context.Context, env ops.Env, row dbgen.Aftersale, k
 	if err != nil {
 		return err
 	}
-	serviceStaff, err := env.Q.AftersaleOrderServiceStaff(ctx, dbgen.AftersaleOrderServiceStaffParams{StoreID: env.Caller.StoreID, OrderID: row.OrderID})
+	serviceStaff, err := env.Q.OrderServiceStaff(ctx, dbgen.OrderServiceStaffParams{StoreID: env.Caller.StoreID, OrderID: row.OrderID})
 	if err != nil {
 		return err
 	}

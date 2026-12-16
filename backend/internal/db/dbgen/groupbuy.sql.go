@@ -248,56 +248,6 @@ func (q *Queries) HasOtherActiveRedemption(ctx context.Context, arg HasOtherActi
 	return exists, err
 }
 
-const linkRedemption = `-- name: LinkRedemption :one
-UPDATE coupon_redemptions
-SET order_id = $1, deal_id = $2, purchase_price = $3,
-    store_price = $4, linked_at = $5, order_payment_id = NULL
-WHERE store_id = $6 AND id = $7 RETURNING id, tenant_id, store_id, platform, coupon_code, idempotency_key, status, redeemed_at, redeemed_by, revoked_at, order_id, created_at, deal_id, purchase_price, store_price, linked_at, order_payment_id
-`
-
-type LinkRedemptionParams struct {
-	OrderID       *uuid.UUID
-	DealID        *uuid.UUID
-	PurchasePrice *money.Amount
-	StorePrice    *money.Amount
-	LinkedAt      pgtype.Timestamptz
-	StoreID       uuid.UUID
-	ID            uuid.UUID
-}
-
-func (q *Queries) LinkRedemption(ctx context.Context, arg LinkRedemptionParams) (CouponRedemption, error) {
-	row := q.db.QueryRow(ctx, linkRedemption,
-		arg.OrderID,
-		arg.DealID,
-		arg.PurchasePrice,
-		arg.StorePrice,
-		arg.LinkedAt,
-		arg.StoreID,
-		arg.ID,
-	)
-	var i CouponRedemption
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Platform,
-		&i.CouponCode,
-		&i.IdempotencyKey,
-		&i.Status,
-		&i.RedeemedAt,
-		&i.RedeemedBy,
-		&i.RevokedAt,
-		&i.OrderID,
-		&i.CreatedAt,
-		&i.DealID,
-		&i.PurchasePrice,
-		&i.StorePrice,
-		&i.LinkedAt,
-		&i.OrderPaymentID,
-	)
-	return i, err
-}
-
 const listGroupbuyDeals = `-- name: ListGroupbuyDeals :many
 SELECT d.tenant_id, d.store_id, d.id, d.platform, d.name, d.purchase_price, d.item_id, d.active, d.created_by, d.created_at, i.name AS item_name, s.name AS created_by_name
 FROM groupbuy_deals d
@@ -804,131 +754,6 @@ func (q *Queries) MoveOrderRedemptions(ctx context.Context, arg MoveOrderRedempt
 	return err
 }
 
-const releaseRedemption = `-- name: ReleaseRedemption :one
-UPDATE coupon_redemptions
-SET order_id = NULL, linked_at = NULL, order_payment_id = NULL
-WHERE store_id = $1 AND id = $2 RETURNING id, tenant_id, store_id, platform, coupon_code, idempotency_key, status, redeemed_at, redeemed_by, revoked_at, order_id, created_at, deal_id, purchase_price, store_price, linked_at, order_payment_id
-`
-
-type ReleaseRedemptionParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) ReleaseRedemption(ctx context.Context, arg ReleaseRedemptionParams) (CouponRedemption, error) {
-	row := q.db.QueryRow(ctx, releaseRedemption, arg.StoreID, arg.ID)
-	var i CouponRedemption
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Platform,
-		&i.CouponCode,
-		&i.IdempotencyKey,
-		&i.Status,
-		&i.RedeemedAt,
-		&i.RedeemedBy,
-		&i.RevokedAt,
-		&i.OrderID,
-		&i.CreatedAt,
-		&i.DealID,
-		&i.PurchasePrice,
-		&i.StorePrice,
-		&i.LinkedAt,
-		&i.OrderPaymentID,
-	)
-	return i, err
-}
-
-const revokeRedemption = `-- name: RevokeRedemption :one
-UPDATE coupon_redemptions
-SET status = 'revoked', revoked_at = $1, order_id = NULL, linked_at = NULL, order_payment_id = NULL
-WHERE store_id = $2 AND id = $3 RETURNING id, tenant_id, store_id, platform, coupon_code, idempotency_key, status, redeemed_at, redeemed_by, revoked_at, order_id, created_at, deal_id, purchase_price, store_price, linked_at, order_payment_id
-`
-
-type RevokeRedemptionParams struct {
-	RevokedAt pgtype.Timestamptz
-	StoreID   uuid.UUID
-	ID        uuid.UUID
-}
-
-func (q *Queries) RevokeRedemption(ctx context.Context, arg RevokeRedemptionParams) (CouponRedemption, error) {
-	row := q.db.QueryRow(ctx, revokeRedemption, arg.RevokedAt, arg.StoreID, arg.ID)
-	var i CouponRedemption
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Platform,
-		&i.CouponCode,
-		&i.IdempotencyKey,
-		&i.Status,
-		&i.RedeemedAt,
-		&i.RedeemedBy,
-		&i.RevokedAt,
-		&i.OrderID,
-		&i.CreatedAt,
-		&i.DealID,
-		&i.PurchasePrice,
-		&i.StorePrice,
-		&i.LinkedAt,
-		&i.OrderPaymentID,
-	)
-	return i, err
-}
-
-const setRedemptionPayment = `-- name: SetRedemptionPayment :exec
-UPDATE coupon_redemptions SET order_payment_id = $1
-WHERE store_id = $2 AND id = $3
-`
-
-type SetRedemptionPaymentParams struct {
-	OrderPaymentID *uuid.UUID
-	StoreID        uuid.UUID
-	ID             uuid.UUID
-}
-
-func (q *Queries) SetRedemptionPayment(ctx context.Context, arg SetRedemptionPaymentParams) error {
-	_, err := q.db.Exec(ctx, setRedemptionPayment, arg.OrderPaymentID, arg.StoreID, arg.ID)
-	return err
-}
-
-const unlinkRedemption = `-- name: UnlinkRedemption :one
-UPDATE coupon_redemptions
-SET order_id = NULL, linked_at = NULL, order_payment_id = NULL
-WHERE store_id = $1 AND id = $2 RETURNING id, tenant_id, store_id, platform, coupon_code, idempotency_key, status, redeemed_at, redeemed_by, revoked_at, order_id, created_at, deal_id, purchase_price, store_price, linked_at, order_payment_id
-`
-
-type UnlinkRedemptionParams struct {
-	StoreID uuid.UUID
-	ID      uuid.UUID
-}
-
-func (q *Queries) UnlinkRedemption(ctx context.Context, arg UnlinkRedemptionParams) (CouponRedemption, error) {
-	row := q.db.QueryRow(ctx, unlinkRedemption, arg.StoreID, arg.ID)
-	var i CouponRedemption
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.StoreID,
-		&i.Platform,
-		&i.CouponCode,
-		&i.IdempotencyKey,
-		&i.Status,
-		&i.RedeemedAt,
-		&i.RedeemedBy,
-		&i.RevokedAt,
-		&i.OrderID,
-		&i.CreatedAt,
-		&i.DealID,
-		&i.PurchasePrice,
-		&i.StorePrice,
-		&i.LinkedAt,
-		&i.OrderPaymentID,
-	)
-	return i, err
-}
-
 const updateGroupbuyDeal = `-- name: UpdateGroupbuyDeal :one
 UPDATE groupbuy_deals
 SET name = $1, purchase_price = $2, item_id = $3, active = $4
@@ -989,6 +814,70 @@ func (q *Queries) UpdateRedemption(ctx context.Context, arg UpdateRedemptionPara
 		arg.RevokedAt,
 		arg.StoreID,
 		arg.IdempotencyKey,
+	)
+	var i CouponRedemption
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.StoreID,
+		&i.Platform,
+		&i.CouponCode,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.RedeemedAt,
+		&i.RedeemedBy,
+		&i.RevokedAt,
+		&i.OrderID,
+		&i.CreatedAt,
+		&i.DealID,
+		&i.PurchasePrice,
+		&i.StorePrice,
+		&i.LinkedAt,
+		&i.OrderPaymentID,
+	)
+	return i, err
+}
+
+const updateRedemptionByID = `-- name: UpdateRedemptionByID :one
+UPDATE coupon_redemptions
+SET status = COALESCE($1, status),
+    revoked_at = COALESCE($2, revoked_at),
+    deal_id = COALESCE($3, deal_id),
+    purchase_price = COALESCE($4, purchase_price),
+    store_price = COALESCE($5, store_price),
+    order_id = CASE WHEN $6::bool THEN NULL ELSE COALESCE($7, order_id) END,
+    linked_at = CASE WHEN $6::bool THEN NULL ELSE COALESCE($8, linked_at) END,
+    order_payment_id = CASE WHEN $6::bool OR $7::uuid IS NOT NULL THEN NULL ELSE COALESCE($9, order_payment_id) END
+WHERE store_id = $10 AND id = $11 RETURNING id, tenant_id, store_id, platform, coupon_code, idempotency_key, status, redeemed_at, redeemed_by, revoked_at, order_id, created_at, deal_id, purchase_price, store_price, linked_at, order_payment_id
+`
+
+type UpdateRedemptionByIDParams struct {
+	Status         *string
+	RevokedAt      pgtype.Timestamptz
+	DealID         *uuid.UUID
+	PurchasePrice  *money.Amount
+	StorePrice     *money.Amount
+	ClearLink      bool
+	OrderID        *uuid.UUID
+	LinkedAt       pgtype.Timestamptz
+	OrderPaymentID *uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+}
+
+func (q *Queries) UpdateRedemptionByID(ctx context.Context, arg UpdateRedemptionByIDParams) (CouponRedemption, error) {
+	row := q.db.QueryRow(ctx, updateRedemptionByID,
+		arg.Status,
+		arg.RevokedAt,
+		arg.DealID,
+		arg.PurchasePrice,
+		arg.StorePrice,
+		arg.ClearLink,
+		arg.OrderID,
+		arg.LinkedAt,
+		arg.OrderPaymentID,
+		arg.StoreID,
+		arg.ID,
 	)
 	var i CouponRedemption
 	err := row.Scan(

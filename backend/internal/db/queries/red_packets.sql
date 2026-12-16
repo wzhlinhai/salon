@@ -23,11 +23,13 @@ SELECT r.id AS red_packet_id,p.order_id,p.amount FROM red_packets r
 JOIN order_payments p ON p.tenant_id=r.tenant_id AND p.id=r.order_payment_id AND p.store_id=r.store_id
 WHERE r.store_id=$1 AND r.id=ANY(sqlc.arg(red_packet_ids)::uuid[]);
 
--- name: RevokeRedPacket :one
-UPDATE red_packets SET revoked_by=$2,revoked_at=clock_timestamp(),revoke_reason=$3 WHERE id=$1 RETURNING *;
-
--- name: UseRedPacket :exec
-UPDATE red_packets SET order_payment_id=$2 WHERE id=$1;
+-- name: UpdateRedPacket :one
+UPDATE red_packets
+SET order_payment_id = CASE WHEN sqlc.arg(set_payment)::bool THEN sqlc.narg(order_payment_id) ELSE order_payment_id END,
+    revoked_by = COALESCE(sqlc.narg(revoked_by), revoked_by),
+    revoked_at = CASE WHEN sqlc.narg(revoked_by)::uuid IS NOT NULL THEN clock_timestamp() ELSE revoked_at END,
+    revoke_reason = COALESCE(sqlc.narg(revoke_reason), revoke_reason)
+WHERE id = sqlc.arg(id) RETURNING *;
 
 -- name: LockMergedCustomerRedPackets :many
 SELECT id FROM red_packets WHERE customer_id=$1 ORDER BY id FOR NO KEY UPDATE;

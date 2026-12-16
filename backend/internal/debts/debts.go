@@ -143,12 +143,14 @@ func listOutstandingDebts(ctx context.Context, env ops.Env, _ *OutstandingDebtsI
 		customerByID[c.ID] = c
 	}
 	itemNames := map[uuid.UUID][]string{}
-	lines, err := env.Q.ListDebtOrderItemNames(ctx, dbgen.ListDebtOrderItemNamesParams{StoreID: env.Caller.StoreID, OrderIds: orderIDs})
+	lines, err := env.Q.ListOrderItems(ctx, dbgen.ListOrderItemsParams{StoreID: env.Caller.StoreID, OrderIds: orderIDs})
 	if err != nil {
 		return nil, err
 	}
 	for _, line := range lines {
-		itemNames[line.OrderID] = append(itemNames[line.OrderID], line.ItemName)
+		if !line.RemovedAt.Valid {
+			itemNames[line.OrderID] = append(itemNames[line.OrderID], line.ItemName)
+		}
 	}
 	recorders, err := staff.References(ctx, env.Q, env.Caller.StoreID, staffIDs)
 	if err != nil {
