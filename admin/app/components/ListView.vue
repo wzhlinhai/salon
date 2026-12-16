@@ -23,7 +23,7 @@ defineEmits<{ retry: [] }>()
   <LoadError v-else-if="error && empty" :title="errorTitle" :hint="error" @retry="$emit('retry')" />
   <template v-else-if="empty">
     <slot name="empty">
-      <EmptyState v-if="emptyTitle" :title="emptyTitle" :hint="emptyHint" :art="emptyArt" :class="emptyClass" :data-testid="emptyTestid">
+      <EmptyState v-if="emptyTitle" :title="emptyTitle" :hint="emptyHint" :art="emptyArt" :class="emptyClass" :data-testid="emptyTestid ?? 'empty-state'">
         <slot name="empty-action" />
       </EmptyState>
     </slot>
