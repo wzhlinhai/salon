@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { checkoutOrder, createCustomer, createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
+import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pushRoute, releaseStale } from './fixtures/ui'
+import { api, apiLogin, cash, customerAction, hire, login, uniquePhone, uniqueSuffix } from './helpers'
 
 async function search(page: Page, query: string) {
   const response = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && r.request().postDataJSON().query === query)
@@ -22,12 +24,45 @@ async function select(page: Page, label: string, name: string) {
   await page.getByRole('option', { name, exact: true }).click()
 }
 
+function phoneCustomer(token: string, name: string, extra: Record<string, unknown> = {}) {
+  return createCustomer(token, name, { phone: uniquePhone(), ...extra })
+}
+
+async function hireWithToken(roleName: string) {
+  const staff = await hire(roleName)
+  const token = await apiLogin(staff.account, staff.password)
+  return { staff, token }
+}
+
+async function visitAndSwitch(page: Page, customers: { id: string, name: string }[]) {
+  const detail = page.getByTestId('customer-profile')
+  for (const customer of customers) {
+    await pushRoute(page, `/customers/${customer.id}`)
+    await expect(detail.getByRole('heading', { name: customer.name, exact: true })).toBeVisible()
+  }
+}
+
+async function submitEditThenSwitchBack(page: Page, a: { id: string, name: string }, b: { id: string, name: string }, opts: HoldOpOptions) {
+  await loginOwner(page, `/customers/${a.id}`)
+  const detail = page.getByTestId('customer-profile')
+  await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
+  const gate = await holdOp(page, 'update_customer_profile', opts)
+  await detail.getByRole('button', { name: '修改资料', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
+  await dialog.getByLabel('姓名', { exact: true }).fill(`${a.name}改`)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await gate.ready
+  await visitAndSwitch(page, [b, a])
+  await detail.getByRole('button', { name: '修改资料', exact: true }).click()
+  await expect(dialog.getByLabel('姓名', { exact: true })).toHaveValue(a.name)
+  return { dialog, gate }
+}
+
 test('前台重复手机号打开同一位顾客，不再新建', async ({ page }) => {
   const receptionist = await hire('前台')
   const number = uniquePhone()
   const name = `前台顾客${Date.now()}`
-  await login(page, receptionist.account, receptionist.password)
-  await page.goto('/customers')
+  await loginAs(page, receptionist, '/customers')
   await create(page, name, number)
   const firstURL = page.url()
   await page.goto('/customers')
@@ -38,22 +73,16 @@ test('前台重复手机号打开同一位顾客，不再新建', async ({ page 
 })
 
 test('只看自己负责顾客的员工新建顾客后能打开档案、直接开单，别人的号码不跳转', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix()
-  const role = await api<{ id: string }>(token, 'create_role', {
-    name: `只看自己${suffix}`,
-    permissions: [{ permission: 'customer.view', scope: 'self' }, { permission: 'customer.edit' }, { permission: 'order.create' }]
-  })
-  const staff = await api<{ id: string, name: string }>(token, 'create_staff', { name: `只看自己${suffix}`, number: suffix, role_ids: [role.id] })
-  const account = `scoped-${suffix}`
-  const password = `password-${suffix}`
-  await api(token, 'set_staff_login', { staff_id: staff.id, login_account: account, password })
+  const staff = await createRoleUser(token, `只看自己${suffix}`, 'scoped', suffix, [
+    { permission: 'customer.view', scope: 'self' }, { permission: 'customer.edit' }, { permission: 'order.create' }
+  ])
   const others = uniquePhone()
-  await api(token, 'create_customer', { name: `别人的顾客${suffix}`, phone: others })
-  await login(page, account, password)
+  await createCustomer(token, `别人的顾客${suffix}`, { phone: others })
+  await loginAs(page, staff, '/customers')
 
   // 顾客页「新建顾客」→「只建档」：建完就是自己负责的，档案打得开。
-  await page.goto('/customers')
   await create(page, `自己建的${suffix}`, uniquePhone())
   await expect(page.getByTestId('customer-profile').getByRole('heading', { name: `自己建的${suffix}`, exact: true })).toBeVisible()
   await expect(page.getByTestId('customer-profile')).toContainText(`负责人 ${staff.name}`)
@@ -84,20 +113,17 @@ test('只看自己负责顾客的员工新建顾客后能打开档案、直接�
 })
 
 test('前台看到完整手机号，发型师看到打码号码', async ({ page }) => {
-  const receptionist = await hire('前台')
+  const { staff: receptionist, token } = await hireWithToken('前台')
   const stylist = await hire('发型师')
-  const token = await apiLogin(receptionist.account, receptionist.password)
   const number = uniquePhone()
   const name = `手机号顾客${Date.now()}`
-  const { customer } = await api(token, 'create_customer', { name, phone: number })
-  await login(page, receptionist.account, receptionist.password)
-  await page.goto('/customers')
+  const customer = await createCustomer(token, name, { phone: number })
+  await loginAs(page, receptionist, '/customers')
   await search(page, name)
   await expect(page.getByTestId('customer-row').filter({ hasText: name })).toContainText(number)
   await page.goto(`/customers/${customer.id}`)
   await expect(page.getByTestId('customer-profile')).toContainText(number)
-  await login(page, stylist.account, stylist.password)
-  await page.goto('/customers')
+  await loginAs(page, stylist, '/customers')
   await search(page, name)
   const masked = `${number.slice(0, 3)}****${number.slice(-4)}`
   await expect(page.getByTestId('customer-row').filter({ hasText: name })).toContainText(masked)
@@ -108,17 +134,15 @@ test('前台看到完整手机号，发型师看到打码号码', async ({ page 
 })
 
 test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾客', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
   const keepName = `保留顾客${suffix}`
   const mergedName = `并入顾客${suffix}`
-  const keep = (await api(token, 'create_customer', { name: keepName, phone: uniquePhone() })).customer
-  const merged = (await api(token, 'create_customer', { name: mergedName, phone: uniquePhone() })).customer
-  const { business_date } = await api(token, 'get_settings', {})
-  await api(token, 'add_safety_label', { customer_id: merged.id, kind: 'allergy', source: 'customer_said', observed_on: business_date, note: `染发过敏${suffix}` })
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${keep.id}`)
+  const keep = await phoneCustomer(token, keepName)
+  const merged = await phoneCustomer(token, mergedName)
+  const businessDate = await getBusinessDate(token)
+  await api(token, 'add_safety_label', { customer_id: merged.id, kind: 'allergy', source: 'customer_said', observed_on: businessDate, note: `染发过敏${suffix}` })
+  await loginAs(page, manager, `/customers/${keep.id}`)
   await customerAction(page, '合并重复顾客')
   // 菜单收起后光标还在搜索框里：不被拿回「顾客操作」、再被弹窗拦到关闭钮上（不然接着按回车就把弹窗关了）。
   // 弹窗一开菜单就被标成对读屏隐藏，按角色找会提前找不到；这里等它真从页面上拿掉。
@@ -160,10 +184,9 @@ test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾�
 })
 
 test('店长从空查询分页找到全空未识别顾客，并选择保留另一位有手机号的顾客', { tag: '@store-customer-dataset' }, async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const name = `识别顾客${Date.now()}`
-  const keep = (await api(token, 'create_customer', { name, phone: uniquePhone() })).customer
+  const keep = await phoneCustomer(token, name)
   const blank = (await api(token, 'create_customer', {})).customer
   expect(blank.name).toBeNull()
   expect(blank.phone).toBeNull()
@@ -172,11 +195,10 @@ test('店长从空查询分页找到全空未识别顾客，并选择保留另�
   expect(blank.note).toBeNull()
   const newerIDs: string[] = []
   for (let i = 0; i < 50; i++) {
-    const { customer } = await api(token, 'create_customer', {})
+    const customer = await createCustomer(token)
     newerIDs.unshift(customer.id)
   }
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${keep.id}`)
+  await loginAs(page, manager, `/customers/${keep.id}`)
   await customerAction(page, '合并重复顾客')
   const mergeDialog = page.getByRole('dialog', { name: '合并重复顾客', exact: true })
   await expect(mergeDialog.getByLabel('搜索另一位顾客', { exact: true })).toHaveValue('')
@@ -208,40 +230,42 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
   const manager = await hire('店长')
   const from = await hire('发型师')
   const to = await hire('发型师')
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const { staff: fromMe } = await api(await apiLogin(from.account, from.password), 'get_me', {})
   const { staff: toMe } = await api(await apiLogin(to.account, to.password), 'get_me', {})
   const suffix = Date.now()
-  const names = [`交接甲${suffix}`, `交接乙${suffix}`]
-  const a = (await api(token, 'create_customer', { name: names[0], phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: names[1], phone: uniquePhone() })).customer
+  const names = [`交接甲${suffix}`, `交接乙${suffix}`] as const
+  const a = await phoneCustomer(token, names[0])
+  const b = await phoneCustomer(token, names[1])
   await api(token, 'assign_customer_responsible', { customer_ids: [a.id, b.id], staff_id: fromMe.id })
   await api(token, 'deactivate_staff', { staff_id: fromMe.id })
-  await login(page, manager.account, manager.password)
-  await page.goto('/customers')
+  await loginAs(page, manager, '/customers')
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '负责人交接', exact: true }).click()
   await select(page, '原负责人', `${fromMe.name}（已停用）`)
   await select(page, '新负责人', toMe.name)
   await page.getByRole('button', { name: '交接', exact: true }).click()
   await expect(page.getByText('已移交 2 位顾客', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '筛选', exact: true }).click()
-  await page.getByRole('menuitem', { name: '负责人', exact: true }).click()
-  await page.getByRole('menuitemcheckbox', { name: toMe.name, exact: true }).click()
+
+  const filterByResponsible = async () => {
+    await page.getByRole('button', { name: '筛选', exact: true }).click()
+    await page.getByRole('menuitem', { name: '负责人', exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: toMe.name, exact: true }).click()
+  }
+
+  await filterByResponsible()
   await expect(page.getByTestId('filter-chip')).toHaveText(`负责人 是${toMe.name}`)
   await expect(page.getByTestId('customer-row')).toHaveCount(2)
   await expect(page.getByTestId('segment-all').getByTestId('segment-count')).toHaveText('2')
-  await expect(page.getByTestId('customer-list')).toContainText(names[0]!)
-  await expect(page.getByTestId('customer-list')).toContainText(names[1]!)
+  await expect(page.getByTestId('customer-list')).toContainText(names[0])
+  await expect(page.getByTestId('customer-list')).toContainText(names[1])
   const narrowed = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && !r.request().postDataJSON().responsible_staff_id)
   await page.getByRole('button', { name: '清除负责人筛选', exact: true }).click()
   await narrowed
   await expect(page.getByTestId('filter-chip')).toHaveCount(0)
-  await page.getByRole('button', { name: '筛选', exact: true }).click()
-  await page.getByRole('menuitem', { name: '负责人', exact: true }).click()
-  await page.getByRole('menuitemcheckbox', { name: toMe.name, exact: true }).click()
+  await filterByResponsible()
   await expect(page.getByTestId('customer-row')).toHaveCount(2)
-  await page.getByRole('button', { name: names[0]!, exact: true }).click()
+  await page.getByRole('button', { name: names[0], exact: true }).click()
   await page.getByTestId('customer-profile').getByRole('button', { name: '修改记录', exact: true }).click()
   const log = page.getByTestId('customer-log-entry').filter({ has: page.getByText('负责人交接', { exact: true }) })
   await expect(log).toHaveCount(1)
@@ -252,11 +276,9 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
 })
 
 test('点分组只列这一组的顾客，没有已结订单的新建顾客只在全部里', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
   const name = `分组顾客${Date.now()}`
-  await api(token, 'create_customer', { name, phone: uniquePhone() })
-  await login(page, owner.account, owner.password)
-  await page.goto('/customers')
+  await phoneCustomer(await ownerToken(), name)
+  await loginOwner(page, '/customers')
   await search(page, name)
   const row = page.getByTestId('customer-row').filter({ hasText: name })
   await expect(row).toContainText('暂无已结订单')
@@ -287,8 +309,7 @@ test('翻到第二页后切分组、改排序都从第一页开始', async ({ pa
       // 请求已被页面取消
     }
   })
-  await login(page, owner.account, owner.password)
-  await page.goto('/customers')
+  await loginOwner(page, '/customers')
   await expect(page.getByText('第 1 页，共 3 页', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '下一页', exact: true }).click()
   await expect(page.getByText('第 2 页，共 3 页', { exact: true })).toBeVisible()
@@ -313,11 +334,9 @@ test('翻到第二页后切分组、改排序都从第一页开始', async ({ pa
 })
 
 test('发型师没有合并重复顾客和负责人交接入口', async ({ page }) => {
-  const stylist = await hire('发型师')
-  const token = await apiLogin(stylist.account, stylist.password)
-  const { customer } = await api(token, 'create_customer', { name: `权限顾客${Date.now()}`, phone: uniquePhone() })
-  await login(page, stylist.account, stylist.password)
-  await page.goto('/customers')
+  const { staff: stylist, token } = await hireWithToken('发型师')
+  const customer = await phoneCustomer(token, `权限顾客${Date.now()}`)
+  await loginAs(page, stylist, '/customers')
   await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
   // ··· 里人人有排序，负责人交接只给能分配负责人的人
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
@@ -336,30 +355,26 @@ test('发型师没有合并重复顾客和负责人交接入口', async ({ page 
 })
 
 test('修改顾客资料保留已有字段，补改手机号及安全标签可操作并留下日志', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
   const name = `资料顾客${suffix}`
-  const { customer } = await api(token, 'create_customer', { name, gender: 'female', note: `原备注${suffix}` })
+  const customer = await createCustomer(token, name, { gender: 'female', note: `原备注${suffix}` })
   const number = uniquePhone()
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${customer.id}`)
+  await loginAs(page, manager, `/customers/${customer.id}`)
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
   const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await form.getByLabel('姓名', { exact: true }).fill(`${name}改`)
   await form.getByRole('button', { name: '保存', exact: true }).click()
   const detail = page.getByTestId('customer-profile')
-  await expect(detail).toContainText(`原备注${suffix}`)
-  await expect(detail).toContainText('女')
-  await customerAction(page, '添加手机号')
-  await page.getByRole('dialog', { name: '添加手机号', exact: true }).getByLabel('手机号', { exact: true }).fill(number)
-  await page.getByRole('dialog', { name: '添加手机号', exact: true }).getByRole('button', { name: '保存', exact: true }).click()
-  await expect(detail).toContainText(number)
-  await customerAction(page, '修改手机号')
+  await expectTexts(detail, `原备注${suffix}`, '女')
   const newNumber = uniquePhone()
-  await page.getByRole('dialog', { name: '修改手机号', exact: true }).getByLabel('手机号', { exact: true }).fill(newNumber)
-  await page.getByRole('dialog', { name: '修改手机号', exact: true }).getByRole('button', { name: '保存', exact: true }).click()
-  await expect(detail).toContainText(newNumber)
+  for (const [action, phone] of [['添加手机号', number], ['修改手机号', newNumber]] as const) {
+    await customerAction(page, action)
+    const phoneDialog = page.getByRole('dialog', { name: action, exact: true })
+    await phoneDialog.getByLabel('手机号', { exact: true }).fill(phone)
+    await phoneDialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(detail).toContainText(phone)
+  }
   await customerAction(page, '添加安全标签')
   const labelForm = page.getByRole('dialog', { name: '添加安全标签', exact: true })
   await labelForm.getByLabel('备注', { exact: true }).fill(`观察备注${suffix}`)
@@ -379,31 +394,31 @@ test('修改顾客资料保留已有字段，补改手机号及安全标签可�
 })
 
 test('店长多选分配负责人，可清空负责人', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const { staff } = await api(token, 'get_me', {})
   const prefix = `分配顾客${Date.now()}`
-  const a = (await api(token, 'create_customer', { name: `${prefix}甲`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `${prefix}乙`, phone: uniquePhone() })).customer
-  await login(page, manager.account, manager.password)
-  await page.goto('/customers')
+  const a = await phoneCustomer(token, `${prefix}甲`)
+  const b = await phoneCustomer(token, `${prefix}乙`)
+  await loginAs(page, manager, '/customers')
   await search(page, prefix)
   // 勾了才浮出批量栏，Esc 取消选择
   await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
   await expect(page.getByTestId('bulk-bar')).toContainText('选了 1 位')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0)
-  await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
-  await page.getByRole('checkbox', { name: `选择顾客 ${prefix}乙`, exact: true }).check()
-  await page.getByTestId('bulk-bar').getByRole('button', { name: '更换负责人', exact: true }).click()
+  const selectBoth = async () => {
+    await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
+    await page.getByRole('checkbox', { name: `选择顾客 ${prefix}乙`, exact: true }).check()
+    await page.getByTestId('bulk-bar').getByRole('button', { name: '更换负责人', exact: true }).click()
+  }
+  await selectBoth()
   await select(page, '负责人', staff.name)
-  await page.getByRole('dialog', { name: '更换负责人', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
+  const assignDialog = page.getByRole('dialog', { name: '更换负责人', exact: true })
+  await assignDialog.getByRole('button', { name: '确认', exact: true }).click()
   await expect(page.getByTestId('customer-row').filter({ hasText: staff.name })).toHaveCount(2)
-  await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
-  await page.getByRole('checkbox', { name: `选择顾客 ${prefix}乙`, exact: true }).check()
-  await page.getByTestId('bulk-bar').getByRole('button', { name: '更换负责人', exact: true }).click()
-  await page.getByRole('dialog', { name: '更换负责人', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '更换负责人', exact: true })).toHaveCount(0)
+  await selectBoth()
+  await assignDialog.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(assignDialog).toHaveCount(0)
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0)
   expect((await api(token, 'get_customer', { id: a.id })).responsible).toBeNull()
   expect((await api(token, 'get_customer', { id: b.id })).responsible).toBeNull()
@@ -412,8 +427,7 @@ test('店长多选分配负责人，可清空负责人', async ({ page }) => {
 test('老板管理顾客来源，发型师只读且新建时不列停用来源', async ({ page }) => {
   const stylist = await hire('发型师')
   const name = `来源${Date.now()}`
-  await login(page, owner.account, owner.password)
-  await page.goto('/settings/sources')
+  await loginOwner(page, '/settings/sources')
   const card = page.locator('[data-setting=customer_sources]')
   await card.getByLabel('新顾客来源', { exact: true }).fill(name)
   await card.getByRole('button', { name: '添加', exact: true }).click()
@@ -422,8 +436,7 @@ test('老板管理顾客来源，发型师只读且新建时不列停用来源',
   await row.getByRole('switch').uncheck()
   await expect(row.getByRole('switch')).not.toBeChecked()
   expect((await deactivated).ok()).toBe(true)
-  await login(page, stylist.account, stylist.password)
-  await page.goto('/settings/sources')
+  await loginAs(page, stylist, '/settings/sources')
   await expect(card).toContainText(name)
   await expect(card.getByRole('textbox')).toHaveCount(0)
   await expect(card.getByRole('switch')).toHaveCount(0)
@@ -436,46 +449,34 @@ test('老板管理顾客来源，发型师只读且新建时不列停用来源',
 })
 
 test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `竞态甲${suffix}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `竞态乙${suffix}`, phone: uniquePhone() })).customer
-  let releaseA!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    releaseA = resolve
-  })
-  let startedA!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedA = resolve
-  })
+  const a = await phoneCustomer(token, `竞态甲${suffix}`)
+  const b = await phoneCustomer(token, `竞态乙${suffix}`)
+  const blocked = deferred()
+  const started = deferred()
   await page.route('**/api/ops/get_customer', async (route) => {
     if (route.request().postDataJSON().id === a.id) {
-      startedA()
-      await blocked
+      started.resolve()
+      await blocked.promise
     }
     await route.continue()
   })
   await page.route('**/api/ops/list_audit_log', async (route) => {
-    if (route.request().postDataJSON().target_id === a.id) {
-      await blocked
-    }
+    if (route.request().postDataJSON().target_id === a.id) await blocked.promise
     await route.continue()
   })
   await login(page, manager.account, manager.password)
   const startedLog = page.waitForRequest(r => r.url().endsWith('/api/ops/list_audit_log') && r.postDataJSON().target_id === a.id)
   // 修改记录开着侧滑才读，带 ?tab=logs 打开，迟到的日志和详情一起被挡住。
   await page.goto(`/customers/${a.id}?tab=logs`)
-  await Promise.all([started, startedLog])
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}?tab=logs`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, b.id)
+  await Promise.all([started.promise, startedLog])
+  await pushRoute(page, `/customers/${b.id}?tab=logs`)
   const detail = page.getByTestId('customer-profile')
   await expect(detail.locator('h1')).toHaveText(b.name)
   const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/get_customer') && r.request().postDataJSON().id === a.id)
   const lateLogResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/list_audit_log') && r.request().postDataJSON().target_id === a.id)
-  releaseA()
+  blocked.resolve()
   await Promise.all([lateResponse, lateLogResponse].map(async response => (await response).finished()))
   // eslint-disable-next-line no-restricted-syntax -- 旧详情被丢弃后没有可观察的状态变化，响应接收完成也不能确认组件回调已执行。
   await page.waitForTimeout(500)
@@ -488,44 +489,15 @@ test('切换顾客后丢弃迟到的详情，编辑仍预填当前顾客', async
 })
 
 test('切回同一顾客后丢弃旧详情，编辑预填最新姓名', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `回切甲${suffix}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `回切乙${suffix}`, phone: uniquePhone() })).customer
-  let releaseA!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    releaseA = resolve
-  })
-  let startedA!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedA = resolve
-  })
-  let firstA = true
-  await page.route('**/api/ops/get_customer', async (route) => {
-    if (route.request().postDataJSON().id === a.id && firstA) {
-      firstA = false
-      const response = await route.fetch()
-      startedA()
-      await blocked
-      await route.fulfill({ response })
-    } else {
-      await route.continue()
-    }
-  })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${a.id}`)
-  await started
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, b.id)
+  const a = await phoneCustomer(token, `回切甲${suffix}`)
+  const b = await phoneCustomer(token, `回切乙${suffix}`)
+  const gate = await holdOp(page, 'get_customer', { once: true, match: body => body.id === a.id })
+  await loginOwner(page, `/customers/${a.id}`)
+  await gate.ready
+  await visitAndSwitch(page, [b, a])
   const detail = page.getByTestId('customer-profile')
-  await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, a.id)
-  await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
   const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   const newName = `${a.name}新姓名`
@@ -533,57 +505,33 @@ test('切回同一顾客后丢弃旧详情，编辑预填最新姓名', async ({
   await form.getByRole('button', { name: '保存', exact: true }).click()
   await expect(form).toHaveCount(0)
   await expect(detail.getByRole('heading', { name: newName, exact: true })).toBeVisible()
-  const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/get_customer') && r.request().postDataJSON().id === a.id)
-  releaseA()
-  await (await lateResponse).finished()
-  // eslint-disable-next-line no-restricted-syntax -- 旧详情被丢弃后没有可观察的状态变化，响应接收完成也不能确认组件回调已执行。
-  await page.waitForTimeout(500)
+  await releaseStale(page, 'get_customer', gate, body => body.id === a.id)
   await expect(detail.getByRole('heading', { name: newName, exact: true })).toBeVisible()
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
   await expect(form.getByLabel('姓名', { exact: true })).toHaveValue(newName)
 })
 
 test('切换顾客后迟到的资料保存不关闭当前编辑弹窗或提示成功', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `保存竞态甲${suffix}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `保存竞态乙${suffix}`, phone: uniquePhone() })).customer
-  let releaseA!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    releaseA = resolve
-  })
-  let startedA!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedA = resolve
-  })
-  await page.route('**/api/ops/update_customer_profile', async (route) => {
-    if (route.request().postDataJSON().id === a.id) {
-      startedA()
-      await blocked
-    }
-    await route.continue()
-  })
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${a.id}`)
+  const a = await phoneCustomer(token, `保存竞态甲${suffix}`)
+  const b = await phoneCustomer(token, `保存竞态乙${suffix}`)
+  const gate = await holdOp(page, 'update_customer_profile', { afterFetch: false, match: body => body.id === a.id })
+  await loginAs(page, manager, `/customers/${a.id}`)
   const detail = page.getByTestId('customer-profile')
   await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
   const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await form.getByLabel('姓名', { exact: true }).fill(`${a.name}改`)
   await form.getByRole('button', { name: '保存', exact: true }).click()
-  await started
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, b.id)
-  await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
+  await gate.ready
+  await visitAndSwitch(page, [b])
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
   await expect(form.getByLabel('姓名', { exact: true })).toHaveValue(b.name)
   const save = form.getByRole('button', { name: '保存', exact: true })
   await expect(save).toBeEnabled()
   const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/update_customer_profile') && r.request().postDataJSON().id === a.id)
-  releaseA()
+  gate.release()
   const response = await lateResponse
   await response.finished()
   expect(response.ok()).toBe(true)
@@ -596,29 +544,13 @@ test('切换顾客后迟到的资料保存不关闭当前编辑弹窗或提示�
 })
 
 test('切换顾客后迟到的合并不跳转详情或提示成功', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
-  const a = (await api(token, 'create_customer', { name: `合并竞态甲${suffix}`, phone: uniquePhone() })).customer
-  const c = (await api(token, 'create_customer', { name: `合并竞态丙${suffix}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `合并竞态乙${suffix}`, phone: uniquePhone() })).customer
-  let releaseA!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    releaseA = resolve
-  })
-  let startedA!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedA = resolve
-  })
-  await page.route('**/api/ops/merge_customers', async (route) => {
-    if (route.request().postDataJSON().keep_id === a.id) {
-      startedA()
-      await blocked
-    }
-    await route.continue()
-  })
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${a.id}`)
+  const a = await phoneCustomer(token, `合并竞态甲${suffix}`)
+  const c = await phoneCustomer(token, `合并竞态丙${suffix}`)
+  const b = await phoneCustomer(token, `合并竞态乙${suffix}`)
+  const gate = await holdOp(page, 'merge_customers', { afterFetch: false, match: body => body.keep_id === a.id })
+  await loginAs(page, manager, `/customers/${a.id}`)
   const detail = page.getByTestId('customer-profile')
   await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
   await customerAction(page, '合并重复顾客')
@@ -628,19 +560,15 @@ test('切换顾客后迟到的合并不跳转详情或提示成功', async ({ pa
   await mergeDialog.locator(`[data-customer-id="${c.id}"]`).click()
   await mergeDialog.getByRole('button', { name: '继续合并', exact: true }).click()
   await page.getByRole('dialog', { name: '合并这两位顾客？', exact: true }).getByRole('button', { name: '合并', exact: true }).click()
-  await started
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, b.id)
-  await expect(detail.getByRole('heading', { name: b.name, exact: true })).toBeVisible()
+  await gate.ready
+  await visitAndSwitch(page, [b])
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
   const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await expect(form.getByLabel('姓名', { exact: true })).toHaveValue(b.name)
   const save = form.getByRole('button', { name: '保存', exact: true })
   await expect(save).toBeEnabled()
   const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/merge_customers') && r.request().postDataJSON().keep_id === a.id)
-  releaseA()
+  gate.release()
   const response = await lateResponse
   await response.finished()
   expect(response.ok()).toBe(true)
@@ -653,13 +581,12 @@ test('切换顾客后迟到的合并不跳转详情或提示成功', async ({ pa
 })
 
 test('顾客日志按游标加载更多，不重不漏', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志分页${Date.now()}`, phone: uniquePhone() })
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `日志分页${Date.now()}`)
   for (let i = 0; i < 51; i++) {
     await api(token, 'update_customer_profile', { id: customer.id, note: `分页记录${i}` })
   }
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}?tab=logs`)
+  await loginOwner(page, `/customers/${customer.id}?tab=logs`)
   const detail = page.getByRole('dialog', { name: '修改记录', exact: true })
   const rows = detail.getByTestId('customer-log-entry')
   await expect(rows).toHaveCount(50)
@@ -680,12 +607,11 @@ test('顾客日志按游标加载更多，不重不漏', async ({ page }) => {
 })
 
 test('资料保存但没改动时日志写明没有变化', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志无变化${Date.now()}`, phone: uniquePhone() })
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `日志无变化${Date.now()}`)
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '同一条备注' })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '同一条备注' })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}?tab=logs`)
+  await loginOwner(page, `/customers/${customer.id}?tab=logs`)
   const detail = page.getByRole('dialog', { name: '修改记录', exact: true })
   const rows = detail.getByTestId('customer-log-entry')
   await expect(rows).toHaveCount(3)
@@ -695,8 +621,8 @@ test('资料保存但没改动时日志写明没有变化', async ({ page }) => 
 })
 
 test('顾客日志加载更多断网后可重试', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `日志重试${Date.now()}`, phone: uniquePhone() })
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `日志重试${Date.now()}`)
   for (let i = 0; i < 50; i++) {
     await api(token, 'update_customer_profile', { id: customer.id, note: `重试记录${i}` })
   }
@@ -705,14 +631,11 @@ test('顾客日志加载更多断网后可重试', async ({ page }) => {
     if (route.request().postDataJSON().before_id && abortMore) {
       abortMore = false
       await route.abort()
-    } else {
-      await route.continue()
-    }
+    } else await route.continue()
   })
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}?tab=logs`)
+  await loginOwner(page, `/customers/${customer.id}?tab=logs`)
   const detail = page.getByRole('dialog', { name: '修改记录', exact: true })
   const rows = detail.getByTestId('customer-log-entry')
   await expect(rows).toHaveCount(50)
@@ -728,69 +651,36 @@ test('顾客日志加载更多断网后可重试', async ({ page }) => {
 })
 
 test('切换顾客后丢弃迟到的加载更多日志', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const a = (await api(token, 'create_customer', { name: `日志竞态甲${Date.now()}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `日志竞态乙${Date.now()}`, phone: uniquePhone() })).customer
+  const token = await ownerToken()
+  const a = await phoneCustomer(token, `日志竞态甲${Date.now()}`)
+  const b = await phoneCustomer(token, `日志竞态乙${Date.now()}`)
   for (let i = 0; i < 50; i++) {
     await api(token, 'update_customer_profile', { id: a.id, note: `旧顾客${i}` })
   }
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let started!: () => void
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/list_audit_log', async (route) => {
-    const body = route.request().postDataJSON()
-    if (body.target_id === a.id && body.before_id) {
-      started()
-      await blocked
-    }
-    await route.continue()
-  })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${a.id}?tab=logs`)
+  const gate = await holdOp(page, 'list_audit_log', { afterFetch: false, match: body => body.target_id === a.id && Boolean(body.before_id) })
+  await loginOwner(page, `/customers/${a.id}?tab=logs`)
   const detail = page.getByRole('dialog', { name: '修改记录', exact: true })
   await detail.getByRole('button', { name: '加载更多', exact: true }).click()
-  await pending
-  await page.evaluate((id) => {
-    window.history.pushState({}, '', `/customers/${id}?tab=logs`)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }, b.id)
+  await gate.ready
+  await pushRoute(page, `/customers/${b.id}?tab=logs`)
   await expect(page.getByTestId('customer-profile').locator('h1')).toHaveText(b.name)
   await expect(detail.getByTestId('customer-log-entry')).toHaveCount(1)
-  const response = page.waitForResponse(r => r.url().endsWith('/api/ops/list_audit_log') && r.request().postDataJSON().before_id)
-  release()
-  await (await response).finished()
-  // eslint-disable-next-line no-restricted-syntax -- 当前顾客没有加载更多按钮，旧请求结束也不会改变其 loading 状态，无法观察回调完成。
-  await page.waitForTimeout(500)
+  await releaseStale(page, 'list_audit_log', gate, body => body.before_id)
   await expect(detail.getByTestId('customer-log-entry')).toHaveCount(1)
   await expect(detail.getByTestId('customer-logs')).not.toContainText(a.name)
   await expect(detail.getByRole('button', { name: '加载更多', exact: true })).toHaveCount(0)
 })
 
 test('顾客列表断网后结束加载并可重新搜索', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
   const name = `列表重试${Date.now()}`
-  await api(token, 'create_customer', { name, phone: uniquePhone() })
+  await phoneCustomer(await ownerToken(), name)
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
-  await login(page, owner.account, owner.password)
-  await page.goto('/customers')
+  await loginOwner(page, '/customers')
   await search(page, name)
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
   await expect(page.getByTestId('customer-list')).toHaveAttribute('aria-busy', 'false')
-  let abortSearch = true
-  await page.route('**/api/ops/list_customer_overview', async (route) => {
-    if (abortSearch) {
-      abortSearch = false
-      await route.abort()
-    } else {
-      await route.continue()
-    }
-  })
+  await abortOnce(page, 'list_customer_overview')
   await page.getByLabel('搜索顾客', { exact: true }).press('Enter')
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
@@ -802,22 +692,13 @@ test('顾客列表断网后结束加载并可重新搜索', async ({ page }) => 
 })
 
 test('合并搜索断网后结束搜索并可重试', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `合并重试${Date.now()}`, phone: uniquePhone() })
-  const candidate = (await api(token, 'create_customer', { name: `重试候选${Date.now()}`, phone: uniquePhone() })).customer
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `合并重试${Date.now()}`)
+  const candidate = await phoneCustomer(token, `重试候选${Date.now()}`)
+  await loginOwner(page, `/customers/${customer.id}`)
   const detail = page.getByTestId('customer-profile')
   await expect(detail.getByRole('heading', { name: customer.name, exact: true })).toBeVisible()
-  let abortSearch = true
-  await page.route('**/api/ops/search_customers', async (route) => {
-    if (abortSearch) {
-      abortSearch = false
-      await route.abort()
-    } else {
-      await route.continue()
-    }
-  })
+  await abortOnce(page, 'search_customers')
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
   await customerAction(page, '合并重复顾客')
@@ -835,44 +716,22 @@ test('合并搜索断网后结束搜索并可重试', async ({ page }) => {
 
 for (const duringDebounce of [false, true]) {
   test(`搜索关键词变化${duringDebounce ? '防抖期间立即作废旧响应' : '后旧响应不覆盖第二次结果'}`, async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
+    const token = await ownerToken()
     const suffix = Date.now()
-    const a = (await api(token, 'create_customer', { name: `搜索甲${suffix}`, phone: uniquePhone() })).customer
-    const b = (await api(token, 'create_customer', { name: `搜索乙${suffix}`, phone: uniquePhone() })).customer
-    await login(page, owner.account, owner.password)
-    await page.goto('/customers')
+    const a = await phoneCustomer(token, `搜索甲${suffix}`)
+    const b = await phoneCustomer(token, `搜索乙${suffix}`)
+    await loginOwner(page, '/customers')
     await search(page, '没有这位顾客')
     await expect(page.getByTestId('customer-row')).toHaveCount(0)
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let started!: () => void
-    const pending = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    await page.route('**/api/ops/list_customer_overview', async (route) => {
-      if (route.request().postDataJSON().query === a.name) {
-        const response = await route.fetch()
-        started()
-        await blocked
-        await route.fulfill({ response })
-      } else {
-        await route.continue()
-      }
-    })
+    const gate = await holdOp(page, 'list_customer_overview', { match: body => body.query === a.name })
     const input = page.getByLabel('搜索顾客', { exact: true })
     await input.fill(a.name)
     await input.press('Enter')
-    await pending
+    await gate.ready
     if (duringDebounce) await page.clock.pauseAt(new Date())
     await input.fill(b.name)
     if (!duringDebounce) await expect(page.getByRole('button', { name: b.name, exact: true })).toBeVisible()
-    const response = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && r.request().postDataJSON().query === a.name)
-    release()
-    await (await response).finished()
-    // eslint-disable-next-line no-restricted-syntax -- 丢弃旧搜索没有状态变化，等待页面处理旧响应；防抖期间冻结浏览器时钟以确保第二次请求尚未开始。
-    await page.waitForTimeout(500)
+    await releaseStale(page, 'list_customer_overview', gate, body => body.query === a.name)
     await expect(page.getByRole('button', { name: a.name, exact: true })).toHaveCount(0)
     if (duringDebounce) await page.clock.runFor(300)
     await expect(page.getByRole('button', { name: b.name, exact: true })).toBeVisible()
@@ -881,43 +740,14 @@ for (const duringDebounce of [false, true]) {
 
 for (const fails of [false, true]) {
   test(`切回同一顾客后旧保存${fails ? '失败仍提示错误' : '成功只落库'}且新窗口不关`, async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
-    const a = (await api(token, 'create_customer', { name: `保存回切甲${Date.now()}`, phone: uniquePhone() })).customer
-    const b = (await api(token, 'create_customer', { name: `保存回切乙${Date.now()}`, phone: uniquePhone() })).customer
-    await login(page, owner.account, owner.password)
-    await page.goto(`/customers/${a.id}`)
-    const detail = page.getByTestId('customer-profile')
-    await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let started!: () => void
-    const pending = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    await page.route('**/api/ops/update_customer_profile', async (route) => {
-      started()
-      await blocked
-      if (fails) await route.fulfill({ status: 409, json: { detail: '旧保存冲突' } })
-      else await route.continue()
-    })
-    await detail.getByRole('button', { name: '修改资料', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
-    await dialog.getByLabel('姓名', { exact: true }).fill(`${a.name}改`)
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await pending
-    for (const customer of [b, a]) {
-      await page.evaluate((id) => {
-        window.history.pushState({}, '', `/customers/${id}`)
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      }, customer.id)
-      await expect(detail.getByRole('heading', { name: customer.name, exact: true })).toBeVisible()
-    }
-    await detail.getByRole('button', { name: '修改资料', exact: true }).click()
-    await expect(dialog.getByLabel('姓名', { exact: true })).toHaveValue(a.name)
+    const token = await ownerToken()
+    const a = await phoneCustomer(token, `保存回切甲${Date.now()}`)
+    const b = await phoneCustomer(token, `保存回切乙${Date.now()}`)
+    const { dialog, gate } = await submitEditThenSwitchBack(page, a, b, fails
+      ? { reply: { status: 409, json: { detail: '旧保存冲突' } } }
+      : { afterFetch: false })
     const response = page.waitForResponse(r => r.url().endsWith('/api/ops/update_customer_profile'))
-    release()
+    gate.release()
     await (await response).finished()
     if (fails) await expect(page.getByText('旧保存冲突', { exact: true })).toBeVisible()
     else expect((await api(token, 'get_customer', { id: a.id })).name).toBe(`${a.name}改`)
@@ -930,67 +760,33 @@ for (const fails of [false, true]) {
 
 for (const op of ['get_customer', 'list_audit_log', 'get_settings']) {
   test(`关闭顾客详情后丢弃迟到的${op}错误`, async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
-    const { customer } = await api(token, 'create_customer', { name: `卸载顾客${Date.now()}`, phone: uniquePhone() })
-    await login(page, owner.account, owner.password)
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let started!: () => void
-    const pending = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    await page.route(`**/api/ops/${op}`, async (route) => {
-      started()
-      await blocked
-      await route.fulfill({ status: 500, json: { detail: '迟到的详情错误' } })
-    })
+    const customer = await phoneCustomer(await ownerToken(), `卸载顾客${Date.now()}`)
+    await loginOwner(page)
+    const gate = await holdOp(page, op, { reply: { status: 500, json: { detail: '迟到的详情错误' } } })
     // 修改记录开着侧滑才读；侧滑遮住面包屑，就在页面内跳回顾客列表。
     const logs = op === 'list_audit_log'
     await page.goto(`/customers/${customer.id}${logs ? '?tab=logs' : ''}`)
-    await pending
+    await gate.ready
     const detail = page.getByTestId('customer-profile')
-    if (logs) {
-      await page.evaluate(() => {
-        window.history.pushState({}, '', '/customers')
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      })
-    } else await page.getByTestId('parent-crumb').click()
+    if (logs) await pushRoute(page, '/customers')
+    else await page.getByTestId('parent-crumb').click()
     await expect(detail).toHaveCount(0)
-    const response = page.waitForResponse(r => r.url().endsWith(`/api/ops/${op}`))
-    release()
-    await (await response).finished()
-    // eslint-disable-next-line no-restricted-syntax -- 组件已卸载，丢弃错误没有页面状态变化，等待迟到响应的回调执行。
-    await page.waitForTimeout(500)
+    await releaseStale(page, op, gate)
     expect(await page.getByText('迟到的详情错误', { exact: true }).count()).toBe(0)
   })
 }
 
 test('关闭顾客详情后旧保存成功不再加载详情或提示', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `卸载保存${Date.now()}`, phone: uniquePhone() })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `卸载保存${Date.now()}`)
+  await loginOwner(page, `/customers/${customer.id}`)
   const detail = page.getByTestId('customer-profile')
   await detail.getByRole('button', { name: '修改资料', exact: true }).click()
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let started!: () => void
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/update_customer_profile', async (route) => {
-    started()
-    await blocked
-    await route.continue()
-  })
+  const gate = await holdOp(page, 'update_customer_profile', { afterFetch: false })
   const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await dialog.getByLabel('姓名', { exact: true }).fill(`${customer.name}改`)
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await pending
+  await gate.ready
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await page.getByTestId('parent-crumb').click()
@@ -1000,52 +796,18 @@ test('关闭顾客详情后旧保存成功不再加载详情或提示', async ({
     callbacks++
     await route.continue()
   })
-  const response = page.waitForResponse(r => r.url().endsWith('/api/ops/update_customer_profile'))
-  release()
-  await (await response).finished()
-  // eslint-disable-next-line no-restricted-syntax -- 已卸载组件的 emit 无效，等待旧保存回调执行后检查没有后续详情加载或成功提示。
-  await page.waitForTimeout(500)
+  await releaseStale(page, 'update_customer_profile', gate)
   expect(callbacks).toBe(0)
   await expect(page.getByText('资料已保存', { exact: true })).toHaveCount(0)
   expect((await api(token, 'get_customer', { id: customer.id })).name).toBe(`${customer.name}改`)
 })
 
 test('切回同一顾客后旧保存断网仍提示错误且新窗口不关', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const a = (await api(token, 'create_customer', { name: `断网回切甲${Date.now()}`, phone: uniquePhone() })).customer
-  const b = (await api(token, 'create_customer', { name: `断网回切乙${Date.now()}`, phone: uniquePhone() })).customer
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${a.id}`)
-  const detail = page.getByTestId('customer-profile')
-  await expect(detail.getByRole('heading', { name: a.name, exact: true })).toBeVisible()
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let started!: () => void
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/update_customer_profile', async (route) => {
-    started()
-    await blocked
-    await route.abort()
-  })
-  await detail.getByRole('button', { name: '修改资料', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
-  await dialog.getByLabel('姓名', { exact: true }).fill(`${a.name}改`)
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await pending
-  for (const customer of [b, a]) {
-    await page.evaluate((id) => {
-      window.history.pushState({}, '', `/customers/${id}`)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    }, customer.id)
-    await expect(detail.getByRole('heading', { name: customer.name, exact: true })).toBeVisible()
-  }
-  await detail.getByRole('button', { name: '修改资料', exact: true }).click()
-  await expect(dialog.getByLabel('姓名', { exact: true })).toHaveValue(a.name)
-  release()
+  const token = await ownerToken()
+  const a = await phoneCustomer(token, `断网回切甲${Date.now()}`)
+  const b = await phoneCustomer(token, `断网回切乙${Date.now()}`)
+  const { dialog, gate } = await submitEditThenSwitchBack(page, a, b, { abort: true })
+  gate.release()
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
   await expect(dialog).toBeVisible()
@@ -1053,11 +815,9 @@ test('切回同一顾客后旧保存断网仍提示错误且新窗口不关', as
 })
 
 test('从列表点开整页档案：一句话写已结订单，修改记录从右侧滑出', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
   const name = `详情顾客${Date.now().toString(36)}`
-  await api(token, 'create_customer', { name, phone: uniquePhone(), note: `详情备注${name}` })
-  await login(page, owner.account, owner.password)
-  await page.goto('/customers')
+  await phoneCustomer(await ownerToken(), name, { note: `详情备注${name}` })
+  await loginOwner(page, '/customers')
   await search(page, name)
   await page.getByTestId('customer-row').filter({ hasText: name }).click()
   const detail = page.getByTestId('customer-profile')
@@ -1071,30 +831,15 @@ test('从列表点开整页档案：一句话写已结订单，修改记录从�
 })
 
 test('顾客档案只数已结订单：挂单不算，同日两单也不推断到店次数', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const number = uniquePhone()
-  const { customer } = await api(token, 'create_customer', { name: `结单顾客${suffix}`, phone: number })
-  const staff = await hire('发型师')
-  const position = await api<{ id: string }>(token, 'create_position', { name: `结单岗位${suffix}` })
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `结单项目${suffix}`, price: '88.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }], level_prices: []
-  })
-  const open = () => api<{ id: string, net: string }>(token, 'open_order', {
-    customer_id: customer.id, gender: 'female', designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
-  })
+  const { token, customer, item, staff, phone: number } = await seedShop('结单')
+  const open = () => openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })
   const first = await open()
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
+  await loginOwner(page, `/customers/${customer.id}`)
   const summary = page.getByTestId('customer-summary')
   await expect(summary).toContainText('暂无已结订单')
-  const settle = (order: { id: string, net: string }) => api(token, 'checkout_orders', {
-    orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }]
-  })
-  await settle(first)
-  await settle(await open())
+  await checkoutOrder(token, first.id, cash(first.net))
+  const second = await open()
+  await checkoutOrder(token, second.id, cash(second.net))
   await page.reload()
   await expect(summary).toContainText('已结 2 单')
   await expect(summary).not.toContainText('平均间隔')
@@ -1111,9 +856,8 @@ test.describe('手机顾客名册', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
   test('320 宽有长发型师名时，预约不挤掉顾客姓名', async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
     const name = `同名${uniqueSuffix().slice(-6)}`
-    const { customer } = await api(token, 'create_customer', { name, phone: uniquePhone() })
+    const customer = await phoneCustomer(await ownerToken(), name)
     const staffName = '很长的发型师名字用来检查顾客名册的排版'
     await page.route('**/api/ops/list_customer_overview', async (route) => {
       const response = await route.fetch()
@@ -1126,8 +870,7 @@ test.describe('手机顾客名册', () => {
       await route.fulfill({ response, json: body })
     })
     await page.setViewportSize({ width: 320, height: 844 })
-    await login(page, owner.account, owner.password)
-    await page.goto('/customers')
+    await loginOwner(page, '/customers')
     await search(page, name)
     const row = page.getByTestId('customer-row').filter({ hasText: name })
     const customerButton = row.getByRole('button', { name, exact: true })
@@ -1148,18 +891,17 @@ test.describe('手机顾客名册', () => {
   })
 
   test('搜索栏聚焦不跳位，能按尾号区分同名顾客', async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
+    const token = await ownerToken()
     const name = `同名${uniqueSuffix()}`
     const first = uniquePhone()
     const second = uniquePhone()
-    await api(token, 'create_customer', { name, phone: first })
-    const { customer } = await api(token, 'create_customer', { name, phone: second })
-    await login(page, owner.account, owner.password)
-    await page.goto('/customers')
+    await createCustomer(token, name, { phone: first })
+    const customer = await createCustomer(token, name, { phone: second })
+    await loginOwner(page, '/customers')
     const input = page.getByLabel('搜索顾客', { exact: true })
     const filter = page.getByRole('button', { name: '筛选', exact: true })
     const more = page.getByRole('button', { name: '更多操作', exact: true })
-    const create = page.getByRole('button', { name: '新建顾客', exact: true })
+    const createBtn = page.getByRole('button', { name: '新建顾客', exact: true })
     const all = page.getByTestId('segment-all')
     await expect(all.getByTestId('segment-count')).not.toBeEmpty()
     await page.evaluate(() => document.fonts.ready)
@@ -1171,7 +913,7 @@ test.describe('手机顾客名册', () => {
       await input.tap()
       expect(await input.boundingBox()).toEqual(before)
       expect(before!.y + before!.height).toBeLessThanOrEqual((await all.boundingBox())!.y)
-      for (const action of [filter, more, create]) {
+      for (const action of [filter, more, createBtn]) {
         await expect(action).toBeInViewport({ ratio: 1 })
         const box = (await action.boundingBox())!
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
@@ -1182,7 +924,7 @@ test.describe('手机顾客名册', () => {
       )
       expect(overflow).toBe(false)
     }
-    for (const next of [filter, more, create, all]) {
+    for (const next of [filter, more, createBtn, all]) {
       await page.keyboard.press('Tab')
       await expect(next).toBeFocused()
     }
@@ -1208,10 +950,8 @@ test.describe('手机顾客档案', () => {
   test.use({ hasTouch: true })
 
   test('窄屏保留三字姓名和可点击的操作', async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
-    const { customer } = await api(token, 'create_customer', { name: '陈女士', phone: uniquePhone() })
-    await login(page, owner.account, owner.password)
-    await page.goto(`/customers/${customer.id}`)
+    const customer = await phoneCustomer(await ownerToken(), '陈女士')
+    await loginOwner(page, `/customers/${customer.id}`)
     const profile = page.getByTestId('customer-profile')
     const heading = profile.getByRole('heading', { name: '陈女士', exact: true })
     const more = profile.getByRole('button', { name: '顾客操作', exact: true })
@@ -1231,13 +971,11 @@ test.describe('手机顾客档案', () => {
 })
 
 test('改资料时保留发质、喜好和忌讳', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `发质顾客${Date.now()}`, phone: uniquePhone() })
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `发质顾客${Date.now()}`)
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, hair_texture: '细软', preferences: '短发', dislikes: '烫发' })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
-  const detail = page.getByTestId('customer-profile')
-  await detail.getByRole('button', { name: '修改资料', exact: true }).click()
+  await loginOwner(page, `/customers/${customer.id}`)
+  await page.getByTestId('customer-profile').getByRole('button', { name: '修改资料', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await dialog.getByLabel('姓名', { exact: true }).fill(`${customer.name}改`)
   const saved = page.waitForResponse(r => r.url().endsWith('/api/ops/update_customer_profile'))
@@ -1248,11 +986,10 @@ test('改资料时保留发质、喜好和忌讳', async ({ page }) => {
 })
 
 test('档案里就地改记住的事，只改这一条', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const { customer } = await api(token, 'create_customer', { name: `就地改${Date.now()}`, phone: uniquePhone(), note: '原备注' })
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `就地改${Date.now()}`, { note: '原备注' })
   await api(token, 'update_customer_profile', { id: customer.id, name: customer.name, note: '原备注', hair_texture: '细软' })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
+  await loginOwner(page, `/customers/${customer.id}`)
   const memory = page.getByTestId('customer-memory')
   await memory.getByRole('button', { name: /^编辑偏好：/ }).click()
   await memory.getByLabel('偏好', { exact: true }).fill('自然棕')
@@ -1263,14 +1000,12 @@ test('档案里就地改记住的事，只改这一条', async ({ page }) => {
 })
 
 test('修改资料里加别名，档案页显示「也叫」，按别名能搜到这位顾客（#618）', async ({ page }) => {
-  const manager = await hire('店长')
-  const token = await apiLogin(manager.account, manager.password)
+  const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()
   // 顾客列表只列有手机号的顾客。
-  const { customer } = await api(token, 'create_customer', { name: `别名顾客${suffix}`, phone: uniquePhone() })
+  const customer = await phoneCustomer(token, `别名顾客${suffix}`)
   const alias = `叫法${suffix}`
-  await login(page, manager.account, manager.password)
-  await page.goto(`/customers/${customer.id}`)
+  await loginAs(page, manager, `/customers/${customer.id}`)
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
   const form = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
   await form.getByLabel('别名', { exact: true }).fill(alias)

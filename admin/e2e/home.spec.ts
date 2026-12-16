@@ -2,43 +2,19 @@ import { expect, test } from '@playwright/test'
 import type { components } from '../app/utils/api'
 import { commissionExplanation } from '../app/utils/commission'
 import { yuan } from '../app/utils/money'
-import { api, apiLogin, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { getBusinessDate, openOrder, ownerToken, seedCheckedOutOrder, seedShop } from './fixtures/seed'
+import { expectTexts, holdOp, loginRole } from './fixtures/ui'
+import { api, apiLogin, hire, login, uniqueSuffix } from './helpers'
 
 type Schema = components['schemas']
 
 async function seedCheckout() {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `首页岗位${suffix}` })
-  const stylist = await hire('发型师')
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `首页项目${suffix}`,
-    price: '88.00',
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }],
-    level_prices: []
-  })
-  const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
-    name: `首页顾客${suffix}`,
-    phone: uniquePhone()
-  })
-  const order = await api<{ id: string, net: string }>(token, 'open_order', {
-    customer_id: created.customer.id,
-    gender: 'female',
-    designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
-  })
-  await api(token, 'checkout_orders', {
-    orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }]
-  })
-  return { stylist, itemName: `首页项目${suffix}` }
+  const { staff: stylist, item } = await seedCheckedOutOrder('首页', { price: '88.00' })
+  return { stylist, itemName: item.name }
 }
 
 test('发型师是个人首页，打卡后按钮消失并显示打卡时间', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
+  await loginRole(page, '发型师')
   await expect(page.getByTestId('home-punch')).toBeVisible()
   await expect(page.getByTestId('home-next')).toBeVisible()
   await page.getByTestId('home-punch').click()
@@ -50,7 +26,7 @@ test('发型师是个人首页，打卡后按钮消失并显示打卡时间', as
 test('发型师在首页看到今天的提成，点开看每笔怎么算', async ({ page }) => {
   const { stylist, itemName } = await seedCheckout()
   const token = await apiLogin(stylist.account, stylist.password)
-  const { business_date: today } = await api<{ business_date: string }>(await apiLogin(owner.account, owner.password), 'get_settings', {})
+  const today = await getBusinessDate(await ownerToken())
   const earned = await api<Schema['CommissionList']>(token, 'list_commissions', { date_from: today, date_to: today, staff_id: stylist.id })
   expect(earned.entries).toHaveLength(1)
   await login(page, stylist.account, stylist.password)
@@ -60,13 +36,11 @@ test('发型师在首页看到今天的提成，点开看每笔怎么算', async
   const sheet = page.getByRole('dialog', { name: `今日提成 ${yuan(earned.total)}`, exact: true })
   const list = sheet.getByTestId('home-commission-list')
   await expect(list.getByRole('listitem')).toHaveCount(1)
-  await expect(list).toContainText(`项目业绩${itemName}`)
-  await expect(list).toContainText(commissionExplanation(earned.entries[0]!))
+  await expectTexts(list, `项目业绩${itemName}`, commissionExplanation(earned.entries[0]!))
 })
 
 test('从个人菜单打卡后，首页的打卡按钮随即消失', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
+  await loginRole(page, '发型师')
   await expect(page.getByTestId('home-punch')).toBeVisible()
   await page.getByTestId('personal-menu').click()
   await page.getByRole('menuitem', { name: '打卡' }).click()
@@ -76,8 +50,7 @@ test('从个人菜单打卡后，首页的打卡按钮随即消失', async ({ pa
 
 test('店长首页的今日门店进度分清营业报表和预约入口', async ({ page }) => {
   await seedCheckout()
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
+  await loginRole(page, '店长')
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
@@ -86,25 +59,9 @@ test('店长首页的今日门店进度分清营业报表和预约入口', async
 })
 
 test('没约直接到店的挂单：选了老顾客写名字，没选的写散客', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `挂单岗位${suffix}` })
-  const stylist = await hire('发型师')
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `挂单项目${suffix}`,
-    price: '88.00',
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }],
-    level_prices: []
-  })
-  const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
-    name: `挂单顾客${suffix}`,
-    phone: uniquePhone()
-  })
+  const { token, staff: stylist, item, customer } = await seedShop('挂单')
   const items = [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
-  await api(token, 'open_order', { customer_id: created.customer.id, gender: 'female', designated: false, items })
+  await openOrder(token, { customerId: customer.id, items })
   await api(token, 'open_order', { gender: 'male', designated: false, items })
 
   await login(page, stylist.account, stylist.password)
@@ -112,7 +69,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await expect(next.getByRole('heading', { name: '今日服务' })).toBeVisible()
   const rows = next.getByTestId('next-row')
   await expect(rows).toHaveCount(2)
-  await expect(rows.filter({ hasText: `挂单顾客${suffix}` })).toHaveCount(1)
+  await expect(rows.filter({ hasText: customer.name })).toHaveCount(1)
   await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
   for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
   // 自己的首页写做到几点，不写自己的名字。
@@ -123,7 +80,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
 test('前台首页的接下来按时间排：正在做的写配方、谁做到几点，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
   const front = await hire('前台')
-  const { business_date: today } = await api<{ business_date: string }>(await apiLogin(owner.account, owner.password), 'get_settings', {})
+  const today = await getBusinessDate(await ownerToken())
   const at = (clock: string) => `${today}T${clock}:00+08:00`
   await page.clock.install({ time: new Date(at('15:00')) })
   const staff = { id: '00000000-0000-0000-0000-0000000000a1', name: '阿杰' }
@@ -189,15 +146,13 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
   // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
   await expect(served).toContainText('阿杰做到 15:50 · 还要 50 分钟')
   const late = rows.filter({ hasText: '林小姐' })
-  await expect(late).toContainText('已结 2 单')
-  await expect(late).toContainText('约了阿杰')
-  await expect(late).toContainText('超时 30 分钟未到店 · 需联系')
+  await expectTexts(late, '已结 2 单', '约了阿杰', '超时 30 分钟未到店 · 需联系')
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
   await expect(next.getByTestId('next-later')).toHaveText('之后还有 1 位 · 18:30 张女士')
 })
 
 test('发型师首页的在店里按轮牌顺序列人，写出自己排第几', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const first = await hire('发型师')
   const me = await hire('发型师')
 
@@ -234,27 +189,14 @@ test('发型师首页的在店里按轮牌顺序列人，写出自己排第几',
 })
 
 test('打卡还没回来就切到别的页，回来后打卡按钮还能按', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let started!: () => void
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/clock_in', async (route) => {
-    started()
-    await blocked
-    await route.abort()
-  }, { times: 1 })
+  await loginRole(page, '发型师')
+  const gate = await holdOp(page, 'clock_in', { times: 1, abort: true })
   await page.getByTestId('home-punch').click()
-  await pending
+  await gate.ready
   const nav = page.getByTestId('sidebar-nav')
   await nav.locator('a:not([href="/"])').first().click()
   await expect(page).not.toHaveURL(/\/$/)
-  release()
+  gate.release()
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
   await nav.locator('a[href="/"]').click()
   await expect(page.getByTestId('home-punch')).toBeEnabled()
@@ -263,24 +205,8 @@ test('打卡还没回来就切到别的页，回来后打卡按钮还能按', as
 // 设计审查 P1-6：首页时间线上，正在做的那一行也写「会晚 N 分（15:00 某某）」，和收银同一句。
 // 后端不让约已经过去的时段，这里把撞上的预约塞进真的列表，只测首页怎么写。
 test('正在做的单撞上后面的预约时，时间线那一行写会晚几分和约的是谁', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `撞单岗位${suffix}` })
-  const stylist = await hire('发型师')
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `撞单项目${suffix}`,
-    price: '88.00',
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }],
-    level_prices: []
-  })
-  const created = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `撞单顾客${suffix}`, phone: uniquePhone() })
-  const order = await api<{ id: string }>(token, 'open_order', {
-    customer_id: created.customer.id, gender: 'female', designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
-  })
+  const { token, suffix, staff: stylist, item, customer } = await seedShop('撞单')
+  const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: stylist.id })
   const appointmentID = crypto.randomUUID()
   await page.route('**/api/ops/list_appointments', async (route) => {
     const response = await route.fetch()
@@ -301,6 +227,6 @@ test('正在做的单撞上后面的预约时，时间线那一行写会晚几�
   })
 
   await login(page, stylist.account, stylist.password)
-  const row = page.getByTestId('home-next').getByTestId('next-row').filter({ hasText: `撞单顾客${suffix}` })
+  const row = page.getByTestId('home-next').getByTestId('next-row').filter({ hasText: customer.name })
   await expect(row.getByTestId('clash')).toHaveText(new RegExp(`^会晚 20 分（\\d\\d:\\d\\d 约好的${suffix}）$`))
 })

@@ -1,21 +1,22 @@
 import { expect, test } from '@playwright/test'
-import { api, apiLogin, hire, login, navLabels, owner } from './helpers'
+import { createCardType, createItem, createPosition, ownerToken } from './fixtures/seed'
+import { abortOnce, choose, expectTexts, holdOp, loginOwner, loginRole, releaseStale } from './fixtures/ui'
+import { api, navLabels, uniqueSuffix } from './helpers'
 
 async function seed() {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
   const level = await api<{ id: string, name: string }>(token, 'create_level', { name: `首席${suffix}` })
-  const first = await api<{ id: string, name: string }>(token, 'create_position', { name: `大工${suffix}` })
-  const second = await api<{ id: string, name: string }>(token, 'create_position', { name: `助理${suffix}` })
-  const cardType = await api(token, 'create_card_type', { name: `会员${suffix}`, kind: 'stored_value', validity_kind: 'none' })
+  const first = await createPosition(token, `大工${suffix}`)
+  const second = await createPosition(token, `助理${suffix}`)
+  const cardType = await createCardType(token, { name: `会员${suffix}` })
   const category = await api<{ id: string, name: string, performance_ratio: number }>(token, 'create_item_category', { name: `类别${suffix}`, performance_ratio: 90 })
   return { token, suffix, level, first, second, cardType, category }
 }
 
 test('项目完整新建、编辑和停用', async ({ page }) => {
   const { token, suffix, level, first, second, cardType, category } = await seed()
-  await login(page, owner.account, owner.password)
-  await page.goto('/items')
+  await loginOwner(page, '/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const createDialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const editDialog = page.getByRole('dialog', { name: '编辑项目', exact: true })
@@ -23,33 +24,26 @@ test('项目完整新建、编辑和停用', async ({ page }) => {
   await createDialog.getByRole('textbox', { name: '项目名称', exact: true }).fill(name)
   await expect(createDialog.getByRole('radio', { name: '服务', exact: true })).toHaveAttribute('aria-checked', 'true')
   await createDialog.getByRole('radio', { name: '卖品', exact: true }).click()
-  await createDialog.getByRole('combobox', { name: '类别', exact: true }).click()
-  await page.getByRole('option', { name: category.name, exact: true }).click()
+  await choose(page, createDialog, '类别', category.name)
   await createDialog.getByRole('textbox', { name: '标准价', exact: true }).fill('1234.56')
   await createDialog.getByLabel('服务时长（分钟）', { exact: true }).fill('45')
   await createDialog.getByRole('switch', { name: '可以预约' }).click()
   await createDialog.getByRole('switch', { name: '可以打折' }).click()
   for (const [index, position] of [first, second].entries()) {
     await createDialog.getByRole('button', { name: '添加岗位' }).click()
-    await createDialog.getByRole('combobox', { name: `岗位${index + 1}`, exact: true }).click()
-    await page.getByRole('option', { name: position.name, exact: true }).click()
+    await choose(page, createDialog, `岗位${index + 1}`, position.name)
   }
   await createDialog.getByTestId('position-row').first().getByRole('checkbox', { name: '必填' }).click()
   await createDialog.getByRole('button', { name: '添加级别价' }).click()
-  await createDialog.getByRole('combobox', { name: '级别1', exact: true }).click()
-  await page.getByRole('option', { name: level.name, exact: true }).click()
+  await choose(page, createDialog, '级别1', level.name)
   await createDialog.getByRole('textbox', { name: '级别价1', exact: true }).fill('88.00')
-  await createDialog.getByRole('button', { name: '添加会员价', exact: true }).click()
-  await createDialog.getByRole('combobox', { name: '卡类型1', exact: true }).click()
-  await page.getByRole('option', { name: cardType.name, exact: true }).click()
+  await createDialog.getByRole('button', { name: '添加会员价' }).click()
+  await choose(page, createDialog, '卡类型1', cardType.name)
   await createDialog.getByRole('textbox', { name: '会员价1', exact: true }).fill('66.00')
   await createDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(createDialog).not.toBeVisible()
   const card = page.locator(`[data-category="${category.name}"] [data-item="${name}"]`)
-  await expect(card).toContainText('1,234.56')
-  await expect(card).toContainText('卖品')
-  await expect(card).toContainText('不打折')
-  await expect(card).toContainText('45 分钟')
+  await expectTexts(card, '1,234.56', '卖品', '不打折', '45 分钟')
   // 卖品本来就不预约，行里不写「不能预约」。
   await expect(card).not.toContainText('预约')
   await card.click()
@@ -88,8 +82,7 @@ test('项目完整新建、编辑和停用', async ({ page }) => {
 })
 
 test('发型师没有项目入口，直接访问无权限', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
+  await loginRole(page, '发型师')
   expect(await navLabels(page)).not.toContain('项目与价格')
   await page.goto('/items')
   await expect(page).toHaveURL('/forbidden')
@@ -97,38 +90,20 @@ test('发型师没有项目入口，直接访问无权限', async ({ page }) => 
 
 test('项目旧保存响应不关闭后来打开的窗口', async ({ page }) => {
   const { token, suffix } = await seed()
-  const body = { name: `旧项目${suffix}`, price: '88.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: [] }
-  await api(token, 'create_item', body)
-  await login(page, owner.account, owner.password)
-  await page.goto('/items')
-  await page.locator(`[data-item="${body.name}"]`).click()
-  let release!: () => void
-  let started!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/update_item', async (route) => {
-    const response = await route.fetch()
-    started()
-    await blocked
-    await route.fulfill({ response })
-  })
+  const name = `旧项目${suffix}`
+  await createItem(token, { name })
+  await loginOwner(page, '/items')
+  await page.locator(`[data-item="${name}"]`).click()
+  const gate = await holdOp(page, 'update_item')
   const editDialog = page.getByRole('dialog', { name: '编辑项目', exact: true })
   const createDialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   await editDialog.getByRole('button', { name: '保存', exact: true }).click()
-  await pending
+  await gate.ready
   await page.keyboard.press('Escape')
   await expect(editDialog).not.toBeVisible()
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   await createDialog.getByRole('textbox', { name: '项目名称', exact: true }).fill(`下一项目${suffix}`)
-  const response = page.waitForResponse(r => r.url().endsWith('/api/ops/update_item'))
-  release()
-  await (await response).finished()
-  // eslint-disable-next-line no-restricted-syntax -- 丢弃旧保存没有状态变化；等待响应回调执行，确认它没有关闭新窗口。
-  await page.waitForTimeout(500)
+  await releaseStale(page, 'update_item', gate)
   await expect(createDialog).toBeVisible()
   await expect(createDialog.getByRole('textbox', { name: '项目名称', exact: true })).toHaveValue(`下一项目${suffix}`)
   await createDialog.getByRole('button', { name: '保存', exact: true }).click()
@@ -138,19 +113,12 @@ test('项目旧保存响应不关闭后来打开的窗口', async ({ page }) => 
 
 test('项目保存断网后结束保存状态并能重试', async ({ page }) => {
   const { suffix } = await seed()
-  await login(page, owner.account, owner.password)
-  await page.goto('/items')
+  await loginOwner(page, '/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const name = `断网重试${suffix}`
   await dialog.getByRole('textbox', { name: '项目名称', exact: true }).fill(name)
-  let abort = true
-  await page.route('**/api/ops/create_item', async (route) => {
-    if (abort) {
-      abort = false
-      await route.abort()
-    } else await route.continue()
-  })
+  await abortOnce(page, 'create_item')
   const save = dialog.getByRole('button', { name: '保存', exact: true })
   await save.click()
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
@@ -162,8 +130,7 @@ test('项目保存断网后结束保存状态并能重试', async ({ page }) => 
 
 test('项目岗位比例留存并显示规则错误', async ({ page }) => {
   const { token, suffix, first, second } = await seed()
-  await login(page, owner.account, owner.password)
-  await page.goto('/items')
+  await loginOwner(page, '/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const name = `岗位比例${suffix}`
@@ -171,8 +138,7 @@ test('项目岗位比例留存并显示规则错误', async ({ page }) => {
   await dialog.getByLabel('标准价', { exact: true }).fill('100')
   for (const [index, position] of [first, second].entries()) {
     await dialog.getByRole('button', { name: '添加岗位' }).click()
-    await dialog.getByRole('combobox', { name: `岗位${index + 1}`, exact: true }).click()
-    await page.getByRole('option', { name: position.name, exact: true }).click()
+    await choose(page, dialog, `岗位${index + 1}`, position.name)
   }
   await dialog.getByLabel('岗位1比例', { exact: true }).fill('70')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
@@ -194,8 +160,8 @@ test('项目岗位比例留存并显示规则错误', async ({ page }) => {
 })
 
 test('项目读不出来时原地给重试，不写「还没有项目」', async ({ page }) => {
-  await login(page, owner.account, owner.password)
-  await page.route('**/api/ops/list_items', route => route.abort(), { times: 1 })
+  await loginOwner(page)
+  await abortOnce(page, 'list_items')
   await page.goto('/items')
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('项目加载失败')

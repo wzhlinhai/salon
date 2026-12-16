@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
-import { hire, login, owner } from './helpers'
+import { loginOwner, loginRole } from './fixtures/ui'
 
 // 行业趋势（工单 #641）：门店设置里维护关键词和公众号名单；报表页看简报、来源状态、关键词周趋势和公众号文章。
 // e2e 环境没配趋势来源（功能「没开」）：名单增删和「没开」走真实后端，有简报的样子用模拟的接口数据看。
@@ -8,8 +8,7 @@ import { hire, login, owner } from './helpers'
 test('老板在门店设置里增删关键词和公众号', async ({ page }) => {
   const word = `e2e 奶茶色 ${Date.now() % 100000}`
   const account = `e2e 美业观察 ${Date.now() % 100000}`
-  await login(page, owner.account, owner.password)
-  await page.goto('/settings/trends')
+  await loginOwner(page, '/settings/trends')
   const lists = page.getByTestId('trend-lists')
 
   const keywords = lists.locator('[data-setting=trend_keywords]')
@@ -31,16 +30,13 @@ test('老板在门店设置里增删关键词和公众号', async ({ page }) => 
 })
 
 test('没有报表权限的人（发型师）打不开行业趋势报表', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
-  await page.goto('/reports/trends')
+  await loginRole(page, '发型师', '/reports/trends')
   await expect(page).toHaveURL('/forbidden')
   await expect(page.getByTestId('trend-brief')).toHaveCount(0)
 })
 
 test('没配来源时报表页说「没开」', async ({ page }) => {
-  await login(page, owner.account, owner.password)
-  await page.goto('/reports/trends')
+  await loginOwner(page, '/reports/trends')
   await expect(page.getByText('行业趋势还没开')).toBeVisible()
   await expect(page.getByRole('link', { name: '去设置关键词和公众号' })).toHaveAttribute('href', '/settings/trends')
 })
@@ -78,8 +74,7 @@ async function mockTrends(page: Page) {
 
 test('报表页显示最近一期简报、哪个来源要重新登录、关键词周趋势和公众号文章', async ({ page }) => {
   await mockTrends(page)
-  await login(page, owner.account, owner.password)
-  await page.goto('/reports')
+  await loginOwner(page, '/reports')
   await page.getByRole('link', { name: /行业趋势/ }).first().click()
   await expect(page).toHaveURL('/reports/trends')
 

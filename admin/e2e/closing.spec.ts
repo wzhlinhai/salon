@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { checkoutOrder, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
+import { expectTexts, loginOwner } from './fixtures/ui'
+import { api, cash, hire, login } from './helpers'
 import { addDays, weekdayOf } from '../app/utils/datetime'
 import { yuan } from '../app/utils/money'
 
@@ -16,26 +18,15 @@ function dayLabel(day: string) {
 }
 
 async function setup() {
-  const token = await apiLogin(owner.account, owner.password)
-  const { business_date: today } = await api<{ business_date: string }>(token, 'get_settings', {})
-  return { token, today }
+  const token = await ownerToken()
+  return { token, today: await getBusinessDate(token) }
 }
 
 // 昨天补录一单现金结账，让昨天成为要日结的营业日。
-async function businessYesterday(token: string, today: string) {
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `日结岗位${suffix}` })
-  const staff = await hire('发型师')
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `日结项目${suffix}`, price: '128.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: false }], level_prices: []
-  })
-  const customer = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `日结顾客${suffix}` })
-  const order = await api<{ id: string }>(token, 'open_order', {
-    customer_id: customer.customer.id, gender: 'female', designated: false, paper_date: addDays(today, -1),
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
-  })
-  await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: '128.00' }] }] })
+async function businessYesterday(today: string) {
+  const { token, staff, item, customer } = await seedShop('日结', { price: '128.00', required: false, withPhone: false })
+  const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id, paper_date: addDays(today, -1) })
+  await checkoutOrder(token, order.id, cash('128.00'))
 }
 
 function plus(amount: string, delta: number) {
@@ -53,12 +44,11 @@ async function closeWithoutSealing(page: Page) {
 test('日结昨天，重新日结后留下两版记录 @closing', async ({ page }) => {
   const { token, today } = await setup()
   const yesterday = addDays(today, -1)
-  await businessYesterday(token, today)
+  await businessYesterday(today)
   const preview = await api<{ on_site: Line[] }>(token, 'preview_day_close', { date: yesterday })
   const cashLine = preview.on_site.find(l => l.method === 'cash')!
 
-  await login(page, owner.account, owner.password)
-  await page.goto('/closing')
+  await loginOwner(page, '/closing')
   await expect(page.getByTestId('close-date')).toHaveText(dayLabel(yesterday))
   const form = page.getByTestId('close-form')
   // 现金多点 5 元，其余照系统填。
@@ -92,9 +82,7 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
 
   const versions = page.getByTestId('close-versions')
   await versions.locator('summary').click()
-  await expect(versions).toContainText('第 2 版')
-  await expect(versions).toContainText('第 1 版')
-  await expect(versions).toContainText(`现金 +${yuan(5)}`)
+  await expectTexts(versions, '第 2 版', '第 1 版', `现金 +${yuan(5)}`)
 })
 
 // 那天有营业时要先日结才能封：照系统的数填上。
@@ -111,8 +99,7 @@ test('封账到一个月前那天，只有下一天能接着封，老板写原�
   // 主按钮写「对完了，封账」或「封账」；不能写成 /封账$/，「去 10-27 撤销封账」的按钮名也以封账结尾。
   const sealButton = page.getByRole('button', { name: /^(对完了，)?封账$/ })
 
-  await login(page, owner.account, owner.password)
-  await page.goto(`/closing?date=${day}`)
+  await loginOwner(page, `/closing?date=${day}`)
   const sealedThrough = page.getByTestId('sealed-through')
   await expect(sealedThrough).toHaveText('还没有封账')
   await fillAsSystem(page, token, day)
@@ -165,20 +152,19 @@ test('无营业日的实点和备注要单独保存，清零可以直接进入�
     const op = request.url().split('/').pop()!
     if (op === 'close_day' || op === 'seal_day') writes.push(op)
   })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/closing?date=${day}`)
-  const cash = page.getByLabel('现金实点金额', { exact: true })
+  await loginOwner(page, `/closing?date=${day}`)
+  const cashInput = page.getByLabel('现金实点金额', { exact: true })
   const note = page.getByLabel('备注', { exact: true })
   const save = page.getByRole('button', { name: '保存日结', exact: true })
   const seal = page.getByRole('button', { name: '封账', exact: true })
   const confirm = page.getByRole('dialog', { name: /^封账到/ })
 
-  await cash.fill('50')
+  await cashInput.fill('50')
   await expect(save).toBeVisible()
   await expect(seal).toHaveCount(0)
   // 无营业又没差额时备注框收起；先在有差额时写下备注，实点改回 0 后备注仍在、仍要先保存。
   await note.fill('有一笔待核对')
-  await cash.fill('0.00')
+  await cashInput.fill('0.00')
   await expect(save).toBeVisible()
   await note.fill('  ')
   await expect(note).toHaveCount(0)
@@ -187,14 +173,13 @@ test('无营业日的实点和备注要单独保存，清零可以直接进入�
   await expect(confirm).toHaveCount(0)
   expect(writes).toEqual([])
 
-  await cash.fill('50')
+  await cashInput.fill('50')
   await note.fill('现场多了 50 元')
   await save.click()
   await expect(page.getByTestId('close-versions')).toContainText('第 1 版')
   await expect(confirm).toHaveCount(0)
   await seal.click()
-  await expect(confirm).toContainText('现金 +¥50')
-  await expect(confirm).toContainText('现场多了 50 元')
+  await expectTexts(confirm, '现金 +¥50', '现场多了 50 元')
   await confirm.getByRole('button', { name: '取消' }).click()
   await expect(confirm).toHaveCount(0)
   expect(writes).toEqual(['close_day'])
@@ -203,14 +188,13 @@ test('无营业日的实点和备注要单独保存，清零可以直接进入�
 test('日结已保存但详情没读到，重试只核对，不重复日结也不弹封账 @closing', async ({ page }) => {
   const { token, today } = await setup()
   const day = addDays(today, -1)
-  await businessYesterday(token, today)
+  await businessYesterday(today)
   const writes: string[] = []
   page.on('request', (request) => {
     const op = request.url().split('/').pop()!
     if (op === 'close_day' || op === 'seal_day') writes.push(op)
   })
-  await login(page, owner.account, owner.password)
-  await page.goto('/closing')
+  await loginOwner(page, '/closing')
   await fillAsSystem(page, token, day)
   const note = page.getByLabel('备注', { exact: true })
   await note.fill('核对实点后保存')

@@ -1,15 +1,22 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { checkoutOrder, createCustomer, createItem, createPosition, openOrder, ownerToken } from './fixtures/seed'
+import { expectTexts, loginOwner, loginRole } from './fixtures/ui'
+import { api, cash, hire, uniquePhone, uniqueSuffix } from './helpers'
 
 // 轮牌用例各建自己的队列和员工，只在自己的队列里操作，放在默认项目运行。
 
 async function makeQueue(size: number) {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const staff = []
   for (let i = 0; i < size; i++) staff.push(await hire('发型师'))
   const queue = await api<{ id: string, name: string }>(token, 'create_rotation_queue', { name: `牌${uniqueSuffix()}`.slice(0, 20) })
   await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: staff.map(s => s.id) })
   return { token, queue, staff }
+}
+
+async function ensurePosition(token: string) {
+  const positions = await api<{ items: { id: string }[] }>(token, 'list_positions', {})
+  return positions.items[0] ?? createPosition(token, '发型师')
 }
 
 function onDuty(page: Page, name: string) {
@@ -23,9 +30,7 @@ async function rowMenu(page: Page, name: string, action: string) {
 
 test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完一轮，每步都留记录', async ({ page }) => {
   const { queue, staff: [a, b, c] } = await makeQueue(3)
-  const desk = await hire('前台')
-  await login(page, desk.account, desk.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginRole(page, '前台', `/rotation?queue=${queue.id}`)
 
   // 先到先排：按到岗顺序上牌。
   for (const s of [a!, b!, c!]) {
@@ -69,11 +74,7 @@ test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完�
   await expect(page.getByTestId('next-up')).toHaveText(c!.name)
 
   const events = page.getByTestId('rotation-events')
-  await expect(events).toContainText(`${c!.name} 休息结束，回到等待`)
-  await expect(events).toContainText(`${b!.name} 被跳过（迟到） · 我 操作`)
-  await expect(events).toContainText(`${c!.name} 临时休息 15 分钟`)
-  await expect(events).toContainText(`${c!.name} 撤销接客，不算一轮`)
-  await expect(events).toContainText(`${a!.name} 轮牌接客`)
+  await expectTexts(events, `${c!.name} 休息结束，回到等待`, `${b!.name} 被跳过（迟到） · 我 操作`, `${c!.name} 临时休息 15 分钟`, `${c!.name} 撤销接客，不算一轮`, `${a!.name} 轮牌接客`)
   // 今天的轮次只记真接了的：撤销掉的点客不算，椅子上的计数跟着。
   const rounds = page.getByTestId('rotation-rounds')
   await expect(rounds.locator('li')).toHaveCount(1)
@@ -85,8 +86,7 @@ test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完�
 test('调整顺序要写原因，盖牌后不能点客、取消盖牌恢复，离岗回到未到岗', async ({ page }) => {
   const { token, queue, staff: [a, b] } = await makeQueue(2)
   for (const s of [a!, b!]) await api(token, 'join_rotation', { queue_id: queue.id, staff_id: s.id })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginOwner(page, `/rotation?queue=${queue.id}`)
 
   await rowMenu(page, b!.name, '调整顺序…')
   const move = page.getByRole('dialog', { name: `调整 ${b!.name} 的顺序`, exact: true })
@@ -115,8 +115,7 @@ test('调整顺序要写原因，盖牌后不能点客、取消盖牌恢复，�
 test('新建队列后接着选成员和默认顺序，名单按顺序列在未到岗里', async ({ page }) => {
   const x = await hire('发型师')
   const y = await hire('发型师')
-  await login(page, owner.account, owner.password)
-  await page.goto('/rotation')
+  await loginOwner(page, '/rotation')
   await page.getByRole('button', { name: '队列设置' }).click()
   await page.getByRole('menuitem', { name: '新建队列…' }).click()
   const name = `牌${uniqueSuffix()}`.slice(0, 20)
@@ -141,9 +140,7 @@ test('新建队列后接着选成员和默认顺序，名单按顺序列在未�
 test('发型师只能看轮牌，不能操作', async ({ page }) => {
   const { token, queue, staff: [a, b] } = await makeQueue(2)
   await api(token, 'join_rotation', { queue_id: queue.id, staff_id: a!.id })
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginRole(page, '发型师', `/rotation?queue=${queue.id}`)
   await expect(onDuty(page, a!.name)).toBeVisible()
   await expect(page.getByTestId('assign-next')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '队列设置' })).toHaveCount(0)
@@ -154,21 +151,16 @@ test('发型师只能看轮牌，不能操作', async ({ page }) => {
 })
 
 test('门店按项目记半轮时，队列设置里能选记半轮的项目，保存后再打开仍是选中的', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const settings = await api<{ business_date: string, settings: { key: string, value: unknown, is_default: boolean }[] }>(token, 'get_settings', {})
   const current = settings.settings.find(s => s.key === 'rotation_half_rule')!
   // 原来是系统默认就恢复成默认（null），不留一条显式覆盖。
   const before = current.is_default ? null : current.value
-  const suffix = uniqueSuffix()
-  const item = await api<{ id: string, name: string }>(token, 'create_item', {
-    name: `半轮项目${suffix}`, kind: 'service', price: '40.00', discountable: true,
-    labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: [], member_prices: []
-  })
+  const item = await createItem(token, { name: `半轮项目${uniqueSuffix()}`, kind: 'service', price: '40.00', member_prices: [] })
   const setRule = (value: unknown) => api(token, 'change_setting', { key: 'rotation_half_rule', value, effective_from: settings.business_date })
   try {
     if (current.value === 'by_item') await setRule('none')
-    await login(page, owner.account, owner.password)
-    await page.goto('/rotation')
+    await loginOwner(page, '/rotation')
     await page.getByRole('button', { name: '队列设置' }).click()
     await expect(page.getByRole('menuitem', { name: '轮牌规则（门店设置）' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '记半轮的项目…' })).toHaveCount(0)
@@ -195,21 +187,18 @@ test('门店按项目记半轮时，队列设置里能选记半轮的项目，�
 test('今天的轮次写出接的是哪位顾客：结账后照样写，点客记在「点」里', async ({ page }) => {
   const { token, queue, staff: [a, b] } = await makeQueue(2)
   for (const s of [a!, b!]) await api(token, 'join_rotation', { queue_id: queue.id, staff_id: s.id })
-  const positions = await api<{ items: { id: string }[] }>(token, 'list_positions', {})
-  const position = positions.items[0] ?? await api<{ id: string }>(token, 'create_position', { name: '发型师' })
-  const item = await api<{ id: string, name: string }>(token, 'create_item', { name: `轮次剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true }], level_prices: [] })
+  const position = await ensurePosition(token)
+  const item = await createItem(token, { name: `轮次剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', positionId: position.id })
   const customerName = `轮次客${uniqueSuffix()}`.slice(0, 12)
-  const customer = await api<{ customer: { id: string } }>(token, 'create_customer', { name: customerName, phone: uniquePhone() })
-  const order = await api<{ id: string, net: string }>(token, 'open_order', { customer_id: customer.customer.id, gender: 'female', designated: true, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: b!.id }] }] })
+  const customer = await createCustomer(token, customerName, { phone: uniquePhone() })
+  const order = await openOrder(token, { customerId: customer.id, designated: true, itemId: item.id, staffId: b!.id })
   await api(token, 'assign_turn', { queue_id: queue.id, staff_id: b!.id, designated: true, order_id: order.id })
-  await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }] })
+  await checkoutOrder(token, order.id, cash(order.net))
 
-  await login(page, owner.account, owner.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginOwner(page, `/rotation?queue=${queue.id}`)
   const rounds = page.getByTestId('rotation-rounds')
   await expect(rounds.locator('li')).toHaveCount(1)
-  await expect(rounds).toContainText(`${b!.name} 接 ${customerName}`)
-  await expect(rounds).toContainText(item.name)
+  await expectTexts(rounds, `${b!.name} 接 ${customerName}`, item.name)
   await expect(onDuty(page, b!.name)).toContainText('今天 1 位 · 点 1')
   await expect(onDuty(page, b!.name)).toContainText('在等')
   // 点顾客名弹小卡片。
@@ -221,7 +210,7 @@ test('首单换人后只数仍在做的点客，撤销这段服务不抹掉上�
   const { token, queue, staff: [a, b] } = await makeQueue(2)
   const turn = { queue_id: queue.id, staff_id: a!.id }
   await api(token, 'join_rotation', turn)
-  const position = await api<{ id: string }>(token, 'create_position', { name: `换人岗位${uniqueSuffix()}` })
+  const position = await createPosition(token, `换人岗位${uniqueSuffix()}`)
   const item = await api<{ id: string }>(token, 'create_item', {
     name: `换人剪${uniqueSuffix()}`, kind: 'service', price: '60.00', discountable: true,
     labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true, share_percent: 100 }], level_prices: [], member_prices: []
@@ -233,15 +222,14 @@ test('首单换人后只数仍在做的点客，撤销这段服务不抹掉上�
     await api(token, 'assign_turn', { ...turn, designated, order_id: order.id })
     return order
   }
-  const pay = (order: { id: string, net: string }) => api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }] })
+  const pay = (order: { id: string, net: string }) => checkoutOrder(token, order.id, cash(order.net))
   await pay(await assign(false))
   const main = await assign(false)
   const extra = await assign(true)
   await api(token, 'set_order_item_staff', { order_id: main.id, order_item_id: main.items[0]!.id, staff: [{ slot: 1, staff_id: b!.id }] })
   await pay(main)
 
-  await login(page, owner.account, owner.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginOwner(page, `/rotation?queue=${queue.id}`)
   const row = onDuty(page, a!.name)
   const rounds = page.getByTestId('rotation-rounds').locator('li')
   await expect(row).toHaveAttribute('data-status', 'serving')
@@ -257,9 +245,7 @@ test('首单换人后只数仍在做的点客，撤销这段服务不抹掉上�
 
 test('在做的人也能接点他的客：位置不动、记另有几位点客，撤销时整段服务一起撤', async ({ page }) => {
   const { queue, staff: [a, b] } = await makeQueue(2)
-  const desk = await hire('前台')
-  await login(page, desk.account, desk.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginRole(page, '前台', `/rotation?queue=${queue.id}`)
   for (const s of [a!, b!]) {
     await page.getByTestId('off-duty').locator(`li[data-staff="${s.name}"]`).getByRole('button', { name: '到岗' }).click()
     await expect(onDuty(page, s.name)).toBeVisible()
@@ -289,14 +275,11 @@ test('轮到谁听后端的：有约占着的人跳过；在忙也轮到的写�
   const now = Date.now()
   await api(token, 'create_block', { staff_id: a!.id, starts_at: new Date(now).toISOString(), ends_at: new Date(now + 60 * 60_000).toISOString() })
   // 乙手上有一张没结账的单（没上牌接客）：照样轮到他，由前台决定。
-  const positions = await api<{ items: { id: string }[] }>(token, 'list_positions', {})
-  const position = positions.items[0] ?? await api<{ id: string }>(token, 'create_position', { name: '发型师' })
-  const item = await api<{ id: string }>(token, 'create_item', { name: `在忙剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [{ position_id: position.id, required: true }], level_prices: [] })
+  const position = await ensurePosition(token)
+  const item = await createItem(token, { name: `在忙剪${uniqueSuffix()}`.slice(0, 12), price: '60.00', positionId: position.id })
   await api(token, 'open_order', { gender: 'female', designated: false, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: b!.id }] }] })
 
-  const desk = await hire('前台')
-  await login(page, desk.account, desk.password)
-  await page.goto(`/rotation?queue=${queue.id}`)
+  await loginRole(page, '前台', `/rotation?queue=${queue.id}`)
   await expect(page.getByTestId('next-up')).toHaveText(b!.name)
   await expect(onDuty(page, b!.name).getByTestId('staff-status')).toHaveText('轮到·在忙')
   await expect(onDuty(page, a!.name).getByTestId('staff-status')).toHaveText(/^\d{2}:\d{2} 有约$/)

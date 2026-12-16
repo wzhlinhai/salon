@@ -1,5 +1,5 @@
-import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
+import { aiPanel, minutesAgo, mockAiConversation, mockAiMessage } from './fixtures/aiMock'
 import { hire, login } from './helpers'
 
 // 员工对话每一轮的调用过程（工单 #639）：AI 面板右上角打开，展开一轮看工具调用。
@@ -7,24 +7,18 @@ import { hire, login } from './helpers'
 
 const conversationID = '00000000-0000-4000-8000-00000000c639'
 
-// 面板里的对话和调用过程都用模拟的：调用过程要真模型跑过才有，e2e 不调模型。
-async function mockConversation(page: Page) {
-  const now = Date.now()
-  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
-  await page.route('**/api/ops/list_ai_conversations', route => route.fulfill({
-    json: { conversations: [{ id: conversationID, title: '今天实收多少', archived: false, updated_at: at(1) }] }
-  }))
-  await page.route('**/api/ops/get_ai_conversation', route => route.fulfill({
-    json: {
-      id: conversationID, title: '今天实收多少', archived: false, pending: false,
-      messages: [
-        { id: 'm1', role: 'user', content: '今天实收多少', editing: null, created_at: at(2), drafts: [], failed: false, analyses: [] },
-        { id: 'm2', role: 'assistant', content: '今天实收 1288 元。', editing: null, created_at: at(1), drafts: [], failed: false, analyses: [] }
-      ]
-    }
-  }))
-  const turn = { id: 't2', started_at: at(2), ok: true, failure: null, expired: false, duration_ms: 3200, first_reply_ms: 900, model_calls: 3, tool_calls: 2, failed_tool_calls: 1 }
-  const expired = { id: 't1', started_at: at(60 * 24 * 8), ok: true, failure: null, expired: true, duration_ms: 2100, first_reply_ms: 700, model_calls: 2, tool_calls: null, failed_tool_calls: null }
+test('打开这一轮的调用过程：看到工具调用，失败的标出，参数默认折叠；过期的说已过期', async ({ page }) => {
+  const stylist = await hire('发型师')
+  await mockAiConversation(page, {
+    id: conversationID,
+    title: '今天实收多少',
+    messages: [
+      mockAiMessage('user', '今天实收多少', { id: 'm1', created_at: minutesAgo(2) }),
+      mockAiMessage('assistant', '今天实收 1288 元。', { id: 'm2', created_at: minutesAgo(1) })
+    ]
+  })
+  const turn = { id: 't2', started_at: minutesAgo(2), ok: true, failure: null, expired: false, duration_ms: 3200, first_reply_ms: 900, model_calls: 3, tool_calls: 2, failed_tool_calls: 1 }
+  const expired = { id: 't1', started_at: minutesAgo(60 * 24 * 8), ok: true, failure: null, expired: true, duration_ms: 2100, first_reply_ms: 700, model_calls: 2, tool_calls: null, failed_tool_calls: null }
   const turnBodies: Record<string, unknown>[] = []
   await page.route('**/api/ops/list_ai_chat_turns', route => route.fulfill({ json: { turns: [expired, turn] } }))
   await page.route('**/api/ops/get_ai_chat_turn', (route) => {
@@ -41,15 +35,10 @@ async function mockConversation(page: Page) {
       }
     })
   })
-  return { turnBodies }
-}
 
-test('打开这一轮的调用过程：看到工具调用，失败的标出，参数默认折叠；过期的说已过期', async ({ page }) => {
-  const stylist = await hire('发型师')
-  const { turnBodies } = await mockConversation(page)
   await login(page, stylist.account, stylist.password)
   await page.getByTestId('ai-fab').click()
-  const panel = page.getByRole('dialog', { name: '问 AI' })
+  const panel = aiPanel(page)
   await expect(panel.getByTestId('ai-trace-open')).toHaveCount(0)
   await panel.getByTestId('ai-history-trigger').click()
   await page.getByTestId('ai-history-item').filter({ hasText: '今天实收多少' }).locator('button').first().click()

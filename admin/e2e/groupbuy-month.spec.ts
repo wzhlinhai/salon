@@ -1,30 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { api, apiLogin, hire, login, owner, uniqueSuffix } from './helpers'
+import { createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
+import { loginAs, loginOwner } from './fixtures/ui'
+import { api, uniqueSuffix } from './helpers'
 import { yuan } from '../app/utils/money'
 
 async function seed() {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const settings = await api<{ business_date: string }>(token, 'get_settings', {})
-  const month = settings.business_date.slice(0, 7)
-  const position = await api<{ id: string }>(token, 'create_position', { name: `对账岗位${suffix}` })
-  const staff = await hire('发型师')
-  const item = await api<{ id: string, name: string }>(token, 'create_item', {
-    name: `对账项目${suffix}`,
-    price: '298.00',
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: false }],
-    level_prices: []
-  })
-  const customer = await api<{ customer: { id: string } }>(token, 'create_customer', { name: `对账顾客${suffix}` })
-  const order = await api<{ id: string }>(token, 'open_order', {
-    customer_id: customer.customer.id,
-    gender: 'female',
-    designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
-  })
+  const { token, suffix, staff, item, customer } = await seedShop('对账', { price: '298.00', required: false, withPhone: false })
+  const month = (await getBusinessDate(token)).slice(0, 7)
+  const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })
   const deal = await api<{ id: string }>(token, 'create_groupbuy_deal', {
     platform: 'meituan', name: `对账券${suffix}`, purchase_price: '99.00', item_id: item.id
   })
@@ -50,8 +33,7 @@ test('团购对账显示核销分类并录入结算 @groupbuy-month', async ({ p
     unlinked: { count: number, purchase_total: string }
     unlinked_no_deal: number
   }>(token, 'get_groupbuy_month', { platform: 'meituan', month })
-  await login(page, owner.account, owner.password)
-  await page.goto('/groupbuy-month')
+  await loginOwner(page, '/groupbuy-month')
   await page.getByLabel('结算月').fill(month)
   await expect(page.getByTestId('redeemed-count')).toHaveText(String(expected.redeemed_count))
   await expect(page.getByTestId('purchase-total')).toHaveText(yuan(expected.purchase_total))
@@ -73,20 +55,10 @@ test('团购对账显示核销分类并录入结算 @groupbuy-month', async ({ p
 })
 
 test('没有日报权限的员工看不到结算录入', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix()
-  const role = await api<{ id: string }>(token, 'create_role', {
-    name: `对账员${suffix}`,
-    permissions: [{ permission: 'report.view' }]
-  })
-  const staff = await api<{ id: string, name: string }>(token, 'create_staff', {
-    name: `对账员${suffix}`, number: suffix, role_ids: [role.id]
-  })
-  const account = `month-${suffix}`
-  const password = `password-${suffix}`
-  await api(token, 'set_staff_login', { staff_id: staff.id, login_account: account, password })
-  await login(page, account, password)
-  await page.goto('/groupbuy-month')
+  const staff = await createRoleUser(token, `对账员${suffix}`, 'month', suffix, [{ permission: 'report.view' }])
+  await loginAs(page, staff, '/groupbuy-month')
   await expect(page).toHaveURL('/groupbuy-month')
   await expect(page.getByRole('heading', { name: '团购对账', exact: true })).toBeVisible()
   await expect(page.getByLabel('平台')).toBeVisible()

@@ -1,6 +1,8 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
-import { api, apiLogin, hire, login, owner } from './helpers'
+import { getBusinessDate, ownerToken } from './fixtures/seed'
+import { loginOwner } from './fixtures/ui'
+import { hire, login } from './helpers'
 
 test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移到左边缘临时浮出', async ({ page }) => {
   const iconifyRequests: string[] = []
@@ -8,7 +10,7 @@ test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移
     if (/iconify/.test(new URL(request.url()).hostname)) iconifyRequests.push(request.url())
   })
   await page.setViewportSize({ width: 1024, height: 768 })
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
 
   const navLinks = page.locator('[data-testid="sidebar-nav"] a')
   // 侧栏每项一个 Lucide 线条图标（DESIGN.md 图标一节），图标随包发布，渲染出带路径的 svg。
@@ -41,8 +43,7 @@ test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移
 
 test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ page }) => {
   const front = await hire('前台')
-  const token = await apiLogin(owner.account, owner.password)
-  const settings = await api<{ business_date: string }>(token, 'get_settings', {})
+  const businessDate = await getBusinessDate(await ownerToken())
   await login(page, front.account, front.password)
 
   await page.getByTestId('personal-menu').click()
@@ -53,7 +54,7 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   await page.getByRole('menuitem', { name: '我的考勤' }).click()
   const dialog = page.getByRole('dialog', { name: '我的考勤' })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByText(settings.business_date)).toBeVisible()
+  await expect(dialog.getByText(businessDate)).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
 
@@ -67,7 +68,7 @@ test('页面骨架：后台页顶上插画加标题，工作台页不放插画�
   // 要把侧栏每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   await expect(page.getByTestId('page-header')).toBeHidden()
   const main = page.locator('#main')
   const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
@@ -137,7 +138,7 @@ test('页面骨架：后台页顶上插画加标题，工作台页不放插画�
 
 test('侧栏配置类分组默认收起，当前页所在组展开，点组名切换并记住', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   await page.evaluate(() => localStorage.removeItem('salon-nav-folded'))
   await page.goto('/staff')
   const nav = page.getByTestId('sidebar-nav')
@@ -174,7 +175,7 @@ test('侧栏配置类分组默认收起，当前页所在组展开，点组名�
 
 test('侧栏头部和顶栏在同一条水平线上，收起后彻底隐藏且展开按钮在顶栏最左边', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 })
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   const toggle = page.getByTestId('sidebar-collapse')
   const crumb = page.getByTestId('main-panel').locator('p').first()
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
@@ -205,8 +206,7 @@ test('侧栏头部和顶栏在同一条水平线上，收起后彻底隐藏且�
 
 test('问 AI 窄屏在顶栏、大屏在右下角，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await login(page, owner.account, owner.password)
-  await page.goto('/cashier')
+  await loginOwner(page, '/cashier')
   await expect(page.getByRole('main')).toHaveCount(1)
   await expect(page.getByRole('main')).toContainText('收银')
   const fab = page.getByTestId('ai-fab')
@@ -257,7 +257,7 @@ test.describe('窄屏触控', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
   test('问 AI 不截走小票设置、AI 设置和角色权限右侧的点按', async ({ page }) => {
-    await login(page, owner.account, owner.password)
+    await loginOwner(page)
 
     async function tapEditor(button: Locator, title: string) {
       await expect(button).toBeVisible()
@@ -286,7 +286,7 @@ test('首页和带页头按钮的页面之间来回切，不出未处理的错�
   // 首页不画页头；页头里的 #title-actions 被拆掉时，旧页面传送过去的按钮一更新就报错（开发模式会弹错误层挡住页面）。
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   const nav = page.getByRole('navigation').first()
   for (let i = 0; i < 6; i++) {
     for (const [name, path] of [['收银', '/cashier'], ['首页', '/'], ['轮牌', '/rotation'], ['首页', '/']] as const) {

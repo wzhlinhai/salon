@@ -1,0 +1,137 @@
+import type { Locator, Page, Route } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { hire, login, owner } from '../helpers'
+
+export async function loginAs(page: Page, user: { account: string, password: string }, path?: string) {
+  await login(page, user.account, user.password)
+  if (path) await page.goto(path)
+}
+
+export function loginOwner(page: Page, path?: string) {
+  return loginAs(page, owner, path)
+}
+
+export async function loginRole(page: Page, roleName: string, path?: string) {
+  const user = await hire(roleName)
+  await loginAs(page, user, path)
+  return user
+}
+
+// 在页面内退出并换人登录，不整页刷新。
+export async function switchUser(page: Page, account: string, password: string) {
+  await page.getByTestId('personal-menu').click()
+  await page.getByRole('menuitem', { name: '退出登录' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await page.getByLabel('账号').fill(account)
+  await page.getByLabel('密码').fill(password)
+  await page.getByRole('button', { name: '登录' }).click()
+  await page.getByTestId('home-greeting').waitFor()
+}
+
+export async function choose(page: Page, scope: Page | Locator, label: string, option: string | RegExp) {
+  await scope.getByRole('combobox', { name: label, exact: true }).click()
+  await page.getByRole('option', typeof option === 'string' ? { name: option, exact: true } : { name: option }).click()
+}
+
+export async function expectTexts(locator: Locator, ...texts: (string | RegExp)[]) {
+  for (const text of texts) await expect(locator).toContainText(text)
+}
+
+export async function pickItem(page: Page, dialog: Locator, itemName: string) {
+  await dialog.getByTestId('item-picker-trigger').click()
+  const picker = page.getByTestId('item-picker')
+  await picker.getByPlaceholder('项目名').fill(itemName)
+  await picker.getByRole('button', { name: new RegExp(itemName) }).click()
+  await expect(picker.getByRole('button', { name: new RegExp(itemName) })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await expect(picker).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator(`[data-testid="order-item-row"][data-item="${itemName}"]`)).toBeVisible()
+}
+
+export async function stubPrint(page: Page) {
+  await page.addInitScript(() => {
+    window.print = () => {}
+  })
+}
+
+export function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+export interface HoldOpOptions {
+  times?: number
+  once?: boolean
+  match?: (body: Record<string, unknown>, route: Route) => boolean
+  afterFetch?: boolean
+  reply?: { status?: number, json?: object, body?: string, contentType?: string }
+  abort?: boolean | string
+}
+
+// 扣住指定业务操作的请求或响应，由调用方决定放行时机。
+export async function holdOp(page: Page, operation: string, opts: HoldOpOptions = {}) {
+  const ready = deferred()
+  const gate = deferred()
+  const afterFetch = opts.afterFetch ?? true
+  let matched = false
+  await page.route(`**/api/ops/${operation}`, async (route) => {
+    if (opts.once && matched) {
+      await route.continue()
+      return
+    }
+    if (opts.match && !opts.match((route.request().postDataJSON() ?? {}) as Record<string, unknown>, route)) {
+      await route.continue()
+      return
+    }
+    matched = true
+    if (opts.reply || opts.abort || !afterFetch) {
+      ready.resolve()
+      await gate.promise
+      if (opts.reply) await route.fulfill(opts.reply)
+      else if (opts.abort) await route.abort(typeof opts.abort === 'string' ? opts.abort : undefined)
+      else await route.continue()
+      return
+    }
+    const response = await route.fetch()
+    ready.resolve()
+    await gate.promise
+    await route.fulfill({ response })
+  }, opts.times ? { times: opts.times } : undefined)
+  return { ready: ready.promise, release: () => gate.resolve() }
+}
+
+// 放行被扣住的旧响应并等待回调执行完毕，用于验证旧响应被前端丢弃。
+export async function releaseStale(page: Page, operation: string | undefined, gate: { release: () => void }, match?: (body: Record<string, unknown>) => unknown) {
+  const response = operation
+    ? page.waitForResponse(r => r.url().endsWith(`/api/ops/${operation}`) && (!match || Boolean(match((r.request().postDataJSON() ?? {}) as Record<string, unknown>))))
+    : undefined
+  gate.release()
+  if (response) await (await response).finished()
+  // eslint-disable-next-line no-restricted-syntax -- 丢弃旧响应没有可观察的状态变化，等待页面回调执行完毕后再断言。
+  await page.waitForTimeout(500)
+}
+
+export function abortOnce(page: Page, operation: string, errorCode?: string) {
+  return page.route(`**/api/ops/${operation}`, route => route.abort(errorCode), { times: 1 })
+}
+
+export function pushRoute(page: Page, path: string) {
+  return page.evaluate((next) => {
+    window.history.pushState({}, '', next)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, path)
+}
+
+export function addDays(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split('-').map(Number)
+  return new Date(Date.UTC(year!, month! - 1, day! + days)).toISOString().slice(0, 10)
+}
+
+export function previousMonth(month: string): string {
+  const [year, m] = month.split('-').map(Number)
+  return m === 1 ? `${year! - 1}-12` : `${year}-${String(m! - 1).padStart(2, '0')}`
+}

@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
-import { api, apiLogin, login, owner } from './helpers'
+import { expect, test, type Page } from '@playwright/test'
+import { createStaff, ownerToken } from './fixtures/seed'
+import { abortOnce, deferred, holdOp, loginOwner, releaseStale } from './fixtures/ui'
+import { api, uniqueSuffix } from './helpers'
 
 // 员工名册的一行：头像、姓名，下面一句话；按姓名精确找。
 function staffRow(page: Page, name: string) {
@@ -18,28 +19,9 @@ async function profileAction(page: Page, action: string) {
 }
 
 test('员工页迟到的旧列表不覆盖第二次保存', async ({ page }) => {
-  await login(page, owner.account, owner.password)
-  await page.goto('/staff')
+  await loginOwner(page, '/staff')
   await expect(page.getByTestId('staff-row').first()).toBeVisible()
-  let releaseOld!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    releaseOld = resolve
-  })
-  let startedOld!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedOld = resolve
-  })
-  let requests = 0
-  await page.route('**/api/ops/list_staff', async (route) => {
-    if (++requests === 1) {
-      const response = await route.fetch()
-      startedOld()
-      await blocked
-      await route.fulfill({ response })
-    } else {
-      await route.continue()
-    }
-  })
+  const gate = await holdOp(page, 'list_staff', { once: true })
   const first = `第一次${Date.now().toString(36)}`
   const second = `${first}第二次`
 
@@ -53,41 +35,30 @@ test('员工页迟到的旧列表不覆盖第二次保存', async ({ page }) => 
   }
 
   await save(first)
-  await started
+  await gate.ready
   await save(second)
   await expect(page.getByText(second, { exact: true })).toBeVisible()
-  const lateResponse = page.waitForResponse(r => r.url().endsWith('/api/ops/list_staff'))
-  releaseOld()
-  await (await lateResponse).finished()
-  // eslint-disable-next-line no-restricted-syntax -- 旧列表被丢弃后没有可观察的状态变化，响应接收完成也不能确认页面回调已执行。
-  await page.waitForTimeout(500)
+  await releaseStale(page, 'list_staff', gate)
   await expect(page.getByText(second, { exact: true })).toBeVisible()
 })
 
 for (const kind of ['档案', '角色', '账号']) {
   test(`员工${kind}旧保存只刷新详情，不关闭重新打开的窗口`, async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
-    const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-    const a = await api(token, 'create_staff', { name: `员工甲${suffix}`, number: `甲${suffix}`, role_ids: [] })
-    await login(page, owner.account, owner.password)
-    await page.goto(`/staff/${a.id}`)
+    const token = await ownerToken()
+    const suffix = uniqueSuffix()
+    const a = await createStaff(token, `员工甲${suffix}`, `甲${suffix}`)
+    await loginOwner(page, `/staff/${a.id}`)
     await expect(page.getByRole('heading', { level: 1, name: a.name })).toBeVisible()
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let started!: () => void
-    const pending = new Promise<void>((resolve) => {
-      started = resolve
-    })
+    const blocked = deferred()
+    const pending = deferred()
     const op = kind === '档案' ? 'update_staff' : kind === '角色' ? 'set_staff_roles' : 'set_staff_login'
     await page.route(`**/api/ops/${op}`, async (route) => {
       const response = await route.fetch()
       expect(response.ok()).toBe(true)
       // 回包前再改变甲的编号，详情刷新必须读到这个值。
       await api(token, 'update_staff', { staff_id: a.id, name: kind === '档案' ? `${a.name}改` : a.name, number: `刷新${suffix}` })
-      started()
-      await blocked
+      pending.resolve()
+      await blocked.promise
       await route.fulfill({ response })
     })
     const action = kind === '档案' ? '修改档案' : kind === '角色' ? '设置角色' : '登录账号'
@@ -100,14 +71,14 @@ for (const kind of ['档案', '角色', '账号']) {
       await dialog.getByLabel('新密码（至少 8 位）', { exact: true }).fill('guard-password')
     }
     await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await pending
+    await pending.promise
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     // 重新打开同一个窗口：迟到的旧保存只刷新详情，不关它、不报成功。
     await profileAction(page, action)
     await expect(dialog).toBeVisible()
     if (kind === '档案') await dialog.getByLabel('编号', { exact: true }).fill(`新开${suffix}`)
-    release()
+    blocked.resolve()
     await expect(page.getByTestId('staff-fields')).toContainText(`刷新${suffix}`)
     await expect(dialog).toBeVisible()
     if (kind === '档案') await expect(dialog.getByLabel('编号', { exact: true })).toHaveValue(`新开${suffix}`)
@@ -116,20 +87,13 @@ for (const kind of ['档案', '角色', '账号']) {
 }
 
 test('新建员工断网后恢复并可重试', async ({ page }) => {
-  await login(page, owner.account, owner.password)
-  await page.goto('/staff')
+  await loginOwner(page, '/staff')
   await page.getByRole('button', { name: '新建员工', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建员工', exact: true })
   const name = `重试员工${Date.now()}`
   await dialog.getByLabel('姓名', { exact: true }).fill(name)
   await dialog.getByLabel('编号', { exact: true }).fill(`编号${name}`)
-  let abort = true
-  await page.route('**/api/ops/create_staff', async (route) => {
-    if (abort) {
-      abort = false
-      await route.abort()
-    } else await route.continue()
-  })
+  await abortOnce(page, 'create_staff')
   const button = dialog.getByRole('button', { name: '保存', exact: true })
   await button.click()
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
@@ -140,14 +104,8 @@ test('新建员工断网后恢复并可重试', async ({ page }) => {
 })
 
 test('员工名册第一次没读出来时原地给重试，点了就出来', async ({ page }) => {
-  await login(page, owner.account, owner.password)
-  let abort = true
-  await page.route('**/api/ops/list_staff', async (route) => {
-    if (abort) {
-      abort = false
-      await route.abort()
-    } else await route.continue()
-  })
+  await loginOwner(page)
+  await abortOnce(page, 'list_staff')
   await page.goto('/staff')
   const failed = page.getByTestId('load-error')
   await expect(failed).toContainText('员工名册加载失败')
@@ -157,15 +115,10 @@ test('员工名册第一次没读出来时原地给重试，点了就出来', as
 })
 
 test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-  const created = await api<{ id: string, name: string }>(token, 'create_staff', {
-    name: `可约员工${suffix}`,
-    number: suffix,
-    role_ids: []
-  })
-  await login(page, owner.account, owner.password)
-  await page.goto('/staff')
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const created = await createStaff(token, `可约员工${suffix}`, suffix)
+  await loginOwner(page, '/staff')
   const row = staffRow(page, created.name)
   // 不可约时那句话里不写，可约才写「小程序可约」。
   await expect(row).toBeVisible()
@@ -187,13 +140,12 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
 })
 
 test('员工名册默认只列在职，停用的在「已停用」里，可以搜索和恢复', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-  const kept = await api<{ id: string, name: string }>(token, 'create_staff', { name: `在职员工${suffix}`, number: `在${suffix}`, role_ids: [] })
-  const gone = await api<{ id: string, name: string }>(token, 'create_staff', { name: `停用员工${suffix}`, number: `停${suffix}`, role_ids: [] })
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const kept = await createStaff(token, `在职员工${suffix}`, `在${suffix}`)
+  const gone = await createStaff(token, `停用员工${suffix}`, `停${suffix}`)
   await api(token, 'deactivate_staff', { staff_id: gone.id })
-  await login(page, owner.account, owner.password)
-  await page.goto('/staff')
+  await loginOwner(page, '/staff')
 
   await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
   await expect(staffRow(page, kept.name)).toBeVisible()

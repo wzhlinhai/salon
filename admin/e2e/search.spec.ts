@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test'
-import type { Locator, Page } from '@playwright/test'
-import { api, apiLogin, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { createCustomer, createRoleUser, ownerToken } from './fixtures/seed'
+import { deferred, loginAs, loginOwner } from './fixtures/ui'
+import { uniquePhone, uniqueSuffix } from './helpers'
 
 // 用方向键把高亮挪到这一行，停稳了才返回：列表换了内容（进出点名、搜索结果回来）会在下一两帧把高亮放回第一行，
 // 看到高亮立刻按回车，CI 慢的时候会选中第一行（2026-12-12 PR #685 的 CI 碰到过一次）。
@@ -14,14 +15,10 @@ async function highlightByKeys(page: Page, option: Locator) {
 }
 
 test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
+  const token = await ownerToken()
   const phoneNumber = uniquePhone()
-  const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', {
-    name: `搜索顾客${suffix}`,
-    phone: phoneNumber
-  })
-  await login(page, owner.account, owner.password)
+  const customer = await createCustomer(token, `搜索顾客${uniqueSuffix()}`, { phone: phoneNumber })
+  await loginOwner(page)
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
@@ -33,13 +30,13 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
 
   await page.keyboard.press('Control+k')
   await expect(dialog).toBeVisible()
-  await input.fill(created.customer.name)
+  await input.fill(customer.name)
   const found = dialog.getByRole('option').filter({ hasText: phoneNumber })
   // 没有已结订单不代表顾客还没到店。
   await expect(found).toContainText(`${phoneNumber} · 暂无已结订单`)
   await found.click()
-  await expect(page).toHaveURL(new RegExp(`/customers/${created.customer.id}$`))
-  await expect(page.getByTestId('customer-profile').getByRole('heading', { name: created.customer.name, exact: true })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`))
+  await expect(page.getByTestId('customer-profile').getByRole('heading', { name: customer.name, exact: true })).toBeVisible()
 })
 
 async function interceptAi(page: Page) {
@@ -55,17 +52,14 @@ test.describe('手机菜单里的搜索', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
   test('查顾客还没回来时回车不交给 AI，回来后回车打开档案', async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
+    const token = await ownerToken()
     const phone = uniquePhone()
-    const { customer } = await api<{ customer: { id: string } }>(token, 'create_customer', { name: '搜索慢回包', phone })
-    await login(page, owner.account, owner.password)
+    const customer = await createCustomer(token, '搜索慢回包', { phone })
+    await loginOwner(page)
     const sent = await interceptAi(page)
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const blocked = deferred()
     await page.route('**/api/ops/list_customer_overview', async (route) => {
-      if (route.request().postDataJSON().query === phone) await blocked
+      if (route.request().postDataJSON().query === phone) await blocked.promise
       await route.continue()
     })
     await page.getByRole('button', { name: '打开侧边栏' }).tap()
@@ -82,7 +76,7 @@ test.describe('手机菜单里的搜索', () => {
       await expect(input).toHaveValue(phone)
       await expect(input).toBeFocused()
     } finally {
-      release()
+      blocked.resolve()
     }
     const result = search.getByRole('option').filter({ hasText: phone })
     await expect(result).toHaveAttribute('data-highlighted', '')
@@ -94,7 +88,7 @@ test.describe('手机菜单里的搜索', () => {
 })
 
 test('搜索失败、查无匹配和改词后回车不发消息，Tab 到问 AI 后回车才发送', async ({ page }) => {
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   const sent = await interceptAi(page)
   await page.route('**/api/ops/list_customer_overview', route => route.request().postDataJSON().query === '查找失败甲'
     ? route.fulfill({ status: 503, json: { detail: '查找失败' } })
@@ -127,23 +121,16 @@ test('搜索失败、查无匹配和改词后回车不发消息，Tab 到问 AI 
 })
 
 test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix()
-  const role = await api<{ id: string }>(token, 'create_role', {
-    name: `只打卡${suffix}`,
-    permissions: [{ permission: 'attendance.clock' }]
-  })
-  const staff = await api<{ id: string }>(token, 'create_staff', { name: `只打卡${suffix}`, number: suffix, role_ids: [role.id] })
-  const account = `search-${suffix}`
-  const password = `password-${suffix}`
-  await api(token, 'set_staff_login', { staff_id: staff.id, login_account: account, password })
+  const staff = await createRoleUser(token, `只打卡${suffix}`, 'search', suffix, [{ permission: 'attendance.clock' }])
   const searched: string[] = []
   page.on('request', (request) => {
     if (request.url().includes('/api/ops/list_customer_overview')) searched.push(request.url())
   })
   // 用假时钟把 300ms 防抖直接跑过去，不靠固定等待。
   await page.clock.install()
-  await login(page, account, password)
+  await loginAs(page, staff)
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
@@ -159,21 +146,20 @@ test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
 })
 
 test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
+  const token = await ownerToken()
   const phoneNumber = uniquePhone()
-  const created = await api<{ customer: { name: string } }>(token, 'create_customer', { name: `换词顾客${suffix}`, phone: phoneNumber })
+  const customer = await createCustomer(token, `换词顾客${uniqueSuffix()}`, { phone: phoneNumber })
   // 第二个词的顾客查询故意拖慢，旧结果若没清掉就会留在列表里。
   let slow = false
   await page.route('**/api/ops/list_customer_overview', async (route) => {
     if (slow) await new Promise(resolve => setTimeout(resolve, 3000))
     await route.continue()
   })
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
-  await input.fill(created.customer.name)
+  await input.fill(customer.name)
   const option = dialog.getByRole('option').filter({ hasText: phoneNumber })
   await expect(option).toBeVisible()
   slow = true
@@ -183,11 +169,11 @@ test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) =>
 })
 
 test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地新建，建好接着开单', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix()
   const number = uniquePhone()
-  const created = await api<{ customer: { name: string } }>(token, 'create_customer', { name: `直做顾客${suffix}`, phone: number })
-  await login(page, owner.account, owner.password)
+  const customer = await createCustomer(token, `直做顾客${suffix}`, { phone: number })
+  await loginOwner(page)
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
@@ -196,10 +182,10 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
   await input.fill(`${number.slice(0, 3)} ${number.slice(3, 7)} ${number.slice(7)}`)
   await expect(dialog.getByRole('option').filter({ hasText: number })).toBeVisible()
   await expect(dialog.getByRole('option', { name: /新建顾客/ })).toHaveCount(0)
-  await dialog.getByRole('option', { name: `给${created.customer.name}开单` }).click()
+  await dialog.getByRole('option', { name: `给${customer.name}开单` }).click()
   await expect(page).toHaveURL(/\/cashier/)
   const order = page.getByRole('dialog', { name: '开单' })
-  await expect(order).toContainText(created.customer.name)
+  await expect(order).toContainText(customer.name)
   await order.getByRole('button', { name: '取消', exact: true }).click()
 
   // 没见过的手机号：最后一行「用这个号新建」，弹窗带着号码，只问怎么称呼。
@@ -216,15 +202,16 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
 })
 
 test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人让你点名，给点到的那位开单、约时间，退回来搜索词还在', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix().slice(-6)
   const people: { id: string, name: string, phone: string }[] = []
   for (const name of [`点名甲${suffix}`, `点名乙${suffix}`]) {
-    const res = await api<{ customer: { id: string, name: string, phone: string } }>(token, 'create_customer', { name, phone: uniquePhone() })
-    people.push(res.customer)
+    const phone = uniquePhone()
+    const created = await createCustomer(token, name, { phone })
+    people.push({ id: created.id, name: created.name, phone })
   }
   const chosen = people[1]!
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
@@ -277,7 +264,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
 })
 
 test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的名单照样能找', async ({ page }) => {
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   const dialog = page.getByRole('dialog', { name: '搜索' })
   const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
   await page.keyboard.press('Control+k')

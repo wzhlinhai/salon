@@ -1,26 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
-import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { checkoutOrder, createCustomer, openOrder, seedShop, seedValueCard } from './fixtures/seed'
+import { expectTexts, loginAs, loginOwner } from './fixtures/ui'
+import { cash, hire, owner } from './helpers'
 
 // 售后页：看板三列，办售后从原单开始，批准、拒绝在详情侧滑里做。
 type Order = { id: string, net: string, business_date: string, opened_at: string }
 
 async function seed(payments: (order: Order, card: { id: string }) => object[]) {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `售后岗位${suffix}` })
-  const staff = await hire('发型师')
-  const item = await api<{ id: string, name: string }>(token, 'create_item', {
-    name: `售后项目${suffix}`, price: '88.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }], level_prices: []
-  })
-  const { customer } = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', { name: `售后顾客${suffix}`, phone: uniquePhone() })
-  const type = await api<{ id: string, name: string }>(token, 'create_card_type', { name: `售后卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
-  const card = await api<{ id: string }>(token, 'open_card', { customer_id: customer.id, card_type_id: type.id, principal: '100.00', bonus: '0.00', sales_staff_ids: [staff.id], payments: cash('100.00') })
-  const order = await api<Order>(token, 'open_order', {
-    customer_id: customer.id, gender: 'female', designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
-  })
-  await api(token, 'checkout_orders', { orders: [{ order_id: order.id, payments: payments(order, card) }] })
+  const { token, suffix, customer, item, staff } = await seedShop('售后')
+  const { cardType: type, card } = await seedValueCard(token, { name: `售后卡${suffix}`, customerId: customer.id, staffId: staff.id })
+  const order = await openOrder<Order>(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })
+  await checkoutOrder(token, order.id, payments(order, card))
   return { token, customer, item, card, type, order, staff }
 }
 
@@ -42,18 +32,16 @@ for (const role of ['老板', '店长']) {
       ['未识别顾客', staff, undefined],
       ['未识别顾客', colleague, undefined]
     ] as const) {
-      const c = await api<{ customer: { id: string } }>(token, 'create_customer', phone ? { name, phone } : {})
-      const other = await api<Order>(token, 'open_order', {
-        customer_id: c.customer.id, gender: 'female', designated: false,
-        items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: worker.id }] }]
-      })
-      await api(token, 'checkout_orders', { orders: [{ order_id: other.id, payments: cash(other.net) }] })
+      const c = phone
+        ? await createCustomer(token, name, { phone })
+        : await createCustomer(token)
+      const other = await openOrder<Order>(token, { customerId: c.id, itemId: item.id, staffId: worker.id })
+      await checkoutOrder(token, other.id, cash(other.net))
       rows.push({ order: other, name, staff: worker })
     }
     const user = role === '老板' ? owner : await hire('店长')
     if (role === '店长') await page.setViewportSize({ width: 390, height: 844 })
-    await login(page, user.account, user.password)
-    await page.goto('/aftersales')
+    await loginAs(page, user, '/aftersales')
     await page.getByTestId('aftersale-new').click()
     const dialog = page.getByRole('dialog', { name: '新建售后单' })
     const strip = dialog.getByTestId('aftersale-order-strip')
@@ -65,8 +53,7 @@ for (const role of ['老板', '店长']) {
       await expect(pair).toHaveCount(2)
       const option = pair.filter({ hasText: receipt })
       await expect(option).toHaveAccessibleName(new RegExp(receipt))
-      await expect(option).toContainText(row.staff.name)
-      await expect(option).toContainText(`${clock} 开单`)
+      await expectTexts(option, row.staff.name, `${clock} 开单`)
       expect(await option.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
       const [lookup] = await Promise.all([
         page.waitForRequest(r => r.url().endsWith('/api/ops/get_order_refundable')),
@@ -83,9 +70,8 @@ for (const role of ['老板', '店长']) {
 }
 
 test('部分退款：从原单办起，批准后挪到已批准', async ({ page }) => {
-  const { customer, item } = await seed(order => [{ method: 'cash', amount: order.net }])
-  await login(page, owner.account, owner.password)
-  await page.goto('/aftersales')
+  const { customer, item } = await seed(order => cash(order.net))
+  await loginOwner(page, '/aftersales')
   await page.getByTestId('aftersale-new').click()
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
   await dialog.getByRole('combobox', { name: '原单' }).click()
@@ -105,8 +91,7 @@ test('部分退款：从原单办起，批准后挪到已批准', async ({ page 
 
   // 提交后直接滑出详情，卡片在待审批列。
   const card = cardOf(page, 'pending', customer.name)
-  await expect(card).toContainText('部分退款')
-  await expect(card).toContainText('退 ¥30')
+  await expectTexts(card, '部分退款', '退 ¥30')
   const detail = page.getByTestId('aftersale-detail')
   await expect(detail).toHaveAttribute('data-status', 'pending')
   await expect(detail.getByTestId('detail-refund-line')).toHaveText([/现金\s*¥30/])
@@ -122,9 +107,8 @@ test('部分退款：从原单办起，批准后挪到已批准', async ({ page 
 
 test('全额退款先按原单填好卡本金和现金；拒绝写原因', async ({ page }) => {
   const { customer, order, type } = await seed((o, card) => [{ method: 'cash', amount: '38.00' }, { method: 'card', amount: '50.00', card_id: card.id }])
-  await login(page, owner.account, owner.password)
   // 从别处带着原单进来：网址 ?order= 直接选好那一单。
-  await page.goto(`/aftersales?order=${order.id}`)
+  await loginOwner(page, `/aftersales?order=${order.id}`)
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
   await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await dialog.getByRole('radio', { name: '全额退款' }).click()
@@ -159,9 +143,8 @@ test('全额退款先按原单填好卡本金和现金；拒绝写原因', async
 })
 
 test('弹窗关掉再开仍能挑原单；修补单不填退款，批准后写批准了修补', async ({ page }) => {
-  const { customer, item } = await seed(order => [{ method: 'cash', amount: order.net }])
-  await login(page, owner.account, owner.password)
-  await page.goto('/aftersales')
+  const { customer, item } = await seed(order => cash(order.net))
+  await loginOwner(page, '/aftersales')
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
   await page.getByTestId('aftersale-new').click()
   await expect(dialog.getByRole('combobox', { name: '原单' })).toBeVisible()

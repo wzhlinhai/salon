@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { login, owner } from './helpers'
+import { loginOwner } from './fixtures/ui'
 
 // 骨架第 5 步 5b：首页「今日回访」，复制话术，标已回访（选顾客的反应，工单 #421）或跳过，处理完的收起来。
 
@@ -34,8 +34,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
     return route.fulfill({ json: body })
   })
 
-  await login(page, owner.account, owner.password)
-  await page.goto('/')
+  await loginOwner(page, '/')
   const card = page.getByTestId('home-revisits')
   await expect(card.locator('[data-revisit]')).toHaveCount(3)
   const first = card.locator(`[data-revisit="${ids.card}"]`)
@@ -79,8 +78,7 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
     return route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '这条回访已经处理过' } })
   })
 
-  await login(page, owner.account, owner.password)
-  await page.goto('/')
+  await loginOwner(page, '/')
   const card = page.getByTestId('home-revisits')
   await card.locator(`[data-revisit="${ids.card}"]`).getByRole('button', { name: '跳过' }).click()
   await expect(page.getByText('这条回访已经处理过', { exact: true })).toBeVisible()
@@ -90,7 +88,7 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
 
 test('今天没有分到回访时，首页不出这一块', async ({ page }) => {
   await serve(page, [])
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   const listed = page.waitForResponse('**/api/ops/list_my_revisits')
   await page.goto('/')
   await listed

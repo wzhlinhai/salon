@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, apiLogin, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { checkoutOrder, createCustomer, createItem, createPosition, createStaff, openOrder, ownerToken } from './fixtures/seed'
+import { api, cash, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 const output = process.env.SCREENSHOTS_DIR
 test.skip(!output, 'SCREENSHOTS_DIR not set')
@@ -15,14 +16,7 @@ async function ensureStaff(token: string, roleName: string, name: string) {
   const role = roles.roles.find(row => row.name === roleName)
   if (!role) throw new Error(`no role ${roleName}`)
   const list = await api<{ staff: { id: string, name: string }[] }>(token, 'list_staff', {})
-  let staff = list.staff.find(row => row.name === name)
-  if (!staff) {
-    staff = await api<{ id: string, name: string }>(token, 'create_staff', {
-      name,
-      number: `S${uniqueSuffix()}`,
-      role_ids: [role.id]
-    })
-  }
+  const staff = list.staff.find(row => row.name === name) ?? await createStaff(token, name, `S${uniqueSuffix()}`, [role.id])
   const suffix = uniqueSuffix()
   const account = `shot-${suffix}`
   const password = `password-${suffix}`
@@ -32,24 +26,12 @@ async function ensureStaff(token: string, roleName: string, name: string) {
 
 async function ensurePosition(token: string) {
   const list = await api<{ items: { id: string, name: string }[] }>(token, 'list_positions', {})
-  const existing = list.items.find(row => row.name === '发型师')
-  if (existing) return existing
-  return api<{ id: string, name: string }>(token, 'create_position', { name: '发型师' })
+  return list.items.find(row => row.name === '发型师') ?? createPosition(token, '发型师')
 }
 
-async function ensureItem(token: string, positionID: string, name: string, price: string) {
+async function ensureItem(token: string, positionId: string, name: string, price: string) {
   const list = await api<{ items: { id: string, name: string }[] }>(token, 'list_items', {})
-  const existing = list.items.find(row => row.name === name)
-  if (existing) return existing
-  return api<{ id: string, name: string }>(token, 'create_item', {
-    name,
-    price,
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: positionID, required: true }],
-    level_prices: []
-  })
+  return list.items.find(row => row.name === name) ?? createItem(token, { name, price, positionId })
 }
 
 async function ensureCustomer(token: string, name: string) {
@@ -58,29 +40,19 @@ async function ensureCustomer(token: string, name: string) {
     include_unidentified: false,
     limit: 20
   })
-  const existing = search.items.find(row => row.name === name)
-  if (existing) return existing
-  const created = await api<{ customer: { id: string, name: string } }>(token, 'create_customer', {
-    name,
-    phone: uniquePhone()
-  })
-  return created.customer
+  return search.items.find(row => row.name === name) ?? createCustomer(token, name, { phone: uniquePhone() })
 }
 
-async function openOrder(token: string, customerID: string, stylistID: string, itemIDs: string[]) {
-  return api<{ id: string, net: string }>(token, 'open_order', {
-    customer_id: customerID,
-    gender: 'female',
-    designated: false,
-    items: itemIDs.map(itemID => ({ item_id: itemID, staff: [{ slot: 1, staff_id: stylistID }] }))
+function openMultiOrder(token: string, customerId: string, stylistId: string, itemIDs: string[]) {
+  return openOrder(token, {
+    customerId,
+    items: itemIDs.map(itemID => ({ item_id: itemID, staff: [{ slot: 1, staff_id: stylistId }] }))
   })
 }
 
-async function checkout(token: string, customerID: string, stylistID: string, itemIDs: string[]) {
-  const order = await openOrder(token, customerID, stylistID, itemIDs)
-  await api(token, 'checkout_orders', {
-    orders: [{ order_id: order.id, payments: [{ method: 'cash', amount: order.net }] }]
-  })
+async function checkout(token: string, customerId: string, stylistId: string, itemIDs: string[]) {
+  const order = await openMultiOrder(token, customerId, stylistId, itemIDs)
+  await checkoutOrder(token, order.id, cash(order.net))
 }
 
 test('保存各角色和外壳的验收截图', async ({ page }) => {
@@ -105,7 +77,16 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
     }
   }
 
-  const token = await apiLogin(owner.account, owner.password)
+  async function shotCashier(orderId: string, shotName: string) {
+    await page.setViewportSize(sizes[0]!)
+    await page.goto('/cashier')
+    await page.locator(`[data-order-id="${orderId}"]`).click()
+    await expect(page.getByTestId('selected-order')).toContainText('精剪 · 洗剪吹')
+    await expect(page.getByTestId('selected-order')).toContainText('染发')
+    await shot(shotName)
+  }
+
+  const token = await ownerToken()
   const manager = await ensureStaff(token, '店长', '周店长')
   const front = await ensureStaff(token, '前台', '小林')
   const stylist = await ensureStaff(token, '发型师', '阿杰')
@@ -117,13 +98,10 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
 
   await checkout(token, chen.id, stylist.id, [haircut.id])
   await checkout(token, wang.id, stylist.id, [dye.id])
-  const open = await openOrder(token, chen.id, stylist.id, [haircut.id, dye.id])
+  const open = await openMultiOrder(token, chen.id, stylist.id, [haircut.id, dye.id])
 
   await page.setViewportSize(sizes[0]!)
-  await page.goto('/login')
-  await page.getByLabel('账号').fill(owner.account)
-  await page.getByLabel('密码').fill(owner.password)
-  await page.getByRole('button', { name: '登录' }).click()
+  await login(page, owner.account, owner.password)
   await expect(page.getByTestId('next-done')).toHaveText(/¥[1-9]/)
   await expect(page.getByTestId('personal-menu')).toContainText('王老板')
   await shot('home-owner')
@@ -152,41 +130,16 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
   await shot('customers')
 
-  async function loginAs(role: { account: string, password: string }) {
+  for (const [role, name, shotName, ready, withCashier] of [
+    [manager, '周店长', 'home-manager', 'next-done', null],
+    [front, '小林', 'home-front', 'home-next', 'cashier-front'],
+    [stylist, '阿杰', 'home-stylist', 'home-punch', 'cashier-stylist']
+  ] as const) {
     await page.setViewportSize(sizes[0]!)
-    await page.goto('/login')
-    await page.getByLabel('账号').fill(role.account)
-    await page.getByLabel('密码').fill(role.password)
-    await page.getByRole('button', { name: '登录' }).click()
-    await expect(page.getByTestId('home-greeting')).toBeVisible()
+    await login(page, role.account, role.password)
+    await expect(page.getByTestId(ready)).toBeVisible()
+    await expect(page.getByTestId('personal-menu')).toContainText(name)
+    await shot(shotName)
+    if (withCashier) await shotCashier(open.id, withCashier)
   }
-
-  await loginAs(manager)
-  await expect(page.getByTestId('next-done')).toBeVisible()
-  await expect(page.getByTestId('personal-menu')).toContainText('周店长')
-  await shot('home-manager')
-
-  await loginAs(front)
-  await expect(page.getByTestId('home-next')).toBeVisible()
-  await expect(page.getByTestId('personal-menu')).toContainText('小林')
-  await shot('home-front')
-
-  await page.setViewportSize(sizes[0]!)
-  await page.goto('/cashier')
-  await page.locator(`[data-order-id="${open.id}"]`).click()
-  await expect(page.getByTestId('selected-order')).toContainText('精剪 · 洗剪吹')
-  await expect(page.getByTestId('selected-order')).toContainText('染发')
-  await shot('cashier-front')
-
-  await loginAs(stylist)
-  await expect(page.getByTestId('home-punch')).toBeVisible()
-  await expect(page.getByTestId('personal-menu')).toContainText('阿杰')
-  await shot('home-stylist')
-
-  await page.setViewportSize(sizes[0]!)
-  await page.goto('/cashier')
-  await page.locator(`[data-order-id="${open.id}"]`).click()
-  await expect(page.getByTestId('selected-order')).toContainText('精剪 · 洗剪吹')
-  await expect(page.getByTestId('selected-order')).toContainText('染发')
-  await shot('cashier-stylist')
 })

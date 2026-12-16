@@ -1,37 +1,16 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { api, apiLogin, cash, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
+import { checkoutOrder, getBusinessDate, openOrder, seedCheckedOutOrder, seedCountCard, seedValueCard } from './fixtures/seed'
+import { loginOwner, loginRole, previousMonth } from './fixtures/ui'
+import { api, apiLogin, login, owner } from './helpers'
 import type { components } from '../app/utils/api'
 import { yuan } from '../app/utils/money'
 
 async function seedCheckout() {
-  const token = await apiLogin(owner.account, owner.password)
-  const suffix = uniqueSuffix()
-  const position = await api<{ id: string }>(token, 'create_position', { name: `报表岗位${suffix}` })
-  const stylist = await hire('发型师')
-  const item = await api<{ id: string }>(token, 'create_item', {
-    name: `报表项目${suffix}`,
-    price: '66.00',
-    discountable: true,
-    labor_fee_amount: null,
-    labor_fee_percent: null,
-    positions: [{ position_id: position.id, required: true }],
-    level_prices: []
+  const { token, suffix, staff: stylist, customer, item, order } = await seedCheckedOutOrder('报表', {
+    price: '66.00', gender: 'male', method: 'wechat'
   })
-  const created = await api<{ customer: { id: string } }>(token, 'create_customer', {
-    name: `报表顾客${suffix}`,
-    phone: uniquePhone()
-  })
-  const order = await api<{ id: string, net: string }>(token, 'open_order', {
-    customer_id: created.customer.id,
-    gender: 'male',
-    designated: false,
-    items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: stylist.id }] }]
-  })
-  await api(token, 'checkout_orders', {
-    orders: [{ order_id: order.id, payments: [{ method: 'wechat', amount: order.net }] }]
-  })
-  const settings = await api<{ business_date: string }>(token, 'get_settings', {})
-  return { token, suffix, today: settings.business_date, stylist, customerId: created.customer.id, itemId: item.id, itemName: `报表项目${suffix}`, orderId: order.id }
+  const today = await getBusinessDate(token)
+  return { token, suffix, today, stylist, customerId: customer.id, itemId: item.id, itemName: item.name, orderId: order.id }
 }
 
 // 表格里的数换成分（金额）或整数（单数），合计逐列核对用。
@@ -64,8 +43,7 @@ async function expectBriefIsTotal(table: Locator, totalsId: string, col: string)
 
 test('店长从报表入口进营业报表：合计等于各行之和，切按月、超范围有说明', async ({ page }) => {
   const { today } = await seedCheckout()
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
+  const manager = await loginRole(page, '店长')
   await page.getByTestId('sidebar-nav').getByRole('link', { name: '报表' }).click()
   await expect(page).toHaveURL('/reports')
   // 报表首页先用一段话说本月：刚结的账让实收不是零，走势和构成条随之出现。
@@ -84,8 +62,7 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
   await page.keyboard.press('Escape')
   // ‹ 翻到上个整月，› 翻回本月；本月再往后没有数，› 不能点。
   await expect(page.getByTestId('range-later')).toBeDisabled()
-  const [year, month] = today.split('-').map(Number)
-  const lastMonth = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`
+  const lastMonth = previousMonth(today.slice(0, 7))
   await page.getByTestId('range-earlier').click()
   await expect(page).toHaveURL(new RegExp(`from=${lastMonth}-01`))
   await expect(page.getByTestId('range-later')).toBeEnabled()
@@ -117,7 +94,7 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
 })
 
 test('营业报表：只退卡的日子和月份显示负数，跨期抵消也不藏收款列', async ({ page }) => {
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   // 二月底现金开卡，三月先空一天再退卡。退卡只冲减收款方式，不算售后退款。
   const row = (period: string, amount = '0.00', sales = '0.00'): components['schemas']['BusinessReportRow'] => ({
     period, on_site: [{ method: 'cash', label: '现金', amount }], non_site: [],
@@ -150,15 +127,12 @@ test('营业报表：只退卡的日子和月份显示负数，跨期抵消也�
 })
 
 test('店长看员工业绩：每人一行、合计等于各行之和，点一个人看每笔业绩，撤单的冲回记负数', async ({ page }) => {
-  const { today, stylist, itemName, orderId } = await seedCheckout()
+  const { token: ownerToken, today, stylist, itemName, orderId } = await seedCheckout()
   // 撤掉这一单：业绩写一笔冲回，明细里要显示成负数。
-  const ownerToken = await apiLogin(owner.account, owner.password)
   // 撤单授权窗口默认不开（不用授权）；收银用例会临时开 5 分钟，那时得先输密码开窗口，没开就忽略。
   await api(ownerToken, 'open_void_window', { password: owner.password }).catch(() => undefined)
   await api(ownerToken, 'void_order', { order_id: orderId, reason: '报表用例撤单' })
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports')
+  const manager = await loginRole(page, '店长', '/reports')
   await page.getByTestId('report-list').getByRole('link', { name: /员工业绩/ }).click()
   await expect(page).toHaveURL(/\/reports\/staff\?from=/)
   // 员工业绩只按营业日查，没有按日 / 按月切换。
@@ -217,9 +191,7 @@ test('发型师从报表入口只看得到员工业绩，表里只有自己，�
 
 test('店长看项目报表：今天做的项目在表里，合计等于各行之和，只看服务时合计是服务各行相加，只看卖品时它不在', async ({ page }) => {
   const { itemName } = await seedCheckout()
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports')
+  await loginRole(page, '店长', '/reports')
   await page.getByTestId('report-list').getByRole('link', { name: /项目报表/ }).click()
   await expect(page).toHaveURL(/\/reports\/items\?from=/)
 
@@ -246,11 +218,8 @@ test('店长看项目报表：今天做的项目在表里，合计等于各行�
 test('店长看卡项报表：今天开的卡记在它的卡类型下，合计等于各行之和', async ({ page }) => {
   const { token, suffix, customerId, stylist } = await seedCheckout()
   const typeName = `报表卡${suffix}`
-  const type = await api<{ id: string }>(token, 'create_card_type', { name: typeName, kind: 'stored_value', validity_kind: 'none' })
-  await api(token, 'open_card', { customer_id: customerId, card_type_id: type.id, principal: '300.00', bonus: '30.00', sales_staff_ids: [stylist.id], payments: cash('300.00') })
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports/cards')
+  await seedValueCard(token, { name: typeName, customerId, staffId: stylist.id, principal: '300.00', bonus: '30.00' })
+  await loginRole(page, '店长', '/reports/cards')
 
   // 每种卡一行一根条，右边写还剩多少；逐列明细折叠着，对账时展开。
   await expect(page.getByTestId('card-rows').locator(`[data-card-row="${typeName}"]`)).toContainText('剩 ¥330')
@@ -272,13 +241,9 @@ test('店长看卡项报表：今天开的卡记在它的卡类型下，合计�
 test('店长看新客来源：今天第一次结账的顾客算新客；新客来源和欠款对账的合计都等于各行之和', async ({ page }) => {
   const { token, customerId, itemId, stylist } = await seedCheckout()
   // 再结一单挂账，欠款对账就一定有没还清的欠款。
-  const owed = await api<{ id: string, net: string }>(token, 'open_order', {
-    customer_id: customerId, gender: 'male', designated: false, items: [{ item_id: itemId, staff: [{ slot: 1, staff_id: stylist.id }] }]
-  })
-  await api(token, 'checkout_orders', { orders: [{ order_id: owed.id, payments: [{ method: 'debt', amount: owed.net }] }] })
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports/sources')
+  const owed = await openOrder(token, { customerId, gender: 'male', itemId, staffId: stylist.id })
+  await checkoutOrder(token, owed.id, [{ method: 'debt', amount: owed.net }])
+  await loginRole(page, '店长', '/reports/sources')
   const table = page.getByTestId('source-table')
   // 用例造的顾客都没填来源。
   await expect(table.locator('tbody tr[data-source="未填来源"] td[data-col="new_customers"]')).not.toHaveText('0')
@@ -305,11 +270,8 @@ function signedAmount(text: string) {
 
 test('店长看储值余额：今天开的储值卡算进充入，每天期末等于期初加进出，本金和赠送分开看加起来等于合起来', async ({ page }) => {
   const { token, suffix, customerId, stylist, today } = await seedCheckout()
-  const type = await api<{ id: string }>(token, 'create_card_type', { name: `储值报表卡${suffix}`, kind: 'stored_value', validity_kind: 'none' })
-  await api(token, 'open_card', { customer_id: customerId, card_type_id: type.id, principal: '300.00', bonus: '30.00', sales_staff_ids: [stylist.id], payments: cash('300.00') })
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports/stored-value')
+  await seedValueCard(token, { name: `储值报表卡${suffix}`, customerId, staffId: stylist.id, principal: '300.00', bonus: '30.00' })
+  await loginRole(page, '店长', '/reports/stored-value')
   const table = page.getByTestId('stored-value-table')
   const todayRow = table.locator(`tbody tr[data-day="${today}"]`)
   expect(signedAmount(await todayRow.locator('td[data-col="added"]').textContent() ?? '')).toBeGreaterThanOrEqual(33000)
@@ -351,14 +313,12 @@ test('店长看储值余额：今天开的储值卡算进充入，每天期末�
 
 test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期里、写红，剩几次、值多少；只看储值卡时它不在', async ({ page }) => {
   const { token, suffix, customerId, stylist, itemId, itemName } = await seedCheckout()
-  const type = await api<{ id: string }>(token, 'create_card_type', {
-    name: `到期次卡${suffix}`, kind: 'count', validity_kind: 'days_after_open', validity_days: 10,
-    items: [{ item_id: itemId, paid_count: 5, gift_count: 1, unit_price: '20.00' }]
+  await seedCountCard(token, {
+    name: `到期次卡${suffix}`, customerId, staffId: stylist.id, itemId,
+    paidCount: 5, giftCount: 1, unitPrice: '20.00', amount: '100.00',
+    cardTypeExtra: { validity_kind: 'days_after_open', validity_days: 10 }
   })
-  await api(token, 'open_card', { customer_id: customerId, card_type_id: type.id, principal: '0.00', bonus: '0.00', sales_staff_ids: [stylist.id], payments: cash('100.00') })
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports/card-balances')
+  await loginRole(page, '店长', '/reports/card-balances')
   await page.getByTestId('balance-within-30').click()
   await page.getByTestId('balance-kind-count').click()
 
@@ -377,9 +337,7 @@ test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期�
 
 test('店长看业绩工资：本月结过账的发型师一行，项目业绩记在他名下，合计等于各行之和', async ({ page }) => {
   const { stylist } = await seedCheckout()
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports/wages')
+  await loginRole(page, '店长', '/reports/wages')
   const table = page.getByTestId('wages-table')
   const row = table.locator(`tbody tr[data-staff="${stylist.name}"]`)
   await expect(row.locator('td[data-col="item"]')).toHaveText('¥66')
@@ -389,9 +347,7 @@ test('店长看业绩工资：本月结过账的发型师一行，项目业绩�
 
 test('店长看使用指标：今天现场结的单算进开单到结账用时，整段单数等于每天之和，各块合计等于各行之和', async ({ page }) => {
   const { today } = await seedCheckout()
-  const manager = await hire('店长')
-  await login(page, manager.account, manager.password)
-  await page.goto('/reports')
+  await loginRole(page, '店长', '/reports')
   await page.getByTestId('report-list').getByRole('link', { name: /使用指标/ }).click()
   await expect(page).toHaveURL(/\/reports\/usage/)
   const checkout = page.getByTestId('usage-checkout')
@@ -409,8 +365,7 @@ test('店长看使用指标：今天现场结的单算进开单到结账用时�
 })
 
 test('发型师打不开只给店长看的报表', async ({ page }) => {
-  const stylist = await hire('发型师')
-  await login(page, stylist.account, stylist.password)
+  await loginRole(page, '发型师')
   for (const path of ['/reports/items', '/reports/cards', '/reports/sources', '/reports/debts', '/reports/stored-value', '/reports/card-balances', '/reports/wages', '/reports/usage']) {
     await page.goto(path)
     await expect(page).toHaveURL('/forbidden')
@@ -420,8 +375,7 @@ test('发型师打不开只给店长看的报表', async ({ page }) => {
 test('报表读不出来时原地一块红框写哪里没读出来，点「重试」重新读', async ({ page }) => {
   let fail = true
   await page.route('**/api/ops/get_business_report', route => fail ? route.abort() : route.continue())
-  await login(page, owner.account, owner.password)
-  await page.goto('/reports/business')
+  await loginOwner(page, '/reports/business')
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('报表加载失败')
   fail = false

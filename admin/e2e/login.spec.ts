@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { env } from './env'
-import { api, apiLogin, hire, login, owner } from './helpers'
+import { abortOnce, holdOp, loginOwner, loginRole } from './fixtures/ui'
+import { api, apiLogin, hire, login } from './helpers'
 
 // 见 app/plugins/e2e-hooks.client.ts
 type E2EHooks = { __salonE2E: { getStore: () => Promise<unknown>, loadMe: () => Promise<{ staff: { id: unknown } } | null> } }
@@ -8,34 +9,21 @@ type E2EHooks = { __salonE2E: { getStore: () => Promise<unknown>, loadMe: () => 
 test('旧请求的 401 不会清除新登录凭证', async ({ page }) => {
   const employee = await hire('前台')
   const newToken = await apiLogin(employee.account, employee.password)
-  await login(page, owner.account, owner.password)
-  let release!: () => void
-  let started!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  await page.route('**/api/ops/get_store', async (route) => {
-    started()
-    await blocked
-    await route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"unauthenticated"}' })
-  })
+  await loginOwner(page)
+  const gate = await holdOp(page, 'get_store', { reply: { status: 401, contentType: 'application/json', body: '{"detail":"unauthenticated"}' } })
   const oldRequest = page.evaluate(async () => {
     await (window as unknown as E2EHooks).__salonE2E.getStore()
   })
-  await pending
+  await gate.ready
   await page.evaluate(token => localStorage.setItem('salon_token', token), newToken)
-  release()
+  gate.release()
   await oldRequest
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBe(newToken)
   await expect(page).not.toHaveURL(/\/login$/)
 })
 
 test('修改密码后清除登录状态并重新登录', async ({ page }) => {
-  const employee = await hire('前台')
-  await login(page, employee.account, employee.password)
+  const employee = await loginRole(page, '前台')
   await page.getByTestId('personal-menu').click()
   await page.getByRole('menuitem', { name: '修改密码' }).click()
   await page.getByLabel('原密码', { exact: true }).fill(employee.password)
@@ -68,15 +56,7 @@ test('锁定账号的登录页显示后端 429 提示', async ({ page, request }
 
 test('登录断网后按钮恢复并可重新登录', async ({ page }) => {
   const employee = await hire('前台')
-  let abortLogin = true
-  await page.route('**/api/auth/login', async (route) => {
-    if (abortLogin) {
-      abortLogin = false
-      await route.abort()
-    } else {
-      await route.continue()
-    }
-  })
+  await page.route('**/api/auth/login', route => route.abort(), { times: 1 })
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
   await page.goto('/login')
@@ -95,56 +75,30 @@ test('换账号后迟到的 get_me 不覆盖当前身份', async ({ page }) => {
   const employee = await hire('前台')
   const tokenB = await apiLogin(employee.account, employee.password)
   const identityB = await api(tokenB, 'get_me', {})
-  await login(page, owner.account, owner.password)
-  let release!: () => void
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let started!: () => void
-  const pending = new Promise<void>((resolve) => {
-    started = resolve
-  })
-  let first = true
-  await page.route('**/api/ops/get_me', async (route) => {
-    if (first) {
-      first = false
-      const response = await route.fetch()
-      started()
-      await blocked
-      await route.fulfill({ response })
-    } else {
-      await route.continue()
-    }
-  })
+  await loginOwner(page)
+  const gate = await holdOp(page, 'get_me', { once: true })
   // 页面没有重新读取身份的按钮，经 plugins/e2e-hooks.client.ts 直接调 useMe().load()；不刷新文档，保留在途 A 请求。
   const oldLoad = page.evaluate(() => (window as unknown as E2EHooks).__salonE2E.loadMe())
-  await pending
+  await gate.ready
   await page.evaluate(async (token) => {
     localStorage.setItem('salon_token', token)
     await (window as unknown as E2EHooks).__salonE2E.loadMe()
   }, tokenB)
   await expect(page.getByTestId('home-greeting')).toContainText(identityB.staff.name)
   const response = page.waitForResponse(r => r.url().endsWith('/api/ops/get_me'))
-  release()
+  gate.release()
   await (await response).finished()
   expect((await oldLoad)?.staff.id).toBe(identityB.staff.id)
   await expect(page.getByTestId('home-greeting')).toContainText(identityB.staff.name)
 })
 
 test('修改密码断网后恢复并可重试', async ({ page }) => {
-  const employee = await hire('前台')
-  await login(page, employee.account, employee.password)
+  const employee = await loginRole(page, '前台')
   await page.getByTestId('personal-menu').click()
   await page.getByRole('menuitem', { name: '修改密码' }).click()
   await page.getByLabel('原密码', { exact: true }).fill(employee.password)
   await page.getByLabel('新密码（至少 8 位）', { exact: true }).fill('retry-e2e-password')
-  let abort = true
-  await page.route('**/api/ops/change_my_password', async (route) => {
-    if (abort) {
-      abort = false
-      await route.abort()
-    } else await route.continue()
-  })
+  await abortOnce(page, 'change_my_password')
   const button = page.getByRole('button', { name: '修改密码', exact: true })
   await button.click()
   await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()

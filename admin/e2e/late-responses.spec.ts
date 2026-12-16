@@ -1,18 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { api, apiLogin, login, owner, uniquePhone, uniqueSuffix } from './helpers'
-
-// 只扣住这一次响应，后续请求照常返回；测试自己决定什么时候让旧响应回到页面。
-async function holdResponse(page: Page, operation: string, reply?: { status: number, json: object }) {
-  const ready = Promise.withResolvers<undefined>()
-  const gate = Promise.withResolvers<undefined>()
-  await page.route(`**/api/ops/${operation}`, async (route) => {
-    const result = reply ?? { response: await route.fetch() }
-    ready.resolve(undefined)
-    await gate.promise
-    await route.fulfill(result)
-  }, { times: 1 })
-  return { ready: ready.promise, release: () => gate.resolve(undefined) }
-}
+import { expect, test, type Locator } from '@playwright/test'
+import { createCustomer, ownerToken } from './fixtures/seed'
+import { holdOp, loginOwner } from './fixtures/ui'
+import { api, uniquePhone, uniqueSuffix } from './helpers'
 
 async function addAlias(dialog: Locator, alias: string) {
   const input = dialog.getByLabel('别名', { exact: true })
@@ -23,16 +12,15 @@ async function addAlias(dialog: Locator, alias: string) {
 
 for (const failAlias of [false, true]) {
   test(`新建甲后打开乙：甲的${failAlias ? '别名写入失败不能把乙变成编辑甲' : '保存只写入当时提交的别名'}`, async ({ page }) => {
-    const token = await apiLogin(owner.account, owner.password)
+    const token = await ownerToken()
     const suffix = uniqueSuffix()
     const a = `甲${suffix}`
     const b = `乙${suffix}`
-    await login(page, owner.account, owner.password)
-    await page.goto('/staff')
+    await loginOwner(page, '/staff')
     await expect(page.getByTestId('staff-row').first()).toBeVisible()
     const held = failAlias
-      ? await holdResponse(page, 'set_staff_aliases', { status: 422, json: { detail: '别名没有保存' } })
-      : await holdResponse(page, 'create_staff')
+      ? await holdOp(page, 'set_staff_aliases', { times: 1, reply: { status: 422, json: { detail: '别名没有保存' } } })
+      : await holdOp(page, 'create_staff', { times: 1 })
     const open = page.getByRole('button', { name: '新建员工', exact: true })
     const dialog = page.getByRole('dialog', { name: '新建员工', exact: true })
 
@@ -61,16 +49,15 @@ for (const failAlias of [false, true]) {
 }
 
 test('同一顾客关窗重开：只写提交的别名，不关闭新表单', async ({ page }) => {
-  const token = await apiLogin(owner.account, owner.password)
+  const token = await ownerToken()
   const suffix = uniqueSuffix()
   const saved = `已提交${suffix}`
   const draft = `新草稿${suffix}`
-  const { customer } = await api(token, 'create_customer', { name: `顾客${suffix}`, phone: uniquePhone() })
-  await login(page, owner.account, owner.password)
-  await page.goto(`/customers/${customer.id}`)
+  const customer = await createCustomer(token, `顾客${suffix}`, { phone: uniquePhone() })
+  await loginOwner(page, `/customers/${customer.id}`)
   const edit = page.getByRole('button', { name: '修改资料', exact: true })
   const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
-  const held = await holdResponse(page, 'update_customer_profile')
+  const held = await holdOp(page, 'update_customer_profile', { times: 1 })
   await edit.click()
   await addAlias(dialog, saved)
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
@@ -88,7 +75,7 @@ test('同一顾客关窗重开：只写提交的别名，不关闭新表单', as
 })
 
 test('切换业绩区间后，不能用旧表的员工行打开新期间的明细', async ({ page }) => {
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
 
   function summary(amount: string) {
     const row = {
@@ -115,7 +102,7 @@ test('切换业绩区间后，不能用旧表的员工行打开新期间的明�
   await expect(row).toContainText('¥300')
   await row.click()
   await expect(detail).toContainText('项目 ¥300')
-  const held = await holdResponse(page, 'get_staff_report', { status: 200, json: summary('120') })
+  const held = await holdOp(page, 'get_staff_report', { times: 1, reply: { status: 200, json: summary('120') } })
   await page.getByTestId('range-earlier').click()
   await held.ready
   await expect(row).toHaveCount(0)
@@ -143,15 +130,14 @@ test('交错添加关键词和公众号，迟到的旧名单不删新行，提�
   const suffix = uniqueSuffix()
   const word = `卷发${suffix}`
   const account = `美业${suffix}`
-  await login(page, owner.account, owner.password)
-  await page.goto('/settings/trends')
+  await loginOwner(page, '/settings/trends')
   const keywords = page.locator('[data-setting=trend_keywords]')
   const accounts = page.locator('[data-setting=trend_accounts]')
   const input = keywords.getByRole('textbox', { name: '新关键词' })
   const send = keywords.getByRole('button', { name: '添加', exact: true })
   await input.fill(word)
-  const adding = await holdResponse(page, 'add_trend_keywords')
-  const old = await holdResponse(page, 'list_trend_accounts')
+  const adding = await holdOp(page, 'add_trend_keywords', { times: 1 })
+  const old = await holdOp(page, 'list_trend_accounts', { times: 1 })
   await send.click()
   await adding.ready
   await input.fill('下一条关键词')
@@ -174,7 +160,7 @@ test('交错添加关键词和公众号，迟到的旧名单不删新行，提�
 
 for (const reopen of [false, true]) {
   test(`商家后台的旧输入回包不清空${reopen ? '新会话的输入' : '同一会话里接着输入的字'}`, async ({ page }) => {
-    await login(page, owner.account, owner.password)
+    await loginOwner(page)
     await page.route('**/api/ops/list_platform_connections', route => route.fulfill({ json: {
       enabled: true, platforms: [{ platform: 'meituan', label: '美团', status: 'not_connected' }]
     } }))
@@ -184,7 +170,7 @@ for (const reopen of [false, true]) {
       png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     } }))
     await page.route('**/api/ops/type_platform_login', route => route.fulfill({ json: {} }))
-    const held = await holdResponse(page, 'type_platform_login', { status: 200, json: {} })
+    const held = await holdOp(page, 'type_platform_login', { times: 1, reply: { status: 200, json: {} } })
     await page.goto('/settings/platforms')
     const open = page.getByRole('button', { name: '连接美团', exact: true })
     const dialog = page.getByRole('dialog', { name: '连接美团', exact: true })
@@ -213,7 +199,7 @@ for (const reopen of [false, true]) {
 }
 
 test('AI 用量重试遇到损坏的响应，还能再试并读到合计', async ({ page }) => {
-  await login(page, owner.account, owner.password)
+  await loginOwner(page)
   let calls = 0
   await page.route('**/api/ops/ai_usage_summary', (route) => {
     calls++
