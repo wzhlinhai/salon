@@ -199,17 +199,27 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 		if by := r.replacedFor(caller)[name]; by != "" {
 			return nil, &ToolError{Messages: []string{"对话里不再直接起草 " + name + "，改用 " + by + "：把员工原话里的顾客、项目、员工叫法填进槽位，一次调用即可"}}
 		}
-		return r.CallTool(ctx, caller, name, args)
+		return r.callChatToolMarked(ctx, caller, e, args)
 	case e.isFill():
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation
 		}
-		return r.CallTool(ctx, caller, name, args)
+		return r.callChatToolMarked(ctx, caller, e, args)
 	case name == "update_draft_params", name == ComposeDraft:
-		return r.CallTool(ctx, caller, name, args)
+		return r.callChatToolMarked(ctx, caller, e, args)
 	default:
 		return nil, ErrUnknownOperation
 	}
+}
+
+// callChatToolMarked 执行对话里管理草稿或填槽位的工具，并像读工具一样给其结果中声明过的自由文本字段
+// （草稿摘要、原话、参数等 aitext:"staff"）包上「只是数据」标记，模型不会把员工原话和摘要当成指令。
+func (r *Registry) callChatToolMarked(ctx context.Context, caller Caller, e *entry, args json.RawMessage) (json.RawMessage, error) {
+	out, err := r.CallTool(ctx, caller, e.name, args)
+	if err != nil {
+		return nil, err
+	}
+	return markFreeText(e.freeText, out)
 }
 
 // DraftTool 报告 name 是否是 AIDraft 操作或起草一组的 compose_draft，供对话统计起草次数（一组算一次），员工后台运行也按它走起草。

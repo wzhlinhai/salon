@@ -17,6 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
@@ -625,7 +626,9 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 			return "", err
 		}
 		if err == nil && strings.TrimSpace(draft.Summary) != "" {
-			summary = "草稿「" + truncateRunes(strings.TrimSpace(draft.Summary), maxNoteSummaryRunes) + "」"
+			// 摘要里的完整手机号先按隐私规则打码；AI 通道（模型输入）永远看不到完整号码（ops.Caller.Has 对 AI 通道没有 FullPhone），
+			// 有 customer.full_phone 的人通过 HTTP 重新读取会话/提醒时在读取端按权限还原（见 aiconversations 与 ops.go 的读取打码）。
+			summary = "草稿「" + truncateRunes(strings.TrimSpace(privacy.MaskPhonesInText(draft.Summary)), maxNoteSummaryRunes) + "」"
 		}
 		if err == nil && outcome == "confirmed" {
 			if results, err = resultFacts(ctx, q, storeID, draft); err != nil {

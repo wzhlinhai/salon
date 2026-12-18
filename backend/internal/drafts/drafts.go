@@ -29,7 +29,7 @@ type Draft struct {
 	Utterance      string          `json:"utterance" aitext:"staff"`
 	Params         json.RawMessage `json:"params" aitext:"staff"`
 	OriginalParams json.RawMessage `json:"original_params" aitext:"staff"`
-	Summary        string          `json:"summary"`
+	Summary        string          `json:"summary" aitext:"staff"`
 	Status         string          `json:"status"`
 	Version        int32           `json:"version"`
 	BusinessDate   string          `json:"business_date"`
@@ -50,7 +50,7 @@ type Event struct {
 	ID            uuid.UUID       `json:"id"`
 	Kind          string          `json:"kind"`
 	BeforeParams  json.RawMessage `json:"before_params" aitext:"staff"`
-	BeforeSummary *string         `json:"before_summary"`
+	BeforeSummary *string         `json:"before_summary" aitext:"staff"`
 	AfterParams   json.RawMessage `json:"after_params" aitext:"staff"`
 	ActorID       uuid.UUID       `json:"actor_id"`
 	At            time.Time       `json:"at"`
@@ -179,6 +179,11 @@ func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, 
 // can_confirm 按确认时同一套检查算出调用者现在能不能确认；dual 是门店是否开了高风险草稿双人确认，由调用方每次请求读一次。
 func (s service) view(env ops.Env, d dbgen.AiDraft, steps []dbgen.AiDraftStep, dual bool) (*Draft, error) {
 	out := &Draft{HighRisk: s.highRisk(d.Operation, steps), ID: d.ID, Initiator: d.Initiator, Operation: d.Operation, Utterance: d.Utterance, Params: d.Params, OriginalParams: d.OriginalParams, Summary: d.Summary, Status: d.Status, Version: d.Version, BusinessDate: d.BusinessDate.Time.Format(time.DateOnly), ExpiresAt: d.ExpiresAt.Time, CreatedAt: d.CreatedAt.Time, DecidedBy: d.DecidedBy, RejectReason: d.RejectReason, ReminderID: d.ReminderID, Changes: draftChanges(d.Operation, steps)}
+	// 员工原话、摘要和改前摘要是自由文本：没有完整手机号权限的调用者（含 AI 通道，Caller.Has 对 AI 通道永远没有这项权限）只能看到打码后的文字，库里的原值不动（#735）。
+	if !env.Caller.Has(perm.CustomerFullPhone) {
+		out.Utterance = privacy.MaskPhonesInText(out.Utterance)
+		out.Summary = privacy.MaskPhonesInText(out.Summary)
+	}
 	if out.Status == "pending" && !env.Now.Before(d.ExpiresAt.Time) {
 		out.Status = "expired"
 	}
@@ -553,7 +558,16 @@ func (s service) get(ctx context.Context, env ops.Env, in *IDInput) (*Detail, er
 		if err != nil {
 			return nil, err
 		}
-		out.Events = append(out.Events, Event{ID: e.ID, Kind: e.Kind, BeforeParams: e.BeforeParams, BeforeSummary: e.BeforeSummary, AfterParams: e.AfterParams, ActorID: e.ActorID, At: e.At.Time})
+		var beforeSummary *string
+		if e.BeforeSummary != nil {
+			if env.Caller.Has(perm.CustomerFullPhone) {
+				beforeSummary = e.BeforeSummary
+			} else {
+				masked := privacy.MaskPhonesInText(*e.BeforeSummary)
+				beforeSummary = &masked
+			}
+		}
+		out.Events = append(out.Events, Event{ID: e.ID, Kind: e.Kind, BeforeParams: e.BeforeParams, BeforeSummary: beforeSummary, AfterParams: e.AfterParams, ActorID: e.ActorID, At: e.At.Time})
 	}
 	return out, nil
 }

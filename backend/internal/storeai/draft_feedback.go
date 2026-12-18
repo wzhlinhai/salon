@@ -13,6 +13,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // EventDraftFeedback 是放进员工收件箱运行模型输入的草稿结果，不是收件箱事件：它存在 ai_draft_feedback，
@@ -84,7 +85,7 @@ func reminderDraftResolved(ctx context.Context, q *dbgen.Queries, now time.Time,
 	_, err = q.InsertSentReply(ctx, dbgen.InsertSentReplyParams{
 		TenantID: parent.TenantID, StoreID: storeID, RecipientID: parent.RecipientID,
 		SubjectKind: parent.SubjectKind, SubjectID: parent.SubjectID, ParentID: &parent.ID,
-		Body: followUpBody(draft.Summary, outcome, reason), At: timestamp(now),
+		Body: followUpBody(privacy.MaskPhonesInText(draft.Summary), outcome, reason), At: timestamp(now),
 	})
 	return err
 }
