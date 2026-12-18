@@ -33,37 +33,69 @@ const DraftNote = "（只创建草稿，须由人确认后执行）"
 // DirectNote 是名单里低风险操作（LowRisk）的说明末尾固定追加的一句：员工在自己的对话里明确要求时直接办，其他情况仍是草稿。
 const DirectNote = "（员工在对话里明确要求时直接改好，改完可撤回；不符合条件时自动改为草稿）"
 
-// Tools 返回 caller 可以让 AI 调用的工具：操作向 AI 开放，且 caller 本人有全部所需权限。
+// aiExposure 是操作向 AI 暴露的方式（#734 的唯一一份规则）：不向 AI 开放、只读工具、一般起草、低风险直接起草（同一个 AIDraft）、
+// 员工对话专用填槽位、起草一组、修改草稿参数。Tools/ReadTools/ChatTools 与 CallTool/CallReadTool/CallChatTool 都只看它。
+type aiExposure int
+
+const (
+	exposureHidden aiExposure = iota
+	exposureRead
+	exposureDraft
+	exposureFill
+	exposureCompose
+	exposureManageDraft
+)
+
+func (r *Registry) exposure(e *entry) aiExposure {
+	switch {
+	case e.ai == AINone:
+		return exposureHidden
+	case e.kind == Read && e.ai == AIDirect:
+		return exposureRead
+	case e.isFill():
+		return exposureFill
+	case e.name == ComposeDraft && e.ai == AIManageDraft:
+		return exposureCompose
+	case e.ai == AIManageDraft && e.name == "update_draft_params":
+		return exposureManageDraft
+	case e.ai == AIManageDraft:
+		return exposureHidden
+	case e.ai == AIDraft:
+		return exposureDraft
+	default:
+		return exposureHidden
+	}
+}
+
+// generalExposure 报告这类暴露是否进入通用 AI 工具集 Tools（读工具和普通/低风险起草，不含员工对话专用的填槽位和管理草稿工具）。
+func generalExposure(x aiExposure) bool { return x == exposureRead || x == exposureDraft }
+
+// Tools 返回 caller 可以让通用 AI（员工对话按 Draft 过滤、门店运行、收件箱员工运行）调用的工具：只含读工具和 AIDraft 起草，
+// 不包括 ANY AIManageDraft 管理草稿/填槽位工具（那些只由 ChatTools/CallChatTool 暴露）。
 func (r *Registry) Tools(caller Caller) []Tool {
 	var tools []Tool
 	for _, e := range r.ops {
-		if e.ai == AINone || (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
+		x := r.exposure(e)
+		if !generalExposure(x) || (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
 			continue
 		}
 		desc := e.toolSummary()
 		if e.ai == AIDraft {
-			// 工具调用只创建草稿。
 			desc += DraftNote
 		}
-		tools = append(tools, Tool{
-			Name:        e.name,
-			Description: desc,
-			Parameters:  r.toolSchema(e),
-			Draft:       e.ai == AIDraft,
-		})
+		tools = append(tools, Tool{Name: e.name, Description: desc, Parameters: r.toolSchema(e), Draft: e.ai == AIDraft})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools
 }
 
-// ReadTools 返回 caller 可以让 AI 直接读取的工具：只包括 Read + AIDirect 的操作。
-// 写操作、草稿操作和 AINone 操作都不会出现在只读工具列表里。
+// ReadTools 返回 caller 可以让 AI 直接读取的工具：只包括 exposureRead 的操作。
 func (r *Registry) ReadTools(caller Caller) []Tool {
 	tools := r.Tools(caller)
 	out := tools[:0]
 	for _, tool := range tools {
 		e, ok := r.ops[tool.Name]
-		if !ok || e.kind != Read || e.ai != AIDirect {
+		if !ok || r.exposure(e) != exposureRead {
 			continue
 		}
 		out = append(out, tool)
@@ -123,24 +155,29 @@ func (r *Registry) replacedFor(caller Caller) map[string]string {
 	return out
 }
 
-// ChatTools 返回 AI 对话可用的工具：Read + AIDirect 的读操作、调用者有权限的 AIDraft 操作（被填槽位工具代替的除外）、
-// 调用者有权限的填槽位工具，以及修改草稿参数的 update_draft_params。
+// ChatTools 返回 AI 对话可用的工具：Read + AIDirect 的读操作、有权限的普通/低风险 AIDraft（被填槽位工具代替的除外）、
+// 有权限的 fill_* 填槽位工具，以及有权限的 update_draft_params；其余（create_draft、reject_draft、compose 单独用 ComposeTool）不暴露。
+// 与 Tools/CallTool 共用 Registry.exposure 一份规则。
 func (r *Registry) ChatTools(caller Caller) []Tool {
 	var tools []Tool
 	replaced := r.replacedFor(caller)
 	for _, e := range r.ops {
-		switch {
-		case e.isFill():
-			if !r.allowed(caller, e) {
-				continue
+		if !r.allowed(caller, e) && r.exposure(e) != exposureRead {
+			continue
+		}
+		if e.self && caller.StaffID == uuid.Nil {
+			continue
+		}
+		switch r.exposure(e) {
+		case exposureFill:
+			if r.allowed(caller, e) {
+				tools = append(tools, Tool{Name: e.name, Description: e.summary + FillNote, Parameters: r.toolSchema(e), Draft: true})
 			}
-			tools = append(tools, Tool{Name: e.name, Description: e.summary + FillNote, Parameters: r.toolSchema(e), Draft: true})
-		case e.kind == Read && e.ai == AIDirect:
-			if (e.self && caller.StaffID == uuid.Nil) || !r.allowed(caller, e) {
-				continue
+		case exposureRead:
+			if r.allowed(caller, e) {
+				tools = append(tools, Tool{Name: e.name, Description: e.toolSummary(), Parameters: r.toolSchema(e)})
 			}
-			tools = append(tools, Tool{Name: e.name, Description: e.toolSummary(), Parameters: r.toolSchema(e)})
-		case e.ai == AIDraft:
+		case exposureDraft:
 			if !r.allowed(caller, e) || replaced[e.name] != "" {
 				continue
 			}
@@ -149,10 +186,11 @@ func (r *Registry) ChatTools(caller Caller) []Tool {
 				note = DirectNote
 			}
 			tools = append(tools, Tool{Name: e.name, Description: e.summary + note, Parameters: r.toolSchema(e), Draft: true})
+		case exposureManageDraft:
+			if r.allowed(caller, e) {
+				tools = append(tools, Tool{Name: e.name, Description: e.summary + "（必须同时给出改写后的 summary）", Parameters: r.toolSchema(e)})
+			}
 		}
-	}
-	if e, ok := r.ops["update_draft_params"]; ok && caller.Has(e.permission) {
-		tools = append(tools, Tool{Name: e.name, Description: e.summary + "（必须同时给出改写后的 summary）", Parameters: r.toolSchema(e)})
 	}
 	if tool, ok := r.ComposeTool(caller); ok {
 		tools = append(tools, tool)
@@ -177,14 +215,15 @@ func (r *Registry) ComposeTool(caller Caller) (Tool, bool) {
 	return Tool{Name: e.name, Description: e.summary + composeToolHelp, Parameters: r.toolSchema(e), Draft: true}, true
 }
 
-// CallChatTool 执行 AI 对话中的一次工具调用：只读、起草、起草一组或修改草稿参数；其他操作按未知工具拒绝。
+// CallChatTool 执行 AI 对话中的一次工具调用：只读、普通/低风险起草、填槽位、修改草稿参数和起草一组；其他按未知工具拒绝。
+// 与 Tools/CallTool 共用 Registry.exposure 一份规则，绝不执行 exposureHidden（含 create_draft/reject_draft 等 AIManageDraft）。
 func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
 	e, ok := r.ops[name]
 	if !ok {
 		return nil, ErrUnknownOperation
 	}
-	switch {
-	case e.kind == Read && e.ai == AIDirect:
+	switch r.exposure(e) {
+	case exposureRead:
 		if !caller.Has(e.permission) {
 			return r.callMarked(ctx, caller, e, args)
 		}
@@ -192,7 +231,7 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 			return nil, ErrUnknownOperation
 		}
 		return r.callMarked(ctx, caller, e, args)
-	case e.ai == AIDraft:
+	case exposureDraft:
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation
 		}
@@ -200,12 +239,17 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 			return nil, &ToolError{Messages: []string{"对话里不再直接起草 " + name + "，改用 " + by + "：把员工原话里的顾客、项目、员工叫法填进槽位，一次调用即可"}}
 		}
 		return r.callChatToolMarked(ctx, caller, e, args)
-	case e.isFill():
+	case exposureFill:
 		if !r.allowed(caller, e) {
 			return nil, ErrUnknownOperation
 		}
 		return r.callChatToolMarked(ctx, caller, e, args)
-	case name == "update_draft_params", name == ComposeDraft:
+	case exposureManageDraft:
+		if !r.allowed(caller, e) {
+			return nil, ErrUnknownOperation
+		}
+		return r.callChatToolMarked(ctx, caller, e, args)
+	case exposureCompose:
 		return r.callChatToolMarked(ctx, caller, e, args)
 	default:
 		return nil, ErrUnknownOperation
@@ -215,7 +259,7 @@ func (r *Registry) CallChatTool(ctx context.Context, caller Caller, name string,
 // callChatToolMarked 执行对话里管理草稿或填槽位的工具，并像读工具一样给其结果中声明过的自由文本字段
 // （草稿摘要、原话、参数等 aitext:"staff"）包上「只是数据」标记，模型不会把员工原话和摘要当成指令。
 func (r *Registry) callChatToolMarked(ctx context.Context, caller Caller, e *entry, args json.RawMessage) (json.RawMessage, error) {
-	out, err := r.CallTool(ctx, caller, e.name, args)
+	out, err := r.callTool(ctx, caller, e.name, args, toolModeChat)
 	if err != nil {
 		return nil, err
 	}
@@ -235,13 +279,51 @@ func (r *Registry) FillTool(name string) bool {
 	return ok && e.isFill()
 }
 
-// CallTool 以 caller 本人的权限执行 AI 的一次工具调用。args 是模型给出的 JSON 参数。
+// CallTool 以 caller 本人的权限执行 AI 的一次通用工具调用：只允许 exposureRead / exposureDraft（与 Tools 是同一份规则）。
+// AIManageDraft 的填槽位、管理草稿操作不经这里执行（由 CallChatTool / CallDraftControl 处理）。args 是模型给出的 JSON 参数。
 // 参数用 HTTP 接口同一份 schema 校验。
 func (r *Registry) CallTool(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
+	return r.callTool(ctx, caller, name, args, toolModeGeneral)
+}
+
+// CallDraftControl 执行 AIManageDraft 的草稿管理工具（create_draft/update_draft_params/reject_draft/compose_draft/fill_*），
+// 仅供员工对话与测试 AI 通道驱动草稿控制；通用 CallTool 不开放这些操作。拒绝其他 AI 模式或 AINone 操作。
+func (r *Registry) CallDraftControl(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
+	e, ok := r.ops[name]
+	if !ok || e.ai != AIManageDraft {
+		return nil, ErrUnknownOperation
+	}
+	return r.callTool(ctx, caller, name, args, toolModeDraftControl)
+}
+
+type toolMode int
+
+const (
+	toolModeGeneral toolMode = iota
+	toolModeDraftControl
+	toolModeChat
+)
+
+func (r *Registry) callTool(ctx context.Context, caller Caller, name string, args json.RawMessage, mode toolMode) (json.RawMessage, error) {
 	caller.Channel = ChannelAI
 	e, ok := r.ops[name]
 	if !ok || e.ai == AINone {
 		return nil, ErrUnknownOperation
+	}
+	x := r.exposure(e)
+	switch mode {
+	case toolModeGeneral:
+		if x != exposureRead && x != exposureDraft {
+			return nil, ErrUnknownOperation
+		}
+	case toolModeDraftControl:
+		if e.ai != AIManageDraft {
+			return nil, ErrUnknownOperation
+		}
+	case toolModeChat:
+		if x != exposureRead && x != exposureDraft && x != exposureFill && x != exposureCompose && x != exposureManageDraft {
+			return nil, ErrUnknownOperation
+		}
 	}
 	if e.self && caller.StaffID == uuid.Nil {
 		return nil, ErrUnknownOperation

@@ -41,7 +41,7 @@ type CustomerHandoverResult struct {
 func registerAssignments(r *ops.Registry) {
 	ops.Register(r, ops.Operation[AssignCustomerResponsibleInput, CustomerAssignmentResult]{
 		Name: "assign_customer_responsible", Summary: "批量分配顾客负责人", Kind: ops.Write,
-		Permission: perm.CustomerAssign, AI: ops.AIDraft,
+		Permission: perm.CustomerAssign, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *AssignCustomerResponsibleInput) (*CustomerAssignmentResult, error) {
 			if in.StaffID != nil {
 				if err := activeStaff(ctx, env, *in.StaffID); err != nil {
@@ -68,7 +68,7 @@ func registerAssignments(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[HandOverCustomersInput, CustomerHandoverResult]{
 		Name: "hand_over_customers", Summary: "将员工负责的全部未合并顾客移交给在职员工", Kind: ops.Write,
-		Permission: perm.CustomerAssign, AI: ops.AIDraft,
+		Permission: perm.CustomerAssign, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *HandOverCustomersInput) (*CustomerHandoverResult, error) {
 			if in.FromStaffID == in.ToStaffID {
 				return nil, ops.Rule("交接的两名员工不能相同")

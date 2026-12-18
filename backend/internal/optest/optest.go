@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -273,7 +274,14 @@ func (a *App) AI(t testing.TB, caller ops.Caller, op string, args any) Result {
 	}
 	out, err := a.Registry.CallTool(context.Background(), caller, op, raw)
 	if err != nil {
-		return Result{Status: ops.StatusOf(err), Err: err}
+		// AI 通道测试覆盖到草稿管理工具（create_draft/reject_draft/update_draft_params/compose_draft/fill_*）：
+		// 通用 CallTool 按可暴露规则拒绝后，按员工对话的显式草稿控制入口再调一次（只开放 AIManageDraft 操作）。
+		if errors.Is(err, ops.ErrUnknownOperation) {
+			out, err = a.Registry.CallDraftControl(context.Background(), caller, op, raw)
+		}
+		if err != nil {
+			return Result{Status: ops.StatusOf(err), Err: err}
+		}
 	}
 	var m map[string]any
 	if err := json.Unmarshal(out, &m); err != nil {

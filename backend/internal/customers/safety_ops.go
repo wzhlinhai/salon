@@ -55,7 +55,7 @@ func registerSafety(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[RevokeSafetyLabelInput, Customer]{
 		Name: "revoke_safety_label", Summary: "撤销安全提醒，保留记录", Kind: ops.Write,
-		Permission: perm.CustomerSafetyLabel, AI: ops.AIDraft,
+		Permission: perm.CustomerSafetyLabel, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *RevokeSafetyLabelInput) (*Customer, error) {
 			return changeOne(ctx, env, "revoke_safety_label", in.CustomerID, func(row *dbgen.Customer) error {
 				n, err := env.Q.RevokeSafetyLabel(ctx, dbgen.RevokeSafetyLabelParams{ID: in.ID, CustomerID: row.ID, RevokedBy: &env.Caller.StaffID})

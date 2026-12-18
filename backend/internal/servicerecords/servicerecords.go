@@ -90,7 +90,7 @@ type ServiceStaff struct {
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[RecordServiceInput, ServiceRecord]{
 		Name: "record_service", Summary: "记下一次服务做成什么样、配方和顾客反馈", Kind: ops.Write,
-		Permission: perm.CustomerView, AI: ops.AIDraft, Handle: recordService,
+		Permission: perm.CustomerView, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: recordService,
 	})
 	ops.Register(r, ops.Operation[ListServiceHistoryInput, ServiceHistory]{
 		Name: "list_service_history", Summary: "列出一位顾客每次来做的服务和服务记录", Kind: ops.Read,

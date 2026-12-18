@@ -26,7 +26,7 @@ import (
 
 // Register 声明售后单的创建、审批、拒绝和查询操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[CreateAftersaleInput, Aftersale]{Name: "create_aftersale", Summary: "为已结账的原单创建售后单", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AIDraft, Handle: createAftersale})
+	ops.Register(r, ops.Operation[CreateAftersaleInput, Aftersale]{Name: "create_aftersale", Summary: "为已结账的原单创建售后单", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createAftersale})
 	ops.Register(r, ops.Operation[ApproveAftersaleInput, Aftersale]{Name: "approve_aftersale", Summary: "审批售后单并执行退款", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AINone, Handle: approveAftersale})
 	ops.Register(r, ops.Operation[RejectAftersaleInput, Aftersale]{Name: "reject_aftersale", Summary: "拒绝售后单", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AINone, Handle: rejectAftersale})
 	ops.Register(r, ops.Operation[GetAftersaleInput, Aftersale]{Name: "get_aftersale", Summary: "查看一张售后单", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Handle: getAftersale})

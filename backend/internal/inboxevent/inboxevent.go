@@ -103,7 +103,7 @@ type EmitInput struct {
 }
 
 // Emit 是写收件箱事件的唯一入口。同一收件箱里 source_key 重复时不写入、不报错，
-// 返回是否新写入。它只做轻量检查，业务检查留给运行。
+// 返回是否新写入。它只做轻量检查，业务检查留给运行。Emit 本身不唤醒 worker：调用方在同一事务提交后用 Env.AfterCommit(inboxevent.Wake) 或在自己的事务后 Wake 唤醒（#721）。
 func Emit(ctx context.Context, q *dbgen.Queries, now time.Time, in EmitInput) (bool, error) {
 	if strings.TrimSpace(in.Kind) == "" || strings.TrimSpace(in.SourceKey) == "" {
 		return false, ErrInvalidEvent
@@ -128,20 +128,32 @@ func Emit(ctx context.Context, q *dbgen.Queries, now time.Time, in EmitInput) (b
 	if err != nil {
 		return false, err
 	}
-	if rows > 0 {
-		Wake()
-	}
+	// 不在事务里唤醒：事务还没提交时 worker 读不到这条事件，只会白扫一轮全部门店；业务调用方在 env.AfterCommit(inboxevent.Wake) 登记提交后唤醒。
 	return rows > 0, nil
 }
 
 var wake = make(chan struct{}, 1)
 
-// Wake 非阻塞地叫醒正在 RunLoop 的 worker；事务没提交时 worker 读不到，下一轮轮询照样能取到。
+// Wake 非阻塞地叫醒正在 RunLoop 的 worker；必须在写入事件的事务提交之后调用，事务未提交时 worker 读不到，下一轮轮询才会取到。
 func Wake() {
+	if wakeHook != nil {
+		wakeHook()
+		return
+	}
 	select {
 	case wake <- struct{}{}:
 	default:
 	}
+}
+
+// wakeHook 仅测试用：设置后 Wake 记一次通知而不真的写缓冲；返回恢复函数。
+var wakeHook func()
+
+// SetWakeHookForTest 设置测试用 Wake 观察器，返回恢复函数。
+func SetWakeHookForTest(f func()) func() {
+	old := wakeHook
+	wakeHook = f
+	return func() { wakeHook = old }
 }
 
 // WakeChannel 返回叫醒信号通道，供收件箱调度循环等待；只读，缓冲为一条待处理信号。
@@ -236,10 +248,10 @@ func ResolveSubject(ctx context.Context, q *dbgen.Queries, now time.Time, storeI
 
 // EmitCouponUnlinked 写一条团购券取消关联事件。关联撤单释放券和 unlink_coupon_order 共用它，
 // 保证两处的 payload 和 source_key 一致。
-func EmitCouponUnlinked(ctx context.Context, q *dbgen.Queries, tenantID, storeID uuid.UUID, now time.Time, redemptionID, orderID uuid.UUID) error {
+func EmitCouponUnlinked(ctx context.Context, q *dbgen.Queries, tenantID, storeID uuid.UUID, now time.Time, redemptionID, orderID uuid.UUID) (bool, error) {
 	inbox, err := EnsureInbox(ctx, q, storeID, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	payload, err := json.Marshal(map[string]any{
 		"redemption_id": redemptionID,
@@ -247,13 +259,12 @@ func EmitCouponUnlinked(ctx context.Context, q *dbgen.Queries, tenantID, storeID
 		"unlinked_at":   now,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = Emit(ctx, q, now, EmitInput{
+	return Emit(ctx, q, now, EmitInput{
 		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
 		Kind:      EventCouponUnlinked,
 		SourceKey: fmt.Sprintf("coupon_unlinked:%s:%d", redemptionID, now.UnixNano()),
 		Subject:   Subject{Kind: SubjectCouponRedemption, ID: redemptionID}, Payload: payload,
 	})
-	return err
 }

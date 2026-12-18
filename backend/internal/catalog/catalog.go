@@ -181,11 +181,11 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[CreateItemInput, Item]{
 		Name: "create_item", Summary: "新建项目，设置种类、标准价、级别价、会员价、手工费和项目岗位", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createItem,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createItem,
 	})
 	ops.Register(r, ops.Operation[UpdateItemInput, Item]{
 		Name: "update_item", Summary: "修改项目种类、价格规则、项目岗位或停用项目", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: updateItem,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: updateItem,
 	})
 	ops.Register(r, ops.Operation[QuoteItemPriceInput, ItemPrice]{
 		Name: "quote_item_price", Summary: "按门店规则查询员工及卡类型适用的项目价格", Kind: ops.Read, Locking: true,
@@ -218,11 +218,11 @@ func Register(r *ops.Registry) {
 	registerQuotePrice(r)
 	ops.Register(r, ops.Operation[CreateItemCategoryInput, ItemCategory]{
 		Name: "create_item_category", Summary: "新建项目类别并设置业绩比例", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createItemCategory,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createItemCategory,
 	})
 	ops.Register(r, ops.Operation[UpdateItemCategoryInput, ItemCategory]{
 		Name: "update_item_category", Summary: "修改或停用项目类别及业绩比例", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: updateItemCategory,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: updateItemCategory,
 	})
 }
 

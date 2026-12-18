@@ -46,11 +46,17 @@ func emitAftersaleEvent(ctx context.Context, env ops.Env, row dbgen.Aftersale, k
 	if err != nil {
 		return err
 	}
-	_, err = inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
+	emitted, err := inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, InboxID: inbox.ID,
 		Kind: kind, SourceKey: sourceKey, Subject: aftersaleSubject(row.ID), Payload: body,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if emitted {
+		env.AfterCommit(inboxevent.Wake)
+	}
+	return nil
 }
 
 func emitAftersaleCreated(ctx context.Context, env ops.Env, row dbgen.Aftersale) error {

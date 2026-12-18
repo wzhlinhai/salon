@@ -93,7 +93,7 @@ func TestReadOperationsUseRepeatableRead(t *testing.T) {
 // TestDraftPreviewRunsInReadOnlyTransaction 证明 get_draft 的预览钩子在只读事务里执行：预览里的写查询被 PostgreSQL 拒绝。
 func TestDraftPreviewRunsInReadOnlyTransaction(t *testing.T) {
 	s := optest.OpenShop(t)
-	ops.Register(s.Registry, ops.Operation[in, out]{Name: "preview_write_probe", Summary: "测试预览只读事务", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
+	ops.Register(s.Registry, ops.Operation[in, out]{Name: "preview_write_probe", Summary: "测试预览只读事务", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Preview: func(ctx context.Context, env ops.Env, _ *in) (any, error) {
 			err := env.Q.MarkDraftFeedbackDelivered(ctx, dbgen.MarkDraftFeedbackDeliveredParams{StoreID: env.Caller.StoreID, Now: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 			return nil, err

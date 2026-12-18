@@ -36,7 +36,7 @@ func TestCommitRuleKeepsWrites(t *testing.T) {
 			want = "保留"
 		}
 		var created uuid.UUID
-		ops.Register(r, ops.Operation[in, out]{Name: name, Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, Handle: func(ctx context.Context, env ops.Env, _ *in) (*out, error) {
+		ops.Register(r, ops.Operation[in, out]{Name: name, Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: func(ctx context.Context, env ops.Env, _ *in) (*out, error) {
 			st, err := env.Q.CreateStore(ctx, dbgen.CreateStoreParams{TenantID: env.Caller.TenantID, Name: name})
 			if err != nil {
 				return nil, err
@@ -85,7 +85,7 @@ func TestCommitRuleCommitFailure(t *testing.T) {
 	r := ops.NewRegistry(s.Pool, api, time.Now)
 	c := s.MustCaller(s.Owner)
 	var created uuid.UUID
-	ops.Register(r, ops.Operation[in, out]{Name: "commit_failure", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, Handle: func(ctx context.Context, env ops.Env, _ *in) (*out, error) {
+	ops.Register(r, ops.Operation[in, out]{Name: "commit_failure", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: func(ctx context.Context, env ops.Env, _ *in) (*out, error) {
 		st, err := env.Q.CreateStore(ctx, dbgen.CreateStoreParams{TenantID: env.Caller.TenantID, Name: "提交时冲突"})
 		if err != nil {
 			return nil, err

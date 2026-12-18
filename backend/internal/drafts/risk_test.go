@@ -41,6 +41,52 @@ func TestHighRiskOperationsRegistry(t *testing.T) {
 	if !slices.Equal(got, highRiskOperations) {
 		t.Fatalf("high-risk operations changed:\n got  %v\n want %v", got, highRiskOperations)
 	}
+	// #734：每个 AIDraft 操作都显式归了三档之一（高风险 / 低风险 / 普通），没有漏标；非 AIDraft 没有风险档。
+	lowRisk := map[string]bool{}
+	for _, lr := range s.Registry.LowRiskOperations() {
+		lowRisk[lr.Name] = true
+	}
+	standard := map[string]bool{}
+	for _, op := range s.Registry.Operations() {
+		if op.AI != ops.AIDraft {
+			if op.RiskTier != "" || op.HighRisk || op.LowRisk {
+				t.Fatalf("%s is not AIDraft but declares a risk tier: %+v", op.Name, op)
+			}
+			continue
+		}
+		declared := 0
+		if op.HighRisk {
+			declared++
+		}
+		if op.LowRisk {
+			declared++
+		}
+		if op.RiskTier == ops.TierStandard {
+			declared++
+		}
+		if declared != 1 {
+			t.Fatalf("%s is AIDraft but declared %d risk tiers: %+v", op.Name, declared, op)
+		}
+		if op.RiskTier == ops.TierStandard {
+			standard[op.Name] = true
+		}
+	}
+	if len(standard) == 0 || len(standard) == len(highRiskOperations) {
+		t.Fatalf("standard tier operations = %d (high=%d), expected the remaining AIDraft operations", len(standard), len(highRiskOperations))
+	}
+	for _, name := range highRiskOperations {
+		if standard[name] || lowRisk[name] {
+			t.Fatalf("high-risk %s also in another tier", name)
+		}
+	}
+	if len(lowRisk) != 9 {
+		t.Fatalf("low risk operations = %v, want the existing 9", lowRisk)
+	}
+	for name := range lowRisk {
+		if standard[name] {
+			t.Fatalf("low-risk %s also standard", name)
+		}
+	}
 }
 
 // riskShop 是带一个顾客和一个未用红包的店，供高风险草稿的测试用。

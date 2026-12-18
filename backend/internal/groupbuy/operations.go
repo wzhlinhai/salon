@@ -306,7 +306,9 @@ func finish(ctx context.Context, env ops.Env, key, action string, result CouponR
 			if err != nil {
 				return err
 			}
-			if err := emitCouponRevoked(ctx, q, env.Now, row); err != nil {
+			txenv := env
+			txenv.Q = q
+			if err := emitCouponRevoked(ctx, txenv, row); err != nil {
 				return err
 			}
 			out = view(row)
@@ -347,13 +349,15 @@ func finish(ctx context.Context, env ops.Env, key, action string, result CouponR
 			if err != nil {
 				return err
 			}
+			txenv := env
+			txenv.Q = q
 			if action == "redeem_coupon" && row.Status == "redeemed" && (beforeStatus == "pending" || beforeStatus == "unknown") {
-				if err := emitCouponRedeemed(ctx, q, env.Now, row); err != nil {
+				if err := emitCouponRedeemed(ctx, txenv, row); err != nil {
 					return err
 				}
 			}
 			if action == "revoke_coupon" && row.Status == "revoked" && beforeStatus == "redeemed" {
-				if err := emitCouponRevoked(ctx, q, env.Now, row); err != nil {
+				if err := emitCouponRevoked(ctx, txenv, row); err != nil {
 					return err
 				}
 			}

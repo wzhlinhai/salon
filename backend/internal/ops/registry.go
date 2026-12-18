@@ -37,6 +37,7 @@ type entry struct {
 	scopedBy          Permission
 	draftViewRequires []Permission
 	ai                AIMode
+	riskTier          RiskTier
 	highRisk          bool
 	phased            bool
 	locking           bool
@@ -82,6 +83,9 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if err := validateLowRisk(op.Name, op.Kind, op.AI, op.HighRisk, op.LowRisk != nil && op.LowRisk.Inverse != "" && op.LowRisk.Describe != nil && op.LowRisk.Undo != nil && op.LowRisk.State != nil); op.LowRisk != nil && err != nil {
 		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 	}
+	if err := validateRiskTier(op.AI, op.HighRisk, op.LowRisk != nil, op.RiskTier); err != nil {
+		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
 	if op.LowRisk != nil && (op.Phased || op.Locking) {
 		panic(fmt.Sprintf("ops: invalid operation %q: low-risk operations cannot be phased", op.Name))
 	}
@@ -123,6 +127,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		scopedBy:          op.ScopedBy,
 		draftViewRequires: append([]Permission{}, op.DraftViewRequires...),
 		ai:                op.AI,
+		riskTier:          op.RiskTier,
 		highRisk:          op.HighRisk,
 		phased:            op.Phased,
 		locking:           op.Locking,
@@ -189,6 +194,35 @@ func decodeArgs[I any](name string, args []byte) (*I, error) {
 		return nil, &ToolError{Messages: []string{msg}}
 	}
 	return in, nil
+}
+
+// validateRiskTier 校验 AIDraft 操作的风险档恰好显式声明一种：高风险（HighRisk）、低风险（LowRisk）或普通档（TierStandard）。
+func validateRiskTier(ai AIMode, highRisk, lowRisk bool, tier RiskTier) error {
+	if ai != AIDraft {
+		if highRisk || lowRisk || tier != "" {
+			return errors.New("risk tier is only allowed on AIDraft operations")
+		}
+		return nil
+	}
+	declared := 0
+	if highRisk {
+		declared++
+	}
+	if lowRisk {
+		declared++
+	}
+	if tier == TierStandard {
+		declared++
+	} else if tier != "" {
+		return fmt.Errorf("unknown risk tier %q (use HighRisk, LowRisk, or RiskTier: ops.TierStandard)", tier)
+	}
+	if declared == 0 {
+		return errors.New("every AIDraft operation must declare a risk tier (HighRisk, LowRisk, or RiskTier: ops.TierStandard)")
+	}
+	if declared > 1 {
+		return errors.New("an operation must declare exactly one risk tier")
+	}
+	return nil
 }
 
 // validateRisk 检查高风险标记和预览的搭配：高风险只能在 AIDraft 操作上，且必须有预览（ADR-0013 第三层）；预览也只给 AIDraft 操作。
@@ -311,15 +345,30 @@ func (r *Registry) invoke(ctx context.Context, caller Caller, e *entry, run func
 	}
 	now := r.now()
 	if e.phased {
+		var pending []func()
 		transact := func(ctx context.Context, fn func(*dbgen.Queries) error) error {
-			return db.InTenant(ctx, r.pool, caller.TenantID, fn)
+			err := db.InTenant(ctx, r.pool, caller.TenantID, fn)
+			if err == nil {
+				for _, f := range pending {
+					f()
+				}
+			}
+			pending = pending[:0]
+			return err
 		}
 		if e.kind == Read && e.ai == AIDirect && !e.locking {
 			transact = func(ctx context.Context, fn func(*dbgen.Queries) error) error {
-				return db.InTenantReadOnly(ctx, r.pool, caller.TenantID, fn)
+				err := db.InTenantReadOnly(ctx, r.pool, caller.TenantID, fn)
+				if err == nil {
+					for _, f := range pending {
+						f()
+					}
+				}
+				pending = pending[:0]
+				return err
 			}
 		}
-		return run(ctx, Env{Now: now, Caller: caller, Grant: caller.Grant(e.permission), Transact: transact})
+		return run(ctx, Env{Now: now, Caller: caller, Grant: caller.Grant(e.permission), Transact: transact, afterCommit: &pending})
 	}
 	var out any
 	var committedRule error
@@ -373,6 +422,7 @@ type OperationInfo struct {
 	AlsoRequires []Permission
 	ScopedBy     Permission
 	AI           AIMode
+	RiskTier     RiskTier
 	HighRisk     bool
 	HasPreview   bool
 	// LowRisk 和 Inverse 是低风险声明：能让员工自己的对话里 AI 直接执行，撤回时调 Inverse。
@@ -384,7 +434,7 @@ type OperationInfo struct {
 func (r *Registry) Operations() []OperationInfo {
 	out := make([]OperationInfo, 0, len(r.ops))
 	for _, e := range r.ops {
-		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AlsoRequires: slices.Clone(e.alsoRequires), ScopedBy: e.scopedBy, AI: e.ai, HighRisk: e.highRisk, HasPreview: e.preview != nil, LowRisk: e.lowRisk != nil, Inverse: e.lowRisk.inverseName()})
+		out = append(out, OperationInfo{Name: e.name, Kind: e.kind, Permission: e.permission, AlsoRequires: slices.Clone(e.alsoRequires), ScopedBy: e.scopedBy, AI: e.ai, RiskTier: e.riskTier, HighRisk: e.highRisk, HasPreview: e.preview != nil, LowRisk: e.lowRisk != nil, Inverse: e.lowRisk.inverseName()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

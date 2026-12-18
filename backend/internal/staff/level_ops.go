@@ -81,7 +81,7 @@ func registerLevels(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[CreateLevelInput, Level]{
 		Name: "create_level", Summary: "新建员工级别", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AIDraft,
+		Permission: perm.StaffManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *CreateLevelInput) (*Level, error) {
 			l, err := env.Q.CreateLevel(ctx, dbgen.CreateLevelParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Name: in.Name})
 			if err != nil {
@@ -92,7 +92,7 @@ func registerLevels(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[UpdateLevelInput, Level]{
 		Name: "update_level", Summary: "修改或停用员工级别", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AIDraft,
+		Permission: perm.StaffManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *UpdateLevelInput) (*Level, error) {
 			l, err := env.Q.UpdateLevel(ctx, dbgen.UpdateLevelParams{ID: in.ID, Name: in.Name, Active: in.Active})
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && l.StoreID != env.Caller.StoreID) {
@@ -118,7 +118,7 @@ func registerLevels(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[CreatePositionInput, Position]{
 		Name: "create_position", Summary: "新建岗位", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AIDraft,
+		Permission: perm.StaffManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *CreatePositionInput) (*Position, error) {
 			p, err := env.Q.CreatePosition(ctx, dbgen.CreatePositionParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Name: in.Name})
 			if err != nil {
@@ -129,7 +129,7 @@ func registerLevels(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[UpdatePositionInput, Position]{
 		Name: "update_position", Summary: "修改或停用岗位", Kind: ops.Write,
-		Permission: perm.StaffManage, AI: ops.AIDraft,
+		Permission: perm.StaffManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *UpdatePositionInput) (*Position, error) {
 			p, err := env.Q.UpdatePosition(ctx, dbgen.UpdatePositionParams{ID: in.ID, Name: in.Name, Active: in.Active})
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && p.StoreID != env.Caller.StoreID) {

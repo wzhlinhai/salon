@@ -15,8 +15,8 @@ import (
 )
 
 func registerLink(r *ops.Registry) {
-	ops.Register(r, ops.Operation[LinkCouponOrderInput, Redemption]{Name: "link_coupon_order", Summary: "把已核销的团购券关联到挂单，记录平台购买价和门店标价", Kind: ops.Write, Permission: perm.GroupBuyRedeem, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AIDraft, Handle: linkCouponOrder})
-	ops.Register(r, ops.Operation[UnlinkCouponOrderInput, Redemption]{Name: "unlink_coupon_order", Summary: "取消团购券与挂单的关联", Kind: ops.Write, Permission: perm.GroupBuyRedeem, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AIDraft, Handle: unlinkCouponOrder})
+	ops.Register(r, ops.Operation[LinkCouponOrderInput, Redemption]{Name: "link_coupon_order", Summary: "把已核销的团购券关联到挂单，记录平台购买价和门店标价", Kind: ops.Write, Permission: perm.GroupBuyRedeem, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: linkCouponOrder})
+	ops.Register(r, ops.Operation[UnlinkCouponOrderInput, Redemption]{Name: "unlink_coupon_order", Summary: "取消团购券与挂单的关联", Kind: ops.Write, Permission: perm.GroupBuyRedeem, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: unlinkCouponOrder})
 }
 
 func linkCouponOrder(ctx context.Context, env ops.Env, in *LinkCouponOrderInput) (*Redemption, error) {
@@ -42,7 +42,7 @@ func linkCouponOrder(ctx context.Context, env ops.Env, in *LinkCouponOrderInput)
 			return err
 		}
 		after = view(linked)
-		if err := emitCouponLinked(ctx, env.Q, env.Now, linked); err != nil {
+		if err := emitCouponLinked(ctx, env, linked); err != nil {
 			return err
 		}
 		return nil
@@ -92,7 +92,7 @@ func unlinkCouponOrder(ctx context.Context, env ops.Env, in *UnlinkCouponOrderIn
 			return err
 		}
 		after = view(released)
-		if err := emitCouponUnlinked(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, env.Now, released.ID, orderID); err != nil {
+		if err := emitCouponUnlinked(ctx, env, released.ID, orderID); err != nil {
 			return err
 		}
 		return nil

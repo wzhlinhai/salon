@@ -23,10 +23,10 @@ import (
 // Register 声明班次、打卡、核准及考勤查询操作。
 func Register(r *ops.Registry) {
 	registerPunches(r)
-	ops.Register(r, ops.Operation[CreateShiftInput, Shift]{Name: "create_shift", Summary: "新建班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, Handle: createShift})
-	ops.Register(r, ops.Operation[DeactivateShiftInput, Shift]{Name: "deactivate_shift", Summary: "停用班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, Handle: deactivateShift})
+	ops.Register(r, ops.Operation[CreateShiftInput, Shift]{Name: "create_shift", Summary: "新建班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createShift})
+	ops.Register(r, ops.Operation[DeactivateShiftInput, Shift]{Name: "deactivate_shift", Summary: "停用班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: deactivateShift})
 	ops.Register(r, ops.Operation[ListShiftsInput, ShiftList]{Name: "list_shifts", Summary: "列出本店全部班次", Kind: ops.Read, Permission: perm.AttendanceManage, AI: ops.AIDirect, Handle: listShifts})
-	ops.Register(r, ops.Operation[SetStaffShiftInput, StaffShift]{Name: "set_staff_shift", Summary: "从营业日起指定员工班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, Handle: setStaffShift})
+	ops.Register(r, ops.Operation[SetStaffShiftInput, StaffShift]{Name: "set_staff_shift", Summary: "从营业日起指定员工班次", Kind: ops.Write, Permission: perm.AttendanceManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: setStaffShift})
 	ops.Register(r, ops.Operation[ListStaffShiftsInput, StaffShiftList]{Name: "list_staff_shifts", Summary: "查看营业日每位员工执行的班次", Kind: ops.Read, Permission: perm.AttendanceManage, AI: ops.AIDirect, Handle: listStaffShifts})
 }
 

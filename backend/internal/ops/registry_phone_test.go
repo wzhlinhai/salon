@@ -12,7 +12,7 @@ type phoneOut struct{}
 func registerPhoneOp[I any](t *testing.T, ai ops.AIMode) {
 	t.Helper()
 	ops.Register(newRegistry(t), ops.Operation[I, phoneOut]{
-		Name: "phone_input_probe", Summary: "手机号字段检查", Kind: ops.Write, Permission: "thing.edit", AI: ai,
+		Name: "phone_input_probe", Summary: "手机号字段检查", Kind: ops.Write, Permission: "thing.edit", AI: ai, RiskTier: tiertForPhoneTest(ai),
 		Handle: func(context.Context, ops.Env, *I) (*phoneOut, error) { return &phoneOut{}, nil },
 	})
 }
@@ -95,4 +95,11 @@ func TestAIDraftPhoneKeysIgnoreUnserialisedFields(t *testing.T) {
 
 func TestAINonePhoneKeysNotChecked(t *testing.T) {
 	registerPhoneOp[phoneDirect](t, ops.AINone)
+}
+
+func tiertForPhoneTest(ai ops.AIMode) ops.RiskTier {
+	if ai == ops.AIDraft {
+		return ops.TierStandard
+	}
+	return ""
 }

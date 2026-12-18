@@ -28,6 +28,12 @@ const (
 	Write
 )
 
+// RiskTier 是普通可起草操作的显式风险档标记。高风险与低风险继续用 HighRisk / LowRisk 声明（互斥）。
+type RiskTier string
+
+// TierStandard 是普通档 AIDraft 操作（不是高风险也不是低风险，需要显式声明）。
+const TierStandard RiskTier = "standard"
+
 // AIMode 声明 AI 能否调用一个操作、以什么方式调用。
 type AIMode int
 
@@ -223,7 +229,7 @@ type Env struct {
 
 // AfterCommit 登记一个回调，在本次操作的事务提交成功后按登记顺序调用一次；事务回滚时不调用。
 // 用于只有数据已可见才有意义的动作，例如叫醒后台 worker。回调在提交之后执行，不能再改本次事务的数据，也不应出错。
-// 只有普通操作的事务带它；分阶段操作（Phased）和不经操作层的 Env 没有事务可等，登记会被忽略。
+// 普通操作和分阶段操作（Phased，经 Env.Transact）都带它：每次 Transact 提交后按登记顺序调用一次并清空，回滚时不调用也不执行；不经操作层的 Env 没有事务可等，登记会被忽略。
 func (e Env) AfterCommit(f func()) {
 	if e.afterCommit != nil {
 		*e.afterCommit = append(*e.afterCommit, f)
@@ -253,6 +259,9 @@ type Operation[I, O any] struct {
 	// DraftViewRequires 是非发起人查看这项操作的草稿还需要的权限，用于参数带着执行本身不要求查看的资料的操作。
 	DraftViewRequires []Permission
 	AI                AIMode
+	// RiskTier 是 AIDraft 操作必须显式声明的风险档（#734）：普通档写 TierStandard；高风险写 HighRisk: true（同时要有 Preview）；
+	// 低风险写 LowRisk。三种必须恰好一种，没声明时注册 panic，避免新操作漏标后被当成普通档放行在无预览、无双人确认的路径上。
+	RiskTier RiskTier
 	// HighRisk 标出改变应收或实收金额、卡余额或剩余次数、欠款、员工业绩或提成的操作（ADR-0013 第三层）。
 	// 只有 AIDraft 操作能标；标了就必须同时声明 Preview，缺了注册时 panic。
 	// 门店开了 draft_dual_confirm 时，高风险草稿（含草稿组里有高风险步的整组）必须由另一人确认。

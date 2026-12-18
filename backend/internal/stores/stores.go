@@ -47,6 +47,7 @@ func Register(r *ops.Registry) {
 		Kind:       ops.Write,
 		Permission: perm.SettingsManage,
 		AI:         ops.AIDraft,
+		RiskTier:   ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *RenameStoreInput) (*Store, error) {
 			// 门店不存在时改动 0 行，随后 currentStore 返回 ErrNotFound。
 			if _, err := env.Q.RenameStore(ctx, dbgen.RenameStoreParams{ID: env.Caller.StoreID, Name: in.Name}); err != nil {

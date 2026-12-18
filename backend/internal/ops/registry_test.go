@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -63,12 +64,12 @@ func TestInvalidDeclarationsPanicAtRegistration(t *testing.T) {
 			o.LowRisk = completeLowRisk()
 		}, "a high-risk operation cannot also be low risk"},
 		"low risk without inverse": {func(o *ops.Operation[in, out]) {
-			o.Kind, o.AI = ops.Write, ops.AIDraft
+			o.Kind, o.AI, o.RiskTier = ops.Write, ops.AIDraft, ops.TierStandard
 			o.LowRisk = completeLowRisk()
 			o.LowRisk.Inverse = ""
 		}, "low risk needs Inverse, Describe and Undo"},
 		"low risk without undo": {func(o *ops.Operation[in, out]) {
-			o.Kind, o.AI = ops.Write, ops.AIDraft
+			o.Kind, o.AI, o.RiskTier = ops.Write, ops.AIDraft, ops.TierStandard
 			o.LowRisk = completeLowRisk()
 			o.LowRisk.Undo = nil
 		}, "low risk needs Inverse, Describe and Undo"},
@@ -140,7 +141,7 @@ func TestScopedByOnlyOnDirectReadsWithANote(t *testing.T) {
 	}{
 		"write": {func(o *ops.Operation[in, out]) {
 			o.Kind = ops.Write
-			o.AI = ops.AIDraft
+			o.AI, o.RiskTier = ops.AIDraft, ops.TierStandard
 			o.ScopedBy = "performance.view"
 		}, "only AI direct reads can declare"},
 		"read not for AI": {func(o *ops.Operation[in, out]) { o.AI = ops.AINone; o.ScopedBy = "performance.view" }, "only AI direct reads can declare"},
@@ -169,6 +170,9 @@ func TestWriteOperationsMayBeDraftOrHiddenFromAI(t *testing.T) {
 	for name, mode := range map[string]ops.AIMode{"draft_write": ops.AIDraft, "hidden_write": ops.AINone} {
 		op := valid()
 		op.Name, op.Kind, op.AI = name, ops.Write, mode
+		if mode == ops.AIDraft {
+			op.RiskTier = ops.TierStandard
+		}
 		ops.Register(r, op)
 	}
 }
@@ -197,7 +201,7 @@ func TestReadToolsExcludeWritesAndDrafts(t *testing.T) {
 	read.Name = "read_thing"
 	ops.Register(r, read)
 	draft := valid()
-	draft.Name, draft.Kind, draft.AI = "draft_thing", ops.Write, ops.AIDraft
+	draft.Name, draft.Kind, draft.AI, draft.RiskTier = "draft_thing", ops.Write, ops.AIDraft, ops.TierStandard
 	ops.Register(r, draft)
 	control := valid()
 	control.Name, control.Kind, control.AI = "create_draft", ops.Write, ops.AIManageDraft
@@ -281,7 +285,7 @@ func TestDraftToolSchemaAndValidation(t *testing.T) {
 	r := newRegistry(t)
 	ops.Register(r, ops.Operation[struct {
 		Name string `json:"name" minLength:"1"`
-	}, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, Handle: func(context.Context, ops.Env, *struct {
+	}, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: func(context.Context, ops.Env, *struct {
 		Name string `json:"name" minLength:"1"`
 	}) (*out, error) {
 		t.Fatal("business handler called by AI")
@@ -316,7 +320,7 @@ func TestDraftToolSchemaErrorsAreReadable(t *testing.T) {
 		Name string `json:"name" minLength:"1"`
 		Qty  int    `json:"qty,omitempty"`
 	}
-	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, Handle: func(context.Context, ops.Env, *in) (*out, error) {
+	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: func(context.Context, ops.Env, *in) (*out, error) {
 		t.Fatal("business handler called by AI")
 		return nil, nil
 	}})
@@ -350,7 +354,7 @@ func TestDraftToolSchemaErrorsDoNotLeakValues(t *testing.T) {
 	type in struct {
 		Name string `json:"name" minLength:"1"`
 	}
-	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, Handle: func(context.Context, ops.Env, *in) (*out, error) {
+	ops.Register(r, ops.Operation[in, out]{Name: "new_thing", Summary: "创建", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: func(context.Context, ops.Env, *in) (*out, error) {
 		return nil, nil
 	}})
 	c := ops.Caller{Permissions: map[ops.Permission]ops.Grant{"thing.edit": {}}}
@@ -380,6 +384,9 @@ func TestChatToolsExcludeNonChatOperations(t *testing.T) {
 	} {
 		op := valid()
 		op.Name, op.Kind, op.AI = spec.name, spec.kind, spec.ai
+		if spec.ai == ops.AIDraft {
+			op.RiskTier = ops.TierStandard
+		}
 		ops.Register(r, op)
 	}
 	caller := ops.Caller{Permissions: map[ops.Permission]ops.Grant{"thing.view": {}}}
@@ -427,15 +434,128 @@ func TestPermissionsIncludesAlsoRequires(t *testing.T) {
 func TestOnlyFillToolsReplaceOperations(t *testing.T) {
 	op := valid()
 	op.Kind = ops.Write
-	op.AI = ops.AIDraft
+	op.AI, op.RiskTier = ops.AIDraft, ops.TierStandard
 	op.Replaces = []string{"open_thing"}
 	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
 	op.Name = "fill_thing"
 	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
 	// 管草稿的工具（AIManageDraft）不是 fill_ 开头的也不行。
 	op.Name = "update_draft_params"
-	op.AI = ops.AIManageDraft
+	op.AI, op.RiskTier = ops.AIManageDraft, ""
 	assertPanics(t, "only fill tools can replace other operations", func() { ops.Register(newRegistry(t), op) })
 	op.Name = "fill_thing"
 	ops.Register(newRegistry(t), op)
+}
+
+// 每个 AIDraft 操作必须显式声明恰好一种风险档（#734）：没声明、两种同时写、普通档写错值、非 AIDraft 声明普通档都注册失败。
+func TestAIDraftRiskTierMustBeExplicit(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*ops.Operation[in, out])
+		want   string
+	}{
+		{"draft_without_tier", func(o *ops.Operation[in, out]) { o.Kind, o.AI = ops.Write, ops.AIDraft }, "every AIDraft operation must declare a risk tier"},
+		{"unknown_tier", func(o *ops.Operation[in, out]) { o.Kind, o.AI, o.RiskTier = ops.Write, ops.AIDraft, "gold" }, "unknown risk tier"},
+		{"standard_and_high", func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI, o.HighRisk, o.RiskTier = ops.Write, ops.AIDraft, true, ops.TierStandard
+			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
+		}, "exactly one risk tier"},
+		{"standard_and_low", func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI, o.RiskTier = ops.Write, ops.AIDraft, ops.TierStandard
+			o.LowRisk = completeLowRisk()
+		}, "exactly one risk tier"},
+		{"standard_on_non_draft", func(o *ops.Operation[in, out]) { o.RiskTier = ops.TierStandard }, "risk tier is only allowed on AIDraft operations"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			op := valid()
+			tc.mutate(&op)
+			assertPanics(t, tc.want, func() { ops.Register(newRegistry(t), op) })
+		})
+	}
+	// 三个合法档位各自能注册。
+	for _, mutate := range map[string]func(*ops.Operation[in, out]){
+		"standard": func(o *ops.Operation[in, out]) { o.Kind, o.AI, o.RiskTier = ops.Write, ops.AIDraft, ops.TierStandard },
+		"high": func(o *ops.Operation[in, out]) {
+			o.Kind, o.AI, o.HighRisk = ops.Write, ops.AIDraft, true
+			o.Preview = func(context.Context, ops.Env, *in) (any, error) { return nil, nil }
+		},
+		"low": func(o *ops.Operation[in, out]) { o.Kind, o.AI = ops.Write, ops.AIDraft; o.LowRisk = completeLowRisk() },
+	} {
+		op := valid()
+		mutate(&op)
+		ops.Register(newRegistry(t), op)
+	}
+}
+
+// 可暴露规则只有一份：AIManageDraft 的 create_draft/reject_draft 不在 Tools()，也不被 CallTool 执行；通用 Tools 里的每个工具都能被 CallTool 调用
+// 或被权限明确拒绝；ChatTools 里的起草类落入 CallChatTool 的允许范围（排除只给员工对话的 fill/update/compose 在 Tools 里不出现）。
+func TestToolsAndChatToolsShareOneExposureRule(t *testing.T) {
+	r := newRegistry(t)
+	ops.Register(r, ops.Operation[in, out]{Name: "read_thing", Summary: "读", Kind: ops.Read, Permission: "thing.view", AI: ops.AIDirect, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "draft_thing", Summary: "起草", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "hidden_thing", Summary: "隐藏", Kind: ops.Write, Permission: "thing.edit", AI: ops.AINone, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "create_draft", Summary: "建草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "reject_draft", Summary: "拒绝草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "update_draft_params", Summary: "改草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "fill_order", Summary: "填槽位", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIManageDraft, Replaces: []string{"draft_thing"}, Handle: handle})
+	caller := ops.Caller{StaffID: uuid.New(), Permissions: map[ops.Permission]ops.Grant{"thing.view": {}, "thing.edit": {}, ops.LoggedIn: {}}}
+	// 通用工具名单：只有读和普通起草；AIManageDraft 一个都不进。
+	got := map[string]bool{}
+	for _, tool := range r.Tools(caller) {
+		got[tool.Name] = true
+	}
+	if !got["read_thing"] || !got["draft_thing"] || got["create_draft"] || got["reject_draft"] || got["update_draft_params"] || got["fill_order"] || got["hidden_thing"] {
+		t.Fatalf("Tools = %v", got)
+	}
+	// 通用工具名单排除了 AIManageDraft 管理草稿/填槽位工具；工具清单外的它们不能经通用 Tools() 暴露，只能走员工对话的 ChatTools/CallChatTool。
+	for _, name := range []string{"create_draft", "reject_draft", "update_draft_params", "fill_order"} {
+		if got[name] {
+			t.Fatalf("Tools unexpectedly exposes manage-draft tool %s", name)
+		}
+	}
+	for _, name := range []string{"hidden_thing", "create_draft", "reject_draft", "update_draft_params", "fill_order"} {
+		if _, err := r.CallTool(context.Background(), caller, name, []byte(`{}`)); !errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("CallTool(%s) err = %v, want ErrUnknownOperation (not general-exposure)", name, err)
+		}
+	}
+	// 遍历 Tools()：每个工具走它预期的入口必须能进到执行阶段，不能是未知工具。
+	for _, tool := range r.Tools(caller) {
+		var err error
+		if tool.Draft {
+			_, err = r.CallTool(context.Background(), caller, tool.Name, []byte(`{}`))
+		} else {
+			_, err = r.CallReadTool(context.Background(), caller, tool.Name, []byte(`{}`))
+		}
+		if errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("Tools listed %s but its expected entry rejected it", tool.Name)
+		}
+	}
+	// 遍历 ChatTools()：对话工具经 CallChatTool 都必须被接受或进入参数/业务阶段，不能是未知工具。
+	for _, tool := range r.ChatTools(caller) {
+		if _, err := r.CallChatTool(context.Background(), caller, tool.Name, []byte(`{}`)); errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("ChatTools listed %s but CallChatTool rejected it as unknown", tool.Name)
+		}
+	}
+	if _, err := r.CallTool(context.Background(), caller, "read_thing", []byte(`{}`)); err != nil && !errors.Is(err, ops.ErrDraftRequired) {
+		// 无数据库时读会失败；只要不是 UnknownOperation 即说明放行到 true 执行阶段。
+		if errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("CallTool(read_thing) unexpectedly unknown: %v", err)
+		}
+	}
+	// 对话工具名单（有权限时）：read + draft 被 fill_order 替代不出现；fill_order、update_draft_params 出现；create_draft/reject_draft 不出现。
+	chat := map[string]bool{}
+	for _, tool := range r.ChatTools(caller) {
+		chat[tool.Name] = true
+	}
+	if !chat["read_thing"] || !chat["fill_order"] || !chat["update_draft_params"] || chat["create_draft"] || chat["reject_draft"] || chat["hidden_thing"] {
+		t.Fatalf("ChatTools = %v", chat)
+	}
+	// 对话里的 create_draft/reject_draft 仍然被拒绝（既有 #615 保护不变）。
+	// 对话里手写的 create_draft/reject_draft 仍然被拒绝（既有 #615 保护不变）。
+	for _, name := range []string{"create_draft", "reject_draft"} {
+		if _, err := r.CallChatTool(context.Background(), caller, name, nil); !errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("CallChatTool(%s) err = %v, want ErrUnknownOperation", name, err)
+		}
+	}
 }

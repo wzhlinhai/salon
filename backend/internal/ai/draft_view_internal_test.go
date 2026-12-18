@@ -21,7 +21,7 @@ func TestChatDraftViewPreviewPermissionError(t *testing.T) {
 	_, api := humatest.New(t)
 	registry := ops.NewRegistry(nil, api, time.Now)
 	ops.Register(registry, ops.Operation[previewProbeInput, previewProbeOutput]{
-		Name: "preview_probe", Summary: "预览测试", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft,
+		Name: "preview_probe", Summary: "预览测试", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Preview: func(context.Context, ops.Env, *previewProbeInput) (any, error) {
 			return map[string]any{"live": true}, nil
 		},

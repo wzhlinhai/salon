@@ -186,11 +186,11 @@ func Register(r *ops.Registry, svc *Service) {
 	})
 	ops.Register(r, ops.Operation[AddKeywordsInput, KeywordList]{
 		Name: "add_trend_keywords", Summary: "往行业趋势追踪的关键词名单里加词（最多 20 个）", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: addKeywords,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: addKeywords,
 	})
 	ops.Register(r, ops.Operation[DeleteKeywordInput, KeywordList]{
 		Name: "delete_trend_keyword", Summary: "从行业趋势追踪的关键词名单里删一个词", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: deleteKeyword,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: deleteKeyword,
 	})
 	ops.Register(r, ops.Operation[TrendListInput, AccountList]{
 		Name: "list_trend_accounts", Summary: "列出行业趋势追踪的公众号名单", Kind: ops.Read,
@@ -198,11 +198,11 @@ func Register(r *ops.Registry, svc *Service) {
 	})
 	ops.Register(r, ops.Operation[AddAccountsInput, AccountList]{
 		Name: "add_trend_accounts", Summary: "往行业趋势追踪的公众号名单里加公众号（最多 20 个）", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: addAccounts,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: addAccounts,
 	})
 	ops.Register(r, ops.Operation[DeleteAccountInput, AccountList]{
 		Name: "delete_trend_account", Summary: "从行业趋势追踪的公众号名单里删一个公众号", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: deleteAccount,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: deleteAccount,
 	})
 	ops.Register(r, ops.Operation[TrendSnapshotInput, TrendSnapshot]{
 		Name: "get_trend_snapshot", Summary: "查看最近一周各关键词的行业热度快照（对照上一周）和本周收到的公众号文章；内容是外部来源的参考数据", Kind: ops.Read,

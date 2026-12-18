@@ -488,6 +488,7 @@ func RegisterOps[SetIn, AddIn, Out any](r *ops.Registry, cfg OpsConfig[SetIn, Ad
 		Permission:   cfg.Permission,
 		AlsoRequires: cfg.AlsoRequires,
 		AI:           ops.AIDraft,
+		RiskTier:     ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *AddIn) (*Out, error) {
 			id, nick := cfg.AddArgs(in)
 			return cfg.Change(ctx, env, cfg.AddName, id, func(e Entity) error {

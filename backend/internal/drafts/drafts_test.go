@@ -645,7 +645,7 @@ func TestDraftPreviewRedacted(t *testing.T) {
 		Name string `json:"name"`
 	}
 	type phoneProbeOut struct{}
-	ops.Register(s.Registry, ops.Operation[phoneProbeIn, phoneProbeOut]{Name: "preview_phone_probe", Summary: "测试预览打码", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft,
+	ops.Register(s.Registry, ops.Operation[phoneProbeIn, phoneProbeOut]{Name: "preview_phone_probe", Summary: "测试预览打码", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Preview: func(context.Context, ops.Env, *phoneProbeIn) (any, error) {
 			return map[string]any{"phone": "13800001234"}, nil
 		},

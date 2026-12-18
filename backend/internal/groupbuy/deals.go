@@ -15,8 +15,8 @@ import (
 )
 
 func registerDeals(r *ops.Registry) {
-	ops.Register(r, ops.Operation[CreateDealInput, Deal]{Name: "create_groupbuy_deal", Summary: "登记团购平台商品、平台购买价和门店项目", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: createDeal})
-	ops.Register(r, ops.Operation[UpdateDealInput, Deal]{Name: "update_groupbuy_deal", Summary: "修改团购商品名称、平台购买价、项目或停用", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, Handle: updateDeal})
+	ops.Register(r, ops.Operation[CreateDealInput, Deal]{Name: "create_groupbuy_deal", Summary: "登记团购平台商品、平台购买价和门店项目", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createDeal})
+	ops.Register(r, ops.Operation[UpdateDealInput, Deal]{Name: "update_groupbuy_deal", Summary: "修改团购商品名称、平台购买价、项目或停用", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: updateDeal})
 	ops.Register(r, ops.Operation[ListDealsInput, DealList]{Name: "list_groupbuy_deals", Summary: "列出本店团购商品及对应项目和平台购买价", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: listDeals})
 }
 

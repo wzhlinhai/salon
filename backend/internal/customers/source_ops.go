@@ -26,7 +26,7 @@ type UpdateCustomerSourceInput struct {
 func registerSources(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CreateCustomerSourceInput, CustomerSource]{
 		Name: "create_customer_source", Summary: "新建顾客来源", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *CreateCustomerSourceInput) (*CustomerSource, error) {
 			row, err := env.Q.CreateCustomerSource(ctx, dbgen.CreateCustomerSourceParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Name: in.Name})
 			if err != nil {
@@ -41,7 +41,7 @@ func registerSources(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[UpdateCustomerSourceInput, CustomerSource]{
 		Name: "update_customer_source", Summary: "修改或停用顾客来源", Kind: ops.Write,
-		Permission: perm.SettingsManage, AI: ops.AIDraft,
+		Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard,
 		Handle: func(ctx context.Context, env ops.Env, in *UpdateCustomerSourceInput) (*CustomerSource, error) {
 			row, err := env.Q.LockCustomerSource(ctx, in.ID)
 			if err != nil {

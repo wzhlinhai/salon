@@ -285,8 +285,12 @@ func releaseGroupbuy(ctx context.Context, env ops.Env, orderID uuid.UUID) error 
 		if err != nil {
 			return err
 		}
-		if err := inboxevent.EmitCouponUnlinked(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, env.Now, released.ID, orderID); err != nil {
+		emitted, err := inboxevent.EmitCouponUnlinked(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, env.Now, released.ID, orderID)
+		if err != nil {
 			return err
+		}
+		if emitted {
+			env.AfterCommit(inboxevent.Wake)
 		}
 		after := redemptionAuditView(released)
 		if err := audit.Record(ctx, env, "void_order", audit.CouponRedemptionTarget(row.ID), before, after); err != nil {

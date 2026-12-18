@@ -16,7 +16,7 @@ import (
 )
 
 func registerSettlements(r *ops.Registry) {
-	ops.Register(r, ops.Operation[RecordSettlementInput, Settlement]{Name: "record_groupbuy_settlement", Summary: "手工录入团购平台某月结算额", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, Handle: recordSettlement})
+	ops.Register(r, ops.Operation[RecordSettlementInput, Settlement]{Name: "record_groupbuy_settlement", Summary: "手工录入团购平台某月结算额", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: recordSettlement})
 	ops.Register(r, ops.Operation[GroupbuyMonthInput, GroupbuyMonth]{Name: "get_groupbuy_month", Summary: "按平台和结算月查看团购核销分类、平台购买价合计、结算额和差额", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: getGroupbuyMonth})
 }
 
