@@ -54,16 +54,6 @@ func GetOrder(ctx context.Context, env ops.Env, in *GetOrderInput) (*Order, erro
 func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, error) {
 	now := env.Now
 	backfill := in.PaperDate != nil
-	var snapshot settings.Snapshot
-	var err error
-	if backfill {
-		snapshot, err = paperSnapshot(ctx, env, *in.PaperDate)
-	} else {
-		snapshot, err = settings.TakeSnapshot(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, now)
-	}
-	if err != nil {
-		return nil, err
-	}
 	var customerID uuid.UUID
 	if in.CustomerID != nil {
 		row, err := customers.LockReference(ctx, env, *in.CustomerID)
@@ -71,7 +61,22 @@ func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, er
 			return nil, ops.RowError(err)
 		}
 		customerID = row.ID
+	}
+	// 营业日、规则快照和封账检查都在拿到顾客锁之后重新读取：等待顾客锁期间可能已经跨日并封账。
+	var snapshot settings.Snapshot
+	var err error
+	if backfill {
+		snapshot, err = paperSnapshot(ctx, env, *in.PaperDate)
 	} else {
+		snapshot, err = settings.TakeSnapshot(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, now)
+		if err == nil {
+			err = closingguard.Guard(ctx, env.Q, env.Caller.StoreID, snapshot.BusinessDate)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if in.CustomerID == nil {
 		id, err := customers.CreateUnidentified(ctx, env, in.Gender)
 		if err != nil {
 			return nil, err

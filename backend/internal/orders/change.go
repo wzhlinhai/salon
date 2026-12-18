@@ -12,6 +12,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -55,6 +56,10 @@ func changeWithDay(ctx context.Context, env ops.Env, action, requiredStatus stri
 			}
 		} else {
 			if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, guardDate); err != nil {
+				return nil, err
+			}
+			// 改人冲回记在当前营业日：锁单后重读的营业日可能已进入已锁的工资月。
+			if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, guardDate, true); err != nil {
 				return nil, err
 			}
 			if err := checkEditAt(ctx, env, rows[i], guardDate); err != nil {

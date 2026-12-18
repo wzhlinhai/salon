@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -203,6 +204,10 @@ func approveAftersale(ctx context.Context, env ops.Env, in *ApproveAftersaleInpu
 	var refundTotal money.Total
 	if row.Type == "partial_refund" || row.Type == "full_refund" {
 		if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, today); err != nil {
+			return nil, err
+		}
+		// 批前请求可能在锁单等待期间跨月并锁定了上月；退款和业绩冲回记在锁后重读的 today。
+		if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, today, true); err != nil {
 			return nil, err
 		}
 		balances, err = lockCards(ctx, env, lines)

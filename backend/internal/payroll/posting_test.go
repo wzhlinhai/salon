@@ -167,3 +167,33 @@ func TestCardSaleAfterMonthLockCannotAddCommission(t *testing.T) {
 		t.Fatal("锁月后增加了销售记录")
 	}
 }
+
+// void_order 在月末发出、等单行锁期间跨月并锁定工资月：拿到锁后按新的营业日查锁月，撤单整体拒绝、不写冲回。
+func TestVoidOrderRechecksMonthAfterOrderLock(t *testing.T) {
+	s, m := pastShop(t)
+	id, cutoff := monthEndOrder(t, s, m, false)
+	s.SetNow(cutoff.Add(-time.Second))
+	s.Call(t, s.Owner, "checkout_orders", monthEndPayment(id), 200)
+	held := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	dbtest.Exec(t, held, "SELECT id FROM orders WHERE id=$1 FOR NO KEY UPDATE", id)
+	caller := s.MustCaller(s.Owner)
+	voided := make(chan optest.Result, 1)
+	go func() {
+		voided <- s.HTTP(t, &caller, "void_order", map[string]any{"order_id": id, "reason": "跨月撤单"})
+	}()
+	optest.AssertWaiting(t, s.Pool, voided, 1)
+	s.SetNow(cutoff.Add(time.Second))
+	s.Call(t, s.Owner, "lock_payroll_month", map[string]any{"month": month(m)}, 200)
+	// 锁定本身也会记审计；在它之后拍快照，只对比被拒的撤单有没有写东西。
+	before := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "orders", "order_voids", "order_payments", "performance_entries", "checkouts", "audit_log")
+	dbtest.Commit(t, held)
+	result := optest.WaitResult(t, voided, http.StatusConflict)
+	if want := month(m) + " 已经锁定，不能再记账，请按新营业日重试"; result.Detail() != want {
+		t.Fatalf("detail = %q want %q", result.Detail(), want)
+	}
+	if after := dbtest.Snapshot(t, s.Pool, s.Res.TenantID, "orders", "order_voids", "order_payments", "performance_entries", "checkouts", "audit_log"); after != before {
+		t.Fatal("被拒的撤单改动了单据、冲回或审计记录")
+	}
+	// 放锁后用原来的撤单能正常完成，确认上面的拒绝不是别的规则挡住。
+	s.Call(t, s.Owner, "void_order", map[string]any{"order_id": id, "reason": "跨月撤单"}, 200)
+}
