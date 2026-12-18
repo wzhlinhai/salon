@@ -60,6 +60,16 @@ func NonSite() []Method {
 	return out
 }
 
+// IsOnSite 报告 code 是不是现场收款方式（名单只取自 OnSite）。
+func IsOnSite(code Code) bool {
+	for _, m := range OnSite() {
+		if m.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
 // Label 返回收款方式的中文名称。
 func Label(code string) string {
 	for _, m := range All {

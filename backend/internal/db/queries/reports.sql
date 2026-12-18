@@ -1,32 +1,3 @@
--- name: BusinessCheckoutPayments :many
-SELECT c.business_date, p.method, COALESCE(sum(p.amount),0)::text AS amount
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-WHERE p.store_id=sqlc.arg(store_id) AND c.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method <> 'card'
-GROUP BY c.business_date,p.method;
-
--- name: BusinessCheckoutCardSplit :many
-SELECT c.business_date,
-       COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE p.store_id=sqlc.arg(store_id) AND c.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
-GROUP BY c.business_date;
-
--- name: BusinessDebtRepayments :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM debt_repayments
-WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
-GROUP BY business_date,method;
-
--- name: BusinessSalePayments :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM sale_payments
-WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
-GROUP BY business_date,method;
-
 -- name: BusinessNewDebts :many
 SELECT d.business_date, COALESCE(sum(d.amount),0)::text AS amount
 FROM debts d
@@ -37,35 +8,6 @@ SELECT v.business_date, COALESCE(-sum(d.amount),0)::text AS amount
 FROM order_voids v
 JOIN debts d ON d.tenant_id=v.tenant_id AND d.order_id=v.order_id
 WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
-GROUP BY v.business_date;
-
--- name: BusinessCardRefunds :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM card_refunds
-WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
-GROUP BY business_date,method;
-
--- name: BusinessAftersaleRefunds :many
-SELECT r.business_date, r.method, COALESCE(sum(r.amount),0)::text AS amount
-FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=sqlc.arg(store_id) AND r.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND a.status='approved'
-GROUP BY r.business_date,r.method;
-
--- name: BusinessVoidPayments :many
-SELECT v.business_date, p.method, COALESCE(sum(p.amount),0)::text AS amount
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method <> 'card'
-GROUP BY v.business_date,p.method;
-
--- name: BusinessVoidCardSplit :many
-SELECT v.business_date,
-       COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
 GROUP BY v.business_date;
 
 -- name: BusinessServiceRevenue :many
@@ -112,8 +54,8 @@ GROUP BY business_date;
 -- name: StaffPerformance :many
 SELECT staff_id, kind,
        COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END),0)::text AS amount,
-       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method IN ('cash','unionpay','wechat','alipay','debt')),0)::text AS cash_performance,
-       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method IN ('card_principal','card_bonus')),0)::text AS card_performance
+       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method = ANY(sqlc.arg(cash_performance_methods)::text[])),0)::text AS cash_performance,
+       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method = ANY(sqlc.arg(card_performance_methods)::text[])),0)::text AS card_performance
 FROM performance_entries
 WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
   AND (sqlc.narg(staff_id)::uuid IS NULL OR staff_id=sqlc.narg(staff_id))
@@ -187,7 +129,7 @@ perf AS (
   SELECT oi.item_id,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.amount ELSE -e.amount END),0)::text AS performance,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.paid_amount ELSE -e.paid_amount END)
-                  FILTER (WHERE e.method IN ('card_principal','card_bonus') AND (NOT e.full OR e.slot_rank=1)),0)::text AS card_paid,
+                  FILTER (WHERE e.method = ANY(sqlc.arg(card_performance_methods)::text[]) AND (NOT e.full OR e.slot_rank=1)),0)::text AS card_paid,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.paid_amount ELSE -e.paid_amount END)
                   FILTER (WHERE e.method='groupbuy' AND (NOT e.full OR e.slot_rank=1)),0)::text AS groupbuy_paid
   FROM (

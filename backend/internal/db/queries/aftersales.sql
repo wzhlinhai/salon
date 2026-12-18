@@ -57,15 +57,15 @@ ORDER BY aftersale_id,id;
 
 -- name: OrderRefundableBase :one
 SELECT (
- COALESCE((SELECT sum(p.amount) FROM order_payments p WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.method IN ('cash','unionpay','wechat','alipay')),0)
+ COALESCE((SELECT sum(p.amount) FROM order_payments p WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.method = ANY(sqlc.arg(onsite_methods)::text[])),0)
  + COALESCE((SELECT sum(-l.principal_delta) FROM order_payments p JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.method='card'),0)
 )::text AS amount;
 
 -- name: ApprovedOrderRefunds :many
-SELECT r.method,r.card_id,COALESCE(sum(r.amount),0)::text AS amount
+SELECT r.method,r.card_id,a.deduct_performance,COALESCE(sum(r.amount),0)::text AS amount
 FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
 WHERE r.store_id=sqlc.arg(store_id) AND a.order_id=sqlc.arg(order_id) AND a.status='approved'
-GROUP BY r.method,r.card_id;
+GROUP BY r.method,r.card_id,a.deduct_performance;
 
 -- name: OrderCardPrincipalPaid :many
 SELECT p.card_id,COALESCE(sum(-l.principal_delta),0)::text AS amount
@@ -83,18 +83,6 @@ SELECT EXISTS(
 SELECT DISTINCT order_id FROM aftersales
 WHERE store_id=sqlc.arg(store_id) AND order_id=ANY(sqlc.arg(order_ids)::uuid[])
  AND status='approved' AND type IN ('partial_refund','full_refund');
-
--- name: OrderItemPerformanceEntries :many
-SELECT e.* FROM performance_entries e
-WHERE e.store_id=sqlc.arg(store_id) AND e.order_id=sqlc.arg(order_id) AND e.kind='item' AND e.reverses_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id AND (r.void_id IS NOT NULL OR r.staff_change_id IS NOT NULL))
-ORDER BY id;
-
--- name: PriorAftersalePerformanceReversals :many
-SELECT p.reverses_id,COALESCE(sum(p.paid_amount),0)::text AS paid,COALESCE(sum(p.commission_paid_amount),0)::text AS commission_paid,COALESCE(sum(p.amount),0)::text AS amount,COALESCE(sum(p.commission_amount),0)::text AS commission_amount
-FROM performance_entries p JOIN aftersales a ON a.tenant_id=p.tenant_id AND a.id=p.aftersale_id
-WHERE p.store_id=sqlc.arg(store_id) AND p.order_id=sqlc.arg(order_id) AND p.aftersale_id IS NOT NULL AND p.reverses_id IS NOT NULL AND a.status='approved'
-GROUP BY p.reverses_id;
 
 -- name: AftersalePendingCount :one
 SELECT count(*) FROM aftersales

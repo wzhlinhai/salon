@@ -12,127 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const businessAftersaleRefunds = `-- name: BusinessAftersaleRefunds :many
-SELECT r.business_date, r.method, COALESCE(sum(r.amount),0)::text AS amount
-FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=$1 AND r.business_date BETWEEN $2::date AND $3::date AND a.status='approved'
-GROUP BY r.business_date,r.method
-`
-
-type BusinessAftersaleRefundsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessAftersaleRefundsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessAftersaleRefunds(ctx context.Context, arg BusinessAftersaleRefundsParams) ([]BusinessAftersaleRefundsRow, error) {
-	rows, err := q.db.Query(ctx, businessAftersaleRefunds, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessAftersaleRefundsRow
-	for rows.Next() {
-		var i BusinessAftersaleRefundsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const businessCardRefunds = `-- name: BusinessCardRefunds :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM card_refunds
-WHERE store_id=$1 AND business_date BETWEEN $2::date AND $3::date
-GROUP BY business_date,method
-`
-
-type BusinessCardRefundsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessCardRefundsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessCardRefunds(ctx context.Context, arg BusinessCardRefundsParams) ([]BusinessCardRefundsRow, error) {
-	rows, err := q.db.Query(ctx, businessCardRefunds, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessCardRefundsRow
-	for rows.Next() {
-		var i BusinessCardRefundsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const businessCheckoutCardSplit = `-- name: BusinessCheckoutCardSplit :many
-SELECT c.business_date,
-       COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE p.store_id=$1 AND c.business_date BETWEEN $2::date AND $3::date AND p.method='card'
-GROUP BY c.business_date
-`
-
-type BusinessCheckoutCardSplitParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessCheckoutCardSplitRow struct {
-	BusinessDate pgtype.Date
-	Principal    string
-	Bonus        string
-}
-
-func (q *Queries) BusinessCheckoutCardSplit(ctx context.Context, arg BusinessCheckoutCardSplitParams) ([]BusinessCheckoutCardSplitRow, error) {
-	rows, err := q.db.Query(ctx, businessCheckoutCardSplit, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessCheckoutCardSplitRow
-	for rows.Next() {
-		var i BusinessCheckoutCardSplitRow
-		if err := rows.Scan(&i.BusinessDate, &i.Principal, &i.Bonus); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const businessCheckoutCounts = `-- name: BusinessCheckoutCounts :many
 SELECT business_date, count(*)::bigint AS count
 FROM checkouts
@@ -161,85 +40,6 @@ func (q *Queries) BusinessCheckoutCounts(ctx context.Context, arg BusinessChecko
 	for rows.Next() {
 		var i BusinessCheckoutCountsRow
 		if err := rows.Scan(&i.BusinessDate, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const businessCheckoutPayments = `-- name: BusinessCheckoutPayments :many
-SELECT c.business_date, p.method, COALESCE(sum(p.amount),0)::text AS amount
-FROM order_payments p
-JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-WHERE p.store_id=$1 AND c.business_date BETWEEN $2::date AND $3::date AND p.method <> 'card'
-GROUP BY c.business_date,p.method
-`
-
-type BusinessCheckoutPaymentsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessCheckoutPaymentsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessCheckoutPayments(ctx context.Context, arg BusinessCheckoutPaymentsParams) ([]BusinessCheckoutPaymentsRow, error) {
-	rows, err := q.db.Query(ctx, businessCheckoutPayments, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessCheckoutPaymentsRow
-	for rows.Next() {
-		var i BusinessCheckoutPaymentsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const businessDebtRepayments = `-- name: BusinessDebtRepayments :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM debt_repayments
-WHERE store_id=$1 AND business_date BETWEEN $2::date AND $3::date
-GROUP BY business_date,method
-`
-
-type BusinessDebtRepaymentsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessDebtRepaymentsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessDebtRepayments(ctx context.Context, arg BusinessDebtRepaymentsParams) ([]BusinessDebtRepaymentsRow, error) {
-	rows, err := q.db.Query(ctx, businessDebtRepayments, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessDebtRepaymentsRow
-	for rows.Next() {
-		var i BusinessDebtRepaymentsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -353,45 +153,6 @@ func (q *Queries) BusinessNewDebts(ctx context.Context, arg BusinessNewDebtsPara
 	return items, nil
 }
 
-const businessSalePayments = `-- name: BusinessSalePayments :many
-SELECT business_date, method, COALESCE(sum(amount),0)::text AS amount
-FROM sale_payments
-WHERE store_id=$1 AND business_date BETWEEN $2::date AND $3::date
-GROUP BY business_date,method
-`
-
-type BusinessSalePaymentsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessSalePaymentsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessSalePayments(ctx context.Context, arg BusinessSalePaymentsParams) ([]BusinessSalePaymentsRow, error) {
-	rows, err := q.db.Query(ctx, businessSalePayments, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessSalePaymentsRow
-	for rows.Next() {
-		var i BusinessSalePaymentsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const businessServiceRevenue = `-- name: BusinessServiceRevenue :many
 SELECT d.business_date, COALESCE(sum(d.amount),0)::text AS amount
 FROM (
@@ -437,49 +198,6 @@ func (q *Queries) BusinessServiceRevenue(ctx context.Context, arg BusinessServic
 	return items, nil
 }
 
-const businessVoidCardSplit = `-- name: BusinessVoidCardSplit :many
-SELECT v.business_date,
-       COALESCE(sum(-l.principal_delta),0)::text AS principal,
-       COALESCE(sum(-l.bonus_delta),0)::text AS bonus
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
-WHERE v.store_id=$1 AND v.business_date BETWEEN $2::date AND $3::date AND p.method='card'
-GROUP BY v.business_date
-`
-
-type BusinessVoidCardSplitParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessVoidCardSplitRow struct {
-	BusinessDate pgtype.Date
-	Principal    string
-	Bonus        string
-}
-
-func (q *Queries) BusinessVoidCardSplit(ctx context.Context, arg BusinessVoidCardSplitParams) ([]BusinessVoidCardSplitRow, error) {
-	rows, err := q.db.Query(ctx, businessVoidCardSplit, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessVoidCardSplitRow
-	for rows.Next() {
-		var i BusinessVoidCardSplitRow
-		if err := rows.Scan(&i.BusinessDate, &i.Principal, &i.Bonus); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const businessVoidCounts = `-- name: BusinessVoidCounts :many
 SELECT business_date, count(*)::bigint AS count
 FROM order_voids
@@ -508,46 +226,6 @@ func (q *Queries) BusinessVoidCounts(ctx context.Context, arg BusinessVoidCounts
 	for rows.Next() {
 		var i BusinessVoidCountsRow
 		if err := rows.Scan(&i.BusinessDate, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const businessVoidPayments = `-- name: BusinessVoidPayments :many
-SELECT v.business_date, p.method, COALESCE(sum(p.amount),0)::text AS amount
-FROM order_voids v
-JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-WHERE v.store_id=$1 AND v.business_date BETWEEN $2::date AND $3::date AND p.method <> 'card'
-GROUP BY v.business_date,p.method
-`
-
-type BusinessVoidPaymentsParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-}
-
-type BusinessVoidPaymentsRow struct {
-	BusinessDate pgtype.Date
-	Method       string
-	Amount       string
-}
-
-func (q *Queries) BusinessVoidPayments(ctx context.Context, arg BusinessVoidPaymentsParams) ([]BusinessVoidPaymentsRow, error) {
-	rows, err := q.db.Query(ctx, businessVoidPayments, arg.StoreID, arg.DateFrom, arg.DateTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BusinessVoidPaymentsRow
-	for rows.Next() {
-		var i BusinessVoidPaymentsRow
-		if err := rows.Scan(&i.BusinessDate, &i.Method, &i.Amount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -722,7 +400,7 @@ perf AS (
   SELECT oi.item_id,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.amount ELSE -e.amount END),0)::text AS performance,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.paid_amount ELSE -e.paid_amount END)
-                  FILTER (WHERE e.method IN ('card_principal','card_bonus') AND (NOT e.full OR e.slot_rank=1)),0)::text AS card_paid,
+                  FILTER (WHERE e.method = ANY($4::text[]) AND (NOT e.full OR e.slot_rank=1)),0)::text AS card_paid,
          COALESCE(sum(CASE WHEN e.reverses_id IS NULL THEN e.paid_amount ELSE -e.paid_amount END)
                   FILTER (WHERE e.method='groupbuy' AND (NOT e.full OR e.slot_rank=1)),0)::text AS groupbuy_paid
   FROM (
@@ -770,9 +448,10 @@ ORDER BY lt.paid::numeric DESC, i.name, i.id
 `
 
 type ItemReportParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
+	StoreID                uuid.UUID
+	DateFrom               pgtype.Date
+	DateTo                 pgtype.Date
+	CardPerformanceMethods []string
 }
 
 type ItemReportRow struct {
@@ -790,7 +469,12 @@ type ItemReportRow struct {
 }
 
 func (q *Queries) ItemReport(ctx context.Context, arg ItemReportParams) ([]ItemReportRow, error) {
-	rows, err := q.db.Query(ctx, itemReport, arg.StoreID, arg.DateFrom, arg.DateTo)
+	rows, err := q.db.Query(ctx, itemReport,
+		arg.StoreID,
+		arg.DateFrom,
+		arg.DateTo,
+		arg.CardPerformanceMethods,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1695,19 +1379,21 @@ func (q *Queries) StaffItemLines(ctx context.Context, arg StaffItemLinesParams) 
 const staffPerformance = `-- name: StaffPerformance :many
 SELECT staff_id, kind,
        COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END),0)::text AS amount,
-       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method IN ('cash','unionpay','wechat','alipay','debt')),0)::text AS cash_performance,
-       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method IN ('card_principal','card_bonus')),0)::text AS card_performance
+       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method = ANY($1::text[])),0)::text AS cash_performance,
+       COALESCE(sum(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END) FILTER (WHERE kind='item' AND method = ANY($2::text[])),0)::text AS card_performance
 FROM performance_entries
-WHERE store_id=$1 AND business_date BETWEEN $2::date AND $3::date
-  AND ($4::uuid IS NULL OR staff_id=$4)
+WHERE store_id=$3 AND business_date BETWEEN $4::date AND $5::date
+  AND ($6::uuid IS NULL OR staff_id=$6)
 GROUP BY staff_id,kind
 `
 
 type StaffPerformanceParams struct {
-	StoreID  uuid.UUID
-	DateFrom pgtype.Date
-	DateTo   pgtype.Date
-	StaffID  *uuid.UUID
+	CashPerformanceMethods []string
+	CardPerformanceMethods []string
+	StoreID                uuid.UUID
+	DateFrom               pgtype.Date
+	DateTo                 pgtype.Date
+	StaffID                *uuid.UUID
 }
 
 type StaffPerformanceRow struct {
@@ -1720,6 +1406,8 @@ type StaffPerformanceRow struct {
 
 func (q *Queries) StaffPerformance(ctx context.Context, arg StaffPerformanceParams) ([]StaffPerformanceRow, error) {
 	rows, err := q.db.Query(ctx, staffPerformance,
+		arg.CashPerformanceMethods,
+		arg.CardPerformanceMethods,
 		arg.StoreID,
 		arg.DateFrom,
 		arg.DateTo,

@@ -6,6 +6,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
@@ -25,7 +26,7 @@ func getItemReport(ctx context.Context, env ops.Env, in *ItemReportInput) (*Item
 		return nil, err
 	}
 	out := &ItemReport{Rows: []ItemReportRow{}, Totals: ItemReportRow{ItemName: "合计"}}
-	rows, err := env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: env.Caller.StoreID, DateFrom: pgDate(q.From), DateTo: pgDate(q.To)})
+	rows, err := env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: env.Caller.StoreID, DateFrom: pgDate(q.From), DateTo: pgDate(q.To), CardPerformanceMethods: performance.MethodsInGroup("card")})
 	if err != nil {
 		return nil, err
 	}

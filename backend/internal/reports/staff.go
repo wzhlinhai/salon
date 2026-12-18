@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -53,11 +54,11 @@ func getStaffReport(ctx context.Context, env ops.Env, in *StaffReportInput) (*St
 		}
 		return rows[key]
 	}
-	performance, err := env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: env.Caller.StoreID, DateFrom: from, DateTo: to, StaffID: q.StaffID})
+	performanceRows, err := env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: env.Caller.StoreID, DateFrom: from, DateTo: to, StaffID: q.StaffID, CashPerformanceMethods: performance.MethodsInGroup("cash"), CardPerformanceMethods: performance.MethodsInGroup("card")})
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range performance {
+	for _, row := range performanceRows {
 		acc := get(row.StaffID)
 		switch row.Kind {
 		case "item":

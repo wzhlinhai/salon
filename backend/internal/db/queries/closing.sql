@@ -153,38 +153,67 @@ SELECT DISTINCT ON (business_date) * FROM day_closes
 WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
 ORDER BY business_date,version DESC;
 
--- name: DayPaymentsByMethod :many
-SELECT 'checkout'::text AS source, p.method, COALESCE(sum(p.amount),0)::text AS amount
+-- name: DayMoneyFlows :many
+-- 营业日资金流的唯一来源查询：按来源、营业日、收款方式汇总；正负号和现场/非现场归类、方式的名单都在 internal/dayflow。
+SELECT 'checkout'::text AS source, c.business_date, p.method, COALESCE(sum(p.amount),0)::text AS amount
 FROM order_payments p
 JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
-WHERE p.store_id=sqlc.arg(store_id) AND c.business_date=sqlc.arg(day) AND p.method <> 'card'
-GROUP BY p.method
+WHERE p.store_id=sqlc.arg(store_id) AND c.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method <> 'card'
+GROUP BY c.business_date,p.method
 UNION ALL
-SELECT 'debt_repayment'::text, method, COALESCE(sum(amount),0)::text
+SELECT 'checkout'::text, c.business_date, 'card_principal'::text, COALESCE(sum(-l.principal_delta),0)::text
+FROM order_payments p
+JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
+JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
+WHERE p.store_id=sqlc.arg(store_id) AND c.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
+GROUP BY c.business_date
+UNION ALL
+SELECT 'checkout'::text, c.business_date, 'card_bonus'::text, COALESCE(sum(-l.bonus_delta),0)::text
+FROM order_payments p
+JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id
+JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
+WHERE p.store_id=sqlc.arg(store_id) AND c.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
+GROUP BY c.business_date
+UNION ALL
+SELECT 'debt_repayment'::text, business_date, method, COALESCE(sum(amount),0)::text
 FROM debt_repayments
-WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day)
-GROUP BY method
+WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
+GROUP BY business_date,method
 UNION ALL
-SELECT 'sale'::text, method, COALESCE(sum(amount),0)::text
+SELECT 'sale'::text, business_date, method, COALESCE(sum(amount),0)::text
 FROM sale_payments
-WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day)
-GROUP BY method
+WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
+GROUP BY business_date,method
 UNION ALL
-SELECT 'card_refund'::text, method, COALESCE(sum(amount),0)::text
+SELECT 'card_refund'::text, business_date, method, COALESCE(sum(amount),0)::text
 FROM card_refunds
-WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day)
-GROUP BY method
+WHERE store_id=sqlc.arg(store_id) AND business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date
+GROUP BY business_date,method
 UNION ALL
-SELECT 'aftersale_refund'::text, r.method, COALESCE(sum(r.amount),0)::text
+SELECT 'aftersale_refund'::text, r.business_date, r.method, COALESCE(sum(r.amount),0)::text
 FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
-WHERE r.store_id=sqlc.arg(store_id) AND r.business_date=sqlc.arg(day) AND a.status='approved'
-GROUP BY r.method
+WHERE r.store_id=sqlc.arg(store_id) AND r.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND a.status='approved'
+GROUP BY r.business_date,r.method
 UNION ALL
-SELECT 'void'::text, p.method, COALESCE(sum(p.amount),0)::text
+SELECT 'void'::text, v.business_date, p.method, COALESCE(sum(p.amount),0)::text
 FROM order_voids v
 JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
-WHERE v.store_id=sqlc.arg(store_id) AND v.business_date=sqlc.arg(day) AND p.method <> 'card'
-GROUP BY p.method;
+WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method <> 'card'
+GROUP BY v.business_date,p.method
+UNION ALL
+SELECT 'void'::text, v.business_date, 'card_principal'::text, COALESCE(sum(-l.principal_delta),0)::text
+FROM order_voids v
+JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
+JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
+WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
+GROUP BY v.business_date
+UNION ALL
+SELECT 'void'::text, v.business_date, 'card_bonus'::text, COALESCE(sum(-l.bonus_delta),0)::text
+FROM order_voids v
+JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id
+JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id
+WHERE v.store_id=sqlc.arg(store_id) AND v.business_date BETWEEN sqlc.arg(date_from)::date AND sqlc.arg(date_to)::date AND p.method='card'
+GROUP BY v.business_date;
 
 -- name: DayCloseSummary :one
 WITH unrecorded AS (
@@ -202,11 +231,7 @@ WITH unrecorded AS (
     AND NOT EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.tenant_id=r.tenant_id AND sp.red_packet_id=r.id)
 )
 SELECT
-  COALESCE((SELECT sum(-l.principal_delta) FROM order_payments p JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=sqlc.arg(store_id) AND c.business_date=sqlc.arg(day) AND p.method='card'),0)::text AS checkout_principal,
-  COALESCE((SELECT sum(-l.bonus_delta) FROM order_payments p JOIN checkouts c ON c.tenant_id=p.tenant_id AND c.id=p.checkout_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=sqlc.arg(store_id) AND c.business_date=sqlc.arg(day) AND p.method='card'),0)::text AS checkout_bonus,
-  COALESCE((SELECT sum(-l.principal_delta) FROM order_voids v JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE v.store_id=sqlc.arg(store_id) AND v.business_date=sqlc.arg(day) AND p.method='card'),0)::text AS void_principal,
-  COALESCE((SELECT sum(-l.bonus_delta) FROM order_voids v JOIN order_payments p ON p.tenant_id=v.tenant_id AND p.order_id=v.order_id JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE v.store_id=sqlc.arg(store_id) AND v.business_date=sqlc.arg(day) AND p.method='card'),0)::text AS void_bonus,
-  COALESCE((SELECT sum(CASE WHEN reverses_id IS NULL THEN share ELSE -share END) FROM guest_visits WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day)),0)::numeric(20,4)::text AS guest_visits,
+  COALESCE((SELECT sum(CASE WHEN gv.reverses_id IS NULL THEN gv.share ELSE -gv.share END) FROM guest_visits gv WHERE gv.store_id=sqlc.arg(store_id) AND gv.business_date=sqlc.arg(day)),0)::numeric(20,4)::text AS guest_visits,
   (SELECT count(*) FROM checkouts WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day))::bigint AS checkout_count,
   (SELECT count(*) FROM order_voids WHERE store_id=sqlc.arg(store_id) AND business_date=sqlc.arg(day))::bigint AS void_count,
   (SELECT count(*) FROM unrecorded)::bigint AS unrecorded_count,

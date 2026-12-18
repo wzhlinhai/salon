@@ -2,12 +2,12 @@ package closing
 
 import (
 	"context"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/collections"
+	"github.com/wzhlinhai/salon/backend/internal/dayflow"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -15,106 +15,45 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-type amounts map[paymethod.Code]money.SignedTotal
-
-func (a amounts) add(code paymethod.Code, value string, sign int) error {
-	var delta money.Change
-	if err := delta.Scan(value); err != nil {
-		return err
-	}
-	if sign < 0 {
-		delta = delta.Negate()
-	}
-	a[code] = a[code].Add(delta)
-	return nil
-}
-
+// systemFigures 汇总一个营业日的系统应收：资金部分来自 dayflow，其余（未记收款售卡、客次、单数、渠道）仍由日结自己取。
 func systemFigures(ctx context.Context, env ops.Env, day time.Time) (*SystemFigures, error) {
 	q := env.Q
 	storeID := env.Caller.StoreID
-	values := amounts{}
-	card := amounts{}
 
-	payments, err := q.DayPaymentsByMethod(ctx, dbgen.DayPaymentsByMethodParams{StoreID: storeID, Day: pgDate(day)})
+	flows, err := dayflow.LoadRows(ctx, q, storeID, day, day)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range payments {
-		sign := 1
-		switch row.Source {
-		case "card_refund", "void":
-			sign = -1
-		case "aftersale_refund":
-			sign = -1
-			if row.Method == string(paymethod.CardPrincipal) {
-				if err := card.add(paymethod.CardPrincipal, row.Amount, -1); err != nil {
-					return nil, err
-				}
-				continue
-			}
-		}
-		if err := values.add(paymethod.Code(row.Method), row.Amount, sign); err != nil {
-			return nil, err
-		}
+	built, err := dayflow.Build(flows, []time.Time{day})
+	if err != nil {
+		return nil, err
+	}
+	flow := built[0]
+	out := &SystemFigures{BusinessDate: flow.Date, OnSite: []MethodAmount{}, NonSite: []MethodAmount{}}
+	for _, m := range flow.OnSite {
+		out.OnSite = append(out.OnSite, MethodAmount{Method: m.Method, Label: m.Label, Amount: m.Amount})
+	}
+	for _, m := range flow.NonSite {
+		out.NonSite = append(out.NonSite, MethodAmount{Method: m.Method, Label: m.Label, Amount: m.Amount})
 	}
 
 	summary, err := q.DayCloseSummary(ctx, dbgen.DayCloseSummaryParams{StoreID: storeID, Day: pgDate(day)})
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range []struct {
-		code  paymethod.Code
-		value string
-		sign  int
-	}{
-		{paymethod.CardPrincipal, summary.CheckoutPrincipal, 1},
-		{paymethod.CardBonus, summary.CheckoutBonus, 1},
-		{paymethod.CardPrincipal, summary.VoidPrincipal, -1},
-		{paymethod.CardBonus, summary.VoidBonus, -1},
-	} {
-		if err := card.add(entry.code, entry.value, entry.sign); err != nil {
-			return nil, err
-		}
-	}
 	var unrecordedAmount money.Change
 	if err := unrecordedAmount.Scan(summary.UnrecordedAmount); err != nil {
 		return nil, err
 	}
-	unrecorded := UnrecordedSales{Count: summary.UnrecordedCount, Amount: unrecordedAmount}
-	visitTotal, checkouts, voidCount := summary.GuestVisits, summary.CheckoutCount, summary.VoidCount
+	out.Unrecorded = UnrecordedSales{Count: summary.UnrecordedCount, Amount: unrecordedAmount}
+	out.GuestVisits, out.CheckoutCount, out.VoidCount = summary.GuestVisits, summary.CheckoutCount, summary.VoidCount
 	summaries, err := collections.ReconcileAll(ctx, env, day)
 	if err != nil {
 		return nil, err
 	}
-	channels := make([]ChannelSummary, 0, len(summaries))
+	out.Channels = make([]ChannelSummary, 0, len(summaries))
 	for _, summary := range summaries {
-		channels = append(channels, ChannelSummary{BusinessDate: summary.BusinessDate, Channel: summary.Channel, Amounts: summary.Amounts, Counts: summary.Counts})
-	}
-
-	out := &SystemFigures{BusinessDate: day.Format(time.DateOnly), Unrecorded: unrecorded, GuestVisits: visitTotal, CheckoutCount: checkouts, VoidCount: voidCount, Channels: channels}
-	for _, method := range paymethod.OnSite() {
-		out.OnSite = append(out.OnSite, MethodAmount{Method: string(method.Code), Label: method.Label, Amount: values[method.Code].Change()})
-	}
-	for _, method := range paymethod.NonSite() {
-		amount := values[method.Code]
-		if method.Code == paymethod.CardPrincipal || method.Code == paymethod.CardBonus {
-			amount = card[method.Code]
-		}
-		out.NonSite = append(out.NonSite, MethodAmount{Method: string(method.Code), Label: method.Label, Amount: amount.Change()})
-	}
-	known := map[paymethod.Code]bool{}
-	for _, m := range paymethod.All {
-		known[m.Code] = true
-	}
-	extra := []paymethod.Code{}
-	for code := range values {
-		if !known[code] {
-			extra = append(extra, code)
-		}
-	}
-	sort.Slice(extra, func(i, j int) bool { return extra[i] < extra[j] })
-	for _, code := range extra {
-		out.NonSite = append(out.NonSite, MethodAmount{Method: string(code), Label: paymethod.Label(string(code)), Amount: values[code].Change()})
+		out.Channels = append(out.Channels, ChannelSummary{BusinessDate: summary.BusinessDate, Channel: summary.Channel, Amounts: summary.Amounts, Counts: summary.Counts})
 	}
 	return out, nil
 }

@@ -218,6 +218,67 @@ func (q *Queries) ListPerformance(ctx context.Context, arg ListPerformanceParams
 	return items, nil
 }
 
+const orderItemPerformanceEntries = `-- name: OrderItemPerformanceEntries :many
+SELECT e.tenant_id, e.store_id, e.id, e.kind, e.business_date, e.order_id, e.order_item_id, e.checkout_id, e.settings_snapshot_id, e.slot, e.position_id, e.staff_id, e.method, e.paid_amount, e.ratio, e.amount, e.void_id, e.reverses_id, e.created_at, e.card_ledger_id, e.red_packet_id, e.purchase, e.member, e.aftersale_id, e.category_ratio, e.commission_paid_amount, e.commission_amount, e.staff_change_id FROM performance_entries e
+WHERE e.store_id=$1 AND e.order_id=$2 AND e.kind='item' AND e.reverses_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id AND (r.void_id IS NOT NULL OR r.staff_change_id IS NOT NULL))
+ORDER BY id
+`
+
+type OrderItemPerformanceEntriesParams struct {
+	StoreID uuid.UUID
+	OrderID *uuid.UUID
+}
+
+func (q *Queries) OrderItemPerformanceEntries(ctx context.Context, arg OrderItemPerformanceEntriesParams) ([]PerformanceEntry, error) {
+	rows, err := q.db.Query(ctx, orderItemPerformanceEntries, arg.StoreID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PerformanceEntry
+	for rows.Next() {
+		var i PerformanceEntry
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.ID,
+			&i.Kind,
+			&i.BusinessDate,
+			&i.OrderID,
+			&i.OrderItemID,
+			&i.CheckoutID,
+			&i.SettingsSnapshotID,
+			&i.Slot,
+			&i.PositionID,
+			&i.StaffID,
+			&i.Method,
+			&i.PaidAmount,
+			&i.Ratio,
+			&i.Amount,
+			&i.VoidID,
+			&i.ReversesID,
+			&i.CreatedAt,
+			&i.CardLedgerID,
+			&i.RedPacketID,
+			&i.Purchase,
+			&i.Member,
+			&i.AftersaleID,
+			&i.CategoryRatio,
+			&i.CommissionPaidAmount,
+			&i.CommissionAmount,
+			&i.StaffChangeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const orderPerformanceMember = `-- name: OrderPerformanceMember :one
 SELECT COALESCE(member,false)::boolean AS member FROM performance_entries
 WHERE store_id=$1 AND order_id=$2 AND kind<>'sale' AND reverses_id IS NULL
@@ -542,6 +603,52 @@ func (q *Queries) PerformanceUnitEntries(ctx context.Context, arg PerformanceUni
 			&i.CommissionPaidAmount,
 			&i.CommissionAmount,
 			&i.StaffChangeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const priorAftersalePerformanceReversals = `-- name: PriorAftersalePerformanceReversals :many
+SELECT p.reverses_id,COALESCE(sum(p.paid_amount),0)::text AS paid,COALESCE(sum(p.commission_paid_amount),0)::text AS commission_paid,COALESCE(sum(p.amount),0)::text AS amount,COALESCE(sum(p.commission_amount),0)::text AS commission_amount
+FROM performance_entries p JOIN aftersales a ON a.tenant_id=p.tenant_id AND a.id=p.aftersale_id
+WHERE p.store_id=$1 AND p.order_id=$2 AND p.aftersale_id IS NOT NULL AND p.reverses_id IS NOT NULL AND a.status='approved'
+GROUP BY p.reverses_id
+`
+
+type PriorAftersalePerformanceReversalsParams struct {
+	StoreID uuid.UUID
+	OrderID *uuid.UUID
+}
+
+type PriorAftersalePerformanceReversalsRow struct {
+	ReversesID       *uuid.UUID
+	Paid             string
+	CommissionPaid   string
+	Amount           string
+	CommissionAmount string
+}
+
+func (q *Queries) PriorAftersalePerformanceReversals(ctx context.Context, arg PriorAftersalePerformanceReversalsParams) ([]PriorAftersalePerformanceReversalsRow, error) {
+	rows, err := q.db.Query(ctx, priorAftersalePerformanceReversals, arg.StoreID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PriorAftersalePerformanceReversalsRow
+	for rows.Next() {
+		var i PriorAftersalePerformanceReversalsRow
+		if err := rows.Scan(
+			&i.ReversesID,
+			&i.Paid,
+			&i.CommissionPaid,
+			&i.Amount,
+			&i.CommissionAmount,
 		); err != nil {
 			return nil, err
 		}

@@ -11,13 +11,18 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/paymethod"
 )
 
 // refundState 是原单当前可退金额和已审批退款占用。
 type refundState struct {
-	base         money.Total
-	baseFen      int64
-	approved     money.Total
+	base     money.Total
+	baseFen  int64
+	approved money.Total
+	// deducted 是所有勾选「扣业绩」的已批退款合计；不扣业绩的退款只进 approved，用于可退余额，永远不参与业绩冲回。
+	// 提成冲回只取 aftersales.deduct_commission 的已批反向记录（见 db/queries/performance.sql 的 PerformanceUnitEntries），
+	// 与这里口径一致：不扣业绩的退款不冲业绩，也不参与提成基数。
+	deducted     money.Total
 	remaining    money.Total
 	cardPaid     map[uuid.UUID]money.Total
 	cardRefunded map[uuid.UUID]money.Total
@@ -37,7 +42,7 @@ func parseAmount(s string) (money.Amount, error) {
 }
 
 func loadRefundState(ctx context.Context, env ops.Env, orderID uuid.UUID) (*refundState, error) {
-	baseText, err := env.Q.OrderRefundableBase(ctx, dbgen.OrderRefundableBaseParams{StoreID: env.Caller.StoreID, OrderID: orderID})
+	baseText, err := env.Q.OrderRefundableBase(ctx, dbgen.OrderRefundableBaseParams{StoreID: env.Caller.StoreID, OrderID: orderID, OnsiteMethods: OnsiteMethodCodes()})
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +66,9 @@ func loadRefundState(ctx context.Context, env ops.Env, orderID uuid.UUID) (*refu
 			return nil, err
 		}
 		state.approved = state.approved.AddProduct(amount, 1)
+		if row.DeductPerformance {
+			state.deducted = state.deducted.AddProduct(amount, 1)
+		}
 		if row.Method == "card_principal" && row.CardID != nil {
 			state.cardRefunded[*row.CardID] = state.cardRefunded[*row.CardID].AddProduct(amount, 1)
 		}
@@ -103,12 +111,12 @@ func validateRefundLines(typ string, lines []RefundLine, state *refundState) (mo
 	var total money.Total
 	perCard := map[uuid.UUID]money.Total{}
 	for _, line := range lines {
-		switch line.Method {
-		case "cash", "unionpay", "wechat", "alipay":
+		method := paymethod.Code(line.Method)
+		if paymethod.IsOnSite(method) {
 			if line.CardID != nil {
 				return money.Total{}, &ops.ToolError{Messages: []string{"只有卡本金退款才能指定卡"}}
 			}
-		case "card_principal":
+		} else if method == paymethod.CardPrincipal {
 			if line.CardID == nil {
 				return money.Total{}, &ops.ToolError{Messages: []string{"卡本金退款必须指定卡"}}
 			}
@@ -116,7 +124,7 @@ func validateRefundLines(typ string, lines []RefundLine, state *refundState) (mo
 				return money.Total{}, ops.Rule("卡本金退款只能退回原单支付过本金的卡")
 			}
 			perCard[*line.CardID] = perCard[*line.CardID].AddProduct(line.Amount, 1)
-		default:
+		} else {
 			return money.Total{}, &ops.ToolError{Messages: []string{"退款方式只能是现金、银联、微信、支付宝或卡本金"}}
 		}
 		if line.Amount.Cmp(money.Amount{}) <= 0 {
@@ -193,4 +201,13 @@ func lockCards(ctx context.Context, env ops.Env, lines []RefundLine) (map[uuid.U
 		}
 	}
 	return out, nil
+}
+
+// OnsiteMethodCodes 返回现场收款方式的代码名单，只取自 paymethod.OnSite()。
+func OnsiteMethodCodes() []string {
+	out := []string{}
+	for _, m := range paymethod.OnSite() {
+		out = append(out, string(m.Code))
+	}
+	return out
 }

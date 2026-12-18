@@ -16,15 +16,6 @@ func change(value string) (money.Change, error) {
 	return out, nil
 }
 
-func addAmount(target map[string]money.SignedTotal, key string, value string) error {
-	delta, err := change(value)
-	if err != nil {
-		return err
-	}
-	target[key] = target[key].Add(delta)
-	return nil
-}
-
 func addSigned(target *money.SignedTotal, value string) error {
 	delta, err := change(value)
 	if err != nil {

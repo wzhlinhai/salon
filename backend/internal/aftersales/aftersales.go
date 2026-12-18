@@ -19,6 +19,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
+	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -259,7 +260,7 @@ func approveAftersale(ctx context.Context, env ops.Env, in *ApproveAftersaleInpu
 		balances[*line.CardID] = balance
 	}
 	if deductPerf {
-		if err := deductPerformance(ctx, env, row.OrderID, row.ID, today, refundTotal, state); err != nil {
+		if err := performance.DeductAftersale(ctx, env, performance.AftersaleDeductionInput{OrderID: row.OrderID, AftersaleID: row.ID, Day: today, RefundTotal: refundTotal, Deducted: state.deducted, Base: state.base}); err != nil {
 			return nil, err
 		}
 	}

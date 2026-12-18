@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/dayflow"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -15,7 +16,6 @@ const businessReportCaliberNote = "口径说明：service_revenue 为服务实�
 
 type businessAccum struct {
 	values      map[string]money.SignedTotal
-	cards       map[string]money.SignedTotal
 	service     money.SignedTotal
 	sales       money.SignedTotal
 	newDebt     money.SignedTotal
@@ -31,15 +31,12 @@ type businessAccum struct {
 }
 
 func newBusinessAccum() *businessAccum {
-	return &businessAccum{values: map[string]money.SignedTotal{}, cards: map[string]money.SignedTotal{}}
+	return &businessAccum{values: map[string]money.SignedTotal{}}
 }
 
 func (a *businessAccum) add(other *businessAccum) {
 	for key, value := range other.values {
 		a.values[key] = a.values[key].Add(value.Change())
-	}
-	for key, value := range other.cards {
-		a.cards[key] = a.cards[key].Add(value.Change())
 	}
 	a.service = a.service.Add(other.service.Change())
 	a.sales = a.sales.Add(other.sales.Change())
@@ -54,24 +51,6 @@ func (a *businessAccum) add(other *businessAccum) {
 	a.checkout += other.checkout
 	a.void += other.void
 }
-
-func subAmount(m map[string]money.SignedTotal, method, value string) error {
-	delta, err := change(value)
-	if err != nil {
-		return err
-	}
-	m[method] = m[method].Add(delta.Negate())
-	return nil
-}
-
-func (a *businessAccum) addValue(method, value string) error {
-	return addAmount(a.values, method, value)
-}
-func (a *businessAccum) subValue(method, value string) error {
-	return subAmount(a.values, method, value)
-}
-func (a *businessAccum) addCard(method, value string) error { return addAmount(a.cards, method, value) }
-func (a *businessAccum) subCard(method, value string) error { return subAmount(a.cards, method, value) }
 
 func getBusinessReport(ctx context.Context, env ops.Env, in *BusinessReportInput) (*BusinessReport, error) {
 	granularity := in.Granularity
@@ -141,6 +120,8 @@ func parseDayRange(caller ops.Caller, from, to string) (struct{ From, To time.Ti
 	return struct{ From, To time.Time }{From: q.From, To: q.To}, nil
 }
 
+// loadBusinessDays 读取日期范围内的营业汇总。资金部分（按方式收款、售卡收款、挂账还款、售后退款）只来自 dayflow，
+// 本包不再判断资金来源的正负号或归类；客次、单数、服务实收、新增欠款仍由报表自己的查询提供。
 func loadBusinessDays(ctx context.Context, env ops.Env, from, to time.Time) (map[string]*businessAccum, error) {
 	days := map[string]*businessAccum{}
 	get := func(day time.Time) *businessAccum {
@@ -151,52 +132,32 @@ func loadBusinessDays(ctx context.Context, env ops.Env, from, to time.Time) (map
 		return days[key]
 	}
 	store := env.Caller.StoreID
-	dates := dbgen.BusinessCheckoutPaymentsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)}
-	payments, err := env.Q.BusinessCheckoutPayments(ctx, dates)
+	rows, err := dayflow.LoadRows(ctx, env.Q, store, from, to)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range payments {
-		if err := get(row.BusinessDate.Time).addValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
+	var calendar []time.Time
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		calendar = append(calendar, day)
 	}
-	splits, err := env.Q.BusinessCheckoutCardSplit(ctx, dbgen.BusinessCheckoutCardSplitParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
+	flows, err := dayflow.Build(rows, calendar)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range splits {
-		if err := get(row.BusinessDate.Time).addCard(string(paymethod.CardPrincipal), row.Principal); err != nil {
+	for _, flow := range flows {
+		day, err := time.Parse(time.DateOnly, flow.Date)
+		if err != nil {
 			return nil, err
 		}
-		if err := get(row.BusinessDate.Time).addCard(string(paymethod.CardBonus), row.Bonus); err != nil {
-			return nil, err
+		acc := get(day)
+		acc.sales = (money.SignedTotal{}).Add(flow.SalesRevenue)
+		acc.debtRepay = (money.SignedTotal{}).Add(flow.DebtRepayment)
+		acc.aftersale = (money.SignedTotal{}).Add(flow.AftersaleRefund)
+		for _, m := range flow.OnSite {
+			acc.values[m.Method] = acc.values[m.Method].Add(m.Amount)
 		}
-	}
-	repayments, err := env.Q.BusinessDebtRepayments(ctx, dbgen.BusinessDebtRepaymentsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range repayments {
-		acc := get(row.BusinessDate.Time)
-		if err := acc.addValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
-		if err := addSigned(&acc.debtRepay, row.Amount); err != nil {
-			return nil, err
-		}
-	}
-	sales, err := env.Q.BusinessSalePayments(ctx, dbgen.BusinessSalePaymentsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range sales {
-		acc := get(row.BusinessDate.Time)
-		if err := acc.addValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
-		if err := addSigned(&acc.sales, row.Amount); err != nil {
-			return nil, err
+		for _, m := range flow.NonSite {
+			acc.values[m.Method] = acc.values[m.Method].Add(m.Amount)
 		}
 	}
 	newDebts, err := env.Q.BusinessNewDebts(ctx, dbgen.BusinessNewDebtsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
@@ -205,56 +166,6 @@ func loadBusinessDays(ctx context.Context, env ops.Env, from, to time.Time) (map
 	}
 	for _, row := range newDebts {
 		if err := addSigned(&get(row.BusinessDate.Time).newDebt, row.Amount); err != nil {
-			return nil, err
-		}
-	}
-	refunds, err := env.Q.BusinessCardRefunds(ctx, dbgen.BusinessCardRefundsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range refunds {
-		if err := get(row.BusinessDate.Time).subValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
-	}
-	aftersales, err := env.Q.BusinessAftersaleRefunds(ctx, dbgen.BusinessAftersaleRefundsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range aftersales {
-		acc := get(row.BusinessDate.Time)
-		if err := addSigned(&acc.aftersale, row.Amount); err != nil {
-			return nil, err
-		}
-		if row.Method == string(paymethod.CardPrincipal) {
-			if err := acc.subCard(string(paymethod.CardPrincipal), row.Amount); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if err := acc.subValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
-	}
-	voids, err := env.Q.BusinessVoidPayments(ctx, dbgen.BusinessVoidPaymentsParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range voids {
-		if err := get(row.BusinessDate.Time).subValue(row.Method, row.Amount); err != nil {
-			return nil, err
-		}
-	}
-	voidCards, err := env.Q.BusinessVoidCardSplit(ctx, dbgen.BusinessVoidCardSplitParams{StoreID: store, DateFrom: pgDate(from), DateTo: pgDate(to)})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range voidCards {
-		acc := get(row.BusinessDate.Time)
-		if err := acc.subCard(string(paymethod.CardPrincipal), row.Principal); err != nil {
-			return nil, err
-		}
-		if err := acc.subCard(string(paymethod.CardBonus), row.Bonus); err != nil {
 			return nil, err
 		}
 	}
@@ -301,7 +212,7 @@ func finishBusinessRow(period string, acc *businessAccum) BusinessReportRow {
 	}
 	out := BusinessReportRow{
 		Period: period, ServiceRevenue: acc.service.Change(), SalesRevenue: acc.sales.Change(),
-		CardPrincipal: acc.cards[string(paymethod.CardPrincipal)].Change(), CardBonus: acc.cards[string(paymethod.CardBonus)].Change(),
+		CardPrincipal: acc.values[string(paymethod.CardPrincipal)].Change(), CardBonus: acc.values[string(paymethod.CardBonus)].Change(),
 		CountAmount: acc.values[string(paymethod.Count)].Change(), GroupbuyDeduct: acc.values[string(paymethod.Groupbuy)].Change(),
 		NewDebt: acc.newDebt.Change(), DebtRepayment: acc.debtRepay.Change(), AftersaleRefund: acc.aftersale.Change(),
 		GuestTotal: formatShare(acc.guestTotal), GuestDesignated: formatShare(acc.guestDesig), GuestNotDesignated: formatShare(acc.guestNot),
@@ -316,11 +227,7 @@ func finishBusinessRow(period string, acc *businessAccum) BusinessReportRow {
 		known[string(method.Code)] = true
 	}
 	for _, method := range paymethod.NonSite() {
-		amount := acc.values[string(method.Code)].Change()
-		if method.Code == paymethod.CardPrincipal || method.Code == paymethod.CardBonus {
-			amount = acc.cards[string(method.Code)].Change()
-		}
-		out.NonSite = append(out.NonSite, ReportMethodAmount{Method: string(method.Code), Label: method.Label, Amount: amount})
+		out.NonSite = append(out.NonSite, ReportMethodAmount{Method: string(method.Code), Label: method.Label, Amount: acc.values[string(method.Code)].Change()})
 	}
 	for _, code := range sortedKeys(acc.values) {
 		if !known[code] {

@@ -15,6 +15,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/paymethod"
+	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -364,8 +365,8 @@ func onSiteTotal(acc *businessAccum) money.Change {
 
 func cardConsumptionTotal(acc *businessAccum) money.Change {
 	var sum money.SignedTotal
-	sum = sum.Add(acc.cards[string(paymethod.CardPrincipal)].Change())
-	sum = sum.Add(acc.cards[string(paymethod.CardBonus)].Change())
+	sum = sum.Add(acc.values[string(paymethod.CardPrincipal)].Change())
+	sum = sum.Add(acc.values[string(paymethod.CardBonus)].Change())
 	sum = sum.Add(acc.values[string(paymethod.Count)].Change())
 	return sum.Change()
 }
@@ -457,7 +458,7 @@ func shareOfDrop(deltaFen, totalDropFen int64) *string {
 func buildItemCategoryAttribution(ctx context.Context, env ops.Env, periods periodPair, totalDropFen int64) (ItemCategoryAttribution, error) {
 	storeID := env.Caller.StoreID
 	baseRows, targetRows, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.ItemReportRow, error) {
-		return env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+		return env.Q.ItemReport(ctx, dbgen.ItemReportParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to), CardPerformanceMethods: performance.MethodsInGroup("card")})
 	})
 	if err != nil {
 		return ItemCategoryAttribution{}, err
@@ -645,7 +646,7 @@ func buildStylistCapacity(ctx context.Context, env ops.Env, periods periodPair) 
 		return StylistCapacityAttribution{}, err
 	}
 	basePerf, targetPerf, err := fetchPair(periods, func(from, to time.Time) ([]dbgen.StaffPerformanceRow, error) {
-		return env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to)})
+		return env.Q.StaffPerformance(ctx, dbgen.StaffPerformanceParams{StoreID: storeID, DateFrom: pgDate(from), DateTo: pgDate(to), CashPerformanceMethods: performance.MethodsInGroup("cash"), CardPerformanceMethods: performance.MethodsInGroup("card")})
 	})
 	if err != nil {
 		return StylistCapacityAttribution{}, err

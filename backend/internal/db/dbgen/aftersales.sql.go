@@ -157,10 +157,10 @@ func (q *Queries) AftersalePendingCount(ctx context.Context, arg AftersalePendin
 }
 
 const approvedOrderRefunds = `-- name: ApprovedOrderRefunds :many
-SELECT r.method,r.card_id,COALESCE(sum(r.amount),0)::text AS amount
+SELECT r.method,r.card_id,a.deduct_performance,COALESCE(sum(r.amount),0)::text AS amount
 FROM aftersale_refunds r JOIN aftersales a ON a.tenant_id=r.tenant_id AND a.id=r.aftersale_id
 WHERE r.store_id=$1 AND a.order_id=$2 AND a.status='approved'
-GROUP BY r.method,r.card_id
+GROUP BY r.method,r.card_id,a.deduct_performance
 `
 
 type ApprovedOrderRefundsParams struct {
@@ -169,9 +169,10 @@ type ApprovedOrderRefundsParams struct {
 }
 
 type ApprovedOrderRefundsRow struct {
-	Method string
-	CardID *uuid.UUID
-	Amount string
+	Method            string
+	CardID            *uuid.UUID
+	DeductPerformance bool
+	Amount            string
 }
 
 func (q *Queries) ApprovedOrderRefunds(ctx context.Context, arg ApprovedOrderRefundsParams) ([]ApprovedOrderRefundsRow, error) {
@@ -183,7 +184,12 @@ func (q *Queries) ApprovedOrderRefunds(ctx context.Context, arg ApprovedOrderRef
 	var items []ApprovedOrderRefundsRow
 	for rows.Next() {
 		var i ApprovedOrderRefundsRow
-		if err := rows.Scan(&i.Method, &i.CardID, &i.Amount); err != nil {
+		if err := rows.Scan(
+			&i.Method,
+			&i.CardID,
+			&i.DeductPerformance,
+			&i.Amount,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -585,81 +591,21 @@ func (q *Queries) OrderCardPrincipalPaid(ctx context.Context, arg OrderCardPrinc
 	return items, nil
 }
 
-const orderItemPerformanceEntries = `-- name: OrderItemPerformanceEntries :many
-SELECT e.tenant_id, e.store_id, e.id, e.kind, e.business_date, e.order_id, e.order_item_id, e.checkout_id, e.settings_snapshot_id, e.slot, e.position_id, e.staff_id, e.method, e.paid_amount, e.ratio, e.amount, e.void_id, e.reverses_id, e.created_at, e.card_ledger_id, e.red_packet_id, e.purchase, e.member, e.aftersale_id, e.category_ratio, e.commission_paid_amount, e.commission_amount, e.staff_change_id FROM performance_entries e
-WHERE e.store_id=$1 AND e.order_id=$2 AND e.kind='item' AND e.reverses_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM performance_entries r WHERE r.reverses_id=e.id AND (r.void_id IS NOT NULL OR r.staff_change_id IS NOT NULL))
-ORDER BY id
-`
-
-type OrderItemPerformanceEntriesParams struct {
-	StoreID uuid.UUID
-	OrderID *uuid.UUID
-}
-
-func (q *Queries) OrderItemPerformanceEntries(ctx context.Context, arg OrderItemPerformanceEntriesParams) ([]PerformanceEntry, error) {
-	rows, err := q.db.Query(ctx, orderItemPerformanceEntries, arg.StoreID, arg.OrderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PerformanceEntry
-	for rows.Next() {
-		var i PerformanceEntry
-		if err := rows.Scan(
-			&i.TenantID,
-			&i.StoreID,
-			&i.ID,
-			&i.Kind,
-			&i.BusinessDate,
-			&i.OrderID,
-			&i.OrderItemID,
-			&i.CheckoutID,
-			&i.SettingsSnapshotID,
-			&i.Slot,
-			&i.PositionID,
-			&i.StaffID,
-			&i.Method,
-			&i.PaidAmount,
-			&i.Ratio,
-			&i.Amount,
-			&i.VoidID,
-			&i.ReversesID,
-			&i.CreatedAt,
-			&i.CardLedgerID,
-			&i.RedPacketID,
-			&i.Purchase,
-			&i.Member,
-			&i.AftersaleID,
-			&i.CategoryRatio,
-			&i.CommissionPaidAmount,
-			&i.CommissionAmount,
-			&i.StaffChangeID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const orderRefundableBase = `-- name: OrderRefundableBase :one
 SELECT (
- COALESCE((SELECT sum(p.amount) FROM order_payments p WHERE p.store_id=$1 AND p.order_id=$2 AND p.method IN ('cash','unionpay','wechat','alipay')),0)
+ COALESCE((SELECT sum(p.amount) FROM order_payments p WHERE p.store_id=$1 AND p.order_id=$2 AND p.method = ANY($3::text[])),0)
  + COALESCE((SELECT sum(-l.principal_delta) FROM order_payments p JOIN card_ledger l ON l.tenant_id=p.tenant_id AND l.id=p.card_ledger_id WHERE p.store_id=$1 AND p.order_id=$2 AND p.method='card'),0)
 )::text AS amount
 `
 
 type OrderRefundableBaseParams struct {
-	StoreID uuid.UUID
-	OrderID uuid.UUID
+	StoreID       uuid.UUID
+	OrderID       uuid.UUID
+	OnsiteMethods []string
 }
 
 func (q *Queries) OrderRefundableBase(ctx context.Context, arg OrderRefundableBaseParams) (string, error) {
-	row := q.db.QueryRow(ctx, orderRefundableBase, arg.StoreID, arg.OrderID)
+	row := q.db.QueryRow(ctx, orderRefundableBase, arg.StoreID, arg.OrderID, arg.OnsiteMethods)
 	var amount string
 	err := row.Scan(&amount)
 	return amount, err
@@ -689,52 +635,6 @@ func (q *Queries) OrdersWithApprovedRefundAftersale(ctx context.Context, arg Ord
 			return nil, err
 		}
 		items = append(items, order_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const priorAftersalePerformanceReversals = `-- name: PriorAftersalePerformanceReversals :many
-SELECT p.reverses_id,COALESCE(sum(p.paid_amount),0)::text AS paid,COALESCE(sum(p.commission_paid_amount),0)::text AS commission_paid,COALESCE(sum(p.amount),0)::text AS amount,COALESCE(sum(p.commission_amount),0)::text AS commission_amount
-FROM performance_entries p JOIN aftersales a ON a.tenant_id=p.tenant_id AND a.id=p.aftersale_id
-WHERE p.store_id=$1 AND p.order_id=$2 AND p.aftersale_id IS NOT NULL AND p.reverses_id IS NOT NULL AND a.status='approved'
-GROUP BY p.reverses_id
-`
-
-type PriorAftersalePerformanceReversalsParams struct {
-	StoreID uuid.UUID
-	OrderID *uuid.UUID
-}
-
-type PriorAftersalePerformanceReversalsRow struct {
-	ReversesID       *uuid.UUID
-	Paid             string
-	CommissionPaid   string
-	Amount           string
-	CommissionAmount string
-}
-
-func (q *Queries) PriorAftersalePerformanceReversals(ctx context.Context, arg PriorAftersalePerformanceReversalsParams) ([]PriorAftersalePerformanceReversalsRow, error) {
-	rows, err := q.db.Query(ctx, priorAftersalePerformanceReversals, arg.StoreID, arg.OrderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PriorAftersalePerformanceReversalsRow
-	for rows.Next() {
-		var i PriorAftersalePerformanceReversalsRow
-		if err := rows.Scan(
-			&i.ReversesID,
-			&i.Paid,
-			&i.CommissionPaid,
-			&i.Amount,
-			&i.CommissionAmount,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -111,3 +111,45 @@ func assertStaffTotals(t *testing.T, rows []any, totals map[string]any) {
 		t.Fatalf("lines total = %v, want %v", totals["service_item_lines"], lines)
 	}
 }
+
+// 员工业绩的现金/卡拆分跟着 performance 分组表走：各方式的净额按分组汇总；卡本金+卡赠送金进 card_performance，其余进现金组；
+// 调整 performance.paymentMethods 的分组会改变报告，证明名单不在 SQL 里写死。
+func TestStaffReportCashCardSplitFollowsPerformanceGroups(t *testing.T) {
+	f := open(t)
+	customer := f.customer("分组顾客", "13800000021", nil)
+	f.now("2026-11-02", 12)
+	card := f.openCard(customer, f.stored, "100.00", "0", payment("cash", "100"))
+	// 现金 + 卡本金混合结账（剪发 100 + 不计次服务 40）：现金部分进 cash_performance，卡本金进 card_performance。
+	f.checkout(f.order(customer, []uuid.UUID{f.staffA}, true, "female", f.item, f.loose), payment("cash", "100"), f.cardPayment(id(card["id"]), "40"))
+	// 只收现金的项目：card=0。
+	f.checkout(f.order(customer, []uuid.UUID{f.staffB}, false, "male", f.loose), payment("cash", "40"))
+	report := f.call("get_staff_report", map[string]any{"from": "2026-11-02", "to": "2026-11-02"}, 200)
+	byStaff := map[string]map[string]any{}
+	for _, raw := range report["rows"].([]any) {
+		row := raw.(map[string]any)
+		if staff := row["staff"]; staff != nil {
+			byStaff[staff.(map[string]any)["id"].(string)] = row
+		}
+	}
+	a := byStaff[f.staffA.String()]
+	if a["cash_performance"] != "100.00" || a["card_performance"] != "40.00" {
+		t.Fatalf("staffA split = %v / %v", a["cash_performance"], a["card_performance"])
+	}
+	b := byStaff[f.staffB.String()]
+	if b["cash_performance"] != "40.00" || b["card_performance"] != "0.00" {
+		t.Fatalf("staffB split = %v / %v", b["cash_performance"], b["card_performance"])
+	}
+	// 项目报表的 card_paid 同样只取卡分组里的方式（按项目实收分摊 40×100/140 = 28.57）。
+	var cardPaid string
+	for _, raw := range f.call("get_item_report", map[string]any{"from": "2026-11-02", "to": "2026-11-02"}, 200)["rows"].([]any) {
+		row := raw.(map[string]any)
+		if row["item_name"] == "剪发" {
+			cardPaid = row["card_paid"].(string)
+		}
+	}
+	if cardPaid != "28.57" {
+		t.Fatalf("item card_paid = %s", cardPaid)
+	}
+	// 分组名单只有 performance.paymentMethods 一份：MethodsInGroup 的结果由 internal/performance/methods_test.go 钉住；
+	// 把分组表里的 card_principal 改成现金组时这里的两张报表和 methods_test 会一起失败（见 manifest）。
+}

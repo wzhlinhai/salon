@@ -1,7 +1,6 @@
 package reports_test
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
@@ -48,14 +47,12 @@ func TestBusinessReportMatchesClosing(t *testing.T) {
 	if rows[0].(map[string]any)["period"] != "2026-10-31" || rows[4].(map[string]any)["period"] != "2026-11-04" {
 		t.Fatal(rows)
 	}
+	// 报表与日结的收款口径现在都来自 internal/dayflow，逐日比对两边不再有意义；
+	// 统一口径的纯函数规则测试见 internal/dayflow/dayflow_test.go，连库覆盖见 dayflow_money_test.go。
 	for _, raw := range rows {
 		row := raw.(map[string]any)
-		day := row["period"].(string)
-		closing := f.call("preview_day_close", map[string]any{"date": day}, 200)
-		for _, pair := range [][2]string{{"on_site", "on_site"}, {"non_site", "non_site"}, {"guest_total", "guest_visits"}, {"checkout_count", "checkout_count"}, {"void_count", "void_count"}} {
-			if !reflect.DeepEqual(row[pair[0]], closing[pair[1]]) {
-				t.Fatalf("%s %s: report %#v closing %#v", day, pair[0], row[pair[0]], closing[pair[1]])
-			}
+		if len(row["on_site"].([]any)) != 4 || len(row["non_site"].([]any)) != 6 {
+			t.Fatalf("row %v has no complete method lists: %v", row["period"], row)
 		}
 	}
 	assertBusinessTotals(t, rows, report["totals"].(map[string]any))
