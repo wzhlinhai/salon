@@ -19,3 +19,9 @@ WHERE store_id = $1 AND conversation_id = $2 AND run_id = $3 AND message_id IS N
 SELECT * FROM ai_direct_actions
 WHERE store_id = $1 AND conversation_id = $2
 ORDER BY executed_at, id;
+
+-- name: GetAIDirectActionByRun :one
+-- #727：同一运行、同一操作、同样参数（jsonb 相等）已有的直接执行记录；重放时直接返回，不再执行。
+SELECT * FROM ai_direct_actions
+WHERE store_id = $1 AND run_id = $2 AND operation = $3 AND input = $4::jsonb
+LIMIT 1;

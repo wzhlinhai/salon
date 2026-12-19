@@ -221,6 +221,8 @@ type AiDraft struct {
 	ReminderID     *uuid.UUID
 	Result         []byte
 	RejectByAi     bool
+	RunID          *uuid.UUID
+	InputDigest    *string
 }
 
 type AiDraftEvent struct {
@@ -307,23 +309,24 @@ type AiInbox struct {
 }
 
 type AiInboxEvent struct {
-	TenantID    uuid.UUID
-	StoreID     uuid.UUID
-	ID          uuid.UUID
-	InboxID     uuid.UUID
-	Kind        string
-	SourceKey   string
-	SubjectKind *string
-	SubjectID   *uuid.UUID
-	Payload     []byte
-	Status      string
-	Attempts    int32
-	NotBefore   pgtype.Timestamptz
-	LastError   *string
-	LeaseToken  *uuid.UUID
-	SessionID   *uuid.UUID
-	CreatedAt   pgtype.Timestamptz
-	DoneAt      pgtype.Timestamptz
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	InboxID        uuid.UUID
+	Kind           string
+	SourceKey      string
+	SubjectKind    *string
+	SubjectID      *uuid.UUID
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NotBefore      pgtype.Timestamptz
+	LastError      *string
+	LeaseToken     *uuid.UUID
+	SessionID      *uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+	DoneAt         pgtype.Timestamptz
+	AttemptStarted bool
 }
 
 type AiMemoryFile struct {

@@ -439,6 +439,26 @@ func (s service) compose(ctx context.Context, env ops.Env, in *ComposeInput) (*D
 	if err != nil {
 		return nil, err
 	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return nil, err
+	}
+	runID, digest := runIdempotency(ctx, ops.ComposeDraft, stepsJSON)
+	// #727：同一运行已经起草过同一组步骤（操作+参数摘要）直接返回已有草稿，不再试跑/新建；并发重放同键先取事务咨询锁排队。
+	if runID != nil {
+		if err := env.Q.LockDraftReplay(ctx, draftReplayLockKey(env, runID, ops.ComposeDraft, digest)); err != nil {
+			return nil, err
+		}
+	}
+	if existing, ok, err := s.findRunDraft(ctx, env, runID, ops.ComposeDraft, digest); err != nil {
+		return nil, err
+	} else if ok {
+		rows, err := stepsOf(ctx, env, existing)
+		if err != nil {
+			return nil, err
+		}
+		return s.viewOne(ctx, env, existing, rows)
+	}
 	var previews []json.RawMessage
 	err = s.registry.RunRolledBack(ctx, env.Caller, env.Now, func(ctx context.Context, trial ops.Env) error {
 		var err error
@@ -448,7 +468,7 @@ func (s service) compose(ctx context.Context, env ops.Env, in *ComposeInput) (*D
 	if err != nil {
 		return nil, err
 	}
-	d, err := s.createRow(ctx, env, ops.ComposeDraft, json.RawMessage(`{}`), in.Utterance, summary)
+	d, err := s.createRow(ctx, env, ops.ComposeDraft, json.RawMessage(`{}`), in.Utterance, summary, runID, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +622,7 @@ func (s service) confirmSteps(ctx context.Context, env ops.Env, d dbgen.AiDraft,
 }
 
 // createRow 写草稿主行和「created」事件；单张和组合共用。
-func (s service) createRow(ctx context.Context, env ops.Env, operation string, params json.RawMessage, utterance, summary string) (dbgen.AiDraft, error) {
+func (s service) createRow(ctx context.Context, env ops.Env, operation string, params json.RawMessage, utterance, summary string, runID *uuid.UUID, digest *string) (dbgen.AiDraft, error) {
 	if err := s.expireDue(ctx, env); err != nil {
 		return dbgen.AiDraft{}, err
 	}
@@ -610,7 +630,7 @@ func (s service) createRow(ctx context.Context, env ops.Env, operation string, p
 	if err != nil {
 		return dbgen.AiDraft{}, err
 	}
-	d, err := env.Q.CreateDraft(ctx, dbgen.CreateDraftParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Initiator: env.Caller.StaffID, Operation: operation, Utterance: utterance, Params: params, Summary: summary, BusinessDate: pgtype.Date{Time: day, Valid: true}, ExpiresAt: stamp(deadline), CreatedAt: stamp(env.Now)})
+	d, err := env.Q.CreateDraft(ctx, dbgen.CreateDraftParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, Initiator: env.Caller.StaffID, Operation: operation, Utterance: utterance, Params: params, Summary: summary, BusinessDate: pgtype.Date{Time: day, Valid: true}, ExpiresAt: stamp(deadline), CreatedAt: stamp(env.Now), RunID: runID, InputDigest: digest})
 	if err != nil {
 		return d, err
 	}

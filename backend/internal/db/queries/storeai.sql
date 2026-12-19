@@ -65,9 +65,11 @@ UPDATE ai_inboxes SET lease_until = NULL
 WHERE id = sqlc.arg(id) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token);
 
 -- name: ResetRunningEvents :many
+-- #727：只有真正开始运行过的（attempt_started）中断才消耗重试次数；认领后没开始就被遗留为 running 的退回 pending、不扣次数。
 UPDATE ai_inbox_events
-SET status = CASE WHEN attempts >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
-    last_error = CASE WHEN attempts >= sqlc.arg(max_attempts)::int THEN sqlc.arg(failure_message) ELSE last_error END
+SET status = CASE WHEN attempt_started AND attempts >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
+    last_error = CASE WHEN attempt_started AND attempts >= sqlc.arg(max_attempts)::int THEN sqlc.arg(failure_message) ELSE last_error END,
+    attempt_started = false
 WHERE store_id = sqlc.arg(store_id) AND inbox_id = sqlc.arg(inbox_id) AND status = 'running'
 RETURNING *;
 
@@ -83,11 +85,25 @@ WITH picked AS (
 ),
 updated AS (
   UPDATE ai_inbox_events
-  SET status = 'running', attempts = attempts + 1, lease_token = sqlc.arg(lease_token), last_error = NULL
+  SET status = 'running', lease_token = sqlc.arg(lease_token), last_error = NULL, attempt_started = false
   WHERE id IN (SELECT id FROM picked)
   RETURNING *
 )
 SELECT * FROM updated ORDER BY created_at, id;
+
+-- name: StartEventsAttempt :execrows
+-- #727：真正开始运行这一组时才消耗一次重试次数（attempts+1、attempt_started=true）；认领本身不扣。
+UPDATE ai_inbox_events
+SET attempts = attempts + 1, attempt_started = true
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
+  AND status = 'running' AND attempt_started = false;
+
+-- name: ReleaseUnstartedEvents :execrows
+-- #727：收件箱总超时/退出时，把本租约下还没开始的组退回 pending、清租约，attempts 不变（从未运行过，不消耗次数）。
+UPDATE ai_inbox_events
+SET status = 'pending', lease_token = NULL, attempt_started = false
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
+  AND status = 'running' AND attempt_started = false;
 
 -- name: TakeFollowUpEvents :many
 -- 排队输入：运行快结束时取同一分组键的新事件，接到当前会话继续跑。条件同 TakePendingEvents，再加分组键，
@@ -115,7 +131,7 @@ WITH picked AS (
 ),
 updated AS (
   UPDATE ai_inbox_events
-  SET status = 'running', attempts = attempts + 1, lease_token = sqlc.arg(lease_token), last_error = NULL
+  SET status = 'running', attempts = attempts + 1, lease_token = sqlc.arg(lease_token), last_error = NULL, attempt_started = true
   WHERE id IN (SELECT id FROM picked)
   RETURNING *
 )

@@ -82,9 +82,14 @@ func TestCrashedAttemptsReachFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		_, events, ok, err := claimInbox(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox.ID, uuid.New(), now)
+		token := uuid.New()
+		_, events, ok, err := claimInbox(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox.ID, token, now)
 		if err != nil || !ok || len(events) != 1 {
 			t.Fatalf("claim = ok %v events %d err %v", ok, len(events), err)
+		}
+		// #727：认领本身不扣次数；组真正开始运行（StartEventsAttempt）才 attempts+1、接着崩溃，下一轮认领时才按次数判 failed。
+		if err := startGroupAttempt(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inbox.ID, token, events); err != nil {
+			t.Fatalf("start attempt: %v", err)
 		}
 		dbtest.ExecTenant(t, shop.pool, shop.res.TenantID, "UPDATE ai_inboxes SET lease_until=$1 WHERE id=$2", now.Add(-time.Minute), inbox.ID)
 	}

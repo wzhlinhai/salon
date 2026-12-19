@@ -509,7 +509,7 @@ const failEventsNow = `-- name: FailEventsNow :many
 UPDATE ai_inbox_events
 SET status = 'failed', last_error = $1, session_id = COALESCE($2, session_id), lease_token = NULL
 WHERE id = ANY($3::uuid[]) AND store_id = $4 AND lease_token = $5
-RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started
 `
 
 type FailEventsNowParams struct {
@@ -554,6 +554,7 @@ func (q *Queries) FailEventsNow(ctx context.Context, arg FailEventsNowParams) ([
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}
@@ -574,7 +575,7 @@ SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
     session_id = COALESCE($5, session_id),
     lease_token = NULL
 WHERE id = ANY($6::uuid[]) AND store_id = $7 AND lease_token = $8
-RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started
 `
 
 type FailOrRetryEventsParams struct {
@@ -624,6 +625,7 @@ func (q *Queries) FailOrRetryEvents(ctx context.Context, arg FailOrRetryEventsPa
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}
@@ -1863,7 +1865,7 @@ func (q *Queries) ListDeletedMemoryFiles(ctx context.Context, arg ListDeletedMem
 }
 
 const listInboxEvents = `-- name: ListInboxEvents :many
-SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM ai_inbox_events WHERE inbox_id = $1 ORDER BY created_at, id
+SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started FROM ai_inbox_events WHERE inbox_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiInboxEvent, error) {
@@ -1893,6 +1895,7 @@ func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiI
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}
@@ -2968,6 +2971,28 @@ func (q *Queries) ReleaseInboxLease(ctx context.Context, arg ReleaseInboxLeasePa
 	return err
 }
 
+const releaseUnstartedEvents = `-- name: ReleaseUnstartedEvents :execrows
+UPDATE ai_inbox_events
+SET status = 'pending', lease_token = NULL, attempt_started = false
+WHERE id = ANY($1::uuid[]) AND store_id = $2 AND lease_token = $3
+  AND status = 'running' AND attempt_started = false
+`
+
+type ReleaseUnstartedEventsParams struct {
+	Ids        []uuid.UUID
+	StoreID    uuid.UUID
+	LeaseToken *uuid.UUID
+}
+
+// #727：收件箱总超时/退出时，把本租约下还没开始的组退回 pending、清租约，attempts 不变（从未运行过，不消耗次数）。
+func (q *Queries) ReleaseUnstartedEvents(ctx context.Context, arg ReleaseUnstartedEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseUnstartedEvents, arg.Ids, arg.StoreID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewInboxLease = `-- name: RenewInboxLease :one
 UPDATE ai_inboxes SET lease_until = $1
 WHERE id = $2 AND store_id = $3 AND lease_token = $4
@@ -3065,10 +3090,11 @@ func (q *Queries) RescheduleTimer(ctx context.Context, arg RescheduleTimerParams
 
 const resetRunningEvents = `-- name: ResetRunningEvents :many
 UPDATE ai_inbox_events
-SET status = CASE WHEN attempts >= $1::int THEN 'failed' ELSE 'pending' END,
-    last_error = CASE WHEN attempts >= $1::int THEN $2 ELSE last_error END
+SET status = CASE WHEN attempt_started AND attempts >= $1::int THEN 'failed' ELSE 'pending' END,
+    last_error = CASE WHEN attempt_started AND attempts >= $1::int THEN $2 ELSE last_error END,
+    attempt_started = false
 WHERE store_id = $3 AND inbox_id = $4 AND status = 'running'
-RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started
 `
 
 type ResetRunningEventsParams struct {
@@ -3078,6 +3104,7 @@ type ResetRunningEventsParams struct {
 	InboxID        uuid.UUID
 }
 
+// #727：只有真正开始运行过的（attempt_started）中断才消耗重试次数；认领后没开始就被遗留为 running 的退回 pending、不扣次数。
 func (q *Queries) ResetRunningEvents(ctx context.Context, arg ResetRunningEventsParams) ([]AiInboxEvent, error) {
 	rows, err := q.db.Query(ctx, resetRunningEvents,
 		arg.MaxAttempts,
@@ -3110,6 +3137,7 @@ func (q *Queries) ResetRunningEvents(ctx context.Context, arg ResetRunningEvents
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}
@@ -3361,6 +3389,28 @@ func (q *Queries) SetSessionEndReason(ctx context.Context, arg SetSessionEndReas
 	return err
 }
 
+const startEventsAttempt = `-- name: StartEventsAttempt :execrows
+UPDATE ai_inbox_events
+SET attempts = attempts + 1, attempt_started = true
+WHERE id = ANY($1::uuid[]) AND store_id = $2 AND lease_token = $3
+  AND status = 'running' AND attempt_started = false
+`
+
+type StartEventsAttemptParams struct {
+	Ids        []uuid.UUID
+	StoreID    uuid.UUID
+	LeaseToken *uuid.UUID
+}
+
+// #727：真正开始运行这一组时才消耗一次重试次数（attempts+1、attempt_started=true）；认领本身不扣。
+func (q *Queries) StartEventsAttempt(ctx context.Context, arg StartEventsAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, startEventsAttempt, arg.Ids, arg.StoreID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const storeTenant = `-- name: StoreTenant :one
 SELECT tenant_id FROM stores WHERE id = $1
 `
@@ -3396,11 +3446,11 @@ WITH picked AS (
 ),
 updated AS (
   UPDATE ai_inbox_events
-  SET status = 'running', attempts = attempts + 1, lease_token = $5, last_error = NULL
+  SET status = 'running', attempts = attempts + 1, lease_token = $5, last_error = NULL, attempt_started = true
   WHERE id IN (SELECT id FROM picked)
-  RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+  RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started
 )
-SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM updated ORDER BY created_at, id
+SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started FROM updated ORDER BY created_at, id
 `
 
 type TakeFollowUpEventsParams struct {
@@ -3414,23 +3464,24 @@ type TakeFollowUpEventsParams struct {
 }
 
 type TakeFollowUpEventsRow struct {
-	TenantID    uuid.UUID
-	StoreID     uuid.UUID
-	ID          uuid.UUID
-	InboxID     uuid.UUID
-	Kind        string
-	SourceKey   string
-	SubjectKind *string
-	SubjectID   *uuid.UUID
-	Payload     []byte
-	Status      string
-	Attempts    int32
-	NotBefore   pgtype.Timestamptz
-	LastError   *string
-	LeaseToken  *uuid.UUID
-	SessionID   *uuid.UUID
-	CreatedAt   pgtype.Timestamptz
-	DoneAt      pgtype.Timestamptz
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	InboxID        uuid.UUID
+	Kind           string
+	SourceKey      string
+	SubjectKind    *string
+	SubjectID      *uuid.UUID
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NotBefore      pgtype.Timestamptz
+	LastError      *string
+	LeaseToken     *uuid.UUID
+	SessionID      *uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+	DoneAt         pgtype.Timestamptz
+	AttemptStarted bool
 }
 
 // 排队输入：运行快结束时取同一分组键的新事件，接到当前会话继续跑。条件同 TakePendingEvents，再加分组键，
@@ -3470,6 +3521,7 @@ func (q *Queries) TakeFollowUpEvents(ctx context.Context, arg TakeFollowUpEvents
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}
@@ -3493,11 +3545,11 @@ WITH picked AS (
 ),
 updated AS (
   UPDATE ai_inbox_events
-  SET status = 'running', attempts = attempts + 1, lease_token = $5, last_error = NULL
+  SET status = 'running', lease_token = $5, last_error = NULL, attempt_started = false
   WHERE id IN (SELECT id FROM picked)
-  RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at
+  RETURNING tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started
 )
-SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM updated ORDER BY created_at, id
+SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started FROM updated ORDER BY created_at, id
 `
 
 type TakePendingEventsParams struct {
@@ -3509,23 +3561,24 @@ type TakePendingEventsParams struct {
 }
 
 type TakePendingEventsRow struct {
-	TenantID    uuid.UUID
-	StoreID     uuid.UUID
-	ID          uuid.UUID
-	InboxID     uuid.UUID
-	Kind        string
-	SourceKey   string
-	SubjectKind *string
-	SubjectID   *uuid.UUID
-	Payload     []byte
-	Status      string
-	Attempts    int32
-	NotBefore   pgtype.Timestamptz
-	LastError   *string
-	LeaseToken  *uuid.UUID
-	SessionID   *uuid.UUID
-	CreatedAt   pgtype.Timestamptz
-	DoneAt      pgtype.Timestamptz
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	InboxID        uuid.UUID
+	Kind           string
+	SourceKey      string
+	SubjectKind    *string
+	SubjectID      *uuid.UUID
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NotBefore      pgtype.Timestamptz
+	LastError      *string
+	LeaseToken     *uuid.UUID
+	SessionID      *uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+	DoneAt         pgtype.Timestamptz
+	AttemptStarted bool
 }
 
 func (q *Queries) TakePendingEvents(ctx context.Context, arg TakePendingEventsParams) ([]TakePendingEventsRow, error) {
@@ -3561,6 +3614,7 @@ func (q *Queries) TakePendingEvents(ctx context.Context, arg TakePendingEventsPa
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}

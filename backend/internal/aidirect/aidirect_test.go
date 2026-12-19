@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -368,5 +369,62 @@ func TestRecordsAreIsolatedByStore(t *testing.T) {
 	}
 	if f.status(t) != "resting" {
 		t.Fatal("the refused undo must change nothing")
+	}
+}
+
+// #727：同一轮运行（RunID）重放同一操作、同样参数时，直接返回已有结果，不再次执行业务写入、不再叫分类器、不新增记录；
+// 不同运行编号或不同参数仍然正常执行。模拟「工具提交之后、回答提交之前崩溃」后的重放。
+func TestExecuteDirectReplayIsIdempotentPerRunAndInput(t *testing.T) {
+	f := open(t)
+	c := allow()
+	runID := uuid.New()
+	executor := func(now time.Time) *aidirect.Executor {
+		return &aidirect.Executor{Registry: f.Registry, Rules: f.rules(t), Classify: c.classify, ConversationID: f.conversation, RunID: &runID, Now: func() time.Time { return now }}
+	}
+	call := func(e *aidirect.Executor, minutes int) (aidirect.Result, error) {
+		raw, _ := json.Marshal(f.rest(minutes))
+		return e.Execute(t.Context(), f.MustCaller(f.manager), aidirect.Call{Name: "rest_staff", Arguments: raw, StaffWords: []string{"小王先休息"}})
+	}
+	// 第一次：真正执行，1 条记录，分类器 1 次。
+	first, err := call(executor(f.Now()), 20)
+	if err != nil || !first.Executed || first.Action == nil {
+		t.Fatalf("first exec: %+v %v", first, err)
+	}
+	if f.status(t) != "resting" || f.actions(t) != 1 || len(c.calls) != 1 {
+		t.Fatalf("after first: status=%s actions=%d classifier=%d", f.status(t), f.actions(t), len(c.calls))
+	}
+	// 重放（同 run、同操作、同参数、同一时刻的现在）：返回同一 action id、同样结果，不重复写；分类器不再问。
+	replay, err := call(executor(f.Now()), 20)
+	var firstJSON, replayJSON any
+	if err := json.Unmarshal(first.Result, &firstJSON); err != nil {
+		t.Fatal(err)
+	}
+	if len(replay.Result) == 0 {
+		t.Fatalf("replay result empty: replay=%+v err=%v first=%+v firstResult=%s", replay, err, first, first.Result)
+	}
+	if err := json.Unmarshal(replay.Result, &replayJSON); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !replay.Executed || replay.Action == nil || replay.Action.ID != first.Action.ID || !reflect.DeepEqual(firstJSON, replayJSON) || replay.Action.Summary != first.Action.Summary || replay.Action.Undoable != first.Action.Undoable {
+		t.Fatalf("replay mismatch: first=%+v %s replay=%+v %s err=%v", first.Action, first.Result, replay.Action, replay.Result, err)
+	}
+	if f.status(t) != "resting" || f.actions(t) != 1 || len(c.calls) != 1 {
+		t.Fatalf("after replay: status=%s actions=%d classifier=%d (replay must not re-execute/classify)", f.status(t), f.actions(t), len(c.calls))
+	}
+	// 同 run、不同参数（30 分钟）：不是重放，正常再执行一次（小王休息延长到 30 分钟），记录 2 条。
+	// 先把状态恢复 waiting 便于第二次执行：撤回上一条。
+	f.Call(t, f.manager, "undo_ai_action", map[string]any{"id": first.Action.ID}, 200)
+	c.calls = nil
+	second, err := call(executor(f.Now()), 30)
+	if err != nil || !second.Executed || second.Action == nil || second.Action.ID == first.Action.ID || f.actions(t) != 2 || len(c.calls) != 1 {
+		t.Fatalf("different args same run must execute: %+v actions=%d classifier=%d err=%v", second, f.actions(t), len(c.calls), err)
+	}
+	// 不同运行编号、同操作同参数：不是重放，会再次执行（新的工单/轮次里的同一个要求）。
+	f.Call(t, f.manager, "undo_ai_action", map[string]any{"id": second.Action.ID}, 200)
+	c.calls = nil
+	otherRun := aidirect.Executor{Registry: f.Registry, Rules: f.rules(t), Classify: c.classify, ConversationID: f.conversation, RunID: new(uuid.New()), Now: f.Now}
+	third, err := call(&otherRun, 20)
+	if err != nil || !third.Executed || third.Action == nil || third.Action.ID == first.Action.ID || f.actions(t) != 3 || len(c.calls) != 1 {
+		t.Fatalf("different run must execute: %+v actions=%d classifier=%d err=%v", third, f.actions(t), len(c.calls), err)
 	}
 }

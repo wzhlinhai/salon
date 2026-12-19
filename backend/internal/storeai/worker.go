@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
@@ -27,13 +28,15 @@ const (
 	MaxAttempts = 3
 
 	storePhaseTimeout = 5 * time.Minute
-	inboxTimeout      = 15 * time.Minute
 	inboxParallelism  = 4
 )
 
 // LeaseDuration 是一个 worker 认领收件箱后的租约时长（按业务时钟算）。开发时钟加速时由
 // ScaleLeaseForClock 放大，使真实时长仍是 5 分钟；其余时候是常量。
 var LeaseDuration = baseLeaseDuration
+
+// InboxTimeout 是一个收件箱一次处理的总期限（默认 15 分钟）；做成变量是为了测试能缩短它观察认领/重试行为。
+var InboxTimeout = 15 * time.Minute
 
 const baseLeaseDuration = 5 * time.Minute
 
@@ -309,7 +312,7 @@ func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 
 // processInboxSafely 处理一个收件箱，返回是否真的处理完了至少一组事件且没出错（据此决定要不要叫醒 worker）。
 func processInboxSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger) (processed bool) {
-	ctx, cancel := context.WithTimeout(ctx, inboxTimeout)
+	ctx, cancel := context.WithTimeout(ctx, InboxTimeout)
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
@@ -342,6 +345,8 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 	if len(events) == 0 {
 		return false, nil
 	}
+	// #727：总期限到了/中途退出时，本租约下认领了但还没真正开始运行的组退回 pending，不消耗重试次数。
+	defer releaseUnstartedEvents(pool, tenantID, storeID, inbox.ID, token, eventIDs(events), logger)
 	handled := false
 	for _, group := range groupEvents(events) {
 		groupNow := clock()
@@ -352,6 +357,14 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		if !renewed {
 			metrics.Default().IncStoreAILeaseLoss()
 			return false, ErrLeaseLost
+		}
+		// #727：只在某组真正开始运行时才消耗一次重试次数（认领成功但还没轮到的不扣）。
+		// 开始后把内存里这组事件的 attempts 同步 +1，运行内的逻辑（如夜间整理看是否最后一次重试）看到的次数与库里一致。
+		if err := startGroupAttempt(ctx, pool, tenantID, storeID, inbox.ID, token, group.events); err != nil {
+			return false, err
+		}
+		for i := range group.events {
+			group.events[i].Attempts++
 		}
 		// 员工对话的事件不用会话：消息在对话表里，回答由 RunResult.Commit 存。
 		var session dbgen.AiSession
@@ -480,6 +493,42 @@ func renewLease(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 	return renewed, err
 }
 
+// startGroupAttempt 在某组真正开始运行时才消耗一次尝试（attempts+1、attempt_started=true）；租约不属于本 token 或已不是待运行状态时报 ErrLeaseLost。
+func startGroupAttempt(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, events []dbgen.AiInboxEvent) error {
+	var rows int64
+	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+		var err error
+		rows, err = q.StartEventsAttempt(ctx, dbgen.StartEventsAttemptParams{
+			Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if rows != int64(len(events)) {
+		metrics.Default().IncStoreAILeaseLoss()
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// releaseUnstartedEvents 把本租约下认领了但还没开始运行的组退回 pending、清租约标记（attempts 不变）；
+// 用不随运行上下文取消的独立超时，收件箱总期限到了也能写回。SQL 只动 running 且 attempt_started=false 的事件。
+func releaseUnstartedEvents(pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, ids []uuid.UUID, logger *slog.Logger) {
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
+		_, err := q.ReleaseUnstartedEvents(ctx, dbgen.ReleaseUnstartedEventsParams{Ids: ids, StoreID: storeID, LeaseToken: &token})
+		return err
+	}); err != nil && logger != nil {
+		logger.Error("store ai: release unstarted events", "tenant_id", tenantID, "store_id", storeID, "inbox_id", inboxID, "err", err)
+	}
+}
+
 func releaseLease(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inboxID, token uuid.UUID, logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -589,6 +638,10 @@ func sessionFor(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbo
 func runGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inbox dbgen.AiInbox, session dbgen.AiSession, events []dbgen.AiInboxEvent, now time.Time, run RunFunc, followUp func(context.Context) ([]dbgen.AiInboxEvent, error), checkpoint func(context.Context, json.RawMessage, []uuid.UUID) error) (result RunResult, err error) {
 	runCtx, cancel := context.WithTimeoutCause(ctx, RunTimeout, errRunDeadline)
 	defer cancel()
+	// #727：这一组运行的编号（第一个事件 ID）放进工具上下文，供直接执行/起草按运行幂等；重放同一组事件时编号不变。
+	if len(events) > 0 {
+		runCtx = aidirect.WithRunID(runCtx, events[0].ID)
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)

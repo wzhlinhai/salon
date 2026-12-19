@@ -106,7 +106,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	}
 	if d.Classifier != nil {
 		extension.Direct = &aidirect.Executor{
-			Registry: d.Registry, Rules: d.Rules, Classify: d.Classifier, ConversationID: conversationID, RunID: d.EventID,
+			Registry: d.Registry, Rules: d.Rules, Classify: d.Classifier, ConversationID: conversationID, RunID: d.EventID, Now: d.Now,
 			Publish: func(view aidirect.ActionView) {
 				aiconversations.NewTurnStream(conversationID, d.RunID).Action(view)
 			},
@@ -139,7 +139,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 			return day, err
 		}).WithCallRecorder(d.Record).WithToolRecorder(d.ToolRecord, convID).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
-		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension)
+		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension).WithRunID(runID)
 	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard)
 }
 

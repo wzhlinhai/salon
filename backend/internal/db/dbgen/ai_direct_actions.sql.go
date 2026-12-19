@@ -38,6 +38,53 @@ func (q *Queries) AttachAIDirectActions(ctx context.Context, arg AttachAIDirectA
 	return result.RowsAffected(), nil
 }
 
+const getAIDirectActionByRun = `-- name: GetAIDirectActionByRun :one
+SELECT tenant_id, store_id, id, staff_id, operation, input, output, before, after, inverse_operation, inverse_params, summary, conversation_id, message_id, run_id, verdict, business_day, executed_at, undone_at, undone_by FROM ai_direct_actions
+WHERE store_id = $1 AND run_id = $2 AND operation = $3 AND input = $4::jsonb
+LIMIT 1
+`
+
+type GetAIDirectActionByRunParams struct {
+	StoreID   uuid.UUID
+	RunID     *uuid.UUID
+	Operation string
+	Column4   []byte
+}
+
+// #727：同一运行、同一操作、同样参数（jsonb 相等）已有的直接执行记录；重放时直接返回，不再执行。
+func (q *Queries) GetAIDirectActionByRun(ctx context.Context, arg GetAIDirectActionByRunParams) (AiDirectAction, error) {
+	row := q.db.QueryRow(ctx, getAIDirectActionByRun,
+		arg.StoreID,
+		arg.RunID,
+		arg.Operation,
+		arg.Column4,
+	)
+	var i AiDirectAction
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.StaffID,
+		&i.Operation,
+		&i.Input,
+		&i.Output,
+		&i.Before,
+		&i.After,
+		&i.InverseOperation,
+		&i.InverseParams,
+		&i.Summary,
+		&i.ConversationID,
+		&i.MessageID,
+		&i.RunID,
+		&i.Verdict,
+		&i.BusinessDay,
+		&i.ExecutedAt,
+		&i.UndoneAt,
+		&i.UndoneBy,
+	)
+	return i, err
+}
+
 const insertAIDirectAction = `-- name: InsertAIDirectAction :one
 INSERT INTO ai_direct_actions (tenant_id, store_id, staff_id, operation, input, output, before, after, inverse_operation, inverse_params, summary, conversation_id, run_id, verdict, business_day, executed_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)

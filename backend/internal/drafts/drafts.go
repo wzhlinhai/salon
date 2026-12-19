@@ -3,6 +3,8 @@ package drafts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -346,14 +349,63 @@ func (s service) create(ctx context.Context, env ops.Env, name string, params js
 	if err := checkSummaryLen(summary); err != nil {
 		return nil, err
 	}
+	runID, digest := runIdempotency(ctx, name, params)
+	// #727 重放幂等：同一运行、同一操作、同一参数摘要已有草稿时直接返回已有草稿（不再试跑、不再新建；重放的工具结果与原来一致）。
+	// 有运行编号时先取该（运行,操作,摘要）的事务咨询锁：并发重放排队，后到者在本事务里重新查能看到先提交的那张；
+	// 唯一索引仍兜底（如果出现冲突会回滚并返回错误，但不会出现事务内被中止后再查库的 25P02）。
+	if runID != nil {
+		if err := env.Q.LockDraftReplay(ctx, draftReplayLockKey(env, runID, name, digest)); err != nil {
+			return nil, err
+		}
+	}
+	if existing, ok, err := s.findRunDraft(ctx, env, runID, name, digest); err != nil {
+		return nil, err
+	} else if ok {
+		return s.viewOne(ctx, env, existing, nil)
+	}
 	if err := s.trialSingle(ctx, env, name, params); err != nil {
 		return nil, err
 	}
-	d, err := s.createRow(ctx, env, name, params, utterance, summary)
+	d, err := s.createRow(ctx, env, name, params, utterance, summary, runID, digest)
 	if err != nil {
 		return nil, err
 	}
 	return s.viewOne(ctx, env, d, nil)
+}
+
+// runIdempotency 返回当前工具调用所属运行编号和（操作,参数）摘要；没有运行编号（HTTP/测试/评测）时为 nil，不做去重。
+func runIdempotency(ctx context.Context, operation string, params json.RawMessage) (*uuid.UUID, *string) {
+	id := aidirect.RunIDFromContext(ctx)
+	if id == uuid.Nil {
+		return nil, nil
+	}
+	buf := make([]byte, 0, len(operation)+1+len(params))
+	buf = append(buf, operation...)
+	buf = append(buf, '\n')
+	buf = append(buf, params...)
+	sum := sha256.Sum256(buf)
+	digest := hex.EncodeToString(sum[:])
+	return &id, &digest
+}
+
+// draftReplayLockKey 是起草重放咨询锁的键（#727）：同门店、运行、操作、参数摘要的事务互斥。
+func draftReplayLockKey(env ops.Env, runID *uuid.UUID, operation string, digest *string) string {
+	return fmt.Sprintf("draft-run:%s:%s:%s:%s", env.Caller.StoreID, runID.String(), operation, *digest)
+}
+
+// findRunDraft 查同一运行、操作、参数摘要的已有草稿（#727 重放）；包含该草稿的步骤（草稿组）。
+func (s service) findRunDraft(ctx context.Context, env ops.Env, runID *uuid.UUID, operation string, digest *string) (dbgen.AiDraft, bool, error) {
+	if runID == nil || digest == nil {
+		return dbgen.AiDraft{}, false, nil
+	}
+	row, err := env.Q.GetAIDraftByRun(ctx, dbgen.GetAIDraftByRunParams{StoreID: env.Caller.StoreID, RunID: runID, Operation: operation, InputDigest: digest})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbgen.AiDraft{}, false, nil
+	}
+	if err != nil {
+		return dbgen.AiDraft{}, false, err
+	}
+	return row, true, nil
 }
 
 // businessDay 取当前营业日和它的草稿过期时刻。

@@ -1,6 +1,6 @@
 -- name: CreateDraft :one
-INSERT INTO ai_drafts (tenant_id,store_id,initiator,operation,utterance,params,original_params,summary,status,business_date,expires_at,created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,'pending',$8,$9,$10) RETURNING *;
+INSERT INTO ai_drafts (tenant_id,store_id,initiator,operation,utterance,params,original_params,summary,status,business_date,expires_at,created_at,run_id,input_digest)
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,'pending',$8,$9,$10,$11,$12) RETURNING *;
 
 -- name: LockDraft :one
 SELECT * FROM ai_drafts WHERE store_id=$1 AND id=$2 FOR NO KEY UPDATE;
@@ -101,3 +101,13 @@ UPDATE ai_drafts d SET status = 'expired'
 FROM ai_outbox o
 WHERE d.reminder_id = o.id AND d.store_id = $1 AND d.status = 'pending'
   AND o.subject_kind = $2 AND o.subject_id = $3;
+
+-- name: GetAIDraftByRun :one
+-- #727：同一运行、同一操作、同一输入摘要已有的草稿（重放直接返回，不再试跑/新建）。
+SELECT * FROM ai_drafts
+WHERE store_id = $1 AND run_id = $2 AND operation = $3 AND input_digest = $4
+LIMIT 1;
+
+-- name: LockDraftReplay :exec
+-- #727：同一（门店、运行、操作、参数摘要）的起草串行化；后到的事务等先到者提交后重新查已有草稿，不撞唯一索引。
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(key)::text, 0));

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -102,6 +104,8 @@ type Executor struct {
 	// ConversationID 和 RunID 把记录挂到对话和这一轮运行；RunID 为 nil（评测）时存库后不能按轮挂到回答上。
 	ConversationID uuid.UUID
 	RunID          *uuid.UUID
+	// Now 是当前时刻（按业务日算重放记录的撤回是否仍可点）；nil 时用 time.Now。
+	Now func() time.Time
 	// Publish 在执行提交之后把这一步推给对话的流；可以为 nil。
 	Publish func(ActionView)
 }
@@ -117,6 +121,29 @@ func (e *Executor) Execute(ctx context.Context, caller ops.Caller, call Call) (R
 	}
 	if e.Classify == nil || len(call.StaffWords) == 0 {
 		return Result{Note: "没有员工本轮的话可以当作授权，已改为起草"}, nil
+	}
+	// #727 幂等：同一轮运行（RunID）已经成功直接执行过同一操作、同样参数，重放（崩溃/丢租约后重新认领）直接返回已有结果，
+	// 不再执行业务写入；分类器也不必再问一次（结果早已确定）。先用只做权限/参数规范化、不读业务状态的 DirectArgs 查已有记录——
+	// 因为执行后业务状态可能已变（如小王已经在休息），不能让 PrepareDirect 的 describe/业务校验把重放挡掉。
+	runID := e.RunID
+	if runID == nil {
+		if fromCtx := RunIDFromContext(ctx); fromCtx != uuid.Nil {
+			runID = &fromCtx
+		}
+	}
+	if runID != nil {
+		normalized, err := e.Registry.DirectArgs(caller, call.Name, call.Arguments)
+		if err != nil {
+			// 与 PrepareDirect 失败同一处理：权限/参数问题让起草那条路去报。
+			return Result{}, nil
+		}
+		existing, cachedResult, found, err := e.findExecuted(ctx, caller, *runID, call.Name, normalized)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return Result{Executed: true, Result: cachedResult, Action: existing}, nil
+		}
 	}
 	prepared, err := e.Registry.PrepareDirect(ctx, caller, call.Name, call.Arguments)
 	if err != nil {
@@ -149,6 +176,14 @@ func (e *Executor) Execute(ctx context.Context, caller ops.Caller, call Call) (R
 		return Result{Note: "这次的数据撤回不了，不能直接办，已改为起草：" + err.Error()}, nil
 	}
 	if err != nil {
+		// 并发的重放（同一运行）已经先写入了记录：唯一索引挡住第二次业务写入（整个事务回滚），这里读回先写的那条结果。
+		if runID != nil && isUniqueViolation(err) {
+			if normalized, nerr := e.Registry.DirectArgs(caller, call.Name, call.Arguments); nerr == nil {
+				if existing, cachedResult, found, lookupErr := e.findExecuted(ctx, caller, *runID, call.Name, normalized); lookupErr == nil && found {
+					return Result{Executed: true, Result: cachedResult, Action: existing}, nil
+				}
+			}
+		}
 		return Result{}, err
 	}
 	if e.Publish != nil {
@@ -197,6 +232,59 @@ func (e *Executor) record(ctx context.Context, env ops.Env, run ops.DirectRun, v
 	}
 	view := newView(row, day, end, e.inverseAllowed(env.Caller, row.InverseOperation))
 	return &view, nil
+}
+
+// isUniqueViolation 报告错误是 PostgreSQL 唯一约束冲突（23505）。#727 并发的同（运行,操作,参数）直接执行：唯一索引挡第二次写入。
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// findExecuted 查同一运行编号、同一操作、同样参数的直接执行记录（#727 重放幂等）；找到时连同样的工具结果 JSON 和视图一起返回。
+// 只读事务，不执行任何业务写入，也不调分类器或发布流。
+func (e *Executor) findExecuted(ctx context.Context, caller ops.Caller, runID uuid.UUID, name string, args json.RawMessage) (*ActionView, json.RawMessage, bool, error) {
+	now := time.Now()
+	if e.Now != nil {
+		now = e.Now()
+	}
+	var row dbgen.AiDirectAction
+	var today, deadline time.Time
+	err := e.Registry.ReadTenant(ctx, caller.TenantID, func(q *dbgen.Queries) error {
+		found, err := q.GetAIDirectActionByRun(ctx, dbgen.GetAIDirectActionByRunParams{StoreID: caller.StoreID, RunID: &runID, Operation: name, Column4: args})
+		if err != nil {
+			return err
+		}
+		row = found
+		today, err = settings.BusinessDate(ctx, q, caller.StoreID, now)
+		if err != nil {
+			return err
+		}
+		deadline, err = settings.BusinessDayDeadline(ctx, q, caller.StoreID, row.BusinessDay.Time)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, err
+	}
+	view := newView(row, today, deadline, e.inverseAllowed(caller, row.InverseOperation))
+	// row.Output 是执行结果 JSON（json.Marshal 已存进 jsonb）；json.RawMessage 嵌进外层会用原始 JSON，输出必须是合法 JSON 文本。
+	output := json.RawMessage(row.Output)
+	if !json.Valid(output) {
+		return nil, nil, false, errors.New("ai direct replay: stored output is not valid JSON")
+	}
+	result, err := json.Marshal(struct {
+		Executed bool            `json:"executed"`
+		Note     string          `json:"note"`
+		ActionID uuid.UUID       `json:"action_id"`
+		Summary  string          `json:"summary"`
+		Result   json.RawMessage `json:"result"`
+	}{true, "这一步已经直接办好了，不是草稿。请告诉员工改了什么，并说明他可以在当天营业日内撤回。", row.ID, "已改：" + strings.TrimPrefix(row.Summary, "已改："), output})
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return &view, result, true, nil
 }
 
 func (e *Executor) inverseAllowed(c ops.Caller, inverse string) bool {

@@ -168,6 +168,9 @@ type Chat struct {
 	// guard 是员工对话的护栏参数（预算、单价、收尾余量）；guardOn 为 false 时不设护栏。
 	guard   GuardConfig
 	guardOn bool
+	// runID 是这一轮员工对话的 AI 运行编号（触发事件 ID）；Ask 把它放进工具执行的 ctx，
+	// 供直接执行/起草按运行幂等（#727）。没有（评测等）时为零值。
+	runID uuid.UUID
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -236,6 +239,12 @@ func (e Extension) handles(name string) bool {
 type BusinessDateFunc func(ctx context.Context, caller ops.Caller, now time.Time) (time.Time, error)
 
 // NewChat 返回对话服务。model 在每次请求时读取，便于测试替换且不把密钥放进注册表。
+// WithRunID 设置这一轮运行编号，Ask 会把它放进工具上下文（aidirect.WithRunID），用于重放幂等（#727）。
+func (c *Chat) WithRunID(id uuid.UUID) *Chat {
+	c.runID = id
+	return c
+}
+
 func NewChat(registry *ops.Registry, model func() Model, now func() time.Time, businessDate BusinessDateFunc) *Chat {
 	return &Chat{registry: registry, model: model, now: now, businessDate: businessDate, timeout: AskTimeout}
 }
@@ -361,6 +370,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	ctx = aidirect.WithRunID(ctx, c.runID)
 	caller.Channel = ops.ChannelAI
 	now := c.now()
 	day := settings.Date(now)

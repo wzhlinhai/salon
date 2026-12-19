@@ -241,7 +241,7 @@ func (q *Queries) ListAIRunEventSummaries(ctx context.Context, arg ListAIRunEven
 }
 
 const listAIRunEvents = `-- name: ListAIRunEvents :many
-SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at FROM ai_inbox_events
+SELECT tenant_id, store_id, id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, last_error, lease_token, session_id, created_at, done_at, attempt_started FROM ai_inbox_events
 WHERE store_id = $1 AND inbox_id = $2 AND session_id = $3
 ORDER BY created_at, id
 `
@@ -280,6 +280,7 @@ func (q *Queries) ListAIRunEvents(ctx context.Context, arg ListAIRunEventsParams
 			&i.SessionID,
 			&i.CreatedAt,
 			&i.DoneAt,
+			&i.AttemptStarted,
 		); err != nil {
 			return nil, err
 		}

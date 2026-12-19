@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"sort"
 
+	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
@@ -147,28 +149,8 @@ type DirectPrepared struct {
 // PrepareDirect 检查一次低风险操作能不能直接执行：操作是低风险、调用者有权限、参数合规，并在只读事务里算出一句说明。
 // 不是低风险操作返回 ErrUnknownOperation。权限、参数、业务规则的错误原样返回，由调用方当工具错误交给模型。
 func (r *Registry) PrepareDirect(ctx context.Context, caller Caller, name string, args json.RawMessage) (DirectPrepared, error) {
-	e, ok := r.ops[name]
-	if !ok || e.lowRisk == nil {
-		return DirectPrepared{}, ErrUnknownOperation
-	}
-	caller.Channel = ChannelAI
-	if err := checkOperationPermission(caller, e); err != nil {
-		return DirectPrepared{}, err
-	}
-	// 草稿要求的查看权限也要有：员工没有它就看不到自己这一步改了什么，不直接办，退回起草由起草那条路报。
-	for _, p := range e.draftViewRequires {
-		if err := checkPermission(caller, p); err != nil {
-			return DirectPrepared{}, err
-		}
-	}
-	if len(args) == 0 {
-		args = json.RawMessage("{}")
-	}
-	rest, _, _, err := splitDraftFields(args, e.summary)
+	e, rest, err := r.normalizeDirectArgs(caller, name, args)
 	if err != nil {
-		return DirectPrepared{}, err
-	}
-	if err := r.validateArgs(e, rest); err != nil {
 		return DirectPrepared{}, err
 	}
 	var summary string
@@ -181,6 +163,43 @@ func (r *Registry) PrepareDirect(ctx context.Context, caller Caller, name string
 		return DirectPrepared{}, err
 	}
 	return DirectPrepared{Args: rest, Summary: summary}, nil
+}
+
+// DirectArgs 只做直接执行的权限与参数校验并返回规范化后的参数（去掉 summary/utterance），不读业务状态、不生成目标说明（#727）：
+// 重放同一运行已经执行过的操作时，业务状态已改变（例如小王已经在休息），不能再用 PrepareDirect 去描述/校验业务状态；
+// 先用规范化参数查已有记录，命中就直接返回，未命中再走 PrepareDirect 原流程。
+func (r *Registry) DirectArgs(caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
+	_, rest, err := r.normalizeDirectArgs(caller, name, args)
+	return rest, err
+}
+
+// normalizeDirectArgs 检查直接执行的操作、权限和参数，返回登记项与规范化参数。
+func (r *Registry) normalizeDirectArgs(caller Caller, name string, args json.RawMessage) (*entry, json.RawMessage, error) {
+	e, ok := r.ops[name]
+	if !ok || e.lowRisk == nil {
+		return nil, nil, ErrUnknownOperation
+	}
+	caller.Channel = ChannelAI
+	if err := checkOperationPermission(caller, e); err != nil {
+		return nil, nil, err
+	}
+	// 草稿要求的查看权限也要有：员工没有它就看不到自己这一步改了什么，不直接办，退回起草由起草那条路报。
+	for _, p := range e.draftViewRequires {
+		if err := checkPermission(caller, p); err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
+	}
+	rest, _, _, err := splitDraftFields(args, e.summary)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.validateArgs(e, rest); err != nil {
+		return nil, nil, err
+	}
+	return e, rest, nil
 }
 
 // DirectRun 是一次直接执行的全部记录内容，在执行的同一个事务里交给 ExecuteDirect 的 record。
@@ -314,4 +333,9 @@ func sameJSON(a, b json.RawMessage) bool {
 		return false
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// ReadTenant 在调用者租户的只读事务里执行 fn（#727：直接执行重放时用已有记录算视图，不写任何数据）。
+func (r *Registry) ReadTenant(ctx context.Context, tenantID uuid.UUID, fn func(*dbgen.Queries) error) error {
+	return db.InTenantReadOnly(ctx, r.pool, tenantID, fn)
 }
