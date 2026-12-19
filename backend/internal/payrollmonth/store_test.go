@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -33,8 +34,8 @@ func TestGuardAndLock(t *testing.T) {
 	q := dbgen.New(tx)
 	before := opened.Prev()
 	floorText := "结算月不能早于开店的月份（" + opened.String() + "）"
-	rule(t, payrollmonth.Guard(t.Context(), q, s.Res.StoreID, before, "设置底薪"), floorText)
-	if err := payrollmonth.Guard(t.Context(), q, s.Res.StoreID, opened, "设置底薪"); err != nil {
+	rule(t, postingguard.GuardMonth(t.Context(), q, s.Res.StoreID, before, "设置底薪", true), floorText)
+	if err := postingguard.GuardMonth(t.Context(), q, s.Res.StoreID, opened, "设置底薪", true); err != nil {
 		t.Fatal(err)
 	}
 	unlocked, err := payrollmonth.GetSettlement(t.Context(), q, s.Res.StoreID, opened)
@@ -66,7 +67,7 @@ func TestGuardAndLock(t *testing.T) {
 	_, err = payrollmonth.Lock(t.Context(), q, s.Res.StoreID, opened.String(), s.Res.OwnerID, time.Now())
 	rule(t, err, opened.String()+" 已经锁定")
 	for _, action := range []string{"设置底薪", "添加加减项", "删除加减项"} {
-		rule(t, payrollmonth.Guard(t.Context(), q, s.Res.StoreID, opened, action), opened.String()+" 已经锁定，不能再"+action)
+		rule(t, postingguard.GuardMonth(t.Context(), q, s.Res.StoreID, opened, action, true), opened.String()+" 已经锁定，不能再"+action)
 	}
 	// 即使有未来月份的记录，列表也只列到当前营业月。
 	future := payrollmonth.Of(current.First().AddDate(0, 1, 0))
@@ -88,6 +89,6 @@ func TestGuardAndLock(t *testing.T) {
 	dbtest.Exec(t, tx, "INSERT INTO commission_settlements(tenant_id,store_id,month,settled_by) VALUES($1,$2,$3,$4)", s.Res.TenantID, s.Res.StoreID, before.First(), s.Res.OwnerID)
 	_, err = payrollmonth.Lock(t.Context(), q, s.Res.StoreID, before.String(), s.Res.OwnerID, time.Now())
 	rule(t, err, floorText)
-	rule(t, payrollmonth.Guard(t.Context(), q, s.Res.StoreID, before, "删除加减项"), floorText)
+	rule(t, postingguard.GuardMonth(t.Context(), q, s.Res.StoreID, before, "删除加减项", true), floorText)
 	dbtest.Rollback(t, tx)
 }

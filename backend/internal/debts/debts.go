@@ -8,12 +8,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
@@ -61,7 +61,7 @@ func RegisterHistoricalDebt(ctx context.Context, env ops.Env, in *RegisterHistor
 	if err != nil {
 		return nil, err
 	}
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, incurred); err != nil {
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, incurred, postingguard.HistoricalDebt); err != nil {
 		return nil, err
 	}
 	if _, err := customers.LockReference(ctx, env, in.CustomerID); err != nil {
@@ -280,8 +280,8 @@ func repayDebt(ctx context.Context, env ops.Env, in *RepayDebtInput) (*Debt, err
 	if err != nil {
 		return nil, err
 	}
-	// 等待欠款行锁期间可能已经跨日并封账，拿到共享封账锁后再查一次。
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
+	// 等待欠款行锁期间可能已经跨日并封账，拿到共享封账锁后再查一次（还款只查封账，不查锁月：既有组合见 postingguard 表）。
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.DebtRepayment); err != nil {
 		return nil, err
 	}
 	if err := env.Q.CreateDebtRepayment(ctx, dbgen.CreateDebtRepaymentParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, DebtID: row.ID, Amount: in.Amount, Method: in.Method, BusinessDate: pgtype.Date{Time: day, Valid: true}, RepaidBy: env.Caller.StaffID}); err != nil {

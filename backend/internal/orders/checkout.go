@@ -12,9 +12,9 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payments"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/rotation"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -83,15 +83,17 @@ func prepareCheckout(ctx context.Context, env ops.Env, in *CheckoutOrdersInput, 
 			return nil, ops.Rule("一次结账只能是同一个营业日")
 		}
 	}
+	// 正常结账只查锁月（不查封账：未结挂单可进新月结账），补录单按纸单营业日查完整锁月（开店月下限+未锁定）。
+	// lock=false 只在只读预览里出现，闸门不加咨询锁（见 postingguard.Check）。
+	kind := postingguard.CheckoutCurrent
 	if backfill {
-		guard := payrollmonth.Guard
-		if !lock {
-			guard = payrollmonth.PeekGuard
-		}
-		if err := guard(ctx, env.Q, env.Caller.StoreID, payrollmonth.Of(day), "补录"); err != nil {
+		kind = postingguard.CheckoutBackfill
+	}
+	if lock {
+		if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, kind); err != nil {
 			return nil, err
 		}
-	} else if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, lock); err != nil {
+	} else if err := postingguard.Check(ctx, env.Q, env.Caller.StoreID, day, kind); err != nil {
 		return nil, err
 	}
 	for i, row := range rows {

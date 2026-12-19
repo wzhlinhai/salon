@@ -9,10 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -55,11 +54,8 @@ func changeWithDay(ctx context.Context, env ops.Env, action, requiredStatus stri
 				return nil, err
 			}
 		} else {
-			if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, guardDate); err != nil {
-				return nil, err
-			}
-			// 改人冲回记在当前营业日：锁单后重读的营业日可能已进入已锁的工资月。
-			if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, guardDate, true); err != nil {
+			// 改人冲回记在当前营业日：锁单后重读的营业日可能已进入已锁的工资月（封账+锁月两闸）。
+			if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, guardDate, postingguard.PaidStaffEdit); err != nil {
 				return nil, err
 			}
 			if err := checkEditAt(ctx, env, rows[i], guardDate); err != nil {
@@ -107,7 +103,7 @@ func checkOrderState(row dbgen.Order, requiredStatus string) error {
 }
 
 func checkOrderChange(ctx context.Context, env ops.Env, order dbgen.Order, now time.Time) error {
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, order.BusinessDate.Time); err != nil {
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, order.BusinessDate.Time, postingguard.OrderEdit); err != nil {
 		return err
 	}
 	return checkEdit(ctx, env, order, now)

@@ -9,11 +9,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -153,9 +153,9 @@ func checkChange(ctx context.Context, env ops.Env, in *ChangeCollectionInput, to
 		}
 	}
 	if lock {
-		err = closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day)
+		err = postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.CollectionChange)
 	} else {
-		err = closingguard.Check(ctx, env.Q, env.Caller.StoreID, day)
+		err = postingguard.Check(ctx, env.Q, env.Caller.StoreID, day, postingguard.CollectionChange)
 	}
 	return row, err
 }

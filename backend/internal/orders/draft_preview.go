@@ -15,6 +15,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -161,7 +162,11 @@ func previewAddOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput
 	if err := checkOrderState(order, "open"); err != nil {
 		return nil, err
 	}
-	if err := checkOrderChange(ctx, env, order, env.Now); err != nil {
+	// 预览只读：闸门用 Check（不加咨询锁）并做同样的改单窗口/范围检查（#710）。
+	if err := postingguard.Check(ctx, env.Q, env.Caller.StoreID, order.BusinessDate.Time, postingguard.OrderEdit); err != nil {
+		return nil, err
+	}
+	if err := checkEdit(ctx, env, order, env.Now); err != nil {
 		return nil, err
 	}
 	rules, err := settings.LoadSnapshot(ctx, env.Q, env.Caller.StoreID, order.SettingsSnapshotID)

@@ -93,31 +93,13 @@ func GetSettlement(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m M
 	return settlement(row), nil
 }
 
-// Guard 按咨询锁、开店月下限、未锁定的顺序保护结算月写入。
-func Guard(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, action string) error {
-	if err := q.LockPayroll(ctx, storeID); err != nil {
-		return err
-	}
-	return PeekGuard(ctx, q, storeID, m, action)
-}
-
-// PeekGuard 与 Guard 做同样的开店月下限和未锁定检查，但不加咨询锁，供只读预览使用。
-func PeekGuard(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, action string) error {
+// CheckWrite 检查结算月写入的既有约束（开店月下限→未锁定），不加咨询锁；咨询锁由入账闸门 postingguard 按写入类型取。
+// 供 postingguard 调用；业务包不再直接调用按月守卫函数（#710）。
+func CheckWrite(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, action string) error {
 	if _, _, err := check(ctx, q, storeID, m); err != nil {
 		return err
 	}
 	return checkUnlocked(ctx, q, storeID, m, action)
-}
-
-// GuardPosting 让当日入账与锁月互斥；预览只读，正式写入先取共享锁再查锁月记录。
-// 请求的营业日取自 env.Now，等待其他行锁期间可能已经跨月。
-func GuardPosting(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day time.Time, lock bool) error {
-	if lock {
-		if err := q.LockPayrollShared(ctx, storeID); err != nil {
-			return err
-		}
-	}
-	return checkUnlocked(ctx, q, storeID, Of(day), "记账，请按新营业日重试")
 }
 
 func checkUnlocked(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, m Month, action string) error {

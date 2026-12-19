@@ -9,14 +9,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/salepayments"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
@@ -74,13 +73,13 @@ func issueRedPacket(ctx context.Context, env ops.Env, in *IssueRedPacketInput) (
 		return nil, err
 	}
 	// 营业日取自 env.Now；等待顾客/员工行锁前先拿共享封账和锁月护栏，等待后再写时不会落进已封账或已锁月的日子。
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
-		return nil, err
-	}
+	// 卖红包有收款和业绩入账，查锁月；送红包不写工资口径，只查封账（见 postingguard kinds 表）。
+	kind := postingguard.RedPacketGift
 	if in.Kind == "sold" {
-		if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, true); err != nil {
-			return nil, err
-		}
+		kind = postingguard.RedPacketSold
+	}
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, kind); err != nil {
+		return nil, err
 	}
 	// 发放先共享锁顾客再共享锁员工；不在持有红包锁后回锁顾客。
 	if _, err := customers.LockReference(ctx, env, in.CustomerID); err != nil {

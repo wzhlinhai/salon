@@ -9,9 +9,9 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payments"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -36,8 +36,8 @@ func voidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (*Order, er
 		if err := checkNoRefundAftersale(ctx, env, row.ID); err != nil {
 			return err
 		}
-		// 拿单行锁前请求可能还在上月，写冲回前按锁后重读的营业日保护已锁的工资月。
-		if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, true); err != nil {
+		// 拿单行锁前请求可能还在上月，写冲回前按锁后重读的营业日保护已锁的工资月（撤单不查封账，只查锁月）。
+		if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.VoidOrder); err != nil {
 			return err
 		}
 		reversal, err := env.Q.CreateOrderVoid(ctx, dbgen.CreateOrderVoidParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, OrderID: row.ID, Reason: reason, BusinessDate: pgtype.Date{Time: day, Valid: true}, VoidedBy: env.Caller.StaffID})

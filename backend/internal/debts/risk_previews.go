@@ -4,12 +4,12 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/paymethod"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 )
 
 // customerOutstanding 是顾客现在没还清的欠款合计。
@@ -74,7 +74,7 @@ func previewRegisterHistoricalDebt(ctx context.Context, env ops.Env, in *Registe
 	if err != nil {
 		return nil, err
 	}
-	if err := closingguard.Check(ctx, env.Q, env.Caller.StoreID, incurred); err != nil {
+	if err := postingguard.Check(ctx, env.Q, env.Caller.StoreID, incurred, postingguard.HistoricalDebt); err != nil {
 		return nil, err
 	}
 	name, err := customers.PreviewName(ctx, env, in.CustomerID)

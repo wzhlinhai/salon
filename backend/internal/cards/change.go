@@ -10,12 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -31,10 +30,7 @@ func cardPostingDay(ctx context.Context, env ops.Env, now time.Time) (time.Time,
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
-		return time.Time{}, err
-	}
-	if err := payrollmonth.GuardPosting(ctx, env.Q, env.Caller.StoreID, day, true); err != nil {
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.CardPosting); err != nil {
 		return time.Time{}, err
 	}
 	return day, nil

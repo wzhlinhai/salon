@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
 
@@ -52,12 +53,9 @@ func referStaff(ctx context.Context, env ops.Env, id uuid.UUID, lock bool) (staf
 	return ref, nil
 }
 
-// guardMonth 是结算月写入的保护；lock 为真时加咨询锁，预览只读不锁。
+// guardMonth 是结算月写入的保护；lock 为真时加咨询锁，预览只读不锁。统一走入账闸门 postingguard（#710）。
 func guardMonth(ctx context.Context, env ops.Env, month payrollmonth.Month, action string, lock bool) error {
-	if lock {
-		return payrollmonth.Guard(ctx, env.Q, env.Caller.StoreID, month, action)
-	}
-	return payrollmonth.PeekGuard(ctx, env.Q, env.Caller.StoreID, month, action)
+	return postingguard.GuardMonth(ctx, env.Q, env.Caller.StoreID, month, action, lock)
 }
 
 // checkBaseSalary 是设置底薪的全部检查，返回结算月、员工和该月原来执行的底薪（没有则 nil）。

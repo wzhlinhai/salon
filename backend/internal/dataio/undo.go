@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -34,7 +34,7 @@ func undo(ctx context.Context, env ops.Env, in *UndoImportInput) (*ImportBatchDe
 		return nil, err
 	}
 	for _, day := range dates {
-		if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
+		if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.ImportUndo); err != nil {
 			return nil, err
 		}
 	}

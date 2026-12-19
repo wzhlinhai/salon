@@ -12,14 +12,13 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/catalog"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/customers"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/payrollmonth"
 	"github.com/wzhlinhai/salon/backend/internal/performance"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 )
@@ -70,7 +69,7 @@ func openOrder(ctx context.Context, env ops.Env, in *OpenOrderInput) (*Order, er
 	} else {
 		snapshot, err = settings.TakeSnapshot(ctx, env.Q, env.Caller.TenantID, env.Caller.StoreID, now)
 		if err == nil {
-			err = closingguard.Guard(ctx, env.Q, env.Caller.StoreID, snapshot.BusinessDate)
+			err = postingguard.Guard(ctx, env.Q, env.Caller.StoreID, snapshot.BusinessDate, postingguard.OpenOrderCurrent)
 		}
 	}
 	if err != nil {
@@ -137,10 +136,7 @@ func backfillDay(ctx context.Context, env ops.Env, paperDate string) (time.Time,
 	if days > todayRules.BackfillMaxDays() {
 		return time.Time{}, ops.Rule("只能补录最近 " + strconv.Itoa(todayRules.BackfillMaxDays()) + " 个营业日的单")
 	}
-	if err := closingguard.Guard(ctx, env.Q, env.Caller.StoreID, day); err != nil {
-		return time.Time{}, err
-	}
-	if err := payrollmonth.Guard(ctx, env.Q, env.Caller.StoreID, payrollmonth.Of(day), "补录"); err != nil {
+	if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, day, postingguard.OpenOrderBackfill); err != nil {
 		return time.Time{}, err
 	}
 	return day, nil

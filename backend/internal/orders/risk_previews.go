@@ -7,12 +7,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/catalog"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/payments"
 	"github.com/wzhlinhai/salon/backend/internal/paymethod"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -25,7 +25,7 @@ func previewOrderChange(ctx context.Context, env ops.Env, id uuid.UUID, required
 	if err := checkOrderState(row, requiredStatus); err != nil {
 		return row, err
 	}
-	if err := closingguard.Check(ctx, env.Q, env.Caller.StoreID, row.BusinessDate.Time); err != nil {
+	if err := postingguard.Check(ctx, env.Q, env.Caller.StoreID, row.BusinessDate.Time, postingguard.OrderPreview); err != nil {
 		return row, err
 	}
 	return row, checkEdit(ctx, env, row, env.Now)
@@ -208,7 +208,7 @@ func previewSetPaidItemStaff(ctx context.Context, env ops.Env, in *SetPaidItemSt
 	if err != nil {
 		return nil, err
 	}
-	if err := closingguard.Check(ctx, env.Q, env.Caller.StoreID, today); err != nil {
+	if err := postingguard.Check(ctx, env.Q, env.Caller.StoreID, today, postingguard.OrderPreview); err != nil {
 		return nil, err
 	}
 	if err := checkEditAt(ctx, env, row, today); err != nil {
