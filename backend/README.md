@@ -61,7 +61,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
   - HTTP：`POST /api/ops/<操作名>`，请求体就是参数类型。OpenAPI 文档在 `/openapi.json`，`x-permission` 和 `x-ai` 标明所需权限和 AI 调用方式。
   - AI：`Registry.Tools(caller)` 给出该员工能用的工具，参数 schema 取自同一份 OpenAPI 请求体；`Registry.CallTool` 用同一份 schema 校验参数。
 - `Env.Now` 是本次调用的时刻，由 Registry 的时钟在每次调用时读取一次，整个操作只用这一个时刻。
-- `Env.AfterCommit(f)` 登记一个在本次操作事务提交成功后调用的回调（按登记顺序，回滚不调用），用于数据可见后才有意义的动作，例如叫醒后台 worker；只有普通操作的事务带它，分阶段操作登记会被忽略。
+- `Env.AfterCommit(f)` 登记一个在本次操作事务提交成功后调用的回调（按登记顺序，回滚不调用），用于数据可见后才有意义的动作，例如叫醒后台 worker；普通操作在操作事务提交后调用，分阶段操作（Phased）在每次 `Env.Transact` 成功提交后调用并清空（回滚不调用）。`inboxevent.Emit` 自己不在事务内唤醒 worker，业务写操作在提交后用 `Env.AfterCommit(inboxevent.Wake)` 或事务外 `Wake()` 叫醒（#721）。
 - 权限检查只在 `ops` 里做：HTTP 和 AI 调用都经过同一条路径，先检查权限，再在调用者租户的事务里执行。操作处理函数里不再检查权限。需要多项权限的操作在 `Operation.AlsoRequires` 里声明附加权限，主权限和每一项附加权限都必须同时满足；HTTP、AI 工具列表、工具调用、起草校验、确认和草稿可见性都按这一份声明检查。参数带着执行本身不要求查看的顾客资料的可起草操作，用 DraftViewRequires 声明非发起人看草稿还需要的权限（如新建预约要求 customer.view），只影响草稿可见性。
 - 写操作只能声明为 `AIDraft`（AI 调用只产生草稿）或 `AINone`（不向 AI 开放），声明为 AI 可直接执行时启动即失败。AI 调用 `AIDraft` 时校验参数与本人权限，只创建待确认草稿，不执行业务写入。例外是声明了低风险（`LowRisk`）的少数 `AIDraft` 操作：员工在自己的对话里明确要求时直接执行（见「AI 直接执行」）。
 - `Read` 操作不写任何表：`ops.invoke` 对 `Read` 操作使用可重复读的只读事务，写入会被 PostgreSQL 拒绝，多次查询看到同一快照。报价查询 `quote_item_price` 为保持价格一致会取 `FOR SHARE` 行锁，只读事务不允许加锁，因此用 `Locking` 标记单独放行；它仍不写表。分阶段的 `verify_coupon`（`Read` + `AINone`）按团购协议验券并追加审计，不向 AI 开放。`Read` + `AIDirect` 的操作都是纯读，可以出现在 AI 对话工具集中。

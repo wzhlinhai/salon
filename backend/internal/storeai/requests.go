@@ -73,44 +73,50 @@ const maxRequestNoteRunes = 200
 // ask 和 review 必须选 options 里的一项；inform 没有可选答案，不能带 choice，answer 留空。
 // note 是选填的一句「最后怎么处理的」：去首尾空白后为空就不写，只存进交办行，绝不进事件 payload（收件箱之间不传自由文字）。
 func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, requestID, staffID uuid.UUID, choice, note string) (dbgen.AiRequest, error) {
+	request, _, err := answerRequest(ctx, q, now, requestID, staffID, choice, note)
+	return request, err
+}
+
+// answerRequest 是 AnswerRequest 的实现，额外返回是否新写入了要唤醒门店 AI 收件箱的事件（#721：提交后由调用方 env.AfterCommit(inboxevent.Wake) 唤醒，不再在事务里 Wake）。
+func answerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, requestID, staffID uuid.UUID, choice, note string) (dbgen.AiRequest, bool, error) {
 	request, err := q.LockRequest(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.AiRequest{}, ErrRequestNotFound
+		return dbgen.AiRequest{}, false, ErrRequestNotFound
 	}
 	if err != nil {
-		return dbgen.AiRequest{}, err
+		return dbgen.AiRequest{}, false, err
 	}
 	if request.ToStaffID != staffID {
-		return dbgen.AiRequest{}, ErrRequestNotFound
+		return dbgen.AiRequest{}, false, ErrRequestNotFound
 	}
 	if _, err := q.GetStaffInStoreForShare(ctx, dbgen.GetStaffInStoreForShareParams{
 		TenantID: request.TenantID, StoreID: request.StoreID, StaffID: staffID,
 	}); errors.Is(err, pgx.ErrNoRows) {
-		return dbgen.AiRequest{}, ErrRequestNotFound
+		return dbgen.AiRequest{}, false, ErrRequestNotFound
 	} else if err != nil {
-		return dbgen.AiRequest{}, err
+		return dbgen.AiRequest{}, false, err
 	}
 	if request.Status == "answered" || request.Status == "cancelled" {
-		return dbgen.AiRequest{}, ErrRequestClosed
+		return dbgen.AiRequest{}, false, ErrRequestClosed
 	}
 	var answer *string
 	if request.Kind == "inform" {
 		if choice != "" {
-			return dbgen.AiRequest{}, ErrInformChoice
+			return dbgen.AiRequest{}, false, ErrInformChoice
 		}
 	} else {
 		if !containsOption(requestOptions(request.Options), choice) {
-			return dbgen.AiRequest{}, ErrInvalidAnswer
+			return dbgen.AiRequest{}, false, ErrInvalidAnswer
 		}
 		answer = &choice
 	}
 	var noteText *string
 	if trimmed := strings.TrimSpace(note); trimmed != "" {
 		if strings.ContainsFunc(trimmed, unicode.IsControl) {
-			return dbgen.AiRequest{}, ErrNoteControlChar
+			return dbgen.AiRequest{}, false, ErrNoteControlChar
 		}
 		if utf8.RuneCountInString(trimmed) > maxRequestNoteRunes {
-			return dbgen.AiRequest{}, ErrInvalidNote
+			return dbgen.AiRequest{}, false, ErrInvalidNote
 		}
 		noteText = &trimmed
 	}
@@ -120,53 +126,59 @@ func AnswerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 			Answer: answer, AnsweredAt: timestamp(now), Note: noteText, ID: request.ID, StoreID: request.StoreID,
 		})
 		if err != nil {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
 		inbox, err := EnsureInbox(ctx, q, request.StoreID, nil)
 		if err != nil {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
 		payload, err := json.Marshal(answerPayload(request.ID, answer, now, nil))
 		if err != nil {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
-		if _, err := Emit(ctx, q, now, EmitInput{
+		emitted, err := Emit(ctx, q, now, EmitInput{
 			TenantID: request.TenantID, StoreID: request.StoreID, InboxID: inbox.ID,
 			Kind: EventRequestAnswered, SourceKey: "request_answer:" + request.ID.String(),
 			Subject: Subject{Kind: request.SubjectKind, ID: request.SubjectID}, Payload: payload,
-		}); err != nil {
-			return dbgen.AiRequest{}, err
+		})
+		if err != nil {
+			return dbgen.AiRequest{}, false, err
 		}
-		return answered, nil
+		return answered, emitted, nil
 	case "reassigned":
 		inbox, err := EnsureInbox(ctx, q, request.StoreID, nil)
 		if err != nil {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
 		var successorID *uuid.UUID
 		successor, err := q.GetSuccessor(ctx, &request.ID)
 		if err == nil {
 			successorID = &successor.ID
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
 		payload, err := json.Marshal(answerPayload(request.ID, answer, now, successorID))
 		if err != nil {
-			return dbgen.AiRequest{}, err
+			return dbgen.AiRequest{}, false, err
 		}
-		if _, err := Emit(ctx, q, now, EmitInput{
+		emitted, err := Emit(ctx, q, now, EmitInput{
 			TenantID: request.TenantID, StoreID: request.StoreID, InboxID: inbox.ID,
 			Kind: EventLateAnswer, SourceKey: "late_answer:" + request.ID.String(),
 			Subject: Subject{Kind: request.SubjectKind, ID: request.SubjectID}, Payload: payload,
-		}); err != nil {
-			return dbgen.AiRequest{}, err
+		})
+		if err != nil {
+			return dbgen.AiRequest{}, false, err
 		}
 		if noteText == nil {
-			return request, nil
+			return request, emitted, nil
 		}
-		return q.SetRequestNote(ctx, dbgen.SetRequestNoteParams{Note: noteText, ID: request.ID, StoreID: request.StoreID})
+		updated, err := q.SetRequestNote(ctx, dbgen.SetRequestNoteParams{Note: noteText, ID: request.ID, StoreID: request.StoreID})
+		if err != nil {
+			return dbgen.AiRequest{}, false, err
+		}
+		return updated, emitted, nil
 	default:
-		return dbgen.AiRequest{}, ErrRequestClosed
+		return dbgen.AiRequest{}, false, ErrRequestClosed
 	}
 }
 

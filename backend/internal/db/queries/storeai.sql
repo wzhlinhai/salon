@@ -658,3 +658,12 @@ SELECT path, last_changed_at, last_action, first_line FROM (
 ) latest
 ORDER BY last_changed_at DESC, id DESC
 LIMIT sqlc.arg(row_limit);
+
+-- name: HasOpenOutboxWithBody :one
+-- 同一收件人、同一对象是否已有一条未撤回（queued 或 sent）、内容完全相同的提醒；同一种迟到提醒重复扫描时不再发（#725）。
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = sqlc.arg(store_id) AND recipient_id = sqlc.arg(recipient_id)
+    AND subject_kind = sqlc.arg(subject_kind) AND subject_id = sqlc.arg(subject_id)
+    AND status <> 'withdrawn' AND body = sqlc.arg(body)
+) AS exists;

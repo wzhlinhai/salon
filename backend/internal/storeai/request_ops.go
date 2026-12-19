@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -32,7 +33,7 @@ type AnswerMyRequestResult struct {
 
 // answerMyRequest 让收件人本人处理交办，并在同一事务里把本人在这件事上的未读提醒标为已读。
 func answerMyRequest(ctx context.Context, env ops.Env, in *AnswerMyRequestInput) (*AnswerMyRequestResult, error) {
-	request, err := AnswerRequest(ctx, env.Q, env.Now, in.ID, env.Caller.StaffID, in.Choice, in.Note)
+	request, emitted, err := answerRequest(ctx, env.Q, env.Now, in.ID, env.Caller.StaffID, in.Choice, in.Note)
 	switch {
 	case errors.Is(err, ErrRequestNotFound):
 		return nil, ops.Rule("没有这条交办")
@@ -54,6 +55,10 @@ func answerMyRequest(ctx context.Context, env ops.Env, in *AnswerMyRequestInput)
 		SubjectKind: request.SubjectKind, SubjectID: request.SubjectID,
 	}); err != nil {
 		return nil, err
+	}
+	if emitted {
+		// 事务里只登记；提交成功才叫醒门店 AI worker，后续标已读失败回滚时回调随事务丢弃（#721）。
+		env.AfterCommit(inboxevent.Wake)
 	}
 	return &AnswerMyRequestResult{ID: request.ID, Status: request.Status}, nil
 }

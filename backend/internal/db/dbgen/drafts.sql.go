@@ -236,6 +236,28 @@ func (q *Queries) GetDraft(ctx context.Context, arg GetDraftParams) (AiDraft, er
 	return i, err
 }
 
+const hasPendingPreDraftForSubject = `-- name: HasPendingPreDraftForSubject :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_drafts
+  WHERE store_id = $1 AND status = 'pending' AND operation = $2
+    AND params->>'id' = $3::text
+) AS exists
+`
+
+type HasPendingPreDraftForSubjectParams struct {
+	StoreID   uuid.UUID
+	Operation string
+	SubjectID string
+}
+
+// 同一门店、同一对象（预约）、同一操作是否已有待确认草稿：按 params 里的 id（对象编号）和 operation 判，不限于当前提醒（#725）。
+func (q *Queries) HasPendingPreDraftForSubject(ctx context.Context, arg HasPendingPreDraftForSubjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPendingPreDraftForSubject, arg.StoreID, arg.Operation, arg.SubjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertDraftFeedback = `-- name: InsertDraftFeedback :one
 INSERT INTO ai_draft_feedback (tenant_id, store_id, draft_id, outcome, inbox_id, subject_kind, subject_id, note, created_at, delivered_at)
 VALUES ($1, $2, $3, $4, $5,

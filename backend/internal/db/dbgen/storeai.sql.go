@@ -1203,6 +1203,37 @@ func (q *Queries) GetSuccessor(ctx context.Context, previousID *uuid.UUID) (AiRe
 	return i, err
 }
 
+const hasOpenOutboxWithBody = `-- name: HasOpenOutboxWithBody :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_outbox
+  WHERE store_id = $1 AND recipient_id = $2
+    AND subject_kind = $3 AND subject_id = $4
+    AND status <> 'withdrawn' AND body = $5
+) AS exists
+`
+
+type HasOpenOutboxWithBodyParams struct {
+	StoreID     uuid.UUID
+	RecipientID uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+	Body        string
+}
+
+// 同一收件人、同一对象是否已有一条未撤回（queued 或 sent）、内容完全相同的提醒；同一种迟到提醒重复扫描时不再发（#725）。
+func (q *Queries) HasOpenOutboxWithBody(ctx context.Context, arg HasOpenOutboxWithBodyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenOutboxWithBody,
+		arg.StoreID,
+		arg.RecipientID,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Body,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasOutboxForSubject = `-- name: HasOutboxForSubject :one
 SELECT EXISTS (
   SELECT 1 FROM ai_outbox

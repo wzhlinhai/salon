@@ -233,6 +233,16 @@ func (r *Runner) runLateArrivalScan(ctx context.Context, in RunInput) (string, [
 				} else if shouldDraft {
 					body = fmt.Sprintf("%s 预约已迟到超过 30 分钟仍未到店，请及时处理或标记爽约。", startClock)
 				}
+				// 同一收件人、同一预约的同一种提醒已经 queued/sent 就不再重复发；越过新阈值或可起草状态变化时 body 会变，才发一次升级（#725）。
+				existing, err := q.HasOpenOutboxWithBody(ctx, dbgen.HasOpenOutboxWithBodyParams{
+					StoreID: in.StoreID, RecipientID: staffID, SubjectKind: subject.Kind, SubjectID: subject.ID, Body: body,
+				})
+				if err != nil {
+					return err
+				}
+				if existing {
+					continue
+				}
 				reminder, err := PutReminder(ctx, q, in.Now, PutReminderInput{
 					StoreID: in.StoreID, RecipientID: staffID, Tier: "now",
 					Subject: subject, Body: body, SessionID: &in.Session.ID,
@@ -502,19 +512,12 @@ func (r *Runner) executePreDrafts(ctx context.Context, in RunInput, tasks []preD
 	for _, task := range tasks {
 		exists := false
 		if err := in.Tx(ctx, func(q *dbgen.Queries) error {
-			existing, err := q.ListDraftsByReminders(ctx, dbgen.ListDraftsByRemindersParams{
-				StoreID: in.StoreID, ReminderIds: []uuid.UUID{task.reminderID},
+			// 按（门店、对象、操作）判重，不限于当前提醒：同一迟到预约上次扫描已起草待确认的 mark_no_show，这次就不再起一张（#725）。
+			var err error
+			exists, err = q.HasPendingPreDraftForSubject(ctx, dbgen.HasPendingPreDraftForSubjectParams{
+				StoreID: in.StoreID, Operation: task.opName, SubjectID: task.subject.ID.String(),
 			})
-			if err != nil {
-				return err
-			}
-			for _, d := range existing {
-				if d.Operation == task.opName && d.Status == "pending" {
-					exists = true
-					break
-				}
-			}
-			return nil
+			return err
 		}); err != nil {
 			return notified, created, err
 		}

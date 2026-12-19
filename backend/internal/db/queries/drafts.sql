@@ -85,3 +85,11 @@ ORDER BY created_at, id;
 -- name: MarkDraftFeedbackDelivered :exec
 UPDATE ai_draft_feedback SET delivered_at = sqlc.arg(now)
 WHERE store_id = sqlc.arg(store_id) AND id = ANY(sqlc.arg(ids)::uuid[]) AND delivered_at IS NULL;
+
+-- name: HasPendingPreDraftForSubject :one
+-- 同一门店、同一对象（预约）、同一操作是否已有待确认草稿：按 params 里的 id（对象编号）和 operation 判，不限于当前提醒（#725）。
+SELECT EXISTS (
+  SELECT 1 FROM ai_drafts
+  WHERE store_id = sqlc.arg(store_id) AND status = 'pending' AND operation = sqlc.arg(operation)
+    AND params->>'id' = sqlc.arg(subject_id)::text
+) AS exists;
