@@ -167,6 +167,22 @@ func TestAIMemoryWriteRejectsPhoneNumber(t *testing.T) {
 	}
 }
 
+func TestSearchKnowledgeRejectsBadArguments(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	_, model := runStoreWith(t, shop, now,
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "  "}),
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "储值卡", "category": "bogus"}),
+		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "储值卡", "since_days": -1}),
+		finishTurn())
+	results := strings.Join(lastToolResults(model), "\n")
+	for _, want := range []string{"搜索词不能为空", "category 只能是 all、topic、note、progress、core 或 policy", "since_days 不能为负数"} {
+		if !strings.Contains(results, want) {
+			t.Fatalf("tool results lack %q: %s", want, results)
+		}
+	}
+}
+
 func TestAIMemoryWriteRejectsTooLargeAndBadPath(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)

@@ -68,7 +68,7 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 			visible := spec.runs[k]
 			// 趋势工具：可见还需事件条件；用 rc.events 造对应事件分别核对。
 			if name == "save_trend_brief" || name == "add_trend_keywords" || name == "add_trend_accounts" {
-				visible = k == RunStore // rc.tools 里这些按事件另给；表里只声明运行种类，单独见下。
+				// rc.tools 里这些按事件另给；表里只声明运行种类，单独见下。
 				rcStore := &runContext{kind: RunStore}
 				if got := rcStore.builtinToolVisible(name); got {
 					t.Errorf("%s: visible without trend event", name)

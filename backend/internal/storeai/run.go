@@ -214,10 +214,6 @@ func traceAgent(in RunInput, name string) []attribute.KeyValue {
 	return attrs
 }
 
-func (r *Runner) run(ctx context.Context, in RunInput) (RunResult, error) {
-	return r.runtimeFor(in).run(ctx, in)
-}
-
 func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
@@ -383,7 +379,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			// #711：工具调用种类统一由 ai.ClassifyToolCall 判定。起草=注册表草稿工具（DraftTool 已含 compose_draft）或 update_draft_params；
 			// 直接=写工具/循环状态工具（非只读）；读=其余只读工具。填槽位工具在员工/门店运行里不存在（由函数内部按前缀识别）。
 			draft := r.Registry.DraftTool(call.Name) || call.Name == "update_draft_params"
-			direct := !draft && (rc.readOnly(call.Name) == false)
+			direct := !draft && !rc.readOnly(call.Name)
 			return ai.ClassifyToolCall(ai.ToolCallInput{Tool: call.Name, Raw: result.Raw, Err: result.Err, Blocked: result.Blocked, Direct: direct, Draft: draft})
 		},
 		Compaction: r.Compaction, Sleep: r.Sleep,
@@ -556,10 +552,10 @@ func (rc *runContext) checkpoint(ctx context.Context, history []ai.Message) erro
 
 // runKind 是这次运行在模型调用记录里的种类。
 func (rc *runContext) runKind() string {
-	switch {
-	case rc.kind == RunStore:
+	switch rc.kind {
+	case RunStore:
 		return ai.RunKindStore
-	case rc.kind == RunDigest:
+	case RunDigest:
 		return ai.RunKindDigest
 	default:
 		return ai.RunKindStaff

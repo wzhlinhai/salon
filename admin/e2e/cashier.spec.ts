@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCardType, createCustomer, createItem, createRoleUser, getBusinessDate, openOrder, seedCountCard, seedServiceItem, seedShop, seedValueCard } from './fixtures/seed'
-import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, pickItem, stubPrint } from './fixtures/ui'
+import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, pickItem, stubPrint, trackRequests } from './fixtures/ui'
 import { api, cash, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
@@ -250,6 +250,7 @@ test('切换挂单丢弃旧单的迟到响应', async ({ page }) => {
   const orderA = await openSeedOrder(s, { customerId: first.id })
   const orderB = await openOrder(s.token, { customerId: second.id, itemId: other.item.id, staffId: other.staff.id })
   await loginCashier(page)
+  const requests = trackRequests(page)
   const gate = await holdOp(page, 'get_order', { match: body => body.id === orderA.id })
   const responseA = page.waitForResponse(r => r.url().endsWith('/api/ops/get_order') && (r.request().postDataJSON() as { id?: string }).id === orderA.id)
   await page.locator(`[data-order-id="${orderA.id}"]`).click()
@@ -258,7 +259,7 @@ test('切换挂单丢弃旧单的迟到响应', async ({ page }) => {
   await expect(page.getByTestId('selected-order')).toContainText(second.name)
   gate.release()
   await (await responseA).finished()
-  await page.waitForLoadState('networkidle')
+  await requests.idle()
   await expect(page.getByTestId('selected-order')).toContainText(second.name)
   await expect(page.getByTestId('selected-order').locator(`[data-order-item="${s.item.name}"]`)).toHaveCount(0)
 })
@@ -352,10 +353,11 @@ test('进行中列表写谁做到几点，没有看轮牌权限时只写名字',
   page.on('request', (r) => {
     if (r.url().includes('/api/ops/get_staff_floor')) floorCalls.push(r.url())
   })
+  const requests = trackRequests(page)
   await page.goto('/cashier')
   await expect(row.getByTestId('open-order-serving')).toHaveText(s.staff.name)
   // 列表读完、请求都停了还只写名字：前台没去读在岗状态，不是没赶上。
-  await page.waitForLoadState('networkidle')
+  await requests.idle()
   await expect(row.getByTestId('open-order-serving')).toHaveText(s.staff.name)
   expect(floorCalls).toEqual([])
 })
@@ -959,6 +961,7 @@ test('暂不开单、直接换券和原挂单已结都不保留旧的关联选�
 test('券码扫描丢弃未完成的手机号搜索', async ({ page }) => {
   const { phone: phoneNumber, suffix } = await seed()
   await loginCashier(page)
+  const requests = trackRequests(page)
   const blocked = deferred()
   const pending = deferred()
   let searchCalls = 0
@@ -977,7 +980,7 @@ test('券码扫描丢弃未完成的手机号搜索', async ({ page }) => {
   await scan.press('Enter')
   await expect(page.getByTestId('coupon-panel')).toBeVisible()
   blocked.resolve()
-  await page.waitForLoadState('networkidle')
+  await requests.idle()
   await expect(page.getByTestId('customer-matches')).toHaveCount(0)
   await expect(page.getByTestId('picked-customer')).toHaveCount(0)
   // 券码也顺带按名字找一次人（找不到），手机号那次的迟到结果被丢掉。

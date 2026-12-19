@@ -161,7 +161,7 @@ func TestOrderActionsMatchWriteRules(t *testing.T) {
 					if !button {
 						// 拒绝类同时断言状态码和提示文字，按共享判定的检查顺序（权限→封账/锁月→窗口→本人范围→售后）确定来源。
 						wantStatus, wantDetail := 403, "permission denied"
-						noPerm := cc.name == "no_permission" && !(a.name == "add_item")
+						noPerm := cc.name == "no_permission" && a.name != "add_item"
 						switch {
 						case noPerm:
 							wantStatus, wantDetail = 403, "permission denied"
@@ -212,7 +212,7 @@ func TestOrderActionsOpenListQueryCountAcrossDates(t *testing.T) {
 	s2.customerOrder(s2.line(1, 2, 3))
 	app1, counter1 := s2.CountingApp(t)
 	caller1 := s2.Owner
-	r := app1.Call(t, caller1, "list_open_orders", orders.ListOpenOrdersInput{IncludeActions: true}, 200)
+	app1.Call(t, caller1, "list_open_orders", orders.ListOpenOrdersInput{IncludeActions: true}, 200)
 	one := counter1.Count()
 	// 再开两张不同营业日/补录日的单后同一调用计数不变。
 	s2.SetNow(dayAt("2026-10-03"))
@@ -222,7 +222,7 @@ func TestOrderActionsOpenListQueryCountAcrossDates(t *testing.T) {
 	bf2.PaperDate = &paper2
 	s2.call("open_order", bf2, 200)
 	counter1.Reset()
-	r = app1.Call(t, caller1, "list_open_orders", orders.ListOpenOrdersInput{IncludeActions: true}, 200)
+	r := app1.Call(t, caller1, "list_open_orders", orders.ListOpenOrdersInput{IncludeActions: true}, 200)
 	if len(r.Body["items"].([]any)) != 3 {
 		t.Fatalf("three-date open list: %v", r)
 	}
