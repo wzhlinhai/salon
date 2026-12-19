@@ -429,8 +429,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
-	// 员工自己的话原样发，其余（历史里的回答、草稿结果说明、工具结果、摘要）去标识后才发给外部模型。
-	model = r.deidentify(model, in, employeeWords(history.Messages))
+	// 员工自己的话也照常去标识（#726）：历史、回答、草稿结果说明、工具结果、摘要全部经同一去标识点发给外部模型。
+	model = r.deidentify(model, in)
 	// 量这次运行的延迟（首个回复文字、整次时长、模型调用次数），结束时写一行 ai_chat_turns。
 	meter := aiusage.NewTurnMeter()
 	record := meter.Recorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))

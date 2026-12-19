@@ -24,7 +24,7 @@ func (b *staffBook) StaffNames(context.Context) ([]string, error) {
 
 func chatTool(t *testing.T, book ai.CodeBook, inner *recordingModel, content string) ai.Message {
 	t.Helper()
-	model := ai.Deidentify(inner, book, nil)
+	model := ai.Deidentify(inner, book)
 	if _, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: content}}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestDeidentifyCustomerAliasBecomesTheSameCode(t *testing.T) {
 	id := uuid.New()
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: id, Code: "顾客A", Name: "测试顾客甲", Aliases: []string{"张姐", "大波浪"}}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "好的，顾客A下周来"}}
-	model := ai.Deidentify(inner, book, nil)
+	model := ai.Deidentify(inner, book)
 	reply, err := model.Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleTool, Content: "备注：张姐说周五来；大波浪要染发；测试顾客甲没有迟到"},
 	}, nil)
@@ -57,7 +57,7 @@ func TestDeidentifyCustomerAliasBecomesTheSameCode(t *testing.T) {
 func TestDeidentifyNamelessCustomerRestoresToFirstAlias(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Aliases: []string{"大波浪", "卷发妹"}}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "顾客A到店了"}}
-	model := ai.Deidentify(inner, book, nil)
+	model := ai.Deidentify(inner, book)
 	reply, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "卷发妹来过"}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestDeidentifyMasksHonorificNamesAndRestoresThem(t *testing.T) {
 		ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"q":"人物A"}`}},
 	}}
 	book := &staffBook{}
-	model := ai.Deidentify(inner, book, nil)
+	model := ai.Deidentify(inner, book)
 	reply, err := model.Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleTool, Content: "李姐介绍了小王，王哥、老赵、刘老师也来过；李姐又来了"},
 		{Role: ai.RoleAssistant, Content: "问过李姐", ToolCalls: []ai.ToolCall{{ID: "0", Name: "y", Arguments: `{"q":"老赵"}`}}},
@@ -132,15 +132,20 @@ func TestDeidentifyLeavesCommonWordsAlone(t *testing.T) {
 	}
 }
 
-func TestDeidentifyKeepsEmployeeWordsVerbatimEvenWithHonorifics(t *testing.T) {
-	inner := &recordingModel{}
+// #726：员工原话不再豁免；称呼式人名照常换成占位（回复里还原），顾客姓名和手机号同样处理。
+func TestDeidentifyMasksEmployeeWordsHonorificsToo(t *testing.T) {
+	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "已记下人物A"}}
+	model := ai.Deidentify(inner, &staffBook{})
 	words := "李姐今天来"
-	model := ai.Deidentify(inner, &staffBook{}, func(m ai.Message) bool { return m.Content == words })
-	if _, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: words}}, nil); err != nil {
+	reply, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: words}}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if inner.got[0][0].Content != words {
-		t.Errorf("employee words changed: %q", inner.got[0][0].Content)
+	if inner.got[0][0].Content != "人物A今天来" || strings.Contains(inner.got[0][0].Content, "李姐") {
+		t.Errorf("employee words not de-identified: %q", inner.got[0][0].Content)
+	}
+	if reply.Content != "已记下李姐" {
+		t.Errorf("reply not restored: %q", reply.Content)
 	}
 }
 
@@ -152,7 +157,7 @@ func TestDeidentifyRestoresPlaceholdersAcrossStreamChunks(t *testing.T) {
 	book := &staffBook{fakeBook: fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客B", Name: "测试顾客乙"}}}}
 	var shown strings.Builder
 	ctx := ai.WithDelta(context.Background(), func(text string) { shown.WriteString(text) })
-	if _, err := ai.Deidentify(inner, book, nil).Chat(ctx, []ai.Message{{Role: ai.RoleTool, Content: "李姐来过"}}, nil); err != nil {
+	if _, err := ai.Deidentify(inner, book).Chat(ctx, []ai.Message{{Role: ai.RoleTool, Content: "李姐来过"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if shown.String() != "请问李姐好，测试顾客乙也" {
@@ -162,7 +167,7 @@ func TestDeidentifyRestoresPlaceholdersAcrossStreamChunks(t *testing.T) {
 
 // 追踪里放的工具参数和结果也走称呼占位（#618 合进 #619 的追踪）：「李姐」「老赵」不进追踪正文。
 func TestHideForTraceMasksHonorificNames(t *testing.T) {
-	model := ai.Deidentify(&recordingModel{}, &staffBook{}, nil)
+	model := ai.Deidentify(&recordingModel{}, &staffBook{})
 	hider, ok := model.(interface {
 		HideForTrace(context.Context, string, bool) (string, bool)
 	})

@@ -286,6 +286,12 @@ func (r *Registry) CallTool(ctx context.Context, caller Caller, name string, arg
 	return r.callTool(ctx, caller, name, args, toolModeGeneral)
 }
 
+// CallEmployeeRunTool 是员工收件箱运行（非通用助手）用的工具入口：除通用 CallTool 的读/起草外，还允许它自己工具列表里的
+// compose_draft（exposureCompose，见 runContext.tools）；门店运行、汇总运行、扫描器等仍只走 CallTool，不因此多出 compose_draft。
+func (r *Registry) CallEmployeeRunTool(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
+	return r.callTool(ctx, caller, name, args, toolModeEmployee)
+}
+
 // CallDraftControl 执行 AIManageDraft 的草稿管理工具（create_draft/update_draft_params/reject_draft/compose_draft/fill_*），
 // 仅供员工对话与测试 AI 通道驱动草稿控制；通用 CallTool 不开放这些操作。拒绝其他 AI 模式或 AINone 操作。
 func (r *Registry) CallDraftControl(ctx context.Context, caller Caller, name string, args json.RawMessage) (json.RawMessage, error) {
@@ -302,6 +308,7 @@ const (
 	toolModeGeneral toolMode = iota
 	toolModeDraftControl
 	toolModeChat
+	toolModeEmployee
 )
 
 func (r *Registry) callTool(ctx context.Context, caller Caller, name string, args json.RawMessage, mode toolMode) (json.RawMessage, error) {
@@ -314,6 +321,10 @@ func (r *Registry) callTool(ctx context.Context, caller Caller, name string, arg
 	switch mode {
 	case toolModeGeneral:
 		if x != exposureRead && x != exposureDraft {
+			return nil, ErrUnknownOperation
+		}
+	case toolModeEmployee:
+		if x != exposureRead && x != exposureDraft && x != exposureCompose {
 			return nil, ErrUnknownOperation
 		}
 	case toolModeDraftControl:

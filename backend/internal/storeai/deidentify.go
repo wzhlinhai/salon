@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -195,9 +194,9 @@ func (b customerCodeBook) ownerID() uuid.UUID {
 }
 
 // deidentify 把发往外部模型的模型包上去标识（ai.Deidentify）：代号账本归属这次运行的会话，员工对话事件则归属那个对话。
-// 取模型的地方都经它：主模型、分类器、记忆、子运行、核对、压缩用的都是它包出来的模型。exempt 是原样发的消息（员工自己说的话）。
+// 取模型的地方都经它：主模型、分类器、记忆、子运行、核对、压缩用的都是它包出来的模型。所有消息都去标识，员工原话也没有例外（#726）。
 // 没有归属可挂（既不是员工对话也没有会话）时返回一个每次调用都报错的模型：不知道代号记在哪，就不发请求。
-func (r *Runner) deidentify(model ai.Model, in RunInput, exempt func(ai.Message) bool) ai.Model {
+func (r *Runner) deidentify(model ai.Model, in RunInput) ai.Model {
 	if model == nil {
 		return nil
 	}
@@ -212,7 +211,7 @@ func (r *Runner) deidentify(model ai.Model, in RunInput, exempt func(ai.Message)
 	default:
 		return refusingModel{}
 	}
-	return ai.Deidentify(model, book, exempt)
+	return ai.Deidentify(model, book)
 }
 
 // refusingModel 是没有去标识归属时用的模型：每次调用都报错，不把任何东西发出去。
@@ -222,16 +221,4 @@ var errNoDeidentifyOwner = errors.New("storeai: 没有去标识归属，不发�
 
 func (refusingModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
 	return ai.Message{}, errNoDeidentifyOwner
-}
-
-// employeeWords 返回「员工自己说的话」的判断：员工对话历史里员工发的 user 消息原样发给模型（工单 #491 第 5 条），
-// 系统转来的草稿结果说明、摘要和召回的记忆不算。按正文匹配，所以别的 user 消息即使正文相同也只是原样发，不会多泄露什么。
-func employeeWords(history []ai.Message) func(ai.Message) bool {
-	words := map[string]bool{}
-	for _, message := range history {
-		if message.Role == ai.RoleUser && !strings.HasPrefix(message.Content, aiconversations.EventPrefix) && !strings.HasPrefix(message.Content, aiconversations.PagePrefix) && !strings.HasPrefix(message.Content, ai.SummaryPrefix) {
-			words[message.Content] = true
-		}
-	}
-	return func(message ai.Message) bool { return message.Role == ai.RoleUser && words[message.Content] }
 }

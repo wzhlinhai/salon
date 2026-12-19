@@ -75,7 +75,7 @@ func StoreCallerForTest(tenantID, storeID uuid.UUID) ops.Caller {
 
 // NoOwnerModelForTest 取没有去标识归属时包出来的模型，测试用来确认它不发请求。
 func NoOwnerModelForTest(r *Runner, model ai.Model) ai.Model {
-	return r.deidentify(model, RunInput{}, nil)
+	return r.deidentify(model, RunInput{})
 }
 
 // ResolveConversationCodesForTest 按员工对话的归属调一次账本的 Resolve（没有顾客编号，只按文字里的姓名找），让外部测试包断言谁被分到代号。

@@ -71,16 +71,17 @@ func TestEmployeeConversationSendsCodesAndShowsRealNames(t *testing.T) {
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 
 	sent := sentText(model)
+	// #726：员工自己的话不再豁免，发给模型的每一遍请求都带代号和打码手机号，绝不含顾客真名或原号。
 	for i, messages := range model.messages {
 		found := false
 		for _, m := range messages {
-			found = found || m.Role == ai.RoleUser && m.Content == "看看"+fakeName1+"的档案"
+			found = found || m.Role == ai.RoleUser && m.Content == "看看顾客A的档案"
 		}
 		if !found {
-			t.Fatalf("request %d does not carry the employee's own words unchanged", i)
+			t.Fatalf("request %d does not carry the de-identified employee words", i)
 		}
 	}
-	requireNoPersonalData(t, strings.ReplaceAll(sent, "看看"+fakeName1+"的档案", ""), fakeName1, fakePhone1, fakeNotePhone)
+	requireNoPersonalData(t, sent, fakeName1, fakeName2, fakePhone1, fakeNotePhone)
 	if !strings.Contains(sent, "顾客A") || !strings.Contains(sent, "138****5678") {
 		t.Fatalf("the request has neither the code nor the masked note phone:\n%s", sent)
 	}
@@ -90,6 +91,38 @@ func TestEmployeeConversationSendsCodesAndShowsRealNames(t *testing.T) {
 	}
 	if n := countRows(t, shop, `SELECT count(*) FROM ai_drafts WHERE summary = $1 AND params->>'name' = $2`, "给"+fakeName1+"建档", fakeName1); n != 1 {
 		t.Fatalf("drafts with the real name in summary and params = %d, want 1", n)
+	}
+}
+
+// #726 守卫：员工原话里同时有本店顾客姓名、别名和完整手机号，发给模型的每个请求都没有它们；模型回传的工具参数里的代号还原成真名查顾客，给人和存下的回答仍是真名。
+func TestEmployeeWordsWithCustomerNameAndPhoneAreDeidentifiedButToolArgsRestored(t *testing.T) {
+	model := &scriptedModel{}
+	shop, now, _, token := chatShop(t, model)
+	id := addFakeCustomer(t, shop, fakeName1, fakePhone1, "")
+	// 别名同样换代号：先把别名记到顾客上。
+	shop.Call(t, shop.Owner, "set_customer_aliases", map[string]any{"id": id, "aliases": []any{"张姐"}}, 200)
+	// search_customers 在按需取用（tool-trim）里，先 tool_search 取定义，和线上对话一致。
+	model.turns = []ai.Message{
+		toolTurn("tool_search", map[string]any{"names": []string{"search_customers"}}),
+		toolTurn("search_customers", map[string]any{"query": "顾客A"}),
+		finalTurn("顾客A 已看过，给顾客A 建了草稿"),
+	}
+	conversationID, _ := mustSend(t, shop, token, "把"+fakeName1+" "+fakePhone1+" 的电话改成 13800009999，并查张姐的档案", nil)
+	runOnce(t, shop, now, newRunner(shop, model).Run)
+	sent := sentText(model)
+	requireNoPersonalData(t, sent, fakeName1, fakeName2, fakePhone1, "张姐")
+	// 员工原话里有本店顾客姓名、别名和手机号，以及另一个新手机号；发给模型的每一遍请求里本店顾客只以代号出现、所有手机号都打码。
+	if !strings.Contains(sent, "顾客A") || !strings.Contains(sent, "138****0001") || !strings.Contains(sent, "138****9999") {
+		t.Fatalf("the model request lacks code or masked phones:\n%s", sent)
+	}
+	// 工具参数还原：模型把 search_customers 的 query 写成代号 顾客A，执行前还原为真名（别名张姐），工具返回带出该顾客编号。
+	if !strings.Contains(sent, id.String()) {
+		t.Fatalf("search_customers with code parameter did not resolve to the real customer id:\n%s", sent)
+	}
+	// 给人看/存下的是真名。
+	answer := messageSummary(getConversation(t, shop, token, conversationID))
+	if last := answer[len(answer)-1]; !strings.Contains(last, fakeName1) || strings.Contains(last, "顾客A") {
+		t.Fatalf("answer = %q", last)
 	}
 }
 

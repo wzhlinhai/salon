@@ -59,19 +59,17 @@ type CodeBook interface {
 	Resolve(ctx context.Context, ids []uuid.UUID, text string) ([]CustomerCode, error)
 }
 
-// Deidentify 把 inner 包成发往外部模型前去标识的模型。exempt 判断哪些消息原样发（员工自己说的话）；nil 表示没有。
-// 这是唯一的去标识点：调用方给的消息（历史、事件、记忆、工具结果、草稿说明、摘要）都在这里一并处理。
-func Deidentify(inner Model, book CodeBook, exempt func(Message) bool) Model {
+// Deidentify 把 inner 包成发往外部模型前去标识的模型。这是唯一的去标识点：所有消息（员工原话、历史、事件、记忆、工具结果、草稿说明、摘要）都在这里一并处理，没有例外（#726）。
+func Deidentify(inner Model, book CodeBook) Model {
 	if inner == nil || book == nil {
 		return inner
 	}
-	return &deidentifiedModel{inner: inner, book: book, exempt: exempt}
+	return &deidentifiedModel{inner: inner, book: book}
 }
 
 type deidentifiedModel struct {
-	inner  Model
-	book   CodeBook
-	exempt func(Message) bool
+	inner Model
+	book  CodeBook
 }
 
 // ModelName 透传内部模型的名字。
@@ -98,10 +96,6 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 	table.people = people
 	out := make([]Message, len(messages))
 	for i, message := range messages {
-		out[i] = message
-		if m.exempt != nil && m.exempt(message) {
-			continue
-		}
 		out[i] = table.hide(message)
 	}
 	if delta := DeltaFrom(ctx); delta != nil {
@@ -117,14 +111,12 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 			}
 		}()
 	}
-	// 追踪的正文开关打开时，发给模型的 out 仍按 exempt 保留员工原话，
-	// 但放进 span 的 traced 对每条消息都去标识（不豁免），避免员工输入的顾客姓名和手机号写进追踪存储（#619）。
+	// 追踪的正文开关打开时，放进 span 的消息与发给模型的 out 一样逐条去标识（员工原话也不豁免，姓名和手机号不进追踪存储，#619/#726）。
 	var traceTable codeTable
 	if aitrace.CaptureContent() {
 		traceTable = table.forTrace()
 		traced := make([]Message, len(messages))
 		for i, message := range messages {
-			// 追踪正文不沿用发送时的豁免：员工原话里的姓名、手机号和工具参数也要去标识。
 			traced[i] = traceTable.hide(message)
 		}
 		traceRequest(ctx, traced)
@@ -168,14 +160,11 @@ func (m *deidentifiedModel) HideForTrace(ctx context.Context, text string, _ boo
 	return table.hideText(text, true), true
 }
 
-// peopleFor 建这次请求的自由文本人名占位表：只看要去标识的消息（员工自己的话原样发，不看），
+// peopleFor 建这次请求的自由文本人名占位表：看所有要发给模型的消息（#726 起员工自己的话也要去标识，不再跳过），
 // 且只在换掉顾客姓名和别名之后的文字里确有称呼模式命中时才向账本要员工名单。
 func (m *deidentifiedModel) peopleFor(ctx context.Context, table codeTable, messages []Message) (*peopleMask, error) {
 	var texts []string
 	for _, message := range messages {
-		if m.exempt != nil && m.exempt(message) {
-			continue
-		}
 		for _, text := range messageTexts(message) {
 			texts = append(texts, replaceNames(text, table.hideNames))
 		}

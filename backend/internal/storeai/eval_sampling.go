@@ -368,10 +368,10 @@ func withoutSystem(messages []ai.Message) []ai.Message {
 }
 
 // deidentifyForSample 让消息走一遍外发去标识（ai.Deidentify）：用一个只记录请求的模型接在它里面，拿到的就是要发给外部模型的那份。
-// 所有消息都去标识，包括员工自己说的话（外发时它原样发，存成用例就不行）。
+// 所有消息都去标识，包括员工自己说的话（#726 起外发前同样去标识；存成用例前再走一遍确保无真名/原号）。
 func deidentifyForSample(ctx context.Context, book ai.CodeBook, messages []ai.Message) ([]ai.Message, error) {
 	capture := &captureModel{}
-	if _, err := ai.Deidentify(capture, book, nil).Chat(ctx, messages, nil); err != nil {
+	if _, err := ai.Deidentify(capture, book).Chat(ctx, messages, nil); err != nil {
 		return nil, err
 	}
 	return capture.got, nil

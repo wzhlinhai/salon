@@ -54,7 +54,7 @@ func TestDeidentifySendsCodesAndMasksPhonesThenShowsNames(t *testing.T) {
 	id := uuid.New()
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: id, Code: "顾客A", Name: "测试顾客甲"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "已记下顾客A，电话已隐藏", ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"name":"顾客A","customer_id":"` + id.String() + `"}`}}}}
-	model := ai.Deidentify(inner, book, func(m ai.Message) bool { return m.Content == "员工说测试顾客甲 13800000000" })
+	model := ai.Deidentify(inner, book)
 	reply, err := model.Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleUser, Content: "员工说测试顾客甲 13800000000"},
 		{Role: ai.RoleTool, Content: `{"id":"` + id.String() + `","name":"测试顾客甲","note":"改约 13812345678"}`},
@@ -64,8 +64,9 @@ func TestDeidentifySendsCodesAndMasksPhonesThenShowsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := inner.got[0]
-	if sent[0].Content != "员工说测试顾客甲 13800000000" {
-		t.Errorf("employee words changed: %q", sent[0].Content)
+	// #726：员工原话不再豁免，顾客姓名换代号、手机号打码后发给模型。
+	if sent[0].Content != "员工说顾客A 138****0000" {
+		t.Errorf("employee words not de-identified: %q", sent[0].Content)
 	}
 	if strings.Contains(sent[1].Content, "测试顾客甲") || strings.Contains(sent[1].Content, "13812345678") || !strings.Contains(sent[1].Content, "顾客A") || !strings.Contains(sent[1].Content, "138****5678") {
 		t.Errorf("tool result not de-identified: %q", sent[1].Content)
@@ -90,7 +91,7 @@ func TestDeidentifySendsCodesAndMasksPhonesThenShowsNames(t *testing.T) {
 func TestDeidentifySkipsSingleCharacterNames(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "李"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "李某来了"}}, nil)
+	_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "李某来了"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func TestDeidentifyReplacesLongerNameFirst(t *testing.T) {
 		{ID: uuid.New(), Code: "顾客B", Name: "王小红"},
 	}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "王小红和王小"}}, nil)
+	_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "王小红和王小"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestDeidentifyAsksTheBookEveryRequestWithIDsAndText(t *testing.T) {
 	first, second := uuid.New(), uuid.New()
 	book := &fakeBook{}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	model := ai.Deidentify(inner, book, nil)
+	model := ai.Deidentify(inner, book)
 	for _, text := range []string{first.String(), first.String() + " 只有名字的测试顾客丙 " + second.String()} {
 		if _, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: text}}, nil); err != nil {
 			t.Fatal(err)
@@ -135,7 +136,7 @@ func TestDeidentifyAsksTheBookEveryRequestWithIDsAndText(t *testing.T) {
 func TestDeidentifySendsNothingWhenTheBookFails(t *testing.T) {
 	book := &fakeBook{err: errors.New("db down")}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	if _, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "测试顾客甲"}}, nil); err == nil {
+	if _, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "测试顾客甲"}}, nil); err == nil {
 		t.Fatal("want an error")
 	}
 	if len(inner.got) != 0 {
@@ -146,7 +147,7 @@ func TestDeidentifySendsNothingWhenTheBookFails(t *testing.T) {
 func TestDeidentifyCompactionRecordsAreDeidentified(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "测试顾客甲"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{
+	_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleUser, Summary: "测试顾客甲 13812345678 的摘要", Request: "测试顾客甲 要改约 13812345678"},
 	}, nil)
 	if err != nil {
@@ -167,7 +168,7 @@ func TestDeidentifyReplacesJSONEscapedNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{
+	_, err = ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: string(args)}}},
 		{Role: ai.RoleTool, Content: `{"name":` + string(mustJSON(t, `王"小\红`)) + `}`},
 	}, nil)
@@ -193,7 +194,7 @@ func mustJSON(t *testing.T, v any) []byte {
 func TestDeidentifyMasksPhonesInAssistantMessagesAndToolArguments(t *testing.T) {
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "测试顾客甲"}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-	_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{
+	_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{
 		{Role: ai.RoleUser, Content: "号码 13812345678"},
 		{Role: ai.RoleAssistant, Content: "测试顾客甲 的号码 13812345678", ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"phone":"13812345678"}`}}},
 	}, nil)
@@ -217,7 +218,7 @@ func TestDeidentifyRestoresOnlyWholeCodes(t *testing.T) {
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "顾客AAPI 和顾客AA、顾客AAA", ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"note":"顾客AAPI 顾客AA"}`}}}, text: []string{"顾客AA", "PI 和顾客A", "A，顾客AA"}}
 	var shown []string
 	ctx := ai.WithDelta(context.Background(), func(s string) { shown = append(shown, s) })
-	reply, err := ai.Deidentify(inner, book, nil).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, nil)
+	reply, err := ai.Deidentify(inner, book).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +238,7 @@ func TestDeidentifyStreamRestoresCodesSplitAcrossPieces(t *testing.T) {
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "x"}, text: []string{"你好顾", "客", "A", "B，", "顾客"}}
 	var shown []string
 	ctx := ai.WithDelta(context.Background(), func(s string) { shown = append(shown, s) })
-	if _, err := ai.Deidentify(inner, book, nil).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, nil); err != nil {
+	if _, err := ai.Deidentify(inner, book).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(shown, ""); got != "你好测试顾客乙，顾客" {
@@ -266,7 +267,7 @@ func chatWith(t *testing.T, name string, messages []ai.Message) (sent []ai.Messa
 	t.Helper()
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: name}}}
 	inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "好的顾客A"}}
-	reply, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), messages, nil)
+	reply, err := ai.Deidentify(inner, book).Chat(context.Background(), messages, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +401,7 @@ func TestDeidentifyPureDigitNamesSkipNumericContexts(t *testing.T) {
 	names := []string{"6596", "55", "16", "12", "14", "11", "2026", "13", "00"}
 	for _, text := range numericTexts {
 		inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-		_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{
+		_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{
 			Role:      ai.RoleTool,
 			Content:   text,
 			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: text}},
@@ -455,7 +456,7 @@ func TestDeidentifyPureDigitNamesStillMaskInStringsAndProse(t *testing.T) {
 			Content:   "顾客A 的余额变动 -6596.55，共 16 次",
 			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: `{"name":"顾客A","delta":-6596.55}`}},
 		}}
-		reply, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{
+		reply, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{
 			Role:      ai.RoleTool,
 			Content:   c.in,
 			ToolCalls: []ai.ToolCall{{ID: "1", Name: "x", Arguments: c.in}},
@@ -493,7 +494,7 @@ func TestDeidentifyMasksAlternatePhoneFormats(t *testing.T) {
 	book := &fakeBook{}
 	for _, phone := range []string{"１３８００１３８０００", "138.0013.8000", "138 00138000", "138_0013_8000"} {
 		inner := &recordingModel{reply: ai.Message{Role: ai.RoleAssistant, Content: "ok"}}
-		_, err := ai.Deidentify(inner, book, nil).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "备注 电话 " + phone + " 到店"}}, nil)
+		_, err := ai.Deidentify(inner, book).Chat(context.Background(), []ai.Message{{Role: ai.RoleTool, Content: "备注 电话 " + phone + " 到店"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

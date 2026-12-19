@@ -68,12 +68,12 @@ func (r *Runner) memoryRunFor(in RunInput) (memoryRun, bool) {
 
 func (r *Runner) classifierModel(in RunInput) ai.Model {
 	if r.Classifier != nil {
-		return r.deidentify(r.gate(r.Classifier(), in), in, nil)
+		return r.deidentify(r.gate(r.Classifier(), in), in)
 	}
 	if r.Model == nil {
 		return nil
 	}
-	return r.deidentify(r.gate(r.Model(), in), in, nil)
+	return r.deidentify(r.gate(r.Model(), in), in)
 }
 
 // ask 调一次记忆模型（run_kind memory，记用量），开 JSON 模式：调用者的提示都要求回一个 JSON 对象，回复交给 parseJSONReply。

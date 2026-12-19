@@ -222,7 +222,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.Model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
-	model := r.deidentify(r.gate(r.Model(), in), in, nil)
+	model := r.deidentify(r.gate(r.Model(), in), in)
 	if model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
@@ -605,6 +605,10 @@ func (rc *runContext) employeeDrafting() bool {
 
 // executeDraft 以本人权限调一个起草工具。起草次数上限和草稿编号的记录在循环钩子里（beforeTool、afterTool）。
 func (rc *runContext) executeDraft(ctx context.Context, name, args string) (json.RawMessage, error) {
+	if rc.employeeDrafting() {
+		// 员工运行的工具列表里有 compose_draft（门店运行/汇总运行没有），它从员工专用入口执行；其余仍按通用规则。
+		return rc.runner.Registry.CallEmployeeRunTool(ctx, rc.caller, name, json.RawMessage(args))
+	}
 	return rc.runner.Registry.CallTool(ctx, rc.caller, name, json.RawMessage(args))
 }
 

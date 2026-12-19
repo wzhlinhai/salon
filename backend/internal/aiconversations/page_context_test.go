@@ -36,7 +36,7 @@ func pageMessage(t *testing.T, messages []ai.Message, words string) string {
 }
 
 // 在顾客档案页说「给她开个剪发，阿峰做」：店里有两位王姐，页面上下文带着正在看的那位，模型直接按编号填 fill_order 起草，
-// 不再问是谁（工单 #616 的验收场景）。上下文紧跟员工那句话另起一条，顾客姓名换成代号，员工的原话照旧原样发。
+// 不再问是谁（工单 #616 的验收场景）。上下文紧跟员工那句话另起一条，顾客姓名换成代号，员工原话也经去标识。
 func TestPageContextNamesTheCustomerOnScreen(t *testing.T) {
 	s := optest.OpenShop(t)
 	s.SetNow(settings.Date(time.Now()).Add(12 * time.Hour))

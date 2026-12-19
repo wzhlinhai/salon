@@ -499,6 +499,7 @@ func TestToolsAndChatToolsShareOneExposureRule(t *testing.T) {
 	ops.Register(r, ops.Operation[in, out]{Name: "reject_draft", Summary: "拒绝草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: handle})
 	ops.Register(r, ops.Operation[in, out]{Name: "update_draft_params", Summary: "改草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: handle})
 	ops.Register(r, ops.Operation[in, out]{Name: "fill_order", Summary: "填槽位", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIManageDraft, Replaces: []string{"draft_thing"}, Handle: handle})
+	ops.Register(r, ops.Operation[in, out]{Name: "compose_draft", Summary: "一组草稿", Kind: ops.Write, Permission: "thing.edit", AI: ops.AIManageDraft, Handle: handle})
 	caller := ops.Caller{StaffID: uuid.New(), Permissions: map[ops.Permission]ops.Grant{"thing.view": {}, "thing.edit": {}, ops.LoggedIn: {}}}
 	// 通用工具名单：只有读和普通起草；AIManageDraft 一个都不进。
 	got := map[string]bool{}
@@ -514,9 +515,24 @@ func TestToolsAndChatToolsShareOneExposureRule(t *testing.T) {
 			t.Fatalf("Tools unexpectedly exposes manage-draft tool %s", name)
 		}
 	}
-	for _, name := range []string{"hidden_thing", "create_draft", "reject_draft", "update_draft_params", "fill_order"} {
+	for _, name := range []string{"hidden_thing", "create_draft", "reject_draft", "update_draft_params", "fill_order", "compose_draft"} {
 		if _, err := r.CallTool(context.Background(), caller, name, []byte(`{}`)); !errors.Is(err, ops.ErrUnknownOperation) {
 			t.Fatalf("CallTool(%s) err = %v, want ErrUnknownOperation (not general-exposure)", name, err)
+		}
+	}
+	if got := map[string]bool{}; len(r.Tools(caller)) != 2 || got["compose_draft"] {
+		for _, tool := range r.Tools(caller) {
+			got[tool.Name] = true
+		}
+		if got["compose_draft"] {
+			t.Fatalf("Tools unexpectedly exposes compose_draft to general callers")
+		}
+	}
+	// 员工收件箱运行专用入口（CallEmployeeRunTool）只比通用入口多 compose_draft；hidden/AINone 和 create_draft 仍拒绝。
+	// 不带数据库时 compose_draft 会进入执行阶段（不是 ErrUnknownOperation），因此这里仅断言形状：不认识的仍 unknown。
+	for _, name := range []string{"hidden_thing", "create_draft", "reject_draft"} {
+		if _, err := r.CallEmployeeRunTool(context.Background(), caller, name, []byte(`{}`)); !errors.Is(err, ops.ErrUnknownOperation) {
+			t.Fatalf("CallEmployeeRunTool(%s) err = %v, want ErrUnknownOperation", name, err)
 		}
 	}
 	// 遍历 Tools()：每个工具走它预期的入口必须能进到执行阶段，不能是未知工具。

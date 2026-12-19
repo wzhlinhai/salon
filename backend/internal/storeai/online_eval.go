@@ -572,15 +572,15 @@ type onlineJudgeScores struct {
 	AnswerRelevancy float64
 }
 
-// runJudge 严格先经 ai.Deidentify(exempt=nil) 去标识再调用裁判模型，确保顾客姓名、别名和手机号绝不离开本机。
+// runJudge 严格先经 ai.Deidentify 去标识再调用裁判模型，确保顾客姓名、别名和手机号绝不离开本机（#726 起没有 exempt 例外）。
 func (e *OnlineEvaluator) runJudge(ctx context.Context, job OnlineEvalJob, rawModel ai.Model) (onlineJudgeScores, error) {
 	book := onlineEvalCodeBook{
 		tx:       e.tx,
 		tenantID: job.TenantID,
 		storeID:  job.StoreID,
 	}
-	// 硬护栏：exempt 必须为 nil，所有进入裁判模型的消息（含用户提问、工具结果与最终回复）一律强制去标识与手机号打码。
-	safeModel := ai.Deidentify(rawModel, book, nil)
+	// 硬护栏：ai.Deidentify 没有豁免参数，所有进入裁判模型的消息（含用户提问、工具结果与最终回复）一律强制去标识与手机号打码。
+	safeModel := ai.Deidentify(rawModel, book)
 	tx := func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
 		return e.tx(ctx, job.TenantID, fn)
 	}

@@ -103,7 +103,7 @@ func tracedLoop(execErr error) ai.Loop {
 		{Content: traceAnswer + "，顾客A", Usage: &ai.Usage{InputTokens: int64p(120), OutputTokens: int64p(9)}},
 	}}
 	return ai.Loop{
-		Model:  ai.Deidentify(inner, book, nil),
+		Model:  ai.Deidentify(inner, book),
 		System: ai.Message{Role: ai.RoleSystem, Content: "s"},
 		Execute: func(context.Context, ai.ToolCall) (json.RawMessage, error) {
 			if execErr != nil {
@@ -337,16 +337,14 @@ func TestTraceUnnamedModelHasNoModelAttributes(t *testing.T) {
 	}
 }
 
-// 员工原话（exempt）发给模型时原样保留，但写进 OTel span 的 gen_ai.input.messages 必须去标识：
-// 顾客姓名和手机号都不能漏进 span 属性。
-func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
+// 员工原话也照常去标识（#726）：发给模型的请求和写进 OTel span 的 gen_ai.input.messages 都不能含真实顾客姓名或完整手机号。
+func TestTraceCaptureDeidentifiesEmployeeMessages(t *testing.T) {
 	recorder := installRecorder(t, true)
 	id := uuid.New()
 	book := &fakeBook{codes: []ai.CustomerCode{{ID: id, Code: "顾客A", Name: traceName}}}
 	inner := &aitest.Model{Name: "capture-model", Replies: []ai.Message{{Content: traceAnswer + "，顾客A"}}}
-	exempt := func(m ai.Message) bool { return m.Role == ai.RoleUser }
 	loop := ai.Loop{
-		Model:  ai.Deidentify(inner, book, exempt),
+		Model:  ai.Deidentify(inner, book),
 		System: ai.Message{Role: ai.RoleSystem, Content: "系统提示：" + traceName},
 	}
 	userMsg := "给" + traceName + " " + tracePhone + " 开剪发单"
@@ -356,16 +354,17 @@ func TestTraceCaptureDeidentifiesExemptMessages(t *testing.T) {
 	}
 	aitrace.End(root, "")
 
-	// 1. 模型仍收到正常的 out：exempt 的员工消息原样发送，非 exempt 的系统消息已去标识。
+	// 1. 模型收到的每条消息（系统提示和员工原话）都已去标识：没有真实姓名或完整手机号。
 	received := inner.Messages()
 	if len(received) != 1 || len(received[0]) != 2 {
 		t.Fatalf("model received = %#v", received)
 	}
 	if got := received[0][0].Content; strings.Contains(got, traceName) || !strings.Contains(got, "顾客A") {
-		t.Errorf("non-exempt system message to model = %q, want de-identified", got)
+		t.Errorf("system message to model = %q, want de-identified", got)
 	}
-	if got := received[0][1].Content; got != userMsg {
-		t.Errorf("exempt user message to model = %q, want %q", got, userMsg)
+	userSent := received[0][1].Content
+	if strings.Contains(userSent, traceName) || strings.Contains(userSent, tracePhone) || !strings.Contains(userSent, "顾客A") || !strings.Contains(userSent, "138****5678") {
+		t.Errorf("employee message to model = %q, want de-identified", userSent)
 	}
 
 	// 2. 导出的 span 属性中绝不能出现真实顾客姓名或完整手机号。
@@ -399,7 +398,7 @@ func TestTraceCaptureDeidentifiesModelEchoInReplyAndToolArguments(t *testing.T) 
 		{Role: ai.RoleAssistant, Content: "最终回复：" + traceName + " " + tracePhone},
 	}}
 	loop := ai.Loop{
-		Model:  ai.Deidentify(inner, book, nil),
+		Model:  ai.Deidentify(inner, book),
 		System: ai.Message{Role: ai.RoleSystem, Content: "系统提示"},
 		Execute: func(context.Context, ai.ToolCall) (json.RawMessage, error) {
 			return json.RawMessage(`{"ok":true}`), nil
