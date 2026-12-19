@@ -91,5 +91,13 @@ WHERE store_id = sqlc.arg(store_id) AND id = ANY(sqlc.arg(ids)::uuid[]) AND deli
 SELECT EXISTS (
   SELECT 1 FROM ai_drafts
   WHERE store_id = sqlc.arg(store_id) AND status = 'pending' AND operation = sqlc.arg(operation)
-    AND params->>'id' = sqlc.arg(subject_id)::text
+    AND (params->>'id')::uuid = sqlc.arg(subject_id)::uuid
 ) AS exists;
+
+
+-- name: ExpirePendingDraftsForSubject :execrows
+-- 对象状态变化（预约取消/到店等）后，把挂在该对象提醒下仍待确认的草稿标为过期（#725）。
+UPDATE ai_drafts d SET status = 'expired'
+FROM ai_outbox o
+WHERE d.reminder_id = o.id AND d.store_id = $1 AND d.status = 'pending'
+  AND o.subject_kind = $2 AND o.subject_id = $3;

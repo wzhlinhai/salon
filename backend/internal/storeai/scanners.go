@@ -515,7 +515,7 @@ func (r *Runner) executePreDrafts(ctx context.Context, in RunInput, tasks []preD
 			// 按（门店、对象、操作）判重，不限于当前提醒：同一迟到预约上次扫描已起草待确认的 mark_no_show，这次就不再起一张（#725）。
 			var err error
 			exists, err = q.HasPendingPreDraftForSubject(ctx, dbgen.HasPendingPreDraftForSubjectParams{
-				StoreID: in.StoreID, Operation: task.opName, SubjectID: task.subject.ID.String(),
+				StoreID: in.StoreID, Operation: task.opName, SubjectID: task.subject.ID,
 			})
 			return err
 		}); err != nil {

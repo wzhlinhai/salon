@@ -93,6 +93,15 @@ func TestLateArrivalScanDedupesDraftAndReminder(t *testing.T) {
 			t.Fatalf("after cancel reminder still active: %+v", row)
 		}
 	}
+	// 取消后原草稿被标记过期，不再出现在待确认列表（#725：状态变化后草稿失效）。
+	pendingAfterCancel := inTenant(t, shop, func(q *dbgen.Queries) ([]dbgen.AiDraft, error) {
+		return q.ListPendingDrafts(ctx, dbgen.ListPendingDraftsParams{StoreID: shop.Res.StoreID, Now: testTS(now.Add(2 * time.Hour))})
+	})
+	for _, d := range pendingAfterCancel {
+		if d.Operation == "mark_no_show" {
+			t.Fatalf("cancelled appointment still has pending mark_no_show draft: %+v", d)
+		}
+	}
 	// 再扫一次也不产生新提醒或新草稿。
 	emitStorePeriodic(t, shop, now.Add(time.Hour), storeai.LateArrivalScan, "late_scan_after_cancel:"+uuid.NewString(), storeai.Subject{Kind: storeai.LateArrivalScan, ID: shop.Res.StoreID})
 	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return now.Add(time.Hour) }, runner.Run, nil)

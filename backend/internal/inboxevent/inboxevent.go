@@ -239,6 +239,10 @@ func ResolveSubject(ctx context.Context, q *dbgen.Queries, now time.Time, storeI
 	if err := WithdrawReminders(ctx, q, now, storeID, subject); err != nil {
 		return err
 	}
+	// 对象状态变化（预约到店/取消、券撤销等）后挂在该对象提醒下仍待确认的草稿失效，不再出现在待确认列表（#725）。
+	if _, err := q.ExpirePendingDraftsForSubject(ctx, dbgen.ExpirePendingDraftsForSubjectParams{StoreID: storeID, SubjectKind: subject.Kind, SubjectID: subject.ID}); err != nil {
+		return err
+	}
 	inbox, err := EnsureInbox(ctx, q, storeID, nil)
 	if err != nil {
 		return err

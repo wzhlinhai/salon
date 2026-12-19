@@ -199,6 +199,28 @@ func (q *Queries) DraftEvents(ctx context.Context, arg DraftEventsParams) ([]AiD
 	return items, nil
 }
 
+const expirePendingDraftsForSubject = `-- name: ExpirePendingDraftsForSubject :execrows
+UPDATE ai_drafts d SET status = 'expired'
+FROM ai_outbox o
+WHERE d.reminder_id = o.id AND d.store_id = $1 AND d.status = 'pending'
+  AND o.subject_kind = $2 AND o.subject_id = $3
+`
+
+type ExpirePendingDraftsForSubjectParams struct {
+	StoreID     uuid.UUID
+	SubjectKind string
+	SubjectID   uuid.UUID
+}
+
+// 对象状态变化（预约取消/到店等）后，把挂在该对象提醒下仍待确认的草稿标为过期（#725）。
+func (q *Queries) ExpirePendingDraftsForSubject(ctx context.Context, arg ExpirePendingDraftsForSubjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, expirePendingDraftsForSubject, arg.StoreID, arg.SubjectKind, arg.SubjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getDraft = `-- name: GetDraft :one
 SELECT id, tenant_id, store_id, initiator, operation, utterance, params, original_params, summary, status, business_date, expires_at, created_at, decided_at, decided_by, reject_reason, version, reminder_id, result, reject_by_ai FROM ai_drafts WHERE store_id=$1 AND id=$2
 `
@@ -240,14 +262,14 @@ const hasPendingPreDraftForSubject = `-- name: HasPendingPreDraftForSubject :one
 SELECT EXISTS (
   SELECT 1 FROM ai_drafts
   WHERE store_id = $1 AND status = 'pending' AND operation = $2
-    AND params->>'id' = $3::text
+    AND (params->>'id')::uuid = $3::uuid
 ) AS exists
 `
 
 type HasPendingPreDraftForSubjectParams struct {
 	StoreID   uuid.UUID
 	Operation string
-	SubjectID string
+	SubjectID uuid.UUID
 }
 
 // 同一门店、同一对象（预约）、同一操作是否已有待确认草稿：按 params 里的 id（对象编号）和 operation 判，不限于当前提醒（#725）。
