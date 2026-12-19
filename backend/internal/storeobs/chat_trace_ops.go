@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"context"
@@ -268,4 +268,11 @@ func countToolCalls(steps []AIChatTraceStep) (calls, failed int) {
 		}
 	}
 	return calls, failed
+}
+
+// RegisterOps 声明原 storeai 的两个可观测只读操作：技能使用统计（ai_skill_stats）与员工对话调用过程（list_ai_chat_turns/get_ai_chat_turn）；
+// 操作名、权限、AI 可见性、行为均与搬运前一致（#716），由 storeai.RegisterRuns 调用。
+func RegisterOps(r *ops.Registry) {
+	registerSkillStats(r)
+	registerChatTrace(r)
 }

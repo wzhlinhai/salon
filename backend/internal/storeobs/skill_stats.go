@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"context"

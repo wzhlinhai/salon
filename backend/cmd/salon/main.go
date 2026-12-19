@@ -73,6 +73,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 	"github.com/wzhlinhai/salon/backend/internal/wechat"
 	"github.com/wzhlinhai/salon/backend/internal/wechat/fakewechat"
@@ -405,7 +406,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 		return err
 	}
 	if onlineEval != nil {
-		runner.OnlineEval = onlineEval
+		if runner.Observer == nil {
+			runner.Observer = &storeobs.Observer{Logger: slog.Default()}
+		}
+		runner.Observer.OnlineEval = onlineEval
 		onlineEval.Start()
 		slog.Info("ai online eval", "enabled", true)
 	}
@@ -609,10 +613,15 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	if err != nil {
 		return nil, err
 	}
+	// #716：可观测（告警 Webhook 等）经 storeobs.Observer 接入，Runner 上只有一个 Observer 字段。
+	var observer *storeobs.Observer
+	if alertWebhook != nil {
+		observer = &storeobs.Observer{AlertWebhook: alertWebhook, Logger: slog.Default()}
+	}
 	return &storeai.Runner{
 		Registry: registry, Model: model, Logger: slog.Default(),
 		Compaction: compaction, MCP: mcp, Analysis: analysisExecutor(getenv),
-		ConstraintsOff: constraintsOff, AlertWebhook: alertWebhook,
+		ConstraintsOff: constraintsOff, Observer: observer,
 	}, nil
 }
 

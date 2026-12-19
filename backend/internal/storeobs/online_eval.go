@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"bytes"
@@ -763,7 +763,8 @@ func normalizeOnlineEvalSource(source string) string {
 	}
 }
 
-func traceIDFromContext(ctx context.Context) string {
+// TraceIDFromContext 返回 ctx 里当前 span 的 TraceID；没有则空串（在线评测关联用；storeai 的对话/runs 回调用它填 TraceID）。
+func TraceIDFromContext(ctx context.Context) string {
 	sc := trace.SpanContextFromContext(ctx)
 	if !sc.IsValid() {
 		return ""
@@ -771,44 +772,4 @@ func traceIDFromContext(ctx context.Context) string {
 	return sc.TraceID().String()
 }
 
-// chatTraceWithOnlineEval 复用原有对话追踪写入，并在轮次结束时非阻塞触发在线抽样评测。
-func (r *Runner) chatTraceWithOnlineEval(ctx context.Context, in RunInput, conversationID uuid.UUID) ai.TraceFunc {
-	base := r.chatTrace(in, conversationID)
-	traceID := traceIDFromContext(ctx)
-	return func(traceCtx context.Context, messages []ai.Message, runErr error) {
-		base(traceCtx, messages, runErr)
-		if r.OnlineEval == nil {
-			return
-		}
-		r.OnlineEval.SampleAndEnqueue(OnlineEvalJob{
-			TenantID:      in.TenantID,
-			StoreID:       in.StoreID,
-			Now:           in.Now,
-			TraceID:       traceID,
-			Source:        OnlineEvalSourceChat,
-			Messages:      messages,
-			ContextWindow: r.Compaction.Window,
-		})
-	}
-}
-
-// enqueueOnlineEvalRun 在后台运行（store_run / staff_run）结束后非阻塞触发在线抽样评测。
-func (r *Runner) enqueueOnlineEvalRun(ctx context.Context, in RunInput, storeRun bool, businessDate time.Time, messages []ai.Message) {
-	if r.OnlineEval == nil {
-		return
-	}
-	source := OnlineEvalSourceStaffRun
-	if storeRun {
-		source = OnlineEvalSourceStoreRun
-	}
-	r.OnlineEval.SampleAndEnqueue(OnlineEvalJob{
-		TenantID:      in.TenantID,
-		StoreID:       in.StoreID,
-		BusinessDate:  businessDate,
-		Now:           in.Now,
-		TraceID:       traceIDFromContext(ctx),
-		Source:        source,
-		Messages:      messages,
-		ContextWindow: r.Compaction.Window,
-	})
-}
+func traceIDFromContext(ctx context.Context) string { return TraceIDFromContext(ctx) }

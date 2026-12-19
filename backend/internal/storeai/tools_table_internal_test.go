@@ -10,6 +10,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // #711 表驱动核对：运行种类 × 内置工具，断言「可见 ⇔ 可执行」以及属性与改前一致。
@@ -198,6 +199,20 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 }
 
 // 汇总运行的两个工具是它自己的定义（send_digest/finish 描述与员工不同）；finish 在表里只声明一次但两处同定义名。
+// storeobs 的评测用例校验（LoadClassifierSuite）自带的分类器工具名集合必须与 #711 工具能力表 classifier 属性一致（防两处漂移）。
+func TestEvalClassifierToolsMatchToolTable(t *testing.T) {
+	want := builtinClassifierToolNames()
+	got := storeobs.EvalClassifierToolNames()
+	if len(got) != len(want) {
+		t.Fatalf("storeobs eval classifier tools = %v, want %v", got, want)
+	}
+	for name := range want {
+		if !got[name] {
+			t.Errorf("storeobs eval cases missing classifier tool %s", name)
+		}
+	}
+}
+
 func TestDigestToolListUnchanged(t *testing.T) {
 	if len(digestRunTools) != 2 || digestRunTools[0].Name != "send_digest" || digestRunTools[1].Name != "finish" || digestRunTools[0].Description == finishRunTool.Description {
 		t.Fatalf("digest tools = %+v", digestRunTools)

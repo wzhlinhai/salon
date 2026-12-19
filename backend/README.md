@@ -940,7 +940,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 ## 门店 AI
 
-`internal/storeai` 是门店 AI always-on 骨架（ADR-0015）：B1 步接了模型、工具、核销事件和转交，B2 步接了分类器和两套评测。门店一个收件箱，每位员工一个；同一个收件箱同一时刻只有一个 worker。业务事件、定时器、交办、发件箱都只传编号和结构化字段，不传自由文字。
+`internal/storeai` 是门店 AI always-on 骨架（ADR-0015）：B1 步接了模型、工具、核销事件和转交，B2 步接了分类器和两套评测。可观测与评测（在线抽样评测 `online_eval.go`、抽样 `eval_sampling.go`、AI 告警 `alerts.go`/`alert_webhook.go`/`trend_alerts.go`、评测用例集 `eval_cases.go`/`testdata/*.json`、技能使用统计 `skill_stats.go` 与对话调用过程 `chat_trace_ops.go`）在 `internal/storeobs`（#716）：它不 import `storeai`，核心运行只把消息/事务经 `Runner.Observer`（`*storeobs.Observer`，含 `OnlineEval`、`AlertWebhook`、`KnownTools`、`Logger`）和运行结果回调交过去；`Runner` 上不再挂原来 5 个可观测方法的旧实现（`enqueueOnlineEvalRun`、`sampleEvalCasesSafely` 已删；`runAIAlerts`、`chatTraceWithOnlineEval`、`alertToolCatalogue` 三个名字只作为 `storeai/observability_bridge.go` 的薄接入保留）。告警的工具目录仍来自 #711 的 `builtinTools` 能力表（`storeai.alertToolCatalogue` 把名单作为 `AlertCheckInput.KnownTools` 传入）。`storeai` 保留旧导出名的别名（`storeobs_compat.go`），操作名、权限、行为不变。门店一个收件箱，每位员工一个；同一个收件箱同一时刻只有一个 worker。业务事件、定时器、交办、发件箱都只传编号和结构化字段，不传自由文字。
 
 订单、预约、团购、售后、收款这五个业务包投递收件箱事件只依赖窄的 `internal/inboxevent` 接缝（`Subject`、`Emit`、`EnsureInbox`、`ResolveSubject`、`EmitCouponUnlinked` 和共用的事件/对象常量），生产代码不再 import `storeai`；事件写入、撤回提醒和取消跟进仍在业务操作的原有事务里完成。`storeai` 的 `Runner.runtimeFor` 按顺序从 `runtimeHandler` 列表（员工对话、夜间整理、AI 告警、主动扫描、门店/员工通用运行）选出唯一一套运行，追踪名和真正执行都取同一个 handler；新增运行只需在列表中注册，不在 `Run` 和 `traceAgent` 里各写一次分支。
 
@@ -1134,7 +1134,7 @@ worker 按 subject 把同一会话的事件分成一组，一组一次运行，�
 
 ### AI 告警（#638）
 
-门店 AI 自己的健康指标有一项越线，老板就收到一条提醒，不用等自己去翻「AI 用量」和「AI 运行记录」。代码在 `internal/storeai/alerts.go`，**纯代码读数据，不调模型，不改业务数据**；每项阈值都是该文件顶部带理由注释的常量，按门店算。
+门店 AI 自己的健康指标有一项越线，老板就收到一条提醒，不用等自己去翻「AI 用量」和「AI 运行记录」。代码在 `internal/storeobs/alerts.go`（#716 从 `internal/storeai/alerts.go` 搬入；`storeai` 的告警运行只经 `Observer.RunAlertCheck` 回调，工具目录仍取自 `storeai` 的 #711 工具能力表），**纯代码读数据，不调模型，不改业务数据**；每项阈值都是该文件顶部带理由注释的常量，按门店算。
 
 - 频率：门店收件箱每小时一个周期定时器（`periodic_key=ai_alert_check`，`repeat=hourly`，迁移 00103 放宽了 `ai_timers.repeat`；每轮 `alignAIAlertTimer` 对齐到下一个整点，`nextPeriodic` 的 `hourly` 按整小时推）。到点的 `periodic_due` 事件带门店对象（`subject_kind=ai_alert_check`，编号是门店编号，由 `runScheduler` 加），所以每个门店固定落在**同一个会话**里：每小时的结果（一句话，写新增、仍在、恢复了哪些指标）追加进去、会话保持打开，只留最近 48 条；运行记录页每店只多这一条，不是每小时一条。事件仍单独成组（`groupEvents` 按对象分组，组里只有告警检查事件），`followUpGroup` 对它返回 false，不接排队输入（`TakeFollowUpEvents` 的无对象分支也排除 `ai_alert_check`），`Runner.Run` 在查模型之前就转给 `runAIAlerts`，没配模型也照常查。检查不是 AI 做事的一次运行：不进夜间整理的输入（`ListNightlyRunSessions` 排除）、不进技能使用统计（`ListAISkillRuns` 按 `subject_kind` 排除）、不记每天的结束原因（`saveGroup`、`failGroup` 跳过 `recordRunEnd`），失败也不触发「AI 没办成」提醒（`recordFailures` 跳过），也不算进下面的「运行失败」（`AlertFailedEvents` 排除它自己的事件），只在运行记录里看。
 - 去重：状态存 `ai_alert_states(tenant_id, store_id, metric, active, episode, changed_at)`，RLS 同其他业务表，`UNIQUE(store_id, metric)`。指标这次超阈值：没有状态或上次已恢复就记为新一次告警（`episode` 加 1）、给本店每位在职老板写一条 `tier=now` 的提醒（`subject_kind=ai_alert`，对象编号由门店、指标和 `episode` 算出，同一次告警同一位老板只一条）；仍然超阈值不再提醒；这次没超、状态还在告警的置为恢复，之后再超就是下一次告警，再提醒一次。状态和提醒在同一个门店事务里提交。
@@ -1291,7 +1291,7 @@ go run ./cmd/aieval rescore /tmp/ai-eval-before.json --out /tmp/ai-eval-rescored
 
 **线上自动打分不在这里做**：工具报错率、草稿被拒比例已由 #638 的 AI 告警（`ai_alert_check`）按天算并提醒老板，这里不重复。
 
-**抽样（不调模型，只读业务数据）。** 代码在 `internal/storeai/eval_sampling.go`，挂在每小时一次的告警检查后面（`runAIAlerts` 末尾的 `sampleEvalCasesSafely`，不另设定时器，出错只记日志不影响告警）。每个营业日结束后抽一次：`ai_eval_sample_days` 记已抽过的营业日（当天没有有料记录也记），服务停了几天会补抽，最多补到员工对话调用过程的保留期（7 天）。
+**抽样（不调模型，只读业务数据）。** 代码在 `internal/storeobs/eval_sampling.go`（#716 从 `storeai` 搬入），挂在每小时一次的告警检查后面（`Observer.RunAlertCheck` 末尾的 `sampleEvalCasesSafely`，不另设定时器，出错只记日志不影响告警）。每个营业日结束后抽一次：`ai_eval_sample_days` 记已抽过的营业日（当天没有有料记录也记），服务停了几天会补抽，最多补到员工对话调用过程的保留期（7 天）。
 - 来源：当天的员工对话轮次（`ai_chat_traces`）和运行会话（`ai_sessions`，窗口内结束的那几次运行）。「有料」直接复用夜间整理的判定（`chatRecordHasSubstance`、`runRecordHasSubstance`），不另写一套：员工纠正或本人说话含纠正、草稿被拒、工具报错。夜间整理自己的运行、告警检查不算。
 - 信号分三类：`tool_error` 工具报错、`draft_rejected` 草稿被拒、`staff_words` 员工本人说了话（是不是纠正由审核判断）。一条来源有几种信号时取最稀少的：工具报错 > 草稿被拒 > 员工说话。
 - 挑法：每店每个营业日最多 `EvalSampleDailyMax`（6）条；同一个对话或运行会话当天只留一条；三类信号按上面的顺序轮流取，每类内从早到晚，某一类取完就从别的类取。不随机，结果只取决于当天的记录。理由：审核是人和子代理的工作量，一天 6 条、一周 40 条上下一批审得完；评测用例文件上限 80 条（现有 72 条），太多很快撑满，宁可少而新；轮流取是为了让稀少的报错和被拒不被数量多的员工说话挤掉；同一对话只取一条避免一次长对话占满名额。

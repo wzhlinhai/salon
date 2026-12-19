@@ -171,7 +171,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
 		aligners := []func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) (int64, error){
 			alignDigestTimers, alignRevisitTimer, alignPayrollPrecheckTimer, alignTrendBriefTimer,
-			alignMemoryNightlyTimers, alignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
+			alignMemoryNightlyTimers, alignAIAlertTimerCompat, alignLateArrivalTimer, alignEndOfDaySweepTimer,
 		}
 		for _, align := range aligners {
 			if _, err := align(ctx, q, storeID, now); err != nil {

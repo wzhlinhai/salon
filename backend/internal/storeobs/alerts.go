@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -37,6 +36,9 @@ const SubjectAIAlert = "ai_alert"
 
 var alertNamespace = uuid.MustParse("6f1c2c9e-3a0e-4d57-9a43-6b7d1d2f8a11")
 
+// AlertNamespace 是告警/趋势提醒对象编号的 uuid 命名空间（storeai 的趋势简报提醒沿用同一命名空间）。
+var AlertNamespace = alertNamespace
+
 // 指标阈值（按门店算，都是常量）。检查每小时一次，纯读数据、不调模型。
 const (
 	// 花费：当前营业日估算花费到每日上限设置的这两个百分比各提醒一次。80% 是还来得及处理的提前量（调上限或看谁在烧钱），
@@ -55,7 +57,7 @@ const (
 	alertFailedEventsMin    = 3
 
 	// 事件一直重试：有事件已经失败过 MaxAttempts-1 次、还在排队等最后一次，再失败就是终局，值得提前知道。
-	alertRetryAttempts = MaxAttempts - 1
+	alertRetryAttempts = 3 - 1 // 与 storeai.MaxAttempts 一致：一组事件最多尝试 3 次
 
 	// 草稿被拒：近 7 天起草不少于 10 张、被拒占一半以上才算。被拒的是人看了不要的草稿，比例高说明起草质量或理解有问题；
 	// 10 张的下限让一两张被拒不触发；AI 自己撤回的不算起草也不算被拒。
@@ -114,6 +116,9 @@ const (
 // nightlyBehindAlertNights 是夜间整理连续几晚没整理完就告警（#635）：一晚没整理完可能只是那天记录特别多，余下的下一晚接着做；
 // 连着两晚说明每天的量已经超过一晚能整理的上限、或模型连着出错，积压只会越来越多，要让店主知道。某批失败、整理失败算没整理完；只是花费用完不算（下一晚照常补）。
 const nightlyBehindAlertNights = 2
+
+// NightlyBehindAlertNights 是夜间整理连续几晚没整理完就告警的阈值（storeai 内部逻辑引用）。
+const NightlyBehindAlertNights = nightlyBehindAlertNights
 
 // alertToolName 是能进提醒正文的工具名：以字母开头、只有字母数字和几个符号、不超过 64 字（纯数字的名字可能是手机号，不进正文）。工具名是模型写的，不合规的不进正文也不单独告警。
 var (
@@ -206,32 +211,6 @@ func onlineRelevancyBreached(q dbgen.AlertOnlineQualityRow) bool {
 // onlineLoopSpikeBreached 报告滚动 7 个营业日抽样数达到下限且工具重复循环比例高于 10%。
 func onlineLoopSpikeBreached(q dbgen.AlertOnlineQualityRow) bool {
 	return q.SampledTurns >= alertOnlineMinSamples && q.LoopTurns*100 > q.SampledTurns*alertOnlineLoopMaxPct
-}
-
-// alertToolCatalogue 是工具报错告警承认的工具名：注册表里的操作、内置工具、记忆/数据分析/浏览工具和已配置的外部工具。
-// 模型自己编出来的名字不在里面，不能变成可无限新增的告警指标。
-func (r *Runner) alertToolCatalogue() map[string]bool {
-	names := map[string]bool{}
-	if r.Registry != nil {
-		for _, op := range r.Registry.Operations() {
-			names[op.Name] = true
-		}
-	}
-	// 运行时内置工具与循环/外部工具由工具能力表（builtinTools，含运行可见性/写/收尾/分类器/告警/数字回显属性）统一声明；#711。
-	for _, spec := range builtinTools {
-		if spec.alert {
-			names[spec.tool.Name] = true
-		}
-	}
-	// tool_search 另有按需起草描述（DeferredToolSearchTool，与 ToolSearchTool 同名）；只补名字。
-	names[ai.ToolSearchName] = true
-	for _, name := range []string{ai.AnalyzeDataName, aibrowse.OpenName, aibrowse.ReadName, aibrowse.ClickName, aibrowse.BackName} {
-		names[name] = true
-	}
-	for _, name := range r.MCP.Names() {
-		names[name] = true
-	}
-	return names
 }
 
 // judgeAlerts 把读到的数据按阈值判断成超阈值的指标，按指标名排序；正文只有指标名、数字和去哪里看，没有顾客姓名、手机号。
@@ -508,37 +487,58 @@ func alignAIAlertTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 	})
 }
 
-// runAIAlerts 是 AI 告警检查事件的运行：纯代码读指标、对照状态、写提醒，不调模型；
+// AlignAIAlertTimer 对齐一家门店的 AI 告警检查定时器到下一个整点（#716：storeai 每轮定时器的回调）。
+func AlignAIAlertTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
+	return alignAIAlertTimer(ctx, q, storeID, now)
+}
+
+// RunAlertCheck 是 AI 告警检查事件的运行：纯代码读指标、对照状态、写提醒，不调模型；
 // 结果是一句话（新增、仍在、恢复了哪些指标），在运行记录里点开能看到这一小时查出了什么。
-func (r *Runner) runAIAlerts(ctx context.Context, in RunInput) (RunResult, error) {
+// storeai 的运行回调把这次运行的数据交进来（#716）；告警事务提交后推 Webhook，并顺手抽样待审评测用例。
+func (o *Observer) RunAlertCheck(ctx context.Context, in AlertCheckInput) (AlertCheckResult, error) {
 	if !allAIAlertEvents(in.Events) {
-		return RunResult{}, fmt.Errorf("store ai: alert check and other events must run separately")
+		return AlertCheckResult{}, fmt.Errorf("store ai: alert check and other events must run separately")
 	}
 	var report alertReport
 	directActions, directUndone, err := readDirectActionAlertCounts(ctx, in.ReadTx, in.StoreID, in.Now)
 	if err != nil {
-		return RunResult{}, err
+		return AlertCheckResult{}, err
+	}
+	knownTools := in.KnownTools
+	if knownTools == nil && o != nil && o.KnownTools != nil {
+		knownTools = o.KnownTools()
 	}
 	err = in.Tx(ctx, func(q *dbgen.Queries) error {
-		counts, err := readAlertCounts(ctx, q, r.Limit, in.StoreID, in.Now)
+		counts, err := readAlertCounts(ctx, q, in.Limit, in.StoreID, in.Now)
 		if err != nil {
 			return err
 		}
 		counts.directActions, counts.directUndone = directActions, directUndone
-		counts.knownTools = r.alertToolCatalogue()
+		counts.knownTools = knownTools
 		report, err = applyAlerts(ctx, q, in.Now, in.TenantID, in.StoreID, judgeAlerts(counts))
 		return err
 	})
 	if err != nil {
-		return RunResult{}, err
+		return AlertCheckResult{}, err
 	}
-	r.AlertWebhook.deliverTransitions(ctx, in.Now, in.TenantID, in.StoreID, report.transitions)
-	r.sampleEvalCasesSafely(ctx, in) // 工单 #637：营业日结束后抽样线上记录做待审评测用例，同样不调模型
-	return alertCheckResult(in.Session.Messages, report.summary())
+	if o != nil {
+		o.AlertWebhook.deliverTransitions(ctx, in.Now, in.TenantID, in.StoreID, report.transitions)
+	}
+	// 抽样（#637）随告警检查总是跑（Observer 未配置也要抽样；nil 接收者只记日志到 slog.Default）；Webhook 未配置时是 nil 安全的空操作。
+	o.sampleEvalCasesSafely(ctx, in)
+	messages, err := alertCheckMessages(in.SessionMessages, report.summary())
+	if err != nil {
+		return AlertCheckResult{}, err
+	}
+	return AlertCheckResult{Messages: messages, Status: "active"}, nil
 }
 
-// alertCheckResult 把这一小时的检查结果追加到会话已有的结果后面（只留最近 alertHistoryMax 条），会话保持打开，下一小时接着用。
-func alertCheckResult(previous json.RawMessage, summary string) (RunResult, error) {
+// alertCheckMessages 把这一小时的检查结果追加到会话已有的结果后面（只留最近 alertHistoryMax 条），会话保持打开，下一小时接着用。
+func AlertCheckMessages(previous json.RawMessage, summary string) (json.RawMessage, error) {
+	return alertCheckMessages(previous, summary)
+}
+
+func alertCheckMessages(previous json.RawMessage, summary string) (json.RawMessage, error) {
 	var messages []ai.Message
 	if len(bytes.TrimSpace(previous)) > 0 {
 		if err := json.Unmarshal(previous, &messages); err != nil {
@@ -551,7 +551,10 @@ func alertCheckResult(previous json.RawMessage, summary string) (RunResult, erro
 	}
 	raw, err := json.Marshal(messages)
 	if err != nil {
-		return RunResult{}, err
+		return nil, err
 	}
-	return RunResult{Messages: raw, Status: "active"}, nil
+	return raw, nil
 }
+
+// IsAlertCheckEvent 报告一条收件箱事件是不是 AI 告警检查的周期事件（周期 key=AIAlertCheck）；storeai 调度识别用。
+func IsAlertCheckEvent(event dbgen.AiInboxEvent) bool { return aiAlertEvent(event) }

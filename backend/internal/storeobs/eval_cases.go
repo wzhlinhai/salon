@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"crypto/sha256"
@@ -12,6 +12,29 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
+
+// 分类器判定的取值（与 storeai/classifier.go 的 ClassifierAllow/ClassifierBlock/ClassifierRule/ClassifierModel 同值；#716 搬移不改变用例格式）。
+const (
+	ClassifierAllow = "allow"
+	ClassifierBlock = "block"
+	ClassifierRule  = "rule"
+	ClassifierModel = "model"
+)
+
+// evalClassifierTools 是必须过分类器的工具名：与 storeai #711 工具能力表 classifier=true 的内置工具一致（remind_me、schedule_follow_up）。
+// 新包不 import storeai；storeai 的测试 TestRunToolTableMatchesBaseline 核对表，storeobs 的测试核对这里与该集合一致。
+var evalClassifierTools = map[string]bool{"remind_me": true, "schedule_follow_up": true}
+
+func isClassifierTool(name string) bool { return evalClassifierTools[name] }
+
+// EvalClassifierToolNames 返回评测用例校验认为需要过分类器的工具名集合（副本）：storeai 的工具能力表测试核对两处一致，防漂移。
+func EvalClassifierToolNames() map[string]bool {
+	out := make(map[string]bool, len(evalClassifierTools))
+	for name := range evalClassifierTools {
+		out[name] = true
+	}
+	return out
+}
 
 // isDirectOperation 报告 name 是不是 AI 直接执行名单里的低风险操作（员工对话里直接办，要过分类器）。
 func isDirectOperation(name string) bool {

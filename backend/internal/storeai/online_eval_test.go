@@ -23,6 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 func shutdownOnlineEval(t *testing.T, ev *storeai.OnlineEvaluator) {
@@ -34,81 +35,7 @@ func shutdownOnlineEval(t *testing.T, ev *storeai.OnlineEvaluator) {
 	}
 }
 
-func TestOnlineEvalConfigFromEnv(t *testing.T) {
-	// 默认全部关闭。
-	cfg, err := storeai.OnlineEvalConfigFromEnv(func(string) string { return "" })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Enabled() || cfg.SampleRate != 0 || cfg.DailyCap != 100 || cfg.JudgeEnabled || cfg.JudgeModel != "" {
-		t.Fatalf("default cfg = %+v", cfg)
-	}
-
-	// 合法开启配置。
-	env := map[string]string{
-		storeai.AIOnlineEvalSampleRateEnv:   "0.10",
-		storeai.AIOnlineEvalDailyCapEnv:     "50",
-		storeai.AIOnlineEvalJudgeEnabledEnv: "on",
-		storeai.AIOnlineEvalJudgeModelEnv:   "deepseek-judge",
-	}
-	cfg, err = storeai.OnlineEvalConfigFromEnv(func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.Enabled() || math.Abs(cfg.SampleRate-0.10) > 1e-9 || cfg.DailyCap != 50 || !cfg.JudgeEnabled || cfg.JudgeModel != "deepseek-judge" {
-		t.Fatalf("parsed cfg = %+v", cfg)
-	}
-
-	// 非法配置均报错。
-	badCases := []map[string]string{
-		{storeai.AIOnlineEvalSampleRateEnv: "-0.1"},
-		{storeai.AIOnlineEvalSampleRateEnv: "1.5"},
-		{storeai.AIOnlineEvalSampleRateEnv: "abc"},
-		{storeai.AIOnlineEvalDailyCapEnv: "-1"},
-		{storeai.AIOnlineEvalDailyCapEnv: "ten"},
-		{storeai.AIOnlineEvalJudgeEnabledEnv: "yes"},
-	}
-	for _, bc := range badCases {
-		if _, err := storeai.OnlineEvalConfigFromEnv(func(k string) string { return bc[k] }); err == nil {
-			t.Fatalf("expected error for invalid env %+v", bc)
-		}
-	}
-}
-
-func TestOnlineEvalTrajectoryAnalysis(t *testing.T) {
-	msgs := []ai.Message{
-		{Role: ai.RoleUser, Content: "查一下今天预约"},
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
-			{ID: "c1", Name: "list_appointments", Arguments: `{"date":"2026-11-27","status":"confirmed"}`},
-		}},
-		{Role: ai.RoleTool, ToolCallID: "c1", Content: `{"error":"timeout"}`, Failed: true},
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
-			// 键序不同但语义相同的重复调用也应检出循环。
-			{ID: "c2", Name: "list_appointments", Arguments: `{"status": "confirmed", "date": "2026-11-27"}`},
-		}},
-		{Role: ai.RoleTool, ToolCallID: "c2", Content: `{"items":[]}`, Failed: false},
-		{Role: ai.RoleAssistant, Content: "今天暂时没有已确认的预约。"},
-	}
-	traj := storeai.AnalyzeOnlineTrajectory(msgs, 1000)
-	if traj.StepCount != 3 || traj.ToolErrorCount != 1 || !traj.LoopDetected {
-		t.Fatalf("traj = %+v, want step=3 err=1 loop=true", traj)
-	}
-	if traj.ContextUtilizationPct <= 0 || traj.ContextUtilizationPct > 100 {
-		t.Fatalf("context_utilization_pct = %v, want (0, 100]", traj.ContextUtilizationPct)
-	}
-
-	// 无重复参数调用时不误报循环。
-	noLoop := storeai.AnalyzeOnlineTrajectory([]ai.Message{
-		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
-			{ID: "c1", Name: "list_appointments", Arguments: `{"date":"2026-11-27"}`},
-			{ID: "c2", Name: "list_appointments", Arguments: `{"date":"2026-11-28"}`},
-		}},
-	}, 1000)
-	if noLoop.LoopDetected {
-		t.Fatalf("different args must not trigger loop_detected: %+v", noLoop)
-	}
-}
-
+// #716：配置解析与轨迹健康度的纯输入测试已搬到 internal/storeobs/online_eval_pure_test.go；这里保留在线评测器与 Runner 接线的连库集成测试。
 func TestOnlineEvalNonBlockingDropAndGracefulDrain(t *testing.T) {
 	shop := open(t)
 	now := at(alertDay1, 14, 0)
@@ -389,10 +316,10 @@ func TestOnlineEvalEndToEndRunnerChatHook(t *testing.T) {
 	ev.Start()
 
 	runner := &storeai.Runner{
-		Registry:   shop.Registry,
-		Model:      func() ai.Model { return model },
-		Logger:     discardLogger(),
-		OnlineEval: ev,
+		Registry: shop.Registry,
+		Model:    func() ai.Model { return model },
+		Logger:   discardLogger(),
+		Observer: &storeobs.Observer{OnlineEval: ev},
 	}
 	shop.Call(t, shop.Owner, "send_ai_message", map[string]any{"content": "今天几点关门"}, 200)
 	storeai.RunOnce(t.Context(), shop.Pool, func() time.Time { return now }, runner.Run, discardLogger())
@@ -436,7 +363,10 @@ func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := newAlertEnv(t)
-	env.runner.AlertWebhook = wh
+	if env.runner.Observer == nil {
+		env.runner.Observer = &storeai.Observer{}
+	}
+	env.runner.Observer.AlertWebhook = wh
 	storeID := env.shop.Res.StoreID
 	tenantID := env.shop.Res.TenantID
 

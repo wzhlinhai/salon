@@ -1,4 +1,4 @@
-package storeai
+package storeobs
 
 import (
 	"context"
@@ -52,7 +52,7 @@ const (
 var sampleSignals = []string{SampleSignalToolError, SampleSignalDraftRejected, SampleSignalStaffWords}
 
 // sampleTx 是在门店租户事务里执行的函数（同 RunInput.Tx）。
-type sampleTx func(ctx context.Context, fn func(q *dbgen.Queries) error) error
+type sampleTx = TxFunc
 
 // sampleCandidate 是一条有料的来源：owner 是它所属的对话或运行会话（同一营业日同一个 owner 只取一条）。
 type sampleCandidate struct {
@@ -526,10 +526,14 @@ func summarizeSample(kind string, messages []ai.Message) (question string, calls
 }
 
 // sampleEvalCasesSafely 是告警检查顺手做的抽样：出错只记日志、不让告警检查失败（抽样是辅助，不能挡住告警），下一小时再试。
-func (r *Runner) sampleEvalCasesSafely(ctx context.Context, in RunInput) {
+func (o *Observer) sampleEvalCasesSafely(ctx context.Context, in AlertCheckInput) {
+	logger := in.Logger
+	if logger == nil {
+		logger = o.logger()
+	}
 	if n, err := SampleEvalCases(ctx, in.Tx, in.TenantID, in.StoreID, in.Now); err != nil {
-		r.logger().Warn("eval sampling failed", "store", in.StoreID, "err", err)
+		logger.Warn("eval sampling failed", "store", in.StoreID, "err", err)
 	} else if n > 0 {
-		r.logger().Info("eval samples stored", "store", in.StoreID, "count", n)
+		logger.Info("eval samples stored", "store", in.StoreID, "count", n)
 	}
 }

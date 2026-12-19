@@ -19,6 +19,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
@@ -295,7 +296,7 @@ func (rc *runContext) notifyTrendBrief(ctx context.Context, q *dbgen.Queries, mo
 	if err != nil {
 		return err
 	}
-	subject := Subject{Kind: SubjectTrendBrief, ID: uuid.NewSHA1(alertNamespace, fmt.Appendf(nil, "%s/trend_brief/%s", rc.in.StoreID, trends.DateString(monday)))}
+	subject := Subject{Kind: SubjectTrendBrief, ID: uuid.NewSHA1(storeobs.AlertNamespace, fmt.Appendf(nil, "%s/trend_brief/%s", rc.in.StoreID, trends.DateString(monday)))}
 	if err := q.LockOutboxSubject(ctx, dbgen.LockOutboxSubjectParams{StoreID: rc.in.StoreID, SubjectKind: subject.Kind, SubjectID: subject.ID}); err != nil {
 		return err
 	}

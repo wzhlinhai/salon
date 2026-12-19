@@ -27,6 +27,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // runTimeoutDetail 是运行期限到了而中止时写进失败原因和老板提醒的说明。
@@ -84,10 +85,9 @@ type Runner struct {
 	ConstraintsOff ai.ConstraintsOff
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
-	// AlertWebhook 是可选的外部运维告警 Webhook 推送器（ALERT_WEBHOOK_URL）；nil 表示不推送。
-	AlertWebhook *AlertWebhook
-	// OnlineEval 是可选的异步在线抽样评测器（AI_ONLINE_EVAL_SAMPLE_RATE > 0 时启用）；nil 表示关闭。
-	OnlineEval *OnlineEvaluator
+	// Observer 是可选的可观测与评测接入点（#716：在线抽样评测、告警 Webhook、告警工具名单、日志）；nil 表示都不启用。
+	// 核心运行只经这个回调把消息/事务交给 internal/storeobs，Runner 上不再挂原 5 个可观测方法，也不再有 OnlineEval/AlertWebhook 字段。
+	Observer *storeobs.Observer
 	// nightly 是夜间整理的字节上限（#646）；零值用默认值，测试经 export_test 调小。
 	nightly nightlyLimits
 }
@@ -425,7 +425,10 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		loop.Delegate.Parent, loop.Delegate.Budget = rc.guard, rc.subRunGuard()
 	}
 	history, loopErr := loop.Run(ctx, history)
-	r.enqueueOnlineEvalRun(ctx, in, rc.kind == RunStore, rc.businessDay, history[min(rc.runStart, len(history)):])
+	if r.Observer != nil {
+		// #716：运行结果经回调交给 storeobs；消息只传本轮新增的部分（与原 enqueueOnlineEvalRun 一致）。
+		r.Observer.RunOutcome(ctx, storeobs.RunOutcome{TenantID: in.TenantID, StoreID: in.StoreID, Now: in.Now, BusinessDate: rc.businessDay, TraceID: storeobs.TraceIDFromContext(ctx), StoreRun: rc.kind == RunStore, Messages: history[min(rc.runStart, len(history)):], ContextWindow: r.Compaction.Window})
+	}
 	var limit *RunLimitError
 	switch {
 	case loopErr == nil:
