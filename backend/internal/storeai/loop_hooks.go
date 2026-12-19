@@ -58,7 +58,7 @@ func (rc *runContext) beforeTool(_ context.Context, call ai.ToolCall) (string, b
 		return text, false
 	}
 	// 重复的只读调用没有真查（返回上次的结果），不计入直接查的次数。
-	if rc.storeRun && rc.runner.Registry.IsReadTool(call.Name) {
+	if rc.kind == RunStore && rc.runner.Registry.IsReadTool(call.Name) {
 		rc.directReads++
 	}
 	key := ai.CallKey(call)

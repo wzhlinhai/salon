@@ -84,7 +84,7 @@ func (rc *runContext) couponUnlinked(ctx context.Context, id uuid.UUID) (unlinke
 // 办的过程和模型的一样走 execute，结果以事件、工具调用、工具结果的形式记进会话消息，运行记录页照常能看到。
 func (rc *runContext) settleCoupon(ctx context.Context) (RunResult, bool, error) {
 	kind := couponRuleOf(rc.in.Events)
-	if !rc.storeRun || kind == couponRuleNone || len(rc.in.Session.RunEventIds) > 0 {
+	if rc.kind != RunStore || kind == couponRuleNone || len(rc.in.Session.RunEventIds) > 0 {
 		return RunResult{}, false, nil
 	}
 	var calls []ai.ToolCall

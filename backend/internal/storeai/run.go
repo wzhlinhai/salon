@@ -96,7 +96,7 @@ type runContext struct {
 	runner      *Runner
 	in          RunInput
 	caller      ops.Caller
-	storeRun    bool
+	kind        RunKind
 	rules       settings.Rules
 	businessDay time.Time
 	memory      AlwaysMemory
@@ -226,7 +226,10 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	if model == nil {
 		return RunResult{}, ai.ErrNotConfigured
 	}
-	rc := &runContext{runner: r, in: in, storeRun: in.Inbox.StaffID == nil}
+	rc := &runContext{runner: r, in: in, kind: RunStore}
+	if in.Inbox.StaffID != nil {
+		rc.kind = RunEmployee
+	}
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		day, rules, err := settings.CurrentRules(ctx, q, in.StoreID, in.Now)
 		if err != nil {
@@ -237,7 +240,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		if err != nil {
 			return err
 		}
-		if rc.storeRun {
+		if rc.kind == RunStore {
 			rc.caller = storeCaller(in.TenantID, in.StoreID)
 			rc.revisitIdle = onlyRevisitEvents(in.Events) && rules.AIRevisitPerStaff() == 0
 			return nil
@@ -272,13 +275,14 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 				return err
 			}
 			rc.digest = content
+			rc.kind = RunDigest
 			break
 		}
 		return nil
 	}); err != nil {
 		return RunResult{}, err
 	}
-	if rc.digestIdle || rc.revisitIdle || (rc.digest != nil && rc.digest.Empty()) {
+	if rc.digestIdle || rc.revisitIdle || (rc.kind == RunDigest && rc.digest.Empty()) {
 		// 停用员工的汇总事件、没有内容的汇总、每人 0 位的回访清单事件：直接结束，不调模型。
 		return RunResult{Messages: in.Session.Messages, Status: "closed"}, nil
 	}
@@ -297,7 +301,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	// history 是整段会话（含压缩记录），原文一条不删；每次调模型前由 modelContext 组成发给模型的上下文。
 	var history []ai.Message
 	var system ai.Message
-	if rc.digest != nil {
+	if rc.kind == RunDigest {
 		payload, err := digestUserPayload(rc.digest)
 		if err != nil {
 			return RunResult{}, err
@@ -316,13 +320,13 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			rc.runStart = len(history)
 		}
 	}
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		rc.events = in.Events
 	}
-	if len(rc.events) == 0 && rc.digest == nil {
+	if len(rc.events) == 0 && rc.kind != RunDigest {
 		return RunResult{Messages: in.Session.Messages, Status: in.Session.Status}, nil
 	}
-	if rc.digest == nil {
+	if rc.kind != RunDigest {
 		// 接着跑：会话里记着已经接进消息的事件，它们不再重复接入；其余的照常作为一批新输入，全都已经在里面就直接从会话继续。
 		fresh := rc.events
 		if len(in.Session.RunEventIds) > 0 {
@@ -346,7 +350,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		system = ai.Message{Role: ai.RoleSystem, Content: rc.systemPrompt()}
 	}
 	// 员工运行核对提醒正文的数字；趋势简报的门店运行核对简报正文的数字（#641）。
-	if rc.digest == nil && (!rc.storeRun || hasTrendEvent(rc.events)) {
+	if rc.kind != RunDigest && (rc.kind != RunStore || hasTrendEvent(rc.events)) {
 		rc.seedNumberFacts(system.Content, history)
 	}
 	tools := rc.tools()
@@ -376,19 +380,11 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		ToolRecord:  withMetricsToolRecorder(ai.NewTxToolCallRecorder(in.Tx, logger)),
 		ToolChannel: ai.ToolChannelStoreAI,
 		ToolOutcome: func(call ai.ToolCall, result ai.ToolResult) string {
-			if result.Failed() {
-				return ai.ToolOutcomeError
-			}
-			if r.Registry.FillTool(call.Name) {
-				return ai.ClassifyToolOutcome(call.Name, result.Raw, result.Err, result.Blocked, "")
-			}
-			if r.Registry.DraftTool(call.Name) || call.Name == "compose_draft" || call.Name == "update_draft_params" {
-				return ai.ToolOutcomeDraft
-			}
-			if rc.readOnly(call.Name) {
-				return ai.ToolOutcomeRead
-			}
-			return ai.ToolOutcomeDirect
+			// #711：工具调用种类统一由 ai.ClassifyToolCall 判定。起草=注册表草稿工具（DraftTool 已含 compose_draft）或 update_draft_params；
+			// 直接=写工具/循环状态工具（非只读）；读=其余只读工具。填槽位工具在员工/门店运行里不存在（由函数内部按前缀识别）。
+			draft := r.Registry.DraftTool(call.Name) || call.Name == "update_draft_params"
+			direct := !draft && (rc.readOnly(call.Name) == false)
+			return ai.ClassifyToolCall(ai.ToolCallInput{Tool: call.Name, Raw: result.Raw, Err: result.Err, Blocked: result.Blocked, Direct: direct, Draft: draft})
 		},
 		Compaction: r.Compaction, Sleep: r.Sleep,
 		Context: modelContext, OnCompact: rc.recordCompaction,
@@ -400,7 +396,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			BeforeModel: rc.beforeModel, BeforeTool: rc.beforeTool, AfterTool: rc.afterTool, AfterRound: rc.afterRound, BeforeStop: rc.beforeStop,
 		},
 	}
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		promptEvents := len(rc.events)
 		loop.BeforeModel = func(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
 			if promptEvents != len(rc.events) {
@@ -410,10 +406,10 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			return rc.beforeModel(ctx, history)
 		}
 	}
-	if in.Checkpoint != nil && rc.digest == nil {
+	if in.Checkpoint != nil && rc.kind != RunDigest {
 		loop.Checkpoint = rc.checkpoint
 	}
-	if rc.digest == nil {
+	if rc.kind != RunDigest {
 		// 汇总运行没有 read_tool_result，超长结果照旧截断；其余运行存档，随会话一起删。
 		loop.Archive = toolArchive{tx: in.Tx, tenantID: in.TenantID, storeID: in.StoreID, sessionID: &in.Session.ID, now: in.Now}
 		// delegate 的子运行用分类器同款模型（没有就用本运行的模型），存进本会话，续跑时按调用编号找回。
@@ -422,7 +418,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			subModel = model
 		}
 		run := ai.RunKindStaff
-		if rc.storeRun {
+		if rc.kind == RunStore {
 			run = ai.RunKindStore
 		}
 		rc.verifyModel = subModel
@@ -433,7 +429,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		loop.Delegate.Parent, loop.Delegate.Budget = rc.guard, rc.subRunGuard()
 	}
 	history, loopErr := loop.Run(ctx, history)
-	r.enqueueOnlineEvalRun(ctx, in, rc.storeRun, rc.businessDay, history[min(rc.runStart, len(history)):])
+	r.enqueueOnlineEvalRun(ctx, in, rc.kind == RunStore, rc.businessDay, history[min(rc.runStart, len(history)):])
 	var limit *RunLimitError
 	switch {
 	case loopErr == nil:
@@ -452,7 +448,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	}
 	status := rc.status
 	if status == "" {
-		if rc.digest != nil {
+		if rc.kind == RunDigest {
 			status = "closed"
 		} else {
 			status = "active"
@@ -482,7 +478,7 @@ func storeCaller(tenantID, storeID uuid.UUID) ops.Caller {
 // prepareEvents 把一批事件准备成可以交给模型的样子：员工运行先滤掉不是交给本人的交办事件并取结构化事实，
 // 门店运行原样。首批事件和排队输入的事件都走它。
 func (rc *runContext) prepareEvents(ctx context.Context, q *dbgen.Queries, events []dbgen.AiInboxEvent) ([]dbgen.AiInboxEvent, map[uuid.UUID]json.RawMessage, error) {
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		return events, nil, nil
 	}
 	kept, err := filterEmployeeRequestEvents(ctx, q, rc.in.StoreID, *rc.in.Inbox.StaffID, events)
@@ -535,7 +531,7 @@ func (rc *runContext) followUp(ctx context.Context) ([]ai.Message, error) {
 		return nil, err
 	}
 	rc.status, rc.waitingFor = "", nil
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		rc.events = append(rc.events[:len(rc.events):len(rc.events)], kept...)
 	}
 	rc.fed = append(rc.fed, eventIDs(kept)...)
@@ -561,9 +557,9 @@ func (rc *runContext) checkpoint(ctx context.Context, history []ai.Message) erro
 // runKind 是这次运行在模型调用记录里的种类。
 func (rc *runContext) runKind() string {
 	switch {
-	case rc.storeRun:
+	case rc.kind == RunStore:
 		return ai.RunKindStore
-	case rc.digest != nil:
+	case rc.kind == RunDigest:
 		return ai.RunKindDigest
 	default:
 		return ai.RunKindStaff
@@ -572,14 +568,14 @@ func (rc *runContext) runKind() string {
 
 func (rc *runContext) tools() []ops.Tool {
 	tools := rc.runner.Registry.ReadTools(rc.caller)
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		tools = append(append(tools, memoryTools...), searchKnowledgeTool)
 		tools = append(tools, storeRunTools...)
 		tools = append(tools, rc.trendTools()...)
 		tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
 		return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
 	}
-	if rc.digest != nil {
+	if rc.kind == RunDigest {
 		return digestRunTools
 	}
 	tools = append(append(tools, memoryTools...), searchKnowledgeTool)
@@ -600,7 +596,7 @@ func (rc *runContext) tools() []ops.Tool {
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。
 func (rc *runContext) employeeDrafting() bool {
-	return !rc.storeRun && rc.digest == nil
+	return rc.kind == RunEmployee
 }
 
 // executeDraft 以本人权限调一个起草工具。起草次数上限和草稿编号的记录在循环钩子里（beforeTool、afterTool）。
@@ -640,44 +636,50 @@ func (rc *runContext) attachDrafts(ctx context.Context, q *dbgen.Queries) error 
 }
 
 func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawMessage, error) {
+	// #711：内置工具的可见性与可执行性从同一张 builtinTools 表来：运行种类不匹配（或趋势事件不在本批）的内置工具一律不可执行。
+	if _, ok := builtinSpec(name); ok {
+		if !rc.builtinToolVisible(name) {
+			return nil, ops.Rule("工具不存在或不可用：" + name)
+		}
+	}
 	switch name {
 	case "finish":
 		return rc.finish(args)
 	case planUpdateName:
-		if rc.digest == nil {
+		if rc.kind != RunDigest {
 			return planUpdate(args)
 		}
 	case "schedule_follow_up", "create_request", "hand_over", "cancel_request":
-		if rc.storeRun {
+		if rc.kind == RunStore {
 			return rc.executeStore(ctx, name, args)
 		}
 	case "assign_revisit":
-		if rc.storeRun {
+		if rc.kind == RunStore {
 			return rc.assignRevisit(ctx, args)
 		}
 	case "save_trend_brief":
 		// 只在带趋势简报事件的门店运行里能用：别的运行里这个工具不在工具表，模型凭空调也不行。
-		if !rc.storeRun || !hasTrendEvent(rc.events) {
+		if rc.kind != RunStore || !hasTrendEvent(rc.events) {
 			return nil, ops.Rule("工具不存在或不可用：" + name)
 		}
 		return rc.saveTrendBrief(ctx, args)
 	case "add_trend_keywords", "add_trend_accounts":
-		if rc.storeRun {
+		if rc.kind == RunStore {
 			if !hasTrendDraftEvent(rc.events) {
 				return nil, ops.Rule("工具不存在或不可用：" + name)
 			}
 			return rc.draftTrendList(ctx, name, args)
 		}
 	case "remind_me":
-		if !rc.storeRun && rc.digest == nil {
+		if rc.kind == RunEmployee {
 			return rc.executeEmployee(ctx, name, args)
 		}
 	case "send_digest":
-		if !rc.storeRun && rc.digest != nil {
+		if rc.kind == RunDigest {
 			return rc.sendDigest(ctx, args)
 		}
 	case "memory_list", "memory_read", "memory_write", "memory_delete", SearchKnowledgeName:
-		if rc.digest == nil {
+		if rc.kind != RunDigest {
 			return memoryTool{tx: rc.in.Tx, inboxID: rc.in.Inbox.ID, now: rc.in.Now, eventID: runEventID(rc.in.Events)}.call(ctx, name, args)
 		}
 	}
@@ -694,7 +696,7 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 func (rc *runContext) classifierModel() ai.Model { return rc.runner.classifierModel(rc.in) }
 
 func (rc *runContext) classifyTool(ctx context.Context, in ClassifyInput) error {
-	if !classifierTools[in.Tool] {
+	if !isClassifierTool(in.Tool) {
 		return nil
 	}
 	in.TenantID, in.StoreID, in.InboxID, in.Now = rc.in.TenantID, rc.in.StoreID, rc.in.Inbox.ID, rc.in.Now
@@ -717,7 +719,7 @@ func (rc *runContext) finish(args string) (json.RawMessage, error) {
 	if err := decodeArgs(args, &in); err != nil {
 		return nil, err
 	}
-	if rc.digest != nil {
+	if rc.kind == RunDigest {
 		// 汇总运行只有一种结局：无论模型传什么，都按 closed 处理，不留下 waiting 的无主会话。
 		rc.status = "closed"
 		rc.waitingFor = nil
@@ -1399,15 +1401,6 @@ func mixedDigestEvents(events []dbgen.AiInboxEvent) bool {
 	return digest && other
 }
 
-func isWriteTool(name string) bool {
-	switch name {
-	case "schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "assign_revisit", "save_trend_brief", "add_trend_keywords", "add_trend_accounts":
-		return true
-	default:
-		return false
-	}
-}
-
 // 后台运行系统提示里逐字不变的说明。每天变的内容（营业日、门店设置数值）、记忆、每人不同的内容（员工姓名、角色）
 // 一律放在它们后面，让同一类运行的提示开头完全相同，模型服务商的前缀缓存才能命中。
 const (
@@ -1430,19 +1423,13 @@ func (rc *runContext) systemPrompt() string {
 		{Name: "daily", Layer: ai.LayerDaily, Text: daily},
 		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory) + rc.recalled},
 	}
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.FixedBlock("event_flow", storeEventPrompt(rc.events)), ai.SkillCatalogBlock(ai.RunKindStore), rc.mcp.PromptBlock()}, blocks...))
 	}
 	name := strings.TrimSpace(rc.caller.Name)
 	roles := strings.Join(rc.caller.Roles, "、")
 	person := ai.PromptBlock{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)}
 	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStaff), rc.mcp.PromptBlock()}, blocks...), person))
-}
-
-// classifierTools 是必须经过分类器才能放行的工具；以后加工具只改这一处。
-var classifierTools = map[string]bool{
-	"remind_me":          true,
-	"schedule_follow_up": true,
 }
 
 var finishRunTool = ops.Tool{

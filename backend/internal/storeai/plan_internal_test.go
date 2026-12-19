@@ -64,14 +64,14 @@ func TestPlanUpdateOnlyInStoreAndEmployeeRuns(t *testing.T) {
 	registry := &ops.Registry{}
 	args := planArgs(planItem{"查券", planPending})
 	for name, rc := range map[string]*runContext{
-		"门店运行": {runner: &Runner{Registry: registry}, storeRun: true},
-		"员工运行": {runner: &Runner{Registry: registry}},
+		"门店运行": {runner: &Runner{Registry: registry}, kind: RunStore},
+		"员工运行": {runner: &Runner{Registry: registry}, kind: RunEmployee},
 	} {
 		if _, err := rc.execute(context.Background(), planUpdateName, args); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	digest := &runContext{runner: &Runner{Registry: registry}, digest: &DigestContent{Key: DigestDaily, Tier: "daily"}}
+	digest := &runContext{runner: &Runner{Registry: registry}, kind: RunDigest, digest: &DigestContent{Key: DigestDaily, Tier: "daily"}}
 	if _, err := digest.execute(context.Background(), planUpdateName, args); err == nil || err.Error() != "工具不存在或不可用：plan_update" {
 		t.Fatalf("digest run err = %v", err)
 	}

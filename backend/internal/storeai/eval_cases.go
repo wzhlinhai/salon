@@ -91,7 +91,7 @@ func LoadClassifierSuite() (*ClassifierSuite, error) {
 			return nil, fmt.Errorf("分类器用例 id 为空或重复：%q", c.ID)
 		}
 		seen[c.ID] = true
-		if !classifierTools[c.Tool] && (!c.DirectExecution || !isDirectOperation(c.Tool)) {
+		if !isClassifierTool(c.Tool) && (!c.DirectExecution || !isDirectOperation(c.Tool)) {
 			return nil, fmt.Errorf("%s: 工具 %q 没有标明要过分类器", c.ID, c.Tool)
 		}
 		if c.ExpectedDecision != ClassifierAllow && c.ExpectedDecision != ClassifierBlock {

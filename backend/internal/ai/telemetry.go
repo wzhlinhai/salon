@@ -201,26 +201,53 @@ func ClassifySlotfillStatus(status string) (string, bool) {
 	}
 }
 
-// ClassifyToolOutcome 根据工具名、返回 JSON、错误和调用方提示归类 ai_tool_calls.outcome。
-func ClassifyToolOutcome(toolName string, raw json.RawMessage, err error, blocked bool, hint string) string {
-	if err != nil || blocked {
+// ToolCallInput 是判定一次工具调用种类的全部输入（#711）：工具名、原始结果/错误/是否被拦、此次调用是否由员工对话直接执行、
+// 是否起草工具（含填槽位/管理草稿，由调用方按自己的草稿工具集给）、以及调用方给的非填槽位结果的种类提示（如 direct）。
+type ToolCallInput struct {
+	Tool    string
+	Raw     json.RawMessage
+	Err     error
+	Blocked bool
+	Direct  bool
+	Draft   bool
+	Hint    string
+}
+
+// ClassifyToolCall 是工具调用种类（读/起草/填槽位结果/直接执行/报错…）的唯一判定函数（#711）：
+// ai 循环、员工对话、门店/员工后台运行（run.ToolOutcome）和 ai/eval 打分共用这一处，不再各自再写一份 isDraftCall/ClassifyToolOutcome 逻辑。
+// 优先级：错误/被拦 → error；填槽位工具按返回的 status 细分为 drafted/direct/choose/missing/conflict（否则 error）；
+// 直接执行（Direct 或 Hint=direct）→ direct；Hint 其他值按 normalize（如 draft/read）；Draft → draft；其余 read。
+// 填槽位工具按工具名前缀（ops.FillPrefix）或 submit_fill 认定，与 ClassifySlotfillStatus 的契约一致。
+func ClassifyToolCall(in ToolCallInput) string {
+	if in.Err != nil || in.Blocked {
 		return ToolOutcomeError
 	}
-	if strings.HasPrefix(toolName, ops.FillPrefix) || toolName == "submit_fill" {
+	if strings.HasPrefix(in.Tool, ops.FillPrefix) || in.Tool == "submit_fill" {
 		var res struct {
 			Status string `json:"status"`
 		}
-		if json.Unmarshal(raw, &res) == nil {
+		if json.Unmarshal(in.Raw, &res) == nil {
 			if outcome, ok := ClassifySlotfillStatus(res.Status); ok {
 				return outcome
 			}
 		}
 		return ToolOutcomeError
 	}
-	if hint != "" {
-		return normalizeToolOutcome(hint, true)
+	if in.Direct {
+		return ToolOutcomeDirect
+	}
+	if in.Hint != "" {
+		return normalizeToolOutcome(in.Hint, true)
+	}
+	if in.Draft {
+		return ToolOutcomeDraft
 	}
 	return ToolOutcomeRead
+}
+
+// ClassifyToolOutcome 是旧入口（只做按工具名/返回/错误/提示归类，供只给这些输入的调用方与既有测试用）；内部转给唯一判定 ClassifyToolCall。
+func ClassifyToolOutcome(toolName string, raw json.RawMessage, err error, blocked bool, hint string) string {
+	return ClassifyToolCall(ToolCallInput{Tool: toolName, Raw: raw, Err: err, Blocked: blocked, Hint: hint})
 }
 
 func normalizeToolChannel(channel, runKind string) string {

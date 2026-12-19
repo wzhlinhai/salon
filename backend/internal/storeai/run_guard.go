@@ -43,7 +43,7 @@ func (rc *runContext) endReason() string {
 func (rc *runContext) newGuard() *ai.Guard {
 	rules := rc.rules
 	cents := rules.AIBudgetStaffRunCents()
-	if rc.storeRun {
+	if rc.kind == RunStore {
 		cents = rules.AIBudgetStoreRunCents()
 	}
 	return ai.NewGuard(ai.GuardConfig{
@@ -81,14 +81,8 @@ func (rc *runContext) mutates(name string) bool {
 // endingTools 是进软收尾后还留给模型的工具：能让这次运行结束或交还给人的。
 // 门店运行 finish 和 hand_over；员工运行 finish 和 remind_me（把没办完的事写成提醒交给本人）；汇总运行 finish 和 send_digest。
 func (rc *runContext) endingTools() map[string]bool {
-	switch {
-	case rc.storeRun:
-		return map[string]bool{"finish": true, "hand_over": true}
-	case rc.digest != nil:
-		return map[string]bool{"finish": true, "send_digest": true}
-	default:
-		return map[string]bool{"finish": true, "remind_me": true}
-	}
+	// #711：收尾工具由运行内置工具表 builtinTools 的 ending 属性按运行种类得到；汇总运行自己的 finish/send_digest 也是表里的 ending。
+	return endingToolsFor(rc.kind)
 }
 
 // modelTools 是 Loop.ModelTools：进软收尾后只发收尾工具。
@@ -103,9 +97,9 @@ func (rc *runContext) modelTools(tools []ops.Tool) []ops.Tool {
 func (rc *runContext) wrapUpNotice(reason string) string {
 	how := "办完了就 finish；没办完就 hand_over 交给人，或 finish waiting 并在 waiting_for 写清卡在哪。"
 	switch {
-	case rc.digest != nil:
+	case rc.kind == RunDigest:
 		how = "已经写好的汇总发出去（send_digest），然后 finish。"
-	case !rc.storeRun:
+	case rc.kind != RunStore:
 		how = "办完了就 finish；没办完就 remind_me 给本人写清卡在哪，再 finish waiting。"
 	}
 	return ai.NoticePrefix + ai.WrapUpReasonText(reason) + "，现在收尾：不要再查新东西。" + how
@@ -113,7 +107,7 @@ func (rc *runContext) wrapUpNotice(reason string) string {
 
 // delegateHint 在门店运行直接查的次数超过设置、还没提醒过、也没进软收尾时，给出一次派子运行的提醒；只是提醒，不限次数。
 func (rc *runContext) delegateHint() (ai.Message, bool) {
-	if !rc.storeRun || rc.delegateHinted || rc.guard.Reason() != "" || rc.directReads <= rc.rules.AIDelegateHintReads() {
+	if rc.kind != RunStore || rc.delegateHinted || rc.guard.Reason() != "" || rc.directReads <= rc.rules.AIDelegateHintReads() {
 		return ai.Message{}, false
 	}
 	rc.delegateHinted = true

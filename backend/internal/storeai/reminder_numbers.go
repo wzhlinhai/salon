@@ -14,14 +14,14 @@ import (
 // maxReminderNumberRefusals 是一次运行里提醒正文因数字核对不过最多被拒绝几次；再有核对不过的正文就放行并在末尾标注。
 const maxReminderNumberRefusals = ai.MaxNumberBounces
 
-// numberEchoTools 是结果里会原样回显模型自己写的内容的工具：它们的结果不算事实。
-var numberEchoTools = map[string]bool{"remind_me": true, "finish": true, planUpdateName: true}
+// numberEchoTools（#711）改由工具能力表 builtinTools 的 numberEcho 属性统一声明：remind_me、finish、plan_update 的结果不算事实；
+// numberEchoTool(name) 是唯一查询入口。
 
 // seedNumberFacts 用系统提示和已有的会话（事件、排队输入、工具结果、压缩摘要）建立提醒正文的事实；之前的 assistant 文字不算。
 func (rc *runContext) seedNumberFacts(system string, history []ai.Message) {
 	rc.numberFacts = ai.NewNumberFacts()
 	rc.numberFacts.AddText(system)
-	rc.numberFacts.AddHistory(history, false, numberEchoTools)
+	rc.numberFacts.AddHistory(history, false, numberEchoToolsForTest())
 }
 
 // addFactNumbers 把新接进会话的事件和排队输入的数字加进事实；不是员工运行（没有事实表）时什么都不做。
@@ -33,7 +33,7 @@ func (rc *runContext) addFactNumbers(text string) {
 
 // addToolNumbers 把一次工具调用的结果文字加进事实；回显模型自己内容的工具除外。
 func (rc *runContext) addToolNumbers(tool, text string) {
-	if rc.numberFacts != nil && !numberEchoTools[tool] {
+	if rc.numberFacts != nil && !numberEchoTool(tool) {
 		rc.numberFacts.AddTool(text)
 	}
 }

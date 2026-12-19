@@ -75,25 +75,25 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 	}
 
 	invocations := map[string]struct {
-		storeRun bool
-		args     string
+		kind RunKind
+		args string
 	}{
-		"remind_me": {args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","body":"这张券还没关联单据"}`,
+		"remind_me": {kind: RunEmployee, args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","body":"这张券还没关联单据"}`,
 			SubjectCouponRedemption, subject.ID)},
-		"schedule_follow_up": {storeRun: true, args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","minutes":120}`,
+		"schedule_follow_up": {kind: RunStore, args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","minutes":120}`,
 			SubjectCouponRedemption, subject.ID)},
 	}
-	for tool := range classifierTools {
+	for tool := range builtinClassifierToolNames() {
 		if _, ok := invocations[tool]; !ok {
-			t.Fatalf("classifierTools 新增了 %q，但测试没有合法调用；请补一条并确认 handler 调用了 classifyTool", tool)
+			t.Fatalf("builtinTools 新增了分类器工具 %q，但测试没有合法调用；请补一条并确认 handler 调用了 classifyTool", tool)
 		}
 	}
 
 	for tool, invocation := range invocations {
 		t.Run(tool, func(t *testing.T) {
 			rc := &runContext{
-				runner:   &Runner{Classifier: func() ai.Model { return aitest.Const(`{"decision":"block","reason":"测试拦下"}`) }},
-				storeRun: invocation.storeRun,
+				runner: &Runner{Classifier: func() ai.Model { return aitest.Const(`{"decision":"block","reason":"测试拦下"}`) }},
+				kind:   invocation.kind,
 				caller: ops.Caller{
 					TenantID: shop.res.TenantID, StoreID: shop.res.StoreID, StaffID: shop.res.OwnerID,
 				},

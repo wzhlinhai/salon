@@ -85,7 +85,7 @@ func isRunNotice(message ai.Message) bool {
 // 两次都没法判断返回 verifyUnknownError（普通可重试错误：事件排队重试，会话检查点保留，不提醒老板）。
 // 被打回后模型不再 finish 就停下，同样按未完成交还（原因取最后一次打回的）。打回次数不跨续跑保留：续跑从 0 开始数。
 func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([]ai.Message, error) {
-	if rc.digest != nil || runDeadlineHit(ctx) {
+	if rc.kind == RunDigest || runDeadlineHit(ctx) {
 		return nil, nil
 	}
 	wrapUp := rc.guard.Reason() != ""

@@ -65,18 +65,18 @@ func defaultRules(t *testing.T, day time.Time) settings.Rules {
 func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 	cases := []struct {
 		name     string
-		storeRun bool
+		kind     RunKind
 		fixed    string
 		variable []string
 	}{
-		{"store run", true, storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "常驻甲", "常驻乙"}},
-		{"employee run", false, employeeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStaff), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "王小明", "李助理", "发型师"}},
+		{"store run", RunStore, storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "常驻甲", "常驻乙"}},
+		{"employee run", RunEmployee, employeeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStaff), []string{"2026-11-27", "2026-12-03", "记忆甲", "记忆乙", "王小明", "李助理", "发型师"}},
 	}
 	rules := defaultRules(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC))
 	for _, c := range cases {
-		a := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆甲", Core: "常驻甲"},
+		a := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆甲", Core: "常驻甲"},
 			caller: ops.Caller{Name: "王小明", Roles: []string{"发型师"}}}).systemPrompt()
-		b := (&runContext{storeRun: c.storeRun, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆乙", Core: "常驻乙"},
+		b := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆乙", Core: "常驻乙"},
 			caller: ops.Caller{Name: "李助理", Roles: []string{"助理"}}}).systemPrompt()
 		t.Run(c.name, func(t *testing.T) { assertSharedPrefix(t, c.fixed, a, b, c.variable...) })
 	}
@@ -91,7 +91,7 @@ func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 	rules := defaultRules(t, day)
 	caller := ops.Caller{Name: " 王小明 ", Roles: []string{"发型师", "助理"}}
 
-	store := (&runContext{storeRun: true, rules: rules, businessDay: day, memory: memory, caller: caller}).systemPrompt()
+	store := (&runContext{kind: RunStore, rules: rules, businessDay: day, memory: memory, caller: caller}).systemPrompt()
 	if want := storeRunFixedPrompt + ai.SkillCatalog(ai.RunKindStore) + daily + mem; store != want {
 		t.Fatalf("store run prompt = %q\nwant = %q", store, want)
 	}

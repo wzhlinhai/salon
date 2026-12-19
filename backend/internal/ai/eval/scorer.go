@@ -246,8 +246,13 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	return result
 }
 
+// isDraftCall 按 #711 的唯一工具调用种类判定（ai.ClassifyToolCall）判断是不是起草工具调用；
+// 评测只有工具名和草稿工具集（runner 把 Registry.DraftTool 与 Registry.FillTool 都放进来），没有实跑结果。
+// 对一个在草稿工具集里的 fill_* / submit_fill，线上结果种类由返回的 status 细分（drafted 是常见成功状态），这里只是问「名字算不算起草工具」，
+// 给一个 drafted 的结果让它走完同一个 ClassifyToolCall 的 fill 分支；其余工具名不受 Raw 影响。这样旧 isDraftCall 对 fill 工具返回 true 的语义不变。
 func isDraftCall(tool string, draftTools map[string]bool) bool {
-	return tool == "update_draft_params" || draftTools[tool]
+	in := ai.ToolCallInput{Tool: tool, Raw: []byte(`{"status":"drafted"}`), Draft: tool == "update_draft_params" || draftTools[tool]}
+	return ai.ClassifyToolCall(in) == ai.ToolOutcomeDraft
 }
 
 // draftExpectationFailures 判“起草了”：至少有一张草稿，且都在待确认；回答怎么措辞不算。

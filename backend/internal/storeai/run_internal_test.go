@@ -57,9 +57,9 @@ func TestExecuteValidationMessages(t *testing.T) {
 	ctx := context.Background()
 	id := uuid.New()
 	registry := &ops.Registry{}
-	store := &runContext{runner: &Runner{Registry: registry}, storeRun: true}
-	employee := &runContext{runner: &Runner{Registry: registry}}
-	digesting := &runContext{runner: &Runner{Registry: registry}, digest: &DigestContent{Key: DigestDaily, Tier: "daily"}}
+	store := &runContext{runner: &Runner{Registry: registry}, kind: RunStore}
+	employee := &runContext{runner: &Runner{Registry: registry}, kind: RunEmployee}
+	digesting := &runContext{runner: &Runner{Registry: registry}, kind: RunDigest, digest: &DigestContent{Key: DigestDaily, Tier: "daily"}}
 	cases := []struct {
 		rc   *runContext
 		name string
@@ -159,7 +159,7 @@ func TestCancelRequestCancelsItsFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := &runContext{
-		runner: &Runner{}, storeRun: true,
+		runner: &Runner{}, kind: RunStore,
 		in: RunInput{StoreID: res.StoreID, Now: now, Inbox: inbox, Tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
 			return db.InTenant(ctx, pool, res.TenantID, fn)
 		}},

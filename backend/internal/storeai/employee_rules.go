@@ -30,7 +30,7 @@ type employeeRuleAction struct {
 // 直接由代码生成脱敏提醒正文并按本人权限可选预起草（confirm_appointment、mark_no_show、link_coupon_order），
 // 省去两轮模型与分类器调用；存在歧义、草稿反馈或不支持的对象时返回 handled=false 交给模型判断。
 func (rc *runContext) settleEmployeeRequest(ctx context.Context) (RunResult, bool, error) {
-	if rc.storeRun || rc.digest != nil || len(rc.in.Session.RunEventIds) > 0 || len(rc.events) != 1 {
+	if rc.kind != RunEmployee || len(rc.in.Session.RunEventIds) > 0 || len(rc.events) != 1 {
 		return RunResult{}, false, nil
 	}
 	event := rc.events[0]

@@ -713,6 +713,8 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 提示里的「技能目录」区块（`ai.SkillCatalogBlock(run)`，`LayerFixed`，常量文字，进 `PromptTemplate` 和指纹）接在该类运行的固定说明（含员工对话的附加说明）之后、每天变的区块之前，只列本类运行适用的技能；汇总运行没有目录。`load_skill`（`ai.LoadSkillTool`）在员工对话、门店运行、员工运行的工具列表里，紧挨在 `ai.LoopTools` 之前，汇总运行没有；由 `Loop.builtinTool` 按 `Loop.Meta.RunKind` 执行，名字不存在或本类运行不适用时返回规则错误并列出可用的名字。员工对话的 `Answer.Sources` 不含 `load_skill`。员工对话固定说明里「开单前先查」和「团购开单只针对」两行挪进了 `order_checkout`、`groupbuy`；门店运行和员工运行按事件走的流程仍在固定说明里（收到事件必须照做的协议，不挪）。改了技能目录或工具列表，评测录像要按「AI 评测」重录。
 
+工具调用种类（读/起草/填槽位/直接执行/报错等）只有一个判定函数 `ai.ClassifyToolCall`（`internal/ai/telemetry.go`，输入工具名、返回 JSON、错误/是否被拦、是否直接执行、是否起草工具、提示）：ai 工具循环、员工对话、门店/员工后台运行和 `ai/eval` 打分共用它；填槽位按工具名前缀或 `submit_fill` 再用返回的 `status` 细分为 drafted/direct/choose/missing/conflict，直接执行/起草优先按调用方给的旗标，其余为读。旧名 `ai.ClassifyToolOutcome` 只是转给它；`storeai` 的运行回调不再另写 `DraftTool || compose_draft || update_draft_params` 的冗余比较（`Registry.DraftTool` 已含 `compose_draft`）。
+
 技能使用统计（#551，月度复盘用，只读不驱动 AI）：老板调 `POST /api/ops/ai_skill_stats`（`days` 默认 30 个营业日，`ai.AINone`、不给 AI、没有前端页面），按技能列加载次数、加载过它的运行数和这些运行的结局（正常结束、失败、草稿已确认、被拒绝、过期、待处理），另给没加载技能的运行作对照；门店运行和员工运行取自会话消息里成功的 `load_skill` 调用，员工对话不存工具调用，所以回答提交时在同一事务里把成功加载写进 `ai_skill_loads`（迁移 00094）。局限：失败的员工对话回答没有加载记录、只进「没加载」对照；子运行（`delegate`）里加载的不算；之前存下的老回答算「没加载」。
 
 ### AI 子运行（`delegate`，#447）
@@ -1030,7 +1032,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 ### 分类器
 
-工具是否需要过分类器，只在 `internal/storeai/run.go` 的 `classifierTools` 里标明一处；现在标了 `remind_me` 和 `schedule_follow_up`。参数解码和格式校验通过后，先做只读检查：`schedule_follow_up` 查对象在本店且未关联、未撤销；`remind_me` 再查这个对象有交给本人的 open 待办。检查不通过直接返回原来的 `ops.Rule`，不调分类器、不写判断记录。检查通过后调用 `Classify`，写业务数据的事务里保留同一检查。拦下时工具返回 `ops.Rule`「分类器没放行：<原因>。换一种做法，或者不发。」，不写业务数据；判断记录本身另起事务提交。
+工具是否需要过分类器（#711）统一由 `internal/storeai/tools_catalog.go` 的 `builtinTools` 能力表声明：每个运行内置工具在一处列出可见于哪些运行（门店 `RunStore`/员工 `RunEmployee`/汇总 `RunDigest`，由 `runContext.kind` 这个 `RunKind` 值决定工具表、收尾工具和写判定）、是否写、是否过分类器、是否收尾、是否进告警名单、是否数字回显；`classifier` 为 true 的现在有 `remind_me` 和 `schedule_follow_up`（改前 `run.go` 的 `classifierTools` 已并入表）。工具定义（描述/参数）仍各写一份，`rc.tools()` 按表给固定工具列表、`rc.execute` 用同一表放行内置工具（运行种类不符或趋势事件不在本批返回「工具不存在或不可用」），`isWriteTool`、收尾工具、告警名单、数字回显也查这张表。参数解码和格式校验通过后，先做只读检查：`schedule_follow_up` 查对象在本店且未关联、未撤销；`remind_me` 再查这个对象有交给本人的 open 待办。检查不通过直接返回原来的 `ops.Rule`，不调分类器、不写判断记录。检查通过后调用 `Classify`，写业务数据的事务里保留同一检查。拦下时工具返回 `ops.Rule`「分类器没放行：<原因>。换一种做法，或者不发。」，不写业务数据；判断记录本身另起事务提交。
 
 先跑代码规则，命中就记 `source=rule` 并拦下，不再调模型：
 

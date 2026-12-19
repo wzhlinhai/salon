@@ -428,11 +428,15 @@ func (l *Loop) recordToolCall(ctx context.Context, call ToolCall, result ToolRes
 	}
 	ok := !result.Failed()
 	errorKind := ClassifyToolError(errForClassify, result.Blocked)
-	hint := ""
+	// #711：工具调用种类的唯一判定是 ClassifyToolCall；Loop.ToolOutcome 回调返回的就是该函数的判定结果（ai 对话/门店运行各自提供 Direct/Draft 上下文），
+	// 没有回调（评测/测试）时按工具名/返回/错误自行判定（没有额外上下文）。
+	var outcome string
 	if l.ToolOutcome != nil {
-		hint = l.ToolOutcome(call, result)
+		outcome = l.ToolOutcome(call, result)
 	}
-	outcome := ClassifyToolOutcome(call.Name, result.Raw, errForClassify, result.Blocked, hint)
+	if outcome == "" {
+		outcome = ClassifyToolCall(ToolCallInput{Tool: call.Name, Raw: result.Raw, Err: errForClassify, Blocked: result.Blocked})
+	}
 	runKind := l.Meta.RunKind
 	if runKind == "" {
 		runKind = RunKindChat

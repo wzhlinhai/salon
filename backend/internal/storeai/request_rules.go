@@ -62,7 +62,7 @@ func requestRuleOf(events []dbgen.AiInboxEvent) (requestRule, bool) {
 // settleRequests 用与模型相同的交办工具一次提交整批结果，规则拒绝时回滚并留给模型判断。
 func (rc *runContext) settleRequests(ctx context.Context) (RunResult, bool, error) {
 	rule, ok := requestRuleOf(rc.in.Events)
-	if !rc.storeRun || !ok || len(rc.in.Session.RunEventIds) > 0 {
+	if rc.kind != RunStore || !ok || len(rc.in.Session.RunEventIds) > 0 {
 		return RunResult{}, false, nil
 	}
 	history, err := sessionMessages(rc.in.Session.Messages)

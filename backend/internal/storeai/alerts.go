@@ -18,7 +18,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -218,15 +217,14 @@ func (r *Runner) alertToolCatalogue() map[string]bool {
 			names[op.Name] = true
 		}
 	}
-	for _, tools := range [][]ops.Tool{
-		memoryTools, storeRunTools, employeeRunTools, digestRunTools,
-		{searchKnowledgeTool, planUpdateTool, saveTrendBriefTool, escalateToStoreTool},
-		ai.LoopTools, {ai.LoadSkillTool, ai.DelegateTool, ai.ToolSearchTool, ai.DeferredToolSearchTool},
-	} {
-		for _, tool := range tools {
-			names[tool.Name] = true
+	// 运行时内置工具与循环/外部工具由工具能力表（builtinTools，含运行可见性/写/收尾/分类器/告警/数字回显属性）统一声明；#711。
+	for _, spec := range builtinTools {
+		if spec.alert {
+			names[spec.tool.Name] = true
 		}
 	}
+	// tool_search 另有按需起草描述（DeferredToolSearchTool，与 ToolSearchTool 同名）；只补名字。
+	names[ai.ToolSearchName] = true
 	for _, name := range []string{ai.AnalyzeDataName, aibrowse.OpenName, aibrowse.ReadName, aibrowse.ClickName, aibrowse.BackName} {
 		names[name] = true
 	}

@@ -549,19 +549,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		actionsMu.Lock()
 		executed := executedCalls[call.ID]
 		actionsMu.Unlock()
-		if executed {
-			return ToolOutcomeDirect
-		}
-		if c.registry.FillTool(call.Name) {
-			return ClassifyToolOutcome(call.Name, result.Raw, result.Err, result.Blocked, "")
-		}
-		if isDraftCall(call.Name) {
-			return ToolOutcomeDraft
-		}
-		if call.Name == "memory_write" || call.Name == "memory_delete" || call.Name == planUpdateToolName || call.Name == CompactToolName {
-			return ToolOutcomeDirect
-		}
-		return ToolOutcomeRead
+		direct := executed || call.Name == "memory_write" || call.Name == "memory_delete" || call.Name == planUpdateToolName || call.Name == CompactToolName
+		return ClassifyToolCall(ToolCallInput{Tool: call.Name, Raw: result.Raw, Err: result.Err, Blocked: result.Blocked, Direct: direct, Draft: isDraftCall(call.Name)})
 	}
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
