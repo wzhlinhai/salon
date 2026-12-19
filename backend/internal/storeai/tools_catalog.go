@@ -191,15 +191,6 @@ func alertBuiltinToolNames() []string {
 	return out
 }
 
-// builtinToolNameSet 返回所有内置工具名（用于测试可见⇔可执行）。
-func builtinToolNameSet() map[string]bool {
-	out := map[string]bool{}
-	for name := range builtinByName {
-		out[name] = true
-	}
-	return out
-}
-
 // builtinToolListFor 返回某运行固定工具表里内置工具的声明顺序（测试核对可见列表用；汇总运行是 send_digest, finish）。
 func builtinToolListFor(k RunKind) []string {
 	if k == RunDigest {

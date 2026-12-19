@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"reflect"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -334,6 +335,9 @@ func sameJSON(a, b json.RawMessage) bool {
 	}
 	return reflect.DeepEqual(x, y)
 }
+
+// Now 是注册表的时钟（与写操作的 env.Now 同一来源），给不在写事务里的调用方取当前时刻。
+func (r *Registry) Now() time.Time { return r.now() }
 
 // ReadTenant 在调用者租户的只读事务里执行 fn（#727：直接执行重放时用已有记录算视图，不写任何数据）。
 func (r *Registry) ReadTenant(ctx context.Context, tenantID uuid.UUID, fn func(*dbgen.Queries) error) error {

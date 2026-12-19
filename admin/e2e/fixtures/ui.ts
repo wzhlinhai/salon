@@ -1,4 +1,4 @@
-import type { Locator, Page, Route } from '@playwright/test'
+import type { Locator, Page, Request, Route } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { hire, login, owner } from '../helpers'
 
@@ -70,6 +70,29 @@ export interface HoldOpOptions {
   afterFetch?: boolean
   reply?: { status?: number, json?: object, body?: string, contentType?: string }
   abort?: boolean | string
+}
+
+// 登录后的页面一直开着收件箱推送长连接，`waitForLoadState('networkidle')` 永远等不到；
+// 这里自己数在途请求（不算那条长连接），idle() 等它们都回来、再过一帧仍没有新请求才返回。要在触发请求的动作之前调用。
+export function trackRequests(page: Page) {
+  const pending = new Set<Request>()
+  page.on('request', (r) => {
+    if (!r.url().includes('/api/ai/inbox/stream')) pending.add(r)
+  })
+  const settled = (r: Request) => void pending.delete(r)
+  page.on('requestfinished', settled)
+  page.on('requestfailed', settled)
+  // 跳转会掐掉旧页面还在路上的请求，浏览器不一定为它们发完成或失败事件。
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) pending.clear()
+  })
+  return {
+    async idle() {
+      await expect.poll(() => [...pending].map(r => r.url())).toEqual([])
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await expect.poll(() => [...pending].map(r => r.url())).toEqual([])
+    }
+  }
 }
 
 // 扣住指定业务操作的请求或响应，由调用方决定放行时机。

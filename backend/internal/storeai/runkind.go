@@ -11,15 +11,3 @@ const (
 	RunEmployee RunKind = ai.RunKindStaff
 	RunDigest   RunKind = ai.RunKindDigest
 )
-
-// runKindName 返回记账/提示词用的运行种类字符串。
-func (k RunKind) runKindName() string {
-	switch k {
-	case RunStore:
-		return ai.RunKindStore
-	case RunDigest:
-		return ai.RunKindDigest
-	default:
-		return ai.RunKindStaff
-	}
-}

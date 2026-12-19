@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCustomer, createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
-import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pushRoute, releaseStale } from './fixtures/ui'
+import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pushRoute, releaseStale, trackRequests } from './fixtures/ui'
 import { api, apiLogin, cash, customerAction, hire, login, uniquePhone, uniqueSuffix } from './helpers'
 
 async function search(page: Page, query: string) {
@@ -170,13 +170,14 @@ test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾�
   page.on('response', (r) => {
     if (r.url().includes('/api/ops/') && r.status() === 404) notFound.push(r.url())
   })
+  const requests = trackRequests(page)
   await page.goto(`/customers/${merged.id}`)
   await expect(page.getByText('已合并到另一位顾客', { exact: true })).toBeVisible()
   await expect(page.getByTestId('customer-cards')).toHaveCount(0)
   await expect(page.getByTestId('customer-last')).toHaveCount(0)
   await expect(page.getByTestId('customer-earlier')).toHaveCount(0)
   // 等请求都回来再看，免得 404 还在路上就判过了。
-  await page.waitForLoadState('networkidle')
+  await requests.idle()
   expect(notFound).toEqual([])
   await expect(page.getByRole('button', { name: '修改资料', exact: true })).toHaveCount(0)
   await page.getByRole('link', { name: '查看保留的顾客', exact: true }).click()

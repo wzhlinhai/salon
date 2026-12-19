@@ -104,7 +104,7 @@ type Executor struct {
 	// ConversationID 和 RunID 把记录挂到对话和这一轮运行；RunID 为 nil（评测）时存库后不能按轮挂到回答上。
 	ConversationID uuid.UUID
 	RunID          *uuid.UUID
-	// Now 是当前时刻（按业务日算重放记录的撤回是否仍可点）；nil 时用 time.Now。
+	// Now 是当前时刻（按业务日算重放记录的撤回是否仍可点）；nil 时用注册表的时钟。
 	Now func() time.Time
 	// Publish 在执行提交之后把这一步推给对话的流；可以为 nil。
 	Publish func(ActionView)
@@ -243,7 +243,7 @@ func isUniqueViolation(err error) bool {
 // findExecuted 查同一运行编号、同一操作、同样参数的直接执行记录（#727 重放幂等）；找到时连同样的工具结果 JSON 和视图一起返回。
 // 只读事务，不执行任何业务写入，也不调分类器或发布流。
 func (e *Executor) findExecuted(ctx context.Context, caller ops.Caller, runID uuid.UUID, name string, args json.RawMessage) (*ActionView, json.RawMessage, bool, error) {
-	now := time.Now()
+	now := e.Registry.Now()
 	if e.Now != nil {
 		now = e.Now()
 	}
