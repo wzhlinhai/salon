@@ -113,16 +113,22 @@ func SealedThrough(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) (*t
 	return &day, nil
 }
 
+// CheckClosing 用一次读到的封账日判断任意营业日的封账闸门（只查封账的 Kind），规则与 Guard/Check 同一份；
+// 供列表一次读 SealedThrough 后对每张单的不同营业日做无查询的批量判定（#723 决定 3）。
+func CheckClosing(sealed *time.Time, day time.Time) error {
+	if sealed != nil && !day.After(*sealed) {
+		return ops.Rule("该营业日已封账（" + day.Format(time.DateOnly) + "）")
+	}
+	return nil
+}
+
 // checkClosing 是封账规则（不取锁）：营业日不晚于封账日则拒。
 func checkClosing(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day time.Time) error {
 	sealed, err := SealedThrough(ctx, q, storeID)
 	if err != nil {
 		return err
 	}
-	if sealed != nil && !day.After(*sealed) {
-		return ops.Rule("该营业日已封账（" + day.Format(time.DateOnly) + "）")
-	}
-	return nil
+	return CheckClosing(sealed, day)
 }
 
 // checkPayroll 是锁月规则（不取锁）：结算月的锁定记录存在则拒；正式当日入账和预览都用同一条未锁定规则（不查开店月下限）。

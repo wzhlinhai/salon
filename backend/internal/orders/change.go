@@ -40,6 +40,10 @@ func changeWithDay(ctx context.Context, env ops.Env, action, requiredStatus stri
 	for i, id := range ids {
 		rows[i] = locked[id]
 	}
+	before, err := views(ctx, env, rows)
+	if err != nil {
+		return nil, err
+	}
 	var guardDate time.Time
 	if guardDay != nil {
 		day, err := guardDay(ctx, env, rows)
@@ -48,24 +52,45 @@ func changeWithDay(ctx context.Context, env ops.Env, action, requiredStatus stri
 		}
 		guardDate = day
 	}
-	for i := range ids {
-		if guardDay == nil {
-			if err := checkOrderChange(ctx, env, rows[i], now); err != nil {
-				return nil, err
-			}
-		} else {
-			// 改人冲回记在当前营业日：锁单后重读的营业日可能已进入已锁的工资月（封账+锁月两闸）。
-			if err := postingguard.Guard(ctx, env.Q, env.Caller.StoreID, guardDate, postingguard.PaidStaffEdit); err != nil {
-				return nil, err
-			}
-			if err := checkEditAt(ctx, env, rows[i], guardDate); err != nil {
-				return nil, err
-			}
-		}
-	}
-	before, err := views(ctx, env, rows)
+	// 写操作与 actionsFor 共用同一判定表（orderActionAllow）：按动作查权限/窗口/本人范围/封账/锁月/售后，锁单后复查。
+	// 各 handler 的业务参数校验（如撤单原因、售后状态在锁内重读）仍在下面执行。
+	today, err := settings.BusinessDate(ctx, env.Q, env.Caller.StoreID, now)
 	if err != nil {
 		return nil, err
+	}
+	for i := range ids {
+		ruleAction, mapped := orderActionForWrite(action)
+		if !mapped {
+			// 不在单据动作表里的内部写（合并、团购券关联/取消关联）：沿用原封账规则，不看页面按钮。
+			if guardDay == nil {
+				if err := checkOrderChange(ctx, env, rows[i], now); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		facts := actionFacts{}
+		switch ruleAction {
+		case ActionVoid:
+			refunded, err := env.Q.HasApprovedRefundAftersale(ctx, dbgen.HasApprovedRefundAftersaleParams{StoreID: env.Caller.StoreID, OrderID: rows[i].ID})
+			if err != nil {
+				return nil, err
+			}
+			facts.ApprovedRefund = refunded
+		case ActionChangeStaff:
+			blocked, err := env.Q.HasBlockingAftersale(ctx, dbgen.HasBlockingAftersaleParams{StoreID: env.Caller.StoreID, OrderID: rows[i].ID})
+			if err != nil {
+				return nil, err
+			}
+			facts.BlockingAftersale = blocked
+		}
+		gateToday := today
+		if guardDay != nil && !guardDate.IsZero() {
+			gateToday = guardDate
+		}
+		if err := orderActionAllow(ctx, env.Q, env.Caller, &before[i], string(ruleAction), rows[i].BusinessDate.Time, gateToday, facts, true); err != nil {
+			return nil, err
+		}
 	}
 	if err := edit(rows); err != nil {
 		return nil, err
