@@ -356,13 +356,7 @@ func resolvePaymentRefs(
 }
 
 func cardActiveOn(c dbgen.Card, day time.Time) bool {
-	if c.Status != "active" {
-		return false
-	}
-	if c.ExpiresOn.Valid && c.ExpiresOn.Time.Before(day) {
-		return false
-	}
-	return true
+	return cards.ActiveOn(c.Status, c.ExpiresOn, day)
 }
 
 func resolveCheckoutCard(

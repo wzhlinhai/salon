@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { CustomerGlance } from '~/composables/useCustomerGlance'
+import * as checkoutUi from '~/utils/checkout'
 
 // 收银「当前单」：顾客头、项目和做的人、加项目、改价、去掉、合并同日挂单、解除团购券，下面试算和结账。
 // 选哪张单由页面调 select()；这里改了挂单（金额、项目）就发 changed，页面重读挂单列表。
@@ -10,7 +11,7 @@ type Item = components['schemas']['Item']
 type CustomerCard = components['schemas']['Card']
 
 interface PaymentRow { method: string, amount: string }
-interface CountPayment { order_item_id: string, card_id: string, amount: string, item_name: string, card_name: string }
+type CountPayment = checkoutUi.CountPayment
 
 const NONE = '__none__'
 const props = defineProps<{
@@ -396,27 +397,17 @@ const cardItems = computed(() => cards.value.filter(c => cents(c.principal) + ce
   label: `${c.card_type_name}（余额 ${c.principal} + ${c.bonus}）`,
   value: c.id
 })))
-const paymentMethods = computed(() => [
-  { label: '现金', value: 'cash' },
-  { label: '银联', value: 'unionpay' },
-  { label: '微信', value: 'wechat' },
-  { label: '支付宝', value: 'alipay' },
-  ...(can('customer.view') && cardItems.value.length && !cardCoversAll.value ? [{ label: '卡余额', value: 'card' }] : []),
-  ...(order.value && props.identifiedCustomers[order.value.customer_id] ? [{ label: '挂账', value: 'debt' }] : [])
-])
-const groupbuyTotal = computed(() => (preview.value?.payments ?? []).filter(p => p.method === 'groupbuy').reduce((sum, p) => sum + cents(p.amount), 0))
-const countTotal = computed(() => countPayments.value.reduce((sum, p) => sum + cents(p.amount), 0))
-const expectedCash = computed(() => {
-  if (!preview.value) return '0.00'
-  return money(Math.max(0, cents(preview.value.net) - groupbuyTotal.value - countTotal.value))
-})
+// #709：收款方式、默认方式、待收、次卡抵扣/可用性都不再在组件里重算。组件只接后端 preview_checkout 的结论与 checkout module。
+const paymentMethods = computed(() => checkoutUi.checkoutMethods({
+  canViewCards: can('customer.view'), cardBalanceCount: cardItems.value.length, cardCoversAll: cardCoversAll.value,
+  canDebt: !!order.value && !!props.identifiedCustomers[order.value.customer_id]
+}))
+const groupbuyTotal = computed(() => checkoutUi.groupbuyTotal(preview.value))
+const countTotal = computed(() => checkoutUi.countPaymentTotal(countPayments.value))
+// 待收只取后端结论：提交次卡抵扣后由 preview_checkout 返回 expected_cash（次卡抵扣在 runPreview 里随 count_payments 发给后端）。
+const expectedCash = computed(() => checkoutUi.expectedCash(preview.value))
 // 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则现金。只在收款区建起来时读一次，之后换卡不改已点的方式。
-const initialMethod = computed(() => {
-  const card = cards.value.find(c => c.id === selectedCardID.value)
-  const due = cents(expectedCash.value)
-  const usable = paymentMethods.value.some(m => m.value === 'card')
-  return card && usable && due > 0 && cents(card.principal) + cents(card.bonus) >= due ? 'card' : 'cash'
-})
+const initialMethod = computed(() => checkoutUi.defaultMethod({ selectedCard: cards.value.find(c => c.id === selectedCardID.value), due: expectedCash.value, methods: paymentMethods.value }))
 
 function resetCheckout() {
   invalidatePreview()
@@ -476,11 +467,10 @@ async function loadCards() {
   cards.value = (data?.items ?? []).filter(c => c.status === 'active')
 }
 
+// 次卡可用卡与可抵扣金额、剩余次数都来自后端 count_options（Card 本身不再决定哪张卡能用）。
 function countCardsFor(itemID: string) {
-  const day = order.value?.business_date || props.businessDate
-  return cards.value.filter(card => card.status === 'active'
-    && (!card.expires_on || card.expires_on >= day)
-    && card.items.some(item => item.item_id === itemID && item.paid_remaining + item.gift_remaining > 0))
+  const line = preview.value?.items.find(item => item.id === itemID)
+  return line ? checkoutUi.countOptionsForLine(preview.value, itemID) : []
 }
 
 function countPaymentFor(orderItemID: string) {
@@ -488,9 +478,7 @@ function countPaymentFor(orderItemID: string) {
 }
 
 function previewLineNet(orderItemID: string) {
-  const line = preview.value?.items.find(item => item.id === orderItemID && !item.removed_at)
-  if (!line) return ''
-  return money(Math.max(0, cents(line.price) - cents(line.discount)))
+  return preview.value?.items.find(item => item.id === orderItemID)?.item_id ? checkoutUi.countOptionAmount(preview.value, orderItemID) : ''
 }
 
 const countOpen = ref(false)
@@ -499,59 +487,53 @@ const countCardID = ref(NONE)
 const countCardOptions = computed(() => {
   const item = countTarget.value
   if (!item) return []
-  return countCardsFor(item.item_id).map((card) => {
-    const remaining = card.items.find(count => count.item_id === item.item_id)
-    return { label: `${card.card_type_name}（剩 ${(remaining?.paid_remaining ?? 0) + (remaining?.gift_remaining ?? 0)} 次）`, value: card.id }
-  })
+  return checkoutUi.countCardOptionsForLine(preview.value, item.id)
 })
 
 function countBegin(item: OrderItem) {
-  const matching = countCardsFor(item.item_id)
+  const matching = countCardsFor(item.id)
   if (!matching.length) return
   countTarget.value = item
-  countCardID.value = matching[0]!.id
+  countCardID.value = matching[0]!.card_id
   countOpen.value = true
 }
 
 function addCountPayment() {
   const item = countTarget.value
-  const card = cards.value.find(c => c.id === countCardID.value)
-  if (!item || !card) return
-  const amount = previewLineNet(item.id)
-  if (!amount || cents(amount) <= 0) {
+  if (!item || !preview.value || !countCardID.value) return
+  const payment = checkoutUi.countPaymentFromPreview(preview.value, { id: item.id, item_name: item.item_name }, countCardID.value)
+  if (!payment) {
     toast.add({ title: '试算还没完成', color: 'error' })
     return
   }
   countPayments.value = [
-    ...countPayments.value.filter(payment => payment.order_item_id !== item.id),
-    { order_item_id: item.id, card_id: card.id, amount, item_name: item.item_name, card_name: card.card_type_name }
+    ...countPayments.value.filter(p => p.order_item_id !== item.id),
+    payment
   ]
   countOpen.value = false
   countTarget.value = null
+  // 次卡抵扣改变了后端待收：重新试算（带 count_payments），保持已点收款方式。
+  void refreshPreviewForCounts()
 }
 
 function removeCountPayment(orderItemID: string) {
   cardCoversAll.value = false
   countPayments.value = countPayments.value.filter(payment => payment.order_item_id !== orderItemID)
+  void refreshPreviewForCounts()
 }
 
-// 次卡抵扣按试算回来的每行折后价重算；行没了或折后为 0 的去掉。
+// 次卡抵扣按试算返回的 count_options/新金额重算；行没了、卡不可用或折后为 0 的去掉（checkout module 纯函数）。
 function repriceCountPayments(data: components['schemas']['PreviewCheckout']) {
-  countPayments.value = countPayments.value.flatMap((payment) => {
-    const line = data.items.find(item => item.id === payment.order_item_id && !item.removed_at)
-    if (!line) return []
-    const amount = money(Math.max(0, cents(line.price) - cents(line.discount)))
-    if (cents(amount) === 0) return []
-    return [{ ...payment, amount }]
-  })
+  countPayments.value = checkoutUi.repriceCountPayments(countPayments.value, data)
 }
 
 async function runPreview(cardId: string | undefined, resetPayments: boolean) {
   const target = order.value
   if (!target || !canCollect.value) return
   if (resetPayments) cardCoversAll.value = false
+  const countPaymentsBody = countPayments.value.map(p => ({ order_item_id: p.order_item_id, card_id: p.card_id }))
   await previewAction.post(
-    () => api.POST('/api/ops/preview_checkout', { body: { order_id: target.id, card_id: cardId } }),
+    () => api.POST('/api/ops/preview_checkout', { body: { order_id: target.id, card_id: cardId, count_payments: countPaymentsBody } }),
     (data) => {
       preview.value = data
       if (resetPayments) {
@@ -571,27 +553,34 @@ const previewCheckout = () => runPreview(selectedCardID.value === NONE ? undefin
 // 只换价钱，不动已经点好的付款方式：没分开付的按新待收收全额，分开付填过金额的留着，收款区会写还差多少。
 // 待收大于 0 却还没有收款行，是刚试算完、收款区还没填上默认方式的一瞬间，不算对不上。
 const usesCardBalance = computed(() => payments.value.some(p => p.method === 'card'))
-const pricingCardID = computed(() => usesCardBalance.value && !cardCoversAll.value ? selectedCardID.value : null)
-const pricingMismatch = computed(() => !!preview.value && selectedCardID.value !== NONE
-  && (payments.value.length > 0 || cents(expectedCash.value) === 0)
-  && (preview.value.pricing_card_id ?? null) !== pricingCardID.value)
+const pricingMismatch = computed(() => checkoutUi.pricingCardMismatch({
+  preview: preview.value, selectedCardID: selectedCardID.value === NONE ? null : selectedCardID.value, cardCoversAll: cardCoversAll.value,
+  payments: payments.value, due: expectedCash.value, none: NONE
+}))
 
 watch([preview, countTotal], () => {
-  if (preview.value?.pricing_card_id && cents(expectedCash.value) === 0) cardCoversAll.value = true
+  if (checkoutUi.cardCoversAllAfterPreview({ preview: preview.value, due: expectedCash.value })) cardCoversAll.value = true
 })
 
-const repriceForPayments = () => pricingMismatch.value ? runPreview(pricingCardID.value ?? undefined, false) : Promise.resolve()
+// 按收款方式重新试算：只换价钱，不改已选收款方式；把当前次卡抵扣一起送后端算待收。
+// 下一次试算带哪张卡：与 pricingMismatch 的「期望卡」共用 module 的 requestedPricingCardID（用卡余额付款且未被抵完→选中的卡，否则不带卡按原价）。
+const pricingCardID = computed(() => checkoutUi.requestedPricingCardID({
+  selectedCardID: selectedCardID.value, cardCoversAll: cardCoversAll.value, payments: payments.value, none: NONE
+}) ?? undefined)
+const repriceForPayments = () => pricingMismatch.value ? runPreview(pricingCardID.value, false) : Promise.resolve()
+// 次卡抵扣变化会改变后端 expected_cash：不论计价卡是否不一致，都把当前次卡抵扣带给后端重算一次（不改收款方式）。
+const refreshPreviewForCounts = () => runPreview(pricingCardID.value, false)
 
 watch(pricingMismatch, (mismatch) => {
   if (mismatch) void repriceForPayments()
 })
 
 // 提交校验和付款区的提示用同一个结果。计价未更新时保留点击结账重新试算的入口。
-const paymentIssue = computed(() => {
-  if (pricingMismatch.value) return '计价未更新，点结账重新试算'
-  if (usesCardBalance.value && !selectedCard.value) return '卡余额支付请先选择计价卡'
-  return paymentAmountIssue(payments.value, expectedCash.value)
-})
+const paymentIssue = computed(() => checkoutUi.paymentIssueFor({
+  mismatch: pricingMismatch.value, usesCardBalance: usesCardBalance.value,
+  selectedCardID: selectedCardID.value === NONE ? null : selectedCardID.value, none: NONE,
+  payments: payments.value, due: expectedCash.value
+}))
 
 async function checkout() {
   if (busy.value || !canCollect.value) return
@@ -708,7 +697,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                     <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
                     <UButton size="sm" color="neutral" variant="ghost" @click="removeCountPayment(item.id)">取消用次卡</UButton>
                   </template>
-                  <UButton v-else-if="countCardsFor(item.item_id).length" size="sm" color="neutral" variant="outline" :disabled="!preview || busy" @click="countBegin(item)">用次卡</UButton>
+                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="outline" :disabled="!preview || busy" @click="countBegin(item)">用次卡</UButton>
                 </template>
                 <span class="ms-auto flex items-center gap-1">
                   <span v-if="canReprice || canOrderEdit" class="flex gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">

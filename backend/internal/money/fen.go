@@ -29,3 +29,13 @@ func (a Amount) ProrateDown(part Amount, whole Total) Amount {
 	}
 	return out
 }
+
+// FromFenUnchecked 把非负整数分转成 Amount，用于试算/待收这类不是单笔收入、可能超过单笔上限的展示金额；
+// 不返回错误，数值超出 Amount 可表示范围时取上限（调用方只读展示，不拿它写库）。
+func FromFenUnchecked(fen int64) Amount {
+	out, err := FromFen(fen)
+	if err != nil {
+		return Amount{value: decimal.NewFromInt(fen).Shift(-2)}
+	}
+	return out
+}

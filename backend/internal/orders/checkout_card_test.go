@@ -325,7 +325,14 @@ func TestPreviewCheckout(t *testing.T) {
 			t.Fatal(ch.Name, got)
 		}
 		got = ch.Call(t, caller, "preview_checkout", orders.PreviewCheckoutInput{OrderID: id(o["id"])})
+		// #709 试算新增待收、计价卡原因与次卡可用清单；没有用卡时这三项分别是不计价/实收/空清单，其它字段仍与原单一致。
+		if got.Status != 200 || got.Body["pricing_card_id"] != nil || got.Body["pricing_card_reason"] != "none" || got.Body["expected_cash"] != o["net"] || len(got.Body["count_options"].([]any)) != 0 {
+			t.Fatal(ch.Name, got)
+		}
 		delete(got.Body, "pricing_card_id")
+		delete(got.Body, "pricing_card_reason")
+		delete(got.Body, "expected_cash")
+		delete(got.Body, "count_options")
 		if got.Status != 200 || !reflect.DeepEqual(got.Body, o) || before != s.cardSnapshot() {
 			t.Fatal(ch.Name, got)
 		}

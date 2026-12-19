@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { paymentLabel } from '~/utils/paymentLabels'
 
 // 日结（样稿 14）：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
 // 顶上一句结论，下面按收款方式对：系统记的、你点的、差，格子就在表里填；对不上的那行标出来，旁边「写个原因」跳到备注。
@@ -172,7 +173,7 @@ const idleDay = computed(() => !!figures.value && !business.value && !figures.va
 const hasAnyDifference = computed(() => onSite.value.some(l => (difference(l) ?? 0) !== 0))
 
 function label(line: Line) {
-  return line.method === 'cash' ? '现金' : line.label
+  return line.method === 'cash' ? paymentLabel('cash') : line.label
 }
 
 // 差额一栏的颜色：对上绿、对不上红，没填或系统和实点都是 0 灰。
@@ -319,7 +320,11 @@ const ordersOpen = ref(false)
 const orders = ref<Order[] | null>(null)
 const ordersTotal = ref(0)
 const ordersAction = useGuardedAction()
-const PAY_NAMES: Record<string, string> = { cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝', groupbuy: '团购', debt: '挂账', card: '储值卡', count: '扣次', red_packet: '红包' }
+
+// 收款方式显示名统一来自 utils/paymentLabels（#709）。
+function payName(method: string) {
+  return paymentLabel(method)
+}
 
 watch(ordersOpen, async (open) => {
   if (!open || orders.value) return
@@ -334,14 +339,14 @@ watch(ordersOpen, async (open) => {
 
 function payText(o: Order) {
   if (!o.payments.length) return ''
-  return o.payments.map(p => p.method === 'count' ? '扣次' : `${PAY_NAMES[p.method] ?? p.method} ${yuan(p.amount)}`).join(' + ')
+  return o.payments.map(p => `${payName(p.method)} ${yuan(p.amount)}`).join(' + ')
 }
 
 const history = computed(() => [...(detail.value?.versions ?? [])].sort((a, b) => b.version - a.version))
 
 function offText(differences: components['schemas']['MethodDifference'][]) {
   const off = differences.filter(d => Number(d.difference) !== 0)
-  return off.length ? off.map(d => `${d.method === 'cash' ? '现金' : d.label} ${signedYuan(Number(d.difference))}`).join('，') : '全部一致'
+  return off.length ? off.map(d => `${d.method === 'cash' ? paymentLabel('cash') : d.label} ${signedYuan(Number(d.difference))}`).join('，') : '全部一致'
 }
 
 // 封账确认。

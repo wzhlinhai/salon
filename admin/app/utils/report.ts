@@ -2,6 +2,7 @@
 import type { components } from '~/utils/api'
 import { addDays } from './datetime'
 import { yuan } from './money'
+import { PAYMENT_LABELS, paymentLabel } from './paymentLabels'
 
 export type Granularity = 'day' | 'month'
 export interface ReportRange { granularity: Granularity, from: string, to: string }
@@ -23,8 +24,9 @@ export const reportCatalog: { key: string, label: string, description: string, p
 
 // 业绩明细里每笔的来源方式：项目、耗卡、手工费按支付方式，销售按开卡、充值这类动作。
 export const performanceMethodNames: Record<components['schemas']['PerformanceEntry']['method'], string> = {
-  cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝', groupbuy: '团购', debt: '挂账', red_packet: '红包',
-  card_principal: '卡本金', card_bonus: '卡赠送金', count_paid: '扣次（购买）', count_gift: '扣次（赠送）', labor: '手工费',
+  cash: paymentLabel('cash'), unionpay: paymentLabel('unionpay'), wechat: paymentLabel('wechat'), alipay: paymentLabel('alipay'),
+  groupbuy: paymentLabel('groupbuy'), debt: paymentLabel('debt'), red_packet: paymentLabel('red_packet'),
+  card_principal: PAYMENT_LABELS.card_principal!, card_bonus: PAYMENT_LABELS.card_bonus!, count_paid: '扣次（购买）', count_gift: '扣次（赠送）', labor: '手工费',
   card_open: '开卡', card_recharge: '充值', card_upgrade: '补差价', red_packet_sold: '卖红包'
 }
 

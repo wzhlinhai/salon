@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { cashierMethodItems as defaultMethods } from '~/utils/paymentLabels'
+import { defaultPayments, nextSplitRow, removeSplitRow } from '~/utils/checkout'
+
 interface Payment { method: string, amount: string }
 const props = defineProps<{
   expected: string
@@ -13,7 +16,6 @@ const props = defineProps<{
 }>()
 const payments = defineModel<Payment[]>({ default: () => [] })
 const touched = defineModel<boolean>('touched', { default: false })
-const defaultMethods = [{ label: '现金', value: 'cash' }, { label: '银联', value: 'unionpay' }, { label: '微信', value: 'wechat' }, { label: '支付宝', value: 'alipay' }]
 const methods = computed(() => props.methods ?? defaultMethods)
 const total = computed(() => payments.value.reduce((sum, p) => sum + cents(p.amount), 0))
 const paymentIssue = computed(() => props.issue ?? paymentAmountIssue(payments.value, props.expected))
@@ -26,14 +28,7 @@ const single = ref(props.initialMethod && methods.value.some(m => m.value === pr
 const collapsed = computed(() => props.counter && !splitting.value && payments.value.length <= 1)
 
 function defaults(expected: string): Payment[] {
-  let left = cents(expected)
-  const out: Payment[] = []
-  while (left > 0) {
-    const part = Math.min(left, 9_999_999_999)
-    out.push({ method: single.value, amount: money(part) })
-    left -= part
-  }
-  return out
+  return defaultPayments(expected, single.value)
 }
 
 watch([() => props.expected, touched, () => props.resetKey], ([value, custom, key], old) => {
@@ -64,11 +59,8 @@ function change() {
 
 function add() {
   touched.value = true
-  const left = cents(props.expected) - total.value
-  // 新加的一行先选一种还没用过的方式，免得「分开付」后冒出两行现金；卡余额、挂账要店员自己点，不自动选。
-  const used = new Set(payments.value.map(p => p.method))
-  const method = methods.value.find(m => !used.has(m.value) && m.value !== 'card' && m.value !== 'debt')?.value ?? 'cash'
-  payments.value = [...payments.value, { method, amount: left > 0 ? money(left) : '0.00' }]
+  // 新加的一行由 checkout module 决定（优先本次没用过的现金/银联/微信/支付宝，不自动选卡余额/挂账），金额填还差多少。
+  payments.value = [...payments.value, nextSplitRow(payments.value, methods.value, props.expected)]
 }
 
 let nextPaymentKey = 1
@@ -86,16 +78,13 @@ function keyOf(payment: Payment) {
 
 function remove(index: number) {
   touched.value = true
-  // payments、touched 是父组件的 v-model，赋值后要等父组件更新才读得到，这里用本地的 next 判断。
-  const next = payments.value.filter((_, i) => i !== index)
-  payments.value = next
-  // 分开付删到只剩一行：收回一排，按剩下那种方式收全额。
-  const last = next[0]
-  if (props.counter && splitting.value && next.length === 1 && last) {
+  // 删行由 checkout module 决定：分开付删到只剩一行时收回一排，按剩下那种方式收全额。
+  const next = removeSplitRow(payments.value, index, props.expected, { counter: !!props.counter, splitting: splitting.value })
+  payments.value = next.payments
+  if (next.single) {
     splitting.value = false
     touched.value = false
-    single.value = last.method
-    payments.value = defaults(props.expected)
+    single.value = next.single
   }
 }
 </script>

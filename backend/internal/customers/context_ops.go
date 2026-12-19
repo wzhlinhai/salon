@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/alias"
+	"github.com/wzhlinhai/salon/backend/internal/cardrules"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -293,10 +294,7 @@ func loadContextCards(ctx context.Context, env ops.Env, customerID uuid.UUID, to
 	active := make([]dbgen.ListCustomerCardsRow, 0, len(rows))
 	cardIDs := make([]uuid.UUID, 0, len(rows))
 	for _, r := range rows {
-		if r.Card.Status != "active" {
-			continue
-		}
-		if r.Card.ExpiresOn.Valid && r.Card.ExpiresOn.Time.Before(today) {
+		if !cardrules.ActiveOn(r.Card.Status, r.Card.ExpiresOn, today) {
 			continue
 		}
 		active = append(active, r)

@@ -1,4 +1,5 @@
 import type { components } from '~/utils/api'
+import { PAYMENT_LABELS, paymentLabel } from './paymentLabels'
 
 type Aftersale = components['schemas']['Aftersale']
 type RefundMethod = components['schemas']['RefundLine']['method']
@@ -17,12 +18,13 @@ export const aftersaleStatusLabels: Record<Aftersale['status'], string> = {
   rejected: '已拒绝'
 }
 
+// 退款去向：现金/银联/微信/支付宝沿用收款方式名；卡本金写「退回卡本金」（paymethod 卡本金标签的退款语境）。
 export const refundMethodLabels: Record<RefundMethod, string> = {
-  cash: '现金',
-  unionpay: '银联',
-  wechat: '微信',
-  alipay: '支付宝',
-  card_principal: '退回卡本金'
+  cash: paymentLabel('cash'),
+  unionpay: paymentLabel('unionpay'),
+  wechat: paymentLabel('wechat'),
+  alipay: paymentLabel('alipay'),
+  card_principal: '退回' + paymentLabel('card_principal')
 }
 
 export function isRefundType(type: Aftersale['type']) {
@@ -34,7 +36,5 @@ export function refundTotal(row: Pick<Aftersale, 'refund_lines'>) {
   return money(row.refund_lines.reduce((sum, line) => sum + cents(line.amount), 0))
 }
 
-// 原单的收款方式（详情里「原单」一行）。
-export const orderPaymentLabels: Record<string, string> = {
-  cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝', groupbuy: '团购', debt: '挂账', card: '储值卡', count: '扣次', red_packet: '红包'
-}
+// 原单的收款方式（详情里「原单」一行）：统一用 utils/paymentLabels 的收款方式名（card = 卡余额，#709）。
+export const orderPaymentLabels: Record<string, string> = PAYMENT_LABELS

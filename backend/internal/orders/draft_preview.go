@@ -334,10 +334,7 @@ func buildDraftPreview(ctx context.Context, env ops.Env, customerID *uuid.UUID, 
 		memberPrices[row.ItemID][row.CardTypeID] = row.Price
 	}
 	for _, row := range cardRows {
-		if row.Card.Status != "active" {
-			continue
-		}
-		if row.Card.ExpiresOn.Valid && row.Card.ExpiresOn.Time.Before(day) {
+		if !cards.ActiveOn(row.Card.Status, row.Card.ExpiresOn, day) {
 			continue
 		}
 		balance, err := row.PrincipalAfter.Add(row.BonusAfter)

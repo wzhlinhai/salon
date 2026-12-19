@@ -1,23 +1,14 @@
 <!-- eslint-disable vue/multi-word-component-names -->
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { paymentLabel } from '~/utils/paymentLabels'
 
 type Receipt = components['schemas']['Receipt']
 const props = defineProps<{ receipt: Receipt }>()
 const emit = defineEmits<{ close: [] }>()
 const { receipt } = toRefs(props)
 
-const methodLabels: Record<string, string> = {
-  cash: '现金',
-  unionpay: '银联',
-  wechat: '微信',
-  alipay: '支付宝',
-  groupbuy: '团购',
-  debt: '挂账',
-  card: '卡余额',
-  count: '扣次',
-  red_packet: '红包'
-}
+// 收款方式显示名统一来自 utils/paymentLabels（#709），不在这里另写表。
 
 const width = computed(() => receipt.value.paper_width === '58mm' ? '58mm' : '80mm')
 const printStyle = computed(() => `
@@ -140,7 +131,7 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="receipt.show_payments" data-testid="receipt-payments" class="mt-1 border-t border-dashed border-inverted pt-1">
                 <div v-for="(payment, index) in order.payments" :key="index" class="flex justify-between gap-2">
-                  <span>{{ methodLabels[payment.method] ?? payment.method }}{{ payment.store_price ? `（门店标价 ${payment.store_price}）` : '' }}</span>
+                  <span>{{ paymentLabel(payment.method) }}{{ payment.store_price ? `（门店标价 ${payment.store_price}）` : '' }}</span>
                   <span>{{ payment.amount }}</span>
                 </div>
               </div>

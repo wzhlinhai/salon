@@ -270,9 +270,28 @@ type OrderPaymentCard struct {
 
 // PreviewCheckoutInput 是试算一张挂单及可选计价卡的参数。
 type PreviewCheckoutInput struct {
-	AutoCard bool       `json:"auto_card,omitempty"`
-	OrderID  uuid.UUID  `json:"order_id" doc:"挂单 id；草稿 id 不行，开单草稿确认前不要调用"`
-	CardID   *uuid.UUID `json:"card_id,omitempty"`
+	AutoCard      bool                  `json:"auto_card,omitempty"`
+	OrderID       uuid.UUID             `json:"order_id" doc:"挂单 id；草稿 id 不行，开单草稿确认前不要调用"`
+	CardID        *uuid.UUID            `json:"card_id,omitempty"`
+	CountPayments []PreviewCountPayment `json:"count_payments,omitempty" maxItems:"20" doc:"本次打算用次卡抵扣的项目行和卡；只用于算待收金额，不改数据"`
+}
+
+// PreviewCountPayment 是试算时打算用次卡抵扣的一行：项目行与次卡。抵扣金额由后端按当前计价与该卡的可用性算（不接受前端金额）。
+type PreviewCountPayment struct {
+	OrderItemID uuid.UUID `json:"order_item_id"`
+	CardID      uuid.UUID `json:"card_id"`
+}
+
+// PreviewCountOption 是试算结果里某项目行可用的一张次卡及剩余次数（#709：前端不再自己判断卡有效期/余额和算抵扣）。
+type PreviewCountOption struct {
+	OrderItemID   uuid.UUID    `json:"order_item_id"`
+	CardID        uuid.UUID    `json:"card_id"`
+	CardTypeID    uuid.UUID    `json:"card_type_id"`
+	CardTypeName  string       `json:"card_type_name"`
+	PaidRemaining int32        `json:"paid_remaining" doc:"付费次数还剩多少"`
+	GiftRemaining int32        `json:"gift_remaining" doc:"赠送次数还剩多少"`
+	Remaining     int32        `json:"remaining" doc:"剩余次数合计"`
+	Amount        money.Amount `json:"amount" doc:"这一行按当前计价折后的金额（用次卡抵扣的金额）"`
 }
 
 // TransformSchema 声明支付卡和扣次对象或空值，兼容 Huma 的对象引用格式。
@@ -294,7 +313,10 @@ type OrderPaymentCount struct {
 // PreviewCheckout 是保留单据字段和本次计价卡的试算视图。
 type PreviewCheckout struct {
 	Order
-	PricingCardID *uuid.UUID `json:"pricing_card_id" nullable:"true"`
+	PricingCardID     *uuid.UUID           `json:"pricing_card_id" nullable:"true"`
+	PricingCardReason string               `json:"pricing_card_reason" enum:"explicit,auto,none" doc:"计价卡怎么定的：显式指定、按规则自动选、没有用卡计价"`
+	ExpectedCash      money.Amount         `json:"expected_cash" doc:"待收金额：实收减团购抵扣，再减本次提交的次卡抵扣（不小于 0）"`
+	CountOptions      []PreviewCountOption `json:"count_options" doc:"每个未去掉项目行当前可用的次卡及剩余次数、可抵扣金额"`
 }
 
 // OrderVoid 是保留原单的反向单。

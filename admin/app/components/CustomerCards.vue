@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cashierMethodItems } from '~/utils/paymentLabels'
 import type { components } from '~/utils/api'
 
 const props = defineProps<{ id: string }>()
@@ -219,7 +220,7 @@ const refundBlocked = computed(() => {
   if (!refundMethod.value) return '选退款方式'
   return ''
 })
-const refundMethods: { label: string, value: NonNullable<typeof refundMethod.value> }[] = [{ label: '现金', value: 'cash' }, { label: '银联', value: 'unionpay' }, { label: '微信', value: 'wechat' }, { label: '支付宝', value: 'alipay' }]
+const refundMethods: { label: string, value: NonNullable<typeof refundMethod.value> }[] = cashierMethodItems.map(({ label, value }) => ({ label, value: value as NonNullable<typeof refundMethod.value> }))
 
 async function editRefund(card: CustomerCard) {
   refundForm.begin(() => {

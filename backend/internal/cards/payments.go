@@ -224,7 +224,7 @@ func (c *PaymentCard) CheckCount(ctx context.Context, env ops.Env, itemID uuid.U
 }
 
 func checkExpiry(row dbgen.Card, day time.Time) error {
-	if row.ExpiresOn.Valid && row.ExpiresOn.Time.Before(day) {
+	if !ActiveOn(row.Status, row.ExpiresOn, day) && row.ExpiresOn.Valid && row.ExpiresOn.Time.Before(day) {
 		return ops.Rule("卡已过期")
 	}
 	return nil

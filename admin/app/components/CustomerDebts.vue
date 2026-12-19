@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { paymentLabel } from '~/utils/paymentLabels'
 import type { components } from '~/utils/api'
 
 // today 是营业日（顾客详情从 get_settings 取），后端按它校验欠款日期；没取到前不让登记。
@@ -12,7 +13,7 @@ const debts = ref<Debt[]>([])
 const totals = ref<components['schemas']['Totals'] | null>(null)
 const listAction = useGuardedAction()
 const statusNames = { outstanding: '未还清', repaid: '已还清', voided: '已撤单' }
-const methodNames: Record<Method, string> = { cash: '现金', unionpay: '银联', wechat: '微信', alipay: '支付宝' }
+const methodNames: Record<Method, string> = { cash: paymentLabel('cash'), unionpay: paymentLabel('unionpay'), wechat: paymentLabel('wechat'), alipay: paymentLabel('alipay') }
 const methodItems = (Object.keys(methodNames) as Method[]).map(value => ({ label: methodNames[value], value }))
 
 async function load() {

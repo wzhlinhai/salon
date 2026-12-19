@@ -9875,9 +9875,13 @@ export interface components {
             /** Format: date */
             business_date: string;
             checkout_id: string | null;
+            /** @description 每个未去掉项目行当前可用的次卡及剩余次数、可抵扣金额 */
+            count_options: components["schemas"]["PreviewCountOption"][];
             customer_id: string;
             designated: boolean;
             discount: string;
+            /** @description 待收金额：实收减团购抵扣，再减本次提交的次卡抵扣（不小于 0） */
+            expected_cash: string;
             /** @enum {string} */
             gender: "male" | "female";
             groupbuy: components["schemas"]["OrderGroupbuy"][];
@@ -9890,6 +9894,11 @@ export interface components {
             opened_by: string;
             payments: components["schemas"]["OrderPayment"][];
             pricing_card_id: string | null;
+            /**
+             * @description 计价卡怎么定的：显式指定、按规则自动选、没有用卡计价
+             * @enum {string}
+             */
+            pricing_card_reason: "explicit" | "auto" | "none";
             receivable: string;
             /** @description 已结账单的改人历史 */
             staff_changes: components["schemas"]["OrderStaffChange"][];
@@ -9900,8 +9909,37 @@ export interface components {
         PreviewCheckoutInput: {
             auto_card?: boolean;
             card_id?: string;
+            /** @description 本次打算用次卡抵扣的项目行和卡；只用于算待收金额，不改数据 */
+            count_payments?: components["schemas"]["PreviewCountPayment"][];
             /** @description 挂单 id；草稿 id 不行，开单草稿确认前不要调用 */
             order_id: string;
+        };
+        PreviewCountOption: {
+            /** @description 这一行按当前计价折后的金额（用次卡抵扣的金额） */
+            amount: string;
+            card_id: string;
+            card_type_id: string;
+            card_type_name: string;
+            /**
+             * Format: int32
+             * @description 赠送次数还剩多少
+             */
+            gift_remaining: number;
+            order_item_id: string;
+            /**
+             * Format: int32
+             * @description 付费次数还剩多少
+             */
+            paid_remaining: number;
+            /**
+             * Format: int32
+             * @description 剩余次数合计
+             */
+            remaining: number;
+        };
+        PreviewCountPayment: {
+            card_id: string;
+            order_item_id: string;
         };
         Punch: {
             /** Format: date-time */

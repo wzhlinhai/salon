@@ -336,7 +336,22 @@ func TestSelectionPreview(t *testing.T) {
 				if r.Body["pricing_card_id"] != tc.want {
 					t.Fatal(r)
 				}
+				// #709 试算新增字段：按哪张卡计价的原因、待收、次卡可用清单（本用例无次卡，空清单）；其它字段仍与原单一致。
+				wantReason := "none"
+				if tc.want != nil {
+					if tc.in.AutoCard {
+						wantReason = "auto"
+					} else {
+						wantReason = "explicit"
+					}
+				}
+				if r.Body["pricing_card_reason"] != wantReason || len(r.Body["count_options"].([]any)) != 0 {
+					t.Fatal(ch.Name, wantReason, r)
+				}
 				delete(r.Body, "pricing_card_id")
+				delete(r.Body, "pricing_card_reason")
+				delete(r.Body, "expected_cash")
+				delete(r.Body, "count_options")
 				if !reflect.DeepEqual(r.Body, o) {
 					t.Fatal(r)
 				}

@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/alias"
+	"github.com/wzhlinhai/salon/backend/internal/cardrules"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -289,10 +290,7 @@ func quotePrice(ctx context.Context, env ops.Env, in *QuotePriceInput) (*QuotePr
 			return nil, err
 		}
 		for _, c := range allCards {
-			if c.Card.Status != "active" {
-				continue
-			}
-			if c.Card.ExpiresOn.Valid && c.Card.ExpiresOn.Time.Before(day) {
+			if !cardrules.ActiveOn(c.Card.Status, c.Card.ExpiresOn, day) {
 				continue
 			}
 			customerCards = append(customerCards, c)

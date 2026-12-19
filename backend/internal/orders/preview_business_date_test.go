@@ -39,14 +39,13 @@ func TestPreviewCheckoutBusinessDateQueries(t *testing.T) {
 	for _, ch := range app.Channels() {
 		for _, mode := range []string{"none", "explicit", "auto"} {
 			input := orders.PreviewCheckoutInput{OrderID: id(order["id"])}
-			want := int64(0)
+			// #709 起试算总会算一次当前营业日（次卡可用性按月/过期要按订单营业日判断），不再只在指定/自动选计价卡时才算。
+			want := int64(1)
 			if mode == "explicit" {
 				input.CardID = new(id(card["id"]))
-				want = 1
 			}
 			if mode == "auto" {
 				input.AutoCard = true
-				want = 1
 			}
 			counter.queries.Store(0)
 			counter.history.Store(0)
