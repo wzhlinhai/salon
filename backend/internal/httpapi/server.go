@@ -95,6 +95,8 @@ type Config struct {
 	CheckSchema func(ctx context.Context) error
 	// SidecarSockets 是可选的边车 Unix socket 路径（如 analysis、browser）；非空路径会在 /readyz 中探测 /healthz。
 	SidecarSockets map[string]string
+	// LoginRateLimit 配置员工与顾客登录接口按 IP 的限流；nil 时使用宽松默认值。
+	LoginRateLimit *LoginRateLimitConfig
 	// Logger 是访问日志使用的 logger；nil 时使用 slog.Default()。
 	Logger *slog.Logger
 }
@@ -131,6 +133,21 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 		}
 	})
 
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	var rlCfg LoginRateLimitConfig
+	if cfg.LoginRateLimit != nil {
+		rlCfg = *cfg.LoginRateLimit
+	}
+	rlNow := rlCfg.Now
+	if rlNow == nil {
+		rlNow = cfg.Now
+	}
+	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
+	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
+	e.Use(loginRateLimitMiddleware(staffLimiter, customerLimiter))
+
 	hc := huma.DefaultConfig("Salon API", "0.1.0")
 	// 不给响应体加 $schema 字段。
 	hc.CreateHooks = nil
@@ -138,9 +155,6 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	registerLogin(api, cfg.Login)
 	registerCustomerLogin(api, cfg.CustomerLogin)
 
-	if cfg.Now == nil {
-		cfg.Now = time.Now
-	}
 	reg := ops.NewRegistry(pool, api, cfg.Now)
 	model := cfg.AIModel
 	if model == nil {
