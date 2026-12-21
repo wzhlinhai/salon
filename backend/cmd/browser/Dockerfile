@@ -12,7 +12,9 @@ RUN apk add --no-cache nodejs chromium-headless-shell font-wqy-zenhei
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY server.js ./
+# 预建 /sock 并交给运行用户 65532:65532，使首次挂载空命名卷时可直接创建 Unix socket。
 # 根文件系统只读，Chromium 的配置和缓存写在 tmpfs 的 /tmp。
+RUN mkdir -p /sock && chown 65532:65532 /sock && chmod 0700 /sock
 ENV HOME=/tmp
-USER 65534:65534
+USER 65532:65532
 ENTRYPOINT ["node", "/app/server.js"]

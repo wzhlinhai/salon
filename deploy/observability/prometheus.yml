@@ -1,6 +1,7 @@
-# Salon 生产指标采集配置（Prometheus）。
-# 注意：salon-backend 的 /metrics 仅绑定内部 METRICS_ADDR（默认 127.0.0.1:9090），
-# 生产环境应通过同机或私有观测网络采集，绝不暴露至公网。
+# Salon 生产指标采集参考配置（Prometheus）。
+# 仅供参考，需外部部署：当前 deploy/compose.prod.yml 不包含 Prometheus 服务，
+# 且 salon-backend 的 /metrics 仅绑定容器内 127.0.0.1:9090、未发布端口到宿主机。
+# 实际启用时需将采集端接入私有观测网络并调整 METRICS_ADDR / scrape target，绝不暴露至公网。
 
 global:
   scrape_interval: 15s

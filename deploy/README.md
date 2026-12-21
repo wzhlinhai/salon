@@ -11,8 +11,8 @@
 | `Caddyfile` | 边缘 TLS 与反向代理配置（`/api/*` 设置 `flush_interval -1` 与 `X-Accel-Buffering: no`，封禁 `/metrics*`） |
 | `.env.example` | 环境变量模板（含必填安全项与可选 Langfuse 配置段） |
 | `deploy.sh` | 自动化发布脚本：`pg_dump` 快照 → `salon check` → `salon migrate up` → 滚动替换 → `/readyz` 冒烟校验 → 失败自动回滚 |
-| `observability/prometheus.yml` | Prometheus 内部指标抓取配置（对应 `METRICS_ADDR=127.0.0.1:9090`） |
-| `observability/otel-collector.yaml` | OpenTelemetry Collector OTLP/HTTP 转发配置 |
+| `observability/prometheus.yml` | **仅供参考，需外部部署**：Prometheus 内部指标抓取示例（当前 `compose.prod.yml` 未包含 Prometheus，且 backend 仅监听容器内回环 `127.0.0.1:9090`） |
+| `observability/otel-collector.yaml` | **仅供参考，需外部部署**：OpenTelemetry Collector OTLP/HTTP 转发示例（当前绑定回环且无法从宿主机直连 `langfuse-web`） |
 
 ---
 
@@ -63,7 +63,7 @@ deploy/deploy.sh --env-file deploy/.env \
 发布流程：
 1. 记录当前运行中容器的不可变摘要至 `deploy/.last-good-release.env`。
 2. 对核心数据库执行 `pg_dump -Fc` 快照并保存到 `deploy/backups/pre-deploy-<timestamp>.dump`。
-3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、JWT 熵、数据库可达性、AI/OTLP/Langfuse 密钥配对与边车 socket；仅允许存在待执行迁移）。
+3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、`JWT_SECRET` 长度与占位/低熵拒绝、数据库连接、AI/OTLP/Langfuse 密钥配对与占位值拒绝、以及边车 socket；仅允许存在待执行迁移）。
 4. 运行一次性 `salon migrate up`（由 `pg_advisory_lock` 保证并发安全），随后再次运行 `salon check` 确认全项 `PASS`。
 5. 滚动重建 `backend` 并轮询 `/readyz`（通过容器内 `/healthcheck` 探针），健康后再切换 `admin` 和 `caddy`。
 6. 若替换或 `/readyz` 冒烟超时失败，脚本自动切回 `.last-good-release.env` 中的上一版镜像摘要并复验 `/readyz`。
@@ -79,7 +79,7 @@ deploy/deploy.sh --env-file deploy/.env \
 ## 3. 可选自托管 Langfuse 追踪（Opt-In）
 
 > **资源与隐私警告**：
-> - 自托管 Langfuse v3 会额外拉起 6 个容器（Web、Worker、ClickHouse、独立 Postgres、Redis、MinIO），建议仅在 **>= 8–16 GiB 内存** 的主机启用，避免 4–8 GiB 小内存 VPS 触发 OOM 影响核心业务库。
+> - 自托管 Langfuse v3 会额外拉起 6 个容器（Web、Worker、ClickHouse、独立 Postgres、Redis、MinIO）。核心 8 个服务与 Langfuse 6 个服务的容器限额合计约 **10.3 GiB 内存、9.75 CPU**（核心约 5.06 GiB / 6.0 CPU，Langfuse 约 5.25 GiB / 3.75 CPU）。带 Langfuse 部署时的**最低建议配置为 12–16 GiB 内存、10 vCPU**，避免小内存主机触发 OOM 影响核心业务库。
 > - Langfuse Web 仅绑定 `127.0.0.1:3000`，请通过 SSH 隧道（`ssh -L 3000:127.0.0.1:3000 user@host`）或内网零信任代理访问，**绝不公网暴露**，也**绝不指向 Langfuse Cloud**。
 > - `AI_OTEL_CAPTURE_CONTENT` 默认保持 `off`（仅采集去标识后的调用拓扑、延迟与 token 指标，不落库正文）。
 
@@ -101,5 +101,5 @@ deploy/deploy.sh --env-file deploy/.env \
 ## 4. 指标与日志观测
 
 - **结构化 JSON 日志**：默认 `LOG_FORMAT=json`，自动注入 `trace_id` / `span_id` 与请求 `request_id`，不包含姓名、手机号或令牌。
-- **内部 Prometheus 指标**：`METRICS_ADDR=127.0.0.1:9090` 仅在独立内部端口暴露 `/metrics`（不会挂在公网 `:8080` 上，且 `Caddyfile` 对 `/metrics*` 返回 404）。参考 `deploy/observability/prometheus.yml`。
+- **内部 Prometheus 指标**：`METRICS_ADDR=127.0.0.1:9090` 仅在容器内独立回环端口暴露 `/metrics`（不会挂在公网 `:8080` 上，也未发布到宿主机，且 `Caddyfile` 对 `/metrics*` 返回 404）。`deploy/observability/prometheus.yml` 与 `deploy/observability/otel-collector.yaml` **仅供参考，需外部部署**（当前 `compose.prod.yml` 不包含 Prometheus / OTel Collector 服务）。
 - **外部告警 Webhook**：配置 `ALERT_WEBHOOK_URL`（及可选 `ALERT_WEBHOOK_SECRET` 用于 HMAC-SHA256 `X-Salon-Signature` 验签）后，异常触发与恢复将发送零 PII 告警载荷。

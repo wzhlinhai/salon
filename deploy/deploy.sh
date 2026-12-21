@@ -187,14 +187,15 @@ done
 compose exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1 \
   || die "postgres is not ready"
 
-# 2. 部署前 pg_dump 快照。
+# 2. 部署前 pg_dump 快照（收紧目录与文件权限为 0700/0600）。
 SNAPSHOT_PATH=""
 if [ "$SKIP_BACKUP" != "1" ]; then
-  mkdir -p "$BACKUP_DIR"
+  mkdir -p -m 0700 "$BACKUP_DIR"
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   SNAPSHOT_PATH="$BACKUP_DIR/pre-deploy-${ts}.dump"
   log "Taking pre-deploy pg_dump snapshot -> $SNAPSHOT_PATH"
-  compose exec -T postgres pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB" > "$SNAPSHOT_PATH"
+  (umask 077 && compose exec -T postgres pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB" > "$SNAPSHOT_PATH")
+  chmod 0600 "$SNAPSHOT_PATH"
   [ -s "$SNAPSHOT_PATH" ] || die "pre-deploy pg_dump produced an empty file: $SNAPSHOT_PATH"
   log "Snapshot complete ($(wc -c < "$SNAPSHOT_PATH") bytes)."
 else

@@ -1,5 +1,5 @@
 # 严格可选的自托管 Langfuse v3 观测叠加编排（绝不默认包含在 compose.prod.yml 中）。
-# 资源提示：自托管 Langfuse 需 6 个容器，建议仅在 >= 8–16 GiB 内存主机上启用，以免挤压核心 Postgres 内存。
+# 资源提示：自托管 Langfuse 需 6 个容器，与核心 8 个服务限额合计约 10.3 GiB / 9.75 CPU，最低建议主机 >= 12–16 GiB 内存、10 vCPU，以免挤压核心 Postgres 内存。
 # 隐私红线：仅绑定 127.0.0.1:3000（经 SSH 隧道或内网代理访问），绝不公网暴露、绝不指向 Langfuse Cloud；
 #          AI_OTEL_CAPTURE_CONTENT 默认保持 off。
 #

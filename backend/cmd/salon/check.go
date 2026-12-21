@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -59,10 +61,12 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 		add("dev_flags", "PASS", "production mode (dev-only flags disabled)")
 	}
 
-	// 3. JWT 密钥强度（只报告长度，绝不打印密钥本身）
+	// 3. JWT 密钥强度（只报告长度或拒绝原因，绝不打印密钥本身）
 	jwtSecret := getenv("JWT_SECRET")
 	if len(jwtSecret) < minJWTSecretBytes {
 		add("jwt_secret", "FAIL", fmt.Sprintf("JWT_SECRET must be at least %d bytes (got %d)", minJWTSecretBytes, len(jwtSecret)))
+	} else if reason := validateSecretStrength(jwtSecret, true); reason != "" {
+		add("jwt_secret", "FAIL", fmt.Sprintf("JWT_SECRET %s", reason))
 	} else {
 		add("jwt_secret", "PASS", fmt.Sprintf("configured (%d bytes)", len(jwtSecret)))
 	}
@@ -144,8 +148,10 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 
 	if err := checkAIEnvConfig(); err != nil {
 		add("ai_config", "FAIL", err.Error())
-	} else if strings.TrimSpace(getenv("AI_API_KEY")) == "" {
+	} else if aiKey := strings.TrimSpace(getenv("AI_API_KEY")); aiKey == "" {
 		add("ai_config", "SKIP", "AI_API_KEY unset (AI disabled)")
+	} else if reason := validateSecretStrength(aiKey, false); reason != "" {
+		add("ai_config", "FAIL", fmt.Sprintf("AI_API_KEY %s", reason))
 	} else {
 		add("ai_config", "PASS", fmt.Sprintf("enabled (model=%s)", envOrDefault(getenv, "AI_MODEL", ai.DefaultModel)))
 	}
@@ -261,10 +267,83 @@ func checkLangfuseKeys(getenv func(string) string) (status, detail string) {
 	if err := aitrace.ValidateLangfuseKeys(getenv); err != nil {
 		return "FAIL", err.Error()
 	}
-	if strings.TrimSpace(getenv(aitrace.LangfusePublicKeyEnv)) == "" {
+	pk := strings.TrimSpace(getenv(aitrace.LangfusePublicKeyEnv))
+	sk := strings.TrimSpace(getenv(aitrace.LangfuseSecretKeyEnv))
+	encKey := strings.TrimSpace(getenv("LANGFUSE_ENCRYPTION_KEY"))
+	if pk != "" {
+		if reason := validateSecretStrength(pk, false); reason != "" {
+			return "FAIL", "LANGFUSE_PUBLIC_KEY " + reason
+		}
+	}
+	if sk != "" {
+		if reason := validateSecretStrength(sk, false); reason != "" {
+			return "FAIL", "LANGFUSE_SECRET_KEY " + reason
+		}
+	}
+	if encKey != "" {
+		if reason := validateSecretStrength(encKey, true); reason != "" {
+			return "FAIL", "LANGFUSE_ENCRYPTION_KEY " + reason
+		}
+	}
+	if pk == "" {
 		return "SKIP", "unconfigured"
 	}
 	return "PASS", "configured (keys redacted)"
+}
+
+const (
+	minSecretDistinctRunes = 10
+	minSecretEntropyBits   = 3.2
+)
+
+// validateSecretStrength 拒绝模板占位值、全 0 值及（当 checkEntropy 为 true 时）明显低熵的密钥。
+// 返回的错误原因绝不包含密钥原文。
+func validateSecretStrength(raw string, checkEntropy bool) string {
+	trimmed := strings.TrimSpace(raw)
+	upper := strings.ToUpper(trimmed)
+	if strings.Contains(upper, "CHANGE_ME") || strings.Contains(upper, "CHANGE-ME") {
+		return "must not contain placeholder CHANGE_ME"
+	}
+	if isAllZeroOrSeparator(trimmed) {
+		return "must not be all zeros"
+	}
+	counts := make(map[rune]int)
+	for _, r := range trimmed {
+		counts[r]++
+	}
+	if len(counts) <= 1 {
+		return "has insufficient entropy (repeated character)"
+	}
+	if checkEntropy {
+		total := float64(utf8.RuneCountInString(trimmed))
+		if len(counts) < minSecretDistinctRunes || shannonEntropy(counts, total) < minSecretEntropyBits {
+			return "has insufficient entropy"
+		}
+	}
+	return ""
+}
+
+func isAllZeroOrSeparator(s string) bool {
+	hasZero := false
+	for _, r := range s {
+		switch r {
+		case '0':
+			hasZero = true
+		case '-', '_', ' ':
+		default:
+			return false
+		}
+	}
+	return hasZero
+}
+
+func shannonEntropy(counts map[rune]int, total float64) float64 {
+	var entropy float64
+	for _, c := range counts {
+		p := float64(c) / total
+		entropy -= p * math.Log2(p)
+	}
+	return entropy
 }
 
 func checkAlertWebhook(getenv func(string) string) (status, detail string) {

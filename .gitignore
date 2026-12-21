@@ -7,3 +7,8 @@ __pycache__/
 # 草稿区和待删暂存（全局硬盘空间规范）
 _draft/
 _to_delete/
+
+# 生产部署本地产物（绝不提交真实密钥、回滚状态或数据库备份）
+deploy/.env
+deploy/backups/
+deploy/.last-good-release.env

@@ -1,4 +1,6 @@
 # Salon OpenTelemetry Collector 生产参考配置。
+# 仅供参考，需外部部署：当前配置绑定回环地址且宿主机无法直接解析容器服务名 langfuse-web，
+# compose.prod.yml 也未包含 Collector 服务。实际启用时需加入共享网络或调整监听地址与目标地址。
 # 接收 salon-backend 的 OTLP/HTTP GenAI v1.41.0 追踪数据（invoke_agent / chat / execute_tool），
 # 经内存限流与批处理后转发至自托管 Langfuse OTLP/HTTP 端点（绝不指向公有云）。
 
