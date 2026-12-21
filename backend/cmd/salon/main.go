@@ -41,6 +41,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -428,7 +429,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	}
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)
-	if agentOn {
+	if strings.TrimSpace(os.Getenv("AI_API_KEY")) != "" {
 		if err := checkRequiredModelPrices(os.Getenv, prices); err != nil {
 			return err
 		}
@@ -606,8 +607,12 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 	httpDone := make(chan struct{})
 	cfg.Ready.Store(true)
 
-	// 在 DrainDelay 结束后取消所有在途请求的 context，使 SSE 长连接主动结束而不拖满 HTTP 排空超时。
+	// 在 DrainDelay 结束后仅取消 SSE/流式请求的 context，让普通业务写请求在排空窗口内自然完成。
 	wrappedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isStreamingRequest(r) {
+			cfg.Handler.ServeHTTP(w, r)
+			return
+		}
 		ctx, cancel := context.WithCancel(r.Context())
 		stop := context.AfterFunc(reqCtx, cancel)
 		defer func() {
@@ -935,5 +940,27 @@ func loginRateLimitFromEnv(getenv func(string) string) (*httpapi.LoginRateLimitC
 		}
 		cfg.Window = d
 	}
+	if raw := strings.TrimSpace(getenv("LOGIN_TRUSTED_PROXIES")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			s := strings.TrimSpace(part)
+			if s == "" {
+				continue
+			}
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return nil, fmt.Errorf("LOGIN_TRUSTED_PROXIES: invalid CIDR %q", s)
+			}
+			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
+		}
+	}
 	return cfg, nil
+}
+
+// isStreamingRequest 判断请求是否为 SSE 长连接，停机排空期结束时只主动取消这些请求，不打断普通写请求。
+func isStreamingRequest(r *http.Request) bool {
+	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		return true
+	}
+	p := r.URL.Path
+	return p == "/api/ai/inbox/stream" || (strings.HasPrefix(p, "/api/ai/conversations/") && strings.HasSuffix(p, "/stream"))
 }

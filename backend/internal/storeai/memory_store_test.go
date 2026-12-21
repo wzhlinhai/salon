@@ -108,7 +108,7 @@ func TestMemoryStoreWriterPoliciesDB(t *testing.T) {
 				if !tc.wantRejectPhone && storePhoneErr != nil {
 					t.Fatalf("StoreWriteMemory unexpectedly rejected phone for writer=%s: %v", tc.writer, storePhoneErr)
 				}
-				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, tc.path, storeai.MemoryChange{}); err != nil {
+				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, tc.path, by); err != nil {
 					return err
 				}
 				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, "index.md", storeai.MemoryChange{}); err != nil {

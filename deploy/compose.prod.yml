@@ -83,7 +83,8 @@ services:
       - no-new-privileges:true
     stop_grace_period: 60s
     environment:
-      DATABASE_URL: postgres://${APP_DB_USER:-${POSTGRES_USER:-salon}}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}@postgres:5432/${POSTGRES_DB:-salon}?sslmode=disable
+      # 低权限运行角色（#731）：执行 deploy/init-app-role.sql 后在 .env 设置 APP_DATABASE_URL 与 DB_REQUIRE_NONPRIV=1；不再将 APP_DB_PASSWORD 静默回退到超管密码。
+      DATABASE_URL: ${APP_DATABASE_URL:-postgres://${POSTGRES_USER:-salon}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-salon}?sslmode=disable}
       DB_REQUIRE_NONPRIV: ${DB_REQUIRE_NONPRIV:-0}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET (at least 32 bytes) is required}
       HTTP_ADDR: ":8080"
@@ -91,6 +92,7 @@ services:
       TOKEN_TTL: ${TOKEN_TTL:-12h}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOGIN_TRUSTED_PROXIES: ${LOGIN_TRUSTED_PROXIES:-}
       SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-45s}
       SHUTDOWN_DRAIN_DELAY: ${SHUTDOWN_DRAIN_DELAY:-2s}
       DB_MAX_CONNS: ${DB_MAX_CONNS:-20}

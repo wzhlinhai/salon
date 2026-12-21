@@ -3,6 +3,7 @@ package airetention
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -166,7 +167,7 @@ func PurgeStore(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now ti
 	}
 	if res.MemoryVersions, err = deleteBatches(cfg.BatchSize, func(limit int32) (int64, error) {
 		return q.DeleteAIMemoryVersionsExcessBatch(ctx, dbgen.DeleteAIMemoryVersionsExcessBatchParams{
-			StoreID: storeID, KeepCount: int64(cfg.MemoryVersions), RowLimit: limit,
+			StoreID: storeID, KeepCount: int32(cfg.MemoryVersions), RowLimit: limit,
 		})
 	}); err != nil {
 		return res, err
@@ -201,7 +202,7 @@ func PurgeAllStores(ctx context.Context, pool *pgxpool.Pool, now time.Time, cfg 
 		logger = slog.Default()
 	}
 	cfg = cfg.normalized()
-	rows, err := pool.Query(ctx, `SELECT tenant_id, id FROM stores ORDER BY tenant_id, id`)
+	rows, err := pool.Query(ctx, `SELECT tenant_id, store_id FROM public.list_stores_for_retention()`)
 	if err != nil {
 		return Result{}, err
 	}
@@ -220,6 +221,7 @@ func PurgeAllStores(ctx context.Context, pool *pgxpool.Pool, now time.Time, cfg 
 		return Result{}, err
 	}
 	var total Result
+	var errs []error
 	for _, t := range targets {
 		if ctx.Err() != nil {
 			return total, ctx.Err()
@@ -232,11 +234,12 @@ func PurgeAllStores(ctx context.Context, pool *pgxpool.Pool, now time.Time, cfg 
 		})
 		if err != nil {
 			logger.Error("ai retention: purge store failed", "tenant_id", t.tenantID, "store_id", t.storeID, "err", err)
-			return total, err
+			errs = append(errs, err)
+			continue
 		}
 		total.add(storeRes)
 	}
-	return total, nil
+	return total, errors.Join(errs...)
 }
 
 // RunLoop 独立定时执行全门店 AI 运行表清理，直到 ctx 取消。

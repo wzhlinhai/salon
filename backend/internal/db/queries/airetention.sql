@@ -30,17 +30,8 @@ WHERE id IN (
   LIMIT sqlc.arg(row_limit)
 );
 
--- name: DeleteAIMemoryVersionsExcessBatch :execrows
-DELETE FROM ai_memory_versions
-WHERE id IN (
-  SELECT ranked.id FROM (
-    SELECT v.id, row_number() OVER (PARTITION BY v.inbox_id, v.path ORDER BY v.created_at DESC, v.id DESC) AS rn
-    FROM ai_memory_versions v
-    WHERE v.store_id = sqlc.arg(store_id)
-  ) ranked
-  WHERE ranked.rn > sqlc.arg(keep_count)::bigint
-  LIMIT sqlc.arg(row_limit)
-);
+-- name: DeleteAIMemoryVersionsExcessBatch :one
+SELECT public.purge_ai_memory_versions_batch(sqlc.arg(store_id), sqlc.arg(keep_count)::integer, sqlc.arg(row_limit)::integer)::bigint;
 
 -- name: DeleteAIInboxEventsBatch :execrows
 DELETE FROM ai_inbox_events
@@ -61,6 +52,8 @@ WHERE id IN (
     AND o.status IN ('sent', 'withdrawn')
     AND COALESCE(o.withdrawn_at, o.sent_at, o.queued_at) < sqlc.arg(before)
     AND NOT EXISTS (SELECT 1 FROM ai_outbox c WHERE c.parent_id = o.id)
+    AND NOT EXISTS (SELECT 1 FROM ai_outbox d WHERE d.digest_id = o.id)
+    AND NOT EXISTS (SELECT 1 FROM ai_drafts dr WHERE dr.reminder_id = o.id)
   LIMIT sqlc.arg(row_limit)
 );
 

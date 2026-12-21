@@ -28,6 +28,7 @@ export interface DraftRejectOptions extends DraftDecisionOptions {
 // 任何异常都在 finally 里复位进行中状态并触发列表刷新（草稿可能已被别人处理或改过版本）。
 export function createDraftDecision(deps: DraftDecisionDeps) {
   const busy = reactive<Record<string, boolean>>({})
+  const owners = new Map<string, symbol>()
 
   function isBusy(id: string): boolean {
     return !!busy[id]
@@ -36,6 +37,8 @@ export function createDraftDecision(deps: DraftDecisionDeps) {
   async function confirm(draft: { id: string, version: number }, opts?: DraftDecisionOptions): Promise<boolean> {
     const staffId = deps.staffId()
     if (!staffId || busy[draft.id]) return false
+    const token = Symbol()
+    owners.set(draft.id, token)
     busy[draft.id] = true
     try {
       const { data, error } = await deps.confirmDraft(draft.id, draft.version)
@@ -52,7 +55,10 @@ export function createDraftDecision(deps: DraftDecisionDeps) {
       if (deps.staffId() === staffId) deps.toast(deps.describeError(e), 'error')
       return false
     } finally {
-      busy[draft.id] = false
+      if (owners.get(draft.id) === token) {
+        owners.delete(draft.id)
+        busy[draft.id] = false
+      }
       if (deps.staffId() === staffId) void deps.loadDrafts(opts?.quietReload ? { quiet: true } : undefined)
     }
   }
@@ -61,6 +67,8 @@ export function createDraftDecision(deps: DraftDecisionDeps) {
     const trimmed = reason.trim()
     const staffId = deps.staffId()
     if (!trimmed || !staffId || busy[id]) return false
+    const token = Symbol()
+    owners.set(id, token)
     busy[id] = true
     try {
       const { data, error } = await deps.rejectDraft(id, trimmed)
@@ -77,7 +85,10 @@ export function createDraftDecision(deps: DraftDecisionDeps) {
       if (deps.staffId() === staffId) deps.toast(deps.describeError(e), 'error')
       return false
     } finally {
-      busy[id] = false
+      if (owners.get(id) === token) {
+        owners.delete(id)
+        busy[id] = false
+      }
       if (deps.staffId() === staffId) void deps.loadDrafts(opts?.quietReload ? { quiet: true } : undefined)
     }
   }

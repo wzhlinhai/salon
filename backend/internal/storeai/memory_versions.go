@@ -192,7 +192,7 @@ func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemor
 		meta.Source = row.FileSource
 	}
 	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: &env.Caller.StaffID}
-	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, row.Path, row.Content, meta, by); err != nil {
+	if err := writeIndexed(ctx, env.Q, env.Now, env.Caller.StoreID, inboxID, WriterRestore, row.Path, row.Content, meta, by); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: row.Path, Exists: true, Content: row.Content, Kind: meta.Kind, Source: meta.Source, Durable: meta.Durable}, nil

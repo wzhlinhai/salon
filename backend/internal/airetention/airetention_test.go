@@ -146,4 +146,13 @@ func TestPurgeAllStoresDeletesExpiredAndKeepsFresh(t *testing.T) {
 			t.Fatalf("%s count = %d, want %d", tc.table, got, tc.want)
 		}
 	}
+
+	// 验证低权限运行角色（NOSUPERUSER NOBYPASSRLS）下 list_stores_for_retention() 仍能枚举到门店。
+	var listed int
+	if err := s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM public.list_stores_for_retention() WHERE tenant_id = $1 AND store_id = $2`, tid, sid).Scan(&listed); err != nil {
+		t.Fatalf("list_stores_for_retention: %v", err)
+	}
+	if listed != 1 {
+		t.Fatalf("list_stores_for_retention returned %d, want 1", listed)
+	}
 }

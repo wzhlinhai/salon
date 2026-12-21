@@ -133,16 +133,16 @@ func TestShutdownConfigFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prod.Timeout != 45*time.Second || prod.DrainDelay != 2*time.Second {
-		t.Fatalf("prod defaults = %+v, want 45s / 2s", prod)
+	if prod.Timeout != 20*time.Second || prod.DrainDelay != 2*time.Second {
+		t.Fatalf("prod defaults = %+v, want 20s / 2s", prod)
 	}
 
 	dev, err := shutdownConfigFromEnv(devEnv(map[string]string{devModeEnv: "1"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dev.Timeout != 45*time.Second || dev.DrainDelay != 0 {
-		t.Fatalf("dev defaults = %+v, want 45s / 0s", dev)
+	if dev.Timeout != 20*time.Second || dev.DrainDelay != 0 {
+		t.Fatalf("dev defaults = %+v, want 20s / 0s", dev)
 	}
 
 	custom, err := shutdownConfigFromEnv(devEnv(map[string]string{shutdownTimeoutEnv: "15s", shutdownDrainDelayEnv: "500ms"}))
@@ -694,7 +694,13 @@ func TestShutdownOnSIGTERMWithOpenSSE(t *testing.T) {
 		t.Fatal("helper did not report READY address")
 	}
 
-	resp, err := http.Get("http://" + addr + "/sse")
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/sse", nil)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		t.Fatalf("failed to build SSE request: %v", err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		t.Fatalf("failed to open SSE stream: %v", err)

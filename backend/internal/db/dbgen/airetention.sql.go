@@ -84,31 +84,21 @@ func (q *Queries) DeleteAIInboxEventsBatch(ctx context.Context, arg DeleteAIInbo
 	return result.RowsAffected(), nil
 }
 
-const deleteAIMemoryVersionsExcessBatch = `-- name: DeleteAIMemoryVersionsExcessBatch :execrows
-DELETE FROM ai_memory_versions
-WHERE id IN (
-  SELECT ranked.id FROM (
-    SELECT v.id, row_number() OVER (PARTITION BY v.inbox_id, v.path ORDER BY v.created_at DESC, v.id DESC) AS rn
-    FROM ai_memory_versions v
-    WHERE v.store_id = $1
-  ) ranked
-  WHERE ranked.rn > $2::bigint
-  LIMIT $3
-)
+const deleteAIMemoryVersionsExcessBatch = `-- name: DeleteAIMemoryVersionsExcessBatch :one
+SELECT public.purge_ai_memory_versions_batch($1, $2::integer, $3::integer)::bigint
 `
 
 type DeleteAIMemoryVersionsExcessBatchParams struct {
 	StoreID   uuid.UUID
-	KeepCount int64
+	KeepCount int32
 	RowLimit  int32
 }
 
 func (q *Queries) DeleteAIMemoryVersionsExcessBatch(ctx context.Context, arg DeleteAIMemoryVersionsExcessBatchParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAIMemoryVersionsExcessBatch, arg.StoreID, arg.KeepCount, arg.RowLimit)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, deleteAIMemoryVersionsExcessBatch, arg.StoreID, arg.KeepCount, arg.RowLimit)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const deleteAIModelCallsBatch = `-- name: DeleteAIModelCallsBatch :execrows
@@ -142,6 +132,8 @@ WHERE id IN (
     AND o.status IN ('sent', 'withdrawn')
     AND COALESCE(o.withdrawn_at, o.sent_at, o.queued_at) < $2
     AND NOT EXISTS (SELECT 1 FROM ai_outbox c WHERE c.parent_id = o.id)
+    AND NOT EXISTS (SELECT 1 FROM ai_outbox d WHERE d.digest_id = o.id)
+    AND NOT EXISTS (SELECT 1 FROM ai_drafts dr WHERE dr.reminder_id = o.id)
   LIMIT $3
 )
 `

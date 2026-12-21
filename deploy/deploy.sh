@@ -225,10 +225,11 @@ log "Running pre-migration 'salon check' on new backend image..."
 check_out=""
 if ! check_out="$(compose run --rm --no-deps backend check 2>&1)"; then
   printf '%s\n' "$check_out" >&2
-  # 仅当失败项全部来自待执行的 migrations 时才允许继续执行 migrate up。
+  # 仅当存在待执行 migrations 失败且无其它非迁移失败时才允许继续执行 migrate up。
+  mig_fails="$(printf '%s\n' "$check_out" | grep '^\[FAIL\] migrations[[:space:]]' || true)"
   non_mig_fails="$(printf '%s\n' "$check_out" | grep '^\[FAIL\]' | grep -v '^\[FAIL\] migrations[[:space:]]' || true)"
-  if [ -n "$non_mig_fails" ]; then
-    die "pre-migration 'salon check' failed on non-migration checks; aborting before DB migration."
+  if [ -n "$non_mig_fails" ] || [ -z "$mig_fails" ]; then
+    die "pre-migration 'salon check' failed on non-migration checks (or crashed without migration failure); aborting before DB migration."
   fi
   log "Only pending migrations detected by pre-migration check; proceeding to 'salon migrate up'."
 else

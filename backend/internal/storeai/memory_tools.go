@@ -156,7 +156,7 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 			if content, err = scrubCustomers(ctx, q, inbox.StoreID, in.Content); err != nil {
 				return err
 			}
-			return writeIndexed(ctx, q, m.now, m.inboxID, in.Path, content, meta, MemoryChange{Origin: OriginTool, EventID: m.eventID})
+			return writeIndexed(ctx, q, m.now, inbox.StoreID, m.inboxID, WriterAITool, in.Path, content, meta, MemoryChange{Origin: OriginTool, EventID: m.eventID})
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
@@ -170,7 +170,7 @@ func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessag
 			return nil, err
 		}
 		if err := m.tx(ctx, func(q *dbgen.Queries) error {
-			return deleteIndexed(ctx, q, m.now, m.inboxID, in.Path, MemoryChange{Origin: OriginTool, EventID: m.eventID})
+			return deleteIndexed(ctx, q, m.now, m.inboxID, WriterAITool, in.Path, MemoryChange{Origin: OriginTool, EventID: m.eventID})
 		}); err != nil {
 			return nil, memoryRuleError(err)
 		}
@@ -408,6 +408,8 @@ func memoryRuleError(err error) error {
 		return ops.Rule("路径只能是 instructions.md、core.md、index.md、reported.md、notes/<名>.md、progress/<名>.md 或 topics/<名>.md；名字用小写字母、数字、下划线和横线，不超过 64 个字符")
 	case errors.Is(err, ErrMemoryTooLarge):
 		return ops.Rule(fmt.Sprintf("内容超过 %d 字节，请精简", MaxMemoryFileBytes))
+	case errors.Is(err, ErrMemoryPathDenied):
+		return ops.Rule("当前写入方式不允许修改这个记忆路径")
 	case errors.Is(err, ErrMemoryLimit):
 		return ops.Rule(fmt.Sprintf("记忆文件已有 %d 个，先删掉不再需要的", MaxMemoryFiles))
 	}
@@ -415,16 +417,16 @@ func memoryRuleError(err error) error {
 }
 
 // writeIndexed 写一个文件并重写 index.md（改前内容按 by 记版本）：必须在一个租户事务里调用。reported.md 和 core.md 不进索引，只写文件。
-func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta, by MemoryChange) error {
-	return StoreWriteMemory(ctx, q, now, uuid.Nil, inboxID, WriterHuman, path, content, meta, by)
+func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, storeID, inboxID uuid.UUID, writer MemoryWriter, path, content string, meta MemoryMeta, by MemoryChange) error {
+	return StoreWriteMemory(ctx, q, now, storeID, inboxID, writer, path, content, meta, by)
 }
 
 // deleteIndexed 删掉 notes/ 或 progress/ 下的一个文件（删前按 by 记版本）并重写 index.md：先锁住收件箱行，再删，再重写。
-func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path string, by MemoryChange) error {
+func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, writer MemoryWriter, path string, by MemoryChange) error {
 	if _, err := q.LockInbox(ctx, inboxID); err != nil {
 		return err
 	}
-	return StoreDeleteMemory(ctx, q, now, inboxID, WriterHuman, path, by)
+	return StoreDeleteMemory(ctx, q, now, inboxID, writer, path, by)
 }
 
 // indexTitle 是文件首行在索引里的样子：去掉 Markdown 标题符号和首尾空白，截到 60 字。

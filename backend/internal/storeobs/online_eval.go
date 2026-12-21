@@ -554,6 +554,12 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 	if e.cfg.JudgeEnabled && judgedToday < int64(e.cfg.DailyCap) && e.judgeModel != nil {
 		if rawModel := e.judgeModel(); rawModel != nil && e.reserveJudgeSlot(job.StoreID, bdate, judgedToday) {
 			reserved = true
+			defer func() {
+				// 落库成功，或被日上限跳过未调用裁判，才释放预占；裁判已跑但落库失败（或 panic）时保留计数以免超额。
+				if reserved {
+					e.finishJudgeSlot(job.StoreID, bdate, false)
+				}
+			}()
 			judgeModelName = e.cfg.JudgeModel
 			if judgeModelName == "" {
 				judgeModelName = ai.ModelName(rawModel)
@@ -598,6 +604,7 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 	if reserved {
 		// 落库成功，或被日上限跳过未调用裁判，才释放预占；裁判已跑但落库失败时保留计数以免超额。
 		e.finishJudgeSlot(job.StoreID, bdate, insertErr == nil || !judgeCalled)
+		reserved = false
 	}
 	if insertErr != nil {
 		e.logger.Warn("store ai: insert online eval failed", "store_id", job.StoreID, "err", insertErr)

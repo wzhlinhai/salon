@@ -25,7 +25,10 @@
    # 生成 JWT_SECRET（>=32 字节）与数据库强密码
    openssl rand -base64 48
    ```
-   - 生产务必填写真实域名 `SITE_ADDRESS=salon.example.com` 和 `ACME_EMAIL=ops@example.com` 以启用自动 HTTPS。
+   - 生成 `JWT_SECRET`（至少 32 字节且不得为占位值或低熵值）与数据库强密码。
+   - **低权限运行角色（#731）**：初始化迁移后建议运行 `deploy/init-app-role.sql` 创建 `salon_runtime`（`NOSUPERUSER NOBYPASSRLS`），并在 `deploy/.env` 中设置 `APP_DATABASE_URL` 与 `DB_REQUIRE_NONPRIV=1`；`migrate` 服务仍使用超管 `MIGRATE_DATABASE_URL`。
+   - **AI 价格护栏（#728）**：配置 `AI_API_KEY` 时必须同时配置 `AI_MODEL_PRICES`（主模型及任何覆盖模型），否则 `salon check` 与 `serve` 会直接失败。
+   - **登录限流代理（#736）**：经 Caddy 反代时配置 `LOGIN_TRUSTED_PROXIES`（例如 Docker 内网 CIDR），否则登录限流会按 Caddy 容器 IP 聚合。
    - **严禁**在生产设置 `DEV_MODE=1`、`WECHAT_FAKE=1`、`GROUPBUY_FAKE_PLATFORMS` 或 `DEV_CLOCK_*`（后端启动和 `salon check` 会强制拦截）。
 
 2. 执行迁移并初始化首家门店与老板账号：

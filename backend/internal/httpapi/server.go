@@ -146,7 +146,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	}
 	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
 	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
-	e.Use(loginRateLimitMiddleware(staffLimiter, customerLimiter))
+	e.Use(loginRateLimitMiddleware(staffLimiter, customerLimiter, rlCfg.TrustedProxies))
 
 	hc := huma.DefaultConfig("Salon API", "0.1.0")
 	// 不给响应体加 $schema 字段。

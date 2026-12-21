@@ -100,6 +100,6 @@ status: partially implemented
 
 以下三处与上文初始选型不同，原决策文字保留作历史记录：
 
-- **AI 服务商与模型**：产品与开发环境实际经 Command Code 调用 `deepseek/deepseek-v4.1-flash`（见 `scripts/dev.sh` 和 `docs/ai-eval/README.md`）。代码里的回退默认值（`backend/internal/ai/openai.go`）仍为 `https://api.deepseek.com` 和 `deepseek-flash`，部署模板的模型名统一由工单 #728 处理。
+- **AI 服务商与模型**：产品与开发环境实际经 Command Code 调用 `deepseek/deepseek-v4.1-flash`（见 `scripts/dev.sh` 和 `docs/ai-eval/README.md`）。部署模板（`deploy/.env.example`、`deploy/compose.prod.yml`）已统一为 `https://api.commandcode.ai/provider/v1` 和 `deepseek/deepseek-v4.1-flash`（#728）；代码里的回退默认值（`backend/internal/ai/openai.go`）仍为 `https://api.deepseek.com` 和 `deepseek-flash`。
 - **部署与数据库托管**：当前生产编排（`deploy/compose.prod.yml`）使用自建 `postgres:18-alpine` 容器，而非托管 RDS。最终数据库托管选型在工单 #56 确定。
 - **报表图表**：管理后台未引入 ECharts（`admin/package.json` 无此依赖），实际使用自绘 SVG 组件（`admin/app/components/ReportChart.vue`、`admin/app/components/ReportSpark.vue`）。

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,9 @@ type LoginRateLimitConfig struct {
 	Window time.Duration
 	// Now 提供当前时刻；nil 时使用 httpapi.Config.Now（再回退到 time.Now）。
 	Now func() time.Time
+	// TrustedProxies 是允许解析 X-Forwarded-For 的反向代理网段（如 Caddy 所在的 Docker 内网 CIDR）。
+	// 为空时不信任任何转发头，直接使用 RemoteAddr，避免客户端伪造 IP。
+	TrustedProxies []netip.Prefix
 }
 
 type rateWindow struct {
@@ -90,12 +94,44 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
-func clientIP(r *http.Request) string {
-	addr := strings.TrimSpace(r.RemoteAddr)
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return host
+func clientIP(r *http.Request, trustedProxies []netip.Prefix) string {
+	remote := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		remote = host
 	}
-	return addr
+	remoteAddr, err := netip.ParseAddr(remote)
+	if err != nil || !isTrustedProxy(remoteAddr, trustedProxies) {
+		return remote
+	}
+	// 从右往左扫描 X-Forwarded-For，跳过受信代理跳，取第一个非受信客户端 IP，防止伪造最左端。
+	var parts []string
+	for _, raw := range r.Header.Values("X-Forwarded-For") {
+		for _, p := range strings.Split(raw, ",") {
+			if s := strings.TrimSpace(p); s != "" {
+				parts = append(parts, s)
+			}
+		}
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		addr, err := netip.ParseAddr(parts[i])
+		if err != nil {
+			break
+		}
+		if !isTrustedProxy(addr, trustedProxies) {
+			return addr.String()
+		}
+	}
+	return remote
+}
+
+func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
+	addr = addr.Unmap()
+	for _, p := range trusted {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 type tooManyRequestsBody struct {
@@ -104,7 +140,7 @@ type tooManyRequestsBody struct {
 	Detail string `json:"detail"`
 }
 
-func loginRateLimitMiddleware(staffLimiter, customerLimiter *ipRateLimiter) echo.MiddlewareFunc {
+func loginRateLimitMiddleware(staffLimiter, customerLimiter *ipRateLimiter, trustedProxies []netip.Prefix) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			req := c.Request()
@@ -120,7 +156,7 @@ func loginRateLimitMiddleware(staffLimiter, customerLimiter *ipRateLimiter) echo
 			default:
 				return next(c)
 			}
-			if !limiter.allow(clientIP(req)) {
+			if !limiter.allow(clientIP(req, trustedProxies)) {
 				return c.JSON(http.StatusTooManyRequests, tooManyRequestsBody{
 					Title:  http.StatusText(http.StatusTooManyRequests),
 					Status: http.StatusTooManyRequests,

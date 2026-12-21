@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -146,4 +147,44 @@ func TestLoginRateLimitDefaultsAreLenient(t *testing.T) {
 			t.Fatalf("default limit blocked normal store login #%d: %d %s", i+1, rec.Code, rec.Body.String())
 		}
 	}
+}
+
+func TestLoginRateLimitTrustedProxiesXFF(t *testing.T) {
+	proxyPrefix := netip.MustParsePrefix("172.20.0.0/16")
+	e, _ := httpapi.New(nil, httpapi.Config{
+		Login: func(ctx context.Context, account, password string) (string, error) {
+			return "tok", nil
+		},
+		LoginRateLimit: &httpapi.LoginRateLimitConfig{
+			Max:            1,
+			Window:         time.Minute,
+			TrustedProxies: []netip.Prefix{proxyPrefix},
+		},
+	})
+	postXFF := func(remoteAddr, xff string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"account":"boss","password":"secret"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = remoteAddr
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 来自 Caddy（受信代理）的两位不同客户各自拥有独立额度，即使攻击者伪造最左端 IP。
+	if rec := postXFF("172.20.0.5:4321", "9.9.9.9, 203.0.113.10"); rec.Code != http.StatusOK {
+		t.Fatalf("client A behind proxy: %d %s", rec.Code, rec.Body.String())
+	}
+	assertRateLimited(t, postXFF("172.20.0.5:4322", "8.8.8.8, 203.0.113.10"))
+	if rec := postXFF("172.20.0.5:4323", "203.0.113.20"); rec.Code != http.StatusOK {
+		t.Fatalf("client B behind proxy should not be blocked by client A: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 非受信直连来源忽略 X-Forwarded-For，防止伪造头绕过限流。
+	if rec := postXFF("198.51.100.7:5000", "203.0.113.30"); rec.Code != http.StatusOK {
+		t.Fatalf("untrusted 1st request: %d %s", rec.Code, rec.Body.String())
+	}
+	assertRateLimited(t, postXFF("198.51.100.7:5001", "203.0.113.31"))
 }

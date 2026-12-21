@@ -179,7 +179,7 @@ func deleteAIMemoryFile(ctx context.Context, env ops.Env, in *DeleteAIMemoryFile
 	if err := checkDeletablePath(in.Path); err != nil {
 		return nil, err
 	}
-	if err := deleteIndexed(ctx, env.Q, env.Now, inboxID, in.Path, manualChange(env)); err != nil {
+	if err := deleteIndexed(ctx, env.Q, env.Now, inboxID, WriterHuman, in.Path, manualChange(env)); err != nil {
 		return nil, err
 	}
 	return &DeleteAIMemoryFileResult{Path: in.Path}, nil
@@ -200,7 +200,7 @@ func writeAIMemoryNote(ctx context.Context, env ops.Env, in *WriteAIMemoryNoteIn
 	if err != nil {
 		return nil, err
 	}
-	if err := writeIndexed(ctx, env.Q, env.Now, inboxID, in.Path, in.Content, meta, manualChange(env)); err != nil {
+	if err := writeIndexed(ctx, env.Q, env.Now, env.Caller.StoreID, inboxID, WriterHuman, in.Path, in.Content, meta, manualChange(env)); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: in.Path, Exists: true, Content: in.Content, Kind: meta.Kind, Source: meta.Source, Durable: meta.Durable}, nil

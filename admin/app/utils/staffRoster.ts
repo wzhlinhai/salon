@@ -72,8 +72,9 @@ export function staffRosterSession(
 
   async function load(opts: { force?: boolean } = {}): Promise<StaffOptionListResult> {
     const staffId = currentStaffId()
+    if (!staffId) return { data: { staff: [] } }
     if (!opts.force && loaded.value) return { data: { staff: list.value } }
-    if (inFlight.promise && inFlight.staffId === staffId) return inFlight.promise
+    if (!opts.force && inFlight.promise && inFlight.staffId === staffId) return inFlight.promise
     let promise: Promise<StaffOptionListResult> | null = null
     promise = (async () => {
       try {
