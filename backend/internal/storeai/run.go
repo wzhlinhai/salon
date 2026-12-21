@@ -797,50 +797,19 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 		if err != nil {
 			return nil, err
 		}
-		if in.ToStaffID == uuid.Nil {
-			return nil, ops.Rule("要指定收件人")
-		}
-		var request dbgen.AiRequest
 		next := rc.in.Now.Add(time.Duration(rc.rules.AIHandoverRemindMinutes()) * time.Minute)
-		duplicate := false
+		var out CreateHandoffResult
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
-			status, err := lockSubject(ctx, q, rc.in.StoreID, rc.in.Now, subject)
-			if err != nil {
-				return err
-			}
-			// 审批交办只给还在待审批的售后单；批准后的回访 inform 不受限。
-			if subject.Kind == SubjectAftersale && in.Kind == "review" && status != "pending" {
-				return ops.Rule("这张售后单已处理")
-			}
-			if subject.Kind == SubjectPayrollMonth && status == "locked" {
-				return ops.Rule("这个结算月已经锁定")
-			}
-			existing, err := q.GetOpenRequestForSubjectAndStaff(ctx, dbgen.GetOpenRequestForSubjectAndStaffParams{
-				StoreID: rc.in.StoreID, SubjectKind: subject.Kind, SubjectID: subject.ID, ToStaffID: in.ToStaffID,
+			var err error
+			out, err = CreateHandoff(ctx, q, rc.in.Now, rc.in.StoreID, CreateHandoffInput{
+				ToStaffID: in.ToStaffID, Kind: in.Kind, Subject: subject,
+				Options: in.Options, DueAt: in.DueAt, NextFollowUp: next,
 			})
-			if err == nil {
-				request, duplicate = existing, true
-				return nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			request, err = CreateRequest(ctx, q, rc.in.Now, CreateRequestInput{
-				StoreID: rc.in.StoreID, ToStaffID: in.ToStaffID, Kind: in.Kind,
-				Subject: subject, Options: in.Options, DueAt: in.DueAt,
-			})
-			if err != nil {
-				return err
-			}
-			return scheduleRequestFollowUp(ctx, q, rc.in.Now, rc.in.StoreID, subject, request.ID, next)
+			return err
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
-		var followUp any = next
-		if duplicate {
-			followUp = nil
-		}
-		return json.Marshal(map[string]any{"request_id": request.ID, "to_staff_id": request.ToStaffID, "next_follow_up": followUp})
+		return json.Marshal(map[string]any{"request_id": out.Request.ID, "to_staff_id": out.Request.ToStaffID, "next_follow_up": out.NextFollowUp})
 	case "hand_over":
 		var in struct {
 			RequestID uuid.UUID `json:"request_id"`
@@ -850,19 +819,9 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 		}
 		var result HandoverResult
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
-			request, err := getStoreRequest(ctx, q, rc.in.StoreID, in.RequestID)
-			if err != nil {
-				return err
-			}
-			if err := subjectInStore(ctx, q, rc.in.StoreID, rc.in.Now, Subject{Kind: request.SubjectKind, ID: request.SubjectID}); err != nil {
-				return err
-			}
-			result, err = NextHandover(ctx, q, rc.in.Now, in.RequestID)
-			if err != nil || result.Action == HandoverNone || result.NextFollowUp == nil {
-				return err
-			}
-			return scheduleRequestFollowUp(ctx, q, rc.in.Now, rc.in.StoreID,
-				Subject{Kind: result.Request.SubjectKind, ID: result.Request.SubjectID}, result.Request.ID, *result.NextFollowUp)
+			var err error
+			result, err = HandOverHandoff(ctx, q, rc.in.Now, rc.in.StoreID, in.RequestID)
+			return err
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
@@ -878,22 +837,7 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 			return nil, err
 		}
 		if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
-			request, err := getStoreRequest(ctx, q, rc.in.StoreID, in.RequestID)
-			if err != nil {
-				return err
-			}
-			if _, err = CancelRequest(ctx, q, in.RequestID); err != nil {
-				return err
-			}
-			inbox, err := EnsureInbox(ctx, q, rc.in.StoreID, nil)
-			if err != nil {
-				return err
-			}
-			kind, subjectID := request.SubjectKind, request.SubjectID
-			return q.CancelFollowUpForRequest(ctx, dbgen.CancelFollowUpForRequestParams{
-				StoreID: rc.in.StoreID, InboxID: inbox.ID,
-				SubjectKind: &kind, SubjectID: &subjectID, RequestID: request.ID.String(),
-			})
+			return CancelHandoff(ctx, q, rc.in.Now, rc.in.StoreID, in.RequestID)
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
@@ -987,19 +931,6 @@ func getStoreRequest(ctx context.Context, q *dbgen.Queries, storeID, requestID u
 		return dbgen.AiRequest{}, ErrRequestNotFound
 	}
 	return request, err
-}
-
-func scheduleRequestFollowUp(ctx context.Context, q *dbgen.Queries, now time.Time, storeID uuid.UUID, subject Subject, requestID uuid.UUID, due time.Time) error {
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return err
-	}
-	payload, err := json.Marshal(map[string]any{"request_id": requestID})
-	if err != nil {
-		return err
-	}
-	_, err = ScheduleFollowUp(ctx, q, now, inbox, subject, due, payload)
-	return err
 }
 
 func toolSubject(kind string, id uuid.UUID) (Subject, error) {

@@ -251,27 +251,19 @@ func (r *Runner) handleStaffEscalationEvent(ctx context.Context, in RunInput, ev
 		}
 		assignedTo = target
 		dueAt := in.Now.Add(time.Duration(rules.AIHandoverRemindMinutes()) * time.Minute)
-		req, err := CreateRequest(ctx, q, in.Now, CreateRequestInput{
-			StoreID:   in.StoreID,
-			ToStaffID: target,
-			Kind:      "review",
-			Subject:   subject,
-			Options:   []string{"resolved", "rejected"},
-			DueAt:     &dueAt,
-		})
-		if err != nil {
+		if _, err := CreateHandoff(ctx, q, in.Now, in.StoreID, CreateHandoffInput{
+			ToStaffID:            target,
+			Kind:                 "review",
+			Subject:              subject,
+			Options:              []string{"resolved", "rejected"},
+			DueAt:                &dueAt,
+			NextFollowUp:         dueAt,
+			OriginStaffID:        env.OriginStaffID,
+			OriginConversationID: env.OriginConversationID,
+		}); err != nil {
 			return err
 		}
-		followPayload, err := json.Marshal(map[string]any{
-			"request_id":             req.ID,
-			"origin_staff_id":        env.OriginStaffID,
-			"origin_conversation_id": env.OriginConversationID,
-		})
-		if err != nil {
-			return err
-		}
-		_, err = ScheduleFollowUp(ctx, q, in.Now, in.Inbox, subject, dueAt, followPayload)
-		return err
+		return nil
 	}); err != nil {
 		return "", err
 	}
