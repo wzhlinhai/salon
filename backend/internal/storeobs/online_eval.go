@@ -340,9 +340,47 @@ type OnlineEvaluator struct {
 	mu        sync.RWMutex
 	closed    bool
 	wg        sync.WaitGroup
-	dropped   atomic.Int64
-	enqueued  atomic.Int64
-	processed atomic.Int64
+	dropped       atomic.Int64
+	enqueued      atomic.Int64
+	processed     atomic.Int64
+	judgeMu       sync.Mutex
+	judgeReserved map[judgeDayKey]int64
+}
+
+type judgeDayKey struct {
+	storeID uuid.UUID
+	day     string
+}
+
+// reserveJudgeSlot 在内存中按 (store_id, business_date) 原子预占当日裁判名额，避免多个 worker 同时读到未满上限后超额调用。
+func (e *OnlineEvaluator) reserveJudgeSlot(storeID uuid.UUID, bdate time.Time, persisted int64) bool {
+	key := judgeDayKey{storeID: storeID, day: bdate.Format("2006-01-02")}
+	e.judgeMu.Lock()
+	defer e.judgeMu.Unlock()
+	if persisted+e.judgeReserved[key] >= int64(e.cfg.DailyCap) {
+		return false
+	}
+	if e.judgeReserved == nil {
+		e.judgeReserved = make(map[judgeDayKey]int64)
+	}
+	e.judgeReserved[key]++
+	return true
+}
+
+// finishJudgeSlot 在裁判调用结束后处理预占名额：
+// 若已写入数据库（或被日上限跳过未调用裁判）则释放；若已调用裁判但落库失败则保留计数，防止超额。
+func (e *OnlineEvaluator) finishJudgeSlot(storeID uuid.UUID, bdate time.Time, release bool) {
+	if !release {
+		return
+	}
+	key := judgeDayKey{storeID: storeID, day: bdate.Format("2006-01-02")}
+	e.judgeMu.Lock()
+	defer e.judgeMu.Unlock()
+	if n := e.judgeReserved[key]; n <= 1 {
+		delete(e.judgeReserved, key)
+	} else {
+		e.judgeReserved[key] = n - 1
+	}
 }
 
 // NewOnlineEvaluator 构造在线抽样评测器；cfg 未启用（采样率为 0）时返回 nil。
@@ -510,9 +548,12 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 		answerRelevancy *float64
 		judgeModelName  string
 		judgeStatus     = OnlineEvalJudgeSkipped
+		reserved        = false
+		judgeCalled     = false
 	)
 	if e.cfg.JudgeEnabled && judgedToday < int64(e.cfg.DailyCap) && e.judgeModel != nil {
-		if rawModel := e.judgeModel(); rawModel != nil {
+		if rawModel := e.judgeModel(); rawModel != nil && e.reserveJudgeSlot(job.StoreID, bdate, judgedToday) {
+			reserved = true
 			judgeModelName = e.cfg.JudgeModel
 			if judgeModelName == "" {
 				judgeModelName = ai.ModelName(rawModel)
@@ -522,10 +563,12 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 				if errors.Is(err, ai.ErrDailyLimit) {
 					judgeStatus = OnlineEvalJudgeSkipped
 				} else {
+					judgeCalled = true
 					judgeStatus = OnlineEvalJudgeError
 					e.logger.Warn("store ai: online eval judge failed", "store_id", job.StoreID, "source", job.Source, "err", err)
 				}
 			} else {
+				judgeCalled = true
 				judgeStatus = OnlineEvalJudgeOK
 				faithfulness = &scores.Faithfulness
 				answerRelevancy = &scores.AnswerRelevancy
@@ -533,7 +576,7 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 		}
 	}
 
-	if err := e.tx(ctx, job.TenantID, func(q *dbgen.Queries) error {
+	insertErr := e.tx(ctx, job.TenantID, func(q *dbgen.Queries) error {
 		return q.InsertAIOnlineEval(ctx, dbgen.InsertAIOnlineEvalParams{
 			TenantID:              job.TenantID,
 			StoreID:               job.StoreID,
@@ -551,8 +594,13 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 			JudgeStatus:           judgeStatus,
 			CreatedAt:             timestamp(job.Now),
 		})
-	}); err != nil {
-		e.logger.Warn("store ai: insert online eval failed", "store_id", job.StoreID, "err", err)
+	})
+	if reserved {
+		// 落库成功，或被日上限跳过未调用裁判，才释放预占；裁判已跑但落库失败时保留计数以免超额。
+		e.finishJudgeSlot(job.StoreID, bdate, insertErr == nil || !judgeCalled)
+	}
+	if insertErr != nil {
+		e.logger.Warn("store ai: insert online eval failed", "store_id", job.StoreID, "err", insertErr)
 		return
 	}
 
