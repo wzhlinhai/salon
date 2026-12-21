@@ -44,7 +44,7 @@ func currentTurn(ctx context.Context, env ops.Env, queueID, staffID uuid.UUID) (
 	if err != nil {
 		return dbgen.RotationTurn{}, false, err
 	}
-	at := indexOf(turns, staffID)
+	at := newBoard(turns).indexOf(staffID)
 	if at < 0 {
 		return dbgen.RotationTurn{}, false, nil
 	}

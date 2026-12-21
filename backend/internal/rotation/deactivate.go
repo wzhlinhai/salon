@@ -44,18 +44,19 @@ func leaveQueuesOnDeactivate(ctx context.Context, env ops.Env, staffID uuid.UUID
 		if err != nil {
 			return err
 		}
-		if index := indexOf(turns, staffID); index >= 0 && turns[index].turn.Status != StatusOff {
-			turn := &turns[index]
-			if turn.turn.Status == StatusServing {
+		b := newBoard(turns)
+		if index := b.indexOf(staffID); index >= 0 && b.turns[index].turn.Status != StatusOff {
+			if b.turns[index].turn.Status == StatusServing {
 				return ops.Rule("员工正在服务中，请先结账或撤销接客再停用")
 			}
-			turn.turn.Status = StatusOff
-			turn.turn.RestUntil = timeValue(nil)
-			turn.dirty = true
-			if err := recordEvent(ctx, env, queue.ID, day, &staffID, "leave", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+			event, err := b.leave(staffID)
+			if err != nil {
 				return err
 			}
-			if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
+			if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
+				return err
+			}
+			if err := persistTurns(ctx, env, queue.ID, day, b.turns, true); err != nil {
 				return err
 			}
 		}

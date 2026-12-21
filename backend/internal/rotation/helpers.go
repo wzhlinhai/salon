@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -210,7 +209,7 @@ func prepareTurnsRead(ctx context.Context, env ops.Env, queue dbgen.RotationQueu
 			return nil, err
 		}
 	}
-	expireRestsRead(env.Now, turns)
+	newBoard(turns).expireRests(env.Now)
 	return turns, nil
 }
 
@@ -245,36 +244,17 @@ func orderedMembers(ctx context.Context, env ops.Env, queue dbgen.RotationQueue,
 	if err != nil {
 		return nil, err
 	}
-	ordered := slices.Clone(members)
+	var previous []dbgen.RotationTurn
 	if rule == "continue_yesterday" {
-		previous, err := env.Q.ListPreviousRotationTurns(ctx, dbgen.ListPreviousRotationTurnsParams{
+		var err error
+		previous, err = env.Q.ListPreviousRotationTurns(ctx, dbgen.ListPreviousRotationTurnsParams{
 			StoreID: env.Caller.StoreID, QueueID: queue.ID, BusinessDate: dateValue(day),
 		})
 		if err != nil {
 			return nil, err
 		}
-		rank := make(map[uuid.UUID]int32, len(previous))
-		for _, row := range previous {
-			rank[row.StaffID] = row.Position
-		}
-		slices.SortStableFunc(ordered, func(a, b dbgen.ListAllRotationMembersRow) int {
-			ap, aok := rank[a.StaffID]
-			bp, bok := rank[b.StaffID]
-			switch {
-			case aok && bok:
-				return int(ap - bp)
-			case aok:
-				return -1
-			case bok:
-				return 1
-			default:
-				return int(a.SortOrder - b.SortOrder)
-			}
-		})
-	} else {
-		slices.SortStableFunc(ordered, func(a, b dbgen.ListAllRotationMembersRow) int { return int(a.SortOrder - b.SortOrder) })
 	}
-	return ordered, nil
+	return orderMembersByRule(members, previous, rule), nil
 }
 
 func prefillStates(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day time.Time, rule string) ([]turnState, error) {
@@ -314,34 +294,14 @@ func prefillTurns(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, d
 }
 
 func expireRests(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time, turns []turnState) (bool, error) {
-	changed := false
-	for i := range turns {
-		t := &turns[i]
-		if t.turn.Status != StatusResting || !t.turn.RestUntil.Valid || t.turn.RestUntil.Time.After(env.Now) {
-			continue
-		}
-		from := t.turn.Position
-		ended := t.turn.RestUntil.Time
-		t.turn.Status = StatusWaiting
-		t.turn.RestUntil = pgtype.Timestamptz{}
-		t.dirty = true
-		changed = true
-		if err := recordEventAt(ctx, env, queueID, day, &t.turn.StaffID, "rest_end", nil, nil, position(from), position(from), nil, nil, nil, ended); err != nil {
-			return false, err
-		}
+	events := newBoard(turns).expireRests(env.Now)
+	if len(events) == 0 {
+		return false, nil
 	}
-	return changed, nil
-}
-
-func expireRestsRead(now time.Time, turns []turnState) {
-	for i := range turns {
-		t := &turns[i]
-		if t.turn.Status != StatusResting || !t.turn.RestUntil.Valid || t.turn.RestUntil.Time.After(now) {
-			continue
-		}
-		t.turn.Status = StatusWaiting
-		t.turn.RestUntil = pgtype.Timestamptz{}
+	if err := recordBoardEvents(ctx, env, queueID, day, events); err != nil {
+		return false, err
 	}
+	return true, nil
 }
 
 func persistTurns(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time, turns []turnState, renumber bool) error {
@@ -387,74 +347,17 @@ func recordEventAt(ctx context.Context, env ops.Env, queueID uuid.UUID, day time
 	return err
 }
 
-func indexOf(turns []turnState, staffID uuid.UUID) int {
-	for i := range turns {
-		if turns[i].turn.StaffID == staffID {
-			return i
+func recordBoardEvents(ctx context.Context, env ops.Env, queueID uuid.UUID, day time.Time, events []boardEvent) error {
+	for _, e := range events {
+		at := e.at
+		if at.IsZero() {
+			at = env.Now
+		}
+		if err := recordEventAt(ctx, env, queueID, day, e.staffID, e.kind, e.reason, e.note, e.from, e.to, e.minutes, e.orderID, e.designated, at); err != nil {
+			return err
 		}
 	}
-	return -1
-}
-
-func renumber(turns []turnState) {
-	for i := range turns {
-		turns[i].turn.Position = int32(i + 1)
-		turns[i].dirty = true
-	}
-}
-
-func moveToTail(turns []turnState, staffID uuid.UUID) (int32, int32, bool) {
-	index := indexOf(turns, staffID)
-	if index < 0 {
-		return 0, 0, false
-	}
-	from := turns[index].turn.Position
-	row := turns[index]
-	copy(turns[index:], turns[index+1:])
-	turns[len(turns)-1] = row
-	renumber(turns)
-	return from, turns[indexOf(turns, staffID)].turn.Position, true
-}
-
-func moveToPosition(turns []turnState, staffID uuid.UUID, target int) (int32, int32, bool) {
-	index := indexOf(turns, staffID)
-	if index < 0 || target < 1 || target > len(turns) {
-		return 0, 0, false
-	}
-	from := turns[index].turn.Position
-	row := turns[index]
-	destination := target - 1
-	if destination > index {
-		copy(turns[index:destination], turns[index+1:destination+1])
-	} else if destination < index {
-		copy(turns[destination+1:index+1], turns[destination:index])
-	}
-	turns[destination] = row
-	renumber(turns)
-	return from, turns[indexOf(turns, staffID)].turn.Position, true
-}
-
-func clearServing(t *turnState) {
-	t.turn.ServingOrderID = nil
-	t.turn.ServingDesignated = false
-	t.turn.ServingSince = pgtype.Timestamptz{}
-	t.turn.ServingExtra = 0
-	t.dirty = true
-}
-
-// startServing 把等待的员工标成服务中：记第一次接客是否点客，穿插点客数清零。这段服务的开始时刻 serving_since 记注入的 Now。
-func startServing(t *turnState, now time.Time, orderID *uuid.UUID, designated bool) {
-	t.turn.Status = StatusServing
-	t.turn.ServingOrderID = orderID
-	t.turn.ServingDesignated = designated
-	t.turn.ServingSince = timeValue(&now)
-	t.turn.ServingExtra = 0
-	t.dirty = true
-}
-
-func setWaiting(t *turnState) {
-	t.turn.Status = StatusWaiting
-	t.dirty = true
+	return nil
 }
 
 func (t turnState) ref() staff.Ref { return staff.Ref{ID: t.turn.StaffID, Name: t.staffName} }
@@ -468,21 +371,4 @@ func rotationView(queue dbgen.RotationQueue, day time.Time, turns []turnState, r
 		})
 	}
 	return out
-}
-
-// nextUp 返回接散客自动取的人在 turns 里的下标（没有人可接为 -1），以及排在他前面、因被预约或私约占位占住而跳过的下标。
-// 取法：按位置第一个在等、是在职队员、现在没被占住的人；有挂单的人照样会取到。assign_turn 和在岗状态共用它，保证「轮到」只有一个说法。
-func nextUp(turns []turnState, active, occupied map[uuid.UUID]bool) (int, []int) {
-	booked := []int{}
-	for i := range turns {
-		if turns[i].turn.Status != StatusWaiting || !active[turns[i].turn.StaffID] {
-			continue
-		}
-		if occupied[turns[i].turn.StaffID] {
-			booked = append(booked, i)
-			continue
-		}
-		return i, booked
-	}
-	return -1, booked
 }

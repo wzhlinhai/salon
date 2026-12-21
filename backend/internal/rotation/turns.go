@@ -94,7 +94,7 @@ func finish(ctx context.Context, env ops.Env, queue dbgen.RotationQueue, day tim
 	if err != nil {
 		return nil, err
 	}
-	if next, _ := nextUp(turns, active, occupied); next >= 0 {
+	if next, _ := newBoard(turns).nextUp(active, occupied); next >= 0 {
 		view.NextStaffID = &turns[next].turn.StaffID
 	}
 	return &view, nil
@@ -114,14 +114,13 @@ func joinRotation(ctx context.Context, env ops.Env, in *JoinRotationInput) (*Rot
 		}
 		return nil, err
 	}
-	at := indexOf(turns, in.StaffID)
-	if at >= 0 {
-		turn := &turns[at]
-		if turn.turn.Status != StatusOff {
-			return nil, ops.Rule("员工已经在轮牌中")
-		}
-		setWaiting(turn)
-		if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "join", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	b := newBoard(turns)
+	event, existed, err := b.joinExisting(in.StaffID)
+	if err != nil {
+		return nil, err
+	}
+	if existed {
+		if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 			return nil, err
 		}
 	} else {
@@ -158,18 +157,11 @@ func leaveRotation(ctx context.Context, env ops.Env, in *LeaveRotationInput) (*R
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 || turns[index].turn.Status == StatusOff {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).leave(in.StaffID)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status == StatusServing {
-		return nil, ops.Rule("正在服务的员工不能离开轮牌")
-	}
-	turn.turn.Status = StatusOff
-	turn.turn.RestUntil = timeValue(nil)
-	turn.dirty = true
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "leave", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -192,9 +184,7 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 	if err != nil {
 		return nil, err
 	}
-	var chosen *turnState
-	renumberTurns := false
-	parallel := false
+	b := newBoard(turns)
 	if in.StaffID != nil {
 		if err := requireMember(ctx, env, queue.ID, *in.StaffID); err != nil {
 			return nil, err
@@ -205,24 +195,22 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 			}
 			return nil, err
 		}
-		index := indexOf(turns, *in.StaffID)
-		if index < 0 {
-			return nil, ops.Rule("员工不在轮牌中")
-		}
-		parallel = turns[index].turn.Status == StatusServing && in.Designated
-		if turns[index].turn.Status != StatusWaiting && !parallel {
-			return nil, ops.Rule("员工当前不能接客")
-		}
-		chosen = &turns[index]
-		if parallel && in.OrderID != nil {
-			groups, err := loadServingLinks(ctx, env, &chosen.turn.ID, uuid.Nil)
+		var linkedOrders map[uuid.UUID]bool
+		if index := b.indexOf(*in.StaffID); index >= 0 && b.turns[index].turn.Status == StatusServing && in.Designated && in.OrderID != nil {
+			groups, err := loadServingLinks(ctx, env, &b.turns[index].turn.ID, uuid.Nil)
 			if err != nil {
 				return nil, err
 			}
-			links := groups[chosen.turn.ID]
-			if (chosen.turn.ServingOrderID != nil && *chosen.turn.ServingOrderID == *in.OrderID) || (links != nil && links.orders[*in.OrderID]) {
-				return nil, ops.Rule("这张单已经在他手上，不用再点客")
+			if links := groups[b.turns[index].turn.ID]; links != nil {
+				linkedOrders = links.orders
 			}
+		}
+		event, err := b.assignStaff(*in.StaffID, env.Now, in.OrderID, in.Designated, linkedOrders)
+		if err != nil {
+			return nil, err
+		}
+		if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
+			return nil, err
 		}
 	} else {
 		activeMembers, err := queueActiveMembers(ctx, env, queue.ID)
@@ -239,59 +227,18 @@ func assignTurn(ctx context.Context, env ops.Env, in *AssignTurnInput) (*Rotatio
 		if err != nil {
 			return nil, err
 		}
-		candidate, booked := nextUp(turns, activeMembers, occupied)
-		for _, i := range booked {
-			reason := BookingOccupiedReason
-			pos := position(turns[i].turn.Position)
-			if err := recordEvent(ctx, env, queue.ID, day, &turns[i].turn.StaffID, "auto_skip", &reason, nil, pos, pos, nil, nil, nil); err != nil {
-				return nil, err
-			}
-		}
-		if candidate < 0 {
-			return nil, ops.Rule("没有可接客的员工")
-		}
-		candidateID := turns[candidate].turn.StaffID
-		autoSkip := []uuid.UUID{}
-		if rules.RotationSkipWhenServingDesignated() == "yes" {
-			for i := 0; i < candidate; i++ {
-				if turns[i].turn.Status == StatusServing && turns[i].turn.ServingDesignated && activeMembers[turns[i].turn.StaffID] {
-					autoSkip = append(autoSkip, turns[i].turn.StaffID)
-				}
-			}
-		}
-		for _, staffID := range autoSkip {
-			index := indexOf(turns, staffID)
-			from := turns[index].turn.Position
-			to := from
-			if rules.RotationSkipPolicy() == "to_tail" {
-				from, to, _ = moveToTail(turns, staffID)
-				renumberTurns = true
-			}
-			reason := AutoSkipReason
-			if err := recordEvent(ctx, env, queue.ID, day, &staffID, "auto_skip", &reason, nil, position(from), position(to), nil, nil, nil); err != nil {
-				return nil, err
-			}
-		}
-		chosen = &turns[indexOf(turns, candidateID)]
-	}
-	if parallel {
-		// 服务中再接点客：只记穿插数，状态、位置、关联单和这段服务的开始时刻都不变。
-		chosen.turn.ServingExtra++
-		chosen.dirty = true
-		designated := true
-		if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign_parallel", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &designated); err != nil {
+		events, assignErr := b.assignAuto(env.Now, in.OrderID, activeMembers, occupied, rulesFromSettings(rules))
+		if err := recordBoardEvents(ctx, env, queue.ID, day, events); err != nil {
 			return nil, err
 		}
-	} else {
-		startServing(chosen, env.Now, in.OrderID, in.StaffID != nil && in.Designated)
-		if err := recordEvent(ctx, env, queue.ID, day, &chosen.turn.StaffID, "assign", nil, nil, position(chosen.turn.Position), position(chosen.turn.Position), nil, in.OrderID, &chosen.turn.ServingDesignated); err != nil {
-			return nil, err
+		if assignErr != nil {
+			return nil, assignErr
 		}
 	}
-	if err := persistTurns(ctx, env, queue.ID, day, turns, renumberTurns); err != nil {
+	if err := persistTurns(ctx, env, queue.ID, day, b.turns, b.renumber); err != nil {
 		return nil, err
 	}
-	return finish(ctx, env, queue, day, turns)
+	return finish(ctx, env, queue, day, b.turns)
 }
 
 func releaseTurn(ctx context.Context, env ops.Env, in *ReleaseTurnInput) (*Rotation, error) {
@@ -302,17 +249,11 @@ func releaseTurn(ctx context.Context, env ops.Env, in *ReleaseTurnInput) (*Rotat
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).release(in.StaffID)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusServing {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	setWaiting(turn)
-	clearServing(turn)
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "release", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -340,21 +281,11 @@ func skipStaff(ctx context.Context, env ops.Env, in *SkipStaffInput) (*Rotation,
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).skip(in.StaffID, in.Reason, note, rulesFromSettings(rules))
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusWaiting {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	from := turn.turn.Position
-	to := from
-	if rules.RotationSkipPolicy() == "to_tail" {
-		from, to, _ = moveToTail(turns, in.StaffID)
-	}
-	reason := in.Reason
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "skip", &reason, note, position(from), position(to), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -371,17 +302,11 @@ func coverTurn(ctx context.Context, env ops.Env, in *CoverTurnInput) (*Rotation,
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).cover(in.StaffID)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusWaiting {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	turn.turn.Status = StatusCovered
-	turn.dirty = true
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "cover", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -398,16 +323,11 @@ func uncoverTurn(ctx context.Context, env ops.Env, in *UncoverTurnInput) (*Rotat
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).uncover(in.StaffID)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusCovered {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	setWaiting(turn)
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "uncover", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -424,20 +344,11 @@ func restStaff(ctx context.Context, env ops.Env, in *RestStaffInput) (*Rotation,
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).rest(in.StaffID, env.Now, in.Minutes)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusWaiting {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	until := env.Now.Add(time.Duration(in.Minutes) * time.Minute)
-	turn.turn.Status = StatusResting
-	turn.turn.RestUntil = timeValue(&until)
-	turn.dirty = true
-	minutes := int32(in.Minutes)
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "rest", nil, nil, position(turn.turn.Position), position(turn.turn.Position), &minutes, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -454,17 +365,11 @@ func endRest(ctx context.Context, env ops.Env, in *EndRestInput) (*Rotation, err
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).endRest(in.StaffID)
+	if err != nil {
+		return nil, err
 	}
-	turn := &turns[index]
-	if turn.turn.Status != StatusResting {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	setWaiting(turn)
-	turn.turn.RestUntil = timeValue(nil)
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "rest_end", nil, nil, position(turn.turn.Position), position(turn.turn.Position), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {
@@ -485,21 +390,11 @@ func dragTurn(ctx context.Context, env ops.Env, in *DragTurnInput) (*Rotation, e
 	if err := requireMember(ctx, env, queue.ID, in.StaffID); err != nil {
 		return nil, err
 	}
-	index := indexOf(turns, in.StaffID)
-	if index < 0 {
-		return nil, ops.Rule("员工不在轮牌中")
+	event, err := newBoard(turns).drag(in.StaffID, in.ToPosition, reason)
+	if err != nil {
+		return nil, err
 	}
-	if turns[index].turn.Status != StatusWaiting {
-		return nil, ops.Rule("员工当前状态不能执行这个操作")
-	}
-	if in.ToPosition > len(turns) {
-		return nil, ops.Rule("目标位置超出轮牌范围")
-	}
-	from, to, ok := moveToPosition(turns, in.StaffID, in.ToPosition)
-	if !ok {
-		return nil, ops.Rule("目标位置超出轮牌范围")
-	}
-	if err := recordEvent(ctx, env, queue.ID, day, &in.StaffID, "drag", &reason, nil, position(from), position(to), nil, nil, nil); err != nil {
+	if err := recordBoardEvents(ctx, env, queue.ID, day, []boardEvent{event}); err != nil {
 		return nil, err
 	}
 	if err := persistTurns(ctx, env, queue.ID, day, turns, true); err != nil {

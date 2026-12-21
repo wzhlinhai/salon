@@ -2,14 +2,12 @@ package rotation
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
@@ -92,114 +90,56 @@ func AdvanceAfterCheckout(ctx context.Context, env ops.Env, orderID uuid.UUID) e
 		if err != nil {
 			return err
 		}
+		b := newBoard(turns)
 		changed := false
 		for _, staffID := range targets[key] {
-			index := indexOf(turns, staffID)
+			index := b.indexOf(staffID)
 			if index < 0 {
 				continue
 			}
-			turn := &turns[index]
+			turn := &b.turns[index]
 			if turn.turn.Status != StatusServing {
 				continue
 			}
-			from := turn.turn.Position
-			to := from
 			group := groups[turn.turn.ID]
 			linked := turn.turn.ServingOrderID != nil && *turn.turn.ServingOrderID == orderID
 			left := turn.turn.ServingExtra
 			if group != nil {
 				left = group.pending - 1
 			}
-			worked := staffIDs[staffID]
+			orderWorked := staffIDs[staffID]
+			hasCredit := orderWorked
 			// 有明确的穿插单时，轮次明细能逐单抵掉改派的接客；没选单的穿插仍沿用 #476。
 			linkedParallel := group != nil && group.linkedParallel
-			if !worked && (left <= 0 || linkedParallel) {
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "release_on_checkout", nil, nil, position(from), position(to), nil, &orderID, nil); err != nil {
-					return err
-				}
-			}
-			if left > 0 {
-				// 仍有客人未结账。换人只去掉本单，不能清掉还在做的另一张。
-				if linked {
-					turn.turn.ServingOrderID = nil
-				}
-				turn.turn.ServingExtra = left - 1
-				// 首单换人，剩下的全是穿插客。已选单时把一位点客作为当前客，不重复算进「另有」。
-				if !worked && linked {
-					if linkedParallel {
-						turn.turn.ServingDesignated = true
-					} else {
-						turn.turn.ServingExtra = left
-					}
-				}
-				turn.dirty = true
-				changed = true
-				if worked {
-					// 有明确首单时按实际单记点客/轮牌；没选单时保留先结算穿插、最后再记首客的规则。
-					parallelDesignated := !linked || turn.turn.ServingDesignated
-					if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_parallel", nil, nil, position(from), position(to), nil, &orderID, &parallelDesignated); err != nil {
-						return err
-					}
-				}
-				continue
-			}
-
 			// 最后一张换人了，按本段最后实际服务的单推进，不给改派单计次。
 			// advance_parallel 和最终推进指向同一单时，统计仍按员工和订单去重。
 			creditID, creditHalf := orderID, half
-			if !worked && group != nil && group.lastServed != nil {
+			if left <= 0 && !orderWorked && group != nil && group.lastServed != nil {
 				creditID = *group.lastServed
 				creditHalf, err = checkoutHalf(ctx, env, creditID, rules)
 				if err != nil {
 					return err
 				}
-				worked = true
+				hasCredit = true
 			}
 			designated := turn.turn.ServingDesignated
 			takesDesignatedRule := designated
-			if group != nil && group.firstOrder != nil && *group.firstOrder != creditID {
+			if left <= 0 && group != nil && group.firstOrder != nil && *group.firstOrder != creditID {
 				designated = true // 记这一位点客，但整段是否占轮仍看实际做没做首单。
 				if !group.firstServed {
 					takesDesignatedRule = true
 				}
 			}
-			switch {
-			case !worked:
-				setWaiting(turn)
-				clearServing(turn)
-			case takesDesignatedRule && rules.RotationDesignatedTakesTurn() == "no":
-				setWaiting(turn)
-				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_designated_no_turn", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
-					return err
-				}
-			case creditHalf:
-				if turn.turn.HalfPending {
-					from, to, _ = moveToTail(turns, staffID)
-					turn = &turns[indexOf(turns, staffID)]
-					turn.turn.HalfPending = false
-				} else {
-					turn.turn.HalfPending = true
-				}
-				setWaiting(turn)
-				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_half", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
-					return err
-				}
-			default:
-				from, to, _ = moveToTail(turns, staffID)
-				turn = &turns[indexOf(turns, staffID)]
-				turn.turn.HalfPending = false
-				setWaiting(turn)
-				clearServing(turn)
-				if err := recordEvent(ctx, env, key.queueID, key.day, &staffID, "advance_whole", nil, nil, position(from), position(to), nil, &creditID, &designated); err != nil {
-					return err
-				}
+			events, updated := b.advanceCheckout(staffID, orderID, orderWorked, hasCredit, creditID, creditHalf, designated, takesDesignatedRule, left, linked, linkedParallel, rulesFromSettings(rules))
+			if err := recordBoardEvents(ctx, env, key.queueID, key.day, events); err != nil {
+				return err
 			}
-			changed = true
+			if updated {
+				changed = true
+			}
 		}
 		if changed {
-			if err := persistTurns(ctx, env, key.queueID, key.day, turns, true); err != nil {
+			if err := persistTurns(ctx, env, key.queueID, key.day, b.turns, true); err != nil {
 				return err
 			}
 		}
@@ -220,44 +160,5 @@ func checkoutHalf(ctx context.Context, env ops.Env, orderID uuid.UUID, rules set
 			return false, err
 		}
 	}
-	return halfTurn(items, rules, byAppointment)
-}
-
-func halfTurn(items []dbgen.OrderServiceItemsRow, rules settings.Rules, byAppointment bool) (bool, error) {
-	switch rules.RotationHalfRule() {
-	case "by_price":
-		threshold := rules.RotationHalfPriceBelow()
-		if threshold <= 0 {
-			return false, nil
-		}
-		net := money.Amount{}
-		for _, item := range items {
-			line, err := money.Amount{}.Apply(item.Price.Sub(item.Discount))
-			if err != nil {
-				return false, err
-			}
-			if net, err = net.Add(line); err != nil {
-				return false, err
-			}
-		}
-		var limit money.Amount
-		if err := limit.Scan(fmt.Sprintf("%d", threshold)); err != nil {
-			return false, err
-		}
-		return net.Cmp(limit) < 0, nil
-	case "by_item":
-		if len(items) == 0 {
-			return false, nil
-		}
-		for _, item := range items {
-			if !item.HalfItem {
-				return false, nil
-			}
-		}
-		return true, nil
-	case "by_appointment":
-		return byAppointment, nil
-	default:
-		return false, nil
-	}
+	return halfTurn(items, rulesFromSettings(rules), byAppointment)
 }

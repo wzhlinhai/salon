@@ -126,7 +126,7 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 		}})
 	}
 	for id := range byQueue {
-		expireRestsRead(env.Now, byQueue[id])
+		newBoard(byQueue[id]).expireRests(env.Now)
 		for _, t := range byQueue[id] {
 			if t.turn.Status == StatusWaiting {
 				waiting = append(waiting, t.turn.StaffID)
@@ -146,7 +146,7 @@ func getStaffFloor(ctx context.Context, env ops.Env, _ *GetStaffFloorInput) (*St
 		for _, t := range turns {
 			view.Entries = append(view.Entries, FloorTurn{StaffID: t.turn.StaffID, Status: t.turn.Status, RestUntil: timePtr(t.turn.RestUntil)})
 		}
-		if next, _ := nextUp(turns, activeMembers[queue.ID], occupied); next >= 0 {
+		if next, _ := newBoard(turns).nextUp(activeMembers[queue.ID], occupied); next >= 0 {
 			view.NextStaffID = &turns[next].turn.StaffID
 		}
 		out.Queues = append(out.Queues, view)
