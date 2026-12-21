@@ -89,7 +89,6 @@ GOCACHE 时，使用 .dev/ 下的临时缓存并在退出时删除。
 import argparse
 import ast
 from collections import deque
-import fcntl
 import io
 import json
 import os
@@ -106,6 +105,67 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+_SCRIPTS_DIR = str(ROOT / 'scripts')
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import heavy_lock  # noqa: E402
+from sql_tables import (  # noqa: E402
+    CONTEXT_STATEMENTS,
+    IDENTIFIER,
+    NOT_TABLES,
+    QUALIFIED,
+    add_source_list,
+    destructive_tables,
+    direct_tables,
+    do_body,
+    do_calls_function,
+    do_tables,
+    enclosing_functions,
+    enclosing_statement,
+    expanded_statements,
+    fragment_tables,
+    from_clause,
+    mask_sql,
+    migration_entry_destructive,
+    migration_entry_tables,
+    migration_view_names_from_sources,
+    name_positions,
+    normalize_table,
+    previous_word,
+    query_entry_source,
+    query_entry_tables,
+    query_tables,
+    referenced_tables,
+    resolve_source_item,
+    split_statements,
+    split_top_level,
+    statement_tables,
+    strip_leading_space,
+    table_list,
+    table_token,
+    top_level_keyword,
+    top_level_words,
+    write_tables,
+)
+from mutcheck_select import (  # noqa: E402
+    SelectInputs,
+    added_declaration_runs,
+    affected_entries as _select_affected_entries,
+    changed_migration_tables as _select_changed_migration_tables,
+    changed_test_states as _select_changed_test_states,
+    declaration_narrows,
+    declaration_selected,
+    go_declaration_items,
+    go_declarations,
+    go_test_names,
+    query_block_selected,
+    select_entries,
+)
 GENERATED = ROOT / 'backend/internal/db/dbgen'
 SLOT = ROOT / '.dev/mutcheck-backup'
 ENVIRONMENT_SIGNATURE = '启动 PostgreSQL 测试容器失败'
@@ -117,761 +177,24 @@ CACHE_DIRNAME = 'mutcheck-gocache'
 POSTGRES_IMAGE = 'postgres:18-alpine'
 SHARED_PG_PREFIX = 'salon-mutcheck-pg'
 PG_DSN_ENV = 'SALON_TEST_PG_DSN'
-HEAVY_LOCK_ENV = 'GATE_HEAVY_LOCK'
-HEAVY_LOCK_MARKER = 'SALON_HEAVY_LOCK_HELD'
+HEAVY_LOCK_ENV = heavy_lock.LOCK_ENV
+HEAVY_LOCK_MARKER = heavy_lock.LOCK_MARKER
+CODEX_DIR_RELPATH = '.dev/codex'
+ARTIFACT_DIR_PREFIX = 'mutchecks-'
+LOG_LINE_PREFIX = 'logs='
 MAX_JOBS_ENV = 'MUTCHECK_MAX_JOBS'
 DEFAULT_MAX_JOBS = 4
 GO_PARALLEL_ENV = 'MUTCHECK_GO_PARALLEL'
 
-IDENTIFIER = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
-QUALIFIED = rf'(?:{IDENTIFIER}\s*\.\s*)?{IDENTIFIER}'
-# 这些词出现在 UPDATE 之后时不是表名（ON CONFLICT DO UPDATE SET、ON UPDATE CASCADE 等）。
-NOT_TABLES = {'set', 'of', 'nowait', 'skip', 'cascade', 'restrict', 'no', 'action', 'null',
-              'default', 'where', 'returning', 'only', 'key', 'share'}
-CONTEXT_STATEMENTS = {'create_table', 'alter_table', 'create_index', 'create_policy'}
-
-
-def mask_sql(source):
-    """Blank comments, string literals and dollar-quoted bodies, keeping offsets."""
-    chars = list(source)
-    size = len(source)
-    index = 0
-    while index < size:
-        if source.startswith('--', index):
-            end = source.find('\n', index + 2)
-            end = size if end < 0 else end
-        elif source.startswith('/*', index):
-            end = source.find('*/', index + 2)
-            end = size if end < 0 else end + 2
-        elif source[index] == "'":
-            end = index + 1
-            while end < size:
-                if source[end] == "'":
-                    if end + 1 < size and source[end + 1] == "'":
-                        end += 2
-                        continue
-                    end += 1
-                    break
-                end += 1
-        elif source[index] == '"':
-            end = index + 1
-            while end < size:
-                if source[end] == '"':
-                    if end + 1 < size and source[end + 1] == '"':
-                        end += 2
-                        continue
-                    end += 1
-                    break
-                end += 1
-            index = end
-            continue
-        elif source[index] == '$':
-            match = re.match(r'\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$', source[index:])
-            if match is None:
-                index += 1
-                continue
-            tag = match.group(0)
-            end = source.find(tag, index + len(tag))
-            end = size if end < 0 else end + len(tag)
-        else:
-            index += 1
-            continue
-        chars[index:end] = ' ' * max(0, end - index)
-        index = end
-    return ''.join(chars)
-
-
-def split_statements(source):
-    """Split SQL on semicolons outside strings, comments and dollar quotes."""
-    statements = []
-    start = 0
-    size = len(source)
-    index = 0
-    while index < size:
-        if source.startswith('--', index):
-            end = source.find('\n', index + 2)
-            index = size if end < 0 else end + 1
-        elif source.startswith('/*', index):
-            end = source.find('*/', index + 2)
-            index = size if end < 0 else end + 2
-        elif source[index] in ("'", '"'):
-            quote = source[index]
-            index += 1
-            while index < size:
-                if source[index] == quote:
-                    if index + 1 < size and source[index + 1] == quote:
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-        elif source[index] == '$':
-            match = re.match(r'\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$', source[index:])
-            if match is None:
-                index += 1
-                continue
-            tag = match.group(0)
-            end = source.find(tag, index + len(tag))
-            index = size if end < 0 else end + len(tag)
-        elif source[index] == ';':
-            statements.append((start, index))
-            start = index + 1
-            index += 1
-        else:
-            index += 1
-    if start < size:
-        statements.append((start, size))
-    return statements
-
-
-def strip_leading_space(source):
-    """Drop leading whitespace and comments, returning the remaining text."""
-    index = 0
-    size = len(source)
-    while index < size:
-        if source[index].isspace():
-            index += 1
-        elif source.startswith('--', index):
-            end = source.find('\n', index + 2)
-            index = size if end < 0 else end + 1
-        elif source.startswith('/*', index):
-            end = source.find('*/', index + 2)
-            index = size if end < 0 else end + 2
-        else:
-            break
-    return source[index:]
-
-
-def normalize_table(token):
-    """Strip quotes and a schema prefix from a table reference; None if invalid."""
-    parts = []
-    index = 0
-    size = len(token)
-    while True:
-        while index < size and token[index].isspace():
-            index += 1
-        if index >= size:
-            return None
-        if token[index] == '"':
-            index += 1
-            value = []
-            while index < size:
-                if token[index] == '"':
-                    if index + 1 < size and token[index + 1] == '"':
-                        value.append('"')
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                value.append(token[index])
-                index += 1
-            else:
-                return None
-            parts.append(''.join(value))
-        else:
-            match = re.match(r'[A-Za-z_][A-Za-z0-9_$]*', token[index:])
-            if match is None:
-                return None
-            parts.append(match.group(0))
-            index += match.end()
-        while index < size and token[index].isspace():
-            index += 1
-        if index < size and token[index] == '.':
-            index += 1
-            continue
-        break
-    if index < size or not parts:
-        return None
-    return parts[-1].lower()
-
-
-def table_token(text):
-    """Return the table name at the start of text, or None."""
-    match = re.match(rf'\s*(?:ONLY\s+|LATERAL\s+)?({QUALIFIED})', text, re.I)
-    if match is None:
-        return None
-    name = normalize_table(match.group(1))
-    return None if name is None or name in NOT_TABLES else name
-
-
-def table_list(text):
-    """Parse a comma-separated table list, stopping at the next SQL clause."""
-    cut = re.split(r'(?i)\b(?:TO|FROM|CASCADE|RESTRICT|WHERE|SET|USING|WITH)\b', text, maxsplit=1)[0]
-    names = set()
-    for item in cut.split(','):
-        name = table_token(item)
-        if name is None:
-            if item.strip():
-                return None
-        else:
-            names.add(name)
-    return names
-
-
-def top_level_keyword(masked, keyword):
-    """Find a keyword outside parentheses, strings and quoted identifiers."""
-    depth = 0
-    size = len(masked)
-    index = 0
-    wanted = keyword.lower()
-    while index < size:
-        char = masked[index]
-        if char == '"':
-            index += 1
-            while index < size:
-                if masked[index] == '"':
-                    if index + 1 < size and masked[index + 1] == '"':
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-        elif char == '(':
-            depth += 1
-            index += 1
-        elif char == ')':
-            depth = max(0, depth - 1)
-            index += 1
-        elif depth == 0 and char.isalpha() and (index == 0 or not (masked[index - 1].isalnum() or masked[index - 1] in '_$')):
-            end = index + 1
-            while end < size and (masked[end].isalnum() or masked[end] in '_$'):
-                end += 1
-            if masked[index:end].lower() == wanted:
-                return index
-            index = end
-        else:
-            index += 1
-    return None
-
-
-def referenced_tables(masked):
-    """Collect tables from REFERENCES clauses anywhere in a statement."""
-    names = set()
-    for match in re.finditer(rf'(?i)\bREFERENCES\s+({QUALIFIED})', masked):
-        name = normalize_table(match.group(1))
-        if name is None:
-            return None
-        names.add(name)
-    return names
-
-
-def write_tables(masked, references=True, inserts=True):
-    """Collect tables that a statement writes or defines."""
-    names = referenced_tables(masked) if references else set()
-    if names is None:
-        return None
-    patterns = [rf'(?i)\bDELETE\s+FROM\s+(?:ONLY\s+)?({QUALIFIED})']
-    if inserts:
-        patterns.append(rf'(?i)\bINSERT\s+INTO\s+(?:ONLY\s+)?({QUALIFIED})')
-    for pattern in patterns:
-        for match in re.finditer(pattern, masked):
-            name = normalize_table(match.group(1))
-            if name is None:
-                return None
-            names.add(name)
-    for match in re.finditer(rf'(?i)\bUPDATE\s+({QUALIFIED})', masked):
-        name = normalize_table(match.group(1))
-        if name is None:
-            return None
-        if name not in NOT_TABLES:
-            names.add(name)
-    return names
-
-
-def direct_tables(source):
-    """Return tables a statement changes itself, excluding REFERENCES targets."""
-    masked = mask_sql(source)
-    chars = list(source)
-    for match in re.finditer(rf'(?i)\bREFERENCES\s+({QUALIFIED})', masked):
-        chars[match.start(1):match.end(1)] = ' ' * (match.end(1) - match.start(1))
-    return statement_tables(''.join(chars))[1]
-
-
-def destructive_tables(source):
-    """Return tables a statement deletes from, truncates or updates."""
-    masked = mask_sql(source)
-    names = write_tables(masked, references=False, inserts=False)
-    if names is None:
-        return None
-    for match in re.finditer(rf'(?i)\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?(.*)', masked):
-        listed = table_list(match.group(1))
-        if listed is None:
-            return None
-        names |= listed
-    return names
-
-
-def fragment_tables(source):
-    """Return tables named by a SQL fragment, or None when it is unattributable."""
-    category, tables = statement_tables(source)
-    if category == 'unknown':
-        written = write_tables(mask_sql(source))
-        queried = query_tables(source)
-        if written is None or queried is None:
-            return None
-        return written | queried
-    return tables
-
-
-# DO 块体里出现这些语句就改由别的对象生效，块体自己查到的表不能代表影响范围。
-DO_UNATTRIBUTABLE = (r'(?i)\bEXECUTE\b', r'(?i)\bCREATE\b', r'(?i)\bALTER\b',
-                     r'(?i)\bDROP\b', r'(?i)\bGRANT\b', r'(?i)\bREVOKE\b',
-                     r'(?i)\bTRUNCATE\b', r'(?i)\bCOMMENT\s+ON\b', r'(?i)\bSECURITY\b',
-                     r'(?i)\bSET\s+ROLE\b', r'(?i)\bCALL\b')
-
-
-def do_body(source):
-    """Return a DO statement's dollar-quoted body, or None when it cannot be read."""
-    text = strip_leading_space(source)
-    match = re.match(r'(?is)DO\b', text)
-    if match is None:
-        return None
-    language = None
-    body = None
-    rest = text[match.end():]
-    while True:
-        rest = strip_leading_space(rest)
-        if not rest or rest[0] == ';':
-            break
-        declared = re.match(r'(?is)LANGUAGE\s+', rest)
-        if declared is not None:
-            rest = strip_leading_space(rest[declared.end():])
-            name = re.match(r'"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*)', rest)
-            if name is None:
-                return None
-            language = (name.group(1) or name.group(2)).lower()
-            rest = rest[name.end():]
-            continue
-        tag = re.match(r'\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$', rest)
-        if tag is None or body is not None:
-            return None
-        end = rest.find(tag.group(0), tag.end())
-        if end < 0:
-            return None
-        body = rest[tag.end():end]
-        rest = rest[end + len(tag.group(0)):]
-    if body is None or language not in {None, 'plpgsql'}:
-        return None
-    return body
-
-
-def do_calls_function(masked):
-    """Return True when a PERFORM argument is a function call rather than a literal."""
-    for match in re.finditer(r'(?i)\bPERFORM\b', masked):
-        rest = masked[match.end():].split(';', 1)[0].strip()
-        if re.match(rf'\(*\s*{QUALIFIED}\s*\(', rest):
-            return True
-    return False
-
-
-def do_tables(source):
-    """Return the tables a DO block's body names, or None when it is unattributable."""
-    body = do_body(source)
-    if body is None:
-        return None
-    masked = mask_sql(body)
-    if any(re.search(pattern, masked) for pattern in DO_UNATTRIBUTABLE) or do_calls_function(masked):
-        return None
-    written = write_tables(masked)
-    queried = query_tables(masked)
-    if written is None or queried is None:
-        return None
-    return written | queried
-
-
-def statement_tables(source):
-    """Classify one statement and return (category, tables); tables None means all."""
-    masked = mask_sql(source)
-    code = strip_leading_space(masked)
-    if not code.strip():
-        return 'empty', set()
-    if re.match(r'(?is)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b', code):
-        return 'all', None
-    if re.match(r'(?is)DO\b', code):
-        return 'do', do_tables(source)
-    if re.match(r'(?is)ALTER\s+DEFAULT\s+PRIVILEGES\b', code):
-        return 'all', None
-    if re.match(r'(?is)(?:DROP\s+FUNCTION|(?:CREATE|ALTER|DROP)\s+VIEW|CREATE\s+(?:OR\s+REPLACE\s+)?RULE)\b', code):
-        return 'all', None
-    if re.match(r'(?is)(?:GRANT|REVOKE)\b', code):
-        position = top_level_keyword(code, 'ON')
-        if position is None:
-            return 'grant', None
-        target = strip_leading_space(code[position + 2:])
-        target = re.sub(r'(?is)^TABLE\s+', '', target)
-        if re.match(r'(?is)ALL\s+TABLES\s+IN\s+SCHEMA\b', target):
-            return 'grant', None
-        if re.match(r'(?is)ALL\s+(?:SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES)\s+IN\s+SCHEMA\b', target):
-            return 'grant', set()
-        if re.match(r'(?is)(?:SCHEMA|FUNCTION|SEQUENCE|DATABASE|TYPE|LANGUAGE|ROLE|TABLESPACE|DOMAIN)\b', target):
-            return 'grant', set()
-        return 'grant', table_list(target)
-    match = re.match(rf'(?is)CREATE\s+(?:UNLOGGED\s+|TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({QUALIFIED})', code)
-    if match is not None:
-        names = write_tables(code)
-        if names is None:
-            return 'create_table', None
-        name = normalize_table(match.group(1))
-        if name is None:
-            return 'create_table', None
-        names.add(name)
-        return 'create_table', names
-    match = re.match(rf'(?is)ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?({QUALIFIED})', code)
-    if match is not None:
-        names = write_tables(code)
-        if names is None:
-            return 'alter_table', None
-        name = normalize_table(match.group(1))
-        if name is None:
-            return 'alter_table', None
-        names.add(name)
-        rename = re.search(rf'(?i)\bRENAME\s+TO\s+({QUALIFIED})', code)
-        if rename is not None:
-            target = normalize_table(rename.group(1))
-            if target is None:
-                return 'alter_table', None
-            names.add(target)
-        elif re.search(r'(?i)\bRENAME\s+TO\b', code):
-            return 'alter_table', None
-        return 'alter_table', names
-    match = re.match(rf'(?is)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?{QUALIFIED}\s+ON\s+(?:ONLY\s+)?({QUALIFIED})', code)
-    if match is not None:
-        names = write_tables(code)
-        if names is None:
-            return 'create_index', None
-        name = normalize_table(match.group(1))
-        if name is None:
-            return 'create_index', None
-        names.add(name)
-        return 'create_index', names
-    match = re.match(rf'(?is)(?:CREATE|ALTER|DROP)\s+POLICY\s+{IDENTIFIER}\s+ON\s+({QUALIFIED})', code)
-    if match is not None:
-        names = write_tables(code)
-        if names is None:
-            return 'create_policy', None
-        name = normalize_table(match.group(1))
-        if name is None:
-            return 'create_policy', None
-        names.add(name)
-        referenced = query_tables(code)
-        if referenced is None:
-            return 'create_policy', None
-        names |= referenced
-        return 'create_policy', names
-    match = re.match(rf'(?is)CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\s+{IDENTIFIER}\b', code)
-    if match is not None:
-        position = top_level_keyword(code, 'ON')
-        if position is None:
-            return 'create_trigger', None
-        name = table_token(code[position + 2:])
-        return 'create_trigger', None if name is None else {name}
-    match = re.match(rf'(?is)DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?{IDENTIFIER}\s+ON\s+({QUALIFIED})', code)
-    if match is not None:
-        name = normalize_table(match.group(1))
-        return 'drop_trigger', None if name is None else {name}
-    if re.match(r'(?is)DROP\s+TRIGGER\b', code):
-        return 'drop_trigger', None
-    match = re.match(rf'(?is)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(.*)', code)
-    if match is not None:
-        return 'drop_table', table_list(match.group(1))
-    if re.match(r'(?is)(?:SET|RESET|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|SELECT|WITH|ANALYZE|VACUUM)\b', code):
-        return 'neutral', write_tables(code)
-    if re.match(r'(?is)(?:DROP\s+(?:INDEX|SEQUENCE|TYPE|ROLE|SCHEMA)|CREATE\s+(?:EXTENSION|SCHEMA|ROLE|SEQUENCE|TYPE|DATABASE)|ALTER\s+(?:SEQUENCE|TYPE|FUNCTION|ROLE|SCHEMA|DATABASE)|COMMENT\s+ON)\b', code):
-        return 'neutral', set()
-    names = write_tables(code)
-    if names is None:
-        return 'unknown', None
-    if names:
-        return 'write', names
-    # 认不出的语句可能间接改表，按影响全部表处理。
-    return 'unknown', None
-
-
-def expanded_statements(source):
-    """Return (start, end, category, tables) for each statement in a SQL file."""
-    result = []
-    for start, end in split_statements(source):
-        text = source[start:end]
-        code = strip_leading_space(text)
-        if not code.strip():
-            continue
-        category, tables = statement_tables(text)
-        result.append((start + len(text) - len(code), end, category, tables))
-    return result
-
-
-def name_positions(source):
-    """Return the offsets of sqlc `-- name:` lines in a query file."""
-    return [match.start() for match in re.finditer(r'(?m)^\s*--\s*name:\s*\S+', source)]
-
-
-def previous_word(masked, position):
-    """Return the word immediately before position."""
-    index = position - 1
-    while index >= 0 and masked[index].isspace():
-        index -= 1
-    end = index + 1
-    while index >= 0 and (masked[index].isalnum() or masked[index] in '_$'):
-        index -= 1
-    return masked[index + 1:end].lower()
-
-
-def enclosing_functions(masked, position):
-    """Return the names of function calls whose parentheses enclose position."""
-    stack = []
-    index = 0
-    while index < position:
-        char = masked[index]
-        if char == '"':
-            index += 1
-            while index < position:
-                if masked[index] == '"':
-                    if index + 1 < position and masked[index + 1] == '"':
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-        elif char == '(':
-            stack.append(previous_word(masked, index))
-            index += 1
-        elif char == ')':
-            if stack:
-                stack.pop()
-            index += 1
-        else:
-            index += 1
-    return stack
-
-
-def top_level_words(source):
-    """Return (word, start, end) outside parentheses and quoted identifiers."""
-    words = []
-    depth = 0
-    index = 0
-    size = len(source)
-    while index < size:
-        char = source[index]
-        if char == '"':
-            index += 1
-            while index < size:
-                if source[index] == '"':
-                    if index + 1 < size and source[index + 1] == '"':
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-        elif char == '(':
-            depth += 1
-            index += 1
-        elif char == ')':
-            depth = max(0, depth - 1)
-            index += 1
-        elif depth == 0 and char.isalpha():
-            end = index + 1
-            while end < size and (source[end].isalnum() or source[end] in '_$'):
-                end += 1
-            words.append((source[index:end].upper(), index, end))
-            index = end
-        else:
-            index += 1
-    return words
-
-
-def split_top_level(source, separator=','):
-    """Split on separator outside parentheses and quoted identifiers."""
-    parts = []
-    depth = 0
-    start = 0
-    index = 0
-    size = len(source)
-    while index < size:
-        char = source[index]
-        if char == '"':
-            index += 1
-            while index < size:
-                if source[index] == '"':
-                    if index + 1 < size and source[index + 1] == '"':
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-        elif char == '(':
-            depth += 1
-            index += 1
-        elif char == ')':
-            depth = max(0, depth - 1)
-            index += 1
-        elif depth == 0 and char == separator:
-            parts.append(source[start:index])
-            start = index + 1
-            index += 1
-        else:
-            index += 1
-    parts.append(source[start:])
-    return parts
-
-
-FROM_END = {'WHERE', 'GROUP', 'ORDER', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT',
-            'EXCEPT', 'WINDOW', 'RETURNING', 'FOR', 'FETCH'}
-
-
-def from_clause(source):
-    """Cut a FROM clause before its next top-level clause."""
-    for word, start, _ in top_level_words(source):
-        if word in FROM_END:
-            return source[:start]
-    return source
-
-
-def resolve_source_item(item, function_parens=True):
-    """Resolve the first table of one FROM/JOIN/USING item."""
-    item = item.strip()
-    item = re.sub(r'(?is)^ONLY\s+', '', item)
-    if item.startswith('(') or re.match(r'(?is)^LATERAL\s*\(', item):
-        return 'subquery'
-    item = re.sub(r'(?is)^LATERAL\s+', '', item)
-    match = re.match(rf'({QUALIFIED})', item)
-    if match is None:
-        return 'unresolved'
-    if function_parens and item[match.end():].lstrip().startswith('('):
-        return 'function'
-    name = normalize_table(match.group(1))
-    if name is None:
-        return 'unresolved'
-    return None if name in NOT_TABLES else name
-
-
-def add_source_list(text, tables):
-    """Add comma-separated FROM/USING items; return False when unresolved."""
-    for item in split_top_level(from_clause(text)):
-        name = resolve_source_item(item)
-        if name == 'subquery':
-            continue
-        if name in {'function', 'unresolved'}:
-            return False
-        if name is not None:
-            tables.add(name)
-    return True
-
-
-def query_tables(source):
-    """Return tables read or written by a query; None when a FROM item is unknown."""
-    masked = mask_sql(source)
-    tables = set()
-    pattern = rf'(?i)\b(FROM|JOIN|INTO|UPDATE|DELETE\s+FROM)\b\s*'
-    for match in re.finditer(pattern, masked):
-        keyword = ' '.join(match.group(1).upper().split())
-        if keyword == 'FROM' and any(
-                name in {'extract', 'substring', 'trim', 'overlay', 'position'}
-                for name in enclosing_functions(masked, match.start())):
-            continue
-        if keyword == 'FROM' and previous_word(masked, match.start()) == 'distinct':
-            continue
-        if keyword == 'UPDATE' and previous_word(masked, match.start()) in {'do', 'for', 'no', 'key'}:
-            continue
-        rest = masked[match.end():]
-        if keyword == 'FROM':
-            if not add_source_list(rest, tables):
-                return None
-        elif keyword in {'JOIN', 'INTO', 'UPDATE', 'DELETE FROM'}:
-            name = resolve_source_item(rest, function_parens=keyword != 'INTO')
-            if name == 'subquery':
-                continue
-            if name in {'function', 'unresolved'}:
-                return None
-            if name is not None:
-                tables.add(name)
-        if keyword == 'DELETE FROM':
-            words = top_level_words(rest)
-            for word, start, _ in words:
-                if word == 'USING':
-                    if not add_source_list(rest[start + len('USING'):], tables):
-                        return None
-                    break
-                if word in FROM_END:
-                    break
-    return tables
-
-
-def enclosing_statement(statements, position):
-    """Return the (start, end, category, tables) statement containing position."""
-    for statement in statements:
-        if statement[0] <= position < statement[1]:
-            return statement
-    return None
-
-
-def migration_entry_tables(entry, source, statements):
-    """Return a migration entry's tables, or None when they cannot be determined."""
-    position = source.find(entry['original'])
-    if position < 0:
-        return None
-    tables = fragment_tables(entry['original'])
-    if tables is None:
-        return None
-    enclosing = enclosing_statement(statements, position)
-    if enclosing is not None:
-        if enclosing[3] is None:
-            return tables or None
-        tables |= enclosing[3]
-    else:
-        contexts = [(start, names) for start, _, category, names in statements
-                    if category in CONTEXT_STATEMENTS and start <= position]
-        if contexts:
-            _, context = max(contexts, key=lambda item: item[0])
-            if context is None:
-                return None
-            tables |= context
-    return tables or None
-
-
-def migration_entry_destructive(entry, source, statements):
-    """Return tables a migration entry's own statement deletes from or updates."""
-    position = source.find(entry['original'])
-    if position < 0:
-        return None
-    enclosing = enclosing_statement(statements, position)
-    return destructive_tables(source[enclosing[0]:enclosing[1]] if enclosing else entry['original'])
-
-
-def query_entry_source(entry, source, positions):
-    """Return the SQL text of a query entry, or None when it is not found."""
-    position = source.find(entry['original'])
-    if position < 0:
-        return None
-    starts = [start for start in positions if start <= position]
-    if not starts:
-        return None
-    ends = [end for end in positions if end > position]
-    return source[max(starts):min(ends) if ends else len(source)]
-
-
-def query_entry_tables(entry, source, positions, views=frozenset()):
-    """Return a query entry's tables, or None when they cannot be determined."""
-    text = query_entry_source(entry, source, positions)
-    if text is None:
-        return None
-    tables = query_tables(text)
-    if tables is None or tables & views:
-        return None
-    return tables or None
-
-
 def migration_view_names():
-    """Return every view name created anywhere in the migrations."""
-    names = set()
+    """Return lowercase view names created in working-tree migration files."""
+    sources = []
     for path in sorted((ROOT / 'backend/internal/db/migrations').glob('*.sql')):
-        masked = mask_sql(path.read_text())
-        for match in re.finditer(
-                rf'(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?({QUALIFIED})',
-                masked):
-            name = normalize_table(match.group(1))
-            if name is not None:
-                names.add(name)
-    return names
+        try:
+            sources.append(path.read_text())
+        except OSError:
+            continue
+    return migration_view_names_from_sources(sources)
 
 
 def changed_path_statuses(ref):
@@ -928,55 +251,6 @@ def changed_lines(ref, paths, whole, modified):
     return ranges_by_path
 
 
-def go_declarations(source):
-    """Return (first, last, name) top-level declarations in gofmt-formatted source."""
-    lines = source.splitlines()
-    starts = [index for index, line in enumerate(lines)
-              if line.startswith(('func ', 'type ', 'var ', 'const '))]
-    docs = []
-    for start in starts:
-        doc = start
-        while doc > 0 and lines[doc - 1].startswith('//'):
-            doc -= 1
-        docs.append(doc)
-    boundaries = set(docs)
-    boundaries.update(index for index, line in enumerate(lines)
-                      if line.startswith(('import', 'package')))
-    declarations = []
-    for start, doc in zip(starts, docs):
-        end = next((boundary for boundary in sorted(boundaries) if boundary > start), len(lines))
-        while end > start + 1 and not lines[end - 1].strip():
-            end -= 1
-        match = re.match(r'func\s+(?:\([^)]*\)\s*)?(\w+)', lines[start])
-        declarations.append((doc + 1, end, match.group(1) if match else None))
-    return declarations
-
-
-def go_declaration_items(source):
-    """Return (first, last, name, header, text) for each top-level declaration."""
-    lines = source.splitlines()
-    items = []
-    for first, last, name in go_declarations(source):
-        body = lines[first - 1:last]
-        header = next((line for line in body if not line.startswith('//')), '')
-        items.append((first, last, name, header, '\n'.join(body)))
-    return items
-
-
-def added_declaration_runs(name, text):
-    """Return whether a declaration (added or removed) runs at load time and so affects existing tests."""
-    if name in ('init', 'TestMain'):
-        return True
-    code = [line for line in text.splitlines() if not line.startswith('//')]
-    return bool(code) and code[0].startswith('var ') and any('(' in line for line in code)
-
-
-def go_test_names(source):
-    """Return top-level test functions in a Go test file, excluding TestMain."""
-    return {name for _, _, name in go_declarations(source)
-            if name is not None and name.startswith('Test') and name != 'TestMain'}
-
-
 def ref_file(ref, path):
     """Return ('present'|'absent'|'error', source) for a path at ref."""
     tree = subprocess.run(['git', 'ls-tree', '-z', ref, '--', path],
@@ -993,41 +267,10 @@ def ref_file(ref, path):
 
 
 def changed_migration_tables(changed, ref):
-    """Return (all_tables, direct, referenced_only, reason) for changed migrations."""
-    direct = set()
-    referenced = set()
-    reason = None
-    for path in sorted(changed):
-        if not path.startswith('backend/internal/db/migrations/') or not path.endswith('.sql'):
-            continue
-        file = ROOT / path
-        ref_state, ref_source = ref_file(ref, path)
-        if ref_state == 'error':
-            return True, set(), set(), f'{path} (cannot read {ref})'
-        sources = []
-        if file.is_file():
-            try:
-                sources.append(file.read_text())
-            except OSError:
-                return True, set(), set(), f'{path} (cannot read working tree)'
-        if ref_state == 'present':
-            sources.append(ref_source)
-        if not sources:
-            return True, set(), set(), f'{path} (missing in {ref} and working tree)'
-        for source in sources:
-            for start, end, _, names in expanded_statements(source):
-                if names is None:
-                    line = source.count('\n', 0, start) + 1
-                    return True, set(), set(), f'{path}:{line}'
-                text = source[start:end]
-                own = direct_tables(text)
-                references = referenced_tables(mask_sql(text))
-                if own is None or references is None:
-                    line = source.count('\n', 0, start) + 1
-                    return True, set(), set(), f'{path}:{line}'
-                direct |= own
-                referenced |= references
-    return False, direct, referenced - direct, reason
+    def read_working(rel):
+        return (ROOT / rel).read_text() if (ROOT / rel).is_file() else None
+
+    return _select_changed_migration_tables(changed, read_working, lambda rel: ref_file(ref, rel))
 
 
 def load_manifest(path):
@@ -1162,24 +405,12 @@ def cpu_count():
 
 def heavy_lock_path():
     """Return the heavy-command lock shared with scripts/gate.py."""
-    return Path(os.environ.get(HEAVY_LOCK_ENV) or ROOT / '.dev/heavy.lock')
+    return Path(os.environ.get(HEAVY_LOCK_ENV) or ROOT / heavy_lock.DEFAULT_LOCK_RELPATH)
 
 
 def acquire_heavy_lock():
     """Hold the heavy lock for this run unless a parent already holds it."""
-    path = heavy_lock_path().resolve()
-    marker = os.environ.get(HEAVY_LOCK_MARKER)
-    if marker and Path(marker).resolve() == path:
-        return None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = path.open('w')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print(f'waiting for heavy lock {path}', file=sys.stderr, flush=True)
-        fcntl.flock(lock, fcntl.LOCK_EX)
-    os.environ[HEAVY_LOCK_MARKER] = str(path)
-    return lock
+    return heavy_lock.acquire(lock_path=heavy_lock_path())
 
 
 class SharedPGError(Exception):
@@ -1610,230 +841,62 @@ def run_queue(groups, jobs, shared_pg=False):
                 signal.signal(sig, handler)
 
 
-def select_entries(entries, names):
-    unknown = set(names) - {e['name'] for e in entries} - {e['step'] + '/' + e['name'] for e in entries}
-    if unknown:
-        raise ValueError('unknown entries: ' + ', '.join(sorted(unknown)))
-    return [e for e in entries if not names or e['name'] in names or e['step'] + '/' + e['name'] in names]
-
-
-def declaration_narrows(entry):
-    """Return whether a go entry's protected file is selected by declaration."""
-    path = entry['file']
-    return (entry['kind'] == 'go' and path.endswith('.go') and not path.endswith('_test.go')
-            and not path.startswith(('backend/internal/db/queries/', 'backend/internal/db/migrations/')))
-
-
-def declaration_selected(entry, ranges, source):
-    """Return whether a changed line intersects the declaration containing the original."""
-    if ranges is None or source is None:
-        return True
-    if source.count(entry['original']) != 1:
-        return True
-    position = source.find(entry['original'])
-    last_position = position + max(0, len(entry['original']) - 1)
-    first_line = source.count('\n', 0, position) + 1
-    last_line = source.count('\n', 0, last_position) + 1
-    declarations = [(first, last) for first, last, _ in go_declarations(source)
-                    if first <= last_line and last >= first_line]
-    if not declarations:
-        return bool(ranges)
-    return any(first <= changed_last and last >= changed_first
-               for first, last in declarations for changed_first, changed_last in ranges)
-
-
-def query_block_selected(entry, ranges, source):
-    """Return whether a changed line touches the sqlc query block (or file header) holding the original."""
-    if ranges is None or source is None or source.count(entry['original']) != 1:
-        return True
-    starts = name_positions(source)
-    if not starts:
-        return True
-    offsets = [source.count('\n', 0, start) + 1 for start in starts]
-    position = source.find(entry['original'])
-    index = max((i for i, start in enumerate(starts) if start <= position), default=None)
-    if index is None:
-        return True
-    block_first = offsets[index]
-    block_last = (offsets[index + 1] - 1) if index + 1 < len(offsets) else source.count('\n') + 1
-    return any(changed_first < offsets[0] or (changed_first <= block_last and changed_last >= block_first)
-               for changed_first, changed_last in ranges)
-
-
 def changed_test_states(ref, changed, ranges_by_path, modified):
     """Return package-directory guard-test selection states for changed _test.go files."""
-    states = {}
-    for path in sorted(changed):
-        if not path.endswith('_test.go'):
-            continue
-        directory = ROOT / Path(path).parent
-        state = states.setdefault(directory, {'guards': set(), 'select_all': False})
-        ranges = ranges_by_path.get(path)
-        if ranges is None:
-            if not (ROOT / path).is_file():
-                status, source = ref_file(ref, path)
-                if status == 'present':
-                    state['guards'] |= go_test_names(source)
-                else:
-                    state['select_all'] = True
-            elif path in modified:
-                state['select_all'] = True
-            else:
-                try:
-                    state['guards'] |= go_test_names((ROOT / path).read_text())
-                except OSError:
-                    state['select_all'] = True
-            continue
+    def read_working(rel):
         try:
-            source = (ROOT / path).read_text()
+            return (ROOT / rel).read_text() if (ROOT / rel).is_file() else None
         except OSError:
-            state['select_all'] = True
-            continue
-        declarations = go_declarations(source)
-        old_status, old_source = ref_file(ref, path)
-        old_items = go_declaration_items(old_source) if old_status == 'present' else None
-        new_items = {(first, last): (key, text) for first, last, _, key, text in go_declaration_items(source)}
-        if old_items is not None:
-            old_texts = {text for _, _, _, _, text in old_items}
-            old_keys = {key for _, _, _, key, _ in old_items}
-            new_texts = {text for _, text in new_items.values()}
-            new_keys = {key for key, _ in new_items.values()}
-            for _, _, name, key, text in old_items:
-                # 删除（或改签名）已有的非测试声明：无法知道谁在用它。
-                # 加载时运行的声明（init、TestMain、带调用的 var）同样看全文：同首行的另一个声明还在也不算数。
-                if text not in new_texts and (added_declaration_runs(name, text) or (
-                        key not in new_keys and not (name or '').startswith('Test'))):
-                    state['select_all'] = True
-        for first, last in ranges:
-            for declaration_first, declaration_last, name in declarations:
-                if declaration_first > last or declaration_last < first:
-                    continue
-                if old_items is not None:
-                    key, text = new_items[(declaration_first, declaration_last)]
-                    if text in old_texts:
-                        continue
-                    if key not in old_keys and not added_declaration_runs(name, text):
-                        # 只新增声明：已有守护测试用不到它，只有新增的 Test 函数算新守护。
-                        if name is not None and name.startswith('Test'):
-                            state['guards'].add(name)
-                        continue
-                if name is not None and name.startswith('Test') and name != 'TestMain':
-                    state['guards'].add(name)
-                else:
-                    state['select_all'] = True
-    return states
+            return None
+
+    raw = _select_changed_test_states(
+        changed, ranges_by_path, modified, read_working, lambda rel: ref_file(ref, rel))
+    return {ROOT / directory: state for directory, state in raw.items()}
 
 
 def affected_entries(entries, ref, summary=None, whole_file=False):
     whole, modified = changed_path_statuses(ref)
-    changed = whole | modified
-    changed_sql = any(path.startswith(('backend/internal/db/queries/', 'backend/internal/db/migrations/'))
-                      for path in changed)
-    migrations_changed = any(path.startswith('backend/internal/db/migrations/') for path in changed)
-    all_tables, changed_tables, referenced_only, reason = changed_migration_tables(changed, ref)
-    views = migration_view_names()
-    old_tests = {}
-    for path in changed:
-        if path.endswith('_test.go') and (ROOT / path).is_file():
-            old_tests[ROOT / Path(path).parent] = old_tests.get(ROOT / Path(path).parent, set()) | set(
-                re.findall(r'^\s*func\s+(\w+)\s*\(', (ROOT / path).read_text(), re.M))
-    ranges_by_path = {} if whole_file else changed_lines(
-        ref, {path for path in changed if path.endswith('.go')}, whole, modified)
-    test_states = {} if whole_file else changed_test_states(ref, changed, ranges_by_path, modified)
-    query_ranges = {} if whole_file else changed_lines(
-        ref, {path for path in changed if path.startswith('backend/internal/db/queries/') and path.endswith('.sql')},
-        whole, modified)
-    package_dirs = {}
-    migration_sources, query_sources = {}, {}
-    selected = []
-    skipped = go_skipped = 0
-    sources = {}
     env = dict(os.environ)
     env.pop('GOFLAGS', None)
+    package_dirs_cache = {}
 
     def package_paths(package):
-        if package not in package_dirs:
+        if package not in package_dirs_cache:
             result = subprocess.run(['go', 'list', '-f', '{{.Dir}}', package],
                                     cwd=ROOT / 'backend', env=env,
                                     capture_output=True, text=True, check=True)
-            package_dirs[package] = [Path(line) for line in result.stdout.splitlines()]
-        return package_dirs[package]
+            rel_dirs = []
+            for line in result.stdout.splitlines():
+                d = Path(line)
+                try:
+                    rel_dirs.append(d.relative_to(ROOT))
+                except ValueError:
+                    rel_dirs.append(d)
+            package_dirs_cache[package] = rel_dirs
+        return package_dirs_cache[package]
 
-    def working_source(path):
-        if path not in sources:
-            try:
-                sources[path] = (ROOT / path).read_text()
-            except OSError:
-                sources[path] = None
-        return sources[path]
+    def read_working(rel):
+        try:
+            return (ROOT / rel).read_text() if (ROOT / rel).is_file() else None
+        except OSError:
+            return None
 
-    def old_guard_selected(entry):
-        return any(set(entry['guards']) & old_tests.get(directory, set())
-                   for package in entry.get('packages', []) for directory in package_paths(package))
-
-    def new_guard_selected(entry):
-        for package in entry.get('packages', []):
-            for directory in package_paths(package):
-                state = test_states.get(directory)
-                if state is not None and (state['select_all'] or set(entry['guards']) & state['guards']):
-                    return True
-        return False
-
-    for entry in entries:
-        path = entry['file']
-        affected = path in changed
-        if affected and path in query_ranges:
-            affected = query_block_selected(entry, query_ranges[path], working_source(path))
-        if path.startswith(('backend/internal/db/queries/', 'backend/internal/db/migrations/')):
-            if not affected and migrations_changed:
-                if all_tables:
-                    affected = True
-                elif path.startswith('backend/internal/db/migrations/'):
-                    if path not in migration_sources:
-                        try:
-                            source = (ROOT / path).read_text()
-                        except OSError:
-                            source = None
-                        migration_sources[path] = (source, expanded_statements(source) if source else [])
-                    source, statements = migration_sources[path]
-                    tables = None if source is None else migration_entry_tables(entry, source, statements)
-                    affected = tables is None or bool(tables & changed_tables)
-                    if not affected and tables and tables & referenced_only:
-                        # 新增外键只改变删除被引用行或改被引用键的行为，读和插入不受影响。
-                        destructive = migration_entry_destructive(entry, source, statements)
-                        affected = destructive is None or bool(destructive & referenced_only)
-                else:
-                    if path not in query_sources:
-                        try:
-                            source = (ROOT / path).read_text()
-                        except OSError:
-                            source = None
-                        query_sources[path] = (source, name_positions(source) if source else [])
-                    source, positions = query_sources[path]
-                    tables = None if source is None else query_entry_tables(entry, source, positions, views)
-                    affected = tables is None or bool(tables & changed_tables)
-                    if not affected and tables and tables & referenced_only:
-                        # 同上：只读被引用表、或往一张外键指向它的表里插入，都不会受影响。
-                        destructive = destructive_tables(query_entry_source(entry, source, positions))
-                        affected = destructive is None or bool(destructive & referenced_only)
-        if entry['kind'] == 'e2e':
-            affected |= 'admin/' + entry['spec'] in changed
-        else:
-            if not whole_file and affected and declaration_narrows(entry):
-                affected = declaration_selected(entry, ranges_by_path.get(path), working_source(path))
-            if whole_file and not affected and old_tests:
-                affected |= old_guard_selected(entry)
-            if not whole_file and not affected and test_states and entry['kind'] == 'go':
-                affected |= new_guard_selected(entry)
-            if not affected and entry['kind'] == 'go':
-                old_selected = path in changed
-                if not old_selected and old_tests:
-                    old_selected = old_guard_selected(entry)
-                go_skipped += int(old_selected)
-        if changed_sql and not affected and path.startswith(('backend/internal/db/queries/', 'backend/internal/db/migrations/')):
-            skipped += 1
-        if affected:
-            selected.append(entry)
+    inputs = SelectInputs(
+        whole=frozenset(whole),
+        modified=frozenset(modified),
+        changed_lines=lambda paths: changed_lines(ref, paths, whole, modified),
+        read_working=read_working,
+        read_ref=lambda rel: ref_file(ref, rel),
+        package_dirs=package_paths,
+        views=migration_view_names(),
+    )
+    selected, stats = _select_affected_entries(entries, inputs, whole_file=whole_file)
+    all_tables = stats['all']
+    changed_tables = stats['tables']
+    referenced_only = stats['referenced']
+    skipped = stats['skipped']
+    go_skipped = stats['go_skipped']
+    reason = stats['reason']
     if summary is None:
         if all_tables:
             found = f'all (unattributable statement in {reason})'
@@ -1854,6 +917,7 @@ def affected_entries(entries, ref, summary=None, whole_file=False):
         if all_tables and summary['reason'] is None:
             summary['reason'] = reason
     return selected
+
 
 
 def locate(entry):
@@ -2168,6 +1232,8 @@ def main():
                         help='每个 go test 自启 PostgreSQL 容器（诊断用，默认每个 worker 共用一个）')
     parser.add_argument('--worker-logs', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--locate', action='store_true')
+    parser.add_argument('--stale', action='store_true',
+                        help='只列出过期条目（原文不再恰好出现一次或无变化）')
     parser.add_argument('--since', metavar='git-ref')
     parser.add_argument('--whole-file', action='store_true',
                         help='--since 时按整文件选择 go 项（诊断用）')
@@ -2217,10 +1283,10 @@ def main():
             handlers[sig] = signal.signal(sig, interrupted)
         try:
             # Locate and worker processes are cheap; the outer run owns the lock.
-            if args.worker_logs is None and not args.locate:
+            if args.worker_logs is None and not args.locate and not args.stale:
                 heavy = acquire_heavy_lock()
             # Locate-only runs execute no Go command; --since needs go list.
-            if args.worker_logs is None and (not args.locate or args.since is not None):
+            if args.worker_logs is None and ((not args.locate and not args.stale) or args.since is not None):
                 cache, previous_gocache = create_run_cache(clean_stale=not args.locate)
             return execute(args, parser)
         except KeyboardInterrupt:
@@ -2247,7 +1313,7 @@ def execute(args, parser):
     if args.manifest is None:
         if args.names:
             parser.error('names are not supported without a manifest')
-        if not args.locate and args.since is None:
+        if not args.locate and not args.stale and args.since is None:
             parser.error('--since is required without a manifest or --locate')
         failed = False
         total_selected = total_passed = total_failed = total_environment = 0
@@ -2278,6 +1344,17 @@ def execute(args, parser):
                 print(f"--since: changed tables: {found}; referenced only: {references}; "
                       f"skipped {summary['skipped']} migration/query entries by table rule", file=sys.stderr)
             print(f"--since: skipped {summary['go_skipped']} go entries by declaration rule", file=sys.stderr)
+        if args.stale:
+            stale_count = 0
+            for selected, manifest in selections:
+                for entry in selected:
+                    try:
+                        locate(entry)
+                    except (OSError, ValueError) as exc:
+                        print(f"{manifest.relative_to(ROOT)} {entry['step']}/{entry['name']}: {exc}", flush=True)
+                        stale_count += 1
+            print(f'total stale={stale_count}', flush=True)
+            return int(stale_count > 0)
         if not args.locate:
             counts, code = run_manifests(selections, args)
             if code == 130:
@@ -2314,6 +1391,16 @@ def execute(args, parser):
         parser.error(exc.stderr.decode(errors='replace') if isinstance(exc.stderr, bytes) else exc.stderr)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
+    if args.stale:
+        stale_count = 0
+        for entry in selected:
+            try:
+                locate(entry)
+            except (OSError, ValueError) as exc:
+                print(f"{manifest.relative_to(ROOT)} {entry['step']}/{entry['name']}: {exc}", flush=True)
+                stale_count += 1
+        print(f'total stale={stale_count}', flush=True)
+        return int(stale_count > 0)
     return run_manifest(selected, manifest, args)[0]
 
 

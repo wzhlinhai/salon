@@ -34,7 +34,6 @@ SALON_HEAVY_LOCK_HELD so mutchecks.py and mutcheck.sh do not lock again and
 deadlock.
 """
 import argparse
-import fcntl
 import os
 import json
 from pathlib import Path
@@ -44,55 +43,20 @@ import subprocess
 import sys
 import time
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import heavy_lock  # noqa: E402
+
+_BACKEND_SCRIPTS = str(REPO_ROOT / 'backend/scripts')
+if _BACKEND_SCRIPTS not in sys.path:
+    sys.path.insert(0, _BACKEND_SCRIPTS)
+from mutchecks import ARTIFACT_DIR_PREFIX, CODEX_DIR_RELPATH, LOG_LINE_PREFIX  # noqa: E402
+
 HEAVY = re.compile(r'\bgo test\b|mutchecks\.py|mutcheck\.sh|dev\.sh|\be2e\b')
-HEAVY_LOCK_MARKER = 'SALON_HEAVY_LOCK_HELD'
+HEAVY_LOCK_MARKER = heavy_lock.LOCK_MARKER
 EXCLUSIVE = re.compile(r'dev\.sh|\be2e\b')
-DEFAULT_SLOTS = 3
-DEFAULT_MEM_FLOOR_MB = 6144
-SLOT_POLL_SECONDS = 2
-
-
-def env_int(name, default):
-    try:
-        return int(os.environ.get(name) or default)
-    except ValueError:
-        return default
-
-
-def mem_available_mb():
-    try:
-        with open('/proc/meminfo') as meminfo:
-            for line in meminfo:
-                if line.startswith('MemAvailable:'):
-                    return int(line.split()[1]) // 1024
-    except OSError:
-        pass
-    return 0
-
-
-def take_slot(path, exclusive):
-    """Return the open slot files and the slot taken (-1 when every slot is held)."""
-    paths = [path] + [Path(f'{path}.{i}') for i in range(1, max(1, env_int('GATE_HEAVY_SLOTS', DEFAULT_SLOTS)))]
-    if exclusive:
-        held = []
-        for slot in paths:
-            handle = slot.open('w')
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            held.append(handle)
-        return held, -1
-    floor = env_int('GATE_HEAVY_MEM_FLOOR_MB', DEFAULT_MEM_FLOOR_MB)
-    while True:
-        for index, slot in enumerate(paths):
-            if index > 0 and mem_available_mb() < floor:
-                break
-            handle = slot.open('w')
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                handle.close()
-                continue
-            return [handle], index
-        time.sleep(SLOT_POLL_SECONDS)
+_LOG_LINE_RE = re.compile(rf'^{re.escape(LOG_LINE_PREFIX)}(.+)$', re.M)
 
 
 def main():
@@ -132,10 +96,10 @@ def main():
     waited = 0.0
     text = ' '.join(command)
     if HEAVY.search(text):
-        path = Path(os.environ.get('GATE_HEAVY_LOCK') or Path(__file__).resolve().parents[1] / '.dev/heavy.lock').resolve()
+        path = heavy_lock.resolve_lock_path(REPO_ROOT)
         path.parent.mkdir(parents=True, exist_ok=True)
         begin = time.monotonic()
-        lock, slot = take_slot(path, bool(EXCLUSIVE.search(text)))
+        lock, slot = heavy_lock.take_slot(path, bool(EXCLUSIVE.search(text)))
         waited = round(time.monotonic() - begin, 2)
         lock_path = str(path)
     child_env = None
@@ -165,15 +129,15 @@ def main():
     if runs_mutchecks:
         artifacts = []
         artifact_errors = []
-        codex = Path(__file__).resolve().parents[1] / '.dev/codex'
-        for original in dict.fromkeys(re.findall(r'^logs=(.+)$', log.read_text(errors='replace'), re.M)):
+        codex = REPO_ROOT / CODEX_DIR_RELPATH
+        for original in dict.fromkeys(_LOG_LINE_RE.findall(log.read_text(errors='replace'))):
             source = Path(original)
             if not source.is_absolute():
                 source = cwd / source
             target = folder / (args.label + '-' + source.name)
             try:
                 source = source.resolve()
-                if not (source.name.startswith('mutchecks-') and source.parent.parent == codex
+                if not (source.name.startswith(ARTIFACT_DIR_PREFIX) and source.parent.parent == codex
                         and source.is_dir()):
                     continue
                 shutil.move(str(source), str(target))

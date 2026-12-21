@@ -114,6 +114,40 @@ class HeavyLockTests(unittest.TestCase):
             self.assertEqual(records['e2e']['slot'], -1)
             self.assertGreater(records['e2e']['lock_wait'], 0.4)
 
+    def test_heavy_lock_reentry_marker_passes_through(self):
+        heavy_lock = GATE.with_name('heavy_lock.py')
+        with tempfile.TemporaryDirectory() as folder:
+            lock_path = Path(folder) / 'heavy.lock'
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(lock_path))
+            # Hold slot 0 via gate.py and invoke heavy_lock.py --exec inside it (same SALON_HEAVY_LOCK_HELD).
+            res = subprocess.run(
+                [sys.executable, str(GATE), folder, 'reentry', '--',
+                 sys.executable, str(heavy_lock), '--exec', '--',
+                 sys.executable, '-c', 'print("reentered")'],
+                capture_output=True, text=True, env=env, timeout=5,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual((Path(folder) / 'reentry.log').read_text(), 'reentered\n')
+
+    def test_heavy_lock_exec_waits_for_gate(self):
+        heavy_lock = GATE.with_name('heavy_lock.py')
+        with tempfile.TemporaryDirectory() as folder:
+            lock_path = Path(folder) / 'heavy.lock'
+            env = dict(os.environ, GATE_HEAVY_LOCK=str(lock_path), GATE_HEAVY_SLOTS='1')
+            first = self.run_gate(folder, 'first', 'sleep 0.8; : go test', env)
+            time.sleep(0.25)
+            start = time.monotonic()
+            res = subprocess.run(
+                [sys.executable, str(heavy_lock), '--exec', '--', 'sh', '-c', 'echo done'],
+                capture_output=True, text=True, env=env, timeout=5,
+            )
+            elapsed = time.monotonic() - start
+            first.communicate()
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout, 'done\n')
+            self.assertIn('waiting for heavy lock', res.stderr)
+            self.assertGreater(elapsed, 0.35)
+
 
 if __name__ == '__main__':
     unittest.main()
