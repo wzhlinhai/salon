@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -534,5 +540,185 @@ func TestRunServerLifecycleServesAndShutsDownSeparateMetricsServer(t *testing.T)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("runServerLifecycle did not shut down cleanly")
+	}
+}
+
+func TestShutdownTotalBudgetBoundsAllPhases(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	e := echo.New()
+	e.GET("/livez", func(c *echo.Context) error { return c.String(http.StatusOK, "ok") })
+
+	sigCtx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	start := time.Now()
+	var poolClosed atomic.Bool
+
+	go func() {
+		errCh <- runServerLifecycle(sigCtx, lifecycleConfig{
+			StartConfig: echo.StartConfig{
+				Address:         addr,
+				HideBanner:      true,
+				GracefulTimeout: 10 * time.Second,
+			},
+			Handler:             e,
+			DrainDelay:          50 * time.Millisecond,
+			ShutdownTimeout:     10 * time.Second,
+			TotalShutdownBudget: 300 * time.Millisecond,
+			Loops: []func(ctx context.Context){
+				func(ctx context.Context) {
+					// 模拟不及时响应取消的后台循环。
+					time.Sleep(3 * time.Second)
+				},
+			},
+			DrainOnlineEval: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			FlushTrace: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			ClosePool: func() { poolClosed.Store(true) },
+		})
+	}()
+
+	// 等服务就绪后再触发停机。
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if resp, err := http.Get("http://" + addr + "/livez"); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServerLifecycle returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runServerLifecycle exceeded total shutdown budget")
+	}
+	elapsed := time.Since(start)
+	if elapsed > 1200*time.Millisecond {
+		t.Fatalf("shutdown took %s, expected truncation near 300ms budget", elapsed)
+	}
+	if !poolClosed.Load() {
+		t.Fatal("expected ClosePool to be called even when budget is exhausted")
+	}
+}
+
+func TestShutdownOnSIGTERMWithOpenSSE(t *testing.T) {
+	if os.Getenv("SALON_SSE_SIGTERM_HELPER") == "1" {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+
+		e := echo.New()
+		e.GET("/sse", func(c *echo.Context) error {
+			header := c.Response().Header()
+			header.Set("Content-Type", "text/event-stream")
+			header.Set("Cache-Control", "no-cache")
+			c.Response().WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(c.Response(), "data: ready\n\n")
+			_ = http.NewResponseController(c.Response()).Flush()
+			<-c.Request().Context().Done()
+			return nil
+		})
+
+		sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+
+		go func() {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if conn, err := net.DialTimeout("tcp", addr, 50*time.Millisecond); err == nil {
+					_ = conn.Close()
+					fmt.Printf("READY %s\n", addr)
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+
+		if err := runServerLifecycle(sigCtx, lifecycleConfig{
+			StartConfig: echo.StartConfig{
+				Address:         addr,
+				HideBanner:      true,
+				GracefulTimeout: 10 * time.Second,
+			},
+			Handler:             e,
+			DrainDelay:          50 * time.Millisecond,
+			ShutdownTimeout:     2 * time.Second,
+			TotalShutdownBudget: 2 * time.Second,
+		}); err != nil {
+			t.Fatalf("helper runServerLifecycle failed: %v", err)
+		}
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestShutdownOnSIGTERMWithOpenSSE$")
+	cmd.Env = append(os.Environ(), "SALON_SSE_SIGTERM_HELPER=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	var addr string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "READY ") {
+			addr = strings.TrimPrefix(line, "READY ")
+			break
+		}
+	}
+	if addr == "" {
+		_ = cmd.Process.Kill()
+		t.Fatal("helper did not report READY address")
+	}
+
+	resp, err := http.Get("http://" + addr + "/sse")
+	if err != nil {
+		_ = cmd.Process.Kill()
+		t.Fatalf("failed to open SSE stream: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	sseScan := bufio.NewScanner(resp.Body)
+	if !sseScan.Scan() || sseScan.Text() != "data: ready" {
+		_ = cmd.Process.Kill()
+		t.Fatalf("unexpected initial SSE line: %q", sseScan.Text())
+	}
+
+	start := time.Now()
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("failed to send SIGTERM: %v", err)
+	}
+
+	// 读取剩余内容确认流在服务端收到 SIGTERM 后被主动关闭。
+	_, _ = io.ReadAll(resp.Body)
+
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("helper exited with error after SIGTERM: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("SIGTERM shutdown with open SSE took %s, expected far less than 10s graceful timeout", elapsed)
 	}
 }

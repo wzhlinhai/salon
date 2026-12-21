@@ -44,9 +44,9 @@
 
 ---
 
-## 2. 零停机发布与自动回滚
+## 2. 发布与自动回滚（有短暂停机窗口）
 
-推荐使用 CI 产出的 `release-manifest.json`（包含全部 5 个镜像的不可变 `@sha256:` 摘要）进行发布：
+由于生产环境采用单 `backend` 实例并通过 `--force-recreate` 替换，发布过程中存在**短暂停机窗口**（秒级，优雅排空后重建容器）。推荐使用 CI 产出的 `release-manifest.json`（包含全部 5 个镜像的不可变 `@sha256:` 摘要）进行发布：
 
 ```bash
 deploy/deploy.sh --env-file deploy/.env --manifest release-manifest.json
@@ -61,12 +61,14 @@ deploy/deploy.sh --env-file deploy/.env \
 ```
 
 发布流程：
-1. 记录当前运行中容器的不可变摘要至 `deploy/.last-good-release.env`。
-2. 对核心数据库执行 `pg_dump -Fc` 快照并保存到 `deploy/backups/pre-deploy-<timestamp>.dump`。
-3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、`JWT_SECRET` 长度与占位/低熵拒绝、数据库连接、AI/OTLP/Langfuse 密钥配对与占位值拒绝、以及边车 socket；仅允许存在待执行迁移）。
-4. 运行一次性 `salon migrate up`（由 `pg_advisory_lock` 保证并发安全），随后再次运行 `salon check` 确认全项 `PASS`。
-5. 滚动重建 `backend` 并轮询 `/readyz`（通过容器内 `/healthcheck` 探针），健康后再切换 `admin` 和 `caddy`。
-6. 若替换或 `/readyz` 冒烟超时失败，脚本自动切回 `.last-good-release.env` 中的上一版镜像摘要并复验 `/readyz`。
+1. 记录当前运行中全部 5 个容器的不可变摘要至 `deploy/.last-good-release.env`（权限 `0600`）。
+2. 对核心数据库执行 `pg_dump -Fc` 快照并保存到 `deploy/backups/pre-deploy-<timestamp>.dump`（权限 `0600`）。
+3. 拉取新镜像，并在替换边车之前于新镜像上执行 `salon check`（校验环境变量、`JWT_SECRET` 长度与占位/低熵拒绝、数据库连接、AI/OTLP/Langfuse 密钥配对与占位值拒绝、以及边车 socket；仅允许存在待执行迁移）。
+4. 运行一次性 `salon migrate up`（由 `pg_advisory_lock` 保证并发安全）。
+5. 若启用 `--with-langfuse`，先启动并等待 `langfuse-web` 健康；失败则中止发布，不切换 `backend` 或边车。
+6. 更新边车容器（`analysisexec`、`browserproxy`、`browser`），再次运行 `salon check` 确认全项 `PASS`。
+7. 重建 `backend`（短暂停机窗口）并轮询 `/readyz`（通过容器内 `/healthcheck` 探针），健康后再切换 `admin` 和 `caddy`。
+8. 若更新边车、迁移后检查、容器替换或 `/readyz` 冒烟失败，脚本从 `.last-good-release.env` 读取并自动回滚全部 5 个镜像摘要，再复验 `/readyz`。
 
 > **数据库迁移策略**：所有新迁移受 `scripts/check_migrations.py` Expand-Contract 策略保护（禁止未经 `-- allow-destructive` 声明的破坏性 DDL），确保老版本二进制可直接无损回滚。若需从部署前快照恢复：
 > ```bash

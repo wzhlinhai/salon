@@ -84,10 +84,12 @@ import (
 const (
 	usage = "usage: salon serve [--allow-schema-drift] | salon version | salon check | salon openapi | salon migrate up|down|status | salon bootstrap -tenant <名称> -store <名称> -owner-name <姓名> -owner-number <编号> -owner-account <账号>"
 
-	defaultShutdownTimeout   = 45 * time.Second
-	defaultProdDrainDelay    = 2 * time.Second
-	defaultHTTPGraceTimeout  = 30 * time.Second
-	traceFlushTimeout        = 5 * time.Second
+	defaultTotalShutdownBudget = 50 * time.Second
+	defaultShutdownTimeout     = 20 * time.Second
+	defaultProdDrainDelay      = 2 * time.Second
+	defaultHTTPGraceTimeout    = 15 * time.Second
+	metricsShutdownTimeout     = 5 * time.Second
+	traceFlushTimeout          = 5 * time.Second
 	metricsAddrEnv           = "METRICS_ADDR"
 	shutdownTimeoutEnv       = "SHUTDOWN_TIMEOUT"
 	shutdownDrainDelayEnv    = "SHUTDOWN_DRAIN_DELAY"
@@ -479,9 +481,10 @@ type lifecycleConfig struct {
 	MetricsServer   *http.Server
 	MetricsListener net.Listener
 	Ready           *atomic.Bool
-	DrainDelay      time.Duration
-	ShutdownTimeout time.Duration
-	Loops           []func(ctx context.Context)
+	DrainDelay          time.Duration
+	ShutdownTimeout     time.Duration
+	TotalShutdownBudget time.Duration
+	Loops               []func(ctx context.Context)
 	DrainOnlineEval func(ctx context.Context) error
 	FlushTrace      func(ctx context.Context) error
 	ClosePool       func()
@@ -498,16 +501,47 @@ func newMetricsServer(addr string, reg *metrics.Registry) *http.Server {
 	}
 }
 
-// runServerLifecycle 按严格顺序协调服务关闭：
-// 1) 置 ready=false（/readyz 立即 503）；2) 等待排空延迟；3) 优雅排空 HTTP/SSE 与内部 /metrics；
-// 4) 取消后台循环 context 并等待全部后台任务退出（受 ShutdownTimeout 限制）；
-// 5) 刷新 AI 追踪 span；6) 最后关闭数据库连接池。
+// runServerLifecycle 按严格顺序协调服务关闭，并受单一总停机预算限制（默认 50s，小于容器 stop_grace_period 60s）：
+// 1) 置 ready=false（/readyz 立即 503）；2) 等待排空延迟；3) 取消在途请求 context（主动结束 SSE）并优雅排空 HTTP 与内部 /metrics；
+// 4) 取消后台循环 context 并等待全部后台任务退出；5) 刷新在线评测与 AI 追踪 span；6) 最后关闭数据库连接池。
 func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 	if cfg.Ready == nil {
 		cfg.Ready = &atomic.Bool{}
 	}
 	if cfg.ShutdownTimeout <= 0 {
 		cfg.ShutdownTimeout = defaultShutdownTimeout
+	}
+	if cfg.TotalShutdownBudget <= 0 {
+		cfg.TotalShutdownBudget = defaultTotalShutdownBudget
+	}
+
+	var deadlineMu sync.Mutex
+	var shutdownDeadline time.Time
+	recordDeadline := func() {
+		deadlineMu.Lock()
+		if shutdownDeadline.IsZero() {
+			shutdownDeadline = time.Now().Add(cfg.TotalShutdownBudget)
+		}
+		deadlineMu.Unlock()
+	}
+	remaining := func(capDur time.Duration) time.Duration {
+		if capDur <= 0 {
+			return 0
+		}
+		deadlineMu.Lock()
+		dl := shutdownDeadline
+		deadlineMu.Unlock()
+		if dl.IsZero() {
+			return capDur
+		}
+		rem := time.Until(dl)
+		if rem <= 0 {
+			return 0
+		}
+		if rem > capDur {
+			return capDur
+		}
+		return rem
 	}
 
 	loopCtx, cancelLoops := context.WithCancel(context.Background())
@@ -532,35 +566,56 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 	}
 
 	httpCtx, cancelHTTP := context.WithCancel(context.Background())
+	reqCtx, cancelReqs := context.WithCancel(context.Background())
+	defer cancelReqs()
 	httpDone := make(chan struct{})
 	cfg.Ready.Store(true)
+
+	// 在 DrainDelay 结束后取消所有在途请求的 context，使 SSE 长连接主动结束而不拖满 HTTP 排空超时。
+	wrappedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancel(r.Context())
+		stop := context.AfterFunc(reqCtx, cancel)
+		defer func() {
+			stop()
+			cancel()
+		}()
+		cfg.Handler.ServeHTTP(w, r.WithContext(ctx))
+	})
 
 	var triggerWG sync.WaitGroup
 	triggerWG.Go(func() {
 		select {
 		case <-sigCtx.Done():
+			recordDeadline()
 			cfg.Ready.Store(false)
-			if cfg.DrainDelay > 0 {
-				timer := time.NewTimer(cfg.DrainDelay)
+			if delay := remaining(cfg.DrainDelay); delay > 0 {
+				timer := time.NewTimer(delay)
 				<-timer.C
 			}
+			cancelReqs()
 			cancelHTTP()
 		case <-httpDone:
 		}
 	})
 
-	httpErr := cfg.StartConfig.Start(httpCtx, cfg.Handler)
+	httpErr := cfg.StartConfig.Start(httpCtx, wrappedHandler)
+	recordDeadline()
 	cfg.Ready.Store(false)
 	close(httpDone)
+	cancelReqs()
 	cancelHTTP()
 	triggerWG.Wait()
 
 	if cfg.MetricsServer != nil {
-		mCtx, mCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := cfg.MetricsServer.Shutdown(mCtx); err != nil {
-			slog.Warn("salon: shutdown metrics server", "err", err)
+		if mTimeout := remaining(metricsShutdownTimeout); mTimeout > 0 {
+			mCtx, mCancel := context.WithTimeout(context.Background(), mTimeout)
+			if err := cfg.MetricsServer.Shutdown(mCtx); err != nil {
+				slog.Warn("salon: shutdown metrics server", "err", err)
+			}
+			mCancel()
+		} else {
+			_ = cfg.MetricsServer.Close()
 		}
-		mCancel()
 		metricsWG.Wait()
 	}
 
@@ -570,28 +625,40 @@ func runServerLifecycle(sigCtx context.Context, cfg lifecycleConfig) error {
 		loopWG.Wait()
 		close(loopsDone)
 	}()
-	timer := time.NewTimer(cfg.ShutdownTimeout)
-	select {
-	case <-loopsDone:
-		timer.Stop()
-		slog.Info("salon: background loops stopped cleanly")
-	case <-timer.C:
-		slog.Warn("salon: timed out waiting for background loops to stop", "timeout", cfg.ShutdownTimeout)
+	if loopTimeout := remaining(cfg.ShutdownTimeout); loopTimeout > 0 {
+		timer := time.NewTimer(loopTimeout)
+		select {
+		case <-loopsDone:
+			timer.Stop()
+			slog.Info("salon: background loops stopped cleanly")
+		case <-timer.C:
+			slog.Warn("salon: timed out waiting for background loops to stop", "timeout", loopTimeout)
+		}
+	} else {
+		slog.Warn("salon: skipping background loop wait (total shutdown budget exhausted)")
 	}
 
 	if cfg.DrainOnlineEval != nil {
-		evalCtx, evalCancel := context.WithTimeout(context.Background(), traceFlushTimeout)
-		if err := cfg.DrainOnlineEval(evalCtx); err != nil {
-			slog.Warn("salon: drain online eval queue", "err", err)
+		if evalTimeout := remaining(traceFlushTimeout); evalTimeout > 0 {
+			evalCtx, evalCancel := context.WithTimeout(context.Background(), evalTimeout)
+			if err := cfg.DrainOnlineEval(evalCtx); err != nil {
+				slog.Warn("salon: drain online eval queue", "err", err)
+			}
+			evalCancel()
+		} else {
+			slog.Warn("salon: skipping online eval drain (total shutdown budget exhausted)")
 		}
-		evalCancel()
 	}
 
 	if cfg.FlushTrace != nil {
-		flushCtx, cancel := context.WithTimeout(context.Background(), traceFlushTimeout)
-		defer cancel()
-		if err := cfg.FlushTrace(flushCtx); err != nil {
-			slog.Warn("salon: flush ai traces", "err", err)
+		if flushTimeout := remaining(traceFlushTimeout); flushTimeout > 0 {
+			flushCtx, cancel := context.WithTimeout(context.Background(), flushTimeout)
+			if err := cfg.FlushTrace(flushCtx); err != nil {
+				slog.Warn("salon: flush ai traces", "err", err)
+			}
+			cancel()
+		} else {
+			slog.Warn("salon: skipping ai trace flush (total shutdown budget exhausted)")
 		}
 	}
 	if cfg.ClosePool != nil {
