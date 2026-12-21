@@ -1317,3 +1317,20 @@ go run ./cmd/aieval samples stats  -tenant <租户编号> -store <门店编号> 
 - 用例文件改了，要照 #618 离线重录评测录像（见上面的「录像」说明），否则 replay 的用例哈希对不上。
 
 **审核（开发流程里的 Claude 子代理）。** 子代理先读门店设置、`GLOSSARY.md`、相关 ADR、AI 记忆，再读导出的 jsonl，逐条判断：这条为什么不对、是工具设计、提示词、评测规则太死还是模型能力不够，写期望工具调用和期望答案。拿不准的标「待问店主」，攒成问题清单问店主；店主回答后写进门店设置、记忆或文档，再把状态改回待审。每批抽几条给店主过目，店主和子代理判断不一致的在 `owner_check` 标 disagree，`stats` 会数出来，不一致多说明子代理的判断还不可靠，要收紧流程。
+
+## AI 运行表保留期（#738，`internal/airetention`）
+
+独立定时任务 `airetention.RunLoop` 每小时（默认）枚举全部门店并在各租户事务中按批（默认 500 行/批）清理过期数据，不依赖收件箱是否有待处理事件，也不依赖 `AI_AGENT` 开关。删除顺序严格遵循外键依赖，只删终态且不再被未过期记录引用的行。
+
+| 表 | 默认保留期 | 清理条件 |
+| --- | --- | --- |
+| `ai_chat_traces` | 7 天 | `created_at < now - 7d` |
+| `ai_sessions` | 30 天 | `status = 'closed'` 且 `updated_at < now - 30d`，无关联事件/发件箱/检查/模型调用 |
+| `ai_inbox_events` | 30 天 | `status IN ('done','failed')` 且 `COALESCE(done_at, created_at) < now - 30d`，无关联 `ai_memory_versions` |
+| `ai_outbox` | 30 天 | `status IN ('sent','withdrawn')` 且 `COALESCE(withdrawn_at, sent_at, queued_at) < now - 30d`，无子行引用 |
+| `ai_classifier_checks` | 30 天 | `created_at < now - 30d` |
+| `ai_model_calls` | 90 天 | `called_at < now - 90d` |
+| `ai_tool_calls` | 90 天 | `called_at < now - 90d` |
+| `ai_memory_versions` | 每个 `(inbox_id, path)` 最近 20 个版本 | 按 `created_at DESC, id DESC` 排名超过 20 的旧版本 |
+
+员工对话表（`ai_conversations` 等）不在自动清理范围内，由用户主动删除或归档。
