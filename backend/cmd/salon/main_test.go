@@ -155,6 +155,34 @@ func TestShutdownConfigFromEnv(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitFromEnv(t *testing.T) {
+	defaults, err := loginRateLimitFromEnv(devEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults.Max != httpapi.DefaultLoginRateLimitMax || defaults.Window != httpapi.DefaultLoginRateLimitWindow {
+		t.Fatalf("defaults = %+v", defaults)
+	}
+
+	custom, err := loginRateLimitFromEnv(devEnv(map[string]string{
+		"LOGIN_RATE_LIMIT_MAX":    "25",
+		"LOGIN_RATE_LIMIT_WINDOW": "30s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.Max != 25 || custom.Window != 30*time.Second {
+		t.Fatalf("custom = %+v", custom)
+	}
+
+	if _, err := loginRateLimitFromEnv(devEnv(map[string]string{"LOGIN_RATE_LIMIT_MAX": "0"})); err == nil || !strings.Contains(err.Error(), "LOGIN_RATE_LIMIT_MAX") {
+		t.Fatalf("zero max err = %v", err)
+	}
+	if _, err := loginRateLimitFromEnv(devEnv(map[string]string{"LOGIN_RATE_LIMIT_WINDOW": "-5s"})); err == nil || !strings.Contains(err.Error(), "LOGIN_RATE_LIMIT_WINDOW") {
+		t.Fatalf("negative window err = %v", err)
+	}
+}
+
 func TestSchemaParityCheck(t *testing.T) {
 	emptyPool := dbtest.NewEmptyPool(t)
 	if err := checkSchemaParity(context.Background(), emptyPool, false); err == nil || !strings.Contains(err.Error(), "pending migration") {

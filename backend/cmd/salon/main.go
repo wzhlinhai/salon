@@ -13,6 +13,7 @@
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
 // 可选 HTTP_ADDR（默认 :8080）、METRICS_ADDR（内部 Prometheus /metrics 地址，例如 127.0.0.1:9090，绝不挂在公网端口）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
 // SHUTDOWN_TIMEOUT（默认 45s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
+// LOGIN_RATE_LIMIT_MAX（默认 60）、LOGIN_RATE_LIMIT_WINDOW（默认 1m）、
 // DB_MAX_CONNS、DB_MIN_CONNS、DB_MAX_CONN_LIFETIME、DB_MAX_CONN_IDLE_TIME、DB_HEALTH_CHECK_PERIOD。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
 // AI_MODEL（默认 deepseek-flash）、AI_CONTEXT_WINDOW（上下文窗口 token 数，默认 1000000）、AI_EXTRA_HEADERS（每次模型请求附加的 HTTP 头，JSON 对象）、
@@ -42,6 +43,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -305,6 +307,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 		}
 		ttl = d
 	}
+	loginRateLimit, err := loginRateLimitFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	authn, err := auth.NewService(pool, []byte(os.Getenv("JWT_SECRET")), ttl)
 	if err != nil {
 		return err
@@ -369,6 +375,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 		PlatformConn: platformConn, Trends: trendSvc,
 		Ready:          ready.Load,
 		SidecarSockets: sidecarSocketsFromEnv(os.Getenv),
+		LoginRateLimit: loginRateLimit,
 		Logger:         slog.Default(),
 	}
 	if !*allowSchemaDrift {
@@ -805,4 +812,26 @@ func analysisExecutor(getenv func(string) string) analysisdata.Executor {
 		return nil
 	}
 	return analysis.NewClient(socket)
+}
+
+func loginRateLimitFromEnv(getenv func(string) string) (*httpapi.LoginRateLimitConfig, error) {
+	cfg := &httpapi.LoginRateLimitConfig{
+		Max:    httpapi.DefaultLoginRateLimitMax,
+		Window: httpapi.DefaultLoginRateLimitWindow,
+	}
+	if raw := strings.TrimSpace(getenv("LOGIN_RATE_LIMIT_MAX")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("LOGIN_RATE_LIMIT_MAX: must be a positive integer (got %q)", raw)
+		}
+		cfg.Max = n
+	}
+	if raw := strings.TrimSpace(getenv("LOGIN_RATE_LIMIT_WINDOW")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("LOGIN_RATE_LIMIT_WINDOW: invalid duration %q", raw)
+		}
+		cfg.Window = d
+	}
+	return cfg, nil
 }
