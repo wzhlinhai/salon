@@ -144,6 +144,13 @@ func answerRequest(ctx context.Context, q *dbgen.Queries, now time.Time, request
 		if err != nil {
 			return dbgen.AiRequest{}, false, err
 		}
+		outcome := "resolved"
+		if answer != nil && *answer == "rejected" {
+			outcome = "rejected"
+		}
+		if err := notifyEscalationForRequest(ctx, q, now, answered, outcome); err != nil {
+			return dbgen.AiRequest{}, false, err
+		}
 		return answered, emitted, nil
 	case "reassigned":
 		inbox, err := EnsureInbox(ctx, q, request.StoreID, nil)

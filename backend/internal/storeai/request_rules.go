@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -63,7 +63,7 @@ func requestRuleOf(events []dbgen.AiInboxEvent) (requestRule, bool) {
 	return rule, len(events) > 0
 }
 
-// settleRequests 用与模型相同的交办工具一次提交整批结果，规则拒绝时回滚并留给模型判断。
+// settleRequests 在同一事务里调用 CreateHandoff 一次提交整批结果，不再替换 in.Tx；规则拒绝时回滚并留给模型判断。
 func (rc *runContext) settleRequests(ctx context.Context) (RunResult, bool, error) {
 	rule, ok := requestRuleOf(rc.in.Events)
 	if rc.kind != RunStore || !ok || len(rc.in.Session.RunEventIds) > 0 {
@@ -80,34 +80,41 @@ func (rc *runContext) settleRequests(ctx context.Context) (RunResult, bool, erro
 	history = append(history, ai.Message{Role: ai.RoleUser, Content: string(input)})
 
 	var saved []byte
-	txRun := *rc
+	next := rc.in.Now.Add(time.Duration(rc.rules.AIHandoverRemindMinutes()) * time.Minute)
 	if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
 		requests, err := rc.planRequests(ctx, q, rule)
 		if err != nil {
 			return err
 		}
-		// 交办工具中的事务回调用当前事务，保留业务锁、去重和跟进规则，任一交办失败则整批回滚。
-		txRun.in.Tx = func(_ context.Context, fn func(*dbgen.Queries) error) error { return fn(q) }
 		for _, request := range requests {
+			out, err := CreateHandoff(ctx, q, rc.in.Now, rc.in.StoreID, CreateHandoffInput{
+				ToStaffID: request.ToStaffID, Kind: request.Kind, Subject: request.Subject,
+				Options: request.Options, NextFollowUp: next,
+			})
+			if err != nil {
+				return err
+			}
 			args := map[string]any{
 				"kind": request.Kind, "to_staff_id": request.ToStaffID, "subject_kind": request.Subject.Kind, "subject_id": request.Subject.ID,
 			}
 			if len(request.Options) > 0 {
 				args["options"] = request.Options
 			}
-			raw, err := json.Marshal(args)
+			argsRaw, err := json.Marshal(args)
 			if err != nil {
 				return err
 			}
-			history, err = txRun.recordRuleTool(ctx, history, "create_request", string(raw))
+			resRaw, err := json.Marshal(map[string]any{"request_id": out.Request.ID, "to_staff_id": out.Request.ToStaffID, "next_follow_up": out.NextFollowUp})
 			if err != nil {
 				return err
 			}
+			history = appendRuleToolCall(history, "request-rule", "create_request", string(argsRaw), resRaw)
 		}
-		history, err = txRun.recordRuleTool(ctx, history, "finish", `{"status":"closed"}`)
+		finishRaw, err := rc.execute(ctx, "finish", `{"status":"closed"}`)
 		if err != nil {
 			return err
 		}
+		history = appendRuleToolCall(history, "request-rule", "finish", `{"status":"closed"}`, finishRaw)
 		saved, err = json.Marshal(history)
 		return err
 	}); err != nil {
@@ -117,18 +124,7 @@ func (rc *runContext) settleRequests(ctx context.Context) (RunResult, bool, erro
 		}
 		return RunResult{}, false, err
 	}
-	return RunResult{Messages: saved, Status: txRun.status, EndReason: EndNatural}, true, nil
-}
-
-func (rc *runContext) recordRuleTool(ctx context.Context, history []ai.Message, name, args string) ([]ai.Message, error) {
-	raw, err := rc.execute(ctx, name, args)
-	if err != nil {
-		return nil, err
-	}
-	id := fmt.Sprintf("request-rule-%d", len(history))
-	call := ai.ToolCall{ID: id, Name: name, Arguments: args}
-	return append(history, ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{call}},
-		ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: string(raw)}), nil
+	return RunResult{Messages: saved, Status: rc.status, EndReason: EndNatural}, true, nil
 }
 
 func (rc *runContext) planRequests(ctx context.Context, q *dbgen.Queries, rule requestRule) ([]CreateRequestInput, error) {
