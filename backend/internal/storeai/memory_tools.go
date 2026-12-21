@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -417,16 +416,7 @@ func memoryRuleError(err error) error {
 
 // writeIndexed 写一个文件并重写 index.md（改前内容按 by 记版本）：必须在一个租户事务里调用。reported.md 和 core.md 不进索引，只写文件。
 func writeIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID, path, content string, meta MemoryMeta, by MemoryChange) error {
-	if err := checkMemoryContent(content); err != nil {
-		return err
-	}
-	if err := WriteMemory(ctx, q, now, inboxID, path, content, meta, by); err != nil {
-		return err
-	}
-	if path == "reported.md" || path == coreMemoryPath {
-		return nil
-	}
-	return reindexMemory(ctx, q, now, inboxID)
+	return StoreWriteMemory(ctx, q, now, uuid.Nil, inboxID, WriterHuman, path, content, meta, by)
 }
 
 // deleteIndexed 删掉 notes/ 或 progress/ 下的一个文件（删前按 by 记版本）并重写 index.md：先锁住收件箱行，再删，再重写。
@@ -434,37 +424,7 @@ func deleteIndexed(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID
 	if _, err := q.LockInbox(ctx, inboxID); err != nil {
 		return err
 	}
-	if err := DeleteMemory(ctx, q, now, inboxID, path, by); err != nil {
-		return err
-	}
-	return reindexMemory(ctx, q, now, inboxID)
-}
-
-// reindexMemory 按 notes/、progress/、topics/ 下现有的文件重写 index.md：每个文件一行「路径 [种类] — 首行」，按路径排序；
-// 一个文件都没有时删掉 index.md。调用方已锁住收件箱行。
-func reindexMemory(ctx context.Context, q *dbgen.Queries, now time.Time, inboxID uuid.UUID) error {
-	rows, err := q.ListMemoryIndexSources(ctx, inboxID)
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		return DeleteMemory(ctx, q, now, inboxID, "index.md", MemoryChange{})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
-	var index strings.Builder
-	for i, row := range rows {
-		kind := stringValue(row.Kind)
-		if isMemoryTopic(row.Path) {
-			kind = "topic"
-		}
-		line := row.Path + " [" + kind + "] — " + indexTitle(row.FirstLine) + "\n"
-		if index.Len()+byteLen(line) > MaxMemoryFileBytes-indexTailReserveBytes {
-			fmt.Fprintf(&index, "（另有 %d 个文件未列出，用 memory_list 查看）\n", len(rows)-i)
-			break
-		}
-		index.WriteString(line)
-	}
-	return WriteMemory(ctx, q, now, inboxID, "index.md", index.String(), MemoryMeta{Source: SourceChat, Durable: true}, MemoryChange{})
+	return StoreDeleteMemory(ctx, q, now, inboxID, WriterHuman, path, by)
 }
 
 // indexTitle 是文件首行在索引里的样子：去掉 Markdown 标题符号和首尾空白，截到 60 字。

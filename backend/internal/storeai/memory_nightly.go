@@ -518,7 +518,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			}
 		}
 		for _, path := range slices.Concat(plan.deleted, plan.removed, plan.absorbed, plan.topicDeleted) {
-			if err := DeleteMemory(ctx, q, m.now, m.inbox, path, by); err != nil {
+			if err := StoreDeleteMemory(ctx, q, m.now, m.inbox, WriterNightly, path, by); err != nil {
 				return err
 			}
 		}
@@ -532,7 +532,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 			}
 			for _, path := range merge.from {
 				if path != merge.into.Path {
-					if err := DeleteMemory(ctx, q, m.now, m.inbox, path, by); err != nil {
+					if err := StoreDeleteMemory(ctx, q, m.now, m.inbox, WriterNightly, path, by); err != nil {
 						return err
 					}
 				}
@@ -546,7 +546,7 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 		if plan.core != nil {
 			var err error
 			if plan.core.Content == "" {
-				err = DeleteMemory(ctx, q, m.now, m.inbox, coreMemoryPath, by)
+				err = StoreDeleteMemory(ctx, q, m.now, m.inbox, WriterNightly, coreMemoryPath, by)
 			} else {
 				err = m.write(ctx, q, coreMemoryPath, plan.core.Content, MemoryMeta{Source: SourceAuto, Durable: true}, by)
 			}
@@ -575,13 +575,9 @@ func (m memoryRun) applyNightly(ctx context.Context, plan nightlyPlan, progress 
 	})
 }
 
-// write 是夜间整理的一次写入：内容先按 scrubCustomers 去掉顾客姓名和手机尾号再落库，版本里也不留。
+// write 是夜间整理的一次写入：走 StoreWriteMemory(WriterNightly)，统一执行路径权限、手机号检查、去顾客名和版本记录。
 func (m memoryRun) write(ctx context.Context, q *dbgen.Queries, path, content string, meta MemoryMeta, by MemoryChange) error {
-	clean, err := scrubCustomers(ctx, q, m.store, content)
-	if err != nil {
-		return err
-	}
-	return WriteMemory(ctx, q, m.now, m.inbox, path, clean, meta, by)
+	return StoreWriteMemory(ctx, q, m.now, m.store, m.inbox, WriterNightly, path, content, meta, by)
 }
 
 // nightlyResult 是夜间整理运行留在会话里的一句话：运行记录里点开能看到这晚做了什么或为什么没做。

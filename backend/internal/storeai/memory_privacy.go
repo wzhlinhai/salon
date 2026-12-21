@@ -114,7 +114,7 @@ func scrubInboxMemory(ctx context.Context, q *dbgen.Queries, now time.Time, stor
 			continue
 		}
 		meta := MemoryMeta{Kind: file.Kind, Source: file.Source, Durable: file.Durable}
-		if err := WriteMemory(ctx, q, now, inboxID, file.Path, clean, meta, by); err != nil {
+		if err := StoreWriteMemory(ctx, q, now, storeID, inboxID, WriterScrub, file.Path, clean, meta, by); err != nil {
 			return changed, err
 		}
 		changed++

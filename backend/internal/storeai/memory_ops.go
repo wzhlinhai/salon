@@ -160,15 +160,12 @@ func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsIn
 	}
 	const path = "instructions.md"
 	if strings.TrimSpace(in.Content) == "" {
-		if err := DeleteMemory(ctx, env.Q, env.Now, inboxID, path, manualChange(env)); err != nil {
+		if err := StoreDeleteMemory(ctx, env.Q, env.Now, inboxID, WriterInstructions, path, manualChange(env)); err != nil {
 			return nil, err
 		}
 		return &MemoryFileContent{Path: path}, nil
 	}
-	if err := checkMemoryContent(in.Content); err != nil {
-		return nil, memoryRuleError(err)
-	}
-	if err := WriteMemory(ctx, env.Q, env.Now, inboxID, path, in.Content, MemoryMeta{Source: SourceManual, Durable: true}, manualChange(env)); err != nil {
+	if err := StoreWriteMemory(ctx, env.Q, env.Now, env.Caller.StoreID, inboxID, WriterInstructions, path, in.Content, MemoryMeta{Source: SourceManual, Durable: true}, manualChange(env)); err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: path, Exists: true, Content: in.Content}, nil
