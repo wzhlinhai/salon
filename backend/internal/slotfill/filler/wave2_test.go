@@ -102,7 +102,7 @@ func askWithDirect(t *testing.T, s *fillShop, token string, allow bool, toolName
 
 // 验证低风险填槽位（fill_appointment、fill_rotation、fill_block）在员工对话里走 aidirect 直接执行，
 // 记录 outcome="direct"，支持 undo_ai_action 撤回；分类器拦截或设置关闭时自动退回起草；
-// 非对话调用（如 storeai 后台运行 / CallChatTool 不带 WithChatDirect）绝不直接执行。
+// 非对话调用（如 storeai 后台运行 / CallChatTool 不带 outcome.WithChatDirect）绝不直接执行。
 func TestSlotfillUnifiedWithAIDirectAndNonChatGuard(t *testing.T) {
 	s := newFillShop(t)
 	now := time.Date(2026, 12, 10, 10, 0, 0, 0, settings.Location)

@@ -20,7 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/slotfill"
+	"github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 // Role 是对话消息的角色。
@@ -455,27 +455,23 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
+			resolver := outcome.Resolver{Registry: c.registry, Direct: c.extension.Direct}
 			if direct := c.extension.Direct; direct != nil && direct.Handles(call.Name) {
-				res, err := direct.Execute(ctx, caller, aidirect.Call{Name: call.Name, Arguments: json.RawMessage(call.Arguments), StaffWords: staffWords})
+				out, err := resolver.ResolveDirect(ctx, caller, call.Name, json.RawMessage(call.Arguments), staffWords)
 				if err != nil {
 					return nil, err
 				}
-				if res.Executed {
+				if out.Kind == outcome.KindExecuted {
 					actionsMu.Lock()
 					executedCalls[call.ID] = true
-					answerActions = append(answerActions, *res.Action)
+					answerActions = append(answerActions, *out.Action)
 					actionsMu.Unlock()
-					return res.Result, nil
 				}
-				raw, err := c.registry.CallChatTool(ctx, caller, call.Name, []byte(call.Arguments))
-				if err != nil {
-					return nil, err
-				}
-				return withNote(raw, res.Note), nil
+				return out.Result, nil
 			}
 			fillCtx := ctx
 			if c.registry.FillTool(call.Name) && c.extension.Direct != nil {
-				fillCtx = aidirect.WithChatDirect(ctx)
+				fillCtx = outcome.WithChatDirect(ctx)
 			}
 			raw, err := c.registry.CallChatTool(fillCtx, caller, call.Name, []byte(call.Arguments))
 			if err != nil {
@@ -498,19 +494,37 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if !c.registry.FillTool(call.Name) {
 				return raw, nil
 			}
-			if target, ok := takeDirectTarget(raw); ok {
-				return c.executeFillDirect(ctx, caller, now, call.ID, staffWords, target, &actionsMu, executedCalls, &answerActions)
+			out, ok := outcome.DecodeFillResult(raw, call.ID)
+			if !ok {
+				return raw, nil
 			}
-			raw, card, view := takeChoices(raw, call.ID)
-			if card != nil {
-				actionsMu.Lock()
-				answerChoices = append(answerChoices, card)
-				actionsMu.Unlock()
+			if out.Kind == outcome.KindDirect {
+				res, err := resolver.ResolveTarget(ctx, caller, now, out.Target, staffWords)
+				if err != nil {
+					return nil, err
+				}
+				if res.Kind == outcome.KindExecuted {
+					actionsMu.Lock()
+					executedCalls[call.ID] = true
+					answerActions = append(answerActions, *res.Action)
+					actionsMu.Unlock()
+					return res.Result, nil
+				}
+				return outcome.ModelJSON(res)
+			}
+			if out.Kind == outcome.KindChoose && out.Choices != nil && out.Card != nil {
+				if cardJSON, err := json.Marshal(out.Choices); err == nil {
+					actionsMu.Lock()
+					answerChoices = append(answerChoices, cardJSON)
+					actionsMu.Unlock()
+				}
 				if c.stream != nil {
-					c.stream(StreamEvent{Kind: StreamChoices, Text: string(view)})
+					if viewJSON, err := json.Marshal(out.Card); err == nil {
+						c.stream(StreamEvent{Kind: StreamChoices, Text: string(viewJSON)})
+					}
 				}
 			}
-			return raw, nil
+			return out.Result, nil
 		},
 		OnCompacted: guard.Reset,
 		ModelDone: func(ctx context.Context, err error) *Stop {
@@ -817,17 +831,8 @@ func draftIDFromArguments(raw string) (uuid.UUID, bool) {
 // draftView 算对话里给人看的草稿卡。卡片只给人看、不发给模型，所以按人的通道算：
 // result.Raw 是 AI 通道执行的结果，里面的手机号已经打码，只用它认出是哪张草稿，参数和预览都重读、重算。
 func (c *Chat) draftView(ctx context.Context, caller ops.Caller, now time.Time, raw json.RawMessage) (DraftView, bool) {
-	var d drafts.Draft
-	// 填槽位工具的结果把草稿包在 draft 里（{"status":"drafted","draft":{…}}）；没起草（要点选、缺项）时没有草稿。
-	var wrapped struct {
-		Draft *drafts.Draft `json:"draft"`
-	}
-	if json.Unmarshal(raw, &wrapped) == nil && wrapped.Draft != nil {
-		d = *wrapped.Draft
-	} else if json.Unmarshal(raw, &d) != nil {
-		return DraftView{}, false
-	}
-	if d.ID == uuid.Nil {
+	d, ok := outcome.ExtractDraft(raw)
+	if !ok {
 		return DraftView{}, false
 	}
 	human := caller
@@ -893,73 +898,4 @@ func AnalysisLimitError() error {
 // DraftLimitError 是起草次数超过 MaxDraftCallsPerAsk 时返回给模型的工具错误；员工对话和员工收件箱运行共用。
 func DraftLimitError() error {
 	return ops.Rule(fmt.Sprintf("一次对话最多起草 %d 张草稿", MaxDraftCallsPerAsk))
-}
-
-// takeDirectTarget 从填槽位工具的结果里取出交由员工对话直接执行的低风险目标操作；没有时返回 false。
-func takeDirectTarget(raw json.RawMessage) (slotfill.DirectTarget, bool) {
-	var top struct {
-		Status       string                 `json:"status"`
-		DirectTarget *slotfill.DirectTarget `json:"direct_target"`
-	}
-	if json.Unmarshal(raw, &top) != nil || top.Status != "direct" || top.DirectTarget == nil || top.DirectTarget.Operation == "" {
-		return slotfill.DirectTarget{}, false
-	}
-	return *top.DirectTarget, true
-}
-
-// executeFillDirect 把填槽位工具解析好的低风险目标操作交给员工对话的 Direct 执行器；
-// 只有注册表声明为低风险（Handles）的操作才尝试直办，未放行、设置关闭或不可撤回时自动退回创建草稿并附带 note。
-func (c *Chat) executeFillDirect(
-	ctx context.Context,
-	caller ops.Caller,
-	now time.Time,
-	callID string,
-	staffWords []string,
-	target slotfill.DirectTarget,
-	actionsMu *sync.Mutex,
-	executedCalls map[string]bool,
-	answerActions *[]aidirect.ActionView,
-) (json.RawMessage, error) {
-	var fallbackNote string
-	if direct := c.extension.Direct; direct != nil && direct.Handles(target.Operation) {
-		res, err := direct.Execute(ctx, caller, aidirect.Call{Name: target.Operation, Arguments: target.Params, StaffWords: staffWords})
-		if err != nil {
-			return nil, err
-		}
-		if res.Executed {
-			actionsMu.Lock()
-			executedCalls[callID] = true
-			*answerActions = append(*answerActions, *res.Action)
-			actionsMu.Unlock()
-			return withStatus(res.Result, "direct"), nil
-		}
-		fallbackNote = res.Note
-	}
-	var d *drafts.Draft
-	if err := c.registry.RunCommitted(ctx, caller, now, func(txCtx context.Context, env ops.Env) error {
-		var err error
-		d, err = drafts.Create(txCtx, c.registry, env, target.Operation, target.Params, target.Utterance, target.Summary)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	return json.Marshal(struct {
-		Status string        `json:"status"`
-		Draft  *drafts.Draft `json:"draft"`
-		Note   string        `json:"note,omitempty"`
-	}{Status: "drafted", Draft: d, Note: fallbackNote})
-}
-
-// withStatus 给直接执行返回的对象补上 status 字段，供填槽位遥测（ClassifyToolOutcome）识别为 outcome="direct"。
-func withStatus(raw json.RawMessage, status string) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
-		return raw
-	}
-	fields["status"], _ = json.Marshal(status)
-	out, err := json.Marshal(fields)
-	if err != nil {
-		return raw
-	}
-	return out
 }
