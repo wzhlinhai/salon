@@ -112,7 +112,7 @@ func fillCheckout(ctx context.Context, env ops.Env, registry *ops.Registry, in s
 	checkoutIn := orders.CheckoutOrdersInput{
 		Orders: []orders.CheckoutOrderInput{{OrderID: f.orderRow.ID, Payments: builtPayments}},
 	}
-	return finishDraft(ctx, env, registry, "checkout_orders", checkoutIn, f.slots.Utterance, f.slots.Summary, checkoutSummary(f.customer, preview.Net, builtPayments))
+	return finishDraft(ctx, env, registry, "checkout_orders", checkoutIn, f.slots.Utterance, f.slots.Summary, checkoutSummary(f.customer, preview.Net.Format(), builtPayments))
 }
 
 // resolveOpenOrder 按 order_id 或 customer 找本店挂单；多张挂单时往 outcome 写入点选卡片。
@@ -551,7 +551,7 @@ func resolveCheckoutRedPacket(
 // buildCheckoutPayments 按试算后的实收与团购抵扣精确补齐省略金额的支付项。
 func buildCheckoutPayments(priced orders.Order, resolved resolvedPaymentSet) ([]orders.PaymentInput, error) {
 	var net money.Amount
-	if err := net.Scan(priced.Net); err != nil {
+	if err := net.Scan(priced.Net.Format()); err != nil {
 		return nil, err
 	}
 	remaining := net
@@ -725,7 +725,7 @@ func priceTrialOrder(ctx context.Context, env ops.Env, opened orders.Order, day 
 			amt, _ := line.Price.Apply(money.Amount{}.Sub(line.Discount))
 			net = net.AddProduct(amt, 1)
 		}
-		cloned.Receivable, cloned.Discount, cloned.Net = receivable.Format(), discount.Format(), net.Format()
+		cloned.Receivable, cloned.Discount, cloned.Net = receivable, discount, net
 		return cloned, net
 	}
 	chosenID := usableIDs[0]

@@ -106,7 +106,7 @@ func planCheckout(state checkoutState, orders []checkoutOrder) ([]checkoutPlan, 
 			return nil, err
 		}
 		var net money.Amount
-		if err := net.Scan(priced.Net); err != nil {
+		if err := net.Scan(priced.Net.Format()); err != nil {
 			return nil, err
 		}
 		groupbuy, groupbuyTotal := groupbuyPayments(input.groupbuy, net)
@@ -228,7 +228,7 @@ func priceCheckout(order Order, lines map[uuid.UUID]linePricing, cardTypeID *uui
 		amount, _ := line.Price.Apply(money.Amount{}.Sub(line.Discount))
 		net = net.AddProduct(amount, 1)
 	}
-	order.Receivable, order.Discount, order.Net = receivable.Format(), discount.Format(), net.Format()
+	order.Receivable, order.Discount, order.Net = receivable, discount, net
 	return order
 }
 

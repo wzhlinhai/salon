@@ -105,7 +105,7 @@ func previewCheckout(ctx context.Context, env ops.Env, in *PreviewCheckoutInput)
 		groupbuyLines = append(groupbuyLines, checkoutGroupbuy{RedemptionID: redemption.ID, DealName: redemption.DealName, Platform: redemption.Platform, PurchasePrice: *redemption.PurchasePrice, StorePrice: *redemption.StorePrice})
 	}
 	var net money.Amount
-	if err := net.Scan(out.Net); err != nil {
+	if err := net.Scan(out.Net.Format()); err != nil {
 		return nil, err
 	}
 	paid, _ := groupbuyPayments(groupbuyLines, net)

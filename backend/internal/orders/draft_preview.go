@@ -185,10 +185,7 @@ func previewAddOrderItem(ctx context.Context, env ops.Env, in *AddOrderItemInput
 	if err != nil {
 		return nil, err
 	}
-	var before money.Total
-	if err := before.Scan(current.Receivable); err != nil {
-		return nil, err
-	}
+	before := current.Receivable
 	out.Title = "给" + who + "的挂单加项目：" + joinNames(out.Lines) + "，应收增加 " + ops.Yuan(draftTotal(out.Lines).Format())
 	out.Rows = draftRows(out.Lines, &before)
 	return out, nil
