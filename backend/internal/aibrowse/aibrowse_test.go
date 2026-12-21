@@ -297,6 +297,24 @@ func TestOpenRefusesBadURLs(t *testing.T) {
 		_, err := open(t, r, e.caller, "meituan", url)
 		wantRule(t, err, badURL)
 	}
+	const localOrIPURL = "网址不能是本机地址或 IP 地址"
+	for _, url := range []string{
+		"http://127.0.0.1",
+		"http://127.0.0.1:8080/healthz",
+		"http://[::1]/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://localhost/admin",
+		"https://sub.localhost/a",
+		"http://10.0.0.1/internal",
+		"http://172.16.0.1/",
+		"http://192.168.1.1/",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[fe80::1]/",
+		"https://93.184.216.34/",
+	} {
+		_, err := open(t, r, e.caller, "meituan", url)
+		wantRule(t, err, localOrIPURL)
+	}
 	_, err := open(t, r, e.caller, "meituan", "https://merchant.test/"+strings.Repeat("a", 2100))
 	wantRule(t, err, badURL)
 	_, err = open(t, r, e.caller, "dianping", "https://merchant.test/a")

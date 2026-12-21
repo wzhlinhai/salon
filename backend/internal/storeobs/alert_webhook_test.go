@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,5 +107,66 @@ func TestAlertWebhookCircuitBreakerTripsAfterThreeFailures(t *testing.T) {
 	}
 	if hits.Load() != 4 {
 		t.Fatalf("hits after recovery = %d, want 4", hits.Load())
+	}
+}
+
+func TestAlertWebhookRejectsRedirect(t *testing.T) {
+	var redirectHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	const queryToken = "redirect-secret-token-xyz"
+	wh, err := storeobs.NewAlertWebhook(redirector.URL+"/hook?token="+queryToken, "", obsDiscardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	err = wh.Send(context.Background(), now, storeobs.AlertWebhookPayload{
+		Event: "alert.opened", TenantID: uuid.New(), StoreID: uuid.New(), Metric: "failed_events", Episode: 1, Active: true, Timestamp: now,
+	})
+	if err == nil {
+		t.Fatal("expected redirect to be rejected")
+	}
+	if redirectHits.Load() != 0 {
+		t.Fatalf("redirect target received %d request(s), want 0", redirectHits.Load())
+	}
+	if strings.Contains(err.Error(), queryToken) {
+		t.Fatalf("error leaked query token: %v", err)
+	}
+}
+
+func TestAlertWebhookTransportErrorRedactsQueryToken(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	const queryToken = "transport-secret-token-abc"
+	wh, err := storeobs.NewAlertWebhook("http://"+addr+"/hook?token="+queryToken, "", obsDiscardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	err = wh.Send(context.Background(), now, storeobs.AlertWebhookPayload{
+		Event: "alert.opened", TenantID: uuid.New(), StoreID: uuid.New(), Metric: "failed_events", Episode: 1, Active: true, Timestamp: now,
+	})
+	if err == nil {
+		t.Fatal("expected transport error on closed port")
+	}
+	if strings.Contains(err.Error(), queryToken) {
+		t.Fatalf("transport error leaked query token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "http://"+addr) {
+		t.Fatalf("expected redacted host in error, got: %v", err)
 	}
 }
