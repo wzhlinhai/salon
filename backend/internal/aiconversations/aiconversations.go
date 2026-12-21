@@ -183,11 +183,8 @@ func AddAssistantMessage(ctx context.Context, q *dbgen.Queries, caller ops.Calle
 		return dbgen.AiConversationMessage{}, err
 	}
 	if len(answer.Choices) > 0 {
-		raw, err := json.Marshal(answer.Choices)
+		raw, err := AttachChoices(ctx, q, caller.StoreID, message.ID, ids, answer.Choices)
 		if err != nil {
-			return dbgen.AiConversationMessage{}, err
-		}
-		if err := q.SetAIConversationMessageChoices(ctx, dbgen.SetAIConversationMessageChoicesParams{Choices: raw, DraftIds: ids, StoreID: caller.StoreID, ID: message.ID}); err != nil {
 			return dbgen.AiConversationMessage{}, err
 		}
 		message.Choices = raw
@@ -306,88 +303,21 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
-	ids := []uuid.UUID{}
-	seen := map[uuid.UUID]bool{}
-	for _, m := range rows {
-		for _, id := range m.DraftIds {
-			if !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
-			}
-		}
-	}
-	views, err := drafts.ViewsByIDs(ctx, s.registry, env, ids)
-	if err != nil {
-		return nil, err
-	}
 	pending, err := env.Q.ConversationHasOpenEvents(ctx, dbgen.ConversationHasOpenEventsParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
 	if err != nil {
 		return nil, err
 	}
-	images, err := env.Q.ListAIAnalysisImages(ctx, dbgen.ListAIAnalysisImagesParams{StoreID: env.Caller.StoreID, ConversationID: c.ID})
+	attachments, err := loadConversationAttachments(ctx, env.Q, s.registry, env, c.ID, rows, pending)
 	if err != nil {
 		return nil, err
-	}
-	analyses, err := env.Q.ListAIAnalyses(ctx, dbgen.ListAIAnalysesParams{StoreID: env.Caller.StoreID, ConversationID: c.ID})
-	if err != nil {
-		return nil, err
-	}
-	actionRows, err := env.Q.ListAIDirectActionsByConversation(ctx, dbgen.ListAIDirectActionsByConversationParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
-	if err != nil {
-		return nil, err
-	}
-	actionViews, err := aidirect.Views(ctx, env.Q, s.registry, env.Caller, env.Now, actionRows)
-	if err != nil {
-		return nil, err
-	}
-	actionsOf := actionsByMessage(rows, actionRows, actionViews, pending)
-	imagesOf := map[uuid.UUID][]ConversationImage{}
-	for _, image := range images {
-		if image.AnalysisID != nil { // 没有分析记录的旧图只能用读图接口取
-			imagesOf[*image.AnalysisID] = append(imagesOf[*image.AnalysisID], ConversationImage{ID: image.ID, Title: image.Title, CreatedAt: image.CreatedAt.Time})
-		}
-	}
-	byMessage := map[uuid.UUID][]ConversationAnalysis{}
-	for _, a := range analyses {
-		if a.MessageID == nil {
-			continue
-		}
-		item := ConversationAnalysis{
-			ID: a.ID, Datasets: a.Datasets, Code: a.Code, Output: a.Output, ExitCode: int(a.ExitCode),
-			TimedOut: a.TimedOut, Truncated: a.Truncated, CreatedAt: a.CreatedAt.Time, Images: imagesOf[a.ID],
-		}
-		if item.Images == nil {
-			item.Images = []ConversationImage{}
-		}
-		byMessage[*a.MessageID] = append(byMessage[*a.MessageID], item)
 	}
 	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
-	for _, m := range rows {
-		item := ConversationMessage{ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time, Drafts: []drafts.DraftView{}, Analyses: byMessage[m.ID], Actions: actionsOf[m.ID]}
-		if item.Actions == nil {
-			item.Actions = []aidirect.ActionView{}
-		}
-		if item.Analyses == nil {
-			item.Analyses = []ConversationAnalysis{}
-		}
-		item.Choices = []slotfill.FillCard{}
-		if len(m.Choices) > 0 {
-			if err := json.Unmarshal(m.Choices, &item.Choices); err != nil {
-				return nil, err
-			}
-		}
-		item.Cards = []ai.ResultCard{}
-		if len(m.Cards) > 0 {
-			if err := json.Unmarshal(m.Cards, &item.Cards); err != nil {
-				return nil, err
-			}
-		}
-		for _, id := range m.DraftIds {
-			if view, ok := views[id]; ok {
-				item.Drafts = append(item.Drafts, view)
-			}
-		}
-		out.Messages = append(out.Messages, item)
+	for i, m := range rows {
+		att := attachments[i]
+		out.Messages = append(out.Messages, ConversationMessage{
+			ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time,
+			Drafts: att.Drafts, Analyses: att.Analyses, Actions: att.Actions, Choices: att.Choices, Cards: att.Cards,
+		})
 	}
 	return out, nil
 }
@@ -529,33 +459,6 @@ func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message,
 	return messages, ordinals
 }
 
-// selectedSlotsContext 从助手消息的点选卡片里提取已选定但尚未起草（缺项/冲突）的去标识编号，绝不带顾客姓名或手机号。
-func selectedSlotsContext(raw []byte) string {
-	var cards []json.RawMessage
-	if json.Unmarshal(raw, &cards) != nil {
-		return ""
-	}
-	var parts []string
-	for _, raw := range cards {
-		c, err := slotfill.DecodeCard(raw)
-		if err != nil || c.DraftID != nil || c.Ask == "" {
-			continue
-		}
-		ids := c.SelectedIDs()
-		if len(ids) == 0 {
-			continue
-		}
-		encoded, err := json.Marshal(struct {
-			Op  string            `json:"op"`
-			IDs map[string]string `json:"ids"`
-		}{Op: c.Op, IDs: ids})
-		if err == nil {
-			parts = append(parts, string(encoded))
-		}
-	}
-	return strings.Join(parts, "；")
-}
-
 func trimLeadingHistory(h History) History {
 	for len(h.Messages) > 0 && h.Messages[0].Role != ai.RoleUser {
 		h.Messages, h.Ordinals = h.Messages[1:], h.Ordinals[1:]
@@ -576,34 +479,4 @@ func truncateRunes(s string, n int) string { return TruncateRunes(s, n) }
 func likePattern(q string) string {
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 	return "%" + escaped + "%"
-}
-
-// actionsByMessage 把直接执行的记录按回答分组。记录没有挂上回答（那一轮失败了、回答没存下来，或挂的回答已被回退删掉）时，
-// 数据照样改了，员工需要撤回入口：挂到最后一条 assistant 消息上，没有 assistant 消息就挂最后一条消息。
-// 这一轮还在跑时记录是刚办的、回答还没存，先不挂：流里已经推给前端了。
-func actionsByMessage(messages []dbgen.AiConversationMessage, rows []dbgen.AiDirectAction, views []aidirect.ActionView, pending bool) map[uuid.UUID][]aidirect.ActionView {
-	out := map[uuid.UUID][]aidirect.ActionView{}
-	if len(messages) == 0 {
-		return out
-	}
-	known := make(map[uuid.UUID]bool, len(messages))
-	host := messages[len(messages)-1].ID
-	for _, m := range messages {
-		known[m.ID] = true
-	}
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == ai.RoleAssistant {
-			host = messages[i].ID
-			break
-		}
-	}
-	for i, row := range rows {
-		switch {
-		case row.MessageID != nil && known[*row.MessageID]:
-			out[*row.MessageID] = append(out[*row.MessageID], views[i])
-		case !pending:
-			out[host] = append(out[host], views[i])
-		}
-	}
-	return out
 }
