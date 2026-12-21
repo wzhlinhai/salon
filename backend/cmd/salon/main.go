@@ -130,7 +130,13 @@ func run(ctx context.Context, args []string) error {
 	if _, err := logging.Setup(os.Getenv); err != nil {
 		return err
 	}
-	pool, err := openDatabase(ctx)
+	dsnEnv := "DATABASE_URL"
+	if args[0] == "migrate" || args[0] == "bootstrap" {
+		if strings.TrimSpace(os.Getenv("MIGRATE_DATABASE_URL")) != "" {
+			dsnEnv = "MIGRATE_DATABASE_URL"
+		}
+	}
+	pool, err := openDatabaseEnv(ctx, dsnEnv)
 	if err != nil {
 		return err
 	}
@@ -140,6 +146,9 @@ func run(ctx context.Context, args []string) error {
 
 	switch {
 	case args[0] == "serve":
+		if err := checkServeDBRole(ctx, pool, os.Getenv); err != nil {
+			return err
+		}
 		// AI 追踪（#619）：配了 OTLP 地址才导出，配置有问题只记警告、不阻止服务启动；进程退出时把没发出去的 span 发完。
 		shutdownTrace := aitrace.SetupOrNoop(ctx, os.Getenv)
 		var flushTraceOnce sync.Once
@@ -179,15 +188,39 @@ func run(ctx context.Context, args []string) error {
 }
 
 func openDatabase(ctx context.Context) (*pgxpool.Pool, error) {
-	dsn := os.Getenv("DATABASE_URL")
+	return openDatabaseEnv(ctx, "DATABASE_URL")
+}
+
+func openDatabaseEnv(ctx context.Context, dsnEnv string) (*pgxpool.Pool, error) {
+	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
-		return nil, errors.New("DATABASE_URL is required")
+		return nil, fmt.Errorf("%s is required", dsnEnv)
 	}
 	pool, err := db.NewPool(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
 	return pool, nil
+}
+
+// checkServeDBRole 校验 serve 使用的数据库角色权限。
+// 配置 DB_REQUIRE_NONPRIV=1 或（非开发模式下配置了 MIGRATE_DATABASE_URL 分离迁移连接）时强制拒绝 superuser/BYPASSRLS；
+// 其余单 DSN 开发场景仅记录警告，避免破坏既有开发与测试流程。
+func checkServeDBRole(ctx context.Context, pool *pgxpool.Pool, getenv func(string) string) error {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	err := db.AssertNonPrivilegedRole(ctx, pool)
+	if err == nil {
+		return nil
+	}
+	requireNonPriv := strings.TrimSpace(getenv("DB_REQUIRE_NONPRIV")) == "1"
+	splitDSN := getenv(devModeEnv) != "1" && strings.TrimSpace(getenv("MIGRATE_DATABASE_URL")) != ""
+	if requireNonPriv || splitDSN {
+		return err
+	}
+	slog.Warn("salon: running serve with privileged database role; configure a non-privileged role and set DB_REQUIRE_NONPRIV=1", "err", err)
+	return nil
 }
 
 // shutdownConfig 保存优雅停机的等待和排空时长。
