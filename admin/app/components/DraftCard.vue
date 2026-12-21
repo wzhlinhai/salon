@@ -9,11 +9,9 @@ import type { Draft, DraftView } from '~/composables/useDrafts'
 const props = defineProps<{ draft: Draft | DraftView, compact?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 
-const api = useApi()
-const toast = useToast()
 const { drafts, load, staffName } = useDrafts()
-// 确认、拒绝的结果会转进起草它的 AI 对话，面板开着时取一次，好看到结果和 AI 接着说的话。
-const { editDraft, refresh: refreshChat } = useAiChat()
+const { editDraft } = useAiChat()
+const decision = useDraftDecision()
 // 开单、新建顾客直接弹表单改；其余草稿在 AI 面板里说怎么改。
 const formEditable = computed(() => ['open_order', 'create_customer'].includes(props.draft.operation))
 const editModal = useTemplateRef('editModal')
@@ -87,27 +85,11 @@ const confirmLabel = computed(() => {
   return props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认'
 })
 
-const confirmAction = useGuardedAction()
-const { busy: confirming } = confirmAction
+const confirming = computed(() => decision.isBusy(props.draft.id))
 
 async function confirm() {
-  if (confirming.value || !canConfirm.value) return
-  await confirmAction.run(async () => {
-    try {
-      const { data, error } = await api.POST('/api/ops/confirm_draft', { body: { id: props.draft.id, version: props.draft.version } })
-      if (!data) {
-        toast.add({ title: errorText(error), color: 'error' })
-        return
-      }
-      toast.add({ title: '已确认', color: 'success' })
-      // 确认后让收银台、预约看板这类订阅了相关数据的页面重新取数（#616）。
-      notifyDataChanged(data.changes)
-      void refreshChat()
-    } finally {
-      // 失败也刷新：草稿可能已被别人处理或改过版本。
-      void load()
-    }
-  }, 'hold')
+  if (!canConfirm.value) return
+  await decision.confirm(props.draft)
 }
 
 const reject = useModalForm()
@@ -123,17 +105,13 @@ function beginReject() {
 async function saveReject() {
   const reason = rejectReason.value.trim()
   if (!reason) return
-  await reject.post(
-    () => api.POST('/api/ops/reject_draft', { body: { id: current.value.id, reason } }),
-    () => {
-      rejectOpen.value = false
-      toast.add({ title: '已拒绝', color: 'success' })
-      void refreshChat()
-    },
-    { onSaved: () => void load() }
-  )
-  // 失败时草稿可能已被别人处理，刷新后卡片显示真实状态。
-  if (rejectOpen.value) void load()
+  await reject.save(async (isCurrent) => {
+    await decision.reject(current.value.id, reason, {
+      onSuccess: () => {
+        if (isCurrent()) rejectOpen.value = false
+      }
+    })
+  })
 }
 </script>
 

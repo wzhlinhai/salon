@@ -6,15 +6,10 @@ import { reminderLatest, reminderUnread } from '~/utils/inbox'
 // 首页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；
 // 一条一张浅灰小卡，最多 5 条，点开到待处理页。非高风险草稿支持安静的行内一键确认，未读提醒支持行内标已读。
 // 标题旁的数和侧栏同一口径（不含等别人确认的）。都没有时整块不出。
-const api = useApi()
-const toast = useToast()
-const { me } = useMe()
 const { groups } = useInbox()
-const { load: loadDrafts, staffName } = useDrafts()
+const { staffName } = useDrafts()
 const { marking, markRead } = useMyReminders()
-const { refresh: refreshChat } = useAiChat()
-
-const confirming = ref<Record<string, boolean>>({})
+const { busy: confirming, confirm } = useDraftDecision()
 
 interface Row {
   id: string
@@ -70,31 +65,6 @@ const rows = computed<Row[]>(() => {
   return out
 })
 const shown = computed(() => rows.value.slice(0, 5))
-
-// 首页行内一键确认：带上当前草稿版本（DraftCard 同款版本校验），防旧版本误确认；无论成败都在 finally 复位并刷新列表。
-async function confirmInline(draft: Draft) {
-  const staffId = me.value?.staff.id
-  if (!staffId || confirming.value[draft.id]) return
-  confirming.value[draft.id] = true
-  try {
-    const { data, error } = await api.POST('/api/ops/confirm_draft', {
-      body: { id: draft.id, version: draft.version }
-    })
-    if (me.value?.staff.id !== staffId) return
-    if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
-      return
-    }
-    toast.add({ title: '已确认', color: 'success' })
-    notifyDataChanged(data.changes)
-    void refreshChat()
-  } catch (e) {
-    if (me.value?.staff.id === staffId) toast.add({ title: errorText(e), color: 'error' })
-  } finally {
-    confirming.value[draft.id] = false
-    if (me.value?.staff.id === staffId) void loadDrafts({ quiet: true })
-  }
-}
 </script>
 
 <template>
@@ -126,7 +96,7 @@ async function confirmInline(draft: Draft) {
           class="shrink-0"
           data-testid="home-inbox-confirm"
           :loading="confirming[row.confirmDraft.id]"
-          @click="confirmInline(row.confirmDraft)"
+          @click="confirm(row.confirmDraft, { quietReload: true })"
         >
           确认
         </UButton>
