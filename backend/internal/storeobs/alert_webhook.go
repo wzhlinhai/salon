@@ -78,8 +78,13 @@ func NewAlertWebhook(rawURL, secret string, logger *slog.Logger) (*AlertWebhook,
 		targetURL:   trimmed,
 		redactedURL: fmt.Sprintf("%s://%s", u.Scheme, u.Host),
 		secret:      strings.TrimSpace(secret),
-		client:      &http.Client{Timeout: alertWebhookTimeout},
-		logger:      logger,
+		client: &http.Client{
+			Timeout: alertWebhookTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("alert webhook redirects are disabled")
+			},
+		},
+		logger: logger,
 	}, nil
 }
 
@@ -126,7 +131,7 @@ func (w *AlertWebhook) Send(ctx context.Context, now time.Time, payload AlertWeb
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, w.targetURL, bytes.NewReader(body))
 	if err != nil {
 		w.recordFailure(now)
-		return err
+		return fmt.Errorf("alert webhook request failed (%s)", w.redactedURL)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if w.secret != "" {
@@ -136,7 +141,7 @@ func (w *AlertWebhook) Send(ctx context.Context, now time.Time, payload AlertWeb
 	resp, err := w.client.Do(req)
 	if err != nil {
 		w.recordFailure(now)
-		return err
+		return fmt.Errorf("alert webhook delivery failed (%s)", w.redactedURL)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()

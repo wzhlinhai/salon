@@ -112,7 +112,7 @@ function main() {
     const response = await route.fetch({ maxRedirects: 0 }).catch(() => null);
     if (!response) return route.abort();
     if (response.status() === 307 || response.status() === 308) {
-      console.log(`blocked redirect ${response.status()} of ${route.request().method()} ${new URL(route.request().url()).pathname} in session ${session}`);
+      console.log(`blocked redirect ${response.status()} of ${route.request().method()} ${new URL(route.request().url()).host} in session ${session}`);
       return route.abort();
     }
     return route.fulfill({ response });
@@ -143,14 +143,19 @@ function main() {
           try { url = new URL(request.url()); } catch { return route.abort(); }
           if (url.protocol !== 'http:' && url.protocol !== 'https:') return route.abort();
           if (mode === 'readonly' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && !postAllowed(url)) {
-            console.log(`blocked ${request.method()} ${url.host}${url.pathname} in session ${session}`);
+            console.log(`blocked ${request.method()} ${url.host} in session ${session}`);
             return route.abort();
           }
           if (mode === 'readonly' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return forwardAllowedWrite(route, session);
           return route.continue();
         });
         // 只读模式不开 WebSocket（它不走上面的请求拦截，没法区分读写）。
-        if (mode === 'readonly') await context.routeWebSocket(/.*/, (ws) => { console.log(`blocked websocket ${ws.url()} in session ${session}`); ws.close(); });
+        if (mode === 'readonly') await context.routeWebSocket(/.*/, (ws) => {
+          let host = 'invalid';
+          try { host = new URL(ws.url()).host; } catch { /* 无法解析的地址不写原文 */ }
+          console.log(`blocked websocket ${host} in session ${session}`);
+          ws.close();
+        });
         context.on('page', (page) => {
           if (context.pages().length > MAX_PAGES_PER_SESSION) { page.close().catch(() => {}); return; }
           s.page = page;
@@ -351,7 +356,7 @@ function main() {
       executablePath: CHROMIUM,
       headless: true,
       proxy: { server: opts.proxy },
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-background-networking'],
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-background-networking', '--proxy-bypass-list=<-loopback>'],
     });
     browser.on('disconnected', () => { console.error('chromium exited'); process.exit(1); });
     try { fs.unlinkSync(opts.listen); } catch { /* 没有旧 socket */ }

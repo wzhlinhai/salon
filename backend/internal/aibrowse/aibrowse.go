@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -547,11 +548,19 @@ func startURL(loginURL string) (string, error) {
 	return u.Scheme + "://" + u.Host + "/", nil
 }
 
-// validateURL 只允许 http 和 https 的绝对网址，不带用户名密码，长度有限。
+// validateURL 只允许 http 和 https 的绝对网址（不带用户名密码、不超过 2048 个字），
+// 并拒绝回环地址、localhost、私网/链路本地等任何 IP 字面量。
 func validateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || len([]rune(raw)) > maxURLRunes {
 		return ops.Rule("网址要是 http 或 https 的完整网址（不带用户名密码，不超过 2048 个字）")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ops.Rule("网址不能是本机地址或 IP 地址")
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return ops.Rule("网址不能是本机地址或 IP 地址")
 	}
 	return nil
 }
