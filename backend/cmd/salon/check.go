@@ -152,6 +152,10 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 		add("ai_config", "SKIP", "AI_API_KEY unset (AI disabled)")
 	} else if reason := validateSecretStrength(aiKey, false); reason != "" {
 		add("ai_config", "FAIL", fmt.Sprintf("AI_API_KEY %s", reason))
+	} else if prices, err := aiusage.ParsePrices(getenv(aiusage.PricesEnv)); err != nil {
+		add("ai_config", "FAIL", err.Error())
+	} else if err := checkRequiredModelPrices(getenv, prices); err != nil {
+		add("ai_config", "FAIL", err.Error())
 	} else {
 		add("ai_config", "PASS", fmt.Sprintf("enabled (model=%s)", envOrDefault(getenv, "AI_MODEL", ai.DefaultModel)))
 	}
@@ -213,6 +217,31 @@ func runCheck(ctx context.Context, getenv func(string) string, out io.Writer) er
 		return fmt.Errorf("preflight check failed (%d failure(s))", failures)
 	}
 	_, _ = fmt.Fprintf(out, "check passed: %d check(s) evaluated\n", len(results))
+	return nil
+}
+
+func checkRequiredModelPrices(getenv func(string) string, prices aiusage.Prices) error {
+	mainModel := envOrDefault(getenv, "AI_MODEL", ai.DefaultModel)
+	models := []string{mainModel}
+	for _, envName := range []string{"AI_CLASSIFIER_MODEL", "AI_ONLINE_EVAL_JUDGE_MODEL", "AI_JUDGE_MODEL"} {
+		if m := strings.TrimSpace(getenv(envName)); m != "" {
+			models = append(models, m)
+		}
+	}
+	var missing []string
+	seen := map[string]bool{}
+	for _, name := range models {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if _, ok := prices[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("模型 %s 未在 %s 中配置单价，费用上限没有生效", strings.Join(missing, ", "), aiusage.PricesEnv)
+	}
 	return nil
 }
 

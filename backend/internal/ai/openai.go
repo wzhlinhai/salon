@@ -24,19 +24,25 @@ const DefaultBaseURL = "https://api.deepseek.com"
 // DefaultModel 是 DeepSeek V4.1 Flash 的模型名。
 const DefaultModel = "deepseek-flash"
 
+// DefaultMaxTokens 是单次模型调用的默认输出 token 上限（4096）。
+// 正常对话回答、结构化 JSON 和开单工具调用均远小于此值；超长内容由 Loop 的 MaxContinuations 续写。
+const DefaultMaxTokens int64 = 4096
+
 // OpenAIConfig 是 OpenAI 兼容客户端的配置。
 type OpenAIConfig struct {
 	BaseURL    string
 	APIKey     string
 	Model      string
+	MaxTokens  int64
 	HTTPClient *http.Client
 	Headers    map[string]string
 }
 
 // OpenAI 用 openai-go 访问 OpenAI 兼容的 Chat Completions + tools 接口。
 type OpenAI struct {
-	client openai.Client
-	model  string
+	client    openai.Client
+	model     string
+	maxTokens int64
 }
 
 // NewOpenAIModel 返回一个 OpenAI 兼容模型实现；未填的地址和模型名使用 DeepSeek 默认值。
@@ -61,7 +67,11 @@ func NewOpenAIModel(cfg OpenAIConfig) *OpenAI {
 		}
 		opts = append(opts, option.WithHeader(key, value))
 	}
-	return &OpenAI{client: openai.NewClient(opts...), model: cfg.Model}
+	maxTokens := cfg.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = DefaultMaxTokens
+	}
+	return &OpenAI{client: openai.NewClient(opts...), model: cfg.Model, maxTokens: maxTokens}
 }
 
 // ModelName 返回请求使用的模型名，用量记录用它。
@@ -74,6 +84,9 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 	params := openai.ChatCompletionNewParams{
 		Messages: toOpenAIMessages(messages),
 		Model:    o.model,
+	}
+	if o.maxTokens > 0 {
+		params.MaxTokens = openai.Int(o.maxTokens)
 	}
 	if len(tools) > 0 {
 		params.Tools = make([]openai.ChatCompletionToolUnionParam, 0, len(tools))

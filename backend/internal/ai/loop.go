@@ -25,6 +25,18 @@ const StopNotice = "已停止"
 // ErrStopLimit 表示 BeforeStop 连续要求继续超过 MaxStopContinues 次，循环被中止。
 var ErrStopLimit = errors.New("ai loop: before-stop asked to continue too many times")
 
+// DefaultMaxRounds 是一次运行默认的模型调用轮数硬上限（#728）。
+const DefaultMaxRounds = 32
+
+// DefaultMaxToolCalls 是一次运行默认的工具调用次数硬上限（#728）。
+const DefaultMaxToolCalls = 64
+
+// ErrRoundLimit 表示一次运行的模型轮数达到硬上限，运行按失败结束。
+var ErrRoundLimit = errors.New("ai loop: round limit reached")
+
+// ErrToolCallLimit 表示一次运行的工具调用次数达到硬上限，运行按失败结束。
+var ErrToolCallLimit = errors.New("ai loop: tool call limit reached")
+
 // MaxContinuations 是一条回答因长度被截断（Message.Truncated）时最多续写几次；续写后仍被截断就按现有的用。
 const MaxContinuations = 2
 
@@ -129,6 +141,10 @@ type Loop struct {
 	Deferred []ops.Tool
 	// Stream 接收这次运行的增量事件：模型文字、开始调工具（只有中文名）、模型调用重试；nil 表示不流式（模型客户端照旧一次返回完整回复）。
 	Stream StreamFunc
+	// MaxRounds 是模型调用轮数硬上限；0 使用 DefaultMaxRounds，负数不限。
+	MaxRounds int
+	// MaxToolCalls 是工具调用次数硬上限；0 使用 DefaultMaxToolCalls，负数不限。
+	MaxToolCalls int
 	Hooks
 
 	stats LoopStats
@@ -159,7 +175,20 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	}
 	// compactRequested 表示模型调了 compact 工具：这一批工具全部有了结果、写进 history 后，下一次调模型前强制压缩一次。
 	compactRequested := false
+	maxRounds := l.MaxRounds
+	if maxRounds == 0 {
+		maxRounds = DefaultMaxRounds
+	}
+	maxToolCalls := l.MaxToolCalls
+	if maxToolCalls == 0 {
+		maxToolCalls = DefaultMaxToolCalls
+	}
+	rounds := 0
 	for {
+		if maxRounds > 0 && rounds >= maxRounds {
+			return history, ErrRoundLimit
+		}
+		rounds++
 		if l.BeforeModel != nil {
 			extra, err := l.BeforeModel(ctx, history)
 			if err != nil {
@@ -230,6 +259,9 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 		}
 		for _, call := range message.ToolCalls {
 			l.stats.ToolSteps++
+			if maxToolCalls > 0 && l.stats.ToolSteps > maxToolCalls {
+				return history, ErrToolCallLimit
+			}
 			elapsed := stopwatch()
 			result := ToolResult{Blocked: true, Text: notice}
 			if !stopBatch && !truncatedCalls {
