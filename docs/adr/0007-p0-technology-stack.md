@@ -1,3 +1,7 @@
+---
+status: partially implemented
+---
+
 # P0 技术栈：Go 后端 + PostgreSQL + Nuxt 管理后台 + uni-app 小程序
 
 后端用 Go，数据库用 PostgreSQL（行级安全，见 [ADR-0003](0003-multi-tenant-data-model-from-day-one.md)），管理后台用 Nuxt，员工端和顾客端用 uni-app 做成一个微信小程序。收款、团购、AI 各自通过适配层接入，不把任何一家服务商的 SDK 写进业务代码。
@@ -91,3 +95,11 @@
 - 调研中的版本号和许可证是 2026-10-19 查询的结果。实现时要锁定版本，并在 `go.mod`、`package.json` 中记录。
 - 复用原则：能用 MIT、Apache-2.0、BSD 许可的开源库就直接用，不重复造轮子。业务规则（账务、业绩、提成、轮牌、开单、草稿）自己写。AGPL 项目（mms、fuint、OCA commission）只借鉴思路，不引入代码。
 - 来源：`docs/research/` 下 2026-10-18 的开源美业系统、收款与硬件、收钱吧、团购聚合和小程序上线调研文档。
+
+## 现状（2026-12）
+
+以下三处与上文初始选型不同，原决策文字保留作历史记录：
+
+- **AI 服务商与模型**：产品与开发环境实际经 Command Code 调用 `deepseek/deepseek-v4.1-flash`（见 `scripts/dev.sh` 和 `docs/ai-eval/README.md`）。代码里的回退默认值（`backend/internal/ai/openai.go`）仍为 `https://api.deepseek.com` 和 `deepseek-flash`，部署模板的模型名统一由工单 #728 处理。
+- **部署与数据库托管**：当前生产编排（`deploy/compose.prod.yml`）使用自建 `postgres:18-alpine` 容器，而非托管 RDS。最终数据库托管选型在工单 #56 确定。
+- **报表图表**：管理后台未引入 ECharts（`admin/package.json` 无此依赖），实际使用自绘 SVG 组件（`admin/app/components/ReportChart.vue`、`admin/app/components/ReportSpark.vue`）。

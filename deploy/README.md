@@ -63,7 +63,7 @@ deploy/deploy.sh --env-file deploy/.env \
 发布流程：
 1. 记录当前运行中容器的不可变摘要至 `deploy/.last-good-release.env`。
 2. 对核心数据库执行 `pg_dump -Fc` 快照并保存到 `deploy/backups/pre-deploy-<timestamp>.dump`。
-3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、JWT 熵、数据库可达性、AI/OTLP/Langfuse 密钥配对与边车 socket；仅允许存在待执行迁移）。
+3. 拉取新镜像，并在新镜像上执行 `salon check`（校验环境变量、JWT 长度（至少 32 字节）、数据库可达性、AI/OTLP/Langfuse 密钥配对与边车 socket；仅允许存在待执行迁移）。
 4. 运行一次性 `salon migrate up`（由 `pg_advisory_lock` 保证并发安全），随后再次运行 `salon check` 确认全项 `PASS`。
 5. 滚动重建 `backend` 并轮询 `/readyz`（通过容器内 `/healthcheck` 探针），健康后再切换 `admin` 和 `caddy`。
 6. 若替换或 `/readyz` 冒烟超时失败，脚本自动切回 `.last-good-release.env` 中的上一版镜像摘要并复验 `/readyz`。

@@ -52,3 +52,10 @@ status: accepted
 
 - 多实例部署时流事件的分发要换成 Postgres `LISTEN/NOTIFY`（见 `backend/README.md`），和这里无关。
 - 这次接上订阅的是收银台（单、选中的单）、预约看板（预约和挂单占的时段、打开着的预约详情）、顾客档案（顾客、卡、她的预约）、轮牌，以及项目、员工、团购这些用 `refreshOn` 的列表页。考勤、工资、日结、设置这些域登记了，但对应页面还没订阅：在那些页面上让 AI 改了，要手动刷新，之后按需要接。收银台只订阅「单」：AI 新建了项目，收银台加项目的下拉里要刷新才有；AI 给选中单的顾客充值、售卡、扣次后，右栏的卡余额和试算要重新点这张单才更新。
+
+## 现状（2026-12）
+
+上文两处“暂未处理/还没订阅”已经接上：
+
+- **`card` 流事件**：前端已在 `admin/app/utils/aiStream.ts:77-79,130` 解析并写入流式状态，并在 `admin/app/components/AiPanel.vue:337-338` 渲染结果卡片。
+- **`payroll` 和 `closing` 订阅**：`admin/app/pages/payroll.vue:269-270` 已订阅 `payroll` 和 `orders`；`admin/app/pages/orders.vue:83` 已通过 `refreshOn: ['orders', 'closing']` 订阅 `closing`。

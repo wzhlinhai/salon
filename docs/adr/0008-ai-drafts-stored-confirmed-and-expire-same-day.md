@@ -1,3 +1,7 @@
+---
+status: accepted
+---
+
 # AI 草稿落库保存，当天有效，确认人必须有该操作权限
 
 [ADR-0004](0004-p0-ai-drafts-writes-human-confirms.md) 规定 AI 只能起草，由人确认。本 ADR 定下草稿怎么存、谁能确认、什么时候失效、留下什么记录。
