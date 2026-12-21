@@ -19,23 +19,9 @@ set -euo pipefail
 
 backend=$(cd "$(dirname "$0")/.." && pwd -P)
 slot="$backend/../.dev/mutcheck-backup"
-heavy_lock() {
-  local path=${GATE_HEAVY_LOCK:-$backend/../.dev/heavy.lock}
-  local resolved
-  mkdir -p "$(dirname "$path")"
-  resolved=$(realpath -m "$path")
-  if [ -n "${SALON_HEAVY_LOCK_HELD:-}" ] &&
-     [ "$(realpath -m "$SALON_HEAVY_LOCK_HELD")" = "$resolved" ]; then
-    return 0
-  fi
-  exec 9>"$path"
-  if ! flock -n 9; then
-    echo "waiting for heavy lock $resolved" >&2
-    flock 9
-  fi
-  export SALON_HEAVY_LOCK_HELD=$resolved
-}
-heavy_lock
+if [ "${_MUTCHECK_LOCKED:-}" != "1" ]; then
+  _MUTCHECK_LOCKED=1 exec python3 "$backend/../scripts/heavy_lock.py" --exec -- "$0" "$@"
+fi
 discard_incomplete() {
   if [ -d "$slot" ] && [ ! -f "$slot/original" ]; then
     rm -f "$slot/path" "$slot/original.tmp"
