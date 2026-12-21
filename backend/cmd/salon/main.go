@@ -428,10 +428,8 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	wiring.apply(&apiConfig)
 	e, registry := httpapi.New(pool, apiConfig)
 	if agentOn {
-		if name := ai.ModelName(model()); name != "" {
-			if _, priced := prices[name]; !priced {
-				slog.Warn("ai daily cost limit: current model has no price in "+aiusage.PricesEnv+", its calls are not counted toward the limit", "model", name)
-			}
+		if err := checkRequiredModelPrices(os.Getenv, prices); err != nil {
+			return err
 		}
 	}
 	// 草稿过期扫描和自动锁月同一个时钟；草稿的结果出口在 httpapi.New 里已接好。

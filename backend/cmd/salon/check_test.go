@@ -59,6 +59,7 @@ func TestRunCheckPassesAndRedactsSecrets(t *testing.T) {
 	t.Setenv("AI_API_KEY", aiKey)
 	t.Setenv("AI_BASE_URL", "https://api.example.com/v1")
 	t.Setenv("AI_MODEL", "deepseek-flash")
+	t.Setenv("AI_MODEL_PRICES", "deepseek-flash=1,0.02,2")
 	t.Setenv("AI_EXTRA_HEADERS", `{"X-Secret":"hdr-secret-value"}`)
 
 	env := devEnv(map[string]string{
@@ -68,6 +69,7 @@ func TestRunCheckPassesAndRedactsSecrets(t *testing.T) {
 		logging.LevelEnv:              "info",
 		"AI_API_KEY":                  aiKey,
 		"AI_MODEL":                    "deepseek-flash",
+		"AI_MODEL_PRICES":             "deepseek-flash=1,0.02,2",
 		"WECHAT_APPID":                "wx-appid-123",
 		"WECHAT_SECRET":               wxSecret,
 		"PLATFORM_CONN_KEY":           platKey,
