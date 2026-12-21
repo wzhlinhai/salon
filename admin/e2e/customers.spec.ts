@@ -243,7 +243,7 @@ test('店长把停用员工负责的顾客交接后，按新负责人筛选可�
   await loginAs(page, manager, '/customers')
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '负责人交接', exact: true }).click()
-  await select(page, '原负责人', `${fromMe.name}（已停用）`)
+  await select(page, '原负责人', `${fromMe.name}（离职）`)
   await select(page, '新负责人', toMe.name)
   await page.getByRole('button', { name: '交接', exact: true }).click()
   await expect(page.getByText('已移交 2 位顾客', { exact: true })).toBeVisible()

@@ -35,16 +35,11 @@ const searchFocused = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 // 手机先查人，再切分组。让键盘和读屏走的顺序也和屏幕一致。
+const staffRoster = useStaffRoster()
 const compact = useMediaQuery('(width < 40rem)')
 
-const staffItems = computed(() => staff.value.map(s => ({
-  label: s.name + (s.active ? '' : '（已停用）'),
-  value: s.id
-})))
-const activeStaffItems = computed(() => staff.value
-  .filter(s => s.active)
-  .map(s => ({ label: s.name, value: s.id }))
-)
+const staffItems = computed(() => staffSelectItems(staff.value))
+const activeStaffItems = computed(() => staffSelectItems(staff.value, { includeInactive: false }))
 const sortItems = [
   { label: '按上次结账', value: 'last_visit' },
   { label: '按逾期天数', value: 'overdue' },
@@ -128,7 +123,7 @@ async function loadSegments() {
 }
 
 async function loadOptions() {
-  const s = await api.POST('/api/ops/list_staff_options', { body: {} })
+  const s = await staffRoster.load({ force: true })
   if (s.data) {
     staff.value = s.data.staff
   } else {

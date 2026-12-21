@@ -22,6 +22,7 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ created: [row: Aftersale] }>()
 const api = useApi()
 const toast = useToast()
+const staffRoster = useStaffRoster()
 const form = useModalForm()
 const { open: formOpen, saving } = form
 
@@ -103,7 +104,7 @@ async function loadOrders(day: string) {
   await ordersAction.run(async (current) => {
     const [{ data, error }, staff] = await Promise.all([
       api.POST('/api/ops/list_orders', { body: { business_date: day, status: 'paid', limit: 100 } }),
-      api.POST('/api/ops/list_staff_options', { body: {} })
+      staffRoster.load({ force: true })
     ])
     if (!current()) return
     staffNames.value = new Map(staff.data?.staff.map(s => [s.id, s.name]))

@@ -292,13 +292,14 @@ function entryItems(entry: Appointment) {
 
 // 读失败原地给「重试」（DESIGN「读取出错」）：不然网格不出、或者留着前一天的预约，前台会当成这天空着又约一位。
 const optionsError = ref('')
+const staffRoster = useStaffRoster()
 const dayError = ref('')
 
 async function loadOptions() {
   const current = initGuard.next()
   const [todayResult, staffResult, itemsResult] = await Promise.all([
     storeToday.load(),
-    api.POST('/api/ops/list_staff_options', { body: {} }),
+    staffRoster.load({ force: true }),
     api.POST('/api/ops/list_items', { body: {} })
   ])
   if (!current()) return
@@ -834,7 +835,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <div v-for="(person, index) in staffColumns" :key="person.id" class="w-40 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
           <div class="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-default bg-white px-2" :title="person.name" data-testid="booking-column-head">
             <PersonAvatar :name="person.name" size="sm" />
-            <span class="min-w-0 truncate text-sm font-medium">{{ person.name }}{{ person.active ? '' : '（已停用）' }}</span>
+            <span class="min-w-0 truncate text-sm font-medium">{{ staffOptionLabel(person) }}</span>
             <span class="ms-auto shrink-0 text-meta text-muted tabular-nums">{{ bookedCount.get(person.id) ?? 0 }} 约</span>
           </div>
           <div class="relative" :style="{ height: `${gridHeight}px` }">

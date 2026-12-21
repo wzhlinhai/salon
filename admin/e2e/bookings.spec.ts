@@ -379,7 +379,7 @@ test('已停用员工的列不能新增预约', async ({ page }) => {
   await openBookingsDay(page, tomorrow, today)
 
   const column = page.locator(`[data-staff-column="${staff.id}"]`)
-  await expect(column).toContainText(`${staff.name}（已停用）`)
+  await expect(column).toContainText(`${staff.name}（离职）`)
   await expect(column.locator('[data-slot-staff]')).toHaveCount(0)
   await expect(entry(page, staff.id, customer.name)).toBeVisible()
 })

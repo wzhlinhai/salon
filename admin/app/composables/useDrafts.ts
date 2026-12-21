@@ -11,8 +11,8 @@ export function useDrafts() {
   const api = useApi()
   const toast = useToast()
   const { me } = useMe()
+  const staffRoster = useStaffRoster()
   const state = useState<DraftState | null>('drafts-list', () => null)
-  const names = useState<Record<string, string>>('drafts-staff-names', () => ({}))
   // 每次加载取一个新号，返回时号码已变说明有更新的请求或换了人，丢弃结果。
   const generation = useState<number>('drafts-generation', () => 0)
 
@@ -30,12 +30,11 @@ export function useDrafts() {
     const staffId = me.value?.staff.id
     if (!staffId) return
     const current = ++generation.value
-    const [list, staff] = await Promise.all([
+    const [list] = await Promise.all([
       api.POST('/api/ops/list_drafts', { body: { status: 'pending' } }),
-      api.POST('/api/ops/list_staff_options', { body: {} })
+      staffRoster.load({ force: true })
     ])
     if (current !== generation.value || me.value?.staff.id !== staffId) return
-    if (staff.data) names.value = Object.fromEntries(staff.data.staff.map(row => [row.id, row.name]))
     if (!list.data) {
       if (!loaded.value) loadError.value = errorText(list.error)
       else if (!options.quiet) toast.add({ title: errorText(list.error), color: 'error' })
@@ -64,7 +63,7 @@ export function useDrafts() {
 
   function staffName(id: string | null | undefined) {
     if (!id) return ''
-    return names.value[id] ?? '已删除员工'
+    return staffRoster.name(id)
   }
 
   return { drafts, pending, loaded, loadError, load, reset, staffName }
