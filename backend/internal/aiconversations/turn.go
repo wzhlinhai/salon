@@ -86,7 +86,7 @@ func (t Turn) CommitAnswer(ctx context.Context, q *dbgen.Queries, in CommitAnswe
 	if err != nil {
 		return false, err
 	}
-	if err := aidirect.AttachToMessage(ctx, q, t.StoreID, t.ConversationID, in.RunID, message.ID); err != nil {
+	if err := AttachDirectActions(ctx, q, t.StoreID, t.ConversationID, in.RunID, message.ID); err != nil {
 		return false, err
 	}
 	if in.AfterSave != nil {

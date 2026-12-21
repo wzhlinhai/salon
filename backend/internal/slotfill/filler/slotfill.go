@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
@@ -211,66 +210,34 @@ func submit(ctx context.Context, env ops.Env, r *ops.Registry, handlers map[stri
 		}
 		recordSubmitTelemetry(ctx, r, env, event)
 	}()
-	msg, err := env.Q.LockOwnAIConversationMessage(ctx, dbgen.LockOwnAIConversationMessageParams{StoreID: env.Caller.StoreID, ID: in.MessageID, StaffID: env.Caller.StaffID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ops.ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	convID = &msg.ConversationID
-	// 保留同一条回答里其他卡片的原格式。
-	var cards []json.RawMessage
-	if err := json.Unmarshal(msg.Choices, &cards); err != nil {
-		return nil, err
-	}
-	for i, raw := range cards {
-		card, err := slotfill.DecodeCard(raw)
-		if err != nil {
-			return nil, err
-		}
-		if card.ToolCallID != in.ToolCallID {
-			continue
-		}
-		if card.DraftID != nil {
-			return nil, ops.Rule("这张卡片已经选过、起好草稿了")
-		}
+	res, err := aiconversations.SubmitChoice(ctx, env.Q, env.Caller.StoreID, env.Caller.StaffID, in.MessageID, in.ToolCallID, in.Selections, func(ctx context.Context, card *slotfill.StoredFillCard) (aiconversations.ChoiceResolution, error) {
 		run := handlers[card.Op]
-		if run == nil || in.Selections == nil || !card.ApplySelections(in.Selections) {
-			return nil, ops.Rule("请按卡片上的选项逐项选择，每项选一个")
+		if run == nil {
+			return aiconversations.ChoiceResolution{}, ops.Rule("请按卡片上的选项逐项选择，每项选一个")
 		}
-		result, err := run(ctx, env, &card)
+		result, err := run(ctx, env, card)
 		if err != nil {
-			return nil, err
+			return aiconversations.ChoiceResolution{}, err
 		}
-		card.Ask = result.Ask
-		card.Fields = []slotfill.FillField{}
-		draftIDs := msg.DraftIds
 		out = &SubmitResult{Status: result.Status, Draft: result.Draft, DirectTarget: result.DirectTarget, Fields: result.Fields, Ask: result.Ask, Detail: result.Detail, Note: result.Note}
 		switch result.Status {
 		case StatusDrafted:
-			card.DraftID = idPtr(result.Draft.ID)
-			draftIDs = append(draftIDs, result.Draft.ID)
+			return aiconversations.ChoiceResolution{DraftID: idPtr(result.Draft.ID), Ask: result.Ask}, nil
 		case StatusChoose:
-			card = *result.Choices
-			card.ToolCallID = in.ToolCallID
-			out.Choices = &card.FillCard
+			return aiconversations.ChoiceResolution{NextCard: result.Choices, Ask: result.Ask}, nil
+		default:
+			return aiconversations.ChoiceResolution{Ask: result.Ask}, nil
 		}
-		cards[i], err = json.Marshal(card)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(cards)
-		if err != nil {
-			return nil, err
-		}
-		if err := env.Q.SetAIConversationMessageChoices(ctx, dbgen.SetAIConversationMessageChoicesParams{Choices: raw, DraftIds: draftIDs, StoreID: env.Caller.StoreID, ID: msg.ID}); err != nil {
-			return nil, err
-		}
-		return out, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	return nil, ops.Rule("这条回答里没有这张点选卡片")
+	convID = &res.ConversationID
+	if out.Status == StatusChoose {
+		card := res.Card
+		out.Choices = &card
+	}
+	return out, nil
 }
 
 const submitTelemetryTimeout = 5 * time.Second
