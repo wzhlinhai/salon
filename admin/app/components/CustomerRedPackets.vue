@@ -20,6 +20,7 @@ async function load() {
 }
 
 const issueForm = useModalForm()
+const staffRoster = useStaffRoster()
 const { open: issueOpen, loading: staffLoading, saving: issuing } = issueForm
 const kind = ref<'sold' | 'gift'>('sold')
 const faceValue = ref('')
@@ -52,7 +53,7 @@ async function editIssue() {
     staff.value = []
   })
   await issueForm.loadPost(
-    () => api.POST('/api/ops/list_staff_options', { body: {} }),
+    () => staffRoster.load({ force: true }),
     (data) => {
       staff.value = data.staff.filter(s => s.active)
     }

@@ -14,6 +14,7 @@ const customerID = ref('')
 const cardTypes = ref<components['schemas']['CardType'][]>([])
 const cardStaff = ref<components['schemas']['StaffOption'][]>([])
 const cardForm = useModalForm()
+const staffRoster = useStaffRoster()
 const { open: cardModal, loading: cardOptionsLoading, saving: cardSaving } = cardForm
 const cardTarget = ref<CustomerCard | null>(null)
 const cardCardType = ref('')
@@ -52,7 +53,7 @@ async function begin(customer: string, card: CustomerCard | null) {
   await cardForm.load(async (current) => {
     const [t, s] = await Promise.all([
       api.POST('/api/ops/list_card_types', { body: {} }),
-      api.POST('/api/ops/list_staff_options', { body: {} })
+      staffRoster.load({ force: true })
     ])
     if (!current()) return
     if (t.data && s.data) {

@@ -43,6 +43,7 @@ const activeItems = computed(() => items.value.filter(i => i.active))
 
 // 读失败原地给「重试」：不然页面空着，在做列表写「没有进行中的订单」，前台以为没人在做。
 const initError = ref('')
+const staffRoster = useStaffRoster()
 const ordersError = ref('')
 
 // 仅桌面端（精细指针）自动聚焦扫码框，避免平板/手机一进来或完成操作后弹出软键盘盖住「开单」等主按钮。
@@ -56,7 +57,7 @@ async function init() {
   const [s, i, st] = await Promise.all([
     storeToday.load(),
     api.POST('/api/ops/list_items', { body: {} }),
-    api.POST('/api/ops/list_staff_options', { body: {} })
+    staffRoster.load({ force: true })
   ])
   if (!current()) return
   if (!s || !i.data || !st.data) {
@@ -184,7 +185,7 @@ const servingLines = computed(() => new Map(openOrders.value.map((order) => {
 })))
 
 function staffName(id: string | null | undefined) {
-  return staffOptions.value.find(s => s.id === id)?.name || '未填'
+  return formatStaffName(staffOptions.value, id)
 }
 
 // 撞上的预约是谁也一起取，进行中那一行要写「会晚 15 分（15:00 黄梓涵）」。

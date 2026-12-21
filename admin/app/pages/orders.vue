@@ -49,6 +49,7 @@ const staffItems = ref<{ label: string, value: string }[]>([])
 // 页面上这批单是按哪个日期、状态、页读的：换了条件读失败时，不把上一批留在新条件下面。
 const loadedKey = ref('')
 const todayFailed = ref('')
+const staffRoster = useStaffRoster()
 
 // 顾客名和单一起出来，不先写「顾客」再换。
 async function fetchOrders() {
@@ -60,7 +61,7 @@ async function fetchOrders() {
 const pageLoad = usePageLoad({
   fetch: () => [
     fetchOrders(),
-    api.POST('/api/ops/list_staff_options', { body: {} })
+    staffRoster.load({ force: true })
   ],
   apply: ([list, staff]) => {
     if (!list?.data || !staff?.data) return
@@ -106,7 +107,7 @@ function customerName(id: string) {
 }
 
 function staffName(id: string | null | undefined) {
-  return staffItems.value.find(s => s.value === id)?.label || '未填'
+  return formatStaffName(staffRoster.map.value, id)
 }
 
 function dayTitle(value: string) {

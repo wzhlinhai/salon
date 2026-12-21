@@ -39,6 +39,7 @@ const savingIds = ref(new Set<string>())
 const saving = computed(() => savingIds.value.has(props.id))
 const sources = ref<components['schemas']['CustomerSource'][]>([])
 const staffOptions = ref<components['schemas']['StaffOption'][]>([])
+const staffRoster = useStaffRoster()
 const genderItems = [
   { label: '未填写', value: NONE },
   { label: '男', value: 'male' },
@@ -564,7 +565,7 @@ onMounted(async () => {
     if (data) sources.value = data.items
   })
   if (can('customer.assign')) {
-    api.POST('/api/ops/list_staff_options', { body: {} }).then(({ data }) => {
+    staffRoster.load({ force: true }).then(({ data }) => {
       if (data) staffOptions.value = data.staff
     })
   }

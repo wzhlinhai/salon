@@ -145,6 +145,7 @@ async function saveAdjustment() {
 // 升级与转余额
 
 const balanceForm = useModalForm()
+const staffRoster = useStaffRoster()
 const { open: balanceOpen, loading: balanceLoading, saving: balanceSaving } = balanceForm
 const balanceMode = ref<'upgrade' | 'transfer'>('upgrade')
 const balanceCard = ref<CustomerCard | null>(null)
@@ -190,7 +191,7 @@ async function editBalance(card: CustomerCard, mode: 'upgrade' | 'transfer') {
   await balanceForm.load(async (current) => {
     const [types, staff] = await Promise.all([
       api.POST('/api/ops/list_card_types', { body: {} }),
-      api.POST('/api/ops/list_staff_options', { body: {} })
+      staffRoster.load({ force: true })
     ])
     if (!current()) return
     if (types.data && staff.data) {

@@ -26,6 +26,7 @@ const targets: { value: OverrideTarget, label: string }[] = [
 ]
 const api = useApi()
 const toast = useToast()
+const staffRoster = useStaffRoster()
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
 const inForce = ref<number>()
 const selected = ref<number>()
@@ -99,7 +100,7 @@ const laborInUse = ref(false)
 const shownSources = (labor: boolean) => sources.filter(s => s.value !== 'labor' || labor)
 const editRules = computed(() => rules.value.filter(r => r.source !== 'labor' || laborInUse.value))
 const enabledSources = computed(() => sources.filter(s => rules.value.some(r => r.source === s.value && r.enabled)))
-const staffOptions = computed(() => staff.value.map(s => ({ value: s.id, label: `${s.name}${s.active ? '' : '（离职）'}` })))
+const staffOptions = computed(() => staffSelectItems(staff.value))
 const categoryOptions = computed(() => categories.value.map(c => ({ value: c.id, label: c.name })))
 
 function formValue(cell?: Cell): CommissionValue {
@@ -141,7 +142,7 @@ async function edit() {
   })
   await editor.load(async (current) => {
     const [p, s, i, latest, cat] = await Promise.all([
-      api.POST('/api/ops/list_positions', { body: {} }), api.POST('/api/ops/list_staff_options', { body: {} }),
+      api.POST('/api/ops/list_positions', { body: {} }), staffRoster.load({ force: true }),
       api.POST('/api/ops/list_items', { body: {} }), api.POST('/api/ops/list_commission_scheme_versions', { body: { limit: 1 } }),
       api.POST('/api/ops/list_item_categories', { body: {} })
     ])

@@ -13,6 +13,7 @@ interface CustomerParams { name?: string, phone?: string, gender?: Gender, note?
 
 const emit = defineEmits<{ saved: [] }>()
 const api = useApi()
+const staffRoster = useStaffRoster()
 const toast = useToast()
 const form = useModalForm()
 const { open, loading, saving } = form
@@ -64,7 +65,7 @@ function begin(target: Draft) {
   void form.load(async (current) => {
     const [i, st, c] = await Promise.all([
       api.POST('/api/ops/list_items', { body: {} }),
-      api.POST('/api/ops/list_staff_options', { body: {} }),
+      staffRoster.load({ force: true }),
       customerID ? api.POST('/api/ops/get_customer', { body: { id: customerID } }) : Promise.resolve(null)
     ])
     if (!current()) return

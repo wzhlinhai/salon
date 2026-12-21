@@ -9,6 +9,7 @@ type StaffOption = components['schemas']['StaffOption']
 const emit = defineEmits<{ saved: [queue: Queue] }>()
 
 const api = useApi()
+const staffRoster = useStaffRoster()
 const toast = useToast()
 const form = useModalForm()
 const queue = ref<Queue | null>(null)
@@ -22,7 +23,7 @@ function start(target: Queue) {
     options.value = []
   })
   void form.loadPost(
-    () => api.POST('/api/ops/list_staff_options', { body: {} }),
+    () => staffRoster.load({ force: true }),
     (data) => {
       options.value = data.staff.filter(s => s.active)
     }
