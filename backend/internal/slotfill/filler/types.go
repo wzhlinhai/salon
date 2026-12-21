@@ -3,16 +3,17 @@ package filler
 import (
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
+	writeoutcome "github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
-// 工具结果的状态。
+// 工具结果的状态，复用 storeai/outcome 的唯一定义（#714）。
 const (
-	StatusDrafted = "drafted"
-	StatusDirect  = "direct"
-	StatusChoose  = "choose"
-	StatusMissing = "missing"
+	StatusDrafted = string(writeoutcome.KindDrafted)
+	StatusDirect  = string(writeoutcome.KindDirect)
+	StatusChoose  = string(writeoutcome.KindChoose)
+	StatusMissing = string(writeoutcome.KindMissing)
 	// StatusConflict 是预约的员工那段时间已经被占（工单 #615 设计里的 conflict）。
-	StatusConflict = "conflict"
+	StatusConflict = string(writeoutcome.KindConflict)
 )
 
 // chooseNote 是 choose 结果里给模型的话：卡片已经出了，等员工点。

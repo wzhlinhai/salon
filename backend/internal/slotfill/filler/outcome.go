@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/booking"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
@@ -19,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/orders"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/slotfill"
+	writeoutcome "github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 // outcome 是开单、预约填槽位共用的进行中结果：要员工点选的槽位进 fields，缺的进 missing 和 asks。
@@ -332,7 +332,7 @@ func finishDraft(ctx context.Context, env ops.Env, registry *ops.Registry, opera
 }
 
 // finishDraftOrDirect 把解析好的目标操作变成结果：
-// 只有在员工对话（aidirect.IsChatDirect(ctx)）且目标操作在注册表里声明为低风险（IsLowRisk）时，
+// 只有在员工对话（writeoutcome.IsChatDirect(ctx)）且目标操作在注册表里声明为低风险（IsLowRisk）时，
 // 才返回 StatusDirect + DirectTarget 交由员工对话直接执行器核对授权并执行；
 // 门店后台运行、卡片提交（submit_fill）或非低风险操作一律走 drafts.Create 创建待确认草稿。
 func finishDraftOrDirect(ctx context.Context, env ops.Env, registry *ops.Registry, operation string, params any, utterance, summary string) (*FillResult, error) {
@@ -341,7 +341,7 @@ func finishDraftOrDirect(ctx context.Context, env ops.Env, registry *ops.Registr
 	if err != nil {
 		return nil, err
 	}
-	if aidirect.IsChatDirect(ctx) && registry.IsLowRisk(operation) {
+	if writeoutcome.IsChatDirect(ctx) && registry.IsLowRisk(operation) {
 		return &FillResult{
 			Status: StatusDirect,
 			DirectTarget: &slotfill.DirectTarget{

@@ -30,20 +30,6 @@ const (
 	AuditUndo    = "ai_direct_undo"
 )
 
-type chatDirectKey struct{}
-
-// WithChatDirect 在员工对话里标记当前调用允许填槽位工具交由直接执行器处理低风险目标操作；
-// 门店后台运行（storeai）和 HTTP 卡片提交不设置该标记，确保绝不绕过草稿路径直接执行。
-func WithChatDirect(ctx context.Context) context.Context {
-	return context.WithValue(ctx, chatDirectKey{}, true)
-}
-
-// IsChatDirect 报告当前上下文是否处于允许低风险填槽位直办的员工对话中。
-func IsChatDirect(ctx context.Context) bool {
-	v, _ := ctx.Value(chatDirectKey{}).(bool)
-	return v
-}
-
 // ActionView 是对话里给人看的一次直接执行：员工据此看到「已改：…」和撤回按钮。
 type ActionView struct {
 	ID        uuid.UUID `json:"id"`

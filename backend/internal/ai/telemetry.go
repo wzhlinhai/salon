@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 // 工具调用遥测的渠道取值，对应 ai_tool_calls.channel。
@@ -185,16 +186,16 @@ func ClassifyToolError(err error, blocked bool) string {
 
 // ClassifySlotfillStatus 将填槽位工具结果的 status 映射为 ai_tool_calls.outcome 枚举。
 func ClassifySlotfillStatus(status string) (string, bool) {
-	switch status {
-	case "drafted":
+	switch outcome.Kind(status) {
+	case outcome.KindDrafted:
 		return ToolOutcomeDraft, true
-	case "direct", "executed":
+	case outcome.KindDirect, outcome.KindExecuted:
 		return ToolOutcomeDirect, true
-	case "choose":
+	case outcome.KindChoose:
 		return ToolOutcomeChoice, true
-	case "missing":
+	case outcome.KindMissing:
 		return ToolOutcomeMissing, true
-	case "conflict":
+	case outcome.KindConflict:
 		return ToolOutcomeConflict, true
 	default:
 		return ToolOutcomeError, false
