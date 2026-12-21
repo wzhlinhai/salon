@@ -182,7 +182,7 @@ type toolResult struct {
 // result 把这次分析（代码、数据集、文字输出）连同图存进对话，返回给模型的 JSON：文字输出照给，图只给「生成了 N 张图：标题…」。
 // 分析记录和图在同一个事务里，要么都存要么都不存；存不下来时文字照给，并告诉模型员工看不到图。
 func (s *Service) result(ctx context.Context, chosen []Dataset, code string, res analysis.Result) (json.RawMessage, error) {
-	out := toolResult{ExitCode: res.ExitCode, Output: res.Output, Truncated: res.Truncated, TimedOut: res.TimedOut}
+	out := toolResult{ExitCode: res.ExitCode, Output: ops.WrapFreeText(ops.FreeTextStaff, res.Output), Truncated: res.Truncated, TimedOut: res.TimedOut}
 	titles, saveErr := s.save(ctx, chosen, code, res)
 	switch {
 	case saveErr != nil:
