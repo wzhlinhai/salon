@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -14,16 +15,12 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
 var errRequestRuleFallback = errors.New("store ai: request rule could not settle events")
-
-type payrollEventPayload struct {
-	Key     string               `json:"periodic_key"`
-	Payload PayrollPrecheckInput `json:"payload"`
-}
 
 type requestRule struct {
 	kind    string
@@ -43,11 +40,18 @@ func requestRuleOf(events []dbgen.AiInboxEvent) (requestRule, bool) {
 			}
 			next.subject = Subject{Kind: SubjectAftersale, ID: *event.SubjectID}
 		case EventPeriodicDue:
-			var payload payrollEventPayload
-			if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.Key != PayrollPrecheck || payload.Payload.Month == "" {
+			outer, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
+			if err != nil || outer.PeriodicKey != PayrollPrecheck {
+				if err != nil {
+					slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
+				}
 				return requestRule{}, false
 			}
-			next.payroll = payload.Payload
+			var inner PayrollPrecheckInput
+			if err := json.Unmarshal(outer.Payload, &inner); err != nil || inner.Month == "" {
+				return requestRule{}, false
+			}
+			next.payroll = inner
 		default:
 			return requestRule{}, false
 		}
@@ -164,16 +168,17 @@ func (rc *runContext) planRequests(ctx context.Context, q *dbgen.Queries, rule r
 		return nil, nil
 	}
 	// 使用审批时写入事件的原单服务员工快照，只向仍在本店任职的人交办。
-	var payload struct {
-		ServiceStaff []uuid.UUID `json:"service_staff_ids"`
-	}
-	if err := json.Unmarshal(rc.in.Events[0].Payload, &payload); err != nil || payload.ServiceStaff == nil {
+	payload, err := inboxevent.DecodePayload[inboxevent.AftersalePayload](rc.in.Events[0].Payload)
+	if err != nil || payload.ServiceStaffIDs == nil {
+		if err != nil {
+			slog.Error("invalid aftersale event payload", "event_id", rc.in.Events[0].ID, "err", err)
+		}
 		return nil, errRequestRuleFallback
 	}
-	if len(payload.ServiceStaff) == 0 {
+	if len(payload.ServiceStaffIDs) == 0 {
 		return nil, nil
 	}
-	active, err := q.StaffLevels(ctx, dbgen.StaffLevelsParams{StoreID: rc.in.StoreID, Ids: payload.ServiceStaff})
+	active, err := q.StaffLevels(ctx, dbgen.StaffLevelsParams{StoreID: rc.in.StoreID, Ids: payload.ServiceStaffIDs})
 	if err != nil {
 		return nil, err
 	}

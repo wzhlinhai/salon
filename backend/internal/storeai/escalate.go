@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -52,15 +54,8 @@ type EscalateToStoreInput struct {
 	SubjectID   uuid.UUID `json:"subject_id"`
 }
 
-// EscalationEnvelope 是写入门店收件箱的结构化升级信封，所有事实均由 Go 从数据库解析。
-type EscalationEnvelope struct {
-	Intent               string         `json:"intent"`
-	SubjectKind          string         `json:"subject_kind"`
-	SubjectID            uuid.UUID      `json:"subject_id"`
-	Facts                map[string]any `json:"facts"`
-	OriginStaffID        uuid.UUID      `json:"origin_staff_id"`
-	OriginConversationID uuid.UUID      `json:"origin_conversation_id"`
-}
+// EscalationEnvelope 是写入门店收件箱的结构化升级信封，复用 inboxevent.StaffEscalationPayload（#722）。
+type EscalationEnvelope = inboxevent.StaffEscalationPayload
 
 var escalateToStoreTool = ops.Tool{
 	Name:        escalateToStoreName,
@@ -219,9 +214,13 @@ func loadEscalationFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 // handleStaffEscalationEvent 在门店收件箱确定性路由来自员工个人 AI 的升级请求：
 // 选当班店长（兜底老板/持权人）创建交办并安排 NextHandover 跟进定时器，全程零模型、零自由文字。
 func (r *Runner) handleStaffEscalationEvent(ctx context.Context, in RunInput, event dbgen.AiInboxEvent) (string, error) {
-	var env EscalationEnvelope
-	if err := json.Unmarshal(event.Payload, &env); err != nil || !allowedEscalationIntents[env.Intent] || !allowedEscalationSubjects[env.SubjectKind] || env.SubjectID == uuid.Nil {
-		return "升级事件载荷无效，已跳过", nil
+	env, err := inboxevent.DecodePayload[EscalationEnvelope](event.Payload)
+	if err != nil || !allowedEscalationIntents[env.Intent] || !allowedEscalationSubjects[env.SubjectKind] || env.SubjectID == uuid.Nil {
+		if err == nil {
+			err = inboxevent.ErrInvalidPayload
+		}
+		slog.Error("invalid staff_escalation event payload", "event_id", event.ID, "err", err)
+		return "", err
 	}
 	subject := Subject{Kind: env.SubjectKind, ID: env.SubjectID}
 	var assignedTo uuid.UUID
@@ -301,32 +300,25 @@ func NotifyEscalationResolved(ctx context.Context, q *dbgen.Queries, now time.Ti
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(map[string]any{
-		"subject_kind": subject.Kind,
-		"subject_id":   subject.ID,
-		"outcome":      outcome,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = Emit(ctx, q, now, EmitInput{
+	_, err = inboxevent.EmitTyped(ctx, q, now, EmitInput{
 		TenantID:  tenantID,
 		StoreID:   storeID,
 		InboxID:   inbox.ID,
 		Kind:      EventEscalationResolved,
 		SourceKey: fmt.Sprintf("escalation_resolved:%s:%s:%s:%s", subject.Kind, subject.ID, originConversationID, outcome),
 		Subject:   Subject{Kind: SubjectAIConversation, ID: originConversationID},
-		Payload:   payload,
+	}, inboxevent.EscalationResolvedPayload{
+		SubjectKind: subject.Kind,
+		SubjectID:   subject.ID.String(),
+		Outcome:     outcome,
 	})
 	return err
 }
 
 func escalationResolvedNote(event dbgen.AiInboxEvent) string {
-	var payload struct {
-		SubjectKind string `json:"subject_kind"`
-		Outcome     string `json:"outcome"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
+	payload, err := inboxevent.DecodePayload[inboxevent.EscalationResolvedPayload](event.Payload)
+	if err != nil {
+		slog.Error("invalid escalation_resolved event payload", "event_id", event.ID, "err", err)
 		return "门店已处理升级请求"
 	}
 	label := allowedEscalationOutcomes[payload.Outcome]

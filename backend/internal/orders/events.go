@@ -2,7 +2,6 @@ package orders
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -27,26 +26,21 @@ func emitBookingClashes(ctx context.Context, env ops.Env, order *Order) error {
 	}
 	anyEmitted := false
 	for _, c := range order.BookingConflicts {
-		body, err := json.Marshal(map[string]any{
-			"order_id":       order.ID,
-			"appointment_id": c.AppointmentID,
-			"kind":           c.Kind,
-			"staff_id":       c.Staff.ID,
-			"starts_at":      c.StartsAt,
-			"ends_at":        c.EndsAt,
-			"occupied_until": c.OccupiedUntil,
-		})
-		if err != nil {
-			return err
-		}
-		emitted, err := inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
+		emitted, err := inboxevent.EmitTyped(ctx, env.Q, env.Now, inboxevent.EmitInput{
 			TenantID:  env.Caller.TenantID,
 			StoreID:   env.Caller.StoreID,
 			InboxID:   inbox.ID,
 			Kind:      inboxevent.EventBookingClashDetected,
 			SourceKey: fmt.Sprintf("booking_clash:%s:%s:%d", order.ID, c.AppointmentID, c.OccupiedUntil.Unix()),
 			Subject:   inboxevent.Subject{Kind: inboxevent.SubjectAppointment, ID: c.AppointmentID},
-			Payload:   body,
+		}, inboxevent.BookingClashPayload{
+			OrderID:       order.ID,
+			AppointmentID: c.AppointmentID,
+			Kind:          c.Kind,
+			StaffID:       c.Staff.ID,
+			StartsAt:      c.StartsAt,
+			EndsAt:        c.EndsAt,
+			OccupiedUntil: c.OccupiedUntil,
 		})
 		if err != nil {
 			return err

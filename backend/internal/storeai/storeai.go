@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -190,10 +191,9 @@ func periodicKeyOf(event dbgen.AiInboxEvent) string {
 	if event.Kind != EventPeriodicDue {
 		return ""
 	}
-	var payload struct {
-		PeriodicKey string `json:"periodic_key"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
+	payload, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
+	if err != nil {
+		slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
 		return ""
 	}
 	return payload.PeriodicKey

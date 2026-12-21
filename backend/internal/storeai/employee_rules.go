@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -37,13 +39,10 @@ func (rc *runContext) settleEmployeeRequest(ctx context.Context) (RunResult, boo
 	if event.Kind != EventRequest || event.SubjectKind == nil || event.SubjectID == nil {
 		return RunResult{}, false, nil
 	}
-	var payload struct {
-		RequestID uuid.UUID  `json:"request_id"`
-		Kind      string     `json:"kind"`
-		DueAt     *time.Time `json:"due_at"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil || payload.RequestID == uuid.Nil {
-		return RunResult{}, false, nil
+	payload, err := inboxevent.DecodePayload[inboxevent.RequestPayload](event.Payload)
+	if err != nil || payload.RequestID == uuid.Nil {
+		slog.Error("invalid request event payload", "event_id", event.ID, "err", err)
+		return RunResult{}, false, err
 	}
 	if payload.Kind != "inform" && payload.Kind != "review" {
 		return RunResult{}, false, nil

@@ -2,7 +2,6 @@ package booking
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/google/uuid"
 
@@ -22,29 +21,22 @@ func emitAppointmentSelfBooked(ctx context.Context, env ops.Env, row dbgen.Appoi
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"appointment_id": row.ID,
-		"staff_id":       row.StaffID,
-		"starts_at":      row.StartsAt.Time,
-		"ends_at":        row.EndsAt.Time,
-		"created_at":     env.Now,
+	payload := inboxevent.AppointmentSelfBookedPayload{
+		AppointmentID: row.ID,
+		StaffID:       row.StaffID,
+		StartsAt:      row.StartsAt.Time,
+		EndsAt:        row.EndsAt.Time,
+		CreatedAt:     env.Now,
+		CustomerID:    row.CustomerID,
 	}
-	if row.CustomerID != nil {
-		payload["customer_id"] = *row.CustomerID
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	emitted, err := inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
+	emitted, err := inboxevent.EmitTyped(ctx, env.Q, env.Now, inboxevent.EmitInput{
 		TenantID:  env.Caller.TenantID,
 		StoreID:   env.Caller.StoreID,
 		InboxID:   inbox.ID,
 		Kind:      inboxevent.EventAppointmentSelfBooked,
 		SourceKey: "appointment_self_booked:" + row.ID.String(),
 		Subject:   appointmentSubject(row.ID),
-		Payload:   body,
-	})
+	}, payload)
 	if err != nil {
 		return err
 	}
