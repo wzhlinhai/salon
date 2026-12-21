@@ -142,6 +142,9 @@ def copy_mutcheck_sh(root):
     target = root / 'backend/scripts/mutcheck.sh'
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(Path(__file__).with_name('mutcheck.sh'), target)
+    heavy_dst = root / 'scripts/heavy_lock.py'
+    heavy_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(__file__).resolve().parents[2] / 'scripts/heavy_lock.py', heavy_dst)
     return target
 
 
@@ -157,6 +160,13 @@ def setup_worker_repo(root, worker_script, guard_text='original', with_manifest=
     init_repo(root)
     write(root / 'guard', guard_text)
     write(root / 'backend/scripts/mutchecks.py', worker_script)
+    for mod in ('sql_tables.py', 'mutcheck_select.py'):
+        dst = root / 'backend/scripts' / mod
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(__file__).with_name(mod), dst)
+    heavy_dst = root / 'scripts/heavy_lock.py'
+    heavy_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(__file__).resolve().parents[2] / 'scripts/heavy_lock.py', heavy_dst)
     stage_fixture(root)
     manifest = write_manifest(root, [], 'manifest.py') if with_manifest else None
     logs = root / 'logs'
@@ -173,6 +183,13 @@ def build_signal_fixture(root, manifests=('a',), patch_script=None, commit=False
     if patch_script is not None:
         text = patch_script(text)
     script = write(root / 'backend/scripts/mutchecks.py', text)
+    for mod in ('sql_tables.py', 'mutcheck_select.py'):
+        dst = root / 'backend/scripts' / mod
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(__file__).with_name(mod), dst)
+    heavy_dst = root / 'scripts/heavy_lock.py'
+    heavy_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(__file__).resolve().parents[2] / 'scripts/heavy_lock.py', heavy_dst)
     write_exec(root / 'backend/scripts/mutcheck.sh',
                '#!/bin/bash\nprintf mutated > "$3"\nmkdir -p .dev\ntouch .dev/ready\nsleep 30\n')
     write(root / 'guard', 'original')
@@ -1285,15 +1302,15 @@ class HeavyLockTests(unittest.TestCase):
         with temp_root() as root:
             path = (root / 'heavy.lock').resolve()
             with patch.dict(os.environ, {mutchecks.HEAVY_LOCK_ENV: str(path)}, clear=True), \
-                    patch.object(mutchecks.fcntl, 'flock', side_effect=[BlockingIOError(), None]) as flock, \
+                    patch.object(mutchecks.heavy_lock.fcntl, 'flock', side_effect=[BlockingIOError(), None]) as flock, \
                     patch('sys.stderr', new=io.StringIO()) as error:
                 lock = mutchecks.acquire_heavy_lock()
                 self.assertIsNotNone(lock)
                 lock.close()
                 self.assertEqual(os.environ[mutchecks.HEAVY_LOCK_MARKER], str(path))
                 self.assertIn(f'waiting for heavy lock {path}', error.getvalue())
-            self.assertEqual(flock.call_args_list[0].args[1], mutchecks.fcntl.LOCK_EX | mutchecks.fcntl.LOCK_NB)
-            self.assertEqual(flock.call_args_list[1].args[1], mutchecks.fcntl.LOCK_EX)
+            self.assertEqual(flock.call_args_list[0].args[1], mutchecks.heavy_lock.fcntl.LOCK_EX | mutchecks.heavy_lock.fcntl.LOCK_NB)
+            self.assertEqual(flock.call_args_list[1].args[1], mutchecks.heavy_lock.fcntl.LOCK_EX)
 
     def test_marker_skip_behavior(self):
         with temp_root() as root:
@@ -1301,7 +1318,7 @@ class HeavyLockTests(unittest.TestCase):
             for marker, should_skip in ((str(path), True), (str(path) + '.other', False)):
                 with self.subTest(should_skip=should_skip), \
                         patch.dict(os.environ, {mutchecks.HEAVY_LOCK_ENV: str(path), mutchecks.HEAVY_LOCK_MARKER: marker}, clear=True), \
-                        patch.object(mutchecks.fcntl, 'flock') as flock:
+                        patch.object(mutchecks.heavy_lock.fcntl, 'flock') as flock:
                     lock = mutchecks.acquire_heavy_lock()
                     if lock is not None:
                         lock.close()
