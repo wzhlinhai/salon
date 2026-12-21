@@ -280,12 +280,12 @@ func previewVoidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (any
 	if err != nil {
 		return nil, err
 	}
-	rows := []ops.PreviewRow{ops.Row("单状态", "已结账 → 已撤"), ops.RowMove("实收", ops.Yuan(current.Net), "¥0.00")}
+	rows := []ops.PreviewRow{ops.Row("单状态", "已结账 → 已撤"), ops.RowMove("实收", ops.YuanOf(current.Net), "¥0.00")}
 	for _, p := range current.Payments {
 		rows = append(rows, ops.Row("退回 "+paymethod.Label(p.Method), reversalText(p)))
 	}
 	rows = append(rows, ops.Row("业绩和提成", "整单冲回"), ops.Row("原因", reason))
-	return ops.NewPreview("撤销"+who+"已结账的单，实收 "+ops.Yuan(current.Net)+" 全部退回", rows...), nil
+	return ops.NewPreview("撤销"+who+"已结账的单，实收 "+ops.YuanOf(current.Net)+" 全部退回", rows...), nil
 }
 
 func reversalText(p OrderPayment) string {
@@ -341,16 +341,12 @@ func previewCheckoutOrders(ctx context.Context, env ops.Env, in *CheckoutOrdersI
 		if len(prepared.plans) > 1 {
 			prefix = who + "：" // 多张单时每行带上顾客
 		}
-		var net money.Total
-		if err := net.Scan(plan.order.Net); err != nil {
-			return nil, err
+		total = total.AddTotal(plan.order.Net)
+		out = append(out, ops.Row(prefix+"应收", ops.YuanOf(plan.order.Receivable)))
+		if plan.order.Discount.CmpTotal(money.Total{}) != 0 {
+			out = append(out, ops.Row(prefix+"持卡折扣", "-"+ops.YuanOf(plan.order.Discount)))
 		}
-		total = total.AddTotal(net)
-		out = append(out, ops.Row(prefix+"应收", ops.Yuan(plan.order.Receivable)))
-		if plan.order.Discount != "0.00" {
-			out = append(out, ops.Row(prefix+"持卡折扣", "-"+ops.Yuan(plan.order.Discount)))
-		}
-		out = append(out, ops.Row(prefix+"实收", ops.Yuan(plan.order.Net)))
+		out = append(out, ops.Row(prefix+"实收", ops.YuanOf(plan.order.Net)))
 		for _, p := range plan.payments {
 			label := prefix + "支付 " + paymethod.Label(p.Method)
 			switch p.Method {

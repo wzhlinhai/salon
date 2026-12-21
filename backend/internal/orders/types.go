@@ -31,9 +31,9 @@ type Order struct {
 	Items            []OrderItem        `json:"items"`
 	StaffChanges     []OrderStaffChange `json:"staff_changes" doc:"已结账单的改人历史"`
 	BookingConflicts []BookingConflict  `json:"booking_conflicts"`
-	Discount         string             `json:"discount"`
-	Net              string             `json:"net"`
-	Receivable       string             `json:"receivable"`
+	Discount         money.Total        `json:"discount"`
+	Net              money.Total        `json:"net"`
+	Receivable       money.Total        `json:"receivable"`
 }
 
 // OrderActions 是调用者现在能在一张单上做的修改类动作。它只是界面提示，写操作仍会在事务里重新判定。

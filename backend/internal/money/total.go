@@ -1,15 +1,35 @@
 package money
 
 import (
+	"encoding/json"
 	"regexp"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/shopspring/decimal"
 )
 
-var totalRegexp = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$`)
+const totalPattern = `^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$`
+
+var totalRegexp = regexp.MustCompile(totalPattern)
 
 // Total 是不受单笔金额上限限制的非负累计金额。
 type Total struct{ value decimal.Decimal }
+
+// String 返回固定两位小数。
+func (a Total) String() string { return a.value.StringFixed(2) }
+
+// MarshalJSON 将数值编码为两位小数的字符串。
+func (a Total) MarshalJSON() ([]byte, error) { return json.Marshal(a.String()) }
+
+// UnmarshalJSON 只接受最多两位小数的非负十进制字符串。
+func (a *Total) UnmarshalJSON(data []byte) error {
+	return a.Scan(json.RawMessage(data))
+}
+
+// Schema 将累计金额格式提供给 OpenAPI 和 AI 工具。
+func (Total) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: "string", Pattern: totalPattern}
+}
 
 // Scan 读取 PostgreSQL 汇总金额的十进制文本，不经过浮点。
 func (a *Total) Scan(src any) error { return scanDecimal(&a.value, src, totalRegexp) }

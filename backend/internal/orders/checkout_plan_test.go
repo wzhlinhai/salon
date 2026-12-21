@@ -309,7 +309,7 @@ func TestCheckoutPlanQuote(t *testing.T) {
 			} else if id == nil || *id != ids[0] {
 				t.Fatal(id)
 			}
-			if got.Net != want || len(got.Payments) != 0 {
+			if got.Net.Format() != want || len(got.Payments) != 0 {
 				t.Fatal(got)
 			}
 		})

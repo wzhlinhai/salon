@@ -366,7 +366,7 @@ func (f *orderFill) draftWithCheckout(ctx context.Context, env ops.Env, registry
 		}
 		builtPayments = ps
 		resolvedSet = resolved
-		pricedNet = priced.Net
+		pricedNet = priced.Net.Format()
 		return nil
 	})
 	if err != nil {

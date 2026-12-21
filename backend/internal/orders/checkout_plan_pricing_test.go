@@ -68,7 +68,7 @@ func TestPriceCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := got.Items[0]
-			if result.Price.String() != tc.wantPrice || result.PriceSource != tc.wantSource || result.Discount.String() != tc.wantDiscount || got.Net != tc.wantNet {
+			if result.Price.String() != tc.wantPrice || result.PriceSource != tc.wantSource || result.Discount.String() != tc.wantDiscount || got.Net.Format() != tc.wantNet {
 				t.Fatal(got)
 			}
 			if result.PriceSource == "member" && (result.LevelID != nil || result.CardTypeID == nil || *result.CardTypeID != typeID) {

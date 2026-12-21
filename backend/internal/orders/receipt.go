@@ -172,7 +172,7 @@ func getReceipt(ctx context.Context, env ops.Env, in *GetReceiptInput) (*Receipt
 	var total money.Total
 	for _, order := range orders {
 		out.Backfill = out.Backfill || order.Backfill
-		item := ReceiptOrder{ID: order.ID, BusinessDate: order.BusinessDate, Backfill: order.Backfill, Receivable: order.Receivable, Net: order.Net, Items: make([]ReceiptItem, 0), Payments: make([]ReceiptPayment, 0)}
+		item := ReceiptOrder{ID: order.ID, BusinessDate: order.BusinessDate, Backfill: order.Backfill, Receivable: order.Receivable.Format(), Net: order.Net.Format(), Items: make([]ReceiptItem, 0), Payments: make([]ReceiptPayment, 0)}
 		if name, ok := names[order.CustomerID]; ok && name != "" {
 			masked := privacy.MaskName(name)
 			item.CustomerName = &masked
