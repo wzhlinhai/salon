@@ -56,3 +56,7 @@ status: accepted
 - 每轮对话后少一次提取调用。代价是员工没明说要记的东西，要到第二天才进记忆。
 - 记忆会多出 `topics/` 和 `core.md`。后台「AI 记忆」页要能看到它们，并能看到哪些是整理写的。
 - 记忆的质量取决于夜间整理。整理出错时可以按版本恢复；连续失败要在 AI 运行记录里看得到。
+
+## 现状（2026-12）
+
+本文提到的服务商口径（产品 AI 走 Command Code 上的 `deepseek/deepseek-v4.1-flash`）与 [ADR-0007](0007-p0-technology-stack.md) 的「现状（2026-12）」一致；代码默认回退值仍为 `https://api.deepseek.com` / `deepseek-flash`，部署模板统一由工单 #728 处理。
