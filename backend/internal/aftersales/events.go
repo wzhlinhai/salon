@@ -2,7 +2,6 @@ package aftersales
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/google/uuid"
 
@@ -30,25 +29,21 @@ func emitAftersaleEvent(ctx context.Context, env ops.Env, row dbgen.Aftersale, k
 	if serviceStaff == nil {
 		serviceStaff = []uuid.UUID{}
 	}
-	body, err := json.Marshal(map[string]any{
-		"aftersale_id":        row.ID,
-		"order_id":            row.OrderID,
-		"type":                row.Type,
-		"status":              row.Status,
-		"order_business_date": order.BusinessDate.Time.Format(settings.DateLayout),
-		"service_staff_ids":   serviceStaff,
-		"created_by":          row.CreatedBy,
-	})
-	if err != nil {
-		return err
-	}
 	inbox, err := inboxevent.EnsureInbox(ctx, env.Q, env.Caller.StoreID, nil)
 	if err != nil {
 		return err
 	}
-	emitted, err := inboxevent.Emit(ctx, env.Q, env.Now, inboxevent.EmitInput{
+	emitted, err := inboxevent.EmitTyped(ctx, env.Q, env.Now, inboxevent.EmitInput{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, InboxID: inbox.ID,
-		Kind: kind, SourceKey: sourceKey, Subject: aftersaleSubject(row.ID), Payload: body,
+		Kind: kind, SourceKey: sourceKey, Subject: aftersaleSubject(row.ID),
+	}, inboxevent.AftersalePayload{
+		AftersaleID:       row.ID,
+		OrderID:           row.OrderID,
+		Type:              row.Type,
+		Status:            row.Status,
+		OrderBusinessDate: order.BusinessDate.Time.Format(settings.DateLayout),
+		ServiceStaffIDs:   serviceStaff,
+		CreatedBy:         row.CreatedBy,
 	})
 	if err != nil {
 		return err

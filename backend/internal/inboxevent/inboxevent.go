@@ -257,18 +257,14 @@ func EmitCouponUnlinked(ctx context.Context, q *dbgen.Queries, tenantID, storeID
 	if err != nil {
 		return false, err
 	}
-	payload, err := json.Marshal(map[string]any{
-		"redemption_id": redemptionID,
-		"order_id":      orderID,
-		"unlinked_at":   now,
-	})
-	if err != nil {
-		return false, err
-	}
-	return Emit(ctx, q, now, EmitInput{
+	return EmitTyped(ctx, q, now, EmitInput{
 		TenantID: tenantID, StoreID: storeID, InboxID: inbox.ID,
 		Kind:      EventCouponUnlinked,
 		SourceKey: fmt.Sprintf("coupon_unlinked:%s:%d", redemptionID, now.UnixNano()),
-		Subject:   Subject{Kind: SubjectCouponRedemption, ID: redemptionID}, Payload: payload,
+		Subject:   Subject{Kind: SubjectCouponRedemption, ID: redemptionID},
+	}, CouponUnlinkedPayload{
+		RedemptionID: redemptionID,
+		OrderID:      orderID,
+		UnlinkedAt:   now,
 	})
 }

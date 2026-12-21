@@ -23,6 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
@@ -1361,10 +1362,8 @@ func filterEmployeeRequestEvents(ctx context.Context, q *dbgen.Queries, storeID,
 		if event.Kind != EventRequest {
 			continue
 		}
-		var payload struct {
-			RequestID uuid.UUID `json:"request_id"`
-		}
-		if json.Unmarshal(event.Payload, &payload) != nil || payload.RequestID == uuid.Nil {
+		payload, err := inboxevent.DecodePayload[inboxevent.RequestPayload](event.Payload)
+		if err != nil || payload.RequestID == uuid.Nil {
 			continue
 		}
 		request, err := q.GetRequest(ctx, payload.RequestID)

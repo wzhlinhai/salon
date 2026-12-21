@@ -23,6 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -116,18 +117,10 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	if err != nil {
 		return nil, err
 	}
-	payload := map[string]any{"message_id": message.ID}
-	if in.DraftID != nil {
-		payload["draft_id"] = *in.DraftID
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := Emit(ctx, env.Q, env.Now, EmitInput{
+	if _, err := inboxevent.EmitTyped(ctx, env.Q, env.Now, EmitInput{
 		TenantID: caller.TenantID, StoreID: caller.StoreID, InboxID: inbox.ID, Kind: EventChatMessage,
-		SourceKey: message.ID.String(), Subject: Subject{Kind: SubjectAIConversation, ID: conversation.ID}, Payload: raw,
-	}); err != nil {
+		SourceKey: message.ID.String(), Subject: Subject{Kind: SubjectAIConversation, ID: conversation.ID},
+	}, inboxevent.ChatMessagePayload{MessageID: message.ID, DraftID: in.DraftID}); err != nil {
 		return nil, err
 	}
 	// 事件在提交后才对 worker 可见，所以叫醒放在提交之后；员工发话不必等下一次轮询。
@@ -164,17 +157,11 @@ func conversationDraftResolved(ctx context.Context, q *dbgen.Queries, now time.T
 	if outcome == OutcomeExpired {
 		return conversationDraftExpired(ctx, q, now, conversation, inbox, draftID)
 	}
-	payload, err := json.Marshal(map[string]any{
-		"draft_id": draftID, "outcome": outcome, "reason": reason,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = Emit(ctx, q, now, EmitInput{
+	_, err = inboxevent.EmitTyped(ctx, q, now, EmitInput{
 		TenantID: conversation.TenantID, StoreID: storeID, InboxID: inbox.ID, Kind: EventDraftResolved,
 		SourceKey: fmt.Sprintf("draft:%s:%s", draftID, outcome),
-		Subject:   Subject{Kind: SubjectAIConversation, ID: conversation.ID}, Payload: payload,
-	})
+		Subject:   Subject{Kind: SubjectAIConversation, ID: conversation.ID},
+	}, inboxevent.DraftResolvedPayload{DraftID: &draftID, Outcome: outcome, Reason: reason})
 	return err
 }
 
@@ -375,8 +362,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			}
 			switch event.Kind {
 			case EventChatMessage:
-				var payload conversationPayload
-				if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				payload, err := inboxevent.DecodePayload[inboxevent.ChatMessagePayload](event.Payload)
+				if err != nil {
 					return err
 				}
 				hasChat = true
@@ -597,18 +584,10 @@ func (r *Runner) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// conversationPayload 是员工对话事件载荷里用到的字段。
-type conversationPayload struct {
-	MessageID uuid.UUID  `json:"message_id"`
-	DraftID   *uuid.UUID `json:"draft_id"`
-	Outcome   string     `json:"outcome"`
-	Reason    string     `json:"reason"`
-}
-
 // resolvedNote 是一条 draft_resolved 事件对应的草稿处理结果说明。
 func resolvedNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, event dbgen.AiInboxEvent) (string, error) {
-	var payload conversationPayload
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+	payload, err := inboxevent.DecodePayload[inboxevent.DraftResolvedPayload](event.Payload)
+	if err != nil {
 		return "", err
 	}
 	return draftNote(ctx, q, storeID, payload.DraftID, payload.Outcome, payload.Reason)

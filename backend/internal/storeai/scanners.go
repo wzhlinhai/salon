@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/closing"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -362,16 +364,13 @@ func (r *Runner) handleSelfBookingEvent(ctx context.Context, in RunInput, event 
 
 // handleBookingClashEvent 收到挂单与预约冲突事件后，立即（tier=now）通知受影响发型师与当班前台。
 func (r *Runner) handleBookingClashEvent(ctx context.Context, in RunInput, event dbgen.AiInboxEvent) (string, error) {
-	var payload struct {
-		OrderID       uuid.UUID `json:"order_id"`
-		AppointmentID uuid.UUID `json:"appointment_id"`
-		Kind          string    `json:"kind"`
-		StaffID       uuid.UUID `json:"staff_id"`
-		StartsAt      time.Time `json:"starts_at"`
-		OccupiedUntil time.Time `json:"occupied_until"`
-	}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.AppointmentID == uuid.Nil {
-		return "预约冲突事件载荷无效，已跳过", nil
+	payload, err := inboxevent.DecodePayload[inboxevent.BookingClashPayload](event.Payload)
+	if err != nil || payload.AppointmentID == uuid.Nil {
+		if err == nil {
+			err = inboxevent.ErrInvalidPayload
+		}
+		slog.Error("invalid booking_clash_detected event payload", "event_id", event.ID, "err", err)
+		return "", err
 	}
 	sent := 0
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {

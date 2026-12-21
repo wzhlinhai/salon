@@ -1,10 +1,11 @@
 package storeai
 
 import (
-	"encoding/json"
+	"log/slog"
 	"strings"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 )
 
 const (
@@ -28,15 +29,15 @@ func storeEventPrompt(events []dbgen.AiInboxEvent) string {
 		case EventAftersaleCreated, EventAftersaleResolved:
 			aftersale = true
 		case EventPeriodicDue:
-			var payload struct {
-				Key string `json:"periodic_key"`
+			payload, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
+			if err != nil {
+				slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
+				continue
 			}
-			if err := json.Unmarshal(event.Payload, &payload); err == nil {
-				payroll = payroll || payload.Key == PayrollPrecheck
-				revisit = revisit || payload.Key == RevisitList
-				trend = trend || payload.Key == TrendBrief
-				trendDraft = trendDraft || payload.Key == TrendDraft
-			}
+			payroll = payroll || payload.PeriodicKey == PayrollPrecheck
+			revisit = revisit || payload.PeriodicKey == RevisitList
+			trend = trend || payload.PeriodicKey == TrendBrief
+			trendDraft = trendDraft || payload.PeriodicKey == TrendDraft
 		}
 	}
 	var prompt strings.Builder
