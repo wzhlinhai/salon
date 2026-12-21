@@ -47,7 +47,9 @@ type Dataset struct {
 	Permission ops.Permission
 	StoreWide  bool
 	Columns    []string
-	rows       func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error)
+	// nameCols 是员工自定义的名称列下标：导出前经 nameScrubber 清洗顾客姓名、别名、手机号并限制长度。
+	nameCols []int
+	rows     func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error)
 }
 
 // File 是数据集交给执行器的文件名。
@@ -109,9 +111,26 @@ func CSV(ctx context.Context, q *dbgen.Queries, d Dataset, storeID uuid.UUID, fr
 	if err := w.Write(d.Columns); err != nil {
 		return nil, err
 	}
+	var scrubber *nameScrubber
+	if len(d.nameCols) > 0 && len(rows) > 0 {
+		var err error
+		scrubber, err = newNameScrubber(ctx, q, storeID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, row := range rows {
 		if len(row) != len(d.Columns) {
 			return nil, fmt.Errorf("analysis dataset %s: row has %d values, want %d columns", d.Name, len(row), len(d.Columns))
+		}
+		if scrubber != nil {
+			for _, col := range d.nameCols {
+				clean, err := scrubber.scrub(ctx, q, row[col])
+				if err != nil {
+					return nil, err
+				}
+				row[col] = clean
+			}
 		}
 		if err := w.Write(row); err != nil {
 			return nil, err
@@ -146,6 +165,7 @@ var datasets = []Dataset{
 	{
 		Name: "order_items", Title: "订单明细（一个项目一行：项目、价格、折扣、是否已去掉）",
 		Permission: perm.ReportView,
+		nameCols:   []int{5}, // item_name
 		Columns: []string{"order_item_id", "order_id", "business_date", "customer_id", "item_id", "item_name", "item_kind", "category_id", "price", "discount",
 			"price_source", "labor_fee_amount", "labor_fee_percent", "added_at", "removed"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
@@ -161,6 +181,7 @@ var datasets = []Dataset{
 	{
 		Name: "items", Title: "项目（项目表：名称、分类、标价、时长、是否在售；不按日期截取）",
 		Permission: perm.ReportView,
+		nameCols:   []int{1, 4}, // name, category_name
 		Columns:    []string{"item_id", "name", "kind", "category_id", "category_name", "price", "duration_minutes", "bookable", "active", "created_on"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
 			rows, err := q.AnalysisItems(ctx, dbgen.AnalysisItemsParams{StoreID: w.storeID, RowLimit: w.limit})
@@ -187,6 +208,7 @@ var datasets = []Dataset{
 	{
 		Name: "performance", Title: "员工业绩（一条业绩流水一行：员工、岗位、支付方式、业绩金额和提成金额；冲正、作废、售后是负数行）",
 		Permission: perm.PerformanceView, StoreWide: true,
+		nameCols: []int{8}, // position_name
 		Columns: []string{"entry_id", "kind", "business_date", "order_id", "order_item_id", "staff_id", "staff_name", "position_id", "position_name", "method",
 			"paid_amount", "ratio", "amount", "commission_paid_amount", "commission_amount", "purchase", "is_reversal"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
@@ -202,7 +224,8 @@ var datasets = []Dataset{
 	{
 		Name: "staff", Title: "员工（编号、姓名、岗位、级别、是否在职；不按日期截取）",
 		Permission: perm.PerformanceView, StoreWide: true,
-		Columns: []string{"staff_id", "number", "name", "position_id", "position_name", "level_name", "active"},
+		nameCols: []int{4, 5}, // position_name, level_name
+		Columns:  []string{"staff_id", "number", "name", "position_id", "position_name", "level_name", "active"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
 			rows, err := q.AnalysisStaff(ctx, dbgen.AnalysisStaffParams{StoreID: w.storeID, RowLimit: w.limit})
 			out := make([][]string, len(rows))
@@ -215,7 +238,8 @@ var datasets = []Dataset{
 	{
 		Name: "customers", Title: "顾客（只有编号、性别、来源、负责员工、建档日；没有姓名和联系方式；不按日期截取）",
 		Permission: perm.CustomerView, StoreWide: true,
-		Columns: []string{"customer_id", "gender", "source_id", "source_name", "responsible_staff_id", "created_on", "merged_into"},
+		nameCols: []int{3}, // source_name
+		Columns:  []string{"customer_id", "gender", "source_id", "source_name", "responsible_staff_id", "created_on", "merged_into"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
 			rows, err := q.AnalysisCustomers(ctx, dbgen.AnalysisCustomersParams{StoreID: w.storeID, RowLimit: w.limit})
 			out := make([][]string, len(rows))
@@ -228,7 +252,8 @@ var datasets = []Dataset{
 	{
 		Name: "cards", Title: "卡（一张卡一行：顾客编号、卡种、开卡日、到期日、状态；不按日期截取）",
 		Permission: perm.CustomerView, StoreWide: true,
-		Columns: []string{"card_id", "customer_id", "card_type_id", "card_type_name", "card_kind", "opened_on", "expires_on", "status"},
+		nameCols: []int{3}, // card_type_name
+		Columns:  []string{"card_id", "customer_id", "card_type_id", "card_type_name", "card_kind", "opened_on", "expires_on", "status"},
 		rows: func(ctx context.Context, q *dbgen.Queries, w window) ([][]string, error) {
 			rows, err := q.AnalysisCards(ctx, dbgen.AnalysisCardsParams{StoreID: w.storeID, RowLimit: w.limit})
 			out := make([][]string, len(rows))

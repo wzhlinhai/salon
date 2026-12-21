@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
 // exportedOrderIDs 经 Service.Call 的真实导出路径取 orders.csv，返回其中的订单号。
@@ -121,7 +122,7 @@ func TestCallTellsTheModelWhenImagesCouldNotBeSaved(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["output"] != "好了" || got["images"] != "图没有保存成功，员工看不到；请只用文字回答，并告诉员工图没有生成" {
+	if got["output"] != ops.WrapFreeText(ops.FreeTextStaff, "好了") || got["images"] != "图没有保存成功，员工看不到；请只用文字回答，并告诉员工图没有生成" {
 		t.Fatalf("result = %s", out)
 	}
 }
