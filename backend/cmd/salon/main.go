@@ -55,6 +55,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/airetention"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
@@ -457,6 +458,9 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	var loops []func(context.Context)
 	loops = append(loops, func(loopCtx context.Context) {
 		drafts.RunExpiry(loopCtx, pool, registry, now, slog.Default())
+	})
+	loops = append(loops, func(loopCtx context.Context) {
+		airetention.RunLoop(loopCtx, pool, now, airetention.DefaultConfig(), slog.Default())
 	})
 	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
 		func(clock func() time.Time) {
