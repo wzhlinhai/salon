@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/closing"
+	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -146,6 +147,10 @@ func closingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	if err != nil {
 		return time.Time{}, false, false, err
 	}
+	sealed, err := closingguard.SealedThrough(ctx, q, storeID)
+	if err != nil {
+		return time.Time{}, false, false, err
+	}
 	for offset := 0; offset <= 31; offset++ {
 		cand := today.AddDate(0, 0, -offset)
 		if ClosingDaySubjectID(storeID, cand) != subjectID {
@@ -156,7 +161,8 @@ func closingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 		if err != nil {
 			return time.Time{}, false, false, err
 		}
-		return cand, isClosed, true, nil
+		// 自动封账不要求先日结；封了的日子不能再日结，和日结过一样不用再跟。
+		return cand, isClosed || (sealed != nil && !cand.After(*sealed)), true, nil
 	}
 	return time.Time{}, false, false, nil
 }

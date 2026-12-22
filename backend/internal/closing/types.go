@@ -111,8 +111,16 @@ type DayCloseListItem struct {
 // DayCloseList 是日期范围内的当前日结版本。
 type DayCloseList struct {
 	SealedThrough *string            `json:"sealed_through" nullable:"true"`
+	AutoSeal      AutoSealStatus     `json:"auto_seal"`
 	BusinessDays  []string           `json:"business_days"`
 	Items         []DayCloseListItem `json:"items"`
+}
+
+// AutoSealStatus 是门店自动封账的设置和当前挡住它的原因。
+type AutoSealStatus struct {
+	Days          int     `json:"days" doc:"营业日过完几天后自动封账"`
+	ResumesOn     *string `json:"resumes_on" nullable:"true" doc:"撤销封账后自动封账暂停，到这个营业日恢复；没有暂停为空"`
+	OpenOrderDate *string `json:"open_order_date" nullable:"true" doc:"最早一张未结挂单的营业日，自动封账停在它的前一天；没有挂单为空"`
 }
 
 // SealResult 是封账或撤销封账后的门店状态。

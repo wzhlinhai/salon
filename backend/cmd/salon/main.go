@@ -22,6 +22,7 @@
 // 顾客小程序登录用 WECHAT_APPID 和 WECHAT_SECRET 启用微信官方接口；WECHAT_FAKE=1 只在
 // 开发环境启用假登录，二者不能同时设置。
 // PAYROLL_AUTO_LOCK=off 关闭后台自动锁月循环（开发环境和端到端测试使用）。
+// DAY_AUTO_SEAL=off 关闭后台自动封账循环（开发环境和端到端测试使用）。
 // DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
 // SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
@@ -63,6 +64,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/buildinfo"
+	"github.com/wzhlinhai/salon/backend/internal/closing"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/devclock"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
@@ -463,10 +465,15 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	loops = append(loops, func(loopCtx context.Context) {
 		airetention.RunLoop(loopCtx, pool, now, airetention.DefaultConfig(), slog.Default())
 	})
-	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", agentOn,
+	startLoops(wiring, os.Getenv("PAYROLL_AUTO_LOCK") != "off", os.Getenv("DAY_AUTO_SEAL") != "off", agentOn,
 		func(clock func() time.Time) {
 			loops = append(loops, func(loopCtx context.Context) {
 				payroll.RunAutoLock(loopCtx, pool, clock, slog.Default())
+			})
+		},
+		func(clock func() time.Time) {
+			loops = append(loops, func(loopCtx context.Context) {
+				closing.RunAutoSeal(loopCtx, pool, clock, slog.Default())
 			})
 		},
 		func(clock func() time.Time) {
@@ -792,9 +799,12 @@ func (w clockWiring) apply(cfg *httpapi.Config) {
 }
 
 // startLoops 用同一个时钟启动后台循环。
-func startLoops(w clockWiring, autoLock, aiAgent bool, runAutoLock, runAILoop func(now func() time.Time)) {
+func startLoops(w clockWiring, autoLock, autoSeal, aiAgent bool, runAutoLock, runAutoSeal, runAILoop func(now func() time.Time)) {
 	if autoLock {
 		runAutoLock(w.Now)
+	}
+	if autoSeal {
+		runAutoSeal(w.Now)
 	}
 	if aiAgent {
 		runAILoop(w.Now)

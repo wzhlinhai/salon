@@ -842,7 +842,7 @@ type ClosingEvent struct {
 	PreviousThrough pgtype.Date
 	Kind            string
 	Reason          *string
-	ActorID         uuid.UUID
+	ActorID         *uuid.UUID
 	At              pgtype.Timestamptz
 }
 

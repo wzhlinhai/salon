@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -22,7 +23,6 @@ import (
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[DayInput, SystemFigures]{Name: "preview_day_close", Summary: "预览一个营业日的系统应收和对账汇总", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: previewDayClose})
 	ops.Register(r, ops.Operation[CloseDayInput, DayClose]{Name: "close_day", Summary: "日结并保存系统快照与实际到账差异", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: closeDay})
-	ops.Register(r, ops.Operation[CloseDayInput, SealResult]{Name: "close_and_seal_day", Summary: "保存这一天的日结并立即封账，一起成功或一起失败", Kind: ops.Write, Permission: perm.ClosingDaily, AlsoRequires: []ops.Permission{perm.ClosingSeal}, AI: ops.AINone, Handle: closeAndSealDay})
 	ops.Register(r, ops.Operation[DayInput, DayCloseDetail]{Name: "get_day_close", Summary: "查看某天的当前日结和历史版本", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: getDayClose})
 	ops.Register(r, ops.Operation[ListDayClosesInput, DayCloseList]{Name: "list_day_closes", Summary: "按营业日范围查看日结及封账状态", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: listDayCloses})
 	ops.Register(r, ops.Operation[DayInput, SealResult]{Name: "seal_day", Summary: "按日期顺序封账", Kind: ops.Write, Permission: perm.ClosingSeal, AI: ops.AIDraft, HighRisk: true, Preview: previewSealDay, Handle: sealDay})
@@ -110,14 +110,6 @@ func closeDay(ctx context.Context, env ops.Env, in *CloseDayInput) (*DayClose, e
 	return out, nil
 }
 
-// closeAndSealDay 在同一事务里保存今天的日结版本并紧接着封账；后面任何一步失败，日结版本也不留下。
-func closeAndSealDay(ctx context.Context, env ops.Env, in *CloseDayInput) (*SealResult, error) {
-	if _, err := closeDay(ctx, env, in); err != nil {
-		return nil, err
-	}
-	return sealDay(ctx, env, &DayInput{Date: in.Date})
-}
-
 func trimNote(note *string) *string {
 	if note == nil {
 		return nil
@@ -173,10 +165,11 @@ func listDayCloses(ctx context.Context, env ops.Env, in *ListDayClosesInput) (*D
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
+	plan, err := loadAutoSeal(ctx, env)
 	if err != nil {
 		return nil, err
 	}
+	sealed := plan.sealed
 	businessDays, err := businessDaysIn(ctx, env, query.From, query.To)
 	if err != nil {
 		return nil, err
@@ -185,7 +178,7 @@ func listDayCloses(ctx context.Context, env ops.Env, in *ListDayClosesInput) (*D
 	if err != nil {
 		return nil, err
 	}
-	out := &DayCloseList{SealedThrough: dateValue(sealed), BusinessDays: businessDays, Items: []DayCloseListItem{}}
+	out := &DayCloseList{SealedThrough: dateValue(sealed), AutoSeal: plan.view(), BusinessDays: businessDays, Items: []DayCloseListItem{}}
 	for _, row := range rows {
 		day := row.BusinessDate.Time
 		diffs, err := decodeDifferences(row.Differences)
@@ -274,11 +267,16 @@ func sealDay(ctx context.Context, env ops.Env, in *DayInput) (*SealResult, error
 	if err != nil {
 		return nil, err
 	}
+	return recordSeal(ctx, env, day, sealed, &env.Caller.StaffID)
+}
+
+// recordSeal 写一次封账：追加事件、更新封账日、写操作日志；actor 为 nil 表示系统自动封账。调用方已持有封账锁并做完检查。
+func recordSeal(ctx context.Context, env ops.Env, day time.Time, sealed *time.Time, actor *uuid.UUID) (*SealResult, error) {
 	previous := pgtype.Date{}
 	if sealed != nil {
 		previous = pgDate(*sealed)
 	}
-	event, err := env.Q.AddClosingEvent(ctx, dbgen.AddClosingEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgDate(day), PreviousThrough: previous, Kind: "seal", ActorID: env.Caller.StaffID, At: pgtype.Timestamptz{Time: env.Now, Valid: true}})
+	event, err := env.Q.AddClosingEvent(ctx, dbgen.AddClosingEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgDate(day), PreviousThrough: previous, Kind: "seal", ActorID: actor, At: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +284,11 @@ func sealDay(ctx context.Context, env ops.Env, in *DayInput) (*SealResult, error
 		return nil, err
 	}
 	out := &SealResult{SealedThrough: dateValue(&day), EventID: event.ID, BusinessDate: day.Format(settings.DateLayout), Kind: "seal"}
-	if err := audit.Record(ctx, env, "seal_day", audit.ClosingTarget(event.ID), nil, out); err != nil {
+	record := audit.Record
+	if actor == nil {
+		record = audit.RecordSystem
+	}
+	if err := record(ctx, env, "seal_day", audit.ClosingTarget(event.ID), nil, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -327,7 +329,7 @@ func unsealDay(ctx context.Context, env ops.Env, in *UnsealDayInput) (*SealResul
 	if previous.Valid {
 		next = previous
 	}
-	event, err := env.Q.AddClosingEvent(ctx, dbgen.AddClosingEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgDate(day), Kind: "unseal", Reason: &reason, ActorID: env.Caller.StaffID, At: pgtype.Timestamptz{Time: env.Now, Valid: true}})
+	event, err := env.Q.AddClosingEvent(ctx, dbgen.AddClosingEventParams{TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, BusinessDate: pgDate(day), Kind: "unseal", Reason: &reason, ActorID: &env.Caller.StaffID, At: pgtype.Timestamptz{Time: env.Now, Valid: true}})
 	if err != nil {
 		return nil, err
 	}

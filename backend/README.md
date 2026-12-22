@@ -139,6 +139,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 - 项目类别是门店数据，不是设置项：门店自行维护类别名称、0–100 的类别比例和启用状态，名称在门店内唯一。项目可以归一个类别，也可以不归类；停用的类别不能再新设到项目上，已经设了的项目保留。加项目行时把项目当时的类别和该类别比例复制到项目行，之后改项目的类别或类别的比例都不影响已经加的行。
 - 工资自动锁定日 `payroll_auto_lock_day` 为每月几号自动锁定上个月的工资，1–28，默认 15，当天可生效。
 - 考勤宽限分钟 `attendance_grace_minutes` 默认 0，范围 0–60，当天可生效，仅决定迟到、早退是否计异常。
+- 自动封账天数 `auto_seal_days` 为营业日过完几天后自动封账，1–31，默认 3，当天可生效；没有「关闭」选项。
 断网补录：可补录天数 `backfill_max_days` 默认 3，范围 0–31，0 为只能补录当天；按今天执行的设置检查纸单日期。小票设置 `receipt_paper_width` 为 58mm 或 80mm（默认 80mm），`receipt_header`/`receipt_footer` 为最多 60 字的单行文字（抬头留空表示打印门店名称，页尾默认“谢谢惠顾”），`receipt_show_customer_name`、`receipt_show_staff`、`receipt_show_payments`、`receipt_show_card_balance` 为显示/不显示（默认都显示），均可当天生效。
 - 轮牌设置：`rotation_order_rule` 新一天队列的初始顺序（先到先排、接昨天顺序、每晚按成员默认顺序重置，默认先到先排）；`rotation_designated_takes_turn` 点客结账后是否占轮排到队尾（默认占轮）；`rotation_skip_when_serving_designated` 队首正在服务点客时是否自动跳过并记录（默认跳过）；`rotation_skip_policy` 被跳过时排到队尾还是保留原位（默认排到队尾）；`rotation_half_rule` 半轮规则（不记、按价格、按项目、按预约，默认不记）；`rotation_half_price_below` 按价格记半轮的实收上限（元，默认 0 表示不按价格）。预约设置：`booking_min_lead_minutes` 顾客自助预约至少提前的分钟数（默认 0，前台代约不检查）；`booking_max_days_ahead` 从今天起最多可约的天数（默认 30）；`booking_default_minutes` 预约没选项目或项目都没设时长时的默认服务时长，挂单的项目都没设时长时也按它占一次（默认 60）。营业时段复用 `business_hours`，预约必须完整落在开门到关门之间，关门须晚于开门，不支持跨天。规则按营业日生效，收银推进和每次轮牌操作都读取调用时刻执行的设置。
 - 设置项在 `internal/settings` 的 `Catalogue` 里声明：名称、值的形式、系统默认做法、设置页分组（`Group`）和校验。新的业务规则（例如各项业务的做法选择）在这里加一项，再给 `Rules` 加一个读取它的方法。设置页按 `get_settings` 返回的 `groups` 分组显示，加设置项时不用改前端。
@@ -226,9 +227,17 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 `close_day`（Write/AIDraft，closing.daily）录入现金清点数和银联、微信、支付宝实际到账，要求 D 早于当前营业日且未封账。它保存系统快照、录入值、各现场方式的差异（现金为清点减系统，其余为实际减系统）和可选备注，版本号逐次递增；未封账的 D 重新日结追加新版本，当前版本为最新，旧版本仍可读。`get_day_close` 返回当前版本和全部版本，`list_day_closes` 按 `internal/daterange` 的营业日范围返回每天当前版本、封账状态，以及 `business_days`（范围内按封账同一规则有营业的营业日）。`day_closes` 只授予 SELECT、INSERT。
 
-`close_and_seal_day`（Write/AINone，主权限 `closing.daily`，`AlsoRequires` 要求 `closing.seal`，输入同 `close_day`）在同一个事务里先写这一天的日结版本，再走 `seal_day` 的全部检查并封账；中途任一步失败（例如还有未结的挂单，或缺少封账权限）连刚写的日结和日志一起回滚。人工页面的「确认并封账」用它，「仅保存日结」仍用 `close_day`。
+`seal_day`（Write/AIDraft，closing.seal）要求 D 早于当前营业日；从未封账时 D 可为任意过去营业日，之后只能封当前封账日的下一天。D 有日结或完全没有业务（没有开单、结账、收款/退款、卡/欠款/红包/销售收款/团购券核销等带营业日的写入）才能封；D 及之前仍有状态为 open 的挂单时拒绝，提示中列出单 ID。封 D 表示封住 D 及以前全部日期。`unseal_day`（Write/AIDraft，新权限 closing.unseal，默认角色都没有）只能撤销最后一个封账日，原因必填，撤销后回到前一天或从未封账。每次封账和撤销封账追加 `closing_events`（日期、种类、原因、操作人、时刻；自动封账操作人为空）并写操作日志，目标种类为 `closing`；日结日志目标为 `day_close`。
 
-`seal_day`（Write/AIDraft，closing.seal）要求 D 早于当前营业日；从未封账时 D 可为任意过去营业日，之后只能封当前封账日的下一天。D 有日结或完全没有业务（没有开单、结账、收款/退款、卡/欠款/红包/销售收款/团购券核销等带营业日的写入）才能封；D 及之前仍有状态为 open 的挂单时拒绝，提示中列出单 ID。封 D 表示封住 D 及以前全部日期。`unseal_day`（Write/AIDraft，新权限 closing.unseal，默认角色都没有）只能撤销最后一个封账日，原因必填，撤销后回到前一天或从未封账。每次封账和撤销封账追加 `closing_events`（日期、种类、原因、操作人、时刻）并写操作日志，目标种类为 `closing`；日结日志目标为 `day_close`。
+自动封账（`internal/closing/autoseal.go`）：平时不用人封账，`seal_day` 只用来提前封。当前营业日减 D 大于 `auto_seal_days`（取当前营业日执行的值）时 D 到期，所以默认 3 天时 D 之后第 3 天仍能改单、补录和日结，第 4 天封上。规则：
+
+- 不要求先日结，也不看日结后账目有没有变；封了的日子不能再日结，门店 AI 跟进日结时把它当作已完成。
+- 有未结挂单时停在最早那张挂单的前一天，挂单结掉或撤掉后下一轮接着封。
+- 撤销封账后暂停：从撤销当天的营业日起再过同样的天数才恢复，留出改账的时间。
+- 从未封过账的门店，开店营业日到期之前不封，第一次直接封到最后一个到期日；之后逐日封，每天一条 `closing_events`，因此撤销仍只退一天。
+- 登记历史欠款和撤销导入受封账限制（见下），所以开店前的欠款要在开店头几天登记完；之后要登记只能按未封账的日期。
+- `salon serve` 启动后立即跑一轮，之后每 `AutoSealInterval`（一小时）一轮；`DAY_AUTO_SEAL=off`（scripts/dev.sh 默认）不启动。每家门店一个事务，先取封账排他锁再读设置和状态；一家店出错只记日志，不影响其他店。封账事件的 `actor_id` 为空，操作日志用 `audit.RecordSystem`；撤销封账必须有人（数据库约束）。
+- `list_day_closes` 的 `auto_seal` 返回天数、暂停到哪天和最早未结挂单的营业日，日结页据此写「几月几日自动封账」或被哪天的挂单挡住。
 
 封账护栏由入账闸门 `postingguard` 统一提供（#710：`Guard`/`Check` 按 `kinds` 表决定查哪些闸门与锁序；`closingguard` 只剩只读的 `SealedThrough`）。封账按门店 `store_id + /closing` 咨询锁工作：业务写入取共享锁，封账和撤销封账取排他锁，因此“某天写入提交”和“封账提交”互斥。它拒绝营业日不晚于当前封账日的写入，提示 `该营业日已封账（YYYY-MM-DD）`。更新旧单的统一路径 `orders.change` 按每张单自己的 business_date 调用封账闸门（`postingguard.OrderEdit`），覆盖改单、改价、加项目、合并、结账和撤单；撤销收款按收款创建时刻换算的营业日调用护栏；登记历史欠款按欠款日期调用护栏。团购券关联、取消关联复用 `orders.ChangeOpenOrder`，合并时移动团购券复用 `orders.change`，都按单自己的 business_date 调用护栏；结账生成的 groupbuy 支付属于挂单结账，而封账拒绝所有不晚于 D 的挂单，因此不会写已封账营业日。团购券撤销只释放仍为挂单的券、已结账单拒绝撤销，而挂单不可能存在于已封账营业日，所以不需要额外护栏。团购商品新建/修改不记营业日、不改账务；`record_groupbuy_settlement` 只追加平台月结算额，不进入任何营业日的日结数字，二者都不调用护栏。开卡和统一的卡变更入口（调整、退卡、充值、升级、转账）按本次请求的营业日先取封账、锁月共享锁，再锁顾客或卡，防止排队跨日后写入已经封账的营业日。还款和红包发放记录调用时的营业日，尚未接入该护栏。数据导入的卡流水也记当前营业日，不需要护栏；撤销导入前按被删除的卡余额、次数、积分流水和新建顾客/卡的营业日逐个调用护栏。顾客合并只改挂顾客归属，封账行金额和日期不变，因此不调用护栏；P0-18 后合并会同时改挂预约的 customer_id，预约本身不带金额、不影响任何日结行，所以仍不调用护栏。预约的创建、改约、取消、确认、完成、爽约，私约占位的创建和取消，轮牌变化，以及 findOrCreate 新建顾客，都只写预约/占位/轮牌/顾客这些非账务数据，不改现金或非现场收款、业绩、卡、红包、欠款，因此不调用护栏；完成预约只把已有单关联到预约，不改单的支付、营业日或业绩。预约和占位不进入营业日判断（`BusinessDaysInRange` / `businessDaysIn`）：它们没有金额，某天只有预约时仍可按“完全没有业务”封账，不需要日结。撤回红包记录撤回时刻并改变红包状态，但不改任何已封账营业日的账目，因此不调用护栏。团购券核销按 redeemed_at/created_at/revoked_at 换算营业日算作业务；团购平台月结算按结算月录入，不属于任何营业日，不算某天的业务。首次封账可以覆盖更早的上线前历史日子；只有被封的 D 本身需要日结（或完全没有业务）。考勤、轮牌、设置和提成方案不属于账务日期。
 
@@ -236,7 +245,6 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 | --- | --- | --- |
 | preview_day_close | closing.daily | AIDirect |
 | close_day | closing.daily | AIDraft |
-| close_and_seal_day | closing.daily + closing.seal | AINone |
 | get_day_close | closing.daily | AIDirect |
 | list_day_closes | closing.daily | AIDirect |
 | seal_day | closing.seal | AIDraft |

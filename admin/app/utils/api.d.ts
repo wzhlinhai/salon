@@ -582,23 +582,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/ops/close_and_seal_day": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 保存这一天的日结并立即封账，一起成功或一起失败 */
-        post: operations["close_and_seal_day"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/ops/close_day": {
         parameters: {
             query?: never;
@@ -5939,6 +5922,17 @@ export interface components {
         AttendanceSummaryList: {
             entries: components["schemas"]["AttendanceSummary"][];
         };
+        AutoSealStatus: {
+            /**
+             * Format: int64
+             * @description 营业日过完几天后自动封账
+             */
+            days: number;
+            /** @description 最早一张未结挂单的营业日，自动封账停在它的前一天；没有挂单为空 */
+            open_order_date: string | null;
+            /** @description 撤销封账后自动封账暂停，到这个营业日恢复；没有暂停为空 */
+            resumes_on: string | null;
+        };
         BaseSalary: {
             amount: string;
             effective_month: string;
@@ -7501,6 +7495,7 @@ export interface components {
             versions: components["schemas"]["DayClose"][];
         };
         DayCloseList: {
+            auto_seal: components["schemas"]["AutoSealStatus"];
             business_days: string[];
             items: components["schemas"]["DayCloseListItem"][];
             sealed_through: string | null;
@@ -12829,39 +12824,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Punch"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    close_and_seal_day: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CloseDayInput"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SealResult"];
                 };
             };
             /** @description Error */
