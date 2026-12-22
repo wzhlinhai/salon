@@ -66,7 +66,7 @@ func TestMemoryStoreWriterPoliciesDB(t *testing.T) {
 		{"AI工具去名查手机号建索引", storeai.WriterAITool, "notes/ai.md", storeai.OriginTool, true, true, true},
 		{"夜间整理去名查手机号不立即建索引", storeai.WriterNightly, "notes/nightly.md", storeai.OriginConsolidate, true, true, false},
 		{"人工笔记不去名查手机号建索引", storeai.WriterHuman, "notes/human.md", storeai.OriginManual, false, true, true},
-		{"版本恢复不去名不查手机号建索引", storeai.WriterRestore, "notes/restore.md", storeai.OriginManual, false, false, true},
+		{"版本恢复不去名查手机号建索引", storeai.WriterRestore, "notes/restore.md", storeai.OriginManual, false, true, true},
 		{"系统指令不去名查手机号不建索引", storeai.WriterInstructions, "instructions.md", storeai.OriginManual, false, true, false},
 		{"隐私清理去名不查手机号不建索引", storeai.WriterScrub, "notes/scrub.md", storeai.OriginConsolidate, true, false, false},
 	}
