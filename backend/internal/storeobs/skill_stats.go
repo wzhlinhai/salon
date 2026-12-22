@@ -77,19 +77,6 @@ type skillRun struct {
 // draftResultID 取起草工具结果开头的草稿编号：结果是草稿的 JSON，第一个字段是 id。
 var draftResultID = regexp.MustCompile(`^\{"id":"([0-9a-fA-F-]{36})"`)
 
-// recordSkillLoads 记下一条员工对话回答里成功加载过的技能，和回答在同一个事务里写。
-func recordSkillLoads(ctx context.Context, q *dbgen.Queries, message dbgen.AiConversationMessage, skills map[string]int) error {
-	for _, name := range slices.Sorted(maps.Keys(skills)) {
-		err := q.InsertAISkillLoad(ctx, dbgen.InsertAISkillLoadParams{
-			TenantID: message.TenantID, StoreID: message.StoreID, MessageID: message.ID, Skill: name, Loads: int32(skills[name]),
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func aiSkillStats(ctx context.Context, env ops.Env, in *AISkillStatsInput) (*AISkillStats, error) {
 	if !env.Caller.Owner {
 		return nil, ops.ErrForbidden

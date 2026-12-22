@@ -826,5 +826,3 @@ func TraceIDFromContext(ctx context.Context) string {
 	}
 	return sc.TraceID().String()
 }
-
-func traceIDFromContext(ctx context.Context) string { return TraceIDFromContext(ctx) }
