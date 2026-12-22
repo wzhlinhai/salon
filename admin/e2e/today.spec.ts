@@ -18,6 +18,8 @@ test('今天：点一位客人铺满全屏，就地收款，收完回到今天�
   const stage = page.getByTestId('customer-stage')
   await expect(stage.getByRole('heading', { level: 1 })).toHaveText(shop.customer.name)
   await expect(stage).toContainText(shop.item.name)
+  // 名字只写左边那个大的，收款那半边不再写一遍。
+  await expect(stage.getByText(shop.customer.name, { exact: true })).toHaveCount(1)
   await expect(stage).toContainText(shop.staff.name)
   await stage.getByTestId('stage-receipt').getByRole('button', { name: /^结账 ¥/ }).click()
 

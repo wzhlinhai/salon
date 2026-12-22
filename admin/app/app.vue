@@ -37,8 +37,11 @@ const areas = computed(() => NAV_AREAS.flatMap((area) => {
   return first ? [{ area, to: area === '规则' ? RULES_PATH : first.to }] : []
 }))
 const area = computed(() => navAreaOf(route.path))
-// 顶上那条：当前区域里的几页。
-const siblings = computed(() => visibleNav.value.filter(item => item.area === area.value))
+// 顶上那条：当前区域里的几页。只有一页时底栏已经写了，不再列；规则目录的正文就是这份单子，也不列。
+const siblings = computed(() => {
+  const items = visibleNav.value.filter(item => item.area === area.value)
+  return items.length > 1 && route.path !== RULES_PATH ? items : []
+})
 
 // 页面骨架（DESIGN.md）：今天有自己的画面，其余页面正文顶上统一一个大标题；宽度按页面元数据分两档，左边缘各页一样，换页时标题不跳。
 // 铺满的画面（meta.canvas：今天、这个月）不要页边距和标题，自己占满顶条和底栏之间的整块。
@@ -53,8 +56,9 @@ const pageFrame = computed(() => {
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
 
-// 二级页（各张报表、顾客档案、员工详情）在标题上面放上一级的链接，点了回入口。
+// 二级页（各张报表、顾客档案、员工详情）在标题上面放上一级的链接，点了回入口；顶条上已经有上一级时不再放。
 const parentCrumb = computed(() => {
+  if (siblings.value.length) return null
   if (route.path.startsWith('/reports/')) return { to: '/reports', label: '报表' }
   if (route.path.startsWith('/customers/')) return { to: '/customers', label: '顾客' }
   if (route.path.startsWith('/staff/')) return { to: '/staff', label: '员工' }
@@ -201,7 +205,7 @@ onBeforeUnmount(() => {
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
 
       <div :inert="stageOpen" class="flex h-12 shrink-0 items-center gap-4 ps-4 pe-2 sm:ps-8 sm:pe-6">
-        <nav ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
+        <nav v-if="siblings.length" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
           <NuxtLink
             v-for="item in siblings"
             :key="item.to"
@@ -213,6 +217,7 @@ onBeforeUnmount(() => {
             <span data-nav-label>{{ item.label }}</span>
           </NuxtLink>
         </nav>
+        <div v-if="!siblings.length" class="flex-1" />
         <span data-testid="store-name" class="max-w-48 shrink-0 truncate text-meta text-muted max-md:hidden">{{ storeName }}</span>
         <button type="button" class="flex min-h-8 shrink-0 items-center gap-2 text-sm text-muted hover:text-default" data-testid="search-button" @click="openSearch">
           <UIcon name="i-lucide-search" class="size-4" aria-hidden="true" />

@@ -14,7 +14,7 @@ const rules = computed(() => navItems.filter(item => item.area === '规则' && (
       :to="item.to"
       class="group flex min-h-24 flex-col justify-center gap-1 border-b border-default py-5 hover:border-inverted"
     >
-      <span class="font-display text-title font-thin group-hover:font-extrabold group-focus-visible:font-extrabold">{{ item.label }}</span>
+      <span data-nav-label class="font-display text-title font-thin group-hover:font-extrabold group-focus-visible:font-extrabold">{{ item.label }}</span>
       <span class="text-sm text-muted">{{ item.about }}</span>
     </NuxtLink>
   </nav>

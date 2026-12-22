@@ -67,6 +67,8 @@ const tiles = computed(() => {
 })
 // 补充数字是整组的，不是搜索命中的子集。
 const activeHint = computed(() => query.value.trim() ? '' : tiles.value.find(t => t.key === segment.value)?.hint ?? '')
+// 人数分组页签上已经有；搜索或筛了负责人，剩下的人数和页签不一样时才写。
+const totalLine = computed(() => [query.value.trim() || responsible.value !== NONE ? `${total.value} 位` : '', activeHint.value].filter(Boolean).join(' · '))
 
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
   all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点「新建顾客」' },
@@ -356,7 +358,7 @@ async function handover() {
       <ViewTabs v-if="!compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div v-if="!compact" class="flex min-h-7 flex-wrap items-center gap-2">
-          <span class="text-meta text-muted tabular-nums" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
+          <span class="text-meta text-muted tabular-nums" data-testid="customer-total">{{ totalLine }}</span>
           <FilterChip v-if="responsibleName" label="负责人 是" :value="responsibleName" clear-label="清除负责人筛选" data-testid="filter-chip" @clear="responsible = NONE" />
           <FilterChip v-if="sort !== defaultSort" label="排序" :value="sortName" clear-label="恢复默认排序" data-testid="sort-chip" @clear="sort = defaultSort" />
         </div>
@@ -386,7 +388,7 @@ async function handover() {
       <div v-if="compact" class="flex min-h-7 flex-wrap items-center gap-2">
         <FilterChip v-if="responsibleName" label="负责人 是" :value="responsibleName" clear-label="清除负责人筛选" data-testid="filter-chip" @clear="responsible = NONE" />
         <FilterChip v-if="sort !== defaultSort" label="排序" :value="sortName" clear-label="恢复默认排序" data-testid="sort-chip" @clear="sort = defaultSort" />
-        <span class="text-meta text-muted tabular-nums" :class="(responsibleName || sort !== defaultSort) && 'ms-auto'" data-testid="customer-total">{{ total }} 位<template v-if="activeHint"> · {{ activeHint }}</template></span>
+        <span class="text-meta text-muted tabular-nums" :class="(responsibleName || sort !== defaultSort) && 'ms-auto'" data-testid="customer-total">{{ totalLine }}</span>
       </div>
     </div>
 

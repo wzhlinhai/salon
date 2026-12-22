@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { env } from './env'
+import { navItems, onNavItem } from '../app/utils/nav'
 
 export const owner = env.owner
 
@@ -63,23 +64,39 @@ export async function login(page: Page, account: string, password: string) {
   await page.getByTestId('home-greeting').waitFor()
 }
 
-// 底栏切到一个区域，等顶条换成这个区域的几页。
+// 底栏切到一个区域。
 export async function openArea(page: Page, area: string) {
   const link = page.getByTestId('area-nav').getByRole('link', { name: area, exact: true })
   await link.click()
   await expect(link).toHaveAttribute('aria-current', 'true')
-  await expect(page.getByTestId('page-nav')).toHaveAttribute('aria-label', `${area}里的页面`)
 }
 
-// 看得到的导航项：把底栏每个区域点开一遍，按顶条的顺序列出。
+// 看得到的导航项：把底栏每个区域点开一遍，按顶条的顺序列出；规则看目录，只有一页的区域没有顶条，就是打开的这页。
 export async function navLabels(page: Page): Promise<string[]> {
   const labels: string[] = []
   const areas = await page.getByTestId('area-nav').getByRole('link').allTextContents()
   for (const area of areas) {
     await openArea(page, area.trim())
-    labels.push(...(await page.getByTestId('page-nav').locator('[data-nav-label]').allTextContents()).map(s => s.trim()))
+    const strip = page.getByTestId('page-nav')
+    const names = area.trim() === '规则' ? page.getByTestId('rules-list').locator('[data-nav-label]') : strip.locator('[data-nav-label]')
+    if (area.trim() === '规则') await names.first().waitFor()
+    const found = await names.allTextContents()
+    if (!found.length) found.push(navItems.find(item => onNavItem(item.to, new URL(page.url()).pathname))!.label)
+    labels.push(...found.map(s => s.trim()))
   }
   return labels
+}
+
+// 看一天的页（预约、单据、日结）：等页面定下日子，点大日期打一个新的。
+export const shownDay = (page: Page) => page.locator('h2[data-day]')
+
+export async function showDay(page: Page, day: string) {
+  await page.getByTestId('day-picker').click()
+  const box = page.getByRole('textbox', { name: /^(营业日|日结日期)$/ })
+  await box.fill(day)
+  await box.press('Enter')
+  await expect(shownDay(page)).toHaveAttribute('data-day', day)
+  await expect(box).toHaveCount(0)
 }
 
 export function cash(amount: string) {

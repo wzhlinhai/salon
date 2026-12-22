@@ -20,6 +20,8 @@ const bars = computed(() => props.days.map((day) => {
 }))
 const current = computed(() => bars.value.find(bar => bar.day === picked.value))
 const kinds = computed(() => [...new Set(props.days.flatMap(day => day.parts?.map(part => part.kind) ?? []))])
+// 图例只有这一份：这个月出现过的颜色都列，点中的那天做了的带上金额。
+const legend = computed(() => kinds.value.map(kind => ({ kind, value: current.value?.parts?.find(part => part.kind === kind)?.value ?? 0 })))
 
 const colorOf = (kind: MoneyKind) => kind === 'goods' ? 'var(--color-goods)' : `var(--color-${kind})`
 
@@ -48,7 +50,7 @@ function move(event: KeyboardEvent) {
         <p class="font-display text-lead font-extrabold">{{ monthDay(current.day) }}<span class="ms-4">{{ yuan(current.revenue) }}</span></p>
         <p class="text-sm">{{ current.guests ? `${formatGuest(current.guests)} 位客` : '没有客人' }}</p>
         <ul class="flex flex-wrap justify-end gap-x-4 text-sm max-sm:justify-start">
-          <li v-for="part in current.parts" :key="part.kind" class="flex items-center gap-2"><i class="size-3" :style="{ background: colorOf(part.kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[part.kind] }} {{ yuan(part.value) }}</li>
+          <li v-for="part in legend" :key="part.kind" class="flex items-center gap-2" :class="!part.value && 'text-muted'"><i class="size-3" :style="{ background: colorOf(part.kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[part.kind] }}{{ part.value ? ` ${yuan(part.value)}` : '' }}</li>
         </ul>
       </div>
     </div>
@@ -72,9 +74,6 @@ function move(event: KeyboardEvent) {
     <div class="days text-center text-meta max-md:text-xs max-md:tracking-tighter tabular-nums" aria-hidden="true">
       <span v-for="n in daysInMonth" :key="n" class="py-1 max-md:-mx-px" :class="[current?.date === n ? 'bg-inverted font-semibold text-inverted' : n > days.length && 'text-dimmed', n !== 1 && n % 5 && current?.date !== n && 'max-md:invisible']">{{ n }}</span>
     </div>
-    <ul v-if="kinds.length" class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-      <li v-for="kind in kinds" :key="kind" class="flex items-center gap-2"><i class="size-3" :style="{ background: colorOf(kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[kind] }}</li>
-    </ul>
   </section>
 </template>
 

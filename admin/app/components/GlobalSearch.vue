@@ -323,7 +323,7 @@ const emptyTitle = computed(() => {
     :loading="searching && !picking"
     title="搜索"
     :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
-    :ui="{ modal: 'sm:h-auto sm:max-h-[min(70dvh,520px)]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
+    :ui="{ input: '[&>input]:pe-20 [&>input]:text-ellipsis', modal: 'sm:h-auto sm:max-h-[min(70dvh,520px)]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
     <template #empty>
       <EmptyState :title="emptyTitle" role="status" @vue:mounted="clearRemovedOption" />
@@ -335,7 +335,7 @@ const emptyTitle = computed(() => {
       </button>
     </template>
     <template #close>
-      <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false">Esc 关闭</button>
+      <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false"><span class="hidden sm:inline">Esc </span>关闭</button>
     </template>
     <template #person-leading="{ item }">
       <PersonAvatar :name="item.label ?? ''" />

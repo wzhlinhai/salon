@@ -85,7 +85,11 @@ export default defineAppConfig({
         }
       },
       // 横排 link 自带一条底线（组合变体），这里不要。
-      compoundVariants: [{ orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } }]
+      compoundVariants: [
+        { orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } },
+        // 组件自带的 neutral + link 会把选中的字改回墨色，压在墨底上看不见。
+        { color: 'neutral', variant: 'link', class: { trigger: 'data-[state=active]:text-inverted' } }
+      ]
     },
     // 弹窗：12 圆角、四边留 28；标题 20，标题栏和按钮栏不画线，靠留白分开；
     // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。

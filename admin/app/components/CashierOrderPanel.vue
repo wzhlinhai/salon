@@ -23,6 +23,8 @@ const props = defineProps<{
   customerName: (id: string) => string
   staffName: (id: string | null | undefined) => string
   resolveNames: (orders: Order[]) => Promise<void>
+  // 旁边已经用大字写了名字和卡里多少（CustomerStage），这里就只写手机、指定这些。
+  named?: boolean
 }>()
 // orderId：选中的挂单，页面拿来高亮列表；busy：结账进行中，页面这时不让换单。
 const orderId = defineModel<string>('orderId', { default: '' })
@@ -66,7 +68,7 @@ const headMeta = computed(() => {
   return [
     order.value.gender === 'male' ? '男客' : '女客',
     g?.customer.phone,
-    g?.balance ? `储值卡余 ${yuan(money(g.balance))}` : ''
+    g?.balance && !props.named ? `储值卡余 ${yuan(money(g.balance))}` : ''
   ].filter(Boolean).join(' · ')
 })
 
@@ -647,10 +649,10 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
       <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-cols-[minmax(0,1fr)_20rem]'" data-testid="order-receipt">
         <div class="min-w-0">
           <header class="flex items-center gap-4 border-b border-default pb-4">
-            <PersonAvatar :name="identified ? headName : '未'" size="lg" />
+            <PersonAvatar v-if="!named" :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
-              <h2 tabindex="-1" class="flex scroll-mt-4 flex-wrap items-center gap-2 text-figure font-semibold">
-                <span class="truncate">{{ headName }}</span>
+              <h2 v-if="!named || order.designated || order.backfill" tabindex="-1" class="flex scroll-mt-4 flex-wrap items-center gap-2 text-figure font-semibold">
+                <span v-if="!named" class="truncate">{{ headName }}</span>
                 <span v-if="order.designated" class="tag bg-tag-gray text-xs font-normal">指定</span>
                 <span v-if="order.backfill" data-testid="selected-backfill" class="tag bg-tag-yellow text-xs font-normal">补录 {{ order.business_date }}</span>
               </h2>

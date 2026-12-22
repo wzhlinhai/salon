@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { api, cash, hire, navLabels, uniquePhone, uniqueSuffix } from './helpers'
+import { api, cash, hire, navLabels, showDay, shownDay, uniquePhone, uniqueSuffix } from './helpers'
 import { checkoutOrder, createCustomer, createItem, createPosition, openOrder, ownerToken } from './fixtures/seed'
 import { addDays, choose, expectTexts, holdOp, loginAs, loginOwner, loginRole } from './fixtures/ui'
 import { env } from './env'
@@ -78,15 +78,13 @@ function waitListAppointments(page: Page, day: string) {
 async function fillDay(page: Page, day: string) {
   const appointments = waitListAppointments(page, day)
   const daySettings = page.waitForResponse(r => r.url().endsWith('/api/ops/get_settings') && (r.request().postDataJSON() as { date?: string }).date === day)
-  // 页面第一次读完会把营业日写进框；先等它写好再填，不然填到一半被写进来的今天会和要填的日期接在一起。
-  await expect(page.getByLabel('营业日')).not.toHaveValue('')
-  await page.getByLabel('营业日').fill(day)
+  await showDay(page, day)
   await Promise.all([appointments, daySettings])
 }
 
 async function openBookingsDay(page: Page, day: string, expectedToday?: string) {
   await loginOwner(page, '/bookings')
-  if (expectedToday) await expect(page.getByLabel('营业日')).toHaveValue(expectedToday)
+  if (expectedToday) await expect(shownDay(page)).toHaveAttribute('data-day', expectedToday)
   await fillDay(page, day)
 }
 
@@ -429,7 +427,7 @@ test.describe('触屏', () => {
     await loginOwner(page, '/bookings')
     // 这条测的是触屏样式（按钮至少 44px 高）下的预约表。
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
-    await expect(page.getByLabel('营业日')).toHaveValue(today)
+    await expect(shownDay(page)).toHaveAttribute('data-day', today)
     await fillDay(page, tomorrow)
 
     // 15 分钟的预约块只占一格（24px），不被撑高盖住下一格（外部审查报的问题）。
@@ -573,8 +571,8 @@ test('切换营业日丢弃过期的预约列表', async ({ page }) => {
   await loginOwner(page)
   await withHeldOp(page, 'list_appointments', body => body.from === tomorrow, async (ready, releaseAndWait) => {
     await page.goto('/bookings')
-    await expect(page.getByLabel('营业日')).toHaveValue(today)
-    await page.getByLabel('营业日').fill(tomorrow)
+    await expect(shownDay(page)).toHaveAttribute('data-day', today)
+    await showDay(page, tomorrow)
     await ready
     await fillDay(page, dayAfter)
     await expect(entry(page, staff.id, second.name)).toBeVisible()
@@ -592,7 +590,7 @@ test('详情窗口丢弃切换到另一条预约后的旧响应', async ({ page 
   await loginOwner(page)
   await withHeldOp(page, 'get_appointment', body => body.id === first.id, async (ready, releaseAndWait) => {
     await page.goto('/bookings')
-    await expect(page.getByLabel('营业日')).toHaveValue(today)
+    await expect(shownDay(page)).toHaveAttribute('data-day', today)
     await fillDay(page, tomorrow)
 
     await entry(page, staff.id, customer.name).click()
@@ -645,7 +643,7 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
     }
     await route.continue()
   })
-  await page.getByLabel('营业日').fill(tomorrow)
+  await showDay(page, tomorrow)
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('当日预约加载失败')
   await expect(page.locator('[data-booking-grid]')).toHaveCount(0)

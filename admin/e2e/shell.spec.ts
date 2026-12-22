@@ -33,6 +33,8 @@ test('规则目录把偶尔改一次的页面列全，每项说明管什么，�
   await loginOwner(page)
   await openArea(page, '规则')
   await expect(page).toHaveURL(/\/rules$/)
+  // 正文就是这份单子，顶条不再列一遍；顾客区只有一页，也不列。
+  await expect(page.getByTestId('page-nav')).toHaveCount(0)
   const main = page.getByRole('main')
   for (const item of navItems.filter(row => row.area === '规则')) {
     await expect(main.locator(`a[href="${item.to}"]`)).toContainText(item.about!)
