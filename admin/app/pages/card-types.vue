@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '卡类型', art: 'card' })
+definePageMeta({ permission: 'settings.manage', title: '卡类型' })
 type CardType = components['schemas']['CardType']
 type DefinitionRow = components['schemas']['CardTypeItemInput'] & { _key: number }
 let nextItemKey = 1
@@ -237,7 +237,7 @@ async function saveRule() {
         <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
       </div>
       <div class="overflow-x-auto">
-        <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-art="card" empty-title="还没有卡类型" @retry="load()">
+        <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="还没有卡类型" @retry="load()">
           <EmptyState v-if="!shownItems.length" title="没有符合条件的卡类型" />
           <template v-else>
             <div class="hidden items-center gap-x-4 border-b border-default px-3 py-2 text-sm text-muted sm:flex">

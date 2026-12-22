@@ -22,7 +22,7 @@ function itemNames(order: Order) {
   return order.items.filter(i => !i.removed_at).map(i => i.item_name).join('、') || '无项目'
 }
 
-// 撤单弹窗「撤了以后」（样稿 21）：把这张单的收款、卡、红包、挂账和做的人逐条列出来，让人看清撤掉的是什么。
+// 撤单弹窗「撤了以后」：把这张单的收款、卡、红包、挂账和做的人逐条列出来，让人看清撤掉的是什么。
 function voidEffects(order: Order) {
   const rows: { label: string, value: string }[] = []
   const of = (method: Order['payments'][number]['method']) => order.payments.filter(p => p.method === method)

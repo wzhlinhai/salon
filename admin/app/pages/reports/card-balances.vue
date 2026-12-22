@@ -126,7 +126,7 @@ function moneyText(row: Row) {
       <ViewTabs v-model="kind" :items="kinds" label="卡种" testid="balance-kind" />
     </div>
 
-    <EmptyState v-if="!canCustomers" art="chart" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
+    <EmptyState v-if="!canCustomers" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
     <LoadError v-else-if="failed && !report" title="报表加载失败" @retry="load" />
 
     <template v-else-if="report">

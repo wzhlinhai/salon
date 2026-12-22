@@ -28,7 +28,7 @@ function syncSidebar() {
   }
 }
 
-// 侧栏收起后，桌面端鼠标移到窗口最左边缘或悬停在展开按钮上时临时浮出（照 Notion，DESIGN.md 外壳）；
+// 侧栏收起后，桌面端鼠标移到窗口最左边缘或悬停在展开按钮上时临时浮出（DESIGN.md 外壳）；
 // 只响应鼠标（pointerType === 'mouse'），避免平板触屏误触；个人菜单打开期间不自动收回。
 const sidebarPeeking = ref(false)
 const personalMenuOpen = ref(false)
@@ -134,7 +134,7 @@ const navGroups = computed(() => {
 
 // 配置类分组默认收起（DESIGN.md 侧栏）：当前页所在的组总是展开；用户点开、收起的选择记在本机。
 const FOLD_KEY = 'salon-nav-folded'
-const folded = ref<string[]>(['项目与卡', '设置'])
+const folded = ref<string[]>(['员工', '项目与卡', '设置'])
 onMounted(() => {
   try {
     const saved = JSON.parse(localStorage.getItem(FOLD_KEY) ?? 'null')
@@ -169,14 +169,13 @@ const pageWidth = computed(() => [
   route.meta.width === 'narrow' ? 'w-full max-w-[800px]' : 'w-full',
   route.meta.workbench ? '' : 'lg:pb-16'
 ])
-// 宽度只有两档（DESIGN.md）：铺满，或 width: 'narrow' 的 800 窄栏。大屏左边一律留 96px、右边一律留 48px，
-// 各页标题对齐、右边缘也对齐，不再给宽表单开一档。工作台页顶距收到 16：首屏要留给排班列和收银单。
+// 宽度只有两档（DESIGN.md）：铺满，或 width: 'narrow' 的 800 窄栏。左右边距各页一样，换页时标题不跳。
+// 工作台页顶距更小：首屏要留给排班列和收银单。
 const panelBody = computed(() => {
-  const top = route.meta.workbench ? 'sm:pt-4' : 'sm:pt-10'
+  const top = route.meta.workbench ? 'sm:pt-2' : 'sm:pt-4'
   // 预约页的网格自带底部留白并占满视口高度，外层不再叠 96px 底距，避免出现内外双滚动条。
   const bottom = route.path === '/bookings' ? 'pb-4 sm:pb-6' : 'pb-16 sm:pb-24'
-  // 桌面端右侧留 80px 给右下角「问 AI」浮钮让道，表格/列表最右列不再被圆钮压住。
-  return `px-4 pt-5 ${bottom} sm:px-12 lg:pe-20 xl:ps-24 ${top}`
+  return `px-4 pt-3 ${bottom} sm:px-8 ${top}`
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
 
@@ -312,9 +311,9 @@ onBeforeUnmount(() => {
 <template>
   <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000 }">
     <NuxtPage v-if="isLogin" />
-    <!-- 外壳照原型 J：暖灰侧栏（门店名、搜索、待处理、分组导航、本人），一行顶栏（面包屑、首页切换）。 -->
-    <UDashboardGroup v-else unit="rem" storage-key="salon-dashboard">
-      <!-- 键盘用户第一下 Tab 落在这里：跳过侧栏十几个链接直接到正文；平时看不见，聚焦时左上角出一个墨色小条。 -->
+    <!-- 外壳：深酒红侧栏（门店名、搜索、待处理、分组导航、本人），一行顶栏（面包屑、首页切换）。 -->
+    <UDashboardGroup v-else unit="rem" storage-key="salon-shell">
+      <!-- 键盘用户第一下 Tab 落在这里：跳过侧栏十几个链接直接到正文；平时看不见，聚焦时左上角出一个深色小条。 -->
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
       <!-- 侧栏收起后，桌面端鼠标移到窗口最左边缘时临时浮出侧栏。 -->
       <div
@@ -327,29 +326,29 @@ onBeforeUnmount(() => {
       <UDashboardSidebar
         v-model:collapsed="sidebarCollapsed"
         collapsible
-        :default-size="15"
-        :min-size="13"
+        :default-size="13.5"
+        :min-size="12"
         :max-size="20"
         :collapsed-size="0"
         :inert="sidebarCollapsed && !sidebarPeeking"
         :data-peeking="sidebarCollapsed && sidebarPeeking ? 'true' : undefined"
-        class="bg-side"
+        class="bg-rail"
         :ui="{
           root: sidebarCollapsed
             ? (sidebarPeeking
               ? 'fixed top-[45px] bottom-3 left-2 z-40 min-h-0 min-w-0 rounded-card border-e-0 shadow-lift side-peek'
               : 'min-w-0 overflow-hidden border-e-0 invisible pointer-events-none')
-            : 'min-w-0',
+            : 'min-w-0 border-e-0',
           header: 'h-[45px] px-2 py-0',
-          body: 'side-scroll gap-px px-2 py-0 text-muted',
+          body: 'side-scroll gap-px px-2 py-0 text-rail-text',
           footer: 'px-2 pb-3 pt-2'
         }"
         @pointerenter="onPeekPointerEnter"
         @pointerleave="onPeekPointerLeave"
       >
         <template #header="{ collapsed }">
-          <div class="flex h-full w-full min-w-0 items-center gap-2 px-2 font-semibold">
-            <span class="grid size-[22px] shrink-0 place-items-center rounded-md bg-inverted text-xs text-white" aria-hidden="true">{{ storeName.slice(0, 1) || '店' }}</span>
+          <div class="flex h-full w-full min-w-0 items-center gap-2 px-2 font-semibold text-white">
+            <span class="grid size-[22px] shrink-0 place-items-center rounded-md bg-white text-xs text-wine" aria-hidden="true">{{ storeName.slice(0, 1) || '店' }}</span>
             <span data-testid="store-name" class="min-w-0 flex-1 truncate">{{ storeName }}</span>
             <UDashboardSidebarCollapse
               v-if="!collapsed"
@@ -357,7 +356,7 @@ onBeforeUnmount(() => {
               icon="i-lucide-panel-left"
               aria-label="收起侧栏"
               size="sm"
-              class="-me-1 shrink-0 font-normal text-muted"
+              class="-me-1 shrink-0 text-rail-muted hover:bg-rail-hover hover:text-white"
             />
           </div>
         </template>
@@ -365,14 +364,14 @@ onBeforeUnmount(() => {
         <template #default>
           <button
             type="button"
-            class="side-item text-default"
+            class="side-item"
             data-testid="search-button"
             @click="openSearch"
           >
             <UIcon name="i-lucide-search" class="side-icon" aria-hidden="true" />
             <span class="truncate">搜索</span>
             <!-- 手机、平板上没有键盘，不提快捷键。 -->
-            <kbd class="ms-auto font-mono text-xs text-muted pointer-coarse:hidden">Ctrl K</kbd>
+            <kbd class="ms-auto font-sans text-xs text-rail-muted pointer-coarse:hidden">Ctrl K</kbd>
           </button>
           <NuxtLink
             to="/inbox"
@@ -383,14 +382,14 @@ onBeforeUnmount(() => {
           >
             <UIcon :name="INBOX_ICON" class="side-icon" aria-hidden="true" />
             <span>待处理</span>
-            <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto text-xs tabular-nums" :class="isActive('/inbox') ? 'text-toned' : 'text-muted'">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="ms-auto rounded-full bg-develop-on px-2 text-xs font-semibold text-ink tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
           </NuxtLink>
 
           <nav ref="sidebarNav" data-testid="sidebar-nav" aria-label="主导航" class="flex flex-col gap-px">
             <template v-for="group in navGroups" :key="group.label">
               <button
                 type="button"
-                class="group/fold flex items-center gap-1 rounded-md px-2 pt-4 pb-1 text-start text-xs font-medium text-muted hover:text-default"
+                class="group/fold flex items-center gap-1 rounded-md px-2 pt-4 pb-1 text-start text-xs font-medium text-rail-muted hover:text-white"
                 :class="holdsActive(group) ? 'cursor-default' : ''"
                 :aria-expanded="groupOpen(group)"
                 :aria-disabled="holdsActive(group) || undefined"
@@ -429,9 +428,9 @@ onBeforeUnmount(() => {
 
       <UDashboardPanel data-testid="main-panel" class="bg-page" :ui="{ body: panelBody }">
         <template #header>
-          <UDashboardNavbar :ui="{ root: 'h-[45px] border-b-0 px-3 sm:px-3' }">
+          <UDashboardNavbar :ui="{ root: 'h-[45px] border-b-0 px-3 sm:px-5' }">
             <template #left>
-              <!-- 侧栏展开时收起按钮在门店名右边；收起后侧栏彻底隐藏，展开按钮回到顶栏最左边，悬停可临时浮出侧栏（照 Notion，DESIGN.md 外壳）。 -->
+              <!-- 侧栏展开时收起按钮在门店名右边；收起后侧栏彻底隐藏，展开按钮回到顶栏最左边，悬停可临时浮出侧栏（DESIGN.md 外壳）。 -->
               <UDashboardSidebarCollapse
                 v-if="sidebarCollapsed"
                 data-testid="sidebar-collapse"
@@ -452,18 +451,18 @@ onBeforeUnmount(() => {
               </p>
             </template>
             <template #right>
-              <!-- 窄屏放在顶栏：滚动时也不会挡住设置、权限等靠右的操作。大屏仍在右下角。
-                   同一颗按钮只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
+              <!-- 各种宽度都在顶栏右边：不压列表最右一列，滚到哪里都点得到。只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
               <button
                 v-show="!(aiOpen && aiReady)"
                 type="button"
                 aria-label="问 AI"
                 title="问 AI"
                 data-testid="ai-fab"
-                class="grid size-11 place-items-center rounded-full text-default transition-colors hover:bg-side lg:fixed lg:right-4 lg:bottom-4 lg:z-30 lg:size-11 lg:bg-white lg:shadow-lift"
+                class="flex h-11 min-w-11 items-center justify-center gap-1 rounded-md px-2 text-sm font-medium text-default transition-colors hover:bg-elevated lg:-me-1 lg:h-8"
                 @click="openAi"
               >
-                <AiMark class="size-7 lg:size-8" />
+                <AiMark class="size-7 lg:size-6" />
+                <span class="max-lg:hidden">问 AI</span>
               </button>
             </template>
           </UDashboardNavbar>
@@ -500,15 +499,14 @@ onBeforeUnmount(() => {
                 @click="dismissNotice"
               />
             </div>
-            <!-- 页头：后台页上画下字；工作台页（收银、预约、轮牌）站着用，不放插画，大标题只留给读屏（侧栏和面包屑已经写了是哪页），首屏让给下面的列（设计审查 P2-19）。 -->
+            <!-- 页头：标题一行，主操作靠右；工作台页（收银、预约、轮牌）的大标题只留给读屏（侧栏和面包屑已经写了是哪页），首屏让给下面的列（设计审查 P2-19）。 -->
             <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右，有没有说明都一样高；窄屏折到标题下面。工作台页的大标题只给读屏，这里用 ms-auto 把它推到右边。 -->
             <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
             <header
               v-show="showPageHeader"
-              :class="route.meta.workbench ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-5'"
+              :class="route.meta.workbench ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-4'"
               data-testid="page-header"
             >
-              <SpotArt v-if="showPageHeader && route.meta.art && !route.meta.workbench" :name="route.meta.art" class="-ml-1 mb-1 w-[60px]" data-testid="page-art" />
               <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
                 <h1 v-if="showPageHeader && route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>
                 <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
@@ -516,7 +514,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="route.meta.workbench && 'ms-auto'" />
               </div>
-              <p id="page-description" class="mt-2 text-muted text-pretty empty:hidden" data-testid="page-description"><span v-if="pageDescription">{{ pageDescription }}</span></p>
+              <p id="page-description" class="mt-1 text-muted text-pretty empty:hidden" data-testid="page-description"><span v-if="pageDescription">{{ pageDescription }}</span></p>
             </header>
             <NuxtPage />
           </main>
@@ -535,7 +533,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 32px;
   padding: 4px 8px;
   border-radius: 6px;
   white-space: nowrap;
@@ -543,21 +541,21 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .side-item:hover {
-  background: var(--color-hover);
+  background: var(--color-rail-hover);
 }
 .side-on {
-  background: var(--color-selected);
-  color: var(--color-ink);
+  background: var(--color-rail-on);
+  color: var(--color-white);
   font-weight: 500;
 }
 .side-icon {
   width: 18px;
   height: 18px;
   flex: none;
-  color: var(--ui-text-muted);
+  color: var(--color-rail-muted);
 }
 .side-on .side-icon {
-  color: var(--ui-text);
+  color: var(--color-develop-on);
 }
 @media (pointer: coarse) {
   .side-item {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 读取出错（样稿 25）：原地一块浅红底，「!」加一句哪里没读出来、一句怎么办，右边「重试」。
+// 读取出错：原地一块浅红底，「!」加一句哪里没读出来、一句怎么办，右边「重试」。
 // 不放插画，也不只弹一条提示就留一块空白。
 defineProps<{ title: string, hint?: string }>()
 defineEmits<{ retry: [] }>()

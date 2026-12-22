@@ -1,120 +1,133 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 
-/* 视觉照 Notion 现在的界面（2026-11 实测公开页的计算样式，记录在 DESIGN.md「Notion 实测值」）：
-   内容区纯白、侧栏暖灰、墨色 #2c2c2b、细线 #f0efed、低饱和标签色、墨色主按钮（店主 2026-11-23 选定，不用 Notion 蓝）。AI 不另起颜色。
-   写成 static：插画（SpotArt）在 SVG 里用 var(--color-tag-*) 画色块，工具类扫不到；不加 static，没被类名用到的标签色（绿、蓝、紫）会被裁掉，色块就没了。 */
+/* 设计系统见 DESIGN.md。酒红外壳、冷白工作面、一种黑体；颜色只表示操作、选中和状态。
+   写成 static：图表和行内样式直接用 var(--color-*)，工具类扫不到的也要输出。 */
+@font-face {
+  /* 只管数字、字母和 ¥：中文标点仍由中文字体画，宽度才对。 */
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A5;
+}
+
 @theme static {
+  /* 外壳：深酒红。只有侧栏用。 */
+  --color-rail: #32111f;
+  --color-rail-text: #ecdde3;
+  --color-rail-muted: #c3a3b0;
+  --color-rail-hover: rgba(255, 255, 255, 0.07);
+  --color-rail-on: rgba(255, 255, 255, 0.15);
+  /* 主色酒红：主操作、选中、键盘焦点。 */
+  --color-wine: #8c1c46;
+  --color-wine-deep: #6f1236;
+  /* 上色：服务中的时段，底是浅染，走过的时间盖深染。墨字压在两层上都过 4.5:1。 */
+  --color-develop: #fae8ee;
+  --color-develop-on: #efbfd0;
+
   --color-page: #ffffff;
-  --color-side: #f7f7f5;
-  --color-ai-soft: #f1f1ef;
-  --color-tag-gray: #e3e2e0;
-  --color-tag-brown: #eee0da;
-  --color-tag-orange: #fadec9;
-  --color-tag-yellow: #fdecc8;
-  --color-tag-green: #dbeddb;
-  --color-tag-blue: #d3e5ef;
-  --color-tag-purple: #e8deee;
-  --color-tag-pink: #f5e0e9;
-  --color-tag-red: #ffe2dd;
-  --color-tag-yellow-text: #784a00;
-  --color-tag-red-text: #972620;
-  --color-ai-blush: color-mix(in oklab, var(--color-tag-pink) 85%, #d96b94);
-  --color-ink-green: #3f7a5a;
-  --color-ink-red: #be3f3a;
-  --color-ink-yellow: #93661b;
-  --color-ink-orange: #ad5c0a;
-  --color-ink: #2c2c2b;
-  /* 染发色卡色（DESIGN.md 颜色、图表）：栗棕、亚麻金、靛蓝、橄榄、玫瑰。报表里所有的线、柱、构成条、排名条都用它，按顺序取、不循环。
-     2026-11-25 在 oklch 里重调：oklch(0.47 0.11 40)、(0.65 0.125 80)、(0.55 0.11 250)、(0.57 0.12 132)、(0.60 0.13 345)，ReportChart 直接用 var(--color-dye-*)。
-     对白底都过 3:1（亚麻金 3.29，原来 2.57）；相邻两色正常视力区分度 ≥ 19，红绿色盲 ≥ 11（OKLab ×100）；
-     靛蓝和橄榄在蓝黄色盲下 6.3，靠旁边写出的数和明细表补。 */
-  --color-dye-1: #8d4226;
+  --color-side: #f6f5f8;
+  --color-ai-soft: #f1eff4;
+  --color-tag-gray: #e7e4eb;
+  --color-tag-brown: #ecdfd8;
+  --color-tag-orange: #fbdcc6;
+  --color-tag-yellow: #fdebbd;
+  --color-tag-green: #d3ecdc;
+  --color-tag-blue: #d3e4f4;
+  --color-tag-purple: #e6dcf3;
+  --color-tag-pink: #f8dbe6;
+  --color-tag-red: #ffdfd6;
+  --color-tag-yellow-text: #704700;
+  --color-tag-red-text: #97260f;
+  --color-ai-blush: #e58bab;
+  --color-ink-green: #23734a;
+  --color-ink-red: #bf3414;
+  --color-ink-yellow: #8a5d06;
+  --color-ink-orange: #a8520a;
+  --color-ink: #1e1a22;
+  /* 图表五色，按顺序取、不循环：酒红、亚麻金、靛蓝、橄榄、玫瑰。对白底都过 3:1，相邻两色红绿色盲可分。 */
+  --color-dye-1: #8c1c46;
   --color-dye-2: #b78520;
   --color-dye-3: #3a75af;
   --color-dye-4: #5c8635;
   --color-dye-5: #b55d92;
-  /* 看板列底、悬停、细线、提醒条。 */
-  --color-lane: #f4f4f2;
-  --color-card-hover: #fcfcfb;
+  --color-lane: #f3f1f6;
+  --color-card-hover: #fbfafc;
   /* 表格悬停行：不透明，固定首列横向滚动时不透出底下的格子。 */
-  --color-row-hover: #fafaf9;
-  --color-line: rgba(42, 28, 0, 0.07);
-  --color-hover: rgba(42, 28, 0, 0.03);
-  --color-selected: rgba(33, 27, 23, 0.076);
-  --color-notice: #fbf3db;
-  --color-hatch: #f6f6f4;
-  /* 弹窗后面压暗的那层（样稿 19、21）：一层淡墨，不是乳白雾。侧滑后面不压暗（样稿 22）。 */
-  --color-scrim: rgba(15, 15, 15, 0.32);
+  --color-row-hover: #f8f7fa;
+  --color-line: rgba(38, 24, 48, 0.1);
+  --color-hover: rgba(38, 24, 48, 0.045);
+  --color-selected: rgba(38, 24, 48, 0.08);
+  --color-notice: #fff3d1;
+  --color-hatch: #f0eef3;
+  --color-scrim: rgba(30, 12, 22, 0.42);
+  --color-field: #ffffff;
 
-  /* 档位锁死（.dev/taste/tokens.md，DESIGN.md「档位」）：档外的值不许出现，scripts/check-tokens.mjs 在 CI 里拦。
-     字号 6 档：标题 32 text-title · 数字 20 text-figure · 区块 16 text-base · 正文 14 text-sm · 次要 13 text-meta · 注 12 text-xs。 */
+  /* 字号：标题 24 text-title · 数字 20 text-figure · 区块 16 text-base · 正文 14 text-sm · 次要 13 text-meta · 注 12 text-xs；
+     要收的钱单独一档 40 text-amount，一屏只出现一次。 */
   --text-meta: 0.8125rem;
   --text-figure: 1.25rem;
   --text-figure--line-height: 1.3;
-  --text-title: 2rem;
-  --text-title--line-height: 1.2;
+  --text-title: 1.5rem;
+  --text-title--line-height: 1.25;
+  --text-amount: 2.5rem;
+  --text-amount--line-height: 1.1;
 
-  /* 三种字体各管一件事：宋体给标题和大数字（印出来的账本），文楷给手写的东西（顾客说的话、店员手记），其余全是系统黑体。 */
-  --font-serif: "Ledger Serif", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
-  --font-hand: "Ledger Hand", "LXGW WenKai", "Kaiti SC", KaiTi, STKaiti, serif;
+  --font-sans: "Archivo", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
 
-  /* 圆角（温润，2026-12-07）：控件和菜单项 rounded-md，纸 12（rounded-card，卡片、菜单），拿起来的大纸 18（rounded-sheet，弹窗、侧滑），
-     勾选框 5（rounded-tick），AI 对话里人说的话 20（rounded-bubble），按钮、胶囊、头像 rounded-full。 */
-  --radius-card: 12px;
-  --radius-sheet: 18px;
+  /* 圆角：控件 6（rounded-md），面 8（rounded-card），浮层 12（rounded-sheet），勾选框 5，对话气泡 20。 */
+  --radius-card: 8px;
+  --radius-sheet: 12px;
   --radius-tick: 5px;
   --radius-bubble: 20px;
 
-  /* 进出场缓动（Material 3 的 emphasized-decelerate / accelerate）：进来先快后慢地落定，出去加速离开；出场比进场短。 */
   --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
 
-  /* 输入框不画框，填一层暖灰（温润）：聚焦时变白、描一道墨线。 */
-  --color-field: #f4f3f0;
-
-  /* 只有实物是纸，纸有两种：平放的纸 shadow-paper（小票、发型卡、卡面），拿起来的纸 shadow-lift（弹窗、菜单、侧滑、浮条）。
-     其余只用细线 shadow-line 或留白分开。 */
-  --shadow-line: 0 0 0 1px rgba(42, 28, 0, 0.07);
-  --shadow-paper: 0 0 0 1px rgba(42, 28, 0, 0.07), 0 6px 16px rgba(25, 25, 25, 0.04);
-  /* 拿起来的纸投暖影（温润）：细边很淡，影子往下、带一点棕。 */
-  --shadow-lift: 0 0 0 1px rgba(60, 45, 20, 0.06), 0 24px 48px -16px rgba(60, 45, 20, 0.28), 0 8px 20px -8px rgba(60, 45, 20, 0.1);
+  /* 面靠底色和细线分开；阴影只给真正浮在上面的东西（弹窗、菜单、侧滑、浮钮）。 */
+  --shadow-line: 0 0 0 1px rgba(38, 24, 48, 0.1);
+  --shadow-paper: 0 0 0 1px rgba(38, 24, 48, 0.1);
+  --shadow-lift: 0 0 0 1px rgba(38, 24, 48, 0.08), 0 20px 40px -16px rgba(50, 17, 31, 0.32), 0 6px 16px -8px rgba(50, 17, 31, 0.16);
 }
 
 :root {
   /* 只做浅色：表单控件、滚动条也按浅色画，不跟系统深色。 */
   color-scheme: light;
-  /* 图表网格线（DESIGN.md 图表）；系列色用 --color-dye-*。 */
   --chart-grid: var(--color-line);
   --ui-radius: 0.375rem;
-  --ui-primary: var(--color-ink);
-  --ui-ai: var(--color-ink);
+  --ui-primary: var(--color-wine);
+  --ui-ai: var(--color-wine);
   --ui-success: var(--color-ink-green);
   --ui-error: var(--color-ink-red);
   --ui-warning: var(--color-ink-yellow);
   --ui-text-highlighted: var(--color-ink);
   --ui-text: var(--color-ink);
-  --ui-text-toned: #5f5e5b;
-  --ui-text-muted: #6c6964;
-  --ui-text-dimmed: #706d68; /* 白底 5.15:1，侧栏、bg-elevated、提醒条上都 ≥ 4.5:1（工单 #542）；之前 #787570 只在白底过 */
-  --ui-bg-muted: #f7f7f5;
-  --ui-bg-elevated: #f1f1ef;
-  --ui-bg-accented: #e3e2e0;
+  --ui-text-toned: #514b59;
+  --ui-text-muted: #625c6b;
+  --ui-text-dimmed: #69636f;
+  --ui-bg-muted: #f6f5f8;
+  --ui-bg-elevated: #f0eef3;
+  --ui-bg-accented: #e4e1e9;
   --ui-bg-inverted: var(--color-ink);
   --ui-border: var(--color-line);
   --ui-border-muted: var(--color-line);
-  --ui-border-accented: rgba(15, 15, 15, 0.16);
+  --ui-border-accented: rgba(38, 24, 48, 0.2);
   --ui-border-inverted: var(--color-ink);
+  /* 输入框的边：对白底 3:1，看得出是能填的。 */
+  --ui-border-field: #958e9f;
 }
 
-/* 界面文字用系统黑体。数字和英文排在前面，中文字体只补汉字。微软雅黑先取 UI 版，行高为界面收紧过。
-   宋体和文楷是自托管的切片字体（public/fonts，按 unicode-range 只下载用到的字），见 public/fonts/fonts-serif.css 与 fonts-hand.css。 */
 body {
   color: var(--color-ink);
-  font: 0.875rem/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font: 0.875rem/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
-/* 键盘焦点：全站同一圈 2px 墨线，鼠标点击不出现。写在 base 层，组件自己定了焦点样式的（Nuxt UI 控件、分段选择器）照旧以自己的为准；
+::selection {
+  background: var(--color-develop-on);
+  color: var(--color-ink);
+}
+/* 键盘焦点：全站同一圈 2px 酒红线，鼠标点击不出现。写在 base 层，组件自己定了焦点样式的（Nuxt UI 控件、分段选择器）照旧以自己的为准；
    这里兜住手写的原生按钮、链接、summary，不再各自露出浏览器默认的蓝框或什么都没有。 */
 @layer base {
   :focus-visible {
@@ -123,25 +136,22 @@ body {
   }
 }
 
-/* 页面标题一律宋体 600。 */
 h1 {
-  font-family: var(--font-serif);
   font-weight: 600;
 }
 
-/* 大数字：宋体 20 档，等宽数字。 */
+/* 大数字：20 档，等宽数字。 */
 @utility figure {
-  font-family: var(--font-serif);
   font-size: var(--text-figure);
   line-height: 1.3;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-/* 手写的东西：顾客说的话、店员手记。文楷只有常规字重。 */
+/* 顾客说的话、店员手记：人写的原话，常规字重、自然折行。 */
 @utility said {
-  font-family: var(--font-hand);
   font-weight: 400;
+  text-wrap: pretty;
 }
 
 /* 表单字段的控件铺满一栏（app.config.ts 的 formField）：输入框、下拉、日期都一样宽，不出现长短不齐的框。
@@ -150,7 +160,7 @@ h1 {
   width: 100%;
 }
 
-/* 原型里的白色卡片：细线描边加一点点投影。 */
+/* 白色的面：一圈细线。 */
 @utility box {
   background: var(--color-page);
   border-radius: var(--radius-card);
@@ -164,35 +174,14 @@ h1 {
   overflow: hidden;
   border-radius: var(--radius-card);
   padding: 16px;
-  /* 右下角一圈淡墨水印圆环（样稿系统页 .cardface::after），像卡上压的印。 */
-  &::after {
-    content: "";
-    position: absolute;
-    right: -30px;
-    bottom: -40px;
-    width: 130px;
-    height: 130px;
-    border-radius: 50%;
-    border: 1.5px solid rgba(44, 44, 43, 0.12);
-    pointer-events: none;
-  }
 }
 
-/* 小票（样稿系统页 .receipt）：收银的当前单、小票预览。白纸、上边卡片圆角、底边每 16px 一个半径 7 的齿孔。
-   遮罩会把 box-shadow 一起切掉，所以阴影放在外层 receipt-drop 上，用 drop-shadow 跟着齿形画：一道细边加一点平放的投影（同 shadow-paper）。 */
-@utility receipt {
-  background: var(--color-page);
-  border-start-start-radius: var(--radius-card);
-  border-start-end-radius: var(--radius-card);
-  padding: 24px 24px 32px;
-  mask: radial-gradient(circle 7px at 50% 100%, #0000 98%, #000) 0 0 / 16px 100% repeat-x;
-}
-/* 只要齿孔：小票预览（打印纸宽度、内边距另有规定）。 */
+/* 小票预览的齿孔。遮罩会把 box-shadow 切掉，阴影放外层 receipt-drop，用 drop-shadow 跟着齿形画。 */
 @utility perforated {
   mask: radial-gradient(circle 7px at 50% 100%, #0000 98%, #000) 0 0 / 16px 100% repeat-x;
 }
 @utility receipt-drop {
-  filter: drop-shadow(0 0 1px rgba(42, 28, 0, 0.36)) drop-shadow(0 6px 18px rgba(42, 28, 0, 0.09));
+  filter: drop-shadow(0 0 1px rgba(38, 24, 48, 0.4)) drop-shadow(0 6px 18px rgba(38, 24, 48, 0.1));
 }
 
 /* 指标条：不包卡片，上下各一条细线，数字直接放在页面上。 */
@@ -201,7 +190,7 @@ h1 {
   padding: 16px 0;
 }
 
-/* 区块标题：照 Notion 页内标题，黑色半粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
+/* 区块标题：深色半粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
 @utility sec {
   display: flex;
   align-items: center;
@@ -238,7 +227,7 @@ h1 {
   }
 }
 
-/* 照 Notion 页面属性：左列灰字属性名 160px，右列值，每行 36px，没有分隔线。 */
+/* 属性列表：左列灰字属性名 160px，右列值，每行 36px，没有分隔线。 */
 @utility props {
   display: grid;
   grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
@@ -262,8 +251,8 @@ h1 {
   }
 }
 
-/* 手写的 <table> 和 UTable 长一个样（app.config.ts 的 table）：表头 14px 常规灰字、高 36，单元格行高 37，
-   左右 8px；横线竖线同一种细线，表头上方不画线。对齐不在这里定（会盖过单元格上的 text-right），
+/* 手写的 <table> 和 UTable 长一个样（app.config.ts 的 table）：表头 13px 灰字、高 36，单元格行高 40，
+   左右 8px；只有横线，没有竖线。对齐不在这里定（会盖过单元格上的 text-right），
    表头写 text-left（Chrome 的 th 只继承 left，不继承 start），数字列照旧写 text-right。用不了 UTable 的（多级表头、固定首列、可选中行）加这个类。
    内边距、表头字色写在嵌套选择器上，比单元格上的 px-*、py-*、text-* 工具类优先；要例外的格子改这里或别用这个类。 */
 @utility data-table {
@@ -273,17 +262,15 @@ h1 {
     padding: 6px 8px;
     border-color: var(--ui-border);
   }
-  & :is(th, td):not(:last-child) {
-    border-inline-end-width: 1px;
-  }
   & th {
     height: 36px;
     padding-block: 0;
-    font-weight: 400;
+    font-size: var(--text-meta);
+    font-weight: 500;
     color: var(--ui-text-muted);
   }
   & td {
-    height: 37px;
+    height: 40px;
   }
   & thead tr:last-child, & tbody tr {
     border-bottom: 1px solid var(--ui-border);
@@ -437,10 +424,10 @@ input[type="tel"] {
    上下两层和侧栏同色的遮罩跟着内容走（local），两道淡影固定在边上（scroll）：滚到头那一端的影被遮罩盖住，还有内容的一端露出来。 */
 .side-scroll {
   background:
-    linear-gradient(var(--color-side) 30%, transparent) top / 100% 24px no-repeat local,
-    linear-gradient(transparent, var(--color-side) 70%) bottom / 100% 24px no-repeat local,
-    radial-gradient(farthest-side at 50% 0, rgba(42, 28, 0, 0.1), transparent) top / 100% 8px no-repeat scroll,
-    radial-gradient(farthest-side at 50% 100%, rgba(42, 28, 0, 0.1), transparent) bottom / 100% 8px no-repeat scroll;
+    linear-gradient(var(--color-rail) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--color-rail) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.5), transparent) top / 100% 8px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.5), transparent) bottom / 100% 8px no-repeat scroll;
 }
 .side-scroll::-webkit-scrollbar {
   width: 4px;
@@ -449,18 +436,18 @@ input[type="tel"] {
   background: transparent;
 }
 .side-scroll:hover::-webkit-scrollbar-thumb {
-  background: var(--ui-border-accented);
+  background: var(--color-rail-on);
 }
 @supports not selector(::-webkit-scrollbar) {
   .side-scroll {
     scrollbar-color: transparent transparent;
   }
   .side-scroll:hover {
-    scrollbar-color: var(--ui-border-accented) transparent;
+    scrollbar-color: var(--color-rail-on) transparent;
   }
 }
 
-/* 侧栏收起后，鼠标移到窗口最左边缘时临时浮出的纸（照 Notion，DESIGN.md 外壳）。 */
+/* 侧栏收起后，鼠标移到窗口最左边缘时临时浮出的侧栏（DESIGN.md 外壳）。 */
 @keyframes side-peek-in {
   from {
     opacity: 0;
@@ -472,7 +459,7 @@ input[type="tel"] {
   }
 }
 .side-peek {
-  width: 15rem;
+  width: 13.5rem;
   animation: side-peek-in 180ms var(--ease-enter);
 }
 
@@ -507,7 +494,7 @@ input[type="tel"] {
   }
 }
 
-/* 报表明细的悬停行（DESIGN.md 报表）：整行一层不透明的浅暖灰，横向滚动时固定在左边的首列跟着变。 */
+/* 报表明细的悬停行（DESIGN.md 报表）：整行一层不透明的浅灰，横向滚动时固定在左边的首列跟着变。 */
 .row-hover:hover,
 .row-hover:hover > .sticky {
   background: var(--color-row-hover);

@@ -2,9 +2,9 @@
 import type { components } from '~/utils/api'
 
 // 售后（DESIGN.md 看板，kanban-01）：待审批 / 已批准 / 已拒绝三列，列按内容高，近 90 天开的售后单一张一张卡。
-// 点卡从右侧滑出详情（样稿 22：先一句结论，再分节写怎么退、原单、经过），在里面批准或拒绝；
+// 点卡从右侧滑出详情（先一句结论，再分节写怎么退、原单、经过），在里面批准或拒绝；
 // 顶上「办售后」开新单，网址带 ?order=<原单 ID> 时直接带上那一单。
-definePageMeta({ permission: 'aftersales.manage', title: '售后', art: 'bowl', description: '近 90 天开的售后单，批准了才退钱。' })
+definePageMeta({ permission: 'aftersales.manage', title: '售后', description: '近 90 天开的售后单，批准了才退钱。' })
 type Schema = components['schemas']
 type Aftersale = Schema['Aftersale']
 type Status = Aftersale['status']
@@ -171,7 +171,7 @@ function approve() {
   )
 }
 
-// 拒绝（样稿 21）：先列拒了以后会怎样，再写一句为什么（选填）。
+// 拒绝：先列拒了以后会怎样，再写一句为什么（选填）。
 const rejectOpen = ref(false)
 const rejectNote = ref('')
 

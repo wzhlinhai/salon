@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 子页面链接（DESIGN.md 简报）：照 Notion 页内的子页面，一行一个、不包框——名称（不放图标、不加下划线，店主 2026-11-26 定）、一句灰字，右边一个关键数与轻箭头；窄屏说明自然换行不截断。
+// 子页面链接（DESIGN.md 简报）：一行一个、不包框——名称（不放图标、不加下划线，店主 2026-11-26 定）、一句灰字，右边一个关键数与轻箭头；窄屏说明自然换行不截断。
 defineProps<{ to: string, label: string, description?: string, figure?: string }>()
 </script>
 

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 员工名册（样稿 06）：按岗位分组的两行式行，名字下一句话写级别、角色、编号；右边大字写本月项目业绩，小字写今天的班次。
+// 员工名册：按岗位分组的两行式行，名字下一句话写级别、角色、编号；右边大字写本月项目业绩，小字写今天的班次。
 // 点一行进员工详情 /staff/<id>，改档案、角色、登录账号、停用都在详情页。
-definePageMeta({ permission: 'staff.manage', title: '员工', art: 'comb' })
+definePageMeta({ permission: 'staff.manage', title: '员工' })
 
 type Staff = components['schemas']['Staff']
 const api = useApi()
@@ -85,7 +85,7 @@ function rowMeta(s: Staff) {
   ].filter(Boolean).join(' · ')
 }
 
-// 「本月业绩」只在第一行的数字下写一次，下面各行同一列不再重复（样稿 06）。
+// 「本月业绩」只在第一行的数字下写一次，下面各行同一列不再重复。
 const labelledId = computed(() => groups.value[0]?.rows[0]?.id)
 
 function shiftText(s: Staff) {
@@ -109,7 +109,7 @@ function shiftText(s: Staff) {
     </div>
 
     <div data-testid="staff-list" :aria-busy="loading">
-      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-art="chair" empty-title="还没有员工" @retry="load()">
+      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-title="还没有员工" @retry="load()">
         <EmptyState v-if="!shown.length" :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />
         <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
           <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>

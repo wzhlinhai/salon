@@ -8,7 +8,7 @@ type StaffFloor = components['schemas']['StaffFloor']
 
 export interface StaffStatus {
   text: string
-  // 轮到、服务中用墨色加粗（DESIGN.md：服务中、下一位不用标签）；其余是知道就行的灰字。
+  // 轮到、服务中用深色加粗（DESIGN.md：服务中、下一位不用标签）；其余是知道就行的灰字。
   strong: boolean
 }
 

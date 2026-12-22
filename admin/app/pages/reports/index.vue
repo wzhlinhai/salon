@@ -3,7 +3,7 @@ import type { MonthFigures } from '~/utils/report'
 
 // 报表首页（DESIGN.md 简报）：先用一段话说这个月怎么样，再一条每天实收的走势、钱从哪来、谁做得多，
 // 最后是各张报表的子页面链接。每块只在当前员工有权限、数也取到时出现；取不到不挡进入下面的报表。
-definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', width: 'narrow', art: 'chart' })
+definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', width: 'narrow' })
 
 const api = useApi()
 const { can } = useMe()

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { serviceProgress } from '~/utils/dayBand'
 import type { components } from '~/utils/api'
 import type { Lane } from '~/utils/lanes'
 
-definePageMeta({ permission: 'booking.manage', title: '预约', workbench: true, art: 'calendar' })
+definePageMeta({ permission: 'booking.manage', title: '预约', workbench: true })
 
 type Appointment = components['schemas']['Appointment']
 type AppointmentEvent = components['schemas']['AppointmentEvent']
@@ -54,8 +55,8 @@ const eventLabels: Record<AppointmentEvent['kind'], string> = {
   no_show: '爽约'
 }
 
-// 预约块（样稿 03）：平时全白；正在做的灰底、左边一道墨线；过了开始时间还没开单的黄底，写「打个电话」；做完的淡下去。
-// 状态同时写在块里的文字上，不只靠颜色（DESIGN.md「颜色只留给有事的东西」）。
+// 预约块：平时白底；服务中的从上往下按已过时间上色（和首页色带同一种画法）；到点没来的黄底，写「需联系」；做完的淡下去。
+// 状态同时写在块里的文字上，不只靠颜色（DESIGN.md 标签色）。
 function entryClass(entry: Appointment) {
   if (entry.kind === 'block') return 'hatch text-muted shadow-line'
   if (serving(entry)) return 'entry entry-serving'
@@ -271,11 +272,12 @@ function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>, staffID: 
   const { start, end } = entrySpan(entry)
   const { lane, lanes } = laneOf(staffID, key)
   return {
-    top: `${((start - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT}px`,
-    height: `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`,
+    'top': `${((start - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT}px`,
+    'height': `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`,
     // 左右各留 4px，并排的块之间也是 4px：先扣掉最右那 4px，剩下的按道平分，每道再在左边空 4px。
-    left: `calc((100% - 4px) * ${lane} / ${lanes} + 4px)`,
-    width: `calc((100% - 4px) / ${lanes} - 4px)`
+    'left': `calc((100% - 4px) * ${lane} / ${lanes} + 4px)`,
+    'width': `calc((100% - 4px) / ${lanes} - 4px)`,
+    '--progress': `${serviceProgress(entry.starts_at, entry.ends_at, nowClock.value)}%`
   }
 }
 
@@ -772,7 +774,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 </script>
 
 <template>
-  <div class="flex h-[calc(100dvh-5.5rem)] min-h-96 flex-col gap-4">
+  <div class="flex h-[calc(100dvh-5rem)] min-h-96 flex-col gap-4">
     <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
@@ -786,17 +788,17 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <span v-if="!dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
-      <div class="flex w-full items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
+      <div class="flex w-full flex-wrap items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
         <DateInput v-model="day" size="sm" aria-label="营业日" class="w-32 sm:w-36" />
         <div class="ms-auto flex items-center gap-3 sm:ms-0">
-          <USwitch v-model="showCancelled" size="sm" label="显示已取消" />
+          <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
           <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">
             <template v-if="loading">
               <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
               <span class="sr-only">加载中</span>
             </template>
           </span>
-          <UButton @click="newBooking">新建预约</UButton>
+          <UButton class="shrink-0" @click="newBooking">新建预约</UButton>
         </div>
       </div>
     </div>
@@ -820,7 +822,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <div class="sticky left-0 z-30 w-14 shrink-0 border-e border-default bg-white" data-testid="booking-time-axis">
           <div class="sticky top-0 z-20 h-11 border-b border-default bg-white" />
           <div class="relative" :style="{ height: `${gridHeight}px` }">
-            <div v-if="nowTop !== null" class="absolute right-2 z-10 -translate-y-1/2 bg-white px-0.5 text-xs font-medium text-ink-red tabular-nums" :style="{ top: `${nowTop}px` }" data-testid="booking-now">{{ nowText }}</div>
+            <div v-if="nowTop !== null" class="absolute right-2 z-10 -translate-y-1/2 bg-white px-0.5 text-xs font-semibold text-primary tabular-nums" :style="{ top: `${nowTop}px` }" data-testid="booking-now">{{ nowText }}</div>
             <div
               v-for="slot in hourSlots"
               :key="slot.minutes"
@@ -853,7 +855,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
                 @click="chooseSlot(person.id, slot.label)"
               />
             </template>
-            <div v-if="nowTop !== null" class="pointer-events-none absolute inset-x-0 z-10 border-t border-ink-red" :style="{ top: `${nowTop}px` }" aria-hidden="true" />
+            <div v-if="nowTop !== null" class="pointer-events-none absolute inset-x-0 border-t-2 border-primary" :style="{ top: `${nowTop}px` }" aria-hidden="true" />
             <button
               v-for="entry in visibleEntries(person.id)"
               :key="entry.id"
@@ -927,15 +929,15 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="项目">
         <div v-if="bookableItems.length" class="space-y-3">
           <div class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
-              {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-primary text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
+              {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/85' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
             </button>
           </div>
           <template v-if="bookableItems.length > shownItems.length || itemQuery">
             <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
             <div v-if="itemMatches.length" class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
-                {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/75' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-primary text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
+                {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/85' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
               </button>
             </div>
             <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
@@ -969,7 +971,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
-    <!-- 预约详情（样稿 22 侧滑）：后面不变暗，能接着点时间轴上的别的预约；顶上是顾客和时间，往下属性、状态变化，按钮在底栏。 -->
+    <!-- 预约详情（侧滑）：后面不变暗，能接着点时间轴上的别的预约；顶上是顾客和时间，往下属性、状态变化，按钮在底栏。 -->
     <USlideover v-model:open="detailOpen" :modal="false" title="预约详情" :description="detail ? `${detail.staff.name} · ${rangeText(detail.starts_at, detail.ends_at)}` : '加载中'">
       <template #body>
         <ListSkeleton v-if="detailLoading" :rows="4" />
@@ -1111,18 +1113,18 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 </template>
 
 <style scoped>
-/* 预约块：细边，左边一道竖线标状态（平时浅灰，正在做墨色，没到黄色）。 */
 .entry {
-  box-shadow: var(--shadow-line), inset 2px 0 0 var(--ui-border-accented);
+  box-shadow: inset 0 0 0 1px var(--ui-border-accented);
 }
 
+/* 上色：走过的时间是深染，剩下的是浅染。 */
 .entry-serving {
-  background: var(--ui-bg-elevated);
-  box-shadow: var(--shadow-line), inset 3px 0 0 var(--color-ink);
+  background: linear-gradient(to bottom, var(--color-develop-on) var(--progress), var(--color-develop) var(--progress));
+  box-shadow: none;
 }
 
 .entry-late {
-  background: var(--color-tag-yellow);
-  box-shadow: inset 3px 0 0 var(--color-ink-yellow);
+  background: var(--color-notice);
+  box-shadow: inset 0 0 0 1px var(--color-ink-yellow);
 }
 </style>

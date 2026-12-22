@@ -2,7 +2,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '团购对账', art: 'ticket' })
+definePageMeta({ permission: 'report.view', title: '团购对账' })
 
 type GroupbuyMonth = components['schemas']['GroupbuyMonth']
 type Platform = components['schemas']['GroupbuyMonthInput']['platform']
@@ -85,7 +85,7 @@ async function saveSettlement() {
     <LoadError v-if="loadError" :title="`${month} 的对账加载失败`" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="empty" :title="`这个月${platformTabs.find(p => p.key === platform)?.label}没有核销的券`" hint="也还没录入结算" />
     <template v-else-if="data">
-      <!-- 照 Notion 的页面属性：左边灰字属性名，右边值，一行 34px。 -->
+      <!-- 左边灰字属性名，右边值，一行 34px。 -->
       <dl class="props tabular-nums" :class="loading ? 'opacity-60' : ''">
         <dt>已核销券</dt>
         <dd><span data-testid="redeemed-count">{{ data.redeemed_count }}</span> 张</dd>

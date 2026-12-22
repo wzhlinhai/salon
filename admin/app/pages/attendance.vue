@@ -2,7 +2,7 @@
 import type { TableColumn, TableRow } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'attendance.manage', title: '考勤', art: 'clock' })
+definePageMeta({ permission: 'attendance.manage', title: '考勤' })
 type Schema = components['schemas']
 
 const api = useApi()
@@ -276,13 +276,13 @@ onMounted(start)
               <span v-if="!row.original.active" class="text-muted">（离职）</span>
             </span>
           </template>
-          <!-- 0 次留空，照 Notion 空属性；外层 span 要一直在，插槽空了表格会改显示原始数字。 -->
+          <!-- 0 次留空；外层 span 要一直在，插槽空了表格会改显示原始数字。 -->
           <template #attendance_days-cell="{ row }"><span><template v-if="row.original.attendance_days">{{ row.original.attendance_days }}</template></span></template>
           <template #late_count-cell="{ row }"><span class="text-ink-red"><template v-if="row.original.late_count">{{ row.original.late_count }} 次 / {{ row.original.late_minutes }} 分钟</template></span></template>
           <template #early_count-cell="{ row }"><span class="text-ink-orange"><template v-if="row.original.early_count">{{ row.original.early_count }} 次 / {{ row.original.early_minutes }} 分钟</template></span></template>
           <template #missing_count-cell="{ row }"><span class="text-ink-red"><template v-if="row.original.missing_count">{{ row.original.missing_count }} 次</template></span></template>
           <template #approved_count-cell="{ row }"><span><template v-if="row.original.approved_count">{{ row.original.approved_count }} 次</template></span></template>
-          <template #empty><EmptyState v-if="!summaryLoading" art="calendar" title="本月还没有考勤记录" /></template>
+          <template #empty><EmptyState v-if="!summaryLoading" title="本月还没有考勤记录" /></template>
           <template #loading>
             <ListSkeleton />
           </template>

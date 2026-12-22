@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 首页（样稿 01）：只回答「接下来两个小时」。左边是接下来的时间线，右边是待处理（等我确认的 AI 草稿和没看过的提醒）、在店里的人。
+// 首页：先一眼看清今天（做了多少、谁在忙到几点），再看接下来两小时；右边是待处理、该回访的和在岗的人。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的那一条，加上今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '首页' })
 
@@ -15,8 +15,9 @@ const attendanceGuard = useRequestGuard()
 const { clockIn: todayClockIn, known: punchKnown, punching, punch, remember: rememberClockIn } = usePunch()
 // 考勤没读出来时也要露出打卡按钮：读完（成功或失败）才决定。
 const attendanceTried = ref(false)
-// 「在店里」写「做王女士」用：正在做的单是哪位顾客，由时间线报上来。
-const serving = ref<Record<string, string>>({})
+// 色带、「接下来」和「在岗」看同一份今天。
+const day = useStoreDay(() => businessDate.value, () => wholeStore.value ? undefined : me.value?.staff.id)
+const totals = computed(() => day.totals.value)
 // 有轮牌操作权限但还没启用队列或今天还没人到岗时，右栏给一句安静的引导，避免 1280 宽屏右侧完全留空。
 const rotationGuard = useRequestGuard()
 const rotationState = ref<'unknown' | 'active' | 'empty' | 'none'>('unknown')
@@ -75,19 +76,25 @@ onMounted(retrySettings)
 
 <template>
   <div class="w-full">
-    <SpotArt name="curl" class="mb-1 -ml-1 w-[60px]" />
-    <h1 data-testid="home-greeting" class="mb-8 text-title text-balance">
-      {{ greeting }}，{{ me?.staff.name }}
-    </h1>
+    <header class="mb-6 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2">
+      <h1 data-testid="home-greeting" class="text-title text-balance">{{ greeting }}，{{ me?.staff.name }}</h1>
+      <!-- 今天的生意：一行字，数字大一档；点进营业报表。 -->
+      <NuxtLink v-if="totals" to="/reports/business" class="group flex flex-wrap items-baseline gap-x-6 text-meta text-muted" data-testid="home-today">
+        <span><span class="figure me-1 text-default group-hover:text-primary">{{ formatGuest(totals.guest_total) }}</span>位客</span>
+        <span>营业额<span class="figure ms-2 text-default group-hover:text-primary">{{ yuan(totals.service_revenue) }}</span></span>
+      </NuxtLink>
+    </header>
 
-    <div class="grid gap-12 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_300px]">
+    <HomeBand v-if="businessDate && can('booking.manage')" :date="businessDate" :day="day" class="mb-10" />
+
+    <div class="grid gap-10 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_20rem]">
       <div class="flex min-w-0 flex-col gap-8">
         <template v-if="can('attendance.clock') && (punchKnown || attendanceTried)">
           <div v-if="!todayClockIn" class="flex items-center gap-4 rounded-card bg-notice px-4 py-4">
             <p class="text-sm font-semibold">今天还没打卡<small class="block text-meta font-normal text-muted">上班先打卡，迟到、早退按门店的班次算</small></p>
             <UButton data-testid="home-punch" color="neutral" variant="outline" class="ms-auto shrink-0" :loading="punching" @click="punch">打卡</UButton>
           </div>
-          <p v-else class="-mt-4 text-meta text-muted">
+          <p v-else class="text-meta text-muted">
             <span data-testid="home-punch-time" class="tag bg-tag-gray tabular-nums">已打卡 {{ clockTime(todayClockIn) }}</span>
           </p>
         </template>
@@ -96,14 +103,14 @@ onMounted(retrySettings)
           v-if="businessDate && can('booking.manage')"
           :date="businessDate"
           :staff-id="wholeStore ? undefined : me?.staff.id"
-          @serving="serving = $event"
+          :day="day"
         />
       </div>
 
       <aside class="flex min-w-0 flex-col gap-8 empty:hidden">
         <HomeInbox />
         <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
-        <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="serving" />
+        <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="day.serving.value" />
         <section
           v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
           data-testid="home-rotation-hint"

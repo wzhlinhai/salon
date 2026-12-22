@@ -64,7 +64,7 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：后台页顶上插画加标题，工作台页不放插画和大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
+test('页面骨架：后台页顶上一行标题，工作台页不放大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
   // 要把侧栏每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
@@ -107,8 +107,8 @@ test('页面骨架：后台页顶上插画加标题，工作台页不放插画�
     expect(await right(), to).toBe(fullRight)
   }
 
-  // 侧栏每一页（首页除外）都有标题；后台页顶上是插画加标题，插画各不相同。
-  // 工作台页（收银、预约、轮牌）站着用：不放插画，大标题只留给读屏，面包屑已经写了是哪页（设计审查 P2-19）。
+  // 侧栏每一页（首页除外）都有标题；后台页看得见。
+  // 工作台页（收银、预约、轮牌）站着用：大标题只留给读屏，面包屑已经写了是哪页（设计审查 P2-19）。
   // 日结、工资表打开在某一天、某个月时标题带上日子（「11 月 24 日日结」「11 月工资」），
   // 打开哪天看库里有没有没结的日子、有没有算过的月份，所以这两页两种写法都认。
   const dataTitles: Record<string, RegExp> = {
@@ -116,24 +116,17 @@ test('页面骨架：后台页顶上插画加标题，工作台页不放插画�
     '/payroll': /^(工资表|\d{1,2} 月工资)$/
   }
   const workbench = new Set(['/cashier', '/bookings', '/rotation'])
-  const arts = new Set<string>()
   const pages = [{ label: '待处理', to: '/inbox' }, ...navItems.filter(n => n.to !== '/')]
   for (const item of pages) {
     await page.goto(item.to)
     const heading = page.getByRole('heading', { level: 1, name: dataTitles[item.to] ?? item.label, exact: true })
     await expect(heading).toHaveCount(1)
     if (workbench.has(item.to)) {
-      await expect(header.getByTestId('page-art')).toHaveCount(0)
       expect(await heading.evaluate(h => h.getBoundingClientRect().height), item.to).toBeLessThanOrEqual(1)
       continue
     }
     await expect(heading).toBeVisible()
-    await expect(header.getByTestId('page-art')).toBeVisible()
-    // 插画背后的色块要真有颜色：标签色变量没输出时 fill 落空，只剩网点。
-    expect(await header.getByTestId('page-art').evaluate(svg => getComputedStyle(svg.querySelector('path')!).fill)).not.toBe('none')
-    arts.add((await header.getByTestId('page-art').getAttribute('data-art'))!)
   }
-  expect(arts.size).toBe(pages.length - workbench.size)
 })
 
 test('侧栏配置类分组默认收起，当前页所在组展开，点组名切换并记住', async ({ page }) => {
@@ -146,6 +139,7 @@ test('侧栏配置类分组默认收起，当前页所在组展开，点组名�
   await expect(settingsGroup).toHaveAttribute('aria-expanded', 'false')
   await expect(nav.getByRole('link', { name: '门店设置' })).toBeHidden()
   await expect(nav.getByRole('button', { name: '员工', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await expect(nav.getByRole('button', { name: '项目与卡', exact: true })).toHaveAttribute('aria-expanded', 'false')
 
   await settingsGroup.click()
   await expect(settingsGroup).toHaveAttribute('aria-expanded', 'true')
@@ -204,27 +198,13 @@ test('侧栏头部和顶栏在同一条水平线上，收起后彻底隐藏且�
   await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
 })
 
-test('问 AI 窄屏在顶栏、大屏在右下角，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
+test('问 AI 各种宽度都在顶栏、不压正文，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginOwner(page, '/cashier')
   await expect(page.getByRole('main')).toHaveCount(1)
   await expect(page.getByRole('main')).toContainText('收银')
   const fab = page.getByTestId('ai-fab')
   await expect(fab).toBeVisible()
-
-  // 滚到底后正文的下沿要在圆钮上沿之上，最后一个按钮才点得到。
-  async function clearOfFab(selector: string) {
-    await page.locator(selector).evaluate((el) => {
-      let node: HTMLElement | null = el
-      while (node) {
-        node.scrollTop = node.scrollHeight
-        node = node.parentElement
-      }
-    })
-    const fabBox = (await fab.boundingBox())!
-    const box = (await page.locator(selector).boundingBox())!
-    expect(box.y + box.height).toBeLessThanOrEqual(fabBox.y)
-  }
 
   const mobile = (await fab.boundingBox())!
   expect(mobile.y + mobile.height).toBeLessThanOrEqual((await page.getByRole('main').boundingBox())!.y)
@@ -242,12 +222,7 @@ test('问 AI 窄屏在顶栏、大屏在右下角，关闭后焦点回来；正�
   await expect(fab).toBeVisible()
   const desktop = (await fab.boundingBox())!
   expect(desktop.x + desktop.width).toBeGreaterThan(1024 - 48)
-  expect(desktop.y + desktop.height).toBeGreaterThan(768 - 48)
-  await clearOfFab('main')
-  await page.goto('/bookings')
-  await expect(fab).toBeVisible()
-  await expect(page.locator('[data-booking-grid] > div.min-w-max')).toBeVisible()
-  await clearOfFab('[data-booking-grid] > div.min-w-max')
+  expect(desktop.y + desktop.height).toBeLessThanOrEqual((await page.getByRole('main').boundingBox())!.y)
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()

@@ -69,7 +69,7 @@ describe('全站一种空状态', () => {
 
 describe('原有档位', () => {
   it('档外字号照旧拦', () => {
-    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在 6 档里（xs meta sm base figure title）')
+    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base figure title amount）')
   })
 })
 

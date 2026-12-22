@@ -2,10 +2,10 @@
 import type { components } from '~/utils/api'
 import { paymentLabel } from '~/utils/paymentLabels'
 
-// 日结（样稿 14）：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
+// 日结：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
 // 顶上一句结论，下面按收款方式对：系统记的、你点的、差，格子就在表里填；对不上的那行标出来，旁边「写个原因」跳到备注。
 // 有营业的日子「确认并封账」先存日结，再核对封账；没营业但填了实点或备注，先单独保存。
-definePageMeta({ permission: 'closing.daily', title: '日结', art: 'receipt' })
+definePageMeta({ permission: 'closing.daily', title: '日结' })
 
 type SystemFigures = components['schemas']['SystemFigures']
 type DayCloseDetail = components['schemas']['DayCloseDetail']

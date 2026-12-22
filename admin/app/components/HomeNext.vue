@@ -1,58 +1,22 @@
 <script setup lang="ts">
+import type { StoreDay } from '~/composables/useStoreDay'
 import type { components } from '~/utils/api'
 import { servingText } from '~/utils/staffFloor'
 
-// 首页的「接下来」（样稿 01）：一条竖着的时间线，只回答接下来两个小时。
-// 做完的收成一行，正在做的实心点，现在一条红线，两小时以后的也收成一行。
+// 首页的「接下来」：一条竖着的时间线，只回答接下来两个小时。
+// 做完的收成一行，正在做的实心点，现在一条酒红线，两小时以后的也收成一行。
 // 传 staffId 时只列这个人的（个人首页），不画做的人的头像。
-const props = defineProps<{ date: string, staffId?: string }>()
-// 正在做的单是哪位顾客，给「在店里」写「做王女士」。
-const emit = defineEmits<{ serving: [value: Record<string, string>] }>()
+const props = defineProps<{ date: string, staffId?: string, day: StoreDay }>()
 
 type Appointment = components['schemas']['Appointment']
-type Walkin = components['schemas']['WalkinOccupancyView']
-type Overview = components['schemas']['CustomerOverview']
-type Totals = components['schemas']['BusinessReport']['totals']
 
 const api = useApi()
 const { can } = useMe()
 const WINDOW = 2 * 60 * 60_000
+const { entries, walkIns, overviews, totals, loaded, failed, now, load } = props.day
 
-const entries = ref<Appointment[]>([])
-const walkIns = ref<Walkin[]>([])
-const overviews = ref<Record<string, Overview>>({})
-const totals = ref<Totals | null>(null)
 // 每位顾客最近一次写了配方的服务，一次打开只取一回。
 const formulas = ref<Record<string, { date: string, item: string, formula: string } | null>>({})
-const loaded = ref(false)
-const failed = ref('')
-const guard = useRequestGuard()
-const now = ref(Date.now())
-
-async function load() {
-  if (!props.date) return
-  const current = guard.next()
-  const body = props.staffId ? { from: props.date, to: props.date, staff_id: props.staffId } : { from: props.date, to: props.date }
-  const [list, overview, report] = await Promise.all([
-    api.POST('/api/ops/list_appointments', { body }),
-    can('customer.view') ? api.POST('/api/ops/list_customer_overview', { body: { segment: 'today', limit: 100 } }) : null,
-    !props.staffId && can('report.view') ? api.POST('/api/ops/get_business_report', { body: { from: props.date, to: props.date, granularity: 'day' } }) : null
-  ])
-  if (!current()) return
-  if (!list.data) {
-    // 拿过一次就留着旧的，一次失败不把整条时间线换成报错。
-    if (!loaded.value) failed.value = errorText(list.error)
-    return
-  }
-  failed.value = ''
-  entries.value = list.data.entries.filter(entry => entry.status !== 'cancelled')
-  walkIns.value = list.data.walk_ins.filter(walk => !props.staffId || walk.staff.id === props.staffId)
-  overviews.value = Object.fromEntries((overview?.data?.items ?? []).map(row => [row.customer.id, row]))
-  totals.value = report?.data?.totals ?? null
-  loaded.value = true
-  emit('serving', Object.fromEntries(entries.value.filter(entry => entry.order_id && entry.customer?.name).map(entry => [entry.order_id!, entry.customer!.name!])))
-  void loadFormulas()
-}
 
 // 正在取的顾客，下一分钟的刷新不再重发；取失败的不记，下一分钟再试。
 const fetching = new Set<string>()
@@ -69,30 +33,6 @@ async function loadFormulas() {
     formulas.value[id] = hit ? { date: hit.business_date, item: hit.item.name, formula: hit.record!.formula! } : null
   }))
 }
-
-watch(() => [props.date, props.staffId], load, { immediate: true })
-
-let timer: ReturnType<typeof setInterval> | undefined
-
-// 切回这个标签页时马上走钟、重取，不等下一个整分钟。
-function onVisible() {
-  if (document.visibilityState !== 'visible') return
-  now.value = Date.now()
-  void load()
-}
-
-onMounted(() => {
-  // 每分钟走一次钟，并重新取一次数据：前台平板常开，到店、开单要自己更新。
-  timer = setInterval(() => {
-    now.value = Date.now()
-    if (document.visibilityState === 'visible') void load()
-  }, 60_000)
-  document.addEventListener('visibilitychange', onVisible)
-})
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  document.removeEventListener('visibilitychange', onVisible)
-})
 
 function clock(value: string | number) {
   return storeTime(value)
@@ -199,7 +139,10 @@ const rows = computed<Row[]>(() => {
   return list
 })
 
-// 现在这条红线画在第一位还没开始的前面。
+// 每次读到新数据，给新出现的顾客补取配方。
+watch(entries, () => void loadFormulas(), { immediate: true })
+
+// 现在这条线画在第一位还没开始的前面。
 const nowIndex = computed(() => {
   const index = rows.value.findIndex(row => row.at > now.value)
   return index < 0 ? rows.value.length : index
@@ -301,7 +244,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
         <span class="time"><span class="sr-only">现在 </span><time :datetime="new Date(now).toISOString()">{{ clock(now) }}</time></span>
         <i aria-hidden="true" />
       </li>
-      <!-- 只剩「之前」「之后」时，现在这条红线下面明说两小时内是空的，并给轻量快捷入口，不让人对着一行「之前」猜。 -->
+      <!-- 只剩「之前」「之后」时，现在这条线下面明说两小时内是空的，并给轻量快捷入口，不让人对着一行「之前」猜。 -->
       <li v-if="!rows.length" class="row" data-testid="next-none">
         <span class="time" />
         <span class="rail"><i class="dot" /></span>
@@ -366,7 +309,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   box-shadow: inset 0 0 0 1px var(--ui-border-accented);
 }
 .dot-on {
-  background: var(--color-ink);
+  background: var(--color-wine);
   box-shadow: none;
 }
 .now {
@@ -374,11 +317,12 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   margin: -8px 0 8px;
 }
 .now .time {
-  color: var(--color-ink-red);
+  color: var(--color-wine);
+  font-weight: 600;
 }
 .now i {
   grid-column: 2 / 4;
   height: 1px;
-  background: var(--color-ink-red);
+  background: var(--color-wine);
 }
 </style>

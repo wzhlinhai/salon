@@ -1,7 +1,7 @@
 // 报表入口：有其中任一权限就能进，里面按每张报表各自的权限列出（发型师有 performance.view，只看得到员工业绩）。
 export const REPORT_PERMISSIONS = ['report.view', 'performance.view']
 
-// 导航项。permission 为空表示登录即可见。分组照原型 J 的侧栏；图标是 Notion 式灰色线条图标（Lucide），见 DESIGN.md 图标一节。
+// 导航项。permission 为空表示登录即可见。门店组是每天站着用的，一直展开；经营是店长每天看的；其余是偶尔配置的，默认收起（app.vue 的 FOLDED）。
 export const navItems: { label: string, icon: string, to: string, permission: string | string[], group: string }[] = [
   { label: '首页', icon: 'i-lucide-house', to: '/', permission: '', group: '门店' },
   { label: '收银', icon: 'i-lucide-receipt', to: '/cashier', permission: 'order.create', group: '门店' },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '项目与价格', description: '价格按员工级别分，没列的级别用标准价。', art: 'scissors' })
+definePageMeta({ permission: 'settings.manage', title: '项目与价格', description: '价格按员工级别分，没列的级别用标准价。' })
 type Item = components['schemas']['Item']
 type Level = components['schemas']['Level']
 type Position = components['schemas']['Position']
@@ -139,7 +139,7 @@ async function save() {
   })
 }
 
-// 名册（样稿 07）：页签是类别，按类别分组，类别按设置里的顺序，未归类放最后；停用的收在最底下一行。
+// 名册：页签是类别，按类别分组，类别按设置里的顺序，未归类放最后；停用的收在最底下一行。
 const tab = ref('all')
 const search = ref('')
 const showInactive = ref(false)
@@ -199,7 +199,7 @@ function itemMeta(item: Item) {
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
       <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
-    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-art="scissors" empty-title="还没有项目" @retry="load()">
+    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="还没有项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="没有找到这个项目" />
       <section v-for="group in groups" :key="group.key" :data-category="group.name">
         <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>

@@ -71,15 +71,15 @@ const menuItems = computed(() => {
     <button
       type="button"
       data-testid="personal-menu"
-      class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-default hover:bg-hover"
+      class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-rail-text hover:bg-rail-hover focus-visible:outline-white"
       :aria-label="me?.staff.name || '个人菜单'"
     >
-      <span class="grid size-[26px] shrink-0 place-items-center rounded-full bg-tag-gray text-xs font-semibold" aria-hidden="true">{{ me?.staff.name.slice(0, 1) }}</span>
+      <span class="grid size-[26px] shrink-0 place-items-center rounded-full bg-rail-on text-xs font-semibold text-white" aria-hidden="true">{{ me?.staff.name.slice(0, 1) }}</span>
       <span class="min-w-0 leading-tight">
         <span class="block truncate">{{ me?.staff.name }}</span>
-        <small v-if="roleLine" class="block truncate text-xs text-muted">{{ roleLine }}</small>
+        <small v-if="roleLine" class="block truncate text-xs text-rail-muted">{{ roleLine }}</small>
       </span>
-      <UIcon name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
+      <UIcon name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-rail-muted" aria-hidden="true" />
     </button>
   </UDropdownMenu>
 

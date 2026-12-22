@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 
 // 单据（设计审查 P1-12）：按营业日查已结和已撤的单。能不能换人、撤单直接读后端算好的 actions，
 // 页面不再复刻权限窗口或封账规则。封了账的营业日不能撤单，但换服务人员的冲回和改记记在今天。
-definePageMeta({ permission: 'order.create', title: '单据', art: 'spike' })
+definePageMeta({ permission: 'order.create', title: '单据' })
 
 type Order = components['schemas']['Order']
 type Status = 'all' | 'paid' | 'voided'
@@ -143,7 +143,7 @@ const emptyTitle = computed(() => {
   <div class="space-y-4">
     <LoadError v-if="todayFailed" title="营业日没读出来" :hint="todayFailed" @retry="start" />
     <template v-else-if="date">
-      <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、宋体大日期，后面日期框；再后面是看哪种单。 -->
+      <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期，后面日期框；再后面是看哪种单。 -->
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex items-center gap-1">
           <UButton color="neutral" variant="outline" size="sm" :disabled="date === today" @click="date = today">今天</UButton>

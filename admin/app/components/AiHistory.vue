@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 
 type Summary = components['schemas']['ConversationSummary']
 
-// AI 面板标题处的历史对话（照 Notion AI 的历史下拉）：搜索、按今天 / 近 7 天 / 更早分组，
+// AI 面板标题处的历史对话：搜索、按今天 / 近 7 天 / 更早分组，
 // 悬停一行可归档；底下进「已归档的对话」，那里可以取消归档。只列本人的对话（服务端按本人过滤）。
 const api = useApi()
 const toast = useToast()
@@ -15,7 +15,7 @@ const { busy: loading } = list
 const open = ref(false)
 const archived = ref(false)
 const query = ref('')
-// 搜索平时只是右上角一个放大镜（照 Notion），点了才换成输入框。
+// 搜索平时只是右上角一个放大镜，点了才换成输入框。
 const searching = ref(false)
 const items = ref<Summary[]>([])
 const loadError = ref('')
