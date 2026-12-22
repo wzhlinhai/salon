@@ -101,8 +101,9 @@ func insertExportTies(t *testing.T, f *fixture, cardID uuid.UUID) {
 			t.Fatal(err)
 		}
 	}
+	// 触发器拿时间最新的那行（开卡后余额 5.00）核对前值，所以补插的两行旧流水前值都是 5。
 	for i, id := range []string{"00000000-0000-0000-0000-000000000011", "00000000-0000-0000-0000-000000000012"} {
-		if _, err := f.Pool.Exec(ctx, "INSERT INTO card_ledger (id,tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,at,actor_id) VALUES ($1,$2,$3,$4,'adjust',0,$5,$5,0,0,0,'2025-12-31','2025-12-31T12:00:00Z',$6)", uuid.MustParse(id), f.Res.TenantID, f.Res.StoreID, cardID, i+1, f.Res.OwnerID); err != nil {
+		if _, err := f.Pool.Exec(ctx, "INSERT INTO card_ledger (id,tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,at,actor_id) VALUES ($1,$2,$3,$4,'adjust',5,$5::numeric,5+$5::numeric,0,0,0,'2025-12-31','2025-12-31T12:00:00Z',$6)", uuid.MustParse(id), f.Res.TenantID, f.Res.StoreID, cardID, i+1, f.Res.OwnerID); err != nil {
 			t.Fatal(err)
 		}
 	}
