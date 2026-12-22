@@ -92,13 +92,13 @@ const (
 	defaultHTTPGraceTimeout    = 15 * time.Second
 	metricsShutdownTimeout     = 5 * time.Second
 	traceFlushTimeout          = 5 * time.Second
-	metricsAddrEnv           = "METRICS_ADDR"
-	shutdownTimeoutEnv       = "SHUTDOWN_TIMEOUT"
-	shutdownDrainDelayEnv    = "SHUTDOWN_DRAIN_DELAY"
-	devModeEnv               = "DEV_MODE"
-	wechatFakeEnv            = "WECHAT_FAKE"
-	groupbuyFakePlatformsEnv = "GROUPBUY_FAKE_PLATFORMS"
-	browserSocketEnv         = "BROWSER_SOCKET"
+	metricsAddrEnv             = "METRICS_ADDR"
+	shutdownTimeoutEnv         = "SHUTDOWN_TIMEOUT"
+	shutdownDrainDelayEnv      = "SHUTDOWN_DRAIN_DELAY"
+	devModeEnv                 = "DEV_MODE"
+	wechatFakeEnv              = "WECHAT_FAKE"
+	groupbuyFakePlatformsEnv   = "GROUPBUY_FAKE_PLATFORMS"
+	browserSocketEnv           = "BROWSER_SOCKET"
 )
 
 func main() {
@@ -512,18 +512,18 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 
 // lifecycleConfig 描述 HTTP 服务和后台循环的协调启停配置。
 type lifecycleConfig struct {
-	StartConfig     echo.StartConfig
-	Handler         http.Handler
-	MetricsServer   *http.Server
-	MetricsListener net.Listener
-	Ready           *atomic.Bool
+	StartConfig         echo.StartConfig
+	Handler             http.Handler
+	MetricsServer       *http.Server
+	MetricsListener     net.Listener
+	Ready               *atomic.Bool
 	DrainDelay          time.Duration
 	ShutdownTimeout     time.Duration
 	TotalShutdownBudget time.Duration
 	Loops               []func(ctx context.Context)
-	DrainOnlineEval func(ctx context.Context) error
-	FlushTrace      func(ctx context.Context) error
-	ClosePool       func()
+	DrainOnlineEval     func(ctx context.Context) error
+	FlushTrace          func(ctx context.Context) error
+	ClosePool           func()
 }
 
 // newMetricsServer 构造只挂载内部 GET /metrics 的独立 HTTP 服务，绝不复用公网 Echo 路由。

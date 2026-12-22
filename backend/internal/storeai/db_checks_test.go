@@ -198,12 +198,8 @@ func TestOutboxParentColumnNotUpdatable(t *testing.T) {
 
 func TestClassifierChecksNotUpdatable(t *testing.T) {
 	shop := open(t)
-	for _, sql := range []string{
-		"UPDATE ai_classifier_checks SET decision='allow'",
-		"DELETE FROM ai_classifier_checks",
-	} {
-		expectTenantSQLError(t, shop, "42501", sql)
-	}
+	// 判定记录不能改；删除只留给到期清理（00122）。
+	expectTenantSQLError(t, shop, "42501", "UPDATE ai_classifier_checks SET decision='allow'")
 }
 
 func TestDigestOutboxChecks(t *testing.T) {

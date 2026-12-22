@@ -335,11 +335,11 @@ type OnlineEvaluator struct {
 	logger     *slog.Logger
 	randFloat  func() float64
 
-	queue     chan OnlineEvalJob
-	startOnce sync.Once
-	mu        sync.RWMutex
-	closed    bool
-	wg        sync.WaitGroup
+	queue         chan OnlineEvalJob
+	startOnce     sync.Once
+	mu            sync.RWMutex
+	closed        bool
+	wg            sync.WaitGroup
 	dropped       atomic.Int64
 	enqueued      atomic.Int64
 	processed     atomic.Int64

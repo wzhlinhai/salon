@@ -112,6 +112,8 @@ if [ -z "${AI_API_KEY:-}" ] && [ -s "$AI_KEY_FILE" ]; then
   export AI_API_KEY
   export AI_BASE_URL="${AI_BASE_URL:-https://api.commandcode.ai/provider/v1}"
   export AI_MODEL="${AI_MODEL:-deepseek/deepseek-v4.1-flash}"
+  # 没配单价后端会拒绝启动。默认值与 deploy/.env.example 相同，只用于花费估算；换模型时一起设。
+  export AI_MODEL_PRICES="${AI_MODEL_PRICES:-deepseek/deepseek-v4.1-flash=1,0.02,2}"
 fi
 
 mkdir -p "$STATE"
@@ -414,10 +416,12 @@ up() {
     browser_socket="$BROWSER_DIR/sock/browser.sock"
     if [ -x "$BROWSER_DIR/merchant/fakemerchant" ]; then platform_login_url="http://merchant.test:8080/login"; fi
   fi
+  # 登录按来源地址限流，默认每分钟 60 次；e2e 全部从本机登录，会被挡成 429，所以本地放宽。账号锁定不受影响。
   JWT_SECRET=dev-secret-dev-secret-dev-secret-0123 HTTP_ADDR=$BACKEND_ADDR \
     BROWSER_SOCKET="$browser_socket" PLATFORM_CONN_KEY="${PLATFORM_CONN_KEY:-ZGV2LW9ubHktcGxhdGZvcm0tY29ubi1rZXktMDEyMzQ=}" \
     PLATFORM_LOGIN_URL_MEITUAN="$platform_login_url" PLATFORM_LOGIN_URL_DIANPING="$platform_login_url" \
     GROUPBUY_FAKE_PLATFORMS=meituan,douyin WECHAT_FAKE=1 PAYROLL_AUTO_LOCK=off \
+    LOGIN_RATE_LIMIT_MAX="${LOGIN_RATE_LIMIT_MAX:-6000}" \
     DEV_MODE=1 DEV_CLOCK_START="${DEV_CLOCK_START:-}" DEV_CLOCK_SPEED="${DEV_CLOCK_SPEED:-}" \
     OTEL_EXPORTER_OTLP_ENDPOINT="${otlp_endpoint:-${OTEL_EXPORTER_OTLP_ENDPOINT:-}}" \
     AI_MCP_SERVERS="${mcp_servers:-${AI_MCP_SERVERS:-}}" ANALYSIS_SOCKET="${analysis_socket:-${ANALYSIS_SOCKET:-}}" \

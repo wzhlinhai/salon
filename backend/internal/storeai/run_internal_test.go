@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 func TestToolErrorMessages(t *testing.T) {
@@ -44,6 +45,12 @@ func TestToolErrorMessages(t *testing.T) {
 	}
 }
 
+func TestMemoryRuleErrorPathDenied(t *testing.T) {
+	if err := memoryRuleError(ErrMemoryPathDenied); err == nil || err.Error() != "当前写入方式不允许修改这个记忆路径" {
+		t.Fatalf("path denied = %v", err)
+	}
+}
+
 func TestToolSubjectValidation(t *testing.T) {
 	if _, err := toolSubject("", uuid.Nil); err == nil || err.Error() != "对象要同时给出类别和编号" {
 		t.Fatalf("empty subject = %v", err)
@@ -57,7 +64,9 @@ func TestExecuteValidationMessages(t *testing.T) {
 	ctx := context.Background()
 	id := uuid.New()
 	registry := &ops.Registry{}
-	store := &runContext{runner: &Runner{Registry: registry}, kind: RunStore}
+	store := &runContext{runner: &Runner{Registry: registry}, kind: RunStore, rules: settings.DefaultRules()}
+	// 校验都在碰库之前，事务里给空的查询对象就够；真去查库会直接崩出来。
+	store.in.Tx = func(_ context.Context, fn func(*dbgen.Queries) error) error { return fn(nil) }
 	employee := &runContext{runner: &Runner{Registry: registry}, kind: RunEmployee}
 	digesting := &runContext{runner: &Runner{Registry: registry}, kind: RunDigest, digest: &DigestContent{Key: DigestDaily, Tier: "daily"}}
 	cases := []struct {

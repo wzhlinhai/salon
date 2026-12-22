@@ -572,7 +572,7 @@ func TestDraftConfirmedByAnotherStaffReachesDrafter(t *testing.T) {
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload["draft_id"] != draftID.String() || payload["outcome"] != "confirmed" || payload["reason"] != "" {
+	if payload["draft_id"] != draftID.String() || payload["outcome"] != "confirmed" || payload["reason"] != nil {
 		t.Fatalf("payload = %v", payload)
 	}
 	if got := resolvedEvents(t, shop, shop.Res.OwnerID); len(got) != 0 {
