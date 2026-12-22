@@ -3,7 +3,7 @@ import { MAX_MESSAGE } from '~/composables/useAiChat'
 import { fieldQuestion } from '~/utils/fillCard'
 import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 
-// 右侧滑出的「问 AI」（样稿 24）：照 Notion AI，人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
+// 右侧滑出的「问 AI」：人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
@@ -13,7 +13,7 @@ const rewindLabel = '撤回这条及之后的消息，不撤销更改'
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 
-// 还没说话时按当前页面上下文和本人权限出快捷入口（照 Notion AI 面板的入口列表）。
+// 还没说话时按当前页面上下文和本人权限出快捷入口。
 // 要起草的（开单、预约、充值）点了先把开头填进输入框，上面一行提示要说什么，人补完再发；只是问数的直接发。
 const quick = computed<QuickStarter[]>(() => contextualStarters(currentPageContext(), route.path, can))
 const starter = ref<QuickStarter | null>(null)
@@ -101,9 +101,9 @@ function toggleExpanded() {
 
 // 全屏时内容区不铺满，居中一栏，读起来不累。
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
-// 全屏又还没说话时照 Notion AI 首页：形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
+// 全屏又还没说话时，形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
-// 输入卡和对话之间不画线（Notion 的输入卡自己浮在页面上）；非全屏时用带柔暗遮罩的浮起白纸，避免无边直压切开正文。
+// 输入卡和对话之间不画线；非全屏时用带柔暗遮罩的浮起白纸，避免无边直压切开正文。
 const ui = computed(() => ({
   overlay: expanded.value ? 'bg-scrim' : 'bg-scrim/40',
   content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md sm:inset-y-3 sm:right-3 sm:h-auto sm:rounded-card shadow-lift ring-0'} divide-y-0`,
@@ -131,7 +131,7 @@ function entryKey(entry: (typeof entries.value)[number]) {
   return uid
 }
 
-// AI 回话下面的复制按钮（照 Notion AI）：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
+// AI 回话下面的复制按钮：复制整段话，按钮变成勾一会儿再变回来。剪贴板用不了（非安全来源等）就什么也不做。
 const copied = ref<string | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -248,7 +248,7 @@ watch(sending, (now, prev) => {
               <p class="text-sm text-muted text-balance">{{ intro }}</p>
             </div>
           </div>
-          <!-- 侧栏还没说话时照 Notion 的 AI 面板：形象和一句招呼落在底部，挨着输入框。 -->
+          <!-- 侧栏还没说话时，形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
             <span class="grid size-16 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-11" /></span>
             <p class="text-base font-semibold text-highlighted">店里的事，跟我说。</p>
@@ -264,7 +264,7 @@ watch(sending, (now, prev) => {
             </ul>
           </div>
           <div v-for="(entry, index) in entries" :key="entryKey(entry)" :data-role="entry.role" data-testid="ai-entry">
-            <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回（照 Notion AI），平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
+            <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回，平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
             <div v-if="entry.role === 'user'" class="group flex flex-col items-end gap-1">
               <div class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
                 <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
@@ -370,7 +370,7 @@ watch(sending, (now, prev) => {
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
-        <!-- 输入卡（照 Notion AI）：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->
+        <!-- 输入卡：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
         <div class="rounded-card bg-default shadow-paper transition-shadow focus-within:shadow-lift" data-testid="ai-composer">
           <UTextarea

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 报表走势图（DESIGN.md 图表）：原生 SVG 折线看走势，零图表库依赖。比大小、看构成用 ReportRank、ReportMix。
-// 规则照 dataviz：一根数值轴；系列色按染发色卡 --color-dye-1… 顺序取；两个以上系列才有图例；线 2px；
+// 规则照 dataviz：一根数值轴；系列色按图表色 --color-chart-1… 顺序取；两个以上系列才有图例；线 2px；
 // 网格细实线；悬停/轻触一条竖线，提示框列出这一格所有系列，数在前、名在后。
 // 图只是看个走势，每张图下面都有明细表，数字以表为准，读屏也读表。
 const props = withDefaults(defineProps<{
@@ -15,8 +15,8 @@ const size = ref({ width: 640, height: 224 })
 const activeIndex = ref<number | null>(null)
 let observer: ResizeObserver | null = null
 
-const DYE_VARS = [1, 2, 3, 4, 5].map(i => `var(--color-dye-${i})`)
-const seriesColor = (index: number) => DYE_VARS[index % DYE_VARS.length]!
+const CHART_VARS = [1, 2, 3, 4, 5].map(i => `var(--color-chart-${i})`)
+const seriesColor = (index: number) => CHART_VARS[index % CHART_VARS.length]!
 
 function textWidth(text: string) {
   let width = 0

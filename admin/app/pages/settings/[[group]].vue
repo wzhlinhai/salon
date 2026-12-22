@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingIntegerError, settingSections, settingValueText } from '~/utils/settingsPages'
 
-definePageMeta({ title: '门店设置', description: '修改从选定的日期开始执行，之前的业务和已经下的单不受影响。', art: 'sign' })
+definePageMeta({ title: '门店设置', description: '修改从选定的日期开始执行，之前的业务和已经下的单不受影响。' })
 
 // 所有员工都能查看设置和系统默认做法；修改需要门店设置权限，以后端检查为准。
 type Setting = components['schemas']['Setting']
@@ -39,7 +39,7 @@ async function load() {
 
 onMounted(load)
 
-// 分组目录（照 Notion 设置）：左边一列分组，右边一次只看一组；地址带组，`/settings/ai` 能直接链过去。
+// 分组目录：左边一列分组，右边一次只看一组；地址带组，`/settings/ai` 能直接链过去。
 // 分组和顺序由后端目录给；门店名在最前，顾客来源和修改记录在后（修改记录只给能看的人）。
 const sections = computed(() => settingSections(groups.value, can('audit_log.view'), can('platform.browse'), can('report.view')))
 const wanted = computed(() => {
@@ -246,7 +246,7 @@ async function saveRatios() {
   )
 }
 
-// 门店名：侧栏顶上显示的就是它（app.vue 读的同一份状态）。
+// 门店名：顶条右边显示的就是它（app.vue 读的同一份状态）。
 const storeName = useState('store-name', () => '')
 const renameForm = useModalForm()
 const { open: renameOpen, saving: renaming } = renameForm
@@ -306,7 +306,7 @@ async function saveSource(source: components['schemas']['CustomerSource']) {
 onMounted(loadSources)
 </script>
 
-<!-- 照 Notion 设置：左边一列分组目录（上面是搜索框），右边一次一组属性行（样稿 16）；窄屏目录变成顶上一行横向滚动的分组标签。 -->
+<!-- 左边一列分组目录（上面是搜索框），右边一次一组属性行；窄屏目录变成顶上一行横向滚动的分组标签。 -->
 <template>
   <div>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
@@ -368,7 +368,7 @@ onMounted(loadSources)
             <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
               <div class="min-w-0 flex-1 basis-full md:basis-0">
                 <p class="font-medium">门店名</p>
-                <p class="text-meta text-muted">显示在侧栏顶上和小票上，改了立即生效</p>
+                <p class="text-meta text-muted">显示在右上角和小票上，改了立即生效</p>
               </div>
               <p class="flex-1 md:w-64 md:flex-none md:text-right">{{ storeName }}</p>
               <div v-if="can('settings.manage')" class="flex w-14 justify-end">
@@ -409,12 +409,12 @@ onMounted(loadSources)
             <EmptyState v-if="!changes.items.value.length" title="还没有修改过设置" />
             <table v-else class="data-table">
               <thead class="text-left">
-                <tr><th scope="col">时间</th><th scope="col">修改人</th><th scope="col">设置</th><th scope="col">改前</th><th scope="col">改后</th><th scope="col">生效日期</th></tr>
+                <tr><th scope="col">时间</th><th scope="col" class="whitespace-nowrap">修改人</th><th scope="col">设置</th><th scope="col">改前</th><th scope="col">改后</th><th scope="col">生效日期</th></tr>
               </thead>
               <tbody>
                 <tr v-for="c in changes.items.value" :key="c.id">
                   <td class="tabular-nums whitespace-nowrap">{{ storeDateTimeCell(c.changed_at) }}</td>
-                  <td>{{ c.changed_by.name }}</td>
+                  <td class="whitespace-nowrap">{{ c.changed_by.name }}</td>
                   <td>{{ c.label }}</td>
                   <td>{{ settingValueText(settingOf(c.key), c.old_value) }}{{ c.old_is_default ? '（默认）' : '' }}</td>
                   <td>{{ settingValueText(settingOf(c.key), c.value) }}{{ c.is_default ? '（恢复默认）' : '' }}</td>

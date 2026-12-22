@@ -282,14 +282,21 @@ func TestAIToolCallsDBIsolationAppendOnlyAndAggregations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 验证 salon_app 只能 SELECT/INSERT（append-only），UPDATE 和 DELETE 必须被 PostgreSQL 拒绝。
+	// 验证 salon_app 不能改已写的调用记录；迁移 00122 起可以删（留存清理要用），但只删得到本租户的行。
 	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
 	if _, err := tx.Exec(ctx, `UPDATE ai_tool_calls SET ok = false WHERE store_id = $1`, shop.Res.StoreID); err == nil {
 		t.Fatal("salon_app must not have UPDATE permission on ai_tool_calls")
 	}
 	tx2 := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
-	if _, err := tx2.Exec(ctx, `DELETE FROM ai_tool_calls WHERE store_id = $1`, shop.Res.StoreID); err == nil {
-		t.Fatal("salon_app must not have DELETE permission on ai_tool_calls")
+	if tag, err := tx2.Exec(ctx, `DELETE FROM ai_tool_calls WHERE store_id <> $1`, shop.Res.StoreID); err != nil || tag.RowsAffected() != 0 {
+		t.Fatalf("delete other tenants' ai_tool_calls = %d rows, %v; want 0 rows, nil", tag.RowsAffected(), err)
+	}
+	if tag, err := tx2.Exec(ctx, `DELETE FROM ai_tool_calls WHERE store_id = $1`, shop.Res.StoreID); err != nil || tag.RowsAffected() != 4 {
+		t.Fatalf("delete own ai_tool_calls = %d rows, %v; want 4 rows, nil", tag.RowsAffected(), err)
+	}
+	// 成功的删除占着表锁，先回滚，下面的迁移回滚才拿得到表。
+	if err := tx2.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	// 验证迁移 00112 可干净回滚。

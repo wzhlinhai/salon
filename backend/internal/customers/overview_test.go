@@ -206,7 +206,7 @@ VALUES ($1,$2,$3,99,$4,false,$5)`, f.Res.TenantID, f.foreign, idOf(oneLine["id"]
 	f.exec(`INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id,at)
 VALUES ($1,$2,$3,'recharge',500,100,600,50,20,70,$4,$5,clock_timestamp()+interval '1 hour')`, f.Res.TenantID, f.Res.StoreID, storedCard, day(0), f.Res.OwnerID)
 	f.exec(`INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id,at)
-VALUES ($1,$2,$3,'recharge',9999,0,9999,9999,0,9999,$4,$5,clock_timestamp()+interval '2 hours')`, f.Res.TenantID, f.foreign, storedCard, day(0), f.Res.OwnerID)
+VALUES ($1,$2,$3,'recharge',600,9399,9999,70,9929,9999,$4,$5,clock_timestamp()+interval '2 hours')`, f.Res.TenantID, f.foreign, storedCard, day(0), f.Res.OwnerID)
 	// 别店发行的卡不属于本店余额。
 	f.exec(`WITH c AS (
   INSERT INTO cards (tenant_id,store_id,customer_id,card_type_id,opened_at,created_by)

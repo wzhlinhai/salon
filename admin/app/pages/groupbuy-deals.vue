@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '团购商品', art: 'phone' })
+definePageMeta({ permission: 'settings.manage', title: '团购商品' })
 
 type Deal = components['schemas']['Deal']
 type Item = components['schemas']['Item']
@@ -72,7 +72,7 @@ async function save() {
     </PageActions>
     <p class="text-sm text-muted">平台购买价用于和平台月结账对账；门店标价取所对应项目的标准价。平台创建后不能修改。</p>
     <div class="overflow-x-auto">
-      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-art="receipt" empty-title="还没有团购商品" @retry="load()">
+      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="还没有团购商品" @retry="load()">
         <div
           v-for="deal in deals"
           :key="deal.id"

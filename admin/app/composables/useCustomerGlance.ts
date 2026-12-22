@@ -2,7 +2,7 @@ import type { components } from '~/utils/api'
 
 type Customer = components['schemas']['Customer']
 
-// 一眼看清一位顾客（样稿 26 顾客小卡片、收银台顾客头）：上次哪天谁做的、做成什么样、配方，卡里还剩多少。
+// 一眼看清一位顾客（顾客小卡片、收银台顾客头）：上次哪天谁做的、做成什么样、配方，卡里还剩多少。
 // 完整的去档案页看，这里只取三样：顾客、最近 10 条服务记录、卡。没有 customer.view 时什么都不取。
 export interface CustomerGlance {
   customer: Customer

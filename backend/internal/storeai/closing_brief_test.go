@@ -82,7 +82,8 @@ func TestClosingBriefVoidCount(t *testing.T) {
 func insertDigestUnrecordedCardSale(t *testing.T, shop *optest.Shop, cardID uuid.UUID, day string, amount string) {
 	t.Helper()
 	dbtest.ExecTenant(t, shop.Pool, shop.Res.TenantID, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id)
-		VALUES ($1,$2,$3,'open',0,$4,$4,0,0,0,$5,$6)`,
+		SELECT $1::uuid,$2::uuid,$3::uuid,'open',l.principal_after,$4::numeric,l.principal_after+$4::numeric,l.bonus_after,0,l.bonus_after,$5::date,$6::uuid
+		FROM card_ledger l WHERE l.card_id=$3::uuid ORDER BY l.at DESC, l.id DESC LIMIT 1`,
 		shop.Res.TenantID, shop.Res.StoreID, cardID, amount, day, shop.Res.OwnerID)
 }
 

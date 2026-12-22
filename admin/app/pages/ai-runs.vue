@@ -6,7 +6,7 @@ import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runCostText, runEventLa
 // AI 运行记录（工单 #462）：门店 AI 和本人的 AI 每次被事情叫起来做了什么。
 // 列表一行一次运行：为了什么事、现在什么状态、出没出错、计划做到哪；点开从右侧滑出这一次的经过。
 // 范围规则同 AI 记忆：门店的只有老板能看，「我的」只有本人能看。员工和 AI 的对话在对话页看，不在这里。
-definePageMeta({ title: 'AI 运行记录', width: 'narrow', art: 'bell' })
+definePageMeta({ title: 'AI 运行记录', width: 'narrow' })
 
 type Schema = components['schemas']
 type Run = Schema['AIRun']

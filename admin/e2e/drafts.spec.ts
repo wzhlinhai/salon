@@ -40,7 +40,7 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   const nav = page.getByTestId('inbox-nav')
   await expect(nav.getByTestId('inbox-count')).toHaveText(`${before} 件要处理`)
 
-  await nav.getByText('待处理').click()
+  await nav.click()
   await expect(page).toHaveURL(/\/inbox$/)
   const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
   await expect(row.getByTestId('draft-initiator')).toHaveText('王老板')
@@ -640,7 +640,8 @@ test('撤回和修改自己说的话：撤回删掉这句和之后的；删空�
   await expect(panel.getByTestId('ai-history-trigger')).toHaveText('新的 AI 对话')
   await sayToAi(page, '第一句改了')
   await expect(panel.getByText('回3')).toBeVisible()
-  expect(bodies[2]).toEqual({ content: '第一句改了' })
+  // 在「今天」说的话带着这页和营业日，但不带旧对话编号。
+  expect(bodies[2]).toEqual({ content: '第一句改了', context: { page: '今天', date: expect.any(String) } })
 })
 
 test('没发成的话只能复制，不能撤回和修改', async ({ page }) => {

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import type { StaffStatus } from '~/utils/staffFloor'
 
-// 首页的「在店里」（样稿 01）：轮牌队列里今天来了的人，按轮牌顺序一人一行，右边写他现在在干什么。
+// 首页的「在店里」：轮牌队列里今天来了的人，按轮牌顺序一人一行，右边写他现在在干什么。
 // 右边那句用在岗状态（get_staff_floor，见 utils/staffFloor.ts）：轮到谁只认后端（轮牌视图的 next_staff_id），
 // 有约占着的人会被跳过；有挂单的写「服务中·做谁·至几点」。传 staffId 时取这个人所在的队列，并标出「我」。
 // 没有启用的队列（或这个人不在任何队列里）就整块不显示。

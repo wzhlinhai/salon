@@ -8,7 +8,7 @@ const ownerPages = ['/cashier', ...managementPages]
 
 test('老板看到全部页面', async ({ page }) => {
   await loginOwner(page)
-  expect(await navLabels(page)).toEqual(['首页', '收银', '单据', '预约', '轮牌', '顾客', '日结', '售后', '报表', '团购对账', '员工', '考勤', '工资表', '提成规则', '级别与岗位', '项目与价格', '卡类型', '团购商品', '角色与权限', '门店设置', 'AI 记忆', 'AI 运行记录'])
+  expect(await navLabels(page)).toEqual(['今天', '收银', '预约', '轮牌', '单据', '顾客', '报表', '日结', '售后', '团购对账', '考勤', '工资表', '项目与价格', '卡类型', '团购商品', '员工', '提成规则', '级别与岗位', '角色与权限', '门店设置', 'AI 记忆', 'AI 运行记录'])
   for (const path of ownerPages) {
     await page.goto(path)
     await expect(page).toHaveURL(path)
@@ -17,7 +17,7 @@ test('老板看到全部页面', async ({ page }) => {
 
 test('发型师能进收银开单，直接访问管理页面被挡住', async ({ page }) => {
   await loginRole(page, '发型师')
-  expect(await navLabels(page)).toEqual(['首页', '收银', '单据', '预约', '轮牌', '顾客', '报表', '门店设置', 'AI 记忆', 'AI 运行记录'])
+  expect(await navLabels(page)).toEqual(['今天', '收银', '预约', '轮牌', '单据', '顾客', '报表', '门店设置', 'AI 记忆', 'AI 运行记录'])
   for (const path of managementPages) {
     await page.goto(path)
     await expect(page).toHaveURL('/forbidden')
@@ -28,14 +28,14 @@ test('发型师能进收银开单，直接访问管理页面被挡住', async ({
 
 test('助理没有开单权限，进不了收银', async ({ page }) => {
   await loginRole(page, '助理')
-  expect(await navLabels(page)).toEqual(['首页', '轮牌', '顾客', '报表', '门店设置', 'AI 记忆', 'AI 运行记录'])
+  expect(await navLabels(page)).toEqual(['今天', '轮牌', '顾客', '报表', '门店设置', 'AI 记忆', 'AI 运行记录'])
   await page.goto('/cashier')
   await expect(page).toHaveURL('/forbidden')
 })
 
 test('店长看到员工页面，看不到角色与权限', async ({ page }) => {
   await loginRole(page, '店长')
-  expect(await navLabels(page)).toEqual(['首页', '收银', '单据', '预约', '轮牌', '顾客', '日结', '售后', '报表', '团购对账', '员工', '考勤', '工资表', '级别与岗位', '门店设置', 'AI 记忆', 'AI 运行记录'])
+  expect(await navLabels(page)).toEqual(['今天', '收银', '预约', '轮牌', '单据', '顾客', '报表', '日结', '售后', '团购对账', '考勤', '工资表', '员工', '级别与岗位', '门店设置', 'AI 记忆', 'AI 运行记录'])
   await page.goto('/roles')
   await expect(page).toHaveURL('/forbidden')
 })

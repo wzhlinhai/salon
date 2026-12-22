@@ -5,7 +5,7 @@ import { reminderLatest, reminderUnread } from '~/utils/inbox'
 
 // 首页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；
 // 一条一张浅灰小卡，最多 5 条，点开到待处理页。非高风险草稿支持安静的行内一键确认，未读提醒支持行内标已读。
-// 标题旁的数和侧栏同一口径（不含等别人确认的）。都没有时整块不出。
+// 标题旁的数和底栏同一口径（不含等别人确认的）。都没有时整块不出。
 const { groups } = useInbox()
 const { staffName } = useDrafts()
 const { marking, markRead } = useMyReminders()

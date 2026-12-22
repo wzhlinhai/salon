@@ -59,19 +59,10 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   if (!output) return
   mkdirSync(output, { recursive: true })
 
-  async function waitForSidebarIcons() {
-    const toggle = page.getByTestId('sidebar-collapse')
-    await expect(toggle).toBeVisible()
-    if ((await toggle.getAttribute('aria-label')) === '展开侧栏') return
-    const links = page.locator('[data-testid="sidebar-nav"] a')
-    await expect(links.first().locator('svg')).toBeVisible()
-    await expect.poll(() => links.evaluateAll(rows => rows.every(row => !!row.querySelector('svg')))).toBe(true)
-  }
-
   async function shot(name: string) {
     for (const size of sizes) {
       await page.setViewportSize(size)
-      await waitForSidebarIcons()
+      await expect(page.getByTestId('area-nav')).toBeVisible()
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await page.screenshot({ path: join(output!, `${name}-${size.width}x${size.height}.png`) })
     }
@@ -102,16 +93,10 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
 
   await page.setViewportSize(sizes[0]!)
   await login(page, owner.account, owner.password)
-  await expect(page.getByTestId('next-done')).toHaveText(/¥[1-9]/)
+  await expect(page.getByTestId('day-canvas')).toBeVisible()
+  await expect(page.getByTestId('home-today')).toHaveText(/¥[1-9]/)
   await expect(page.getByTestId('personal-menu')).toContainText('王老板')
   await shot('home-owner')
-
-  await page.setViewportSize(sizes[0]!)
-  await page.getByTestId('sidebar-collapse').click()
-  await expect(page.getByTestId('sidebar-collapse')).toHaveAttribute('aria-label', '展开侧栏')
-  await shot('sidebar-collapsed')
-  await page.setViewportSize(sizes[0]!)
-  await page.getByTestId('sidebar-collapse').click()
 
   await page.setViewportSize(sizes[0]!)
   await page.keyboard.press('Control+k')
@@ -131,8 +116,8 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   await shot('customers')
 
   for (const [role, name, shotName, ready, withCashier] of [
-    [manager, '周店长', 'home-manager', 'next-done', null],
-    [front, '小林', 'home-front', 'home-next', 'cashier-front'],
+    [manager, '周店长', 'home-manager', 'day-canvas', null],
+    [front, '小林', 'home-front', 'day-canvas', 'cashier-front'],
     [stylist, '阿杰', 'home-stylist', 'home-punch', 'cashier-stylist']
   ] as const) {
     await page.setViewportSize(sizes[0]!)

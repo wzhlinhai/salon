@@ -90,7 +90,7 @@ const mix = computed(() => {
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" art="chart" title="这段时间没有做过项目" />
+        <EmptyState v-if="!rows.length" title="这段时间没有做过项目" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="item-table">
             <thead class="border-b border-default text-sm text-muted">

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { RED_LINES, groupPermissions, limitText, roleSentence } from '~/utils/roles'
 
-definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。', art: 'key' })
+definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。' })
 
 type Role = components['schemas']['Role']
 type Def = components['schemas']['Def']
@@ -222,7 +222,7 @@ async function save() {
   })
 }
 
-// 删角色先确认（样稿 21 危险确认）：入口在编辑侧滑底部左边，平时页面上不放删除。
+// 删角色先确认（危险确认）：入口在编辑侧滑底部左边，平时页面上不放删除。
 const removeAction = useGuardedAction()
 const { key: removingId } = removeAction
 const removeTarget = ref<Role | null>(null)
@@ -269,7 +269,7 @@ async function confirmRemove() {
           @click="toggleRedLine(l.key)"
         >
           <span class="flex items-center gap-2 text-meta text-muted"><span class="size-1.5 rounded-full bg-ink-red" aria-hidden="true" />{{ l.label }} · {{ l.hint }}</span>
-          <span class="mt-1 block font-serif text-figure font-semibold underline-offset-4" :class="[l.holders.length ? '' : 'text-muted', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-dimmed']">{{ l.holders.length ? l.holders.join('、') : '只有老板' }}</span>
+          <span class="mt-1 block text-figure font-semibold underline-offset-4" :class="[l.holders.length ? '' : 'text-muted', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-dimmed']">{{ l.holders.length ? l.holders.join('、') : '只有老板' }}</span>
         </button>
       </div>
 
@@ -354,7 +354,7 @@ async function confirmRemove() {
             aria-label="角色名称"
             :aria-invalid="nameError ? 'true' : undefined"
             :aria-describedby="nameError ? 'role-name-error' : undefined"
-            class="w-full border-b-2 bg-transparent font-serif text-title font-semibold outline-none placeholder:text-dimmed focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
+            class="w-full border-b-2 bg-transparent text-title font-semibold outline-none placeholder:text-dimmed focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
             :class="nameError ? 'border-error focus-visible:border-error' : 'border-transparent focus-visible:border-primary'"
             @input="nameError = ''"
           >
@@ -403,8 +403,8 @@ async function confirmRemove() {
                     :aria-invalid="daysErrors[d.name] ? 'true' : undefined"
                     :aria-describedby="daysErrors[d.name] ? `perm-days-err-${d.name}` : undefined"
                     :disabled="!mine(d.name)"
-                    class="w-16 rounded-md bg-lane px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
-                    :class="daysErrors[d.name] ? 'ring-1 ring-error' : ''"
+                    class="w-16 rounded-md bg-field ring ring-inset px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
+                    :class="daysErrors[d.name] ? 'ring-error' : 'ring-(--ui-border-field)'"
                     @input="daysErrors[d.name] = ''"
                   >天内
                 </span>

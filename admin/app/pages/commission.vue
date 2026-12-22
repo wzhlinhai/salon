@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 import type { CommissionValue } from '~/components/CommissionValueEditor.vue'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
 
-definePageMeta({ permission: 'settings.manage', title: '提成规则', description: '保存后从生效日期起执行，之前的业绩仍按当时的方案算。', art: 'tag' })
+definePageMeta({ permission: 'settings.manage', title: '提成规则', description: '保存后从生效日期起执行，之前的业绩仍按当时的方案算。' })
 type Schema = components['schemas']
 type Source = Schema['Rule']['source']
 type Cell = Schema['Cell']
@@ -265,7 +265,7 @@ function changeSource(o: OverrideForm) {
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" art="chart" title="还没有提成方案，没有方案时不计提成。" hint="点「新建方案」。" />
+    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" title="还没有提成方案，没有方案时不计提成。" hint="点「新建方案」。" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
       <div class="overflow-x-auto">

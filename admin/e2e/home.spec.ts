@@ -51,6 +51,7 @@ test('从个人菜单打卡后，首页的打卡按钮随即消失', async ({ pa
 test('店长首页的今日门店进度分清营业报表和预约入口', async ({ page }) => {
   await seedCheckout()
   await loginRole(page, '店长')
+  await page.goto('/?view=list')
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
@@ -131,6 +132,7 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
   })
 
   await login(page, front.account, front.password)
+  await page.goto('/?view=list')
   const next = page.getByTestId('home-next')
   await expect(next.getByTestId('next-done')).toHaveText('之前已完成 1 个预约')
   const rows = next.getByTestId('next-row')
@@ -193,7 +195,7 @@ test('打卡还没回来就切到别的页，回来后打卡按钮还能按', as
   const gate = await holdOp(page, 'clock_in', { times: 1, abort: true })
   await page.getByTestId('home-punch').click()
   await gate.ready
-  const nav = page.getByTestId('sidebar-nav')
+  const nav = page.getByTestId('page-nav')
   await nav.locator('a:not([href="/"])').first().click()
   await expect(page).not.toHaveURL(/\/$/)
   gate.release()

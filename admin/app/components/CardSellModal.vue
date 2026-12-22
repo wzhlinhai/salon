@@ -65,7 +65,7 @@ async function begin(customer: string, card: CustomerCard | null) {
 
 defineExpose({ begin })
 
-// 充值弹窗（样稿 20）：卡面上先写充完的余额，旁边一笔一笔算给顾客看；描述写卡打几折。
+// 充值弹窗：卡面上先写充完的余额，旁边一笔一笔算给顾客看；描述写卡打几折。
 const rechargeAfter = computed(() => cardTarget.value ? cents(cardTarget.value.principal) + cents(cardTarget.value.bonus) + cents(cardPrincipal.value) + cents(cardBonus.value) : 0)
 const rechargeNote = computed(() => {
   const type = cardTarget.value && cardTypes.value.find(t => t.id === cardTarget.value!.card_type_id)
@@ -108,7 +108,7 @@ async function cardSave() {
   >
     <UFormField v-if="!cardTarget" label="卡类型"><USelect v-model="cardCardType" :items="cardTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
     <div v-if="cardTarget" class="flex items-center gap-4" data-testid="recharge-preview">
-      <div class="card-face w-44 shrink-0 bg-tag-pink">
+      <div class="card-face w-44 shrink-0 bg-elevated">
         <p class="text-meta text-toned">充值后余额</p>
         <p class="figure tabular-nums">{{ yuan(money(rechargeAfter)) }}</p>
       </div>

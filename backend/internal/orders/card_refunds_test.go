@@ -167,8 +167,10 @@ func TestRefundLifetimeBonus(t *testing.T) {
 	s.paymentSetting("card_refund_bonus", "deduct_used")
 	c := s.paymentCard(s.paymentType("卡", nil), "50", "0")
 	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	// 累计用掉的赠送金超过单笔上限：每次先补满再用完，前后余额连成链。
 	for range 2 {
-		dbtest.Exec(t, tx, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id) VALUES ($1,$2,$3,'consume',50,0,50,60000000,-60000000,0,CURRENT_DATE,$4)`, s.Res.TenantID, s.Res.StoreID, c["id"], s.Res.OwnerID)
+		dbtest.Exec(t, tx, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id,at) VALUES ($1,$2,$3,'adjust',50,0,50,0,60000000,60000000,CURRENT_DATE,$4,clock_timestamp())`, s.Res.TenantID, s.Res.StoreID, c["id"], s.Res.OwnerID)
+		dbtest.Exec(t, tx, `INSERT INTO card_ledger (tenant_id,store_id,card_id,kind,principal_before,principal_delta,principal_after,bonus_before,bonus_delta,bonus_after,business_date,actor_id,at) VALUES ($1,$2,$3,'consume',50,0,50,60000000,-60000000,0,CURRENT_DATE,$4,clock_timestamp())`, s.Res.TenantID, s.Res.StoreID, c["id"], s.Res.OwnerID)
 	}
 	dbtest.Commit(t, tx)
 	out := s.refundCard(c, "0.00")

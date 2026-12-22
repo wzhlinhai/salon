@@ -56,9 +56,6 @@ func newIPRateLimiter(maxReqs int, window time.Duration, now func() time.Time) *
 	if window <= 0 {
 		window = DefaultLoginRateLimitWindow
 	}
-	if now == nil {
-		now = time.Now
-	}
 	return &ipRateLimiter{
 		max:     maxReqs,
 		window:  window,

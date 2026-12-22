@@ -337,7 +337,7 @@ function repriceBegin(item: OrderItem) {
   })
 }
 
-// 改价快捷（样稿 20）：照现在的价打 9 折、8 折，抹掉个位的零头；四舍五入到元，和现价一样的不出。
+// 改价快捷：照现在的价打 9 折、8 折，抹掉个位的零头；四舍五入到元，和现价一样的不出。
 const repricePresets = computed(() => {
   const base = repriceItem.value ? cents(repriceItem.value.price) : 0
   if (!base) return []
@@ -599,7 +599,7 @@ async function checkout() {
   const countInputs: components['schemas']['PaymentInput'][] = countPayments.value.map(payment => ({
     method: 'count', card_id: payment.card_id, order_item_id: payment.order_item_id, amount: payment.amount
   }))
-  // 结好后的提示条要写的：谁、收了多少；认出的顾客带一步「记配方」去档案（样稿 19）。
+  // 结好后的提示条要写的：谁、收了多少；认出的顾客带一步「记配方」去档案。
   const doneName = headName.value
   const doneTotal = preview.value.net
   const doneCustomer = identified.value && can('customer.view') ? target.customer_id : ''
@@ -634,23 +634,19 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 </script>
 
 <template>
-  <!-- 当前单照样稿 02 排成一张账：顾客头、项目一行一个、虚线分开，应收用宋体大字，付款方式一排按钮，结账整条。站着点的付款区控件 44 高。 -->
-  <section data-testid="selected-order" class="max-w-120">
+  <!-- 当前单分两半：左边是做了什么（顾客、项目、券），右边是收多少（计价卡、抵扣、待收、付款方式、结账）。
+       右半用浅灰底、跟着滚动停住，结账按钮总在同一处。站着点的付款区控件 44 高。 -->
+  <section data-testid="selected-order" class="@container">
     <ListSkeleton v-if="orderLoading && !order" :rows="3" />
-    <!-- 没选单时右栏是一张空白小票，正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
-    <div v-else-if="!order" class="rounded-card bg-side/60 p-4" data-testid="blank-receipt">
-      <div class="receipt-drop">
-        <div class="receipt flex min-h-80 flex-col items-center justify-center gap-4 text-center">
-          <UButton size="lg" @click="emit('open')">开单</UButton>
-          <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
-        </div>
-      </div>
+    <!-- 没选单时正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
+    <div v-else-if="!order" class="flex min-h-80 flex-col items-center justify-center gap-4 rounded-card bg-side text-center" data-testid="blank-receipt">
+      <UButton size="lg" class="min-w-40 justify-center" @click="emit('open')">开单</UButton>
+      <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
     </div>
     <template v-else>
-      <!-- 当前单是一张拿在手里的小票（样稿系统页「小票」）：白纸、上边圆角、底边一排齿孔；齿孔用遮罩挖，阴影就放在外层用 drop-shadow 跟着齿形走。 -->
-      <div class="receipt-drop">
-        <div class="receipt" data-testid="order-receipt">
-          <header class="flex items-center gap-4 border-b border-dashed border-accented pb-5">
+      <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-cols-[minmax(0,1fr)_20rem]'" data-testid="order-receipt">
+        <div class="min-w-0">
+          <header class="flex items-center gap-4 border-b border-default pb-4">
             <PersonAvatar :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
               <h2 tabindex="-1" class="flex scroll-mt-4 flex-wrap items-center gap-2 text-figure font-semibold">
@@ -667,15 +663,15 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
             <UButton size="sm" color="neutral" variant="outline" class="ms-auto shrink-0" :loading="actionSaving" :disabled="busy" @click="mergeOrders">合并到这张</UButton>
           </div>
 
-          <div class="border-b border-dashed border-accented py-3">
+          <div class="py-2">
             <div
               v-for="item in order.items.filter(i => !i.removed_at)"
               :key="item.id"
-              class="group/row py-1 text-sm"
+              class="group/row border-b border-default py-2 text-sm"
               :data-order-item="item.item_name"
             >
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>{{ item.item_name }}</span>
+                <span class="font-medium">{{ item.item_name }}</span>
                 <span v-if="item.price_source === 'manual'" class="text-meta text-ink-orange">改价</span>
                 <template v-for="position in [...item.positions].sort((a, b) => a.slot - b.slot)" :key="position.slot">
                   <USelect
@@ -704,14 +700,14 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                     <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
                     <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
                   </span>
-                  <span class="w-14 text-right tabular-nums">{{ yuan(item.price) }}</span>
+                  <span class="min-w-14 text-right font-medium tabular-nums">{{ yuan(item.price) }}</span>
                 </span>
               </div>
             </div>
-            <UButton v-if="canAddItem" size="sm" color="neutral" variant="ghost" class="-ms-2 mt-1 text-muted hover:text-default" @click="addItemBegin">加项目</UButton>
+            <UButton v-if="canAddItem" size="sm" color="neutral" variant="ghost" class="-ms-2 mt-2 text-muted hover:text-default" icon="i-lucide-plus" @click="addItemBegin">加项目</UButton>
           </div>
 
-          <div v-if="canGroupbuy && order.groupbuy.length" class="border-b border-dashed border-accented py-3" data-testid="order-groupbuy">
+          <div v-if="canGroupbuy && order.groupbuy.length" class="border-b border-default py-3" data-testid="order-groupbuy">
             <p class="mb-1 text-meta text-muted">关联团购券</p>
             <div v-for="coupon in order.groupbuy" :key="coupon.redemption_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
               <span>{{ coupon.deal_name }}</span>
@@ -723,7 +719,14 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 
           <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }} · 未结账</p>
 
-          <div v-else class="space-y-3 pt-3">
+          <p v-if="orderGlance?.formula" class="mt-4 text-meta text-muted" data-testid="order-formula">
+            配方记在顾客档案里：{{ orderGlance.formula.formula }}（{{ monthDay(orderGlance.formula.date) }} {{ orderGlance.formula.item }}）。
+            <NuxtLink :to="`/customers/${order.customer_id}?record=${orderGlance.formula.orderItemID}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
+          </p>
+        </div>
+
+        <div v-if="canCollect" class="min-w-0 rounded-card bg-side p-4 @2xl:sticky @2xl:top-2" data-testid="order-pay">
+          <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
@@ -745,11 +748,11 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               </div>
             </template>
             <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }} · 折后 {{ yuanFixed(preview.net) }}</p>
-            <div class="flex items-baseline justify-between pt-2">
-              <span class="text-sm">待收</span>
+            <div class="flex flex-wrap items-baseline justify-between gap-x-2 pt-2">
+              <span class="text-sm font-medium">待收</span>
               <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-              <span v-if="preview" class="font-serif text-title font-semibold tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
-              <span v-else class="font-serif text-title font-semibold text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
+              <span v-if="preview" class="font-display text-amount font-extralight tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
+              <span v-else class="font-display text-amount font-extralight text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
             </div>
             <template v-if="preview">
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
@@ -762,11 +765,6 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           </div>
         </div>
       </div>
-
-      <p v-if="orderGlance?.formula" class="mt-8 text-meta text-muted" data-testid="order-formula">
-        配方记在顾客档案里：{{ orderGlance.formula.formula }}（{{ monthDay(orderGlance.formula.date) }} {{ orderGlance.formula.item }}）。
-        <NuxtLink :to="`/customers/${order.customer_id}?record=${orderGlance.formula.orderItemID}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
-      </p>
     </template>
   </section>
 

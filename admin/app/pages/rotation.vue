@@ -2,7 +2,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true, art: 'chair' })
+definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -314,7 +314,7 @@ async function loadEvents() {
 
 const shownEvents = computed(() => showAllEvents.value ? events.value : events.value.slice(0, 8))
 
-// ---- 今天的轮次（样稿 04）：谁接了谁，轮到的还是点的 ----
+// ---- 今天的轮次：谁接了谁，轮到的还是点的 ----
 // 撤销接客抵掉这人上一次接客。接的是哪位顾客：这人接客之后第一次结账记下的单；还在做的，找他名下最近开的挂单。
 type Order = components['schemas']['Order']
 interface Round { id: string, at: string, staff: RotationEvent['staff'], designated: boolean, orderId: string | null, parallel: boolean }
@@ -421,7 +421,7 @@ function roundText(r: Round) {
   return { who: name ? `接 ${name}` : '接客', name, items: order ? orderItemNames(order).replaceAll('、', ' · ') : '' }
 }
 
-// 认得出的顾客点名字弹小卡片（样稿 26）；未识别顾客没有档案可看。
+// 认得出的顾客点名字弹小卡片；未识别顾客没有档案可看。
 function peekId(r: Round) {
   const order = orderOf(r.orderId)
   return order && can('customer.view') && roster.identified(order.customer_id) ? order.customer_id : null
@@ -582,7 +582,7 @@ function onMembersSaved() {
       <ListSkeleton v-if="rotationLoading && !rotation" />
 
       <template v-else-if="rotation">
-        <!-- 一排椅子（样稿 04）：按轮牌顺序，轮到的描黑边；没到岗的排在后面，淡一层。 -->
+        <!-- 一排椅子：按轮牌顺序，轮到的描墨边；没到岗的排在后面，淡一层。 -->
         <div class="chairs">
           <ol v-if="onDuty.length" class="contents" role="list" data-testid="on-duty">
             <li

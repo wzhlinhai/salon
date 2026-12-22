@@ -7,7 +7,7 @@ import { coreRules, memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMOR
 // 进行中的事和已经告诉过的由 AI 维护，人只能看和删（记错的删掉）。
 // AI 总结的常驻规矩（core.md）由夜间整理维护，每次做事都会读；人只能看、看以前的样子和恢复。
 // 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
-definePageMeta({ title: 'AI 记忆', width: 'narrow', art: 'roller' })
+definePageMeta({ title: 'AI 记忆', width: 'narrow' })
 
 type MemoryFile = components['schemas']['MemoryFile']
 type DeletedFile = components['schemas']['DeletedAIMemoryFile']

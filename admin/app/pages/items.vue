@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '项目与价格', description: '价格按员工级别分，没列的级别用标准价。', art: 'scissors' })
+definePageMeta({ permission: 'settings.manage', title: '项目与价格', description: '价格按员工级别分，没列的级别用标准价。' })
 type Item = components['schemas']['Item']
 type Level = components['schemas']['Level']
 type Position = components['schemas']['Position']
@@ -139,7 +139,7 @@ async function save() {
   })
 }
 
-// 名册（样稿 07）：页签是类别，按类别分组，类别按设置里的顺序，未归类放最后；停用的收在最底下一行。
+// 名册：页签是类别，按类别分组，类别按设置里的顺序，未归类放最后；停用的收在最底下一行。
 const tab = ref('all')
 const search = ref('')
 const showInactive = ref(false)
@@ -199,7 +199,7 @@ function itemMeta(item: Item) {
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
       <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
-    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-art="scissors" empty-title="还没有项目" @retry="load()">
+    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="还没有项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="没有找到这个项目" />
       <section v-for="group in groups" :key="group.key" :data-category="group.name">
         <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>
@@ -212,10 +212,13 @@ function itemMeta(item: Item) {
             class="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-card px-3 py-3 text-start hover:bg-hover"
             @click="openEditor(item)"
           >
-            <span class="block min-w-0 flex-1">
+            <ItemMark :names="[item.name]" :goods="item.kind === 'goods'" class="sm:hidden" />
+            <span class="block min-w-0 flex-1 sm:w-56 sm:flex-none">
               <span class="block font-medium">{{ item.name }}</span>
               <span v-if="itemMeta(item)" class="block truncate text-meta text-muted">{{ itemMeta(item) }}</span>
             </span>
+            <!-- 颜色是哪类项目，长度是做多久（一分钟一个像素，最长画四小时）。 -->
+            <span class="flex min-w-0 flex-1 overflow-hidden max-sm:hidden"><ItemMark :names="[item.name]" :goods="item.kind === 'goods'" :minutes="Math.min(item.duration_minutes, 240)" /></span>
             <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
             <span class="block shrink-0 text-right tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
           </button>

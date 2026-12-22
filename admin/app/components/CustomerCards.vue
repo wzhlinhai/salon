@@ -412,7 +412,7 @@ onMounted(cardLoad)
         :key="card.id"
         :data-card="card.id"
         class="text-sm"
-        :class="card.status === 'active' ? ['card-face', card.kind === 'count' ? 'bg-tag-blue' : 'bg-tag-pink'] : 'flex items-center gap-2 text-muted'"
+        :class="card.status === 'active' ? 'card-face bg-elevated' : 'flex items-center gap-2 text-muted'"
       >
         <template v-if="card.status === 'active'">
           <div class="flex items-start gap-2">

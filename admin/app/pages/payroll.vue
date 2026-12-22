@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 工资表（样稿 15）：页头写「10 月工资」，顶上一句话说一共多少、比上个月、谁缺卡；下面一张明细，点一行看提成从哪来。
-definePageMeta({ permission: 'payroll.manage', title: '工资表', art: 'coins' })
+// 工资表：页头写「10 月工资」，顶上一句话说一共多少、比上个月、谁缺卡；下面一张明细，点一行看提成从哪来。
+definePageMeta({ permission: 'payroll.manage', title: '工资表' })
 type Schema = components['schemas']
 type Line = Schema['PayrollLine']
 const api = useApi()
@@ -24,7 +24,7 @@ const detail = useTemplateRef('detail')
 const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: monthLabel(m.month) + (m.locked ? '（已锁定）' : '') })))
 const status = computed(() => months.value.find(m => m.month === month.value))
 const staffItems = computed(() => salaries.value.map(s => ({ value: s.staff.id, label: s.staff.name + (s.active ? '' : '（离职）') })))
-// 金额列（样稿 15）：底薪、项目提成、销售提成、实发总在；耗卡、手工费、保底补差、加减项这个月有人有数才出现。
+// 金额列：底薪、项目提成、销售提成、实发总在；耗卡、手工费、保底补差、加减项这个月有人有数才出现。
 const amountColumns = [
   { key: 'base_pay', label: '底薪', always: true },
   { key: 'item_commission', label: '项目提成', always: true },
@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
 
     <section data-testid="payroll-table" :aria-busy="loading">
       <h2 class="sec">明细<span class="font-normal text-dimmed">点一行看每笔提成从哪来</span></h2>
-      <ListView :loading="loading" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="`${month} 的工资表加载失败`" empty-art="calendar" :empty-title="payroll ? '本月还没有员工工资' : undefined" @retry="reload()">
+      <ListView :loading="loading" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="`${month} 的工资表加载失败`" :empty-title="payroll ? '本月还没有员工工资' : undefined" @retry="reload()">
         <div v-if="payroll" class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>

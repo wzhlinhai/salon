@@ -22,7 +22,7 @@ function itemNames(order: Order) {
   return order.items.filter(i => !i.removed_at).map(i => i.item_name).join('、') || '无项目'
 }
 
-// 撤单弹窗「撤了以后」（样稿 21）：把这张单的收款、卡、红包、挂账和做的人逐条列出来，让人看清撤掉的是什么。
+// 撤单弹窗「撤了以后」：把这张单的收款、卡、红包、挂账和做的人逐条列出来，让人看清撤掉的是什么。
 function voidEffects(order: Order) {
   const rows: { label: string, value: string }[] = []
   const of = (method: Order['payments'][number]['method']) => order.payments.filter(p => p.method === method)
@@ -218,6 +218,7 @@ async function submitVoid() {
     </div>
     <div class="mt-0.5 flex items-center gap-2 text-meta text-muted">
       <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
+      <ItemMark v-if="order.items.some(i => !i.removed_at)" :names="order.items.filter(i => !i.removed_at).map(i => i.item_name)" :class="order.status === 'voided' && 'opacity-30'" />
       <span class="me-auto truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
       <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
       <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>

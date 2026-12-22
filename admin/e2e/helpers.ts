@@ -63,9 +63,23 @@ export async function login(page: Page, account: string, password: string) {
   await page.getByTestId('home-greeting').waitFor()
 }
 
-// 看得到的导航项，包括侧栏里收起的组（收起只是不展开，权限上仍可进）。
+// 底栏切到一个区域，等顶条换成这个区域的几页。
+export async function openArea(page: Page, area: string) {
+  const link = page.getByTestId('area-nav').getByRole('link', { name: area, exact: true })
+  await link.click()
+  await expect(link).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByTestId('page-nav')).toHaveAttribute('aria-label', `${area}里的页面`)
+}
+
+// 看得到的导航项：把底栏每个区域点开一遍，按顶条的顺序列出。
 export async function navLabels(page: Page): Promise<string[]> {
-  return (await page.locator('[data-testid="sidebar-nav"] a [data-nav-label]').allTextContents()).map(s => s.trim())
+  const labels: string[] = []
+  const areas = await page.getByTestId('area-nav').getByRole('link').allTextContents()
+  for (const area of areas) {
+    await openArea(page, area.trim())
+    labels.push(...(await page.getByTestId('page-nav').locator('[data-nav-label]').allTextContents()).map(s => s.trim()))
+  }
+  return labels
 }
 
 export function cash(amount: string) {

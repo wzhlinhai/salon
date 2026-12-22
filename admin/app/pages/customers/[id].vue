@@ -585,10 +585,9 @@ onBeforeUnmount(() => {
     <div class="pb-10" data-testid="customer-profile">
       <template v-if="customer">
         <header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-          <PersonAvatar :name="customerName(customer)" size="lg" />
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1 max-sm:flex-wrap">
-              <h1 class="truncate text-title">{{ customerName(customer) }}</h1>
+            <div class="flex items-baseline gap-2 max-sm:flex-wrap">
+              <h1 class="truncate font-display text-amount font-thin tracking-tighter">{{ customerName(customer) }}</h1>
               <span v-if="customer.aliases.length" class="truncate text-sm text-muted max-sm:order-last max-sm:basis-full" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
               <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改资料" @click="edit" />
             </div>
@@ -637,7 +636,7 @@ onBeforeUnmount(() => {
                 <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
                 <div v-else class="box space-y-3">
                   <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekdayOf(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
-                  <p class="figure">{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
+                  <p class="figure flex items-center gap-2"><ItemMark :names="lastVisit.items.map(item => item.item.name)" />{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
                   <div v-for="item in lastVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
                     <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
                     <template v-else>
@@ -661,7 +660,7 @@ onBeforeUnmount(() => {
                   <div v-for="visit in visits.slice(1)" :key="visit.orderID" data-testid="customer-visit" class="group/row grid grid-cols-[5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
                     <span class="text-meta text-muted tabular-nums">{{ shortDate(visit.date) }}</span>
                     <div class="min-w-0 space-y-1">
-                      <p>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></p>
+                      <p class="flex items-center gap-2"><ItemMark :names="visit.items.map(item => item.item.name)" /><span>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></span></p>
                       <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">{{ isFormulaService(item) ? '配方' : '记录' }} {{ item.record!.formula }}</p>
                       <template v-for="item in visit.items" :key="item.order_item_id">
                         <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" class="mt-2" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />

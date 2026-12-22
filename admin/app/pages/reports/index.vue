@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import type { MonthDay } from '~/components/MonthColumns.vue'
+import { moneyByKind } from '~/utils/colorDay'
 import type { MonthFigures } from '~/utils/report'
 
-// 报表首页（DESIGN.md 简报）：先用一段话说这个月怎么样，再一条每天实收的走势、钱从哪来、谁做得多，
+// 这个月（DESIGN.md 三个景别）：一个大数，下面每天一根柱，颜色是做了什么；再用一段话说这个月怎么样、谁做得多，
 // 最后是各张报表的子页面链接。每块只在当前员工有权限、数也取到时出现；取不到不挡进入下面的报表。
-definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', width: 'narrow', art: 'chart' })
+definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', workbench: true })
 
 const api = useApi()
 const { can } = useMe()
@@ -33,18 +35,29 @@ const reportGroups = computed(() => {
 
 const figures = ref<Partial<MonthFigures>>({})
 const linkFigures = ref<Record<string, string>>({})
-const days = ref<{ day: string, revenue: number }[]>([])
-const mix = ref<{ label: string, value: number }[]>([])
+const days = ref<MonthDay[]>([])
+const picked = ref('')
+const monthLabel = computed(() => days.value.length ? `${Number(days.value[0]!.day.slice(5, 7))} 月到今天的实收` : '')
+const daysInMonth = computed(() => days.value.length ? Number(addDays(`${addMonths(days.value[0]!.day.slice(0, 7), 1)}-01`, -1).slice(8)) : 0)
 const rank = ref<{ key: string, name: string, value: number, display: string }[]>([])
 const brief = computed(() => monthBrief(figures.value))
 // 几个请求都回来后再一起出简报、走势和两栏，句子和版面不会边到边跳。
 const ready = ref(false)
 
-// 实收构成：实收前四的项目各一段，其余合成「其他」。
-const MIX_TOP = 4
+// 每天做了什么：项目报表只给一段日子的合计，有生意的日子一天查一次，几天一批，先查近的。
+const PER_BATCH = 6
 
-function shortDay(day: string) {
-  return `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`
+async function loadParts(current: () => boolean) {
+  const todo = days.value.filter(day => day.revenue > 0).map(day => day.day).reverse()
+  for (let i = 0; i < todo.length; i += PER_BATCH) {
+    const got = await Promise.all(todo.slice(i, i + PER_BATCH).map(async (day) => {
+      const { data } = await api.POST('/api/ops/get_item_report', { body: { from: day, to: day } })
+      return [day, data && moneyByKind(data.rows)] as const
+    }))
+    if (!current()) return
+    const parts = new Map(got)
+    days.value = days.value.map(day => parts.get(day.day) ? { ...day, parts: parts.get(day.day) } : day)
+  }
 }
 
 // 营业日都没读到时，本月的数一个也算不出来：原地给「重试」，不留一片空白。
@@ -81,10 +94,11 @@ async function load() {
   fetchInto('business', () => api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...range } }), (data) => {
     merge({ revenue: data.totals.service_revenue, cardSales: data.totals.sales_revenue, guests: data.totals.guest_total })
     link('business', yuan(data.totals.service_revenue))
-    const byDay = new Map(data.rows.map(row => [row.period, Number(row.service_revenue)]))
-    const list: { day: string, revenue: number }[] = []
-    for (let d = range.from; d <= today; d = addDays(d, 1)) list.push({ day: d, revenue: byDay.get(d) ?? 0 })
+    const byDay = new Map(data.rows.map(row => [row.period, row]))
+    const list: MonthDay[] = []
+    for (let d = range.from; d <= today; d = addDays(d, 1)) list.push({ day: d, revenue: Number(byDay.get(d)?.service_revenue ?? 0), guests: Number(byDay.get(d)?.guest_total ?? 0) })
     days.value = list
+    picked.value = today
   })
   fetchInto('business', () => api.POST('/api/ops/get_business_report', { body: { granularity: 'day', ...samePeriodLastMonth(today) } }), (data) => {
     merge({ lastRevenue: data.totals.service_revenue, lastCardSales: data.totals.sales_revenue })
@@ -104,10 +118,6 @@ async function load() {
   })
   fetchInto('items', () => api.POST('/api/ops/get_item_report', { body: range }), (data) => {
     const paid = [...data.rows].sort((a, b) => Number(b.paid) - Number(a.paid)).filter(row => Number(row.paid) > 0)
-    const parts = paid.slice(0, MIX_TOP).map(row => ({ label: row.item_name, value: Number(row.paid) }))
-    const rest = paid.slice(MIX_TOP).reduce((s, row) => s + Number(row.paid), 0)
-    if (rest > 0) parts.push({ label: '其他', value: rest })
-    mix.value = parts
     if (paid[0]) link('items', `${paid[0].item_name}最多`)
   })
   fetchInto('staff', () => api.POST('/api/ops/get_staff_report', { body: range }), (data) => {
@@ -119,7 +129,9 @@ async function load() {
     link('staff', `项目业绩 ${yuan(data.totals.item_performance)}`)
   })
   await Promise.allSettled(jobs)
-  if (current()) ready.value = true
+  if (!current()) return
+  ready.value = true
+  if (keys.has('items')) await loadParts(current)
 }
 
 onMounted(() => {
@@ -131,34 +143,21 @@ onMounted(() => {
   <div>
     <LoadError v-if="failed" class="mb-6" title="本月数据加载失败" :hint="failed" @retry="load()" />
     <ListSkeleton v-else-if="!ready" :rows="4" class="mb-6" />
-    <ReportBrief v-if="ready" :parts="brief" />
+    <MonthColumns v-if="ready && days.length" v-model="picked" :days="days" :days-in-month="daysInMonth" :total="yuan(figures.revenue ?? 0)" :label="monthLabel" />
 
-    <ReportSpark
-      v-if="ready && days.length > 1"
-      class="mt-6"
-      :values="days.map(d => d.revenue)"
-      :start="shortDay(days[0]!.day)"
-      end="今天"
-      caption="每日实收"
-      :peak-label="i => `${shortDay(days[i]!.day)} ${yuan(days[i]!.revenue)}`"
-    />
-
-    <div v-if="ready && (mix.length || rank.length > 1)" class="grid gap-x-12" :class="mix.length && rank.length > 1 ? 'sm:grid-cols-2' : ''">
-      <section v-if="mix.length">
-        <h2 class="sec">收入构成<span class="font-normal text-dimmed">项目实收排行</span></h2>
-        <ReportMix :parts="mix" />
-      </section>
+    <div v-if="ready" class="grid gap-x-16 lg:grid-cols-2" :class="{ 'mt-10': days.length }">
+      <ReportBrief :parts="brief" class="text-lead!" />
       <section v-if="rank.length > 1">
-        <h2 class="sec">员工业绩排行<span class="font-normal text-dimmed">项目业绩</span></h2>
-        <ReportRank :rows="rank" />
+        <h2 class="font-display text-lead font-extrabold">谁做得多</h2>
+        <ReportRank :rows="rank" class="mt-2" />
       </section>
     </div>
 
     <section v-if="visible.length">
-      <h2 class="sec">全部报表</h2>
-      <nav class="space-y-4" aria-label="报表" data-testid="report-list">
+      <h2 class="sr-only">全部报表</h2>
+      <nav class="mt-12 grid gap-x-16 gap-y-8 border-t-2 border-inverted pt-6 xl:grid-cols-3" aria-label="报表" data-testid="report-list">
         <div v-for="group in reportGroups" :key="group.key" :data-report-group="group.key">
-          <h3 v-if="reportGroups.length > 1" class="mb-1 text-meta font-medium text-muted">{{ group.label }}</h3>
+          <h3 v-if="reportGroups.length > 1" class="mb-2 font-display text-lead font-extrabold">{{ group.label }}</h3>
           <div class="flex flex-col">
             <PageLink
               v-for="r in group.items"

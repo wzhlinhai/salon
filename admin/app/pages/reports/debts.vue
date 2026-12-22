@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 欠款对账（样稿 13）：先一句话说到今天一共欠过多少、还了多少、还差多少，一根已还/还差的条；
+// 欠款对账：先一句话说到今天一共欠过多少、还了多少、还差多少，一根已还/还差的条；
 // 下面「还没还的」按欠的天数从久到近，一行一笔：谁欠的、哪天怎么欠的、还差多少、欠了几天。
 // 按来源（单上挂账、历史欠款）的合计表收在最下面。撤单作废的挂账不计。逐笔列表要 customer.view，没有就只看合计。
 import type { components } from '~/utils/api'
@@ -111,12 +111,12 @@ const rows = computed(() => summary.value
 
       <div v-if="Number(summary.amount)" data-testid="debt-bar">
         <div class="flex h-2 gap-1 overflow-hidden rounded-full" role="img" :aria-label="`已还 ${yuan(summary.repaid)}，还差 ${yuan(summary.outstanding)}`">
-          <div v-if="Number(summary.repaid)" class="bg-dye-4" :style="{ flexGrow: repaidShare, flexBasis: 0 }" />
-          <div v-if="Number(summary.outstanding)" class="bg-dye-5" :style="{ flexGrow: 1 - repaidShare, flexBasis: 0 }" />
+          <div v-if="Number(summary.repaid)" class="bg-chart-4" :style="{ flexGrow: repaidShare, flexBasis: 0 }" />
+          <div v-if="Number(summary.outstanding)" class="bg-chart-5" :style="{ flexGrow: 1 - repaidShare, flexBasis: 0 }" />
         </div>
         <div class="mt-2 flex gap-4 text-meta text-muted">
-          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-dye-4" />已还 {{ yuan(summary.repaid) }}</span>
-          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-dye-5" />还差 {{ yuan(summary.outstanding) }}</span>
+          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-4" />已还 {{ yuan(summary.repaid) }}</span>
+          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-5" />还差 {{ yuan(summary.outstanding) }}</span>
         </div>
       </div>
 

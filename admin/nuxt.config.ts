@@ -17,19 +17,16 @@ export default defineNuxtConfig({
   modules: ['@nuxt/ui', '@nuxt/eslint'],
   ssr: false,
   devtools: { enabled: false },
-  // 宋体第一包是数字、字母和标点，页面标题和大数字几乎都会用到；预加载免得首屏先闪一下黑体。
-  // 字体声明表拆成静态文件独立缓存，不再打进入口 CSS。
+  // 数字和字母的字体几乎每页都用，预加载免得金额先闪一下。
   app: {
     head: {
       htmlAttrs: { lang: 'zh-CN' },
       link: [
-        { rel: 'preload', href: '/fonts/serif-0.woff2', as: 'font', type: 'font/woff2', crossorigin: 'anonymous' },
-        { rel: 'stylesheet', href: '/fonts/fonts-serif.css' },
-        { rel: 'stylesheet', href: '/fonts/fonts-hand.css', fetchpriority: 'low' }
+        { rel: 'preload', href: '/fonts/archivo-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: 'anonymous' }
       ]
     }
   },
-  css: ['~/assets/css/main.css'],
+  css: ['@fontsource-variable/noto-sans-sc/index.css', '~/assets/css/main.css'],
   ui: {
     // 只做浅色（DESIGN.md）：不跟系统切深色，否则系统开了深色时底色变深、字还是墨色，看不清。
     colorMode: false,

@@ -5,7 +5,7 @@ import { orderServing, servingText } from '~/utils/staffFloor'
 
 // 收银工作台：扫码框、挂单列表、今日结账在这里；当前单、团购券面板、未关联券、开单弹窗各是一个组件，
 // 页面只管它们之间的联动（开了单就选中、关联了券就刷新挂单等）。
-definePageMeta({ permission: 'order.create', title: '收银', workbench: true, art: 'register' })
+definePageMeta({ permission: 'order.create', title: '收银', workbench: true })
 
 type Order = components['schemas']['Order']
 type Customer = components['schemas']['Customer']
@@ -501,27 +501,7 @@ async function onVoided(order: Order) {
 }
 
 // —— 小票 ——
-const receipt = ref<components['schemas']['Receipt'] | null>(null)
-const lastReceipt = ref<components['schemas']['Receipt'] | null>(null)
-const receiptAction = useGuardedAction()
-
-async function showReceipt(checkoutID: string) {
-  if (!canCollect.value) return
-  await receiptAction.post(
-    () => api.POST('/api/ops/get_receipt', { body: { checkout_id: checkoutID } }),
-    async (data) => {
-      receipt.value = data
-      lastReceipt.value = data
-      await nextTick()
-      window.print()
-    }
-  )
-}
-
-function closeReceipt() {
-  receiptAction.invalidate()
-  receipt.value = null
-}
+const { receipt, last: lastReceipt, show: showReceipt, close: closeReceipt } = useReceipt()
 
 // 收银工作台快捷键：Alt + N 快速开单。输入中或有弹窗打开时不触发；桌面端自动聚焦的空扫码框除外。
 function onCashierKeydown(event: KeyboardEvent) {
@@ -596,7 +576,7 @@ usePageContext(() => ({
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
         <div class="ms-auto flex items-center gap-2">
           <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
-          <!-- 没选单时「开单」在右栏空白小票正中；选着一张单时主角是小票上的「结账」，「开单」回到工具条、退成描边。 -->
+          <!-- 没选单时「开单」在右边正中；选着一张单时主角是「结账」，「开单」回到工具条、退成描边。 -->
           <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
         </div>
       </form>
@@ -686,14 +666,14 @@ usePageContext(() => ({
       <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
     </div>
 
-    <div v-show="!picking" class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+    <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section class="min-w-0 lg:col-start-1 lg:row-start-1">
         <h2 class="sec mt-0!">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
           <EmptyState v-else-if="!openOrders.length && !initError" title="没有进行中的订单" />
-          <!-- 一行一位：头像字点开顾客小卡片（样稿 26），其余整行点了选这张单；两个按钮并排，不嵌套。 -->
+          <!-- 一行一位：头像字点开顾客小卡片，其余整行点了选这张单；两个按钮并排，不嵌套。 -->
           <div
             v-for="order in openOrders"
             :key="order.id"
@@ -723,6 +703,7 @@ usePageContext(() => ({
                 </span>
                 <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
+                  <ItemMark v-if="order.items.some(item => !item.removed_at)" :names="order.items.filter(item => !item.removed_at).map(item => item.item_name)" />
                   <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
                 </span>
                 <span v-if="servingLines.get(order.id)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>

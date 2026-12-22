@@ -303,7 +303,7 @@ test('多人分业绩可以选择每人各记全额', async ({ page }) => {
   await expect(card).toContainText('每人各记全额')
 })
 
-test('老板改门店名，侧栏跟着变；店长看不到修改', async ({ page }) => {
+test('老板改门店名，右上角跟着变；店长看不到修改', async ({ page }) => {
   const token = await ownerToken()
   const original = (await api<{ name: string }>(token, 'get_store', {})).name
   const renamed = `${original}改`

@@ -239,7 +239,7 @@ const customerLine = computed(() => {
 defineExpose({ begin, open })
 </script>
 
-<!-- 大表单弹窗（样稿 18）：顶上浅底一条写顾客，中间挑项目、选做的人，底栏左边几项多久、右边合计和开单。 -->
+<!-- 大表单弹窗：顶上浅底一条写顾客，中间挑项目、选做的人，底栏左边几项多久、右边合计和开单。 -->
 <template>
   <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :description="appointmentLine" :ui="{ content: 'sm:max-w-[600px]' }" :content="{ onCloseAutoFocus }">
     <template #body>

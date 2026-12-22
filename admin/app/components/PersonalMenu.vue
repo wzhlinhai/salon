@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-const menuOpen = defineModel<boolean>('menuOpen', { default: false })
-
 type AttendanceDay = components['schemas']['AttendanceDay']
 
 const api = useApi()
@@ -47,7 +45,7 @@ function logout() {
   navigateTo('/login')
 }
 
-// 名字下面一行小字：岗位，没有岗位就用角色名，老板显示"老板"。
+// 名字后面跟一截小字：岗位，没有岗位就用角色名，老板显示"老板"。
 const roleLine = computed(() => {
   const staff = me.value?.staff
   if (!staff) return ''
@@ -67,19 +65,16 @@ const menuItems = computed(() => {
 </script>
 
 <template>
-  <UDropdownMenu v-model:open="menuOpen" :items="menuItems" :content="{ align: 'start', side: 'top' }">
+  <UDropdownMenu :items="menuItems" :content="{ align: 'end' }">
     <button
       type="button"
       data-testid="personal-menu"
-      class="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-start text-default hover:bg-hover"
+      class="flex min-h-8 shrink-0 items-center gap-2 px-2 text-sm hover:bg-hover"
       :aria-label="me?.staff.name || '个人菜单'"
     >
-      <span class="grid size-[26px] shrink-0 place-items-center rounded-full bg-tag-gray text-xs font-semibold" aria-hidden="true">{{ me?.staff.name.slice(0, 1) }}</span>
-      <span class="min-w-0 leading-tight">
-        <span class="block truncate">{{ me?.staff.name }}</span>
-        <small v-if="roleLine" class="block truncate text-xs text-muted">{{ roleLine }}</small>
-      </span>
-      <UIcon name="i-lucide-chevrons-up-down" class="ms-auto size-4 shrink-0 text-dimmed" aria-hidden="true" />
+      <span class="max-w-24 truncate font-medium">{{ me?.staff.name }}</span>
+      <span v-if="roleLine" class="max-w-24 truncate text-meta text-muted max-lg:hidden">{{ roleLine }}</span>
+      <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
     </button>
   </UDropdownMenu>
 

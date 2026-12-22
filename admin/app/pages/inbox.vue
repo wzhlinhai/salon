@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 待处理（工单 #424）：AI 起草等你确认的草稿和门店 AI 写给你的提醒放在一处，分组规则见 utils/inbox.ts。
-definePageMeta({ title: '待处理', width: 'narrow', art: 'tray' })
+definePageMeta({ title: '待处理', width: 'narrow' })
 
 type DraftDetail = components['schemas']['Detail']
 type Draft = components['schemas']['Draft']

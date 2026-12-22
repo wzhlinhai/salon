@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 门店设置的一行属性行（DESIGN.md 属性行，样稿 16）：左边名字和一句说明，右边现在的值、从哪天起、已安排的改动，最右「修改」。
+// 门店设置的一行属性行（DESIGN.md 属性行）：左边名字和一句说明，右边现在的值、从哪天起、已安排的改动，最右「修改」。
 // 搜索结果里同样的行，左边名字后面标上所在的组。
 type Setting = components['schemas']['Setting']
 

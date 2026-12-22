@@ -4,7 +4,7 @@ import type { Draft, DraftView } from '~/composables/useDrafts'
 // 一张 AI 草稿：谁在什么时候说了什么、AI 理解成什么，以及确认、修改、拒绝。
 // 卡片显示的内容和确认时带的版本都取自传进来的这一份（人看到的就是要确认的）；
 // 状态取收件箱里的最新一份。草稿在别处被改过时不让在这张旧卡片上确认，免得确认了没见过的内容。
-// compact：放在「问 AI」对话里（样稿 24）。上面的话已经说明了是谁说的，卡片只画要确认的东西：
+// compact：放在「问 AI」对话里。上面的话已经说明了是谁说的，卡片只画要确认的东西：
 // 一句摘要和「草稿」签，下面一项一行（项目、做的人、价钱），主按钮写这一步要做的事（「确认开单」），旁边「改」「不要」。
 const props = defineProps<{ draft: Draft | DraftView, compact?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()

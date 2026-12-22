@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 办售后（DESIGN.md 新建、短表单；样稿 18）：挑原单 → 选修补、重做还是退款 → 写原因；退款再一行一种方式填退多少。
+// 办售后（DESIGN.md 新建、短表单）：挑原单 → 选修补、重做还是退款 → 写原因；退款再一行一种方式填退多少。
 // 挑好的原单收成一条灰底条（头像、顾客、项目、怎么付的），右边「换一单」再回到挑单。
 // 提交后是待审批，批准了才真的退钱；可退金额、卡本金能退多少取 get_order_refundable，和后端校验同一个数。
 type Schema = components['schemas']
@@ -73,7 +73,7 @@ const picked = computed(() => orders.value.find(o => o.id === orderID.value) ?? 
 const total = computed(() => lines.value.reduce((sum, l) => sum + cents(l.amount), 0))
 const limit = computed(() => cents(refundable.value?.refundable ?? '0'))
 
-// 按钮栏左边一句：退款时写可退多少，超了或全额退款没对上时说差在哪、标红；合计写在「取消」前面（样稿 18）。
+// 按钮栏左边一句：退款时写可退多少，超了或全额退款没对上时说差在哪、标红；合计写在「取消」前面。
 const status = computed(() => {
   if (!refund.value || !refundable.value) return { text: '', tone: '' }
   const can = `可退 ${yuan(refundable.value.refundable)}`

@@ -62,7 +62,7 @@ async function onVoided(order: Order) {
 
 <template>
   <section data-testid="settled-orders">
-    <!-- 收成一行（样稿 02）：结了几单、收了多少；点开才列明细，撤单、改做的人、收款记录都在明细里。 -->
+    <!-- 收成一行：结了几单、收了多少；点开才列明细，撤单、改做的人、收款记录都在明细里。 -->
     <div class="-mx-2">
       <button
         type="button"

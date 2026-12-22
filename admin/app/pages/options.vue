@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'staff.manage', title: '级别与岗位', art: 'dryer' })
+definePageMeta({ permission: 'staff.manage', title: '级别与岗位' })
 
 type LevelOrPosition = components['schemas']['Level'] | components['schemas']['Position']
 type ItemCategory = components['schemas']['ItemCategory']

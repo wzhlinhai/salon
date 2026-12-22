@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components, paths } from '~/utils/api'
 
-definePageMeta({ permission: 'customer.view', title: '顾客', art: 'mirror' })
+definePageMeta({ permission: 'customer.view', title: '顾客' })
 
 type Overview = paths['/api/ops/list_customer_overview']['post']['responses']['200']['content']['application/json']['items'][number]
 type Segments = paths['/api/ops/get_customer_segments']['post']['responses']['200']['content']['application/json']
@@ -192,7 +192,7 @@ onMounted(async () => {
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
-// 行内显示（样稿 05）：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写下次预约或已结订单数，小字写卡里还有什么。
+// 行内显示：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写下次预约或已结订单数，小字写卡里还有什么。
 function displayName(c: Overview['customer']) {
   return c.name || '未填写姓名'
 }
@@ -291,7 +291,7 @@ function clearSelectionOnEscape(event: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown', clearSelectionOnEscape))
 onBeforeUnmount(() => document.removeEventListener('keydown', clearSelectionOnEscape))
 
-// 新建顾客（样稿 L6）：只问手机号、怎么称呼、怎么来的，在 NewCustomerModal 里。
+// 新建顾客：只问手机号、怎么称呼、怎么来的，在 NewCustomerModal 里。
 const createOpen = ref(false)
 
 // 顾客档案是整页 /customers/<id>；旧网址 /customers?id=<id> 转过去，修改记录分页保留。
@@ -351,7 +351,7 @@ async function handover() {
       <UButton v-if="can('customer.edit')" @click="createOpen = true">新建顾客</UButton>
     </PageActions>
 
-    <!-- 样稿 05、L3：桌面两行（上行分组页签，下行左人数+筛选小签、右搜索/筛选/更多）；手机先搜人再切分组。 -->
+    <!-- 桌面两行（上行分组页签，下行左人数+筛选小签、右搜索/筛选/更多）；手机先搜人再切分组。 -->
     <div class="space-y-2">
       <ViewTabs v-if="!compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -450,7 +450,7 @@ async function handover() {
         <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客">
           <UButton color="neutral" variant="outline" @click="clearFilters">清除筛选</UButton>
         </EmptyState>
-        <EmptyState v-else v-bind="emptyTexts[segment]" art="chair" />
+        <EmptyState v-else v-bind="emptyTexts[segment]" />
       </template>
       <ListSkeleton v-if="!items.length && loading" />
     </div>
@@ -460,9 +460,9 @@ async function handover() {
       <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-right" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>
     </div>
 
-    <!-- 批量（样稿 L4）：勾了或从 ··· 进入批量选择后从底下浮出一条墨色操作栏，平时不放「批量」按钮。 -->
+    <!-- 批量：勾了或从 ··· 进入批量选择后从底下浮出一条深色操作栏，平时不放「批量」按钮。 -->
     <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
-    <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
+    <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-40 flex justify-center">
       <div class="pointer-events-auto flex items-center gap-1 rounded-card bg-inverted p-2 ps-4 text-sm text-white shadow-lift" role="toolbar" aria-label="批量操作" data-testid="bulk-bar">
         <span class="me-2 tabular-nums">选了 {{ selected.length }} 位</span>
         <button type="button" class="min-h-8 rounded-md bg-white/10 px-3 hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50" :disabled="!selected.length" @click="openAssign">更换负责人</button>

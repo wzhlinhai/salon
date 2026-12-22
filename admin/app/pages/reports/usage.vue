@@ -151,7 +151,7 @@ const modelColumns = [
 
       <section>
         <h2 class="sec">开单到结账时长<span class="font-normal text-dimmed">每日中位数和 90% 以内</span></h2>
-        <EmptyState v-if="!checkoutDays.length" art="chart" title="这段时间没有结账的单" />
+        <EmptyState v-if="!checkoutDays.length" title="这段时间没有结账的单" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-checkout">
             <thead class="border-b border-default text-sm text-muted">
@@ -195,7 +195,7 @@ const modelColumns = [
 
       <section>
         <h2 class="sec">模型用量<span class="font-normal text-dimmed">所有 AI 运行，单位 token</span></h2>
-        <EmptyState v-if="!usage?.by_run_kind.length" art="chart" title="这段时间没有调用模型" />
+        <EmptyState v-if="!usage?.by_run_kind.length" title="这段时间没有调用模型" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-model">
             <thead class="border-b border-default text-sm text-muted">

@@ -64,7 +64,7 @@ var memoryPolicies = map[MemoryWriter]memoryPolicy{
 	WriterRestore: {
 		allowPath:  isMemoryAnyManagedPath,
 		scrubNames: false, // 显式决策（#713）：恢复历史版本保持原样，不自动去顾客名
-		checkPhone: false,
+		checkPhone: true,  // 旧版本里的手机号不能借恢复再回到 AI 的记忆里
 		reindex:    true,
 	},
 	WriterInstructions: {
