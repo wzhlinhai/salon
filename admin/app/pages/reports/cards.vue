@@ -82,7 +82,7 @@ const cardRows = computed(() => rows.value.filter(r => Object.entries(r).some(([
   }
 }))
 
-const barColor: Record<string, string> = { in: 'bg-dye-1', used: 'bg-dye-2', left: 'bg-tag-gray' }
+const barColor: Record<string, string> = { in: 'bg-chart-1', used: 'bg-chart-2', left: 'bg-tag-gray' }
 
 // 顶上一段话（DESIGN.md 报表页）：收进来多少、用掉多少、退了多少，结束那天卡里还剩多少。
 const brief = computed(() => {

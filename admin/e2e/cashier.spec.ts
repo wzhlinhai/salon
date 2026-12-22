@@ -409,10 +409,10 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
   await page.locator(`[data-order-id="${order.id}"]`).click()
   await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveAttribute('aria-current', 'true')
   await panelOnScreen()
-  // 页面不横着滚：外壳本身不滚，量里面会滚的那层。
-  const sideways = await page.getByTestId('main-panel').evaluate(panel => [panel, ...panel.querySelectorAll('*')].filter((el) => {
+  // 页面不横着滚：量顶条和底栏之间会滚的那层（顶条自己可以横着滑，见 shell.spec.ts）。
+  const sideways = await page.getByTestId('page-scroll').evaluate(panel => [panel, ...panel.querySelectorAll('*')].filter((el) => {
     const overflow = getComputedStyle(el).overflowX
-    return (overflow === 'auto' || overflow === 'scroll') && el.scrollWidth > el.clientWidth
+    return (el === panel || overflow === 'auto' || overflow === 'scroll') && el.scrollWidth > el.clientWidth
   }).length)
   expect(sideways).toBe(0)
   await page.unrouteAll({ behavior: 'ignoreErrors' })

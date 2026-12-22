@@ -108,7 +108,7 @@ async function cardSave() {
   >
     <UFormField v-if="!cardTarget" label="卡类型"><USelect v-model="cardCardType" :items="cardTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
     <div v-if="cardTarget" class="flex items-center gap-4" data-testid="recharge-preview">
-      <div class="card-face w-44 shrink-0 bg-tag-pink">
+      <div class="card-face w-44 shrink-0 bg-elevated">
         <p class="text-meta text-toned">充值后余额</p>
         <p class="figure tabular-nums">{{ yuan(money(rechargeAfter)) }}</p>
       </div>

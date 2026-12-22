@@ -2,7 +2,7 @@
 // 构成条（DESIGN.md 简报）：一根分段横条代替饼图，下面图例写名称和占比。颜色按顺序取染发色卡色，最多五段。
 const props = defineProps<{ parts: { label: string, value: number }[] }>()
 
-const colors = ['var(--color-dye-1)', 'var(--color-dye-2)', 'var(--color-dye-3)', 'var(--color-dye-4)', 'var(--color-dye-5)']
+const colors = ['var(--color-chart-1)', 'var(--color-chart-2)', 'var(--color-chart-3)', 'var(--color-chart-4)', 'var(--color-chart-5)']
 const total = computed(() => props.parts.reduce((s, p) => s + Math.max(p.value, 0), 0))
 // 占比用最大余数法取整，几段加起来正好 100%。
 const shown = computed(() => {

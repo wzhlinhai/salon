@@ -32,16 +32,14 @@ const greeting = (() => {
 })()
 </script>
 
-<!-- 左边一面酒红写店名和问候，右边是账号密码和一个实心按钮；窄屏上下排。 -->
+<!-- 左边一面色块（四种项目，和「今天」画面同一种形状），右边是店名、账号密码和一个实心按钮；窄屏色块只留顶上一条。 -->
 <template>
-  <main class="grid min-h-dvh bg-page lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-    <!-- 左边是外壳的酒红，登录后它收成侧栏；窄屏只留顶上一条。 -->
-    <div class="flex items-end bg-rail px-6 py-6 text-white sm:px-10 lg:py-10">
-      <h1 class="text-title">本店</h1>
-    </div>
+  <main class="grid min-h-dvh bg-page max-lg:grid-rows-[28dvh_1fr] lg:grid-cols-2">
+    <LoginBlocks class="size-full max-h-dvh lg:sticky lg:top-0" />
     <div class="flex px-6 py-10 sm:px-10">
       <div class="m-auto w-full max-w-sm">
-        <p class="mb-6 text-figure font-semibold" data-testid="login-greeting">{{ greeting }}</p>
+        <h1 class="font-display text-amount font-thin tracking-tighter">本店</h1>
+        <p class="mt-2 mb-8 font-display text-lead font-extrabold" data-testid="login-greeting">{{ greeting }}</p>
         <form class="space-y-4" @submit.prevent="submit">
           <UFormField label="账号"><UInput v-model="form.account" size="lg" class="w-full" aria-label="账号" autocomplete="username" autofocus /></UFormField>
           <UFormField label="密码"><UInput v-model="form.password" size="lg" type="password" class="w-full" aria-label="密码" autocomplete="current-password" /></UFormField>

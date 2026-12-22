@@ -501,27 +501,7 @@ async function onVoided(order: Order) {
 }
 
 // —— 小票 ——
-const receipt = ref<components['schemas']['Receipt'] | null>(null)
-const lastReceipt = ref<components['schemas']['Receipt'] | null>(null)
-const receiptAction = useGuardedAction()
-
-async function showReceipt(checkoutID: string) {
-  if (!canCollect.value) return
-  await receiptAction.post(
-    () => api.POST('/api/ops/get_receipt', { body: { checkout_id: checkoutID } }),
-    async (data) => {
-      receipt.value = data
-      lastReceipt.value = data
-      await nextTick()
-      window.print()
-    }
-  )
-}
-
-function closeReceipt() {
-  receiptAction.invalidate()
-  receipt.value = null
-}
+const { receipt, last: lastReceipt, show: showReceipt, close: closeReceipt } = useReceipt()
 
 // 收银工作台快捷键：Alt + N 快速开单。输入中或有弹窗打开时不触发；桌面端自动聚焦的空扫码框除外。
 function onCashierKeydown(event: KeyboardEvent) {
@@ -699,7 +679,7 @@ usePageContext(() => ({
             :key="order.id"
             :ref="el => { rowEls[order.id] = el as HTMLElement | null }"
             class="flex items-center gap-1 rounded-md ps-2"
-            :class="order.id === selectedOrderID ? 'bg-develop' : 'hover:bg-hover'"
+            :class="order.id === selectedOrderID ? 'bg-selected' : 'hover:bg-hover'"
           >
             <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
               <button type="button" class="shrink-0 rounded-full hover:ring-1 hover:ring-(--ui-border-accented)" :aria-label="`查看${customerName(order.customer_id)}`">
@@ -723,6 +703,7 @@ usePageContext(() => ({
                 </span>
                 <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
                   <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
+                  <ItemMark v-if="order.items.some(item => !item.removed_at)" :names="order.items.filter(item => !item.removed_at).map(item => item.item_name)" />
                   <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
                 </span>
                 <span v-if="servingLines.get(order.id)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>

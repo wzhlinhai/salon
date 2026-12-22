@@ -436,9 +436,9 @@ test('月份列表迟到错误不提示到其他页面', async ({ page }) => {
   const delayed = await holdOp(page, 'list_payroll_months', { times: 1, reply: conflict('旧月份列表失败') })
   await page.goto('/payroll')
   await delayed.ready
-  await page.locator('[data-testid="sidebar-nav"] a[href="/staff"]').click()
-  await expect(page).toHaveURL('/staff')
-  await expect(page.getByRole('button', { name: '新建员工', exact: true })).toBeVisible()
+  await page.getByTestId('page-nav').getByRole('link', { name: '考勤', exact: true }).click()
+  await expect(page).toHaveURL('/attendance')
+  await expect(page.getByRole('heading', { level: 1, name: '考勤', exact: true })).toBeVisible()
   await finishOp(page, 'list_payroll_months', delayed.release, { discard: true })
   expect(await page.getByText('旧月份列表失败', { exact: true }).count()).toBe(0)
 })

@@ -717,9 +717,9 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
   }
 })
 
-// 设计审查 P1-8：平板横放（1024×768）时预约页收起侧栏，这天有约、有单的人排在前面，首屏至少看到其中四位；
-// 取消了的约不算有约。离开工作台页侧栏放回展开。
-test('平板横放：预约页收起侧栏，有约的人排前面，一屏看得到四位', async ({ page }) => {
+// 设计审查 P1-8：平板横放（1024×768）时这天有约、有单的人排在前面，首屏至少看到其中四位；
+// 取消了的约不算有约。
+test('平板横放：预约页有约的人排前面，一屏看得到四位', async ({ page }) => {
   const { token } = await seed()
   while ((await api<{ staff: { active: boolean }[] }>(token, 'list_staff_options', {})).staff.filter(person => person.active).length < 7) await hire('发型师')
   const { staff } = await api<{ staff: { id: string, name: string, active: boolean }[] }>(token, 'list_staff_options', {})
@@ -734,9 +734,6 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
 
   await page.setViewportSize({ width: 1024, height: 768 })
   await loginOwner(page, '/bookings')
-  const expanded = page.getByRole('button', { name: '收起侧栏' })
-  const collapsed = page.getByRole('button', { name: '展开侧栏' })
-  await expect(collapsed).toBeVisible()
   const columns = page.locator('[data-staff-column]')
   await expect(columns.first()).toHaveAttribute('data-staff-column', booked[0]!.id)
   const ids = await columns.evaluateAll(els => els.map(el => el.getAttribute('data-staff-column')))
@@ -747,30 +744,6 @@ test('平板横放：预约页收起侧栏，有约的人排前面，一屏看�
     const box = await columns.nth(index).boundingBox()
     expect(box!.x + box!.width).toBeLessThanOrEqual(gridRight)
   }
-
-  // 离开工作台页放回展开：站内换页、刷新、退出再登录三条路都一样。
-  await page.mouse.move(4, 200)
-  await page.locator('[data-testid="sidebar-nav"] a[href="/customers"]').click()
-  await expect(page).toHaveURL(/\/customers$/)
-  await expect(expanded).toBeVisible()
-  await page.goto('/bookings')
-  await expect(collapsed).toBeVisible()
-  await page.goto('/customers')
-  await expect(expanded).toBeVisible()
-  await page.goto('/bookings')
-  await expect(collapsed).toBeVisible()
-  await loginOwner(page)
-  await expect(expanded).toBeVisible()
-  await expect(collapsed).toHaveCount(0)
-
-  // 自己手动收起的，进出工作台页都不去展开。
-  await expanded.click()
-  await expect(collapsed).toBeVisible()
-  await page.goto('/bookings')
-  await expect(page.locator('[data-booking-grid]')).toBeVisible()
-  expect(await page.evaluate(() => localStorage.getItem('sidebar-auto-collapsed'))).toBeNull()
-  await page.goto('/customers')
-  await expect(collapsed).toBeVisible()
 })
 
 // 设计审查 P1-9：顾客到店，预约详情里点「到店开单」，顾客、项目、发型师带进开单弹窗，开好单这条预约就标完成并挂上这张单；

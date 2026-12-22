@@ -6,7 +6,7 @@ type Overview = components['schemas']['CustomerOverview']
 type Totals = components['schemas']['BusinessReport']['totals']
 
 // 门店的这一天：预约、到店占用、今天来的顾客概况、营业合计，加一只每分钟走的钟。
-// 首页的色带和「接下来」看同一份，只取一次、一起刷新。staffId 有值时只取这个人的。
+// 「今天」的色块和「接下来」看同一份，只取一次、一起刷新。staffId 有值时只取这个人的。
 export function useStoreDay(date: () => string, staffId: () => string | undefined) {
   const api = useApi()
   const { can } = useMe()

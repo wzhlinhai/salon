@@ -4,7 +4,7 @@ import type { components } from '~/utils/api'
 import { servingText } from '~/utils/staffFloor'
 
 // 首页的「接下来」：一条竖着的时间线，只回答接下来两个小时。
-// 做完的收成一行，正在做的实心点，现在一条酒红线，两小时以后的也收成一行。
+// 做完的收成一行，正在做的实心点，现在一条墨线，两小时以后的也收成一行。
 // 传 staffId 时只列这个人的（个人首页），不画做的人的头像。
 const props = defineProps<{ date: string, staffId?: string, day: StoreDay }>()
 
@@ -309,7 +309,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   box-shadow: inset 0 0 0 1px var(--ui-border-accented);
 }
 .dot-on {
-  background: var(--color-wine);
+  background: var(--color-ink);
   box-shadow: none;
 }
 .now {
@@ -317,12 +317,12 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   margin: -8px 0 8px;
 }
 .now .time {
-  color: var(--color-wine);
+  color: var(--color-ink);
   font-weight: 600;
 }
 .now i {
   grid-column: 2 / 4;
   height: 1px;
-  background: var(--color-wine);
+  background: var(--color-ink);
 }
 </style>

@@ -48,7 +48,7 @@ async function interceptAi(page: Page) {
   return sent
 }
 
-test.describe('手机菜单里的搜索', () => {
+test.describe('手机上的搜索', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
   test('查顾客还没回来时回车不交给 AI，回来后回车打开档案', async ({ page }) => {
@@ -62,8 +62,7 @@ test.describe('手机菜单里的搜索', () => {
       if (route.request().postDataJSON().query === phone) await blocked.promise
       await route.continue()
     })
-    await page.getByRole('button', { name: '打开侧边栏' }).tap()
-    await page.getByTestId('search-button').filter({ visible: true }).tap()
+    await page.getByTestId('search-button').tap()
     const search = page.getByRole('dialog', { name: '搜索', exact: true })
     const input = search.locator('input')
     const lookup = page.waitForRequest(r => r.url().endsWith('/list_customer_overview') && r.postDataJSON().query === phone)
@@ -136,11 +135,11 @@ test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await expect(dialog).toBeVisible()
   const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
-  await input.fill('首页')
+  await input.fill('今天')
   await expect(dialog.getByText('页面', { exact: true })).toBeVisible()
   await page.clock.runFor(1000)
   // 再和页面往返一次，确保防抖回调里如果发了请求，事件已经送到。
-  await expect(input).toHaveValue('首页')
+  await expect(input).toHaveValue('今天')
   expect(searched).toEqual([])
   await expect(dialog.getByText('顾客', { exact: true })).toHaveCount(0)
 })

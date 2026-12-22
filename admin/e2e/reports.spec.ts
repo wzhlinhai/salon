@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, seedCheckedOutOrder, seedCountCard, seedValueCard } from './fixtures/seed'
 import { loginOwner, loginRole, previousMonth } from './fixtures/ui'
-import { api, apiLogin, login, owner } from './helpers'
+import { api, apiLogin, login, openArea, owner } from './helpers'
 import type { components } from '../app/utils/api'
 import { yuan } from '../app/utils/money'
 
@@ -44,11 +44,11 @@ async function expectBriefIsTotal(table: Locator, totalsId: string, col: string)
 test('店长从报表入口进营业报表：合计等于各行之和，切按月、超范围有说明', async ({ page }) => {
   const { today } = await seedCheckout()
   const manager = await loginRole(page, '店长')
-  await page.getByTestId('sidebar-nav').getByRole('link', { name: '报表' }).click()
+  await openArea(page, '生意')
   await expect(page).toHaveURL('/reports')
-  // 报表首页先用一段话说本月：刚结的账让实收不是零，走势和构成条随之出现。
+  // 报表首页先用一段话说本月：刚结的账让实收不是零，每天一根的色柱随之出现。
   await expect(page.getByTestId('report-brief')).toContainText(/这个月到今天实收 ¥[1-9]/)
-  await expect(page.getByTestId('report-spark').or(page.getByTestId('report-mix')).first()).toBeVisible()
+  await expect(page.getByTestId('month-columns')).toBeVisible()
   await page.getByTestId('report-list').getByRole('link', { name: /营业报表/ }).click()
   await expect(page).toHaveURL(/\/reports\/business\?g=day/)
 
@@ -169,7 +169,7 @@ test('店长看员工业绩：每人一行、合计等于各行之和，点一�
 test('发型师从报表入口只看得到员工业绩，表里只有自己，顶栏「报表」点回入口，营业报表进不去', async ({ page }) => {
   const { stylist, itemName } = await seedCheckout()
   await login(page, stylist.account, stylist.password)
-  await page.getByTestId('sidebar-nav').getByRole('link', { name: '报表' }).click()
+  await openArea(page, '生意')
   await expect(page).toHaveURL('/reports')
   const list = page.getByTestId('report-list')
   await expect(list.getByRole('link')).toHaveText([/员工业绩/])

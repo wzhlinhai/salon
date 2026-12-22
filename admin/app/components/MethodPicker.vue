@@ -2,7 +2,7 @@
 // 表单里一键选一个值（DESIGN.md 表单）：收款方式、性别这类选项不多的，平铺成一排按钮，不用下拉。页面上切视图用 ViewTabs。
 // 表单里长得和 URadioGroup 一样（分段选择器），全站「两三个里挑一个」只有一种样子。
 // 单选组的键盘约定：整组只占一个 Tab 位，方向键在方式间移动并选中。
-// counter：收银台站着点，一排常规高的按钮（平板触屏撑到 44），选中的变白、描酒红边，一眼看清收的是哪种；
+// counter：收银台站着点，一排常规高的按钮（平板触屏撑到 44），选中的墨底白字，一眼看清收的是哪种；
 // 不用实心：一屏只留「结账」一个实心主按钮。
 const props = withDefaults(defineProps<{
   items: { label: string, value: T }[]
@@ -50,7 +50,7 @@ function move(event: KeyboardEvent, step: number) {
         color="neutral"
         variant="outline"
         class="justify-center px-0"
-        :class="model === m.value && 'bg-develop font-medium text-primary ring-2 ring-inset ring-primary hover:bg-develop active:bg-develop'"
+        :class="model === m.value && 'bg-inverted font-medium text-inverted ring-2 ring-inset ring-inverted hover:bg-inverted active:bg-inverted'"
         @click="pick(m.value)"
         @keydown.left.prevent="move($event, -1)"
         @keydown.right.prevent="move($event, 1)"

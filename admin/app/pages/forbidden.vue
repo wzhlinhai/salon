@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 敞开的一页：不加纸框，居中一窄栏。没权限说清找谁，一幅小画、一句话、回首页。外壳不写大标题（bare），纸上这句就是标题。
+// 敞开的一页：不加纸框，居中一窄栏。没权限说清找谁，一幅小画、一句话、回到今天。外壳不写大标题（bare），纸上这句就是标题。
 definePageMeta({ title: '无权限', bare: true })
 </script>
 
@@ -8,6 +8,6 @@ definePageMeta({ title: '无权限', bare: true })
     <UIcon name="i-lucide-shield-alert" class="mx-auto mb-4 size-8 text-muted" aria-hidden="true" />
     <h1 class="text-figure font-semibold">没有权限</h1>
     <p class="mt-2 text-sm text-pretty text-muted">你的角色看不了这一页。需要的话，请老板或店长帮你开权限。</p>
-    <UButton to="/" color="neutral" variant="outline" class="mt-6">回首页</UButton>
+    <UButton to="/" color="neutral" variant="outline" class="mt-6">回到今天</UButton>
   </div>
 </template>

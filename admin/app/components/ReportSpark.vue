@@ -25,10 +25,10 @@ const peak = computed(() => {
   <figure v-if="path" class="m-0" data-testid="report-spark">
     <div class="relative">
       <svg :viewBox="`0 0 ${W} ${H}`" class="block h-16 w-full overflow-visible" preserveAspectRatio="none" aria-hidden="true">
-        <path :d="path" fill="none" stroke="var(--color-dye-1)" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+        <path :d="path" fill="none" stroke="var(--color-chart-1)" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
       </svg>
       <!-- 最高那天：一个色卡色的点，外面一圈白边压在线上。 -->
-      <span v-if="peak" data-testid="spark-peak" class="absolute size-2 -translate-1/2 rounded-full bg-dye-1 ring-2 ring-white" :style="{ left: peak.left, top: peak.top }" aria-hidden="true" />
+      <span v-if="peak" data-testid="spark-peak" class="absolute size-2 -translate-1/2 rounded-full bg-chart-1 ring-2 ring-white" :style="{ left: peak.left, top: peak.top }" aria-hidden="true" />
     </div>
     <figcaption class="mt-1 flex justify-between text-xs text-muted tabular-nums">
       <span>{{ start }}</span>

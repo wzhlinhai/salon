@@ -212,10 +212,13 @@ function itemMeta(item: Item) {
             class="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-card px-3 py-3 text-start hover:bg-hover"
             @click="openEditor(item)"
           >
-            <span class="block min-w-0 flex-1">
+            <ItemMark :names="[item.name]" :goods="item.kind === 'goods'" class="sm:hidden" />
+            <span class="block min-w-0 flex-1 sm:w-56 sm:flex-none">
               <span class="block font-medium">{{ item.name }}</span>
               <span v-if="itemMeta(item)" class="block truncate text-meta text-muted">{{ itemMeta(item) }}</span>
             </span>
+            <!-- 颜色是哪类项目，长度是做多久（一分钟一个像素，最长画四小时）。 -->
+            <span class="flex min-w-0 flex-1 overflow-hidden max-sm:hidden"><ItemMark :names="[item.name]" :goods="item.kind === 'goods'" :minutes="Math.min(item.duration_minutes, 240)" /></span>
             <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
             <span class="block shrink-0 text-right tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
           </button>

@@ -751,8 +751,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
             <div class="flex flex-wrap items-baseline justify-between gap-x-2 pt-2">
               <span class="text-sm font-medium">待收</span>
               <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-              <span v-if="preview" class="text-amount font-semibold tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
-              <span v-else class="text-amount font-semibold text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
+              <span v-if="preview" class="font-display text-amount font-extralight tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
+              <span v-else class="font-display text-amount font-extralight text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
             </div>
             <template v-if="preview">
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>

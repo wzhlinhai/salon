@@ -2,9 +2,9 @@ import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
 import { getBusinessDate, ownerToken } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
-import { hire, login } from './helpers'
+import { hire, login, openArea } from './helpers'
 
-test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移到左边缘临时浮出', async ({ page }) => {
+test('顶条列出当前区域的几页，底栏切区域；不请求 Iconify，搜索字不被截', async ({ page }) => {
   const iconifyRequests: string[] = []
   page.on('request', (request) => {
     if (/iconify/.test(new URL(request.url()).hostname)) iconifyRequests.push(request.url())
@@ -12,33 +12,44 @@ test('侧栏每项都有图标、不请求 Iconify，收起后彻底隐藏且移
   await page.setViewportSize({ width: 1024, height: 768 })
   await loginOwner(page)
 
-  const navLinks = page.locator('[data-testid="sidebar-nav"] a')
-  // 侧栏每项一个 Lucide 线条图标（DESIGN.md 图标一节），图标随包发布，渲染出带路径的 svg。
-  await expect(navLinks.first().locator('.side-icon')).toBeVisible()
-  await expect.poll(() => navLinks.evaluateAll(links => links.every(link => !!link.querySelector('svg.side-icon :is(path, circle, rect, line, polyline)')))).toBe(true)
+  const strip = page.getByTestId('page-nav')
+  await expect(strip.getByRole('link')).toHaveText(['今天', '收银', '预约', '轮牌', '单据'])
+  await expect(strip.locator('[aria-current="page"]')).toHaveText('今天')
+  await openArea(page, '生意')
+  await expect(page).toHaveURL(/\/reports$/)
+  await expect(strip.locator('[aria-current="page"]')).toHaveText('报表')
+  await strip.getByRole('link', { name: '日结', exact: true }).click()
+  await expect(page).toHaveURL(/\/closing$/)
+  await expect(page.getByTestId('area-nav').locator('[aria-current="true"]')).toHaveText('生意')
 
-  const search = page.getByTestId('search-button')
-  await expect(search).toContainText('搜索')
-  const label = search.getByText('搜索', { exact: true })
+  const label = page.getByTestId('search-button').getByText('搜索', { exact: true })
   expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
-
-  // 收起后彻底隐藏，主区铺满整屏（左边缘贴到 0）。
-  await page.getByTestId('sidebar-collapse').click()
-  await expect(page.getByTestId('sidebar-collapse')).toHaveAttribute('aria-label', '展开侧栏')
-  await expect(page.getByTestId('sidebar-collapse')).toBeVisible()
-  await expect(navLinks.first()).toBeHidden()
-  await expect(page.getByTestId('personal-menu')).toBeHidden()
-  const panelBox = (await page.getByTestId('main-panel').boundingBox())!
-  expect(panelBox.x).toBe(0)
-
-  // 鼠标移到窗口最左边缘，侧栏临时浮出且不挤动主区；移回右侧后收回。
-  await page.mouse.move(4, 200)
-  await expect(navLinks.first().locator('.side-icon')).toBeVisible()
-  await expect(page.getByTestId('personal-menu')).toBeVisible()
-  expect((await page.getByTestId('main-panel').boundingBox())!.x).toBe(0)
-  await page.mouse.move(600, 200)
-  await expect(navLinks.first()).toBeHidden()
+  // 正文铺满整屏，左边没有别的东西。
+  expect((await page.getByTestId('page-scroll').boundingBox())!.x).toBe(0)
   expect(iconifyRequests).toEqual([])
+})
+
+test('规则目录把偶尔改一次的页面列全，每项说明管什么，点了就到', async ({ page }) => {
+  await loginOwner(page)
+  await openArea(page, '规则')
+  await expect(page).toHaveURL(/\/rules$/)
+  const main = page.getByRole('main')
+  for (const item of navItems.filter(row => row.area === '规则')) {
+    await expect(main.locator(`a[href="${item.to}"]`)).toContainText(item.about!)
+  }
+  await main.locator('a[href="/card-types"]').click()
+  await expect(page).toHaveURL(/\/card-types$/)
+  await expect(page.getByTestId('page-nav').locator('[aria-current="page"]')).toHaveText('卡类型')
+})
+
+test('手机上顶条横着滚，打开靠后的页面时当前这项在屏幕里', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginOwner(page, '/settings')
+  const current = page.getByTestId('page-nav').locator('[aria-current="page"]')
+  await expect(current).toHaveText('门店设置')
+  await expect(current).toBeInViewport({ ratio: 0.9 })
+  // 整页不横着滚。
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
 test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ page }) => {
@@ -65,18 +76,16 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
 })
 
 test('页面骨架：后台页顶上一行标题，工作台页不放大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
-  // 要把侧栏每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
+  // 要把导航里每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
   await loginOwner(page)
   await expect(page.getByTestId('page-header')).toBeHidden()
   const main = page.locator('#main')
   const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
-  const left = () => main.evaluate(element => Math.round(element.getBoundingClientRect().left))
-  // 首页不再自己居中收窄：内容的左右边缘和其他页一样（量首页内容本身，不量外面的 #main）。
-  const homeBox = await page.getByTestId('home-greeting').evaluate(element => element.parentElement!.getBoundingClientRect())
-  const homeLeft = Math.round(homeBox.left)
-  const homeRight = Math.round(homeBox.right)
+  // 今天是铺满的画面，但第一行字的左边缘和其他页的标题对齐。
+  const homeLeft = await page.getByTestId('home-greeting').evaluate(element => Math.round(element.getBoundingClientRect().left))
+  const homeRight = await right()
 
   await page.goto('/staff')
   const header = page.getByTestId('page-header')
@@ -86,13 +95,13 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
   await expect(page.getByTestId('page-description')).toBeHidden()
   const wide = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
   const fullRight = await right()
-  expect(await left()).toBe(homeLeft)
+  expect(await header.getByRole('heading', { level: 1 }).evaluate(element => Math.round(element.getBoundingClientRect().left))).toBe(homeLeft)
   expect(homeRight).toBe(fullRight)
 
   await page.goto('/inbox')
   await expect(header.getByRole('heading', { level: 1, name: '待处理', exact: true })).toBeVisible()
   const narrow = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
-  expect(narrow).toBeLessThanOrEqual(800)
+  expect(narrow).toBeLessThanOrEqual(864)
   expect(wide).toBeGreaterThan(narrow)
   // 门店设置左边分组目录、右边一组，用宽版。
   await page.goto('/settings')
@@ -107,15 +116,15 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
     expect(await right(), to).toBe(fullRight)
   }
 
-  // 侧栏每一页（首页除外）都有标题；后台页看得见。
-  // 工作台页（收银、预约、轮牌）站着用：大标题只留给读屏，面包屑已经写了是哪页（设计审查 P2-19）。
+  // 导航里每一页（今天除外）都有标题；后台页看得见。
+  // 工作台页（收银、预约、轮牌、报表）站着用：大标题只留给读屏，顶条已经写了是哪页（设计审查 P2-19）。
   // 日结、工资表打开在某一天、某个月时标题带上日子（「11 月 24 日日结」「11 月工资」），
   // 打开哪天看库里有没有没结的日子、有没有算过的月份，所以这两页两种写法都认。
   const dataTitles: Record<string, RegExp> = {
     '/closing': /^(日结|\d{1,2} 月 \d{1,2} 日日结)$/,
     '/payroll': /^(工资表|\d{1,2} 月工资)$/
   }
-  const workbench = new Set(['/cashier', '/bookings', '/rotation'])
+  const workbench = new Set(['/cashier', '/bookings', '/rotation', '/reports'])
   const pages = [{ label: '待处理', to: '/inbox' }, ...navItems.filter(n => n.to !== '/')]
   for (const item of pages) {
     await page.goto(item.to)
@@ -129,76 +138,7 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
   }
 })
 
-test('侧栏配置类分组默认收起，当前页所在组展开，点组名切换并记住', async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 900 })
-  await loginOwner(page)
-  await page.evaluate(() => localStorage.removeItem('salon-nav-folded'))
-  await page.goto('/staff')
-  const nav = page.getByTestId('sidebar-nav')
-  const settingsGroup = nav.getByRole('button', { name: '设置', exact: true })
-  await expect(settingsGroup).toHaveAttribute('aria-expanded', 'false')
-  await expect(nav.getByRole('link', { name: '门店设置' })).toBeHidden()
-  await expect(nav.getByRole('button', { name: '员工', exact: true })).toHaveAttribute('aria-expanded', 'true')
-  await expect(nav.getByRole('button', { name: '项目与卡', exact: true })).toHaveAttribute('aria-expanded', 'false')
-
-  await settingsGroup.click()
-  await expect(settingsGroup).toHaveAttribute('aria-expanded', 'true')
-  await expect(nav.getByRole('link', { name: '门店设置' })).toBeVisible()
-  await page.reload()
-  await expect(nav.getByRole('link', { name: '门店设置' })).toBeVisible()
-
-  // 收起「项目与卡」后打开组里的页面，这个组照样展开。
-  const itemsGroup = nav.getByRole('button', { name: '项目与卡', exact: true })
-  await expect(itemsGroup).toHaveAttribute('aria-expanded', 'false')
-  await page.goto('/items')
-  await expect(itemsGroup).toHaveAttribute('aria-expanded', 'true')
-  await expect(nav.getByRole('link', { name: '卡类型' })).toBeVisible()
-
-  // 收起侧栏后鼠标移到左边缘浮出，收起的组照样收着；点开进入页面后自动收回浮出。
-  await page.goto('/staff')
-  await page.getByTestId('sidebar-collapse').click()
-  await page.mouse.move(4, 200)
-  await expect(nav.getByRole('link', { name: '卡类型' })).toBeHidden()
-  await expect(nav.getByRole('link', { name: '员工' })).toBeVisible()
-  await nav.getByRole('button', { name: '项目与卡', exact: true }).click()
-  await nav.getByRole('link', { name: '卡类型' }).click()
-  await expect(page).toHaveURL(/\/card-types$/)
-  await expect(nav.getByRole('link', { name: '卡类型' })).toBeHidden()
-  await page.getByTestId('sidebar-collapse').click()
-})
-
-test('侧栏头部和顶栏在同一条水平线上，收起后彻底隐藏且展开按钮在顶栏最左边', async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 900 })
-  await loginOwner(page)
-  const toggle = page.getByTestId('sidebar-collapse')
-  const crumb = page.getByTestId('main-panel').locator('p').first()
-  await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
-  // 展开：门店名、收起按钮、顶栏面包屑三者垂直中线对齐；收起按钮在门店名右边、侧栏内。
-  const store = (await page.getByTestId('store-name').boundingBox())!
-  const before = (await toggle.boundingBox())!
-  const crumbBefore = (await crumb.boundingBox())!
-  const side = (await page.getByTestId('main-panel').boundingBox())!
-  const centerY = (box: { y: number, height: number }) => box.y + box.height / 2
-  expect(Math.abs(centerY(before) - centerY(store))).toBeLessThan(2)
-  expect(Math.abs(centerY(crumbBefore) - centerY(store))).toBeLessThan(2)
-  expect(before.x).toBeGreaterThan(store.x)
-  expect(before.x + before.width).toBeLessThanOrEqual(side.x)
-  await toggle.click()
-  // 收起：侧栏彻底隐藏（主区左边缘贴到 0），展开按钮和面包屑在顶栏同一条水平线上。
-  await expect(toggle).toHaveAttribute('aria-label', '展开侧栏')
-  const panel = (await page.getByTestId('main-panel').boundingBox())!
-  const after = (await toggle.boundingBox())!
-  const crumbAfter = (await crumb.boundingBox())!
-  expect(panel.x).toBe(0)
-  expect(after.x).toBeGreaterThanOrEqual(panel.x)
-  expect(after.x - panel.x).toBeLessThan(24)
-  expect(after.width).toBe(before.width)
-  expect(Math.abs(centerY(after) - centerY(crumbAfter))).toBeLessThan(2)
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-label', '收起侧栏')
-})
-
-test('问 AI 各种宽度都在顶栏、不压正文，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
+test('问 AI 各种宽度都在底栏、不压正文，关闭后焦点回来；正文是 main 地标', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginOwner(page, '/cashier')
   await expect(page.getByRole('main')).toHaveCount(1)
@@ -207,7 +147,8 @@ test('问 AI 各种宽度都在顶栏、不压正文，关闭后焦点回来；�
   await expect(fab).toBeVisible()
 
   const mobile = (await fab.boundingBox())!
-  expect(mobile.y + mobile.height).toBeLessThanOrEqual((await page.getByRole('main').boundingBox())!.y)
+  const bottomOf = (box: { y: number, height: number }) => box.y + box.height
+  expect(mobile.y).toBeGreaterThanOrEqual(bottomOf((await page.getByTestId('page-scroll').boundingBox())!))
   expect(mobile.width).toBeGreaterThanOrEqual(44)
   expect(mobile.height).toBeGreaterThanOrEqual(44)
   await fab.press('Enter')
@@ -221,8 +162,9 @@ test('问 AI 各种宽度都在顶栏、不压正文，关闭后焦点回来；�
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(fab).toBeVisible()
   const desktop = (await fab.boundingBox())!
-  expect(desktop.x + desktop.width).toBeGreaterThan(1024 - 48)
-  expect(desktop.y + desktop.height).toBeLessThanOrEqual((await page.getByRole('main').boundingBox())!.y)
+  expect(desktop.x).toBeLessThan(48)
+  expect(desktop.y).toBeGreaterThanOrEqual(bottomOf((await page.getByTestId('page-scroll').boundingBox())!))
+  await expect(page.getByTestId('say-input')).toBeVisible()
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()
@@ -257,14 +199,14 @@ test.describe('窄屏触控', () => {
   })
 })
 
-test('首页和带页头按钮的页面之间来回切，不出未处理的错误', async ({ page }) => {
-  // 首页不画页头；页头里的 #title-actions 被拆掉时，旧页面传送过去的按钮一更新就报错（开发模式会弹错误层挡住页面）。
+test('今天和带页头按钮的页面之间来回切，不出未处理的错误', async ({ page }) => {
+  // 今天不画页头；页头里的 #title-actions 被拆掉时，旧页面传送过去的按钮一更新就报错（开发模式会弹错误层挡住页面）。
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
   await loginOwner(page)
   const nav = page.getByRole('navigation').first()
   for (let i = 0; i < 6; i++) {
-    for (const [name, path] of [['收银', '/cashier'], ['首页', '/'], ['轮牌', '/rotation'], ['首页', '/']] as const) {
+    for (const [name, path] of [['收银', '/cashier'], ['今天', '/'], ['轮牌', '/rotation'], ['今天', '/']] as const) {
       await nav.getByRole('link', { name, exact: true }).click()
       await expect(page).toHaveURL(path)
     }

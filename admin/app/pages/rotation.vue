@@ -582,7 +582,7 @@ function onMembersSaved() {
       <ListSkeleton v-if="rotationLoading && !rotation" />
 
       <template v-else-if="rotation">
-        <!-- 一排椅子：按轮牌顺序，轮到的描酒红边；没到岗的排在后面，淡一层。 -->
+        <!-- 一排椅子：按轮牌顺序，轮到的描墨边；没到岗的排在后面，淡一层。 -->
         <div class="chairs">
           <ol v-if="onDuty.length" class="contents" role="list" data-testid="on-duty">
             <li

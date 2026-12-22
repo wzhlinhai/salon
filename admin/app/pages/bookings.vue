@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { serviceProgress } from '~/utils/dayBand'
+import { itemKind, serviceProgress } from '~/utils/colorDay'
 import type { components } from '~/utils/api'
 import type { Lane } from '~/utils/lanes'
 
@@ -55,7 +55,7 @@ const eventLabels: Record<AppointmentEvent['kind'], string> = {
   no_show: '爽约'
 }
 
-// 预约块：平时白底；服务中的从上往下按已过时间上色（和首页色带同一种画法）；到点没来的黄底，写「需联系」；做完的淡下去。
+// 预约块：白底，左边一道项目的颜色；服务中的从上往下按已过时间填满（和「今天」画面同一种颜色）；到点没来的黄底，写「需联系」；做完的淡下去。
 // 状态同时写在块里的文字上，不只靠颜色（DESIGN.md 标签色）。
 function entryClass(entry: Appointment) {
   if (entry.kind === 'block') return 'hatch text-muted shadow-line'
@@ -317,6 +317,7 @@ async function loadOptions() {
   // 读的时候人已经换了日期就不拉回今天。
   if (!day.value) day.value = businessDate.value
   await bookFromQuery()
+  await showFromQuery()
 }
 
 // 全局搜索「给某某约时间」带着 ?book=<顾客>：照顶栏「新建预约」开弹窗，顾客已经选好。
@@ -334,8 +335,18 @@ async function bookFromQuery() {
   if (bookingOpen.value) pickCustomer(res.data)
 }
 
-watch(() => route.query.book, (book) => {
-  if (book && businessDate.value) void bookFromQuery()
+// 从「今天」点「改约、取消」来，带着 ?appointment=<预约>：打开那条预约的详情。
+async function showFromQuery() {
+  const id = route.query.appointment
+  if (typeof id !== 'string') return
+  await router.replace({ query: { ...route.query, appointment: undefined } })
+  openDetail(id)
+}
+
+watch(() => [route.query.book, route.query.appointment], ([book, appointment]) => {
+  if (!businessDate.value) return
+  if (book) void bookFromQuery()
+  if (appointment) void showFromQuery()
 })
 
 async function loadDay() {
@@ -610,12 +621,26 @@ const detailID = ref('')
 const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval> | undefined
 
-function openDetail(entry: Appointment) {
+// 散客的到店占用不带项目，照开着的单认颜色；认不出来（没有开单权限、单刚结）的画灰，不冒充剪发。
+const walkInColors = ref<Record<string, string>>({})
+
+async function loadWalkInColors() {
+  if (!can('order.create') || !walkIns.value.length) return
+  const { data } = await api.POST('/api/ops/list_open_orders', { body: {} })
+  if (!data) return
+  walkInColors.value = Object.fromEntries(data.items.filter(order => order.items.some(item => !item.removed_at)).map(order => [order.id, kindColor(order.items.filter(item => !item.removed_at).map(item => item.item_name))]))
+}
+
+const kindColor = (names: string[]) => names.length ? `var(--color-${itemKind(names[0]!)})` : 'var(--color-goods)'
+
+watch(walkIns, () => void loadWalkInColors())
+
+function openDetail(id: string) {
   detailEditor.begin(() => {
-    detailID.value = entry.id
+    detailID.value = id
     detail.value = undefined
   })
-  void loadDetail(entry.id)
+  void loadDetail(id)
 }
 
 async function loadDetail(id: string) {
@@ -774,7 +799,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 </script>
 
 <template>
-  <div class="flex h-[calc(100dvh-5rem)] min-h-96 flex-col gap-4">
+  <div class="flex h-[calc(100dvh-9.5rem)] min-h-96 flex-col gap-4">
     <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
@@ -863,14 +888,14 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               class="grid-cell absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
               :class="entryClass(entry)"
-              :style="entryStyle(entry, person.id, entry.id)"
+              :style="{ ...entryStyle(entry, person.id, entry.id), '--kind': kindColor(entry.items.map(item => item.name)) }"
               :data-entry="entry.id"
               :data-entry-status="entry.status"
               :data-entry-kind="entry.kind"
-              @click.stop="openDetail(entry)"
+              @click.stop="openDetail(entry.id)"
             >
               <span class="block text-sm font-medium" :class="nameClass(person.id, entry.id)">{{ entryTitle(entry) }}</span>
-              <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ entryLine(entry) }}</span>
+              <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : serving(entry) ? '' : 'text-muted'">{{ entryLine(entry) }}</span>
               <span class="sr-only">{{ storeTime(entry.starts_at) }}–{{ storeTime(entry.ends_at) }} · {{ statusLabels[entry.status] }}</span>
             </button>
             <component
@@ -880,11 +905,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
               class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
-              :style="entryStyle(walk, person.id, walkInKey(walk))"
+              :style="{ ...entryStyle(walk, person.id, walkInKey(walk)), '--kind': walkInColors[walk.order_id] ?? 'var(--color-goods)' }"
               :data-walkin="walk.order_id"
             >
               <span class="block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>
-              <span class="block truncate text-muted">到店 · 服务中</span>
+              <span class="block truncate">到店 · 服务中</span>
               <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
             </component>
           </div>
@@ -1114,17 +1139,18 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
 <style scoped>
 .entry {
-  box-shadow: inset 0 0 0 1px var(--ui-border-accented);
+  box-shadow: inset 5px 0 0 var(--kind, transparent), inset 0 0 0 1px var(--ui-border-accented);
+  padding-inline-start: 12px;
 }
 
 /* 上色：走过的时间是深染，剩下的是浅染。 */
 .entry-serving {
-  background: linear-gradient(to bottom, var(--color-develop-on) var(--progress), var(--color-develop) var(--progress));
+  background: linear-gradient(to bottom, var(--kind) var(--progress), color-mix(in srgb, var(--kind) 30%, white) var(--progress));
   box-shadow: none;
 }
 
 .entry-late {
   background: var(--color-notice);
-  box-shadow: inset 0 0 0 1px var(--color-ink-yellow);
+  box-shadow: inset 5px 0 0 var(--kind), inset 0 0 0 1px var(--color-ink-yellow);
 }
 </style>

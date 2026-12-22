@@ -62,7 +62,7 @@ async function withReminders(page: Page, mark: (route: Route) => Promise<boolean
   return sent
 }
 
-test('待处理：侧栏写要处理的件数，首页列出，「知道了」后计数清掉、移进已看过', async ({ page }) => {
+test('待处理：底栏写要处理的件数，首页列出，「知道了」后计数清掉、移进已看过', async ({ page }) => {
   const sent = await withReminders(page, async (route) => {
     await route.fulfill({ json: { id: route.request().postDataJSON().id } })
     return true
@@ -177,7 +177,7 @@ test('待处理：当日汇总是一条，带上的原通知折叠在下面，�
       body: '本周有 1 张券还没关联。', sent_at: sentAt, read_at: sentAt, replies: [], notifications: []
     }]
   })
-  await loginRole(page, '店长')
+  await loginRole(page, '店长', '/?view=list')
 
   const home = page.getByTestId('home-inbox')
   await expectTexts(home, '当日汇总', '昨日日结现金差 -18.00')

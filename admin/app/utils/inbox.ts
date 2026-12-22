@@ -20,7 +20,7 @@ export interface InboxGroups {
   seen: InboxEntry[]
   // 我起草的：本人起草、本人不能确认（等店长确认）的草稿。这是在等别人，不计数。
   mine: Draft[]
-  // 侧栏和首页的数：能确认的草稿一张算一件，「提醒」组一件事算一件。
+  // 底栏和首页的数：能确认的草稿一张算一件，「提醒」组一件事算一件。
   count: number
 }
 

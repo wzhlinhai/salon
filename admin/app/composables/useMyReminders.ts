@@ -3,7 +3,7 @@ import { reminderUnread } from '~/utils/inbox'
 
 export type MyReminder = components['schemas']['MyReminder']
 
-// 我的提醒（门店 AI 写给本人的话）：侧栏计数、首页和「待处理」页共用一份列表，任一处标了已读各处同时更新。
+// 我的提醒（门店 AI 写给本人的话）：底栏计数、首页和「待处理」页共用一份列表，任一处标了已读各处同时更新。
 // 列表按员工记，换人登录后不会显示上一个人的提醒。
 interface ReminderState {
   staffId: string

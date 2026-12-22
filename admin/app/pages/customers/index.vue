@@ -462,7 +462,7 @@ async function handover() {
 
     <!-- 批量：勾了或从 ··· 进入批量选择后从底下浮出一条深色操作栏，平时不放「批量」按钮。 -->
     <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
-    <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
+    <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-40 flex justify-center">
       <div class="pointer-events-auto flex items-center gap-1 rounded-card bg-inverted p-2 ps-4 text-sm text-white shadow-lift" role="toolbar" aria-label="批量操作" data-testid="bulk-bar">
         <span class="me-2 tabular-nums">选了 {{ selected.length }} 位</span>
         <button type="button" class="min-h-8 rounded-md bg-white/10 px-3 hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50" :disabled="!selected.length" @click="openAssign">更换负责人</button>

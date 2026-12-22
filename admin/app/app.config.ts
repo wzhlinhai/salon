@@ -28,7 +28,7 @@ const squares = [
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const], class: 'outline-primary/15 focus-visible:outline-3' }
 
-// 输入类控件：白底一圈看得清的边；悬停加深，聚焦描酒红（focusRing 再加一圈淡光晕）。
+// 输入类控件：白底一圈看得清的边；悬停加深，聚焦描墨色（focusRing 再加一圈淡光晕）。
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
 const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:ring-(--ui-text-muted) disabled:bg-elevated'
 const filledField = { variants: { variant: { outline: filled } } }
@@ -44,7 +44,7 @@ export default defineAppConfig({
       twMergeConfig: {
         extend: {
           classGroups: {
-            'font-size': [{ text: ['meta', 'figure', 'title', 'amount'] }],
+            'font-size': [{ text: ['meta', 'figure', 'lead', 'title', 'amount'] }],
             'shadow': [{ shadow: ['line', 'paper', 'lift'] }],
             'rounded': [{ rounded: ['card', 'sheet', 'tick', 'bubble'] }]
           }
@@ -52,7 +52,7 @@ export default defineAppConfig({
       }
     },
     colors: {
-      // 主色实际是酒红，由 main.css 的 --ui-primary 定；这里的色板只是占位，和 ai 一样写 neutral。
+      // 主色实际是墨色，由 main.css 的 --ui-primary 定；这里的色板只是占位，和 ai 一样写 neutral。
       primary: 'neutral',
       neutral: 'zinc',
       ai: 'neutral',
@@ -73,14 +73,14 @@ export default defineAppConfig({
         loading: 'p-0'
       }
     },
-    // 分页14px 中等字重灰字，选中的换深色字加灰底胶囊，没有下划线。
+    // 页签 14px 中等字重灰字，选中的墨底白字，没有下划线。
     tabs: {
       variants: {
         variant: {
           link: {
             list: 'gap-0.5 border-0',
             indicator: 'hidden',
-            trigger: 'min-h-8 py-1 rounded-md font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-develop data-[state=active]:text-primary'
+            trigger: 'min-h-8 py-1 rounded-md font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-inverted data-[state=active]:text-inverted'
           }
         }
       },
@@ -94,7 +94,7 @@ export default defineAppConfig({
       slots: {
         content: 'divide-y-0 sm:max-w-[480px]',
         header: 'min-h-0 px-7 pt-7 pb-0 sm:px-7',
-        title: 'text-figure font-semibold text-highlighted',
+        title: 'font-display text-figure font-extrabold text-highlighted',
         description: 'mt-1 text-meta text-muted',
         body: 'px-7 py-5 sm:px-7 sm:py-5',
         footer: 'justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
@@ -135,7 +135,7 @@ export default defineAppConfig({
         // 标题和正文之间不画线，只有按钮栏上方一道。
         content: 'divide-y-0 sm:ring-0 sm:shadow-lift',
         header: 'min-h-0 px-6 pt-6 pb-0 sm:px-6',
-        title: 'text-figure font-semibold text-highlighted',
+        title: 'font-display text-figure font-extrabold text-highlighted',
         description: 'mt-1 text-sm text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
         footer: 'justify-end gap-2 border-t border-default px-6 py-3 sm:px-6'
@@ -166,14 +166,14 @@ export default defineAppConfig({
     popover: {
       slots: { content: 'rounded-card ring-0 shadow-lift' }
     },
-    // 勾选框：白底小方块，5 圆角，描边和输入框同色，勾上变酒红；旁边的字常规字重，不加粗。
+    // 勾选框：白底小方块，5 圆角，描边和输入框同色，勾上变墨色；旁边的字常规字重，不加粗。
     checkbox: {
       slots: {
         base: 'rounded-tick ring-0 bg-default shadow-[inset_0_0_0_1px_var(--ui-border-field)]',
         label: 'font-normal text-default'
       }
     },
-    // 开关：关着是灰槽，开了是酒红；手柄是平放的纸（shadow-paper），不用默认的大黑影；旁边的字常规字重。
+    // 开关：关着是灰槽，开了是墨色；手柄是平放的纸（shadow-paper），不用默认的大黑影；旁边的字常规字重。
     switch: {
       slots: {
         thumb: 'shadow-paper',
@@ -208,6 +208,8 @@ export default defineAppConfig({
         { variant: 'subtle', color: 'warning', class: { root: 'bg-tag-yellow text-highlighted ring-0' } }
       ]
     },
+    // 提示条浮在底栏上面，不盖住「说一声」和待处理。
+    toaster: { slots: { viewport: 'bottom-20! sm:bottom-24!' } },
     // 提示条：深底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
     toast: {
@@ -230,7 +232,7 @@ export default defineAppConfig({
     },
     // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的描边按钮一眼区分。
     // 描边按钮白底深色字、一圈淡灰框，不出现主色框和主色字（没写 color 时默认是 primary）。
-    // 实心主按钮是酒红，悬停和按下深一档。
+    // 实心主按钮是墨色，悬停和按下深一档。
     // 行内的删除类文字按钮（去掉、撤销、删除）平时是灰字，悬停才变红，免得列表里一排红字。
     button: {
       variants: { size: sizes },
@@ -242,13 +244,13 @@ export default defineAppConfig({
         { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
         { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
         { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-default text-default ring ring-inset ring-accented hover:bg-elevated active:bg-accented disabled:bg-default aria-disabled:bg-default' },
-        { color: 'primary', variant: 'solid', class: 'hover:bg-wine-deep active:bg-wine-deep' },
+        { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },
         { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' }
       ]
     },
-    // 输入类控件聚焦时细酒红线加一圈很淡的光晕，不用 Nuxt UI 默认的 3px 粗光晕。
+    // 输入类控件聚焦时细墨色线加一圈很淡的光晕，不用 Nuxt UI 默认的 3px 粗光晕。
     inputTags: { variants: filledField.variants, compoundVariants: [focusRing] },
     input: { variants: { size: fieldSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     textarea: {

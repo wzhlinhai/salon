@@ -246,7 +246,7 @@ async function saveRatios() {
   )
 }
 
-// 门店名：侧栏顶上显示的就是它（app.vue 读的同一份状态）。
+// 门店名：顶条右边显示的就是它（app.vue 读的同一份状态）。
 const storeName = useState('store-name', () => '')
 const renameForm = useModalForm()
 const { open: renameOpen, saving: renaming } = renameForm
@@ -368,7 +368,7 @@ onMounted(loadSources)
             <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
               <div class="min-w-0 flex-1 basis-full md:basis-0">
                 <p class="font-medium">门店名</p>
-                <p class="text-meta text-muted">显示在侧栏顶上和小票上，改了立即生效</p>
+                <p class="text-meta text-muted">显示在右上角和小票上，改了立即生效</p>
               </div>
               <p class="flex-1 md:w-64 md:flex-none md:text-right">{{ storeName }}</p>
               <div v-if="can('settings.manage')" class="flex w-14 justify-end">
