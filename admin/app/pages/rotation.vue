@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
+import { isImeKey } from '~/utils/ime'
 
 definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true })
 
@@ -728,7 +729,7 @@ function onMembersSaved() {
     <FormModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'" body-class="" :submit-label="nameForm.id ? '保存' : '新建'" :loading="nameSaving" :blocked="nameForm.name.trim() ? '' : '先填名称'" @submit="submitName">
       <div ref="nameEl">
         <UFormField label="名称" required :error="formErrors.queueName || undefined" data-field="queueName">
-          <UInput v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @update:model-value="modalErrors.clear('queueName')" @keydown.enter="submitName" />
+          <UInput v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @update:model-value="modalErrors.clear('queueName')" @keydown.enter="!isImeKey($event) && submitName()" />
         </UFormField>
       </div>
     </FormModal>

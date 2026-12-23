@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCustomer, createItem, createPosition, openOrder, ownerToken } from './fixtures/seed'
-import { expectTexts, loginOwner, loginRole } from './fixtures/ui'
+import { expectTexts, loginOwner, loginRole, pressComposingEnter, recordOp } from './fixtures/ui'
 import { api, cash, hire, uniquePhone, uniqueSuffix } from './helpers'
 
 // 轮牌用例各建自己的队列和员工，只在自己的队列里操作，放在默认项目运行。
@@ -135,6 +135,21 @@ test('新建队列后接着选成员和默认顺序，名单按顺序列在未�
   await expect(off).toHaveCount(2)
   await expect(off.first()).toHaveAttribute('data-staff', y.name)
   await expect(off.last()).toHaveAttribute('data-staff', x.name)
+})
+
+test('队列名称拼音选字时按回车不提交，选完再按才新建', async ({ page }) => {
+  await loginOwner(page, '/rotation')
+  await page.getByRole('button', { name: '队列设置' }).click()
+  await page.getByRole('menuitem', { name: '新建队列…' }).click()
+  const input = page.getByRole('dialog', { name: '新建轮牌队列', exact: true }).getByRole('textbox')
+  const created = recordOp(page, 'create_rotation_queue')
+  await input.fill('jian')
+  await pressComposingEnter(input)
+  const name = `剪${uniqueSuffix()}`.slice(0, 20)
+  await input.fill(name)
+  await input.press('Enter')
+  await expect(page.getByRole('dialog', { name: `${name}的成员和顺序`, exact: true })).toBeVisible()
+  expect(created).toEqual([{ name }])
 })
 
 test('发型师只能看轮牌，不能操作', async ({ page }) => {

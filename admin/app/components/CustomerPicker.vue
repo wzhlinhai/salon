@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import { isImeKey } from '~/utils/ime'
 import { scanIntent, scanQuery } from '~/utils/scanInput'
 
 // 顾客搜索与选择：
@@ -68,7 +69,7 @@ defineExpose({ reset })
 <template>
   <div v-if="mode === 'list'" class="space-y-2">
     <div class="flex gap-2">
-      <UInput v-model="query" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keyup.enter="search" />
+      <UInput v-model="query" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keydown.enter="!isImeKey($event) && search()" />
       <UButton :loading="loading" color="neutral" variant="soft" @click="search">搜索</UButton>
     </div>
     <div v-if="matches.length" class="-mx-2" data-customer-results>
