@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { api, cash, hire, navLabels, uniquePhone, uniqueSuffix } from './helpers'
 import { checkoutOrder, createCustomer, createItem, createPosition, openOrder, ownerToken } from './fixtures/seed'
-import { addDays, choose, expectTexts, holdOp, loginAs, loginOwner, loginRole } from './fixtures/ui'
+import { addDays, choose, expectTexts, holdOp, loginAs, loginOwner, loginRole, pressComposingEnter, recordOp } from './fixtures/ui'
 import { env } from './env'
 
 interface Hours { open: string, close: string }
@@ -404,6 +404,21 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
     await releaseAndWait()
     await expect(second.locator('[data-customer-results]')).toHaveCount(0)
   })
+})
+
+test('代约窗口搜顾客时拼音选字按回车不搜索，选完再按才搜', async ({ page }) => {
+  const { staff, customer, today, tomorrow, hours } = await seedTomorrow()
+  await openBookingsDay(page, tomorrow, today)
+  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
+  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  const input = booking.getByLabel('搜索顾客')
+  const searched = recordOp(page, 'search_customers')
+  await input.fill('gu')
+  await pressComposingEnter(input)
+  await input.fill(customer.name)
+  await input.press('Enter')
+  await expect(booking.locator('[data-customer-results]')).toContainText(customer.name)
+  expect(searched.map(body => body.query)).toEqual([customer.name])
 })
 
 test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async ({ page }) => {
