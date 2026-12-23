@@ -59,7 +59,7 @@ test('手机底栏五格等宽，今天的五页一屏放得下，靠后的页�
   await expect(page).toHaveURL(/\/reports$/)
   await page.goto('/payroll')
   const current = page.getByTestId('page-nav').locator('[aria-current="page"]')
-  await expect(current).toHaveText('工资')
+  await expect(current).toHaveText('工资表')
   await expect(current).toBeInViewport({ ratio: 0.9 })
   // 整页不横着滚。
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
