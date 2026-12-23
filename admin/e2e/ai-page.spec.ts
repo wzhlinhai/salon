@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { mockAiAction, mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { checkoutOrder, createCustomer, openOrder, ownerToken, seedShop } from './fixtures/seed'
-import { holdOp, loginOwner, stubPrint } from './fixtures/ui'
+import { holdOp, loginOwner, pressComposingEnter, stubPrint } from './fixtures/ui'
 import { api, cash, shownDay, uniqueSuffix } from './helpers'
 
 // AI 与页面（工单 #616，ADR-0020）：员工发话时带上所在页面和正在看的对象；AI 直接改了数据，看着这类数据的页面自己重新取数。
@@ -43,6 +43,17 @@ test('预约看板上 AI 改了预约，看板自己重新取当天的预约；�
   await expect(panel.getByTestId('ai-action')).toContainText('取消阿峰 15:00–16:00 的占位')
   await reload
   expect(sent[0]?.context).toEqual({ page: '预约看板', date: day })
+})
+
+test('跟 AI 说话时拼音选字按回车不发送，选完再按才发', async ({ page }) => {
+  const sent = await mockActions(page, () => [])
+  await loginOwner(page)
+  await page.getByTestId('ai-fab').click()
+  const input = page.getByTestId('ai-input')
+  await input.fill('ming')
+  await pressComposingEnter(input)
+  await sayToAi(page, '明天谁有空')
+  await expect.poll(() => sent.map(body => body.content)).toEqual(['明天谁有空'])
 })
 
 test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ page }) => {
