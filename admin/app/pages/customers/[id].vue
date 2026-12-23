@@ -19,6 +19,7 @@ const id = computed(() => String(route.params.id))
 const props = reactive({ id })
 const api = useApi()
 const toast = useToast()
+const onPhone = usePhone()
 const { can } = useMe()
 const NONE = 'none'
 
@@ -614,8 +615,10 @@ onBeforeUnmount(() => {
               </template>
             </p>
           </div>
-          <div v-if="!customer.merged_into" class="flex items-center gap-2 max-sm:basis-full max-sm:justify-end">
-            <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit ? 'neutral' : 'primary'" :variant="lastVisit ? 'outline' : 'solid'">开单</UButton>
+          <div v-if="!customer.merged_into" class="flex items-center gap-2">
+            <PrimaryAction>
+              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit && !onPhone ? 'neutral' : 'primary'" :variant="lastVisit && !onPhone ? 'outline' : 'solid'">开单</UButton>
+            </PrimaryAction>
             <UDropdownMenu v-if="moreItems.length" :items="moreItems" :content="{ align: 'end' }">
               <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="顾客操作" />
             </UDropdownMenu>
@@ -651,7 +654,7 @@ onBeforeUnmount(() => {
                     </template>
                   </div>
                   <div v-if="can('order.create')" class="flex justify-end">
-                    <UButton :to="againLink">按此开单</UButton>
+                    <UButton :to="againLink" :color="onPhone ? 'neutral' : 'primary'" :variant="onPhone ? 'outline' : 'solid'">按此开单</UButton>
                   </div>
                 </div>
               </section>

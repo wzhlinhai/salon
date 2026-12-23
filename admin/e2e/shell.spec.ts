@@ -44,12 +44,51 @@ test('规则目录把偶尔改一次的页面列全，每项说明管什么，�
   await expect(page.getByTestId('page-nav').locator('[aria-current="page"]')).toHaveText('卡类型')
 })
 
-test('手机上顶条横着滚，打开靠后的页面时当前这项在屏幕里', async ({ page }) => {
+test('手机底栏五格等宽，今天的五页一屏放得下，靠后的页面当前这项在屏幕里', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await loginOwner(page, '/settings')
+  await loginOwner(page)
+  const tabs = page.getByTestId('phone-nav').locator('a, button')
+  await expect(tabs).toHaveText(['今天', '顾客', /问 AI/, '生意', /待处理/])
+  const widths = await tabs.evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().width)))
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1)
+  for (const name of ['今天', '收银', '预约', '轮牌', '单据']) {
+    await expect(page.getByTestId('page-nav').getByRole('link', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+
+  await tabs.filter({ hasText: '生意' }).click()
+  await expect(page).toHaveURL(/\/reports$/)
+  await page.goto('/payroll')
   const current = page.getByTestId('page-nav').locator('[aria-current="page"]')
-  await expect(current).toHaveText('门店设置')
+  await expect(current).toHaveText('工资表')
   await expect(current).toBeInViewport({ ratio: 0.9 })
+  // 整页不横着滚。
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('手机上规则从头像里进，下面的页顶条是返回键加标题，主按钮在底栏上面', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginOwner(page)
+  await page.getByTestId('personal-menu').click()
+  await page.getByRole('menuitem', { name: '规则' }).click()
+  await expect(page).toHaveURL(/\/rules$/)
+  await page.getByRole('main').locator('a[href="/items"]').click()
+  await expect(page).toHaveURL(/\/items$/)
+  await expect(page.getByTestId('phone-title')).toHaveText('项目与价格')
+  await expect(page.getByRole('heading', { level: 1, name: '项目与价格' })).toHaveCount(1)
+  await expect(page.getByTestId('page-nav')).toHaveCount(0)
+
+  const create = page.getByTestId('phone-action').getByRole('button', { name: '新建项目' })
+  const box = (await create.boundingBox())!
+  expect(box.height).toBeGreaterThanOrEqual(44)
+  expect(box.y + box.height).toBeLessThanOrEqual((await page.getByTestId('phone-nav').boundingBox())!.y)
+  // 拉回电脑宽度，同一个按钮回到标题行右边。
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(page.locator('#title-actions').getByRole('button', { name: '新建项目' })).toBeVisible()
+  await expect(page.getByTestId('phone-action')).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByTestId('parent-crumb').click()
+  await expect(page).toHaveURL(/\/rules$/)
   // 整页不横着滚。
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

@@ -229,7 +229,9 @@ async function saveRule() {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton @click="edit(null)">新建卡类型</UButton>
+      <PrimaryAction>
+        <UButton @click="edit(null)">新建卡类型</UButton>
+      </PrimaryAction>
     </PageActions>
     <section aria-label="卡类型" class="space-y-3">
       <div v-if="items.length" class="flex flex-wrap items-center gap-x-3 gap-y-2">

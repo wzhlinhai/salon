@@ -98,7 +98,9 @@ function shiftText(s: Staff) {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton @click="editors?.openProfile(null)">新建员工</UButton>
+      <PrimaryAction>
+        <UButton @click="editors?.openProfile(null)">新建员工</UButton>
+      </PrimaryAction>
     </PageActions>
 
     <div class="space-y-2">

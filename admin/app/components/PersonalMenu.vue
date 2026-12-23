@@ -52,15 +52,21 @@ const roleLine = computed(() => {
   return staff.position?.name || staff.roles.map(role => role.name).join('、') || (me.value?.is_owner ? '老板' : '')
 })
 
+// 手机底栏放不下「规则」，它又偶尔才用，收在这里；顶条只放头像，名字写在菜单顶上。
+const phone = usePhone()
+
 const menuItems = computed(() => {
   const main = []
+  const top = phone.value
+    ? [[{ label: [me.value?.staff.name, roleLine.value].filter(Boolean).join(' · '), type: 'label' as const }], [{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]]
+    : []
   if (can('attendance.clock')) {
     main.push({ label: '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
     main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
   }
   main.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
   main.push({ label: '使用说明与快捷键', icon: 'i-lucide-help-circle', onSelect: openHelp })
-  return [main, [{ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout }]]
+  return [...top, main, [{ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout }]]
 })
 </script>
 
@@ -69,12 +75,13 @@ const menuItems = computed(() => {
     <button
       type="button"
       data-testid="personal-menu"
-      class="flex min-h-8 shrink-0 items-center gap-2 px-2 text-sm hover:bg-hover"
+      class="flex min-h-8 shrink-0 items-center gap-2 px-2 text-sm hover:bg-hover max-sm:min-h-11"
       :aria-label="me?.staff.name || '个人菜单'"
     >
-      <span class="max-w-24 truncate font-medium">{{ me?.staff.name }}</span>
+      <PersonAvatar v-if="phone" :name="me?.staff.name ?? ''" />
+      <span class="max-w-24 truncate font-medium max-sm:hidden">{{ me?.staff.name }}</span>
       <span v-if="roleLine" class="max-w-24 truncate text-meta text-muted max-lg:hidden">{{ roleLine }}</span>
-      <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+      <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted max-sm:hidden" aria-hidden="true" />
     </button>
   </UDropdownMenu>
 

@@ -122,8 +122,8 @@ const { busy: loading } = dayAction
 const showCancelled = ref(false)
 const initGuard = useRequestGuard()
 const todayGuard = useRequestGuard()
-// 手机宽度（< sm）把空日提示放到工具条下方，不浮在下午的时间格上。
-const compact = useMediaQuery('(width < 40rem)')
+// 手机上一人一列一屏放不下两个人，改成按时间排的清单（见模板里的 booking-agenda）。
+const phone = usePhone()
 
 const clockText = (total: number) => `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 const clockMinutes = (value: string) => {
@@ -204,6 +204,18 @@ const daySummary = computed(() => {
   return dayBooked.value ? `${dayBooked.value} 个预约` : '没有预约'
 })
 
+const agendaEmpty = computed(() => {
+  if (selfOnly.value) return '我这天还没有预约'
+  return agendaStaff.value ? `${agendaStaff.value.name}这天还没有预约` : '这天还没有预约'
+})
+
+// 清单一行点了去哪：预约开详情，到店占用去收银这张单（没有开单权限的只能看）。
+function agendaAttrs(item: AgendaItem) {
+  if (item.entry) return { 'type': 'button', 'data-entry': item.entry.id, 'data-entry-status': item.entry.status, 'data-entry-kind': item.entry.kind, 'data-entry-staff': item.staff.id }
+  const order = item.walkIn!.order_id
+  return { 'data-walkin': order, ...(can('order.create') ? { to: `/cashier?order=${order}` } : {}) }
+}
+
 // 列头的「N 约」：这位员工当天没取消的预约数，私约占位不算。
 const bookedCount = computed(() => {
   const counts = new Map<string, number>()
@@ -235,6 +247,40 @@ const walkInsByStaff = computed(() => {
     else map.set(walk.staff.id, [walk])
   }
   return map
+})
+
+// —— 手机清单 ——
+// 人名筛选：空是全店；看别的日子时那个人没有列了就回到全店。只管本人的人只有自己一列，不用选。
+const onlyStaff = ref('')
+const agendaStaff = computed(() => selfOnly.value ? staffColumns.value[0] : staffColumns.value.find(person => person.id === onlyStaff.value))
+
+interface AgendaItem {
+  key: string
+  start: number
+  end: number
+  title: string
+  line: string
+  staff: { id: string, name: string }
+  color: string
+  entry?: Appointment
+  walkIn?: Walkin
+}
+
+const agenda = computed(() => {
+  const people = agendaStaff.value ? [agendaStaff.value] : staffColumns.value
+  const items = people.flatMap((person): AgendaItem[] => [
+    ...visibleEntries(person.id).map(entry => ({
+      key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), staff: entry.staff, color: kindColor(entry.items.map(item => item.name)), entry
+    })),
+    ...visibleWalkIns(person.id).map(walk => ({
+      key: `${walkInKey(walk)}-${person.id}`, ...entrySpan(walk), title: walkInTitle(walk), line: '到店 · 服务中', staff: walk.staff, color: walkInColors.value[walk.order_id] ?? 'var(--color-goods)', walkIn: walk
+    }))
+  ])
+  // 空档只给在职的一位算；今天从现在往后，取整到下一刻钟。
+  const from = day.value === businessDate.value
+    ? Math.max(openMinutes.value, Math.ceil(storeClock(nowClock.value).minutes / SLOT_MINUTES) * SLOT_MINUTES)
+    : openMinutes.value
+  return agendaRows(items, agendaStaff.value?.active ? { from, to: closeMinutes.value } : null)
 })
 
 // 块在网格上从第几分钟画到第几分钟（夹在营业时间里）。
@@ -799,7 +845,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 </script>
 
 <template>
-  <div class="flex h-[calc(100dvh-9.5rem)] min-h-96 flex-col gap-4">
+  <div class="flex flex-col gap-4 sm:h-[calc(100dvh-9.5rem)] sm:min-h-96">
     <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
@@ -808,12 +854,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
       </div>
       <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" data-testid="booking-day-title" />
-      <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
+      <p class="flex items-center gap-2 text-meta text-muted tabular-nums sm:ms-1" :class="dayEmpty && 'max-sm:hidden'" data-testid="booking-day-summary">
         <template v-if="!dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
-      <span v-if="!dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
-      <div class="flex w-full flex-wrap items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
+      <span v-if="!phone && !dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
+      <div class="ms-auto flex flex-wrap items-center gap-2 sm:gap-3">
         <div class="ms-auto flex items-center gap-3 sm:ms-0">
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
           <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">
@@ -822,20 +868,66 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               <span class="sr-only">加载中</span>
             </template>
           </span>
-          <UButton class="shrink-0" @click="newBooking">新建预约</UButton>
+          <PrimaryAction>
+            <UButton class="shrink-0" @click="newBooking">新建预约</UButton>
+          </PrimaryAction>
         </div>
       </div>
     </div>
 
-    <!-- empty-state-exempt: 手机宽度下排班空日提示放在工具条下方，不浮在时间格上 -->
-    <p v-if="dayEmpty && compact && businessDate && !optionsError && !dayError" class="shrink-0 rounded-md bg-elevated px-3 py-2 text-meta text-muted" data-testid="booking-day-empty">
-      {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或点「新建预约」' }}
-    </p>
+    <div v-if="phone && !selfOnly && staffColumns.length > 1" class="people -mx-4 flex shrink-0 gap-1 overflow-x-auto px-4" role="group" aria-label="只看谁" data-testid="booking-people">
+      <button
+        v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
+        :key="person.id"
+        type="button"
+        class="flex min-h-11 shrink-0 items-center gap-1 px-3 text-sm font-medium"
+        :class="person.id === (agendaStaff?.id ?? '') ? 'bg-inverted text-inverted' : 'bg-elevated text-default'"
+        :aria-pressed="person.id === (agendaStaff?.id ?? '')"
+        @click="onlyStaff = person.id"
+      >
+        {{ person.name }}<span v-if="bookedCount.get(person.id)" class="tabular-nums opacity-80">{{ bookedCount.get(person.id) }}</span>
+      </button>
+    </div>
 
     <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
     <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
+    <template v-else-if="businessDate && phone">
+      <ListSkeleton v-if="loading && !appointments" :rows="5" />
+      <EmptyState v-else-if="!staffColumns.length" title="还没有在职员工" />
+      <template v-else>
+        <!-- empty-state-exempt: 下面还有空档可以点，这里只说一句这天没人约 -->
+        <p v-if="!agenda.some(row => row.kind === 'entry')" class="text-sm text-muted" data-testid="booking-day-empty">{{ agendaEmpty }}</p>
+        <ol v-if="agenda.length" class="border-t border-default" role="list" data-testid="booking-agenda">
+          <li v-for="row in agenda" :key="row.key" class="border-b border-default">
+            <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 w-full items-center gap-3 text-left text-sm text-muted" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空着，新增`" @click="chooseSlot(agendaStaff!.id, clockText(row.start))">
+              <span class="w-12 shrink-0 tabular-nums">{{ clockText(row.start) }}</span>
+              <span class="flex-1">空到 {{ clockText(row.end) }}</span>
+              <UIcon name="i-lucide-plus" class="size-5 shrink-0" aria-hidden="true" />
+            </button>
+            <component
+              :is="row.item.entry ? 'button' : can('order.create') ? NuxtLinkComponent : 'div'"
+              v-else
+              v-bind="agendaAttrs(row.item)"
+              class="flex min-h-16 w-full items-stretch gap-3 py-2 text-left"
+              @click="row.item.entry && openDetail(row.item.entry.id)"
+            >
+              <span class="w-12 shrink-0 py-0.5 tabular-nums">
+                <span class="block text-sm font-semibold">{{ clockText(row.start) }}</span>
+                <span class="block text-meta text-muted">{{ clockText(row.end) }}</span>
+              </span>
+              <span class="w-1.5 shrink-0" :class="row.item.entry?.kind === 'block' && 'hatch'" :style="row.item.entry?.kind === 'block' ? undefined : { background: row.item.color }" aria-hidden="true" />
+              <span class="min-w-0 flex-1 py-0.5">
+                <span class="block text-base font-semibold break-words" :class="row.item.entry?.status === 'cancelled' && 'text-dimmed line-through'">{{ row.item.title }}</span>
+                <span v-if="row.item.line" class="block text-sm" :class="row.item.entry?.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ row.item.line }}</span>
+              </span>
+              <span v-if="!agendaStaff" class="shrink-0 py-0.5 text-sm text-muted">{{ row.item.staff.name }}</span>
+            </component>
+          </li>
+        </ol>
+      </template>
+    </template>
     <div v-else-if="businessDate" ref="grid" class="box min-h-0 flex-1 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
-      <div v-if="dayEmpty && !compact" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
+      <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">
           {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或右上角「新建预约」' }}

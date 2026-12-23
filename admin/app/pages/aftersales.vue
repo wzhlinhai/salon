@@ -225,7 +225,9 @@ onMounted(async () => {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">新建售后单</UButton>
+      <PrimaryAction>
+        <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">新建售后单</UButton>
+      </PrimaryAction>
     </PageActions>
     <PageDescriptionTail v-if="businessDate">原单结账后 {{ windowDays }} 天内能办{{ approvalByOther ? '，开单和审批要是两个人' : '' }}。</PageDescriptionTail>
 

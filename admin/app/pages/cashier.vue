@@ -235,13 +235,16 @@ async function selectOrder(order: Order, fromPicker = false) {
   paused.value = false
   pickedCustomer.value = null
   customerMatches.value = []
-  await panel.value?.select(order)
+  // 手机上退回列表又点开同一张：填了一半的收款还在，确认单子没变就接着收。
+  const same = phone.value && selectedOrderID.value === order.id && await panel.value?.refreshIfChanged()
+  if (!same) await panel.value?.select(order)
   if (!current() || picking.value || (selectedOrderID.value && selectedOrderID.value !== order.id)) return
   if (fromPicker) focusPickedOrder()
   else scrollToOrder()
 }
 
 function scrollToOrder() {
+  if (phone.value) return void showOrder()
   const box = panelBox.value
   if (!box) return
   const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
@@ -256,8 +259,9 @@ function scrollToOrder() {
 function focusPickedOrder() {
   const heading = panelBox.value?.querySelector('h2')
   if (!heading || !selectedOrderID.value) return focusScanIfFinePointer()
-  heading.focus({ preventScroll: true })
   scrollToOrder()
+  // 手机上要等列表换成单子，标题看得见了才接得住焦点。
+  void nextTick(() => heading.focus({ preventScroll: true }))
 }
 
 async function loadUnlinked() {
@@ -366,6 +370,49 @@ const pickedOpenOrders = computed(() => pickedCustomer.value
 // 改字可以换人，但不能因此重新露出未经确认的原单。
 const paused = ref(false)
 const picking = computed(() => canCustomer.value && (!!pickedCustomer.value || !!customerMatches.value.length || (paused.value && !!selectedOrderID.value)))
+
+// —— 手机：先看列表，点一张单占满整屏 ——
+// 打开的那一屏记在网址里（?view=order），手机自带的返回也回到列表；填了一半的分开付还在，再点开接着收。
+const phone = usePhone()
+const phoneDetail = usePhoneDetail()
+const orderShown = computed(() => phone.value && !picking.value && !!selectedOrderID.value && route.query.view === 'order')
+const canBegin = computed(() => can('order.create') && !!businessDate.value && !orderShown.value && !picking.value)
+let listTop = 0
+let pushedView = false
+const scrollBox = () => panelBox.value?.closest('[data-testid="page-scroll"]')
+
+async function showOrder() {
+  if (route.query.view === 'order') return
+  listTop = scrollBox()?.scrollTop ?? 0
+  pushedView = true
+  await router.push({ query: { ...route.query, view: 'order' } })
+}
+
+function leaveOrder() {
+  if (route.query.view !== 'order') return
+  // 直接打开这个网址的没有上一屏可退，改写网址。
+  if (pushedView) router.back()
+  else void router.replace({ query: { ...route.query, view: undefined } })
+  pushedView = false
+}
+
+watch(orderShown, async (shown) => {
+  phoneDetail.value = shown
+    ? { label: '进行中的单', back: () => {
+        if (!checkoutSaving.value) leaveOrder()
+      } }
+    : null
+  await nextTick()
+  scrollBox()?.scrollTo({ top: shown ? 0 : listTop })
+})
+// 单子结了、挂起了、被别人撤了：右栏空了就回列表。
+watch(selectedOrderID, (id) => {
+  if (!id) leaveOrder()
+})
+onBeforeUnmount(() => {
+  phoneDetail.value = null
+})
+
 const pickedBox = useTemplateRef<HTMLElement>('pickedBox')
 const ordersReady = computed(() => !!businessDate.value && !ordersLoading.value && !ordersError.value && !initError.value)
 const phoneTail = (id: string) => canCustomer.value ? roster.entries.value[id]?.phoneTail : ''
@@ -551,13 +598,14 @@ onDataChanged(['orders'], () => void reloadAfterAIChange())
 // 告诉 AI 员工在收银台、选中了哪张单（见 usePageContext.ts）。
 usePageContext(() => ({
   page: '收银台',
-  ...(!picking.value && selectedOrderID.value ? { kind: 'order' as const, id: selectedOrderID.value } : {})
+  ...(!picking.value && selectedOrderID.value && (!phone.value || orderShown.value) ? { kind: 'order' as const, id: selectedOrderID.value } : {})
 }))
 </script>
 
 <template>
   <div class="space-y-4">
-    <section v-if="canCustomer || canGroupbuy" class="space-y-3">
+    <PrimaryAction v-if="phone && canBegin"><UButton @click="openOrderBegin(null)">开单</UButton></PrimaryAction>
+    <section v-if="canCustomer || canGroupbuy" v-show="!orderShown" class="space-y-3">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
         <UInput
           v-model="scanValue"
@@ -577,7 +625,7 @@ usePageContext(() => ({
         <div class="ms-auto flex items-center gap-2">
           <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
           <!-- 没选单时「开单」在右边正中；选着一张单时主角是「结账」，「开单」回到工具条、退成描边。 -->
-          <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+          <UButton v-if="!phone && selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
         </div>
       </form>
 
@@ -661,13 +709,13 @@ usePageContext(() => ({
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：挂单 → 当前单 → 今日结账，先选挂单、紧接着就是这张单。
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
     <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
-    <div v-if="!canCustomer && !canGroupbuy && (businessDate || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
+    <div v-if="!phone && !canCustomer && !canGroupbuy && (businessDate || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
       <span v-if="businessDate" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
       <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
     </div>
 
     <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
-      <section class="min-w-0 lg:col-start-1 lg:row-start-1">
+      <section v-show="!orderShown" class="min-w-0 lg:col-start-1 lg:row-start-1">
         <h2 class="sec mt-0!">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
           <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
@@ -725,7 +773,7 @@ usePageContext(() => ({
         </div>
       </section>
 
-      <div ref="panelBox" class="min-w-0 scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <div v-show="!phone || orderShown" ref="panelBox" class="min-w-0 scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <CashierOrderPanel
           ref="panel"
           v-model:order-id="selectedOrderID"
@@ -738,6 +786,7 @@ usePageContext(() => ({
           :customer-name="customerName"
           :staff-name="staffName"
           :resolve-names="resolveNames"
+          :pay-bar="orderShown ? '#phone-action' : undefined"
           @changed="loadOrders"
           @order-read="syncOpenOrder"
           @coupons-changed="loadUnlinked"
@@ -746,18 +795,20 @@ usePageContext(() => ({
         />
       </div>
 
-      <div class="min-w-0 lg:col-start-1 lg:row-start-2">
+      <div v-show="!orderShown" class="min-w-0 lg:col-start-1 lg:row-start-2">
         <CashierSettled :refresh-key="settledKey" :customer-name="customerName" :resolve-names="resolveNames" :staff-items="staffItems" :staff-name="staffName" @voided="onVoided" />
       </div>
     </div>
 
-    <CashierUnlinkedCoupons
-      ref="unlinkedList"
-      :business-date="businessDate"
-      :order-options="couponOrders"
-      @linked="onDeferredLinked"
-      @revoked="row => coupon?.forget(row.id)"
-    />
+    <div v-show="!orderShown">
+      <CashierUnlinkedCoupons
+        ref="unlinkedList"
+        :business-date="businessDate"
+        :order-options="couponOrders"
+        @linked="onDeferredLinked"
+        @revoked="row => coupon?.forget(row.id)"
+      />
+    </div>
     <NewCustomerModal v-model:open="createOpen" :phone="newPhone" />
     <CashierOpenOrderModal ref="openOrderModal" :items="activeItems" :staff-items="staffItems" :business-date="businessDate" :backfill-max-days="backfillMaxDays" @opened="onOpened" />
 

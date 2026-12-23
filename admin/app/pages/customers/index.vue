@@ -350,8 +350,10 @@ async function handover() {
 
 <template>
   <div class="space-y-4">
-    <PageActions v-if="!compact">
-      <UButton v-if="can('customer.edit')" @click="createOpen = true">新建顾客</UButton>
+    <PageActions>
+      <PrimaryAction>
+        <UButton v-if="can('customer.edit')" @click="createOpen = true">新建顾客</UButton>
+      </PrimaryAction>
     </PageActions>
 
     <!-- 桌面两行（上行分组页签，下行左人数+筛选小签、右搜索/筛选/更多）；手机先搜人再切分组。 -->
@@ -382,7 +384,6 @@ async function handover() {
           <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
             <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
           </UDropdownMenu>
-          <UButton v-if="compact && can('customer.edit')" class="px-2" aria-label="新建顾客" @click="createOpen = true">新建</UButton>
         </div>
         <ViewTabs v-if="compact" v-model="segment" :items="tiles" label="顾客分组" testid="segment" />
       </div>

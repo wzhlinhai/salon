@@ -213,7 +213,7 @@ export default defineAppConfig({
       ]
     },
     // 提示条浮在底栏上面，不盖住「说一声」和待处理。
-    toaster: { slots: { viewport: 'bottom-20! sm:bottom-24!' } },
+    toaster: { slots: { viewport: 'bottom-32! sm:bottom-24!' } },
     // 提示条：深底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
     toast: {

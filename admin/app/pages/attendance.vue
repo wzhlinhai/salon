@@ -257,7 +257,9 @@ onMounted(start)
       <p class="text-sm text-muted">点一行看这个人每天的打卡</p>
       <PageActions>
         <DateInput v-model="month" month :max="currentMonth" aria-label="月份" class="w-36" />
-        <UButton @click="openAddPunch()">补卡</UButton>
+        <PrimaryAction>
+          <UButton @click="openAddPunch()">补卡</UButton>
+        </PrimaryAction>
       </PageActions>
       <div class="overflow-x-auto">
         <UTable

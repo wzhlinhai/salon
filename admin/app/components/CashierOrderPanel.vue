@@ -25,6 +25,8 @@ const props = defineProps<{
   resolveNames: (orders: Order[]) => Promise<void>
   // 旁边已经用大字写了名字和卡里多少（CustomerStage），这里就只写手机、指定这些。
   named?: boolean
+  // 手机上「待收」和「结账」搬到这个节点里，一直贴在屏幕底下；不传就留在付款区。
+  payBar?: string
 }>()
 // orderId：选中的挂单，页面拿来高亮列表；busy：结账进行中，页面这时不让换单。
 const orderId = defineModel<string>('orderId', { default: '' })
@@ -750,19 +752,23 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               </div>
             </template>
             <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }} · 折后 {{ yuanFixed(preview.net) }}</p>
-            <div class="flex flex-wrap items-baseline justify-between gap-x-2 pt-2">
-              <span class="text-sm font-medium">待收</span>
-              <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-              <span v-if="preview" class="font-display text-amount font-extralight tabular-nums">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
-              <span v-else class="font-display text-amount font-extralight text-dimmed tabular-nums">{{ yuanFixed(order.net) }}</span>
-            </div>
+            <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
+              <div class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'min-w-0 flex-1' : 'pt-2'">
+                <span class="text-sm font-medium">待收</span>
+                <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
+                <span v-if="preview" class="font-display font-extralight tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
+                <span v-else class="font-display font-extralight text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
+              </div>
+            </Teleport>
             <template v-if="preview">
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
-              <div class="flex gap-2">
-                <UButton size="lg" color="neutral" variant="outline" :disabled="busy" @click="hold">挂起</UButton>
-                <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账 {{ yuanFixed(expectedCash) }}</UButton>
-              </div>
+              <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
+                <div class="flex gap-2">
+                  <UButton size="lg" color="neutral" variant="outline" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
+                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账{{ payBar ? '' : ` ${yuanFixed(expectedCash)}` }}</UButton>
+                </div>
+              </Teleport>
             </template>
           </div>
         </div>
