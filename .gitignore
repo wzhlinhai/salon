@@ -12,3 +12,7 @@ _to_delete/
 deploy/.env
 deploy/backups/
 deploy/.last-good-release.env
+
+# 在 backend/ 里直接 go build 留下的程序
+/backend/salon
+/backend/aieval
