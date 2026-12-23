@@ -21,6 +21,10 @@ test('顶条列出当前区域的几页，底栏切区域；搜索图标不靠 I
   await strip.getByRole('link', { name: '日结', exact: true }).click()
   await expect(page).toHaveURL(/\/closing$/)
   await expect(page.getByTestId('area-nav').locator('[aria-current="true"]')).toHaveText('生意')
+  // 底栏的区域和顶条的第一页不同名：回到店面，落在「今天」那页。
+  await openArea(page, '店面')
+  await expect(page).toHaveURL('/')
+  await expect(strip.locator('[aria-current="page"]')).toHaveText('今天')
 
   const search = page.getByRole('button', { name: '搜索', exact: true })
   // 图标没打包进来时按钮还在，但里面是空的。
@@ -47,11 +51,11 @@ test('规则目录把偶尔改一次的页面列全，每项说明管什么，�
   await expect(page.getByTestId('page-nav').locator('[aria-current="page"]')).toHaveText('卡类型')
 })
 
-test('手机底栏五格等宽，今天的五页一屏放得下，靠后的页面当前这项在屏幕里', async ({ page }) => {
+test('手机底栏五格等宽，店面的五页一屏放得下，靠后的页面当前这项在屏幕里', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginOwner(page)
   const tabs = page.getByTestId('phone-nav').locator('a, button')
-  await expect(tabs).toHaveText(['今天', '顾客', /问 AI/, '生意', /待处理/])
+  await expect(tabs).toHaveText(['店面', '顾客', /问 AI/, '生意', /待处理/])
   const widths = await tabs.evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().width)))
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1)
   for (const name of ['今天', '收银', '预约', '轮牌', '单据']) {
@@ -209,6 +213,9 @@ test('问 AI 各种宽度都在底栏、不压正文，关闭后焦点回来；�
   expect(desktop.x).toBeLessThan(48)
   expect(desktop.y).toBeGreaterThanOrEqual(bottomOf((await page.getByTestId('page-scroll').boundingBox())!))
   await expect(page.getByTestId('say-input')).toBeVisible()
+  // 键盘走到输入框要看得见焦点框。
+  await page.getByTestId('say-input').focus()
+  await expect(page.getByTestId('say-input')).toHaveCSS('outline-style', 'solid')
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()

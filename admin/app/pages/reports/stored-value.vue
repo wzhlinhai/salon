@@ -66,7 +66,7 @@ const brief = computed(() => {
   const refunded = cents(t.refunded_principal) + cents(t.refunded_bonus)
   if (refunded) bits.push(`退卡清掉 ${yuan(money(refunded))}`)
   const adjusted = cents(t.adjusted_principal) + cents(t.adjusted_bonus)
-  if (adjusted) bits.push(`调整 ${cellText(adjusted)}`)
+  if (adjusted) bits.push(`调整 ${adjusted < 0 ? '−' : ''}${yuan(money(Math.abs(adjusted)))}`)
   say(bits.length ? `；这段时间${bits.join('，')}。` : '，这段时间没有进出。')
   return out
 })
@@ -80,10 +80,7 @@ const chart = computed(() => {
   }
 })
 
-function cellText(amount: number) {
-  if (amount === 0) return '—'
-  return amount < 0 ? `−${yuan(money(-amount))}` : yuan(money(amount))
-}
+const cellText = (amount: number) => yuanCell(money(amount))
 </script>
 
 <template>

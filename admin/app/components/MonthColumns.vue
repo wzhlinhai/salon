@@ -60,7 +60,7 @@ function move(event: KeyboardEvent) {
         v-for="bar in bars"
         :key="bar.day"
         type="button"
-        class="group flex h-full min-w-0 cursor-pointer flex-col justify-end px-px sm:px-[3px]"
+        class="grid-cell group flex h-full min-w-0 cursor-pointer flex-col justify-end px-px sm:px-[3px]"
         :aria-label="`${monthDay(bar.day)}，${yuan(bar.revenue)}`"
         :aria-pressed="bar.day === picked"
         :tabindex="bar.day === picked ? 0 : -1"
@@ -71,8 +71,9 @@ function move(event: KeyboardEvent) {
         </span>
       </button>
     </div>
+    <!-- 手机上一格只有 11px：点中的那天比格子宽，居中压住两边，两边的数字让开。 -->
     <div class="days text-center text-meta max-md:text-xs max-md:tracking-tighter tabular-nums" aria-hidden="true">
-      <span v-for="n in daysInMonth" :key="n" class="mt-1 py-1 max-md:-mx-px" :class="[current?.date === n ? 'rounded-md bg-inverted font-semibold text-inverted' : n > days.length && 'text-dimmed', n !== 1 && n % 5 && current?.date !== n && 'max-md:invisible']">{{ n }}</span>
+      <span v-for="n in daysInMonth" :key="n" class="mt-1 py-1" :class="[current?.date === n ? 'rounded-md bg-inverted font-semibold text-inverted max-md:min-w-6 max-md:justify-self-center' : n > days.length ? 'text-dimmed max-md:-mx-px' : 'max-md:-mx-px', current?.date !== n && ((n !== 1 && n % 5) || Math.abs(n - (current?.date ?? -9)) === 1) && 'max-md:invisible']">{{ n }}</span>
     </div>
   </section>
 </template>

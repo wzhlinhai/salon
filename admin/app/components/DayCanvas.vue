@@ -124,6 +124,9 @@ onBeforeUnmount(() => observer?.disconnect())
 
 <template>
   <div class="relative h-full">
+    <div v-if="$slots.default" class="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 *:pointer-events-auto" :style="{ top: `${TOP + 24}px`, paddingLeft: `${left}px` }">
+      <slot />
+    </div>
     <section ref="box" class="peer relative h-full overflow-auto outline-none" aria-label="今天的客人，一位发型师一列" data-testid="day-canvas" tabindex="0">
       <div v-if="width" class="relative" :style="{ width: `${total}px`, height: `${TOP + height + 24}px` }">
         <!-- 发型师：停在顶上 -->

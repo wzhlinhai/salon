@@ -116,7 +116,7 @@ const mix = computed(() => {
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
                 <td class="px-3 text-right" data-col="times">{{ totals.times }}</td>
                 <td class="px-3 text-right" data-col="designated">{{ totals.designated }}</td>
-                <td v-for="c in moneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuan(totals[c.key]) }}</td>
+                <td v-for="c in moneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuanCell(totals[c.key]) }}</td>
               </tr>
             </tfoot>
           </table>

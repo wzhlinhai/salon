@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../app/utils/api'
-import { yuan } from '../app/utils/money'
+import { yuanFixed } from '../app/utils/money'
 import { createStaff, getBusinessDate, ownerToken } from './fixtures/seed'
 import { abortOnce, choose, deferred, expectTexts, holdOp, loginOwner, loginRole, previousMonth } from './fixtures/ui'
 import { api, menuAction, navLabels, uniqueSuffix } from './helpers'
@@ -122,7 +122,7 @@ async function holdFallback(page: Page, op: string) {
   return { ready: ready.promise, release: gate.resolve }
 }
 
-// 合计行的实发等于各行实发之和。金额写成 ¥1,234.5、−¥50，零写「—」。
+// 合计行的实发等于各行实发之和。金额写成 ¥1,234.50、−¥50.00，零写「—」。
 async function assertTotal(page: Page) {
   const table = page.getByTestId('payroll-table')
   const values = await table.locator('tbody td[data-col="total"]').allInnerTexts()
@@ -147,17 +147,17 @@ test('老板设置底薪和加减项', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
   await adjustment(page, staff.name, '奖励', '200')
   await adjustment(page, staff.name, '更正', '-50')
-  await expectCols(page, staff.name, { base_pay: '保底 ¥3,000', item_commission: '—', guarantee_top_up: '¥3,000', adjustments_total: '¥150', total: '¥3,150' })
+  await expectCols(page, staff.name, { base_pay: '保底 ¥3,000.00', item_commission: '—', guarantee_top_up: '¥3,000.00', adjustments_total: '¥150.00', total: '¥3,150.00' })
   await assertTotal(page)
   await row(page, staff.name).click()
   const entry = page.getByTestId('payroll-adjustment').filter({ hasText: '更正' })
-  await expect(entry).toContainText('-50.00')
+  await expect(entry).toContainText('−¥50.00')
   await entry.getByRole('button', { name: '删除', exact: true }).click()
   const confirmation = page.getByRole('dialog', { name: '删除加减项「更正」？', exact: true })
   await expect(confirmation).toBeVisible()
   await confirmation.getByRole('button', { name: '删除', exact: true }).click()
   await expect(entry).toHaveCount(0)
-  await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  await expect(pay(page, staff.name)).toHaveText('¥3,200.00')
   await assertTotal(page)
 })
 
@@ -172,7 +172,7 @@ test('工资表保存断网和拒绝后可以重试', async ({ page }) => {
   await expectSubmitError(page, save, '网络连接失败，请重试')
   await save.click()
   await expect(dialog).toHaveCount(0)
-  await expect(pay(page, staff.name)).toHaveText(yuan('1.00'))
+  await expect(pay(page, staff.name)).toHaveText(yuanFixed('1.00'))
 })
 
 test('发型师没有工资表权限', async ({ page }) => {
@@ -211,11 +211,11 @@ test.describe('工资表全店数据 @payroll-store', () => {
   test('提成明细', async ({ page }) => {
     const { staff, today, version } = JSON.parse(readFileSync(payrollFixturePath, 'utf8')) as { staff: Schema['Staff'], today: string, version: Schema['CommissionSchemeVersionView'] }
     await loginOwner(page, '/payroll')
-    await expect(cell(page, staff.name, 'item_commission')).toHaveText('¥10')
+    await expect(cell(page, staff.name, 'item_commission')).toHaveText('¥10.00')
     await row(page, staff.name).click()
-    await expect(page.getByTestId('payroll-commission')).toContainText(`${today} · 项目业绩 · 10.00`)
+    await expect(page.getByTestId('payroll-commission')).toContainText(`${today} · 项目业绩 · ¥10.00`)
     await expect(page.getByTestId('payroll-commission')).toContainText(`实收（折后价） 100.00 · 10.00% · 方案第 ${version.version} 版`)
-    await expect(page.getByTestId('commission-totals')).toContainText('项目业绩 10.00')
+    await expect(page.getByTestId('commission-totals')).toContainText('项目业绩 ¥10.00')
   })
 
   // 此用例需要 scripts/dev.sh reset 的全新数据库，上个月必须尚未锁定。
@@ -243,11 +243,12 @@ test.describe('工资表全店数据 @payroll-store', () => {
       await held.ready
       await cancelBtn.click()
       await selectMonth(page, month)
-      await expect(pay(page, staff.name)).toHaveText(yuan('2.00'))
+      await expect(pay(page, staff.name)).toHaveText(yuanFixed('2.00'))
     }
 
     await payrollAction(page, '提前锁定')
-    await expectTexts(dialog, `全店应发 ${total}`, '锁定不能撤销')
+    // 弹窗里的句子整数不带小数，表格里一律两位。
+    await expectTexts(dialog, `全店应发 ${total.replace(/\.00$/, '')}`, '锁定不能撤销')
     await cancelBtn.click()
     await expect(page.getByText('未锁定', { exact: true })).toBeVisible()
     await payrollAction(page, '提前锁定')
@@ -268,7 +269,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await discardedResponse(page)
     await expect(salary).toBeVisible()
     await expect(page.getByText('未锁定', { exact: true })).toBeVisible()
-    await expect(pay(page, staff.name)).toHaveText(yuan('2.00'))
+    await expect(pay(page, staff.name)).toHaveText(yuanFixed('2.00'))
     expect(await page.getByText('已锁定', { exact: true }).count()).toBe(0)
     await salary.getByRole('button', { name: '关闭', exact: true }).click()
     await selectMonth(page, previous, true)
@@ -290,9 +291,9 @@ test('工资表月份切走再切回丢弃旧工资表', async ({ page }) => {
   await selectMonth(page, await secondMonth(token))
   await seedAdjustment(token, month, staff.id, '更新', '2')
   await selectMonth(page, month)
-  await expect(pay(page, staff.name)).toHaveText(yuan('3.00'))
+  await expect(pay(page, staff.name)).toHaveText(yuanFixed('3.00'))
   await finishOp(page, 'get_payroll', held.release, { match: body => body.month === month, discard: true })
-  await expect(pay(page, staff.name)).toHaveText(yuan('3.00'))
+  await expect(pay(page, staff.name)).toHaveText(yuanFixed('3.00'))
 })
 
 test('上月底薪迟到保存刷新当前月', async ({ page }) => {
@@ -309,7 +310,7 @@ test('上月底薪迟到保存刷新当前月', async ({ page }) => {
   await selectMonth(page, month)
   await expect(cell(page, staff.name, 'base_pay')).toHaveText('—')
   await finishOp(page, 'set_base_salary', delayed.release)
-  await expectCols(page, staff.name, { base_pay: '¥1,234.56', total: yuan('1234.66') })
+  await expectCols(page, staff.name, { base_pay: '¥1,234.56', total: yuanFixed('1234.66') })
   await assertTotal(page)
 })
 
@@ -328,7 +329,7 @@ for (const fails of [false, true]) {
     await finishOp(page, 'set_base_salary', delayed.release, { discard: fails })
     if (!fails) {
       await (await refreshed!).finished()
-      await expect(pay(page, a.name)).toHaveText(yuan('77.77'))
+      await expect(pay(page, a.name)).toHaveText(yuanFixed('77.77'))
     }
     await expect(dialog).toBeVisible()
     await expect(dialog.getByLabel('金额', { exact: true })).toHaveValue('88.88')
@@ -347,7 +348,7 @@ test('工资加载断网后结束加载并可换月重试', async ({ page }) => 
   await expect(page.getByTestId('payroll-table')).toHaveAttribute('aria-busy', 'false')
   await selectMonth(page, previous)
   await selectMonth(page, month)
-  await expect(pay(page, staff.name)).toHaveText(yuan('0.20'))
+  await expect(pay(page, staff.name)).toHaveText(yuanFixed('0.20'))
   await expect(page.getByTestId('payroll-table')).toHaveAttribute('aria-busy', 'false')
 })
 
@@ -427,8 +428,8 @@ test('加减项迟到保存刷新匹配的当前明细', async ({ page }) => {
   await expect(detail).toContainText('原有')
   await expect(detail).not.toContainText('迟到加项')
   await finishOp(page, 'add_payroll_adjustment', delayed.release)
-  await expect(detail).toContainText('迟到加项 +0.10')
-  await expect(pay(page, staff.name)).toHaveText(yuan('1.10'))
+  await expect(detail).toContainText('迟到加项 +¥0.10')
+  await expect(pay(page, staff.name)).toHaveText(yuanFixed('1.10'))
 })
 
 test('月份列表迟到错误不提示到其他页面', async ({ page }) => {
@@ -475,7 +476,7 @@ async function lockScenario(page: Page, hasOpenBackfill = false) {
     return r.fulfill({ status: 409, json: { detail: '测试拦截锁定' } })
   })
   await page.goto('/payroll')
-  await expect(pay(page, staff.name)).toHaveText('¥3,000')
+  await expect(pay(page, staff.name)).toHaveText('¥3,000.00')
   const dialog = page.getByRole('dialog', { name: '提前锁定 2026年11月', exact: true })
   return { staff, totals, locks, dialog, lock: dialog.getByRole('button', { name: '锁定', exact: true }) }
 }
@@ -511,7 +512,7 @@ test('工资锁定核对：加项后的工资表未返回时不能确认旧金�
   } finally {
     await finishOp(page, 'get_payroll', delayed.release)
   }
-  await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  await expect(pay(page, staff.name)).toHaveText('¥3,200.00')
   await action.click()
   await expect(dialog).toContainText('全店应发 ¥3,200')
   expect(locks).toEqual([])
@@ -523,7 +524,7 @@ test('工资锁定核对：确认前金额变动先回到新表，重新确认�
     totals.adjustments_total = '200.00'
     totals.total = '3200.00'
   })
-  await expect(pay(page, staff.name)).toHaveText('¥3,200')
+  await expect(pay(page, staff.name)).toHaveText('¥3,200.00')
   await expect(page.getByText('工资表已变化，请重新核对后再锁定', { exact: true })).toBeVisible()
   expect(locks).toEqual([])
   await payrollAction(page, '提前锁定')
@@ -539,7 +540,7 @@ test('工资锁定核对：合计不变但明细有改动也要重新确认', as
     totals.applied_amount = totals.base_pay = '2800.00'
     totals.adjustments_total = '200.00'
   })
-  await expectCols(page, staff.name, { base_pay: '¥2,800', total: '¥3,000' })
+  await expectCols(page, staff.name, { base_pay: '¥2,800.00', total: '¥3,000.00' })
   expect(locks).toEqual([])
 })
 
@@ -552,9 +553,9 @@ test('工资锁定核对：核对中取消并换月，旧响应不锁月也不�
   await expect(lock).toBeDisabled()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await selectMonth(page, '2026-12')
-  await expect(pay(page, staff.name)).toHaveText('¥4,000')
+  await expect(pay(page, staff.name)).toHaveText('¥4,000.00')
   await finishOp(page, 'get_payroll', delayed.release, { discard: true })
-  await expect(pay(page, staff.name)).toHaveText('¥4,000')
+  await expect(pay(page, staff.name)).toHaveText('¥4,000.00')
   await expect(dialog).toHaveCount(0)
   expect(locks).toEqual([])
 })
@@ -573,6 +574,6 @@ test('工资锁定核对：加项后刷新失败或锁定前复读断网，都�
     await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
     expect(locks).toEqual([])
     await retry.getByRole('button', { name: '重试', exact: true }).click()
-    await expect(pay(page, staff.name)).toHaveText('¥3,200')
+    await expect(pay(page, staff.name)).toHaveText('¥3,200.00')
   }
 })

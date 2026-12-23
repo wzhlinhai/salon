@@ -110,6 +110,7 @@ async function dismissDialog(page: Page, dialog: Locator) {
 }
 
 async function submitNewCustomerBooking(booking: Locator, name: string) {
+  await booking.getByRole('button', { name: '新顾客', exact: true }).click()
   await booking.getByLabel('姓名', { exact: true }).fill(name)
   await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
   await booking.getByRole('button', { name: '约上', exact: true }).click()
@@ -240,7 +241,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await booking.getByRole('checkbox', { name: item.name }).click()
   await expect(booking.getByRole('checkbox', { name: item.name })).toBeChecked()
   await booking.getByLabel('搜索顾客').fill(customer.name)
-  await booking.getByRole('button', { name: '搜索', exact: true }).click()
+  await booking.getByRole('button', { name: '查找', exact: true }).click()
   await booking.locator('[data-customer-results]').getByRole('button', { name: new RegExp(customer.name) }).click()
   const reload = waitListAppointments(page, tomorrow)
   await booking.getByRole('button', { name: '约上', exact: true }).click()
@@ -392,7 +393,7 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
   await first.getByLabel('搜索顾客').fill(customer.name)
 
   await withHeldOp(page, 'search_customers', undefined, async (ready, releaseAndWait) => {
-    await first.getByRole('button', { name: '搜索', exact: true }).click()
+    await first.getByRole('button', { name: '查找', exact: true }).click()
     await ready
     await dismissDialog(page, first)
 
@@ -426,11 +427,45 @@ test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async
   await openSlot(page, staff.id, clockAt(hours, 60), '代约')
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   await booking.getByLabel('搜索顾客').fill(customer.name)
-  await booking.getByRole('button', { name: '搜索', exact: true }).click()
+  await booking.getByRole('button', { name: '查找', exact: true }).click()
   await expect(booking.locator('[data-customer-results]')).toContainText(customer.name)
   // 改了搜索词还没搜：旧结果不留着，免得点到上一个词搜出来的人（外部审查报的问题）。
   await booking.getByLabel('搜索顾客').fill(`别人${suffix}`)
   await expect(booking.locator('[data-customer-results]')).toHaveCount(0)
+})
+
+test('新建预约先找老顾客：没找到时不能约上，点「新顾客」把搜的名字带过去', async ({ page }) => {
+  const { suffix } = await seed()
+  const name = `没来过${suffix}`
+  await loginOwner(page, '/bookings')
+  await page.getByRole('button', { name: '新建预约', exact: true }).click()
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  const submit = booking.getByRole('button', { name: '约上', exact: true })
+  await booking.getByLabel('搜索顾客').fill(name)
+  await booking.getByRole('button', { name: '查找', exact: true }).click()
+  await expect(booking).toContainText(`没有找到「${name}」`)
+  await expect(submit).toBeDisabled()
+  await booking.getByRole('button', { name: '新顾客', exact: true }).click()
+  await expect(booking.getByLabel('姓名', { exact: true })).toHaveValue(name)
+  await expect(submit).toBeEnabled()
+  await booking.getByRole('button', { name: '找老顾客', exact: true }).click()
+  await expect(booking.getByLabel('搜索顾客')).toBeVisible()
+})
+
+test('1024 宽的屏幕上，6 位员工的预约表一屏放得下', async ({ page }) => {
+  // 库里有几位员工看别的用例跑没跑过，名单固定成 6 位；预约清单也清空，免得有约的人又加一列。
+  await page.route('**/api/ops/list_staff_options', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const six = ['林一', '周南', '许可', '何青', '唐宁', '阿杰'].map((name, i) => ({ ...json.staff[0], id: `six-${i}`, name, active: true }))
+    await route.fulfill({ response, json: { ...json, staff: six } })
+  })
+  await mockListAppointments(page, [])
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await loginOwner(page, '/bookings')
+  await expect(page.locator('[data-staff-column]')).toHaveCount(6)
+  const grid = page.locator('[data-booking-grid]')
+  expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
 })
 
 test.describe('触屏', () => {
@@ -529,7 +564,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   await expect(page.getByTestId('booking-day-empty')).toContainText('我这天还没有预约')
 
   await page.getByRole('button', { name: '新建预约' }).click()
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await expect(booking).toContainText(staff.name)
   await expect(booking.getByRole('combobox', { name: '发型师' })).toHaveCount(0)
   const name = `本人预约${suffix}`

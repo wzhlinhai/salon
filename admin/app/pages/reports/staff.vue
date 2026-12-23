@@ -104,7 +104,7 @@ function openDetail(row: Row) {
 const purchaseNames = { first: '首购', repeat: '复购' } as const
 
 function signed(amount: string, reversal: boolean) {
-  return reversal ? `-${yuanFixed(amount)}` : yuanFixed(amount)
+  return reversal ? `−${yuanFixed(amount)}` : yuanFixed(amount)
 }
 </script>
 
@@ -161,10 +161,10 @@ function signed(amount: string, reversal: boolean) {
             <tfoot class="font-semibold">
               <tr class="border-y border-default" data-testid="staff-totals">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
-                <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuan(report.totals[c.key]) }}</td>
+                <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuanCell(report.totals[c.key]) }}</td>
                 <td v-for="c in guestColumns" :key="c.key" class="px-3 text-right" :data-col="c.key">{{ formatGuest(report.totals[c.key]) }}</td>
                 <td class="px-3 text-right" data-col="service_item_lines">{{ report.totals.service_item_lines }}</td>
-                <td class="px-3 text-right whitespace-nowrap" data-col="commission_total">{{ yuan(report.totals.commission_total) }}</td>
+                <td class="px-3 text-right whitespace-nowrap" data-col="commission_total">{{ yuanCell(report.totals.commission_total) }}</td>
               </tr>
             </tfoot>
           </table>

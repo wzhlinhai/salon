@@ -589,7 +589,7 @@ onBeforeUnmount(() => {
         <header class="flex flex-wrap items-start gap-x-4 gap-y-2">
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline gap-2 max-sm:flex-wrap">
-              <h1 class="truncate font-display text-amount font-thin tracking-tighter">{{ customerName(customer) }}</h1>
+              <h1 class="font-display text-amount font-thin tracking-tighter max-sm:max-w-[calc(100%-3.25rem)] max-sm:text-title max-sm:wrap-anywhere sm:truncate">{{ customerName(customer) }}</h1>
               <span v-if="customer.aliases.length" class="truncate text-sm text-muted max-sm:order-last max-sm:basis-full" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
               <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改资料" @click="edit" />
             </div>

@@ -37,12 +37,6 @@ const amountColumns = [
 const lines = computed(() => payroll.value?.lines ?? [])
 const shownColumns = computed(() => amountColumns.filter(c => c.always || lines.value.some(l => !zeroText(l[c.key]))))
 
-// 表身金额：零写「—」，负数写「−¥50」。
-function money(value: string) {
-  const n = Number(value)
-  return n < 0 ? `−${yuan(-n)}` : yuanCell(value)
-}
-
 // 考勤缺卡：有考勤权限才取，取不到就不标。
 const attendance = ref(new Map<string, number>())
 
@@ -328,17 +322,17 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
                 <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="Number(line[c.key]) < 0 ? 'text-ink-red' : zeroText(line[c.key]) ? 'text-dimmed' : ''" :data-col="c.key">
-                  <template v-if="c.key === 'base_pay' && line.mode === 'guarantee'"><span class="text-muted">保底 {{ yuan(line.applied_amount) }}</span></template>
-                  <template v-else>{{ money(line[c.key]) }}</template>
+                  <template v-if="c.key === 'base_pay' && line.mode === 'guarantee'"><span class="text-muted">保底 {{ yuanFixed(line.applied_amount) }}</span></template>
+                  <template v-else>{{ yuanCell(line[c.key]) }}</template>
                 </td>
-                <td class="px-3 py-2 text-end font-semibold tabular-nums" :class="Number(line.total) < 0 ? 'text-ink-red' : ''" data-col="total">{{ money(line.total) }}</td>
+                <td class="px-3 py-2 text-end font-semibold tabular-nums" :class="Number(line.total) < 0 ? 'text-ink-red' : ''" data-col="total">{{ yuanCell(line.total) }}</td>
               </tr>
             </tbody>
             <tfoot>
               <tr class="border-t border-default font-semibold" data-testid="payroll-totals">
                 <td class="px-3 py-2">合计</td>
-                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :data-col="c.key">{{ money(payroll.totals[c.key]) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" data-col="total">{{ money(payroll.totals.total) }}</td>
+                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :data-col="c.key">{{ yuanCell(payroll.totals[c.key]) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" data-col="total">{{ yuanCell(payroll.totals.total) }}</td>
               </tr>
             </tfoot>
           </table>

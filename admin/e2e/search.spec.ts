@@ -259,7 +259,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   await expect(box).toHaveAttribute('placeholder', '选给哪位约时间')
   await dialog.getByRole('option').filter({ hasText: chosen.phone }).click()
   await expect(page).toHaveURL(/\/bookings/)
-  await expect(page.getByRole('dialog', { name: '代约', exact: true })).toContainText(chosen.phone)
+  await expect(page.getByRole('dialog', { name: '新建预约', exact: true })).toContainText(chosen.phone)
 })
 
 test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的名单照样能找', async ({ page }) => {

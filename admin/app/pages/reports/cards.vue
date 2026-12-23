@@ -40,7 +40,7 @@ function show(row: Row, key: Key, count?: boolean) {
 }
 
 function total(row: Row, key: Key, count?: boolean) {
-  return count ? String(row[key]) : yuan(String(row[key]))
+  return count ? String(row[key]) : yuanCell(String(row[key]))
 }
 
 function sum(...values: string[]) {

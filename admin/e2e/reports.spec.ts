@@ -17,7 +17,7 @@ async function seedCheckout() {
 // 表身的零写成一道长横（yuanCell）。
 function amount(text: string) {
   if (text.trim() === '—') return 0
-  return Math.round(Number(text.replace(/[¥,\s]/g, '')) * 100)
+  return Math.round(Number(text.replace('−', '-').replace(/[¥,\s]/g, '')) * 100)
 }
 
 // 合计行逐列核对：每个带 data-col 的格等于表身同列之和。minCols 是这张表至少该有的列数，防止列没渲染出来时空过。
@@ -117,13 +117,13 @@ test('营业报表：只退卡的日子和月份显示负数，跨期抵消也�
   const table = page.getByTestId('business-table')
   const cashCell = (period: string) => table.locator(`tr[data-period="${period}"] td[data-col="cash"]`)
   await expect(table.locator('tr[data-period="2025-03-01"]')).toContainText('无营业')
-  await expect(cashCell('2025-02-28')).toHaveText('¥100')
-  await expect(cashCell('2025-03-02')).toHaveText('¥-100')
-  await expect(table.getByTestId('business-totals').locator('td[data-col="cash"]')).toHaveText('¥0')
+  await expect(cashCell('2025-02-28')).toHaveText('¥100.00')
+  await expect(cashCell('2025-03-02')).toHaveText('−¥100.00')
+  await expect(table.getByTestId('business-totals').locator('td[data-col="cash"]')).toHaveText('—')
 
   await page.getByRole('button', { name: '按月', exact: true }).click()
-  await expect(cashCell('2025-02')).toHaveText('¥100')
-  await expect(cashCell('2025-03')).toHaveText('¥-100')
+  await expect(cashCell('2025-02')).toHaveText('¥100.00')
+  await expect(cashCell('2025-03')).toHaveText('−¥100.00')
   await expectTotalsAreSums(table, 'business-totals', 5)
 })
 
@@ -155,7 +155,7 @@ test('店长看员工业绩：每人一行、合计等于各行之和，点一�
   await expect(list).toContainText(itemName)
   const reversal = list.locator('li').filter({ hasText: '冲回' })
   await expect(reversal).toHaveCount(1)
-  await expect(reversal).toContainText(/-¥\d/)
+  await expect(reversal).toContainText(/−¥\d/)
   await detail.getByRole('group', { name: '明细类别' }).getByRole('button', { name: '提成', exact: true }).click()
   await expect(detail.getByText(/提成合计/)).toBeVisible()
 
@@ -199,14 +199,14 @@ test('店长看项目报表：今天做的项目在表里，合计等于各行�
   const table = page.getByTestId('item-table')
   const row = table.locator(`tbody tr[data-item="${itemName}"]`)
   await expect(row.locator('td[data-col="times"]')).toHaveText('1')
-  await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66')
+  await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66.00')
   await expectTotalsAreSums(table, 'item-totals', 8)
   await expectBriefIsTotal(table, 'item-totals', 'paid')
 
   // 只看服务：合计改成服务各行在前端相加，这个服务项目还在。
   const kinds = page.getByRole('group', { name: '项目类型' })
   await kinds.getByRole('button', { name: '服务', exact: true }).click()
-  await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66')
+  await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66.00')
   await expect(table.locator('tbody tr', { has: page.getByText('卖品', { exact: true }) })).toHaveCount(0)
   await expectTotalsAreSums(table, 'item-totals', 8)
   await expectBriefIsTotal(table, 'item-totals', 'paid')
@@ -228,9 +228,9 @@ test('店长看卡项报表：今天开的卡记在它的卡类型下，合计�
   const table = page.getByTestId('card-table')
   const row = table.locator(`tbody tr[data-card-type="${typeName}"]`)
   await expect(row.locator('td[data-col="open_count"]')).toHaveText('1')
-  await expect(row.locator('td[data-col="open_principal"]')).toHaveText('¥300')
-  await expect(row.locator('td[data-col="open_bonus"]')).toHaveText('¥30')
-  await expect(row.locator('td[data-col="ending_balance"]')).toHaveText('¥330')
+  await expect(row.locator('td[data-col="open_principal"]')).toHaveText('¥300.00')
+  await expect(row.locator('td[data-col="open_bonus"]')).toHaveText('¥30.00')
+  await expect(row.locator('td[data-col="ending_balance"]')).toHaveText('¥330.00')
   await expectTotalsAreSums(table, 'card-totals', 14)
   await expectBriefIsTotal(table, 'card-totals', 'ending_balance')
 
@@ -341,8 +341,8 @@ test('店长看业绩工资：本月结过账的发型师一行，项目业绩�
   await loginRole(page, '店长', '/reports/wages')
   const table = page.getByTestId('wages-table')
   const row = table.locator(`tbody tr[data-staff="${stylist.name}"]`)
-  await expect(row.locator('td[data-col="item"]')).toHaveText('¥66')
-  await expect(row.locator('td[data-col="performance"]')).toHaveText('¥66')
+  await expect(row.locator('td[data-col="item"]')).toHaveText('¥66.00')
+  await expect(row.locator('td[data-col="performance"]')).toHaveText('¥66.00')
   await expectTotalsAreSums(table, 'wages-totals', 2, col => col === 'ratio')
 })
 

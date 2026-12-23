@@ -96,7 +96,7 @@ const brief = computed(() => {
                 <td class="px-3 text-right text-muted">{{ report.totals.new_customers ? '100%' : '—' }}</td>
                 <td class="px-3 text-right" data-col="returning">{{ report.totals.returning }}</td>
                 <td class="px-3 text-right text-muted">{{ percent(report.totals.returning, report.totals.new_customers) }}</td>
-                <td class="px-3 text-right whitespace-nowrap" data-col="revenue">{{ yuan(report.totals.revenue) }}</td>
+                <td class="px-3 text-right whitespace-nowrap" data-col="revenue">{{ yuanCell(report.totals.revenue) }}</td>
               </tr>
             </tfoot>
           </table>
