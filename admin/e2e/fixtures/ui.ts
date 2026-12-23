@@ -158,3 +158,25 @@ export function previousMonth(month: string): string {
   const [year, m] = month.split('-').map(Number)
   return m === 1 ? `${year! - 1}-12` : `${year}-${String(m! - 1).padStart(2, '0')}`
 }
+
+// 拼音选字时按的回车，两种浏览器各派发一次：Chrome 的 keydown 还在选字中（isComposing）；
+// Safari 先结束选字，随后的 keydown 只剩 keyCode 229。松开时的 keyup 两边都是普通回车。
+export async function pressComposingEnter(input: Locator) {
+  await input.evaluate((el) => {
+    const fire = (type: string, init: KeyboardEventInit) =>
+      el.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, ...init }))
+    for (const isComposing of [true, false]) {
+      fire('keydown', { keyCode: 229, isComposing })
+      fire('keyup', { keyCode: 13 })
+    }
+  })
+}
+
+// 从现在起记下某个业务操作收到的请求内容，按发出的先后。
+export function recordOp(page: Page, operation: string) {
+  const bodies: Record<string, unknown>[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith(`/api/ops/${operation}`)) bodies.push(r.postDataJSON())
+  })
+  return bodies
+}

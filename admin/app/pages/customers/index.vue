@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components, paths } from '~/utils/api'
+import { isImeKey } from '~/utils/ime'
 
 definePageMeta({ permission: 'customer.view', title: '顾客' })
 
@@ -373,7 +374,7 @@ async function handover() {
             :class="compact ? 'min-w-0 flex-1' : query ? 'w-56 transition-[width]' : 'w-40 transition-[width] focus-within:w-56'"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
-            @keydown.enter="search"
+            @keydown.enter="!isImeKey($event) && search()"
           />
           <UDropdownMenu :items="filterItems" :content="{ align: 'end' }">
             <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
