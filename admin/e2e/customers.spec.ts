@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCustomer, createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
-import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pushRoute, releaseStale, trackRequests } from './fixtures/ui'
+import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pressComposingEnter, pushRoute, recordOp, releaseStale, trackRequests } from './fixtures/ui'
 import { api, apiLogin, cash, customerAction, hire, login, uniquePhone, uniqueSuffix } from './helpers'
 
 async function search(page: Page, query: string) {
@@ -131,6 +131,36 @@ test('前台看到完整手机号，发型师看到打码号码', async ({ page 
   await page.goto(`/customers/${customer.id}`)
   await expect(page.getByTestId('customer-profile')).toContainText(masked)
   await expect(page.getByTestId('customer-profile')).not.toContainText(number)
+})
+
+test('顾客名册和合并搜索里拼音选字时按回车不搜索，选完再按才搜', async ({ page }) => {
+  const token = await ownerToken()
+  const name = `选字顾客${uniqueSuffix()}`
+  const customer = await phoneCustomer(token, name)
+  await loginOwner(page, '/customers')
+
+  // 先等停手后的自动搜索回来，之后的请求只可能来自回车。
+  const auto = page.waitForResponse(r => r.url().endsWith('/api/ops/list_customer_overview') && r.request().postDataJSON().query === name)
+  const roster = page.getByLabel('搜索顾客', { exact: true })
+  await roster.fill(name)
+  await auto
+  const listed = recordOp(page, 'list_customer_overview')
+  await pressComposingEnter(roster)
+  await search(page, name)
+  expect(listed).toHaveLength(1)
+
+  await page.goto(`/customers/${customer.id}`)
+  await customerAction(page, '合并重复顾客')
+  const autoMerge = page.waitForResponse(r => r.url().endsWith('/api/ops/search_customers') && r.request().postDataJSON().query === name)
+  const other = page.getByLabel('搜索另一位顾客', { exact: true })
+  await other.fill(name)
+  await autoMerge
+  const searched = recordOp(page, 'search_customers')
+  await pressComposingEnter(other)
+  const entered = page.waitForResponse(r => r.url().endsWith('/api/ops/search_customers'))
+  await other.press('Enter')
+  await entered
+  expect(searched).toHaveLength(1)
 })
 
 test('店长合并顾客时迁移安全标签，默认搜索隐藏被合并顾客', async ({ page }) => {
