@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { mockAiAction, mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { checkoutOrder, createCustomer, openOrder, ownerToken, seedShop } from './fixtures/seed'
-import { holdOp, loginOwner, pressComposingEnter, stubPrint } from './fixtures/ui'
+import { holdOp, loginOwner, payWith, pressComposingEnter, stubPrint } from './fixtures/ui'
 import { api, cash, shownDay, uniqueSuffix } from './helpers'
 
 // AI 与页面（工单 #616，ADR-0020）：员工发话时带上所在页面和正在看的对象；AI 直接改了数据，看着这类数据的页面自己重新取数。
@@ -129,7 +129,7 @@ test('收银台正在提交结账时 AI 改了单：不重读，结账照常完�
   await page.locator(`[data-order-id="${order.id}"]`).click()
   await expect(page.getByTestId('cash-expected')).toHaveText('60.00')
   const checkedOut = page.waitForResponse(response => response.url().endsWith('/api/ops/checkout_orders'))
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await payWith(page)
   await gate.ready
 
   const panel = await sayToAi(page, '顺便把隔壁那张单改一下')

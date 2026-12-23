@@ -29,20 +29,21 @@ describe('收银结账 module：默认方式/拆分', () => {
     return paymentLabel('card') === '卡余额' && PAYMENT_LABELS['card_principal'] === '卡本金' && PAYMENT_LABELS['card_bonus'] === '卡赠送金'
   }
 
-  it('选着计价卡余额够付待收且卡余额方式可用时，默认卡余额；否则现金', () => {
+  it('选着计价卡余额够付待收且卡余额方式可用时，默认卡余额；否则不替前台选', () => {
     const card = { principal: '80.00', bonus: '20.00' }
     expect(c.defaultMethod({ selectedCard: card, due: '88.00', methods })).toBe('card')
-    expect(c.defaultMethod({ selectedCard: card, due: '100.01', methods })).toBe('cash')
-    expect(c.defaultMethod({ selectedCard: card, due: '0.00', methods })).toBe('cash')
-    expect(c.defaultMethod({ selectedCard: null, due: '88.00', methods })).toBe('cash')
+    expect(c.defaultMethod({ selectedCard: card, due: '100.01', methods })).toBe('')
+    expect(c.defaultMethod({ selectedCard: card, due: '0.00', methods })).toBe('')
+    expect(c.defaultMethod({ selectedCard: null, due: '88.00', methods })).toBe('')
     // 卡价下已经抵完（cardCoversAll）→ 卡余额方式不出现，默认不能选它
     const covered = c.checkoutMethods({ canViewCards: true, cardBalanceCount: 1, cardCoversAll: true, canDebt: false })
     expect(covered.map(m => m.value)).not.toContain('card')
-    expect(c.defaultMethod({ selectedCard: card, due: '88.00', methods: covered })).toBe('cash')
+    expect(c.defaultMethod({ selectedCard: card, due: '88.00', methods: covered })).toBe('')
   })
   it('单方式收全款默认按分生成付款行，大额按单笔上限拆分；无需补款时为空', () => {
     expect(c.defaultPayments('88.00', 'wechat')).toEqual([{ method: 'wechat', amount: '88.00' }])
     expect(c.defaultPayments('0.00', 'cash')).toEqual([])
+    expect(c.defaultPayments('88.00', '')).toEqual([])
     // 单笔金额默认最多两位小数、按分算；无需补款时为空。大额不在这里造（Number 精度限制），只需验证分转字符串不丢分。
     expect(c.defaultPayments('0.01', 'cash')).toEqual([{ method: 'cash', amount: '0.01' }])
     expect(c.defaultPayments('9.99', 'cash')).toEqual([{ method: 'cash', amount: '9.99' }])
@@ -58,6 +59,8 @@ describe('收银结账 module：默认方式/拆分', () => {
   it('分开付删到只剩一行收回单方式，按剩下方式收全额；还有多行只删除不收起', () => {
     const out = c.removeSplitRow([{ method: 'cash', amount: '50.00' }, { method: 'wechat', amount: '38.00' }], 0, '88.00', { counter: true, splitting: true })
     expect(out).toEqual({ payments: [{ method: 'wechat', amount: '88.00' }], single: 'wechat', collapsed: true })
+    // 剩下那行还没点方式：也收起，回到没点过的样子。
+    expect(c.removeSplitRow([{ method: '', amount: '88.00' }, { method: '', amount: '0.00' }], 1, '88.00', { counter: true, splitting: true })).toEqual({ payments: [], single: '', collapsed: true })
     const still = c.removeSplitRow([{ method: 'cash', amount: '20.00' }, { method: 'wechat', amount: '30.00' }, { method: 'alipay', amount: '38.00' }], 2, '88.00', { counter: true, splitting: true })
     expect(still.payments.map(p => p.method)).toEqual(['cash', 'wechat'])
     expect(still.collapsed).toBe(false)
@@ -106,12 +109,14 @@ describe('次卡可用性/抵扣来自试算结果（不再由前端判断过期
 })
 
 describe('什么时候重新试算 / 计价卡不一致 / 付款提示', () => {
-  const base = { none: '__none__', selectedCardID: 'card-1', due: '88.00' }
+  const base = { none: '__none__', selectedCardID: 'card-1', due: '88.00', defaultMethod: 'card' }
   it('不用卡余额付款却选了计价卡：选了卡但按现金/微信收 → 按收款试算；没有收款行（待收>0）不算不一致', () => {
     const p = preview({ pricing_card_id: 'card-1' })
     expect(c.pricingCardMismatch({ ...base, preview: p, cardCoversAll: false, payments: [{ method: 'cash', amount: '88.00' }] })).toBe(true)
     expect(c.pricingCardMismatch({ ...base, preview: p, cardCoversAll: false, payments: [{ method: 'wechat', amount: '88.00' }] })).toBe(true)
     expect(c.pricingCardMismatch({ ...base, preview: p, cardCoversAll: false, payments: [] })).toBe(false)
+    // 默认方式为空、还没点：按原价算，免得先报卡价
+    expect(c.pricingCardMismatch({ ...base, defaultMethod: '', preview: p, cardCoversAll: false, payments: [] })).toBe(true)
     // 卡余额付：后端按同一张卡 → 一致
     expect(c.pricingCardMismatch({ ...base, preview: p, cardCoversAll: false, payments: [{ method: 'card', amount: '88.00' }] })).toBe(false)
     // 卡余额付但后端按原价（pricing_card_id null）→ 不一致
@@ -151,10 +156,28 @@ describe('什么时候重新试算 / 计价卡不一致 / 付款提示', () => {
     expect(c.cardCoversAllAfterPreview({ preview: preview({ pricing_card_id: null }), due: '0.00' })).toBe(false)
   })
   it('付款提示顺序：计价未更新 → 卡余额支付未选计价卡 → 金额校验', () => {
-    expect(c.paymentIssueFor({ mismatch: true, usesCardBalance: false, selectedCardID: 'card-1', none: '__none__', payments: [], due: '88.00' })).toBe('计价未更新，点结账重新试算')
+    expect(c.paymentIssueFor({ mismatch: true, usesCardBalance: false, selectedCardID: 'card-1', none: '__none__', payments: [], due: '88.00' })).toBe('计价未更新，点「重新计价」再算一次')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: true, selectedCardID: null, none: '__none__', payments: [], due: '88.00' })).toBe('卡余额支付请先选择计价卡')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: true, selectedCardID: '__none__', none: '__none__', payments: [], due: '88.00' })).toBe('卡余额支付请先选择计价卡')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', payments: [], due: '0.00' })).toBe('')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', payments: [{ method: 'cash', amount: '50.00' }], due: '88.00' })).toContain('还差')
+  })
+  it('还没点收款方式：提示先选；分开付时说清是第几笔', () => {
+    const opts = { mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', due: '88.00' }
+    expect(c.paymentIssueFor({ ...opts, payments: [] })).toBe('先选收款方式')
+    expect(c.paymentIssueFor({ ...opts, payments: [{ method: 'cash', amount: '50.00' }, { method: '', amount: '38.00' }] })).toBe('第 2 笔先选收款方式')
+  })
+  it('结账按钮写明收的是哪种、多少', () => {
+    const label = (payments: c.PaymentRow[], due = '88.00', extra = {}) => c.checkoutLabel({ payments, due, stale: false, compact: false, ...extra })
+    const one = (method: string) => [{ method, amount: '88.00' }]
+    expect(label([])).toBe('先选收款方式')
+    expect(label(one(''))).toBe('先选收款方式')
+    expect(label(one('wechat'))).toBe('微信收 ¥88.00')
+    expect(label(one('card'))).toBe('扣卡余额 ¥88.00')
+    expect(label(one('debt'))).toBe('挂账 ¥88.00')
+    expect(label([], '0.00')).toBe('结账 ¥0.00')
+    expect(label([{ method: 'cash', amount: '50.00' }, { method: 'wechat', amount: '38.00' }])).toBe('结账 ¥88.00')
+    expect(label(one('wechat'), '88.00', { compact: true })).toBe('微信收款')
+    expect(label(one('wechat'), '88.00', { stale: true })).toBe('重新计价')
   })
 })

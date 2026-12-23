@@ -39,6 +39,7 @@ const staffOptions = ref<StaffOption[]>([])
 const initGuard = useRequestGuard()
 const backfillMaxDays = computed(() => Number(storeToday.value('backfill_max_days')))
 const staffItems = computed(() => staffOptions.value.map(s => ({ label: s.name, value: s.id })))
+const activeStaffIds = computed(() => staffOptions.value.filter(s => s.active).map(s => s.id))
 const activeItems = computed(() => items.value.filter(i => i.active))
 
 // 读失败原地给「重试」：不然页面空着，在做列表写「没有进行中的订单」，前台以为没人在做。
@@ -121,9 +122,7 @@ async function openFromQuery() {
     if (!customer) return true
     // 等这两次读取的时候前台可能自己点开了开单，不盖掉它。
     if (openOrderModal.value?.open) return (warnOrderOpen(), true)
-    // 预约的发型师停用了就不替他派。
-    const stylist = staffOptions.value.find(person => person.id === appointment.staff.id && person.active)
-    openOrderModal.value?.begin(customer, null, null, [], appointment, stylist?.id ?? null)
+    openOrderModal.value?.begin(customer, null, null, [], appointment)
     return true
   }
   // 预约页点到店占用带 ?order=：直接选中这张挂单；已经结了或撤了就说一声。
@@ -817,7 +816,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
       />
     </div>
     <NewCustomerModal v-model:open="createOpen" :phone="newPhone" />
-    <CashierOpenOrderModal ref="openOrderModal" :items="activeItems" :staff-items="staffItems" :business-date="businessDate" :backfill-max-days="backfillMaxDays" @opened="onOpened" />
+    <CashierOpenOrderModal ref="openOrderModal" :items="activeItems" :staff-items="staffItems" :active-staff-ids="activeStaffIds" :business-date="businessDate" :backfill-max-days="backfillMaxDays" @opened="onOpened" />
 
     <Receipt v-if="receipt" :receipt="receipt" @close="closeReceipt" />
   </div>

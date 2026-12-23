@@ -13,6 +13,8 @@ type Appointment = components['schemas']['Appointment']
 const props = defineProps<{
   items: Item[]
   staffItems: { label: string, value: string }[]
+  // 在职的人：预约的发型师停用了就不替他派。
+  activeStaffIds: string[]
   businessDate: string
   backfillMaxDays: number
 }>()
@@ -37,15 +39,19 @@ const pendingRedemption = ref<Redemption | null>(null)
 const pendingDeal = ref<Deal | null>(null)
 // 预约到店开单（设计审查 P1-9）：项目和发型师从预约带过来，开单和标完成、关联这张单由后端同一个事务完成。
 const pendingAppointment = ref<Appointment | null>(null)
+// 从「来了一位」或顾客档案开单时，认出的这位今天有约：提示一句，点了才按预约开单（不点，预约会一直挂着没到店）。
+const todayAppointment = ref<Appointment | null>(null)
+let appointmentSeq = 0
 // 照上次预填（设计审查 P1-15）：认出的老顾客，按她最近一张结了的单上的服务项目先填好，做的人照常选；记下是哪天的，写在项目上面。
 const lastVisit = ref('')
 let prefillSeq = 0
 let prefilled = ''
 
 // itemIDs：从顾客档案「照这个开单」带来的上次项目，只预填项目，做的人照常选。
-// appointment：从预约详情「到店开单」来，项目按预约的顺序预填；staffID 是预约的发型师（停用了就由调用方给空），
-// 等在岗状态读到后填进他那个岗位。每次打开记一个序号，读回来时弹窗已经关了或重开过就不填。
+// appointment：从预约详情「到店开单」来，项目和发型师照预约填（fillFromAppointment）。
+// 每次打开记一个序号，读回来时弹窗已经关了或重开过就不填。
 let beginSeq = 0
+let floorReady: Promise<void> = Promise.resolve()
 
 // 开好单关框时光标交给收银页：它把当前单滚到眼前（手机宽度）后自己把光标放回扫码框、不滚页面。弹窗自带的还光标
 // 在关框动画结束后把光标还给打开前的扫码框，且会把它滚到眼前；要是落在收银页滚动之后，页面就被拉回顶上，
@@ -56,12 +62,20 @@ function onCloseAutoFocus(event: Event) {
   if (handOffFocus) event.preventDefault()
 }
 
-function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null, staffID: string | null = null) {
-  if (appointment) itemIDs = [...appointment.items].sort((a, b) => a.position - b.position).map(item => item.item_id)
-  const seq = ++beginSeq
+// 打开时光标进第一个要填的（DESIGN.md「焦点」）：散客是找顾客的输入框，认出了人的是选项目；弹窗默认会落在「关闭」上。
+function onOpenAutoFocus(event: Event) {
+  const field = (event.target as HTMLElement | null)?.querySelector<HTMLElement>('[data-first-field]')
+  if (!field) return
+  event.preventDefault()
+  field.focus()
+}
+
+function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null) {
+  beginSeq++
   handOffFocus = false
   form.begin(() => {
-    finding.value = false
+    // 「来了一位」先问是谁：直接露出找顾客的输入框，散客不用管它。
+    finding.value = !who && !deal && can('customer.view')
     customer.value = who
     gender.value = who?.gender === 'male' ? 'male' : 'female'
     designated.value = false
@@ -70,6 +84,8 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
     pendingDeal.value = deal
     pendingRedemption.value = redemption
     pendingAppointment.value = appointment
+    todayAppointment.value = null
+    appointmentSeq++
     lastVisit.value = ''
     // 重开弹窗：上一次还没回来的预填作废。
     prefillSeq++
@@ -79,11 +95,47 @@ function begin(who: Customer | null, deal: Deal | null = null, redemption: Redem
       : preset.map(id => ({ item_id: id, staff: {} }))
   })
   if (who && !deal && !appointment && !itemIDs.length) void prefillLast(who.id)
-  // 只填预约带来的那几行；等在岗状态的时候前台自己加的行不动。
+  if (who && !deal && !appointment) void findTodayAppointment(who.id)
+  floorReady = staffFloor.load()
+  if (appointment) fillFromAppointment(appointment)
+}
+
+// 照预约填项目，等在岗状态读到后把预约的发型师放进他那个岗位（停用了就不派）。
+// 只填预约带来的那几行；等在岗状态的时候前台自己加的行不动。
+function fillFromAppointment(appointment: Appointment) {
+  const seq = beginSeq
+  rows.value = [...appointment.items].sort((a, b) => a.position - b.position)
+    .filter(({ item_id }) => props.items.some(item => item.id === item_id))
+    .map(({ item_id }) => ({ item_id, staff: {} }))
   const presetRows = [...rows.value]
-  void staffFloor.load().then(() => {
-    if (staffID && seq === beginSeq && open.value) placeStaff(staffID, presetRows.filter(row => rows.value.includes(row)))
+  const staffID = appointment.staff.id
+  if (!props.activeStaffIds.includes(staffID)) return
+  void floorReady.then(() => {
+    if (seq === beginSeq && open.value && pendingAppointment.value?.id === appointment.id) placeStaff(staffID, presetRows.filter(row => rows.value.includes(row)))
   })
+}
+
+// 这位今天还没到店的预约；有几条时取离现在最近的。读失败不打断开单，照普通开单走。
+async function findTodayAppointment(customerID: string) {
+  const seq = ++appointmentSeq
+  todayAppointment.value = null
+  if (!can('booking.manage') || !props.businessDate) return
+  const { data } = await api.POST('/api/ops/list_appointments', { body: { from: props.businessDate, to: props.businessDate } })
+  if (seq !== appointmentSeq || !data || customer.value?.id !== customerID) return
+  const away = (entry: Appointment) => Math.abs(Date.parse(entry.starts_at) - Date.now())
+  todayAppointment.value = data.entries
+    .filter(entry => entry.kind === 'appointment' && entry.status === 'confirmed' && !entry.order_id && entry.customer?.id === customerID)
+    .sort((a, b) => away(a) - away(b))[0] ?? null
+}
+
+// 按预约开单：前台还没自己挑项目时换成预约的项目和发型师，挑过的不动，只把这张单挂到预约上。
+function acceptAppointment(appointment: Appointment) {
+  pendingAppointment.value = appointment
+  finding.value = false
+  backfill.value = false
+  const replace = !rows.value.length || (!!lastVisit.value && untouchedPrefill())
+  lastVisit.value = ''
+  if (replace) fillFromAppointment(appointment)
 }
 
 // 预约的发型师放进每个项目里和他岗位一样的那一格；读到了岗位但对不上，放第一个必填岗位，再没有放第一格。
@@ -141,6 +193,7 @@ function pickCustomer(who: Customer) {
     lastVisit.value = ''
   }
   if (changed && !rows.value.length && !pendingDeal.value && !pendingAppointment.value) void prefillLast(who.id)
+  if (!pendingDeal.value && !pendingAppointment.value) void findTodayAppointment(who.id)
 }
 
 async function save() {
@@ -224,10 +277,10 @@ const summary = computed(() => {
   return `${list.length} 项 · 约 ${hours} · 到 ${storeTime(end)}`
 })
 
-// 来自预约时标题下写一句：几点约的谁，开好单这条预约就记为完成。
+// 来自预约时标题下写一句：几点约的谁，开好单这条预约就记为完成。在弹窗里认出来的写在顾客下面那一条，不重复写。
 const appointmentLine = computed(() => {
   const appointment = pendingAppointment.value
-  return appointment ? `${storeTime(appointment.starts_at)} 约了${appointment.staff.name}，开好单这条预约记为完成` : undefined
+  return appointment && !todayAppointment.value ? `${storeTime(appointment.starts_at)} 约了${appointment.staff.name}，开好单这条预约记为完成` : undefined
 })
 
 const customerLine = computed(() => {
@@ -241,7 +294,7 @@ defineExpose({ begin, open })
 
 <!-- 大表单弹窗：顶上浅底一条写顾客，中间挑项目、选做的人，底栏左边几项多久、右边合计和开单。 -->
 <template>
-  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :description="appointmentLine" :ui="{ content: 'sm:max-w-[600px]' }" :content="{ onCloseAutoFocus }">
+  <UModal v-model:open="open" :title="pendingDeal ? '团购立即开单' : '开单'" :description="appointmentLine" :ui="{ content: 'sm:max-w-[600px]' }" :content="{ onOpenAutoFocus, onCloseAutoFocus }">
     <template #body>
       <div class="space-y-4">
         <div>
@@ -259,8 +312,13 @@ defineExpose({ begin, open })
             </div>
           </div>
           <CustomerPicker v-if="finding" class="mt-2" @picked="pickCustomer" @cancel="finding = false" />
+          <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="open-order-appointment">
+            <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 约了{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开好单这条预约记为完成' : '' }}</span>
+            <UButton v-if="pendingAppointment" size="sm" color="neutral" variant="ghost" @click="pendingAppointment = null">不按预约</UButton>
+            <UButton v-else size="sm" color="neutral" variant="outline" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
+          </div>
         </div>
-        <p v-if="lastVisit && rows.length" class="-mb-2 text-meta text-muted" data-testid="open-order-last">照上次（{{ lastVisit }}）的项目填好了，可以改</p>
+        <p v-if="lastVisit && rows.length" class="mb-2 text-meta text-muted" data-testid="open-order-last">照上次（{{ lastVisit }}）的项目填好了，可以改</p>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" :floor="staffFloor.floor.value" :status-of="staffFloor.statusOf" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <UCheckbox v-model="designated" label="顾客指定" />

@@ -18,6 +18,8 @@ const rules = [
     v => v.startsWith('inset_') && !v.replace(/\([^)]*\)/g, '').includes(',') && !/_\d+px_\d+px_[1-9]/.test(v.replace(/\([^)]*\)/g, ''))],
   [new RegExp(B + String.raw`-?(p|px|py|pt|pb|ps|pe|pl|pr|m|mx|my|mt|mb|ms|me|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(1\.5|2\.5|3\.5)` + E, 'g'), '间距要是 4 的倍数（x.5 档是 6、10、14px）'],
   [new RegExp(B + String.raw`font-(light|bold|black)` + E, 'g'), '字重只用 400、500、600，大名字 100、200，标题 800'],
+  // Nuxt UI 只给 bg- 配了这几档灰，写成 fill-、stroke- 不会生成样式，SVG 就按默认画成纯黑。
+  [new RegExp(B + String.raw`(fill|stroke)-(elevated|accented|muted|toned|dimmed|highlighted)` + E, 'g'), '这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量'],
   [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(0\.75|0\.8125|0\.875|1|1\.25|1\.375|2|3\.5)rem$|^var\(--text-(xs|meta|sm|base|figure|lead|title|amount|poster)\)$/.test(v)],
   [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|5px|6px|8px|12px|20px|999px|50%|var\(--(ui-radius|radius-(tick|card|sheet|bubble))\))$/.test(v)]
 ]

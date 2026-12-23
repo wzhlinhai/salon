@@ -410,7 +410,7 @@ const groupbuyTotal = computed(() => checkoutUi.groupbuyTotal(preview.value))
 const countTotal = computed(() => checkoutUi.countPaymentTotal(countPayments.value))
 // 待收只取后端结论：提交次卡抵扣后由 preview_checkout 返回 expected_cash（次卡抵扣在 runPreview 里随 count_payments 发给后端）。
 const expectedCash = computed(() => checkoutUi.expectedCash(preview.value))
-// 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则现金。只在收款区建起来时读一次，之后换卡不改已点的方式。
+// 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则为空、等前台自己点。之后换卡不改已点的方式。
 const initialMethod = computed(() => checkoutUi.defaultMethod({ selectedCard: cards.value.find(c => c.id === selectedCardID.value), due: expectedCash.value, methods: paymentMethods.value }))
 
 function resetCheckout() {
@@ -555,11 +555,11 @@ const previewCheckout = () => runPreview(selectedCardID.value === NONE ? undefin
 // 后端只在有卡余额付款时按计价卡打折（第一笔卡余额付款定计价卡）：选了计价卡却改用微信、现金付，
 // 或次卡、团购按卡价已经抵完、没有卡余额付款，都该按原价算。试算按哪张卡算的和眼下的收款对不上时，按收款重新试算一次。
 // 只换价钱，不动已经点好的付款方式：没分开付的按新待收收全额，分开付填过金额的留着，收款区会写还差多少。
-// 待收大于 0 却还没有收款行，是刚试算完、收款区还没填上默认方式的一瞬间，不算对不上。
+// 还没点收款方式时也按原价算（见 pricingCardMismatch）。
 const usesCardBalance = computed(() => payments.value.some(p => p.method === 'card'))
 const pricingMismatch = computed(() => checkoutUi.pricingCardMismatch({
   preview: preview.value, selectedCardID: selectedCardID.value === NONE ? null : selectedCardID.value, cardCoversAll: cardCoversAll.value,
-  payments: payments.value, due: expectedCash.value, none: NONE
+  payments: payments.value, defaultMethod: initialMethod.value, due: expectedCash.value, none: NONE
 }))
 
 watch([preview, countTotal], () => {
@@ -579,11 +579,15 @@ watch(pricingMismatch, (mismatch) => {
   if (mismatch) void repriceForPayments()
 })
 
-// 提交校验和付款区的提示用同一个结果。计价未更新时保留点击结账重新试算的入口。
+// 提交校验和付款区的提示用同一个结果。计价未更新时按钮改成「重新计价」，点了再试算一次。
 const paymentIssue = computed(() => checkoutUi.paymentIssueFor({
   mismatch: pricingMismatch.value, usesCardBalance: usesCardBalance.value,
   selectedCardID: selectedCardID.value === NONE ? null : selectedCardID.value, none: NONE,
   payments: payments.value, due: expectedCash.value
+}))
+
+const checkoutText = computed(() => checkoutUi.checkoutLabel({
+  payments: payments.value, due: expectedCash.value, stale: pricingMismatch.value && !previewLoading.value, compact: !!props.payBar
 }))
 
 async function checkout() {
@@ -765,7 +769,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
                 <div class="flex gap-2">
                   <UButton size="lg" color="neutral" variant="outline" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
-                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账{{ payBar ? '' : ` ${yuanFixed(expectedCash)}` }}</UButton>
+                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">{{ checkoutText }}</UButton>
                 </div>
               </Teleport>
             </template>

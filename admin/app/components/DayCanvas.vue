@@ -171,7 +171,7 @@ onBeforeUnmount(() => observer?.disconnect())
                 </linearGradient>
               </defs>
               <g :clip-path="`url(#${item.id})`">
-                <rect v-if="item.block.state === 'hold'" width="100%" height="100%" class="fill-elevated" />
+                <rect v-if="item.block.state === 'hold'" width="100%" height="100%" class="fill-(--ui-bg-elevated)" />
                 <template v-else>
                   <path :d="item.path" class="fill-page" />
                   <!-- 整块先铺一层浅色，正在做的再用满色填到现在；结了账的整块淡下去。 -->
@@ -197,7 +197,7 @@ onBeforeUnmount(() => observer?.disconnect())
                 <p v-for="(line, i) in item.lines" v-show="line.text && item.h > 60 + i * 22" :key="i" class="text-sm" :class="[line.strong && 'font-semibold', 'truncate']">{{ line.text }}</p>
               </template>
             </div>
-            <button type="button" class="absolute inset-0 z-2 w-full cursor-pointer" :aria-label="item.label" :data-block="item.block.key" @click="open(item.block, $event)" />
+            <button type="button" class="absolute inset-0 z-2 w-full cursor-pointer focus-visible:-outline-offset-2" :aria-label="item.label" :data-block="item.block.key" @click="open(item.block, $event)" />
           </div>
         </div>
       </div>
