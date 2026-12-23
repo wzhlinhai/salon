@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCardType, createCustomer, createItem, createRoleUser, getBusinessDate, openOrder, seedCountCard, seedServiceItem, seedShop, seedValueCard } from './fixtures/seed'
-import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, pickItem, stubPrint, trackRequests } from './fixtures/ui'
+import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, payWith, pickItem, stubPrint, trackRequests } from './fixtures/ui'
 import { api, cash, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
@@ -112,8 +112,8 @@ test('扫码开单、现金结账并按设置打印小票', async ({ page }) => 
   await expect(dialog).not.toBeVisible()
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
-  await expect(page.getByTestId('payment-status')).toHaveText('待结账')
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await expect(page.getByTestId('payment-status')).toHaveText('点一种方式收全款')
+  await payWith(page)
   const receipt = page.getByTestId('receipt')
   await expect(receipt).toBeVisible()
   await expect(page.getByTestId('receipt-header')).toHaveText(header)
@@ -163,7 +163,7 @@ test('补录单有标记且超出补录天数被拒绝', async ({ page }) => {
   await expect(page.getByTestId('blank-receipt')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '开单', exact: true })).toHaveCount(1)
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await payWith(page)
   await expect(page.getByTestId('receipt-backfill')).toHaveText('补录')
 
   await page.getByTestId('receipt-paper').getByRole('button', { name: '关闭', exact: true }).click()
@@ -399,7 +399,7 @@ test('手机宽度开单不出框，点进行中的单占满整屏，返回回�
       expect(top).toBeGreaterThanOrEqual(0)
       expect(top).toBeLessThan(200)
     }).toPass()
-    const pay = page.getByTestId('phone-action').getByRole('button', { name: '结账' })
+    const pay = page.getByTestId('phone-action').getByTestId('checkout')
     await expect(pay).toBeInViewport({ ratio: 1 })
     const b = (await pay.boundingBox())!
     expect(b.x + b.width).toBeLessThanOrEqual(320)
@@ -581,7 +581,6 @@ test('老顾客开单照上次的项目预填，可以改；散客开着认出�
   await page.goto('/cashier?open=walkin')
   await expect(dialog).toBeVisible()
   await expect(rows).toHaveCount(0)
-  await dialog.getByTestId('open-order-find-customer').click()
   // 名字带随机后缀，只认出她一位，直接选上。
   await dialog.getByRole('textbox', { name: '认出顾客' }).fill(s.customer.name)
   await dialog.getByRole('button', { name: '查找', exact: true }).click()
@@ -632,7 +631,7 @@ test('只有一张储值卡时默认按卡计价、卡余额收款；改回不�
   expect(checkoutCalls).toBe(1)
 })
 
-test('几张储值卡时不替人选卡，提示选一张，收款默认现金', async ({ page }) => {
+test('几张储值卡时不替人选卡，提示选一张，收款方式也等前台点', async ({ page }) => {
   const s = await seed()
   await seedValueCard(s.token, { name: `储值${s.suffix}`, customerId: s.customer.id, staffId: s.staff.id })
   await seedValueCard(s.token, { name: `储值${s.suffix}b`, customerId: s.customer.id, staffId: s.staff.id })
@@ -641,7 +640,29 @@ test('几张储值卡时不替人选卡，提示选一张，收款默认现金',
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   await expect(page.getByLabel('计价卡')).toContainText('不使用卡')
   await expect(page.getByTestId('pick-card-hint')).toHaveText('有 2 张卡，选一张计价')
-  await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
+  // 不默认现金：没点方式不能结账，点了哪种按钮上就写哪种（设计审查 2026-12-23）。
+  await expect(page.getByTestId('sale-payments').getByRole('radio', { checked: true })).toHaveCount(0)
+  const checkout = page.getByTestId('checkout')
+  await expect(checkout).toHaveText('先选收款方式')
+  await expect(checkout).toBeDisabled()
+  await page.getByTestId('sale-payments').getByRole('radio', { name: '微信', exact: true }).click()
+  await expect(checkout).toHaveText('微信收 ¥88.00')
+  await expect(checkout).toBeEnabled()
+})
+
+test('打折卡余额不够付：没点收款方式时按原价报，点了微信不涨价，点卡余额才打折', async ({ page }) => {
+  const s = await seed()
+  await seedValueCard(s.token, { name: `八五折${s.suffix}`, customerId: s.customer.id, staffId: s.staff.id, principal: '50.00', cardTypeExtra: { discount_percent: '85' } })
+  const order = await openSeedOrder(s)
+  await loginCashier(page, order.id)
+  const due = page.getByTestId('cash-expected')
+  const pay = page.getByTestId('sale-payments')
+  await expect(page.getByTestId('checkout')).toHaveText('先选收款方式')
+  await expect(due).toHaveText('88.00')
+  await pay.getByRole('radio', { name: '微信', exact: true }).click()
+  await expect(page.getByTestId('checkout')).toHaveText('微信收 ¥88.00')
+  await pay.getByRole('radio', { name: '卡余额', exact: true }).click()
+  await expect(due).toHaveText('74.80')
 })
 
 test('计价卡打折时按付款方式计价：不用卡余额付就按原价收，用了卡余额才打折', async ({ page }) => {
@@ -659,7 +680,7 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await expect(page.getByTestId('card-price-hint')).toHaveCount(0)
 
   // 改用微信：后端只在用卡余额付时打折，待收要回到原价，不能还按 74.80 结账（外部审查报的问题）。
-  // 这次重新试算先失败一回：价钱还是卡价，点结账不提交，而是再算一次。
+  // 这次重新试算先失败一回：价钱还是卡价，按钮写「重新计价」，点了不提交，只再算一次。
   let failNoCardPreview = true
   let checkoutCalls = 0
   await page.route('**/api/ops/preview_checkout', async (route) => {
@@ -678,8 +699,8 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await pay.getByRole('radio', { name: '微信', exact: true }).click()
   await failed
   await expect(due).toHaveText('74.80')
-  await expect(status).toHaveText('计价未更新，点结账重新试算')
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await expect(status).toHaveText('计价未更新，点「重新计价」再算一次')
+  await page.getByRole('button', { name: '重新计价', exact: true }).click()
   await expect(due).toHaveText('88.00')
   expect(checkoutCalls).toBe(0)
   await expect(status).toHaveText('待结账')
@@ -705,7 +726,7 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   // 纯微信按原价结账，后端收下。
   await page.unroute('**/api/ops/preview_checkout')
   const checkout = page.waitForResponse(r => r.url().endsWith('/api/ops/checkout_orders'))
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await page.getByRole('button', { name: '微信收 ¥88.00', exact: true }).click()
   const res = await checkout
   expect(res.status()).toBe(200)
   const body = res.request().postDataJSON() as { orders: { payments: { method: string, amount: string }[] }[] }
@@ -749,10 +770,10 @@ test('结账进行中不能重复结账或切换挂单', async ({ page }) => {
       return true
     }
   })
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await payWith(page)
   await gate.ready
   await expect(page.getByTestId('payment-status')).toHaveText('结账中…')
-  await expect(page.getByRole('button', { name: /^结账 ¥/ })).toBeDisabled()
+  await expect(page.getByTestId('checkout')).toBeDisabled()
   await expect(page.locator(`[data-order-id="${first.id}"]`)).toBeDisabled()
   await expect(page.locator(`[data-order-id="${second.id}"]`)).toBeDisabled()
   expect(checkoutCalls).toBe(1)
@@ -767,7 +788,7 @@ test('项目删除进行中不能结账', async ({ page }) => {
   const gate = await holdOp(page, 'remove_order_item', { afterFetch: false })
   await page.locator(`[data-order-item="${item.name}"]`).getByRole('button', { name: '移除' }).click()
   await gate.ready
-  await expect(page.getByRole('button', { name: /^结账 ¥/ })).toBeDisabled()
+  await expect(page.getByTestId('checkout')).toBeDisabled()
   gate.release()
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   await expect(page.getByLabel('扫码或输入手机号、券码')).toBeFocused()
@@ -1223,8 +1244,9 @@ test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这�
   const who = dialog.getByTestId('open-order-customer')
   await expect(who).toContainText('未识别顾客')
 
-  await dialog.getByTestId('open-order-find-customer').click()
+  // 「来了一位」先问是谁：找顾客的输入框直接露着，光标就在里面。
   const finder = dialog.getByLabel('认出顾客')
+  await expect(finder).toBeFocused()
   const newcomer = uniquePhone()
   await finder.fill(newcomer)
   await finder.press('Enter')
@@ -1385,9 +1407,10 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   const method = page.getByTestId('sale-payments').getByRole('radiogroup', { name: '方式' })
 
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
-  // 收款方式平铺成一排，一点就选；默认现金。
-  await expect(method.getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
+  // 收款方式平铺成一排，一点就选；一开始一个都没选，Tab 先落在第一个。
+  await expect(method.getByRole('radio', { checked: true })).toHaveCount(0)
   await expect(method.getByRole('radio', { name: '挂账', exact: true })).toHaveCount(0)
+  await method.getByRole('radio', { name: '现金', exact: true }).click()
   // 方向键在方式间移动并选中。
   await method.getByRole('radio', { name: '现金', exact: true }).focus()
   await page.keyboard.press('ArrowRight')
@@ -1398,7 +1421,7 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   await method.getByRole('radio', { name: '挂账', exact: true }).click()
   await expect(method.getByRole('radio', { name: '挂账', exact: true })).toHaveAttribute('aria-checked', 'true')
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await page.getByRole('button', { name: '挂账 ¥88.00', exact: true }).click()
   await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
 
   await page.goto(`/customers/${s.customer.id}`)
@@ -1435,11 +1458,20 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   await expect(pay.getByLabel('金额')).toHaveCount(0)
   const rows = pay.getByTestId('payment-row')
 
-  // 默认现金时点「分开付」：新行换一种方式，88 + 0 虽然合计相符，仍不能结账。
+  // 还没点方式就分开付：两笔都等前台选，不替他填现金；删到剩一行就回到没点过的样子。
+  await pay.getByRole('button', { name: '分开付', exact: true }).click()
+  await expect(rows).toHaveCount(2)
+  await expect(pay.getByRole('radio', { checked: true })).toHaveCount(0)
+  await expect(page.getByTestId('payment-status')).toHaveText('第 1 笔先选收款方式')
+  await rows.nth(1).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByTestId('checkout')).toHaveText('先选收款方式')
+
+  // 点了现金再点「分开付」：新行换一种方式，88 + 0 虽然合计相符，仍不能结账。
   let checkoutCalls = 0
   page.on('request', (request) => {
     if (request.url().endsWith('/api/ops/checkout_orders')) checkoutCalls++
   })
+  await pay.getByRole('radio', { name: '现金', exact: true }).click()
   await pay.getByRole('button', { name: '分开付', exact: true }).click()
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(1).getByLabel('金额')).toHaveValue('0.00')
@@ -1602,7 +1634,7 @@ test('结账后点记配方，在顾客档案记下配方和反馈，改了再�
   const order = await openSeedOrder<{ id: string, items: { id: string }[] }>(s)
   await loginCashier(page, order.id)
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
-  await page.getByRole('button', { name: /^结账 ¥/ }).click()
+  await payWith(page)
   await page.getByTestId('receipt-paper').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '记录配方', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/customers/${s.customer.id}$`))

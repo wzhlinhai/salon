@@ -2,6 +2,7 @@
 // 计价、待收、次卡可用性/剩余次数、计价卡都由 preview_checkout 给出；这个 module 只决定「怎么填收款」。
 import type { components } from '~/utils/api'
 import { paymentAmountIssue, cents, money } from './cashier'
+import { yuanFixed } from './money'
 import { paymentLabel } from './paymentLabels'
 
 export type Preview = components['schemas']['PreviewCheckout']
@@ -29,8 +30,11 @@ export function checkoutMethods(ctx: MethodContext): MethodItem[] {
   ]
 }
 
-// 默认收款方式：选着的计价卡余额够付当前待收（且卡余额方式可用）时默认卡余额，否则现金。
-// 只给收款区初始建起来时用一次；之后换卡/换方式不跟着改。
+// 还没点收款方式时，结账按钮和提示都写这一句。
+export const PICK_METHOD = '先选收款方式'
+
+// 默认收款方式：选着的计价卡余额够付当前待收（且卡余额方式可用）时默认卡余额；否则返回空，由前台自己点。
+// 不默认现金：顾客扫了微信、前台直接点结账，就会记成现金，日结才对不上。
 export function defaultMethod(opts: {
   selectedCard: { principal: string, bonus: string } | null | undefined
   due: string
@@ -39,11 +43,12 @@ export function defaultMethod(opts: {
   const card = opts.selectedCard
   const usable = opts.methods.some(m => m.value === 'card')
   const due = cents(opts.due)
-  return card && usable && due > 0 && cents(card.principal) + cents(card.bonus) >= due ? 'card' : 'cash'
+  return card && usable && due > 0 && cents(card.principal) + cents(card.bonus) >= due ? 'card' : ''
 }
 
-// 单方式收全款（默认/收起状态）的付款行。大额按单笔上限拆多行，和原先一致。
+// 单方式收全款（默认/收起状态）的付款行；方式还没选（空）时没有付款行。大额按单笔上限拆多行，和原先一致。
 export function defaultPayments(expected: string, method: string): PaymentRow[] {
+  if (!method) return []
   let left = cents(expected)
   const out: PaymentRow[] = []
   while (left > 0) {
@@ -130,12 +135,13 @@ export function requestedPricingCardID(opts: { selectedCardID: string | null | u
 
 // 计价卡不一致判断：只有用卡余额付款时才按计价卡折价；选了计价卡却改用现金/微信，或次卡/团购已抵完没有卡余额付款，
 // 试算按哪张卡算（后端 pricing_card_id）应与眼下的收款对不上，需要按收款重新试算。
-// 待收 > 0 却还没有收款行（刚试算完、收款区还没填默认方式的一瞬间）不算对不上。
-export function pricingCardMismatch(opts: { preview: Preview | null | undefined, selectedCardID: string | null | undefined, cardCoversAll: boolean, payments: PaymentRow[], due: string, none: string }): boolean {
+// 待收 > 0 却还没有收款行：默认方式是卡余额时，是刚试算完、收款区还没填上的一瞬间，不算对不上；
+// 默认方式为空时是等前台自己选，按原价算，免得先报了卡价、点了微信又涨回原价。
+export function pricingCardMismatch(opts: { preview: Preview | null | undefined, selectedCardID: string | null | undefined, cardCoversAll: boolean, payments: PaymentRow[], defaultMethod: string, due: string, none: string }): boolean {
   const p = opts.preview
   if (!p || opts.selectedCardID === opts.none || !opts.selectedCardID) return false
   const want = requestedPricingCardID(opts) ?? null
-  return (opts.payments.length > 0 || cents(opts.due) === 0) && (p.pricing_card_id ?? null) !== want
+  return (opts.payments.length > 0 || cents(opts.due) === 0 || !opts.defaultMethod) && (p.pricing_card_id ?? null) !== want
 }
 
 // 试算回来后：若后端仍按某张计价卡算且待收为 0（卡价下已被次卡/团购抵完），记住卡已覆盖全部，
@@ -144,9 +150,25 @@ export function cardCoversAllAfterPreview(opts: { preview: Preview | null | unde
   return !!opts.preview?.pricing_card_id && cents(opts.due) === 0
 }
 
-// 提交/付款区的提示：计价未更新 → 卡余额支付没选计价卡 → 金额录入校验。组件只显示这个结果。
+// 提交/付款区的提示：计价未更新 → 卡余额支付没选计价卡 → 没选收款方式 → 金额录入校验。组件只显示这个结果。
 export function paymentIssueFor(opts: { mismatch: boolean, usesCardBalance: boolean, selectedCardID: string | null | undefined, none: string, payments: PaymentRow[], due: string }): string {
-  if (opts.mismatch) return '计价未更新，点结账重新试算'
+  if (opts.mismatch) return '计价未更新，点「重新计价」再算一次'
   if (opts.usesCardBalance && (!opts.selectedCardID || opts.selectedCardID === opts.none)) return '卡余额支付请先选择计价卡'
+  if (!opts.payments.length && cents(opts.due) > 0) return PICK_METHOD
+  const unpicked = opts.payments.findIndex(row => !row.method)
+  if (unpicked !== -1) return `第 ${unpicked + 1} 笔${PICK_METHOD}`
   return paymentAmountIssue(opts.payments, opts.due)
+}
+
+// 结账按钮上的字：没选方式写「先选收款方式」，选了一种写明收的是哪种、多少，点下去之前就能看出记错没有。
+// compact：手机底部那条旁边已经有待收金额，按钮不再写。
+export function checkoutLabel(opts: { payments: PaymentRow[], due: string, stale: boolean, compact: boolean }): string {
+  if (opts.stale) return '重新计价'
+  const amount = opts.compact ? '' : ` ${yuanFixed(opts.due)}`
+  if (cents(opts.due) > 0 && (!opts.payments.length || opts.payments.some(row => !row.method))) return PICK_METHOD
+  const [method, ...rest] = [...new Set(opts.payments.map(row => row.method))]
+  if (!method || rest.length) return `结账${amount}`
+  if (method === 'card') return `扣卡余额${amount}`
+  if (method === 'debt') return `挂账${amount}`
+  return `${paymentLabel(method)}${opts.compact ? '收款' : '收'}${amount}`
 }

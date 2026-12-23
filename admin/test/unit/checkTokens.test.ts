@@ -93,3 +93,11 @@ describe('颜色令牌守门', () => {
     expect(why('assets/css/main.css', '--color-ink: #2c2c2b;')).toEqual([])
   })
 })
+
+describe('SVG 填色', () => {
+  it('没有样式的 fill- / stroke- 类拦下，写成变量或真有的类放行', () => {
+    expect(why('components/A.vue', '<rect class="fill-elevated" />')).toContain('这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量')
+    expect(why('components/A.vue', '<path class="stroke-muted" />')).toHaveLength(1)
+    expect(why('components/A.vue', '<rect class="fill-(--ui-bg-elevated)" /><path class="fill-page" />')).toEqual([])
+  })
+})

@@ -878,6 +878,56 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(page.getByTestId('selected-order')).toContainText(cut.name)
 })
 
+// 有约的客人到店，前台习惯点「来了一位」：认出是谁就提示今天约了谁，按预约开单会带上项目和发型师，并把预约记为完成。
+test('从「来了一位」认出今天有约的顾客，可以按预约开单，也可以不按', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const staff = await hire('发型师')
+  const position = await createPosition(token, `主剪${suffix}`)
+  const item = await createBookableItem(token, `有约剪发${suffix}`, [{ position_id: position.id, required: true }])
+  const [booked, walkIn] = [await createCustomer(token, `有约顾客${suffix}`, { phone: uniquePhone() }), await createCustomer(token, `没约顾客${suffix}`, { phone: uniquePhone() })]
+  const { businessDate: today, hours } = await settings(token)
+  const appointment = (id: string, status: string, start: number) => mockAppointment(today, hours, { id, staff, customer: booked, start, items: [item], extra: { status, order: null } })
+  await mockListAppointments(page, [appointment('cancelled', 'cancelled', 0), appointment('booked', 'confirmed', 120), appointment('unconfirmed', 'pending', 240)])
+  await page.route('**/api/ops/open_appointment_order', async (route) => {
+    const body = route.request().postDataJSON() as { customer_id: string, gender: string, designated: boolean, items: unknown[] }
+    await route.fulfill({ json: await api(token, 'open_order', { customer_id: body.customer_id, gender: body.gender, designated: body.designated, items: body.items }) })
+  })
+
+  await loginOwner(page, '/cashier?open=walkin')
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+  const hint = dialog.getByTestId('open-order-appointment')
+  const finder = dialog.getByRole('textbox', { name: '认出顾客' })
+  await expect(finder).toBeFocused()
+  await finder.fill(booked.name)
+  await finder.press('Enter')
+  await expect(hint).toContainText(`${clockAt(hours, 120)} 约了${staff.name}`)
+  // 换成没约的人，提示跟着没有；换回来又有。
+  await dialog.getByTestId('open-order-find-customer').click()
+  await finder.fill(walkIn.name)
+  await finder.press('Enter')
+  await expect(dialog.getByTestId('open-order-customer')).toContainText(walkIn.name)
+  await expect(hint).toHaveCount(0)
+  await dialog.getByTestId('open-order-find-customer').click()
+  await finder.fill(booked.name)
+  await finder.press('Enter')
+
+  await hint.getByRole('button', { name: '按预约开单', exact: true }).click()
+  await expect(hint).toContainText('开好单这条预约记为完成')
+  await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).toContainText(staff.name)
+  // 点错了可以退回普通开单。
+  await hint.getByRole('button', { name: '不按预约', exact: true }).click()
+  await expect(hint).not.toContainText('记为完成')
+  await hint.getByRole('button', { name: '按预约开单', exact: true }).click()
+
+  const opened = page.waitForRequest(r => r.url().endsWith('/api/ops/open_appointment_order'))
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
+  expect((await opened).postDataJSON()).toMatchObject({
+    appointment_id: 'booked', customer_id: booked.id, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
+  })
+  await expect(page.getByText('已开单，预约已挂上这张单').first()).toBeVisible()
+})
+
 // 到店开单时预约就完成了：挂着的单还开着写服务中，结了写已结账，撤了写单已撤（单的状态后端带在 order 上）。
 test('完成的预约按挂着的单现在怎样写服务中、已结账或单已撤', async ({ page }) => {
   const { token, staff } = await seed()

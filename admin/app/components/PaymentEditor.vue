@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { cashierMethodItems as defaultMethods } from '~/utils/paymentLabels'
-import { defaultPayments, nextSplitRow, removeSplitRow } from '~/utils/checkout'
+import { defaultPayments, nextSplitRow, PICK_METHOD, removeSplitRow } from '~/utils/checkout'
 
 interface Payment { method: string, amount: string }
 const props = defineProps<{
@@ -11,7 +11,8 @@ const props = defineProps<{
   submitting?: boolean
   // 收银台用：方式按钮和金额框都放大到 44 高，应收已经在上面用大字写了，这里不再重复；平时收起金额框（见下面 collapsed）。
   counter?: boolean
-  // 建起来时默认点哪种方式（收银台有够付的计价卡时是卡余额），不给就是现金。之后变了不跟着改。
+  // 建起来时默认点哪种方式：收银台有够付的计价卡时是卡余额，否则给空、等前台自己点；不传（售卡、补款）就是现金。
+  // 点过以后再变不跟着改；还没点过时，重新试算（resetKey）会照新的默认方式填。
   initialMethod?: string
 }>()
 const payments = defineModel<Payment[]>({ default: () => [] })
@@ -24,22 +25,36 @@ const paymentIssue = computed(() => props.issue ?? paymentAmountIssue(payments.v
 // 点「分开付」才展开成一行一种方式、各填金额。换单、改项目时收银台先清掉试算，本组件重建，回到收起、默认方式；
 // 同一张单重新试算（换计价卡，resetKey 变了）只收起，不动已经点好的付款方式。
 const splitting = ref(false)
-const single = ref(props.initialMethod && methods.value.some(m => m.value === props.initialMethod) ? props.initialMethod : 'cash')
+const single = ref(initial())
 const collapsed = computed(() => props.counter && !splitting.value && payments.value.length <= 1)
+// 还没点收款方式是正常的第一步，不是错误：提示用灰字，不用橙字。
+const unpicked = computed(() => collapsed.value && paymentIssue.value === PICK_METHOD)
+
+function usable(method: string) {
+  return methods.value.some(m => m.value === method)
+}
+
+function initial() {
+  if (props.initialMethod === undefined) return 'cash'
+  return usable(props.initialMethod) ? props.initialMethod : ''
+}
 
 function defaults(expected: string): Payment[] {
   return defaultPayments(expected, single.value)
 }
 
 watch([() => props.expected, touched, () => props.resetKey], ([value, custom, key], old) => {
-  if (old && key !== old[2]) splitting.value = false
+  if (old && key !== old[2]) {
+    splitting.value = false
+    if (!single.value) single.value = initial()
+  }
   if (!custom) payments.value = defaults(value)
 }, { immediate: true })
 
-// 点好的方式不能用了（顾客没认出来，卡余额、挂账不出现），退回现金，免得按钮一个没选、钱却记在看不见的方式上。
+// 点好的方式不能用了（顾客没认出来，卡余额、挂账不出现），退回没点过的样子，免得按钮一个没选、钱却记在看不见的方式上。
 watch(methods, (list) => {
-  if (list.some(m => m.value === single.value)) return
-  single.value = 'cash'
+  if (!single.value || list.some(m => m.value === single.value)) return
+  single.value = initial()
   if (!touched.value) payments.value = defaults(props.expected)
 })
 
@@ -50,7 +65,10 @@ function pickSingle(method: string) {
 
 function split() {
   splitting.value = true
-  add()
+  if (single.value) return add()
+  // 还没点过方式就分开付：两笔都等前台选，不替他填。
+  touched.value = true
+  payments.value = [{ method: '', amount: props.expected }, { method: '', amount: '0.00' }]
 }
 
 function change() {
@@ -81,7 +99,8 @@ function remove(index: number) {
   // 删行由 checkout module 决定：分开付删到只剩一行时收回一排，按剩下那种方式收全额。
   const next = removeSplitRow(payments.value, index, props.expected, { counter: !!props.counter, splitting: splitting.value })
   payments.value = next.payments
-  if (next.single) {
+  // 剩下那行还没点方式时 single 是空字符串，也要收起。
+  if (next.single !== undefined) {
     splitting.value = false
     touched.value = false
     single.value = next.single
@@ -110,8 +129,9 @@ function remove(index: number) {
     </template>
     <!-- 金额是预填的。这里只说录入情况，结账成功由收银台收到回执后提示。 -->
     <div class="flex items-center justify-between gap-2">
-      <p role="status" class="text-meta tabular-nums" :class="paymentIssue ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
+      <p role="status" class="text-meta tabular-nums" :class="paymentIssue && !unpicked ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
         <template v-if="submitting">结账中…</template>
+        <template v-else-if="unpicked">点一种方式收全款</template>
         <template v-else-if="paymentIssue">{{ paymentIssue }}</template>
         <template v-else-if="!counter">已录入 {{ yuanFixed(money(total)) }}</template>
         <template v-else-if="!total">无需补款，待结账</template>

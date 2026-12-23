@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { checkoutOrder, openOrder, seedShop } from './fixtures/seed'
-import { loginOwner, stubPrint } from './fixtures/ui'
+import { loginOwner, payWith, stubPrint } from './fixtures/ui'
 import { cash } from './helpers'
 
 // 今天的色块、一位客人、这个月：三个铺满的画面。库里可能还有别的用例的客人，所以都按本用例的顾客名找。
@@ -21,7 +21,7 @@ test('今天：点一位客人铺满全屏，就地收款，收完回到今天�
   // 名字只写左边那个大的，收款那半边不再写一遍。
   await expect(stage.getByText(shop.customer.name, { exact: true })).toHaveCount(1)
   await expect(stage).toContainText(shop.staff.name)
-  await stage.getByTestId('stage-receipt').getByRole('button', { name: /^结账 ¥/ }).click()
+  await payWith(stage.getByTestId('stage-receipt'))
 
   const receipt = page.getByTestId('receipt')
   await expect(receipt).toBeVisible()

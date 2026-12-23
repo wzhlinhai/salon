@@ -81,7 +81,7 @@ defineExpose({ reset })
   </div>
   <div v-else class="space-y-2" data-testid="customer-picker">
     <form class="flex items-center gap-2" @submit.prevent="search">
-      <UInput v-model="query" autofocus autocomplete="off" icon="i-lucide-search" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
+      <UInput v-model="query" autofocus data-first-field autocomplete="off" icon="i-lucide-search" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
       <UButton type="submit" color="neutral" variant="outline" :loading="loading">查找</UButton>
       <UButton color="neutral" variant="ghost" @click="emit('cancel')">不认了</UButton>
     </form>

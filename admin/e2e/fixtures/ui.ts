@@ -49,6 +49,12 @@ export async function pickItem(page: Page, dialog: Locator, itemName: string) {
   await expect(dialog.locator(`[data-testid="order-item-row"][data-item="${itemName}"]`)).toBeVisible()
 }
 
+// 收银台不替人选收款方式：先点一种，再点结账。
+export async function payWith(scope: Page | Locator, method = '现金') {
+  await scope.getByTestId('sale-payments').getByRole('radio', { name: method, exact: true }).click()
+  await scope.getByTestId('checkout').click()
+}
+
 export async function stubPrint(page: Page) {
   await page.addInitScript(() => {
     window.print = () => {}

@@ -96,6 +96,7 @@ function remove(row: OrderItemRow) {
         <button
           type="button"
           class="inline-flex h-9 items-center gap-2 rounded-md bg-elevated px-3 text-sm text-default transition-colors hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
+          data-first-field
           data-testid="item-picker-trigger"
         >
           <UIcon name="i-lucide-scissors" class="size-4 shrink-0 text-muted" aria-hidden="true" />
